@@ -31,11 +31,11 @@ try {
     "package/dist/resources/process-guard-main.js",
     "package/dist/web/index.html",
     "package/extensions/evoresearch.ts",
-    "package/examples/pytorch-training-optimization.md",
-    "package/skills/prepare-research-task/SKILL.md",
-    "package/skills/prepare-research-task/assets/research_template.md",
-    "package/skills/prepare-research-task/assets/task-guide_template.md",
-    "package/skills/prepare-research-task/references/task-format.md",
+    "package/examples/domain-preparation-guide/pytorch-training-optimization.md",
+    "package/skills/prepare-evoresearch/SKILL.md",
+    "package/skills/prepare-evoresearch/assets/research_template.md",
+    "package/skills/prepare-evoresearch/assets/domain-preparation-guide_template.md",
+    "package/skills/prepare-evoresearch/references/research-format.md",
   ])
     if (!entries.includes(required))
       throw new Error("Missing packed runtime resource: " + required);
@@ -104,14 +104,14 @@ const loader = new DefaultResourceLoader({
   noThemes: true,
 });
 await loader.reload();
-const expected = await realpath(join(packageRoot, "skills/prepare-research-task/SKILL.md"));
+const expected = await realpath(join(packageRoot, "skills/prepare-evoresearch/SKILL.md"));
 const { skills, diagnostics } = loader.getSkills();
-const matches = skills.filter((skill) => skill.name === "prepare-research-task");
+const matches = skills.filter((skill) => skill.name === "prepare-evoresearch");
 assert.equal(matches.length, 1, "Manifest must expose the preparation skill exactly once");
 assert.equal(await realpath(matches[0].filePath), expected, "Skill must come from the installed package");
 assert.ok(matches[0].description.trim(), "Native skill discovery requires a description");
 assert.equal(diagnostics.filter((item) => item.path && item.path.startsWith(packageRoot)).length, 0, "Packaged skill must have no discovery diagnostics");
-for (const relative of ["assets/research_template.md", "assets/task-guide_template.md", "references/task-format.md"])
+for (const relative of ["assets/research_template.md", "assets/domain-preparation-guide_template.md", "references/research-format.md"])
   assert.ok((await readFile(join(matches[0].baseDir, relative), "utf8")).trim(), "Missing installed skill resource: " + relative);
 `,
   );

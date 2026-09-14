@@ -1,6 +1,6 @@
 ---
-name: prepare-research-task
-description: Use when preparing an existing project for pi-evoresearch. Turn the user's research request and optional domain guide into a runnable evaluation API and CLI, verify real metric outputs with a smoke test, and commit the prepared project and a research.md task covering objectives, proposal strategy and evaluation.
+name: prepare-evoresearch
+description: Use when preparing an existing project for pi-evoresearch. Turn the user's research request and optional domain preparation guide into a runnable evaluation API and CLI, verify real metric outputs with a smoke test, and commit the prepared project and a research.md task covering objectives, proposal strategy and evaluation.
 ---
 
 # Prepare a project for research
@@ -10,11 +10,11 @@ Make an existing project ready for research Agents to modify candidates, run eva
 ## Inputs and responsibilities
 
 - **User request:** the target repository, intended improvement and explicit requirements or limits.
-- **Optional task guide:** human-written domain guidance for a class of problems. It explains how to choose objectives, define edit boundaries, guide proposal development and refine evaluation or smoke tests. It need not know framework tools, roles or storage layouts.
+- **Optional domain preparation guide:** human-written domain guidance for a class of problems. It explains how to choose objectives, define edit boundaries, guide proposal development and refine evaluation or smoke tests. It need not know framework tools, roles or storage layouts.
 - **This skill:** inspect the actual project, resolve the requirements, implement the general preparation steps below and translate domain guidance into a runnable task. The workflow applies with or without a guide.
 - **Generated research.md:** concrete decisions for one repository and prepared commit, including objectives, permitted changes, evaluation commands and output rules.
 
-Read the [task format](references/task-format.md) and use the [search-task template](assets/research_template.md) as a writing guide. The separate [task-guide template](assets/task-guide_template.md) helps people write domain guidance; [the PyTorch example](../../examples/pytorch-training-optimization.md) illustrates that level. Templates contain ordinary writing instructions, not a substitution language.
+Read the [task format](references/research-format.md) and use the [search-task template](assets/research_template.md) as a writing guide. The separate [domain preparation guide template](assets/domain-preparation-guide_template.md) helps people write domain guidance; [the PyTorch example](../../examples/domain-preparation-guide/pytorch-training-optimization.md) illustrates that level. Templates contain ordinary writing instructions, not a substitution language.
 
 ## Execution workflow
 
@@ -39,7 +39,7 @@ Preserve unrelated edits and staged contents. Do not stash/reset them, reset an 
 
 ### 3. Establish the evaluation API and script
 
-Reuse a suitable existing API or make the smallest refactor needed. These requirements are mandatory even without a task guide:
+Reuse a suitable existing API or make the smallest refactor needed. These requirements are mandatory even without a domain preparation guide:
 
 - **Stable API:** separate candidate implementation/configuration from fixed evaluation and scoring logic. Accept candidate inputs/configuration and an explicit output directory. Keep imports free of automatic experiment execution or command-line side effects.
 - **Callable script:** expose the same API through an ordinary shell-invoked CLI, with `--output-dir` or the project's equivalent. Include necessary setup and metric extraction. Both entry points must work from an independent Worker worktree.

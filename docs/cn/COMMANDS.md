@@ -88,4 +88,4 @@ max_walltime支持12h、43s、1h30min、2d、1month、1y；m为分钟，M为月�
 
 ## 准备任务
 
-准备任务使用 `/skill:prepare-research-task` 或自然语言，可同时指定目标仓库和一份专项任务指南Markdown。skill默认先建准备分支，改造项目和实验脚本、验证并提交代码，再生成及提交research.md；准备完成不自动启动研究。实现协议见 [PLAN](PLAN.md)，界面见 [UI_PLAN](UI_PLAN.md)。
+准备任务使用 `/skill:prepare-evoresearch` 或自然语言，可同时指定目标仓库和一份领域准备指南Markdown。skill默认先建准备分支，改造项目和实验脚本、验证并提交代码，再生成及提交research.md；准备完成不自动启动研究。实现协议见 [PLAN](PLAN.md)，界面见 [UI_PLAN](UI_PLAN.md)。

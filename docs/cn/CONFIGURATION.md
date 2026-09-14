@@ -63,7 +63,7 @@ Reviewer 不另设驻留数量上限：每个 Worker 同时最多一个活动审
 
 `LLMScheduler` 是框架自己的请求排队器。全局上限为4、某项 Research 的上限为2时，该研究最多同时请求2次，全部研究合计最多4次。空位出现后，优先给较久未获得机会的 Research，再在该 Research 内选择较久未获得机会的请求来源。来源对应具体角色实例，其 Subagent 共享这个来源；同一来源按入队时间执行。Reviewer 没有额外优先级，也不会打断已经开始的 Worker 请求。
 
-硬件资源通过任务正文和委派内容协调。专项指南指导准备 skill 确认实际资源，将规则写入 research.md；Researcher 在 assignment 中指定设备、线程或其他执行安排，Worker 自行在 Bash 中落实。框架不发现、预约或强制限制 CPU/GPU，也不自动设置 CUDA_VISIBLE_DEVICES。
+硬件资源通过任务正文和委派内容协调。领域准备指南指导准备 skill 确认实际资源，将规则写入 research.md；Researcher 在 assignment 中指定设备、线程或其他执行安排，Worker 自行在 Bash 中落实。框架不发现、预约或强制限制 CPU/GPU，也不自动设置 CUDA_VISIBLE_DEVICES。
 
 LLMScheduler、任务数量预算和实验进程管理继续由代码负责。实验命令仍由普通 Bash 执行，代码分配 run 编号与 EVORESEARCH_OUTPUT_DIR，记录退出状态并负责托管进程清理。
 

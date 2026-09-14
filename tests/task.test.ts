@@ -317,7 +317,7 @@ describe("walltime authoring", () => {
 it("accepts a concrete task using the template's fixed output contract and resource guidance", async () => {
   const template = await readFile(
     new URL(
-      "../skills/prepare-research-task/assets/research_template.md",
+      "../skills/prepare-evoresearch/assets/research_template.md",
       import.meta.url,
     ),
     "utf8",

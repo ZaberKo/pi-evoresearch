@@ -21,11 +21,11 @@ cd /absolute/path/to/your-project
 pi
 ```
 
-在Pi普通输入框执行 `/evoresearch help`，应能看到命令说明；输入 `/skill:prepare-research-task` 时应能补全。确认加载无需发送研究任务。真正准备项目时再执行该skill，它会修改项目并commit；开始研究另用 `/evoresearch check research.md` 和 `/evoresearch start research.md`。
+在Pi普通输入框执行 `/evoresearch help`，应能看到命令说明；输入 `/skill:prepare-evoresearch` 时应能补全。确认加载无需发送研究任务。真正准备项目时再执行该skill，它会修改项目并commit；开始研究另用 `/evoresearch check research.md` 和 `/evoresearch start research.md`。
 
 若命令或skill缺失，先用 `pi list` 检查目录，再用 `pi config` 检查资源是否启用（项目安装用 `pi config -l`）；确认已构建 `dist/host.js`，并查看Pi启动时的扩展加载错误。项目安装还需按Pi提示信任该项目。
 
-包内skill的路径是 `skills/prepare-research-task/SKILL.md`，由 `package.json` 的 `pi.skills: ["./skills"]` 声明。它是包资源，不必搬到 `extensions/`。直接放在用户项目中的skill才使用 `.pi/skills/`，全局独立skill使用 `~/.pi/agent/skills/`。[Pi skill文档](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md)
+包内skill的路径是 `skills/prepare-evoresearch/SKILL.md`，由 `package.json` 的 `pi.skills: ["./skills"]` 声明。它是包资源，不必搬到 `extensions/`。直接放在用户项目中的skill才使用 `.pi/skills/`，全局独立skill使用 `~/.pi/agent/skills/`。[Pi skill文档](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md)
 
 ## 修改后构建与更新
 

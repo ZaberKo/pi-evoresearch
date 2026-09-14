@@ -16,7 +16,7 @@ pi install /absolute/path/to/pi-evoresearch
 
 Restart Pi after installation. Install the package normally so pi-subagents can discover its query and model-scheduling bridge in child sessions; loading it only with a temporary `-e` flag is insufficient.
 
-Use `/skill:prepare-research-task` to create an `evo-prepare-<short-name>` branch, adapt your project, verify its experiment entry point, and commit a root-level `research.md`. You can supply an optional domain guide. The skill prepares and commits the project; starting research is a separate action. The [PyTorch training optimization guide](examples/pytorch-training-optimization.md) shows how to prepare architecture, preprocessing and hyperparameter search with a stable evaluation API.
+Use `/skill:prepare-evoresearch` to create an `evo-prepare-<short-name>` branch, adapt your project, verify its experiment entry point, and commit a root-level `research.md`. You can supply an optional domain preparation guide. The skill prepares and commits the project; starting research is a separate action. The [PyTorch training optimization guide](examples/domain-preparation-guide/pytorch-training-optimization.md) shows how to prepare architecture, preprocessing and hyperparameter search with a stable evaluation API.
 
 ```text
 /evoresearch check /absolute/project/research.md
@@ -48,7 +48,7 @@ Global settings: `getAgentDir()/evoresearch/config.json`. Project settings: `<re
 
 No separate API setup is required: roles use Pi credentials, custom models and discoverable providers. Omit role model/thinking fields to follow the attached Pi selection; `/model` changes apply to subsequent calls, including summaries. Explicit role overrides remain in effect. CLI starts use Pi's persisted defaults.
 
-See [configuration](docs/cn/CONFIGURATION.md), [commands](docs/cn/COMMANDS.md), [storage](docs/cn/STORAGE.md), [context handling](docs/cn/CONTEXT.md), and the [task template](skills/prepare-research-task/assets/research_template.md).
+See [configuration](docs/cn/CONFIGURATION.md), [commands](docs/cn/COMMANDS.md), [storage](docs/cn/STORAGE.md), [context handling](docs/cn/CONTEXT.md), and the [task template](skills/prepare-evoresearch/assets/research_template.md).
 
 The Supervisor is an in-process coordinator. A small independent helper owns experiment process groups: if Pi dies, its IPC connection closes and the helper kills those groups before exiting. This covers managed shell commands on Linux/macOS, including Pi being killed with SIGKILL; it does not cover escaped process groups, unrelated plugin-spawned processes or the helper itself being forcibly killed. Recovery reads SQLite, Git and native sessions; interrupted Workers require a decision and uncertain experiments are not blindly rerun. Training continuation requires project checkpoint support.
 

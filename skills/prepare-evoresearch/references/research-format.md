@@ -1,6 +1,6 @@
-# Search-task Markdown format
+# Research Markdown format
 
-The parser and `/evoresearch` commands implement this task format. Use the [search-task template](../assets/research_template.md) with the [preparation skill](../SKILL.md). Authors of reusable task-class guidance can use the separate [task-guide template](../assets/task-guide_template.md).
+The parser and `/evoresearch` commands implement this task format. Use the [search-task template](../assets/research_template.md) with the [preparation skill](../SKILL.md). Authors of reusable task-class guidance can use the separate [domain preparation guide template](../assets/domain-preparation-guide_template.md).
 
 ## Document structure
 
@@ -43,11 +43,11 @@ Write in English, preserving literal identifiers and commands. The task template
 
 The parser uses a Markdown syntax tree and YAML parser. Frontmatter limits and explicitly labeled commands/environment declarations follow the rules below; objectives and observations use ordinary list items, not a form of nested fields. Reject duplicate frontmatter keys, unknown frontmatter fields, duplicate canonical sections, conflicting declarations, malformed values, and incomplete required content. Keep one authoritative location per value; do not infer permissions or metric directions from unrelated prose.
 
-## Task guides and concrete tasks
+## Domain preparation guides and concrete tasks
 
 ### Three different responsibilities
 
-The general skill defines how to inspect, adapt, validate, commit, and produce framework-compatible outputs. A task-guide Markdown describes how to do those preparations for a class of tasks. The concrete search task fixes the decisions for one repository and prepared commit.
+The general skill defines how to inspect, adapt, validate, commit, and produce framework-compatible outputs. A domain preparation guide Markdown describes how to do those preparations for a class of tasks. The concrete search task fixes the decisions for one repository and prepared commit.
 
 A guide may explain how to find model construction code or an evaluation entry point across different projects. It does not itself select a user's repository, record its base_commit, contain measured results, or dispatch Workers. Its headings explain how to define the task, such as Define objectives and observations and Establish comparison and acceptance rules. It is not parsed as runtime configuration and need not mention framework tools, roles or storage. It may describe domain-specific evaluation APIs and acceptance rules. Resolve these into the concrete task’s existing Evaluation and Modification scope groups, preserving the task parser’s canonical headings.
 
@@ -61,7 +61,7 @@ Read the selected guide and relevant resources it references. Apply its applicab
 
 The skill turns discovery guidance into concrete objectives, measurement/observation keys, allowed paths, comparison conditions, scripts, and validation. The final task and committed code contain every requirement needed to run research. An optional guide citation records provenance, but changing or removing the source guide after preparation does not change the research.
 
-Guide authors supply domain choices and methods that cannot be inferred from project code. Routine code discovery, validation, Git operations, output conventions, and task generation belong to the general skill, not a checklist the guide author must fill in. The [guide template](../assets/task-guide_template.md) is for authoring this reusable guidance; the [task template](../assets/research_template.md) is for the resulting repository instance.
+Guide authors supply domain choices and methods that cannot be inferred from project code. Routine code discovery, validation, Git operations, output conventions, and task generation belong to the general skill, not a checklist the guide author must fill in. The [guide template](../assets/domain-preparation-guide_template.md) is for authoring this reusable guidance; the [task template](../assets/research_template.md) is for the resulting repository instance.
 
 ## Research meaning
 
@@ -83,7 +83,7 @@ For one primary objective, return every tied best result; for multiple objective
 
 ### Proposal strategy
 
-Place the meta-level research policy in `### Proposal strategy` under Research task. Describe breadth versus depth, when to investigate sources, what makes an idea ready for an experiment, and how results should guide follow-up proposals. The task guide refines this with domain methods; this field is prose, not a new scheduler or LLM setting.
+Place the meta-level research policy in `### Proposal strategy` under Research task. Describe breadth versus depth, when to investigate sources, what makes an idea ready for an experiment, and how results should guide follow-up proposals. The domain preparation guide refines this with domain methods; this field is prose, not a new scheduler or LLM setting.
 
 The preparation skill includes a concrete policy. With no user preference, exploration adapts to evidence rather than following an invented fixed schedule. Proposals connect a parent/baseline, hypothesis, intended change, rationale and validation plan; observations and sourced findings remain distinct from untested expectations. Do not require novelty or new literature searches for every minor refinement unless requested.
 
@@ -113,7 +113,7 @@ Committed ancestor evidence remains available for ordinary file reads; do not au
 
 ### Prepared evaluation interface
 
-Every preparation establishes a reusable evaluation API, a CLI that calls it, and a successful smoke test, whether or not a task guide is supplied. Reuse suitable existing interfaces; otherwise separate editable candidate inputs/configuration from fixed scoring rules. Both API and CLI accept an explicit output directory. The task guide refines domain-specific methods and checks.
+Every preparation establishes a reusable evaluation API, a CLI that calls it, and a successful smoke test, whether or not a domain preparation guide is supplied. Reuse suitable existing interfaces; otherwise separate editable candidate inputs/configuration from fixed scoring rules. Both API and CLI accept an explicit output directory. The domain preparation guide refines domain-specific methods and checks.
 
 Method identifies the API and runnable CLI, required inputs and fixed conditions. The formal command passes `"$EVORESEARCH_OUTPUT_DIR"` to the output-directory argument. An environment fallback is optional; if both are present they must resolve to the same location. Missing or conflicting output destinations fail. The CLI creates the directory and writes metrics.json directly there, preserving evidence and nonzero failures.
 
@@ -155,7 +155,7 @@ The project command or its preparation-time extraction adapter writes the follow
 
 The example values and keys are illustrative. A generated task mentions the actual stable keys naturally in its objective/observable bullets or Evaluation; no separate type, definition, or unit fields are required. Evaluation explains the source and aggregation when needed. The file has exactly two top-level objects, primary and auxiliary; use an empty auxiliary object when no auxiliary entries are declared. Do not add version or identity metadata. Execution identity and compatibility belong to the runtime's own records.
 
-The general preparation skill combines the user's request, project facts, and any selected task guide to trace each chosen entry to real measurements or a defined observation procedure. It reuses an existing writer or adds the needed project-local writer/extractor. It may add missing measurement instrumentation within authorized preparation scope. The resulting ordinary shell command produces metrics automatically on every execution. Markdown does not convert itself into measurements, and Worker does not generate numerical results by summarizing its report. Save no second metric-mapping configuration file; the task and project code define the mapping.
+The general preparation skill combines the user's request, project facts, and any selected domain preparation guide to trace each chosen entry to real measurements or a defined observation procedure. It reuses an existing writer or adds the needed project-local writer/extractor. It may add missing measurement instrumentation within authorized preparation scope. The resulting ordinary shell command produces metrics automatically on every execution. Markdown does not convert itself into measurements, and Worker does not generate numerical results by summarizing its report. Save no second metric-mapping configuration file; the task and project code define the mapping.
 
 Legacy structured files and `METRIC name=value` logs are valid extraction sources, but every adapter must produce the same metrics.json. There is no separate final log-only format. Parse the current execution's complete source, not a UI tail, an ancestor's output, or a previous successful result. Specify how samples inside one execution become its metrics.json values. Across separate run directories, include every successful run of the final implementation and use the arithmetic mean; no task-specific last/best selection replaces that policy.
 

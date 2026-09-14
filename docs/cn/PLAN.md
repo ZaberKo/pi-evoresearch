@@ -122,10 +122,10 @@ Supervisor是确定性管理对象，不是LLM角色；parent/proposal仍由Rese
 
 **任务使用Markdown正文，YAML frontmatter保存repo、base_commit、Worker数量和停止预算；任务特定执行限制按需补充。** repo是实际仓库根目录的绝对路径；base_commit是该仓库内已存在的完整commit对象ID（按仓库对象格式验证SHA-1/SHA-256），不接受HEAD、分支、tag或缩写。使用固定commit的理由是任务文件本身就能说明代码起点，不随分支移动改变。skill默认先新建准备分支，实际改造项目、构建实验脚本并验证，再commit准备代码并使用其真实SHA。随后生成research.md并单独commit任务，base_commit继续指向前一个准备代码commit，不形成自引用；用户无关改动不混入提交。正文只表达研究意图、主目标和辅助观察、允许修改内容及评估方法。
 
-- [任务编写模板](../../skills/prepare-research-task/assets/research_template.md)：四个正文组Research task、Objectives and observations、Modification scope、Evaluation。背景直接写在Research task，保留Goal，Proposal strategy说明广度/深度取舍、调研要求和proposal的依据/验证计划；Primary objectives与Auxiliary observables使用自然语言单层列表，不要求Name/Type/Definition/Unit等字段；主目标在句中说明优化方向，测量方法放Evaluation，辅助观察不限定为数值指标；任务的Modification scope和指南中的范围定义均按列表表达，不设Paths/Constraints子项；生成具体任务时直接写实际授权范围，不用全大写下划线占位符或预置研究限制。Evaluation保留Method/Outputs，环境、输入和任务专属资源按需补充。准备过程与检查结果放skill交付回复及Pi会话，不增设Preparation组。
-- [任务协议](../../skills/prepare-research-task/references/task-format.md)：英文的项目／Worker上限／停止预算YAML、标题层级、自然语言目标列表与明确运行设置的读取规则、必填/可选、路径与指标、输出协议、启动条件和冻结DTO映射。project.repo、scope.allow、runtime等名称是内部规范化字段，不另要求用户维护配置。
-- [prepare-research-task skill](../../skills/prepare-research-task/SKILL.md)：用户需求＋目标项目＋可选专项指南→新建准备分支→改造代码/实验脚本/观测采集→验证→提交准备代码→生成并提交具体任务。它负责把项目变得可运行，不止提供建议，不增加常驻研究角色。
-- [专项任务指南模板](../../skills/prepare-research-task/assets/task-guide_template.md)：只提示作者补充某类任务的领域背景、目标/观察选择及无法直接从代码判断的实验方法；指南用Define objectives and observations、Define the modification scope等标题指导人编写领域要求，不复刻最终任务标题；修改范围使用列表，不包含框架工具名或存储细节。通用代码检查、验证和任务生成由skill负责，不要求指南逐项重述；不绑定某个repo或commit。
+- [任务编写模板](../../skills/prepare-evoresearch/assets/research_template.md)：四个正文组Research task、Objectives and observations、Modification scope、Evaluation。背景直接写在Research task，保留Goal，Proposal strategy说明广度/深度取舍、调研要求和proposal的依据/验证计划；Primary objectives与Auxiliary observables使用自然语言单层列表，不要求Name/Type/Definition/Unit等字段；主目标在句中说明优化方向，测量方法放Evaluation，辅助观察不限定为数值指标；任务的Modification scope和指南中的范围定义均按列表表达，不设Paths/Constraints子项；生成具体任务时直接写实际授权范围，不用全大写下划线占位符或预置研究限制。Evaluation保留Method/Outputs，环境、输入和任务专属资源按需补充。准备过程与检查结果放skill交付回复及Pi会话，不增设Preparation组。
+- [任务协议](../../skills/prepare-evoresearch/references/research-format.md)：英文的项目／Worker上限／停止预算YAML、标题层级、自然语言目标列表与明确运行设置的读取规则、必填/可选、路径与指标、输出协议、启动条件和冻结DTO映射。project.repo、scope.allow、runtime等名称是内部规范化字段，不另要求用户维护配置。
+- [prepare-evoresearch skill](../../skills/prepare-evoresearch/SKILL.md)：用户需求＋目标项目＋可选领域准备指南→新建准备分支→改造代码/实验脚本/观测采集→验证→提交准备代码→生成并提交具体任务。它负责把项目变得可运行，不止提供建议，不增加常驻研究角色。
+- [领域准备指南模板](../../skills/prepare-evoresearch/assets/domain-preparation-guide_template.md)：只提示作者补充某类任务的领域背景、目标/观察选择及无法直接从代码判断的实验方法；指南用Define objectives and observations、Define the modification scope等标题指导人编写领域要求，不复刻最终任务标题；修改范围使用列表，不包含框架工具名或存储细节。通用代码检查、验证和任务生成由skill负责，不要求指南逐项重述；不绑定某个repo或commit。
 
 必需信息为项目、Goal、指标、可改范围和评估方法；Worker数量及proposal／时间限制均可省略，资源和数据需求按任务补充。primary必须明确max/min；auxiliary可为任意JSON兼容观察，包括数值、文本、布尔、数组、对象和null；所有auxiliary均不自动参与PF。Task定义全局边界，单项proposal不能扩大它。
 
@@ -138,11 +138,11 @@ Supervisor是确定性管理对象，不是LLM角色；parent/proposal仍由Rese
 **准备skill的范围**：尽量沿用现有项目结构、评估逻辑和语言，只补需要的调用入口、指标输出和隔离；准备阶段可以添加之后禁止Worker改动的评估器，prepared seed包含它。缺少关键字段通过普通对话询问，其余工作继续；有缺口交付明确列出未决问题的草稿，未测量不填造假baseline。模板与协议内置于skill目录，随package发布，生成任务默认写进目标项目根目录research.md；独立任务或同名文件冲突使用根目录<task-name>_research.md，先读已有文件，不覆盖无关内容。不写进skill安装目录。
 
 
-### 2.4 通用skill、专项指南与具体任务
+### 2.4 通用skill、领域准备指南与具体任务
 
-三层按职责区分：通用skill掌握框架约定和准备流程；可选专项指南描述某类问题如何发现目标/观测、确定修改范围、构建实验；research.md只描述一个repo在准备后commit上的实际搜索任务。专项指南不新增Agent、插件或运行配置格式，也不是一份尚未填repo的具体任务。
+三层按职责区分：通用skill掌握框架约定和准备流程；可选领域准备指南描述某类问题如何发现目标/观测、确定修改范围、构建实验；research.md只描述一个repo在准备后commit上的实际搜索任务。领域准备指南不新增Agent、插件或运行配置格式，也不是一份尚未填repo的具体任务。
 
-输入通过普通Pi请求提供目标仓库、需求和可选指南文件路径/Markdown内容。例如“使用prepare-research-task，按照某份架构搜索指南准备这个项目”。不新增guide_path任务YAML字段、不假造CLI参数解析器，无指南时skill依据需求与项目完成相同交付。指南的相关资源按需读取，指南可存放在用户自选位置，无需安装成多个专项skill。
+输入通过普通Pi请求提供目标仓库、需求和可选指南文件路径/Markdown内容。例如“使用prepare-evoresearch，按照某份架构搜索指南准备这个项目”。不新增guide_path任务YAML字段、不假造CLI参数解析器，无指南时skill依据需求与项目完成相同交付。指南的相关资源按需读取，指南可存放在用户自选位置，无需安装成多个专项skill。
 
 用户明确要求优先；所选指南中的适用方法和明确默认值可直接应用，不把示例自动当成用户选择。指南不能扩大用户允许范围或覆盖框架run目录、metrics结构、审查时机与独立worktree规则。有实质目标/边界/比较口径冲突时普通对话澄清，其他准备继续，不为常规建分支和commit重复索要授权。
 
@@ -252,7 +252,7 @@ Pi原生JSONL是上下文唯一持久来源。默认不创建额外Researcher快
 
 LLMScheduler 限制实际模型请求，覆盖三个角色、摘要和它们的 pi-subagents 请求。按 Research 和角色来源公平排队，不抢占已开始的请求。长 Bash 和等待 Subagent 不占 LLM 名额；Worker 容量和接受预算按任务限制独立计算。
 
-硬件分配由自然语言任务管理：专项指南指导准备 skill 确认资源，写入 research.md；Researcher 在 assignment 中指定设备/线程等，Worker 通过 Bash 落实。删除 ResourceAllocator、CPU/GPU 发现与租约、自动 CUDA 注入。保留 max_parallel_evaluations、evaluation_timeout_seconds、max_repairs 的可选任务限制，不加入 CPU/GPU 字段。
+硬件分配由自然语言任务管理：领域准备指南指导准备 skill 确认资源，写入 research.md；Researcher 在 assignment 中指定设备/线程等，Worker 通过 Bash 落实。删除 ResourceAllocator、CPU/GPU 发现与租约、自动 CUDA 注入。保留 max_parallel_evaluations、evaluation_timeout_seconds、max_repairs 的可选任务限制，不加入 CPU/GPU 字段。
 
 运行层仍负责正式执行的编号、输出路径、PID/进程身份、退出状态和清理。不确定退出状态保留为 unknown，不以资源租约代替进程事实。
 
@@ -535,7 +535,7 @@ pause与launch按同一SQLite事务顺序判断：pause提交前已接受的prop
 ```text
 extensions/evoresearch.ts              # host commands/input/TUI bridge
 extensions/evoresearch-query.ts        # scoped read-only query tools, also loaded by plugin assistants
-skills/prepare-research-task/        # preparation skill + task/guide templates and task protocol
+skills/prepare-evoresearch/        # preparation skill + task/guide templates and task protocol
 src/task/                          # Markdown parser、校验、scope与冻结DTO
 src/protocol/                      # web/runtime共享协议，无Node依赖
 src/domain/                        # schemas, states, identities, frontier
@@ -574,7 +574,7 @@ M4/M5 可在 M1 事件契约稳定后并行开发，用同一组 fixtures；不�
 - 用户只允许src/**但禁止src/fixed.py；直接编辑、重命名、符号链接及新增源码都不能绕过规则。
 - 准备skill将目标/辅助项映射真实来源，普通项目命令经现有writer或薄adapter自动生成run-1/metrics.json；用真实小输入/已有原始证据核对全部值和聚合，两个目录/Worker隔离。日志-only来源也须归一化为同一JSON；缺主目标、失败退出、部分JSON和祖先文件不能被当成本次成功。新增执行递增run号，恢复不变号，smoke仅验证采集不进入PF。
 - 准备skill在新准备分支实际改造/生成脚本并commit代码，然后生成引用该commit的research.md并单独commit；验证两次提交归属、起点不自引用、无关index/工作区改动未混入。已有代码满足要求时不造空commit；关键决定未知或验证失败如实交付未完成状态，不自动start。
-- 同一专项指南应用到两个不同目录布局的项目，分别产出真实目标key、具体scope与可运行脚本；不硬编码指南示例路径。无指南也能准备，所选指南与用户要求冲突时不偷偷扩大scope。指南改变/移走后，已生成任务及运行不依赖它。
+- 同一领域准备指南应用到两个不同目录布局的项目，分别产出真实目标key、具体scope与可运行脚本；不硬编码指南示例路径。无指南也能准备，所选指南与用户要求冲突时不偷偷扩大scope。指南改变/移走后，已生成任务及运行不依赖它。
 - metrics只有primary/auxiliary；数值、文字、布尔、数组、对象与null辅助观察均能读写展示，只有primary用于排名/PF。
 - 外部task.md在运行中被编辑，既有Worker/Reviewer继续使用被冻结版本。
 - pnpm打包后skill相对assets/references仍有效，前端运行不要求Vite。

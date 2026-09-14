@@ -1,6 +1,6 @@
-# Name of the research task class this guide helps prepare
+# Name of the domain this preparation guide covers
 
-Describe the class of problems, intended outcome and domain knowledge the preparation AI should use. This guide is written by a person for reuse across projects; it explains how to define a task rather than declaring one repository's finished task.
+Describe the class of problems, intended outcome and domain knowledge the preparation AI should use. This domain preparation guide is written by a person for reuse across projects; it explains how to prepare a project and define its research task rather than declaring one repository's finished task.
 
 ## Define objectives and observations
 

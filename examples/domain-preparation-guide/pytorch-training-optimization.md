@@ -1,6 +1,6 @@
 # Optimize PyTorch training and model quality under a latency limit
 
-This guide describes how to prepare an existing Python/PyTorch project for model optimization. The goal is to improve the project's actual task performance under a specified inference-latency limit by changing architecture, data processing and hyperparameters. Resolve the project-specific metrics, paths and evaluation conditions from its code and the user's requirements.
+This domain preparation guide describes how to prepare an existing Python/PyTorch project for model optimization. The goal is to improve the project's actual task performance under a specified inference-latency limit by changing architecture, data processing and hyperparameters. Resolve the project-specific metrics, paths and evaluation conditions from its code and the user's requirements.
 
 ## Define objectives and observations
 

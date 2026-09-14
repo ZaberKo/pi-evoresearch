@@ -22,7 +22,7 @@
         run-2/                       # 确有第二次执行时才创建
 ```
 
-准备skill先创建并切换到 `evo-prepare-<short-name>` 分支，提交可运行的代码和脚本，再生成并提交research.md；其中base_commit指向前一次准备代码提交。`task.md` 是研究启动时保存的任务副本，保留目标、范围以及YAML中的Worker上限和停止预算；这些任务参数不从框架config继承。专项指南用于准备阶段，必要要求已写入具体任务/代码，不另存一份运行期指南配置。proposal、代码、报告属于各 Worker，在其分支中提交 Git。当前report.md只在实验完成后生成，审查前不要求报告。Worker完成报告与result.json并commit后调用 `complete_worker()`；历史报告按 `commit:path` 读取。
+准备skill先创建并切换到 `evo-prepare-<short-name>` 分支，提交可运行的代码和脚本，再生成并提交research.md；其中base_commit指向前一次准备代码提交。`task.md` 是研究启动时保存的任务副本，保留目标、范围以及YAML中的Worker上限和停止预算；这些任务参数不从框架config继承。领域准备指南用于准备阶段，必要要求已写入具体任务/代码，不另存一份运行期指南配置。proposal、代码、报告属于各 Worker，在其分支中提交 Git。当前report.md只在实验完成后生成，审查前不要求报告。Worker完成报告与result.json并commit后调用 `complete_worker()`；历史报告按 `commit:path` 读取。
 
 子 Worker 默认保留父 commit 中已有的 proposal、报告和日志，作为可按需查阅的历史；不为创建子 Worker 而删除它们，也不把全部历史文件自动塞进上下文。新报告归入新 worker_id 的目录，新输出使用该 Worker 内本次执行的序号，不能覆盖祖先记录或把祖先指标当成本次结果。父 worktree 中未提交的文件不会随 Git 继承，需要时通过原始证据引用读取。
 

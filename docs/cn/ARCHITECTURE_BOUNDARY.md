@@ -39,13 +39,13 @@ Worker只保留七种状态：排队（queued）、工作中（running）、审�
 
 | 层次 | 负责什么 |
 |---|---|
-| 通用 prepare-research-task skill | 创建准备分支，实际改造项目、生成实验脚本、验证、commit，再生成并提交任务 |
-| 专项任务指南 Markdown | 提供某类问题的目标/观察选择依据、修改范围与专项评估方法；不绑定具体仓库 |
+| 通用 prepare-evoresearch skill | 创建准备分支，实际改造项目、生成实验脚本、验证、commit，再生成并提交任务 |
+| 领域准备指南 Markdown | 提供某类问题的目标/观察选择依据、修改范围与专项评估方法；不绑定具体仓库 |
 | 具体 research.md | 固定一个仓库和准备后的commit，以及实际目标、允许修改内容和运行方法 |
 
 指南作为可选文件随用户请求交给skill。比如架构优化指南可以说明怎样比较不同架构、哪些观察有助于解释结果；skill阅读项目代码后，落实为具体目标、范围和脚本。运行时直接使用生成的任务与代码，不依赖原指南继续存在或保持不变。
 
-准备代码先commit，得到base_commit；再生成并单独commit引用它的任务文件，避免自引用。准备和提交属于skill职责，启动研究是后续操作。可复用指南见[指南模板](../../skills/prepare-research-task/assets/task-guide_template.md)，具体任务见[任务模板](../../skills/prepare-research-task/assets/research_template.md)。
+准备代码先commit，得到base_commit；再生成并单独commit引用它的任务文件，避免自引用。准备和提交属于skill职责，启动研究是后续操作。可复用指南见[指南模板](../../skills/prepare-evoresearch/assets/domain-preparation-guide_template.md)，具体任务见[任务模板](../../skills/prepare-evoresearch/assets/research_template.md)。
 
 ## 怎样从已有代码继续研究
 
