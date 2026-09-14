@@ -24,7 +24,6 @@ test("real dashboard supports PF, one-worker radar, history, queue/steer, and mo
     max_walltime: null,
     max_parallel_evaluations: null,
     evaluation_timeout_seconds: null,
-    max_repairs: null,
   };
   const config = mergeConfig();
   const task = {
@@ -108,7 +107,6 @@ test("real dashboard supports PF, one-worker radar, history, queue/steer, and mo
         assignment_hash: "hash",
         config: config.effective,
       },
-      repair_count: 0,
       error: null,
       runner_token: "DO-NOT-EXPOSE",
     };

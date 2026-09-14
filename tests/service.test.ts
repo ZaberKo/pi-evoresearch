@@ -42,7 +42,6 @@ function research(
     max_walltime: null,
     max_parallel_evaluations: null,
     evaluation_timeout_seconds: null,
-    max_repairs: null,
   };
   return {
     research_id: researchId,
@@ -119,7 +118,6 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
       assignment_hash: hash("# Proposal"),
       config: s.config.effective,
     },
-    repair_count: 0,
     error: null,
     runner_token: "test",
   };
@@ -227,6 +225,46 @@ async function passReview(
     key,
   );
 }
+it.each(["pass", "needs_decision"] as const)(
+  "allows repeated repairs until the Reviewer returns %s",
+  async (verdict) => {
+    const f = await serviceFixture();
+    for (let attempt = 0; attempt < 4; attempt++) {
+      f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
+      const candidate = await f.service.candidate(f.w.worker_id, true);
+      await f.service.acceptReview(
+        f.w.worker_id,
+        {
+          candidate_commit: candidate.commit,
+          code_hash: candidate.code_hash,
+          verdict: attempt < 3 ? "repair_required" : verdict,
+          feedback:
+            attempt < 3 ? "Fix the implementation" : "Final review decision",
+          evidence: [candidate.commit],
+          session: null,
+        },
+        "repair-review-" + attempt,
+      );
+      expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe(
+        attempt === 3 && verdict === "needs_decision"
+          ? "needs_decision"
+          : "running",
+      );
+    }
+    expect(f.db.reviews(f.s.research_id, f.w.worker_id)).toHaveLength(4);
+    if (verdict === "needs_decision")
+      expect(
+        f.db
+          .messages(f.s.research_id)
+          .some(
+            (m) =>
+              m.kind === "needs_decision" &&
+              m.text.includes("Final review decision"),
+          ),
+      ).toBe(true);
+  },
+);
+
 async function successfulExecution(
   f: Awaited<ReturnType<typeof serviceFixture>>,
 ) {

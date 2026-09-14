@@ -309,7 +309,6 @@ export class ResearchService {
             assignment_hash: hash(assignment),
             config: m.research.config.effective,
           },
-          repair_count: 0,
           error: null,
           runner_token: this.store.issueToken(
             this.researchId,
@@ -531,11 +530,7 @@ export class ResearchService {
             candidate_commit: result.candidate_commit,
             code_hash: result.code_hash,
           });
-        else if (
-          result.verdict === "needs_decision" ||
-          (m.research.limits.max_repairs !== null &&
-            w.repair_count >= m.research.limits.max_repairs)
-        ) {
+        else if (result.verdict === "needs_decision") {
           Object.assign(w, {
             status: "needs_decision",
             error: result.feedback,
@@ -546,10 +541,7 @@ export class ResearchService {
             "needs_decision",
             workerId,
           );
-        } else {
-          w.status = "running";
-          w.repair_count++;
-        }
+        } else w.status = "running";
         this.store.saveWorker(m, w);
         this.settle(m);
         return review;

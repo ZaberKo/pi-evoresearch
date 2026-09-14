@@ -33,7 +33,6 @@ export interface TaskLimits {
   max_walltime: number | null;
   max_parallel_evaluations: number | null;
   evaluation_timeout_seconds: number | null;
-  max_repairs: number | null;
 }
 export interface TaskSpec {
   path: string;
@@ -151,7 +150,6 @@ export interface Worker {
   metrics: Metrics | null;
   session: SessionRef | null;
   source: DispatchSource;
-  repair_count: number;
   error: string | null;
   runner_token: string;
 }

@@ -19,7 +19,6 @@ export async function startFixture(options: { devOrigins: string[] }) {
     max_walltime: null,
     max_parallel_evaluations: null,
     evaluation_timeout_seconds: null,
-    max_repairs: null,
   };
   const started = Date.now() - 3600000;
   const config = mergeConfig();
@@ -143,7 +142,6 @@ export async function startFixture(options: { devOrigins: string[] }) {
         assignment_hash: hash(assignment),
         config: config.effective,
       },
-      repair_count: 0,
       error: null,
       runner_token: "fixture-only",
     };

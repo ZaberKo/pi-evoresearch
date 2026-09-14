@@ -48,7 +48,6 @@ function research(
     max_walltime: null,
     max_parallel_evaluations: null,
     evaluation_timeout_seconds: null,
-    max_repairs: null,
   };
   return {
     research_id: researchId,
@@ -125,7 +124,6 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
       assignment_hash: hash("# Proposal"),
       config: s.config.effective,
     },
-    repair_count: 0,
     error: null,
     runner_token: "test",
   };

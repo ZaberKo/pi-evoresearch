@@ -54,7 +54,6 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     max_walltime: null,
     max_parallel_evaluations: null,
     evaluation_timeout_seconds: null,
-    max_repairs: null,
   };
   const config = mergeConfig();
   await mkdir(join(root, "worker"));
@@ -142,7 +141,6 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
       assignment_hash: hash("Proposal"),
       config: config.effective,
     },
-    repair_count: 0,
     error: null,
     runner_token: store.issueToken(
       research.research_id,

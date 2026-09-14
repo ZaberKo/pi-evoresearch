@@ -31,7 +31,6 @@ async function fixture(name = "researchone") {
     max_walltime: null,
     max_parallel_evaluations: null,
     evaluation_timeout_seconds: null,
-    max_repairs: null,
   };
   const task = {
     repo: root,

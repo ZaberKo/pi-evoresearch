@@ -67,7 +67,6 @@ describe("search task parsing", () => {
     expect(spec.scope.allow).toEqual(["src/**", "model.py"]);
     expect(spec.scope.deny).toEqual(["src/evaluator.py"]);
     expect(spec.limits.max_workers).toBeNull();
-    expect(spec.limits.max_repairs).toBeNull();
     expect(spec.evaluation.command).toBe("python model.py --evaluate");
     expect(spec.evaluation.setup_commands).toEqual(["python -m venv .venv"]);
     expect(spec.evaluation.pass_environment).toEqual([
@@ -82,11 +81,11 @@ describe("search task parsing", () => {
       },
     ]);
   });
-  it("accepts a JS project, zero repair count, and simultaneous optional OR limits", () => {
+  it("accepts a JS project and simultaneous optional dispatch limits", () => {
     const raw = task()
       .replace(
         "base_commit:",
-        "max_workers: 2\nmax_proposals: 9\nmax_walltime: 1500ms\nmax_repairs: 0\nbase_commit:",
+        "max_workers: 2\nmax_proposals: 9\nmax_walltime: 1500ms\nbase_commit:",
       )
       .replace("python model.py --evaluate", "node src/evaluate.mjs");
     const spec = parseTaskText(raw, "/project/research.md");
@@ -94,7 +93,6 @@ describe("search task parsing", () => {
       max_workers: 2,
       max_proposals: 9,
       max_walltime: 1.5,
-      max_repairs: 0,
     });
     expect(spec.evaluation.command).toBe("node src/evaluate.mjs");
   });
@@ -131,8 +129,8 @@ describe("search task parsing", () => {
       (s: string) => s.replace("repo:", "max_proposals: 0\nrepo:"),
     ],
     [
-      "negative repairs",
-      (s: string) => s.replace("repo:", "max_repairs: -1\nrepo:"),
+      "removed repair limit",
+      (s: string) => s.replace("repo:", "max_repairs: 0\nrepo:"),
     ],
     ["relative repo", (s: string) => s.replace('"/project"', '"./project"')],
     ["short revision", (s: string) => s.replace("a".repeat(40), "HEAD")],
@@ -153,11 +151,6 @@ describe("search task parsing", () => {
     [
       "duplicate section",
       (s: string) => s.replace("### Goal", "### Goal\nOther goal\n### Goal"),
-    ],
-    [
-      "unresolved placeholder",
-      (s: string) =>
-        s.replace("Improve predictions", "TODO: Improve predictions"),
     ],
     ["escaping scope", (s: string) => s.replace("src/**", "../outside/**")],
     ["ambiguous scope", (s: string) => s.replace("Only modify", "Research")],
@@ -314,7 +307,7 @@ describe("walltime authoring", () => {
   });
 });
 
-it("accepts a concrete task using the template's fixed output contract and resource guidance", async () => {
+it("accepts quoted instructions and enforces task structure and command declarations", async () => {
   const template = await readFile(
     new URL(
       "../skills/prepare-evoresearch/assets/research_template.md",
@@ -325,22 +318,38 @@ it("accepts a concrete task using the template's fixed output contract and resou
   expect(() => parseTaskText(template, "/project/research.md")).toThrow(
     "repo must be an absolute repository path",
   );
-  const outputs = template.match(
-    /### Outputs\n([\s\S]*?)(?=### Resources and coordination)/,
+  for (const quoted of [
+    "Write one bullet per objective",
+    "Write one bullet per objective with its output key in backticks and whether to minimize or maximize it.",
+    "TODO: improve the report; replace TBD and FIXME markers.",
+  ]) {
+    const raw = task().replace(
+      "Optimize classification under the fixed evaluation protocol.",
+      `The evaluator prompt currently says "${quoted}"; tune that wording.`,
+    );
+    expect(() => parseTaskText(raw, "/project/research.md")).not.toThrow();
+  }
+  const commandInstruction = template.match(
+    /Full experiment command:\n```sh\n(.*)\n```/,
   )?.[1];
-  expect(outputs).toBeTruthy();
+  expect(commandInstruction).toBeTruthy();
+  expect(() =>
+    parseTaskText(
+      task().replace("python model.py --evaluate", commandInstruction!),
+      "/project/research.md",
+    ),
+  ).toThrow("template instruction");
   const raw =
     task()
       .replace("repo:", "max_walltime: 12h\nrepo:")
       .replace(
         "Write metrics.json to EVORESEARCH_OUTPUT_DIR using primary and auxiliary objects.",
-        outputs!,
+        "The command writes `metrics.json` into `EVORESEARCH_OUTPUT_DIR` with `primary` (`val_loss`, `accuracy`) and `auxiliary` (`warnings`), plus `train.log`.",
       ) +
     "\n### Resources and coordination\nGPU 0 and GPU 1 are available; the Researcher assigns one GPU to each Worker without overlap.\n";
   const spec = parseTaskText(raw, "/project/research.md");
   expect(spec.limits.max_walltime).toBe(43200);
   expect(spec.evaluation.description).toContain("GPU 0 and GPU 1");
-  expect(spec.evaluation.description).toContain("result.json");
   expect(spec.evaluation.command).toBe("python model.py --evaluate");
   const changed = parseTaskText(
     raw.replace("GPU 0 and GPU 1", "GPU 0 only"),

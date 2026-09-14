@@ -122,8 +122,8 @@ Supervisor是确定性管理对象，不是LLM角色；parent/proposal仍由Rese
 
 **任务使用Markdown正文，YAML frontmatter保存repo、base_commit、Worker数量和停止预算；任务特定执行限制按需补充。** repo是实际仓库根目录的绝对路径；base_commit是该仓库内已存在的完整commit对象ID（按仓库对象格式验证SHA-1/SHA-256），不接受HEAD、分支、tag或缩写。使用固定commit的理由是任务文件本身就能说明代码起点，不随分支移动改变。skill默认先新建准备分支，实际改造项目、构建实验脚本并验证，再commit准备代码并使用其真实SHA。随后生成research.md并单独commit任务，base_commit继续指向前一个准备代码commit，不形成自引用；用户无关改动不混入提交。正文只表达研究意图、主目标和辅助观察、允许修改内容及评估方法。
 
-- [任务编写模板](../../skills/prepare-evoresearch/assets/research_template.md)：四个正文组Research task、Objectives and observations、Modification scope、Evaluation。背景直接写在Research task，保留Goal，Proposal strategy说明广度/深度取舍、调研要求和proposal的依据/验证计划；Primary objectives与Auxiliary observables使用自然语言单层列表，不要求Name/Type/Definition/Unit等字段；主目标在句中说明优化方向，测量方法放Evaluation，辅助观察不限定为数值指标；任务的Modification scope和指南中的范围定义均按列表表达，不设Paths/Constraints子项；生成具体任务时直接写实际授权范围，不用全大写下划线占位符或预置研究限制。Evaluation保留Method/Outputs，环境、输入和任务专属资源按需补充。准备过程与检查结果放skill交付回复及Pi会话，不增设Preparation组。
-- [任务协议](../../skills/prepare-evoresearch/references/research-format.md)：英文的项目／Worker上限／停止预算YAML、标题层级、自然语言目标列表与明确运行设置的读取规则、必填/可选、路径与指标、输出协议、启动条件和冻结DTO映射。project.repo、scope.allow、runtime等名称是内部规范化字段，不另要求用户维护配置。
+- [任务编写模板](../../skills/prepare-evoresearch/assets/research_template.md)：四个正文组Research task、Objectives and observations、Modification scope、Evaluation。背景直接写在Research task，保留Goal，Proposal strategy说明广度/深度取舍、调研要求和proposal的依据/验证计划；Primary objectives与Auxiliary observables使用自然语言单层列表，不要求Name/Type/Definition/Unit等字段；主目标在句中说明优化方向，测量方法放Evaluation，辅助观察不限定为数值指标；任务的Modification scope和指南中的范围定义均按列表表达，不设Paths/Constraints子项；生成具体任务时直接写实际授权范围，不用全大写下划线占位符或预置研究限制。Evaluation保留Method/Outputs，环境、输入和任务专属资源按需补充；Outputs只写项目实际输出（metrics.json的键与证据），run目录分配、result.json与complete_worker等框架协议由角色prompt承担，不复制进每份任务。模板是给准备Agent读的写作指南，不是填空模版；准备skill检查未决内容和残留的模板指令句；parser检查结构与明确声明，不按正文中的词句判定任务未完成。准备过程与检查结果放skill交付回复及Pi会话，不增设Preparation组。
+- [任务格式](../../skills/prepare-evoresearch/references/research-format.md)：只描述parser强制的任务文件契约——frontmatter字段与max_walltime语法、分组标题、目标/观察bullet规则、Modification scope的许可句式与路径规则、Evaluation中的标签声明（Full experiment command、Working directory、Setup commands、Pass environment、Input/Path/Fingerprint、Hypervolume reference）、metrics.json结构及check命令。运行时语义（Worker记录、run编号、result.json策略、预算暂停、冻结表示）见本计划与[COMMANDS](COMMANDS.md)、[STORAGE](STORAGE.md)。
 - [prepare-evoresearch skill](../../skills/prepare-evoresearch/SKILL.md)：用户需求＋目标项目＋可选领域准备指南→新建准备分支→改造代码/实验脚本/观测采集→验证→提交准备代码→生成并提交具体任务。它负责把项目变得可运行，不止提供建议，不增加常驻研究角色。
 - [领域准备指南模板](../../skills/prepare-evoresearch/assets/domain-preparation-guide_template.md)：只提示作者补充某类任务的领域背景、目标/观察选择及无法直接从代码判断的实验方法；指南用Define objectives and observations、Define the modification scope等标题指导人编写领域要求，不复刻最终任务标题；修改范围使用列表，不包含框架工具名或存储细节。通用代码检查、验证和任务生成由skill负责，不要求指南逐项重述；不绑定某个repo或commit。
 
@@ -252,7 +252,7 @@ Pi原生JSONL是上下文唯一持久来源。默认不创建额外Researcher快
 
 LLMScheduler 限制实际模型请求，覆盖三个角色、摘要和它们的 pi-subagents 请求。按 Research 和角色来源公平排队，不抢占已开始的请求。长 Bash 和等待 Subagent 不占 LLM 名额；Worker 容量和接受预算按任务限制独立计算。
 
-硬件分配由自然语言任务管理：领域准备指南指导准备 skill 确认资源，写入 research.md；Researcher 在 assignment 中指定设备/线程等，Worker 通过 Bash 落实。删除 ResourceAllocator、CPU/GPU 发现与租约、自动 CUDA 注入。保留 max_parallel_evaluations、evaluation_timeout_seconds、max_repairs 的可选任务限制，不加入 CPU/GPU 字段。
+硬件分配由自然语言任务管理：领域准备指南指导准备 skill 确认资源，写入 research.md；Researcher 在 assignment 中指定设备/线程等，Worker 通过 Bash 落实。删除 ResourceAllocator、CPU/GPU 发现与租约、自动 CUDA 注入。保留 max_parallel_evaluations、evaluation_timeout_seconds 的可选任务限制，不加入 CPU/GPU 字段。
 
 运行层仍负责正式执行的编号、输出路径、PID/进程身份、退出状态和清理。不确定退出状态保留为 unknown，不以资源租约代替进程事实。
 
@@ -321,7 +321,7 @@ Reviewer在Worker实现完成后，才从派发时固定历史初始化并压缩
 
 - pass：保存与proposal及candidate代码/配置版本绑定的检查记录，保存该candidate的pass证据，让Worker继续工作。Worker随后通过普通bash/shell执行全量实验。此时实验尚未完成，不产生有效指标、不进入PF，仍占在途Worker名额；实验执行名额在正式shell开始前另行领取。
 - repair_required：原Worker按原proposal修复，再请求检查；先通过检查再做全量实验，不先花完整实验成本验证修复。
-- needs_decision或达到任务显式max_repairs后仍未通过：向Researcher报告阻碍，保留代码和证据；不默默跳过实现检查。
+- Reviewer返回needs_decision：向Researcher报告阻碍，保留代码和证据；repair_required允许Worker继续修复并重新申请审查，不按修复次数自动结束Worker。
 - Provider/网络失败：基础设施错误，有界重试，不等同实现失败。
 
 通过后若修改相关源码/配置，原pass失效，需对新candidate重新检查。全量运行失败后若仅重试相同代码且检查依据未变，可复用pass；若需要改代码，回到repair→reviewing→shell全量运行。
@@ -556,7 +556,7 @@ tests/                             # fixtures, integration, recovery, UI scenari
 | 阶段 | 交付内容 | 完成条件 |
 |---|---|---|
 | **M0：Pi与基础能力探针** | pnpm版本；跨cwd fork/compact、Researcher替换、Reviewer；显式资源/技能/pack；SQLite持久化与owner原子认领；三个角色原生Agent/Workflow、普通插件/context hook及宿主共存 | parent不变、cwd正确、Researcher重启不影响Worker及其助手；无重复插件加载或隐式安装；技能/模板/后台依赖可解析；前后台结果及resume正确进入队列，权限/usage/落盘经验证；不依赖私有API，无专用Explorer fallback |
-| **M0b：任务合同** | 项目／Worker上限／预算YAML与Markdown列表/命令块解析、project.base_commit等DTO映射、冻结、scope检查；英文skill与跨语言fixture | repo/base_commit有效、可选限制类型合法且正文完整才可启动；缺字段、相对repo、移动ref、重复YAML键/冲突章节/TODO拒绝；metric列表、deny优先、输出隔离正确，smoke与baseline分开 |
+| **M0b：任务合同** | 项目／Worker上限／预算YAML与Markdown列表/命令块解析、project.base_commit等DTO映射、冻结、scope检查；英文skill与跨语言fixture | repo/base_commit有效、可选限制类型合法且正文完整才可启动；缺字段、相对repo、移动ref、重复YAML键/冲突章节拒绝；准备skill检查未决内容；metric列表、deny优先、输出隔离正确，smoke与baseline分开 |
 | **M1：持久运行骨架** | research/worker/attempt schema、SQLite事务、Git worktree、runner、持久inbox、可选预算和pause；先用 fake agents | 故障注入后不丢结果、不重复启动同一 attempt；停止/预算竞争下没有越权启动；可从历史 commit 重建worktree |
 | **M2：真实研究闭环** | Researcher/Worker、事前Reviewer、普通shell全量运行、结果提交、launch/frontier及异步回报 | 检查失败不跑全量；pass后Worker直接shell执行；提交后不再启动Reviewer；短任务完成可产生child，长任务继续 |
 | **M3：继承与检查完整性** | inheritance compact、固定历史来源的Reviewer、repair、shell记录与candidate关联、交接及状态重建 | 事前pass只允许对应代码；改代码重新检查；Researcher后续变化不影响该次检查；shell结果不会绑定到另一版本 |

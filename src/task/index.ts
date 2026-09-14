@@ -36,10 +36,8 @@ const positiveInteger = new Set([
   "max_proposals",
   "max_parallel_evaluations",
 ]);
-const nonnegativeInteger = new Set(["max_repairs"]);
 const limitNames = [
   ...positiveInteger,
-  ...nonnegativeInteger,
   "max_walltime",
   "evaluation_timeout_seconds",
 ];
@@ -293,6 +291,8 @@ function evaluation(
     fail(
       "Method must contain exactly one labeled Full experiment command code block",
     );
+  if (/^Shell command that runs\b/i.test(commands[0]!))
+    fail("Full experiment command still contains the template instruction");
   const working_directory = uniqueLabel(method, "Working directory") ?? ".";
   if (working_directory !== ".") validateScopePattern(working_directory);
   if (/[\*?{}\[\]]/.test(working_directory))
@@ -424,15 +424,14 @@ export function parseTaskText(raw: string, file: string): TaskSpec {
       limits.max_walltime = parseWalltime(value);
       continue;
     }
-    const zero = nonnegativeInteger.has(name);
     if (
       typeof value !== "number" ||
       !Number.isFinite(value) ||
-      (zero ? value < 0 : value <= 0) ||
-      ((positiveInteger.has(name) || zero) && !Number.isSafeInteger(value))
+      value <= 0 ||
+      (positiveInteger.has(name) && !Number.isSafeInteger(value))
     )
       fail(
-        `invalid ${name}: expected ${zero ? "nonnegative" : "positive"} ${name.endsWith("seconds") ? "number" : "integer"} or null`,
+        `invalid ${name}: expected positive ${name.endsWith("seconds") ? "number" : "integer"} or null`,
       );
     limits[name] = value;
   }
@@ -443,13 +442,7 @@ export function parseTaskText(raw: string, file: string): TaskSpec {
     .map(text)
     .join("\n");
   if (
-    /\b(?:TODO|TBD|FIXME)\b|__REQUIRED_|\bTask title\b|Describe the problem, relevant background|State what you want to improve|State each objective and whether|State what may be changed in this project/i.test(
-      prose,
-    )
-  )
-    fail("unfinished task contains TODOs or authoring placeholders");
-  if (
-    /\b(?:max_workers|max_proposals|max_walltime|max_parallel_evaluations|evaluation_timeout_seconds|max_repairs)\s*:/i.test(
+    /\b(?:max_workers|max_proposals|max_walltime|max_parallel_evaluations|evaluation_timeout_seconds)\s*:/i.test(
       prose,
     )
   )
