@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest";
+import {
+  inspectPosixGroupListing,
+  inspectProcessGroup,
+} from "../src/resources/process-group.js";
+import { processIdentity } from "../src/util.js";
+
+describe("portable process inspection", () => {
+  it("recognizes live descendants after the group leader has disappeared", () => {
+    expect(inspectPosixGroupListing("201 200 S\n202 200 Z\n", 200)).toBe(
+      "alive",
+    );
+    expect(inspectPosixGroupListing("202 200 Z+\n203 300 S\n", 200)).toBe(
+      "exited",
+    );
+  });
+  it("does not treat malformed process listings as proof of exit", () => {
+    expect(inspectPosixGroupListing("unexpected output\n", 200)).toBe(
+      "unknown",
+    );
+    expect(inspectPosixGroupListing("", 200)).toBe("exited");
+  });
+  it("uses ps for the macOS adapter without depending on procfs", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
+    try {
+      Object.defineProperty(process, "platform", {
+        ...descriptor,
+        value: "darwin",
+      });
+      expect(await processIdentity(process.pid)).toMatch(/^darwin:/);
+      // A deliberately wrong creation identity must never authorize this PID.
+      expect(await inspectProcessGroup(process.pid, "another-process")).toBe(
+        "exited",
+      );
+    } finally {
+      Object.defineProperty(process, "platform", descriptor);
+    }
+  });
+});

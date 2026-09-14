@@ -1,0 +1,334 @@
+import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import {
+  readFile,
+  realpath,
+  lstat,
+  readlink,
+  mkdir,
+  access,
+} from "node:fs/promises";
+import { dirname, join, resolve, relative, sep } from "node:path";
+import type { Worker, TaskSpec } from "./protocol/index.js";
+import { hash, inside, fail, atomicWrite } from "./util.js";
+import { isAllowedPath } from "./task/scope.js";
+const exec = promisify(execFile);
+export async function git(cwd: string, args: string[]): Promise<string> {
+  return (
+    await exec("git", args, {
+      cwd,
+      maxBuffer: 32 * 1024 * 1024,
+      encoding: "utf8",
+    })
+  ).stdout;
+}
+export async function ensureExclude(repo: string): Promise<void> {
+  const dir = (
+    await git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+  ).trim();
+  const path = join(dir, "info", "exclude");
+  let old = "";
+  try {
+    old = await readFile(path, "utf8");
+  } catch {}
+  if (!old.split("\n").includes("/.evoresearch/"))
+    await atomicWrite(path, old + "\n/.evoresearch/\n");
+}
+export async function createWorktree(
+  task: TaskSpec,
+  worker: Worker,
+): Promise<void> {
+  await ensureExclude(task.repo);
+  await mkdir(dirname(worker.worktree), { recursive: true });
+  try {
+    await access(worker.worktree);
+    const actual = (
+      await git(worker.worktree, ["rev-parse", "--show-toplevel"])
+    ).trim();
+    const branch = (
+      await git(worker.worktree, ["symbolic-ref", "--short", "HEAD"])
+    ).trim();
+    if (
+      (await realpath(actual)) !== (await realpath(worker.worktree)) ||
+      branch !== worker.branch
+    )
+      fail("Existing worktree belongs to another worker");
+    return;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+  await git(task.repo, [
+    "worktree",
+    "add",
+    "-b",
+    worker.branch,
+    worker.worktree,
+    worker.parent_commit,
+  ]);
+}
+export async function safePath(
+  root: string,
+  path: string,
+  mustExist = true,
+): Promise<string> {
+  const target = resolve(root, path);
+  if (!inside(root, target)) fail("Path escapes workspace");
+  const rootReal = await realpath(root);
+  let current = rootReal;
+  for (const part of relative(resolve(root), target)
+    .split(sep)
+    .filter(Boolean)) {
+    const next = join(current, part);
+    let stat;
+    try {
+      stat = await lstat(next);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      if (mustExist) throw e;
+      return target;
+    }
+    if (stat.isSymbolicLink()) {
+      const destination = resolve(dirname(next), await readlink(next));
+      if (!inside(rootReal, destination)) fail("Symlink escapes workspace");
+      try {
+        current = await realpath(next);
+      } catch {
+        fail("Cannot verify dangling or cyclic symlink inside workspace");
+      }
+      if (!inside(rootReal, current)) fail("Symlink escapes workspace");
+    } else current = next;
+  }
+  if (mustExist) await lstat(target);
+  return target;
+}
+export async function readAt(
+  repo: string,
+  commit: string,
+  path: string,
+): Promise<string> {
+  if (
+    !/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(commit) ||
+    path.startsWith("/") ||
+    path.split("/").includes("..")
+  )
+    fail("Invalid Git evidence reference");
+  return git(repo, ["show", commit + ":" + path]);
+}
+export async function head(cwd: string): Promise<string> {
+  return (await git(cwd, ["rev-parse", "HEAD"])).trim();
+}
+export async function validateCandidate(
+  task: TaskSpec,
+  w: Worker,
+  allowUncommitted = false,
+): Promise<{ commit: string; code_hash: string }> {
+  const commit = await head(w.worktree);
+  try {
+    await git(w.worktree, [
+      "merge-base",
+      "--is-ancestor",
+      w.parent_commit,
+      commit,
+    ]);
+  } catch {
+    fail("Candidate must descend from its fixed parent commit");
+  }
+  const parentChanged = new Set(
+    (
+      await git(w.worktree, [
+        "diff",
+        "--no-renames",
+        "--name-only",
+        "-z",
+        w.parent_commit,
+        ...(allowUncommitted ? [] : [commit]),
+        "--",
+      ])
+    )
+      .split("\0")
+      .filter(Boolean),
+  );
+  const changed = new Set<string>();
+  for (const base of [task.base_commit, w.parent_commit])
+    for (const p of (
+      await git(w.worktree, [
+        "diff",
+        "--no-renames",
+        "--name-only",
+        "-z",
+        base,
+        ...(allowUncommitted ? [] : [commit]),
+        "--",
+      ])
+    )
+      .split("\0")
+      .filter(Boolean))
+      changed.add(p);
+  const records = w.record_directory + "/";
+  for (const p of changed) {
+    if (p.startsWith(".evoresearch/")) fail("Research state cannot be edited");
+    if (
+      /^evo-[a-z2-7]{12}\//.test(p) &&
+      !p.startsWith(records) &&
+      parentChanged.has(p)
+    )
+      fail("Ancestor records are immutable: " + p);
+    if (!isAllowedPath(p, task.scope)) fail("Change outside task scope: " + p);
+    try {
+      await safePath(w.worktree, p);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+  }
+  const tree = (await git(w.worktree, ["ls-tree", "-r", "-z", commit]))
+    .split("\0")
+    .filter(Boolean);
+  for (const entry of tree) {
+    const filename = entry.slice(entry.indexOf("\t") + 1);
+    if (entry.startsWith("160000 ") && changed.has(filename))
+      fail(
+        "Changed submodules require an explicit supported evaluation adapter: " +
+          filename,
+      );
+  }
+  const dirty = (
+    await git(w.worktree, ["diff", "--name-only", "-z", "HEAD", "--"])
+  )
+    .split("\0")
+    .filter(Boolean);
+  const ignored = (
+    await git(w.worktree, [
+      "ls-files",
+      "--others",
+      "--ignored",
+      "--exclude-standard",
+      "-z",
+    ])
+  )
+    .split("\0")
+    .filter(Boolean);
+  for (const p of ignored)
+    if (!p.startsWith(records) && isAllowedPath(p, task.scope))
+      fail("Ignored editable source is not committed: " + p);
+  const untracked = (
+    await git(w.worktree, ["ls-files", "--others", "--exclude-standard", "-z"])
+  )
+    .split("\0")
+    .filter(Boolean);
+  for (const p of [...dirty, ...untracked]) {
+    if (
+      !allowUncommitted &&
+      (!p.startsWith(records) || p === records + "assignment.md")
+    )
+      fail("Commit implementation before execution: " + p);
+    if (p.startsWith(".evoresearch/") || !isAllowedPath(p, task.scope))
+      fail("Change outside task scope: " + p);
+    if (/^evo-[a-z2-7]{12}\//.test(p) && !p.startsWith(records))
+      fail("Ancestor records are immutable: " + p);
+    try {
+      await safePath(w.worktree, p);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+  }
+  const entries = new Map(
+    tree.map((entry) => {
+      const tab = entry.indexOf("\t");
+      return [entry.slice(tab + 1), entry.slice(0, tab)];
+    }),
+  );
+  // Hash actual files even if Git's index hides edits via assume-unchanged.
+  // The same Git blob identities make pre-commit review equal post-commit execution.
+  const hidden = (await git(w.worktree, ["ls-files", "-v", "-z"]))
+    .split("\0")
+    .filter((line) => /^[a-zS] /.test(line))
+    .map((line) => line.slice(2));
+  const paths = new Set([...dirty, ...untracked, ...hidden]);
+  for (const p of entries.keys()) if (p.startsWith(records)) entries.delete(p);
+  for (const p of paths) {
+    if (p.startsWith(records)) {
+      entries.delete(p);
+      continue;
+    }
+    const committed = entries.get(p);
+    let info;
+    try {
+      info = await lstat(join(w.worktree, p));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      if (!allowUncommitted)
+        fail("Commit implementation before execution: " + p);
+      if (!isAllowedPath(p, task.scope) || /^evo-[a-z2-7]{12}\//.test(p))
+        fail("Change outside task scope: " + p);
+      entries.delete(p);
+      continue;
+    }
+    if (committed?.startsWith("160000 ")) {
+      const changes = (await git(w.worktree, ["diff", "HEAD", "--", p])).trim();
+      if (changes)
+        fail(
+          "Changed submodules require an explicit supported evaluation adapter: " +
+            p,
+        );
+      continue;
+    }
+    if (!info.isFile() && !info.isSymbolicLink())
+      fail("Unsupported implementation file: " + p);
+    await safePath(w.worktree, p);
+    const mode = info.isSymbolicLink()
+      ? "120000"
+      : process.platform === "win32"
+        ? (committed?.slice(0, 6) ?? "100644")
+        : info.mode & 0o111
+          ? "100755"
+          : "100644";
+    const blob = info.isSymbolicLink()
+      ? undefined
+      : (await git(w.worktree, ["hash-object", "--path=" + p, "--", p])).trim();
+    const link = info.isSymbolicLink()
+      ? await readlink(join(w.worktree, p))
+      : undefined;
+    const oid =
+      blob ??
+      createHash(commit.length === 64 ? "sha256" : "sha1")
+        .update("blob " + Buffer.byteLength(link!) + "\0" + link)
+        .digest("hex");
+    const entry = mode + " blob " + oid;
+    if (entry !== committed) {
+      if (!allowUncommitted)
+        fail("Commit implementation before execution: " + p);
+      if (!isAllowedPath(p, task.scope))
+        fail("Change outside task scope: " + p);
+      if (/^evo-[a-z2-7]{12}\//.test(p))
+        fail("Ancestor records are immutable: " + p);
+    }
+    entries.set(p, entry);
+  }
+  const fingerprint = [...entries].map(([p, entry]) => entry + "\t" + p).sort();
+  return { commit, code_hash: hash(fingerprint.join("\0")) };
+}
+export async function committedRecord(
+  task: TaskSpec,
+  w: Worker,
+  filename: "assignment.md" | "report.md" | "result.json",
+): Promise<{ commit: string; text: string }> {
+  const path = w.record_directory + "/" + filename;
+  await safePath(w.worktree, path);
+  const commit = await head(w.worktree);
+  const text = await readAt(task.repo, commit, path);
+  // Compare Git content after checkout/clean conversions (for example CRLF).
+  // hash-object reads the actual file even when the index says assume-unchanged.
+  const [actual, committed] = await Promise.all([
+    git(w.worktree, [
+      "hash-object",
+      "--path=" + path,
+      "--",
+      resolve(w.worktree, path),
+    ]),
+    git(task.repo, ["rev-parse", commit + ":" + path]),
+  ]);
+  if (actual.trim() !== committed.trim())
+    fail("Commit " + filename + " before completion");
+  return { commit, text };
+}

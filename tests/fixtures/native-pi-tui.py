@@ -1,0 +1,90 @@
+"""Exercise the real Pi CLI through a PTY; no LLM requests or TUI mocks."""
+import fcntl
+import json
+import os
+import pty
+import re
+import select
+import signal
+import struct
+import subprocess
+import sys
+import termios
+import time
+
+node, cli, extension, project, trace = sys.argv[1:]
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 140, 0, 0))
+child = subprocess.Popen(
+    [node, cli, "--offline", "-e", extension], cwd=project,
+    stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+)
+os.close(slave)
+output = ""
+ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
+
+
+def pump():
+    global output
+    if select.select([master], [], [], 0.05)[0]:
+        chunk = os.read(master, 65536)
+        if b"\x1b[6n" in chunk:
+            os.write(master, b"\x1b[1;1R")
+        output += chunk.decode("utf8", errors="replace")
+    if child.poll() is not None:
+        raise RuntimeError("Pi exited: " + str(child.returncode))
+
+
+def events():
+    try:
+        with open(trace) as file:
+            return [json.loads(line) for line in file if line.endswith("\n")]
+    except FileNotFoundError:
+        return []
+
+
+def wait(predicate):
+    deadline = time.monotonic() + 15
+    while not predicate():
+        if time.monotonic() > deadline:
+            raise RuntimeError("Timed out waiting for Pi TUI")
+        pump()
+
+
+def send(text):
+    os.write(master, text.encode())
+
+
+try:
+    wait(lambda: "USER-PLUGIN-WIDGET" in ansi.sub("", output))
+    send("/outside\r")
+    wait(lambda: len(events()) == 1)
+    send("/evoresearch attach abcdefghijkl\r")
+    wait(lambda: "Workers 0" in ansi.sub("", output))
+    send("/evoresearch\r")
+    wait(lambda: "[1 Population]" in ansi.sub("", output))
+    send("\x1bOQ")  # F2: Researcher
+    wait(lambda: "Researcher · queue" in ansi.sub("", output))
+    send("\x1b")  # Return to the ordinary Pi editor.
+    # Wait past Pi's Escape-prefix disambiguation, while continuing to drain output.
+    end = time.monotonic() + 0.2
+    while time.monotonic() < end:
+        pump()
+    send("/outside\r")
+    wait(lambda: len(events()) == 2)
+    send("/evoresearch detach\r")
+    wait(lambda: "Disconnected. Background research continues." in ansi.sub("", output))
+    send("/outside\r")
+    wait(lambda: len(events()) == 3)
+    print(json.dumps({"events": events(), "population": True, "researcher": True}))
+except Exception:
+    sys.stderr.write(ansi.sub("", output)[-18000:])
+    raise
+finally:
+    os.killpg(child.pid, signal.SIGTERM)
+    try:
+        child.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        os.killpg(child.pid, signal.SIGKILL)
+        child.wait()
+    os.close(master)

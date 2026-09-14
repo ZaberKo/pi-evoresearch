@@ -1,0 +1,374 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as fileSystem from "node:fs/promises";
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, open: vi.fn(actual.open) };
+});
+import {
+  mkdtempSync,
+  mkdirSync,
+  existsSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { Store } from "../src/store/index.js";
+import { researchBashOperations } from "../src/runner/shell.js";
+import { mergeConfig } from "../src/config/index.js";
+import type {
+  Research,
+  Worker,
+  TaskSpec,
+  TaskLimits,
+  Evaluation,
+} from "../src/protocol/index.js";
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+});
+function fixture(
+  options: {
+    replyRegistration?: boolean;
+    replyBegin?: boolean;
+    setup?: string[];
+    passEnvironment?: string[];
+    inputs?: TaskSpec["evaluation"]["inputs"];
+    rejectedMetrics?: string;
+  } = {},
+) {
+  const root = mkdtempSync(join(tmpdir(), "evo-shell-")),
+    store = new Store(join(root, "state.db"));
+  const limits: TaskLimits = {
+    max_workers: null,
+    max_proposals: null,
+    max_walltime: null,
+    max_parallel_evaluations: null,
+    evaluation_timeout_seconds: 2,
+    max_repairs: null,
+  };
+  const task = {
+    repo: root,
+    primary: [],
+    limits,
+    evaluation: {
+      command: "printf experiment",
+      working_directory: ".",
+      setup_commands: options.setup ?? [],
+      pass_environment: options.passEnvironment ?? [],
+      inputs: options.inputs ?? [],
+    },
+  } as unknown as TaskSpec;
+  const research: Research = {
+    research_id: "research",
+    directory: root,
+    task,
+    config: mergeConfig(),
+    status: "running",
+    pause_reason: null,
+    created_at: 1,
+    state_seq: 0,
+    accepted_proposals: 0,
+    researcher_epoch: 1,
+    researcher_session: null,
+    researcher_status: "idle",
+    limits,
+    address: null,
+    instance_id: "instance",
+    owner_pid: null,
+    owner_start: null,
+    last_error: null,
+  };
+  store.createResearch(research);
+  const worker = {
+    worker_id: "worker",
+    research_id: "research",
+    worktree: root,
+  } as Worker;
+  mkdirSync(join(root, "evo-worker"));
+  const outputDirectory = join(root, "evo-worker", "run-1");
+  const evaluation = {
+    evaluation_id: "evaluation",
+    worker_id: "worker",
+    research_id: "research",
+    output_directory: outputDirectory,
+    log_path: join(outputDirectory, "execution.log"),
+    status: "starting",
+  } as Evaluation;
+  const methods: string[] = [],
+    args: Record<string, unknown>[] = [];
+  const handled = new Set<string>();
+  const timer = setInterval(() => {
+    for (const item of store.pending("research", "supervisor")) {
+      if (handled.has(item.id)) continue;
+      if (item.method === "begin_evaluation" && options.replyBegin === false)
+        continue;
+      if (
+        item.method === "evaluation_process" &&
+        options.replyRegistration === false
+      )
+        continue;
+      handled.add(item.id);
+      methods.push(item.method);
+      args.push(JSON.parse(item.args));
+      store.finish(
+        item.id,
+        item.method === "begin_evaluation"
+          ? { result: evaluation }
+          : item.method === "finish_evaluation"
+            ? {
+                result: {
+                  ...evaluation,
+                  status: options.rejectedMetrics ? "failed" : "succeeded",
+                  error: options.rejectedMetrics ?? null,
+                },
+              }
+            : {},
+      );
+    }
+  }, 5);
+  cleanups.push(() => {
+    clearInterval(timer);
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const operations = researchBashOperations(
+    store,
+    "research",
+    worker,
+    { role: "worker", worker_id: "worker", epoch: 1, token: "token" },
+    { controlTimeoutMs: 200, killGraceMs: 30 },
+  );
+  return { root, store, operations, methods, args, evaluation };
+}
+describe("ordinary bash with durable full-experiment registration", () => {
+  it("closes the execution log even when fsync fails", async () => {
+    const { root, operations, evaluation } = fixture();
+    const original = fileSystem.open;
+    let opened: Awaited<ReturnType<typeof fileSystem.open>> | undefined;
+    let close: ReturnType<typeof vi.spyOn> | undefined;
+    const intercept = vi
+      .spyOn(fileSystem, "open")
+      .mockImplementation(async (...args) => {
+        const file = await original(...args);
+        if (args[0] === evaluation.log_path) {
+          opened = file;
+          close = vi.spyOn(file, "close");
+          vi.spyOn(file, "sync").mockRejectedValue(
+            new Error("Execution log fsync failed"),
+          );
+        }
+        return file;
+      });
+    try {
+      await expect(
+        operations.exec("# evoresearch: full\nprintf evidence", root, {
+          env: { LC_ALL: "C" },
+          onData() {},
+        }),
+      ).rejects.toThrow("Execution log fsync failed");
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      intercept.mockRestore();
+      vi.restoreAllMocks();
+      await opened?.close();
+    }
+  });
+
+  it("runs a short full command only after registration, captures logs and consumes no LLM slot", async () => {
+    const { root, store, operations, methods, evaluation } = fixture();
+    let text = "";
+    const result = await operations.exec(
+      "# evoresearch: full\nprintf result",
+      root,
+      { env: { LC_ALL: "C" }, onData: (chunk) => (text += chunk) },
+    );
+    expect(result.exitCode).toBe(0);
+    expect(text).toBe("result");
+    expect(readFileSync(evaluation.log_path, "utf8")).toBe("result");
+    expect(methods).toEqual([
+      "begin_evaluation",
+      "evaluation_process",
+      "finish_evaluation",
+    ]);
+    expect(
+      store.db.prepare("SELECT COUNT(*) AS n FROM requests").get(),
+    ).toEqual({ n: 0 });
+  });
+  it("reports rejected metrics after OS success without submitting a second completion", async () => {
+    const { root, operations, store } = fixture({
+      rejectedMetrics: "metrics.json is missing",
+    });
+    let text = "";
+    await expect(
+      operations.exec("# evoresearch: full\nprintf finished", root, {
+        env: { LC_ALL: "C" },
+        onData: (chunk) => (text += chunk),
+      }),
+    ).rejects.toThrow("code 0, but the framework rejected");
+    expect(text).toContain("metrics.json is missing");
+    const rows = store.db
+      .prepare("SELECT args FROM mailbox WHERE method='finish_evaluation'")
+      .all() as { args: string }[];
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0]!.args).exit_code).toBe(0);
+  });
+  it("records nonzero exits and preserves shell stderr", async () => {
+    const { root, operations, args } = fixture();
+    let text = "";
+    const result = await operations.exec(
+      "# evoresearch: full\nprintf failed >&2; exit 7",
+      root,
+      { env: { LC_ALL: "C" }, onData: (chunk) => (text += chunk) },
+    );
+    expect(result.exitCode).toBe(7);
+    expect(text).toContain("failed");
+    expect(args.at(-1)).toMatchObject({
+      exit_code: 7,
+      error: "Shell exited unsuccessfully",
+    });
+  });
+  it("never launches an already cancelled ordinary command", async () => {
+    const { root, operations } = fixture();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      operations.exec("touch must-not-exist", root, {
+        signal: controller.signal,
+        onData() {},
+      }),
+    ).rejects.toThrow("aborted");
+    expect(existsSync(join(root, "must-not-exist"))).toBe(false);
+  });
+  it("cancels a running experiment and persists its unfinished completion report", async () => {
+    const { root, operations, store } = fixture();
+    const controller = new AbortController();
+    const promise = operations.exec("# evoresearch: full\nsleep 10", root, {
+      signal: controller.signal,
+      onData() {},
+    });
+    setTimeout(() => controller.abort(), 170);
+    await expect(promise).rejects.toThrow("aborted");
+    expect(
+      store.db
+        .prepare("SELECT args FROM mailbox WHERE method='finish_evaluation'")
+        .all().length,
+    ).toBeGreaterThan(0);
+  });
+  it("does not execute the experiment when Supervisor registration is unavailable", async () => {
+    const { root, operations, store } = fixture({ replyRegistration: false });
+    await expect(
+      operations.exec("# evoresearch: full\ntouch forbidden-start", root, {
+        onData() {},
+      }),
+    ).rejects.toThrow();
+    expect(existsSync(join(root, "forbidden-start"))).toBe(false);
+    const rows = store.db
+      .prepare("SELECT args FROM mailbox WHERE method='finish_evaluation'")
+      .all() as { args: string }[];
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0]!.args).proof).toEqual({ never_started: true });
+  });
+  it("persists cancellation against a begin request whose acceptance is still unknown", async () => {
+    const { root, operations, store } = fixture({ replyBegin: false });
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 30);
+    await expect(
+      operations.exec("# evoresearch: full\nprintf never", root, {
+        signal: controller.signal,
+        onData() {},
+      }),
+    ).rejects.toThrow("aborted");
+    const rows = store.db
+      .prepare("SELECT method,args FROM mailbox ORDER BY created_at")
+      .all() as { method: string; args: string }[];
+    expect(rows.map((row) => row.method)).toEqual([
+      "begin_evaluation",
+      "cancel_evaluation_request",
+    ]);
+    expect(JSON.parse(rows[1]!.args).begin_request_id).toBeTruthy();
+  });
+  it("requires declared setup and environment before accepting a full experiment", async () => {
+    const { root, operations, methods } = fixture({
+      setup: ["printf setup"],
+      passEnvironment: ["EVORESEARCH_TEST_REQUIRED"],
+    });
+    await expect(
+      operations.exec("# evoresearch: full\nprintf result", root, {
+        onData() {},
+      }),
+    ).rejects.toThrow("setup");
+    await operations.exec("printf setup", root, { onData() {} });
+    await expect(
+      operations.exec("# evoresearch: full\nprintf result", root, {
+        onData() {},
+      }),
+    ).rejects.toThrow("environment");
+    expect(methods).toEqual([]);
+    expect(
+      (
+        await operations.exec("# evoresearch: full\nprintf result", root, {
+          env: { EVORESEARCH_TEST_REQUIRED: "value" },
+          onData() {},
+        })
+      ).exitCode,
+    ).toBe(0);
+  });
+  it("refuses to invent an input baseline at execution time", async () => {
+    const { root, operations, methods } = fixture({
+      inputs: [{ name: "dataset", path: "/missing/input" }],
+    });
+    await expect(
+      operations.exec("# evoresearch: full\nprintf result", root, {
+        onData() {},
+      }),
+    ).rejects.toThrow("captured input fingerprints");
+    expect(methods).toEqual([]);
+  });
+  it("bounds a long ordinary shell call without allocating experiment or LLM resources", async () => {
+    const { root, operations, methods, store } = fixture();
+    await expect(
+      operations.exec("sleep 10", root, { timeout: 0.05, onData() {} }),
+    ).rejects.toThrow("timeout:0.05");
+    expect(methods).toEqual([]);
+    expect(
+      store.db.prepare("SELECT COUNT(*) AS n FROM requests").get(),
+    ).toEqual({ n: 0 });
+  });
+
+  it("waits for redirected background work before reporting a full experiment complete", async () => {
+    const { root, operations } = fixture();
+    await operations.exec(
+      "# evoresearch: full\n(sleep 0.2; printf done > background-done) >/dev/null 2>&1 &",
+      root,
+      { onData() {} },
+    );
+    expect(existsSync(join(root, "background-done"))).toBe(true);
+  });
+  it("kills TERM-resistant descendants even when the shell leader closes first", async () => {
+    const { root, operations } = fixture();
+    let descendant = 0;
+    cleanups.push(() => {
+      if (descendant) {
+        try {
+          process.kill(descendant, "SIGKILL");
+        } catch {}
+      }
+    });
+    await expect(
+      operations.exec(
+        "(trap '' TERM; printf ready > background-ready; while :; do sleep 1; done) >/dev/null 2>&1 & echo $! > background-pid; sleep 10",
+        root,
+        { timeout: 0.2, onData() {} },
+      ),
+    ).rejects.toThrow("timeout:0.2");
+    descendant = Number(readFileSync(join(root, "background-pid"), "utf8"));
+    expect(existsSync(join(root, "background-ready"))).toBe(true);
+    let state = "exited";
+    try {
+      const stat = readFileSync("/proc/" + descendant + "/stat", "utf8");
+      state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]!;
+    } catch {}
+    expect(["exited", "Z", "X"]).toContain(state);
+  });
+});

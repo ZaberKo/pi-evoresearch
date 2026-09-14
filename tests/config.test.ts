@@ -1,0 +1,96 @@
+import { describe, it, expect, afterEach } from "vitest";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import path from "node:path";
+import { tmpdir } from "node:os";
+import {
+  parseConfig,
+  mergeConfig,
+  resolveConfig,
+} from "../src/config/index.js";
+const dirs: string[] = [];
+afterEach(async () => {
+  await Promise.all(
+    dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })),
+  );
+});
+describe("framework configuration", () => {
+  it("merges individual role/context fields while preserving the shared cap", () => {
+    const result = mergeConfig(
+      {
+        llm: { max_concurrent_requests: 3 },
+        roles: { worker: { model: "provider/model", thinking: "high" } },
+        context: { researcher: { summary_tokens: 2000 } },
+      },
+      {
+        llm: { max_concurrent_requests: 9 },
+        roles: { worker: { thinking: "low" } },
+        context: { researcher: { compact_at: 0.6 } },
+      },
+    );
+    expect(result.effective.llm.max_concurrent_requests).toBe(3);
+    expect(result.global_limit).toBe(3);
+    expect(result.research_limit).toBe(9);
+    expect(result.effective.roles.worker).toEqual({
+      model: "provider/model",
+      thinking: "low",
+    });
+    expect(result.effective.context.researcher).toEqual({
+      summary_tokens: 2000,
+      compact_at: 0.6,
+      keep_recent_tokens: 20000,
+    });
+  });
+  it("applies no per-research reservation when the project cap is omitted", () => {
+    expect(mergeConfig().research_limit).toBeNull();
+    expect(
+      mergeConfig(
+        { llm: { max_concurrent_requests: 8 } },
+        { llm: { max_concurrent_requests: 2 } },
+      ).effective.llm.max_concurrent_requests,
+    ).toBe(2);
+  });
+  it.each([
+    { workers: { max_active: 8 } },
+    { review: { max_active: 2 } },
+    { evaluation: { timeout_seconds: 3600 } },
+    { budget: { max_proposals: 9 } },
+    { roles: { researcher: { model: "just-model" } } },
+    { roles: { worker: { thinking: "unlimited" } } },
+    { llm: { max_concurrent_requests: 0 } },
+    { llm: { max_concurrent_requests: 1.5 } },
+    { llm: { max_concurrent_requests: Infinity } },
+    { context: { researcher: { compact_at: 1 } } },
+    { context: { worker_inheritance: { summary_tokens: 0 } } },
+    { roles: { verifier: {} } },
+  ])("rejects invalid config %j", (value) => {
+    expect(() => parseConfig(value)).toThrow();
+  });
+  it("reads only global and canonical project locations and records exact sources", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "evoresearch-config-"));
+    dirs.push(root);
+    const repo = path.join(root, "repo"),
+      agent = path.join(root, "agent");
+    await mkdir(path.join(repo, ".pi"), { recursive: true });
+    await mkdir(path.join(agent, "evoresearch"), { recursive: true });
+    await writeFile(
+      path.join(agent, "evoresearch/config.json"),
+      JSON.stringify({ llm: { max_concurrent_requests: 6 } }),
+    );
+    await writeFile(
+      path.join(repo, ".pi/evoresearch.json"),
+      JSON.stringify({ roles: { reviewer: { thinking: "high" } } }),
+    );
+    const resolved = await resolveConfig(repo, agent);
+    expect(resolved.sources.map((v) => v.scope)).toEqual(["global", "project"]);
+    expect(resolved.sources.every((v) => v.hash.length === 64)).toBe(true);
+    expect(resolved.effective.roles.reviewer.thinking).toBe("high");
+    expect(resolved.global_limit).toBe(6);
+  });
+  it("returns independent mutable values without corrupting defaults", () => {
+    const first = mergeConfig();
+    first.effective.context.researcher.summary_tokens = 1;
+    expect(mergeConfig().effective.context.researcher.summary_tokens).toBe(
+      12000,
+    );
+  });
+});

@@ -1,0 +1,199 @@
+import { test, expect } from "@playwright/test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { Store } from "../src/store/index.js";
+import { ResearchService } from "../src/supervisor/service.js";
+import { startServer } from "../src/server/index.js";
+import { mergeConfig } from "../src/config/index.js";
+import type { Research, TaskLimits, TaskSpec } from "../src/protocol/index.js";
+async function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "evo-browser-audit-")),
+    store = new Store(join(root, "state.db"));
+  const limits: TaskLimits = {
+    max_workers: null,
+    max_proposals: null,
+    max_walltime: null,
+    max_parallel_evaluations: null,
+    evaluation_timeout_seconds: null,
+    max_repairs: null,
+  };
+  const research: Research = {
+    research_id: "auditresearch",
+    directory: root,
+    task: {
+      repo: root,
+      title: "Connection audit",
+      goal: "Keep the dashboard attached",
+      base_commit: "a".repeat(40),
+      primary: [{ key: "loss", direction: "min", description: "Loss" }],
+      auxiliary: [],
+      limits,
+    } as unknown as TaskSpec,
+    config: mergeConfig(),
+    status: "running",
+    pause_reason: null,
+    created_at: Date.now(),
+    state_seq: 0,
+    accepted_proposals: 0,
+    researcher_epoch: 1,
+    researcher_session: null,
+    researcher_status: "idle",
+    limits,
+    address: null,
+    instance_id: "audit-instance",
+    owner_pid: null,
+    owner_start: null,
+    last_error: null,
+  };
+  store.createResearch(research);
+  const service = new ResearchService(store, research.research_id);
+  const server = await startServer(store, service, {
+    webDirectory: resolve("dist/web"),
+  });
+  return {
+    service,
+    url:
+      server.address +
+      "/?research=" +
+      research.research_id +
+      "#token=" +
+      store.issueToken(research.research_id, "admin"),
+    async close() {
+      await server.close();
+      store.close();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+test("recovers after the first connection handshake has a transient network failure", async ({
+  page,
+}) => {
+  const f = await fixture();
+  let metaRequests = 0;
+  try {
+    await page.route("**/api/meta", (route) =>
+      ++metaRequests === 1 ? route.abort("connectionfailed") : route.continue(),
+    );
+    await page.goto(f.url);
+    await expect(
+      page.getByText("Supervisor connected", { exact: true }),
+    ).toBeVisible({ timeout: 8000 });
+    expect(metaRequests).toBeGreaterThanOrEqual(2);
+  } finally {
+    await page.close();
+    await f.close();
+  }
+});
+test("keeps retrying if the first reconnect handshake also fails", async ({
+  page,
+}) => {
+  const f = await fixture();
+  let metaRequests = 0,
+    streams = 0;
+  try {
+    await page.route("**/api/meta", (route) =>
+      ++metaRequests === 2 ? route.abort("connectionfailed") : route.continue(),
+    );
+    await page.route("**/api/events?*", (route) =>
+      ++streams === 1 ? route.abort("connectionfailed") : route.continue(),
+    );
+    await page.goto(f.url);
+    await expect(
+      page.getByText("Supervisor connected", { exact: true }),
+    ).toBeVisible({ timeout: 10000 });
+    expect(metaRequests).toBeGreaterThanOrEqual(3);
+  } finally {
+    await page.close();
+    await f.close();
+  }
+});
+
+test("retries bootstrap authentication after a temporary transport failure", async ({
+  page,
+}) => {
+  const f = await fixture();
+  let loginRequests = 0;
+  try {
+    await page.route("**/api/session", (route) =>
+      ++loginRequests === 1
+        ? route.abort("connectionfailed")
+        : route.continue(),
+    );
+    await page.goto(f.url);
+    await expect(
+      page.getByText("Supervisor connected", { exact: true }),
+    ).toBeVisible({ timeout: 8000 });
+    expect(loginRequests).toBe(2);
+    expect(new URL(page.url()).hash).toBe("");
+  } finally {
+    await page.close();
+    await f.close();
+  }
+});
+test("recovers live updates when an event-triggered snapshot returns a temporary server error", async ({
+  page,
+}) => {
+  const f = await fixture();
+  let snapshotRequests = 0;
+  try {
+    await page.route("**/api/snapshot", (route) =>
+      ++snapshotRequests === 2
+        ? route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({ error: "Temporarily unavailable" }),
+          })
+        : route.continue(),
+    );
+    await page.goto(f.url);
+    await expect(
+      page.getByText("Supervisor connected", { exact: true }),
+    ).toBeVisible();
+    f.service.message("A recovered observation", "queue", "audit-observation");
+    await expect(page.getByRole("alert")).toContainText(
+      "Temporarily unavailable",
+    );
+    await expect(
+      page.getByText("Supervisor connected", { exact: true }),
+    ).toBeVisible({ timeout: 8000 });
+    await page.getByRole("button", { name: "Inbox", exact: false }).click();
+    await expect(
+      page.getByText("A recovered observation", { exact: true }),
+    ).toBeVisible();
+    expect(snapshotRequests).toBeGreaterThanOrEqual(3);
+  } finally {
+    await page.close();
+    await f.close();
+  }
+});
+
+test("refreshes a burst of research changes from one latest-sequence notification", async ({
+  page,
+}) => {
+  const f = await fixture();
+  let snapshotRequests = 0;
+  try {
+    await page.route("**/api/snapshot", (route) => {
+      snapshotRequests++;
+      return route.continue();
+    });
+    await page.goto(f.url);
+    await expect(
+      page.getByText("Supervisor connected", { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Inbox", exact: false }).click();
+    for (let i = 0; i < 40; i++)
+      f.service.message("Batch observation " + i, "queue", "batch-" + i);
+    await expect(
+      page.getByText("Batch observation 0", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Batch observation 39", { exact: true }),
+    ).toBeVisible();
+    expect(snapshotRequests).toBe(2);
+  } finally {
+    await page.close();
+    await f.close();
+  }
+});

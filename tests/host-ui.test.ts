@@ -1,0 +1,359 @@
+import { describe, expect, it, vi, afterEach } from "vitest";
+import {
+  DefaultResourceLoader,
+  initTheme,
+  type ExtensionAPI,
+  type KeybindingsManager,
+  type RegisteredCommand,
+  type Theme,
+  type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import {
+  TuiMainScreen,
+  CombinedAutocompleteProvider,
+  KeybindingsManager as TuiKeybindingsManager,
+  TUI_KEYBINDINGS,
+  Text,
+  visibleWidth,
+  type Terminal,
+} from "@earendil-works/pi-tui";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import host, {
+  parseArguments,
+  ResearchPanel,
+  researchSummary,
+} from "../src/host.js";
+import { ConversationView } from "../src/ui/conversation.js";
+import type { Connection } from "../src/client.js";
+import type { Snapshot } from "../src/protocol/index.js";
+import * as embedded from "../src/supervisor/embedded.js";
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+function terminal(): Terminal {
+  return {
+    columns: 120,
+    rows: 35,
+    kittyProtocolActive: false,
+    start() {},
+    stop() {},
+    async drainInput() {},
+    write() {},
+    moveBy() {},
+    hideCursor() {},
+    showCursor() {},
+    clearLine() {},
+    clearFromCursor() {},
+    clearScreen() {},
+    setTitle() {},
+    setProgress() {},
+  };
+}
+const fixture = {
+  research: {
+    research_id: "research",
+    task: {
+      title: "A research",
+      goal: "Improve",
+      base_commit: "abc",
+      primary: [],
+      repo: "/tmp",
+    },
+    directory: "/tmp",
+    limits: {
+      max_workers: null,
+      max_proposals: null,
+      max_walltime: null,
+    },
+    status: "running",
+    accepted_proposals: 0,
+    config: { effective: {}, sources: [] },
+  },
+  workers: [],
+  evaluations: [],
+  reviews: [],
+  messages: [],
+  as_of_seq: 1,
+  llm: { active: 1, queued: 2, limit: 4 },
+} as unknown as Snapshot;
+describe("Pi host integration", () => {
+  it("parses quoted task paths without shell execution", () => {
+    expect(parseArguments('start "/repo with spaces/research.md"')).toEqual([
+      "start",
+      "/repo with spaces/research.md",
+    ]);
+    expect(parseArguments("check '$(touch /tmp/evil)'")).toEqual([
+      "check",
+      "$(touch /tmp/evil)",
+    ]);
+    expect(() => parseArguments('start "unfinished')).toThrow();
+  });
+  it("registers one slash command without intercepting normal Pi user input", () => {
+    const commands = new Map<
+        string,
+        Omit<RegisteredCommand, "name" | "sourceInfo">
+      >(),
+      events: string[] = [];
+    host({
+      registerCommand: (
+        name: string,
+        command: Omit<RegisteredCommand, "name" | "sourceInfo">,
+      ) => commands.set(name, command),
+      on: (name: string) => events.push(name),
+    } as unknown as ExtensionAPI);
+    expect([...commands.keys()]).toEqual(["evoresearch"]);
+    expect(events).not.toContain("input");
+    expect(commands.get("evoresearch")!.getArgumentCompletions!("sta")).toEqual(
+      [{ value: "start", label: "start" }],
+    );
+  });
+  it("renders native assistant and tool components at narrow and wide terminal widths", () => {
+    initTheme("dark", false);
+    const tui = new TuiMainScreen(terminal());
+    const response = fauxAssistantMessage([
+      { type: "text", text: "Implementation is ready." },
+      fauxToolCall("bash", { command: "echo verified" }, { id: "tool-1" }),
+    ]);
+    const view = new ConversationView(tui, "/tmp");
+    view.reset([
+      { message: { role: "user", content: "Check the assignment." } },
+      { message: response as unknown as Record<string, unknown> },
+      {
+        message: {
+          role: "toolResult",
+          toolCallId: "tool-1",
+          toolName: "bash",
+          content: [{ type: "text", text: "verified" }],
+          isError: false,
+        },
+      },
+    ]);
+    const components = view.components;
+    for (const width of [55, 120]) {
+      const lines = components.flatMap((c) => c.render(width));
+      expect(lines.join("\n")).toContain("Implementation");
+      expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
+    }
+    view.dispose();
+  });
+  it("uses the selected session's plugin tool renderer", () => {
+    initTheme("dark", false);
+    const renderer = vi.fn(() => new Text("PLUGIN-CUSTOM-RENDER", 0, 0));
+    const definition = {
+      name: "plugin_tool",
+      label: "Plugin tool",
+      renderCall: renderer,
+    } as unknown as ToolDefinition;
+    const response = fauxAssistantMessage([
+      fauxToolCall("plugin_tool", { query: "paper" }, { id: "plugin-1" }),
+    ]);
+    const view = new ConversationView(new TuiMainScreen(terminal()), "/tmp", {
+      tool: (name) => (name === "plugin_tool" ? definition : undefined),
+    });
+    view.reset([{ message: response as unknown as Record<string, unknown> }]);
+    expect(
+      view.components.flatMap((component) => component.render(100)).join("\n"),
+    ).toContain("PLUGIN-CUSTOM-RENDER");
+    expect(renderer).toHaveBeenCalled();
+    view.dispose();
+  });
+  it("quits owned researches only when the whole host quits, not on reload or session replacement", async () => {
+    const events = new Map<
+      string,
+      (event: { reason: string }) => Promise<void>
+    >();
+    const shutdown = vi
+      .spyOn(embedded, "shutdownOwnedResearches")
+      .mockResolvedValue(undefined);
+    host({
+      registerCommand() {},
+      on: (
+        name: string,
+        handler: (event: { reason: string }) => Promise<void>,
+      ) => events.set(name, handler),
+    } as unknown as ExtensionAPI);
+    const stop = events.get("session_shutdown")!;
+    for (const reason of ["reload", "new", "resume", "fork"])
+      await stop({ reason });
+    expect(shutdown).not.toHaveBeenCalled();
+    await stop({ reason: "quit" });
+    expect(shutdown).toHaveBeenCalledOnce();
+  });
+  it("clears the previous worker immediately when the next historical log fails to load", async () => {
+    initTheme("dark", false);
+    const data = {
+      ...fixture,
+      workers: ["a", "b"].map((worker_id, created_at) => ({
+        worker_id,
+        created_at,
+        parent_worker_id: null,
+        status: "completed",
+        assignment: "assignment",
+        assignment_title: worker_id,
+        worktree: "/tmp",
+      })),
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("target=a"))
+          return Response.json({
+            entries: [{ message: { role: "user", content: "ONLY WORKER A" } }],
+          });
+        if (url.includes("target=b"))
+          throw new Error("Worker B log unavailable");
+        return Response.json(data);
+      }),
+    );
+    const panel = new ResearchPanel(
+      new TuiMainScreen(terminal()),
+      { fg: (_color: string, text: string) => text } as Theme,
+      {
+        research: fixture.research,
+        address: "http://127.0.0.1:9876",
+        token: "private",
+      } as Connection,
+      vi.fn(),
+    );
+    try {
+      await panel.refresh();
+      await vi.waitFor(() =>
+        expect(panel.render(100).join("\n")).toContain("completed"),
+      );
+      panel.handleInput("\r");
+      await vi.waitFor(() =>
+        expect(panel.render(100).join("\n")).toContain("ONLY WORKER A"),
+      );
+      panel.handleInput("\x1b[B");
+      expect(panel.render(100).join("\n")).not.toContain("ONLY WORKER A");
+      await vi.waitFor(() =>
+        expect(panel.render(100).join("\n")).toContain(
+          "Worker B log unavailable",
+        ),
+      );
+      expect(panel.render(100).join("\n")).not.toContain("ONLY WORKER A");
+    } finally {
+      panel.dispose();
+    }
+  });
+  it("dismisses completion before leaving and honors the user's interrupt binding", async () => {
+    initTheme("dark", false);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(fixture)),
+    );
+    const done = vi.fn();
+    const keys = new TuiKeybindingsManager(
+      {
+        ...TUI_KEYBINDINGS,
+        "app.interrupt": { defaultKeys: "escape", description: "Interrupt" },
+        "app.exit": { defaultKeys: "ctrl+d", description: "Exit" },
+      },
+      { "app.interrupt": "ctrl+g" },
+    );
+    const panel = new ResearchPanel(
+      new TuiMainScreen(terminal()),
+      { fg: (_color: string, text: string) => text } as Theme,
+      {
+        research: fixture.research,
+        address: "http://127.0.0.1:9876",
+        token: "private",
+      } as Connection,
+      done,
+      undefined,
+      keys as KeybindingsManager,
+    );
+    try {
+      await panel.refresh();
+      panel.handleInput("\x1bOQ");
+      panel.editor.setAutocompleteProvider(
+        new CombinedAutocompleteProvider(
+          [{ name: "hello" }, { name: "help" }],
+          "/tmp",
+        ),
+      );
+      panel.editor.setText("/he");
+      panel.handleInput("\t");
+      await vi.waitFor(() =>
+        expect(panel.editor.isShowingAutocomplete()).toBe(true),
+      );
+      panel.handleInput("\x1b");
+      expect(panel.editor.isShowingAutocomplete()).toBe(false);
+      expect(done).not.toHaveBeenCalled();
+      panel.handleInput("\x07");
+      expect(done).toHaveBeenCalledOnce();
+    } finally {
+      panel.dispose();
+    }
+  });
+  it("uses the native editor only for Researcher input and closes without stopping the research", async () => {
+    initTheme("dark", false);
+    const requests: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, options?: RequestInit) => {
+        requests.push(options?.method ?? "GET");
+        return Response.json(
+          String(url).includes("session-log") ? { entries: [] } : fixture,
+        );
+      }),
+    );
+    const tui = new TuiMainScreen(terminal()),
+      done = vi.fn(),
+      theme = {
+        fg: (_color: string, value: string) => value,
+      } as unknown as Theme;
+    const panel = new ResearchPanel(
+      tui,
+      theme,
+      {
+        research: fixture.research,
+        address: "http://127.0.0.1:9876",
+        token: "private",
+      } as Connection,
+      done,
+    );
+    try {
+      await panel.refresh();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(panel.render(120).join("\n")).toContain("Population");
+      panel.handleInput("\x1bOQ"); // F2
+      expect(panel.render(120).join("\n")).toContain("Researcher · queue");
+      panel.handleInput("\x14"); // Ctrl+T
+      expect(panel.render(120).join("\n")).toContain("Researcher · steer");
+      panel.handleInput("\x1b");
+      expect(done).toHaveBeenCalledOnce();
+      expect(requests.every((method) => method === "GET")).toBe(true);
+    } finally {
+      panel.dispose();
+    }
+    expect(researchSummary(fixture)).toHaveLength(4);
+  });
+  it("loads the built package entry using Pi public extension discovery", async () => {
+    const root = mkdtempSync(join(tmpdir(), "evo-host-"));
+    try {
+      const loader = new DefaultResourceLoader({
+        cwd: root,
+        agentDir: root,
+        noSkills: true,
+        noThemes: true,
+        noPromptTemplates: true,
+        additionalExtensionPaths: [resolve("extensions/evoresearch.ts")],
+      });
+      await loader.reload();
+      const loaded = loader.getExtensions();
+      expect(loaded.errors).toEqual([]);
+      expect(
+        loaded.extensions.some((extension) =>
+          extension.commands.has("evoresearch"),
+        ),
+      ).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

@@ -1,0 +1,274 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  initTheme,
+  ToolExecutionComponent,
+  AssistantMessageComponent,
+  CustomMessageComponent,
+  UserMessageComponent,
+  SkillInvocationMessageComponent,
+  CompactionSummaryMessageComponent,
+  BranchSummaryMessageComponent,
+  type AgentSessionEvent,
+  type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { Text, TuiMainScreen, type Terminal } from "@earendil-works/pi-tui";
+import { ConversationView } from "../src/ui/conversation.js";
+
+function tui() {
+  return new TuiMainScreen({
+    columns: 120,
+    rows: 35,
+    kittyProtocolActive: false,
+    start() {},
+    stop() {},
+    async drainInput() {},
+    write() {},
+    moveBy() {},
+    hideCursor() {},
+    showCursor() {},
+    clearLine() {},
+    clearFromCursor() {},
+    clearScreen() {},
+    setTitle() {},
+    setProgress() {},
+  } as Terminal);
+}
+function render(view: ConversationView) {
+  return view.components
+    .flatMap((component) => component.render(110))
+    .join("\n");
+}
+function event(view: ConversationView, value: unknown) {
+  view.event(value as AgentSessionEvent);
+}
+
+describe("native incremental research conversation", () => {
+  it("keeps assistant/tool instances while partial tool output arrives, then finishes the same tool", () => {
+    initTheme("dark", false);
+    const result = vi.fn(
+      (value, options) =>
+        new Text(
+          (options.isPartial ? "PARTIAL " : "FINAL ") + value.content[0].text,
+          0,
+          0,
+        ),
+    );
+    const definition = {
+      name: "progress",
+      label: "Progress",
+      renderCall: () => new Text("PLUGIN CALL", 0, 0),
+      renderResult: result,
+    } as unknown as ToolDefinition;
+    const view = new ConversationView(tui(), "/tmp", {
+      tool: () => definition,
+    });
+    try {
+      const first = fauxAssistantMessage([
+        fauxToolCall("progress", { step: 1 }, { id: "t-1" }),
+      ]);
+      event(view, { type: "message_start", message: first });
+      const assistant = view.components.find(
+        (component) => component instanceof AssistantMessageComponent,
+      );
+      const tool = view.components.find(
+        (component) => component instanceof ToolExecutionComponent,
+      );
+      event(view, {
+        type: "message_update",
+        message: fauxAssistantMessage([
+          fauxToolCall("progress", { step: 2 }, { id: "t-1" }),
+        ]),
+      });
+      expect(
+        view.components.filter(
+          (component) => component instanceof AssistantMessageComponent,
+        ),
+      ).toEqual([assistant]);
+      expect(
+        view.components.filter(
+          (component) => component instanceof ToolExecutionComponent,
+        ),
+      ).toEqual([tool]);
+      event(view, { type: "message_end", message: first });
+      event(view, {
+        type: "tool_execution_start",
+        toolName: "progress",
+        toolCallId: "t-1",
+        args: { step: 2 },
+      });
+      event(view, {
+        type: "tool_execution_update",
+        toolName: "progress",
+        toolCallId: "t-1",
+        partialResult: { content: [{ type: "text", text: "epoch 4" }] },
+      });
+      expect(render(view)).toContain("PARTIAL epoch 4");
+      event(view, {
+        type: "tool_execution_end",
+        toolName: "progress",
+        toolCallId: "t-1",
+        isError: false,
+        result: { content: [{ type: "text", text: "trained" }] },
+      });
+      expect(render(view)).toContain("FINAL trained");
+      const finals = result.mock.calls.filter(
+        ([, options]) => !options.isPartial,
+      ).length;
+      event(view, {
+        type: "message_end",
+        message: {
+          role: "toolResult",
+          toolCallId: "t-1",
+          toolName: "progress",
+          content: [{ type: "text", text: "trained" }],
+          isError: false,
+        },
+      });
+      render(view);
+      expect(
+        result.mock.calls.filter(([, options]) => !options.isPartial),
+      ).toHaveLength(finals);
+      expect(
+        view.components.filter(
+          (component) => component instanceof ToolExecutionComponent,
+        ),
+      ).toEqual([tool]);
+    } finally {
+      view.dispose();
+    }
+  });
+  it("marks unexecuted calls as failed when a streamed assistant is aborted", () => {
+    initTheme("dark", false);
+    const view = new ConversationView(tui(), "/tmp");
+    try {
+      const message = {
+        ...fauxAssistantMessage([
+          fauxToolCall("bash", { command: "sleep 9" }, { id: "aborted" }),
+        ]),
+        stopReason: "aborted",
+      };
+      event(view, { type: "message_start", message });
+      event(view, { type: "message_end", message });
+      expect(render(view)).toContain("Operation aborted");
+      view.reset([{ message: message as unknown as Record<string, unknown> }]);
+      expect(render(view)).toContain("Operation aborted");
+    } finally {
+      view.dispose();
+    }
+  });
+  it("restores an in-flight assistant from public Agent state before subscribing to updates", () => {
+    initTheme("dark", false);
+    const view = new ConversationView(tui(), "/tmp");
+    try {
+      view.reset([{ message: { role: "user", content: "Already submitted" } }]);
+      view.restoreStreaming(fauxAssistantMessage("Partial answer"), new Set());
+      const component = view.components[1];
+      expect(render(view)).toContain("Partial answer");
+      event(view, {
+        type: "message_update",
+        message: fauxAssistantMessage("Complete answer"),
+      });
+      event(view, {
+        type: "message_end",
+        message: fauxAssistantMessage("Complete answer"),
+      });
+      expect(view.components).toHaveLength(2);
+      expect(view.components[1]).toBe(component);
+      expect(render(view)).toContain("Complete answer");
+    } finally {
+      view.dispose();
+    }
+  });
+  it("renders native user/skill/custom/summary types and respects hidden custom messages and markdown transformers", () => {
+    initTheme("dark", false);
+    const custom = vi.fn(() => new Text("CUSTOM PLUGIN MESSAGE", 0, 0));
+    const transform = vi.fn((text: string) =>
+      text.replace("original", "transformed"),
+    );
+    const view = new ConversationView(tui(), "/tmp", {
+      message: () => custom,
+      markdown: () => [transform],
+    });
+    try {
+      view.reset([
+        { message: { role: "user", content: "original user" } },
+        {
+          message: fauxAssistantMessage(
+            "original assistant",
+          ) as unknown as Record<string, unknown>,
+        },
+        {
+          message: {
+            role: "custom",
+            customType: "plugin",
+            display: false,
+            content: "HIDDEN",
+          },
+        },
+        {
+          type: "custom_message",
+          customType: "plugin",
+          display: true,
+          content: "shown",
+          timestamp: new Date().toISOString(),
+        },
+        {
+          message: {
+            role: "user",
+            content:
+              '<skill name="paper" location="/tmp/SKILL.md">\nRead source\n</skill>\n\nQuestion',
+          },
+        },
+        {
+          type: "compaction",
+          summary: "OLDER SUMMARY",
+          tokensBefore: 1000,
+          timestamp: new Date().toISOString(),
+        },
+        {
+          type: "branch_summary",
+          summary: "BRANCH SUMMARY",
+          fromId: "parent",
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+      expect(
+        view.components.some(
+          (component) => component instanceof UserMessageComponent,
+        ),
+      ).toBe(true);
+      expect(
+        view.components.filter(
+          (component) => component instanceof CustomMessageComponent,
+        ),
+      ).toHaveLength(1);
+      expect(
+        view.components.some(
+          (component) => component instanceof SkillInvocationMessageComponent,
+        ),
+      ).toBe(true);
+      expect(
+        view.components.some(
+          (component) => component instanceof CompactionSummaryMessageComponent,
+        ),
+      ).toBe(true);
+      expect(
+        view.components.some(
+          (component) => component instanceof BranchSummaryMessageComponent,
+        ),
+      ).toBe(true);
+      expect(render(view)).toContain("transformed user");
+      expect(render(view)).toContain("transformed assistant");
+      expect(render(view)).toContain("CUSTOM PLUGIN MESSAGE");
+      expect(render(view)).not.toContain("HIDDEN");
+      view.setExpanded(true);
+      expect(render(view)).toContain("OLDER SUMMARY");
+      expect(render(view)).toContain("BRANCH SUMMARY");
+      expect(custom).toHaveBeenCalled();
+      expect(transform).toHaveBeenCalled();
+    } finally {
+      view.dispose();
+    }
+  });
+});

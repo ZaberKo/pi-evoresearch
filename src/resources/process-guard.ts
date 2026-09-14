@@ -1,0 +1,215 @@
+import { fork, type ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { PassThrough, Writable } from "node:stream";
+
+export interface GuardSpawnOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  stdio?: readonly ["pipe" | "ignore", "pipe", "pipe"];
+}
+export type GuardRequest =
+  | {
+      type: "spawn";
+      id: number;
+      command: string;
+      args: string[];
+      options: GuardSpawnOptions;
+    }
+  | { type: "stdin"; id: number; data?: string; end?: boolean }
+  | { type: "kill"; id: number; signal: NodeJS.Signals }
+  | { type: "ack"; id: number; stream: "stdout" | "stderr" }
+  | { type: "shutdown" };
+export type GuardResponse =
+  | { type: "spawn"; id: number; pid: number }
+  | { type: "data"; id: number; stream: "stdout" | "stderr"; data: string }
+  | { type: "error"; id: number; message: string }
+  | {
+      type: "close";
+      id: number;
+      code: number | null;
+      signal: NodeJS.Signals | null;
+    };
+
+/** ChildProcess-compatible subset. Descendants in the command process group are
+ * tracked until they exit and killed when their owner disconnects on POSIX. Windows
+ * uses best-effort taskkill while the shell is alive. Deliberately daemonized
+ * programs that escape the group are outside this mechanism.
+ */
+export class GuardedChild extends EventEmitter {
+  pid: number | undefined;
+  readonly stdout = new PassThrough();
+  readonly stderr = new PassThrough();
+  readonly stdin: Writable | null;
+  closed = false;
+
+  constructor(
+    readonly id: number,
+    private readonly send: (
+      message: GuardRequest,
+      callback?: (error: Error | null) => void,
+    ) => void,
+    pipeInput: boolean,
+  ) {
+    super();
+    this.stdin = pipeInput
+      ? new Writable({
+          write: (chunk: Buffer, _encoding, callback) =>
+            send(
+              { type: "stdin", id, data: chunk.toString("base64") },
+              callback,
+            ),
+          final: (callback) => send({ type: "stdin", id, end: true }, callback),
+        })
+      : null;
+    this.stdin?.on("error", () => {});
+  }
+
+  kill(signal: NodeJS.Signals = "SIGKILL"): boolean {
+    if (this.closed) return false;
+    this.send({ type: "kill", id: this.id, signal });
+    return true;
+  }
+
+  finish(code: number | null, signal: NodeJS.Signals | null) {
+    if (this.closed) return;
+    this.closed = true;
+    this.stdout.end();
+    this.stderr.end();
+    this.stdin?.destroy();
+    this.emit("close", code, signal);
+  }
+}
+
+/** Independent helper per research runtime; survives owner SIGKILL long enough
+ * to terminate command groups on POSIX. Windows cleanup uses taskkill and cannot
+ * guarantee cleanup after forced termination. Not an Agent or a persistent service.
+ */
+export class ProcessGuard {
+  private readonly helper: ChildProcess;
+  private readonly children = new Map<number, GuardedChild>();
+  private nextId = 1;
+  private closing = false;
+  private failure: Error | undefined;
+  private readonly exited: Promise<void>;
+
+  constructor() {
+    const compiled = new URL("./process-guard-main.js", import.meta.url);
+    const entry = existsSync(compiled)
+      ? compiled
+      : new URL("./process-guard-main.ts", import.meta.url);
+    this.helper = fork(fileURLToPath(entry), [], {
+      detached: process.platform !== "win32",
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+      execArgv: entry.pathname.endsWith(".ts") ? ["--import", "tsx"] : [],
+      env: Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([key]) => key !== "EVORESEARCH_RUNNER_TOKEN",
+        ),
+      ),
+    });
+    this.helper.on("message", (message: GuardResponse) =>
+      this.receive(message),
+    );
+    this.helper.on("error", (error) => {
+      this.failure = error;
+    });
+    this.exited = new Promise((resolve) => {
+      this.helper.once("close", () => {
+        for (const child of this.children.values()) {
+          child.emit(
+            "error",
+            this.failure ??
+              new Error(
+                "Experiment process guard exited before command completion",
+              ),
+          );
+          child.finish(null, null);
+        }
+        this.children.clear();
+        this.closing = true;
+        resolve();
+      });
+    });
+  }
+
+  get pid(): number | undefined {
+    return this.helper.pid;
+  }
+
+  spawn(
+    command: string,
+    args: readonly string[],
+    options: GuardSpawnOptions = {},
+  ): GuardedChild {
+    if (this.closing) throw new Error("Experiment process guard is closing");
+    const id = this.nextId++;
+    const child = new GuardedChild(
+      id,
+      (message, callback) => this.send(message, callback),
+      options.stdio?.[0] === "pipe",
+    );
+    this.children.set(id, child);
+    queueMicrotask(() => {
+      if (this.closing) {
+        child.emit("error", new Error("Experiment process guard is closing"));
+        child.finish(null, null);
+        this.children.delete(id);
+      } else
+        this.send({ type: "spawn", id, command, args: [...args], options });
+    });
+    return child;
+  }
+
+  async close(): Promise<void> {
+    if (!this.closing) {
+      this.closing = true;
+      this.send({ type: "shutdown" });
+    }
+    await this.exited;
+  }
+
+  private send(
+    message: GuardRequest,
+    callback?: (error: Error | null) => void,
+  ) {
+    if (!this.helper.connected) {
+      callback?.(new Error("Experiment process guard is disconnected"));
+      return;
+    }
+    this.helper.send(message, (error) => {
+      callback?.(error ?? null);
+      if (error) {
+        this.failure = error;
+        if (this.helper.connected) this.helper.disconnect();
+      }
+    });
+  }
+
+  private receive(message: GuardResponse) {
+    const child = this.children.get(message.id);
+    if (!child || child.closed) return;
+    switch (message.type) {
+      case "spawn":
+        child.pid = message.pid;
+        child.emit("spawn");
+        break;
+      case "data": {
+        const stream = child[message.stream];
+        const ack = () =>
+          this.send({ type: "ack", id: message.id, stream: message.stream });
+        if (stream.write(Buffer.from(message.data, "base64"))) ack();
+        else stream.once("drain", ack);
+        break;
+      }
+      case "error":
+        child.emit("error", new Error(message.message));
+        break;
+      case "close":
+        child.finish(message.code, message.signal);
+        this.children.delete(message.id);
+        break;
+    }
+  }
+}

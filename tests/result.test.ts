@@ -1,0 +1,218 @@
+import { afterEach, expect, it } from "vitest";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { git, head, validateCandidate } from "../src/git.js";
+import { mean, validateResult } from "../src/evaluation/result.js";
+import type { Evaluation, Research, Worker } from "../src/protocol/index.js";
+
+const roots: string[] = [];
+it("computes finite means without overflow or avoidable cancellation", () => {
+  expect(mean([Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE])).toBe(
+    Number.MAX_VALUE,
+  );
+  expect(mean([1e16, 1, -1e16])).toBeCloseTo(1 / 3, 12);
+  expect(mean([0, 0])).toBe(0);
+});
+afterEach(async () => {
+  for (const root of roots.splice(0))
+    await rm(root, { recursive: true, force: true });
+});
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "evo-result-"));
+  roots.push(root);
+  await git(root, ["init", "--quiet"]);
+  await git(root, ["config", "user.email", "test@example.invalid"]);
+  await git(root, ["config", "user.name", "Test"]);
+  await writeFile(join(root, "model.txt"), "initial");
+  await git(root, ["add", "."]);
+  await git(root, ["commit", "--quiet", "-m", "initial"]);
+  const commit = await head(root);
+  const research = {
+    task: {
+      repo: root,
+      base_commit: commit,
+      primary: [{ key: "loss", direction: "min" }],
+      auxiliary: [{ key: "memory" }, { key: "note" }],
+      scope: { allow: ["**"], deny: [] },
+    },
+  } as unknown as Research;
+  const worker = {
+    worker_id: "abcdefghijkl",
+    worktree: root,
+    record_directory: "evo-abcdefghijkl",
+    parent_commit: commit,
+  } as Worker;
+  const candidate = await validateCandidate(research.task, worker);
+  const evaluations: Evaluation[] = [];
+  async function run(loss: number, status: Evaluation["status"] = "succeeded") {
+    const n = evaluations.length + 1,
+      output = join(root, worker.record_directory, "run-" + n);
+    await mkdir(output, { recursive: true });
+    const metrics = {
+      primary: { loss },
+      auxiliary: { memory: loss * 10, note: "Observed run " + n },
+    };
+    await writeFile(join(output, "metrics.json"), JSON.stringify(metrics));
+    const current = await validateCandidate(research.task, worker);
+    const e = {
+      evaluation_id: "run-" + n,
+      worker_id: worker.worker_id,
+      run_number: n,
+      status,
+      candidate_commit: current.commit,
+      code_hash: current.code_hash,
+      exit_code: status === "succeeded" ? 0 : 1,
+      error: status === "succeeded" ? null : "failed",
+      metrics,
+      output_directory: output,
+    } as unknown as Evaluation;
+    evaluations.push(e);
+    return e;
+  }
+  const result = (selected_runs: number[], loss: number, memory: number) =>
+    JSON.stringify({
+      selected_runs,
+      primary: { loss },
+      auxiliary: { memory, note: "A summary of the measured observations" },
+    });
+  const validate = async (raw: string) =>
+    validateResult(
+      raw,
+      research,
+      worker,
+      await validateCandidate(research.task, worker),
+      evaluations,
+    );
+  return {
+    root,
+    research,
+    worker,
+    candidate,
+    evaluations,
+    run,
+    result,
+    validate,
+  };
+}
+
+it("averages all successful final-code runs, retains text observations, and excludes failures even with metrics", async () => {
+  const f = await fixture();
+  await f.run(0, "failed");
+  await f.run(0.2);
+  await expect(
+    f.validate(
+      '{"primary":{"loss":0.2},"auxiliary":{"memory":2,"note":1e999},"selected_runs":[2]}',
+    ),
+  ).rejects.toThrow("finite JSON numbers");
+  await f.run(0.4);
+  await f.run(0, "failed");
+  const result = await f.validate(f.result([2, 3], 0.3, 3));
+  expect(result.selected_runs).toEqual([2, 3]);
+  const rounded = await f.validate(
+    f.result([2, 3], 0.30000000000001, 3.00000000000001),
+  );
+  expect(rounded.primary).toEqual(result.primary);
+  expect(rounded.auxiliary.memory).toBe(result.auxiliary.memory);
+  expect(result.auxiliary.note).toContain("summary");
+  await expect(f.validate(f.result([1, 2, 3], 0.2, 2))).rejects.toThrow(
+    "selected_runs",
+  );
+  await expect(f.validate(f.result([2], 0.2, 2))).rejects.toThrow(
+    "selected_runs",
+  );
+  await expect(f.validate(f.result([2, 3], 0.2, 3))).rejects.toThrow(
+    "must equal the mean",
+  );
+  await expect(f.validate(f.result([2, 3], 0.3, 2))).rejects.toThrow(
+    "numeric mean",
+  );
+});
+it("rejects tampered sources, duplicate run numbers and unresolved runs", async () => {
+  const f = await fixture(),
+    e = await f.run(0.2);
+  await expect(f.validate(f.result([1, 1], 0.2, 2))).rejects.toThrow(
+    "selected_runs",
+  );
+  const path = join(e.output_directory, "metrics.json"),
+    original = await readFile(path, "utf8");
+  await writeFile(path, original.replace("0.2", "0.1"));
+  await expect(f.validate(f.result([1], 0.2, 2))).rejects.toThrow(
+    "Metrics changed",
+  );
+  await writeFile(path, original);
+  await f.run(0, "unknown");
+  await expect(f.validate(f.result([1], 0.2, 2))).rejects.toThrow(
+    "resolve all executions",
+  );
+});
+it("excludes earlier implementations, including measurements before a committed change and revert", async () => {
+  const f = await fixture();
+  await f.run(0.1);
+  await writeFile(join(f.root, "model.txt"), "changed");
+  await git(f.root, ["add", "model.txt"]);
+  await git(f.root, ["commit", "--quiet", "-m", "change"]);
+  await writeFile(join(f.root, "model.txt"), "initial");
+  await git(f.root, ["add", "model.txt"]);
+  await git(f.root, ["commit", "--quiet", "-m", "restore"]);
+  await f.run(0.4);
+  await expect(f.validate(f.result([1, 2], 0.25, 2.5))).rejects.toThrow(
+    "selected_runs",
+  );
+  await expect(f.validate(f.result([2], 0.4, 4))).resolves.toHaveProperty(
+    "primary.loss",
+    0.4,
+  );
+});
+it("does not count report-only commits as implementation changes", async () => {
+  const f = await fixture();
+  await f.run(-0.2);
+  await writeFile(
+    join(f.root, f.worker.record_directory, "report.md"),
+    "interim evidence",
+  );
+  await git(f.root, ["add", f.worker.record_directory]);
+  await git(f.root, ["commit", "--quiet", "-m", "records"]);
+  await f.run(0.2);
+  await expect(f.validate(f.result([1, 2], 0, 0))).resolves.toHaveProperty(
+    "primary.loss",
+    0,
+  );
+});
+it("requires a real successful measurement and finite, declared primary values", async () => {
+  const f = await fixture();
+  await f.run(1, "failed");
+  await expect(f.validate(f.result([], 0, 0))).rejects.toThrow(
+    "No successful runs",
+  );
+  await f.run(0.2);
+  await expect(f.validate(f.result([2], Infinity, 2))).rejects.toThrow(
+    "finite numbers",
+  );
+  await expect(
+    f.validate(f.result([2], 0.2, 2).replace('"loss"', '"other"')),
+  ).rejects.toThrow("keys");
+});
+it("reviews uncommitted tracked and new files with a fingerprint that survives commit", async () => {
+  const f = await fixture();
+  await writeFile(join(f.root, "model.txt"), "new implementation");
+  await writeFile(join(f.root, "new.txt"), "new source");
+  const reviewed = await validateCandidate(f.research.task, f.worker, true);
+  expect(reviewed.code_hash).not.toBe(f.candidate.code_hash);
+  await expect(validateCandidate(f.research.task, f.worker)).rejects.toThrow(
+    "Commit implementation",
+  );
+  await git(f.root, ["add", "model.txt", "new.txt"]);
+  await git(f.root, ["commit", "--quiet", "-m", "reviewed code"]);
+  expect((await validateCandidate(f.research.task, f.worker)).code_hash).toBe(
+    reviewed.code_hash,
+  );
+  await git(f.root, ["update-index", "--assume-unchanged", "model.txt"]);
+  await writeFile(join(f.root, "model.txt"), "hidden modification");
+  await expect(validateCandidate(f.research.task, f.worker)).rejects.toThrow(
+    "Commit implementation",
+  );
+  expect(
+    (await validateCandidate(f.research.task, f.worker, true)).code_hash,
+  ).not.toBe(reviewed.code_hash);
+});

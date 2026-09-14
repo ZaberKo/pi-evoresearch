@@ -1,0 +1,444 @@
+import { captureRuntimeScope } from "../delegation/runtime-bridge.js";
+import { researchServices, sessionSettings } from "./resources.js";
+import { researchInputGuard } from "./ui.js";
+export { subagentExtensionPaths } from "./resources.js";
+import { join, resolve } from "node:path";
+import {
+  createAgentSessionFromServices,
+  type ResourceLoader,
+  SettingsManager,
+  SessionManager,
+  ModelRuntime,
+  getAgentDir,
+  estimateTokens,
+  type CreateAgentSessionOptions,
+  type CreateAgentSessionResult,
+  type ToolDefinition,
+  type ExtensionFactory,
+  type AgentSession,
+} from "@earendil-works/pi-coding-agent";
+import type { Provider } from "@earendil-works/pi-ai";
+import type {
+  DispatchSource,
+  FrameworkConfig,
+  Role,
+  RoleConfig,
+  SessionRef,
+  TaskSpec,
+} from "../protocol/index.js";
+import {
+  reference,
+  openFixedBranch,
+  openRecordedSession,
+  initializeInheritedContext,
+  researcherCompaction,
+  type FactsSource,
+  type Summarize,
+} from "./context.js";
+
+export interface ResearchSessionOptions {
+  role: Role;
+  /** Current host selection, separate from explicit role overrides. */
+  modelDefaults?: () => RoleConfig | undefined;
+  onModelChange?: (model: string, thinking: string) => Promise<void>;
+  cwd: string;
+  configRoot: string;
+  config: FrameworkConfig;
+  task: TaskSpec;
+  initialPrompt: string;
+  systemInstructions?: string;
+  sessionRef?: SessionRef | null;
+  parentRef?: SessionRef | null;
+  dispatchSource?: DispatchSource;
+  customTools?: ToolDefinition[];
+  providerGate?: (provider: Provider) => Provider;
+  factsPrompt?: FactsSource;
+  summarize?: Summarize;
+  modelRuntime?: ModelRuntime;
+  agentDir?: string;
+  /** Additional public extension resources; required subagents and user discovery remain enabled. */
+  additionalExtensionPaths?: string[];
+  extensionFactories?: ExtensionFactory[];
+}
+function nativeSessionDir(cwd: string, agentDir: string): string {
+  return join(
+    agentDir,
+    "sessions",
+    "--" +
+      resolve(cwd)
+        .replace(/^[/\\]/, "")
+        .replace(/[/\\:]/g, "-") +
+      "--",
+  );
+}
+export interface ResearchSession extends CreateAgentSessionResult {
+  manager: SessionManager;
+  runtime: ModelRuntime;
+  loader: ResourceLoader;
+  sessionRef(): SessionRef;
+  actualModel(): string | null;
+  actualThinking(): AgentSession["thinkingLevel"];
+  sendCustomMessage: AgentSession["sendCustomMessage"];
+  compactWhenIdle: AgentSession["compact"];
+  syncModel(): Promise<void>;
+  runInScope<T>(callback: () => T): T;
+  dispose(): Promise<void>;
+}
+export async function createResearchSession(
+  options: ResearchSessionOptions,
+): Promise<ResearchSession> {
+  const inScope = captureRuntimeScope();
+  const agentDir = options.agentDir ?? getAgentDir();
+  const persistedSettings = SettingsManager.create(
+    options.configRoot,
+    agentDir,
+  );
+  const runtime =
+    options.modelRuntime ??
+    (await ModelRuntime.create({
+      authPath: join(agentDir, "auth.json"),
+      modelsPath: join(agentDir, "models.json"),
+      allowModelNetwork: false,
+    }));
+  const desiredRole = () => ({
+    ...options.modelDefaults?.(),
+    ...options.config.roles[options.role],
+  });
+  const roleConfig = desiredRole();
+  let summaryThinking = (roleConfig.thinking ??
+    persistedSettings.getDefaultThinkingLevel()) as
+    | AgentSession["thinkingLevel"]
+    | undefined;
+  const modelSpec = roleConfig.model;
+  if (modelSpec && !/^[^/]+\/.+$/.test(modelSpec))
+    throw new Error("Role model must use provider/model syntax: " + modelSpec);
+  let model: ReturnType<ModelRuntime["getModel"]>;
+  let summaryTokens =
+    options.role === "worker"
+      ? options.config.context.worker_inheritance.summary_tokens
+      : options.config.context.researcher.summary_tokens;
+  let keepRecentTokens = options.config.context.researcher.keep_recent_tokens;
+  let maxContextTokens: number | undefined;
+  const summarize: Summarize =
+    options.summarize ??
+    (async (request) => {
+      const result = await runtime.completeSimple(
+        model!,
+        {
+          systemPrompt: request.instructions,
+          messages: [
+            {
+              role: "user",
+              content:
+                (request.previousSummary
+                  ? "Previous summary:\n" + request.previousSummary + "\n\n"
+                  : "") + request.conversation,
+              timestamp: Date.now(),
+            },
+          ],
+        },
+        {
+          maxTokens: Math.min(request.maxTokens, summaryTokens),
+          reasoning: summaryThinking === "off" ? undefined : summaryThinking,
+          signal: request.signal,
+        },
+      );
+      if (result.stopReason === "error" || result.stopReason === "aborted")
+        throw new Error(result.errorMessage ?? "Summary request failed.");
+      return result.content
+        .filter((c) => c.type === "text")
+        .map((c) => c.text)
+        .join("\n");
+    });
+  const factories = [...(options.extensionFactories ?? [])];
+  if (options.role === "researcher")
+    factories.push(
+      researcherCompaction({
+        summarize,
+        get summaryTokens() {
+          return summaryTokens;
+        },
+        get maxContextTokens() {
+          return maxContextTokens;
+        },
+        facts: options.factsPrompt,
+      }),
+    );
+  const services = await researchServices({
+    configRoot: options.configRoot,
+    agentDir,
+    persistedSettings,
+    modelRuntime: runtime,
+    additionalExtensionPaths: options.additionalExtensionPaths,
+    extensionFactories: [...factories, researchInputGuard],
+    systemInstructions: options.systemInstructions,
+  });
+  const loader = services.resourceLoader;
+  const gate = () => {
+    if (options.providerGate)
+      for (const provider of runtime.getProviders())
+        runtime.registerNativeProvider(options.providerGate(provider));
+  };
+  gate();
+  // Only role/host choices are explicit. Pi resolves saved/default/provider model
+  // selection and clamps thinking itself when no choice has been made.
+  const explicitModel = modelSpec
+    ? runtime.getModel(
+        modelSpec.slice(0, modelSpec.indexOf("/")),
+        modelSpec.slice(modelSpec.indexOf("/") + 1),
+      )
+    : undefined;
+  if (modelSpec && !explicitModel)
+    throw new Error(
+      "Configured model is not in the Pi model catalog: " + modelSpec,
+    );
+  const memorySettings = sessionSettings(persistedSettings);
+  const settings = memorySettings.manager;
+  // Recalculate from configured budgets after every model switch.
+  const updateBudgets = () => {
+    const usableContext = Math.max(
+      1,
+      model!.contextWindow -
+        Math.min(model!.maxTokens, Math.floor(model!.contextWindow / 4)),
+    );
+    summaryTokens = Math.max(
+      1,
+      Math.min(
+        options.role === "worker"
+          ? options.config.context.worker_inheritance.summary_tokens
+          : options.config.context.researcher.summary_tokens,
+        model!.maxTokens,
+        Math.floor(usableContext / 4),
+      ),
+    );
+    keepRecentTokens = Math.max(
+      1,
+      Math.min(
+        options.config.context.researcher.keep_recent_tokens,
+        Math.floor(usableContext / 2),
+      ),
+    );
+    maxContextTokens = Math.max(
+      1,
+      usableContext - Math.min(2048, Math.floor(usableContext / 4)),
+    );
+  };
+  const sessionDir = nativeSessionDir(options.cwd, agentDir);
+  let manager: SessionManager;
+  let inherited = false;
+  if (options.sessionRef) {
+    manager = openRecordedSession(options.sessionRef, options.cwd, sessionDir);
+  } else {
+    const source =
+      options.role === "worker"
+        ? options.parentRef
+        : options.role === "reviewer"
+          ? options.dispatchSource?.session
+          : null;
+    if (source) {
+      manager = openFixedBranch(source, options.cwd, sessionDir);
+      inherited = true;
+    } else manager = SessionManager.create(options.cwd, sessionDir);
+  }
+  const thinking = roleConfig.thinking;
+  if (
+    thinking &&
+    !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(
+      thinking,
+    )
+  )
+    throw new Error("Unsupported thinking level: " + thinking);
+  // Construct without starting extensions or an LLM turn. This lets native Pi
+  // select the actual model before inherited context is compacted for its window.
+  const result = await createAgentSessionFromServices({
+    services: { ...services, cwd: options.cwd, settingsManager: settings },
+    model: explicitModel,
+    thinkingLevel: thinking as CreateAgentSessionOptions["thinkingLevel"],
+    sessionManager: manager,
+    customTools: options.customTools,
+  });
+  model = result.session.model;
+  if (!model) {
+    result.session.dispose();
+    throw new Error(
+      result.modelFallbackMessage ??
+        "No available Pi model. Configure Pi credentials and select a Pi model.",
+    );
+  }
+  summaryThinking = result.session.thinkingLevel;
+  updateBudgets();
+  const updateCompaction = async () => {
+    if (options.role === "researcher")
+      await memorySettings.setCompaction({
+        enabled: true,
+        reserveTokens: Math.ceil(
+          model!.contextWindow *
+            (1 - options.config.context.researcher.compact_at),
+        ),
+        keepRecentTokens,
+      });
+  };
+  try {
+    await updateCompaction();
+    if (inherited)
+      await initializeInheritedContext({
+        manager,
+        role: options.role as "worker" | "reviewer",
+        initialPrompt: options.initialPrompt,
+        summarize,
+        summaryTokens,
+        keepRecentTokens,
+        facts: options.factsPrompt,
+      });
+    else if (!options.sessionRef)
+      manager.appendCustomMessageEntry(
+        "evoresearch-task",
+        options.initialPrompt,
+        true,
+      );
+    if (!options.sessionRef) {
+      const initialTokens = manager
+        .buildSessionContext()
+        .messages.reduce((sum, message) => sum + estimateTokens(message), 0);
+      if (initialTokens > maxContextTokens!)
+        throw new Error(
+          "Initial task, protected facts and inherited dialogue exceed the available model context. Shorten the handoff or evidence references; no facts were silently discarded.",
+        );
+    }
+    result.session.agent.state.messages =
+      manager.buildSessionContext().messages;
+  } catch (error) {
+    result.session.dispose();
+    throw error;
+  }
+  // Native continuations and calls from the host UI must retain this role's
+  // helper-discovery scope without changing globals for other sessions.
+  for (const method of [
+    "prompt",
+    "sendCustomMessage",
+    "compact",
+    "executeBash",
+  ] as const) {
+    const original = result.session[method].bind(result.session) as (
+      ...args: any[]
+    ) => any;
+    (result.session as any)[method] = (...args: any[]) =>
+      inScope(() => original(...args));
+  }
+  await result.session.bindExtensions({});
+  gate();
+  let compactQueue: Promise<unknown> = Promise.resolve();
+  let disposed = false;
+  let lastChoice = JSON.stringify(roleConfig);
+  let modelQueue: Promise<void> = Promise.resolve();
+  const initialModel = model.provider + "/" + model.id;
+  const syncModel = (): Promise<void> => {
+    const pending = modelQueue.then(() =>
+      inScope(async () => {
+        if (disposed || result.session.isCompacting) return;
+        const choice = desiredRole(),
+          fingerprint = JSON.stringify(choice);
+        if (fingerprint === lastChoice) return;
+        const spec = choice.model ?? initialModel;
+        const slash = spec.indexOf("/");
+        if (slash < 1)
+          throw new Error("Role model must use provider/model syntax: " + spec);
+        let next = runtime.getModel(
+          spec.slice(0, slash),
+          spec.slice(slash + 1),
+        );
+        if (!next) {
+          await runtime.refresh({ allowNetwork: false });
+          gate();
+          next = runtime.getModel(spec.slice(0, slash), spec.slice(slash + 1));
+        }
+        if (!next)
+          throw new Error(
+            "Selected Pi model is unavailable to this research role: " + spec,
+          );
+        if (
+          result.session.model?.provider !== next.provider ||
+          result.session.model.id !== next.id
+        )
+          await result.session.setModel(next);
+        if (choice.thinking !== undefined)
+          result.session.setThinkingLevel(
+            choice.thinking as AgentSession["thinkingLevel"],
+          );
+        model = next;
+        summaryThinking = result.session.thinkingLevel;
+        updateBudgets();
+        await updateCompaction();
+        await options.onModelChange?.(spec, result.session.thinkingLevel);
+        lastChoice = fingerprint;
+      }),
+    );
+    modelQueue = pending.catch(() => undefined);
+    return pending;
+  };
+  // Public Agent listeners are awaited. Apply after tools, before Pi captures
+  // the model/thinking snapshot for the next LLM turn. Never interrupt a stream.
+  const unsubscribeModel = result.session.agent.subscribe(async (event) => {
+    if (event.type === "turn_end") await syncModel();
+  });
+  const sendCustomMessage: AgentSession["sendCustomMessage"] = async (
+    ...args
+  ) => {
+    // Pi sendCustomMessage(triggerTurn) bypasses prompt()'s manual-compaction
+    // guard. Serialize delivery before native queue/steer handling.
+    await compactQueue;
+    // Pre-prompt auto compaction starts before Pi marks the agent streaming.
+    while (result.session.isCompacting && !disposed)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    if (disposed) throw new Error("Research session is disposed.");
+    await syncModel();
+    return result.session.sendCustomMessage(...args);
+  };
+  return {
+    ...result,
+    manager,
+    runtime,
+    loader,
+    sessionRef: () => reference(manager),
+    actualModel: () =>
+      result.session.model
+        ? result.session.model.provider + "/" + result.session.model.id
+        : null,
+    actualThinking: () => result.session.thinkingLevel,
+    sendCustomMessage,
+    syncModel,
+    runInScope: inScope,
+    compactWhenIdle(instructions?: string) {
+      const compact = compactQueue.then(async () => {
+        await result.session.waitForIdle();
+        while (result.session.isCompacting && !disposed)
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        if (disposed) throw new Error("Research session is disposed.");
+        await syncModel();
+        return result.session.compact(instructions);
+      });
+      compactQueue = compact.catch(() => undefined);
+      return compact;
+    },
+    async dispose() {
+      if (disposed) return;
+      disposed = true;
+      unsubscribeModel();
+      // AgentSession.abort() does not cancel manual compaction. Wait for its
+      // cancellation before releasing the store/provider/extension resources.
+      result.session.abortCompaction();
+      result.session.abortBranchSummary();
+      result.session.abortBash();
+      await result.session.abort();
+      await modelQueue;
+      await compactQueue;
+      await inScope(() =>
+        result.session.extensionRunner?.emit({
+          type: "session_shutdown",
+          reason: "quit",
+        }),
+      );
+      result.session.dispose();
+    },
+  };
+}

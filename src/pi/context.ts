@@ -1,0 +1,309 @@
+import {
+  SessionManager,
+  CURRENT_SESSION_VERSION,
+  sessionEntryToContextMessages,
+  estimateTokens,
+  convertToLlm,
+  findCutPoint,
+  serializeConversation,
+  type SessionEntry,
+  type SessionBeforeCompactEvent,
+  type ExtensionFactory,
+} from "@earendil-works/pi-coding-agent";
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import type { Role, SessionRef } from "../protocol/index.js";
+
+export interface SummaryRequest {
+  role: Role;
+  conversation: string;
+  previousSummary?: string;
+  instructions: string;
+  maxTokens: number;
+  signal?: AbortSignal;
+}
+export type Summarize = (request: SummaryRequest) => Promise<string>;
+export type FactsSource = string | (() => string | Promise<string>);
+export async function factsText(source?: FactsSource): Promise<string> {
+  return typeof source === "function" ? await source() : (source ?? "");
+}
+function branchHash(entries: SessionEntry[]): string {
+  return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
+}
+export function reference(
+  manager: SessionManager,
+  leafId = manager.getLeafId(),
+): SessionRef {
+  const path = manager.getSessionFile();
+  if (!path)
+    throw new Error("Research sessions must persist in native Pi JSONL.");
+  return {
+    path,
+    session_id: manager.getSessionId(),
+    leaf_id: leafId,
+    branch_hash: branchHash(leafId ? manager.getBranch(leafId) : []),
+  };
+}
+/** Validate before Pi.open: opening empty or unsupported files can create or rewrite them. */
+export function openRecordedSession(
+  ref: SessionRef,
+  cwd: string,
+  sessionDir: string,
+  requireCurrentBranch = true,
+): SessionManager {
+  const lines = readFileSync(ref.path, "utf8")
+    .split("\n")
+    .filter((line) => line.trim());
+  if (!lines.length) throw new Error("The recorded session file is empty.");
+  let header: { type?: string; id?: string; version?: number };
+  try {
+    header = JSON.parse(lines[0]!);
+  } catch {
+    throw new Error("The recorded session header is invalid.");
+  }
+  if (header.type !== "session" || header.id !== ref.session_id)
+    throw new Error("Session identity does not match the recorded reference.");
+  if (header.version !== CURRENT_SESSION_VERSION)
+    throw new Error(
+      "Unsupported native session format; research recovery does not rewrite source sessions.",
+    );
+  try {
+    for (const line of lines.slice(1)) {
+      const entry = JSON.parse(line);
+      if (!requireCurrentBranch && entry.id === ref.leaf_id) break;
+    }
+  } catch {
+    throw new Error("The recorded session contains a damaged JSONL record.");
+  }
+  if (
+    typeof ref.branch_hash !== "string" ||
+    !/^[a-f0-9]{64}$/.test(ref.branch_hash)
+  )
+    throw new Error(
+      "The recorded session reference requires a valid branch hash.",
+    );
+  const manager = SessionManager.open(ref.path, sessionDir, cwd);
+  if (ref.leaf_id && !manager.getEntry(ref.leaf_id))
+    throw new Error("The fixed source session leaf is missing.");
+  if (
+    branchHash(ref.leaf_id ? manager.getBranch(ref.leaf_id) : []) !==
+    ref.branch_hash
+  )
+    throw new Error("The recorded source branch content has changed.");
+  if (
+    requireCurrentBranch &&
+    ref.leaf_id &&
+    !manager.getBranch().some((entry) => entry.id === ref.leaf_id)
+  )
+    throw new Error(
+      "The current session branch no longer descends from the recorded leaf.",
+    );
+  return manager;
+}
+export function assertClosedBranch(
+  manager: SessionManager,
+  leaf: string,
+): void {
+  const branch = manager.getBranch(leaf);
+  const pending = new Set<string>();
+  const seen = new Set<string>();
+  for (const entry of branch) {
+    if (seen.has(entry.id))
+      throw new Error("The source branch contains duplicate entry identities.");
+    if (entry.parentId && !seen.has(entry.parentId))
+      throw new Error("The source branch has a missing ancestor.");
+    seen.add(entry.id);
+    if (entry.type !== "message") continue;
+    const message = entry.message;
+    if (message.role === "assistant")
+      for (const content of message.content) {
+        if (content.type === "toolCall") {
+          if (pending.has(content.id))
+            throw new Error(
+              "The source branch contains duplicate pending tool identities.",
+            );
+          pending.add(content.id);
+        }
+      }
+    if (message.role === "toolResult") {
+      if (!pending.has(message.toolCallId))
+        throw new Error("The fixed source has a tool result without its call.");
+      pending.delete(message.toolCallId);
+    }
+  }
+  if (pending.size)
+    throw new Error(
+      "The fixed source leaf ends inside an unfinished tool interaction.",
+    );
+}
+export function openFixedBranch(
+  ref: SessionRef,
+  cwd: string,
+  sessionDir: string,
+): SessionManager {
+  if (!ref.leaf_id)
+    throw new Error("The fixed source session leaf is missing.");
+  const source = openRecordedSession(ref, cwd, sessionDir, false);
+  assertClosedBranch(source, ref.leaf_id);
+  source.createBranchedSession(ref.leaf_id);
+  return source;
+}
+function render(entries: SessionEntry[]): string {
+  return serializeConversation(
+    convertToLlm(entries.flatMap(sessionEntryToContextMessages)),
+  );
+}
+const RESEARCH_INSTRUCTIONS =
+  "Summarize earlier research discussion. Preserve hypotheses, uncertainty, decisions, evidence references and unfinished work. Do not invent or rewrite experiment identities, commits, states or measured metrics; authoritative facts are appended separately. Distinguish observations from suggested next steps.";
+export async function protectedSummary(
+  request: SummaryRequest,
+  summarize: Summarize,
+  facts?: FactsSource,
+): Promise<string> {
+  const text = await summarize(request);
+  if (!text.trim()) throw new Error("Compaction returned an empty summary.");
+  const exact = await factsText(facts);
+  return exact
+    ? text + "\n\n## Authoritative experiment facts\n" + exact
+    : text;
+}
+/** Native child session, not an extra archival snapshot. No newer source entries are copied. */
+export async function initializeInheritedContext(options: {
+  manager: SessionManager;
+  role: "worker" | "reviewer";
+  initialPrompt: string;
+  summarize: Summarize;
+  summaryTokens: number;
+  keepRecentTokens: number;
+  facts?: FactsSource;
+}): Promise<void> {
+  const { manager, role } = options;
+  const entries = manager.buildContextEntries();
+  const lastCompact = entries.findLastIndex(
+    (entry) => entry.type === "compaction",
+  );
+  const tail =
+    role === "reviewer" && entries.length
+      ? findCutPoint(
+          entries,
+          lastCompact + 1,
+          entries.length,
+          options.keepRecentTokens,
+        ).firstKeptEntryIndex
+      : entries.length;
+  const earlier = entries.slice(0, tail);
+  const summary =
+    role === "reviewer" && !render(earlier).trim()
+      ? [
+          "No earlier research dialogue requires summarization.",
+          await factsText(options.facts),
+        ]
+          .filter(Boolean)
+          .join("\n\n")
+      : await protectedSummary(
+          {
+            role,
+            conversation: render(earlier),
+            instructions:
+              role === "reviewer"
+                ? RESEARCH_INSTRUCTIONS +
+                  " Prepare to assess assignment implementation; do not infer results of experiments not yet run."
+                : "Summarize the parent implementation, experiments, debug findings, code/evidence paths and uncertainty needed for a new assignment. Do not continue the parent task. Distinguish measured facts from follow-up ideas.",
+            maxTokens: options.summaryTokens,
+          },
+          options.summarize,
+          options.facts,
+        );
+  const taskId = manager.appendCustomMessageEntry(
+    "evoresearch-task",
+    options.initialPrompt,
+    true,
+  );
+  const firstKept = entries[tail]?.id ?? taskId;
+  manager.appendCompaction(
+    summary,
+    firstKept,
+    Math.ceil(render(entries).length / 4),
+    { role, purpose: "initial-inheritance" },
+    true,
+  );
+}
+/** Only Researcher overrides later compaction. Worker and Reviewer retain Pi's default. */
+export function researcherCompaction(options: {
+  summarize: Summarize;
+  summaryTokens: number;
+  facts?: FactsSource;
+  maxContextTokens?: number;
+}): ExtensionFactory {
+  return (pi) => {
+    pi.on(
+      "session_before_compact",
+      async (event: SessionBeforeCompactEvent) => {
+        try {
+          const p = event.preparation;
+          const summary = await protectedSummary(
+            {
+              role: "researcher",
+              conversation: serializeConversation(
+                convertToLlm([
+                  ...p.messagesToSummarize,
+                  ...p.turnPrefixMessages,
+                ]),
+              ),
+              previousSummary: p.previousSummary,
+              instructions:
+                RESEARCH_INSTRUCTIONS +
+                (event.customInstructions
+                  ? "\n" + event.customInstructions
+                  : ""),
+              maxTokens: options.summaryTokens,
+              signal: event.signal,
+            },
+            options.summarize,
+            options.facts,
+          );
+          if (options.maxContextTokens !== undefined) {
+            const firstKept = event.branchEntries.findIndex(
+              (entry) => entry.id === p.firstKeptEntryId,
+            );
+            if (firstKept < 0)
+              throw new Error("Pi compaction retained boundary is missing.");
+            const tailTokens = event.branchEntries
+              .slice(firstKept)
+              .flatMap(sessionEntryToContextMessages)
+              .reduce((sum, message) => sum + estimateTokens(message), 0);
+            const summaryCost = estimateTokens({
+              role: "user",
+              content: summary,
+              timestamp: Date.now(),
+            });
+            if (summaryCost + tailTokens > options.maxContextTokens)
+              throw new Error(
+                "Protected research facts and recent dialogue exceed the available model context; narrow evidence references before compacting.",
+              );
+          }
+          return {
+            compaction: {
+              summary,
+              firstKeptEntryId: p.firstKeptEntryId,
+              tokensBefore: p.tokensBefore,
+              details: { role: "researcher", purpose: "research-memory" },
+            },
+          };
+        } catch (error) {
+          try {
+            pi.appendEntry("evoresearch-compaction-error", {
+              message: error instanceof Error ? error.message : String(error),
+              timestamp: Date.now(),
+            });
+          } catch {
+            /* Cancellation must remain fail-closed even if diagnostics cannot persist. */
+          }
+          // Pi reports thrown hook errors and then falls back to its generic summary.
+          // Explicit cancellation prevents unprotected research memory from replacing facts.
+          return { cancel: true };
+        }
+      },
+    );
+  };
+}

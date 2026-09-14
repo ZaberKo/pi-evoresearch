@@ -1,0 +1,1483 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Background,
+  Controls,
+  Handle,
+  MiniMap,
+  Position,
+  ReactFlow,
+  type NodeProps,
+  type Node,
+  type Edge,
+} from "@xyflow/react";
+import type { Snapshot, Worker } from "../../src/protocol";
+import { api, authenticate, command, ApiFailure } from "./api";
+import {
+  ancestors,
+  bounds,
+  countDescendants,
+  display,
+  duration,
+  frontier,
+  hasSnapshot,
+  sessionText,
+  terminal,
+  treePositions,
+  validWorkers,
+  compactNumber,
+  rangesAt,
+  type RangeFrame,
+} from "./model";
+import { Radar, Results } from "./Charts";
+type Meta = {
+  research_id: string;
+  instance_id: string;
+  protocol_version: number;
+};
+type Tab =
+  | "tree"
+  | "results"
+  | "activity"
+  | "inbox"
+  | "researcher"
+  | "settings";
+type CandidateData = {
+  worker?: Worker;
+  seedCommit?: string;
+  selected: boolean;
+  pf: boolean;
+  collapsed: boolean;
+  hidden: number;
+  toggle: () => void;
+};
+type CandidateNode = Node<CandidateData, "candidate">;
+const labels: Record<string, string> = {
+  queued: "Queued",
+  running: "Working",
+  reviewing: "Reviewing",
+  evaluating: "Running experiment",
+  completed: "Completed",
+  failed: "Failed",
+  needs_decision: "Researcher decision",
+};
+function Candidate({ data }: NodeProps<CandidateNode>) {
+  const w = data.worker;
+  return (
+    <div
+      className={
+        "candidate " +
+        (data.selected ? "selected " : "") +
+        (w?.status ?? "seed")
+      }
+    >
+      <Handle type="target" position={Position.Left} />
+      <div className="candidate-top">
+        <span className={"status-dot " + (w?.status ?? "seed")} />
+        <span>{w ? labels[w.status] : "Initial code"}</span>
+        {data.pf && <span className="pf-tag">PF</span>}
+      </div>
+      <strong>{w?.assignment_title ?? "Seed"}</strong>
+      <code title={w?.worker_id ?? data.seedCommit}>
+        {w?.worker_id ?? data.seedCommit?.slice(0, 12) ?? "base commit"}
+      </code>
+      <div className="candidate-bottom">
+        {w?.metrics ? (
+          <span>
+            {Object.entries(w.metrics.primary)
+              .slice(0, 2)
+              .map(([k, v]) => k + " " + compactNumber(v))
+              .join(" · ")}
+          </span>
+        ) : (
+          <span>
+            {w ? "Not measured" : "Starting point for independent branches"}
+          </span>
+        )}
+      </div>
+      {data.hidden > 0 && (
+        <button
+          className="collapse nodrag"
+          aria-label={
+            (data.collapsed ? "Expand " : "Collapse ") +
+            (w?.worker_id ?? "seed")
+          }
+          onClick={(e) => {
+            e.stopPropagation();
+            data.toggle();
+          }}
+        >
+          {data.collapsed ? "+" : "−"} {data.hidden} descendants
+        </button>
+      )}
+      <Handle type="source" position={Position.Right} />
+    </div>
+  );
+}
+const nodeTypes = { candidate: Candidate };
+export function App() {
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [latest, setLatest] = useState(0);
+  const [cursor, setCursor] = useState<number | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState<Tab>("tree");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [text, setText] = useState("");
+  const [mode, setMode] = useState<"queue" | "steer">("queue");
+  const [historyKey, setHistoryKey] = useState(0);
+  const liveRef = useRef(true),
+    metaRef = useRef<Meta | null>(null),
+    seqRef = useRef(0),
+    mounted = useRef(false),
+    reloadRef = useRef<() => Promise<void>>(async () => {});
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [pendingCount, setPendingCount] = useState(0);
+  const knownWorkers = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    let source: EventSource | undefined;
+    let reconnect: ReturnType<typeof setTimeout> | undefined;
+    let cancelled = false,
+      refreshing = false,
+      dirty = false;
+    const report = (e: unknown) => {
+      if (!cancelled) {
+        setError(e instanceof Error ? e.message : String(e));
+        setConnected(false);
+      }
+    };
+    const retry = () => {
+      source?.close();
+      clearTimeout(reconnect);
+      if (!cancelled) reconnect = setTimeout(() => void connect(), 2000);
+    };
+    const recover = (error: unknown) => {
+      report(error);
+      source?.close();
+      // Retry transport and temporary server failures. Identity/protocol/authentication
+      // errors require a fresh connection from Pi rather than an endless retry loop.
+      if (
+        error instanceof TypeError ||
+        (error instanceof ApiFailure &&
+          (error.status >= 500 || error.status === 408 || error.status === 429))
+      )
+        retry();
+    };
+    const fetchLatest = async () => {
+      if (refreshing) {
+        dirty = true;
+        return;
+      }
+      refreshing = true;
+      try {
+        do {
+          dirty = false;
+          const next = await api<Snapshot>("/api/snapshot");
+          if (!hasSnapshot(next))
+            throw new Error("Invalid snapshot from server");
+          if (
+            metaRef.current &&
+            next.research.research_id !== metaRef.current.research_id
+          )
+            throw new Error("Research identity changed; reconnect from Pi.");
+          if (cancelled) return;
+          seqRef.current = next.as_of_seq;
+          setLatest(next.as_of_seq);
+          if (liveRef.current) {
+            setSnapshot(next);
+            if (
+              knownWorkers.current > 0 &&
+              next.workers.length > knownWorkers.current
+            )
+              setPendingCount(
+                (n) => n + next.workers.length - knownWorkers.current,
+              );
+            knownWorkers.current = next.workers.length;
+          }
+        } while (dirty && !cancelled);
+      } finally {
+        refreshing = false;
+      }
+    };
+    reloadRef.current = fetchLatest;
+    const connect = async () => {
+      try {
+        await authenticate();
+        if (cancelled) return;
+        const meta = await api<Meta>("/api/meta");
+        if (meta.protocol_version !== 1)
+          throw new Error("Dashboard and Supervisor protocol versions differ.");
+        const expected = new URLSearchParams(location.search).get("research");
+        if (expected && expected !== meta.research_id)
+          throw new Error("This address belongs to a different research.");
+        if (
+          metaRef.current &&
+          (metaRef.current.research_id !== meta.research_id ||
+            metaRef.current.instance_id !== meta.instance_id)
+        )
+          throw new Error(
+            "Supervisor instance changed. Reopen the dashboard from Pi.",
+          );
+        metaRef.current = meta;
+        await fetchLatest();
+        if (cancelled) return;
+        source = new EventSource("/api/events?after=" + seqRef.current, {
+          withCredentials: true,
+        });
+        const receive = (event: MessageEvent) => {
+          try {
+            const value = JSON.parse(event.data) as {
+              research_id: string;
+              seq: number;
+            };
+            if (value.research_id !== meta.research_id)
+              throw new Error("Unexpected research change");
+            if (!Number.isSafeInteger(value.seq) || value.seq < 1)
+              throw new Error("Invalid research change sequence");
+            if (value.seq <= seqRef.current) return;
+            void fetchLatest().catch(recover);
+          } catch (e) {
+            report(e);
+            source?.close();
+          }
+        };
+        source.addEventListener("runtime", (event) => {
+          try {
+            const value = JSON.parse((event as MessageEvent).data) as {
+              research_id: string;
+              llm: Snapshot["llm"];
+            };
+            if (value.research_id !== meta.research_id)
+              throw new Error("Unexpected runtime research");
+            if (!cancelled && liveRef.current)
+              setSnapshot((current) =>
+                current ? { ...current, llm: value.llm } : current,
+              );
+          } catch (e) {
+            report(e);
+          }
+        });
+        source.addEventListener("change", receive as EventListener);
+        source.onopen = () => {
+          if (!cancelled) {
+            setConnected(true);
+            setError("");
+          }
+        };
+        source.onerror = () => {
+          source?.close();
+          if (!cancelled) {
+            setConnected(false);
+            retry();
+          }
+        };
+      } catch (e) {
+        recover(e);
+      }
+    };
+    void connect();
+    return () => {
+      cancelled = true;
+      mounted.current = false;
+      source?.close();
+      clearTimeout(reconnect);
+    };
+  }, []);
+  useEffect(() => {
+    liveRef.current = cursor === null;
+    if (cursor === null) {
+      setHistoryLoading(false);
+      if (metaRef.current)
+        void reloadRef.current().catch((e) => setError(String(e)));
+      return;
+    }
+    const controller = new AbortController();
+    void api<Snapshot>("/api/snapshot?as_of=" + cursor, {
+      signal: controller.signal,
+    })
+      .then((next) => {
+        if (!hasSnapshot(next)) throw new Error("Invalid history snapshot");
+        setSnapshot(next);
+        setHistoryLoading(false);
+      })
+      .catch((e) => {
+        if (e.name !== "AbortError") {
+          setError(e.message);
+          setHistoryLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [cursor]);
+  useEffect(() => {
+    if (!playing) return;
+    const timer = setInterval(
+      () =>
+        setCursor((current) => {
+          const next = (current ?? latest) + 1;
+          if (next >= latest) {
+            setPlaying(false);
+            return latest;
+          }
+          return next;
+        }),
+      850,
+    );
+    return () => clearInterval(timer);
+  }, [playing, latest]);
+  const send = useCallback(
+    async (name: string, fields: Record<string, unknown> = {}) => {
+      if (!connected || !liveRef.current || busy) return false;
+      setBusy(true);
+      try {
+        await command(name, fields);
+        await reloadRef.current();
+        setError("");
+        return true;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        return false;
+      } finally {
+        if (mounted.current) setBusy(false);
+      }
+    },
+    [connected, busy],
+  );
+  const select = (id: string) => setSelected(id === "seed" ? null : id);
+  const seek = (value: number) => {
+    liveRef.current = false;
+    if (cursor === null) setHistoryKey((k) => k + 1);
+    setHistoryLoading(true);
+    setCursor(Math.max(1, value));
+    setPlaying(false);
+  };
+  if (!snapshot)
+    return (
+      <div className="boot">
+        <div className="brand-mark">e</div>
+        <p className="eyebrow">EVORESEARCH</p>
+        <h1>
+          {error
+            ? "Connection needs attention"
+            : "Opening your research workspace"}
+        </h1>
+        <p>{error || "Reading the persisted research state…"}</p>
+        {error && <button onClick={() => location.reload()}>Reconnect</button>}
+      </div>
+    );
+  const { research, workers } = snapshot;
+  const historical = cursor !== null;
+  const readonly = historical || historyLoading || !connected || busy;
+  const worker = workers.find((w) => w.worker_id === selected);
+  const active = workers.filter((w) => !terminal.has(w.status)).length;
+  const running = snapshot.evaluations.filter(
+    (e) => e.status === "running" || e.status === "starting",
+  ).length;
+  const finished = validWorkers(workers, research.task.primary).length;
+  const latestTime = historical
+    ? Math.max(
+        research.created_at,
+        ...workers.flatMap((w) => [w.created_at, w.completed_at ?? 0]),
+        ...snapshot.evaluations.map((e) => e.ended_at ?? e.created_at),
+      )
+    : now;
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <a
+          className="brand"
+          href="#"
+          onClick={(e) => {
+            e.preventDefault();
+            setTab("tree");
+          }}
+        >
+          <span className="brand-mark">e</span>
+          <span>
+            evo<span className="brand-light">research</span>
+          </span>
+        </a>
+        <p className="nav-caption">RESEARCH WORKSPACE</p>
+        <nav>
+          {(
+            [
+              ["tree", "⌘", "Population"],
+              ["results", "↗", "Results"],
+              ["activity", "◉", "Activity"],
+              ["inbox", "▤", "Inbox"],
+              ["researcher", "✦", "Researcher"],
+              ["settings", "⚙", "Run settings"],
+            ] as const
+          ).map(([id, icon, title]) => (
+            <button
+              key={id}
+              className={tab === id ? "active" : ""}
+              onClick={() => setTab(id)}
+            >
+              <span aria-hidden>{icon}</span>
+              {title}
+              {id === "inbox" &&
+                snapshot.messages.some((m) => !m.acknowledged_at) && <i />}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-bottom">
+          <span className={"connection-dot " + (connected ? "online" : "")} />
+          <span>{connected ? "Supervisor connected" : "Reconnecting…"}</span>
+          <code title={research.research_id}>{research.research_id}</code>
+          <p>
+            Local workspace · {historical ? "historical state" : "live state"}
+          </p>
+        </div>
+      </aside>
+      <main>
+        <header className="topbar">
+          <div>
+            <div className="breadcrumbs">
+              Workspace <span>/</span> Research
+            </div>
+            <h1>{research.task.title}</h1>
+            <p>{research.task.goal}</p>
+          </div>
+          <div className="run-controls">
+            <span className={"research-status " + research.status}>
+              {research.status}
+              {research.pause_reason === "budget" ? " · budget reached" : ""}
+            </span>
+            <button
+              disabled={readonly}
+              onClick={() =>
+                void send(research.status === "running" ? "pause" : "resume")
+              }
+            >
+              {research.status === "running" ? "Ⅱ Pause" : "▷ Resume"}
+            </button>
+          </div>
+        </header>
+        {error && (
+          <div className="notice danger" role="alert">
+            {error}
+            <button onClick={() => setError("")} aria-label="Dismiss error">
+              ×
+            </button>
+          </div>
+        )}
+        {historical && (
+          <div className="notice">
+            Historical state · sequence {snapshot.as_of_seq}. Controls are
+            disabled. All details use this same point in time.
+          </div>
+        )}
+        {!connected && (
+          <div className="notice">
+            Connection lost. Showing the last verified snapshot; controls remain
+            disabled.
+          </div>
+        )}
+        <div
+          className={"stats " + (historyLoading ? "history-loading" : "")}
+          aria-busy={historyLoading}
+        >
+          <Stat
+            label="LLM REQUESTS"
+            value={
+              historical || snapshot.llm.active === null
+                ? "—"
+                : snapshot.llm.active + " / " + snapshot.llm.limit
+            }
+            detail={
+              historical
+                ? "Historical occupancy unavailable"
+                : snapshot.llm.queued === null
+                  ? "Queue occupancy unknown"
+                  : snapshot.llm.queued + " waiting"
+            }
+          />
+          <Stat
+            label="ACTIVE WORKERS"
+            value={
+              String(active) +
+              (research.limits.max_workers
+                ? " / " + research.limits.max_workers
+                : "")
+            }
+            detail={
+              research.limits.max_workers
+                ? "Concurrent capacity"
+                : "No worker limit"
+            }
+          />
+          <Stat
+            label="EXPERIMENTS"
+            value={String(running)}
+            detail="Currently executing"
+          />
+          <Stat
+            label="VALID RESULTS"
+            value={String(finished)}
+            detail={
+              workers.filter((w) => w.status === "failed").length + " failed"
+            }
+          />
+          <Stat
+            label="RESEARCH TIME"
+            value={
+              historical ? "—" : duration(latestTime - research.created_at)
+            }
+            detail={
+              research.limits.max_walltime
+                ? duration(research.limits.max_walltime * 1000) +
+                  " budget"
+                : "No time limit"
+            }
+          />
+        </div>
+        <div
+          className={
+            "workspace-content " + (historyLoading ? "history-loading" : "")
+          }
+          aria-busy={historyLoading}
+          inert={historyLoading || undefined}
+          style={historyLoading ? { visibility: "hidden" } : undefined}
+        >
+          {tab === "tree" && (
+            <>
+              <div className="section-heading">
+                <div>
+                  <p className="eyebrow">EVOLUTION, ONE PROPOSAL AT A TIME</p>
+                  <h2>Population</h2>
+                </div>
+                {pendingCount > 0 && (
+                  <button onClick={() => setPendingCount(0)}>
+                    {pendingCount} new candidates · dismiss
+                  </button>
+                )}
+              </div>
+              <div
+                className={"population-layout " + (worker ? "with-detail" : "")}
+              >
+                <Population
+                  snapshot={snapshot}
+                  selected={selected}
+                  onSelect={select}
+                />
+                {worker && (
+                  <Detail
+                    worker={worker}
+                    snapshot={snapshot}
+                    onClose={() => setSelected(null)}
+                    onContinue={() => {
+                      setText(
+                        "Consider continuing from worker " +
+                          worker.worker_id +
+                          " (" +
+                          worker.assignment_title +
+                          "). ",
+                      );
+                      setTab("researcher");
+                    }}
+                    readonly={readonly}
+                  />
+                )}
+              </div>
+            </>
+          )}
+          {tab === "results" && (
+            <>
+              <Results
+                key={historical ? "history-" + historyKey : "live"}
+                snapshot={snapshot}
+                onSelect={(id) => {
+                  select(id);
+                  setTab("tree");
+                }}
+              />
+            </>
+          )}
+          {tab === "activity" && <Activity snapshot={snapshot} />}
+          {tab === "inbox" && (
+            <section>
+              <div className="section-heading">
+                <div>
+                  <p className="eyebrow">PERSISTED MESSAGES</p>
+                  <h2>Research inbox</h2>
+                </div>
+                <span className="muted">
+                  Read by you ≠ handled by Researcher
+                </span>
+              </div>
+              <div className="message-list">
+                {[...snapshot.messages].reverse().map((m) => (
+                  <article className="message-card" key={m.message_id}>
+                    <div className="chart-heading">
+                      <strong>{m.kind.replaceAll("_", " ")}</strong>
+                      <span
+                        className={
+                          "pill " + (!m.acknowledged_at ? "warning" : "")
+                        }
+                      >
+                        {m.acknowledged_at ? "Acknowledged" : "Pending"}
+                      </span>
+                    </div>
+                    <p className="muted">
+                      {m.role}
+                      {m.worker_id ? " · " + m.worker_id : ""} ·{" "}
+                      {new Date(m.created_at).toLocaleString()}
+                    </p>
+                    <pre>{m.text}</pre>
+                  </article>
+                ))}
+                {!snapshot.messages.length && (
+                  <div className="empty">
+                    The inbox is empty.
+                    <span>
+                      Results, suggestions, and user messages will appear here.
+                    </span>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+          {tab === "researcher" && (
+            <section className="conversation">
+              <div className="section-heading">
+                <div>
+                  <p className="eyebrow">RESEARCH DIRECTION</p>
+                  <h2>Researcher</h2>
+                </div>
+                <button
+                  disabled={readonly}
+                  onClick={() => void send("compact", { target: "researcher" })}
+                >
+                  Compact context
+                </button>
+              </div>
+              <SessionLog
+                key={"researcher:" + snapshot.as_of_seq}
+                target="researcher"
+                seq={snapshot.as_of_seq}
+              />
+              <form
+                className="composer"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (text.trim())
+                    void send("message", {
+                      text: text.trim(),
+                      mode,
+                      target: "researcher",
+                    }).then((ok) => {
+                      if (ok) setText("");
+                    });
+                }}
+              >
+                <label htmlFor="research-message">Message Researcher</label>
+                <textarea
+                  id="research-message"
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  placeholder="Discuss a direction, share an observation, or suggest a candidate…"
+                  disabled={readonly}
+                />
+                <div>
+                  <span className="muted">
+                    {mode === "queue"
+                      ? "Delivered after current work."
+                      : "Delivered at the next supported tool boundary."}
+                  </span>
+                  <select
+                    aria-label="Message delivery"
+                    value={mode}
+                    onChange={(e) =>
+                      setMode(e.target.value as "queue" | "steer")
+                    }
+                  >
+                    <option value="queue">Queue</option>
+                    <option value="steer">Steer</option>
+                  </select>
+                  <button
+                    className="primary"
+                    disabled={readonly || !text.trim()}
+                  >
+                    Send message ↗
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+          {tab === "settings" && <Settings snapshot={snapshot} />}
+        </div>
+        <footer className="timeline">
+          <button
+            className={!historical ? "live active" : "live"}
+            onClick={() => {
+              setCursor(null);
+              setPlaying(false);
+            }}
+          >
+            <span />
+            Live
+          </button>
+          <button
+            aria-label={playing ? "Pause playback" : "Play history"}
+            disabled={!latest}
+            onClick={() => {
+              if (!historical) {
+                setHistoryKey((k) => k + 1);
+                setHistoryLoading(true);
+                setCursor(1);
+              }
+              setPlaying(!playing);
+            }}
+          >
+            {playing ? "Ⅱ" : "▷"}
+          </button>
+          <button
+            aria-label="Previous event"
+            disabled={(cursor ?? latest) <= 1}
+            onClick={() => seek(Math.max(1, (cursor ?? latest) - 1))}
+          >
+            ‹
+          </button>
+          <input
+            aria-label="History event sequence"
+            type="range"
+            min={1}
+            max={latest}
+            value={cursor ?? latest}
+            onChange={(e) => seek(Number(e.target.value))}
+          />
+          <button
+            aria-label="Next event"
+            disabled={(cursor ?? latest) >= latest}
+            onClick={() => seek(Math.min(latest, (cursor ?? latest) + 1))}
+          >
+            ›
+          </button>
+          <span className="timeline-label">
+            Event {snapshot.as_of_seq} <span>/ {latest}</span>
+          </span>
+        </footer>
+      </main>
+    </div>
+  );
+}
+function Stat({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+}) {
+  return (
+    <div className="stat">
+      <p>{label}</p>
+      <strong>{value}</strong>
+      <span>{detail}</span>
+    </div>
+  );
+}
+function Population({
+  snapshot,
+  selected,
+  onSelect,
+}: {
+  snapshot: Snapshot;
+  selected: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const [search, setSearch] = useState(""),
+    [filter, setFilter] = useState("all"),
+    [collapsed, setCollapsed] = useState(new Set<string>());
+  const workers = snapshot.workers;
+  const pf = new Set(
+    frontier(workers, snapshot.research.task.primary).map((w) => w.worker_id),
+  );
+  const highlighted = selected
+    ? ancestors(selected, workers)
+    : new Set<string>();
+  const visible = useMemo(() => {
+    const matched = workers.filter(
+      (w) =>
+        (!search ||
+          [w.worker_id, w.assignment_title, w.assignment].some((v) =>
+            v.toLowerCase().includes(search.toLowerCase()),
+          )) &&
+        (filter === "all" ||
+          (filter === "active" && !terminal.has(w.status)) ||
+          (filter === "frontier" && pf.has(w.worker_id))),
+    );
+    const ids = new Set<string>(["seed"]);
+    for (const w of matched)
+      for (const id of ancestors(w.worker_id, workers)) ids.add(id);
+    if (!search && filter === "all")
+      for (const w of workers) {
+        let parent = w.parent_worker_id ?? "seed";
+        const seen = new Set<string>();
+        while (parent && !seen.has(parent)) {
+          seen.add(parent);
+          if (collapsed.has(parent)) {
+            ids.delete(w.worker_id);
+            break;
+          }
+          parent =
+            workers.find((p) => p.worker_id === parent)?.parent_worker_id ?? "";
+        }
+      }
+    return ids;
+  }, [workers, search, filter, collapsed]);
+  const positions = treePositions(workers);
+  const nodes: CandidateNode[] = [
+    {
+      id: "seed",
+      type: "candidate",
+      position: positions.get("seed")!,
+      data: {
+        seedCommit: snapshot.research.task.base_commit,
+        selected: false,
+        pf: false,
+        collapsed: collapsed.has("seed"),
+        hidden: workers.length,
+        toggle: () =>
+          setCollapsed((v) => {
+            const n = new Set(v);
+            n.has("seed") ? n.delete("seed") : n.add("seed");
+            return n;
+          }),
+      },
+    },
+    ...workers
+      .filter((w) => visible.has(w.worker_id))
+      .map((w) => ({
+        id: w.worker_id,
+        type: "candidate" as const,
+        position: positions.get(w.worker_id) ?? { x: 300, y: 0 },
+        data: {
+          worker: w,
+          selected: selected === w.worker_id,
+          pf: pf.has(w.worker_id),
+          collapsed: collapsed.has(w.worker_id),
+          hidden: countDescendants(w.worker_id, workers),
+          toggle: () =>
+            setCollapsed((v) => {
+              const n = new Set(v);
+              n.has(w.worker_id) ? n.delete(w.worker_id) : n.add(w.worker_id);
+              return n;
+            }),
+        },
+      })),
+  ];
+  const edges: Edge[] = workers
+    .filter((w) => visible.has(w.worker_id))
+    .map((w) => ({
+      id: "edge-" + w.worker_id,
+      source: w.parent_worker_id ?? "seed",
+      target: w.worker_id,
+      style: {
+        stroke: highlighted.has(w.worker_id) ? "#70e5bb" : "#3b4b4f",
+        strokeWidth: highlighted.has(w.worker_id) ? 2 : 1.5,
+      },
+    }));
+  return (
+    <section className="population-panel">
+      <div className="population-toolbar">
+        <label className="search">
+          <span>⌕</span>
+          <input
+            aria-label="Search candidates"
+            placeholder="Search proposals or worker IDs…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </label>
+        <select
+          aria-label="Filter population"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        >
+          <option value="all">All candidates</option>
+          <option value="active">Active branches</option>
+          <option value="frontier">Frontier branches</option>
+        </select>
+      </div>
+      <div className="tree-canvas">
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          onNodeClick={(_, node) => onSelect(node.id)}
+          nodesDraggable={false}
+          nodesConnectable={false}
+          fitView
+          minZoom={0.2}
+          maxZoom={1.6}
+          proOptions={{ hideAttribution: true }}
+        >
+          <Background color="#33403e" gap={22} size={1} />
+          <Controls showInteractive={false} />
+          <MiniMap
+            nodeColor={(n) => (n.id === selected ? "#70e5bb" : "#344441")}
+            maskColor="#101719aa"
+          />
+        </ReactFlow>
+      </div>
+      <div className="mobile-worker-list">
+        {workers
+          .filter((w) => visible.has(w.worker_id))
+          .map((w) => (
+            <button key={w.worker_id} onClick={() => onSelect(w.worker_id)}>
+              <strong>{w.assignment_title}</strong>
+              <code>{w.worker_id}</code>
+              <span>{labels[w.status]}</span>
+            </button>
+          ))}
+      </div>
+      <div className="tree-legend">
+        <span>
+          <i /> Code inheritance
+        </span>
+        <span>
+          {workers.length} candidates · {pf.size} frontier
+        </span>
+      </div>
+    </section>
+  );
+}
+function Detail({
+  worker,
+  snapshot,
+  onClose,
+  onContinue,
+  readonly,
+}: {
+  worker: Worker;
+  snapshot: Snapshot;
+  onClose: () => void;
+  onContinue: () => void;
+  readonly: boolean;
+}) {
+  const [section, setSection] = useState("metrics");
+  const [selectedRun, setSelectedRun] = useState<string | null>(null);
+  const evaluations = snapshot.evaluations.filter(
+    (e) => e.worker_id === worker.worker_id,
+  );
+  const currentRun =
+    evaluations.find((e) => e.evaluation_id === selectedRun) ??
+    evaluations.at(-1);
+  const objectives = snapshot.research.task.primary;
+  const [radarFrame, setRadarFrame] = useState<RangeFrame | null>(null);
+  const effectiveRadar = rangesAt(snapshot, radarFrame);
+  const radarRanges = effectiveRadar.ranges;
+  useEffect(() => {
+    setSection("metrics");
+    setSelectedRun(null);
+    setRadarFrame(null);
+  }, [worker.worker_id]);
+  useEffect(() => {
+    if (
+      validWorkers(snapshot.workers, objectives).length &&
+      effectiveRadar !== radarFrame
+    )
+      setRadarFrame(effectiveRadar);
+  }, [effectiveRadar, radarFrame]);
+  return (
+    <aside className="detail">
+      <div className="detail-header">
+        <p className="eyebrow">CANDIDATE DETAILS</p>
+        <button onClick={onClose} aria-label="Close details">
+          ×
+        </button>
+        <h2>{worker.assignment_title}</h2>
+        <code>{worker.worker_id}</code>
+        <span className="pill">{labels[worker.status]}</span>
+      </div>
+      <div className="detail-tabs">
+        {[
+          "metrics",
+          "assignment",
+          "report",
+          "result",
+          "diff",
+          "review",
+          "runs",
+          "session",
+        ].map((t) => (
+          <button
+            key={t}
+            className={section === t ? "active" : ""}
+            onClick={() => setSection(t)}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+      <div className="detail-body">
+        <dl className="identity">
+          <dt>Code parent</dt>
+          <dd>{worker.parent_worker_id ?? "Seed"}</dd>
+          <dt>Parent commit</dt>
+          <dd>
+            <code>{worker.parent_commit}</code>
+          </dd>
+          <dt>Current evidence</dt>
+          <dd>
+            <code>
+              {worker.final_commit ??
+                worker.candidate_commit ??
+                "Not committed"}
+            </code>
+          </dd>
+        </dl>
+        {worker.error && <div className="notice danger">{worker.error}</div>}
+        {section === "metrics" && (
+          <>
+            {worker.metrics ? (
+              <>
+                <Radar
+                  worker={worker}
+                  objectives={objectives}
+                  ranges={radarRanges}
+                />
+                {objectives.length >= 3 && (
+                  <button
+                    onClick={() =>
+                      setRadarFrame({
+                        seq: snapshot.as_of_seq,
+                        ranges: bounds(snapshot.workers, objectives),
+                      })
+                    }
+                  >
+                    Reset radar range to this frame
+                  </button>
+                )}
+                <h3>Primary objectives</h3>
+                <div className="metric-values">
+                  {objectives.map((o) => (
+                    <div key={o.key}>
+                      <span>
+                        {o.key}
+                        <small>
+                          {o.direction === "min" ? "↓ minimize" : "↑ maximize"}
+                        </small>
+                      </span>
+                      <strong>{display(worker.metrics!.primary[o.key])}</strong>
+                    </div>
+                  ))}
+                </div>
+                <h3>Auxiliary observables</h3>
+                {Object.entries(worker.metrics.auxiliary).map(
+                  ([key, value]) => (
+                    <details key={key} open={typeof value !== "object"}>
+                      <summary>{key}</summary>
+                      <pre>{display(value)}</pre>
+                    </details>
+                  ),
+                )}
+              </>
+            ) : (
+              <div className="empty compact">
+                Not measured
+                <span>Implementation review is not an experiment result.</span>
+              </div>
+            )}
+          </>
+        )}
+        {["assignment", "report", "result", "diff"].includes(section) && (
+          <Artifact
+            key={worker.worker_id + ":" + section + ":" + snapshot.as_of_seq}
+            workerId={worker.worker_id}
+            kind={section}
+            seq={snapshot.as_of_seq}
+          />
+        )}
+        {section === "review" && (
+          <>
+            {snapshot.reviews
+              .filter((r) => r.worker_id === worker.worker_id)
+              .map((r) => (
+                <article className="review" key={r.review_id}>
+                  <span
+                    className={
+                      "pill " + (r.verdict === "pass" ? "" : "warning")
+                    }
+                  >
+                    {r.verdict.replaceAll("_", " ")}
+                  </span>
+                  <p className="muted">
+                    {new Date(r.created_at).toLocaleString()}
+                  </p>
+                  <code>{r.candidate_commit}</code>
+                  <pre>{r.feedback}</pre>
+                  {r.evidence.map((e, i) => (
+                    <pre key={i}>{e}</pre>
+                  ))}
+                </article>
+              ))}
+            {!snapshot.reviews.some(
+              (r) => r.worker_id === worker.worker_id,
+            ) && <p className="muted">No review at this point.</p>}
+          </>
+        )}
+        {section === "runs" && (
+          <>
+            {evaluations.map((e) => (
+              <article className="review" key={e.evaluation_id}>
+                <h3>run-{String(e.run_number)}</h3>
+                <span className="pill">{e.status}</span>
+                <code>Code: {e.candidate_commit}</code>
+                <pre>{e.command}</pre>
+                <p className="muted">{e.output_directory}</p>
+                {e.error && <p>{e.error}</p>}
+                <button
+                  aria-pressed={currentRun?.evaluation_id === e.evaluation_id}
+                  onClick={() => setSelectedRun(e.evaluation_id)}
+                >
+                  View run-{String(e.run_number)} log
+                </button>
+              </article>
+            ))}
+            {currentRun ? (
+              <>
+                <h3>run-{String(currentRun.run_number)} execution log</h3>
+                <Artifact
+                  key={currentRun.evaluation_id + ":" + snapshot.as_of_seq}
+                  workerId={worker.worker_id}
+                  kind="log"
+                  seq={snapshot.as_of_seq}
+                  evaluationId={currentRun.evaluation_id}
+                />
+              </>
+            ) : (
+              <p className="muted">No execution at this point.</p>
+            )}
+          </>
+        )}
+        {section === "session" && (
+          <>
+            <p className="muted">Worker conversation · read only</p>
+            <SessionLog
+              key={worker.worker_id + ":" + snapshot.as_of_seq}
+              target={worker.worker_id}
+              seq={snapshot.as_of_seq}
+            />
+          </>
+        )}
+      </div>
+      <div className="detail-footer">
+        <button className="primary" disabled={readonly} onClick={onContinue}>
+          Suggest continuing from here ↗
+        </button>
+        <span>Researcher decides the next assignment.</span>
+      </div>
+    </aside>
+  );
+}
+function Artifact({
+  workerId,
+  kind,
+  seq,
+  evaluationId,
+}: {
+  workerId: string;
+  kind: string;
+  seq: number;
+  evaluationId?: string;
+}) {
+  const [value, setValue] = useState<string | null>(null),
+    [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    setValue(null);
+    setError("");
+    void api<{ text: string }>(
+      "/api/artifact?worker=" +
+        encodeURIComponent(workerId) +
+        "&kind=" +
+        kind +
+        "&as_of=" +
+        seq +
+        (evaluationId
+          ? "&evaluation_id=" + encodeURIComponent(evaluationId)
+          : ""),
+      { signal: controller.signal },
+    )
+      .then((v) => setValue(v.text))
+      .catch((e) => {
+        if (e.name !== "AbortError") setError(e.message);
+      });
+    return () => controller.abort();
+  }, [workerId, kind, seq, evaluationId]);
+  return error ? (
+    <p className="muted">{error}</p>
+  ) : value === null ? (
+    <p className="muted">Loading recorded artifact…</p>
+  ) : (
+    <pre className="artifact">
+      {value || "No content recorded at this point."}
+    </pre>
+  );
+}
+function SessionLog({ target, seq }: { target: string; seq: number }) {
+  const [entries, setEntries] = useState<ReturnType<typeof sessionText>>([]),
+    [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    setEntries([]);
+    setError("");
+    void api<{ entries: unknown[] }>(
+      "/api/session-log?target=" + encodeURIComponent(target) + "&as_of=" + seq,
+      { signal: controller.signal },
+    )
+      .then((v) => setEntries(sessionText(v.entries)))
+      .catch((e) => {
+        if (e.name !== "AbortError") setError(e.message);
+      });
+    return () => controller.abort();
+  }, [target, seq]);
+  return (
+    <div className="session-log">
+      {error ? (
+        <p className="muted">{error}</p>
+      ) : entries.length ? (
+        entries.map((e) => (
+          <article className={"session-entry " + e.role} key={e.id}>
+            <p className="eyebrow">{e.role}</p>
+            {e.role === "toolResult" ? (
+              <details>
+                <summary>Tool output</summary>
+                <pre>{e.text}</pre>
+              </details>
+            ) : (
+              <pre>{e.text}</pre>
+            )}
+          </article>
+        ))
+      ) : (
+        <div className="empty compact">
+          No conversation recorded at this point.
+        </div>
+      )}
+    </div>
+  );
+}
+function Activity({ snapshot }: { snapshot: Snapshot }) {
+  const reviewing = snapshot.workers.filter((w) => w.status === "reviewing");
+  return (
+    <section>
+      <div className="section-heading">
+        <div>
+          <p className="eyebrow">EXECUTION</p>
+          <h2>Activity</h2>
+        </div>
+        <span className="muted">
+          Shell execution does not occupy an LLM request slot.
+        </span>
+      </div>
+      <p className="muted">
+        Ordinary assistants and workflows are shown in their owning role’s
+        conversation.
+      </p>
+      <div className="activity-grid">
+        <section className="chart-card">
+          <h3>Workers</h3>
+          {snapshot.workers
+            .filter((w) => !terminal.has(w.status))
+            .map((w) => (
+              <div className="activity-row" key={w.worker_id}>
+                <span className={"status-dot " + w.status} />
+                <div>
+                  <strong>{w.assignment_title}</strong>
+                  <code>{w.worker_id}</code>
+                </div>
+                <span>{labels[w.status]}</span>
+              </div>
+            ))}
+          {!snapshot.workers.some((w) => !terminal.has(w.status)) && (
+            <p className="muted">No active workers.</p>
+          )}
+        </section>
+        <section className="chart-card">
+          <h3>Implementation reviews</h3>
+          {reviewing.map((w) => (
+            <div className="activity-row" key={"active:" + w.worker_id}>
+              <div>
+                <strong>Reviewer · in progress</strong>
+                <code>Worker {w.worker_id}</code>
+                <code>Candidate {w.candidate_commit ?? "not recorded"}</code>
+              </div>
+              <span className="pill">Reviewing</span>
+            </div>
+          ))}
+          {[...snapshot.reviews].reverse().map((r) => (
+            <details className="review" key={r.review_id}>
+              <summary>
+                Reviewer · {r.worker_id} · {r.verdict.replaceAll("_", " ")}
+              </summary>
+              <p className="muted">{new Date(r.created_at).toLocaleString()}</p>
+              <code>Review {r.review_id}</code>
+              <code>Candidate {r.candidate_commit}</code>
+              <pre>{r.feedback}</pre>
+              {r.evidence.map((e, i) => (
+                <pre key={i}>{e}</pre>
+              ))}
+            </details>
+          ))}
+          {!reviewing.length && !snapshot.reviews.length && (
+            <p className="muted">No implementation reviews recorded.</p>
+          )}
+        </section>
+        <section className="chart-card">
+          <h3>Experiment executions</h3>
+          {[...snapshot.evaluations].reverse().map((e) => (
+            <details className="review" key={e.evaluation_id}>
+              <summary>
+                Worker {e.worker_id} · run-
+                {String(e.run_number)} · {e.status}
+              </summary>
+              <p className="muted">
+                {new Date(e.created_at).toLocaleString()} · full experiment
+              </p>
+              <code>Execution {e.evaluation_id}</code>
+              <code>Candidate {e.candidate_commit}</code>
+              <pre>{e.command}</pre>
+              <p className="muted">{e.output_directory}</p>
+              {e.error && <p>{e.error}</p>}
+            </details>
+          ))}
+          {!snapshot.evaluations.length && (
+            <p className="muted">No experiments started.</p>
+          )}
+        </section>
+      </div>
+    </section>
+  );
+}
+function Settings({ snapshot }: { snapshot: Snapshot }) {
+  const { research } = snapshot;
+  return (
+    <section>
+      <div className="section-heading">
+        <div>
+          <p className="eyebrow">TASK & FRAMEWORK</p>
+          <h2>Run settings</h2>
+        </div>
+        <span className="muted">
+          Persisted effective values · edit files and reload from Pi
+        </span>
+      </div>
+      <div className="activity-grid">
+        <section className="chart-card">
+          <h3>Task limits</h3>
+          <p className="muted">
+            Optional limits use OR. Worker capacity waits for a slot; total
+            budgets pause new proposals.
+          </p>
+          <dl className="settings-list">
+            <dt>Active workers</dt>
+            <dd>{research.limits.max_workers ?? "Unlimited"}</dd>
+            <dt>Accepted proposals</dt>
+            <dd>
+              {research.accepted_proposals +
+                " / " +
+                (research.limits.max_proposals ?? "Unlimited")}
+            </dd>
+            <dt>Wall-time budget</dt>
+            <dd>
+              {research.limits.max_walltime
+                ? duration(research.limits.max_walltime * 1000)
+                : "Unlimited"}
+            </dd>
+            <dt>Task file</dt>
+            <dd>
+              <code>{research.task.path}</code>
+            </dd>
+            <dt>Repository</dt>
+            <dd>
+              <code>{research.task.repo}</code>
+            </dd>
+            <dt>Base commit</dt>
+            <dd>
+              <code>{research.task.base_commit}</code>
+            </dd>
+          </dl>
+        </section>
+        <section className="chart-card">
+          <h3>LLM scheduling</h3>
+          <dl className="settings-list">
+            <dt>Global request limit</dt>
+            <dd>{research.config.global_limit}</dd>
+            <dt>Research request limit</dt>
+            <dd>
+              {research.config.research_limit ?? "Shares global capacity"}
+            </dd>
+            <dt>Request timeout</dt>
+            <dd>{research.config.effective.llm.request_timeout_seconds}s</dd>
+          </dl>
+          <h3>Actual role models</h3>
+          {Object.values(research.role_models ?? {}).map((actual) => (
+            <div
+              className="model-row"
+              key={actual.role + ":" + (actual.worker_id ?? actual.epoch)}
+            >
+              <strong>
+                {actual.role}
+                {actual.worker_id
+                  ? " · " + actual.worker_id
+                  : " · epoch " + actual.epoch}
+              </strong>
+              <code>{actual.model ?? "No model selected"}</code>
+              <span className="muted">
+                {actual.thinking ?? "No thinking selection"}
+              </span>
+            </div>
+          ))}
+          {!Object.keys(research.role_models ?? {}).length && (
+            <p className="muted">
+              No role has registered a model at this point.
+            </p>
+          )}
+          <h3>Configured model preferences</h3>
+          {Object.entries(research.config.effective.roles).map(
+            ([role, config]) => (
+              <div className="model-row" key={role}>
+                <strong>{role}</strong>
+                <code>{config.model ?? "Inherited from Pi"}</code>
+                <span className="muted">
+                  {config.thinking ?? "Inherited thinking"}
+                </span>
+              </div>
+            ),
+          )}
+        </section>
+        <section className="chart-card">
+          <h3>Context policy</h3>
+          <pre>
+            {JSON.stringify(research.config.effective.context, null, 2)}
+          </pre>
+          <p className="muted">
+            Researcher: protected custom compact. Worker and Reviewer: special
+            initialization, then native compact.
+          </p>
+        </section>
+        <section className="chart-card">
+          <h3>Configuration sources</h3>
+          {research.config.sources.map((s) => (
+            <div className="model-row" key={s.path}>
+              <strong>{s.scope}</strong>
+              <code>{s.path}</code>
+              <small>{s.hash}</small>
+            </div>
+          ))}
+        </section>
+      </div>
+    </section>
+  );
+}

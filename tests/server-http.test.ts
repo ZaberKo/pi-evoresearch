@@ -1,0 +1,381 @@
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  appendFileSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
+import { get as httpGet } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Store } from "../src/store/index.js";
+import { ResearchService } from "../src/supervisor/service.js";
+import { startServer } from "../src/server/index.js";
+import { mergeConfig } from "../src/config/index.js";
+import type { Research, TaskSpec, TaskLimits } from "../src/protocol/index.js";
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+});
+async function fixture(name = "researchone") {
+  const root = mkdtempSync(join(tmpdir(), "evo-http-")),
+    store = new Store(join(root, "state.db"));
+  const web = join(root, "web");
+  mkdirSync(web);
+  writeFileSync(join(web, "index.html"), "<h1>Research</h1>");
+  const limits: TaskLimits = {
+    max_workers: null,
+    max_proposals: null,
+    max_walltime: null,
+    max_parallel_evaluations: null,
+    evaluation_timeout_seconds: null,
+    max_repairs: null,
+  };
+  const task = {
+    repo: root,
+    primary: [{ key: "loss", direction: "min", description: "" }],
+    limits,
+  } as TaskSpec;
+  const research: Research = {
+    research_id: name,
+    directory: root,
+    task,
+    config: mergeConfig(),
+    status: "running",
+    pause_reason: null,
+    created_at: 1,
+    state_seq: 0,
+    accepted_proposals: 0,
+    researcher_epoch: 1,
+    researcher_session: null,
+    researcher_status: "idle",
+    limits,
+    address: null,
+    instance_id: "instance",
+    owner_pid: null,
+    owner_start: null,
+    last_error: null,
+  };
+  store.createResearch(research);
+  const service = new ResearchService(store, name),
+    server = await startServer(store, service, { webDirectory: web });
+  cleanups.push(async () => {
+    await server.close();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const token = store.issueToken(name, "admin");
+  return {
+    root,
+    store,
+    service,
+    server,
+    token,
+    headers: { Authorization: "Bearer " + token },
+  };
+}
+describe("real local HTTP boundary", () => {
+  it("serves ordinary no-Origin requests and blocks foreign origins and unauthenticated access", async () => {
+    const { server, headers } = await fixture();
+    expect((await fetch(server.address + "/")).status).toBe(200);
+    expect((await fetch(server.address + "/api/snapshot")).status).toBe(403);
+    expect(
+      (await fetch(server.address + "/api/snapshot", { headers })).status,
+    ).toBe(200);
+    expect(
+      (
+        await fetch(server.address + "/api/snapshot", {
+          headers: { ...headers, Origin: "https://evil.example" },
+        })
+      ).status,
+    ).toBe(403);
+    const hostStatus = await new Promise<number | undefined>(
+      (resolve, reject) => {
+        httpGet(
+          server.address + "/api/snapshot",
+          { headers: { ...headers, Host: "evil.example" } },
+          (response) => {
+            response.resume();
+            resolve(response.statusCode);
+          },
+        ).on("error", reject);
+      },
+    );
+    expect(hostStatus).toBe(403);
+  });
+  it("uses per-research cookies and requires an Origin for cookie mutations", async () => {
+    const a = await fixture("researcha"),
+      b = await fixture("researchb");
+    const login = async (f: typeof a) => {
+      const r = await fetch(f.server.address + "/api/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: f.token }),
+      });
+      expect(r.status).toBe(200);
+      return r.headers.get("set-cookie")!.split(";")[0]!;
+    };
+    const ca = await login(a),
+      cb = await login(b);
+    expect(ca.split("=")[0]).not.toBe(cb.split("=")[0]);
+    const cookie = ca + "; " + cb;
+    expect(
+      (
+        await fetch(a.server.address + "/api/snapshot", {
+          headers: { Cookie: cookie },
+        })
+      ).status,
+    ).toBe(200);
+    const command = {
+      method: "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ command: "pause", request_id: "pause" }),
+    };
+    expect(
+      (await fetch(a.server.address + "/api/commands", command)).status,
+    ).toBe(403);
+    expect(
+      (
+        await fetch(a.server.address + "/api/commands", {
+          ...command,
+          headers: { ...command.headers, Origin: a.server.address },
+        })
+      ).status,
+    ).toBe(200);
+  });
+  it("reads session bytes and configuration only as recorded at the requested historical point", async () => {
+    const { root, store, service, server, headers } = await fixture();
+    const file = join(root, "session.jsonl"),
+      old =
+        JSON.stringify({
+          type: "message",
+          message: { role: "user", content: "PAST" },
+        }) + "\n";
+    writeFileSync(file, old);
+    store.watermark(
+      service.researchId,
+      "researcher",
+      1,
+      file,
+      Buffer.byteLength(old),
+    );
+    appendFileSync(
+      file,
+      JSON.stringify({
+        type: "message",
+        message: { role: "assistant", content: "FUTURE" },
+      }) + "\n",
+    );
+    store.mutate(service.researchId, "config_changed", (m) => {
+      m.research.config.effective.llm.max_concurrent_requests = 99;
+    });
+    const session = await (
+      await fetch(server.address + "/api/session-log?as_of=1", { headers })
+    ).text();
+    expect(session).toContain("PAST");
+    expect(session).not.toContain("FUTURE");
+    const config = await (
+      await fetch(server.address + "/api/config?as_of=1", { headers })
+    ).json();
+    expect(config.effective.llm.max_concurrent_requests).toBe(4);
+    expect(
+      (await fetch(server.address + "/api/snapshot?as_of=0", { headers }))
+        .status,
+    ).toBe(400);
+  });
+  it("rejects static asset symlinks that escape the built web directory", async () => {
+    const { root, server } = await fixture();
+    writeFileSync(join(root, "secret.js"), "secret");
+    symlinkSync(join(root, "secret.js"), join(root, "web", "escape.js"));
+    expect((await fetch(server.address + "/escape.js")).status).toBe(403);
+  });
+  it("streams lightweight research changes and independent LLM occupancy", async () => {
+    const { store, service, server, headers } = await fixture();
+    const controller = new AbortController();
+    const response = await fetch(server.address + "/api/events?after=0", {
+      headers,
+      signal: controller.signal,
+    });
+    const reader = response.body!.getReader();
+    let text = "";
+    store.db
+      .prepare(
+        "INSERT INTO requests(id,research_id,owner_pid,owner_start,source,state,created_at) VALUES(?,?,?,?,?,?,?)",
+      )
+      .run(
+        "request",
+        service.researchId,
+        process.pid,
+        "start",
+        "researcher",
+        "active",
+        Date.now(),
+      );
+    service.message("New event", "queue", "event");
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      while (!text.includes('"active":1') || !text.includes("id: 2\n")) {
+        const value = await reader.read();
+        if (value.done) break;
+        text += new TextDecoder().decode(value.value);
+      }
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+      await reader.cancel().catch(() => {});
+    }
+    expect(text).toContain("id: 1");
+    expect(text).toContain("id: 2");
+    expect(text).toContain("event: change");
+    expect(text).toContain(
+      JSON.stringify({ research_id: service.researchId, seq: 2 }),
+    );
+    expect(text).not.toContain("New event");
+    expect(text).not.toContain('"effects"');
+    expect(text).toContain("event: runtime");
+    expect(text).toContain('"active":1');
+  });
+  it("coalesces a backlog into its latest sequence and resumes from Last-Event-ID", async () => {
+    const { store, service, server, headers } = await fixture();
+    for (let i = 0; i < 540; i++)
+      service.message("Replay event " + i, "queue", "replay-" + i);
+    const latest = service.research().state_seq;
+    const readChanges = async (
+      after: number,
+      target: number,
+      update?: () => void,
+    ) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const seen: { research_id: string; seq: number }[] = [];
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      try {
+        const response = await fetch(server.address + "/api/events?after=0", {
+          headers: { ...headers, "Last-Event-ID": String(after) },
+          signal: controller.signal,
+        });
+        reader = response.body!.getReader();
+        update?.();
+        let buffered = "";
+        while (!seen.some((value) => value.seq >= target)) {
+          const result = await reader.read();
+          if (result.done) break;
+          buffered += new TextDecoder().decode(result.value);
+          let end: number;
+          while ((end = buffered.indexOf("\n\n")) >= 0) {
+            const frame = buffered.slice(0, end);
+            buffered = buffered.slice(end + 2);
+            if (!frame.includes("event: change\n")) continue;
+            const value = JSON.parse(/^data: (.+)$/m.exec(frame)![1]!);
+            expect(frame).toContain("id: " + value.seq + "\n");
+            seen.push(value);
+          }
+        }
+        return seen;
+      } finally {
+        clearTimeout(timer);
+        controller.abort();
+        await reader?.cancel().catch(() => {});
+      }
+    };
+    expect(await readChanges(2, latest)).toEqual([
+      { research_id: service.researchId, seq: latest },
+    ]);
+    expect(
+      await readChanges(latest, latest + 1, () => {
+        service.message("After reconnect", "queue", "after-reconnect");
+      }),
+    ).toEqual([{ research_id: service.researchId, seq: latest + 1 }]);
+
+    // Notifications do not replace the persisted events or historical snapshots.
+    const historical = await (
+      await fetch(server.address + "/api/snapshot?as_of=" + latest, { headers })
+    ).json();
+    const current = await (
+      await fetch(server.address + "/api/snapshot", { headers })
+    ).json();
+    expect(historical.messages).toHaveLength(540);
+    expect(current.messages).toHaveLength(541);
+    expect(store.events(service.researchId, latest)).toHaveLength(1);
+  });
+  it("rejects malformed and future notification cursors", async () => {
+    const { server, headers } = await fixture();
+    for (const after of ["-1", "2", "0.5", "invalid"]) {
+      expect(
+        (
+          await fetch(server.address + "/api/events?after=" + after, {
+            headers,
+          })
+        ).status,
+      ).toBe(400);
+    }
+  });
+});
+
+it("selects an old execution log without exposing another Worker or a future run", async () => {
+  const { root, store, service, server, headers } = await fixture();
+  const worker = {
+    worker_id: "worker-a",
+    research_id: service.researchId,
+    parent_worker_id: null,
+    status: "evaluating",
+    created_at: 1,
+    completed_at: null,
+
+    completed_seq: null,
+  } as import("../src/protocol/index.js").Worker;
+  store.mutate(service.researchId, "worker_changed", (m) =>
+    store.saveWorker(m, worker),
+  );
+  const add = (
+    evaluation_id: string,
+    worker_id: string,
+    run_number: number,
+    text: string,
+  ) => {
+    const path = join(root, evaluation_id + ".log");
+    writeFileSync(path, text);
+    const evaluation = {
+      evaluation_id,
+      research_id: service.researchId,
+      worker_id,
+      run_number,
+      log_path: path,
+      status: "succeeded",
+      created_at: run_number,
+    } as import("../src/protocol/index.js").Evaluation;
+    store.mutate(service.researchId, "evaluation_changed", (m) => {
+      store.saveEvaluation(m, evaluation);
+      store.watermark(
+        service.researchId,
+        "log:" + evaluation_id,
+        m.research.state_seq + 1,
+        path,
+        Buffer.byteLength(text),
+      );
+    });
+    return service.research().state_seq;
+  };
+  const first = add("first", "worker-a", 1, "FIRST RUN");
+  const second = add("second", "worker-a", 2, "SECOND RUN");
+  store.mutate(service.researchId, "worker_changed", (m) =>
+    store.saveWorker(m, { ...worker, worker_id: "worker-b" }),
+  );
+  add("foreign", "worker-b", 1, "ANOTHER WORKER");
+  appendFileSync(join(root, "first.log"), " FUTURE APPEND");
+  const read = async (query: string) =>
+    fetch(server.address + "/api/artifact?worker=worker-a&kind=log&" + query, {
+      headers,
+    });
+  expect(
+    await (await read("evaluation_id=first&as_of=" + second)).json(),
+  ).toEqual({ text: "FIRST RUN" });
+  expect(await (await read("as_of=" + second)).json()).toEqual({
+    text: "SECOND RUN",
+  });
+  expect((await read("evaluation_id=second&as_of=" + first)).status).toBe(404);
+  expect((await read("evaluation_id=foreign")).status).toBe(404);
+  expect((await read("evaluation_id=missing")).status).toBe(404);
+});

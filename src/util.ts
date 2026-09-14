@@ -1,0 +1,87 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { randomBytes, createHash } from "node:crypto";
+import { mkdir, open, rename, readFile } from "node:fs/promises";
+import { dirname, resolve, relative, isAbsolute, sep, win32 } from "node:path";
+export function id(): string {
+  const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+  return Array.from(randomBytes(12), (b) => alphabet[b & 31]).join("");
+}
+export const hash = (value: string | Buffer): string =>
+  createHash("sha256").update(value).digest("hex");
+export function fail(message: string, code = "invalid_request"): never {
+  throw Object.assign(new Error(message), { code });
+}
+export function inside(root: string, path: string): boolean {
+  const rel = relative(resolve(root), resolve(path));
+  return (
+    rel === "" ||
+    (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep))
+  );
+}
+export async function atomicWrite(path: string, text: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  const temp = path + "." + id() + ".tmp";
+  const f = await open(temp, "wx", 0o600);
+  try {
+    await f.writeFile(text);
+    await f.sync();
+  } finally {
+    await f.close();
+  }
+  await rename(temp, path);
+  // Windows cannot open directories for fsync; the file itself was synced above.
+  if (process.platform === "win32") return;
+  const dir = await open(dirname(path), "r");
+  try {
+    await dir.sync();
+  } finally {
+    await dir.close();
+  }
+}
+const execProcess = promisify(execFile);
+export async function processIdentity(pid: number): Promise<string | null> {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+  try {
+    if (process.platform === "win32") {
+      const { stdout } = await execProcess(
+        win32.join(
+          process.env.SystemRoot ?? "C:\\Windows",
+          "System32",
+          "WindowsPowerShell",
+          "v1.0",
+          "powershell.exe",
+        ),
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { $p.StartTime.ToUniversalTime().Ticks }`,
+        ],
+        { timeout: 5000, windowsHide: true },
+      );
+      const ticks = stdout.trim();
+      return /^\d+$/.test(ticks) ? "win32:" + ticks : null;
+    }
+    if (process.platform === "darwin") {
+      const { stdout } = await execProcess(
+        "/bin/ps",
+        ["-p", String(pid), "-o", "lstart="],
+        {
+          env: { ...process.env, LC_ALL: "C" },
+          timeout: 2000,
+        },
+      );
+      return stdout.trim() ? "darwin:" + stdout.trim() : null;
+    }
+    const stat = await readFile("/proc/" + pid + "/stat", "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null;
+  } catch {
+    return null;
+  }
+}
+export const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

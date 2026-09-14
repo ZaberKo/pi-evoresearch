@@ -1,0 +1,337 @@
+import { it, expect } from "vitest";
+import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { promisify } from "node:util";
+import { Store } from "../src/store/index.js";
+import { inspectProcessGroup } from "../src/resources/process-group.js";
+import { processIdentity, sleep } from "../src/util.js";
+const exec = promisify(execFile);
+const rootPath = resolve(".");
+it.each([
+  { followPi: false, interrupt: false },
+  { followPi: true, interrupt: false },
+  { followPi: false, interrupt: true },
+])(
+  "runs real research with guarded shells (defaults=$followPi, interrupted=$interrupt)",
+  async ({ followPi, interrupt }) => {
+    const root = await mkdtemp(join(tmpdir(), "evoresearch-e2e-")),
+      repo = join(root, "project"),
+      agentDir = join(root, "agent");
+    await mkdir(join(repo, ".pi"), { recursive: true });
+    await mkdir(agentDir);
+    const entry = join(rootPath, "extensions/evoresearch.ts");
+    const provider = join(repo, ".pi/fixture-provider.ts");
+    const ai = join(
+      rootPath,
+      "node_modules/@earendil-works/pi-ai/dist/index.js",
+    );
+    const modelScript =
+      "import os,json,time\nfrom pathlib import Path\ntime.sleep(3)\nPath(os.environ['EVORESEARCH_OUTPUT_DIR'],'metrics.json').write_text(json.dumps({'primary':{'loss':0.5},'auxiliary':{'note':'observed'}}))\n";
+    await writeFile(join(repo, "model.py"), modelScript);
+    await writeFile(
+      provider,
+      `import { fauxProvider,fauxAssistantMessage,fauxToolCall } from ${JSON.stringify(ai)};
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+export default function(pi){
+
+ const f=fauxProvider({provider:'fixture',models:['test','switched'].map(id=>({id,contextWindow:64000,maxTokens:4096})),tokensPerSecond:Infinity});
+ let step=0;
+ function respond(context){
+  if((context.systemPrompt??'').includes('Summarize'))return fauxAssistantMessage('Parent implementation and its committed evidence were checked. Preserve the current assignment and all exact facts.');
+  const role=(context.systemPrompt??'').match(/Current role: (researcher|worker|reviewer)/)?.[1];
+  const db=new DatabaseSync(${JSON.stringify(join(agentDir, "evoresearch/state.sqlite"))});const researchRow=db.prepare('SELECT data FROM researches ORDER BY rowid DESC LIMIT 1').get();const s=JSON.parse(researchRow.data);const sid=s.research_id;
+  const taskText=[...context.messages].reverse().map(m=>typeof m.content==='string'?m.content:(m.content??[]).filter(p=>p.type==='text').map(p=>p.text).join(' ')).find(text=>text.includes('Worker ID: '))??'';const workerId=taskText.match(/Worker ID: ([a-z2-7]+)/)?.[1];const rows=db.prepare('SELECT data FROM workers WHERE research_id=? ORDER BY created_at').all(sid).map(r=>JSON.parse(r.data));db.close();
+  const call=(name,args)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
+  if(role==='researcher'){
+   const pending=context.messages.findLast(m=>m.role==='toolResult'&&m.isError);if(pending)throw new Error('Unexpected tool failure: '+JSON.stringify(pending));
+   if(s.accepted_proposals>=2)return fauxAssistantMessage('Budget reached; I will collect results.');
+   if(s.accepted_proposals===1&&!rows.some(w=>w.status==='completed'))return fauxAssistantMessage('Waiting for the accepted Worker.');
+   return call('launch_worker',{parent_worker_id:rows.find(w=>w.status==='completed')?.worker_id??null,assignment:'# Keep the fixed model\\n\\n## Proposal\\nPreserve the prepared model and execute the declared evaluation to establish reproducible evidence.'});
+  }
+  if(role==='reviewer'){
+   if(step++===0)return call('read',{path:'model.py'});
+   return fauxAssistantMessage(JSON.stringify({verdict:'pass',feedback:'The committed model faithfully implements this fixed baseline assignment.',evidence:['model.py']}));
+  }
+  const w=rows.find(w=>w.worker_id===workerId);if(!w)throw new Error('Fixture role identity missing: '+JSON.stringify({role,workerId,prompt:context.systemPrompt}));const record=w.record_directory;
+  const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError)throw new Error('Unexpected worker tool failure '+JSON.stringify(last));
+  switch(step++){
+   case 0:return call('bash',{command:'echo \"# implementation reviewed before commit\" >> model.py'});
+   case 1:return call('request_review',{});
+   case 2:return call('bash',{command:'git add model.py '+record+'/assignment.md && git commit -m implementation'});
+   case 3:return call('bash',{command:'python3 model.py'});
+   case 4:return call('write',{path:record+'/report.md',content:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+'/run-1/metrics.json. A future assignment could test a different model.'});
+   case 5:return call('write',{path:record+'/result.json',content:JSON.stringify({primary:{loss:0.5},auxiliary:{},selected_runs:[1]})});
+   case 6:return call('bash',{command:'git add '+record+' && git commit -m results'});
+   case 7:return call('complete_worker',{});
+   default:return fauxAssistantMessage('Completed the current assignment.');
+  }
+ }
+ f.setResponses(Array.from({length:100},()=>respond));pi.registerProvider(f.provider);
+}`,
+    );
+    await writeFile(
+      join(repo, ".pi/settings.json"),
+      JSON.stringify({
+        extensions: [entry, provider],
+        defaultProvider: "fixture",
+        defaultModel: "test",
+        defaultThinkingLevel: "off",
+      }),
+    );
+    await writeFile(
+      join(repo, ".pi/evoresearch.json"),
+      JSON.stringify({
+        roles: followPi
+          ? {}
+          : {
+              researcher: { model: "fixture/test", thinking: "off" },
+              worker: { model: "fixture/test", thinking: "off" },
+              reviewer: { model: "fixture/test", thinking: "off" },
+            },
+        llm: { max_concurrent_requests: 1 },
+      }),
+    );
+    const git = (...args: string[]) => exec("git", ["-C", repo, ...args]);
+    await git("init", "--quiet");
+    await git("config", "user.email", "test@example.invalid");
+    await git("config", "user.name", "Test");
+    await git("add", ".");
+    await git("commit", "--quiet", "-m", "prepared");
+    const commit = (await git("rev-parse", "HEAD")).stdout.trim();
+    const task = `---
+repo: ${JSON.stringify(repo)}
+base_commit: "${commit}"
+max_workers: 1
+max_proposals: 2
+---
+# Reproducible model search
+## Research task
+Exercise the fixed model evaluation and then inherit its implementation.
+### Goal
+Minimize held-out loss without changing evaluation conditions.
+## Objectives and observations
+### Primary objectives
+- Minimize held-out loss (\`loss\`).
+### Auxiliary observables
+- Record \`note\` from the evaluator.
+## Modification scope
+Only modify \`model.py\` and \`evo-*/**\`.
+## Evaluation
+### Method
+Full experiment command:
+\`\`\`sh
+python3 model.py
+\`\`\`
+Working directory: .
+### Outputs
+Write metrics.json to EVORESEARCH_OUTPUT_DIR using primary and auxiliary objects.
+`;
+    await writeFile(join(repo, "research.md"), task);
+    const env = { ...process.env, PI_CODING_AGENT_DIR: agentDir };
+    const cli = (...args: string[]) =>
+      exec(process.execPath, [join(rootPath, "dist/cli.js"), ...args], {
+        cwd: repo,
+        env,
+        timeout: 30000,
+      });
+    let owner: ChildProcess | undefined;
+    const launchHost = async (...args: string[]) => {
+      owner = spawn(
+        process.execPath,
+        [join(rootPath, "dist/cli.js"), ...args],
+        { cwd: repo, env, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      return new Promise<{ research_id: string }>((resolve, reject) => {
+        let output = "",
+          errors = "";
+        const timer = setTimeout(
+          () => reject(new Error("Host startup timeout: " + output + errors)),
+          20000,
+        );
+        owner!.stderr!.on("data", (chunk) => {
+          errors += chunk;
+        });
+        owner!.stdout!.on("data", (chunk) => {
+          output += chunk;
+          try {
+            const value = JSON.parse(output);
+            clearTimeout(timer);
+            resolve(value);
+          } catch {}
+        });
+        owner!.once("error", (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+        owner!.once("exit", (code) => {
+          clearTimeout(timer);
+          reject(new Error("Host exited: " + code + errors));
+        });
+      });
+    };
+    let store: Store | undefined;
+    let researchId = "";
+    try {
+      const launched = await launchHost("start", "research.md");
+      researchId = launched.research_id;
+      store = new Store(join(agentDir, "evoresearch/state.sqlite"));
+      const wait = async (predicate: () => boolean, timeout = 45000) => {
+        const deadline = Date.now() + timeout;
+        while (!predicate()) {
+          const s = store!.getResearch(researchId);
+          if (s.last_error) throw new Error(s.last_error);
+          const failed = store!
+            .workers(researchId)
+            .find((w) => ["failed", "needs_decision"].includes(w.status));
+          if (failed) throw new Error(JSON.stringify(failed));
+          if (Date.now() > deadline)
+            throw new Error(
+              "Timeout: " + JSON.stringify(store!.snapshot(researchId)),
+            );
+          await sleep(100);
+        }
+      };
+      await wait(() =>
+        store!.evaluations(researchId).some((e) => e.status === "running"),
+      );
+      const running = store.evaluations(researchId)[0]!;
+      const supervisor = store.getResearch(researchId);
+      expect(store.reviews(researchId)[0]?.created_at).toBeLessThanOrEqual(
+        running.created_at,
+      );
+      expect(
+        (
+          store.db
+            .prepare("SELECT COUNT(*) n FROM requests WHERE state='active'")
+            .get() as { n: number }
+        ).n,
+      ).toBe(0);
+      if (interrupt) {
+        const exited = new Promise<void>((resolve) =>
+          owner!.once("exit", () => resolve()),
+        );
+        owner!.kill("SIGKILL");
+        await exited;
+        const deadline = Date.now() + 5000;
+        while ((await inspectProcessGroup(running.pid!)) !== "exited") {
+          if (Date.now() > deadline)
+            throw new Error("Guard did not terminate interrupted experiment");
+          await sleep(25);
+        }
+        await launchHost("attach", researchId);
+        const recoveredDeadline = Date.now() + 10000;
+        while (store.workers(researchId)[0]?.status !== "needs_decision") {
+          if (Date.now() > recoveredDeadline)
+            throw new Error("Interrupted worker not reconciled");
+          await sleep(50);
+        }
+        expect(store.getResearch(researchId).instance_id).not.toBe(
+          supervisor.instance_id,
+        );
+        expect(store.evaluations(researchId)).toHaveLength(1);
+        expect(store.workers(researchId)).toHaveLength(1);
+        expect(store.workers(researchId)[0]!.metrics).toBeNull();
+        expect(store.workers(researchId)[0]!.session?.path).toBeTruthy();
+        expect(
+          store.db
+            .prepare("SELECT name FROM sqlite_master WHERE name='leases'")
+            .get(),
+        ).toBeUndefined();
+        return;
+      }
+      if (followPi)
+        store.mutate(researchId, "pi_defaults_changed", (m) => {
+          m.research.launch_defaults = {
+            model: "fixture/switched",
+            thinking: "off",
+          };
+        });
+      const researcher = store.setting<{ pid: number; start: string }>(
+        "runtime:" + researchId + ":researcher",
+      )!;
+      expect(researcher.pid).toBe(supervisor.owner_pid);
+      const workerRuntime = store.setting<{ pid: number }>(
+        "runtime:" + researchId + ":" + store.workers(researchId)[0]!.worker_id,
+      )!;
+      expect(workerRuntime.pid).toBe(supervisor.owner_pid);
+      expect(running.pid).not.toBe(supervisor.owner_pid);
+      await wait(
+        () =>
+          store!.workers(researchId).filter((w) => w.status === "completed")
+            .length === 2,
+        70000,
+      );
+      const workers = store.workers(researchId);
+      for (const worker of workers) {
+        expect(worker.branch).toBe("evo-" + worker.worker_id);
+        const actual = await exec("git", [
+          "-C",
+          worker.worktree,
+          "symbolic-ref",
+          "--short",
+          "HEAD",
+        ]);
+        expect(actual.stdout.trim()).toBe(worker.branch);
+      }
+      if (followPi) {
+        const models = store.getResearch(researchId).role_models!;
+        for (const w of workers)
+          expect(models["worker:" + w.worker_id]?.model).toBe(
+            "fixture/switched",
+          );
+        expect(models["reviewer:" + workers[1]!.worker_id]?.model).toBe(
+          "fixture/switched",
+        );
+        expect(await readFile(workers[0]!.session!.path, "utf8")).toContain(
+          '"modelId":"switched"',
+        );
+      }
+      expect(workers[1]?.parent_worker_id).toBe(workers[0]?.worker_id);
+      expect(store.evaluations(researchId)).toHaveLength(2);
+      expect(store.getResearch(researchId).status).toBe("paused");
+      expect(store.getResearch(researchId).researcher_epoch).toBe(
+        supervisor.researcher_epoch,
+      );
+      expect(
+        await readFile(
+          join(workers[1]!.worktree, workers[0]!.report_path!),
+          "utf8",
+        ),
+      ).toContain("loss = 0.5");
+      expect(await readFile(workers[1]!.session!.path, "utf8")).toContain(
+        "initial-inheritance",
+      );
+      expect((await cli("status", researchId)).stdout).not.toContain(
+        "runner_token",
+      );
+    } finally {
+      if (store && researchId) {
+        const s = store.getResearch(researchId);
+        if (
+          s.owner_pid &&
+          (await processIdentity(s.owner_pid)) === s.owner_start
+        ) {
+          try {
+            process.kill(s.owner_pid, "SIGTERM");
+          } catch {}
+        }
+        await sleep(500);
+        store.close();
+      }
+      if (owner && owner.exitCode === null && owner.signalCode === null) {
+        owner.kill("SIGTERM");
+        await Promise.race([
+          new Promise<void>((resolve) => owner!.once("exit", () => resolve())),
+          sleep(6000),
+        ]);
+        if (owner.exitCode === null && owner.signalCode === null)
+          owner.kill("SIGKILL");
+      }
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  120000,
+);
