@@ -75,7 +75,11 @@ async function prefix(
 export async function startServer(
   store: Store,
   service: ResearchService,
-  options: { port?: number; webDirectory?: string; devOrigin?: string } = {},
+  options: {
+    port?: number;
+    webDirectory?: string;
+    devOrigin?: string | string[];
+  } = {},
 ) {
   const researchId = service.researchId;
   const queries = new Queries(store, researchId);
@@ -100,11 +104,18 @@ export async function startServer(
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? "/", address || "http://127.0.0.1");
     const origin = req.headers.origin;
-    if (origin && origin !== address && origin !== options.devOrigin)
-      fail("Origin is not allowed", "forbidden");
+    const devOrigins = Array.isArray(options.devOrigin)
+      ? options.devOrigin
+      : options.devOrigin
+        ? [options.devOrigin]
+        : [];
+    const developmentOrigin =
+      origin !== undefined && devOrigins.includes(origin);
+    if (origin && origin !== address && !developmentOrigin)
+      fail("Origin is not allowed: " + origin, "forbidden");
     if (req.headers.host && req.headers.host !== new URL(address).host)
       fail("Unexpected Host header", "forbidden");
-    if (options.devOrigin && origin === options.devOrigin) {
+    if (developmentOrigin) {
       res.setHeader("Access-Control-Allow-Origin", origin!);
       res.setHeader("Access-Control-Allow-Credentials", "true");
       res.setHeader("Vary", "Origin");

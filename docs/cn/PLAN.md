@@ -777,7 +777,7 @@ TUI、Dashboard、CLI与只读Agent工具通过Supervisor共用DTO/query service
 | 计划脚本 | 行为 |
 |---|---|
 | pnpm dev:fixtures | 隔离fixture API + Vite，开发不调用模型/训练 |
-| pnpm dev:web --research ID | 从全局数据库读已有Supervisor地址/身份并握手，仅启前端 |
+| pnpm dev:web | 仅启动Vite，通过EVORESEARCH_SERVER连接已有Supervisor；不支持--research参数 |
 | pnpm build:web | pnpm --filter @pi-evoresearch/dashboard build |
 | pnpm build | 构建dist/runtime及dist/web，组装Pi发行物 |
 | pnpm check | 类型、协议、静态检查 |
@@ -785,7 +785,7 @@ TUI、Dashboard、CLI与只读Agent工具通过Supervisor共用DTO/query service
 | pnpm pack | prepack构建并检查技能、模板、网页和运行依赖 |
 
 - 共享src/protocol无Node依赖，浏览器不得间接import fs/store/Pi runner；发行不能遗留不可解析的private workspace:*运行依赖。
-- Vite默认127.0.0.1:5173，strictPort=true；冲突要求显式换端口。组件仅用相对/api路径，代理覆盖查询/命令/SSE，开发只接受实际Vite origin。
+- 演示命令同时启动隔离API和Vite，API使用空闲端口；Vite默认尝试5173，占用时自动换端口。就绪后打印实际认证链接，只允许该端口的127.0.0.1/localhost来源，Ctrl+C关闭两个服务。组件仅用相对/api路径，代理覆盖查询/命令/SSE。
 - Supervisor的research/instance/loopback地址和版本保存在全局数据库中，不另写descriptor文件。dev:web读后请求/api/meta，检查instance_id、research_id、server_version、protocol_version、event_schema_version、ui_build_id；不能仅以端口有响应作为连接成功。
 - dev:web不创建Worker，不因React mount启动/resume研究。真实Supervisor不放入前端kill-others进程组；后端watch仅用于fixture。HMR dispose/组件cleanup关闭SSE，再从已应用seq恢复。
 - /evoresearch dashboard或等价CLI只attach目标research；必要时ensure-supervisor，不重复start。Supervisor选可用loopback端口并登记，提供对应dist/web、API、SSE；关闭面板/网页不影响研究；退出持有研究的整个Pi会停止其研究Session与实验。

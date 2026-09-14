@@ -67,7 +67,7 @@ pnpm check:pack
 
 The browser checks require `pnpm exec playwright install chromium` once.
 
-Vite is used for dashboard development and building; production serves compiled assets from the Supervisor. For a disposable demonstration with no Agent/model calls, run `pnpm dev:fixtures`, then `pnpm dev:web` in another terminal; use the printed fixture URL. `tmp/` is excluded from the workspace and package.
+Vite is used for dashboard development and building; production serves compiled assets from the Supervisor. For a disposable demonstration with no Agent/model calls, run `pnpm dev:fixtures` and open its complete printed URL. This one command starts the demo API and Vite, supports frontend hot updates, and stops both services on Ctrl+C. `tmp/` is excluded from the workspace and package.
 
 [PLAN.md](docs/cn/PLAN.md) retains implementation contracts and acceptance criteria; [testing](docs/cn/TESTING.md) states actual coverage. Offline integration uses the real Pi SDK, deterministic providers, Git and shell processes without paid model calls. The native TUI fixture invokes the project-local CLI through a PTY, so a global Pi installation is not required for that test. See [local development](docs/cn/DEVELOPMENT.md) for installation, compilation and reload behavior.
 

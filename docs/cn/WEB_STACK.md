@@ -13,8 +13,8 @@ Vite只负责开发和构建。发行包包含网页产物，用户通过 `/evor
 
 | 命令 | 用途 |
 |---|---|
-| `pnpm dev:fixtures` | 启动可丢弃的演示数据服务，不调用模型或实验 |
-| `pnpm dev:web` | 启动Vite，默认代理到演示服务4317端口 |
+| `pnpm dev:fixtures` | 一个命令启动演示数据API和Vite，打印完整认证链接；Ctrl+C同时关闭，不调用模型或实验 |
+| `pnpm dev:web` | 单独启动Vite，用于连接已有研究；用EVORESEARCH_SERVER指定后端地址 |
 | `pnpm build` | 构建运行时及生产网页 |
 | `pnpm check` | 检查后端、扩展和网页类型 |
 | `pnpm test` | 构建后运行模块与真实Pi/Git/shell集成测试 |
@@ -22,7 +22,7 @@ Vite只负责开发和构建。发行包包含网页产物，用户通过 `/evor
 | `pnpm test:browser` | 构建网页并运行Chromium交互测试 |
 | `pnpm check:pack` | 验证发布内容，并在干净pnpm项目中安装和运行CLI |
 
-连接真实研究开发时，用 `EVORESEARCH_SERVER` 指定已有Supervisor地址；启动该Supervisor时设置 `EVORESEARCH_DEV_ORIGIN=http://127.0.0.1:5173`，允许开发页面来源。演示服务已设置该来源。首次浏览器验收需执行 `pnpm exec playwright install chromium`。
+连接真实研究开发时，用 `EVORESEARCH_SERVER` 指定已有Supervisor地址；启动该Supervisor时设置 `EVORESEARCH_DEV_ORIGIN=http://127.0.0.1:5173`，允许开发页面来源。单命令演示自动按Vite实际端口配置来源，无需手动设置。首次浏览器验收需执行 `pnpm exec playwright install chromium`。
 
 ## 数据与图形
 

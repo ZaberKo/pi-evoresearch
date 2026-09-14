@@ -38,7 +38,7 @@
     "check": "tsc --noEmit && pnpm --filter @pi-evoresearch/dashboard check",
     "test": "pnpm build && vitest run",
     "test:ui": "pnpm --filter @pi-evoresearch/dashboard test",
-    "dev:fixtures": "tsx src/dev/fixtures.ts",
+    "dev:fixtures": "pnpm --filter @pi-evoresearch/dashboard dev:fixtures",
     "dev:web": "pnpm --filter @pi-evoresearch/dashboard dev",
     "prepack": "pnpm build",
     "check:pack": "tsx scripts/check-pack.ts",

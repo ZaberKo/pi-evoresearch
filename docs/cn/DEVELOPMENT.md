@@ -56,7 +56,17 @@ pi
 
 ## 网页调试
 
-在插件仓库开两个终端，先运行 `pnpm dev:fixtures`，再运行 `pnpm dev:web`。打开fixture终端打印的Vite调试链接（含连接所需片段），不要只打开不带认证信息的页面。网页代码由Vite热更新；fixture不调用模型、不训练。真实研究连接方式见[WEB_STACK](WEB_STACK.md)。
+在插件仓库运行一个命令：
+
+```sh
+pnpm dev:fixtures
+```
+
+它同时启动演示数据服务和Vite，无需启动Pi、构建网页或再运行 `pnpm dev:web`。服务就绪后打印一个带认证信息的完整链接，直接打开；网页代码修改后自动更新，Ctrl+C同时关闭两个服务。演示数据只存在临时目录，不调用模型、不训练。
+
+默认尝试5173端口，占用时自动选其他端口；始终使用本次打印的链接。开发认证允许该端口的127.0.0.1和localhost，重启命令后需使用新链接。只打开不带token的根地址不能建立首次认证。
+
+`pnpm dev:web`保留给连接已有真实研究的前端调试，只启动Vite；连接方式见[WEB_STACK](WEB_STACK.md)。正常研究的dashboard仍由Supervisor提供，与这个演示命令无关。
 
 ## Windows运行
 
