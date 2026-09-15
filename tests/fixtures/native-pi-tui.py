@@ -64,7 +64,12 @@ try:
     send("/evoresearch\r")
     wait(lambda: "[1 Population]" in ansi.sub("", output))
     send("\x1bOQ")  # F2: Researcher
-    wait(lambda: "Researcher · queue" in ansi.sub("", output))
+    wait(lambda: "Researcher · input" in ansi.sub("", output))
+    send("\x1b[21~")  # F10: browse without taking editor keys.
+    wait(lambda: "Researcher · browse history" in ansi.sub("", output))
+    mark = len(output)
+    send("\x1b[21~")  # F10: return to native editing.
+    wait(lambda: "Researcher · input" in ansi.sub("", output[mark:]))
     send("\x1b")  # Return to the ordinary Pi editor.
     # Wait past Pi's Escape-prefix disambiguation, while continuing to drain output.
     end = time.monotonic() + 0.2

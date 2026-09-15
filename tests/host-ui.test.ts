@@ -440,9 +440,9 @@ describe("Pi host integration", () => {
       await new Promise((r) => setTimeout(r, 0));
       expect(panel.render(120).join("\n")).toContain("Population");
       panel.handleInput("\x1bOQ"); // F2
-      expect(panel.render(120).join("\n")).toContain("Researcher · queue");
+      expect(panel.render(120).join("\n")).toContain("Researcher · input");
       panel.handleInput("\x14"); // Ctrl+T
-      expect(panel.render(120).join("\n")).toContain("Researcher · steer");
+      expect(panel.render(120).join("\n")).toContain("Researcher · input");
       panel.handleInput("\x1b");
       expect(done).toHaveBeenCalledOnce();
       expect(requests.every((method) => method === "GET")).toBe(true);

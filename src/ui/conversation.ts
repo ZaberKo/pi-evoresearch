@@ -32,6 +32,7 @@ type Message = Record<string, unknown>;
 type DisposableComponent = Component & {
   dispose?(): void;
   setExpanded?(expanded: boolean): void;
+  setHideThinkingBlock?(hide: boolean): void;
 };
 
 export interface ConversationSources {
@@ -67,6 +68,7 @@ export class ConversationView {
   private tools = new Map<string, ToolExecutionComponent>();
   private streaming: AssistantMessageComponent | undefined;
   private expanded = false;
+  private hideThinking = false;
   private completedTools = new Set<string>();
   constructor(
     private tui: TUI,
@@ -97,6 +99,7 @@ export class ConversationView {
   }
   private add(component: DisposableComponent) {
     component.setExpanded?.(this.expanded);
+    component.setHideThinkingBlock?.(this.hideThinking);
     this.components.push(component);
   }
   private ensureTool(
@@ -326,6 +329,11 @@ export class ConversationView {
   setExpanded(expanded: boolean) {
     this.expanded = expanded;
     for (const component of this.components) component.setExpanded?.(expanded);
+  }
+  setHideThinking(hide: boolean) {
+    this.hideThinking = hide;
+    for (const component of this.components)
+      component.setHideThinkingBlock?.(hide);
   }
   invalidate() {
     for (const component of this.components) component.invalidate();

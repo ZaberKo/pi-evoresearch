@@ -833,6 +833,6 @@ Pi原生能力核查依据：[compact追加与上下文构建](https://github.co
 ### 会话查看与人工输入
 
 - /evoresearch compact [researcher]、CLI及HTTP人工compact只允许Researcher；普通Worker/Reviewer自动compact保留。
-- TUI F2 Researcher输入、Ctrl+T queue/steer；compact独立调度，新输入等待compact完成后调用原生prompt。
+- TUI F2 Researcher输入：Enter忙时steer，Pi配置的follow-up键queue；Ctrl+T恢复thinking显隐，F10切换输入／浏览，编辑键优先于面板功能键；compact独立调度，新输入等待compact完成后调用原生prompt。
 - F3 Worker、F7各次Reviewer；F9在历史和Pi buildContextEntries得到的保留上下文之间切换。Dashboard提供同样视图。
 - session-log按历史水位读取JSONL，每页100条，从最新页向前加载；按review_id绑定原会话文件，不能误读后来重审的会话。基础system prompt作为原生custom entry记录，不镜像JSONL，不承诺捕获逐请求插件转换。

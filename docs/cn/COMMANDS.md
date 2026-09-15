@@ -82,7 +82,7 @@ max_walltime支持12h、43s、1h30min、2d、1month、1y；m为分钟，M为月�
 
 默认前台仍是普通 Pi 会话。start/attach只增加摘要；view默认看Population。Researcher与Worker拥有独立会话，和管理器一起运行在当前Pi进程；查看它们不新建Agent，也不迁移会话。
 
-在 `/evoresearch view` 中按 **F2** 打开Researcher，输入文字后 **Enter** 发送；**Ctrl+T** 切换queue／steer，当前模式显示在编辑器上方。queue等当前工作结束，steer在Pi允许的边界交付，不强杀正在执行的shell。面板外的普通编辑器仍与原来的Pi会话对话。
+在 `/evoresearch view` 中按 **F2** 打开Researcher，**Enter** 发送，忙时走steer；Pi的follow-up快捷键发送queue（Linux/macOS默认Alt+Enter，Windows/WSL默认Ctrl+Q，遵循用户配置）。queue等当前工作结束，steer在Pi允许的边界交付，不强杀正在执行的shell。Ctrl+T用于显示／隐藏thinking。面板外的普通编辑器仍与原来的Pi会话对话。
 
 Researcher页输入 `/compact [压缩提示]`，或在面板外执行 `/evoresearch compact`，均请求Researcher的定制压缩；它不受queue／steer模式影响，也不会刷新或重启Researcher。压缩期间的新输入等压缩完成后再交付。Worker和Reviewer不提供人工compact入口，后续超窗压缩仍由Pi自动处理。
 
@@ -98,7 +98,7 @@ Researcher页输入 `/compact [压缩提示]`，或在面板外执行 `/evoresea
 
 ## 会话查看
 
-TUI：F1选择Worker，Enter/F3查看Worker，F7查看该Worker的Reviewer，↑↓切换各次审查。F2查看Researcher。会话页F9切换完整历史／保留上下文，F8加载更早记录，PgUp/PgDn滚动，Ctrl+End追尾。三个角色会话页均支持Pi配置的展开工具输出快捷键（默认Ctrl+O）。Population页用↑↓切换Worker，顶部优先显示其完整主指标和辅助观测；PgUp/PgDn仅滚动详情，Ctrl+Home/End跳到首尾。窄窗口也保留选中位置附近的列表，不必穿过整棵树才能找到指标。
+TUI：F1选择Worker，Enter/F3查看Worker，F7查看该Worker的Reviewer，↑↓切换各次审查。F2查看Researcher。会话页F9切换完整历史／保留上下文，F8加载更早记录，PgUp/PgDn滚动，Ctrl+End追尾。Researcher需先按F10进入浏览状态，再次F10回到输入；输入时这些按键保留Pi编辑行为，Ctrl+←/→也不再用于切页。三个角色会话页均支持Pi配置的工具展开（默认Ctrl+O）及thinking显隐（默认Ctrl+T）。完整操作及按键优先级见[使用指南](USAGE.md#3-使用-tui)。Population页用↑↓切换Worker，顶部优先显示其完整主指标和辅助观测；PgUp/PgDn仅滚动详情，Ctrl+Home/End跳到首尾。窄窗口也保留选中位置附近的列表，不必穿过整棵树才能找到指标。
 
 Dashboard：Researcher页、Worker的Session页、Review页每次审查下的Reviewer session均有Session history／Retained context切换及加载更早记录按钮。展开审查会话时才读取记录。
 

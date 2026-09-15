@@ -49,7 +49,9 @@ export class ResearchPanel implements Component {
   private tab = 0;
   private selected: string | null = null;
   private index = 0;
-  private mode: "queue" | "steer" = "queue";
+  private browsing = false;
+  private researcherDraft = "";
+  private hideThinking = false;
   private scroll = 0;
   private follow = true;
   private expanded = false;
@@ -96,20 +98,30 @@ export class ResearchPanel implements Component {
       },
       keybindings,
     );
-    this.editor.focused = true;
+    this.editor.focused = false;
     this.editor.onEscape = () => this.closeOrClearFilter();
     this.editor.onCtrlD = () => this.closeOrClearFilter();
     this.editor.onSubmit = (text) => {
-      if (this.tab === 1) void this.submit(text);
+      if (this.tab === 1) void this.submit(text, "steer");
       else if (this.filtering) {
         this.filter = text;
         this.filtering = false;
+        this.editor.focused = false;
         this.editor.setText("");
         this.index = 0;
         this.scroll = 0;
         this.repaint();
       }
     };
+    this.editor.onAction("app.message.followUp", () => {
+      if (this.tab !== 1 || this.browsing || this.sending) return;
+      const text = this.editor.getExpandedText();
+      if (!text.trim()) return;
+      this.editor.setText("");
+      void this.submit(text, "queue");
+    });
+    this.editor.onAction("app.tools.expand", () => this.toggleTools());
+    this.editor.onAction("app.thinking.toggle", () => this.toggleThinking());
     this.editor.onChange = (text) => {
       if (this.filtering) {
         this.filter = text;
@@ -241,6 +253,7 @@ export class ResearchPanel implements Component {
       live.session.agent.state.pendingToolCalls,
     );
     this.conversation.setExpanded(this.expanded);
+    this.conversation.setHideThinking(this.hideThinking);
     this.logs = this.conversation.components;
     this.unsubscribe = live.session.subscribe((event) => {
       if (!this.conversation) return;
@@ -253,6 +266,7 @@ export class ResearchPanel implements Component {
   private closeOrClearFilter() {
     if (this.filtering) {
       this.filtering = false;
+      this.editor.focused = false;
       this.filter = "";
       this.editor.setText("");
       this.repaint();
@@ -304,6 +318,7 @@ export class ResearchPanel implements Component {
             this.systemPrompt = response.system_prompt;
             this.conversation.reset(this.recordedEntries);
             this.conversation.setExpanded(this.expanded);
+            this.conversation.setHideThinking(this.hideThinking);
             this.logs = this.conversation.components;
             this.logKey = key;
           }
@@ -347,7 +362,7 @@ export class ResearchPanel implements Component {
       this.repaint();
     }
   }
-  private async submit(text: string) {
+  private async submit(text: string, mode: "queue" | "steer") {
     if (!text.trim() || this.sending) return;
     this.sending = true;
     const submission = ++this.submission;
@@ -367,7 +382,7 @@ export class ResearchPanel implements Component {
         this.connection.research.research_id,
         "researcher",
       );
-      if (live) await submitResearchInput(live, text, this.mode, accepted);
+      if (live) await submitResearchInput(live, text, mode, accepted);
       else if (text.trim() === "/compact")
         await command(this.connection, "compact", { target: "researcher" });
       else {
@@ -375,12 +390,16 @@ export class ResearchPanel implements Component {
           throw new Error(
             "Slash commands require a locally owned Researcher. Use its owning Pi session.",
           );
-        await command(this.connection, "message", { text, mode: this.mode });
+        await command(this.connection, "message", { text, mode });
       }
       await this.refresh();
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
-      if (!this.stopped && !this.editor.getText()) this.editor.setText(text);
+      if (!this.stopped) {
+        if (this.tab === 1) {
+          if (!this.editor.getText()) this.editor.setText(text);
+        } else if (!this.researcherDraft) this.researcherDraft = text;
+      }
     } finally {
       accepted();
       this.repaint();
@@ -434,22 +453,54 @@ export class ResearchPanel implements Component {
     walk(null, 0);
     return rows;
   }
+  private toggleTools() {
+    if (!this.target() || this.filtering) return;
+    this.expanded = !this.expanded;
+    this.conversation?.setExpanded(this.expanded);
+    this.repaint();
+  }
+  private toggleThinking() {
+    if (!this.target() || this.filtering) return;
+    this.hideThinking = !this.hideThinking;
+    this.conversation?.setHideThinking(this.hideThinking);
+    this.repaint();
+  }
+  private editing() {
+    return this.filtering || (this.tab === 1 && !this.browsing);
+  }
   handleInput(input: string) {
     if (matchesKey(input, "escape")) {
-      if (
-        (this.tab === 1 || this.filtering) &&
-        this.editor.isShowingAutocomplete()
-      ) {
+      if (this.editing() && this.editor.isShowingAutocomplete())
         this.editor.handleInput(input);
-        this.repaint();
-      } else this.closeOrClearFilter();
-      return;
-    }
-    if (this.target() && this.keybindings.matches(input, "app.tools.expand")) {
-      this.expanded = !this.expanded;
-      this.conversation?.setExpanded(this.expanded);
+      else this.closeOrClearFilter();
       this.repaint();
       return;
+    }
+    // Let the native editor arbitrate configured keys and plugin shortcuts before
+    // panel navigation. In particular, user bindings on F-keys keep working.
+    const editing = this.editing();
+    if (
+      editing &&
+      Object.values(this.keybindings.getResolvedBindings()).some((keys) =>
+        (Array.isArray(keys) ? keys : keys ? [keys] : []).some((key) =>
+          matchesKey(input, key),
+        ),
+      )
+    ) {
+      this.editor.handleInput(input);
+      this.repaint();
+      return;
+    }
+    if (this.tab === 1 && this.editor.onExtensionShortcut?.(input)) return;
+    if (!editing && this.target()) {
+      if (this.keybindings.matches(input, "app.tools.expand")) {
+        this.toggleTools();
+        return;
+      }
+      if (this.keybindings.matches(input, "app.thinking.toggle")) {
+        this.toggleThinking();
+        return;
+      }
     }
     for (let i = 0; i < TABS.length; i++)
       if (
@@ -458,6 +509,12 @@ export class ResearchPanel implements Component {
         this.changeTab(i);
         return;
       }
+    if (matchesKey(input, "f10") && this.tab === 1) {
+      this.browsing = !this.browsing;
+      this.editor.focused = !this.browsing;
+      this.repaint();
+      return;
+    }
     if (matchesKey(input, "f8")) {
       void this.loadEarlier();
       return;
@@ -466,6 +523,11 @@ export class ResearchPanel implements Component {
       this.contextView = !this.contextView;
       this.conversationTarget = null;
       this.changeTab(this.tab);
+      return;
+    }
+    if (editing) {
+      this.editor.handleInput(input);
+      this.repaint();
       return;
     }
     if (
@@ -480,19 +542,6 @@ export class ResearchPanel implements Component {
         ),
       );
       this.changeTab(6);
-      return;
-    }
-    if (matchesKey(input, "ctrl+left")) {
-      this.changeTab((this.tab + TABS.length - 1) % TABS.length);
-      return;
-    }
-    if (matchesKey(input, "ctrl+right")) {
-      this.changeTab((this.tab + 1) % TABS.length);
-      return;
-    }
-    if (matchesKey(input, "ctrl+t") && this.tab === 1) {
-      this.mode = this.mode === "queue" ? "steer" : "queue";
-      this.repaint();
       return;
     }
     if (matchesKey(input, "pageUp")) {
@@ -518,15 +567,11 @@ export class ResearchPanel implements Component {
       this.repaint();
       return;
     }
-    if (this.tab === 1 || this.filtering) {
-      this.editor.handleInput(input);
-      this.repaint();
-      return;
-    }
     if (this.tab === 0 || this.tab === 2) {
       const rows = this.rows();
       if (matchesKey(input, "ctrl+f")) {
         this.filtering = true;
+        this.editor.focused = true;
         this.editor.setText(this.filter);
         this.repaint();
         return;
@@ -564,6 +609,11 @@ export class ResearchPanel implements Component {
     }
   }
   private changeTab(tab: number) {
+    if (tab !== this.tab) {
+      if (this.tab === 1) this.researcherDraft = this.editor.getText();
+      if (tab === 1) this.editor.setText(this.researcherDraft);
+      this.browsing = false;
+    }
     if (this.tab === 0 && (tab === 2 || tab === 6)) {
       this.selected = this.rows()[this.index]?.worker.worker_id ?? null;
       this.reviewIndex = 0;
@@ -573,7 +623,7 @@ export class ResearchPanel implements Component {
     this.follow = true;
     this.connectLive(this.target());
     this.filtering = false;
-    this.editor.focused = tab === 1;
+    this.editor.focused = tab === 1 && !this.browsing;
     void this.refresh();
     this.repaint();
   }
@@ -664,7 +714,7 @@ export class ResearchPanel implements Component {
     const target =
       this.tab === 1
         ? "Researcher · " +
-          this.mode +
+          (this.browsing ? "browse history" : "input") +
           " · background session" +
           (this.live?.session.isCompacting ? " · compacting" : "") +
           (this.live
@@ -708,9 +758,12 @@ export class ResearchPanel implements Component {
       ).render(width),
       ...(this.tab === 1
         ? new Text(
-            this.mode === "queue"
-              ? "Enter: follow up after current work. Ctrl+T: switch to steer."
-              : "Enter: steer at the next safe boundary; running shell is not killed. Ctrl+T: switch to queue.",
+            this.browsing
+              ? "F10: return to input. PgUp/PgDn: scroll history. Ctrl+End: follow latest."
+              : this.keybindings.getKeys("tui.input.submit").join("/") +
+                ": send (steer when busy) · " +
+                this.keybindings.getKeys("app.message.followUp").join("/") +
+                ": queue follow-up · F10: browse history",
             0,
             0,
           ).render(width)
@@ -718,11 +771,13 @@ export class ResearchPanel implements Component {
     ];
     const footer =
       "F1–F7 tabs · Esc return · " +
-      (this.tab === 0
-        ? "PgUp/PgDn details · Ctrl+Home/End top/bottom"
-        : "PgUp/PgDn scroll · Ctrl+End follow") +
+      (this.editing()
+        ? "Pi editor keys"
+        : this.tab === 0
+          ? "PgUp/PgDn details · Ctrl+Home/End top/bottom"
+          : "PgUp/PgDn scroll · Ctrl+End follow") +
       (this.tab === 1
-        ? " · Enter send · Ctrl+T queue/steer · /compact Researcher"
+        ? " · /compact Researcher"
         : this.tab === 0
           ? " · ↑↓ select · Enter view · ←→ fold · Ctrl+F search"
           : this.tab === 6
@@ -735,7 +790,9 @@ export class ResearchPanel implements Component {
             (this.contextView ? "history" : "retained context") +
             " · " +
             this.keybindings.getKeys("app.tools.expand").join("/") +
-            " expand tools"
+            " tools · " +
+            this.keybindings.getKeys("app.thinking.toggle").join("/") +
+            " thinking"
           : ""),
       0,
       0,

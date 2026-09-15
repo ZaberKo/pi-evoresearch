@@ -49,7 +49,7 @@ skill 会修改和提交项目，但不会自动开始研究。启动前检查 `
 | F3 | Worker：查看选中 Worker 的对话，只读 |
 | F4 / F5 / F6 | Activity 操作记录 / Inbox 消息记录 / Settings 配置 |
 | F7 | Reviewer：查看选中 Worker 的审查对话，只读；↑/↓ 切换各次审查 |
-| Ctrl+← / Ctrl+→ | 切换到前一个／后一个页面 |
+| F10（Researcher 页） | 切换输入和浏览会话；保留未发送草稿 |
 | Esc | 关闭面板；有补全菜单或筛选时先退出该状态 |
 
 在 F1 用 ↑/↓ 选择 Worker，←/→ 折叠／展开它的后代，Enter 打开该 Worker 的对话。F1 和 F3 都可以用 Ctrl+F 筛选 Worker，↑/↓ 切换选中项。
@@ -64,18 +64,22 @@ F1 的 Worker 列表提供主指标和数值辅助观测摘要。选中 Worker �
 
 ### 与 Researcher 对话和压缩上下文
 
-F2 输入文字，按 Enter 发送。Ctrl+T 在以下方式之间切换，当前方式显示在输入框上方：
+F2 输入文字，发送方式与 Pi 一致：
 
-- **queue**：等 Researcher 当前工作结束后再处理。
-- **steer**：在 Pi 允许接收新指令的下一个边界交付；不会强杀正在运行的 shell。
+- **Enter**：空闲时开始处理；忙时作为 **steer**，在 Pi 允许接收新指令的下一个边界交付，不强杀正在运行的 shell。
+- **Pi 的 follow-up 快捷键**：发送 **queue**，等当前工作结束后处理。Linux/macOS 默认 Alt+Enter，Windows/WSL 默认 Ctrl+Q；面板显示你当前配置的按键。
+
+不再用 Ctrl+T 切换发送模式。Ctrl+T 恢复 Pi 原本的显示／隐藏 thinking 功能；修改了 Pi 的对应绑定时，面板也使用新按键。
+
+输入时，Ctrl+←/→ 按单词移动光标，Ctrl+End 移到行尾，PgUp/PgDn 翻动输入内容。要滚动 Researcher 历史，先按 **F10** 进入浏览状态；再次 F10 回到输入。浏览状态不会因 Enter 或 follow-up 键发送草稿。切换页面或筛选 Worker 也不会覆盖 Researcher 草稿。
 
 Researcher 页支持文件路径补全、已加载插件的命令、skill 和 prompt template。内置 `/model`、`/reload`、`/quit` 等命令需要按 Esc 回到普通 Pi 输入框执行。
 
-在 Researcher 页输入 `/compact`，可附加压缩要求；也可以在面板外执行 `/evoresearch compact`。两者都请求 Researcher 的定制压缩，忙时等当前完整操作结束，不重启 Researcher，也不受 queue/steer 选择影响。Worker、Reviewer 没有手动压缩入口，运行中的后续压缩由 Pi 自动处理。
+在 Researcher 页输入 `/compact`，可附加压缩要求；也可以在面板外执行 `/evoresearch compact`。两者都请求 Researcher 的定制压缩，忙时等当前完整操作结束，不重启 Researcher，无论用 Enter 还是 follow-up 键提交都使用同一压缩流程。Worker、Reviewer 没有手动压缩入口，运行中的后续压缩由 Pi 自动处理。
 
 ### 看每个 Agent 的历史和上下文
 
-在 F2、F3、F7 会话页：
+在 F2（先按 F10 进入浏览状态）、F3、F7 会话页：
 
 | 按键 | 作用 |
 |---|---|
@@ -84,6 +88,9 @@ Researcher 页支持文件路径补全、已加载插件的命令、skill 和 pr
 | PgUp / PgDn | 上下滚动会话 |
 | Ctrl+End | 回到最新消息并跟随更新 |
 | Ctrl+O（默认） | 展开／收起工具输出；遵循 Pi 的 `app.tools.expand` 快捷键配置 |
+| Ctrl+T（默认） | 显示／隐藏 thinking；遵循 Pi 的 `app.thinking.toggle` 快捷键配置 |
+
+工具展开和 thinking 切换在 Researcher 输入状态也可使用。
 
 记录来自 Pi 原生会话文件；保留上下文展示摘要和仍保留的消息，也可查看已记录的基础 system prompt。它不是逐次模型请求的完整抓包，不包含插件在每次请求前临时改写的全部内容。
 
@@ -93,7 +100,9 @@ Researcher 页支持文件路径补全、已加载插件的命令、skill 和 pr
 
 没有重新实现一套 Pi 聊天界面：输入框、补全、消息和工具输出组件复用 Pi，queue/steer 也交给 Pi 的会话接口处理。
 
-本扩展实现的是**研究面板的页面、Worker 树、指标详情和这些页面的导航按键**。例如 F1–F9、Ctrl+T 的模式选择、树的折叠和详情滚动，都是本面板定义的操作；Pi 普通会话没有这些多 Agent 导航功能。它们通过 Pi 的按键识别函数处理，目前不能通过 Pi 的快捷键配置改绑。输入框常规编辑和工具展开则使用 Pi 的快捷键配置；面板导航按键优先处理。
+本扩展实现的是**研究面板的页面、Worker 树、指标详情和这些页面的导航按键**。F1–F10、树的折叠和详情滚动由面板定义；Pi 普通会话没有这些多 Agent 导航功能。面板不改写 Pi 全局绑定，关闭后恢复普通 Pi。
+
+输入和筛选时，Pi 已配置的按键优先于面板功能键；Researcher 插件快捷键也不会被同名页面切换键覆盖。因此，如果你将 F3 配成编辑操作，输入时它执行编辑，不能同时切页。面板功能键目前不能独立改绑；Esc 保留为退出补全／筛选／面板。只读页面和浏览状态使用页面导航规则。
 
 ## 4. 使用 dashboard
 

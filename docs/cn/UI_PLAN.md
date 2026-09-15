@@ -130,6 +130,6 @@ Population宽窗口左侧显示Worker及主指标／数值辅助观测摘要，�
 
 详情先显示Primary objectives及优化方向，再单独显示Auxiliary observables；数值按列对齐、文字换行、JSON缩进，缺失值标为未测量，0和false保留。长指标名完整换行。Git信息和assignment放在指标之后，底部显示详情行号和总行数。
 
-F2与Researcher对话，Enter发送、Ctrl+T切换queue／steer；面板外仍是普通Pi会话。F3查看Worker，F7查看其Reviewer并用↑↓切换审查，F8加载较早历史，F9切换历史／保留上下文。完整快捷键换行显示，避免窄窗口截断。
+F2与Researcher对话，Enter发送（忙时steer）、Pi配置的follow-up键发送queue，Ctrl+T按Pi配置切换thinking显隐；F10切换输入／浏览，输入时保留Pi编辑键；面板外仍是普通Pi会话。F3查看Worker，F7查看其Reviewer并用↑↓切换审查，F8加载较早历史，F9切换历史／保留上下文。完整快捷键换行显示，避免窄窗口截断。
 
 网页Researcher和Worker Session页、每次Review下均有会话入口。分页和历史水位共同限制可见记录；保留上下文使用Pi原生规则，不用当前数据伪造过去上下文。基础system prompt单独可展开，插件逐请求变换不属于保存的会话上下文。

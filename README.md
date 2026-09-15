@@ -58,7 +58,8 @@ In Pi's ordinary input editor:
 ```
 
 - **TUI:** F1 shows the population tree and the selected Worker's primary objectives and auxiliary observations. Use ↑/↓ to select a Worker, Enter to read its conversation, and F7 to inspect its reviews. PgUp/PgDn scroll the metric details on F1.
-- **Talk to the Researcher:** F2 opens its conversation. Enter sends a message; Ctrl+T switches between **queue** (after current work) and **steer** (at Pi's next safe boundary). Steer does not kill a running experiment.
+- **Talk to the Researcher:** F2 opens its conversation. Enter sends a message (**steer** when busy); Pi's follow-up shortcut queues it until current work ends. The default is Alt+Enter on Linux/macOS, Ctrl+Q on Windows/WSL; the panel shows your configured key. Steer does not kill a running experiment.
+- **Browse conversations:** on the Researcher page, F10 switches between editing and browsing. In browse mode, PgUp/PgDn scroll history and Ctrl+End follows the latest message; in edit mode these keys keep their native editor behavior. Ctrl+T toggles thinking visibility, following Pi's binding.
 - **Inspect context:** F9 switches a role's conversation between history and retained context; F8 loads earlier saved messages when available. Worker and Reviewer conversations are read-only.
 - **Return to ordinary Pi:** Esc closes the panel. Use Pi's `/model` and `/reload` commands there. The Researcher panel supports loaded plugin commands, skills and file completion, but does not embed every built-in Pi command.
 - **Dashboard:** use the URL opened or printed by the command. No Vite or second terminal is needed. It provides the population tree, metric charts and role conversations. Keep its authenticated link private.
