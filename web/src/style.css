@@ -643,6 +643,39 @@ main {
   font-size: 17px;
   font-weight: 400;
 }
+.metric-selection {
+  min-width: 0;
+  margin: 16px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.metric-selection legend {
+  font-size: 12px;
+  color: #70e5bb;
+}
+.metric-selection .metric-auxiliary small,
+.metric-axis.metric-auxiliary .axis-label {
+  color: #c4a3ff;
+  fill: #c4a3ff;
+}
+.metric-selection label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 5px 14px 5px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.metric-selection input {
+  accent-color: #70e5bb;
+}
+.metric-selection .metric-auxiliary input {
+  accent-color: #c4a3ff;
+}
+.auxiliary-values strong {
+  color: #c4a3ff;
+}
 .radar {
   max-width: 320px;
   margin: auto;

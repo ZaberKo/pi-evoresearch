@@ -62,7 +62,7 @@ Tree看继承关系，Results比较指标，Activity看正在执行的工作，I
 
 Researcher、Worker、Reviewer和管理器在当前Pi进程中异步运行，各自拥有独立AgentSession。面板通过`ctx.ui.custom`嵌入编辑区域，复用Pi的CustomEditor、消息和工具组件，不嵌套整套InteractiveMode。关闭面板不停止研究，退出整个Pi才停止它所持有的Agent和实验。
 
-view包含演化树、Researcher/Worker会话、活动、收件箱和设置；支持搜索、折叠、键盘定位、滚动及追尾。本机Researcher输入经原生prompt处理插件命令、input hook、skill、模板和queue/steer；/compact使用角色策略。未适配的内置命令明确拒绝，回普通Pi编辑器执行。Worker会话只读。
+view包含演化树、Researcher/Worker/Reviewer会话、活动、收件箱和设置；支持搜索、折叠、键盘定位、滚动及追尾。本机Researcher输入经原生prompt处理插件命令、input hook、skill、模板和queue/steer；/compact使用角色策略。未适配的内置命令明确拒绝，回普通Pi编辑器执行。Worker和Reviewer会话只读。
 
 本机会话增量更新Pi原生消息和工具组件，保留流式输出与渲染状态；从live Session取得工具、自定义消息renderer和Markdown transformer。中途打开时恢复当前生成文本和正在运行的工具；打开前已发出的临时工具输出，需等待下一次更新或最终结果，SDK未提供该缓存的公开读取接口。选中角色支持select、confirm、input、custom叠层、widget和状态；关闭视图恢复原UI，不重新触发session_start。跨进程连接保留通用日志及持久文本收件箱。启动时的widget不能重放，完整FleetView及全局header/footer/editor替换仍需专项兼容验证，见[SUBAGENTS](SUBAGENTS.md#如何与其他插件共存)。
 
@@ -89,15 +89,17 @@ Progress为每个primary画一个小图，共享横轴：实际结果点＋该�
 |---|---|
 | 2个 | 实测散点＋突出的PF点，可画经验支配边界的阶梯线；不把点间连线当作已经实现的中间方案 |
 | 3个及以上目标的PF | 默认平行坐标，每条线对应一个真实Worker；保留任选两个目标的散点投影 |
-| 单个Worker的多目标指标 | 详情Metrics页显示雷达图，每根轴对应一个primary，只绘制该Worker |
+| 单个Worker的多目标指标 | 详情Metrics页显示雷达图，可选择主目标及数值辅助观测，只绘制该Worker |
 
-平行坐标用于查看PF中的多个个体；雷达图用于查看一个个体的指标构成，不叠加其他Worker。三个及以上目标使用雷达图，一两个目标直接显示数值；图旁保留原值、单位和优化方向，不按面积评分。尚无有效结果时显示未测量，不填0。
+平行坐标用于查看PF中的多个个体；雷达图用于查看一个个体的指标构成，不叠加其他Worker。选中至少三个指标才画雷达图；少于三个时提示查看下方数值，两主目标仍可在Results查看散点图。不按雷达面积评分。尚无有效结果时显示未测量，不填0。
 
-PF始终按全部primary计算，二维投影明确标注。每个视图与树、报告共用worker_id选择和历史时点，未来结果不能出现在过去画面。
+平行坐标图在任意主目标数量下都可使用。两种图表均在同一个勾选区选择Primary objectives和数值Auxiliary observables，并将选中指标混合画在同一张图中。主目标默认全选，辅助观测默认不选；允许清空选择。主目标按优化方向归一化，辅助轴向上／向外仅表示数值更大，不表示更好。缺失或非数值观测留空并断开连线，不填0。
+
+PF始终按全部primary计算，勾选只改变显示，不重新筛选PF；二维投影明确标注。每个视图与树、报告共用worker_id选择和历史时点，未来结果不能出现在过去画面。
 
 历史对比固定轴顺序、范围和归一化方式，不逐帧缩放。需要统一“越高/越外越好”时仍显示原值和优化方向；超范围提示并允许显式重设，不用未来数据改变早期形状。HV可作为整体进展补充，仍要求固定参考点及支持的维度。
 
-auxiliary按文字或可展开JSON展示，null不当0，列表/对象不拆成新优化目标。
+Worker详情将数值auxiliary单独列在辅助观测组，文字和JSON仍可展开查看。只有所选历史时点已接受结果中的有限数值可用作图轴；null、数值字符串、列表和对象均不转成数值轴。
 
 ## 活动与控制
 
@@ -121,3 +123,13 @@ TUI和网页经Supervisor的统一查询接口读取全局协调数据库中的�
 设计目标是千节点可交互，万条历史通过折叠、搜索和按需加载浏览。键盘操作、文字状态和中英文显示宽度都需验收；实际性能以测量为准。
 
 工具和 Pi 命令的参数、返回及操作范围见 [COMMANDS.md](COMMANDS.md)。
+
+## TUI与会话查看的当前实现
+
+Population宽窗口左侧显示Worker及主指标／数值辅助观测摘要，右侧显示选中Worker的完整详情。摘要最多六位有效数字，发生舍入时标≈；完整详情不舍入。窄窗口仅展示选中位置附近的Worker，把主要空间留给指标。列表跟随↑↓选择，详情独立用PgUp/PgDn滚动，切换Worker回到指标顶部，Ctrl+Home/End跳到详情首尾。
+
+详情先显示Primary objectives及优化方向，再单独显示Auxiliary observables；数值按列对齐、文字换行、JSON缩进，缺失值标为未测量，0和false保留。长指标名完整换行。Git信息和assignment放在指标之后，底部显示详情行号和总行数。
+
+F2与Researcher对话，Enter发送、Ctrl+T切换queue／steer；面板外仍是普通Pi会话。F3查看Worker，F7查看其Reviewer并用↑↓切换审查，F8加载较早历史，F9切换历史／保留上下文。完整快捷键换行显示，避免窄窗口截断。
+
+网页Researcher和Worker Session页、每次Review下均有会话入口。分页和历史水位共同限制可见记录；保留上下文使用Pi原生规则，不用当前数据伪造过去上下文。基础system prompt单独可展开，插件逐请求变换不属于保存的会话上下文。

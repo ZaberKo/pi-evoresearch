@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import type { Snapshot, Worker } from "../src/protocol/index.js";
+import { populationView } from "../src/ui/population.js";
+import { workerMetrics, workerMetricSummary } from "../src/ui/metrics.js";
+
+function fixture(count = 80) {
+  const snapshot = {
+    research: {
+      task: {
+        base_commit: "seed",
+        primary: [{ key: "quality", direction: "max" }],
+        auxiliary: [{ key: "energy" }, { key: "notes" }],
+      },
+    },
+    workers: Array.from({ length: count }, (_, i) => ({
+      worker_id: "worker-" + i,
+      status: "completed",
+      completed_seq: i + 1,
+      assignment_title: "Proposal " + i,
+      assignment: "Implementation " + i,
+      branch: "evo-worker-" + i,
+      worktree: "/worktrees/worker-" + i,
+      metrics: {
+        primary: { quality: i + 0.123456789123 },
+        auxiliary: { energy: i, notes: "Observation " + i },
+      },
+    })),
+  } as unknown as Snapshot;
+  return {
+    snapshot,
+    rows: snapshot.workers.map((worker) => ({ worker, depth: 0 })),
+    collapsed: new Set<string>(),
+    index: 0,
+    width: 120,
+    height: 25,
+    scroll: 0,
+  };
+}
+
+describe("population metric inspector", () => {
+  it.each([44, 80, 120, 180])(
+    "keeps each selected Worker's metrics visible at width %i, even late in a large population",
+    (width) => {
+      const options = { ...fixture(), width };
+      for (let index = 0; index < options.rows.length; index++) {
+        const view = populationView({ ...options, index });
+        const text = view.lines.join("\n");
+        expect(text).toContain("Primary objectives");
+        expect(text).toContain("Auxiliary observables");
+        expect(text).toContain("Observation " + index);
+        expect(text.replace(/\s+/g, "")).toContain(
+          String(index + 0.123456789123),
+        );
+        expect(text).toMatch(new RegExp("energy:\\s+" + index + "(?:\\s|$)"));
+        expect(view.scroll).toBe(0);
+        expect(view.lines.length).toBeLessThanOrEqual(options.height);
+        expect(view.lines.every((line) => visibleWidth(line) <= width)).toBe(
+          true,
+        );
+      }
+    },
+  );
+
+  it("scrolls long structured observations without moving the tree selection or losing later values", () => {
+    const options = fixture();
+    options.index = 70;
+    options.height = 14;
+    const worker = options.rows[70]!.worker;
+    worker.metrics!.auxiliary.notes = Array.from({ length: 40 }, (_, i) => ({
+      sample: "样本" + i,
+      message: "Observation " + i,
+    }));
+    let text = "";
+    for (let scroll = 0; scroll < 260; scroll += 10) {
+      const view = populationView({ ...options, scroll });
+      expect(view.lines[0]).toContain("Workers 71/80");
+      expect(view.lines.length).toBeLessThanOrEqual(options.height);
+      text += view.lines.join("\n");
+    }
+    expect(text).toContain("样本0");
+    expect(text).toContain("样本39");
+    expect(text).toContain("/worktrees/worker-70");
+    expect(
+      populationView({ ...options, index: 71, scroll: 0 }).lines.join("\n"),
+    ).toContain("71.123456789123");
+  });
+
+  it("preserves zero, false, missing fields and long metric names without inventing values", () => {
+    const { snapshot } = fixture(1);
+    const worker = snapshot.workers[0]!;
+    snapshot.research.task.primary.push({
+      key: "very_long_primary_metric_name",
+      direction: "min",
+      description: "",
+    });
+    worker.metrics!.auxiliary.notes = false;
+    const text = workerMetrics(worker, snapshot.research.task, 35).join("\n");
+    expect(text).toContain("very_long_primary_metric_name ↓ minimize:");
+    expect(text).toContain("Not measured");
+    expect(text).toMatch(/energy:\s+0/);
+    expect(text).toMatch(/notes:\s+false/);
+    const unmeasured = {
+      ...worker,
+      status: "running",
+      metrics: null,
+    } as Worker;
+    expect(
+      workerMetrics(unmeasured, snapshot.research.task).join("\n"),
+    ).not.toMatch(/:\s+0/);
+    expect(workerMetricSummary(worker, snapshot.research.task)[0]).toContain(
+      "0.123457",
+    );
+    expect(text).toContain("0.123456789123");
+  });
+
+  it.each([4, 8, 15])(
+    "fits short terminals with only %i content rows",
+    (height) => {
+      const options = { ...fixture(), height, width: 44, index: 79 };
+      for (const scroll of [0, 10000]) {
+        const view = populationView({ ...options, scroll });
+        expect(view.lines.length).toBeLessThanOrEqual(height);
+        expect(view.lines.every((line) => visibleWidth(line) <= 44)).toBe(true);
+      }
+    },
+  );
+});

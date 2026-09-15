@@ -45,7 +45,7 @@ launch_worker 时仅固定 Researcher 的历史位置、proposal、state_seq 和
 
 Worker 实现完成并调用 request_review 后，才从该固定分支创建 Reviewer 会话，执行特殊 compact。首次输入是：**派发时的受保护事实＋较早讨论摘要＋派发前近期对话原文＋当前审查任务及待审代码**。近期对话必须实际保留，不能只把一段摘要传过去。审查通过后 Worker 才运行完整实验。
 
-Researcher 后来的聊天、压缩或刷新不改变该来源。原历史已可读取，延迟构建避免提前占用 LLM 额度，也避免为取消的 Worker 白做摘要。Reviewer 自己的会话是运行记录，不是额外备份；初始化之后再超窗或手动压缩时，使用普通Pi compact。
+Researcher 后来的聊天、压缩或刷新不改变该来源。原历史已可读取，延迟构建避免提前占用 LLM 额度，也避免为取消的 Worker 白做摘要。Reviewer 自己的会话是运行记录，不是额外备份；初始化之后再超窗时，使用普通Pi compact。
 
 ## refresh 与执行边界
 
@@ -53,8 +53,12 @@ refresh_researcher(handoff_path) 从冻结任务、最新 SQLite 状态、交接
 
 Pi 的 session.compact() 会先 abort 当前操作；框架主动压缩只在会话空闲、工具交互完整时调用。忙时排队，不中断长 shell。[Pi 会话实现](https://github.com/earendil-works/pi/blob/v0.84.2/packages/coding-agent/src/core/agent-session.ts)
 
-Researcher 视图中的 /compact 发往该 Researcher；宿主普通会话保持原义。/evoresearch compact <worker-id> 对活动 Worker 请求普通压缩，已完成历史不改写。普通和特殊摘要都计入 LLM 并发。
+Researcher 视图中的 /compact 发往该 Researcher；宿主普通会话保持原义。/evoresearch compact [researcher] 只提供Researcher的人工压缩入口；Worker和Reviewer继续使用Pi自动压缩，已完成历史不改写。普通和特殊摘要都计入 LLM 并发。
 
 实现细节见 [PLAN](PLAN.md#5-pi-会话快照和上下文生命周期)，阈值见 [CONFIGURATION.md](CONFIGURATION.md)。
 
 Proposal strategy保存在任务原文的Research task组中，Researcher按其中的探索取舍和调研要求提出proposal。它是研究方法说明，不是LLM thinking level；内容随任务冻结，不能借budget更新更换。
+
+## 界面查看
+
+TUI和Dashboard均能查看Researcher、Worker及各次Reviewer的原生会话历史，以及按Pi compact规则还原的保留上下文；两者是不同视图。会话分页可加载完整历史，不再只截取末尾1 MB。基础system prompt写入该会话的custom entry供查看，不进入LLM消息，也不复制整个会话。插件临时改写后的逐次API请求不在此记录范围。操作见[COMMANDS.md](COMMANDS.md#会话查看)。

@@ -1,0 +1,112 @@
+import type { SessionLogPage } from "../protocol/index.js";
+import { open } from "node:fs/promises";
+import { createInterface } from "node:readline";
+import {
+  buildContextEntries,
+  type SessionEntry,
+} from "@earendil-works/pi-coding-agent";
+import type { Store } from "../store/index.js";
+import { fail } from "../util.js";
+
+export async function readSessionLog(
+  store: Store,
+  researchId: string,
+  options: {
+    target: string;
+    seq?: number;
+    view: string;
+    before: string | null;
+  },
+): Promise<SessionLogPage> {
+  if (!["history", "context"].includes(options.view))
+    fail("Unknown session view");
+  const snapshot = store.snapshot(researchId, options.seq);
+  let target = options.target;
+  let ref = snapshot.research.researcher_session;
+  if (target.startsWith("review:")) {
+    const review = snapshot.reviews.find(
+      (r) => r.review_id === target.slice(7),
+    );
+    if (!review) fail("Unknown review at this point", "not_found");
+    target = "reviewer:" + review.worker_id;
+    ref = review.session;
+    if (!ref)
+      return {
+        entries: [],
+        total: 0,
+        next_before: null,
+        path: null,
+        system_prompt: null,
+      };
+  } else if (target !== "researcher") {
+    const workerId = target.startsWith("reviewer:") ? target.slice(9) : target;
+    const worker = snapshot.workers.find((w) => w.worker_id === workerId);
+    if (!worker) fail("Unknown session target", "not_found");
+    ref = target.startsWith("reviewer:") ? null : worker.session;
+  }
+  const mark = store.watermarkedSession(
+    researchId,
+    target,
+    snapshot.as_of_seq,
+    ref?.path,
+  );
+  if (!mark)
+    return {
+      entries: [],
+      total: 0,
+      next_before: null,
+      path: null,
+      system_prompt: null,
+    };
+  const entries: SessionEntry[] = [];
+  const file = await open(mark.path, "r");
+  try {
+    if ((await file.stat()).size < mark.bytes)
+      fail("Recorded session has been truncated");
+    if (mark.bytes) {
+      const stream = file.createReadStream({
+        start: 0,
+        end: mark.bytes - 1,
+        autoClose: false,
+      });
+      const lines = createInterface({ input: stream, crlfDelay: Infinity });
+      try {
+        for await (const line of lines) {
+          if (!line.trim()) continue;
+          const entry = JSON.parse(line) as SessionEntry;
+          if (entry.id && entry.type !== ("session" as string))
+            entries.push(entry);
+        }
+      } finally {
+        lines.close();
+        stream.destroy();
+      }
+    }
+  } finally {
+    await file.close();
+  }
+  const prompt = entries.findLast(
+    (entry) =>
+      entry.type === "custom" &&
+      entry.customType === "evoresearch.system_prompt",
+  );
+  const visible =
+    options.view === "context"
+      ? buildContextEntries(entries, ref?.leaf_id)
+      : entries;
+  const before =
+    options.before === null ? visible.length : Number(options.before);
+  if (!Number.isSafeInteger(before) || before < 0 || before > visible.length)
+    fail("Invalid session page cursor");
+  const start = Math.max(0, before - 100);
+  return {
+    entries: visible.slice(start, before),
+    total: visible.length,
+    next_before: start || null,
+    path: mark.path,
+    system_prompt:
+      prompt?.type === "custom" && typeof prompt.data === "string"
+        ? prompt.data
+        : null,
+  };
+}

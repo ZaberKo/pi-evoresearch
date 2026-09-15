@@ -14,7 +14,13 @@ import { Store } from "../src/store/index.js";
 import { ResearchService } from "../src/supervisor/service.js";
 import { startServer } from "../src/server/index.js";
 import { mergeConfig } from "../src/config/index.js";
-import type { Research, TaskSpec, TaskLimits } from "../src/protocol/index.js";
+import type {
+  Research,
+  TaskSpec,
+  TaskLimits,
+  Worker,
+  Review,
+} from "../src/protocol/index.js";
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -76,6 +82,159 @@ async function fixture(name = "researchone") {
   };
 }
 describe("real local HTTP boundary", () => {
+  it("paginates complete native history and uses Pi compaction semantics for retained context", async () => {
+    const f = await fixture();
+    const path = join(f.root, "researcher.jsonl");
+    const entries = [
+      {
+        type: "custom",
+        id: "system",
+        parentId: null,
+        customType: "evoresearch.system_prompt",
+        data: "BASE SYSTEM",
+      },
+      ...Array.from({ length: 205 }, (_, i) => ({
+        type: "message",
+        id: "m" + i,
+        parentId: i ? "m" + (i - 1) : "system",
+        message: {
+          role: "user",
+          content: "ENTRY " + i + " " + "x".repeat(6000),
+        },
+      })),
+      {
+        type: "compaction",
+        id: "compact",
+        parentId: "m204",
+        firstKeptEntryId: "m204",
+        summary: "PROTECTED SUMMARY",
+        tokensBefore: 1000,
+      },
+    ];
+    const text = entries.map((e) => JSON.stringify(e)).join("\n") + "\n";
+    writeFileSync(path, text);
+    f.store.watermark(
+      f.service.researchId,
+      "researcher",
+      1,
+      path,
+      Buffer.byteLength(text),
+    );
+    appendFileSync(
+      path,
+      JSON.stringify({
+        type: "message",
+        id: "future",
+        parentId: "compact",
+        message: { role: "user", content: "FUTURE SECRET" },
+      }) + "\n",
+    );
+    const get = async (query = "") =>
+      (
+        await fetch(f.server.address + "/api/session-log?as_of=1" + query, {
+          headers: f.headers,
+        })
+      ).json();
+    const page = await get();
+    expect(page.total).toBe(207);
+    expect(page.entries).toHaveLength(100);
+    expect(page.system_prompt).toBe("BASE SYSTEM");
+    const older = await get("&before=" + page.next_before);
+    const first = await get("&before=" + older.next_before);
+    expect(
+      [...first.entries, ...older.entries, ...page.entries].map((e) => e.id),
+    ).toEqual(entries.map((e) => e.id));
+    expect(JSON.stringify(page)).not.toContain("FUTURE SECRET");
+    const context = await get("&view=context");
+    expect(context.entries.map((e: { id: string }) => e.id)).toEqual([
+      "compact",
+      "m204",
+    ]);
+    expect(
+      (
+        await fetch(f.server.address + "/api/session-log?before=-1", {
+          headers: f.headers,
+        })
+      ).status,
+    ).toBe(400);
+  });
+
+  it("opens each Reviewer session without confusing later reviews or future records", async () => {
+    const f = await fixture();
+    const worker = {
+      worker_id: "worker",
+      parent_worker_id: null,
+      created_at: 1,
+      completed_at: null,
+      research_id: f.service.researchId,
+      status: "reviewing",
+      session: null,
+    } as Worker;
+    f.store.mutate(f.service.researchId, "worker_changed", (m) =>
+      f.store.saveWorker(m, worker),
+    );
+    const sessions: string[] = [];
+    for (const name of ["first", "second"]) {
+      const path = join(f.root, name + ".jsonl");
+      sessions.push(path);
+      const text =
+        JSON.stringify({
+          type: "message",
+          id: name,
+          parentId: null,
+          message: { role: "user", content: name + " REVIEW" },
+        }) + "\n";
+      writeFileSync(path, text);
+      f.store.mutate(f.service.researchId, "review_changed", (m) => {
+        f.store.saveReview(m, {
+          review_id: name,
+          research_id: f.service.researchId,
+          worker_id: "worker",
+          session: { path, leaf_id: name, session_id: name },
+        } as Review);
+        f.store.watermark(
+          f.service.researchId,
+          "reviewer:worker",
+          m.research.state_seq + 1,
+          path,
+          Buffer.byteLength(text),
+        );
+      });
+    }
+    const get = async (target: string, asOf?: number) =>
+      fetch(
+        f.server.address +
+          "/api/session-log?target=" +
+          encodeURIComponent(target) +
+          (asOf ? "&as_of=" + asOf : ""),
+        { headers: f.headers },
+      );
+    expect(await (await get("review:first")).text()).toContain("first REVIEW");
+    expect(await (await get("review:first")).text()).not.toContain(
+      "second REVIEW",
+    );
+    expect(await (await get("reviewer:worker")).text()).toContain(
+      "second REVIEW",
+    );
+    expect((await get("review:second", 2)).status).toBe(404);
+    expect((await get("reviewer:other")).status).toBe(404);
+  });
+
+  it("limits manual compaction to Researcher", async () => {
+    const f = await fixture();
+    const send = (target: string) =>
+      fetch(f.server.address + "/api/commands", {
+        method: "POST",
+        headers: f.headers,
+        body: JSON.stringify({
+          command: "compact",
+          target,
+          request_id: "compact-" + target,
+        }),
+      });
+    expect((await send("worker-id")).status).toBe(400);
+    expect((await send("researcher")).status).toBe(200);
+  });
   it("serves ordinary no-Origin requests and blocks foreign origins and unauthenticated access", async () => {
     const { server, headers } = await fixture();
     expect((await fetch(server.address + "/")).status).toBe(200);
@@ -149,6 +308,8 @@ describe("real local HTTP boundary", () => {
     const file = join(root, "session.jsonl"),
       old =
         JSON.stringify({
+          id: "past",
+          parentId: null,
           type: "message",
           message: { role: "user", content: "PAST" },
         }) + "\n";

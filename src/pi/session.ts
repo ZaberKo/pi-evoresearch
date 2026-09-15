@@ -80,6 +80,7 @@ export interface ResearchSession extends CreateAgentSessionResult {
   actualThinking(): AgentSession["thinkingLevel"];
   sendCustomMessage: AgentSession["sendCustomMessage"];
   compactWhenIdle: AgentSession["compact"];
+  promptWhenReady: AgentSession["prompt"];
   syncModel(): Promise<void>;
   runInScope<T>(callback: () => T): T;
   dispose(): Promise<void>;
@@ -326,6 +327,24 @@ export async function createResearchSession(
       inScope(() => original(...args));
   }
   await result.session.bindExtensions({});
+  // Keep the base system prompt in the native session, without a parallel log.
+  // Per-request extension transformations are not a saved request transcript.
+  const recordedPrompt = manager
+    .getBranch()
+    .findLast(
+      (entry) =>
+        entry.type === "custom" &&
+        entry.customType === "evoresearch.system_prompt",
+    );
+  if (
+    recordedPrompt?.type !== "custom" ||
+    recordedPrompt.data !== result.session.systemPrompt
+  )
+    manager.appendCustomEntry(
+      "evoresearch.system_prompt",
+      result.session.systemPrompt,
+    );
+
   gate();
   let compactQueue: Promise<unknown> = Promise.resolve();
   let disposed = false;
@@ -381,9 +400,7 @@ export async function createResearchSession(
   const unsubscribeModel = result.session.agent.subscribe(async (event) => {
     if (event.type === "turn_end") await syncModel();
   });
-  const sendCustomMessage: AgentSession["sendCustomMessage"] = async (
-    ...args
-  ) => {
+  const readyForInput = async () => {
     // Pi sendCustomMessage(triggerTurn) bypasses prompt()'s manual-compaction
     // guard. Serialize delivery before native queue/steer handling.
     await compactQueue;
@@ -392,6 +409,11 @@ export async function createResearchSession(
       await new Promise((resolve) => setTimeout(resolve, 20));
     if (disposed) throw new Error("Research session is disposed.");
     await syncModel();
+  };
+  const sendCustomMessage: AgentSession["sendCustomMessage"] = async (
+    ...args
+  ) => {
+    await readyForInput();
     return result.session.sendCustomMessage(...args);
   };
   return {
@@ -406,6 +428,10 @@ export async function createResearchSession(
         : null,
     actualThinking: () => result.session.thinkingLevel,
     sendCustomMessage,
+    async promptWhenReady(...args) {
+      await readyForInput();
+      return result.session.prompt(...args);
+    },
     syncModel,
     runInScope: inScope,
     compactWhenIdle(instructions?: string) {

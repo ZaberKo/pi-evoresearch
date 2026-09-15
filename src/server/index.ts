@@ -1,4 +1,4 @@
-import { TERMINAL_WORKERS } from "../protocol/index.js";
+import { readSessionLog } from "./session-log.js";
 import {
   createServer,
   type IncomingMessage,
@@ -291,31 +291,16 @@ export async function startServer(
         return;
       }
       if (req.method === "GET" && url.pathname === "/api/session-log") {
-        const target = url.searchParams.get("target") ?? "researcher";
-        const snap = store.snapshot(researchId, seq);
-        if (
-          target !== "researcher" &&
-          !snap.workers.some((w) => w.worker_id === target)
-        )
-          fail("Unknown session target", "not_found");
-        const mark = store.watermarkedSession(
-          researchId,
-          target,
-          snap.as_of_seq,
+        json(
+          res,
+          200,
+          await readSessionLog(store, researchId, {
+            target: url.searchParams.get("target") ?? "researcher",
+            seq,
+            view: url.searchParams.get("view") ?? "history",
+            before: url.searchParams.get("before"),
+          }),
         );
-        if (!mark) {
-          json(res, 200, { entries: [] });
-          return;
-        }
-        const text = await prefix(mark.path, mark.bytes);
-        const entries = text.split("\n").flatMap((line) => {
-          try {
-            return [JSON.parse(line)];
-          } catch {
-            return [];
-          }
-        });
-        json(res, 200, { entries });
         return;
       }
       if (req.method === "GET" && url.pathname === "/api/artifact") {
@@ -405,11 +390,8 @@ export async function startServer(
             fail("Compact instructions must be text");
           const target =
             typeof input.target === "string" ? input.target : "researcher";
-          if (target !== "researcher") {
-            const w = store.worker(researchId, target);
-            if (TERMINAL_WORKERS.has(w.status))
-              fail("Completed histories cannot be compacted");
-          }
+          if (target !== "researcher")
+            fail("Only Researcher can be compacted manually");
           store.enqueue(
             researchId,
             target,

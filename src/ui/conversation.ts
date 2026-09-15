@@ -72,6 +72,7 @@ export class ConversationView {
     private tui: TUI,
     private cwd: string,
     private sources: ConversationSources = {},
+    private showHidden = false,
   ) {}
 
   reset(entries: NativeEntry[]) {
@@ -225,7 +226,7 @@ export class ConversationView {
         break;
       }
       case "custom":
-        if (message.display)
+        if (message.display || this.showHidden)
           this.add(
             new CustomMessageComponent(
               message as unknown as ConstructorParameters<

@@ -193,6 +193,18 @@ describe("Pi native context probes", () => {
       );
       await handle.session.prompt("Proceed with the current assignment.");
       expect(calls).toBe(1);
+      const promptEntry = handle.manager
+        .getBranch()
+        .findLast(
+          (entry) =>
+            entry.type === "custom" &&
+            entry.customType === "evoresearch.system_prompt",
+        );
+      expect(promptEntry).toMatchObject({ data: handle.session.systemPrompt });
+      expect(
+        JSON.stringify(handle.manager.buildSessionContext().messages),
+      ).not.toContain("evoresearch.system_prompt");
+
       expect(
         handle.manager.getEntries().filter((e) => e.type === "compaction"),
       ).toHaveLength(0);

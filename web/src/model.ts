@@ -140,6 +140,9 @@ export function sessionText(
           const p = part as Record<string, unknown>;
           if (p.type === "toolCall")
             return String(p.name) + "\n" + JSON.stringify(p.arguments, null, 2);
+          if (p.type === "thinking" && typeof p.thinking === "string")
+            return "Thinking:\n" + p.thinking;
+          if (p.type === "image") return "[Image attachment]";
           return typeof p.text === "string" ? p.text : "";
         })
         .filter(Boolean)

@@ -1,5 +1,7 @@
 # 研究工具与 Pi 命令
 
+首次使用请先看[使用指南](USAGE.md)，其中包含准备项目、启动研究、TUI 快捷键及 dashboard 操作。本页列出完整命令与 Agent 工具协议。
+
 ## Agent 工具
 
 角色身份、Research ID 和请求 ID 由运行层绑定。每个 Worker 对应一个 proposal、独立 worktree 和会话。
@@ -62,12 +64,12 @@ check/start/attach及未连接时的config查看不要求当前研究；config r
 | `/evoresearch start <task.md>` | 保存任务，使用指定 base_commit 创建并启动新研究 |
 | `/evoresearch attach <research-id>` | 连接已有研究；需要时重建 Supervisor，保留原运行或暂停状态 |
 | `/evoresearch detach` | 解除界面连接，后台继续 |
-| `/evoresearch view` | 统一查看演化树、Researcher、派发的 Worker 及其会话，并与 Researcher 对话 |
+| `/evoresearch view` | 查看演化树、指标及Researcher/Worker/Reviewer会话，并与Researcher对话 |
 | `/evoresearch dashboard` | 打开当前研究的本地网页 |
 | `/evoresearch config` | 查看配置有效值、来源与待应用差异；未连接时查看当前项目预计值 |
 | `/evoresearch config reload` | 重读当前研究的框架配置；LLM上限作用于后续领取，模型/context供新角色使用，不改任务预算 |
 | `/evoresearch config reload --global` | 显式更新共享LLM上限及全局默认值，不替其他研究更换模型 |
-| `/evoresearch compact [researcher或worker-id]` | 默认对Researcher特殊压缩；指定活动Worker则普通Pi压缩，忙时等待完整操作结束 |
+| `/evoresearch compact [researcher]` | 只对Researcher请求特殊压缩，忙时等待完整操作结束；不接受Worker ID |
 | `/evoresearch pause` | 通知Researcher停止提交新proposal并关闭接收入口；已接受Worker照常开始或继续并收尾 |
 | `/evoresearch budget <task.md>` | 显式重读同一任务的限制；研究目标、proposal策略、seed、范围与评估协议必须保持一致，累计预算不清零 |
 | `/evoresearch resume` | 恢复暂停中的或已暂停的调度；保留预算与首次启动时间，仍超总预算时不恢复新派发 |
@@ -80,7 +82,11 @@ max_walltime支持12h、43s、1h30min、2d、1month、1y；m为分钟，M为月�
 
 默认前台仍是普通 Pi 会话。start/attach只增加摘要；view默认看Population。Researcher与Worker拥有独立会话，和管理器一起运行在当前Pi进程；查看它们不新建Agent，也不迁移会话。
 
-本机Researcher页通过原生 `AgentSession.prompt()` 接收输入，支持queue/follow-up、steer、已加载插件命令、input hook、skill和模板展开，并提供文件路径补全。queue等待当前工作结束；steer在Pi允许的边界交付，不强杀shell。`/compact`走角色压缩策略。未适配的内置命令（如/model、/reload、/quit）明确报错，应回普通Pi编辑器执行，不会当作文本发送给模型。Worker页只读。
+在 `/evoresearch view` 中按 **F2** 打开Researcher，输入文字后 **Enter** 发送；**Ctrl+T** 切换queue／steer，当前模式显示在编辑器上方。queue等当前工作结束，steer在Pi允许的边界交付，不强杀正在执行的shell。面板外的普通编辑器仍与原来的Pi会话对话。
+
+Researcher页输入 `/compact [压缩提示]`，或在面板外执行 `/evoresearch compact`，均请求Researcher的定制压缩；它不受queue／steer模式影响，也不会刷新或重启Researcher。压缩期间的新输入等压缩完成后再交付。Worker和Reviewer不提供人工compact入口，后续超窗压缩仍由Pi自动处理。
+
+本机Researcher页通过原生 `AgentSession.prompt()` 接收输入，支持queue/follow-up、steer、已加载插件命令、input hook、skill和模板展开，并提供文件路径补全。未适配的内置命令（如/model、/reload、/quit）明确报错，应回普通Pi编辑器执行，不会当作文本发送给模型。Worker和Reviewer页只读。
 
 另一Pi进程连接时，普通文本经持久收件箱交付，/compact有明确适配；其他slash命令拒绝执行。本机直接输入由Pi保存原生对话，尚未进入额外的数据库接收/确认协议；不能宣称每条人工输入都有跨崩溃的独立投递确认。
 
@@ -89,3 +95,11 @@ max_walltime支持12h、43s、1h30min、2d、1month、1y；m为分钟，M为月�
 ## 准备任务
 
 准备任务使用 `/skill:prepare-evoresearch` 或自然语言，可同时指定目标仓库和一份领域准备指南Markdown。skill默认先建准备分支，改造项目和实验脚本、验证并提交代码，再生成及提交research.md；准备完成不自动启动研究。实现协议见 [PLAN](PLAN.md)，界面见 [UI_PLAN](UI_PLAN.md)。
+
+## 会话查看
+
+TUI：F1选择Worker，Enter/F3查看Worker，F7查看该Worker的Reviewer，↑↓切换各次审查。F2查看Researcher。会话页F9切换完整历史／保留上下文，F8加载更早记录，PgUp/PgDn滚动，Ctrl+End追尾。三个角色会话页均支持Pi配置的展开工具输出快捷键（默认Ctrl+O）。Population页用↑↓切换Worker，顶部优先显示其完整主指标和辅助观测；PgUp/PgDn仅滚动详情，Ctrl+Home/End跳到首尾。窄窗口也保留选中位置附近的列表，不必穿过整棵树才能找到指标。
+
+Dashboard：Researcher页、Worker的Session页、Review页每次审查下的Reviewer session均有Session history／Retained context切换及加载更早记录按钮。展开审查会话时才读取记录。
+
+历史直接读取Pi原生JSONL；保留上下文通过Pi的compact规则还原摘要和保留消息。基础system prompt也保存为原生会话的custom entry并可查看，不另建会话副本。未记录的旧会话明确显示缺失，不用当前prompt冒充历史。这里不是逐次LLM请求抓包，不包含插件每次请求临时改写后的完整请求。历史时点限制同时作用于会话及审查记录。

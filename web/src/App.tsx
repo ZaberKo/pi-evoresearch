@@ -14,21 +14,19 @@ import type { Snapshot, Worker } from "../../src/protocol";
 import { api, authenticate, command, ApiFailure } from "./api";
 import {
   ancestors,
-  bounds,
   countDescendants,
   display,
   duration,
   frontier,
   hasSnapshot,
-  sessionText,
   terminal,
   treePositions,
   validWorkers,
   compactNumber,
-  rangesAt,
-  type RangeFrame,
 } from "./model";
-import { Radar, Results } from "./Charts";
+import { Results } from "./Charts";
+import { MetricChart } from "./MetricChart";
+import { SessionLog, SessionDisclosure } from "./SessionLog";
 type Meta = {
   research_id: string;
   instance_id: string;
@@ -532,8 +530,7 @@ export function App() {
             }
             detail={
               research.limits.max_walltime
-                ? duration(research.limits.max_walltime * 1000) +
-                  " budget"
+                ? duration(research.limits.max_walltime * 1000) + " budget"
                 : "No time limit"
             }
           />
@@ -659,7 +656,7 @@ export function App() {
                 </button>
               </div>
               <SessionLog
-                key={"researcher:" + snapshot.as_of_seq}
+                key="researcher"
                 target="researcher"
                 seq={snapshot.as_of_seq}
               />
@@ -973,21 +970,10 @@ function Detail({
     evaluations.find((e) => e.evaluation_id === selectedRun) ??
     evaluations.at(-1);
   const objectives = snapshot.research.task.primary;
-  const [radarFrame, setRadarFrame] = useState<RangeFrame | null>(null);
-  const effectiveRadar = rangesAt(snapshot, radarFrame);
-  const radarRanges = effectiveRadar.ranges;
   useEffect(() => {
     setSection("metrics");
     setSelectedRun(null);
-    setRadarFrame(null);
   }, [worker.worker_id]);
-  useEffect(() => {
-    if (
-      validWorkers(snapshot.workers, objectives).length &&
-      effectiveRadar !== radarFrame
-    )
-      setRadarFrame(effectiveRadar);
-  }, [effectiveRadar, radarFrame]);
   return (
     <aside className="detail">
       <div className="detail-header">
@@ -1041,23 +1027,12 @@ function Detail({
           <>
             {worker.metrics ? (
               <>
-                <Radar
+                <MetricChart
+                  key={worker.worker_id}
+                  snapshot={snapshot}
+                  mode="radar"
                   worker={worker}
-                  objectives={objectives}
-                  ranges={radarRanges}
                 />
-                {objectives.length >= 3 && (
-                  <button
-                    onClick={() =>
-                      setRadarFrame({
-                        seq: snapshot.as_of_seq,
-                        ranges: bounds(snapshot.workers, objectives),
-                      })
-                    }
-                  >
-                    Reset radar range to this frame
-                  </button>
-                )}
                 <h3>Primary objectives</h3>
                 <div className="metric-values">
                   {objectives.map((o) => (
@@ -1073,14 +1048,30 @@ function Detail({
                   ))}
                 </div>
                 <h3>Auxiliary observables</h3>
-                {Object.entries(worker.metrics.auxiliary).map(
-                  ([key, value]) => (
+                <div className="metric-values auxiliary-values">
+                  {Object.entries(worker.metrics.auxiliary)
+                    .filter(
+                      ([, value]) =>
+                        typeof value === "number" && Number.isFinite(value),
+                    )
+                    .map(([key, value]) => (
+                      <div key={key}>
+                        <span>{key}</span>
+                        <strong>{display(value)}</strong>
+                      </div>
+                    ))}
+                </div>
+                {Object.entries(worker.metrics.auxiliary)
+                  .filter(
+                    ([, value]) =>
+                      typeof value !== "number" || !Number.isFinite(value),
+                  )
+                  .map(([key, value]) => (
                     <details key={key} open={typeof value !== "object"}>
                       <summary>{key}</summary>
                       <pre>{display(value)}</pre>
                     </details>
-                  ),
-                )}
+                  ))}
               </>
             ) : (
               <div className="empty compact">
@@ -1100,6 +1091,12 @@ function Detail({
         )}
         {section === "review" && (
           <>
+            <SessionDisclosure
+              initiallyOpen={worker.status === "reviewing"}
+              label="Latest Reviewer session (including interrupted reviews)"
+              target={"reviewer:" + worker.worker_id}
+              seq={snapshot.as_of_seq}
+            />
             {snapshot.reviews
               .filter((r) => r.worker_id === worker.worker_id)
               .map((r) => (
@@ -1119,6 +1116,11 @@ function Detail({
                   {r.evidence.map((e, i) => (
                     <pre key={i}>{e}</pre>
                   ))}
+                  <SessionDisclosure
+                    label={"Reviewer session · " + r.review_id}
+                    target={"review:" + r.review_id}
+                    seq={snapshot.as_of_seq}
+                  />
                 </article>
               ))}
             {!snapshot.reviews.some(
@@ -1164,7 +1166,7 @@ function Detail({
           <>
             <p className="muted">Worker conversation · read only</p>
             <SessionLog
-              key={worker.worker_id + ":" + snapshot.as_of_seq}
+              key={worker.worker_id}
               target={worker.worker_id}
               seq={snapshot.as_of_seq}
             />
@@ -1223,49 +1225,6 @@ function Artifact({
     <pre className="artifact">
       {value || "No content recorded at this point."}
     </pre>
-  );
-}
-function SessionLog({ target, seq }: { target: string; seq: number }) {
-  const [entries, setEntries] = useState<ReturnType<typeof sessionText>>([]),
-    [error, setError] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    setEntries([]);
-    setError("");
-    void api<{ entries: unknown[] }>(
-      "/api/session-log?target=" + encodeURIComponent(target) + "&as_of=" + seq,
-      { signal: controller.signal },
-    )
-      .then((v) => setEntries(sessionText(v.entries)))
-      .catch((e) => {
-        if (e.name !== "AbortError") setError(e.message);
-      });
-    return () => controller.abort();
-  }, [target, seq]);
-  return (
-    <div className="session-log">
-      {error ? (
-        <p className="muted">{error}</p>
-      ) : entries.length ? (
-        entries.map((e) => (
-          <article className={"session-entry " + e.role} key={e.id}>
-            <p className="eyebrow">{e.role}</p>
-            {e.role === "toolResult" ? (
-              <details>
-                <summary>Tool output</summary>
-                <pre>{e.text}</pre>
-              </details>
-            ) : (
-              <pre>{e.text}</pre>
-            )}
-          </article>
-        ))
-      ) : (
-        <div className="empty compact">
-          No conversation recorded at this point.
-        </div>
-      )}
-    </div>
   );
 }
 function Activity({ snapshot }: { snapshot: Snapshot }) {

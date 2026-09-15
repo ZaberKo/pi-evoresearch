@@ -86,7 +86,13 @@ function panel() {
     setProgress() {},
   } as Terminal;
   vi.mocked(client.snapshot).mockResolvedValue(fixture);
-  vi.mocked(client.sessionLog).mockResolvedValue({ entries: [] });
+  vi.mocked(client.sessionLog).mockResolvedValue({
+    entries: [],
+    total: 0,
+    next_before: null,
+    path: null,
+    system_prompt: null,
+  });
   return new ResearchPanel(
     new TuiMainScreen(terminal),
     { fg: (_c: string, t: string) => t } as Theme,
@@ -127,6 +133,37 @@ describe("independent TUI race regressions", () => {
       expect(p.editor.getText()).toBe("Do not lose this instruction");
     } finally {
       p.dispose();
+    }
+  });
+  it("rejects Worker IDs in the Pi compact command", async () => {
+    vi.mocked(client.connectResearch).mockResolvedValue(connection);
+    vi.mocked(client.snapshot).mockResolvedValue(fixture);
+    let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+    host({
+      on: vi.fn(),
+      registerCommand: (_name: string, c: typeof registered) => {
+        registered = c;
+      },
+    } as unknown as ExtensionAPI);
+    const ctx = {
+      cwd: "/tmp",
+      ui: { setWidget: vi.fn(), setStatus: vi.fn(), notify: vi.fn() },
+    } as unknown as ExtensionCommandContext;
+    try {
+      await registered.handler("attach research", ctx);
+      vi.mocked(client.command).mockClear();
+      await registered.handler("compact worker-id", ctx);
+      expect(client.command).not.toHaveBeenCalled();
+      expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+        expect.stringContaining("Worker compaction is automatic"),
+        "error",
+      );
+      await registered.handler("compact", ctx);
+      expect(client.command).toHaveBeenCalledWith(connection, "compact", {
+        target: "researcher",
+      });
+    } finally {
+      await registered.handler("detach", ctx);
     }
   });
   it("does not resurrect a detached widget when an old snapshot request completes", async () => {

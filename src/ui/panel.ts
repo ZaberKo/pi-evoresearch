@@ -1,4 +1,6 @@
 import {
+  buildContextEntries,
+  type SessionEntry,
   CustomEditor,
   getMarkdownTheme,
   getSelectListTheme,
@@ -11,11 +13,11 @@ import {
   Text,
   matchesKey,
   truncateToWidth,
-  visibleWidth,
   getKeybindings,
   type Component,
   type TUI,
 } from "@earendil-works/pi-tui";
+import { populationView } from "./population.js";
 import type { Snapshot, Worker } from "../protocol/index.js";
 import {
   snapshot,
@@ -40,6 +42,7 @@ const TABS = [
   "Activity",
   "Inbox",
   "Settings",
+  "Reviewer",
 ] as const;
 export class ResearchPanel implements Component {
   private data: Snapshot | null = null;
@@ -55,6 +58,13 @@ export class ResearchPanel implements Component {
   private collapsed = new Set<string>();
   private logs: Component[] = [];
   private logKey = "";
+  private contextView = false;
+  private reviewIndex = 0;
+  private nextBefore: number | null = null;
+  private logSequence = 0;
+  private sessionPath = "";
+  private systemPrompt: string | null = null;
+  private recordedEntries: NativeEntry[] = [];
   private conversationTarget: string | null = null;
   private error = "";
   private stopped = false;
@@ -89,11 +99,6 @@ export class ResearchPanel implements Component {
     this.editor.focused = true;
     this.editor.onEscape = () => this.closeOrClearFilter();
     this.editor.onCtrlD = () => this.closeOrClearFilter();
-    this.editor.onAction("app.tools.expand", () => {
-      this.expanded = !this.expanded;
-      this.conversation?.setExpanded(this.expanded);
-      this.repaint();
-    });
     this.editor.onSubmit = (text) => {
       if (this.tab === 1) void this.submit(text);
       else if (this.filtering) {
@@ -101,6 +106,7 @@ export class ResearchPanel implements Component {
         this.filtering = false;
         this.editor.setText("");
         this.index = 0;
+        this.scroll = 0;
         this.repaint();
       }
     };
@@ -108,12 +114,59 @@ export class ResearchPanel implements Component {
       if (this.filtering) {
         this.filter = text;
         this.index = 0;
+        this.scroll = 0;
         this.repaint();
       }
     };
     this.timer = setInterval(() => void this.refresh(), 1000);
     this.timer.unref();
     void this.refresh();
+  }
+  private reviewChoices() {
+    if (!this.data) return [];
+    const workerId = this.selected;
+    return [
+      ...(workerId
+        ? [
+            {
+              target: "reviewer:" + workerId,
+              label: "Latest Reviewer session · " + workerId,
+            },
+          ]
+        : []),
+      ...this.data.reviews
+        .filter((r) => r.worker_id === workerId)
+        .slice()
+        .reverse()
+        .map((r) => ({
+          target: "review:" + r.review_id,
+          label:
+            "Reviewer · " +
+            r.worker_id +
+            " · " +
+            r.verdict +
+            " · " +
+            r.review_id,
+        })),
+    ];
+  }
+  private target() {
+    if (this.tab === 1) return "researcher";
+    if (this.tab === 2) return this.selected;
+    if (this.tab === 6)
+      return this.reviewChoices()[this.reviewIndex]?.target ?? null;
+    return null;
+  }
+  private resetLiveConversation() {
+    if (!this.live || !this.conversation) return;
+    const branch = this.live.manager.getBranch();
+    this.conversation.reset(
+      (this.contextView
+        ? buildContextEntries(branch)
+        : branch) as unknown as NativeEntry[],
+    );
+    this.sessionPath = this.live.sessionRef().path;
+    this.systemPrompt = this.live.session.systemPrompt;
   }
   private connectLive(target: string | null) {
     const live = target
@@ -130,6 +183,10 @@ export class ResearchPanel implements Component {
     this.conversationTarget = target;
     this.logs = [];
     this.logKey = "";
+    this.recordedEntries = [];
+    this.nextBefore = null;
+    this.sessionPath = "";
+    this.systemPrompt = null;
     this.unbindUI?.();
     for (const widget of this.widgets.values()) widget.dispose?.();
     this.widgets.clear();
@@ -175,10 +232,9 @@ export class ResearchPanel implements Component {
       this.tui,
       live.manager.getCwd(),
       liveConversationSources(live.session),
+      this.contextView,
     );
-    this.conversation.reset(
-      live.manager.getBranch() as unknown as NativeEntry[],
-    );
+    this.resetLiveConversation();
     const streaming = live.session.agent.state.streamingMessage;
     this.conversation.restoreStreaming(
       streaming?.role === "assistant" ? streaming : undefined,
@@ -189,9 +245,7 @@ export class ResearchPanel implements Component {
     this.unsubscribe = live.session.subscribe((event) => {
       if (!this.conversation) return;
       if (event.type === "compaction_end" && event.result)
-        this.conversation.reset(
-          live.manager.getBranch() as unknown as NativeEntry[],
-        );
+        this.resetLiveConversation();
       else this.conversation.event(event);
       this.repaint();
     });
@@ -218,32 +272,37 @@ export class ResearchPanel implements Component {
       if (this.stopped) return;
       this.data = data;
       this.error = "";
-      const target =
-        this.tab === 1 ? "researcher" : this.tab === 2 ? this.selected : null;
+      if (!this.selected)
+        this.selected = this.rows()[0]?.worker.worker_id ?? null;
+      const target = this.target();
       this.connectLive(target);
       if (target && !this.live) {
-        const key = target + ":" + data.as_of_seq;
-        if (this.logKey !== key) {
+        const view = this.contextView;
+        const key = target + ":" + data.as_of_seq + ":" + view;
+        if (this.logKey !== key && (this.follow || !this.logKey)) {
           const response = await sessionLog(
             this.connection,
             target,
             data.as_of_seq,
+            this.contextView ? "context" : "history",
           );
           if (this.stopped) return;
-          const current =
-            this.tab === 1
-              ? "researcher"
-              : this.tab === 2
-                ? this.selected
-                : null;
-          if (current === target) {
+          const current = this.target();
+          if (current === target && this.contextView === view) {
             this.conversation?.dispose();
             this.conversation = new ConversationView(
               this.tui,
               data.workers.find((w) => w.worker_id === target)?.worktree ??
                 data.research.directory,
+              {},
+              this.contextView,
             );
-            this.conversation.reset(response.entries as NativeEntry[]);
+            this.recordedEntries = response.entries as NativeEntry[];
+            this.nextBefore = response.next_before;
+            this.logSequence = data.as_of_seq;
+            this.sessionPath = response.path ?? "";
+            this.systemPrompt = response.system_prompt;
+            this.conversation.reset(this.recordedEntries);
             this.conversation.setExpanded(this.expanded);
             this.logs = this.conversation.components;
             this.logKey = key;
@@ -256,6 +315,36 @@ export class ResearchPanel implements Component {
     } finally {
       this.loading = false;
       if (!this.stopped) this.repaint();
+    }
+  }
+  private async loadEarlier() {
+    const target = this.target();
+    if (!target || this.live || this.nextBefore == null || this.loading) return;
+    this.loading = true;
+    this.follow = false;
+    const mode = this.contextView;
+    try {
+      const page = await sessionLog(
+        this.connection,
+        target,
+        this.logSequence,
+        mode ? "context" : "history",
+        this.nextBefore,
+      );
+      if (this.stopped || this.target() !== target || this.contextView !== mode)
+        return;
+      this.recordedEntries = [
+        ...(page.entries as NativeEntry[]),
+        ...this.recordedEntries,
+      ];
+      this.nextBefore = page.next_before;
+      this.conversation?.reset(this.recordedEntries);
+      this.scroll = 0;
+    } catch (error) {
+      this.error = String(error);
+    } finally {
+      this.loading = false;
+      this.repaint();
     }
   }
   private async submit(text: string) {
@@ -356,19 +445,49 @@ export class ResearchPanel implements Component {
       } else this.closeOrClearFilter();
       return;
     }
-    for (let i = 0; i < 6; i++)
+    if (this.target() && this.keybindings.matches(input, "app.tools.expand")) {
+      this.expanded = !this.expanded;
+      this.conversation?.setExpanded(this.expanded);
+      this.repaint();
+      return;
+    }
+    for (let i = 0; i < TABS.length; i++)
       if (
         matchesKey(input, ("f" + (i + 1)) as Parameters<typeof matchesKey>[1])
       ) {
         this.changeTab(i);
         return;
       }
+    if (matchesKey(input, "f8")) {
+      void this.loadEarlier();
+      return;
+    }
+    if (matchesKey(input, "f9") && this.target()) {
+      this.contextView = !this.contextView;
+      this.conversationTarget = null;
+      this.changeTab(this.tab);
+      return;
+    }
+    if (
+      this.tab === 6 &&
+      (matchesKey(input, "up") || matchesKey(input, "down"))
+    ) {
+      this.reviewIndex = Math.max(
+        0,
+        Math.min(
+          this.reviewChoices().length - 1,
+          this.reviewIndex + (matchesKey(input, "down") ? 1 : -1),
+        ),
+      );
+      this.changeTab(6);
+      return;
+    }
     if (matchesKey(input, "ctrl+left")) {
-      this.changeTab((this.tab + 5) % 6);
+      this.changeTab((this.tab + TABS.length - 1) % TABS.length);
       return;
     }
     if (matchesKey(input, "ctrl+right")) {
-      this.changeTab((this.tab + 1) % 6);
+      this.changeTab((this.tab + 1) % TABS.length);
       return;
     }
     if (matchesKey(input, "ctrl+t") && this.tab === 1) {
@@ -388,8 +507,14 @@ export class ResearchPanel implements Component {
       this.repaint();
       return;
     }
+    if (this.tab === 0 && matchesKey(input, "ctrl+home")) {
+      this.scroll = 0;
+      this.repaint();
+      return;
+    }
     if (matchesKey(input, "ctrl+end")) {
       this.follow = true;
+      if (this.tab === 0) this.scroll = Number.MAX_SAFE_INTEGER;
       this.repaint();
       return;
     }
@@ -415,6 +540,7 @@ export class ResearchPanel implements Component {
           ),
         );
         this.selected = rows[this.index]?.worker.worker_id ?? null;
+        this.reviewIndex = 0;
         this.connectLive(this.tab === 2 ? this.selected : null);
         this.scroll = 0;
         void this.refresh();
@@ -438,12 +564,14 @@ export class ResearchPanel implements Component {
     }
   }
   private changeTab(tab: number) {
+    if (this.tab === 0 && (tab === 2 || tab === 6)) {
+      this.selected = this.rows()[this.index]?.worker.worker_id ?? null;
+      this.reviewIndex = 0;
+    }
     this.tab = tab;
     this.scroll = 0;
     this.follow = true;
-    this.connectLive(
-      tab === 1 ? "researcher" : tab === 2 ? this.selected : null,
-    );
+    this.connectLive(this.target());
     this.filtering = false;
     this.editor.focused = tab === 1;
     void this.refresh();
@@ -452,8 +580,23 @@ export class ResearchPanel implements Component {
   private content(width: number): string[] {
     if (!this.data) return ["Loading the persisted research state…"];
     const { research, workers } = this.data;
-    if (this.tab === 1 || this.tab === 2)
+    if (this.tab === 1 || this.tab === 2 || this.tab === 6)
       return [
+        ...(this.sessionPath
+          ? new Text("Session: " + this.sessionPath, 0, 0).render(width)
+          : []),
+        ...(this.contextView
+          ? new Text(
+              "Base system prompt:\n" +
+                (this.systemPrompt ?? "Not recorded in this session.") +
+                "\n\nRetained messages (before per-request plugin transformations):",
+              0,
+              0,
+            ).render(width)
+          : []),
+        ...(this.nextBefore
+          ? [String(this.nextBefore) + " earlier entries · F8 load earlier"]
+          : []),
         ...(this.logs.length
           ? this.logs.flatMap((component) => component.render(width))
           : ["No conversation recorded at this point."]),
@@ -462,61 +605,6 @@ export class ResearchPanel implements Component {
         ),
         ...this.statuses.values(),
       ];
-    if (this.tab === 0) {
-      const rows = this.rows();
-      this.index = Math.max(0, Math.min(this.index, rows.length - 1));
-      const worker = rows[this.index]?.worker;
-      const left = [
-        "seed · " + research.task.base_commit.slice(0, 12),
-        ...rows.map(
-          ({ worker: w, depth }, index) =>
-            (index === this.index ? "› " : "  ") +
-            "  ".repeat(Math.min(depth, 8)) +
-            (this.collapsed.has(w.worker_id) ? "⊞ " : "├ ") +
-            w.worker_id +
-            " · " +
-            w.status +
-            " · " +
-            w.assignment_title,
-        ),
-      ];
-      if (width < 110 || !worker) return left;
-      const leftWidth = Math.floor(width * 0.55),
-        rightWidth = width - leftWidth - 3;
-      const right = new Markdown(
-        "## " +
-          worker.assignment_title +
-          "\n\n" +
-          worker.worker_id +
-          " · " +
-          worker.status +
-          "\n\nParent: " +
-          (worker.parent_worker_id ?? "seed") +
-          "\n\n" +
-          worker.assignment +
-          "\n\n" +
-          (worker.metrics
-            ? "Primary objectives:\n" +
-              JSON.stringify(worker.metrics.primary, null, 2)
-            : "Not measured") +
-          (worker.error ? "\n\n" + worker.error : ""),
-        0,
-        0,
-        getMarkdownTheme(),
-      ).render(rightWidth);
-      return Array.from(
-        { length: Math.max(left.length, right.length) },
-        (_, i) => {
-          const line = truncateToWidth(left[i] ?? "", leftWidth);
-          return (
-            line +
-            " ".repeat(Math.max(0, leftWidth - visibleWidth(line))) +
-            " │ " +
-            (right[i] ?? "")
-          );
-        },
-      );
-    }
     if (this.tab === 3)
       return [
         ...workers.map(
@@ -578,41 +666,110 @@ export class ResearchPanel implements Component {
         ? "Researcher · " +
           this.mode +
           " · background session" +
+          (this.live?.session.isCompacting ? " · compacting" : "") +
+          (this.live
+            ? " · queued " +
+              this.live.session.getFollowUpMessages().length +
+              " · steering " +
+              this.live.session.getSteeringMessages().length
+            : "") +
           (this.sending ? " · sending…" : "")
         : this.tab === 2
           ? "Worker " + (this.selected ?? "not selected") + " · read only"
-          : this.filtering
-            ? "Filter: " + this.filter
-            : "Population navigation";
+          : this.tab === 6
+            ? (this.reviewChoices()[this.reviewIndex]?.label ??
+                "No Reviewer session for selected Worker") + " · read only"
+            : this.filtering
+              ? "Filter: " + this.filter
+              : "Population navigation";
     const editor =
       this.tab === 1 || this.filtering ? this.editor.render(width) : [];
     const header = [
       heading,
-      tabs,
-      this.error ? this.theme.fg("error", this.error) : target,
+      ...new Text(tabs, 0, 0).render(width),
+      ...(this.data
+        ? new Text(
+            "LLM " +
+              this.data.llm.active +
+              "/" +
+              this.data.llm.limit +
+              " · " +
+              this.data.llm.queued +
+              " waiting · " +
+              this.data.research.status,
+            0,
+            0,
+          ).render(width)
+        : []),
+      ...new Text(
+        this.error ? this.theme.fg("error", this.error) : target,
+        0,
+        0,
+      ).render(width),
+      ...(this.tab === 1
+        ? new Text(
+            this.mode === "queue"
+              ? "Enter: follow up after current work. Ctrl+T: switch to steer."
+              : "Enter: steer at the next safe boundary; running shell is not killed. Ctrl+T: switch to queue.",
+            0,
+            0,
+          ).render(width)
+        : []),
     ];
     const footer =
-      "F1–F6 tabs · Esc return · PgUp/PgDn scroll · Ctrl+End follow" +
+      "F1–F7 tabs · Esc return · " +
+      (this.tab === 0
+        ? "PgUp/PgDn details · Ctrl+Home/End top/bottom"
+        : "PgUp/PgDn scroll · Ctrl+End follow") +
       (this.tab === 1
-        ? " · Ctrl+T queue/steer"
+        ? " · Enter send · Ctrl+T queue/steer · /compact Researcher"
         : this.tab === 0
           ? " · ↑↓ select · Enter view · ←→ fold · Ctrl+F search"
-          : "");
+          : this.tab === 6
+            ? " · ↑↓ review"
+            : "");
+    const hints = new Text(
+      footer +
+        (this.target()
+          ? (this.live ? " · F9 " : " · F8 older · F9 ") +
+            (this.contextView ? "history" : "retained context") +
+            " · " +
+            this.keybindings.getKeys("app.tools.expand").join("/") +
+            " expand tools"
+          : ""),
+      0,
+      0,
+    ).render(width);
     const available = Math.max(
       4,
-      this.tui.terminal.rows - header.length - editor.length - 2,
+      this.tui.terminal.rows - header.length - editor.length - hints.length - 1,
     );
+    if (this.tab === 0 && this.data) {
+      const rows = this.rows();
+      this.index = Math.max(0, Math.min(this.index, rows.length - 1));
+      const view = populationView({
+        snapshot: this.data,
+        rows,
+        index: this.index,
+        collapsed: this.collapsed,
+        width,
+        height: available,
+        scroll: this.scroll,
+      });
+      this.scroll = view.scroll;
+      return [...header, ...view.lines, ...editor, ...hints].map((line) =>
+        truncateToWidth(line, width),
+      );
+    }
     const lines = this.content(width);
     const maximum = Math.max(0, lines.length - available);
-    if (this.follow)
-      this.scroll =
-        this.tab === 0 ? Math.max(0, this.index - available + 3) : maximum;
+    if (this.follow) this.scroll = maximum;
     else this.scroll = Math.min(this.scroll, maximum);
     return [
       ...header,
       ...lines.slice(this.scroll, this.scroll + available),
       ...editor,
-      footer,
+      ...hints,
     ].map((line) => truncateToWidth(line, width));
   }
   invalidate() {

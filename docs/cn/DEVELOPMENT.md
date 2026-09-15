@@ -1,5 +1,7 @@
 # 本地安装与调试
 
+日常准备、运行和查看研究见[使用指南](USAGE.md)；本页说明本地安装、源码更新与调试。
+
 Pi 不需要单独开启“开发者模式”。把本地包目录加入 Pi 配置即可，Pi直接读取这个目录，不复制源码。默认写用户配置；在目标项目里加 `-l` 则只写该项目配置。[官方包文档](https://github.com/earendil-works/pi/blob/v0.85.1/packages/coding-agent/docs/packages.md#local-paths)
 
 ```sh

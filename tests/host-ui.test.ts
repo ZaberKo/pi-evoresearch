@@ -81,6 +81,124 @@ const fixture = {
   llm: { active: 1, queued: 2, limit: 4 },
 } as unknown as Snapshot;
 describe("Pi host integration", () => {
+  it("shows exact primary and auxiliary values in a narrow population view and opens Reviewer context", async () => {
+    initTheme("dark", false);
+    const data = {
+      ...fixture,
+      research: {
+        ...fixture.research,
+        task: {
+          ...fixture.research.task,
+          primary: [{ key: "loss", direction: "min", description: "" }],
+          auxiliary: [
+            { key: "energy", description: "" },
+            { key: "notes", description: "" },
+          ],
+        },
+      },
+      workers: [
+        {
+          worker_id: "worker",
+          parent_worker_id: null,
+          status: "completed",
+          created_at: 1,
+          assignment_title: "Candidate",
+          assignment: "Change code",
+          worktree: "/tmp/worktree",
+          branch: "evo-worker",
+          metrics: {
+            primary: { loss: 0.123456789123 },
+            auxiliary: { energy: 0, notes: "Missing sample" },
+          },
+        },
+      ],
+      reviews: [{ review_id: "review", worker_id: "worker", verdict: "pass" }],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("session-log"))
+          return Response.json({
+            entries: [
+              {
+                type: "message",
+                id: "one",
+                message: { role: "user", content: "REVIEWER CONTEXT" },
+              },
+            ],
+            next_before: null,
+            total: 1,
+            path: "/tmp/review.jsonl",
+            system_prompt: "REVIEWER SYSTEM",
+          });
+        return Response.json(data);
+      }),
+    );
+    const expand = vi.spyOn(ConversationView.prototype, "setExpanded");
+    const keys = new TuiKeybindingsManager(
+      {
+        ...TUI_KEYBINDINGS,
+        "app.tools.expand": {
+          defaultKeys: "ctrl+o",
+          description: "Expand tools",
+        },
+      },
+      { "app.tools.expand": "ctrl+e" },
+    );
+    const term = { ...terminal(), rows: 70 };
+    const panel = new ResearchPanel(
+      new TuiMainScreen(term),
+      { fg: (_: string, text: string) => text } as Theme,
+      {
+        research: fixture.research,
+        address: "http://127.0.0.1:9876",
+        token: "test",
+      } as Connection,
+      vi.fn(),
+      undefined,
+      keys as KeybindingsManager,
+    );
+    try {
+      await vi.waitFor(() =>
+        expect(panel.render(70).join("\n")).toContain("0.123456789123"),
+      );
+      const metrics = panel.render(70).join("\n");
+      expect(metrics).toMatch(/energy:\s+0/);
+      expect(metrics).toContain("Auxiliary observables");
+      expect(metrics).toContain("Branch: evo-worker");
+      panel.handleInput("\x1b[18~"); // F7 Reviewer
+      panel.handleInput("\x1b[B"); // Select the recorded review below Latest
+      await vi.waitFor(() =>
+        expect(panel.render(70).join("\n")).toContain("REVIEWER CONTEXT"),
+      );
+      panel.handleInput("\x1b[20~"); // F9 retained context
+      await vi.waitFor(() =>
+        expect(panel.render(70).join("\n")).toContain("REVIEWER SYSTEM"),
+      );
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(
+            ([url]) =>
+              String(url).includes("target=review%3Areview") &&
+              String(url).includes("view=context"),
+          ),
+      ).toBe(true);
+      panel.handleInput("\x05"); // User-configured tool expansion, Reviewer
+      expect(expand).toHaveBeenLastCalledWith(true);
+      panel.handleInput("\x1bOR"); // F3 Worker
+      await vi.waitFor(() =>
+        expect(panel.render(70).join("\n")).toContain("REVIEWER CONTEXT"),
+      );
+      panel.handleInput("\x05");
+      expect(expand).toHaveBeenLastCalledWith(false);
+      expect(panel.render(70).every((line) => visibleWidth(line) <= 70)).toBe(
+        true,
+      );
+    } finally {
+      panel.dispose();
+    }
+  });
   it("parses quoted task paths without shell execution", () => {
     expect(parseArguments('start "/repo with spaces/research.md"')).toEqual([
       "start",

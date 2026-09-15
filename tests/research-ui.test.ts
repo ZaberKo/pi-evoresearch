@@ -51,6 +51,14 @@ function handleFixture() {
     dispose: vi.fn(),
     runInScope: vi.fn((callback: () => unknown) => callback()),
   };
+  Object.assign(handle, {
+    promptWhenReady: async (
+      ...args: Parameters<ResearchSession["promptWhenReady"]>
+    ) => {
+      await handle.syncModel();
+      return handle.session.prompt(args[0], args[1]);
+    },
+  });
   return {
     handle: handle as unknown as ResearchSession,
     actual: handle,

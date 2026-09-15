@@ -143,8 +143,8 @@ describe("independent context and role-boundary regressions", () => {
       "without its call",
     );
   });
-  it.each(["manual", "automatic preflight"])(
-    "does not run an inbox-triggered model turn while %s compact rewrites context",
+  it.each(["manual", "automatic preflight", "manual user input"])(
+    "does not run a queued model turn while %s compact rewrites context",
     async (mode) => {
       const root = directory(),
         agentDir = join(root, "agent");
@@ -211,33 +211,42 @@ describe("independent context and role-boundary regressions", () => {
       });
       try {
         const compact =
-          mode === "manual"
+          mode !== "automatic preflight"
             ? handle.compactWhenIdle()
             : handle.session.prompt("Resume the recorded session.");
         await summarizing;
         if (mode === "automatic preflight")
           expect(handle.session.isStreaming).toBe(false);
-        const delivery = handle.sendCustomMessage(
-          {
-            customType: "evoresearch-inbox",
-            content: "New user steer",
-            display: true,
-            details: { message_ids: ["inbox-after-compact"] },
-          },
-          { triggerTurn: true, deliverAs: "steer" },
-        );
+        const delivery =
+          mode === "manual user input"
+            ? handle.promptWhenReady("New user steer", {
+                streamingBehavior: "steer",
+              })
+            : handle.sendCustomMessage(
+                {
+                  customType: "evoresearch-inbox",
+                  content: "New user steer",
+                  display: true,
+                  details: { message_ids: ["inbox-after-compact"] },
+                },
+                { triggerTurn: true, deliverAs: "steer" },
+              );
         await new Promise((resolve) => setTimeout(resolve, 30));
         expect(modelCalls).toBe(0);
         release();
         await Promise.all([compact, delivery]);
-        expect(modelCalls).toBe(mode === "manual" ? 1 : 2);
+        expect(modelCalls).toBe(mode === "automatic preflight" ? 2 : 1);
         const entries = handle.manager.getBranch();
         const compactIndex = entries.findLastIndex(
           (e) => e.type === "compaction",
         );
         const inboxIndex = entries.findIndex(
           (e) =>
-            e.type === "custom_message" && e.customType === "evoresearch-inbox",
+            (e.type === "custom_message" &&
+              e.customType === "evoresearch-inbox") ||
+            (e.type === "message" &&
+              e.message.role === "user" &&
+              JSON.stringify(e.message.content).includes("New user steer")),
         );
         expect(inboxIndex).toBeGreaterThan(compactIndex);
         expect(

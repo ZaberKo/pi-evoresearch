@@ -67,8 +67,14 @@ export class Supervisor {
   private guardClosing?: Promise<void>;
   /** Handles are local references, never JSONL copies or remote UI proxies. */
   getSession(target = "researcher"): ResearchSession | undefined {
-    return [...this.roles.values()].find((role) => role.target === target)
-      ?.session;
+    return [...this.roles.values()].find((role) => {
+      if (role.target === target) return true;
+      const runtime = this.runtime(role.target);
+      return (
+        runtime?.role === "reviewer" &&
+        target === "reviewer:" + runtime.worker_id
+      );
+    })?.session;
   }
   stop(timeoutMs = 5000): void {
     this.closing = true;

@@ -84,10 +84,9 @@ export async function submitResearchInput(
     );
     return;
   }
-  await handle.syncModel();
   const state: PanelInput = { handle };
   await inputs.run(state, () =>
-    handle.session.prompt(input, {
+    handle.promptWhenReady(input, {
       streamingBehavior: mode === "steer" ? "steer" : "followUp",
       preflightResult: (success) => {
         if (success && !state.error) accepted?.();

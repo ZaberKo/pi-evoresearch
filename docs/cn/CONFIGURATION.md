@@ -6,8 +6,10 @@
 
 | 文件 | 用途 |
 |---|---|
-| `getAgentDir()/evoresearch/config.json` | 全局默认值；通常为 `~/.pi/agent/evoresearch/config.json` |
+| `~/.pi/agent/evoresearch/config.json` | 全局默认值 |
 | `<repo>/.pi/evoresearch.json` | 项目覆盖项；repo 取任务声明的绝对路径 |
+
+如果设置了 `PI_CODING_AGENT_DIR`，全局配置位于该目录下的 `evoresearch/config.json`。
 
 普通字段按“内置默认→全局→项目”合并。认证仍走 Pi，不保存密钥。这里不接受 workers、review、evaluation 或 budget 配置组，也不为任务暗设 Worker 数、修复次数或实验超时。
 
@@ -53,7 +55,7 @@ context.researcher 管理 Researcher 的特殊 compact：达到阈值后保留�
 | LLM 并发 | 配置中的 llm.max_concurrent_requests；只在模型响应流进行时占用 |
 | 同时在途的 Worker 数 | 任务 YAML 的可选 max_workers；从接受 proposal 到终态计数 |
 | 总 proposal／接收时间预算 | 任务 YAML 的可选 max_proposals、max_walltime |
-| 任务特定执行限制 | 按需要在任务 YAML 声明实验并行、单次超时、修复及资源需求；不从配置继承 |
+| 任务特定执行限制 | 任务 YAML 的可选 `max_parallel_evaluations` 限制正式实验并行数，`evaluation_timeout_seconds` 限制单次执行时间；硬件安排写入任务正文 |
 
 三个任务限制省略／null即不限制，已设置条件按OR阻止新proposal。max_workers达到后等空位；总数或时间预算到限走pause并通知Researcher，已经接受的Worker继续收尾。
 

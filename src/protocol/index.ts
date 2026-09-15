@@ -250,3 +250,11 @@ export const TERMINAL_WORKERS: ReadonlySet<WorkerStatus> = new Set([
   "needs_decision",
 ]);
 export const PROTOCOL_VERSION = 1;
+
+export interface SessionLogPage {
+  entries: unknown[];
+  total: number;
+  next_before: number | null;
+  path: string | null;
+  system_prompt: string | null;
+}

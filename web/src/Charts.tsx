@@ -8,12 +8,11 @@ import {
   frontier,
   normalize,
   compactNumber,
-  validWorkers,
   rangesAt,
   type RangeFrame,
 } from "./model";
+import { MetricChart } from "./MetricChart";
 type Ranges = Record<string, [number, number]>;
-const palette = ["#70e5bb", "#c4a3ff", "#f7c875", "#85b9ff", "#ef969e"];
 const frame = {
   width: 660,
   height: 235,
@@ -137,24 +136,12 @@ export function Results({
         {!measured.length ? (
           <Empty />
         ) : objectives.length >= 3 ? (
-          <>
-            <div className="chart-toolbar">
-              <span className="muted">
-                Top = better · values remain visible · equal values centered
-              </span>
-              <button onClick={resetRanges}>
-                {rangeFrame
-                  ? "Reset ranges to this frame"
-                  : "Freeze these ranges"}
-              </button>
-            </div>
-            <Parallel
-              workers={pf}
-              objectives={objectives}
-              ranges={currentRanges}
-              onSelect={onSelect}
-            />
-          </>
+          <MetricChart
+            snapshot={snapshot}
+            mode="parallel"
+            workers={pf}
+            onSelect={onSelect}
+          />
         ) : objectives.length === 2 ? (
           <Scatter
             workers={measured}
@@ -177,6 +164,17 @@ export function Results({
           </div>
         )}
       </section>
+      {objectives.length < 3 && measured.length > 0 && (
+        <section className="chart-card">
+          <h3>Parallel coordinates</h3>
+          <MetricChart
+            snapshot={snapshot}
+            mode="parallel"
+            workers={pf}
+            onSelect={onSelect}
+          />
+        </section>
+      )}
       {objectives.length >= 3 && (
         <section className="chart-card">
           <div className="chart-heading">
@@ -440,232 +438,5 @@ function Scatter({
         {compactNumber(range[y.key]![1])}
       </text>
     </svg>
-  );
-}
-function Parallel({
-  workers,
-  objectives,
-  ranges,
-  onSelect,
-}: {
-  workers: Worker[];
-  objectives: Objective[];
-  ranges: Ranges;
-  onSelect: (id: string) => void;
-}) {
-  const width = Math.max(660, objectives.length * 150),
-    height = 290;
-  const x = (i: number) => 70 + (i * (width - 140)) / (objectives.length - 1);
-  const y = (v: number, o: Objective) =>
-    height -
-    54 -
-    Math.max(0, Math.min(1, normalize(v, ranges[o.key]!, o.direction))) *
-      (height - 114);
-  return (
-    <div className="wide-chart">
-      <svg
-        viewBox={"0 0 " + width + " " + height}
-        style={{ minWidth: Math.min(width, 1000) }}
-        role="img"
-        aria-label="Pareto frontier parallel coordinates"
-      >
-        {objectives.map((o, i) => (
-          <g key={o.key}>
-            <line
-              className="gridline"
-              x1={x(i)}
-              x2={x(i)}
-              y1={60}
-              y2={height - 54}
-            />
-            <text className="axis-label" textAnchor="middle" x={x(i)} y={22}>
-              {o.key}
-            </text>
-            <text className="axis-label" textAnchor="middle" x={x(i)} y={42}>
-              {compactNumber(ranges[o.key]![o.direction === "max" ? 1 : 0])}{" "}
-              {o.direction === "max" ? "↑" : "↓"}
-            </text>
-            <text
-              className="axis-label"
-              textAnchor="middle"
-              x={x(i)}
-              y={height - 30}
-            >
-              {compactNumber(ranges[o.key]![o.direction === "max" ? 0 : 1])}
-            </text>
-          </g>
-        ))}
-        {workers.map((w, index) => (
-          <g
-            key={w.worker_id}
-            className="parallel-candidate"
-            tabIndex={0}
-            role="button"
-            aria-label={w.worker_id}
-            onClick={() => onSelect(w.worker_id)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") onSelect(w.worker_id);
-            }}
-          >
-            <path
-              d={objectives
-                .map(
-                  (o, i) =>
-                    (i ? "L" : "M") +
-                    x(i) +
-                    "," +
-                    y(w.metrics!.primary[o.key]!, o),
-                )
-                .join(" ")}
-              fill="none"
-              stroke={palette[index % palette.length]}
-              strokeWidth="2.5"
-              opacity=".8"
-            />
-            {objectives.map((o, i) => {
-              const raw = w.metrics!.primary[o.key]!;
-              const outside =
-                raw < ranges[o.key]![0] || raw > ranges[o.key]![1];
-              return (
-                <circle
-                  key={o.key}
-                  cx={x(i)}
-                  cy={y(raw, o)}
-                  r={outside ? 6 : 3}
-                  fill={outside ? "#f7c875" : palette[index % palette.length]}
-                >
-                  <title>
-                    {w.worker_id +
-                      " · " +
-                      o.key +
-                      ": " +
-                      display(raw) +
-                      (outside ? " · outside frozen range" : "")}
-                  </title>
-                </circle>
-              );
-            })}
-            <title>{w.worker_id}</title>
-          </g>
-        ))}
-      </svg>
-    </div>
-  );
-}
-export function Radar({
-  worker,
-  objectives,
-  ranges,
-}: {
-  worker: Worker;
-  objectives: Objective[];
-  ranges: Ranges;
-}) {
-  if (objectives.length < 3 || !validWorkers([worker], objectives).length)
-    return null;
-  const center = 150,
-    radius = 96;
-  const point = (i: number, v: number) => {
-    const a = (i / objectives.length) * Math.PI * 2 - Math.PI / 2;
-    return [center + Math.cos(a) * v, center + Math.sin(a) * v];
-  };
-  return (
-    <div className="radar">
-      <svg
-        viewBox="0 0 300 300"
-        role="img"
-        aria-label={"Primary objectives for " + worker.worker_id}
-      >
-        {[0.25, 0.5, 0.75, 1].map((r) => (
-          <polygon
-            key={r}
-            className="radar-grid"
-            points={objectives
-              .map((_, i) => point(i, r * radius).join(","))
-              .join(" ")}
-          />
-        ))}
-        {objectives.map((o, i) => {
-          const end = point(i, radius),
-            label = point(i, radius + 22);
-          return (
-            <g key={o.key}>
-              <line
-                className="gridline"
-                x1={center}
-                y1={center}
-                x2={end[0]}
-                y2={end[1]}
-              />
-              <text
-                className="axis-label"
-                textAnchor="middle"
-                x={label[0]}
-                y={label[1]}
-              >
-                {o.key}
-              </text>
-            </g>
-          );
-        })}
-        <polygon
-          points={objectives
-            .map((o, i) =>
-              point(
-                i,
-                Math.max(
-                  0,
-                  Math.min(
-                    1,
-                    normalize(
-                      worker.metrics!.primary[o.key]!,
-                      ranges[o.key]!,
-                      o.direction,
-                    ),
-                  ),
-                ) * radius,
-              ).join(","),
-            )
-            .join(" ")}
-          fill="#70e5bb33"
-          stroke="#70e5bb"
-          strokeWidth="2"
-        />
-        {objectives.map((o, i) => {
-          const value = worker.metrics!.primary[o.key]!;
-          const outside =
-            value < ranges[o.key]![0] || value > ranges[o.key]![1];
-          const p = point(
-            i,
-            Math.max(
-              0,
-              Math.min(1, normalize(value, ranges[o.key]!, o.direction)),
-            ) * radius,
-          );
-          return (
-            <circle
-              key={o.key}
-              cx={p[0]}
-              cy={p[1]}
-              r={outside ? 5 : 3}
-              fill={outside ? "#f7c875" : "#70e5bb"}
-            >
-              <title>
-                {o.key +
-                  ": " +
-                  value +
-                  " · " +
-                  o.direction +
-                  (outside ? " · outside fixed range" : "")}
-              </title>
-            </circle>
-          );
-        })}
-      </svg>
-      <p className="muted">
-        This worker only · outward = better. Scale is fixed from the frame when
-        opened; equal bounds are centered. Area is not a score.
-      </p>
-    </div>
   );
 }

@@ -48,7 +48,7 @@ const HELP = [
   "/evoresearch view · population and background sessions",
   "/evoresearch dashboard · open the local browser",
   "/evoresearch config [reload [--global]] · inspect or reload framework settings",
-  "/evoresearch compact [researcher|worker-id] · compact when idle",
+  "/evoresearch compact [researcher] · compact Researcher when idle",
   "/evoresearch pause | resume · stop or resume new proposals",
   "/evoresearch budget <task.md> · explicitly update task limits",
   "/evoresearch detach · leave background work running",
@@ -347,8 +347,13 @@ export default function evoresearch(pi: ExtensionAPI) {
           return;
         }
         if (action === "compact") {
-          if (rest.length > 1)
-            throw new Error("Provide researcher or one Worker ID.");
+          if (
+            rest.length > 1 ||
+            (rest[0] !== undefined && rest[0] !== "researcher")
+          )
+            throw new Error(
+              "Use /evoresearch compact [researcher]. Worker compaction is automatic.",
+            );
           await command(connection, "compact", {
             target: rest[0] ?? "researcher",
           });

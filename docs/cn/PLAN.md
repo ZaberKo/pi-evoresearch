@@ -103,7 +103,7 @@ Supervisor是确定性管理对象，不是LLM角色；parent/proposal仍由Rese
 
 关闭view、detach、普通Pi的new/resume/fork/reload仅解除当前UI绑定；研究管理对象跨扩展reload保留。退出持有研究的整个Pi，则禁止新启动、并行取消全部研究Session/实验、限时清理并保存中断状态。补齐SIGINT/SIGQUIT入口，TERM/HUP沿原生退出路径处理；不改变TUI内Ctrl+C原语义。Linux/macOS看护通过IPC断开处理Pi被SIGKILL，不依赖退出回调。Windows允许best-effort运行：正常执行、取消与超时尽力清理进程树，强杀或后台后代逃离时可能残留；Job Objects仍为TODO，尚未在Windows真机验收。逃离进程组、绕过托管后端、看护本身强杀不属于该保证。
 
-本机Researcher输入通过live AgentSession.prompt，复用插件命令、input hook、skill/模板及queue/steer；/compact使用研究策略。SDK回合预检接受后即可继续输入，不等整轮模型完成。Worker页只读。Pi内置InteractiveMode命令未全部适配，未知slash命令明确报错，回普通Pi执行。
+本机Researcher输入通过live AgentSession.prompt，复用插件命令、input hook、skill/模板及queue/steer；/compact使用研究策略。SDK回合预检接受后即可继续输入，不等整轮模型完成。Worker和Reviewer页只读。Pi内置InteractiveMode命令未全部适配，未知slash命令明确报错，回普通Pi执行。
 
 本机从Session读取工具定义并复用Pi渲染。选中角色临时绑定UI，支持select/confirm/input/custom叠层、widget和状态；切换视图恢复原UI，不重新发session_start。启动widget重放、自定义消息renderer、完整FleetView和全局header/footer/editor替换未全面支持。远端连接使用持久日志、通用工具展示和文本Inbox；不传输JS渲染函数。
 
@@ -829,3 +829,10 @@ Pi原生能力核查依据：[compact追加与上下文构建](https://github.co
 ## 12. 尚待讨论的产品边界
 
 预算耗尽已确定走pause并通知Researcher，Reviewer后续已确定普通compact。剩余用户入口是如何显式增加／移除运行中任务预算；内部已有update_budget及持久事件，但具体slash命令／文件输入形式尚未确定，不能借config reload修改任务限制。
+
+### 会话查看与人工输入
+
+- /evoresearch compact [researcher]、CLI及HTTP人工compact只允许Researcher；普通Worker/Reviewer自动compact保留。
+- TUI F2 Researcher输入、Ctrl+T queue/steer；compact独立调度，新输入等待compact完成后调用原生prompt。
+- F3 Worker、F7各次Reviewer；F9在历史和Pi buildContextEntries得到的保留上下文之间切换。Dashboard提供同样视图。
+- session-log按历史水位读取JSONL，每页100条，从最新页向前加载；按review_id绑定原会话文件，不能误读后来重审的会话。基础system prompt作为原生custom entry记录，不镜像JSONL，不承诺捕获逐请求插件转换。

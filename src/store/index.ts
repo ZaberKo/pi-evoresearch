@@ -625,12 +625,13 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
     researchId: string,
     target: string,
     seq: number,
+    path?: string,
   ): { path: string; bytes: number } | undefined {
     return this.db
       .prepare(
-        "SELECT path,bytes FROM session_watermarks WHERE research_id=? AND target=? AND seq<=? ORDER BY seq DESC LIMIT 1",
+        "SELECT path,bytes FROM session_watermarks WHERE research_id=? AND target=? AND seq<=? AND (? IS NULL OR path=?) ORDER BY seq DESC LIMIT 1",
       )
-      .get(researchId, target, seq) as
+      .get(researchId, target, seq, path ?? null, path ?? null) as
       | { path: string; bytes: number }
       | undefined;
   }

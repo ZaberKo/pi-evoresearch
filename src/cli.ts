@@ -25,7 +25,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)) {
   const [action, ...args] = argv;
   if (!action || action === "help" || action === "--help") {
     process.stdout.write(
-      "evoresearch check <task.md>\nevoresearch start <task.md>\nevoresearch list\nevoresearch attach|status|dashboard|pause|resume [research-id]\nevoresearch message <research-id> <queue|steer> <text>\nevoresearch compact <research-id> [researcher|worker-id]\nevoresearch config <research-id> [reload] [--global]\nevoresearch budget <research-id> <task.md>\n",
+      "evoresearch check <task.md>\nevoresearch start <task.md>\nevoresearch list\nevoresearch attach|status|dashboard|pause|resume [research-id]\nevoresearch message <research-id> <queue|steer> <text>\nevoresearch compact <research-id> [researcher]\nevoresearch config <research-id> [reload] [--global]\nevoresearch budget <research-id> <task.md>\n",
     );
     return;
   }
@@ -63,8 +63,15 @@ export async function runCli(argv: string[] = process.argv.slice(2)) {
       !args.slice(2).join(" ").trim())
   )
     throw new Error("Specify research-id, queue|steer and message text");
-  if (action === "compact" && (!args[0] || args.length > 2))
-    throw new Error("Specify research-id and optional researcher|worker-id");
+  if (
+    action === "compact" &&
+    (!args[0] ||
+      args.length > 2 ||
+      (args[1] !== undefined && args[1] !== "researcher"))
+  )
+    throw new Error(
+      "Specify research-id and optional researcher; Worker compaction is automatic",
+    );
   if (
     action === "config" &&
     (!args[0] ||

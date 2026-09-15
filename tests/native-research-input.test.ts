@@ -86,6 +86,7 @@ it("native Pi runs input hooks once before rejecting unhandled slash commands, w
     loader,
     manager,
     syncModel: async () => {},
+    promptWhenReady: session.prompt.bind(session),
     compactWhenIdle: session.compact.bind(session),
   } as unknown as ResearchSession;
   try {

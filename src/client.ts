@@ -1,3 +1,4 @@
+import type { SessionLogPage } from "./protocol/index.js";
 import { mkdir, realpath, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -311,12 +312,17 @@ export function sessionLog(
   connection: Connection,
   target: string,
   asOf?: number,
+  view: "history" | "context" = "history",
+  before?: number,
 ) {
-  return get<{ entries: unknown[] }>(
+  return get<SessionLogPage>(
     connection,
     "/api/session-log?target=" +
       encodeURIComponent(target) +
-      (asOf === undefined ? "" : "&as_of=" + asOf),
+      (asOf === undefined ? "" : "&as_of=" + asOf) +
+      "&view=" +
+      view +
+      (before === undefined ? "" : "&before=" + before),
   );
 }
 export async function command(
