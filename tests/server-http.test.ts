@@ -1,3 +1,4 @@
+import { baselineFixture } from "./helpers/baseline.js";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   mkdtempSync,
@@ -44,6 +45,7 @@ async function fixture(name = "researchone") {
     limits,
   } as TaskSpec;
   const research: Research = {
+    baseline: baselineFixture(root),
     research_id: name,
     directory: root,
     task,
@@ -82,6 +84,71 @@ async function fixture(name = "researchone") {
   };
 }
 describe("real local HTTP boundary", () => {
+  it("redacts Worker credentials without deleting same-named metrics or schema fields", async () => {
+    const f = await fixture();
+    const metrics = {
+      primary: { runner_token: 0.75 },
+      auxiliary: { details: { runner_token: "measured observation" } },
+    };
+    f.store.mutate(f.service.researchId, "worker_changed", (m) => {
+      m.research.baseline.metrics = metrics;
+      m.research.task.spec = {
+        path: join(f.root, "research_spec.json"),
+        raw: "{}",
+        metrics_schema: { properties: { runner_token: { type: "number" } } },
+        result_schema: {},
+      };
+      f.store.saveWorker(m, {
+        worker_id: "worker",
+        research_id: f.service.researchId,
+        parent_worker_id: null,
+        parent_commit: m.research.baseline.commit,
+        status: "completed",
+        assignment: "Measure a field named runner_token",
+        assignment_hash: "fixture",
+        assignment_title: "Named metric",
+        worktree: f.root,
+        branch: "evo-worker",
+        record_directory: "evo-worker",
+        created_at: 1,
+        completed_at: 2,
+        completed_seq: m.research.state_seq + 1,
+        final_commit: m.research.baseline.commit,
+        candidate_commit: m.research.baseline.commit,
+        code_hash: "fixture",
+        report_path: "evo-worker/report.md",
+        session: null,
+        source: {
+          session: null,
+          state_seq: 1,
+          assignment_hash: "fixture",
+          config: m.research.config.effective,
+        },
+        error: null,
+        runner_token: "PRIVATE-WORKER-CREDENTIAL",
+        metrics,
+      });
+    });
+    for (const route of ["/api/snapshot", "/api/workers/worker"]) {
+      const response = await fetch(f.server.address + route, {
+        headers: f.headers,
+      });
+      expect(response.status).toBe(200);
+      const value = await response.json();
+      const worker =
+        route === "/api/snapshot" ? value.workers[0] : value.worker;
+      expect(worker).not.toHaveProperty("runner_token");
+      expect(worker.metrics).toEqual(metrics);
+      expect(JSON.stringify(value)).not.toContain("PRIVATE-WORKER-CREDENTIAL");
+      if (route === "/api/snapshot") {
+        expect(value.research.baseline.metrics).toEqual(metrics);
+        expect(
+          value.research.task.spec.metrics_schema.properties.runner_token,
+        ).toEqual({ type: "number" });
+      }
+    }
+  });
+
   it("paginates complete native history and uses Pi compaction semantics for retained context", async () => {
     const f = await fixture();
     const path = join(f.root, "researcher.jsonl");
@@ -538,4 +605,33 @@ it("selects an old execution log without exposing another Worker or a future run
   expect((await read("evaluation_id=second&as_of=" + first)).status).toBe(404);
   expect((await read("evaluation_id=foreign")).status).toBe(404);
   expect((await read("evaluation_id=missing")).status).toBe(404);
+});
+
+it("serves baseline reports from the frozen commit with the same authentication boundary", async () => {
+  const f = await fixture();
+  const { git, head } = await import("../src/git.js");
+  const repo = join(f.root, "project"),
+    directory = "evo-baseline-aaaaaaa";
+  mkdirSync(join(repo, directory), { recursive: true });
+  await git(repo, ["init", "--quiet"]);
+  await git(repo, ["config", "user.email", "test@example.invalid"]);
+  await git(repo, ["config", "user.name", "Test"]);
+  writeFileSync(join(repo, directory, "report.md"), "Measured baseline report");
+  await git(repo, ["add", "."]);
+  await git(repo, ["commit", "--quiet", "-m", "baseline"]);
+  const commit = await head(repo);
+  f.store.mutate("researchone", "fixture_baseline", (m) => {
+    m.research.task.repo = repo;
+    m.research.baseline = baselineFixture(repo, commit);
+    m.research.baseline.directory = directory;
+    m.research.baseline.report_path = join(repo, directory, "report.md");
+  });
+  writeFileSync(join(repo, directory, "report.md"), "Unmeasured later report");
+  await git(repo, ["add", "."]);
+  await git(repo, ["commit", "--quiet", "-m", "later"]);
+  const url = f.server.address + "/api/baseline/report";
+  expect((await fetch(url)).status).toBe(403);
+  const response = await fetch(url, { headers: f.headers });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ text: "Measured baseline report" });
 });

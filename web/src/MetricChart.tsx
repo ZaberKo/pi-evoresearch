@@ -4,7 +4,8 @@ import {
   compactNumber,
   display,
   normalize,
-  validWorkers,
+  resultPoints,
+  type ResultPoint,
   type RangeFrame,
 } from "./model";
 import {
@@ -18,7 +19,8 @@ import {
 const palette = ["#70e5bb", "#c4a3ff", "#f7c875", "#85b9ff", "#ef969e"];
 type Props = { snapshot: Snapshot } & (
   | { mode: "radar"; worker: Worker }
-  | { mode: "parallel"; workers: Worker[]; onSelect: (id: string) => void }
+  | { mode: "radar"; point: ResultPoint }
+  | { mode: "parallel"; points: ResultPoint[]; onSelect: (id: string) => void }
 );
 
 export function MetricChart(props: Props) {
@@ -36,15 +38,18 @@ export function MetricChart(props: Props) {
     () => metricRangesAt(snapshot, axes, frozen),
     [snapshot, axes, frozen],
   );
-  const hasResults =
-    validWorkers(snapshot.workers, snapshot.research.task.primary).length > 0;
+  const hasResults = resultPoints(snapshot).length > 0;
   useEffect(() => {
     if (hasResults && frame !== frozen) setFrozen(frame);
   }, [hasResults, frame, frozen]);
   const workers =
-    mode === "radar"
-      ? validWorkers([props.worker], snapshot.research.task.primary)
-      : props.workers;
+    mode === "parallel"
+      ? props.points
+      : "point" in props
+        ? [props.point]
+        : resultPoints(snapshot).filter(
+            (point) => point.worker_id === props.worker.worker_id,
+          );
   const missing = workers.some((worker) =>
     visible.some((axis) => metricValue(worker, axis) === undefined),
   );
@@ -136,7 +141,7 @@ function MetricPlot({
   onSelect,
 }: {
   axes: MetricAxis[];
-  workers: Worker[];
+  workers: ResultPoint[];
   ranges: RangeFrame["ranges"];
   mode: "radar" | "parallel";
   onSelect?: (id: string) => void;
@@ -168,7 +173,7 @@ function MetricPlot({
         role="img"
         aria-label={
           radar
-            ? "Selected metrics for " + workers[0]!.worker_id
+            ? "Selected metrics for " + workers[0]!.id
             : "Pareto frontier parallel coordinates"
         }
       >
@@ -256,16 +261,16 @@ function MetricPlot({
           const color = palette[index % palette.length];
           return (
             <g
-              key={worker.worker_id}
+              key={worker.id}
               className="parallel-candidate"
               tabIndex={onSelect ? 0 : undefined}
               role={onSelect ? "button" : undefined}
-              aria-label={worker.worker_id}
-              onClick={() => onSelect?.(worker.worker_id)}
+              aria-label={worker.id}
+              onClick={() => onSelect?.(worker.id)}
               onKeyDown={(event) => {
                 if (onSelect && (event.key === "Enter" || event.key === " ")) {
                   event.preventDefault();
-                  onSelect(worker.worker_id);
+                  onSelect(worker.id);
                 }
               }}
             >
@@ -295,7 +300,7 @@ function MetricPlot({
                     fill={outside ? "#f7c875" : color}
                   >
                     <title>
-                      {worker.worker_id +
+                      {worker.id +
                         " · " +
                         axis.key +
                         ": " +
@@ -305,7 +310,7 @@ function MetricPlot({
                   </circle>
                 );
               })}
-              <title>{worker.worker_id}</title>
+              <title>{worker.id}</title>
             </g>
           );
         })}

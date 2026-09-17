@@ -1,95 +1,54 @@
-# pi-subagents：复用范围与共存
+# Pi 与 pi-subagents 集成
 
-pi-subagents是本框架探索委派的必需依赖。当前使用v0.19.0，项目Pi已升级到0.85.1；集成测试覆盖普通Subagent、查询扩展、共享provider和基本Workflow执行。
+本框架直接使用 Pi SDK 创建 Researcher、Worker、Reviewer；角色内部的调查和局部委派使用依赖中的 pi-subagents。无需 fork 两个上游项目。
 
-## 直接复用什么
+## 角色与 Subagent 分工
 
-Researcher、Worker、Reviewer 都可以用 pi-subagents 委派 Subagent。例如 Researcher 委派论文调查，Worker 委派局部实现，Reviewer 并行查证代码。探索使用上游 `Agent(subagent_type: "Explore", prompt: ...)`；不增加第四类正式角色。
+正式 Worker 对应 proposal、代码父代、独立 worktree、审查、结果和预算。它需要从任意已完成父 Worker 的固定会话位置继承；Reviewer 则需要派发时固定的 Researcher 历史。上游公开 Agent 启动接口没有覆盖这两种历史来源，所以这些角色由本框架管理。
 
-| 插件能力 | 本框架的用法 |
-|---|---|
-| Agent、查询结果、steer、resume | 沿用原生工具，向助手补充要求或继续其会话 |
-| 前后台执行、并发队列、嵌套委派 | 由插件管理辅助任务 |
-| Agent Markdown、工具、扩展和 skills 配置 | 沿用用户启用的配置，同时落实任务与角色权限 |
-| 会话、结果、公开状态和模型用量 | 保存辅助工作记录，在界面显示活动及开销 |
-| Scripted workflows | 执行角色内部的多 Agent 工作，见下文 |
-| /agents、@mention、FleetView | 日常 Pi 会话保留插件原有交互 |
+角色可继续调用 pi-subagents 的 `Agent`、结果查询、steer、resume、前后台执行及嵌套委派。Subagent 不占正式 Worker/proposal 名额，但经过受管理 Pi provider 的模型请求仍占共享 LLM 槽。Subagent 的普通结果由上游返回给调用角色，不再重复投递一份。
 
-助手不占正式Worker或实验名额，但每次模型请求都占共享LLM槽，用量计入研究开销。插件的任务并发队列与实际LLM请求限流分开。插件的自动 worktree、提交和日志功能不能代替我们记录实验代码版本、指标和派发状态。
+研究内不支持定时派发、isolated Agent 或由 Subagent 自建独立 worktree；Agent profile 必须保留默认扩展继承，暂不接受自定扩展列表或 `exclude_extensions`。这些启动方式可能丢失所属角色与调度桥接，调用会返回错误。
 
-## 为什么正式角色由 SDK 创建
+`SubagentWorkflow` 是 pi-subagents 的多步编排工具，可表达循环、分支和并发。Researcher/Worker 可在内部使用，结果不自动变成种群节点。Reviewer 不开放 `SubagentWorkflow`，因为其 shell gate 无法纳入只读限制；它可使用受角色限制的普通 Agent。研究框架不提供 Workflow 内部节点的暂停、跳过或单独重试界面。
 
-新 Worker 需要从指定历史父实验的最终会话继续；Reviewer 需要从派发proposal时Researcher会话的固定消息位置继续。当前插件公开的启动接口没有“载入任意历史会话及其中指定消息位置”的参数；传递当前上下文或恢复插件已有助手，不能直接满足这两种继承要求。[公开 RPC](https://github.com/tintinweb/pi-subagents/blob/v0.19.0/docs/rpc.md)
+## Explore
 
-因此，三个正式角色由 Pi SDK 创建，内部辅助任务由 pi-subagents 创建。研究工具、文件记录、Researcher 独立重启和 Dashboard 都可以与插件组合；选择 SDK 的依据是上述公开接口缺口。
+Researcher 需要查历史代码或论文时调用 `Agent(subagent_type: "Explore", prompt: ...)`。本框架通过公开事件附加 `src/roles/instructions/explore.md` 的研究指引，并为研究内 Subagent 加载只读查询工具：`list_workers`、`get_worker`、`get_result_frontier`。
 
-## 如何与其他插件共存
+Explore 先查数据库索引，再按路径/commit 阅读证据。其“不改项目”主要是行为要求，仍保留 Bash 和用户插件；它不是操作系统沙箱。所属角色的权限继续生效，不能用 Subagent 绕过 Reviewer 的限制。
 
-正式研究角色使用同一Pi进程内的独立AgentSession；pi-subagents的普通助手也通常在同一进程内运行。研究绑定按异步调用上下文传递，不通过process.env或全局cwd选择角色。不同研究与日常助手的身份、工具权限、provider和资源归属必须隔离；同进程不意味着插件的全局单例天然隔离。
+不覆盖用户的全局 Explore 定义，也不影响普通 Pi 会话。研究控制工具不会随查询扩展开放给 Subagent。
 
-角色通过Pi ResourceLoader加载已启用的全局和目标项目资源；发现根是任务repo，工具cwd是角色自己的worktree。宿主临时`-e`、`--skill`资源尚未自动继承，需配置到全局或项目资源中。
+## 状态与结果交接
 
-| 能力 | 当前范围 |
-|---|---|
-| skills、扩展工具、生命周期事件 | 按角色加载；遵守任务权限和插件兼容要求 |
-| 本机消息和工具渲染 | 使用Pi原生组件，保留工具增量输出、自定义消息renderer和Markdown transformer |
-| 选中角色的select/confirm/input/custom | 在研究面板上显示叠层；关闭视图取消叠层并恢复原UI |
-| 选中角色的widget、状态和编辑器文本 | 只作用于当前视图，不改普通Pi界面 |
-| 本机Researcher输入 | CustomEditor提供原生编辑按键和文件补全；prompt处理插件命令、input hook、skill/模板、queue/steer |
-| Pi内置/model、/reload、/quit等 | 在普通Pi编辑器执行；面板未适配者明确报错 |
-| 跨进程查看 | JSONL通用展示与持久文本收件箱；不传输渲染函数 |
-| 其他插件UI | 启动widget重放、完整FleetView、全局header/footer/editor替换未全面接通 |
+审查、正式实验、完成和 Researcher refresh 前，需要相关 Subagent/Workflow 已结束且结果已交付。仅“后台任务结束”不足以证明角色已收到结果。
 
-未选中的角色仍可执行工具和skill，但没有用户交互UI。打开视图只临时绑定UI，不重新触发session_start。普通宿主保留原生完整交互；不能把局部适配说成任意插件都已完整兼容。
+框架使用公开生命周期事件、结构化 task ID、原生会话记录和公开 RPC 确认，不从英文输出猜状态。查询或恢复 Subagent 必须使用 `Agent` 返回的具体 ID；可能仍运行时，`get_subagent_result` 使用 `wait: true`。未知 ID/handle 会返回可修正错误。
 
-助手有自己的工具配置，不能假定它自动继承调用者的限制。框架必须检查委派权限，防止通过助手越过任务修改范围，或让 Reviewer 间接修改代码。仅给助手普通 bash，并不能保证只读。
+上游 UI 取消尚未开始的后台任务时可能没有终态通知，角色需要显式取结果来确认。框架不会自动消费用户尚未读取的结果，也不读取上游私有 manager。结果交接确认保存在原生会话，迟到回复不能结束下一次执行。
 
-插件回答按 Pi 原有机制返回调用角色；归档同一回答时不再额外发送一次，避免重复触发 Agent。
+## 用户插件、模型和 UI
 
-## 依赖和更新策略
+角色通过 Pi ResourceLoader 加载目标项目和全局启用的扩展、skills、模板及 provider。资源发现根是任务 repo；Researcher 的 cwd 是 Research 目录，Worker/Reviewer 的 cwd 是相应 worktree；宿主临时 `-e`、`--skill` 参数不会自动传给后台角色，需要配置为项目或全局资源。
 
-插件可以调用依赖包明确公开的函数，或使用同进程内的公开事件接口。但“用户已经安装”不等于可以导入插件任意内部文件，也不代表可以跨进程调用其内存对象。
+加载插件不代表所有角色都能调用其全部工具。Reviewer 及其 Subagent 仅允许内置文件读取/搜索、研究查询和普通 Agent 管理工具；Bash、写入、Workflow，以及未列入只读许可的第三方工具会被拒绝。Researcher/Worker 仍可使用用户插件工具，但须遵循任务权限；直接文件写入的插件不等于受到系统沙箱约束。
 
-- 在 dependencies 声明精确版本，由 pnpm 安装；各角色通过 SDK 显式加载依赖公开的扩展入口。用户无需另外安装，日常 Pi 不重复加载第二份插件。
-- 用户日常插件版本独立，不改写其全局配置。
-- 运行中的研究保留原依赖版本，升级不能直接替换它正在使用的包。
-- 不依赖内部管理对象或未公开函数，不fork插件。缺失、加载失败或研究配置禁止依赖时，阻止新角色启动并说明原因，不降级成无探索能力的研究。
-- 公开接口变化仍可能需要适配，通过兼容测试决定是否升级。
+角色间的身份通过异步调用上下文隔离，不用全局 cwd/environment 选择角色。三角色默认跟随宿主模型选择，普通 Subagent 按上游 Agent 配置选择或在创建时继承调用角色；已经运行的独立 Subagent 不强制切换模型。
 
-会话使用Pi/插件原生目录，实验输出保留在worktree或任务指定位置；研究记录只保存对应引用，认证及个人配置仍在原位置。配置加载、消息、权限和取消行为的实现要求见 [PLAN](PLAN.md#11-实施细则)。
+本机 TUI 复用 Pi 消息、工具输出和输入组件，可显示选中角色的 select/confirm/input/custom 叠层、widget 和状态。未选中角色没有交互 UI；关闭视图恢复宿主，不重新触发 session_start。
 
-Pi官方支持这种package依赖方式；安装/打包与扩展激活是两步，仅写dependencies不等于工具已可用。宿主是否单独启用pi-subagents，不决定本框架后台依赖的加载。[Pi依赖说明](https://github.com/earendil-works/pi/blob/v0.84.2/packages/coding-agent/docs/packages.md#dependencies)
+Researcher 输入支持原生 prompt 流程中的插件命令、skill、模板、input hook 和 queue/steer。Pi 内置 `/model`、`/reload`、`/quit` 等回普通输入框执行。跨进程连接使用持久记录和通用渲染，不传输插件函数。完整 FleetView、启动 widget 重放、全局 header/footer/editor 替换未全面接通。
 
-三角色模型/think由框架配置，普通助手沿用其Agent配置或继承调用角色。研究助手需加载受管理provider扩展，摘要、嵌套和Workflow请求也纳入共享额度；父角色等待助手时不占LLM槽。跨子会话接入是实现验收项，不依赖上游私有runtime转交行为。详见[配置与调度](CONFIGURATION.md)。
+## 依赖与边界
 
-## 探索历史实验
+pi-subagents 是精确版本依赖，各研究角色显式加载其公开入口。仅在 package.json 声明依赖并不等于 Pi 已激活扩展；框架会检查桥接资源是否可发现，加载失败时阻止新角色启动并说明原因。本包当前需要用户级安装启用：仅项目根的 `pi install -l` 声明不会由 Researcher 子目录中的 Subagent 自动发现。用户无需为后台角色额外安装 pi-subagents，日常 Pi 的 pi-subagents 版本和配置保持独立。
 
-Explore 使用 list_workers、get_worker 和 get_result_frontier 查 SQLite，再按引用读取代码、报告和日志。筛选由查询服务完成，Explore 负责分析证据。
+集成使用公开扩展入口、事件和 RPC，不导入私有实现；公开接口更新仍可能需要适配，通过[集成测试](TESTING.md)决定升级。上游协议见 [RPC](https://github.com/tintinweb/pi-subagents/blob/v0.19.0/docs/rpc.md) 与 [Workflow](https://github.com/tintinweb/pi-subagents/blob/v0.19.0/docs/workflows.md)。
 
-定制内容在 `src/roles/instructions/explore.md`：按 Worker 查证、引用路径与 commit、区分实测结果和猜想、探索时不修改项目。通过 Pi 公开的 before_agent_start 事件补充到研究内的 Subagent 上下文；其他委派任务仍按自己的任务要求执行。三个正式角色不追加这份指引，日常 Pi 会话也不受影响。不导入上游私有函数，不覆盖用户的全局 Explore 定义。
+两项边界保留：
 
-Explore 的“只读”是行为要求，保留 Bash 和已加载插件能力，不宣称文件系统隔离。所属角色的限制仍生效，例如 Reviewer 的 Subagent 不能代替 Reviewer 修改实现。指引与查询工具也供嵌套 Subagent 使用，生命周期和展示继续由 pi-subagents 管理。
+- 插件绕过 Pi provider、直接用其他 SDK/HTTP 请求模型，无法自动纳入 LLMScheduler；直接 spawn 外部进程也不能自动归入 ProcessGuard。
+- Workflow 的 gate 检查由上游通过 `pi.exec()` 启动，不经过本项目的 ProcessGuard。Pi 恰好在 gate 运行时被 SIGKILL，命令可能继续运行；目前保留原生执行，不包装上游代码。
 
-pi-subagents会为助手重新加载扩展，不能自动继承父SDK的customTools。我们提供独立只读查询扩展，通过实际资源发现或公开Agent配置加载；不会把研究控制工具一起开放。集成验证包含这条加载链路，工具契约见[COMMANDS](COMMANDS.md)。
-
-## Scripted workflows
-
-可以编排循环、分支、并发和多步骤任务。例如每篇论文读完后即可进入查证步骤，不必等所有论文都读完。结果返回调用角色，不自动变成演化树上的正式实验。[上游文档](https://github.com/tintinweb/pi-subagents/blob/v0.19.0/docs/workflows.md)
-
-本版不把整个研究写成 workflow：除历史会话继承外，公开接口还不足以让独立 TUI/网页完整控制内部执行节点，并提供我们所需的研究状态与恢复协议。内部 WorkflowHost 虽可注入实现，但不是有稳定承诺的公开库接口。
-
-Researcher和Worker可使用Workflow；Reviewer首版只使用受只读权限约束的普通Agent，暂不开放包含任意shell步骤的Workflow。框架从本会话原生工具结果的taskId及完成通知跟踪Workflow，并从本会话公开事件跟踪Subagent；所属角色还有未完成助手或Workflow时，不能冻结审查、运行全量实验、提交结果或refresh。
-
-Workflow的调用、脚本引用和完成结果保存在所属角色的原生会话中，可在Session查看；首版Activity不单独复制一份Workflow节点列表。首版不提供内部步骤的暂停、跳过、重试或单独停止按钮。停止所属角色会同时影响其助手，界面必须说明这一范围。
-
-辅助任务能恢复到哪一步取决于插件自身能力；正式实验的恢复由我们的研究记录负责，不能把二者视为同一保证。
-
-## 已核对的执行边界（2026-09-14）
-
-已核对tmp/pi-subagents与安装的0.19.0源码，以及Pi 0.85.1。普通Subagent的started/completed/failed事件是公开接口，用于跟踪所属Session的工作。后台任务结束后，仍等原生结果通知或已读取的终态工具结果，才允许该角色继续审查、正式实验或提交；不使用全局manager，也不靠固定延时推测结果已经送达。
-
-一个上游接口缺口仍保留：在插件UI里停止“尚未开始”的后台Subagent，没有完成事件或结果通知。框架会继续等待，直到角色显式调用 `get_subagent_result` 读到其停止状态。当前公开RPC没有只读状态查询；框架不会自动调用会消费结果的工具，也不会读取私有manager来猜测完成。
-
-Workflow 的 gate 是 pi-subagents 在 Subagent 完成后自动执行的检查命令，通过 pi.exec 启动，不经过本项目的 ProcessGuard（独立进程看护程序）。若 Pi 在 gate 运行时被 SIGKILL 强杀，检查命令可能继续运行、占用资源或写入其输出。当前接受这个边界，保留原生执行；不为此包装 pi.exec 或禁用 Workflow。
-
-基本 Workflow 测试只证明执行与回报链路可用，不证明 gate 强杀清理或内部 Subagent profile 检查已经完整覆盖。
+辅助任务的恢复取决于上游自身能力；不能把正式 Worker 的持久记录和恢复规则视作所有插件的保证。

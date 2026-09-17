@@ -75,7 +75,7 @@ export function roleTools(context: {
       name: "launch_worker",
       label: "Launch worker",
       description:
-        "Accept assignment Markdown text (proposal and execution instructions), archive it as assignment.md, and create an independent Worker/worktree from a completed parent or null for the original code.",
+        "Accept assignment Markdown text (proposal and execution instructions), archive it as assignment.md, and create an independent Worker/worktree from a completed parent or null for the prepared baseline.",
       parameters: Type.Object({
         parent_worker_id: Type.Union([Type.String(), Type.Null()]),
         assignment: Type.String(),
@@ -153,16 +153,25 @@ export function roleTools(context: {
       name: "complete_worker",
       label: "Complete worker",
       description:
-        "After successful runs, write and commit report.md and result.json in your record directory. Validate all final-code successful runs and their mean; invalid results return an error to repair. This never runs an experiment.",
-      parameters: Type.Object({}, { additionalProperties: false }),
+        "Record this Worker's result after result.json and the selected runs' metrics.json are committed. Pass the report Markdown as `report`; the runtime writes and commits evo-<worker-id>/report.md, validates result.json against the recorded runs and returns the completion record. Errors describe what to repair. This never runs an experiment.",
+      parameters: Type.Object(
+        {
+          report: Type.String({
+            description:
+              "Full report.md content: implementation, code version, selected and excluded runs, evidence paths, results, observations and clearly separated follow-up ideas.",
+          }),
+        },
+        { additionalProperties: false },
+      ),
       async execute(callId, input) {
         if (activity.count())
           throw new Error(
             "Wait for assistants to finish before finalizing the Worker.",
           );
-        const response = await rpc<{ result: string }>(
+        const { report } = input as { report: string };
+        const response = await rpc<{ result: unknown }>(
           "complete",
-          { session: handle().sessionRef() },
+          { session: handle().sessionRef(), report },
           "complete:" + handle().manager.getSessionId() + ":" + callId,
         );
         onComplete();

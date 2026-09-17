@@ -11,6 +11,7 @@ import {
   processIdentity,
   sleep,
   errorMessage,
+  errorCode,
   fail,
   hash,
 } from "../util.js";
@@ -60,6 +61,7 @@ export class Supervisor {
   readonly service: ResearchService;
   private closing = false;
   private inflight = new Set<string>();
+  private admittingEvaluation = false;
   private roles = new Map<string, LiveRole>();
   private retired = false;
   private guard?: ProcessGuard;
@@ -149,7 +151,7 @@ export class Supervisor {
           ? workerId!
           : "review:" + requestId;
     const previous = this.runtime(target);
-    if (previous && !previous.done && (await this.alive(previous))) {
+    if (previous && (await this.alive(previous))) {
       return;
     }
     const token =
@@ -157,7 +159,9 @@ export class Supervisor {
         ? this.store.worker(this.researchId, workerId!).runner_token
         : this.store.issueToken(this.researchId, role, workerId ?? null);
     if (role === "reviewer" && !reviewCandidate)
-      fail("Reviewer launch requires its committed candidate");
+      fail(
+        "Reviewer launch requires the worktree candidate captured at request_review()",
+      );
     const runtime: Runtime = {
       role,
       worker_id: workerId,
@@ -385,7 +389,7 @@ export class Supervisor {
     const worker = this.store.worker(this.researchId, runtime.worker_id!);
     if (worker.status === "reviewing")
       this.service.workerProblem(worker.worker_id, error, "running");
-    this.store.finish(runtime.request_id!, null, error);
+    this.store.finish(runtime.request_id!, null, error, "review_ended");
   }
   private async cancelEvaluationRequest(
     actor: Actor,
@@ -430,6 +434,7 @@ export class Supervisor {
           beginId,
           null,
           "Execution request cancelled before shell start",
+          "request_cancelled",
         );
         return { cancelled: true, begin_request_id: beginId };
       },
@@ -616,7 +621,7 @@ export class Supervisor {
             fail("Review request belongs to another Worker", "forbidden");
           if (existing.done) {
             if (existing.result) return existing.result;
-            fail(existing.error ?? "Review already ended");
+            fail(existing.error ?? "Review already ended", "review_ended");
           }
           if (!(await this.alive(existing)))
             await this.endReview(
@@ -632,7 +637,11 @@ export class Supervisor {
           w.final_commit !== null ||
           w.status === "evaluating"
         )
-          fail("Worker cannot request review in its current state");
+          fail(
+            "request_review cannot run while Worker status is " +
+              w.status +
+              " or after a result has been submitted. Finish the current execution first; use get_worker to inspect its state.",
+          );
         for (const item of this.runtimes().filter(
           (item) =>
             item.runtime.role === "reviewer" &&
@@ -640,7 +649,9 @@ export class Supervisor {
             !item.runtime.done,
         )) {
           if (await this.alive(item.runtime))
-            fail("Review already pending; reuse its original request ID");
+            fail(
+              "Review already pending; wait for its result before requesting another review. Use get_worker to inspect review status.",
+            );
           await this.endReview(
             item.target,
             item.runtime,
@@ -657,7 +668,9 @@ export class Supervisor {
               !item.runtime.done,
           )
         )
-          fail("Review already pending; reuse its original request ID");
+          fail(
+            "Review already pending; wait for its result before requesting another review. Use get_worker to inspect review status.",
+          );
         this.store.mutate(this.researchId, "review_requested", (m) => {
           this.forActor(actor);
           const current = this.store.worker(this.researchId, workerId!);
@@ -671,7 +684,11 @@ export class Supervisor {
                 ["starting", "running", "unknown"].includes(e.status),
               )
           )
-            fail("Worker cannot request review in its current state");
+            fail(
+              "request_review cannot run while Worker status is " +
+                current.status +
+                " or after a result has been submitted. Finish the current execution first; use get_worker to inspect its state.",
+            );
           this.store.saveWorker(m, {
             ...current,
             status: "reviewing",
@@ -725,8 +742,28 @@ export class Supervisor {
             "evaluation_cancelled:" + this.researchId + ":" + requestId,
           )
         )
-          fail("Execution request cancelled before shell start");
-        return this.service.beginEvaluation(workerId!, a.command, requestId);
+          fail(
+            "Execution request cancelled before shell start",
+            "request_cancelled",
+          );
+        // Leave the original mailbox request pending. Admission is serialized
+        // by pump(), so later requests cannot overtake this queue head.
+        if (!this.service.hasEvaluationCapacity()) return PENDING;
+        try {
+          return await this.service.beginEvaluation(
+            workerId!,
+            a.command,
+            requestId,
+            () => {
+              this.requireOpen();
+              this.forActor(actor);
+            },
+          );
+        } catch (error) {
+          // The limit can be lowered while candidate validation awaits I/O.
+          if (errorCode(error) === "capacity_full") return PENDING;
+          throw error;
+        }
       case "cancel_evaluation_request":
         this.authorized(actor, "worker", a.worker_id);
         return this.cancelEvaluationRequest(
@@ -763,7 +800,12 @@ export class Supervisor {
       case "complete":
         this.authorized(actor, "worker");
         await this.validateSession(actor, a.session);
-        return this.service.complete(workerId!, a.session, requestId);
+        return this.service.complete(
+          workerId!,
+          a.report as string,
+          a.session,
+          requestId,
+        );
       case "close_worker": {
         this.authorized(actor, "worker");
         await this.validateSession(actor, a.session, true);
@@ -786,6 +828,8 @@ export class Supervisor {
         this.authorized(actor, "researcher");
         return this.service.acknowledge(a.message_ids, actor, requestId);
       case "failed": {
+        // A repeated failure during cleanup must not cancel an accepted retry.
+        if (binding.runtime.done) return {};
         const error = String(a.error ?? "Agent failed");
         if (actor.role === "researcher")
           this.store.mutate(this.researchId, "researcher_failed", (m) => {
@@ -810,6 +854,9 @@ export class Supervisor {
   private pump() {
     for (const item of this.store.pending(this.researchId, "supervisor")) {
       if (this.inflight.has(item.id)) continue;
+      const admission = item.method === "begin_evaluation";
+      if (admission && this.admittingEvaluation) continue;
+      if (admission) this.admittingEvaluation = true;
       this.inflight.add(item.id);
       void Promise.resolve()
         .then(() => this.dispatch(item.id, item.method, JSON.parse(item.args)))
@@ -820,10 +867,18 @@ export class Supervisor {
           },
           (error) => {
             if (!this.retired)
-              this.store.finish(item.id, null, errorMessage(error));
+              this.store.finish(
+                item.id,
+                null,
+                errorMessage(error),
+                errorCode(error),
+              );
           },
         )
-        .finally(() => this.inflight.delete(item.id))
+        .finally(() => {
+          this.inflight.delete(item.id);
+          if (admission) this.admittingEvaluation = false;
+        })
         .catch((error) => {
           if (this.retired) return;
           try {
@@ -845,7 +900,12 @@ export class Supervisor {
     const research = this.service.research();
     researcher = this.runtime("researcher");
     const live = observedLive && researcher && !researcher.done;
-    if (!live && research.researcher_status === "refresh_pending") {
+    const researcherFinishing = researcher && this.roles.has(researcher.nonce);
+    if (
+      !live &&
+      !researcherFinishing &&
+      research.researcher_status === "refresh_pending"
+    ) {
       this.store.mutate(this.researchId, "researcher_refreshed", (m) => {
         m.research.researcher_epoch++;
         m.research.researcher_session = null;
@@ -856,6 +916,7 @@ export class Supervisor {
     }
     if (
       !live &&
+      !researcherFinishing &&
       researcher &&
       !researcher.done &&
       research.researcher_status !== "refresh_pending" &&
@@ -919,7 +980,11 @@ export class Supervisor {
         error: "Unclean exit; original native session preserved",
       });
     }
-    if (!live && this.service.research().researcher_status !== "failed")
+    if (
+      !live &&
+      !researcherFinishing &&
+      this.service.research().researcher_status !== "failed"
+    )
       await this.launch("researcher");
     for (const item of this.runtimes().filter(
       (item) => item.runtime.role === "reviewer" && !item.runtime.done,
@@ -1103,6 +1168,18 @@ export class Supervisor {
         m.research.address = server!.address;
         return {};
       });
+      // A previous owner cannot leave a live in-process Bash caller behind.
+      // Preserve old requests for inspection, but never execute their commands
+      // after recovery. Existing admitted executions are reconciled separately.
+      for (const item of this.store.pending(this.researchId, "supervisor")) {
+        if (item.method === "begin_evaluation")
+          this.store.finish(
+            item.id,
+            null,
+            "The owning Pi session ended while this experiment was waiting. Inspect the preserved Worker session before retrying.",
+            "request_cancelled",
+          );
+      }
       this.options.onReady?.();
       let lastSchedule = 0,
         lastLogs = 0;

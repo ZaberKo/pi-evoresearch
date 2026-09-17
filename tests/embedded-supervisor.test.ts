@@ -1,3 +1,8 @@
+import {
+  researchSpecFixture,
+  researchSpecDocument,
+} from "../src/dev/fixture-spec.js";
+import { baselineFixture } from "./helpers/baseline.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -56,31 +61,20 @@ function research(
     owner_start: null,
     last_error: null,
     limits,
+    baseline: baselineFixture(root, commit),
     config: mergeConfig(),
     task: {
+      spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),
       raw: "fixture",
       hash: "fixture",
       comparison_hash: "fixed",
       repo: root,
-      base_commit: commit,
+      base_branch: "evo-baseline-" + commit.slice(0, 7),
       title: "Fixture",
       goal: "Minimize loss",
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [{ key: "observation", description: "Observation" }],
-      scope: {
-        allow: ["src/**", "evo-*/**"],
-        deny: ["src/protected.ts"],
-        description: "Edit only src and own records",
-      },
-      evaluation: {
-        command: "node src/model.js",
-        working_directory: ".",
-        setup_commands: [],
-        description: "fixed",
-        pass_environment: [],
-        inputs: [],
-      },
       limits,
     },
   };
@@ -90,7 +84,7 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     worker_id: workerId,
     research_id: s.research_id,
     parent_worker_id: null,
-    parent_commit: s.task.base_commit,
+    parent_commit: s.baseline.commit,
     status: "queued",
     assignment: "# Proposal",
     assignment_hash: hash("# Proposal"),
@@ -264,6 +258,174 @@ it("does not let a failed role cancel a different running role", async () => {
   });
 });
 
+it.each(["running", "paused"] as const)(
+  "retries a failed Researcher after cleanup while preserving its %s Research state",
+  async (status) => {
+    const drain = deferred<void>();
+    const started: RunnerOptions[] = [];
+    const f = await fixture({
+      runRole: async (options) => {
+        started.push(options);
+        if (
+          options.role === "researcher" &&
+          started.filter((o) => o.role === "researcher").length === 1
+        )
+          await drain.promise;
+        else
+          await new Promise<void>((resolve) => {
+            if (options.signal!.aborted) resolve();
+            else
+              options.signal!.addEventListener("abort", () => resolve(), {
+                once: true,
+              });
+          });
+      },
+    });
+    await f.internal.launch("worker", f.w.worker_id);
+    await f.internal.launch("researcher");
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    const first = started.find((options) => options.role === "researcher")!;
+    const actor = {
+      role: "researcher",
+      token: first.token,
+      nonce: first.nonce,
+      epoch: 0,
+    };
+    const source = {
+      path: "/native/failed-researcher.jsonl",
+      session_id: "old",
+      leaf_id: "unfinished",
+      branch_hash: "a".repeat(64),
+    };
+    f.store.mutate(f.s.research_id, "context_fixture", (m) => {
+      m.research.researcher_session = source;
+      m.research.accepted_proposals = 3;
+      m.research.status = status;
+      m.research.pause_reason = status === "paused" ? "budget" : null;
+      if (status === "paused") m.research.limits.max_proposals = 3;
+    });
+    const beforeWorker = f.store.worker(f.s.research_id, f.w.worker_id);
+    await f.internal.dispatch("failed-first", "failed", {
+      actor,
+      error: "provider exhausted retries",
+    });
+    await f.internal.schedule();
+    expect(started).toHaveLength(2);
+    const retry = f.supervisor.service.resume("retry-explicitly");
+    expect(f.supervisor.service.resume("retry-explicitly").duplicate).toBe(
+      true,
+    );
+    expect(() => f.supervisor.service.resume("another-retry-click")).toThrow(
+      "already rebuilding",
+    );
+    expect(f.supervisor.service.research()).toMatchObject({
+      status,
+      pause_reason: status === "paused" ? "budget" : null,
+      researcher_status: "refresh_pending",
+      researcher_epoch: 0,
+      researcher_session: source,
+      accepted_proposals: 3,
+      last_error: null,
+    });
+    await f.internal.schedule();
+    expect(started).toHaveLength(2);
+    await f.internal.dispatch("late-failure", "failed", {
+      actor,
+      error: "late cleanup failure",
+    });
+    expect(f.supervisor.service.research().researcher_status).toBe(
+      "refresh_pending",
+    );
+    expect(f.supervisor.service.research().state_seq).toBe(retry.seq);
+    drain.resolve();
+    await vi.waitFor(async () => {
+      const runtime = f.store.setting<Runtime>(
+        "runtime:" + f.s.research_id + ":researcher",
+      )!;
+      expect(await f.internal.alive(runtime)).toBe(false);
+    });
+    await f.internal.schedule();
+    await vi.waitFor(() => expect(started).toHaveLength(3));
+    expect(started[2]!.nonce).not.toBe(first.nonce);
+    expect(f.supervisor.service.research()).toMatchObject({
+      researcher_status: "starting",
+      researcher_epoch: 1,
+      researcher_session: null,
+      accepted_proposals: 3,
+    });
+    expect(
+      f.store.setting("researcher_recovery:" + f.s.research_id + ":1"),
+    ).toMatchObject({ old_epoch: 0, old_session: source });
+    expect(f.store.worker(f.s.research_id, f.w.worker_id)).toEqual(
+      beforeWorker,
+    );
+    expect(started[0]!.signal!.aborted).toBe(false);
+    if (status === "paused") {
+      const freshActor = {
+        role: "researcher" as const,
+        token: started[2]!.token,
+        epoch: 1,
+      };
+      await expect(
+        f.supervisor.service.launch(
+          null,
+          "# New proposal",
+          {
+            session: null,
+            state_seq: f.supervisor.service.research().state_seq,
+            assignment_hash: "fixture",
+            config: f.s.config.effective,
+          },
+          "must-remain-paused",
+          freshActor,
+        ),
+      ).rejects.toMatchObject({ code: "paused" });
+      expect(f.supervisor.service.research()).toMatchObject({
+        status: "paused",
+        pause_reason: "budget",
+        accepted_proposals: 3,
+        limits: { max_proposals: 3 },
+      });
+    }
+    await expect(
+      f.internal.dispatch("stale-failure", "failed", {
+        actor,
+        error: "old epoch",
+      }),
+    ).rejects.toThrow("epoch");
+    f.supervisor.stop();
+  },
+);
+
+it.each(["running", "paused"] as const)(
+  "keeps failed Researcher retries within the existing budget when Research is %s",
+  async (status) => {
+    const f = await fixture();
+    f.store.mutate(f.s.research_id, "failed_with_budget", (m) => {
+      m.research.status = status;
+      m.research.researcher_status = "failed";
+      m.research.last_error = "provider exhausted retries";
+      m.research.accepted_proposals = 2;
+      m.research.limits.max_proposals = 2;
+    });
+    const task = structuredClone(f.s.task);
+    task.limits.max_proposals = 2;
+    expect(() => f.supervisor.service.resume("retry-budget", task)).toThrow(
+      "Increase or remove",
+    );
+    expect(f.supervisor.service.research().researcher_status).toBe("failed");
+    task.limits.max_proposals = 3;
+    f.supervisor.service.resume("retry-budget", task);
+    expect(f.supervisor.service.research()).toMatchObject({
+      status: "running",
+      researcher_status: "refresh_pending",
+      researcher_epoch: 0,
+      accepted_proposals: 2,
+      limits: { max_proposals: 3 },
+    });
+  },
+);
+
 it("refuses a second live owner and releases ownership on normal host shutdown", async () => {
   const ready = deferred<void>();
   const close = vi.fn(async () => {});
@@ -308,7 +470,7 @@ it("records multiple interrupted Workers and executions before releasing the own
         worker_id: id,
         run_number: 1,
         output_directory: join(f.root, id),
-        candidate_commit: f.s.task.base_commit,
+        candidate_commit: f.s.baseline.commit,
         code_hash: "code",
         command: "test",
         status: "running",
@@ -424,4 +586,45 @@ it("rejects a delayed research start even when host exit began before any resear
   await expect(
     ensureOwnedResearch("/does-not-exist/state.sqlite", "abcdefghijkl"),
   ).rejects.toThrow("Pi is shutting down");
+});
+
+it("settles an old owner's queued experiments on recovery without replaying their commands", async () => {
+  const ready = deferred<void>();
+  const f = await fixture({
+    onReady: () => ready.resolve(),
+    shellGuard: { close: async () => {} } as unknown as ProcessGuard,
+  });
+  f.store.enqueue(
+    f.s.research_id,
+    "supervisor",
+    "begin_evaluation",
+    {
+      actor: {
+        role: "worker",
+        worker_id: f.w.worker_id,
+        token: f.w.runner_token,
+        nonce: "old-session",
+      },
+      worker_id: f.w.worker_id,
+      command: "must-not-run",
+    },
+    "old-admission",
+  );
+  f.internal.schedule = async () => {};
+  const begin = vi.spyOn(f.supervisor.service, "beginEvaluation");
+  const running = f.supervisor.run();
+  try {
+    await ready.promise;
+    expect(f.store.response("old-admission")).toMatchObject({
+      error_code: "request_cancelled",
+    });
+    expect(f.store.response("old-admission")?.error).toContain(
+      "owning Pi session ended",
+    );
+    expect(begin).not.toHaveBeenCalled();
+    expect(f.store.evaluations(f.s.research_id)).toEqual([]);
+  } finally {
+    f.supervisor.stop();
+    await running;
+  }
 });

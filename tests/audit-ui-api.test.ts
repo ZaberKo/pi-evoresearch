@@ -1,3 +1,4 @@
+import { baselineFixture } from "./helpers/baseline.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   initTheme,
@@ -28,12 +29,13 @@ vi.mock("../src/client.js", async (original) => ({
 }));
 const fixture = {
   research: {
+    baseline: baselineFixture("/project"),
     research_id: "research",
     directory: "/tmp",
     task: {
       title: "Research",
       goal: "Improve",
-      base_commit: "abc",
+      base_branch: "evo-baseline-aaaaaaa",
       primary: [],
       repo: "/tmp",
     },
@@ -216,7 +218,12 @@ it("serves a committed diff without executing Git text-conversion programs", asy
     git("config", "diff.audit.textconv", converter);
     const research = {
       ...fixture.research,
-      task: { ...fixture.research.task, repo: root, base_commit: parent },
+      baseline: baselineFixture(root, parent),
+      task: {
+        ...fixture.research.task,
+        repo: root,
+        base_branch: "evo-baseline-" + parent.slice(0, 7),
+      },
       directory: root,
       config: mergeConfig(),
       created_at: 1,
@@ -311,7 +318,6 @@ it("follows worker-detail pagination at its original sequence while new reviews 
           code_hash: "code",
           verdict: "repair_required",
           feedback: "Repair " + i,
-          evidence: [],
           session: null,
           created_at: i,
         }),

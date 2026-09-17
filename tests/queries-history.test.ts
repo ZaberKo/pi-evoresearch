@@ -1,3 +1,6 @@
+import { queryTools } from "../src/roles/query-tools.js";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { baselineFixture } from "./helpers/baseline.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,6 +40,7 @@ function fixture() {
     limits,
   } as TaskSpec;
   const research: Research = {
+    baseline: baselineFixture(root),
     research_id: "researchone",
     directory: root,
     task,
@@ -189,6 +193,30 @@ describe("SQLite historical queries", () => {
         .items[0]!.worker_id,
     ).toBe("w035");
   });
+  it("includes baseline in tied best results without listing it as a Worker", () => {
+    const { store, add, queries, research } = fixture();
+    const baseline = queries.frontier();
+    expect(baseline.items).toHaveLength(1);
+    expect(baseline.items[0]).toMatchObject({
+      source: "baseline",
+      worker_id: null,
+      metrics: { primary: { loss: 100 } },
+    });
+    expect(baseline.items[0]).not.toHaveProperty("status");
+    expect(queries.list().total).toBe(0);
+    expect(store.getResearch(research.research_id).accepted_proposals).toBe(0);
+    add(100);
+    expect(queries.frontier().items.map((point) => point.worker_id)).toEqual([
+      null,
+      "w100",
+    ]);
+    expect(queries.list().total).toBe(1);
+    add(1);
+    expect(queries.frontier().items.map((point) => point.worker_id)).toEqual([
+      "w001",
+    ]);
+  });
+
   it("keeps frontier pages ordered when the latest snapshot becomes historical", () => {
     const { store, add, queries, research } = fixture();
     for (let n = 35; n >= 1; n--) {
@@ -229,7 +257,6 @@ describe("SQLite historical queries", () => {
             review_id: "review-" + n,
             verdict: "pass",
             feedback: "Checked",
-            evidence: [],
             session: null,
           };
           store.saveReview(m, review);
@@ -312,4 +339,43 @@ describe("SQLite historical queries", () => {
     expect(() => queries.list({ primary: [null] } as never)).toThrow();
     expect(() => queries.get("w001", 0)).toThrow();
   });
+});
+
+it("query tools return actionable errors and accept corrected calls", async () => {
+  const f = fixture();
+  f.add(1);
+  const tools = queryTools(new Queries(f.store, f.research.research_id));
+  const call = (name: string, input: Record<string, unknown>) =>
+    tools
+      .find((t) => t.name === name)!
+      .execute(
+        "test",
+        input,
+        undefined,
+        undefined,
+        {} as Parameters<ToolDefinition["execute"]>[4],
+      );
+  await expect(
+    call("list_workers", { sort: { field: "primary", key: "typo" } }),
+  ).rejects.toThrow("Use one of: loss");
+  await expect(call("get_worker", { worker_id: "missing" })).rejects.toThrow(
+    "Use list_workers to find an ID",
+  );
+  await expect(
+    call("get_result_frontier", { cursor: "broken" }),
+  ).rejects.toThrow("omit cursor to start a fresh query");
+  await expect(
+    call("list_workers", {
+      filters: { primary: [{ key: "loss", op: "bad", value: 1 }] },
+    }),
+  ).rejects.toThrow("op lt/lte/eq/gte/gt");
+  const listed = await call("list_workers", {
+    sort: { field: "primary", key: "loss" },
+  });
+  expect(JSON.stringify(listed)).toContain("w001");
+  const detail = await call("get_worker", { worker_id: "w001" });
+  expect(JSON.stringify(detail)).toContain('"worker_id":"w001"');
+  expect(JSON.stringify(await call("get_result_frontier", {}))).toContain(
+    "w001",
+  );
 });

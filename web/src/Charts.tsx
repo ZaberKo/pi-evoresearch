@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Objective, Snapshot, Worker } from "../../src/protocol";
+import type { Objective, Snapshot } from "../../src/protocol";
 import {
   bounds,
-  completed,
+  resultPoints,
+  type ResultPoint,
   display,
   duration,
   frontier,
@@ -37,14 +38,8 @@ export function Results({
   onSelect: (id: string) => void;
 }) {
   const objectives = snapshot.research.task.primary;
-  const measured = useMemo(
-    () => completed(snapshot.workers, objectives),
-    [snapshot.workers, objectives],
-  );
-  const pf = useMemo(
-    () => frontier(snapshot.workers, objectives),
-    [snapshot.workers, objectives],
-  );
+  const measured = useMemo(() => resultPoints(snapshot), [snapshot]);
+  const pf = useMemo(() => frontier(measured, objectives), [snapshot]);
   const [axis, setAxis] = useState<"elapsed" | "count">("elapsed");
   const [rangeFrame, setRangeFrame] = useState<RangeFrame | null>(null);
   // Freeze ranges only after measurements exist. A replay begins with its own known range.
@@ -139,7 +134,7 @@ export function Results({
           <MetricChart
             snapshot={snapshot}
             mode="parallel"
-            workers={pf}
+            points={pf}
             onSelect={onSelect}
           />
         ) : objectives.length === 2 ? (
@@ -154,8 +149,8 @@ export function Results({
         ) : (
           <div className="frontier-list">
             {pf.map((w) => (
-              <button key={w.worker_id} onClick={() => onSelect(w.worker_id)}>
-                <code>{w.worker_id}</code>
+              <button key={w.id} onClick={() => onSelect(w.id)}>
+                <code>{w.id}</code>
                 <strong>
                   {display(w.metrics?.primary[objectives[0]?.key ?? ""])}
                 </strong>
@@ -170,7 +165,7 @@ export function Results({
           <MetricChart
             snapshot={snapshot}
             mode="parallel"
-            workers={pf}
+            points={pf}
             onSelect={onSelect}
           />
         </section>
@@ -228,7 +223,7 @@ function Progress({
   onSelect,
 }: {
   objective: Objective;
-  workers: Worker[];
+  workers: ResultPoint[];
   createdAt: number;
   axis: "elapsed" | "count";
   onSelect: (id: string) => void;
@@ -240,9 +235,7 @@ function Progress({
   low -= span * 0.12;
   high += span * 0.12;
   const xs = workers.map((w, i) =>
-    axis === "count"
-      ? i + 1
-      : Math.max(0, (w.completed_at ?? w.created_at) - createdAt),
+    axis === "count" ? i : Math.max(0, w.accepted_at - createdAt),
   );
   const maxX = Math.max(...xs, 1);
   const px = (x: number) =>
@@ -259,7 +252,7 @@ function Progress({
     const value = values[i]!;
     if (o.direction === "max" ? value > best : value < best) {
       best = value;
-      bestId = w.worker_id;
+      bestId = w.id;
     }
     sources.push(bestId);
     path +=
@@ -299,18 +292,18 @@ function Progress({
           className="data-point"
           tabIndex={0}
           role="button"
-          aria-label={w.worker_id + " " + o.key + " " + values[i]}
-          key={w.worker_id}
+          aria-label={w.id + " " + o.key + " " + values[i]}
+          key={w.id}
           cx={px(xs[i]!)}
           cy={py(values[i]!)}
           r={5}
-          onClick={() => onSelect(w.worker_id)}
+          onClick={() => onSelect(w.id)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") onSelect(w.worker_id);
+            if (e.key === "Enter") onSelect(w.id);
           }}
         >
           <title>
-            {w.worker_id +
+            {w.id +
               " · " +
               display(values[i]) +
               " · historical best from " +
@@ -327,7 +320,9 @@ function Progress({
         y={frame.height - 10}
         textAnchor="end"
       >
-        {axis === "count" ? workers.length + " valid workers" : duration(maxX)}
+        {axis === "count"
+          ? workers.length - 1 + " valid workers"
+          : duration(maxX)}
       </text>
     </svg>
   );
@@ -340,8 +335,8 @@ function Scatter({
   ranges,
   onSelect,
 }: {
-  workers: Worker[];
-  pf: Worker[];
+  workers: ResultPoint[];
+  pf: ResultPoint[];
   x: Objective;
   y: Objective;
   ranges: Ranges;
@@ -358,13 +353,13 @@ function Scatter({
     frame.bottom -
     clamp(normalize(v, range[y.key]!, "max")) *
       (frame.height - frame.top - frame.bottom);
-  const outside = (w: Worker) =>
+  const outside = (w: ResultPoint) =>
     [x, y].some(
       (o) =>
         w.metrics!.primary[o.key]! < range[o.key]![0] ||
         w.metrics!.primary[o.key]! > range[o.key]![1],
     );
-  const ids = new Set(pf.map((w) => w.worker_id));
+  const ids = new Set(pf.map((w) => w.id));
   return (
     <svg
       className="plot"
@@ -388,29 +383,29 @@ function Scatter({
       />
       {workers.map((w) => (
         <circle
-          key={w.worker_id}
+          key={w.id}
           className="data-point"
           tabIndex={0}
           role="button"
-          aria-label={w.worker_id}
+          aria-label={w.id}
           style={{
             fill: outside(w)
               ? "#f7c875"
-              : ids.has(w.worker_id)
+              : ids.has(w.id)
                 ? "#70e5bb"
                 : "#6b7783",
-            opacity: ids.has(w.worker_id) ? 1 : 0.6,
+            opacity: ids.has(w.id) ? 1 : 0.6,
           }}
           cx={sx(w.metrics!.primary[x.key]!)}
           cy={sy(w.metrics!.primary[y.key]!)}
-          r={ids.has(w.worker_id) ? 6 : 4}
-          onClick={() => onSelect(w.worker_id)}
+          r={ids.has(w.id) ? 6 : 4}
+          onClick={() => onSelect(w.id)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") onSelect(w.worker_id);
+            if (e.key === "Enter") onSelect(w.id);
           }}
         >
           <title>
-            {w.worker_id +
+            {w.id +
               "\n" +
               x.key +
               ": " +
@@ -419,7 +414,7 @@ function Scatter({
               y.key +
               ": " +
               display(w.metrics!.primary[y.key]) +
-              (ids.has(w.worker_id) ? "\nPareto frontier" : "") +
+              (ids.has(w.id) ? "\nPareto frontier" : "") +
               (outside(w) ? "\nOutside fixed range" : "")}
           </title>
         </circle>

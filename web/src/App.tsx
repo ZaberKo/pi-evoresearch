@@ -10,7 +10,7 @@ import {
   type Node,
   type Edge,
 } from "@xyflow/react";
-import type { Snapshot, Worker } from "../../src/protocol";
+import type { Snapshot, Worker, Baseline } from "../../src/protocol";
 import { api, authenticate, command, ApiFailure } from "./api";
 import {
   ancestors,
@@ -18,6 +18,7 @@ import {
   display,
   duration,
   frontier,
+  resultPoints,
   hasSnapshot,
   terminal,
   treePositions,
@@ -41,7 +42,8 @@ type Tab =
   | "settings";
 type CandidateData = {
   worker?: Worker;
-  seedCommit?: string;
+  waitingForEvaluation?: boolean;
+  baseline?: Baseline;
   selected: boolean;
   pf: boolean;
   collapsed: boolean;
@@ -65,23 +67,29 @@ function Candidate({ data }: NodeProps<CandidateNode>) {
       className={
         "candidate " +
         (data.selected ? "selected " : "") +
-        (w?.status ?? "seed")
+        (w?.status ?? "baseline")
       }
     >
       <Handle type="target" position={Position.Left} />
       <div className="candidate-top">
-        <span className={"status-dot " + (w?.status ?? "seed")} />
-        <span>{w ? labels[w.status] : "Initial code"}</span>
+        <span className={"status-dot " + (w?.status ?? "baseline")} />
+        <span>
+          {w
+            ? data.waitingForEvaluation
+              ? "Waiting for experiment"
+              : labels[w.status]
+            : "Prepared baseline"}
+        </span>
         {data.pf && <span className="pf-tag">PF</span>}
       </div>
-      <strong>{w?.assignment_title ?? "Seed"}</strong>
-      <code title={w?.worker_id ?? data.seedCommit}>
-        {w?.worker_id ?? data.seedCommit?.slice(0, 12) ?? "base commit"}
+      <strong>{w?.assignment_title ?? "Baseline"}</strong>
+      <code title={w?.worker_id ?? data.baseline?.commit}>
+        {w?.worker_id ?? data.baseline?.commit?.slice(0, 12) ?? "base commit"}
       </code>
       <div className="candidate-bottom">
-        {w?.metrics ? (
+        {(w?.metrics ?? data.baseline?.metrics) ? (
           <span>
-            {Object.entries(w.metrics.primary)
+            {Object.entries((w?.metrics ?? data.baseline!.metrics).primary)
               .slice(0, 2)
               .map(([k, v]) => k + " " + compactNumber(v))
               .join(" · ")}
@@ -97,7 +105,7 @@ function Candidate({ data }: NodeProps<CandidateNode>) {
           className="collapse nodrag"
           aria-label={
             (data.collapsed ? "Expand " : "Collapse ") +
-            (w?.worker_id ?? "seed")
+            (w?.worker_id ?? "baseline")
           }
           onClick={(e) => {
             e.stopPropagation();
@@ -251,12 +259,19 @@ export function App() {
             const value = JSON.parse((event as MessageEvent).data) as {
               research_id: string;
               llm: Snapshot["llm"];
+              evaluation_queue: string[];
             };
             if (value.research_id !== meta.research_id)
               throw new Error("Unexpected runtime research");
             if (!cancelled && liveRef.current)
               setSnapshot((current) =>
-                current ? { ...current, llm: value.llm } : current,
+                current
+                  ? {
+                      ...current,
+                      llm: value.llm,
+                      evaluation_queue: value.evaluation_queue,
+                    }
+                  : current,
               );
           } catch (e) {
             report(e);
@@ -347,7 +362,7 @@ export function App() {
     },
     [connected, busy],
   );
-  const select = (id: string) => setSelected(id === "seed" ? null : id);
+  const select = (id: string) => setSelected(id);
   const seek = (value: number) => {
     liveRef.current = false;
     if (cursor === null) setHistoryKey((k) => k + 1);
@@ -451,10 +466,19 @@ export function App() {
             <button
               disabled={readonly}
               onClick={() =>
-                void send(research.status === "running" ? "pause" : "resume")
+                void send(
+                  research.researcher_status === "failed" ||
+                    research.status !== "running"
+                    ? "resume"
+                    : "pause",
+                )
               }
             >
-              {research.status === "running" ? "Ⅱ Pause" : "▷ Resume"}
+              {research.researcher_status === "failed"
+                ? "↻ Retry Researcher"
+                : research.status === "running"
+                  ? "Ⅱ Pause"
+                  : "▷ Resume"}
             </button>
           </div>
         </header>
@@ -517,7 +541,7 @@ export function App() {
             detail="Currently executing"
           />
           <Stat
-            label="VALID RESULTS"
+            label="COMPLETED WORKERS"
             value={String(finished)}
             detail={
               workers.filter((w) => w.status === "failed").length + " failed"
@@ -557,13 +581,22 @@ export function App() {
                 )}
               </div>
               <div
-                className={"population-layout " + (worker ? "with-detail" : "")}
+                className={
+                  "population-layout " +
+                  (worker || selected === "baseline" ? "with-detail" : "")
+                }
               >
                 <Population
                   snapshot={snapshot}
                   selected={selected}
                   onSelect={select}
                 />
+                {selected === "baseline" && (
+                  <BaselineDetail
+                    snapshot={snapshot}
+                    onClose={() => setSelected(null)}
+                  />
+                )}
                 {worker && (
                   <Detail
                     worker={worker}
@@ -796,7 +829,9 @@ function Population({
     [collapsed, setCollapsed] = useState(new Set<string>());
   const workers = snapshot.workers;
   const pf = new Set(
-    frontier(workers, snapshot.research.task.primary).map((w) => w.worker_id),
+    frontier(resultPoints(snapshot), snapshot.research.task.primary).map(
+      (point) => point.id,
+    ),
   );
   const highlighted = selected
     ? ancestors(selected, workers)
@@ -812,12 +847,12 @@ function Population({
           (filter === "active" && !terminal.has(w.status)) ||
           (filter === "frontier" && pf.has(w.worker_id))),
     );
-    const ids = new Set<string>(["seed"]);
+    const ids = new Set<string>(["baseline"]);
     for (const w of matched)
       for (const id of ancestors(w.worker_id, workers)) ids.add(id);
     if (!search && filter === "all")
       for (const w of workers) {
-        let parent = w.parent_worker_id ?? "seed";
+        let parent = w.parent_worker_id ?? "baseline";
         const seen = new Set<string>();
         while (parent && !seen.has(parent)) {
           seen.add(parent);
@@ -825,8 +860,8 @@ function Population({
             ids.delete(w.worker_id);
             break;
           }
-          parent =
-            workers.find((p) => p.worker_id === parent)?.parent_worker_id ?? "";
+          const ancestor = workers.find((p) => p.worker_id === parent);
+          parent = ancestor ? (ancestor.parent_worker_id ?? "baseline") : "";
         }
       }
     return ids;
@@ -834,19 +869,19 @@ function Population({
   const positions = treePositions(workers);
   const nodes: CandidateNode[] = [
     {
-      id: "seed",
+      id: "baseline",
       type: "candidate",
-      position: positions.get("seed")!,
+      position: positions.get("baseline")!,
       data: {
-        seedCommit: snapshot.research.task.base_commit,
-        selected: false,
-        pf: false,
-        collapsed: collapsed.has("seed"),
+        baseline: snapshot.research.baseline,
+        selected: selected === "baseline",
+        pf: pf.has("baseline"),
+        collapsed: collapsed.has("baseline"),
         hidden: workers.length,
         toggle: () =>
           setCollapsed((v) => {
             const n = new Set(v);
-            n.has("seed") ? n.delete("seed") : n.add("seed");
+            n.has("baseline") ? n.delete("baseline") : n.add("baseline");
             return n;
           }),
       },
@@ -859,6 +894,9 @@ function Population({
         position: positions.get(w.worker_id) ?? { x: 300, y: 0 },
         data: {
           worker: w,
+          waitingForEvaluation: snapshot.evaluation_queue?.includes(
+            w.worker_id,
+          ),
           selected: selected === w.worker_id,
           pf: pf.has(w.worker_id),
           collapsed: collapsed.has(w.worker_id),
@@ -876,7 +914,7 @@ function Population({
     .filter((w) => visible.has(w.worker_id))
     .map((w) => ({
       id: "edge-" + w.worker_id,
-      source: w.parent_worker_id ?? "seed",
+      source: w.parent_worker_id ?? "baseline",
       target: w.worker_id,
       style: {
         stroke: highlighted.has(w.worker_id) ? "#70e5bb" : "#3b4b4f",
@@ -927,13 +965,21 @@ function Population({
         </ReactFlow>
       </div>
       <div className="mobile-worker-list">
+        <button onClick={() => onSelect("baseline")}>
+          <strong>Baseline</strong>
+          <code>{snapshot.research.baseline.branch}</code>
+        </button>
         {workers
           .filter((w) => visible.has(w.worker_id))
           .map((w) => (
             <button key={w.worker_id} onClick={() => onSelect(w.worker_id)}>
               <strong>{w.assignment_title}</strong>
               <code>{w.worker_id}</code>
-              <span>{labels[w.status]}</span>
+              <span>
+                {snapshot.evaluation_queue?.includes(w.worker_id)
+                  ? "Waiting for experiment"
+                  : labels[w.status]}
+              </span>
             </button>
           ))}
       </div>
@@ -942,10 +988,97 @@ function Population({
           <i /> Code inheritance
         </span>
         <span>
-          {workers.length} candidates · {pf.size} frontier
+          {workers.length} Workers + baseline · {pf.size} frontier
         </span>
       </div>
     </section>
+  );
+}
+function BaselineDetail({
+  snapshot,
+  onClose,
+}: {
+  snapshot: Snapshot;
+  onClose: () => void;
+}) {
+  const baseline = snapshot.research.baseline;
+  const [report, setReport] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    setReport(null);
+    setError("");
+    void api<{ text: string }>("/api/baseline/report", {
+      signal: controller.signal,
+    })
+      .then((response) => setReport(response.text))
+      .catch((error) => {
+        if (error.name !== "AbortError") setError(error.message);
+      });
+    return () => controller.abort();
+  }, [snapshot.research.research_id, baseline.commit]);
+  return (
+    <aside className="detail">
+      <div className="detail-header">
+        <p className="eyebrow">BASELINE DETAILS</p>
+        <button onClick={onClose} aria-label="Close details">
+          ×
+        </button>
+        <h2>Baseline</h2>
+        <code>{baseline.branch}</code>
+        <p className="muted">
+          Measured during preparation. Does not consume a Worker or proposal.
+        </p>
+      </div>
+      <div className="detail-body">
+        <MetricChart
+          snapshot={snapshot}
+          mode="radar"
+          point={resultPoints(snapshot)[0]!}
+        />
+        <h3>Primary objectives</h3>
+        <dl>
+          {snapshot.research.task.primary.map((objective) => (
+            <div key={objective.key}>
+              <dt>
+                {objective.key} · {objective.direction}
+              </dt>
+              <dd>{display(baseline.metrics.primary[objective.key])}</dd>
+            </div>
+          ))}
+        </dl>
+        <h3>Auxiliary observables</h3>
+        <dl>
+          {snapshot.research.task.auxiliary.map((observation) => (
+            <div key={observation.key}>
+              <dt>{observation.key}</dt>
+              <dd>
+                <pre>
+                  {display(
+                    Object.hasOwn(baseline.metrics.auxiliary, observation.key)
+                      ? baseline.metrics.auxiliary[observation.key]
+                      : undefined,
+                  )}
+                </pre>
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <h3>Recorded evidence</h3>
+        <p>
+          Commit: <code>{baseline.commit}</code>
+        </p>
+        <p>Runs: {baseline.selected_runs.map((n) => "run-" + n).join(", ")}</p>
+        <p>
+          Report: <code>{baseline.report_path}</code>
+        </p>
+        {error ? (
+          <p className="muted">{error}</p>
+        ) : (
+          <pre className="artifact">{report ?? "Loading baseline report…"}</pre>
+        )}
+      </div>
+    </aside>
   );
 }
 function Detail({
@@ -983,7 +1116,11 @@ function Detail({
         </button>
         <h2>{worker.assignment_title}</h2>
         <code>{worker.worker_id}</code>
-        <span className="pill">{labels[worker.status]}</span>
+        <span className="pill">
+          {snapshot.evaluation_queue?.includes(worker.worker_id)
+            ? "Waiting for experiment"
+            : labels[worker.status]}
+        </span>
       </div>
       <div className="detail-tabs">
         {[
@@ -1008,7 +1145,7 @@ function Detail({
       <div className="detail-body">
         <dl className="identity">
           <dt>Code parent</dt>
-          <dd>{worker.parent_worker_id ?? "Seed"}</dd>
+          <dd>{worker.parent_worker_id ?? "Baseline"}</dd>
           <dt>Parent commit</dt>
           <dd>
             <code>{worker.parent_commit}</code>
@@ -1113,9 +1250,6 @@ function Detail({
                   </p>
                   <code>{r.candidate_commit}</code>
                   <pre>{r.feedback}</pre>
-                  {r.evidence.map((e, i) => (
-                    <pre key={i}>{e}</pre>
-                  ))}
                   <SessionDisclosure
                     label={"Reviewer session · " + r.review_id}
                     target={"review:" + r.review_id}
@@ -1256,7 +1390,11 @@ function Activity({ snapshot }: { snapshot: Snapshot }) {
                   <strong>{w.assignment_title}</strong>
                   <code>{w.worker_id}</code>
                 </div>
-                <span>{labels[w.status]}</span>
+                <span>
+                  {snapshot.evaluation_queue?.includes(w.worker_id)
+                    ? "Waiting for experiment"
+                    : labels[w.status]}
+                </span>
               </div>
             ))}
           {!snapshot.workers.some((w) => !terminal.has(w.status)) && (
@@ -1284,9 +1422,6 @@ function Activity({ snapshot }: { snapshot: Snapshot }) {
               <code>Review {r.review_id}</code>
               <code>Candidate {r.candidate_commit}</code>
               <pre>{r.feedback}</pre>
-              {r.evidence.map((e, i) => (
-                <pre key={i}>{e}</pre>
-              ))}
             </details>
           ))}
           {!reviewing.length && !snapshot.reviews.length && (
@@ -1362,9 +1497,9 @@ function Settings({ snapshot }: { snapshot: Snapshot }) {
             <dd>
               <code>{research.task.repo}</code>
             </dd>
-            <dt>Base commit</dt>
+            <dt>Baseline branch</dt>
             <dd>
-              <code>{research.task.base_commit}</code>
+              <code>{research.baseline.branch}</code>
             </dd>
           </dl>
         </section>

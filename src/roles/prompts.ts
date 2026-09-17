@@ -16,6 +16,7 @@ export function facts(snapshot: Snapshot): string {
       pause_reason: snapshot.research.pause_reason,
       accepted_proposals: snapshot.research.accepted_proposals,
       limits: snapshot.research.limits,
+      baseline: snapshot.research.baseline,
       active_count: active.length,
       workers: [...active, ...completed].map((w) => ({
         worker_id: w.worker_id,
@@ -57,20 +58,59 @@ export function roleTaskContext(
 ): string {
   const context = [
     "Frozen research task:\n" + research.task.raw,
+    "Frozen research spec (schemas and directions):\n" +
+      research.task.spec.raw,
     "Research directory: " + research.directory,
   ];
-  if (role !== "researcher") {
+  if (role === "researcher") {
+    context.push(
+      "Repository root (prepared code on " +
+        research.task.base_branch +
+        ", not a Worker's code): " +
+        research.task.repo,
+    );
+    // Fixtures built before start() may lack the baseline; live Researches have it.
+    if (research.baseline?.directory)
+      context.push(
+        "Baseline records: " +
+          research.task.repo +
+          "/" +
+          research.baseline.directory,
+      );
+    context.push(
+      "Worker worktrees: " +
+        research.directory +
+        "/worktrees/<worker-id> (records in evo-<worker-id>/ inside each worktree; get_worker returns the absolute paths)",
+    );
+  } else {
     if (!worker) throw new Error("Worker identity is required");
     context.push(
       "Worker ID: " + worker.worker_id,
+      "Worktree: " + worker.worktree + " (branch " + worker.branch + ")",
       "Parent commit: " + worker.parent_commit,
     );
     if (role === "reviewer")
       context.push(
         "Worktree HEAD at review request: " + worker.candidate_commit,
       );
-    else context.push("Report path: " + worker.record_directory + "/report.md");
+    else
+      context.push(
+        "Record directory: " +
+          worker.record_directory +
+          " (formal run n writes to " +
+          worker.record_directory +
+          "/run-n; complete_worker writes " +
+          worker.record_directory +
+          "/report.md)",
+      );
     context.push("Current assignment:\n" + worker.assignment);
   }
   return context.join("\n\n");
+}
+
+/** Researcher compaction must never ask the model to reconstruct the task contract. */
+export function researcherMemory(snapshot: Snapshot): string {
+  return (
+    roleTaskContext("researcher", snapshot.research) + "\n\n" + facts(snapshot)
+  );
 }

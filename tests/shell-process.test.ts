@@ -120,3 +120,15 @@ it("preserves a log write failure and terminates the running command", async () 
     }),
   ).rejects.toThrow("Execution log write failed");
 });
+
+it("does not immediately time out a shell whose configured limit exceeds Node's timer range", async () => {
+  const result = await executeShell({
+    args: ["-c", "sleep 0.1; printf completed"],
+    cwd: process.cwd(),
+    env: { ...process.env, LC_ALL: "C" },
+    timeout: () => 35 * 24 * 60 * 60,
+    killGraceMs: 0,
+    onData() {},
+  });
+  expect(result).toMatchObject({ exitCode: 0, timedOut: false });
+});

@@ -80,8 +80,47 @@ export async function processIdentity(pid: number): Promise<string | null> {
     return null;
   }
 }
+/** Node clamps delays above 2^31-1 ms to 1 ms. Keep long deadlines in safe chunks. */
+export function scheduleTimeout(
+  delayMs: number,
+  callback: () => void,
+): () => void {
+  if (Number.isNaN(delayMs) || delayMs < 0)
+    throw new RangeError("Timeout must be nonnegative");
+  const started = performance.now();
+  let timer: ReturnType<typeof setTimeout>;
+  let cancelled = false;
+  const arm = () => {
+    // Infinity can result from converting a very large, finite seconds budget.
+    const remaining = delayMs - (performance.now() - started);
+    timer = setTimeout(
+      () => {
+        if (cancelled) return;
+        if (performance.now() - started >= delayMs) callback();
+        else arm();
+      },
+      Math.min(2_147_483_647, Math.max(0, Math.ceil(remaining))),
+    );
+  };
+  arm();
+  return () => {
+    cancelled = true;
+    clearTimeout(timer);
+  };
+}
 export const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+export function errorCode(error: unknown): string {
+  if (
+    error &&
+    typeof error === "object" &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    error.code.length > 0
+  )
+    return error.code;
+  return "internal_error";
 }

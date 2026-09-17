@@ -6,12 +6,18 @@ import {
   metricRangesAt,
   metricValue,
 } from "./chart-metrics";
-import { frontier } from "./model";
+import { frontier, normalize } from "./model";
 
 function snapshot(): Snapshot {
   return {
     as_of_seq: 3,
     research: {
+      baseline: {
+        metrics: {
+          primary: { score: 8, latency: 7 },
+          auxiliary: { energy: 50 },
+        },
+      },
       task: {
         primary: [
           { key: "score", direction: "max" },
@@ -72,6 +78,22 @@ function snapshot(): Snapshot {
 }
 
 describe("display metric axes", () => {
+  it("places better min and max objectives outward/upward while auxiliary values increase", () => {
+    const data = snapshot(),
+      axes = metricAxes(data);
+    const ranges = metricRangesAt(data, axes, null).ranges;
+    const normalized = (key: string, value: number) => {
+      const axis = axes.find((a) => a.key === key)!;
+      return normalize(value, ranges[axis.id]!, axis.direction ?? "max");
+    };
+    expect(normalized("latency", 5)).toBe(1);
+    expect(normalized("latency", 7)).toBe(0);
+    expect(normalized("score", 10)).toBe(1);
+    expect(normalized("score", 8)).toBe(0);
+    expect(normalized("energy", 100)).toBe(1);
+    expect(normalized("energy", 0)).toBe(0);
+  });
+
   it("includes only finite numeric observations from accepted results and keeps source groups", () => {
     const data = snapshot();
     const axes = metricAxes(data);
@@ -118,10 +140,36 @@ describe("display metric axes", () => {
     expect(reset.ranges["auxiliary:energy"]).toEqual([0, 1000]);
   });
 
-  it("does not invent ranges when no accepted data exists", () => {
+  it("renders a task that declares no auxiliary observations", () => {
+    const data = snapshot();
+    data.research.task.auxiliary = [];
+    data.research.baseline.metrics.auxiliary = {};
+    for (const w of data.workers) w.metrics!.auxiliary = {};
+    const axes = metricAxes(data);
+    expect(axes.map((axis) => axis.id)).toEqual([
+      "primary:score",
+      "primary:latency",
+    ]);
+    const ranges = metricRangesAt(data, axes, null).ranges;
+    expect(Object.keys(ranges).sort()).toEqual([
+      "primary:latency",
+      "primary:score",
+    ]);
+    expect(
+      axes.map((axis) =>
+        metricValue(data.workers[0] as Worker, axis) !== undefined,
+      ),
+    ).toEqual([true, true]);
+  });
+
+  it("keeps baseline ranges before any Worker completes", () => {
     const data = snapshot();
     data.workers = [data.workers[2] as Worker];
-    expect(metricRangesAt(data, metricAxes(data), null).ranges).toEqual({});
+    expect(metricRangesAt(data, metricAxes(data), null).ranges).toEqual({
+      "primary:score": [8, 8],
+      "primary:latency": [7, 7],
+      "auxiliary:energy": [50, 50],
+    });
   });
 
   it("breaks lines at missing values and only closes complete radar polygons", () => {

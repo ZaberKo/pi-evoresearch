@@ -1,3 +1,4 @@
+import { baselineFixture } from "./helpers/baseline.js";
 import { describe, expect, it } from "vitest";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import type { Snapshot, Worker } from "../src/protocol/index.js";
@@ -7,8 +8,12 @@ import { workerMetrics, workerMetricSummary } from "../src/ui/metrics.js";
 function fixture(count = 80) {
   const snapshot = {
     research: {
+      baseline: baselineFixture("/project", "a".repeat(40), {
+        primary: { quality: 0 },
+        auxiliary: { energy: 0, notes: "Baseline observation" },
+      }),
       task: {
-        base_commit: "seed",
+        base_branch: "evo-baseline-aaaaaaa",
         primary: [{ key: "quality", direction: "max" }],
         auxiliary: [{ key: "energy" }, { key: "notes" }],
       },
@@ -39,6 +44,29 @@ function fixture(count = 80) {
 }
 
 describe("population metric inspector", () => {
+  it.each([44, 120])(
+    "shows the baseline with all measurements before any Workers at width %i",
+    (width) => {
+      const options = { ...fixture(0), width, index: -1, height: 25 };
+      let text = "";
+      for (const scroll of [0, 10, 20]) {
+        const view = populationView({ ...options, scroll });
+        text += view.lines.join("\n");
+        expect(view.lines.length).toBeLessThanOrEqual(options.height);
+        expect(view.lines.every((line) => visibleWidth(line) <= width)).toBe(
+          true,
+        );
+      }
+      expect(text).toContain("Baseline");
+      expect(text).toContain("Primary objectives");
+      expect(text).toContain("Auxiliary observables");
+      expect(text).toContain("Baseline observation");
+      expect(text.replace(/\s+/g, "")).toContain(
+        "evo-baseline-aaaaaaa/report.md",
+      );
+    },
+  );
+
   it.each([44, 80, 120, 180])(
     "keeps each selected Worker's metrics visible at width %i, even late in a large population",
     (width) => {
@@ -114,6 +142,48 @@ describe("population metric inspector", () => {
     expect(text).toContain("0.123456789123");
   });
 
+  it("renders a task without auxiliary observations", () => {
+    const options = fixture(1);
+    const { snapshot } = options;
+    snapshot.research.task.auxiliary = [];
+    snapshot.research.baseline.metrics.auxiliary = {};
+    const worker = snapshot.workers[0]!;
+    worker.metrics!.auxiliary = {};
+    const text = workerMetrics(worker, snapshot.research.task).join("\n");
+    expect(text).toContain("Auxiliary observables\n  None defined");
+    expect(workerMetricSummary(worker, snapshot.research.task)[1]).toBe(
+      "Aux · No numeric values",
+    );
+    for (const index of [-1, 0])
+      expect(populationView({ ...options, index }).lines.join("\n")).toContain(
+        "None defined",
+      );
+  });
+
+  it("distinguishes an explicitly recorded null observation from a missing field", () => {
+    const { snapshot } = fixture(1);
+    const worker = snapshot.workers[0]!;
+    worker.metrics!.auxiliary.notes = null;
+    delete worker.metrics!.auxiliary.energy;
+    const text = workerMetrics(worker, snapshot.research.task).join("\n");
+    expect(text).toMatch(/notes:\s+null/);
+    expect(text).toMatch(/energy:\s+Not measured/);
+  });
+
+  it("does not display prototype methods for omitted observations", () => {
+    const { snapshot } = fixture(1);
+    snapshot.research.task.auxiliary = [
+      { key: "toString", description: "Optional text observation" },
+      { key: "constructor", description: "Named observation" },
+    ];
+    const worker = snapshot.workers[0]!;
+    worker.metrics!.auxiliary = { constructor: "Measured constructor field" };
+    const text = workerMetrics(worker, snapshot.research.task).join("\n");
+    expect(text).toMatch(/toString:\s+Not measured/);
+    expect(text).toMatch(/constructor:\s+Measured constructor field/);
+    expect(text).not.toContain("function");
+  });
+
   it.each([4, 8, 15])(
     "fits short terminals with only %i content rows",
     (height) => {
@@ -125,4 +195,14 @@ describe("population metric inspector", () => {
       }
     },
   );
+});
+
+it("shows experiment waiting separately from Worker lifecycle and preserves metrics", () => {
+  const options = fixture(1);
+  options.snapshot.workers[0]!.status = "running";
+  options.snapshot.evaluation_queue = [options.snapshot.workers[0]!.worker_id];
+  const text = populationView(options).lines.join("\n");
+  expect(text).toContain("waiting for experiment");
+  expect(text).toContain("Primary objectives");
+  expect(text).toContain("Auxiliary observables");
 });

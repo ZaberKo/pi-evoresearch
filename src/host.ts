@@ -16,7 +16,7 @@ import {
   listResearches,
   reloadConfig,
   syncPiDefaults,
-  updateBudget,
+  resumeResearch,
   type Connection,
 } from "./client.js";
 import { resolveConfig } from "./config/index.js";
@@ -39,7 +39,6 @@ const COMMANDS = [
   "compact",
   "pause",
   "resume",
-  "budget",
 ];
 const HELP = [
   "/evoresearch check <task.md> · validate the task",
@@ -49,8 +48,7 @@ const HELP = [
   "/evoresearch dashboard · open the local browser",
   "/evoresearch config [reload [--global]] · inspect or reload framework settings",
   "/evoresearch compact [researcher] · compact Researcher when idle",
-  "/evoresearch pause | resume · stop or resume new proposals",
-  "/evoresearch budget <task.md> · explicitly update task limits",
+  "/evoresearch pause | resume [task.md] · resume with optional revised limits",
   "/evoresearch detach · leave background work running",
   "Outside the panel, input goes to your ordinary Pi session. Esc returns there.",
 ].join("\n");
@@ -341,8 +339,16 @@ export default function evoresearch(pi: ExtensionAPI) {
           return;
         }
         if (action === "pause" || action === "resume") {
-          if (rest.length) throw new Error("This command takes no arguments.");
-          await command(connection, action);
+          if (rest.length > (action === "resume" ? 1 : 0))
+            throw new Error(
+              "Use /evoresearch pause or /evoresearch resume [task.md].",
+            );
+          if (action === "resume")
+            await resumeResearch(
+              connection,
+              rest[0] ? resolve(ctx.cwd, rest[0]) : undefined,
+            );
+          else await command(connection, action);
           await update();
           return;
         }
@@ -361,15 +367,6 @@ export default function evoresearch(pi: ExtensionAPI) {
             "Compaction requested; it waits for the current operation to finish.",
             "info",
           );
-          return;
-        }
-        if (action === "budget") {
-          if (rest.length !== 1 || !rest[0])
-            throw new Error(
-              "Provide the task Markdown path containing the revised limits.",
-            );
-          await updateBudget(connection, resolve(ctx.cwd, rest[0]));
-          await update();
           return;
         }
         if (action === "config") {

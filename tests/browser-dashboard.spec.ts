@@ -1,3 +1,4 @@
+import { baselineFixture } from "./helpers/baseline.js";
 import { test, expect } from "@playwright/test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,7 +33,7 @@ for (const objectiveCount of [2, 3]) {
       title: "Architecture search",
       goal: "Improve objective trade-offs",
       path: join(root, "research.md"),
-      base_commit: "a".repeat(40),
+      base_branch: "evo-baseline-aaaaaaa",
       limits,
       primary: [
         {
@@ -46,16 +47,24 @@ for (const objectiveCount of [2, 3]) {
       auxiliary: [
         { key: "energy", description: "Energy used" },
         { key: "notes", description: "Observations" },
+        { key: "toString", description: "Optional text observation" },
+        { key: "constructor", description: "Named observation" },
       ],
-      evaluation: {
-        command: "unused",
-        working_directory: ".",
-        setup_commands: [],
-        pass_environment: [],
-        inputs: [],
-      },
     } as unknown as TaskSpec;
     const research: Research = {
+      baseline: baselineFixture(root, "a".repeat(40), {
+        primary: Object.fromEntries(
+          task.primary.map((objective) => [
+            objective.key,
+            objective.direction === "max" ? 0 : 1000,
+          ]),
+        ),
+        auxiliary: {
+          energy: 500,
+          notes: "Baseline observation",
+          constructor: "Measured constructor field",
+        },
+      }),
       research_id: "browserresearch",
       directory: root,
       task,
@@ -87,7 +96,7 @@ for (const objectiveCount of [2, 3]) {
         worker_id: ids[i]!,
         research_id: research.research_id,
         parent_worker_id: i === 2 ? ids[0]! : null,
-        parent_commit: task.base_commit,
+        parent_commit: research.baseline.commit,
         status: i === 3 ? "running" : "completed",
         assignment: "# Candidate " + i + "\nChange the implementation.",
         assignment_hash: "hash" + i,
@@ -98,7 +107,7 @@ for (const objectiveCount of [2, 3]) {
         created_at: research.created_at + i * 1000,
         completed_at: i === 3 ? null : research.created_at + 5000 + i * 1000,
         completed_seq: i + 2,
-        final_commit: i === 3 ? null : task.base_commit,
+        final_commit: i === 3 ? null : research.baseline.commit,
         candidate_commit: null,
         code_hash: null,
         report_path: null,
@@ -181,11 +190,10 @@ for (const objectiveCount of [2, 3]) {
       review_id: "review-first",
       research_id: research.research_id,
       worker_id: ids[0]!,
-      candidate_commit: task.base_commit,
+      candidate_commit: research.baseline.commit,
       code_hash: "hash",
       verdict: "pass" as const,
       feedback: "Proposal implemented correctly",
-      evidence: ["model.ts"],
       session: reviewSession.session,
       created_at: Date.now(),
     };
@@ -214,7 +222,7 @@ for (const objectiveCount of [2, 3]) {
         worker_id: ids[0]!,
         run_number: run,
         output_directory: join(root, "run-" + run),
-        candidate_commit: task.base_commit,
+        candidate_commit: research.baseline.commit,
         code_hash: "hash",
         command: "python model.py",
         status: "succeeded",
@@ -252,12 +260,79 @@ for (const objectiveCount of [2, 3]) {
       ).toBeVisible();
       await expect(page.getByText("Supervisor connected")).toBeVisible();
       await expect(page).not.toHaveURL(/token=/);
+      // Queue changes are live mailbox data, not research-history events.
+      const queueSeq = service.research().state_seq;
+      store.enqueue(
+        research.research_id,
+        "supervisor",
+        "begin_evaluation",
+        {
+          worker_id: ids[3],
+          command: "queued experiment",
+        },
+        "browser-queued",
+      );
+      await expect(
+        page.getByText("Waiting for experiment", { exact: true }).first(),
+      ).toBeVisible();
+      expect(service.research().state_seq).toBe(queueSeq);
+      store.finish("browser-queued", null, "cancelled", "request_cancelled");
+      await expect(
+        page.getByText("Waiting for experiment", { exact: true }),
+      ).toHaveCount(0);
+
       const payload = await page.evaluate(
         async () => await (await fetch("/api/snapshot")).text(),
       );
       expect(payload).not.toContain("runner_token");
       expect(payload).not.toContain("DO-NOT-EXPOSE");
+      await page.route("**/api/baseline/report", (route) =>
+        route.fulfill({
+          json: { text: "Baseline evidence from preparation." },
+        }),
+      );
+      await page.locator('.react-flow__node[data-id="baseline"]').click();
+      await expect(
+        page.getByRole("heading", { name: "Baseline", exact: true }),
+      ).toBeVisible();
+      await expect(page.locator(".detail")).toContainText(
+        "Baseline observation",
+      );
+      await expect(
+        page
+          .locator(".detail dl > div")
+          .filter({ has: page.getByText("toString", { exact: true }) })
+          .locator("dd"),
+      ).toHaveText("Not measured");
+      await expect(page.locator(".detail")).toContainText(
+        "Measured constructor field",
+      );
+      await expect(page.locator(".detail")).toContainText(
+        "evo-baseline-aaaaaaa/report.md",
+      );
+      await expect(page.locator(".detail")).toContainText(
+        "Baseline evidence from preparation.",
+      );
+      await page
+        .getByRole("button", { name: "Close details", exact: true })
+        .click();
       await page.getByRole("button", { name: /Results/ }).click();
+      const progress = page.getByRole("img", {
+        name: "accuracy measured results and historical best",
+        exact: true,
+      });
+      await expect(
+        progress.locator('circle[aria-label="baseline accuracy 0"]'),
+      ).toHaveAttribute("cx", "56");
+      await expect(progress.locator("circle")).toHaveCount(4);
+      await page
+        .getByRole("button", { name: "Valid completions", exact: true })
+        .click();
+      await expect(progress).toContainText("3 valid workers");
+      await expect(
+        progress.locator('circle[aria-label="baseline accuracy 0"]'),
+      ).toHaveAttribute("cx", "56");
+
       await expect(
         page.getByRole("img", { name: "Pareto frontier parallel coordinates" }),
       ).toBeVisible();
@@ -507,6 +582,22 @@ for (const objectiveCount of [2, 3]) {
         text: "Explore the smaller model.",
         mode: "steer",
       });
+      store.mutate(research.research_id, "researcher_failed", (m) => {
+        m.research.researcher_status = "failed";
+        m.research.last_error = "Provider unavailable";
+      });
+      await page
+        .getByRole("button", { name: "↻ Retry Researcher", exact: true })
+        .click();
+      await expect
+        .poll(() => store.getResearch(research.research_id).researcher_status)
+        .toBe("refresh_pending");
+      expect(store.getResearch(research.research_id).accepted_proposals).toBe(
+        4,
+      );
+      expect(store.worker(research.research_id, ids[3]!).status).toBe(
+        "running",
+      );
       await page.getByRole("button", { name: /Population/ }).click();
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(page.locator(".mobile-worker-list")).toBeVisible();

@@ -10,7 +10,13 @@ import {
   type DeferredFetchOptions,
 } from "@earendil-works/pi-ai";
 import { Store } from "../store/index.js";
-import { id, processIdentity, sleep, errorMessage } from "../util.js";
+import {
+  id,
+  processIdentity,
+  sleep,
+  errorMessage,
+  scheduleTimeout,
+} from "../util.js";
 type StreamMethod = "stream" | "streamSimple" | "fetchDeferred";
 const nested = new AsyncLocalStorage<{
   provider: Provider;
@@ -282,7 +288,7 @@ export class LLMScheduler {
       };
       void (async () => {
         let release: (() => void) | undefined,
-          timer: ReturnType<typeof setTimeout> | undefined;
+          cancelTimeout: (() => void) | undefined;
         let outcome: AssistantMessage | undefined;
         let terminal:
           | Extract<AssistantMessageEvent, { type: "done" | "error" }>
@@ -297,10 +303,10 @@ export class LLMScheduler {
             ...(options?.signal ? [options.signal] : []),
             ...(scheduler.stopSignal ? [scheduler.stopSignal] : []),
           ]);
-          timer = setTimeout(
-            () => controller.abort(new Error("LLM request timeout")),
+          cancelTimeout = scheduleTimeout(
             scheduler.store.getResearch(scheduler.researchId).config.effective
               .llm.request_timeout_seconds * 1000,
+            () => controller.abort(new Error("LLM request timeout")),
           );
           await nested.run({ provider, method }, async () => {
             const source =
@@ -330,7 +336,7 @@ export class LLMScheduler {
           failed = true;
           failure = error;
         } finally {
-          if (timer) clearTimeout(timer);
+          cancelTimeout?.();
           try {
             release?.();
           } catch (error) {

@@ -1,3 +1,8 @@
+import {
+  researchSpecFixture,
+  researchSpecDocument,
+} from "../src/dev/fixture-spec.js";
+import { baselineFixture } from "./helpers/baseline.js";
 import * as fileSystem from "node:fs/promises";
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -58,31 +63,20 @@ function research(
     owner_start: null,
     last_error: null,
     limits,
+    baseline: baselineFixture(root, commit),
     config: mergeConfig(),
     task: {
+      spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),
       raw: "fixture",
       hash: "fixture",
       comparison_hash: "fixed",
       repo: root,
-      base_commit: commit,
+      base_branch: "evo-baseline-" + commit.slice(0, 7),
       title: "Fixture",
       goal: "Minimize loss",
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [{ key: "observation", description: "Observation" }],
-      scope: {
-        allow: ["src/**", "evo-*/**"],
-        deny: ["src/protected.ts"],
-        description: "Edit only src and own records",
-      },
-      evaluation: {
-        command: "node src/model.js",
-        working_directory: ".",
-        setup_commands: [],
-        description: "fixed",
-        pass_environment: [],
-        inputs: [],
-      },
       limits,
     },
   };
@@ -92,7 +86,7 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     worker_id: workerId,
     research_id: s.research_id,
     parent_worker_id: null,
-    parent_commit: s.task.base_commit,
+    parent_commit: s.baseline.commit,
     status: "queued",
     assignment: "# Proposal",
     assignment_hash: hash("# Proposal"),
@@ -136,7 +130,7 @@ function evaluation(s: Research, w: Worker, evaluationId: string): Evaluation {
     worker_id: w.worker_id,
     run_number: 1,
     output_directory: join(w.worktree, w.record_directory, "run-1"),
-    candidate_commit: s.task.base_commit,
+    candidate_commit: s.baseline.commit,
     code_hash: "code",
     command: "node src/model.js",
     status: "starting",

@@ -1,3 +1,8 @@
+import {
+  researchSpecFixture,
+  researchSpecDocument,
+} from "../src/dev/fixture-spec.js";
+import { baselineFixture } from "./helpers/baseline.js";
 import { readMetrics } from "../src/evaluation/metrics.js";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import {
@@ -66,31 +71,20 @@ function research(
     owner_start: null,
     last_error: null,
     limits,
+    baseline: baselineFixture(root, commit),
     config: mergeConfig(),
     task: {
+      spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),
       raw: "fixture",
       hash: "fixture",
       comparison_hash: "fixed",
       repo: root,
-      base_commit: commit,
+      base_branch: "evo-baseline-" + commit.slice(0, 7),
       title: "Fixture",
       goal: "Minimize loss",
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [{ key: "observation", description: "Observation" }],
-      scope: {
-        allow: ["src/**", "evo-*/**"],
-        deny: ["src/protected.ts"],
-        description: "Edit only src and own records",
-      },
-      evaluation: {
-        command: "node src/model.js",
-        working_directory: ".",
-        setup_commands: [],
-        description: "fixed",
-        pass_environment: [],
-        inputs: [],
-      },
       limits,
     },
   };
@@ -100,7 +94,7 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     worker_id: workerId,
     research_id: s.research_id,
     parent_worker_id: null,
-    parent_commit: s.task.base_commit,
+    parent_commit: s.baseline.commit,
     status: "queued",
     assignment: "# Proposal",
     assignment_hash: hash("# Proposal"),
@@ -225,7 +219,6 @@ async function passReview(
       code_hash: candidate.code_hash,
       verdict: "pass",
       feedback: "Faithful",
-      evidence: [candidate.commit],
       session: null,
     },
     key,
@@ -653,11 +646,7 @@ describe("Completion after implementation review changes", () => {
     const f = await serviceFixture();
     await successfulExecution(f);
     const reportPath = f.w.record_directory + "/report.md";
-    await writeFile(
-      join(f.w.worktree, reportPath),
-      "Full experiment completed.",
-    );
-    git(f.w.worktree, "add", f.w.record_directory);
+    const report = "Full experiment completed.";
     await writeFile(
       join(f.w.worktree, f.w.record_directory, "result.json"),
       JSON.stringify({
@@ -674,7 +663,7 @@ describe("Completion after implementation review changes", () => {
       leaf_id: "result",
       branch_hash: "0".repeat(64),
     };
-    return { ...f, reportPath, session };
+    return { ...f, reportPath, report, session };
   }
   it("rejects an earlier successful execution after a later review requires repair", async () => {
     const f = await reportFixture();
@@ -687,13 +676,17 @@ describe("Completion after implementation review changes", () => {
         candidate_commit: candidate.commit,
         verdict: "repair_required",
         feedback: "The assignment is not fully implemented",
-        evidence: [candidate.commit],
         session: null,
       },
       "review-rejected",
     );
     await expect(
-      f.service.complete(f.w.worker_id, f.session, "complete-after-rejection"),
+      f.service.complete(
+        f.w.worker_id,
+        f.report,
+        f.session,
+        "complete-after-rejection",
+      ),
     ).rejects.toThrow("Latest implementation review must pass");
     expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
   });
@@ -737,6 +730,7 @@ describe("Completion after implementation review changes", () => {
       await expect(
         f.service.complete(
           f.w.worker_id,
+          f.report,
           f.session,
           "complete-after-failed-review",
         ),
@@ -766,8 +760,253 @@ describe("Completion after implementation review changes", () => {
       return reviews;
     });
     await expect(
-      f.service.complete(f.w.worker_id, f.session, "complete-raced"),
+      f.service.complete(f.w.worker_id, f.report, f.session, "complete-raced"),
     ).rejects.toThrow("Implementation review changed");
     expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
+  });
+});
+
+describe("formal execution admission queue", () => {
+  async function queueFixture() {
+    const f = await serviceFixture();
+    await passReview(f);
+    const supervisor = new Supervisor(f.db, f.s.research_id);
+    const first = { worker: f.w, actor: await bindWorker(f) };
+    const accepted = await f.service.launch(
+      null,
+      f.assignment,
+      f.source,
+      "queue-worker",
+      f.actor,
+    );
+    const w = f.db.worker(f.s.research_id, accepted.result.worker_id);
+    await createWorktree(f.s.task, w);
+    await mkdir(join(w.worktree, w.record_directory));
+    await writeFile(
+      join(w.worktree, w.record_directory, "assignment.md"),
+      w.assignment,
+    );
+    git(w.worktree, "add", ".");
+    git(w.worktree, "commit", "--quiet", "-m", "assignment");
+    f.service.updateWorker(w.worker_id, { status: "running" });
+    const secondFixture = { ...f, w };
+    await passReview(secondFixture, "queue-review");
+    const second = { worker: w, actor: await bindWorker(secondFixture) };
+    f.db.mutate(f.s.research_id, "queue-limit", (m) => {
+      m.research.limits.max_parallel_evaluations = 1;
+    });
+    const pump = () => (supervisor as unknown as { pump(): void }).pump();
+    const enqueue = (who: typeof first, requestId: string) =>
+      f.db.enqueue(
+        f.s.research_id,
+        "supervisor",
+        "begin_evaluation",
+        {
+          actor: who.actor,
+          worker_id: who.worker.worker_id,
+          command: "node src/model.js",
+        },
+        requestId,
+      );
+    const until = async (check: () => void) =>
+      vi.waitFor(() => {
+        pump();
+        check();
+      });
+    const idle = async () =>
+      vi.waitFor(() =>
+        expect(
+          (supervisor as unknown as { inflight: Set<string> }).inflight.size,
+        ).toBe(0),
+      );
+    return { ...f, supervisor, first, second, pump, enqueue, until, idle };
+  }
+
+  it("admits FIFO even for equal timestamps, keeps waiting in one request, and releases after failure", async () => {
+    const f = await queueFixture();
+    f.enqueue(f.first, "z-first");
+    f.enqueue(f.second, "a-second");
+    f.db.db.prepare("UPDATE mailbox SET created_at=1").run();
+    expect(f.db.snapshot(f.s.research_id).evaluation_queue).toEqual([
+      f.first.worker.worker_id,
+      f.second.worker.worker_id,
+    ]);
+    expect(
+      f.db.snapshot(f.s.research_id, f.service.research().state_seq)
+        .evaluation_queue,
+    ).toBeUndefined();
+    await f.until(() =>
+      expect(f.db.response("z-first")?.finished_at).not.toBeNull(),
+    );
+    await f.idle();
+    const first = f.db.evaluations(f.s.research_id)[0]!;
+    expect(first.worker_id).toBe(f.first.worker.worker_id);
+    for (let i = 0; i < 3; i++) {
+      f.pump();
+      await f.idle();
+    }
+    expect(f.db.response("a-second")?.finished_at).toBeNull();
+    expect(f.db.evaluations(f.s.research_id)).toHaveLength(1);
+    expect(f.db.snapshot(f.s.research_id).evaluation_queue).toEqual([
+      f.second.worker.worker_id,
+    ]);
+    await f.supervisor.service.finishEvaluation(
+      first.evaluation_id,
+      null,
+      "failed before start",
+      "finish-first",
+      { never_started: true },
+    );
+    // Pausing dispatch must not pause already accepted Workers' experiments.
+    f.db.mutate(f.s.research_id, "pause", (m) => {
+      m.research.status = "pausing";
+    });
+    await f.until(() =>
+      expect(f.db.response("a-second")?.finished_at).not.toBeNull(),
+    );
+    await f.idle();
+    expect(
+      f.db
+        .evaluations(f.s.research_id)
+        .filter((e) => e.status === "starting")
+        .map((e) => e.worker_id),
+    ).toEqual([f.second.worker.worker_id]);
+  });
+
+  it("processes cancellation while capacity is full, including unresolved processes", async () => {
+    const f = await queueFixture();
+    const e = (
+      await f.service.beginEvaluation(
+        f.first.worker.worker_id,
+        "node src/model.js",
+        "occupied",
+      )
+    ).result;
+    f.db.mutate(f.s.research_id, "unknown", (m) =>
+      f.db.saveEvaluation(m, { ...e, status: "unknown" }),
+    );
+    f.enqueue(f.second, "waiting");
+    f.pump();
+    await f.idle();
+    expect(f.db.response("waiting")?.finished_at).toBeNull();
+    f.db.enqueue(
+      f.s.research_id,
+      "supervisor",
+      "cancel_evaluation_request",
+      {
+        actor: f.second.actor,
+        worker_id: f.second.worker.worker_id,
+        begin_request_id: "waiting",
+      },
+      "cancel-waiting",
+    );
+    await f.until(() =>
+      expect(f.db.response("waiting")?.error_code).toBe("request_cancelled"),
+    );
+    await f.idle();
+    expect(f.db.evaluations(f.s.research_id)).toHaveLength(1);
+    expect(f.db.snapshot(f.s.research_id).evaluation_queue).toEqual([]);
+  });
+
+  it("checks changed code on admission and does not block a valid request behind an invalid one", async () => {
+    const f = await queueFixture();
+    const e = (
+      await f.service.beginEvaluation(
+        f.first.worker.worker_id,
+        "node src/model.js",
+        "occupied",
+      )
+    ).result;
+    f.enqueue(f.second, "bad-head");
+    f.enqueue(f.first, "next");
+    f.pump();
+    await f.idle();
+    await writeFile(
+      join(f.second.worker.worktree, "src/model.js"),
+      'console.log("changed");\n',
+    );
+    git(f.second.worker.worktree, "add", ".");
+    git(
+      f.second.worker.worktree,
+      "commit",
+      "--quiet",
+      "-m",
+      "changed after enqueue",
+    );
+    await f.supervisor.service.finishEvaluation(
+      e.evaluation_id,
+      null,
+      "cancel",
+      "release",
+      { never_started: true },
+    );
+    await f.until(() =>
+      expect(f.db.response("bad-head")?.error_code).toBe("review_required"),
+    );
+    await f.until(() =>
+      expect(f.db.response("next")?.finished_at).not.toBeNull(),
+    );
+    await f.idle();
+    expect(
+      f.db
+        .evaluations(f.s.research_id)
+        .filter((run) => run.worker_id === f.second.worker.worker_id),
+    ).toEqual([]);
+  });
+
+  it("keeps waiting if the concurrency limit is lowered during validation", async () => {
+    const f = await queueFixture();
+    await f.service.beginEvaluation(
+      f.first.worker.worker_id,
+      "node src/model.js",
+      "occupied",
+    );
+    f.db.mutate(f.s.research_id, "raise-limit", (m) => {
+      m.research.limits.max_parallel_evaluations = 2;
+    });
+    const candidate = f.supervisor.service.candidate.bind(f.supervisor.service);
+    vi.spyOn(f.supervisor.service, "candidate").mockImplementationOnce(
+      async (...args) => {
+        const value = await candidate(...args);
+        f.db.mutate(f.s.research_id, "lower-limit", (m) => {
+          m.research.limits.max_parallel_evaluations = 1;
+        });
+        return value;
+      },
+    );
+    f.enqueue(f.second, "waiting");
+    f.pump();
+    await f.idle();
+    expect(f.db.response("waiting")).toMatchObject({
+      finished_at: null,
+      error: null,
+    });
+    expect(f.db.evaluations(f.s.research_id)).toHaveLength(1);
+    f.db.mutate(f.s.research_id, "raise-again", (m) => {
+      m.research.limits.max_parallel_evaluations = 2;
+    });
+    await f.until(() =>
+      expect(f.db.response("waiting")?.finished_at).not.toBeNull(),
+    );
+    await f.idle();
+    expect(f.db.evaluations(f.s.research_id)).toHaveLength(2);
+  });
+
+  it("does not admit a request when shutdown races candidate validation", async () => {
+    const f = await queueFixture();
+    const original = f.supervisor.service.candidate.bind(f.supervisor.service);
+    vi.spyOn(f.supervisor.service, "candidate").mockImplementation(
+      async (...args) => {
+        const candidate = await original(...args);
+        f.supervisor.stop();
+        return candidate;
+      },
+    );
+    f.enqueue(f.first, "stopping");
+    await f.until(() =>
+      expect(f.db.response("stopping")?.error).toContain("shutting down"),
+    );
+    await f.idle();
+    expect(f.db.evaluations(f.s.research_id)).toEqual([]);
   });
 });

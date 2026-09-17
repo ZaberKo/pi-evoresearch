@@ -1,3 +1,4 @@
+import { researchSpecFixture } from "../src/dev/fixture-spec.js";
 import { afterEach, expect, it } from "vitest";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -144,7 +145,7 @@ async function fixture() {
       configRoot: root,
       agentDir,
       config: chosen,
-      task: { raw: "# Task\nMeasure actual results." } as TaskSpec,
+      task: { spec: researchSpecFixture(), raw: "# Task\nMeasure actual results." } as TaskSpec,
       initialPrompt: "Current research task",
       modelDefaults: () => defaults,
       factsPrompt: "worker=abc loss=0.123456789",

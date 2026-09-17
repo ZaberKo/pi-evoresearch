@@ -1,9 +1,6 @@
 import { expect, it } from "vitest";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import {
-  AssistantActivity,
-  consumedAgentResult,
-} from "../src/delegation/activity.js";
+import { AssistantActivity } from "../src/delegation/activity.js";
 
 const content = (text: string) => [{ type: "text", text }];
 function fixture() {
@@ -60,22 +57,43 @@ it("foreground results consume completion without waiting for a nonexistent back
   );
   expect(activity.ready(true)).toBe(true);
 });
-it("recognizes consumed get_subagent_result by its public header, including handles and stopped agents", () => {
+it("requires concrete IDs and structured confirmation instead of guessing handle mappings", () => {
   const { activity } = fixture();
+  activity.toolCall("spawn", "Agent", { name: "my-helper" });
   activity.lifecycle("created", { id: "a" });
-  activity.lifecycle("failed", { id: "a" });
-  activity.toolCall("get", "get_subagent_result", { agent_id: "my-helper" });
   activity.toolResult(
+    "spawn",
+    "Agent",
+    { agentId: "a", status: "background" },
+    [],
+    false,
+  );
+  activity.lifecycle("failed", { id: "a" });
+  for (const handle of ["my-helper", "explore", "explore-2", "@my-helper"])
+    expect(
+      activity.toolCall("get-" + handle, "get_subagent_result", {
+        agent_id: handle,
+      }),
+    ).toMatchObject({
+      block: true,
+      reason: expect.stringContaining("Known IDs: a"),
+    });
+  activity.toolCall("get", "get_subagent_result", { agent_id: "a" });
+  const read = activity.toolResult(
     "get",
     "get_subagent_result",
     undefined,
-    content(
-      "Agent: a\nType: Explore | Status: stopped | Tool uses: 0\n\nStopped",
-    ),
+    content("任意格式的报告"),
     false,
   );
+  expect(activity.ready(true)).toBe(false);
+  expect(read).toBeDefined();
+  expect(activity.confirmRead(read!)).toBe(true);
   expect(activity.ready(true)).toBe(true);
-  activity.toolCall("resume", "Agent", { resume: "@my-helper" });
+  expect(
+    activity.toolCall("bad-resume", "Agent", { resume: "@my-helper" }),
+  ).toMatchObject({ block: true });
+  activity.toolCall("resume", "Agent", { resume: "a" });
   activity.toolResult(
     "resume",
     "Agent",
@@ -105,7 +123,14 @@ it("does not treat a running or unknown result format as consumed", () => {
     false,
   );
   expect(activity.ready(true)).toBe(false);
-  expect(consumedAgentResult(content("Agent not found: a"))).toBeUndefined();
+  activity.toolResult(
+    "misleading",
+    "get_subagent_result",
+    undefined,
+    content("Agent: a\nType: Explore | Status: completed | Tool uses: 0"),
+    false,
+  );
+  expect(activity.ready(true)).toBe(false);
 });
 it("keeps a resumed generation alive when an older queued notification arrives", () => {
   const { activity, notify } = fixture();
@@ -131,6 +156,7 @@ it("keeps a resumed generation alive when an older queued notification arrives",
 });
 it("tracks queued helpers, observes accepted queued stops, and keeps running cancellations pending", () => {
   const { activity, notify } = fixture();
+  activity.lifecycle("created", { id: "q" });
   activity.toolResult(
     "queued",
     "Agent",
@@ -469,3 +495,220 @@ it("ignores a stale consume reply after the helper has resumed into a new queued
   accepted();
   expect(activity.ready(true)).toBe(false);
 });
+
+it("does not infer queued or completed states from Agent prose", () => {
+  const { activity } = fixture();
+  activity.toolResult(
+    "unknown",
+    "Agent",
+    { agentId: "a", status: "background" },
+    content("Agent queued in background. All work completed successfully."),
+    false,
+  );
+  activity.rpcAccepted("stop", "a");
+  expect(activity.ready(true)).toBe(false);
+  activity.rpcAccepted("consume", "a");
+  expect(activity.ready(true)).toBe(false);
+  activity.lifecycle("completed", { id: "a" });
+  expect(activity.ready(true)).toBe(true);
+});
+it("wait:true can confirm a queued helper after it starts and finishes, while an ordinary racing read cannot", () => {
+  for (const wait of [false, true]) {
+    const { activity } = fixture();
+    activity.lifecycle("created", { id: "a" });
+    const guard = activity.toolCall("get", "get_subagent_result", {
+      agent_id: "a",
+      wait,
+    });
+    if (!wait)
+      expect(guard).toMatchObject({
+        block: true,
+        reason: expect.stringContaining('agent_id: "a", wait: true'),
+      });
+    else expect(guard).toBeUndefined();
+    activity.lifecycle("started", { id: "a" });
+    activity.lifecycle("completed", { id: "a" });
+    const read = activity.toolResult(
+      "get",
+      "get_subagent_result",
+      undefined,
+      content("Agent: a\nType: Explore | Status: completed"),
+      false,
+    );
+    expect(Boolean(read)).toBe(wait);
+    expect(activity.ready(true)).toBe(false);
+    if (read) expect(activity.confirmRead(read)).toBe(true);
+  }
+});
+it("does not let a confirmation for an earlier run consume a resumed run", () => {
+  const { activity } = fixture();
+  activity.lifecycle("started", { id: "a" });
+  activity.lifecycle("completed", { id: "a" });
+  activity.toolCall("get", "get_subagent_result", { agent_id: "a" });
+  const read = activity.toolResult(
+    "get",
+    "get_subagent_result",
+    undefined,
+    [],
+    false,
+  )!;
+  activity.lifecycle("started", { id: "a" });
+  expect(activity.confirmRead(read)).toBe(false);
+  expect(activity.ready(true)).toBe(false);
+});
+it.each([true, false])(
+  "confirms requested results only with a successful public consume reply: %s",
+  async (success) => {
+    const { EventEmitter } = await import("node:events");
+    const { activityExtension } = await import("../src/delegation/activity.js");
+    const bus = new EventEmitter();
+    const hooks = new Map<string, (event?: any) => unknown>();
+    const { activity, manager } = fixture();
+    const requests: unknown[] = [];
+    // Register upstream first, as in Pi: replies may be synchronous.
+    bus.on("subagents:rpc:consume", (request) => {
+      requests.push(request);
+      bus.emit("subagents:rpc:consume:reply:" + request.requestId, { success });
+    });
+    await activityExtension(activity)({
+      events: {
+        on: (name: string, listener: (...args: unknown[]) => void) => {
+          bus.on(name, listener);
+          return () => {
+            bus.off(name, listener);
+          };
+        },
+        emit: (name: string, value: unknown) => {
+          bus.emit(name, value);
+        },
+      },
+      on: (name: string, handler: (event?: any) => unknown) => {
+        hooks.set(name, handler);
+      },
+      appendEntry: (kind: string, value: unknown) =>
+        manager.appendCustomEntry(kind, value),
+    } as unknown as import("@earendil-works/pi-coding-agent").ExtensionAPI);
+    bus.emit("subagents:created", { id: "a" });
+    bus.emit("subagents:completed", { id: "a" });
+    manager.appendCustomEntry("subagents:record", {
+      id: "a",
+      status: "completed",
+    });
+    expect(requests).toHaveLength(0);
+    hooks.get("tool_call")!({
+      toolCallId: "get",
+      toolName: "get_subagent_result",
+      input: { agent_id: "a" },
+    });
+    hooks.get("tool_result")!({
+      toolCallId: "get",
+      toolName: "get_subagent_result",
+      isError: false,
+      content: content("An unrelated report format with no status header"),
+    });
+    expect(requests).toHaveLength(1);
+    expect(activity.ready(true)).toBe(success);
+    expect(new AssistantActivity(() => manager).ready(true)).toBe(success);
+    hooks.get("session_shutdown")!();
+    // Only the fake upstream listener remains; no missed synchronous replies leak.
+    expect(bus.eventNames()).toEqual(["subagents:rpc:consume"]);
+  },
+);
+it("reconstructs a resumed background run from native structured entries after an older receipt", () => {
+  const { manager } = fixture();
+  manager.appendCustomEntry("evoresearch-subagent-consumed", {
+    id: "a",
+    finished: true,
+  });
+  manager.appendMessage({
+    role: "assistant",
+    content: [
+      {
+        type: "toolCall",
+        id: "resume",
+        name: "Agent",
+        arguments: { resume: "a" },
+      },
+    ],
+    api: "openai-responses",
+    provider: "test",
+    model: "test",
+    timestamp: Date.now(),
+    stopReason: "toolUse",
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+  });
+  manager.appendMessage({
+    role: "toolResult",
+    toolName: "Agent",
+    toolCallId: "resume",
+    content: [],
+    details: { agentId: "a", status: "background" },
+    isError: false,
+    timestamp: Date.now(),
+  });
+  expect(new AssistantActivity(() => manager).ready(true)).toBe(false);
+  manager.appendCustomEntry("subagents:record", {
+    id: "a",
+    status: "completed",
+  });
+  manager.appendCustomMessageEntry("subagent-notification", "Result", true, {
+    id: "a",
+    status: "completed",
+  });
+  expect(new AssistantActivity(() => manager).ready(true)).toBe(true);
+});
+it("records delivery during stop without settling before cleanup and restores that distinction", () => {
+  const { activity, manager } = fixture();
+  manager.appendMessage({
+    role: "toolResult",
+    toolName: "Agent",
+    toolCallId: "spawn",
+    content: [],
+    details: { agentId: "a", status: "background" },
+    isError: false,
+    timestamp: Date.now(),
+  });
+  activity.lifecycle("started", { id: "a" });
+  activity.rpcAccepted("stop", "a");
+  activity.rpcAccepted("consume", "a");
+  expect(activity.ready(true)).toBe(false);
+  expect(new AssistantActivity(() => manager).ready(true)).toBe(false);
+  activity.lifecycle("failed", { id: "a" });
+  manager.appendCustomEntry("subagents:record", { id: "a", status: "stopped" });
+  expect(activity.ready(true)).toBe(true);
+  expect(new AssistantActivity(() => manager).ready(true)).toBe(true);
+});
+it.each(["stop", "consume"] as const)(
+  "persists externally confirmed %s so restart does not wait for a cancelled notification",
+  (method) => {
+    const { activity, manager } = fixture();
+    manager.appendMessage({
+      role: "toolResult",
+      toolName: "Agent",
+      toolCallId: "spawn",
+      content: [],
+      details: { agentId: "a", status: "background" },
+      isError: false,
+      timestamp: Date.now(),
+    });
+    activity.lifecycle("created", { id: "a" });
+    if (method === "consume") {
+      activity.lifecycle("started", { id: "a" });
+      activity.lifecycle("completed", { id: "a" });
+      manager.appendCustomEntry("subagents:record", {
+        id: "a",
+        status: "completed",
+      });
+    }
+    activity.rpcAccepted(method, "a");
+    expect(activity.ready(true)).toBe(true);
+    expect(new AssistantActivity(() => manager).ready(true)).toBe(true);
+  },
+);

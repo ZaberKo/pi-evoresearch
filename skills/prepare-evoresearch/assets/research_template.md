@@ -1,10 +1,12 @@
 ---
 repo: "Absolute path to the target Git repository"
-base_commit: "Full commit ID of the prepared and validated project code"
-max_workers: null     # Set only when a simultaneous Worker limit is specified.
-max_proposals: null   # Set only when a total proposal budget is specified.
-max_walltime: null    # Set only when a time budget is specified, e.g. 12h or 1h30min.
-# Optional limits: omit or use null to disable; configured limits use OR.
+base_branch: "evo-baseline- followed by the original project HEAD's first seven hexadecimal characters"
+max_workers: null                  # Simultaneous Workers; further proposals wait for capacity.
+max_proposals: null                # Total accepted proposals; reaching it pauses dispatch.
+max_walltime: null                 # Time budget since first start, e.g. 12h or 1h30min; reaching it pauses dispatch.
+max_parallel_evaluations: null     # Formal experiments running at once; others queue.
+evaluation_timeout_seconds: null   # Kills one formal experiment after this execution time.
+# Set limits only when specified; omit or use null to disable.
 ---
 
 # Short title describing the concrete research task
@@ -25,34 +27,31 @@ Describe how the Researcher should develop proposals: the balance between explor
 
 ### Primary objectives
 
-Write one bullet per objective with its output key in backticks and whether to minimize or maximize it.
+Describe each objective in a bullet, including its output key in backticks, its optimization direction and how it is measured. The Research spec declares the same key in `directions` and in both schemas.
 
 ### Auxiliary observables
 
-Write one bullet per additional measurement or observation with its output key in backticks. Omit this subsection when none are needed.
+Write one bullet per additional measurement or observation with its output key in backticks and what it tells the reader; for numeric observations, say whether lower or higher is preferable and record the same in the spec's `directions`. Omit this subsection when none are needed.
 
 ## Modification scope
 
-- List each permission and each fixed boundary as its own item, stating "may edit" or "do not modify" with the repository-relative paths or globs in backticks; include write access to `evo-*/**` for Worker records.
+- List each permission and each fixed boundary as its own item, using clear language and repository-relative paths or globs: which candidate files may change, which measurement helpers, scoring rules and comparison conditions stay fixed, and what a proposal must not do. The Reviewer enforces these rules; the runtime only protects research state and inherited records.
 
 ## Evaluation
 
 ### Method
 
-Describe the prepared evaluation API, where it lives and how to call it, the fixed comparison conditions (data, splits, seeds, training budget, required repetitions), and how raw measurements within one run become metric values. Explain how to rerun the smoke check separately from the formal experiment.
+Describe the prepared evaluation API, where it lives and how to call it, the fixed comparison conditions (data, splits, seeds, training budget, required repetitions), and how raw measurements within one run become metric values.
 
-Full experiment command:
-```sh
-Shell command that runs the prepared CLI and passes "$EVORESEARCH_OUTPUT_DIR" as its output directory
-```
+Give the full-evaluation command with its output-directory argument shown as the Worker's run directory (for example `--output-dir evo-<worker-id>/run-<n>`), and the cheaper verification command Workers may use to check the interface before a formal run.
 
 ### Outputs
 
-State that the command writes `metrics.json` into `EVORESEARCH_OUTPUT_DIR` with a `primary` object holding the declared objective keys and an `auxiliary` object holding the declared observations, and name other evidence written there (logs, checkpoints, raw samples).
+Name the evidence the command writes beside `metrics.json` (logs, checkpoints, raw samples) and anything Workers should inspect after a run.
 
 ### Inputs and environment
 
-Record required data, dependency setup, activation commands or environment variables when the experiment needs them. Omit otherwise.
+Record the fixed inputs (paths and how a fresh worktree obtains them), dependency setup, activation commands and environment variables the experiment needs, as ordinary shell instructions the Worker runs before implementation. Omit this subsection when nothing is needed.
 
 ### Resources and coordination
 

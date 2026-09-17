@@ -1,118 +1,96 @@
-# 本地安装与调试
+# 安装、更新与开发
 
-日常准备、运行和查看研究见[使用指南](USAGE.md)；本页说明本地安装、源码更新与调试。
+日常使用见[使用指南](USAGE.md)。本项目需要 Node.js 22.19+、Git、pnpm，以及已配置模型的 Pi；JavaScript/TypeScript 开发统一使用 pnpm。
 
-Pi 不需要单独开启“开发者模式”。把本地包目录加入 Pi 配置即可，Pi直接读取这个目录，不复制源码。默认写用户配置；在目标项目里加 `-l` 则只写该项目配置。[官方包文档](https://github.com/earendil-works/pi/blob/v0.85.1/packages/coding-agent/docs/packages.md#local-paths)
+## 本地安装
+
+在插件仓库执行，将下列路径替换为实际绝对路径：
 
 ```sh
-cd /home/zaber/workspace/pi-evoresearch
+cd /absolute/path/to/pi-evoresearch
 pnpm install
 pnpm build
-pi install /home/zaber/workspace/pi-evoresearch
+pi install /absolute/path/to/pi-evoresearch
 pi list
 ```
 
-以上在插件仓库执行；本机需要Node.js 22.19+、pnpm、Git和已安装的Pi。`pnpm install`安装本框架及pi-subagents依赖，研究角色会加载依赖中的pi-subagents；无需再为研究角色单独安装一份。`pi list`应列出这个本地目录。
+Pi 不需要单独开启开发者模式，本地安装直接引用该目录，只安装一次即可。当前完整研究流程需要上述用户级安装，不使用 `-l`：Researcher 和 Subagent 会从各自工作目录发现桥接扩展，仅项目根的 `.pi/settings.json` 安装声明不会传到这些目录。`pi install -l` 可以让外层命令加载，但不能保证内部 Explore 可用。
 
-只需安装一次；源码仍在原仓库，修改后不用重复安装。若只想对单个项目启用，在用户项目根目录执行 `pi install -l /home/zaber/workspace/pi-evoresearch`，不要同时重复配置两种来源。
+随后在要优化的项目根目录启动 Pi，执行 `/evoresearch help`，并检查 `/skill:prepare-evoresearch` 可以补全。安装本包会带上研究角色需要的 pi-subagents，不要求用户再单独安装一份。
 
-然后在**要优化的用户项目根目录**启动Pi（下列路径替换为实际路径）：
+若资源缺失：用 `pi list` 检查安装目录、`pi config` 检查资源是否启用，确认构建生成了 `dist/host.js`，查看 Pi 的加载错误。项目安装可能需要按 Pi 提示信任项目。
+
+包内 skill 在 `skills/prepare-evoresearch/SKILL.md`，由 `package.json` 的 `pi.skills` 声明；不是放进 extensions。用户独立 skill 的路径才是 `.pi/skills/` 或 `~/.pi/agent/skills/`。Pi 的公开说明见[本地包](https://github.com/earendil-works/pi/blob/v0.85.1/packages/coding-agent/docs/packages.md#local-paths)和[扩展](https://github.com/earendil-works/pi/blob/v0.85.1/packages/coding-agent/docs/extensions.md)。
+
+## 命令含义
+
+| 命令 | 做什么 |
+|---|---|
+| `pnpm install` | 安装依赖；已有锁文件的可复现安装用 `--frozen-lockfile` |
+| `pnpm build:runtime` | 编译扩展后端 TypeScript，并复制英文角色 prompt；执行一次后结束，不监控文件 |
+| `pnpm build:web` | 构建浏览器页面到 `dist/web`；执行一次后结束 |
+| `pnpm build` | 顺序构建 runtime 和 web |
+| `pnpm dev:fixtures` | 同时启动临时演示 API 和 Vite，脱离 Pi 开发网页，不调用模型 |
+| `pnpm dev:web` | 仅启动 Vite，用于连接已有研究 API |
+| `pnpm check` | 检查运行时与网页 TypeScript |
+| `pnpm test` / `test:ui` / `test:browser` | 核心、图表单元、浏览器测试；范围见[测试](TESTING.md) |
+| `pnpm check:pack` | 构建打包并在干净 pnpm 项目验证安装与资源发现 |
+
+命令名中的 `:runtime`、`:web` 只是 scripts 的命名，分别表示 Pi 中运行的部分和浏览器部分。
+
+## 修改与更新
+
+本地目录不变就不需重新 `pi install`。运行时代码变更后，应正常退出持有研究的 Pi，再构建并启动：
 
 ```sh
-cd /absolute/path/to/your-project
-pi
-```
-
-在Pi普通输入框执行 `/evoresearch help`，应能看到命令说明；输入 `/skill:prepare-evoresearch` 时应能补全。确认加载无需发送研究任务。真正准备项目时再执行该skill，它会修改项目并commit；开始研究另用 `/evoresearch check research.md` 和 `/evoresearch start research.md`。
-
-若命令或skill缺失，先用 `pi list` 检查目录，再用 `pi config` 检查资源是否启用（项目安装用 `pi config -l`）；确认已构建 `dist/host.js`，并查看Pi启动时的扩展加载错误。项目安装还需按Pi提示信任该项目。
-
-包内skill的路径是 `skills/prepare-evoresearch/SKILL.md`，由 `package.json` 的 `pi.skills: ["./skills"]` 声明。它是包资源，不必搬到 `extensions/`。直接放在用户项目中的skill才使用 `.pi/skills/`，全局独立skill使用 `~/.pi/agent/skills/`。[Pi skill文档](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md)
-
-## 修改后构建与更新
-
-更新本地源码后，按以下顺序操作。先在Pi面板按Esc回到普通输入框，用 `/quit` 正常退出持有研究的Pi；然后在终端运行：
-
-```sh
-cd /home/zaber/workspace/pi-evoresearch
-pnpm install --frozen-lockfile
+pnpm install --frozen-lockfile   # 依赖未变时可省略
 pnpm check
 pnpm build
-cd /absolute/path/to/your-project
-pi
 ```
 
-依赖未变时可省略install；构建成功后才重新启动Pi。安装目录没有变化就不需要再次 `pi install`，也不用 `pi update` 更新本地源码。已有研究可先用 `/evoresearch attach` 列出ID，再用 `/evoresearch attach <research-id>` 连接；中断的Worker需要检查处理，attach不会自动续跑训练。
+退出 Pi 会中断它持有的研究。重启后用 `/evoresearch attach` 找到 ID，再 attach；恢复不会自动续跑已中断训练。
 
-普通TypeScript扩展可由Pi加载，自动发现/配置中的资源支持 `/reload`。[官方扩展文档](https://github.com/earendil-works/pi/blob/v0.85.1/packages/coding-agent/docs/extensions.md)
+入口 `extensions/evoresearch.ts` 导入编译后的 `dist/host.js`。`/reload` 不会编译，也不能替换已在运行的 Supervisor 或保证清除 ESM 缓存；它不是 runtime 热升级。不要在重要实验运行中替换运行时代码。
 
-本项目入口 `extensions/evoresearch.ts` 动态导入 `dist/host.js`，因此：
+仅改网页时，运行 `pnpm build:web`，刷新已由 `/evoresearch dashboard` 打开的浏览器即可；不用重新安装或启动 Vite。开发网页的自动更新则用下节命令。
 
-- 改 `src/` 后先运行 `pnpm build:runtime`；修改网页运行 `pnpm build:web`，全部构建用 `pnpm build`。
-- TypeScript连续编译可用 `pnpm exec tsc -p tsconfig.build.json --watch`；修改角色Markdown后需再运行 `pnpm build:runtime`，复制更新后的prompt。网页开发用 `pnpm dev:web`。
-- `/reload`不编译源码，也不能保证清掉原生ESM依赖缓存。运行时代码修改后，重新编译并重启Pi最可靠。
-- 退出Pi会停止它持有的研究；不要在重要实验运行中替换编译产物。重新attach恢复记录，不会让已停止的训练自动续跑。
-- `/reload`本身只重载宿主扩展资源、解除旧视图，研究管理对象仍在内存中；它不是研究代码热升级。
-
-快速检查单个入口可用 `pi -e /home/zaber/workspace/pi-evoresearch/extensions/evoresearch.ts`。这不等于安装整个包：完整skill资源及助手对框架桥接扩展的发现应使用上面的本地包安装方式。
+连续编译 TypeScript 可用 `pnpm exec tsc -p tsconfig.build.json --watch`；它不复制 Markdown prompt，改 prompt 后仍需 `pnpm build:runtime`。单入口排错可用 `pi -e /absolute/path/to/pi-evoresearch/extensions/evoresearch.ts`，但完整 skill 和桥接资源发现应以包安装验证。
 
 ## 网页调试
 
-在插件仓库运行一个命令：
+最简单的方式是在插件仓库执行：
 
 ```sh
 pnpm dev:fixtures
 ```
 
-它同时启动演示数据服务和Vite，无需启动Pi、构建网页或再运行 `pnpm dev:web`。服务就绪后打印一个带认证信息的完整链接，直接打开；网页代码修改后自动更新，Ctrl+C同时关闭两个服务。演示数据只存在临时目录，不调用模型、不训练。
+一个命令启动演示数据 API 和 Vite，打印带认证 fragment 的完整链接。按这个链接打开，前端改动自动更新，Ctrl+C 关闭两个服务。数据位于临时目录，不连接真实研究，也不执行训练。
 
-默认尝试5173端口，占用时自动选其他端口；始终使用本次打印的链接。开发认证允许该端口的127.0.0.1和localhost，重启命令后需使用新链接。只打开不带token的根地址不能建立首次认证。
+默认尝试 5173 端口，占用时换端口；不要自行猜地址。首次只打开不带 token 的根地址会缺少认证，重启服务后需使用新链接。
 
-`pnpm dev:web`保留给连接已有真实研究的前端调试，只启动Vite；连接方式见[WEB_STACK](WEB_STACK.md)。正常研究的dashboard仍由Supervisor提供，与这个演示命令无关。
+连接真实研究开发页面时：
 
-## Windows运行
+1. 启动持有研究的 Pi 时设置 `EVORESEARCH_DEV_ORIGIN=http://127.0.0.1:5173`。
+2. 从 `/evoresearch dashboard` 取得服务地址和认证 fragment。
+3. 在插件仓库执行 `EVORESEARCH_SERVER=http://127.0.0.1:<实际端口> pnpm dev:web`。
+4. 打开 Vite 的地址，并在其后附上同一个 `/#token=…`。若 Vite 换了端口，允许的 Origin 也必须一致。
 
-Windows使用Pi可发现的Git Bash或 `shellPath` 配置，并用系统PowerShell读取进程创建时间。启动、普通执行、取消和超时走best-effort路径；退出时尝试用 `taskkill /T /F` 清理进程树。强杀以及shell结束后仍独立存活的后代可能残留，Job Objects尚未实现。当前通过模拟Windows分支和真实Bash回归，仍需Windows真机验收。
+Vite 代理 `/api` 到 Supervisor；生产使用时 HTTP 服务直接提供预构建页面、API 和 SSE，不需要这套开发代理。
 
-## 断点调试
+## 断点与依赖
 
-需要断点时，可以直接用Node inspector启动项目固定版本的Pi，在目标项目目录执行：
-
-```sh
-node --inspect-brk=127.0.0.1:9229 /home/zaber/workspace/pi-evoresearch/node_modules/@earendil-works/pi-coding-agent/dist/cli.js
-```
-
-随后用编辑器的Node Attach连接9229端口并继续运行。构建已生成source map，可在本项目src中设置断点；这条命令调试的是项目Pi 0.85.1。普通开发无需开启inspector。[Node调试文档](https://nodejs.org/en/learn/getting-started/debugging)
-
-## 以前没有全局 Pi，为什么仍能测试
-
-既有TUI测试通过Python PTY直接启动项目依赖里的 `node_modules/@earendil-works/pi-coding-agent/dist/cli.js`，不查PATH，也不要求全局安装。它是真实Pi终端，验证面板切换、退出及普通宿主插件共存；使用offline模式，不调用真实LLM或运行训练。
-
-当前项目锁定Pi **0.85.1**；全局Pi可能独立更新。在插件仓库分别检查实际版本：
+可在目标项目目录用 Node inspector 启动项目固定版本的 Pi：
 
 ```sh
-pnpm exec pi --version
-pi --version
+node --inspect-brk=127.0.0.1:9229 /absolute/path/to/pi-evoresearch/node_modules/@earendil-works/pi-coding-agent/dist/cli.js
 ```
 
-原先项目Pi 0.84.2和全局0.85.1均跑过真实PTY检查；2026-09-14项目SDK也已升级到0.85.1。PTY检查不调用真实LLM，不代表所有插件UI兼容。测试可用`EVORESEARCH_TEST_PI_CLI`指定另一CLI入口；完整范围见[TESTING](TESTING.md)。
+编辑器通过 Node Attach 连接 9229，继续运行；构建包含 source map，可在 `src` 设置断点。普通开发无需 inspector。
 
-## 验证命令
+项目锁定 Pi 0.85.1 和 pi-subagents 0.19.0；全局 Pi 可独立更新。分别用 `pnpm exec pi --version` 和 `pi --version` 查看。更新依赖需保留精确版本和锁文件，并运行[测试](TESTING.md)中的集成检查；用户其他项目的插件配置不随本包变更。
 
-```sh
-pnpm check
-pnpm test
-pnpm test:ui
-pnpm test:browser
-pnpm check:pack
-```
+`web/` 是内部 pnpm 子项目，共用根锁文件；`tmp/` 中的参考仓库不进入 workspace 或发行包。
 
-测试使用临时仓库、Pi目录及本地测试provider，不需要消费付费API。TUI PTY测试需要Python 3；网页开发与浏览器测试见[WEB_STACK](WEB_STACK.md)。
+## 平台
 
-## 更新 Pi 依赖
-
-更新时使用当前最新发布版，通过检查后保留精确版本和锁文件，保证安装可复现：
-
-```sh
-pnpm add --save-exact @earendil-works/pi-ai@latest @earendil-works/pi-coding-agent@latest @earendil-works/pi-tui@latest @tintinweb/pi-subagents@latest
-```
+Linux/WSL 已有真实 shell 和 PTY 测试。macOS 有进程看护实现，仍需真机验证。Windows 使用 Pi 可发现的 Git Bash/配置 shell，以及 PowerShell 进程身份检查，退出尝试 `taskkill /T /F`。允许 best-effort 运行；强杀和逃离的后代可能残留，Job Objects 与 Windows 真机验证尚未完成。

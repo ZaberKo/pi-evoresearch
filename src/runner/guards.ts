@@ -8,7 +8,6 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Role, Research, Worker } from "../protocol/index.js";
 import { safePath } from "../git.js";
-import { isAllowedPath } from "../task/scope.js";
 import { inside, errorMessage } from "../util.js";
 import { probeChildBridgeDiscovery } from "../delegation/capabilities.js";
 
@@ -199,19 +198,18 @@ export function roleGuard(
           );
           const rel = relative(current.worktree, path).split(sep).join("/");
           const ownRecord = rel.startsWith(current.record_directory + "/");
-          if (!isAllowedPath(rel, research.task.scope))
-            throw new Error("Edit is outside task scope: " + rel);
-          if (/^evo-[a-z2-7]{12}\//.test(rel) && !ownRecord)
+          if (rel.startsWith(".evoresearch/"))
+            throw new Error("Research state cannot be edited");
+          if (
+            /^evo-(?:[a-z2-7]{12}|baseline-[0-9a-f]{7})\//.test(rel) &&
+            !ownRecord
+          )
             throw new Error("Ancestor records are immutable");
         }
       }
       if (event.toolName === "bash") {
-        const command = String(
-          (event.input as { command?: string }).command ?? "",
-        ).trim();
         const full =
-          command.startsWith("# evoresearch: full\n") ||
-          command === research.task.evaluation.command.trim();
+          (event.input as { evaluation?: boolean }).evaluation === true;
         if (full && (role !== "worker" || helper))
           throw new Error(
             "The owning Worker must execute the formal experiment through its ordinary tracked bash tool.",

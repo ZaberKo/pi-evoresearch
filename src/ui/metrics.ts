@@ -1,10 +1,9 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
-import type { TaskSpec, Worker } from "../protocol/index.js";
+import type { TaskSpec, Metrics } from "../protocol/index.js";
 
 function metricValue(value: unknown): string {
   if (
     value === undefined ||
-    value === null ||
     (typeof value === "number" && !Number.isFinite(value))
   )
     return "Not measured";
@@ -14,7 +13,7 @@ function metricValue(value: unknown): string {
 
 /** Full values belong in the inspector; only the population overview rounds. */
 export function workerMetrics(
-  worker: Worker,
+  worker: { metrics: Metrics | null },
   task: TaskSpec,
   width = 70,
 ): string[] {
@@ -57,14 +56,24 @@ export function workerMetrics(
     ...section(
       "Auxiliary observables",
       (task.auxiliary ?? []).map((o) => [
-        o.key,
-        worker.metrics?.auxiliary[o.key],
+        o.key +
+          (o.direction === "min"
+            ? " ↓ lower is better"
+            : o.direction === "max"
+              ? " ↑ higher is better"
+              : ""),
+        worker.metrics && Object.hasOwn(worker.metrics.auxiliary, o.key)
+          ? worker.metrics.auxiliary[o.key]
+          : undefined,
       ]),
     ),
   ];
 }
 
-export function workerMetricSummary(worker: Worker, task: TaskSpec): string[] {
+export function workerMetricSummary(
+  worker: { metrics: Metrics | null },
+  task: TaskSpec,
+): string[] {
   const compact = (value: unknown) => {
     if (typeof value !== "number" || !Number.isFinite(value)) return "—";
     const rounded = Number(value.toPrecision(6));

@@ -1,5 +1,5 @@
-import type { Snapshot, Worker } from "../../src/protocol";
-import { validWorkers, type RangeFrame } from "./model";
+import type { Snapshot, Metrics } from "../../src/protocol";
+import { resultPoints, type RangeFrame } from "./model";
 
 // Display axes are separate from the objectives used to accept and rank results.
 export interface MetricAxis {
@@ -10,7 +10,7 @@ export interface MetricAxis {
 }
 
 export function metricValue(
-  worker: Worker,
+  worker: { metrics: Metrics | null },
   axis: MetricAxis,
 ): number | undefined {
   const value = worker.metrics?.[axis.source][axis.key];
@@ -21,7 +21,7 @@ export function metricValue(
 
 export function metricAxes(snapshot: Snapshot): MetricAxis[] {
   const task = snapshot.research.task;
-  const accepted = validWorkers(snapshot.workers, task.primary);
+  const accepted = resultPoints(snapshot);
   return [
     ...task.primary.map(
       (o): MetricAxis => ({
@@ -37,6 +37,7 @@ export function metricAxes(snapshot: Snapshot): MetricAxis[] {
           id: "auxiliary:" + o.key,
           key: o.key,
           source: "auxiliary",
+          direction: o.direction,
         }),
       )
       .filter((axis) =>
@@ -55,10 +56,7 @@ export function metricRangesAt(
   const previous = frozen && snapshot.as_of_seq >= frozen.seq ? frozen : null;
   if (previous && axes.every((axis) => axis.id in previous.ranges))
     return previous;
-  const accepted = validWorkers(
-    snapshot.workers,
-    snapshot.research.task.primary,
-  );
+  const accepted = resultPoints(snapshot);
   const ranges = { ...previous?.ranges };
   for (const axis of axes) {
     if (axis.id in ranges) continue;

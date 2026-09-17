@@ -25,6 +25,8 @@ export interface Objective {
 export interface Observation {
   key: string;
   description: string;
+  /** Present for every numeric observation; never used for acceptance or ranking. */
+  direction?: "min" | "max";
 }
 export interface TaskLimits {
   max_workers: number | null;
@@ -37,25 +39,22 @@ export interface TaskLimits {
 export interface TaskSpec {
   path: string;
   raw: string;
+  /** Frozen Research spec; prose is never interpreted as executable policy. */
+  spec: {
+    path: string;
+    raw: string;
+    metrics_schema: Record<string, unknown>;
+    result_schema: Record<string, unknown>;
+  };
   hash: string;
   comparison_hash: string;
   repo: string;
-  base_commit: string;
+  base_branch: string;
   title: string;
   goal: string;
   primary: Objective[];
   auxiliary: Observation[];
-  scope: { allow: string[]; deny: string[]; description: string };
-  evaluation: {
-    command: string;
-    working_directory: string;
-    setup_commands: string[];
-    description: string;
-    pass_environment: string[];
-    inputs: { name: string; path: string; fingerprint?: string }[];
-  };
   limits: TaskLimits;
-  hypervolume_reference?: Record<string, number>;
 }
 export interface RoleConfig {
   model?: string;
@@ -91,10 +90,19 @@ export interface DispatchSource {
   assignment_hash: string;
   config: FrameworkConfig;
 }
+export interface Baseline {
+  branch: string;
+  commit: string;
+  directory: string;
+  report_path: string;
+  metrics: Metrics;
+  selected_runs: number[];
+}
 export interface Research {
   research_id: string;
   directory: string;
   task: TaskSpec;
+  baseline: Baseline;
   config: ResolvedConfig;
   status: ResearchStatus;
   pause_reason: "user" | "budget" | null;
@@ -160,8 +168,8 @@ export interface Review {
   candidate_commit: string;
   code_hash: string;
   verdict: "pass" | "repair_required" | "needs_decision";
+  /** Reviewer's Markdown findings following the verdict line. */
   feedback: string;
-  evidence: string[];
   session: SessionRef | null;
   created_at: number;
 }
@@ -210,6 +218,8 @@ export interface ResearchEvent {
   };
 }
 export interface Snapshot {
+  /** Live-only admission order; omitted from fixed-sequence history. */
+  evaluation_queue?: string[];
   research: Research;
   workers: Worker[];
   reviews: Review[];

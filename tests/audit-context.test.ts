@@ -1,3 +1,4 @@
+import { researchSpecFixture } from "../src/dev/fixture-spec.js";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   mkdtempSync,
@@ -99,25 +100,14 @@ describe("independent context and role-boundary regressions", () => {
       expect(blocked).toMatchObject({ block: true });
     },
   );
-  it("requires nonblank evidence for a passing review", () => {
-    expect(() =>
-      parseReview(
-        JSON.stringify({
-          verdict: "pass",
-          feedback: "Candidate looks correct",
-          evidence: ["  "],
-        }),
-      ),
-    ).toThrow("invalid verdict");
+  it("requires findings after the verdict line of a passing review", () => {
+    expect(() => parseReview("Verdict: pass\n\n  ")).toThrow(
+      "empty findings",
+    );
     expect(
-      parseReview(
-        JSON.stringify({
-          verdict: "pass",
-          feedback: "Candidate matches assignment",
-          evidence: ["model.py:12"],
-        }),
-      ).evidence,
-    ).toEqual(["model.py:12"]);
+      parseReview("Verdict: pass\n\nCandidate matches assignment: model.py:12")
+        .feedback,
+    ).toBe("Candidate matches assignment: model.py:12");
   });
   it("rejects unclosed source interactions and orphan results using native session entries", () => {
     const root = directory(),
@@ -198,7 +188,7 @@ describe("independent context and role-boundary regressions", () => {
         configRoot: root,
         agentDir,
         config,
-        task: { raw: "# Task" } as TaskSpec,
+        task: { spec: researchSpecFixture(), raw: "# Task" } as TaskSpec,
         initialPrompt: "Research",
         sessionRef: reference(parent),
         modelRuntime: runtime,
@@ -299,7 +289,7 @@ describe("independent context and role-boundary regressions", () => {
       configRoot: root,
       agentDir,
       config,
-      task: { raw: "# Task" } as TaskSpec,
+      task: { spec: researchSpecFixture(), raw: "# Task" } as TaskSpec,
       initialPrompt: "Research",
       sessionRef: reference(parent),
       modelRuntime: runtime,

@@ -6,18 +6,19 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type {
   Research,
   Snapshot,
-  TaskSpec,
   ResolvedConfig,
   RoleConfig,
 } from "./protocol/index.js";
 import { Store } from "./store/index.js";
+import {
+  assertBaselineUnchanged,
+  checkBaseline,
+} from "./evaluation/baseline.js";
 import { parseTask } from "./task/index.js";
 import { resolveConfig, parseConfig } from "./config/index.js";
 import { ensureExclude, git, safePath } from "./git.js";
 import { atomicWrite, id, processIdentity, fail } from "./util.js";
 import { probeChildBridgeDiscovery } from "./delegation/capabilities.js";
-import { isAllowedPath } from "./task/scope.js";
-import { verifyInputs } from "./evaluation/inputs.js";
 import { ensureOwnedResearch } from "./supervisor/embedded.js";
 export interface Connection {
   research: Research;
@@ -27,26 +28,11 @@ export interface Connection {
 export function statePath() {
   return join(getAgentDir(), "evoresearch", "state.sqlite");
 }
-export async function checkTask(path: string): Promise<TaskSpec> {
+export async function checkTask(path: string) {
   const task = await parseTask(resolve(path));
-  for (const record of [
-    "assignment.md",
-    "report.md",
-    "result.json",
-    "run-1/metrics.json",
-    "run-1/execution.log",
-    "run-2/metrics.json",
-    "run-2/execution.log",
-  ]) {
-    if (!isAllowedPath("evo-abcdefghijkl/" + record, task.scope))
-      fail(
-        "Modification scope must allow each Worker assignment, report and execution records (normally evo-*/**): " +
-          record,
-      );
-  }
   await resolveConfig(task.repo, getAgentDir());
-  await verifyInputs(task);
-  return task;
+  const baseline = await checkBaseline(task);
+  return { ...task, baseline };
 }
 export function listResearches(): Research[] {
   const store = new Store(statePath());
@@ -172,8 +158,7 @@ export async function startResearch(
   defaults?: RoleConfig,
 ): Promise<Connection> {
   if (defaults) parseConfig({ roles: { researcher: defaults } });
-  const task = await checkTask(path),
-    inputFingerprints = await verifyInputs(task);
+  const { baseline, ...task } = await checkTask(path);
   const entry = fileURLToPath(
     new URL("../extensions/evoresearch.ts", import.meta.url),
   );
@@ -181,8 +166,9 @@ export async function startResearch(
   if (!bridge.available)
     fail(bridge.reason ?? "Required pi-subagents bridge is not discoverable");
   // Store explicit role choices separately from the live Pi selection.
-  const readConfig = await resolveConfig(task.repo, getAgentDir()),
-    store = new Store(statePath());
+  const readConfig = await resolveConfig(task.repo, getAgentDir());
+  await assertBaselineUnchanged(task, baseline.commit);
+  const store = new Store(statePath());
   let directory: string | undefined;
   try {
     await ensureExclude(task.repo);
@@ -202,6 +188,7 @@ export async function startResearch(
       research_id: researchId,
       directory,
       task,
+      baseline,
       config: readConfig,
       ...(defaults ? { launch_defaults: structuredClone(defaults) } : {}),
       status: "running",
@@ -228,7 +215,6 @@ export async function startResearch(
           readConfig,
           store.setting<number>("llm_limit")!,
         );
-        store.setSetting("inputs:" + researchId, inputFingerprints);
       });
     } catch (error) {
       await rm(directory, { recursive: true, force: true });
@@ -300,8 +286,9 @@ export async function get<T>(connection: Connection, path: string): Promise<T> {
   });
   const value = await response.json();
   if (!response.ok)
-    throw new Error(
-      (value as { error?: string }).error ?? "API request failed",
+    throw Object.assign(
+      new Error((value as { error?: string }).error ?? "API request failed"),
+      { code: (value as { code?: string }).code ?? "internal_error" },
     );
   return value as T;
 }
@@ -329,7 +316,7 @@ export async function command(
   connection: Connection,
   name: string,
   args: Record<string, unknown> = {},
-): Promise<unknown> {
+): Promise<{ commit_seq: number }> {
   localAddress(connection.address);
   const response = await fetch(connection.address + "/api/commands", {
     method: "POST",
@@ -347,7 +334,10 @@ export async function command(
   });
   const value = await response.json();
   if (!response.ok)
-    throw new Error((value as { error?: string }).error ?? "Command failed");
+    throw Object.assign(
+      new Error((value as { error?: string }).error ?? "Command failed"),
+      { code: (value as { code?: string }).code ?? "internal_error" },
+    );
   return value;
 }
 export function dashboardUrl(connection: Connection) {
@@ -409,63 +399,15 @@ export async function reloadConfig(connection: Connection, global = false) {
     store.close();
   }
 }
-export async function updateBudget(connection: Connection, path: string) {
-  const task = await checkTask(path),
-    store = new Store(statePath());
-  try {
-    administrator(store, connection);
-    const research = store.getResearch(connection.research.research_id);
-    if (
-      task.repo !== research.task.repo ||
-      task.comparison_hash !== research.task.comparison_hash
-    )
-      fail(
-        "Budget update must preserve the repository, seed, objectives, proposal strategy, scope and evaluation protocol. Start a new research for other changes.",
-      );
-    return store.mutate(research.research_id, "budget_updated", (m) => {
-      const before = structuredClone(m.research.limits),
-        source = {
-          path: task.path,
-          hash: task.hash,
-          raw: task.raw,
-          comparison_hash: task.comparison_hash,
-        };
-      m.research.limits = task.limits;
-      store.setSetting(
-        "budget_source:" +
-          research.research_id +
-          ":" +
-          (m.research.state_seq + 1),
-        source,
-      );
-      store.saveMessage(m, {
-        message_id: id(),
-        research_id: research.research_id,
-        role: "researcher",
-        worker_id: null,
-        kind: "budget_updated",
-        text:
-          "Task limits explicitly updated from " +
-          task.path +
-          " (sha256:" +
-          task.hash +
-          ").\nBefore: " +
-          JSON.stringify(before) +
-          "\nNow: " +
-          JSON.stringify(task.limits) +
-          "\nExisting pause state and used budgets are unchanged.",
-        mode: "queue",
-        created_at: Date.now(),
-        acknowledged_at: null,
-        metadata: { source_path: task.path, source_hash: task.hash },
-      });
-      return {
-        limits: task.limits,
-        source_path: task.path,
-        source_hash: task.hash,
-      };
-    });
-  } finally {
-    store.close();
-  }
+export async function resumeResearch(connection: Connection, path?: string) {
+  const task = path ? await parseTask(resolve(path)) : undefined;
+  return command(
+    connection,
+    "resume",
+    task
+      ? {
+          task: { raw: task.raw, path: task.path, spec: task.spec.raw },
+        }
+      : {},
+  );
 }

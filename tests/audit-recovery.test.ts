@@ -1,3 +1,8 @@
+import {
+  researchSpecFixture,
+  researchSpecDocument,
+} from "../src/dev/fixture-spec.js";
+import { baselineFixture } from "./helpers/baseline.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
 import { execFileSync, spawn } from "node:child_process";
@@ -63,7 +68,7 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
       execFileSync("git", ["-C", join(root, "worker"), ...args], {
         encoding: "utf8",
       }).trim();
-    git("init", "--quiet");
+    git("init", "--quiet", "-b", "worker");
     git("config", "user.name", "Audit");
     git("config", "user.email", "audit@example.invalid");
     await writeFile(join(root, "worker", "model.txt"), "evaluated code");
@@ -72,6 +77,7 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     baseCommit = git("rev-parse", "HEAD");
   }
   const research: Research = {
+    baseline: baselineFixture(root, baseCommit),
     research_id: "abcdefghijkl",
     directory: join(root, "research"),
     created_at: Date.now(),
@@ -90,25 +96,17 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     limits,
     config,
     task: {
+      spec: researchSpecFixture({ loss: "min" }, []),
       path: join(root, "research.md"),
       raw: "task",
       hash: "task",
       comparison_hash: "fixed",
       repo: root,
-      base_commit: baseCommit,
+      base_branch: "evo-baseline-" + baseCommit.slice(0, 7),
       title: "Task",
       goal: "Minimize loss",
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [],
-      scope: { allow: ["**"], deny: [], description: "fixture" },
-      evaluation: {
-        command: "true",
-        working_directory: ".",
-        setup_commands: [],
-        description: "fixture",
-        pass_environment: [],
-        inputs: [],
-      },
       limits,
     },
   };
@@ -117,7 +115,7 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     worker_id: "mnopqrstuvwx",
     research_id: research.research_id,
     parent_worker_id: null,
-    parent_commit: research.task.base_commit,
+    parent_commit: research.baseline.commit,
     status: "running",
     assignment: "Proposal",
     assignment_hash: hash("Proposal"),
@@ -158,7 +156,6 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
       code_hash: "code",
       verdict: "pass",
       feedback: "Correct",
-      evidence: [worker.candidate_commit!],
       session: null,
       created_at: Date.now(),
     });
@@ -227,7 +224,7 @@ it("does not let a delayed review request replace an execution already admitted"
     "true",
     "execution",
   );
-  const rejected = expect(review).rejects.toThrow("current state");
+  const rejected = expect(review).rejects.toThrow("status is evaluating");
   pending.resolve({ commit: f.worker.candidate_commit!, code_hash: "code" });
   await rejected;
   expect(
@@ -310,7 +307,7 @@ it("requires a forward, fully closed native tool interaction before completing a
   manager.appendMessage(fauxAssistantMessage("Preparing result"));
   const before = reference(manager);
   const call = fauxToolCall("complete_worker", {
-    report_path: "evo-mnopqrstuvwx/report.md",
+    report: "Measured result on the reviewed code.",
   });
   manager.appendMessage(fauxAssistantMessage(call, { stopReason: "toolUse" }));
   const pending = reference(manager);
@@ -346,7 +343,12 @@ it("requires a forward, fully closed native tool interaction before completing a
     role: "toolResult",
     toolCallId: call.id,
     toolName: "complete_worker",
-    content: [{ type: "text", text: "evo-mnopqrstuvwx/report.md" }],
+    content: [
+      {
+        type: "text",
+        text: JSON.stringify({ report_path: "evo-mnopqrstuvwx/report.md" }),
+      },
+    ],
     isError: false,
     timestamp: Date.now(),
   });
@@ -372,6 +374,7 @@ it("freezes the first submitted report while its native tool result is still clo
   await expect(
     f.supervisor.service.complete(
       f.worker.worker_id,
+      "Replacement report",
       {
         path: "session",
         session_id: "session",
@@ -380,7 +383,7 @@ it("freezes the first submitted report while its native tool result is still clo
       },
       "replacement",
     ),
-  ).rejects.toThrow("already submitted a result");
+  ).rejects.toThrow("result recorded: true");
   expect(
     f.store.worker(f.research.research_id, f.worker.worker_id).report_path,
   ).toBe("evo-mnopqrstuvwx/report.md");
@@ -417,15 +420,15 @@ it("rejects a report commit whose code changed after the evaluated candidate was
     join(f.worker.worktree, f.worker.record_directory, "assignment.md"),
     f.worker.assignment,
   );
-  await writeFile(
-    join(f.worker.worktree, reportPath),
-    "Success on evaluated code",
-  );
   const metrics = { primary: { loss: 1 }, auxiliary: {} };
   const output = join(f.worker.worktree, f.worker.record_directory, "run-1");
   await writeFile(join(output, "metrics.json"), JSON.stringify(metrics));
+  await writeFile(
+    join(f.worker.worktree, f.worker.record_directory, "result.json"),
+    JSON.stringify({ ...metrics, selected_runs: [1] }),
+  );
   git("add", ".");
-  git("commit", "--quiet", "-m", "report");
+  git("commit", "--quiet", "-m", "measured result");
   f.store.mutate(f.research.research_id, "prepared", (m) => {
     m.research.task.repo = f.worker.worktree;
     f.store.saveWorker(m, {
@@ -434,7 +437,17 @@ it("rejects a report commit whose code changed after the evaluated candidate was
     });
   });
   const candidate = await f.supervisor.service.candidate(f.worker.worker_id);
-  f.store.mutate(f.research.research_id, "measured", (m) =>
+  f.store.mutate(f.research.research_id, "measured", (m) => {
+    f.store.saveReview(m, {
+      ...f.store.reviews(f.research.research_id, f.worker.worker_id).at(-1)!,
+      candidate_commit: candidate.commit,
+      code_hash: candidate.code_hash,
+    });
+    f.store.saveWorker(m, {
+      ...f.store.worker(f.research.research_id, f.worker.worker_id),
+      candidate_commit: candidate.commit,
+      code_hash: candidate.code_hash,
+    });
     f.store.saveEvaluation(m, {
       evaluation_id: "measured",
       research_id: f.research.research_id,
@@ -453,13 +466,14 @@ it("rejects a report commit whose code changed after the evaluated candidate was
       metrics,
       log_path: join(output, "execution.log"),
       error: null,
-    }),
-  );
+    });
+  });
+  let edits = 0;
   vi.spyOn(f.supervisor.service, "candidate").mockImplementation(async () => {
     // A helper/user commit lands in the async interval between candidate and report reads.
     await writeFile(
       join(f.worker.worktree, "model.txt"),
-      "different unmeasured code",
+      "different unmeasured code " + ++edits,
     );
     git("add", "model.txt");
     git("commit", "--quiet", "-m", "concurrent code change");
@@ -468,6 +482,7 @@ it("rejects a report commit whose code changed after the evaluated candidate was
   await expect(
     f.supervisor.service.complete(
       f.worker.worker_id,
+      "Success on evaluated code",
       {
         path: "native",
         session_id: "session",

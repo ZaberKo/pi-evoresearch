@@ -1,16 +1,16 @@
 # pi-evoresearch
 
-A Pi extension for exploring improvements to a project through a population of code changes. Describe the goal, metrics and edit boundaries in `research.md`; a **Researcher** proposes changes, each **Worker** implements one proposal in its own Git branch and worktree, and a **Reviewer** checks the implementation before full experiments run.
+Population research inside [Pi](https://github.com/earendil-works/pi). A **Researcher** proposes improvements to your project; each **Worker** implements one proposal in its own Git branch and worktree; a **Reviewer** checks the implementation before full experiments run.
 
-Follow progress in Pi's TUI or a local dashboard. Compare results, inspect each Agent's conversation, and give the Researcher new instructions as it works.
+Describe the goal, research method, modification scope and evaluation procedure in `research.md`, and define the measurement schemas and optimization directions in `research_spec.json`. Follow the population tree in Pi's TUI or a local dashboard, inspect Agent conversations, and guide the Researcher while it works.
 
-[中文使用指南](docs/cn/USAGE.md) · [Command reference](docs/cn/COMMANDS.md) · [Configuration](docs/cn/CONFIGURATION.md)
+[中文使用指南](docs/cn/USAGE.md) · [Architecture](docs/cn/ARCHITECTURE.md) · [Commands and tools](docs/cn/COMMANDS.md) · [Configuration](docs/cn/CONFIGURATION.md)
 
 ## Install
 
-Requirements: Node.js **22.19+** with `node:sqlite`, pnpm, Git, and an installed Pi with a working model. This checkout uses Pi **0.85.1** and includes pi-subagents **0.19.0** for research Agents.
+Requirements: Node.js **22.19+**, pnpm, Git, and Pi with a working model. This package pins Pi **0.85.1** and includes pi-subagents **0.19.0** for research Agents.
 
-In the plugin checkout:
+In this checkout:
 
 ```sh
 pnpm install
@@ -18,117 +18,99 @@ pnpm build
 pi install /absolute/path/to/pi-evoresearch
 ```
 
-Then start a new Pi session **in the project you want to improve**:
+Then start a new Pi session in the project you want to improve:
 
 ```sh
 cd /absolute/path/to/your-project
 pi
 ```
 
-Run `/evoresearch help` to check that the extension loaded. Install the whole package as above so both its extensions and preparation skill are available.
+Run `/evoresearch help` to confirm loading. Install the whole package so Pi discovers both the extension and preparation skill. Use the user-level installation shown above: project-only `pi install -l` does not propagate bridge discovery to the Researcher’s working directory. See [installation and debugging](docs/cn/DEVELOPMENT.md) for details and troubleshooting.
 
-Linux and macOS have managed process cleanup; macOS still needs validation on a real Mac. Windows runs in best-effort mode with Pi's configured shell or Git Bash. Forced termination can leave processes behind on Windows; Job Objects and native Windows validation remain pending. See [platform and installation details](docs/cn/DEVELOPMENT.md).
+## Prepare and start
 
-## Usage
+Use `/skill:prepare-evoresearch` with your goal, allowed changes and evaluation requirements. You may also supply a [domain preparation guide](skills/prepare-evoresearch/assets/domain-preparation-guide_template.md), such as the [PyTorch training optimization example](examples/domain-preparation-guide/pytorch-training-optimization.md).
 
-### 1. Prepare your project
+The skill creates an `evo-baseline-<commit>` branch (`<commit>` is the abbreviated original HEAD), prepares and verifies an evaluation API/command, writes `research.md` and `research_spec.json`, and runs a full baseline evaluation. It commits the prepared code, task files and baseline evidence together. It does not start research automatically.
 
-Run `/skill:prepare-evoresearch` in Pi, with a description of your goal, what may change, and how to judge results. Optionally supply a domain preparation guide, such as the [PyTorch training optimization example](examples/domain-preparation-guide/pytorch-training-optimization.md).
-
-The skill creates an `evo-prepare-<short-name>` branch, adapts the project's evaluation API and command, smoke-tests it, commits the prepared code, and writes and commits `research.md` in the project root. It does **not** start research automatically.
-
-Review `research.md` before starting. It defines the baseline commit, proposal strategy, primary objectives, auxiliary observations, edit scope and evaluation method. Optional `max_workers`, `max_proposals` and `max_walltime` limits belong here. You can also prepare the project yourself using the [research template](skills/prepare-evoresearch/assets/research_template.md).
-
-### 2. Check and start
-
-In Pi's ordinary input editor:
+Review the generated files, then run:
 
 ```text
-/evoresearch check research.md
 /evoresearch start research.md
 ```
 
-`check` validates the task file and repository references without calling an LLM or running experiments. `start` creates a Research and begins model calls; Workers may run the project's experiments. Keep this Pi process running.
+`start` automatically checks the baseline branch, clean worktree, committed evidence, schemas and result arithmetic before starting model calls. `/evoresearch check research.md` runs those checks separately without an LLM or experiment. The starting commit and baseline results are frozen for this Research.
 
-### 3. Watch results and guide the Researcher
+Each accepted proposal creates a separate Worker. It implements and requests review, commits approved code, then executes the project's evaluator through Bash. Failed executions can be repaired and retried; changed code needs another review. The Worker commits its validated result and hands the report text to `complete_worker`, which writes and commits `report.md`. The Researcher can immediately build on any completed Worker without waiting for the rest.
+
+## Watch and guide research
 
 ```text
 /evoresearch view
 /evoresearch dashboard
 ```
 
-- **TUI:** F1 shows the population tree and the selected Worker's primary objectives and auxiliary observations. Use ↑/↓ to select a Worker, Enter to read its conversation, and F7 to inspect its reviews. PgUp/PgDn scroll the metric details on F1.
-- **Talk to the Researcher:** F2 opens its conversation. Enter sends a message (**steer** when busy); Pi's follow-up shortcut queues it until current work ends. The default is Alt+Enter on Linux/macOS, Ctrl+Q on Windows/WSL; the panel shows your configured key. Steer does not kill a running experiment.
-- **Browse conversations:** on the Researcher page, F10 switches between editing and browsing. In browse mode, PgUp/PgDn scroll history and Ctrl+End follows the latest message; in edit mode these keys keep their native editor behavior. Ctrl+T toggles thinking visibility, following Pi's binding.
-- **Inspect context:** F9 switches a role's conversation between history and retained context; F8 loads earlier saved messages when available. Worker and Reviewer conversations are read-only.
-- **Return to ordinary Pi:** Esc closes the panel. Use Pi's `/model` and `/reload` commands there. The Researcher panel supports loaded plugin commands, skills and file completion, but does not embed every built-in Pi command.
-- **Dashboard:** use the URL opened or printed by the command. No Vite or second terminal is needed. It provides the population tree, metric charts and role conversations. Keep its authenticated link private.
+- **TUI:** F1 shows the population and selected Worker's primary objectives and auxiliary observations. Enter opens its conversation; F7 opens its reviews.
+- **Researcher chat:** F2 opens the input editor. Enter sends normally, or steers when busy; Pi's configured follow-up key queues a message. F10 switches between editing and browsing. F9 switches history/context while browsing; Worker and Reviewer pages are read-only.
+- **Ordinary Pi:** Esc closes the panel. Use built-in commands such as `/model` and `/reload` there. The Researcher panel supports loaded plugin commands, skills and file completion, but does not embed every built-in command.
+- **Dashboard:** open the command's complete authenticated URL. No Vite command or second terminal is needed. It includes the tree, metric charts, execution details and role conversations. Keep the link private.
 
-See the [TUI usage and keyboard guide](docs/cn/USAGE.md#3-使用-tui) for all panel controls and the distinction between native Pi behavior and extension shortcuts.
+See [TUI controls](docs/cn/USAGE.md#3-使用-tui) and [chart/context semantics](docs/cn/UI.md). Closing a panel, browser or detaching leaves research running inside its owning Pi process. **Keep that Pi running.** Exiting it stops its Agents and managed experiments.
 
-### 4. Pause, reconnect and adjust limits
-
-| Command | Use |
-|---|---|
-| `/evoresearch pause` | Stop accepting new proposals; already accepted Workers continue to finish |
-| `/evoresearch resume` | Allow proposals again, subject to the remaining budget |
-| `/evoresearch budget research.md` | Apply edited task limits without changing the research goal or resetting spent budget |
-| `/evoresearch compact` | Compact only the Researcher's context, after its current operation finishes |
-| `/evoresearch attach` | List saved Research IDs |
-| `/evoresearch attach <research-id>` | Connect to an existing Research, recovering its coordinator if needed |
-| `/evoresearch detach` | Disconnect this Pi's view from the Research |
-
-Closing a panel or browser, or detaching, leaves research running **inside the Pi process that owns it**. Exiting that Pi stops its Agents and managed experiments. Reattaching restores records; it does not automatically resume interrupted training. Inspect interrupted Workers with the Researcher before continuing.
-
-## Models and settings
-
-No separate API credentials are needed. Research Agents use Pi's credentials and available providers. Unless you set a role override, they follow the connected Pi's model and thinking selection. Change `/model` in the ordinary Pi editor to affect subsequent requests; an active response finishes with its existing model.
-
-| File | Purpose |
-|---|---|
-| `~/.pi/agent/evoresearch/config.json` | Global model, LLM concurrency and context settings |
-| `<your-project>/.pi/evoresearch.json` | Project settings |
-| `<your-project>/research.md` | Research goal, evaluation rules and task limits |
-
-If `PI_CODING_AGENT_DIR` is set, the global configuration is at `$PI_CODING_AGENT_DIR/evoresearch/config.json` instead.
-
-For example, limit concurrent model requests globally:
-
-```json
-{
-  "llm": { "max_concurrent_requests": 4 }
-}
-```
-
-Long shell experiments do not occupy a model request slot. This setting is separate from `max_workers`, which limits unfinished Workers. Run `/evoresearch config` to inspect settings; see [configuration and reload behavior](docs/cn/CONFIGURATION.md) for per-role overrides and applying changes.
-
-## Find code, reports and results
-
-Each Worker has a branch named `evo-<worker-id>` and its own worktree. Inside that worktree, its files are grouped under:
+Useful commands:
 
 ```text
-evo-<worker-id>/
-  assignment.md       Proposal and execution instructions
-  report.md           Final findings and possible follow-up ideas
-  result.json         Validated aggregate result
-  run-1/metrics.json  Measurements from the first execution
-  run-2/…             Further executions and their evidence
+/evoresearch pause                # Stop new proposals; accepted Workers finish
+/evoresearch resume               # Resume dispatch, or retry a failed Researcher
+/evoresearch resume research.md   # Apply changed task limits and resume
+/evoresearch compact              # Custom Researcher compaction at a safe boundary
+/evoresearch attach               # List saved Research IDs
+/evoresearch attach <research-id> # Connect or recover the coordinator
+/evoresearch detach               # Disconnect the view
 ```
 
-The Worker commits its report and result before completion. Failed runs and results from older implementations do not contribute to the final scores; successful repetitions of the final implementation are averaged. Ancestor reports remain under their own Worker IDs.
+Changing limits does not reset spent budget or change the task's objectives, evaluation or baseline. If the Researcher fails, fix the reported cause and use `resume` to create a fresh Researcher after the old one finishes cleanup. Its prior session stays available; Workers keep running. A failed Researcher can be retried even with exhausted budgets; existing pauses stay in effect. Once it is ready, use `resume` again to resume dispatch, or `resume research.md` to apply increased limits and resume. Recovery preserves records and marks interrupted Workers for a Researcher decision; it does not automatically resume training.
 
-The framework keeps coordination records in `~/.pi/agent/evoresearch/state.sqlite` and conversations in Pi's native session files. Both follow `PI_CODING_AGENT_DIR` when set. Find the actual worktree and evidence paths through the TUI or dashboard. See [storage](docs/cn/STORAGE.md) and [context](docs/cn/CONTEXT.md).
+## Models and limits
 
-## Update or develop locally
+Research Agents use Pi's credentials and providers. Without a role override, they follow the connected Pi's model and thinking selection; `/model` affects subsequent requests. User extensions and skills load for each role, within the [documented integration boundaries](docs/cn/SUBAGENTS.md).
 
-A local installation points to this checkout, so it only needs to be installed once. After source changes, run `pnpm build` and restart the owning Pi to load updated runtime code; `/reload` does not compile or replace an already running research coordinator. Restarting interrupts active work. For dashboard-only changes, run `pnpm build:web` and refresh the browser.
+- Global settings: `~/.pi/agent/evoresearch/config.json`.
+- Project settings: `<your-project>/.pi/evoresearch.json`.
+- Research limits: optional `max_workers`, `max_proposals`, `max_walltime`, `max_parallel_evaluations` and `evaluation_timeout_seconds` in the task's YAML frontmatter.
 
-To try the dashboard with disposable demo data, without Pi or model calls:
+For example, a global config containing `{"llm":{"max_concurrent_requests":4}}` permits four concurrent managed model requests across research. Long shell experiments release model slots; unfinished Workers still count toward `max_workers`. CPU/GPU arrangements belong in the task and assignments, not a framework resource allocator. Formal experiments wait in submission order when their concurrency limit is full. The same Bash call waits through admission and completion; execution timeouts start only when the command runs.
+
+`PI_CODING_AGENT_DIR` replaces `~/.pi/agent` when set. `/evoresearch config` shows applied settings; file edits require explicit reload. See [configuration](docs/cn/CONFIGURATION.md) for role overrides and when changes take effect.
+
+## Results and storage
+
+Baseline evidence is in `evo-baseline-<commit>/`. Each Worker writes to `evo-<worker-id>/` inside its own worktree:
+
+```text
+assignment.md        Proposal and execution instructions
+report.md            Findings, evidence and optional follow-up ideas
+result.json          primary, auxiliary and selected_runs
+run-1/metrics.json   First formal execution's measurements
+run-2/…              Further runs, including failed attempts
+```
+
+Results use all successful runs of the final implementation: one run keeps its values; repeated successes use arithmetic means for primary and complete numeric auxiliary observations. Other observations retain their JSON/text evidence. Failed runs and older implementations are excluded. The framework validates selected measurements and recomputes numeric aggregates before ranking.
+
+Pareto comparison uses every primary objective's explicit `min`/`max` direction, including the baseline. It does not infer extra acceptance constraints from prose. Baseline file checks validate selected evidence but cannot prove historical exit status; the preparation Agent must verify successful, complete measurement.
+
+Coordination records live in `~/.pi/agent/evoresearch/state.sqlite`; conversations use Pi's native sessions. Reports and selected measurements are committed to Git; large external artifacts need separate preservation. See [storage and recovery](docs/cn/STORAGE.md) and [context handling](docs/cn/CONTEXT.md).
+
+## Develop and update
+
+Local installation references this checkout. After runtime changes, build and restart the owning Pi; `/reload` does not compile or upgrade a running research coordinator. For dashboard-only changes, `pnpm build:web` followed by a browser refresh is enough.
+
+For dashboard development without Pi, model calls or training:
 
 ```sh
 pnpm dev:fixtures
 ```
 
-This single command starts the demo API and Vite. Open its **complete printed URL**, including the authentication fragment. Frontend edits update automatically; Ctrl+C closes both services.
+One command starts disposable demo data and Vite. Open its complete printed URL; frontend edits update automatically, and Ctrl+C closes both services.
 
-See [installation, rebuilding and debugging](docs/cn/DEVELOPMENT.md), [plugin compatibility](docs/cn/SUBAGENTS.md#如何与其他插件共存), and [test coverage](docs/cn/TESTING.md). For the standalone CLI, run `node dist/cli.js help` from the built checkout.
+See [development commands](docs/cn/DEVELOPMENT.md) and [tests](docs/cn/TESTING.md). Linux/WSL has real process/TUI coverage; macOS needs real-device validation. Windows runs best-effort, with forced-termination cleanup limitations and Job Objects still pending.

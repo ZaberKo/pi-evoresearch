@@ -1,3 +1,8 @@
+import {
+  researchSpecFixture,
+  researchSpecDocument,
+} from "../src/dev/fixture-spec.js";
+import { baselineFixture } from "./helpers/baseline.js";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   createAssistantMessageEventStream,
@@ -70,31 +75,20 @@ function research(
     owner_start: null,
     last_error: null,
     limits,
+    baseline: baselineFixture(root, commit),
     config: mergeConfig(),
     task: {
+      spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),
       raw: "fixture",
       hash: "fixture",
       comparison_hash: "fixed",
       repo: root,
-      base_commit: commit,
+      base_branch: "evo-baseline-" + commit.slice(0, 7),
       title: "Fixture",
       goal: "Minimize loss",
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [{ key: "observation", description: "Observation" }],
-      scope: {
-        allow: ["src/**", "evo-*/**"],
-        deny: ["src/protected.ts"],
-        description: "Edit only src and own records",
-      },
-      evaluation: {
-        command: "node src/model.js",
-        working_directory: ".",
-        setup_commands: [],
-        description: "fixed",
-        pass_environment: [],
-        inputs: [],
-      },
       limits,
     },
   };
@@ -104,7 +98,7 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     worker_id: workerId,
     research_id: s.research_id,
     parent_worker_id: null,
-    parent_commit: s.task.base_commit,
+    parent_commit: s.baseline.commit,
     status: "queued",
     assignment: "# Proposal",
     assignment_hash: hash("# Proposal"),
@@ -454,6 +448,26 @@ describe("real LLM stream leases", () => {
     expect(result.errorMessage).toContain("timeout");
     await waitFor(() => count(db) === 0);
   });
+  it.each([30 * 24 * 3600, Number.MAX_VALUE])(
+    "does not prematurely abort a stream with a %s second request timeout",
+    async (seconds) => {
+      const root = await directory(),
+        db = database(root),
+        s = research(root);
+      s.config.effective.llm.request_timeout_seconds = seconds;
+      db.createResearch(s);
+      const backend = controlled();
+      const running = new LLMScheduler(db, s.research_id, "worker")
+        .providerGate(backend.provider)
+        .streamSimple(backend.model, { messages: [] });
+      await waitFor(() => backend.calls.length === 1);
+      await sleep(20);
+      expect(backend.calls[0]!.signal!.aborted).toBe(false);
+      backend.calls[0]!.finish();
+      expect((await running.result()).stopReason).toBe("stop");
+      expect(count(db)).toBe(0);
+    },
+  );
   it("releases on synchronous provider failures and returns Pi error events", async () => {
     const root = await directory(),
       db = database(root),

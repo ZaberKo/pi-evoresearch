@@ -9,7 +9,7 @@ import type {
 } from "../protocol/index.js";
 import { Store } from "./index.js";
 import { fail, hash, id } from "../util.js";
-import { paretoFront, hypervolume } from "../domain/frontier.js";
+import { paretoFront, resultPoints } from "../domain/frontier.js";
 
 export type PublicWorker = Omit<
   Worker,
@@ -50,10 +50,15 @@ export class Queries {
     let value = { seq: asOf ?? latest, offset: 0, query };
     if (cursor !== undefined) {
       if (typeof cursor !== "string" || cursor.length > 4096)
-        fail("Invalid cursor");
+        fail(
+          "Invalid cursor. Copy next_cursor unchanged from this query, or omit cursor to start a fresh query.",
+        );
       const parts = cursor.split(".");
       const [body, sign] = parts;
-      if (parts.length !== 2 || !body || !sign) fail("Invalid cursor");
+      if (parts.length !== 2 || !body || !sign)
+        fail(
+          "Invalid cursor. Copy next_cursor unchanged from this query, or omit cursor to start a fresh query.",
+        );
       const expected = createHmac("sha256", this.key)
         .update(body)
         .digest("base64url");
@@ -61,11 +66,15 @@ export class Queries {
         sign.length !== expected.length ||
         !timingSafeEqual(Buffer.from(sign), Buffer.from(expected))
       )
-        fail("Invalid cursor");
+        fail(
+          "Invalid cursor. Copy next_cursor unchanged from this query, or omit cursor to start a fresh query.",
+        );
       try {
         value = JSON.parse(Buffer.from(body, "base64url").toString());
       } catch {
-        fail("Invalid cursor");
+        fail(
+          "Invalid cursor. Copy next_cursor unchanged from this query, or omit cursor to start a fresh query.",
+        );
       }
       if (
         !value ||
@@ -75,10 +84,16 @@ export class Queries {
         value.offset < 0 ||
         (asOf !== undefined && asOf !== value.seq)
       )
-        fail("Cursor belongs to a different query");
+        fail(
+          "Cursor belongs to a different query. Keep the original filters/sort/worker/as_of, or omit cursor when changing them.",
+        );
     }
     if (!Number.isSafeInteger(value.seq) || value.seq < 1 || value.seq > latest)
-      fail("Invalid history sequence");
+      fail(
+        "Invalid history sequence. as_of must be an integer from 1 to " +
+          latest +
+          "; omit it for current state.",
+      );
     return value;
   }
   list(
@@ -92,7 +107,9 @@ export class Queries {
     if (!filters || typeof filters !== "object" || Array.isArray(filters))
       fail("Invalid filters");
     if (!sort || typeof sort !== "object" || Array.isArray(sort))
-      fail("Invalid sort");
+      fail(
+        "Invalid sort. Use field created_at/completed_at/primary and direction asc/desc; primary sorting also requires a declared key.",
+      );
     if (
       Object.keys(filters).some(
         (key) =>
@@ -105,13 +122,19 @@ export class Queries {
           ].includes(key),
       )
     )
-      fail("Unknown filter field");
+      fail(
+        "Unknown filter field. Allowed fields: status, parent_worker_id, ancestor_worker_id, text, primary. Received: " +
+          Object.keys(filters).join(", "),
+      );
     if (
       Object.keys(sort).some(
         (key) => !["field", "key", "direction"].includes(key),
       )
     )
-      fail("Unknown sort field");
+      fail(
+        "Unknown sort field. sort accepts field, key, direction. Received: " +
+          Object.keys(sort).join(", "),
+      );
     if (
       filters.status !== undefined &&
       (!Array.isArray(filters.status) ||
@@ -119,7 +142,10 @@ export class Queries {
           (s) => !(WORKER_STATUSES as readonly string[]).includes(s),
         ))
     )
-      fail("Invalid statuses");
+      fail(
+        "Invalid statuses. Use an array containing: " +
+          WORKER_STATUSES.join(", "),
+      );
     for (const field of [
       "text",
       "ancestor_worker_id",
@@ -144,17 +170,27 @@ export class Queries {
         !["lt", "lte", "eq", "gte", "gt"].includes(condition.op) ||
         !Number.isFinite(condition.value)
       )
-        fail("Invalid primary filter");
+        fail(
+          "Invalid primary filter. Use {key, op, value}, op lt/lte/eq/gte/gt and a finite numeric value. Declared keys: " +
+            research.task.primary.map((o) => o.key).join(", "),
+        );
     if (
       !["created_at", "completed_at", "primary"].includes(sort.field) ||
       !["asc", "desc"].includes(sort.direction ?? "desc")
     )
-      fail("Invalid sort");
+      fail(
+        "Invalid sort. Use field created_at/completed_at/primary and direction asc/desc; primary sorting also requires a declared key.",
+      );
     if (
       sort.field === "primary" &&
       !research.task.primary.some((o) => o.key === sort.key)
     )
-      fail("Unknown primary sort key");
+      fail(
+        "Unknown primary sort key: " +
+          JSON.stringify(sort.key) +
+          ". Use one of: " +
+          research.task.primary.map((o) => o.key).join(", "),
+      );
     const query = hash(
       JSON.stringify({
         research: this.researchId,
@@ -334,7 +370,13 @@ export class Queries {
     const pos = this.position(cursor, query, asOf);
     const snap = this.store.snapshot(this.researchId, pos.seq);
     const worker = snap.workers.find((w) => w.worker_id === workerId);
-    if (!worker) fail("Unknown worker at this time", "not_found");
+    if (!worker)
+      fail(
+        "Unknown worker at this time: " +
+          workerId +
+          ". Use list_workers to find an ID at the same as_of sequence, or omit as_of/cursor for current state.",
+        "not_found",
+      );
     const records = [
       ...snap.reviews
         .filter((r) => r.worker_id === workerId)
@@ -360,23 +402,16 @@ export class Queries {
     const query = hash(this.researchId + ":frontier");
     const pos = this.position(cursor, query);
     const snap = this.store.snapshot(this.researchId, pos.seq);
-    const workers = paretoFront(snap.workers, snap.research.task.primary);
-    const ref = snap.research.task.hypervolume_reference;
-    const objectives = snap.research.task.primary;
-    const hv = ref
-      ? hypervolume(
-          workers.map((w) =>
-            objectives.map(
-              (o) =>
-                w.metrics!.primary[o.key]! * (o.direction === "max" ? -1 : 1),
-            ),
-          ),
-          objectives.map((o) => ref[o.key]! * (o.direction === "max" ? -1 : 1)),
-        )
-      : null;
-    return {
-      ...this.page(workers.map(publicWorker), pos.seq, pos.offset, query),
-      hypervolume: hv,
-    };
+    const workers = paretoFront(
+      resultPoints(snap),
+      snap.research.task.primary,
+    ).sort((a, b) =>
+      a.source === b.source
+        ? a.id.localeCompare(b.id)
+        : a.source === "baseline"
+          ? -1
+          : 1,
+    );
+    return this.page(workers, pos.seq, pos.offset, query);
   }
 }

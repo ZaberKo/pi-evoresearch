@@ -1,4 +1,9 @@
-import type { Objective, Worker } from "../protocol/index.js";
+import type {
+  Objective,
+  Worker,
+  Snapshot,
+  Metrics,
+} from "../protocol/index.js";
 
 export function validWorkers(
   workers: Worker[],
@@ -15,11 +20,65 @@ export function validWorkers(
   );
 }
 
-export function paretoFront(
-  workers: Worker[],
+/** A measured baseline and a completed Worker share ranking data, not lifecycle state. */
+export interface ResultPoint {
+  id: string;
+  source: "baseline" | "worker";
+  worker_id: string | null;
+  metrics: Metrics;
+  commit: string | null;
+  report_path: string | null;
+  accepted_at: number;
+  accepted_seq: number;
+}
+
+export function resultPoints(snapshot: Snapshot): ResultPoint[] {
+  const { research, workers } = snapshot;
+  const baseline = research.baseline;
+  return [
+    {
+      id: "baseline",
+      source: "baseline",
+      worker_id: null,
+      metrics: baseline.metrics,
+      commit: baseline.commit,
+      report_path: baseline.report_path,
+      accepted_at: research.created_at,
+      accepted_seq: 1,
+    },
+    ...validWorkers(workers, research.task.primary)
+      .sort(
+        (a, b) =>
+          a.completed_seq! - b.completed_seq! ||
+          a.worker_id.localeCompare(b.worker_id),
+      )
+      .map(
+        (worker): ResultPoint => ({
+          id: worker.worker_id,
+          source: "worker",
+          worker_id: worker.worker_id,
+          metrics: worker.metrics!,
+          commit: worker.final_commit,
+          report_path: worker.report_path
+            ? worker.worktree + "/" + worker.report_path
+            : null,
+          accepted_at: worker.completed_at ?? worker.created_at,
+          accepted_seq: worker.completed_seq!,
+        }),
+      ),
+  ];
+}
+
+export function paretoFront<T extends Worker | ResultPoint>(
+  points: T[],
   objectives: Objective[],
-): Worker[] {
-  const eligible = validWorkers(workers, objectives);
+): T[] {
+  if (!objectives.length) return [];
+  const eligible = points.filter((point) =>
+    "status" in point
+      ? validWorkers([point], objectives).length > 0
+      : objectives.every((o) => Number.isFinite(point.metrics.primary[o.key])),
+  );
   return eligible.filter(
     (candidate) =>
       !eligible.some((other) => {
@@ -34,45 +93,4 @@ export function paretoFront(
         return better;
       }),
   );
-}
-/** Exact dominated volume for minimization objectives and a fixed reference.
- * Outside-reference points contribute no volume; malformed input is rejected.
- */
-export function hypervolume(
-  points: number[][],
-  reference: number[],
-): number | null {
-  if (reference.length !== 2 && reference.length !== 3) return null;
-  if (
-    !reference.every(Number.isFinite) ||
-    points.some(
-      (p) => p.length !== reference.length || !p.every(Number.isFinite),
-    )
-  )
-    throw new Error(
-      "Hypervolume requires finite, equally dimensioned points and reference",
-    );
-  const inside = points.filter((p) => p.every((v, i) => v < reference[i]!));
-  const union = (ps: number[][], ref: number[]): number => {
-    if (!ps.length) return 0;
-    if (ref.length === 1)
-      return Math.max(
-        0,
-        ref[0]! - ps.reduce((lowest, p) => Math.min(lowest, p[0]!), Infinity),
-      );
-    const cuts = [...new Set(ps.map((p) => p[0]!))].sort((a, b) => a - b);
-    cuts.push(ref[0]!);
-    let volume = 0;
-    for (let i = 0; i < cuts.length - 1; i++) {
-      const lower = cuts[i]!,
-        upper = cuts[i + 1]!;
-      const active = ps.filter((p) => p[0]! <= lower).map((p) => p.slice(1));
-      volume += (upper - lower) * union(active, ref.slice(1));
-    }
-    return volume;
-  };
-  const result = union(inside, reference);
-  if (!Number.isFinite(result))
-    throw new Error("Hypervolume exceeds numerical range");
-  return result;
 }

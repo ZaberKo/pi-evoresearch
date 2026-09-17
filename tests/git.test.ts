@@ -1,3 +1,8 @@
+import {
+  researchSpecFixture,
+  researchSpecDocument,
+} from "../src/dev/fixture-spec.js";
+import { baselineFixture } from "./helpers/baseline.js";
 import { afterEach, describe, it, expect } from "vitest";
 import {
   mkdtemp,
@@ -59,31 +64,20 @@ function research(
     owner_start: null,
     last_error: null,
     limits,
+    baseline: baselineFixture(root, commit),
     config: mergeConfig(),
     task: {
+      spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),
       raw: "fixture",
       hash: "fixture",
       comparison_hash: "fixed",
       repo: root,
-      base_commit: commit,
+      base_branch: "evo-baseline-" + commit.slice(0, 7),
       title: "Fixture",
       goal: "Minimize loss",
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [{ key: "observation", description: "Observation" }],
-      scope: {
-        allow: ["src/**", "evo-*/**"],
-        deny: ["src/protected.ts"],
-        description: "Edit only src and own records",
-      },
-      evaluation: {
-        command: "node src/model.js",
-        working_directory: ".",
-        setup_commands: [],
-        description: "fixed",
-        pass_environment: [],
-        inputs: [],
-      },
       limits,
     },
   };
@@ -93,7 +87,7 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     worker_id: workerId,
     research_id: s.research_id,
     parent_worker_id: null,
-    parent_commit: s.task.base_commit,
+    parent_commit: s.baseline.commit,
     status: "queued",
     assignment: "# Proposal",
     assignment_hash: hash("# Proposal"),
@@ -167,6 +161,24 @@ async function preparedWorker() {
 }
 
 describe("Git identity and permission boundaries", () => {
+  it.each(["another-branch", "detached"])(
+    "rejects a Worker on %s even when its code is unchanged",
+    async (target) => {
+      const { s, w } = await preparedWorker();
+      if (target === "detached") git(w.worktree, "switch", "--detach");
+      else git(w.worktree, "switch", "-c", target);
+      await expect(validateCandidate(s.task, w, true)).rejects.toThrow(
+        "Worker must stay on branch " + w.branch,
+      );
+      await expect(validateCandidate(s.task, w)).rejects.toThrow(
+        "Worker must stay on branch " + w.branch,
+      );
+      git(w.worktree, "switch", w.branch);
+      await expect(validateCandidate(s.task, w)).resolves.toHaveProperty(
+        "commit",
+      );
+    },
+  );
   it("creates a separate worktree and accepts only committed allowed changes", async () => {
     const { s, w } = await preparedWorker();
     expect(git(w.worktree, "symbolic-ref", "--short", "HEAD")).toBe(
@@ -185,24 +197,28 @@ describe("Git identity and permission boundaries", () => {
       await head(w.worktree),
     );
   });
-  it("does not hide forbidden source deletion behind Git rename detection", async () => {
+  it("leaves candidate path permissions to the Reviewer, including renames", async () => {
     const { s, w } = await preparedWorker();
     git(w.worktree, "mv", "src/protected.ts", "src/renamed.ts");
     git(w.worktree, "commit", "--quiet", "-m", "rename");
-    await expect(validateCandidate(s.task, w)).rejects.toThrow(
-      "src/protected.ts",
+    await expect(validateCandidate(s.task, w)).resolves.toHaveProperty(
+      "commit",
     );
   });
-  it("rejects ignored mutable source and changed ancestor records", async () => {
+  it("treats .gitignore'd files as non-candidate content and protects ancestor records", async () => {
     const { s, w } = await preparedWorker();
-    await writeFile(join(w.worktree, "src/ignored.js"), "injected");
-    await expect(validateCandidate(s.task, w)).rejects.toThrow(
-      "Ignored editable source",
-    );
+    await writeFile(join(w.worktree, "src/ignored.js"), "cache output");
+    const clean = await validateCandidate(s.task, w);
     await rm(join(w.worktree, "src/ignored.js"));
+    expect((await validateCandidate(s.task, w)).code_hash).toBe(
+      clean.code_hash,
+    );
     const ancestor = "evo-abcdefghijkl";
     await mkdir(join(w.worktree, ancestor));
     await writeFile(join(w.worktree, ancestor, "report.md"), "overwrite");
+    await expect(validateCandidate(s.task, w, true)).rejects.toThrow(
+      "Ancestor records",
+    );
     git(w.worktree, "add", ancestor);
     git(w.worktree, "commit", "--quiet", "-m", "ancestor");
     await expect(validateCandidate(s.task, w)).rejects.toThrow(
@@ -252,16 +268,16 @@ describe("Git identity and permission boundaries", () => {
       "# Report\r\nChanged result.\r\n",
     );
     await expect(committedRecord(s.task, w, "report.md")).rejects.toThrow(
-      "Commit report",
+      "report.md before completion",
     );
     git(w.worktree, "update-index", "--assume-unchanged", "--", report);
     await expect(committedRecord(s.task, w, "report.md")).rejects.toThrow(
-      "Commit report",
+      "report.md before completion",
     );
     git(w.worktree, "update-index", "--no-assume-unchanged", "--", report);
     git(w.worktree, "add", report);
     await expect(committedRecord(s.task, w, "report.md")).rejects.toThrow(
-      "Commit report",
+      "report.md before completion",
     );
   });
   it("protects uncommitted assignment changes and preserves code hash across report-only commits", async () => {

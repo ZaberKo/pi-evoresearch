@@ -1,3 +1,5 @@
+import { researchSpecFixture } from "../src/dev/fixture-spec.js";
+import { researcherMemory } from "../src/roles/prompts.js";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   mkdtempSync,
@@ -254,7 +256,20 @@ describe("Pi native context probes", () => {
         initialPrompt: "",
         sessionRef: reference(original),
         modelRuntime: runtime,
-        factsPrompt: "EXACT: worker=abc commit=deadbeef loss=0.123456789",
+        factsPrompt:
+          researcherMemory({
+            research: {
+              task: {
+                raw: "# Frozen instructions",
+                spec: researchSpecFixture(),
+              },
+              directory: root,
+            },
+            workers: [],
+            messages: [],
+            as_of_seq: 1,
+          } as unknown as import("../src/protocol/index.js").Snapshot) +
+          "\nEXACT: worker=abc commit=deadbeef loss=0.123456789",
         summarize: async () => {
           customCalls++;
           return "Custom research memory";
@@ -271,6 +286,8 @@ describe("Pi native context probes", () => {
         if (role === "researcher") {
           expect(customCalls).toBe(1);
           expect(latest.summary).toContain("loss=0.123456789");
+          expect(latest.summary).toContain("# Frozen instructions");
+          expect(latest.summary).toContain(researchSpecFixture().raw);
           expect(fake.state.callCount).toBe(0);
         } else {
           expect(customCalls).toBe(0);

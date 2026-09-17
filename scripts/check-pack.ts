@@ -20,6 +20,9 @@ try {
   ).stdout.split("\n");
   for (const required of [
     "package/dist/cli.js",
+    "package/dist/evaluation/baseline.js",
+    "package/dist/task/spec.js",
+    "package/skills/prepare-evoresearch/assets/research_spec_template.json",
     "package/dist/host.js",
     "package/dist/runner/main.js",
     ...["researcher", "worker", "reviewer", "explore"].map(
@@ -89,8 +92,11 @@ const entry = import.meta.resolve("pi-evoresearch");
 const packageRoot = dirname(dirname(fileURLToPath(entry)));
 const { roleInstructions } = await import(new URL("./roles/prompts.js", entry));
 for (const role of ["researcher", "worker", "reviewer"])
-  assert.ok(roleInstructions(role).includes("Current role: " + role), "Missing installed role prompt: " + role);
+  assert.ok(new RegExp("^# " + role + "$", "im").test(roleInstructions(role)), "Missing installed role prompt: " + role);
 assert.ok(roleInstructions("explore").includes("list_workers"), "Missing installed exploration instructions");
+const { parseResearchSpec } = await import(new URL("./task/spec.js", entry));
+const researchSpecFile = join(packageRoot, "skills/prepare-evoresearch/assets/research_spec_template.json");
+assert.equal(parseResearchSpec(await readFile(researchSpecFile, "utf8"), researchSpecFile).primary[1].direction, "min");
 const require = createRequire(entry);
 assert.equal(require("@tintinweb/pi-subagents/package.json").version, "0.19.0");
 
@@ -111,7 +117,7 @@ assert.equal(matches.length, 1, "Manifest must expose the preparation skill exac
 assert.equal(await realpath(matches[0].filePath), expected, "Skill must come from the installed package");
 assert.ok(matches[0].description.trim(), "Native skill discovery requires a description");
 assert.equal(diagnostics.filter((item) => item.path && item.path.startsWith(packageRoot)).length, 0, "Packaged skill must have no discovery diagnostics");
-for (const relative of ["assets/research_template.md", "assets/domain-preparation-guide_template.md", "references/research-format.md"])
+for (const relative of ["assets/research_template.md", "assets/research_spec_template.json", "assets/domain-preparation-guide_template.md", "references/research-format.md"])
   assert.ok((await readFile(join(matches[0].baseDir, relative), "utf8")).trim(), "Missing installed skill resource: " + relative);
 `,
   );

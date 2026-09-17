@@ -1,6 +1,6 @@
 import { Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { Snapshot, Worker } from "../protocol/index.js";
-import { paretoFront } from "../domain/frontier.js";
+import { paretoFront, resultPoints } from "../domain/frontier.js";
 import { workerMetrics, workerMetricSummary } from "./metrics.js";
 
 /** The tree follows selection; the inspector scrolls independently. */
@@ -15,17 +15,13 @@ export function populationView(options: {
 }): { lines: string[]; scroll: number } {
   const { snapshot, rows, index, collapsed, width, height } = options;
   const worker = rows[index]?.worker;
-  if (!worker)
-    return {
-      lines: [
-        "seed · " + snapshot.research.task.base_commit.slice(0, 12),
-        "No matching Workers.",
-      ],
-      scroll: 0,
-    };
   const task = snapshot.research.task;
+  const status = (w: Worker) =>
+    snapshot.evaluation_queue?.includes(w.worker_id)
+      ? "waiting for experiment"
+      : w.status;
   const pf = new Set(
-    paretoFront(snapshot.workers, task.primary).map((w) => w.worker_id),
+    paretoFront(resultPoints(snapshot), task.primary).map((point) => point.id),
   );
   const wide = width >= 110;
   const listWidth = wide ? Math.floor(width * 0.45) : width;
@@ -38,7 +34,7 @@ export function populationView(options: {
       (collapsed.has(w.worker_id) ? "⊞ " : "├ ") +
       w.worker_id +
       " · " +
-      w.status +
+      status(w) +
       (pf.has(w.worker_id) ? " · PF" : "") +
       " · " +
       w.assignment_title;
@@ -49,8 +45,19 @@ export function populationView(options: {
         : []),
     ];
   });
+  tree.unshift(
+    (worker ? "  " : "› ") +
+      "Baseline · " +
+      snapshot.research.baseline.commit.slice(0, 12) +
+      (pf.has("baseline") ? " · PF" : ""),
+    ...(wide
+      ? workerMetricSummary(snapshot.research.baseline, task).map(
+          (line) => "    " + line,
+        )
+      : []),
+  );
   const listHeight = wide ? height - 1 : Math.min(3, Math.max(1, height - 10));
-  const selectedLine = index * (wide ? 3 : 1);
+  const selectedLine = (index + 1) * (wide ? 3 : 1);
   const start = Math.max(
     0,
     Math.min(
@@ -62,30 +69,47 @@ export function populationView(options: {
     !wide && height < 6
       ? []
       : [
-          "Workers " + (index + 1) + "/" + rows.length + " · ↑↓ select",
+          (worker ? "Workers " + (index + 1) + "/" + rows.length : "Baseline") +
+            " · ↑↓ select",
           ...tree
             .slice(start, start + listHeight)
             .map((line) => truncateToWidth(line, listWidth)),
         ];
   const details = new Text(
-    [
-      worker.worker_id +
-        " · " +
-        worker.status +
-        (pf.has(worker.worker_id) ? " · PF" : ""),
-      ...workerMetrics(worker, task, detailWidth),
-      "",
-      "Code",
-      "Parent: " + (worker.parent_worker_id ?? "seed"),
-      "Branch: " + worker.branch,
-      "Worktree: " + worker.worktree,
-      "Commit: " +
-        (worker.final_commit ?? worker.candidate_commit ?? "Not committed"),
-      "",
-      "Assignment: " + worker.assignment_title,
-      worker.assignment,
-      ...(worker.error ? ["Error: " + worker.error] : []),
-    ].join("\n"),
+    (worker
+      ? [
+          worker.worker_id +
+            " · " +
+            status(worker) +
+            (pf.has(worker.worker_id) ? " · PF" : ""),
+          ...workerMetrics(worker, task, detailWidth),
+          "",
+          "Code",
+          "Parent: " + (worker.parent_worker_id ?? "baseline"),
+          "Branch: " + worker.branch,
+          "Worktree: " + worker.worktree,
+          "Commit: " +
+            (worker.final_commit ?? worker.candidate_commit ?? "Not committed"),
+          "",
+          "Assignment: " + worker.assignment_title,
+          worker.assignment,
+          ...(worker.error ? ["Error: " + worker.error] : []),
+        ]
+      : [
+          "Baseline · prepared before research" +
+            (pf.has("baseline") ? " · PF" : ""),
+          ...workerMetrics(snapshot.research.baseline, task, detailWidth),
+          "",
+          "Branch: " + snapshot.research.baseline.branch,
+          "Commit: " + snapshot.research.baseline.commit,
+          "Report: " + snapshot.research.baseline.report_path,
+          "Runs: " +
+            snapshot.research.baseline.selected_runs
+              .map((n) => "run-" + n)
+              .join(", "),
+          ...(rows.length ? [] : ["No matching Workers."]),
+        ]
+    ).join("\n"),
     0,
     0,
   ).render(detailWidth);

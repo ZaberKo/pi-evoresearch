@@ -1,3 +1,9 @@
+import {
+  researchSpecFixture,
+  researchSpecDocument,
+} from "../src/dev/fixture-spec.js";
+import { startServer } from "../src/server/index.js";
+import { baselineFixture } from "./helpers/baseline.js";
 import { readMetrics } from "../src/evaluation/metrics.js";
 import { afterEach, describe, it, expect } from "vitest";
 import {
@@ -16,12 +22,14 @@ import type { Research, Worker } from "../src/protocol/index.js";
 import { hash } from "../src/util.js";
 const roots: string[] = [];
 const stores: Store[] = [];
+const servers: Awaited<ReturnType<typeof startServer>>[] = [];
 async function directory() {
   const root = await mkdtemp(join(tmpdir(), "evo-review-"));
   roots.push(root);
   return root;
 }
 afterEach(async () => {
+  for (const server of servers.splice(0)) await server.close();
   for (const store of stores.splice(0)) {
     try {
       store.close();
@@ -60,31 +68,20 @@ function research(
     owner_start: null,
     last_error: null,
     limits,
+    baseline: baselineFixture(root, commit),
     config: mergeConfig(),
     task: {
+      spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),
       raw: "fixture",
       hash: "fixture",
       comparison_hash: "fixed",
       repo: root,
-      base_commit: commit,
+      base_branch: "evo-baseline-" + commit.slice(0, 7),
       title: "Fixture",
       goal: "Minimize loss",
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [{ key: "observation", description: "Observation" }],
-      scope: {
-        allow: ["src/**", "evo-*/**"],
-        deny: ["src/protected.ts"],
-        description: "Edit only src and own records",
-      },
-      evaluation: {
-        command: "node src/model.js",
-        working_directory: ".",
-        setup_commands: [],
-        description: "fixed",
-        pass_environment: [],
-        inputs: [],
-      },
       limits,
     },
   };
@@ -94,7 +91,7 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     worker_id: workerId,
     research_id: s.research_id,
     parent_worker_id: null,
-    parent_commit: s.task.base_commit,
+    parent_commit: s.baseline.commit,
     status: "queued",
     assignment: "# Proposal",
     assignment_hash: hash("# Proposal"),
@@ -219,7 +216,6 @@ async function passReview(
       code_hash: candidate.code_hash,
       verdict: "pass",
       feedback: "Faithful",
-      evidence: [candidate.commit],
       session: null,
     },
     key,
@@ -255,7 +251,7 @@ async function successfulExecution(
 import {
   checkTask,
   reloadConfig,
-  updateBudget,
+  resumeResearch,
   syncPiDefaults,
   reserveResearchDirectory,
   statePath,
@@ -278,7 +274,7 @@ function profile(f: Awaited<ReturnType<typeof serviceFixture>>) {
 function concrete(f: Awaited<ReturnType<typeof serviceFixture>>, front = "") {
   return `---
 repo: "${f.repo}"
-base_commit: "${f.s.task.base_commit}"
+base_branch: "${f.s.task.base_branch}"
 ${front}---
 # Fixture
 ## Research task
@@ -301,7 +297,7 @@ Full experiment command:
 node src/model.js
 \`\`\`
 ### Outputs
-Write metrics.json to EVORESEARCH_OUTPUT_DIR with primary and auxiliary objects.
+Write metrics.json into the output directory with primary and auxiliary objects.
 `;
 }
 describe("client control boundaries", () => {
@@ -364,7 +360,7 @@ describe("client control boundaries", () => {
   it("updates shared-cap history for other researches without replacing their models", async () => {
     const f = await serviceFixture(),
       connection = profile(f),
-      other = research(f.repo, "bcdefghijklm", f.s.task.base_commit);
+      other = research(f.repo, "bcdefghijklm", f.s.baseline.commit);
     other.config.effective.roles.worker.model = "faux/keep";
     f.db.createResearch(other);
     await writeFile(
@@ -388,22 +384,36 @@ describe("client control boundaries", () => {
       file = join(f.repo, "research.md"),
       initial = concrete(f);
     f.db.mutate(f.s.research_id, "concrete_task", (m) => {
-      m.research.task = parseTaskText(initial, file);
+      m.research.task = parseTaskText(initial, file, researchSpecFixture().raw);
       m.research.status = "paused";
     });
     const revised = concrete(f, "max_proposals: 10\n");
     await writeFile(file, revised);
-    const accepted = await updateBudget(connection, file);
+    await writeFile(
+      join(f.repo, "research_spec.json"),
+      researchSpecFixture().raw,
+    );
+    const server = await startServer(f.db, f.service);
+    servers.push(server);
+    const accepted = await resumeResearch(
+      { ...connection, address: server.address },
+      file,
+    );
     await rm(file);
     expect(f.db.getResearch(f.s.research_id).limits.max_proposals).toBe(10);
     expect(f.db.getResearch(f.s.research_id).accepted_proposals).toBe(1);
-    expect(f.db.getResearch(f.s.research_id).status).toBe("paused");
+    expect(f.db.getResearch(f.s.research_id).status).toBe("running");
     expect(
       f.db.setting<{ raw: string; hash: string }>(
-        "budget_source:" + f.s.research_id + ":" + accepted.seq,
+        "budget_source:" + f.s.research_id + ":" + accepted.commit_seq,
       ),
     ).toMatchObject({ raw: revised, hash: hash(revised) });
-    expect(f.db.messages(f.s.research_id).at(-1)?.kind).toBe("budget_updated");
+    expect(f.db.messages(f.s.research_id).at(-1)).toMatchObject({
+      kind: "resume",
+    });
+    expect(JSON.stringify(f.db.messages(f.s.research_id).at(-1))).toContain(
+      "Task limits updated",
+    );
     expect(f.db.getResearch(f.s.research_id).task.raw).toBe(initial);
   });
   it("rejects a budget file that changes objectives instead of silently replacing the task", async () => {
@@ -412,23 +422,19 @@ describe("client control boundaries", () => {
       file = join(f.repo, "research.md"),
       initial = concrete(f);
     f.db.mutate(f.s.research_id, "concrete_task", (m) => {
-      m.research.task = parseTaskText(initial, file);
+      m.research.task = parseTaskText(initial, file, researchSpecFixture().raw);
     });
-    await writeFile(file, initial.replace("- Minimize", "- Maximize"));
-    await expect(updateBudget(connection, file)).rejects.toThrow("preserve");
-  });
-  it("checks report permissions as well as assignment and metric locations", async () => {
-    const f = await serviceFixture();
-    profile(f);
-    const file = join(f.repo, "research.md");
     await writeFile(
-      file,
-      concrete(f).replace(
-        "## Evaluation",
-        "Do not modify \`evo-*/report.md\`.\n## Evaluation",
-      ),
+      join(f.repo, "research_spec.json"),
+      researchSpecFixture().raw,
     );
-    await expect(checkTask(file)).rejects.toThrow("report.md");
+    await writeFile(file, initial.replace("- Minimize", "- Maximize"));
+    f.service.pause();
+    const server = await startServer(f.db, f.service);
+    servers.push(server);
+    await expect(
+      resumeResearch({ ...connection, address: server.address }, file),
+    ).rejects.toThrow("preserve");
   });
   it("reserves a fresh research directory without overwriting colliding task evidence", async () => {
     const root = await directory(),
@@ -461,4 +467,31 @@ describe("client control boundaries", () => {
       code: "ENOENT",
     });
   });
+});
+
+it("resumes changed limits with a repository alias without requiring a clean preparation checkout", async () => {
+  const f = await serviceFixture(),
+    connection = profile(f);
+  const alias = join(f.root, "repository-alias");
+  await symlink(f.repo, alias, "dir");
+  const file = join(f.repo, "research.md"),
+    raw = concrete(f).replace(f.repo, alias);
+  f.db.mutate(f.s.research_id, "concrete_task", (m) => {
+    m.research.task = {
+      ...parseTaskText(raw, file, researchSpecFixture().raw),
+      repo: f.repo,
+    };
+    m.research.status = "paused";
+  });
+  await writeFile(
+    join(f.repo, "research_spec.json"),
+    researchSpecFixture().raw,
+  );
+  await writeFile(file, raw.replace("repo:", "max_proposals: 5\nrepo:"));
+  const server = await startServer(f.db, f.service);
+  servers.push(server);
+  await expect(
+    resumeResearch({ ...connection, address: server.address }, file),
+  ).resolves.toMatchObject({ commit_seq: expect.any(Number) });
+  expect(f.db.getResearch(f.s.research_id).limits.max_proposals).toBe(5);
 });

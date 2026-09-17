@@ -1,3 +1,8 @@
+import {
+  researchSpecFixture,
+  researchSpecDocument,
+} from "../src/dev/fixture-spec.js";
+import { baselineFixture } from "./helpers/baseline.js";
 import { readMetrics } from "../src/evaluation/metrics.js";
 import { afterEach, describe, it, expect } from "vitest";
 import {
@@ -60,31 +65,20 @@ function research(
     owner_start: null,
     last_error: null,
     limits,
+    baseline: baselineFixture(root, commit),
     config: mergeConfig(),
     task: {
+      spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),
       raw: "fixture",
       hash: "fixture",
       comparison_hash: "fixed",
       repo: root,
-      base_commit: commit,
+      base_branch: "evo-baseline-" + commit.slice(0, 7),
       title: "Fixture",
       goal: "Minimize loss",
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [{ key: "observation", description: "Observation" }],
-      scope: {
-        allow: ["src/**", "evo-*/**"],
-        deny: ["src/protected.ts"],
-        description: "Edit only src and own records",
-      },
-      evaluation: {
-        command: "node src/model.js",
-        working_directory: ".",
-        setup_commands: [],
-        description: "fixed",
-        pass_environment: [],
-        inputs: [],
-      },
       limits,
     },
   };
@@ -94,7 +88,7 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     worker_id: workerId,
     research_id: s.research_id,
     parent_worker_id: null,
-    parent_commit: s.task.base_commit,
+    parent_commit: s.baseline.commit,
     status: "queued",
     assignment: "# Proposal",
     assignment_hash: hash("# Proposal"),
@@ -219,7 +213,6 @@ async function passReview(
       code_hash: candidate.code_hash,
       verdict: "pass",
       feedback: "Faithful",
-      evidence: [candidate.commit],
       session: null,
     },
     key,
@@ -240,7 +233,6 @@ it.each(["pass", "needs_decision"] as const)(
           verdict: attempt < 3 ? "repair_required" : verdict,
           feedback:
             attempt < 3 ? "Fix the implementation" : "Final review decision",
-          evidence: [candidate.commit],
           session: null,
         },
         "repair-review-" + attempt,
@@ -366,12 +358,6 @@ describe("research lifecycle", () => {
       null,
       "repaired-finish",
     );
-    const report = f.w.record_directory + "/report.md";
-    await writeFile(
-      join(f.w.worktree, report),
-      "run-1 failed; run-2 succeeded on repaired code.",
-    );
-    git(f.w.worktree, "add", f.w.record_directory);
     await writeFile(
       join(f.w.worktree, f.w.record_directory, "result.json"),
       JSON.stringify({
@@ -384,6 +370,7 @@ describe("research lifecycle", () => {
     git(f.w.worktree, "commit", "--quiet", "-m", "record recovered result");
     await f.service.complete(
       f.w.worker_id,
+      "run-1 failed; run-2 succeeded on repaired code.",
       {
         path: "/native/worker.jsonl",
         session_id: "native",
@@ -398,6 +385,28 @@ describe("research lifecycle", () => {
     expect(f.db.evaluation(f.s.research_id, failed.evaluation_id).status).toBe(
       "failed",
     );
+  });
+
+  it("fails a run whose evaluator wrote outside the allocated run directory and names the expected one", async () => {
+    const f = await serviceFixture();
+    await passReview(f);
+    const e = (
+      await f.service.beginEvaluation(
+        f.w.worker_id,
+        "node src/model.js --output-dir evo-x/run-7",
+        "misdirected-execution",
+      )
+    ).result;
+    f.service.evaluationProcess(e.evaluation_id, 999999999, "test-exited");
+    await mkdir(e.output_directory, { recursive: true });
+    await f.service.finishEvaluation(e.evaluation_id, 0, null, "finish-misdirected");
+    const saved = f.db.evaluation(f.s.research_id, e.evaluation_id);
+    expect(saved.status).toBe("failed");
+    expect(saved.error).toContain(
+      "metrics.json not found in " + join(f.w.record_directory, "run-1"),
+    );
+    expect(saved.error).toContain("output-directory argument");
+    expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
   });
 
   it("keeps one Worker active across repeated runs and allocates unpadded run numbers", async () => {
@@ -487,7 +496,7 @@ describe("research lifecycle", () => {
     );
   });
 
-  it("rejects an evidence-free pass before persisting approval or permitting execution", async () => {
+  it("rejects a pass without findings before persisting approval or permitting execution", async () => {
     const f = await serviceFixture();
     f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
     const candidate = await f.service.candidate(f.w.worker_id);
@@ -498,13 +507,12 @@ describe("research lifecycle", () => {
           candidate_commit: candidate.commit,
           code_hash: candidate.code_hash,
           verdict: "pass",
-          feedback: "It looks correct",
-          evidence: [],
+          feedback: "  ",
           session: null,
         },
         "invalid-pass",
       ),
-    ).rejects.toThrow("evidence");
+    ).rejects.toThrow("empty findings");
     expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe(
       "reviewing",
     );
@@ -557,11 +565,7 @@ describe("research lifecycle", () => {
     expect(f.service.research().status).toBe("pausing");
     const e = await successfulExecution(f);
     const report = f.w.record_directory + "/report.md";
-    await writeFile(
-      join(f.w.worktree, report),
-      "Completed full run; consider a follow-up.",
-    );
-    git(f.w.worktree, "add", f.w.record_directory);
+    const reportText = "Completed full run; consider a follow-up.";
     await writeFile(
       join(f.w.worktree, f.w.record_directory, "result.json"),
       JSON.stringify({
@@ -580,6 +584,37 @@ describe("research lifecycle", () => {
     };
     const resultPath = join(f.w.worktree, f.w.record_directory, "result.json");
     const validResult = await readFile(resultPath, "utf8");
+    for (const [text, error] of [
+      ["{", "result.json must be complete JSON"],
+      [
+        validResult.replace('"loss":0', '"typo":0'),
+        "must have required properties loss",
+      ],
+      [
+        validResult.replace('"selected_runs":[1]', '"selected_runs":[2]'),
+        "no failed or older runs: 1; received [2]",
+      ],
+    ]) {
+      await writeFile(resultPath, text!);
+      git(f.w.worktree, "add", f.w.record_directory);
+      git(f.w.worktree, "commit", "--quiet", "-m", "invalid evidence");
+      const before = f.service.research().state_seq;
+      await expect(
+        f.service.complete(
+          f.w.worker_id,
+          reportText,
+          session,
+          "repairable-result",
+        ),
+      ).rejects.toThrow(error);
+      expect(f.service.research().state_seq).toBe(before);
+      expect(
+        f.db.worker(f.s.research_id, f.w.worker_id).final_commit,
+      ).toBeNull();
+    }
+    await expect(
+      f.service.complete(f.w.worker_id, "  \n", session, "empty-report"),
+    ).rejects.toThrow("report");
     await writeFile(resultPath, validResult.replace('"loss":0', '"loss":9'));
     git(f.w.worktree, "add", f.w.record_directory);
     git(
@@ -590,16 +625,47 @@ describe("research lifecycle", () => {
       "invalid result for validation",
     );
     await expect(
-      f.service.complete(f.w.worker_id, session, "complete-1"),
+      f.service.complete(f.w.worker_id, reportText, session, "complete-1"),
     ).rejects.toThrow("must equal the mean");
     expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
     expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
     await writeFile(resultPath, validResult);
     git(f.w.worktree, "add", f.w.record_directory);
     git(f.w.worktree, "commit", "--quiet", "-m", "correct final result");
+    // Rejected attempts above must not have written or committed a report.
+    expect(git(f.w.worktree, "status", "--porcelain")).toBe("");
+    expect(git(f.w.worktree, "log", "--format=%s", "--", report)).toBe("");
+    const measuredCommit = git(f.w.worktree, "rev-parse", "HEAD");
+    const completion = (
+      await f.service.complete(f.w.worker_id, reportText, session, "complete-1")
+    ).result;
+    // The runtime writes and commits the report itself, on top of the
+    // Worker's validated result and run evidence.
+    expect(completion.final_commit).not.toBe(measuredCommit);
     expect(
-      (await f.service.complete(f.w.worker_id, session, "complete-1")).result,
-    ).toBe(report);
+      git(f.w.worktree, "rev-parse", completion.final_commit + "^"),
+    ).toBe(measuredCommit);
+    expect(completion).toMatchObject({
+      worker_id: f.w.worker_id,
+      branch: f.w.branch,
+      worktree: f.w.worktree,
+      record_directory: f.w.record_directory,
+      report_path: report,
+      result_path: f.w.record_directory + "/result.json",
+      selected_runs: [1],
+      metrics: { primary: { loss: 0 } },
+    });
+    expect(completion.final_commit).toBe(git(f.w.worktree, "rev-parse", "HEAD"));
+    expect(
+      git(f.w.worktree, "show", completion.final_commit + ":" + report),
+    ).toBe(reportText);
+    expect(
+      git(f.w.worktree, "log", "--format=%s", "--", report).split("\n"),
+    ).toEqual(["Record report for Worker " + f.w.worker_id]);
+    expect(git(f.w.worktree, "status", "--porcelain")).toBe("");
+    expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBe(
+      completion.final_commit,
+    );
     const closed = f.service.closeWorker(f.w.worker_id, session, "closed-1");
     const result = f.db.worker(f.s.research_id, f.w.worker_id);
     expect(result.status).toBe("completed");
@@ -663,7 +729,6 @@ describe("research lifecycle", () => {
         code_hash: candidate.code_hash,
         verdict: "repair_required",
         feedback: "Missing detail",
-        evidence: [],
         session: null,
       },
       "review-2",
@@ -753,4 +818,68 @@ describe("research lifecycle", () => {
       ),
     ).toThrow("finite JSON");
   });
+});
+
+it("freezes each parent's current branch commit and keeps null dispatch on the imported baseline", async () => {
+  const f = await serviceFixture();
+  const completed = git(f.w.worktree, "rev-parse", "HEAD");
+  f.service.updateWorker(f.w.worker_id, {
+    status: "completed",
+    final_commit: completed,
+    session: {
+      path: "native.jsonl",
+      session_id: "native",
+      leaf_id: "last",
+      branch_hash: "0".repeat(64),
+    },
+  });
+  git(
+    f.w.worktree,
+    "commit",
+    "--allow-empty",
+    "--quiet",
+    "-m",
+    "metadata-only revision",
+  );
+  const parentHead = git(f.w.worktree, "rev-parse", "HEAD");
+  const child = await f.service.launch(
+    f.w.worker_id,
+    f.assignment,
+    f.source,
+    "from-parent",
+    f.actor,
+  );
+  expect(
+    f.db.worker(f.s.research_id, child.result.worker_id).parent_commit,
+  ).toBe(parentHead);
+  await writeFile(join(f.w.worktree, "src/model.js"), "unmeasured code");
+  git(f.w.worktree, "add", "src/model.js");
+  git(f.w.worktree, "commit", "--quiet", "-m", "unmeasured change");
+  await expect(
+    f.service.launch(
+      f.w.worker_id,
+      f.assignment,
+      f.source,
+      "changed-parent",
+      f.actor,
+    ),
+  ).rejects.toThrow("unmeasured changes cannot inherit the old result");
+  git(
+    f.repo,
+    "commit",
+    "--allow-empty",
+    "--quiet",
+    "-m",
+    "advance user branch",
+  );
+  const fresh = await f.service.launch(
+    null,
+    f.assignment,
+    f.source,
+    "fresh-baseline",
+    f.actor,
+  );
+  expect(
+    f.db.worker(f.s.research_id, fresh.result.worker_id).parent_commit,
+  ).toBe(f.s.baseline.commit);
 });

@@ -1,6 +1,12 @@
 # Name of the domain this preparation guide covers
 
-Describe the class of problems, intended outcome and domain knowledge the preparation AI should use. This domain preparation guide is written by a person for reuse across projects; it explains how to prepare a project and define its research task rather than declaring one repository's finished task.
+Write this entry as `PREPARE.md` inside the guide directory. Describe the class of problems, intended outcome and domain knowledge the preparation AI should use. Explain how to prepare a project and define its research task; leave repository-specific choices to preparation. Adapt these headings to the domain.
+
+## Supporting files
+
+- Link to relevant documents, scripts or templates using relative paths; explain when to read, run or adapt them.
+- For executable helpers, describe their inputs, outputs, dependencies and how to verify them. Identify which files must accompany the prepared project during research.
+- Other filenames and directory layouts are unrestricted. Omit this section when the guide needs only `PREPARE.md`.
 
 ## Define objectives and observations
 
@@ -8,7 +14,7 @@ Describe the class of problems, intended outcome and domain knowledge the prepar
 
 Explain how to identify appropriate quality measures from a project, determine their optimization directions, and decide whether multiple objectives are needed.
 
-### Choose supporting observations
+### Choose supporting auxiliary observations
 
 Explain which additional measurements help interpret results and when they are useful. Omit this subsection when unnecessary.
 
@@ -28,7 +34,9 @@ Explain which conditions must remain fixed for fair comparison, how to assess re
 
 ## Prepare the project for evaluation
 
-The preparation skill already establishes a reusable evaluation API, a CLI with an explicit output-directory argument, metric output and a working smoke test. Explain how this task class refines those steps: domain adapters, editable versus fixed components, measurement methods, representative smoke inputs and expected checks. Supply details that cannot be inferred from project code; do not repeat the general workflow.
+Explain how to adapt the evaluation interface and verify it with a smoke test. Describe the actual output types and any domain-specific constraints so preparation can author corresponding schemas and optimization directions alongside the concrete research instructions.
+
+The preparation skill already establishes a reusable evaluation API, a CLI with an explicit output-directory argument, metric output, a working smoke test and a measured baseline. Explain how this task class refines those steps: domain adapters, editable versus fixed components, measurement methods, representative smoke inputs and baseline conditions. Specify which data, hardware settings and repetitions must match later candidates, and distinguish a failed measurement from a valid result that misses the target. Supply details that cannot be inferred from project code; do not repeat the general workflow.
 
 ## Plan resource use
 

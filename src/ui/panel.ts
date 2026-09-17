@@ -48,7 +48,7 @@ export class ResearchPanel implements Component {
   private data: Snapshot | null = null;
   private tab = 0;
   private selected: string | null = null;
-  private index = 0;
+  private index = -1;
   private browsing = false;
   private researcherDraft = "";
   private hideThinking = false;
@@ -578,7 +578,7 @@ export class ResearchPanel implements Component {
       }
       if (matchesKey(input, "up") || matchesKey(input, "down")) {
         this.index = Math.max(
-          0,
+          this.tab === 0 ? -1 : 0,
           Math.min(
             rows.length - 1,
             this.index + (matchesKey(input, "down") ? 1 : -1),
@@ -593,6 +593,7 @@ export class ResearchPanel implements Component {
         return;
       }
       if (matchesKey(input, "enter") && this.tab === 0) {
+        if (this.index < 0) return;
         this.selected = rows[this.index]?.worker.worker_id ?? null;
         this.changeTab(2);
         return;
@@ -615,6 +616,7 @@ export class ResearchPanel implements Component {
       this.browsing = false;
     }
     if (this.tab === 0 && (tab === 2 || tab === 6)) {
+      this.index = Math.max(0, this.index);
       this.selected = this.rows()[this.index]?.worker.worker_id ?? null;
       this.reviewIndex = 0;
     }
@@ -803,7 +805,7 @@ export class ResearchPanel implements Component {
     );
     if (this.tab === 0 && this.data) {
       const rows = this.rows();
-      this.index = Math.max(0, Math.min(this.index, rows.length - 1));
+      this.index = Math.max(-1, Math.min(this.index, rows.length - 1));
       const view = populationView({
         snapshot: this.data,
         rows,

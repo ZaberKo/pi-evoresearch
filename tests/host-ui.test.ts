@@ -1,3 +1,4 @@
+import { baselineFixture } from "./helpers/baseline.js";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import {
   DefaultResourceLoader,
@@ -55,11 +56,12 @@ function terminal(): Terminal {
 }
 const fixture = {
   research: {
+    baseline: baselineFixture("/tmp"),
     research_id: "research",
     task: {
       title: "A research",
       goal: "Improve",
-      base_commit: "abc",
+      base_branch: "evo-baseline-aaaaaaa",
       primary: [],
       repo: "/tmp",
     },
@@ -159,6 +161,10 @@ describe("Pi host integration", () => {
       keys as KeybindingsManager,
     );
     try {
+      await vi.waitFor(() =>
+        expect(panel.render(70).join("\n")).toContain("Baseline"),
+      );
+      panel.handleInput("\x1b[B"); // Select the first Worker below the baseline.
       await vi.waitFor(() =>
         expect(panel.render(70).join("\n")).toContain("0.123456789123"),
       );
@@ -338,10 +344,10 @@ describe("Pi host integration", () => {
       vi.fn(),
     );
     try {
-      await panel.refresh();
       await vi.waitFor(() =>
         expect(panel.render(100).join("\n")).toContain("completed"),
       );
+      panel.handleInput("\x1b[B"); // Select the first Worker below the baseline.
       panel.handleInput("\r");
       await vi.waitFor(() =>
         expect(panel.render(100).join("\n")).toContain("ONLY WORKER A"),

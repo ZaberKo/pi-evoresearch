@@ -1,4 +1,5 @@
 import type { Metrics, Research } from "../protocol/index.js";
+import { validateMeasurement } from "../task/spec.js";
 import { fail } from "../util.js";
 export function readMetrics(
   raw: string,
@@ -13,6 +14,13 @@ export function readMetrics(
   return validateMetrics(value, research);
 }
 export function validateMetrics(
+  value: unknown,
+  research: Pick<Research, "task">,
+): Metrics {
+  validateMeasurement(value, research.task, "metrics");
+  return validateMetricValues(value, research);
+}
+export function validateMetricValues(
   value: unknown,
   research: Pick<Research, "task">,
 ): Metrics {
@@ -31,16 +39,34 @@ export function validateMetrics(
     fail("metrics.json must contain only primary and auxiliary objects");
   const keys = research.task.primary.map((o) => o.key).sort();
   if (Object.keys(metrics.primary).sort().join("\0") !== keys.join("\0"))
-    fail("Primary metric keys do not match task");
+    fail(
+      "Primary metric keys do not match task. Expected " +
+        JSON.stringify(keys) +
+        "; received " +
+        JSON.stringify(Object.keys(metrics.primary)) +
+        ". Use the exact task keys in primary.",
+    );
   for (const k of keys)
     if (
       typeof metrics.primary[k] !== "number" ||
       !Number.isFinite(metrics.primary[k])
     )
-      fail("Primary values must be finite numbers");
+      fail(
+        "Primary values must be finite numbers: primary." +
+          k +
+          " received " +
+          JSON.stringify(metrics.primary[k]) +
+          ". Write a JSON number, not text or null.",
+      );
   for (const k of Object.keys(metrics.auxiliary))
     if (!research.task.auxiliary.some((o) => o.key === k))
-      fail("Undeclared auxiliary observation: " + k);
+      fail(
+        "Undeclared auxiliary observation: " +
+          k +
+          ". Declared keys: " +
+          JSON.stringify(research.task.auxiliary.map((o) => o.key)) +
+          ". Put additional discussion in report.md.",
+      );
   const observations: unknown[] = [metrics.auxiliary];
   while (observations.length) {
     const item = observations.pop();

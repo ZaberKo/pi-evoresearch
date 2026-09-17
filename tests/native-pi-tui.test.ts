@@ -1,3 +1,4 @@
+import { baselineFixture } from "./helpers/baseline.js";
 import { expect, it } from "vitest";
 import { VERSION } from "@earendil-works/pi-coding-agent";
 import { execFile } from "node:child_process";
@@ -53,13 +54,14 @@ it.each(cliPaths)(
       evaluation_timeout_seconds: null,
     };
     const research: Research = {
+      baseline: baselineFixture(root),
       research_id: "abcdefghijkl",
       directory: project,
       task: {
         title: "Native TUI fixture",
         repo: project,
         primary: [],
-        base_commit: "a".repeat(40),
+        base_branch: "evo-baseline-aaaaaaa",
         limits,
       } as unknown as TaskSpec,
       config: mergeConfig(),

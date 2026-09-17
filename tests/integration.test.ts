@@ -1,3 +1,4 @@
+import { researchSpecDocument } from "../src/dev/fixture-spec.js";
 import { it, expect } from "vitest";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -28,7 +29,7 @@ it.each([
       "node_modules/@earendil-works/pi-ai/dist/index.js",
     );
     const modelScript =
-      "import os,json,time\nfrom pathlib import Path\ntime.sleep(3)\nPath(os.environ['EVORESEARCH_OUTPUT_DIR'],'metrics.json').write_text(json.dumps({'primary':{'loss':0.5},'auxiliary':{'note':'observed'}}))\n";
+      "import sys,json,time\nfrom pathlib import Path\ntime.sleep(3)\nout=Path(sys.argv[sys.argv.index('--output-dir')+1])\nout.mkdir(parents=True,exist_ok=True)\n(out/'metrics.json').write_text(json.dumps({'primary':{'loss':0.5},'auxiliary':{'note':'observed'}}))\n";
     await writeFile(join(repo, "model.py"), modelScript);
     await writeFile(
       provider,
@@ -41,7 +42,7 @@ export default function(pi){
  let step=0;
  function respond(context){
   if((context.systemPrompt??'').includes('Summarize'))return fauxAssistantMessage('Parent implementation and its committed evidence were checked. Preserve the current assignment and all exact facts.');
-  const role=(context.systemPrompt??'').match(/Current role: (researcher|worker|reviewer)/)?.[1];
+  const role=(context.systemPrompt??'').match(/^# (Researcher|Worker|Reviewer)$/m)?.[1]?.toLowerCase();
   const db=new DatabaseSync(${JSON.stringify(join(agentDir, "evoresearch/state.sqlite"))});const researchRow=db.prepare('SELECT data FROM researches ORDER BY rowid DESC LIMIT 1').get();const s=JSON.parse(researchRow.data);const sid=s.research_id;
   const taskText=[...context.messages].reverse().map(m=>typeof m.content==='string'?m.content:(m.content??[]).filter(p=>p.type==='text').map(p=>p.text).join(' ')).find(text=>text.includes('Worker ID: '))??'';const workerId=taskText.match(/Worker ID: ([a-z2-7]+)/)?.[1];const rows=db.prepare('SELECT data FROM workers WHERE research_id=? ORDER BY created_at').all(sid).map(r=>JSON.parse(r.data));db.close();
   const call=(name,args)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
@@ -53,19 +54,21 @@ export default function(pi){
   }
   if(role==='reviewer'){
    if(step++===0)return call('read',{path:'model.py'});
-   return fauxAssistantMessage(JSON.stringify({verdict:'pass',feedback:'The committed model faithfully implements this fixed baseline assignment.',evidence:['model.py']}));
+   return fauxAssistantMessage('# Verdict: pass\\n\\nThe committed model faithfully implements this fixed baseline assignment; evidence: model.py.');
   }
   const w=rows.find(w=>w.worker_id===workerId);if(!w)throw new Error('Fixture role identity missing: '+JSON.stringify({role,workerId,prompt:context.systemPrompt}));const record=w.record_directory;
-  const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError)throw new Error('Unexpected worker tool failure '+JSON.stringify(last));
+  const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError && !(last.toolName==='complete_worker' && JSON.stringify(last).includes('primary.loss must equal the mean 0.5; received 9')))throw new Error('Unexpected worker tool failure '+JSON.stringify(last));
   switch(step++){
    case 0:return call('bash',{command:'echo \"# implementation reviewed before commit\" >> model.py'});
    case 1:return call('request_review',{});
    case 2:return call('bash',{command:'git add model.py '+record+'/assignment.md && git commit -m implementation'});
-   case 3:return call('bash',{command:'python3 model.py'});
-   case 4:return call('write',{path:record+'/report.md',content:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+'/run-1/metrics.json. A future assignment could test a different model.'});
-   case 5:return call('write',{path:record+'/result.json',content:JSON.stringify({primary:{loss:0.5},auxiliary:{},selected_runs:[1]})});
-   case 6:return call('bash',{command:'git add '+record+' && git commit -m results'});
-   case 7:return call('complete_worker',{});
+   case 3:return call('bash',{command:'python3 model.py --output-dir '+record+'/run-1',evaluation:true});
+   case 4:return call('write',{path:record+'/result.json',content:JSON.stringify({primary:{loss:9},auxiliary:{note:"observed"},selected_runs:[1]})});
+   case 5:return call('bash',{command:'git add '+record+' && git commit -m results'});
+   case 6:return call('complete_worker',{report:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+'/run-1/metrics.json. A future assignment could test a different model.'});
+   case 7:return call('write',{path:record+'/result.json',content:JSON.stringify({primary:{loss:0.5},auxiliary:{note:"observed"},selected_runs:[1]})});
+   case 8:return call('bash',{command:'git add '+record+' && git commit -m corrected-result'});
+   case 9:return call('complete_worker',{report:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+'/run-1/metrics.json. A future assignment could test a different model.'});
    default:return fauxAssistantMessage('Completed the current assignment.');
   }
  }
@@ -103,7 +106,7 @@ export default function(pi){
     const commit = (await git("rev-parse", "HEAD")).stdout.trim();
     const task = `---
 repo: ${JSON.stringify(repo)}
-base_commit: "${commit}"
+base_branch: "${"evo-baseline-" + commit.slice(0, 7)}"
 max_workers: 1
 max_proposals: 2
 ---
@@ -123,13 +126,36 @@ Only modify \`model.py\` and \`evo-*/**\`.
 ### Method
 Full experiment command:
 \`\`\`sh
-python3 model.py
+python3 model.py --output-dir evo-<worker-id>/run-<n>
 \`\`\`
 Working directory: .
 ### Outputs
-Write metrics.json to EVORESEARCH_OUTPUT_DIR using primary and auxiliary objects.
+Write metrics.json into the output directory using primary and auxiliary objects.
 `;
+    await git("switch", "-c", "evo-baseline-" + commit.slice(0, 7));
     await writeFile(join(repo, "research.md"), task);
+    await writeFile(
+      join(repo, "research_spec.json"),
+      JSON.stringify(researchSpecDocument({ loss: "min" }, ["note"])),
+    );
+    const baselineDir = join(repo, "evo-baseline-" + commit.slice(0, 7));
+    const output = join(baselineDir, "run-1");
+    await mkdir(output, { recursive: true });
+    await exec("python3", ["model.py", "--output-dir", output], { cwd: repo });
+    await writeFile(
+      join(baselineDir, "report.md"),
+      "Measured the original model using run-1; loss = 0.5.\n",
+    );
+    await writeFile(
+      join(baselineDir, "result.json"),
+      JSON.stringify({
+        primary: { loss: 0.5 },
+        auxiliary: { note: "observed" },
+        selected_runs: [1],
+      }),
+    );
+    await git("add", baselineDir, "research.md", "research_spec.json");
+    await git("commit", "--quiet", "-m", "baseline results");
     const env = { ...process.env, PI_CODING_AGENT_DIR: agentDir };
     const cli = (...args: string[]) =>
       exec(process.execPath, [join(rootPath, "dist/cli.js"), ...args], {
@@ -265,7 +291,14 @@ Write metrics.json to EVORESEARCH_OUTPUT_DIR using primary and auxiliary objects
         70000,
       );
       const workers = store.workers(researchId);
+      expect(store.getResearch(researchId).baseline.metrics.primary.loss).toBe(
+        0.5,
+      );
+      expect(store.getResearch(researchId).accepted_proposals).toBe(2);
       for (const worker of workers) {
+        expect(await readFile(worker.session!.path, "utf8")).toContain(
+          "primary.loss must equal the mean 0.5; received 9",
+        );
         expect(worker.branch).toBe("evo-" + worker.worker_id);
         const actual = await exec("git", [
           "-C",

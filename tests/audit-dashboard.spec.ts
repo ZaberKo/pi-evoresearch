@@ -1,3 +1,4 @@
+import { baselineFixture } from "./helpers/baseline.js";
 import { test, expect } from "@playwright/test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,13 +19,14 @@ async function fixture() {
     evaluation_timeout_seconds: null,
   };
   const research: Research = {
+    baseline: baselineFixture(root),
     research_id: "auditresearch",
     directory: root,
     task: {
       repo: root,
       title: "Connection audit",
       goal: "Keep the dashboard attached",
-      base_commit: "a".repeat(40),
+      base_branch: "evo-baseline-aaaaaaa",
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [],
       limits,

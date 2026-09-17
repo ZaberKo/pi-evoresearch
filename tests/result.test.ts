@@ -1,3 +1,7 @@
+import {
+  researchSpecFixture,
+  researchSpecDocument,
+} from "../src/dev/fixture-spec.js";
 import { afterEach, expect, it } from "vitest";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -30,15 +34,16 @@ async function fixture() {
   const commit = await head(root);
   const research = {
     task: {
+      spec: researchSpecFixture({ loss: "min" }, ["memory", "note"]),
       repo: root,
-      base_commit: commit,
+      base_branch: "evo-baseline-" + commit.slice(0, 7),
       primary: [{ key: "loss", direction: "min" }],
       auxiliary: [{ key: "memory" }, { key: "note" }],
-      scope: { allow: ["**"], deny: [] },
     },
   } as unknown as Research;
   const worker = {
     worker_id: "abcdefghijkl",
+    branch: (await git(root, ["symbolic-ref", "--short", "HEAD"])).trim(),
     worktree: root,
     record_directory: "evo-abcdefghijkl",
     parent_commit: commit,
@@ -68,13 +73,21 @@ async function fixture() {
       output_directory: output,
     } as unknown as Evaluation;
     evaluations.push(e);
+    await git(root, ["add", worker.record_directory]);
+    await git(root, ["commit", "--quiet", "-m", "record run " + n]);
     return e;
   }
   const result = (selected_runs: number[], loss: number, memory: number) =>
     JSON.stringify({
       selected_runs,
       primary: { loss },
-      auxiliary: { memory, note: "A summary of the measured observations" },
+      auxiliary: {
+        memory,
+        note:
+          selected_runs.length === 1
+            ? "Observed run " + selected_runs[0]
+            : "A summary of the measured observations",
+      },
     });
   const validate = async (raw: string) =>
     validateResult(
@@ -146,6 +159,34 @@ it("rejects tampered sources, duplicate run numbers and unresolved runs", async 
     "resolve all executions",
   );
 });
+it("requires selected measurement files to exist in the final commit with their measured values", async () => {
+  const f = await fixture();
+  const e = await f.run(0.2);
+  const path = f.worker.record_directory + "/run-1/metrics.json";
+  await git(f.root, ["rm", "--cached", path]);
+  await git(f.root, ["commit", "--quiet", "-m", "drop measured evidence"]);
+  await expect(f.validate(f.result([1], 0.2, 2))).rejects.toThrow(
+    "Commit " + path + " before complete_worker()",
+  );
+
+  const original = await readFile(
+    join(e.output_directory, "metrics.json"),
+    "utf8",
+  );
+  await writeFile(join(f.root, path), original.replace("0.2", "0.1"));
+  await git(f.root, ["add", path]);
+  await git(f.root, ["commit", "--quiet", "-m", "wrong measured evidence"]);
+  await writeFile(join(f.root, path), original);
+  await expect(f.validate(f.result([1], 0.2, 2))).rejects.toThrow(
+    "Committed " + path + " differs from its recorded measurement",
+  );
+  await git(f.root, ["add", path]);
+  await git(f.root, ["commit", "--quiet", "-m", "preserve measured evidence"]);
+  await expect(f.validate(f.result([1], 0.2, 2))).resolves.toHaveProperty(
+    "primary.loss",
+    0.2,
+  );
+});
 it("excludes earlier implementations, including measurements before a committed change and revert", async () => {
   const f = await fixture();
   await f.run(0.1);
@@ -179,19 +220,40 @@ it("does not count report-only commits as implementation changes", async () => {
     0,
   );
 });
+it("can complete new measurements after the measured branch history was rewritten", async () => {
+  const f = await fixture();
+  await writeFile(join(f.root, "model.txt"), "changed implementation");
+  await git(f.root, ["add", "model.txt"]);
+  await git(f.root, ["commit", "--quiet", "-m", "implementation"]);
+  const first = await f.run(0.1);
+  await git(f.root, ["reset", "--soft", first.candidate_commit]);
+  await git(f.root, [
+    "commit",
+    "--amend",
+    "--quiet",
+    "-m",
+    "amended with evidence",
+  ]);
+  await expect(f.validate(f.result([1], 0.1, 1))).rejects.toThrow(
+    "No successful runs of the final implementation on the current branch history",
+  );
+  await f.run(0.4);
+  await expect(f.validate(f.result([2], 0.4, 4))).resolves.toHaveProperty(
+    "primary.loss",
+    0.4,
+  );
+});
 it("requires a real successful measurement and finite, declared primary values", async () => {
   const f = await fixture();
   await f.run(1, "failed");
-  await expect(f.validate(f.result([], 0, 0))).rejects.toThrow(
-    "No successful runs",
-  );
+  await expect(f.validate(f.result([], 0, 0))).rejects.toThrow("selected_runs");
   await f.run(0.2);
   await expect(f.validate(f.result([2], Infinity, 2))).rejects.toThrow(
-    "finite numbers",
+    "/primary/loss",
   );
   await expect(
     f.validate(f.result([2], 0.2, 2).replace('"loss"', '"other"')),
-  ).rejects.toThrow("keys");
+  ).rejects.toThrow("must have required properties loss");
 });
 it("reviews uncommitted tracked and new files with a fingerprint that survives commit", async () => {
   const f = await fixture();

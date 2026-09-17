@@ -1,19 +1,23 @@
 import type { ProcessGuard } from "../resources/process-guard.js";
-import { mkdir, open } from "node:fs/promises";
-import { join } from "node:path";
+import { Type } from "typebox";
+import { mkdir, open, stat } from "node:fs/promises";
 import {
   createBashToolDefinition,
   type BashOperations,
+  type BashToolDetails,
+  type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { Evaluation, Worker } from "../protocol/index.js";
 import type { Actor } from "../supervisor/service.js";
 import { Store } from "../store/index.js";
 import { request } from "./rpc.js";
-import { verifyInputs } from "../evaluation/inputs.js";
+import { safePath } from "../git.js";
 import { executeShell, validateShellOptions } from "./shell-process.js";
-import { processIdentity, sleep, errorMessage, id, hash } from "../util.js";
+import { processIdentity, errorMessage, id } from "../util.js";
 
 export interface ShellControlOptions {
+  /** This execution was explicitly declared as a formal evaluation by its tool call. */
+  evaluation?: boolean;
   controlTimeoutMs?: number;
   killGraceMs?: number;
   guard?: ProcessGuard;
@@ -27,90 +31,59 @@ export function researchBashOperations(
   actor: Actor,
   control: ShellControlOptions = {},
 ): BashOperations {
-  const task = store.getResearch(researchId).task;
   const timeoutMs = control.controlTimeoutMs ?? 30000;
   const controlSignal = (signal?: AbortSignal) =>
     signal
       ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
       : AbortSignal.timeout(timeoutMs);
   return {
-    async exec(input, cwd, options) {
+    async exec(command, cwd, options) {
       validateShellOptions(options.signal, options.timeout);
-      const marked = input.trimStart().startsWith("# evoresearch: full\n");
-      const command = marked
-        ? input.trimStart().slice("# evoresearch: full\n".length)
-        : input;
-      const full = marked || command.trim() === task.evaluation.command.trim();
+      const full = control.evaluation === true;
+      let executionCwd = cwd;
       let evaluation: Evaluation | undefined,
         startReleased = false,
         finishRecorded = false;
       if (full) {
-        for (const setup of task.evaluation.setup_commands ?? [])
-          if (
-            !store.setting(
-              "setup:" +
-                researchId +
-                ":" +
-                worker.worker_id +
-                ":" +
-                hash(setup),
-            )
-          )
-            throw new Error(
-              "Run the declared setup command successfully before the full experiment: " +
-                setup,
-            );
-        for (const variable of task.evaluation.pass_environment ?? [])
-          if ((options.env?.[variable] ?? process.env[variable]) === undefined)
-            throw new Error(
-              "Required experiment environment variable is missing: " +
-                variable,
-            );
-        if (task.evaluation.inputs?.length) {
-          const baseline = store.setting<Record<string, string>>(
-            "inputs:" + researchId,
+        try {
+          executionCwd = await safePath(worker.worktree, cwd);
+          if (!(await stat(executionCwd)).isDirectory())
+            throw new Error("The path is not a directory");
+        } catch (error) {
+          throw new Error(
+            "Formal experiments run from an existing directory inside this Worker's worktree; the current directory " +
+              cwd +
+              " is not. Details: " +
+              errorMessage(error),
           );
-          if (!baseline)
-            throw new Error(
-              "The research has no captured input fingerprints; re-check the research before running experiments.",
-            );
-          await verifyInputs(task, worker.worktree, baseline);
         }
-        let beginId = id();
-        while (true) {
-          try {
-            const response = await request<{ result: Evaluation }>(
-              store,
-              researchId,
-              "supervisor",
-              "begin_evaluation",
-              { actor, worker_id: worker.worker_id, command },
-              beginId,
-              controlSignal(options.signal),
-            );
-            evaluation = response.result;
-            break;
-          } catch (error) {
-            if (
-              errorMessage(error).toLowerCase().includes("capacity") &&
-              !options.signal?.aborted
-            ) {
-              await sleep(200);
-              beginId = id();
-              continue;
-            }
-            // The original request may still be accepted after this caller stops waiting.
-            // Its cancellation is itself durable and reconciled by the Supervisor.
-            store.enqueue(
-              researchId,
-              "supervisor",
-              "cancel_evaluation_request",
-              { actor, worker_id: worker.worker_id, begin_request_id: beginId },
-              id(),
-            );
-            if (options.signal?.aborted) throw new Error("aborted");
-            throw error;
-          }
+        const beginId = id();
+        try {
+          // One durable request stays in the Supervisor's FIFO until admitted.
+          // Queue waiting has no execution/control timeout; session cancellation
+          // still aborts it, including when the owning Supervisor shuts down.
+          const response = await request<{ result: Evaluation }>(
+            store,
+            researchId,
+            "supervisor",
+            "begin_evaluation",
+            { actor, worker_id: worker.worker_id, command },
+            beginId,
+            options.signal,
+          );
+          evaluation = response.result;
+        } catch (error) {
+          // Admission may race cancellation. The Supervisor reconciles an
+          // accepted-but-never-started execution using this same request ID.
+          store.enqueue(
+            researchId,
+            "supervisor",
+            "cancel_evaluation_request",
+            { actor, worker_id: worker.worker_id, begin_request_id: beginId },
+            id(),
+          );
+          if (options.signal?.aborted) throw new Error("aborted");
+          throw error;
         }
       }
       let output: Awaited<ReturnType<typeof open>> | undefined;
@@ -122,12 +95,6 @@ export function researchBashOperations(
         }
         const env = { ...process.env, ...options.env };
         delete env.EVORESEARCH_RUNNER_TOKEN;
-        if (evaluation) {
-          env.EVORESEARCH_OUTPUT_DIR =
-            process.platform === "win32"
-              ? evaluation.output_directory.replaceAll("\\", "/")
-              : evaluation.output_directory;
-        } else delete env.EVORESEARCH_OUTPUT_DIR;
         let timedOut = false,
           appliedTimeout = options.timeout;
         // Experimental code is released only after durable process registration.
@@ -143,9 +110,7 @@ export function researchBashOperations(
                 command,
               ]
             : ["--noprofile", "--norc", "-c", command],
-          cwd: full
-            ? join(worker.worktree, task.evaluation.working_directory)
-            : cwd,
+          cwd: executionCwd,
           env,
           guard: control.guard,
           signal: options.signal,
@@ -161,11 +126,14 @@ export function researchBashOperations(
           onReleased: () => {
             startReleased = true;
           },
-          timeout: () =>
-            full
-              ? (store.getResearch(researchId).limits
-                  .evaluation_timeout_seconds ?? options.timeout)
-              : options.timeout,
+          timeout: () => {
+            const limit = full
+              ? store.getResearch(researchId).limits.evaluation_timeout_seconds
+              : null;
+            return limit === null
+              ? options.timeout
+              : Math.min(limit, options.timeout ?? limit);
+          },
           beforeStart: evaluation
             ? async (pid) => {
                 const identity = await processIdentity(pid);
@@ -228,14 +196,6 @@ export function researchBashOperations(
             throw new Error(message);
           }
         }
-        const setup = (task.evaluation.setup_commands ?? []).find(
-          (value) => value.trim() === command.trim(),
-        );
-        if (!full && result.exitCode === 0 && setup)
-          store.setSetting(
-            "setup:" + researchId + ":" + worker.worker_id + ":" + hash(setup),
-            { command: setup, completed_at: Date.now() },
-          );
         return result;
       } catch (error) {
         if (output) {
@@ -268,22 +228,53 @@ export function researchBashOperations(
     },
   };
 }
+type ResearchBashParameters = Type.TObject<
+  ReturnType<typeof createBashToolDefinition>["parameters"]["properties"] & {
+    evaluation: Type.TOptional<Type.TBoolean>;
+  }
+>;
+
 export function researchBash(
   store: Store,
   researchId: string,
   worker: Worker,
   actor: Actor,
-  control: ShellControlOptions = {},
-): ReturnType<typeof createBashToolDefinition> {
-  return createBashToolDefinition(worker.worktree, {
-    operations: researchBashOperations(
-      store,
-      researchId,
-      worker,
-      actor,
-      control,
-    ),
-  });
+  control: Omit<ShellControlOptions, "evaluation"> = {},
+): ToolDefinition<ResearchBashParameters, BashToolDetails | undefined> {
+  const native = createBashToolDefinition(worker.worktree);
+  type NativeCall = Parameters<typeof native.execute>;
+  return {
+    ...native,
+    description:
+      native.description +
+      " Set evaluation:true only for a formal experiment. This records its reviewed code, isolated output directory and outcome; ordinary setup/debug commands omit it.",
+    parameters: Type.Object({
+      ...native.parameters.properties,
+      evaluation: Type.Optional(
+        Type.Boolean({
+          description:
+            "Declare this command as a formal experiment; defaults to false.",
+        }),
+      ),
+    }),
+    async execute(
+      callId: NativeCall[0],
+      input: NativeCall[1] & { evaluation?: boolean },
+      signal: NativeCall[2],
+      onUpdate: NativeCall[3],
+      ctx: NativeCall[4],
+    ) {
+      // Bind the declaration to this invocation. No shared flag can leak between
+      // overlapping tools or between a formal run and an ordinary shell command.
+      const tool = createBashToolDefinition(worker.worktree, {
+        operations: researchBashOperations(store, researchId, worker, actor, {
+          ...control,
+          evaluation: input.evaluation === true,
+        }),
+      });
+      return tool.execute(callId, input, signal, onUpdate, ctx);
+    },
+  };
 }
 
 /** Ordinary Pi bash tools keep their native rendering and result handling; only process ownership changes. */
@@ -305,6 +296,8 @@ export function guardedBashOperations(
         onData: options.onData,
         killGraceMs: 0,
       });
+      // These two strings are Pi's native BashOperations error protocol, used
+      // by createBashToolDefinition to format cancellation and timeout output.
       if (options.signal?.aborted) throw new Error("aborted");
       if (result.timedOut) throw new Error("timeout:" + result.timeout);
       return { exitCode: result.exitCode };

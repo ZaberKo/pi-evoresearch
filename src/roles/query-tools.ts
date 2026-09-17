@@ -112,7 +112,7 @@ export function queryTools(q: Queries): ToolDefinition[] {
       name: "get_result_frontier",
       label: "Result frontier",
       description:
-        "Return every tied best result for one objective or the complete Pareto front for multiple objectives, paginated without choosing parents.",
+        "Compare the prepared baseline and completed Workers: return all tied best results or the full Pareto front, paginated without choosing parents. Each item has source baseline/worker; baseline has worker_id null.",
       parameters: Type.Object({ cursor: Type.Optional(Type.String()) }),
       async execute(_id, input) {
         const args = input as Record<string, unknown>;

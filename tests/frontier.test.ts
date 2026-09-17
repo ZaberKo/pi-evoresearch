@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import type { Worker, Objective } from "../src/protocol/index.js";
-import { paretoFront, hypervolume } from "../src/domain/frontier.js";
+import type { Worker, Objective, Snapshot } from "../src/protocol/index.js";
+import { paretoFront, resultPoints } from "../src/domain/frontier.js";
 const worker = (id: string, x: number, y: number, status = "completed") =>
   ({
     worker_id: id,
@@ -13,6 +13,48 @@ describe("Pareto population", () => {
     { key: "x", direction: "max", description: "" },
     { key: "y", direction: "min", description: "" },
   ];
+  it("ranks baseline alongside Workers without creating a Worker or consuming a completion", () => {
+    const snapshot = {
+      research: {
+        created_at: 100,
+        task: { primary: objectives },
+        baseline: {
+          commit: "base",
+          report_path: "evo-baseline-aaaaaaa/report.md",
+          metrics: {
+            primary: { x: 2, y: 2 },
+            auxiliary: { note: "Measured baseline" },
+          },
+        },
+      },
+      workers: [
+        worker("worse", 1, 3),
+        worker("tie", 2, 2),
+        worker("tradeoff", 3, 4),
+      ],
+    } as unknown as Snapshot;
+    const points = resultPoints(snapshot);
+    expect(points[0]).toMatchObject({
+      id: "baseline",
+      source: "baseline",
+      worker_id: null,
+      accepted_at: 100,
+    });
+    expect(points[0]).not.toHaveProperty("status");
+    expect(paretoFront(points, objectives).map((p) => p.id)).toEqual([
+      "baseline",
+      "tie",
+      "tradeoff",
+    ]);
+    expect(
+      paretoFront(points, objectives.slice(0, 1)).map((p) => p.id),
+    ).toEqual(["tradeoff"]);
+    snapshot.workers = [];
+    expect(
+      paretoFront(resultPoints(snapshot), objectives).map((p) => p.id),
+    ).toEqual(["baseline"]);
+  });
+
   it("preserves every non-dominated candidate and equal-score ties", () => {
     const population = [
       worker("a", 1, 1),
@@ -46,60 +88,5 @@ describe("Pareto population", () => {
     ).toEqual(["a", "c"]);
     expect(paretoFront([], objectives)).toEqual([]);
     expect(paretoFront([worker("a", 1, 1)], [])).toEqual([]);
-  });
-});
-describe("fixed-reference hypervolume", () => {
-  it("computes overlapping rectangles exactly and ignores dominated duplicates", () => {
-    expect(
-      hypervolume(
-        [
-          [1, 3],
-          [2, 2],
-        ],
-        [4, 4],
-      ),
-    ).toBe(5);
-    expect(
-      hypervolume(
-        [
-          [1, 3],
-          [2, 2],
-          [2, 2],
-          [3, 3],
-        ],
-        [4, 4],
-      ),
-    ).toBe(5);
-  });
-  it("computes overlapping cuboids exactly", () => {
-    expect(
-      hypervolume(
-        [
-          [0, 1, 1],
-          [1, 0, 1],
-          [1, 1, 0],
-        ],
-        [2, 2, 2],
-      ),
-    ).toBe(4);
-    expect(hypervolume([[-2, -2, -2]], [0, 0, 0])).toBe(8);
-  });
-  it("handles empty sets and points outside the reference", () => {
-    expect(hypervolume([], [1, 1])).toBe(0);
-    expect(
-      hypervolume(
-        [
-          [2, 0],
-          [1, 0],
-        ],
-        [1, 1],
-      ),
-    ).toBe(0);
-    expect(hypervolume([[0, 0, 0, 0]], [1, 1, 1, 1])).toBeNull();
-  });
-  it("rejects malformed geometry", () => {
-    expect(() => hypervolume([[0]], [1, 1])).toThrow();
-    expect(() => hypervolume([[Infinity, 0]], [1, 1])).toThrow();
-    expect(() => hypervolume([[0, 0]], [NaN, 1])).toThrow();
   });
 });

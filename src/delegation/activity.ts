@@ -3,6 +3,7 @@ import type {
   SessionEntry,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
+import { id as requestId } from "../util.js";
 
 const terminal = new Set([
   "completed",
@@ -16,21 +17,17 @@ const helperTools = new Set([
   "get_subagent_result",
   "SubagentWorkflow",
 ]);
-type HelperPhase = "running" | "queued" | "awaiting_result" | "consumed";
+type HelperPhase =
+  | "unknown"
+  | "running"
+  | "queued"
+  | "awaiting_result"
+  | "consumed";
 type Details = Record<string, unknown>;
 function object(value: unknown): Details {
-  return value && typeof value === "object" ? (value as Details) : {};
-}
-function text(content: unknown): string {
-  if (!Array.isArray(content)) return "";
-  return content
-    .flatMap((part) => {
-      const value = object(part);
-      return value.type === "text" && typeof value.text === "string"
-        ? [value.text]
-        : [];
-    })
-    .join("\n");
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Details)
+    : {};
 }
 function notifications(details: unknown): Details[] {
   const value = object(details);
@@ -38,19 +35,6 @@ function notifications(details: unknown): Details[] {
     value,
     ...(Array.isArray(value.others) ? value.others.map(object) : []),
   ];
-}
-
-/** pi-subagents 0.19.0 returns no details from get_subagent_result. Keep its
- * public result-header parsing here; an unknown format is NOT completion.
- */
-export function consumedAgentResult(
-  content: unknown,
-): { id: string; status: string } | undefined {
-  const match =
-    /^Agent: ([^\r\n]+)\r?\nType: [^\r\n]*? \| Status: (queued|running|completed|stopped|error|aborted|steered)(?=\s|\||\(|$)/.exec(
-      text(content),
-    );
-  return match ? { id: match[1]!, status: match[2]! } : undefined;
 }
 
 /** Persisted workflow evidence; inherited parent work is never child ownership. */
@@ -106,16 +90,22 @@ export class AssistantActivity {
       name: string;
       input: Details;
       resume?: { id: string; generation: number };
+      read?: { id: string; generation: number; terminal: boolean };
     }
   >();
   private readonly results = new Set<string>();
   private readonly generations = new Map<string, number>();
-  private begin(id: string, phase: "queued" | "running") {
+  private readonly delivered = new Set<string>();
+  private readonly reads = new Map<
+    string,
+    { id: string; generation: number }
+  >();
+  private begin(id: string, phase: "unknown" | "queued" | "running") {
     this.generations.set(id, (this.generations.get(id) ?? 0) + 1);
+    this.delivered.delete(id);
     this.helpers.set(id, phase);
   }
   private readonly entries = new Set<string>();
-  private readonly aliases = new Map<string, string>();
   private readonly workflows = new Set<string>();
   private readonly finishedWorkflows = new Set<string>();
   private lastSessionId: string | undefined;
@@ -144,14 +134,45 @@ export class AssistantActivity {
     for (const entry of branch.slice(boundary + 1)) {
       if (this.entries.has(entry.id)) continue;
       this.entries.add(entry.id);
+      if (entry.type === "message" && entry.message.role === "assistant")
+        for (const part of entry.message.content)
+          if (part.type === "toolCall")
+            this.toolCall(part.id, part.name, part.arguments);
       if (entry.type === "message" && entry.message.role === "toolResult")
         this.applyToolResult(
           entry.message.toolCallId,
           entry.message.toolName,
           entry.message.details,
-          entry.message.content,
           entry.message.isError,
         );
+      if (entry.type === "custom") {
+        const data = object(entry.data);
+        if (typeof data.id === "string") {
+          if (
+            entry.customType === "subagents:record" &&
+            terminal.has(String(data.status))
+          ) {
+            // A terminal record can precede its Agent tool result. Replaying
+            // a resumed run must distinguish it from the prior consumed run.
+            const resumed = [...this.calls.values()].some(
+              (call) =>
+                call.resume !== undefined &&
+                call.resume.id === data.id &&
+                call.resume.generation ===
+                  (this.generations.get(data.id as string) ?? 0),
+            );
+            if (this.helpers.get(data.id) === "consumed" && resumed)
+              this.begin(data.id, "unknown");
+            if (this.helpers.get(data.id) !== "consumed")
+              this.helpers.set(
+                data.id,
+                this.delivered.has(data.id) ? "consumed" : "awaiting_result",
+              );
+          }
+          if (entry.customType === "evoresearch-subagent-consumed")
+            this.delivery(data.id, data.finished === true, false);
+        }
+      }
       if (
         entry.type === "custom_message" &&
         entry.customType === "subagent-notification"
@@ -177,29 +198,79 @@ export class AssistantActivity {
     this.synchronize();
     const id = object(data).id;
     if (typeof id !== "string" || !id) return;
-    if (kind === "started") this.begin(id, "running");
-    else if (kind === "created") {
+    if (kind === "started") {
+      if (
+        this.helpers.get(id) === "queued" ||
+        this.helpers.get(id) === "unknown"
+      )
+        this.helpers.set(id, "running");
+      else this.begin(id, "running");
+    } else if (kind === "created") {
       // Fast completion can precede created; retain its undelivered result.
-      if (!this.helpers.has(id) || this.helpers.get(id) === "consumed")
+      if (this.helpers.get(id) === "unknown") this.helpers.set(id, "queued");
+      else if (!this.helpers.has(id) || this.helpers.get(id) === "consumed")
         this.begin(id, "queued");
-    } else this.helpers.set(id, "awaiting_result");
+    } else
+      this.helpers.set(
+        id,
+        this.delivered.has(id) ? "consumed" : "awaiting_result",
+      );
   }
 
   toolCall(id: string, name: string, input: unknown) {
     this.synchronize();
-    if (!helperTools.has(name)) return;
+    if (!helperTools.has(name) || this.calls.has(id) || this.results.has(id))
+      return;
     const call: {
       name: string;
       input: Details;
       resume?: { id: string; generation: number };
+      read?: { id: string; generation: number; terminal: boolean };
     } = { name, input: object(input) };
     const resume = object(input).resume;
-    if (name === "Agent" && typeof resume === "string") {
-      const agentId = this.aliases.get(resume.replace(/^@/, "")) ?? resume;
-      call.resume = {
-        id: agentId,
-        generation: this.generations.get(agentId) ?? 0,
+    const reference =
+      name === "Agent"
+        ? resume
+        : name === "get_subagent_result"
+          ? call.input.agent_id
+          : undefined;
+    if (typeof reference === "string" && !this.helpers.has(reference))
+      return {
+        block: true,
+        reason:
+          "Research helpers require the concrete Agent ID for resume/get_subagent_result; handles cannot be resolved through the public protocol. Use the ID returned by Agent. Known IDs: " +
+          ([...this.helpers.keys()].join(", ") || "none"),
       };
+    if (name === "Agent" && typeof resume === "string") {
+      call.resume = {
+        id: resume,
+        generation: this.generations.get(resume) ?? 0,
+      };
+    }
+    if (
+      name === "get_subagent_result" &&
+      typeof call.input.agent_id === "string"
+    ) {
+      const agentId = call.input.agent_id;
+      const phase = this.helpers.get(agentId);
+      if (
+        phase !== "awaiting_result" &&
+        phase !== "consumed" &&
+        call.input.wait !== true
+      )
+        return {
+          block: true,
+          reason:
+            "This Agent has not finished. Use get_subagent_result({agent_id: " +
+            JSON.stringify(agentId) +
+            ", wait: true}), or let its completion notification arrive. Non-waiting reads cannot reliably confirm result delivery during completion.",
+        };
+      if (phase !== undefined)
+        call.read = {
+          id: agentId,
+          generation: this.generations.get(agentId) ?? 0,
+          terminal: phase === "awaiting_result" || phase === "consumed",
+        };
     }
     // The pending tool call blocks settlement. Do not reopen the old helper
     // until resume succeeds: validation/guard failures must preserve its result.
@@ -210,18 +281,20 @@ export class AssistantActivity {
     id: string,
     name: string,
     details: unknown,
-    content: unknown,
+    _content: unknown,
     isError: boolean,
   ) {
     this.synchronize();
-    this.applyToolResult(id, name, details, content, isError);
+    this.applyToolResult(id, name, details, isError);
+    const read = this.reads.get(id);
+    this.reads.delete(id);
+    return read;
   }
 
   private applyToolResult(
     id: string,
     name: string,
     details: unknown,
-    content: unknown,
     isError: boolean,
   ) {
     if (!helperTools.has(name) || this.results.has(id)) return;
@@ -236,42 +309,58 @@ export class AssistantActivity {
     }
     if (name === "Agent" && typeof value.agentId === "string") {
       const agentId = value.agentId;
-      if (typeof call?.input.name === "string")
-        this.aliases.set(call.input.name, agentId);
       if (terminal.has(String(value.status)))
         this.helpers.set(agentId, "consumed");
       else {
-        const phase = /^Agent queued in background\./.test(text(content))
-          ? "queued"
-          : "running";
+        // "background" does not distinguish queued from running. Lifecycle
+        // events do; retain unknown when no structured event was observed.
+        const phase =
+          value.status === "queued" || value.status === "running"
+            ? value.status
+            : "unknown";
         if (
           call?.resume?.id === agentId &&
           call.resume.generation === (this.generations.get(agentId) ?? 0)
         )
           this.begin(agentId, phase);
-        else if (
-          !["awaiting_result", "consumed"].includes(
-            this.helpers.get(agentId) ?? "",
-          )
-        )
-          this.helpers.set(agentId, phase);
+        else if (!this.helpers.has(agentId)) this.helpers.set(agentId, phase);
       }
     }
     if (name === "get_subagent_result") {
-      const consumed = consumedAgentResult(content);
-      if (consumed) {
-        if (typeof call?.input.agent_id === "string")
-          this.aliases.set(call.input.agent_id.replace(/^@/, ""), consumed.id);
-        this.helpers.set(
-          consumed.id,
-          terminal.has(consumed.status)
-            ? "consumed"
-            : consumed.status === "queued"
-              ? "queued"
-              : "running",
-        );
-      }
+      const read = call?.read;
+      if (
+        read &&
+        (read.terminal || call.input.wait === true) &&
+        read.generation === (this.generations.get(read.id) ?? 0) &&
+        this.helpers.get(read.id) === "awaiting_result"
+      )
+        this.reads.set(id, { id: read.id, generation: read.generation });
     }
+  }
+
+  /** Called only after the user requested a result and the plugin's public
+   * consume RPC confirmed success. Never parse the result's human text. */
+  confirmRead(read: { id: string; generation: number }): boolean {
+    this.synchronize();
+    if (
+      read.generation !== (this.generations.get(read.id) ?? 0) ||
+      this.helpers.get(read.id) !== "awaiting_result"
+    )
+      return false;
+    this.delivery(read.id, true);
+    return true;
+  }
+
+  private delivery(id: string, finished: boolean, persist = true) {
+    this.delivered.add(id);
+    if (finished || this.helpers.get(id) === "awaiting_result")
+      this.helpers.set(id, "consumed");
+    else if (!this.helpers.has(id)) this.helpers.set(id, "unknown");
+    if (persist)
+      this.manager()?.appendCustomEntry("evoresearch-subagent-consumed", {
+        id,
+        finished,
+      });
   }
 
   externalQueued(reference: unknown) {
@@ -281,10 +370,7 @@ export class AssistantActivity {
   }
 
   rpcReply(method: "stop" | "consume", reference: unknown): () => void {
-    const id =
-      typeof reference === "string"
-        ? (this.aliases.get(reference.replace(/^@/, "")) ?? reference)
-        : undefined;
+    const id = typeof reference === "string" ? reference : undefined;
     const generation = id === undefined ? undefined : this.generations.get(id);
     return () => {
       if (id !== undefined && generation === this.generations.get(id))
@@ -293,20 +379,22 @@ export class AssistantActivity {
   }
 
   // Upstream UI can stop a queued background helper without any event.
-  // No public read-only status RPC exists. Keep such IDs pending until explicit
-  // get_subagent_result or a successful public stop/consume reply confirms them;
-  // never call the consuming tool automatically or guess based on elapsed time.
+  // No public read-only status RPC exists. Keep such IDs pending until
+  // a successful public stop/consume reply confirms them. Result retrieval is
+  // initiated by the agent/user, never by this tracker or an elapsed-time guess.
   rpcAccepted(method: "stop" | "consume", reference: unknown) {
     this.synchronize();
     if (typeof reference !== "string") return;
-    const id = this.aliases.get(reference.replace(/^@/, "")) ?? reference;
+    const id = reference;
     const phase = this.helpers.get(id);
-    if (
-      (method === "consume" &&
-        (phase === "awaiting_result" || phase === "queued")) ||
-      (method === "stop" && phase === "queued")
-    )
-      this.helpers.set(id, "consumed");
+    if (method === "consume" && phase !== undefined)
+      this.delivery(
+        id,
+        phase === "awaiting_result" ||
+          phase === "queued" ||
+          phase === "consumed",
+      );
+    if (method === "stop" && phase === "queued") this.delivery(id, true);
     // stop on a running agent is only a cancellation request: wait for its
     // completed/failed event and actual result delivery.
   }
@@ -343,13 +431,15 @@ export function activityExtension(
           activity.externalQueued(scheduled.agentId);
       }),
     );
-    // Observe successful public RPC replies without consuming or re-sending.
+    // Observe other extensions' explicit public RPC operations.
     const pending = new Set<() => void>();
+    const ownRequests = new Set<string>();
     for (const method of ["spawn", "stop", "consume"] as const)
       off.push(
         pi.events.on("subagents:rpc:" + method, (data) => {
           const request = object(data);
           if (typeof request.requestId !== "string") return;
+          if (ownRequests.has(request.requestId)) return;
           const accepted =
             method === "spawn"
               ? undefined
@@ -375,15 +465,38 @@ export function activityExtension(
     pi.on("tool_call", (event) =>
       activity.toolCall(event.toolCallId, event.toolName, event.input),
     );
-    pi.on("tool_result", (event) =>
-      activity.toolResult(
+    pi.on("tool_result", (event) => {
+      const read = activity.toolResult(
         event.toolCallId,
         event.toolName,
         event.details,
         event.content,
         event.isError,
-      ),
-    );
+      );
+      if (!read) return;
+      // get_subagent_result has no structured details in pi-subagents. Once a
+      // known terminal result was requested, confirm delivery using its public
+      // RPC. Non-waiting reads that began while running are never auto-consumed.
+      const rid = requestId();
+      const dispose = pi.events.on(
+        "subagents:rpc:consume:reply:" + rid,
+        (reply) => {
+          dispose();
+          pending.delete(dispose);
+          if (object(reply).success === true) activity.confirmRead(read);
+        },
+      );
+      pending.add(dispose);
+      ownRequests.add(rid);
+      try {
+        pi.events.emit("subagents:rpc:consume", {
+          requestId: rid,
+          agentId: read.id,
+        });
+      } finally {
+        ownRequests.delete(rid);
+      }
+    });
     pi.on("session_shutdown", () => {
       for (const dispose of off) dispose();
     });

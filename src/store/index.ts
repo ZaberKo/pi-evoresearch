@@ -1,3 +1,4 @@
+import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, chmodSync } from "node:fs";
 import { dirname } from "node:path";
@@ -45,7 +46,7 @@ CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS capabilities(hash TEXT PRIMARY KEY,research_id TEXT NOT NULL,role TEXT NOT NULL,target TEXT);
 CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,research_id TEXT NOT NULL,owner_pid INTEGER NOT NULL,owner_start TEXT NOT NULL,source TEXT NOT NULL,state TEXT NOT NULL,created_at REAL NOT NULL,started_at REAL,ended_at REAL);
 CREATE INDEX IF NOT EXISTS request_queue ON requests(state,created_at);
-CREATE TABLE IF NOT EXISTS mailbox(id TEXT PRIMARY KEY,research_id TEXT NOT NULL,target TEXT NOT NULL,method TEXT NOT NULL,args TEXT NOT NULL,result TEXT,error TEXT,created_at REAL NOT NULL,finished_at REAL);
+CREATE TABLE IF NOT EXISTS mailbox(id TEXT PRIMARY KEY,research_id TEXT NOT NULL,target TEXT NOT NULL,method TEXT NOT NULL,args TEXT NOT NULL,result TEXT,error TEXT,error_code TEXT,created_at REAL NOT NULL,finished_at REAL);
 CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target TEXT NOT NULL,seq INTEGER NOT NULL,path TEXT NOT NULL,bytes INTEGER NOT NULL,PRIMARY KEY(research_id,target,seq));
 `);
     try {
@@ -271,7 +272,13 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
     const row = this.db
       .prepare("SELECT data FROM workers WHERE id=? AND research_id=?")
       .get(workerId, researchId);
-    if (!row) fail("Unknown worker", "not_found");
+    if (!row)
+      fail(
+        "Unknown worker: " +
+          workerId +
+          ". Use list_workers in this Research to find an existing Worker ID.",
+        "not_found",
+      );
     return decode<Worker>(row);
   }
   workers(researchId: string): Worker[] {
@@ -396,6 +403,26 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
       .all(researchId, after, limit)
       .map((x) => decode<ResearchEvent>(x));
   }
+  evaluationQueue(researchId: string): string[] {
+    const active = new Set(
+      this.workers(researchId)
+        .filter(
+          (w) => !TERMINAL_WORKERS.has(w.status) && w.status !== "evaluating",
+        )
+        .map((w) => w.worker_id),
+    );
+    return [
+      ...new Set(
+        this.pending(researchId, "supervisor")
+          .filter((item) => item.method === "begin_evaluation")
+          .map((item) => JSON.parse(item.args)?.worker_id)
+          .filter(
+            (workerId): workerId is string =>
+              typeof workerId === "string" && active.has(workerId),
+          ),
+      ),
+    ];
+  }
   snapshot(researchId: string, asOf?: number): Snapshot {
     if (!this.transactionDepth)
       return this.transaction("BEGIN", () => this.snapshot(researchId, asOf));
@@ -435,6 +462,9 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
         evaluations: this.evaluations(researchId),
         messages: this.messages(researchId),
         as_of_seq: research.state_seq,
+        ...(asOf === undefined
+          ? { evaluation_queue: this.evaluationQueue(researchId) }
+          : {}),
         llm,
       };
     }
@@ -549,13 +579,15 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
       fail("Mailbox request ID reused for different content");
     return requestId;
   }
+  // SQLite insertion order breaks same-millisecond ties and survives clock
+  // changes; random request IDs must not determine experiment admission order.
   pending(
     researchId: string,
     target: string,
   ): { id: string; method: string; args: string }[] {
     return this.db
       .prepare(
-        "SELECT id,method,args FROM mailbox WHERE research_id=? AND target=? AND finished_at IS NULL ORDER BY created_at,id",
+        "SELECT id,method,args FROM mailbox WHERE research_id=? AND target=? AND finished_at IS NULL ORDER BY rowid",
       )
       .all(researchId, target) as {
       id: string;
@@ -563,14 +595,20 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
       args: string;
     }[];
   }
-  finish(requestId: string, result: unknown, error?: string) {
+  finish(
+    requestId: string,
+    result: unknown,
+    error?: string,
+    errorCode?: string,
+  ) {
     this.db
       .prepare(
-        "UPDATE mailbox SET result=?,error=?,finished_at=? WHERE id=? AND finished_at IS NULL",
+        "UPDATE mailbox SET result=?,error=?,error_code=?,finished_at=? WHERE id=? AND finished_at IS NULL",
       )
       .run(
         JSON.stringify(result ?? null),
         error ?? null,
+        error === undefined ? null : (errorCode ?? "internal_error"),
         Date.now(),
         requestId,
       );
@@ -579,15 +617,19 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
     | {
         result: string | null;
         error: string | null;
+        error_code: string | null;
         finished_at: number | null;
       }
     | undefined {
     return this.db
-      .prepare("SELECT result,error,finished_at FROM mailbox WHERE id=?")
+      .prepare(
+        "SELECT result,error,error_code,finished_at FROM mailbox WHERE id=?",
+      )
       .get(requestId) as
       | {
           result: string | null;
           error: string | null;
+          error_code: string | null;
           finished_at: number | null;
         }
       | undefined;

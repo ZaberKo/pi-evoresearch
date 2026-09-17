@@ -5,7 +5,7 @@ import {
   inspectProcessGroup,
   terminateProcessTree,
 } from "../resources/process-group.js";
-import { sleep } from "../util.js";
+import { scheduleTimeout, sleep } from "../util.js";
 
 export function validateShellOptions(
   signal?: AbortSignal,
@@ -76,7 +76,7 @@ export async function executeShell(execution: ShellExecution) {
         "pipe",
       ],
     });
-    let timer: ReturnType<typeof setTimeout> | undefined,
+    let cancelTimeout: (() => void) | undefined,
       killTimer: ReturnType<typeof setTimeout> | undefined;
     let writeChain = Promise.resolve(),
       registration = Promise.resolve();
@@ -132,10 +132,10 @@ export async function executeShell(execution: ShellExecution) {
         const timeout = execution.timeout?.();
         appliedTimeout = timeout;
         if (timeout)
-          timer = setTimeout(() => {
+          cancelTimeout = scheduleTimeout(timeout * 1000, () => {
             timedOut = true;
             abort();
-          }, timeout * 1000);
+          });
         if (input) {
           execution.onReleased?.();
           child.stdin!.end(input);
@@ -182,7 +182,7 @@ export async function executeShell(execution: ShellExecution) {
           // write on both success and failure before allowing that close.
           await writeChain;
         } finally {
-          if (timer) clearTimeout(timer);
+          cancelTimeout?.();
           if (killTimer && child.pid) {
             try {
               if (

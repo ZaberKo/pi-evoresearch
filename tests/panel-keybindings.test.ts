@@ -1,3 +1,4 @@
+import { baselineFixture } from "./helpers/baseline.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CustomEditor,
@@ -61,6 +62,7 @@ function setup(
   } as Terminal);
   const data = {
     research: {
+      baseline: baselineFixture("/tmp"),
       research_id: "r",
       task: { title: "Keys", primary: [] },
       status: "running",

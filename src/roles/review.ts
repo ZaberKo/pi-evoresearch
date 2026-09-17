@@ -1,6 +1,8 @@
 import type { Review } from "../protocol/index.js";
 
-export type ReviewResult = Pick<Review, "verdict" | "feedback" | "evidence">;
+export type ReviewResult = Pick<Review, "verdict" | "feedback">;
+export const VERDICTS = ["pass", "repair_required", "needs_decision"] as const;
+const VERDICT_LINE = /^(?:#{1,6}\s*)?verdict:\s*(pass|repair_required|needs_decision)\s*$/i;
 
 /** One contract for model output, the control endpoint and persisted reviews. */
 export function parseReviewResult(parsed: unknown): ReviewResult {
@@ -9,36 +11,30 @@ export function parseReviewResult(parsed: unknown): ReviewResult {
   const value = parsed as Record<string, unknown>;
   if (
     typeof value.verdict !== "string" ||
-    !["pass", "repair_required", "needs_decision"].includes(value.verdict) ||
+    !(VERDICTS as readonly string[]).includes(value.verdict) ||
     typeof value.feedback !== "string" ||
-    !value.feedback.trim() ||
-    !Array.isArray(value.evidence) ||
-    value.evidence.some((e) => typeof e !== "string" || !e.trim())
+    !value.feedback.trim()
   )
-    throw new Error(
-      "Reviewer returned an invalid verdict, feedback or evidence.",
-    );
-  if (value.verdict === "pass" && !value.evidence.length)
-    throw new Error(
-      "Reviewer cannot pass implementation without evidence references.",
-    );
+    throw new Error("Reviewer returned an invalid verdict or empty findings.");
   return {
     verdict: value.verdict as ReviewResult["verdict"],
     feedback: value.feedback,
-    evidence: value.evidence as string[],
   };
 }
 
+/**
+ * The Reviewer ends with Markdown whose first line is `Verdict: <verdict>`
+ * (optionally as a heading); everything after it is the findings text.
+ */
 export function parseReviewText(text: string): ReviewResult {
-  const raw = text
-    .trim()
-    .replace(/^\x60\x60\x60(?:json)?\s*/i, "")
-    .replace(/\s*\x60\x60\x60$/, "");
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new Error("Reviewer must finish with one valid JSON verdict object.");
-  }
-  return parseReviewResult(parsed);
+  const lines = text.replace(/\r\n/g, "\n").trim().split("\n");
+  const match = VERDICT_LINE.exec(lines[0] ?? "");
+  if (!match)
+    throw new Error(
+      "Reviewer must finish with Markdown whose first line is `Verdict: pass`, `Verdict: repair_required` or `Verdict: needs_decision`.",
+    );
+  return parseReviewResult({
+    verdict: match[1]!.toLowerCase(),
+    feedback: lines.slice(1).join("\n").trim(),
+  });
 }

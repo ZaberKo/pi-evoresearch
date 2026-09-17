@@ -96,8 +96,13 @@ describe("measured population semantics", () => {
     const past = {
       as_of_seq: 3,
       workers: [worker("1", 0.8, 2)],
-      research: { task: { primary: objectives } },
-    } as Snapshot;
+      research: {
+        baseline: {
+          metrics: { primary: { accuracy: 0.8, latency: 2 }, auxiliary: {} },
+        },
+        task: { primary: objectives },
+      },
+    } as unknown as Snapshot;
     const future = {
       seq: 9,
       ranges: {
@@ -137,6 +142,13 @@ describe("measured population semantics", () => {
     expect(
       completed([second, first], objectives).map((w) => w.worker_id),
     ).toEqual(["2", "1"]);
+  });
+
+  it("distinguishes a recorded null observation from an absent measurement", () => {
+    expect(display(null)).toBe("null");
+    expect(display(undefined)).toBe("Not measured");
+    expect(display(false)).toBe("false");
+    expect(display(0)).toBe("0");
   });
 
   it("formats compact chart numbers without changing precise evidence values", () => {

@@ -1,3 +1,4 @@
+import { parseTaskText } from "../task/index.js";
 import { readSessionLog } from "./session-log.js";
 import {
   createServer,
@@ -9,10 +10,9 @@ import { resolve, join, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Store } from "../store/index.js";
 import type { ResearchService } from "../supervisor/service.js";
-import { Queries } from "../store/queries.js";
+import { Queries, publicWorker } from "../store/queries.js";
 import { fail, inside, errorMessage } from "../util.js";
-import { git, readAt, safePath } from "../git.js";
-import { request } from "../runner/rpc.js";
+import { git, readAt } from "../git.js";
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -45,11 +45,7 @@ function json(res: ServerResponse, status: number, value: unknown) {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
   });
-  res.end(
-    JSON.stringify(value, (key, value) =>
-      key === "runner_token" ? undefined : value,
-    ),
-  );
+  res.end(JSON.stringify(value));
 }
 async function prefix(
   path: string,
@@ -168,7 +164,11 @@ export async function startServer(
         ? Number(url.searchParams.get("as_of"))
         : undefined;
       if (req.method === "GET" && url.pathname === "/api/snapshot") {
-        json(res, 200, store.snapshot(researchId, seq));
+        const snapshot = store.snapshot(researchId, seq);
+        json(res, 200, {
+          ...snapshot,
+          workers: snapshot.workers.map(publicWorker),
+        });
         return;
       }
       if (req.method === "GET" && url.pathname === "/api/events") {
@@ -245,7 +245,11 @@ export async function startServer(
               research.config.research_limit ?? Infinity,
             ),
           };
-          const data = JSON.stringify({ research_id: researchId, llm });
+          const data = JSON.stringify({
+            research_id: researchId,
+            llm,
+            evaluation_queue: store.evaluationQueue(researchId),
+          });
           if (data !== lastRuntime) {
             lastRuntime = data;
             write("event: runtime\ndata: " + data + "\n\n");
@@ -301,6 +305,16 @@ export async function startServer(
             before: url.searchParams.get("before"),
           }),
         );
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/api/baseline/report") {
+        const { task, baseline } = store.snapshot(researchId, seq).research;
+        const text = await readAt(
+          task.repo,
+          baseline.commit,
+          baseline.directory + "/report.md",
+        );
+        json(res, 200, { text });
         return;
       }
       if (req.method === "GET" && url.pathname === "/api/artifact") {
@@ -369,9 +383,28 @@ export async function startServer(
         let result: { seq: number } | undefined;
         if (input.command === "pause")
           result = service.pause("user", input.request_id);
-        else if (input.command === "resume")
-          result = service.resume(input.request_id);
-        else if (input.command === "message") {
+        else if (input.command === "resume") {
+          let task;
+          if (input.task !== undefined) {
+            const t = input.task as {
+              raw?: unknown;
+              path?: unknown;
+              spec?: unknown;
+            };
+            if (
+              !t ||
+              typeof t.raw !== "string" ||
+              typeof t.path !== "string" ||
+              typeof t.spec !== "string"
+            )
+              fail(
+                "resume task requires Markdown raw, its path and Research spec JSON.",
+              );
+            task = parseTaskText(t.raw, t.path, t.spec);
+            task.repo = await realpath(task.repo);
+          }
+          result = service.resume(input.request_id, task);
+        } else if (input.command === "message") {
           if (
             typeof input.text !== "string" ||
             !["queue", "steer"].includes(String(input.mode))

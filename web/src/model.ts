@@ -1,6 +1,12 @@
-import { validWorkers } from "../../src/domain/frontier";
+import {
+  validWorkers,
+  resultPoints,
+  type ResultPoint,
+} from "../../src/domain/frontier";
 export {
   validWorkers,
+  resultPoints,
+  type ResultPoint,
   paretoFront as frontier,
 } from "../../src/domain/frontier";
 import {
@@ -22,14 +28,20 @@ export function completed(
   );
 }
 export function bounds(
-  workers: Worker[],
+  workers: (Worker | ResultPoint)[],
   objectives: Objective[],
 ): Record<string, [number, number]> {
   return Object.fromEntries(
     objectives.map((o) => {
-      const v = validWorkers(workers, objectives).map(
-        (w) => w.metrics!.primary[o.key]!,
-      );
+      const v = workers
+        .filter((point) =>
+          "status" in point
+            ? validWorkers([point], objectives).length > 0
+            : objectives.every((o) =>
+                Number.isFinite(point.metrics.primary[o.key]),
+              ),
+        )
+        .map((w) => w.metrics!.primary[o.key]!);
       return [o.key, v.length ? [Math.min(...v), Math.max(...v)] : [0, 1]];
     }),
   );
@@ -63,9 +75,9 @@ export function treePositions(
   workers: Worker[],
 ): Map<string, { x: number; y: number }> {
   const positions = new Map<string, { x: number; y: number }>([
-    ["seed", { x: 0, y: 0 }],
+    ["baseline", { x: 0, y: 0 }],
   ]);
-  const depths = new Map<string, number>([["seed", 0]]);
+  const depths = new Map<string, number>([["baseline", 0]]);
   const lanes = new Map<number, number>();
   const pending = [...workers].sort(
     (a, b) =>
@@ -74,7 +86,7 @@ export function treePositions(
   for (let pass = 0; pending.length && pass <= workers.length; pass++) {
     for (let i = 0; i < pending.length; i++) {
       const w = pending[i]!;
-      const p = w.parent_worker_id ?? "seed";
+      const p = w.parent_worker_id ?? "baseline";
       if (!depths.has(p)) continue;
       const depth = depths.get(p)! + 1;
       const lane = lanes.get(depth) ?? 0;
@@ -89,7 +101,7 @@ export function treePositions(
 export function countDescendants(id: string, workers: Worker[]): number {
   const children = new Map<string, string[]>();
   for (const w of workers) {
-    const p = w.parent_worker_id ?? "seed";
+    const p = w.parent_worker_id ?? "baseline";
     children.set(p, [...(children.get(p) ?? []), w.worker_id]);
   }
   const seen = new Set<string>();
@@ -102,7 +114,7 @@ export function countDescendants(id: string, workers: Worker[]): number {
   return seen.size;
 }
 export function display(value: unknown): string {
-  if (value === null || value === undefined) return "Not measured";
+  if (value === undefined) return "Not measured";
   if (typeof value === "number") return String(value);
   return typeof value === "string" ? value : JSON.stringify(value, null, 2);
 }
@@ -171,7 +183,7 @@ export function rangesAt(
   if (frozen && snapshot.as_of_seq >= frozen.seq) return frozen;
   return {
     seq: snapshot.as_of_seq,
-    ranges: bounds(snapshot.workers, snapshot.research.task.primary),
+    ranges: bounds(resultPoints(snapshot), snapshot.research.task.primary),
   };
 }
 

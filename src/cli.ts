@@ -10,7 +10,7 @@ import {
   command,
   dashboardUrl,
   reloadConfig,
-  updateBudget,
+  resumeResearch,
 } from "./client.js";
 import { errorMessage } from "./util.js";
 import { shutdownOwnedResearches } from "./supervisor/embedded.js";
@@ -25,7 +25,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)) {
   const [action, ...args] = argv;
   if (!action || action === "help" || action === "--help") {
     process.stdout.write(
-      "evoresearch check <task.md>\nevoresearch start <task.md>\nevoresearch list\nevoresearch attach|status|dashboard|pause|resume [research-id]\nevoresearch message <research-id> <queue|steer> <text>\nevoresearch compact <research-id> [researcher]\nevoresearch config <research-id> [reload] [--global]\nevoresearch budget <research-id> <task.md>\n",
+      "evoresearch check <task.md>\nevoresearch start <task.md>\nevoresearch list\nevoresearch attach|status|dashboard|pause [research-id]\nevoresearch message <research-id> <queue|steer> <text>\nevoresearch compact <research-id> [researcher]\nevoresearch config <research-id> [reload] [--global]\nevoresearch resume <research-id> [task.md]\n",
     );
     return;
   }
@@ -41,7 +41,6 @@ export async function runCli(argv: string[] = process.argv.slice(2)) {
     "message",
     "compact",
     "config",
-    "budget",
   ];
   if (!known.includes(action)) throw new Error("Unknown command: " + action);
   // Argument errors must never attach to or start research.
@@ -50,9 +49,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)) {
   if (action === "list" && args.length)
     throw new Error("list does not take arguments");
   if (
-    ["start", "attach", "status", "dashboard", "pause", "resume"].includes(
-      action,
-    ) &&
+    ["start", "attach", "status", "dashboard", "pause"].includes(action) &&
     args.length > 1
   )
     throw new Error("Unexpected arguments for " + action);
@@ -80,8 +77,8 @@ export async function runCli(argv: string[] = process.argv.slice(2)) {
       (args[2] !== undefined && args[2] !== "--global"))
   )
     throw new Error("Use config <research-id> [reload] [--global]");
-  if (action === "budget" && args.length !== 2)
-    throw new Error("Specify research-id and the revised task Markdown path");
+  if (action === "resume" && args.length > 2)
+    throw new Error("Use resume <research-id> [task.md]");
   if (action === "check") {
     const t = await checkTask(args[0]!);
     process.stdout.write(
@@ -89,7 +86,8 @@ export async function runCli(argv: string[] = process.argv.slice(2)) {
         {
           title: t.title,
           repo: t.repo,
-          base_commit: t.base_commit,
+          base_branch: t.base_branch,
+          baseline: t.baseline,
           primary: t.primary,
           limits: t.limits,
         },
@@ -135,8 +133,10 @@ export async function runCli(argv: string[] = process.argv.slice(2)) {
       result = await snapshot(connection);
       break;
     case "pause":
-    case "resume":
       result = await command(connection, action);
+      break;
+    case "resume":
+      result = await resumeResearch(connection, args[1]);
       break;
     case "message":
       result = await command(connection, "message", {
@@ -154,9 +154,6 @@ export async function runCli(argv: string[] = process.argv.slice(2)) {
         args[1] === "reload"
           ? await reloadConfig(connection, args.includes("--global"))
           : connection.research.config;
-      break;
-    case "budget":
-      result = await updateBudget(connection, args[1]!);
       break;
   }
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");

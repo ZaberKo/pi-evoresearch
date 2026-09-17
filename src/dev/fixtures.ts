@@ -1,3 +1,4 @@
+import { researchSpecFixture } from "./fixture-spec.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,17 +23,21 @@ export async function startFixture(options: { devOrigins: string[] }) {
   };
   const started = Date.now() - 3600000;
   const config = mergeConfig();
-  const seed = "a".repeat(40);
+  const baseCommit = "a".repeat(40);
   const research: Research = {
     research_id: researchId,
     directory,
     task: {
+      spec: researchSpecFixture(
+        { accuracy: "max", latency_ms: "min", memory_mb: "min" },
+        ["notes"],
+      ),
       path: join(directory, "research.md"),
       raw: "# Disposable dashboard fixture",
       hash: "demo",
       comparison_hash: "demo",
       repo: directory,
-      base_commit: seed,
+      base_branch: "evo-baseline-aaaaaaa",
       title: "Demo · model architecture search",
       goal: "Compare accuracy, latency and memory on a fixed evaluation.",
       primary: [
@@ -49,20 +54,18 @@ export async function startFixture(options: { devOrigins: string[] }) {
         { key: "memory_mb", direction: "min", description: "Peak memory" },
       ],
       auxiliary: [{ key: "notes", description: "Observed behavior" }],
-      scope: {
-        allow: ["model.py", "evo-*/**"],
-        deny: [],
-        description: "Fixture only",
-      },
-      evaluation: {
-        command: "python3 model.py",
-        working_directory: ".",
-        setup_commands: [],
-        description: "Fixture only",
-        pass_environment: [],
-        inputs: [],
-      },
       limits,
+    },
+    baseline: {
+      branch: "evo-baseline-aaaaaaa",
+      commit: baseCommit,
+      directory: "evo-baseline-aaaaaaa",
+      report_path: join(directory, "evo-baseline-aaaaaaa/report.md"),
+      metrics: {
+        primary: { accuracy: 0.7, latency_ms: 50, memory_mb: 500 },
+        auxiliary: { notes: "Prepared baseline" },
+      },
+      selected_runs: [1],
     },
     config,
     status: "running",
@@ -97,7 +100,7 @@ export async function startFixture(options: { devOrigins: string[] }) {
       worker_id: workerId,
       research_id: researchId,
       parent_worker_id: parent?.worker_id ?? null,
-      parent_commit: parent?.final_commit ?? seed,
+      parent_commit: parent?.final_commit ?? baseCommit,
       status:
         i < 15
           ? "completed"

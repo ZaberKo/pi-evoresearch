@@ -21,7 +21,12 @@ import {
 } from "../delegation/activity.js";
 import { roleTools } from "./tools.js";
 import { queryTools } from "../roles/query-tools.js";
-import { facts, roleInstructions, roleTaskContext } from "../roles/prompts.js";
+import {
+  facts,
+  researcherMemory,
+  roleInstructions,
+  roleTaskContext,
+} from "../roles/prompts.js";
 import { roleGuard, guardExtension } from "./guards.js";
 import { guardedBashOperations } from "./shell.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
@@ -247,10 +252,6 @@ async function runRoleWithStore(
     });
     let prompt = roleTaskContext(role, research, worker);
     let sourceFacts: () => string;
-    if (role === "worker" && research.task.evaluation.setup_commands.length)
-      prompt +=
-        "\n\nBefore implementation/evaluation, run each declared setup block with the ordinary bash tool from this Worker root, preserving the exact block. The runtime records successful setup per Worker; do not assume the parent worktree environment is inherited.\n" +
-        research.task.evaluation.setup_commands.join("\n\n");
     if (role === "reviewer") {
       const frozen = store.snapshot(
         research.research_id,
@@ -281,7 +282,6 @@ async function runRoleWithStore(
             .map((r) => ({
               verdict: r.verdict,
               feedback: r.feedback,
-              evidence: r.evidence,
             })),
         );
       sourceFacts = () => facts(frozen);
@@ -323,7 +323,10 @@ async function runRoleWithStore(
       dispatchSource: role === "reviewer" ? worker!.source : undefined,
       customTools: tools,
       providerGate: scheduler.providerGate,
-      factsPrompt: sourceFacts,
+      factsPrompt:
+        role === "researcher"
+          ? () => researcherMemory(store.snapshot(research.research_id))
+          : sourceFacts,
       modelRuntime: runtime,
       agentDir,
       extensionFactories: [guardExtension(guard), activityExtension(activity)],

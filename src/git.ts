@@ -12,7 +12,6 @@ import {
 import { dirname, join, resolve, relative, sep } from "node:path";
 import type { Worker, TaskSpec } from "./protocol/index.js";
 import { hash, inside, fail, atomicWrite } from "./util.js";
-import { isAllowedPath } from "./task/scope.js";
 const exec = promisify(execFile);
 export async function git(cwd: string, args: string[]): Promise<string> {
   return (
@@ -123,6 +122,21 @@ export async function validateCandidate(
   w: Worker,
   allowUncommitted = false,
 ): Promise<{ commit: string; code_hash: string }> {
+  const branch = (
+    await git(w.worktree, ["symbolic-ref", "--quiet", "HEAD"]).catch(
+      (error: { code?: string | number }) => {
+        // Git exits 1 for detached HEAD; other failures still need diagnosis.
+        if (error.code === 1) return "";
+        throw error;
+      },
+    )
+  ).trim();
+  if (branch !== "refs/heads/" + w.branch)
+    fail(
+      "Worker must stay on branch " +
+        w.branch +
+        ". Preserve any new commits, switch back to this Worker's branch with the intended implementation, then retry.",
+    );
   const commit = await head(w.worktree);
   try {
     await git(w.worktree, [
@@ -134,7 +148,8 @@ export async function validateCandidate(
   } catch {
     fail("Candidate must descend from its fixed parent commit");
   }
-  const parentChanged = new Set(
+  // Parents were validated under this frozen task; check only this child's changes.
+  const changed = new Set(
     (
       await git(w.worktree, [
         "diff",
@@ -149,32 +164,14 @@ export async function validateCandidate(
       .split("\0")
       .filter(Boolean),
   );
-  const changed = new Set<string>();
-  for (const base of [task.base_commit, w.parent_commit])
-    for (const p of (
-      await git(w.worktree, [
-        "diff",
-        "--no-renames",
-        "--name-only",
-        "-z",
-        base,
-        ...(allowUncommitted ? [] : [commit]),
-        "--",
-      ])
-    )
-      .split("\0")
-      .filter(Boolean))
-      changed.add(p);
   const records = w.record_directory + "/";
   for (const p of changed) {
     if (p.startsWith(".evoresearch/")) fail("Research state cannot be edited");
     if (
-      /^evo-[a-z2-7]{12}\//.test(p) &&
-      !p.startsWith(records) &&
-      parentChanged.has(p)
+      /^evo-(?:[a-z2-7]{12}|baseline-[0-9a-f]{7})\//.test(p) &&
+      !p.startsWith(records)
     )
       fail("Ancestor records are immutable: " + p);
-    if (!isAllowedPath(p, task.scope)) fail("Change outside task scope: " + p);
     try {
       await safePath(w.worktree, p);
     } catch (e) {
@@ -197,20 +194,7 @@ export async function validateCandidate(
   )
     .split("\0")
     .filter(Boolean);
-  const ignored = (
-    await git(w.worktree, [
-      "ls-files",
-      "--others",
-      "--ignored",
-      "--exclude-standard",
-      "-z",
-    ])
-  )
-    .split("\0")
-    .filter(Boolean);
-  for (const p of ignored)
-    if (!p.startsWith(records) && isAllowedPath(p, task.scope))
-      fail("Ignored editable source is not committed: " + p);
+  // Ignored files are declared non-candidate content by the project's .gitignore.
   const untracked = (
     await git(w.worktree, ["ls-files", "--others", "--exclude-standard", "-z"])
   )
@@ -222,9 +206,11 @@ export async function validateCandidate(
       (!p.startsWith(records) || p === records + "assignment.md")
     )
       fail("Commit implementation before execution: " + p);
-    if (p.startsWith(".evoresearch/") || !isAllowedPath(p, task.scope))
-      fail("Change outside task scope: " + p);
-    if (/^evo-[a-z2-7]{12}\//.test(p) && !p.startsWith(records))
+    if (p.startsWith(".evoresearch/")) fail("Research state cannot be edited");
+    if (
+      /^evo-(?:[a-z2-7]{12}|baseline-[0-9a-f]{7})\//.test(p) &&
+      !p.startsWith(records)
+    )
       fail("Ancestor records are immutable: " + p);
     try {
       await safePath(w.worktree, p);
@@ -259,8 +245,8 @@ export async function validateCandidate(
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       if (!allowUncommitted)
         fail("Commit implementation before execution: " + p);
-      if (!isAllowedPath(p, task.scope) || /^evo-[a-z2-7]{12}\//.test(p))
-        fail("Change outside task scope: " + p);
+      if (/^evo-(?:[a-z2-7]{12}|baseline-[0-9a-f]{7})\//.test(p))
+        fail("Ancestor records are immutable: " + p);
       entries.delete(p);
       continue;
     }
@@ -298,9 +284,7 @@ export async function validateCandidate(
     if (entry !== committed) {
       if (!allowUncommitted)
         fail("Commit implementation before execution: " + p);
-      if (!isAllowedPath(p, task.scope))
-        fail("Change outside task scope: " + p);
-      if (/^evo-[a-z2-7]{12}\//.test(p))
+      if (/^evo-(?:[a-z2-7]{12}|baseline-[0-9a-f]{7})\//.test(p))
         fail("Ancestor records are immutable: " + p);
     }
     entries.set(p, entry);
@@ -314,9 +298,19 @@ export async function committedRecord(
   filename: "assignment.md" | "report.md" | "result.json",
 ): Promise<{ commit: string; text: string }> {
   const path = w.record_directory + "/" + filename;
-  await safePath(w.worktree, path);
   const commit = await head(w.worktree);
-  const text = await readAt(task.repo, commit, path);
+  let text: string;
+  try {
+    await safePath(w.worktree, path);
+    text = await readAt(task.repo, commit, path);
+  } catch (error) {
+    fail(
+      "Cannot read committed " +
+        path +
+        ". Create it in this Worker's worktree, add and commit it, then retry complete_worker(). Details: " +
+        (error instanceof Error ? error.message : String(error)),
+    );
+  }
   // Compare Git content after checkout/clean conversions (for example CRLF).
   // hash-object reads the actual file even when the index says assume-unchanged.
   const [actual, committed] = await Promise.all([
@@ -329,6 +323,10 @@ export async function committedRecord(
     git(task.repo, ["rev-parse", commit + ":" + path]),
   ]);
   if (actual.trim() !== committed.trim())
-    fail("Commit " + filename + " before completion");
+    fail(
+      "Commit " +
+        path +
+        " before completion: its current contents differ from HEAD. Add and commit the repaired file, then retry complete_worker().",
+    );
   return { commit, text };
 }
