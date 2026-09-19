@@ -1,5 +1,7 @@
 # 使用指南
 
+[文档入口](README.md) · [人工命令](COMMANDS.md) · [任务格式](TASKS.md)
+
 pi-evoresearch 在项目上并行尝试改进方案。Researcher 提出 proposal；每个 Worker 在独立分支和 worktree 中实现一个 proposal，可以调试和运行多次实验；Reviewer 在正式实验前检查实现。目标、研究方法、修改范围和评估流程写在 `research.md`，供程序校验的测量 Schema 和优化方向写在配套的 `research_spec.json`。
 
 ## 1. 安装并准备项目
@@ -14,17 +16,19 @@ pi install /absolute/path/to/pi-evoresearch
 
 随后在**要优化的项目根目录**启动新的 Pi，用 `/evoresearch help` 确认加载。环境要求、插件依赖与安装排错见[开发指南](DEVELOPMENT.md)。
 
-在 Pi 中调用 `/skill:prepare-evoresearch`，说明目标、允许修改的内容及评估要求。可以附上领域准备指南，例如 [PyTorch 优化指南](../../examples/domain-preparation-guide/pytorch-training-optimization.md)，并补充当前项目的数据与硬件条件。
+在 Pi 中调用 `/skill:prepare-evoresearch`，说明目标、允许修改的内容及评估要求。可以先用 `/skill:create-evoresearch-domain` 生成领域准备指南目录，以 `PREPARE.md` 为入口，并可包含相对链接的参考文档、脚本等；把该目录交给准备 skill，并补充项目的数据与硬件条件。仓库中的 [PyTorch 优化示例](../../examples/domain-preparation-guide/pytorch-training-optimization.md) 可作为编写指南的参考材料。领域指南用于准备任务，不会自动成为运行时上下文；运行时需要的约束应写入任务文件。
 
 准备过程会：
 
 1. 从原项目 HEAD 创建 `evo-baseline-<commit>` 分支，`<commit>` 是该 commit ID 的前 7 位十六进制字符。
-2. 整理评估 API 和 CLI，使其接受输出目录并写出 `metrics.json`；运行 smoke test 验证接口。
+2. 整理评估 API 和 CLI，使其接受输出目录并写出 `metrics.json`。
 3. 在项目根目录生成 `research.md`（目标、proposal 策略、修改范围、评估命令与条件、setup）和 `research_spec.json`（`directions` 方向表及两份测量 JSON Schema）。
-4. 跑完整 baseline，每次运行以 `evo-baseline-<commit>/run-n` 作为评估命令的输出目录，再把 `result.json` 和 `report.md` 写入同名目录。
+4. 按任务和 spec 验证完整流程，包括 fresh checkout 的 setup、API/CLI、指标、输出隔离及失败处理；通过后跑完整 baseline，每次运行以 `evo-baseline-<commit>/run-n` 作为评估命令的输出目录，再把 `result.json` 和 `report.md` 写入同名目录。
 5. 将准备代码、任务文件与 baseline 证据一起提交，再运行检查。只要求最终 commit，不要求测量前先提交一次。
 
-Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段应验证依赖和固定输入如何获得，使用可访问的外部路径或明确的 setup。skill 会修改并提交项目，但不会自动开始研究。也可根据[任务格式](../../skills/prepare-evoresearch/references/research-format.md)自行准备。
+Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段应验证依赖和固定输入如何获得，使用可访问的外部路径或明确的 setup。skill 会修改并提交项目，但不会自动开始研究。也可根据[任务格式与测量约定](TASKS.md)自行准备。
+
+研究名称使用 YAML 的可选 `title`，省略时显示任务文件名。程序不从正文提取标题或 Goal；网页提供完整研究说明的 Markdown 阅读视图。
 
 ## 2. 启动研究
 
@@ -44,15 +48,15 @@ Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段�
 
 ### 页面与选择
 
-| 按键 | 作用 |
-|---|---|
-| F1 | Population：演化树、Worker 状态和指标 |
-| F2 | Researcher：查看对话并发送消息 |
-| F3 | 选中 Worker 的对话，只读 |
-| F4 / F5 / F6 | Activity 操作记录 / Inbox 消息记录 / Settings 配置 |
-| F7 | 选中 Worker 的 Reviewer 对话，只读；↑/↓ 切换审查 |
-| F10，Researcher 页 | 切换输入与浏览，保留草稿 |
-| Esc | 退出补全、筛选或面板 |
+| 按键               | 作用                                               |
+| ------------------ | -------------------------------------------------- |
+| F1                 | Population：演化树、Worker 状态和指标              |
+| F2                 | Researcher：查看对话并发送消息                     |
+| F3                 | 选中 Worker 的对话，只读                           |
+| F4 / F5 / F6       | Activity 操作记录 / Inbox 消息记录 / Settings 配置 |
+| F7                 | 选中 Worker 的 Reviewer 对话，只读；↑/↓ 切换审查   |
+| F10，Researcher 页 | 切换输入与浏览，保留草稿                           |
+| Esc                | 退出补全、筛选或面板                               |
 
 F1 中 ↑/↓ 选择 Worker，←/→ 折叠或展开后代，Enter 打开 Worker 对话。F1 和 F3 中 Ctrl+F 筛选 Worker，↑/↓ 切换选中项。
 
@@ -79,14 +83,14 @@ F1 中 ↑/↓ 选择 Worker，←/→ 折叠或展开后代，Enter 打开 Work
 
 在 F2 浏览状态、F3 或 F7 中：
 
-| 按键 | 作用 |
-|---|---|
-| F9 | 切换完整历史与压缩后保留的上下文 |
-| F8 | 保存的历史分页时，加载更早记录 |
-| PgUp / PgDn | 滚动会话 |
-| Ctrl+End | 回到最新消息并跟随更新 |
-| Pi 的工具展开键，默认 Ctrl+O | 展开或收起工具输出 |
-| Pi 的 thinking 键，默认 Ctrl+T | 显示或隐藏 thinking |
+| 按键                           | 作用                             |
+| ------------------------------ | -------------------------------- |
+| F9                             | 切换完整历史与压缩后保留的上下文 |
+| F8                             | 保存的历史分页时，加载更早记录   |
+| PgUp / PgDn                    | 滚动会话                         |
+| Ctrl+End                       | 回到最新消息并跟随更新           |
+| Pi 的工具展开键，默认 Ctrl+O   | 展开或收起工具输出               |
+| Pi 的 thinking 键，默认 Ctrl+T | 显示或隐藏 thinking              |
 
 工具展开和 thinking 切换在 Researcher 输入状态也可用。记录来自 Pi 原生 JSONL；保留上下文包括摘要、仍保留的消息及已保存的基础 system prompt。它不是逐次模型请求的完整记录，不包含插件临时改写的全部请求内容。
 
@@ -122,14 +126,14 @@ F1 中 ↑/↓ 选择 Worker，←/→ 折叠或展开后代，Enter 打开 Work
 
 Researcher 明确失败后不会无限自动重试。修正报错原因后执行不带文件的 `resume`，或点击网页的 **Retry Researcher**。程序等旧角色收尾后创建新会话，保留旧记录，不重放未完成工具，也不重启其他 Worker。即使预算耗尽也能重建以继续分析；已有暂停保持不变。等 Researcher 就绪后再次 `resume` 才恢复派发；需要增加预算时，修改限制并用 `resume research.md`，它会明确更新限制、恢复派发并重建失败角色。
 
-关面板、关浏览器和 detach 不会停止研究。**退出持有研究的 Pi 会停止研究 Agent 和托管实验**；它不是独立后台服务。重新 attach 会恢复记录和角色管理，中断训练不会自动续跑，需检查 Worker 状态并与 Researcher 决定下一步。进程与平台边界见[架构说明](ARCHITECTURE.md)。
+关面板、关浏览器和 detach 不会停止研究。**退出持有研究的 Pi 会停止研究 Agent 和托管实验**；它不是独立后台服务。重新 attach 会恢复记录和角色管理，中断训练不会自动续跑，需检查 Worker 状态并与 Researcher 决定下一步。进程与平台边界见[存储与恢复](STORAGE.md)。
 
 baseline 的分支和证据目录同名。每个 Worker 的分支为 `evo-<worker-id>`，其 worktree 中的同名目录保存 `assignment.md`、`report.md`、`result.json` 及 `run-1/`、`run-2/` 等。失败运行保留编号；最终结果只汇总最终实现的成功正式运行，重复测量取均值。父 Worker 和 baseline 的记录保留在各自目录内，不与当前 Worker 混用。界面详情提供实际 worktree 和证据路径。
 
 ## 6. 配置与更新
 
-全局配置位于 `~/.pi/agent/evoresearch/config.json`，项目配置位于 `.pi/evoresearch.json`。设置 `PI_CODING_AGENT_DIR` 后，全局文件改从该目录下的 `evoresearch/config.json` 读取。
+全局配置位于 `~/.pi/agent/evoresearch/config.json`，项目配置位于 `.pi/evoresearch.json`。设置 `PI_CODING_AGENT_DIR` 后，全局文件改从该目录下的 `evoresearch/config.json` 读取。各字段注释见 [examples/evoresearch.config.jsonc](../../examples/evoresearch.config.jsonc)；拷贝时去掉注释。
 
-API 凭据沿用 Pi。未显式配置的角色模型和 thinking 跟随连接的 Pi；在普通输入框切换 `/model` 后，后续请求使用新选择。Worker 数和研究预算写在 `research.md`；LLM 并发等框架设置写在配置文件。用 `/evoresearch config` 查看已应用配置和角色模型，修改后的生效规则见[配置说明](CONFIGURATION.md)。
+API 凭据沿用 Pi。未显式配置的角色模型和 thinking 使用启动时冻结的 Pi 默认值；之后切换 `/model` 不影响后台 Research。Worker 数和研究预算写在 `research.md`；LLM 并发等框架设置写在配置文件。用 `/evoresearch config` 查看已应用配置和角色模型，修改后的生效规则见[配置说明](CONFIGURATION.md)。
 
-本地安装后，源码更新需要重新构建；运行时代码还需重启持有研究的 Pi，`/reload` 不能热替换活动研究。操作步骤见[开发指南](DEVELOPMENT.md)，完整命令和 Agent 工具见[命令参考](COMMANDS.md)。
+本地安装后，源码更新需要重新构建；运行时代码还需重启持有研究的 Pi，`/reload` 不能热替换活动研究。操作步骤见[开发指南](DEVELOPMENT.md)，人工操作见[命令参考](COMMANDS.md)，角色调用及查询返回值见[Agent 工具](TOOLS.md)。

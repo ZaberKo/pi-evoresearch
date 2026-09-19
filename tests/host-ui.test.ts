@@ -1,3 +1,5 @@
+import { mergeConfig } from "../src/config/index.js";
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import {
@@ -55,16 +57,23 @@ function terminal(): Terminal {
   };
 }
 const fixture = {
+  task: {
+    title: "A research",
+
+    base_branch: "evo-baseline-aaaaaaa",
+    primary: [],
+    repo: "/tmp",
+  },
   research: {
     baseline: baselineFixture("/tmp"),
     research_id: "research",
-    task: {
+    ...researchFixtureDocuments({
       title: "A research",
-      goal: "Improve",
+
       base_branch: "evo-baseline-aaaaaaa",
       primary: [],
       repo: "/tmp",
-    },
+    }),
     directory: "/tmp",
     limits: {
       max_workers: null,
@@ -72,8 +81,8 @@ const fixture = {
       max_walltime: null,
     },
     status: "running",
-    accepted_proposals: 0,
-    config: { effective: {}, sources: [] },
+    worker_launches: 0,
+    config: mergeConfig(),
   },
   workers: [],
   evaluations: [],
@@ -87,16 +96,24 @@ describe("Pi host integration", () => {
     initTheme("dark", false);
     const data = {
       ...fixture,
+      task: {
+        ...fixture.task,
+        primary: [{ key: "loss", direction: "min", description: "" }],
+        auxiliary: [
+          { key: "energy", description: "" },
+          { key: "notes", description: "" },
+        ],
+      },
       research: {
         ...fixture.research,
-        task: {
-          ...fixture.research.task,
+        ...researchFixtureDocuments({
+          ...fixture.task,
           primary: [{ key: "loss", direction: "min", description: "" }],
           auxiliary: [
             { key: "energy", description: "" },
             { key: "notes", description: "" },
           ],
-        },
+        }),
       },
       workers: [
         {
@@ -104,17 +121,26 @@ describe("Pi host integration", () => {
           parent_worker_id: null,
           status: "completed",
           created_at: 1,
-          assignment_title: "Candidate",
-          assignment: "Change code",
-          worktree: "/tmp/worktree",
+          description: "Explore the assigned research direction",
+          assignment: {
+            file_path: resolve(
+              resolve("/tmp/worktree", "evo-worker"),
+              "assignment.md",
+            ),
+            content: "Change code",
+          },
+          worktree_path: "/tmp/worktree",
           branch: "evo-worker",
-          metrics: {
-            primary: { loss: 0.123456789123 },
-            auxiliary: { energy: 0, notes: "Missing sample" },
+          result: {
+            ...{
+              primary: { loss: 0.123456789123 },
+              auxiliary: { energy: 0, notes: "Missing sample" },
+            },
+            selected_runs: [1],
           },
         },
       ],
-      reviews: [{ review_id: "review", worker_id: "worker", verdict: "pass" }],
+      reviews: [{ review_id: "review", worker_id: "worker", feedback: "Checked implementation" }],
     };
     vi.stubGlobal(
       "fetch",
@@ -316,9 +342,12 @@ describe("Pi host integration", () => {
         created_at,
         parent_worker_id: null,
         status: "completed",
-        assignment: "assignment",
-        assignment_title: worker_id,
-        worktree: "/tmp",
+        description: "Explore the assigned research direction",
+        assignment: {
+          file_path: resolve(resolve("/tmp", "evo-worker"), "assignment.md"),
+          content: "assignment",
+        },
+        worktree_path: "/tmp",
       })),
     };
     vi.stubGlobal(

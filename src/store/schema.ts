@@ -1,0 +1,144 @@
+import {
+  index,
+  integer,
+  primaryKey,
+  real,
+  sqliteTable,
+  text,
+} from "drizzle-orm/sqlite-core";
+import type {
+  Research,
+  Worker,
+  Review,
+  Evaluation,
+  InboxMessage,
+  ResearchEvent,
+} from "../protocol/index.js";
+
+// JSON preserves the full event/state document. Ordinary columns index identity,
+// ownership and scheduling; Store writes both representations in one transaction.
+export const researches = sqliteTable("researches", {
+  id: text().primaryKey(),
+  data: text({ mode: "json" }).$type<Research>().notNull(),
+});
+export const workers = sqliteTable(
+  "workers",
+  {
+    id: text().primaryKey(),
+    research_id: text()
+      .notNull()
+      .references(() => researches.id),
+    parent_id: text(),
+    status: text().$type<Worker["status"]>().notNull(),
+    created_at: real().notNull(),
+    finished_at: real(),
+    data: text({ mode: "json" }).$type<Worker>().notNull(),
+  },
+  (t) => [
+    index("workers_research_status").on(t.research_id, t.status, t.created_at),
+    index("workers_parent").on(t.research_id, t.parent_id),
+  ],
+);
+export const events = sqliteTable(
+  "events",
+  {
+    research_id: text()
+      .notNull()
+      .references(() => researches.id),
+    seq: integer().notNull(),
+    type: text().notNull(),
+    created_at: real().notNull(),
+    data: text({ mode: "json" }).$type<ResearchEvent>().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.research_id, t.seq] }),
+    index("events_research_type").on(t.research_id, t.type, t.seq),
+  ],
+);
+export const reviews = sqliteTable(
+  "reviews",
+  {
+    id: text().primaryKey(),
+    research_id: text().notNull(),
+    worker_id: text().notNull(),
+    data: text({ mode: "json" }).$type<Review>().notNull(),
+  },
+  (t) => [index("reviews_worker").on(t.research_id, t.worker_id)],
+);
+export const evaluations = sqliteTable(
+  "evaluations",
+  {
+    id: text().primaryKey(),
+    research_id: text().notNull(),
+    worker_id: text().notNull(),
+    data: text({ mode: "json" }).$type<Evaluation>().notNull(),
+  },
+  (t) => [index("evaluations_worker").on(t.research_id, t.worker_id)],
+);
+export const inbox = sqliteTable("inbox", {
+  id: text().primaryKey(),
+  research_id: text().notNull(),
+  acknowledged_at: real(),
+  data: text({ mode: "json" }).$type<InboxMessage>().notNull(),
+});
+export const commands = sqliteTable(
+  "commands",
+  {
+    research_id: text().notNull(),
+    request_id: text().notNull(),
+    kind: text().notNull(),
+    result: text({ mode: "json" })
+      .$type<{ result: unknown; seq: number }>()
+      .notNull(),
+    request_hash: text(),
+  },
+  (t) => [primaryKey({ columns: [t.research_id, t.request_id] })],
+);
+export const settings = sqliteTable("settings", {
+  key: text().primaryKey(),
+  data: text({ mode: "json" }).$type<unknown>().notNull(),
+});
+export const capabilities = sqliteTable("capabilities", {
+  hash: text().primaryKey(),
+  research_id: text().notNull(),
+  role: text().notNull(),
+  target: text(),
+});
+export const requests = sqliteTable(
+  "requests",
+  {
+    id: text().primaryKey(),
+    research_id: text().notNull(),
+    owner_pid: integer().notNull(),
+    owner_start: text().notNull(),
+    source: text().notNull(),
+    state: text().$type<"queued" | "active" | "done" | "cancelled">().notNull(),
+    created_at: real().notNull(),
+    started_at: real(),
+    ended_at: real(),
+  },
+  (t) => [index("request_queue").on(t.state, t.created_at)],
+);
+export const mailbox = sqliteTable("mailbox", {
+  id: text().primaryKey(),
+  research_id: text().notNull(),
+  target: text().notNull(),
+  method: text().notNull(),
+  args: text().notNull(),
+  result: text(),
+  error: text(),
+  error_code: text(),
+  created_at: real().notNull(),
+  finished_at: real(),
+});
+export const sessionWatermarks = sqliteTable(
+  "session_watermarks",
+  {
+    research_id: text().notNull(),
+    target: text().notNull(),
+    seq: integer().notNull(),
+    path: text().notNull(),
+    bytes: integer().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.research_id, t.target, t.seq] })],
+);

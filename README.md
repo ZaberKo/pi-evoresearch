@@ -29,7 +29,7 @@ Run `/evoresearch help` to confirm loading. Install the whole package so Pi disc
 
 ## Prepare and start
 
-Use `/skill:prepare-evoresearch` with your goal, allowed changes and evaluation requirements. You may also supply a [domain preparation guide](skills/prepare-evoresearch/assets/domain-preparation-guide_template.md), such as the [PyTorch training optimization example](examples/domain-preparation-guide/pytorch-training-optimization.md).
+Use `/skill:prepare-evoresearch` with your goal, allowed changes and evaluation requirements. You may first use `/skill:create-evoresearch-domain` to create a reusable guide directory with `PREPARE.md` and optional linked documents/scripts, then supply that directory to preparation. See the [guide template](skills/prepare-evoresearch/assets/domain-preparation-guide_template.md) and [PyTorch reference example](examples/domain-preparation-guide/pytorch-training-optimization.md).
 
 The skill creates an `evo-baseline-<commit>` branch (`<commit>` is the abbreviated original HEAD), prepares and verifies an evaluation API/command, writes `research.md` and `research_spec.json`, and runs a full baseline evaluation. It commits the prepared code, task files and baseline evidence together. It does not start research automatically.
 
@@ -73,13 +73,14 @@ Changing limits does not reset spent budget or change the task's objectives, eva
 
 ## Models and limits
 
-Research Agents use Pi's credentials and providers. Without a role override, they follow the connected Pi's model and thinking selection; `/model` affects subsequent requests. User extensions and skills load for each role, within the [documented integration boundaries](docs/cn/SUBAGENTS.md).
+Research Agents use Pi's credentials and providers. Without a role override, they use the Pi model and thinking defaults frozen at research start; later `/model` changes do not affect the background research. User extensions and skills load for each role, within the [documented integration boundaries](docs/cn/SUBAGENTS.md).
 
 - Global settings: `~/.pi/agent/evoresearch/config.json`.
 - Project settings: `<your-project>/.pi/evoresearch.json`.
+- Field-by-field comments: [examples/evoresearch.config.jsonc](examples/evoresearch.config.jsonc) (documentation only; the loaded files are comment-free JSON).
 - Research limits: optional `max_workers`, `max_proposals`, `max_walltime`, `max_parallel_evaluations` and `evaluation_timeout_seconds` in the task's YAML frontmatter.
 
-For example, a global config containing `{"llm":{"max_concurrent_requests":4}}` permits four concurrent managed model requests across research. Long shell experiments release model slots; unfinished Workers still count toward `max_workers`. CPU/GPU arrangements belong in the task and assignments, not a framework resource allocator. Formal experiments wait in submission order when their concurrency limit is full. The same Bash call waits through admission and completion; execution timeouts start only when the command runs.
+For example, user-level config containing `{"llm":{"max_concurrent_requests":4}}` gives each Research a default limit of four concurrent managed model requests. Project config can override it; Researches do not share a combined limit. Long shell experiments release model slots; unfinished Workers still count toward `max_workers`. CPU/GPU arrangements belong in the task and assignments, not a framework resource allocator. Formal experiments wait in submission order when their concurrency limit is full. The same Bash call waits through admission and completion; execution timeouts start only when the command runs.
 
 `PI_CODING_AGENT_DIR` replaces `~/.pi/agent` when set. `/evoresearch config` shows applied settings; file edits require explicit reload. See [configuration](docs/cn/CONFIGURATION.md) for role overrides and when changes take effect.
 
@@ -99,7 +100,7 @@ Results use all successful runs of the final implementation: one run keeps its v
 
 Pareto comparison uses every primary objective's explicit `min`/`max` direction, including the baseline. It does not infer extra acceptance constraints from prose. Baseline file checks validate selected evidence but cannot prove historical exit status; the preparation Agent must verify successful, complete measurement.
 
-Coordination records live in `~/.pi/agent/evoresearch/state.sqlite`; conversations use Pi's native sessions. Reports and selected measurements are committed to Git; large external artifacts need separate preservation. See [storage and recovery](docs/cn/STORAGE.md) and [context handling](docs/cn/CONTEXT.md).
+Coordination records live in `~/.pi/agent/evoresearch/state.sqlite`; conversations use Pi's native sessions. Reports, selected measurements and run artifacts are committed to Git, with large artifacts stored through Git LFS (`evoresearch check` verifies Git and Git LFS are installed and configured). See [storage and recovery](docs/cn/STORAGE.md) and [context handling](docs/cn/CONTEXT.md).
 
 ## Develop and update
 

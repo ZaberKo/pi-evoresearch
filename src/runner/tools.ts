@@ -3,19 +3,14 @@ import {
   createBashToolDefinition,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import type {
-  Role,
-  Research,
-  Worker,
-  DispatchSource,
-} from "../protocol/index.js";
+import type { Role, Research, Worker } from "../protocol/index.js";
 import type { Store } from "../store/index.js";
 import type { Actor } from "../supervisor/service.js";
 import type { ResearchSession } from "../pi/session.js";
 import type { AssistantActivity } from "../delegation/activity.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
 import { researchBash, guardedBashOperations } from "./shell.js";
-import { closedReference } from "./lifecycle.js";
+import { reference } from "../pi/context.js";
 
 type Rpc = <T>(
   method: string,
@@ -78,23 +73,28 @@ export function roleTools(context: {
         "Accept assignment Markdown text (proposal and execution instructions), archive it as assignment.md, and create an independent Worker/worktree from a completed parent or null for the prepared baseline.",
       parameters: Type.Object({
         parent_worker_id: Type.Union([Type.String(), Type.Null()]),
-        assignment: Type.String(),
+        description: Type.String({
+          minLength: 1,
+          maxLength: 500,
+          description:
+            "One brief sentence describing the proposed research direction for lists. Do not include an implementation plan.",
+        }),
+        assignment: Type.String({
+          description:
+            "High-level proposal, supporting context and necessary constraints. The Worker investigates and chooses implementation details.",
+        }),
       }),
       async execute(callId, input) {
         const args = input as {
           parent_worker_id: string | null;
           assignment: string;
+          description: string;
         };
         if (isClosing()) throw new Error("Researcher is closing.");
-        const source: DispatchSource = {
-          session: closedReference(handle().manager),
-          state_seq: store.getResearch(research.research_id).state_seq,
-          assignment_hash: "",
-          config: research.config.effective,
-        };
+        const researcher_session_snapshot = reference(handle().manager);
         const accepted = await rpc<{ result: unknown }>(
           "launch",
-          { ...args, source },
+          { ...args, researcher_session_snapshot },
           "launch:" + handle().manager.getSessionId() + ":" + callId,
         );
         return result(accepted.result);
@@ -104,17 +104,25 @@ export function roleTools(context: {
       name: "refresh_researcher",
       label: "Refresh Researcher",
       description:
-        "Rebuild Researcher from a saved handoff Markdown and current research facts; Workers continue. This is not compact.",
-      parameters: Type.Object({ handoff_path: Type.String() }),
+        "Summarize the full previous conversation and start a fresh Researcher without retaining the old dialogue tail. The runtime saves `handoff` as researcher_handoff.md; the summary includes only file references and in-progress Workers from SQLite. Workers continue.",
+      parameters: Type.Object(
+        {
+          handoff: Type.String({
+            description:
+              "Handoff Markdown for your successor: conclusions with Worker IDs and evidence paths, active Workers, open questions and next proposals.",
+          }),
+        },
+        { additionalProperties: false },
+      ),
       async execute(callId, input) {
         if (activity.count())
           throw new Error(
             "Finish or stop this Researcher’s assistants before refreshing.",
           );
-        const args = input as { handoff_path: string };
+        const { handoff } = input as { handoff: string };
         const response = await rpc<{ result: unknown }>(
           "refresh",
-          args,
+          { handoff },
           "refresh:" + handle().manager.getSessionId() + ":" + callId,
         );
         onRefresh();
@@ -141,19 +149,19 @@ export function roleTools(context: {
           throw new Error(
             "Wait for assistants to finish before freezing candidate code.",
           );
-        const response = await rpc<{ result: unknown }>(
+        const response = await rpc<{ result: { feedback: string } }>(
           "request_review",
           { worker_id: worker!.worker_id },
           "review:" + handle().manager.getSessionId() + ":" + callId,
         );
-        return result(response.result);
+        return result(response.result.feedback);
       },
     });
     tools.push({
       name: "complete_worker",
       label: "Complete worker",
       description:
-        "Record this Worker's result after result.json and the selected runs' metrics.json are committed. Pass the report Markdown as `report`; the runtime writes and commits evo-<worker-id>/report.md, validates result.json against the recorded runs and returns the completion record. Errors describe what to repair. This never runs an experiment.",
+        "Record this Worker's result after result.json and the selected runs' metrics.json are committed. Pass the report Markdown as `report`; the runtime validates result.json against the recorded runs, then writes and commits evo-<worker-id>/report.md and returns the completion record. On error, repair the reported issue and retry; completion is recorded only after success. This never runs an experiment.",
       parameters: Type.Object(
         {
           report: Type.String({

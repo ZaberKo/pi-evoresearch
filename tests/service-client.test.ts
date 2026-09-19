@@ -1,3 +1,7 @@
+import { resolve } from "node:path";
+import { experimentRelativePath } from "../src/worker-paths.js";
+import { researchTask, researchDocuments } from "../src/task/index.js";
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import {
   researchSpecFixture,
   researchSpecDocument,
@@ -55,22 +59,22 @@ function research(
     research_id: researchId,
     directory: join(root, ".evoresearch", researchId),
     created_at: Date.now(),
-    state_seq: 0,
+    state_version: 0,
     status: "running",
     pause_reason: null,
-    accepted_proposals: 0,
-    researcher_epoch: 0,
+    worker_launches: 0,
+    researcher_generation: 0,
     researcher_session: null,
     researcher_status: "idle",
-    address: null,
+    api_address: null,
     instance_id: null,
-    owner_pid: null,
-    owner_start: null,
+    process_id: null,
+    process_start_identity: null,
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
     config: mergeConfig(),
-    task: {
+    ...researchFixtureDocuments({
       spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),
       raw: "fixture",
@@ -79,11 +83,11 @@ function research(
       repo: root,
       base_branch: "evo-baseline-" + commit.slice(0, 7),
       title: "Fixture",
-      goal: "Minimize loss",
+
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [{ key: "observation", description: "Observation" }],
       limits,
-    },
+    }),
   };
 }
 function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
@@ -93,29 +97,30 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     parent_worker_id: null,
     parent_commit: s.baseline.commit,
     status: "queued",
-    assignment: "# Proposal",
-    assignment_hash: hash("# Proposal"),
-    assignment_title: "Proposal",
-    worktree: join(s.directory, "worktrees", workerId),
+    description: "Explore the assigned research direction",
+    assignment: {
+      file_path: resolve(
+        resolve(join(s.directory, "worktrees", workerId), "evo-" + workerId),
+        "assignment.md",
+      ),
+      content: "# Proposal",
+    },
+    worktree_path: join(s.directory, "worktrees", workerId),
     branch: "evo-" + workerId,
-    record_directory: "evo-" + workerId,
+    experiment_path: resolve(
+      join(s.directory, "worktrees", workerId),
+      "evo-" + workerId,
+    ),
     created_at: Date.now(),
-    completed_at: null,
+    finished_at: null,
 
-    completed_seq: null,
     final_commit: null,
     candidate_commit: null,
-    code_hash: null,
-    report_path: null,
-    metrics: null,
+    report: null,
+    result: null,
     session: null,
-    source: {
-      session: null,
-      state_seq: 1,
-      assignment_hash: hash("# Proposal"),
-      config: s.config.effective,
-    },
-    error: null,
+    researcher_session_snapshot: null,
+    last_error: null,
     runner_token: "test",
   };
 }
@@ -152,14 +157,14 @@ async function preparedWorker() {
   const { root, repo, commit } = await repository();
   const s = research(repo, "abcdefghijkl", commit),
     w = worker(s);
-  await createWorktree(s.task, w);
-  await mkdir(join(w.worktree, w.record_directory));
+  await createWorktree(researchTask(s), w);
+  await mkdir(join(w.worktree_path, experimentRelativePath(w)));
   await writeFile(
-    join(w.worktree, w.record_directory, "assignment.md"),
-    w.assignment,
+    join(w.worktree_path, experimentRelativePath(w), "assignment.md"),
+    w.assignment.content,
   );
-  git(w.worktree, "add", w.record_directory + "/assignment.md");
-  git(w.worktree, "commit", "--quiet", "-m", "assignment");
+  git(w.worktree_path, "add", experimentRelativePath(w) + "/assignment.md");
+  git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
   return { root, repo, s, w };
 }
 
@@ -178,28 +183,24 @@ async function serviceFixture(maxProposals: number | null = null) {
     epoch: 0,
     token: db.issueToken(s.research_id, "researcher"),
   };
-  const source = {
-    session: null,
-    state_seq: 1,
-    assignment_hash: "",
-    config: s.config.effective,
-  };
+  const source = null;
   const accepted = await service.launch(
     null,
     assignment,
+    "Explore the assigned research direction",
     source,
     "launch-1",
     actor,
   );
   const w = db.worker(s.research_id, accepted.result.worker_id);
-  await createWorktree(s.task, w);
-  await mkdir(join(w.worktree, w.record_directory));
+  await createWorktree(researchTask(s), w);
+  await mkdir(join(w.worktree_path, experimentRelativePath(w)));
   await writeFile(
-    join(w.worktree, w.record_directory, "assignment.md"),
-    w.assignment,
+    join(w.worktree_path, experimentRelativePath(w), "assignment.md"),
+    w.assignment.content,
   );
-  git(w.worktree, "add", w.record_directory + "/assignment.md");
-  git(w.worktree, "commit", "--quiet", "-m", "assignment");
+  git(w.worktree_path, "add", experimentRelativePath(w) + "/assignment.md");
+  git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
   service.updateWorker(w.worker_id, { status: "running" });
   return { root, repo, db, s, service, actor, w, source, assignment };
 }
@@ -214,7 +215,7 @@ async function passReview(
     {
       candidate_commit: candidate.commit,
       code_hash: candidate.code_hash,
-      verdict: "pass",
+
       feedback: "Faithful",
       session: null,
     },
@@ -252,7 +253,6 @@ import {
   checkTask,
   reloadConfig,
   resumeResearch,
-  syncPiDefaults,
   reserveResearchDirectory,
   statePath,
 } from "../src/client.js";
@@ -274,7 +274,7 @@ function profile(f: Awaited<ReturnType<typeof serviceFixture>>) {
 function concrete(f: Awaited<ReturnType<typeof serviceFixture>>, front = "") {
   return `---
 repo: "${f.repo}"
-base_branch: "${f.s.task.base_branch}"
+base_branch: "${researchTask(f.s).base_branch}"
 ${front}---
 # Fixture
 ## Research task
@@ -310,36 +310,39 @@ describe("client control boundaries", () => {
         roles: { worker: { model: "faux/explicit", thinking: "off" } },
       }),
     );
-    syncPiDefaults(connection, { model: "faux/host-a", thinking: "high" });
+    f.db.mutate(f.s.research_id, "test_start_defaults", (m) => {
+      m.research.config.pi_model_defaults = {
+        model: "faux/host-a",
+        thinking: "high",
+      };
+    });
+    await mkdir(join(f.repo, ".pi"), { recursive: true });
+    await writeFile(
+      join(f.repo, ".pi/settings.json"),
+      JSON.stringify({
+        defaultProvider: "faux",
+        defaultModel: "host-b",
+        defaultThinkingLevel: "medium",
+      }),
+    );
     const reloaded = await reloadConfig(connection);
+    expect(reloaded.result.pi_model_defaults).toEqual({
+      model: "faux/host-a",
+      thinking: "high",
+    });
     expect(reloaded.result.effective.roles.researcher).toEqual({});
     expect(reloaded.result.effective.roles.worker).toEqual({
       model: "faux/explicit",
       thinking: "off",
     });
-    syncPiDefaults(connection, { model: "faux/host-b", thinking: "medium" });
-    const research = f.db.getResearch(f.s.research_id);
-    expect(research.launch_defaults).toEqual({
-      model: "faux/host-b",
-      thinking: "medium",
-    });
-    expect(research.config.effective.roles.researcher).toEqual({});
-    expect(research.config.effective.roles.worker.model).toBe("faux/explicit");
-    const seq = research.state_seq;
-    syncPiDefaults(connection, { model: "faux/host-b", thinking: "medium" });
-    expect(f.db.getResearch(f.s.research_id).state_seq).toBe(seq);
-    expect(() =>
-      syncPiDefaults(
-        { ...connection, token: "invalid" },
-        { model: "faux/other" },
-      ),
-    ).toThrow("administrator");
+    await expect(
+      reloadConfig({ ...connection, token: "invalid" }),
+    ).rejects.toThrow("administrator");
   });
 
-  it("does not change the shared LLM cap when reloading project configuration", async () => {
+  it("reloads this research's configuration without storing a Worker copy", async () => {
     const f = await serviceFixture(),
       connection = profile(f);
-    f.db.setSetting("llm_limit", 2);
     await writeFile(
       join(f.root, "agent", "evoresearch", "config.json"),
       JSON.stringify({
@@ -348,21 +351,22 @@ describe("client control boundaries", () => {
       }),
     );
     const reloaded = await reloadConfig(connection);
-    expect(f.db.setting("llm_limit")).toBe(2);
-    expect(reloaded.result.global_limit).toBe(2);
-    expect(reloaded.result.effective.llm.max_concurrent_requests).toBe(2);
+    expect(reloaded.result.effective.llm.max_concurrent_requests).toBe(9);
     expect(reloaded.result.effective.roles.worker.model).toBe("faux/new");
     expect(
-      f.db.worker(f.s.research_id, f.w.worker_id).source.config.roles.worker
-        .model,
-    ).toBeUndefined();
+      f.db.getResearch(f.s.research_id).config.effective.roles.worker.model,
+    ).toBe("faux/new");
+    expect(f.db.worker(f.s.research_id, f.w.worker_id)).not.toHaveProperty(
+      "source",
+    );
   });
-  it("updates shared-cap history for other researches without replacing their models", async () => {
+  it("does not change another research when reloading user-level configuration", async () => {
     const f = await serviceFixture(),
       connection = profile(f),
       other = research(f.repo, "bcdefghijklm", f.s.baseline.commit);
     other.config.effective.roles.worker.model = "faux/keep";
     f.db.createResearch(other);
+    const before = f.db.getResearch(other.research_id);
     await writeFile(
       join(f.root, "agent", "evoresearch", "config.json"),
       JSON.stringify({
@@ -370,21 +374,22 @@ describe("client control boundaries", () => {
         roles: { worker: { model: "faux/new" } },
       }),
     );
-    await reloadConfig(connection, true);
-    const actual = f.db.getResearch(other.research_id);
-    expect(actual.config.global_limit).toBe(1);
-    expect(actual.config.effective.roles.worker.model).toBe("faux/keep");
-    expect(f.db.events(other.research_id, 1).at(-1)?.type).toBe(
-      "shared_llm_limit_updated",
-    );
+    await reloadConfig(connection);
+    expect(f.db.getResearch(other.research_id)).toEqual(before);
   });
+
   it("preserves actual accepted budget Markdown after the editable source disappears", async () => {
     const f = await serviceFixture(),
       connection = profile(f),
       file = join(f.repo, "research.md"),
       initial = concrete(f);
     f.db.mutate(f.s.research_id, "concrete_task", (m) => {
-      m.research.task = parseTaskText(initial, file, researchSpecFixture().raw);
+      Object.assign(
+        m.research,
+        researchDocuments(
+          parseTaskText(initial, file, researchSpecFixture().raw),
+        ),
+      );
       m.research.status = "paused";
     });
     const revised = concrete(f, "max_proposals: 10\n");
@@ -401,7 +406,7 @@ describe("client control boundaries", () => {
     );
     await rm(file);
     expect(f.db.getResearch(f.s.research_id).limits.max_proposals).toBe(10);
-    expect(f.db.getResearch(f.s.research_id).accepted_proposals).toBe(1);
+    expect(f.db.getResearch(f.s.research_id).worker_launches).toBe(1);
     expect(f.db.getResearch(f.s.research_id).status).toBe("running");
     expect(
       f.db.setting<{ raw: string; hash: string }>(
@@ -414,7 +419,9 @@ describe("client control boundaries", () => {
     expect(JSON.stringify(f.db.messages(f.s.research_id).at(-1))).toContain(
       "Task limits updated",
     );
-    expect(f.db.getResearch(f.s.research_id).task.raw).toBe(initial);
+    expect(
+      f.db.getResearch(f.s.research_id).research_instructions.content,
+    ).toBe(initial);
   });
   it("rejects a budget file that changes objectives instead of silently replacing the task", async () => {
     const f = await serviceFixture(),
@@ -422,7 +429,12 @@ describe("client control boundaries", () => {
       file = join(f.repo, "research.md"),
       initial = concrete(f);
     f.db.mutate(f.s.research_id, "concrete_task", (m) => {
-      m.research.task = parseTaskText(initial, file, researchSpecFixture().raw);
+      Object.assign(
+        m.research,
+        researchDocuments(
+          parseTaskText(initial, file, researchSpecFixture().raw),
+        ),
+      );
     });
     await writeFile(
       join(f.repo, "research_spec.json"),
@@ -477,10 +489,10 @@ it("resumes changed limits with a repository alias without requiring a clean pre
   const file = join(f.repo, "research.md"),
     raw = concrete(f).replace(f.repo, alias);
   f.db.mutate(f.s.research_id, "concrete_task", (m) => {
-    m.research.task = {
-      ...parseTaskText(raw, file, researchSpecFixture().raw),
-      repo: f.repo,
-    };
+    Object.assign(
+      m.research,
+      researchDocuments(parseTaskText(raw, file, researchSpecFixture().raw)),
+    );
     m.research.status = "paused";
   });
   await writeFile(

@@ -145,7 +145,10 @@ async function fixture() {
       configRoot: root,
       agentDir,
       config: chosen,
-      task: { spec: researchSpecFixture(), raw: "# Task\nMeasure actual results." } as TaskSpec,
+      task: {
+        spec: researchSpecFixture(),
+        raw: "# Task\nMeasure actual results.",
+      } as TaskSpec,
       initialPrompt: "Current research task",
       modelDefaults: () => defaults,
       factsPrompt: "worker=abc loss=0.123456789",

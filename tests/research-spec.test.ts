@@ -283,13 +283,16 @@ describe("spec and measurement schemas", () => {
   });
   it("accepts a task that declares no auxiliary observations", () => {
     const data = researchSpecDocument({ loss: "min" });
-    expect((data.metrics_schema.properties as any).auxiliary.properties).toEqual(
-      {},
-    );
+    expect(
+      (data.metrics_schema.properties as any).auxiliary.properties,
+    ).toEqual({});
     const task = spec(data);
     expect(task.auxiliary).toEqual([]);
     const research = { task } as any;
-    const metrics = readMetrics('{"primary":{"loss":0.5},"auxiliary":{}}', research);
+    const metrics = readMetrics(
+      '{"primary":{"loss":0.5},"auxiliary":{}}',
+      research,
+    );
     expect(metrics).toEqual({ primary: { loss: 0.5 }, auxiliary: {} });
     expect(
       aggregateResult(

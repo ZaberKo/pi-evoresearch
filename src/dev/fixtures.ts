@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import { researchFixtureDocuments } from "./fixture-spec.js";
 import { researchSpecFixture } from "./fixture-spec.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,7 +29,7 @@ export async function startFixture(options: { devOrigins: string[] }) {
   const research: Research = {
     research_id: researchId,
     directory,
-    task: {
+    ...researchFixtureDocuments({
       spec: researchSpecFixture(
         { accuracy: "max", latency_ms: "min", memory_mb: "min" },
         ["notes"],
@@ -39,7 +41,7 @@ export async function startFixture(options: { devOrigins: string[] }) {
       repo: directory,
       base_branch: "evo-baseline-aaaaaaa",
       title: "Demo · model architecture search",
-      goal: "Compare accuracy, latency and memory on a fixed evaluation.",
+
       primary: [
         {
           key: "accuracy",
@@ -55,32 +57,31 @@ export async function startFixture(options: { devOrigins: string[] }) {
       ],
       auxiliary: [{ key: "notes", description: "Observed behavior" }],
       limits,
-    },
+    }),
     baseline: {
-      branch: "evo-baseline-aaaaaaa",
       commit: baseCommit,
-      directory: "evo-baseline-aaaaaaa",
+      directory: join(directory, "evo-baseline-aaaaaaa"),
       report_path: join(directory, "evo-baseline-aaaaaaa/report.md"),
-      metrics: {
+      result: {
+        selected_runs: [1],
         primary: { accuracy: 0.7, latency_ms: 50, memory_mb: 500 },
         auxiliary: { notes: "Prepared baseline" },
       },
-      selected_runs: [1],
     },
     config,
     status: "running",
     pause_reason: null,
     created_at: started,
-    state_seq: 1,
-    accepted_proposals: 0,
-    researcher_epoch: 1,
+    state_version: 1,
+    worker_launches: 0,
+    researcher_generation: 1,
     researcher_session: null,
     researcher_status: "idle",
     limits,
-    address: null,
+    api_address: null,
     instance_id: id(),
-    owner_pid: null,
-    owner_start: null,
+    process_id: null,
+    process_start_identity: null,
     last_error: null,
   };
   store.createResearch(research);
@@ -88,14 +89,12 @@ export async function startFixture(options: { devOrigins: string[] }) {
   for (let i = 0; i < 18; i++) {
     const workerId = id();
     const parent = i > 2 ? workers[Math.floor((i - 1) / 2)] : undefined;
-    const assignment =
-      "# " +
-      [
-        "Reduce attention heads",
-        "Adjust residual width",
-        "Share embedding weights",
-        "Tune normalization",
-      ][i % 4];
+    const description = [
+      "Reduce attention heads",
+      "Adjust residual width",
+      "Share embedding weights",
+      "Tune normalization",
+    ][i % 4];
     const worker: Worker = {
       worker_id: workerId,
       research_id: researchId,
@@ -109,22 +108,27 @@ export async function startFixture(options: { devOrigins: string[] }) {
             : i === 16
               ? "reviewing"
               : "evaluating",
-      assignment,
-      assignment_title: assignment.slice(2),
-      assignment_hash: hash(assignment),
-      worktree: join(directory, workerId),
+      description: description!,
+      assignment: {
+        file_path: resolve(
+          resolve(join(directory, workerId), "evo-" + workerId),
+          "assignment.md",
+        ),
+        content: "# Proposal\n\n" + description,
+      },
+      worktree_path: join(directory, workerId),
       branch: "demo/" + workerId,
-      record_directory: "evo-" + workerId,
+      experiment_path: resolve(join(directory, workerId), "evo-" + workerId),
       created_at: started + i * 120000,
-      completed_at: i < 15 ? started + i * 120000 + 95000 : null,
-      completed_seq: null,
+      finished_at: i < 15 ? started + i * 120000 + 95000 : null,
+
       final_commit: i < 15 ? hash(workerId).slice(0, 40) : null,
       candidate_commit: null,
-      code_hash: null,
-      report_path: null,
-      metrics:
+      report: null,
+      result:
         i < 15
           ? {
+              selected_runs: [1],
               primary: {
                 accuracy: 0.76 + i * 0.008,
                 latency_ms: 28 - i * 0.65 + (i % 4) * 2,
@@ -139,18 +143,12 @@ export async function startFixture(options: { devOrigins: string[] }) {
             }
           : null,
       session: null,
-      source: {
-        session: null,
-        state_seq: 1,
-        assignment_hash: hash(assignment),
-        config: config.effective,
-      },
-      error: null,
+      researcher_session_snapshot: null,
+      last_error: null,
       runner_token: "fixture-only",
     };
     store.mutate(researchId, "worker_changed", (m) => {
-      m.research.accepted_proposals++;
-      if (worker.completed_at) worker.completed_seq = m.research.state_seq + 1;
+      m.research.worker_launches++;
       store.saveWorker(m, worker);
       return {};
     });
@@ -168,7 +166,7 @@ export async function startFixture(options: { devOrigins: string[] }) {
     },
   );
   store.mutate(researchId, "demo_ready", (m) => {
-    m.research.address = server.address;
+    m.research.api_address = server.address;
     return {};
   });
   const token = store.issueToken(researchId, "admin");

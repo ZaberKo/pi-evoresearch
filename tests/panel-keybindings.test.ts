@@ -1,3 +1,4 @@
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -61,10 +62,11 @@ function setup(
     setProgress() {},
   } as Terminal);
   const data = {
+    task: { title: "Keys", primary: [] },
     research: {
       baseline: baselineFixture("/tmp"),
       research_id: "r",
-      task: { title: "Keys", primary: [] },
+      ...researchFixtureDocuments({ title: "Keys", primary: [] }),
       status: "running",
     },
     workers: [],

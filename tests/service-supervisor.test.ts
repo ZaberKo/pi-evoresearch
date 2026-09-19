@@ -1,3 +1,7 @@
+import { resolve } from "node:path";
+import { experimentRelativePath } from "../src/worker-paths.js";
+import { researchTask } from "../src/task/index.js";
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import {
   researchSpecFixture,
   researchSpecDocument,
@@ -58,22 +62,22 @@ function research(
     research_id: researchId,
     directory: join(root, ".evoresearch", researchId),
     created_at: Date.now(),
-    state_seq: 0,
+    state_version: 0,
     status: "running",
     pause_reason: null,
-    accepted_proposals: 0,
-    researcher_epoch: 0,
+    worker_launches: 0,
+    researcher_generation: 0,
     researcher_session: null,
     researcher_status: "idle",
-    address: null,
+    api_address: null,
     instance_id: null,
-    owner_pid: null,
-    owner_start: null,
+    process_id: null,
+    process_start_identity: null,
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
     config: mergeConfig(),
-    task: {
+    ...researchFixtureDocuments({
       spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),
       raw: "fixture",
@@ -82,11 +86,11 @@ function research(
       repo: root,
       base_branch: "evo-baseline-" + commit.slice(0, 7),
       title: "Fixture",
-      goal: "Minimize loss",
+
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [{ key: "observation", description: "Observation" }],
       limits,
-    },
+    }),
   };
 }
 function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
@@ -96,29 +100,30 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     parent_worker_id: null,
     parent_commit: s.baseline.commit,
     status: "queued",
-    assignment: "# Proposal",
-    assignment_hash: hash("# Proposal"),
-    assignment_title: "Proposal",
-    worktree: join(s.directory, "worktrees", workerId),
+    description: "Explore the assigned research direction",
+    assignment: {
+      file_path: resolve(
+        resolve(join(s.directory, "worktrees", workerId), "evo-" + workerId),
+        "assignment.md",
+      ),
+      content: "# Proposal",
+    },
+    worktree_path: join(s.directory, "worktrees", workerId),
     branch: "evo-" + workerId,
-    record_directory: "evo-" + workerId,
+    experiment_path: resolve(
+      join(s.directory, "worktrees", workerId),
+      "evo-" + workerId,
+    ),
     created_at: Date.now(),
-    completed_at: null,
+    finished_at: null,
 
-    completed_seq: null,
     final_commit: null,
     candidate_commit: null,
-    code_hash: null,
-    report_path: null,
-    metrics: null,
+    report: null,
+    result: null,
     session: null,
-    source: {
-      session: null,
-      state_seq: 1,
-      assignment_hash: hash("# Proposal"),
-      config: s.config.effective,
-    },
-    error: null,
+    researcher_session_snapshot: null,
+    last_error: null,
     runner_token: "test",
   };
 }
@@ -155,14 +160,14 @@ async function preparedWorker() {
   const { root, repo, commit } = await repository();
   const s = research(repo, "abcdefghijkl", commit),
     w = worker(s);
-  await createWorktree(s.task, w);
-  await mkdir(join(w.worktree, w.record_directory));
+  await createWorktree(researchTask(s), w);
+  await mkdir(join(w.worktree_path, experimentRelativePath(w)));
   await writeFile(
-    join(w.worktree, w.record_directory, "assignment.md"),
-    w.assignment,
+    join(w.worktree_path, experimentRelativePath(w), "assignment.md"),
+    w.assignment.content,
   );
-  git(w.worktree, "add", w.record_directory + "/assignment.md");
-  git(w.worktree, "commit", "--quiet", "-m", "assignment");
+  git(w.worktree_path, "add", experimentRelativePath(w) + "/assignment.md");
+  git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
   return { root, repo, s, w };
 }
 
@@ -181,28 +186,24 @@ async function serviceFixture(maxProposals: number | null = null) {
     epoch: 0,
     token: db.issueToken(s.research_id, "researcher"),
   };
-  const source = {
-    session: null,
-    state_seq: 1,
-    assignment_hash: "",
-    config: s.config.effective,
-  };
+  const source = null;
   const accepted = await service.launch(
     null,
     assignment,
+    "Explore the assigned research direction",
     source,
     "launch-1",
     actor,
   );
   const w = db.worker(s.research_id, accepted.result.worker_id);
-  await createWorktree(s.task, w);
-  await mkdir(join(w.worktree, w.record_directory));
+  await createWorktree(researchTask(s), w);
+  await mkdir(join(w.worktree_path, experimentRelativePath(w)));
   await writeFile(
-    join(w.worktree, w.record_directory, "assignment.md"),
-    w.assignment,
+    join(w.worktree_path, experimentRelativePath(w), "assignment.md"),
+    w.assignment.content,
   );
-  git(w.worktree, "add", w.record_directory + "/assignment.md");
-  git(w.worktree, "commit", "--quiet", "-m", "assignment");
+  git(w.worktree_path, "add", experimentRelativePath(w) + "/assignment.md");
+  git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
   service.updateWorker(w.worker_id, { status: "running" });
   return { root, repo, db, s, service, actor, w, source, assignment };
 }
@@ -217,7 +218,7 @@ async function passReview(
     {
       candidate_commit: candidate.commit,
       code_hash: candidate.code_hash,
-      verdict: "pass",
+
       feedback: "Faithful",
       session: null,
     },
@@ -334,6 +335,18 @@ describe("Supervisor runner recovery and authorization", () => {
         error: "Provider unavailable",
       });
       expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("failed");
+      const recordedError = f.db.worker(
+        f.s.research_id,
+        f.w.worker_id,
+      ).last_error;
+      expect(recordedError).toMatchObject({
+        source: "worker",
+        operation: "run",
+        message: "Provider unavailable",
+      });
+      expect(new Date(recordedError!.occurred_at).toISOString()).toBe(
+        recordedError!.occurred_at,
+      );
       expect(f.db.getResearch(f.s.research_id).status).toBe(
         otherActive ? "pausing" : "paused",
       );
@@ -346,7 +359,13 @@ describe("Supervisor runner recovery and authorization", () => {
         worker_id: f.w.worker_id,
         mode: "queue",
       });
-      f.service.workerProblem(f.w.worker_id, "Late error", "running");
+      f.service.workerProblem(
+        f.w.worker_id,
+        "Late error",
+        "running",
+        "worker",
+        "run",
+      );
       expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("failed");
       expect(messages()).toHaveLength(1);
     },
@@ -386,6 +405,13 @@ describe("Supervisor runner recovery and authorization", () => {
       actor,
       error: "Provider unavailable",
       review_request_id: "request",
+    });
+    expect(
+      f.db.worker(f.s.research_id, f.w.worker_id).last_error,
+    ).toMatchObject({
+      source: "reviewer",
+      operation: "run",
+      message: "Provider unavailable",
     });
     expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
     expect(f.db.response("request")?.error).toBe("Provider unavailable");
@@ -501,7 +527,7 @@ describe("Supervisor runner recovery and authorization", () => {
       workerActor = await bindWorker(f),
       supervisor = new Supervisor(f.db, f.s.research_id);
     const source = {
-      path: "/native/unfinished.jsonl",
+      file_path: "/native/unfinished.jsonl",
       session_id: "old",
       leaf_id: "unfinished-tool",
       branch_hash: "0".repeat(64),
@@ -533,7 +559,7 @@ describe("Supervisor runner recovery and authorization", () => {
     const before = f.db.worker(f.s.research_id, f.w.worker_id);
     await internal.schedule();
     const after = f.service.research();
-    expect(after.researcher_epoch).toBe(1);
+    expect(after.researcher_generation).toBe(1);
     expect(after.researcher_session).toBeNull();
     expect(after.status).toBe("pausing");
     expect(launches).toEqual(["researcher"]);
@@ -548,7 +574,8 @@ describe("Supervisor runner recovery and authorization", () => {
         .messages(f.s.research_id)
         .some(
           (m) =>
-            m.kind === "researcher_recovered" && m.text.includes(source.path),
+            m.kind === "researcher_recovered" &&
+            m.text.includes(source.file_path),
         ),
     ).toBe(true);
   });
@@ -557,7 +584,7 @@ describe("Supervisor runner recovery and authorization", () => {
     await bindWorker(f);
     const supervisor = new Supervisor(f.db, f.s.research_id);
     const source = {
-      path: "/native/live.jsonl",
+      file_path: "/native/live.jsonl",
       session_id: "live",
       leaf_id: "leaf",
       branch_hash: "0".repeat(64),
@@ -585,7 +612,7 @@ describe("Supervisor runner recovery and authorization", () => {
     };
     await internal.schedule();
     expect(launches).toEqual(["researcher"]);
-    expect(f.service.research().researcher_epoch).toBe(1);
+    expect(f.service.research().researcher_generation).toBe(1);
     expect(f.service.research().researcher_session).toBeNull();
     expect(
       f.db.setting<{ old_session: typeof source }>(
@@ -606,7 +633,7 @@ describe("Supervisor runner recovery and authorization", () => {
         type: "session",
         version: CURRENT_SESSION_VERSION,
         id: "native",
-        cwd: f.w.worktree,
+        cwd: f.w.worktree_path,
       }) +
         "\n" +
         JSON.stringify({
@@ -622,12 +649,14 @@ describe("Supervisor runner recovery and authorization", () => {
         }) +
         "\n",
     );
-    const ref = reference(SessionManager.open(file, sessions, f.w.worktree));
+    const ref = reference(
+      SessionManager.open(file, sessions, f.w.worktree_path),
+    );
     await dispatch(supervisor, "session", "session", { actor, session: ref });
     const saved = f.db.watermarkedSession(
       f.s.research_id,
       f.w.worker_id,
-      f.service.research().state_seq,
+      f.service.research().state_version,
     );
     expect(saved?.path).toBe(file);
     expect(saved?.bytes).toBe((await readFile(file)).length);
@@ -645,27 +674,27 @@ describe("Completion after implementation review changes", () => {
   async function reportFixture() {
     const f = await serviceFixture();
     await successfulExecution(f);
-    const reportPath = f.w.record_directory + "/report.md";
+    const reportPath = experimentRelativePath(f.w) + "/report.md";
     const report = "Full experiment completed.";
     await writeFile(
-      join(f.w.worktree, f.w.record_directory, "result.json"),
+      join(f.w.worktree_path, experimentRelativePath(f.w), "result.json"),
       JSON.stringify({
         primary: { loss: 0 },
         auxiliary: { observation: ["stable", true] },
         selected_runs: [1],
       }),
     );
-    git(f.w.worktree, "add", f.w.record_directory);
-    git(f.w.worktree, "commit", "--quiet", "-m", "record results");
+    git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+    git(f.w.worktree_path, "commit", "--quiet", "-m", "record results");
     const session = {
-      path: "/native/worker.jsonl",
+      file_path: "/native/worker.jsonl",
       session_id: "native",
       leaf_id: "result",
       branch_hash: "0".repeat(64),
     };
     return { ...f, reportPath, report, session };
   }
-  it("rejects an earlier successful execution after a later review requires repair", async () => {
+  it("allows completion from valid evidence regardless of later review wording", async () => {
     const f = await reportFixture();
     const candidate = await f.service.candidate(f.w.worker_id);
     f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
@@ -674,7 +703,7 @@ describe("Completion after implementation review changes", () => {
       {
         ...candidate,
         candidate_commit: candidate.commit,
-        verdict: "repair_required",
+
         feedback: "The assignment is not fully implemented",
         session: null,
       },
@@ -687,10 +716,12 @@ describe("Completion after implementation review changes", () => {
         f.session,
         "complete-after-rejection",
       ),
-    ).rejects.toThrow("Latest implementation review must pass");
-    expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
+    ).resolves.toMatchObject({ result: { worker_id: f.w.worker_id } });
+    expect(
+      f.db.worker(f.s.research_id, f.w.worker_id).final_commit,
+    ).toBeTruthy();
   });
-  it("revokes an earlier approval when a fresh Reviewer fails before returning a verdict", async () => {
+  it("returns a Reviewer failure to the Worker without creating an approval requirement", async () => {
     const f = await reportFixture();
     const actor = await bindWorker(f);
     const supervisor = new Supervisor(f.db, f.s.research_id, {
@@ -716,17 +747,6 @@ describe("Completion after implementation review changes", () => {
           "Review provider unavailable",
         );
       });
-      expect(f.db.worker(f.s.research_id, f.w.worker_id).code_hash).toBeNull();
-      expect(f.db.reviews(f.s.research_id, f.w.worker_id).at(-1)?.verdict).toBe(
-        "pass",
-      );
-      await expect(
-        f.service.beginEvaluation(
-          f.w.worker_id,
-          "node src/model.js",
-          "run-after-failed-review",
-        ),
-      ).rejects.toThrow("Request implementation review");
       await expect(
         f.service.complete(
           f.w.worker_id,
@@ -734,35 +754,28 @@ describe("Completion after implementation review changes", () => {
           f.session,
           "complete-after-failed-review",
         ),
-      ).rejects.toThrow("Latest implementation review must pass");
+      ).resolves.toMatchObject({ result: { worker_id: f.w.worker_id } });
       expect(
         f.db.worker(f.s.research_id, f.w.worker_id).final_commit,
-      ).toBeNull();
+      ).toBeTruthy();
     } finally {
       supervisor.stop();
     }
   });
-  it("rechecks the review identity when report validation yields to another verdict", async () => {
+  it("completion validates evidence without querying review approvals", async () => {
     const f = await reportFixture();
-    const readReviews = f.db.reviews.bind(f.db);
-    vi.spyOn(f.db, "reviews").mockImplementationOnce((researchId, workerId) => {
-      const reviews = readReviews(researchId, workerId);
-      // A new verdict commits after the validation captured its passing review.
-      f.db.mutate(f.s.research_id, "concurrent_review", (m) => {
-        f.db.saveReview(m, {
-          ...reviews.at(-1)!,
-          review_id: "later-review",
-          verdict: "repair_required",
-          feedback: "Implementation flaw discovered",
-          created_at: Date.now(),
-        });
-      });
-      return reviews;
+    const reviewReads = vi.spyOn(f.db, "reviews").mockImplementation(() => {
+      throw new Error("Review history must not gate completion");
     });
     await expect(
-      f.service.complete(f.w.worker_id, f.report, f.session, "complete-raced"),
-    ).rejects.toThrow("Implementation review changed");
-    expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
+      f.service.complete(
+        f.w.worker_id,
+        f.report,
+        f.session,
+        "complete-without-gate",
+      ),
+    ).resolves.toMatchObject({ result: { worker_id: f.w.worker_id } });
+    expect(reviewReads).not.toHaveBeenCalled();
   });
 });
 
@@ -775,19 +788,20 @@ describe("formal execution admission queue", () => {
     const accepted = await f.service.launch(
       null,
       f.assignment,
+      "Explore the assigned research direction",
       f.source,
       "queue-worker",
       f.actor,
     );
     const w = f.db.worker(f.s.research_id, accepted.result.worker_id);
-    await createWorktree(f.s.task, w);
-    await mkdir(join(w.worktree, w.record_directory));
+    await createWorktree(researchTask(f.s), w);
+    await mkdir(join(w.worktree_path, experimentRelativePath(w)));
     await writeFile(
-      join(w.worktree, w.record_directory, "assignment.md"),
-      w.assignment,
+      join(w.worktree_path, experimentRelativePath(w), "assignment.md"),
+      w.assignment.content,
     );
-    git(w.worktree, "add", ".");
-    git(w.worktree, "commit", "--quiet", "-m", "assignment");
+    git(w.worktree_path, "add", ".");
+    git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
     f.service.updateWorker(w.worker_id, { status: "running" });
     const secondFixture = { ...f, w };
     await passReview(secondFixture, "queue-review");
@@ -832,7 +846,7 @@ describe("formal execution admission queue", () => {
       f.second.worker.worker_id,
     ]);
     expect(
-      f.db.snapshot(f.s.research_id, f.service.research().state_seq)
+      f.db.snapshot(f.s.research_id, f.service.research().state_version)
         .evaluation_queue,
     ).toBeUndefined();
     await f.until(() =>
@@ -908,7 +922,7 @@ describe("formal execution admission queue", () => {
     expect(f.db.snapshot(f.s.research_id).evaluation_queue).toEqual([]);
   });
 
-  it("checks changed code on admission and does not block a valid request behind an invalid one", async () => {
+  it("rejects uncommitted code on admission without blocking the next request", async () => {
     const f = await queueFixture();
     const e = (
       await f.service.beginEvaluation(
@@ -922,16 +936,8 @@ describe("formal execution admission queue", () => {
     f.pump();
     await f.idle();
     await writeFile(
-      join(f.second.worker.worktree, "src/model.js"),
+      join(f.second.worker.worktree_path, "src/model.js"),
       'console.log("changed");\n',
-    );
-    git(f.second.worker.worktree, "add", ".");
-    git(
-      f.second.worker.worktree,
-      "commit",
-      "--quiet",
-      "-m",
-      "changed after enqueue",
     );
     await f.supervisor.service.finishEvaluation(
       e.evaluation_id,
@@ -941,7 +947,7 @@ describe("formal execution admission queue", () => {
       { never_started: true },
     );
     await f.until(() =>
-      expect(f.db.response("bad-head")?.error_code).toBe("review_required"),
+      expect(f.db.response("bad-head")?.error).toMatch(/commit|clean/i),
     );
     await f.until(() =>
       expect(f.db.response("next")?.finished_at).not.toBeNull(),

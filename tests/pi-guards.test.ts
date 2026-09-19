@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -40,10 +42,10 @@ describe("Worker edit boundaries", () => {
     mkdirSync(join(root, own));
     mkdirSync(join(root, ancestor));
     mkdirSync(join(root, ".evoresearch"));
-    const research = { task: {} } as Research;
+    const research = { ...researchFixtureDocuments({}) } as Research;
     const worker = {
-      worktree: root,
-      record_directory: own,
+      worktree_path: root,
+      experiment_path: resolve(root, own),
       status: "running",
     } as Worker;
     const ctx = {
@@ -74,7 +76,7 @@ describe("Worker edit boundaries", () => {
 });
 
 describe("explicit bash evaluation authority", () => {
-  const research = { task: {} } as Research;
+  const research = { ...researchFixtureDocuments({}) } as Research;
   const worker = { status: "running" } as Worker;
   const ctx = (sessionId = "owner") =>
     ({
@@ -110,15 +112,39 @@ describe("explicit bash evaluation authority", () => {
         owner,
       )(bash("printf custom-command", true), ctx()),
     ).toMatchObject({ block: true });
+    const reviewer = roleGuard("reviewer", research, undefined, true, owner);
     expect(
-      await roleGuard(
-        "reviewer",
-        research,
-        undefined,
-        true,
-        owner,
-      )(bash("printf custom-command", true), ctx()),
+      await reviewer(bash("printf custom-command", true), ctx()),
     ).toMatchObject({ block: true });
+  });
+
+  it("lets the Reviewer run ordinary shell inspection but never edit or run experiments", async () => {
+    const guard = roleGuard("reviewer", research, undefined, true, {
+      ownerSessionId: () => "owner",
+    });
+    expect(await guard(bash("git diff --stat"), ctx())).toBeUndefined();
+    expect(
+      await guard(bash("python -m pytest -q"), ctx("helper")),
+    ).toBeUndefined();
+    expect(await guard(bash("printf experiment", true), ctx())).toMatchObject({
+      block: true,
+      reason: expect.stringContaining("owning Worker"),
+    });
+    for (const toolName of ["write", "edit", "request_review", "launch_worker"])
+      expect(
+        await guard(
+          {
+            type: "tool_call",
+            toolName,
+            toolCallId: toolName,
+            input: { path: "x.py", content: "" },
+          } as ToolCallEvent,
+          ctx(),
+        ),
+      ).toMatchObject({
+        block: true,
+        reason: expect.stringContaining("Reviewer cannot edit"),
+      });
   });
 
   it("waits for helpers before evaluation while leaving ordinary bash available", async () => {
@@ -255,7 +281,10 @@ describe("explicit bash evaluation authority", () => {
           researchBash(
             store,
             "research",
-            { ...worker, worktree: root },
+            {
+              ...worker,
+              worktree_path: root,
+            },
             { role: "worker", worker_id: "worker", epoch: 1, token: "token" },
           ) as unknown as ToolDefinition,
         ],

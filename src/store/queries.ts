@@ -1,4 +1,8 @@
-import { WORKER_STATUSES } from "../protocol/index.js";
+import { resultFilter, canonicalFilter } from "./result-filter.js";
+import { git } from "../git.js";
+import { researchTask } from "../task/index.js";
+import { resolve, join } from "node:path";
+import { access } from "node:fs/promises";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type {
   Worker,
@@ -6,6 +10,8 @@ import type {
   ListFilters,
   ListSort,
   Page,
+  WorkerList,
+  WorkerDetails,
 } from "../protocol/index.js";
 import { Store } from "./index.js";
 import { fail, hash, id } from "../util.js";
@@ -13,16 +19,26 @@ import { paretoFront, resultPoints } from "../domain/frontier.js";
 
 export type PublicWorker = Omit<
   Worker,
-  "runner_token" | "source" | "assignment_hash"
+  "runner_token" | "researcher_session_snapshot"
 >;
 export function publicWorker(worker: Worker): PublicWorker {
   const {
     runner_token: _,
-    source: _source,
-    assignment_hash: _hash,
+    researcher_session_snapshot: _snapshot,
     ...visible
   } = worker;
   return visible;
+}
+function completedResult(worker: Worker) {
+  if (
+    !worker.final_commit ||
+    !worker.result ||
+    !worker.result.selected_runs?.length
+  )
+    fail(
+      "Completed worker has incomplete result evidence: " + worker.worker_id,
+    );
+  return worker.result;
 }
 export class Queries {
   readonly key: string;
@@ -30,9 +46,7 @@ export class Queries {
     readonly store: Store,
     readonly researchId: string,
   ) {
-    store.db
-      .prepare("INSERT OR IGNORE INTO settings(key,data) VALUES(?,?)")
-      .run("cursor_key", JSON.stringify(id() + id()));
+    store.initializeSetting("cursor_key", id() + id());
     this.key = store.setting<string>("cursor_key")!;
   }
   private cursor(seq: number, offset: number, query: string) {
@@ -45,9 +59,9 @@ export class Queries {
       createHmac("sha256", this.key).update(body).digest("base64url")
     );
   }
-  private position(cursor: string | undefined, query: string, asOf?: number) {
-    const latest = this.store.getResearch(this.researchId).state_seq;
-    let value = { seq: asOf ?? latest, offset: 0, query };
+  private position(cursor: string | undefined, query: string) {
+    const latest = this.store.getResearch(this.researchId).state_version;
+    let value = { seq: latest, offset: 0, query };
     if (cursor !== undefined) {
       if (typeof cursor !== "string" || cursor.length > 4096)
         fail(
@@ -81,18 +95,17 @@ export class Queries {
         typeof value !== "object" ||
         value.query !== query ||
         !Number.isSafeInteger(value.offset) ||
-        value.offset < 0 ||
-        (asOf !== undefined && asOf !== value.seq)
+        value.offset < 0
       )
         fail(
-          "Cursor belongs to a different query. Keep the original filters/sort/worker/as_of, or omit cursor when changing them.",
+          "Cursor belongs to a different query. Keep the original filters and sort, or omit cursor when changing them.",
         );
     }
     if (!Number.isSafeInteger(value.seq) || value.seq < 1 || value.seq > latest)
       fail(
-        "Invalid history sequence. as_of must be an integer from 1 to " +
+        "Invalid cursor version. Expected an integer from 1 to " +
           latest +
-          "; omit it for current state.",
+          "; omit cursor for current state.",
       );
     return value;
   }
@@ -101,30 +114,24 @@ export class Queries {
     sort: ListSort = { field: "created_at", direction: "desc" },
     cursor?: string,
     limit = 30,
-  ) {
+  ): WorkerList {
+    return this.store.read(() =>
+      this.listInTransaction(filters, sort, cursor, limit),
+    );
+  }
+  private listInTransaction(
+    filters: ListFilters = {},
+    sort: ListSort = { field: "created_at", direction: "desc" },
+    cursor?: string,
+    limit = 30,
+  ): WorkerList {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       fail("limit must be an integer from 1 to 100");
     if (!filters || typeof filters !== "object" || Array.isArray(filters))
       fail("Invalid filters");
     if (!sort || typeof sort !== "object" || Array.isArray(sort))
       fail(
-        "Invalid sort. Use field created_at/completed_at/primary and direction asc/desc; primary sorting also requires a declared key.",
-      );
-    if (
-      Object.keys(filters).some(
-        (key) =>
-          ![
-            "status",
-            "parent_worker_id",
-            "ancestor_worker_id",
-            "text",
-            "primary",
-          ].includes(key),
-      )
-    )
-      fail(
-        "Unknown filter field. Allowed fields: status, parent_worker_id, ancestor_worker_id, text, primary. Received: " +
-          Object.keys(filters).join(", "),
+        "Invalid sort. Use field created_at/finished_at/primary and direction asc/desc; primary sorting also requires a declared key.",
       );
     if (
       Object.keys(sort).some(
@@ -135,121 +142,64 @@ export class Queries {
         "Unknown sort field. sort accepts field, key, direction. Received: " +
           Object.keys(sort).join(", "),
       );
-    if (
-      filters.status !== undefined &&
-      (!Array.isArray(filters.status) ||
-        filters.status.some(
-          (s) => !(WORKER_STATUSES as readonly string[]).includes(s),
-        ))
-    )
-      fail(
-        "Invalid statuses. Use an array containing: " +
-          WORKER_STATUSES.join(", "),
-      );
-    for (const field of [
-      "text",
-      "ancestor_worker_id",
-      "parent_worker_id",
-    ] as const) {
-      const value = filters[field];
-      if (
-        value !== undefined &&
-        !(field === "parent_worker_id" && value === null) &&
-        (typeof value !== "string" || value.length > 10000)
-      )
-        fail("Invalid " + field);
-    }
-    if (filters.primary !== undefined && !Array.isArray(filters.primary))
-      fail("Invalid primary filters");
     const research = this.store.getResearch(this.researchId);
-    for (const condition of filters.primary ?? [])
-      if (
-        !condition ||
-        typeof condition !== "object" ||
-        !research.task.primary.some((o) => o.key === condition.key) ||
-        !["lt", "lte", "eq", "gte", "gt"].includes(condition.op) ||
-        !Number.isFinite(condition.value)
-      )
-        fail(
-          "Invalid primary filter. Use {key, op, value}, op lt/lte/eq/gte/gt and a finite numeric value. Declared keys: " +
-            research.task.primary.map((o) => o.key).join(", "),
-        );
+    const matches = resultFilter(filters);
+    // The read transaction is synchronous: the predicate cannot change mid-query.
+    // Match only the small result JSON inside SQLite, before sorting/pagination;
+    // no full Worker rows are materialized in JS for filtering.
+    this.store.db.function(
+      "evoresearch_result_matches",
+      { deterministic: true },
+      (json) => (json === null ? 0 : Number(matches(JSON.parse(String(json))))),
+    );
     if (
-      !["created_at", "completed_at", "primary"].includes(sort.field) ||
+      !["created_at", "finished_at", "primary"].includes(sort.field) ||
       !["asc", "desc"].includes(sort.direction ?? "desc")
     )
       fail(
-        "Invalid sort. Use field created_at/completed_at/primary and direction asc/desc; primary sorting also requires a declared key.",
+        "Invalid sort. Use field created_at/finished_at/primary and direction asc/desc; primary sorting also requires a declared key.",
       );
     if (
       sort.field === "primary" &&
-      !research.task.primary.some((o) => o.key === sort.key)
+      !researchTask(research).primary.some((o) => o.key === sort.key)
     )
       fail(
         "Unknown primary sort key: " +
           JSON.stringify(sort.key) +
           ". Use one of: " +
-          research.task.primary.map((o) => o.key).join(", "),
+          researchTask(research)
+            .primary.map((o) => o.key)
+            .join(", "),
       );
     const query = hash(
       JSON.stringify({
         research: this.researchId,
-        filters,
-        sort,
+        filters: canonicalFilter(filters),
+        sort: {
+          field: sort.field,
+          key: sort.field === "primary" ? sort.key : undefined,
+          direction: sort.direction ?? "desc",
+        },
         kind: "list",
       }),
     );
     const pos = this.position(cursor, query);
-    // An immutable event prefix prevents concurrent writers leaking newer rows into a cursor page.
-    let cte = `WITH RECURSIVE versioned AS (
-   SELECT json_extract(data,'$.effects.worker') AS data,
-    row_number() OVER (PARTITION BY json_extract(data,'$.effects.worker.worker_id') ORDER BY seq DESC) AS version
-   FROM events WHERE research_id=? AND seq<=? AND json_type(data,'$.effects.worker')='object'
-  ), workers AS (
-   SELECT data,json_extract(data,'$.worker_id') AS id,json_extract(data,'$.parent_worker_id') AS parent_id,
-    json_extract(data,'$.status') AS status FROM versioned WHERE version=1
-  )`;
-    const args: (string | number | null)[] = [this.researchId, pos.seq],
-      where: string[] = [];
-    if (filters.ancestor_worker_id) {
-      cte +=
-        ", descendants(id) AS (SELECT id FROM workers WHERE parent_id=? UNION SELECT w.id FROM workers w JOIN descendants d ON w.parent_id=d.id)";
-      args.push(filters.ancestor_worker_id);
-      where.push("id IN (SELECT id FROM descendants) AND id<>?");
-      args.push(filters.ancestor_worker_id);
-    }
-    if (filters.status) {
-      if (!filters.status.length) where.push("0");
-      else {
-        where.push(
-          "status IN (" + filters.status.map(() => "?").join(",") + ")",
-        );
-        args.push(...filters.status);
-      }
-    }
-    if (Object.hasOwn(filters, "parent_worker_id")) {
-      if (filters.parent_worker_id === null) where.push("parent_id IS NULL");
-      else if (filters.parent_worker_id === undefined)
-        fail("parent_worker_id must be a string or null");
-      else {
-        where.push("parent_id=?");
-        args.push(filters.parent_worker_id);
-      }
-    }
-    if (filters.text) {
-      where.push(
-        "(instr(lower(json_extract(data,'$.assignment')),lower(?))>0 OR instr(lower(COALESCE(json_extract(data,'$.error'),'')),lower(?))>0)",
-      );
-      args.push(filters.text, filters.text);
-    }
-    for (const c of filters.primary ?? []) {
-      where.push(
-        "status='completed' AND json_extract(data,?) " +
-          { lt: "<", lte: "<=", eq: "=", gte: ">=", gt: ">" }[c.op] +
-          " ?",
-      );
-      args.push("$.metrics.primary." + JSON.stringify(c.key), c.value);
-    }
+    const historical =
+      pos.seq === research.state_version
+        ? undefined
+        : this.store.snapshot(this.researchId, pos.seq);
+    // Current queries read complete rows. Only a cursor pinned to an older version replays events.
+    const cte = historical
+      ? `WITH workers AS (SELECT value AS data,json_extract(value,'$.worker_id') AS id,json_extract(value,'$.parent_worker_id') AS parent_id,json_extract(value,'$.status') AS status FROM json_each(?))`
+      : `WITH workers AS (SELECT data,id,parent_id,status FROM main.workers WHERE research_id=?)`;
+    const sourceArg = historical
+      ? JSON.stringify(historical.workers)
+      : this.researchId;
+    const args: (string | number | null)[] = [sourceArg],
+      where: string[] = [
+        "status='completed'",
+        "evoresearch_result_matches(json_extract(data,'$.result'))=1",
+      ];
     const from =
       " FROM workers" + (where.length ? " WHERE " + where.join(" AND ") : "");
     const total = (
@@ -263,7 +213,7 @@ export class Queries {
         : "json_extract(data,'$." + sort.field + "')";
     const sortArgs =
       sort.field === "primary"
-        ? ["$.metrics.primary." + JSON.stringify(sort.key)]
+        ? ["$.result.primary." + JSON.stringify(sort.key)]
         : [];
     const sql =
       cte +
@@ -275,7 +225,7 @@ export class Queries {
       (sort.direction === "asc" ? "ASC" : "DESC") +
       ",id ASC LIMIT ? OFFSET ?";
     // SELECT placeholders occur after CTE placeholders and before WHERE placeholders.
-    const cteArgCount = filters.ancestor_worker_id ? 3 : 2;
+    const cteArgCount = 1;
     const rows = this.store.db
       .prepare(sql)
       .all(
@@ -288,52 +238,13 @@ export class Queries {
     const workers = rows.map(
       (row) => JSON.parse((row as { data: string }).data) as Worker,
     );
-    const latestRuns = new Map<string, Evaluation>();
-    if (workers.length) {
-      const records = this.store.db
-        .prepare(
-          `WITH runs AS (
-        SELECT json_extract(data,'$.effects.evaluation') data,
-        row_number() OVER (PARTITION BY json_extract(data,'$.effects.evaluation.worker_id')
-          ORDER BY json_extract(data,'$.effects.evaluation.run_number') DESC, seq DESC) position
-        FROM events WHERE research_id=? AND seq<=? AND json_type(data,'$.effects.evaluation')='object'
-          AND json_extract(data,'$.effects.evaluation.worker_id') IN (${workers.map(() => "?").join(",")})
-      ) SELECT data FROM runs WHERE position=1`,
-        )
-        .all(this.researchId, pos.seq, ...workers.map((w) => w.worker_id));
-      for (const row of records) {
-        const e = JSON.parse((row as { data: string }).data) as Evaluation;
-        latestRuns.set(e.worker_id, e);
-      }
-    }
     return {
-      items: workers.map((w) => {
-        const run = latestRuns.get(w.worker_id);
-        return {
-          worker_id: w.worker_id,
-          title: w.assignment_title,
-          parent_worker_id: w.parent_worker_id,
-          status: w.status,
-          git: {
-            worktree: w.worktree,
-            branch: w.branch,
-            parent_commit: w.parent_commit,
-          },
-          latest_run: run
-            ? {
-                number: run.run_number,
-                status: run.status,
-                commit: run.candidate_commit,
-              }
-            : null,
-          result:
-            w.status === "completed" && w.metrics
-              ? { commit: w.final_commit, primary: w.metrics.primary }
-              : null,
-        };
-      }),
-      total,
-      as_of_seq: pos.seq,
+      workers: workers.map((worker) => ({
+        worker_id: worker.worker_id,
+        description: worker.description,
+        result: completedResult(worker),
+      })),
+      total_workers: total,
       next_cursor:
         pos.offset + limit < total
           ? this.cursor(pos.seq, pos.offset + limit, query)
@@ -357,54 +268,73 @@ export class Queries {
           : null,
     };
   }
-  get(workerId: string, asOf?: number, cursor?: string) {
-    if (typeof workerId !== "string" || !workerId || workerId.length > 200)
-      fail("Invalid worker ID");
-    const query = hash(
-      JSON.stringify({
-        research: this.researchId,
-        worker: workerId,
-        kind: "detail",
-      }),
-    );
-    const pos = this.position(cursor, query, asOf);
-    const snap = this.store.snapshot(this.researchId, pos.seq);
-    const worker = snap.workers.find((w) => w.worker_id === workerId);
-    if (!worker)
-      fail(
-        "Unknown worker at this time: " +
-          workerId +
-          ". Use list_workers to find an ID at the same as_of sequence, or omit as_of/cursor for current state.",
-        "not_found",
+  async get(workerId: string): Promise<WorkerDetails> {
+    // Release the SQLite read transaction before inspecting Git.
+    const detail = this.store.read((): WorkerDetails => {
+      if (typeof workerId !== "string" || !workerId || workerId.length > 200)
+        fail("Invalid worker ID");
+      const worker = this.store.worker(this.researchId, workerId);
+      const parents = new Map(
+        (
+          this.store.db
+            .prepare("SELECT id,parent_id FROM workers WHERE research_id=?")
+            .all(this.researchId) as { id: string; parent_id: string | null }[]
+        ).map((row) => [row.id, row.parent_id]),
       );
-    const records = [
-      ...snap.reviews
-        .filter((r) => r.worker_id === workerId)
-        .map((r) => ({ kind: "review" as const, record: r })),
-      ...snap.evaluations
-        .filter((e) => e.worker_id === workerId)
-        .map((e) => ({ kind: "evaluation" as const, record: e })),
-    ].sort((a, b) => a.record.created_at - b.record.created_at);
-    const page = this.page(records, pos.seq, pos.offset, query);
-    return {
-      worker: {
-        ...publicWorker(worker),
-        assignment_path:
-          worker.worktree + "/" + worker.record_directory + "/assignment.md",
-        result_path: worker.final_commit
-          ? worker.worktree + "/" + worker.record_directory + "/result.json"
+      const ancestors: string[] = [];
+      const visited = new Set([workerId]);
+      let parent = worker.parent_worker_id;
+      while (parent !== null) {
+        if (visited.has(parent))
+          fail("Worker ancestry contains a cycle: " + parent);
+        if (!parents.has(parent))
+          fail("Worker ancestry is missing parent: " + parent);
+        ancestors.push(parent);
+        visited.add(parent);
+        parent = parents.get(parent)!;
+      }
+      const row = this.store.db
+        .prepare(
+          "SELECT data FROM evaluations WHERE research_id=? AND worker_id=? ORDER BY json_extract(data,'$.run_number') DESC LIMIT 1",
+        )
+        .get(this.researchId, workerId) as { data: string } | undefined;
+      const run = row ? (JSON.parse(row.data) as Evaluation) : undefined;
+      return {
+        worker_id: worker.worker_id,
+        description: worker.description,
+        status: worker.status,
+        ancestor_ids: ancestors.reverse(),
+        parent_commit: worker.parent_commit,
+        current_commit: null,
+        worktree: resolve(worker.worktree_path),
+        experiment: worker.experiment_path,
+        assignment: worker.assignment.file_path,
+        report: worker.report?.file_path ?? null,
+        result: worker.status === "completed" ? completedResult(worker) : null,
+        latest_run: run
+          ? { run_number: run.run_number, status: run.status }
           : null,
-      },
-      ...page,
-    };
+        last_error: worker.last_error,
+      };
+    });
+    try {
+      await access(join(detail.worktree, ".git"));
+      detail.current_commit = (
+        await git(detail.worktree, ["rev-parse", "--verify", "HEAD^{commit}"])
+      ).trim();
+    } catch {
+      // Queued Workers may not yet have a worktree. Never substitute an old recorded commit.
+    }
+    return detail;
   }
+
   frontier(cursor?: string) {
     const query = hash(this.researchId + ":frontier");
     const pos = this.position(cursor, query);
     const snap = this.store.snapshot(this.researchId, pos.seq);
     const workers = paretoFront(
       resultPoints(snap),
-      snap.research.task.primary,
+      researchTask(snap.research).primary,
     ).sort((a, b) =>
       a.source === b.source
         ? a.id.localeCompare(b.id)

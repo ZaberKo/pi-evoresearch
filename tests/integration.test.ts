@@ -1,3 +1,4 @@
+import { openRecordedSession, assertClosedBranch } from "../src/pi/context.js";
 import { researchSpecDocument } from "../src/dev/fixture-spec.js";
 import { it, expect } from "vitest";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
@@ -11,12 +12,13 @@ import { processIdentity, sleep } from "../src/util.js";
 const exec = promisify(execFile);
 const rootPath = resolve(".");
 it.each([
-  { followPi: false, interrupt: false },
-  { followPi: true, interrupt: false },
-  { followPi: false, interrupt: true },
+  { followPi: false, interrupt: false, refresh: false },
+  { followPi: true, interrupt: false, refresh: false },
+  { followPi: false, interrupt: true, refresh: false },
+  { followPi: false, interrupt: false, refresh: true },
 ])(
-  "runs real research with guarded shells (defaults=$followPi, interrupted=$interrupt)",
-  async ({ followPi, interrupt }) => {
+  "runs real research with guarded shells (defaults=$followPi, interrupted=$interrupt, refresh=$refresh)",
+  async ({ followPi, interrupt, refresh }) => {
     const root = await mkdtemp(join(tmpdir(), "evoresearch-e2e-")),
       repo = join(root, "project"),
       agentDir = join(root, "agent");
@@ -48,15 +50,16 @@ export default function(pi){
   const call=(name,args)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
   if(role==='researcher'){
    const pending=context.messages.findLast(m=>m.role==='toolResult'&&m.isError);if(pending)throw new Error('Unexpected tool failure: '+JSON.stringify(pending));
-   if(s.accepted_proposals>=2)return fauxAssistantMessage('Budget reached; I will collect results.');
-   if(s.accepted_proposals===1&&!rows.some(w=>w.status==='completed'))return fauxAssistantMessage('Waiting for the accepted Worker.');
-   return call('launch_worker',{parent_worker_id:rows.find(w=>w.status==='completed')?.worker_id??null,assignment:'# Keep the fixed model\\n\\n## Proposal\\nPreserve the prepared model and execute the declared evaluation to establish reproducible evidence.'});
+   if(${refresh} && s.worker_launches===1 && rows.some(w=>w.status==='completed') && s.researcher_generation===1)return call('refresh_researcher',{handoff:'# Saved handoff only in file'});
+   if(s.worker_launches>=2)return fauxAssistantMessage('Budget reached; I will collect results.');
+   if(s.worker_launches===1&&!rows.some(w=>w.status==='completed'))return fauxAssistantMessage('Waiting for the accepted Worker.');
+   return call('launch_worker',{parent_worker_id:rows.find(w=>w.status==='completed')?.worker_id??null,description:'Reproduce the prepared baseline result',assignment:'# Keep the fixed model\\n\\n## Proposal\\nPreserve the prepared model and execute the declared evaluation to establish reproducible evidence.'});
   }
   if(role==='reviewer'){
    if(step++===0)return call('read',{path:'model.py'});
-   return fauxAssistantMessage('# Verdict: pass\\n\\nThe committed model faithfully implements this fixed baseline assignment; evidence: model.py.');
+   return fauxAssistantMessage('# Findings\\n\\nThe committed model faithfully implements this fixed baseline assignment; evidence: model.py.');
   }
-  const w=rows.find(w=>w.worker_id===workerId);if(!w)throw new Error('Fixture role identity missing: '+JSON.stringify({role,workerId,prompt:context.systemPrompt}));const record=w.record_directory;
+  const w=rows.find(w=>w.worker_id===workerId);if(!w)throw new Error('Fixture role identity missing: '+JSON.stringify({role,workerId,prompt:context.systemPrompt}));const record=w.experiment_path;
   const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError && !(last.toolName==='complete_worker' && JSON.stringify(last).includes('primary.loss must equal the mean 0.5; received 9')))throw new Error('Unexpected worker tool failure '+JSON.stringify(last));
   switch(step++){
    case 0:return call('bash',{command:'echo \"# implementation reviewed before commit\" >> model.py'});
@@ -82,6 +85,7 @@ export default function(pi){
         defaultProvider: "fixture",
         defaultModel: "test",
         defaultThinkingLevel: "off",
+        ...(followPi ? { modelThinkingLevels: { "fixture/test": "low" } } : {}),
       }),
     );
     await writeFile(
@@ -96,6 +100,10 @@ export default function(pi){
             },
         llm: { max_concurrent_requests: 1 },
       }),
+    );
+    await writeFile(
+      join(repo, ".gitattributes"),
+      "*.ckpt filter=lfs diff=lfs merge=lfs -text\n",
     );
     const git = (...args: string[]) => exec("git", ["-C", repo, ...args]);
     await git("init", "--quiet");
@@ -208,7 +216,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
         const deadline = Date.now() + timeout;
         while (!predicate()) {
           const s = store!.getResearch(researchId);
-          if (s.last_error) throw new Error(s.last_error);
+          if (s.last_error) throw new Error(s.last_error.message);
           const failed = store!
             .workers(researchId)
             .find((w) => ["failed", "needs_decision"].includes(w.status));
@@ -259,8 +267,8 @@ Write metrics.json into the output directory using primary and auxiliary objects
         );
         expect(store.evaluations(researchId)).toHaveLength(1);
         expect(store.workers(researchId)).toHaveLength(1);
-        expect(store.workers(researchId)[0]!.metrics).toBeNull();
-        expect(store.workers(researchId)[0]!.session?.path).toBeTruthy();
+        expect(store.workers(researchId)[0]!.result).toBeNull();
+        expect(store.workers(researchId)[0]!.session?.file_path).toBeTruthy();
         expect(
           store.db
             .prepare("SELECT name FROM sqlite_master WHERE name='leases'")
@@ -269,21 +277,24 @@ Write metrics.json into the output directory using primary and auxiliary objects
         return;
       }
       if (followPi)
-        store.mutate(researchId, "pi_defaults_changed", (m) => {
-          m.research.launch_defaults = {
-            model: "fixture/switched",
-            thinking: "off",
-          };
-        });
+        await writeFile(
+          join(repo, ".pi/settings.json"),
+          JSON.stringify({
+            extensions: [entry, provider],
+            defaultProvider: "fixture",
+            defaultModel: "switched",
+            defaultThinkingLevel: "high",
+          }),
+        );
       const researcher = store.setting<{ pid: number; start: string }>(
         "runtime:" + researchId + ":researcher",
       )!;
-      expect(researcher.pid).toBe(supervisor.owner_pid);
+      expect(researcher.pid).toBe(supervisor.process_id);
       const workerRuntime = store.setting<{ pid: number }>(
         "runtime:" + researchId + ":" + store.workers(researchId)[0]!.worker_id,
       )!;
-      expect(workerRuntime.pid).toBe(supervisor.owner_pid);
-      expect(running.pid).not.toBe(supervisor.owner_pid);
+      expect(workerRuntime.pid).toBe(supervisor.process_id);
+      expect(running.pid).not.toBe(supervisor.process_id);
       await wait(
         () =>
           store!.workers(researchId).filter((w) => w.status === "completed")
@@ -291,18 +302,38 @@ Write metrics.json into the output directory using primary and auxiliary objects
         70000,
       );
       const workers = store.workers(researchId);
-      expect(store.getResearch(researchId).baseline.metrics.primary.loss).toBe(
+      expect(store.getResearch(researchId).baseline.result.primary.loss).toBe(
         0.5,
       );
-      expect(store.getResearch(researchId).accepted_proposals).toBe(2);
+      expect(store.getResearch(researchId).worker_launches).toBe(2);
       for (const worker of workers) {
-        expect(await readFile(worker.session!.path, "utf8")).toContain(
+        const snapshot = worker.researcher_session_snapshot!;
+        expect(snapshot).not.toBeNull();
+        const launchSession = openRecordedSession(
+          snapshot,
+          store.getResearch(researchId).directory,
+          join(root, "snapshot-inspection"),
+          false,
+        );
+        assertClosedBranch(launchSession, snapshot.leaf_id!);
+        const launchEntries = launchSession.getBranch(snapshot.leaf_id!);
+        expect(JSON.stringify(launchEntries.at(-1))).toContain(
+          '"role":"toolResult"',
+        );
+        expect(JSON.stringify(launchEntries)).toContain("launch_worker");
+        expect(worker).not.toHaveProperty("source");
+        expect(worker).not.toHaveProperty("completed_seq");
+        expect(worker.report?.file_path).toBe(
+          join(worker.experiment_path, "report.md"),
+        );
+        expect(worker.report?.content).toContain("loss = 0.5");
+        expect(await readFile(worker.session!.file_path, "utf8")).toContain(
           "primary.loss must equal the mean 0.5; received 9",
         );
         expect(worker.branch).toBe("evo-" + worker.worker_id);
         const actual = await exec("git", [
           "-C",
-          worker.worktree,
+          worker.worktree_path,
           "symbolic-ref",
           "--short",
           "HEAD",
@@ -310,31 +341,67 @@ Write metrics.json into the output directory using primary and auxiliary objects
         expect(actual.stdout.trim()).toBe(worker.branch);
       }
       if (followPi) {
-        const models = store.getResearch(researchId).role_models!;
-        for (const w of workers)
-          expect(models["worker:" + w.worker_id]?.model).toBe(
-            "fixture/switched",
-          );
-        expect(models["reviewer:" + workers[1]!.worker_id]?.model).toBe(
-          "fixture/switched",
-        );
-        expect(await readFile(workers[0]!.session!.path, "utf8")).toContain(
-          '"modelId":"switched"',
-        );
+        expect(store.getResearch(researchId).config.pi_model_defaults).toEqual({
+          model: "fixture/test",
+          thinking: "low",
+        });
+        for (const w of workers) {
+          const log = await readFile(w.session!.file_path, "utf8");
+          expect(log).toContain('"modelId":"test"');
+          expect(log).not.toContain('"modelId":"switched"');
+        }
       }
       expect(workers[1]?.parent_worker_id).toBe(workers[0]?.worker_id);
       expect(store.evaluations(researchId)).toHaveLength(2);
       expect(store.getResearch(researchId).status).toBe("paused");
-      expect(store.getResearch(researchId).researcher_epoch).toBe(
-        supervisor.researcher_epoch,
+      expect(store.getResearch(researchId).researcher_generation).toBe(
+        supervisor.researcher_generation + (refresh ? 1 : 0),
       );
+      if (refresh) {
+        const current = store.getResearch(researchId).researcher_session!;
+        const manager = openRecordedSession(
+          current,
+          repo,
+          join(root, "inspection"),
+        );
+        const compaction = manager
+          .getEntries()
+          .find((entry) => entry.type === "compaction");
+        expect(
+          compaction?.type === "compaction" && compaction.details,
+        ).toMatchObject({ purpose: "refresh" });
+        expect(
+          compaction?.type === "compaction" && compaction.summary,
+        ).toContain("researcher_handoff.md");
+        expect(
+          compaction?.type === "compaction" && compaction.summary,
+        ).not.toContain("# Saved handoff only in file");
+        expect(
+          store
+            .messages(researchId)
+            .some((message) => message.kind === "handoff"),
+        ).toBe(false);
+        expect(
+          await readFile(
+            join(
+              store.getResearch(researchId).directory,
+              "researcher_handoff.md",
+            ),
+            "utf8",
+          ),
+        ).toBe("# Saved handoff only in file\n");
+      }
       expect(
         await readFile(
-          join(workers[1]!.worktree, workers[0]!.report_path!),
+          join(
+            workers[1]!.worktree_path,
+            "evo-" + workers[0]!.worker_id,
+            "report.md",
+          ),
           "utf8",
         ),
       ).toContain("loss = 0.5");
-      expect(await readFile(workers[1]!.session!.path, "utf8")).toContain(
+      expect(await readFile(workers[1]!.session!.file_path, "utf8")).toContain(
         "initial-inheritance",
       );
       expect((await cli("status", researchId)).stdout).not.toContain(
@@ -344,11 +411,11 @@ Write metrics.json into the output directory using primary and auxiliary objects
       if (store && researchId) {
         const s = store.getResearch(researchId);
         if (
-          s.owner_pid &&
-          (await processIdentity(s.owner_pid)) === s.owner_start
+          s.process_id &&
+          (await processIdentity(s.process_id)) === s.process_start_identity
         ) {
           try {
-            process.kill(s.owner_pid, "SIGTERM");
+            process.kill(s.process_id, "SIGTERM");
           } catch {}
         }
         await sleep(500);

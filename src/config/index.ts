@@ -139,20 +139,12 @@ export function mergeConfig(
   const roles = {} as Record<Role, RoleConfig>;
   for (const role of ["researcher", "worker", "reviewer"] as const)
     roles[role] = { ...global.roles?.[role], ...project.roles?.[role] };
-  const globalLimit =
-    global.llm?.max_concurrent_requests ??
-    DEFAULT_CONFIG.llm.max_concurrent_requests;
-  const researchLimit = project.llm?.max_concurrent_requests ?? null;
   return {
     effective: {
       llm: {
         ...DEFAULT_CONFIG.llm,
         ...global.llm,
         ...project.llm,
-        max_concurrent_requests: Math.min(
-          globalLimit,
-          researchLimit ?? globalLimit,
-        ),
       },
       roles,
       context: {
@@ -168,8 +160,7 @@ export function mergeConfig(
         },
       },
     },
-    global_limit: globalLimit,
-    research_limit: researchLimit,
+    pi_model_defaults: {},
     sources: [],
   };
 }

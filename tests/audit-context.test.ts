@@ -32,7 +32,7 @@ import type {
   TaskSpec,
 } from "../src/protocol/index.js";
 import { roleGuard } from "../src/runner/guards.js";
-import { parseReview } from "../src/runner/main.js";
+import { parseReviewResult } from "../src/roles/review.js";
 import { assertClosedBranch, reference } from "../src/pi/context.js";
 import { createResearchSession } from "../src/pi/session.js";
 
@@ -100,13 +100,15 @@ describe("independent context and role-boundary regressions", () => {
       expect(blocked).toMatchObject({ block: true });
     },
   );
-  it("requires findings after the verdict line of a passing review", () => {
-    expect(() => parseReview("Verdict: pass\n\n  ")).toThrow(
-      "empty findings",
-    );
+  it("requires nonempty Markdown feedback", () => {
+    expect(() =>
+      parseReviewResult({ feedback: "  " }),
+    ).toThrow("empty or invalid feedback");
     expect(
-      parseReview("Verdict: pass\n\nCandidate matches assignment: model.py:12")
-        .feedback,
+      parseReviewResult({
+
+        feedback: "Candidate matches assignment: model.py:12",
+      }).feedback,
     ).toBe("Candidate matches assignment: model.py:12");
   });
   it("rejects unclosed source interactions and orphan results using native session entries", () => {
@@ -353,7 +355,7 @@ describe("independent context and role-boundary regressions", () => {
     );
   });
 
-  it("the real Reviewer Explore helper inherits the role guard and cannot execute shell", async () => {
+  it("a real Reviewer helper inherits the role guard: read-only shell passes, edits are denied", async () => {
     const root = directory(),
       agentDir = join(root, "agent");
     mkdirSync(agentDir);
@@ -370,30 +372,43 @@ describe("independent context and role-boundary regressions", () => {
       models: [{ id: "test", contextWindow: 8192, maxTokens: 2048 }],
       tokensPerSecond: Infinity,
     });
-    let denied = false;
+    let denied = false,
+      inspected = false;
     fake.setResponses([
       fauxAssistantMessage(
         fauxToolCall("Agent", {
           prompt: "Inspect implementation",
           description: "Inspect candidate",
-          subagent_type: "Explore",
+          subagent_type: "general-purpose",
           model: "faux/test",
           run_in_background: false,
         }),
         { stopReason: "toolUse" },
       ),
       fauxAssistantMessage(
-        fauxToolCall("bash", {
-          command: "printf modified > forbidden.txt",
+        fauxToolCall("bash", { command: "printf inspected" }),
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage(
+        fauxToolCall("write", {
+          path: join(root, "forbidden.txt"),
+          content: "modified",
         }),
         { stopReason: "toolUse" },
       ),
       (context) => {
-        denied = context.messages.some(
+        const results = context.messages.filter(
+          (message) => message.role === "toolResult",
+        );
+        inspected = results.some(
           (message) =>
-            message.role === "toolResult" &&
+            !message.isError &&
+            JSON.stringify(message.content).includes("inspected"),
+        );
+        denied = results.some(
+          (message) =>
             message.isError &&
-            JSON.stringify(message.content).includes("Reviewer is read-only"),
+            JSON.stringify(message.content).includes("Reviewer cannot edit"),
         );
         return fauxAssistantMessage(
           "Only recorded evidence will be inspected.",
@@ -432,9 +447,10 @@ describe("independent context and role-boundary regressions", () => {
     owner = handle.manager.getSessionId();
     try {
       await handle.session.prompt("Delegate source inspection.");
+      expect(inspected).toBe(true);
       expect(denied).toBe(true);
       expect(existsSync(join(root, "forbidden.txt"))).toBe(false);
-      expect(fake.state.callCount).toBe(4);
+      expect(fake.state.callCount).toBe(5);
     } finally {
       await handle.dispose();
       unbind();

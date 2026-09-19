@@ -15,7 +15,6 @@ import {
   dashboardUrl,
   listResearches,
   reloadConfig,
-  syncPiDefaults,
   resumeResearch,
   type Connection,
 } from "./client.js";
@@ -46,7 +45,7 @@ const HELP = [
   "/evoresearch attach <research-id> · connect or recover",
   "/evoresearch view · population and background sessions",
   "/evoresearch dashboard · open the local browser",
-  "/evoresearch config [reload [--global]] · inspect or reload framework settings",
+  "/evoresearch config [reload] · inspect or reload framework settings",
   "/evoresearch compact [researcher] · compact Researcher when idle",
   "/evoresearch pause | resume [task.md] · resume with optional revised limits",
   "/evoresearch detach · leave background work running",
@@ -122,15 +121,16 @@ export function researchSummary(s: Snapshot): string[] {
     s.research.status +
       (s.research.pause_reason ? " (" + s.research.pause_reason + ")" : "") +
       " · proposals " +
-      s.research.accepted_proposals +
+      s.research.worker_launches +
       (s.research.limits.max_proposals === null
         ? ""
         : "/" + s.research.limits.max_proposals),
     "Research " +
       s.research.research_id +
       " · " +
-      (s.research.role_models?.["researcher:" + s.research.researcher_epoch]
-        ?.model ?? "/evoresearch view"),
+      (s.research.config.effective.roles.researcher.model ??
+        s.research.config.pi_model_defaults.model ??
+        "/evoresearch view"),
   ];
 }
 export default function evoresearch(pi: ExtensionAPI) {
@@ -174,46 +174,12 @@ export default function evoresearch(pi: ExtensionAPI) {
     clear();
     connection = value;
     currentContext = ctx;
-    if (ctx.model)
-      syncPiDefaults(value, {
-        model: ctx.model.provider + "/" + ctx.model.id,
-        thinking: pi.getThinkingLevel(),
-      });
     const generation = attachment;
     await update();
     if (generation !== attachment) return;
     timer = setInterval(() => void update(), 3000);
     timer.unref();
   };
-  pi.on("model_select", async (event, ctx) => {
-    if (!connection) return;
-    try {
-      syncPiDefaults(connection, {
-        model: event.model.provider + "/" + event.model.id,
-        thinking: pi.getThinkingLevel(),
-      });
-      await update();
-    } catch (error) {
-      ctx.ui.notify(
-        "Cannot synchronize research model: " + String(error),
-        "error",
-      );
-    }
-  });
-  pi.on("thinking_level_select", (event, ctx) => {
-    if (!connection || !ctx.model) return;
-    try {
-      syncPiDefaults(connection, {
-        model: ctx.model.provider + "/" + ctx.model.id,
-        thinking: event.level,
-      });
-    } catch (error) {
-      ctx.ui.notify(
-        "Cannot synchronize research thinking level: " + String(error),
-        "error",
-      );
-    }
-  });
   pi.on("session_shutdown", async (event) => {
     clear();
     connection = null;
@@ -376,8 +342,6 @@ export default function evoresearch(pi: ExtensionAPI) {
               JSON.stringify(
                 {
                   ...research.config,
-                  pi_defaults: research.launch_defaults ?? {},
-                  actual_role_models: research.role_models ?? {},
                 },
                 null,
                 2,
@@ -386,15 +350,9 @@ export default function evoresearch(pi: ExtensionAPI) {
             );
             return;
           }
-          if (
-            rest[0] !== "reload" ||
-            rest.length > 2 ||
-            (rest[1] !== undefined && rest[1] !== "--global")
-          )
-            throw new Error(
-              "Use config, config reload, or config reload --global.",
-            );
-          await reloadConfig(connection, rest[1] === "--global");
+          if (rest[0] !== "reload" || rest.length > 1)
+            throw new Error("Use config or config reload.");
+          await reloadConfig(connection);
           await update();
           return;
         }

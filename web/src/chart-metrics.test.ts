@@ -1,3 +1,4 @@
+import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { describe, expect, it } from "vitest";
 import type { Snapshot, Worker } from "../../src/protocol";
 import {
@@ -10,15 +11,33 @@ import { frontier, normalize } from "./model";
 
 function snapshot(): Snapshot {
   return {
+    task: {
+      primary: [
+        { key: "score", direction: "max" },
+        { key: "latency", direction: "min" },
+      ],
+      auxiliary: [
+        "energy",
+        "text",
+        "numericString",
+        "null",
+        "array",
+        "object",
+        "boolean",
+        "nonfinite",
+        "later",
+      ].map((key) => ({ key })),
+    },
     as_of_seq: 3,
     research: {
       baseline: {
-        metrics: {
+        result: {
+          selected_runs: [1],
           primary: { score: 8, latency: 7 },
           auxiliary: { energy: 50 },
         },
       },
-      task: {
+      ...researchFixtureDocuments({
         primary: [
           { key: "score", direction: "max" },
           { key: "latency", direction: "min" },
@@ -34,43 +53,54 @@ function snapshot(): Snapshot {
           "nonfinite",
           "later",
         ].map((key) => ({ key })),
-      },
+      }),
     },
     workers: [
       {
         worker_id: "one",
         status: "completed",
-        completed_seq: 2,
-        metrics: {
-          primary: { score: 10, latency: 5 },
-          auxiliary: {
-            energy: 0,
-            text: "ok",
-            numericString: "12",
-            null: null,
-            array: [1],
-            object: { value: 1 },
-            boolean: true,
-            nonfinite: Infinity,
+        finished_at: 1,
+
+        result: {
+          ...{
+            primary: { score: 10, latency: 5 },
+            auxiliary: {
+              energy: 0,
+              text: "ok",
+              numericString: "12",
+              null: null,
+              array: [1],
+              object: { value: 1 },
+              boolean: true,
+              nonfinite: Infinity,
+            },
           },
+          selected_runs: [1],
         },
       },
       {
         worker_id: "two",
         status: "completed",
-        completed_seq: 3,
-        metrics: {
-          primary: { score: 9, latency: 6 },
-          auxiliary: { energy: 100 },
+        finished_at: 1,
+
+        result: {
+          ...{
+            primary: { score: 9, latency: 6 },
+            auxiliary: { energy: 100 },
+          },
+          selected_runs: [1],
         },
       },
       {
         worker_id: "running",
         status: "running",
-        completed_seq: null,
-        metrics: {
-          primary: { score: 100, latency: 1 },
-          auxiliary: { later: 99 },
+
+        result: {
+          ...{
+            primary: { score: 100, latency: 1 },
+            auxiliary: { later: 99 },
+          },
+          selected_runs: [1],
         },
       },
     ],
@@ -109,9 +139,7 @@ describe("display metric axes", () => {
     expect(energy).toEqual([0, 100]);
     // A better auxiliary observation cannot rescue a dominated primary result.
     expect(
-      frontier(data.workers, data.research.task.primary).map(
-        (w) => w.worker_id,
-      ),
+      frontier(data.workers, data.task.primary).map((w) => w.worker_id),
     ).toEqual(["one"]);
   });
 
@@ -123,10 +151,13 @@ describe("display metric axes", () => {
     future.workers.push({
       ...future.workers[0]!,
       worker_id: "new",
-      completed_seq: 4,
-      metrics: {
-        primary: { score: 100, latency: 1 },
-        auxiliary: { energy: 1000, later: 30 },
+
+      result: {
+        ...{
+          primary: { score: 100, latency: 1 },
+          auxiliary: { energy: 1000, later: 30 },
+        },
+        selected_runs: [1],
       },
     });
     const extended = metricRangesAt(future, metricAxes(future), original);
@@ -142,9 +173,9 @@ describe("display metric axes", () => {
 
   it("renders a task that declares no auxiliary observations", () => {
     const data = snapshot();
-    data.research.task.auxiliary = [];
-    data.research.baseline.metrics.auxiliary = {};
-    for (const w of data.workers) w.metrics!.auxiliary = {};
+    data.task.auxiliary = [];
+    data.research.baseline.result.auxiliary = {};
+    for (const w of data.workers) w.result!.auxiliary = {};
     const axes = metricAxes(data);
     expect(axes.map((axis) => axis.id)).toEqual([
       "primary:score",
@@ -156,8 +187,8 @@ describe("display metric axes", () => {
       "primary:score",
     ]);
     expect(
-      axes.map((axis) =>
-        metricValue(data.workers[0] as Worker, axis) !== undefined,
+      axes.map(
+        (axis) => metricValue(data.workers[0] as Worker, axis) !== undefined,
       ),
     ).toEqual([true, true]);
   });

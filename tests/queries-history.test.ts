@@ -1,8 +1,13 @@
+import { resolve } from "node:path";
+import { experimentRelativePath } from "../src/worker-paths.js";
+import { researchTask } from "../src/task/index.js";
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { queryTools } from "../src/roles/query-tools.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { baselineFixture } from "./helpers/baseline.js";
-import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/store/index.js";
@@ -43,21 +48,21 @@ function fixture() {
     baseline: baselineFixture(root),
     research_id: "researchone",
     directory: root,
-    task,
+    ...researchFixtureDocuments(task),
     config: mergeConfig(),
     status: "running",
     pause_reason: null,
     created_at: 1,
-    state_seq: 0,
-    accepted_proposals: 0,
-    researcher_epoch: 1,
+    state_version: 0,
+    worker_launches: 0,
+    researcher_generation: 1,
     researcher_session: null,
     researcher_status: "idle",
     limits,
-    address: null,
+    api_address: null,
     instance_id: "instance",
-    owner_pid: null,
-    owner_start: null,
+    process_id: null,
+    process_start_identity: null,
     last_error: null,
   };
   store.createResearch(research);
@@ -68,28 +73,30 @@ function fixture() {
       parent_worker_id: parent,
       parent_commit: "abc",
       status: "completed",
-      assignment: "# test " + number,
-      assignment_hash: String(number),
-      assignment_title: "test " + number,
-      worktree: join(root, "w" + number),
+      description: "Explore the assigned research direction",
+      assignment: {
+        file_path: resolve(
+          resolve(join(root, "w" + number), "evo-w" + number),
+          "assignment.md",
+        ),
+        content: "# test " + number,
+      },
+      worktree_path: join(root, "w" + number),
       branch: "w" + number,
-      record_directory: "evo-w" + number,
+      experiment_path: resolve(join(root, "w" + number), "evo-w" + number),
       created_at: number,
-      completed_at: number + 100,
-      completed_seq: store.getResearch(research.research_id).state_seq + 1,
+      finished_at: number + 100,
+
       final_commit: "abc",
       candidate_commit: "abc",
-      code_hash: "x",
-      report_path: "report.md",
-      metrics: { primary: { loss: number }, auxiliary: {} },
-      session: null,
-      source: {
-        session: null,
-        state_seq: 1,
-        assignment_hash: "x",
-        config: research.config.effective,
+      report: { file_path: "report.md", content: "" },
+      result: {
+        ...{ primary: { loss: number }, auxiliary: {} },
+        selected_runs: [1],
       },
-      error: null,
+      session: null,
+      researcher_session_snapshot: null,
+      last_error: null,
       runner_token: "secret",
     };
     store.mutate(research.research_id, "completed", (m) =>
@@ -105,76 +112,52 @@ function fixture() {
   };
 }
 describe("SQLite historical queries", () => {
-  it("returns small grouped summaries and fixes latest-run data to the pagination history", () => {
+  it("lists only completed results without loading run/review records", async () => {
     const { store, add, queries, research } = fixture();
-    add(1);
-    const w = add(2);
-    add(3);
-    const e = {
-      evaluation_id: "run-one",
-      research_id: research.research_id,
-      worker_id: w.worker_id,
-      run_number: 1,
-      candidate_commit: "a".repeat(40),
-      status: "running",
-      created_at: 1,
-    } as Evaluation;
-    store.mutate(research.research_id, "running", (m) =>
-      store.saveEvaluation(m, e),
-    );
-    const sort = { field: "created_at", direction: "asc" } as const;
-    const page = queries.list({}, sort, undefined, 1);
-    expect(Object.keys(page.items[0]!).sort()).toEqual([
-      "git",
-      "latest_run",
-      "parent_worker_id",
-      "result",
-      "status",
-      "title",
-      "worker_id",
+    const completed = add(1);
+    for (const [number, status] of [
+      [2, "running"],
+      [3, "failed"],
+      [4, "queued"],
+      [5, "needs_decision"],
+    ] as const) {
+      const worker = add(number);
+      store.mutate(research.research_id, "status", (m) =>
+        store.saveWorker(m, { ...worker, status }),
+      );
+    }
+    const page = queries.list();
+    expect(page.workers).toEqual([
+      {
+        worker_id: completed.worker_id,
+        description: completed.description,
+        result: completed.result,
+      },
     ]);
-    expect(page.items[0]!.git.worktree).toBeTruthy();
-    expect(page.items[0]!.latest_run).toBeNull();
-    store.mutate(research.research_id, "next-run", (m) =>
-      store.saveEvaluation(m, {
-        ...e,
-        evaluation_id: "run-two",
-        run_number: 2,
-      }),
-    );
-    store.mutate(research.research_id, "late-old-event", (m) =>
-      store.saveEvaluation(m, { ...e, status: "failed" }),
-    );
-    const next = queries.list({}, sort, page.next_cursor!, 1);
-    expect(next.items[0]!.latest_run).toEqual({
-      number: 1,
-      status: "running",
-      commit: e.candidate_commit,
-    });
-    expect(
-      queries.list({}, sort, undefined, 3).items[1]!.latest_run?.number,
-    ).toBe(2);
-    expect(queries.get(w.worker_id).worker).not.toHaveProperty("source");
-    expect(() => queries.list({}, sort, undefined, 0)).toThrow("limit");
+    expect(page.total_workers).toBe(1);
+    expect((await queries.get("w002")).result).toBeNull();
+    expect(() => queries.list({}, undefined, undefined, 0)).toThrow("limit");
     expect(() => queries.list({ wrong: true } as never)).toThrow("filter");
   });
-  it("keeps cursor pages fixed despite new or modified current rows", () => {
+  it("keeps cursor pages fixed despite new or modified current rows", async () => {
     const { store, add, queries, research } = fixture();
     for (let i = 1; i <= 35; i++) add(i);
     const page = queries.list(
       {},
       { field: "primary", key: "loss", direction: "asc" },
     );
-    expect(page.items).toHaveLength(30);
+    expect(page.workers).toHaveLength(30);
     expect(JSON.stringify(page)).not.toContain("runner_token");
-    expect(JSON.stringify(queries.get("w001"))).not.toContain("runner_token");
+    expect(JSON.stringify(await queries.get("w001"))).not.toContain(
+      "runner_token",
+    );
     expect(JSON.stringify(queries.frontier())).not.toContain("runner_token");
-    expect(page.total).toBe(35);
+    expect(page.total_workers).toBe(35);
     const old = store.worker(research.research_id, "w035");
     store.mutate(research.research_id, "new_metrics", (m) =>
       store.saveWorker(m, {
         ...old,
-        metrics: { primary: { loss: -1 }, auxiliary: {} },
+        result: { primary: { loss: -1 }, auxiliary: {}, selected_runs: [1] },
       }),
     );
     add(0);
@@ -183,14 +166,14 @@ describe("SQLite historical queries", () => {
       { field: "primary", key: "loss", direction: "asc" },
       page.next_cursor!,
     );
-    expect(next.as_of_seq).toBe(page.as_of_seq);
-    expect(next.total).toBe(35);
-    expect(next.items.map((w) => w.result!.primary.loss)).toEqual([
+    expect(next).not.toHaveProperty("as_of_seq");
+    expect(next.total_workers).toBe(35);
+    expect(next.workers.map((w) => w.result!.primary.loss)).toEqual([
       31, 32, 33, 34, 35,
     ]);
     expect(
       queries.list({}, { field: "primary", key: "loss", direction: "asc" })
-        .items[0]!.worker_id,
+        .workers[0]!.worker_id,
     ).toBe("w035");
   });
   it("includes baseline in tied best results without listing it as a Worker", () => {
@@ -200,17 +183,17 @@ describe("SQLite historical queries", () => {
     expect(baseline.items[0]).toMatchObject({
       source: "baseline",
       worker_id: null,
-      metrics: { primary: { loss: 100 } },
+      result: { ...{ primary: { loss: 100 } }, selected_runs: [1] },
     });
     expect(baseline.items[0]).not.toHaveProperty("status");
-    expect(queries.list().total).toBe(0);
-    expect(store.getResearch(research.research_id).accepted_proposals).toBe(0);
+    expect(queries.list().total_workers).toBe(0);
+    expect(store.getResearch(research.research_id).worker_launches).toBe(0);
     add(100);
     expect(queries.frontier().items.map((point) => point.worker_id)).toEqual([
       null,
       "w100",
     ]);
-    expect(queries.list().total).toBe(1);
+    expect(queries.list().total_workers).toBe(1);
     add(1);
     expect(queries.frontier().items.map((point) => point.worker_id)).toEqual([
       "w001",
@@ -224,7 +207,7 @@ describe("SQLite historical queries", () => {
       store.mutate(research.research_id, "tied", (m) =>
         store.saveWorker(m, {
           ...w,
-          metrics: { primary: { loss: 1 }, auxiliary: {} },
+          result: { primary: { loss: 1 }, auxiliary: {}, selected_runs: [1] },
         }),
       );
     }
@@ -239,90 +222,194 @@ describe("SQLite historical queries", () => {
       ),
     );
   });
-  it("returns each detail record once and keeps mixed pages fixed", () => {
-    const { store, add, queries, research } = fixture();
-    const worker = add(1);
-    const addRecord = (n: number) => {
-      const common = {
-        research_id: research.research_id,
-        worker_id: worker.worker_id,
-        candidate_commit: "abc",
-        code_hash: "x",
-        created_at: n,
-      };
-      store.mutate(research.research_id, "record", (m) => {
-        if (n % 2) {
-          const review: Review = {
-            ...common,
-            review_id: "review-" + n,
-            verdict: "pass",
-            feedback: "Checked",
-            session: null,
-          };
-          store.saveReview(m, review);
-        } else {
-          const evaluation: Evaluation = {
-            ...common,
-            evaluation_id: "evaluation-" + n,
-            run_number: n / 2,
-            output_directory: "run-" + n,
-            command: "test",
-            status: "succeeded",
-            ended_at: n,
-            pid: null,
-            process_start: null,
-            exit_code: 0,
-            metrics: worker.metrics,
-            log_path: "log-" + n,
-            error: null,
-          };
-          store.saveEvaluation(m, evaluation);
-        }
-      });
-    };
-    for (let n = 1; n <= 35; n++) addRecord(n);
-    const first = queries.get(worker.worker_id);
-    expect(first.items).toHaveLength(30);
-    expect(first).not.toHaveProperty("reviews");
-    expect(first).not.toHaveProperty("evaluations");
-    addRecord(36);
-    const next = queries.get(worker.worker_id, undefined, first.next_cursor!);
-    expect(next.as_of_seq).toBe(first.as_of_seq);
-    expect(next.total).toBe(35);
-    expect(next.next_cursor).toBeNull();
-    const records = [...first.items, ...next.items];
-    expect(records.map((item) => item.record.created_at)).toEqual(
-      Array.from({ length: 35 }, (_, i) => i + 1),
-    );
-    expect(records.map((item) => item.kind)).toEqual(
-      Array.from({ length: 35 }, (_, i) => (i % 2 ? "evaluation" : "review")),
-    );
-    expect(queries.get(worker.worker_id).total).toBe(36);
-  });
-  it("filters descendants, null parents, text and objectives in SQL", () => {
+  it("reads current Git HEAD rather than an old candidate or final commit", async () => {
     const { add, queries } = fixture();
-    add(1);
-    add(2, "w001");
-    add(3, "w002");
+    const worker = add(1);
+    mkdirSync(worker.worktree_path, { recursive: true });
+    execFileSync("git", ["init", "--quiet", worker.worktree_path]);
+    const commit = () =>
+      execFileSync("git", [
+        "-C",
+        worker.worktree_path,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "version",
+      ]);
+    commit();
+    const first = await queries.get(worker.worker_id);
+    commit();
+    const next = await queries.get(worker.worker_id);
+    expect(first.current_commit).not.toBe(next.current_commit);
+    expect(next.current_commit).toBe(
+      execFileSync("git", ["-C", worker.worktree_path, "rev-parse", "HEAD"], {
+        encoding: "utf8",
+      }).trim(),
+    );
+    expect(next).not.toHaveProperty("next_cursor");
+  });
+  it("matches MongoDB-style conditions on result, including auxiliary and arrays", () => {
+    const { add, queries, store, research } = fixture();
+    const one = add(1);
+    add(2);
+    add(3);
     add(4);
+    store.mutate(research.research_id, "observations", (m) =>
+      store.saveWorker(m, {
+        ...one,
+        result: {
+          primary: { loss: 1 },
+          auxiliary: { nested: { note: "steady" }, nullable: null },
+          selected_runs: [1, 2],
+        },
+      }),
+    );
     expect(
       queries
-        .list(
-          {
-            ancestor_worker_id: "w001",
-            primary: [{ key: "loss", op: "gte", value: 2 }],
-          },
-          { field: "primary", key: "loss", direction: "desc" },
-        )
-        .items.map((w) => w.worker_id),
+        .list({
+          $and: [
+            { "primary.loss": { $gte: 2 } },
+            { "primary.loss": { $lt: 4 } },
+          ],
+        })
+        .workers.map((w) => w.worker_id),
     ).toEqual(["w003", "w002"]);
     expect(
-      queries.list({ parent_worker_id: null }).items.map((w) => w.worker_id),
-    ).toEqual(["w004", "w001"]);
+      queries.list({
+        $or: [{ "auxiliary.nested.note": "steady" }, { "primary.loss": 4 }],
+      }).total_workers,
+    ).toBe(2);
     expect(
-      queries.list({ text: "TEST 2" }).items.map((w) => w.worker_id),
-    ).toEqual(["w002"]);
-    expect(queries.list({ status: [] }).total).toBe(0);
+      queries.list({ selected_runs: { $all: [1, 2], $size: 2 } }).workers[0]
+        ?.worker_id,
+    ).toBe("w001");
+    expect(
+      queries.list({ "auxiliary.nullable": { $exists: true } }).total_workers,
+    ).toBe(1);
+    expect(queries.list({ "auxiliary.nullable": null }).total_workers).toBe(4);
+    expect(
+      queries.list({ "primary.loss": { $not: { $gte: 3 } } }).total_workers,
+    ).toBe(2);
+    expect(
+      queries.list({ "primary.loss": { $in: [1, 4] } }).total_workers,
+    ).toBe(2);
+    expect(
+      queries.list({ "auxiliary.nested.note": "' OR 1=1 --" }).total_workers,
+    ).toBe(0);
+    expect(() => queries.list({ $or: [{ status: "completed" }] })).toThrow(
+      "result filters",
+    );
+    expect(() => queries.list({ $where: "true" })).toThrow("result filters");
+    expect(() => queries.list({ "primary.loss": { $regex: ".*" } })).toThrow(
+      "result filters",
+    );
+  });
+  it("separates compact results from file-based detail and latest-run state", async () => {
+    const { add, store, queries, research } = fixture();
+    add(1);
+    add(2, "w001");
+    const worker = add(3, "w002");
+    const metrics = {
+      primary: { loss: 0.4 },
+      auxiliary: { note: "two repetitions", seconds: 10 },
+    };
+    store.mutate(research.research_id, "result", (m) =>
+      store.saveWorker(m, {
+        ...worker,
+        result: { ...metrics, selected_runs: [2, 3] },
+      }),
+    );
+    for (const number of [2, 3, 4]) {
+      store.mutate(research.research_id, "measurement", (m) =>
+        store.saveEvaluation(m, {
+          evaluation_id: "run-" + number,
+          research_id: research.research_id,
+          worker_id: worker.worker_id,
+          run_number: number,
+          output_directory: join(
+            worker.worktree_path,
+            experimentRelativePath(worker),
+            "run-" + number,
+          ),
+          candidate_commit: "measured-code",
+          code_hash: "internal-code-hash",
+          command: "evaluate",
+          status: number === 4 ? "failed" : "succeeded",
+          created_at: number,
+          ended_at: number + 1,
+          pid: null,
+          process_start: null,
+          exit_code: number === 4 ? 1 : 0,
+          metrics:
+            number === 4
+              ? null
+              : { primary: { loss: number === 2 ? 0.3 : 0.5 }, auxiliary: {} },
+          log_path: "execution.log",
+          error: number === 4 ? "Process exited with 1" : null,
+        }),
+      );
+    }
+    const summary = queries.list({ "primary.loss": 0.4 }).workers[0]!;
+    expect(summary).toEqual({
+      worker_id: "w003",
+      description: worker.description,
+      result: { ...metrics, selected_runs: [2, 3] },
+    });
+    const detail = await queries.get("w003");
+    expect(detail).toEqual({
+      ...summary,
+      status: "completed",
+      ancestor_ids: ["w001", "w002"],
+      parent_commit: "abc",
+      current_commit: null,
+      worktree: worker.worktree_path,
+      experiment: worker.experiment_path,
+      assignment: worker.assignment.file_path,
+      report: worker.report!.file_path,
+      latest_run: { run_number: 4, status: "failed" },
+      last_error: null,
+    });
+    expect((await queries.get("w001")).ancestor_ids).toEqual([]);
+    // An unfinished Worker never exposes a staged completion result.
+    store.mutate(research.research_id, "running", (m) =>
+      store.saveWorker(m, {
+        ...worker,
+        status: "running",
+        finished_at: null,
+      }),
+    );
+    expect((await queries.get("w003")).result).toBeNull();
+    expect(queries.list({ "primary.loss": 0.4 }).workers).toEqual([]);
+  });
+  it("rejects missing or cyclic ancestry instead of returning a partial chain", async () => {
+    const { add, queries } = fixture();
+    add(1, "missing");
+    await expect(queries.get("w001")).rejects.toThrow("missing parent");
+    const cyclic = fixture();
+    cyclic.add(1, "w002");
+    cyclic.add(2, "w001");
+    await expect(cyclic.queries.get("w001")).rejects.toThrow("cycle");
+  });
+  it("accepts reordered filter keys in the same cursor query", () => {
+    const { add, queries } = fixture();
+    for (let n = 1; n <= 3; n++) add(n);
+    const page = queries.list(
+      { "primary.loss": { $gt: 0, $lt: 4 }, selected_runs: { $size: 1 } },
+      { field: "created_at" },
+      undefined,
+      1,
+    );
+    const second = queries.list(
+      { selected_runs: { $size: 1 }, "primary.loss": { $lt: 4, $gt: 0 } },
+      { direction: "desc", field: "created_at" },
+      page.next_cursor!,
+      1,
+    );
+    expect(second.workers[0]?.worker_id).toBe("w002");
   });
   it("rejects cursor suffixes, tampering, query reuse and malformed filters", () => {
     const { add, queries } = fixture();
@@ -333,11 +420,12 @@ describe("SQLite historical queries", () => {
       queries.list({}, undefined, cursor.slice(0, -1) + "X"),
     ).toThrow();
     expect(() =>
-      queries.list({ text: "another" }, undefined, cursor),
+      queries.list({ "primary.loss": 100 }, undefined, cursor),
     ).toThrow();
     expect(() => queries.list({ status: "completed" } as never)).toThrow();
-    expect(() => queries.list({ primary: [null] } as never)).toThrow();
-    expect(() => queries.get("w001", 0)).toThrow();
+    expect(() =>
+      queries.list({ "primary.loss": { $bad: 1 } } as never),
+    ).toThrow();
   });
 });
 
@@ -356,20 +444,20 @@ it("query tools return actionable errors and accept corrected calls", async () =
         {} as Parameters<ToolDefinition["execute"]>[4],
       );
   await expect(
-    call("list_workers", { sort: { field: "primary", key: "typo" } }),
+    call("list_completed_workers", { sort: { field: "primary", key: "typo" } }),
   ).rejects.toThrow("Use one of: loss");
   await expect(call("get_worker", { worker_id: "missing" })).rejects.toThrow(
-    "Use list_workers to find an ID",
+    "Unknown worker",
   );
   await expect(
     call("get_result_frontier", { cursor: "broken" }),
   ).rejects.toThrow("omit cursor to start a fresh query");
   await expect(
-    call("list_workers", {
-      filters: { primary: [{ key: "loss", op: "bad", value: 1 }] },
+    call("list_completed_workers", {
+      filters: { "primary.loss": { $bad: 1 } },
     }),
-  ).rejects.toThrow("op lt/lte/eq/gte/gt");
-  const listed = await call("list_workers", {
+  ).rejects.toThrow("Invalid result filters");
+  const listed = await call("list_completed_workers", {
     sort: { field: "primary", key: "loss" },
   });
   expect(JSON.stringify(listed)).toContain("w001");
@@ -378,4 +466,20 @@ it("query tools return actionable errors and accept corrected calls", async () =
   expect(JSON.stringify(await call("get_result_frontier", {}))).toContain(
     "w001",
   );
+});
+
+it("reads ordinary list/detail directly from current tables without reading events", async () => {
+  const { store, add, queries } = fixture();
+  const worker = add(1);
+  const spy = vi.spyOn(store.db, "prepare");
+  expect(queries.list().workers[0]?.worker_id).toBe(worker.worker_id);
+  expect((await queries.get(worker.worker_id)).assignment).toEqual(
+    worker.assignment.file_path,
+  );
+  expect(
+    spy.mock.calls.some(([sql]) =>
+      /\b(?:FROM|JOIN)\s+["`]?events\b/i.test(sql),
+    ),
+  ).toBe(false);
+  spy.mockRestore();
 });

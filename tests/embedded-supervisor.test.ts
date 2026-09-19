@@ -1,10 +1,13 @@
+import { resolve } from "node:path";
+import { researchTask } from "../src/task/index.js";
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import {
   researchSpecFixture,
   researchSpecDocument,
 } from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/store/index.js";
@@ -48,22 +51,22 @@ function research(
     research_id: researchId,
     directory: join(root, ".evoresearch", researchId),
     created_at: Date.now(),
-    state_seq: 0,
+    state_version: 0,
     status: "running",
     pause_reason: null,
-    accepted_proposals: 0,
-    researcher_epoch: 0,
+    worker_launches: 0,
+    researcher_generation: 0,
     researcher_session: null,
     researcher_status: "idle",
-    address: null,
+    api_address: null,
     instance_id: null,
-    owner_pid: null,
-    owner_start: null,
+    process_id: null,
+    process_start_identity: null,
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
     config: mergeConfig(),
-    task: {
+    ...researchFixtureDocuments({
       spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),
       raw: "fixture",
@@ -72,11 +75,11 @@ function research(
       repo: root,
       base_branch: "evo-baseline-" + commit.slice(0, 7),
       title: "Fixture",
-      goal: "Minimize loss",
+
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [{ key: "observation", description: "Observation" }],
       limits,
-    },
+    }),
   };
 }
 function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
@@ -86,29 +89,30 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     parent_worker_id: null,
     parent_commit: s.baseline.commit,
     status: "queued",
-    assignment: "# Proposal",
-    assignment_hash: hash("# Proposal"),
-    assignment_title: "Proposal",
-    worktree: join(s.directory, "worktrees", workerId),
+    description: "Explore the assigned research direction",
+    assignment: {
+      file_path: resolve(
+        resolve(join(s.directory, "worktrees", workerId), "evo-" + workerId),
+        "assignment.md",
+      ),
+      content: "# Proposal",
+    },
+    worktree_path: join(s.directory, "worktrees", workerId),
     branch: "evo-" + workerId,
-    record_directory: "evo-" + workerId,
+    experiment_path: resolve(
+      join(s.directory, "worktrees", workerId),
+      "evo-" + workerId,
+    ),
     created_at: Date.now(),
-    completed_at: null,
+    finished_at: null,
 
-    completed_seq: null,
     final_commit: null,
     candidate_commit: null,
-    code_hash: null,
-    report_path: null,
-    metrics: null,
+    report: null,
+    result: null,
     session: null,
-    source: {
-      session: null,
-      state_seq: 1,
-      assignment_hash: hash("# Proposal"),
-      config: s.config.effective,
-    },
-    error: null,
+    researcher_session_snapshot: null,
+    last_error: null,
     runner_token: "test",
   };
 }
@@ -204,7 +208,7 @@ it("registers embedded sessions by the owned nonce and host identity instead of 
       role: "researcher",
       token: options.token,
       nonce: options.nonce,
-      epoch: f.s.researcher_epoch,
+      epoch: f.s.researcher_generation,
     },
     pid: process.pid,
     process_start: await processIdentity(process.pid),
@@ -292,14 +296,14 @@ it.each(["running", "paused"] as const)(
       epoch: 0,
     };
     const source = {
-      path: "/native/failed-researcher.jsonl",
+      file_path: "/native/failed-researcher.jsonl",
       session_id: "old",
       leaf_id: "unfinished",
       branch_hash: "a".repeat(64),
     };
     f.store.mutate(f.s.research_id, "context_fixture", (m) => {
       m.research.researcher_session = source;
-      m.research.accepted_proposals = 3;
+      m.research.worker_launches = 3;
       m.research.status = status;
       m.research.pause_reason = status === "paused" ? "budget" : null;
       if (status === "paused") m.research.limits.max_proposals = 3;
@@ -322,9 +326,9 @@ it.each(["running", "paused"] as const)(
       status,
       pause_reason: status === "paused" ? "budget" : null,
       researcher_status: "refresh_pending",
-      researcher_epoch: 0,
+      researcher_generation: 0,
       researcher_session: source,
-      accepted_proposals: 3,
+      worker_launches: 3,
       last_error: null,
     });
     await f.internal.schedule();
@@ -336,7 +340,7 @@ it.each(["running", "paused"] as const)(
     expect(f.supervisor.service.research().researcher_status).toBe(
       "refresh_pending",
     );
-    expect(f.supervisor.service.research().state_seq).toBe(retry.seq);
+    expect(f.supervisor.service.research().state_version).toBe(retry.seq);
     drain.resolve();
     await vi.waitFor(async () => {
       const runtime = f.store.setting<Runtime>(
@@ -349,9 +353,9 @@ it.each(["running", "paused"] as const)(
     expect(started[2]!.nonce).not.toBe(first.nonce);
     expect(f.supervisor.service.research()).toMatchObject({
       researcher_status: "starting",
-      researcher_epoch: 1,
+      researcher_generation: 1,
       researcher_session: null,
-      accepted_proposals: 3,
+      worker_launches: 3,
     });
     expect(
       f.store.setting("researcher_recovery:" + f.s.research_id + ":1"),
@@ -370,12 +374,8 @@ it.each(["running", "paused"] as const)(
         f.supervisor.service.launch(
           null,
           "# New proposal",
-          {
-            session: null,
-            state_seq: f.supervisor.service.research().state_seq,
-            assignment_hash: "fixture",
-            config: f.s.config.effective,
-          },
+          "Explore the assigned research direction",
+          null,
           "must-remain-paused",
           freshActor,
         ),
@@ -383,7 +383,7 @@ it.each(["running", "paused"] as const)(
       expect(f.supervisor.service.research()).toMatchObject({
         status: "paused",
         pause_reason: "budget",
-        accepted_proposals: 3,
+        worker_launches: 3,
         limits: { max_proposals: 3 },
       });
     }
@@ -404,11 +404,16 @@ it.each(["running", "paused"] as const)(
     f.store.mutate(f.s.research_id, "failed_with_budget", (m) => {
       m.research.status = status;
       m.research.researcher_status = "failed";
-      m.research.last_error = "provider exhausted retries";
-      m.research.accepted_proposals = 2;
+      m.research.last_error = {
+        source: "researcher",
+        operation: "run",
+        occurred_at: new Date().toISOString(),
+        message: "provider exhausted retries",
+      };
+      m.research.worker_launches = 2;
       m.research.limits.max_proposals = 2;
     });
-    const task = structuredClone(f.s.task);
+    const task = structuredClone(researchTask(f.s));
     task.limits.max_proposals = 2;
     expect(() => f.supervisor.service.resume("retry-budget", task)).toThrow(
       "Increase or remove",
@@ -419,8 +424,8 @@ it.each(["running", "paused"] as const)(
     expect(f.supervisor.service.research()).toMatchObject({
       status: "running",
       researcher_status: "refresh_pending",
-      researcher_epoch: 0,
-      accepted_proposals: 2,
+      researcher_generation: 0,
+      worker_launches: 2,
       limits: { max_proposals: 3 },
     });
   },
@@ -439,15 +444,15 @@ it("refuses a second live owner and releases ownership on normal host shutdown",
   await ready.promise;
   const other = new Supervisor(f.store, f.s.research_id);
   await expect(other.run()).rejects.toThrow("already owned");
-  expect(f.store.getResearch(f.s.research_id).owner_pid).toBe(process.pid);
+  expect(f.store.getResearch(f.s.research_id).process_id).toBe(process.pid);
   f.supervisor.stop(200);
   f.supervisor.stop(200);
   await running;
   expect(close).toHaveBeenCalledTimes(1);
   expect(f.store.getResearch(f.s.research_id)).toMatchObject({
-    owner_pid: null,
-    owner_start: null,
-    address: null,
+    process_id: null,
+    process_start_identity: null,
+    api_address: null,
   });
 });
 
@@ -490,7 +495,7 @@ it("records multiple interrupted Workers and executions before releasing the own
   vi.spyOn(f.supervisor.service, "reconcileExecutions").mockResolvedValue([]);
   const running = f.supervisor.run();
   await ready.promise;
-  const address = f.store.getResearch(f.s.research_id).address!;
+  const address = f.store.getResearch(f.s.research_id).api_address!;
   f.supervisor.stop(0);
   await running;
   expect(f.store.workers(f.s.research_id).map((w) => w.status)).toEqual([
@@ -502,11 +507,11 @@ it("records multiple interrupted Workers and executions before releasing the own
     "unknown",
   ]);
   expect(f.store.getResearch(f.s.research_id)).toMatchObject({
-    owner_pid: null,
-    owner_start: null,
-    address: null,
+    process_id: null,
+    process_start_identity: null,
+    api_address: null,
   });
-  const seq = f.store.getResearch(f.s.research_id).state_seq;
+  const seq = f.store.getResearch(f.s.research_id).state_version;
   const current = f.store.snapshot(f.s.research_id, seq);
   f.store.mutate(f.s.research_id, "later", () => {});
   expect(f.store.snapshot(f.s.research_id, seq)).toEqual(current);
@@ -524,16 +529,21 @@ it("closes the HTTP server and releases ownership even when interruption recordi
   vi.spyOn(f.supervisor.service, "reconcileExecutions").mockResolvedValue([]);
   const running = f.supervisor.run();
   await ready.promise;
-  const address = f.store.getResearch(f.s.research_id).address!;
+  const address = f.store.getResearch(f.s.research_id).api_address!;
   vi.spyOn(f.store, "saveWorker").mockImplementation(() => {
     throw new Error("injected write failure");
   });
   f.supervisor.stop(0);
   await expect(running).rejects.toThrow("injected write failure");
   expect(f.store.getResearch(f.s.research_id)).toMatchObject({
-    owner_pid: null,
-    address: null,
-    last_error: "injected write failure",
+    process_id: null,
+    api_address: null,
+    last_error: {
+      source: "supervisor",
+      operation: "shutdown",
+      occurred_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+      message: "injected write failure",
+    },
   });
   await expect(fetch(address + "/api/meta")).rejects.toThrow();
 });
@@ -560,7 +570,7 @@ it("bounds shutdown when a role ignores cancellation", async () => {
   f.supervisor.stop(30);
   await running;
   expect(Date.now() - before).toBeLessThan(500);
-  expect(f.store.getResearch(f.s.research_id).owner_pid).toBeNull();
+  expect(f.store.getResearch(f.s.research_id).process_id).toBeNull();
   never.resolve();
 });
 
@@ -627,4 +637,81 @@ it("settles an old owner's queued experiments on recovery without replaying thei
     f.supervisor.stop();
     await running;
   }
+});
+
+it("refresh freezes the final closed session after cleanup and preserves queued Worker messages", async () => {
+  const drain = deferred<void>();
+  const started: RunnerOptions[] = [];
+  const f = await fixture({
+    runRole: async (options) => {
+      started.push(options);
+      if (started.length === 1) await drain.promise;
+      else
+        await new Promise<void>((resolve) =>
+          options.signal!.addEventListener("abort", () => resolve(), {
+            once: true,
+          }),
+        );
+    },
+  });
+  await f.internal.launch("researcher");
+  const first = started[0]!;
+  const actor = {
+    role: "researcher" as const,
+    token: first.token,
+    nonce: first.nonce,
+    epoch: 0,
+  };
+  const source = {
+    file_path: "/native/researcher.jsonl",
+    session_id: "old",
+    leaf_id: "before-tool-result",
+    branch_hash: "a".repeat(64),
+  };
+  f.store.mutate(f.s.research_id, "session", (m) => {
+    m.research.researcher_session = source;
+  });
+  await mkdir(f.s.directory, { recursive: true });
+  await f.supervisor.service.refresh("# Latest handoff", "refresh", actor);
+  await f.internal.schedule();
+  expect(started).toHaveLength(1);
+  const finalSource = {
+    ...source,
+    leaf_id: "after-tool-result",
+    branch_hash: "b".repeat(64),
+  };
+  f.store.mutate(f.s.research_id, "final_session_and_worker_result", (m) => {
+    m.research.researcher_session = finalSource;
+    f.store.saveMessage(m, {
+      message_id: "queued-result",
+      research_id: f.s.research_id,
+      worker_id: f.w.worker_id,
+      role: "researcher",
+      kind: "result",
+      text: "Worker finished during refresh",
+      mode: "queue",
+      created_at: Date.now(),
+      acknowledged_at: null,
+    });
+  });
+  drain.resolve();
+  await vi.waitFor(async () =>
+    expect(
+      await f.internal.alive(
+        f.store.setting<Runtime>("runtime:" + f.s.research_id + ":researcher")!,
+      ),
+    ).toBe(false),
+  );
+  await f.internal.schedule();
+  expect(started).toHaveLength(2);
+  expect(
+    f.store.setting("researcher_refresh:" + f.s.research_id + ":1"),
+  ).toEqual({ source: finalSource });
+  expect(f.store.getResearch(f.s.research_id).researcher_session).toBeNull();
+  expect(
+    f.store.messages(f.s.research_id, true).map((m) => m.message_id),
+  ).toContain("queued-result");
+  expect(
+    f.store.messages(f.s.research_id, true).some((m) => m.kind === "handoff"),
+  ).toBe(false);
 });

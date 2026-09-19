@@ -1,3 +1,4 @@
+import { workerDescription } from "../domain/worker.js";
 import { Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { Snapshot, Worker } from "../protocol/index.js";
 import { paretoFront, resultPoints } from "../domain/frontier.js";
@@ -15,7 +16,7 @@ export function populationView(options: {
 }): { lines: string[]; scroll: number } {
   const { snapshot, rows, index, collapsed, width, height } = options;
   const worker = rows[index]?.worker;
-  const task = snapshot.research.task;
+  const task = snapshot.task;
   const status = (w: Worker) =>
     snapshot.evaluation_queue?.includes(w.worker_id)
       ? "waiting for experiment"
@@ -37,7 +38,7 @@ export function populationView(options: {
       status(w) +
       (pf.has(w.worker_id) ? " · PF" : "") +
       " · " +
-      w.assignment_title;
+      workerDescription(w);
     return [
       label,
       ...(wide
@@ -51,9 +52,10 @@ export function populationView(options: {
       snapshot.research.baseline.commit.slice(0, 12) +
       (pf.has("baseline") ? " · PF" : ""),
     ...(wide
-      ? workerMetricSummary(snapshot.research.baseline, task).map(
-          (line) => "    " + line,
-        )
+      ? workerMetricSummary(
+          { result: snapshot.research.baseline.result },
+          task,
+        ).map((line) => "    " + line)
       : []),
   );
   const listHeight = wide ? height - 1 : Math.min(3, Math.max(1, height - 10));
@@ -87,24 +89,30 @@ export function populationView(options: {
           "Code",
           "Parent: " + (worker.parent_worker_id ?? "baseline"),
           "Branch: " + worker.branch,
-          "Worktree: " + worker.worktree,
+          "Worktree: " + worker.worktree_path,
           "Commit: " +
             (worker.final_commit ?? worker.candidate_commit ?? "Not committed"),
           "",
-          "Assignment: " + worker.assignment_title,
-          worker.assignment,
-          ...(worker.error ? ["Error: " + worker.error] : []),
+          "Assignment: " + workerDescription(worker),
+          worker.assignment.content,
+          ...(worker.last_error?.message
+            ? ["Error: " + worker.last_error?.message]
+            : []),
         ]
       : [
           "Baseline · prepared before research" +
             (pf.has("baseline") ? " · PF" : ""),
-          ...workerMetrics(snapshot.research.baseline, task, detailWidth),
+          ...workerMetrics(
+            { result: snapshot.research.baseline.result },
+            task,
+            detailWidth,
+          ),
           "",
-          "Branch: " + snapshot.research.baseline.branch,
+          "Branch: " + snapshot.task.base_branch,
           "Commit: " + snapshot.research.baseline.commit,
           "Report: " + snapshot.research.baseline.report_path,
           "Runs: " +
-            snapshot.research.baseline.selected_runs
+            snapshot.research.baseline.result.selected_runs
               .map((n) => "run-" + n)
               .join(", "),
           ...(rows.length ? [] : ["No matching Workers."]),

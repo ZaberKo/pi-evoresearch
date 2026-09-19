@@ -154,11 +154,13 @@ export async function checkBaseline(task: TaskSpec): Promise<Baseline> {
   // No synthetic execution status: preparation selects runs and explains exclusions
   // in its report. File validation can recompute selected measurements, not prove exit codes.
   return {
-    branch: task.base_branch,
     commit,
-    directory,
+    directory: join(task.repo, directory),
     report_path: join(task.repo, directory, "report.md"),
-    metrics: { primary: result.primary, auxiliary: result.auxiliary },
-    selected_runs: result.selected_runs,
+    result: {
+      primary: result.primary,
+      auxiliary: result.auxiliary,
+      selected_runs: result.selected_runs,
+    },
   };
 }

@@ -1,3 +1,4 @@
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { researchSpecFixture } from "../src/dev/fixture-spec.js";
 import { researcherMemory } from "../src/roles/prompts.js";
 import { afterEach, describe, expect, it } from "vitest";
@@ -25,6 +26,8 @@ import {
 import {
   openFixedBranch,
   initializeInheritedContext,
+  initializeRefreshedContext,
+  type SummaryRequest,
   reference,
 } from "../src/pi/context.js";
 import {
@@ -210,7 +213,7 @@ describe("Pi native context probes", () => {
       expect(
         handle.manager.getEntries().filter((e) => e.type === "compaction"),
       ).toHaveLength(0);
-      expect(readFileSync(handle.sessionRef().path, "utf8")).toContain(
+      expect(readFileSync(handle.sessionRef().file_path, "utf8")).toContain(
         "Current assignment",
       );
     } finally {
@@ -258,11 +261,15 @@ describe("Pi native context probes", () => {
         modelRuntime: runtime,
         factsPrompt:
           researcherMemory({
+            task: {
+              raw: "# Frozen instructions",
+              spec: researchSpecFixture(),
+            },
             research: {
-              task: {
+              ...researchFixtureDocuments({
                 raw: "# Frozen instructions",
                 spec: researchSpecFixture(),
-              },
+              }),
               directory: root,
             },
             workers: [],
@@ -286,8 +293,9 @@ describe("Pi native context probes", () => {
         if (role === "researcher") {
           expect(customCalls).toBe(1);
           expect(latest.summary).toContain("loss=0.123456789");
-          expect(latest.summary).toContain("# Frozen instructions");
-          expect(latest.summary).toContain(researchSpecFixture().raw);
+          expect(latest.summary).not.toContain("# Frozen instructions");
+          expect(latest.summary).toContain("Research instructions:");
+          expect(latest.summary).not.toContain(researchSpecFixture().raw);
           expect(fake.state.callCount).toBe(0);
         } else {
           expect(customCalls).toBe(0);
@@ -320,7 +328,7 @@ describe("Pi native context probes", () => {
       providers: [fake.provider],
       queryTools: [
         {
-          name: "list_workers",
+          name: "list_completed_workers",
           label: "Experiments",
           description: "Read-only research index",
           parameters: Type.Object({}),
@@ -362,7 +370,9 @@ describe("Pi native context probes", () => {
       await session.bindExtensions({});
       try {
         expect(
-          session.getAllTools().some((t) => t.name === "list_workers"),
+          session
+            .getAllTools()
+            .some((t) => t.name === "list_completed_workers"),
         ).toBe(true);
         await session.prompt("Read the task.");
         expect(fake.state.callCount).toBe(1);
@@ -412,15 +422,19 @@ describe("Pi native context probes", () => {
         { stopReason: "toolUse" },
       ),
       (context) => {
-        childSawQuery = !!context.tools?.some((t) => t.name === "list_workers");
+        childSawQuery = !!context.tools?.some(
+          (t) => t.name === "list_completed_workers",
+        );
         childSawBash = !!context.tools?.some((t) => t.name === "bash");
         childSawInstructions = (context.systemPrompt ?? "").includes(
-          roleInstructions("explore"),
+          roleInstructions("subagent"),
         );
         return fauxAssistantMessage("Explored prior experiments.");
       },
       (context) => {
-        expect(context.systemPrompt).not.toContain(roleInstructions("explore"));
+        expect(context.systemPrompt).not.toContain(
+          roleInstructions("subagent"),
+        );
         return fauxAssistantMessage("Research complete.");
       },
     ]);
@@ -429,10 +443,10 @@ describe("Pi native context probes", () => {
       helperInstructions: (context) =>
         context.sessionManager.getSessionId() === ownerSessionId
           ? undefined
-          : roleInstructions("explore"),
+          : roleInstructions("subagent"),
       queryTools: [
         {
-          name: "list_workers",
+          name: "list_completed_workers",
           label: "Experiments",
           description: "Read-only research index",
           parameters: Type.Object({}),
@@ -645,7 +659,7 @@ describe("Independent Pi recovery and inheritance regression review", () => {
     expect(() =>
       openFixedBranch(
         {
-          path: empty,
+          file_path: empty,
           session_id: "original",
           leaf_id: "leaf",
           branch_hash: "0".repeat(64),
@@ -668,7 +682,7 @@ describe("Independent Pi recovery and inheritance regression review", () => {
     expect(() =>
       openFixedBranch(
         {
-          path: unsupported,
+          file_path: unsupported,
           session_id: "original",
           leaf_id: "leaf",
           branch_hash: "0".repeat(64),
@@ -764,6 +778,67 @@ describe("Independent Pi recovery and inheritance regression review", () => {
   });
 });
 
+describe("Fresh Researcher context", () => {
+  it("lets native automatic compact handle an oversized initial context", async () => {
+    const root = directory(),
+      agentDir = join(root, "agent");
+    mkdirSync(agentDir);
+    const fake = fauxProvider({
+      provider: "faux",
+      models: [{ id: "test", contextWindow: 8192, maxTokens: 2048 }],
+      tokensPerSecond: Infinity,
+    });
+    fake.setResponses([fauxAssistantMessage("Research continues")]);
+    const runtime = await ModelRuntime.create({
+      modelsPath: null,
+      authPath: join(agentDir, "auth.json"),
+      refreshOnCreate: false,
+    });
+    runtime.registerNativeProvider(fake.provider);
+    const initialPrompt = "Earlier research evidence. ".repeat(4000);
+    const summaries: string[] = [];
+    const handle = await createResearchSession({
+      role: "researcher",
+      cwd: root,
+      configRoot: root,
+      agentDir,
+      config,
+      task: {} as TaskSpec,
+      initialPrompt,
+      modelRuntime: runtime,
+      factsPrompt: "Frozen task and current experiment facts",
+      summarize: async (request) => {
+        summaries.push(request.conversation);
+        return "Earlier conclusions and evidence references";
+      },
+    });
+    try {
+      expect(summaries).toHaveLength(0);
+      // Give native Pi a recent turn to retain while summarizing the earlier context.
+      await handle.session.prompt(
+        "Continue the current research using the saved evidence. ".repeat(10),
+      );
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0]).toContain(initialPrompt);
+      expect(
+        handle.manager.getEntries().filter((e) => e.type === "compaction"),
+      ).toHaveLength(1);
+      const context = JSON.stringify(
+        handle.manager.buildSessionContext().messages,
+      );
+      expect(context).toContain("Earlier conclusions and evidence references");
+      expect(context).toContain("Frozen task and current experiment facts");
+      expect(context).toContain("Research continues");
+      expect(context).not.toContain(initialPrompt);
+      expect(readFileSync(handle.sessionRef().file_path, "utf8")).toContain(
+        initialPrompt,
+      );
+    } finally {
+      await handle.dispose();
+    }
+  });
+});
+
 describe("Research memory failure diagnostics", () => {
   it("preserves the original session when protected facts cannot fit instead of truncating or using default compact", async () => {
     const root = directory(),
@@ -825,13 +900,13 @@ describe("Fixed branch integrity", () => {
     const root = directory();
     const parent = source(root);
     const fixed = reference(parent);
-    const before = readFileSync(fixed.path, "utf8");
+    const before = readFileSync(fixed.file_path, "utf8");
     for (const branch_hash of [undefined, "", "not-a-hash"]) {
       const invalid = { ...fixed, branch_hash } as unknown as SessionRef;
       expect(() => openFixedBranch(invalid, root, root)).toThrow(
         "valid branch hash",
       );
-      expect(readFileSync(fixed.path, "utf8")).toBe(before);
+      expect(readFileSync(fixed.file_path, "utf8")).toBe(before);
     }
   });
   it("detects same-ID transcript edits without creating a replacement branch", () => {
@@ -979,4 +1054,79 @@ describe("Public Workflow lifecycle integration", () => {
       unbind();
     }
   }, 15000);
+});
+
+describe("Researcher refresh summary", () => {
+  it("summarizes all retained history including an earlier summary, and copies no dialogue tail", async () => {
+    const root = directory();
+    const original = source(root);
+    const keep = original
+      .getBranch()
+      .find(
+        (e) =>
+          e.type === "message" &&
+          e.message.role === "user" &&
+          e.message.content === "Recent important discussion",
+      )!;
+    original.appendCompaction("Previous research summary", keep.id, 400);
+    original.appendMessage(
+      fauxAssistantMessage(
+        fauxToolCall(
+          "refresh_researcher",
+          { handoff: "Saved handoff text" },
+          { id: "refresh" },
+        ),
+        { stopReason: "toolUse" },
+      ),
+    );
+    original.appendMessage({
+      role: "toolResult",
+      toolCallId: "refresh",
+      toolName: "refresh_researcher",
+      content: [
+        { type: "text", text: '{"handoff_path":"researcher_handoff.md"}' },
+      ],
+      isError: false,
+      timestamp: Date.now(),
+    });
+    const fixed = reference(original);
+    original.appendMessage(
+      fauxAssistantMessage("Future content outside frozen source"),
+    );
+    const before = readFileSync(original.getSessionFile()!, "utf8");
+    const fresh = SessionManager.create(root, join(root, "refreshed"));
+    const requests: SummaryRequest[] = [];
+    await initializeRefreshedContext({
+      manager: fresh,
+      source: fixed,
+      cwd: root,
+      sessionDir: join(root, "refreshed"),
+      summaryTokens: 512,
+      summarize: async (request) => {
+        requests.push(request);
+        return "Research conclusions";
+      },
+      facts: () =>
+        "Research handoff: /fixed/researcher_handoff.md — read latest handoff.\nIn-progress Workers: []",
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.conversation).toContain("Previous research summary");
+    expect(requests[0]!.conversation).toContain(
+      "Recent decision retained verbatim",
+    );
+    expect(requests[0]!.conversation).toContain("refresh_researcher");
+    expect(requests[0]!.conversation).not.toContain(
+      "Future content outside frozen source",
+    );
+    const messages = fresh.buildSessionContext().messages;
+    expect(messages).toHaveLength(1);
+    expect(JSON.stringify(messages)).toContain("Research conclusions");
+    expect(JSON.stringify(messages)).toContain("/fixed/researcher_handoff.md");
+    expect(JSON.stringify(messages)).not.toContain(
+      "Recent decision retained verbatim",
+    );
+    expect(JSON.stringify(messages)).not.toContain("Saved handoff text");
+    expect(fresh.getEntries().some((e) => e.type === "message")).toBe(false);
+    expect(readFileSync(original.getSessionFile()!, "utf8")).toBe(before);
+  });
 });

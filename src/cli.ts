@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { researchTask } from "./task/index.js";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -25,7 +26,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)) {
   const [action, ...args] = argv;
   if (!action || action === "help" || action === "--help") {
     process.stdout.write(
-      "evoresearch check <task.md>\nevoresearch start <task.md>\nevoresearch list\nevoresearch attach|status|dashboard|pause [research-id]\nevoresearch message <research-id> <queue|steer> <text>\nevoresearch compact <research-id> [researcher]\nevoresearch config <research-id> [reload] [--global]\nevoresearch resume <research-id> [task.md]\n",
+      "evoresearch check <task.md>\nevoresearch start <task.md>\nevoresearch list\nevoresearch attach|status|dashboard|pause [research-id]\nevoresearch message <research-id> <queue|steer> <text>\nevoresearch compact <research-id> [researcher]\nevoresearch config <research-id> [reload]\nevoresearch resume <research-id> [task.md]\n",
     );
     return;
   }
@@ -72,11 +73,10 @@ export async function runCli(argv: string[] = process.argv.slice(2)) {
   if (
     action === "config" &&
     (!args[0] ||
-      args.length > 3 ||
-      (args[1] !== undefined && args[1] !== "reload") ||
-      (args[2] !== undefined && args[2] !== "--global"))
+      args.length > 2 ||
+      (args[1] !== undefined && args[1] !== "reload"))
   )
-    throw new Error("Use config <research-id> [reload] [--global]");
+    throw new Error("Use config <research-id> [reload]");
   if (action === "resume" && args.length > 2)
     throw new Error("Use resume <research-id> [task.md]");
   if (action === "check") {
@@ -88,6 +88,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)) {
           repo: t.repo,
           base_branch: t.base_branch,
           baseline: t.baseline,
+          tooling: t.tooling,
           primary: t.primary,
           limits: t.limits,
         },
@@ -102,7 +103,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)) {
       JSON.stringify(
         listResearches().map((s) => ({
           research_id: s.research_id,
-          title: s.task.title,
+          title: researchTask(s).title,
           status: s.status,
           directory: s.directory,
         })),
@@ -152,7 +153,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)) {
     case "config":
       result =
         args[1] === "reload"
-          ? await reloadConfig(connection, args.includes("--global"))
+          ? await reloadConfig(connection)
           : connection.research.config;
       break;
   }

@@ -1,3 +1,5 @@
+import { experimentRelativePath } from "../worker-paths.js";
+import { researchTask } from "../task/index.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -55,7 +57,7 @@ export async function validateResult(
   candidate: { commit: string; code_hash: string },
   evaluations: Evaluation[],
 ): Promise<WorkerResult> {
-  const data = parseResult(raw, research.task);
+  const data = parseResult(raw, researchTask(research));
   if (
     evaluations.some((e) =>
       ["starting", "running", "unknown"].includes(e.status),
@@ -65,7 +67,7 @@ export async function validateResult(
 
   const runs = [...evaluations].sort((a, b) => a.run_number - b.run_number);
   // Even reverting to an earlier hash must not resurrect measurements from before
-  // a different implementation was reviewed or run. Git also catches intervening
+  // a different implementation was run. Git also catches intervening
   // committed edits when no experiment was run on them.
   const boundary = runs.findLastIndex(
     (e) => e.code_hash !== candidate.code_hash,
@@ -78,7 +80,7 @@ export async function validateResult(
     let unchanged = revisions.get(e.candidate_commit);
     if (unchanged === undefined) {
       try {
-        await git(worker.worktree, [
+        await git(worker.worktree_path, [
           "merge-base",
           "--is-ancestor",
           e.candidate_commit,
@@ -92,13 +94,13 @@ export async function validateResult(
         continue;
       }
       unchanged = !(
-        await git(worker.worktree, [
+        await git(worker.worktree_path, [
           "log",
           "--format=%H",
           e.candidate_commit + ".." + candidate.commit,
           "--",
           ".",
-          ":(exclude)" + worker.record_directory + "/**",
+          ":(exclude)" + experimentRelativePath(worker) + "/**",
         ])
       ).trim();
       revisions.set(e.candidate_commit, unchanged);
@@ -107,7 +109,7 @@ export async function validateResult(
   }
   if (!eligible.length)
     fail(
-      "No successful runs of the final implementation on the current branch history. Run the reviewed final code with bash({command, evaluation: true}); after success regenerate result.json and add an evidence commit without rewriting the measured implementation commit.",
+      "No successful runs of the final implementation on the current branch history. Run the final code with bash({command, evaluation: true}); after success regenerate result.json and add an evidence commit without rewriting the measured implementation commit.",
     );
   const expectedRuns = eligible.map((e) => e.run_number);
   if (!isDeepStrictEqual(data.selected_runs, expectedRuns))
@@ -122,12 +124,12 @@ export async function validateResult(
     const actual = readMetrics(
       await readFile(
         await safePath(
-          worker.worktree,
+          worker.worktree_path,
           join(e.output_directory, "metrics.json"),
         ),
         "utf8",
       ),
-      research,
+      { task: researchTask(research) },
     );
     if (!isDeepStrictEqual(actual, e.metrics))
       fail(
@@ -136,10 +138,14 @@ export async function validateResult(
           "/metrics.json. Restore the original measured file, or run the final code again; do not edit measurements to match result.json.",
       );
     const recordPath =
-      worker.record_directory + "/run-" + e.run_number + "/metrics.json";
+      experimentRelativePath(worker) + "/run-" + e.run_number + "/metrics.json";
     let committed: string;
     try {
-      committed = await readAt(worker.worktree, candidate.commit, recordPath);
+      committed = await readAt(
+        worker.worktree_path,
+        candidate.commit,
+        recordPath,
+      );
     } catch {
       fail(
         "Commit " +
@@ -147,7 +153,12 @@ export async function validateResult(
           " before complete_worker(). The final commit must preserve every selected run's measured evidence, not only result.json.",
       );
     }
-    if (!isDeepStrictEqual(readMetrics(committed, research), e.metrics))
+    if (
+      !isDeepStrictEqual(
+        readMetrics(committed, { task: researchTask(research) }),
+        e.metrics,
+      )
+    )
       fail(
         "Committed " +
           recordPath +
@@ -156,7 +167,7 @@ export async function validateResult(
   }
   return aggregateResult(
     data,
-    research.task,
+    researchTask(research),
     eligible.map((e) => ({ number: e.run_number, metrics: e.metrics! })),
   );
 }

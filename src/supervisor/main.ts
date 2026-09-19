@@ -1,3 +1,7 @@
+import { researchError } from "../research-error.js";
+import { researchTask } from "../task/index.js";
+import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
+import { events, requests, settings } from "../store/schema.js";
 import { parseReviewResult } from "../roles/review.js";
 import { readFile, stat, mkdir, open, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -23,7 +27,11 @@ import {
   type Evaluation,
 } from "../protocol/index.js";
 import { LLMScheduler } from "../llm/index.js";
-import { openRecordedSession, assertClosedBranch } from "../pi/context.js";
+import {
+  openRecordedSession,
+  assertClosedBranch,
+  completeLaunchSnapshot,
+} from "../pi/context.js";
 import { runRole, type RunnerOptions } from "../runner/main.js";
 import type { ResearchSession } from "../pi/session.js";
 import { ProcessGuard } from "../resources/process-guard.js";
@@ -61,6 +69,7 @@ export class Supervisor {
   readonly service: ResearchService;
   private closing = false;
   private inflight = new Set<string>();
+  private completedLaunchSnapshots = new Set<string>();
   private admittingEvaluation = false;
   private roles = new Map<string, LiveRole>();
   private retired = false;
@@ -105,17 +114,17 @@ export class Supervisor {
     this.store.setSetting(this.key(target), value);
   }
   private runtimes(): { target: string; runtime: Runtime }[] {
-    return this.store.db
-      .prepare("SELECT key,data FROM settings WHERE key LIKE ?")
-      .all(this.key("%"))
-      .map((row) => {
-        const value = row as { key: string; data: string };
-        return {
-          target: value.key.slice(this.key("").length),
-          runtime: JSON.parse(value.data) as Runtime,
-        };
-      });
+    return this.store.orm
+      .select()
+      .from(settings)
+      .where(like(settings.key, this.key("%")))
+      .all()
+      .map((row) => ({
+        target: row.key.slice(this.key("").length),
+        runtime: row.data as Runtime,
+      }));
   }
+
   private forActor(
     actor: Actor,
     allowDone = false,
@@ -168,7 +177,7 @@ export class Supervisor {
       request_id: requestId,
       nonce: id(),
       token,
-      epoch: this.service.research().researcher_epoch,
+      epoch: this.service.research().researcher_generation,
       pid: null,
       start: null,
       launched_at: Date.now(),
@@ -219,11 +228,21 @@ export class Supervisor {
         else {
           this.save(target, { ...current, done: true, error: message });
           if (role === "worker")
-            this.service.workerProblem(workerId!, message, "failed");
+            this.service.workerProblem(
+              workerId!,
+              message,
+              "failed",
+              "worker",
+              "run",
+            );
           else
             this.store.mutate(this.researchId, "researcher_failed", (m) => {
               m.research.researcher_status = "failed";
-              m.research.last_error = message;
+              m.research.last_error = researchError(
+                "researcher",
+                "run",
+                message,
+              );
               return {};
             });
         }
@@ -246,7 +265,7 @@ export class Supervisor {
   ) {
     if (
       !session ||
-      typeof session.path !== "string" ||
+      typeof session.file_path !== "string" ||
       typeof session.session_id !== "string" ||
       !session.session_id ||
       (session.leaf_id !== null && typeof session.leaf_id !== "string")
@@ -254,7 +273,7 @@ export class Supervisor {
       fail("Invalid native session reference");
     const file = await safePath(
       join(dirname(dirname(this.store.path)), "sessions"),
-      session.path,
+      session.file_path,
     );
     const handle = await open(file, "r");
     try {
@@ -278,7 +297,7 @@ export class Supervisor {
       const cwd =
         actor.role === "researcher"
           ? this.service.research().directory
-          : this.store.worker(this.researchId, actor.worker_id!).worktree;
+          : this.store.worker(this.researchId, actor.worker_id!).worktree_path;
       if (
         header.type !== "session" ||
         header.id !== session.session_id ||
@@ -351,8 +370,8 @@ export class Supervisor {
       this.store.watermark(
         this.researchId,
         actor.role === "reviewer" ? "reviewer:" + target : target,
-        m.research.state_seq + 1,
-        session.path,
+        m.research.state_version + 1,
+        session.file_path,
         info.size,
       );
       this.save(currentBinding.target, {
@@ -362,6 +381,42 @@ export class Supervisor {
       });
       return {};
     });
+    if (actor.role === "researcher")
+      for (const worker of this.store.workers(this.researchId)) {
+        if (worker.researcher_session_snapshot?.file_path === session.file_path)
+          this.finalizeResearcherSnapshot(worker.worker_id);
+      }
+  }
+  private finalizeResearcherSnapshot(workerId: string): boolean {
+    const worker = this.store.worker(this.researchId, workerId);
+    const initial = worker.researcher_session_snapshot;
+    if (!initial || this.completedLaunchSnapshots.has(initial.branch_hash))
+      return true;
+    const complete = completeLaunchSnapshot(
+      initial,
+      this.service.research().directory,
+      join(dirname(dirname(this.store.path)), "sessions"),
+    );
+    if (!complete) return false;
+    this.completedLaunchSnapshots.add(complete.branch_hash);
+    if (complete.leaf_id !== initial.leaf_id)
+      this.store.mutate(
+        this.researchId,
+        "researcher_session_snapshot_completed",
+        (m) => {
+          const current = this.store.worker(this.researchId, workerId);
+          if (
+            current.researcher_session_snapshot?.branch_hash !==
+            initial.branch_hash
+          )
+            return;
+          this.store.saveWorker(m, {
+            ...current,
+            researcher_session_snapshot: complete,
+          });
+        },
+      );
+    return true;
   }
   private async endReview(target: string, runtime: Runtime, error: string) {
     const accepted = runtime.session
@@ -375,11 +430,18 @@ export class Supervisor {
           )
       : undefined;
     if (accepted) {
-      const row = this.store.db
-        .prepare(
-          "SELECT seq FROM events WHERE research_id=? AND json_extract(data,'$.effects.review.review_id')=? ORDER BY seq DESC LIMIT 1",
+      const row = this.store.orm
+        .select({ seq: events.seq })
+        .from(events)
+        .where(
+          and(
+            eq(events.research_id, this.researchId),
+            sql`json_extract(${events.data}, '$.effects.review.entity_id') = ${accepted.review_id}`,
+          ),
         )
-        .get(this.researchId, accepted.review_id) as { seq: number };
+        .orderBy(desc(events.seq))
+        .limit(1)
+        .get()!;
       const response = { result: accepted, seq: row.seq, duplicate: true };
       this.save(target, { ...runtime, done: true, result: response });
       this.store.finish(runtime.request_id!, response);
@@ -388,7 +450,13 @@ export class Supervisor {
     this.save(target, { ...runtime, done: true, error });
     const worker = this.store.worker(this.researchId, runtime.worker_id!);
     if (worker.status === "reviewing")
-      this.service.workerProblem(worker.worker_id, error, "running");
+      this.service.workerProblem(
+        worker.worker_id,
+        error,
+        "running",
+        "reviewer",
+        "run",
+      );
     this.store.finish(runtime.request_id!, null, error, "review_ended");
   }
   private async cancelEvaluationRequest(
@@ -399,11 +467,7 @@ export class Supervisor {
     this.authorized(actor, "worker");
     if (typeof beginId !== "string" || !beginId)
       fail("Missing execution request ID");
-    const row = this.store.db
-      .prepare("SELECT research_id,target,method,args FROM mailbox WHERE id=?")
-      .get(beginId) as
-      | { research_id: string; target: string; method: string; args: string }
-      | undefined;
+    const row = this.store.mailboxRequest(beginId);
     if (
       !row ||
       row.research_id !== this.researchId ||
@@ -536,20 +600,7 @@ export class Supervisor {
           (m) => {
             this.service.verify(actor, [actor.role]);
             this.forActor(actor);
-            const key =
-              actor.role === "researcher"
-                ? "researcher:" + actor.epoch
-                : actor.role + ":" + workerId;
-            m.research.role_models = {
-              ...m.research.role_models,
-              [key]: {
-                role: actor.role,
-                ...(workerId ? { worker_id: workerId } : {}),
-                epoch: actor.epoch,
-                model: a.actual_model,
-                thinking: a.actual_thinking,
-              },
-            };
+
             this.store.setSetting(
               "model:" +
                 this.researchId +
@@ -579,20 +630,7 @@ export class Supervisor {
           (m) => {
             this.service.verify(actor, [actor.role]);
             this.forActor(actor);
-            const key =
-              actor.role === "researcher"
-                ? "researcher:" + actor.epoch
-                : actor.role + ":" + workerId;
-            m.research.role_models = {
-              ...m.research.role_models,
-              [key]: {
-                role: actor.role,
-                ...(workerId ? { worker_id: workerId } : {}),
-                epoch: actor.epoch,
-                model: a.model,
-                thinking: a.thinking,
-              },
-            };
+
             return {};
           },
           requestId,
@@ -603,12 +641,17 @@ export class Supervisor {
         return {};
       case "launch":
         this.authorized(actor, "researcher");
-        if (a.source?.session)
-          await this.validateSession(actor, a.source.session, true);
+        if (a.researcher_session_snapshot)
+          await this.validateSession(
+            actor,
+            a.researcher_session_snapshot,
+            false,
+          );
         return this.service.launch(
           a.parent_worker_id,
           a.assignment,
-          a.source,
+          a.description,
+          a.researcher_session_snapshot,
           requestId,
           actor,
         );
@@ -627,7 +670,7 @@ export class Supervisor {
             await this.endReview(
               target,
               existing,
-              "Reviewer exited before returning a verdict; request a fresh review",
+              "Reviewer exited before returning feedback; request a fresh review",
             );
           return PENDING;
         }
@@ -655,8 +698,22 @@ export class Supervisor {
           await this.endReview(
             item.target,
             item.runtime,
-            "Previous Reviewer exited before a verdict",
+            "Previous Reviewer exited before feedback",
           );
+        }
+        if (!this.finalizeResearcherSnapshot(workerId!)) {
+          const researcher = this.runtime("researcher");
+          if (
+            researcher?.done ||
+            ["failed", "stopped"].includes(
+              this.service.research().researcher_status,
+            )
+          )
+            fail(
+              "Researcher ended before the launch tool results were saved. Restore the recorded Researcher session and finish the launch batch before requesting review.",
+              "incomplete_launch_snapshot",
+            );
+          return PENDING;
         }
         const candidate = await this.service.candidate(workerId!, true);
         // Another request may have claimed this Worker while candidate files were read.
@@ -693,14 +750,19 @@ export class Supervisor {
             ...current,
             status: "reviewing",
             candidate_commit: candidate.commit,
-            code_hash: null,
           });
           return {};
         });
         try {
           await this.launch("reviewer", workerId, requestId, candidate);
         } catch (error) {
-          this.service.workerProblem(workerId!, errorMessage(error), "running");
+          this.service.workerProblem(
+            workerId!,
+            errorMessage(error),
+            "running",
+            "supervisor",
+            "start_reviewer",
+          );
           throw error;
         }
         return PENDING;
@@ -823,7 +885,7 @@ export class Supervisor {
       }
       case "refresh":
         this.authorized(actor, "researcher");
-        return this.service.refresh(a.handoff_path, requestId, actor);
+        return this.service.refresh(a.handoff as string, requestId, actor);
       case "acknowledge":
         this.authorized(actor, "researcher");
         return this.service.acknowledge(a.message_ids, actor, requestId);
@@ -834,11 +896,17 @@ export class Supervisor {
         if (actor.role === "researcher")
           this.store.mutate(this.researchId, "researcher_failed", (m) => {
             m.research.researcher_status = "failed";
-            m.research.last_error = error;
+            m.research.last_error = researchError("researcher", "run", error);
             return {};
           });
         else if (actor.role === "worker")
-          this.service.workerProblem(workerId!, error, "failed");
+          this.service.workerProblem(
+            workerId!,
+            error,
+            "failed",
+            "worker",
+            "run",
+          );
         else await this.endReview(binding.target, binding.runtime, error);
         this.save(binding.target, {
           ...this.runtime(binding.target)!,
@@ -883,7 +951,11 @@ export class Supervisor {
           if (this.retired) return;
           try {
             this.store.mutate(this.researchId, "supervisor_error", (m) => {
-              m.research.last_error = errorMessage(error);
+              m.research.last_error = researchError(
+                "supervisor",
+                "dispatch",
+                error,
+              );
               return {};
             });
           } catch {}
@@ -907,7 +979,21 @@ export class Supervisor {
       research.researcher_status === "refresh_pending"
     ) {
       this.store.mutate(this.researchId, "researcher_refreshed", (m) => {
-        m.research.researcher_epoch++;
+        const refreshKey =
+          "researcher_refresh:" +
+          this.researchId +
+          ":" +
+          (m.research.researcher_generation + 1);
+        if (this.store.setting(refreshKey)) {
+          if (!m.research.researcher_session)
+            throw new Error(
+              "Refresh requires the final Researcher session reference.",
+            );
+          this.store.setSetting(refreshKey, {
+            source: m.research.researcher_session,
+          });
+        }
+        m.research.researcher_generation++;
         m.research.researcher_session = null;
         m.research.researcher_status = "starting";
         return {};
@@ -926,8 +1012,8 @@ export class Supervisor {
       // session from durable research facts rather than replaying or fabricating it.
       this.store.mutate(this.researchId, "researcher_recovered", (m) => {
         const oldSession = m.research.researcher_session,
-          oldEpoch = m.research.researcher_epoch;
-        m.research.researcher_epoch++;
+          oldEpoch = m.research.researcher_generation;
+        m.research.researcher_generation++;
         m.research.researcher_session = null;
         m.research.researcher_status = "starting";
         const source = {
@@ -940,7 +1026,7 @@ export class Supervisor {
           "researcher_recovery:" +
             this.researchId +
             ":" +
-            m.research.researcher_epoch,
+            m.research.researcher_generation,
           source,
         );
         this.store.saveMessage(m, {
@@ -953,7 +1039,7 @@ export class Supervisor {
             source.reason +
             (oldSession
               ? "\nPrevious native session: " +
-                oldSession.path +
+                oldSession.file_path +
                 "; leaf " +
                 String(oldSession.leaf_id)
               : "") +
@@ -965,7 +1051,7 @@ export class Supervisor {
             old_epoch: oldEpoch,
             old_session: oldSession
               ? {
-                  path: oldSession.path,
+                  path: oldSession.file_path,
                   session_id: oldSession.session_id,
                   leaf_id: oldSession.leaf_id,
                 }
@@ -993,7 +1079,7 @@ export class Supervisor {
         await this.endReview(
           item.target,
           item.runtime,
-          "Reviewer exited before returning a verdict",
+          "Reviewer exited before returning feedback",
         );
     }
     for (let worker of this.store.workers(this.researchId)) {
@@ -1006,23 +1092,21 @@ export class Supervisor {
       if (TERMINAL_WORKERS.has(worker.status)) continue;
       if (worker.status === "queued") {
         try {
-          await createWorktree(research.task, worker);
-          await mkdir(join(worker.worktree, worker.record_directory), {
+          await createWorktree(researchTask(research), worker);
+          await mkdir(worker.experiment_path, {
             recursive: true,
           });
-          const assignment = join(
-            worker.worktree,
-            worker.record_directory,
-            "assignment.md",
-          );
+          const assignment = worker.assignment.file_path;
           try {
-            if ((await readFile(assignment, "utf8")) !== worker.assignment)
+            if (
+              (await readFile(assignment, "utf8")) !== worker.assignment.content
+            )
               fail(
                 "Existing assignment file differs from the accepted assignment",
               );
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code === "ENOENT")
-              await atomicWrite(assignment, worker.assignment);
+              await atomicWrite(assignment, worker.assignment.content);
             else throw error;
           }
           this.service.updateWorker(worker.worker_id, {
@@ -1035,6 +1119,8 @@ export class Supervisor {
               worker.worker_id,
               errorMessage(error),
               "failed",
+              "supervisor",
+              "start_worker",
             );
         }
       } else if (
@@ -1066,6 +1152,8 @@ export class Supervisor {
             ? "Worker exited while execution status is uncertain. Execution evidence is preserved; verify whether the process is still alive."
             : "Worker exited before closing its result; its native session is preserved.",
           "needs_decision",
+          "supervisor",
+          "check_worker_exit",
         );
       }
     }
@@ -1094,8 +1182,13 @@ export class Supervisor {
           this.store.saveWorker(m, {
             ...worker,
             status: "needs_decision",
-            error:
-              "Pi exited; inspect the preserved session and experiment before resuming",
+            last_error: {
+              source: "supervisor",
+              operation: "shutdown",
+              occurred_at: new Date().toISOString(),
+              message:
+                "Pi exited; inspect the preserved session and experiment before resuming",
+            },
           });
         });
       }
@@ -1105,15 +1198,25 @@ export class Supervisor {
     } finally {
       this.store.mutate(this.researchId, "supervisor_detached", (m) => {
         if (m.research.instance_id !== instance) return;
-        this.store.db
-          .prepare(
-            "UPDATE requests SET state='cancelled',ended_at=? WHERE research_id=? AND state IN ('active','queued')",
+        this.store.orm
+          .update(requests)
+          .set({ state: "cancelled", ended_at: Date.now() })
+          .where(
+            and(
+              eq(requests.research_id, this.researchId),
+              inArray(requests.state, ["active", "queued"]),
+            ),
           )
-          .run(Date.now(), this.researchId);
-        if (failure) m.research.last_error = errorMessage(failure);
-        m.research.address = null;
-        m.research.owner_pid = null;
-        m.research.owner_start = null;
+          .run();
+        if (failure)
+          m.research.last_error = researchError(
+            "supervisor",
+            "shutdown",
+            failure,
+          );
+        m.research.api_address = null;
+        m.research.process_id = null;
+        m.research.process_start_identity = null;
       });
     }
   }
@@ -1122,13 +1225,13 @@ export class Supervisor {
       instance = id();
     const observed = this.service.research();
     let occupied = false;
-    if (observed.owner_pid) {
-      const actual = await processIdentity(observed.owner_pid);
-      if (actual !== null && observed.owner_start !== null)
-        occupied = actual === observed.owner_start;
+    if (observed.process_id) {
+      const actual = await processIdentity(observed.process_id);
+      if (actual !== null && observed.process_start_identity !== null)
+        occupied = actual === observed.process_start_identity;
       else {
         try {
-          process.kill(observed.owner_pid, 0);
+          process.kill(observed.process_id, 0);
           occupied = true;
         } catch (error) {
           occupied = (error as NodeJS.ErrnoException).code !== "ESRCH";
@@ -1137,8 +1240,8 @@ export class Supervisor {
     }
     this.store.mutate(this.researchId, "supervisor_started", (m) => {
       if (
-        m.research.owner_pid !== observed.owner_pid ||
-        m.research.owner_start !== observed.owner_start ||
+        m.research.process_id !== observed.process_id ||
+        m.research.process_start_identity !== observed.process_start_identity ||
         m.research.instance_id !== observed.instance_id
       )
         fail("Another Pi instance claimed this research; attach again");
@@ -1146,9 +1249,9 @@ export class Supervisor {
         fail("This research is already owned by a live Pi instance");
       if (this.closing) fail("Research manager was closed before startup");
       m.research.instance_id = instance;
-      m.research.owner_pid = process.pid;
-      m.research.owner_start = identity;
-      m.research.address = null;
+      m.research.process_id = process.pid;
+      m.research.process_start_identity = identity;
+      m.research.api_address = null;
       m.research.last_error = null;
       return {};
     });
@@ -1165,7 +1268,7 @@ export class Supervisor {
       });
       this.requireOpen();
       this.store.mutate(this.researchId, "supervisor_listening", (m) => {
-        m.research.address = server!.address;
+        m.research.api_address = server!.address;
         return {};
       });
       // A previous owner cannot leave a live in-process Bash caller behind.
@@ -1206,7 +1309,7 @@ export class Supervisor {
       if (!this.closing)
         this.store.mutate(this.researchId, "supervisor_error", (m) => {
           if (m.research.instance_id === instance)
-            m.research.last_error = errorMessage(error);
+            m.research.last_error = researchError("supervisor", "run", error);
           return {};
         });
       throw error;

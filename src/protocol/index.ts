@@ -51,7 +51,6 @@ export interface TaskSpec {
   repo: string;
   base_branch: string;
   title: string;
-  goal: string;
   primary: Objective[];
   auxiliary: Observation[];
   limits: TaskLimits;
@@ -74,66 +73,63 @@ export interface FrameworkConfig {
 }
 export interface ResolvedConfig {
   effective: FrameworkConfig;
-  global_limit: number;
-  research_limit: number | null;
+  pi_model_defaults: RoleConfig;
   sources: { path: string; hash: string; scope: "global" | "project" }[];
 }
 export interface SessionRef {
-  path: string;
+  file_path: string;
   session_id: string;
   leaf_id: string | null;
   branch_hash: string;
 }
-export interface DispatchSource {
-  session: SessionRef | null;
-  state_seq: number;
-  assignment_hash: string;
-  config: FrameworkConfig;
+export interface ResearchDocument {
+  file_path: string;
+  content: string;
 }
 export interface Baseline {
-  branch: string;
   commit: string;
   directory: string;
   report_path: string;
-  metrics: Metrics;
-  selected_runs: number[];
+  result: ExperimentResult;
 }
+export interface RecordedError<Source extends string> {
+  source: Source;
+  operation: string;
+  occurred_at: string;
+  message: string;
+}
+export type ResearchError = RecordedError<"researcher" | "supervisor">;
+export type WorkerError = RecordedError<"worker" | "reviewer" | "supervisor">;
 export interface Research {
   research_id: string;
   directory: string;
-  task: TaskSpec;
+  research_instructions: ResearchDocument;
+  research_specification: ResearchDocument;
   baseline: Baseline;
   config: ResolvedConfig;
   status: ResearchStatus;
   pause_reason: "user" | "budget" | null;
   created_at: number;
-  state_seq: number;
-  accepted_proposals: number;
-  researcher_epoch: number;
+  state_version: number;
+  worker_launches: number;
+  researcher_generation: number;
   researcher_session: SessionRef | null;
   researcher_status: string;
   limits: TaskLimits;
-  address: string | null;
+  api_address: string | null;
   instance_id: string | null;
-  owner_pid: number | null;
-  owner_start: string | null;
-  last_error: string | null;
-  /** Last attached Pi model/thinking; kept separate from explicit role choices. */
-  launch_defaults?: RoleConfig;
-  role_models?: Record<
-    string,
-    {
-      role: Role;
-      worker_id?: string;
-      epoch: number;
-      model: string | null;
-      thinking: string | null;
-    }
-  >;
+  process_id: number | null;
+  process_start_identity: string | null;
+  last_error: ResearchError | null;
 }
+
 export interface Metrics {
   primary: Record<string, number>;
   auxiliary: Record<string, Json>;
+}
+export type WorkerAssignment = ResearchDocument;
+export interface ExperimentResult extends Metrics {
+  selected_runs: number[];
 }
 export interface Worker {
   worker_id: string;
@@ -141,24 +137,21 @@ export interface Worker {
   parent_worker_id: string | null;
   parent_commit: string;
   status: WorkerStatus;
-  assignment: string;
-  assignment_hash: string;
-  assignment_title: string;
-  worktree: string;
+  description: string;
+  assignment: WorkerAssignment;
+  worktree_path: string;
   branch: string;
-  record_directory: string;
+  experiment_path: string;
   created_at: number;
-  completed_at: number | null;
-  completed_seq: number | null;
+  finished_at: number | null;
   final_commit: string | null;
   candidate_commit: string | null;
-  /** Code approved by the latest review; null while review is pending or unsuccessful. */
-  code_hash: string | null;
-  report_path: string | null;
-  metrics: Metrics | null;
+  report: ResearchDocument | null;
+  /** Validated aggregate and its selected run numbers; null before completion. */
+  result: ExperimentResult | null;
   session: SessionRef | null;
-  source: DispatchSource;
-  error: string | null;
+  researcher_session_snapshot: SessionRef | null;
+  last_error: WorkerError | null;
   runner_token: string;
 }
 export interface Review {
@@ -167,8 +160,7 @@ export interface Review {
   worker_id: string;
   candidate_commit: string;
   code_hash: string;
-  verdict: "pass" | "repair_required" | "needs_decision";
-  /** Reviewer's Markdown findings following the verdict line. */
+  /** Final Reviewer response, preserved as free-form Markdown. */
   feedback: string;
   session: SessionRef | null;
   created_at: number;
@@ -192,6 +184,35 @@ export interface Evaluation {
   log_path: string;
   error: string | null;
 }
+/** Explicit agent-facing contracts; never spread an internal Worker into a tool response. */
+export interface WorkerSummary {
+  worker_id: string;
+  description: string;
+  result: ExperimentResult;
+}
+export interface WorkerList {
+  workers: WorkerSummary[];
+  total_workers: number;
+  next_cursor: string | null;
+}
+export interface WorkerDetails {
+  worker_id: string;
+  description: string;
+  status: WorkerStatus;
+  /** Oldest ancestor Worker first, direct parent last; excludes baseline and self. */
+  ancestor_ids: string[];
+  parent_commit: string;
+  /** Git HEAD observed during this query; null if the worktree is unavailable. */
+  current_commit: string | null;
+  worktree: string;
+  experiment: string;
+  assignment: string;
+  report: string | null;
+  result: ExperimentResult | null;
+  latest_run: { run_number: number; status: Evaluation["status"] } | null;
+  /** May describe an already repaired problem; status is authoritative. */
+  last_error: WorkerError | null;
+}
 export interface InboxMessage {
   message_id: string;
   research_id: string;
@@ -204,20 +225,30 @@ export interface InboxMessage {
   acknowledged_at: number | null;
   metadata?: Record<string, Json>;
 }
+/** Paths are arrays so dots, quotes and slashes in experiment keys remain literal. */
+export type JsonChange =
+  | { operation: "set"; path: string[]; value: Json }
+  | { operation: "remove"; path: string[] };
+export interface EntityChanges {
+  entity_id: string;
+  changes: JsonChange[];
+}
 export interface ResearchEvent {
   research_id: string;
   seq: number;
   type: string;
   created_at: number;
   effects: {
-    research?: Partial<Research>;
-    worker?: Worker;
-    review?: Review;
-    evaluation?: Evaluation;
-    message?: InboxMessage;
+    research?: EntityChanges;
+    worker?: EntityChanges;
+    review?: EntityChanges;
+    evaluation?: EntityChanges;
+    message?: EntityChanges;
   };
 }
 export interface Snapshot {
+  /** Parsed from the frozen documents for consumers; not stored in researches. */
+  task: TaskSpec;
   /** Live-only admission order; omitted from fixed-sequence history. */
   evaluation_queue?: string[];
   research: Research;
@@ -228,19 +259,10 @@ export interface Snapshot {
   as_of_seq: number;
   llm: { active: number | null; queued: number | null; limit: number };
 }
-export interface ListFilters {
-  status?: WorkerStatus[];
-  parent_worker_id?: string | null;
-  ancestor_worker_id?: string;
-  text?: string;
-  primary?: {
-    key: string;
-    op: "lt" | "lte" | "eq" | "gte" | "gt";
-    value: number;
-  }[];
-}
+/** MongoDB-style JSON conditions evaluated against result only. */
+export type ListFilters = Record<string, unknown>;
 export interface ListSort {
-  field: "created_at" | "completed_at" | "primary";
+  field: "created_at" | "finished_at" | "primary";
   key?: string;
   direction?: "asc" | "desc";
 }

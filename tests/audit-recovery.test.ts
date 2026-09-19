@@ -1,3 +1,7 @@
+import { resolve } from "node:path";
+import { experimentRelativePath } from "../src/worker-paths.js";
+import { researchTask } from "../src/task/index.js";
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import {
   researchSpecFixture,
   researchSpecDocument,
@@ -81,21 +85,21 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     research_id: "abcdefghijkl",
     directory: join(root, "research"),
     created_at: Date.now(),
-    state_seq: 0,
+    state_version: 0,
     status: "running",
     pause_reason: null,
-    accepted_proposals: 1,
-    researcher_epoch: 0,
+    worker_launches: 1,
+    researcher_generation: 0,
     researcher_session: null,
     researcher_status: "failed",
-    address: null,
+    api_address: null,
     instance_id: null,
-    owner_pid: null,
-    owner_start: null,
+    process_id: null,
+    process_start_identity: null,
     last_error: null,
     limits,
     config,
-    task: {
+    ...researchFixtureDocuments({
       spec: researchSpecFixture({ loss: "min" }, []),
       path: join(root, "research.md"),
       raw: "task",
@@ -104,11 +108,11 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
       repo: root,
       base_branch: "evo-baseline-" + baseCommit.slice(0, 7),
       title: "Task",
-      goal: "Minimize loss",
+
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [],
       limits,
-    },
+    }),
   };
   store.createResearch(research);
   const worker: Worker = {
@@ -117,29 +121,27 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     parent_worker_id: null,
     parent_commit: research.baseline.commit,
     status: "running",
-    assignment: "Proposal",
-    assignment_hash: hash("Proposal"),
-    assignment_title: "Proposal",
-    worktree: join(root, "worker"),
+    description: "Explore the assigned research direction",
+    assignment: {
+      file_path: resolve(
+        resolve(join(root, "worker"), "evo-mnopqrstuvwx"),
+        "assignment.md",
+      ),
+      content: "Proposal",
+    },
+    worktree_path: join(root, "worker"),
     branch: "worker",
-    record_directory: "evo-mnopqrstuvwx",
+    experiment_path: resolve(join(root, "worker"), "evo-mnopqrstuvwx"),
     created_at: Date.now(),
-    completed_at: null,
+    finished_at: null,
 
-    completed_seq: null,
     final_commit: null,
     candidate_commit: "b".repeat(40),
-    code_hash: "code",
-    report_path: null,
-    metrics: null,
+    report: null,
+    result: null,
     session: null,
-    source: {
-      session: null,
-      state_seq: 1,
-      assignment_hash: hash("Proposal"),
-      config: config.effective,
-    },
-    error: null,
+    researcher_session_snapshot: null,
+    last_error: null,
     runner_token: store.issueToken(
       research.research_id,
       "worker",
@@ -154,7 +156,7 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
       worker_id: worker.worker_id,
       candidate_commit: worker.candidate_commit!,
       code_hash: "code",
-      verdict: "pass",
+
       feedback: "Correct",
       session: null,
       created_at: Date.now(),
@@ -265,7 +267,7 @@ it("does not reopen a finished runner while a native session file is being valid
     pending = deferred<{ size: number }>(),
     entered = deferred<void>();
   const session = {
-    path: "native.jsonl",
+    file_path: "native.jsonl",
     session_id: "session",
     leaf_id: "leaf",
     branch_hash: "0".repeat(64),
@@ -296,7 +298,7 @@ it("does not reopen a finished runner while a native session file is being valid
 it("requires a forward, fully closed native tool interaction before completing a Worker", async () => {
   const f = await fixture();
   const manager = SessionManager.create(
-    f.worker.worktree,
+    f.worker.worktree_path,
     join(f.root, "agent", "sessions"),
   );
   manager.appendMessage({
@@ -315,8 +317,11 @@ it("requires a forward, fully closed native tool interaction before completing a
     status: "running",
     session: pending,
     final_commit: "b".repeat(40),
-    report_path: "evo-mnopqrstuvwx/report.md",
-    metrics: { primary: { loss: 1 }, auxiliary: {} },
+    report: {
+      file_path: join(f.worker.experiment_path, "report.md"),
+      content: "",
+    },
+    result: { primary: { loss: 1 }, auxiliary: {}, selected_runs: [1] },
   });
   await expect(
     f.internal.dispatch("bad-leaf", "session", {
@@ -369,14 +374,17 @@ it("freezes the first submitted report while its native tool result is still clo
   f.supervisor.service.updateWorker(f.worker.worker_id, {
     status: "running",
     final_commit: "b".repeat(40),
-    report_path: "evo-mnopqrstuvwx/report.md",
+    report: {
+      file_path: join(f.worker.experiment_path, "report.md"),
+      content: "",
+    },
   });
   await expect(
     f.supervisor.service.complete(
       f.worker.worker_id,
       "Replacement report",
       {
-        path: "session",
+        file_path: "session",
         session_id: "session",
         leaf_id: "leaf",
         branch_hash: "0".repeat(64),
@@ -385,8 +393,9 @@ it("freezes the first submitted report while its native tool result is still clo
     ),
   ).rejects.toThrow("result recorded: true");
   expect(
-    f.store.worker(f.research.research_id, f.worker.worker_id).report_path,
-  ).toBe("evo-mnopqrstuvwx/report.md");
+    f.store.worker(f.research.research_id, f.worker.worker_id).report
+      ?.file_path,
+  ).toBe(join(f.worker.experiment_path, "report.md"));
 });
 
 it("does not persist an operation when its caller was cancelled before submission", async () => {
@@ -409,28 +418,46 @@ it("does not persist an operation when its caller was cancelled before submissio
 it("rejects a report commit whose code changed after the evaluated candidate was checked", async () => {
   const f = await fixture(true);
   const git = (...args: string[]) =>
-    execFileSync("git", ["-C", f.worker.worktree, ...args], {
+    execFileSync("git", ["-C", f.worker.worktree_path, ...args], {
       encoding: "utf8",
     }).trim();
-  const reportPath = f.worker.record_directory + "/report.md";
-  await mkdir(join(f.worker.worktree, f.worker.record_directory, "run-1"), {
-    recursive: true,
-  });
+  const reportPath = experimentRelativePath(f.worker) + "/report.md";
+  await mkdir(
+    join(f.worker.worktree_path, experimentRelativePath(f.worker), "run-1"),
+    {
+      recursive: true,
+    },
+  );
   await writeFile(
-    join(f.worker.worktree, f.worker.record_directory, "assignment.md"),
-    f.worker.assignment,
+    join(
+      f.worker.worktree_path,
+      experimentRelativePath(f.worker),
+      "assignment.md",
+    ),
+    f.worker.assignment.content,
   );
   const metrics = { primary: { loss: 1 }, auxiliary: {} };
-  const output = join(f.worker.worktree, f.worker.record_directory, "run-1");
+  const output = join(
+    f.worker.worktree_path,
+    experimentRelativePath(f.worker),
+    "run-1",
+  );
   await writeFile(join(output, "metrics.json"), JSON.stringify(metrics));
   await writeFile(
-    join(f.worker.worktree, f.worker.record_directory, "result.json"),
+    join(
+      f.worker.worktree_path,
+      experimentRelativePath(f.worker),
+      "result.json",
+    ),
     JSON.stringify({ ...metrics, selected_runs: [1] }),
   );
   git("add", ".");
   git("commit", "--quiet", "-m", "measured result");
   f.store.mutate(f.research.research_id, "prepared", (m) => {
-    m.research.task.repo = f.worker.worktree;
+    m.research.baseline.directory = join(
+      f.worker.worktree_path,
+      researchTask(m.research).base_branch,
+    );
     f.store.saveWorker(m, {
       ...f.store.worker(f.research.research_id, f.worker.worker_id),
       status: "running",
@@ -446,7 +473,6 @@ it("rejects a report commit whose code changed after the evaluated candidate was
     f.store.saveWorker(m, {
       ...f.store.worker(f.research.research_id, f.worker.worker_id),
       candidate_commit: candidate.commit,
-      code_hash: candidate.code_hash,
     });
     f.store.saveEvaluation(m, {
       evaluation_id: "measured",
@@ -472,7 +498,7 @@ it("rejects a report commit whose code changed after the evaluated candidate was
   vi.spyOn(f.supervisor.service, "candidate").mockImplementation(async () => {
     // A helper/user commit lands in the async interval between candidate and report reads.
     await writeFile(
-      join(f.worker.worktree, "model.txt"),
+      join(f.worker.worktree_path, "model.txt"),
       "different unmeasured code " + ++edits,
     );
     git("add", "model.txt");
@@ -484,7 +510,7 @@ it("rejects a report commit whose code changed after the evaluated candidate was
       f.worker.worker_id,
       "Success on evaluated code",
       {
-        path: "native",
+        file_path: "native",
         session_id: "session",
         leaf_id: "leaf",
         branch_hash: "0".repeat(64),

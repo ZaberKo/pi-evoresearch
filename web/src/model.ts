@@ -20,11 +20,10 @@ export function completed(
   workers: Worker[],
   objectives: Objective[],
 ): Worker[] {
-  // A commit sequence distinguishes results accepted within the same millisecond.
+  // Stable display order for completions sharing a timestamp.
   return validWorkers(workers, objectives).sort(
     (a, b) =>
-      a.completed_seq! - b.completed_seq! ||
-      a.worker_id.localeCompare(b.worker_id),
+      a.finished_at! - b.finished_at! || a.worker_id.localeCompare(b.worker_id),
   );
 }
 export function bounds(
@@ -38,10 +37,10 @@ export function bounds(
           "status" in point
             ? validWorkers([point], objectives).length > 0
             : objectives.every((o) =>
-                Number.isFinite(point.metrics.primary[o.key]),
+                Number.isFinite(point.result.primary[o.key]),
               ),
         )
-        .map((w) => w.metrics!.primary[o.key]!);
+        .map((w) => w.result!.primary[o.key]!);
       return [o.key, v.length ? [Math.min(...v), Math.max(...v)] : [0, 1]];
     }),
   );
@@ -183,7 +182,7 @@ export function rangesAt(
   if (frozen && snapshot.as_of_seq >= frozen.seq) return frozen;
   return {
     seq: snapshot.as_of_seq,
-    ranges: bounds(resultPoints(snapshot), snapshot.research.task.primary),
+    ranges: bounds(resultPoints(snapshot), snapshot.task.primary),
   };
 }
 

@@ -8,11 +8,9 @@ export function baselineFixture(
 ): Baseline {
   const branch = "evo-baseline-" + commit.slice(0, 7);
   return {
-    branch,
     commit,
-    directory: branch,
+    directory: join(repo, branch),
     report_path: join(repo, branch, "report.md"),
-    metrics,
-    selected_runs: [1],
+    result: { ...metrics, selected_runs: [1] },
   };
 }

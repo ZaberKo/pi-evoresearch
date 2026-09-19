@@ -1,3 +1,7 @@
+import { resolve } from "node:path";
+import { experimentRelativePath } from "../src/worker-paths.js";
+import { researchTask } from "../src/task/index.js";
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import {
   researchSpecFixture,
   researchSpecDocument,
@@ -11,6 +15,7 @@ import {
   rm,
   writeFile,
   readFile,
+  readdir,
   symlink,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -52,22 +57,22 @@ function research(
     research_id: researchId,
     directory: join(root, ".evoresearch", researchId),
     created_at: Date.now(),
-    state_seq: 0,
+    state_version: 0,
     status: "running",
     pause_reason: null,
-    accepted_proposals: 0,
-    researcher_epoch: 0,
+    worker_launches: 0,
+    researcher_generation: 0,
     researcher_session: null,
     researcher_status: "idle",
-    address: null,
+    api_address: null,
     instance_id: null,
-    owner_pid: null,
-    owner_start: null,
+    process_id: null,
+    process_start_identity: null,
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
     config: mergeConfig(),
-    task: {
+    ...researchFixtureDocuments({
       spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),
       raw: "fixture",
@@ -76,11 +81,11 @@ function research(
       repo: root,
       base_branch: "evo-baseline-" + commit.slice(0, 7),
       title: "Fixture",
-      goal: "Minimize loss",
+
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [{ key: "observation", description: "Observation" }],
       limits,
-    },
+    }),
   };
 }
 function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
@@ -90,29 +95,30 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     parent_worker_id: null,
     parent_commit: s.baseline.commit,
     status: "queued",
-    assignment: "# Proposal",
-    assignment_hash: hash("# Proposal"),
-    assignment_title: "Proposal",
-    worktree: join(s.directory, "worktrees", workerId),
+    description: "Explore the assigned research direction",
+    assignment: {
+      file_path: resolve(
+        resolve(join(s.directory, "worktrees", workerId), "evo-" + workerId),
+        "assignment.md",
+      ),
+      content: "# Proposal",
+    },
+    worktree_path: join(s.directory, "worktrees", workerId),
     branch: "evo-" + workerId,
-    record_directory: "evo-" + workerId,
+    experiment_path: resolve(
+      join(s.directory, "worktrees", workerId),
+      "evo-" + workerId,
+    ),
     created_at: Date.now(),
-    completed_at: null,
+    finished_at: null,
 
-    completed_seq: null,
     final_commit: null,
     candidate_commit: null,
-    code_hash: null,
-    report_path: null,
-    metrics: null,
+    report: null,
+    result: null,
     session: null,
-    source: {
-      session: null,
-      state_seq: 1,
-      assignment_hash: hash("# Proposal"),
-      config: s.config.effective,
-    },
-    error: null,
+    researcher_session_snapshot: null,
+    last_error: null,
     runner_token: "test",
   };
 }
@@ -149,14 +155,14 @@ async function preparedWorker() {
   const { root, repo, commit } = await repository();
   const s = research(repo, "abcdefghijkl", commit),
     w = worker(s);
-  await createWorktree(s.task, w);
-  await mkdir(join(w.worktree, w.record_directory));
+  await createWorktree(researchTask(s), w);
+  await mkdir(join(w.worktree_path, experimentRelativePath(w)));
   await writeFile(
-    join(w.worktree, w.record_directory, "assignment.md"),
-    w.assignment,
+    join(w.worktree_path, experimentRelativePath(w), "assignment.md"),
+    w.assignment.content,
   );
-  git(w.worktree, "add", w.record_directory + "/assignment.md");
-  git(w.worktree, "commit", "--quiet", "-m", "assignment");
+  git(w.worktree_path, "add", experimentRelativePath(w) + "/assignment.md");
+  git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
   return { root, repo, s, w };
 }
 
@@ -175,28 +181,24 @@ async function serviceFixture(maxProposals: number | null = null) {
     epoch: 0,
     token: db.issueToken(s.research_id, "researcher"),
   };
-  const source = {
-    session: null,
-    state_seq: 1,
-    assignment_hash: "",
-    config: s.config.effective,
-  };
+  const source = null;
   const accepted = await service.launch(
     null,
     assignment,
+    "Explore the assigned research direction",
     source,
     "launch-1",
     actor,
   );
   const w = db.worker(s.research_id, accepted.result.worker_id);
-  await createWorktree(s.task, w);
-  await mkdir(join(w.worktree, w.record_directory));
+  await createWorktree(researchTask(s), w);
+  await mkdir(join(w.worktree_path, experimentRelativePath(w)));
   await writeFile(
-    join(w.worktree, w.record_directory, "assignment.md"),
-    w.assignment,
+    join(w.worktree_path, experimentRelativePath(w), "assignment.md"),
+    w.assignment.content,
   );
-  git(w.worktree, "add", w.record_directory + "/assignment.md");
-  git(w.worktree, "commit", "--quiet", "-m", "assignment");
+  git(w.worktree_path, "add", experimentRelativePath(w) + "/assignment.md");
+  git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
   service.updateWorker(w.worker_id, { status: "running" });
   return { root, repo, db, s, service, actor, w, source, assignment };
 }
@@ -211,56 +213,39 @@ async function passReview(
     {
       candidate_commit: candidate.commit,
       code_hash: candidate.code_hash,
-      verdict: "pass",
+
       feedback: "Faithful",
       session: null,
     },
     key,
   );
 }
-it.each(["pass", "needs_decision"] as const)(
-  "allows repeated repairs until the Reviewer returns %s",
-  async (verdict) => {
-    const f = await serviceFixture();
-    for (let attempt = 0; attempt < 4; attempt++) {
-      f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
-      const candidate = await f.service.candidate(f.w.worker_id, true);
-      await f.service.acceptReview(
-        f.w.worker_id,
-        {
-          candidate_commit: candidate.commit,
-          code_hash: candidate.code_hash,
-          verdict: attempt < 3 ? "repair_required" : verdict,
-          feedback:
-            attempt < 3 ? "Fix the implementation" : "Final review decision",
-          session: null,
-        },
-        "repair-review-" + attempt,
-      );
-      expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe(
-        attempt === 3 && verdict === "needs_decision"
-          ? "needs_decision"
-          : "running",
-      );
-    }
-    expect(f.db.reviews(f.s.research_id, f.w.worker_id)).toHaveLength(4);
-    if (verdict === "needs_decision")
-      expect(
-        f.db
-          .messages(f.s.research_id)
-          .some(
-            (m) =>
-              m.kind === "needs_decision" &&
-              m.text.includes("Final review decision"),
-          ),
-      ).toBe(true);
-  },
-);
+it("records repeated feedback verbatim without classifying it or closing the Worker", async () => {
+  const f = await serviceFixture();
+  for (const feedback of ["Fix the implementation", "needs_decision", "pass"]) {
+    f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
+    const candidate = await f.service.candidate(f.w.worker_id, true);
+    await f.service.acceptReview(
+      f.w.worker_id,
+      {
+        candidate_commit: candidate.commit,
+        code_hash: candidate.code_hash,
+        feedback,
+        session: null,
+      },
+      "review-" + feedback,
+    );
+    expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
+    expect(f.db.reviews(f.s.research_id, f.w.worker_id).at(-1)?.feedback).toBe(
+      feedback,
+    );
+  }
+  expect(f.db.messages(f.s.research_id)).toHaveLength(0);
+});
 
 async function successfulExecution(
   f: Awaited<ReturnType<typeof serviceFixture>>,
 ) {
-  await passReview(f);
   const result = await f.service.beginEvaluation(
     f.w.worker_id,
     "node src/model.js",
@@ -285,6 +270,34 @@ async function successfulExecution(
 }
 
 describe("research lifecycle", () => {
+  it("stores description independently of arbitrary assignment Markdown", async () => {
+    const f = await serviceFixture();
+    const assignment =
+      "No heading is required.\n\n## 任意结构\nThe Worker chooses implementation details.";
+    const description = "Investigate reuse of repeated computation";
+    await expect(
+      f.service.launch(
+        null,
+        assignment,
+        "",
+        f.source,
+        "empty-description",
+        f.actor,
+      ),
+    ).rejects.toThrow("description");
+    const accepted = await f.service.launch(
+      null,
+      assignment,
+      description,
+      f.source,
+      "explicit-description",
+      f.actor,
+    );
+    const stored = f.db.worker(f.service.researchId, accepted.result.worker_id);
+    expect(stored.description).toBe(description);
+    expect(stored.assignment.content).toBe(assignment);
+  });
+
   it("repairs a failed run within the same Worker and reviews changed code before retrying", async () => {
     const f = await serviceFixture();
     await passReview(f);
@@ -320,18 +333,11 @@ describe("research lifecycle", () => {
     expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
 
     await writeFile(
-      join(f.w.worktree, "src/model.js"),
+      join(f.w.worktree_path, "src/model.js"),
       'console.log("repaired");\n',
     );
-    git(f.w.worktree, "add", "src/model.js");
-    git(f.w.worktree, "commit", "--quiet", "-m", "repair implementation");
-    await expect(
-      f.service.beginEvaluation(
-        f.w.worker_id,
-        "node src/model.js",
-        "unreviewed-retry",
-      ),
-    ).rejects.toThrow("review");
+    git(f.w.worktree_path, "add", "src/model.js");
+    git(f.w.worktree_path, "commit", "--quiet", "-m", "repair implementation");
     await passReview(f, "repair-review");
     const retry = (
       await f.service.beginEvaluation(
@@ -359,20 +365,26 @@ describe("research lifecycle", () => {
       "repaired-finish",
     );
     await writeFile(
-      join(f.w.worktree, f.w.record_directory, "result.json"),
+      join(f.w.worktree_path, experimentRelativePath(f.w), "result.json"),
       JSON.stringify({
         primary: { loss: 0.4 },
         auxiliary: { observation: "Recovered after repair" },
         selected_runs: [2],
       }),
     );
-    git(f.w.worktree, "add", f.w.record_directory);
-    git(f.w.worktree, "commit", "--quiet", "-m", "record recovered result");
+    git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+    git(
+      f.w.worktree_path,
+      "commit",
+      "--quiet",
+      "-m",
+      "record recovered result",
+    );
     await f.service.complete(
       f.w.worker_id,
       "run-1 failed; run-2 succeeded on repaired code.",
       {
-        path: "/native/worker.jsonl",
+        file_path: "/native/worker.jsonl",
         session_id: "native",
         leaf_id: "last",
         branch_hash: "0".repeat(64),
@@ -380,8 +392,11 @@ describe("research lifecycle", () => {
       "recovered-result",
     );
     expect(
-      f.db.worker(f.s.research_id, f.w.worker_id).metrics?.primary.loss,
+      f.db.worker(f.s.research_id, f.w.worker_id).result?.primary.loss,
     ).toBe(0.4);
+    expect(
+      f.db.worker(f.s.research_id, f.w.worker_id).result!.selected_runs,
+    ).toEqual([2]);
     expect(f.db.evaluation(f.s.research_id, failed.evaluation_id).status).toBe(
       "failed",
     );
@@ -399,11 +414,16 @@ describe("research lifecycle", () => {
     ).result;
     f.service.evaluationProcess(e.evaluation_id, 999999999, "test-exited");
     await mkdir(e.output_directory, { recursive: true });
-    await f.service.finishEvaluation(e.evaluation_id, 0, null, "finish-misdirected");
+    await f.service.finishEvaluation(
+      e.evaluation_id,
+      0,
+      null,
+      "finish-misdirected",
+    );
     const saved = f.db.evaluation(f.s.research_id, e.evaluation_id);
     expect(saved.status).toBe("failed");
     expect(saved.error).toContain(
-      "metrics.json not found in " + join(f.w.record_directory, "run-1"),
+      "metrics.json not found in " + join(experimentRelativePath(f.w), "run-1"),
     );
     expect(saved.error).toContain("output-directory argument");
     expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
@@ -413,7 +433,7 @@ describe("research lifecycle", () => {
     const f = await serviceFixture();
     const first = await successfulExecution(f);
     expect(first.output_directory).toBe(
-      join(f.w.worktree, f.w.record_directory, "run-1"),
+      join(f.w.worktree_path, experimentRelativePath(f.w), "run-1"),
     );
     const firstMetrics = await readFile(
       join(first.output_directory, "metrics.json"),
@@ -428,7 +448,7 @@ describe("research lifecycle", () => {
     ).result;
     expect(second.run_number).toBe(2);
     expect(second.output_directory).toBe(
-      join(f.w.worktree, f.w.record_directory, "run-2"),
+      join(f.w.worktree_path, experimentRelativePath(f.w), "run-2"),
     );
     expect(
       (
@@ -480,7 +500,11 @@ describe("research lifecycle", () => {
         evaluation_id: "historical-99",
         run_number: 99,
         status: "succeeded",
-        output_directory: join(f.w.worktree, f.w.record_directory, "run-99"),
+        output_directory: join(
+          f.w.worktree_path,
+          experimentRelativePath(f.w),
+          "run-99",
+        ),
       });
     });
     const next = (
@@ -492,11 +516,11 @@ describe("research lifecycle", () => {
     ).result;
     expect(next.run_number).toBe(100);
     expect(next.output_directory).toBe(
-      join(f.w.worktree, f.w.record_directory, "run-100"),
+      join(f.w.worktree_path, experimentRelativePath(f.w), "run-100"),
     );
   });
 
-  it("rejects a pass without findings before persisting approval or permitting execution", async () => {
+  it("rejects empty feedback and prevents experiments while a review is still running", async () => {
     const f = await serviceFixture();
     f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
     const candidate = await f.service.candidate(f.w.worker_id);
@@ -506,13 +530,13 @@ describe("research lifecycle", () => {
         {
           candidate_commit: candidate.commit,
           code_hash: candidate.code_hash,
-          verdict: "pass",
+
           feedback: "  ",
           session: null,
         },
         "invalid-pass",
       ),
-    ).rejects.toThrow("empty findings");
+    ).rejects.toThrow("empty or invalid feedback");
     expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe(
       "reviewing",
     );
@@ -542,7 +566,12 @@ describe("research lifecycle", () => {
     );
     f.service.updateWorker(f.w.worker_id, {
       status: "failed",
-      error: "Runner failed",
+      last_error: {
+        source: "worker",
+        operation: "run",
+        occurred_at: new Date().toISOString(),
+        message: "Runner failed",
+      },
     });
     await f.service.finishEvaluation(
       e.evaluation_id,
@@ -559,30 +588,34 @@ describe("research lifecycle", () => {
   it("lets the final accepted Worker finish after the assignment budget pauses admission", async () => {
     const f = await serviceFixture(1);
     expect(f.w.branch).toBe("evo-" + f.w.worker_id);
-    expect(git(f.w.worktree, "symbolic-ref", "--short", "HEAD")).toBe(
+    expect(git(f.w.worktree_path, "symbolic-ref", "--short", "HEAD")).toBe(
       f.w.branch,
     );
     expect(f.service.research().status).toBe("pausing");
     const e = await successfulExecution(f);
-    const report = f.w.record_directory + "/report.md";
+    const report = experimentRelativePath(f.w) + "/report.md";
     const reportText = "Completed full run; consider a follow-up.";
     await writeFile(
-      join(f.w.worktree, f.w.record_directory, "result.json"),
+      join(f.w.worktree_path, experimentRelativePath(f.w), "result.json"),
       JSON.stringify({
         primary: { loss: 0 },
         auxiliary: { observation: ["stable", true] },
         selected_runs: [1],
       }),
     );
-    git(f.w.worktree, "add", f.w.record_directory);
-    git(f.w.worktree, "commit", "--quiet", "-m", "results");
+    git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+    git(f.w.worktree_path, "commit", "--quiet", "-m", "results");
     const session = {
-      path: "/native/worker.jsonl",
+      file_path: "/native/worker.jsonl",
       session_id: "native",
       leaf_id: "last",
       branch_hash: "0".repeat(64),
     };
-    const resultPath = join(f.w.worktree, f.w.record_directory, "result.json");
+    const resultPath = join(
+      f.w.worktree_path,
+      experimentRelativePath(f.w),
+      "result.json",
+    );
     const validResult = await readFile(resultPath, "utf8");
     for (const [text, error] of [
       ["{", "result.json must be complete JSON"],
@@ -596,9 +629,9 @@ describe("research lifecycle", () => {
       ],
     ]) {
       await writeFile(resultPath, text!);
-      git(f.w.worktree, "add", f.w.record_directory);
-      git(f.w.worktree, "commit", "--quiet", "-m", "invalid evidence");
-      const before = f.service.research().state_seq;
+      git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+      git(f.w.worktree_path, "commit", "--quiet", "-m", "invalid evidence");
+      const before = f.service.research().state_version;
       await expect(
         f.service.complete(
           f.w.worker_id,
@@ -607,7 +640,7 @@ describe("research lifecycle", () => {
           "repairable-result",
         ),
       ).rejects.toThrow(error);
-      expect(f.service.research().state_seq).toBe(before);
+      expect(f.service.research().state_version).toBe(before);
       expect(
         f.db.worker(f.s.research_id, f.w.worker_id).final_commit,
       ).toBeNull();
@@ -616,9 +649,9 @@ describe("research lifecycle", () => {
       f.service.complete(f.w.worker_id, "  \n", session, "empty-report"),
     ).rejects.toThrow("report");
     await writeFile(resultPath, validResult.replace('"loss":0', '"loss":9'));
-    git(f.w.worktree, "add", f.w.record_directory);
+    git(f.w.worktree_path, "add", experimentRelativePath(f.w));
     git(
-      f.w.worktree,
+      f.w.worktree_path,
       "commit",
       "--quiet",
       "-m",
@@ -630,12 +663,12 @@ describe("research lifecycle", () => {
     expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
     expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
     await writeFile(resultPath, validResult);
-    git(f.w.worktree, "add", f.w.record_directory);
-    git(f.w.worktree, "commit", "--quiet", "-m", "correct final result");
+    git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+    git(f.w.worktree_path, "commit", "--quiet", "-m", "correct final result");
     // Rejected attempts above must not have written or committed a report.
-    expect(git(f.w.worktree, "status", "--porcelain")).toBe("");
-    expect(git(f.w.worktree, "log", "--format=%s", "--", report)).toBe("");
-    const measuredCommit = git(f.w.worktree, "rev-parse", "HEAD");
+    expect(git(f.w.worktree_path, "status", "--porcelain")).toBe("");
+    expect(git(f.w.worktree_path, "log", "--format=%s", "--", report)).toBe("");
+    const measuredCommit = git(f.w.worktree_path, "rev-parse", "HEAD");
     const completion = (
       await f.service.complete(f.w.worker_id, reportText, session, "complete-1")
     ).result;
@@ -643,33 +676,36 @@ describe("research lifecycle", () => {
     // Worker's validated result and run evidence.
     expect(completion.final_commit).not.toBe(measuredCommit);
     expect(
-      git(f.w.worktree, "rev-parse", completion.final_commit + "^"),
+      git(f.w.worktree_path, "rev-parse", completion.final_commit + "^"),
     ).toBe(measuredCommit);
     expect(completion).toMatchObject({
       worker_id: f.w.worker_id,
       branch: f.w.branch,
-      worktree: f.w.worktree,
-      record_directory: f.w.record_directory,
+      worktree_path: f.w.worktree_path,
+      experiment_path: f.w.experiment_path,
       report_path: report,
-      result_path: f.w.record_directory + "/result.json",
-      selected_runs: [1],
-      metrics: { primary: { loss: 0 } },
+      result_path: experimentRelativePath(f.w) + "/result.json",
+      result: { ...{ primary: { loss: 0 } }, selected_runs: [1] },
     });
-    expect(completion.final_commit).toBe(git(f.w.worktree, "rev-parse", "HEAD"));
+    expect(completion.final_commit).toBe(
+      git(f.w.worktree_path, "rev-parse", "HEAD"),
+    );
     expect(
-      git(f.w.worktree, "show", completion.final_commit + ":" + report),
+      git(f.w.worktree_path, "show", completion.final_commit + ":" + report),
     ).toBe(reportText);
     expect(
-      git(f.w.worktree, "log", "--format=%s", "--", report).split("\n"),
+      git(f.w.worktree_path, "log", "--format=%s", "--", report).split("\n"),
     ).toEqual(["Record report for Worker " + f.w.worker_id]);
-    expect(git(f.w.worktree, "status", "--porcelain")).toBe("");
+    expect(git(f.w.worktree_path, "status", "--porcelain")).toBe("");
     expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBe(
       completion.final_commit,
     );
     const closed = f.service.closeWorker(f.w.worker_id, session, "closed-1");
     const result = f.db.worker(f.s.research_id, f.w.worker_id);
     expect(result.status).toBe("completed");
-    expect(result.completed_seq).toBe(closed.seq);
+    expect(f.db.events(f.s.research_id, closed.seq - 1)[0]?.type).toBe(
+      "worker_completed",
+    );
     expect(f.service.research().status).toBe("paused");
     expect(f.service.frontier().map((w) => w.worker_id)).toEqual([
       f.w.worker_id,
@@ -679,6 +715,60 @@ describe("research lifecycle", () => {
     );
     expect(() => f.service.resume()).toThrow("Increase or remove");
   });
+  it("returns an actionable report-writing error and notifies the Researcher only after repaired completion", async () => {
+    const f = await serviceFixture();
+    const e = await successfulExecution(f);
+    await writeFile(
+      join(f.w.worktree_path, experimentRelativePath(f.w), "result.json"),
+      JSON.stringify({
+        ...f.db.evaluation(f.s.research_id, e.evaluation_id).metrics,
+        selected_runs: [1],
+      }),
+    );
+    git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+    git(f.w.worktree_path, "commit", "--quiet", "-m", "result evidence");
+    const reportPath = join(
+      f.w.worktree_path,
+      experimentRelativePath(f.w),
+      "report.md",
+    );
+    await mkdir(reportPath);
+    const session = {
+      file_path: "/native/worker.jsonl",
+      session_id: "native",
+      leaf_id: "last",
+      branch_hash: "0".repeat(64),
+    };
+    const notices = () =>
+      f.db.messages(f.s.research_id).filter((m) => m.kind === "result");
+    await expect(
+      f.service.complete(
+        f.w.worker_id,
+        "# Measured result",
+        session,
+        "retry-report",
+      ),
+    ).rejects.toThrow(
+      "resolve the cause, then retry complete_worker({report})",
+    );
+    expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
+    expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
+    expect(notices()).toHaveLength(0);
+    await rm(reportPath, { recursive: true });
+    await f.service.complete(
+      f.w.worker_id,
+      "# Measured result",
+      session,
+      "retry-report",
+    );
+    expect(notices()).toHaveLength(0);
+    f.service.closeWorker(f.w.worker_id, session, "close-repaired");
+    expect(notices()).toHaveLength(1);
+    expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe(
+      "completed",
+    );
+  });
+
   it("treats max_workers as temporary capacity and applies each configured limit independently", async () => {
     const f = await serviceFixture();
     f.db.mutate(f.s.research_id, "limit", (m) => {
@@ -688,7 +778,8 @@ describe("research lifecycle", () => {
       f.service.launch(
         null,
         f.assignment,
-        { ...f.source, state_seq: f.service.research().state_seq },
+        "Explore the assigned research direction",
+        f.source,
         "launch-2",
         f.actor,
       ),
@@ -698,7 +789,8 @@ describe("research lifecycle", () => {
     const next = await f.service.launch(
       null,
       f.assignment,
-      { ...f.source, state_seq: f.service.research().state_seq },
+      "Explore the assigned research direction",
+      f.source,
       "launch-2",
       f.actor,
     );
@@ -709,15 +801,16 @@ describe("research lifecycle", () => {
     const retry = await f.service.launch(
       null,
       f.assignment,
+      "Explore the assigned research direction",
       f.source,
       "launch-1",
       f.actor,
     );
     expect(retry.duplicate).toBe(true);
     expect(retry.result.worker_id).toBe(f.w.worker_id);
-    expect(f.service.research().accepted_proposals).toBe(1);
+    expect(f.service.research().worker_launches).toBe(1);
   });
-  it("cannot use an older pass after a newer rejection of the same code", async () => {
+  it("does not use review feedback as an experiment admission gate", async () => {
     const f = await serviceFixture();
     await passReview(f);
     f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
@@ -727,7 +820,7 @@ describe("research lifecycle", () => {
       {
         candidate_commit: candidate.commit,
         code_hash: candidate.code_hash,
-        verdict: "repair_required",
+
         feedback: "Missing detail",
         session: null,
       },
@@ -735,7 +828,7 @@ describe("research lifecycle", () => {
     );
     await expect(
       f.service.beginEvaluation(f.w.worker_id, "node src/model.js", "run-1"),
-    ).rejects.toThrow("review");
+    ).resolves.toMatchObject({ result: { status: "starting" } });
   });
   it("never rewrites a final execution, and a failed callback cannot reopen a completed Worker", async () => {
     const f = await serviceFixture();
@@ -799,7 +892,14 @@ describe("research lifecycle", () => {
       m.research.created_at = Date.now() - 1000;
     });
     await expect(
-      f.service.launch(null, f.assignment, f.source, "new", f.actor),
+      f.service.launch(
+        null,
+        f.assignment,
+        "Explore the assigned research direction",
+        f.source,
+        "new",
+        f.actor,
+      ),
     ).rejects.toThrow("paused");
     expect(f.service.research().pause_reason).toBe("budget");
     expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
@@ -814,7 +914,7 @@ describe("research lifecycle", () => {
     expect(() =>
       readMetrics(
         '{"primary":{"loss":0},"auxiliary":{"observation":{"overflow":1e999}}}',
-        f.s,
+        { task: researchTask(f.s) },
       ),
     ).toThrow("finite JSON");
   });
@@ -822,29 +922,30 @@ describe("research lifecycle", () => {
 
 it("freezes each parent's current branch commit and keeps null dispatch on the imported baseline", async () => {
   const f = await serviceFixture();
-  const completed = git(f.w.worktree, "rev-parse", "HEAD");
+  const completed = git(f.w.worktree_path, "rev-parse", "HEAD");
   f.service.updateWorker(f.w.worker_id, {
     status: "completed",
     final_commit: completed,
     session: {
-      path: "native.jsonl",
+      file_path: "native.jsonl",
       session_id: "native",
       leaf_id: "last",
       branch_hash: "0".repeat(64),
     },
   });
   git(
-    f.w.worktree,
+    f.w.worktree_path,
     "commit",
     "--allow-empty",
     "--quiet",
     "-m",
     "metadata-only revision",
   );
-  const parentHead = git(f.w.worktree, "rev-parse", "HEAD");
+  const parentHead = git(f.w.worktree_path, "rev-parse", "HEAD");
   const child = await f.service.launch(
     f.w.worker_id,
     f.assignment,
+    "Explore the assigned research direction",
     f.source,
     "from-parent",
     f.actor,
@@ -852,13 +953,14 @@ it("freezes each parent's current branch commit and keeps null dispatch on the i
   expect(
     f.db.worker(f.s.research_id, child.result.worker_id).parent_commit,
   ).toBe(parentHead);
-  await writeFile(join(f.w.worktree, "src/model.js"), "unmeasured code");
-  git(f.w.worktree, "add", "src/model.js");
-  git(f.w.worktree, "commit", "--quiet", "-m", "unmeasured change");
+  await writeFile(join(f.w.worktree_path, "src/model.js"), "unmeasured code");
+  git(f.w.worktree_path, "add", "src/model.js");
+  git(f.w.worktree_path, "commit", "--quiet", "-m", "unmeasured change");
   await expect(
     f.service.launch(
       f.w.worker_id,
       f.assignment,
+      "Explore the assigned research direction",
       f.source,
       "changed-parent",
       f.actor,
@@ -875,6 +977,7 @@ it("freezes each parent's current branch commit and keeps null dispatch on the i
   const fresh = await f.service.launch(
     null,
     f.assignment,
+    "Explore the assigned research direction",
     f.source,
     "fresh-baseline",
     f.actor,
@@ -882,4 +985,137 @@ it("freezes each parent's current branch commit and keeps null dispatch on the i
   expect(
     f.db.worker(f.s.research_id, fresh.result.worker_id).parent_commit,
   ).toBe(f.s.baseline.commit);
+});
+
+it("replaces the latest refresh handoff and returns only its path", async () => {
+  const f = await serviceFixture();
+  const handoff = "# Handoff\r\n\r\nWorker " + f.w.worker_id + " is running.";
+  const first = await f.service.refresh(handoff, "refresh-1", f.actor);
+  expect(first.result).toEqual({
+    handoff_path: "researcher_handoff.md",
+  });
+  const saved = await readFile(
+    join(f.s.directory, first.result.handoff_path),
+    "utf8",
+  );
+  expect(saved).toBe("# Handoff\n\nWorker " + f.w.worker_id + " is running.\n");
+  expect(f.db.getResearch(f.s.research_id).researcher_status).toBe(
+    "refresh_pending",
+  );
+  expect(f.db.messages(f.s.research_id, true)).toHaveLength(0);
+  expect(
+    f.db.setting(
+      "researcher_refresh:" + f.s.research_id + ":" + (f.actor.epoch! + 1),
+    ),
+  ).toEqual({ source: null });
+  const replay = await f.service.refresh(handoff, "refresh-1", f.actor);
+  expect(replay.result).toEqual(first.result);
+  f.db.mutate(f.s.research_id, "next_researcher", (m) => {
+    m.research.researcher_generation++;
+    m.research.researcher_status = "running";
+  });
+  const successor = { ...f.actor, epoch: f.actor.epoch! + 1 };
+  const second = await f.service.refresh(
+    "# Latest conclusions",
+    "refresh-2",
+    successor,
+  );
+  expect(second.result).toEqual(first.result);
+  expect(
+    await readFile(join(f.s.directory, second.result.handoff_path), "utf8"),
+  ).toBe("# Latest conclusions\n");
+  expect(
+    (await readdir(f.s.directory)).filter((name) => name.includes("handoff")),
+  ).toEqual(["researcher_handoff.md"]);
+  const pending = f.db
+    .messages(f.s.research_id, true)
+    .filter((m) => m.kind === "handoff");
+  expect(pending).toHaveLength(0);
+});
+
+it.each([
+  ["empty", ""],
+  ["whitespace", "   \n"],
+  ["long", "# Handoff\n" + "evidence ".repeat(5000)],
+])(
+  "accepts a %s refresh handoff without a content-length gate",
+  async (label, handoff) => {
+    const f = await serviceFixture();
+    const accepted = await f.service.refresh(
+      handoff!,
+      "refresh-" + label,
+      f.actor,
+    );
+    const saved = await readFile(
+      join(f.s.directory, accepted.result.handoff_path),
+      "utf8",
+    );
+    expect(saved).toBe(handoff!.replace(/\r\n/g, "\n").replace(/\n?$/, "\n"));
+    expect(
+      f.db.messages(f.s.research_id, true).filter((m) => m.kind === "handoff"),
+    ).toHaveLength(0);
+  },
+);
+
+it("queues a Worker result during refresh for the next Researcher without waiting for the Worker", async () => {
+  const f = await serviceFixture();
+  const e = await successfulExecution(f);
+  const before = f.db.worker(f.s.research_id, f.w.worker_id);
+  await f.service.refresh(
+    "# Continue the current research",
+    "refresh-while-running",
+    f.actor,
+  );
+  expect(f.service.research().researcher_status).toBe("refresh_pending");
+  expect(f.db.worker(f.s.research_id, f.w.worker_id)).toEqual(before);
+  expect(before.status).toBe("running");
+
+  await writeFile(
+    join(f.w.worktree_path, experimentRelativePath(f.w), "result.json"),
+    JSON.stringify({
+      ...f.db.evaluation(f.s.research_id, e.evaluation_id).metrics,
+      selected_runs: [1],
+    }),
+  );
+  git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+  git(f.w.worktree_path, "commit", "--quiet", "-m", "result during refresh");
+  const session = {
+    file_path: "/native/worker.jsonl",
+    session_id: "worker",
+    leaf_id: "last",
+    branch_hash: "0".repeat(64),
+  };
+  await f.service.complete(
+    f.w.worker_id,
+    "# Measured result",
+    session,
+    "complete-during-refresh",
+  );
+  f.service.closeWorker(f.w.worker_id, session, "close-during-refresh");
+  expect(f.service.research().researcher_status).toBe("refresh_pending");
+  const notice = f.db
+    .messages(f.s.research_id, true)
+    .find((m) => m.kind === "result")!;
+  expect(notice).toMatchObject({
+    worker_id: f.w.worker_id,
+    mode: "queue",
+    acknowledged_at: null,
+  });
+
+  f.db.mutate(f.s.research_id, "next_researcher", (m) => {
+    m.research.researcher_generation++;
+    m.research.researcher_status = "running";
+  });
+  expect(f.db.messages(f.s.research_id, true)).toContainEqual(notice);
+  const successor = { ...f.actor, epoch: f.actor.epoch! + 1 };
+  f.service.acknowledge(
+    [notice.message_id],
+    successor,
+    "successor-received-result",
+  );
+  expect(
+    f.db
+      .messages(f.s.research_id, true)
+      .some((m) => m.message_id === notice.message_id),
+  ).toBe(false);
 });

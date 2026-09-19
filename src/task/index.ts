@@ -3,16 +3,11 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { parseDocument } from "yaml";
-import { unified } from "unified";
-import remarkParse from "remark-parse";
-import type { TaskLimits, TaskSpec } from "../protocol/index.js";
+import type { Research, TaskLimits, TaskSpec } from "../protocol/index.js";
 import { hash as sha } from "../util.js";
 import { parseWalltime } from "./walltime.js";
 import { parseResearchSpec, researchSpecPath } from "./spec.js";
 
-type Node = { type: string; value?: string; depth?: number; children?: Node[] };
-const text = (node: Node): string =>
-  node.value ?? (node.children ?? []).map(text).join(" ");
 const positiveInteger = new Set([
   "max_workers",
   "max_proposals",
@@ -51,7 +46,7 @@ export function parseTaskText(
     fail("frontmatter must be a mapping");
   const data = meta as Record<string, unknown>;
   for (const key of Object.keys(data))
-    if (!["repo", "base_branch", ...limitNames].includes(key))
+    if (!["repo", "base_branch", "title", ...limitNames].includes(key))
       fail(`unknown frontmatter field: ${key}`);
   if (
     typeof data.repo !== "string" ||
@@ -90,19 +85,11 @@ export function parseTaskText(
   }
   const markdown = source.slice(front[0].length);
   if (!markdown.trim()) fail("Markdown body is empty");
-  // Markdown headings are used for display only. Execution policy comes from JSON.
-  const nodes =
-    (unified().use(remarkParse).parse(markdown) as unknown as Node).children ??
-    [];
-  const title = nodes.find((n) => n.type === "heading" && n.depth === 1);
-  const goalIndex = nodes.findIndex(
-    (n) => n.type === "heading" && text(n) === "Goal",
-  );
-  const goalNodes: Node[] = [];
-  for (const node of nodes.slice(goalIndex + 1)) {
-    if (goalIndex < 0 || node.type === "heading") break;
-    goalNodes.push(node);
-  }
+  if (
+    data.title !== undefined &&
+    (typeof data.title !== "string" || !data.title.trim())
+  )
+    fail("title must be a nonempty string when provided");
   const contract = parseResearchSpec(specRaw, researchSpecPath(file));
   const spec: TaskSpec = {
     path: path.resolve(file),
@@ -119,8 +106,7 @@ export function parseTaskText(
     ),
     repo: path.resolve(data.repo),
     base_branch: data.base_branch,
-    title: title ? text(title) : path.basename(file),
-    goal: goalNodes.map(text).join("\n"),
+    title: typeof data.title === "string" ? data.title : path.basename(file),
     primary: contract.primary,
     auxiliary: contract.auxiliary,
     limits,
@@ -151,4 +137,41 @@ export async function parseTask(file: string): Promise<TaskSpec> {
     fail("repo must point to the Git repository root");
   task.repo = repo;
   return task;
+}
+
+/** The documents are the stored authority; this parsed view exists only in memory. */
+const parsedResearchTasks = new WeakMap<Research, TaskSpec>();
+export function researchTask(research: Research): TaskSpec {
+  let task = parsedResearchTasks.get(research);
+  if (
+    !task ||
+    task.raw !== research.research_instructions.content ||
+    task.path !== research.research_instructions.file_path ||
+    task.spec.raw !== research.research_specification.content ||
+    task.spec.path !== research.research_specification.file_path
+  ) {
+    task = parseTaskText(
+      research.research_instructions.content,
+      research.research_instructions.file_path,
+      research.research_specification.content,
+    );
+    task.spec.path = research.research_specification.file_path;
+    // Baseline's absolute directory was validated at start, after resolving repository aliases.
+    // Reuse that frozen location without depending on a still-existing source-file symlink.
+    if (research.baseline)
+      task.repo = path.dirname(research.baseline.directory);
+    parsedResearchTasks.set(research, task);
+  }
+  return task;
+}
+export function researchDocuments(
+  task: TaskSpec,
+): Pick<Research, "research_instructions" | "research_specification"> {
+  return {
+    research_instructions: { file_path: task.path, content: task.raw },
+    research_specification: {
+      file_path: task.spec.path,
+      content: task.spec.raw,
+    },
+  };
 }

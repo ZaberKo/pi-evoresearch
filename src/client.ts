@@ -1,8 +1,9 @@
+import { researchTask } from "./task/index.js";
 import type { SessionLogPage } from "./protocol/index.js";
 import { mkdir, realpath, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type {
   Research,
   Snapshot,
@@ -14,7 +15,8 @@ import {
   assertBaselineUnchanged,
   checkBaseline,
 } from "./evaluation/baseline.js";
-import { parseTask } from "./task/index.js";
+import { checkTooling } from "./evaluation/tooling.js";
+import { parseTask, researchDocuments } from "./task/index.js";
 import { resolveConfig, parseConfig } from "./config/index.js";
 import { ensureExclude, git, safePath } from "./git.js";
 import { atomicWrite, id, processIdentity, fail } from "./util.js";
@@ -32,7 +34,8 @@ export async function checkTask(path: string) {
   const task = await parseTask(resolve(path));
   await resolveConfig(task.repo, getAgentDir());
   const baseline = await checkBaseline(task);
-  return { ...task, baseline };
+  const tooling = await checkTooling(task.repo, baseline.commit);
+  return { ...task, baseline, tooling };
 }
 export function listResearches(): Research[] {
   const store = new Store(statePath());
@@ -63,15 +66,16 @@ function localAddress(address: string): URL {
 }
 async function running(research: Research): Promise<boolean> {
   if (
-    !research.address ||
-    !research.owner_pid ||
-    !research.owner_start ||
-    (await processIdentity(research.owner_pid)) !== research.owner_start
+    !research.api_address ||
+    !research.process_id ||
+    !research.process_start_identity ||
+    (await processIdentity(research.process_id)) !==
+      research.process_start_identity
   )
     return false;
   try {
-    localAddress(research.address);
-    const r = await fetch(research.address + "/api/meta", {
+    localAddress(research.api_address);
+    const r = await fetch(research.api_address + "/api/meta", {
       signal: AbortSignal.timeout(1500),
       redirect: "error",
     });
@@ -108,27 +112,8 @@ async function connect(
   }
   return {
     research,
-    address: research.address!,
+    address: research.api_address!,
     token: store.issueToken(researchId, "admin"),
-  };
-}
-function sharedConfig(
-  config: ResolvedConfig,
-  globalLimit: number,
-): ResolvedConfig {
-  return {
-    ...config,
-    global_limit: globalLimit,
-    effective: {
-      ...config.effective,
-      llm: {
-        ...config.effective.llm,
-        max_concurrent_requests: Math.min(
-          globalLimit,
-          config.research_limit ?? globalLimit,
-        ),
-      },
-    },
   };
 }
 export async function reserveResearchDirectory(
@@ -140,10 +125,7 @@ export async function reserveResearchDirectory(
     const researchId = nextId();
     if (!/^[a-z2-7]{12}$/.test(researchId))
       fail("Invalid generated research identity");
-    if (
-      store.db.prepare("SELECT id FROM researches WHERE id=?").get(researchId)
-    )
-      continue;
+    if (store.hasResearch(researchId)) continue;
     const directory = join(parent, researchId);
     try {
       await mkdir(directory, { recursive: false, mode: 0o700 });
@@ -158,16 +140,45 @@ export async function startResearch(
   defaults?: RoleConfig,
 ): Promise<Connection> {
   if (defaults) parseConfig({ roles: { researcher: defaults } });
-  const { baseline, ...task } = await checkTask(path);
+  const { baseline, tooling: _tooling, ...task } = await checkTask(path);
   const entry = fileURLToPath(
     new URL("../extensions/evoresearch.ts", import.meta.url),
   );
   const bridge = await probeChildBridgeDiscovery(task.repo, entry);
   if (!bridge.available)
     fail(bridge.reason ?? "Required pi-subagents bridge is not discoverable");
-  // Store explicit role choices separately from the live Pi selection.
-  const readConfig = await resolveConfig(task.repo, getAgentDir());
   await assertBaselineUnchanged(task, baseline.commit);
+  // Freeze Pi defaults separately from explicit role choices.
+  const readConfig = await resolveConfig(task.repo, getAgentDir());
+  const settings = SettingsManager.create(task.repo, getAgentDir());
+  const provider = settings.getDefaultProvider(),
+    model = settings.getDefaultModel();
+  const selectedModel =
+    defaults?.model ?? (provider && model ? provider + "/" + model : undefined);
+  const modelSeparator = selectedModel?.indexOf("/") ?? -1;
+  const modelThinking =
+    selectedModel && modelSeparator > 0
+      ? settings.getModelThinkingLevel(
+          selectedModel.slice(0, modelSeparator),
+          selectedModel.slice(modelSeparator + 1),
+        )
+      : undefined;
+  const piModelDefaults: RoleConfig = {
+    ...(selectedModel ? { model: selectedModel } : {}),
+    // Pi 0.85.1 resolves thinking as per-model → saved default → medium.
+    thinking:
+      defaults?.thinking ??
+      modelThinking ??
+      settings.getDefaultThinkingLevel() ??
+      "medium",
+  };
+  if (
+    !piModelDefaults.model &&
+    Object.values(readConfig.effective.roles).some((role) => !role.model)
+  )
+    fail(
+      "No Pi default model is selected. Select a model in Pi before /evoresearch start, save a Pi default for CLI start, or configure each role's model.",
+    );
   const store = new Store(statePath());
   let directory: string | undefined;
   try {
@@ -182,40 +193,33 @@ export async function startResearch(
     const researchId = reserved.research_id;
     directory = reserved.directory;
     await atomicWrite(join(directory, "task.md"), task.raw);
-    // createResearch owns the transaction; setup callback freezes input identity and
-    // initial shared policy in the same commit as the research_started event.
+    // Freeze input documents and configuration in the research_started transaction.
     const research: Research = {
       research_id: researchId,
       directory,
-      task,
+      ...researchDocuments(task),
       baseline,
-      config: readConfig,
-      ...(defaults ? { launch_defaults: structuredClone(defaults) } : {}),
+      config: {
+        ...readConfig,
+        pi_model_defaults: structuredClone(piModelDefaults),
+      },
       status: "running",
       pause_reason: null,
       created_at: Date.now(),
-      state_seq: 1,
-      accepted_proposals: 0,
-      researcher_epoch: 1,
+      state_version: 1,
+      worker_launches: 0,
+      researcher_generation: 1,
       researcher_session: null,
       researcher_status: "starting",
       limits: task.limits,
-      address: null,
+      api_address: null,
       instance_id: null,
-      owner_pid: null,
-      owner_start: null,
+      process_id: null,
+      process_start_identity: null,
       last_error: null,
     };
     try {
-      store.createResearch(research, () => {
-        store.db
-          .prepare("INSERT OR IGNORE INTO settings(key,data) VALUES(?,?)")
-          .run("llm_limit", JSON.stringify(readConfig.global_limit));
-        research.config = sharedConfig(
-          readConfig,
-          store.setting<number>("llm_limit")!,
-        );
-      });
+      store.createResearch(research);
     } catch (error) {
       await rm(directory, { recursive: true, force: true });
       throw error;
@@ -252,7 +256,7 @@ export async function connectResearch(
           if (
             (await realpath(
               (
-                await git(research.task.repo, [
+                await git(researchTask(research).repo, [
                   "rev-parse",
                   "--path-format=absolute",
                   "--git-common-dir",
@@ -352,49 +356,22 @@ function administrator(store: Store, connection: Connection) {
   )
     fail("An administrator connection is required", "forbidden");
 }
-/** Only model identifiers/thinking are shared; credentials remain in Pi. */
-export function syncPiDefaults(
-  connection: Connection,
-  defaults: RoleConfig,
-): void {
-  parseConfig({ roles: { researcher: defaults } });
+export async function reloadConfig(connection: Connection) {
   const store = new Store(statePath());
   try {
     administrator(store, connection);
     const research = store.getResearch(connection.research.research_id);
-    if (JSON.stringify(research.launch_defaults) === JSON.stringify(defaults))
-      return;
-    store.mutate(research.research_id, "pi_defaults_changed", (m) => {
-      m.research.launch_defaults = structuredClone(defaults);
-      return defaults;
+    const fromFiles = await resolveConfig(
+      researchTask(research).repo,
+      getAgentDir(),
+    );
+    return store.mutate(research.research_id, "config_reloaded", (m) => {
+      m.research.config = {
+        ...fromFiles,
+        pi_model_defaults: m.research.config.pi_model_defaults,
+      };
+      return m.research.config;
     });
-  } finally {
-    store.close();
-  }
-}
-export async function reloadConfig(connection: Connection, global = false) {
-  const store = new Store(statePath());
-  try {
-    administrator(store, connection);
-    const s = store.getResearch(connection.research.research_id),
-      fromFiles = await resolveConfig(s.task.repo, getAgentDir());
-    const limit = global
-      ? fromFiles.global_limit
-      : (store.setting<number>("llm_limit") ?? s.config.global_limit);
-    const config = sharedConfig(fromFiles, limit);
-    const changed = store.mutate(s.research_id, "config_reloaded", (m) => {
-      m.research.config = config;
-      if (global) store.setSetting("llm_limit", limit);
-      return config;
-    });
-    if (global)
-      for (const other of store.researches())
-        if (other.research_id !== s.research_id)
-          store.mutate(other.research_id, "shared_llm_limit_updated", (m) => {
-            m.research.config = sharedConfig(m.research.config, limit);
-            return { global_limit: limit };
-          });
-    return changed;
   } finally {
     store.close();
   }

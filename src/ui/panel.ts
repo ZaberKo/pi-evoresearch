@@ -156,7 +156,7 @@ export class ResearchPanel implements Component {
             "Reviewer · " +
             r.worker_id +
             " · " +
-            r.verdict +
+            "Review" +
             " · " +
             r.review_id,
         })),
@@ -177,7 +177,7 @@ export class ResearchPanel implements Component {
         ? buildContextEntries(branch)
         : branch) as unknown as NativeEntry[],
     );
-    this.sessionPath = this.live.sessionRef().path;
+    this.sessionPath = this.live.sessionRef().file_path;
     this.systemPrompt = this.live.session.systemPrompt;
   }
   private connectLive(target: string | null) {
@@ -306,7 +306,7 @@ export class ResearchPanel implements Component {
             this.conversation?.dispose();
             this.conversation = new ConversationView(
               this.tui,
-              data.workers.find((w) => w.worker_id === target)?.worktree ??
+              data.workers.find((w) => w.worker_id === target)?.worktree_path ??
                 data.research.directory,
               {},
               this.contextView,
@@ -423,7 +423,7 @@ export class ResearchPanel implements Component {
     if (this.filter) {
       for (const worker of all)
         if (
-          (worker.worker_id + " " + worker.assignment)
+          (worker.worker_id + " " + worker.assignment.content)
             .toLowerCase()
             .includes(this.filter.toLowerCase())
         ) {
@@ -661,7 +661,10 @@ export class ResearchPanel implements Component {
       return [
         ...workers.map(
           (w) =>
-            w.worker_id + " · " + w.status + (w.error ? " · " + w.error : ""),
+            w.worker_id +
+            " · " +
+            w.status +
+            (w.last_error?.message ? " · " + w.last_error?.message : ""),
         ),
         "",
         ...this.data.evaluations.map(
@@ -691,9 +694,7 @@ export class ResearchPanel implements Component {
       );
     return new Markdown(
       "## Pi defaults for unconfigured fields\n\n" +
-        JSON.stringify(research.launch_defaults ?? {}, null, 2) +
-        "\n\n## Actual role models\n\n" +
-        JSON.stringify(research.role_models ?? {}, null, 2) +
+        JSON.stringify(research.config.pi_model_defaults, null, 2) +
         "\n\n## Task limits\n\n" +
         JSON.stringify(research.limits, null, 2) +
         "\n\n## Framework configuration\n\n" +
@@ -707,7 +708,7 @@ export class ResearchPanel implements Component {
     const heading =
       this.theme.fg("accent", "evoresearch") +
       " · " +
-      (this.data?.research.task.title ?? this.connection.research.research_id);
+      (this.data?.task.title ?? this.connection.research.research_id);
     const tabs = TABS.map((tab, i) =>
       i === this.tab
         ? this.theme.fg("accent", "[" + (i + 1) + " " + tab + "]")

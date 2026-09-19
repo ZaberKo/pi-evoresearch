@@ -1,47 +1,168 @@
-# 上下文、compact 与刷新
+# 三个 Agent 的上下文、compact 与 refresh
 
-三个角色使用 Pi 原生 JSONL。compact 追加摘要记录并改变后续上下文选择，不删除先前历史；框架无需另建会话镜像。
+[文档目录](README.md) · [角色调用关系](ARCHITECTURE.md) · [工具](TOOLS.md)
 
-## Prompt 来源
+三个角色分别持有 Pi 原生会话。这里区分三件事：system prompt 的规则、初始化带入的历史和任务信息、运行中新增的消息。数据库里存有某份数据，不代表程序会把它全部放进每个 Agent 的上下文。
 
-英文角色规则在 `src/roles/instructions/researcher.md`、`worker.md`、`reviewer.md`，构建时复制到 `dist`，追加到 Pi 基础 system prompt（Pi 内置工具、pi-subagents `Agent` 工具的说明和使用指引仍由 Pi 自身注入，角色规则只描述本扩展新增或改变的工具）。Explore 指引在同目录的 `explore.md`，用于研究内的 Subagent。任务原文、spec、目录路径（Researcher 的仓库根、baseline 记录、Worker worktree 布局；Worker/Reviewer 的 worktree 与记录目录）作为首条消息进入对话，见 `src/roles/prompts.ts`。
+## 公共基础
 
-初始化消息提供冻结的 `research.md` 与 `research_spec.json` 原文，以及当前 proposal、代码位置和证据引用。task 与 spec 冲突时 Agent 应报告，不自行改写契约。压缩提示由上下文实现管理，不与角色职责混在一起。
+每个角色通过 Pi ResourceLoader 加载目标项目和用户启用的扩展、skills、模板和 provider。资源发现以任务仓库为根，执行 cwd 则按角色选择。Pi 构建基础 system prompt 和工具说明，框架追加对应的英文角色规则：
 
-## Researcher
+- [researcher.md](../../src/roles/instructions/researcher.md)
+- [worker.md](../../src/roles/instructions/worker.md)
+- [reviewer.md](../../src/roles/instructions/reviewer.md)
 
-Researcher 的阈值触发、手动 `/compact` 和上下文溢出都使用同一特殊策略：
+角色 Markdown 规则是静态文件。Researcher 的文件树使用默认文件名；真实绝对路径和自定义任务文件名通过消息或 summary 提供，不由程序拼入角色规则文件。
 
-1. 保留近期原始消息及完整工具交互。
-2. 对较早的研究讨论生成摘要，区分实测观察、判断和未验证建议。
-3. 直接附上冻结的任务文件及程序生成的研究事实，避免让摘要模型重新编造 Schema、方向、指标或 Worker 身份。
+原生会话中可见的 custom message 在发送给模型时转换为 user 消息；这并不是来自真人的新指令。其框架来源、Worker 身份和消息内容会明确说明。工具结果仍是与 tool call 对应的原生 tool result。
 
-事实来自一次固定 `state_seq` 的快照，包含 baseline、全部在途 Worker、最近创建的 30 个已完成 Worker，以及待处理消息。Worker 条目保留父代、状态、指标、commit 与报告引用；更早或其他终态的记录通过查询工具查阅，完整日志不全部塞入上下文。
+## 初始化一览
 
-实现通过 Pi `session_before_compact` 返回摘要，沿用原生保留边界和 CompactionEntry。主动压缩等当前工具操作完成，不通过 `session.compact()` 中断长 shell。模型请求和摘要都受 LLMScheduler 限制；预算配置见[配置](CONFIGURATION.md)。
+下表描述框架主动放入的上下文；Agent 后续自行读文件产生的工具结果不在此表内。
 
-## Worker
+| 会话                            | 继承的历史                                                        | 当前任务信息                                                                                     | 自动附加数据库事实                    |
+| ------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------- |
+| 首次 Researcher                 | 无                                                                | 任务 Markdown/spec 路径及用途、仓库根、Research 目录                                             | 无 Worker 表、无任务全文              |
+| 从 baseline 创建的 Worker       | 无父会话                                                          | 冻结 Markdown/spec 全文、assignment 全文、身份、父提交和工作/记录目录                            | Worker 初始化使用的 `facts()`，见下文 |
+| 从已完成 Worker 创建的子 Worker | 父 Worker 当前保留上下文的摘要；不保留父对话尾部                  | 与 baseline Worker 相同                                                                          | `facts()`                             |
+| Reviewer                        | 派发时 Researcher 的较早讨论摘要 + 近期原文，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息、实际 diff、新文件列表、同一 candidate commit 的既有反馈 | 不附研究状态总表或 inbox              |
+| refresh 后的 Researcher         | 全部旧保留上下文的摘要；不复制旧对话尾部                          | 路径说明在共享 summary 中                                                                        | 当前尚未结束的 Worker 简表            |
 
-子 Worker 从已完成父 Worker 的固定 session/leaf 建立自己的原生会话，执行新 proposal 前必须做一次继承专用 compact。它保留父实现和结果证据，说明父 proposal 已结束，再加入当前任务。
+runner 还会发出开始或继续该角色工作的短指令。已有会话恢复时直接使用记录的会话，不重复做首次初始化。
 
-从 baseline 开始时没有父会话，直接使用任务与 assignment 初始化。此后 Worker 使用普通 Pi compact，包括用户插件正常参与的压缩流程；不暴露手动 `/evoresearch compact <worker-id>`。
+## Researcher 首次启动
 
-## Reviewer
+首次会话没有历史摘要，也不自动展开 `research.md`、`research_spec.json` 或 baseline 全文。初始化消息形如：
 
-`launch_worker` 只固定 Researcher 的历史位置、proposal、状态序号和配置，不提前调用摘要模型。Worker 实现后调用 `request_review()`，此时才创建 Reviewer。
+```text
+Research instructions: /project/research.md — 读取研究目标和约束
+Research specification: /project/research_spec.json — 读取 Schema 和方向
+Repository root: /project
+Research directory: /project/.evoresearch/researches/<research-id>
+```
 
-Reviewer 从派发前最后一个完整交互边界构建上下文，首次整理复用 Researcher 的事实保护与近期原文保留策略，再加入当前审查任务。它不读取 Researcher 后来的聊天，也不把 Worker 的自述当成正确性证明。待审工作区可以尚未提交；Review 绑定实际内容指纹。
+system prompt 要求 Researcher 先读任务 Markdown 和 spec，再开始研究。文件名可自定义；消息中的实际路径用于定位文件。baseline 和已完成 Worker 的证据通过文件或查询工具按需读取。
 
-Reviewer 后续使用普通 Pi compact。它的会话是本次审查的运行记录，不是派发时的备份。
+## Researcher 的共享 summary
 
-## Refresh 与恢复
+Researcher 的 compact 与 refresh 使用同一个 `researcherSummary()`。结果包含：
 
-`refresh_researcher(handoff_path)` 从冻结任务、最新持久状态和交接 Markdown 创建新 Researcher。它不携带旧聊天尾部，也不算 compact；材料超出输入预算时返回错误，要求整理交接文件。Worker 和 Reviewer 继续运行。
+1. **模型生成的研究讨论摘要**：保留假设、决策、实测观察、证据引用和未解决问题；精简重复日志、大量工具 JSON 和过时状态。
+2. **程序附加的文件引用**：任务 Markdown、spec 的路径与用途，以及仓库根和 Research 目录；存在交接文件时附其路径与读取说明，不加载这些文件全文。
+3. **程序根据当前 SQLite 状态生成的在途 Worker 数组**：
 
-Researcher 失联且没有完成或失败记录时，Supervisor 从持久状态建立新 epoch，保留旧会话可查，不重放未闭合工具。已明确记录为 failed 的 Researcher 不会自动循环重试。用户修正原因后用 `resume` 请求重建：等待旧角色收尾才更换 epoch，旧会话保留供查阅，迟到回调不能覆盖新角色。失败时不带文件的 `resume` 只重建角色，预算耗尽也可用，不解除已有暂停；角色就绪后再次 `resume` 才恢复派发。带任务文件时则明确应用限制并恢复派发，继续执行预算检查。整个 Pi 退出后的恢复见[存储](STORAGE.md#退出与恢复)。
+```json
+[
+  {
+    "worker_id": "worker-a",
+    "description": "探索重复计算的复用",
+    "status": "running"
+  },
+  {
+    "worker_id": "worker-b",
+    "description": "比较另一种批处理策略",
+    "status": "queued"
+  }
+]
+```
 
-## 查看记录
+包括 queued/running/reviewing/evaluating；排除 completed/failed/needs_decision。这里不附完整 assignment、结果、全部历史 Worker 或 inbox。数组在摘要生成后读取当前快照构造，不要求摘要模型重写 Worker 状态。
 
-TUI 的 F9、Dashboard 的 Session history / Retained context 可切换原始历史和压缩后保留的上下文，支持分页。基础 system prompt 也可查看；缺失记录会明确显示，不拿当前 prompt 代替历史。
+摘要可以保留历史实验中有意义的结论和证据引用；“不附结果总表”并不等于删除研究已经获得的知识。
 
-该视图不包含每次请求前插件临时变换后的完整 API payload。人工操作与 queue/steer 的用法见[使用指南](USAGE.md#3-使用-tui)。
+### compact：同一会话保留近期对话
+
+```text
+角色 system prompt
+共享 summary：较早讨论摘要 + 文件引用 + 在途 Worker
+Pi 保留边界之后的近期原始对话及工具结果
+后续新消息
+```
+
+手动 `/compact`、自动阈值触发和溢出压缩都走 Researcher 的 `session_before_compact` 扩展。Pi 决定保留边界；程序总结待压缩消息及跨边界的 turn prefix，并把已有 summary 一起提供给模型。原始 JSONL 历史不删除。
+
+手动入口等待会话和辅助任务交付结束，不用 compact 中断正在运行的工具。摘要为空、生成失败或附加内容与近期对话无法放入实际模型窗口时，本次定制压缩取消并记录诊断，不退回一个遗漏这些内容的通用摘要。
+
+### refresh：新会话只继承 summary
+
+```text
+角色 system prompt
+共享 summary：全部旧保留上下文摘要 + 文件引用 + 在途 Worker
+后续正常消息
+```
+
+具体顺序：
+
+1. Researcher 调用 `refresh_researcher({handoff})`，函数覆盖写入 Research 目录的 `researcher_handoff.md`，只保留这一份文件。
+2. 旧会话使用 Pi 的 `shouldStopAfterTurn`，在本批全部工具结果返回后停止继续生成；runner 保存最终会话引用。
+3. Supervisor 等旧角色清理完成，增加 `researcher_generation`，为新会话保留固定摘要来源。
+4. 新 Researcher 使用全部旧保留上下文生成共享 summary。已经 compact 的历史以旧摘要参与；未压缩的旧消息全部参与。
+5. 新 JSONL 会话记录摘要，不复制旧 assistant/user/tool 消息。handoff 只作为文件路径和说明附在 summary 中，不再把正文作为另一条 inbox 消息投递。
+
+refresh 不等待 Worker，也不重启它们。尚未交付的完成结果由新 Researcher 通过正常 inbox 流程接收。创建新会话没有额外的初始长度拒绝门槛；后续上下文压力仍交给 Pi 的压缩流程。
+
+## Worker：继承实现背景
+
+### 从 baseline 开始
+
+没有父 Worker 会话。初始任务消息包含冻结 Markdown/spec 全文、assignment 全文、Worker ID、worktree/branch、`parent_commit` 和实验记录目录说明。
+
+### 从已完成父 Worker 开始
+
+以父 Worker 的固定 `SessionRef` 建立原生子会话，验证来源身份、分支内容和工具交互闭合。首次运行前执行一次专用继承 compact：总结父实现、实验、调试发现、证据路径和不确定性，明确当前是新 assignment；不保留父对话尾部。随后附当前任务消息。
+
+当前 Worker 初始化还使用 `facts()`：它包含研究 ID/状态/限制/baseline、所有在途 Worker、按创建顺序最近的最多 30 个 completed Worker，以及未确认消息等。子 Worker 的继承摘要和任务消息都使用这一事实来源。这是 Worker 当前实现，不是 Researcher 精简 summary 的组成部分。
+
+Worker 首次继承使用 `context.worker_inheritance.summary_tokens`。此后使用 Pi 普通 compact，包括用户插件正常参与的流程；框架没有手动压缩指定 Worker 的命令。
+
+## Reviewer：继承派发意图
+
+### 固定派发会话
+
+`launch_worker` 记录 `researcher_session_snapshot`。它指向发起本次派发的 assistant 消息；待这条消息的全部 tool call 都有真实返回后，程序将引用固定到该完整批次的结束位置。
+
+因此 Reviewer 能看到“Researcher 为什么这样派发”和实际返回的 Worker ID，不会只继承到派发前。若同一回复派发多个 Worker，它们可以共享同一个完整工具批次边界。未形成完整边界时，创建 Reviewer 会等待；来源已经失败且缺少结果时明确报错，不伪造 tool result。
+
+### 构造本次审查上下文
+
+Worker 调用 `request_review()` 时才创建 Reviewer。程序读取固定的 Researcher 会话，将更早讨论摘要化，保留近期原文，并强制保留最后派发 assistant 消息及其工具结果。然后追加本次审查任务：
+
+- Worker ID、worktree、父提交、请求审查时的 HEAD。
+- 当前 assignment 全文。
+- 相对父提交的实际工作区 diff，包括未提交的受跟踪文件修改。
+- 未跟踪的新文件列表，供 Reviewer 自己读取。
+- 数据库中同一 candidate commit 的已有审查反馈。
+
+Reviewer 不继承 Worker 的整段实现对话，也不读取 Researcher 派发之后的新对话。不会额外注入研究状态总表、待处理通知或冻结任务全文；任务规则来自其继承背景及按需读文件。构造审查任务所需的 assignment、身份和既有 Review 仍会从记录中取得，“不注入研究状态”不等于完全不用数据库。
+
+首次整理使用 Researcher 的摘要/近期原文预算。最后派发批次完整性优先于近期 token 目标。之后的 Reviewer 压缩是 Pi 普通 compact，不再使用 Researcher 的定制摘要。
+
+## 通知如何进入上下文
+
+### Worker 完成通知
+
+`WorkerInbox` 的设计是“提前排一个唤醒，消费时确定内容”：
+
+1. runner 轮询 SQLite inbox，发现 `kind=result` 且未交付的记录。
+2. 只排入一个 `deliverAs: followUp` 的唤醒。Researcher 忙时，它等待 Agent 原本要结束本轮工作的时机，不是每执行完一个工具就插入。
+3. Pi 真正消费该唤醒时，通过 `message_end` 扩展重新读取所有待交付完成消息，固定本批 ID。
+4. 从每个 Worker 的 `final_commit` 读取报告，合并为一条 `evoresearch-inbox` custom message。模型看到一条 user 消息，包含批次说明及所有 Worker 的结果与报告全文。
+5. 原生会话持久化后，逐条确认这些 inbox ID。之后才完成的 Worker 留待下一批。
+
+不会全局设置 `followUpMode: all`。其他来源的 follow-up、人工 queue/steer 保持 Pi 的正常行为。这里的确认表示“消息已持久写入会话”，不是证明模型已正确理解报告；不承诺模型层面的 exactly-once 执行。
+
+### 其他消息与 Subagent
+
+人工 queue 消息走 follow-up，steer 按 Pi 的边界进入当前工作；不会强杀 shell。失败、预算等非 result 通知按其记录的 mode 单独投递，不自动混入完成报告批次。
+
+pi-subagents 的后台结果仍按上游通知机制交回调用角色。它们不经过正式 Worker 的批量报告收件流程。详见 [SUBAGENTS.md](SUBAGENTS.md)。
+
+## 历史、恢复与查看
+
+`SessionRef` 保存原生 JSONL 路径、session ID、leaf ID、branch hash；它是定位引用，不是完整对话副本。compact 改变后续选取的上下文，refresh 创建新会话，旧文件仍保留。
+
+TUI F9 和 Dashboard 的 History / Retained context 可分别查看原始历史和按 Pi 规则重建的保留上下文。基础 system prompt 另存为原生 custom entry；界面不是每次 API 请求的完整抓包，用户插件临时改写的最终 payload 没有全部记录。
+
+refresh 是主动的正常交接。失败重建、进程失联及重新 attach 的路径另见 [STORAGE.md](STORAGE.md#退出与恢复)，不要把恢复新会话一概理解为执行了 refresh 摘要。
+
+实现：[prompts.ts](../../src/roles/prompts.ts)、[context.ts](../../src/pi/context.ts)、[session.ts](../../src/pi/session.ts)、[runner](../../src/runner/main.ts)、[worker-inbox.ts](../../src/runner/worker-inbox.ts)。

@@ -1,5 +1,7 @@
 # TUI 与 Dashboard 架构
 
+[文档入口](README.md) · [数据设计](DATABASE.md) · [上下文与历史](CONTEXT.md)
+
 操作步骤和按键见[使用指南](USAGE.md)。本页说明界面数据的含义、实现方式和边界。
 
 ## 演化树
@@ -8,7 +10,7 @@
 
 树深表示继承次数，不表示执行时间；同层 Worker 不必一起完成。Worker 修复或增加 run 不新增节点。界面提供搜索、折叠、状态筛选和详情；选择一个节点不会改变 Researcher 的派发策略。
 
-Worker 状态与结果优劣分开：审查通过只表示可以测量，completed 表示结果已正式接受。未完成结果不参加排名；baseline 参与比较但不增加已完成 Worker 数。分数变差仍可完成并作为父代。
+Worker 状态与结果优劣分开：审查反馈供 Worker 判断和修复，completed 表示结果已正式接受。未完成结果不参加排名；baseline 参与比较但不增加已完成 Worker 数。分数变差仍可完成并作为父代。
 
 实时视图用 “Waiting for experiment”（TUI：waiting for experiment）区分等待执行与正在运行实验，不额外增加 Worker 生命周期状态。等待队列属于实时信息，不混入历史时点。
 
@@ -28,6 +30,14 @@ Dashboard 提供：
 PF 始终按全部 primary 计算，勾选只改变显示。PF 不负责判断任务正文中的其他接受条件；各目标历史最优值也可能来自不同 Worker，不能当成一个实际方案。
 
 归一化范围在当前视图中保持稳定，避免新结果使旧线条不断移动。超范围值会被标记，可用 **Reset ranges** 重新计算；刚启动只有 baseline 时范围尤其有限。图表不按雷达面积评分，也不计算超体积等汇总分数。
+
+## 研究说明与 Markdown 文档
+
+研究显示名取任务 YAML 的 `title`，省略时使用文件名。Worker 列表使用 `launch_worker` 单独提交的 `description`；程序不解析 Markdown 标题或 Goal 来生成这些名称。
+
+Dashboard 的 Research instructions 展示完整研究 Markdown；assignment、report 和审查反馈也以文档阅读。网页通过 `react-markdown` 和 `remark-gfm` 渲染标题、列表、表格和代码块，不把正文拆成一组由关键词推断的字段。
+
+Agent 查询工具另有目的：列表只返回 ID、description 和 result；单个 Worker 详情提供 assignment/report 路径，Agent 按需读取全文。数据库中保留 Markdown 全文，与工具只返回路径并不矛盾。详见[工具参考](TOOLS.md)。
 
 ## TUI 与 Pi 的关系
 
@@ -56,3 +66,5 @@ TUI 与 Dashboard 都可查看 Researcher、Worker 和每次 Reviewer 的历史�
 这面向可信本机使用，不是多用户远程部署方案；同一系统用户本就可以读取本机状态与文件。正常 dashboard 与开发 Vite 的来源处理不同，开发连接方式见[开发指南](DEVELOPMENT.md)。
 
 页面目前读取完整状态快照，历史状态从事件重建。尚无超大种群按需加载或吞吐保证；性能范围以[测试](TESTING.md)为准。
+
+实现入口：[panel.ts](../../src/ui/panel.ts)、[population.ts](../../src/ui/population.ts)、[App.tsx](../../web/src/App.tsx)、[MarkdownDocument.tsx](../../web/src/MarkdownDocument.tsx)、[session-log.ts](../../src/server/session-log.ts)。

@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fileSystem from "node:fs/promises";
@@ -55,33 +57,42 @@ function fixture(
     baseline: baselineFixture(root),
     research_id: "research",
     directory: root,
-    task,
+    ...researchFixtureDocuments(task),
     config: mergeConfig(),
     status: "running",
     pause_reason: null,
     created_at: 1,
-    state_seq: 0,
-    accepted_proposals: 0,
-    researcher_epoch: 1,
+    state_version: 0,
+    worker_launches: 0,
+    researcher_generation: 1,
     researcher_session: null,
     researcher_status: "idle",
     limits,
-    address: null,
+    api_address: null,
     instance_id: "instance",
-    owner_pid: null,
-    owner_start: null,
+    process_id: null,
+    process_start_identity: null,
     last_error: null,
   };
   store.createResearch(research);
   const worker = {
     worker_id: "worker",
     research_id: "research",
-    worktree: root,
+    worktree_path: root,
+    experiment_path: resolve(root, "evo-worker"),
+    parent_worker_id: null,
+    status: "running",
+    created_at: 1,
+    finished_at: null,
   } as Worker;
+  store.mutate("research", "worker_created", (m) =>
+    store.saveWorker(m, worker),
+  );
   mkdirSync(join(root, "evo-worker"));
   const outputDirectory = join(root, "evo-worker", "run-1");
   const evaluation = {
     evaluation_id: "evaluation",
+    run_number: 1,
     worker_id: "worker",
     research_id: "research",
     output_directory: outputDirectory,
@@ -247,6 +258,60 @@ describe("ordinary bash with durable full-experiment registration", () => {
       operations.exec("printf never", root, { onData() {} }),
     ).rejects.toThrow("filesystem capacity");
     expect(methods).toEqual(["begin_evaluation"]);
+  });
+
+  it("warns about missing and extra directories but starts the SQLite-assigned run in a precreated directory", async () => {
+    const { root, operations, store, evaluation } = fixture();
+    evaluation.run_number = 3;
+    evaluation.output_directory = join(root, "evo-worker", "run-3");
+    evaluation.log_path = join(evaluation.output_directory, "execution.log");
+    for (const number of [1, 2])
+      store.mutate("research", "prior_run", (m) => {
+        store.saveEvaluation(m, {
+          ...evaluation,
+          evaluation_id: "prior-" + number,
+          run_number: number,
+          output_directory: join(root, "evo-worker", "run-" + number),
+          status: "failed",
+        });
+      });
+    await fileSystem.mkdir(join(root, "evo-worker", "run-2"));
+    await fileSystem.mkdir(join(root, "evo-worker", "run-99"));
+    let text = "";
+    await expect(
+      operations.exec(
+        "test -d evo-worker/run-3 && test -f evo-worker/run-3/execution.log && printf measured",
+        root,
+        {
+          onData: (chunk) => {
+            text += chunk;
+          },
+        },
+      ),
+    ).resolves.toEqual({ exitCode: 0 });
+    expect(text).toContain("[warning]");
+    expect(text).toContain("missing: run-1; unexpected: run-99");
+    expect(text).toContain("this execution uses run-3");
+    expect(text).toContain("measured");
+    expect(readFileSync(evaluation.log_path, "utf8")).toBe(text);
+    expect(existsSync(join(root, "evo-worker", "run-1"))).toBe(false);
+    expect(existsSync(join(root, "evo-worker", "run-99"))).toBe(true);
+  });
+
+  it("preserves an occupied target directory and explains how to retry", async () => {
+    const { root, operations, evaluation, methods } = fixture();
+    await fileSystem.mkdir(evaluation.output_directory);
+    const evidence = join(evaluation.output_directory, "metrics.json");
+    await fileSystem.writeFile(evidence, "original evidence");
+    await expect(
+      operations.exec(
+        "printf overwritten > evo-worker/run-1/metrics.json",
+        root,
+        { onData() {} },
+      ),
+    ).rejects.toThrow("existing evidence was not overwritten");
+    expect(readFileSync(evidence, "utf8")).toBe("original evidence");
+    expect(methods).not.toContain("evaluation_process");
   });
 
   it("never classifies ordinary commands by their text", async () => {

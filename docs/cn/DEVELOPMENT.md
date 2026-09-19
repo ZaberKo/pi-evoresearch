@@ -1,6 +1,8 @@
 # 安装、更新与开发
 
-日常使用见[使用指南](USAGE.md)。本项目需要 Node.js 22.19+、Git、pnpm，以及已配置模型的 Pi；JavaScript/TypeScript 开发统一使用 pnpm。
+[文档入口](README.md) · [架构与代码导航](ARCHITECTURE.md) · [测试](TESTING.md)
+
+日常使用见[使用指南](USAGE.md)。本项目需要 Node.js 22.19+、Git、Git LFS、pnpm，以及已配置模型的 Pi；JavaScript/TypeScript 开发统一使用 pnpm。
 
 ## 本地安装
 
@@ -20,21 +22,21 @@ Pi 不需要单独开启开发者模式，本地安装直接引用该目录，�
 
 若资源缺失：用 `pi list` 检查安装目录、`pi config` 检查资源是否启用，确认构建生成了 `dist/host.js`，查看 Pi 的加载错误。项目安装可能需要按 Pi 提示信任项目。
 
-包内 skill 在 `skills/prepare-evoresearch/SKILL.md`，由 `package.json` 的 `pi.skills` 声明；不是放进 extensions。用户独立 skill 的路径才是 `.pi/skills/` 或 `~/.pi/agent/skills/`。Pi 的公开说明见[本地包](https://github.com/earendil-works/pi/blob/v0.85.1/packages/coding-agent/docs/packages.md#local-paths)和[扩展](https://github.com/earendil-works/pi/blob/v0.85.1/packages/coding-agent/docs/extensions.md)。
+包内包含 [prepare-evoresearch](../../skills/prepare-evoresearch/SKILL.md) 和 [create-evoresearch-domain](../../skills/create-evoresearch-domain/SKILL.md)，分别用于准备具体研究和编写领域准备指南。它们由 `package.json` 的 `pi.skills` 声明；不是放进 extensions。用户独立 skill 的路径才是 `.pi/skills/` 或 `~/.pi/agent/skills/`。Pi 的公开说明见[本地包](https://github.com/earendil-works/pi/blob/v0.85.1/packages/coding-agent/docs/packages.md#local-paths)和[扩展](https://github.com/earendil-works/pi/blob/v0.85.1/packages/coding-agent/docs/extensions.md)。
 
 ## 命令含义
 
-| 命令 | 做什么 |
-|---|---|
-| `pnpm install` | 安装依赖；已有锁文件的可复现安装用 `--frozen-lockfile` |
-| `pnpm build:runtime` | 编译扩展后端 TypeScript，并复制英文角色 prompt；执行一次后结束，不监控文件 |
-| `pnpm build:web` | 构建浏览器页面到 `dist/web`；执行一次后结束 |
-| `pnpm build` | 顺序构建 runtime 和 web |
-| `pnpm dev:fixtures` | 同时启动临时演示 API 和 Vite，脱离 Pi 开发网页，不调用模型 |
-| `pnpm dev:web` | 仅启动 Vite，用于连接已有研究 API |
-| `pnpm check` | 检查运行时与网页 TypeScript |
-| `pnpm test` / `test:ui` / `test:browser` | 核心、图表单元、浏览器测试；范围见[测试](TESTING.md) |
-| `pnpm check:pack` | 构建打包并在干净 pnpm 项目验证安装与资源发现 |
+| 命令                                     | 做什么                                                                     |
+| ---------------------------------------- | -------------------------------------------------------------------------- |
+| `pnpm install`                           | 安装依赖；已有锁文件的可复现安装用 `--frozen-lockfile`                     |
+| `pnpm build:runtime`                     | 编译扩展后端 TypeScript，并复制英文角色 prompt；执行一次后结束，不监控文件 |
+| `pnpm build:web`                         | 构建浏览器页面到 `dist/web`；执行一次后结束                                |
+| `pnpm build`                             | 顺序构建 runtime 和 web                                                    |
+| `pnpm dev:fixtures`                      | 同时启动临时演示 API 和 Vite，脱离 Pi 开发网页，不调用模型                 |
+| `pnpm dev:web`                           | 仅启动 Vite，用于连接已有研究 API                                          |
+| `pnpm check`                             | 检查运行时与网页 TypeScript                                                |
+| `pnpm test` / `test:ui` / `test:browser` | 核心、图表单元、浏览器测试；范围见[测试](TESTING.md)                       |
+| `pnpm check:pack`                        | 构建打包并在干净 pnpm 项目验证安装与资源发现                               |
 
 命令名中的 `:runtime`、`:web` 只是 scripts 的命名，分别表示 Pi 中运行的部分和浏览器部分。
 

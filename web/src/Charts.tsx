@@ -37,7 +37,7 @@ export function Results({
   snapshot: Snapshot;
   onSelect: (id: string) => void;
 }) {
-  const objectives = snapshot.research.task.primary;
+  const objectives = snapshot.task.primary;
   const measured = useMemo(() => resultPoints(snapshot), [snapshot]);
   const pf = useMemo(() => frontier(measured, objectives), [snapshot]);
   const [axis, setAxis] = useState<"elapsed" | "count">("elapsed");
@@ -152,7 +152,7 @@ export function Results({
               <button key={w.id} onClick={() => onSelect(w.id)}>
                 <code>{w.id}</code>
                 <strong>
-                  {display(w.metrics?.primary[objectives[0]?.key ?? ""])}
+                  {display(w.result?.primary[objectives[0]?.key ?? ""])}
                 </strong>
               </button>
             ))}
@@ -228,7 +228,7 @@ function Progress({
   axis: "elapsed" | "count";
   onSelect: (id: string) => void;
 }) {
-  const values = workers.map((w) => w.metrics!.primary[o.key]!);
+  const values = workers.map((w) => w.result!.primary[o.key]!);
   let low = Math.min(...values),
     high = Math.max(...values);
   const span = high - low || Math.abs(high) * 0.1 || 1;
@@ -356,8 +356,8 @@ function Scatter({
   const outside = (w: ResultPoint) =>
     [x, y].some(
       (o) =>
-        w.metrics!.primary[o.key]! < range[o.key]![0] ||
-        w.metrics!.primary[o.key]! > range[o.key]![1],
+        w.result!.primary[o.key]! < range[o.key]![0] ||
+        w.result!.primary[o.key]! > range[o.key]![1],
     );
   const ids = new Set(pf.map((w) => w.id));
   return (
@@ -396,8 +396,8 @@ function Scatter({
                 : "#6b7783",
             opacity: ids.has(w.id) ? 1 : 0.6,
           }}
-          cx={sx(w.metrics!.primary[x.key]!)}
-          cy={sy(w.metrics!.primary[y.key]!)}
+          cx={sx(w.result!.primary[x.key]!)}
+          cy={sy(w.result!.primary[y.key]!)}
           r={ids.has(w.id) ? 6 : 4}
           onClick={() => onSelect(w.id)}
           onKeyDown={(e) => {
@@ -409,11 +409,11 @@ function Scatter({
               "\n" +
               x.key +
               ": " +
-              display(w.metrics!.primary[x.key]) +
+              display(w.result!.primary[x.key]) +
               "\n" +
               y.key +
               ": " +
-              display(w.metrics!.primary[y.key]) +
+              display(w.result!.primary[y.key]) +
               (ids.has(w.id) ? "\nPareto frontier" : "") +
               (outside(w) ? "\nOutside fixed range" : "")}
           </title>

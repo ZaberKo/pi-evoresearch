@@ -1,3 +1,5 @@
+import { experimentRelativePath } from "../worker-paths.js";
+import { researchTask } from "../task/index.js";
 import { readMetrics } from "../evaluation/metrics.js";
 import { validateResult } from "../evaluation/result.js";
 import { parseReviewResult } from "../roles/review.js";
@@ -5,16 +7,17 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   Worker,
+  WorkerError,
   InboxMessage,
   SessionRef,
-  DispatchSource,
   Review,
   Evaluation,
   Metrics,
+  ExperimentResult,
 } from "../protocol/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { Store, type Mutation } from "../store/index.js";
-import { id, hash, fail, errorMessage } from "../util.js";
+import { id, hash, fail, errorMessage, atomicWrite } from "../util.js";
 import { safePath, git, validateCandidate, committedRecord } from "../git.js";
 import {
   executionProcessState,
@@ -25,13 +28,12 @@ import { paretoFront, resultPoints } from "../domain/frontier.js";
 export interface CompletionRecord {
   worker_id: string;
   branch: string;
-  worktree: string;
-  record_directory: string;
+  worktree_path: string;
+  experiment_path: string;
   final_commit: string;
   report_path: string;
   result_path: string;
-  selected_runs: number[];
-  metrics: Metrics;
+  result: ExperimentResult;
 }
 export interface Actor {
   role: "researcher" | "worker" | "reviewer";
@@ -99,7 +101,7 @@ export class ResearchService {
       const old = this.store.watermarkedSession(
         this.researchId,
         target,
-        this.research().state_seq,
+        this.research().state_version,
       );
       // Finished logs are sealed by finishEvaluation. Recovery only fills a
       // missing boundary, never reinterprets an already sealed historical log.
@@ -122,7 +124,7 @@ export class ResearchService {
           this.store.watermark(
             this.researchId,
             target,
-            m.research.state_seq + 1,
+            m.research.state_version + 1,
             evaluation.log_path,
             bytes,
           );
@@ -160,12 +162,19 @@ export class ResearchService {
     workerId: string,
     error: string,
     status: "failed" | "needs_decision" | "running",
+    source: WorkerError["source"],
+    operation: string,
   ) {
     return this.store.mutate(this.researchId, "worker_problem", (m) => {
       const worker = this.store.worker(this.researchId, workerId);
       if (TERMINAL_WORKERS.has(worker.status)) return {};
       worker.status = status;
-      worker.error = error;
+      worker.last_error = {
+        source,
+        operation,
+        occurred_at: new Date().toISOString(),
+        message: error,
+      };
       this.store.saveWorker(m, worker);
       this.notify(
         m,
@@ -198,19 +207,22 @@ export class ResearchService {
       fail("Unauthorized role", "forbidden");
     if (
       actor.role === "researcher" &&
-      actor.epoch !== this.research().researcher_epoch
+      actor.epoch !== this.research().researcher_generation
     )
       fail("Stale researcher epoch", "stale_epoch");
   }
   async launch(
     parentId: string | null,
     assignment: string,
-    source: DispatchSource,
+    description: string,
+    researcherSessionSnapshot: SessionRef | null,
     requestId: string,
     actor: Actor,
   ) {
     this.verify(actor, ["researcher"]);
-    const fingerprint = hash(JSON.stringify({ parentId, assignment }));
+    const fingerprint = hash(
+      JSON.stringify({ parentId, assignment, description }),
+    );
     const previous = this.store.replay<{ worker_id: string; status: string }>(
       this.researchId,
       "proposal_accepted",
@@ -226,6 +238,14 @@ export class ResearchService {
       assignment.length > 200000
     )
       fail("Assignment must be nonempty Markdown of at most 200000 characters");
+    if (
+      typeof description !== "string" ||
+      !description.trim() ||
+      description.length > 500
+    )
+      fail(
+        "description must be a nonempty brief proposal description of at most 500 characters",
+      );
     let parentCommit = research.baseline.commit;
     if (parentId !== null) {
       const parent = this.store.worker(this.researchId, parentId);
@@ -243,7 +263,7 @@ export class ResearchService {
         );
       try {
         parentCommit = (
-          await git(research.task.repo, [
+          await git(researchTask(research).repo, [
             "rev-parse",
             "--verify",
             "refs/heads/" + parent.branch + "^{commit}",
@@ -261,8 +281,14 @@ export class ResearchService {
       // Read the branch once on acceptance. Additional empty commits are harmless;
       // changed code or evidence would no longer match the completed result/session.
       const [completedTree, currentTree] = await Promise.all([
-        git(research.task.repo, ["rev-parse", parent.final_commit + "^{tree}"]),
-        git(research.task.repo, ["rev-parse", parentCommit + "^{tree}"]),
+        git(researchTask(research).repo, [
+          "rev-parse",
+          parent.final_commit + "^{tree}",
+        ]),
+        git(researchTask(research).repo, [
+          "rev-parse",
+          parentCommit + "^{tree}",
+        ]),
       ]);
       if (completedTree !== currentTree)
         fail(
@@ -271,12 +297,6 @@ export class ResearchService {
             " changed after completion. Restore its completed code and evidence, or use another parent; unmeasured changes cannot inherit the old result.",
         );
     }
-    if (
-      !Number.isSafeInteger(source.state_seq) ||
-      source.state_seq < 1 ||
-      source.state_seq > research.state_seq
-    )
-      fail("Invalid dispatch history sequence");
     const workerId = id();
     return this.store.mutate(
       this.researchId,
@@ -294,7 +314,7 @@ export class ResearchService {
         const now = Date.now();
         if (
           (l.max_proposals !== null &&
-            m.research.accepted_proposals >= l.max_proposals) ||
+            m.research.worker_launches >= l.max_proposals) ||
           (l.max_walltime !== null &&
             now - m.research.created_at >= l.max_walltime * 1000)
         )
@@ -315,39 +335,32 @@ export class ResearchService {
               "). No proposal was accepted. Wait for an active Worker to finish, then retry.",
             "capacity_full",
           );
+        const worktreePath = join(m.research.directory, "worktrees", workerId);
+        const experimentPath = join(worktreePath, "evo-" + workerId);
         const worker: Worker = {
           worker_id: workerId,
           research_id: this.researchId,
           parent_worker_id: parentId,
           parent_commit: parentCommit,
           status: "queued",
-          assignment,
-          assignment_hash: hash(assignment),
-          assignment_title:
-            assignment
-              .split("\n")
-              .find((x) => x.trim())
-              ?.replace(/^#+\s*/, "")
-              .slice(0, 140) ?? workerId,
-          worktree: join(m.research.directory, "worktrees", workerId),
+          description,
+          assignment: {
+            file_path: join(experimentPath, "assignment.md"),
+            content: assignment,
+          },
+          worktree_path: worktreePath,
           branch: "evo-" + workerId,
-          record_directory: "evo-" + workerId,
+          experiment_path: experimentPath,
           created_at: now,
-          completed_at: null,
+          finished_at: null,
 
-          completed_seq: null,
           final_commit: null,
           candidate_commit: null,
-          code_hash: null,
-          report_path: null,
-          metrics: null,
+          report: null,
+          result: null,
           session: null,
-          source: {
-            ...source,
-            assignment_hash: hash(assignment),
-            config: m.research.config.effective,
-          },
-          error: null,
+          researcher_session_snapshot: researcherSessionSnapshot,
+          last_error: null,
           runner_token: this.store.issueToken(
             this.researchId,
             "worker",
@@ -355,10 +368,10 @@ export class ResearchService {
           ),
         };
         this.store.saveWorker(m, worker);
-        m.research.accepted_proposals++;
+        m.research.worker_launches++;
         if (
           l.max_proposals !== null &&
-          m.research.accepted_proposals >= l.max_proposals
+          m.research.worker_launches >= l.max_proposals
         ) {
           m.research.status = "pausing";
           m.research.pause_reason = "budget";
@@ -410,8 +423,8 @@ export class ResearchService {
           fail("Research is already running");
         if (
           task &&
-          (task.repo !== m.research.task.repo ||
-            task.comparison_hash !== m.research.task.comparison_hash)
+          (task.repo !== researchTask(m.research).repo ||
+            task.comparison_hash !== researchTask(m.research).comparison_hash)
         )
           fail(
             "resume task must preserve base_branch, repository, the research spec and the task text apart from limits. Change only limits; use start for a different research.",
@@ -420,7 +433,7 @@ export class ResearchService {
         if (
           !retryOnly &&
           ((l.max_proposals !== null &&
-            m.research.accepted_proposals >= l.max_proposals) ||
+            m.research.worker_launches >= l.max_proposals) ||
             (l.max_walltime !== null &&
               Date.now() - m.research.created_at >= l.max_walltime * 1000))
         )
@@ -436,7 +449,7 @@ export class ResearchService {
             "budget_source:" +
               this.researchId +
               ":" +
-              (m.research.state_seq + 1),
+              (m.research.state_version + 1),
             {
               path: task.path,
               raw: task.raw,
@@ -455,9 +468,9 @@ export class ResearchService {
         let retryMessage = "";
         if (retryResearcher) {
           const previous = {
-            old_epoch: m.research.researcher_epoch,
+            old_epoch: m.research.researcher_generation,
             old_session: m.research.researcher_session,
-            reason: m.research.last_error ?? "Researcher failed",
+            reason: m.research.last_error?.message ?? "Researcher failed",
           };
           this.store.setSetting(
             "researcher_recovery:" +
@@ -475,7 +488,7 @@ export class ResearchService {
             previous.reason +
             (previous.old_session
               ? " Previous native session: " +
-                previous.old_session.path +
+                previous.old_session.file_path +
                 "; leaf " +
                 String(previous.old_session.leaf_id) +
                 "."
@@ -508,7 +521,7 @@ export class ResearchService {
       ((s.limits.max_walltime !== null &&
         Date.now() - s.created_at >= s.limits.max_walltime * 1000) ||
         (s.limits.max_proposals !== null &&
-          s.accepted_proposals >= s.limits.max_proposals))
+          s.worker_launches >= s.limits.max_proposals))
     )
       this.pause("budget");
   }
@@ -575,17 +588,23 @@ export class ResearchService {
   async candidate(workerId: string, forReview = false) {
     const w = this.store.worker(this.researchId, workerId);
     const candidate = await validateCandidate(
-      this.research().task,
+      researchTask(this.research()),
       w,
       forReview,
     );
-    const path = w.record_directory + "/assignment.md";
+    const path = w.assignment.file_path;
     const assignment = forReview
-      ? await readFile(await safePath(w.worktree, path), "utf8")
-      : (await committedRecord(this.research().task, w, "assignment.md")).text;
+      ? await readFile(await safePath(w.worktree_path, path), "utf8")
+      : (
+          await committedRecord(
+            researchTask(this.research()),
+            w,
+            "assignment.md",
+          )
+        ).text;
     if (
       assignment.replaceAll("\r\n", "\n") !==
-      w.assignment.replaceAll("\r\n", "\n")
+      w.assignment.content.replaceAll("\r\n", "\n")
     )
       fail("Assignment differs from accepted assignment");
     return candidate;
@@ -604,7 +623,6 @@ export class ResearchService {
         workerId,
         candidate_commit: result.candidate_commit,
         code_hash: result.code_hash,
-        verdict: result.verdict,
         feedback: result.feedback,
       }),
     );
@@ -620,7 +638,9 @@ export class ResearchService {
       current.commit !== result.candidate_commit ||
       current.code_hash !== result.code_hash
     )
-      fail("Candidate changed during review");
+      fail(
+        "Candidate changed during review: the worktree no longer matches the frozen implementation (files were added, modified or removed while the Reviewer worked). Run `git status`, remove stray files or commit intended changes, then call request_review() again.",
+      );
     return this.store.mutate(
       this.researchId,
       "implementation_reviewed",
@@ -636,25 +656,8 @@ export class ResearchService {
           created_at: Date.now(),
         };
         this.store.saveReview(m, review);
-        w.code_hash = null;
-        if (result.verdict === "pass")
-          Object.assign(w, {
-            status: "running",
-            candidate_commit: result.candidate_commit,
-            code_hash: result.code_hash,
-          });
-        else if (result.verdict === "needs_decision") {
-          Object.assign(w, {
-            status: "needs_decision",
-            error: result.feedback,
-          });
-          this.notify(
-            m,
-            "Worker " + workerId + " needs a new decision: " + result.feedback,
-            "needs_decision",
-            workerId,
-          );
-        } else w.status = "running";
+        w.status = "running";
+        w.candidate_commit = result.candidate_commit;
         this.store.saveWorker(m, w);
         this.settle(m);
         return review;
@@ -708,18 +711,8 @@ export class ResearchService {
         const w = this.store.worker(this.researchId, workerId);
         if (TERMINAL_WORKERS.has(w.status) || w.final_commit !== null)
           fail("Worker no longer active");
-        const review = this.store.reviews(this.researchId, workerId).at(-1);
-        if (
-          !review ||
-          review.verdict !== "pass" ||
-          review.code_hash !== candidate.code_hash ||
-          w.code_hash !== candidate.code_hash ||
-          w.status === "reviewing"
-        )
-          fail(
-            "Request implementation review before the full experiment",
-            "review_required",
-          );
+        if (w.status === "reviewing")
+          fail("Wait for the current implementation review to finish");
         const all = this.store.evaluations(this.researchId);
         if (
           all.some(
@@ -740,11 +733,7 @@ export class ResearchService {
           all
             .filter((e) => e.worker_id === workerId)
             .reduce((max, e) => Math.max(max, e.run_number), 0) + 1;
-        const output = join(
-          w.worktree,
-          w.record_directory,
-          "run-" + String(runNumber),
-        );
+        const output = join(w.experiment_path, "run-" + String(runNumber));
         const evaluation: Evaluation = {
           evaluation_id: id(),
           research_id: this.researchId,
@@ -847,7 +836,7 @@ export class ResearchService {
         try {
           raw = await readFile(
             await safePath(
-              worker.worktree,
+              worker.worktree_path,
               join(evaluation.output_directory, "metrics.json"),
             ),
             "utf8",
@@ -858,11 +847,14 @@ export class ResearchService {
           // with the allocated run number is the usual cause of a missing file.
           fail(
             "metrics.json not found in " +
-              join(worker.record_directory, "run-" + evaluation.run_number) +
+              join(
+                experimentRelativePath(worker),
+                "run-" + evaluation.run_number,
+              ) +
               "; this execution owns that run directory, so pass it to the evaluator's output-directory argument",
           );
         }
-        metrics = readMetrics(raw, this.research());
+        metrics = readMetrics(raw, { task: researchTask(this.research()) });
       } catch (e) {
         error = e instanceof Error ? e.message : String(e);
       }
@@ -907,7 +899,7 @@ export class ResearchService {
           this.store.watermark(
             this.researchId,
             "log:" + evalId,
-            m.research.state_seq + 1,
+            m.research.state_version + 1,
             e.log_path,
             finalLogBytes,
           );
@@ -960,18 +952,8 @@ export class ResearchService {
     // and valid before anything is written: a rejected result leaves the
     // branch untouched.
     const candidate = await this.candidate(workerId);
-    const review = this.store.reviews(this.researchId, workerId).at(-1);
-    if (
-      !review ||
-      review.verdict !== "pass" ||
-      review.code_hash !== candidate.code_hash ||
-      w.code_hash !== candidate.code_hash
-    )
-      fail(
-        "Latest implementation review must pass on this code. Call request_review(), fix findings, then commit and rerun the final implementation before complete_worker().",
-      );
     const resultFile = await committedRecord(
-      this.research().task,
+      researchTask(this.research()),
       w,
       "result.json",
     );
@@ -990,29 +972,54 @@ export class ResearchService {
     const evidenceFingerprint = hash(JSON.stringify(evaluations));
     // Only now write the report into the Worker's own record directory and
     // commit it on top of the validated commit.
-    const reportPath = w.record_directory + "/report.md";
-    await writeFile(
-      await safePath(w.worktree, reportPath, false),
-      reportText.replace(/\r\n/g, "\n").replace(/\n?$/, "\n"),
-    );
-    await git(w.worktree, ["add", "--", reportPath]);
-    if (
-      (await git(w.worktree, ["status", "--porcelain", "--", reportPath])).trim()
-    )
-      await git(w.worktree, [
-        ...(await this.commitIdentity(w.worktree)),
-        "commit",
-        "--quiet",
-        "--only",
-        "-m",
-        "Record report for Worker " + workerId,
-        "--",
-        reportPath,
-      ]);
+    const reportPath = experimentRelativePath(w) + "/report.md";
+    try {
+      await writeFile(
+        await safePath(w.worktree_path, reportPath, false),
+        reportText.replace(/\r\n/g, "\n").replace(/\n?$/, "\n"),
+      );
+      await git(w.worktree_path, ["add", "--", reportPath]);
+      if (
+        (
+          await git(w.worktree_path, [
+            "status",
+            "--porcelain",
+            "--",
+            reportPath,
+          ])
+        ).trim()
+      )
+        await git(w.worktree_path, [
+          ...(await this.commitIdentity(w.worktree_path)),
+          "commit",
+          "--quiet",
+          "--only",
+          "-m",
+          "Record report for Worker " + workerId,
+          "--",
+          reportPath,
+        ]);
+    } catch (error) {
+      throw new Error(
+        "Could not write or commit " +
+          reportPath +
+          " in " +
+          w.worktree_path +
+          ". The Worker is not complete. Check the path, filesystem permissions and Git error below, " +
+          "resolve the cause, then retry complete_worker({report}). The report may already be written or staged; " +
+          "preserve the measured implementation and run evidence. Details: " +
+          errorMessage(error),
+        { cause: error },
+      );
+    }
     const final = await this.candidate(workerId);
-    const report = await committedRecord(this.research().task, w, "report.md");
+    const report = await committedRecord(
+      researchTask(this.research()),
+      w,
+      "report.md",
+    );
     const changed = (
-      await git(w.worktree, [
+      await git(w.worktree_path, [
         "diff",
         "--name-only",
         "-z",
@@ -1044,33 +1051,25 @@ export class ResearchService {
           ) !== evidenceFingerprint
         )
           fail("Execution changed while validating result.json");
-        const latestReview = this.store
-          .reviews(this.researchId, workerId)
-          .at(-1);
-        if (
-          latestReview?.review_id !== review.review_id ||
-          latestReview.verdict !== "pass" ||
-          latestReview.code_hash !== candidate.code_hash ||
-          worker.code_hash !== candidate.code_hash
-        )
-          fail("Implementation review changed while validating the report");
         Object.assign(worker, {
           final_commit: report.commit,
-          report_path: reportPath,
-          metrics: { primary: result.primary, auxiliary: result.auxiliary },
+          report: {
+            file_path: join(worker.experiment_path, "report.md"),
+            content: report.text,
+          },
+          result,
           session,
         });
         this.store.saveWorker(m, worker);
         return {
           worker_id: workerId,
           branch: worker.branch,
-          worktree: worker.worktree,
-          record_directory: worker.record_directory,
+          worktree_path: worker.worktree_path,
+          experiment_path: worker.experiment_path,
           final_commit: report.commit,
           report_path: reportPath,
-          result_path: worker.record_directory + "/result.json",
-          selected_runs: result.selected_runs,
-          metrics: { primary: result.primary, auxiliary: result.auxiliary },
+          result_path: experimentRelativePath(worker) + "/result.json",
+          result,
         };
       },
       requestId,
@@ -1099,18 +1098,12 @@ export class ResearchService {
       "worker_completed",
       (m) => {
         const w = this.store.worker(this.researchId, workerId);
-        if (
-          !w.final_commit ||
-          !w.metrics ||
-          !w.report_path ||
-          w.status !== "running"
-        )
+        if (!w.final_commit || !w.result || !w.report || w.status !== "running")
           fail("Worker has not recorded a result");
         Object.assign(w, {
           session,
           status: "completed",
-          completed_at: Date.now(),
-          completed_seq: m.research.state_seq + 1,
+          finished_at: Date.now(),
         });
         this.store.saveWorker(m, w);
         this.notify(
@@ -1118,17 +1111,19 @@ export class ResearchService {
           "Worker " +
             workerId +
             " completed. Worktree: " +
-            w.worktree +
+            w.worktree_path +
             "\nReport: " +
             w.final_commit +
             ":" +
-            w.report_path +
+            experimentRelativePath(w) +
+            "/report.md" +
             " (" +
-            w.worktree +
+            w.worktree_path +
             "/" +
-            w.report_path +
+            experimentRelativePath(w) +
+            "/report.md" +
             ")\nMetrics: " +
-            JSON.stringify(w.metrics) +
+            JSON.stringify(w.result) +
             "\nRead the report for observations, additional measurements and optional next ideas.",
           "result",
           workerId,
@@ -1140,52 +1135,43 @@ export class ResearchService {
       hash(workerId),
     );
   }
-  async refresh(handoffPath: string, requestId: string, actor: Actor) {
+  /**
+   * The Researcher passes its handoff Markdown; the runtime saves it as
+   * researcher_handoff.md in the Research directory, replacing the previous handoff, and
+   * references its path in the successor summary. Nothing is committed: the
+   * Researcher owns no worktree and the Research directory is not candidate code.
+   */
+  async refresh(handoffText: string, requestId: string, actor: Actor) {
     this.verify(actor, ["researcher"]);
-    const fingerprint = hash(JSON.stringify({ handoffPath }));
-    const previous = this.store.replay<{ accepted: boolean }>(
+    const fingerprint = hash(JSON.stringify({ handoffText }));
+    const previous = this.store.replay<{ handoff_path: string }>(
       this.researchId,
       "researcher_refresh_requested",
       requestId,
       fingerprint,
     );
     if (previous) return previous;
-    const path = await safePath(this.research().directory, handoffPath).catch(
-      (error) =>
-        fail(
-          "handoff_path must name an existing Markdown file inside " +
-            this.research().directory +
-            ". Write it there before refresh_researcher. Details: " +
-            errorMessage(error),
-        ),
+    const text = handoffText.replace(/\r\n/g, "\n").replace(/\n?$/, "\n");
+    const research = this.research();
+    const relativePath = "researcher_handoff.md";
+    await atomicWrite(
+      await safePath(research.directory, relativePath, false),
+      text,
     );
-    const text = await readFile(path, "utf8");
-    if (!text.trim())
-      fail(
-        "Handoff is empty: " +
-          path +
-          ". Write the current research conclusions, pending work and next steps in that Markdown file, then retry refresh_researcher.",
-      );
-    if (text.length > 40000)
-      fail(
-        "Handoff " +
-          path +
-          " exceeds 40000 characters (received " +
-          text.length +
-          "). Shorten it and keep detailed evidence as paths, then retry refresh_researcher.",
-      );
     return this.store.mutate(
       this.researchId,
       "researcher_refresh_requested",
       (m) => {
         this.verify(actor, ["researcher"]);
         m.research.researcher_status = "refresh_pending";
-        this.notify(
-          m,
-          "Fresh research handoff (" + hash(text) + "):\n" + text,
-          "handoff",
+        this.store.setSetting(
+          "researcher_refresh:" +
+            this.researchId +
+            ":" +
+            (m.research.researcher_generation + 1),
+          { source: null },
         );
-        return { accepted: true };
+        return { handoff_path: relativePath };
       },
       requestId,
       fingerprint,
@@ -1193,7 +1179,7 @@ export class ResearchService {
   }
   frontier(asOf?: number) {
     const snap = this.store.snapshot(this.researchId, asOf);
-    return paretoFront(resultPoints(snap), snap.research.task.primary);
+    return paretoFront(resultPoints(snap), researchTask(snap.research).primary);
   }
 }
 

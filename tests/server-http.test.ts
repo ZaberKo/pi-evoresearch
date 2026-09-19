@@ -1,3 +1,9 @@
+import { resolve } from "node:path";
+import { researchTask } from "../src/task/index.js";
+import {
+  researchFixtureDocuments,
+  researchSpecDocument,
+} from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -48,21 +54,21 @@ async function fixture(name = "researchone") {
     baseline: baselineFixture(root),
     research_id: name,
     directory: root,
-    task,
+    ...researchFixtureDocuments(task),
     config: mergeConfig(),
     status: "running",
     pause_reason: null,
     created_at: 1,
-    state_seq: 0,
-    accepted_proposals: 0,
-    researcher_epoch: 1,
+    state_version: 0,
+    worker_launches: 0,
+    researcher_generation: 1,
     researcher_session: null,
     researcher_status: "idle",
     limits,
-    address: null,
+    api_address: null,
     instance_id: "instance",
-    owner_pid: null,
-    owner_start: null,
+    process_id: null,
+    process_start_identity: null,
     last_error: null,
   };
   store.createResearch(research);
@@ -91,42 +97,35 @@ describe("real local HTTP boundary", () => {
       auxiliary: { details: { runner_token: "measured observation" } },
     };
     f.store.mutate(f.service.researchId, "worker_changed", (m) => {
-      m.research.baseline.metrics = metrics;
-      m.research.task.spec = {
-        path: join(f.root, "research_spec.json"),
-        raw: "{}",
-        metrics_schema: { properties: { runner_token: { type: "number" } } },
-        result_schema: {},
-      };
+      m.research.baseline.result = { ...metrics, selected_runs: [1] };
+      m.research.research_specification.content = JSON.stringify(
+        researchSpecDocument({ runner_token: "min" }, ["details"]),
+      );
       f.store.saveWorker(m, {
         worker_id: "worker",
         research_id: f.service.researchId,
         parent_worker_id: null,
         parent_commit: m.research.baseline.commit,
         status: "completed",
-        assignment: "Measure a field named runner_token",
-        assignment_hash: "fixture",
-        assignment_title: "Named metric",
-        worktree: f.root,
+        description: "Explore the assigned research direction",
+        assignment: {
+          file_path: resolve(resolve(f.root, "evo-worker"), "assignment.md"),
+          content: "Measure a field named runner_token",
+        },
+        worktree_path: f.root,
         branch: "evo-worker",
-        record_directory: "evo-worker",
+        experiment_path: resolve(f.root, "evo-worker"),
         created_at: 1,
-        completed_at: 2,
-        completed_seq: m.research.state_seq + 1,
+        finished_at: 2,
+
         final_commit: m.research.baseline.commit,
         candidate_commit: m.research.baseline.commit,
-        code_hash: "fixture",
-        report_path: "evo-worker/report.md",
+        report: { file_path: "evo-worker/report.md", content: "" },
         session: null,
-        source: {
-          session: null,
-          state_seq: 1,
-          assignment_hash: "fixture",
-          config: m.research.config.effective,
-        },
-        error: null,
+        researcher_session_snapshot: null,
+        last_error: null,
         runner_token: "PRIVATE-WORKER-CREDENTIAL",
-        metrics,
+        result: metrics ? { ...metrics, selected_runs: [1] } : null,
       });
     });
     for (const route of ["/api/snapshot", "/api/workers/worker"]) {
@@ -135,15 +134,21 @@ describe("real local HTTP boundary", () => {
       });
       expect(response.status).toBe(200);
       const value = await response.json();
-      const worker =
-        route === "/api/snapshot" ? value.workers[0] : value.worker;
+      const worker = route === "/api/snapshot" ? value.workers[0] : value;
       expect(worker).not.toHaveProperty("runner_token");
-      expect(worker.metrics).toEqual(metrics);
+      expect({
+        primary: worker.result.primary,
+        auxiliary: worker.result.auxiliary,
+      }).toEqual(metrics);
       expect(JSON.stringify(value)).not.toContain("PRIVATE-WORKER-CREDENTIAL");
       if (route === "/api/snapshot") {
-        expect(value.research.baseline.metrics).toEqual(metrics);
+        expect(value.research.baseline.result).toEqual({
+          ...metrics,
+          selected_runs: [1],
+        });
         expect(
-          value.research.task.spec.metrics_schema.properties.runner_token,
+          value.task.spec.metrics_schema.properties.primary.properties
+            .runner_token,
         ).toEqual({ type: "number" });
       }
     }
@@ -232,7 +237,7 @@ describe("real local HTTP boundary", () => {
       worker_id: "worker",
       parent_worker_id: null,
       created_at: 1,
-      completed_at: null,
+      finished_at: null,
       research_id: f.service.researchId,
       status: "reviewing",
       session: null,
@@ -257,12 +262,17 @@ describe("real local HTTP boundary", () => {
           review_id: name,
           research_id: f.service.researchId,
           worker_id: "worker",
-          session: { path, leaf_id: name, session_id: name },
+          session: {
+            file_path: path,
+            leaf_id: name,
+            session_id: name,
+            branch_hash: "0".repeat(64),
+          },
         } as Review);
         f.store.watermark(
           f.service.researchId,
           "reviewer:worker",
-          m.research.state_seq + 1,
+          m.research.state_version + 1,
           path,
           Buffer.byteLength(text),
         );
@@ -468,7 +478,7 @@ describe("real local HTTP boundary", () => {
     const { store, service, server, headers } = await fixture();
     for (let i = 0; i < 540; i++)
       service.message("Replay event " + i, "queue", "replay-" + i);
-    const latest = service.research().state_seq;
+    const latest = service.research().state_version;
     const readChanges = async (
       after: number,
       target: number,
@@ -549,9 +559,7 @@ it("selects an old execution log without exposing another Worker or a future run
     parent_worker_id: null,
     status: "evaluating",
     created_at: 1,
-    completed_at: null,
-
-    completed_seq: null,
+    finished_at: null,
   } as import("../src/protocol/index.js").Worker;
   store.mutate(service.researchId, "worker_changed", (m) =>
     store.saveWorker(m, worker),
@@ -578,12 +586,12 @@ it("selects an old execution log without exposing another Worker or a future run
       store.watermark(
         service.researchId,
         "log:" + evaluation_id,
-        m.research.state_seq + 1,
+        m.research.state_version + 1,
         path,
         Buffer.byteLength(text),
       );
     });
-    return service.research().state_seq;
+    return service.research().state_version;
   };
   const first = add("first", "worker-a", 1, "FIRST RUN");
   const second = add("second", "worker-a", 2, "SECOND RUN");
@@ -621,9 +629,12 @@ it("serves baseline reports from the frozen commit with the same authentication 
   await git(repo, ["commit", "--quiet", "-m", "baseline"]);
   const commit = await head(repo);
   f.store.mutate("researchone", "fixture_baseline", (m) => {
-    m.research.task.repo = repo;
+    m.research.baseline.directory = join(
+      repo,
+      researchTask(m.research).base_branch,
+    );
     m.research.baseline = baselineFixture(repo, commit);
-    m.research.baseline.directory = directory;
+    m.research.baseline.directory = join(repo, directory);
     m.research.baseline.report_path = join(repo, directory, "report.md");
   });
   writeFileSync(join(repo, directory, "report.md"), "Unmeasured later report");

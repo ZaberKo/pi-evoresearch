@@ -1,6 +1,7 @@
 import type { ProcessGuard } from "../resources/process-guard.js";
 import { Type } from "typebox";
-import { mkdir, open, stat } from "node:fs/promises";
+import { mkdir, open, readdir, stat } from "node:fs/promises";
+import { dirname } from "node:path";
 import {
   createBashToolDefinition,
   type BashOperations,
@@ -22,6 +23,57 @@ export interface ShellControlOptions {
   killGraceMs?: number;
   guard?: ProcessGuard;
   shellPath?: string;
+}
+/** Compare existing evidence to SQLite without changing execution state or numbering. */
+async function runDirectoryWarning(
+  store: Store,
+  researchId: string,
+  worker: Worker,
+  evaluation: Evaluation,
+): Promise<string | undefined> {
+  const directory = dirname(evaluation.output_directory);
+  try {
+    const entries = await readdir(directory, { withFileTypes: true });
+    const actual = new Set(
+      entries
+        .filter(
+          (entry) =>
+            entry.isDirectory() && /^run-[1-9][0-9]*$/.test(entry.name),
+        )
+        .map((entry) => entry.name),
+    );
+    // The accepted run has not been created yet; only previous runs should exist.
+    const expected = new Set(
+      store
+        .evaluations(researchId, worker.worker_id)
+        .filter((run) => run.evaluation_id !== evaluation.evaluation_id)
+        .map((run) => "run-" + run.run_number),
+    );
+    const missing = [...expected].filter((name) => !actual.has(name)).sort();
+    const unexpected = [...actual].filter((name) => !expected.has(name)).sort();
+    if (!missing.length && !unexpected.length) return;
+    return (
+      "[warning] Run directories differ from SQLite in " +
+      directory +
+      "; missing: " +
+      (missing.join(", ") || "none") +
+      "; unexpected: " +
+      (unexpected.join(", ") || "none") +
+      ". SQLite remains authoritative; this execution uses run-" +
+      evaluation.run_number +
+      ".\n"
+    );
+  } catch (error) {
+    return (
+      "[warning] Cannot compare run directories with SQLite in " +
+      directory +
+      ": " +
+      errorMessage(error) +
+      ". SQLite remains authoritative; this execution uses run-" +
+      evaluation.run_number +
+      ".\n"
+    );
+  }
 }
 /** Standard bash execution; full experiments additionally register durable process evidence. */
 export function researchBashOperations(
@@ -46,7 +98,7 @@ export function researchBashOperations(
         finishRecorded = false;
       if (full) {
         try {
-          executionCwd = await safePath(worker.worktree, cwd);
+          executionCwd = await safePath(worker.worktree_path, cwd);
           if (!(await stat(executionCwd)).isDirectory())
             throw new Error("The path is not a directory");
         } catch (error) {
@@ -90,8 +142,29 @@ export function researchBashOperations(
       try {
         if (options.signal?.aborted) throw new Error("aborted");
         if (evaluation) {
-          await mkdir(evaluation.output_directory, { recursive: false });
+          const warning = await runDirectoryWarning(
+            store,
+            researchId,
+            worker,
+            evaluation,
+          );
+          if (warning) options.onData(Buffer.from(warning));
+          try {
+            await mkdir(evaluation.output_directory, { recursive: false });
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "EEXIST")
+              throw new Error(
+                "Allocated run directory already exists: " +
+                  evaluation.output_directory +
+                  ". The command was not started and existing evidence was not overwritten. " +
+                  "Inspect the directory and the recorded evaluations with get_worker before retrying; " +
+                  "SQLite retains this run number and the next formal call allocates a new one.",
+                { cause: error },
+              );
+            throw error;
+          }
           output = await open(evaluation.log_path, "wx", 0o600);
+          if (warning) await output.writeFile(warning);
         }
         const env = { ...process.env, ...options.env };
         delete env.EVORESEARCH_RUNNER_TOKEN;
@@ -241,7 +314,7 @@ export function researchBash(
   actor: Actor,
   control: Omit<ShellControlOptions, "evaluation"> = {},
 ): ToolDefinition<ResearchBashParameters, BashToolDetails | undefined> {
-  const native = createBashToolDefinition(worker.worktree);
+  const native = createBashToolDefinition(worker.worktree_path);
   type NativeCall = Parameters<typeof native.execute>;
   return {
     ...native,
@@ -266,7 +339,7 @@ export function researchBash(
     ) {
       // Bind the declaration to this invocation. No shared flag can leak between
       // overlapping tools or between a formal run and an ordinary shell command.
-      const tool = createBashToolDefinition(worker.worktree, {
+      const tool = createBashToolDefinition(worker.worktree_path, {
         operations: researchBashOperations(store, researchId, worker, actor, {
           ...control,
           evaluation: input.evaluation === true,

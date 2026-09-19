@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   mkdtemp,
@@ -36,6 +37,10 @@ async function fixture() {
   await writeFile(
     join(repo, ".gitignore"),
     "data.txt\ncache/\n*.bin\n.evoresearch/\n",
+  );
+  await writeFile(
+    join(repo, ".gitattributes"),
+    "*.ckpt filter=lfs diff=lfs merge=lfs -text\n",
   );
   await git(repo, ["add", "."]);
   await git(repo, ["commit", "--quiet", "-m", "original"]);
@@ -102,14 +107,15 @@ it("checks committed Markdown, spec and plain baseline files at the final branch
   const f = await fixture();
   const checked = await checkTask(f.taskPath);
   expect(checked.baseline).toMatchObject({
-    branch: f.branch,
-    directory: f.branch,
+    directory: f.directory,
     commit: await head(f.repo),
-    selected_runs: [1, 2],
-    metrics: f.metric(3),
+    result: { ...f.metric(3), selected_runs: [1, 2] },
   });
   expect(checked.baseline.commit).not.toBe(f.original);
   expect(checked.baseline).not.toHaveProperty("inputs");
+  expect(checked.tooling.git).toMatch(/^git version/);
+  expect(checked.tooling.git_lfs).toMatch(/^git-lfs/);
+  expect(checked.tooling.lfs_patterns).toEqual(["*.ckpt"]);
   expect(await readFile(f.report, "utf8")).toMatch(/^# Baseline report/);
   await expect(
     readFile(join(f.directory, "executions.json")),
@@ -227,6 +233,26 @@ it("rejects untracked files, including ignored evidence, while permitting ignore
   await git(f.repo, ["add", "-f", f.branch + "/weights.bin"]);
   await git(f.repo, ["commit", "--quiet", "-m", "track baseline artifact"]);
   await expect(checkBaseline(f.task)).resolves.toBeTruthy();
+});
+
+it("requires committed Git LFS patterns for experiment artifacts", async () => {
+  const f = await fixture();
+  await writeFile(join(f.repo, ".gitattributes"), "*.md text\n");
+  await f.commit();
+  await expect(checkTask(f.taskPath)).rejects.toThrow(
+    /No Git LFS patterns are committed in \.gitattributes/,
+  );
+  await expect(startResearch(f.taskPath)).rejects.toThrow(
+    /No Git LFS patterns/,
+  );
+  await writeFile(
+    join(f.repo, ".gitattributes"),
+    "*.md text\nevo-*/run-*/*.pt filter=lfs diff=lfs merge=lfs -text\n",
+  );
+  await f.commit();
+  expect((await checkTask(f.taskPath)).tooling.lfs_patterns).toEqual([
+    "evo-*/run-*/*.pt",
+  ]);
 });
 
 it("requires committed companion spec even if Git ignores it", async () => {
@@ -357,7 +383,7 @@ it("refuses numeric auxiliary aggregation when one selected run lacks the numeri
   );
   await f.commit();
   await expect(checkBaseline(f.task)).resolves.toMatchObject({
-    metrics: { primary: { loss: 3 }, auxiliary: { memory: null } },
+    result: { primary: { loss: 3 }, auxiliary: { memory: null } },
   });
 });
 
@@ -378,8 +404,7 @@ it("reads only selected runs, leaving failed or older run exclusion to preparati
   );
   await f.commit();
   await expect(checkBaseline(f.task)).resolves.toMatchObject({
-    metrics: f.metric(2),
-    selected_runs: [2],
+    result: { ...f.metric(2), selected_runs: [2] },
   });
 });
 
@@ -427,13 +452,16 @@ it("protects inherited baseline files from Worker edits", async () => {
   const f = await fixture();
   const w = {
     worker_id: "abcdefghijkl",
-    worktree: join(f.repo, ".evoresearch", "worker"),
+    worktree_path: join(f.repo, ".evoresearch", "worker"),
     branch: "evo-abcdefghijkl",
-    record_directory: "evo-abcdefghijkl",
+    experiment_path: resolve(
+      join(f.repo, ".evoresearch", "worker"),
+      "evo-abcdefghijkl",
+    ),
     parent_commit: await head(f.repo),
   } as Worker;
   await createWorktree(f.task, w);
-  await writeFile(join(w.worktree, f.branch, "report.md"), "tampered");
+  await writeFile(join(w.worktree_path, f.branch, "report.md"), "tampered");
   await expect(validateCandidate(f.task, w, true)).rejects.toThrow(
     "Ancestor records are immutable",
   );

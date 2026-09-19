@@ -1,4 +1,5 @@
 ---
+title: "Short research name for display"
 repo: "Absolute path to the target Git repository"
 base_branch: "evo-baseline- followed by the original project HEAD's first seven hexadecimal characters"
 max_workers: null                  # Simultaneous Workers; further proposals wait for capacity.

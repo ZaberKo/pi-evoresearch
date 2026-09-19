@@ -1,3 +1,4 @@
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
 import { expect, it } from "vitest";
 import { VERSION } from "@earendil-works/pi-coding-agent";
@@ -54,30 +55,30 @@ it.each(cliPaths)(
       evaluation_timeout_seconds: null,
     };
     const research: Research = {
-      baseline: baselineFixture(root),
+      baseline: baselineFixture(project),
       research_id: "abcdefghijkl",
       directory: project,
-      task: {
+      ...researchFixtureDocuments({
         title: "Native TUI fixture",
         repo: project,
         primary: [],
         base_branch: "evo-baseline-aaaaaaa",
         limits,
-      } as unknown as TaskSpec,
+      } as unknown as TaskSpec),
       config: mergeConfig(),
       status: "paused",
       pause_reason: "user",
       created_at: Date.now(),
-      state_seq: 0,
-      accepted_proposals: 0,
-      researcher_epoch: 1,
+      state_version: 0,
+      worker_launches: 0,
+      researcher_generation: 1,
       researcher_session: null,
       researcher_status: "idle",
       limits,
-      address: null,
+      api_address: null,
       instance_id: "native-tui-fixture",
-      owner_pid: process.pid,
-      owner_start: await processIdentity(process.pid),
+      process_id: process.pid,
+      process_start_identity: await processIdentity(process.pid),
       last_error: null,
     };
     store.createResearch(research);
@@ -86,7 +87,7 @@ it.each(cliPaths)(
       new ResearchService(store, research.research_id),
     );
     store.mutate(research.research_id, "fixture.address", (m) => {
-      m.research.address = server.address;
+      m.research.api_address = server.address;
     });
     try {
       const { stdout } = await promisify(execFile)(

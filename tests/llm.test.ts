@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import {
   researchSpecFixture,
   researchSpecDocument,
@@ -62,22 +64,22 @@ function research(
     research_id: researchId,
     directory: join(root, ".evoresearch", researchId),
     created_at: Date.now(),
-    state_seq: 0,
+    state_version: 0,
     status: "running",
     pause_reason: null,
-    accepted_proposals: 0,
-    researcher_epoch: 0,
+    worker_launches: 0,
+    researcher_generation: 0,
     researcher_session: null,
     researcher_status: "idle",
-    address: null,
+    api_address: null,
     instance_id: null,
-    owner_pid: null,
-    owner_start: null,
+    process_id: null,
+    process_start_identity: null,
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
     config: mergeConfig(),
-    task: {
+    ...researchFixtureDocuments({
       spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),
       raw: "fixture",
@@ -86,11 +88,11 @@ function research(
       repo: root,
       base_branch: "evo-baseline-" + commit.slice(0, 7),
       title: "Fixture",
-      goal: "Minimize loss",
+
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [{ key: "observation", description: "Observation" }],
       limits,
-    },
+    }),
   };
 }
 function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
@@ -100,29 +102,30 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     parent_worker_id: null,
     parent_commit: s.baseline.commit,
     status: "queued",
-    assignment: "# Proposal",
-    assignment_hash: hash("# Proposal"),
-    assignment_title: "Proposal",
-    worktree: join(s.directory, "worktrees", workerId),
+    description: "Explore the assigned research direction",
+    assignment: {
+      file_path: resolve(
+        resolve(join(s.directory, "worktrees", workerId), "evo-" + workerId),
+        "assignment.md",
+      ),
+      content: "# Proposal",
+    },
+    worktree_path: join(s.directory, "worktrees", workerId),
     branch: "evo-" + workerId,
-    record_directory: "evo-" + workerId,
+    experiment_path: resolve(
+      join(s.directory, "worktrees", workerId),
+      "evo-" + workerId,
+    ),
     created_at: Date.now(),
-    completed_at: null,
+    finished_at: null,
 
-    completed_seq: null,
     final_commit: null,
     candidate_commit: null,
-    code_hash: null,
-    report_path: null,
-    metrics: null,
+    report: null,
+    result: null,
     session: null,
-    source: {
-      session: null,
-      state_seq: 1,
-      assignment_hash: hash("# Proposal"),
-      config: s.config.effective,
-    },
-    error: null,
+    researcher_session_snapshot: null,
+    last_error: null,
     runner_token: "test",
   };
 }
@@ -186,7 +189,9 @@ describe("real LLM stream leases", () => {
       db = database(root),
       s = research(root);
     db.createResearch(s);
-    db.setSetting("llm_limit", 1);
+    db.mutate(s.research_id, "test_limit", (m) => {
+      m.research.config.effective.llm.max_concurrent_requests = 1;
+    });
     const backend = controlled(),
       gate = new LLMScheduler(db, s.research_id, "worker").providerGate(
         backend.provider,
@@ -213,7 +218,9 @@ describe("real LLM stream leases", () => {
       db = database(root),
       s = research(root);
     db.createResearch(s);
-    db.setSetting("llm_limit", 1);
+    db.mutate(s.research_id, "test_limit", (m) => {
+      m.research.config.effective.llm.max_concurrent_requests = 1;
+    });
     const scheduler = new LLMScheduler(db, s.research_id, "worker"),
       release = await scheduler.acquire(),
       abort = new AbortController();
@@ -228,14 +235,17 @@ describe("real LLM stream leases", () => {
     release();
     expect(count(db)).toBe(0);
   });
-  it("round-robins a newly waiting research ahead of another request from the just-served research", async () => {
+  it("allows each research to use its full limit independently", async () => {
     const root = await directory(),
       db = database(root),
       a = research(root),
       b = research(root, "bcdefghijklm");
     db.createResearch(a);
     db.createResearch(b);
-    db.setSetting("llm_limit", 1);
+    for (const r of [a, b])
+      db.mutate(r.research_id, "test_limit", (m) => {
+        m.research.config.effective.llm.max_concurrent_requests = 1;
+      });
     const as = new LLMScheduler(db, a.research_id, "worker"),
       bs = new LLMScheduler(db, b.research_id, "worker");
     const release = await as.acquire(),
@@ -249,11 +259,12 @@ describe("real LLM stream leases", () => {
       order.push("b");
       return r;
     });
-    await waitFor(() => count(db, "queued") === 2);
-    release();
+    await waitFor(() => count(db) === 2);
+    expect(count(db, "queued")).toBe(1);
     const releaseB = await b1;
     expect(order).toEqual(["b"]);
     releaseB();
+    release();
     const releaseA = await a2;
     releaseA();
   });
@@ -262,7 +273,9 @@ describe("real LLM stream leases", () => {
       db = database(root),
       s = research(root);
     db.createResearch(s);
-    db.setSetting("llm_limit", 1);
+    db.mutate(s.research_id, "test_limit", (m) => {
+      m.research.config.effective.llm.max_concurrent_requests = 1;
+    });
     const researcher = new LLMScheduler(db, s.research_id, "researcher"),
       worker = new LLMScheduler(db, s.research_id, "worker");
     const release = await researcher.acquire();
@@ -298,10 +311,10 @@ describe("real LLM stream leases", () => {
       db = database(root),
       a = research(root),
       b = research(root, "bcdefghijklm");
-    a.config.research_limit = 1;
+    a.config.effective.llm.max_concurrent_requests = 1;
     db.createResearch(a);
     db.createResearch(b);
-    db.setSetting("llm_limit", 2);
+
     const as = new LLMScheduler(db, a.research_id, "worker"),
       bs = new LLMScheduler(db, b.research_id, "worker");
     const releaseA = await as.acquire();
@@ -335,7 +348,6 @@ describe("real LLM stream leases", () => {
       );
       // Older scheduling history determines fairness; these later requests must
       // remain behind the real acquire call in the same source's FIFO queue.
-      db.setSetting("llm_last_research/" + s.research_id, 3);
       db.setSetting("llm_last_source/" + s.research_id + "/worker", 3);
       for (let index = 0; index < queuedCount; index++)
         insert.run(
@@ -358,14 +370,10 @@ describe("real LLM stream leases", () => {
       expect(readResearch.mock.calls).toEqual([[s.research_id]]);
       expect(
         readSetting.mock.calls.filter(([key]) => key.startsWith("llm_last_")),
-      ).toEqual([
-        ["llm_last_research/" + s.research_id],
-        ["llm_last_source/" + s.research_id + "/worker"],
-      ]);
+      ).toEqual([["llm_last_source/" + s.research_id + "/worker"]]);
       expect(
-        prepare.mock.calls.filter(
-          ([sql]) =>
-            sql.startsWith("SELECT") && sql.includes("WHERE state='active'"),
+        prepare.mock.calls.filter(([sql]) =>
+          /^select .*count\(\*\).*from "requests"/i.test(sql),
         ),
       ).toHaveLength(1);
       release();
@@ -377,7 +385,7 @@ describe("real LLM stream leases", () => {
       db = database(root),
       s = research(root);
     db.createResearch(s);
-    db.setSetting("llm_limit", 2);
+
     const backend = controlled("inner"),
       scheduler = new LLMScheduler(db, s.research_id, "researcher"),
       inner = scheduler.providerGate(backend.provider);
@@ -493,7 +501,9 @@ describe("real LLM stream leases", () => {
       db = database(root),
       s = research(root);
     db.createResearch(s);
-    db.setSetting("llm_limit", 1);
+    db.mutate(s.research_id, "test_limit", (m) => {
+      m.research.config.effective.llm.max_concurrent_requests = 1;
+    });
     const backend = controlled();
     const provider = {
       ...backend.provider,

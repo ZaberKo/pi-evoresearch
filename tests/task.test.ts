@@ -1,3 +1,4 @@
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { describe, it, expect, afterEach } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -40,6 +41,20 @@ const parse = (
   spec = document(),
 ) => parseTaskText(raw, file, JSON.stringify(spec));
 describe("explicit research contract", () => {
+  it("uses only an explicit YAML title and preserves arbitrary Markdown without extracting Goal", () => {
+    const raw =
+      task().replace("repo:", "title: 明确的研究名称\nrepo:") +
+      "\n## 研究目标\n任意长度的正文\n";
+    const parsed = parse(raw);
+    expect(parsed.title).toBe("明确的研究名称");
+    expect(parsed).not.toHaveProperty("goal");
+    expect(parsed.raw).toBe(raw);
+    expect(parse(task()).title).toBe("research.md");
+    expect(() => parse(task().replace("repo:", "title: []\nrepo:"))).toThrow(
+      "title",
+    );
+  });
+
   it("uses JSON definitions regardless of wording, labels, inline code or command-like prose", () => {
     const spec = document();
     (
@@ -79,10 +94,10 @@ describe("explicit research contract", () => {
     );
     expect(
       roleTaskContext("researcher", {
-        task: base,
+        ...researchFixtureDocuments(base),
         directory: "/research",
       } as Research),
-    ).toContain(base.spec.raw);
+    ).toContain(base.spec.path);
   });
   it.each([
     [

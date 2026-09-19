@@ -1,5 +1,25 @@
+import { changesBetween, applyChanges } from "./changes.js";
+import { researchTask } from "../task/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
-import { DatabaseSync } from "node:sqlite";
+import Database from "better-sqlite3";
+import {
+  drizzle,
+  type BetterSQLite3Database,
+} from "drizzle-orm/better-sqlite3";
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lte,
+  sql,
+} from "drizzle-orm";
+import * as tables from "./schema.js";
+import { getTableConfig } from "drizzle-orm/sqlite-core";
+import { initialSchema } from "./bootstrap.js";
 import { mkdirSync, chmodSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
@@ -15,46 +35,77 @@ import type {
 import { fail, hash, id } from "../util.js";
 export interface Mutation {
   research: Research;
-  effects: ResearchEvent["effects"];
+  effects: {
+    research?: Research;
+    worker?: Worker;
+    review?: Review;
+    evaluation?: Evaluation;
+    message?: InboxMessage;
+  };
+  originals: Map<string, unknown>;
 }
-const decode = <T>(row: unknown): T =>
-  JSON.parse((row as { data: string }).data) as T;
 // SQLite's ID ordering is binary, not locale-dependent.
 const compareIds = (a: string, b: string): number =>
   a < b ? -1 : a > b ? 1 : 0;
 export class Store {
-  readonly db: DatabaseSync;
+  readonly db: Database.Database;
+  readonly orm: BetterSQLite3Database;
   private transactionDepth = 0;
   private mutationSequence: { researchId: string; seq: number } | undefined;
   constructor(readonly path: string) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    this.db = new DatabaseSync(path);
-    this.db.exec(
-      "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;",
-    );
-    this.db.exec(`
-CREATE TABLE IF NOT EXISTS researches(id TEXT PRIMARY KEY,data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS workers(id TEXT PRIMARY KEY,research_id TEXT NOT NULL REFERENCES researches(id),parent_id TEXT,status TEXT NOT NULL,created_at REAL NOT NULL,completed_at REAL,data TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS workers_research_status ON workers(research_id,status,created_at);
-CREATE INDEX IF NOT EXISTS workers_parent ON workers(research_id,parent_id);
-CREATE TABLE IF NOT EXISTS events(research_id TEXT NOT NULL REFERENCES researches(id),seq INTEGER NOT NULL,type TEXT NOT NULL,created_at REAL NOT NULL,data TEXT NOT NULL,PRIMARY KEY(research_id,seq));
-CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY,research_id TEXT NOT NULL,worker_id TEXT NOT NULL,data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS evaluations(id TEXT PRIMARY KEY,research_id TEXT NOT NULL,worker_id TEXT NOT NULL,data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS inbox(id TEXT PRIMARY KEY,research_id TEXT NOT NULL,acknowledged_at REAL,data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS commands(research_id TEXT NOT NULL,request_id TEXT NOT NULL,kind TEXT NOT NULL,result TEXT NOT NULL,request_hash TEXT,PRIMARY KEY(research_id,request_id));
-CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS capabilities(hash TEXT PRIMARY KEY,research_id TEXT NOT NULL,role TEXT NOT NULL,target TEXT);
-CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,research_id TEXT NOT NULL,owner_pid INTEGER NOT NULL,owner_start TEXT NOT NULL,source TEXT NOT NULL,state TEXT NOT NULL,created_at REAL NOT NULL,started_at REAL,ended_at REAL);
-CREATE INDEX IF NOT EXISTS request_queue ON requests(state,created_at);
-CREATE TABLE IF NOT EXISTS mailbox(id TEXT PRIMARY KEY,research_id TEXT NOT NULL,target TEXT NOT NULL,method TEXT NOT NULL,args TEXT NOT NULL,result TEXT,error TEXT,error_code TEXT,created_at REAL NOT NULL,finished_at REAL);
-CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target TEXT NOT NULL,seq INTEGER NOT NULL,path TEXT NOT NULL,bytes INTEGER NOT NULL,PRIMARY KEY(research_id,target,seq));
-`);
+    this.db = new Database(path);
+    try {
+      this.db.exec(
+        "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;",
+      );
+      this.db.exec(initialSchema);
+      for (const table of Object.values(tables)) {
+        const config = getTableConfig(table);
+        const columns = this.db
+          .prepare("SELECT name,type FROM pragma_table_info(?) ORDER BY cid")
+          .all(config.name) as { name: string; type: string }[];
+        if (
+          columns.length !== config.columns.length ||
+          columns.some(
+            (column, index) =>
+              column.name !== config.columns[index]!.name ||
+              column.type.toLowerCase() !== config.columns[index]!.getSQLType(),
+          )
+        )
+          fail(
+            "Unsupported SQLite schema for table " +
+              config.name +
+              " at " +
+              path +
+              ". This version does not migrate older databases. Keep the existing database for its original version; use a separate PI_CODING_AGENT_DIR for a new research.",
+            "unsupported_schema",
+          );
+      }
+      if (
+        this.db
+          .prepare(
+            "SELECT 1 FROM events WHERE seq=1 AND json_type(data,'$.effects.research.changes') IS NOT 'array' LIMIT 1",
+          )
+          .get()
+      )
+        fail(
+          "Unsupported event data format at " +
+            path +
+            ". This version requires incremental event records and does not migrate older databases. Use a separate PI_CODING_AGENT_DIR for a new research.",
+          "unsupported_schema",
+        );
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+    this.orm = drizzle(this.db);
     try {
       chmodSync(path, 0o600);
     } catch {}
   }
   get closed(): boolean {
-    return !this.db.isOpen;
+    return !this.db.open;
   }
   close() {
     if (this.closed) return;
@@ -90,55 +141,80 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
     fingerprint?: string,
   ): { result: T; seq: number; duplicate: true } | undefined {
     if (!requestId) return undefined;
-    const row = this.db
-      .prepare(
-        "SELECT kind,result,request_hash FROM commands WHERE research_id=? AND request_id=?",
+    const row = this.orm
+      .select()
+      .from(tables.commands)
+      .where(
+        and(
+          eq(tables.commands.research_id, researchId),
+          eq(tables.commands.request_id, requestId),
+        ),
       )
-      .get(researchId, requestId) as
-      | { kind: string; result: string; request_hash: string | null }
-      | undefined;
+      .get();
     if (!row) return undefined;
     if (row.kind !== type) fail("Request ID reused for a different action");
-    if ((row.request_hash ?? null) !== (fingerprint ?? null))
+    if (row.request_hash !== (fingerprint ?? null))
       fail("Request ID reused for different arguments");
-    return { ...JSON.parse(row.result), duplicate: true };
+    return {
+      result: row.result.result as T,
+      seq: row.result.seq,
+      duplicate: true,
+    };
+  }
+  hasResearch(researchId: string): boolean {
+    return !!this.orm
+      .select({ id: tables.researches.id })
+      .from(tables.researches)
+      .where(eq(tables.researches.id, researchId))
+      .get();
   }
   getResearch(researchId: string): Research {
-    const row = this.db
-      .prepare("SELECT data FROM researches WHERE id=?")
-      .get(researchId);
+    const row = this.orm
+      .select({ data: tables.researches.data })
+      .from(tables.researches)
+      .where(eq(tables.researches.id, researchId))
+      .get();
     if (!row) fail("Unknown research", "not_found");
-    return decode<Research>(row);
+    return row.data;
   }
   researches(): Research[] {
-    return this.db
-      .prepare("SELECT data FROM researches")
+    return this.orm
+      .select({ data: tables.researches.data })
+      .from(tables.researches)
       .all()
-      .map((x) => decode<Research>(x));
+      .map((row) => row.data);
   }
+
   createResearch(research: Research, initialize?: () => void): void {
     this.immediate(() => {
       initialize?.();
-      research.state_seq = 1;
-      this.db
-        .prepare("INSERT INTO researches VALUES(?,?)")
-        .run(research.research_id, JSON.stringify(research));
+      research.state_version = 1;
+      this.orm
+        .insert(tables.researches)
+        .values({ id: research.research_id, data: research })
+        .run();
       const event: ResearchEvent = {
         research_id: research.research_id,
         seq: 1,
         type: "research_started",
         created_at: Date.now(),
-        effects: { research },
+        effects: {
+          research: {
+            entity_id: research.research_id,
+            changes: changesBetween(undefined, research),
+          },
+        },
       };
-      this.db
-        .prepare("INSERT INTO events VALUES(?,?,?,?,?)")
-        .run(
-          research.research_id,
-          1,
-          event.type,
-          event.created_at,
-          JSON.stringify(event),
-        );
+      this.orm
+        .insert(tables.events)
+        .values({
+          research_id: research.research_id,
+          seq: 1,
+          type: event.type,
+          created_at: event.created_at,
+          data: event,
+        })
+        .run();
     });
   }
   mutate<T>(
@@ -152,76 +228,126 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
       const replay = this.replay<T>(researchId, type, requestId, fingerprint);
       if (replay) return replay;
       const before = this.getResearch(researchId);
-      const m: Mutation = { research: structuredClone(before), effects: {} };
+      const m: Mutation = {
+        research: structuredClone(before),
+        effects: {},
+        originals: new Map(),
+      };
       let result: T;
-      this.mutationSequence = { researchId, seq: before.state_seq + 1 };
+      this.mutationSequence = { researchId, seq: before.state_version + 1 };
       try {
         result = fn(m);
       } finally {
         this.mutationSequence = undefined;
       }
-      m.research.state_seq = before.state_seq + 1;
-      const patch: Partial<Research> = { state_seq: m.research.state_seq };
-      for (const k of Object.keys(m.research) as (keyof Research)[])
-        if (JSON.stringify(before[k]) !== JSON.stringify(m.research[k]))
-          Object.assign(patch, { [k]: m.research[k] });
-      m.effects.research = patch;
-      this.db
-        .prepare("UPDATE researches SET data=? WHERE id=?")
-        .run(JSON.stringify(m.research), researchId);
+      m.research.state_version = before.state_version + 1;
+      m.effects.research = m.research;
+      this.orm
+        .update(tables.researches)
+        .set({
+          data: this.updatedData(tables.researches.data, before, m.research),
+        })
+        .where(eq(tables.researches.id, researchId))
+        .run();
+      const effects: ResearchEvent["effects"] = {};
+      const identities = {
+        research: "research_id",
+        worker: "worker_id",
+        review: "review_id",
+        evaluation: "evaluation_id",
+        message: "message_id",
+      } as const;
+      for (const kind of Object.keys(
+        m.effects,
+      ) as (keyof typeof identities)[]) {
+        const after = m.effects[kind]!;
+        const original = kind === "research" ? before : m.originals.get(kind);
+        const changes = changesBetween(original, after);
+        if (changes.length)
+          effects[kind] = {
+            entity_id: (after as any)[identities[kind]],
+            changes,
+          };
+      }
       const event: ResearchEvent = {
         research_id: researchId,
-        seq: m.research.state_seq,
+        seq: m.research.state_version,
         type,
         created_at: Date.now(),
-        effects: m.effects,
+        effects,
       };
-      this.db
-        .prepare("INSERT INTO events VALUES(?,?,?,?,?)")
-        .run(
-          researchId,
-          event.seq,
+      this.orm
+        .insert(tables.events)
+        .values({
+          research_id: researchId,
+          seq: event.seq,
           type,
-          event.created_at,
-          JSON.stringify(event),
-        );
+          created_at: event.created_at,
+          data: event,
+        })
+        .run();
       const response = { result, seq: event.seq };
       if (requestId)
-        this.db
-          .prepare(
-            "INSERT INTO commands(research_id,request_id,kind,result,request_hash) VALUES(?,?,?,?,?)",
-          )
-          .run(
-            researchId,
-            requestId,
-            type,
-            JSON.stringify(response),
-            fingerprint ?? null,
-          );
+        this.orm
+          .insert(tables.commands)
+          .values({
+            research_id: researchId,
+            request_id: requestId,
+            kind: type,
+            result: response,
+            request_hash: fingerprint ?? null,
+          })
+          .run();
       return { ...response, duplicate: false };
     });
+  }
+  /** Current rows remain complete; only changed top-level JSON fields are replaced. */
+  private updatedData(column: any, before: unknown, after: unknown) {
+    if (!before) return after as any;
+    let expression = sql`${column}`;
+    for (const key of new Set([
+      ...Object.keys(before as object),
+      ...Object.keys(after as object),
+    ])) {
+      const oldValue = (before as any)[key],
+        newValue = (after as any)[key];
+      if (JSON.stringify(oldValue) === JSON.stringify(newValue)) continue;
+      const path = "$." + JSON.stringify(key);
+      expression =
+        newValue === undefined
+          ? sql`json_remove(${expression}, ${path})`
+          : sql`json_set(${expression}, ${path}, json(${JSON.stringify(newValue)}))`;
+    }
+    return expression;
+  }
+  read<T>(fn: () => T): T {
+    return this.transactionDepth ? fn() : this.transaction("BEGIN", fn);
   }
   private entity(
     m: Mutation,
     kind: "worker" | "review" | "evaluation" | "message",
-    table: string,
+    table:
+      | typeof tables.workers
+      | typeof tables.reviews
+      | typeof tables.evaluations
+      | typeof tables.inbox,
     entityId: string,
     researchId: string,
     workerId?: string,
   ): void {
     if (researchId !== m.research.research_id) fail("Entity research mismatch");
-    const existing = this.db
-      .prepare("SELECT research_id,data FROM " + table + " WHERE id=?")
-      .get(entityId) as { research_id: string; data: string } | undefined;
+    const existing = this.orm
+      .select({ research_id: table.research_id, data: table.data })
+      .from(table)
+      .where(eq(table.id, entityId))
+      .get();
     if (existing && existing.research_id !== researchId)
       fail("Entity ID belongs to another research");
-    if (
-      existing &&
-      workerId &&
-      JSON.parse(existing.data).worker_id !== workerId
-    )
+    if (existing && workerId && existing.data.worker_id !== workerId)
       fail("Entity Worker identity is immutable");
     if (workerId) this.worker(researchId, workerId);
+    if (!m.originals.has(kind))
+      m.originals.set(kind, structuredClone(existing?.data));
     const prior = m.effects[kind];
     if (prior) {
       const priorId =
@@ -236,173 +362,275 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
     }
   }
   saveWorker(m: Mutation, w: Worker): void {
-    this.entity(m, "worker", "workers", w.worker_id, w.research_id);
-    const old = this.db
-      .prepare("SELECT data FROM workers WHERE id=?")
-      .get(w.worker_id);
+    this.entity(m, "worker", tables.workers, w.worker_id, w.research_id);
+    const old = this.orm
+      .select({ data: tables.workers.data })
+      .from(tables.workers)
+      .where(eq(tables.workers.id, w.worker_id))
+      .get();
     if (old) {
-      const prior = decode<Worker>(old);
+      const prior = old.data;
       for (const key of [
+        "description",
         "parent_worker_id",
         "parent_commit",
         "created_at",
-        "worktree",
+        "worktree_path",
         "branch",
-        "record_directory",
-        "assignment_hash",
+        "experiment_path",
       ] as const)
         if (prior[key] !== w[key]) fail("Immutable Worker field: " + key);
+      for (const key of ["file_path", "content"] as const)
+        if (prior.assignment[key] !== w.assignment[key])
+          fail("Immutable Worker field: assignment." + key);
     }
-    this.db
-      .prepare(
-        "INSERT INTO workers VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,completed_at=excluded.completed_at,data=excluded.data",
-      )
-      .run(
-        w.worker_id,
-        w.research_id,
-        w.parent_worker_id,
-        w.status,
-        w.created_at,
-        w.completed_at,
-        JSON.stringify(w),
-      );
-    m.effects.worker = w;
+    // All terminal outcomes have an end time, including failures and decisions.
+    // Resuming an unfinished attempt clears its previous terminal timestamp.
+    w.finished_at = TERMINAL_WORKERS.has(w.status)
+      ? (w.finished_at ?? Date.now())
+      : null;
+    if (old)
+      this.orm
+        .update(tables.workers)
+        .set({
+          status: w.status,
+          finished_at: w.finished_at,
+          data: this.updatedData(tables.workers.data, old.data, w),
+        })
+        .where(eq(tables.workers.id, w.worker_id))
+        .run();
+    else
+      this.orm
+        .insert(tables.workers)
+        .values({
+          id: w.worker_id,
+          research_id: w.research_id,
+          parent_id: w.parent_worker_id,
+          status: w.status,
+          created_at: w.created_at,
+          finished_at: w.finished_at,
+          data: w,
+        })
+        .run();
+    m.effects.worker = structuredClone(w);
   }
   worker(researchId: string, workerId: string): Worker {
-    const row = this.db
-      .prepare("SELECT data FROM workers WHERE id=? AND research_id=?")
-      .get(workerId, researchId);
+    const row = this.orm
+      .select({ data: tables.workers.data })
+      .from(tables.workers)
+      .where(
+        and(
+          eq(tables.workers.id, workerId),
+          eq(tables.workers.research_id, researchId),
+        ),
+      )
+      .get();
     if (!row)
       fail(
         "Unknown worker: " +
           workerId +
-          ". Use list_workers in this Research to find an existing Worker ID.",
+          ". Use list_completed_workers to find an ID in this Research.",
         "not_found",
       );
-    return decode<Worker>(row);
+    return row.data;
   }
   workers(researchId: string): Worker[] {
-    return this.db
-      .prepare(
-        "SELECT data FROM workers WHERE research_id=? ORDER BY created_at,id",
-      )
-      .all(researchId)
-      .map((x) => decode<Worker>(x));
+    return this.orm
+      .select({ data: tables.workers.data })
+      .from(tables.workers)
+      .where(eq(tables.workers.research_id, researchId))
+      .orderBy(tables.workers.created_at, tables.workers.id)
+      .all()
+      .map((row) => row.data);
   }
+
   saveReview(m: Mutation, r: Review): void {
     this.entity(
       m,
       "review",
-      "reviews",
+      tables.reviews,
       r.review_id,
       r.research_id,
       r.worker_id,
     );
-    this.db
-      .prepare(
-        "INSERT INTO reviews VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-      )
-      .run(r.review_id, r.research_id, r.worker_id, JSON.stringify(r));
-    m.effects.review = r;
+    const before = m.effects.review ?? m.originals.get("review");
+    if (before)
+      this.orm
+        .update(tables.reviews)
+        .set({ data: this.updatedData(tables.reviews.data, before, r) })
+        .where(eq(tables.reviews.id, r.review_id))
+        .run();
+    else
+      this.orm
+        .insert(tables.reviews)
+        .values({
+          id: r.review_id,
+          research_id: r.research_id,
+          worker_id: r.worker_id,
+          data: r,
+        })
+        .run();
+    m.effects.review = structuredClone(r);
   }
   reviews(researchId: string, workerId?: string): Review[] {
-    return this.db
-      .prepare(
-        "SELECT data FROM reviews WHERE research_id=?" +
-          (workerId ? " AND worker_id=?" : "") +
-          " ORDER BY rowid",
+    return this.orm
+      .select({ data: tables.reviews.data })
+      .from(tables.reviews)
+      .where(
+        and(
+          eq(tables.reviews.research_id, researchId),
+          workerId ? eq(tables.reviews.worker_id, workerId) : undefined,
+        ),
       )
-      .all(...(workerId ? [researchId, workerId] : [researchId]))
-      .map((x) => decode<Review>(x));
+      .orderBy(sql`rowid`)
+      .all()
+      .map((row) => row.data);
   }
+
   saveEvaluation(m: Mutation, e: Evaluation): void {
     this.entity(
       m,
       "evaluation",
-      "evaluations",
+      tables.evaluations,
       e.evaluation_id,
       e.research_id,
       e.worker_id,
     );
-    this.db
-      .prepare(
-        "INSERT INTO evaluations VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-      )
-      .run(e.evaluation_id, e.research_id, e.worker_id, JSON.stringify(e));
-    m.effects.evaluation = e;
+    const before = m.effects.evaluation ?? m.originals.get("evaluation");
+    if (before)
+      this.orm
+        .update(tables.evaluations)
+        .set({ data: this.updatedData(tables.evaluations.data, before, e) })
+        .where(eq(tables.evaluations.id, e.evaluation_id))
+        .run();
+    else
+      this.orm
+        .insert(tables.evaluations)
+        .values({
+          id: e.evaluation_id,
+          research_id: e.research_id,
+          worker_id: e.worker_id,
+          data: e,
+        })
+        .run();
+    m.effects.evaluation = structuredClone(e);
   }
   evaluations(
     researchId: string,
     workerId?: string,
     statuses?: Evaluation["status"][],
   ): Evaluation[] {
-    if (statuses?.length === 0) return [];
-    const args: string[] = [researchId];
-    let where = "research_id=?";
-    if (workerId) {
-      where += " AND worker_id=?";
-      args.push(workerId);
-    }
-    if (statuses) {
-      where +=
-        " AND json_extract(data,'$.status') IN (" +
-        statuses.map(() => "?").join(",") +
-        ")";
-      args.push(...statuses);
-    }
-    return this.db
-      .prepare(
-        "SELECT data FROM evaluations WHERE " + where + " ORDER BY rowid",
+    return this.orm
+      .select({ data: tables.evaluations.data })
+      .from(tables.evaluations)
+      .where(
+        and(
+          eq(tables.evaluations.research_id, researchId),
+          workerId ? eq(tables.evaluations.worker_id, workerId) : undefined,
+          statuses
+            ? inArray(
+                sql`json_extract(${tables.evaluations.data}, '$.status')`,
+                statuses,
+              )
+            : undefined,
+        ),
       )
-      .all(...args)
-      .map((x) => decode<Evaluation>(x));
+      .orderBy(sql`rowid`)
+      .all()
+      .map((row) => row.data);
   }
   evaluation(researchId: string, evaluationId: string): Evaluation {
-    const row = this.db
-      .prepare("SELECT data FROM evaluations WHERE research_id=? AND id=?")
-      .get(researchId, evaluationId);
+    const row = this.orm
+      .select({ data: tables.evaluations.data })
+      .from(tables.evaluations)
+      .where(
+        and(
+          eq(tables.evaluations.research_id, researchId),
+          eq(tables.evaluations.id, evaluationId),
+        ),
+      )
+      .get();
     if (!row) fail("Unknown execution", "not_found");
-    return decode<Evaluation>(row);
+    return row.data;
   }
+
   saveMessage(m: Mutation, message: InboxMessage): void {
     this.entity(
       m,
       "message",
-      "inbox",
+      tables.inbox,
       message.message_id,
       message.research_id,
       message.worker_id ?? undefined,
     );
-    this.db
-      .prepare(
-        "INSERT INTO inbox VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET acknowledged_at=excluded.acknowledged_at,data=excluded.data",
-      )
-      .run(
-        message.message_id,
-        message.research_id,
-        message.acknowledged_at,
-        JSON.stringify(message),
-      );
-    m.effects.message = message;
+    const before = m.effects.message ?? m.originals.get("message");
+    if (before)
+      this.orm
+        .update(tables.inbox)
+        .set({
+          acknowledged_at: message.acknowledged_at,
+          data: this.updatedData(tables.inbox.data, before, message),
+        })
+        .where(eq(tables.inbox.id, message.message_id))
+        .run();
+    else
+      this.orm
+        .insert(tables.inbox)
+        .values({
+          id: message.message_id,
+          research_id: message.research_id,
+          acknowledged_at: message.acknowledged_at,
+          data: message,
+        })
+        .run();
+    m.effects.message = structuredClone(message);
   }
   messages(researchId: string, pendingOnly = false): InboxMessage[] {
-    return this.db
-      .prepare(
-        "SELECT data FROM inbox WHERE research_id=?" +
-          (pendingOnly ? " AND acknowledged_at IS NULL" : "") +
-          " ORDER BY json_extract(data,'$.created_at'),id",
+    return this.orm
+      .select({ data: tables.inbox.data })
+      .from(tables.inbox)
+      .where(
+        and(
+          eq(tables.inbox.research_id, researchId),
+          pendingOnly ? isNull(tables.inbox.acknowledged_at) : undefined,
+        ),
       )
-      .all(researchId)
-      .map((x) => decode<InboxMessage>(x));
+      .orderBy(
+        sql`json_extract(${tables.inbox.data}, '$.created_at')`,
+        tables.inbox.id,
+      )
+      .all()
+      .map((row) => row.data);
   }
   events(researchId: string, after: number, limit = 500): ResearchEvent[] {
-    return this.db
-      .prepare(
-        "SELECT data FROM events WHERE research_id=? AND seq>? ORDER BY seq LIMIT ?",
+    return this.orm
+      .select({ data: tables.events.data })
+      .from(tables.events)
+      .where(
+        and(
+          eq(tables.events.research_id, researchId),
+          gt(tables.events.seq, after),
+        ),
       )
-      .all(researchId, after, limit)
-      .map((x) => decode<ResearchEvent>(x));
+      .orderBy(tables.events.seq)
+      .limit(limit)
+      .all()
+      .map((row) => row.data);
   }
+  requestCounts(researchId: string) {
+    return this.orm
+      .select({ state: tables.requests.state, n: count() })
+      .from(tables.requests)
+      .where(
+        and(
+          eq(tables.requests.research_id, researchId),
+          inArray(tables.requests.state, ["active", "queued"]),
+        ),
+      )
+      .groupBy(tables.requests.state)
+      .all();
+  }
+
   evaluationQueue(researchId: string): string[] {
     const active = new Set(
       this.workers(researchId)
@@ -429,10 +657,10 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
     const research = this.getResearch(researchId);
     if (
       asOf !== undefined &&
-      (!Number.isSafeInteger(asOf) || asOf < 1 || asOf > research.state_seq)
+      (!Number.isSafeInteger(asOf) || asOf < 1 || asOf > research.state_version)
     )
       fail("Invalid history sequence");
-    if (asOf === undefined || asOf === research.state_seq) {
+    if (asOf === undefined || asOf === research.state_version) {
       // The equality check and entity reads share this read transaction. A
       // concurrent commit cannot leak newer rows into a fixed-sequence query.
       let llm: Snapshot["llm"] = {
@@ -441,27 +669,21 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
         limit: research.config.effective.llm.max_concurrent_requests,
       };
       if (asOf === undefined) {
-        const rows = this.db
-          .prepare(
-            "SELECT state,COUNT(*) AS n FROM requests WHERE research_id=? AND state IN ('active','queued') GROUP BY state",
-          )
-          .all(researchId) as { state: string; n: number }[];
+        const rows = this.requestCounts(researchId);
         llm = {
           active: rows.find((x) => x.state === "active")?.n ?? 0,
           queued: rows.find((x) => x.state === "queued")?.n ?? 0,
-          limit: Math.min(
-            this.setting<number>("llm_limit") ?? research.config.global_limit,
-            research.config.research_limit ?? Infinity,
-          ),
+          limit: research.config.effective.llm.max_concurrent_requests,
         };
       }
       return {
         research,
+        task: researchTask(research),
         workers: this.workers(researchId),
         reviews: this.reviews(researchId),
         evaluations: this.evaluations(researchId),
         messages: this.messages(researchId),
-        as_of_seq: research.state_seq,
+        as_of_seq: research.state_version,
         ...(asOf === undefined
           ? { evaluation_queue: this.evaluationQueue(researchId) }
           : {}),
@@ -473,29 +695,40 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
       reviews = new Map<string, Review>(),
       evaluations = new Map<string, Evaluation>(),
       messages = new Map<string, InboxMessage>();
-    for (const row of this.db
-      .prepare(
-        "SELECT data FROM events WHERE research_id=? AND seq<=? ORDER BY seq",
+    for (const { data: e } of this.orm
+      .select({ data: tables.events.data })
+      .from(tables.events)
+      .where(
+        and(
+          eq(tables.events.research_id, researchId),
+          lte(tables.events.seq, asOf),
+        ),
       )
-      .all(researchId, asOf)) {
-      const e = decode<ResearchEvent>(row);
+      .orderBy(tables.events.seq)
+      .all()) {
       if (e.effects.research)
-        historical = { ...historical, ...e.effects.research } as Research;
-      if (e.effects.worker)
-        workers.set(e.effects.worker.worker_id, e.effects.worker);
-      if (e.effects.review)
-        reviews.set(e.effects.review.review_id, e.effects.review);
-      if (e.effects.evaluation)
-        evaluations.set(
-          e.effects.evaluation.evaluation_id,
-          e.effects.evaluation,
+        historical = applyChanges<Research>(
+          historical ?? undefined,
+          e.effects.research.changes,
         );
-      if (e.effects.message)
-        messages.set(e.effects.message.message_id, e.effects.message);
+      for (const [kind, records] of [
+        ["worker", workers],
+        ["review", reviews],
+        ["evaluation", evaluations],
+        ["message", messages],
+      ] as const) {
+        const effect = e.effects[kind];
+        if (effect)
+          (records as Map<string, any>).set(
+            effect.entity_id,
+            applyChanges(records.get(effect.entity_id), effect.changes),
+          );
+      }
     }
     if (!historical) fail("History unavailable");
     return {
       research: historical,
+      task: researchTask(historical),
       // Match live-table ordering, including when a paginated query switches
       // from the current-table path to historical replay after another commit.
       workers: [...workers.values()].sort(
@@ -517,17 +750,25 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
     };
   }
   setting<T>(key: string): T | undefined {
-    const row = this.db
-      .prepare("SELECT data FROM settings WHERE key=?")
-      .get(key);
-    return row ? decode<T>(row) : undefined;
+    return this.orm
+      .select({ data: tables.settings.data })
+      .from(tables.settings)
+      .where(eq(tables.settings.key, key))
+      .get()?.data as T | undefined;
   }
   setSetting(key: string, value: unknown) {
-    this.db
-      .prepare(
-        "INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
-      )
-      .run(key, JSON.stringify(value));
+    this.orm
+      .insert(tables.settings)
+      .values({ key, data: value })
+      .onConflictDoUpdate({ target: tables.settings.key, set: { data: value } })
+      .run();
+  }
+  initializeSetting(key: string, value: unknown) {
+    this.orm
+      .insert(tables.settings)
+      .values({ key, data: value })
+      .onConflictDoNothing()
+      .run();
   }
   issueToken(
     researchId: string,
@@ -535,19 +776,22 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
     target: string | null = null,
   ): string {
     const token = id() + id() + id();
-    this.db
-      .prepare("INSERT INTO capabilities VALUES(?,?,?,?)")
-      .run(hash(token), researchId, role, target);
+    this.orm
+      .insert(tables.capabilities)
+      .values({ hash: hash(token), research_id: researchId, role, target })
+      .run();
     return token;
   }
-  capability(
-    token: string,
-  ): { research_id: string; role: string; target: string | null } | undefined {
-    return this.db
-      .prepare("SELECT research_id,role,target FROM capabilities WHERE hash=?")
-      .get(hash(token)) as
-      | { research_id: string; role: string; target: string | null }
-      | undefined;
+  capability(token: string) {
+    return this.orm
+      .select({
+        research_id: tables.capabilities.research_id,
+        role: tables.capabilities.role,
+        target: tables.capabilities.target,
+      })
+      .from(tables.capabilities)
+      .where(eq(tables.capabilities.hash, hash(token)))
+      .get();
   }
   enqueue(
     researchId: string,
@@ -557,19 +801,19 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
     requestId = id(),
   ): string {
     const payload = JSON.stringify(args);
-    this.db
-      .prepare(
-        "INSERT OR IGNORE INTO mailbox(id,research_id,target,method,args,created_at) VALUES(?,?,?,?,?,?)",
-      )
-      .run(requestId, researchId, target, method, payload, Date.now());
-    const existing = this.db
-      .prepare("SELECT research_id,target,method,args FROM mailbox WHERE id=?")
-      .get(requestId) as {
-      research_id: string;
-      target: string;
-      method: string;
-      args: string;
-    };
+    this.orm
+      .insert(tables.mailbox)
+      .values({
+        id: requestId,
+        research_id: researchId,
+        target,
+        method,
+        args: payload,
+        created_at: Date.now(),
+      })
+      .onConflictDoNothing()
+      .run();
+    const existing = this.mailboxRequest(requestId)!;
     if (
       existing.research_id !== researchId ||
       existing.target !== target ||
@@ -585,15 +829,34 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
     researchId: string,
     target: string,
   ): { id: string; method: string; args: string }[] {
-    return this.db
-      .prepare(
-        "SELECT id,method,args FROM mailbox WHERE research_id=? AND target=? AND finished_at IS NULL ORDER BY rowid",
+    return this.orm
+      .select({
+        id: tables.mailbox.id,
+        method: tables.mailbox.method,
+        args: tables.mailbox.args,
+      })
+      .from(tables.mailbox)
+      .where(
+        and(
+          eq(tables.mailbox.research_id, researchId),
+          eq(tables.mailbox.target, target),
+          isNull(tables.mailbox.finished_at),
+        ),
       )
-      .all(researchId, target) as {
-      id: string;
-      method: string;
-      args: string;
-    }[];
+      .orderBy(sql`rowid`)
+      .all();
+  }
+  mailboxRequest(requestId: string) {
+    return this.orm
+      .select({
+        research_id: tables.mailbox.research_id,
+        target: tables.mailbox.target,
+        method: tables.mailbox.method,
+        args: tables.mailbox.args,
+      })
+      .from(tables.mailbox)
+      .where(eq(tables.mailbox.id, requestId))
+      .get();
   }
   finish(
     requestId: string,
@@ -601,38 +864,34 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
     error?: string,
     errorCode?: string,
   ) {
-    this.db
-      .prepare(
-        "UPDATE mailbox SET result=?,error=?,error_code=?,finished_at=? WHERE id=? AND finished_at IS NULL",
+    this.orm
+      .update(tables.mailbox)
+      .set({
+        result: JSON.stringify(result ?? null),
+        error: error ?? null,
+        error_code:
+          error === undefined ? null : (errorCode ?? "internal_error"),
+        finished_at: Date.now(),
+      })
+      .where(
+        and(
+          eq(tables.mailbox.id, requestId),
+          isNull(tables.mailbox.finished_at),
+        ),
       )
-      .run(
-        JSON.stringify(result ?? null),
-        error ?? null,
-        error === undefined ? null : (errorCode ?? "internal_error"),
-        Date.now(),
-        requestId,
-      );
+      .run();
   }
-  response(requestId: string):
-    | {
-        result: string | null;
-        error: string | null;
-        error_code: string | null;
-        finished_at: number | null;
-      }
-    | undefined {
-    return this.db
-      .prepare(
-        "SELECT result,error,error_code,finished_at FROM mailbox WHERE id=?",
-      )
-      .get(requestId) as
-      | {
-          result: string | null;
-          error: string | null;
-          error_code: string | null;
-          finished_at: number | null;
-        }
-      | undefined;
+  response(requestId: string) {
+    return this.orm
+      .select({
+        result: tables.mailbox.result,
+        error: tables.mailbox.error,
+        error_code: tables.mailbox.error_code,
+        finished_at: tables.mailbox.finished_at,
+      })
+      .from(tables.mailbox)
+      .where(eq(tables.mailbox.id, requestId))
+      .get();
   }
   watermark(
     researchId: string,
@@ -649,17 +908,15 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
       seq >
         (this.mutationSequence?.researchId === researchId
           ? this.mutationSequence.seq
-          : this.getResearch(researchId).state_seq)
+          : this.getResearch(researchId).state_version)
     )
       fail("Invalid session watermark");
-    this.db
-      .prepare("INSERT OR IGNORE INTO session_watermarks VALUES(?,?,?,?,?)")
-      .run(researchId, target, seq, path, bytes);
-    const old = this.db
-      .prepare(
-        "SELECT path,bytes FROM session_watermarks WHERE research_id=? AND target=? AND seq=?",
-      )
-      .get(researchId, target, seq) as { path: string; bytes: number };
+    this.orm
+      .insert(tables.sessionWatermarks)
+      .values({ research_id: researchId, target, seq, path, bytes })
+      .onConflictDoNothing()
+      .run();
+    const old = this.watermarkedSession(researchId, target, seq)!;
     if (old.path !== path || old.bytes !== bytes)
       fail("A historical session watermark is immutable");
   }
@@ -669,12 +926,24 @@ CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target T
     seq: number,
     path?: string,
   ): { path: string; bytes: number } | undefined {
-    return this.db
-      .prepare(
-        "SELECT path,bytes FROM session_watermarks WHERE research_id=? AND target=? AND seq<=? AND (? IS NULL OR path=?) ORDER BY seq DESC LIMIT 1",
+    return this.orm
+      .select({
+        path: tables.sessionWatermarks.path,
+        bytes: tables.sessionWatermarks.bytes,
+      })
+      .from(tables.sessionWatermarks)
+      .where(
+        and(
+          eq(tables.sessionWatermarks.research_id, researchId),
+          eq(tables.sessionWatermarks.target, target),
+          lte(tables.sessionWatermarks.seq, seq),
+          path === undefined
+            ? undefined
+            : eq(tables.sessionWatermarks.path, path),
+        ),
       )
-      .get(researchId, target, seq, path ?? null, path ?? null) as
-      | { path: string; bytes: number }
-      | undefined;
+      .orderBy(desc(tables.sessionWatermarks.seq))
+      .limit(1)
+      .get();
   }
 }

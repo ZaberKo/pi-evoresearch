@@ -1,3 +1,5 @@
+import { experimentRelativePath } from "../worker-paths.js";
+import { researchTask } from "../task/index.js";
 import { parseTaskText } from "../task/index.js";
 import { readSessionLog } from "./session-log.js";
 import {
@@ -6,7 +8,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { readFile, open, stat, realpath } from "node:fs/promises";
-import { resolve, join, extname } from "node:path";
+import { resolve, join, extname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Store } from "../store/index.js";
 import type { ResearchService } from "../supervisor/service.js";
@@ -179,7 +181,7 @@ export async function startServer(
         if (
           !Number.isSafeInteger(after) ||
           after < 0 ||
-          after > service.research().state_seq
+          after > service.research().state_version
         )
           fail("Invalid event cursor");
         let closed = false;
@@ -215,7 +217,7 @@ export async function startServer(
           if (closed) return;
           // The dashboard fetches a snapshot, so a batch needs only its latest
           // sequence. Full events stay in SQLite for historical queries.
-          const seq = service.research().state_seq;
+          const seq = service.research().state_version;
           if (seq <= after) return;
           if (
             write(
@@ -231,19 +233,11 @@ export async function startServer(
         const runtime = () => {
           if (closed) return;
           const research = service.research();
-          const counts = store.db
-            .prepare(
-              "SELECT state,COUNT(*) AS n FROM requests WHERE research_id=? AND state IN ('active','queued') GROUP BY state",
-            )
-            .all(researchId) as { state: string; n: number }[];
+          const counts = store.requestCounts(researchId);
           const llm = {
             active: counts.find((row) => row.state === "active")?.n ?? 0,
             queued: counts.find((row) => row.state === "queued")?.n ?? 0,
-            limit: Math.min(
-              store.setting<number>("llm_limit") ??
-                research.config.global_limit,
-              research.config.research_limit ?? Infinity,
-            ),
+            limit: research.config.effective.llm.max_concurrent_requests,
           };
           const data = JSON.stringify({
             research_id: researchId,
@@ -279,13 +273,15 @@ export async function startServer(
         return;
       }
       if (req.method === "GET" && url.pathname.startsWith("/api/workers/")) {
+        if (url.searchParams.has("as_of") || url.searchParams.has("cursor"))
+          fail(
+            "Worker detail is current-only and has no pagination; use the historical snapshot/artifact endpoints for archived evidence.",
+          );
         json(
           res,
           200,
-          queries.get(
+          await queries.get(
             decodeURIComponent(url.pathname.slice("/api/workers/".length)),
-            seq,
-            url.searchParams.get("cursor") ?? undefined,
           ),
         );
         return;
@@ -308,11 +304,14 @@ export async function startServer(
         return;
       }
       if (req.method === "GET" && url.pathname === "/api/baseline/report") {
-        const { task, baseline } = store.snapshot(researchId, seq).research;
+        const {
+          task,
+          research: { baseline },
+        } = store.snapshot(researchId, seq);
         const text = await readAt(
           task.repo,
           baseline.commit,
-          baseline.directory + "/report.md",
+          relative(task.repo, baseline.report_path).replaceAll("\\", "/"),
         );
         json(res, 200, { text });
         return;
@@ -324,22 +323,22 @@ export async function startServer(
         if (!w) fail("Unknown historical worker", "not_found");
         const kind = url.searchParams.get("kind");
         let text = "";
-        if (kind === "assignment") text = w.assignment;
+        if (kind === "assignment") text = w.assignment.content;
         else if (kind === "report" || kind === "result") {
-          if (!w.report_path || !w.final_commit)
+          if (!w.report || !w.final_commit)
             fail("No report at this point", "not_found");
           text = await readAt(
-            snap.research.task.repo,
+            researchTask(snap.research).repo,
             w.final_commit,
             kind === "result"
-              ? w.record_directory + "/result.json"
-              : w.report_path,
+              ? experimentRelativePath(w) + "/result.json"
+              : experimentRelativePath(w) + "/report.md",
           );
         } else if (kind === "diff") {
           const commit = w.final_commit ?? w.candidate_commit;
           if (!commit)
             fail("No committed candidate at this point", "not_found");
-          text = await git(snap.research.task.repo, [
+          text = await git(researchTask(snap.research).repo, [
             "diff",
             "--no-ext-diff",
             "--no-textconv",
@@ -432,7 +431,7 @@ export async function startServer(
             { instructions: input.instructions ?? null },
             input.request_id,
           );
-          result = { seq: service.research().state_seq };
+          result = { seq: service.research().state_version };
         } else fail("Unknown command");
         json(res, 200, { commit_seq: result.seq });
         return;

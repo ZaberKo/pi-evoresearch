@@ -1,5 +1,3 @@
-// A portable subset of systemd.time: milliseconds through years. Months and
-// years are fixed elapsed durations, not calendar arithmetic. No OS command runs.
 const seconds = new Map<string, number>();
 for (const [aliases, multiplier] of [
   ["ms msec", 0.001],

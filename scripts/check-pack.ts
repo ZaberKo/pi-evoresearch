@@ -22,10 +22,11 @@ try {
     "package/dist/cli.js",
     "package/dist/evaluation/baseline.js",
     "package/dist/task/spec.js",
-    "package/skills/prepare-evoresearch/assets/research_spec_template.json",
     "package/dist/host.js",
+    "package/dist/store/schema.js",
+    "package/dist/store/bootstrap.js",
     "package/dist/runner/main.js",
-    ...["researcher", "worker", "reviewer", "explore"].map(
+    ...["researcher", "worker", "reviewer", "subagent"].map(
       (role) => "package/dist/roles/instructions/" + role + ".md",
     ),
     "package/dist/supervisor/main.js",
@@ -35,10 +36,11 @@ try {
     "package/dist/web/index.html",
     "package/extensions/evoresearch.ts",
     "package/examples/domain-preparation-guide/pytorch-training-optimization.md",
+    "package/examples/evoresearch.config.jsonc",
     "package/skills/prepare-evoresearch/SKILL.md",
     "package/skills/prepare-evoresearch/assets/research_template.md",
     "package/skills/prepare-evoresearch/assets/domain-preparation-guide_template.md",
-    "package/skills/prepare-evoresearch/references/research-format.md",
+    "package/skills/prepare-evoresearch/assets/research_spec_example.json",
   ])
     if (!entries.includes(required))
       throw new Error("Missing packed runtime resource: " + required);
@@ -65,10 +67,15 @@ try {
       name: "evoresearch-package-probe",
       private: true,
       type: "module",
+      pnpm: { onlyBuiltDependencies: ["better-sqlite3"] },
       dependencies: { "pi-evoresearch": "file:" + join(directory, archive) },
     }),
   );
   await exec("pnpm", ["install", "--ignore-scripts", "--prefer-offline"], {
+    cwd: consumer,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  await exec("pnpm", ["rebuild", "better-sqlite3"], {
     cwd: consumer,
     maxBuffer: 4 * 1024 * 1024,
   });
@@ -90,12 +97,17 @@ import { fileURLToPath } from "node:url";
 await import("pi-evoresearch");
 const entry = import.meta.resolve("pi-evoresearch");
 const packageRoot = dirname(dirname(fileURLToPath(entry)));
+const { Store } = await import(new URL("./store/index.js", entry));
+const store = new Store(join(process.cwd(), "probe.sqlite"));
+store.setSetting("package_probe", { ok: true });
+assert.deepEqual(store.setting("package_probe"), { ok: true });
+store.close();
 const { roleInstructions } = await import(new URL("./roles/prompts.js", entry));
 for (const role of ["researcher", "worker", "reviewer"])
   assert.ok(new RegExp("^# " + role + "$", "im").test(roleInstructions(role)), "Missing installed role prompt: " + role);
-assert.ok(roleInstructions("explore").includes("list_workers"), "Missing installed exploration instructions");
+assert.ok(roleInstructions("subagent").includes("list_completed_workers"), "Missing installed subagent instructions");
 const { parseResearchSpec } = await import(new URL("./task/spec.js", entry));
-const researchSpecFile = join(packageRoot, "skills/prepare-evoresearch/assets/research_spec_template.json");
+const researchSpecFile = join(packageRoot, "skills/prepare-evoresearch/assets/research_spec_example.json");
 assert.equal(parseResearchSpec(await readFile(researchSpecFile, "utf8"), researchSpecFile).primary[1].direction, "min");
 const require = createRequire(entry);
 assert.equal(require("@tintinweb/pi-subagents/package.json").version, "0.19.0");
@@ -117,7 +129,7 @@ assert.equal(matches.length, 1, "Manifest must expose the preparation skill exac
 assert.equal(await realpath(matches[0].filePath), expected, "Skill must come from the installed package");
 assert.ok(matches[0].description.trim(), "Native skill discovery requires a description");
 assert.equal(diagnostics.filter((item) => item.path && item.path.startsWith(packageRoot)).length, 0, "Packaged skill must have no discovery diagnostics");
-for (const relative of ["assets/research_template.md", "assets/research_spec_template.json", "assets/domain-preparation-guide_template.md", "references/research-format.md"])
+for (const relative of ["assets/research_template.md", "assets/research_spec_example.json", "assets/domain-preparation-guide_template.md"])
   assert.ok((await readFile(join(matches[0].baseDir, relative), "utf8")).trim(), "Missing installed skill resource: " + relative);
 `,
   );

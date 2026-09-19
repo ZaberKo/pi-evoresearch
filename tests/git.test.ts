@@ -1,3 +1,7 @@
+import { resolve } from "node:path";
+import { experimentRelativePath } from "../src/worker-paths.js";
+import { researchTask } from "../src/task/index.js";
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import {
   researchSpecFixture,
   researchSpecDocument,
@@ -51,22 +55,22 @@ function research(
     research_id: researchId,
     directory: join(root, ".evoresearch", researchId),
     created_at: Date.now(),
-    state_seq: 0,
+    state_version: 0,
     status: "running",
     pause_reason: null,
-    accepted_proposals: 0,
-    researcher_epoch: 0,
+    worker_launches: 0,
+    researcher_generation: 0,
     researcher_session: null,
     researcher_status: "idle",
-    address: null,
+    api_address: null,
     instance_id: null,
-    owner_pid: null,
-    owner_start: null,
+    process_id: null,
+    process_start_identity: null,
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
     config: mergeConfig(),
-    task: {
+    ...researchFixtureDocuments({
       spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),
       raw: "fixture",
@@ -75,11 +79,11 @@ function research(
       repo: root,
       base_branch: "evo-baseline-" + commit.slice(0, 7),
       title: "Fixture",
-      goal: "Minimize loss",
+
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [{ key: "observation", description: "Observation" }],
       limits,
-    },
+    }),
   };
 }
 function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
@@ -89,29 +93,30 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     parent_worker_id: null,
     parent_commit: s.baseline.commit,
     status: "queued",
-    assignment: "# Proposal",
-    assignment_hash: hash("# Proposal"),
-    assignment_title: "Proposal",
-    worktree: join(s.directory, "worktrees", workerId),
+    description: "Explore the assigned research direction",
+    assignment: {
+      file_path: resolve(
+        resolve(join(s.directory, "worktrees", workerId), "evo-" + workerId),
+        "assignment.md",
+      ),
+      content: "# Proposal",
+    },
+    worktree_path: join(s.directory, "worktrees", workerId),
     branch: "evo-" + workerId,
-    record_directory: "evo-" + workerId,
+    experiment_path: resolve(
+      join(s.directory, "worktrees", workerId),
+      "evo-" + workerId,
+    ),
     created_at: Date.now(),
-    completed_at: null,
+    finished_at: null,
 
-    completed_seq: null,
     final_commit: null,
     candidate_commit: null,
-    code_hash: null,
-    report_path: null,
-    metrics: null,
+    report: null,
+    result: null,
     session: null,
-    source: {
-      session: null,
-      state_seq: 1,
-      assignment_hash: hash("# Proposal"),
-      config: s.config.effective,
-    },
-    error: null,
+    researcher_session_snapshot: null,
+    last_error: null,
     runner_token: "test",
   };
 }
@@ -149,14 +154,14 @@ async function preparedWorker() {
   const { root, repo, commit } = await repository();
   const s = research(repo, "abcdefghijkl", commit),
     w = worker(s);
-  await createWorktree(s.task, w);
-  await mkdir(join(w.worktree, w.record_directory));
+  await createWorktree(researchTask(s), w);
+  await mkdir(join(w.worktree_path, experimentRelativePath(w)));
   await writeFile(
-    join(w.worktree, w.record_directory, "assignment.md"),
-    w.assignment,
+    join(w.worktree_path, experimentRelativePath(w), "assignment.md"),
+    w.assignment.content,
   );
-  git(w.worktree, "add", w.record_directory + "/assignment.md");
-  git(w.worktree, "commit", "--quiet", "-m", "assignment");
+  git(w.worktree_path, "add", experimentRelativePath(w) + "/assignment.md");
+  git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
   return { root, repo, s, w };
 }
 
@@ -165,63 +170,63 @@ describe("Git identity and permission boundaries", () => {
     "rejects a Worker on %s even when its code is unchanged",
     async (target) => {
       const { s, w } = await preparedWorker();
-      if (target === "detached") git(w.worktree, "switch", "--detach");
-      else git(w.worktree, "switch", "-c", target);
-      await expect(validateCandidate(s.task, w, true)).rejects.toThrow(
+      if (target === "detached") git(w.worktree_path, "switch", "--detach");
+      else git(w.worktree_path, "switch", "-c", target);
+      await expect(validateCandidate(researchTask(s), w, true)).rejects.toThrow(
         "Worker must stay on branch " + w.branch,
       );
-      await expect(validateCandidate(s.task, w)).rejects.toThrow(
+      await expect(validateCandidate(researchTask(s), w)).rejects.toThrow(
         "Worker must stay on branch " + w.branch,
       );
-      git(w.worktree, "switch", w.branch);
-      await expect(validateCandidate(s.task, w)).resolves.toHaveProperty(
-        "commit",
-      );
+      git(w.worktree_path, "switch", w.branch);
+      await expect(
+        validateCandidate(researchTask(s), w),
+      ).resolves.toHaveProperty("commit");
     },
   );
   it("creates a separate worktree and accepts only committed allowed changes", async () => {
     const { s, w } = await preparedWorker();
-    expect(git(w.worktree, "symbolic-ref", "--short", "HEAD")).toBe(
+    expect(git(w.worktree_path, "symbolic-ref", "--short", "HEAD")).toBe(
       "evo-" + w.worker_id,
     );
     await writeFile(
-      join(w.worktree, "src/model.js"),
+      join(w.worktree_path, "src/model.js"),
       'console.log("improved");\n',
     );
-    await expect(validateCandidate(s.task, w)).rejects.toThrow(
+    await expect(validateCandidate(researchTask(s), w)).rejects.toThrow(
       "Commit implementation",
     );
-    git(w.worktree, "add", "src/model.js");
-    git(w.worktree, "commit", "--quiet", "-m", "implementation");
-    expect((await validateCandidate(s.task, w)).commit).toBe(
-      await head(w.worktree),
+    git(w.worktree_path, "add", "src/model.js");
+    git(w.worktree_path, "commit", "--quiet", "-m", "implementation");
+    expect((await validateCandidate(researchTask(s), w)).commit).toBe(
+      await head(w.worktree_path),
     );
   });
   it("leaves candidate path permissions to the Reviewer, including renames", async () => {
     const { s, w } = await preparedWorker();
-    git(w.worktree, "mv", "src/protected.ts", "src/renamed.ts");
-    git(w.worktree, "commit", "--quiet", "-m", "rename");
-    await expect(validateCandidate(s.task, w)).resolves.toHaveProperty(
+    git(w.worktree_path, "mv", "src/protected.ts", "src/renamed.ts");
+    git(w.worktree_path, "commit", "--quiet", "-m", "rename");
+    await expect(validateCandidate(researchTask(s), w)).resolves.toHaveProperty(
       "commit",
     );
   });
   it("treats .gitignore'd files as non-candidate content and protects ancestor records", async () => {
     const { s, w } = await preparedWorker();
-    await writeFile(join(w.worktree, "src/ignored.js"), "cache output");
-    const clean = await validateCandidate(s.task, w);
-    await rm(join(w.worktree, "src/ignored.js"));
-    expect((await validateCandidate(s.task, w)).code_hash).toBe(
+    await writeFile(join(w.worktree_path, "src/ignored.js"), "cache output");
+    const clean = await validateCandidate(researchTask(s), w);
+    await rm(join(w.worktree_path, "src/ignored.js"));
+    expect((await validateCandidate(researchTask(s), w)).code_hash).toBe(
       clean.code_hash,
     );
     const ancestor = "evo-abcdefghijkl";
-    await mkdir(join(w.worktree, ancestor));
-    await writeFile(join(w.worktree, ancestor, "report.md"), "overwrite");
-    await expect(validateCandidate(s.task, w, true)).rejects.toThrow(
+    await mkdir(join(w.worktree_path, ancestor));
+    await writeFile(join(w.worktree_path, ancestor, "report.md"), "overwrite");
+    await expect(validateCandidate(researchTask(s), w, true)).rejects.toThrow(
       "Ancestor records",
     );
-    git(w.worktree, "add", ancestor);
-    git(w.worktree, "commit", "--quiet", "-m", "ancestor");
-    await expect(validateCandidate(s.task, w)).rejects.toThrow(
+    git(w.worktree_path, "add", ancestor);
+    git(w.worktree_path, "commit", "--quiet", "-m", "ancestor");
+    await expect(validateCandidate(researchTask(s), w)).rejects.toThrow(
       "Ancestor records",
     );
   });
@@ -247,57 +252,61 @@ describe("Git identity and permission boundaries", () => {
   });
   it("accepts a clean CRLF checkout while rejecting unstaged and staged report edits", async () => {
     const { s, w } = await preparedWorker();
-    git(w.worktree, "config", "core.autocrlf", "true");
-    const report = w.record_directory + "/report.md";
+    git(w.worktree_path, "config", "core.autocrlf", "true");
+    const report = experimentRelativePath(w) + "/report.md";
     await writeFile(
-      join(w.worktree, report),
+      join(w.worktree_path, report),
       "# Report\r\nMeasured result.\r\n",
     );
-    git(w.worktree, "add", report);
-    git(w.worktree, "commit", "--quiet", "-m", "report");
-    expect(git(w.worktree, "diff", "--name-only", "HEAD", "--", report)).toBe(
-      "",
-    );
+    git(w.worktree_path, "add", report);
+    git(w.worktree_path, "commit", "--quiet", "-m", "report");
+    expect(
+      git(w.worktree_path, "diff", "--name-only", "HEAD", "--", report),
+    ).toBe("");
     await expect(
-      committedRecord(s.task, w, "report.md"),
+      committedRecord(researchTask(s), w, "report.md"),
     ).resolves.toMatchObject({
       text: "# Report\nMeasured result.\n",
     });
     await writeFile(
-      join(w.worktree, report),
+      join(w.worktree_path, report),
       "# Report\r\nChanged result.\r\n",
     );
-    await expect(committedRecord(s.task, w, "report.md")).rejects.toThrow(
-      "report.md before completion",
-    );
-    git(w.worktree, "update-index", "--assume-unchanged", "--", report);
-    await expect(committedRecord(s.task, w, "report.md")).rejects.toThrow(
-      "report.md before completion",
-    );
-    git(w.worktree, "update-index", "--no-assume-unchanged", "--", report);
-    git(w.worktree, "add", report);
-    await expect(committedRecord(s.task, w, "report.md")).rejects.toThrow(
-      "report.md before completion",
-    );
+    await expect(
+      committedRecord(researchTask(s), w, "report.md"),
+    ).rejects.toThrow("report.md before completion");
+    git(w.worktree_path, "update-index", "--assume-unchanged", "--", report);
+    await expect(
+      committedRecord(researchTask(s), w, "report.md"),
+    ).rejects.toThrow("report.md before completion");
+    git(w.worktree_path, "update-index", "--no-assume-unchanged", "--", report);
+    git(w.worktree_path, "add", report);
+    await expect(
+      committedRecord(researchTask(s), w, "report.md"),
+    ).rejects.toThrow("report.md before completion");
   });
   it("protects uncommitted assignment changes and preserves code hash across report-only commits", async () => {
     const { s, w } = await preparedWorker();
-    const before = await validateCandidate(s.task, w);
+    const before = await validateCandidate(researchTask(s), w);
     await writeFile(
-      join(w.worktree, w.record_directory, "assignment.md"),
+      join(w.worktree_path, experimentRelativePath(w), "assignment.md"),
       "changed",
     );
-    await expect(validateCandidate(s.task, w)).rejects.toThrow(
+    await expect(validateCandidate(researchTask(s), w)).rejects.toThrow(
       "Commit implementation",
     );
-    git(w.worktree, "restore", w.record_directory + "/assignment.md");
+    git(
+      w.worktree_path,
+      "restore",
+      experimentRelativePath(w) + "/assignment.md",
+    );
     await writeFile(
-      join(w.worktree, w.record_directory, "report.md"),
+      join(w.worktree_path, experimentRelativePath(w), "report.md"),
       "Results",
     );
-    git(w.worktree, "add", w.record_directory + "/report.md");
-    git(w.worktree, "commit", "--quiet", "-m", "report");
-    const after = await validateCandidate(s.task, w);
+    git(w.worktree_path, "add", experimentRelativePath(w) + "/report.md");
+    git(w.worktree_path, "commit", "--quiet", "-m", "report");
+    const after = await validateCandidate(researchTask(s), w);
     expect(after.commit).not.toBe(before.commit);
     expect(after.code_hash).toBe(before.code_hash);
   });
@@ -306,85 +315,112 @@ describe("Git identity and permission boundaries", () => {
 describe("inherited experiment records", () => {
   it("keeps parent and grandparent records unchanged in independent child worktrees", async () => {
     const { s, w: parent } = await preparedWorker();
-    const originalBranch = git(s.task.repo, "symbolic-ref", "--short", "HEAD");
+    const originalBranch = git(
+      researchTask(s).repo,
+      "symbolic-ref",
+      "--short",
+      "HEAD",
+    );
     await writeFile(
-      join(parent.worktree, parent.record_directory, "report.md"),
+      join(parent.worktree_path, experimentRelativePath(parent), "report.md"),
       "Parent result",
     );
-    git(parent.worktree, "add", parent.record_directory);
-    git(parent.worktree, "commit", "--quiet", "-m", "parent result");
-    await validateCandidate(s.task, parent);
+    git(parent.worktree_path, "add", experimentRelativePath(parent));
+    git(parent.worktree_path, "commit", "--quiet", "-m", "parent result");
+    await validateCandidate(researchTask(s), parent);
     const child = worker(s, "nopqrstuvwxy");
     child.parent_worker_id = parent.worker_id;
-    child.parent_commit = await head(parent.worktree);
-    await createWorktree(s.task, child);
-    expect(git(child.worktree, "symbolic-ref", "--short", "HEAD")).toBe(
+    child.parent_commit = await head(parent.worktree_path);
+    await createWorktree(researchTask(s), child);
+    expect(git(child.worktree_path, "symbolic-ref", "--short", "HEAD")).toBe(
       "evo-" + child.worker_id,
     );
-    expect(await head(child.worktree)).toBe(child.parent_commit);
-    expect(git(parent.worktree, "symbolic-ref", "--short", "HEAD")).toBe(
+    expect(await head(child.worktree_path)).toBe(child.parent_commit);
+    expect(git(parent.worktree_path, "symbolic-ref", "--short", "HEAD")).toBe(
       "evo-" + parent.worker_id,
     );
-    expect(git(s.task.repo, "symbolic-ref", "--short", "HEAD")).toBe(
+    expect(git(researchTask(s).repo, "symbolic-ref", "--short", "HEAD")).toBe(
       originalBranch,
     );
-    await mkdir(join(child.worktree, child.record_directory));
+    await mkdir(join(child.worktree_path, experimentRelativePath(child)));
     await writeFile(
-      join(child.worktree, child.record_directory, "assignment.md"),
-      child.assignment,
+      join(child.worktree_path, experimentRelativePath(child), "assignment.md"),
+      child.assignment.content,
     );
     await writeFile(
-      join(child.worktree, child.record_directory, "report.md"),
+      join(child.worktree_path, experimentRelativePath(child), "report.md"),
       "Child result",
     );
-    git(child.worktree, "add", child.record_directory);
-    git(child.worktree, "commit", "--quiet", "-m", "child result");
-    await expect(validateCandidate(s.task, child)).resolves.toHaveProperty(
-      "commit",
-    );
+    git(child.worktree_path, "add", experimentRelativePath(child));
+    git(child.worktree_path, "commit", "--quiet", "-m", "child result");
+    await expect(
+      validateCandidate(researchTask(s), child),
+    ).resolves.toHaveProperty("commit");
     const grandchild = worker(s, "opqrstuvwxyz");
     grandchild.parent_worker_id = child.worker_id;
-    grandchild.parent_commit = await head(child.worktree);
-    await createWorktree(s.task, grandchild);
-    await mkdir(join(grandchild.worktree, grandchild.record_directory));
-    await writeFile(
-      join(grandchild.worktree, grandchild.record_directory, "assignment.md"),
-      grandchild.assignment,
+    grandchild.parent_commit = await head(child.worktree_path);
+    await createWorktree(researchTask(s), grandchild);
+    await mkdir(
+      join(grandchild.worktree_path, experimentRelativePath(grandchild)),
     );
-    git(grandchild.worktree, "add", grandchild.record_directory);
+    await writeFile(
+      join(
+        grandchild.worktree_path,
+        experimentRelativePath(grandchild),
+        "assignment.md",
+      ),
+      grandchild.assignment.content,
+    );
+    git(grandchild.worktree_path, "add", experimentRelativePath(grandchild));
     git(
-      grandchild.worktree,
+      grandchild.worktree_path,
       "commit",
       "--quiet",
       "-m",
       "grandchild assignment",
     );
-    await expect(validateCandidate(s.task, grandchild)).resolves.toHaveProperty(
-      "commit",
-    );
+    await expect(
+      validateCandidate(researchTask(s), grandchild),
+    ).resolves.toHaveProperty("commit");
     expect(
       await readFile(
-        join(grandchild.worktree, parent.record_directory, "report.md"),
+        join(
+          grandchild.worktree_path,
+          experimentRelativePath(parent),
+          "report.md",
+        ),
         "utf8",
       ),
     ).toBe("Parent result");
     expect(
       await readFile(
-        join(grandchild.worktree, child.record_directory, "report.md"),
+        join(
+          grandchild.worktree_path,
+          experimentRelativePath(child),
+          "report.md",
+        ),
         "utf8",
       ),
     ).toBe("Child result");
     expect(
-      new Set([parent.worktree, child.worktree, grandchild.worktree]).size,
+      new Set([
+        parent.worktree_path,
+        child.worktree_path,
+        grandchild.worktree_path,
+      ]).size,
     ).toBe(3);
     await writeFile(
-      join(grandchild.worktree, parent.record_directory, "report.md"),
+      join(
+        grandchild.worktree_path,
+        experimentRelativePath(parent),
+        "report.md",
+      ),
       "Altered ancestor",
     );
-    git(grandchild.worktree, "add", parent.record_directory);
-    git(grandchild.worktree, "commit", "--quiet", "-m", "mutate ancestor");
-    await expect(validateCandidate(s.task, grandchild)).rejects.toThrow(
-      "Ancestor records are immutable",
-    );
+    git(grandchild.worktree_path, "add", experimentRelativePath(parent));
+    git(grandchild.worktree_path, "commit", "--quiet", "-m", "mutate ancestor");
+    await expect(
+      validateCandidate(researchTask(s), grandchild),
+    ).rejects.toThrow("Ancestor records are immutable");
   });
 });

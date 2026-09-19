@@ -1,3 +1,5 @@
+import { and, count, eq, inArray } from "drizzle-orm";
+import { requests } from "../store/schema.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   createAssistantMessageEventStream,
@@ -43,124 +45,80 @@ export class LLMScheduler {
     const requestId = id();
     const start = await processIdentity(process.pid);
     if (!start) throw new Error("Cannot verify request owner");
-    this.store.db
-      .prepare(
-        "INSERT INTO requests(id,research_id,owner_pid,owner_start,source,state,created_at) VALUES(?,?,?,?,?,?,?)",
-      )
-      .run(
-        requestId,
-        this.researchId,
-        process.pid,
-        start,
-        this.source,
-        "queued",
-        Date.now(),
-      );
+    this.store.orm
+      .insert(requests)
+      .values({
+        id: requestId,
+        research_id: this.researchId,
+        owner_pid: process.pid,
+        owner_start: start,
+        source: this.source,
+        state: "queued",
+        created_at: Date.now(),
+      })
+      .run();
     let acquired = false;
     try {
       while (!acquired) {
         if (signal?.aborted) throw new Error("Request cancelled while queued");
         acquired = this.store.immediate(() => {
-          const configuredLimit = this.store.setting<number>("llm_limit");
-          const fallbackResearch =
-            configuredLimit === undefined
-              ? this.store.getResearch(this.researchId)
-              : undefined;
-          const globalLimit =
-            configuredLimit ?? fallbackResearch!.config.global_limit;
-          const activeByResearch = new Map(
-            (
-              this.store.db
-                .prepare(
-                  "SELECT research_id,COUNT(*) n FROM requests WHERE state='active' GROUP BY research_id",
-                )
-                .all() as { research_id: string; n: number }[]
-            ).map((row) => [row.research_id, row.n]),
-          );
-          const activeTotal = [...activeByResearch.values()].reduce(
-            (total, count) => total + count,
-            0,
-          );
-          if (activeTotal >= globalLimit) return false;
-          const rows = this.store.db
-            .prepare(
-              "SELECT id,research_id,source,created_at FROM requests WHERE state='queued' ORDER BY created_at,id",
+          const research = this.store.getResearch(this.researchId);
+          const active = this.store.orm
+            .select({ n: count() })
+            .from(requests)
+            .where(
+              and(
+                eq(requests.research_id, this.researchId),
+                eq(requests.state, "active"),
+              ),
             )
-            .all() as {
-            id: string;
-            research_id: string;
-            source: string;
-            created_at: number;
-          }[];
-          // These maps last only for this transaction. Read each research/source
-          // once so a long queue does not repeat SQL while filtering or sorting.
-          const researches = new Map<
-            string,
-            {
-              eligible: boolean;
-              lastServed: number;
-              sources: Map<string, number>;
-            }
-          >();
-          for (const row of rows) {
-            let scheduling = researches.get(row.research_id);
-            if (!scheduling) {
-              const research =
-                fallbackResearch?.research_id === row.research_id
-                  ? fallbackResearch
-                  : this.store.getResearch(row.research_id);
-              scheduling = {
-                eligible:
-                  research.config.research_limit === null ||
-                  (activeByResearch.get(row.research_id) ?? 0) <
-                    research.config.research_limit,
-                lastServed:
-                  this.store.setting<number>(
-                    "llm_last_research/" + row.research_id,
-                  ) ?? 0,
-                sources: new Map(),
-              };
-              researches.set(row.research_id, scheduling);
-            }
-            if (scheduling.eligible && !scheduling.sources.has(row.source))
-              scheduling.sources.set(
+            .get()!.n;
+          if (active >= research.config.effective.llm.max_concurrent_requests)
+            return false;
+          const rows = this.store.orm
+            .select({
+              id: requests.id,
+              source: requests.source,
+              created_at: requests.created_at,
+            })
+            .from(requests)
+            .where(
+              and(
+                eq(requests.research_id, this.researchId),
+                eq(requests.state, "queued"),
+              ),
+            )
+            .orderBy(requests.created_at, requests.id)
+            .all();
+          const lastServed = new Map<string, number>();
+          for (const row of rows)
+            if (!lastServed.has(row.source))
+              lastServed.set(
                 row.source,
                 this.store.setting<number>(
-                  "llm_last_source/" + row.research_id + "/" + row.source,
+                  "llm_last_source/" + this.researchId + "/" + row.source,
                 ) ?? 0,
               );
-          }
-          const eligible = rows.filter(
-            (row) => researches.get(row.research_id)!.eligible,
-          );
-          // Round-robin across researches, then sources. Each source remains FIFO.
-          eligible.sort((a, b) => {
-            const aResearch = researches.get(a.research_id)!;
-            const bResearch = researches.get(b.research_id)!;
-            const researchOrder = aResearch.lastServed - bResearch.lastServed;
-            if (researchOrder) return researchOrder;
-            if (a.research_id !== b.research_id)
-              return a.created_at - b.created_at || a.id.localeCompare(b.id);
-            const sourceOrder =
-              aResearch.sources.get(a.source)! -
-              bResearch.sources.get(b.source)!;
-            return (
-              sourceOrder ||
+          const eligible = rows.sort(
+            (a, b) =>
+              lastServed.get(a.source)! - lastServed.get(b.source)! ||
               a.created_at - b.created_at ||
-              a.id.localeCompare(b.id)
-            );
-          });
+              a.id.localeCompare(b.id),
+          );
           if (eligible[0]?.id !== requestId) return false;
-          this.store.db
-            .prepare(
-              "UPDATE requests SET state='active',started_at=? WHERE id=? AND state='queued'",
+          this.store.orm
+            .update(requests)
+            .set({ state: "active", started_at: Date.now() })
+            .where(
+              and(eq(requests.id, requestId), eq(requests.state, "queued")),
             )
-            .run(Date.now(), requestId);
+            .run();
           const sequence =
-            (this.store.setting<number>("llm_schedule_sequence") ?? 0) + 1;
-          this.store.setSetting("llm_schedule_sequence", sequence);
+            (this.store.setting<number>(
+              "llm_schedule_sequence/" + this.researchId,
+            ) ?? 0) + 1;
           this.store.setSetting(
-            "llm_last_research/" + this.researchId,
+            "llm_schedule_sequence/" + this.researchId,
             sequence,
           );
           this.store.setSetting(
@@ -173,11 +131,11 @@ export class LLMScheduler {
       }
     } catch (e) {
       if (!this.store.closed)
-        this.store.db
-          .prepare(
-            "UPDATE requests SET state='cancelled',ended_at=? WHERE id=? AND state='queued'",
-          )
-          .run(Date.now(), requestId);
+        this.store.orm
+          .update(requests)
+          .set({ state: "cancelled", ended_at: Date.now() })
+          .where(and(eq(requests.id, requestId), eq(requests.state, "queued")))
+          .run();
       throw e;
     }
     let released = false;
@@ -189,20 +147,22 @@ export class LLMScheduler {
       // records interrupted slots. Never write through a closed connection.
       if (this.store.closed) return;
       try {
-        this.store.db
-          .prepare(
-            "UPDATE requests SET state='done',ended_at=? WHERE id=? AND state='active'",
-          )
-          .run(Date.now(), requestId);
+        this.store.orm
+          .update(requests)
+          .set({ state: "done", ended_at: Date.now() })
+          .where(and(eq(requests.id, requestId), eq(requests.state, "active")))
+          .run();
       } catch (error) {
         // Preserve the error, but relinquish capacity if cancellation can still
         // be recorded. A failed role must not permanently occupy a live host slot.
         try {
-          this.store.db
-            .prepare(
-              "UPDATE requests SET state='cancelled',ended_at=? WHERE id=? AND state='active'",
+          this.store.orm
+            .update(requests)
+            .set({ state: "cancelled", ended_at: Date.now() })
+            .where(
+              and(eq(requests.id, requestId), eq(requests.state, "active")),
             )
-            .run(Date.now(), requestId);
+            .run();
         } catch (cancelError) {
           throw new Error(
             errorMessage(error) +
@@ -371,11 +331,19 @@ export class LLMScheduler {
     });
   };
   async reconcile(): Promise<void> {
-    const owners = this.store.db
-      .prepare(
-        "SELECT DISTINCT owner_pid,owner_start FROM requests WHERE state IN ('active','queued')",
+    const owners = this.store.orm
+      .selectDistinct({
+        owner_pid: requests.owner_pid,
+        owner_start: requests.owner_start,
+      })
+      .from(requests)
+      .where(
+        and(
+          eq(requests.research_id, this.researchId),
+          inArray(requests.state, ["active", "queued"]),
+        ),
       )
-      .all() as { owner_pid: number; owner_start: string }[];
+      .all();
     for (const owner of owners) {
       const actual = await processIdentity(owner.owner_pid);
       if (actual === owner.owner_start) continue;
@@ -387,11 +355,18 @@ export class LLMScheduler {
           if ((error as NodeJS.ErrnoException).code !== "ESRCH") continue;
         }
       }
-      this.store.db
-        .prepare(
-          "UPDATE requests SET state='cancelled',ended_at=? WHERE owner_pid=? AND owner_start=? AND state IN ('active','queued')",
+      this.store.orm
+        .update(requests)
+        .set({ state: "cancelled", ended_at: Date.now() })
+        .where(
+          and(
+            eq(requests.research_id, this.researchId),
+            eq(requests.owner_pid, owner.owner_pid),
+            eq(requests.owner_start, owner.owner_start),
+            inArray(requests.state, ["active", "queued"]),
+          ),
         )
-        .run(Date.now(), owner.owner_pid, owner.owner_start);
+        .run();
     }
   }
 }

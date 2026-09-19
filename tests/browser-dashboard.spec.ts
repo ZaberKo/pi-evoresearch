@@ -1,3 +1,4 @@
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
 import { test, expect } from "@playwright/test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -31,7 +32,7 @@ for (const objectiveCount of [2, 3]) {
     const task = {
       repo: root,
       title: "Architecture search",
-      goal: "Improve objective trade-offs",
+
       path: join(root, "research.md"),
       base_branch: "evo-baseline-aaaaaaa",
       limits,
@@ -47,8 +48,8 @@ for (const objectiveCount of [2, 3]) {
       auxiliary: [
         { key: "energy", description: "Energy used" },
         { key: "notes", description: "Observations" },
-        { key: "toString", description: "Optional text observation" },
-        { key: "constructor", description: "Named observation" },
+        { key: "optional_note", description: "Optional text observation" },
+        { key: "named_note", description: "Named observation" },
       ],
     } as unknown as TaskSpec;
     const research: Research = {
@@ -62,26 +63,26 @@ for (const objectiveCount of [2, 3]) {
         auxiliary: {
           energy: 500,
           notes: "Baseline observation",
-          constructor: "Measured constructor field",
+          named_note: "Measured constructor field",
         },
       }),
       research_id: "browserresearch",
       directory: root,
-      task,
+      ...researchFixtureDocuments(task),
       config,
       status: "running",
       pause_reason: null,
       created_at: Date.now() - 15000,
-      state_seq: 0,
-      accepted_proposals: 4,
-      researcher_epoch: 1,
+      state_version: 0,
+      worker_launches: 4,
+      researcher_generation: 1,
       researcher_session: null,
       researcher_status: "idle",
       limits,
-      address: null,
+      api_address: null,
       instance_id: "browser-instance",
-      owner_pid: null,
-      owner_start: null,
+      process_id: null,
+      process_start_identity: null,
       last_error: null,
     };
     store.createResearch(research);
@@ -98,23 +99,25 @@ for (const objectiveCount of [2, 3]) {
         parent_worker_id: i === 2 ? ids[0]! : null,
         parent_commit: research.baseline.commit,
         status: i === 3 ? "running" : "completed",
-        assignment: "# Candidate " + i + "\nChange the implementation.",
-        assignment_hash: "hash" + i,
-        assignment_title: "Candidate " + i,
-        worktree: root,
+        description: "Candidate " + i,
+        assignment: {
+          file_path: resolve(resolve(root, "evo-" + ids[i]), "assignment.md"),
+          content: "# Candidate " + i + "\nChange the implementation.",
+        },
+        worktree_path: root,
         branch: "worker-" + i,
-        record_directory: "evo-" + ids[i],
+        experiment_path: resolve(root, "evo-" + ids[i]),
         created_at: research.created_at + i * 1000,
-        completed_at: i === 3 ? null : research.created_at + 5000 + i * 1000,
-        completed_seq: i + 2,
+        finished_at: i === 3 ? null : research.created_at + 5000 + i * 1000,
+
         final_commit: i === 3 ? null : research.baseline.commit,
         candidate_commit: null,
-        code_hash: null,
-        report_path: null,
-        metrics:
+        report: null,
+        result:
           i === 3
             ? null
             : {
+                selected_runs: [1],
                 primary: {
                   accuracy: 0.8 + i * 0.05,
                   latency: 10 + i * 5,
@@ -126,13 +129,8 @@ for (const objectiveCount of [2, 3]) {
                 },
               },
         session: null,
-        source: {
-          session: null,
-          state_seq: 1,
-          assignment_hash: "hash",
-          config: config.effective,
-        },
-        error: null,
+        researcher_session_snapshot: null,
+        last_error: null,
         runner_token: "DO-NOT-EXPOSE",
       };
       store.mutate(research.research_id, "worker_changed", (m) =>
@@ -176,7 +174,7 @@ for (const objectiveCount of [2, 3]) {
         path,
         bytes: Buffer.byteLength(text),
         session: {
-          path,
+          file_path: path,
           session_id: name,
           leaf_id: "compact",
           branch_hash: "test",
@@ -192,7 +190,6 @@ for (const objectiveCount of [2, 3]) {
       worker_id: ids[0]!,
       candidate_commit: research.baseline.commit,
       code_hash: "hash",
-      verdict: "pass" as const,
       feedback: "Proposal implemented correctly",
       session: reviewSession.session,
       created_at: Date.now(),
@@ -208,7 +205,7 @@ for (const objectiveCount of [2, 3]) {
       store.watermark(
         research.research_id,
         target,
-        store.getResearch(research.research_id).state_seq,
+        store.getResearch(research.research_id).state_version,
         session.path,
         session.bytes,
       );
@@ -240,7 +237,7 @@ for (const objectiveCount of [2, 3]) {
         store.watermark(
           research.research_id,
           "log:" + evaluation.evaluation_id,
-          m.research.state_seq + 1,
+          m.research.state_version + 1,
           path,
           Buffer.byteLength("EVIDENCE FROM RUN " + run),
         );
@@ -259,9 +256,18 @@ for (const objectiveCount of [2, 3]) {
         page.getByRole("heading", { name: "Architecture search" }),
       ).toBeVisible();
       await expect(page.getByText("Supervisor connected")).toBeVisible();
+      const instructions = page.locator(".research-instructions");
+      await instructions.locator("summary").click();
+      await expect(instructions.locator("article")).toContainText(
+        "Measure the declared objectives.",
+      );
+      await expect(instructions.locator("code.language-yaml")).toContainText(
+        "title: ",
+      );
+      await instructions.locator("summary").click();
       await expect(page).not.toHaveURL(/token=/);
       // Queue changes are live mailbox data, not research-history events.
-      const queueSeq = service.research().state_seq;
+      const queueSeq = service.research().state_version;
       store.enqueue(
         research.research_id,
         "supervisor",
@@ -275,7 +281,7 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         page.getByText("Waiting for experiment", { exact: true }).first(),
       ).toBeVisible();
-      expect(service.research().state_seq).toBe(queueSeq);
+      expect(service.research().state_version).toBe(queueSeq);
       store.finish("browser-queued", null, "cancelled", "request_cancelled");
       await expect(
         page.getByText("Waiting for experiment", { exact: true }),
@@ -301,7 +307,7 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         page
           .locator(".detail dl > div")
-          .filter({ has: page.getByText("toString", { exact: true }) })
+          .filter({ has: page.getByText("optional_note", { exact: true }) })
           .locator("dd"),
       ).toHaveText("Not measured");
       await expect(page.locator(".detail")).toContainText(
@@ -516,7 +522,7 @@ for (const objectiveCount of [2, 3]) {
         page.getByRole("heading", { name: "Implementation reviews" }),
       ).toBeVisible();
       await page
-        .getByText("Reviewer · " + ids[0] + " · pass", { exact: true })
+        .getByText("Reviewer · " + ids[0] + " · Review", { exact: true })
         .click();
       await expect(
         page.getByText("Proposal implemented correctly", { exact: true }),
@@ -584,7 +590,12 @@ for (const objectiveCount of [2, 3]) {
       });
       store.mutate(research.research_id, "researcher_failed", (m) => {
         m.research.researcher_status = "failed";
-        m.research.last_error = "Provider unavailable";
+        m.research.last_error = {
+          source: "researcher",
+          operation: "run",
+          occurred_at: new Date().toISOString(),
+          message: "Provider unavailable",
+        };
       });
       await page
         .getByRole("button", { name: "↻ Retry Researcher", exact: true })
@@ -592,9 +603,7 @@ for (const objectiveCount of [2, 3]) {
       await expect
         .poll(() => store.getResearch(research.research_id).researcher_status)
         .toBe("refresh_pending");
-      expect(store.getResearch(research.research_id).accepted_proposals).toBe(
-        4,
-      );
+      expect(store.getResearch(research.research_id).worker_launches).toBe(4);
       expect(store.worker(research.research_id, ids[3]!).status).toBe(
         "running",
       );

@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
 import { describe, expect, it } from "vitest";
 import { visibleWidth } from "@earendil-works/pi-tui";
@@ -7,28 +9,43 @@ import { workerMetrics, workerMetricSummary } from "../src/ui/metrics.js";
 
 function fixture(count = 80) {
   const snapshot = {
+    task: {
+      base_branch: "evo-baseline-aaaaaaa",
+      primary: [{ key: "quality", direction: "max" }],
+      auxiliary: [{ key: "energy" }, { key: "notes" }],
+    },
     research: {
       baseline: baselineFixture("/project", "a".repeat(40), {
         primary: { quality: 0 },
         auxiliary: { energy: 0, notes: "Baseline observation" },
       }),
-      task: {
+      ...researchFixtureDocuments({
         base_branch: "evo-baseline-aaaaaaa",
         primary: [{ key: "quality", direction: "max" }],
         auxiliary: [{ key: "energy" }, { key: "notes" }],
-      },
+      }),
     },
     workers: Array.from({ length: count }, (_, i) => ({
       worker_id: "worker-" + i,
       status: "completed",
-      completed_seq: i + 1,
-      assignment_title: "Proposal " + i,
-      assignment: "Implementation " + i,
+
+      description: "Implementation " + i,
+
+      assignment: {
+        file_path: resolve(
+          resolve("/worktrees/worker-" + i, "evo-worker"),
+          "assignment.md",
+        ),
+        content: "Implementation " + i,
+      },
       branch: "evo-worker-" + i,
-      worktree: "/worktrees/worker-" + i,
-      metrics: {
-        primary: { quality: i + 0.123456789123 },
-        auxiliary: { energy: i, notes: "Observation " + i },
+      worktree_path: "/worktrees/worker-" + i,
+      result: {
+        ...{
+          primary: { quality: i + 0.123456789123 },
+          auxiliary: { energy: i, notes: "Observation " + i },
+        },
+        selected_runs: [1],
       },
     })),
   } as unknown as Snapshot;
@@ -95,7 +112,7 @@ describe("population metric inspector", () => {
     options.index = 70;
     options.height = 14;
     const worker = options.rows[70]!.worker;
-    worker.metrics!.auxiliary.notes = Array.from({ length: 40 }, (_, i) => ({
+    worker.result!.auxiliary.notes = Array.from({ length: 40 }, (_, i) => ({
       sample: "样本" + i,
       message: "Observation " + i,
     }));
@@ -117,13 +134,13 @@ describe("population metric inspector", () => {
   it("preserves zero, false, missing fields and long metric names without inventing values", () => {
     const { snapshot } = fixture(1);
     const worker = snapshot.workers[0]!;
-    snapshot.research.task.primary.push({
+    snapshot.task.primary.push({
       key: "very_long_primary_metric_name",
       direction: "min",
       description: "",
     });
-    worker.metrics!.auxiliary.notes = false;
-    const text = workerMetrics(worker, snapshot.research.task, 35).join("\n");
+    worker.result!.auxiliary.notes = false;
+    const text = workerMetrics(worker, snapshot.task, 35).join("\n");
     expect(text).toContain("very_long_primary_metric_name ↓ minimize:");
     expect(text).toContain("Not measured");
     expect(text).toMatch(/energy:\s+0/);
@@ -131,27 +148,25 @@ describe("population metric inspector", () => {
     const unmeasured = {
       ...worker,
       status: "running",
-      metrics: null,
+      result: null,
     } as Worker;
-    expect(
-      workerMetrics(unmeasured, snapshot.research.task).join("\n"),
-    ).not.toMatch(/:\s+0/);
-    expect(workerMetricSummary(worker, snapshot.research.task)[0]).toContain(
-      "0.123457",
+    expect(workerMetrics(unmeasured, snapshot.task).join("\n")).not.toMatch(
+      /:\s+0/,
     );
+    expect(workerMetricSummary(worker, snapshot.task)[0]).toContain("0.123457");
     expect(text).toContain("0.123456789123");
   });
 
   it("renders a task without auxiliary observations", () => {
     const options = fixture(1);
     const { snapshot } = options;
-    snapshot.research.task.auxiliary = [];
-    snapshot.research.baseline.metrics.auxiliary = {};
+    snapshot.task.auxiliary = [];
+    snapshot.research.baseline.result.auxiliary = {};
     const worker = snapshot.workers[0]!;
-    worker.metrics!.auxiliary = {};
-    const text = workerMetrics(worker, snapshot.research.task).join("\n");
+    worker.result!.auxiliary = {};
+    const text = workerMetrics(worker, snapshot.task).join("\n");
     expect(text).toContain("Auxiliary observables\n  None defined");
-    expect(workerMetricSummary(worker, snapshot.research.task)[1]).toBe(
+    expect(workerMetricSummary(worker, snapshot.task)[1]).toBe(
       "Aux · No numeric values",
     );
     for (const index of [-1, 0])
@@ -163,22 +178,22 @@ describe("population metric inspector", () => {
   it("distinguishes an explicitly recorded null observation from a missing field", () => {
     const { snapshot } = fixture(1);
     const worker = snapshot.workers[0]!;
-    worker.metrics!.auxiliary.notes = null;
-    delete worker.metrics!.auxiliary.energy;
-    const text = workerMetrics(worker, snapshot.research.task).join("\n");
+    worker.result!.auxiliary.notes = null;
+    delete worker.result!.auxiliary.energy;
+    const text = workerMetrics(worker, snapshot.task).join("\n");
     expect(text).toMatch(/notes:\s+null/);
     expect(text).toMatch(/energy:\s+Not measured/);
   });
 
   it("does not display prototype methods for omitted observations", () => {
     const { snapshot } = fixture(1);
-    snapshot.research.task.auxiliary = [
+    snapshot.task.auxiliary = [
       { key: "toString", description: "Optional text observation" },
       { key: "constructor", description: "Named observation" },
     ];
     const worker = snapshot.workers[0]!;
-    worker.metrics!.auxiliary = { constructor: "Measured constructor field" };
-    const text = workerMetrics(worker, snapshot.research.task).join("\n");
+    worker.result!.auxiliary = { constructor: "Measured constructor field" };
+    const text = workerMetrics(worker, snapshot.task).join("\n");
     expect(text).toMatch(/toString:\s+Not measured/);
     expect(text).toMatch(/constructor:\s+Measured constructor field/);
     expect(text).not.toContain("function");

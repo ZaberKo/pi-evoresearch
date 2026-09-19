@@ -1,8 +1,10 @@
 # 测试与验证范围
 
-测试使用临时 Git 仓库、独立 Pi 目录、本地 HTTP 或确定性模型 provider，不需要付费 API。源码与角色 prompt 的修改应验证真实行为，测试通过不等于任意插件组合或平台均已覆盖。
+[文档入口](README.md) · [开发](DEVELOPMENT.md) · [架构](ARCHITECTURE.md)
 
-## 运行
+测试使用临时 Git 仓库、独立 Pi 目录、本地 HTTP 或确定性模型 provider，不要求付费 API。下面列出已有测试的职责及运行入口；测试存在或曾通过，不代表任意插件组合、平台和长期研究都已覆盖。
+
+## 运行入口
 
 ```sh
 pnpm check
@@ -13,31 +15,46 @@ pnpm test:browser
 pnpm check:pack
 ```
 
-- `check`：运行时与网页的 TypeScript 检查。
-- `test`：构建完整项目，再运行核心单元与集成测试。
-- `test:ui`：图表数据、方向、Pareto 与历史展示的单元测试。
-- `test:browser`：构建网页并运行 Chromium 交互、认证与重连测试。
-- `check:pack`：打包后在干净 pnpm 项目安装，验证导入、CLI、Pi 资源发现及角色/skill 资源。
+| 命令           | 范围                                                                    |
+| -------------- | ----------------------------------------------------------------------- |
+| `check`        | 运行时与网页 TypeScript                                                 |
+| `test`         | 先构建完整项目，再运行核心单元与集成测试                                |
+| `test:ui`      | 网页数据模型、图表与 Markdown 等单元测试                                |
+| `test:browser` | 构建网页后运行 Chromium 交互、认证与重连测试                            |
+| `check:pack`   | 打包后在干净 pnpm 项目安装，验证导入、CLI、Pi 资源发现和角色/skill 资源 |
 
-针对性验证可用 `pnpm exec vitest run tests/result.test.ts`。真实 TUI 测试需要 Python 3，通过 PTY 启动项目依赖中的 Pi CLI，不要求全局安装 Pi；可用 `EVORESEARCH_TEST_PI_CLI` 指向另一 CLI。
+针对单项修改可运行 `pnpm exec vitest run tests/result.test.ts`。真实 TUI 测试使用 Python 3，通过 PTY 启动项目依赖中的 Pi CLI，不要求全局安装 Pi；可用 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI。
 
-## 按流程覆盖
+## 按功能查找测试
 
-1. **prepare / check / start**：任务文件配对、两份 Schema 及其一致性、方向、时长、baseline 最终提交、聚合、启动前状态变化。
-2. **派发与实现**：独立 worktree/branch、父代与上下文固定、研究状态与继承记录保护、用户资源加载和角色隔离。
-3. **审查与执行**：允许未提交代码送审、结论协议、正式 Bash 标志、修复后重审、运行编号、FIFO 排队、排队不计执行超时、取消和进程清理。
-4. **完成**：选中最终实现的全部成功运行、原始指标完整性、Schema 与均值、错误通过原生 tool result 返回后修正重试。
-5. **协调与恢复**：SQLite 事务和历史分页、请求去重、结构化错误码、并发额度、owner 认领、未闭合会话和强杀后的进程处置。
-6. **Pi 集成**：模型默认/覆盖/切换、普通与特殊 compact、真实 pi-subagents Agent/Workflow、原生 PTY 的宿主与面板共存。
-7. **界面**：指标与 auxiliary、方向、历史时点、各角色会话、按键优先级、HTTP 认证和 SSE 重连。
+| 功能            | 主要验证内容                                                                      | 测试入口                                                                                                                                                                                                                                                                                        |
+| --------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 任务和 baseline | 文件配对、YAML、两份 Schema、方向、时长、已提交证据及均值                         | [task](../../tests/task.test.ts)、[research-spec](../../tests/research-spec.test.ts)、[baseline](../../tests/baseline.test.ts)                                                                                                                                                                  |
+| 派发与 Git      | 父代、独立 worktree、继承记录保护、候选代码与证据                                 | [service](../../tests/service.test.ts)、[git](../../tests/git.test.ts)                                                                                                                                                                                                                          |
+| Reviewer        | 未提交代码送审、反馈原文、代码变化检查、无 verdict 门槛                           | [review-contract](../../tests/review-contract.test.ts)、[reviewer-tool](../../tests/reviewer-tool.test.ts)                                                                                                                                                                                      |
+| 正式实验与完成  | run 编号、预创建目录、日志、排队/超时、全部成功运行、原始指标和提交、工具错误修正 | [shell-lifecycle](../../tests/shell-lifecycle.test.ts)、[execution-logs](../../tests/execution-logs.test.ts)、[result](../../tests/result.test.ts)                                                                                                                                              |
+| 上下文          | 派发批次完整性、角色继承来源、Researcher summary、compact/refresh                 | [pi-context](../../tests/pi-context.test.ts)、[protected-facts](../../tests/protected-facts.test.ts)、[audit-context](../../tests/audit-context.test.ts)                                                                                                                                        |
+| Worker 通知     | 消费时合并、迟到结果下一批、持久确认和恢复去重                                    | [worker-inbox](../../tests/worker-inbox.test.ts)、[runner-lifecycle](../../tests/runner-lifecycle.test.ts)                                                                                                                                                                                      |
+| 数据库与查询    | 当前完整行、递归增量、事务回滚、历史重建、result 筛选与游标、前沿                 | [store](../../tests/store.test.ts)、[changes](../../tests/changes.test.ts)、[queries-history](../../tests/queries-history.test.ts)、[frontier](../../tests/frontier.test.ts)                                                                                                                    |
+| 配置与模型调度  | 冻结默认模型、显式覆盖、Research 独立并发、排队、超时与关闭                       | [config](../../tests/config.test.ts)、[pi-models](../../tests/pi-models.test.ts)、[llm](../../tests/llm.test.ts)、[llm-shutdown](../../tests/llm-shutdown.test.ts)                                                                                                                              |
+| Subagent 与权限 | 真实 Agent/Workflow、辅助任务交付、角色隔离和资源继承                             | [pi-compatibility](../../tests/pi-compatibility.test.ts)、[delegation-activity](../../tests/delegation-activity.test.ts)、[pi-guards](../../tests/pi-guards.test.ts)                                                                                                                            |
+| 恢复与进程      | owner 认领、请求去重、未闭合会话、取消、强杀后的处理                              | [audit-recovery](../../tests/audit-recovery.test.ts)、[process-guard](../../tests/process-guard.test.ts)、[audit-processes](../../tests/audit-processes.test.ts)                                                                                                                                |
+| TUI 与网页      | 原生输入、按键优先级、历史与保留上下文、完整 Markdown、指标、认证及重连           | [native-pi-tui](../../tests/native-pi-tui.test.ts)、[panel-keybindings](../../tests/panel-keybindings.test.ts)、[MarkdownDocument](../../web/src/MarkdownDocument.test.tsx)、[browser-dashboard](../../tests/browser-dashboard.spec.ts)、[audit-dashboard](../../tests/audit-dashboard.spec.ts) |
 
-具体测试在 `tests/` 和 `web/src/*.test.ts`；浏览器配置在 `web/playwright.config.ts`。固定依赖版本以 `package.json` 与锁文件为准，升级后需重新验证这些集成。
+更多测试位于 `tests/` 和 `web/src/`。浏览器配置为 [playwright.config.ts](../../web/playwright.config.ts)。依赖版本以 package.json 和 pnpm 锁文件为准，升级 Pi/pi-subagents 后需重新验证其原生接口集成。
 
-## 实际边界
+## 文档修改的检查
 
-- 进程测试主要运行于 Linux/WSL。macOS 有实现和平台分支测试，尚需真实 Mac 验证；Windows 有模拟分支与 best-effort 运行测试，尚需真机验证，Job Objects 为 TODO。
-- ProcessGuard 覆盖其启动且仍在所属进程组内的程序；逃离进程组、第三方自行 spawn 和看护自身被强杀不在保证内。
-- 本地 provider/PTY 测试不代表付费模型长期运行，也不证明所有第三方 UI 插件都兼容。
-- 未覆盖真实 GPU/checkpoint 续算、全部崩溃时刻、文件系统损坏、超大数据库/种群及所有外部 SDK 请求。基于文件的 baseline 检查不能证明历史命令退出码。
+纯文档修改应核对工具参数、协议类型、状态顺序和可执行示例，检查相对链接、章节锚点及 Markdown 代码块。不要仅因文档曾描述某项功能，就把它当作代码已支持的证据。
 
-开发和断点调试见[开发指南](DEVELOPMENT.md)，功能支持边界见[架构](ARCHITECTURE.md)与[插件集成](SUBAGENTS.md)。
+任务/spec 的完整示例应能通过当前解析器；命令示例应与当前 CLI、Pi 注册接口一致。角色上下文以 prompts、session/context 和 runner 的实际构造为准，不能仅根据 system prompt 推测整个请求内容。
+
+## 已知验证边界
+
+- 进程测试主要运行于 Linux/WSL。macOS 有实现和平台分支测试，仍需真机验证；Windows 有模拟分支及 best-effort 测试，尚无 Job Objects 保证。
+- ProcessGuard 管理其启动且仍在管理范围内的程序；逃离进程组、第三方自行 spawn、看护自身被强杀不在完整保证内。
+- 本地 provider/PTY 测试不代表付费模型长期运行，也不证明所有第三方 UI 插件兼容。
+- 没有覆盖真实 GPU/checkpoint 续算、全部崩溃时刻、文件系统损坏、超大数据库/种群或所有外部 SDK 请求。
+- baseline 的文件检查不能证明准备阶段历史命令的退出码；这些需要准备流程的实际验证和证据。
+
+平台与退出边界见[存储与恢复](STORAGE.md)，插件边界见[Subagent 集成](SUBAGENTS.md)。

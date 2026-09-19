@@ -32,19 +32,40 @@ Reuse what exists; otherwise make the smallest refactor that provides:
 - a shell CLI over that API with an output-directory argument (`--output-dir` or the project's equivalent) that works from a fresh checkout. Every artifact of a run—`metrics.json`, logs, effective configuration, raw samples, checkpoints—goes inside the given directory, created if missing and accepted if it already exists (the runtime pre-creates Worker run directories); nothing is written to fixed paths elsewhere. The caller chooses the directory: preparation passes `--output-dir evo-baseline-<commit>/run-1`, `run-2`, ...; each Worker later passes its own `evo-<worker-id>/run-<n>`;
 - `metrics.json` written into that directory on every successful formal run, with exactly `primary` and `auxiliary`. Primary values are finite numbers; auxiliary values take the types of the actual measurements. A failure keeps diagnostics and exits nonzero instead of publishing stale or partial metrics.
 
+The prepared branch ends up shaped like this (names other than the task files and `evo-*` directories are the project's own; the split between candidate code and fixed evaluation is what matters):
+
+```text
+<repo>/                          branch evo-baseline-3f9c2ab
+├── research.md                  task (frontmatter: repo, base_branch, limits)
+├── research_spec.json           directions, metrics_schema, result_schema
+├── src/…                        candidate code Workers may change (Modification scope)
+├── eval/
+│   ├── evaluate.py              fixed scoring API: evaluate(config, output_dir)
+│   └── cli.py                   python -m eval.cli --output-dir <dir>
+├── evo-baseline-3f9c2ab/        baseline records, all committed
+│   ├── report.md
+│   ├── result.json              aggregate of the selected runs
+│   ├── run-1/                   metrics.json, logs, effective config, artifacts
+│   └── run-2/
+├── .gitattributes               Git LFS patterns for large artifacts (checkpoints, samples)
+└── .gitignore                   caches, build output, environments, datasets
+```
+
+Each Worker later gets the same layout in its own worktree, adding `evo-<worker-id>/` with `assignment.md`, `run-<n>/`, `result.json` and `report.md`.
+
 Apply the domain's refinements to these interfaces. Inspect supplied helpers before using them; reuse or adapt the relevant code in the project's language and tooling and document its dependencies. Bring supporting code and instructions needed during research into the project so they are committed with the baseline; preparation-only references can stay in the domain directory, and Worker commands must not depend on its local path.
 
-Create or update `.gitignore` for the project's language and its own artifacts (caches, build output, checkpoints, logs, virtual environments, run outputs). The runtime treats ignored files as generated content rather than candidate code, so ignore everything the evaluation produces and nothing a Worker is expected to edit.
+Create or update `.gitignore` for the project's language and its generated content: caches, build output, virtual environments, downloaded datasets. The runtime treats ignored files as not being candidate code, so ignore nothing a Worker is expected to edit. Experiment outputs are different: everything a run writes into `evo-baseline-<commit>/run-<n>/` (and later `evo-<worker-id>/run-<n>/`) is evidence and is committed with the run, so do not ignore `evo-*/`. Store large artifacts such as checkpoints, generated samples or traces through Git LFS: install it (`git lfs install`), declare patterns with `git lfs track` in `.gitattributes`, and commit that file with the baseline. `evoresearch check` verifies that Git and Git LFS are installed and that the repository's LFS hooks and patterns are in place.
 
 Verify how a fresh worktree obtains dependencies and fixed inputs: Git does not copy ignored datasets or virtual environments. Use accessible external input paths or document setup that makes them available in each worktree.
 
 ### 4. Write the task files
 
-Write `research.md` at the repository root (or `<task-name>_research.md` when another task exists), using the [research template](assets/research_template.md) as a writing guide, not a form; the [task file contract](references/research-format.md) lists what the parser rejects in both files. Set the absolute `repo` and prepared `base_branch`, and limits only when specified. Explain the goal, proposal strategy, objectives and observations, modification scope, evaluation API and CLI, fixed conditions and repetitions, output files and the verification command.
+Write `research.md` at the repository root, using the [research template](assets/research_template.md) as a writing guide, not a form. Set the absolute `repo`, prepared `base_branch`, an optional YAML `title` for display, and limits only when specified. Explain the goal, proposal strategy, objectives and observations, modification scope, evaluation API and CLI, fixed conditions and repetitions, output files and the verification command. Distinguish editable adapters from fixed measurement helpers brought in from the domain. Keep essential domain rules in the task and link committed supporting documents for details. The runtime reads only explicit YAML frontmatter fields (unknown fields are errors). The optional YAML title is used for display, falling back to the task filename; no Markdown heading or Goal section is extracted. Dashboard renders the complete research document. Markdown rules are interpreted by the Agents, not extracted into runtime policy. Proposals describe high-level research intent and necessary constraints; leave code investigation, technical design, implementation and debugging to the Worker.
 
-Write `research_spec.json` beside it from the [spec example](assets/research_spec_template.json): a `directions` map giving `min` or `max` for every primary objective and every numeric observation, a `metrics_schema` for each run's `metrics.json` and a `result_schema` for `result.json`, the schemas declaring every primary and auxiliary key with its type and description. Replace every illustrative value with project facts. The spec holds nothing else: modification scope, fixed conditions, setup, inputs and resource rules live in the Markdown, where the Reviewer and Researcher apply them. Distinguish editable adapters from fixed measurement helpers brought in from the domain. Keep essential domain rules in the task and link committed supporting documents for details.
+Write `research_spec.json` beside it, following the [spec example](assets/research_spec_example.json) and replacing every illustrative key, type, description and direction with project facts. It holds only `directions`, `metrics_schema` and `result_schema`; scope, conditions, setup and resources belong in the Markdown. The parser rejects primary or auxiliary keys that differ between the two schemas, a `directions` entry missing for a primary or numeric auxiliary key (or present for anything else), and JSON Schema keywords beyond the plain ones the example uses (`$ref`, `format`, `default` and similar); values are validated exactly, without coercion.
 
-Review the Markdown and JSON together: keys, types and directions must agree, and the prose must describe the same measurements. The runtime reads definitions only from the JSON; Markdown prose has no machine-read keywords.
+Review the Markdown and JSON together: keys, types and directions must agree, and the prose must describe the same measurements.
 
 ### 5. Verify end to end
 
@@ -60,7 +81,7 @@ For the final code, decide whether one run or several repetitions are needed (th
 
 Write `evo-baseline-<commit>/result.json` from the actual `metrics.json` files of the final code's successful runs, using a script for arithmetic: one run copies its `primary` and `auxiliary` and lists `selected_runs: [n]`; several runs take the arithmetic mean of each primary and of each auxiliary that is numeric in every run, summarize other observations truthfully, and list all of them ascending. Earlier or failed runs are not included. Write `report.md` with commands, code version, actual evaluation conditions, selected and earlier runs, measurements and evidence paths. An exceeded performance target is still a valid baseline when execution and measurement succeeded.
 
-Commit the prepared code, both task files and every file in the baseline directory together; keep large artifacts elsewhere and reference them. Run `/evoresearch check <task.md>` (or `evoresearch check <task.md>`) and fix reported errors. It checks files and arithmetic, not exit codes or whether every successful run was selected; those remain your responsibility.
+Commit the prepared code, both task files, `.gitignore`, `.gitattributes` and every file in the baseline directory together, large artifacts included through LFS. Run `/evoresearch check <task.md>` (or `evoresearch check <task.md>`) and fix reported errors. It checks the tooling (Git, Git LFS), files and arithmetic, not exit codes or whether every successful run was selected; those remain your responsibility.
 
 ### 8. Deliver
 

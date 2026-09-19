@@ -1,0 +1,218 @@
+# SQLite 数据库设计
+
+[文档目录](README.md) · [文件与恢复](STORAGE.md) · [Agent 查询接口](TOOLS.md)
+
+SQLite 保存当前协调状态和可追溯的研究事件。**当前记录是完整 JSON，历史事件才是增量。** 查询一个当前 Worker 不需要先拼接它的历史事件。
+
+数据库默认位于 `~/.pi/agent/evoresearch/state.sqlite`；设置 `PI_CODING_AGENT_DIR` 后位于该目录的 `evoresearch/state.sqlite`。同一用户数据库可保存多项 Research，但各项研究的预算和并发额度独立。
+
+## 实现方式与事务
+
+- `better-sqlite3` 提供 SQLite 连接，Drizzle 声明 schema 并执行常规类型化读写。
+- 查询中的 JSON 函数、历史分页、PRAGMA、初始化 DDL 等仍有参数化 SQL。不是完全禁止 SQL，也不是所有业务都裸拼 SQL。
+- 启用 foreign_keys、WAL、synchronous=FULL、busy_timeout=5000ms。
+- 状态写入使用同步 `BEGIN IMMEDIATE` 事务；事务回调禁止 async，Git/文件/模型操作不放进 SQLite 事务长期等待。
+- 表结构与事件格式检查不通过会明确报错；当前版本不迁移旧数据库。
+
+Git 提交和数据库事务不是一个跨系统原子事务。完成过程必须先核查文件与提交，再登记状态；失败时可能留下已写文件或 Git 提交，重试会重新验证证据。
+
+## 表的分工
+
+| 表                   | 保存什么                                     | 是否参与研究状态历史   |
+| -------------------- | -------------------------------------------- | ---------------------- |
+| `researches`         | 每项研究的完整当前 Research JSON             | 是                     |
+| `workers`            | 每个 Worker 的完整当前 JSON，另有检索列      | 是                     |
+| `reviews`            | 每次审查的代码指纹、反馈和会话引用           | 是                     |
+| `evaluations`        | 每次正式运行的状态、命令、测量与进程信息     | 是                     |
+| `inbox`              | 面向 Agent 的持久消息和确认状态              | 是                     |
+| `events`             | 上述实体在各次变更中的增量                   | 它本身就是历史日志     |
+| `commands`           | 已成功处理的业务请求及返回值，用于去重       | 不作为实体快照重放     |
+| `settings`           | 内部配置来源、运行登记、刷新来源、游标密钥等 | 不全部重放             |
+| `capabilities`       | 认证凭据的 hash、研究、角色、目标            | 不重放                 |
+| `requests`           | 模型请求排队、active/done/cancelled 与时间   | 不重放为历史占用       |
+| `mailbox`            | runner/Supervisor 控制请求、参数、响应和错误 | 不等同于 Agent inbox   |
+| `session_watermarks` | 各研究版本允许读取的会话/日志字节边界        | 为历史文件读取提供边界 |
+
+`inbox` 是“要交给模型的消息”；`mailbox` 是“程序之间需要处理的方法调用”；`requests` 是“LLM API 请求的队列”。三者不能混用。
+
+## 关系和索引
+
+`researches.id` 唯一标识研究。Worker、Review、Evaluation、Inbox 都带 research_id；Review/Evaluation 另带 worker_id。Worker JSON 的 `parent_worker_id` 对应表列 `parent_id`，null 表示 baseline。
+
+`workers` 把 id、research_id、parent_id、status、created_at、finished_at 提取为普通列，与 `data` JSON 同事务维护。索引用于研究内状态/创建时间查询和父代查找。Review/Evaluation 有研究与 Worker 联合检索索引；events 的主键为 `(research_id,seq)`，另有 type 索引。
+
+这些逻辑关系并非全部靠 SQL 外键约束实现。Store 还检查所属 Research、不可变 Worker 身份/assignment、事件内实体一致性。不要绕过 Store 只改一份 JSON 或只改检索列。
+
+## researches：完整当前 Research
+
+下表是 `data` 内的字段，SQL 表本身只有 `id` 和 `data`。
+
+| 字段                                   | 含义                                                                                                      |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `research_id`、`directory`             | 研究 ID、绝对运行目录                                                                                     |
+| `research_instructions`                | `{file_path,content}`，启动时冻结的任务 Markdown 路径和全文                                               |
+| `research_specification`               | `{file_path,content}`，启动时冻结的 spec 路径和 JSON 文本                                                 |
+| `baseline`                             | 起点提交、证据目录、报告路径、导入的 result，结构见下方                                                   |
+| `config`                               | 合并配置、冻结的 Pi 默认模型与来源记录，结构见下方                                                        |
+| `status`、`pause_reason`               | running/pausing/paused；暂停原因 user/budget/null                                                         |
+| `created_at`                           | 开始时间，毫秒时间戳，也是 walltime 预算起点                                                              |
+| `state_version`                        | 本 Research 最近一次已提交业务状态变更的序号                                                              |
+| `worker_launches`                      | 已接受的 proposal 总数，失败 Worker 也占已用次数                                                          |
+| `researcher_generation`                | Researcher 代数，用于新旧角色身份隔离；不是状态历史序号                                                   |
+| `researcher_session`                   | 当前 Researcher 的 SessionRef，尚未保存时为 null                                                          |
+| `researcher_status`                    | Researcher 独立运行状态；与 Research.status 分开，运行中常见 starting/running/idle/refresh_pending/failed |
+| `limits`                               | 当前生效的任务数量、时间和实验限制                                                                        |
+| `api_address`、`instance_id`           | 本地管理服务地址与拥有者实例身份                                                                          |
+| `process_id`、`process_start_identity` | 持有研究的进程及其启动身份；避免只凭可能复用的 PID 认领                                                   |
+| `last_error`                           | 最近错误或 null，格式见下方                                                                               |
+
+两个文件分开保存，Markdown 不被拆成 Goal/章节字段。`Snapshot.task` 是从冻结文本解析出的消费视图，不是 researches 中重复保存的 `task` 对象。
+
+```json
+{
+  "baseline": {
+    "commit": "准备完成后的最终提交",
+    "directory": "/project/evo-baseline-a1b2c3d",
+    "report_path": "/project/evo-baseline-a1b2c3d/report.md",
+    "result": {
+      "primary": { "loss": 0.3 },
+      "auxiliary": {},
+      "selected_runs": [1]
+    }
+  },
+  "config": {
+    "effective": { "llm": {}, "roles": {}, "context": {} },
+    "pi_model_defaults": { "model": "provider/model", "thinking": "high" },
+    "sources": [
+      {
+        "path": "/project/.pi/evoresearch.json",
+        "hash": "文件内容校验值",
+        "scope": "project"
+      }
+    ]
+  }
+}
+```
+
+上例省略 effective 子字段，完整值见[配置](CONFIGURATION.md)。`sources.scope=global` 仅表示用户级文件来源，不表示跨 Research 的全局额度。Pi 默认设置在 start 时记录，后续不随宿主 `/model` 改变。没有顶层 role_models 或 Worker 配置副本。
+
+`resume <task.md>` 更新 `limits`，并在 settings 记录预算来源；不会改写启动时冻结的两个文档。显示和校验当前预算应读 `limits`，而不是重新从初始 Markdown 取限额。
+
+## workers：完整当前 Worker
+
+| 字段                                         | 含义                                                                           |
+| -------------------------------------------- | ------------------------------------------------------------------------------ |
+| `worker_id`、`research_id`                   | Worker 及所属研究                                                              |
+| `parent_worker_id`、`parent_commit`          | 直接父 Worker 或 null、创建时固定的父代码提交                                  |
+| `status`                                     | queued/running/reviewing/evaluating/completed/failed/needs_decision            |
+| `description`                                | launch 单独传入的简短 proposal 说明                                            |
+| `assignment`                                 | `{file_path,content}`，assignment 绝对路径与原文；没有从 Markdown 抽取的 title |
+| `worktree_path`、`branch`、`experiment_path` | 工作目录、Git 分支、自身实验记录目录                                           |
+| `created_at`、`finished_at`                  | 创建和终态时间；未结束为 null                                                  |
+| `candidate_commit`                           | 最近登记的候选提交，可能尚无记录；不保证等于当前 HEAD                          |
+| `final_commit`                               | complete 登记的报告提交，未登记为 null                                         |
+| `report`                                     | `{file_path,content}` 或 null，已登记报告的绝对路径和原文                      |
+| `result`                                     | 校验后的 `{primary,auxiliary,selected_runs}` 或 null                           |
+| `session`                                    | Worker 的原生会话引用或 null                                                   |
+| `researcher_session_snapshot`                | 包含派发消息及完整真实工具批次的固定 Researcher 会话引用或 null                |
+| `last_error`                                 | 带来源、操作、时间和原因的最近错误或 null                                      |
+| `runner_token`                               | 内部 Worker 凭据，不进入 Agent 查询返回值                                      |
+
+只有直接父代入库；`ancestor_ids` 在查询时沿父代关系构建。Worker 不保存配置副本、assignment_hash、派发状态版本或完成状态版本，也不保存“已获审查批准的 code_hash”。Review 和 Evaluation 各自保留检查/测量代码指纹。
+
+完成分两阶段：先写 result/final_commit/report，后保存最终会话并标记 completed。因此内部行可以暂时具有 result 而 status 仍为 running；Agent 的 `get_worker` 在 completed 前仍返回 `result:null`。
+
+数据库为审计保留 Markdown 原文；`list_completed_workers` 和 `get_worker` 是另外设计的接口，不直接展开这些全文。[工具参考](TOOLS.md)给出了实际返回值。
+
+## Review、Evaluation 与错误
+
+### Review
+
+每条含 review_id、research_id、worker_id、candidate_commit、code_hash、feedback、session、created_at。feedback 是 Reviewer 最终 Markdown；没有 verdict/decision 枚举。candidate_commit 是审查请求时 HEAD，code_hash 还覆盖当时允许送审的未提交和新文件内容。
+
+程序核对审查结束时内容未变，再保存反馈并还给 Worker。Review 记录用于证据与历史，不用于批准正式实验。
+
+### Evaluation
+
+每条含 evaluation_id、research_id、worker_id、run_number、output_directory、candidate_commit、code_hash、command、status、created_at、ended_at、pid、process_start、exit_code、metrics、log_path、error。
+
+status 为 starting/running/succeeded/failed/unknown。正式接纳才分配 run_number，排队本身仍在 mailbox 中。unknown 表示进程状态尚不能确认，不能直接当作已释放实验名额。
+
+这里的 `metrics` 是**单次测量**，与 Worker 的 `result`（聚合结果）不同。成功时保存 `{primary,auxiliary}`；失败时可能为 null。error 是运行错误文本，进程身份字段是 pid/process_start，不是 Research 的 process_id/process_start_identity。
+
+### 最近错误
+
+Research 和 Worker 的 `last_error` 结构是：
+
+```json
+{
+  "source": "worker",
+  "operation": "run",
+  "occurred_at": "2026-09-19T12:00:00.000Z",
+  "message": "具体错误原因"
+}
+```
+
+Research 的 source 为 researcher/supervisor；Worker 为 worker/reviewer/supervisor。occurred_at 使用 ISO 时间，其他多数 created_at/finished_at 字段使用毫秒时间戳。最近错误可能已经修复，不能替代 status；旧错误可在事件历史中查到。
+
+## 一次写入怎样产生历史
+
+业务层继续向 Store 提供完整的修改后对象，增量由 Store 自己计算：
+
+1. 读取完整当前行，并保留修改前值。
+2. 业务函数修改对象，通过 saveWorker/saveReview 等保存。
+3. 当前表只对**变化的顶层 JSON 字段**调用 json_set/json_remove，同时维护检索列；读出的 data 始终是完整文档。
+4. `changesBetween()` 递归比较对象，形成更细的事件增量。数组整体替换；新增实体用 `path:[]` 的 set 保存完整初始文档。
+5. `state_version` 加一，将相同序号的 events、成功请求去重结果和当前状态一起提交。
+
+例如这里只修改 Worker 状态和报告：
+
+```json
+{
+  "research_id": "研究ID",
+  "seq": 12,
+  "type": "worker_updated",
+  "created_at": 1789819200000,
+  "effects": {
+    "research": {
+      "entity_id": "研究ID",
+      "changes": [
+        { "operation": "set", "path": ["state_version"], "value": 12 }
+      ]
+    },
+    "worker": {
+      "entity_id": "WorkerID",
+      "changes": [
+        { "operation": "set", "path": ["status"], "value": "running" },
+        { "operation": "set", "path": ["report"], "value": null }
+      ]
+    }
+  }
+}
+```
+
+这是增量形状示例。删除对象字段使用 `{"operation":"remove","path":[...]}`；path 是字符串数组，字段名中的点号或引号不会被当作分隔符。
+
+`state_version=12` 表示这项 Research 的第 12 个业务状态版本，可能由 Worker、运行、消息确认或配置变化引起，不是 Researcher 的第 12 轮对话。`researcher_generation` 则只表示角色代数。内部模型排队或 settings 写入并非全部单独产生研究事件。
+
+当前表的顶层 JSON 更新和 events 的递归增量是两种粒度。SQLite 仍保存文本 JSON，这不保证磁盘只写变化字段的字节。单个事件目前每种实体最多记录一个身份；批量业务可用多个事件表达。
+
+## 当前查询、历史和游标
+
+- 当前 snapshot/list/get 直接读取当前表，在一个读事务内保持一致；不需要回放 events。
+- 请求旧版本时，从初始创建事件开始，按 seq 依次应用各实体 changes，还原到指定时点。例如最后事件可能只含 status，必须叠加此前的 assignment/result，不能把最后一个事件当完整 Worker。
+- `list_completed_workers` 的 cursor 固定首次 seq。后续若数据库已前进，读取那个历史快照继续过滤、排序和分页；普通无 cursor 查询走当前表。
+- UCAST 对 result JSON 执行筛选，嵌入 SQLite 查询后再排序/分页；不是把所有 Worker 正文读入 JavaScript 筛选。
+- `get_worker` 只查当前详情，并在数据库读事务结束后读取 Git HEAD；文件系统和数据库之间不构成一个联合历史快照。
+
+历史 snapshot 不伪造当时的 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史。JSONL 和 execution.log 的历史可读长度由 session_watermarks 限定。events 只重建研究实体，不保证还原任意时刻所有文件和进程。
+
+## 请求重试与备份边界
+
+commands 使用 `(research_id,request_id)` 去重，核对操作类型/请求指纹，成功重试返回已保存结果；不会再增加 proposal、重复登记同一次完成。Agent 的新工具调用通常是新请求 ID，不能把随意重发当作原请求重放。
+
+inbox 保留未确认消息；消息持久写入原生会话后才确认。settings 中的刷新来源和 runtime 登记支持角色交接，但不是额外的全文会话镜像。
+
+数据库不包含 Git 对象、LFS 实体和全部会话内容。完整备份需要同时保留它们，操作建议见 [STORAGE.md](STORAGE.md)。当前历史从事件起点累计应用，尚无超大事件历史的检查点或吞吐保证。
+
+实现：[schema.ts](../../src/store/schema.ts)、[bootstrap.ts](../../src/store/bootstrap.ts)、[Store](../../src/store/index.ts)、[changes.ts](../../src/store/changes.ts)、[协议类型](../../src/protocol/index.ts)。

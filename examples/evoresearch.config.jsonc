@@ -1,0 +1,81 @@
+// Annotated evoresearch configuration.
+//
+// Copy into one of the two JSON files the runtime actually reads (comments
+// are not allowed there; strip them or copy the values only):
+//
+//   ~/.pi/agent/evoresearch/config.json          global defaults
+//   <repo>/.pi/evoresearch.json                  per-project overrides
+//
+// PI_CODING_AGENT_DIR, when set, replaces ~/.pi/agent, so the global file
+// becomes $PI_CODING_AGENT_DIR/evoresearch/config.json.
+//
+// Merge is built-in defaults → global → project. Unknown fields are errors.
+// Credentials stay in Pi (auth.json, models.json, env, discovered providers);
+// this file never holds secrets.
+//
+// Worker counts, research stop conditions and evaluation timeouts belong in
+// research.md frontmatter (max_workers, max_proposals, max_walltime,
+// max_parallel_evaluations, evaluation_timeout_seconds), not here.
+//
+// File edits apply only to the selected Research after `/evoresearch config reload`.
+// `/evoresearch config`
+// shows the applied values and their sources.
+//
+{
+  "llm": {
+    // Per-Research cap on in-flight model requests (streaming only). Long shell,
+    // waiting for review and idle helpers do not occupy a slot. Default 4.
+    // User-level values are defaults for each Research. Project values override
+    // them. Different Researches have independent request capacity.
+    "max_concurrent_requests": 4,
+
+    // Seconds from when a request actually starts (queue time excluded).
+    // Default 600. A positive number; need not be an integer.
+    "request_timeout_seconds": 600
+  },
+
+  // Optional. Omit the whole object, a role, or a field to inherit:
+  // explicit role configuration → Pi defaults frozen at research start.
+  // An unavailable selected model is an error. Later /model and thinking
+  // switches, attach and config reload do not change the frozen defaults.
+  "roles": {
+    "researcher": {
+      // "provider/model", no spaces. Replace with a model Pi actually has.
+      "model": "provider/research-model",
+      // One of: off, minimal, low, medium, high, xhigh, max.
+      "thinking": "max"
+    },
+    "worker": {
+      "model": "provider/coding-model",
+      "thinking": "max"
+    },
+    "reviewer": {
+      "model": "provider/review-model",
+      "thinking": "max"
+    }
+  },
+
+  "context": {
+    // Researcher-only compact (threshold, manual /compact and overflow).
+    // Reviewer reuses these budgets only for its first inheritance compact,
+    // then ordinary Pi compact. The snapshot is taken at dispatch.
+    "researcher": {
+      // Trigger when used context / window exceeds this fraction.
+      // Exclusive (0, 1). Default 0.7.
+      "compact_at": 0.7,
+      // Token budget for the summary of older turns. Default 12000.
+      "summary_tokens": 12000,
+      // Recent turns kept verbatim (full tool traces). Default 20000.
+      // Together with summary_tokens this must still leave room for the
+      // frozen task, protected facts and the model's output.
+      "keep_recent_tokens": 20000
+    },
+
+    // Used only for the child's first inheritance compact from its parent
+    // Worker. Later Worker compact is ordinary Pi compact.
+    "worker_inheritance": {
+      // Token budget for the parent-session summary. Default 12000.
+      "summary_tokens": 12000
+    }
+  }
+}

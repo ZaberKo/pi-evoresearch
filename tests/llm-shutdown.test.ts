@@ -37,7 +37,7 @@ function fixture() {
   // Scheduler tests require only identity and concurrency config, no experiment.
   store.createResearch({
     research_id: researchId,
-    state_seq: 0,
+    state_version: 0,
     config: mergeConfig({ llm: { max_concurrent_requests: 1 } }),
   } as Research);
   const fake = fauxProvider({

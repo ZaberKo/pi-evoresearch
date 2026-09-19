@@ -1,5 +1,6 @@
 import {
   SessionManager,
+  buildContextEntries,
   CURRENT_SESSION_VERSION,
   sessionEntryToContextMessages,
   estimateTokens,
@@ -38,7 +39,7 @@ export function reference(
   if (!path)
     throw new Error("Research sessions must persist in native Pi JSONL.");
   return {
-    path,
+    file_path: path,
     session_id: manager.getSessionId(),
     leaf_id: leafId,
     branch_hash: branchHash(leafId ? manager.getBranch(leafId) : []),
@@ -51,7 +52,7 @@ export function openRecordedSession(
   sessionDir: string,
   requireCurrentBranch = true,
 ): SessionManager {
-  const lines = readFileSync(ref.path, "utf8")
+  const lines = readFileSync(ref.file_path, "utf8")
     .split("\n")
     .filter((line) => line.trim());
   if (!lines.length) throw new Error("The recorded session file is empty.");
@@ -82,7 +83,7 @@ export function openRecordedSession(
     throw new Error(
       "The recorded session reference requires a valid branch hash.",
     );
-  const manager = SessionManager.open(ref.path, sessionDir, cwd);
+  const manager = SessionManager.open(ref.file_path, sessionDir, cwd);
   if (ref.leaf_id && !manager.getEntry(ref.leaf_id))
     throw new Error("The fixed source session leaf is missing.");
   if (
@@ -148,13 +149,50 @@ export function openFixedBranch(
   source.createBranchedSession(ref.leaf_id);
   return source;
 }
+/** Freeze at the first complete tool batch containing the launch message, never at later dialogue. */
+export function completeLaunchSnapshot(
+  ref: SessionRef,
+  cwd: string,
+  sessionDir: string,
+): SessionRef | null {
+  if (!ref.leaf_id)
+    throw new Error("The launch snapshot has no conversation entry");
+  const manager = openRecordedSession(ref, cwd, sessionDir, false);
+  const initial = manager.getBranch(ref.leaf_id);
+  const pending = new Set<string>();
+  const consume = (entry: SessionEntry) => {
+    if (entry.type !== "message") return;
+    if (entry.message.role === "assistant")
+      for (const part of entry.message.content) {
+        if (part.type === "toolCall") pending.add(part.id);
+      }
+    if (entry.message.role === "toolResult")
+      pending.delete(entry.message.toolCallId);
+  };
+  initial.forEach(consume);
+  if (!pending.size) {
+    assertClosedBranch(manager, ref.leaf_id);
+    return ref;
+  }
+  let leaf = ref.leaf_id;
+  for (const entry of manager.getEntries()) {
+    if (entry.parentId !== leaf) continue;
+    consume(entry);
+    leaf = entry.id;
+    if (!pending.size) {
+      assertClosedBranch(manager, leaf);
+      return reference(manager, leaf);
+    }
+  }
+  return null;
+}
 function render(entries: SessionEntry[]): string {
   return serializeConversation(
     convertToLlm(entries.flatMap(sessionEntryToContextMessages)),
   );
 }
 const RESEARCH_INSTRUCTIONS =
-  "Summarize earlier research discussion. Preserve hypotheses, uncertainty, decisions, evidence references and unfinished work. Do not invent or rewrite experiment identities, commits, states or measured metrics; authoritative facts are appended separately. Distinguish observations from suggested next steps.";
+  "Summarize earlier research discussion. Preserve hypotheses, uncertainty, decisions, evidence references and unfinished work. Do not invent or rewrite experiment identities, commits, states or measured metrics; authoritative facts are appended separately. Distinguish observations from suggested next steps. Condense bulky tool JSON and repeated logs into relevant findings and evidence references; omit obsolete state dumps and full task/handoff file contents.";
 export async function protectedSummary(
   request: SummaryRequest,
   summarize: Summarize,
@@ -182,7 +220,7 @@ export async function initializeInheritedContext(options: {
   const lastCompact = entries.findLastIndex(
     (entry) => entry.type === "compaction",
   );
-  const tail =
+  let tail =
     role === "reviewer" && entries.length
       ? findCutPoint(
           entries,
@@ -191,6 +229,14 @@ export async function initializeInheritedContext(options: {
           options.keepRecentTokens,
         ).firstKeptEntryIndex
       : entries.length;
+  // Reviewer must retain the complete final assistant/tool exchange, even if it
+  // exceeds the ordinary recent-token target. Pi can then handle context limits.
+  if (role === "reviewer") {
+    const finalAssistant = entries.findLastIndex(
+      (entry) => entry.type === "message" && entry.message.role === "assistant",
+    );
+    if (finalAssistant >= 0) tail = Math.min(tail, finalAssistant);
+  }
   const earlier = entries.slice(0, tail);
   const summary =
     role === "reviewer" && !render(earlier).trim()
@@ -228,6 +274,71 @@ export async function initializeInheritedContext(options: {
     true,
   );
 }
+/** Both refresh and native compact use the same narrative instructions and appended facts. */
+export function researcherSummary(
+  request: Omit<SummaryRequest, "role" | "instructions"> & {
+    instructions?: string;
+  },
+  summarize: Summarize,
+  facts?: FactsSource,
+): Promise<string> {
+  return protectedSummary(
+    {
+      ...request,
+      role: "researcher",
+      instructions:
+        RESEARCH_INSTRUCTIONS +
+        (request.instructions ? "\n" + request.instructions : ""),
+    },
+    summarize,
+    facts,
+  );
+}
+
+/** A new session receives only the summary; no original source message is copied. */
+export async function initializeRefreshedContext(options: {
+  manager: SessionManager;
+  source: SessionRef;
+  cwd: string;
+  sessionDir: string;
+  summarize: Summarize;
+  summaryTokens: number;
+  facts?: FactsSource;
+}): Promise<void> {
+  if (!options.source.leaf_id)
+    throw new Error("Refresh source session has no conversation.");
+  const source = openRecordedSession(
+    options.source,
+    options.cwd,
+    options.sessionDir,
+    false,
+  );
+  assertClosedBranch(source, options.source.leaf_id);
+  const entries = buildContextEntries(
+    source.getEntries(),
+    options.source.leaf_id,
+  );
+  const conversation = render(entries);
+  const summary = await researcherSummary(
+    { conversation, maxTokens: options.summaryTokens },
+    options.summarize,
+    options.facts,
+  );
+  // This metadata anchor is not an LLM message. Native Pi represents the summary
+  // as a compaction entry, with no retained dialogue before or after it.
+  const anchor = options.manager.appendCustomEntry(
+    "evoresearch-refresh-source",
+    options.source,
+  );
+  options.manager.appendCompaction(
+    summary,
+    anchor,
+    Math.ceil(conversation.length / 4),
+    { role: "researcher", purpose: "refresh" },
+    true,
+  );
+}
+
 /** Only Researcher overrides later compaction. Worker and Reviewer retain Pi's default. */
 export function researcherCompaction(options: {
   summarize: Summarize;
@@ -241,9 +352,8 @@ export function researcherCompaction(options: {
       async (event: SessionBeforeCompactEvent) => {
         try {
           const p = event.preparation;
-          const summary = await protectedSummary(
+          const summary = await researcherSummary(
             {
-              role: "researcher",
               conversation: serializeConversation(
                 convertToLlm([
                   ...p.messagesToSummarize,
@@ -251,11 +361,7 @@ export function researcherCompaction(options: {
                 ]),
               ),
               previousSummary: p.previousSummary,
-              instructions:
-                RESEARCH_INSTRUCTIONS +
-                (event.customInstructions
-                  ? "\n" + event.customInstructions
-                  : ""),
+              instructions: event.customInstructions,
               maxTokens: options.summaryTokens,
               signal: event.signal,
             },

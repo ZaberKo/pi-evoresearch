@@ -1,0 +1,20 @@
+export const initialSchema = `
+CREATE TABLE IF NOT EXISTS researches(id TEXT PRIMARY KEY NOT NULL,data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS workers(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL REFERENCES researches(id),parent_id TEXT,status TEXT NOT NULL,created_at REAL NOT NULL,finished_at REAL,data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS workers_research_status ON workers(research_id,status,created_at);
+CREATE INDEX IF NOT EXISTS workers_parent ON workers(research_id,parent_id);
+CREATE TABLE IF NOT EXISTS events(research_id TEXT NOT NULL REFERENCES researches(id),seq INTEGER NOT NULL,type TEXT NOT NULL,created_at REAL NOT NULL,data TEXT NOT NULL,PRIMARY KEY(research_id,seq));
+CREATE INDEX IF NOT EXISTS events_research_type ON events(research_id,type,seq);
+CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,worker_id TEXT NOT NULL,data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS reviews_worker ON reviews(research_id,worker_id);
+CREATE TABLE IF NOT EXISTS evaluations(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,worker_id TEXT NOT NULL,data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS evaluations_worker ON evaluations(research_id,worker_id);
+CREATE TABLE IF NOT EXISTS inbox(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,acknowledged_at REAL,data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS commands(research_id TEXT NOT NULL,request_id TEXT NOT NULL,kind TEXT NOT NULL,result TEXT NOT NULL,request_hash TEXT,PRIMARY KEY(research_id,request_id));
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY NOT NULL,data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS capabilities(hash TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,role TEXT NOT NULL,target TEXT);
+CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,owner_pid INTEGER NOT NULL,owner_start TEXT NOT NULL,source TEXT NOT NULL,state TEXT NOT NULL,created_at REAL NOT NULL,started_at REAL,ended_at REAL);
+CREATE INDEX IF NOT EXISTS request_queue ON requests(state,created_at);
+CREATE TABLE IF NOT EXISTS mailbox(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,target TEXT NOT NULL,method TEXT NOT NULL,args TEXT NOT NULL,result TEXT,error TEXT,error_code TEXT,created_at REAL NOT NULL,finished_at REAL);
+CREATE TABLE IF NOT EXISTS session_watermarks(research_id TEXT NOT NULL,target TEXT NOT NULL,seq INTEGER NOT NULL,path TEXT NOT NULL,bytes INTEGER NOT NULL,PRIMARY KEY(research_id,target,seq));
+`;

@@ -1,3 +1,5 @@
+import { MarkdownDocument } from "./MarkdownDocument";
+import { workerDescription } from "../../src/domain/worker.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
@@ -82,14 +84,14 @@ function Candidate({ data }: NodeProps<CandidateNode>) {
         </span>
         {data.pf && <span className="pf-tag">PF</span>}
       </div>
-      <strong>{w?.assignment_title ?? "Baseline"}</strong>
+      <strong>{workerDescription(w) ?? "Baseline"}</strong>
       <code title={w?.worker_id ?? data.baseline?.commit}>
         {w?.worker_id ?? data.baseline?.commit?.slice(0, 12) ?? "base commit"}
       </code>
       <div className="candidate-bottom">
-        {(w?.metrics ?? data.baseline?.metrics) ? (
+        {(w?.result ?? data.baseline?.result) ? (
           <span>
-            {Object.entries((w?.metrics ?? data.baseline!.metrics).primary)
+            {Object.entries((w?.result ?? data.baseline!.result).primary)
               .slice(0, 2)
               .map(([k, v]) => k + " " + compactNumber(v))
               .join(" · ")}
@@ -392,11 +394,11 @@ export function App() {
   const running = snapshot.evaluations.filter(
     (e) => e.status === "running" || e.status === "starting",
   ).length;
-  const finished = validWorkers(workers, research.task.primary).length;
+  const finished = validWorkers(workers, snapshot.task.primary).length;
   const latestTime = historical
     ? Math.max(
         research.created_at,
-        ...workers.flatMap((w) => [w.created_at, w.completed_at ?? 0]),
+        ...workers.flatMap((w) => [w.created_at, w.finished_at ?? 0]),
         ...snapshot.evaluations.map((e) => e.ended_at ?? e.created_at),
       )
     : now;
@@ -455,8 +457,7 @@ export function App() {
             <div className="breadcrumbs">
               Workspace <span>/</span> Research
             </div>
-            <h1>{research.task.title}</h1>
-            <p>{research.task.goal}</p>
+            <h1>{snapshot.task.title}</h1>
           </div>
           <div className="run-controls">
             <span className={"research-status " + research.status}>
@@ -482,6 +483,10 @@ export function App() {
             </button>
           </div>
         </header>
+        <details className="research-instructions">
+          <summary>Research instructions · {snapshot.task.path}</summary>
+          <MarkdownDocument content={research.research_instructions.content} />
+        </details>
         {error && (
           <div className="notice danger" role="alert">
             {error}
@@ -607,7 +612,7 @@ export function App() {
                         "Consider continuing from worker " +
                           worker.worker_id +
                           " (" +
-                          worker.assignment_title +
+                          workerDescription(worker) +
                           "). ",
                       );
                       setTab("researcher");
@@ -829,7 +834,7 @@ function Population({
     [collapsed, setCollapsed] = useState(new Set<string>());
   const workers = snapshot.workers;
   const pf = new Set(
-    frontier(resultPoints(snapshot), snapshot.research.task.primary).map(
+    frontier(resultPoints(snapshot), snapshot.task.primary).map(
       (point) => point.id,
     ),
   );
@@ -840,7 +845,7 @@ function Population({
     const matched = workers.filter(
       (w) =>
         (!search ||
-          [w.worker_id, w.assignment_title, w.assignment].some((v) =>
+          [w.worker_id, workerDescription(w), w.assignment.content].some((v) =>
             v.toLowerCase().includes(search.toLowerCase()),
           )) &&
         (filter === "all" ||
@@ -967,13 +972,13 @@ function Population({
       <div className="mobile-worker-list">
         <button onClick={() => onSelect("baseline")}>
           <strong>Baseline</strong>
-          <code>{snapshot.research.baseline.branch}</code>
+          <code>{snapshot.task.base_branch}</code>
         </button>
         {workers
           .filter((w) => visible.has(w.worker_id))
           .map((w) => (
             <button key={w.worker_id} onClick={() => onSelect(w.worker_id)}>
-              <strong>{w.assignment_title}</strong>
+              <strong>{workerDescription(w)}</strong>
               <code>{w.worker_id}</code>
               <span>
                 {snapshot.evaluation_queue?.includes(w.worker_id)
@@ -1025,7 +1030,7 @@ function BaselineDetail({
           ×
         </button>
         <h2>Baseline</h2>
-        <code>{baseline.branch}</code>
+        <code>{snapshot.task.base_branch}</code>
         <p className="muted">
           Measured during preparation. Does not consume a Worker or proposal.
         </p>
@@ -1038,25 +1043,25 @@ function BaselineDetail({
         />
         <h3>Primary objectives</h3>
         <dl>
-          {snapshot.research.task.primary.map((objective) => (
+          {snapshot.task.primary.map((objective) => (
             <div key={objective.key}>
               <dt>
                 {objective.key} · {objective.direction}
               </dt>
-              <dd>{display(baseline.metrics.primary[objective.key])}</dd>
+              <dd>{display(baseline.result.primary[objective.key])}</dd>
             </div>
           ))}
         </dl>
         <h3>Auxiliary observables</h3>
         <dl>
-          {snapshot.research.task.auxiliary.map((observation) => (
+          {snapshot.task.auxiliary.map((observation) => (
             <div key={observation.key}>
               <dt>{observation.key}</dt>
               <dd>
                 <pre>
                   {display(
-                    Object.hasOwn(baseline.metrics.auxiliary, observation.key)
-                      ? baseline.metrics.auxiliary[observation.key]
+                    Object.hasOwn(baseline.result.auxiliary, observation.key)
+                      ? baseline.result.auxiliary[observation.key]
                       : undefined,
                   )}
                 </pre>
@@ -1068,7 +1073,10 @@ function BaselineDetail({
         <p>
           Commit: <code>{baseline.commit}</code>
         </p>
-        <p>Runs: {baseline.selected_runs.map((n) => "run-" + n).join(", ")}</p>
+        <p>
+          Runs:{" "}
+          {baseline.result.selected_runs.map((n) => "run-" + n).join(", ")}
+        </p>
         <p>
           Report: <code>{baseline.report_path}</code>
         </p>
@@ -1102,7 +1110,7 @@ function Detail({
   const currentRun =
     evaluations.find((e) => e.evaluation_id === selectedRun) ??
     evaluations.at(-1);
-  const objectives = snapshot.research.task.primary;
+  const objectives = snapshot.task.primary;
   useEffect(() => {
     setSection("metrics");
     setSelectedRun(null);
@@ -1114,7 +1122,7 @@ function Detail({
         <button onClick={onClose} aria-label="Close details">
           ×
         </button>
-        <h2>{worker.assignment_title}</h2>
+        <h2>{workerDescription(worker)}</h2>
         <code>{worker.worker_id}</code>
         <span className="pill">
           {snapshot.evaluation_queue?.includes(worker.worker_id)
@@ -1159,10 +1167,12 @@ function Detail({
             </code>
           </dd>
         </dl>
-        {worker.error && <div className="notice danger">{worker.error}</div>}
+        {worker.last_error?.message && (
+          <div className="notice danger">{worker.last_error?.message}</div>
+        )}
         {section === "metrics" && (
           <>
-            {worker.metrics ? (
+            {worker.result ? (
               <>
                 <MetricChart
                   key={worker.worker_id}
@@ -1180,13 +1190,13 @@ function Detail({
                           {o.direction === "min" ? "↓ minimize" : "↑ maximize"}
                         </small>
                       </span>
-                      <strong>{display(worker.metrics!.primary[o.key])}</strong>
+                      <strong>{display(worker.result!.primary[o.key])}</strong>
                     </div>
                   ))}
                 </div>
                 <h3>Auxiliary observables</h3>
                 <div className="metric-values auxiliary-values">
-                  {Object.entries(worker.metrics.auxiliary)
+                  {Object.entries(worker.result.auxiliary)
                     .filter(
                       ([, value]) =>
                         typeof value === "number" && Number.isFinite(value),
@@ -1198,7 +1208,7 @@ function Detail({
                       </div>
                     ))}
                 </div>
-                {Object.entries(worker.metrics.auxiliary)
+                {Object.entries(worker.result.auxiliary)
                   .filter(
                     ([, value]) =>
                       typeof value !== "number" || !Number.isFinite(value),
@@ -1238,18 +1248,12 @@ function Detail({
               .filter((r) => r.worker_id === worker.worker_id)
               .map((r) => (
                 <article className="review" key={r.review_id}>
-                  <span
-                    className={
-                      "pill " + (r.verdict === "pass" ? "" : "warning")
-                    }
-                  >
-                    {r.verdict.replaceAll("_", " ")}
-                  </span>
+                  <span className="pill">Review</span>
                   <p className="muted">
                     {new Date(r.created_at).toLocaleString()}
                   </p>
                   <code>{r.candidate_commit}</code>
-                  <pre>{r.feedback}</pre>
+                  <MarkdownDocument content={r.feedback} />
                   <SessionDisclosure
                     label={"Reviewer session · " + r.review_id}
                     target={"review:" + r.review_id}
@@ -1355,6 +1359,8 @@ function Artifact({
     <p className="muted">{error}</p>
   ) : value === null ? (
     <p className="muted">Loading recorded artifact…</p>
+  ) : kind === "assignment" || kind === "report" ? (
+    <MarkdownDocument content={value || "No content recorded at this point."} />
   ) : (
     <pre className="artifact">
       {value || "No content recorded at this point."}
@@ -1387,7 +1393,7 @@ function Activity({ snapshot }: { snapshot: Snapshot }) {
               <div className="activity-row" key={w.worker_id}>
                 <span className={"status-dot " + w.status} />
                 <div>
-                  <strong>{w.assignment_title}</strong>
+                  <strong>{workerDescription(w)}</strong>
                   <code>{w.worker_id}</code>
                 </div>
                 <span>
@@ -1415,13 +1421,11 @@ function Activity({ snapshot }: { snapshot: Snapshot }) {
           ))}
           {[...snapshot.reviews].reverse().map((r) => (
             <details className="review" key={r.review_id}>
-              <summary>
-                Reviewer · {r.worker_id} · {r.verdict.replaceAll("_", " ")}
-              </summary>
+              <summary>Reviewer · {r.worker_id} · Review</summary>
               <p className="muted">{new Date(r.created_at).toLocaleString()}</p>
               <code>Review {r.review_id}</code>
               <code>Candidate {r.candidate_commit}</code>
-              <pre>{r.feedback}</pre>
+              <MarkdownDocument content={r.feedback} />
             </details>
           ))}
           {!reviewing.length && !snapshot.reviews.length && (
@@ -1479,7 +1483,7 @@ function Settings({ snapshot }: { snapshot: Snapshot }) {
             <dd>{research.limits.max_workers ?? "Unlimited"}</dd>
             <dt>Accepted proposals</dt>
             <dd>
-              {research.accepted_proposals +
+              {research.worker_launches +
                 " / " +
                 (research.limits.max_proposals ?? "Unlimited")}
             </dd>
@@ -1491,53 +1495,31 @@ function Settings({ snapshot }: { snapshot: Snapshot }) {
             </dd>
             <dt>Task file</dt>
             <dd>
-              <code>{research.task.path}</code>
+              <code>{snapshot.task.path}</code>
             </dd>
             <dt>Repository</dt>
             <dd>
-              <code>{research.task.repo}</code>
+              <code>{snapshot.task.repo}</code>
             </dd>
             <dt>Baseline branch</dt>
             <dd>
-              <code>{research.baseline.branch}</code>
+              <code>{snapshot.task.base_branch}</code>
             </dd>
           </dl>
         </section>
         <section className="chart-card">
           <h3>LLM scheduling</h3>
           <dl className="settings-list">
-            <dt>Global request limit</dt>
-            <dd>{research.config.global_limit}</dd>
             <dt>Research request limit</dt>
-            <dd>
-              {research.config.research_limit ?? "Shares global capacity"}
-            </dd>
+            <dd>{research.config.effective.llm.max_concurrent_requests}</dd>
             <dt>Request timeout</dt>
             <dd>{research.config.effective.llm.request_timeout_seconds}s</dd>
           </dl>
-          <h3>Actual role models</h3>
-          {Object.values(research.role_models ?? {}).map((actual) => (
-            <div
-              className="model-row"
-              key={actual.role + ":" + (actual.worker_id ?? actual.epoch)}
-            >
-              <strong>
-                {actual.role}
-                {actual.worker_id
-                  ? " · " + actual.worker_id
-                  : " · epoch " + actual.epoch}
-              </strong>
-              <code>{actual.model ?? "No model selected"}</code>
-              <span className="muted">
-                {actual.thinking ?? "No thinking selection"}
-              </span>
-            </div>
-          ))}
-          {!Object.keys(research.role_models ?? {}).length && (
-            <p className="muted">
-              No role has registered a model at this point.
-            </p>
-          )}
+          <h3>Pi defaults captured at research start</h3>
+          <code>
+            {research.config.pi_model_defaults.model ?? "No default model"}
+          </code>
+          <span>{research.config.pi_model_defaults.thinking ?? "off"}</span>
           <h3>Configured model preferences</h3>
           {Object.entries(research.config.effective.roles).map(
             ([role, config]) => (

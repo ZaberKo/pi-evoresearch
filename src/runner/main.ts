@@ -1,3 +1,5 @@
+import { experimentRelativePath } from "../worker-paths.js";
+import { researchTask } from "../task/index.js";
 import { stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +34,12 @@ import { guardedBashOperations } from "./shell.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
 import type { ResearchSession } from "../pi/session.js";
 import { request } from "./rpc.js";
-import { git } from "../git.js";
+import { git, readAt } from "../git.js";
+import {
+  inboxMessageIds,
+  isWorkerResult,
+  WorkerInbox,
+} from "./worker-inbox.js";
 import { errorMessage, id, processIdentity, sleep } from "../util.js";
 
 export interface RunnerOptions {
@@ -57,13 +64,10 @@ import {
   settledRoleError,
 } from "./lifecycle.js";
 export {
-  closedReference,
   durableSessionReference,
   roleMailbox,
   settledRoleError,
 } from "./lifecycle.js";
-import { parseReviewText as parseReview } from "../roles/review.js";
-export { parseReviewText as parseReview } from "../roles/review.js";
 
 export function runRole(options: RunnerOptions): Promise<void> {
   if (
@@ -110,7 +114,7 @@ async function runRoleWithStore(
   const actor: Actor & { nonce: string } = {
     role,
     worker_id: worker?.worker_id,
-    epoch: research.researcher_epoch,
+    epoch: research.researcher_generation,
     token,
     nonce: options.nonce,
   };
@@ -123,7 +127,8 @@ async function runRoleWithStore(
   )
     throw new Error("Runner capability does not match the role.");
   const agentDir = options.agentDir ?? dirname(dirname(options.dbPath));
-  const cwd = role === "researcher" ? research.directory : worker!.worktree;
+  const cwd =
+    role === "researcher" ? research.directory : worker!.worktree_path;
   const controller = new AbortController();
   let handle: Awaited<ReturnType<typeof createResearchSession>> | undefined;
   const abort = () => {
@@ -159,6 +164,27 @@ async function runRoleWithStore(
   let firstTurnDone = false;
   const activity = new AssistantActivity(() => handle?.manager);
   const queuedMessages = new Set<string>();
+  const workerInbox = new WorkerInbox({
+    pending: () => store.messages(research.research_id, true),
+    seen: () => (handle ? inboxMessageIds(handle.manager) : new Set()),
+    isClosing: () => closing,
+    render: async (message) => {
+      const result = store.worker(research.research_id, message.worker_id!);
+      if (!result.final_commit || !result.report)
+        throw new Error(
+          "Completed Worker has no committed report: " + result.worker_id,
+        );
+      const report = await readAt(
+        result.worktree_path,
+        result.final_commit,
+        experimentRelativePath(result) + "/report.md",
+      );
+      return message.text + "\n\nReport Markdown:\n" + report;
+    },
+    onError: (error) => {
+      fatal = error;
+    },
+  });
   const inFlightCommands = new Set<string>();
   const maintenance = new Set<Promise<unknown>>();
   let sessionDirty = true,
@@ -188,7 +214,7 @@ async function runRoleWithStore(
     options.signal?.addEventListener("abort", abort, { once: true });
     if (options.signal?.aborted) abort();
     const bridge = await probeChildBridgeDiscovery(
-      research.task.repo,
+      researchTask(research).repo,
       bridgeEntry,
       agentDir,
     );
@@ -204,7 +230,7 @@ async function runRoleWithStore(
       workerNow: dynamicWorker,
       activeHelpers: () => activity.count(),
       agentDir,
-      configRoot: research.task.repo,
+      configRoot: researchTask(research).repo,
       bridgeEntry,
       closing: () => closing,
     });
@@ -213,7 +239,7 @@ async function runRoleWithStore(
       helperInstructions: (context) =>
         context.sessionManager.getSessionId() === handle?.manager.getSessionId()
           ? undefined
-          : roleInstructions("explore"),
+          : roleInstructions("subagent"),
       get providers() {
         return runtime.getProviders().map(scheduler.providerGate);
       },
@@ -253,18 +279,14 @@ async function runRoleWithStore(
     let prompt = roleTaskContext(role, research, worker);
     let sourceFacts: () => string;
     if (role === "reviewer") {
-      const frozen = store.snapshot(
-        research.research_id,
-        worker!.source.state_seq,
-      );
-      const diff = await git(worker!.worktree, [
+      const diff = await git(worker!.worktree_path, [
         "diff",
         "--no-ext-diff",
         "--no-textconv",
         worker!.parent_commit,
         "--",
       ]);
-      const untracked = await git(worker!.worktree, [
+      const untracked = await git(worker!.worktree_path, [
         "ls-files",
         "--others",
         "--exclude-standard",
@@ -280,11 +302,10 @@ async function runRoleWithStore(
             .reviews(research.research_id, worker!.worker_id)
             .filter((r) => r.candidate_commit === worker!.candidate_commit)
             .map((r) => ({
-              verdict: r.verdict,
               feedback: r.feedback,
             })),
         );
-      sourceFacts = () => facts(frozen);
+      sourceFacts = () => "";
     } else sourceFacts = () => facts(store.snapshot(research.research_id));
     let sessionRef: SessionRef | null =
       role === "researcher"
@@ -293,7 +314,7 @@ async function runRoleWithStore(
           ? worker!.session
           : null;
     // A recorded complete result can be closed after recovery without re-running the experiment.
-    if (role === "worker" && worker!.final_commit && worker!.metrics) {
+    if (role === "worker" && worker!.final_commit && worker!.result) {
       completed = true;
       closing = true;
       firstTurnDone = true;
@@ -301,26 +322,36 @@ async function runRoleWithStore(
     handle = await createResearchSession({
       role,
       cwd,
-      configRoot: research.task.repo,
-      config:
-        role === "researcher"
-          ? research.config.effective
-          : worker!.source.config,
-      modelDefaults: () =>
-        store.getResearch(research.research_id).launch_defaults,
+      configRoot: researchTask(research).repo,
+      config: research.config.effective,
+      modelDefaults: () => research.config.pi_model_defaults,
       onModelChange: async (model, thinking) => {
         sessionDirty = true;
         await rpc("model_changed", { model, thinking });
       },
-      task: research.task,
-      initialPrompt: prompt + "\n\nPersisted research facts:\n" + sourceFacts(),
+      task: researchTask(research),
+      initialPrompt:
+        prompt +
+        (role !== "worker"
+          ? ""
+          : "\n\nPersisted research facts:\n" + sourceFacts()),
       systemInstructions: roleInstructions(role),
       sessionRef,
+      refreshSource:
+        role === "researcher"
+          ? store.setting<{ source: SessionRef | null }>(
+              "researcher_refresh:" +
+                research.research_id +
+                ":" +
+                research.researcher_generation,
+            )?.source
+          : undefined,
       parentRef:
         role === "worker" && worker!.parent_worker_id
           ? store.worker(research.research_id, worker!.parent_worker_id).session
           : undefined,
-      dispatchSource: role === "reviewer" ? worker!.source : undefined,
+      researcherSessionSnapshot:
+        role === "reviewer" ? worker!.researcher_session_snapshot : undefined,
       customTools: tools,
       providerGate: scheduler.providerGate,
       factsPrompt:
@@ -329,14 +360,25 @@ async function runRoleWithStore(
           : sourceFacts,
       modelRuntime: runtime,
       agentDir,
-      extensionFactories: [guardExtension(guard), activityExtension(activity)],
+      extensionFactories: [
+        guardExtension(guard),
+        activityExtension(activity),
+        ...(role === "researcher" ? [workerInbox.extension] : []),
+      ],
     });
+    if (role === "researcher") {
+      const previousStop = handle.session.agent.shouldStopAfterTurn;
+      // Native stop boundary runs after every result in the tool batch is saved,
+      // before another model request or queued follow-up is consumed.
+      handle.session.agent.shouldStopAfterTurn = (context, signal) =>
+        refreshed || (previousStop?.(context, signal) ?? false);
+    }
     options.onSession?.(handle);
     if (controller.signal.aborted) abort();
     // The bridge already contributes queries to the role and every discoverable child.
     for (const tool of [
       "Agent",
-      "list_workers",
+      "list_completed_workers",
       "get_worker",
       "get_result_frontier",
     ])
@@ -346,7 +388,7 @@ async function runRoleWithStore(
     if (!identity) throw new Error("Cannot verify runner process identity.");
     let persisted = false;
     try {
-      await stat(handle.sessionRef().path);
+      await stat(handle.sessionRef().file_path);
       persisted = true;
     } catch {}
     await rpc("register", {
@@ -417,27 +459,12 @@ async function runRoleWithStore(
               role +
               " task. Follow the role boundary and persisted task above.",
       );
-    const seenMessages = () =>
-      new Set(
-        handle!.manager.getBranch().flatMap((entry) => {
-          if (
-            entry.type !== "custom_message" ||
-            entry.customType !== "evoresearch-inbox"
-          )
-            return [];
-          const ids = (entry.details as { message_ids?: unknown } | undefined)
-            ?.message_ids;
-          return Array.isArray(ids)
-            ? ids.filter((id): id is string => typeof id === "string")
-            : [];
-        }),
-      );
     while (!controller.signal.aborted) {
       if (fatal) throw fatal;
       const currentResearch = store.getResearch(research.research_id);
       if (
         role === "researcher" &&
-        currentResearch.researcher_epoch !== actor.epoch
+        currentResearch.researcher_generation !== actor.epoch
       )
         break;
       if (!closing && handle.session.isIdle && !handle.session.isCompacting)
@@ -484,8 +511,8 @@ async function runRoleWithStore(
           });
         maintenance.add(tracked);
       }
-      if (role === "researcher" && !closing) {
-        const seen = seenMessages();
+      if (role === "researcher") {
+        const seen = inboxMessageIds(handle.manager);
         for (const message of store.messages(research.research_id, true)) {
           if (seen.has(message.message_id)) {
             if (!(await saveSession(true))) continue;
@@ -495,6 +522,20 @@ async function runRoleWithStore(
               "ack:" + message.message_id,
             );
             queuedMessages.delete(message.message_id);
+            continue;
+          }
+          // Refresh still acknowledges batches already recorded by this
+          // session, but leaves every undelivered message for the successor.
+          if (closing) continue;
+          if (isWorkerResult(message)) {
+            const notification = workerInbox.notification();
+            if (notification)
+              void handle
+                .sendCustomMessage(notification, {
+                  triggerTurn: true,
+                  deliverAs: "followUp",
+                })
+                .catch(failPrompt);
             continue;
           }
           if (queuedMessages.has(message.message_id)) continue;
@@ -523,15 +564,17 @@ async function runRoleWithStore(
         await handle.session.waitForIdle();
         await saveSession(true);
         if (!activity.ready(handle.session.isIdle)) continue;
-        const verdict = parseReview(lastAssistant(handle.session));
+        const feedback = lastAssistant(handle.session);
+        if (!feedback.trim())
+          throw new Error("Reviewer ended without feedback.");
         await rpc(
           "review_result",
           {
             review_request_id: options.reviewRequestId,
-            result: verdict,
+            result: { feedback },
             session: handle.sessionRef(),
           },
-          "verdict:" + options.reviewRequestId,
+          "review-feedback:" + options.reviewRequestId,
         );
         closing = true;
         break;

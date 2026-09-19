@@ -73,7 +73,7 @@ test("one-command development handles an occupied port, browser authentication a
           await context.request.get(url.origin + "/api/snapshot")
         ).json();
         fixtureDirectory = snapshot.research.directory;
-        backendAddress = snapshot.research.address;
+        backendAddress = snapshot.research.api_address;
         expect(existsSync(fixtureDirectory)).toBe(true);
         expect(
           await page.evaluate(

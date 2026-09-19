@@ -10,17 +10,17 @@ export interface MetricAxis {
 }
 
 export function metricValue(
-  worker: { metrics: Metrics | null },
+  worker: { result: Metrics | null },
   axis: MetricAxis,
 ): number | undefined {
-  const value = worker.metrics?.[axis.source][axis.key];
+  const value = worker.result?.[axis.source][axis.key];
   return typeof value === "number" && Number.isFinite(value)
     ? value
     : undefined;
 }
 
 export function metricAxes(snapshot: Snapshot): MetricAxis[] {
-  const task = snapshot.research.task;
+  const task = snapshot.task;
   const accepted = resultPoints(snapshot);
   return [
     ...task.primary.map(

@@ -13,7 +13,7 @@ function metricValue(value: unknown): string {
 
 /** Full values belong in the inspector; only the population overview rounds. */
 export function workerMetrics(
-  worker: { metrics: Metrics | null },
+  worker: { result: Metrics | null },
   task: TaskSpec,
   width = 70,
 ): string[] {
@@ -49,7 +49,7 @@ export function workerMetrics(
       "Primary objectives",
       task.primary.map((o) => [
         o.key + (o.direction === "min" ? " ↓ minimize" : " ↑ maximize"),
-        worker.metrics?.primary[o.key],
+        worker.result?.primary[o.key],
       ]),
     ),
     "",
@@ -62,8 +62,8 @@ export function workerMetrics(
             : o.direction === "max"
               ? " ↑ higher is better"
               : ""),
-        worker.metrics && Object.hasOwn(worker.metrics.auxiliary, o.key)
-          ? worker.metrics.auxiliary[o.key]
+        worker.result && Object.hasOwn(worker.result.auxiliary, o.key)
+          ? worker.result.auxiliary[o.key]
           : undefined,
       ]),
     ),
@@ -71,7 +71,7 @@ export function workerMetrics(
 }
 
 export function workerMetricSummary(
-  worker: { metrics: Metrics | null },
+  worker: { result: Metrics | null },
   task: TaskSpec,
 ): string[] {
   const compact = (value: unknown) => {
@@ -83,10 +83,10 @@ export function workerMetricSummary(
     (o) =>
       o.key +
       (o.direction === "min" ? "↓ " : "↑ ") +
-      compact(worker.metrics?.primary[o.key]),
+      compact(worker.result?.primary[o.key]),
   );
   const auxiliary = (task.auxiliary ?? []).flatMap((o) => {
-    const value = worker.metrics?.auxiliary[o.key];
+    const value = worker.result?.auxiliary[o.key];
     return typeof value === "number" && Number.isFinite(value)
       ? [o.key + " " + compact(value)]
       : [];

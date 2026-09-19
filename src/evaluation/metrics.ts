@@ -1,9 +1,9 @@
-import type { Metrics, Research } from "../protocol/index.js";
+import type { Metrics, TaskSpec } from "../protocol/index.js";
 import { validateMeasurement } from "../task/spec.js";
 import { fail } from "../util.js";
 export function readMetrics(
   raw: string,
-  research: Pick<Research, "task">,
+  research: { task: TaskSpec },
 ): Metrics {
   let value: unknown;
   try {
@@ -15,14 +15,14 @@ export function readMetrics(
 }
 export function validateMetrics(
   value: unknown,
-  research: Pick<Research, "task">,
+  research: { task: TaskSpec },
 ): Metrics {
   validateMeasurement(value, research.task, "metrics");
   return validateMetricValues(value, research);
 }
 export function validateMetricValues(
   value: unknown,
-  research: Pick<Research, "task">,
+  research: { task: TaskSpec },
 ): Metrics {
   if (!value || typeof value !== "object" || Array.isArray(value))
     fail("Invalid metrics object");

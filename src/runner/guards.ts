@@ -1,3 +1,4 @@
+import { experimentRelativePath } from "../worker-paths.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve, relative, join, basename, sep } from "node:path";
 import {
@@ -11,12 +12,19 @@ import { safePath } from "../git.js";
 import { inside, errorMessage } from "../util.js";
 import { probeChildBridgeDiscovery } from "../delegation/capabilities.js";
 
-const READ_ONLY = new Set([
+/**
+ * Tools the Reviewer may call. `bash` is included for read-only inspection and
+ * inline smoke tests; a worktree left modified is caught when the feedback is
+ * accepted ("Candidate changed during review"). Formal experiments
+ * (`evaluation: true`) are rejected separately for every non-Worker role.
+ */
+const REVIEWER_TOOLS = new Set([
   "read",
   "grep",
   "find",
   "ls",
-  "list_workers",
+  "bash",
+  "list_completed_workers",
   "get_worker",
   "get_result_frontier",
   "Agent",
@@ -151,9 +159,9 @@ export function roleGuard(
         throw new Error(
           "Reviewer cannot use scripted workflows with uncontrolled shell gates; other roles require a verified research runtime bridge.",
         );
-      if (role === "reviewer" && !READ_ONLY.has(event.toolName))
+      if (role === "reviewer" && !REVIEWER_TOOLS.has(event.toolName))
         throw new Error(
-          "Reviewer is read-only. Use file inspection and recorded test evidence.",
+          "Reviewer cannot edit files or change research state. Inspect with read tools or read-only shell commands and leave the worktree unchanged.",
         );
       if (
         role === "worker" &&
@@ -192,12 +200,16 @@ export function roleGuard(
             throw new Error("Researcher cannot edit Worker worktrees");
         } else if (current) {
           const path = await safePath(
-            current.worktree,
+            current.worktree_path,
             resolve(ctx.cwd, input.path),
             false,
           );
-          const rel = relative(current.worktree, path).split(sep).join("/");
-          const ownRecord = rel.startsWith(current.record_directory + "/");
+          const rel = relative(current.worktree_path, path)
+            .split(sep)
+            .join("/");
+          const ownRecord = rel.startsWith(
+            experimentRelativePath(current) + "/",
+          );
           if (rel.startsWith(".evoresearch/"))
             throw new Error("Research state cannot be edited");
           if (

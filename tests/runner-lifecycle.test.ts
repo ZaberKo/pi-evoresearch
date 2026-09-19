@@ -1,3 +1,9 @@
+import {
+  reference,
+  completeLaunchSnapshot,
+  openFixedBranch,
+  initializeInheritedContext,
+} from "../src/pi/context.js";
 import { AssistantActivity } from "../src/delegation/activity.js";
 import { Store } from "../src/store/index.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -5,9 +11,8 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
-  closedReference,
   durableSessionReference,
   roleMailbox,
   runRole,
@@ -35,11 +40,11 @@ describe("native role lifecycle boundaries", () => {
     session.appendMessage(fauxAssistantMessage("I received the steer."));
     const persisted = await durableSessionReference(session);
     expect(persisted?.leaf_id).toBe(session.getLeafId());
-    expect(readFileSync(persisted!.path, "utf8")).toContain(inbox);
+    expect(readFileSync(persisted!.file_path, "utf8")).toContain(inbox);
   });
-  it("fixes dispatch before a whole unresolved tool batch, not after its first result", () => {
+  it("includes the launch assistant and all real batch results, excluding subsequent dialogue, even with a tiny compact tail", async () => {
     const session = manager();
-    const user = session.appendMessage({
+    session.appendMessage({
       role: "user",
       content: "Explore then propose",
       timestamp: Date.now(),
@@ -47,21 +52,26 @@ describe("native role lifecycle boundaries", () => {
     session.appendMessage(
       fauxAssistantMessage(
         [
-          fauxToolCall("read", { path: "a" }, { id: "a" }),
+          { type: "text", text: "RESEARCHER_DISPATCH_REASON" },
+          fauxToolCall("launch_worker", { assignment: "A" }, { id: "a" }),
           fauxToolCall("launch_worker", {}, { id: "b" }),
         ],
         { stopReason: "toolUse" },
       ),
     );
+    const launch = reference(session);
     session.appendMessage({
       role: "toolResult",
       toolCallId: "a",
-      toolName: "read",
+      toolName: "launch_worker",
       content: [{ type: "text", text: "evidence" }],
       isError: false,
       timestamp: Date.now(),
     });
-    expect(closedReference(session).leaf_id).toBe(user);
+    const root = roots.at(-1)!;
+    expect(
+      completeLaunchSnapshot(launch, root, dirname(launch.file_path)),
+    ).toBeNull();
     const last = session.appendMessage({
       role: "toolResult",
       toolCallId: "b",
@@ -70,7 +80,31 @@ describe("native role lifecycle boundaries", () => {
       isError: false,
       timestamp: Date.now(),
     });
-    expect(closedReference(session).leaf_id).toBe(last);
+    session.appendMessage(fauxAssistantMessage("LATER_RESEARCH_MUST_NOT_LEAK"));
+    const snapshot = completeLaunchSnapshot(
+      launch,
+      root,
+      dirname(launch.file_path),
+    )!;
+    expect(snapshot.leaf_id).toBe(last);
+    const child = openFixedBranch(snapshot, root, join(root, "reviewer"));
+    await initializeInheritedContext({
+      manager: child,
+      role: "reviewer",
+      initialPrompt: "REVIEW_ONLY",
+      summarize: async () => "Older research summary",
+      summaryTokens: 100,
+      keepRecentTokens: 1,
+    });
+    const context = JSON.stringify(child.buildSessionContext().messages);
+    expect(context).toContain("launch_worker");
+    expect(context).toContain("RESEARCHER_DISPATCH_REASON");
+    expect(context).toContain("accepted");
+    expect(context).toContain("evidence");
+    expect(context).not.toContain("LATER_RESEARCH_MUST_NOT_LEAK");
+    expect(
+      completeLaunchSnapshot(snapshot, root, dirname(launch.file_path)),
+    ).toEqual(snapshot);
   });
   it("keeps Reviewer from consuming Worker compact commands", () => {
     expect(roleMailbox("reviewer", "worker-a")).toBeNull();

@@ -1,3 +1,4 @@
+import { experimentRelativePath } from "./worker-paths.js";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -39,17 +40,17 @@ export async function createWorktree(
   worker: Worker,
 ): Promise<void> {
   await ensureExclude(task.repo);
-  await mkdir(dirname(worker.worktree), { recursive: true });
+  await mkdir(dirname(worker.worktree_path), { recursive: true });
   try {
-    await access(worker.worktree);
+    await access(worker.worktree_path);
     const actual = (
-      await git(worker.worktree, ["rev-parse", "--show-toplevel"])
+      await git(worker.worktree_path, ["rev-parse", "--show-toplevel"])
     ).trim();
     const branch = (
-      await git(worker.worktree, ["symbolic-ref", "--short", "HEAD"])
+      await git(worker.worktree_path, ["symbolic-ref", "--short", "HEAD"])
     ).trim();
     if (
-      (await realpath(actual)) !== (await realpath(worker.worktree)) ||
+      (await realpath(actual)) !== (await realpath(worker.worktree_path)) ||
       branch !== worker.branch
     )
       fail("Existing worktree belongs to another worker");
@@ -62,7 +63,7 @@ export async function createWorktree(
     "add",
     "-b",
     worker.branch,
-    worker.worktree,
+    worker.worktree_path,
     worker.parent_commit,
   ]);
 }
@@ -123,7 +124,7 @@ export async function validateCandidate(
   allowUncommitted = false,
 ): Promise<{ commit: string; code_hash: string }> {
   const branch = (
-    await git(w.worktree, ["symbolic-ref", "--quiet", "HEAD"]).catch(
+    await git(w.worktree_path, ["symbolic-ref", "--quiet", "HEAD"]).catch(
       (error: { code?: string | number }) => {
         // Git exits 1 for detached HEAD; other failures still need diagnosis.
         if (error.code === 1) return "";
@@ -137,9 +138,9 @@ export async function validateCandidate(
         w.branch +
         ". Preserve any new commits, switch back to this Worker's branch with the intended implementation, then retry.",
     );
-  const commit = await head(w.worktree);
+  const commit = await head(w.worktree_path);
   try {
-    await git(w.worktree, [
+    await git(w.worktree_path, [
       "merge-base",
       "--is-ancestor",
       w.parent_commit,
@@ -151,7 +152,7 @@ export async function validateCandidate(
   // Parents were validated under this frozen task; check only this child's changes.
   const changed = new Set(
     (
-      await git(w.worktree, [
+      await git(w.worktree_path, [
         "diff",
         "--no-renames",
         "--name-only",
@@ -164,7 +165,7 @@ export async function validateCandidate(
       .split("\0")
       .filter(Boolean),
   );
-  const records = w.record_directory + "/";
+  const records = experimentRelativePath(w) + "/";
   for (const p of changed) {
     if (p.startsWith(".evoresearch/")) fail("Research state cannot be edited");
     if (
@@ -173,12 +174,12 @@ export async function validateCandidate(
     )
       fail("Ancestor records are immutable: " + p);
     try {
-      await safePath(w.worktree, p);
+      await safePath(w.worktree_path, p);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     }
   }
-  const tree = (await git(w.worktree, ["ls-tree", "-r", "-z", commit]))
+  const tree = (await git(w.worktree_path, ["ls-tree", "-r", "-z", commit]))
     .split("\0")
     .filter(Boolean);
   for (const entry of tree) {
@@ -190,13 +191,18 @@ export async function validateCandidate(
       );
   }
   const dirty = (
-    await git(w.worktree, ["diff", "--name-only", "-z", "HEAD", "--"])
+    await git(w.worktree_path, ["diff", "--name-only", "-z", "HEAD", "--"])
   )
     .split("\0")
     .filter(Boolean);
   // Ignored files are declared non-candidate content by the project's .gitignore.
   const untracked = (
-    await git(w.worktree, ["ls-files", "--others", "--exclude-standard", "-z"])
+    await git(w.worktree_path, [
+      "ls-files",
+      "--others",
+      "--exclude-standard",
+      "-z",
+    ])
   )
     .split("\0")
     .filter(Boolean);
@@ -213,7 +219,7 @@ export async function validateCandidate(
     )
       fail("Ancestor records are immutable: " + p);
     try {
-      await safePath(w.worktree, p);
+      await safePath(w.worktree_path, p);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     }
@@ -226,7 +232,7 @@ export async function validateCandidate(
   );
   // Hash actual files even if Git's index hides edits via assume-unchanged.
   // The same Git blob identities make pre-commit review equal post-commit execution.
-  const hidden = (await git(w.worktree, ["ls-files", "-v", "-z"]))
+  const hidden = (await git(w.worktree_path, ["ls-files", "-v", "-z"]))
     .split("\0")
     .filter((line) => /^[a-zS] /.test(line))
     .map((line) => line.slice(2));
@@ -240,7 +246,7 @@ export async function validateCandidate(
     const committed = entries.get(p);
     let info;
     try {
-      info = await lstat(join(w.worktree, p));
+      info = await lstat(join(w.worktree_path, p));
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       if (!allowUncommitted)
@@ -251,7 +257,9 @@ export async function validateCandidate(
       continue;
     }
     if (committed?.startsWith("160000 ")) {
-      const changes = (await git(w.worktree, ["diff", "HEAD", "--", p])).trim();
+      const changes = (
+        await git(w.worktree_path, ["diff", "HEAD", "--", p])
+      ).trim();
       if (changes)
         fail(
           "Changed submodules require an explicit supported evaluation adapter: " +
@@ -261,7 +269,7 @@ export async function validateCandidate(
     }
     if (!info.isFile() && !info.isSymbolicLink())
       fail("Unsupported implementation file: " + p);
-    await safePath(w.worktree, p);
+    await safePath(w.worktree_path, p);
     const mode = info.isSymbolicLink()
       ? "120000"
       : process.platform === "win32"
@@ -271,9 +279,11 @@ export async function validateCandidate(
           : "100644";
     const blob = info.isSymbolicLink()
       ? undefined
-      : (await git(w.worktree, ["hash-object", "--path=" + p, "--", p])).trim();
+      : (
+          await git(w.worktree_path, ["hash-object", "--path=" + p, "--", p])
+        ).trim();
     const link = info.isSymbolicLink()
-      ? await readlink(join(w.worktree, p))
+      ? await readlink(join(w.worktree_path, p))
       : undefined;
     const oid =
       blob ??
@@ -297,11 +307,11 @@ export async function committedRecord(
   w: Worker,
   filename: "assignment.md" | "report.md" | "result.json",
 ): Promise<{ commit: string; text: string }> {
-  const path = w.record_directory + "/" + filename;
-  const commit = await head(w.worktree);
+  const path = experimentRelativePath(w) + "/" + filename;
+  const commit = await head(w.worktree_path);
   let text: string;
   try {
-    await safePath(w.worktree, path);
+    await safePath(w.worktree_path, path);
     text = await readAt(task.repo, commit, path);
   } catch (error) {
     fail(
@@ -314,11 +324,11 @@ export async function committedRecord(
   // Compare Git content after checkout/clean conversions (for example CRLF).
   // hash-object reads the actual file even when the index says assume-unchanged.
   const [actual, committed] = await Promise.all([
-    git(w.worktree, [
+    git(w.worktree_path, [
       "hash-object",
       "--path=" + path,
       "--",
-      resolve(w.worktree, path),
+      resolve(w.worktree_path, path),
     ]),
     git(task.repo, ["rev-parse", commit + ":" + path]),
   ]);

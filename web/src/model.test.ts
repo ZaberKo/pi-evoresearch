@@ -1,3 +1,4 @@
+import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { describe, expect, it } from "vitest";
 import type { Objective, Worker, Snapshot } from "../../src/protocol";
 import {
@@ -27,8 +28,12 @@ const worker = (
     status: "completed",
     parent_worker_id: parent,
     created_at: Number(id) || 0,
-    completed_seq: Number(id) || 1,
-    metrics: { primary: { accuracy, latency }, auxiliary: {} },
+    finished_at: Number(id) || 1,
+
+    result: {
+      ...{ primary: { accuracy, latency }, auxiliary: {} },
+      selected_runs: [1],
+    },
   }) as unknown as Worker;
 describe("measured population semantics", () => {
   it("retains all trade-offs and excludes dominated results", () => {
@@ -48,7 +53,7 @@ describe("measured population semantics", () => {
     const w = worker("1", 1, 1);
     w.status = "evaluating";
     const missing = worker("2", 1, NaN);
-    const unaccepted = { ...worker("4", 1, 1), completed_seq: null };
+    const unaccepted = { ...worker("4", 1, 1), finished_at: null };
     expect(validWorkers([w, missing, unaccepted], objectives)).toEqual([]);
     expect(frontier([unaccepted], objectives)).toEqual([]);
     expect(frontier([worker("3", 1, 2)], [])).toEqual([]);
@@ -94,13 +99,18 @@ describe("measured population semantics", () => {
   });
   it("does not borrow future normalization bounds when replay moves backward", () => {
     const past = {
+      task: { primary: objectives },
       as_of_seq: 3,
       workers: [worker("1", 0.8, 2)],
       research: {
         baseline: {
-          metrics: { primary: { accuracy: 0.8, latency: 2 }, auxiliary: {} },
+          result: {
+            selected_runs: [1],
+            primary: { accuracy: 0.8, latency: 2 },
+            auxiliary: {},
+          },
         },
-        task: { primary: objectives },
+        ...researchFixtureDocuments({ primary: objectives }),
       },
     } as unknown as Snapshot;
     const future = {
@@ -128,20 +138,20 @@ describe("measured population semantics", () => {
     expect(normalize(4, [3, 3], "max")).toBeGreaterThan(1);
     expect(normalize(2, [3, 3], "max")).toBeLessThan(0);
   });
-  it("orders valid completions by accepted transaction sequence and never counts repairs twice", () => {
+  it("orders valid completions by finish time and stable ID and never counts repairs twice", () => {
     const first = {
       ...worker("2", 0.8, 2),
-      completed_seq: 5,
-      completed_at: 10,
+
+      finished_at: 10,
     };
     const second = {
       ...worker("1", 0.9, 3),
-      completed_seq: 6,
-      completed_at: 10,
+
+      finished_at: 10,
     };
     expect(
       completed([second, first], objectives).map((w) => w.worker_id),
-    ).toEqual(["2", "1"]);
+    ).toEqual(["1", "2"]);
   });
 
   it("distinguishes a recorded null observation from an absent measurement", () => {

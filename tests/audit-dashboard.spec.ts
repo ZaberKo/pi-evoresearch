@@ -1,3 +1,4 @@
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
 import { test, expect } from "@playwright/test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -22,29 +23,29 @@ async function fixture() {
     baseline: baselineFixture(root),
     research_id: "auditresearch",
     directory: root,
-    task: {
+    ...researchFixtureDocuments({
       repo: root,
       title: "Connection audit",
-      goal: "Keep the dashboard attached",
+
       base_branch: "evo-baseline-aaaaaaa",
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [],
       limits,
-    } as unknown as TaskSpec,
+    } as unknown as TaskSpec),
     config: mergeConfig(),
     status: "running",
     pause_reason: null,
     created_at: Date.now(),
-    state_seq: 0,
-    accepted_proposals: 0,
-    researcher_epoch: 1,
+    state_version: 0,
+    worker_launches: 0,
+    researcher_generation: 1,
     researcher_session: null,
     researcher_status: "idle",
     limits,
-    address: null,
+    api_address: null,
     instance_id: "audit-instance",
-    owner_pid: null,
-    owner_start: null,
+    process_id: null,
+    process_start_identity: null,
     last_error: null,
   };
   store.createResearch(research);

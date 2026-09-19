@@ -14,7 +14,7 @@ afterEach(async () => {
   );
 });
 describe("framework configuration", () => {
-  it("merges individual role/context fields while preserving the shared cap", () => {
+  it("merges individual role/context fields with project overrides taking precedence", () => {
     const result = mergeConfig(
       {
         llm: { max_concurrent_requests: 3 },
@@ -27,9 +27,9 @@ describe("framework configuration", () => {
         context: { researcher: { compact_at: 0.6 } },
       },
     );
-    expect(result.effective.llm.max_concurrent_requests).toBe(3);
-    expect(result.global_limit).toBe(3);
-    expect(result.research_limit).toBe(9);
+    expect(result.effective.llm.max_concurrent_requests).toBe(9);
+    expect(result).not.toHaveProperty("global_limit");
+    expect(result).not.toHaveProperty("research_limit");
     expect(result.effective.roles.worker).toEqual({
       model: "provider/model",
       thinking: "low",
@@ -40,8 +40,8 @@ describe("framework configuration", () => {
       keep_recent_tokens: 20000,
     });
   });
-  it("applies no per-research reservation when the project cap is omitted", () => {
-    expect(mergeConfig().research_limit).toBeNull();
+  it("uses defaults unless a configuration overrides the research limit", () => {
+    expect(mergeConfig().effective.llm.max_concurrent_requests).toBe(4);
     expect(
       mergeConfig(
         { llm: { max_concurrent_requests: 8 } },
@@ -84,7 +84,7 @@ describe("framework configuration", () => {
     expect(resolved.sources.map((v) => v.scope)).toEqual(["global", "project"]);
     expect(resolved.sources.every((v) => v.hash.length === 64)).toBe(true);
     expect(resolved.effective.roles.reviewer.thinking).toBe("high");
-    expect(resolved.global_limit).toBe(6);
+    expect(resolved.effective.llm.max_concurrent_requests).toBe(6);
   });
   it("returns independent mutable values without corrupting defaults", () => {
     const first = mergeConfig();

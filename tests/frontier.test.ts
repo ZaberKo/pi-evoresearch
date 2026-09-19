@@ -1,3 +1,4 @@
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { describe, it, expect } from "vitest";
 import type { Worker, Objective, Snapshot } from "../src/protocol/index.js";
 import { paretoFront, resultPoints } from "../src/domain/frontier.js";
@@ -5,8 +6,9 @@ const worker = (id: string, x: number, y: number, status = "completed") =>
   ({
     worker_id: id,
     status,
-    completed_seq: status === "completed" ? 1 : null,
-    metrics: { primary: { x, y }, auxiliary: {} },
+    finished_at: 1,
+
+    result: { ...{ primary: { x, y }, auxiliary: {} }, selected_runs: [1] },
   }) as unknown as Worker;
 describe("Pareto population", () => {
   const objectives: Objective[] = [
@@ -15,13 +17,15 @@ describe("Pareto population", () => {
   ];
   it("ranks baseline alongside Workers without creating a Worker or consuming a completion", () => {
     const snapshot = {
+      task: { primary: objectives },
       research: {
         created_at: 100,
-        task: { primary: objectives },
+        ...researchFixtureDocuments({ primary: objectives }),
         baseline: {
           commit: "base",
           report_path: "evo-baseline-aaaaaaa/report.md",
-          metrics: {
+          result: {
+            selected_runs: [1],
             primary: { x: 2, y: 2 },
             auxiliary: { note: "Measured baseline" },
           },
@@ -69,10 +73,11 @@ describe("Pareto population", () => {
       ["a", "b", "c", "tie"],
     );
   });
-  it("excludes results without a valid acceptance sequence", () => {
-    const invalid = [null, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1].map(
-      (completed_seq) => ({ ...worker("invalid", 100, 0), completed_seq }),
-    );
+  it("excludes results without a completion time", () => {
+    const invalid = [null, NaN, Infinity].map((finished_at) => ({
+      ...worker("invalid", 100, 0),
+      finished_at,
+    }));
     expect(
       paretoFront([...invalid, worker("valid", 1, 1)], objectives).map(
         (w) => w.worker_id,

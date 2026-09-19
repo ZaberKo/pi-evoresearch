@@ -1,5 +1,9 @@
+import { join } from "node:path";
+import { workerDescription } from "../domain/worker.js";
+import { experimentRelativePath } from "../worker-paths.js";
+import { researchTask } from "../task/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { Role, Research, Worker, Snapshot } from "../protocol/index.js";
 export function facts(snapshot: Snapshot): string {
   const active = snapshot.workers.filter(
@@ -10,11 +14,11 @@ export function facts(snapshot: Snapshot): string {
     .slice(-30);
   return JSON.stringify(
     {
-      state_seq: snapshot.as_of_seq,
+      state_version: snapshot.as_of_seq,
       research_id: snapshot.research.research_id,
       status: snapshot.research.status,
       pause_reason: snapshot.research.pause_reason,
-      accepted_proposals: snapshot.research.accepted_proposals,
+      worker_launches: snapshot.research.worker_launches,
       limits: snapshot.research.limits,
       baseline: snapshot.research.baseline,
       active_count: active.length,
@@ -23,9 +27,9 @@ export function facts(snapshot: Snapshot): string {
         parent_worker_id: w.parent_worker_id,
         status: w.status,
         commit: w.final_commit ?? w.candidate_commit,
-        assignment: w.assignment_title,
-        metrics: w.metrics,
-        report: w.report_path,
+        description: workerDescription(w),
+        result: w.result,
+        report: w.report?.file_path ?? null,
       })),
       pending_messages: snapshot.messages
         .filter((m) => !m.acknowledged_at)
@@ -36,57 +40,41 @@ export function facts(snapshot: Snapshot): string {
           text: m.text,
         })),
       query:
-        "Use list_workers/get_worker/get_result_frontier for complete history; listed workers are a bounded context view, not a restriction on parent choices.",
+        "Use list_completed_workers/get_worker/get_result_frontier for complete history; listed workers are a bounded context view, not a restriction on parent choices.",
     },
     null,
     2,
   );
 }
 /** Stable rules live in separately editable English Markdown resources. */
-export function roleInstructions(role: Role | "explore"): string {
+export function roleInstructions(role: Role | "subagent"): string {
   return readFileSync(
     new URL("./instructions/" + role + ".md", import.meta.url),
     "utf8",
   );
 }
 
-/** Variable task facts enter the conversation once, not the system prompt. */
+/** Task contents and assignment facts enter the conversation, not the system prompt. */
 export function roleTaskContext(
   role: Role,
   research: Research,
   worker?: Worker,
 ): string {
-  const context = [
-    "Frozen research task:\n" + research.task.raw,
-    "Frozen research spec (schemas and directions):\n" +
-      research.task.spec.raw,
-    "Research directory: " + research.directory,
-  ];
-  if (role === "researcher") {
-    context.push(
-      "Repository root (prepared code on " +
-        research.task.base_branch +
-        ", not a Worker's code): " +
-        research.task.repo,
-    );
-    // Fixtures built before start() may lack the baseline; live Researches have it.
-    if (research.baseline?.directory)
-      context.push(
-        "Baseline records: " +
-          research.task.repo +
-          "/" +
-          research.baseline.directory,
-      );
-    context.push(
-      "Worker worktrees: " +
-        research.directory +
-        "/worktrees/<worker-id> (records in evo-<worker-id>/ inside each worktree; get_worker returns the absolute paths)",
-    );
-  } else {
+  if (role === "researcher") return researchFileReferences(research);
+  const context =
+    role === "reviewer"
+      ? []
+      : [
+          "Frozen research task:\n" + researchTask(research).raw,
+          "Frozen research spec (schemas and directions):\n" +
+            researchTask(research).spec.raw,
+          "Research directory: " + research.directory,
+        ];
+  {
     if (!worker) throw new Error("Worker identity is required");
     context.push(
       "Worker ID: " + worker.worker_id,
-      "Worktree: " + worker.worktree + " (branch " + worker.branch + ")",
+      "Worktree: " + worker.worktree_path + " (branch " + worker.branch + ")",
       "Parent commit: " + worker.parent_commit,
     );
     if (role === "reviewer")
@@ -96,21 +84,53 @@ export function roleTaskContext(
     else
       context.push(
         "Record directory: " +
-          worker.record_directory +
+          experimentRelativePath(worker) +
           " (formal run n writes to " +
-          worker.record_directory +
+          experimentRelativePath(worker) +
           "/run-n; complete_worker writes " +
-          worker.record_directory +
+          experimentRelativePath(worker) +
           "/report.md)",
       );
-    context.push("Current assignment:\n" + worker.assignment);
+    context.push("Current assignment:\n" + worker.assignment.content);
   }
   return context.join("\n\n");
 }
 
-/** Researcher compaction must never ask the model to reconstruct the task contract. */
+/** Paths are runtime facts, never expanded Markdown or dynamic system instructions. */
+function researchFileReferences(research: Research): string {
+  return [
+    "Research instructions: " +
+      research.research_instructions.file_path +
+      " — read this Markdown for research intent and task constraints.",
+    "Research specification: " +
+      research.research_specification.file_path +
+      " — read this JSON for measurement/result schemas and directions.",
+    "Repository root: " + researchTask(research).repo,
+    "Research directory: " + research.directory,
+  ].join("\n");
+}
+
+/** Shared deterministic part of compact/refresh; the inbox is delivered independently. */
 export function researcherMemory(snapshot: Snapshot): string {
-  return (
-    roleTaskContext("researcher", snapshot.research) + "\n\n" + facts(snapshot)
-  );
+  const handoff = join(snapshot.research.directory, "researcher_handoff.md");
+  return [
+    researchFileReferences(snapshot.research),
+    ...(existsSync(handoff)
+      ? [
+          "Research handoff: " +
+            handoff +
+            " — read this file for the latest Researcher handoff; each refresh replaces it.",
+        ]
+      : []),
+    "In-progress Workers (current SQLite state):\n" +
+      JSON.stringify(
+        snapshot.workers
+          .filter((worker) => !TERMINAL_WORKERS.has(worker.status))
+          .map((worker) => ({
+            worker_id: worker.worker_id,
+            description: worker.description,
+            status: worker.status,
+          })),
+      ),
+  ].join("\n\n");
 }

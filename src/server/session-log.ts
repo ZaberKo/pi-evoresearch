@@ -48,7 +48,7 @@ export async function readSessionLog(
     researchId,
     target,
     snapshot.as_of_seq,
-    ref?.path,
+    ref?.file_path,
   );
   if (!mark)
     return {

@@ -1,3 +1,6 @@
+import { resolve } from "node:path";
+import { experimentRelativePath } from "../src/worker-paths.js";
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import {
   researchSpecFixture,
   researchSpecDocument,
@@ -50,22 +53,22 @@ function research(
     research_id: researchId,
     directory: join(root, ".evoresearch", researchId),
     created_at: Date.now(),
-    state_seq: 0,
+    state_version: 0,
     status: "running",
     pause_reason: null,
-    accepted_proposals: 0,
-    researcher_epoch: 0,
+    worker_launches: 0,
+    researcher_generation: 0,
     researcher_session: null,
     researcher_status: "idle",
-    address: null,
+    api_address: null,
     instance_id: null,
-    owner_pid: null,
-    owner_start: null,
+    process_id: null,
+    process_start_identity: null,
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
     config: mergeConfig(),
-    task: {
+    ...researchFixtureDocuments({
       spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),
       raw: "fixture",
@@ -74,11 +77,11 @@ function research(
       repo: root,
       base_branch: "evo-baseline-" + commit.slice(0, 7),
       title: "Fixture",
-      goal: "Minimize loss",
+
       primary: [{ key: "loss", direction: "min", description: "Loss" }],
       auxiliary: [{ key: "observation", description: "Observation" }],
       limits,
-    },
+    }),
   };
 }
 function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
@@ -88,29 +91,30 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     parent_worker_id: null,
     parent_commit: s.baseline.commit,
     status: "queued",
-    assignment: "# Proposal",
-    assignment_hash: hash("# Proposal"),
-    assignment_title: "Proposal",
-    worktree: join(s.directory, "worktrees", workerId),
+    description: "Explore the assigned research direction",
+    assignment: {
+      file_path: resolve(
+        resolve(join(s.directory, "worktrees", workerId), "evo-" + workerId),
+        "assignment.md",
+      ),
+      content: "# Proposal",
+    },
+    worktree_path: join(s.directory, "worktrees", workerId),
     branch: "evo-" + workerId,
-    record_directory: "evo-" + workerId,
+    experiment_path: resolve(
+      join(s.directory, "worktrees", workerId),
+      "evo-" + workerId,
+    ),
     created_at: Date.now(),
-    completed_at: null,
+    finished_at: null,
 
-    completed_seq: null,
     final_commit: null,
     candidate_commit: null,
-    code_hash: null,
-    report_path: null,
-    metrics: null,
+    report: null,
+    result: null,
     session: null,
-    source: {
-      session: null,
-      state_seq: 1,
-      assignment_hash: hash("# Proposal"),
-      config: s.config.effective,
-    },
-    error: null,
+    researcher_session_snapshot: null,
+    last_error: null,
     runner_token: "test",
   };
 }
@@ -129,7 +133,7 @@ function evaluation(s: Research, w: Worker, evaluationId: string): Evaluation {
     research_id: s.research_id,
     worker_id: w.worker_id,
     run_number: 1,
-    output_directory: join(w.worktree, w.record_directory, "run-1"),
+    output_directory: join(w.worktree_path, experimentRelativePath(w), "run-1"),
     candidate_commit: s.baseline.commit,
     code_hash: "code",
     command: "node src/model.js",
@@ -169,7 +173,7 @@ describe("execution log boundaries", () => {
   it("seals a short run at completion and never rescans its finished log", async () => {
     const f = await logFixture();
     await writeFile(f.e.log_path, "last output\n");
-    const before = f.db.getResearch(f.s.research_id).state_seq;
+    const before = f.db.getResearch(f.s.research_id).state_version;
     const done = await f.service.finishEvaluation(
       f.e.evaluation_id,
       1,
@@ -187,7 +191,7 @@ describe("execution log boundaries", () => {
     await f.service.captureLogs();
     await f.service.captureLogs(true);
     expect(fileSystem.stat).not.toHaveBeenCalled();
-    expect(f.db.getResearch(f.s.research_id).state_seq).toBe(done.seq);
+    expect(f.db.getResearch(f.s.research_id).state_version).toBe(done.seq);
     expect(
       f.db.watermarkedSession(f.s.research_id, "log:run", done.seq)?.bytes,
     ).toBe(12);
@@ -196,7 +200,7 @@ describe("execution log boundaries", () => {
     const f = await logFixture();
     await writeFile(f.e.log_path, "partial");
     await f.service.captureLogs();
-    const before = f.db.getResearch(f.s.research_id).state_seq;
+    const before = f.db.getResearch(f.s.research_id).state_version;
     expect(
       f.db.watermarkedSession(f.s.research_id, "log:run", before)?.bytes,
     ).toBe(7);
@@ -209,7 +213,7 @@ describe("execution log boundaries", () => {
       f.db.watermarkedSession(
         f.s.research_id,
         "log:run",
-        f.db.getResearch(f.s.research_id).state_seq,
+        f.db.getResearch(f.s.research_id).state_version,
       )?.bytes,
     ).toBe(16);
     const recovered = {
@@ -225,7 +229,7 @@ describe("execution log boundaries", () => {
       f.db.watermarkedSession(
         f.s.research_id,
         "log:recovered",
-        f.db.getResearch(f.s.research_id).state_seq,
+        f.db.getResearch(f.s.research_id).state_version,
       ),
     ).toBeUndefined();
     await f.service.captureLogs(true);
@@ -233,7 +237,7 @@ describe("execution log boundaries", () => {
       f.db.watermarkedSession(
         f.s.research_id,
         "log:recovered",
-        f.db.getResearch(f.s.research_id).state_seq,
+        f.db.getResearch(f.s.research_id).state_version,
       )?.bytes,
     ).toBe(16);
   });
@@ -265,7 +269,7 @@ describe("execution log boundaries", () => {
       f.db.watermarkedSession(
         f.s.research_id,
         "log:run",
-        f.db.getResearch(f.s.research_id).state_seq,
+        f.db.getResearch(f.s.research_id).state_version,
       )?.bytes,
     ).toBe(16);
   });

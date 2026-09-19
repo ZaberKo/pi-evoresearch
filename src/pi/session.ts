@@ -10,7 +10,6 @@ import {
   SessionManager,
   ModelRuntime,
   getAgentDir,
-  estimateTokens,
   type CreateAgentSessionOptions,
   type CreateAgentSessionResult,
   type ToolDefinition,
@@ -19,7 +18,6 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Provider } from "@earendil-works/pi-ai";
 import type {
-  DispatchSource,
   FrameworkConfig,
   Role,
   RoleConfig,
@@ -31,6 +29,7 @@ import {
   openFixedBranch,
   openRecordedSession,
   initializeInheritedContext,
+  initializeRefreshedContext,
   researcherCompaction,
   type FactsSource,
   type Summarize,
@@ -38,7 +37,7 @@ import {
 
 export interface ResearchSessionOptions {
   role: Role;
-  /** Current host selection, separate from explicit role overrides. */
+  /** Defaults frozen at Research start, separate from explicit role overrides. */
   modelDefaults?: () => RoleConfig | undefined;
   onModelChange?: (model: string, thinking: string) => Promise<void>;
   cwd: string;
@@ -49,7 +48,8 @@ export interface ResearchSessionOptions {
   systemInstructions?: string;
   sessionRef?: SessionRef | null;
   parentRef?: SessionRef | null;
-  dispatchSource?: DispatchSource;
+  refreshSource?: SessionRef | null;
+  researcherSessionSnapshot?: SessionRef | null;
   customTools?: ToolDefinition[];
   providerGate?: (provider: Provider) => Provider;
   factsPrompt?: FactsSource;
@@ -234,7 +234,7 @@ export async function createResearchSession(
       options.role === "worker"
         ? options.parentRef
         : options.role === "reviewer"
-          ? options.dispatchSource?.session
+          ? options.researcherSessionSnapshot
           : null;
     if (source) {
       manager = openFixedBranch(source, options.cwd, sessionDir);
@@ -291,21 +291,27 @@ export async function createResearchSession(
         keepRecentTokens,
         facts: options.factsPrompt,
       });
+    else if (
+      !options.sessionRef &&
+      options.role === "researcher" &&
+      options.refreshSource
+    )
+      await initializeRefreshedContext({
+        manager,
+        source: options.refreshSource,
+        cwd: options.cwd,
+        sessionDir,
+        summarize,
+        summaryTokens,
+        facts: options.factsPrompt,
+      });
     else if (!options.sessionRef)
       manager.appendCustomMessageEntry(
         "evoresearch-task",
         options.initialPrompt,
         true,
       );
-    if (!options.sessionRef) {
-      const initialTokens = manager
-        .buildSessionContext()
-        .messages.reduce((sum, message) => sum + estimateTokens(message), 0);
-      if (initialTokens > maxContextTokens!)
-        throw new Error(
-          "Initial task, protected facts and inherited dialogue exceed the available model context. Shorten the handoff or evidence references; no facts were silently discarded.",
-        );
-    }
+    // Let native Pi handle context pressure when the session starts a turn.
     result.session.agent.state.messages =
       manager.buildSessionContext().messages;
   } catch (error) {

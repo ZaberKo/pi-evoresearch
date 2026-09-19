@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -25,28 +27,35 @@ vi.mock("../src/client.js", async (original) => ({
   command: vi.fn(),
   sessionLog: vi.fn(),
   connectResearch: vi.fn(),
-  syncPiDefaults: vi.fn(),
+  startResearch: vi.fn(),
 }));
 const fixture = {
+  task: {
+    title: "Research",
+
+    base_branch: "evo-baseline-aaaaaaa",
+    primary: [],
+    repo: "/tmp",
+  },
   research: {
     baseline: baselineFixture("/project"),
     research_id: "research",
     directory: "/tmp",
-    task: {
+    ...researchFixtureDocuments({
       title: "Research",
-      goal: "Improve",
+
       base_branch: "evo-baseline-aaaaaaa",
       primary: [],
       repo: "/tmp",
-    },
+    }),
     limits: {
       max_workers: null,
       max_proposals: null,
       max_walltime: null,
     },
     status: "running",
-    accepted_proposals: 0,
-    config: { effective: {}, sources: [] },
+    worker_launches: 0,
+    config: mergeConfig(),
   },
   workers: [],
   evaluations: [],
@@ -219,24 +228,24 @@ it("serves a committed diff without executing Git text-conversion programs", asy
     const research = {
       ...fixture.research,
       baseline: baselineFixture(root, parent),
-      task: {
-        ...fixture.research.task,
+      ...researchFixtureDocuments({
+        ...fixture.task,
         repo: root,
         base_branch: "evo-baseline-" + parent.slice(0, 7),
-      },
+      }),
       directory: root,
       config: mergeConfig(),
       created_at: 1,
-      state_seq: 0,
-      accepted_proposals: 0,
-      researcher_epoch: 1,
+      state_version: 0,
+      worker_launches: 0,
+      researcher_generation: 1,
       researcher_session: null,
       researcher_status: "idle",
       pause_reason: null,
-      address: null,
+      api_address: null,
       instance_id: "audit",
-      owner_pid: null,
-      owner_start: null,
+      process_id: null,
+      process_start_identity: null,
       last_error: null,
     } as Research;
     store.createResearch(research);
@@ -250,9 +259,7 @@ it("serves a committed diff without executing Git text-conversion programs", asy
         candidate_commit: commit,
         final_commit: null,
         created_at: 1,
-        completed_at: null,
-
-        completed_seq: null,
+        finished_at: null,
       } as Worker),
     );
     server = await startServer(
@@ -273,7 +280,7 @@ it("serves a committed diff without executing Git text-conversion programs", asy
     rmSync(root, { recursive: true, force: true });
   }
 });
-it("follows worker-detail pagination at its original sequence while new reviews arrive", async () => {
+it("returns file-based current detail while keeping review history in the database", async () => {
   const root = mkdtempSync(join(tmpdir(), "evo-audit-pages-")),
     store = new Store(join(root, "state.db"));
   let server: Awaited<ReturnType<typeof startServer>> | undefined;
@@ -283,16 +290,16 @@ it("follows worker-detail pagination at its original sequence while new reviews 
       directory: root,
       config: mergeConfig(),
       created_at: 1,
-      state_seq: 0,
-      accepted_proposals: 0,
-      researcher_epoch: 1,
+      state_version: 0,
+      worker_launches: 0,
+      researcher_generation: 1,
       researcher_session: null,
       researcher_status: "idle",
       pause_reason: null,
-      address: null,
+      api_address: null,
       instance_id: "audit",
-      owner_pid: null,
-      owner_start: null,
+      process_id: null,
+      process_start_identity: null,
       last_error: null,
     } as Research;
     store.createResearch(research);
@@ -301,12 +308,28 @@ it("follows worker-detail pagination at its original sequence while new reviews 
         worker_id: "worker",
         research_id: research.research_id,
         parent_worker_id: null,
+        parent_commit: research.baseline.commit,
         status: "reviewing",
+        description: "Explore the assigned research direction",
+        assignment: {
+          file_path: resolve(resolve(root, "evo-worker"), "assignment.md"),
+          content: "# Review fixture",
+        },
+        worktree_path: root,
+        branch: "evo-worker",
+        experiment_path: resolve(root, "evo-worker"),
         created_at: 1,
-        completed_at: null,
+        finished_at: null,
 
-        completed_seq: null,
-      } as Worker),
+        final_commit: null,
+        candidate_commit: null,
+        report: null,
+        result: null,
+        session: null,
+        researcher_session_snapshot: null,
+        runner_token: "private",
+        last_error: null,
+      }),
     );
     const add = (i: number) =>
       store.mutate(research.research_id, "review", (m) =>
@@ -316,7 +339,7 @@ it("follows worker-detail pagination at its original sequence while new reviews 
           worker_id: "worker",
           candidate_commit: "a".repeat(40),
           code_hash: "code",
-          verdict: "repair_required",
+
           feedback: "Repair " + i,
           session: null,
           created_at: i,
@@ -332,33 +355,18 @@ it("follows worker-detail pagination at its original sequence while new reviews 
           "Bearer " + store.issueToken(research.research_id, "admin"),
       },
       url = server.address + "/api/workers/worker";
-    const first = await (await fetch(url, { headers })).json();
-    expect(first.items).toHaveLength(30);
+    const response = await fetch(url, { headers });
+    expect(response.status).toBe(200);
+    const first = await response.json();
+    expect(first.assignment).toBe(resolve(root, "evo-worker", "assignment.md"));
     expect(first).not.toHaveProperty("reviews");
-    expect(
-      first.items.every((item: { kind: string }) => item.kind === "review"),
-    ).toBe(true);
-    expect(first.next_cursor).toBeTruthy();
+    expect(first).not.toHaveProperty("runs");
+    expect(first).not.toHaveProperty("next_cursor");
+    expect(JSON.stringify(first)).not.toContain("# Review fixture");
     add(35);
-    const next = await (
-      await fetch(url + "?cursor=" + encodeURIComponent(first.next_cursor), {
-        headers,
-      })
-    ).json();
-    expect(next.as_of_seq).toBe(first.as_of_seq);
-    expect(next.total).toBe(35);
-    expect(
-      next.items.map(
-        (item: { record: { review_id: string } }) => item.record.review_id,
-      ),
-    ).toEqual([
-      "review-30",
-      "review-31",
-      "review-32",
-      "review-33",
-      "review-34",
-    ]);
-    expect(next.next_cursor).toBeNull();
+    expect(store.reviews(research.research_id, "worker")).toHaveLength(36);
+    expect((await fetch(url + "?cursor=old", { headers })).status).toBe(400);
+    expect((await fetch(url + "?as_of=1", { headers })).status).toBe(400);
   } finally {
     await server?.close();
     store.close();
@@ -366,7 +374,7 @@ it("follows worker-detail pagination at its original sequence while new reviews 
   }
 });
 
-it("publishes the current Pi model on attach and /model, and stops following after detach", async () => {
+it("does not change a background research's frozen defaults on attach or model selection", async () => {
   const events = new Map<string, (event: any, ctx: any) => unknown>();
   let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
   host({
@@ -378,6 +386,7 @@ it("publishes the current Pi model on attach and /model, and stops following aft
     },
   } as unknown as ExtensionAPI);
   vi.mocked(client.connectResearch).mockResolvedValue(connection);
+  vi.mocked(client.startResearch).mockResolvedValue(connection);
   vi.mocked(client.snapshot).mockResolvedValue(fixture);
   const ctx = {
     cwd: "/tmp",
@@ -385,34 +394,18 @@ it("publishes the current Pi model on attach and /model, and stops following aft
     ui: { setWidget: vi.fn(), setStatus: vi.fn(), notify: vi.fn() },
   } as unknown as ExtensionCommandContext;
   try {
-    await registered.handler("attach research", ctx);
-    expect(client.syncPiDefaults).toHaveBeenLastCalledWith(connection, {
+    await registered.handler("start research.md", ctx);
+    expect(client.startResearch).toHaveBeenLastCalledWith("/tmp/research.md", {
       model: "configured/a",
       thinking: "high",
     });
-    await events.get("model_select")!(
-      { model: { provider: "configured", id: "b" }, source: "set" },
-      ctx,
-    );
-    expect(client.syncPiDefaults).toHaveBeenLastCalledWith(connection, {
-      model: "configured/b",
-      thinking: "high",
-    });
-    await events.get("thinking_level_select")!(
-      { level: "off" },
-      { ...ctx, model: { provider: "configured", id: "b" } },
-    );
-    expect(client.syncPiDefaults).toHaveBeenLastCalledWith(connection, {
-      model: "configured/b",
-      thinking: "off",
-    });
     await registered.handler("detach", ctx);
-    const calls = vi.mocked(client.syncPiDefaults).mock.calls.length;
-    await events.get("model_select")!(
-      { model: { provider: "configured", id: "c" } },
-      ctx,
-    );
-    expect(client.syncPiDefaults).toHaveBeenCalledTimes(calls);
+    await registered.handler("attach research", {
+      ...ctx,
+      model: { provider: "configured", id: "b" },
+    } as ExtensionCommandContext);
+    expect(events.has("model_select")).toBe(false);
+    expect(events.has("thinking_level_select")).toBe(false);
   } finally {
     await registered.handler("detach", ctx);
   }

@@ -1459,3 +1459,44 @@ textarea:focus-visible,
   visibility: hidden;
   pointer-events: none;
 }
+
+.research-instructions {
+  margin: 0 28px 20px;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.research-instructions summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.markdown-document {
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.markdown-document pre {
+  overflow-x: auto;
+  white-space: pre;
+  padding: 14px;
+  background: #f5f6f8;
+  border-radius: 8px;
+}
+.markdown-document table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.markdown-document th,
+.markdown-document td {
+  border: 1px solid #dfe3e8;
+  padding: 8px 12px;
+}
+.markdown-document blockquote {
+  border-left: 3px solid #cbd5e1;
+  margin-left: 0;
+  padding-left: 16px;
+}
+.markdown-document img {
+  max-width: 100%;
+}
