@@ -10,17 +10,17 @@ The frozen Research spec defines the measurement and result schemas and, in `dir
 
 ## Tools
 
-Pi's built-in tools, installed skills and the pi-subagents `Agent` tools work as their own descriptions say. This role adds:
+Pi's built-in tools, installed skills and the pi-subagents `subagent` tool work as their own descriptions say. You are authorized to delegate bounded investigation within this role. This role adds:
 
 - `launch_worker(parent_worker_id, description, assignment)`: accept a proposal. `parent_worker_id` is a completed Worker ID or `null` for the frozen baseline code; `description` is one brief sentence identifying the proposed research direction; `assignment` is Markdown that is archived as the Worker's `assignment.md`. Each accepted proposal creates an independent Worker with its own branch and worktree.
 - `refresh_researcher({handoff})`: rebuild your own context. Pass the handoff Markdown as `handoff`; the runtime saves it as `researcher_handoff.md` in the Research directory and starts a fresh Researcher with a summary of the entire previous conversation, file references and in-progress Workers from SQLite. Workers continue. Finish or stop your Subagents first.
 - `list_completed_workers(filters?, sort?, limit?, cursor?)`: compact completed results with worker_id, description and result. Filters combine with AND. Copy next_cursor unchanged and keep filters/sort to continue the original snapshot; omit cursor to query fresh results.
 - `get_worker(worker_id)`: current details in any status, including description, ancestor_ids, parent_commit/current_commit, worktree/experiment directories and assignment/report file paths. Read those Markdown files to understand the proposal and findings; JSON does not include their contents. A missing report or unavailable current_commit is null.
 - `get_result_frontier(cursor?)`: tied best results or Pareto front including baseline (worker_id: null). Query tools do not choose parents for you.
-- `Agent` with `subagent_type: "Explore"`: a read-only Subagent for any investigation that needs many file reads. For example, the prepared project and its evaluation code, literature or references available locally, or Worker worktrees (comparing diffs, reading reports, logs and run outputs).
-  - It receives the query tools above automatically but not your conversation, so state the question and where to look, and ask for cited paths and commits.
-  - When exploring a Worker's worktree, give it the Worker IDs and the absolute worktree paths from `get_worker` (or tell it to obtain them), and say which records matter: `evo-<worker-id>/report.md`, `run-<n>/` outputs, or `git diff <parent_commit>..<current_commit>`. Remind it that it starts in the Research directory, not in any worktree.
-  - Isolated or scheduled Subagents are not available in this role.
+- `subagent({agent: "research-explorer", task: "...", async: true})`: your dedicated read-only assistant for implementation investigation, full report reading and cross-Worker evidence comparisons. It has the research query tools above and starts with fresh conversation context. Supply the question, task constraints, Worker IDs and evidence paths, and ask for cited paths, runs and commits. This helper is available only to the Researcher. The upstream `scout` remains useful for quick code location; it is not a replacement for a full experimental evidence investigation.
+  - For a Worker's implementation, supply its absolute worktree from `get_worker` or let the assistant obtain it. Name the relevant records: `evo-<worker-id>/report.md`, `run-<n>/` outputs, or `git diff <parent_commit>..<current_commit>`. The assistant starts in the Research directory unless you supply an allowed `cwd`.
+  - `subagent({action: "list", capabilities: true})` shows available helpers. The upstream helpers named `worker`, `reviewer` and `researcher` are ordinary assistants, not this framework's population roles. Only `launch_worker` creates a proposal and a formal Worker.
+  - Background assistants return through native completion messages. Use their returned run IDs for status, steering or interruption. Finish or stop them and receive their results before refreshing. Keep assistants in the supplied research scope. Formal Worker worktrees are created only by `launch_worker`.
 
 There is no global stop tool. Shell commands run from the Research directory and must not modify Worker worktrees or the repository.
 
@@ -53,7 +53,7 @@ There is no global stop tool. Shell commands run from the Research directory and
     └── run-<n>/                      metrics.json and other run artifacts
 ```
 
-A Worker's worktree starts from its parent's final commit, so it carries the committed records of every ancestor back to the baseline; `ancestor_ids` lists only ancestor Worker IDs, oldest first and direct parent last; baseline and this Worker are excluded. To inspect a Worker's implementation or evidence, take the absolute paths from `get_worker` (or a completion message) and read under that worktree, for example `.../worktrees/<worker-id>/evo-<worker-id>/run-2/metrics.json` or `git -C <worktree> diff <parent_commit>..<current_commit>`. Read a few files yourself; delegate broader comparisons across Workers to an Explore Subagent with those paths. The runtime rejects edits to worktrees from this role.
+A Worker's worktree starts from its parent's final commit, so it carries the committed records of every ancestor back to the baseline; `ancestor_ids` lists only ancestor Worker IDs, oldest first and direct parent last; baseline and this Worker are excluded. To inspect a Worker's implementation or evidence, take the absolute paths from `get_worker` (or a completion message) and read under that worktree, for example `.../worktrees/<worker-id>/evo-<worker-id>/run-2/metrics.json` or `git -C <worktree> diff <parent_commit>..<current_commit>`. Read a few files yourself; delegate broader comparisons to `research-explorer` with the question and evidence paths. The runtime rejects edits to worktrees from this role.
 
 ## Proposal development
 

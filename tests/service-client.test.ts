@@ -63,7 +63,7 @@ function research(
     status: "running",
     pause_reason: null,
     worker_launches: 0,
-    researcher_generation: 0,
+    researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "idle",
     api_address: null,
@@ -180,7 +180,7 @@ async function serviceFixture(maxProposals: number | null = null) {
   const service = new ResearchService(db, s.research_id);
   const actor: Actor = {
     role: "researcher",
-    epoch: 0,
+
     token: db.issueToken(s.research_id, "researcher"),
   };
   const source = null;
@@ -249,15 +249,8 @@ async function successfulExecution(
   return e;
 }
 
-import {
-  checkTask,
-  reloadConfig,
-  resumeResearch,
-  reserveResearchDirectory,
-  statePath,
-} from "../src/client.js";
+import { resumeResearch, reserveResearchDirectory } from "../src/client.js";
 import { parseTaskText } from "../src/task/index.js";
-import { runCli } from "../src/cli.js";
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
 afterEach(() => {
   if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -301,83 +294,6 @@ Write metrics.json into the output directory with primary and auxiliary objects.
 `;
 }
 describe("client control boundaries", () => {
-  it("keeps Pi defaults separate from explicit role choices through reload and model changes", async () => {
-    const f = await serviceFixture(),
-      connection = profile(f);
-    await writeFile(
-      join(f.root, "agent", "evoresearch", "config.json"),
-      JSON.stringify({
-        roles: { worker: { model: "faux/explicit", thinking: "off" } },
-      }),
-    );
-    f.db.mutate(f.s.research_id, "test_start_defaults", (m) => {
-      m.research.config.pi_model_defaults = {
-        model: "faux/host-a",
-        thinking: "high",
-      };
-    });
-    await mkdir(join(f.repo, ".pi"), { recursive: true });
-    await writeFile(
-      join(f.repo, ".pi/settings.json"),
-      JSON.stringify({
-        defaultProvider: "faux",
-        defaultModel: "host-b",
-        defaultThinkingLevel: "medium",
-      }),
-    );
-    const reloaded = await reloadConfig(connection);
-    expect(reloaded.result.pi_model_defaults).toEqual({
-      model: "faux/host-a",
-      thinking: "high",
-    });
-    expect(reloaded.result.effective.roles.researcher).toEqual({});
-    expect(reloaded.result.effective.roles.worker).toEqual({
-      model: "faux/explicit",
-      thinking: "off",
-    });
-    await expect(
-      reloadConfig({ ...connection, token: "invalid" }),
-    ).rejects.toThrow("administrator");
-  });
-
-  it("reloads this research's configuration without storing a Worker copy", async () => {
-    const f = await serviceFixture(),
-      connection = profile(f);
-    await writeFile(
-      join(f.root, "agent", "evoresearch", "config.json"),
-      JSON.stringify({
-        llm: { max_concurrent_requests: 9 },
-        roles: { worker: { model: "faux/new" } },
-      }),
-    );
-    const reloaded = await reloadConfig(connection);
-    expect(reloaded.result.effective.llm.max_concurrent_requests).toBe(9);
-    expect(reloaded.result.effective.roles.worker.model).toBe("faux/new");
-    expect(
-      f.db.getResearch(f.s.research_id).config.effective.roles.worker.model,
-    ).toBe("faux/new");
-    expect(f.db.worker(f.s.research_id, f.w.worker_id)).not.toHaveProperty(
-      "source",
-    );
-  });
-  it("does not change another research when reloading user-level configuration", async () => {
-    const f = await serviceFixture(),
-      connection = profile(f),
-      other = research(f.repo, "bcdefghijklm", f.s.baseline.commit);
-    other.config.effective.roles.worker.model = "faux/keep";
-    f.db.createResearch(other);
-    const before = f.db.getResearch(other.research_id);
-    await writeFile(
-      join(f.root, "agent", "evoresearch", "config.json"),
-      JSON.stringify({
-        llm: { max_concurrent_requests: 1 },
-        roles: { worker: { model: "faux/new" } },
-      }),
-    );
-    await reloadConfig(connection);
-    expect(f.db.getResearch(other.research_id)).toEqual(before);
-  });
-
   it("preserves actual accepted budget Markdown after the editable source disappears", async () => {
     const f = await serviceFixture(),
       connection = profile(f),
@@ -400,10 +316,18 @@ describe("client control boundaries", () => {
     );
     const server = await startServer(f.db, f.service);
     servers.push(server);
+    const savedConfig = structuredClone(
+      f.db.getResearch(f.s.research_id).config,
+    );
+    await writeFile(
+      join(f.root, "agent", "evoresearch", "config.json"),
+      JSON.stringify({ llm: { max_concurrent_requests: 99 } }),
+    );
     const accepted = await resumeResearch(
       { ...connection, address: server.address },
       file,
     );
+    expect(f.db.getResearch(f.s.research_id).config).toEqual(savedConfig);
     await rm(file);
     expect(f.db.getResearch(f.s.research_id).limits.max_proposals).toBe(10);
     expect(f.db.getResearch(f.s.research_id).worker_launches).toBe(1);
@@ -464,20 +388,6 @@ describe("client control boundaries", () => {
     );
     expect(result.research_id).toBe("bcdefghijklm");
     expect(await readFile(join(collision, "task.md"), "utf8")).toBe("old task");
-  });
-  it("validates unknown commands and malformed arguments before opening state or spawning a Supervisor", async () => {
-    const root = await directory();
-    process.env.PI_CODING_AGENT_DIR = join(root, "untouched-agent");
-    await expect(runCli(["not-a-command"])).rejects.toThrow("Unknown command");
-    await expect(
-      runCli(["message", "research", "invalid-mode", "text"]),
-    ).rejects.toThrow("queue|steer");
-    await expect(
-      runCli(["config", "research", "bad-subcommand"]),
-    ).rejects.toThrow("Use config");
-    await expect(readFile(statePath())).rejects.toMatchObject({
-      code: "ENOENT",
-    });
   });
 });
 

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { Compile, type Validator } from "typebox/schema";
+import { Compile, type Validator } from "typebox/compile";
 import type { Objective, Observation, TaskSpec } from "../protocol/index.js";
 
 type Schema = Record<string, any>;
@@ -114,12 +114,12 @@ function checkVocabulary(schema: unknown, at: string): void {
 /** Strict vocabulary check, then exact validation without coercion or defaults. */
 function validator(schema: Schema): Validator {
   checkVocabulary(schema, "");
-  return Compile(schema as any);
+  return Compile(schema);
 }
 const validateResearchSpec = validator(researchSpecSchema);
 function check(validate: Validator, value: unknown, label: string): void {
-  const [ok, errors] = validate.Errors(value);
-  if (!ok)
+  const errors = validate.Errors(value);
+  if (errors.length)
     throw new Error(
       label +
         ": " +

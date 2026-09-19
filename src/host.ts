@@ -13,16 +13,18 @@ import {
   command,
   snapshot,
   dashboardUrl,
-  listResearches,
-  reloadConfig,
   resumeResearch,
+  statePath,
   type Connection,
 } from "./client.js";
 import { resolveConfig } from "./config/index.js";
 import runtimeBridge, {
   hasRuntimeBinding,
 } from "./delegation/runtime-bridge.js";
-import { shutdownOwnedResearches } from "./supervisor/embedded.js";
+import {
+  shutdownOwnedResearches,
+  stopOwnedResearch,
+} from "./supervisor/embedded.js";
 import { ResearchPanel } from "./ui/panel.js";
 export { ResearchPanel } from "./ui/panel.js";
 
@@ -30,25 +32,23 @@ const COMMANDS = [
   "help",
   "check",
   "start",
-  "attach",
-  "detach",
   "view",
   "dashboard",
   "config",
   "compact",
   "pause",
+  "stop",
   "resume",
 ];
 const HELP = [
   "/evoresearch check <task.md> · validate the task",
   "/evoresearch start <task.md> · start a research",
-  "/evoresearch attach <research-id> · connect or recover",
   "/evoresearch view · population and background sessions",
   "/evoresearch dashboard · open the local browser",
-  "/evoresearch config [reload] · inspect or reload framework settings",
+  "/evoresearch config · inspect fixed research settings",
   "/evoresearch compact [researcher] · compact Researcher when idle",
   "/evoresearch pause | resume [task.md] · resume with optional revised limits",
-  "/evoresearch detach · leave background work running",
+  "/evoresearch stop · stop research safely, keeping Pi open",
   "Outside the panel, input goes to your ordinary Pi session. Esc returns there.",
 ].join("\n");
 export function parseArguments(text: string): string[] {
@@ -127,16 +127,25 @@ export function researchSummary(s: Snapshot): string[] {
         : "/" + s.research.limits.max_proposals),
     "Research " +
       s.research.research_id +
+      " · refreshes " +
+      s.research.researcher_refresh_count +
       " · " +
       (s.research.config.effective.roles.researcher.model ??
         s.research.config.pi_model_defaults.model ??
         "/evoresearch view"),
   ];
 }
+// Preserve the selected research across Pi extension reloads in this process.
+const selectionKey = Symbol.for("pi-evoresearch:selected-research");
+const selectionRoot = globalThis as typeof globalThis & {
+  [selectionKey]?: { connection: Connection | null };
+};
+const selection = (selectionRoot[selectionKey] ??= { connection: null });
+
 export default function evoresearch(pi: ExtensionAPI) {
   runtimeBridge(pi);
   if (hasRuntimeBinding()) return;
-  let connection: Connection | null = null;
+  let connection: Connection | null = selection.connection;
   let timer: ReturnType<typeof setInterval> | undefined;
   let polling = false;
   let attachment = 0;
@@ -150,6 +159,7 @@ export default function evoresearch(pi: ExtensionAPI) {
     timer = undefined;
     currentContext?.ui.setWidget("evoresearch", undefined);
     currentContext?.ui.setStatus("evoresearch", undefined);
+    currentContext = undefined;
   };
   const update = async () => {
     if (!connection || !currentContext || polling) return;
@@ -164,7 +174,7 @@ export default function evoresearch(pi: ExtensionAPI) {
       ctx.ui.setStatus("evoresearch", data.research.status);
     } catch {
       if (generation !== attachment) return;
-      ctx.ui.setStatus("evoresearch", "disconnected · /evoresearch attach");
+      ctx.ui.setStatus("evoresearch", "disconnected · /evoresearch start");
     } finally {
       polling = false;
       if (generation !== attachment && connection) void update();
@@ -173,6 +183,7 @@ export default function evoresearch(pi: ExtensionAPI) {
   const attach = async (value: Connection, ctx: ExtensionCommandContext) => {
     clear();
     connection = value;
+    selection.connection = value;
     currentContext = ctx;
     const generation = attachment;
     await update();
@@ -180,10 +191,30 @@ export default function evoresearch(pi: ExtensionAPI) {
     timer = setInterval(() => void update(), 3000);
     timer.unref();
   };
+  const openPanel = async (ctx: ExtensionCommandContext) => {
+    if (!connection) throw new Error("No research selected.");
+    await ctx.ui.custom<void>(
+      (tui, theme, keys, done) =>
+        (panel = new ResearchPanel(
+          tui,
+          theme,
+          connection!,
+          () => {
+            panel = undefined;
+            done();
+          },
+          ctx.ui,
+          keys,
+        )),
+    );
+  };
   pi.on("session_shutdown", async (event) => {
     clear();
-    connection = null;
-    if (event.reason === "quit") await shutdownOwnedResearches();
+    if (event.reason === "quit") {
+      connection = null;
+      selection.connection = null;
+      await shutdownOwnedResearches();
+    }
   });
   pi.registerCommand("evoresearch", {
     description:
@@ -208,10 +239,71 @@ export default function evoresearch(pi: ExtensionAPI) {
               "Provide one task Markdown path; quote paths with spaces.",
             );
           const path = resolve(ctx.cwd, rest[0]);
+          const checked = await checkTask(path);
+          for (const record of checked.project) {
+            ctx.ui.notify(
+              "Existing research: " +
+                record.research.research_id +
+                " · " +
+                record.owner +
+                (record.unclean
+                  ? " · previous exit was incomplete; interruption records reconciled (actual exit time/cause unknown)."
+                  : ""),
+              record.unclean ? "warning" : "info",
+            );
+          }
           if (action === "check") {
-            await checkTask(path);
             ctx.ui.notify("Task checks passed: " + path, "info");
           } else {
+            const active = checked.project.find(
+              (record) => record.owner !== "stopped",
+            );
+            if (active)
+              throw new Error(
+                "This Git project already has a running research: " +
+                  active.research.research_id +
+                  ". Stop it in its owning Pi before starting another.",
+              );
+            const previous = checked.project
+              .map((record) => record.research)
+              .filter(
+                (research) =>
+                  research.instance_id &&
+                  resolve(research.research_instructions.file_path) === path,
+              );
+            if (ctx.hasUI && previous.length) {
+              const choices = [
+                "Start a new independent research",
+                ...previous.map(
+                  (research) =>
+                    "Load " +
+                    research.research_id +
+                    " · " +
+                    new Date(research.created_at).toLocaleString() +
+                    " · " +
+                    research.status,
+                ),
+              ];
+              const choice = await ctx.ui.select(
+                "Stopped research exists for this task. Start fresh or load its saved progress?",
+                choices,
+              );
+              if (!choice) return;
+              const index = choices.indexOf(choice);
+              if (index > 0) {
+                await attach(
+                  await connectResearch(previous[index - 1]!.research_id),
+                  ctx,
+                );
+                ctx.ui.notify(
+                  "Research loaded with a new Researcher context: " +
+                    connection!.research.research_id,
+                  "info",
+                );
+                if (ctx.hasUI) await openPanel(ctx);
+                return;
+              }
+            }
             await attach(
               await startResearch(path, {
                 model: ctx.model
@@ -225,35 +317,15 @@ export default function evoresearch(pi: ExtensionAPI) {
               "Research started: " + connection!.research.research_id,
               "info",
             );
+            if (ctx.hasUI) await openPanel(ctx);
           }
           return;
         }
-        if (action === "attach") {
-          if (rest.length > 1) throw new Error("Provide one research ID.");
-          if (!rest[0]) {
-            const researches = await listResearches();
-            ctx.ui.notify(
-              "Use /evoresearch attach <research-id>\n" +
-                researches
-                  .map(
-                    (research) =>
-                      research.research_id + " · " + research.status,
-                  )
-                  .join("\n"),
-              "info",
-            );
-            return;
-          }
-          await attach(await connectResearch(rest[0]), ctx);
-          return;
-        }
-        if (action === "detach") {
-          clear();
-          connection = null;
-          ctx.ui.notify("Disconnected. Background research continues.", "info");
-          return;
-        }
-        if (action === "config" && !connection && rest.length === 0) {
+        if (action === "config" && rest.length)
+          throw new Error(
+            "Research configuration is fixed at start. Use /evoresearch config to inspect it; start a new research to apply changed configuration.",
+          );
+        if (action === "config" && !connection) {
           ctx.ui.notify(
             JSON.stringify(
               await resolveConfig(ctx.cwd, getAgentDir()),
@@ -266,27 +338,28 @@ export default function evoresearch(pi: ExtensionAPI) {
         }
         if (!connection)
           throw new Error(
-            "No research attached. Use /evoresearch attach <research-id>.",
+            "No research selected. Use /evoresearch start <task.md>.",
           );
+        if (!currentContext) await attach(connection, ctx);
+        if (action === "stop") {
+          if (rest.length)
+            throw new Error("Use /evoresearch stop without arguments.");
+          await stopOwnedResearch(statePath(), connection.research.research_id);
+          clear();
+          connection = null;
+          selection.connection = null;
+          ctx.ui.notify(
+            "Research stopped; logs and interruption records saved. Pi remains running.",
+            "info",
+          );
+          return;
+        }
         if (action === "view") {
           if (!ctx.hasUI)
             throw new Error(
               "The research panel requires interactive Pi. Use the dashboard or CLI in headless mode.",
             );
-          await ctx.ui.custom<void>(
-            (tui, theme, keys, done) =>
-              (panel = new ResearchPanel(
-                tui,
-                theme,
-                connection!,
-                () => {
-                  panel = undefined;
-                  done();
-                },
-                ctx.ui,
-                keys,
-              )),
-          );
+          await openPanel(ctx);
           return;
         }
         if (action === "dashboard") {
@@ -336,24 +409,8 @@ export default function evoresearch(pi: ExtensionAPI) {
           return;
         }
         if (action === "config") {
-          if (!rest.length) {
-            const research = (await snapshot(connection)).research;
-            ctx.ui.notify(
-              JSON.stringify(
-                {
-                  ...research.config,
-                },
-                null,
-                2,
-              ),
-              "info",
-            );
-            return;
-          }
-          if (rest[0] !== "reload" || rest.length > 1)
-            throw new Error("Use config or config reload.");
-          await reloadConfig(connection);
-          await update();
+          const research = (await snapshot(connection)).research;
+          ctx.ui.notify(JSON.stringify(research.config, null, 2), "info");
           return;
         }
         throw new Error("Unknown command.\n" + HELP);

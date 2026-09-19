@@ -1493,6 +1493,8 @@ function Settings({ snapshot }: { snapshot: Snapshot }) {
                 ? duration(research.limits.max_walltime * 1000)
                 : "Unlimited"}
             </dd>
+            <dt>Researcher refreshes</dt>
+            <dd>{research.researcher_refresh_count}</dd>
             <dt>Task file</dt>
             <dd>
               <code>{snapshot.task.path}</code>

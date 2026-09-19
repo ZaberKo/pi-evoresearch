@@ -89,7 +89,7 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     status: "running",
     pause_reason: null,
     worker_launches: 1,
-    researcher_generation: 0,
+    researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "failed",
     api_address: null,
@@ -166,7 +166,7 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     role: "worker",
     worker_id: worker.worker_id,
     token: worker.runner_token,
-    epoch: 0,
+
     nonce: "nonce",
   };
   const runtimeKey = "runtime:" + research.research_id + ":" + worker.worker_id;
@@ -175,7 +175,7 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     worker_id: worker.worker_id,
     token: actor.token,
     nonce: actor.nonce!,
-    epoch: 0,
+
     pid: process.pid,
     start: "test",
     launched_at: Date.now(),

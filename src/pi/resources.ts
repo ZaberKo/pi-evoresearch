@@ -1,5 +1,4 @@
 import { readFileSync, realpathSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import {
   createAgentSessionServices,
@@ -10,31 +9,20 @@ import {
   type CompactionSettings,
 } from "@earendil-works/pi-coding-agent";
 
-export function subagentExtensionPaths(): string[] {
-  const require = createRequire(import.meta.url);
-  const packagePath = require.resolve("@tintinweb/pi-subagents/package.json");
-  const manifest = JSON.parse(readFileSync(packagePath, "utf8")) as {
-    pi?: { extensions?: unknown };
-  };
-  const entries = manifest.pi?.extensions;
-  if (
-    !Array.isArray(entries) ||
-    !entries.length ||
-    entries.some((e) => typeof e !== "string")
-  )
-    throw new Error("pi-subagents has no public Pi extension manifest.");
-  return entries.map((e) =>
-    realpathSync(join(dirname(packagePath), e as string)),
-  );
+export interface SubagentsInstallation {
+  root: string;
+  entry: string;
+  version: string;
 }
-function owningPackage(path: string): string | undefined {
+function owningPackage(path: string) {
   let directory = dirname(path);
   while (true) {
     try {
       const pkg = JSON.parse(
         readFileSync(join(directory, "package.json"), "utf8"),
-      ) as { name?: string };
-      if (pkg.name) return pkg.name;
+      );
+      if (pkg.name)
+        return { root: directory, name: pkg.name, version: pkg.version };
     } catch {
       /* Continue upwards to the package root. */
     }
@@ -42,6 +30,72 @@ function owningPackage(path: string): string | undefined {
     if (parent === directory) return undefined;
     directory = parent;
   }
+}
+function enabledPaths(
+  resources: { path: string; enabled: boolean }[],
+): string[] {
+  return [
+    ...new Set(
+      resources
+        .filter((r) => r.enabled)
+        .map((r) => {
+          try {
+            return realpathSync(r.path);
+          } catch {
+            return r.path;
+          }
+        }),
+    ),
+  ];
+}
+
+/** Resolve the same enabled installation and resource filters as Pi itself.
+ * A development dependency is never an implicit runtime installation.
+ */
+export async function discoverResearchResources(options: {
+  configRoot: string;
+  agentDir: string;
+  persistedSettings: SettingsManager;
+  additionalExtensionPaths?: string[];
+}) {
+  const packages = new DefaultPackageManager({
+    cwd: options.configRoot,
+    agentDir: options.agentDir,
+    settingsManager: options.persistedSettings,
+  });
+  const discovered = await packages.resolve();
+  const additional = await packages.resolveExtensionSources(
+    options.additionalExtensionPaths ?? [],
+    { temporary: true },
+  );
+  const extensions = enabledPaths([
+    ...additional.extensions,
+    ...discovered.extensions,
+  ]);
+  const installations: SubagentsInstallation[] = [];
+  for (const entry of extensions) {
+    const pkg = owningPackage(entry);
+    if (pkg?.name === "pi-subagents")
+      installations.push({ root: pkg.root, entry, version: pkg.version });
+  }
+  if (!installations.length)
+    throw new Error(
+      "Research requires the enabled nicobailon/pi-subagents Pi extension. Install it with `pi install npm:pi-subagents` and enable it in Pi settings.",
+    );
+  if (installations.length !== 1)
+    throw new Error(
+      "Multiple pi-subagents extension entries are enabled: " +
+        installations.map((p) => p.entry).join(", ") +
+        ". Enable one installation in Pi settings.",
+    );
+  const subagents = installations[0]!;
+  return {
+    subagents,
+    extensions: extensions.filter((path) => path !== subagents.entry),
+    skills: enabledPaths([...discovered.skills, ...additional.skills]),
+    prompts: enabledPaths([...discovered.prompts, ...additional.prompts]),
+    themes: enabledPaths([...discovered.themes, ...additional.themes]),
+  };
 }
 
 /** Keep Pi's native global/project merge and save behavior, but write only to memory.
@@ -85,33 +139,12 @@ export async function researchServices(options: {
   persistedSettings: SettingsManager;
   modelRuntime: ModelRuntime;
   extensionFactories: ExtensionFactory[];
-  additionalExtensionPaths?: string[];
+  subagentFactory: ExtensionFactory;
+  resources: Awaited<ReturnType<typeof discoverResearchResources>>;
   systemInstructions?: string;
 }) {
   const { agentDir, persistedSettings } = options;
-  // Deduplicate before factories execute: extensionsOverride runs too late.
-  const packages = new DefaultPackageManager({
-    cwd: options.configRoot,
-    agentDir,
-    settingsManager: persistedSettings,
-  });
-  const discovered = await packages.resolve();
-  const additional = await packages.resolveExtensionSources(
-    options.additionalExtensionPaths ?? [],
-    { temporary: true },
-  );
-  const extensionPaths = new Set(subagentExtensionPaths());
-  for (const resource of [...additional.extensions, ...discovered.extensions]) {
-    if (!resource.enabled) continue;
-    let path = resource.path;
-    try {
-      path = realpathSync(path);
-    } catch {
-      /* Pi reports missing resources. */
-    }
-    if (owningPackage(path) !== "@tintinweb/pi-subagents")
-      extensionPaths.add(path);
-  }
+  const resources = options.resources;
   const services = await createAgentSessionServices({
     cwd: options.configRoot,
     agentDir,
@@ -119,17 +152,17 @@ export async function researchServices(options: {
     modelRuntime: options.modelRuntime,
     resourceLoaderOptions: {
       noExtensions: true,
-      additionalExtensionPaths: [...extensionPaths],
-      additionalSkillPaths: additional.skills
-        .filter((r) => r.enabled)
-        .map((r) => r.path),
-      additionalPromptTemplatePaths: additional.prompts
-        .filter((r) => r.enabled)
-        .map((r) => r.path),
-      additionalThemePaths: additional.themes
-        .filter((r) => r.enabled)
-        .map((r) => r.path),
-      extensionFactories: options.extensionFactories,
+      noSkills: true,
+      noPromptTemplates: true,
+      additionalExtensionPaths: resources.extensions,
+      additionalSkillPaths: resources.skills,
+      additionalPromptTemplatePaths: resources.prompts,
+      noThemes: true,
+      additionalThemePaths: resources.themes,
+      extensionFactories: [
+        options.subagentFactory,
+        ...options.extensionFactories,
+      ],
       ...(options.systemInstructions
         ? {
             appendSystemPromptOverride: (base: string[]) => [

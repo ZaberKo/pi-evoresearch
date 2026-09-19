@@ -1,9 +1,27 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import type { GuardRequest, GuardResponse } from "./process-guard.js";
 import { inspectProcessGroup, terminateProcessTree } from "./process-group.js";
+import { protectWindowsProcessTree } from "./windows-job.js";
 
 if (!process.send)
   throw new Error("Process guard requires a private owner IPC channel");
+
+// Complete registration before installing the spawn listener. The Node helper
+// has not started any experiment yet, so descendants cannot escape a late attach.
+try {
+  protectWindowsProcessTree();
+} catch (error) {
+  if (process.connected)
+    process.send(
+      {
+        type: "warning",
+        message:
+          "Windows Job Object unavailable; using best-effort taskkill cleanup: " +
+          String(error),
+      } satisfies GuardResponse,
+      () => {},
+    );
+}
 
 const children = new Map<number, ChildProcess>();
 let shuttingDown = false;

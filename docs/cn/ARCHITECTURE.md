@@ -14,7 +14,7 @@ pi-evoresearch 是 Pi 扩展。Researcher、Worker、Reviewer 都是独立的 Pi
 
 Researcher 的 assignment 类似人给实现者的 prompt：说明方向、依据和必要约束，不要求预先完成代码调查或逐文件实现方案。Worker 自己解决实现细节。Reviewer 检查研究意图和明确要求，不预测最终指标。
 
-各角色可使用辅助 Subagent。正式 Worker 的父代、预算和持久生命周期由本框架管理，不能用普通 `Agent` 调用替代。辅助任务的权限和交付边界见 [SUBAGENTS.md](SUBAGENTS.md)。
+各角色可通过 nicobailon/pi-subagents 的 `subagent` 使用辅助 Agent。正式 Worker 的父代、预算和持久生命周期由本框架管理，不能用普通助手调用替代；上游同名的 `worker`、`reviewer`、`researcher` 都不是种群角色。辅助任务的权限和交付边界见 [SUBAGENTS.md](SUBAGENTS.md)。
 
 ## 一次研究的调用关系
 
@@ -53,13 +53,13 @@ sequenceDiagram
 
 ### 哪些调用会等待
 
-| 调用                      | 返回时已经完成什么                               | 调用者是否等整个任务                                |
-| ------------------------- | ------------------------------------------------ | --------------------------------------------------- |
-| `launch_worker`           | proposal 已接受并登记                            | 不等 Worker 完成；Researcher 可以继续派发和研究     |
-| `request_review`          | Reviewer 已结束，反馈已经可用                    | Worker 在该工具调用中等待                           |
-| `bash({evaluation:true})` | 排队与命令执行结束，运行结果已经登记或已返回错误 | Worker 在同一次工具调用中等待                       |
-| `complete_worker`         | 结果已登记，报告已写入并提交                     | 等待校验和提交；随后由 runner 保存会话、关闭 Worker |
-| `refresh_researcher`      | handoff 文件已写入、刷新请求已接受               | 不等 Worker；旧 Researcher 在当前工具批次结束后收尾 |
+| 调用                      | 返回时已经完成什么                               | 调用者是否等整个任务                                                            |
+| ------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------- |
+| `launch_worker`           | proposal 已接受并登记                            | 不等 Worker 完成；Researcher 可以继续派发和研究                                 |
+| `request_review`          | Reviewer 已结束，反馈已经可用                    | Worker 在该工具调用中等待                                                       |
+| `bash({evaluation:true})` | 排队与命令执行结束，运行结果已经登记或已返回错误 | Worker 在同一次工具调用中等待                                                   |
+| `complete_worker`         | 结果已登记，报告已写入并提交                     | 等待校验和提交；当前工具批次结束后停止模型生成，由 runner 保存会话、关闭 Worker |
+| `refresh_researcher`      | handoff 文件已写入、刷新请求已接受               | 不等 Worker；旧 Researcher 在当前工具批次结束后收尾                             |
 
 一轮 Researcher 回复可以包含多次 `launch_worker` 调用；每个接受成功的 proposal 对应独立 Worker。实际同时运行多少个 Worker、模型请求和实验，分别受不同限制控制，不保证这些工具调用本身以某种 SDK 执行顺序并行。
 
@@ -103,13 +103,13 @@ Researcher runner 轮询 inbox，并通过 Pi 的 follow-up 机制安排唤醒�
 
 Research 的 `running/pausing/paused` 控制新 proposal 是否继续接受，与 Researcher 会话本身的运行状态分开。`pause` 和预算到限不取消已接受 Worker。Worker 容量满只拒绝新增派发，释放容量后可继续。
 
-关闭面板、浏览器或 detach 不停止研究；退出持有研究的 Pi 会结束该进程内的角色和托管实验。该实现不是一个独立常驻后台服务。重新 attach 的恢复规则和平台限制见 [STORAGE.md](STORAGE.md)。
+首次 start 成功后选定 Research，后续命令针对它。`stop` 与 Pi 正常退出共用角色、托管进程和日志的收尾代码，但只停止当前研究并保留 Pi 运行。关闭面板或浏览器 不停止研究；退出持有研究的 Pi 会结束该进程内的角色和托管实验。该实现不是一个独立常驻后台服务。重新 start 加载旧进度的规则和平台限制见 [STORAGE.md](STORAGE.md)。
 
 ## 实现入口
 
 | 代码                                                                                         | 职责                                    |
 | -------------------------------------------------------------------------------------------- | --------------------------------------- |
-| [client.ts](../../src/client.ts)、[task](../../src/task/index.ts)                            | check/start、冻结任务、连接与配置更新   |
+| [client.ts](../../src/client.ts)、[task](../../src/task/index.ts)                            | check/start、冻结任务和配置、加载旧进度与任务预算更新   |
 | [supervisor](../../src/supervisor/main.ts)、[service](../../src/supervisor/service.ts)       | 角色生命周期、状态变更、审查和完成协议  |
 | [runner](../../src/runner/main.ts)、[tools](../../src/runner/tools.ts)                       | 独立会话运行、Agent 工具、消息和收尾    |
 | [pi/context.ts](../../src/pi/context.ts)、[pi/session.ts](../../src/pi/session.ts)           | 上下文继承、compact、refresh 和模型会话 |

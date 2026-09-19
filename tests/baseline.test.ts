@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git, head, createWorktree, validateCandidate } from "../src/git.js";
 import { checkTask, startResearch, statePath } from "../src/client.js";
-import * as discovery from "../src/delegation/capabilities.js";
+import * as tooling from "../src/evaluation/tooling.js";
 import { checkBaseline } from "../src/evaluation/baseline.js";
 import { parseTask } from "../src/task/index.js";
 import { researchSpecDocument } from "../src/dev/fixture-spec.js";
@@ -164,14 +164,16 @@ it("checks the named branch and permits other committed baseline archives", asyn
 });
 
 it.each(["commit", "branch", "dirty"])(
-  "start rejects a %s change during extension discovery before creating research state",
+  "start rejects a %s change during tooling preflight before creating research state",
   async (change) => {
     const f = await fixture();
     const agentDir = await mkdtemp(join(tmpdir(), "evo-preflight-agent-"));
     roots.push(agentDir);
     process.env.PI_CODING_AGENT_DIR = agentDir;
-    vi.spyOn(discovery, "probeChildBridgeDiscovery").mockImplementationOnce(
-      async () => {
+    const checkTooling = tooling.checkTooling;
+    vi.spyOn(tooling, "checkTooling").mockImplementationOnce(
+      async (...args) => {
+        const result = await checkTooling(...args);
         if (change === "commit")
           await git(f.repo, [
             "commit",
@@ -183,7 +185,7 @@ it.each(["commit", "branch", "dirty"])(
         else if (change === "branch")
           await git(f.repo, ["switch", "-c", "concurrent-branch"]);
         else await writeFile(join(f.repo, "model.py"), "uncommitted change\n");
-        return { available: true };
+        return result;
       },
     );
     await expect(startResearch(f.taskPath)).rejects.toThrow(

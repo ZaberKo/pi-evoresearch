@@ -115,12 +115,12 @@ describe("native role lifecycle boundaries", () => {
     const activity = new AssistantActivity(() => undefined);
     expect(activity.ready(true)).toBe(true);
     expect(activity.ready(false)).toBe(false);
-    activity.toolCall("agent-call", "Agent", {});
+    activity.toolCall("agent-call", "subagent", {});
     expect(activity.ready(true)).toBe(false);
     activity.toolResult(
       "agent-call",
-      "Agent",
-      { agentId: "a", status: "completed" },
+      "subagent",
+      { mode: "single", runId: "a", results: [{ index: 0, exitCode: 0 }] },
       [],
       false,
     );

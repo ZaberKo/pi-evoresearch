@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { fauxProvider, fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { createResearchSession } from "../src/pi/session.js";
+import { createResearchSession } from "./support/research-session.js";
 import { settledRoleError } from "../src/runner/main.js";
 import { mergeConfig } from "../src/config/index.js";
 import type { TaskSpec } from "../src/protocol/index.js";

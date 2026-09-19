@@ -157,7 +157,7 @@ export function researchBashOperations(
                 "Allocated run directory already exists: " +
                   evaluation.output_directory +
                   ". The command was not started and existing evidence was not overwritten. " +
-                  "Inspect the directory and the recorded evaluations with get_worker before retrying; " +
+                  "Inspect the directory and this tool result before retrying; " +
                   "SQLite retains this run number and the next formal call allocates a new one.",
                 { cause: error },
               );
@@ -297,6 +297,19 @@ export function researchBashOperations(
         }
         if (options.signal?.aborted) throw new Error("aborted");
         throw error;
+      } finally {
+        if (evaluation)
+          options.onData(
+            Buffer.from(
+              "\n[evaluation] run-" +
+                evaluation.run_number +
+                " was allocated at " +
+                evaluation.output_directory +
+                "; the next formal call allocates run-" +
+                (evaluation.run_number + 1) +
+                ".\n",
+            ),
+          );
       }
     },
   };

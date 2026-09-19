@@ -59,7 +59,7 @@ function research(
     status: "running",
     pause_reason: null,
     worker_launches: 0,
-    researcher_generation: 0,
+    researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "idle",
     api_address: null,

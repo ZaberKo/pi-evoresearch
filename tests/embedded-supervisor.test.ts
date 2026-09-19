@@ -1,3 +1,5 @@
+import { git } from "../src/git.js";
+import { requests } from "../src/store/schema.js";
 import { resolve } from "node:path";
 import { researchTask } from "../src/task/index.js";
 import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
@@ -22,6 +24,17 @@ import {
 import type { RunnerOptions } from "../src/runner/main.js";
 import type { ResearchSession } from "../src/pi/session.js";
 import type { ProcessGuard } from "../src/resources/process-guard.js";
+import {
+  finishResearchRun,
+  reconcileStoppedResearch,
+  supervisorRunKey,
+  type SupervisorRun,
+} from "../src/supervisor/lifecycle.js";
+import { prepareResearchReload } from "../src/client.js";
+import {
+  researcherContextKey,
+  type ResearcherContext,
+} from "../src/supervisor/researcher-context.js";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -55,7 +68,7 @@ function research(
     status: "running",
     pause_reason: null,
     worker_launches: 0,
-    researcher_generation: 0,
+    researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "idle",
     api_address: null,
@@ -119,6 +132,7 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
 
 async function fixture(options: SupervisorOptions = {}) {
   const root = await mkdtemp(join(tmpdir(), "evo-embedded-"));
+  await git(root, ["init", "--quiet"]);
   const store = new Store(join(root, "agent", "evoresearch", "state.sqlite"));
   const s = research(root);
   store.createResearch(s);
@@ -208,7 +222,6 @@ it("registers embedded sessions by the owned nonce and host identity instead of 
       role: "researcher",
       token: options.token,
       nonce: options.nonce,
-      epoch: f.s.researcher_generation,
     },
     pid: process.pid,
     process_start: await processIdentity(process.pid),
@@ -293,7 +306,6 @@ it.each(["running", "paused"] as const)(
       role: "researcher",
       token: first.token,
       nonce: first.nonce,
-      epoch: 0,
     };
     const source = {
       file_path: "/native/failed-researcher.jsonl",
@@ -316,6 +328,10 @@ it.each(["running", "paused"] as const)(
     await f.internal.schedule();
     expect(started).toHaveLength(2);
     const retry = f.supervisor.service.resume("retry-explicitly");
+    const notice = f.store.messages(f.s.research_id).at(-1)!.text;
+    expect(notice).toContain("Researcher retry requested.");
+    expect(notice).not.toContain("Research resumed.");
+    expect(notice).toContain("provider exhausted retries");
     expect(f.supervisor.service.resume("retry-explicitly").duplicate).toBe(
       true,
     );
@@ -326,7 +342,7 @@ it.each(["running", "paused"] as const)(
       status,
       pause_reason: status === "paused" ? "budget" : null,
       researcher_status: "refresh_pending",
-      researcher_generation: 0,
+      researcher_refresh_count: 0,
       researcher_session: source,
       worker_launches: 3,
       last_error: null,
@@ -353,13 +369,13 @@ it.each(["running", "paused"] as const)(
     expect(started[2]!.nonce).not.toBe(first.nonce);
     expect(f.supervisor.service.research()).toMatchObject({
       researcher_status: "starting",
-      researcher_generation: 1,
+      researcher_refresh_count: 0,
       researcher_session: null,
       worker_launches: 3,
     });
     expect(
-      f.store.setting("researcher_recovery:" + f.s.research_id + ":1"),
-    ).toMatchObject({ old_epoch: 0, old_session: source });
+      f.store.setting("researcher_context:" + f.s.research_id),
+    ).toMatchObject({ kind: "retry", source });
     expect(f.store.worker(f.s.research_id, f.w.worker_id)).toEqual(
       beforeWorker,
     );
@@ -368,7 +384,7 @@ it.each(["running", "paused"] as const)(
       const freshActor = {
         role: "researcher" as const,
         token: started[2]!.token,
-        epoch: 1,
+        nonce: started[2]!.nonce,
       };
       await expect(
         f.supervisor.service.launch(
@@ -390,9 +406,9 @@ it.each(["running", "paused"] as const)(
     await expect(
       f.internal.dispatch("stale-failure", "failed", {
         actor,
-        error: "old epoch",
+        error: "old runtime",
       }),
-    ).rejects.toThrow("epoch");
+    ).rejects.toThrow("stale");
     f.supervisor.stop();
   },
 );
@@ -421,10 +437,15 @@ it.each(["running", "paused"] as const)(
     expect(f.supervisor.service.research().researcher_status).toBe("failed");
     task.limits.max_proposals = 3;
     f.supervisor.service.resume("retry-budget", task);
+    const notice = f.store.messages(f.s.research_id).at(-1)!.text;
+    expect(notice).toContain("Research resumed.");
+    expect(notice).toContain("Task limits updated.");
+    expect(notice).toContain("The user requested a fresh Researcher");
+    expect(notice).not.toContain("Researcher retry requested.");
     expect(f.supervisor.service.research()).toMatchObject({
       status: "running",
       researcher_status: "refresh_pending",
-      researcher_generation: 0,
+      researcher_refresh_count: 0,
       worker_launches: 2,
       limits: { max_proposals: 3 },
     });
@@ -588,6 +609,30 @@ it("blocks new research operations immediately once shutdown starts", async () =
     );
 });
 
+it("explicit stop records a graceful user stop and permits another start in the same Pi", async () => {
+  const { ensureOwnedResearch, stopOwnedResearch } = await import(
+    "../src/supervisor/embedded.js"
+  );
+  const f = await fixture();
+  f.store.mutate(f.s.research_id, "prepare", (m) => {
+    m.research.status = "paused";
+    m.research.researcher_status = "stopped";
+    return {};
+  });
+  await ensureOwnedResearch(f.store.path, f.s.research_id);
+  const instance = f.store.getResearch(f.s.research_id).instance_id!;
+  await stopOwnedResearch(f.store.path, f.s.research_id);
+  expect(f.store.getResearch(f.s.research_id).process_id).toBeNull();
+  expect(
+    f.store.setting<SupervisorRun>(supervisorRunKey(f.s.research_id, instance))
+      ?.exit?.reason,
+  ).toBe("user_stop");
+  expect(f.store.workers(f.s.research_id)[0]?.status).toBe("needs_decision");
+  await ensureOwnedResearch(f.store.path, f.s.research_id);
+  expect(f.store.getResearch(f.s.research_id).process_id).toBe(process.pid);
+  await stopOwnedResearch(f.store.path, f.s.research_id);
+});
+
 it("rejects a delayed research start even when host exit began before any research was registered", async () => {
   const { shutdownOwnedResearches, ensureOwnedResearch } = await import(
     "../src/supervisor/embedded.js"
@@ -660,7 +705,6 @@ it("refresh freezes the final closed session after cleanup and preserves queued 
     role: "researcher" as const,
     token: first.token,
     nonce: first.nonce,
-    epoch: 0,
   };
   const source = {
     file_path: "/native/researcher.jsonl",
@@ -705,8 +749,12 @@ it("refresh freezes the final closed session after cleanup and preserves queued 
   await f.internal.schedule();
   expect(started).toHaveLength(2);
   expect(
-    f.store.setting("researcher_refresh:" + f.s.research_id + ":1"),
-  ).toEqual({ source: finalSource });
+    f.store.setting("researcher_context:" + f.s.research_id),
+  ).toMatchObject({
+    request_id: "refresh",
+    kind: "refresh",
+    source: finalSource,
+  });
   expect(f.store.getResearch(f.s.research_id).researcher_session).toBeNull();
   expect(
     f.store.messages(f.s.research_id, true).map((m) => m.message_id),
@@ -714,4 +762,339 @@ it("refresh freezes the final closed session after cleanup and preserves queued 
   expect(
     f.store.messages(f.s.research_id, true).some((m) => m.kind === "handoff"),
   ).toBe(false);
+});
+
+it("repairs a dead owner without launching roles, and explicit reload preserves the refresh count", async () => {
+  const runRole = vi.fn(async () => {});
+  const f = await fixture({ runRole });
+  const source = {
+    file_path: "/saved/researcher.jsonl",
+    session_id: "previous",
+    leaf_id: "leaf",
+    branch_hash: "a".repeat(64),
+  };
+  f.store.mutate(f.s.research_id, "old_owner", (m) => {
+    m.research.instance_id = "dead-owner";
+    m.research.process_id = 999999999;
+    m.research.process_start_identity = "gone";
+    m.research.researcher_session = source;
+    m.research.researcher_refresh_count = 4;
+    f.store.saveWorker(m, { ...f.w, status: "running" });
+  });
+  f.store.setSetting(supervisorRunKey(f.s.research_id, "dead-owner"), {
+    instance_id: "dead-owner",
+    state: "running",
+    started_at: "2026-01-01T00:00:00Z",
+  } satisfies SupervisorRun);
+  const command = f.store.enqueue(
+    f.s.research_id,
+    "supervisor",
+    "launch",
+    {},
+    "stale-command",
+  );
+  expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(true);
+  expect(runRole).not.toHaveBeenCalled();
+  expect(f.store.worker(f.s.research_id, f.w.worker_id)).toMatchObject({
+    status: "needs_decision",
+    last_error: { operation: "reconcile_interruption" },
+  });
+  expect(f.store.response(command)?.error_code).toBe("request_cancelled");
+  const repaired = f.store.getResearch(f.s.research_id);
+  expect(repaired).toMatchObject({
+    researcher_status: "stopped",
+    researcher_refresh_count: 4,
+    researcher_session: source,
+    process_id: null,
+  });
+  expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(false);
+  expect(f.store.getResearch(f.s.research_id).state_version).toBe(
+    repaired.state_version,
+  );
+  prepareResearchReload(f.store, f.s.research_id);
+  expect(f.store.getResearch(f.s.research_id)).toMatchObject({
+    researcher_status: "starting",
+    researcher_session: null,
+    researcher_refresh_count: 4,
+  });
+  const context = f.store.setting<ResearcherContext>(
+    researcherContextKey(f.s.research_id),
+  )!;
+  expect(context).toMatchObject({ kind: "reload", source });
+  expect(context.notice).toContain("unclean_exit");
+  expect(context.notice).toContain(f.w.worker_id);
+  expect(runRole).not.toHaveBeenCalled();
+});
+
+it("never reconciles an owner whose process identity is still alive", async () => {
+  const f = await fixture();
+  const identity = await processIdentity(process.pid);
+  f.store.mutate(f.s.research_id, "live_owner", (m) => {
+    m.research.instance_id = "alive";
+    m.research.process_id = process.pid;
+    m.research.process_start_identity = identity;
+  });
+  const before = f.store.snapshot(f.s.research_id);
+  expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(false);
+  expect(f.store.snapshot(f.s.research_id)).toEqual(before);
+});
+
+it("retries partially saved interruption records and writes the closed marker last", async () => {
+  const f = await fixture();
+  f.store.mutate(f.s.research_id, "old_owner", (m) => {
+    m.research.instance_id = "partial";
+    m.research.process_id = 999999999;
+    m.research.process_start_identity = "gone";
+    f.store.saveWorker(m, { ...f.w, status: "running" });
+  });
+  f.store.mutate(f.s.research_id, "second_worker", (m) =>
+    f.store.saveWorker(m, { ...worker(f.s, "second"), status: "reviewing" }),
+  );
+  const save = f.store.saveWorker.bind(f.store);
+  const injected = vi
+    .spyOn(f.store, "saveWorker")
+    .mockImplementation((m, w) => {
+      if (w.worker_id === "second") throw new Error("interrupted again");
+      return save(m, w);
+    });
+  await expect(
+    reconcileStoppedResearch(f.store, f.s.research_id),
+  ).rejects.toThrow("interrupted again");
+  expect(
+    f.store.setting<SupervisorRun>(supervisorRunKey(f.s.research_id, "partial"))
+      ?.state,
+  ).not.toBe("closed");
+  const first = f.store.worker(f.s.research_id, f.w.worker_id);
+  injected.mockRestore();
+  await reconcileStoppedResearch(f.store, f.s.research_id);
+  expect(f.store.worker(f.s.research_id, f.w.worker_id)).toEqual(first);
+  expect(f.store.worker(f.s.research_id, "second").status).toBe(
+    "needs_decision",
+  );
+  expect(
+    f.store.setting<SupervisorRun>(
+      supervisorRunKey(f.s.research_id, "partial"),
+    ),
+  ).toMatchObject({ state: "closed", exit: { reason: "unclean_exit" } });
+});
+
+it("preserves normal shutdown information on subsequent reconciliation and reload", async () => {
+  const f = await fixture();
+  f.store.mutate(f.s.research_id, "owner", (m) => {
+    m.research.instance_id = "normal";
+  });
+  await finishResearchRun(f.store, f.s.research_id, "normal", "normal_exit");
+  const state = f.store.getResearch(f.s.research_id);
+  expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(false);
+  expect(f.store.getResearch(f.s.research_id)).toEqual(state);
+  prepareResearchReload(f.store, f.s.research_id);
+  const context = f.store.setting<ResearcherContext>(
+    researcherContextKey(f.s.research_id),
+  )!;
+  expect(context.notice).toContain("normal_exit");
+  expect(context.notice).not.toContain(
+    "disappeared without completing shutdown",
+  );
+});
+
+it.each(["refresh", "reload", "retry"] as const)(
+  "counts only successfully registered refresh contexts (%s)",
+  async (kind) => {
+    const started = deferred<RunnerOptions>();
+    const f = await fixture({
+      runRole: async (options) => {
+        started.resolve(options);
+        await new Promise<void>((resolve) =>
+          options.signal!.addEventListener("abort", () => resolve(), {
+            once: true,
+          }),
+        );
+      },
+    });
+    f.store.setSetting(researcherContextKey(f.s.research_id), {
+      request_id: "transition",
+      kind,
+      source: null,
+    } satisfies ResearcherContext);
+    await f.internal.launch("researcher");
+    const options = await started.promise;
+    expect(f.store.getResearch(f.s.research_id).researcher_refresh_count).toBe(
+      0,
+    );
+    const args = {
+      actor: { role: "researcher", token: options.token, nonce: options.nonce },
+      pid: process.pid,
+      process_start: await processIdentity(process.pid),
+      actual_model: null,
+      actual_thinking: null,
+      session_id: "new-session",
+      context_request_id: "transition",
+    };
+    await f.internal.dispatch("ready", "register", args);
+    await f.internal.dispatch("ready-again", "register", args);
+    expect(f.store.getResearch(f.s.research_id).researcher_refresh_count).toBe(
+      kind === "refresh" ? 1 : 0,
+    );
+    f.supervisor.stop();
+  },
+);
+
+it("retains the source and interruption notice when rebuilding a failed context is retried", async () => {
+  const f = await fixture();
+  const source = {
+    file_path: "/old/session.jsonl",
+    session_id: "old",
+    leaf_id: "leaf",
+    branch_hash: "a".repeat(64),
+  };
+  f.store.setSetting(researcherContextKey(f.s.research_id), {
+    request_id: "reload",
+    kind: "reload",
+    source,
+    notice: "Previous Pi was interrupted",
+  } satisfies ResearcherContext);
+  f.store.mutate(f.s.research_id, "summary_failed", (m) => {
+    m.research.researcher_status = "failed";
+    m.research.researcher_session = null;
+  });
+  f.supervisor.service.resume("retry-summary");
+  expect(f.store.setting(researcherContextKey(f.s.research_id))).toMatchObject({
+    kind: "retry",
+    source,
+    notice: "Previous Pi was interrupted",
+  });
+  expect(f.store.getResearch(f.s.research_id).researcher_refresh_count).toBe(0);
+});
+
+it("preserves live external request owners while releasing dead owners during reconciliation", async () => {
+  const f = await fixture();
+  f.store.mutate(f.s.research_id, "old_owner", (m) => {
+    m.research.instance_id = "dead-host";
+    m.research.process_id = 999999999;
+    m.research.process_start_identity = "gone";
+  });
+  f.store.orm
+    .insert(requests)
+    .values([
+      {
+        id: "live-helper",
+        research_id: f.s.research_id,
+        owner_pid: process.pid,
+        owner_start: (await processIdentity(process.pid))!,
+        source: "helper",
+        state: "active",
+        created_at: 1,
+      },
+      {
+        id: "dead-host",
+        research_id: f.s.research_id,
+        owner_pid: 999999999,
+        owner_start: "gone",
+        source: "researcher",
+        state: "active",
+        created_at: 1,
+      },
+    ])
+    .run();
+  await reconcileStoppedResearch(f.store, f.s.research_id);
+  const rows = f.store.orm.select().from(requests).all();
+  expect(rows.find((r) => r.id === "live-helper")?.state).toBe("active");
+  expect(rows.find((r) => r.id === "dead-host")?.state).toBe("cancelled");
+});
+
+it("claims one research per Git project atomically, including linked worktrees", async () => {
+  const { projectClaim, projectIdentity } = await import(
+    "../src/supervisor/project.js"
+  );
+  const { root, store, s } = await fixture();
+  await git(root, [
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "--allow-empty",
+    "-m",
+    "init",
+  ]);
+  const linked = join(root, "linked");
+  await git(root, ["worktree", "add", "--detach", linked]);
+  expect(await projectIdentity(linked)).toBe(await projectIdentity(root));
+  const other = research(linked, "mnopqrstuvwx");
+  store.createResearch(other);
+  const first = await projectClaim(store, s.research_id);
+  const second = await projectClaim(store, other.research_id);
+  const identity = await processIdentity(process.pid);
+  store.mutate(s.research_id, "claim", (m) => {
+    first();
+    m.research.process_id = process.pid;
+    m.research.process_start_identity = identity;
+    return {};
+  });
+  expect(() =>
+    store.mutate(other.research_id, "claim", () => {
+      second();
+      return {};
+    }),
+  ).toThrow("Another research is starting");
+  await expect(projectClaim(store, other.research_id)).rejects.toThrow(
+    "already has a running research",
+  );
+  store.mutate(s.research_id, "stop", (m) => {
+    m.research.process_id = null;
+    m.research.process_start_identity = null;
+    return {};
+  });
+  const afterStop = await projectClaim(store, other.research_id);
+  // The former owner can restart while the challenger is awaiting startup.
+  store.mutate(s.research_id, "restart", (m) => {
+    m.research.process_id = process.pid;
+    m.research.process_start_identity = identity;
+    return {};
+  });
+  expect(() =>
+    store.mutate(other.research_id, "claim", () => {
+      afterStop();
+      return {};
+    }),
+  ).toThrow("Another research is starting");
+  store.mutate(s.research_id, "stop", (m) => {
+    m.research.process_id = null;
+    m.research.process_start_identity = null;
+    return {};
+  });
+  const freshClaim = await projectClaim(store, other.research_id);
+  store.mutate(other.research_id, "claim", () => {
+    freshClaim();
+    return {};
+  });
+});
+
+it("checks and reconciles only the selected Git project, retaining abnormal-exit warnings", async () => {
+  const { checkProject } = await import("../src/client.js");
+  const { root, store, s } = await fixture();
+  const unrelated = await fixture();
+  const other = research(unrelated.root, "mnopqrstuvwx");
+  other.instance_id = "other-old";
+  other.process_id = 2147483647;
+  store.createResearch(other);
+  store.mutate(s.research_id, "old_owner", (m) => {
+    m.research.instance_id = "old";
+    m.research.process_id = 2147483647;
+    return {};
+  });
+  const saved = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = join(root, "agent");
+  try {
+    const checked = await checkProject(root);
+    expect(
+      checked.map((r) => [r.research.research_id, r.owner, r.unclean]),
+    ).toEqual([[s.research_id, "stopped", true]]);
+    expect(store.getResearch(s.research_id).process_id).toBeNull();
+    expect(store.getResearch(other.research_id).process_id).toBe(2147483647);
+    expect((await checkProject(root))[0]!.unclean).toBe(true);
+  } finally {
+    if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = saved;
+  }
 });

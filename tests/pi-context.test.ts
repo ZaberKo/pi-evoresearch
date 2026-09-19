@@ -30,15 +30,12 @@ import {
   type SummaryRequest,
   reference,
 } from "../src/pi/context.js";
-import {
-  createResearchSession,
-  subagentExtensionPaths,
-} from "../src/pi/session.js";
+import { createResearchSession } from "./support/research-session.js";
 import {
   bindRuntime,
   withRuntimeScope,
 } from "../src/delegation/runtime-bridge.js";
-import { probeChildBridgeDiscovery } from "../src/delegation/capabilities.js";
+import { AssistantActivity } from "../src/delegation/activity.js";
 import { roleInstructions } from "../src/roles/prompts.js";
 import { fileURLToPath } from "node:url";
 import type {
@@ -150,7 +147,7 @@ describe("Pi native context probes", () => {
       "Initial research discussion",
     );
   });
-  it("loads the actual pinned SDK and subagents package and runs a request through the provider decorator", async () => {
+  it("loads the actual SDK and enabled subagents package and runs a request through the provider decorator", async () => {
     const root = directory(),
       agentDir = join(root, "agent");
     mkdirSync(agentDir);
@@ -192,10 +189,9 @@ describe("Pi native context probes", () => {
       },
     });
     try {
-      expect(subagentExtensionPaths()[0]).toContain("pi-subagents");
-      expect(handle.session.getAllTools().some((t) => t.name === "Agent")).toBe(
-        true,
-      );
+      expect(
+        handle.session.getAllTools().some((t) => t.name === "subagent"),
+      ).toBe(true);
       await handle.session.prompt("Proceed with the current assignment.");
       expect(calls).toBe(1);
       const promptEntry = handle.manager
@@ -311,182 +307,149 @@ describe("Pi native context probes", () => {
     }
   });
 
-  it("a fresh child runtime gets gated providers and query tools through public extension discovery", async () => {
-    const root = directory(),
-      agentDir = join(root, "agent");
-    mkdirSync(agentDir);
-    const extension = fileURLToPath(
-      new URL("../src/delegation/runtime-bridge.ts", import.meta.url),
-    );
-    const fake = fauxProvider({
-      provider: "faux",
-      models: [{ id: "test" }],
-      tokensPerSecond: Infinity,
-    });
-    fake.setResponses([fauxAssistantMessage("Independent child response")]);
-    const unbind = bindRuntime("probe", {
-      providers: [fake.provider],
-      queryTools: [
-        {
-          name: "list_completed_workers",
-          label: "Experiments",
-          description: "Read-only research index",
-          parameters: Type.Object({}),
-          execute: async () => ({
-            content: [{ type: "text" as const, text: "[]" }],
-            details: {},
-          }),
-        },
-      ],
-    });
-    try {
-      expect(
-        (await probeChildBridgeDiscovery(root, extension, agentDir)).available,
-      ).toBe(false);
-      mkdirSync(join(root, ".pi"));
-      writeFileSync(
-        join(root, ".pi", "settings.json"),
-        JSON.stringify({ extensions: [extension] }),
+  it.each([false, true])(
+    "the native research-explorer receives queries through the required bridge (async=%s)",
+    async (background) => {
+      const root = directory(),
+        agentDir = join(root, "agent");
+      mkdirSync(agentDir);
+      // There is deliberately no project/global extension installation here.
+      const fake = fauxProvider({
+        provider: "faux",
+        models: [{ id: "test", contextWindow: 200000, maxTokens: 2048 }],
+        tokensPerSecond: Infinity,
+      });
+      let dispatched = false,
+        queryCalls = 0,
+        childSawQuery = false,
+        childSawBash = false;
+      const childPrompts: string[] = [];
+      const childContexts: string[] = [];
+      fake.setResponses(
+        Array.from({ length: 20 }, () => (context) => {
+          if (
+            (context.systemPrompt ?? "").includes(
+              "You investigate research questions for the Researcher.",
+            )
+          ) {
+            childPrompts.push(context.systemPrompt ?? "");
+            childContexts.push(JSON.stringify(context.messages));
+            childSawQuery ||= !!context.tools?.some(
+              (tool) => tool.name === "get_worker",
+            );
+            childSawBash ||= !!context.tools?.some(
+              (tool) => tool.name === "bash",
+            );
+            if (
+              !context.messages.some((message) => message.role === "toolResult")
+            )
+              return fauxAssistantMessage(fauxToolCall("get_worker", {}), {
+                stopReason: "toolUse",
+              });
+            return fauxAssistantMessage(
+              "Evidence from the owning research was inspected.",
+            );
+          }
+          if (!dispatched) {
+            dispatched = true;
+            return fauxAssistantMessage(
+              fauxToolCall("subagent", {
+                agent: "research-explorer",
+                task: "Read earlier experiment evidence with get_worker.",
+                model: "faux/test",
+                async: background,
+              }),
+              { stopReason: "toolUse" },
+            );
+          }
+          return fauxAssistantMessage("Research investigation acknowledged.");
+        }),
       );
-      expect(
-        (await probeChildBridgeDiscovery(root, extension, agentDir)).available,
-      ).toBe(true);
-      const childRuntime = await ModelRuntime.create({
+      const unbind = bindRuntime("subagent-probe", {
+        providers: [fake.provider],
+        queryTools: [
+          "list_completed_workers",
+          "get_worker",
+          "get_result_frontier",
+        ].map((name) => ({
+          name,
+          label: name,
+          description: "Read-only research evidence",
+          parameters: Type.Object({}),
+          execute: async () => {
+            queryCalls++;
+            return {
+              content: [
+                { type: "text" as const, text: "research-owned-evidence" },
+              ],
+              details: {},
+            };
+          },
+        })),
+      });
+      const runtime = await ModelRuntime.create({
         modelsPath: null,
         authPath: join(agentDir, "auth.json"),
         refreshOnCreate: false,
       });
-      expect(childRuntime.getProvider("faux")).toBeUndefined();
-      const loader = new DefaultResourceLoader({ cwd: root, agentDir });
-      await withRuntimeScope("probe", () => loader.reload());
-      const { session } = await createAgentSession({
-        cwd: root,
-        agentDir,
-        modelRuntime: childRuntime,
-        model: fake.getModel(),
-        resourceLoader: loader,
-        sessionManager: SessionManager.inMemory(root),
-      });
-      await session.bindExtensions({});
-      try {
-        expect(
-          session
-            .getAllTools()
-            .some((t) => t.name === "list_completed_workers"),
-        ).toBe(true);
-        await session.prompt("Read the task.");
-        expect(fake.state.callCount).toBe(1);
-      } finally {
-        await session.abort();
-        await session.extensionRunner?.emit({
-          type: "session_shutdown",
-          reason: "quit",
-        });
-        session.dispose();
-      }
-    } finally {
-      unbind();
-    }
-  });
-
-  it("the real pi-subagents Agent tool starts Explore with the bridge query tool", async () => {
-    const root = directory(),
-      agentDir = join(root, "agent");
-    mkdirSync(agentDir);
-    mkdirSync(join(root, ".pi"));
-    const extension = fileURLToPath(
-      new URL("../src/delegation/runtime-bridge.ts", import.meta.url),
-    );
-    writeFileSync(
-      join(root, ".pi", "settings.json"),
-      JSON.stringify({ extensions: [extension] }),
-    );
-    const fake = fauxProvider({
-      provider: "faux",
-      models: [{ id: "test", contextWindow: 200000, maxTokens: 2048 }],
-      tokensPerSecond: Infinity,
-    });
-    let childSawQuery = false;
-    let childSawBash = false;
-    let childSawInstructions = false;
-    let ownerSessionId: string | undefined;
-    fake.setResponses([
-      fauxAssistantMessage(
-        fauxToolCall("Agent", {
-          prompt: "Explore earlier experiments",
-          description: "Explore prior experiments",
-          subagent_type: "Explore",
-          model: "faux/test",
-          run_in_background: false,
+      runtime.registerNativeProvider(fake.provider);
+      let manager: SessionManager | undefined;
+      const activity = new AssistantActivity(() => manager);
+      const handle = await withRuntimeScope("subagent-probe", () =>
+        createResearchSession({
+          role: "researcher",
+          cwd: root,
+          configRoot: root,
+          agentDir,
+          config,
+          task: {} as TaskSpec,
+          initialPrompt: "PRIVATE_OWNER_HISTORY",
+          modelRuntime: runtime,
+          activity,
         }),
-        { stopReason: "toolUse" },
-      ),
-      (context) => {
-        childSawQuery = !!context.tools?.some(
-          (t) => t.name === "list_completed_workers",
-        );
-        childSawBash = !!context.tools?.some((t) => t.name === "bash");
-        childSawInstructions = (context.systemPrompt ?? "").includes(
-          roleInstructions("subagent"),
-        );
-        return fauxAssistantMessage("Explored prior experiments.");
-      },
-      (context) => {
-        expect(context.systemPrompt).not.toContain(
-          roleInstructions("subagent"),
-        );
-        return fauxAssistantMessage("Research complete.");
-      },
-    ]);
-    const unbind = bindRuntime("subagent-probe", {
-      providers: [fake.provider],
-      helperInstructions: (context) =>
-        context.sessionManager.getSessionId() === ownerSessionId
-          ? undefined
-          : roleInstructions("subagent"),
-      queryTools: [
-        {
-          name: "list_completed_workers",
-          label: "Experiments",
-          description: "Read-only research index",
-          parameters: Type.Object({}),
-          execute: async () => ({
-            content: [{ type: "text" as const, text: "[]" }],
-            details: {},
-          }),
-        },
-      ],
-    });
-    const runtime = await ModelRuntime.create({
-      modelsPath: null,
-      authPath: join(agentDir, "auth.json"),
-      refreshOnCreate: false,
-    });
-    runtime.registerNativeProvider(fake.provider);
-    const handle = await withRuntimeScope("subagent-probe", () =>
-      createResearchSession({
-        role: "researcher",
-        cwd: root,
-        configRoot: root,
-        agentDir,
-        config,
-        task: {} as TaskSpec,
-        initialPrompt: "Investigate",
-        modelRuntime: runtime,
-      }),
-    );
-    try {
-      ownerSessionId = handle.manager.getSessionId();
-      await handle.session.prompt("Explore the past experiments.");
-      expect(fake.state.callCount).toBe(3);
-      expect(childSawQuery).toBe(true);
-      expect(childSawBash).toBe(true);
-      expect(childSawInstructions).toBe(true);
-    } finally {
-      await handle.dispose();
-      unbind();
-    }
-  });
+      );
+      manager = handle.manager;
+      try {
+        await handle.session.prompt("Delegate this evidence investigation.");
+        await expect.poll(() => queryCalls, { timeout: 20000 }).toBe(1);
+        await expect
+          .poll(() => activity.ready(handle.session.isIdle), { timeout: 20000 })
+          .toBe(true);
+        await handle.session.waitForIdle();
+        expect(childSawQuery).toBe(true);
+        expect(childSawBash).toBe(true);
+        expect(
+          childPrompts.every(
+            (prompt) => !prompt.includes("## Research context"),
+          ),
+        ).toBe(true);
+        expect(
+          childContexts.every(
+            (history) => !history.includes("PRIVATE_OWNER_HISTORY"),
+          ),
+        ).toBe(true);
+        expect(
+          childContexts.some((history) =>
+            history.includes("research-owned-evidence"),
+          ),
+        ).toBe(true);
+        if (background)
+          expect(
+            handle.manager
+              .getBranch()
+              .some(
+                (entry) =>
+                  entry.type === "custom_message" &&
+                  entry.customType === "subagent-notify",
+              ),
+          ).toBe(true);
+      } finally {
+        await handle.dispose();
+        unbind();
+      }
+    },
+    30000,
+  );
 
   it("Reviewer skips an empty summary interval and inherited compact boundaries stay valid", async () => {
     const root = directory(),
@@ -928,20 +891,11 @@ describe("Fixed branch integrity", () => {
   });
 });
 
-describe("Public Workflow lifecycle integration", () => {
-  it("runs a real Worker SubagentWorkflow and records a durable completion notification", async () => {
-    const { workflowState } = await import("../src/delegation/activity.js");
+describe("Native workflow lifecycle integration", () => {
+  it("runs a native background Worker workflow and receives its durable notification", async () => {
     const root = directory(),
       agentDir = join(root, "agent");
     mkdirSync(agentDir);
-    mkdirSync(join(root, ".pi"));
-    const extension = fileURLToPath(
-      new URL("../src/delegation/runtime-bridge.ts", import.meta.url),
-    );
-    writeFileSync(
-      join(root, ".pi", "settings.json"),
-      JSON.stringify({ extensions: [extension] }),
-    );
     const fake = fauxProvider({
       provider: "faux",
       models: [{ id: "test", contextWindow: 64000, maxTokens: 2048 }],
@@ -950,11 +904,9 @@ describe("Public Workflow lifecycle integration", () => {
     let childCalls = 0,
       dispatched = false;
     fake.setResponses(
-      Array.from({ length: 12 }, () => (context) => {
-        const serialized = JSON.stringify(context.messages);
+      Array.from({ length: 20 }, () => (context) => {
         if (
-          serialized.includes("READ_WORKFLOW_EVIDENCE") &&
-          !serialized.includes("START_WORKFLOW_TEST")
+          (context.systemPrompt ?? "").includes("You are a delegated agent.")
         ) {
           childCalls++;
           return fauxAssistantMessage("Workflow evidence inspected.");
@@ -962,16 +914,16 @@ describe("Public Workflow lifecycle integration", () => {
         if (!dispatched) {
           dispatched = true;
           return fauxAssistantMessage(
-            fauxToolCall("SubagentWorkflow", {
-              script:
-                'export const meta = { name: "inspect", description: "Inspect evidence" }; return await agent("READ_WORKFLOW_EVIDENCE", { agentType: "general-purpose", model: "faux/test" });',
+            fauxToolCall("subagent", {
+              workflowScript:
+                'return await runs.run("inspect", {agent:"delegate",task:"READ_WORKFLOW_EVIDENCE",model:"faux/test"});',
+              async: true,
+              mission: false,
             }),
             { stopReason: "toolUse" },
           );
         }
-        return fauxAssistantMessage(
-          "Waiting for or acknowledging the workflow completion.",
-        );
+        return fauxAssistantMessage("Workflow completion acknowledged.");
       }),
     );
     const unbind = bindRuntime("workflow-probe", {
@@ -984,6 +936,8 @@ describe("Public Workflow lifecycle integration", () => {
       refreshOnCreate: false,
     });
     runtime.registerNativeProvider(fake.provider);
+    let manager: SessionManager | undefined;
+    const activity = new AssistantActivity(() => manager);
     const handle = await withRuntimeScope("workflow-probe", () =>
       createResearchSession({
         role: "worker",
@@ -994,66 +948,47 @@ describe("Public Workflow lifecycle integration", () => {
         task: {} as TaskSpec,
         initialPrompt: "START_WORKFLOW_TEST",
         modelRuntime: runtime,
+        activity,
       }),
     );
+    manager = handle.manager;
     try {
       expect(
-        handle.session.getAllTools().some((t) => t.name === "SubagentWorkflow"),
+        handle.session.getAllTools().some((tool) => tool.name === "subagent"),
       ).toBe(true);
       await handle.session.prompt("START_WORKFLOW_TEST");
-      const deadline = Date.now() + 10000;
-      while (
-        Date.now() < deadline &&
-        !workflowState(handle.manager.getBranch()).finished.size
-      )
-        await new Promise((resolve) => setTimeout(resolve, 50));
+      await expect.poll(() => childCalls, { timeout: 20000 }).toBe(1);
+      await expect
+        .poll(() => activity.ready(handle.session.isIdle), { timeout: 20000 })
+        .toBe(true);
       await handle.session.waitForIdle();
-      const state = workflowState(handle.manager.getBranch());
-      expect(childCalls).toBe(1);
-      expect(state.finished.size).toBe(1);
-      expect(state.pending.size).toBe(0);
       const entries = handle.manager.getBranch();
       const started = entries.find(
         (entry) =>
           entry.type === "message" &&
           entry.message.role === "toolResult" &&
-          entry.message.toolName === "SubagentWorkflow",
+          entry.message.toolName === "subagent",
       );
-      expect(JSON.stringify(started)).toContain("taskId");
-      const notificationIndex = entries.findIndex(
-        (entry) =>
-          entry.type === "custom_message" &&
-          entry.customType === "subagent-notification",
-      );
-      if (notificationIndex > entries.indexOf(started!))
-        expect(
-          workflowState(entries.slice(0, notificationIndex)).pending.size,
-        ).toBe(1);
-      const inherited = [
-        ...entries.slice(0, notificationIndex),
-        {
-          type: "custom_message",
-          customType: "evoresearch-task",
-          id: "new-task",
-          parentId: null,
-          timestamp: new Date().toISOString(),
-          content: "Child task",
-          display: false,
-        } as (typeof entries)[number],
-      ];
-      expect(workflowState(inherited).pending.size).toBe(0);
+      expect(JSON.stringify(started)).toContain("asyncId");
       expect(
         entries.some(
           (entry) =>
             entry.type === "custom_message" &&
-            entry.customType === "subagent-notification",
+            entry.customType === "subagent-notify",
+        ),
+      ).toBe(true);
+      expect(
+        entries.some(
+          (entry) =>
+            entry.type === "custom" &&
+            entry.customType === "evoresearch-helper-receipt",
         ),
       ).toBe(true);
     } finally {
       await handle.dispose();
       unbind();
     }
-  }, 15000);
+  }, 30000);
 });
 
 describe("Researcher refresh summary", () => {
@@ -1129,4 +1064,50 @@ describe("Researcher refresh summary", () => {
     expect(fresh.getEntries().some((e) => e.type === "message")).toBe(false);
     expect(readFileSync(original.getSessionFile()!, "utf8")).toBe(before);
   });
+});
+
+it("summarizes an explicitly reloaded interrupted conversation without replaying unfinished tools", async () => {
+  const root = directory();
+  const original = SessionManager.create(root, join(root, "old"));
+  original.appendMessage({
+    role: "user",
+    content: "Prior research",
+    timestamp: Date.now(),
+  });
+  original.appendMessage(
+    fauxAssistantMessage(
+      fauxToolCall(
+        "launch_worker",
+        { assignment: "proposal" },
+        { id: "unfinished" },
+      ),
+      { stopReason: "toolUse" },
+    ),
+  );
+  const source = reference(original);
+  const fresh = SessionManager.create(root, join(root, "new"));
+  const originalBytes = readFileSync(original.getSessionFile()!, "utf8");
+  let input = "";
+  await initializeRefreshedContext({
+    manager: fresh,
+    source,
+    cwd: root,
+    sessionDir: join(root, "new"),
+    summaryTokens: 512,
+    allowInterruptedSource: true,
+    notice:
+      "Previous Pi exited without a shutdown record. Worker A is interrupted.",
+    facts: "Current SQLite workers: []",
+    summarize: async (request) => {
+      input = request.conversation;
+      return "Previous research decisions";
+    },
+  });
+  expect(input).toContain("launch_worker");
+  const messages = fresh.buildSessionContext().messages;
+  expect(messages).toHaveLength(1);
+  expect(JSON.stringify(messages)).toContain("Worker A is interrupted");
+  expect(JSON.stringify(messages)).toContain("Previous research decisions");
+  expect(fresh.getEntries().some((e) => e.type === "message")).toBe(false);
+  expect(readFileSync(original.getSessionFile()!, "utf8")).toBe(originalBytes);
 });

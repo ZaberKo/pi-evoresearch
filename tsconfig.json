@@ -8,11 +8,10 @@
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "noUncheckedIndexedAccess": true,
-    "types": [
-      "node"
-    ],
+    "types": ["node"],
     "outDir": "dist",
-    "rootDir": "."
+    "rootDir": ".",
+    "rewriteRelativeImportExtensions": true
   },
   "include": [
     "src/**/*.ts",

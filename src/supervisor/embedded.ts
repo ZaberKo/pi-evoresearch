@@ -8,6 +8,7 @@ interface OwnedResearch {
   ready: Promise<void>;
   done: Promise<void>;
   closing: boolean;
+  error?: unknown;
 }
 // Preserve ownership across extension reloads within the same Pi process.
 const registryKey = Symbol.for("pi-evoresearch:owned-researches");
@@ -105,6 +106,7 @@ export async function ensureOwnedResearch(
   entry.done = supervisor
     .run()
     .catch((error) => {
+      entry.error = error;
       if (!didBecomeReady) rejectReady(error);
       // The manager records failures in SQLite; don't throw into Pi's event loop.
     })
@@ -126,24 +128,46 @@ export function getOwnedSession(
   return owned.get(key(dbPath, researchId))?.supervisor.getSession(target);
 }
 
-/** Host exit only. Closing a view or refreshing Researcher must not call this. */
-export async function shutdownOwnedResearches(timeoutMs = 5000): Promise<void> {
-  // Also blocks a start still awaiting task validation before registry entry.
-  lifecycle.closing = true;
-  const entries = [...owned.values()];
+async function stopEntries(
+  entries: OwnedResearch[],
+  timeoutMs: number,
+  reason?: "user_stop",
+): Promise<boolean> {
   for (const entry of entries) {
     entry.closing = true;
-    entry.supervisor.stop(timeoutMs);
+    entry.supervisor.stop(timeoutMs, reason);
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await Promise.race([
-      Promise.allSettled(entries.map((entry) => entry.done)),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, timeoutMs + 250);
+    return await Promise.race([
+      Promise.allSettled(entries.map((entry) => entry.done)).then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs + 250);
       }),
     ]);
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/** Stop only this host's selected research; Pi remains able to start another. */
+export async function stopOwnedResearch(
+  dbPath: string,
+  researchId: string,
+  timeoutMs = 5000,
+): Promise<void> {
+  const entry = owned.get(key(dbPath, researchId));
+  if (!entry)
+    throw new Error("This research is not running in this Pi process.");
+  if (!(await stopEntries([entry], timeoutMs, "user_stop")))
+    throw new Error(
+      "Research is still stopping; final records are not yet confirmed. Check again before starting another research.",
+    );
+  if (entry.error) throw entry.error;
+}
+
+/** Pi exit uses the same cleanup, and additionally prevents any new starts. */
+export async function shutdownOwnedResearches(timeoutMs = 5000): Promise<void> {
+  lifecycle.closing = true;
+  await stopEntries([...owned.values()], timeoutMs);
 }

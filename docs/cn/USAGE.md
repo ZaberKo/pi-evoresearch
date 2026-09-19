@@ -11,6 +11,7 @@ pi-evoresearch 在项目上并行尝试改进方案。Researcher 提出 proposal
 ```sh
 pnpm install
 pnpm build
+pi install npm:pi-subagents   # 已安装并启用则跳过
 pi install /absolute/path/to/pi-evoresearch
 ```
 
@@ -42,7 +43,7 @@ Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段�
 
 `check` 不调用模型、不运行 setup 或实验，也不创建研究记录。baseline 必须已经完成；它能核对测量文件及均值，不能证明准备阶段每条命令成功、没有遗漏成功重复、结果来自最终代码。这些由准备 Agent 实际执行并在报告中说明。后续 Worker 的正式实验另有运行时记录核验。
 
-启动后默认前台仍是普通 Pi 会话。在普通输入框聊天不会发给 Researcher；用 `/evoresearch view` 或 `/evoresearch` 打开研究面板。
+交互式 Pi 中，start 新建或加载研究成功后直接进入研究面板，默认显示 Population。按 Esc 返回普通 Pi，研究继续运行；用 `/evoresearch view` 或 `/evoresearch` 再次进入。普通 Pi 输入框的聊天不会发给 Researcher；面板 F2 的输入才发给 Researcher。所有 `/evoresearch ...` 管理命令在普通 Pi 输入框执行。
 
 ## 3. 使用 TUI
 
@@ -121,12 +122,13 @@ F1 中 ↑/↓ 选择 Worker，←/→ 折叠或展开后代，Enter 打开 Work
 - `/evoresearch pause`：停止接受新 proposal；已接受的 Worker，包括仍在排队的，继续执行和收尾。
 - `/evoresearch resume`：通常按原限制恢复派发；Researcher 已失败时只请求重建，保留当前暂停状态和预算。
 - `/evoresearch resume research.md`：应用同一任务的新限制后恢复；可以修改未提交的限制，但不能顺带更改任务正文、Research spec 或 baseline。
-- `/evoresearch attach`：列出研究；加 `<research-id>` 连接指定研究，必要时重建管理器。
-- `/evoresearch detach`：解除界面连接。
+- `/evoresearch check research.md`：核对该项目的遗留状态，提醒已有研究和异常退出，不启动 Agent。
+- `/evoresearch start research.md`：先执行检查；已有运行实例时拒绝重复启动；否则选择全新开始或加载同任务旧进度，成功后后续命令针对这项研究。
+- `/evoresearch stop`：停止角色和托管进程，记录日志和中断状态，保留 Pi 运行；之后可以再次 start。
 
 Researcher 明确失败后不会无限自动重试。修正报错原因后执行不带文件的 `resume`，或点击网页的 **Retry Researcher**。程序等旧角色收尾后创建新会话，保留旧记录，不重放未完成工具，也不重启其他 Worker。即使预算耗尽也能重建以继续分析；已有暂停保持不变。等 Researcher 就绪后再次 `resume` 才恢复派发；需要增加预算时，修改限制并用 `resume research.md`，它会明确更新限制、恢复派发并重建失败角色。
 
-关面板、关浏览器和 detach 不会停止研究。**退出持有研究的 Pi 会停止研究 Agent 和托管实验**；它不是独立后台服务。重新 attach 会恢复记录和角色管理，中断训练不会自动续跑，需检查 Worker 状态并与 Researcher 决定下一步。进程与平台边界见[存储与恢复](STORAGE.md)。
+关面板、关浏览器 不会停止研究。**退出持有研究的 Pi 会停止研究 Agent 和托管实验**；它不是独立后台服务。重新 start 并选择加载旧进度会恢复记录和角色管理，中断训练不会自动续跑，需检查 Worker 状态并与 Researcher 决定下一步。进程与平台边界见[存储与恢复](STORAGE.md)。
 
 baseline 的分支和证据目录同名。每个 Worker 的分支为 `evo-<worker-id>`，其 worktree 中的同名目录保存 `assignment.md`、`report.md`、`result.json` 及 `run-1/`、`run-2/` 等。失败运行保留编号；最终结果只汇总最终实现的成功正式运行，重复测量取均值。父 Worker 和 baseline 的记录保留在各自目录内，不与当前 Worker 混用。界面详情提供实际 worktree 和证据路径。
 

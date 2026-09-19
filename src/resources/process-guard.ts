@@ -22,6 +22,7 @@ export type GuardRequest =
   | { type: "ack"; id: number; stream: "stdout" | "stderr" }
   | { type: "shutdown" };
 export type GuardResponse =
+  | { type: "warning"; message: string }
   | { type: "spawn"; id: number; pid: number }
   | { type: "data"; id: number; stream: "stdout" | "stderr"; data: string }
   | { type: "error"; id: number; message: string }
@@ -34,8 +35,9 @@ export type GuardResponse =
 
 /** ChildProcess-compatible subset. Descendants in the command process group are
  * tracked until they exit and killed when their owner disconnects on POSIX. Windows
- * uses best-effort taskkill while the shell is alive. Deliberately daemonized
- * programs that escape the group are outside this mechanism.
+ * uses a guard-owned Job Object for lifetime cleanup when available, with
+ * best-effort taskkill for individual cancellation. Programs outside the group
+ * or job are outside this mechanism.
  */
 export class GuardedChild extends EventEmitter {
   pid: number | undefined;
@@ -83,8 +85,8 @@ export class GuardedChild extends EventEmitter {
 }
 
 /** Independent helper per research runtime; survives owner SIGKILL long enough
- * to terminate command groups on POSIX. Windows cleanup uses taskkill and cannot
- * guarantee cleanup after forced termination. Not an Agent or a persistent service.
+ * to terminate command groups on POSIX. Windows uses a Job Object when available
+ * and otherwise falls back to taskkill. Not an Agent or a persistent service.
  */
 export class ProcessGuard {
   private readonly helper: ChildProcess;
@@ -188,6 +190,12 @@ export class ProcessGuard {
   }
 
   private receive(message: GuardResponse) {
+    if (message.type === "warning") {
+      process.emitWarning(message.message, {
+        code: "EVORESEARCH_PROCESS_GUARD",
+      });
+      return;
+    }
     const child = this.children.get(message.id);
     if (!child || child.closed) return;
     switch (message.type) {

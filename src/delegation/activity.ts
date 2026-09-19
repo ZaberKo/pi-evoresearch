@@ -1,280 +1,481 @@
 import type {
+  ExtensionAPI,
   ExtensionFactory,
-  SessionEntry,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { id as requestId } from "../util.js";
 
-const terminal = new Set([
-  "completed",
-  "stopped",
-  "error",
-  "aborted",
-  "steered",
-]);
-const helperTools = new Set([
-  "Agent",
-  "get_subagent_result",
-  "SubagentWorkflow",
-]);
-type HelperPhase =
-  | "unknown"
-  | "running"
-  | "queued"
-  | "awaiting_result"
-  | "consumed";
-type Details = Record<string, unknown>;
-function object(value: unknown): Details {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Details)
+type RecordValue = Record<string, unknown>;
+const object = (value: unknown): RecordValue =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as RecordValue)
     : {};
+const string = (value: unknown): string | undefined =>
+  typeof value === "string" && value.length ? value : undefined;
+const records = (value: unknown): RecordValue[] =>
+  Array.isArray(value) ? value.map(object) : [];
+const tools = new Set(["subagent", "bg_wait"]);
+const terminalChildStates = new Set([
+  "completed",
+  "complete",
+  "failed",
+  "stopped",
+  "paused",
+  "rejected",
+  "partial",
+]);
+function workflowCompletions(value: RecordValue): string[] {
+  return records(object(value.workflowChildren).children).flatMap((child) => {
+    const id = string(child.runId);
+    return id && terminalChildStates.has(String(child.state)) ? [id] : [];
+  });
 }
-function notifications(details: unknown): Details[] {
-  const value = object(details);
-  return [
-    value,
-    ...(Array.isArray(value.others) ? value.others.map(object) : []),
-  ];
-}
+const receiptType = "evoresearch-helper-receipt";
+const tokenField = "evoresearch_delivery_token";
+type Run = {
+  generation: number;
+  phase: "running" | "awaiting_notification" | "consumed";
+  background: boolean;
+  processExpected: boolean;
+  startedAt?: number;
+  notificationTokens?: string[];
+  processStopped?: boolean;
+  pendingChildren?: number[];
+  completedChildren?: Map<number, string>;
+};
 
-/** Persisted workflow evidence; inherited parent work is never child ownership. */
-export function workflowState(entries: SessionEntry[]): {
-  pending: Set<string>;
-  finished: Set<string>;
-} {
-  const pending = new Set<string>(),
-    finished = new Set<string>();
-  for (const entry of entries) {
-    if (
-      entry.type === "custom_message" &&
-      entry.customType === "evoresearch-task"
-    ) {
-      pending.clear();
-      finished.clear();
-    }
-    if (
-      entry.type === "message" &&
-      entry.message.role === "toolResult" &&
-      entry.message.toolName === "SubagentWorkflow"
-    ) {
-      const taskId = object(entry.message.details).taskId;
-      if (
-        typeof taskId === "string" &&
-        !entry.message.isError &&
-        !finished.has(taskId)
-      )
-        pending.add(taskId);
-    }
-    if (
-      entry.type === "custom_message" &&
-      entry.customType === "subagent-notification"
-    )
-      for (const data of notifications(entry.details))
-        if (typeof data.id === "string" && terminal.has(String(data.status))) {
-          pending.delete(data.id);
-          finished.add(data.id);
-        }
-  }
-  return { pending, finished };
-}
-
-/** One instance observes ONE Session's public event bus and transcript.
- * Completion and delivery are different: a finished background helper still
- * owns work until its native notification or consumed tool result arrives.
+/** Tracks execution AND native delivery, scoped to one owning Pi session.
+ *
+ * pi-subagents 0.69.0's native batched notices do not expose run IDs. wrapPi
+ * adds an opaque receipt token to each notice without changing its content or
+ * delivery mode. A watcher completion carrying notificationDeliveredAt proves
+ * Pi accepted its notice. We wait for ALL notices accepted before that receipt
+ * to enter the transcript. This conservative barrier works even when several
+ * batch flushes interleave; no run is matched by parsing natural-language text.
  */
 export class AssistantActivity {
-  private readonly helpers = new Map<string, HelperPhase>();
-  private readonly calls = new Map<
+  private readonly runs = new Map<string, Run>();
+  private readonly calls = new Map<string, RecordValue>();
+  private readonly results = new Set<string>();
+  private readonly entries = new Set<string>();
+  private readonly pendingNotifications = new Set<string>();
+  private readonly recordedNotifications = new Set<string>();
+  private readonly queuedNotifications = new Map<
     string,
     {
-      name: string;
-      input: Details;
-      resume?: { id: string; generation: number };
-      read?: { id: string; generation: number; terminal: boolean };
+      message: Parameters<ExtensionAPI["sendMessage"]>[0];
+      options: Parameters<ExtensionAPI["sendMessage"]>[1];
     }
   >();
-  private readonly results = new Set<string>();
-  private readonly generations = new Map<string, number>();
-  private readonly delivered = new Set<string>();
-  private readonly reads = new Map<
-    string,
-    { id: string; generation: number }
-  >();
-  private begin(id: string, phase: "unknown" | "queued" | "running") {
-    this.generations.set(id, (this.generations.get(id) ?? 0) + 1);
-    this.delivered.delete(id);
-    this.helpers.set(id, phase);
-  }
-  private readonly entries = new Set<string>();
-  private readonly workflows = new Set<string>();
-  private readonly finishedWorkflows = new Set<string>();
-  private lastSessionId: string | undefined;
-  private lastLeaf: string | null | undefined;
+  private sessionManager?: SessionManager;
+  private pi?: ExtensionAPI;
+  private foregroundNotice?: RecordValue;
+  private replaying = false;
+  private shuttingDown = false;
+  private lastSession?: string;
+  private lastLeaf?: string | null;
+
   constructor(readonly manager: () => SessionManager | undefined) {}
 
+  private currentManager() {
+    return this.sessionManager ?? this.manager();
+  }
+
+  /** Replay only accepted deliveries whose original message never reached the
+   * durable transcript. A merely queued notice has no completion receipt yet;
+   * the upstream result watcher still owns retrying that result. */
+  attach(manager: SessionManager) {
+    this.sessionManager = manager;
+    this.synchronize();
+    const required = new Set<string>();
+    for (const run of this.runs.values()) {
+      if (run.phase === "consumed") continue;
+      for (const token of run.notificationTokens ?? []) required.add(token);
+      for (const token of run.completedChildren?.values() ?? [])
+        required.add(token);
+    }
+    for (const token of required) {
+      if (this.recordedNotifications.has(token)) continue;
+      const pending = this.queuedNotifications.get(token);
+      if (!pending)
+        throw new Error(
+          "A pending native Subagent notification is missing its durable message: " +
+            token,
+        );
+      if (!this.pi)
+        throw new Error(
+          "Cannot recover native Subagent notifications before attaching the extension API.",
+        );
+      this.pendingNotifications.add(token);
+      // session_start precedes the role's normal resume prompt. Record the
+      // recovered native message without starting an extra model loop.
+      this.pi.sendMessage(pending.message, {
+        ...pending.options,
+        triggerTurn: false,
+        deliverAs: undefined,
+      });
+    }
+  }
+
+  wrapPi(pi: ExtensionAPI): ExtensionAPI {
+    this.pi = pi;
+    const events = new Proxy(pi.events, {
+      get: (target, key, receiver) => {
+        if (key !== "on") return Reflect.get(target, key, receiver);
+        return (name: string, listener: (data: unknown) => void) =>
+          target.on(name, (data) => {
+            if (name !== "subagent:foreground-complete") return listener(data);
+            const previous = this.foregroundNotice;
+            this.foregroundNotice = object(data);
+            try {
+              return listener(data);
+            } finally {
+              this.foregroundNotice = previous;
+            }
+          });
+      },
+    });
+    return new Proxy(pi, {
+      get: (target, key, receiver) => {
+        if (key === "events") return events;
+        if (key !== "sendMessage") return Reflect.get(target, key, receiver);
+        return ((message, options) => {
+          if (message.customType !== "subagent-notify")
+            return target.sendMessage(message, options);
+          const token = requestId();
+          this.pendingNotifications.add(token);
+          const trackedMessage = {
+            ...message,
+            details: { ...object(message.details), [tokenField]: token },
+          };
+          const queued = {
+            kind: "notice_queued",
+            token,
+            message: trackedMessage,
+            options,
+          };
+          this.receipt(queued);
+          this.persist(queued);
+          try {
+            const returned = target.sendMessage(
+              trackedMessage,
+              this.shuttingDown ? { ...options, triggerTurn: false } : options,
+            );
+            const foreground = this.foregroundNotice;
+            const runId = string(foreground?.runId);
+            if (
+              foreground &&
+              runId &&
+              this.owned(foreground) &&
+              typeof foreground.taskIndex === "number"
+            ) {
+              if (!this.runs.has(runId)) this.begin(runId, false);
+              const receipt = {
+                kind: "foreground_notification",
+                id: runId,
+                generation: this.runs.get(runId)!.generation,
+                index: foreground.taskIndex,
+                token,
+              };
+              this.receipt(receipt);
+              this.persist(receipt);
+            }
+            return returned;
+          } catch (error) {
+            this.pendingNotifications.delete(token);
+            const cancelled = { kind: "notice_cancelled", token };
+            this.receipt(cancelled);
+            this.persist(cancelled);
+            throw error;
+          }
+        }) as ExtensionAPI["sendMessage"];
+      },
+    });
+  }
+
+  private owned(data: RecordValue): boolean {
+    const manager = this.currentManager();
+    if (!manager) return false;
+    return (
+      data.sessionId === manager.getSessionId() ||
+      data.sessionId === manager.getSessionFile()
+    );
+  }
+
+  private persist(data: RecordValue) {
+    if (!this.replaying)
+      this.currentManager()?.appendCustomEntry(receiptType, data);
+  }
+
   private synchronize() {
-    const manager = this.manager();
+    if (this.replaying) return;
+    const manager = this.currentManager();
     if (!manager) return;
-    const sessionId = manager.getSessionId(),
+    const session = manager.getSessionId(),
       leaf = manager.getLeafId();
-    if (sessionId === this.lastSessionId && leaf === this.lastLeaf) return;
-    this.lastSessionId = sessionId;
+    if (session === this.lastSession && leaf === this.lastLeaf) return;
+    this.lastSession = session;
     this.lastLeaf = leaf;
     const branch = manager.getBranch();
-    // Ignore parent history before the current role's task boundary.
     let boundary = -1;
-    for (let i = 0; i < branch.length; i++) {
-      const entry = branch[i]!;
+    for (let i = 0; i < branch.length; i++)
       if (
-        entry.type === "custom_message" &&
-        entry.customType === "evoresearch-task"
+        branch[i]!.type === "custom_message" &&
+        (branch[i] as { customType?: string }).customType === "evoresearch-task"
       )
         boundary = i;
-    }
-    for (const entry of branch.slice(boundary + 1)) {
-      if (this.entries.has(entry.id)) continue;
-      this.entries.add(entry.id);
-      if (entry.type === "message" && entry.message.role === "assistant")
-        for (const part of entry.message.content)
-          if (part.type === "toolCall")
-            this.toolCall(part.id, part.name, part.arguments);
-      if (entry.type === "message" && entry.message.role === "toolResult")
-        this.applyToolResult(
-          entry.message.toolCallId,
-          entry.message.toolName,
-          entry.message.details,
-          entry.message.isError,
-        );
-      if (entry.type === "custom") {
-        const data = object(entry.data);
-        if (typeof data.id === "string") {
-          if (
-            entry.customType === "subagents:record" &&
-            terminal.has(String(data.status))
-          ) {
-            // A terminal record can precede its Agent tool result. Replaying
-            // a resumed run must distinguish it from the prior consumed run.
-            const resumed = [...this.calls.values()].some(
-              (call) =>
-                call.resume !== undefined &&
-                call.resume.id === data.id &&
-                call.resume.generation ===
-                  (this.generations.get(data.id as string) ?? 0),
-            );
-            if (this.helpers.get(data.id) === "consumed" && resumed)
-              this.begin(data.id, "unknown");
-            if (this.helpers.get(data.id) !== "consumed")
-              this.helpers.set(
-                data.id,
-                this.delivered.has(data.id) ? "consumed" : "awaiting_result",
-              );
+    this.replaying = true;
+    try {
+      for (const entry of branch.slice(boundary + 1)) {
+        if (this.entries.has(entry.id)) continue;
+        this.entries.add(entry.id);
+        if (entry.type === "message" && entry.message.role === "assistant")
+          for (const part of entry.message.content)
+            if (part.type === "toolCall")
+              this.toolCall(part.id, part.name, part.arguments);
+        if (entry.type === "message" && entry.message.role === "toolResult")
+          this.toolResult(
+            entry.message.toolCallId,
+            entry.message.toolName,
+            entry.message.details,
+            entry.message.content,
+            entry.message.isError,
+          );
+        if (entry.type === "custom" && entry.customType === receiptType)
+          this.receipt(object(entry.data));
+        if (entry.type === "custom_message") {
+          const details = object(entry.details);
+          const token = string(details[tokenField]);
+          if (entry.customType === "subagent-notify" && token) {
+            this.recordedNotifications.add(token);
+            this.pendingNotifications.delete(token);
+            this.queuedNotifications.delete(token);
           }
-          if (entry.customType === "evoresearch-subagent-consumed")
-            this.delivery(data.id, data.finished === true, false);
+          if (entry.customType === "subagent-wait-subscription")
+            this.consumeCompletions(details);
         }
       }
-      if (
-        entry.type === "custom_message" &&
-        entry.customType === "subagent-notification"
-      )
-        for (const data of notifications(entry.details))
-          if (
-            typeof data.id === "string" &&
-            terminal.has(String(data.status))
-          ) {
-            // Old queued notifications must not end a newly resumed live run.
-            if (this.helpers.get(data.id) === "awaiting_result")
-              this.helpers.set(data.id, "consumed");
-            this.workflows.delete(data.id);
-            this.finishedWorkflows.add(data.id);
-          }
+      this.settleNotifications();
+    } finally {
+      this.replaying = false;
     }
+  }
+
+  private settleNotifications() {
+    for (const run of this.runs.values()) {
+      if (
+        run.phase === "awaiting_notification" &&
+        run.notificationTokens &&
+        run.notificationTokens.every((token) =>
+          this.recordedNotifications.has(token),
+        )
+      )
+        run.phase = "consumed";
+      if (
+        run.pendingChildren &&
+        run.pendingChildren.every((index) => {
+          const token = run.completedChildren?.get(index);
+          return token !== undefined && this.recordedNotifications.has(token);
+        })
+      )
+        run.phase = "consumed";
+    }
+  }
+
+  private receipt(data: RecordValue) {
+    const token = string(data.token);
+    if (data.kind === "notice_queued" && token) {
+      const message = object(data.message);
+      if (
+        message.customType === "subagent-notify" &&
+        object(message.details)[tokenField] === token
+      )
+        this.queuedNotifications.set(token, {
+          message: message as unknown as Parameters<
+            ExtensionAPI["sendMessage"]
+          >[0],
+          options: object(data.options) as Parameters<
+            ExtensionAPI["sendMessage"]
+          >[1],
+        });
+      return;
+    }
+    if (data.kind === "notice_cancelled" && token) {
+      this.queuedNotifications.delete(token);
+      return;
+    }
+    const id = string(data.id);
+    if (!id || typeof data.generation !== "number") return;
+    if (data.kind === "started") {
+      const previous = this.runs.get(id);
+      if (previous && previous.generation >= data.generation) return;
+      this.runs.set(id, {
+        generation: data.generation,
+        phase: "running",
+        background: data.background === true,
+        processExpected: data.processExpected === true,
+        ...(typeof data.startedAt === "number"
+          ? { startedAt: data.startedAt }
+          : {}),
+      });
+      return;
+    }
+    const run = this.runs.get(id);
+    if (!run || run.generation !== data.generation) return;
+    if (data.kind === "notification") {
+      run.phase = "awaiting_notification";
+      run.notificationTokens = Array.isArray(data.tokens)
+        ? data.tokens.filter(
+            (token): token is string => typeof token === "string",
+          )
+        : undefined;
+      this.settleNotifications();
+    }
+    if (data.kind === "consumed") run.phase = "consumed";
+    if (data.kind === "process_stopped") run.processStopped = true;
+    if (
+      data.kind === "foreground_notification" &&
+      typeof data.index === "number" &&
+      typeof data.token === "string"
+    ) {
+      (run.completedChildren ??= new Map()).set(data.index, data.token);
+      this.settleNotifications();
+    }
+    if (data.kind === "foreground_pending" && Array.isArray(data.indices)) {
+      run.pendingChildren = data.indices.filter(
+        (index): index is number => typeof index === "number",
+      );
+      this.settleNotifications();
+    }
+  }
+
+  private begin(
+    id: string,
+    background: boolean,
+    startedAt?: number,
+    processExpected = background,
+  ) {
+    const run = this.runs.get(id);
+    const receipt = {
+      kind: "started",
+      id,
+      generation: (run?.generation ?? 0) + 1,
+      background,
+      processExpected,
+      ...(startedAt === undefined ? {} : { startedAt }),
+    };
+    this.receipt(receipt);
+    this.persist(receipt);
   }
 
   lifecycle(
-    kind: "created" | "started" | "completed" | "failed",
-    data: unknown,
+    kind: "started" | "complete" | "foreground_complete" | "process_terminal",
+    raw: unknown,
   ) {
     this.synchronize();
-    const id = object(data).id;
-    if (typeof id !== "string" || !id) return;
+    const data = object(raw),
+      id = string(data.runId) ?? string(data.id);
+    if (
+      !id ||
+      (kind === "process_terminal" ? !this.runs.has(id) : !this.owned(data))
+    )
+      return;
     if (kind === "started") {
-      if (
-        this.helpers.get(id) === "queued" ||
-        this.helpers.get(id) === "unknown"
-      )
-        this.helpers.set(id, "running");
-      else this.begin(id, "running");
-    } else if (kind === "created") {
-      // Fast completion can precede created; retain its undelivered result.
-      if (this.helpers.get(id) === "unknown") this.helpers.set(id, "queued");
-      else if (!this.helpers.has(id) || this.helpers.get(id) === "consumed")
-        this.begin(id, "queued");
-    } else
-      this.helpers.set(
+      this.begin(
         id,
-        this.delivered.has(id) ? "consumed" : "awaiting_result",
+        true,
+        typeof data.timestamp === "number" ? data.timestamp : Date.now(),
+        data.mode !== "workflow",
       );
+      return;
+    }
+    if (!this.runs.has(id))
+      this.begin(
+        id,
+        kind !== "foreground_complete",
+        undefined,
+        kind !== "foreground_complete" && data.mode !== "workflow",
+      );
+    const run = this.runs.get(id)!;
+    if (
+      typeof data.timestamp === "number" &&
+      run.startedAt !== undefined &&
+      data.timestamp < run.startedAt
+    )
+      return;
+    if (kind === "process_terminal") {
+      if (data.state === "observed" || data.state === "not-started") {
+        const receipt = {
+          kind: "process_stopped",
+          id,
+          generation: run.generation,
+        };
+        this.receipt(receipt);
+        this.persist(receipt);
+      }
+      return;
+    }
+    // Earlier workflow reconciliation events are NOT delivery receipts.
+    if (
+      kind === "complete" &&
+      !(
+        typeof data.notificationDeliveredAt === "number" &&
+        Number.isFinite(data.notificationDeliveredAt)
+      )
+    )
+      return;
+    // Foreground detach notifications are emitted before delivery acceptance.
+    // Their native bg_wait/tool-result evidence supplies consumption instead.
+    if (kind === "foreground_complete") return;
+    if (!this.pi)
+      throw new Error(
+        "Subagent notification tracking requires the wrapped extension API.",
+      );
+    const receipt = {
+      kind: "notification",
+      id,
+      generation: run.generation,
+      tokens: [...this.pendingNotifications],
+    };
+    this.receipt(receipt);
+    this.persist(receipt);
+    // Workflow-owned async children publish into the workflow's private result
+    // file; they intentionally have no separate parent notification. The final
+    // structured child inventory proves exactly which results this notice owns.
+    for (const childId of workflowCompletions(data)) {
+      const child = this.runs.get(childId);
+      if (!child) continue;
+      const childReceipt = {
+        ...receipt,
+        id: childId,
+        generation: child.generation,
+      };
+      this.receipt(childReceipt);
+      this.persist(childReceipt);
+    }
   }
 
   toolCall(id: string, name: string, input: unknown) {
     this.synchronize();
-    if (!helperTools.has(name) || this.calls.has(id) || this.results.has(id))
-      return;
-    const call: {
-      name: string;
-      input: Details;
-      resume?: { id: string; generation: number };
-      read?: { id: string; generation: number; terminal: boolean };
-    } = { name, input: object(input) };
-    const resume = object(input).resume;
-    const reference =
-      name === "Agent"
-        ? resume
-        : name === "get_subagent_result"
-          ? call.input.agent_id
-          : undefined;
-    if (typeof reference === "string" && !this.helpers.has(reference))
-      return {
-        block: true,
-        reason:
-          "Research helpers require the concrete Agent ID for resume/get_subagent_result; handles cannot be resolved through the public protocol. Use the ID returned by Agent. Known IDs: " +
-          ([...this.helpers.keys()].join(", ") || "none"),
-      };
-    if (name === "Agent" && typeof resume === "string") {
-      call.resume = {
-        id: resume,
-        generation: this.generations.get(resume) ?? 0,
-      };
+    if (tools.has(name) && !this.results.has(id))
+      this.calls.set(id, object(input));
+  }
+
+  private consume(id: string) {
+    const run = this.runs.get(id);
+    if (!run) return;
+    const receipt = { kind: "consumed", id, generation: run.generation };
+    this.receipt(receipt);
+    this.persist(receipt);
+  }
+
+  private consumeCompletions(details: RecordValue) {
+    for (const completion of records(details.completions)) {
+      const id = string(completion.runId);
+      if (id) this.consume(id);
+      for (const childId of workflowCompletions(completion))
+        this.consume(childId);
     }
-    if (
-      name === "get_subagent_result" &&
-      typeof call.input.agent_id === "string"
-    ) {
-      const agentId = call.input.agent_id;
-      const phase = this.helpers.get(agentId);
-      if (
-        phase !== "awaiting_result" &&
-        phase !== "consumed" &&
-        call.input.wait !== true
-      )
-        return {
-          block: true,
-          reason:
-            "This Agent has not finished. Use get_subagent_result({agent_id: " +
-            JSON.stringify(agentId) +
-            ", wait: true}), or let its completion notification arrive. Non-waiting reads cannot reliably confirm result delivery during completion.",
-        };
-      if (phase !== undefined)
-        call.read = {
-          id: agentId,
-          generation: this.generations.get(agentId) ?? 0,
-          terminal: phase === "awaiting_result" || phase === "consumed",
-        };
-    }
-    // The pending tool call blocks settlement. Do not reopen the old helper
-    // until resume succeeds: validation/guard failures must preserve its result.
-    this.calls.set(id, call);
   }
 
   toolResult(
@@ -285,131 +486,156 @@ export class AssistantActivity {
     isError: boolean,
   ) {
     this.synchronize();
-    this.applyToolResult(id, name, details, isError);
-    const read = this.reads.get(id);
-    this.reads.delete(id);
-    return read;
-  }
-
-  private applyToolResult(
-    id: string,
-    name: string,
-    details: unknown,
-    isError: boolean,
-  ) {
-    if (!helperTools.has(name) || this.results.has(id)) return;
+    if (!tools.has(name) || this.results.has(id)) return;
     this.results.add(id);
-    const call = this.calls.get(id);
+    const input = this.calls.get(id);
     this.calls.delete(id);
-    if (isError) return;
     const value = object(details);
-    if (name === "SubagentWorkflow" && typeof value.taskId === "string") {
-      if (!this.finishedWorkflows.has(value.taskId))
-        this.workflows.add(value.taskId);
-    }
-    if (name === "Agent" && typeof value.agentId === "string") {
-      const agentId = value.agentId;
-      if (terminal.has(String(value.status)))
-        this.helpers.set(agentId, "consumed");
-      else {
-        // "background" does not distinguish queued from running. Lifecycle
-        // events do; retain unknown when no structured event was observed.
-        const phase =
-          value.status === "queued" || value.status === "running"
-            ? value.status
-            : "unknown";
-        if (
-          call?.resume?.id === agentId &&
-          call.resume.generation === (this.generations.get(agentId) ?? 0)
-        )
-          this.begin(agentId, phase);
-        else if (!this.helpers.has(agentId)) this.helpers.set(agentId, phase);
-      }
-    }
-    if (name === "get_subagent_result") {
-      const read = call?.read;
+    // bg_wait can return an error because a child failed, while still carrying
+    // exact terminal results that have now been delivered to the parent.
+    this.consumeCompletions(value);
+    if (name !== "subagent" || isError) return;
+    const asyncId = string(value.asyncId);
+    const runId = asyncId ?? string(value.runId);
+    if (!runId || value.mode === "management") return;
+    if (asyncId) {
+      const previous = this.runs.get(runId);
       if (
-        read &&
-        (read.terminal || call.input.wait === true) &&
-        read.generation === (this.generations.get(read.id) ?? 0) &&
-        this.helpers.get(read.id) === "awaiting_result"
+        !previous ||
+        (previous.phase === "consumed" && input?.action === "resume")
       )
-        this.reads.set(id, { id: read.id, generation: read.generation });
+        this.begin(runId, true, undefined, value.mode !== "workflow");
+      return;
     }
-  }
-
-  /** Called only after the user requested a result and the plugin's public
-   * consume RPC confirmed success. Never parse the result's human text. */
-  confirmRead(read: { id: string; generation: number }): boolean {
-    this.synchronize();
-    if (
-      read.generation !== (this.generations.get(read.id) ?? 0) ||
-      this.helpers.get(read.id) !== "awaiting_result"
-    )
-      return false;
-    this.delivery(read.id, true);
-    return true;
-  }
-
-  private delivery(id: string, finished: boolean, persist = true) {
-    this.delivered.add(id);
-    if (finished || this.helpers.get(id) === "awaiting_result")
-      this.helpers.set(id, "consumed");
-    else if (!this.helpers.has(id)) this.helpers.set(id, "unknown");
-    if (persist)
-      this.manager()?.appendCustomEntry("evoresearch-subagent-consumed", {
-        id,
-        finished,
-      });
-  }
-
-  externalQueued(reference: unknown) {
-    this.synchronize();
-    if (typeof reference === "string" && !this.helpers.has(reference))
-      this.begin(reference, "queued");
-  }
-
-  rpcReply(method: "stop" | "consume", reference: unknown): () => void {
-    const id = typeof reference === "string" ? reference : undefined;
-    const generation = id === undefined ? undefined : this.generations.get(id);
-    return () => {
-      if (id !== undefined && generation === this.generations.get(id))
-        this.rpcAccepted(method, id);
-    };
-  }
-
-  // Upstream UI can stop a queued background helper without any event.
-  // No public read-only status RPC exists. Keep such IDs pending until
-  // a successful public stop/consume reply confirms them. Result retrieval is
-  // initiated by the agent/user, never by this tracker or an elapsed-time guess.
-  rpcAccepted(method: "stop" | "consume", reference: unknown) {
-    this.synchronize();
-    if (typeof reference !== "string") return;
-    const id = reference;
-    const phase = this.helpers.get(id);
-    if (method === "consume" && phase !== undefined)
-      this.delivery(
-        id,
-        phase === "awaiting_result" ||
-          phase === "queued" ||
-          phase === "consumed",
-      );
-    if (method === "stop" && phase === "queued") this.delivery(id, true);
-    // stop on a running agent is only a cancellation request: wait for its
-    // completed/failed event and actual result delivery.
+    const running = records(value.results).filter(
+      (result) =>
+        result.detached === true ||
+        object(result.progress).status === "running",
+    );
+    if (!this.runs.has(runId)) this.begin(runId, false);
+    if (!running.length) this.consume(runId);
+    else {
+      const receipt = {
+        kind: "foreground_pending",
+        id: runId,
+        generation: this.runs.get(runId)!.generation,
+        indices: running.map((result) => result.index),
+      };
+      this.receipt(receipt);
+      this.persist(receipt);
+    }
+    for (const childId of workflowCompletions(value)) this.consume(childId);
   }
 
   count(): number {
     this.synchronize();
     return (
       this.calls.size +
-      this.workflows.size +
-      [...this.helpers.values()].filter((phase) => phase !== "consumed").length
+      [...this.runs.values()].filter((run) => run.phase !== "consumed").length
     );
   }
 
   ready(nativeIdle: boolean): boolean {
     return nativeIdle && this.count() === 0;
+  }
+
+  private rpc(
+    method: string,
+    params: RecordValue,
+    timeoutMs: number,
+  ): Promise<RecordValue> {
+    const pi = this.pi;
+    if (!pi)
+      return Promise.reject(
+        new Error("Subagent lifecycle API was not attached."),
+      );
+    const rid = requestId();
+    return new Promise((resolve, reject) => {
+      const dispose = pi.events.on("subagents:rpc:v1:reply:" + rid, (raw) => {
+        clearTimeout(timer);
+        dispose();
+        const reply = object(raw);
+        if (reply.success === true) resolve(object(reply.data));
+        else
+          reject(
+            new Error(
+              string(object(reply.error).message) ?? "Subagent RPC failed",
+            ),
+          );
+      });
+      const timer = setTimeout(() => {
+        dispose();
+        reject(new Error("Subagent " + method + " RPC timed out."));
+      }, timeoutMs);
+      pi.events.emit("subagents:rpc:v1:request", {
+        version: 1,
+        requestId: rid,
+        method,
+        params,
+      });
+    });
+  }
+
+  /** Stop the role's helpers BEFORE unloading their owner extension/RPC. */
+  async shutdown(timeoutMs = 15000): Promise<void> {
+    if (this.shuttingDown) return;
+    this.shuttingDown = true;
+    this.synchronize();
+    const live = [...this.runs].filter(([, run]) =>
+      run.background ? !run.processStopped : run.phase !== "consumed",
+    );
+    if (!live.length) return;
+    // Wall-clock adjustments must not shorten or extend a shutdown timeout.
+    const deadline = performance.now() + timeoutMs;
+    const outcomes = await Promise.allSettled(
+      live.map(async ([id, original]) => {
+        try {
+          await this.rpc(
+            original.background ? "stop" : "interrupt",
+            { id },
+            Math.min(timeoutMs, 5000),
+          );
+        } catch (error) {
+          if (
+            this.runs.get(id)?.processStopped !== true &&
+            this.runs.get(id)?.phase === "running"
+          )
+            throw error;
+        }
+        while (performance.now() < deadline) {
+          this.synchronize();
+          const run = this.runs.get(id);
+          if (
+            !run ||
+            run.processStopped ||
+            (!run.processExpected && run.phase !== "running")
+          )
+            return;
+          const status = await this.rpc(
+            "status",
+            { id },
+            Math.min(5000, Math.max(1, deadline - performance.now())),
+          );
+          const proof = object(
+            object(object(status.details).lifecycleStatus).processTerminal,
+          );
+          if (proof.state === "observed" || proof.state === "not-started") {
+            this.lifecycle("process_terminal", { ...proof, runId: id });
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        throw new Error(
+          "Subagent " +
+            id +
+            " did not acknowledge termination before role shutdown.",
+        );
+      }),
+    );
+    const errors = outcomes.flatMap((outcome) =>
+      outcome.status === "rejected" ? [String(outcome.reason)] : [],
+    );
+    if (errors.length) throw new Error(errors.join("; "));
   }
 }
 
@@ -417,86 +643,35 @@ export function activityExtension(
   activity: AssistantActivity,
 ): ExtensionFactory {
   return (pi) => {
-    const off: (() => void)[] = [];
-    for (const kind of ["created", "started", "completed", "failed"] as const)
-      off.push(
-        pi.events.on("subagents:" + kind, (data) =>
-          activity.lifecycle(kind, data),
-        ),
-      );
-    off.push(
-      pi.events.on("subagents:scheduled", (data) => {
-        const scheduled = object(data);
-        if (scheduled.type === "fired")
-          activity.externalQueued(scheduled.agentId);
-      }),
+    pi.on("session_start", (_event, ctx) =>
+      activity.attach(ctx.sessionManager as SessionManager),
     );
-    // Observe other extensions' explicit public RPC operations.
-    const pending = new Set<() => void>();
-    const ownRequests = new Set<string>();
-    for (const method of ["spawn", "stop", "consume"] as const)
-      off.push(
-        pi.events.on("subagents:rpc:" + method, (data) => {
-          const request = object(data);
-          if (typeof request.requestId !== "string") return;
-          if (ownRequests.has(request.requestId)) return;
-          const accepted =
-            method === "spawn"
-              ? undefined
-              : activity.rpcReply(method, request.agentId);
-          const dispose = pi.events.on(
-            "subagents:rpc:" + method + ":reply:" + request.requestId,
-            (reply) => {
-              dispose();
-              pending.delete(dispose);
-              if (object(reply).success !== true) return;
-              if (method === "spawn")
-                activity.externalQueued(object(object(reply).data).id);
-              else accepted?.();
-            },
-          );
-          pending.add(dispose);
-        }),
-      );
-    off.push(() => {
-      for (const dispose of pending) dispose();
-      pending.clear();
-    });
+    const off = [
+      pi.events.on("subagent:async-started", (data) =>
+        activity.lifecycle("started", data),
+      ),
+      pi.events.on("subagent:async-complete", (data) =>
+        activity.lifecycle("complete", data),
+      ),
+      pi.events.on("subagent:foreground-complete", (data) =>
+        activity.lifecycle("foreground_complete", data),
+      ),
+      pi.events.on("subagent:process-terminal", (data) =>
+        activity.lifecycle("process_terminal", data),
+      ),
+    ];
     pi.on("tool_call", (event) =>
       activity.toolCall(event.toolCallId, event.toolName, event.input),
     );
-    pi.on("tool_result", (event) => {
-      const read = activity.toolResult(
+    pi.on("tool_result", (event) =>
+      activity.toolResult(
         event.toolCallId,
         event.toolName,
         event.details,
         event.content,
         event.isError,
-      );
-      if (!read) return;
-      // get_subagent_result has no structured details in pi-subagents. Once a
-      // known terminal result was requested, confirm delivery using its public
-      // RPC. Non-waiting reads that began while running are never auto-consumed.
-      const rid = requestId();
-      const dispose = pi.events.on(
-        "subagents:rpc:consume:reply:" + rid,
-        (reply) => {
-          dispose();
-          pending.delete(dispose);
-          if (object(reply).success === true) activity.confirmRead(read);
-        },
-      );
-      pending.add(dispose);
-      ownRequests.add(rid);
-      try {
-        pi.events.emit("subagents:rpc:consume", {
-          requestId: rid,
-          agentId: read.id,
-        });
-      } finally {
-        ownRequests.delete(rid);
-      }
-    });
+      ),
+    );
     pi.on("session_shutdown", () => {
       for (const dispose of off) dispose();
     });

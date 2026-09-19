@@ -16,7 +16,7 @@ import { mergeConfig } from "../src/config/index.js";
 import {
   createResearchSession,
   type ResearchSession,
-} from "../src/pi/session.js";
+} from "./support/research-session.js";
 import type { Role, RoleConfig, TaskSpec } from "../src/protocol/index.js";
 
 const cleanup: (() => Promise<void>)[] = [];

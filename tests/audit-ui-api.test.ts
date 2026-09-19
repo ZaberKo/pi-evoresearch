@@ -1,3 +1,4 @@
+import { stopOwnedResearch } from "../src/supervisor/embedded.js";
 import { resolve } from "node:path";
 import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
@@ -21,6 +22,10 @@ import { ResearchService } from "../src/supervisor/service.js";
 import { startServer } from "../src/server/index.js";
 import { mergeConfig } from "../src/config/index.js";
 import type { Snapshot, Research, Worker } from "../src/protocol/index.js";
+vi.mock("../src/supervisor/embedded.js", async (original) => ({
+  ...(await original<typeof import("../src/supervisor/embedded.js")>()),
+  stopOwnedResearch: vi.fn(async () => {}),
+}));
 vi.mock("../src/client.js", async (original) => ({
   ...(await original<typeof client>()),
   snapshot: vi.fn(),
@@ -28,6 +33,7 @@ vi.mock("../src/client.js", async (original) => ({
   sessionLog: vi.fn(),
   connectResearch: vi.fn(),
   startResearch: vi.fn(),
+  checkTask: vi.fn(async () => ({ project: [] })),
 }));
 const fixture = {
   task: {
@@ -111,7 +117,13 @@ function panel() {
     vi.fn(),
   );
 }
-afterEach(() => vi.resetAllMocks());
+afterEach(() => {
+  vi.resetAllMocks();
+  const selection = (globalThis as any)[
+    Symbol.for("pi-evoresearch:selected-research")
+  ];
+  if (selection) selection.connection = null;
+});
 describe("independent TUI race regressions", () => {
   it("keeps a new draft typed while the previous message is being sent", async () => {
     const pending = deferred<{ commit_seq: number }>();
@@ -148,10 +160,12 @@ describe("independent TUI race regressions", () => {
   });
   it("rejects Worker IDs in the Pi compact command", async () => {
     vi.mocked(client.connectResearch).mockResolvedValue(connection);
+    vi.mocked(client.startResearch).mockResolvedValue(connection);
     vi.mocked(client.snapshot).mockResolvedValue(fixture);
     let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
     host({
       on: vi.fn(),
+      getThinkingLevel: () => "low",
       registerCommand: (_name: string, c: typeof registered) => {
         registered = c;
       },
@@ -161,7 +175,7 @@ describe("independent TUI race regressions", () => {
       ui: { setWidget: vi.fn(), setStatus: vi.fn(), notify: vi.fn() },
     } as unknown as ExtensionCommandContext;
     try {
-      await registered.handler("attach research", ctx);
+      await registered.handler("start research.md", ctx);
       vi.mocked(client.command).mockClear();
       await registered.handler("compact worker-id", ctx);
       expect(client.command).not.toHaveBeenCalled();
@@ -174,25 +188,27 @@ describe("independent TUI race regressions", () => {
         target: "researcher",
       });
     } finally {
-      await registered.handler("detach", ctx);
+      await registered.handler("stop", ctx);
     }
   });
-  it("does not resurrect a detached widget when an old snapshot request completes", async () => {
+  it("does not resurrect a stopped research widget when an old snapshot request completes", async () => {
     const pending = deferred<Snapshot>();
     vi.mocked(client.snapshot).mockReturnValue(pending.promise);
     vi.mocked(client.connectResearch).mockResolvedValue(connection);
+    vi.mocked(client.startResearch).mockResolvedValue(connection);
     let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
     host({
       on: vi.fn(),
+      getThinkingLevel: () => "low",
       registerCommand: (_name: string, c: typeof registered) => {
         registered = c;
       },
     } as unknown as ExtensionAPI);
     const ui = { setWidget: vi.fn(), setStatus: vi.fn(), notify: vi.fn() };
     const ctx = { cwd: "/tmp", ui } as unknown as ExtensionCommandContext;
-    const attaching = registered.handler("attach research", ctx);
+    const attaching = registered.handler("start research.md", ctx);
     await vi.waitFor(() => expect(client.snapshot).toHaveBeenCalled());
-    await registered.handler("detach", ctx);
+    await registered.handler("stop", ctx);
     pending.resolve(fixture);
     await attaching;
     expect(ui.setWidget).toHaveBeenLastCalledWith("evoresearch", undefined);
@@ -238,7 +254,7 @@ it("serves a committed diff without executing Git text-conversion programs", asy
       created_at: 1,
       state_version: 0,
       worker_launches: 0,
-      researcher_generation: 1,
+      researcher_refresh_count: 1,
       researcher_session: null,
       researcher_status: "idle",
       pause_reason: null,
@@ -292,7 +308,7 @@ it("returns file-based current detail while keeping review history in the databa
       created_at: 1,
       state_version: 0,
       worker_launches: 0,
-      researcher_generation: 1,
+      researcher_refresh_count: 1,
       researcher_session: null,
       researcher_status: "idle",
       pause_reason: null,
@@ -399,14 +415,189 @@ it("does not change a background research's frozen defaults on attach or model s
       model: "configured/a",
       thinking: "high",
     });
-    await registered.handler("detach", ctx);
-    await registered.handler("attach research", {
+    vi.mocked(client.checkTask).mockResolvedValue({
+      project: [{ research: fixture.research, owner: "alive", unclean: false }],
+    } as Awaited<ReturnType<typeof client.checkTask>>);
+    await registered.handler("start research.md", {
       ...ctx,
       model: { provider: "configured", id: "b" },
     } as ExtensionCommandContext);
+    expect(client.startResearch).toHaveBeenCalledOnce();
+    expect(client.connectResearch).not.toHaveBeenCalled();
+    expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+      expect.stringContaining("already has a running research"),
+      "error",
+    );
     expect(events.has("model_select")).toBe(false);
     expect(events.has("thinking_level_select")).toBe(false);
   } finally {
-    await registered.handler("detach", ctx);
+    await registered.handler("stop", ctx);
+  }
+});
+
+it.each(["new", "load", "cancel"])(
+  "reconciles before presenting the start choice (%s)",
+  async (choice) => {
+    vi.mocked(client.checkTask).mockResolvedValue({
+      project: [
+        {
+          research: {
+            ...fixture.research,
+            instance_id: "old",
+            research_instructions: {
+              ...fixture.research.research_instructions,
+              file_path: "/tmp/research.md",
+            },
+          },
+          owner: "stopped",
+          unclean: true,
+        },
+      ],
+    } as Awaited<ReturnType<typeof client.checkTask>>);
+    vi.mocked(client.startResearch).mockResolvedValue(connection);
+    vi.mocked(client.connectResearch).mockResolvedValue(connection);
+    vi.mocked(client.snapshot).mockResolvedValue(fixture);
+    let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+    host({
+      on: vi.fn(),
+      getThinkingLevel: () => "low",
+      registerCommand: (_name: string, c: typeof registered) => {
+        registered = c;
+      },
+    } as unknown as ExtensionAPI);
+    const ctx = {
+      cwd: "/tmp",
+      hasUI: true,
+      ui: {
+        setWidget: vi.fn(),
+        setStatus: vi.fn(),
+        notify: vi.fn(),
+        custom: vi.fn(async () => {}),
+        select: vi.fn(async (_title: string, choices: string[]) =>
+          choice === "cancel" ? undefined : choices[choice === "new" ? 0 : 1],
+        ),
+      },
+    } as unknown as ExtensionCommandContext;
+    try {
+      await registered.handler("start research.md", ctx);
+      expect(ctx.ui.custom).toHaveBeenCalledTimes(choice === "cancel" ? 0 : 1);
+      expect(client.checkTask).toHaveBeenCalledOnce();
+      expect(ctx.ui.notify).toHaveBeenCalledWith(
+        expect.stringContaining("previous exit was incomplete"),
+        "warning",
+      );
+      expect(client.startResearch).toHaveBeenCalledTimes(
+        choice === "new" ? 1 : 0,
+      );
+      expect(client.connectResearch).toHaveBeenCalledTimes(
+        choice === "load" ? 1 : 0,
+      );
+      if (choice === "load")
+        expect(client.connectResearch).toHaveBeenCalledWith(
+          fixture.research.research_id,
+        );
+    } finally {
+      await registered.handler("stop", ctx);
+    }
+  },
+);
+
+it("runs check maintenance only for check/start and reports interrupted research without starting agents", async () => {
+  vi.mocked(client.checkTask).mockResolvedValue({
+    project: [{ research: fixture.research, owner: "stopped", unclean: true }],
+  } as Awaited<ReturnType<typeof client.checkTask>>);
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  host({
+    on: vi.fn(),
+    registerCommand: (_name: string, c: typeof registered) => {
+      registered = c;
+    },
+  } as unknown as ExtensionAPI);
+  const ctx = {
+    cwd: "/tmp",
+    ui: { notify: vi.fn(), setWidget: vi.fn(), setStatus: vi.fn() },
+  } as unknown as ExtensionCommandContext;
+  await registered.handler("help", ctx);
+  await registered.handler("stop", ctx);
+  expect(client.checkTask).not.toHaveBeenCalled();
+  await registered.handler("check research.md", ctx);
+  expect(client.checkTask).toHaveBeenCalledWith("/tmp/research.md");
+  expect(ctx.ui.notify).toHaveBeenCalledWith(
+    expect.stringContaining("previous exit was incomplete"),
+    "warning",
+  );
+  expect(client.startResearch).not.toHaveBeenCalled();
+  expect(client.connectResearch).not.toHaveBeenCalled();
+});
+
+it("keeps the started research selected across extension reload, then stops only it", async () => {
+  vi.mocked(client.startResearch).mockResolvedValue(connection);
+  vi.mocked(client.snapshot).mockResolvedValue(fixture);
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  const events = new Map<string, (event: any) => Promise<void>>();
+  const pi = {
+    on: (name: string, handler: (event: any) => Promise<void>) =>
+      events.set(name, handler),
+    getThinkingLevel: () => "low",
+    registerCommand: (_name: string, c: typeof registered) => {
+      registered = c;
+    },
+  } as unknown as ExtensionAPI;
+  const ctx = {
+    cwd: "/tmp",
+    ui: { notify: vi.fn(), setWidget: vi.fn(), setStatus: vi.fn() },
+  } as unknown as ExtensionCommandContext;
+  host(pi);
+  await registered.handler("start research.md", ctx);
+  await events.get("session_shutdown")!({ reason: "reload" });
+  host(pi);
+  await registered.handler("stop", ctx);
+  expect(stopOwnedResearch).toHaveBeenCalledWith(
+    client.statePath(),
+    connection.research.research_id,
+  );
+  expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+    expect.stringContaining("Research stopped;"),
+    "info",
+  );
+  expect(client.connectResearch).not.toHaveBeenCalled();
+  await registered.handler("pause", ctx);
+  expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+    expect.stringContaining("No research selected"),
+    "error",
+  );
+});
+
+it("exposes configuration as read-only and rejects reload without dispatching an agent message", async () => {
+  vi.mocked(client.startResearch).mockResolvedValue(connection);
+  vi.mocked(client.snapshot).mockResolvedValue(fixture);
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  host({
+    on: vi.fn(),
+    getThinkingLevel: () => "low",
+    registerCommand: (_name: string, c: typeof registered) => {
+      registered = c;
+    },
+  } as unknown as ExtensionAPI);
+  const ctx = {
+    cwd: "/tmp",
+    ui: { notify: vi.fn(), setWidget: vi.fn(), setStatus: vi.fn() },
+  } as unknown as ExtensionCommandContext;
+  try {
+    await registered.handler("start research.md", ctx);
+    await registered.handler("config reload", ctx);
+    expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+      expect.stringContaining("configuration is fixed at start"),
+      "error",
+    );
+    expect(client.command).not.toHaveBeenCalled();
+    await registered.handler("config", ctx);
+    expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+      JSON.stringify(fixture.research.config, null, 2),
+      "info",
+    );
+    expect(registered.getArgumentCompletions?.("det")).toBeNull();
+  } finally {
+    await registered.handler("stop", ctx);
   }
 });

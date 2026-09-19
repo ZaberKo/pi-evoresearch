@@ -1,0 +1,1 @@
+Summarize the parent implementation, experiments, debug findings, code/evidence paths and uncertainty needed for a new assignment. Do not continue the parent task. Distinguish measured facts from follow-up ideas. Keep the summary focused on the inherited implementation and local evidence; omit population listings, unrelated Workers and research inbox messages.

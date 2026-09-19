@@ -1,0 +1,86 @@
+import { createRequire } from "node:module";
+import { afterEach, expect, it, vi } from "vitest";
+import { protectWindowsProcessTree } from "../src/resources/windows-job.js";
+
+// Exercise actual FFI structure layout while replacing only the OS calls.
+const koffi = createRequire(import.meta.url)("koffi") as typeof import("koffi");
+const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+afterEach(() => {
+  Object.defineProperty(process, "platform", platform);
+  vi.restoreAllMocks();
+});
+
+function nativeCalls(fail?: string) {
+  const calls = {
+    CreateJobObjectW: vi.fn(() => (fail === "CreateJobObjectW" ? null : 123n)),
+    SetInformationJobObject: vi.fn(() =>
+      fail === "SetInformationJobObject" ? 0 : 1,
+    ),
+    AssignProcessToJobObject: vi.fn(() =>
+      fail === "AssignProcessToJobObject" ? 0 : 1,
+    ),
+    GetCurrentProcess: vi.fn(() => -1n),
+    GetLastError: vi.fn(() => 5),
+    CloseHandle: vi.fn(() => 1),
+  };
+  const load = vi.spyOn(koffi, "load").mockReturnValue({
+    func: (_convention: string, name: keyof typeof calls) => calls[name],
+  } as unknown as ReturnType<typeof koffi.load>);
+  Object.defineProperty(process, "platform", { value: "win32" });
+  return { calls, load };
+}
+
+it("does not load a native Windows binding on POSIX", () => {
+  const { load } = nativeCalls();
+  Object.defineProperty(process, "platform", { value: "linux" });
+  protectWindowsProcessTree();
+  expect(load).not.toHaveBeenCalled();
+});
+
+it("enables kill-on-close before assigning the guard and retains sole handle ownership", () => {
+  const { calls } = nativeCalls();
+  protectWindowsProcessTree();
+  expect(calls.CreateJobObjectW).toHaveBeenCalledWith(null, null);
+  expect(calls.AssignProcessToJobObject).toHaveBeenCalledWith(123n, -1n);
+  expect(
+    calls.SetInformationJobObject.mock.invocationCallOrder[0],
+  ).toBeLessThan(calls.AssignProcessToJobObject.mock.invocationCallOrder[0]!);
+  const [job, kind, limits, size] = calls.SetInformationJobObject.mock
+    .calls[0] as unknown as [bigint, number, Buffer, number];
+  expect(job).toBe(123n);
+  expect(kind).toBe(9);
+  expect(size).toBe(process.arch === "ia32" ? 112 : 144);
+  expect(limits.length).toBe(size);
+  expect(limits.readUInt32LE(16)).toBe(0x2000);
+  const remaining = Buffer.from(limits);
+  remaining.writeUInt32LE(0, 16);
+  expect(remaining.equals(Buffer.alloc(size))).toBe(true);
+  expect(calls.CloseHandle).not.toHaveBeenCalled();
+});
+
+it.each([
+  "CreateJobObjectW",
+  "SetInformationJobObject",
+  "AssignProcessToJobObject",
+])(
+  "cleans up failed registration at %s without leaving an open handle",
+  (operation) => {
+    const { calls } = nativeCalls(operation);
+    expect(protectWindowsProcessTree).toThrow(
+      operation + " failed (Windows error 5)",
+    );
+    expect(calls.CloseHandle.mock.calls).toEqual(
+      operation === "CreateJobObjectW" ? [] : [[123n]],
+    );
+    if (operation !== "AssignProcessToJobObject")
+      expect(calls.AssignProcessToJobObject).not.toHaveBeenCalled();
+  },
+);
+
+it("reports a missing native library so the caller can use best-effort cleanup", () => {
+  const { load } = nativeCalls();
+  load.mockImplementation(() => {
+    throw new Error("binding unavailable");
+  });
+  expect(protectWindowsProcessTree).toThrow("binding unavailable");
+});

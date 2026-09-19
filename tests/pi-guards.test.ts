@@ -24,7 +24,7 @@ import {
   bindRuntime,
   withRuntimeScope,
 } from "../src/delegation/runtime-bridge.js";
-import { createResearchSession } from "../src/pi/session.js";
+import { createResearchSession } from "./support/research-session.js";
 import { DEFAULT_CONFIG } from "../src/config/index.js";
 import { Store } from "../src/store/index.js";
 
@@ -52,7 +52,7 @@ describe("Worker edit boundaries", () => {
       cwd: root,
       sessionManager: { getSessionId: () => "owner" },
     } as unknown as ExtensionContext;
-    const guard = roleGuard("worker", research, worker, true);
+    const guard = roleGuard("worker", research, worker);
     const edit = (path: string) =>
       guard(
         {
@@ -93,7 +93,7 @@ describe("explicit bash evaluation authority", () => {
 
   it("allows only the owning Worker to declare an evaluation", async () => {
     const owner = { ownerSessionId: () => "owner" };
-    const guard = roleGuard("worker", research, worker, true, owner);
+    const guard = roleGuard("worker", research, worker, owner);
     expect(
       await guard(bash("printf custom-command", true), ctx()),
     ).toBeUndefined();
@@ -108,18 +108,17 @@ describe("explicit bash evaluation authority", () => {
         "researcher",
         research,
         undefined,
-        true,
         owner,
       )(bash("printf custom-command", true), ctx()),
     ).toMatchObject({ block: true });
-    const reviewer = roleGuard("reviewer", research, undefined, true, owner);
+    const reviewer = roleGuard("reviewer", research, undefined, owner);
     expect(
       await reviewer(bash("printf custom-command", true), ctx()),
     ).toMatchObject({ block: true });
   });
 
   it("lets the Reviewer run ordinary shell inspection but never edit or run experiments", async () => {
-    const guard = roleGuard("reviewer", research, undefined, true, {
+    const guard = roleGuard("reviewer", research, undefined, {
       ownerSessionId: () => "owner",
     });
     expect(await guard(bash("git diff --stat"), ctx())).toBeUndefined();
@@ -148,7 +147,7 @@ describe("explicit bash evaluation authority", () => {
   });
 
   it("waits for helpers before evaluation while leaving ordinary bash available", async () => {
-    const guard = roleGuard("worker", research, worker, true, {
+    const guard = roleGuard("worker", research, worker, {
       ownerSessionId: () => "owner",
       activeHelpers: () => 1,
     });
@@ -163,14 +162,14 @@ describe("explicit bash evaluation authority", () => {
   });
 
   it("does not infer authority from command equality or shell comments", async () => {
-    const guard = roleGuard("researcher", research, undefined, true);
+    const guard = roleGuard("researcher", research, undefined);
     expect(await guard(bash("printf experiment"), ctx())).toBeUndefined();
     expect(
       await guard(bash("# evoresearch: full\nprintf experiment"), ctx()),
     ).toBeUndefined();
   });
 
-  it("keeps the Worker evaluation schema while real Explore helpers inherit ordinary bash and the role guard", async () => {
+  it("keeps the Worker evaluation schema while native helpers receive ordinary bash and the role guard", async () => {
     const root = mkdtempSync(join(tmpdir(), "evo-bash-helper-"));
     roots.push(root);
     const agentDir = join(root, "agent");
@@ -207,12 +206,11 @@ describe("explicit bash evaluation authority", () => {
     });
     fake.setResponses([
       fauxAssistantMessage(
-        fauxToolCall("Agent", {
-          prompt: "Inspect source with bash",
-          description: "Inspect source",
-          subagent_type: "Explore",
+        fauxToolCall("subagent", {
+          task: "Inspect source with bash",
+          agent: "scout",
           model: "faux/test",
-          run_in_background: false,
+          async: false,
         }),
         { stopReason: "toolUse" },
       ),
@@ -249,9 +247,7 @@ describe("explicit bash evaluation authority", () => {
     const unbind = bindRuntime("worker-bash-helper", {
       providers: [fake.provider],
       queryTools: [ordinaryBash as unknown as ToolDefinition],
-      guard: roleGuard("worker", research, worker, true, {
-        configRoot: root,
-        agentDir,
+      guard: roleGuard("worker", research, worker, {
         ownerSessionId: () => owner,
       }),
     });
@@ -285,7 +281,7 @@ describe("explicit bash evaluation authority", () => {
               ...worker,
               worktree_path: root,
             },
-            { role: "worker", worker_id: "worker", epoch: 1, token: "token" },
+            { role: "worker", worker_id: "worker", token: "token" },
           ) as unknown as ToolDefinition,
         ],
       }),
@@ -309,3 +305,26 @@ describe("explicit bash evaluation authority", () => {
     }
   });
 });
+
+it.each(["list_completed_workers", "get_worker", "get_result_frontier"])(
+  "Worker and its helpers cannot call %s",
+  async (toolName) => {
+    const guard = roleGuard("worker", {} as Research, undefined, {
+      ownerSessionId: () => "worker",
+    });
+    for (const sessionId of ["worker", "helper"]) {
+      const response = await guard(
+        {
+          type: "tool_call",
+          toolName,
+          toolCallId: "query",
+          input: { worker_id: "self" },
+        } as ToolCallEvent,
+        {
+          sessionManager: { getSessionId: () => sessionId },
+        } as unknown as ExtensionContext,
+      );
+      expect(response).toMatchObject({ block: true });
+    }
+  },
+);

@@ -23,7 +23,7 @@ import { DEFAULT_CONFIG } from "../src/config/index.js";
 import {
   createResearchSession,
   type ResearchSession,
-} from "../src/pi/session.js";
+} from "./support/research-session.js";
 import type { InboxMessage, TaskSpec } from "../src/protocol/index.js";
 import { inboxMessageIds, WorkerInbox } from "../src/runner/worker-inbox.js";
 import { durableSessionReference } from "../src/runner/lifecycle.js";

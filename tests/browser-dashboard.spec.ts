@@ -75,7 +75,7 @@ for (const objectiveCount of [2, 3]) {
       created_at: Date.now() - 15000,
       state_version: 0,
       worker_launches: 4,
-      researcher_generation: 1,
+      researcher_refresh_count: 1,
       researcher_session: null,
       researcher_status: "idle",
       limits,

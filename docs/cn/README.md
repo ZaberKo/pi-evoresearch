@@ -6,21 +6,21 @@ pi-evoresearch 在 Pi 内运行种群式研究：Researcher 选择研究方向�
 
 ## 从哪里开始
 
-| 想了解的问题                                               | 阅读                                |
-| ---------------------------------------------------------- | ----------------------------------- |
-| 如何准备项目、开始研究、查看结果                           | [使用指南](USAGE.md)                |
-| 三个 Agent 谁调用谁，哪些步骤并行、哪些等待                | [架构与角色协作](ARCHITECTURE.md)   |
-| 每个 Agent 实际拿到什么上下文，compact 和 refresh 如何工作 | [上下文构成与压缩](CONTEXT.md)      |
-| 框架增加了哪些 tool call，参数和返回值是什么               | [Agent 工具参考](TOOLS.md)          |
-| `/evoresearch`、Researcher `/compact` 和 CLI 怎么用        | [人工命令参考](COMMANDS.md)         |
-| research.md、spec、metrics、result 各自写什么              | [任务与测量约定](TASKS.md)          |
-| SQLite 有哪些表，Research/Worker 存什么，如何记录历史      | [数据库设计](DATABASE.md)           |
-| Git、实验文件、会话放在哪里，退出后如何恢复                | [文件存储与恢复](STORAGE.md)        |
-| 模型、并发、研究预算与上下文预算如何配置                   | [配置与调度](CONFIGURATION.md)      |
-| pi-subagents 和用户插件如何接入                            | [Subagent 与插件集成](SUBAGENTS.md) |
-| 树、指标、历史页面分别代表什么                             | [界面与数据含义](UI.md)             |
-| 如何安装、构建、调试和更新本地代码                         | [开发指南](DEVELOPMENT.md)          |
-| 如何验证改动，已有测试覆盖到哪里                           | [测试与验证](TESTING.md)            |
+| 想了解的问题                                                     | 阅读                                |
+| ---------------------------------------------------------------- | ----------------------------------- |
+| 如何准备项目、开始研究、查看结果                                 | [使用指南](USAGE.md)                |
+| 三个 Agent 谁调用谁，哪些步骤并行、哪些等待                      | [架构与角色协作](ARCHITECTURE.md)   |
+| 每个 Agent 的上下文与 Markdown 模板，compact 和 refresh 如何工作 | [上下文构成与压缩](CONTEXT.md)      |
+| 框架增加了哪些 tool call，参数和返回值是什么                     | [Agent 工具参考](TOOLS.md)          |
+| `/evoresearch`、Researcher `/compact` 和 CLI 怎么用              | [人工命令参考](COMMANDS.md)         |
+| research.md、spec、metrics、result 各自写什么                    | [任务与测量约定](TASKS.md)          |
+| SQLite 有哪些表，Research/Worker 存什么，如何记录历史            | [数据库设计](DATABASE.md)           |
+| Git、实验文件、会话放在哪里，退出后如何恢复                      | [文件存储与恢复](STORAGE.md)        |
+| 模型、并发、研究预算与上下文预算如何配置                         | [配置与调度](CONFIGURATION.md)      |
+| pi-subagents 和用户插件如何接入                                  | [Subagent 与插件集成](SUBAGENTS.md) |
+| 树、指标、历史页面分别代表什么                                   | [界面与数据含义](UI.md)             |
+| 如何安装、构建、调试和更新本地代码                               | [开发指南](DEVELOPMENT.md)          |
+| 如何验证改动，已有测试覆盖到哪里                                 | [测试与验证](TESTING.md)            |
 
 第一次使用可按“使用指南 → 任务与测量约定 → 配置”阅读；理解实现可按“架构 → 上下文 → 工具 → 数据库”阅读。
 

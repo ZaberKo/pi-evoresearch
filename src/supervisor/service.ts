@@ -1,3 +1,8 @@
+import {
+  researcherContextKey,
+  type ResearcherContext,
+} from "./researcher-context.js";
+import { promptTemplate } from "../roles/templates.js";
 import { experimentRelativePath } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
 import { readMetrics } from "../evaluation/metrics.js";
@@ -38,7 +43,7 @@ export interface CompletionRecord {
 export interface Actor {
   role: "researcher" | "worker" | "reviewer";
   worker_id?: string;
-  epoch: number;
+
   token: string;
   nonce?: string;
 }
@@ -178,7 +183,7 @@ export class ResearchService {
       this.store.saveWorker(m, worker);
       this.notify(
         m,
-        "Worker " + workerId + ": " + error,
+        promptTemplate("worker-problem", { worker_id: workerId, error }),
         "worker_problem",
         workerId,
       );
@@ -205,11 +210,18 @@ export class ResearchService {
       cap.target !== (actor.worker_id ?? null)
     )
       fail("Unauthorized role", "forbidden");
-    if (
-      actor.role === "researcher" &&
-      actor.epoch !== this.research().researcher_generation
-    )
-      fail("Stale researcher epoch", "stale_epoch");
+    if (actor.role === "researcher") {
+      const runtime = this.store.setting<{
+        token: string;
+        nonce: string;
+        done?: boolean;
+      }>("runtime:" + this.researchId + ":researcher");
+      if (
+        runtime &&
+        (runtime.token !== actor.token || runtime.nonce !== actor.nonce)
+      )
+        fail("Researcher runtime is stale", "forbidden");
+    }
   }
   async launch(
     parentId: string | null,
@@ -375,11 +387,7 @@ export class ResearchService {
         ) {
           m.research.status = "pausing";
           m.research.pause_reason = "budget";
-          this.notify(
-            m,
-            "Proposal budget reached. Do not submit new proposals. Accepted Workers continue; collect their results.",
-            "budget",
-          );
+          this.notify(m, promptTemplate("proposal-budget"), "budget");
         }
         return { worker_id: workerId, status: "accepted" };
       },
@@ -394,13 +402,7 @@ export class ResearchService {
       (m) => {
         m.research.status = "pausing";
         m.research.pause_reason = reason;
-        this.notify(
-          m,
-          "Research paused (" +
-            reason +
-            "). Do not submit new proposals. Already accepted Workers continue; collect and summarize their results.",
-          "pause",
-        );
+        this.notify(m, promptTemplate("research-paused", { reason }), "pause");
         this.settle(m);
         return { status: m.research.status };
       },
@@ -458,42 +460,38 @@ export class ResearchService {
               limits: task.limits,
             },
           );
-          limitsMessage =
-            " Task limits updated. Before: " +
-            JSON.stringify(before) +
-            "; now: " +
-            JSON.stringify(task.limits) +
-            ". Used totals and baseline are unchanged.";
+          limitsMessage = promptTemplate("limits-updated", {
+            before: JSON.stringify(before),
+            limits: JSON.stringify(task.limits),
+          });
         }
         let retryMessage = "";
         if (retryResearcher) {
+          const context = this.store.setting<ResearcherContext>(
+            researcherContextKey(this.researchId),
+          );
           const previous = {
-            old_epoch: m.research.researcher_generation,
-            old_session: m.research.researcher_session,
+            old_session:
+              m.research.researcher_session ?? context?.source ?? null,
             reason: m.research.last_error?.message ?? "Researcher failed",
           };
-          this.store.setSetting(
-            "researcher_recovery:" +
-              this.researchId +
-              ":" +
-              (previous.old_epoch + 1),
-            previous,
-          );
-          // Reuse refresh scheduling: the old role must finish cleanup before
-          // the Supervisor increments the epoch and creates a fresh session.
+          this.store.setSetting(researcherContextKey(this.researchId), {
+            request_id: requestId ?? id(),
+            kind: "retry",
+            source: previous.old_session,
+            notice: context?.notice,
+          } satisfies ResearcherContext);
           m.research.researcher_status = "refresh_pending";
           m.research.last_error = null;
-          retryMessage =
-            " The user requested a fresh Researcher after failure: " +
-            previous.reason +
-            (previous.old_session
-              ? " Previous native session: " +
-                previous.old_session.file_path +
-                "; leaf " +
-                String(previous.old_session.leaf_id) +
-                "."
-              : "") +
-            " Rebuild from durable facts; do not replay unfinished tools. Accepted Workers are unchanged.";
+          retryMessage = promptTemplate("researcher-retry", {
+            reason: previous.reason,
+            session: previous.old_session
+              ? {
+                  ...previous.old_session,
+                  leaf_id: String(previous.old_session.leaf_id),
+                }
+              : null,
+          });
         }
         if (!retryOnly) {
           m.research.status = "running";
@@ -501,11 +499,15 @@ export class ResearchService {
         }
         this.notify(
           m,
-          (retryOnly
-            ? "Researcher retry requested. Research state and proposal budgets are unchanged."
-            : "Research resumed. Continue proposing work when capacity is available.") +
-            limitsMessage +
+          [
+            promptTemplate(
+              retryOnly ? "researcher-retry-requested" : "research-resumed",
+            ),
+            limitsMessage,
             retryMessage,
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
           "resume",
         );
         return { status: m.research.status };
@@ -938,7 +940,7 @@ export class ResearchService {
           w.status +
           ", result recorded: " +
           (w.final_commit !== null) +
-          ". Inspect get_worker; wait for running work/review, and do not resubmit a recorded result.",
+          ". Wait for running work/review, and do not resubmit a recorded result.",
       );
     if (typeof reportText !== "string" || !reportText.trim())
       fail(
@@ -1108,23 +1110,14 @@ export class ResearchService {
         this.store.saveWorker(m, w);
         this.notify(
           m,
-          "Worker " +
-            workerId +
-            " completed. Worktree: " +
-            w.worktree_path +
-            "\nReport: " +
-            w.final_commit +
-            ":" +
-            experimentRelativePath(w) +
-            "/report.md" +
-            " (" +
-            w.worktree_path +
-            "/" +
-            experimentRelativePath(w) +
-            "/report.md" +
-            ")\nMetrics: " +
-            JSON.stringify(w.result) +
-            "\nRead the report for observations, additional measurements and optional next ideas.",
+          promptTemplate("worker-result", {
+            worker_id: workerId,
+            worktree: w.worktree_path,
+            commit: w.final_commit,
+            report_relative: experimentRelativePath(w) + "/report.md",
+            report_absolute: w.report.file_path,
+            result: JSON.stringify(w.result),
+          }),
           "result",
           workerId,
         );
@@ -1164,13 +1157,11 @@ export class ResearchService {
       (m) => {
         this.verify(actor, ["researcher"]);
         m.research.researcher_status = "refresh_pending";
-        this.store.setSetting(
-          "researcher_refresh:" +
-            this.researchId +
-            ":" +
-            (m.research.researcher_generation + 1),
-          { source: null },
-        );
+        this.store.setSetting(researcherContextKey(this.researchId), {
+          request_id: requestId,
+          kind: "refresh",
+          source: null,
+        } satisfies ResearcherContext);
         return { handoff_path: relativePath };
       },
       requestId,

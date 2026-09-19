@@ -6,18 +6,18 @@
 
 ## 工具与角色
 
-| 工具                             | Researcher | Worker | Reviewer | 辅助 Subagent |
-| -------------------------------- | ---------- | ------ | -------- | ------------- |
-| `launch_worker`                  | 可用       | —      | —        | —             |
-| `refresh_researcher`             | 可用       | —      | —        | —             |
-| `request_review`                 | —          | 可用   | —        | —             |
-| `complete_worker`                | —          | 可用   | —        | —             |
-| `bash` 的 `evaluation:true` 扩展 | —          | 可用   | —        | —             |
-| `list_completed_workers`         | 可用       | 可用   | 可用     | 可用          |
-| `get_worker`                     | 可用       | 可用   | 可用     | 可用          |
-| `get_result_frontier`            | 可用       | 可用   | 可用     | 可用          |
+| 工具                             | Researcher | Worker | Reviewer | 辅助 Subagent                 |
+| -------------------------------- | ---------- | ------ | -------- | ----------------------------- |
+| `launch_worker`                  | 可用       | —      | —        | —                             |
+| `refresh_researcher`             | 可用       | —      | —        | —                             |
+| `request_review`                 | —          | 可用   | —        | —                             |
+| `complete_worker`                | —          | 可用   | —        | —                             |
+| `bash` 的 `evaluation:true` 扩展 | —          | 可用   | —        | —                             |
+| `list_completed_workers`         | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
+| `get_worker`                     | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
+| `get_result_frontier`            | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
 
-普通 `bash` 仍可用于各角色允许的操作。Reviewer 的 Bash 仅供只读检查和低成本验证；正式实验只允许所属 Worker 执行。基础文件工具、`Agent` 和 `SubagentWorkflow` 的权限见 [SUBAGENTS.md](SUBAGENTS.md)。
+普通 `bash` 仍可用于各角色允许的操作。Reviewer 的 Bash 仅供只读检查和低成本验证；正式实验只允许所属 Worker 执行。辅助 Agent 通过 nicobailon/pi-subagents 的 `subagent` 调用；查询工具还必须符合其定义中的工具列表，注册不代表自动启用。基础文件工具与委派权限见 [SUBAGENTS.md](SUBAGENTS.md)。
 
 工具参数通过 Pi 的 schema 校验，业务层进一步检查身份、状态和证据。失败返回可修正的工具错误，不应把错误理解成成功接受。下面的 JSON 例子只说明接口形状；示例指标需替换为实际 spec 声明的字段。
 
@@ -105,7 +105,7 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 4. 在 command 执行前创建分配的目录和 `execution.log`。若目标目录已存在则报错保留证据，不覆盖；该次登记的编号仍保留。
 5. 执行 Worker 给出的命令，结束后读取该目录的 `metrics.json`，记录退出状态和测量。
 
-Worker 必须自己把正确目录传给 evaluator；程序不改写 command、不推断输出参数，也不自动分配 GPU。可通过 `get_worker().latest_run.run_number` 判断下一个编号；没有 run 时从 1 开始。评估脚本必须接受已存在的输出目录。
+Worker 必须自己把正确目录传给 evaluator；程序不改写 command、不推断输出参数，也不自动分配 GPU。Worker 根据自身先前工具结果和目录判断下次编号；每次正式 Bash 都在输出中报告已分配编号、目录和下次编号，失败也保留编号。SQLite 在目录不一致时仍是权威来源，不再要求 Worker 调用查询工具。评估脚本必须接受已存在的输出目录。
 
 执行超时从命令实际开始算，不包含排队。取消运行先清理托管进程，再释放名额；状态未知的进程仍占名额。工具返回沿用 Bash 的文本输出/截断行为，完整记录可按工具提供的路径读取。失败 run 不会自动关闭 Worker。
 
@@ -127,7 +127,7 @@ Worker 必须自己把正确目录传给 evaluator；程序不改写 command、�
 | `report_path`、`result_path`       | 相对于 worktree 的记录文件路径             |
 | `result`                           | 已校验的 primary、auxiliary、selected_runs |
 
-随后 runner 保存最终会话，程序再将 Worker 标为 completed 并通知 Researcher。只有 completed Worker 能作为父代；只登记结果而未收尾时，查询仍按未完成处理。
+成功工具结果正常保存，当前工具批次结束后不再请求模型生成回复；随后 runner 保存最终会话，程序再将 Worker 标为 completed 并通知 Researcher。只有 completed Worker 能作为父代；只登记结果而未收尾时，查询仍按未完成处理。
 
 错误会明确指出字段、文件或状态，Worker 可修正后重试。结果校验失败发生在报告写入前；文件写入或提交之后失败则可能已留下文件、暂存内容或报告提交，不会自动回滚 Git。应根据错误修复，不能改写原始测量来迎合校验。
 

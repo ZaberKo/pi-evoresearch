@@ -64,7 +64,7 @@ function fixture(
     created_at: 1,
     state_version: 0,
     worker_launches: 0,
-    researcher_generation: 1,
+    researcher_refresh_count: 1,
     researcher_session: null,
     researcher_status: "idle",
     limits,
@@ -147,7 +147,7 @@ function fixture(
   const actor = {
     role: "worker" as const,
     worker_id: "worker",
-    epoch: 1,
+
     token: "token",
   };
   const control = { controlTimeoutMs: 200, killGraceMs: 30 };
@@ -293,7 +293,11 @@ describe("ordinary bash with durable full-experiment registration", () => {
     expect(text).toContain("missing: run-1; unexpected: run-99");
     expect(text).toContain("this execution uses run-3");
     expect(text).toContain("measured");
-    expect(readFileSync(evaluation.log_path, "utf8")).toBe(text);
+    const log = readFileSync(evaluation.log_path, "utf8");
+    expect(log).toContain("[warning]");
+    expect(log).toContain("measured");
+    expect(text).toContain(log);
+    expect(text).toContain("the next formal call allocates run-4");
     expect(existsSync(join(root, "evo-worker", "run-1"))).toBe(false);
     expect(existsSync(join(root, "evo-worker", "run-99"))).toBe(true);
   });
@@ -357,7 +361,12 @@ describe("ordinary bash with durable full-experiment registration", () => {
         undefined!,
       ),
     ]);
-    expect(formal.content).toEqual([{ type: "text", text: "unset" }]);
+    expect(formal.content).toEqual([
+      { type: "text", text: expect.stringContaining("unset") },
+    ]);
+    expect(JSON.stringify(formal.content)).toContain(
+      "the next formal call allocates run-2",
+    );
     expect(ordinary.content).toEqual([{ type: "text", text: "ordinary" }]);
     expect(methods).toEqual([
       "begin_evaluation",
@@ -422,7 +431,8 @@ describe("ordinary bash with durable full-experiment registration", () => {
       onData: (chunk) => (text += chunk),
     });
     expect(result.exitCode).toBe(0);
-    expect(text).toBe("result");
+    expect(text).toContain("result");
+    expect(text).toContain("the next formal call allocates run-2");
     expect(readFileSync(evaluation.log_path, "utf8")).toBe("result");
     expect(methods).toEqual([
       "begin_evaluation",

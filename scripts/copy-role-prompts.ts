@@ -1,10 +1,19 @@
-import { cp, mkdir } from "node:fs/promises";
+import { cp, mkdir, rm } from "node:fs/promises";
 
-const destination = new URL("../dist/roles/instructions/", import.meta.url);
-await mkdir(destination, { recursive: true });
-for (const role of ["researcher", "worker", "reviewer", "subagent"]) {
+// tsc does not remove artifacts belonging to deleted source files.
+for (const name of ["cli.js", "cli.js.map", "cli.d.ts"])
+  await rm(new URL("../dist/" + name, import.meta.url), { force: true });
+
+for (const directory of ["instructions", "templates", "agents"]) {
+  const destination = new URL(
+    "../dist/roles/" + directory + "/",
+    import.meta.url,
+  );
+  await rm(destination, { recursive: true, force: true });
+  await mkdir(destination, { recursive: true });
   await cp(
-    new URL("../src/roles/instructions/" + role + ".md", import.meta.url),
-    new URL(role + ".md", destination),
+    new URL("../src/roles/" + directory + "/", import.meta.url),
+    destination,
+    { recursive: true },
   );
 }

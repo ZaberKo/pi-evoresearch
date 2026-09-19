@@ -1,3 +1,4 @@
+import { subagentsPackagePath } from "./support/research-session.js";
 import { afterEach, expect, it } from "vitest";
 import {
   mkdtempSync,
@@ -5,10 +6,11 @@ import {
   writeFileSync,
   readFileSync,
   rmSync,
-  existsSync,
+  realpathSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
   fauxProvider,
@@ -35,21 +37,6 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       cwd = join(root, role);
     mkdirSync(cwd, { recursive: true });
     const trace = join(root, "trace.jsonl");
-    const duplicate = join(root, "older-subagents"),
-      duplicateMarker = join(root, "duplicate-loaded");
-    mkdirSync(duplicate);
-    writeFileSync(
-      join(duplicate, "package.json"),
-      JSON.stringify({
-        name: "@tintinweb/pi-subagents",
-        type: "module",
-        pi: { extensions: ["./index.js"] },
-      }),
-    );
-    writeFileSync(
-      join(duplicate, "index.js"),
-      `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(duplicateMarker)}, "loaded"); export default function() { throw new Error("The user's other subagents copy must never initialize in this role"); }`,
-    );
     for (const [base, name] of [
       [agentDir, "global-probe"],
       [join(project, ".pi"), "project-probe"],
@@ -59,6 +46,21 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       writeFileSync(
         join(skill, "SKILL.md"),
         `---\nname: ${name}\ndescription: Compatibility probe\n---\nUse ${name} evidence.\n`,
+      );
+      mkdirSync(join(base!, "prompts"), { recursive: true });
+      writeFileSync(
+        join(base!, "prompts", name! + ".md"),
+        `---\ndescription: Compatibility prompt\n---\nUse ${name} template.\n`,
+      );
+      const sharedSkill = join(base!, "skills", "shared-probe");
+      mkdirSync(sharedSkill);
+      writeFileSync(
+        join(sharedSkill, "SKILL.md"),
+        `---\nname: shared-probe\ndescription: ${name} wins\n---\nScope precedence probe.\n`,
+      );
+      writeFileSync(
+        join(base!, "prompts", "shared-probe.md"),
+        `---\ndescription: Scope precedence probe\n---\n${name} wins.\n`,
       );
       const extensions = join(base!, "extensions");
       mkdirSync(extensions, { recursive: true });
@@ -86,8 +88,19 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       disabled,
       'throw new Error("A disabled user extension must not load");',
     );
+    const disabledSkill = join(agentDir, "skills", "disabled-probe");
+    mkdirSync(disabledSkill);
+    writeFileSync(
+      join(disabledSkill, "SKILL.md"),
+      "---\nname: disabled-probe\ndescription: Must stay disabled\n---\nUnused.\n",
+    );
+    const disabledPrompt = join(agentDir, "prompts", "disabled-probe.md");
+    writeFileSync(disabledPrompt, "Disabled prompt.");
     const settings = JSON.stringify({
-      extensions: [duplicate, "!" + disabled],
+      packages: [subagentsPackagePath],
+      extensions: ["!" + disabled],
+      skills: ["!" + disabledSkill],
+      prompts: ["!" + disabledPrompt],
     });
     writeFileSync(join(agentDir, "settings.json"), settings);
     const fake = fauxProvider({
@@ -103,6 +116,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
         return fauxAssistantMessage([
           fauxToolCall("global_probe", {}),
           fauxToolCall("project_probe", {}),
+          fauxToolCall("subagent", { action: "list", capabilities: true }),
         ]);
       },
       (context) => {
@@ -128,22 +142,71 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       initialPrompt: "",
       modelRuntime: runtime,
     });
+    let availableHelpers: string[] = [];
+    const unsubscribe = handle.session.subscribe((event) => {
+      if (
+        event.type === "tool_execution_end" &&
+        event.toolName === "subagent"
+      ) {
+        const details = event.result.details as {
+          agentCapabilities?: { agents?: { name: string }[] };
+        };
+        availableHelpers =
+          details.agentCapabilities?.agents?.map((agent) => agent.name) ?? [];
+      }
+    });
     try {
-      expect(handle.loader.getSkills().skills.map((s) => s.name)).toEqual(
+      const skills = handle.loader.getSkills().skills;
+      const prompts = handle.loader.getPrompts().prompts;
+      expect(skills.map((s) => s.name)).toEqual(
         expect.arrayContaining(["global-probe", "project-probe"]),
       );
-      expect(existsSync(duplicateMarker)).toBe(false);
+      expect(prompts.map((p) => p.name)).toEqual(
+        expect.arrayContaining(["global-probe", "project-probe"]),
+      );
+      expect(
+        skills.find((skill) => skill.name === "shared-probe")?.description,
+      ).toBe("project-probe wins");
+      expect(
+        prompts.find((prompt) => prompt.name === "shared-probe")?.content,
+      ).toContain("project-probe wins");
+      expect(skills.map((skill) => skill.name)).not.toContain("disabled-probe");
+      expect(prompts.map((prompt) => prompt.name)).not.toContain(
+        "disabled-probe",
+      );
+      const installedRoot = dirname(
+        createRequire(import.meta.url).resolve("pi-subagents"),
+      );
+      expect(
+        skills
+          .filter((skill) => skill.name === "pi-subagents")
+          .map((skill) => realpathSync(skill.filePath)),
+      ).toEqual([
+        realpathSync(join(installedRoot, "skills", "pi-subagents", "SKILL.md")),
+      ]);
+      expect(
+        prompts
+          .filter((prompt) => prompt.name === "parallel-research")
+          .map((prompt) => realpathSync(prompt.filePath)),
+      ).toEqual([
+        realpathSync(join(installedRoot, "prompts", "parallel-research.md")),
+      ]);
       expect(readFileSync(join(agentDir, "settings.json"), "utf8")).toBe(
         settings,
       );
       expect(handle.session.getActiveToolNames()).toEqual(
-        expect.arrayContaining(["global_probe", "project_probe", "Agent"]),
+        expect.arrayContaining(["global_probe", "project_probe", "subagent"]),
       );
       await handle.session.prompt("Read the installed probe tools.");
       expect(system).toContain("global-probe");
       expect(system).toContain("project-probe");
+      expect(system).not.toContain("WRONG_SUBAGENT_");
       expect(toolsResult).toContain("global-probe:" + cwd);
       expect(toolsResult).toContain("project-probe:" + cwd);
+      expect(availableHelpers).toContain("scout");
+      expect(availableHelpers.includes("research-explorer")).toBe(
+        role === "researcher",
+      );
       const hooks = readFileSync(trace, "utf8")
         .trim()
         .split("\n")
@@ -155,6 +218,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
         ]),
       );
     } finally {
+      unsubscribe();
       await handle.dispose();
     }
   },

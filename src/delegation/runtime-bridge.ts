@@ -9,7 +9,6 @@ import type { Provider } from "@earendil-works/pi-ai";
 export interface RuntimeBinding {
   providers: Provider[];
   queryTools: ToolDefinition[];
-  helperInstructions?: (context: ExtensionContext) => string | undefined;
   guard?: (
     event: ToolCallEvent,
     context: ExtensionContext,
@@ -37,6 +36,11 @@ export function hasRuntimeBinding(): boolean {
   const key = scope().getStore();
   return key !== undefined && registry().has(key);
 }
+/** Capture a role's binding explicitly before creating a child-process bridge. */
+export function currentRuntimeBinding(): RuntimeBinding | undefined {
+  const key = scope().getStore();
+  return key === undefined ? undefined : registry().get(key);
+}
 function registry(): Registry {
   const root = globalThis as typeof globalThis & { [KEY]?: Registry };
   return (root[KEY] ??= new Map());
@@ -56,12 +60,6 @@ export default function runtimeBridge(pi: ExtensionAPI): void {
   if (!binding) return;
   for (const provider of binding.providers) pi.registerProvider(provider);
   for (const tool of binding.queryTools) pi.registerTool(tool);
-  if (binding.helperInstructions)
-    pi.on("before_agent_start", (event, context) => {
-      const instructions = binding.helperInstructions?.(context);
-      if (instructions)
-        return { systemPrompt: event.systemPrompt + "\n\n" + instructions };
-    });
   const guard = binding.guard;
   if (guard)
     pi.on("tool_call", async (event, context) => {

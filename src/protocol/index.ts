@@ -112,7 +112,8 @@ export interface Research {
   created_at: number;
   state_version: number;
   worker_launches: number;
-  researcher_generation: number;
+  /** Successfully initialized explicit refreshes within this Research; starts at zero. */
+  researcher_refresh_count: number;
   researcher_session: SessionRef | null;
   researcher_status: string;
   limits: TaskLimits;

@@ -1,5 +1,5 @@
-import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
-import { baselineFixture } from "./helpers/baseline.js";
+import { git } from "../src/git.js";
+import { researchSpecDocument } from "../src/dev/fixture-spec.js";
 import { expect, it } from "vitest";
 import { VERSION } from "@earendil-works/pi-coding-agent";
 import { execFile } from "node:child_process";
@@ -8,11 +8,6 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Store } from "../src/store/index.js";
-import { ResearchService } from "../src/supervisor/service.js";
-import { startServer } from "../src/server/index.js";
-import { mergeConfig } from "../src/config/index.js";
-import { processIdentity } from "../src/util.js";
-import type { Research, TaskSpec, TaskLimits } from "../src/protocol/index.js";
 
 const cliPaths = [
   resolve("node_modules/@earendil-works/pi-coding-agent/dist/cli.js"),
@@ -28,6 +23,7 @@ it.each(cliPaths)(
       project = join(root, "project"),
       trace = join(root, "trace.jsonl");
     mkdirSync(project);
+    await git(project, ["init", "--quiet"]);
     mkdirSync(join(agentDir, "extensions"), { recursive: true });
     writeFileSync(
       join(agentDir, "settings.json"),
@@ -46,49 +42,56 @@ it.each(cliPaths)(
     }
   `,
     );
-    const store = new Store(join(agentDir, "evoresearch", "state.sqlite"));
-    const limits: TaskLimits = {
-      max_workers: null,
-      max_proposals: null,
-      max_walltime: null,
-      max_parallel_evaluations: null,
-      evaluation_timeout_seconds: null,
-    };
-    const research: Research = {
-      baseline: baselineFixture(project),
-      research_id: "abcdefghijkl",
-      directory: project,
-      ...researchFixtureDocuments({
-        title: "Native TUI fixture",
-        repo: project,
-        primary: [],
-        base_branch: "evo-baseline-aaaaaaa",
-        limits,
-      } as unknown as TaskSpec),
-      config: mergeConfig(),
-      status: "paused",
-      pause_reason: "user",
-      created_at: Date.now(),
-      state_version: 0,
-      worker_launches: 0,
-      researcher_generation: 1,
-      researcher_session: null,
-      researcher_status: "idle",
-      limits,
-      api_address: null,
-      instance_id: "native-tui-fixture",
-      process_id: process.pid,
-      process_start_identity: await processIdentity(process.pid),
-      last_error: null,
-    };
-    store.createResearch(research);
-    const server = await startServer(
-      store,
-      new ResearchService(store, research.research_id),
+    await git(project, ["config", "user.name", "Test"]);
+    await git(project, ["config", "user.email", "test@example.invalid"]);
+    await git(project, ["lfs", "install", "--local"]);
+    writeFileSync(
+      join(project, ".gitattributes"),
+      "*.bin filter=lfs diff=lfs merge=lfs -text\n",
     );
-    store.mutate(research.research_id, "fixture.address", (m) => {
-      m.research.api_address = server.address;
-    });
+    await git(project, ["add", "."]);
+    await git(project, ["commit", "--quiet", "-m", "initial"]);
+    const branch =
+      "evo-baseline-" +
+      (await git(project, ["rev-parse", "HEAD"])).trim().slice(0, 7);
+    await git(project, ["switch", "-c", branch]);
+    writeFileSync(
+      join(project, "research.md"),
+      `---\nrepo: ${JSON.stringify(project)}\nbase_branch: ${branch}\n---\n# Native TUI fixture\nExplore the prepared task.\n`,
+    );
+    writeFileSync(
+      join(project, "research_spec.json"),
+      JSON.stringify(researchSpecDocument({ loss: "min" }, [])),
+    );
+    const metrics = { primary: { loss: 1 }, auxiliary: {} };
+    mkdirSync(join(project, branch, "run-1"), { recursive: true });
+    writeFileSync(
+      join(project, branch, "run-1", "metrics.json"),
+      JSON.stringify(metrics),
+    );
+    writeFileSync(
+      join(project, branch, "result.json"),
+      JSON.stringify({ ...metrics, selected_runs: [1] }),
+    );
+    writeFileSync(
+      join(project, branch, "report.md"),
+      "# Baseline\nRun 1 completed.\n",
+    );
+    mkdirSync(join(project, ".pi"));
+    // No network/model is needed for this UI test; role startup can report the unavailable model.
+    writeFileSync(
+      join(project, ".pi", "evoresearch.json"),
+      JSON.stringify({
+        roles: {
+          researcher: { model: "unavailable/test" },
+          worker: { model: "unavailable/test" },
+          reviewer: { model: "unavailable/test" },
+        },
+      }),
+    );
+    await git(project, ["add", "."]);
+    await git(project, ["commit", "--quiet", "-m", "baseline"]);
+    const store = new Store(join(agentDir, "evoresearch", "state.sqlite"));
     try {
       const { stdout } = await promisify(execFile)(
         "python3",
@@ -124,14 +127,14 @@ it.each(cliPaths)(
           (e: { hasUI: boolean; cwd: string }) => e.hasUI && e.cwd === project,
         ),
       ).toBe(true);
-      // View/close/detach must not send prompts, pause/resume or launch another role.
-      expect(store.getResearch(research.research_id).status).toBe("paused");
+      const research = store.researches()[0]!;
+      expect(research.process_id).toBeNull();
       expect(
-        store.getResearch(research.research_id).researcher_session,
-      ).toBeNull();
-      expect(store.messages(research.research_id, false)).toEqual([]);
+        store.setting<{ exit?: { reason: string } }>(
+          "supervisor_run:" + research.research_id + ":" + research.instance_id,
+        )?.exit?.reason,
+      ).toBe("user_stop");
     } finally {
-      await server.close();
       store.close();
       rmSync(root, { recursive: true, force: true });
     }

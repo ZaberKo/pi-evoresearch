@@ -1,3 +1,4 @@
+import { promptTemplate } from "../roles/templates.js";
 import {
   SessionManager,
   buildContextEntries,
@@ -191,8 +192,6 @@ function render(entries: SessionEntry[]): string {
     convertToLlm(entries.flatMap(sessionEntryToContextMessages)),
   );
 }
-const RESEARCH_INSTRUCTIONS =
-  "Summarize earlier research discussion. Preserve hypotheses, uncertainty, decisions, evidence references and unfinished work. Do not invent or rewrite experiment identities, commits, states or measured metrics; authoritative facts are appended separately. Distinguish observations from suggested next steps. Condense bulky tool JSON and repeated logs into relevant findings and evidence references; omit obsolete state dumps and full task/handoff file contents.";
 export async function protectedSummary(
   request: SummaryRequest,
   summarize: Summarize,
@@ -202,7 +201,7 @@ export async function protectedSummary(
   if (!text.trim()) throw new Error("Compaction returned an empty summary.");
   const exact = await factsText(facts);
   return exact
-    ? text + "\n\n## Authoritative experiment facts\n" + exact
+    ? promptTemplate("protected-summary", { summary: text, facts: exact })
     : text;
 }
 /** Native child session, not an extra archival snapshot. No newer source entries are copied. */
@@ -240,10 +239,7 @@ export async function initializeInheritedContext(options: {
   const earlier = entries.slice(0, tail);
   const summary =
     role === "reviewer" && !render(earlier).trim()
-      ? [
-          "No earlier research dialogue requires summarization.",
-          await factsText(options.facts),
-        ]
+      ? [promptTemplate("review-no-earlier"), await factsText(options.facts)]
           .filter(Boolean)
           .join("\n\n")
       : await protectedSummary(
@@ -252,9 +248,10 @@ export async function initializeInheritedContext(options: {
             conversation: render(earlier),
             instructions:
               role === "reviewer"
-                ? RESEARCH_INSTRUCTIONS +
-                  " Prepare to assess assignment implementation; do not infer results of experiments not yet run."
-                : "Summarize the parent implementation, experiments, debug findings, code/evidence paths and uncertainty needed for a new assignment. Do not continue the parent task. Distinguish measured facts from follow-up ideas.",
+                ? promptTemplate("research-summary") +
+                  "\n" +
+                  promptTemplate("reviewer-summary")
+                : promptTemplate("worker-inheritance-summary"),
             maxTokens: options.summaryTokens,
           },
           options.summarize,
@@ -287,7 +284,7 @@ export function researcherSummary(
       ...request,
       role: "researcher",
       instructions:
-        RESEARCH_INSTRUCTIONS +
+        promptTemplate("research-summary") +
         (request.instructions ? "\n" + request.instructions : ""),
     },
     summarize,
@@ -304,6 +301,8 @@ export async function initializeRefreshedContext(options: {
   summarize: Summarize;
   summaryTokens: number;
   facts?: FactsSource;
+  allowInterruptedSource?: boolean;
+  notice?: string;
 }): Promise<void> {
   if (!options.source.leaf_id)
     throw new Error("Refresh source session has no conversation.");
@@ -313,7 +312,10 @@ export async function initializeRefreshedContext(options: {
     options.sessionDir,
     false,
   );
-  assertClosedBranch(source, options.source.leaf_id);
+  // On an explicit reload, an incomplete tool interaction is historical input
+  // to the summarizer, never replayed as native tool calls or fabricated results.
+  if (!options.allowInterruptedSource)
+    assertClosedBranch(source, options.source.leaf_id);
   const entries = buildContextEntries(
     source.getEntries(),
     options.source.leaf_id,
@@ -322,7 +324,10 @@ export async function initializeRefreshedContext(options: {
   const summary = await researcherSummary(
     { conversation, maxTokens: options.summaryTokens },
     options.summarize,
-    options.facts,
+    async () =>
+      [await factsText(options.facts), options.notice]
+        .filter(Boolean)
+        .join("\n\n"),
   );
   // This metadata anchor is not an LLM message. Native Pi represents the summary
   // as a compaction entry, with no retained dialogue before or after it.

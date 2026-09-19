@@ -20,15 +20,15 @@
 
 下表描述框架主动放入的上下文；Agent 后续自行读文件产生的工具结果不在此表内。
 
-| 会话                            | 继承的历史                                                        | 当前任务信息                                                                                     | 自动附加数据库事实                    |
-| ------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------- |
-| 首次 Researcher                 | 无                                                                | 任务 Markdown/spec 路径及用途、仓库根、Research 目录                                             | 无 Worker 表、无任务全文              |
-| 从 baseline 创建的 Worker       | 无父会话                                                          | 冻结 Markdown/spec 全文、assignment 全文、身份、父提交和工作/记录目录                            | Worker 初始化使用的 `facts()`，见下文 |
-| 从已完成 Worker 创建的子 Worker | 父 Worker 当前保留上下文的摘要；不保留父对话尾部                  | 与 baseline Worker 相同                                                                          | `facts()`                             |
-| Reviewer                        | 派发时 Researcher 的较早讨论摘要 + 近期原文，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息、实际 diff、新文件列表、同一 candidate commit 的既有反馈 | 不附研究状态总表或 inbox              |
-| refresh 后的 Researcher         | 全部旧保留上下文的摘要；不复制旧对话尾部                          | 路径说明在共享 summary 中                                                                        | 当前尚未结束的 Worker 简表            |
+| 会话                            | 继承的历史                                                        | 当前任务信息                                                                                     | 自动附加数据库事实         |
+| ------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------- |
+| 首次 Researcher                 | 无                                                                | 任务 Markdown/spec 路径及用途、仓库根、Research 目录                                             | 无 Worker 表、无任务全文   |
+| 从 baseline 创建的 Worker       | 无父会话                                                          | 冻结 Markdown/spec 全文、assignment 全文、身份、父提交和工作/记录目录                            | 无全研究状态               |
+| 从已完成 Worker 创建的子 Worker | 父 Worker 当前保留上下文的摘要；不保留父对话尾部                  | 与 baseline Worker 相同                                                                          | 无全研究状态               |
+| Reviewer                        | 派发时 Researcher 的较早讨论摘要 + 近期原文，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息、实际 diff、新文件列表、同一 candidate commit 的既有反馈 | 不附研究状态总表或 inbox   |
+| refresh 后的 Researcher         | 全部旧保留上下文的摘要；不复制旧对话尾部                          | 路径说明在共享 summary 中                                                                        | 当前尚未结束的 Worker 简表 |
 
-runner 还会发出开始或继续该角色工作的短指令。已有会话恢复时直接使用记录的会话，不重复做首次初始化。
+runner 还会发出开始或继续该角色工作的短指令。普通 Worker 会话继续时使用记录的原生会话，不重复做首次初始化；显式加载已停止研究时，Researcher 创建新会话，以旧对话摘要和退出说明初始化，不直接续接旧消息。
 
 ## Researcher 首次启动
 
@@ -95,9 +95,11 @@ Pi 保留边界之后的近期原始对话及工具结果
 
 1. Researcher 调用 `refresh_researcher({handoff})`，函数覆盖写入 Research 目录的 `researcher_handoff.md`，只保留这一份文件。
 2. 旧会话使用 Pi 的 `shouldStopAfterTurn`，在本批全部工具结果返回后停止继续生成；runner 保存最终会话引用。
-3. Supervisor 等旧角色清理完成，增加 `researcher_generation`，为新会话保留固定摘要来源。
+3. Supervisor 等旧角色清理完成，按本次 refresh 请求为新会话保留固定摘要来源；此时不增加计数。
 4. 新 Researcher 使用全部旧保留上下文生成共享 summary。已经 compact 的历史以旧摘要参与；未压缩的旧消息全部参与。
 5. 新 JSONL 会话记录摘要，不复制旧 assistant/user/tool 消息。handoff 只作为文件路径和说明附在 summary 中，不再把正文作为另一条 inbox 消息投递。
+
+新上下文构建成功且运行实例登记后，`researcher_refresh_count` 才增加一次。该字段只用于统计，不用于会话校验；失败或未完成的 refresh 不增加。
 
 refresh 不等待 Worker，也不重启它们。尚未交付的完成结果由新 Researcher 通过正常 inbox 流程接收。创建新会话没有额外的初始长度拒绝门槛；后续上下文压力仍交给 Pi 的压缩流程。
 
@@ -111,7 +113,7 @@ refresh 不等待 Worker，也不重启它们。尚未交付的完成结果由�
 
 以父 Worker 的固定 `SessionRef` 建立原生子会话，验证来源身份、分支内容和工具交互闭合。首次运行前执行一次专用继承 compact：总结父实现、实验、调试发现、证据路径和不确定性，明确当前是新 assignment；不保留父对话尾部。随后附当前任务消息。
 
-当前 Worker 初始化还使用 `facts()`：它包含研究 ID/状态/限制/baseline、所有在途 Worker、按创建顺序最近的最多 30 个 completed Worker，以及未确认消息等。子 Worker 的继承摘要和任务消息都使用这一事实来源。这是 Worker 当前实现，不是 Researcher 精简 summary 的组成部分。
+Worker 不再附加种群列表、全研究状态或待处理 inbox。子 Worker 的继承摘要聚焦父实现、实验与本地证据，并要求省略无关 Worker 和研究收件箱内容。Worker 及其助手没有研究查询工具；自身正式 Bash 结果会提供已分配的 run 目录和下次编号。
 
 Worker 首次继承使用 `context.worker_inheritance.summary_tokens`。此后使用 Pi 普通 compact，包括用户插件正常参与的流程；框架没有手动压缩指定 Worker 的命令。
 
@@ -155,7 +157,7 @@ Reviewer 不继承 Worker 的整段实现对话，也不读取 Researcher 派发
 
 人工 queue 消息走 follow-up，steer 按 Pi 的边界进入当前工作；不会强杀 shell。失败、预算等非 result 通知按其记录的 mode 单独投递，不自动混入完成报告批次。
 
-pi-subagents 的后台结果仍按上游通知机制交回调用角色。它们不经过正式 Worker 的批量报告收件流程。详见 [SUBAGENTS.md](SUBAGENTS.md)。
+nicobailon/pi-subagents 0.69.0 把后台结果格式化为 `subagent-notify` custom message，相邻成功结果可由上游短暂合并。它没有指定 `deliverAs`，因此在 Pi 0.85.1 中，父角色忙时使用默认 steer，空闲时触发新一轮；不是正式 Worker 的 follow-up inbox。框架保留这一上游机制，不解析报告文字来猜测运行身份。详见 [SUBAGENTS.md](SUBAGENTS.md)。
 
 ## 历史、恢复与查看
 
@@ -163,6 +165,16 @@ pi-subagents 的后台结果仍按上游通知机制交回调用角色。它们�
 
 TUI F9 和 Dashboard 的 History / Retained context 可分别查看原始历史和按 Pi 规则重建的保留上下文。基础 system prompt 另存为原生 custom entry；界面不是每次 API 请求的完整抓包，用户插件临时改写的最终 payload 没有全部记录。
 
-refresh 是主动的正常交接。失败重建、进程失联及重新 attach 的路径另见 [STORAGE.md](STORAGE.md#退出与恢复)，不要把恢复新会话一概理解为执行了 refresh 摘要。
+refresh 是主动的正常交接。显式加载已停止研究复用这套 summary 机制，并追加退出原因、待决策 Worker 和不确定实验信息；旧对话中的未完成调用只作为摘要素材，不作为工具调用重放。加载不增加刷新计数。命令入口的状态核对不创建 Agent，详见 [STORAGE.md](STORAGE.md)。
 
 实现：[prompts.ts](../../src/roles/prompts.ts)、[context.ts](../../src/pi/context.ts)、[session.ts](../../src/pi/session.ts)、[runner](../../src/runner/main.ts)、[worker-inbox.ts](../../src/runner/worker-inbox.ts)。
+
+## 程序构造的 Markdown 模板
+
+初始化任务、审查材料、历史反馈、完成通知、批次消息、摘要说明和控制通知统一放在 [src/roles/templates](../../src/roles/templates)。这些是内部消息模板，不注册为人工 slash 命令。通过 Mustache 的命名占位符填入字段，长篇 Markdown 使用 `{{{field}}}` 原样插入，不作 HTML 转义，也不递归解释插入内容中的模板标记。
+
+Pi 原生 prompt template 面向 `/模板名 参数`，使用 `$1`、`$2`、`$ARGUMENTS` 等位置参数，与上述内部模板用途不同。
+
+内部模板采用 Mustache 库的标准语法，不是 Pi 原生语法，也不是框架自定义的解析器。`{{{field}}}` 原样插入字段；`{{#field}}…{{/field}}` 只在字段有值时输出该段（对象字段也可提供段内变量）。模板只保留这类局部的可选内容，例如已有摘要、handoff 或旧会话引用。恢复研究、仅重试 Researcher 等业务分支由 TypeScript 选择不同的普通 Markdown 模板，再组合必要的说明，避免在模板里重复判断状态。Agent 收到的是展开后的文字。
+
+`complete_worker` 成功和 `refresh_researcher` 成功都在当前工具批次完整返回后停止后续模型请求。结构化工具结果仍正常写入会话，保存、通知和关闭由程序处理；工具失败时则正常交还 Agent 修复。

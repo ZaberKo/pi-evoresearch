@@ -1,8 +1,12 @@
+import {
+  researcherContextKey,
+  type ResearcherContext,
+} from "../supervisor/researcher-context.js";
+import { promptTemplate } from "../roles/templates.js";
 import { experimentRelativePath } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
 import { stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   ModelRuntime,
   createBashToolDefinition,
@@ -16,15 +20,10 @@ import type { Actor } from "../supervisor/service.js";
 import { LLMScheduler } from "../llm/index.js";
 import { createResearchSession } from "../pi/session.js";
 import { bindRuntime, withRuntimeScope } from "../delegation/runtime-bridge.js";
-import { probeChildBridgeDiscovery } from "../delegation/capabilities.js";
-import {
-  AssistantActivity,
-  activityExtension,
-} from "../delegation/activity.js";
+import { AssistantActivity } from "../delegation/activity.js";
 import { roleTools } from "./tools.js";
 import { queryTools } from "../roles/query-tools.js";
 import {
-  facts,
   researcherMemory,
   roleInstructions,
   roleTaskContext,
@@ -52,7 +51,6 @@ export interface RunnerOptions {
   nonce: string;
   agentDir?: string;
   modelRuntime?: ModelRuntime;
-  bridgeEntry?: string;
   signal?: AbortSignal;
   shellGuard?: ProcessGuard;
   onSession?: (handle: ResearchSession | undefined) => void;
@@ -114,7 +112,7 @@ async function runRoleWithStore(
   const actor: Actor & { nonce: string } = {
     role,
     worker_id: worker?.worker_id,
-    epoch: research.researcher_generation,
+
     token,
     nonce: options.nonce,
   };
@@ -179,7 +177,10 @@ async function runRoleWithStore(
         result.final_commit,
         experimentRelativePath(result) + "/report.md",
       );
-      return message.text + "\n\nReport Markdown:\n" + report;
+      return promptTemplate("worker-report", {
+        notification: message.text,
+        report,
+      });
     },
     onError: (error) => {
       fatal = error;
@@ -201,58 +202,45 @@ async function runRoleWithStore(
   const scheduler = new LLMScheduler(
     store,
     research.research_id,
-    role +
-      (worker ? ":" + worker.worker_id : ":" + actor.epoch) +
-      ":" +
-      actor.nonce,
+    role + (worker ? ":" + worker.worker_id : "") + ":" + actor.nonce,
     controller.signal,
   );
-  const bridgeEntry =
-    options.bridgeEntry ??
-    fileURLToPath(new URL("../../extensions/evoresearch.ts", import.meta.url));
   try {
     options.signal?.addEventListener("abort", abort, { once: true });
     if (options.signal?.aborted) abort();
-    const bridge = await probeChildBridgeDiscovery(
-      researchTask(research).repo,
-      bridgeEntry,
-      agentDir,
-    );
-    if (!bridge.available)
-      throw new Error(
-        bridge.reason ??
-          "Research assistants cannot load the required runtime bridge.",
-      );
     const dynamicWorker = () =>
       worker ? store.worker(research.research_id, worker.worker_id) : undefined;
-    const guard = roleGuard(role, research, worker, true, {
+    const guard = roleGuard(role, research, worker, {
       ownerSessionId: () => handle?.manager.getSessionId() ?? null,
       workerNow: dynamicWorker,
       activeHelpers: () => activity.count(),
-      agentDir,
-      configRoot: researchTask(research).repo,
-      bridgeEntry,
       closing: () => closing,
     });
-    const queries = queryTools(new Queries(store, research.research_id));
+    const queries =
+      role === "worker"
+        ? []
+        : queryTools(new Queries(store, research.research_id));
+    const helperBash = options.shellGuard
+      ? (createBashToolDefinition(cwd, {
+          operations: guardedBashOperations(options.shellGuard, () =>
+            handle?.session.settingsManager.getShellPath(),
+          ),
+        }) as unknown as ToolDefinition)
+      : undefined;
+    if (helperBash)
+      helperBash.execute = async (id, input, signal, onUpdate, ctx) => {
+        const scoped = createBashToolDefinition(ctx.cwd, {
+          operations: guardedBashOperations(options.shellGuard!, () =>
+            handle?.session.settingsManager.getShellPath(),
+          ),
+        }) as unknown as ToolDefinition;
+        return scoped.execute(id, input, signal, onUpdate, ctx);
+      };
     unbind = bindRuntime(scope, {
-      helperInstructions: (context) =>
-        context.sessionManager.getSessionId() === handle?.manager.getSessionId()
-          ? undefined
-          : roleInstructions("subagent"),
       get providers() {
         return runtime.getProviders().map(scheduler.providerGate);
       },
-      queryTools: options.shellGuard
-        ? [
-            ...queries,
-            createBashToolDefinition(cwd, {
-              operations: guardedBashOperations(options.shellGuard, () =>
-                handle?.session.settingsManager.getShellPath(),
-              ),
-            }) as unknown as ToolDefinition,
-          ]
-        : queries,
+      queryTools: helperBash ? [...queries, helperBash] : queries,
       guard,
     });
     const tools = roleTools({
@@ -277,7 +265,6 @@ async function runRoleWithStore(
       },
     });
     let prompt = roleTaskContext(role, research, worker);
-    let sourceFacts: () => string;
     if (role === "reviewer") {
       const diff = await git(worker!.worktree_path, [
         "diff",
@@ -291,22 +278,23 @@ async function runRoleWithStore(
         "--others",
         "--exclude-standard",
       ]);
-      prompt += "\n\nRead these new files as part of review:\n" + untracked;
       prompt +=
-        "\n\nActual worktree implementation diff (including uncommitted tracked changes):\n" +
-        diff;
-      prompt +=
-        "\n\nExisting review feedback for this candidate:\n" +
-        JSON.stringify(
-          store
+        "\n\n" +
+        promptTemplate("review-evidence", {
+          untracked,
+          diff,
+          reviews: store
             .reviews(research.research_id, worker!.worker_id)
             .filter((r) => r.candidate_commit === worker!.candidate_commit)
-            .map((r) => ({
-              feedback: r.feedback,
-            })),
-        );
-      sourceFacts = () => "";
-    } else sourceFacts = () => facts(store.snapshot(research.research_id));
+            .map((r) =>
+              promptTemplate("review-feedback", {
+                review_id: r.review_id,
+                feedback: r.feedback,
+              }),
+            )
+            .join("\n\n---\n\n"),
+        });
+    }
     let sessionRef: SessionRef | null =
       role === "researcher"
         ? research.researcher_session
@@ -319,6 +307,12 @@ async function runRoleWithStore(
       closing = true;
       firstTurnDone = true;
     }
+    const initialContext =
+      role === "researcher"
+        ? store.setting<ResearcherContext>(
+            researcherContextKey(research.research_id),
+          )
+        : undefined;
     handle = await createResearchSession({
       role,
       cwd,
@@ -330,22 +324,26 @@ async function runRoleWithStore(
         await rpc("model_changed", { model, thinking });
       },
       task: researchTask(research),
-      initialPrompt:
-        prompt +
-        (role !== "worker"
-          ? ""
-          : "\n\nPersisted research facts:\n" + sourceFacts()),
+      initialPrompt: prompt,
       systemInstructions: roleInstructions(role),
       sessionRef,
       refreshSource:
         role === "researcher"
-          ? store.setting<{ source: SessionRef | null }>(
-              "researcher_refresh:" +
-                research.research_id +
-                ":" +
-                research.researcher_generation,
+          ? store.setting<ResearcherContext>(
+              researcherContextKey(research.research_id),
             )?.source
           : undefined,
+      reloadNotice:
+        role === "researcher"
+          ? store.setting<ResearcherContext>(
+              researcherContextKey(research.research_id),
+            )?.notice
+          : undefined,
+      allowInterruptedSource:
+        role === "researcher" &&
+        store.setting<ResearcherContext>(
+          researcherContextKey(research.research_id),
+        )?.kind !== "refresh",
       parentRef:
         role === "worker" && worker!.parent_worker_id
           ? store.worker(research.research_id, worker!.parent_worker_id).session
@@ -357,31 +355,26 @@ async function runRoleWithStore(
       factsPrompt:
         role === "researcher"
           ? () => researcherMemory(store.snapshot(research.research_id))
-          : sourceFacts,
+          : undefined,
       modelRuntime: runtime,
+      activity,
       agentDir,
       extensionFactories: [
         guardExtension(guard),
-        activityExtension(activity),
         ...(role === "researcher" ? [workerInbox.extension] : []),
       ],
     });
-    if (role === "researcher") {
+    if (role === "researcher" || role === "worker") {
       const previousStop = handle.session.agent.shouldStopAfterTurn;
       // Native stop boundary runs after every result in the tool batch is saved,
       // before another model request or queued follow-up is consumed.
       handle.session.agent.shouldStopAfterTurn = (context, signal) =>
-        refreshed || (previousStop?.(context, signal) ?? false);
+        refreshed || completed || (previousStop?.(context, signal) ?? false);
     }
     options.onSession?.(handle);
     if (controller.signal.aborted) abort();
-    // The bridge already contributes queries to the role and every discoverable child.
-    for (const tool of [
-      "Agent",
-      "list_completed_workers",
-      "get_worker",
-      "get_result_frontier",
-    ])
+    // Worker and its helpers have no population queries.
+    for (const tool of ["subagent", ...queries.map((tool) => tool.name)])
       if (!handle.session.getAllTools().some((t) => t.name === tool))
         throw new Error("Required research tool is missing: " + tool);
     const identity = await processIdentity(process.pid);
@@ -392,6 +385,8 @@ async function runRoleWithStore(
       persisted = true;
     } catch {}
     await rpc("register", {
+      context_request_id: !sessionRef ? initialContext?.request_id : undefined,
+      session_id: handle.manager.getSessionId(),
       pid: process.pid,
       process_start: identity,
       session: persisted ? handle.sessionRef() : null,
@@ -454,17 +449,17 @@ async function runRoleWithStore(
     if (!completed)
       startPrompt(
         sessionRef
-          ? "Resume from the recorded conversation. Reconcile persisted research state before repeating any tool action."
-          : "Begin the current " +
-              role +
-              " task. Follow the role boundary and persisted task above.",
+          ? promptTemplate("role-resume")
+          : promptTemplate("role-begin", { role }),
       );
     while (!controller.signal.aborted) {
       if (fatal) throw fatal;
       const currentResearch = store.getResearch(research.research_id);
       if (
         role === "researcher" &&
-        currentResearch.researcher_generation !== actor.epoch
+        store.setting<{ nonce: string }>(
+          "runtime:" + research.research_id + ":researcher",
+        )?.nonce !== actor.nonce
       )
         break;
       if (!closing && handle.session.isIdle && !handle.session.isCompacting)

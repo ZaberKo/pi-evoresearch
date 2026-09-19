@@ -1,3 +1,4 @@
+import { subagentsPackagePath } from "./support/research-session.js";
 import { openRecordedSession, assertClosedBranch } from "../src/pi/context.js";
 import { researchSpecDocument } from "../src/dev/fixture-spec.js";
 import { it, expect } from "vitest";
@@ -36,21 +37,21 @@ it.each([
     await writeFile(
       provider,
       `import { fauxProvider,fauxAssistantMessage,fauxToolCall } from ${JSON.stringify(ai)};
-import { DatabaseSync } from 'node:sqlite';
+import Database from ${JSON.stringify(join(rootPath, "node_modules/better-sqlite3/lib/index.js"))};
 import { join } from 'node:path';
 export default function(pi){
 
- const f=fauxProvider({provider:'fixture',models:['test','switched'].map(id=>({id,contextWindow:64000,maxTokens:4096})),tokensPerSecond:Infinity});
+ const f=fauxProvider({provider:'fixture',models:['test','switched'].map(id=>({id,reasoning:true,contextWindow:64000,maxTokens:4096})),tokensPerSecond:Infinity});
  let step=0;
  function respond(context){
   if((context.systemPrompt??'').includes('Summarize'))return fauxAssistantMessage('Parent implementation and its committed evidence were checked. Preserve the current assignment and all exact facts.');
   const role=(context.systemPrompt??'').match(/^# (Researcher|Worker|Reviewer)$/m)?.[1]?.toLowerCase();
-  const db=new DatabaseSync(${JSON.stringify(join(agentDir, "evoresearch/state.sqlite"))});const researchRow=db.prepare('SELECT data FROM researches ORDER BY rowid DESC LIMIT 1').get();const s=JSON.parse(researchRow.data);const sid=s.research_id;
+  const db=new Database(${JSON.stringify(join(agentDir, "evoresearch/state.sqlite"))});const researchRow=db.prepare('SELECT data FROM researches ORDER BY rowid DESC LIMIT 1').get();const s=JSON.parse(researchRow.data);const sid=s.research_id;
   const taskText=[...context.messages].reverse().map(m=>typeof m.content==='string'?m.content:(m.content??[]).filter(p=>p.type==='text').map(p=>p.text).join(' ')).find(text=>text.includes('Worker ID: '))??'';const workerId=taskText.match(/Worker ID: ([a-z2-7]+)/)?.[1];const rows=db.prepare('SELECT data FROM workers WHERE research_id=? ORDER BY created_at').all(sid).map(r=>JSON.parse(r.data));db.close();
   const call=(name,args)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
   if(role==='researcher'){
    const pending=context.messages.findLast(m=>m.role==='toolResult'&&m.isError);if(pending)throw new Error('Unexpected tool failure: '+JSON.stringify(pending));
-   if(${refresh} && s.worker_launches===1 && rows.some(w=>w.status==='completed') && s.researcher_generation===1)return call('refresh_researcher',{handoff:'# Saved handoff only in file'});
+   if(${refresh} && s.worker_launches===1 && rows.some(w=>w.status==='completed') && s.researcher_refresh_count===0)return call('refresh_researcher',{handoff:'# Saved handoff only in file'});
    if(s.worker_launches>=2)return fauxAssistantMessage('Budget reached; I will collect results.');
    if(s.worker_launches===1&&!rows.some(w=>w.status==='completed'))return fauxAssistantMessage('Waiting for the accepted Worker.');
    return call('launch_worker',{parent_worker_id:rows.find(w=>w.status==='completed')?.worker_id??null,description:'Reproduce the prepared baseline result',assignment:'# Keep the fixed model\\n\\n## Proposal\\nPreserve the prepared model and execute the declared evaluation to establish reproducible evidence.'});
@@ -60,6 +61,7 @@ export default function(pi){
    return fauxAssistantMessage('# Findings\\n\\nThe committed model faithfully implements this fixed baseline assignment; evidence: model.py.');
   }
   const w=rows.find(w=>w.worker_id===workerId);if(!w)throw new Error('Fixture role identity missing: '+JSON.stringify({role,workerId,prompt:context.systemPrompt}));const record=w.experiment_path;
+  if(context.tools?.some(t=>['get_worker','list_completed_workers','get_result_frontier'].includes(t.name)))throw new Error('Worker received population queries');
   const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError && !(last.toolName==='complete_worker' && JSON.stringify(last).includes('primary.loss must equal the mean 0.5; received 9')))throw new Error('Unexpected worker tool failure '+JSON.stringify(last));
   switch(step++){
    case 0:return call('bash',{command:'echo \"# implementation reviewed before commit\" >> model.py'});
@@ -72,7 +74,7 @@ export default function(pi){
    case 7:return call('write',{path:record+'/result.json',content:JSON.stringify({primary:{loss:0.5},auxiliary:{note:"observed"},selected_runs:[1]})});
    case 8:return call('bash',{command:'git add '+record+' && git commit -m corrected-result'});
    case 9:return call('complete_worker',{report:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+'/run-1/metrics.json. A future assignment could test a different model.'});
-   default:return fauxAssistantMessage('Completed the current assignment.');
+   default:throw new Error('Worker requested another model turn after successful completion');
   }
  }
  f.setResponses(Array.from({length:100},()=>respond));pi.registerProvider(f.provider);
@@ -82,6 +84,7 @@ export default function(pi){
       join(repo, ".pi/settings.json"),
       JSON.stringify({
         extensions: [entry, provider],
+        packages: [subagentsPackagePath],
         defaultProvider: "fixture",
         defaultModel: "test",
         defaultThinkingLevel: "off",
@@ -165,17 +168,12 @@ Write metrics.json into the output directory using primary and auxiliary objects
     await git("add", baselineDir, "research.md", "research_spec.json");
     await git("commit", "--quiet", "-m", "baseline results");
     const env = { ...process.env, PI_CODING_AGENT_DIR: agentDir };
-    const cli = (...args: string[]) =>
-      exec(process.execPath, [join(rootPath, "dist/cli.js"), ...args], {
-        cwd: repo,
-        env,
-        timeout: 30000,
-      });
     let owner: ChildProcess | undefined;
+    let hostErrors = "";
     const launchHost = async (...args: string[]) => {
       owner = spawn(
         process.execPath,
-        [join(rootPath, "dist/cli.js"), ...args],
+        [join(rootPath, "tests/fixtures/research-host.mjs"), ...args],
         { cwd: repo, env, stdio: ["ignore", "pipe", "pipe"] },
       );
       return new Promise<{ research_id: string }>((resolve, reject) => {
@@ -187,6 +185,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
         );
         owner!.stderr!.on("data", (chunk) => {
           errors += chunk;
+          hostErrors += chunk;
         });
         owner!.stdout!.on("data", (chunk) => {
           output += chunk;
@@ -223,7 +222,9 @@ Write metrics.json into the output directory using primary and auxiliary objects
           if (failed) throw new Error(JSON.stringify(failed));
           if (Date.now() > deadline)
             throw new Error(
-              "Timeout: " + JSON.stringify(store!.snapshot(researchId)),
+              "Timeout: " +
+                hostErrors +
+                JSON.stringify(store!.snapshot(researchId)),
             );
           await sleep(100);
         }
@@ -255,7 +256,8 @@ Write metrics.json into the output directory using primary and auxiliary objects
             throw new Error("Guard did not terminate interrupted experiment");
           await sleep(25);
         }
-        await launchHost("attach", researchId);
+        Object.assign(env, { EVORESEARCH_TEST_LOAD_SAVED: researchId });
+        await launchHost("start", "research.md");
         const recoveredDeadline = Date.now() + 10000;
         while (store.workers(researchId)[0]?.status !== "needs_decision") {
           if (Date.now() > recoveredDeadline)
@@ -281,6 +283,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
           join(repo, ".pi/settings.json"),
           JSON.stringify({
             extensions: [entry, provider],
+            packages: [subagentsPackagePath],
             defaultProvider: "fixture",
             defaultModel: "switched",
             defaultThinkingLevel: "high",
@@ -354,8 +357,8 @@ Write metrics.json into the output directory using primary and auxiliary objects
       expect(workers[1]?.parent_worker_id).toBe(workers[0]?.worker_id);
       expect(store.evaluations(researchId)).toHaveLength(2);
       expect(store.getResearch(researchId).status).toBe("paused");
-      expect(store.getResearch(researchId).researcher_generation).toBe(
-        supervisor.researcher_generation + (refresh ? 1 : 0),
+      expect(store.getResearch(researchId).researcher_refresh_count).toBe(
+        supervisor.researcher_refresh_count + (refresh ? 1 : 0),
       );
       if (refresh) {
         const current = store.getResearch(researchId).researcher_session!;
@@ -404,9 +407,13 @@ Write metrics.json into the output directory using primary and auxiliary objects
       expect(await readFile(workers[1]!.session!.file_path, "utf8")).toContain(
         "initial-inheritance",
       );
-      expect((await cli("status", researchId)).stdout).not.toContain(
-        "runner_token",
+      const token = store.issueToken(researchId, "admin");
+      const status = await fetch(
+        store.getResearch(researchId).api_address + "/api/snapshot",
+        { headers: { Authorization: "Bearer " + token } },
       );
+      expect(status.ok).toBe(true);
+      expect(await status.text()).not.toContain("runner_token");
     } finally {
       if (store && researchId) {
         const s = store.getResearch(researchId);

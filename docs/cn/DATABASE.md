@@ -4,7 +4,7 @@
 
 SQLite 保存当前协调状态和可追溯的研究事件。**当前记录是完整 JSON，历史事件才是增量。** 查询一个当前 Worker 不需要先拼接它的历史事件。
 
-数据库默认位于 `~/.pi/agent/evoresearch/state.sqlite`；设置 `PI_CODING_AGENT_DIR` 后位于该目录的 `evoresearch/state.sqlite`。同一用户数据库可保存多项 Research，但各项研究的预算和并发额度独立。
+数据库默认位于 `~/.pi/agent/evoresearch/state.sqlite`；设置 `PI_CODING_AGENT_DIR` 后位于该目录的 `evoresearch/state.sqlite`。同一用户数据库可保存多项 Research，但同一 Git 项目同时只允许一项运行（暂停也占用）；各项研究的预算和并发额度独立。
 
 ## 实现方式与事务
 
@@ -53,12 +53,12 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `research_instructions`                | `{file_path,content}`，启动时冻结的任务 Markdown 路径和全文                                               |
 | `research_specification`               | `{file_path,content}`，启动时冻结的 spec 路径和 JSON 文本                                                 |
 | `baseline`                             | 起点提交、证据目录、报告路径、导入的 result，结构见下方                                                   |
-| `config`                               | 合并配置、冻结的 Pi 默认模型与来源记录，结构见下方                                                        |
+| `config`                               | 新建研究时冻结的合并配置、Pi 默认模型与来源记录，结构见下方                                                        |
 | `status`、`pause_reason`               | running/pausing/paused；暂停原因 user/budget/null                                                         |
 | `created_at`                           | 开始时间，毫秒时间戳，也是 walltime 预算起点                                                              |
 | `state_version`                        | 本 Research 最近一次已提交业务状态变更的序号                                                              |
 | `worker_launches`                      | 已接受的 proposal 总数，失败 Worker 也占已用次数                                                          |
-| `researcher_generation`                | Researcher 代数，用于新旧角色身份隔离；不是状态历史序号                                                   |
+| `researcher_refresh_count`                | 当前 Research 成功完成的主动 refresh 次数，从 0 开始；只用于统计，不参与身份校验                                                   |
 | `researcher_session`                   | 当前 Researcher 的 SessionRef，尚未保存时为 null                                                          |
 | `researcher_status`                    | Researcher 独立运行状态；与 Research.status 分开，运行中常见 starting/running/idle/refresh_pending/failed |
 | `limits`                               | 当前生效的任务数量、时间和实验限制                                                                        |
@@ -193,7 +193,7 @@ Research 的 source 为 researcher/supervisor；Worker 为 worker/reviewer/super
 
 这是增量形状示例。删除对象字段使用 `{"operation":"remove","path":[...]}`；path 是字符串数组，字段名中的点号或引号不会被当作分隔符。
 
-`state_version=12` 表示这项 Research 的第 12 个业务状态版本，可能由 Worker、运行、消息确认或配置变化引起，不是 Researcher 的第 12 轮对话。`researcher_generation` 则只表示角色代数。内部模型排队或 settings 写入并非全部单独产生研究事件。
+`state_version=12` 表示这项 Research 的第 12 个业务状态版本，可能由 Worker、运行、消息确认或配置变化引起，不是 Researcher 的第 12 轮对话。`researcher_refresh_count` 只统计成功的主动 refresh，不包含加载旧研究、失败重试或退出修复。内部模型排队或 settings 写入并非全部单独产生研究事件。
 
 当前表的顶层 JSON 更新和 events 的递归增量是两种粒度。SQLite 仍保存文本 JSON，这不保证磁盘只写变化字段的字节。单个事件目前每种实体最多记录一个身份；批量业务可用多个事件表达。
 
@@ -211,7 +211,7 @@ Research 的 source 为 researcher/supervisor；Worker 为 worker/reviewer/super
 
 commands 使用 `(research_id,request_id)` 去重，核对操作类型/请求指纹，成功重试返回已保存结果；不会再增加 proposal、重复登记同一次完成。Agent 的新工具调用通常是新请求 ID，不能把随意重发当作原请求重放。
 
-inbox 保留未确认消息；消息持久写入原生会话后才确认。settings 中的刷新来源和 runtime 登记支持角色交接，但不是额外的全文会话镜像。
+inbox 保留未确认消息；消息持久写入原生会话后才确认。settings 中的 `researcher_context:<research_id>` 记录当前上下文转换请求、类型、旧会话引用及应用后的会话 ID；它支持 refresh/显式加载/失败重试，不以刷新计数作为索引。`supervisor_run:<research_id>:<instance_id>` 记录实例启动和完整收尾标记，只有所有状态修正完成才写 closed；退出原因与记录时间也保存在这里：`normal_exit` 表示 Pi 正常退出，`user_stop` 表示用户停止研究但 Pi 继续运行，`unclean_exit` 表示后来发现未完整收尾。settings 中的 `project_owner:<Git 公共目录>` 保存项目持有者，启动时在 SQLite 事务内校验并更新。runtime 登记依靠 nonce/token 校验当前实例。这些记录不是额外的全文会话镜像。
 
 数据库不包含 Git 对象、LFS 实体和全部会话内容。完整备份需要同时保留它们，操作建议见 [STORAGE.md](STORAGE.md)。当前历史从事件起点累计应用，尚无超大事件历史的检查点或吞吐保证。
 

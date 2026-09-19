@@ -1,47 +1,28 @@
 import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { expect, it } from "vitest";
-import {
-  facts,
-  researcherMemory,
-  roleTaskContext,
-} from "../src/roles/prompts.js";
+import { researcherMemory, roleTaskContext } from "../src/roles/prompts.js";
 import type { Snapshot } from "../src/protocol/index.js";
-it("protects every active Worker and unacknowledged message even without task population limits", () => {
-  const snapshot = {
-    as_of_seq: 900,
-    research: {
-      research_id: "research",
-      status: "running",
-      pause_reason: null,
-      worker_launches: 200,
-      limits: { max_workers: null },
-    },
-    workers: Array.from({ length: 200 }, (_, i) => ({
-      worker_id: "worker-" + i,
-      parent_worker_id: null,
-      status: "running",
-      description: "Explore the assigned research direction",
-      assignment: {
-        file_path: "/worktrees/worker-" + i + "/assignment.md",
-        content: "Evaluate proposal " + i,
-      },
-      result: null,
-    })),
-    messages: Array.from({ length: 60 }, (_, i) => ({
-      message_id: "message-" + i,
-      worker_id: "worker-" + i,
-      kind: "result",
-      text: "Unprocessed evidence " + i,
-      acknowledged_at: null,
-    })),
-  } as unknown as Snapshot;
-  const preserved = JSON.parse(facts(snapshot));
-  expect(preserved.workers).toHaveLength(200);
-  expect(preserved.pending_messages).toHaveLength(60);
-  expect(preserved.workers.at(-1).worker_id).toBe("worker-199");
-  expect(preserved.pending_messages.at(-1).text).toBe(
-    "Unprocessed evidence 59",
-  );
+it("Worker task context contains only its frozen task and assignment, not population state", () => {
+  const research = {
+    ...researchFixtureDocuments({ repo: "/project" }),
+    directory: "/research-secret",
+    last_error: { message: "unrelated error" },
+  } as unknown as Snapshot["research"];
+  const worker = {
+    worker_id: "abcdefghijkl",
+    worktree_path: "/worktree",
+    branch: "evo-abcdefghijkl",
+    experiment_path: "/worktree/evo-abcdefghijkl",
+    parent_commit: "parent",
+    assignment: { content: "Implement this proposal" },
+  } as import("../src/protocol/index.js").Worker;
+  const context = roleTaskContext("worker", research, worker);
+  expect(context).toContain(research.research_instructions.content);
+  expect(context).toContain("Implement this proposal");
+  expect(context).toContain("/worktree");
+  expect(context).not.toContain("/research-secret");
+  expect(context).not.toContain("unrelated error");
+  expect(context).not.toContain("list_completed_workers");
 });
 
 it("Researcher memory contains only file references and in-progress Worker summaries", () => {

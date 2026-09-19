@@ -161,7 +161,7 @@ export function roleTools(context: {
       name: "complete_worker",
       label: "Complete worker",
       description:
-        "Record this Worker's result after result.json and the selected runs' metrics.json are committed. Pass the report Markdown as `report`; the runtime validates result.json against the recorded runs, then writes and commits evo-<worker-id>/report.md and returns the completion record. On error, repair the reported issue and retry; completion is recorded only after success. This never runs an experiment.",
+        "Record this Worker's result after result.json and the selected runs' metrics.json are committed. Pass the report Markdown as `report`; the runtime validates result.json against the recorded runs, then writes and commits evo-<worker-id>/report.md and returns the completion record. On error, repair the reported issue and retry; completion is recorded only after success. This never runs an experiment. On success the tool result is saved and the runtime ends this Worker after the current tool batch; no further reply or action is needed.",
       parameters: Type.Object(
         {
           report: Type.String({

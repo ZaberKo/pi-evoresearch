@@ -74,7 +74,7 @@ export async function startFixture(options: { devOrigins: string[] }) {
     created_at: started,
     state_version: 1,
     worker_launches: 0,
-    researcher_generation: 1,
+    researcher_refresh_count: 1,
     researcher_session: null,
     researcher_status: "idle",
     limits,

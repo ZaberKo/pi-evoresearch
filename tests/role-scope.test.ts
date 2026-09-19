@@ -24,7 +24,7 @@ import {
 import {
   createResearchSession,
   type ResearchSession,
-} from "../src/pi/session.js";
+} from "./support/research-session.js";
 import { submitResearchInput } from "../src/pi/ui.js";
 import { mergeConfig } from "../src/config/index.js";
 import type { TaskSpec } from "../src/protocol/index.js";
@@ -68,6 +68,11 @@ it.each(["prompt", "continuation"] as const)(
             agentDir = join(cwd, "agent");
           mkdirSync(agentDir, { recursive: true });
           mkdirSync(join(cwd, ".pi"));
+          mkdirSync(join(cwd, ".pi", "agents"));
+          writeFileSync(
+            join(cwd, ".pi", "agents", "scope-probe.md"),
+            `---\nname: scope-probe\ndescription: Inspect role scope\ntools: bash, scope_${name}\ncompletionGuard: false\n---\nInspect the requested scope.\n`,
+          );
           writeFileSync(
             join(cwd, ".pi", "settings.json"),
             JSON.stringify({ extensions: [bridge] }),
@@ -79,13 +84,11 @@ it.each(["prompt", "continuation"] as const)(
           });
           fake.setResponses([
             fauxAssistantMessage(
-              fauxToolCall("Agent", {
-                prompt:
-                  "Inspect this role's research using the available scope and shell tools.",
-                description: "Check isolated research scope",
-                subagent_type: "Explore",
+              fauxToolCall("subagent", {
+                task: "Inspect this role's research using the available scope and shell tools.",
+                agent: "scope-probe",
                 model: "faux/test",
-                run_in_background: false,
+                async: false,
               }),
               { stopReason: "toolUse" },
             ),

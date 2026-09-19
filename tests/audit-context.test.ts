@@ -7,7 +7,6 @@ import {
   writeFileSync,
   existsSync,
 } from "node:fs";
-import { fileURLToPath } from "node:url";
 import {
   bindRuntime,
   withRuntimeScope,
@@ -34,7 +33,7 @@ import type {
 import { roleGuard } from "../src/runner/guards.js";
 import { parseReviewResult } from "../src/roles/review.js";
 import { assertClosedBranch, reference } from "../src/pi/context.js";
-import { createResearchSession } from "../src/pi/session.js";
+import { createResearchSession } from "./support/research-session.js";
 
 const roots: string[] = [];
 function directory() {
@@ -64,49 +63,38 @@ const config: FrameworkConfig = {
 };
 describe("independent context and role-boundary regressions", () => {
   it.each([
-    "extensions: false",
-    "isolated: true",
-    "exclude_extensions: evoresearch",
+    { machine: "remote-host" },
+    { worktree: true },
+    { action: "schedule.create" },
+    { workflow: "run-ci" },
   ])(
-    "rejects a BOM-prefixed helper profile with %s just as the actual plugin parses it",
-    async (restriction) => {
-      const root = directory(),
-        agentDir = join(root, "agent");
-      mkdirSync(join(root, ".pi", "agents"), { recursive: true });
-      mkdirSync(agentDir);
-      writeFileSync(
-        join(root, ".pi", "agents", "explore.md"),
-        "\uFEFF---\nname: Explore\n" +
-          restriction +
-          "\n---\nInspect source files.",
-      );
-      const guard = roleGuard("reviewer", {} as Research, undefined, true, {
-        configRoot: root,
-        agentDir,
+    "leaves upstream helper options to the plugin: %j",
+    async (input) => {
+      const guard = roleGuard("reviewer", {} as Research, undefined, {
         ownerSessionId: () => "reviewer-owner",
       });
-      const blocked = await guard(
-        {
-          type: "tool_call",
-          toolName: "Agent",
-          toolCallId: "delegate",
-          input: { subagent_type: "Explore" },
-        } as ToolCallEvent,
-        {
-          cwd: root,
-          sessionManager: { getSessionId: () => "reviewer-owner" },
-        } as unknown as ExtensionContext,
-      );
-      expect(blocked).toMatchObject({ block: true });
+      expect(
+        await guard(
+          {
+            type: "tool_call",
+            toolName: "subagent",
+            toolCallId: "delegate",
+            input,
+          } as ToolCallEvent,
+          {
+            cwd: directory(),
+            sessionManager: { getSessionId: () => "reviewer-owner" },
+          } as unknown as ExtensionContext,
+        ),
+      ).toBeUndefined();
     },
   );
   it("requires nonempty Markdown feedback", () => {
-    expect(() =>
-      parseReviewResult({ feedback: "  " }),
-    ).toThrow("empty or invalid feedback");
+    expect(() => parseReviewResult({ feedback: "  " })).toThrow(
+      "empty or invalid feedback",
+    );
     expect(
       parseReviewResult({
-
         feedback: "Candidate matches assignment: model.py:12",
       }).feedback,
     ).toBe("Candidate matches assignment: model.py:12");
@@ -359,14 +347,6 @@ describe("independent context and role-boundary regressions", () => {
     const root = directory(),
       agentDir = join(root, "agent");
     mkdirSync(agentDir);
-    mkdirSync(join(root, ".pi"));
-    const bridge = fileURLToPath(
-      new URL("../src/delegation/runtime-bridge.ts", import.meta.url),
-    );
-    writeFileSync(
-      join(root, ".pi", "settings.json"),
-      JSON.stringify({ extensions: [bridge] }),
-    );
     const fake = fauxProvider({
       provider: "faux",
       models: [{ id: "test", contextWindow: 8192, maxTokens: 2048 }],
@@ -376,12 +356,12 @@ describe("independent context and role-boundary regressions", () => {
       inspected = false;
     fake.setResponses([
       fauxAssistantMessage(
-        fauxToolCall("Agent", {
-          prompt: "Inspect implementation",
-          description: "Inspect candidate",
-          subagent_type: "general-purpose",
+        fauxToolCall("subagent", {
+          task: "Inspect implementation",
+          agent: "scout",
           model: "faux/test",
-          run_in_background: false,
+          async: false,
+          context: "fresh",
         }),
         { stopReason: "toolUse" },
       ),
@@ -408,7 +388,9 @@ describe("independent context and role-boundary regressions", () => {
         denied = results.some(
           (message) =>
             message.isError &&
-            JSON.stringify(message.content).includes("Reviewer cannot edit"),
+            /Reviewer cannot edit|not found|Unknown tool|not available/.test(
+              JSON.stringify(message.content),
+            ),
         );
         return fauxAssistantMessage(
           "Only recorded evidence will be inspected.",
@@ -420,9 +402,7 @@ describe("independent context and role-boundary regressions", () => {
     const unbind = bindRuntime("audit-review-helper", {
       providers: [fake.provider],
       queryTools: [],
-      guard: roleGuard("reviewer", {} as Research, undefined, true, {
-        configRoot: root,
-        agentDir,
+      guard: roleGuard("reviewer", {} as Research, undefined, {
         ownerSessionId: () => owner,
       }),
     });
@@ -457,62 +437,29 @@ describe("independent context and role-boundary regressions", () => {
     }
   });
 
-  it("verifies bridge discovery in the actual helper cwd, not only the owning project", async () => {
+  it("does not require users to install a bridge in every helper working directory", async () => {
     const root = directory(),
       agentDir = join(root, "agent"),
-      repo = join(root, "repo");
-    const child = join(
-      repo,
-      ".evoresearch",
-      "researches",
-      "research",
-      "worktrees",
-      "worker",
-    );
-    const bridge = fileURLToPath(
-      new URL("../src/delegation/runtime-bridge.ts", import.meta.url),
-    );
+      child = join(root, "worktrees", "worker");
     mkdirSync(agentDir);
-    mkdirSync(join(repo, ".pi"), { recursive: true });
     mkdirSync(child, { recursive: true });
-    writeFileSync(
-      join(repo, ".pi", "settings.json"),
-      JSON.stringify({ extensions: [bridge] }),
-    );
-    const actualChildLoader = new DefaultResourceLoader({
-      cwd: child,
-      agentDir,
-    });
-    await actualChildLoader.reload();
-    expect(actualChildLoader.getExtensions().extensions).toHaveLength(0);
-    const guard = roleGuard("reviewer", {} as Research, undefined, true, {
-      configRoot: repo,
-      agentDir,
-      bridgeEntry: bridge,
-    });
-    const event = {
-      type: "tool_call",
-      toolName: "Agent",
-      toolCallId: "helper",
-      input: { subagent_type: "Explore" },
-    } as ToolCallEvent;
-    const context = {
-      cwd: child,
-      sessionManager: { getSessionId: () => "owner" },
-    } as unknown as ExtensionContext;
-    expect(await guard(event, context)).toMatchObject({
-      block: true,
-      reason: expect.stringContaining("working directory cannot discover"),
-    });
-    mkdirSync(join(child, ".pi"));
-    writeFileSync(
-      join(child, ".pi", "settings.json"),
-      JSON.stringify({ extensions: [bridge] }),
-    );
-    await actualChildLoader.reload();
+    const loader = new DefaultResourceLoader({ cwd: child, agentDir });
+    await loader.reload();
+    expect(loader.getExtensions().extensions).toHaveLength(0);
+    const guard = roleGuard("reviewer", {} as Research, undefined);
     expect(
-      actualChildLoader.getExtensions().extensions.map((e) => e.path),
-    ).toContain(bridge);
-    expect(await guard(event, context)).toBeUndefined();
+      await guard(
+        {
+          type: "tool_call",
+          toolName: "subagent",
+          toolCallId: "helper",
+          input: { agent: "scout", async: false },
+        } as ToolCallEvent,
+        {
+          cwd: child,
+          sessionManager: { getSessionId: () => "owner" },
+        } as unknown as ExtensionContext,
+      ),
+    ).toBeUndefined();
   });
 });

@@ -8,13 +8,14 @@ Describe the goal, research method, modification scope and evaluation procedure 
 
 ## Install
 
-Requirements: Node.js **22.19+**, pnpm, Git, and Pi with a working model. This package pins Pi **0.85.1** and includes pi-subagents **0.19.0** for research Agents.
+Requirements: Node.js **22.19+**, pnpm, Git, and Pi with a working model. Research starts inside the Pi TUI with `/evoresearch start`; the extension uses the host Pi SDK (tested with **0.85.1**) and reuses your enabled [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) Pi plugin (tested with **0.69.0**). It does not bundle or patch that plugin.
 
 In this checkout:
 
 ```sh
 pnpm install
 pnpm build
+pi install npm:pi-subagents   # Skip if already installed and enabled
 pi install /absolute/path/to/pi-evoresearch
 ```
 
@@ -25,7 +26,7 @@ cd /absolute/path/to/your-project
 pi
 ```
 
-Run `/evoresearch help` to confirm loading. Install the whole package so Pi discovers both the extension and preparation skill. Use the user-level installation shown above: project-only `pi install -l` does not propagate bridge discovery to the Researcher’s working directory. See [installation and debugging](docs/cn/DEVELOPMENT.md) for details and troubleshooting.
+Run `/evoresearch help` to confirm loading. Install the whole package so Pi discovers both the extension and preparation skill. User-level and project-level (`pi install -l`) installation are supported; the runtime explicitly supplies its required bridge to research assistants. See [installation and debugging](docs/cn/DEVELOPMENT.md) for details and troubleshooting.
 
 ## Prepare and start
 
@@ -55,7 +56,9 @@ Each accepted proposal creates a separate Worker. It implements and requests rev
 - **Ordinary Pi:** Esc closes the panel. Use built-in commands such as `/model` and `/reload` there. The Researcher panel supports loaded plugin commands, skills and file completion, but does not embed every built-in command.
 - **Dashboard:** open the command's complete authenticated URL. No Vite command or second terminal is needed. It includes the tree, metric charts, execution details and role conversations. Keep the link private.
 
-See [TUI controls](docs/cn/USAGE.md#3-使用-tui) and [chart/context semantics](docs/cn/UI.md). Closing a panel, browser or detaching leaves research running inside its owning Pi process. **Keep that Pi running.** Exiting it stops its Agents and managed experiments.
+Interactive start opens the research panel automatically. Press Esc to return to ordinary Pi while research continues; use `/evoresearch view` to reopen it.
+
+See [TUI controls](docs/cn/USAGE.md#3-使用-tui) and [chart/context semantics](docs/cn/UI.md). Closing a panel or browser leaves research running inside its owning Pi process. **Keep that Pi running.** Exiting it stops its Agents and managed experiments.
 
 Useful commands:
 
@@ -64,9 +67,9 @@ Useful commands:
 /evoresearch resume               # Resume dispatch, or retry a failed Researcher
 /evoresearch resume research.md   # Apply changed task limits and resume
 /evoresearch compact              # Custom Researcher compaction at a safe boundary
-/evoresearch attach               # List saved Research IDs
-/evoresearch attach <research-id> # Connect or recover the coordinator
-/evoresearch detach               # Disconnect the view
+/evoresearch check research.md    # Validate and reconcile this project; warn about interrupted research
+/evoresearch start research.md    # Choose new / load saved progress; reject an already-running project
+/evoresearch stop                 # Stop roles and managed processes safely; keep Pi open
 ```
 
 Changing limits does not reset spent budget or change the task's objectives, evaluation or baseline. If the Researcher fails, fix the reported cause and use `resume` to create a fresh Researcher after the old one finishes cleanup. Its prior session stays available; Workers keep running. A failed Researcher can be retried even with exhausted budgets; existing pauses stay in effect. Once it is ready, use `resume` again to resume dispatch, or `resume research.md` to apply increased limits and resume. Recovery preserves records and marks interrupted Workers for a Researcher decision; it does not automatically resume training.
@@ -75,6 +78,8 @@ Changing limits does not reset spent budget or change the task's objectives, eva
 
 Research Agents use Pi's credentials and providers. Without a role override, they use the Pi model and thinking defaults frozen at research start; later `/model` changes do not affect the background research. User extensions and skills load for each role, within the [documented integration boundaries](docs/cn/SUBAGENTS.md).
 
+The native `subagent` tool handles ordinary assistants. Only the Researcher receives the bundled `research-explorer`, which investigates implementations and experimental evidence across Workers without editing. Upstream assistants named `worker`, `reviewer` and `researcher` are separate from the framework's population roles; they do not create proposals or formal experiments.
+
 - Global settings: `~/.pi/agent/evoresearch/config.json`.
 - Project settings: `<your-project>/.pi/evoresearch.json`.
 - Field-by-field comments: [examples/evoresearch.config.jsonc](examples/evoresearch.config.jsonc) (documentation only; the loaded files are comment-free JSON).
@@ -82,7 +87,7 @@ Research Agents use Pi's credentials and providers. Without a role override, the
 
 For example, user-level config containing `{"llm":{"max_concurrent_requests":4}}` gives each Research a default limit of four concurrent managed model requests. Project config can override it; Researches do not share a combined limit. Long shell experiments release model slots; unfinished Workers still count toward `max_workers`. CPU/GPU arrangements belong in the task and assignments, not a framework resource allocator. Formal experiments wait in submission order when their concurrency limit is full. The same Bash call waits through admission and completion; execution timeouts start only when the command runs.
 
-`PI_CODING_AGENT_DIR` replaces `~/.pi/agent` when set. `/evoresearch config` shows applied settings; file edits require explicit reload. See [configuration](docs/cn/CONFIGURATION.md) for role overrides and when changes take effect.
+`PI_CODING_AGENT_DIR` replaces `~/.pi/agent` when set. `/evoresearch config` shows applied settings; configuration is fixed when a research is created. File edits apply only to new researches. See [configuration](docs/cn/CONFIGURATION.md) for role overrides and when changes take effect.
 
 ## Results and storage
 
@@ -114,4 +119,4 @@ pnpm dev:fixtures
 
 One command starts disposable demo data and Vite. Open its complete printed URL; frontend edits update automatically, and Ctrl+C closes both services.
 
-See [development commands](docs/cn/DEVELOPMENT.md) and [tests](docs/cn/TESTING.md). Linux/WSL has real process/TUI coverage; macOS needs real-device validation. Windows runs best-effort, with forced-termination cleanup limitations and Job Objects still pending.
+See [development commands](docs/cn/DEVELOPMENT.md) and [tests](docs/cn/TESTING.md). Linux/WSL has real process/TUI coverage; macOS needs real-device validation. Windows automatically uses a Job Object for ProcessGuard descendants when available, falling back to best-effort cleanup with a warning. Windows kernel behavior still needs real-device validation.

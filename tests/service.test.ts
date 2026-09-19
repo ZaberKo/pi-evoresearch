@@ -61,7 +61,7 @@ function research(
     status: "running",
     pause_reason: null,
     worker_launches: 0,
-    researcher_generation: 0,
+    researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "idle",
     api_address: null,
@@ -178,7 +178,7 @@ async function serviceFixture(maxProposals: number | null = null) {
   const service = new ResearchService(db, s.research_id);
   const actor: Actor = {
     role: "researcher",
-    epoch: 0,
+
     token: db.issueToken(s.research_id, "researcher"),
   };
   const source = null;
@@ -1003,18 +1003,18 @@ it("replaces the latest refresh handoff and returns only its path", async () => 
     "refresh_pending",
   );
   expect(f.db.messages(f.s.research_id, true)).toHaveLength(0);
-  expect(
-    f.db.setting(
-      "researcher_refresh:" + f.s.research_id + ":" + (f.actor.epoch! + 1),
-    ),
-  ).toEqual({ source: null });
+  expect(f.db.setting("researcher_context:" + f.s.research_id)).toEqual({
+    request_id: "refresh-1",
+    kind: "refresh",
+    source: null,
+  });
   const replay = await f.service.refresh(handoff, "refresh-1", f.actor);
   expect(replay.result).toEqual(first.result);
   f.db.mutate(f.s.research_id, "next_researcher", (m) => {
-    m.research.researcher_generation++;
+    m.research.researcher_refresh_count++;
     m.research.researcher_status = "running";
   });
-  const successor = { ...f.actor, epoch: f.actor.epoch! + 1 };
+  const successor = { ...f.actor };
   const second = await f.service.refresh(
     "# Latest conclusions",
     "refresh-2",
@@ -1103,11 +1103,11 @@ it("queues a Worker result during refresh for the next Researcher without waitin
   });
 
   f.db.mutate(f.s.research_id, "next_researcher", (m) => {
-    m.research.researcher_generation++;
+    m.research.researcher_refresh_count++;
     m.research.researcher_status = "running";
   });
   expect(f.db.messages(f.s.research_id, true)).toContainEqual(notice);
-  const successor = { ...f.actor, epoch: f.actor.epoch! + 1 };
+  const successor = { ...f.actor };
   f.service.acknowledge(
     [notice.message_id],
     successor,

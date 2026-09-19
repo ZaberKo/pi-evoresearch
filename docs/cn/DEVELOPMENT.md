@@ -12,13 +12,14 @@
 cd /absolute/path/to/pi-evoresearch
 pnpm install
 pnpm build
+pi install npm:pi-subagents   # 已安装并启用则跳过
 pi install /absolute/path/to/pi-evoresearch
 pi list
 ```
 
-Pi 不需要单独开启开发者模式，本地安装直接引用该目录，只安装一次即可。当前完整研究流程需要上述用户级安装，不使用 `-l`：Researcher 和 Subagent 会从各自工作目录发现桥接扩展，仅项目根的 `.pi/settings.json` 安装声明不会传到这些目录。`pi install -l` 可以让外层命令加载，但不能保证内部 Explore 可用。
+Pi 不需要单独开启开发者模式，本地安装直接引用该目录，只安装一次即可。上述命令进行用户级安装；若只在目标项目启用，可在目标项目执行 `pi install -l /absolute/path/to/pi-evoresearch`。运行时通过 pi-subagents 的 required-child-extensions 接口显式传递研究桥接，不再依赖助手的工作目录重新发现本包。
 
-随后在要优化的项目根目录启动 Pi，执行 `/evoresearch help`，并检查 `/skill:prepare-evoresearch` 可以补全。安装本包会带上研究角色需要的 pi-subagents，不要求用户再单独安装一份。
+随后在要优化的项目根目录启动 Pi，执行 `/evoresearch help`，并检查 `/skill:prepare-evoresearch` 可以补全。本包复用 Pi 配置中已启用的 nicobailon/pi-subagents，不自带另一份，也不修改上游。若尚未安装，先执行上面的 `pi install npm:pi-subagents`；当前验证版本为 0.69.0。
 
 若资源缺失：用 `pi list` 检查安装目录、`pi config` 检查资源是否启用，确认构建生成了 `dist/host.js`，查看 Pi 的加载错误。项目安装可能需要按 Pi 提示信任项目。
 
@@ -26,17 +27,17 @@ Pi 不需要单独开启开发者模式，本地安装直接引用该目录，�
 
 ## 命令含义
 
-| 命令                                     | 做什么                                                                     |
-| ---------------------------------------- | -------------------------------------------------------------------------- |
-| `pnpm install`                           | 安装依赖；已有锁文件的可复现安装用 `--frozen-lockfile`                     |
-| `pnpm build:runtime`                     | 编译扩展后端 TypeScript，并复制英文角色 prompt；执行一次后结束，不监控文件 |
-| `pnpm build:web`                         | 构建浏览器页面到 `dist/web`；执行一次后结束                                |
-| `pnpm build`                             | 顺序构建 runtime 和 web                                                    |
-| `pnpm dev:fixtures`                      | 同时启动临时演示 API 和 Vite，脱离 Pi 开发网页，不调用模型                 |
-| `pnpm dev:web`                           | 仅启动 Vite，用于连接已有研究 API                                          |
-| `pnpm check`                             | 检查运行时与网页 TypeScript                                                |
-| `pnpm test` / `test:ui` / `test:browser` | 核心、图表单元、浏览器测试；范围见[测试](TESTING.md)                       |
-| `pnpm check:pack`                        | 构建打包并在干净 pnpm 项目验证安装与资源发现                               |
+| 命令                                     | 做什么                                                                                                          |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `pnpm install`                           | 安装依赖；已有锁文件的可复现安装用 `--frozen-lockfile`                                                          |
+| `pnpm build:runtime`                     | 编译扩展后端 TypeScript，并复制英文角色 prompt、内部 Markdown 消息模板和 Agent 定义；执行一次后结束，不监控文件 |
+| `pnpm build:web`                         | 构建浏览器页面到 `dist/web`；执行一次后结束                                                                     |
+| `pnpm build`                             | 顺序构建 runtime 和 web                                                                                         |
+| `pnpm dev:fixtures`                      | 同时启动临时演示 API 和 Vite，脱离 Pi 开发网页，不调用模型                                                      |
+| `pnpm dev:web`                           | 仅启动 Vite，用于连接已有研究 API                                                                               |
+| `pnpm check`                             | 检查运行时与网页 TypeScript                                                                                     |
+| `pnpm test` / `test:ui` / `test:browser` | 核心、图表单元、浏览器测试；范围见[测试](TESTING.md)                                                            |
+| `pnpm check:pack`                        | 构建打包并在干净 pnpm 项目验证安装与资源发现                                                                    |
 
 命令名中的 `:runtime`、`:web` 只是 scripts 的命名，分别表示 Pi 中运行的部分和浏览器部分。
 
@@ -50,13 +51,13 @@ pnpm check
 pnpm build
 ```
 
-退出 Pi 会中断它持有的研究。重启后用 `/evoresearch attach` 找到 ID，再 attach；恢复不会自动续跑已中断训练。
+退出 Pi 会中断它持有的研究。重启后用 `/evoresearch start <task.md>`，检查提醒后选择加载旧进度；恢复不会自动续跑已中断训练。
 
 入口 `extensions/evoresearch.ts` 导入编译后的 `dist/host.js`。`/reload` 不会编译，也不能替换已在运行的 Supervisor 或保证清除 ESM 缓存；它不是 runtime 热升级。不要在重要实验运行中替换运行时代码。
 
 仅改网页时，运行 `pnpm build:web`，刷新已由 `/evoresearch dashboard` 打开的浏览器即可；不用重新安装或启动 Vite。开发网页的自动更新则用下节命令。
 
-连续编译 TypeScript 可用 `pnpm exec tsc -p tsconfig.build.json --watch`；它不复制 Markdown prompt，改 prompt 后仍需 `pnpm build:runtime`。单入口排错可用 `pi -e /absolute/path/to/pi-evoresearch/extensions/evoresearch.ts`，但完整 skill 和桥接资源发现应以包安装验证。
+连续编译 TypeScript 可用 `pnpm exec tsc -p tsconfig.build.json --watch`；它不复制 Markdown prompt/模板/Agent 定义，改这些文件后仍需 `pnpm build:runtime`。单入口排错可用 `pi -e /absolute/path/to/pi-evoresearch/extensions/evoresearch.ts`，但完整 skill 资源发现应以包安装验证。
 
 ## 网页调试
 
@@ -81,7 +82,7 @@ Vite 代理 `/api` 到 Supervisor；生产使用时 HTTP 服务直接提供预�
 
 ## 断点与依赖
 
-可在目标项目目录用 Node inspector 启动项目固定版本的 Pi：
+可在目标项目目录用 Node inspector 启动开发依赖中的 Pi：
 
 ```sh
 node --inspect-brk=127.0.0.1:9229 /absolute/path/to/pi-evoresearch/node_modules/@earendil-works/pi-coding-agent/dist/cli.js
@@ -89,10 +90,18 @@ node --inspect-brk=127.0.0.1:9229 /absolute/path/to/pi-evoresearch/node_modules/
 
 编辑器通过 Node Attach 连接 9229，继续运行；构建包含 source map，可在 `src` 设置断点。普通开发无需 inspector。
 
-项目锁定 Pi 0.85.1 和 pi-subagents 0.19.0；全局 Pi 可独立更新。分别用 `pnpm exec pi --version` 和 `pi --version` 查看。更新依赖需保留精确版本和锁文件，并运行[测试](TESTING.md)中的集成检查；用户其他项目的插件配置不随本包变更。
+依赖声明使用版本范围，精确解析版本由 `pnpm-lock.yaml` 管理。当前锁文件用于验证 Pi 0.85.1 和 [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) 0.69.0。更新依赖后需更新锁文件，并运行[测试](TESTING.md)中的集成检查。分别用 `pnpm exec pi --version` 和 `pi --version` 查看开发 Pi 与全局 Pi。
+
+Pi 核心包和 TypeBox 声明为可选 peer dependencies，运行时由宿主 Pi 提供。这里的 optional 用于阻止包管理器自动补装另一套 SDK，并不表示扩展可以脱离 Pi 运行。开发依赖另行安装这些包，供 TypeScript 和 tests 使用，不随发行包安装。研究只从 Pi 内启动，不提供独立研究 CLI。
+
+扩展入口通过 Pi 官方加载器取得宿主模块，再交给编译后的运行时及角色各自的 pi-subagents 加载器；后台助手桥接也使用同一入口。代码见 [extensions/runtime.ts](../../extensions/runtime.ts)。这保证整个加载链路使用宿主 SDK，而不是仅入口复用、内部又解析到插件自己的另一份 SDK。
+
+`pi-subagents` 仅列为开发依赖，供自动化测试显式加载原版插件。发行包既不依赖它自动安装，也不 bundled；不需要 pnpm 补丁或特殊 nodeLinker。`pnpm check:pack` 分别在隔离目录安装本包、Pi 宿主和 pi-subagents，验证本包没有安装 Pi 副本、宿主加载、资源发现和真实前后台助手调用。Pi 当前没有声明式的插件依赖自动安装机制，所需插件由用户通过 `pi install` 安装并启用。
 
 `web/` 是内部 pnpm 子项目，共用根锁文件；`tmp/` 中的参考仓库不进入 workspace 或发行包。
 
 ## 平台
 
-Linux/WSL 已有真实 shell 和 PTY 测试。macOS 有进程看护实现，仍需真机验证。Windows 使用 Pi 可发现的 Git Bash/配置 shell，以及 PowerShell 进程身份检查，退出尝试 `taskkill /T /F`。允许 best-effort 运行；强杀和逃离的后代可能残留，Job Objects 与 Windows 真机验证尚未完成。
+Linux/WSL 已有真实 shell 和 PTY 测试。macOS 有进程看护实现，仍需真机验证。Windows 使用 Pi 可发现的 Git Bash/配置 shell，以及 PowerShell 进程身份检查。ProcessGuard 在启动命令前通过可选依赖 Koffi 调用 Windows API，把自身加入启用 `KILL_ON_JOB_CLOSE` 的 Job Object；命令及其后代继承 Job 归属。辅助进程退出或被强杀后，Windows 关闭它持有的唯一 Job 句柄，终止其中剩余进程。
+
+平台分支自动选择，无需用户配置。原生依赖缺失或 Job 注册失败时，向宿主发出 warning，继续使用 best-effort `taskkill /T /F`；单条命令取消仍使用该终止路径。该 Job 只覆盖 ProcessGuard 启动的 Windows 进程，不覆盖插件自行创建的进程或 WSL 内部 Linux 进程。Windows 内核行为尚需真机验证；已提供只在 Windows 执行的集成测试。

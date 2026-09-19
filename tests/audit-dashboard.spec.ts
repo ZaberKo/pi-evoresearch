@@ -38,7 +38,7 @@ async function fixture() {
     created_at: Date.now(),
     state_version: 0,
     worker_launches: 0,
-    researcher_generation: 1,
+    researcher_refresh_count: 1,
     researcher_session: null,
     researcher_status: "idle",
     limits,

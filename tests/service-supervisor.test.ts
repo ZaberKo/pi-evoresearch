@@ -66,7 +66,7 @@ function research(
     status: "running",
     pause_reason: null,
     worker_launches: 0,
-    researcher_generation: 0,
+    researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "idle",
     api_address: null,
@@ -183,7 +183,7 @@ async function serviceFixture(maxProposals: number | null = null) {
   const service = new ResearchService(db, s.research_id);
   const actor: Actor = {
     role: "researcher",
-    epoch: 0,
+
     token: db.issueToken(s.research_id, "researcher"),
   };
   const source = null;
@@ -258,7 +258,7 @@ async function bindWorker(f: Awaited<ReturnType<typeof serviceFixture>>) {
   const actor: Actor = {
     role: "worker",
     worker_id: f.w.worker_id,
-    epoch: 0,
+
     token: f.w.runner_token,
     nonce: "worker-nonce",
   };
@@ -267,7 +267,7 @@ async function bindWorker(f: Awaited<ReturnType<typeof serviceFixture>>) {
     worker_id: f.w.worker_id,
     nonce: actor.nonce!,
     token: actor.token,
-    epoch: 0,
+
     pid: process.pid,
     start: await processIdentity(process.pid),
     launched_at: Date.now(),
@@ -379,7 +379,7 @@ describe("Supervisor runner recovery and authorization", () => {
       actor: Actor = {
         role: "reviewer",
         worker_id: f.w.worker_id,
-        epoch: 0,
+
         token,
         nonce: "review-nonce",
       };
@@ -389,7 +389,7 @@ describe("Supervisor runner recovery and authorization", () => {
       request_id: "request",
       token,
       nonce: actor.nonce!,
-      epoch: 0,
+
       pid: process.pid,
       start: await processIdentity(process.pid),
       launched_at: Date.now(),
@@ -522,7 +522,7 @@ describe("Supervisor runner recovery and authorization", () => {
     ).rejects.toThrow("cancelled");
     expect(f.db.evaluations(f.s.research_id)).toEqual([]);
   });
-  it("rebuilds an unclean Researcher session with a new epoch while live Workers remain untouched", async () => {
+  it("preserves an interrupted Researcher without automatically rebuilding it or counting a refresh", async () => {
     const f = await serviceFixture(),
       workerActor = await bindWorker(f),
       supervisor = new Supervisor(f.db, f.s.research_id);
@@ -541,7 +541,7 @@ describe("Supervisor runner recovery and authorization", () => {
       role: "researcher",
       token: f.actor.token,
       nonce: "researcher-old",
-      epoch: 0,
+
       pid: 999999999,
       start: "gone",
       launched_at: Date.now(),
@@ -559,27 +559,19 @@ describe("Supervisor runner recovery and authorization", () => {
     const before = f.db.worker(f.s.research_id, f.w.worker_id);
     await internal.schedule();
     const after = f.service.research();
-    expect(after.researcher_generation).toBe(1);
-    expect(after.researcher_session).toBeNull();
+    expect(after.researcher_refresh_count).toBe(0);
+    expect(after.researcher_session).toEqual(source);
+    expect(after.researcher_status).toBe("failed");
     expect(after.status).toBe("pausing");
-    expect(launches).toEqual(["researcher"]);
+    expect(launches).toEqual([]);
     expect(f.db.worker(f.s.research_id, f.w.worker_id)).toEqual(before);
-    expect(
-      f.db.setting<{ old_session: typeof source }>(
-        "researcher_recovery:" + f.s.research_id + ":1",
-      )?.old_session,
-    ).toEqual(source);
     expect(
       f.db
         .messages(f.s.research_id)
-        .some(
-          (m) =>
-            m.kind === "researcher_recovered" &&
-            m.text.includes(source.file_path),
-        ),
-    ).toBe(true);
+        .some((m) => m.kind === "researcher_recovered"),
+    ).toBe(false);
   });
-  it("rebuilds a persisted Researcher when its nonce is no longer owned even if the recorded PID is live", async () => {
+  it("does not restart a missing Researcher even when its recorded PID is still alive", async () => {
     const f = await serviceFixture();
     await bindWorker(f);
     const supervisor = new Supervisor(f.db, f.s.research_id);
@@ -597,7 +589,7 @@ describe("Supervisor runner recovery and authorization", () => {
       role: "researcher",
       token: f.actor.token,
       nonce: "researcher-live",
-      epoch: 0,
+
       pid: process.pid,
       start: await processIdentity(process.pid),
       launched_at: Date.now(),
@@ -611,14 +603,10 @@ describe("Supervisor runner recovery and authorization", () => {
       launches.push(role);
     };
     await internal.schedule();
-    expect(launches).toEqual(["researcher"]);
-    expect(f.service.research().researcher_generation).toBe(1);
-    expect(f.service.research().researcher_session).toBeNull();
-    expect(
-      f.db.setting<{ old_session: typeof source }>(
-        "researcher_recovery:" + f.s.research_id + ":1",
-      )?.old_session,
-    ).toEqual(source);
+    expect(launches).toEqual([]);
+    expect(f.service.research().researcher_refresh_count).toBe(0);
+    expect(f.service.research().researcher_session).toEqual(source);
+    expect(f.service.research().researcher_status).toBe("failed");
   });
   it("records a verified native session watermark and rejects another worktree header", async () => {
     const f = await serviceFixture(),

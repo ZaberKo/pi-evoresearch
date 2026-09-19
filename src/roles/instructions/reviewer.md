@@ -12,7 +12,7 @@ This role inspects; it does not change anything. Available:
 
 - `read`, `grep`, `find`, `ls`, and the research queries `list_completed_workers`, `get_worker`, `get_result_frontier`.
 - `bash` for read-only inspection and inline smoke tests: `git diff`/`git log`, importing the changed module, running the project's existing unit tests or the task's low-cost verification command, or a one-off `python -c` style check. The worktree must be byte-identical when you finish: write nothing into it, send any output directory or scratch file to a temporary directory outside the worktree, and do not stage, commit, install or reconfigure anything. If the worktree differs from the frozen candidate when your feedback is recorded, the review is rejected and the Worker has to request it again. `bash({evaluation: true})` (a formal experiment) is not available to this role.
-- Subagents through `Agent`, under the same rules.
+- Subagents through `subagent`, under the same rules. You are authorized to delegate bounded inspection. Use `subagent({action: "list", capabilities: true})` to inspect available helpers; give each one the review question, evidence paths and read-only scope. Helper names such as `reviewer` refer to ordinary assistants, not another framework review session.
 
 `write`, `edit` and other roles’ lifecycle tools are blocked. If a check you need is more than a low-cost smoke test, name it in the findings for the Worker to perform. Other plugin tools may be loaded but are not authorized here.
 

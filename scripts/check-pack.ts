@@ -1,8 +1,18 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, rm, readdir, mkdir, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  rm,
+  readdir,
+  mkdir,
+  writeFile,
+  readFile,
+  realpath,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createJiti } from "jiti";
 const exec = promisify(execFile);
 const directory = await mkdtemp(join(tmpdir(), "evoresearch-pack-"));
 try {
@@ -19,20 +29,29 @@ try {
     })
   ).stdout.split("\n");
   for (const required of [
-    "package/dist/cli.js",
+    "package/extensions/runtime.ts",
+    "package/dist/pi/host-modules.js",
     "package/dist/evaluation/baseline.js",
     "package/dist/task/spec.js",
     "package/dist/host.js",
     "package/dist/store/schema.js",
     "package/dist/store/bootstrap.js",
     "package/dist/runner/main.js",
-    ...["researcher", "worker", "reviewer", "subagent"].map(
+    ...["researcher", "worker", "reviewer"].map(
       (role) => "package/dist/roles/instructions/" + role + ".md",
     ),
+    "package/dist/roles/agents/research-explorer.md",
+    ...(await readdir(new URL("../src/roles/templates/", import.meta.url)))
+      .filter((name) => name.endsWith(".md"))
+      .map((name) => "package/dist/roles/templates/" + name),
     "package/dist/supervisor/main.js",
     "package/dist/supervisor/embedded.js",
+    "package/dist/supervisor/lifecycle.js",
+    "package/dist/supervisor/project.js",
+    "package/dist/supervisor/researcher-context.js",
     "package/dist/resources/process-guard.js",
     "package/dist/resources/process-guard-main.js",
+    "package/dist/resources/windows-job.js",
     "package/dist/web/index.html",
     "package/extensions/evoresearch.ts",
     "package/examples/domain-preparation-guide/pytorch-training-optimization.md",
@@ -44,6 +63,8 @@ try {
   ])
     if (!entries.includes(required))
       throw new Error("Missing packed runtime resource: " + required);
+  if (entries.includes("package/dist/roles/instructions/subagent.md"))
+    throw new Error("Removed generic Subagent prompt leaked into the package");
   if (
     entries.some((path) => /^package\/(tmp|web|tests|src|\.git)\//.test(path))
   )
@@ -57,8 +78,46 @@ try {
       ])
     ).stdout,
   );
-  if (manifest.dependencies?.["@tintinweb/pi-subagents"] !== "0.19.0")
-    throw new Error("Subagents dependency is not pinned");
+  if (
+    manifest.dependencies?.["pi-subagents"] ||
+    manifest.bundledDependencies?.includes("pi-subagents") ||
+    manifest.pnpm?.patchedDependencies
+  )
+    throw new Error(
+      "The release must reuse an independently installed pi-subagents, without bundling or patches",
+    );
+  if (
+    entries.some(
+      (path) =>
+        path.startsWith("package/patches/") ||
+        path.startsWith("package/node_modules/pi-subagents/"),
+    )
+  )
+    throw new Error("An upstream copy or patch leaked into the package");
+  if (manifest.dependencies?.["@tintinweb/pi-subagents"])
+    throw new Error(
+      "The replaced Subagents implementation remains a dependency",
+    );
+  if (manifest.bin || entries.includes("package/dist/cli.js"))
+    throw new Error("A standalone research CLI leaked into the package");
+  const core = [
+    "@earendil-works/pi-coding-agent",
+    "@earendil-works/pi-ai",
+    "@earendil-works/pi-agent-core",
+    "@earendil-works/pi-tui",
+    "typebox",
+  ];
+  for (const name of core) {
+    if (
+      manifest.dependencies?.[name] ||
+      manifest.peerDependencies?.[name] !== "*" ||
+      !manifest.peerDependenciesMeta?.[name]?.optional
+    )
+      throw new Error(
+        "Core module must be supplied by Pi without automatic peer installation: " +
+          name,
+      );
+  }
   const consumer = join(directory, "consumer");
   await mkdir(consumer);
   await writeFile(
@@ -79,46 +138,167 @@ try {
     cwd: consumer,
     maxBuffer: 4 * 1024 * 1024,
   });
-  const probe = join(
-    consumer,
-    "node_modules",
-    "pi-evoresearch",
-    ".verify-package.mjs",
+  // Install the plugin in a separate Pi package location, without Pi peer
+  // dependencies. This cannot accidentally resolve via the consumer package.
+  const plugin = join(directory, "installed-pi-plugin");
+  await mkdir(plugin);
+  await writeFile(
+    join(plugin, "package.json"),
+    JSON.stringify({
+      private: true,
+      dependencies: {
+        "pi-subagents": manifest.devDependencies["pi-subagents"],
+      },
+    }),
   );
+  await exec(
+    "pnpm",
+    [
+      "install",
+      "--ignore-scripts",
+      "--prefer-offline",
+      "--config.auto-install-peers=false",
+    ],
+    { cwd: plugin, maxBuffer: 4 * 1024 * 1024 },
+  );
+  const installedSubagents = join(plugin, "node_modules", "pi-subagents");
+  const host = join(directory, "pi-host");
+  await mkdir(host);
+  const resolver = createJiti(import.meta.url);
+  const hostDependencies: Record<string, string> = {};
+  // Test the versions resolved by this checkout's pnpm lock, without hard-coded pins.
+  for (const name of core) {
+    let root = dirname(fileURLToPath(resolver.esmResolve(name)));
+    while (true) {
+      try {
+        const pkg = JSON.parse(
+          await readFile(join(root, "package.json"), "utf8"),
+        );
+        if (pkg.name === name) {
+          hostDependencies[name] = pkg.version;
+          break;
+        }
+      } catch {
+        /* Find this installed package's manifest. */
+      }
+      const parent = dirname(root);
+      if (parent === root)
+        throw new Error("Cannot find installed core manifest: " + name);
+      root = parent;
+    }
+  }
+  await writeFile(
+    join(host, "package.json"),
+    JSON.stringify({
+      private: true,
+      type: "module",
+      dependencies: hostDependencies,
+    }),
+  );
+  await exec("pnpm", ["install", "--ignore-scripts", "--prefer-offline"], {
+    cwd: host,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  const packageRoot = await realpath(
+    join(consumer, "node_modules", "pi-evoresearch"),
+  );
+  // The extension must not be able to find a local Pi peer, including through
+  // pnpm's internal dependency layout. Runtime tests below enter via Pi instead.
+  const noPeersProbe = join(packageRoot, ".verify-no-peers.mjs");
+  await writeFile(
+    noPeersProbe,
+    `import assert from "node:assert/strict"; for (const name of ${JSON.stringify(core)}) assert.throws(() => import.meta.resolve(name), /Cannot find package/);`,
+  );
+  await exec(process.execPath, [noPeersProbe], { cwd: consumer });
+  const probe = join(host, "probe-extension.ts");
   await writeFile(
     probe,
     `
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { readFile, realpath } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-await import("pi-evoresearch");
-const entry = import.meta.resolve("pi-evoresearch");
-const packageRoot = dirname(dirname(fileURLToPath(entry)));
-const { Store } = await import(new URL("./store/index.js", entry));
+import { runtimeLoader } from ${JSON.stringify(join(packageRoot, "extensions/runtime.ts"))};
+import { AgentSession, ModelRuntime, SettingsManager, DefaultResourceLoader } from "@earendil-works/pi-coding-agent";
+import { fauxProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+export default function(pi) {
+  pi.registerCommand("package-probe", {description: "Verify installed package", handler: async () => {
+const load = await runtimeLoader();
+const packageRoot = ${JSON.stringify(packageRoot)};
+const entry = pathToFileURL(join(packageRoot, "dist/index.js"));
+const { Store } = await load.import(new URL("./store/index.js", entry).href);
 const store = new Store(join(process.cwd(), "probe.sqlite"));
 store.setSetting("package_probe", { ok: true });
 assert.deepEqual(store.setting("package_probe"), { ok: true });
 store.close();
-const { roleInstructions } = await import(new URL("./roles/prompts.js", entry));
+const { roleInstructions } = await load.import(new URL("./roles/prompts.js", entry).href);
 for (const role of ["researcher", "worker", "reviewer"])
   assert.ok(new RegExp("^# " + role + "$", "im").test(roleInstructions(role)), "Missing installed role prompt: " + role);
-assert.ok(roleInstructions("subagent").includes("list_completed_workers"), "Missing installed subagent instructions");
-const { parseResearchSpec } = await import(new URL("./task/spec.js", entry));
+const { promptTemplate } = await load.import(new URL("./roles/templates.js", entry).href);
+assert.ok(promptTemplate("worker-report", {notification: "done", report: "# evidence"}).includes("# evidence"), "Missing installed message templates");
+assert.ok((await readFile(join(packageRoot, "dist/roles/agents/research-explorer.md"), "utf8")).includes("name: research-explorer"), "Missing research explorer definition");
+const { parseResearchSpec } = await load.import(new URL("./task/spec.js", entry).href);
 const researchSpecFile = join(packageRoot, "skills/prepare-evoresearch/assets/research_spec_example.json");
 assert.equal(parseResearchSpec(await readFile(researchSpecFile, "utf8"), researchSpecFile).primary[1].direction, "min");
-const require = createRequire(entry);
-assert.equal(require("@tintinweb/pi-subagents/package.json").version, "0.19.0");
+const subagentsRoot = ${JSON.stringify(installedSubagents)};
+const subagentsManifest = JSON.parse(await readFile(join(subagentsRoot, "package.json"), "utf8"));
+assert.equal(subagentsManifest.name, "pi-subagents");
+assert.equal(subagentsManifest.repository.url, "git+https://github.com/nicobailon/pi-subagents.git");
+const { discoverResearchResources } = await load.import(new URL("./pi/resources.js", entry).href);
+const { createResearchSession } = await load.import(new URL("./pi/session.js", entry).href);
+const { mergeConfig } = await load.import(new URL("./config/index.js", entry).href);
+const agentDir = join(process.cwd(), "isolated-pi-agent");
+await mkdir(agentDir, {recursive: true});
+await assert.rejects(discoverResearchResources({configRoot: process.cwd(), agentDir, persistedSettings: SettingsManager.inMemory({})}), /pi install npm:pi-subagents/);
+await writeFile(join(agentDir, "settings.json"), JSON.stringify({packages: [subagentsRoot]}));
+const { bindRuntime, withRuntimeScope } = await load.import(new URL("./delegation/runtime-bridge.js", entry).href);
+const { AssistantActivity } = await load.import(new URL("./delegation/activity.js", entry).href);
+for (const background of [false, true]) {
+  let childCalled = false, queryCalls = 0, launched = false;
+  const fake = fauxProvider({provider: "pack-probe", models: [{id: "test"}], tokensPerSecond: Infinity});
+  fake.setResponses(Array.from({length: 12}, () => context => {
+    if (context.systemPrompt?.includes("You investigate research questions for the Researcher")) {
+      childCalled = true;
+      return fauxAssistantMessage(queryCalls ? "independently installed child completed" : [fauxToolCall("get_worker", {})]);
+    }
+    if (!launched) {
+      launched = true;
+      return fauxAssistantMessage([fauxToolCall("subagent", {agent: "research-explorer", task: "Inspect the assigned files.", async: background, mission: false})]);
+    }
+    return fauxAssistantMessage("parent completed");
+  }));
+  const runtime = await ModelRuntime.create({modelsPath: null, authPath: join(agentDir, "auth.json"), refreshOnCreate: false});
+  runtime.registerNativeProvider(fake.provider);
+  const config = mergeConfig().effective;
+  config.roles.researcher = {model: "pack-probe/test", thinking: "off"};
+  const scope = "pack-probe-" + background;
+  const unbind = bindRuntime(scope, {providers: [fake.provider], queryTools: ["get_worker", "list_completed_workers", "get_result_frontier"].map(name => ({
+    name, label: name, description: "Package probe query", parameters: {type: "object", properties: {}},
+    async execute() {queryCalls++; return {content: [{type: "text", text: "package evidence"}], details: {}};}
+  }))});
+  let manager;
+  const activity = new AssistantActivity(() => manager);
+  const handle = await withRuntimeScope(scope, () => createResearchSession({role: "researcher", cwd: process.cwd(), configRoot: process.cwd(), agentDir, config, task: {}, initialPrompt: "", modelRuntime: runtime, activity}));
+  assert.ok(handle.session instanceof AgentSession, "Research must use the host Pi AgentSession class");
+  manager = handle.manager;
+  try {
+    let output = "";
+    handle.session.subscribe(event => {if (event.type === "tool_execution_end") output += JSON.stringify(event.result);});
+    await handle.session.prompt("Delegate an inspection.");
+    const deadline = performance.now() + 20000;
+    while ((!queryCalls || !activity.ready(handle.session.isIdle)) && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.ok(childCalled && queryCalls > 0, "Installed child must use the owner bridge (background=" + background + "): " + output);
+    assert.ok(activity.ready(handle.session.isIdle), "Child completion must reach the owner");
+    if (background) assert.ok(manager.getBranch().some(e => e.type === "custom_message" && e.customType === "subagent-notify"));
+  } finally {await handle.dispose(); unbind();}
+}
 
-const { DefaultResourceLoader, SettingsManager } = await import("@earendil-works/pi-coding-agent");
 const loader = new DefaultResourceLoader({
   cwd: process.cwd(),
   agentDir: join(process.cwd(), "isolated-pi-agent"),
-  settingsManager: SettingsManager.inMemory({ packages: [packageRoot] }),
+  settingsManager: SettingsManager.inMemory({ packages: [packageRoot, subagentsRoot] }),
   noExtensions: true,
-  noPromptTemplates: true,
   noThemes: true,
 });
 await loader.reload();
@@ -129,23 +309,52 @@ assert.equal(matches.length, 1, "Manifest must expose the preparation skill exac
 assert.equal(await realpath(matches[0].filePath), expected, "Skill must come from the installed package");
 assert.ok(matches[0].description.trim(), "Native skill discovery requires a description");
 assert.equal(diagnostics.filter((item) => item.path && item.path.startsWith(packageRoot)).length, 0, "Packaged skill must have no discovery diagnostics");
+const delegationSkills = skills.filter(skill => skill.name === "pi-subagents");
+assert.equal(delegationSkills.length, 1, "Installed Subagent package must expose its native skill");
+assert.equal(await realpath(delegationSkills[0].filePath), await realpath(join(subagentsRoot, "skills/pi-subagents/SKILL.md")), "Delegation skill must come from the independently installed package");
+assert.ok(loader.getPrompts().prompts.some(prompt => prompt.name === "parallel-research"), "Installed Subagent prompt templates must be discoverable");
 for (const relative of ["assets/research_template.md", "assets/research_spec_example.json", "assets/domain-preparation-guide_template.md"])
   assert.ok((await readFile(join(matches[0].baseDir, relative), "utf8")).trim(), "Missing installed skill resource: " + relative);
+await writeFile(join(process.cwd(), "probe-completed"), "ok");
+  }});
+}
 `,
   );
-  await exec(process.execPath, [probe], {
-    cwd: consumer,
-    maxBuffer: 1024 * 1024,
-  });
-  const help = await exec(
-    join(consumer, "node_modules/.bin/evoresearch"),
-    ["help"],
-    { cwd: consumer },
+  const hostProbe = join(host, "probe.mjs");
+  await writeFile(
+    hostProbe,
+    `
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createAgentSession, DefaultResourceLoader, ModelRuntime, SettingsManager, SessionManager } from "@earendil-works/pi-coding-agent";
+import { fauxProvider } from "@earendil-works/pi-ai";
+const cwd = process.cwd(), agentDir = join(cwd, "host-agent");
+const settings = SettingsManager.inMemory({packages: [${JSON.stringify(packageRoot)}, ${JSON.stringify(installedSubagents)}]});
+const loader = new DefaultResourceLoader({cwd, agentDir, settingsManager: settings, additionalExtensionPaths: [${JSON.stringify(probe)}]});
+await loader.reload();
+assert.deepEqual(loader.getExtensions().errors, []);
+const fake = fauxProvider({provider: "host", models: [{id: "test"}]});
+const runtime = await ModelRuntime.create({modelsPath: null, authPath: join(agentDir, "auth.json"), refreshOnCreate: false});
+runtime.registerNativeProvider(fake.provider);
+const {session} = await createAgentSession({cwd, agentDir, resourceLoader: loader, settingsManager: settings, modelRuntime: runtime, model: fake.getModel(), sessionManager: SessionManager.inMemory(cwd)});
+try {
+  const extensionErrors = [];
+  await session.bindExtensions({onError: error => extensionErrors.push(error)});
+  assert.ok(session.extensionRunner.getRegisteredCommands().some(c => c.name === "evoresearch"), "Installed Pi command must load");
+  await session.prompt("/package-probe");
+  assert.deepEqual(extensionErrors, []);
+  assert.equal(await readFile(join(cwd, "probe-completed"), "utf8"), "ok");
+} finally {await session.extensionRunner?.emit({type: "session_shutdown", reason: "quit"}); session.dispose();}
+`,
   );
-  if (!help.stdout.includes("evoresearch start"))
-    throw new Error("Installed executable is unavailable");
+  await exec(process.execPath, [hostProbe], {
+    cwd: host,
+    maxBuffer: 4 * 1024 * 1024,
+    timeout: 90000,
+  });
   process.stdout.write(
-    "Packed runtime, role prompts, dashboard, extension and skill install in a clean pnpm project; CLI imports, native manifest skill discovery, template resources and pinned subagents resolution pass. Reference repositories are excluded.\n",
+    "Packed extension has no local Pi SDK or standalone CLI. A separate Pi host loads it and runs foreground/background research helpers using host modules, queries and notifications. Skills, templates, SQLite and UI assets are present.\n",
   );
 } finally {
   await rm(directory, { recursive: true, force: true });

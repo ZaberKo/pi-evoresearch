@@ -94,31 +94,41 @@ Pi compact 会追加摘要，旧历史仍在文件中。界面因此能分别展
 
 SQLite 当前记录与对应事件在同一事务提交。Git 提交、文件写入和 SQLite 之间没有一个共同事务。工具失败可能留下已创建文件或报告提交，不能把错误理解为所有磁盘操作都已回滚；根据返回的具体错误修复后重试。Worker 完成通知的批量交付和去重见[上下文设计](CONTEXT.md)。
 
-## 退出与恢复
+## 退出、状态核对和显式加载
 
-一个 Research 同时由一个活 Supervisor 管理，运行在持有它的 Pi 或 CLI 进程中。关面板、浏览器、detach 或 Pi `/reload` 不会停止它；正常退出持有进程会停止派发、取消角色和托管实验，并执行有时间上限的收尾。它不是退出 Pi 后仍独立运行的服务。
+同一 Git 项目同时只允许一个运行中的 Research，包括暂停状态；所有关联 worktree 通过规范化的 Git 公共目录识别为同一个项目。SQLite 的 `project_owner:<Git 公共目录>` 记录项目持有者，Supervisor 启动事务同时校验和登记所有权，避免并发启动绕过前置检查。停止后保留指针供下次核对，确认原进程停止后才允许接管。一个 Research 同时由一个活 Supervisor 管理，运行在持有它的 Pi 进程中。关面板、浏览器或 Pi `/reload` 不停止研究；退出持有进程会停止派发、取消角色和托管实验，并执行有时间上限的收尾。
 
-重新 attach 时：
+`/evoresearch check <task.md>` 只核对该 Git 项目的研究记录，不因此启动 Agent；TUI 提醒已有研究，对未正常收尾的记录显示 warning。`start` 复用这项检查，其他命令不执行旧状态补记。进程 ID 和启动身份仍然对应活进程时保持原状；身份无法确认时也不会假定进程已死。对于确认已停止但缺少完整收尾标记的实例，补齐中断记录，然后再执行用户命令。这一步不要求用户先选择继续研究。
 
-- 有活 owner 时连接已有服务，不由另一个进程重复派发。
-- 没有活 owner 时认领研究，核对保存的状态、请求与外部进程身份，再恢复管理。
-- 已完成结果和未处理 inbox 保留原身份，不重复扣 proposal 预算。
-- 中断 Worker 保留工作区和会话，转为 `needs_decision`；不自动重放未结束工具或重跑实验。
-- 暂停状态、已用预算和研究开始时间保留。attach 本身不等于 resume。
+Supervisor 启动时按现有 `instance_id` 保存运行记录。`/evoresearch stop` 与正常退出 Pi 共用收尾代码，取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态。stop 只停止选定研究，不关闭 Pi，也不阻止随后 start；退出 Pi 则停止该进程持有的全部研究并阻止新启动。stop 完成后清除界面选择。若收尾失败或超时，明确报错，不宣称日志已完整保存。
 
-对未经正常交接就中断的 Researcher，恢复路径增加代数、清空当前会话引用并创建新会话，同时保存旧会话引用并投递恢复说明（代码中的 `researcher_recovered`）。它不重放半截工具交互，也不执行主动 refresh 的旧上下文摘要流程。旧原生会话仍可按说明读取。
+正常收尾逐项登记中断 Worker、实验和日志，取消旧实例的请求与 LLM 占用，最后才写入 `closed` 标记及退出原因（Pi 正常退出为 `normal_exit`，用户 stop 为 `user_stop`）。如果进程消失而没有这个标记，下次核对会记录 `unclean_exit` 和发现时间，不猜测是强杀、崩溃还是断电，也不伪造实际退出时间。中途写入失败不标记收尾完成；后续 check 或 start 可继续补齐，已完成的中断记录不会重复覆盖。
 
-明确标记为失败的 Researcher 不会无限自动重试。修复原因后，用不带文件的 `resume` 或网页的 Retry Researcher 请求重建；重建保留已有暂停和限制。恢复派发、更新预算的具体语义见[命令参考](COMMANDS.md)。
+- 已完成 Worker、结果、会话和未处理 inbox 保留。
+- 未完成 Worker（包括尚未启动的 assignment）转为 `needs_decision`，保留工作区和中断原因，不自动重新执行。
+- 未确认结束的实验保存为 `unknown`，核对进程身份并补登现有日志边界；不能仅凭输出文件推断成功。可能仍存活的实验继续保留不确定状态及相应容量约束。
+- 不恢复实验进程内存、不重放半截工具调用、不自动启动 Researcher。
 
-恢复协调记录不等于恢复训练进程的内存；续算依赖项目本身的 checkpoint 和恢复命令。
+新的 Pi 本身不加载旧研究。`/evoresearch start <task.md>` 在交互界面发现同项目、同任务文件的已停止研究时，提供全新开始或加载某项旧研究的选择：
+
+- **全新开始**：创建独立 `research_id`，冻结当前任务、baseline 和配置，使用干净的上下文；刷新计数从 0 开始，旧研究保持独立。
+- **加载旧研究**：保留原研究身份、已用预算、开始时间和成果，创建新的 Researcher 原生会话。复用 refresh 的共享 summary 构建机制，附上正常退出或未正常收尾的说明，以及需要决策的 Worker 和不确定实验。旧对话仅用于摘要，不复制最近消息、不重放工具交互。原任务和配置不会被当前文件悄悄替换。
+
+不再提供独立 `attach` 命令。首次 `start` 成功后自动选定该 Research，后续操作针对它；Pi `/reload` 保留当前进程中的选择。`start` 发现本项目已有活实例时拒绝重复启动，提示先在持有它的 Pi 中停止，不提供重新连接入口。`view` 只打开已选定研究。加载不自动重新启动旧 Worker，也不解除既有暂停或预算限制。无交互界面的 `start` 在没有活实例时直接创建新研究。
+
+`researcher_refresh_count` 仅统计成功的主动 refresh：新上下文构建成功并登记后增加一次，重复登记不重复增加。失败、尚未完成、加载旧研究、失败重试和退出状态核对都不增加。运行身份由已有 nonce/token 校验，refresh 来源按请求关联，不依赖这个统计值。
+
+运行中的 Researcher 异常结束会保存错误，等待显式重试，不再存在自动 `researcher_recovered` 重建。`resume` 对已失败 Researcher 的处理见[命令参考](COMMANDS.md)。
 
 ## 外部进程与平台
 
 托管 shell/实验通过 ProcessGuard 清理。POSIX 使用进程组和守护机制，尽量在持有进程退出或异常消失后终止关联进程。
 
-Windows 按 best-effort 运行，不以缺少 Job Objects 阻止启动。进程树清理依赖平台终止手段，不能承诺与 POSIX 进程组相同的强制终止保证。
+Windows 自动尝试 Job Object：ProcessGuard 在接受命令前把自身加入 Job，并独占一个不可继承的句柄。命令后代继承 Job 归属，即使原 shell 已退出，也仍在这个 Job 中；辅助进程退出或被强杀后，Windows 根据 `KILL_ON_JOB_CLOSE` 终止剩余成员。Pi 退出而辅助进程仍存活时，由已有的连接断开处理让辅助进程执行清理并退出。单条命令取消仍使用 `taskkill /T /F`，没有按命令分别创建 Job。
 
-这些管理范围不自动覆盖插件自行 spawn 的进程。pi-subagents Workflow 的 shell gate 由上游 `pi.exec()` 执行，不经过本项目 ProcessGuard；宿主被强杀时可能留下 gate 命令。具体限制见[Subagent 集成](SUBAGENTS.md)。
+可选原生依赖缺失或 Job 注册失败时记录 warning，继续 best-effort 运行，不阻止研究启动。该机制不覆盖通过外部服务启动的进程、WSL 内部进程或未归入 Job 的其他进程，也未完成 Windows 真机验证，不能承诺任意进程树的强制终止保证。
+
+这些管理范围不自动覆盖插件自行 spawn 的进程。nicobailon/pi-subagents 的后台助手有自己的 runner 和终止流程；助手执行的项目命令、第三方扩展或自行分离的后代，不因此获得本项目 ProcessGuard 的完整清理保证。宿主被强杀时不能承诺所有插件进程都已退出。具体集成与限制见[Subagent 集成](SUBAGENTS.md)。
 
 ## 清理与备份
 

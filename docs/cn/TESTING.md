@@ -21,7 +21,7 @@ pnpm check:pack
 | `test`         | 先构建完整项目，再运行核心单元与集成测试                                |
 | `test:ui`      | 网页数据模型、图表与 Markdown 等单元测试                                |
 | `test:browser` | 构建网页后运行 Chromium 交互、认证与重连测试                            |
-| `check:pack`   | 打包后在干净 pnpm 项目安装，验证导入、CLI、Pi 资源发现和角色/skill 资源 |
+| `check:pack`   | 隔离安装发行包、Pi 宿主和 pi-subagents，验证宿主 SDK 复用、Pi 命令与前后台助手 |
 
 针对单项修改可运行 `pnpm exec vitest run tests/result.test.ts`。真实 TUI 测试使用 Python 3，通过 PTY 启动项目依赖中的 Pi CLI，不要求全局安装 Pi；可用 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI。
 
@@ -37,7 +37,7 @@ pnpm check:pack
 | Worker 通知     | 消费时合并、迟到结果下一批、持久确认和恢复去重                                    | [worker-inbox](../../tests/worker-inbox.test.ts)、[runner-lifecycle](../../tests/runner-lifecycle.test.ts)                                                                                                                                                                                      |
 | 数据库与查询    | 当前完整行、递归增量、事务回滚、历史重建、result 筛选与游标、前沿                 | [store](../../tests/store.test.ts)、[changes](../../tests/changes.test.ts)、[queries-history](../../tests/queries-history.test.ts)、[frontier](../../tests/frontier.test.ts)                                                                                                                    |
 | 配置与模型调度  | 冻结默认模型、显式覆盖、Research 独立并发、排队、超时与关闭                       | [config](../../tests/config.test.ts)、[pi-models](../../tests/pi-models.test.ts)、[llm](../../tests/llm.test.ts)、[llm-shutdown](../../tests/llm-shutdown.test.ts)                                                                                                                              |
-| Subagent 与权限 | 真实 Agent/Workflow、辅助任务交付、角色隔离和资源继承                             | [pi-compatibility](../../tests/pi-compatibility.test.ts)、[delegation-activity](../../tests/delegation-activity.test.ts)、[pi-guards](../../tests/pi-guards.test.ts)                                                                                                                            |
+| Subagent 与权限 | 真实 `subagent` 调用、辅助任务交付、角色隔离和资源继承                            | [pi-compatibility](../../tests/pi-compatibility.test.ts)、[delegation-activity](../../tests/delegation-activity.test.ts)、[pi-guards](../../tests/pi-guards.test.ts)                                                                                                                            |
 | 恢复与进程      | owner 认领、请求去重、未闭合会话、取消、强杀后的处理                              | [audit-recovery](../../tests/audit-recovery.test.ts)、[process-guard](../../tests/process-guard.test.ts)、[audit-processes](../../tests/audit-processes.test.ts)                                                                                                                                |
 | TUI 与网页      | 原生输入、按键优先级、历史与保留上下文、完整 Markdown、指标、认证及重连           | [native-pi-tui](../../tests/native-pi-tui.test.ts)、[panel-keybindings](../../tests/panel-keybindings.test.ts)、[MarkdownDocument](../../web/src/MarkdownDocument.test.tsx)、[browser-dashboard](../../tests/browser-dashboard.spec.ts)、[audit-dashboard](../../tests/audit-dashboard.spec.ts) |
 
@@ -47,14 +47,24 @@ pnpm check:pack
 
 纯文档修改应核对工具参数、协议类型、状态顺序和可执行示例，检查相对链接、章节锚点及 Markdown 代码块。不要仅因文档曾描述某项功能，就把它当作代码已支持的证据。
 
-任务/spec 的完整示例应能通过当前解析器；命令示例应与当前 CLI、Pi 注册接口一致。角色上下文以 prompts、session/context 和 runner 的实际构造为准，不能仅根据 system prompt 推测整个请求内容。
+任务/spec 的完整示例应能通过当前解析器；命令示例应与当前 Pi 注册接口一致。角色上下文以 prompts、session/context 和 runner 的实际构造为准，不能仅根据 system prompt 推测整个请求内容。
 
 ## 已知验证边界
 
-- 进程测试主要运行于 Linux/WSL。macOS 有实现和平台分支测试，仍需真机验证；Windows 有模拟分支及 best-effort 测试，尚无 Job Objects 保证。
+- 进程测试主要运行于 Linux/WSL。macOS 有实现和平台分支测试，仍需真机验证；Windows 的 Job Object 注册、失败清理和 warning 有模拟测试。`windows-job-native.test.ts` 仅在 Windows 执行，检查原 shell 退出后残留的后代是否在 ProcessGuard 正常退出或强杀时被终止；Linux 跳过这两项，不能用模拟通过代替 Windows 内核验证。
 - ProcessGuard 管理其启动且仍在管理范围内的程序；逃离进程组、第三方自行 spawn、看护自身被强杀不在完整保证内。
 - 本地 provider/PTY 测试不代表付费模型长期运行，也不证明所有第三方 UI 插件兼容。
 - 没有覆盖真实 GPU/checkpoint 续算、全部崩溃时刻、文件系统损坏、超大数据库/种群或所有外部 SDK 请求。
 - baseline 的文件检查不能证明准备阶段历史命令的退出码；这些需要准备流程的实际验证和证据。
 
 平台与退出边界见[存储与恢复](STORAGE.md)，插件边界见[Subagent 集成](SUBAGENTS.md)。
+
+内部模板的 Markdown 保真见 [prompt-templates.test.ts](../../tests/prompt-templates.test.ts)；真实研究集成测试还检查 Worker 不获得种群查询工具，并在成功 complete 后不产生额外模型轮次。
+
+[pi-resources](../../tests/pi-resources.test.ts) 验证已安装插件的发现、项目资源过滤、禁用状态和重复入口；[subagents-policy](../../tests/subagents-policy.test.ts) 验证原版外部 runner 不被额外拦截，包含 workflow 内实际启动外部 CLI。打包测试在独立目录安装不带 Pi peer dependency 的插件，再从发行包运行真实助手，避免开发目录依赖掩盖加载问题。
+
+## Pi 核心依赖的测试边界
+
+单元测试通过 [setup.ts](../../tests/setup.ts) 显式提供开发依赖中的宿主模块；这不等于验证发布安装。`check:pack` 另行确认发行包没有本地 Pi 核心依赖，且角色会话使用实际宿主的 `AgentSession`，防止本地 node_modules 掩盖加载错误。
+
+[integration.test.ts](../../tests/integration.test.ts) 使用 [research-host.mjs](../../tests/fixtures/research-host.mjs) 建立真实 Pi 会话，经扩展命令系统执行 `/evoresearch start` 及其加载旧进度选择，覆盖模型默认值、Worker/Reviewer 流程、refresh 和中断恢复。这个无界面的宿主仅用于测试；真实 TUI 行为另由 PTY 测试覆盖，包括 start 后的界面操作与 stop 后继续使用 Pi。

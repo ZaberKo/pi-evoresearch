@@ -1,3 +1,5 @@
+import { projectClaim } from "./project.js";
+import { promptTemplate } from "../roles/templates.js";
 import { researchError } from "../research-error.js";
 import { researchTask } from "../task/index.js";
 import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
@@ -34,6 +36,16 @@ import {
 } from "../pi/context.js";
 import { runRole, type RunnerOptions } from "../runner/main.js";
 import type { ResearchSession } from "../pi/session.js";
+import {
+  finishResearchRun,
+  reconcileStoppedResearch,
+  supervisorRunKey,
+  type SupervisorRun,
+} from "./lifecycle.js";
+import {
+  researcherContextKey,
+  type ResearcherContext,
+} from "./researcher-context.js";
 import { ProcessGuard } from "../resources/process-guard.js";
 
 export interface Runtime {
@@ -42,7 +54,7 @@ export interface Runtime {
   request_id?: string;
   nonce: string;
   token: string;
-  epoch: number;
+
   pid: number | null;
   start: string | null;
   launched_at: number;
@@ -75,6 +87,7 @@ export class Supervisor {
   private retired = false;
   private guard?: ProcessGuard;
   private stopDeadline = Infinity;
+  private stopReason: "normal_exit" | "user_stop" = "normal_exit";
   private guardClosing?: Promise<void>;
   /** Handles are local references, never JSONL copies or remote UI proxies. */
   getSession(target = "researcher"): ResearchSession | undefined {
@@ -87,7 +100,8 @@ export class Supervisor {
       );
     })?.session;
   }
-  stop(timeoutMs = 5000): void {
+  stop(timeoutMs = 5000, reason?: "user_stop"): void {
+    if (!this.closing && reason) this.stopReason = reason;
     this.closing = true;
     this.stopDeadline = Math.min(this.stopDeadline, Date.now() + timeoutMs);
     for (const role of this.roles.values()) role.controller.abort();
@@ -138,8 +152,6 @@ export class Supervisor {
     );
     if (!actor.nonce || !match || (!allowDone && match.runtime.done))
       fail("Runner capability or launch nonce is stale", "forbidden");
-    if (actor.role === "researcher" && match.runtime.epoch !== actor.epoch)
-      fail("Runner belongs to a previous Researcher epoch", "stale_epoch");
     return match;
   }
   /** A persisted nonce is live only while this manager owns its role task. */
@@ -177,7 +189,7 @@ export class Supervisor {
       request_id: requestId,
       nonce: id(),
       token,
-      epoch: this.service.research().researcher_generation,
+
       pid: null,
       start: null,
       launched_at: Date.now(),
@@ -600,6 +612,24 @@ export class Supervisor {
           (m) => {
             this.service.verify(actor, [actor.role]);
             this.forActor(actor);
+            if (actor.role === "researcher" && a.context_request_id) {
+              const key = researcherContextKey(this.researchId);
+              const context = this.store.setting<ResearcherContext>(key);
+              if (
+                !context ||
+                context.request_id !== a.context_request_id ||
+                typeof a.session_id !== "string"
+              )
+                fail("Researcher context transition is no longer current");
+              if (!context.applied_session_id) {
+                if (context.kind === "refresh")
+                  m.research.researcher_refresh_count++;
+                this.store.setSetting(key, {
+                  ...context,
+                  applied_session_id: a.session_id,
+                });
+              }
+            }
 
             this.store.setSetting(
               "model:" +
@@ -607,7 +637,7 @@ export class Supervisor {
                 ":" +
                 actor.role +
                 ":" +
-                (workerId ?? actor.epoch),
+                (workerId ?? actor.nonce),
               { model: a.actual_model, thinking: a.actual_thinking },
             );
             return {};
@@ -683,7 +713,7 @@ export class Supervisor {
           fail(
             "request_review cannot run while Worker status is " +
               w.status +
-              " or after a result has been submitted. Finish the current execution first; use get_worker to inspect its state.",
+              " or after a final result has been recorded. If an evaluation is in progress, wait for its bash call to return before requesting review. Closed Workers cannot request another review.",
           );
         for (const item of this.runtimes().filter(
           (item) =>
@@ -693,7 +723,7 @@ export class Supervisor {
         )) {
           if (await this.alive(item.runtime))
             fail(
-              "Review already pending; wait for its result before requesting another review. Use get_worker to inspect review status.",
+              "Review already pending for this Worker. Wait for the existing request_review() call to return its feedback before requesting another review.",
             );
           await this.endReview(
             item.target,
@@ -726,7 +756,7 @@ export class Supervisor {
           )
         )
           fail(
-            "Review already pending; wait for its result before requesting another review. Use get_worker to inspect review status.",
+            "Review already pending for this Worker. Wait for the existing request_review() call to return its feedback before requesting another review.",
           );
         this.store.mutate(this.researchId, "review_requested", (m) => {
           this.forActor(actor);
@@ -744,7 +774,7 @@ export class Supervisor {
             fail(
               "request_review cannot run while Worker status is " +
                 current.status +
-                " or after a result has been submitted. Finish the current execution first; use get_worker to inspect its state.",
+                " or after a final result has been recorded. If an evaluation is in progress, wait for its bash call to return before requesting review. Closed Workers cannot request another review.",
             );
           this.store.saveWorker(m, {
             ...current,
@@ -979,21 +1009,18 @@ export class Supervisor {
       research.researcher_status === "refresh_pending"
     ) {
       this.store.mutate(this.researchId, "researcher_refreshed", (m) => {
-        const refreshKey =
-          "researcher_refresh:" +
-          this.researchId +
-          ":" +
-          (m.research.researcher_generation + 1);
-        if (this.store.setting(refreshKey)) {
+        const key = researcherContextKey(this.researchId);
+        const context = this.store.setting<ResearcherContext>(key);
+        if (context?.kind === "refresh") {
           if (!m.research.researcher_session)
             throw new Error(
               "Refresh requires the final Researcher session reference.",
             );
-          this.store.setSetting(refreshKey, {
+          this.store.setSetting(key, {
+            ...context,
             source: m.research.researcher_session,
           });
         }
-        m.research.researcher_generation++;
         m.research.researcher_session = null;
         m.research.researcher_status = "starting";
         return {};
@@ -1008,68 +1035,20 @@ export class Supervisor {
       research.researcher_status !== "refresh_pending" &&
       research.researcher_status !== "failed"
     ) {
-      // A killed process may leave an unfinished tool interaction. Rebuild a fresh
-      // session from durable research facts rather than replaying or fabricating it.
-      this.store.mutate(this.researchId, "researcher_recovered", (m) => {
-        const oldSession = m.research.researcher_session,
-          oldEpoch = m.research.researcher_generation;
-        m.research.researcher_generation++;
-        m.research.researcher_session = null;
-        m.research.researcher_status = "starting";
-        const source = {
-          old_epoch: oldEpoch,
-          old_session: oldSession,
-          reason:
-            "Researcher session ended without a clean handoff; rebuild context from durable facts and inspect the preserved native session when useful",
-        };
-        this.store.setSetting(
-          "researcher_recovery:" +
-            this.researchId +
-            ":" +
-            m.research.researcher_generation,
-          source,
+      this.store.mutate(this.researchId, "researcher_interrupted", (m) => {
+        m.research.researcher_status = "failed";
+        m.research.last_error = researchError(
+          "researcher",
+          "run",
+          "Researcher stopped without completing its lifecycle. Inspect its saved session before retrying.",
         );
-        this.store.saveMessage(m, {
-          message_id: id(),
-          research_id: this.researchId,
-          role: "researcher",
-          worker_id: null,
-          kind: "researcher_recovered",
-          text:
-            source.reason +
-            (oldSession
-              ? "\nPrevious native session: " +
-                oldSession.file_path +
-                "; leaf " +
-                String(oldSession.leaf_id)
-              : "") +
-            "\nAlready accepted Workers and their budgets remain unchanged.",
-          mode: "queue",
-          created_at: Date.now(),
-          acknowledged_at: null,
-          metadata: {
-            old_epoch: oldEpoch,
-            old_session: oldSession
-              ? {
-                  path: oldSession.file_path,
-                  session_id: oldSession.session_id,
-                  leaf_id: oldSession.leaf_id,
-                }
-              : null,
-          },
-        });
-        return {};
       });
-      this.save("researcher", {
-        ...researcher,
-        done: true,
-        error: "Unclean exit; original native session preserved",
-      });
+      this.save("researcher", { ...researcher, done: true });
     }
     if (
       !live &&
       !researcherFinishing &&
-      this.service.research().researcher_status !== "failed"
+      !["failed", "stopped"].includes(this.service.research().researcher_status)
     )
       await this.launch("researcher");
     for (const item of this.runtimes().filter(
@@ -1158,71 +1137,11 @@ export class Supervisor {
       }
     }
   }
-  private recordInterruption(instance: string): void {
-    if (this.service.research().instance_id !== instance) return;
-    let failure: unknown;
-    try {
-      // Each event records at most one entity of each kind. Separate events
-      // also let recovery see which interruptions were saved before a crash.
-      for (const evaluation of this.store.evaluations(this.researchId)) {
-        if (!["starting", "running"].includes(evaluation.status)) continue;
-        this.store.mutate(this.researchId, "evaluation_interrupted", (m) => {
-          this.store.saveEvaluation(m, {
-            ...evaluation,
-            status: "unknown",
-            error:
-              "Pi exited; verify process termination before accepting results",
-          });
-        });
-      }
-      for (const worker of this.store.workers(this.researchId)) {
-        if (TERMINAL_WORKERS.has(worker.status) || worker.status === "queued")
-          continue;
-        this.store.mutate(this.researchId, "worker_interrupted", (m) => {
-          this.store.saveWorker(m, {
-            ...worker,
-            status: "needs_decision",
-            last_error: {
-              source: "supervisor",
-              operation: "shutdown",
-              occurred_at: new Date().toISOString(),
-              message:
-                "Pi exited; inspect the preserved session and experiment before resuming",
-            },
-          });
-        });
-      }
-    } catch (error) {
-      failure = error;
-      throw error;
-    } finally {
-      this.store.mutate(this.researchId, "supervisor_detached", (m) => {
-        if (m.research.instance_id !== instance) return;
-        this.store.orm
-          .update(requests)
-          .set({ state: "cancelled", ended_at: Date.now() })
-          .where(
-            and(
-              eq(requests.research_id, this.researchId),
-              inArray(requests.state, ["active", "queued"]),
-            ),
-          )
-          .run();
-        if (failure)
-          m.research.last_error = researchError(
-            "supervisor",
-            "shutdown",
-            failure,
-          );
-        m.research.api_address = null;
-        m.research.process_id = null;
-        m.research.process_start_identity = null;
-      });
-    }
-  }
   async run() {
+    await reconcileStoppedResearch(this.store, this.researchId);
     const identity = await processIdentity(process.pid),
       instance = id();
+    const claimProject = await projectClaim(this.store, this.researchId);
     const observed = this.service.research();
     let occupied = false;
     if (observed.process_id) {
@@ -1244,10 +1163,18 @@ export class Supervisor {
         m.research.process_start_identity !== observed.process_start_identity ||
         m.research.instance_id !== observed.instance_id
       )
-        fail("Another Pi instance claimed this research; attach again");
+        fail(
+          "Another Pi instance claimed this research; run /evoresearch start again",
+        );
       if (occupied)
         fail("This research is already owned by a live Pi instance");
       if (this.closing) fail("Research manager was closed before startup");
+      claimProject();
+      this.store.setSetting(supervisorRunKey(this.researchId, instance), {
+        instance_id: instance,
+        state: "running",
+        started_at: new Date().toISOString(),
+      } satisfies SupervisorRun);
       m.research.instance_id = instance;
       m.research.process_id = process.pid;
       m.research.process_start_identity = identity;
@@ -1339,7 +1266,33 @@ export class Supervisor {
             if (timer) clearTimeout(timer);
           }
         }
-        this.recordInterruption(instance);
+        try {
+          await finishResearchRun(
+            this.store,
+            this.researchId,
+            instance,
+            this.stopReason,
+          );
+        } catch (error) {
+          // Release a stopped manager without claiming its records are complete.
+          // The absent closed marker lets the next command retry reconciliation.
+          this.store.mutate(
+            this.researchId,
+            "supervisor_shutdown_failed",
+            (m) => {
+              if (m.research.instance_id !== instance) return;
+              m.research.last_error = researchError(
+                "supervisor",
+                "shutdown",
+                error,
+              );
+              m.research.api_address = null;
+              m.research.process_id = null;
+              m.research.process_start_identity = null;
+            },
+          );
+          throw error;
+        }
       } finally {
         this.retired = true;
         if (server) {

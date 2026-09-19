@@ -57,7 +57,7 @@ function research(
     status: "running",
     pause_reason: null,
     worker_launches: 0,
-    researcher_generation: 0,
+    researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "idle",
     api_address: null,
@@ -189,6 +189,7 @@ describe("SQLite transactions and history", () => {
       "accepted_proposals",
       "state_seq",
       "researcher_epoch",
+      "researcher_generation",
       "launch_defaults",
       "role_models",
     ])

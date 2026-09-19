@@ -1,15 +1,10 @@
+import { existsSync } from "node:fs";
 import { researchTask } from "./task/index.js";
 import type { SessionLogPage } from "./protocol/index.js";
 import { mkdir, realpath, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
-import type {
-  Research,
-  Snapshot,
-  ResolvedConfig,
-  RoleConfig,
-} from "./protocol/index.js";
+import type { Research, Snapshot, RoleConfig } from "./protocol/index.js";
 import { Store } from "./store/index.js";
 import {
   assertBaselineUnchanged,
@@ -20,8 +15,19 @@ import { parseTask, researchDocuments } from "./task/index.js";
 import { resolveConfig, parseConfig } from "./config/index.js";
 import { ensureExclude, git, safePath } from "./git.js";
 import { atomicWrite, id, processIdentity, fail } from "./util.js";
-import { probeChildBridgeDiscovery } from "./delegation/capabilities.js";
 import { ensureOwnedResearch } from "./supervisor/embedded.js";
+import {
+  reconcileStoppedResearch,
+  researchOwnerState,
+  supervisorRunKey,
+  type SupervisorRun,
+} from "./supervisor/lifecycle.js";
+import {
+  researcherContextKey,
+  type ResearcherContext,
+} from "./supervisor/researcher-context.js";
+import { projectIdentity } from "./supervisor/project.js";
+import { promptTemplate } from "./roles/templates.js";
 export interface Connection {
   research: Research;
   address: string;
@@ -33,9 +39,10 @@ export function statePath() {
 export async function checkTask(path: string) {
   const task = await parseTask(resolve(path));
   await resolveConfig(task.repo, getAgentDir());
+  const project = await checkProject(task.repo);
   const baseline = await checkBaseline(task);
   const tooling = await checkTooling(task.repo, baseline.commit);
-  return { ...task, baseline, tooling };
+  return { ...task, baseline, tooling, project };
 }
 export function listResearches(): Research[] {
   const store = new Store(statePath());
@@ -44,6 +51,105 @@ export function listResearches(): Research[] {
   } finally {
     store.close();
   }
+}
+
+/** Check only this Git project; never start a Supervisor or Agent. */
+export async function checkProject(repo: string) {
+  const common = await projectIdentity(repo);
+  if (!existsSync(statePath())) return [];
+  const store = new Store(statePath());
+  const records: {
+    research: Research;
+    owner: "alive" | "stopped" | "unknown";
+    unclean: boolean;
+  }[] = [];
+  try {
+    for (const record of store.researches()) {
+      let identity: string;
+      try {
+        identity = await projectIdentity(researchTask(record).repo);
+      } catch {
+        continue;
+      }
+      if (identity !== common) continue;
+      await reconcileStoppedResearch(store, record.research_id);
+      const research = store.getResearch(record.research_id);
+      const run = research.instance_id
+        ? store.setting<SupervisorRun>(
+            supervisorRunKey(research.research_id, research.instance_id),
+          )
+        : undefined;
+      records.push({
+        research,
+        owner: await researchOwnerState(research),
+        unclean: run?.exit?.reason === "unclean_exit",
+      });
+    }
+    return records.sort(
+      (a, b) => b.research.created_at - a.research.created_at,
+    );
+  } finally {
+    store.close();
+  }
+}
+
+export function prepareResearchReload(store: Store, researchId: string): void {
+  store.mutate(researchId, "research_reload_requested", (m) => {
+    const research = m.research;
+    if (research.process_id !== null)
+      fail("The previous research owner has not been reconciled.");
+    const oldContext = store.setting<ResearcherContext>(
+      researcherContextKey(researchId),
+    );
+    const source = research.researcher_session ?? oldContext?.source ?? null;
+    const run = research.instance_id
+      ? store.setting<SupervisorRun>(
+          supervisorRunKey(researchId, research.instance_id),
+        )
+      : undefined;
+    const notice = promptTemplate("researcher-reloaded", {
+      reason: run?.exit?.reason ?? "no completed shutdown record",
+      recorded_at: run?.exit?.recorded_at ?? "unknown",
+      unclean: !run?.exit || run.exit.reason === "unclean_exit",
+      workers: JSON.stringify(
+        store
+          .workers(researchId)
+          .filter((w) => w.status === "needs_decision")
+          .map((w) => ({
+            worker_id: w.worker_id,
+            description: w.description,
+            assignment: w.assignment.file_path,
+            worktree: w.worktree_path,
+            experiment: w.experiment_path,
+            last_error: w.last_error,
+          })),
+        null,
+        2,
+      ),
+      evaluations: JSON.stringify(
+        store
+          .evaluations(researchId)
+          .filter((e) => e.status === "unknown")
+          .map((e) => ({
+            worker_id: e.worker_id,
+            run_number: e.run_number,
+            output_directory: e.output_directory,
+            error: e.error,
+          })),
+        null,
+        2,
+      ),
+    });
+    store.setSetting(researcherContextKey(researchId), {
+      request_id: id(),
+      kind: "reload",
+      source: source?.leaf_id ? source : null,
+      notice,
+    } satisfies ResearcherContext);
+    research.researcher_session = null;
+    research.researcher_status = "starting";
+    return {};
+  });
 }
 function localAddress(address: string): URL {
   let url: URL;
@@ -101,8 +207,15 @@ async function connect(
   if (!(await running(research))) {
     if (!startIfNeeded)
       fail(
-        "Research is not running. Use /evoresearch attach in Pi or evoresearch attach to resume it.",
+        "Research is not running. Use /evoresearch start <task.md> in Pi to load saved progress.",
       );
+    await reconcileStoppedResearch(store, researchId);
+    research = store.getResearch(researchId);
+    if ((await researchOwnerState(research)) !== "stopped")
+      fail(
+        "The research owner may still be running; cannot start another Supervisor.",
+      );
+    if (research.instance_id) prepareResearchReload(store, researchId);
     await ensureOwnedResearch(store.path, researchId);
     research = store.getResearch(researchId);
     if (!(await running(research)))
@@ -140,13 +253,16 @@ export async function startResearch(
   defaults?: RoleConfig,
 ): Promise<Connection> {
   if (defaults) parseConfig({ roles: { researcher: defaults } });
-  const { baseline, tooling: _tooling, ...task } = await checkTask(path);
-  const entry = fileURLToPath(
-    new URL("../extensions/evoresearch.ts", import.meta.url),
-  );
-  const bridge = await probeChildBridgeDiscovery(task.repo, entry);
-  if (!bridge.available)
-    fail(bridge.reason ?? "Required pi-subagents bridge is not discoverable");
+  const {
+    baseline,
+    tooling: _tooling,
+    project,
+    ...task
+  } = await checkTask(path);
+  if (project.some((record) => record.owner !== "stopped"))
+    fail(
+      "This Git project already has a running research; use /evoresearch start to open it.",
+    );
   await assertBaselineUnchanged(task, baseline.commit);
   // Freeze Pi defaults separately from explicit role choices.
   const readConfig = await resolveConfig(task.repo, getAgentDir());
@@ -177,7 +293,7 @@ export async function startResearch(
     Object.values(readConfig.effective.roles).some((role) => !role.model)
   )
     fail(
-      "No Pi default model is selected. Select a model in Pi before /evoresearch start, save a Pi default for CLI start, or configure each role's model.",
+      "No Pi default model is selected. Select a model in Pi before /evoresearch start, or configure each role's model.",
     );
   const store = new Store(statePath());
   let directory: string | undefined;
@@ -208,7 +324,7 @@ export async function startResearch(
       created_at: Date.now(),
       state_version: 1,
       worker_launches: 0,
-      researcher_generation: 1,
+      researcher_refresh_count: 0,
       researcher_session: null,
       researcher_status: "starting",
       limits: task.limits,
@@ -252,6 +368,8 @@ export async function connectResearch(
       }
       const matches: Research[] = [];
       for (const research of store.researches()) {
+        if (options.startIfNeeded === false && !(await running(research)))
+          continue;
         try {
           if (
             (await realpath(
@@ -347,34 +465,6 @@ export async function command(
 export function dashboardUrl(connection: Connection) {
   localAddress(connection.address);
   return connection.address + "/#token=" + encodeURIComponent(connection.token);
-}
-function administrator(store: Store, connection: Connection) {
-  const capability = store.capability(connection.token);
-  if (
-    capability?.research_id !== connection.research.research_id ||
-    capability.role !== "admin"
-  )
-    fail("An administrator connection is required", "forbidden");
-}
-export async function reloadConfig(connection: Connection) {
-  const store = new Store(statePath());
-  try {
-    administrator(store, connection);
-    const research = store.getResearch(connection.research.research_id);
-    const fromFiles = await resolveConfig(
-      researchTask(research).repo,
-      getAgentDir(),
-    );
-    return store.mutate(research.research_id, "config_reloaded", (m) => {
-      m.research.config = {
-        ...fromFiles,
-        pi_model_defaults: m.research.config.pi_model_defaults,
-      };
-      return m.research.config;
-    });
-  } finally {
-    store.close();
-  }
 }
 export async function resumeResearch(connection: Connection, path?: string) {
   const task = path ? await parseTask(resolve(path)) : undefined;
