@@ -42,7 +42,7 @@ Review the generated files, then run:
 
 `start` automatically checks the baseline branch, clean worktree, committed evidence, schemas and result arithmetic before starting model calls. `/evoresearch check research.md` runs those checks separately without an LLM or experiment. The starting commit and baseline results are frozen for this Research.
 
-Each accepted proposal creates a separate Worker. It implements and requests review, commits approved code, then executes the project's evaluator through Bash. Failed executions can be repaired and retried; changed code needs another review. The Worker commits its validated result and hands the report text to `complete_worker`, which writes and commits `report.md`. The Researcher can immediately build on any completed Worker without waiting for the rest.
+Each accepted proposal creates a separate Worker. It implements, requests review and addresses the feedback, commits its code, then executes the project's evaluator through Bash. Failed executions can be repaired and retried; the Worker is instructed to request another review after changing code. Review provides feedback, not a programmatic approval gate. The Worker commits its validated result and hands the report text to `complete_worker`, which writes and commits `report.md`. The Researcher can build on any completed Worker without waiting for the rest; completion notices are collected when its current work finishes.
 
 ## Watch and guide research
 

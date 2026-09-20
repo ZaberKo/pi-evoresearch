@@ -1,5 +1,5 @@
 import { researchSpecFixture } from "../src/dev/fixture-spec.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   mkdtempSync,
   mkdirSync,
@@ -34,6 +34,7 @@ import { roleGuard } from "../src/runner/guards.js";
 import { parseReviewResult } from "../src/roles/review.js";
 import { assertClosedBranch, reference } from "../src/pi/context.js";
 import { createResearchSession } from "./support/research-session.js";
+import { AssistantActivity } from "../src/delegation/activity.js";
 
 const roots: string[] = [];
 function directory() {
@@ -67,28 +68,25 @@ describe("independent context and role-boundary regressions", () => {
     { worktree: true },
     { action: "schedule.create" },
     { workflow: "run-ci" },
-  ])(
-    "leaves upstream helper options to the plugin: %j",
-    async (input) => {
-      const guard = roleGuard("reviewer", {} as Research, undefined, {
-        ownerSessionId: () => "reviewer-owner",
-      });
-      expect(
-        await guard(
-          {
-            type: "tool_call",
-            toolName: "subagent",
-            toolCallId: "delegate",
-            input,
-          } as ToolCallEvent,
-          {
-            cwd: directory(),
-            sessionManager: { getSessionId: () => "reviewer-owner" },
-          } as unknown as ExtensionContext,
-        ),
-      ).toBeUndefined();
-    },
-  );
+  ])("leaves upstream helper options to the plugin: %j", async (input) => {
+    const guard = roleGuard("reviewer", {} as Research, undefined, {
+      ownerSessionId: () => "reviewer-owner",
+    });
+    expect(
+      await guard(
+        {
+          type: "tool_call",
+          toolName: "subagent",
+          toolCallId: "delegate",
+          input,
+        } as ToolCallEvent,
+        {
+          cwd: directory(),
+          sessionManager: { getSessionId: () => "reviewer-owner" },
+        } as unknown as ExtensionContext,
+      ),
+    ).toBeUndefined();
+  });
   it("requires nonempty Markdown feedback", () => {
     expect(() => parseReviewResult({ feedback: "  " })).toThrow(
       "empty or invalid feedback",
@@ -123,7 +121,12 @@ describe("independent context and role-boundary regressions", () => {
       "without its call",
     );
   });
-  it.each(["manual", "automatic preflight", "manual user input"])(
+  it.each([
+    "manual",
+    "automatic preflight",
+    "manual user input",
+    "manual with background helper",
+  ])(
     "does not run a queued model turn while %s compact rewrites context",
     async (mode) => {
       const root = directory(),
@@ -166,6 +169,8 @@ describe("independent context and role-boundary regressions", () => {
       });
       runtime.registerNativeProvider(fake.provider);
       let release!: () => void, entered!: () => void;
+      let summaryStarted = false;
+      const activity = new AssistantActivity(() => undefined);
       const released = new Promise<void>((resolve) => {
         release = resolve;
       });
@@ -182,7 +187,9 @@ describe("independent context and role-boundary regressions", () => {
         initialPrompt: "Research",
         sessionRef: reference(parent),
         modelRuntime: runtime,
+        activity,
         summarize: async () => {
+          summaryStarted = true;
           entered();
           await released;
           return "Earlier research findings";
@@ -190,10 +197,27 @@ describe("independent context and role-boundary regressions", () => {
         factsPrompt: "worker=abc metric=0.123456789",
       });
       try {
+        if (mode === "manual with background helper")
+          activity.toolCall("pending-helper", "subagent", {});
         const compact =
           mode !== "automatic preflight"
             ? handle.compactWhenIdle()
             : handle.session.prompt("Resume the recorded session.");
+        if (mode === "manual with background helper") {
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          expect(handle.session.isIdle).toBe(true);
+          expect(summaryStarted).toBe(false);
+          activity.toolResult(
+            "pending-helper",
+            "subagent",
+            {
+              runId: "helper",
+              results: [{ index: 0, exitCode: 0 }],
+            },
+            [],
+            false,
+          );
+        }
         await summarizing;
         if (mode === "automatic preflight")
           expect(handle.session.isStreaming).toBe(false);
@@ -238,86 +262,110 @@ describe("independent context and role-boundary regressions", () => {
       }
     },
   );
-  it("cancels a live manual summary and settles queued inbox delivery before disposing", async () => {
-    const root = directory(),
-      agentDir = join(root, "agent");
-    mkdirSync(agentDir);
-    const parent = SessionManager.create(root, join(root, "sessions"));
-    parent.appendMessage({
-      role: "user",
-      content: "Earlier discussion ".repeat(500),
-      timestamp: Date.now(),
-    });
-    parent.appendMessage(
-      fauxAssistantMessage("Research evidence ".repeat(500)),
-    );
-    parent.appendMessage({
-      role: "user",
-      content: "Recent request",
-      timestamp: Date.now(),
-    });
-    parent.appendMessage(fauxAssistantMessage("Recent answer"));
-    const fake = fauxProvider({
-      provider: "faux",
-      models: [{ id: "test", contextWindow: 8192, maxTokens: 2048 }],
-      tokensPerSecond: Infinity,
-    });
-    const runtime = await ModelRuntime.create({
-      modelsPath: null,
-      authPath: join(agentDir, "auth.json"),
-      refreshOnCreate: false,
-    });
-    runtime.registerNativeProvider(fake.provider);
-    let entered!: () => void,
-      cancelled = false;
-    const summarizing = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const handle = await createResearchSession({
-      role: "researcher",
-      cwd: root,
-      configRoot: root,
-      agentDir,
-      config,
-      task: { spec: researchSpecFixture(), raw: "# Task" } as TaskSpec,
-      initialPrompt: "Research",
-      sessionRef: reference(parent),
-      modelRuntime: runtime,
-      summarize: ({ signal }) =>
-        new Promise((_, reject) => {
-          signal!.addEventListener(
-            "abort",
-            () => {
-              cancelled = true;
-              reject(new Error("Summary aborted"));
-            },
-            { once: true },
-          );
-          entered();
-        }),
-    });
-    const compact = handle.compactWhenIdle();
-    const compactFailure = expect(compact).rejects.toThrow("cancelled");
-    await summarizing;
-    const delivery = handle.sendCustomMessage(
-      {
-        customType: "evoresearch-inbox",
-        content: "Queued user message",
-        display: true,
-      },
-      { triggerTurn: true },
-    );
-    const deliveryFailure = expect(delivery).rejects.toThrow("disposed");
-    await handle.dispose();
-    await Promise.all([compactFailure, deliveryFailure]);
-    expect(cancelled).toBe(true);
-    expect(
-      handle.manager.getBranch().some((e) => e.type === "compaction"),
-    ).toBe(false);
-    expect(JSON.stringify(handle.manager.getBranch())).not.toContain(
-      "Queued user message",
-    );
-  });
+  it.each([false, true])(
+    "drains a cancelled summary and queued inbox before disposal (helper shutdown fails: %s)",
+    async (helperFailure) => {
+      const root = directory(),
+        agentDir = join(root, "agent");
+      mkdirSync(agentDir);
+      const parent = SessionManager.create(root, join(root, "sessions"));
+      parent.appendMessage({
+        role: "user",
+        content: "Earlier discussion ".repeat(500),
+        timestamp: Date.now(),
+      });
+      parent.appendMessage(
+        fauxAssistantMessage("Research evidence ".repeat(500)),
+      );
+      parent.appendMessage({
+        role: "user",
+        content: "Recent request",
+        timestamp: Date.now(),
+      });
+      parent.appendMessage(fauxAssistantMessage("Recent answer"));
+      const fake = fauxProvider({
+        provider: "faux",
+        models: [{ id: "test", contextWindow: 8192, maxTokens: 2048 }],
+        tokensPerSecond: Infinity,
+      });
+      const runtime = await ModelRuntime.create({
+        modelsPath: null,
+        authPath: join(agentDir, "auth.json"),
+        refreshOnCreate: false,
+      });
+      runtime.registerNativeProvider(fake.provider);
+      let entered!: () => void,
+        cancelled = false,
+        closedAfterCancellation = false;
+      const summarizing = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const activity = new AssistantActivity(() => undefined);
+      if (helperFailure)
+        vi.spyOn(activity, "shutdown").mockRejectedValue(
+          new Error("Helper shutdown failed"),
+        );
+      const handle = await createResearchSession({
+        role: "researcher",
+        cwd: root,
+        configRoot: root,
+        agentDir,
+        config,
+        task: { spec: researchSpecFixture(), raw: "# Task" } as TaskSpec,
+        initialPrompt: "Research",
+        sessionRef: reference(parent),
+        modelRuntime: runtime,
+        activity,
+        extensionFactories: [
+          (pi) => {
+            pi.on("session_shutdown", () => {
+              closedAfterCancellation = cancelled;
+            });
+          },
+        ],
+        summarize: ({ signal }) =>
+          new Promise((_, reject) => {
+            signal!.addEventListener(
+              "abort",
+              () => {
+                setTimeout(() => {
+                  cancelled = true;
+                  reject(new Error("Summary aborted"));
+                }, 20);
+              },
+              { once: true },
+            );
+            entered();
+          }),
+      });
+      const compact = handle.compactWhenIdle();
+      const compactFailure = expect(compact).rejects.toThrow("cancelled");
+      await summarizing;
+      const delivery = handle.sendCustomMessage(
+        {
+          customType: "evoresearch-inbox",
+          content: "Queued user message",
+          display: true,
+        },
+        { triggerTurn: true },
+      );
+      const deliveryFailure = expect(delivery).rejects.toThrow("disposed");
+      const disposal = handle.dispose();
+      expect(handle.dispose()).toBe(disposal);
+      if (helperFailure)
+        await expect(disposal).rejects.toThrow("Helper shutdown failed");
+      else await disposal;
+      await Promise.all([compactFailure, deliveryFailure]);
+      expect(cancelled).toBe(true);
+      expect(closedAfterCancellation).toBe(true);
+      expect(
+        handle.manager.getBranch().some((e) => e.type === "compaction"),
+      ).toBe(false);
+      expect(JSON.stringify(handle.manager.getBranch())).not.toContain(
+        "Queued user message",
+      );
+    },
+  );
   it("does not accept one result as closing two calls with the same pending ID", () => {
     const root = directory(),
       manager = SessionManager.create(root, join(root, "sessions"));

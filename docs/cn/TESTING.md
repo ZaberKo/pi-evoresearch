@@ -15,12 +15,12 @@ pnpm test:browser
 pnpm check:pack
 ```
 
-| 命令           | 范围                                                                    |
-| -------------- | ----------------------------------------------------------------------- |
-| `check`        | 运行时与网页 TypeScript                                                 |
-| `test`         | 先构建完整项目，再运行核心单元与集成测试                                |
-| `test:ui`      | 网页数据模型、图表与 Markdown 等单元测试                                |
-| `test:browser` | 构建网页后运行 Chromium 交互、认证与重连测试                            |
+| 命令           | 范围                                                                           |
+| -------------- | ------------------------------------------------------------------------------ |
+| `check`        | 运行时与网页 TypeScript                                                        |
+| `test`         | 先构建完整项目，再运行核心单元与集成测试                                       |
+| `test:ui`      | 网页数据模型、图表与 Markdown 等单元测试                                       |
+| `test:browser` | 构建网页后运行 Chromium 交互、认证与重连测试                                   |
 | `check:pack`   | 隔离安装发行包、Pi 宿主和 pi-subagents，验证宿主 SDK 复用、Pi 命令与前后台助手 |
 
 针对单项修改可运行 `pnpm exec vitest run tests/result.test.ts`。真实 TUI 测试使用 Python 3，通过 PTY 启动项目依赖中的 Pi CLI，不要求全局安装 Pi；可用 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI。
@@ -59,7 +59,7 @@ pnpm check:pack
 
 平台与退出边界见[存储与恢复](STORAGE.md)，插件边界见[Subagent 集成](SUBAGENTS.md)。
 
-内部模板的 Markdown 保真见 [prompt-templates.test.ts](../../tests/prompt-templates.test.ts)；真实研究集成测试还检查 Worker 不获得种群查询工具，并在成功 complete 后不产生额外模型轮次。
+上下文拼接的 Markdown 原文保真见 [protected-facts.test.ts](../../tests/protected-facts.test.ts)；真实研究集成测试还检查 Worker 不获得种群查询工具，并在成功 complete 后不产生额外模型轮次。
 
 [pi-resources](../../tests/pi-resources.test.ts) 验证已安装插件的发现、项目资源过滤、禁用状态和重复入口；[subagents-policy](../../tests/subagents-policy.test.ts) 验证原版外部 runner 不被额外拦截，包含 workflow 内实际启动外部 CLI。打包测试在独立目录安装不带 Pi peer dependency 的插件，再从发行包运行真实助手，避免开发目录依赖掩盖加载问题。
 
@@ -68,3 +68,5 @@ pnpm check:pack
 单元测试通过 [setup.ts](../../tests/setup.ts) 显式提供开发依赖中的宿主模块；这不等于验证发布安装。`check:pack` 另行确认发行包没有本地 Pi 核心依赖，且角色会话使用实际宿主的 `AgentSession`，防止本地 node_modules 掩盖加载错误。
 
 [integration.test.ts](../../tests/integration.test.ts) 使用 [research-host.mjs](../../tests/fixtures/research-host.mjs) 建立真实 Pi 会话，经扩展命令系统执行 `/evoresearch start` 及其加载旧进度选择，覆盖模型默认值、Worker/Reviewer 流程、refresh 和中断恢复。这个无界面的宿主仅用于测试；真实 TUI 行为另由 PTY 测试覆盖，包括 start 后的界面操作与 stop 后继续使用 Pi。
+
+近期回归还覆盖：check 补记与旧研究加载的并发、stop 超时继续保留项目占用、最终会话和日志收尾、Windows 命令路径、提交错误在面板刷新后仍可见、历史日志截短报错及有限极大指标值的图表渲染。它们各自覆盖构造出的失败场景，不构成任意崩溃或平台保证。

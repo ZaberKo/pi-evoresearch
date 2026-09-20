@@ -50,6 +50,7 @@ export function normalize(
   range: [number, number],
   direction: "min" | "max",
 ) {
+  const span = range[1] - range[0];
   const raw =
     range[0] === range[1]
       ? value === range[0]
@@ -57,7 +58,9 @@ export function normalize(
         : value < range[0]
           ? -1
           : 2
-      : (value - range[0]) / (range[1] - range[0]);
+      : Number.isFinite(span)
+        ? (value - range[0]) / span
+        : (value / 2 - range[0] / 2) / (range[1] / 2 - range[0] / 2);
   return direction === "max" ? raw : 1 - raw;
 }
 export function ancestors(id: string, workers: Worker[]): Set<string> {

@@ -2,7 +2,6 @@ import {
   researcherContextKey,
   type ResearcherContext,
 } from "./researcher-context.js";
-import { promptTemplate } from "../roles/templates.js";
 import { experimentRelativePath } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
 import { readMetrics } from "../evaluation/metrics.js";
@@ -112,31 +111,35 @@ export class ResearchService {
       // missing boundary, never reinterprets an already sealed historical log.
       if (recover && ["succeeded", "failed"].includes(evaluation.status) && old)
         continue;
+      let bytes: number | undefined;
       try {
-        const bytes = await logSize(evaluation.log_path);
-        if (bytes === undefined || old?.bytes === bytes) continue;
-        this.store.mutate(this.researchId, "execution_log_updated", (m) => {
-          const current = this.store.evaluation(
-            this.researchId,
-            evaluation.evaluation_id,
-          );
-          // Finishing can overtake stat(); don't overwrite its final boundary.
-          if (
-            current.status !== evaluation.status ||
-            current.log_path !== evaluation.log_path
-          )
-            return;
-          this.store.watermark(
-            this.researchId,
-            target,
-            m.research.state_version + 1,
-            evaluation.log_path,
-            bytes,
-          );
-        });
-      } catch {
-        // A live log may be temporarily unavailable; the next scan retries it.
+        bytes = await logSize(evaluation.log_path);
+      } catch (error) {
+        // Live scans retry inaccessible files; shutdown/recovery must report
+        // failures so that an incomplete archive is not marked closed.
+        if (recover) throw error;
+        continue;
       }
+      if (bytes === undefined || old?.bytes === bytes) continue;
+      this.store.mutate(this.researchId, "execution_log_updated", (m) => {
+        const current = this.store.evaluation(
+          this.researchId,
+          evaluation.evaluation_id,
+        );
+        // Finishing can overtake stat(); don't overwrite its final boundary.
+        if (
+          current.status !== evaluation.status ||
+          current.log_path !== evaluation.log_path
+        )
+          return;
+        this.store.watermark(
+          this.researchId,
+          target,
+          m.research.state_version + 1,
+          evaluation.log_path,
+          bytes,
+        );
+      });
     }
   }
   research() {
@@ -183,7 +186,7 @@ export class ResearchService {
       this.store.saveWorker(m, worker);
       this.notify(
         m,
-        promptTemplate("worker-problem", { worker_id: workerId, error }),
+        `Worker ${workerId}: ${error}`,
         "worker_problem",
         workerId,
       );
@@ -387,7 +390,11 @@ export class ResearchService {
         ) {
           m.research.status = "pausing";
           m.research.pause_reason = "budget";
-          this.notify(m, promptTemplate("proposal-budget"), "budget");
+          this.notify(
+            m,
+            "Proposal budget reached. Do not submit new proposals. Accepted Workers continue; collect their results.",
+            "budget",
+          );
         }
         return { worker_id: workerId, status: "accepted" };
       },
@@ -402,7 +409,11 @@ export class ResearchService {
       (m) => {
         m.research.status = "pausing";
         m.research.pause_reason = reason;
-        this.notify(m, promptTemplate("research-paused", { reason }), "pause");
+        this.notify(
+          m,
+          `Research paused (${reason}). Do not submit new proposals. Already accepted Workers continue; collect and summarize their results.`,
+          "pause",
+        );
         this.settle(m);
         return { status: m.research.status };
       },
@@ -460,10 +471,7 @@ export class ResearchService {
               limits: task.limits,
             },
           );
-          limitsMessage = promptTemplate("limits-updated", {
-            before: JSON.stringify(before),
-            limits: JSON.stringify(task.limits),
-          });
+          limitsMessage = `Task limits updated. Before: ${JSON.stringify(before)}; now: ${JSON.stringify(task.limits)}. Used totals and baseline are unchanged.`;
         }
         let retryMessage = "";
         if (retryResearcher) {
@@ -483,15 +491,15 @@ export class ResearchService {
           } satisfies ResearcherContext);
           m.research.researcher_status = "refresh_pending";
           m.research.last_error = null;
-          retryMessage = promptTemplate("researcher-retry", {
-            reason: previous.reason,
-            session: previous.old_session
-              ? {
-                  ...previous.old_session,
-                  leaf_id: String(previous.old_session.leaf_id),
-                }
-              : null,
-          });
+          retryMessage = [
+            `The user requested a fresh Researcher after failure: ${previous.reason}`,
+            ...(previous.old_session
+              ? [
+                  `Previous native session: ${previous.old_session.file_path}; leaf ${previous.old_session.leaf_id}.`,
+                ]
+              : []),
+            "Rebuild from durable facts; do not replay unfinished tools. Accepted Workers are unchanged.",
+          ].join("\n");
         }
         if (!retryOnly) {
           m.research.status = "running";
@@ -500,9 +508,9 @@ export class ResearchService {
         this.notify(
           m,
           [
-            promptTemplate(
-              retryOnly ? "researcher-retry-requested" : "research-resumed",
-            ),
+            retryOnly
+              ? "Researcher retry requested. Research state and proposal budgets are unchanged."
+              : "Research resumed. Continue proposing work when capacity is available.",
             limitsMessage,
             retryMessage,
           ]
@@ -1110,14 +1118,10 @@ export class ResearchService {
         this.store.saveWorker(m, w);
         this.notify(
           m,
-          promptTemplate("worker-result", {
-            worker_id: workerId,
-            worktree: w.worktree_path,
-            commit: w.final_commit,
-            report_relative: experimentRelativePath(w) + "/report.md",
-            report_absolute: w.report.file_path,
-            result: JSON.stringify(w.result),
-          }),
+          `Worker ${workerId} completed. Worktree: ${w.worktree_path}
+Report: ${w.final_commit}:${experimentRelativePath(w)}/report.md (${w.report.file_path})
+Result: ${JSON.stringify(w.result)}
+Read the report for observations, additional measurements and optional next ideas.`,
           "result",
           workerId,
         );

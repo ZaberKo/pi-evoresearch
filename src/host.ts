@@ -9,7 +9,7 @@ import { TERMINAL_WORKERS } from "./protocol/index.js";
 import {
   checkTask,
   startResearch,
-  connectResearch,
+  loadResearch,
   command,
   snapshot,
   dashboardUrl,
@@ -51,20 +51,29 @@ const HELP = [
   "/evoresearch stop · stop research safely, keeping Pi open",
   "Outside the panel, input goes to your ordinary Pi session. Esc returns there.",
 ].join("\n");
-export function parseArguments(text: string): string[] {
+export function parseArguments(
+  text: string,
+  platform = process.platform,
+): string[] {
   const parts: string[] = [];
   let current = "",
     quote = "",
     escaped = false,
     started = false;
-  for (const character of text) {
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index]!;
     if (escaped) {
       current += character;
       escaped = false;
       started = true;
       continue;
     }
-    if (character === "\\" && quote !== "'") {
+    // Windows paths use literal backslashes; only escape a quote there.
+    if (
+      character === "\\" &&
+      quote !== "'" &&
+      (platform !== "win32" || text[index + 1] === '"')
+    ) {
       escaped = true;
       started = true;
       continue;
@@ -187,9 +196,10 @@ export default function evoresearch(pi: ExtensionAPI) {
     currentContext = ctx;
     const generation = attachment;
     await update();
-    if (generation !== attachment) return;
+    if (generation !== attachment) return false;
     timer = setInterval(() => void update(), 3000);
     timer.unref();
+    return true;
   };
   const openPanel = async (ctx: ExtensionCommandContext) => {
     if (!connection) throw new Error("No research selected.");
@@ -269,7 +279,8 @@ export default function evoresearch(pi: ExtensionAPI) {
               .filter(
                 (research) =>
                   research.instance_id &&
-                  resolve(research.research_instructions.file_path) === path,
+                  resolve(research.research_instructions.file_path) ===
+                    checked.path,
               );
             if (ctx.hasUI && previous.length) {
               const choices = [
@@ -291,10 +302,13 @@ export default function evoresearch(pi: ExtensionAPI) {
               if (!choice) return;
               const index = choices.indexOf(choice);
               if (index > 0) {
-                await attach(
-                  await connectResearch(previous[index - 1]!.research_id),
-                  ctx,
-                );
+                if (
+                  !(await attach(
+                    await loadResearch(previous[index - 1]!.research_id),
+                    ctx,
+                  ))
+                )
+                  return;
                 ctx.ui.notify(
                   "Research loaded with a new Researcher context: " +
                     connection!.research.research_id,
@@ -304,15 +318,18 @@ export default function evoresearch(pi: ExtensionAPI) {
                 return;
               }
             }
-            await attach(
-              await startResearch(path, {
-                model: ctx.model
-                  ? ctx.model.provider + "/" + ctx.model.id
-                  : undefined,
-                thinking: pi.getThinkingLevel(),
-              }),
-              ctx,
-            );
+            if (
+              !(await attach(
+                await startResearch(path, {
+                  model: ctx.model
+                    ? ctx.model.provider + "/" + ctx.model.id
+                    : undefined,
+                  thinking: pi.getThinkingLevel(),
+                }),
+                ctx,
+              ))
+            )
+              return;
             ctx.ui.notify(
               "Research started: " + connection!.research.research_id,
               "info",
@@ -340,7 +357,7 @@ export default function evoresearch(pi: ExtensionAPI) {
           throw new Error(
             "No research selected. Use /evoresearch start <task.md>.",
           );
-        if (!currentContext) await attach(connection, ctx);
+        if (!currentContext && !(await attach(connection, ctx))) return;
         if (action === "stop") {
           if (rest.length)
             throw new Error("Use /evoresearch stop without arguments.");
@@ -357,7 +374,7 @@ export default function evoresearch(pi: ExtensionAPI) {
         if (action === "view") {
           if (!ctx.hasUI)
             throw new Error(
-              "The research panel requires interactive Pi. Use the dashboard or CLI in headless mode.",
+              "The research panel requires interactive Pi. Use /evoresearch dashboard for browser access.",
             );
           await openPanel(ctx);
           return;

@@ -2,7 +2,7 @@
 
 [文档入口](README.md) · [使用指南](USAGE.md) · [Agent 工具](TOOLS.md)
 
-本页介绍用户在 Pi 或终端输入的命令。`launch_worker`、`request_review` 等由 Agent 调用的工具单独列在[工具参考](TOOLS.md)。
+本页介绍用户在普通 Pi 输入框执行的研究管理命令。`launch_worker`、`request_review` 等由 Agent 调用的工具单独列在[工具参考](TOOLS.md)。
 
 ## Pi 中的命令
 
@@ -41,13 +41,13 @@
 
 ## Researcher 面板中的输入
 
-普通 Pi 聊天和 Researcher 聊天是两个会话。先用 `/evoresearch view` 打开面板，再在 Researcher 页发送消息：
+普通 Pi 聊天和 Researcher 聊天是两个会话。交互式 start 成功后自动打开 Population；按 F2 到 Researcher 页发送消息。Esc 返回普通 Pi 时研究继续运行，用 `/evoresearch view` 再次进入：
 
 - Enter：空闲时启动处理；忙时按 `steer` 交付新指令。
 - Pi follow-up 快捷键：按 `queue` 等当前工作结束后交付。
 - `/compact`：定制压缩，可附加压缩要求；也可回普通输入框使用 `/evoresearch compact`。
 
-持有研究的 Pi 能在该页处理已加载的扩展命令、skill 和 prompt template。另一进程连接时读取已保存会话，普通消息经 inbox 投递；只支持不附加要求的 `/compact`，其他 slash 命令回持有研究的 Pi 执行。
+面板在持有研究的 Pi 内运行，能处理 Researcher 已加载的扩展命令、skill 和 Pi prompt template。Researcher 正在重建或没有可用会话时，普通消息暂存 inbox；此时 `/compact` 仅接受不附加要求的形式，其他会话命令暂不可用。所有 `/evoresearch ...` 管理命令都应按 Esc 返回普通 Pi 后输入。
 
 `/model`、`/reload`、`/quit` 等未适配的 Pi 内置命令在普通 Pi 输入框执行。`/model` 不改变已经冻结的研究默认模型。没有 Worker/Reviewer 手动压缩命令；`refresh_researcher` 是 Researcher 工具，不是人工 slash 命令。两种上下文操作见[上下文设计](CONTEXT.md)。
 
@@ -55,8 +55,10 @@
 
 研究通过 Pi TUI 中的 `/evoresearch start` 启动，由该 Pi 进程持有 Supervisor 和三个正式角色会话。本包不提供独立的 `evoresearch` 终端命令。
 
-关闭面板或浏览器 不停止研究；退出持有研究的 Pi 会停止角色和托管实验。新的 Pi 不自动恢复研究。`start` 默认新建独立研究；交互界面存在同任务的已停止记录时，可选择加载旧进度。同项目同时只允许一个运行中的 Research（包括暂停状态）；`start` 发现活实例时拒绝重复启动，提示先停止。加载创建新的 Researcher 摘要上下文，并保留退出信息，不重启旧 Worker。`stop` 与退出 Pi 共用收尾逻辑，但 Pi 保持运行，完成后可再次 start。当前没有单独的 `budget` 命令。
+关闭面板或浏览器不停止研究；退出持有研究的 Pi 会停止角色和托管实验。新的 Pi 不自动恢复研究。`start` 默认新建独立研究；交互界面存在同任务的已停止记录时，可选择加载旧进度。同项目同时只允许一个运行中的 Research（包括暂停状态）；`start` 发现活实例时拒绝重复启动，提示先停止。加载创建新的 Researcher 摘要上下文，并保留退出信息，不重启旧 Worker。`stop` 与退出 Pi 共用收尾逻辑，但 Pi 保持运行，完成后可再次 start。当前没有单独的 `budget` 命令。
+
+`stop` 等待角色、托管进程和日志收尾。若等待超时，明确提示仍在停止，旧研究继续占用项目；后台收尾完成后才可再次 start。直接退出 Pi 则采用有时间上限的退出流程。
 
 ## 实现入口
 
-Pi 命令注册见 [host.ts](../../src/host.ts)，面板连接见 [client.ts](../../src/client.ts)；状态变更及实际操作见 [supervisor/service.ts](../../src/supervisor/service.ts)。退出、重新连接和中断实验的边界见[存储与恢复](STORAGE.md)。
+Pi 命令注册见 [host.ts](../../src/host.ts)，面板连接见 [client.ts](../../src/client.ts)；状态变更及实际操作见 [supervisor/service.ts](../../src/supervisor/service.ts)。退出、显式加载和中断实验的边界见[存储与恢复](STORAGE.md)。

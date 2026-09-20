@@ -3,6 +3,8 @@ import { expect, it } from "vitest";
 import { researcherMemory, roleTaskContext } from "../src/roles/prompts.js";
 import type { Snapshot } from "../src/protocol/index.js";
 it("Worker task context contains only its frozen task and assignment, not population state", () => {
+  const assignment =
+    "Implement this proposal\n\n`a < b && x > 0`\n\n$1 $ARGUMENTS {{{worker_id}}} {{#x}}text{{/x}}\n| A | B |\n|---|---|";
   const research = {
     ...researchFixtureDocuments({ repo: "/project" }),
     directory: "/research-secret",
@@ -14,11 +16,12 @@ it("Worker task context contains only its frozen task and assignment, not popula
     branch: "evo-abcdefghijkl",
     experiment_path: "/worktree/evo-abcdefghijkl",
     parent_commit: "parent",
-    assignment: { content: "Implement this proposal" },
+    assignment: { content: assignment },
   } as import("../src/protocol/index.js").Worker;
   const context = roleTaskContext("worker", research, worker);
   expect(context).toContain(research.research_instructions.content);
-  expect(context).toContain("Implement this proposal");
+  expect(context).toContain(assignment);
+  expect(roleTaskContext("reviewer", research, worker)).toContain(assignment);
   expect(context).toContain("/worktree");
   expect(context).not.toContain("/research-secret");
   expect(context).not.toContain("unrelated error");

@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import { promptTemplate } from "./templates.js";
 import { experimentRelativePath } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
@@ -21,45 +20,55 @@ export function roleTaskContext(
 ): string {
   if (role === "researcher") return researchFileReferences(research);
   if (!worker) throw new Error("Worker identity is required");
-  return promptTemplate(role === "reviewer" ? "reviewer-task" : "worker-task", {
-    task: research.research_instructions.content,
-    spec: research.research_specification.content,
-    worker_id: worker.worker_id,
-    worktree: worker.worktree_path,
-    branch: worker.branch,
-    parent_commit: worker.parent_commit,
-    candidate_commit: worker.candidate_commit,
-    experiment: experimentRelativePath(worker),
-    assignment: worker.assignment.content,
-  });
+  const identity = `Worker ID: ${worker.worker_id}
+Worktree: ${worker.worktree_path} (branch ${worker.branch})
+Parent commit: ${worker.parent_commit}`;
+  const assignment = `Current assignment:\n${worker.assignment.content}`;
+  if (role === "reviewer")
+    return `${identity}
+Worktree HEAD at review request: ${worker.candidate_commit ?? ""}
+
+${assignment}`;
+  const experiment = experimentRelativePath(worker);
+  return `Frozen research task:
+${research.research_instructions.content}
+
+Frozen research spec (schemas and directions):
+${research.research_specification.content}
+
+${identity}
+Record directory: ${experiment} (formal run n writes to ${experiment}/run-n; complete_worker writes ${experiment}/report.md)
+
+${assignment}`;
 }
 
 /** Paths are runtime facts, never expanded Markdown or dynamic system instructions. */
 function researchFileReferences(research: Research): string {
-  return promptTemplate("research-files", {
-    instructions: research.research_instructions.file_path,
-    specification: research.research_specification.file_path,
-    repository: researchTask(research).repo,
-    directory: research.directory,
-  });
+  return `Research instructions: ${research.research_instructions.file_path} — read this Markdown for research intent and task constraints.
+Research specification: ${research.research_specification.file_path} — read this JSON for measurement/result schemas and directions.
+Repository root: ${researchTask(research).repo}
+Research directory: ${research.directory}`;
 }
 
 /** Shared deterministic part of compact/refresh; the inbox is delivered independently. */
 export function researcherMemory(snapshot: Snapshot): string {
   const handoff = join(snapshot.research.directory, "researcher_handoff.md");
-  return promptTemplate("researcher-memory", {
-    files: researchFileReferences(snapshot.research),
-    handoff: existsSync(handoff)
-      ? promptTemplate("handoff-reference", { path: handoff })
-      : "",
-    workers: JSON.stringify(
-      snapshot.workers
-        .filter((worker) => !TERMINAL_WORKERS.has(worker.status))
-        .map(({ worker_id, description, status }) => ({
-          worker_id,
-          description,
-          status,
-        })),
-    ),
-  });
+  return [
+    researchFileReferences(snapshot.research),
+    ...(existsSync(handoff)
+      ? [
+          `Research handoff: ${handoff} — read this file for the latest Researcher handoff; each refresh replaces it.`,
+        ]
+      : []),
+    "In-progress Workers (current SQLite state):\n" +
+      JSON.stringify(
+        snapshot.workers
+          .filter((worker) => !TERMINAL_WORKERS.has(worker.status))
+          .map(({ worker_id, description, status }) => ({
+            worker_id,
+            description,
+            status,
+          })),
+      ),
+  ].join("\n\n");
 }

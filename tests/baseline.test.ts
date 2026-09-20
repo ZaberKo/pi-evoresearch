@@ -257,6 +257,51 @@ it("requires committed Git LFS patterns for experiment artifacts", async () => {
   ]);
 });
 
+it.each([
+  "# *.pt filter=lfs\n  # *.bin filter=lfs\n",
+  '"filename filter=lfs" text\n',
+  "[attr]large filter=lfs\n",
+  "!*.pt filter=lfs\n",
+  "*.pt filter=lfs !filter\n",
+  "*.pt filter=lfs -filter=lfs\n",
+  "*.pt filter=lfs # inline comments are not supported\n",
+  '"unfinished pattern filter=lfs\n',
+])(
+  "does not accept a non-rule as a committed LFS pattern: %s",
+  async (attributes) => {
+    const f = await fixture();
+    await writeFile(join(f.repo, ".gitattributes"), attributes);
+    await f.commit();
+    await expect(
+      tooling.checkTooling(f.repo, await head(f.repo)),
+    ).rejects.toThrow("No Git LFS patterns are committed");
+  },
+);
+
+it("preserves complete C-quoted LFS patterns and agrees with Git's attribute parsing", async () => {
+  const f = await fixture();
+  const patterns = ['"check points/*.pt"', '"check\\040points/*.bin"'];
+  await writeFile(
+    join(f.repo, ".gitattributes"),
+    patterns[0] + " filter=lfs diff=lfs -text\n" + patterns[1] + "filter=lfs\n",
+  );
+  await f.commit();
+  expect(
+    (await tooling.checkTooling(f.repo, await head(f.repo))).lfs_patterns,
+  ).toEqual(patterns);
+  expect(
+    await git(f.repo, [
+      "check-attr",
+      "filter",
+      "--",
+      "check points/model.pt",
+      "check points/model.bin",
+    ]),
+  ).toBe(
+    "check points/model.pt: filter: lfs\ncheck points/model.bin: filter: lfs\n",
+  );
+});
+
 it("requires committed companion spec even if Git ignores it", async () => {
   const f = await fixture();
   await git(f.repo, ["rm", "--cached", "research_spec.json"]);

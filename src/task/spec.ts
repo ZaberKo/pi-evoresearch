@@ -92,8 +92,9 @@ function checkVocabulary(schema: unknown, at: string): void {
       throw new Error(
         `${here}: references are unsupported; inline the definition`,
       );
-    const accepts = KEYWORDS[keyword];
-    if (!accepts) throw new Error(`unknown keyword "${keyword}" at ${here}`);
+    if (!Object.hasOwn(KEYWORDS, keyword))
+      throw new Error(`unknown keyword "${keyword}" at ${here}`);
+    const accepts = KEYWORDS[keyword]!;
     if (!accepts(value))
       throw new Error(`schema is invalid: ${here} has an unsupported value`);
     if (keyword === "properties")

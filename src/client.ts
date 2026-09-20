@@ -1,11 +1,11 @@
 import { existsSync } from "node:fs";
 import { researchTask } from "./task/index.js";
 import type { SessionLogPage } from "./protocol/index.js";
-import { mkdir, realpath, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { Research, Snapshot, RoleConfig } from "./protocol/index.js";
-import { Store } from "./store/index.js";
+import { Store, type Mutation } from "./store/index.js";
 import {
   assertBaselineUnchanged,
   checkBaseline,
@@ -13,8 +13,8 @@ import {
 import { checkTooling } from "./evaluation/tooling.js";
 import { parseTask, researchDocuments } from "./task/index.js";
 import { resolveConfig, parseConfig } from "./config/index.js";
-import { ensureExclude, git, safePath } from "./git.js";
-import { atomicWrite, id, processIdentity, fail } from "./util.js";
+import { ensureExclude, safePath } from "./git.js";
+import { atomicWrite, id, fail } from "./util.js";
 import { ensureOwnedResearch } from "./supervisor/embedded.js";
 import {
   reconcileStoppedResearch,
@@ -27,7 +27,6 @@ import {
   type ResearcherContext,
 } from "./supervisor/researcher-context.js";
 import { projectIdentity } from "./supervisor/project.js";
-import { promptTemplate } from "./roles/templates.js";
 export interface Connection {
   research: Research;
   address: string;
@@ -44,15 +43,6 @@ export async function checkTask(path: string) {
   const tooling = await checkTooling(task.repo, baseline.commit);
   return { ...task, baseline, tooling, project };
 }
-export function listResearches(): Research[] {
-  const store = new Store(statePath());
-  try {
-    return store.researches();
-  } finally {
-    store.close();
-  }
-}
-
 /** Check only this Git project; never start a Supervisor or Agent. */
 export async function checkProject(repo: string) {
   const common = await projectIdentity(repo);
@@ -93,8 +83,12 @@ export async function checkProject(repo: string) {
   }
 }
 
-export function prepareResearchReload(store: Store, researchId: string): void {
-  store.mutate(researchId, "research_reload_requested", (m) => {
+export function prepareResearchReload(
+  store: Store,
+  researchId: string,
+  mutation?: Mutation,
+): void {
+  const prepare = (m: Mutation) => {
     const research = m.research;
     if (research.process_id !== null)
       fail("The previous research owner has not been reconciled.");
@@ -107,39 +101,37 @@ export function prepareResearchReload(store: Store, researchId: string): void {
           supervisorRunKey(researchId, research.instance_id),
         )
       : undefined;
-    const notice = promptTemplate("researcher-reloaded", {
-      reason: run?.exit?.reason ?? "no completed shutdown record",
-      recorded_at: run?.exit?.recorded_at ?? "unknown",
-      unclean: !run?.exit || run.exit.reason === "unclean_exit",
-      workers: JSON.stringify(
-        store
-          .workers(researchId)
-          .filter((w) => w.status === "needs_decision")
-          .map((w) => ({
-            worker_id: w.worker_id,
-            description: w.description,
-            assignment: w.assignment.file_path,
-            worktree: w.worktree_path,
-            experiment: w.experiment_path,
-            last_error: w.last_error,
-          })),
-        null,
-        2,
-      ),
-      evaluations: JSON.stringify(
-        store
-          .evaluations(researchId)
-          .filter((e) => e.status === "unknown")
-          .map((e) => ({
-            worker_id: e.worker_id,
-            run_number: e.run_number,
-            output_directory: e.output_directory,
-            error: e.error,
-          })),
-        null,
-        2,
-      ),
-    });
+    const workers = store
+      .workers(researchId)
+      .filter((w) => w.status === "needs_decision")
+      .map((w) => ({
+        worker_id: w.worker_id,
+        description: w.description,
+        assignment: w.assignment.file_path,
+        worktree: w.worktree_path,
+        experiment: w.experiment_path,
+        last_error: w.last_error,
+      }));
+    const evaluations = store
+      .evaluations(researchId)
+      .filter((e) => e.status === "unknown")
+      .map((e) => ({
+        worker_id: e.worker_id,
+        run_number: e.run_number,
+        output_directory: e.output_directory,
+        error: e.error,
+      }));
+    const notice = [
+      "The user explicitly loaded this stopped research into a new Researcher session.\nPreviously completed results and research limits remain in effect. No interrupted\nWorker, Reviewer, tool call, or experiment has been restarted automatically.",
+      `Previous runtime exit: ${run?.exit?.reason ?? "no completed shutdown record"}.\nRecorded or detected at: ${run?.exit?.recorded_at ?? "unknown"}.`,
+      ...(!run?.exit || run.exit.reason === "unclean_exit"
+        ? [
+            "The previous Pi process disappeared without completing shutdown. Its exact exit\ncause and time are unknown. The old conversation may describe work as running;\nthe reconciled SQLite state below supersedes those statements. Do not infer a\nsuccessful experiment from partial output or replay unfinished tool calls.",
+          ]
+        : []),
+      `Workers requiring a decision and their recorded interruption information:\n${JSON.stringify(workers, null, 2)}`,
+      `Experiment processes whose outcome remains uncertain:\n${JSON.stringify(evaluations, null, 2)}`,
+    ].join("\n\n");
     store.setSetting(researcherContextKey(researchId), {
       request_id: id(),
       kind: "reload",
@@ -149,7 +141,9 @@ export function prepareResearchReload(store: Store, researchId: string): void {
     research.researcher_session = null;
     research.researcher_status = "starting";
     return {};
-  });
+  };
+  if (mutation) prepare(mutation);
+  else store.mutate(researchId, "research_reload_requested", prepare);
 }
 function localAddress(address: string): URL {
   let url: URL;
@@ -170,62 +164,34 @@ function localAddress(address: string): URL {
     fail("Supervisor address must be a local loopback origin");
   return url;
 }
-async function running(research: Research): Promise<boolean> {
-  if (
-    !research.api_address ||
-    !research.process_id ||
-    !research.process_start_identity ||
-    (await processIdentity(research.process_id)) !==
-      research.process_start_identity
-  )
-    return false;
-  try {
-    localAddress(research.api_address);
-    const r = await fetch(research.api_address + "/api/meta", {
-      signal: AbortSignal.timeout(1500),
-      redirect: "error",
-    });
-    const meta = (await r.json()) as {
-      research_id: string;
-      instance_id: string;
-    };
-    return (
-      r.ok &&
-      meta.research_id === research.research_id &&
-      meta.instance_id === research.instance_id
-    );
-  } catch {
-    return false;
-  }
-}
-async function connect(
+/** The owner has already completed startup; verify its local API instance. */
+async function connectionFor(
   store: Store,
   researchId: string,
-  startIfNeeded = true,
 ): Promise<Connection> {
-  let research = store.getResearch(researchId);
-  if (!(await running(research))) {
-    if (!startIfNeeded)
-      fail(
-        "Research is not running. Use /evoresearch start <task.md> in Pi to load saved progress.",
-      );
-    await reconcileStoppedResearch(store, researchId);
-    research = store.getResearch(researchId);
-    if ((await researchOwnerState(research)) !== "stopped")
-      fail(
-        "The research owner may still be running; cannot start another Supervisor.",
-      );
-    if (research.instance_id) prepareResearchReload(store, researchId);
-    await ensureOwnedResearch(store.path, researchId);
-    research = store.getResearch(researchId);
-    if (!(await running(research)))
-      fail(
-        "Research manager did not become ready; inspect the persisted research error",
-      );
-  }
+  const research = store.getResearch(researchId);
+  if (!research.api_address || research.process_id !== process.pid)
+    fail("Research manager is not running in this Pi process");
+  localAddress(research.api_address);
+  const response = await fetch(research.api_address + "/api/meta", {
+    signal: AbortSignal.timeout(1500),
+    redirect: "error",
+  });
+  const meta = (await response.json()) as {
+    research_id: string;
+    instance_id: string;
+  };
+  if (
+    !response.ok ||
+    meta.research_id !== researchId ||
+    meta.instance_id !== research.instance_id
+  )
+    fail(
+      "Research manager did not become ready; inspect the persisted research error",
+    );
   return {
     research,
-    address: research.api_address!,
+    address: research.api_address,
     token: store.issueToken(researchId, "admin"),
   };
 }
@@ -261,7 +227,7 @@ export async function startResearch(
   } = await checkTask(path);
   if (project.some((record) => record.owner !== "stopped"))
     fail(
-      "This Git project already has a running research; use /evoresearch start to open it.",
+      "This Git project already has a running research; stop it in its owning Pi before starting another.",
     );
   await assertBaselineUnchanged(task, baseline.commit);
   // Freeze Pi defaults separately from explicit role choices.
@@ -340,60 +306,25 @@ export async function startResearch(
       await rm(directory, { recursive: true, force: true });
       throw error;
     }
-    return await connect(store, researchId);
+    await ensureOwnedResearch(store.path, researchId);
+    return await connectionFor(store, researchId);
   } finally {
     store.close();
   }
 }
-export async function connectResearch(
-  researchId?: string,
-  options: { startIfNeeded?: boolean } = {},
-): Promise<Connection> {
+/** Load a saved research after the user selects it in start. Never attach to a live owner. */
+export async function loadResearch(researchId: string): Promise<Connection> {
   const store = new Store(statePath());
   try {
-    if (!researchId) {
-      let common: string;
-      try {
-        common = await realpath(
-          (
-            await git(process.cwd(), [
-              "rev-parse",
-              "--path-format=absolute",
-              "--git-common-dir",
-            ])
-          ).trim(),
-        );
-      } catch {
-        fail("Specify a research ID outside its Git project.");
-      }
-      const matches: Research[] = [];
-      for (const research of store.researches()) {
-        if (options.startIfNeeded === false && !(await running(research)))
-          continue;
-        try {
-          if (
-            (await realpath(
-              (
-                await git(researchTask(research).repo, [
-                  "rev-parse",
-                  "--path-format=absolute",
-                  "--git-common-dir",
-                ])
-              ).trim(),
-            )) === common
-          )
-            matches.push(research);
-        } catch {}
-      }
-      if (matches.length !== 1)
-        fail(
-          matches.length
-            ? "Multiple researches exist in this project. Specify the research ID."
-            : "No research in this project. Specify a research ID or start a task.",
-        );
-      researchId = matches[0]!.research_id;
-    }
-    return await connect(store, researchId, options.startIfNeeded ?? true);
+    await reconcileStoppedResearch(store, researchId);
+    if ((await researchOwnerState(store.getResearch(researchId))) !== "stopped")
+      fail(
+        "This research already has a running owner; stop it there before loading saved progress.",
+      );
+    await ensureOwnedResearch(store.path, researchId, (ownerStore, mutation) =>
+      prepareResearchReload(ownerStore, researchId, mutation),
+    );
+    return await connectionFor(store, researchId);
   } finally {
     store.close();
   }

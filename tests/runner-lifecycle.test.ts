@@ -7,9 +7,11 @@ import {
 import { AssistantActivity } from "../src/delegation/activity.js";
 import { Store } from "../src/store/index.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { fauxProvider } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -17,6 +19,13 @@ import {
   roleMailbox,
   runRole,
 } from "../src/runner/main.js";
+import * as sessions from "../src/pi/session.js";
+import { subagentsPackagePath } from "./support/research-session.js";
+import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
+import { baselineFixture } from "./helpers/baseline.js";
+import { mergeConfig } from "../src/config/index.js";
+import type { Research, SessionRef } from "../src/protocol/index.js";
+import runtimeBridge from "../src/delegation/runtime-bridge.js";
 const roots: string[] = [];
 function manager() {
   const root = mkdtempSync(join(tmpdir(), "evo-lifecycle-"));
@@ -24,9 +33,158 @@ function manager() {
   return SessionManager.create(root, join(root, "sessions"));
 }
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const root of roots.splice(0))
     rmSync(root, { recursive: true, force: true });
 });
+
+it("persists the settled session after stop cancels ordinary runner RPCs", async () => {
+  const root = mkdtempSync(join(tmpdir(), "evo-final-session-"));
+  roots.push(root);
+  const agentDir = join(root, "agent");
+  mkdirSync(agentDir);
+  const store = new Store(join(agentDir, "evoresearch", "state.sqlite"));
+  const config = mergeConfig();
+  config.effective.roles.researcher = { model: "faux/test", thinking: "off" };
+  const research: Research = {
+    ...researchFixtureDocuments({ repo: root }),
+    research_id: "abcdefghijkl",
+    directory: root,
+    created_at: Date.now(),
+    state_version: 0,
+    status: "running",
+    pause_reason: null,
+    worker_launches: 0,
+    researcher_refresh_count: 0,
+    researcher_session: null,
+    researcher_status: "idle",
+    api_address: null,
+    instance_id: null,
+    process_id: null,
+    process_start_identity: null,
+    last_error: null,
+    limits: {
+      max_workers: null,
+      max_proposals: null,
+      max_walltime: null,
+      max_parallel_evaluations: null,
+      evaluation_timeout_seconds: null,
+    },
+    baseline: baselineFixture(root),
+    config,
+  };
+  store.createResearch(research);
+  const token = store.issueToken(research.research_id, "researcher");
+  store.setSetting("runtime:" + research.research_id + ":researcher", {
+    nonce: "runner-nonce",
+  });
+  const runtime = await ModelRuntime.create({
+    modelsPath: null,
+    authPath: join(agentDir, "auth.json"),
+    refreshOnCreate: false,
+  });
+  const fake = fauxProvider({
+    provider: "faux",
+    models: [{ id: "test", contextWindow: 64000, maxTokens: 2048 }],
+    tokensPerSecond: Infinity,
+  });
+  fake.setResponses([
+    fauxAssistantMessage(fauxToolCall("wait_for_stop", {}), {
+      stopReason: "toolUse",
+    }),
+  ]);
+  runtime.registerNativeProvider(fake.provider);
+  let toolStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    toolStarted = resolve;
+  });
+  const originalCreate = sessions.createResearchSession;
+  vi.spyOn(sessions, "createResearchSession").mockImplementation((options) =>
+    originalCreate({
+      ...options,
+      additionalExtensionPaths: [subagentsPackagePath],
+      extensionFactories: [
+        ...(options.extensionFactories ?? []),
+        runtimeBridge,
+      ],
+      customTools: [
+        ...(options.customTools ?? []),
+        {
+          name: "wait_for_stop",
+          label: "Wait",
+          description: "Wait for stop",
+          parameters: Type.Object({}),
+          async execute(_id, _input, signal) {
+            await new Promise<void>((resolve) => {
+              signal!.addEventListener("abort", () => setTimeout(resolve, 20), {
+                once: true,
+              });
+              toolStarted();
+            });
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: "Tool stopped with recorded final output",
+                },
+              ],
+              details: {},
+            };
+          },
+        },
+      ],
+    }),
+  );
+  const saved: SessionRef[] = [];
+  const pump = setInterval(() => {
+    for (const item of store.pending(research.research_id, "supervisor")) {
+      const args = JSON.parse(item.args);
+      if (item.method === "session") saved.push(args.session);
+      store.finish(item.id, {});
+    }
+  }, 5);
+  const controller = new AbortController();
+  let handle: sessions.ResearchSession | undefined;
+  const role = runRole({
+    role: "researcher",
+    researchId: research.research_id,
+    dbPath: store.path,
+    token,
+    nonce: "runner-nonce",
+    modelRuntime: runtime,
+    agentDir,
+    signal: controller.signal,
+    onSession: (value) => {
+      if (value) handle = value;
+    },
+  });
+  // Cancellation can reject an in-flight ordinary RPC; its bounded final save
+  // must still reach the Supervisor once the native tool result has settled.
+  const outcome = role.catch(() => undefined);
+  try {
+    await Promise.race([
+      started,
+      role.then(() => {
+        throw new Error("Runner exited before the cancellation probe started.");
+      }),
+    ]);
+    controller.abort();
+    await outcome;
+    expect(saved.length).toBeGreaterThan(0);
+    expect(saved.at(-1)?.leaf_id).toBe(handle!.manager.getLeafId());
+    expect(saved.at(-1)?.branch_hash).toBe(
+      reference(handle!.manager).branch_hash,
+    );
+    expect(JSON.stringify(handle!.manager.getBranch())).toContain(
+      "Tool stopped with recorded final output",
+    );
+  } finally {
+    controller.abort();
+    await outcome;
+    clearInterval(pump);
+    store.close();
+  }
+}, 15000);
 describe("native role lifecycle boundaries", () => {
   it("does not acknowledge an inbox entry before Pi creates the native JSONL file", async () => {
     const session = manager();

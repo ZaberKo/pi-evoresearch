@@ -232,8 +232,11 @@ function Progress({
   let low = Math.min(...values),
     high = Math.max(...values);
   const span = high - low || Math.abs(high) * 0.1 || 1;
-  low -= span * 0.12;
-  high += span * 0.12;
+  const padding =
+    (Number.isFinite(span) ? span : Math.max(Math.abs(low), Math.abs(high))) *
+    0.12;
+  low = Math.max(-Number.MAX_VALUE, low - padding);
+  high = Math.min(Number.MAX_VALUE, high + padding);
   const xs = workers.map((w, i) =>
     axis === "count" ? i : Math.max(0, w.accepted_at - createdAt),
   );
@@ -243,7 +246,10 @@ function Progress({
   const py = (y: number) =>
     frame.height -
     frame.bottom -
-    ((y - low) / (high - low)) * (frame.height - frame.top - frame.bottom);
+    normalize(y, [low, high], "max") *
+      (frame.height - frame.top - frame.bottom);
+  // Convex interpolation avoids overflowing high - low for finite extremes.
+  const tick = (fraction: number) => low * (1 - fraction) + high * fraction;
   let best = o.direction === "max" ? -Infinity : Infinity;
   let bestId = "";
   let path = "";
@@ -273,16 +279,16 @@ function Progress({
             className="gridline"
             x1={frame.left}
             x2={frame.width - frame.right}
-            y1={py(low + t * (high - low))}
-            y2={py(low + t * (high - low))}
+            y1={py(tick(t))}
+            y2={py(tick(t))}
           />
           <text
             className="axis-label"
             x={frame.left - 10}
-            y={py(low + t * (high - low)) + 4}
+            y={py(tick(t)) + 4}
             textAnchor="end"
           >
-            {compactNumber(low + t * (high - low))}
+            {compactNumber(tick(t))}
           </text>
         </g>
       ))}

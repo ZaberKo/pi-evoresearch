@@ -4,7 +4,19 @@ import { cp, mkdir, rm } from "node:fs/promises";
 for (const name of ["cli.js", "cli.js.map", "cli.d.ts"])
   await rm(new URL("../dist/" + name, import.meta.url), { force: true });
 
-for (const directory of ["instructions", "templates", "agents"]) {
+// Remove generated resources whose source no longer exists.
+for (const entry of [
+  "roles/templates",
+  "roles/templates.js",
+  "roles/templates.js.map",
+  "roles/templates.d.ts",
+])
+  await rm(new URL("../dist/" + entry, import.meta.url), {
+    recursive: true,
+    force: true,
+  });
+
+for (const directory of ["instructions", "agents"]) {
   const destination = new URL(
     "../dist/roles/" + directory + "/",
     import.meta.url,

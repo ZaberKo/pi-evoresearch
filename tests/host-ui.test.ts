@@ -140,7 +140,13 @@ describe("Pi host integration", () => {
           },
         },
       ],
-      reviews: [{ review_id: "review", worker_id: "worker", feedback: "Checked implementation" }],
+      reviews: [
+        {
+          review_id: "review",
+          worker_id: "worker",
+          feedback: "Checked implementation",
+        },
+      ],
     };
     vi.stubGlobal(
       "fetch",
@@ -241,6 +247,18 @@ describe("Pi host integration", () => {
       "$(touch /tmp/evil)",
     ]);
     expect(() => parseArguments('start "unfinished')).toThrow();
+    expect(
+      parseArguments(String.raw`start C:\project\research.md`, "win32"),
+    ).toEqual(["start", String.raw`C:\project\research.md`]);
+    expect(
+      parseArguments(
+        String.raw`start "C:\project with spaces\research.md"`,
+        "win32",
+      ),
+    ).toEqual(["start", String.raw`C:\project with spaces\research.md`]);
+    expect(
+      parseArguments(String.raw`check "\\server\share\research.md"`, "win32"),
+    ).toEqual(["check", String.raw`\\server\share\research.md`]);
   });
   it("registers one slash command without intercepting normal Pi user input", () => {
     const commands = new Map<

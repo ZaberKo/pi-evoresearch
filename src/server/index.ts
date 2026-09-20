@@ -56,15 +56,22 @@ async function prefix(
 ): Promise<string> {
   const f = await open(path, "r");
   try {
+    if ((await f.stat()).size < bytes)
+      fail("Recorded execution log has been truncated");
     const length = Math.min(bytes, limit);
     const buf = Buffer.alloc(length);
-    const { bytesRead } = await f.read(
-      buf,
-      0,
-      length,
-      Math.max(0, bytes - length),
-    );
-    const text = buf.subarray(0, bytesRead).toString("utf8");
+    let offset = 0;
+    while (offset < length) {
+      const { bytesRead } = await f.read(
+        buf,
+        offset,
+        length - offset,
+        bytes - length + offset,
+      );
+      if (!bytesRead) fail("Recorded execution log has been truncated");
+      offset += bytesRead;
+    }
+    const text = buf.toString("utf8");
     return bytes > limit ? text.slice(text.indexOf("\n") + 1) : text;
   } finally {
     await f.close();

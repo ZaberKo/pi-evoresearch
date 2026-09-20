@@ -95,7 +95,7 @@ F1 中 ↑/↓ 选择 Worker，←/→ 折叠或展开后代，Enter 打开 Work
 
 工具展开和 thinking 切换在 Researcher 输入状态也可用。记录来自 Pi 原生 JSONL；保留上下文包括摘要、仍保留的消息及已保存的基础 system prompt。它不是逐次模型请求的完整记录，不包含插件临时改写的全部请求内容。
 
-另一 Pi 进程连接研究时，页面读取保存的会话，工具输出使用通用渲染。普通文本通过研究收件箱投递；只支持不带附加提示的 `/compact`，其他 slash 命令须回持有研究的 Pi 执行。
+角色会话已结束或尚未创建时，面板读取保存的历史记录。Researcher 重建期间输入的普通文本会暂存 inbox；此时仅支持不带附加提示的 `/compact`，其余会话命令需等新 Researcher 就绪。
 
 ### 与 Pi 按键和插件的关系
 
@@ -128,7 +128,7 @@ F1 中 ↑/↓ 选择 Worker，←/→ 折叠或展开后代，Enter 打开 Work
 
 Researcher 明确失败后不会无限自动重试。修正报错原因后执行不带文件的 `resume`，或点击网页的 **Retry Researcher**。程序等旧角色收尾后创建新会话，保留旧记录，不重放未完成工具，也不重启其他 Worker。即使预算耗尽也能重建以继续分析；已有暂停保持不变。等 Researcher 就绪后再次 `resume` 才恢复派发；需要增加预算时，修改限制并用 `resume research.md`，它会明确更新限制、恢复派发并重建失败角色。
 
-关面板、关浏览器 不会停止研究。**退出持有研究的 Pi 会停止研究 Agent 和托管实验**；它不是独立后台服务。重新 start 并选择加载旧进度会恢复记录和角色管理，中断训练不会自动续跑，需检查 Worker 状态并与 Researcher 决定下一步。进程与平台边界见[存储与恢复](STORAGE.md)。
+关面板、关浏览器不会停止研究。**退出持有研究的 Pi 会停止研究 Agent 和托管实验**；它不是独立后台服务。重新 start 并选择加载旧进度会恢复记录和角色管理，中断训练不会自动续跑，需检查 Worker 状态并与 Researcher 决定下一步。进程与平台边界见[存储与恢复](STORAGE.md)。
 
 baseline 的分支和证据目录同名。每个 Worker 的分支为 `evo-<worker-id>`，其 worktree 中的同名目录保存 `assignment.md`、`report.md`、`result.json` 及 `run-1/`、`run-2/` 等。失败运行保留编号；最终结果只汇总最终实现的成功正式运行，重复测量取均值。父 Worker 和 baseline 的记录保留在各自目录内，不与当前 Worker 混用。界面详情提供实际 worktree 和证据路径。
 

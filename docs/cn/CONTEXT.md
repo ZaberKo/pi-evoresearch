@@ -81,7 +81,7 @@ Pi 保留边界之后的近期原始对话及工具结果
 
 手动 `/compact`、自动阈值触发和溢出压缩都走 Researcher 的 `session_before_compact` 扩展。Pi 决定保留边界；程序总结待压缩消息及跨边界的 turn prefix，并把已有 summary 一起提供给模型。原始 JSONL 历史不删除。
 
-手动入口等待会话和辅助任务交付结束，不用 compact 中断正在运行的工具。摘要为空、生成失败或附加内容与近期对话无法放入实际模型窗口时，本次定制压缩取消并记录诊断，不退回一个遗漏这些内容的通用摘要。
+面板输入 `/compact` 和管理命令触发的手动压缩共用入口：先等待会话空闲和辅助任务交付结束，再生成摘要，不用 compact 中断正在运行的工具。摘要为空、生成失败或附加内容与近期对话无法放入实际模型窗口时，本次定制压缩取消并记录诊断，不退回一个遗漏这些内容的通用摘要。
 
 ### refresh：新会话只继承 summary
 
@@ -167,14 +167,16 @@ TUI F9 和 Dashboard 的 History / Retained context 可分别查看原始历史�
 
 refresh 是主动的正常交接。显式加载已停止研究复用这套 summary 机制，并追加退出原因、待决策 Worker 和不确定实验信息；旧对话中的未完成调用只作为摘要素材，不作为工具调用重放。加载不增加刷新计数。命令入口的状态核对不创建 Agent，详见 [STORAGE.md](STORAGE.md)。
 
+正常 stop 或退出 Pi 时，角色先中断会话和辅助任务，等待当前工具与压缩请求收尾，再用独立的短超时提交最终会话引用。这样最后产生的工具结果也能进入已记录历史；收尾提交不会因为普通任务的取消信号而被立即拒绝。强制结束进程仍可能缺少这一最后提交。
+
 实现：[prompts.ts](../../src/roles/prompts.ts)、[context.ts](../../src/pi/context.ts)、[session.ts](../../src/pi/session.ts)、[runner](../../src/runner/main.ts)、[worker-inbox.ts](../../src/runner/worker-inbox.ts)。
 
-## 程序构造的 Markdown 模板
+## 程序构造的消息
 
-初始化任务、审查材料、历史反馈、完成通知、批次消息、摘要说明和控制通知统一放在 [src/roles/templates](../../src/roles/templates)。这些是内部消息模板，不注册为人工 slash 命令。通过 Mustache 的命名占位符填入字段，长篇 Markdown 使用 `{{{field}}}` 原样插入，不作 HTML 转义，也不递归解释插入内容中的模板标记。
+初始化任务、审查材料、完成通知、摘要说明和控制通知由相应 TypeScript 代码直接组合。短消息与调用逻辑放在一起，条件由代码判断；不使用额外模板库，也不为每句话建立 Markdown 文件。assignment、报告和审查反馈作为原文插入，不作 HTML 转义，不解释正文中的 `$1`、`{{...}}` 等字符。
 
-Pi 原生 prompt template 面向 `/模板名 参数`，使用 `$1`、`$2`、`$ARGUMENTS` 等位置参数，与上述内部模板用途不同。
+完整角色规则仍保存在 `src/roles/instructions/*.md`，`research-explorer` 定义仍保存在 `src/roles/agents/research-explorer.md`。它们承担独立的角色说明，和程序生成的短通知用途不同。
 
-内部模板采用 Mustache 库的标准语法，不是 Pi 原生语法，也不是框架自定义的解析器。`{{{field}}}` 原样插入字段；`{{#field}}…{{/field}}` 只在字段有值时输出该段（对象字段也可提供段内变量）。模板只保留这类局部的可选内容，例如已有摘要、handoff 或旧会话引用。恢复研究、仅重试 Researcher 等业务分支由 TypeScript 选择不同的普通 Markdown 模板，再组合必要的说明，避免在模板里重复判断状态。Agent 收到的是展开后的文字。
+Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模板名 参数`，使用 `$1`、`$2`、`$ARGUMENTS` 等参数。它不参与框架内部消息的构造。
 
 `complete_worker` 成功和 `refresh_researcher` 成功都在当前工具批次完整返回后停止后续模型请求。结构化工具结果仍正常写入会话，保存、通知和关闭由程序处理；工具失败时则正常交还 Agent 修复。

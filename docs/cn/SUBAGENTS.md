@@ -92,6 +92,8 @@ subagent({ action: "stop", id: "<run-id>" });
 
 workflow 的结构化 `workflowChildren` 终态清单用于确认由父 workflow 汇总交付、没有单独完成通知的子任务；仍需等父通知进入会话。已接受但尚未录入会话的通知，在同一会话恢复时按原文补交；已录入同一标识的消息不重复追加。角色关闭通过公开 RPC 停止后台任务或中断分离的前台任务，并等待退出证明；停止助手与中断父会话同时开始，避免 Pi 的非交互等待流程相互阻塞。
 
+关闭时，即使助手停止流程报错，角色也会等待自己的模型请求和压缩取消结束后再释放会话资源。重复关闭同一会话共享同一次收尾，不会重复触发插件退出事件。
+
 ## 权限与运行边界
 
 普通助手没有 `launch_worker`、`refresh_researcher`、`request_review` 或 `complete_worker` 等研究控制工具；`bash({evaluation: true})` 只属于正式 Worker。原生 Pi 助手的嵌套委派继续传递所属角色桥接。

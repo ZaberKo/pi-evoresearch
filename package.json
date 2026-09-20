@@ -48,7 +48,6 @@
     "better-sqlite3": "^12.11.1",
     "drizzle-orm": "^0.45.2",
     "jiti": "^2.7.0",
-    "mustache": "^4.2.0",
     "picomatch": "^4.0.3",
     "yaml": "^2.8.1"
   },
@@ -59,7 +58,6 @@
     "@earendil-works/pi-tui": "^0.85.1",
     "@playwright/test": "^1.63.0",
     "@types/better-sqlite3": "^9.6.0",
-    "@types/mustache": "^4.2.6",
     "@types/node": "^24.0.0",
     "@types/picomatch": "^4.0.2",
     "pi-subagents": "^0.69.0",

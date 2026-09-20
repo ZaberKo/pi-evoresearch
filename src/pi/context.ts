@@ -1,4 +1,3 @@
-import { promptTemplate } from "../roles/templates.js";
 import {
   SessionManager,
   buildContextEntries,
@@ -25,6 +24,8 @@ export interface SummaryRequest {
   signal?: AbortSignal;
 }
 export type Summarize = (request: SummaryRequest) => Promise<string>;
+const researchSummaryInstructions =
+  "Summarize earlier research discussion. Preserve hypotheses, uncertainty, decisions, evidence references and unfinished work. Do not invent or rewrite experiment identities, commits, states or measured metrics; authoritative facts are appended separately. Distinguish observations from suggested next steps. Condense bulky tool JSON and repeated logs into relevant findings and evidence references; omit obsolete state dumps and full task/handoff file contents.";
 export type FactsSource = string | (() => string | Promise<string>);
 export async function factsText(source?: FactsSource): Promise<string> {
   return typeof source === "function" ? await source() : (source ?? "");
@@ -201,7 +202,7 @@ export async function protectedSummary(
   if (!text.trim()) throw new Error("Compaction returned an empty summary.");
   const exact = await factsText(facts);
   return exact
-    ? promptTemplate("protected-summary", { summary: text, facts: exact })
+    ? `${text}\n\n## Authoritative experiment facts\n\n${exact}`
     : text;
 }
 /** Native child session, not an extra archival snapshot. No newer source entries are copied. */
@@ -239,7 +240,10 @@ export async function initializeInheritedContext(options: {
   const earlier = entries.slice(0, tail);
   const summary =
     role === "reviewer" && !render(earlier).trim()
-      ? [promptTemplate("review-no-earlier"), await factsText(options.facts)]
+      ? [
+          "No earlier research dialogue requires summarization.",
+          await factsText(options.facts),
+        ]
           .filter(Boolean)
           .join("\n\n")
       : await protectedSummary(
@@ -248,10 +252,9 @@ export async function initializeInheritedContext(options: {
             conversation: render(earlier),
             instructions:
               role === "reviewer"
-                ? promptTemplate("research-summary") +
-                  "\n" +
-                  promptTemplate("reviewer-summary")
-                : promptTemplate("worker-inheritance-summary"),
+                ? researchSummaryInstructions +
+                  "\nPrepare to assess assignment implementation; do not infer results of experiments not yet run."
+                : "Summarize the parent implementation, experiments, debug findings, code/evidence paths and uncertainty needed for a new assignment. Do not continue the parent task. Distinguish measured facts from follow-up ideas. Keep the summary focused on the inherited implementation and local evidence; omit population listings, unrelated Workers and research inbox messages.",
             maxTokens: options.summaryTokens,
           },
           options.summarize,
@@ -284,7 +287,7 @@ export function researcherSummary(
       ...request,
       role: "researcher",
       instructions:
-        promptTemplate("research-summary") +
+        researchSummaryInstructions +
         (request.instructions ? "\n" + request.instructions : ""),
     },
     summarize,

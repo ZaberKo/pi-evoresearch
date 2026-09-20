@@ -1,4 +1,3 @@
-import { promptTemplate } from "../roles/templates.js";
 import type {
   AgentSession,
   ExtensionFactory,
@@ -63,7 +62,7 @@ export class WorkerInbox {
     this.wakeId = id();
     return {
       customType: "evoresearch-worker-wakeup",
-      content: promptTemplate("result-wakeup"),
+      content: "Worker results are waiting in the research inbox.",
       display: true,
       details: { wake_id: this.wakeId },
     };
@@ -87,7 +86,8 @@ export class WorkerInbox {
           return {
             message: {
               ...message,
-              content: promptTemplate("result-closing"),
+              content:
+                "This Researcher is closing. Pending Worker results remain in the inbox for its successor.",
             },
           };
         batch = this.candidates();
@@ -98,11 +98,8 @@ export class WorkerInbox {
             ...message,
             customType: "evoresearch-inbox",
             content: batch.length
-              ? promptTemplate("result-batch", {
-                  count: batch.length,
-                  reports: reports.join("\n\n---\n\n"),
-                })
-              : promptTemplate("result-delivered"),
+              ? `Completed Worker results (${batch.length}). Consider all results in this batch.\n\n${reports.join("\n\n---\n\n")}`
+              : "The Worker results in this notification have already been delivered.",
             details: {
               kind: "result",
               message_ids: batch.map((item) => item.message_id),
@@ -117,9 +114,7 @@ export class WorkerInbox {
         return {
           message: {
             ...message,
-            content: promptTemplate("result-error", {
-              error: errorMessage(error),
-            }),
+            content: `Could not load pending Worker results: ${errorMessage(error)}`,
           },
         };
       } finally {

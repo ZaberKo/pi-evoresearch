@@ -117,3 +117,5 @@ Worker 通过 `bash({command, evaluation: true})` 声明正式实验。框架根
 框架不根据命令字符串猜测是否为实验，也不自动发现或预约 GPU。设备、线程、固定输入和 setup 由任务及 assignment 约定，Worker 在命令中落实。具体参数和失败处理见[工具参考](TOOLS.md)。
 
 重要运行产物和测量应随 Git 留档，大文件使用 Git LFS。任务正文还应说明需要保留哪些证据、如何复现、哪些外部输入可以通过固定路径或 setup 获得。文件布局见[存储与恢复](STORAGE.md)。
+
+启动检查确认 Git/LFS 可用、LFS clean filter 已配置，并检查根目录已提交的 `.gitattributes` 中存在直接 `filter=lfs` 规则。注释和属性宏定义本身不算路径规则，此检查不展开宏；带引号的路径模式保留完整拼写。检查不证明每个产物都匹配 LFS 规则，准备阶段仍应核对实际文件的 Git 属性和归档结果。

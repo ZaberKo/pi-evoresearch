@@ -65,7 +65,7 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 { "handoff_path": "researcher_handoff.md" }
 ```
 
-路径相对于 Research 目录。调用前需结束本 Researcher 的辅助任务并完成结果交付。旧 Researcher 在当前完整工具批次后停止，新会话总结全部旧保留上下文，不继承旧对话尾部；summary 只引用 handoff 文件，不注入其正文。Worker 和 Reviewer 继续运行，未交付通知留在 inbox。详见 [refresh](CONTEXT.md#refresh新会话只继承-summary)。
+路径相对于 Research 目录。调用前需结束本 Researcher 的辅助任务并完成结果交付。旧 Researcher 在当前完整工具批次后停止，新会话总结全部旧保留上下文，不继承旧对话尾部；summary 包含研究讨论摘要，并附文件引用和 SQLite 的在途 Worker 简表。其中 handoff 只保留路径和读取说明，不注入正文。Worker 和 Reviewer 继续运行，未交付通知留在 inbox。详见 [refresh](CONTEXT.md#refresh新会话只继承-summary)。
 
 ## request_review
 

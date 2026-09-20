@@ -228,6 +228,26 @@ describe.skipIf(!supported)("POSIX process guard", () => {
     await waitGone(child.pid!);
   });
 
+  it("preserves buffered command output while draining during shutdown", async () => {
+    const owner = guard();
+    const count = 128 * 1024;
+    const child = owner.spawn(process.execPath, [
+      "-e",
+      "require('node:fs').writeSync(1, Buffer.alloc(" +
+        count +
+        ", 'x')); process.stderr.write('ready'); setInterval(() => {}, 1000);",
+    ]);
+    child.on("error", () => {});
+    // Keep stdout backpressured until the child has written the whole payload.
+    await new Promise<void>((resolve) => child.stderr.once("data", resolve));
+    groups.push(child.pid!);
+    await owner.close();
+    let output = "";
+    for await (const chunk of child.stdout) output += chunk.toString();
+    expect(output).toBe("x".repeat(count));
+    await waitGone(child.pid!);
+  });
+
   it("closes safely if shutdown races a queued launch", async () => {
     const owner = guard();
     const result = capture(owner.spawn("bash", ["-c", "sleep 60"]));

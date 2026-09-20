@@ -1,4 +1,0 @@
-{{{notification}}}
-
-Report Markdown:
-{{{report}}}

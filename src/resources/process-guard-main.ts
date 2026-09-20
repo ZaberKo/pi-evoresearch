@@ -112,8 +112,9 @@ process.on("message", (message: GuardRequest) => {
     );
     for (const stream of ["stdout", "stderr"] as const) {
       child[stream]?.on("data", (data: Buffer) => {
-        if (shuttingDown) return;
-        child[stream]?.pause();
+        // Drain output already written before termination into the owner's log.
+        // Shutdown must not wait for an acknowledgement from a paused reader.
+        if (!shuttingDown) child[stream]?.pause();
         send({
           type: "data",
           id: message.id,

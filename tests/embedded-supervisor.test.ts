@@ -31,6 +31,7 @@ import {
   type SupervisorRun,
 } from "../src/supervisor/lifecycle.js";
 import { prepareResearchReload } from "../src/client.js";
+import { ResearchService } from "../src/supervisor/service.js";
 import {
   researcherContextKey,
   type ResearcherContext,
@@ -463,8 +464,10 @@ it("refuses a second live owner and releases ownership on normal host shutdown",
   vi.spyOn(f.supervisor.service, "reconcileExecutions").mockResolvedValue([]);
   const running = f.supervisor.run();
   await ready.promise;
-  const other = new Supervisor(f.store, f.s.research_id);
+  const prepare = vi.fn();
+  const other = new Supervisor(f.store, f.s.research_id, { prepare });
   await expect(other.run()).rejects.toThrow("already owned");
+  expect(prepare).not.toHaveBeenCalled();
   expect(f.store.getResearch(f.s.research_id).process_id).toBe(process.pid);
   f.supervisor.stop(200);
   f.supervisor.stop(200);
@@ -475,6 +478,24 @@ it("refuses a second live owner and releases ownership on normal host shutdown",
     process_start_identity: null,
     api_address: null,
   });
+});
+
+it("rolls back context preparation together with ownership when startup fails", async () => {
+  const f = await fixture({
+    prepare: (mutation) => {
+      mutation.research.researcher_status = "starting";
+      f.store.setSetting("prepared-context", { source: "old-session" });
+      throw new Error("invalid saved context");
+    },
+  });
+  const before = f.store.snapshot(f.s.research_id);
+  await expect(f.supervisor.run()).rejects.toThrow("invalid saved context");
+  expect(f.store.snapshot(f.s.research_id)).toEqual(before);
+  expect(f.store.setting("prepared-context")).toBeUndefined();
+  const { projectIdentity } = await import("../src/supervisor/project.js");
+  expect(
+    f.store.setting("project_owner:" + (await projectIdentity(f.root))),
+  ).toBeUndefined();
 });
 
 it("records multiple interrupted Workers and executions before releasing the owner and HTTP server", async () => {
@@ -593,6 +614,89 @@ it("bounds shutdown when a role ignores cancellation", async () => {
   expect(Date.now() - before).toBeLessThan(500);
   expect(f.store.getResearch(f.s.research_id).process_id).toBeNull();
   never.resolve();
+});
+
+it.each(["role", "guard"] as const)(
+  "retains project ownership after a user-stop timeout until the %s settles",
+  async (pending) => {
+    const ready = deferred<void>();
+    const release = deferred<void>();
+    const f = await fixture({
+      onReady: () => ready.resolve(),
+      shellGuard: {
+        close: () =>
+          pending === "guard" ? release.promise : Promise.resolve(),
+      } as unknown as ProcessGuard,
+      runRole: () => release.promise,
+    });
+    f.internal.schedule = async () => {};
+    const running = f.supervisor.run();
+    cleanup.push(async () => {
+      release.resolve();
+      f.supervisor.stop(0, "normal_exit");
+      await running.catch(() => {});
+    });
+    await ready.promise;
+    if (pending === "role") await f.internal.launch("researcher");
+    let settled = false;
+    void running.then(() => {
+      settled = true;
+    });
+    f.supervisor.stop(20, "user_stop");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(settled).toBe(false);
+    const current = f.store.getResearch(f.s.research_id);
+    expect(current.process_id).toBe(process.pid);
+    expect(
+      f.store.setting<SupervisorRun>(
+        supervisorRunKey(f.s.research_id, current.instance_id!),
+      )?.state,
+    ).toBe("running");
+    await expect(
+      new Supervisor(f.store, f.s.research_id).run(),
+    ).rejects.toThrow("already owned");
+    release.resolve();
+    await running;
+    expect(f.store.getResearch(f.s.research_id).process_id).toBeNull();
+    expect(
+      f.store.setting<SupervisorRun>(
+        supervisorRunKey(f.s.research_id, current.instance_id!),
+      )?.exit?.reason,
+    ).toBe("user_stop");
+  },
+);
+
+it("bounds a pending user stop when the host subsequently exits", async () => {
+  const ready = deferred<void>();
+  const release = deferred<void>();
+  const f = await fixture({
+    onReady: () => ready.resolve(),
+    shellGuard: { close: () => release.promise } as unknown as ProcessGuard,
+    runRole: () => release.promise,
+  });
+  f.internal.schedule = async () => {};
+  const running = f.supervisor.run();
+  cleanup.push(async () => {
+    release.resolve();
+    f.supervisor.stop(0, "normal_exit");
+    await running.catch(() => {});
+  });
+  await ready.promise;
+  await f.internal.launch("researcher");
+  f.supervisor.stop(20, "user_stop");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const current = f.store.getResearch(f.s.research_id);
+  const before = Date.now();
+  f.supervisor.stop(20, "normal_exit");
+  await running;
+  expect(Date.now() - before).toBeLessThan(500);
+  expect(f.store.getResearch(f.s.research_id).process_id).toBeNull();
+  expect(
+    f.store.setting<SupervisorRun>(
+      supervisorRunKey(f.s.research_id, current.instance_id!),
+    )?.exit?.reason,
+  ).toBe("normal_exit");
+  release.resolve();
 });
 
 it("blocks new research operations immediately once shutdown starts", async () => {
@@ -838,6 +942,56 @@ it("never reconciles an owner whose process identity is still alive", async () =
   expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(false);
   expect(f.store.snapshot(f.s.research_id)).toEqual(before);
 });
+
+it.each(["closed", "replaced"] as const)(
+  "abandons delayed shutdown bookkeeping when its instance was %s",
+  async (transition) => {
+    const f = await fixture();
+    f.store.mutate(f.s.research_id, "old_owner", (m) => {
+      m.research.instance_id = "old";
+    });
+    const inspecting = deferred<void>();
+    const release = deferred<void>();
+    vi.spyOn(
+      ResearchService.prototype,
+      "reconcileExecutions",
+    ).mockImplementationOnce(async () => {
+      inspecting.resolve();
+      await release.promise;
+      return [];
+    });
+    const delayed = finishResearchRun(
+      f.store,
+      f.s.research_id,
+      "old",
+      "unclean_exit",
+    );
+    await inspecting.promise;
+    if (transition === "closed") {
+      await finishResearchRun(f.store, f.s.research_id, "old", "unclean_exit");
+      prepareResearchReload(f.store, f.s.research_id);
+    } else
+      f.store.mutate(f.s.research_id, "replacement_owner", (m) => {
+        m.research.instance_id = "replacement";
+        m.research.researcher_status = "starting";
+      });
+    const request = f.store.enqueue(
+      f.s.research_id,
+      "supervisor",
+      "session",
+      {},
+      "new-session-request",
+    );
+    const before = f.store.snapshot(f.s.research_id);
+    release.resolve();
+    await delayed;
+    expect(f.store.snapshot(f.s.research_id)).toEqual(before);
+    expect(f.store.response(request)).toMatchObject({
+      finished_at: null,
+      error: null,
+    });
+  },
+);
 
 it("retries partially saved interruption records and writes the closed marker last", async () => {
   const f = await fixture();

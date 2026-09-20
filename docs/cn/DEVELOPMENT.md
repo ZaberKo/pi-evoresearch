@@ -27,17 +27,17 @@ Pi 不需要单独开启开发者模式，本地安装直接引用该目录，�
 
 ## 命令含义
 
-| 命令                                     | 做什么                                                                                                          |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `pnpm install`                           | 安装依赖；已有锁文件的可复现安装用 `--frozen-lockfile`                                                          |
-| `pnpm build:runtime`                     | 编译扩展后端 TypeScript，并复制英文角色 prompt、内部 Markdown 消息模板和 Agent 定义；执行一次后结束，不监控文件 |
-| `pnpm build:web`                         | 构建浏览器页面到 `dist/web`；执行一次后结束                                                                     |
-| `pnpm build`                             | 顺序构建 runtime 和 web                                                                                         |
-| `pnpm dev:fixtures`                      | 同时启动临时演示 API 和 Vite，脱离 Pi 开发网页，不调用模型                                                      |
-| `pnpm dev:web`                           | 仅启动 Vite，用于连接已有研究 API                                                                               |
-| `pnpm check`                             | 检查运行时与网页 TypeScript                                                                                     |
-| `pnpm test` / `test:ui` / `test:browser` | 核心、图表单元、浏览器测试；范围见[测试](TESTING.md)                                                            |
-| `pnpm check:pack`                        | 构建打包并在干净 pnpm 项目验证安装与资源发现                                                                    |
+| 命令                                     | 做什么                                                                                          |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `pnpm install`                           | 安装依赖；已有锁文件的可复现安装用 `--frozen-lockfile`                                          |
+| `pnpm build:runtime`                     | 编译扩展后端 TypeScript，并复制英文角色 system prompt 和 Agent 定义；执行一次后结束，不监控文件 |
+| `pnpm build:web`                         | 构建浏览器页面到 `dist/web`；执行一次后结束                                                     |
+| `pnpm build`                             | 顺序构建 runtime 和 web                                                                         |
+| `pnpm dev:fixtures`                      | 同时启动临时演示 API 和 Vite，脱离 Pi 开发网页，不调用模型                                      |
+| `pnpm dev:web`                           | 仅启动 Vite，用于连接已有研究 API                                                               |
+| `pnpm check`                             | 检查运行时与网页 TypeScript                                                                     |
+| `pnpm test` / `test:ui` / `test:browser` | 核心、图表单元、浏览器测试；范围见[测试](TESTING.md)                                            |
+| `pnpm check:pack`                        | 构建打包并在干净 pnpm 项目验证安装与资源发现                                                    |
 
 命令名中的 `:runtime`、`:web` 只是 scripts 的命名，分别表示 Pi 中运行的部分和浏览器部分。
 
@@ -57,7 +57,7 @@ pnpm build
 
 仅改网页时，运行 `pnpm build:web`，刷新已由 `/evoresearch dashboard` 打开的浏览器即可；不用重新安装或启动 Vite。开发网页的自动更新则用下节命令。
 
-连续编译 TypeScript 可用 `pnpm exec tsc -p tsconfig.build.json --watch`；它不复制 Markdown prompt/模板/Agent 定义，改这些文件后仍需 `pnpm build:runtime`。单入口排错可用 `pi -e /absolute/path/to/pi-evoresearch/extensions/evoresearch.ts`，但完整 skill 资源发现应以包安装验证。
+连续编译 TypeScript 可用 `pnpm exec tsc -p tsconfig.build.json --watch`；它不复制 Markdown 角色 prompt 和 Agent 定义，改这些文件后仍需 `pnpm build:runtime`。单入口排错可用 `pi -e /absolute/path/to/pi-evoresearch/extensions/evoresearch.ts`，但完整 skill 资源发现应以包安装验证。
 
 ## 网页调试
 

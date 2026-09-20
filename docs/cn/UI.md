@@ -35,19 +35,21 @@ PF 始终按全部 primary 计算，勾选只改变显示。PF 不负责判断�
 
 研究显示名取任务 YAML 的 `title`，省略时使用文件名。Worker 列表使用 `launch_worker` 单独提交的 `description`；程序不解析 Markdown 标题或 Goal 来生成这些名称。
 
-Dashboard 的 Research instructions 展示完整研究 Markdown；assignment、report 和审查反馈也以文档阅读。网页通过 `react-markdown` 和 `remark-gfm` 渲染标题、列表、表格和代码块，不把正文拆成一组由关键词推断的字段。
+Dashboard 的 Research instructions 展示完整研究 Markdown；baseline 报告、assignment、Worker 报告和审查反馈也以文档阅读。网页通过 `react-markdown` 和 `remark-gfm` 渲染标题、列表、表格和代码块，不把正文拆成一组由关键词推断的字段。
 
 Agent 查询工具另有目的：列表只返回 ID、description 和 result；单个 Worker 详情提供 assignment/report 路径，Agent 按需读取全文。数据库中保留 Markdown 全文，与工具只返回路径并不矛盾。详见[工具参考](TOOLS.md)。
 
 ## TUI 与 Pi 的关系
 
-普通 Pi 会话始终是默认前台。`/evoresearch view` 通过 Pi 的 `ctx.ui.custom` 打开研究面板，复用 CustomEditor、消息和工具输出组件，没有嵌套一套 InteractiveMode。
+交互式 `/evoresearch start <task.md>` 成功后选定这项 Research，并直接打开 Population 面板。面板通过 Pi 的 `ctx.ui.custom` 打开，复用 CustomEditor、消息和工具输出组件，没有嵌套一套 InteractiveMode。按 Esc 关闭补全或筛选后，再按 Esc 返回宿主 Pi；研究继续运行。之后用 `/evoresearch view` 或 `/evoresearch` 再次进入。
 
-本机 Researcher 输入调用原生 `AgentSession.prompt()`，保留 input hook、skill/模板展开、已加载插件命令、文件补全及 queue/steer。面板实现多角色页面、演化树和导航；未适配的 Pi 内置命令应回普通输入框执行。
+Researcher 页的输入调用原生 `AgentSession.prompt()`，保留 input hook、skill/模板展开、已加载插件命令、文件补全及 queue/steer。Enter 在忙时使用 steer，空闲时正常开始对话；follow-up 快捷键在忙时排队。面板实现多角色页面、演化树和导航；`/evoresearch pause`、`resume`、`stop` 等管理命令在宿主 Pi 输入框执行，未适配的 Pi 内置命令同样回宿主执行。
 
 输入时 Pi 的配置按键与已加载 Researcher 插件快捷键优先；只读页和浏览状态由面板导航。关闭面板恢复宿主，不改写全局快捷键。选中角色可使用临时 UI 叠层与 widget；完整 FleetView、全局 header/footer/editor 替换等不属于全面兼容承诺，见[插件集成](SUBAGENTS.md)。
 
-本机持有研究时可以使用插件自定义工具渲染和流式会话；另一 Pi 进程连接时使用通用持久消息展示，文本走收件箱，slash 仅适配 `/compact`。
+正式角色与 Supervisor 均由启动研究的 Pi 进程持有，可以使用插件自定义工具渲染和流式会话。没有独立 `attach` 或 `detach` 命令；同一 Git 项目不允许同时运行另一项 Research。关闭面板不释放研究，`/evoresearch stop` 才会停止角色、托管进程并收尾留档；正常退出 Pi 复用相同收尾流程。
+
+`check` 和 `start` 会检查当前项目的历史记录。已有研究时给出提醒；确认旧进程异常退出后，补记中断状态并警告。用户选择加载旧进度时创建新的 Researcher 上下文，但不会自动重跑不明结果的实验。完整退出与恢复边界见[文件与恢复](STORAGE.md)。
 
 ## 会话与历史
 
@@ -55,7 +57,9 @@ TUI 与 Dashboard 都可查看 Researcher、Worker 和每次 Reviewer 的历史�
 
 “保留上下文”是按 Pi compact 规则还原的摘要与消息，不是逐次模型请求抓包；插件在请求前临时改写的最终 payload 没有完整保存。
 
-网页的历史游标使用数据库事件序号；树、指标、审查、日志和会话在同一水位查看。历史模式禁用控制。SSE 通知最新序号，客户端合并通知后读取状态，断线重连重新同步；后台完成记录不依赖浏览器在线。
+网页的历史游标使用数据库事件序号；树、指标、审查、日志和会话在同一水位查看。历史模式禁用控制。SSE 通知最新序号，客户端合并通知后读取状态，断线重连重新同步；后台完成记录不依赖浏览器在线。会话和执行日志只读取记录水位以内的字节；文件已经截短时明确报错，不把残缺文件当完整历史返回。
+
+Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型。修改磁盘上的框架配置或宿主 Pi 的 `/model` 不会更新这些值，没有运行中 reload；任务预算仍可按 `resume <task.md>` 的规则单独调整。
 
 ## 网页服务与安全
 

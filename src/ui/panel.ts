@@ -69,6 +69,7 @@ export class ResearchPanel implements Component {
   private recordedEntries: NativeEntry[] = [];
   private conversationTarget: string | null = null;
   private error = "";
+  private loadError = "";
   private stopped = false;
   private loading = false;
   private sending = false;
@@ -285,7 +286,7 @@ export class ResearchPanel implements Component {
       const data = await snapshot(this.connection);
       if (this.stopped) return;
       this.data = data;
-      this.error = "";
+      this.loadError = "";
       if (!this.selected)
         this.selected = this.rows()[0]?.worker.worker_id ?? null;
       const target = this.target();
@@ -326,7 +327,7 @@ export class ResearchPanel implements Component {
       }
     } catch (error) {
       if (!this.stopped)
-        this.error = error instanceof Error ? error.message : String(error);
+        this.loadError = error instanceof Error ? error.message : String(error);
     } finally {
       this.loading = false;
       if (!this.stopped) this.repaint();
@@ -356,7 +357,7 @@ export class ResearchPanel implements Component {
       this.conversation?.reset(this.recordedEntries);
       this.scroll = 0;
     } catch (error) {
-      this.error = String(error);
+      this.loadError = String(error);
     } finally {
       this.loading = false;
       this.repaint();
@@ -364,6 +365,7 @@ export class ResearchPanel implements Component {
   }
   private async submit(text: string, mode: "queue" | "steer") {
     if (!text.trim() || this.sending) return;
+    this.error = "";
     this.sending = true;
     const submission = ++this.submission;
     const accepted = () => {
@@ -755,7 +757,9 @@ export class ResearchPanel implements Component {
           ).render(width)
         : []),
       ...new Text(
-        this.error ? this.theme.fg("error", this.error) : target,
+        this.error || this.loadError
+          ? this.theme.fg("error", this.error || this.loadError)
+          : target,
         0,
         0,
       ).render(width),

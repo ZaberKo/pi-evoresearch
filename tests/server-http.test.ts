@@ -613,6 +613,12 @@ it("selects an old execution log without exposing another Worker or a future run
   expect((await read("evaluation_id=second&as_of=" + first)).status).toBe(404);
   expect((await read("evaluation_id=foreign")).status).toBe(404);
   expect((await read("evaluation_id=missing")).status).toBe(404);
+  writeFileSync(join(root, "first.log"), "CUT");
+  const truncated = await read("evaluation_id=first&as_of=" + second);
+  expect(truncated.status).toBe(400);
+  expect(await truncated.json()).toMatchObject({
+    error: "Recorded execution log has been truncated",
+  });
 });
 
 it("serves baseline reports from the frozen commit with the same authentication boundary", async () => {

@@ -75,6 +75,13 @@ describe("measured population semantics", () => {
     expect(normalize(1, [0, 2], "min")).toBe(0.5);
     expect(normalize(4, [0, 2], "max")).toBe(2);
   });
+  it("normalizes finite extremes without overflowing the range width", () => {
+    const limit = Number.MAX_VALUE;
+    expect(normalize(-limit, [-limit, limit], "max")).toBe(0);
+    expect(normalize(0, [-limit, limit], "max")).toBe(0.5);
+    expect(normalize(limit, [-limit, limit], "max")).toBe(1);
+    expect(normalize(limit, [-limit, limit], "min")).toBe(0);
+  });
   it("reads native Pi message text without HTML execution", () => {
     expect(
       sessionText([

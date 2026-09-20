@@ -31,7 +31,7 @@ vi.mock("../src/client.js", async (original) => ({
   snapshot: vi.fn(),
   command: vi.fn(),
   sessionLog: vi.fn(),
-  connectResearch: vi.fn(),
+  loadResearch: vi.fn(),
   startResearch: vi.fn(),
   checkTask: vi.fn(async () => ({ project: [] })),
 }));
@@ -154,12 +154,14 @@ describe("independent TUI race regressions", () => {
         expect(p.render(120).join("\n")).toContain("Connection lost"),
       );
       expect(p.editor.getText()).toBe("Do not lose this instruction");
+      await p.refresh();
+      expect(p.render(120).join("\n")).toContain("Connection lost");
     } finally {
       p.dispose();
     }
   });
   it("rejects Worker IDs in the Pi compact command", async () => {
-    vi.mocked(client.connectResearch).mockResolvedValue(connection);
+    vi.mocked(client.loadResearch).mockResolvedValue(connection);
     vi.mocked(client.startResearch).mockResolvedValue(connection);
     vi.mocked(client.snapshot).mockResolvedValue(fixture);
     let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
@@ -194,7 +196,7 @@ describe("independent TUI race regressions", () => {
   it("does not resurrect a stopped research widget when an old snapshot request completes", async () => {
     const pending = deferred<Snapshot>();
     vi.mocked(client.snapshot).mockReturnValue(pending.promise);
-    vi.mocked(client.connectResearch).mockResolvedValue(connection);
+    vi.mocked(client.loadResearch).mockResolvedValue(connection);
     vi.mocked(client.startResearch).mockResolvedValue(connection);
     let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
     host({
@@ -213,6 +215,7 @@ describe("independent TUI race regressions", () => {
     await attaching;
     expect(ui.setWidget).toHaveBeenLastCalledWith("evoresearch", undefined);
     expect(ui.setStatus).toHaveBeenLastCalledWith("evoresearch", undefined);
+    expect(ui.notify).not.toHaveBeenCalledWith(expect.anything(), "error");
   });
 });
 it("serves a committed diff without executing Git text-conversion programs", async () => {
@@ -401,7 +404,7 @@ it("does not change a background research's frozen defaults on attach or model s
       registered = value;
     },
   } as unknown as ExtensionAPI);
-  vi.mocked(client.connectResearch).mockResolvedValue(connection);
+  vi.mocked(client.loadResearch).mockResolvedValue(connection);
   vi.mocked(client.startResearch).mockResolvedValue(connection);
   vi.mocked(client.snapshot).mockResolvedValue(fixture);
   const ctx = {
@@ -423,7 +426,7 @@ it("does not change a background research's frozen defaults on attach or model s
       model: { provider: "configured", id: "b" },
     } as ExtensionCommandContext);
     expect(client.startResearch).toHaveBeenCalledOnce();
-    expect(client.connectResearch).not.toHaveBeenCalled();
+    expect(client.loadResearch).not.toHaveBeenCalled();
     expect(ctx.ui.notify).toHaveBeenLastCalledWith(
       expect.stringContaining("already has a running research"),
       "error",
@@ -439,6 +442,7 @@ it.each(["new", "load", "cancel"])(
   "reconciles before presenting the start choice (%s)",
   async (choice) => {
     vi.mocked(client.checkTask).mockResolvedValue({
+      path: "/tmp/research.md",
       project: [
         {
           research: {
@@ -455,7 +459,7 @@ it.each(["new", "load", "cancel"])(
       ],
     } as Awaited<ReturnType<typeof client.checkTask>>);
     vi.mocked(client.startResearch).mockResolvedValue(connection);
-    vi.mocked(client.connectResearch).mockResolvedValue(connection);
+    vi.mocked(client.loadResearch).mockResolvedValue(connection);
     vi.mocked(client.snapshot).mockResolvedValue(fixture);
     let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
     host({
@@ -489,11 +493,11 @@ it.each(["new", "load", "cancel"])(
       expect(client.startResearch).toHaveBeenCalledTimes(
         choice === "new" ? 1 : 0,
       );
-      expect(client.connectResearch).toHaveBeenCalledTimes(
+      expect(client.loadResearch).toHaveBeenCalledTimes(
         choice === "load" ? 1 : 0,
       );
       if (choice === "load")
-        expect(client.connectResearch).toHaveBeenCalledWith(
+        expect(client.loadResearch).toHaveBeenCalledWith(
           fixture.research.research_id,
         );
     } finally {
@@ -527,7 +531,7 @@ it("runs check maintenance only for check/start and reports interrupted research
     "warning",
   );
   expect(client.startResearch).not.toHaveBeenCalled();
-  expect(client.connectResearch).not.toHaveBeenCalled();
+  expect(client.loadResearch).not.toHaveBeenCalled();
 });
 
 it("keeps the started research selected across extension reload, then stops only it", async () => {
@@ -560,7 +564,7 @@ it("keeps the started research selected across extension reload, then stops only
     expect.stringContaining("Research stopped;"),
     "info",
   );
-  expect(client.connectResearch).not.toHaveBeenCalled();
+  expect(client.loadResearch).not.toHaveBeenCalled();
   await registered.handler("pause", ctx);
   expect(ctx.ui.notify).toHaveBeenLastCalledWith(
     expect.stringContaining("No research selected"),

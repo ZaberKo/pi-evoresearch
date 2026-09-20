@@ -1,4 +1,3 @@
-import { promptTemplate } from "../roles/templates.js";
 import {
   captureRuntimeScope,
   currentRuntimeBinding,
@@ -176,10 +175,10 @@ export async function createResearchSession(
             messages: [
               {
                 role: "user",
-                content: promptTemplate("summary-conversation", {
-                  previous: request.previousSummary,
-                  conversation: request.conversation,
-                }),
+                content:
+                  (request.previousSummary
+                    ? `Previous summary:\n${request.previousSummary}\n\n`
+                    : "") + request.conversation,
                 timestamp: Date.now(),
               },
             ],
@@ -408,6 +407,7 @@ export async function createResearchSession(
     gate();
     let compactQueue: Promise<unknown> = Promise.resolve();
     let disposed = false;
+    let disposeWork: Promise<void> | undefined;
     let lastChoice = JSON.stringify(roleConfig);
     let modelQueue: Promise<void> = Promise.resolve();
     const initialModel = model.provider + "/" + model.id;
@@ -502,7 +502,13 @@ export async function createResearchSession(
       compactWhenIdle(instructions?: string) {
         const compact = compactQueue.then(async () => {
           await result.session.waitForIdle();
-          while (result.session.isCompacting && !disposed)
+          // A native role can be idle while background assistants still owe it
+          // results. Every manual entry point waits for their delivery too.
+          while (
+            !disposed &&
+            (result.session.isCompacting ||
+              !activity.ready(result.session.isIdle))
+          )
             await new Promise((resolve) => setTimeout(resolve, 20));
           if (disposed) throw new Error("Research session is disposed.");
           await syncModel();
@@ -511,8 +517,8 @@ export async function createResearchSession(
         compactQueue = compact.catch(() => undefined);
         return compact;
       },
-      async dispose() {
-        if (disposed) return;
+      dispose() {
+        if (disposeWork) return disposeWork;
         disposed = true;
         unsubscribeModel();
         // AgentSession.abort() does not cancel manual compaction. Wait for its
@@ -523,28 +529,38 @@ export async function createResearchSession(
         const aborting = result.session.abort();
         // Headless Pi's agent_end may wait for background children. Stop those
         // concurrently, before awaiting the parent's drain.
-        void aborting.catch(() => {});
-        try {
-          await activity.shutdown();
-          await aborting;
-          await modelQueue;
-          await compactQueue;
-        } finally {
+        disposeWork = (async () => {
           try {
-            await inScope(() =>
-              result.session.extensionRunner?.emit({
-                type: "session_shutdown",
-                reason: "quit",
-              }),
+            // A helper shutdown failure must not abandon the native abort or a
+            // still-cancelling summary while its providers/store are released.
+            const outcomes = await Promise.allSettled([
+              activity.shutdown(),
+              aborting,
+              modelQueue,
+              compactQueue,
+            ]);
+            const failed = outcomes.find(
+              (outcome) => outcome.status === "rejected",
             );
+            if (failed?.status === "rejected") throw failed.reason;
           } finally {
             try {
-              result.session.dispose();
+              await inScope(() =>
+                result.session.extensionRunner?.emit({
+                  type: "session_shutdown",
+                  reason: "quit",
+                }),
+              );
             } finally {
-              await childBridge?.dispose();
+              try {
+                result.session.dispose();
+              } finally {
+                await childBridge?.dispose();
+              }
             }
           }
-        }
+        })();
+        return disposeWork;
       },
     };
   } catch (error) {

@@ -367,6 +367,18 @@ describe("spec and measurement schemas", () => {
     expect(() => parse(data)).toThrow("Reserved metric key __proto__");
   });
   it.each(["toString", "constructor", "__proto__"])(
+    "rejects the prototype-named schema keyword %s with its location",
+    (key) => {
+      const data = researchSpecDocument();
+      const definition = (data.metrics_schema.properties.primary as any)
+        .properties.loss;
+      Object.defineProperty(definition, key, { value: {}, enumerable: true });
+      expect(() => parse(data)).toThrow(
+        `unknown keyword "${key}" at /properties/primary/properties/loss/${key}`,
+      );
+    },
+  );
+  it.each(["toString", "constructor", "__proto__"])(
     "rejects the prototype-named observation key %s",
     (key) => {
       const data = researchSpecDocument({ score: "max" }, [key]);

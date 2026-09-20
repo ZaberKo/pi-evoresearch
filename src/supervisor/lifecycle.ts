@@ -46,9 +46,12 @@ export async function finishResearchRun(
   reason: "normal_exit" | "user_stop" | "unclean_exit",
 ): Promise<void> {
   const key = supervisorRunKey(researchId, instance);
-  const current = () => store.getResearch(researchId).instance_id === instance;
-  if (!current() || store.setting<SupervisorRun>(key)?.state === "closed")
-    return;
+  // Another check/start may finish this instance while process or log probes
+  // await I/O. Never overwrite its closed record or a newly prepared reload.
+  const current = () =>
+    store.getResearch(researchId).instance_id === instance &&
+    store.setting<SupervisorRun>(key)?.state !== "closed";
+  if (!current()) return;
   const service = new ResearchService(store, researchId);
   const owner = store.getResearch(researchId);
   const cancelledRequests: string[] = [];
@@ -87,8 +90,11 @@ export async function finishResearchRun(
       : reason === "user_stop"
         ? "The user stopped this research; unfinished work was stopped and recorded."
         : "The previous Pi process is gone without a completed shutdown record. The exact cause and interruption time are unknown.";
+  if (!current()) return;
   await service.reconcileExecutions();
+  if (!current()) return;
   await service.captureLogs(true);
+  if (!current()) return;
   for (const evaluation of store.evaluations(researchId)) {
     if (!["starting", "running"].includes(evaluation.status)) continue;
     store.mutate(researchId, "evaluation_interrupted", (m) => {

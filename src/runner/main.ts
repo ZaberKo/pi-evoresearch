@@ -2,7 +2,6 @@ import {
   researcherContextKey,
   type ResearcherContext,
 } from "../supervisor/researcher-context.js";
-import { promptTemplate } from "../roles/templates.js";
 import { experimentRelativePath } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
 import { stat } from "node:fs/promises";
@@ -143,6 +142,7 @@ async function runRoleWithStore(
     method: string,
     args: Record<string, unknown> = {},
     requestId = id(),
+    signal = controller.signal,
   ) =>
     request<T>(
       store,
@@ -151,7 +151,7 @@ async function runRoleWithStore(
       method,
       { actor, ...args },
       requestId,
-      controller.signal,
+      signal,
     );
   let unbind: () => void = () => {};
   let unsubscribe: () => void = () => {};
@@ -177,10 +177,7 @@ async function runRoleWithStore(
         result.final_commit,
         experimentRelativePath(result) + "/report.md",
       );
-      return promptTemplate("worker-report", {
-        notification: message.text,
-        report,
-      });
+      return `${message.text}\n\nReport Markdown:\n${report}`;
     },
     onError: (error) => {
       fatal = error;
@@ -192,6 +189,9 @@ async function runRoleWithStore(
     lastLeaf: string | null = null,
     lastSessionHash = "";
   let promptWork: Promise<unknown> | undefined;
+  let persistFinalSession:
+    | ((force?: boolean, signal?: AbortSignal) => Promise<boolean>)
+    | undefined;
   const runtime =
     options.modelRuntime ??
     (await ModelRuntime.create({
@@ -278,22 +278,19 @@ async function runRoleWithStore(
         "--others",
         "--exclude-standard",
       ]);
-      prompt +=
-        "\n\n" +
-        promptTemplate("review-evidence", {
-          untracked,
-          diff,
-          reviews: store
-            .reviews(research.research_id, worker!.worker_id)
-            .filter((r) => r.candidate_commit === worker!.candidate_commit)
-            .map((r) =>
-              promptTemplate("review-feedback", {
-                review_id: r.review_id,
-                feedback: r.feedback,
-              }),
-            )
-            .join("\n\n---\n\n"),
-        });
+      const reviews = store
+        .reviews(research.research_id, worker!.worker_id)
+        .filter((r) => r.candidate_commit === worker!.candidate_commit)
+        .map((r) => `Review ${r.review_id}:\n\n${r.feedback}`)
+        .join("\n\n---\n\n");
+      prompt += `\n\nRead these new files as part of review:
+${untracked}
+
+Actual worktree implementation diff (including uncommitted tracked changes):
+${diff}
+
+Existing review feedback for this candidate:
+${reviews}`;
     }
     let sessionRef: SessionRef | null =
       role === "researcher"
@@ -327,23 +324,10 @@ async function runRoleWithStore(
       initialPrompt: prompt,
       systemInstructions: roleInstructions(role),
       sessionRef,
-      refreshSource:
-        role === "researcher"
-          ? store.setting<ResearcherContext>(
-              researcherContextKey(research.research_id),
-            )?.source
-          : undefined,
-      reloadNotice:
-        role === "researcher"
-          ? store.setting<ResearcherContext>(
-              researcherContextKey(research.research_id),
-            )?.notice
-          : undefined,
+      refreshSource: initialContext?.source,
+      reloadNotice: initialContext?.notice,
       allowInterruptedSource:
-        role === "researcher" &&
-        store.setting<ResearcherContext>(
-          researcherContextKey(research.research_id),
-        )?.kind !== "refresh",
+        role === "researcher" && initialContext?.kind !== "refresh",
       parentRef:
         role === "worker" && worker!.parent_worker_id
           ? store.worker(research.research_id, worker!.parent_worker_id).session
@@ -411,7 +395,7 @@ async function runRoleWithStore(
       const settledError = settledRoleError(event, handle!.session);
       if (settledError) fatal = settledError;
     });
-    const saveSession = async (force = false) => {
+    const saveSession = async (force = false, signal = controller.signal) => {
       if (!handle) return false;
       if (!sessionDirty && !force) return lastSessionHash !== "";
       const leaf = handle.manager.getLeafId();
@@ -426,12 +410,13 @@ async function runRoleWithStore(
         sessionDirty = handle.manager.getLeafId() !== ref.leaf_id;
         return true;
       }
-      await rpc("session", { session: ref });
+      await rpc("session", { session: ref }, id(), signal);
       lastLeaf = ref.leaf_id;
       lastSessionHash = fingerprint;
       sessionDirty = handle.manager.getLeafId() !== ref.leaf_id;
       return true;
     };
+    persistFinalSession = saveSession;
     const failPrompt = (error: unknown) => {
       fatal = error;
     };
@@ -449,12 +434,11 @@ async function runRoleWithStore(
     if (!completed)
       startPrompt(
         sessionRef
-          ? promptTemplate("role-resume")
-          : promptTemplate("role-begin", { role }),
+          ? "Resume from the recorded conversation. Reconcile the recorded task and execution evidence before repeating any tool action."
+          : `Begin the current ${role} task. Follow the role boundary and persisted task above.`,
       );
     while (!controller.signal.aborted) {
       if (fatal) throw fatal;
-      const currentResearch = store.getResearch(research.research_id);
       if (
         role === "researcher" &&
         store.setting<{ nonce: string }>(
@@ -615,6 +599,7 @@ async function runRoleWithStore(
     }
     throw error;
   } finally {
+    const interrupted = controller.signal.aborted;
     closing = true;
     abort();
     options.onSession?.(undefined);
@@ -623,8 +608,16 @@ async function runRoleWithStore(
     try {
       if (handle) await handle.dispose();
     } finally {
-      await Promise.allSettled(maintenance);
-      unbind();
+      try {
+        // Stopping cancelled normal RPCs immediately. The Supervisor still
+        // drains final records, so persist the settled native transcript using
+        // a separate short deadline, including results emitted during abort.
+        if (interrupted && persistFinalSession)
+          await persistFinalSession(true, AbortSignal.timeout(1500));
+      } finally {
+        await Promise.allSettled(maintenance);
+        unbind();
+      }
     }
   }
 }

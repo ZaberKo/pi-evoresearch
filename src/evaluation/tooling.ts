@@ -9,8 +9,61 @@ const exec = promisify(execFile);
 export interface Tooling {
   git: string;
   git_lfs: string;
-  /** Path patterns stored through Git LFS at the prepared commit. */
+  /** Direct LFS patterns at the prepared commit, retaining Git's C-style quoting. */
   lfs_patterns: string[];
+}
+
+/** Read direct declarations, not glob matches or macro expansion. Preserve the
+ * original spelling so quoted whitespace and octal-escaped paths stay intact.
+ * Git permits attributes immediately after a closing pattern quote.
+ */
+function lfsPatterns(attributes: string): string[] {
+  const escapes: Record<string, string> = {
+    a: "\x07",
+    b: "\b",
+    f: "\f",
+    n: "\n",
+    r: "\r",
+    t: "\t",
+    v: "\v",
+    '"': '"',
+    "\\": "\\",
+  };
+  return attributes
+    .replace(/^\uFEFF/, "")
+    .split("\n")
+    .flatMap((source) => {
+      const line = source.trim();
+      if (!line || line.startsWith("#")) return [];
+      const pattern = line.match(
+        /^"(?:[^"\\]|\\(?:["\\abfnrtv]|[0-3][0-7]{2}))*"|^[^\s"]\S*/,
+      )?.[0];
+      if (!pattern) return [];
+      const decoded = pattern.startsWith('"')
+        ? pattern
+            .slice(1, -1)
+            .replace(/\\([0-3][0-7]{2}|.)/g, (_, escape: string) =>
+              escape.length === 3
+                ? String.fromCharCode(Number.parseInt(escape, 8))
+                : escapes[escape]!,
+            )
+        : pattern;
+      if (!decoded || decoded.startsWith("!") || decoded.startsWith("[attr]"))
+        return [];
+      const attrs = line.slice(pattern.length).trim().split(/\s+/);
+      // Git ignores a whole line containing an invalid attribute name; an inline
+      // '# comment' is therefore not a comment and cannot prove an LFS rule.
+      if (
+        attrs.some(
+          (attr) => !/^[-!]?[A-Za-z0-9_.][A-Za-z0-9_.-]*(?:=.*)?$/.test(attr),
+        )
+      )
+        return [];
+      return attrs.findLast((attr) => /^[-!]?filter(?:=|$)/.test(attr)) ===
+        "filter=lfs"
+        ? [pattern]
+        : [];
+    });
 }
 
 async function output(command: string, args: string[]): Promise<string | null> {
@@ -53,11 +106,7 @@ export async function checkTooling(
   } catch {
     // No .gitattributes at the prepared commit; reported below.
   }
-  const patterns = attributes
-    .split("\n")
-    .filter((line) => /(^|\s)filter=lfs(\s|$)/.test(line))
-    .map((line) => line.trim().split(/\s+/)[0]!)
-    .filter(Boolean);
+  const patterns = lfsPatterns(attributes);
   if (!patterns.length)
     fail(
       "No Git LFS patterns are committed in .gitattributes at " +

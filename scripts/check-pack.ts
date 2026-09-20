@@ -41,9 +41,6 @@ try {
       (role) => "package/dist/roles/instructions/" + role + ".md",
     ),
     "package/dist/roles/agents/research-explorer.md",
-    ...(await readdir(new URL("../src/roles/templates/", import.meta.url)))
-      .filter((name) => name.endsWith(".md"))
-      .map((name) => "package/dist/roles/templates/" + name),
     "package/dist/supervisor/main.js",
     "package/dist/supervisor/embedded.js",
     "package/dist/supervisor/lifecycle.js",
@@ -63,6 +60,10 @@ try {
   ])
     if (!entries.includes(required))
       throw new Error("Missing packed runtime resource: " + required);
+  if (entries.some((path) => path.startsWith("package/dist/roles/templates")))
+    throw new Error(
+      "Removed internal message templates leaked into the package",
+    );
   if (entries.includes("package/dist/roles/instructions/subagent.md"))
     throw new Error("Removed generic Subagent prompt leaked into the package");
   if (
@@ -235,8 +236,6 @@ store.close();
 const { roleInstructions } = await load.import(new URL("./roles/prompts.js", entry).href);
 for (const role of ["researcher", "worker", "reviewer"])
   assert.ok(new RegExp("^# " + role + "$", "im").test(roleInstructions(role)), "Missing installed role prompt: " + role);
-const { promptTemplate } = await load.import(new URL("./roles/templates.js", entry).href);
-assert.ok(promptTemplate("worker-report", {notification: "done", report: "# evidence"}).includes("# evidence"), "Missing installed message templates");
 assert.ok((await readFile(join(packageRoot, "dist/roles/agents/research-explorer.md"), "utf8")).includes("name: research-explorer"), "Missing research explorer definition");
 const { parseResearchSpec } = await load.import(new URL("./task/spec.js", entry).href);
 const researchSpecFile = join(packageRoot, "skills/prepare-evoresearch/assets/research_spec_example.json");
@@ -354,7 +353,7 @@ try {
     timeout: 90000,
   });
   process.stdout.write(
-    "Packed extension has no local Pi SDK or standalone CLI. A separate Pi host loads it and runs foreground/background research helpers using host modules, queries and notifications. Skills, templates, SQLite and UI assets are present.\n",
+    "Packed extension has no local Pi SDK or standalone CLI. A separate Pi host loads it and runs foreground/background research helpers using host modules, queries and notifications. Skills, role instructions, SQLite and UI assets are present.\n",
   );
 } finally {
   await rm(directory, { recursive: true, force: true });

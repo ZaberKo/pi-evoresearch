@@ -92,9 +92,9 @@ export function MetricChart(props: Props) {
       </fieldset>
       <p className="muted">
         Selection changes this chart only. PF membership uses all primary
-        objectives. Primary axes: {mode === "radar" ? "outward" : "top"} =
-        better. Auxiliary axes: {mode === "radar" ? "outward" : "top"} = larger,
-        without a quality ranking.
+        objectives. Axes follow the declared min/max direction, with preferred
+        values {mode === "radar" ? "outward" : "at the top"}. An auxiliary axis
+        without a declared direction shows larger values there.
       </p>
       {!workers.length ? (
         <p className="muted">No accepted results at this frame.</p>
@@ -208,12 +208,13 @@ function MetricPlot({
                 {axis.source === "auxiliary" ? "Aux · " : ""}
                 {axis.key}
                 <title>
-                  {axis.key} ·{" "}
-                  {axis.source === "primary"
-                    ? axis.direction === "min"
+                  {axis.key +
+                    " · " +
+                    (axis.direction === "min"
                       ? "minimize"
-                      : "maximize"
-                    : "observation, larger values upward/outward"}
+                      : axis.direction === "max"
+                        ? "maximize"
+                        : "observation, larger values upward/outward")}
                 </title>
               </text>
               {!radar && range && (

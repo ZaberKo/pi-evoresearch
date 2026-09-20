@@ -18,20 +18,20 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 ## 表的分工
 
-| 表                   | 保存什么                                     | 是否参与研究状态历史   |
-| -------------------- | -------------------------------------------- | ---------------------- |
-| `researches`         | 每项研究的完整当前 Research JSON             | 是                     |
-| `workers`            | 每个 Worker 的完整当前 JSON，另有检索列      | 是                     |
-| `reviews`            | 每次审查的代码指纹、反馈和会话引用           | 是                     |
-| `evaluations`        | 每次正式运行的状态、命令、测量与进程信息     | 是                     |
-| `inbox`              | 面向 Agent 的持久消息和确认状态              | 是                     |
-| `events`             | 上述实体在各次变更中的增量                   | 它本身就是历史日志     |
-| `commands`           | 已成功处理的业务请求及返回值，用于去重       | 不作为实体快照重放     |
-| `settings`           | 内部配置来源、运行登记、刷新来源、游标密钥等 | 不全部重放             |
-| `capabilities`       | 认证凭据的 hash、研究、角色、目标            | 不重放                 |
-| `requests`           | 模型请求排队、active/done/cancelled 与时间   | 不重放为历史占用       |
-| `mailbox`            | runner/Supervisor 控制请求、参数、响应和错误 | 不等同于 Agent inbox   |
-| `session_watermarks` | 各研究版本允许读取的会话/日志字节边界        | 为历史文件读取提供边界 |
+| 表                   | 保存什么                                             | 是否参与研究状态历史   |
+| -------------------- | ---------------------------------------------------- | ---------------------- |
+| `researches`         | 每项研究的完整当前 Research JSON                     | 是                     |
+| `workers`            | 每个 Worker 的完整当前 JSON，另有检索列              | 是                     |
+| `reviews`            | 每次审查的代码指纹、反馈和会话引用                   | 是                     |
+| `evaluations`        | 每次正式运行的状态、命令、测量与进程信息             | 是                     |
+| `inbox`              | 面向 Agent 的持久消息和确认状态                      | 是                     |
+| `events`             | 上述实体在各次变更中的增量                           | 它本身就是历史日志     |
+| `commands`           | 已成功处理的业务请求及返回值，用于去重               | 不作为实体快照重放     |
+| `settings`           | 预算来源、项目占用、运行登记、上下文交接、游标密钥等 | 不全部重放             |
+| `capabilities`       | 认证凭据的 hash、研究、角色、目标                    | 不重放                 |
+| `requests`           | 模型请求排队、active/done/cancelled 与时间           | 不重放为历史占用       |
+| `mailbox`            | runner/Supervisor 控制请求、参数、响应和错误         | 不等同于 Agent inbox   |
+| `session_watermarks` | 各研究版本允许读取的会话/日志字节边界                | 为历史文件读取提供边界 |
 
 `inbox` 是“要交给模型的消息”；`mailbox` 是“程序之间需要处理的方法调用”；`requests` 是“LLM API 请求的队列”。三者不能混用。
 
@@ -53,12 +53,12 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `research_instructions`                | `{file_path,content}`，启动时冻结的任务 Markdown 路径和全文                                               |
 | `research_specification`               | `{file_path,content}`，启动时冻结的 spec 路径和 JSON 文本                                                 |
 | `baseline`                             | 起点提交、证据目录、报告路径、导入的 result，结构见下方                                                   |
-| `config`                               | 新建研究时冻结的合并配置、Pi 默认模型与来源记录，结构见下方                                                        |
+| `config`                               | 新建研究时冻结的合并配置、Pi 默认模型与来源记录，结构见下方                                               |
 | `status`、`pause_reason`               | running/pausing/paused；暂停原因 user/budget/null                                                         |
 | `created_at`                           | 开始时间，毫秒时间戳，也是 walltime 预算起点                                                              |
 | `state_version`                        | 本 Research 最近一次已提交业务状态变更的序号                                                              |
 | `worker_launches`                      | 已接受的 proposal 总数，失败 Worker 也占已用次数                                                          |
-| `researcher_refresh_count`                | 当前 Research 成功完成的主动 refresh 次数，从 0 开始；只用于统计，不参与身份校验                                                   |
+| `researcher_refresh_count`             | 当前 Research 成功完成的主动 refresh 次数，从 0 开始；只用于统计，不参与身份校验                          |
 | `researcher_session`                   | 当前 Researcher 的 SessionRef，尚未保存时为 null                                                          |
 | `researcher_status`                    | Researcher 独立运行状态；与 Research.status 分开，运行中常见 starting/running/idle/refresh_pending/failed |
 | `limits`                               | 当前生效的任务数量、时间和实验限制                                                                        |
@@ -193,7 +193,7 @@ Research 的 source 为 researcher/supervisor；Worker 为 worker/reviewer/super
 
 这是增量形状示例。删除对象字段使用 `{"operation":"remove","path":[...]}`；path 是字符串数组，字段名中的点号或引号不会被当作分隔符。
 
-`state_version=12` 表示这项 Research 的第 12 个业务状态版本，可能由 Worker、运行、消息确认或配置变化引起，不是 Researcher 的第 12 轮对话。`researcher_refresh_count` 只统计成功的主动 refresh，不包含加载旧研究、失败重试或退出修复。内部模型排队或 settings 写入并非全部单独产生研究事件。
+`state_version=12` 表示这项 Research 的第 12 个业务状态版本，可能由 Worker、运行、消息确认或任务预算变化引起，不是 Researcher 的第 12 轮对话。框架配置在新建研究时固定。`researcher_refresh_count` 只统计成功的主动 refresh，不包含加载旧研究、失败重试或退出修复。内部模型排队或 settings 写入并非全部单独产生研究事件。
 
 当前表的顶层 JSON 更新和 events 的递归增量是两种粒度。SQLite 仍保存文本 JSON，这不保证磁盘只写变化字段的字节。单个事件目前每种实体最多记录一个身份；批量业务可用多个事件表达。
 
@@ -205,7 +205,7 @@ Research 的 source 为 researcher/supervisor；Worker 为 worker/reviewer/super
 - UCAST 对 result JSON 执行筛选，嵌入 SQLite 查询后再排序/分页；不是把所有 Worker 正文读入 JavaScript 筛选。
 - `get_worker` 只查当前详情，并在数据库读事务结束后读取 Git HEAD；文件系统和数据库之间不构成一个联合历史快照。
 
-历史 snapshot 不伪造当时的 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史。JSONL 和 execution.log 的历史可读长度由 session_watermarks 限定。events 只重建研究实体，不保证还原任意时刻所有文件和进程。
+历史 snapshot 不伪造当时的 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史。JSONL 和 execution.log 的历史可读长度由 session_watermarks 限定；文件短于已记录水位时读取报错。水位不保存文件副本，也不检测文件被同等长度的内容覆盖；原始日志仍需保留。events 只重建研究实体，不保证还原任意时刻所有文件和进程。
 
 ## 请求重试与备份边界
 

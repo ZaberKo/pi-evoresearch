@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { Store } from "../store/index.js";
+import { Store, type Mutation } from "../store/index.js";
 import { Supervisor } from "./main.js";
 import type { ResearchSession } from "../pi/session.js";
 
@@ -73,6 +73,7 @@ function key(dbPath: string, researchId: string) {
 export async function ensureOwnedResearch(
   dbPath: string,
   researchId: string,
+  prepare?: (store: Store, mutation: Mutation) => void,
 ): Promise<void> {
   if (lifecycle.closing)
     throw new Error("Pi is shutting down; research cannot start");
@@ -81,6 +82,10 @@ export async function ensureOwnedResearch(
   if (existing) {
     if (existing.closing)
       throw new Error("This research is still shutting down");
+    if (prepare)
+      throw new Error(
+        "This research is already starting or running in this Pi process.",
+      );
     return existing.ready;
   }
   const store = new Store(resolve(dbPath));
@@ -94,7 +99,10 @@ export async function ensureOwnedResearch(
     };
     rejectReady = reject;
   });
-  const supervisor = new Supervisor(store, researchId, { onReady: ready });
+  const supervisor = new Supervisor(store, researchId, {
+    onReady: ready,
+    prepare: prepare ? (mutation) => prepare(store, mutation) : undefined,
+  });
   const entry: OwnedResearch = {
     supervisor,
     ready: readyPromise,
@@ -131,7 +139,7 @@ export function getOwnedSession(
 async function stopEntries(
   entries: OwnedResearch[],
   timeoutMs: number,
-  reason?: "user_stop",
+  reason: "normal_exit" | "user_stop",
 ): Promise<boolean> {
   for (const entry of entries) {
     entry.closing = true;
@@ -169,5 +177,5 @@ export async function stopOwnedResearch(
 /** Pi exit uses the same cleanup, and additionally prevents any new starts. */
 export async function shutdownOwnedResearches(timeoutMs = 5000): Promise<void> {
   lifecycle.closing = true;
-  await stopEntries([...owned.values()], timeoutMs);
+  await stopEntries([...owned.values()], timeoutMs, "normal_exit");
 }

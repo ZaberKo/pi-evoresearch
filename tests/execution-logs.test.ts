@@ -196,6 +196,29 @@ describe("execution log boundaries", () => {
       f.db.watermarkedSession(f.s.research_id, "log:run", done.seq)?.bytes,
     ).toBe(12);
   });
+  it("reports archival failures instead of treating them as completed log capture", async () => {
+    const f = await logFixture();
+    await writeFile(f.e.log_path, "tail");
+    const watermark = vi.spyOn(f.db, "watermark").mockImplementation(() => {
+      throw new Error("database write failed");
+    });
+    await expect(f.service.captureLogs(true)).rejects.toThrow(
+      "database write failed",
+    );
+    watermark.mockRestore();
+    vi.mocked(fileSystem.stat).mockRejectedValueOnce(
+      Object.assign(new Error("denied"), { code: "EACCES" }),
+    );
+    await expect(f.service.captureLogs(true)).rejects.toThrow("denied");
+    await f.service.captureLogs(true);
+    expect(
+      f.db.watermarkedSession(
+        f.s.research_id,
+        "log:run",
+        f.db.getResearch(f.s.research_id).state_version,
+      )?.bytes,
+    ).toBe(4);
+  });
   it("watches unfinished logs and restores a missing finished boundary once on recovery", async () => {
     const f = await logFixture();
     await writeFile(f.e.log_path, "partial");

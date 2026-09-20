@@ -1,5 +1,4 @@
 import { projectClaim } from "./project.js";
-import { promptTemplate } from "../roles/templates.js";
 import { researchError } from "../research-error.js";
 import { researchTask } from "../task/index.js";
 import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
@@ -7,7 +6,7 @@ import { events, requests, settings } from "../store/schema.js";
 import { parseReviewResult } from "../roles/review.js";
 import { readFile, stat, mkdir, open, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { Store } from "../store/index.js";
+import { Store, type Mutation } from "../store/index.js";
 import { ResearchService, type Actor } from "./service.js";
 import { startServer } from "../server/index.js";
 import { createWorktree, safePath } from "../git.js";
@@ -68,6 +67,7 @@ export interface Runtime {
 const PENDING = Symbol("pending");
 export interface SupervisorOptions {
   onReady?: () => void;
+  prepare?: (mutation: Mutation) => void;
   shellGuard?: ProcessGuard;
   runRole?: (options: RunnerOptions) => Promise<void>;
 }
@@ -89,6 +89,7 @@ export class Supervisor {
   private stopDeadline = Infinity;
   private stopReason: "normal_exit" | "user_stop" = "normal_exit";
   private guardClosing?: Promise<void>;
+  private guardClosed = false;
   /** Handles are local references, never JSONL copies or remote UI proxies. */
   getSession(target = "researcher"): ResearchSession | undefined {
     return [...this.roles.values()].find((role) => {
@@ -100,13 +101,19 @@ export class Supervisor {
       );
     })?.session;
   }
-  stop(timeoutMs = 5000, reason?: "user_stop"): void {
-    if (!this.closing && reason) this.stopReason = reason;
+  stop(timeoutMs = 5000, reason?: "normal_exit" | "user_stop"): void {
+    if (reason === "normal_exit" || (!this.closing && reason))
+      this.stopReason = reason;
     this.closing = true;
     this.stopDeadline = Math.min(this.stopDeadline, Date.now() + timeoutMs);
     for (const role of this.roles.values()) role.controller.abort();
     if (!this.guardClosing && this.guard)
-      this.guardClosing = this.guard.close().catch(() => {});
+      this.guardClosing = this.guard
+        .close()
+        .catch(() => {})
+        .finally(() => {
+          this.guardClosed = true;
+        });
   }
   private requireOpen() {
     if (this.closing) fail("Research is shutting down; no new work can start");
@@ -1170,6 +1177,7 @@ export class Supervisor {
         fail("This research is already owned by a live Pi instance");
       if (this.closing) fail("Research manager was closed before startup");
       claimProject();
+      this.options.prepare?.(m);
       this.store.setSetting(supervisorRunKey(this.researchId, instance), {
         instance_id: instance,
         state: "running",
@@ -1246,25 +1254,13 @@ export class Supervisor {
         // Abort requests together, but keep accepting their final records while
         // they drain. No dispatch or evaluation is admitted during this window.
         while (
-          (this.roles.size || this.inflight.size) &&
-          Date.now() < this.stopDeadline
+          (this.roles.size ||
+            this.inflight.size ||
+            (this.guardClosing && !this.guardClosed)) &&
+          (this.stopReason === "user_stop" || Date.now() < this.stopDeadline)
         ) {
           this.pump();
           await sleep(10);
-        }
-        const remaining = Math.max(0, this.stopDeadline - Date.now());
-        if (this.guardClosing) {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          try {
-            await Promise.race([
-              this.guardClosing,
-              new Promise<void>((resolve) => {
-                timer = setTimeout(resolve, remaining);
-              }),
-            ]);
-          } finally {
-            if (timer) clearTimeout(timer);
-          }
         }
         try {
           await finishResearchRun(

@@ -56,6 +56,7 @@ describe("framework configuration", () => {
     { budget: { max_proposals: 9 } },
     { roles: { researcher: { model: "just-model" } } },
     { roles: { worker: { thinking: "unlimited" } } },
+    { roles: { worker: { thinking: ["low"] } } },
     { llm: { max_concurrent_requests: 0 } },
     { llm: { max_concurrent_requests: 1.5 } },
     { llm: { max_concurrent_requests: Infinity } },

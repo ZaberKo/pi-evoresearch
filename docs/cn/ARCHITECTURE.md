@@ -103,16 +103,16 @@ Researcher runner 轮询 inbox，并通过 Pi 的 follow-up 机制安排唤醒�
 
 Research 的 `running/pausing/paused` 控制新 proposal 是否继续接受，与 Researcher 会话本身的运行状态分开。`pause` 和预算到限不取消已接受 Worker。Worker 容量满只拒绝新增派发，释放容量后可继续。
 
-首次 start 成功后选定 Research，后续命令针对它。`stop` 与 Pi 正常退出共用角色、托管进程和日志的收尾代码，但只停止当前研究并保留 Pi 运行。关闭面板或浏览器 不停止研究；退出持有研究的 Pi 会结束该进程内的角色和托管实验。该实现不是一个独立常驻后台服务。重新 start 加载旧进度的规则和平台限制见 [STORAGE.md](STORAGE.md)。
+首次交互式 start 成功后选定 Research 并打开研究面板，后续命令针对它。同一 Git 项目（含关联 worktree）同时只允许一项运行中的研究。`stop` 与 Pi 正常退出共用角色、托管进程和日志的收尾代码，但只停止当前研究并保留 Pi 运行。关闭面板或浏览器不停止研究；退出持有研究的 Pi 会结束该进程内的角色和托管实验。该实现不是一个独立常驻后台服务。重新 start 加载旧进度的规则和平台限制见 [STORAGE.md](STORAGE.md)。
 
 ## 实现入口
 
-| 代码                                                                                         | 职责                                    |
-| -------------------------------------------------------------------------------------------- | --------------------------------------- |
-| [client.ts](../../src/client.ts)、[task](../../src/task/index.ts)                            | check/start、冻结任务和配置、加载旧进度与任务预算更新   |
-| [supervisor](../../src/supervisor/main.ts)、[service](../../src/supervisor/service.ts)       | 角色生命周期、状态变更、审查和完成协议  |
-| [runner](../../src/runner/main.ts)、[tools](../../src/runner/tools.ts)                       | 独立会话运行、Agent 工具、消息和收尾    |
-| [pi/context.ts](../../src/pi/context.ts)、[pi/session.ts](../../src/pi/session.ts)           | 上下文继承、compact、refresh 和模型会话 |
-| [store](../../src/store/index.ts)、[llm](../../src/llm/index.ts)                             | SQLite、历史、模型请求调度              |
-| [shell](../../src/runner/shell.ts)、[ProcessGuard](../../src/resources/process-guard.ts)     | 正式实验执行与进程看护                  |
-| [host](../../src/host.ts)、[server](../../src/server/index.ts)、[web](../../web/src/App.tsx) | Pi 入口、TUI、本地网页                  |
+| 代码                                                                                         | 职责                                                  |
+| -------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| [client.ts](../../src/client.ts)、[task](../../src/task/index.ts)                            | check/start、冻结任务和配置、加载旧进度与任务预算更新 |
+| [supervisor](../../src/supervisor/main.ts)、[service](../../src/supervisor/service.ts)       | 角色生命周期、状态变更、审查和完成协议                |
+| [runner](../../src/runner/main.ts)、[tools](../../src/runner/tools.ts)                       | 独立会话运行、Agent 工具、消息和收尾                  |
+| [pi/context.ts](../../src/pi/context.ts)、[pi/session.ts](../../src/pi/session.ts)           | 上下文继承、compact、refresh 和模型会话               |
+| [store](../../src/store/index.ts)、[llm](../../src/llm/index.ts)                             | SQLite、历史、模型请求调度                            |
+| [shell](../../src/runner/shell.ts)、[ProcessGuard](../../src/resources/process-guard.ts)     | 正式实验执行与进程看护                                |
+| [host](../../src/host.ts)、[server](../../src/server/index.ts)、[web](../../web/src/App.tsx) | Pi 入口、TUI、本地网页                                |

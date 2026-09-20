@@ -87,9 +87,10 @@ export function parseConfig(input: string | unknown): ConfigInput {
         throw new Error(`roles.${name}.model must be provider/model`);
       if (
         role.thinking !== undefined &&
-        !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(
-          String(role.thinking),
-        )
+        (typeof role.thinking !== "string" ||
+          !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(
+            role.thinking,
+          ))
       )
         throw new Error(`Invalid roles.${name}.thinking`);
     }

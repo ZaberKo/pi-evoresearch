@@ -104,7 +104,7 @@ export function roleTools(context: {
       name: "refresh_researcher",
       label: "Refresh Researcher",
       description:
-        "Summarize the full previous conversation and start a fresh Researcher without retaining the old dialogue tail. The runtime saves `handoff` as researcher_handoff.md; the summary includes only file references and in-progress Workers from SQLite. Workers continue.",
+        "Summarize the full previous conversation and start a fresh Researcher without retaining the old dialogue tail. The runtime saves `handoff` as researcher_handoff.md; it appends file references and in-progress Workers from SQLite to the discussion summary. Workers continue.",
       parameters: Type.Object(
         {
           handoff: Type.String({

@@ -2,11 +2,11 @@
 title: "Short research name for display"
 repo: "Absolute path to the target Git repository"
 base_branch: "evo-baseline- followed by the original project HEAD's first seven hexadecimal characters"
-max_workers: null                  # Simultaneous Workers; further proposals wait for capacity.
-max_proposals: null                # Total accepted proposals; reaching it pauses dispatch.
-max_walltime: null                 # Time budget since first start, e.g. 12h or 1h30min; reaching it pauses dispatch.
-max_parallel_evaluations: null     # Formal experiments running at once; others queue.
-evaluation_timeout_seconds: null   # Kills one formal experiment after this execution time.
+max_workers: null # Simultaneous Workers; new proposals are rejected while full; retry after capacity is available.
+max_proposals: null # Total accepted proposals; reaching it pauses dispatch.
+max_walltime: null # Time budget since first start, e.g. 12h or 1h30min; reaching it pauses dispatch.
+max_parallel_evaluations: null # Formal experiments running at once; others queue.
+evaluation_timeout_seconds: null # Kills one formal experiment after this execution time.
 # Set limits only when specified; omit or use null to disable.
 ---
 
@@ -36,7 +36,7 @@ Write one bullet per additional measurement or observation with its output key i
 
 ## Modification scope
 
-- List each permission and each fixed boundary as its own item, using clear language and repository-relative paths or globs: which candidate files may change, which measurement helpers, scoring rules and comparison conditions stay fixed, and what a proposal must not do. The Reviewer enforces these rules; the runtime only protects research state and inherited records.
+- List each permission and each fixed boundary as its own item, using clear language and repository-relative paths or globs: which candidate files may change, which measurement helpers, scoring rules and comparison conditions stay fixed, and what a proposal must not do. The Reviewer checks these rules and returns feedback for the Worker to address; the runtime protects research state and inherited records without interpreting review approval.
 
 ## Evaluation
 

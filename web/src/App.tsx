@@ -1082,8 +1082,10 @@ function BaselineDetail({
         </p>
         {error ? (
           <p className="muted">{error}</p>
+        ) : report === null ? (
+          <p className="muted">Loading baseline report…</p>
         ) : (
-          <pre className="artifact">{report ?? "Loading baseline report…"}</pre>
+          <MarkdownDocument content={report} />
         )}
       </div>
     </aside>
@@ -1468,7 +1470,7 @@ function Settings({ snapshot }: { snapshot: Snapshot }) {
           <h2>Run settings</h2>
         </div>
         <span className="muted">
-          Persisted effective values · edit files and reload from Pi
+          Framework configuration is fixed for this research.
         </span>
       </div>
       <div className="activity-grid">
@@ -1481,7 +1483,7 @@ function Settings({ snapshot }: { snapshot: Snapshot }) {
           <dl className="settings-list">
             <dt>Active workers</dt>
             <dd>{research.limits.max_workers ?? "Unlimited"}</dd>
-            <dt>Accepted proposals</dt>
+            <dt>Worker launches</dt>
             <dd>
               {research.worker_launches +
                 " / " +
@@ -1527,9 +1529,11 @@ function Settings({ snapshot }: { snapshot: Snapshot }) {
             ([role, config]) => (
               <div className="model-row" key={role}>
                 <strong>{role}</strong>
-                <code>{config.model ?? "Inherited from Pi"}</code>
+                <code>
+                  {config.model ?? "Inherited from captured Pi defaults"}
+                </code>
                 <span className="muted">
-                  {config.thinking ?? "Inherited thinking"}
+                  {config.thinking ?? "Inherited from captured Pi defaults"}
                 </span>
               </div>
             ),
