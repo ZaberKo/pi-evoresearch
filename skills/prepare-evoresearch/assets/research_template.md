@@ -12,6 +12,8 @@ evaluation_timeout_seconds: null # Kills one formal experiment after this execut
 
 # Short title describing the concrete research task
 
+This file is the research Agents' only description of the task: the Researcher reads it to develop proposals, Workers to implement and evaluate them, the Reviewer to check them. Domain guidance reaches them only through what is written here.
+
 ## Research task
 
 Describe the concrete problem, relevant project context and any initial ideas. Distinguish established findings from hypotheses.
@@ -20,9 +22,16 @@ Describe the concrete problem, relevant project context and any initial ideas. D
 
 State what this research should improve or achieve in the target project.
 
-### Proposal strategy
+## Proposal strategy
 
-Describe how the Researcher should develop proposals: the balance between exploring different ideas and deepening promising ones, the analysis or literature work expected before proposing a change, and what a proposal must convey (starting point, hypothesis, intended change, supporting evidence, how to test it). Carry the domain guidance here. Without a stated preference, let exploration adapt to results rather than fixing a schedule or quota.
+How the Researcher should develop proposals for this task:
+
+- the balance between exploring different ideas and deepening promising ones, and when to refine, compare or drop a direction;
+- the analysis, code investigation or literature work expected before a proposal;
+- what a proposal must convey: starting point, hypothesis, intended change, supporting evidence, how the experiment tests it;
+- domain knowledge that should inform proposals (mechanisms worth reasoning about, known methods, common pitfalls).
+
+Carry the domain's guidance here. Without a stated preference, let exploration adapt to results rather than fixing a schedule or quota.
 
 ## Objectives and observations
 
@@ -42,7 +51,7 @@ Write one bullet per additional measurement or observation with its output key i
 
 ### Method
 
-Describe the prepared evaluation API, where it lives and how to call it, the fixed comparison conditions (data, splits, seeds, training budget, required repetitions), and how raw measurements within one run become metric values.
+Describe the prepared evaluation API, where it lives and how to call it, the fixed comparison conditions (data, splits, seeds, required repetitions), and how raw measurements within one run become metric values.
 
 Give the full-evaluation command with its output-directory argument shown as the Worker's run directory (for example `--output-dir evo-<worker-id>/run-<n>`), and the cheaper verification command Workers may use to check the interface before a formal run.
 
@@ -56,4 +65,4 @@ Record the fixed inputs (paths and how a fresh worktree obtains them), dependenc
 
 ### Resources and coordination
 
-Describe the available hardware and how the Researcher should assign it across concurrent Workers. Omit when irrelevant.
+Describe the available hardware, how a Worker chooses and exposes a device before a formal run (commands and environment variables), and what the Researcher must coordinate or assign across concurrent Workers. Omit when irrelevant.

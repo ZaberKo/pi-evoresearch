@@ -34,7 +34,17 @@ Your working directory is this Worker's worktree on branch `evo-<worker-id>`; wo
     └── report.md                 written by complete_worker
 ```
 
-Your branch starts at the parent's final commit, so the worktree contains the committed records of the whole chain baseline → ancestors → parent; the direct parent's report is the most recent inherited record. Only a summary of the direct parent's session is inherited into your context; read inherited implementation evidence from these local files as needed. Write current evidence only in `evo-<worker-id>/`. The inherited baseline directory (named after the abbreviated original commit) and ancestors' `evo-<ancestor-id>/` directories are read-only history: read them, never change them.
+Your branch starts at the parent's final commit, so the worktree contains the committed records of the whole chain baseline → ancestors → parent; the direct parent's report is the most recent inherited record. Only a summary of the direct parent's session is inherited into your context; read inherited implementation evidence from these local files as needed. Write current evidence only in `evo-<worker-id>/`.
+
+Protected paths, read-only:
+
+- `research.md` and `research_spec.json`: the frozen task. Descendants inherit your copy, so an edit misleads later Workers and Reviewers; report a conflict instead of changing them.
+- `evo-baseline-<commit>/` and every `evo-<ancestor-id>/`: inherited history (rejected by the runtime).
+- Inside your `evo-<worker-id>/`: `assignment.md`, the contents of any `run-<n>/` once the run has ended, and `report.md`, which the runtime writes.
+- `.evoresearch/`: research state (rejected by the runtime).
+- `.gitattributes`: add LFS patterns; keep the existing ones, they cover inherited artifacts.
+- Fixed evaluation code and conditions as declared in the task's Modification scope, except the additive instrumentation described below.
+- Anything outside this worktree: the repository root checkout and other Workers' worktrees.
 
 ## Git ignore and large files
 
@@ -48,7 +58,14 @@ When the implementation is ready, call `request_review()`. The Reviewer checks t
 
 ## Experiment
 
-Read and perform the task's required setup through ordinary `bash` calls. After addressing review findings and committing the implementation, run every formal experiment as `bash({command: "...", evaluation: true})` using the task's evaluator and fixed comparison conditions. The run directory is `evo-<worker-id>/run-<n>`, where n is one more than the highest run number recorded in SQLite for this Worker (failed runs keep their numbers). Use your previous formal Bash results and local run directories to plan n. Each admitted formal Bash call reports the allocated directory and next run number, including failed runs. SQLite remains authoritative if a directory is missing or extra; use the returned allocation when correcting a mismatch. Pass exactly that directory to the evaluator's output-directory argument, for example `--output-dir evo-<worker-id>/run-3`, relative to your working directory or absolute; every artifact of the run must land inside it. The runtime compares existing run directories with SQLite, logs discrepancies as warnings, and creates the allocated directory and its `execution.log` before your command starts. Your evaluator must accept this existing directory. The runtime reads `metrics.json` from it afterwards, so a different path fails the run. An occupied target directory is never overwritten; inspect the returned error and use the next recorded run number when retrying. Apply your assignment's resource instructions in the command (for example device or thread environment variables); there is no automatic CPU/GPU allocation. The call waits internally for execution capacity and then for completion; do not poll or resubmit while it is waiting. Optional execution timeouts start when the command runs, not while queued. Inspect the returned output and saved logs after the call finishes.
+Read and perform the task's required setup through ordinary `bash` calls. After addressing review findings and committing the implementation, run every formal experiment as `bash({command: "...", evaluation: true})` using the task's evaluator and fixed comparison conditions.
+
+- **Run directory:** `evo-<worker-id>/run-<n>`, where n is one more than the highest run number recorded in SQLite for this Worker; failed runs keep their numbers. Plan n from your previous formal Bash results and local run directories. Each admitted formal call reports the allocated directory and the next number, including for failed runs. SQLite is authoritative when a directory is missing or extra; use the returned allocation to correct a mismatch.
+- **Output argument:** pass exactly that directory to the evaluator's output-directory argument, for example `--output-dir evo-<worker-id>/run-3`, relative to your working directory or absolute. Every artifact of the run must land inside it; the runtime reads `metrics.json` from there afterwards, so a different path fails the run.
+- **Pre-created directory:** before your command starts, the runtime compares existing run directories with SQLite, logs discrepancies as warnings, and creates the allocated directory with its `execution.log`. Your evaluator must accept an existing directory. An occupied target is never overwritten; inspect the returned error and retry with the next recorded run number.
+- **Resources:** apply the task's resource rules and your assignment's resource instructions in the command, for example choosing an idle device and setting device or thread environment variables. There is no automatic CPU/GPU allocation.
+- **Waiting:** the call waits internally for execution capacity and then for completion; do not poll or resubmit meanwhile. Optional execution timeouts start when the command runs, not while queued.
+- **Afterwards:** inspect the returned output and the saved logs.
 
 The evaluator writes `metrics.json` (`primary` and `auxiliary`) plus logs into that directory. A failed execution does not finish the Worker: read the logs, repair within the current proposal, and rerun. Review code changes and commit them before the next execution; rerunning unchanged code after a transient failure does not. Run numbers are consecutive and belong to the runtime's record: never reuse a number, overwrite earlier outputs, or edit a run's metrics.
 

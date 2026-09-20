@@ -51,12 +51,11 @@ try {
     "package/dist/resources/windows-job.js",
     "package/dist/web/index.html",
     "package/extensions/evoresearch.ts",
-    "package/examples/domain-preparation-guide/pytorch-training-optimization.md",
-    "package/examples/evoresearch.config.jsonc",
     "package/skills/prepare-evoresearch/SKILL.md",
     "package/skills/prepare-evoresearch/assets/research_template.md",
-    "package/skills/prepare-evoresearch/assets/domain-preparation-guide_template.md",
     "package/skills/prepare-evoresearch/assets/research_spec_example.json",
+    "package/skills/create-evoresearch-domain/SKILL.md",
+    "package/skills/create-evoresearch-domain/assets/PREPARE_template.md",
   ])
     if (!entries.includes(required))
       throw new Error("Missing packed runtime resource: " + required);
@@ -67,7 +66,7 @@ try {
   if (entries.includes("package/dist/roles/instructions/subagent.md"))
     throw new Error("Removed generic Subagent prompt leaked into the package");
   if (
-    entries.some((path) => /^package\/(tmp|web|tests|src|\.git)\//.test(path))
+    entries.some((path) => /^package\/(tmp|web|tests|src|examples|\.git)\//.test(path))
   )
     throw new Error("Development files leaked into the package");
   const manifest = JSON.parse(
@@ -312,7 +311,7 @@ const delegationSkills = skills.filter(skill => skill.name === "pi-subagents");
 assert.equal(delegationSkills.length, 1, "Installed Subagent package must expose its native skill");
 assert.equal(await realpath(delegationSkills[0].filePath), await realpath(join(subagentsRoot, "skills/pi-subagents/SKILL.md")), "Delegation skill must come from the independently installed package");
 assert.ok(loader.getPrompts().prompts.some(prompt => prompt.name === "parallel-research"), "Installed Subagent prompt templates must be discoverable");
-for (const relative of ["assets/research_template.md", "assets/research_spec_example.json", "assets/domain-preparation-guide_template.md"])
+for (const relative of ["assets/research_template.md", "assets/research_spec_example.json"])
   assert.ok((await readFile(join(matches[0].baseDir, relative), "utf8")).trim(), "Missing installed skill resource: " + relative);
 await writeFile(join(process.cwd(), "probe-completed"), "ok");
   }});

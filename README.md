@@ -30,7 +30,7 @@ Run `/evoresearch help` to confirm loading. Install the whole package so Pi disc
 
 ## Prepare and start
 
-Use `/skill:prepare-evoresearch` with your goal, allowed changes and evaluation requirements. You may first use `/skill:create-evoresearch-domain` to create a reusable guide directory with `PREPARE.md` and optional linked documents/scripts, then supply that directory to preparation. See the [guide template](skills/prepare-evoresearch/assets/domain-preparation-guide_template.md) and [PyTorch reference example](examples/domain-preparation-guide/pytorch-training-optimization.md).
+Use `/skill:prepare-evoresearch` with your goal, allowed changes and evaluation requirements. You may first use `/skill:create-evoresearch-domain` to create a reusable domain directory with `PREPARE.md` and linked documents and scripts, then supply that directory to preparation. See the [PREPARE.md template](skills/create-evoresearch-domain/assets/PREPARE_template.md) and the [PyTorch reference domain](examples/domain-preparation-guide/pytorch-training-optimization/PREPARE.md), which also supplies a latency-measurement module.
 
 The skill creates an `evo-baseline-<commit>` branch (`<commit>` is the abbreviated original HEAD), prepares and verifies an evaluation API/command, writes `research.md` and `research_spec.json`, and runs a full baseline evaluation. It commits the prepared code, task files and baseline evidence together. It does not start research automatically.
 

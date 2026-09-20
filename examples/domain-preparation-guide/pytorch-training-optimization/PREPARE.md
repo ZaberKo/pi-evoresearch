@@ -1,0 +1,63 @@
+# Optimize a PyTorch model under an inference-latency limit
+
+Prepare an existing Python/PyTorch training project so that research can improve the model's task quality while keeping inference latency within a given limit, by changing the model architecture, data processing and training hyperparameters. Read the actual metrics, entry points and evaluation conditions from the project; the examples here are illustrations.
+
+## Supporting files
+
+- [`tools/latency.py`](tools/latency.py): the latency protocol as a self-contained module (`torch` only; `torch_npu` on Ascend). Copy it unchanged into the project's fixed evaluation code and adapt the call site. `python latency.py` is a CPU self-check.
+- [`AGENTS.template.md`](AGENTS.template.md): Python style and Huawei Ascend NPU coding rules. Copy it to the project's root `AGENTS.md` when the project has none. If `AGENTS.md` already exists, merge these sections into it without removing the project's own instructions. Reference the resulting `AGENTS.md` from `research.md`.
+
+## Prepare the project for evaluation
+
+### Evaluation interface
+
+Separate what candidates change (model construction, data transforms, training code and hyperparameters) from what stays fixed (dataset splits, scoring, the timing workload, metric writing) so that a candidate cannot alter its own scorer. Reuse the project's components; the typical stages are build data, build model, train and return the checkpoint selected by the existing validation rule, build a predictor from that checkpoint, score it on the fixed evaluation set, time it, write `metrics.json`. Keep the fixed side free of hard-coded shapes so architecture and input changes pass through it, and support evaluating a saved checkpoint without retraining.
+
+The command line carries the output directory; device and thread count come from the environment:
+
+```sh
+export CUDA_VISIBLE_DEVICES=1
+export OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 OPENBLAS_NUM_THREADS=8
+python eval/run.py --output-dir evo-<worker-id>/run-3
+```
+
+`--output-dir` receives everything the run produces: `metrics.json`, logs, the selected checkpoint, the raw latency samples.
+
+Console output: one line per epoch or evaluation interval (step, train loss, validation metric, learning rate, elapsed time), one line per stage, a final line with the metrics; curves go to a file in the output directory. Stop early with a nonzero exit when the loss becomes non-finite.
+
+### Latency measurement
+
+Get from the user or the deployment configuration: the limit, the statistic it refers to (median, p95, worst case), the device class, batch size, precision and representative input shapes. Check the device class against the deployment target; when only the training hardware is available, say so in the task and time there. Because candidates may change preprocessing and input shapes, define the timed path from a fixed external input to the task-level output; if the requirement is forward-only, keep that definition and report the pipeline latency as an observation.
+
+[`tools/latency.py`](tools/latency.py) implements the protocol (eval mode, `inference_mode`, optional `torch.compile`, warmup, device events or host timer, synchronize, sorted samples). `measure_module_latency(target, input_args, device, repetitions=20, warmup=20, compile=True)` returns `LatencyStats` with median, mean, std, p90, p99, min, max and `samples_ms`; use `to_dict()` for evidence and `summary()` for the console line. Pass a callable wrapping the full path when the requirement covers preprocessing. Time without competing work on the device.
+
+### Verification
+
+Check the refactored evaluator against the original on one checkpoint and a small input set, run the training-to-evaluation path once with a small configuration, try one permitted architecture or shape change, and confirm that an above-limit candidate is reported as a valid measurement rather than a failure. Run the copied `latency.py` self-check in the project's environment.
+
+## Define objectives and observations
+
+The project's own quality metric with its direction is the primary objective; several quality metrics are separate objectives when they express distinct requirements. Latency is measured every run and treated as an acceptance limit: the best candidate is the highest-quality one within the limit. Make latency a primary objective only if the user wants it traded off against quality. Useful auxiliary observations: latency p90/p99, parameter count, peak inference memory, training time.
+
+## Define the modification scope
+
+- Model architecture: construction and forward code, including adapters for changed input or output shapes.
+- Data processing: augmentation, preprocessing and representation (resolution, sequence length, channels) with the model adaptations they require; raw examples, split membership and label meaning stay fixed.
+- Training hyperparameters, including the training budget (epochs or steps), optimizer, schedule, batch size and regularization. The task caps the run time through `evaluation_timeout_seconds` or a stated limit.
+- Fixed: dataset splits, scoring and target rules, the copied timing protocol, metric writing. Preparation may refactor these to establish the boundary.
+
+## Guide proposal development
+
+Analyze before proposing: architecture, tensor shapes, training curves, failure cases, and where the measured latency goes. Read the relevant papers or reference implementations and check that the mechanism applies to this project. Each proposal states the starting model, one concrete change, why it should improve quality within the latency budget, the main uncertainty and the comparison that tests it; bundle only coupled changes. Explore a few well-founded directions, then deepen from evidence; prefer reasoning about mechanisms over blind sweeps, and value a fitting known method over novelty.
+
+## Devices and environment
+
+One experiment (training, evaluation, timing) per accelerator. Before a formal run the Worker checks which device is idle and exposes only that one to the command:
+
+- NVIDIA: `nvidia-smi --query-gpu=index,memory.used,utilization.gpu --format=csv`; `CUDA_VISIBLE_DEVICES=<index>`; device `cuda:0`.
+- AMD (ROCm): `amd-smi monitor --gfx --vram-usage` (fallback `rocm-smi --showuse --showmemuse`); `CUDA_VISIBLE_DEVICES=<index>` (ROCm builds honor it; `HIP_VISIBLE_DEVICES` is equivalent); device `cuda:0`.
+- Huawei Ascend: `npu-smi info` (HBM usage and AICore columns); `ASCEND_RT_VISIBLE_DEVICES=<index>`; device `npu:0` via `torch_npu`. The CANN environment is usually already set in the shell that started pi; if `ASCEND_HOME_PATH` is empty, source `set_env.sh` first, typically `source /usr/local/Ascend/ascend-toolkit/set_env.sh`. Record the actual path in the task.
+
+CPU cores are shared by all concurrent experiments. Read the core count with `nproc` and divide it by the number of experiments that can run at once (`max_parallel_evaluations`, or the device count when that is smaller); the integer quotient is the value for `OMP_NUM_THREADS`, `MKL_NUM_THREADS` and `OPENBLAS_NUM_THREADS`, exported before Python starts because the runtimes read them at import, and the bound for data-loader workers. When latency is timed on the CPU, also pin each experiment to its own core range with `taskset -c`.
+
+Write into the task the device inventory, these commands and the computed variable values, and that the Researcher assigns devices in assignments when Workers could pick the same one. Latencies are comparable only within one device class and thread setting.

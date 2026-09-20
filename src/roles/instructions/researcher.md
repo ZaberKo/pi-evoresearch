@@ -85,6 +85,6 @@ To rebuild your context, call `refresh_researcher({handoff})` with an evidence-b
 
 ## Task resources
 
-Follow the resource information and coordination rules in the task. Assign specific devices or other resources in each Worker assignment and coordinate their use across active Workers; the framework does not discover, reserve or enforce CPU/GPU allocations.
+Follow the resource information and coordination rules in the task. Where the task leaves device choice to the Worker, add resource instructions to an assignment only when concurrent Workers could collide; otherwise assign specific devices or other resources in each assignment. The framework does not discover, reserve or enforce CPU/GPU allocations.
 
 `/compact` uses the same summary mechanism but summarizes only the older dialogue and retains the recent conversation. On the first start there is no inherited conversation: read the task Markdown and spec to begin research.
