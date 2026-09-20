@@ -39,7 +39,7 @@ it.skipIf(process.platform === "win32")(
         "-c",
         'IFS= read -r evoresearch_start && test "$evoresearch_start" = go && eval "$1"',
         "evoresearch",
-        'printf "quote\x27and space" > result; printf done',
+        "cat > result <<'PAYLOAD'\nquote'and \"space\"\n$(touch unexpected) `touch unexpected` \\ literal\nPAYLOAD\nprintf done",
       ],
       cwd: root,
       env: { ...process.env, LC_ALL: "C" },
@@ -59,7 +59,8 @@ it.skipIf(process.platform === "win32")(
     await expect(running).resolves.toMatchObject({ exitCode: 0 });
     expect(text).toBe("done");
     expect(await readFile(join(root, "result"), "utf8")).toBe(
-      "quote'and space",
+      'quote\'and "space"\n$(touch unexpected) `touch unexpected` \\ literal\n',
     );
+    await expect(access(join(root, "unexpected"))).rejects.toThrow();
   },
 );

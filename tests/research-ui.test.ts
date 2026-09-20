@@ -110,12 +110,21 @@ describe("live research session input", () => {
       "skill:papers",
     ]);
   });
-  it("uses the role's configured compaction instead of passing /compact to the model", async () => {
-    const { handle, actual } = handleFixture();
-    await submitResearchInput(handle, "/compact protect experiments", "queue");
-    expect(actual.compactWhenIdle).toHaveBeenCalledWith("protect experiments");
-    expect(actual.session.prompt).not.toHaveBeenCalled();
-  });
+  it.each([" ", "\t", "\n"])(
+    "recognizes /compact separated by %j without sending it to the model",
+    async (separator) => {
+      const { handle, actual } = handleFixture();
+      await submitResearchInput(
+        handle,
+        "/compact" + separator + "protect experiments",
+        "queue",
+      );
+      expect(actual.compactWhenIdle).toHaveBeenCalledWith(
+        "protect experiments",
+      );
+      expect(actual.session.prompt).not.toHaveBeenCalled();
+    },
+  );
   it("propagates model setup failures without claiming the input was accepted", async () => {
     const { handle, actual } = handleFixture();
     actual.syncModel.mockRejectedValue(new Error("Model missing"));

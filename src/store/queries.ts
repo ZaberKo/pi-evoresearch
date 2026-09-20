@@ -77,7 +77,7 @@ export class Queries {
         .update(body)
         .digest("base64url");
       if (
-        sign.length !== expected.length ||
+        Buffer.byteLength(sign) !== Buffer.byteLength(expected) ||
         !timingSafeEqual(Buffer.from(sign), Buffer.from(expected))
       )
         fail(

@@ -8,7 +8,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { readFile, open, stat, realpath } from "node:fs/promises";
-import { resolve, join, extname, relative } from "node:path";
+import { resolve, join, extname, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Store } from "../store/index.js";
 import type { ResearchService } from "../supervisor/service.js";
@@ -318,7 +318,7 @@ export async function startServer(
         const text = await readAt(
           task.repo,
           baseline.commit,
-          relative(task.repo, baseline.report_path).replaceAll("\\", "/"),
+          relative(task.repo, baseline.report_path).split(sep).join("/"),
         );
         json(res, 200, { text });
         return;

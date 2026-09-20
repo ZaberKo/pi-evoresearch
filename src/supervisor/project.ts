@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { git } from "../git.js";
+import { gitOutputPath } from "../git.js";
 import { researchTask } from "../task/index.js";
 import { fail } from "../util.js";
 import type { Store } from "../store/index.js";
@@ -7,13 +7,11 @@ import { researchOwnerState } from "./lifecycle.js";
 
 export async function projectIdentity(repo: string): Promise<string> {
   return realpath(
-    (
-      await git(repo, [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-common-dir",
-      ])
-    ).trim(),
+    await gitOutputPath(repo, [
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-common-dir",
+    ]),
   );
 }
 

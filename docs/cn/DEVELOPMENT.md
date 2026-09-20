@@ -100,6 +100,14 @@ Pi 核心包和 TypeBox 声明为可选 peer dependencies，运行时由宿主 P
 
 `web/` 是内部 pnpm 子项目，共用根锁文件；`tmp/` 中的参考仓库不进入 workspace 或发行包。
 
+## 命令执行和文本解析
+
+框架的 Git、Git LFS、进程查询和浏览器启动使用可执行文件加参数数组，不把路径或报告拼接为 shell 命令。业务 Git 操作通过 `src/git.ts`，环境检查在 `src/evaluation/tooling.ts` 调用 CLI。读取 Git 输出的路径时只去掉最后一个换行，不对路径使用 `trim()`。本机路径转换为 Git 路径时只转换本平台的目录分隔符，保留 POSIX 文件名中的反斜杠。传递字面文件名与传递 Git pathspec（例如排除实验目录）需要明确区分。
+
+Agent 的 Bash 工具按设计执行 shell 程序。正式实验先启动固定的等待脚本，完成进程登记后才放行 Agent 命令；命令通过独立位置参数传递。需要 stdin 传输的平台会进行 shell 单引号转义，避免传输层提前解释命令中的引号、换行和 `$()`。Windows 进程身份查询使用固定 PowerShell 程序，只插入已验证的正整数 PID。
+
+Markdown 正文不解析为研究规则或审查结论。YAML、JSON、Mongo 风格筛选由对应库解析；Git 的 NUL 分隔输出、原生 JSONL、Linux procfs 等按明确格式读取。Linux 进程记录格式异常时返回未知状态，不把解析失败解释成进程已经退出。LFS 声明检查的范围见[任务约定](TASKS.md)。
+
 ## 平台
 
 Linux/WSL 已有真实 shell 和 PTY 测试。macOS 有进程看护实现，仍需真机验证。Windows 使用 Pi 可发现的 Git Bash/配置 shell，以及 PowerShell 进程身份检查。ProcessGuard 在启动命令前通过可选依赖 Koffi 调用 Windows API，把自身加入启用 `KILL_ON_JOB_CLOSE` 的 Job Object；命令及其后代继承 Job 归属。辅助进程退出或被强杀后，Windows 关闭它持有的唯一 Job 句柄，终止其中剩余进程。

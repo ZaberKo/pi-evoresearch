@@ -77,7 +77,7 @@ export async function submitResearchInput(
   accepted?: () => void,
 ): Promise<void> {
   const input = text.trimStart();
-  if (input === "/compact" || input.startsWith("/compact ")) {
+  if (/^\/compact(?:\s|$)/.test(input)) {
     accepted?.();
     await handle.compactWhenIdle(
       input.slice("/compact".length).trim() || undefined,

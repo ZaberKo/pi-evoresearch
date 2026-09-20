@@ -40,6 +40,33 @@ export async function atomicWrite(path: string, text: string): Promise<void> {
   }
 }
 const execProcess = promisify(execFile);
+/** /proc/<pid>/stat's parenthesized comm may contain spaces, ')' and newlines. */
+export function parseLinuxProcessStat(text: string, pid: number) {
+  if (!text.startsWith(`${pid} (`)) return null;
+  const end = text.lastIndexOf(") ");
+  if (end < 0) return null;
+  const fields = text
+    .slice(end + 2)
+    .trim()
+    .split(/\s+/);
+  const state = fields[0],
+    group = fields[2],
+    session = fields[3],
+    start = fields[19];
+  if (
+    !state ||
+    !/^[A-Za-z]$/.test(state) ||
+    ![group, session, start].every(
+      (value) => value !== undefined && /^\d+$/.test(value),
+    )
+  )
+    return null;
+  const processGroup = Number(group),
+    sessionId = Number(session);
+  if (!Number.isSafeInteger(processGroup) || !Number.isSafeInteger(sessionId))
+    return null;
+  return { state, processGroup, sessionId, start: start! };
+}
 export async function processIdentity(pid: number): Promise<string | null> {
   if (!Number.isSafeInteger(pid) || pid <= 0) return null;
   try {
@@ -75,7 +102,7 @@ export async function processIdentity(pid: number): Promise<string | null> {
       return stdout.trim() ? "darwin:" + stdout.trim() : null;
     }
     const stat = await readFile("/proc/" + pid + "/stat", "utf8");
-    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null;
+    return parseLinuxProcessStat(stat, pid)?.start ?? null;
   } catch {
     return null;
   }

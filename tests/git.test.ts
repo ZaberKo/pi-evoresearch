@@ -166,6 +166,26 @@ async function preparedWorker() {
 }
 
 describe("Git identity and permission boundaries", () => {
+  it.skipIf(process.platform === "win32")(
+    "reuses worktrees whose paths end in whitespace without trimming their identity",
+    async () => {
+      const { repo, commit } = await repository();
+      const s = research(repo, "abcdefghijkl", commit),
+        w = worker(s);
+      w.worktree_path += ' "quoted"\n ';
+      w.experiment_path = join(w.worktree_path, "literal\\directory");
+      expect(experimentRelativePath(w)).toBe("literal\\directory");
+      await createWorktree(researchTask(s), w);
+      await expect(createWorktree(researchTask(s), w)).resolves.toBeUndefined();
+    },
+  );
+  it("preserves Git failures that do not mean a non-ancestor candidate", async () => {
+    const { s, w } = await preparedWorker();
+    w.parent_commit = "f".repeat(40);
+    await expect(validateCandidate(researchTask(s), w)).rejects.toMatchObject({
+      code: 128,
+    });
+  });
   it.each(["another-branch", "detached"])(
     "rejects a Worker on %s even when its code is unchanged",
     async (target) => {

@@ -1,5 +1,5 @@
 import { readdir, lstat } from "node:fs/promises";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import type { Baseline, TaskSpec } from "../protocol/index.js";
 import { git, head, readAt, safePath } from "../git.js";
 import { fail, hash } from "../util.js";
@@ -99,7 +99,7 @@ export async function checkBaseline(task: TaskSpec): Promise<Baseline> {
     for (const entry of await readdir(path)) {
       const file = join(path, entry),
         stat = await lstat(file);
-      const rel = relative(task.repo, file).replaceAll("\\", "/");
+      const rel = relative(task.repo, file).split(sep).join("/");
       if (stat.isSymbolicLink())
         fail("Baseline evidence must not be a symlink: " + rel);
       if (stat.isDirectory()) await inspect(file);

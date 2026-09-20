@@ -27,9 +27,11 @@ afterEach(async () => {
   for (const root of roots.splice(0))
     await rm(root, { recursive: true, force: true });
 });
-async function fixture() {
-  const repo = await mkdtemp(join(tmpdir(), "evo-baseline-"));
-  roots.push(repo);
+async function fixture(repoName?: string) {
+  const root = await mkdtemp(join(tmpdir(), "evo-baseline-"));
+  roots.push(root);
+  const repo = repoName ? join(root, repoName) : root;
+  await mkdir(repo, { recursive: true });
   await git(repo, ["init", "--quiet"]);
   await git(repo, ["config", "user.name", "Test"]);
   await git(repo, ["config", "user.email", "test@example.invalid"]);
@@ -102,6 +104,21 @@ async function fixture() {
     commit,
   };
 }
+
+it.skipIf(process.platform === "win32")(
+  "preserves whitespace in repository paths and literal backslashes in evidence names",
+  async () => {
+    const f = await fixture(
+      'repo "quoted" $(not-a-command)\nwith trailing space ',
+    );
+    const evidence = join(f.directory, "run-1", "literal\\name [1].txt");
+    await writeFile(evidence, "evidence");
+    await f.commit();
+    const checked = await checkTask(f.taskPath);
+    expect(checked.repo).toBe(f.repo);
+    expect(checked.baseline.directory).toBe(f.directory);
+  },
+);
 
 it("checks committed Markdown, spec and plain baseline files at the final branch HEAD", async () => {
   const f = await fixture();

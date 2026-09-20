@@ -1,7 +1,6 @@
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { gitOutputPath } from "../git.js";
 import { parseDocument } from "yaml";
 import type { Research, TaskLimits, TaskSpec } from "../protocol/index.js";
 import { hash as sha } from "../util.js";
@@ -113,7 +112,6 @@ export function parseTaskText(
   };
   return spec;
 }
-const exec = promisify(execFile);
 export async function parseTask(file: string): Promise<TaskSpec> {
   const resolved = await realpath(file);
   const companion = researchSpecPath(resolved);
@@ -128,11 +126,7 @@ export async function parseTask(file: string): Promise<TaskSpec> {
   }
   const task = parseTaskText(await readFile(resolved, "utf8"), resolved, spec);
   const repo = await realpath(task.repo);
-  const root = (
-    await exec("git", ["-C", repo, "rev-parse", "--show-toplevel"], {
-      maxBuffer: 1024 * 1024,
-    })
-  ).stdout.trim();
+  const root = await gitOutputPath(repo, ["rev-parse", "--show-toplevel"]);
   if ((await realpath(root)) !== repo)
     fail("repo must point to the Git repository root");
   task.repo = repo;

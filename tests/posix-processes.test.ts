@@ -3,9 +3,37 @@ import {
   inspectPosixGroupListing,
   inspectProcessGroup,
 } from "../src/resources/process-group.js";
-import { processIdentity } from "../src/util.js";
+import { processIdentity, parseLinuxProcessStat } from "../src/util.js";
 
 describe("portable process inspection", () => {
+  it("reads procfs fields after the complete parenthesized name", () => {
+    const fields = [
+      "S",
+      "1",
+      "200",
+      "200",
+      ...Array(15).fill("0"),
+      "9007199254740993",
+    ];
+    expect(
+      parseLinuxProcessStat(
+        "201 (name ) with\n spaces) " + fields.join(" "),
+        201,
+      ),
+    ).toEqual({
+      state: "S",
+      processGroup: 200,
+      sessionId: 200,
+      start: "9007199254740993",
+    });
+    expect(
+      parseLinuxProcessStat("202 (name) " + fields.join(" "), 201),
+    ).toBeNull();
+    fields[19] = "not-a-time";
+    expect(
+      parseLinuxProcessStat("201 (name) " + fields.join(" "), 201),
+    ).toBeNull();
+  });
   it("recognizes live descendants after the group leader has disappeared", () => {
     expect(inspectPosixGroupListing("201 200 S\n202 200 Z\n", 200)).toBe(
       "alive",

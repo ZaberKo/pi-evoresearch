@@ -43,6 +43,8 @@ pnpm check:pack
 
 更多测试位于 `tests/` 和 `web/src/`。浏览器配置为 [playwright.config.ts](../../web/playwright.config.ts)。依赖版本以 package.json 和 pnpm 锁文件为准，升级 Pi/pi-subagents 后需重新验证其原生接口集成。
 
+命令与解析边界回归包括：带引号、换行及末尾空格的仓库/worktree 路径，POSIX 文件名中的字面反斜杠，Git 非祖先与执行失败的区别，Bash stdin 传输中的多行文本和命令替换字符，异常 procfs 记录，非 ASCII 游标签名，以及 `/compact` 的空白分隔形式。
+
 ## 文档修改的检查
 
 纯文档修改应核对工具参数、协议类型、状态顺序和可执行示例，检查相对链接、章节锚点及 Markdown 代码块。不要仅因文档曾描述某项功能，就把它当作代码已支持的证据。

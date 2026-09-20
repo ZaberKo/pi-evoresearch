@@ -23,10 +23,21 @@ export async function git(cwd: string, args: string[]): Promise<string> {
     })
   ).stdout;
 }
+/** Path-producing Git commands append one LF; other whitespace belongs to the path. */
+export async function gitOutputPath(
+  cwd: string,
+  args: string[],
+): Promise<string> {
+  const output = await git(cwd, args);
+  if (!output.endsWith("\n")) fail("Git did not return a terminated path");
+  return output.slice(0, -1);
+}
 export async function ensureExclude(repo: string): Promise<void> {
-  const dir = (
-    await git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
-  ).trim();
+  const dir = await gitOutputPath(repo, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-common-dir",
+  ]);
   const path = join(dir, "info", "exclude");
   let old = "";
   try {
@@ -43,9 +54,10 @@ export async function createWorktree(
   await mkdir(dirname(worker.worktree_path), { recursive: true });
   try {
     await access(worker.worktree_path);
-    const actual = (
-      await git(worker.worktree_path, ["rev-parse", "--show-toplevel"])
-    ).trim();
+    const actual = await gitOutputPath(worker.worktree_path, [
+      "rev-parse",
+      "--show-toplevel",
+    ]);
     const branch = (
       await git(worker.worktree_path, ["symbolic-ref", "--short", "HEAD"])
     ).trim();
@@ -146,8 +158,10 @@ export async function validateCandidate(
       w.parent_commit,
       commit,
     ]);
-  } catch {
-    fail("Candidate must descend from its fixed parent commit");
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1)
+      fail("Candidate must descend from its fixed parent commit");
+    throw error;
   }
   // Parents were validated under this frozen task; check only this child's changes.
   const changed = new Set(
@@ -258,7 +272,13 @@ export async function validateCandidate(
     }
     if (committed?.startsWith("160000 ")) {
       const changes = (
-        await git(w.worktree_path, ["diff", "HEAD", "--", p])
+        await git(w.worktree_path, [
+          "--literal-pathspecs",
+          "diff",
+          "HEAD",
+          "--",
+          p,
+        ])
       ).trim();
       if (changes)
         fail(

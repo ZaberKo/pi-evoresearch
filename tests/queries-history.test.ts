@@ -415,6 +415,10 @@ describe("SQLite historical queries", () => {
     const { add, queries } = fixture();
     for (let i = 1; i <= 31; i++) add(i);
     const cursor = queries.list().next_cursor!;
+    const [body, signature] = cursor.split(".");
+    expect(() =>
+      queries.list({}, undefined, body + "." + "é".repeat(signature!.length)),
+    ).toThrow("Invalid cursor");
     expect(() => queries.list({}, undefined, cursor + ".ignored")).toThrow();
     expect(() =>
       queries.list({}, undefined, cursor.slice(0, -1) + "X"),

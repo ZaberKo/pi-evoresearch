@@ -1,7 +1,7 @@
 import { spawn, execFile } from "node:child_process";
 import { win32 } from "node:path";
 import { promisify } from "node:util";
-import { processIdentity } from "../util.js";
+import { processIdentity, parseLinuxProcessStat } from "../util.js";
 import { readFile, readdir } from "node:fs/promises";
 import type { Evaluation } from "../protocol/index.js";
 export type ProcessState = "alive" | "exited" | "unknown";
@@ -66,14 +66,12 @@ export async function inspectProcessGroup(
   if (start !== undefined) {
     try {
       const stat = await readFile("/proc/" + pid + "/stat", "utf8");
-      const fields = stat
-        .slice(stat.lastIndexOf(")") + 2)
-        .trim()
-        .split(/\s+/);
-      if (fields[19] !== start) return "exited";
-      if (Number(fields[2]) !== pid || Number(fields[3]) !== pid)
+      const parsed = parseLinuxProcessStat(stat, pid);
+      if (!parsed) return "unknown";
+      if (parsed.start !== start) return "exited";
+      if (parsed.processGroup !== pid || parsed.sessionId !== pid)
         return "unknown";
-      if (fields[0] !== "Z" && fields[0] !== "X") return "alive";
+      if (parsed.state !== "Z" && parsed.state !== "X") return "alive";
     } catch (error) {
       if (
         !["ENOENT", "ESRCH"].includes(
@@ -102,15 +100,13 @@ export async function inspectProcessGroup(
       .map(async (name): Promise<ProcessState> => {
         try {
           const stat = await readFile("/proc/" + name + "/stat", "utf8");
-          const fields = stat
-            .slice(stat.lastIndexOf(")") + 2)
-            .trim()
-            .split(/\s+/);
+          const parsed = parseLinuxProcessStat(stat, Number(name));
+          if (!parsed) return "unknown";
           if (
-            Number(fields[2]) === pid &&
-            Number(fields[3]) === pid &&
-            fields[0] !== "Z" &&
-            fields[0] !== "X"
+            parsed.processGroup === pid &&
+            parsed.sessionId === pid &&
+            parsed.state !== "Z" &&
+            parsed.state !== "X"
           )
             return "alive";
           return "exited";

@@ -75,7 +75,9 @@ it.each(["ENOENT", "ESRCH"])(
     const original = await vi.importActual<typeof fs>("node:fs/promises");
     vi.mocked(fs.readFile).mockImplementation((async (path: unknown) => {
       if (path === "/proc/123456/stat")
-        return "123456 (bash) Z 1 123456 123456";
+        return (
+          "123456 (bash) Z 1 123456 123456 " + Array(16).fill("0").join(" ")
+        );
       if (path === "/proc/999999/stat")
         throw Object.assign(new Error("Process disappeared"), { code });
       throw new Error("Unexpected path");
@@ -85,5 +87,17 @@ it.each(["ENOENT", "ESRCH"])(
     } finally {
       vi.mocked(fs.readFile).mockImplementation(original.readFile);
     }
+  },
+);
+
+it.skipIf(process.platform !== "linux")(
+  "does not treat malformed procfs records as proof that a process has exited",
+  async () => {
+    vi.spyOn(process, "kill").mockReturnValue(true);
+    vi.mocked(fs.readdir).mockResolvedValueOnce(["123456"] as never);
+    vi.mocked(fs.readFile).mockResolvedValue("123456 (truncated) S 1");
+    expect(await processIdentity(123456)).toBeNull();
+    expect(await inspectProcessGroup(123456, "100")).toBe("unknown");
+    expect(await inspectProcessGroup(123456)).toBe("unknown");
   },
 );
