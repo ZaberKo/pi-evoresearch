@@ -12,6 +12,8 @@ Docstrings: Use Google-style docstrings. Use single backticks for inline code re
 
 Type Hints: Use PEP 585 built-in generics (`list[int]`, not `List[int]`) and PEP 604 union syntax (`X | None`, not `Optional[X]`).
 
+Do not use `TYPE_CHECKING` to hide imports and paper over circular references. Break the cycle (move shared types, invert a dependency, or merge modules) so every import is a real runtime import.
+
 ## Huawei Ascend NPU Compatibility
 
 PyTorch training and evaluation code must also run on Huawei Ascend NPU (`device.type == "npu"`). Apply these patterns when writing or editing device selection, AMP, optimizers, gradient clipping, distributed all-reduce, seeding, cache, sync or timing.

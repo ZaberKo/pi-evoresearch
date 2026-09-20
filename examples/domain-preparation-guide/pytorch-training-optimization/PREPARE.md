@@ -18,7 +18,7 @@ The command line carries the output directory; device and thread count come from
 ```sh
 export CUDA_VISIBLE_DEVICES=1
 export OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 OPENBLAS_NUM_THREADS=8
-python eval/run.py --output-dir evo-<worker-id>/run-3
+python evoresearch_eval.py --output-dir evo-<worker-id>/run-3
 ```
 
 `--output-dir` receives everything the run produces: `metrics.json`, logs, the selected checkpoint, the raw latency samples.

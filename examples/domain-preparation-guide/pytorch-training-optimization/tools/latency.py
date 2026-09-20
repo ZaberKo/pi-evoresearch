@@ -1,16 +1,16 @@
 """Inference-latency measurement for PyTorch modules and callables.
 
-Self-contained: depends only on ``torch`` (plus ``torch_npu`` when measuring on
+Self-contained: depends only on `torch` (plus `torch_npu` when measuring on
 an Ascend NPU). Copy this file into the prepared project's fixed evaluation
 code; candidate code must not import or modify it.
 
 Protocol (see PREPARE.md, "Measure latency correctly"):
 
-* the target runs in ``eval()`` mode under ``torch.inference_mode()``;
+* the target runs in `eval()` mode under `torch.inference_mode()`;
 * inputs are moved to the device once, outside the timed loop;
-* optional ``torch.compile`` happens before warmup, with one untimed forward;
+* optional `torch.compile` happens before warmup, with one untimed forward;
 * accelerators are timed with device events recorded back-to-back and a single
-  synchronize at the end; the CPU uses ``time.perf_counter``;
+  synchronize at the end; the CPU uses `time.perf_counter`;
 * garbage collection is disabled during timing;
 * the sorted samples are returned so callers can store them as evidence.
 
@@ -19,14 +19,13 @@ Self-check (CPU only, no accelerator needed)::
     python latency.py
 """
 
-from __future__ import annotations
-
 import gc
 import statistics
 import time
 import warnings
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Mapping, Sequence, Union
+from typing import Any
 
 import torch
 from torch import nn
@@ -36,7 +35,7 @@ ACCELERATORS = {"cuda", "npu"}
 
 @dataclass(frozen=True)
 class LatencyStats:
-    """Latency statistics in milliseconds over ``repetitions`` timed calls."""
+    """Latency statistics in milliseconds over `repetitions` timed calls."""
 
     median_ms: float
     mean_ms: float
@@ -108,7 +107,7 @@ def make_events(device: torch.device) -> tuple[Any, Any]:
 
 
 def tree_to_device(obj: Any, device: torch.device) -> Any:
-    """Move every tensor inside nested tuples/lists/dicts to ``device``."""
+    """Move every tensor inside nested tuples/lists/dicts to `device`."""
     if isinstance(obj, torch.Tensor):
         return obj.to(device, non_blocking=False)
     if isinstance(obj, tuple):
@@ -121,10 +120,10 @@ def tree_to_device(obj: Any, device: torch.device) -> Any:
 
 
 def _compile_for_device(fn: Callable[..., Any], device: torch.device) -> Callable[..., Any]:
-    """Wrap ``fn`` with ``torch.compile``; fall back to eager if unsupported."""
+    """Wrap `fn` with `torch.compile`; fall back to eager if unsupported."""
     try:
         return torch.compile(fn, dynamic=False)
-    except Exception as error:  # pragma: no cover - depends on backend support
+    except Exception as error:  # noqa: BLE001 - compile backends raise many types
         warnings.warn(
             f"torch.compile unavailable on {device}; measuring eager mode ({error!r})",
             RuntimeWarning,
@@ -135,7 +134,7 @@ def _compile_for_device(fn: Callable[..., Any], device: torch.device) -> Callabl
 
 @torch.inference_mode()
 def measure_module_latency(
-    target: Union[nn.Module, Callable[..., Any]],
+    target: nn.Module | Callable[..., Any],
     input_args: Any,
     device: torch.device,
     input_kwargs: dict[str, Any] | None = None,
@@ -145,27 +144,27 @@ def measure_module_latency(
 ) -> LatencyStats:
     """Measure the inference latency of a module or callable.
 
-    If ``target`` is an ``nn.Module`` it is moved to ``device`` and set to
-    ``.eval()``. A plain callable (for example a closure wrapping preprocessing,
+    If `target` is an `nn.Module` it is moved to `device` and set to
+    `.eval()`. A plain callable (for example a closure wrapping preprocessing,
     a module and postprocessing) must already handle device placement and eval
-    mode for anything it wraps. With ``compile=True`` the target is wrapped in
-    ``torch.compile`` and specialized by one untimed forward on the fixed
+    mode for anything it wraps. With `compile=True` the target is wrapped in
+    `torch.compile` and specialized by one untimed forward on the fixed
     measurement shapes before warmup and timing.
 
     Args:
-        target: Module or callable invoked with ``input_args``/``input_kwargs``
+        target: Module or callable invoked with `input_args`/`input_kwargs`
             on every timed iteration.
         input_args: Positional inputs (a tensor, or a tuple/list of arguments).
-        device: Device to measure on (``cpu``, ``cuda:N`` or ``npu:N``).
+        device: Device to measure on (`cpu`, `cuda:N` or `npu:N`).
         input_kwargs: Keyword inputs.
         repetitions: Number of timed calls.
         warmup: Untimed calls before timing (allocator and kernel warm-up).
-        compile: Whether to measure with ``torch.compile``.
+        compile: Whether to measure with `torch.compile`.
 
     Returns:
-        ``LatencyStats`` with median/mean/std/p90/p99/min/max and the sorted
+        `LatencyStats` with median/mean/std/p90/p99/min/max and the sorted
         samples in milliseconds. Report the statistic the requirement names and
-        store ``samples_ms`` beside ``metrics.json`` as evidence.
+        store `samples_ms` beside `metrics.json` as evidence.
     """
     if repetitions < 1:
         raise ValueError("repetitions must be >= 1")
