@@ -1,5 +1,4 @@
 import {
-  buildContextEntries,
   type SessionEntry,
   CustomEditor,
   getMarkdownTheme,
@@ -16,8 +15,11 @@ import {
   getKeybindings,
   type Component,
   type TUI,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
 import { populationView } from "./population.js";
+import { modelContextEntries } from "../pi/context-entries.js";
 import type { Snapshot, Worker } from "../protocol/index.js";
 import {
   snapshot,
@@ -49,7 +51,10 @@ export class ResearchPanel implements Component {
   private tab = 0;
   private selected: string | null = null;
   private index = -1;
-  private browsing = false;
+  private browsing = true;
+  private tabRegions: { x: number; y: number; width: number; tab: number }[] =
+    [];
+  private editorRegion = { y: 0, height: 0 };
   private researcherDraft = "";
   private hideThinking = false;
   private scroll = 0;
@@ -175,7 +180,7 @@ export class ResearchPanel implements Component {
     const branch = this.live.manager.getBranch();
     this.conversation.reset(
       (this.contextView
-        ? buildContextEntries(branch)
+        ? modelContextEntries(branch)
         : branch) as unknown as NativeEntry[],
     );
     this.sessionPath = this.live.sessionRef().file_path;
@@ -258,7 +263,11 @@ export class ResearchPanel implements Component {
     this.logs = this.conversation.components;
     this.unsubscribe = live.session.subscribe((event) => {
       if (!this.conversation) return;
-      if (event.type === "compaction_end" && event.result)
+      if (
+        (event.type === "compaction_end" && event.result) ||
+        (this.contextView &&
+          (event.type === "turn_end" || event.type === "agent_settled"))
+      )
         this.resetLiveConversation();
       else this.conversation.event(event);
       this.repaint();
@@ -270,6 +279,10 @@ export class ResearchPanel implements Component {
       this.editor.focused = false;
       this.filter = "";
       this.editor.setText("");
+      this.repaint();
+    } else if (this.tab === 1 && !this.browsing) {
+      this.browsing = true;
+      this.editor.focused = false;
       this.repaint();
     } else {
       this.dispose();
@@ -493,7 +506,8 @@ export class ResearchPanel implements Component {
       this.repaint();
       return;
     }
-    if (this.tab === 1 && this.editor.onExtensionShortcut?.(input)) return;
+    if (editing && this.tab === 1 && this.editor.onExtensionShortcut?.(input))
+      return;
     if (!editing && this.target()) {
       if (this.keybindings.matches(input, "app.tools.expand")) {
         this.toggleTools();
@@ -504,32 +518,39 @@ export class ResearchPanel implements Component {
         return;
       }
     }
-    for (let i = 0; i < TABS.length; i++)
-      if (
-        matchesKey(input, ("f" + (i + 1)) as Parameters<typeof matchesKey>[1])
-      ) {
-        this.changeTab(i);
-        return;
-      }
-    if (matchesKey(input, "f10") && this.tab === 1) {
-      this.browsing = !this.browsing;
-      this.editor.focused = !this.browsing;
-      this.repaint();
-      return;
-    }
-    if (matchesKey(input, "f8")) {
-      void this.loadEarlier();
-      return;
-    }
-    if (matchesKey(input, "f9") && this.target()) {
-      this.contextView = !this.contextView;
-      this.conversationTarget = null;
-      this.changeTab(this.tab);
-      return;
-    }
     if (editing) {
       this.editor.handleInput(input);
       this.repaint();
+      return;
+    }
+    const numberedTab = TABS.findIndex(
+      (_, index) => input === String(index + 1),
+    );
+    if (numberedTab >= 0) {
+      this.changeTab(numberedTab);
+      return;
+    }
+    if (matchesKey(input, "left") || matchesKey(input, "right")) {
+      this.changeTab(
+        (this.tab + (matchesKey(input, "right") ? 1 : TABS.length - 1)) %
+          TABS.length,
+      );
+      return;
+    }
+    if (matchesKey(input, "enter") && this.tab === 1) {
+      this.browsing = false;
+      this.editor.focused = true;
+      this.repaint();
+      return;
+    }
+    if (input === "p" && this.target()) {
+      void this.loadEarlier();
+      return;
+    }
+    if (input === "c" && this.target()) {
+      this.contextView = !this.contextView;
+      this.conversationTarget = null;
+      this.changeTab(this.tab);
       return;
     }
     if (
@@ -600,22 +621,58 @@ export class ResearchPanel implements Component {
         this.changeTab(2);
         return;
       }
-      if (matchesKey(input, "left") || matchesKey(input, "right")) {
+      if (input === " ") {
         const id = rows[this.index]?.worker.worker_id;
         if (id) {
-          if (matchesKey(input, "left")) this.collapsed.add(id);
-          else this.collapsed.delete(id);
+          if (this.collapsed.has(id)) this.collapsed.delete(id);
+          else this.collapsed.add(id);
           this.repaint();
         }
         return;
       }
     }
   }
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type === "click" && event.button === "left") {
+      const tab = this.tabRegions.find(
+        (region) =>
+          event.y === region.y &&
+          event.x >= region.x &&
+          event.x < region.x + region.width,
+      );
+      if (tab) {
+        this.changeTab(tab.tab);
+        return { handled: true };
+      }
+      if (
+        this.tab === 1 &&
+        event.y >= this.editorRegion.y &&
+        event.y < this.editorRegion.y + this.editorRegion.height
+      ) {
+        this.browsing = false;
+        this.editor.focused = true;
+        this.editor.handleMouse({
+          ...event,
+          y: event.y - this.editorRegion.y,
+          height: this.editorRegion.height,
+        });
+        this.repaint();
+        return { handled: true };
+      }
+    }
+    if (event.type === "wheel") {
+      this.follow = false;
+      this.scroll = Math.max(0, this.scroll + (event.wheelDelta ?? 0));
+      this.repaint();
+      return { handled: true };
+    }
+    return undefined;
+  }
   private changeTab(tab: number) {
     if (tab !== this.tab) {
       if (this.tab === 1) this.researcherDraft = this.editor.getText();
       if (tab === 1) this.editor.setText(this.researcherDraft);
-      this.browsing = false;
+      this.browsing = true;
     }
     if (this.tab === 0 && (tab === 2 || tab === 6)) {
       this.index = Math.max(0, this.index);
@@ -649,7 +706,7 @@ export class ResearchPanel implements Component {
             ).render(width)
           : []),
         ...(this.nextBefore
-          ? [String(this.nextBefore) + " earlier entries · F8 load earlier"]
+          ? [String(this.nextBefore) + " earlier entries · p load earlier"]
           : []),
         ...(this.logs.length
           ? this.logs.flatMap((component) => component.render(width))
@@ -711,11 +768,31 @@ export class ResearchPanel implements Component {
       this.theme.fg("accent", "evoresearch") +
       " · " +
       (this.data?.task.title ?? this.connection.research.research_id);
-    const tabs = TABS.map((tab, i) =>
-      i === this.tab
-        ? this.theme.fg("accent", "[" + (i + 1) + " " + tab + "]")
-        : i + 1 + " " + tab,
-    ).join("  ");
+    // Wrap whole tab labels ourselves so mouse hit regions match rendered cells.
+    this.tabRegions = [];
+    const tabs = [""];
+    let column = 0;
+    for (const [index, tab] of TABS.entries()) {
+      const label =
+        index === this.tab ? `[${index + 1} ${tab}]` : `${index + 1} ${tab}`;
+      if (column && column + 2 + label.length > width) {
+        tabs.push("");
+        column = 0;
+      }
+      if (column) {
+        tabs[tabs.length - 1] += "  ";
+        column += 2;
+      }
+      this.tabRegions.push({
+        x: column,
+        y: tabs.length,
+        width: Math.min(label.length, width - column),
+        tab: index,
+      });
+      tabs[tabs.length - 1] +=
+        index === this.tab ? this.theme.fg("accent", label) : label;
+      column += label.length;
+    }
     const target =
       this.tab === 1
         ? "Researcher · " +
@@ -741,7 +818,7 @@ export class ResearchPanel implements Component {
       this.tab === 1 || this.filtering ? this.editor.render(width) : [];
     const header = [
       heading,
-      ...new Text(tabs, 0, 0).render(width),
+      ...tabs,
       ...(this.data
         ? new Text(
             "LLM " +
@@ -751,7 +828,24 @@ export class ResearchPanel implements Component {
               " · " +
               this.data.llm.queued +
               " waiting · " +
-              this.data.research.status,
+              this.data.research.status +
+              " · Researcher " +
+              this.data.research.researcher_status,
+            0,
+            0,
+          ).render(width)
+        : []),
+      ...(this.data?.research.last_error
+        ? new Text(
+            this.theme.fg(
+              "error",
+              this.data.research.last_error.source +
+                ": " +
+                this.data.research.last_error.message +
+                (this.data.research.researcher_status === "failed"
+                  ? " · After fixing the cause, return to Pi and run /evoresearch resume to retry."
+                  : ""),
+            ),
             0,
             0,
           ).render(width)
@@ -766,18 +860,18 @@ export class ResearchPanel implements Component {
       ...(this.tab === 1
         ? new Text(
             this.browsing
-              ? "F10: return to input. PgUp/PgDn: scroll history. Ctrl+End: follow latest."
+              ? "Enter: write a message. PgUp/PgDn: scroll history. Ctrl+End: follow latest."
               : this.keybindings.getKeys("tui.input.submit").join("/") +
                 ": send (steer when busy) · " +
                 this.keybindings.getKeys("app.message.followUp").join("/") +
-                ": queue follow-up · F10: browse history",
+                ": queue follow-up · Esc: browse history",
             0,
             0,
           ).render(width)
         : []),
     ];
     const footer =
-      "F1–F7 tabs · Esc return · " +
+      (this.editing() ? "Esc browse · " : "←→ / 1–7 tabs · Esc return · ") +
       (this.editing()
         ? "Pi editor keys"
         : this.tab === 0
@@ -786,14 +880,14 @@ export class ResearchPanel implements Component {
       (this.tab === 1
         ? " · /compact Researcher"
         : this.tab === 0
-          ? " · ↑↓ select · Enter view · ←→ fold · Ctrl+F search"
+          ? " · ↑↓ select · Enter view · Space fold · Ctrl+F search"
           : this.tab === 6
             ? " · ↑↓ review"
             : "");
     const hints = new Text(
       footer +
-        (this.target()
-          ? (this.live ? " · F9 " : " · F8 older · F9 ") +
+        (this.target() && !this.editing()
+          ? (this.live ? " · c " : " · p older · c ") +
             (this.contextView ? "history" : "retained context") +
             " · " +
             this.keybindings.getKeys("app.tools.expand").join("/") +
@@ -821,6 +915,10 @@ export class ResearchPanel implements Component {
         scroll: this.scroll,
       });
       this.scroll = view.scroll;
+      this.editorRegion = {
+        y: header.length + view.lines.length,
+        height: editor.length,
+      };
       return [...header, ...view.lines, ...editor, ...hints].map((line) =>
         truncateToWidth(line, width),
       );
@@ -829,12 +927,14 @@ export class ResearchPanel implements Component {
     const maximum = Math.max(0, lines.length - available);
     if (this.follow) this.scroll = maximum;
     else this.scroll = Math.min(this.scroll, maximum);
-    return [
-      ...header,
-      ...lines.slice(this.scroll, this.scroll + available),
-      ...editor,
-      ...hints,
-    ].map((line) => truncateToWidth(line, width));
+    const visible = lines.slice(this.scroll, this.scroll + available);
+    this.editorRegion = {
+      y: header.length + visible.length,
+      height: editor.length,
+    };
+    return [...header, ...visible, ...editor, ...hints].map((line) =>
+      truncateToWidth(line, width),
+    );
   }
   invalidate() {
     for (const component of this.logs) component.invalidate();

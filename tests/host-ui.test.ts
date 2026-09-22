@@ -204,12 +204,12 @@ describe("Pi host integration", () => {
       expect(metrics).toMatch(/energy:\s+0/);
       expect(metrics).toContain("Auxiliary observables");
       expect(metrics).toContain("Branch: evo-worker");
-      panel.handleInput("\x1b[18~"); // F7 Reviewer
+      panel.handleInput("7"); // Reviewer
       panel.handleInput("\x1b[B"); // Select the recorded review below Latest
       await vi.waitFor(() =>
         expect(panel.render(70).join("\n")).toContain("REVIEWER CONTEXT"),
       );
-      panel.handleInput("\x1b[20~"); // F9 retained context
+      panel.handleInput("c"); // Retained context
       await vi.waitFor(() =>
         expect(panel.render(70).join("\n")).toContain("REVIEWER SYSTEM"),
       );
@@ -224,7 +224,7 @@ describe("Pi host integration", () => {
       ).toBe(true);
       panel.handleInput("\x05"); // User-configured tool expansion, Reviewer
       expect(expand).toHaveBeenLastCalledWith(true);
-      panel.handleInput("\x1bOR"); // F3 Worker
+      panel.handleInput("3"); // Worker
       await vi.waitFor(() =>
         expect(panel.render(70).join("\n")).toContain("REVIEWER CONTEXT"),
       );
@@ -440,7 +440,8 @@ describe("Pi host integration", () => {
     );
     try {
       await panel.refresh();
-      panel.handleInput("\x1bOQ");
+      panel.handleInput("2");
+      panel.handleInput("\r");
       panel.editor.setAutocompleteProvider(
         new CombinedAutocompleteProvider(
           [{ name: "hello" }, { name: "help" }],
@@ -456,6 +457,8 @@ describe("Pi host integration", () => {
       expect(panel.editor.isShowingAutocomplete()).toBe(false);
       expect(done).not.toHaveBeenCalled();
       panel.handleInput("\x07");
+      expect(panel.editor.focused).toBe(false);
+      panel.handleInput("\x1b");
       expect(done).toHaveBeenCalledOnce();
     } finally {
       panel.dispose();
@@ -492,10 +495,13 @@ describe("Pi host integration", () => {
       await panel.refresh();
       await new Promise((r) => setTimeout(r, 0));
       expect(panel.render(120).join("\n")).toContain("Population");
-      panel.handleInput("\x1bOQ"); // F2
+      panel.handleInput("2");
+      panel.handleInput("\r"); // Enter Researcher input
       expect(panel.render(120).join("\n")).toContain("Researcher · input");
       panel.handleInput("\x14"); // Ctrl+T
       expect(panel.render(120).join("\n")).toContain("Researcher · input");
+      panel.handleInput("\x1b");
+      expect(done).not.toHaveBeenCalled();
       panel.handleInput("\x1b");
       expect(done).toHaveBeenCalledOnce();
       expect(requests.every((method) => method === "GET")).toBe(true);

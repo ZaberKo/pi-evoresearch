@@ -46,7 +46,7 @@ type Run = {
 
 /** Tracks execution AND native delivery, scoped to one owning Pi session.
  *
- * pi-subagents 0.69.0's native batched notices do not expose run IDs. wrapPi
+ * pi-subagents 0.70.1's native batched notices do not expose run IDs. wrapPi
  * adds an opaque receipt token to each notice without changing its content or
  * delivery mode. A watcher completion carrying notificationDeliveredAt proves
  * Pi accepted its notice. We wait for ALL notices accepted before that receipt

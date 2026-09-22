@@ -1,3 +1,4 @@
+import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { subagentsPackagePath } from "./support/research-session.js";
 import { afterEach, expect, it } from "vitest";
 import {
@@ -112,7 +113,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       toolsResult = "";
     fake.setResponses([
       (context) => {
-        system = context.systemPrompt ?? "";
+        system = getCurrentSystemPrompt(context.messages) ?? "";
         return fauxAssistantMessage([
           fauxToolCall("global_probe", {}),
           fauxToolCall("project_probe", {}),

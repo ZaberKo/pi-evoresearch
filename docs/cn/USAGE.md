@@ -43,23 +43,29 @@ Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段�
 
 `check` 不调用模型、不运行 setup 或实验，也不创建研究记录。baseline 必须已经完成；它能核对测量文件及均值，不能证明准备阶段每条命令成功、没有遗漏成功重复、结果来自最终代码。这些由准备 Agent 实际执行并在报告中说明。后续 Worker 的正式实验另有运行时记录核验。
 
-交互式 Pi 中，start 新建或加载研究成功后直接进入研究面板，默认显示 Population。按 Esc 返回普通 Pi，研究继续运行；用 `/evoresearch view` 或 `/evoresearch` 再次进入。普通 Pi 输入框的聊天不会发给 Researcher；面板 F2 的输入才发给 Researcher。所有 `/evoresearch ...` 管理命令在普通 Pi 输入框执行。
+交互式 Pi 中，start 新建或加载研究成功后直接进入研究面板，默认显示 Population。按 Esc 返回普通 Pi，研究继续运行；用 `/evoresearch view` 或 `/evoresearch` 再次进入。普通 Pi 输入框的聊天不会发给 Researcher；面板 Researcher 页的输入才发给 Researcher。所有 `/evoresearch ...` 管理命令在普通 Pi 输入框执行。
 
 ## 3. 使用 TUI
 
 ### 页面与选择
 
-| 按键               | 作用                                               |
-| ------------------ | -------------------------------------------------- |
-| F1                 | Population：演化树、Worker 状态和指标              |
-| F2                 | Researcher：查看对话并发送消息                     |
-| F3                 | 选中 Worker 的对话，只读                           |
-| F4 / F5 / F6       | Activity 操作记录 / Inbox 消息记录 / Settings 配置 |
-| F7                 | 选中 Worker 的 Reviewer 对话，只读；↑/↓ 切换审查   |
-| F10，Researcher 页 | 切换输入与浏览，保留草稿                           |
-| Esc                | 退出补全、筛选或面板                               |
+浏览时按 **←/→** 循环切页，也可以按数字直接选择：
 
-F1 中 ↑/↓ 选择 Worker，←/→ 折叠或展开后代，Enter 打开 Worker 对话。F1 和 F3 中 Ctrl+F 筛选 Worker，↑/↓ 切换选中项。
+| 数字      | 页面                                               |
+| --------- | -------------------------------------------------- |
+| 1         | Population：演化树、Worker 状态和指标              |
+| 2         | Researcher：查看对话；Enter 开始输入               |
+| 3         | 选中 Worker 的对话，只读                           |
+| 4 / 5 / 6 | Activity 操作记录 / Inbox 消息记录 / Settings 配置 |
+| 7         | 选中 Worker 的 Reviewer 对话，只读；↑/↓ 切换审查   |
+
+输入时数字和方向键用于编辑文字。Esc 先关闭补全、退出筛选或回到浏览；浏览时 Esc 返回普通 Pi，研究继续运行。页面切换会保留 Researcher 草稿。
+
+Population 中 ↑/↓ 选择 Worker，Space 折叠或展开后代，Enter 打开 Worker 对话。Population 和 Worker 页中 Ctrl+F 筛选 Worker。
+
+Pi 的 fullscreen 模式支持点击顶部页签切页、点击 Researcher 输入框进入编辑、滚轮滚动内容。可在 Pi `/settings` 设置 TUI mode，或用 `pi --tui-mode fullscreen` 启动。普通 regular 模式由终端管理鼠标和滚动，使用上述键盘操作即可；扩展不会自行开启终端鼠标捕获。
+
+面板顶部显示 Researcher 状态与最近错误。若启动失败，先处理显示的原因，再返回普通 Pi 执行 `/evoresearch resume` 重试。
 
 ### 指标
 
@@ -69,25 +75,25 @@ F1 中 ↑/↓ 选择 Worker，←/→ 折叠或展开后代，Enter 打开 Work
 
 ### 与 Researcher 对话
 
-在 F2 输入消息：
+按 2 进入 Researcher 页，再按 Enter 开始输入：
 
 - **Enter**：空闲时开始处理；忙时作为 **steer**，在 Pi 接收新指令的下一个边界交付，不强杀当前 shell。
 - **Pi 的 follow-up 快捷键**：作为 **queue**，等待当前工作结束。Linux/macOS 默认 Alt+Enter，Windows/WSL 默认 Ctrl+Q；面板提示当前配置的按键。
 
-输入时，Ctrl+←/→、Ctrl+End、PgUp/PgDn 保留 Pi 编辑行为。要滚动历史，先按 F10 进入浏览状态；再次按 F10 回到输入。浏览状态不会因 Enter 或 follow-up 键发送草稿，切换页面也会保留草稿。
+输入时，Ctrl+←/→、Ctrl+End、PgUp/PgDn 保留 Pi 编辑行为。要滚动历史，先按 Esc 进入浏览状态；按 Enter 回到输入。浏览状态不会因 Enter 或 follow-up 键发送草稿，切换页面也会保留草稿。
 
-持有研究的 Pi 中，Researcher 页支持文件路径补全、已加载插件命令、skill 和 prompt template。`/model`、`/reload`、`/quit` 等未适配的 Pi 内置命令应按 Esc 回普通 Pi 输入框执行。
+持有研究的 Pi 中，Researcher 页支持文件路径补全、已加载插件命令、skill 和 prompt template。`/model`、`/reload`、`/quit` 等未适配的 Pi 内置命令应先按 Esc 回到浏览，再按 Esc 回普通 Pi 输入框执行。
 
 输入 `/compact`，可附压缩要求，或在面板外执行 `/evoresearch compact`，都请求 Researcher 定制压缩；忙时等当前完整操作结束，不重启会话。Worker 和 Reviewer 不提供手动压缩入口。压缩与重建的区别见[上下文设计](CONTEXT.md)。
 
 ### 历史与保留上下文
 
-在 F2 浏览状态、F3 或 F7 中：
+在 Researcher 浏览状态、Worker 或 Reviewer 页中：
 
 | 按键                           | 作用                             |
 | ------------------------------ | -------------------------------- |
-| F9                             | 切换完整历史与压缩后保留的上下文 |
-| F8                             | 保存的历史分页时，加载更早记录   |
+| c                              | 切换完整历史与压缩后保留的上下文 |
+| p                              | 保存的历史分页时，加载更早记录   |
 | PgUp / PgDn                    | 滚动会话                         |
 | Ctrl+End                       | 回到最新消息并跟随更新           |
 | Pi 的工具展开键，默认 Ctrl+O   | 展开或收起工具输出               |
@@ -101,7 +107,7 @@ F1 中 ↑/↓ 选择 Worker，←/→ 折叠或展开后代，Enter 打开 Work
 
 输入框、补全、消息与工具输出组件复用 Pi；研究页面、演化树、指标和导航由扩展实现。面板不改写 Pi 全局绑定，关闭后恢复普通 Pi。
 
-输入和筛选时，Pi 编辑按键及 Researcher 插件快捷键优先。例如把 F3 配为编辑操作后，输入时 F3 就不会切页。只读页面和浏览状态使用面板导航；F1–F10 暂不提供独立改绑，Esc 用于退出当前界面状态。插件 UI 的具体支持边界见[插件共存](SUBAGENTS.md)。
+输入和筛选时保留 Pi 编辑按键及 Researcher 插件快捷键；数字键、左右方向键不会切页。只读页面和浏览状态使用面板导航，面板不再占用 F 系列按键。插件 UI 的具体支持边界见[插件共存](SUBAGENTS.md)。
 
 ## 4. 使用 dashboard
 

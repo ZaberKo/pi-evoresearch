@@ -62,7 +62,7 @@ async function fixture() {
           description: "Exercise the research runner policy",
           ...(runner
             ? { runner }
-            : { tools: "read", model: "faux/test", completionGuard: false }),
+            : { tools: "read", model: "faux/test" }),
         }) +
         "---\nReturn the requested policy probe result.\n",
     );

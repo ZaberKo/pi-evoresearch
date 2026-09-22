@@ -1,6 +1,5 @@
 import {
   SessionManager,
-  buildContextEntries,
   CURRENT_SESSION_VERSION,
   sessionEntryToContextMessages,
   estimateTokens,
@@ -14,6 +13,7 @@ import {
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import type { Role, SessionRef } from "../protocol/index.js";
+import { modelContextEntries } from "./context-entries.js";
 
 export interface SummaryRequest {
   role: Role;
@@ -116,6 +116,8 @@ export function assertClosedBranch(
     if (entry.parentId && !seen.has(entry.parentId))
       throw new Error("The source branch has a missing ancestor.");
     seen.add(entry.id);
+  }
+  for (const entry of modelContextEntries(manager.getEntries(), leaf)) {
     if (entry.type !== "message") continue;
     const message = entry.message;
     if (message.role === "assistant")
@@ -160,7 +162,7 @@ export function completeLaunchSnapshot(
   if (!ref.leaf_id)
     throw new Error("The launch snapshot has no conversation entry");
   const manager = openRecordedSession(ref, cwd, sessionDir, false);
-  const initial = manager.getBranch(ref.leaf_id);
+  const initial = modelContextEntries(manager.getEntries(), ref.leaf_id);
   const pending = new Set<string>();
   const consume = (entry: SessionEntry) => {
     if (entry.type !== "message") return;
@@ -179,8 +181,11 @@ export function completeLaunchSnapshot(
   let leaf = ref.leaf_id;
   for (const entry of manager.getEntries()) {
     if (entry.parentId !== leaf) continue;
-    consume(entry);
     leaf = entry.id;
+    if (entry.type === "context_edit" || entry.type === "compaction") {
+      pending.clear();
+      modelContextEntries(manager.getEntries(), leaf).forEach(consume);
+    } else consume(entry);
     if (!pending.size) {
       assertClosedBranch(manager, leaf);
       return reference(manager, leaf);
@@ -216,7 +221,10 @@ export async function initializeInheritedContext(options: {
   facts?: FactsSource;
 }): Promise<void> {
   const { manager, role } = options;
-  const entries = manager.buildContextEntries();
+  const entries = modelContextEntries(
+    manager.getEntries(),
+    manager.getLeafId(),
+  );
   const lastCompact = entries.findLastIndex(
     (entry) => entry.type === "compaction",
   );
@@ -319,7 +327,7 @@ export async function initializeRefreshedContext(options: {
   // to the summarizer, never replayed as native tool calls or fabricated results.
   if (!options.allowInterruptedSource)
     assertClosedBranch(source, options.source.leaf_id);
-  const entries = buildContextEntries(
+  const entries = modelContextEntries(
     source.getEntries(),
     options.source.leaf_id,
   );
@@ -332,15 +340,15 @@ export async function initializeRefreshedContext(options: {
         .filter(Boolean)
         .join("\n\n"),
   );
-  // This metadata anchor is not an LLM message. Native Pi represents the summary
-  // as a compaction entry, with no retained dialogue before or after it.
-  const anchor = options.manager.appendCustomEntry(
+  // Keep source provenance as metadata; Pi's retain-none compaction projects
+  // only the summary into the new conversation.
+  options.manager.appendCustomEntry(
     "evoresearch-refresh-source",
     options.source,
   );
   options.manager.appendCompaction(
     summary,
-    anchor,
+    null,
     Math.ceil(conversation.length / 4),
     { role: "researcher", purpose: "refresh" },
     true,
@@ -382,8 +390,11 @@ export function researcherCompaction(options: {
             );
             if (firstKept < 0)
               throw new Error("Pi compaction retained boundary is missing.");
-            const tailTokens = event.branchEntries
-              .slice(firstKept)
+            const retainedIds = new Set(
+              event.branchEntries.slice(firstKept).map((entry) => entry.id),
+            );
+            const tailTokens = modelContextEntries(event.branchEntries)
+              .filter((entry) => retainedIds.has(entry.id))
               .flatMap(sessionEntryToContextMessages)
               .reduce((sum, message) => sum + estimateTokens(message), 0);
             const summaryCost = estimateTokens({

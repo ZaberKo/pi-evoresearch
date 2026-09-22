@@ -81,6 +81,8 @@ Pi 保留边界之后的近期原始对话及工具结果
 
 手动 `/compact`、自动阈值触发和溢出压缩都走 Researcher 的 `session_before_compact` 扩展。Pi 决定保留边界；程序总结待压缩消息及跨边界的 turn prefix，并把已有 summary 一起提供给模型。原始 JSONL 历史不删除。
 
+Researcher 的压缩阈值和近期对话预算以研究配置为准，优先于 Pi 的普通及按模型压缩设置；覆盖只存在于该角色的内存设置中，不写回用户配置。Worker 和 Reviewer 后续压缩仍沿用 Pi 设置。
+
 面板输入 `/compact` 和管理命令触发的手动压缩共用入口：先等待会话空闲和辅助任务交付结束，再生成摘要，不用 compact 中断正在运行的工具。摘要为空、生成失败或附加内容与近期对话无法放入实际模型窗口时，本次定制压缩取消并记录诊断，不退回一个遗漏这些内容的通用摘要。
 
 ### refresh：新会话只继承 summary
@@ -94,7 +96,7 @@ Pi 保留边界之后的近期原始对话及工具结果
 具体顺序：
 
 1. Researcher 调用 `refresh_researcher({handoff})`，函数覆盖写入 Research 目录的 `researcher_handoff.md`，只保留这一份文件。
-2. 旧会话使用 Pi 的 `shouldStopAfterTurn`，在本批全部工具结果返回后停止继续生成；runner 保存最终会话引用。
+2. 旧会话在 Pi 的 `finishTurn` 回调中返回 `{ action: "end" }`，在本批全部工具结果返回后停止继续生成；runner 保存最终会话引用。
 3. Supervisor 等旧角色清理完成，按本次 refresh 请求为新会话保留固定摘要来源；此时不增加计数。
 4. 新 Researcher 使用全部旧保留上下文生成共享 summary。已经 compact 的历史以旧摘要参与；未压缩的旧消息全部参与。
 5. 新 JSONL 会话记录摘要，不复制旧 assistant/user/tool 消息。handoff 只作为文件路径和说明附在 summary 中，不再把正文作为另一条 inbox 消息投递。
@@ -143,27 +145,30 @@ Reviewer 不继承 Worker 的整段实现对话，也不读取 Researcher 派发
 
 ### Worker 完成通知
 
-`WorkerInbox` 的设计是“提前排一个唤醒，消费时确定内容”：
+`WorkerInbox` 使用 Pi 原生 `agent_before_settle`：Researcher 处理完当前工作、已有排队消息和自动恢复流程，准备进入空闲时，统一检查完成报告。
 
-1. runner 轮询 SQLite inbox，发现 `kind=result` 且未交付的记录。
-2. 只排入一个 `deliverAs: followUp` 的唤醒。Researcher 忙时，它等待 Agent 原本要结束本轮工作的时机，不是每执行完一个工具就插入。
-3. Pi 真正消费该唤醒时，通过 `message_end` 扩展重新读取所有待交付完成消息，固定本批 ID。
-4. 从每个 Worker 的 `final_commit` 读取报告，合并为一条 `evoresearch-inbox` custom message。模型看到一条 user 消息，包含批次说明及所有 Worker 的结果与报告全文。
-5. 原生会话持久化后，逐条确认这些 inbox ID。之后才完成的 Worker 留待下一批。
+1. Worker 完成后，Supervisor 将 `kind=result` 消息写入 SQLite inbox。Researcher 忙碌时不提前排入占位通知。
+2. 正常结束前，`agent_before_settle` 读取所有尚未交付的完成结果，固定本批 ID；不会等待其他 Worker 完成。
+3. 从每个 Worker 的 `final_commit` 读取报告，合并为一条 `evoresearch-inbox` custom message。通过事件返回的 `entries` 交给 Pi 保存，并请求继续运行。模型看到一条 user 消息，包含批次说明及所有 Worker 的结果与报告全文。
+4. 如果报告在 Researcher 已经空闲后才到达，runner 的 inbox 轮询使用同一套批次构造逻辑，通过原生消息接口唤醒 Researcher。
+5. 两个入口共用读取锁；读取结束后再次检查会话状态。读取期间发生 refresh、停止或空闲会话开始新工作时，不强行交付。批次确定后完成的 Worker 留给下一次检查。
+6. 完整消息及其 ID 写入原生会话并持久化后，才逐条确认 inbox。仅构造或返回消息不算交付；其他插件撤销的事件提案仍可重试。未恢复的模型错误或取消不因待交付报告自动继续。
 
-不会全局设置 `followUpMode: all`。其他来源的 follow-up、人工 queue/steer 保持 Pi 的正常行为。这里的确认表示“消息已持久写入会话”，不是证明模型已正确理解报告；不承诺模型层面的 exactly-once 执行。
+普通 follow-up 队列先处理，之后才执行结束前的报告检查；其他消息持续到来可能推迟报告处理。不会全局设置 `followUpMode: all`，人工 queue/steer 和其他插件保持 Pi 的正常行为。这里的确认表示“消息已持久写入会话”，不是证明模型已正确理解报告；不承诺模型层面的 exactly-once 执行。
 
 ### 其他消息与 Subagent
 
 人工 queue 消息走 follow-up，steer 按 Pi 的边界进入当前工作；不会强杀 shell。失败、预算等非 result 通知按其记录的 mode 单独投递，不自动混入完成报告批次。
 
-nicobailon/pi-subagents 0.69.0 把后台结果格式化为 `subagent-notify` custom message，相邻成功结果可由上游短暂合并。它没有指定 `deliverAs`，因此在 Pi 0.85.1 中，父角色忙时使用默认 steer，空闲时触发新一轮；不是正式 Worker 的 follow-up inbox。框架保留这一上游机制，不解析报告文字来猜测运行身份。详见 [SUBAGENTS.md](SUBAGENTS.md)。
+nicobailon/pi-subagents 0.70.1 把后台结果格式化为 `subagent-notify` custom message，相邻成功结果可由上游短暂合并。它没有指定 `deliverAs`，因此在 Pi 0.87.0 中，父角色忙时使用默认 steer，空闲时触发新一轮；不是正式 Worker 的结束前汇总机制。框架保留这一上游机制，不解析报告文字来猜测运行身份。详见 [SUBAGENTS.md](SUBAGENTS.md)。
 
 ## 历史、恢复与查看
 
 `SessionRef` 保存原生 JSONL 路径、session ID、leaf ID、branch hash；它是定位引用，不是完整对话副本。compact 改变后续选取的上下文，refresh 创建新会话，旧文件仍保留。
 
-TUI F9 和 Dashboard 的 History / Retained context 可分别查看原始历史和按 Pi 规则重建的保留上下文。基础 system prompt 另存为原生 custom entry；界面不是每次 API 请求的完整抓包，用户插件临时改写的最终 payload 没有全部记录。
+Pi 的 `context_edit` 可以排除或替换模型看到的消息，例如排除重试中废弃的回复。继承、refresh 摘要及“当前上下文”视图通过 Pi 原生投影读取这些调整后的内容；“历史”视图和分支 hash 仍使用原始记录。
+
+TUI 浏览状态的 c 键 和 Dashboard 的 History / Retained context 可分别查看原始历史和按 Pi 规则重建的保留上下文。基础 system prompt 另存为原生 custom entry；界面不是每次 API 请求的完整抓包，用户插件临时改写的最终 payload 没有全部记录。
 
 refresh 是主动的正常交接。显式加载已停止研究复用这套 summary 机制，并追加退出原因、待决策 Worker 和不确定实验信息；旧对话中的未完成调用只作为摘要素材，不作为工具调用重放。加载不增加刷新计数。命令入口的状态核对不创建 Agent，详见 [STORAGE.md](STORAGE.md)。
 

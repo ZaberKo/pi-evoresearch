@@ -1,3 +1,4 @@
+import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { researchSpecFixture } from "../src/dev/fixture-spec.js";
 import { researcherMemory } from "../src/roles/prompts.js";
@@ -29,7 +30,10 @@ import {
   initializeRefreshedContext,
   type SummaryRequest,
   reference,
+  assertClosedBranch,
+  completeLaunchSnapshot,
 } from "../src/pi/context.js";
+import { modelContextEntries } from "../src/pi/context-entries.js";
 import { createResearchSession } from "./support/research-session.js";
 import {
   bindRuntime,
@@ -328,16 +332,16 @@ describe("Pi native context probes", () => {
       fake.setResponses(
         Array.from({ length: 20 }, () => (context) => {
           if (
-            (context.systemPrompt ?? "").includes(
+            (getCurrentSystemPrompt(context.messages) ?? "").includes(
               "You investigate research questions for the Researcher.",
             )
           ) {
-            childPrompts.push(context.systemPrompt ?? "");
+            childPrompts.push(getCurrentSystemPrompt(context.messages) ?? "");
             childContexts.push(JSON.stringify(context.messages));
-            childSawQuery ||= !!context.tools?.some(
+            childSawQuery ||= !!getCurrentTools(context.messages)?.some(
               (tool) => tool.name === "get_worker",
             );
-            childSawBash ||= !!context.tools?.some(
+            childSawBash ||= !!getCurrentTools(context.messages)?.some(
               (tool) => tool.name === "bash",
             );
             if (
@@ -746,6 +750,14 @@ describe("Fresh Researcher context", () => {
     const root = directory(),
       agentDir = join(root, "agent");
     mkdirSync(agentDir);
+    const userSettings = JSON.stringify({
+      compaction: {
+        modelOverrides: {
+          "faux/test": { reserveTokens: 1, keepRecentTokens: 6000 },
+        },
+      },
+    });
+    writeFileSync(join(agentDir, "settings.json"), userSettings);
     const fake = fauxProvider({
       provider: "faux",
       models: [{ id: "test", contextWindow: 8192, maxTokens: 2048 }],
@@ -777,6 +789,19 @@ describe("Fresh Researcher context", () => {
     });
     try {
       expect(summaries).toHaveLength(0);
+      expect(
+        handle.session.settingsManager.getCompactionSettings(
+          handle.session.model,
+        ),
+      ).toMatchObject({
+        reserveTokens: Math.ceil(
+          8192 * (1 - config.context.researcher.compact_at),
+        ),
+        keepRecentTokens: config.context.researcher.keep_recent_tokens,
+      });
+      expect(JSON.stringify(handle.session.state.messages)).toContain(
+        initialPrompt,
+      );
       // Give native Pi a recent turn to retain while summarizing the earlier context.
       await handle.session.prompt(
         "Continue the current research using the saved evidence. ".repeat(10),
@@ -795,6 +820,9 @@ describe("Fresh Researcher context", () => {
       expect(context).not.toContain(initialPrompt);
       expect(readFileSync(handle.sessionRef().file_path, "utf8")).toContain(
         initialPrompt,
+      );
+      expect(readFileSync(join(agentDir, "settings.json"), "utf8")).toBe(
+        userSettings,
       );
     } finally {
       await handle.dispose();
@@ -906,7 +934,9 @@ describe("Native workflow lifecycle integration", () => {
     fake.setResponses(
       Array.from({ length: 20 }, () => (context) => {
         if (
-          (context.systemPrompt ?? "").includes("You are a delegated agent.")
+          (getCurrentSystemPrompt(context.messages) ?? "").includes(
+            "You are a delegated agent.",
+          )
         ) {
           childCalls++;
           return fauxAssistantMessage("Workflow evidence inspected.");
@@ -992,6 +1022,71 @@ describe("Native workflow lifecycle integration", () => {
 });
 
 describe("Researcher refresh summary", () => {
+  it("uses Pi context edits for inheritance, refresh and launch snapshots without rewriting history", async () => {
+    const root = directory();
+    const original = SessionManager.create(root, join(root, "original"));
+    const user = original.appendMessage({
+      role: "user",
+      content: "SUPERSEDED_INPUT",
+      timestamp: Date.now(),
+    });
+    const abandoned = original.appendMessage(
+      fauxAssistantMessage(
+        fauxToolCall(
+          "read",
+          { path: "ABANDONED_ATTEMPT" },
+          { id: "abandoned" },
+        ),
+        { stopReason: "length" },
+      ),
+    );
+    original.appendContextEdit(abandoned, null);
+    original.appendContextEdit(user, { content: "CORRECTED_INPUT" });
+    original.appendMessage(fauxAssistantMessage("Recovered normally"));
+    const fixed = reference(original);
+    expect(() => assertClosedBranch(original, fixed.leaf_id!)).not.toThrow();
+    expect(completeLaunchSnapshot(fixed, root, join(root, "original"))).toEqual(
+      fixed,
+    );
+    const projected = JSON.stringify(
+      modelContextEntries(original.getEntries()),
+    );
+    expect(projected).toContain("CORRECTED_INPUT");
+    expect(projected).not.toContain("SUPERSEDED_INPUT");
+    expect(projected).not.toContain("ABANDONED_ATTEMPT");
+    const conversations: string[] = [];
+    const summarize = async (request: SummaryRequest) => {
+      conversations.push(request.conversation);
+      return "Summary of corrected evidence";
+    };
+    const child = openFixedBranch(fixed, root, join(root, "worker"));
+    await initializeInheritedContext({
+      manager: child,
+      role: "worker",
+      initialPrompt: "Current assignment",
+      summaryTokens: 100,
+      keepRecentTokens: 0,
+      summarize,
+    });
+    const refreshed = SessionManager.create(root, join(root, "refreshed"));
+    await initializeRefreshedContext({
+      manager: refreshed,
+      source: fixed,
+      cwd: root,
+      sessionDir: join(root, "original"),
+      summaryTokens: 100,
+      summarize,
+    });
+    expect(conversations).toHaveLength(2);
+    for (const conversation of conversations) {
+      expect(conversation).toContain("CORRECTED_INPUT");
+      expect(conversation).not.toContain("SUPERSEDED_INPUT");
+      expect(conversation).not.toContain("ABANDONED_ATTEMPT");
+    }
+    const history = readFileSync(fixed.file_path, "utf8");
+    expect(history).toContain("SUPERSEDED_INPUT");
+    expect(history).toContain("ABANDONED_ATTEMPT");
+  });
   it("summarizes all retained history including an earlier summary, and copies no dialogue tail", async () => {
     const root = directory();
     const original = source(root);
@@ -1062,6 +1157,10 @@ describe("Researcher refresh summary", () => {
     );
     expect(JSON.stringify(messages)).not.toContain("Saved handoff text");
     expect(fresh.getEntries().some((e) => e.type === "message")).toBe(false);
+    const compaction = fresh
+      .getEntries()
+      .find((entry) => entry.type === "compaction")!;
+    expect(compaction.firstKeptEntryId).toBe(compaction.id);
     expect(readFileSync(original.getSessionFile()!, "utf8")).toBe(before);
   });
 });

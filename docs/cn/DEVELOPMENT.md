@@ -19,11 +19,11 @@ pi list
 
 Pi 不需要单独开启开发者模式，本地安装直接引用该目录，只安装一次即可。上述命令进行用户级安装；若只在目标项目启用，可在目标项目执行 `pi install -l /absolute/path/to/pi-evoresearch`。运行时通过 pi-subagents 的 required-child-extensions 接口显式传递研究桥接，不再依赖助手的工作目录重新发现本包。
 
-随后在要优化的项目根目录启动 Pi，执行 `/evoresearch help`，并检查 `/skill:prepare-evoresearch` 可以补全。本包复用 Pi 配置中已启用的 nicobailon/pi-subagents，不自带另一份，也不修改上游。若尚未安装，先执行上面的 `pi install npm:pi-subagents`；当前验证版本为 0.69.0。
+随后在要优化的项目根目录启动 Pi，执行 `/evoresearch help`，并检查 `/skill:prepare-evoresearch` 可以补全。本包复用 Pi 配置中已启用的 nicobailon/pi-subagents，不自带另一份，也不修改上游。若尚未安装，先执行上面的 `pi install npm:pi-subagents`；当前验证版本为 0.70.1。
 
 若资源缺失：用 `pi list` 检查安装目录、`pi config` 检查资源是否启用，确认构建生成了 `dist/host.js`，查看 Pi 的加载错误。项目安装可能需要按 Pi 提示信任项目。
 
-包内包含 [prepare-evoresearch](../../skills/prepare-evoresearch/SKILL.md) 和 [create-evoresearch-domain](../../skills/create-evoresearch-domain/SKILL.md)，分别用于准备具体研究和编写领域准备指南。它们由 `package.json` 的 `pi.skills` 声明；不是放进 extensions。用户独立 skill 的路径才是 `.pi/skills/` 或 `~/.pi/agent/skills/`。Pi 的公开说明见[本地包](https://github.com/earendil-works/pi/blob/v0.85.1/packages/coding-agent/docs/packages.md#local-paths)和[扩展](https://github.com/earendil-works/pi/blob/v0.85.1/packages/coding-agent/docs/extensions.md)。
+包内包含 [prepare-evoresearch](../../skills/prepare-evoresearch/SKILL.md) 和 [create-evoresearch-domain](../../skills/create-evoresearch-domain/SKILL.md)，分别用于准备具体研究和编写领域准备指南。它们由 `package.json` 的 `pi.skills` 声明；不是放进 extensions。用户独立 skill 的路径才是 `.pi/skills/` 或 `~/.pi/agent/skills/`。Pi 的公开说明见[本地包](https://github.com/earendil-works/pi/blob/v0.87.0/packages/coding-agent/docs/packages.md#local-paths)和[扩展](https://github.com/earendil-works/pi/blob/v0.87.0/packages/coding-agent/docs/extensions.md)。
 
 ## 命令含义
 
@@ -90,7 +90,7 @@ node --inspect-brk=127.0.0.1:9229 /absolute/path/to/pi-evoresearch/node_modules/
 
 编辑器通过 Node Attach 连接 9229，继续运行；构建包含 source map，可在 `src` 设置断点。普通开发无需 inspector。
 
-依赖声明使用版本范围，精确解析版本由 `pnpm-lock.yaml` 管理。当前锁文件用于验证 Pi 0.85.1 和 [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) 0.69.0。更新依赖后需更新锁文件，并运行[测试](TESTING.md)中的集成检查。分别用 `pnpm exec pi --version` 和 `pi --version` 查看开发 Pi 与全局 Pi。
+依赖声明使用版本范围，精确解析版本由 `pnpm-lock.yaml` 管理。当前锁文件用于验证 Pi 0.87.0 和 [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) 0.70.1。更新依赖后需更新锁文件，并运行[测试](TESTING.md)中的集成检查。分别用 `pnpm exec pi --version` 和 `pi --version` 查看开发 Pi 与全局 Pi。
 
 Pi 核心包和 TypeBox 声明为可选 peer dependencies，运行时由宿主 Pi 提供。这里的 optional 用于阻止包管理器自动补装另一套 SDK，并不表示扩展可以脱离 Pi 运行。开发依赖另行安装这些包，供 TypeScript 和 tests 使用，不随发行包安装。研究只从 Pi 内启动，不提供独立研究 CLI。
 

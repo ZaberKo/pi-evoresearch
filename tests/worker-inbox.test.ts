@@ -12,6 +12,7 @@ import {
   ModelRuntime,
   SessionManager,
   type ToolDefinition,
+  type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
 import {
   fauxProvider,
@@ -59,16 +60,19 @@ async function setup(options: {
   isClosing?: () => boolean;
   tools?: ToolDefinition[];
   followUpMode?: "all";
+  extensions?: ExtensionFactory[];
 }) {
   const root = mkdtempSync(join(tmpdir(), "evoresearch-inbox-"));
   roots.push(root);
   const agentDir = join(root, "agent");
   mkdirSync(agentDir);
-  if (options.followUpMode)
-    writeFileSync(
-      join(agentDir, "settings.json"),
-      JSON.stringify({ followUpMode: options.followUpMode }),
-    );
+  writeFileSync(
+    join(agentDir, "settings.json"),
+    JSON.stringify({
+      followUpMode: options.followUpMode,
+      retry: { enabled: false },
+    }),
+  );
   const fake = fauxProvider({
     provider: "faux",
     models: [{ id: "test", contextWindow: 64000, maxTokens: 4096 }],
@@ -89,6 +93,7 @@ async function setup(options: {
       options.render ??
       (async (m) => m.text + "\nFull report for " + m.worker_id),
     isClosing: options.isClosing ?? (() => false),
+    hasQueuedMessages: () => handle?.session.agent.hasQueuedMessages() ?? false,
     onError: (error) => errors.push(error),
   });
   handle = await createResearchSession({
@@ -107,17 +112,17 @@ async function setup(options: {
     initialPrompt: "Continue the research.",
     modelRuntime: runtime,
     customTools: options.tools,
-    extensionFactories: [inbox.extension],
+    extensionFactories: [inbox.extension, ...(options.extensions ?? [])],
   });
   return { handle, inbox, fake, errors };
 }
 
 it.each([undefined, "all"] as const)(
-  "materializes one Worker batch at native dequeue, preserving Pi mode %s",
+  "batches reports after ordinary queues drain, preserving Pi mode %s",
   async (followUpMode) => {
     const started = deferred(),
-      releaseTool = deferred(),
-      loading = deferred(),
+      releaseTool = deferred();
+    const loading = deferred(),
       releaseReport = deferred();
     const pending: InboxMessage[] = [];
     const { handle, inbox, fake, errors } = await setup({
@@ -148,7 +153,6 @@ it.each([undefined, "all"] as const)(
       },
     });
     const inputs: string[] = [];
-    // Capture what the actual provider receives, not only the extension's return.
     fake.setResponses([
       fauxAssistantMessage(fauxToolCall("wait_for_research", {}), {
         stopReason: "toolUse",
@@ -161,67 +165,39 @@ it.each([undefined, "all"] as const)(
     ]);
     let work: Promise<unknown> | undefined;
     try {
-      expect(handle.session.followUpMode).toBe(followUpMode ?? "one-at-a-time");
       work = handle.session.prompt("Investigate first.");
       await started.promise;
       await handle.sendCustomMessage(
-        {
-          customType: "unrelated-plugin",
-          content: "Unrelated plugin notification",
-          display: true,
-        },
+        { customType: "other", content: "First queued input", display: true },
         { triggerTurn: true, deliverAs: "followUp" },
       );
       pending.push(result("A"));
-      const wake = inbox.notification()!;
-      await handle.sendCustomMessage(wake, {
-        triggerTurn: true,
-        deliverAs: "followUp",
-      });
+      await inbox.wakeWhenIdle(handle.session);
+      await handle.sendCustomMessage(
+        { customType: "other", content: "Later queued input", display: true },
+        { triggerTurn: true, deliverAs: "followUp" },
+      );
       pending.push(result("B"));
-      expect(inbox.notification()).toBeUndefined();
       expect(inboxMessageIds(handle.manager).size).toBe(0);
       releaseTool.resolve();
       await loading.promise;
       pending.push(result("C"));
-      expect(inbox.notification()).toBeUndefined();
+      // Concurrent polling cannot claim the batch being prepared at settlement.
+      await inbox.wakeWhenIdle(handle.session);
       releaseReport.resolve();
       await work;
 
       expect(errors).toEqual([]);
-      expect(inputs).toHaveLength(followUpMode === "all" ? 1 : 2);
-      if (!followUpMode) expect(inputs[0]).not.toContain("Full report for A");
-      expect(inputs.at(-1)).toContain("Full report for A");
-      expect(inputs.at(-1)).toContain("Full report for B");
-      expect(inputs.at(-1)).not.toContain("Full report for C");
-      expect(inputs.join("\n")).not.toContain("Worker results are waiting");
-      expect([...inboxMessageIds(handle.manager)]).toEqual([
-        "result-A",
-        "result-B",
-      ]);
-      expect(pending.every((m) => m.acknowledged_at === null)).toBe(true);
-      await durableSessionReference(handle.manager);
-      const saved = SessionManager.open(handle.sessionRef().file_path);
-      expect([...inboxMessageIds(saved)]).toEqual(["result-A", "result-B"]);
-      expect(readFileSync(handle.sessionRef().file_path, "utf8")).toContain(
-        "Full report for B",
-      );
-
-      // A recovery before acknowledgement still excludes the durable A/B batch.
-      const recovered = new WorkerInbox({
-        pending: () => pending.filter((m) => !m.acknowledged_at),
-        seen: () => inboxMessageIds(saved),
-        render: async (m) => m.text,
-        isClosing: () => false,
-        onError: () => {},
-      });
-      pending[2]!.acknowledged_at = Date.now();
-      expect(recovered.notification()).toBeUndefined();
-      pending[2]!.acknowledged_at = null;
-      await handle.sendCustomMessage(inbox.notification()!, {
-        triggerTurn: true,
-        deliverAs: "followUp",
-      });
+      const queuedRequests = followUpMode === "all" ? 1 : 2;
+      expect(inputs).toHaveLength(queuedRequests + 2);
+      for (const input of inputs.slice(0, queuedRequests))
+        expect(input).not.toContain("Full report for A");
+      expect(inputs[queuedRequests]).toContain("Later queued input");
+      expect(inputs[queuedRequests]).toContain("Full report for A");
+      expect(inputs[queuedRequests]).toContain("Full report for B");
+      expect(inputs[queuedRequests]).not.toContain("Full report for C");
+      expect(inputs.at(-1)).toContain("Full report for C");
+      expect(inputs.join("\n")).not.toContain("evoresearch-worker-wakeup");
       const batches = handle.manager
         .getBranch()
         .filter(
@@ -229,10 +205,36 @@ it.each([undefined, "all"] as const)(
             e.type === "custom_message" && e.customType === "evoresearch-inbox",
         );
       expect(batches).toHaveLength(2);
+      expect(batches[0]).toMatchObject({
+        details: { message_ids: ["result-A", "result-B"] },
+      });
       expect(batches[1]).toMatchObject({
         details: { message_ids: ["result-C"] },
       });
-      expect(inbox.notification()).toBeUndefined();
+      expect(pending.every((m) => m.acknowledged_at === null)).toBe(true);
+      await durableSessionReference(handle.manager);
+      const saved = SessionManager.open(handle.sessionRef().file_path);
+      expect([...inboxMessageIds(saved)]).toEqual([
+        "result-A",
+        "result-B",
+        "result-C",
+      ]);
+      // Recovery before SQLite acknowledgement still excludes recorded batches.
+      const recovered = new WorkerInbox({
+        pending: () => pending,
+        seen: () => inboxMessageIds(saved),
+        render: async () => {
+          throw new Error("already delivered");
+        },
+        isClosing: () => false,
+        hasQueuedMessages: () => handle.session.agent.hasQueuedMessages(),
+        onError: (error) => {
+          throw error;
+        },
+      });
+      const calls = fake.state.callCount;
+      await recovered.wakeWhenIdle(handle.session);
+      expect(fake.state.callCount).toBe(calls);
       expect(handle.session.followUpMode).toBe(followUpMode ?? "one-at-a-time");
     } finally {
       releaseTool.resolve();
@@ -243,31 +245,112 @@ it.each([undefined, "all"] as const)(
   },
 );
 
-it("leaves a queued batch for the successor when the Researcher closes", async () => {
-  const pending = [result("A")];
-  let closing = false;
-  const { handle, inbox, fake } = await setup({
+it("wakes an idle Researcher once and merges all available results", async () => {
+  const pending: InboxMessage[] = [];
+  const loading = deferred(),
+    release = deferred();
+  const { handle, inbox, fake, errors } = await setup({
     pending,
-    isClosing: () => closing,
+    render: async (m) => {
+      loading.resolve();
+      await release.promise;
+      return m.text;
+    },
   });
-  fake.setResponses([fauxAssistantMessage("Closing.")]);
+  fake.setResponses([
+    fauxAssistantMessage("Idle."),
+    fauxAssistantMessage("Reports handled."),
+  ]);
   try {
-    const wake = inbox.notification()!;
-    closing = true;
-    await handle.sendCustomMessage(wake, {
-      triggerTurn: true,
-      deliverAs: "followUp",
-    });
-    expect(inboxMessageIds(handle.manager).size).toBe(0);
-    expect(pending[0]!.acknowledged_at).toBeNull();
-    closing = false;
-    expect(inbox.notification()).toBeDefined();
+    await handle.session.prompt("Finish current work.");
+    pending.push(result("A"), result("B"));
+    const wake = inbox.wakeWhenIdle(handle.session);
+    await loading.promise;
+    await inbox.wakeWhenIdle(handle.session);
+    release.resolve();
+    await wake;
+    expect(errors).toEqual([]);
+    expect(fake.state.callCount).toBe(2);
+    expect([...inboxMessageIds(handle.manager)]).toEqual([
+      "result-A",
+      "result-B",
+    ]);
+    await inbox.wakeWhenIdle(handle.session);
+    expect(fake.state.callCount).toBe(2);
   } finally {
+    release.resolve();
     await handle.dispose();
   }
 });
 
-it("does not mark a failed report load as delivered", async () => {
+it.each(["boundary", "idle"])(
+  "leaves reports pending when closing during %s report loading",
+  async (mode) => {
+    const pending: InboxMessage[] = [];
+    let closing = false;
+    const loading = deferred(),
+      release = deferred();
+    const { handle, inbox, fake, errors } = await setup({
+      pending,
+      isClosing: () => closing,
+      render: async (m) => {
+        loading.resolve();
+        await release.promise;
+        return m.text;
+      },
+    });
+    fake.setResponses([
+      fauxAssistantMessage("Finished."),
+      fauxAssistantMessage("Reports handled."),
+    ]);
+    try {
+      if (mode === "idle") await handle.session.prompt("Finish current work.");
+      pending.push(result("A"));
+      const work =
+        mode === "idle"
+          ? inbox.wakeWhenIdle(handle.session)
+          : handle.session.prompt("Finish current work.");
+      await loading.promise;
+      closing = true;
+      release.resolve();
+      await work;
+      expect(errors).toEqual([]);
+      expect(inboxMessageIds(handle.manager).size).toBe(0);
+      expect(pending[0]!.acknowledged_at).toBeNull();
+      expect(fake.state.callCount).toBe(1);
+      closing = false;
+      await inbox.wakeWhenIdle(handle.session);
+      expect([...inboxMessageIds(handle.manager)]).toEqual(["result-A"]);
+    } finally {
+      release.resolve();
+      await handle.dispose();
+    }
+  },
+);
+
+it.each(["error", "aborted"] as const)(
+  "does not continue or wake after an unrecovered %s",
+  async (stopReason) => {
+    const pending = [result("A")];
+    const { handle, inbox, fake } = await setup({ pending });
+    fake.setResponses([
+      fauxAssistantMessage("", {
+        stopReason,
+        errorMessage: "Terminal failure",
+      }),
+    ]);
+    try {
+      await handle.session.prompt("Research.");
+      await inbox.wakeWhenIdle(handle.session);
+      expect(fake.state.callCount).toBe(1);
+      expect(inboxMessageIds(handle.manager).size).toBe(0);
+    } finally {
+      await handle.dispose();
+    }
+  },
+);
+
+it("does not acknowledge a failed report load or request another model turn", async () => {
   const pending = [result("A")];
   const { handle, inbox, fake, errors } = await setup({
     pending,
@@ -275,16 +358,148 @@ it("does not mark a failed report load as delivered", async () => {
       throw new Error("missing committed report");
     },
   });
-  fake.setResponses([fauxAssistantMessage("Report unavailable.")]);
+  fake.setResponses([fauxAssistantMessage("Finished.")]);
   try {
-    await handle.sendCustomMessage(inbox.notification()!, {
-      triggerTurn: true,
-      deliverAs: "followUp",
-    });
+    await handle.session.prompt("Research.");
     expect(errors).toHaveLength(1);
+    expect(fake.state.callCount).toBe(1);
     expect(inboxMessageIds(handle.manager).size).toBe(0);
-    expect(inbox.notification()).toBeDefined();
+    expect(pending[0]!.acknowledged_at).toBeNull();
   } finally {
+    await handle.dispose();
+  }
+});
+
+it("retries a batch discarded by a later boundary handler instead of treating it as delivered", async () => {
+  const pending = [result("A")];
+  let discard = true;
+  const { handle, inbox, fake } = await setup({
+    pending,
+    extensions: [
+      (pi) => {
+        pi.on("agent_before_settle", () =>
+          discard ? { entries: [], continue: false } : undefined,
+        );
+      },
+    ],
+  });
+  fake.setResponses([
+    fauxAssistantMessage("Finished."),
+    fauxAssistantMessage("Reports handled."),
+  ]);
+  try {
+    await handle.session.prompt("Research.");
+    expect(inboxMessageIds(handle.manager).size).toBe(0);
+    discard = false;
+    await inbox.wakeWhenIdle(handle.session);
+    expect([...inboxMessageIds(handle.manager)]).toEqual(["result-A"]);
+    expect(fake.state.callCount).toBe(2);
+  } finally {
+    await handle.dispose();
+  }
+});
+
+it("lets newly queued input run first when it arrives during boundary report loading", async () => {
+  const pending = [result("A")];
+  const loading = deferred(),
+    release = deferred();
+  const inputs: string[] = [];
+  const { handle, fake, errors } = await setup({
+    pending,
+    render: async (m) => {
+      loading.resolve();
+      await release.promise;
+      return "Full report for " + m.worker_id;
+    },
+  });
+  fake.setResponses([
+    fauxAssistantMessage("Finished."),
+    ...Array.from({ length: 2 }, () => (context: { messages: unknown[] }) => {
+      inputs.push(JSON.stringify(context.messages));
+      return fauxAssistantMessage("Handled.");
+    }),
+  ]);
+  let work: Promise<unknown> | undefined;
+  try {
+    work = handle.session.prompt("Research.");
+    await loading.promise;
+    await handle.sendCustomMessage(
+      { customType: "other", content: "New queued input", display: true },
+      { triggerTurn: true, deliverAs: "followUp" },
+    );
+    release.resolve();
+    await work;
+    expect(errors).toEqual([]);
+    expect(inputs).toHaveLength(2);
+    expect(inputs[0]).toContain("New queued input");
+    expect(inputs[0]).not.toContain("Full report for A");
+    expect(inputs[1]).toContain("Full report for A");
+    expect([...inboxMessageIds(handle.manager)]).toEqual(["result-A"]);
+  } finally {
+    release.resolve();
+    await work;
+    await handle.dispose();
+  }
+});
+
+it("defers an idle batch if another conversation starts while reports are loading", async () => {
+  const pending: InboxMessage[] = [];
+  const loading = deferred(),
+    releaseReport = deferred();
+  const toolStarted = deferred(),
+    releaseTool = deferred();
+  const { handle, inbox, fake, errors } = await setup({
+    pending,
+    render: async (m) => {
+      loading.resolve();
+      await releaseReport.promise;
+      return m.text;
+    },
+    tools: [
+      {
+        name: "wait_for_research",
+        label: "Research",
+        description: "Finish current research",
+        parameters: Type.Object({}),
+        async execute() {
+          toolStarted.resolve();
+          await releaseTool.promise;
+          return {
+            content: [{ type: "text", text: "Research done" }],
+            details: {},
+          };
+        },
+      },
+    ],
+  });
+  fake.setResponses([
+    fauxAssistantMessage("Idle."),
+    fauxAssistantMessage(fauxToolCall("wait_for_research", {}), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage("New work finished."),
+    fauxAssistantMessage("Reports handled."),
+  ]);
+  let work: Promise<unknown> | undefined;
+  try {
+    await handle.session.prompt("Finish current work.");
+    pending.push(result("A"));
+    const wake = inbox.wakeWhenIdle(handle.session);
+    await loading.promise;
+    work = handle.session.prompt("Start new work.");
+    await toolStarted.promise;
+    releaseReport.resolve();
+    await wake;
+    expect(inboxMessageIds(handle.manager).size).toBe(0);
+    releaseTool.resolve();
+    await work;
+    expect(errors).toEqual([]);
+    expect(fake.state.callCount).toBe(4);
+    expect([...inboxMessageIds(handle.manager)]).toEqual(["result-A"]);
+  } finally {
+    releaseReport.resolve();
+    releaseTool.resolve();
+    await work;
     await handle.dispose();
   }
 });

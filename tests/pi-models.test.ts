@@ -101,7 +101,9 @@ async function fixture() {
           models: ["a", "b", "explicit"].map((id) => ({
             id,
             reasoning: true,
-            contextWindow: id === "b" ? 16384 : 8192,
+            // Leave room for upstream tool descriptions so model tests do not
+            // accidentally trigger an unrelated automatic compaction.
+            contextWindow: id === "b" ? 65536 : 32768,
             maxTokens: 1024,
           })),
         },
@@ -252,7 +254,7 @@ it("uses the newly selected model for Researcher compact and recalculates its wi
   expect(f.requests.map((r) => r.model)).toEqual(["a", "a", "b"]);
   expect(f.requests.at(-1)!.reasoning).toBe("high");
   expect(handle.session.settingsManager.getCompactionReserveTokens()).toBe(
-    Math.ceil(16384 * 0.3),
+    Math.ceil(65536 * 0.3),
   );
   expect(
     JSON.stringify(handle.manager.buildSessionContext().messages),
@@ -320,7 +322,7 @@ it("preserves project settings and framework compact budgets across native setti
   const researcher = await f.session("researcher");
   f.setDefaults({ model: "configured/b", thinking: "off" });
   await researcher.syncModel();
-  const expectedReserve = Math.ceil(16384 * 0.3);
+  const expectedReserve = Math.ceil(65536 * 0.3);
   researcher.session.settingsManager.setHideThinkingBlock(true);
   researcher.session.settingsManager.setDefaultThinkingLevel("low");
   await researcher.session.settingsManager.flush();

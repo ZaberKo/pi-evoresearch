@@ -36,7 +36,7 @@ it.each([
     await writeFile(join(repo, "model.py"), modelScript);
     await writeFile(
       provider,
-      `import { fauxProvider,fauxAssistantMessage,fauxToolCall } from ${JSON.stringify(ai)};
+      `import { fauxProvider,fauxAssistantMessage,fauxToolCall,getCurrentSystemPrompt,getCurrentTools } from ${JSON.stringify(ai)};
 import Database from ${JSON.stringify(join(rootPath, "node_modules/better-sqlite3/lib/index.js"))};
 import { join } from 'node:path';
 export default function(pi){
@@ -44,8 +44,8 @@ export default function(pi){
  const f=fauxProvider({provider:'fixture',models:['test','switched'].map(id=>({id,reasoning:true,contextWindow:64000,maxTokens:4096})),tokensPerSecond:Infinity});
  let step=0;
  function respond(context){
-  if((context.systemPrompt??'').includes('Summarize'))return fauxAssistantMessage('Parent implementation and its committed evidence were checked. Preserve the current assignment and all exact facts.');
-  const role=(context.systemPrompt??'').match(/^# (Researcher|Worker|Reviewer)$/m)?.[1]?.toLowerCase();
+  if((getCurrentSystemPrompt(context.messages)??'').includes('Summarize'))return fauxAssistantMessage('Parent implementation and its committed evidence were checked. Preserve the current assignment and all exact facts.');
+  const role=(getCurrentSystemPrompt(context.messages)??'').match(/^# (Researcher|Worker|Reviewer)$/m)?.[1]?.toLowerCase();
   const db=new Database(${JSON.stringify(join(agentDir, "evoresearch/state.sqlite"))});const researchRow=db.prepare('SELECT data FROM researches ORDER BY rowid DESC LIMIT 1').get();const s=JSON.parse(researchRow.data);const sid=s.research_id;
   const taskText=[...context.messages].reverse().map(m=>typeof m.content==='string'?m.content:(m.content??[]).filter(p=>p.type==='text').map(p=>p.text).join(' ')).find(text=>text.includes('Worker ID: '))??'';const workerId=taskText.match(/Worker ID: ([a-z2-7]+)/)?.[1];const rows=db.prepare('SELECT data FROM workers WHERE research_id=? ORDER BY created_at').all(sid).map(r=>JSON.parse(r.data));db.close();
   const call=(name,args)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
@@ -60,8 +60,8 @@ export default function(pi){
    if(step++===0)return call('read',{path:'model.py'});
    return fauxAssistantMessage('# Findings\\n\\nThe committed model faithfully implements this fixed baseline assignment; evidence: model.py.');
   }
-  const w=rows.find(w=>w.worker_id===workerId);if(!w)throw new Error('Fixture role identity missing: '+JSON.stringify({role,workerId,prompt:context.systemPrompt}));const record=w.experiment_path;
-  if(context.tools?.some(t=>['get_worker','list_completed_workers','get_result_frontier'].includes(t.name)))throw new Error('Worker received population queries');
+  const w=rows.find(w=>w.worker_id===workerId);if(!w)throw new Error('Fixture role identity missing: '+JSON.stringify({role,workerId,prompt:getCurrentSystemPrompt(context.messages)}));const record=w.experiment_path;
+  if(getCurrentTools(context.messages)?.some(t=>['get_worker','list_completed_workers','get_result_frontier'].includes(t.name)))throw new Error('Worker received population queries');
   const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError && !(last.toolName==='complete_worker' && JSON.stringify(last).includes('primary.loss must equal the mean 0.5; received 9')))throw new Error('Unexpected worker tool failure '+JSON.stringify(last));
   switch(step++){
    case 0:return call('bash',{command:'echo \"# implementation reviewed before commit\" >> model.py'});

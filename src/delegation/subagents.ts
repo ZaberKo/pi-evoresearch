@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { getHostModules } from "../pi/host-modules.js";
 import type { SubagentsInstallation } from "../pi/resources.js";
-import { createJiti } from "jiti";
+import { createPackageLoader } from "./package-loader.js";
 import {
   parseFrontmatter,
   type ExtensionAPI,
@@ -11,8 +11,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Role } from "../protocol/index.js";
 
-// The upstream package publishes TypeScript. Load its PUBLIC exports through
-// the same kind of transpiling loader Pi uses, including in a plain Node build.
+// Load only upstream PUBLIC exports from the installed package.
 interface Registration {
   dispose(): void;
 }
@@ -51,29 +50,24 @@ export async function subagentsExtension(options: {
   installation: SubagentsInstallation;
   childExtensionPath?: string;
   wrapPi?: (pi: ExtensionAPI) => ExtensionAPI;
-}): Promise<ExtensionFactory & { assertReady(): void }> {
+}): Promise<ExtensionFactory & { assertReady(): void; dispose(): void }> {
   // Upstream owns a module-local foreground child factory. Each role needs a
   // separate instance, otherwise shutting down one role aborts another's work.
   const host = getHostModules();
-  const jiti = createJiti(import.meta.url, {
-    moduleCache: false,
-    tryNative: false,
-    alias: host.aliases,
-    virtualModules: host.modules,
-  });
+  const loader = createPackageLoader(options.installation.root, host.aliases);
   const require = createRequire(
     join(options.installation.root, "package.json"),
   );
   const [upstream, required, ceilings] = await (async () => {
     try {
       const loaded = await Promise.all([
-        jiti.import<ExtensionFactory>(options.installation.entry, {
-          default: true,
-        }),
-        jiti.import<RequiredApi>(
+        loader
+          .load<{ default: ExtensionFactory }>(options.installation.entry)
+          .then((module) => module.default),
+        loader.load<RequiredApi>(
           require.resolve("pi-subagents/required-child-extensions"),
         ),
-        jiti.import<CeilingApi>(
+        loader.load<CeilingApi>(
           require.resolve("pi-subagents/capability-ceiling"),
         ),
       ]);
@@ -87,12 +81,13 @@ export async function subagentsExtension(options: {
         );
       return loaded;
     } catch (cause) {
+      loader.dispose();
       throw new Error(
         "Cannot load installed pi-subagents " +
           options.installation.version +
           " at " +
           options.installation.root +
-          ". Research requires the public child-extension and capability APIs (tested with 0.69.0).",
+          ". Research requires the public child-extension and capability APIs (tested with 0.70.1).",
         { cause },
       );
     }
@@ -161,7 +156,7 @@ export async function subagentsExtension(options: {
           pi.events.emit("pi-subagents:runtime-agent-register:v1", request);
           if (!request.result)
             throw new Error(
-              "The installed pi-subagents does not provide runtime Agent registration. Use a release supporting the v1 extension API (tested with 0.69.0).",
+              "The installed pi-subagents does not provide runtime Agent registration. Use a release supporting the v1 extension API (tested with 0.70.1).",
             );
           if (!request.result.ok) throw request.result.error;
           registrations.push(request.result.registration);
@@ -176,6 +171,7 @@ export async function subagentsExtension(options: {
     pi.on("session_shutdown", cleanup);
   };
   return Object.assign(factory, {
+    dispose: () => loader.dispose(),
     assertReady() {
       if (activationError) throw activationError;
       if (!ready)

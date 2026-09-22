@@ -8,7 +8,7 @@ Describe the goal, research method, modification scope and evaluation procedure 
 
 ## Install
 
-Requirements: Node.js **22.19+**, pnpm, Git, and Pi with a working model. Research starts inside the Pi TUI with `/evoresearch start`; the extension uses the host Pi SDK (tested with **0.85.1**) and reuses your enabled [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) Pi plugin (tested with **0.69.0**). It does not bundle or patch that plugin.
+Requirements: Node.js **22.19+**, pnpm, Git, and Pi with a working model. Research starts inside the Pi TUI with `/evoresearch start`; the extension uses the host Pi SDK (tested with **0.87.0**) and reuses your enabled [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) Pi plugin (tested with **0.70.1**). It does not bundle or patch that plugin.
 
 In this checkout:
 
@@ -51,8 +51,8 @@ Each accepted proposal creates a separate Worker. It implements, requests review
 /evoresearch dashboard
 ```
 
-- **TUI:** F1 shows the population and selected Worker's primary objectives and auxiliary observations. Enter opens its conversation; F7 opens its reviews.
-- **Researcher chat:** F2 opens the input editor. Enter sends normally, or steers when busy; Pi's configured follow-up key queues a message. F10 switches between editing and browsing. F9 switches history/context while browsing; Worker and Reviewer pages are read-only.
+- **TUI:** Browse pages with ←/→ or 1–7. Population shows Worker objectives and observations; Enter opens the selected Worker and 7 opens its reviews. Pi fullscreen mode also supports clicking page tabs and scrolling with the mouse wheel.
+- **Researcher chat:** Open page 2, then Enter to write. Enter sends normally, or steers when busy; Pi's configured follow-up key queues a message. Esc returns to browsing, preserving the draft; another Esc returns to Pi. While browsing, c switches history/context. Worker and Reviewer pages are read-only.
 - **Ordinary Pi:** Esc closes the panel. Use built-in commands such as `/model` and `/reload` there. The Researcher panel supports loaded plugin commands, skills and file completion, but does not embed every built-in command.
 - **Dashboard:** open the command's complete authenticated URL. No Vite command or second terminal is needed. It includes the tree, metric charts, execution details and role conversations. Keep the link private.
 

@@ -12,11 +12,11 @@ import sys
 import termios
 import time
 
-node, cli, extension, project, trace = sys.argv[1:]
+node, cli, extension, project, trace, mode = sys.argv[1:]
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 140, 0, 0))
 child = subprocess.Popen(
-    [node, cli, "--offline", "-e", extension], cwd=project,
+    [node, cli, "--offline", "--tui-mode", mode, "-e", extension], cwd=project,
     stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
 )
 os.close(slave)
@@ -62,13 +62,20 @@ try:
     send("/evoresearch start research.md\r")
     wait(lambda: "Workers 0" in ansi.sub("", output))
     wait(lambda: "[1 Population]" in ansi.sub("", output))
-    send("\x1bOQ")  # F2: Researcher
+    wait(lambda: "Researcher failed" in ansi.sub("", output))
+    send("2\r")  # Researcher, then Enter to write.
     wait(lambda: "Researcher · input" in ansi.sub("", output))
-    send("\x1b[21~")  # F10: browse without taking editor keys.
+    send("\x1b")  # Browse without taking editor keys.
     wait(lambda: "Researcher · browse history" in ansi.sub("", output))
     mark = len(output)
-    send("\x1b[21~")  # F10: return to native editing.
+    send("\r")  # Return to native editing.
     wait(lambda: "Researcher · input" in ansi.sub("", output[mark:]))
+    send("\x1b")  # Return to browsing.
+    wait(lambda: "Researcher · browse history" in ansi.sub("", output[mark:]))
+    # Allow Escape-prefix disambiguation before the next Escape.
+    end = time.monotonic() + 0.2
+    while time.monotonic() < end:
+        pump()
     send("\x1b")  # Return to the ordinary Pi editor.
     # Wait past Pi's Escape-prefix disambiguation, while continuing to drain output.
     end = time.monotonic() + 0.2

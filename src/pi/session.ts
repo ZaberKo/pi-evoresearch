@@ -143,6 +143,7 @@ export async function createResearchSession(
     : undefined;
   const activity = options.activity ?? new AssistantActivity(() => manager);
   let initialized: CreateAgentSessionResult | undefined;
+  let disposeSubagentModules: (() => void) | undefined;
   try {
     const desiredRole = () => ({
       ...options.modelDefaults?.(),
@@ -225,6 +226,7 @@ export async function createResearchSession(
       childExtensionPath: childBridge?.entryPath,
       wrapPi: (pi) => activity.wrapPi(pi),
     });
+    disposeSubagentModules = () => subagentFactory.dispose();
     const services = await researchServices({
       configRoot: options.configRoot,
       agentDir,
@@ -313,15 +315,22 @@ export async function createResearchSession(
     summaryThinking = result.session.thinkingLevel;
     updateBudgets();
     const updateCompaction = async () => {
-      if (options.role === "researcher")
-        await memorySettings.setCompaction({
-          enabled: true,
+      if (options.role === "researcher") {
+        const budget = {
           reserveTokens: Math.ceil(
             model!.contextWindow *
               (1 - options.config.context.researcher.compact_at),
           ),
           keepRecentTokens,
+        };
+        await memorySettings.setCompaction({
+          enabled: true,
+          ...budget,
+          // Pi's per-model settings take precedence over ordinary budgets.
+          // Researcher memory is governed by the research configuration.
+          modelOverrides: { [`${model!.provider}/${model!.id}`]: budget },
         });
+      }
     };
     try {
       await updateCompaction();
@@ -364,8 +373,7 @@ export async function createResearchSession(
           true,
         );
       // Let native Pi handle context pressure when the session starts a turn.
-      result.session.agent.state.messages =
-        manager.buildSessionContext().messages;
+      result.session.refreshContext();
     } catch (error) {
       result.session.dispose();
       throw error;
@@ -555,6 +563,7 @@ export async function createResearchSession(
               try {
                 result.session.dispose();
               } finally {
+                disposeSubagentModules?.();
                 await childBridge?.dispose();
               }
             }
@@ -580,6 +589,7 @@ export async function createResearchSession(
     } catch {
       // Keep the initialization failure as the actionable error.
     } finally {
+      disposeSubagentModules?.();
       await childBridge?.dispose();
     }
     throw error;

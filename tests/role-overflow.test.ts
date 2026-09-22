@@ -1,3 +1,4 @@
+import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { afterEach, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,7 +38,7 @@ it("does not fail a role at intermediate agent_end when native overflow compacti
   fake.setResponses(
     Array.from({ length: 10 }, () => (context) => {
       if (
-        context.systemPrompt?.startsWith(
+        getCurrentSystemPrompt(context.messages)?.startsWith(
           "You are a context summarization assistant.",
         )
       ) {

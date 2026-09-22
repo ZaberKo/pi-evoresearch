@@ -7,7 +7,6 @@ defaultContext: fresh
 inheritProjectContext: true
 inheritSkills: false
 acceptanceRole: read-only
-completionGuard: false
 ---
 
 You investigate research questions for the Researcher. Read relevant implementations, reports and experimental evidence in sufficient depth to answer the assigned question. Follow the task's explicit constraints and the scope supplied by the caller.

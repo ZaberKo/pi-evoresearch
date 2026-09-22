@@ -2,7 +2,9 @@
 
 [文档入口](README.md) · [三个角色的调用关系](ARCHITECTURE.md) · [上下文](CONTEXT.md)
 
-本框架复用 Pi 中已安装并启用的 **nicobailon/pi-subagents**，npm 包名为 `pi-subagents`；当前集成测试使用原版 **0.69.0**。Researcher、Worker、Reviewer 由框架直接创建；它们内部的局部调查和实施助手使用上游 `subagent` 工具。两者各自管理生命周期，普通助手不占 proposal 或正式 Worker 名额。
+本框架复用 Pi 中已安装并启用的 **nicobailon/pi-subagents**，npm 包名为 `pi-subagents`；当前集成测试使用原版 **0.70.1**。Researcher、Worker、Reviewer 由框架直接创建；它们内部的局部调查和实施助手使用上游 `subagent` 工具。两者各自管理生命周期，普通助手不占 proposal 或正式 Worker 名额。
+
+同一个已安装包会为各角色建立独立的内存模块实例，避免某个角色关闭时，上游清理逻辑误停其他角色的助手。加载器使用 Node 的模块解析接口，为该包内部的 ESM 导入加上角色标识；Pi SDK 仍解析到宿主安装。角色退出后注销解析钩子。不会复制或改写上游包文件，也不改变上游工具和通知行为。
 
 ## 正式角色与普通助手
 
@@ -38,7 +40,7 @@ Pi 加载已安装插件的公开扩展入口后，上游注册 `subagent` 工�
 
 因此保留 [research-explorer.md](../../src/roles/agents/research-explorer.md)，仅 Researcher 注册并使用，不覆盖任何内置定义。
 
-该定义启用 `read`、`grep`、`find`、`ls`、`bash` 和三个研究查询。采用 `systemPromptMode: replace`、`defaultContext: fresh`，继承项目指令、不自动继承 skill 目录；不固定模型。`acceptanceRole: read-only` 说明验收用途，`completionGuard: false` 避免带 Bash 的调查被上游当成“应该产生代码编辑却未编辑”的实现任务。这两个字段不是操作系统权限边界；角色工具限制仍生效。
+该定义启用 `read`、`grep`、`find`、`ls`、`bash` 和三个研究查询。采用 `systemPromptMode: replace`、`defaultContext: fresh`，继承项目指令、不自动继承 skill 目录；不固定模型。`acceptanceRole: read-only` 说明验收用途，它不是操作系统权限边界；角色工具限制仍生效。上游 0.70.1 已删除 `completionGuard`，定义中不再传入该字段。
 
 调用示例：
 
@@ -84,9 +86,9 @@ subagent({ action: "stop", id: "<run-id>" });
 
 运行 ID 原样来自工具结果；不要把 Agent 名称、display label 或种群 Worker ID 当成运行 ID。
 
-后台结束后，上游投递 `subagent-notify` custom message。0.69.0 默认短暂合并相邻成功结果，失败或需要处理的结果及时投递。通知没有设置 `deliverAs`，在 Pi 0.85.1 中，调用角色正忙时按默认 steer 排入，空闲时触发新一轮。这里保留上游语义，不修改整个角色的 `followUpMode`。
+后台结束后，上游投递 `subagent-notify` custom message。0.70.1 默认短暂合并相邻成功结果，失败或需要处理的结果及时投递。通知没有设置 `deliverAs`，在 Pi 0.87.0 中，调用角色正忙时按默认 steer 排入，空闲时触发新一轮。这里保留上游语义，不修改整个角色的 `followUpMode`。
 
-**这与正式 Worker 通知不同。** 正式 Worker 先写 SQLite inbox，Researcher 消费 follow-up 唤醒时才合并全部待交付报告。助手通知不写入这个 inbox，不重复投递一份正式报告，也不能据其完成就把种群 Worker 标成完成。正式流程见[上下文设计](CONTEXT.md#通知如何进入上下文)。
+**这与正式 Worker 通知不同。** 正式 Worker 先写 SQLite inbox，Researcher 在原生 `agent_before_settle` 阶段合并全部待交付报告；已空闲时则由 runner 唤醒。助手通知不写入这个 inbox，不重复投递一份正式报告，也不能据其完成就把种群 Worker 标成完成。正式流程见[上下文设计](CONTEXT.md#通知如何进入上下文)。
 
 审查、正式实验、Worker 完成和 Researcher refresh 前，相关助手必须结束或停止，结果必须交回调用角色。只有后台进程结束、但结果尚未进入父会话时，不能越过这个边界。框架保留通知原文和投递方式，只在消息 details 中加入不透明交付标识，并保存内部 receipt；这些标识不进入模型正文。带 `notificationDeliveredAt` 的上游完成观察与消息已录入会话共同构成交付条件，不从自然语言报告猜测身份或成功状态。
 
@@ -127,4 +129,4 @@ Researcher 不修改候选代码；Worker 与助手在自己的 worktree 和任�
 - [subagent 工具](https://github.com/nicobailon/pi-subagents/blob/main/docs/tool-reference.md)
 - [后台通知与配置](https://github.com/nicobailon/pi-subagents/blob/main/docs/configuration.md)
 
-这些链接指向上游当前文档；当前已验证的是 npm 发布包 0.69.0，验证范围见[集成测试](TESTING.md)。运行时使用用户实际启用的版本，因此需保有本文所用的公开接口。升级时需要重新核对协议、权限、通知、调度和终止语义，不能只更新版本号。
+这些链接指向上游当前文档；当前已验证的是 npm 发布包 0.70.1，验证范围见[集成测试](TESTING.md)。运行时使用用户实际启用的版本，因此需保有本文所用的公开接口。升级时需要重新核对协议、权限、通知、调度和终止语义，不能只更新版本号。

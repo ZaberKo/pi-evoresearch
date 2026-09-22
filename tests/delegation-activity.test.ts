@@ -1,3 +1,4 @@
+import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { EventEmitter } from "node:events";
 import { expect, it, vi } from "vitest";
 import {
@@ -495,7 +496,9 @@ it.each(["foreground", "background", "shutdown"] as const)(
     const { fauxProvider, fauxAssistantMessage, fauxToolCall } = await import(
       "@earendil-works/pi-ai"
     );
-    const { createResearchSession } = await import("./support/research-session.js");
+    const { createResearchSession } = await import(
+      "./support/research-session.js"
+    );
     const { bindRuntime, withRuntimeScope } = await import(
       "../src/delegation/runtime-bridge.js"
     );
@@ -518,7 +521,11 @@ it.each(["foreground", "background", "shutdown"] as const)(
     });
     fake.setResponses(
       Array.from({ length: 20 }, () => async (context, options) => {
-        if (context.systemPrompt?.includes("You are a delegated agent.")) {
+        if (
+          getCurrentSystemPrompt(context.messages)?.includes(
+            "You are a delegated agent.",
+          )
+        ) {
           helperRequests++;
           helperStarted();
           if (scenario === "shutdown")
@@ -637,7 +644,9 @@ it("closing one role does not terminate another role's foreground helper", async
   const { fauxProvider, fauxAssistantMessage, fauxToolCall } = await import(
     "@earendil-works/pi-ai"
   );
-  const { createResearchSession } = await import("./support/research-session.js");
+  const { createResearchSession } = await import(
+    "./support/research-session.js"
+  );
   const { bindRuntime, withRuntimeScope } = await import(
     "../src/delegation/runtime-bridge.js"
   );
@@ -662,7 +671,11 @@ it("closing one role does not terminate another role's foreground helper", async
     childFinished = false;
   fake.setResponses(
     Array.from({ length: 12 }, () => async (context, options) => {
-      if (context.systemPrompt?.includes("You are a delegated agent.")) {
+      if (
+        getCurrentSystemPrompt(context.messages)?.includes(
+          "You are a delegated agent.",
+        )
+      ) {
         const interrupted = () => {
           childAborted = true;
           release();

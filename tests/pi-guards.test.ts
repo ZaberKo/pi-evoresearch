@@ -1,3 +1,4 @@
+import { getCurrentTools } from "@earendil-works/pi-ai";
 import { resolve } from "node:path";
 import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { afterEach, describe, expect, it } from "vitest";
@@ -215,8 +216,9 @@ describe("explicit bash evaluation authority", () => {
         { stopReason: "toolUse" },
       ),
       (context) => {
-        const schema = context.tools?.find((tool) => tool.name === "bash")
-          ?.parameters as { properties?: { evaluation?: unknown } } | undefined;
+        const schema = getCurrentTools(context.messages)?.find(
+          (tool) => tool.name === "bash",
+        )?.parameters as { properties?: { evaluation?: unknown } } | undefined;
         helperHasEvaluation = !!schema?.properties?.evaluation;
         // Even an extra undeclared argument must not grant helper authority.
         return fauxAssistantMessage(

@@ -48,7 +48,7 @@ sequenceDiagram
     S-->>W: 完成记录
     W->>S: 保存最终会话并收尾
     S->>S: 标记 completed，将结果写入 inbox
-    S-->>R: 在 follow-up 被消费时合并已完成结果
+    S-->>R: 结束前汇总已完成结果；已空闲时唤醒
 ```
 
 ### 哪些调用会等待
@@ -78,7 +78,7 @@ sequenceDiagram
 
 完成不是“工具返回一个成功 JSON”就结束。程序先登记结果，再保存 Worker 最终会话，最后在同一次状态变更中将 Worker 标为 completed 并写入 `kind=result` 的 inbox 消息。只有这时它才可作为父代。
 
-Researcher runner 轮询 inbox，并通过 Pi 的 follow-up 机制安排唤醒。忙碌时不会用完成消息 steer 当前研究；真正消费唤醒时，程序才取出当时所有尚未交付的完成结果，合并为一条消息。每项包含 Worker 身份、路径、result，以及从其最终提交读取的报告全文。批次确定后新完成的 Worker 留给下一批。
+Researcher 忙碌时，完成报告保留在 SQLite inbox。当前工作、已有消息队列和自动恢复处理完后，Pi 的 `agent_before_settle` 统一领取当时所有尚未交付的完成结果，合并为一条消息并继续研究。若报告在 Researcher 已经空闲后才到达，runner 轮询通过原生消息接口唤醒它。两处共用批次读取与消息构造逻辑，不再提前排入占位通知。每项包含 Worker 身份、路径、result，以及从其最终提交读取的报告全文。批次确定后新完成的 Worker 留给下一批。
 
 消息写入原生会话并持久化后才确认 inbox。刷新期间尚未交付的消息留给新 Researcher。框架不把整个 Researcher 的 `followUpMode` 改为 `all`，人工 queue/steer 和其他插件继续使用各自的正常机制。完整的消息构成见[上下文的通知章节](CONTEXT.md#通知如何进入上下文)。
 

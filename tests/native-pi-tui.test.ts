@@ -15,9 +15,13 @@ const cliPaths = [
     ? [process.env.EVORESEARCH_TEST_PI_CLI]
     : []),
 ];
-it.each(cliPaths)(
-  "real native Pi TUI returns to the host and user plugin after panel exit (%s)",
-  async (cliPath) => {
+it.each(
+  cliPaths.flatMap((cliPath) =>
+    ["regular", "fullscreen"].map((mode) => [cliPath, mode] as const),
+  ),
+)(
+  "real native Pi TUI returns to the host and user plugin after panel exit (%s, %s)",
+  async (cliPath, mode) => {
     const root = mkdtempSync(join(tmpdir(), "evo-native-tui-"));
     const agentDir = join(root, "agent"),
       project = join(root, "project"),
@@ -102,6 +106,7 @@ it.each(cliPaths)(
           resolve("extensions/evoresearch.ts"),
           project,
           trace,
+          mode,
         ],
         {
           env: {

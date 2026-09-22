@@ -19,6 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   createAssistantMessageEventStream,
+  normalizeContext,
   type Api,
   type AssistantMessage,
   type AssistantMessageEvent,
@@ -387,11 +388,15 @@ export async function createChildBridge(options: {
         } else {
           const stream =
             input.method === "stream"
-              ? provider.stream(model, input.context as Context, streamOptions)
+              ? provider.stream(
+                  model,
+                  normalizeContext(input.context as Context),
+                  streamOptions,
+                )
               : input.method === "streamSimple"
                 ? provider.streamSimple(
                     model,
-                    input.context as Context,
+                    normalizeContext(input.context as Context),
                     streamOptions,
                   )
                 : input.method === "fetchDeferred" && provider.fetchDeferred

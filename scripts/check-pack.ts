@@ -31,6 +31,7 @@ try {
   for (const required of [
     "package/extensions/runtime.ts",
     "package/dist/pi/host-modules.js",
+    "package/dist/delegation/package-loader.js",
     "package/dist/evaluation/baseline.js",
     "package/dist/task/spec.js",
     "package/dist/host.js",
@@ -66,7 +67,9 @@ try {
   if (entries.includes("package/dist/roles/instructions/subagent.md"))
     throw new Error("Removed generic Subagent prompt leaked into the package");
   if (
-    entries.some((path) => /^package\/(tmp|web|tests|src|examples|\.git)\//.test(path))
+    entries.some((path) =>
+      /^package\/(tmp|web|tests|src|examples|\.git)\//.test(path),
+    )
   )
     throw new Error("Development files leaked into the package");
   const manifest = JSON.parse(
@@ -221,7 +224,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { runtimeLoader } from ${JSON.stringify(join(packageRoot, "extensions/runtime.ts"))};
 import { AgentSession, ModelRuntime, SettingsManager, DefaultResourceLoader } from "@earendil-works/pi-coding-agent";
-import { fauxProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxProvider, fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 export default function(pi) {
   pi.registerCommand("package-probe", {description: "Verify installed package", handler: async () => {
 const load = await runtimeLoader();
@@ -256,7 +259,7 @@ for (const background of [false, true]) {
   let childCalled = false, queryCalls = 0, launched = false;
   const fake = fauxProvider({provider: "pack-probe", models: [{id: "test"}], tokensPerSecond: Infinity});
   fake.setResponses(Array.from({length: 12}, () => context => {
-    if (context.systemPrompt?.includes("You investigate research questions for the Researcher")) {
+    if (getCurrentSystemPrompt(context.messages).includes("You investigate research questions for the Researcher")) {
       childCalled = true;
       return fauxAssistantMessage(queryCalls ? "independently installed child completed" : [fauxToolCall("get_worker", {})]);
     }

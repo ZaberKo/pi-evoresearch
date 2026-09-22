@@ -1,3 +1,4 @@
+import { normalizeContext } from "@earendil-works/pi-ai";
 import { resolve } from "node:path";
 import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import {
@@ -196,9 +197,15 @@ describe("real LLM stream leases", () => {
       gate = new LLMScheduler(db, s.research_id, "worker").providerGate(
         backend.provider,
       );
-    const first = gate.streamSimple(backend.model, { messages: [] });
+    const first = gate.streamSimple(
+      backend.model,
+      normalizeContext({ messages: [] }),
+    );
     await waitFor(() => backend.calls.length === 1);
-    const second = gate.streamSimple(backend.model, { messages: [] });
+    const second = gate.streamSimple(
+      backend.model,
+      normalizeContext({ messages: [] }),
+    );
     await waitFor(
       () => backend.calls.length === 1 && count(db, "queued") === 1,
     );
@@ -396,7 +403,7 @@ describe("real LLM stream leases", () => {
         const result = createAssistantMessageEventStream();
         void (async () => {
           const message = await inner
-            .streamSimple(backend.model, { messages: [] })
+            .streamSimple(backend.model, normalizeContext({ messages: [] }))
             .result();
           result.push({ type: "done", reason: "stop", message });
           result.end(message);
@@ -406,7 +413,7 @@ describe("real LLM stream leases", () => {
     } as Provider;
     const running = scheduler
       .providerGate(outer)
-      .streamSimple(fake.getModel(), { messages: [] });
+      .streamSimple(fake.getModel(), normalizeContext({ messages: [] }));
     await waitFor(() => backend.calls.length === 1);
     expect(count(db)).toBe(2);
     backend.calls[0]!.finish();
@@ -427,7 +434,10 @@ describe("real LLM stream leases", () => {
       second = new LLMScheduler(db, b.research_id, "reviewer").providerGate(
         first,
       );
-    const running = second.streamSimple(backend.model, { messages: [] });
+    const running = second.streamSimple(
+      backend.model,
+      normalizeContext({ messages: [] }),
+    );
     await waitFor(() => backend.calls.length === 1);
     const rows = db.db
       .prepare("SELECT research_id,source FROM requests WHERE state='active'")
@@ -447,7 +457,10 @@ describe("real LLM stream leases", () => {
       gate = new LLMScheduler(db, s.research_id, "worker").providerGate(
         backend.provider,
       );
-    const running = gate.streamSimple(backend.model, { messages: [] });
+    const running = gate.streamSimple(
+      backend.model,
+      normalizeContext({ messages: [] }),
+    );
     await waitFor(() => backend.calls[0]?.signal?.aborted === true);
     expect(count(db)).toBe(1);
     backend.calls[0]!.finish();
@@ -467,7 +480,7 @@ describe("real LLM stream leases", () => {
       const backend = controlled();
       const running = new LLMScheduler(db, s.research_id, "worker")
         .providerGate(backend.provider)
-        .streamSimple(backend.model, { messages: [] });
+        .streamSimple(backend.model, normalizeContext({ messages: [] }));
       await waitFor(() => backend.calls.length === 1);
       await sleep(20);
       expect(backend.calls[0]!.signal!.aborted).toBe(false);
@@ -490,7 +503,7 @@ describe("real LLM stream leases", () => {
       } as Provider;
     const result = await new LLMScheduler(db, s.research_id, "worker")
       .providerGate(bad)
-      .streamSimple(fake.model, { messages: [] })
+      .streamSimple(fake.model, normalizeContext({ messages: [] }))
       .result();
     expect(result.stopReason).toBe("error");
     expect(result.errorMessage).toContain("provider failed");

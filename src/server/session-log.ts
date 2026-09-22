@@ -1,12 +1,10 @@
 import type { SessionLogPage } from "../protocol/index.js";
 import { open } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import {
-  buildContextEntries,
-  type SessionEntry,
-} from "@earendil-works/pi-coding-agent";
+import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { Store } from "../store/index.js";
 import { fail } from "../util.js";
+import { modelContextEntries } from "../pi/context-entries.js";
 
 export async function readSessionLog(
   store: Store,
@@ -92,7 +90,7 @@ export async function readSessionLog(
   );
   const visible =
     options.view === "context"
-      ? buildContextEntries(entries, ref?.leaf_id)
+      ? modelContextEntries(entries, ref?.leaf_id)
       : entries;
   const before =
     options.before === null ? visible.length : Number(options.before);

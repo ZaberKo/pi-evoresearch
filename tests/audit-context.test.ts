@@ -152,7 +152,14 @@ describe("independent context and role-boundary regressions", () => {
       parent.appendMessage(last);
       const fake = fauxProvider({
         provider: "faux",
-        models: [{ id: "test", contextWindow: 8192, maxTokens: 2048 }],
+        models: [
+          {
+            id: "test",
+            // Manual compact tests must not auto-compact again after delivery.
+            contextWindow: mode === "automatic preflight" ? 8192 : 32768,
+            maxTokens: 2048,
+          },
+        ],
         tokensPerSecond: Infinity,
       });
       let modelCalls = 0;

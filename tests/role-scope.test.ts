@@ -1,3 +1,4 @@
+import { getCurrentTools } from "@earendil-works/pi-ai";
 import { afterEach, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -71,7 +72,7 @@ it.each(["prompt", "continuation"] as const)(
           mkdirSync(join(cwd, ".pi", "agents"));
           writeFileSync(
             join(cwd, ".pi", "agents", "scope-probe.md"),
-            `---\nname: scope-probe\ndescription: Inspect role scope\ntools: bash, scope_${name}\ncompletionGuard: false\n---\nInspect the requested scope.\n`,
+            `---\nname: scope-probe\ndescription: Inspect role scope\ntools: bash, scope_${name}\n---\nInspect the requested scope.\n`,
           );
           writeFileSync(
             join(cwd, ".pi", "settings.json"),
@@ -93,7 +94,9 @@ it.each(["prompt", "continuation"] as const)(
               { stopReason: "toolUse" },
             ),
             async (context) => {
-              const names = context.tools?.map((tool) => tool.name) ?? [];
+              const names =
+                getCurrentTools(context.messages)?.map((tool) => tool.name) ??
+                [];
               expect(names).toContain("scope_" + name);
               expect(names).not.toContain(
                 "scope_" + (name === "a" ? "b" : "a"),

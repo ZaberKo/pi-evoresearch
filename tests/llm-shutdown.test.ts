@@ -1,3 +1,4 @@
+import { normalizeContext } from "@earendil-works/pi-ai";
 import { afterEach, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -82,7 +83,7 @@ it("late provider completion after owner cancellation and store close cannot rej
   );
   const stream = scheduler
     .providerGate(f.backend)
-    .streamSimple(f.fake.getModel(), { messages: [] });
+    .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }));
   await until(() => !!f.finish);
   stop.abort(new Error("Owner closed"));
   f.store.close();
@@ -105,7 +106,7 @@ it("queued requests cancelled after database closure settle without writing thro
   const release = await scheduler.acquire();
   const waiting = scheduler
     .providerGate(f.backend)
-    .streamSimple(f.fake.getModel(), { messages: [] });
+    .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }));
   await until(
     () =>
       Number(
@@ -127,7 +128,7 @@ it("a live SQLite slot-release failure becomes a role error before any success e
   const f = fixture();
   const stream = new LLMScheduler(f.store, f.researchId, "worker")
     .providerGate(f.backend)
-    .streamSimple(f.fake.getModel(), { messages: [] });
+    .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }));
   await until(() => !!f.finish);
   f.store.db.exec(
     "CREATE TRIGGER reject_release BEFORE UPDATE OF state ON requests WHEN NEW.state='done' BEGIN SELECT RAISE(ABORT, 'release write refused'); END",
@@ -158,7 +159,7 @@ it("a live request-registration SQL failure is reported by the model stream", as
   );
   const response = await new LLMScheduler(f.store, f.researchId, "worker")
     .providerGate(f.backend)
-    .streamSimple(f.fake.getModel(), { messages: [] })
+    .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }))
     .result();
   expect(response.stopReason).toBe("error");
   expect(response.errorMessage).toContain("request write refused");

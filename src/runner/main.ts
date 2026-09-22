@@ -165,7 +165,9 @@ async function runRoleWithStore(
   const workerInbox = new WorkerInbox({
     pending: () => store.messages(research.research_id, true),
     seen: () => (handle ? inboxMessageIds(handle.manager) : new Set()),
-    isClosing: () => closing,
+    isClosing: () =>
+      closing || controller.signal.aborted || fatal !== undefined,
+    hasQueuedMessages: () => handle?.session.agent.hasQueuedMessages() ?? false,
     render: async (message) => {
       const result = store.worker(research.research_id, message.worker_id!);
       if (!result.final_commit || !result.report)
@@ -349,11 +351,13 @@ ${reviews}`;
       ],
     });
     if (role === "researcher" || role === "worker") {
-      const previousStop = handle.session.agent.shouldStopAfterTurn;
+      const previousFinish = handle.session.agent.finishTurn;
       // Native stop boundary runs after every result in the tool batch is saved,
       // before another model request or queued follow-up is consumed.
-      handle.session.agent.shouldStopAfterTurn = (context, signal) =>
-        refreshed || completed || (previousStop?.(context, signal) ?? false);
+      handle.session.agent.finishTurn = (turn, signal) =>
+        refreshed || completed
+          ? { action: "end" }
+          : previousFinish?.(turn, signal);
     }
     options.onSession?.(handle);
     if (controller.signal.aborted) abort();
@@ -506,17 +510,7 @@ ${reviews}`;
           // Refresh still acknowledges batches already recorded by this
           // session, but leaves every undelivered message for the successor.
           if (closing) continue;
-          if (isWorkerResult(message)) {
-            const notification = workerInbox.notification();
-            if (notification)
-              void handle
-                .sendCustomMessage(notification, {
-                  triggerTurn: true,
-                  deliverAs: "followUp",
-                })
-                .catch(failPrompt);
-            continue;
-          }
+          if (isWorkerResult(message)) continue;
           if (queuedMessages.has(message.message_id)) continue;
           queuedMessages.add(message.message_id);
           const sending = handle.sendCustomMessage(
@@ -537,6 +531,11 @@ ${reviews}`;
           void sending.catch(failPrompt);
           sessionDirty = true;
         }
+        // Busy roles consume reports at agent_before_settle. A result arriving
+        // after settlement needs an explicit native wake-up. Process ordinary
+        // inbox messages first so reports cannot jump ahead of queued input.
+        if (firstTurnDone)
+          void workerInbox.wakeWhenIdle(handle.session).catch(failPrompt);
       }
       const settled = activity.ready(firstTurnDone && handle.session.isIdle);
       if (role === "reviewer" && settled) {
