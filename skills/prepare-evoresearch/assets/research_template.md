@@ -12,11 +12,11 @@ evaluation_timeout_seconds: null # Kills one formal experiment after this execut
 
 # Short title describing the concrete research task
 
-This file is the research Agents' only description of the task: the Researcher reads it to develop proposals, Workers to implement and evaluate them, the Reviewer to check them. Domain guidance reaches them only through what is written here.
+This file is the research Agents' description of the task: the Researcher reads it to develop proposals, Workers to implement and evaluate them, the Reviewer to check them. It states the problem, the rules and the interface; the analysis and the ideas are theirs. Write facts the Agents cannot read from the repository, and rules.
 
 ## Research task
 
-Describe the concrete problem, relevant project context and any initial ideas. Distinguish established findings from hypotheses.
+Describe the concrete problem and the project context needed to understand it. Include the user's own initial ideas when given, marked as hypotheses.
 
 ### Goal
 
@@ -24,14 +24,13 @@ State what this research should improve or achieve in the target project.
 
 ## Proposal strategy
 
-How the Researcher should develop proposals for this task:
+Strategy at the meta level: how the Researcher should work, not what it should try.
 
 - the balance between exploring different ideas and deepening promising ones, and when to refine, compare or drop a direction;
 - the analysis, code investigation or literature work expected before a proposal;
-- what a proposal must convey: starting point, hypothesis, intended change, supporting evidence, how the experiment tests it;
-- domain knowledge that should inform proposals (mechanisms worth reasoning about, known methods, common pitfalls).
+- what a proposal must convey: starting point, hypothesis, intended change, supporting evidence, how the experiment tests it.
 
-Carry the domain's guidance here. Without a stated preference, let exploration adapt to results rather than fixing a schedule or quota.
+Carry the domain's guidance here, tailored only lightly to the project: the field's broad directions and terms the Researcher should know, common pitfalls. Concrete candidate changes are the Researcher's to find. Without a stated preference, let exploration adapt to results rather than fixing a schedule or quota.
 
 ## Objectives and observations
 
@@ -51,7 +50,7 @@ Write one bullet per additional measurement or observation with its output key i
 
 ### Method
 
-Describe the prepared evaluation API, where it lives and how to call it, the fixed comparison conditions (data, splits, seeds, required repetitions), and how raw measurements within one run become metric values.
+Name the prepared evaluation API, where it lives and how to call it, the fixed comparison conditions (data, splits, seeds, required repetitions), and how raw measurements within one run become metric values. The Agents can read the code: describe the contract, not the internals.
 
 Give the full-evaluation command with its output-directory argument shown as the Worker's run directory (for example `--output-dir evo-<worker-id>/run-<n>`), and the cheaper verification command Workers may use to check the interface before a formal run.
 

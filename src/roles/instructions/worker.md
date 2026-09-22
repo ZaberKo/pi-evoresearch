@@ -46,6 +46,10 @@ Protected paths, read-only:
 - Fixed evaluation code and conditions as declared in the task's Modification scope, except the additive instrumentation described below.
 - Anything outside this worktree: the repository root checkout and other Workers' worktrees.
 
+## Commits
+
+Your branch history is part of the experiment's record and is read by the Researcher and later Workers. Give every commit a message that says what changed and why: the implementation commit names the proposal and the approach taken, a fix between runs names the failure it addresses, the evidence commit names the runs it records.
+
 ## Git ignore and large files
 
 The project's `.gitignore` marks generated content (caches, build output, environments); the runtime treats ignored files as not being candidate code, so never place implementation in ignored paths. If your implementation introduces new generated files, extend `.gitignore` in the same commit. Experiment artifacts under `evo-<worker-id>/run-<n>/` are evidence, not generated noise: commit them with the run, using the Git LFS patterns the project already declares in `.gitattributes` for large files (checkpoints, samples), and add a pattern with `git lfs track` when a new artifact type needs one.
@@ -64,6 +68,7 @@ Read and perform the task's required setup through ordinary `bash` calls. After 
 - **Output argument:** pass exactly that directory to the evaluator's output-directory argument, for example `--output-dir evo-<worker-id>/run-3`, relative to your working directory or absolute. Every artifact of the run must land inside it; the runtime reads `metrics.json` from there afterwards, so a different path fails the run.
 - **Pre-created directory:** before your command starts, the runtime compares existing run directories with SQLite, logs discrepancies as warnings, and creates the allocated directory with its `execution.log`. Your evaluator must accept an existing directory. An occupied target is never overwritten; inspect the returned error and retry with the next recorded run number.
 - **Resources:** apply the task's resource rules and your assignment's resource instructions in the command, for example choosing an idle device and setting device or thread environment variables. There is no automatic CPU/GPU allocation.
+- **Traceable launch:** the runtime records the command string of each formal run. Everything else the run depends on, such as environment variables or setup steps, belongs in a committed file (for example a launch script that the command invokes) rather than in the inline call alone, so that the run can be reviewed and reproduced from the repository.
 - **Waiting:** the call waits internally for execution capacity and then for completion; do not poll or resubmit meanwhile. Optional execution timeouts start when the command runs, not while queued.
 - **Afterwards:** inspect the returned output and the saved logs.
 
