@@ -451,7 +451,7 @@ export class ResearchService {
               Date.now() - m.research.created_at >= l.max_walltime * 1000))
         )
           fail(
-            "Research budget is exhausted. Increase or remove the exhausted max_proposals/max_walltime in the task, then use /evoresearch resume <task.md>; used totals are not reset.",
+            "Research budget is exhausted. Increase or remove the exhausted max_proposals/max_walltime in research.md, then use /evoresearch resume; used totals are not reset.",
             "budget_exhausted",
           );
         let limitsMessage = "";

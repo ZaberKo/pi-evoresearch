@@ -14,7 +14,7 @@ import { checkTooling } from "./evaluation/tooling.js";
 import { parseTask, researchDocuments } from "./task/index.js";
 import { resolveConfig, parseConfig } from "./config/index.js";
 import { ensureExclude, safePath } from "./git.js";
-import { atomicWrite, id, fail } from "./util.js";
+import { id, fail } from "./util.js";
 import { ensureOwnedResearch } from "./supervisor/embedded.js";
 import {
   reconcileStoppedResearch,
@@ -274,7 +274,6 @@ export async function startResearch(
     const reserved = await reserveResearchDirectory(store, researchesDirectory);
     const researchId = reserved.research_id;
     directory = reserved.directory;
-    await atomicWrite(join(directory, "task.md"), task.raw);
     // Freeze input documents and configuration in the research_started transaction.
     const research: Research = {
       research_id: researchId,

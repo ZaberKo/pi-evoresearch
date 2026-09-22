@@ -74,7 +74,7 @@ LLMScheduler 覆盖三个角色、摘要请求和 pi-subagents 经受管理 Pi p
 
 所有角色使用同一份研究配置，包括之后启动的 Worker、Reviewer 和 refresh 后的新 Researcher。加载旧进度仍使用旧研究保存的配置。要应用修改后的配置，需要停止当前研究，再 start 并选择新建独立研究。
 
-框架配置与任务 YAML 中的预算限制分开。既有的 `resume <task.md>` 仍可更新任务限制，但不重新读取框架配置；普通 `pause` / `resume` 也不会重新加载配置。
+框架配置与任务 YAML 中的预算限制分开。`resume` 读取 `research.md`，限制有变化时更新任务限制，但不重新读取框架配置；`pause` 也不会重新加载配置。
 
 更新任务限制时，启动原文保持不变，当前限制及其变更来源另存数据库。`resume` 不清零已用预算。配置和存储字段见[数据库设计](DATABASE.md)，命令语义见[人工命令](COMMANDS.md)。
 

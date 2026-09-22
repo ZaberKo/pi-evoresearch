@@ -13,9 +13,9 @@
 | `research.md`        | YAML 中的仓库、baseline 和任务限制；正文中的目标、约束、研究策略、setup、评估方法 | 程序解析 YAML；Agent 阅读正文                     |
 | `research_spec.json` | `directions`、`metrics_schema`、`result_schema`                                   | 程序验证 JSON、计算结果和前沿；Agent 据此准备输出 |
 
-文件名可以自定义。例如 `search.md` 对应同目录的 `search_spec.json`。`check/start` 要求任务 Markdown 位于目标 Git 仓库根目录，两个文件都已提交。
+`/evoresearch check`、`start` 和 `resume` 固定读取当前目录的 `research.md` 与 `research_spec.json`，不接受其他路径。两个文件都须位于目标 Git 仓库根目录并已提交；在该目录启动 Pi。
 
-运行时保存启动时两份文件的原文。修改磁盘文件不会自动改变已运行研究；通过 `resume <task.md>` 更新任务限制时，数据库另外记录限制来源，启动原文继续保留。详情见[数据库设计](DATABASE.md)。
+运行时保存启动时两份文件的原文。修改磁盘文件不会自动改变已运行研究；`resume` 发现 `research.md` 里的限制与当前生效限制不同时更新任务限制，数据库另外记录限制来源，启动原文继续保留。详情见[数据库设计](DATABASE.md)。
 
 ## Markdown 的 YAML 与正文
 

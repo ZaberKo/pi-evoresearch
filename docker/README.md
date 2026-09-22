@@ -54,7 +54,7 @@ docker run --rm -it \
   pi-evoresearch:dev
 ```
 
-优先挂载完整 Git 仓库；若挂载已有 worktree，其 `.git` 指向的主仓库路径也必须在容器内有效。准备任务后，使用 `/evoresearch help`、`/evoresearch check research.md` 和 `/evoresearch start research.md`。退出 Pi 会停止其持有的研究。
+优先挂载完整 Git 仓库；若挂载已有 worktree，其 `.git` 指向的主仓库路径也必须在容器内有效。准备任务后，使用 `/evoresearch help`、`/evoresearch check` 和 `/evoresearch start`。后两条读取当前目录的 `research.md`。退出 Pi 会停止其持有的研究。
 
 进入开发 shell 或检查安装（覆盖默认命令时，使用 `bash -ic` 加载工具环境）：
 

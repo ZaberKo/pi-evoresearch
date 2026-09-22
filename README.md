@@ -37,10 +37,10 @@ The skill creates an `evo-baseline-<commit>` branch (`<commit>` is the abbreviat
 Review the generated files, then run:
 
 ```text
-/evoresearch start research.md
+/evoresearch start
 ```
 
-`start` automatically checks the baseline branch, clean worktree, committed evidence, schemas and result arithmetic before starting model calls. `/evoresearch check research.md` runs those checks separately without an LLM or experiment. The starting commit and baseline results are frozen for this Research.
+`start` reads `research.md` in the current directory and automatically checks the baseline branch, clean worktree, committed evidence, schemas and result arithmetic before starting model calls. `/evoresearch check` runs those checks separately without an LLM or experiment. The starting commit and baseline results are frozen for this Research.
 
 Each accepted proposal creates a separate Worker. It implements, requests review and addresses the feedback, commits its code, then executes the project's evaluator through Bash. Failed executions can be repaired and retried; the Worker is instructed to request another review after changing code. Review provides feedback, not a programmatic approval gate. The Worker commits its validated result and hands the report text to `complete_worker`, which writes and commits `report.md`. The Researcher can build on any completed Worker without waiting for the rest; completion notices are collected when its current work finishes.
 
@@ -63,16 +63,15 @@ See [TUI controls](docs/cn/USAGE.md#3-使用-tui) and [chart/context semantics](
 Useful commands:
 
 ```text
-/evoresearch pause                # Stop new proposals; accepted Workers finish
-/evoresearch resume               # Resume dispatch, or retry a failed Researcher
-/evoresearch resume research.md   # Apply changed task limits and resume
-/evoresearch compact              # Custom Researcher compaction at a safe boundary
-/evoresearch check research.md    # Validate and reconcile this project; warn about interrupted research
-/evoresearch start research.md    # Choose new / load saved progress; reject an already-running project
-/evoresearch stop                 # Stop roles and managed processes safely; keep Pi open
+/evoresearch pause     # Stop new proposals; accepted Workers finish
+/evoresearch resume    # Read research.md; resume dispatch, or retry a failed Researcher when limits are unchanged
+/evoresearch compact   # Custom Researcher compaction at a safe boundary
+/evoresearch check     # Read research.md; validate and reconcile this project; warn about interrupted research
+/evoresearch start     # Read research.md; choose new / load saved progress; reject an already-running project
+/evoresearch stop      # Stop roles and managed processes safely; keep Pi open
 ```
 
-Changing limits does not reset spent budget or change the task's objectives, evaluation or baseline. If the Researcher fails, fix the reported cause and use `resume` to create a fresh Researcher after the old one finishes cleanup. Its prior session stays available; Workers keep running. A failed Researcher can be retried even with exhausted budgets; existing pauses stay in effect. Once it is ready, use `resume` again to resume dispatch, or `resume research.md` to apply increased limits and resume. Recovery preserves records and marks interrupted Workers for a Researcher decision; it does not automatically resume training.
+Changing limits in `research.md` does not reset spent budget or change the task's objectives, evaluation or baseline. `resume` applies those limit changes. If the Researcher fails, fix the reported cause and use `resume` without changing limits to create a fresh Researcher after the old one finishes cleanup. Its prior session stays available; Workers keep running. A failed Researcher can be retried even with exhausted budgets; existing pauses stay in effect. Once it is ready, use `resume` again to resume dispatch, or edit limits in `research.md` and `resume` to apply them and resume. Recovery preserves records and marks interrupted Workers for a Researcher decision; it does not automatically resume training.
 
 ## Models and limits
 

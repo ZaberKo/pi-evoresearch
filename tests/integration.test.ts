@@ -208,7 +208,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
     let store: Store | undefined;
     let researchId = "";
     try {
-      const launched = await launchHost("start", "research.md");
+      const launched = await launchHost("start");
       researchId = launched.research_id;
       store = new Store(join(agentDir, "evoresearch/state.sqlite"));
       const wait = async (predicate: () => boolean, timeout = 45000) => {
@@ -257,7 +257,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
           await sleep(25);
         }
         Object.assign(env, { EVORESEARCH_TEST_LOAD_SAVED: researchId });
-        await launchHost("start", "research.md");
+        await launchHost("start");
         const recoveredDeadline = Date.now() + 10000;
         while (store.workers(researchId)[0]?.status !== "needs_decision") {
           if (Date.now() > recoveredDeadline)

@@ -179,7 +179,7 @@ describe("independent TUI race regressions", () => {
       ui: { setWidget: vi.fn(), setStatus: vi.fn(), notify: vi.fn() },
     } as unknown as ExtensionCommandContext;
     try {
-      await registered.handler("start research.md", ctx);
+      await registered.handler("start", ctx);
       vi.mocked(client.command).mockClear();
       await registered.handler("compact worker-id", ctx);
       expect(client.command).not.toHaveBeenCalled();
@@ -210,7 +210,7 @@ describe("independent TUI race regressions", () => {
     } as unknown as ExtensionAPI);
     const ui = { setWidget: vi.fn(), setStatus: vi.fn(), notify: vi.fn() };
     const ctx = { cwd: "/tmp", ui } as unknown as ExtensionCommandContext;
-    const attaching = registered.handler("start research.md", ctx);
+    const attaching = registered.handler("start", ctx);
     await vi.waitFor(() => expect(client.snapshot).toHaveBeenCalled());
     await registered.handler("stop", ctx);
     pending.resolve(fixture);
@@ -415,7 +415,7 @@ it("does not change a background research's frozen defaults on attach or model s
     ui: { setWidget: vi.fn(), setStatus: vi.fn(), notify: vi.fn() },
   } as unknown as ExtensionCommandContext;
   try {
-    await registered.handler("start research.md", ctx);
+    await registered.handler("start", ctx);
     expect(client.startResearch).toHaveBeenLastCalledWith("/tmp/research.md", {
       model: "configured/a",
       thinking: "high",
@@ -423,7 +423,7 @@ it("does not change a background research's frozen defaults on attach or model s
     vi.mocked(client.checkTask).mockResolvedValue({
       project: [{ research: fixture.research, owner: "alive", unclean: false }],
     } as Awaited<ReturnType<typeof client.checkTask>>);
-    await registered.handler("start research.md", {
+    await registered.handler("start", {
       ...ctx,
       model: { provider: "configured", id: "b" },
     } as ExtensionCommandContext);
@@ -485,7 +485,7 @@ it.each(["new", "load", "cancel"])(
       },
     } as unknown as ExtensionCommandContext;
     try {
-      await registered.handler("start research.md", ctx);
+      await registered.handler("start", ctx);
       expect(ctx.ui.custom).toHaveBeenCalledTimes(choice === "cancel" ? 0 : 1);
       expect(client.checkTask).toHaveBeenCalledOnce();
       expect(ctx.ui.notify).toHaveBeenCalledWith(
@@ -527,6 +527,12 @@ it("runs check maintenance only for check/start and reports interrupted research
   await registered.handler("stop", ctx);
   expect(client.checkTask).not.toHaveBeenCalled();
   await registered.handler("check research.md", ctx);
+  expect(client.checkTask).not.toHaveBeenCalled();
+  expect(ctx.ui.notify).toHaveBeenCalledWith(
+    expect.stringContaining("takes no arguments"),
+    "error",
+  );
+  await registered.handler("check", ctx);
   expect(client.checkTask).toHaveBeenCalledWith("/tmp/research.md");
   expect(ctx.ui.notify).toHaveBeenCalledWith(
     expect.stringContaining("previous exit was incomplete"),
@@ -554,7 +560,7 @@ it("keeps the started research selected across extension reload, then stops only
     ui: { notify: vi.fn(), setWidget: vi.fn(), setStatus: vi.fn() },
   } as unknown as ExtensionCommandContext;
   host(pi);
-  await registered.handler("start research.md", ctx);
+  await registered.handler("start", ctx);
   await events.get("session_shutdown")!({ reason: "reload" });
   host(pi);
   await registered.handler("stop", ctx);
@@ -590,7 +596,7 @@ it("exposes configuration as read-only and rejects reload without dispatching an
     ui: { notify: vi.fn(), setWidget: vi.fn(), setStatus: vi.fn() },
   } as unknown as ExtensionCommandContext;
   try {
-    await registered.handler("start research.md", ctx);
+    await registered.handler("start", ctx);
     await registered.handler("config reload", ctx);
     expect(ctx.ui.notify).toHaveBeenLastCalledWith(
       expect.stringContaining("configuration is fixed at start"),

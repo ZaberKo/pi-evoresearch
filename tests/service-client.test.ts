@@ -379,7 +379,7 @@ describe("client control boundaries", () => {
     await mkdir(parent);
     const collision = join(parent, "abcdefghijkl");
     await mkdir(collision);
-    await writeFile(join(collision, "task.md"), "old task");
+    await writeFile(join(collision, "research.md"), "old task");
     const ids = ["abcdefghijkl", "bcdefghijklm"];
     const result = await reserveResearchDirectory(
       db,
@@ -387,7 +387,9 @@ describe("client control boundaries", () => {
       () => ids.shift()!,
     );
     expect(result.research_id).toBe("bcdefghijklm");
-    expect(await readFile(join(collision, "task.md"), "utf8")).toBe("old task");
+    expect(await readFile(join(collision, "research.md"), "utf8")).toBe(
+      "old task",
+    );
   });
 });
 

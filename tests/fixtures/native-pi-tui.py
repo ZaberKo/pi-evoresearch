@@ -59,7 +59,7 @@ try:
     wait(lambda: "USER-PLUGIN-WIDGET" in ansi.sub("", output))
     send("/outside\r")
     wait(lambda: len(events()) == 1)
-    send("/evoresearch start research.md\r")
+    send("/evoresearch start\r")
     wait(lambda: "Workers 0" in ansi.sub("", output))
     wait(lambda: "[1 Population]" in ansi.sub("", output))
     wait(lambda: "Researcher failed" in ansi.sub("", output))

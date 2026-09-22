@@ -36,10 +36,10 @@ Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段�
 在 Pi 普通输入框执行：
 
 ```text
-/evoresearch start research.md
+/evoresearch start
 ```
 
-`start` 自动检查两个任务文件、配置、当前 baseline 分支、干净工作区、已提交文件及结果算术；检查通过后固定当前 HEAD 和 baseline，再启动 Researcher。路径包含空格时加引号。只想检查、不启动时使用 `/evoresearch check research.md`。
+`start` 读取当前目录的 `research.md` 和 `research_spec.json`，自动检查两个任务文件、配置、当前 baseline 分支、干净工作区、已提交文件及结果算术；检查通过后固定当前 HEAD 和 baseline，再启动 Researcher。只想检查、不启动时使用 `/evoresearch check`。
 
 `check` 不调用模型、不运行 setup 或实验，也不创建研究记录。baseline 必须已经完成；它能核对测量文件及均值，不能证明准备阶段每条命令成功、没有遗漏成功重复、结果来自最终代码。这些由准备 Agent 实际执行并在报告中说明。后续 Worker 的正式实验另有运行时记录核验。
 
@@ -126,13 +126,12 @@ Pi 的 fullscreen 模式支持点击顶部页签切页、点击 Researcher 输�
 ## 5. 暂停、恢复与结果
 
 - `/evoresearch pause`：停止接受新 proposal；已接受的 Worker，包括仍在排队的，继续执行和收尾。
-- `/evoresearch resume`：通常按原限制恢复派发；Researcher 已失败时只请求重建，保留当前暂停状态和预算。
-- `/evoresearch resume research.md`：应用同一任务的新限制后恢复；可以修改未提交的限制，但不能顺带更改任务正文、Research spec 或 baseline。
-- `/evoresearch check research.md`：核对该项目的遗留状态，提醒已有研究和异常退出，不启动 Agent。
-- `/evoresearch start research.md`：先执行检查；已有运行实例时拒绝重复启动；否则选择全新开始或加载同任务旧进度，成功后后续命令针对这项研究。
+- `/evoresearch resume`：读取 `research.md`。限制未改时按原限制恢复派发；Researcher 已失败且限制未改时只请求重建，保留当前暂停状态和预算。限制已改时应用新限制并恢复派发。可以修改未提交的限制，但不能顺带更改任务正文、Research spec 或 baseline。
+- `/evoresearch check`：读取 `research.md`，核对该项目的遗留状态，提醒已有研究和异常退出，不启动 Agent。
+- `/evoresearch start`：读取 `research.md` 并先执行检查；已有运行实例时拒绝重复启动；否则选择全新开始或加载同任务旧进度，成功后后续命令针对这项研究。
 - `/evoresearch stop`：停止角色和托管进程，记录日志和中断状态，保留 Pi 运行；之后可以再次 start。
 
-Researcher 明确失败后不会无限自动重试。修正报错原因后执行不带文件的 `resume`，或点击网页的 **Retry Researcher**。程序等旧角色收尾后创建新会话，保留旧记录，不重放未完成工具，也不重启其他 Worker。即使预算耗尽也能重建以继续分析；已有暂停保持不变。等 Researcher 就绪后再次 `resume` 才恢复派发；需要增加预算时，修改限制并用 `resume research.md`，它会明确更新限制、恢复派发并重建失败角色。
+Researcher 明确失败后不会无限自动重试。修正报错原因后执行 `resume`（此时不要改 `research.md` 里的限制），或点击网页的 **Retry Researcher**。程序等旧角色收尾后创建新会话，保留旧记录，不重放未完成工具，也不重启其他 Worker。即使预算耗尽也能重建以继续分析；已有暂停保持不变。等 Researcher 就绪后再次 `resume` 才恢复派发；需要增加预算时，先改 `research.md` 的限制再执行 `resume`，它会更新限制、恢复派发并重建失败角色。
 
 关面板、关浏览器不会停止研究。**退出持有研究的 Pi 会停止研究 Agent 和托管实验**；它不是独立后台服务。重新 start 并选择加载旧进度会恢复记录和角色管理，中断训练不会自动续跑，需检查 Worker 状态并与 Researcher 决定下一步。进程与平台边界见[存储与恢复](STORAGE.md)。
 

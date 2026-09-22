@@ -26,7 +26,7 @@ sequenceDiagram
     participant W as Worker
     participant V as Reviewer
     participant E as 评估命令
-    U->>S: start(task.md)
+    U->>S: start
     S->>S: 检查并冻结 baseline、任务、配置
     S->>R: 创建独立会话
     R->>S: launch_worker(parent, description, assignment)

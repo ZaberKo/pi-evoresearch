@@ -6,19 +6,19 @@
 
 ## Pi 中的命令
 
-在普通 Pi 输入框使用。`check` 核对当前 Git 项目的遗留状态并提醒已有研究和异常退出，不启动 Agent；`start` 复用同一检查。其他命令不执行这项补记。路径包含空格时加引号。首次 start 成功后自动选定 Research；除检查、启动和未选定研究时的配置查询外，操作针对这项研究。
+在普通 Pi 输入框使用。`check`、`start` 和 `resume` 都不接受路径，固定读取当前目录的 `research.md` 及其配套 `research_spec.json`。`check` 核对当前 Git 项目的遗留状态并提醒已有研究和异常退出，不启动 Agent；`start` 复用同一检查。其他命令不执行这项补记。首次 start 成功后自动选定 Research；除检查、启动和未选定研究时的配置查询外，操作针对这项研究。
 
 | 命令                                | 行为                                                                                      |
 | ----------------------------------- | ----------------------------------------------------------------------------------------- |
 | `/evoresearch`                      | 已连接时打开研究面板，否则显示帮助                                                        |
 | `/evoresearch help`                 | 显示帮助                                                                                  |
-| `/evoresearch check <task.md>`      | 检查任务/spec、配置、Git/Git LFS、baseline 和证据；核对当前项目的旧状态并提醒，不启动研究 |
-| `/evoresearch start <task.md>`      | 复用 check；拒绝项目已有活实例，选择新建或加载同任务旧进度，成功后选定该研究并打开面板    |
+| `/evoresearch check`                | 读取 `research.md`，检查任务/spec、配置、Git/Git LFS、baseline 和证据；核对当前项目的旧状态并提醒，不启动研究 |
+| `/evoresearch start`                | 复用 check；拒绝项目已有活实例，选择新建或加载同任务旧进度，成功后选定该研究并打开面板    |
 | `/evoresearch view`                 | 打开已选定研究的 TUI                                                                      |
 | `/evoresearch dashboard`            | 打开本地网页，或打印完整访问链接                                                          |
 | `/evoresearch stop`                 | 停止当前研究的角色和托管进程，保存日志、中断状态；Pi 保持运行                             |
 | `/evoresearch pause`                | 停止接受新 proposal，已有 Worker 继续执行                                                 |
-| `/evoresearch resume [task.md]`     | 恢复派发，或重建失败的 Researcher；带文件时更新任务限制，具体规则见下文                   |
+| `/evoresearch resume`               | 读取 `research.md`。限制未改时恢复派发或只重建失败的 Researcher；限制已改时应用新限制并恢复派发 |
 | `/evoresearch compact [researcher]` | 请求 Researcher 定制压缩，忙时等当前完整操作结束                                          |
 | `/evoresearch config`               | 只查看启动时保存的配置、来源和角色模型；未选定研究时查看当前文件配置                      |
 
@@ -30,14 +30,14 @@
 
 `resume` 不清零累计 proposal 数或开始时间：
 
-| 情形              | 不带文件的 `resume`                                                     | `resume <task.md>`                                   |
+| 情形              | `research.md` 的限制与当前生效限制相同                                  | `research.md` 的限制已修改                           |
 | ----------------- | ----------------------------------------------------------------------- | ---------------------------------------------------- |
 | Researcher 正常   | 按原限制恢复派发，仍检查预算                                            | 应用新限制并恢复派发                                 |
 | Researcher 已失败 | 只请求重建 Researcher，保留暂停状态和原限制；预算耗尽也可重建以继续分析 | 应用新限制、请求恢复派发，并重建失败角色；仍检查预算 |
 
-重建会等待旧角色收尾，使用旧会话作为摘要来源建立新会话，保留旧记录；失败重试不增加 `researcher_refresh_count`。它不会重放未完成工具或重启其他 Worker，也不会在持续失败时无限重试。不带文件重建后，如研究原先暂停，需要在角色就绪后再次 `resume` 才恢复派发。
+重建会等待旧角色收尾，使用旧会话作为摘要来源建立新会话，保留旧记录；失败重试不增加 `researcher_refresh_count`。它不会重放未完成工具或重启其他 Worker，也不会在持续失败时无限重试。限制未改时，如研究原先暂停，需要在角色就绪后再次 `resume` 才恢复派发。
 
-`resume <task.md>` 用来更新 YAML 任务限制；仓库、baseline、任务正文和 spec 必须与原任务一致。它不重新运行完整启动检查，不要求限制修改已提交，也不要求重新测量 baseline。完整格式见[任务约定](TASKS.md)，框架配置的固定规则见[配置说明](CONFIGURATION.md)。
+`resume` 用来对照当前目录的 `research.md` 更新 YAML 任务限制；仓库、baseline、任务正文和 spec 必须与原任务一致。它不重新运行完整启动检查，不要求限制修改已提交，也不要求重新测量 baseline。完整格式见[任务约定](TASKS.md)，框架配置的固定规则见[配置说明](CONFIGURATION.md)。
 
 ## Researcher 面板中的输入
 

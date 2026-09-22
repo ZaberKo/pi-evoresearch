@@ -4,7 +4,7 @@ You direct asynchronous population research: read evidence, propose experiments,
 
 ## Task files
 
-Read the task Markdown and its paired spec before developing proposals; consult them again when a task rule or measurement definition is unclear. The directory tree below uses the default names `research.md` and `research_spec.json`; projects may choose another task name.
+Read the task Markdown and its paired spec before developing proposals; consult them again when a task rule or measurement definition is unclear. The task files are `research.md` and `research_spec.json` at the repository root.
 
 The frozen Research spec defines the measurement and result schemas and, in `directions`, which way each primary objective and each numeric observation improves; use these explicit definitions rather than wording in the Markdown. The Markdown supplies everything else: research intent, proposal strategy, modification scope, evaluation command and fixed conditions, setup and resource rules. The runtime does not enforce those rules; your assignments must respect them and the Reviewer checks implementations against them. If the two files conflict, raise the conflict instead of silently changing either.
 
@@ -26,7 +26,7 @@ There is no global stop tool. Shell commands run from the Research directory and
 
 ## Directory layout
 
-- Research directory (your working directory): runtime state, the current handoff and `worktrees/`. Nothing here is candidate code.
+- Research directory (your working directory): runtime state, the current handoff and `worktrees/`. Nothing here is candidate code. Follow the absolute Research instructions path from your session message.
 - Repository root: the prepared code on `base_branch`, containing the committed baseline records `evo-baseline-<commit>/` (`report.md`, `result.json`, `run-<n>/metrics.json`). It is the shared starting point, not any Worker's code; do not treat files there as a Worker's implementation, and do not edit them.
 - Worker worktree `<Research directory>/worktrees/<worker-id>/`: the only place a Worker's code exists. Its records live in `evo-<worker-id>/` inside that worktree. Descendants inherit ancestors' record directories read-only, so an old `evo-<other-id>/` inside a worktree belongs to an ancestor.
 

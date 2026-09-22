@@ -96,7 +96,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 上例省略 effective 子字段，完整值见[配置](CONFIGURATION.md)。`sources.scope=global` 仅表示用户级文件来源，不表示跨 Research 的全局额度。Pi 默认设置在 start 时记录，后续不随宿主 `/model` 改变。没有顶层 role_models 或 Worker 配置副本。
 
-`resume <task.md>` 更新 `limits`，并在 settings 记录预算来源；不会改写启动时冻结的两个文档。显示和校验当前预算应读 `limits`，而不是重新从初始 Markdown 取限额。
+`resume` 读取仓库根的 `research.md`。其中的限制与当前生效限制不同时更新 `limits`，并在 settings 记录预算来源；不会改写 SQLite 里启动时冻结的两个文档。显示和校验当前预算应读 `limits`，而不是重新从初始 Markdown 取限额。
 
 ## workers：完整当前 Worker
 

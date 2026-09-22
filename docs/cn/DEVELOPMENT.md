@@ -51,7 +51,7 @@ pnpm check
 pnpm build
 ```
 
-退出 Pi 会中断它持有的研究。重启后用 `/evoresearch start <task.md>`，检查提醒后选择加载旧进度；恢复不会自动续跑已中断训练。
+退出 Pi 会中断它持有的研究。重启后用 `/evoresearch start`，它读取当前目录的 `research.md`；检查提醒后选择加载旧进度。恢复不会自动续跑已中断训练。
 
 入口 `extensions/evoresearch.ts` 导入编译后的 `dist/host.js`。`/reload` 不会编译，也不能替换已在运行的 Supervisor 或保证清除 ESM 缓存；它不是 runtime 热升级。不要在重要实验运行中替换运行时代码。
 

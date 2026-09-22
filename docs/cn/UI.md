@@ -41,7 +41,7 @@ Agent 查询工具另有目的：列表只返回 ID、description 和 result；�
 
 ## TUI 与 Pi 的关系
 
-交互式 `/evoresearch start <task.md>` 成功后选定这项 Research，并直接打开 Population 面板。面板通过 Pi 的 `ctx.ui.custom` 打开，复用 CustomEditor、消息和工具输出组件，没有嵌套一套 InteractiveMode。按 Esc 关闭补全或筛选后，再按 Esc 返回宿主 Pi；研究继续运行。之后用 `/evoresearch view` 或 `/evoresearch` 再次进入。
+交互式 `/evoresearch start` 读取当前目录的 `research.md`，成功后选定这项 Research，并直接打开 Population 面板。面板通过 Pi 的 `ctx.ui.custom` 打开，复用 CustomEditor、消息和工具输出组件，没有嵌套一套 InteractiveMode。按 Esc 关闭补全或筛选后，再按 Esc 返回宿主 Pi；研究继续运行。之后用 `/evoresearch view` 或 `/evoresearch` 再次进入。
 
 Researcher 页的输入调用原生 `AgentSession.prompt()`，保留 input hook、skill/模板展开、已加载插件命令、文件补全及 queue/steer。Enter 在忙时使用 steer，空闲时正常开始对话；follow-up 快捷键在忙时排队。面板实现多角色页面、演化树和导航；`/evoresearch pause`、`resume`、`stop` 等管理命令在宿主 Pi 输入框执行，未适配的 Pi 内置命令同样回宿主执行。
 
@@ -59,7 +59,7 @@ TUI 与 Dashboard 都可查看 Researcher、Worker 和每次 Reviewer 的历史�
 
 网页的历史游标使用数据库事件序号；树、指标、审查、日志和会话在同一水位查看。历史模式禁用控制。SSE 通知最新序号，客户端合并通知后读取状态，断线重连重新同步；后台完成记录不依赖浏览器在线。会话和执行日志只读取记录水位以内的字节；文件已经截短时明确报错，不把残缺文件当完整历史返回。
 
-Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型。修改磁盘上的框架配置或宿主 Pi 的 `/model` 不会更新这些值，没有运行中 reload；任务预算仍可按 `resume <task.md>` 的规则单独调整。
+Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型。修改磁盘上的框架配置或宿主 Pi 的 `/model` 不会更新这些值，没有运行中 reload；任务预算仍可按 `resume` 读取 `research.md` 的规则单独调整。
 
 ## 网页服务与安全
 

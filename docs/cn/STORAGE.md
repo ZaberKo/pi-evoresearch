@@ -19,7 +19,6 @@
       metrics.json
       其他需要留档的运行产物…
   .evoresearch/researches/<research-id>/
-    task.md                              # 启动时 Markdown 原文
     researcher_handoff.md                # 最新一次 refresh 的交接文件
     worktrees/<worker-id>/               # Worker 自己的项目根目录
       项目代码和从父提交继承的记录…
@@ -34,7 +33,7 @@
         run-2/…
 ```
 
-任务文件名可自定义，配对规则见[任务约定](TASKS.md)。研究目录额外保存 `task.md`，但不另复制一份 spec；两份启动原文都保存在 SQLite，已提交的任务文件也随 Git 继承。
+命令固定读取仓库根的 `research.md`，配对规则见[任务约定](TASKS.md)。研究目录不另存任务 Markdown 或 spec。SQLite 里的启动原文不改，已提交的任务文件也随 Git 继承。Researcher 的工作目录就是这个研究目录。
 
 Researcher 在研究目录工作，没有自己的候选代码 worktree。Worker 的分支为 `evo-<worker-id>`，Reviewer 在该 Worker 的 worktree 审查。子 Worker 从父提交建立新分支，自己的证据写在新 ID 目录；继承来的 baseline 和父代记录保持只读。
 
@@ -98,7 +97,7 @@ SQLite 当前记录与对应事件在同一事务提交。Git 提交、文件写
 
 同一 Git 项目同时只允许一个运行中的 Research，包括暂停状态；所有关联 worktree 通过规范化的 Git 公共目录识别为同一个项目。SQLite 的 `project_owner:<Git 公共目录>` 记录项目持有者，Supervisor 启动事务同时校验和登记所有权，避免并发启动绕过前置检查。停止后保留指针供下次核对，确认原进程停止后才允许接管。一个 Research 同时由一个活 Supervisor 管理，运行在持有它的 Pi 进程中。关面板、浏览器或 Pi `/reload` 不停止研究；退出持有进程会停止派发、取消角色和托管实验，并执行有时间上限的收尾。
 
-`/evoresearch check <task.md>` 只核对该 Git 项目的研究记录，不因此启动 Agent；TUI 提醒已有研究，对未正常收尾的记录显示 warning。`start` 复用这项检查，其他命令不执行旧状态补记。进程 ID 和启动身份仍然对应活进程时保持原状；身份无法确认时也不会假定进程已死。对于确认已停止但缺少完整收尾标记的实例，补齐中断记录，然后再执行用户命令。这一步不要求用户先选择继续研究。
+`/evoresearch check` 读取当前目录的 `research.md`，只核对该 Git 项目的研究记录，不因此启动 Agent；TUI 提醒已有研究，对未正常收尾的记录显示 warning。`start` 复用这项检查，其他命令不执行旧状态补记。进程 ID 和启动身份仍然对应活进程时保持原状；身份无法确认时也不会假定进程已死。对于确认已停止但缺少完整收尾标记的实例，补齐中断记录，然后再执行用户命令。这一步不要求用户先选择继续研究。
 
 Supervisor 启动时创建新的 `instance_id` 并保存运行记录。`/evoresearch stop` 与正常退出 Pi 共用收尾代码，取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态。stop 只停止选定研究，不关闭 Pi；完成后清除界面选择，允许随后 start。若角色或托管进程未及时结束，stop 返回“仍在停止”的错误，Supervisor 继续收尾并保留项目占用，期间不能启动另一项研究。退出 Pi 则停止该进程持有的全部研究并阻止新启动；即使此前 stop 尚未完成，也会转入有时间上限的宿主退出流程。收尾写入失败明确报错，不宣称日志已完整保存。
 
@@ -109,7 +108,7 @@ Supervisor 启动时创建新的 `instance_id` 并保存运行记录。`/evorese
 - 未确认结束的实验保存为 `unknown`，核对进程身份并补登现有日志边界；不能仅凭输出文件推断成功。可能仍存活的实验继续保留不确定状态及相应容量约束。
 - 不恢复实验进程内存、不重放半截工具调用、不自动启动 Researcher。
 
-新的 Pi 本身不加载旧研究。`/evoresearch start <task.md>` 在交互界面发现同项目、同任务文件的已停止研究时，提供全新开始或加载某项旧研究的选择：
+新的 Pi 本身不加载旧研究。`/evoresearch start` 在交互界面发现同项目、同一份 `research.md` 的已停止研究时，提供全新开始或加载某项旧研究的选择：
 
 - **全新开始**：创建独立 `research_id`，冻结当前任务、baseline 和配置，使用干净的上下文；刷新计数从 0 开始，旧研究保持独立。
 - **加载旧研究**：保留原研究身份、已用预算、开始时间和成果，创建新的 Researcher 原生会话。加载来源的准备与管理权认领在同一事务完成，争抢失败不会改写旧研究的上下文引用。复用 refresh 的共享 summary 构建机制，附上正常退出或未正常收尾的说明，以及需要决策的 Worker 和不确定实验。旧对话仅用于摘要，不复制最近消息、不重放工具交互。原任务和配置不会被当前文件悄悄替换。

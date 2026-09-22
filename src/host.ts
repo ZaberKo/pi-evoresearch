@@ -18,6 +18,8 @@ import {
   type Connection,
 } from "./client.js";
 import { resolveConfig } from "./config/index.js";
+import type { TaskLimits } from "./protocol/index.js";
+import { parseTask, researchTask } from "./task/index.js";
 import runtimeBridge, {
   hasRuntimeBinding,
 } from "./delegation/runtime-bridge.js";
@@ -28,6 +30,31 @@ import {
 import { ResearchPanel } from "./ui/panel.js";
 export { ResearchPanel } from "./ui/panel.js";
 
+const RESEARCH_FILE = "research.md";
+const LIMIT_KEYS = [
+  "max_workers",
+  "max_proposals",
+  "max_walltime",
+  "max_parallel_evaluations",
+  "evaluation_timeout_seconds",
+] as const satisfies readonly (keyof TaskLimits)[];
+function researchFile(cwd: string) {
+  return resolve(cwd, RESEARCH_FILE);
+}
+function sameLimits(left: TaskLimits, right: TaskLimits) {
+  return LIMIT_KEYS.every((key) => left[key] === right[key]);
+}
+function requireNoArguments(action: string, rest: string[]) {
+  if (!rest.length) return;
+  const readsFile =
+    action === "check" || action === "start" || action === "resume";
+  throw new Error(
+    "/evoresearch " +
+      action +
+      " takes no arguments." +
+      (readsFile ? " It reads research.md in the current directory." : ""),
+  );
+}
 const COMMANDS = [
   "help",
   "check",
@@ -41,13 +68,13 @@ const COMMANDS = [
   "resume",
 ];
 const HELP = [
-  "/evoresearch check <task.md> · validate the task",
-  "/evoresearch start <task.md> · start a research",
+  "/evoresearch check · validate research.md in the current directory",
+  "/evoresearch start · start from research.md in the current directory",
   "/evoresearch view · population and background sessions",
   "/evoresearch dashboard · open the local browser",
   "/evoresearch config · inspect fixed research settings",
   "/evoresearch compact [researcher] · compact Researcher when idle",
-  "/evoresearch pause | resume [task.md] · resume with optional revised limits",
+  "/evoresearch pause | resume · resume reads research.md for limit changes",
   "/evoresearch stop · stop research safely, keeping Pi open",
   "Outside the panel, input goes to your ordinary Pi session. Esc returns there.",
 ].join("\n");
@@ -244,11 +271,8 @@ export default function evoresearch(pi: ExtensionAPI) {
           return;
         }
         if (action === "check" || action === "start") {
-          if (rest.length !== 1 || !rest[0])
-            throw new Error(
-              "Provide one task Markdown path; quote paths with spaces.",
-            );
-          const path = resolve(ctx.cwd, rest[0]);
+          requireNoArguments(action, rest);
+          const path = researchFile(ctx.cwd);
           const checked = await checkTask(path);
           for (const record of checked.project) {
             ctx.ui.notify(
@@ -355,7 +379,7 @@ export default function evoresearch(pi: ExtensionAPI) {
         }
         if (!connection)
           throw new Error(
-            "No research selected. Use /evoresearch start <task.md>.",
+            "No research selected. Use /evoresearch start.",
           );
         if (!currentContext && !(await attach(connection, ctx))) return;
         if (action === "stop") {
@@ -395,16 +419,24 @@ export default function evoresearch(pi: ExtensionAPI) {
           return;
         }
         if (action === "pause" || action === "resume") {
-          if (rest.length > (action === "resume" ? 1 : 0))
-            throw new Error(
-              "Use /evoresearch pause or /evoresearch resume [task.md].",
-            );
-          if (action === "resume")
+          requireNoArguments(action, rest);
+          if (action === "resume") {
+            const path = researchFile(ctx.cwd);
+            const task = await parseTask(path);
+            const current = (await snapshot(connection)).research;
+            const frozen = researchTask(current);
+            if (
+              task.repo !== frozen.repo ||
+              task.comparison_hash !== frozen.comparison_hash
+            )
+              throw new Error(
+                "resume reads research.md and must preserve base_branch, repository, the research spec and the task text apart from limits. Change only limits; use start for a different research.",
+              );
             await resumeResearch(
               connection,
-              rest[0] ? resolve(ctx.cwd, rest[0]) : undefined,
+              sameLimits(task.limits, current.limits) ? undefined : path,
             );
-          else await command(connection, action);
+          } else await command(connection, action);
           await update();
           return;
         }
