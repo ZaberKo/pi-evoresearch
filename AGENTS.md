@@ -1,6 +1,6 @@
 # Project instructions
 
-- Use the installed pnpm for JavaScript/TypeScript development: pnpm install, pnpm exec and pnpm dlx. Do not use npm or npx, or add another package-manager lockfile. The current local pnpm version is 10.32.1.
+- Use the installed pnpm for JavaScript/TypeScript development: pnpm install, pnpm exec and pnpm dlx. Do not use npm or npx, or add another package-manager lockfile. The current local pnpm version is 12.5.1.
 - Keep tmp/ outside the package workspace and release contents. Its repositories are optional design references, not implementation requirements.
 - Design pi-evoresearch as a generic framework driven by a search-task Markdown file. Follow explicit user-defined edit scope and task rules; do not invent research objectives or constraints.
 - The repository now contains the extension, runtime, dashboard, preparation skill and their design documents. Keep implementation claims tied to actual code and tests; remaining plan criteria are not proof of completed support.

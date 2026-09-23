@@ -1,2 +1,11 @@
 packages:
   - web
+
+# pnpm 11+ ignores package.json#pnpm. true runs the install script; false skips it.
+allowBuilds:
+  better-sqlite3: true
+  esbuild: true
+  pnpm: true
+  "@google/genai": false
+  koffi: false
+  protobufjs: false
