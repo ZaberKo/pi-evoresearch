@@ -84,6 +84,7 @@ export async function startServer(
     port?: number;
     webDirectory?: string;
     devOrigin?: string | string[];
+    readOnly?: boolean;
   } = {},
 ) {
   const researchId = service.researchId;
@@ -139,6 +140,7 @@ export async function startServer(
         instance_id: instance,
         protocol_version: 1,
         first_seq: 1,
+        read_only: options.readOnly ?? false,
       });
       return;
     }
@@ -379,6 +381,11 @@ export async function startServer(
         return;
       }
       if (req.method === "POST" && url.pathname === "/api/commands") {
+        if (options.readOnly)
+          fail(
+            "This research is open for read-only inspection. Use /evoresearch start to load saved progress.",
+            "forbidden",
+          );
         const input = await body(req);
         if (
           typeof input.request_id !== "string" ||

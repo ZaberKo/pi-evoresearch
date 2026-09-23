@@ -1,13 +1,13 @@
 // Annotated evoresearch configuration.
 //
-// Copy into one of the two JSON files the runtime actually reads (comments
-// are not allowed there; strip them or copy the values only):
+// The runtime loads one file per scope. Use either name; do not keep both.
+// Comments and trailing commas are allowed in .jsonc. .json is comment-free.
 //
-//   ~/.pi/agent/evoresearch/config.json          global defaults
-//   <repo>/.pi/evoresearch.json                  per-project overrides
+//   ~/.pi/agent/evoresearch/config.jsonc   or config.json     global defaults
+//   <repo>/.pi/evoresearch.jsonc           or evoresearch.json  project overrides
 //
 // PI_CODING_AGENT_DIR, when set, replaces ~/.pi/agent, so the global file
-// becomes $PI_CODING_AGENT_DIR/evoresearch/config.json.
+// becomes $PI_CODING_AGENT_DIR/evoresearch/config.jsonc (or config.json).
 //
 // Merge is built-in defaults → global → project. Unknown fields are errors.
 // Credentials stay in Pi (auth.json, models.json, env, discovered providers);
@@ -17,9 +17,9 @@
 // research.md frontmatter (max_workers, max_proposals, max_walltime,
 // max_parallel_evaluations, evaluation_timeout_seconds), not here.
 //
-// File edits apply only to the selected Research after `/evoresearch config reload`.
-// `/evoresearch config`
-// shows the applied values and their sources.
+// A research keeps the configuration read when it is created. File edits apply
+// to the next new research. `/evoresearch config` shows the applied values
+// and their sources.
 //
 {
   "llm": {
@@ -37,7 +37,7 @@
   // Optional. Omit the whole object, a role, or a field to inherit:
   // explicit role configuration → Pi defaults frozen at research start.
   // An unavailable selected model is an error. Later /model and thinking
-  // switches, attach and config reload do not change the frozen defaults.
+  // switches and loading an existing research do not change the frozen defaults.
   "roles": {
     "researcher": {
       // "provider/model", no spaces. Replace with a model Pi actually has.

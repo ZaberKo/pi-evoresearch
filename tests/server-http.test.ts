@@ -20,6 +20,12 @@ import { join } from "node:path";
 import { Store } from "../src/store/index.js";
 import { ResearchService } from "../src/supervisor/service.js";
 import { startServer } from "../src/server/index.js";
+import {
+  openHistoryViewer,
+  closeHistoryViewers,
+  latestProjectResearch,
+} from "../src/server/history-viewer.js";
+import { git } from "../src/git.js";
 import { mergeConfig } from "../src/config/index.js";
 import type {
   Research,
@@ -90,6 +96,71 @@ async function fixture(name = "researchone") {
   };
 }
 describe("real local HTTP boundary", () => {
+  it("serves saved conversations after stopping without starting a Supervisor or accepting commands", async () => {
+    const f = await fixture();
+    await git(f.root, ["init", "--quiet"]);
+    expect(await latestProjectResearch(join(f.root, "state.db"), f.root)).toBe(
+      f.service.researchId,
+    );
+    const path = join(f.root, "saved-session.jsonl");
+    const history =
+      JSON.stringify({
+        type: "message",
+        id: "saved",
+        parentId: null,
+        message: { role: "user", content: "Saved research conversation" },
+      }) + "\n";
+    writeFileSync(path, history);
+    f.store.watermark(
+      f.service.researchId,
+      "researcher",
+      1,
+      path,
+      Buffer.byteLength(history),
+    );
+    const before = f.store.getResearch(f.service.researchId);
+    const viewer = await openHistoryViewer(
+      join(f.root, "state.db"),
+      f.service.researchId,
+    );
+    try {
+      expect(viewer.readOnly).toBe(true);
+      const headers = { Authorization: "Bearer " + viewer.token };
+      const meta = await (await fetch(viewer.address + "/api/meta")).json();
+      expect(meta.read_only).toBe(true);
+      const snapshot = await (
+        await fetch(viewer.address + "/api/snapshot", { headers })
+      ).json();
+      expect(snapshot.research.research_id).toBe(f.service.researchId);
+      const log = await (
+        await fetch(
+          viewer.address + "/api/session-log?target=researcher&view=history",
+          { headers },
+        )
+      ).json();
+      expect(JSON.stringify(log)).toContain("Saved research conversation");
+      const response = await fetch(viewer.address + "/api/commands", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          command: "resume",
+          request_id: "forbidden-resume",
+        }),
+      });
+      expect(response.status).toBe(403);
+      expect(f.store.getResearch(f.service.researchId)).toEqual(before);
+      expect(
+        (
+          await openHistoryViewer(
+            join(f.root, "state.db"),
+            f.service.researchId,
+          )
+        ).address,
+      ).toBe(viewer.address);
+    } finally {
+      await closeHistoryViewers();
+    }
+  });
   it("redacts Worker credentials without deleting same-named metrics or schema fields", async () => {
     const f = await fixture();
     const metrics = {

@@ -52,7 +52,7 @@ Each accepted proposal creates a separate Worker. It implements, requests review
 ```
 
 - **TUI:** Browse pages with ←/→ or 1–7. Population shows Worker objectives and observations; Enter opens the selected Worker and 7 opens its reviews. Pi fullscreen mode also supports clicking page tabs and scrolling with the mouse wheel.
-- **Researcher chat:** Open page 2, then Enter to write. Enter sends normally, or steers when busy; Pi's configured follow-up key queues a message. Esc returns to browsing, preserving the draft; another Esc returns to Pi. While browsing, c switches history/context. Worker and Reviewer pages are read-only.
+- **Researcher chat:** Open page 2 to write immediately. Enter sends normally, or steers when busy; Pi's configured follow-up key queues a message. Esc returns to browsing, preserving the draft; another Esc returns to Pi. While browsing, c switches history/context. Worker and Reviewer pages are read-only.
 - **Ordinary Pi:** Esc closes the panel. Use built-in commands such as `/model` and `/reload` there. The Researcher panel supports loaded plugin commands, skills and file completion, but does not embed every built-in command.
 - **Dashboard:** open the command's complete authenticated URL. No Vite command or second terminal is needed. It includes the tree, metric charts, execution details and role conversations. Keep the link private.
 
@@ -79,9 +79,9 @@ Research Agents use Pi's credentials and providers. Without a role override, the
 
 The native `subagent` tool handles ordinary assistants. Only the Researcher receives the bundled `research-explorer`, which investigates implementations and experimental evidence across Workers without editing. Upstream assistants named `worker`, `reviewer` and `researcher` are separate from the framework's population roles; they do not create proposals or formal experiments.
 
-- Global settings: `~/.pi/agent/evoresearch/config.json`.
-- Project settings: `<your-project>/.pi/evoresearch.json`.
-- Field-by-field comments: [examples/evoresearch.config.jsonc](examples/evoresearch.config.jsonc) (documentation only; the loaded files are comment-free JSON).
+- Global settings: `~/.pi/agent/evoresearch/config.jsonc` or `config.json`.
+- Project settings: `<your-project>/.pi/evoresearch.jsonc` or `.pi/evoresearch.json`.
+- Keep one file at each location. Comments and trailing commas belong in `.jsonc`. Annotated fields: [examples/evoresearch.config.jsonc](examples/evoresearch.config.jsonc).
 - Research limits: optional `max_workers`, `max_proposals`, `max_walltime`, `max_parallel_evaluations` and `evaluation_timeout_seconds` in the task's YAML frontmatter.
 
 For example, user-level config containing `{"llm":{"max_concurrent_requests":4}}` gives each Research a default limit of four concurrent managed model requests. Project config can override it; Researches do not share a combined limit. Long shell experiments release model slots; unfinished Workers still count toward `max_workers`. CPU/GPU arrangements belong in the task and assignments, not a framework resource allocator. Formal experiments wait in submission order when their concurrency limit is full. The same Bash call waits through admission and completion; execution timeouts start only when the command runs.

@@ -28,6 +28,11 @@ import {
   stopOwnedResearch,
 } from "./supervisor/embedded.js";
 import { ResearchPanel } from "./ui/panel.js";
+import {
+  openHistoryViewer,
+  closeHistoryViewers,
+  latestProjectResearch,
+} from "./server/history-viewer.js";
 export { ResearchPanel } from "./ui/panel.js";
 
 const RESEARCH_FILE = "research.md";
@@ -250,7 +255,11 @@ export default function evoresearch(pi: ExtensionAPI) {
     if (event.reason === "quit") {
       connection = null;
       selection.connection = null;
-      await shutdownOwnedResearches();
+      try {
+        await shutdownOwnedResearches();
+      } finally {
+        await closeHistoryViewers();
+      }
     }
   });
   pi.registerCommand("evoresearch", {
@@ -377,20 +386,35 @@ export default function evoresearch(pi: ExtensionAPI) {
           );
           return;
         }
+        if (!connection && (action === "view" || action === "dashboard")) {
+          const saved = await latestProjectResearch(statePath(), ctx.cwd);
+          if (!saved)
+            throw new Error("No saved research exists for this Git project.");
+          await attach(await openHistoryViewer(statePath(), saved), ctx);
+        }
         if (!connection)
-          throw new Error(
-            "No research selected. Use /evoresearch start.",
-          );
+          throw new Error("No research selected. Use /evoresearch start.");
         if (!currentContext && !(await attach(connection, ctx))) return;
         if (action === "stop") {
           if (rest.length)
             throw new Error("Use /evoresearch stop without arguments.");
+          if (connection.readOnly) {
+            ctx.ui.notify(
+              "Viewing saved research; no running research to stop.",
+              "info",
+            );
+            return;
+          }
           await stopOwnedResearch(statePath(), connection.research.research_id);
-          clear();
-          connection = null;
-          selection.connection = null;
+          await attach(
+            await openHistoryViewer(
+              statePath(),
+              connection.research.research_id,
+            ),
+            ctx,
+          );
           ctx.ui.notify(
-            "Research stopped; logs and interruption records saved. Pi remains running.",
+            "Research stopped; logs and interruption records saved. Use /evoresearch view or dashboard for read-only inspection.",
             "info",
           );
           return;
@@ -419,6 +443,10 @@ export default function evoresearch(pi: ExtensionAPI) {
           return;
         }
         if (action === "pause" || action === "resume") {
+          if (connection.readOnly)
+            throw new Error(
+              "This research is stopped. Use /evoresearch start to load saved progress.",
+            );
           requireNoArguments(action, rest);
           if (action === "resume") {
             const path = researchFile(ctx.cwd);

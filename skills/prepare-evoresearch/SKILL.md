@@ -22,7 +22,9 @@ Read the request, the domain entry and the repository. Decide the goal, the prim
 
 ### 2. Create the baseline branch
 
-Create the branch `evo-baseline-<commit>` from the original HEAD, where `<commit>` is that commit's abbreviated ID: its first seven lowercase hexadecimal characters, for example `evo-baseline-3f9c2ab` for `3f9c2ab8…`. The branch and its root-level evidence directory share this name. Do not overwrite an existing branch or unrelated edits; reuse an existing prepared baseline only after checking its code, evaluation conditions, inputs and measurements.
+Create the branch `evo-baseline-<commit>` from the original HEAD, where `<commit>` is that commit's abbreviated ID: its first seven lowercase hexadecimal characters, for example `evo-baseline-3f9c2ab` for `3f9c2ab8…`. The branch and its root-level evidence directory share this name.
+
+If any branches matching `evo-baseline-*` or `evo-<worker-id>` (from previous research) already exist, list the baseline branches and up to a few worker branches with a total count, then ask whether to delete all of them. On confirmation, delete every such branch and their worktrees before proceeding. Otherwise stop preparation.
 
 ### 3. Establish the evaluation interface
 
@@ -40,6 +42,7 @@ The prepared branch ends up shaped like this (names other than the task files an
 <repo>/                          branch evo-baseline-3f9c2ab
 ├── research.md                  task (frontmatter: repo, base_branch, limits)
 ├── research_spec.json           directions, metrics_schema, result_schema
+├── .pi/evoresearch.jsonc        project config; roles and context stay commented
 ├── src/…                        candidate code Workers may change (Modification scope)
 ├── eval/
 │   ├── evaluate.py              fixed scoring API: evaluate(config, output_dir)
@@ -73,6 +76,8 @@ Write `research_spec.json` beside it, following the [spec example](assets/resear
 
 Review the Markdown and JSON together: keys, types and directions must agree, and the prose must describe the same measurements.
 
+Copy [evoresearch.config.jsonc](assets/evoresearch.config.jsonc) to `.pi/evoresearch.jsonc` so the user can adjust framework settings. Leave `roles` and `context` commented unless the user named a model, a thinking level, or a context budget; uncomment only those fields and replace each placeholder model id. If `.pi/evoresearch.json` or `.pi/evoresearch.jsonc` already exists, keep that file. The runtime reads one of the two names and rejects keeping both.
+
 ### 5. Verify end to end
 
 Exercise the whole path a Worker will follow, on small real inputs into temporary output directories: the setup the task describes from a fresh checkout, the API and CLI with the declared command and conditions, and the integrated helpers. Confirm that `metrics.json` validates against `research_spec.json` and matches the underlying evidence, that separate runs stay isolated, that a representative change inside the modification scope works through the same interface without touching anything declared fixed, that a malformed or failed run exits nonzero without leaving stale metrics, and that one run's console output is a readable list of milestones rather than a stream (read it as the Worker will). Fix code, task files or spec and rerun until they agree. Keep a small rerunnable verification command and record it in the task as the Workers' low-cost check. These runs are not the baseline.
@@ -87,7 +92,7 @@ For the final code, decide whether one run or several repetitions are needed (th
 
 Write `evo-baseline-<commit>/result.json` from the actual `metrics.json` files of the final code's successful runs, using a script for arithmetic: one run copies its `primary` and `auxiliary` and lists `selected_runs: [n]`; several runs take the arithmetic mean of each primary and of each auxiliary that is numeric in every run, summarize other observations truthfully, and list all of them ascending. Earlier or failed runs are not included. Write `report.md` with commands, code version, actual evaluation conditions, selected and earlier runs, measurements and evidence paths. An exceeded performance target is still a valid baseline when execution and measurement succeeded.
 
-Commit the prepared code, both task files, `.gitignore`, `.gitattributes` and every file in the baseline directory together, large artifacts included through LFS, with a message that says what was prepared and measured (for example the evaluation interface introduced and the baseline runs recorded); Agents later read this history as the starting point of the research. Use the same standard for any intermediate commits on the branch. Run `/evoresearch check` in Pi and fix reported errors. It reads `research.md` in the current directory. It checks the tooling (Git, Git LFS), files and arithmetic, not exit codes or whether every successful run was selected; those remain your responsibility.
+Commit the prepared code, both task files, `.pi/evoresearch.jsonc` when this preparation created it, `.gitignore`, `.gitattributes` and every file in the baseline directory together, large artifacts included through LFS, with a message that says what was prepared and measured (for example the evaluation interface introduced and the baseline runs recorded); Agents later read this history as the starting point of the research. Use the same standard for any intermediate commits on the branch. Run `/evoresearch check` in Pi and fix reported errors. It reads `research.md` in the current directory. It checks the tooling (Git, Git LFS), files and arithmetic, not exit codes or whether every successful run was selected; those remain your responsibility.
 
 ### 8. Deliver
 

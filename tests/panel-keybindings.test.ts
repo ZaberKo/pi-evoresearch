@@ -43,6 +43,7 @@ afterEach(() => {
 function setup(
   bindings: ConstructorParameters<typeof KeybindingsManager>[0] = {},
   fullscreen = false,
+  readOnly = false,
 ) {
   initTheme("dark", false);
   const keys = new KeybindingsManager(bindings);
@@ -113,6 +114,7 @@ function setup(
       research: data.research,
       address: "http://127.0.0.1",
       token: "test",
+      readOnly,
     } as client.Connection,
     vi.fn(),
     undefined,
@@ -120,7 +122,6 @@ function setup(
   );
   panels.push(panel);
   panel.handleInput("2");
-  panel.handleInput("\r"); // Enter Researcher input
   return {
     panel,
     keys,
@@ -144,8 +145,7 @@ describe("research panel keyboard routing", () => {
     panel.handleInput("\x1b[C");
     expect(panel.render(120).join("\n")).toContain("[1 Population]");
     panel.handleInput("2");
-    expect(panel.editor.focused).toBe(false);
-    panel.handleInput("\r");
+    expect(panel.editor.focused).toBe(true);
     expect(panel.editor.getText()).toBe("1234567");
     expect(client.command).not.toHaveBeenCalled();
   });
@@ -178,7 +178,7 @@ describe("research panel keyboard routing", () => {
       line.includes("2 Researcher"),
     );
     click(lines[researcherRow]!.indexOf("2 Researcher"), researcherRow);
-    expect(panel.editor.focused).toBe(false);
+    expect(panel.editor.focused).toBe(true);
     await vi.waitFor(async () => {
       await panel.refresh();
       expect(panel.render(120).join("\n")).toContain("History 99");
@@ -209,7 +209,7 @@ describe("research panel keyboard routing", () => {
       await vi.waitFor(() =>
         expect(panel.render(120).join("\n")).toContain("[2 Researcher]"),
       );
-      expect(panel.editor.focused).toBe(false);
+      expect(panel.editor.focused).toBe(true);
     } finally {
       tui.stop();
     }
@@ -338,7 +338,6 @@ describe("research panel keyboard routing", () => {
     expect(panel.editor.getText()).toBe("worker filter");
     panel.handleInput("\x1b");
     panel.handleInput("2");
-    panel.handleInput("\r");
     expect(panel.editor.getText()).toBe("Undelivered message");
   });
   it("shows the platform's configured follow-up key and honors a remapped submit key", async () => {
@@ -378,7 +377,6 @@ describe("research panel keyboard routing", () => {
     panel.editor.setText("worker filter");
     panel.handleInput("\x1b");
     panel.handleInput("2");
-    panel.handleInput("\r");
     expect(panel.editor.getText()).toBe("Researcher draft");
     panel.handleInput("\x1b");
     panel.handleInput("\x1b[5~");
@@ -427,4 +425,36 @@ describe("research panel keyboard routing", () => {
     expect(output()).toContain("PRIVATE THOUGHT");
     view.dispose();
   });
+});
+
+it("focuses Researcher immediately and reserves numbers and arrows for editing until Escape", () => {
+  const { panel } = setup();
+  expect(panel.editor.focused).toBe(true);
+  panel.handleInput("1234567");
+  panel.handleInput("\x1b[D");
+  panel.handleInput("x");
+  expect(panel.editor.getText()).toBe("123456x7");
+  expect(panel.render(120).join("\n")).toContain("[2 Researcher]");
+  panel.handleInput("\x1b");
+  panel.handleInput("\x1b[C");
+  expect(panel.render(120).join("\n")).toContain("[3 Worker]");
+  panel.handleInput("2");
+  expect(panel.editor.focused).toBe(true);
+  expect(panel.editor.getText()).toBe("123456x7");
+});
+
+it("shows stopped Researcher history without an editable input or message submission", async () => {
+  const { panel } = setup({}, false, true);
+  await panel.refresh();
+  expect(panel.render(120).join("\n")).toContain(
+    "Stopped research · read only",
+  );
+  panel.handleInput("\r");
+  panel.handleInput("Cannot send this");
+  expect(panel.editor.focused).toBe(false);
+  expect(panel.editor.getText()).toBe("");
+  panel.editor.onSubmit?.("Cannot bypass read-only mode");
+  expect(client.command).not.toHaveBeenCalled();
+  panel.handleInput("\x1b[C");
+  expect(panel.render(120).join("\n")).toContain("[3 Worker]");
 });

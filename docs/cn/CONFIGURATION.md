@@ -8,12 +8,12 @@
 
 按“内置默认值 → 用户级配置 → 项目配置”逐层合并：
 
-| 文件                                  | 用途                                |
-| ------------------------------------- | ----------------------------------- |
-| `~/.pi/agent/evoresearch/config.json` | 为每项研究提供用户级默认值          |
-| `<repo>/.pi/evoresearch.json`         | 目标项目的覆盖项，repo 来自任务文件 |
+| 文件                                                                          | 用途                                |
+| ----------------------------------------------------------------------------- | ----------------------------------- |
+| `~/.pi/agent/evoresearch/config.json` 或 `config.jsonc`                       | 为每项研究提供用户级默认值          |
+| `<repo>/.pi/evoresearch.json` 或 `.pi/evoresearch.jsonc`                      | 目标项目的覆盖项，repo 来自任务文件 |
 
-设置 `PI_CODING_AGENT_DIR` 后，全局文件位于该目录的 `evoresearch/config.json`。运行时使用 `JSON.parse` 读取无注释 JSON，未知字段会报错；带注释的参考文件见 [evoresearch.config.jsonc](../../examples/evoresearch.config.jsonc)，复制时去掉注释。
+同一位置只保留一个文件。`.jsonc` 可以写 `//`、`/* */` 注释和尾随逗号；`.json` 不能带注释。设置 `PI_CODING_AGENT_DIR` 后，全局文件位于该目录的 `evoresearch/config.jsonc` 或 `config.json`。未知字段会报错。带字段说明的参考文件见 [evoresearch.config.jsonc](../../examples/evoresearch.config.jsonc)。准备项目时，技能会把 `roles` 和 `context` 整段注释掉的一份写到 `.pi/evoresearch.jsonc`。
 
 | 配置字段                                             | 内置默认 | 含义                                                            |
 | ---------------------------------------------------- | -------- | --------------------------------------------------------------- |

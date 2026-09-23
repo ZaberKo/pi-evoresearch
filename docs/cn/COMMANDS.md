@@ -41,7 +41,7 @@
 
 ## Researcher 面板中的输入
 
-普通 Pi 聊天和 Researcher 聊天是两个会话。交互式 start 成功后自动打开 Population；按 2 到 Researcher 页、Enter 开始输入。输入时 Esc 回到浏览，浏览时 Esc 返回普通 Pi，研究继续运行，用 `/evoresearch view` 再次进入：
+普通 Pi 聊天和 Researcher 聊天是两个会话。交互式 start 成功后自动打开 Population；按 2 到 Researcher 页即可输入。输入时 Esc 回到浏览，浏览时 Esc 返回普通 Pi，研究继续运行，用 `/evoresearch view` 再次进入：
 
 - Enter：空闲时启动处理；忙时按 `steer` 交付新指令。
 - Pi follow-up 快捷键：按 `queue` 等当前工作结束后交付。
@@ -62,3 +62,7 @@
 ## 实现入口
 
 Pi 命令注册见 [host.ts](../../src/host.ts)，面板连接见 [client.ts](../../src/client.ts)；状态变更及实际操作见 [supervisor/service.ts](../../src/supervisor/service.ts)。退出、显式加载和中断实验的边界见[存储与恢复](STORAGE.md)。
+
+停止后，当前 Research 仍保持选中。`view` 和 `dashboard` 使用独立的只读查看服务读取 SQLite 状态、已保存会话及实验记录，不启动 Supervisor 或 Agent，也不执行恢复操作。若打开新的 Pi 后没有选中记录，`view`/`dashboard` 默认查看当前 Git 项目最近的一项研究。只读查看不能发送消息、pause、resume 或 compact；继续研究应使用 `start` 并选择加载旧进度。退出 Pi 时只读服务一起关闭。停止前已打开的浏览器若断开，重新运行 `dashboard` 获取当前查看地址。
+
+再次 `start` 成功后，当前选中项会切换到本次启动的 Research，之后的 `view`、`dashboard` 和管理命令都作用于它。选择新建会获得新的 research_id，旧记录保留；已经打开的旧研究网页不会自动切换到新研究。

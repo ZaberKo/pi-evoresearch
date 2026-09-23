@@ -50,12 +50,22 @@ The project's own quality metric with its direction is the primary objective; se
 
 Write the following rules for the Researcher into the task's `Proposal strategy`. The analysis they call for is the Researcher's work: the task points to the evidence and leaves the findings and the candidate ideas open. A training run takes hours, so a proposal deserves more thought than the run takes.
 
-- The Researcher starts by analyzing the project: architecture, tensor shapes, training curves, failure cases, where the measured latency goes. It reads the relevant papers or reference implementations and checks that a mechanism applies here before proposing it.
-- When a Worker's result is going to influence the next proposal, whether as the parent to branch from or as evidence for a new idea, first check whether that Worker's hypothesis actually held. Look at the training curve, the per-class or per-case errors, and the checkpoint when the hypothesis concerns the model itself (weight and activation statistics, effective ranks, attention or gate patterns, which parameters moved).
+**Analysis and probing:**
+
+- Start by analyzing the project: architecture, tensor shapes, training curves, failure cases, where the measured latency goes. Read the relevant papers or reference implementations and check that a mechanism applies here before proposing it.
+- Quantitative probing of model internals—weight and activation statistics, gradient norms, effective ranks, activation distributions, loss-landscape curvature, attention or gate patterns—serves both discovery and verification. Use it to form new hypotheses from existing checkpoints as well as to check whether a past hypothesis held.
+
+**Learning from results:**
+
+- Before building on a Worker's result, check whether its hypothesis actually held. Look at the training curve, per-class or per-case errors, and the checkpoint itself.
   - If the predicted mechanism is visible, the direction is confirmed.
-  - If the gain has another explanation, such as a longer effective schedule or a regularizer whose weights never changed, do not build on the hypothesis. Write down the real explanation and propose from it.
-- A proposal contains: which completed model it starts from; the single change to make; the hypothesis, that is why this change should raise quality while staying within the latency limit; what could make the hypothesis fail; and which result would confirm or refute it. Combine several changes in one proposal only when they depend on each other. Prefer reasoning about mechanisms to sweeps, and a fitting known method to novelty.
-- Explore broadly at first, with a few proposals in different well-founded directions. Once results arrive, invest in the directions whose mechanism was confirmed and drop those the evidence contradicts.
+  - If the gain has another explanation—such as a longer effective schedule or a regularizer whose weights never changed—do not build on the hypothesis. Write down the real explanation and propose from it.
+
+**Proposal discipline:**
+
+- A proposal contains: which completed model it starts from; the single change to make; the hypothesis (why this change should raise quality within the latency limit); what could make the hypothesis fail; and which result would confirm or refute it. Combine several changes only when they depend on each other.
+- Prefer reasoning about mechanisms to sweeps; but when theory does not predict which direction to move a parameter, proposing controlled experiments in both directions builds understanding that reasoning alone cannot supply.
+- Explore broadly at first with a few proposals in different well-founded directions. Once results arrive, invest in directions whose mechanism was confirmed and drop those the evidence contradicts.
 
 The checks above need project knowledge: state in the task where a run leaves its curves, error breakdowns and checkpoint, and how to load the checkpoint for analysis.
 

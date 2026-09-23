@@ -187,13 +187,14 @@ export class ResearchPanel implements Component {
     this.systemPrompt = this.live.session.systemPrompt;
   }
   private connectLive(target: string | null) {
-    const live = target
-      ? getOwnedSession(
-          statePath(),
-          this.connection.research.research_id,
-          target,
-        )
-      : undefined;
+    const live =
+      target && !this.connection.readOnly
+        ? getOwnedSession(
+            statePath(),
+            this.connection.research.research_id,
+            target,
+          )
+        : undefined;
     if (target === this.conversationTarget && live === this.live) {
       if (this.conversation) this.logs = this.conversation.components;
       return;
@@ -377,7 +378,7 @@ export class ResearchPanel implements Component {
     }
   }
   private async submit(text: string, mode: "queue" | "steer") {
-    if (!text.trim() || this.sending) return;
+    if (!text.trim() || this.sending || this.connection.readOnly) return;
     this.error = "";
     this.sending = true;
     const submission = ++this.submission;
@@ -481,7 +482,10 @@ export class ResearchPanel implements Component {
     this.repaint();
   }
   private editing() {
-    return this.filtering || (this.tab === 1 && !this.browsing);
+    return (
+      this.filtering ||
+      (this.tab === 1 && !this.browsing && !this.connection.readOnly)
+    );
   }
   handleInput(input: string) {
     if (matchesKey(input, "escape")) {
@@ -537,7 +541,11 @@ export class ResearchPanel implements Component {
       );
       return;
     }
-    if (matchesKey(input, "enter") && this.tab === 1) {
+    if (
+      matchesKey(input, "enter") &&
+      this.tab === 1 &&
+      !this.connection.readOnly
+    ) {
       this.browsing = false;
       this.editor.focused = true;
       this.repaint();
@@ -646,6 +654,7 @@ export class ResearchPanel implements Component {
       }
       if (
         this.tab === 1 &&
+        !this.connection.readOnly &&
         event.y >= this.editorRegion.y &&
         event.y < this.editorRegion.y + this.editorRegion.height
       ) {
@@ -672,7 +681,7 @@ export class ResearchPanel implements Component {
     if (tab !== this.tab) {
       if (this.tab === 1) this.researcherDraft = this.editor.getText();
       if (tab === 1) this.editor.setText(this.researcherDraft);
-      this.browsing = true;
+      this.browsing = tab !== 1 || !!this.connection.readOnly;
     }
     if (this.tab === 0 && (tab === 2 || tab === 6)) {
       this.index = Math.max(0, this.index);
@@ -796,8 +805,10 @@ export class ResearchPanel implements Component {
     const target =
       this.tab === 1
         ? "Researcher · " +
-          (this.browsing ? "browse history" : "input") +
-          " · background session" +
+          (this.connection.readOnly
+            ? "read only · saved session"
+            : (this.browsing ? "browse history" : "input") +
+              " · background session") +
           (this.live?.session.isCompacting ? " · compacting" : "") +
           (this.live
             ? " · queued " +
@@ -815,7 +826,9 @@ export class ResearchPanel implements Component {
               ? "Filter: " + this.filter
               : "Population navigation";
     const editor =
-      this.tab === 1 || this.filtering ? this.editor.render(width) : [];
+      (this.tab === 1 && !this.connection.readOnly) || this.filtering
+        ? this.editor.render(width)
+        : [];
     const header = [
       heading,
       ...tabs,
@@ -859,12 +872,14 @@ export class ResearchPanel implements Component {
       ).render(width),
       ...(this.tab === 1
         ? new Text(
-            this.browsing
-              ? "Enter: write a message. PgUp/PgDn: scroll history. Ctrl+End: follow latest."
-              : this.keybindings.getKeys("tui.input.submit").join("/") +
-                ": send (steer when busy) · " +
-                this.keybindings.getKeys("app.message.followUp").join("/") +
-                ": queue follow-up · Esc: browse history",
+            this.connection.readOnly
+              ? "Stopped research · read only. Use /evoresearch start to load saved progress."
+              : this.browsing
+                ? "Enter: write a message. PgUp/PgDn: scroll history. Ctrl+End: follow latest."
+                : this.keybindings.getKeys("tui.input.submit").join("/") +
+                  ": send (steer when busy) · " +
+                  this.keybindings.getKeys("app.message.followUp").join("/") +
+                  ": queue follow-up · Esc: browse history",
             0,
             0,
           ).render(width)

@@ -11,7 +11,7 @@
   research.md
   research_spec.json
   .gitattributes                         # 大文件的 Git LFS 规则
-  .pi/evoresearch.json                    # 可选项目配置
+  .pi/evoresearch.jsonc                   # 可选项目配置（或 evoresearch.json，二选一）
   evo-baseline-<commit>/                  # 与 baseline 分支同名
     report.md
     result.json
@@ -51,11 +51,11 @@ Git worktree 共享对象库，但检出的文件仍各自占磁盘。ignored �
 
 ## 用户级文件
 
-| 默认位置                               | 用途                                        |
-| -------------------------------------- | ------------------------------------------- |
-| `~/.pi/agent/evoresearch/config.json`  | 用户级框架配置                              |
-| `~/.pi/agent/evoresearch/state.sqlite` | 所有研究的协调数据和事件                    |
-| `~/.pi/agent/sessions/`                | Pi 原生会话文件，按数据库保存的实际路径访问 |
+| 默认位置                                                    | 用途                                     |
+| ----------------------------------------------------------- | ---------------------------------------- |
+| `~/.pi/agent/evoresearch/config.json` 或 `config.jsonc`     | 用户级框架配置                           |
+| `~/.pi/agent/evoresearch/state.sqlite`                      | 所有研究的协调数据和事件                 |
+| `~/.pi/agent/sessions/`                                     | Pi 原生会话文件，按数据库保存的实际路径访问 |
 
 设置 `PI_CODING_AGENT_DIR` 后，用该目录替换 `~/.pi/agent`。数据库是框架自己的状态存储，并非 Pi 的服务；进程句柄、连接和可重建队列仍在 Supervisor 内存中。
 

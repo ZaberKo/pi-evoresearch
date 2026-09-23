@@ -54,7 +54,7 @@ Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段�
 | 数字      | 页面                                               |
 | --------- | -------------------------------------------------- |
 | 1         | Population：演化树、Worker 状态和指标              |
-| 2         | Researcher：查看对话；Enter 开始输入               |
+| 2         | Researcher：查看对话；进入即开始输入               |
 | 3         | 选中 Worker 的对话，只读                           |
 | 4 / 5 / 6 | Activity 操作记录 / Inbox 消息记录 / Settings 配置 |
 | 7         | 选中 Worker 的 Reviewer 对话，只读；↑/↓ 切换审查   |
@@ -75,7 +75,7 @@ Pi 的 fullscreen 模式支持点击顶部页签切页、点击 Researcher 输�
 
 ### 与 Researcher 对话
 
-按 2 进入 Researcher 页，再按 Enter 开始输入：
+按 2 进入 Researcher 页后即可输入：
 
 - **Enter**：空闲时开始处理；忙时作为 **steer**，在 Pi 接收新指令的下一个边界交付，不强杀当前 shell。
 - **Pi 的 follow-up 快捷键**：作为 **queue**，等待当前工作结束。Linux/macOS 默认 Alt+Enter，Windows/WSL 默认 Ctrl+Q；面板提示当前配置的按键。
@@ -129,7 +129,7 @@ Pi 的 fullscreen 模式支持点击顶部页签切页、点击 Researcher 输�
 - `/evoresearch resume`：读取 `research.md`。限制未改时按原限制恢复派发；Researcher 已失败且限制未改时只请求重建，保留当前暂停状态和预算。限制已改时应用新限制并恢复派发。可以修改未提交的限制，但不能顺带更改任务正文、Research spec 或 baseline。
 - `/evoresearch check`：读取 `research.md`，核对该项目的遗留状态，提醒已有研究和异常退出，不启动 Agent。
 - `/evoresearch start`：读取 `research.md` 并先执行检查；已有运行实例时拒绝重复启动；否则选择全新开始或加载同任务旧进度，成功后后续命令针对这项研究。
-- `/evoresearch stop`：停止角色和托管进程，记录日志和中断状态，保留 Pi 运行；之后可以再次 start。
+- `/evoresearch stop`：停止角色和托管进程，记录日志和中断状态，保留 Pi 运行；仍可使用 `view`/`dashboard` 只读查看，继续研究可再次 start 并选择加载旧进度。
 
 Researcher 明确失败后不会无限自动重试。修正报错原因后执行 `resume`（此时不要改 `research.md` 里的限制），或点击网页的 **Retry Researcher**。程序等旧角色收尾后创建新会话，保留旧记录，不重放未完成工具，也不重启其他 Worker。即使预算耗尽也能重建以继续分析；已有暂停保持不变。等 Researcher 就绪后再次 `resume` 才恢复派发；需要增加预算时，先改 `research.md` 的限制再执行 `resume`，它会更新限制、恢复派发并重建失败角色。
 
@@ -139,7 +139,7 @@ baseline 的分支和证据目录同名。每个 Worker 的分支为 `evo-<worke
 
 ## 6. 配置与更新
 
-全局配置位于 `~/.pi/agent/evoresearch/config.json`，项目配置位于 `.pi/evoresearch.json`。设置 `PI_CODING_AGENT_DIR` 后，全局文件改从该目录下的 `evoresearch/config.json` 读取。各字段注释见 [examples/evoresearch.config.jsonc](../../examples/evoresearch.config.jsonc)；拷贝时去掉注释。
+全局配置位于 `~/.pi/agent/evoresearch/config.jsonc` 或 `config.json`，项目配置位于 `.pi/evoresearch.jsonc` 或 `.pi/evoresearch.json`。同一位置只保留一个文件；注释和尾随逗号写在 `.jsonc`。设置 `PI_CODING_AGENT_DIR` 后，全局文件改从该目录下的 `evoresearch/config.jsonc` 或 `config.json` 读取。各字段说明见 [examples/evoresearch.config.jsonc](../../examples/evoresearch.config.jsonc)。
 
 API 凭据沿用 Pi。未显式配置的角色模型和 thinking 使用启动时冻结的 Pi 默认值；之后切换 `/model` 不影响后台 Research。Worker 数和研究预算写在 `research.md`；LLM 并发等框架设置写在配置文件。用 `/evoresearch config` 查看已应用配置和角色模型，修改后的生效规则见[配置说明](CONFIGURATION.md)。
 

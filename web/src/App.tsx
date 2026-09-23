@@ -31,6 +31,7 @@ import { Results } from "./Charts";
 import { MetricChart } from "./MetricChart";
 import { SessionLog, SessionDisclosure } from "./SessionLog";
 type Meta = {
+  read_only?: boolean;
   research_id: string;
   instance_id: string;
   protocol_version: number;
@@ -348,7 +349,8 @@ export function App() {
   }, [playing, latest]);
   const send = useCallback(
     async (name: string, fields: Record<string, unknown> = {}) => {
-      if (!connected || !liveRef.current || busy) return false;
+      if (!connected || !liveRef.current || busy || metaRef.current?.read_only)
+        return false;
       setBusy(true);
       try {
         await command(name, fields);
@@ -388,7 +390,12 @@ export function App() {
     );
   const { research, workers } = snapshot;
   const historical = cursor !== null;
-  const readonly = historical || historyLoading || !connected || busy;
+  const readonly =
+    historical ||
+    historyLoading ||
+    !connected ||
+    busy ||
+    !!metaRef.current?.read_only;
   const worker = workers.find((w) => w.worker_id === selected);
   const active = workers.filter((w) => !terminal.has(w.status)).length;
   const running = snapshot.evaluations.filter(
@@ -444,7 +451,13 @@ export function App() {
         </nav>
         <div className="sidebar-bottom">
           <span className={"connection-dot " + (connected ? "online" : "")} />
-          <span>{connected ? "Supervisor connected" : "Reconnecting…"}</span>
+          <span>
+            {connected
+              ? metaRef.current?.read_only
+                ? "Saved research · read only"
+                : "Supervisor connected"
+              : "Reconnecting…"}
+          </span>
           <code title={research.research_id}>{research.research_id}</code>
           <p>
             Local workspace · {historical ? "historical state" : "live state"}

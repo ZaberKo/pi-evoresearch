@@ -72,3 +72,5 @@ Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型
 页面目前读取完整状态快照，历史状态从事件重建。尚无超大种群按需加载或吞吐保证；性能范围以[测试](TESTING.md)为准。
 
 实现入口：[panel.ts](../../src/ui/panel.ts)、[population.ts](../../src/ui/population.ts)、[App.tsx](../../web/src/App.tsx)、[MarkdownDocument.tsx](../../web/src/MarkdownDocument.tsx)、[session-log.ts](../../src/server/session-log.ts)。
+
+Researcher 页在运行研究时自动进入输入模式。此时 1–7 是普通文本、←/→ 移动光标；Esc 切到浏览模式后，1–7 和 ←/→ 才用于切页。停止研究后的面板隐藏输入框，只展示保存的对话和结果；网页也禁用修改操作，HTTP 服务拒绝所有研究控制命令。

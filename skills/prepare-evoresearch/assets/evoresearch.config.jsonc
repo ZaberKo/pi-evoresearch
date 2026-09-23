@@ -1,0 +1,68 @@
+// Project evoresearch configuration.
+//
+// Preparation copies this file to <repo>/.pi/evoresearch.jsonc. The runtime
+// also accepts <repo>/.pi/evoresearch.json and the global files
+// ~/.pi/agent/evoresearch/config.jsonc or config.json. Keep one file per
+// location. .jsonc may contain comments and trailing commas; .json may not.
+//
+// PI_CODING_AGENT_DIR, when set, replaces ~/.pi/agent.
+//
+// Merge is built-in defaults → global → project. Unknown fields are errors.
+// Credentials stay in Pi (auth.json, models.json, env, discovered providers);
+// this file never holds secrets.
+//
+// Worker counts, research stop conditions and evaluation timeouts belong in
+// research.md frontmatter (max_workers, max_proposals, max_walltime,
+// max_parallel_evaluations, evaluation_timeout_seconds), not here.
+//
+// A research keeps the configuration read when it is created. Editing this
+// file applies to the next new research. `/evoresearch config` shows the
+// applied values and their sources.
+//
+{
+  "llm": {
+    // Per-Research cap on in-flight model requests (streaming only). Long shell,
+    // waiting for review and idle helpers do not occupy a slot. Default 4.
+    // User-level values are defaults for each Research. Project values override
+    // them. Different Researches have independent request capacity.
+    "max_concurrent_requests": 4,
+
+    // Seconds from when a request actually starts (queue time excluded).
+    // Default 600. A positive number; need not be an integer.
+    "request_timeout_seconds": 600
+  },
+
+  // Optional. Uncomment a role, or one of its fields, to override the Pi
+  // model and thinking frozen at research start. Replace the placeholder
+  // with a model Pi actually has. An unavailable model is an error.
+  // Later /model and thinking switches do not change a research already started.
+  // "roles": {
+  //   "researcher": {
+  //     "model": "provider/research-model",
+  //     "thinking": "max"
+  //   },
+  //   "worker": {
+  //     "model": "provider/coding-model",
+  //     "thinking": "max"
+  //   },
+  //   "reviewer": {
+  //     "model": "provider/review-model",
+  //     "thinking": "max"
+  //   }
+  // },
+
+  // Optional. Uncomment to override context budgets. Researcher compact
+  // (threshold, manual /compact and overflow) uses "researcher". Reviewer
+  // reuses those budgets only for its first inheritance compact. A child
+  // Worker uses "worker_inheritance" only for its first inheritance compact.
+  // "context": {
+  //   "researcher": {
+  //     "compact_at": 0.7,
+  //     "summary_tokens": 12000,
+  //     "keep_recent_tokens": 20000
+  //   },
+  //   "worker_inheritance": {
+  //     "summary_tokens": 12000
+  //   }
+  // }
+}

@@ -31,6 +31,7 @@ export interface Connection {
   research: Research;
   address: string;
   token: string;
+  readOnly?: boolean;
 }
 export function statePath() {
   return join(getAgentDir(), "evoresearch", "state.sqlite");

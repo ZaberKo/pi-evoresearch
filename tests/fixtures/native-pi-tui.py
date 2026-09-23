@@ -63,8 +63,10 @@ try:
     wait(lambda: "Workers 0" in ansi.sub("", output))
     wait(lambda: "[1 Population]" in ansi.sub("", output))
     wait(lambda: "Researcher failed" in ansi.sub("", output))
-    send("2\r")  # Researcher, then Enter to write.
+    send("2")  # Researcher opens directly in input mode.
     wait(lambda: "Researcher · input" in ansi.sub("", output))
+    send("TUI_INPUT_1234567")
+    wait(lambda: "TUI_INPUT_1234567" in ansi.sub("", output))
     send("\x1b")  # Browse without taking editor keys.
     wait(lambda: "Researcher · browse history" in ansi.sub("", output))
     mark = len(output)
@@ -85,6 +87,15 @@ try:
     wait(lambda: len(events()) == 2)
     send("/evoresearch stop\r")
     wait(lambda: "Research stopped;" in ansi.sub("", output))
+    send("/evoresearch view\r")
+    mark = len(output)
+    wait(lambda: "[1 Population]" in ansi.sub("", output[mark:]))
+    send("2")
+    wait(lambda: "Stopped research · read only" in ansi.sub("", output[mark:]))
+    send("\x1b")
+    end = time.monotonic() + 0.2
+    while time.monotonic() < end:
+        pump()
     send("/outside\r")
     wait(lambda: len(events()) == 3)
     print(json.dumps({"events": events(), "population": True, "researcher": True}))

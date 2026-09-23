@@ -72,7 +72,14 @@ export function roleTools(context: {
       description:
         "Accept assignment Markdown text (proposal and execution instructions), archive it as assignment.md, and create an independent Worker/worktree from a completed parent or null for the prepared baseline.",
       parameters: Type.Object({
-        parent_worker_id: Type.Union([Type.String(), Type.Null()]),
+        // A JSON Schema type array preserves null/string values during Pi's
+        // argument conversion; a union can coerce the string "null" to null.
+        parent_worker_id: Type.Unsafe<string | null>({
+          type: ["string", "null"],
+          pattern: "^[a-z2-7]{12}$",
+          description:
+            'Use JSON null (not the string "null") for baseline, or an existing completed Worker ID. Do not use "baseline" or an empty string.',
+        }),
         description: Type.String({
           minLength: 1,
           maxLength: 500,

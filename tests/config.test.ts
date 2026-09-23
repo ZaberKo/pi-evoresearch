@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -86,6 +86,45 @@ describe("framework configuration", () => {
     expect(resolved.sources.every((v) => v.hash.length === 64)).toBe(true);
     expect(resolved.effective.roles.reviewer.thinking).toBe("high");
     expect(resolved.effective.llm.max_concurrent_requests).toBe(6);
+  });
+  it("reads JSONC comments and trailing commas", () => {
+    expect(
+      parseConfig(`{
+        // project override
+        "llm": { "max_concurrent_requests": 3, /* kept */ },
+        "roles": { "worker": { "model": "provider/mo/*del" } }
+      }`).llm?.max_concurrent_requests,
+    ).toBe(3);
+  });
+  it("loads a .jsonc file and rejects keeping both suffixes", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "evoresearch-config-"));
+    dirs.push(root);
+    const repo = path.join(root, "repo"),
+      agent = path.join(root, "agent");
+    await mkdir(path.join(repo, ".pi"), { recursive: true });
+    await mkdir(path.join(agent, "evoresearch"), { recursive: true });
+    const template = await readFile(
+      new URL(
+        "../skills/prepare-evoresearch/assets/evoresearch.config.jsonc",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    await writeFile(path.join(repo, ".pi/evoresearch.jsonc"), template);
+    const resolved = await resolveConfig(repo, agent);
+    expect(resolved.sources.map((v) => v.path.endsWith(".jsonc"))).toEqual([
+      true,
+    ]);
+    expect(resolved.effective.llm).toEqual({
+      max_concurrent_requests: 4,
+      request_timeout_seconds: 600,
+    });
+    expect(resolved.effective.roles.researcher).toEqual({});
+    await writeFile(
+      path.join(repo, ".pi/evoresearch.json"),
+      JSON.stringify({ llm: { max_concurrent_requests: 2 } }),
+    );
+    await expect(resolveConfig(repo, agent)).rejects.toThrow(/Keep one/);
   });
   it("returns independent mutable values without corrupting defaults", () => {
     const first = mergeConfig();
