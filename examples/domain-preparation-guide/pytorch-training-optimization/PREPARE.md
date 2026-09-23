@@ -48,7 +48,7 @@ The project's own quality metric with its direction is the primary objective; se
 
 ## Guide proposal development
 
-Write the following rules for the Researcher into the task's `Proposal strategy`. The analysis they call for is the Researcher's work: the task points to the evidence and leaves the findings and the candidate ideas open. A training run takes hours, so a proposal deserves more thought than the run takes.
+The following captures this domain's approach to proposal development. Carry it into the task's `Proposal strategy`, adapting to the project. The specific analysis methods and candidate ideas are the Researcher's. A training run takes hours, so a proposal deserves more thought than the run takes.
 
 **Analysis and probing:**
 

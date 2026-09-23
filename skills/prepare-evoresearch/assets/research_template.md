@@ -24,13 +24,15 @@ State what this research should improve or achieve in the target project.
 
 ## Proposal strategy
 
-Strategy at the meta level: how the Researcher should work, not what it should try.
+Core principle: Describe how the Researcher should develop and evaluate proposals—the meta-level strategy—not what specific changes to try.
 
-- the balance between exploring different ideas and deepening promising ones, and when to refine, compare or drop a direction;
-- the analysis, code investigation or literature work expected before a proposal;
-- what a proposal must convey: starting point, hypothesis, intended change, supporting evidence, how the experiment tests it.
+- the investigation expected before a proposal: analyze the project and relevant work, use quantitative evidence to form and verify hypotheses;
+- what a proposal must convey: starting point, single change, hypothesis, what could falsify it, and how the experiment tests it;
+- verify whether a completed Worker's hypothesis actually held before building on its result;
+- when the effect direction of a parameter is uncertain, explore both directions deliberately rather than guessing;
+- the balance between exploring different ideas and deepening promising ones, and when to refine, compare or drop a direction.
 
-Carry the domain's guidance here, tailored only lightly to the project: the field's broad directions and terms the Researcher should know, common pitfalls. Concrete candidate changes are the Researcher's to find. Without a stated preference, let exploration adapt to results rather than fixing a schedule or quota.
+Carry the domain's proposal-development guidance here, adapting it to the current project. Without a domain or a stated preference, default to broad exploration and let results guide whether to invest deeper or try new directions.
 
 ## Objectives and observations
 
