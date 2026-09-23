@@ -19,6 +19,10 @@ function nativeCalls(fail?: string) {
     AssignProcessToJobObject: vi.fn(() =>
       fail === "AssignProcessToJobObject" ? 0 : 1,
     ),
+    QueryInformationJobObject: vi.fn((_job, _kind, buffer: Buffer) => {
+      buffer.writeUInt32LE(3, 40);
+      return fail === "QueryInformationJobObject" ? 0 : 1;
+    }),
     GetCurrentProcess: vi.fn(() => -1n),
     GetLastError: vi.fn(() => 5),
     CloseHandle: vi.fn(() => 1),
@@ -83,4 +87,21 @@ it("reports a missing native library so the caller can use best-effort cleanup",
     throw new Error("binding unavailable");
   });
   expect(protectWindowsProcessTree).toThrow("binding unavailable");
+});
+
+it("counts active processes including the command owner and reports inspection failure", () => {
+  const { calls } = nativeCalls();
+  const job = protectWindowsProcessTree()!;
+  expect(job.activeProcesses()).toBe(3);
+  expect(calls.QueryInformationJobObject).toHaveBeenCalledWith(
+    123n,
+    1,
+    expect.any(Buffer),
+    48,
+    null,
+  );
+  calls.QueryInformationJobObject.mockReturnValue(0);
+  expect(() => job.activeProcesses()).toThrow(
+    "QueryInformationJobObject failed",
+  );
 });

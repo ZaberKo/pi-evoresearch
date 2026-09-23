@@ -1,48 +1,102 @@
-import { once } from "node:events";
 import { expect, it, vi } from "vitest";
 import { ProcessGuard } from "../src/resources/process-guard.js";
 import { terminateProcessTree } from "../src/resources/process-group.js";
 
-// This must run on real Windows: a mocked Win32 API cannot prove kernel cleanup.
-it.skipIf(process.platform !== "win32").each(["close", "force"])(
-  "kills descendants whose immediate parent exited when the guard ends (%s)",
+// These need real Windows: mocked Win32 calls cannot prove kernel cleanup.
+it.skipIf(process.platform !== "win32").each(["command", "close", "force"])(
+  "retains redirected descendants until Windows cleanup completes (%s)",
   async (ending) => {
     const warning = vi.spyOn(process, "emitWarning");
     const guard = new ProcessGuard();
     let descendant = 0;
+    const errors: Error[] = [];
     try {
-      const script = `
+      const command = guard.spawn(process.execPath, [
+        "-e",
+        `
         const { spawn } = require('node:child_process');
-        const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-          stdio: 'ignore', windowsHide: true
-        });
+        const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
         child.on('spawn', () => { console.log(child.pid); child.unref(); });
-      `;
-      const command = guard.spawn(process.execPath, ["-e", script]);
+      `,
+      ]);
+      command.on("error", (error) => errors.push(error));
       let output = "";
+      let closed = false;
       command.stdout.on("data", (data) => {
         output += data.toString();
       });
-      await once(command, "close");
+      const done = new Promise<void>((resolve) =>
+        command.once("close", () => {
+          closed = true;
+          resolve();
+        }),
+      );
+      await vi.waitFor(() => expect(Number(output.trim())).toBeGreaterThan(0), {
+        timeout: 10000,
+      });
       descendant = Number(output.trim());
-      expect(descendant).toBeGreaterThan(0);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(closed).toBe(false);
       expect(warning).not.toHaveBeenCalledWith(
         expect.stringContaining("Windows Job Object unavailable"),
         expect.anything(),
       );
-      expect(() => process.kill(descendant, 0)).not.toThrow();
-      if (ending === "force") process.kill(guard.pid!, "SIGKILL");
-      await guard.close();
+      const sibling = guard.spawn(process.execPath, [
+        "-e",
+        "setInterval(()=>{},1000)",
+      ]);
+      sibling.on("error", (error) => errors.push(error));
+      await vi.waitFor(() => expect(sibling.pid).toBeGreaterThan(0));
+      if (ending === "command") command.kill();
+      else {
+        if (ending === "force") process.kill(guard.pid!, "SIGKILL");
+        await guard.close();
+      }
+      await done;
       await vi.waitFor(
-        () => {
-          expect(() => process.kill(descendant, 0)).toThrow();
-        },
-        { timeout: 5000, interval: 50 },
+        () => expect(() => process.kill(descendant, 0)).toThrow(),
+        { timeout: 5000 },
       );
+      if (ending === "command") {
+        expect(() => process.kill(sibling.pid!, 0)).not.toThrow();
+        expect(errors).toEqual([]);
+      }
     } finally {
-      if (descendant) terminateProcessTree(descendant);
       await guard.close();
+      if (descendant) await terminateProcessTree(descendant).catch(() => {});
       warning.mockRestore();
     }
   },
+  20000,
+);
+
+it.skipIf(process.platform !== "win32")(
+  "waits for natural Windows descendant exit without killing it",
+  async () => {
+    const guard = new ProcessGuard();
+    try {
+      const child = guard.spawn(process.execPath, [
+        "-e",
+        `
+      const {spawn} = require('node:child_process');
+      const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{},500)'], {stdio:'ignore'});
+      child.on('spawn', () => { console.log(child.pid); child.unref(); });
+    `,
+      ]);
+      const errors: Error[] = [];
+      child.on("error", (error) => errors.push(error));
+      let output = "";
+      child.stdout.on("data", (data) => {
+        output += data;
+      });
+      await new Promise<void>((resolve) =>
+        child.once("close", () => resolve()),
+      );
+      expect(errors).toEqual([]);
+      expect(() => process.kill(Number(output.trim()), 0)).toThrow();
+    } finally {
+      await guard.close();
+    }
+  },
+  15000,
 );

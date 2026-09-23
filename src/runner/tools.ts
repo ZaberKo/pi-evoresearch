@@ -9,7 +9,7 @@ import type { Actor } from "../supervisor/service.js";
 import type { ResearchSession } from "../pi/session.js";
 import type { AssistantActivity } from "../delegation/activity.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
-import { researchBash, guardedBashOperations } from "./shell.js";
+import { guardedBashOperations } from "./shell.js";
 import { reference } from "../pi/context.js";
 
 type Rpc = <T>(
@@ -33,6 +33,7 @@ export function roleTools(context: {
   store: Store;
   actor: Actor & { nonce: string };
   activity: AssistantActivity;
+  background?: { hasWork(): boolean };
   handle: () => ResearchSession;
   rpc: Rpc;
   shellGuard?: ProcessGuard;
@@ -57,7 +58,7 @@ export function roleTools(context: {
     onComplete,
   } = context;
   const tools: ToolDefinition[] = [];
-  if (shellGuard && role !== "worker")
+  if (shellGuard)
     tools.push(
       createBashToolDefinition(cwd, {
         operations: guardedBashOperations(shellGuard, () =>
@@ -122,6 +123,10 @@ export function roleTools(context: {
         { additionalProperties: false },
       ),
       async execute(callId, input) {
+        if (context.background?.hasWork())
+          throw new Error(
+            "Finish or stop this Researcher's background tasks and receive their results with bash_job before refreshing.",
+          );
         if (activity.count())
           throw new Error(
             "Finish or stop this Researcher’s assistants before refreshing.",
@@ -137,14 +142,6 @@ export function roleTools(context: {
       },
     });
   } else if (role === "worker") {
-    tools.push(
-      researchBash(store, research.research_id, worker!, actor, {
-        guard: shellGuard,
-        get shellPath() {
-          return handle().session.settingsManager.getShellPath();
-        },
-      }) as unknown as ToolDefinition,
-    );
     tools.push({
       name: "request_review",
       label: "Review implementation",
@@ -152,6 +149,10 @@ export function roleTools(context: {
         "Review the implemented worktree before committing and running a full experiment. Fix review findings first; no report is required.",
       parameters: Type.Object({}, { additionalProperties: false }),
       async execute(callId) {
+        if (context.background?.hasWork())
+          throw new Error(
+            "Finish or stop background tasks and receive their results with bash_job before requesting review.",
+          );
         if (activity.count())
           throw new Error(
             "Wait for assistants to finish before freezing candidate code.",
@@ -179,6 +180,10 @@ export function roleTools(context: {
         { additionalProperties: false },
       ),
       async execute(callId, input) {
+        if (context.background?.hasWork())
+          throw new Error(
+            "Finish or stop background tasks and receive their results with bash_job before completing the Worker.",
+          );
         if (activity.count())
           throw new Error(
             "Wait for assistants to finish before finalizing the Worker.",

@@ -109,7 +109,7 @@ export async function validateResult(
   }
   if (!eligible.length)
     fail(
-      "No successful runs of the final implementation on the current branch history. Run the final code with bash({command, evaluation: true}); after success regenerate result.json and add an evidence commit without rewriting the measured implementation commit.",
+      "No successful runs of the final implementation on the current branch history. Run the final code with background_bash({command, evaluation: true}); after success regenerate result.json and add an evidence commit without rewriting the measured implementation commit.",
     );
   const expectedRuns = eligible.map((e) => e.run_number);
   if (!isDeepStrictEqual(data.selected_runs, expectedRuns))

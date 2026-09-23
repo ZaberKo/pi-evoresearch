@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { createBackgroundExtension } from "./background/extension.js";
 import {
   getAgentDir,
   type ExtensionAPI,
@@ -186,6 +187,7 @@ const selection = (selectionRoot[selectionKey] ??= { connection: null });
 export default function evoresearch(pi: ExtensionAPI) {
   runtimeBridge(pi);
   if (hasRuntimeBinding()) return;
+  createBackgroundExtension().extension(pi);
   let connection: Connection | null = selection.connection;
   let timer: ReturnType<typeof setInterval> | undefined;
   let polling = false;

@@ -33,6 +33,7 @@ async function fixture() {
   await git(root, ["config", "user.email", "test@example.invalid"]);
   await git(root, ["config", "user.name", "Test"]);
   await writeFile(join(root, "model.txt"), "initial");
+  await writeFile(join(root, ".gitignore"), "/.evoresearch/\n");
   await git(root, ["add", "."]);
   await git(root, ["commit", "--quiet", "-m", "initial"]);
   const commit = await head(root);

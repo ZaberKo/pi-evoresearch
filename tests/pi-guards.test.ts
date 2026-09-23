@@ -20,7 +20,6 @@ import {
 } from "@earendil-works/pi-ai";
 import type { Research, TaskSpec, Worker } from "../src/protocol/index.js";
 import { roleGuard } from "../src/runner/guards.js";
-import { researchBash } from "../src/runner/shell.js";
 import {
   bindRuntime,
   withRuntimeScope,
@@ -76,7 +75,7 @@ describe("Worker edit boundaries", () => {
   });
 });
 
-describe("explicit bash evaluation authority", () => {
+describe("explicit background evaluation authority", () => {
   const research = { ...researchFixtureDocuments({}) } as Research;
   const worker = { status: "running" } as Worker;
   const ctx = (sessionId = "owner") =>
@@ -87,10 +86,31 @@ describe("explicit bash evaluation authority", () => {
   const bash = (command: string, evaluation?: boolean) =>
     ({
       type: "tool_call",
-      toolName: "bash",
+      toolName: evaluation === true ? "background_bash" : "bash",
       toolCallId: "shell",
-      input: { command, evaluation },
+      input: { command, ...(evaluation === true ? { evaluation } : {}) },
     }) as ToolCallEvent;
+
+  it.each([true, false, null])(
+    "rejects evaluation=%s on ordinary bash instead of silently executing it",
+    async (evaluation) => {
+      const guard = roleGuard("worker", research, worker, {
+        ownerSessionId: () => "owner",
+      });
+      expect(
+        await guard(
+          {
+            ...bash("evaluate"),
+            input: { command: "evaluate", evaluation },
+          } as ToolCallEvent,
+          ctx(),
+        ),
+      ).toMatchObject({
+        block: true,
+        reason: expect.stringContaining("bash does not accept evaluation"),
+      });
+    },
+  );
 
   it("allows only the owning Worker to declare an evaluation", async () => {
     const owner = { ownerSessionId: () => "owner" };
@@ -162,6 +182,93 @@ describe("explicit bash evaluation authority", () => {
     ).toBeUndefined();
   });
 
+  it("freezes a queued background evaluation while preserving status and stop access", async () => {
+    const guard = roleGuard("worker", research, worker, {
+      ownerSessionId: () => "owner",
+      pendingEvaluation: () => true,
+      activeBackgroundJobs: () => 1,
+    });
+    for (const toolName of [
+      "bash",
+      "background_bash",
+      "write",
+      "edit",
+      "subagent",
+    ])
+      expect(
+        await guard({ ...bash("command"), toolName } as ToolCallEvent, ctx()),
+      ).toMatchObject({
+        block: true,
+        reason: expect.stringContaining("frozen"),
+      });
+    for (const toolName of ["request_review", "complete_worker"])
+      expect(
+        await guard({ ...bash("command"), toolName } as ToolCallEvent, ctx()),
+      ).toMatchObject({
+        block: true,
+        reason: expect.stringContaining("background tasks"),
+      });
+    expect(
+      await guard(
+        {
+          ...bash("command"),
+          toolName: "bash_job",
+          input: { action: "stop", job_id: "job" },
+        } as ToolCallEvent,
+        ctx(),
+      ),
+    ).toBeUndefined();
+  });
+
+  it("allows Reviewer background inspection but rejects its formal evaluation flag", async () => {
+    const guard = roleGuard("reviewer", research, worker, {
+      ownerSessionId: () => "owner",
+    });
+    expect(
+      await guard(
+        { ...bash("git diff"), toolName: "background_bash" } as ToolCallEvent,
+        ctx(),
+      ),
+    ).toBeUndefined();
+    expect(
+      await guard(
+        {
+          ...bash("evaluate", true),
+          toolName: "background_bash",
+        } as ToolCallEvent,
+        ctx(),
+      ),
+    ).toMatchObject({ block: true });
+  });
+
+  it("keeps a completed but undelivered shell result from being lost during refresh", async () => {
+    let pending = true;
+    const guard = roleGuard("researcher", research, undefined, {
+      pendingBackgroundResults: () => pending,
+    });
+    const refresh = {
+      ...bash("unused"),
+      toolName: "refresh_researcher",
+      input: { handoff: "Continue" },
+    } as ToolCallEvent;
+    expect(await guard(refresh, ctx())).toMatchObject({
+      block: true,
+      reason: expect.stringContaining("receive their final results"),
+    });
+    expect(
+      await guard(
+        {
+          ...bash("unused"),
+          toolName: "bash_job",
+          input: { action: "get", job_id: "job" },
+        } as ToolCallEvent,
+        ctx(),
+      ),
+    ).toBeUndefined();
+    pending = false;
+    expect(await guard(refresh, ctx())).toBeUndefined();
+  });
+
   it("does not infer authority from command equality or shell comments", async () => {
     const guard = roleGuard("researcher", research, undefined);
     expect(await guard(bash("printf experiment"), ctx())).toBeUndefined();
@@ -170,7 +277,7 @@ describe("explicit bash evaluation authority", () => {
     ).toBeUndefined();
   });
 
-  it("keeps the Worker evaluation schema while native helpers receive ordinary bash and the role guard", async () => {
+  it("keeps Worker and helper bash native and rejects undeclared evaluation arguments", async () => {
     const root = mkdtempSync(join(tmpdir(), "evo-bash-helper-"));
     roots.push(root);
     const agentDir = join(root, "agent");
@@ -275,26 +382,14 @@ describe("explicit bash evaluation authority", () => {
         task: {} as TaskSpec,
         initialPrompt: "Implement the assignment",
         modelRuntime: runtime,
-        customTools: [
-          researchBash(
-            store,
-            "research",
-            {
-              ...worker,
-              worktree_path: root,
-            },
-            { role: "worker", worker_id: "worker", token: "token" },
-          ) as unknown as ToolDefinition,
-        ],
+        customTools: [ordinaryBash as unknown as ToolDefinition],
       }),
     );
     owner = handle.manager.getSessionId();
     try {
       expect(
         handle.session.getToolDefinition("bash")?.parameters,
-      ).toMatchObject({
-        properties: { evaluation: { type: "boolean" } },
-      });
+      ).not.toHaveProperty("properties.evaluation");
       await handle.session.prompt("Delegate source inspection.");
       expect(helperHasEvaluation).toBe(false);
       expect(denied).toBe(true);

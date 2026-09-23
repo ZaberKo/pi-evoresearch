@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import type { Readable } from "node:stream";
 import type { ProcessGuard } from "../resources/process-guard.js";
 import { getShellConfig } from "@earendil-works/pi-coding-agent";
 import {
@@ -11,7 +12,8 @@ export function validateShellOptions(
   signal?: AbortSignal,
   timeout?: number,
 ): void {
-  if (signal?.aborted) throw new Error("aborted");
+  if (signal?.aborted)
+    throw Object.assign(new Error("aborted"), { code: "SHELL_CANCELLED" });
   if (timeout !== undefined && (!Number.isFinite(timeout) || timeout <= 0))
     throw new Error("Shell timeout must be a positive finite number.");
 }
@@ -26,6 +28,7 @@ interface ShellExecution {
   timeout?: () => number | undefined;
   killGraceMs?: number;
   onData: (chunk: Buffer) => void;
+  onTerminationError?: (error: Error) => void;
   writeOutput?: (chunk: Buffer) => Promise<void>;
   beforeStart?: (pid: number) => Promise<void>;
   releaseInput?: string;
@@ -82,29 +85,42 @@ export async function executeShell(execution: ShellExecution) {
       registration = Promise.resolve();
     let failure: Error | undefined;
     let killSentAt: number | undefined;
+    const terminationFailed = (error: Error) => {
+      failure = error;
+      execution.onTerminationError?.(error);
+    };
     const abort = () => {
       if (!child.pid) return;
       try {
         if (execution.guard) child.kill("SIGTERM");
-        else terminateProcessTree(child.pid, "SIGTERM");
+        else
+          void terminateProcessTree(child.pid, "SIGTERM").catch(
+            terminationFailed,
+          );
       } catch {}
       if (!killTimer)
         killTimer = setTimeout(() => {
           killSentAt = Date.now();
           try {
             if (execution.guard) child.kill("SIGKILL");
-            else terminateProcessTree(child.pid!, "SIGKILL");
+            else
+              void terminateProcessTree(child.pid!, "SIGKILL").catch(
+                terminationFailed,
+              );
           } catch {}
         }, execution.killGraceMs ?? 2000);
     };
-    const data = (chunk: Buffer) => {
+    const data = (chunk: Buffer, stream: Readable) => {
       try {
         execution.onData(chunk);
       } catch (error) {
         failure = error instanceof Error ? error : new Error(String(error));
         abort();
       }
-      if (execution.writeOutput)
+      if (execution.writeOutput) {
+        // Slow disks must backpressure the pipes, not accumulate an unbounded
+        // chain of captured output buffers during long background commands.
+        stream.pause();
         writeChain = writeChain
           .then(async () => {
             await execution.writeOutput!(chunk);
@@ -112,10 +128,12 @@ export async function executeShell(execution: ShellExecution) {
           .catch((error) => {
             failure = error instanceof Error ? error : new Error(String(error));
             abort();
-          });
+          })
+          .finally(() => stream.resume());
+      }
     };
-    child.stdout!.on("data", data);
-    child.stderr!.on("data", data);
+    child.stdout!.on("data", (chunk: Buffer) => data(chunk, child.stdout!));
+    child.stderr!.on("data", (chunk: Buffer) => data(chunk, child.stderr!));
     child.stdin?.on("error", () => {});
     execution.signal?.addEventListener("abort", abort, { once: true });
     child.once("spawn", () => {
@@ -145,8 +163,12 @@ export async function executeShell(execution: ShellExecution) {
         abort();
       });
     });
-    child.once("error", (error) => {
+    child.on("error", (error) => {
       failure = error;
+      if (
+        (error as NodeJS.ErrnoException).code === "PROCESS_TERMINATION_FAILED"
+      )
+        execution.onTerminationError?.(error);
     });
     child.once("close", (code) => {
       void (async () => {
@@ -167,8 +189,11 @@ export async function executeShell(execution: ShellExecution) {
                   state === "unknown" ||
                   (killSentAt !== undefined && Date.now() - killSentAt > 2000)
                 )
-                  throw new Error(
-                    "Cannot confirm that the experiment process group has exited",
+                  throw Object.assign(
+                    new Error(
+                      "Cannot confirm that the command process group has exited",
+                    ),
+                    { code: "PROCESS_EXIT_UNCONFIRMED" },
                   );
                 await sleep(25);
               }

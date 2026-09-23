@@ -37,6 +37,8 @@ export const REVIEWER_HELPER_TOOLS = [
   "find",
   "ls",
   "bash",
+  "background_bash",
+  "bash_job",
   "list_completed_workers",
   "get_worker",
   "get_result_frontier",

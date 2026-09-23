@@ -123,9 +123,9 @@ Supervisor 启动时创建新的 `instance_id` 并保存运行记录。`/evorese
 
 托管 shell/实验通过 ProcessGuard 清理。正常停止时继续转发命令已经写入管道的剩余输出，避免退出过程中丢弃日志尾部；输出读取阻塞不会阻止辅助进程收尾。POSIX 使用进程组和守护机制，尽量在持有进程退出或异常消失后终止关联进程。
 
-Windows 自动尝试 Job Object：ProcessGuard 在接受命令前把自身加入 Job，并独占一个不可继承的句柄。命令后代继承 Job 归属，即使原 shell 已退出，也仍在这个 Job 中；辅助进程退出或被强杀后，Windows 根据 `KILL_ON_JOB_CLOSE` 终止剩余成员。Pi 退出而辅助进程仍存活时，由已有的连接断开处理让辅助进程执行清理并退出。单条命令取消仍使用 `taskkill /T /F`，没有按命令分别创建 Job。
+Windows 自动尝试 Job Object：ProcessGuard 在接受命令前把自身加入 Job，并独占一个不可继承的句柄。命令后代继承 Job 归属，即使原 shell 已退出，也仍在这个 Job 中；辅助进程退出或被强杀后，Windows 根据 `KILL_ON_JOB_CLOSE` 终止剩余成员。Pi 退出而辅助进程仍存活时，由已有的连接断开处理让辅助进程执行清理并退出。共享 ProcessGuard 还为每条命令创建独立的管理进程，该进程先加入自己的 Job，再启动真实命令，避免在命令启动后才绑定 Job 的竞争。命令的 shell 退出后，通过 Job 的活动进程计数继续等待其后代；取消单个命令时只关闭对应管理进程及其 Job，不影响其他命令。
 
-可选原生依赖缺失或 Job 注册失败时记录 warning，继续 best-effort 运行，不阻止研究启动。该机制不覆盖通过外部服务启动的进程、WSL 内部进程或未归入 Job 的其他进程，也未完成 Windows 真机验证，不能承诺任意进程树的强制终止保证。
+可选原生依赖缺失或 Job 注册失败时记录 warning，继续通过 `taskkill /T /F` best-effort 运行，不阻止研究启动。`taskkill` 启动失败会尝试终止原 PID，但不会把这当成进程树已清理；非零退出且目标仍存活、或 5 秒没有返回时，都会报告清理错误。降级模式不能可靠跟踪已脱离 shell 的后代。该机制不覆盖通过外部服务启动的进程、WSL 内部进程或未归入 Job 的其他进程，也未完成 Windows 真机验证，不能承诺任意进程树的强制终止保证。
 
 这些管理范围不自动覆盖插件自行 spawn 的进程。nicobailon/pi-subagents 的后台助手有自己的 runner 和终止流程；助手执行的项目命令、第三方扩展或自行分离的后代，不因此获得本项目 ProcessGuard 的完整清理保证。宿主被强杀时不能承诺所有插件进程都已退出。具体集成与限制见[Subagent 集成](SUBAGENTS.md)。
 

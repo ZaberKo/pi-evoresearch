@@ -28,7 +28,8 @@ import {
   roleTaskContext,
 } from "../roles/prompts.js";
 import { roleGuard, guardExtension } from "./guards.js";
-import { guardedBashOperations } from "./shell.js";
+import { guardedBashOperations, createEvaluationOperations } from "./shell.js";
+import { createBackgroundExtension } from "../background/extension.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
 import type { ResearchSession } from "../pi/session.js";
 import { request } from "./rpc.js";
@@ -160,6 +161,50 @@ async function runRoleWithStore(
   let completed = false;
   let refreshed = false;
   let firstTurnDone = false;
+  const background = createBackgroundExtension({
+    root: resolve(agentDir, "background-jobs"),
+    ownerSignal: options.signal,
+    guard: options.shellGuard,
+    shellPath: () => handle?.session.settingsManager.getShellPath(),
+    isClosing: () =>
+      closing || controller.signal.aborted || fatal !== undefined,
+    hasQueuedMessages: () => handle?.session.agent.hasQueuedMessages() ?? false,
+    onError: (error) => {
+      fatal = error;
+    },
+    evaluation:
+      role === "worker"
+        ? async (input, execution) => {
+            const operations = createEvaluationOperations(
+              store,
+              research.research_id,
+              worker!,
+              actor,
+              {
+                guard: options.shellGuard,
+                shellPath: handle?.session.settingsManager.getShellPath(),
+                onPhase: execution.phase,
+                onExit: execution.exited,
+                onTerminationError: execution.terminationError,
+                onEvaluation: (run) =>
+                  execution.evidence(
+                    {
+                      evaluation_id: run.evaluation_id,
+                      run_number: run.run_number,
+                      directory: run.output_directory,
+                    },
+                    run.log_path,
+                  ),
+              },
+            );
+            return operations.exec(input.command, input.cwd, {
+              signal: execution.signal,
+              timeout: input.timeout,
+              onData() {}, // The experiment log retains the full output.
+            });
+          }
+        : undefined,
+  });
   const activity = new AssistantActivity(() => handle?.manager);
   const queuedMessages = new Set<string>();
   const workerInbox = new WorkerInbox({
@@ -216,6 +261,9 @@ async function runRoleWithStore(
       ownerSessionId: () => handle?.manager.getSessionId() ?? null,
       workerNow: dynamicWorker,
       activeHelpers: () => activity.count(),
+      activeBackgroundJobs: background.activeCount,
+      pendingBackgroundResults: background.hasWork,
+      pendingEvaluation: background.hasEvaluation,
       closing: () => closing,
     });
     const queries =
@@ -252,6 +300,7 @@ async function runRoleWithStore(
       store,
       actor,
       activity,
+      background,
       handle: () => handle!,
       rpc,
       shellGuard: options.shellGuard,
@@ -347,6 +396,7 @@ ${reviews}`;
       agentDir,
       extensionFactories: [
         guardExtension(guard),
+        background.extension,
         ...(role === "researcher" ? [workerInbox.extension] : []),
       ],
     });
@@ -537,11 +587,13 @@ ${reviews}`;
         if (firstTurnDone)
           void workerInbox.wakeWhenIdle(handle.session).catch(failPrompt);
       }
-      const settled = activity.ready(firstTurnDone && handle.session.isIdle);
+      const roleReady = () =>
+        !background.hasWork() && activity.ready(handle!.session.isIdle);
+      const settled = firstTurnDone && roleReady();
       if (role === "reviewer" && settled) {
         await handle.session.waitForIdle();
         await saveSession(true);
-        if (!activity.ready(handle.session.isIdle)) continue;
+        if (!roleReady()) continue;
         const feedback = lastAssistant(handle.session);
         if (!feedback.trim())
           throw new Error("Reviewer ended without feedback.");
@@ -561,7 +613,7 @@ ${reviews}`;
         if (completed) {
           await Promise.all(maintenance);
           await saveSession(true);
-          if (!activity.ready(handle.session.isIdle)) continue;
+          if (!roleReady()) continue;
           await rpc(
             "close_worker",
             { session: handle.sessionRef() },
@@ -605,6 +657,7 @@ ${reviews}`;
     unsubscribe();
     options.signal?.removeEventListener("abort", abort);
     try {
+      await background.close();
       if (handle) await handle.dispose();
     } finally {
       try {

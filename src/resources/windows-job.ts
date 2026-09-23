@@ -5,7 +5,9 @@ import { createRequire } from "node:module";
  * termination, killing the guard's remaining descendants as well. Do not call
  * this in the Pi host: unrelated user tools must not become part of this job.
  */
-export function protectWindowsProcessTree(): void {
+export function protectWindowsProcessTree():
+  | { activeProcesses(): number }
+  | undefined {
   if (process.platform !== "win32") return;
   // Optional native binding, loaded synchronously so no command can run before
   // registration. Missing/unsupported bindings are handled by the guard caller.
@@ -75,6 +77,21 @@ export function protectWindowsProcessTree(): void {
     close(job);
     throw error;
   }
+  return {
+    activeProcesses() {
+      const query = kernel.func(
+        "__stdcall",
+        "QueryInformationJobObject",
+        "int",
+        ["void *", "int", "void *", "uint32_t", "void *"],
+      );
+      // JOBOBJECT_BASIC_ACCOUNTING_INFORMATION: four LARGE_INTEGERs + four DWORDs.
+      const accounting = Buffer.alloc(48);
+      if (!query(job, 1, accounting, accounting.length, null))
+        throw failure("QueryInformationJobObject");
+      return accounting.readUInt32LE(40);
+    },
+  };
   // Intentionally retain the native handle until this guard process exits.
   // Closing it here would terminate this process too. Children inherit job
   // membership, not the handle, including descendants that outlive their shell.

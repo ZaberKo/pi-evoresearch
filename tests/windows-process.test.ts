@@ -125,8 +125,12 @@ it.each(["abort", "timeout"])(
     const processChild = child();
     mocks.spawn.mockImplementation((command: string) => {
       if (command.endsWith("taskkill.exe")) {
-        queueMicrotask(() => processChild.emit("close", null));
-        return new EventEmitter();
+        const killer = new EventEmitter();
+        queueMicrotask(() => {
+          killer.emit("close", 0);
+          processChild.emit("close", null);
+        });
+        return killer;
       }
       return processChild;
     });
@@ -224,12 +228,123 @@ it("does not reject Windows guard startup and retains its private IPC child API"
   expect(errors).toEqual([]);
   expect(mocks.fork.mock.calls[0]?.[2]).toMatchObject({ detached: false });
 });
-it("falls back to killing the owned PID when taskkill cannot start", () => {
+it("reports uncertain tree cleanup when taskkill cannot start, even after attempting the leader", async () => {
   windows();
   const killer = new EventEmitter();
   mocks.spawn.mockReturnValue(killer);
   const kill = vi.spyOn(process, "kill").mockReturnValue(true);
-  terminateProcessTree(12345, "SIGTERM");
+  const terminating = terminateProcessTree(12345, "SIGTERM");
   killer.emit("error", new Error("taskkill missing"));
+  await expect(terminating).rejects.toThrow(
+    "descendant cleanup is unconfirmed",
+  );
   expect(kill).toHaveBeenCalledWith(12345, "SIGTERM");
+});
+
+it("reports taskkill nonzero exit and stderr while the target is still alive", async () => {
+  windows();
+  const killer = Object.assign(new EventEmitter(), {
+    stderr: new PassThrough(),
+  });
+  mocks.spawn.mockReturnValue(killer);
+  vi.spyOn(process, "kill").mockReturnValue(true);
+  const stopping = terminateProcessTree(12345);
+  killer.stderr.write("Access denied");
+  killer.emit("close", 5);
+  await expect(stopping).rejects.toThrow(
+    "taskkill failed (exit 5): Access denied",
+  );
+});
+
+it("accepts a taskkill race when the process has already exited", async () => {
+  windows();
+  const killer = new EventEmitter();
+  mocks.spawn.mockReturnValue(killer);
+  vi.spyOn(process, "kill").mockImplementation(() => {
+    throw Object.assign(new Error("gone"), { code: "ESRCH" });
+  });
+  const stopping = terminateProcessTree(12345);
+  killer.emit("close", 128);
+  await expect(stopping).resolves.toBeUndefined();
+});
+
+it.each([true, false])(
+  "only confirms command-owner shutdown when Job protection was enabled (%s)",
+  async (enabled) => {
+    windows();
+    const helper = Object.assign(new EventEmitter(), {
+      pid: 22222,
+      connected: true,
+      send: vi.fn((_message, callback) => callback?.(null)),
+    });
+    mocks.fork.mockReturnValue(helper);
+    const guard = new ProcessGuard({ commandOwner: true });
+    helper.emit("message", { type: "protection", enabled });
+    const command = guard.spawn("bash.exe", ["-c", "echo hi"]);
+    const errors: Error[] = [];
+    command.on("error", (error) => errors.push(error));
+    await Promise.resolve();
+    const stopping = guard.close();
+    helper.emit("close", 0);
+    await stopping;
+    expect(command.closed).toBe(true);
+    expect(errors).toHaveLength(enabled ? 0 : 1);
+    if (!enabled)
+      expect(errors[0]).toMatchObject({ code: "PROCESS_EXIT_UNCONFIRMED" });
+    expect(mocks.fork.mock.calls[0]?.[1]).toEqual(["--command-owner"]);
+  },
+);
+
+it("bounds a hung taskkill and reports the timeout", async () => {
+  windows();
+  vi.useFakeTimers();
+  const killer = Object.assign(new EventEmitter(), { kill: vi.fn() });
+  mocks.spawn.mockReturnValue(killer);
+  try {
+    const stopping = terminateProcessTree(12345);
+    const result = expect(stopping).rejects.toThrow(
+      "did not finish within 5 seconds",
+    );
+    await vi.advanceTimersByTimeAsync(5000);
+    await result;
+    expect(killer.kill).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("surfaces termination failure while the shell remains alive, without claiming completion", async () => {
+  windows();
+  mocks.shell.mockReturnValue({ shell: "bash.exe", args: ["-c"] });
+  const processChild = child();
+  const killer = Object.assign(new EventEmitter(), {
+    stderr: new PassThrough(),
+  });
+  mocks.spawn.mockImplementation((command: string) =>
+    command.endsWith("taskkill.exe") ? killer : processChild,
+  );
+  vi.spyOn(process, "kill").mockReturnValue(true);
+  const controller = new AbortController();
+  const failed = vi.fn();
+  const running = executeShell({
+    args: ["-c", "sleep 30"],
+    cwd: "C:\\repo",
+    env: {},
+    signal: controller.signal,
+    onData() {},
+    onTerminationError: failed,
+  });
+  const rejection = expect(running).rejects.toThrow("Access denied");
+  processChild.emit("spawn");
+  await Promise.resolve();
+  controller.abort();
+  killer.stderr.write("Access denied");
+  killer.emit("close", 5);
+  await vi.waitFor(() =>
+    expect(failed).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "PROCESS_TERMINATION_FAILED" }),
+    ),
+  );
+  processChild.emit("close", null);
+  await rejection;
 });

@@ -53,7 +53,7 @@ pnpm check:pack
 
 ## 已知验证边界
 
-- 进程测试主要运行于 Linux/WSL。macOS 有实现和平台分支测试，仍需真机验证；Windows 的 Job Object 注册、失败清理和 warning 有模拟测试。`windows-job-native.test.ts` 仅在 Windows 执行，检查原 shell 退出后残留的后代是否在 ProcessGuard 正常退出或强杀时被终止；Linux 跳过这两项，不能用模拟通过代替 Windows 内核验证。
+- 进程测试主要运行于 Linux/WSL。macOS 有实现和平台分支测试，仍需真机验证；Windows 的 Job Object 注册、失败清理和 warning 有模拟测试。`windows-job-native.test.ts` 仅在 Windows 执行，检查原 shell 退出后的后代跟踪、单命令停止不影响其他命令、ProcessGuard 正常退出或强杀清理，以及后代自然结束；Linux 跳过这些测试，不能用模拟通过代替 Windows 内核验证。
 - ProcessGuard 管理其启动且仍在管理范围内的程序；逃离进程组、第三方自行 spawn、看护自身被强杀不在完整保证内。
 - 本地 provider/PTY 测试不代表付费模型长期运行，也不证明所有第三方 UI 插件兼容。
 - 没有覆盖真实 GPU/checkpoint 续算、全部崩溃时刻、文件系统损坏、超大数据库/种群或所有外部 SDK 请求。
@@ -74,3 +74,9 @@ pnpm check:pack
 近期回归还覆盖：check 补记与旧研究加载的并发、stop 超时继续保留项目占用、最终会话和日志收尾、Windows 命令路径、提交错误在面板刷新后仍可见、历史日志截短报错及有限极大指标值的图表渲染。它们各自覆盖构造出的失败场景，不构成任意崩溃或平台保证。
 
 TUI 导航回归覆盖左右方向键与数字页签、输入时保留原生编辑行为、草稿保存、换行页签的鼠标命中及 Pi fullscreen 的实际鼠标事件分发。PTY 测试分别在 regular/fullscreen 模式验证启动失败可见、进入/退出输入、返回主 Pi 和停止研究。当前原生集成环境为 Pi 0.87.0 与 pi-subagents 0.70.1。
+
+## 后台 Shell 回归
+
+`background-jobs.test.ts` 覆盖短等待、同一进程继续运行、真实执行超时、查询取消与显式停止、完整日志落盘且状态查询不读取正文、会话隔离和历史读取。`background-render.test.ts` 覆盖带标签的文字输出、历史省略提示和详情范围。`background-notifications.test.ts` 使用原生 Pi 会话和模拟模型，覆盖完成消息、结束边界、工具结果去重、中止后不唤醒，以及日志不自动进入模型上下文、通过原生 `read` 分段读取及 `grep` 筛选内容。`shell-lifecycle.test.ts` 同时检查正式后台实验的排队取消、已有日志复用、退出码 0 后验证失败和数据库收尾。`pi-guards.test.ts` 检查排队实验的代码冻结与 Reviewer 权限。`integration.test.ts` 的 background 场景实际运行两个 Worker 的后台正式实验和 Reviewer 后台检查，验证自然空闲、通知唤醒和最终提交。
+
+后台清理回归还覆盖 Supervisor 先传递停止原因再关闭共享进程管理器、失败任务查询仍为正常工具结果，以及 Windows taskkill 的失败和超时反馈。Windows 每命令 Job Object 的内核行为仍需原生测试环境验证。

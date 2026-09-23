@@ -98,7 +98,7 @@ workflow 的结构化 `workflowChildren` 终态清单用于确认由父 workflow
 
 ## 权限与运行边界
 
-普通助手没有 `launch_worker`、`refresh_researcher`、`request_review` 或 `complete_worker` 等研究控制工具；`bash({evaluation: true})` 只属于正式 Worker。原生 Pi 助手的嵌套委派继续传递所属角色桥接。
+普通助手没有 `launch_worker`、`refresh_researcher`、`request_review` 或 `complete_worker` 等研究控制工具；`background_bash({evaluation: true})` 只属于正式 Worker。原生 Pi 助手的嵌套委派继续传递所属角色桥接。
 
 Researcher 不修改候选代码；Worker 与助手在自己的 worktree 和任务明确许可范围工作；Reviewer 及其助手只读，可以作不改变 worktree 的低成本检查。Reviewer 完成时还会验证候选工作区没有变化，变化会导致此次反馈被拒绝，由 Worker 修复后重新请求审查。
 

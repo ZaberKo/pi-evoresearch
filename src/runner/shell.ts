@@ -1,13 +1,7 @@
 import type { ProcessGuard } from "../resources/process-guard.js";
-import { Type } from "typebox";
 import { mkdir, open, readdir, stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import {
-  createBashToolDefinition,
-  type BashOperations,
-  type BashToolDetails,
-  type ToolDefinition,
-} from "@earendil-works/pi-coding-agent";
+import type { BashOperations } from "@earendil-works/pi-coding-agent";
 import type { Evaluation, Worker } from "../protocol/index.js";
 import type { Actor } from "../supervisor/service.js";
 import { Store } from "../store/index.js";
@@ -16,13 +10,15 @@ import { safePath } from "../git.js";
 import { executeShell, validateShellOptions } from "./shell-process.js";
 import { processIdentity, errorMessage, id } from "../util.js";
 
-export interface ShellControlOptions {
-  /** This execution was explicitly declared as a formal evaluation by its tool call. */
-  evaluation?: boolean;
+export interface EvaluationControlOptions {
   controlTimeoutMs?: number;
   killGraceMs?: number;
   guard?: ProcessGuard;
   shellPath?: string;
+  onEvaluation?: (evaluation: Evaluation) => void | Promise<void>;
+  onPhase?: (phase: "queued" | "running" | "finishing") => void | Promise<void>;
+  onExit?: (exitCode: number | null) => void;
+  onTerminationError?: (error: Error) => void;
 }
 /** Compare existing evidence to SQLite without changing execution state or numbering. */
 async function runDirectoryWarning(
@@ -75,97 +71,114 @@ async function runDirectoryWarning(
     );
   }
 }
-/** Standard bash execution; full experiments additionally register durable process evidence. */
-export function researchBashOperations(
+/** Internal formal-experiment executor used by background_bash. */
+export function createEvaluationOperations(
   store: Store,
   researchId: string,
   worker: Worker,
   actor: Actor,
-  control: ShellControlOptions = {},
+  control: EvaluationControlOptions = {},
 ): BashOperations {
   const timeoutMs = control.controlTimeoutMs ?? 30000;
   const controlSignal = (signal?: AbortSignal) =>
     signal
       ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
       : AbortSignal.timeout(timeoutMs);
+  const recordFailure = async (
+    method: string,
+    args: Record<string, unknown>,
+  ) => {
+    // request enqueues durably before waiting; a timeout leaves reconciliation
+    // work in the mailbox rather than discarding the execution evidence.
+    await request(
+      store,
+      researchId,
+      "supervisor",
+      method,
+      args,
+      id(),
+      controlSignal(),
+    );
+  };
   return {
     async exec(command, cwd, options) {
       validateShellOptions(options.signal, options.timeout);
-      const full = control.evaluation === true;
       let executionCwd = cwd;
-      let evaluation: Evaluation | undefined,
+      let evaluation: Evaluation,
         startReleased = false,
         finishRecorded = false;
-      if (full) {
-        try {
-          executionCwd = await safePath(worker.worktree_path, cwd);
-          if (!(await stat(executionCwd)).isDirectory())
-            throw new Error("The path is not a directory");
-        } catch (error) {
-          throw new Error(
-            "Formal experiments run from an existing directory inside this Worker's worktree; the current directory " +
-              cwd +
-              " is not. Details: " +
-              errorMessage(error),
-          );
-        }
-        const beginId = id();
-        try {
-          // One durable request stays in the Supervisor's FIFO until admitted.
-          // Queue waiting has no execution/control timeout; session cancellation
-          // still aborts it, including when the owning Supervisor shuts down.
-          const response = await request<{ result: Evaluation }>(
-            store,
-            researchId,
-            "supervisor",
-            "begin_evaluation",
-            { actor, worker_id: worker.worker_id, command },
-            beginId,
-            options.signal,
-          );
-          evaluation = response.result;
-        } catch (error) {
-          // Admission may race cancellation. The Supervisor reconciles an
-          // accepted-but-never-started execution using this same request ID.
-          store.enqueue(
-            researchId,
-            "supervisor",
-            "cancel_evaluation_request",
-            { actor, worker_id: worker.worker_id, begin_request_id: beginId },
-            id(),
-          );
-          if (options.signal?.aborted) throw new Error("aborted");
-          throw error;
-        }
+      await control.onPhase?.("queued");
+      try {
+        executionCwd = await safePath(worker.worktree_path, cwd);
+        if (!(await stat(executionCwd)).isDirectory())
+          throw new Error("The path is not a directory");
+      } catch (error) {
+        throw new Error(
+          "Formal experiments run from an existing directory inside this Worker's worktree; the current directory " +
+            cwd +
+            " is not. Details: " +
+            errorMessage(error),
+        );
+      }
+      const beginId = id();
+      try {
+        // One durable request stays in the Supervisor's FIFO until admitted.
+        // Queue waiting has no execution/control timeout; session cancellation
+        // still aborts it, including when the owning Supervisor shuts down.
+        const response = await request<{ result: Evaluation }>(
+          store,
+          researchId,
+          "supervisor",
+          "begin_evaluation",
+          { actor, worker_id: worker.worker_id, command },
+          beginId,
+          options.signal,
+        );
+        evaluation = response.result;
+        await control.onEvaluation?.(evaluation);
+      } catch (error) {
+        // Admission may race cancellation. The Supervisor reconciles an
+        // accepted-but-never-started execution using this same request ID.
+        await recordFailure("cancel_evaluation_request", {
+          actor,
+          worker_id: worker.worker_id,
+          begin_request_id: beginId,
+        });
+        if (options.signal?.aborted)
+          throw Object.assign(new Error("aborted"), {
+            code: "SHELL_CANCELLED",
+          });
+        throw error;
       }
       let output: Awaited<ReturnType<typeof open>> | undefined;
       try {
-        if (options.signal?.aborted) throw new Error("aborted");
-        if (evaluation) {
-          const warning = await runDirectoryWarning(
-            store,
-            researchId,
-            worker,
-            evaluation,
-          );
-          if (warning) options.onData(Buffer.from(warning));
-          try {
-            await mkdir(evaluation.output_directory, { recursive: false });
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "EEXIST")
-              throw new Error(
-                "Allocated run directory already exists: " +
-                  evaluation.output_directory +
-                  ". The command was not started and existing evidence was not overwritten. " +
-                  "Inspect the directory and this tool result before retrying; " +
-                  "SQLite retains this run number and the next formal call allocates a new one.",
-                { cause: error },
-              );
-            throw error;
-          }
-          output = await open(evaluation.log_path, "wx", 0o600);
-          if (warning) await output.writeFile(warning);
+        if (options.signal?.aborted)
+          throw Object.assign(new Error("aborted"), {
+            code: "SHELL_CANCELLED",
+          });
+        const warning = await runDirectoryWarning(
+          store,
+          researchId,
+          worker,
+          evaluation,
+        );
+        if (warning) options.onData(Buffer.from(warning));
+        try {
+          await mkdir(evaluation.output_directory, { recursive: false });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST")
+            throw new Error(
+              "Allocated run directory already exists: " +
+                evaluation.output_directory +
+                ". The command was not started and existing evidence was not overwritten. " +
+                "Inspect the directory and this tool result before retrying; " +
+                "SQLite retains this run number and the next formal call allocates a new one.",
+              { cause: error },
+            );
+          throw error;
         }
+        output = await open(evaluation.log_path, "wx", 0o600);
+        if (warning) await output.writeFile(warning);
         const env = { ...process.env, ...options.env };
         delete env.EVORESEARCH_RUNNER_TOKEN;
         let timedOut = false,
@@ -173,101 +186,96 @@ export function researchBashOperations(
         // Experimental code is released only after durable process registration.
         const execution = await executeShell({
           shellPath: control.shellPath,
-          args: full
-            ? [
-                "--noprofile",
-                "--norc",
-                "-c",
-                'IFS= read -r evoresearch_start && test "$evoresearch_start" = go && eval "$1"',
-                "evoresearch",
-                command,
-              ]
-            : ["--noprofile", "--norc", "-c", command],
+          args: [
+            "--noprofile",
+            "--norc",
+            "-c",
+            'IFS= read -r evoresearch_start && test "$evoresearch_start" = go && eval "$1"',
+            "evoresearch",
+            command,
+          ],
           cwd: executionCwd,
           env,
           guard: control.guard,
           signal: options.signal,
           killGraceMs: control.killGraceMs,
           onData: options.onData,
-          writeOutput: output
-            ? async (chunk) => {
-                await output!.writeFile(chunk);
-              }
-            : undefined,
-          waitForGroup: full,
-          releaseInput: full ? "go\n" : undefined,
+          onTerminationError: control.onTerminationError,
+          writeOutput: async (chunk) => {
+            await output!.writeFile(chunk);
+          },
+          waitForGroup: true,
+          releaseInput: "go\n",
           onReleased: () => {
             startReleased = true;
           },
           timeout: () => {
-            const limit = full
-              ? store.getResearch(researchId).limits.evaluation_timeout_seconds
-              : null;
+            const limit =
+              store.getResearch(researchId).limits.evaluation_timeout_seconds;
             return limit === null
               ? options.timeout
               : Math.min(limit, options.timeout ?? limit);
           },
-          beforeStart: evaluation
-            ? async (pid) => {
-                const identity = await processIdentity(pid);
-                if (!identity)
-                  throw new Error(
-                    "Execution exited before process registration",
-                  );
-                await request(
-                  store,
-                  researchId,
-                  "supervisor",
-                  "evaluation_process",
-                  {
-                    actor,
-                    evaluation_id: evaluation!.evaluation_id,
-                    pid,
-                    process_start: identity,
-                  },
-                  id(),
-                  controlSignal(options.signal),
-                );
-              }
-            : undefined,
+          beforeStart: async (pid) => {
+            const identity = await processIdentity(pid);
+            if (!identity)
+              throw new Error("Execution exited before process registration");
+            await request(
+              store,
+              researchId,
+              "supervisor",
+              "evaluation_process",
+              {
+                actor,
+                evaluation_id: evaluation.evaluation_id,
+                pid,
+                process_start: identity,
+              },
+              id(),
+              controlSignal(options.signal),
+            );
+            await control.onPhase?.("running");
+          },
         });
         timedOut = execution.timedOut;
         appliedTimeout = execution.timeout;
+        control.onExit?.(execution.exitCode);
+        await control.onPhase?.("finishing");
         const result = { exitCode: execution.exitCode };
         if (output) {
           await output.sync();
           await output.close();
           output = undefined;
         }
-        if (options.signal?.aborted) throw new Error("aborted");
-        if (timedOut) throw new Error("timeout:" + appliedTimeout);
-        if (evaluation) {
-          const completed = await request<{ result: Evaluation }>(
-            store,
-            researchId,
-            "supervisor",
-            "finish_evaluation",
-            {
-              actor,
-              evaluation_id: evaluation.evaluation_id,
-              exit_code: result.exitCode,
-              error:
-                result.exitCode === 0 ? null : "Shell exited unsuccessfully",
-            },
-            id(),
-            controlSignal(),
-          );
-          finishRecorded = true;
-          if (
-            result.exitCode === 0 &&
-            completed.result.status !== "succeeded"
-          ) {
-            const message =
-              "Shell exited with code 0, but the framework rejected the experiment: " +
-              (completed.result.error ?? completed.result.status);
-            options.onData(Buffer.from("\n" + message + "\n"));
-            throw new Error(message);
-          }
+        if (options.signal?.aborted)
+          throw Object.assign(new Error("aborted"), {
+            code: "SHELL_CANCELLED",
+          });
+        if (timedOut)
+          throw Object.assign(new Error("timeout:" + appliedTimeout), {
+            code: "SHELL_TIMEOUT",
+          });
+        const completed = await request<{ result: Evaluation }>(
+          store,
+          researchId,
+          "supervisor",
+          "finish_evaluation",
+          {
+            actor,
+            evaluation_id: evaluation.evaluation_id,
+            exit_code: result.exitCode,
+            error: result.exitCode === 0 ? null : "Shell exited unsuccessfully",
+          },
+          id(),
+          controlSignal(),
+        );
+        finishRecorded = true;
+        if (result.exitCode === 0 && completed.result.status !== "succeeded") {
+          const message =
+            "Shell exited with code 0, but the framework rejected the experiment: " +
+            (completed.result.error ?? completed.result.status);
+          options.onData(Buffer.from("\n" + message + "\n"));
+          throw new Error(message);
         }
         return result;
       } catch (error) {
@@ -279,90 +287,27 @@ export function researchBashOperations(
             await output.close();
           } catch {}
         }
-        if (evaluation && !finishRecorded) {
-          // Never wait for an offline Supervisor in the failure path; the mailbox is durable.
-          store.enqueue(
-            researchId,
-            "supervisor",
-            "finish_evaluation",
-            {
-              actor,
-              evaluation_id: evaluation.evaluation_id,
-              exit_code: null,
-              error: errorMessage(error),
-              proof: startReleased ? undefined : { never_started: true },
-            },
-            id(),
-          );
+        if (!finishRecorded) {
+          await recordFailure("finish_evaluation", {
+            actor,
+            evaluation_id: evaluation.evaluation_id,
+            exit_code: null,
+            error: errorMessage(error),
+            proof: startReleased ? undefined : { never_started: true },
+          });
         }
-        if (options.signal?.aborted) throw new Error("aborted");
+        if (
+          options.signal?.aborted &&
+          (error as { code?: string })?.code !== "PROCESS_EXIT_UNCONFIRMED"
+        )
+          throw Object.assign(new Error("aborted"), {
+            code: "SHELL_CANCELLED",
+          });
         throw error;
-      } finally {
-        if (evaluation)
-          options.onData(
-            Buffer.from(
-              "\n[evaluation] run-" +
-                evaluation.run_number +
-                " was allocated at " +
-                evaluation.output_directory +
-                "; the next formal call allocates run-" +
-                (evaluation.run_number + 1) +
-                ".\n",
-            ),
-          );
       }
     },
   };
 }
-type ResearchBashParameters = Type.TObject<
-  ReturnType<typeof createBashToolDefinition>["parameters"]["properties"] & {
-    evaluation: Type.TOptional<Type.TBoolean>;
-  }
->;
-
-export function researchBash(
-  store: Store,
-  researchId: string,
-  worker: Worker,
-  actor: Actor,
-  control: Omit<ShellControlOptions, "evaluation"> = {},
-): ToolDefinition<ResearchBashParameters, BashToolDetails | undefined> {
-  const native = createBashToolDefinition(worker.worktree_path);
-  type NativeCall = Parameters<typeof native.execute>;
-  return {
-    ...native,
-    description:
-      native.description +
-      " Set evaluation:true only for a formal experiment. This records its reviewed code, isolated output directory and outcome; ordinary setup/debug commands omit it.",
-    parameters: Type.Object({
-      ...native.parameters.properties,
-      evaluation: Type.Optional(
-        Type.Boolean({
-          description:
-            "Declare this command as a formal experiment; defaults to false.",
-        }),
-      ),
-    }),
-    async execute(
-      callId: NativeCall[0],
-      input: NativeCall[1] & { evaluation?: boolean },
-      signal: NativeCall[2],
-      onUpdate: NativeCall[3],
-      ctx: NativeCall[4],
-    ) {
-      // Bind the declaration to this invocation. No shared flag can leak between
-      // overlapping tools or between a formal run and an ordinary shell command.
-      const tool = createBashToolDefinition(worker.worktree_path, {
-        operations: researchBashOperations(store, researchId, worker, actor, {
-          ...control,
-          evaluation: input.evaluation === true,
-        }),
-      });
-      return tool.execute(callId, input, signal, onUpdate, ctx);
-    },
-  };
-}
-
 /** Ordinary Pi bash tools keep their native rendering and result handling; only process ownership changes. */
 export function guardedBashOperations(
   guard: ProcessGuard,

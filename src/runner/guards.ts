@@ -27,6 +27,9 @@ export interface GuardOptions {
   ownerSessionId?: () => string | null;
   workerNow?: () => Worker | undefined;
   activeHelpers?: () => number;
+  activeBackgroundJobs?: () => number;
+  pendingBackgroundResults?: () => boolean;
+  pendingEvaluation?: () => boolean;
   closing?: () => boolean;
 }
 export function roleGuard(
@@ -83,17 +86,20 @@ export function roleGuard(
       if (
         role === "worker" &&
         current &&
-        [
-          "reviewing",
-          "evaluating",
-          "completed",
-          "needs_decision",
-          "failed",
-        ].includes(current.status) &&
-        ["write", "edit", "bash", "subagent"].includes(event.toolName)
+        (options.pendingEvaluation?.() ||
+          [
+            "reviewing",
+            "evaluating",
+            "completed",
+            "needs_decision",
+            "failed",
+          ].includes(current.status)) &&
+        ["write", "edit", "bash", "background_bash", "subagent"].includes(
+          event.toolName,
+        )
       )
         throw new Error(
-          "Worker code is frozen during review/execution or after closure.",
+          "Worker code is frozen during review/execution or after closure. During an experiment, inspect logs with read/grep and use bash_job to check or stop it; bash, background_bash and subagent are unavailable. Wait for confirmed termination before editing.",
         );
       if (
         ["request_review", "complete_worker"].includes(event.toolName) &&
@@ -101,6 +107,16 @@ export function roleGuard(
       )
         throw new Error(
           "Wait for active assistants to finish before freezing code or completing the experiment.",
+        );
+      if (
+        ["request_review", "complete_worker", "refresh_researcher"].includes(
+          event.toolName,
+        ) &&
+        ((options.activeBackgroundJobs?.() ?? 0) > 0 ||
+          options.pendingBackgroundResults?.())
+      )
+        throw new Error(
+          "Finish or stop background tasks and receive their final results through automatic completion notifications or bash_job before closing or freezing this role.",
         );
       if (["write", "edit"].includes(event.toolName)) {
         const input = event.input as { path?: string };
@@ -134,16 +150,27 @@ export function roleGuard(
             throw new Error("Ancestor records are immutable");
         }
       }
-      if (event.toolName === "bash") {
+      if (
+        event.toolName === "bash" &&
+        (event.input as { evaluation?: unknown }).evaluation !== undefined
+      )
+        throw new Error(
+          "bash does not accept evaluation. Only the owning Worker can run formal experiments through background_bash({command, evaluation: true}).",
+        );
+      if (event.toolName === "background_bash") {
         const full =
           (event.input as { evaluation?: boolean }).evaluation === true;
         if (full && (role !== "worker" || helper))
           throw new Error(
-            "The owning Worker must execute the formal experiment through its ordinary tracked bash tool.",
+            "The owning Worker must execute the formal experiment through its tracked bash or background_bash tool.",
           );
         if (full && (options.activeHelpers?.() ?? 0) > 0)
           throw new Error(
             "Wait for assistants before starting the full experiment.",
+          );
+        if (full && (options.activeBackgroundJobs?.() ?? 0) > 0)
+          throw new Error(
+            "Finish or stop existing background tasks before starting a formal experiment.",
           );
       }
     } catch (error) {

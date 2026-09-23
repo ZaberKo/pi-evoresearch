@@ -23,9 +23,10 @@ export type GuardRequest =
   | { type: "shutdown" };
 export type GuardResponse =
   | { type: "warning"; message: string }
+  | { type: "protection"; enabled: boolean }
   | { type: "spawn"; id: number; pid: number }
   | { type: "data"; id: number; stream: "stdout" | "stderr"; data: string }
-  | { type: "error"; id: number; message: string }
+  | { type: "error"; id: number; message: string; code?: string }
   | {
       type: "close";
       id: number;
@@ -35,8 +36,8 @@ export type GuardResponse =
 
 /** ChildProcess-compatible subset. Descendants in the command process group are
  * tracked until they exit and killed when their owner disconnects on POSIX. Windows
- * uses a guard-owned Job Object for lifetime cleanup when available, with
- * best-effort taskkill for individual cancellation. Programs outside the group
+ * uses a dedicated command owner and Job Object when available, with
+ * best-effort taskkill when native protection is unavailable. Programs outside the group
  * or job are outside this mechanism.
  */
 export class GuardedChild extends EventEmitter {
@@ -95,22 +96,27 @@ export class ProcessGuard {
   private closing = false;
   private failure: Error | undefined;
   private readonly exited: Promise<void>;
+  private windowsJobProtected = false;
 
-  constructor() {
+  constructor(private readonly options: { commandOwner?: boolean } = {}) {
     const compiled = new URL("./process-guard-main.js", import.meta.url);
     const entry = existsSync(compiled)
       ? compiled
       : new URL("./process-guard-main.ts", import.meta.url);
-    this.helper = fork(fileURLToPath(entry), [], {
-      detached: process.platform !== "win32",
-      stdio: ["ignore", "ignore", "ignore", "ipc"],
-      execArgv: entry.pathname.endsWith(".ts") ? ["--import", "tsx"] : [],
-      env: Object.fromEntries(
-        Object.entries(process.env).filter(
-          ([key]) => key !== "EVORESEARCH_RUNNER_TOKEN",
+    this.helper = fork(
+      fileURLToPath(entry),
+      options.commandOwner ? ["--command-owner"] : [],
+      {
+        detached: process.platform !== "win32",
+        stdio: ["ignore", "ignore", "ignore", "ipc"],
+        execArgv: entry.pathname.endsWith(".ts") ? ["--import", "tsx"] : [],
+        env: Object.fromEntries(
+          Object.entries(process.env).filter(
+            ([key]) => key !== "EVORESEARCH_RUNNER_TOKEN",
+          ),
         ),
-      ),
-    });
+      },
+    );
     this.helper.on("message", (message: GuardResponse) =>
       this.receive(message),
     );
@@ -120,13 +126,23 @@ export class ProcessGuard {
     this.exited = new Promise((resolve) => {
       this.helper.once("close", () => {
         for (const child of this.children.values()) {
-          child.emit(
-            "error",
-            this.failure ??
-              new Error(
-                "Experiment process guard exited before command completion",
-              ),
-          );
+          if (
+            !(
+              this.options.commandOwner &&
+              this.windowsJobProtected &&
+              this.closing
+            )
+          )
+            child.emit(
+              "error",
+              this.failure ??
+                Object.assign(
+                  new Error(
+                    "Process guard exited before command cleanup could be confirmed",
+                  ),
+                  { code: "PROCESS_EXIT_UNCONFIRMED" },
+                ),
+            );
           child.finish(null, null);
         }
         this.children.clear();
@@ -190,6 +206,10 @@ export class ProcessGuard {
   }
 
   private receive(message: GuardResponse) {
+    if (message.type === "protection") {
+      this.windowsJobProtected = message.enabled;
+      return;
+    }
     if (message.type === "warning") {
       process.emitWarning(message.message, {
         code: "EVORESEARCH_PROCESS_GUARD",
@@ -212,7 +232,10 @@ export class ProcessGuard {
         break;
       }
       case "error":
-        child.emit("error", new Error(message.message));
+        child.emit(
+          "error",
+          Object.assign(new Error(message.message), { code: message.code }),
+        );
         break;
       case "close":
         child.finish(message.code, message.signal);

@@ -1,8 +1,9 @@
 import { stopOwnedResearch } from "../src/supervisor/embedded.js";
+import { openHistoryViewer } from "../src/server/history-viewer.js";
 import { resolve } from "node:path";
 import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   initTheme,
   type ExtensionAPI,
@@ -25,6 +26,10 @@ import type { Snapshot, Research, Worker } from "../src/protocol/index.js";
 vi.mock("../src/supervisor/embedded.js", async (original) => ({
   ...(await original<typeof import("../src/supervisor/embedded.js")>()),
   stopOwnedResearch: vi.fn(async () => {}),
+}));
+vi.mock("../src/server/history-viewer.js", async (original) => ({
+  ...(await original<typeof import("../src/server/history-viewer.js")>()),
+  openHistoryViewer: vi.fn(),
 }));
 vi.mock("../src/client.js", async (original) => ({
   ...(await original<typeof client>()),
@@ -83,6 +88,12 @@ const connection = {
   address: "http://127.0.0.1:9999",
   token: "test",
 } as client.Connection;
+beforeEach(() => {
+  vi.mocked(openHistoryViewer).mockResolvedValue({
+    ...connection,
+    readOnly: true,
+  });
+});
 function panel() {
   initTheme("dark", false);
   const terminal = {
@@ -168,6 +179,7 @@ describe("independent TUI race regressions", () => {
     vi.mocked(client.snapshot).mockResolvedValue(fixture);
     let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
     host({
+      registerTool() {},
       on: vi.fn(),
       getThinkingLevel: () => "low",
       registerCommand: (_name: string, c: typeof registered) => {
@@ -197,11 +209,19 @@ describe("independent TUI race regressions", () => {
   });
   it("does not resurrect a stopped research widget when an old snapshot request completes", async () => {
     const pending = deferred<Snapshot>();
-    vi.mocked(client.snapshot).mockReturnValue(pending.promise);
+    vi.mocked(client.snapshot).mockImplementation((active) =>
+      active.readOnly
+        ? Promise.resolve({
+            ...fixture,
+            research: { ...fixture.research, status: "paused" },
+          })
+        : pending.promise,
+    );
     vi.mocked(client.loadResearch).mockResolvedValue(connection);
     vi.mocked(client.startResearch).mockResolvedValue(connection);
     let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
     host({
+      registerTool() {},
       on: vi.fn(),
       getThinkingLevel: () => "low",
       registerCommand: (_name: string, c: typeof registered) => {
@@ -215,8 +235,10 @@ describe("independent TUI race regressions", () => {
     await registered.handler("stop", ctx);
     pending.resolve(fixture);
     await attaching;
-    expect(ui.setWidget).toHaveBeenLastCalledWith("evoresearch", undefined);
-    expect(ui.setStatus).toHaveBeenLastCalledWith("evoresearch", undefined);
+    expect(ui.setStatus).toHaveBeenLastCalledWith("evoresearch", "paused");
+    expect(ui.setWidget.mock.calls.at(-1)?.[1]).toContain(
+      "paused · proposals 0",
+    );
     expect(ui.notify).not.toHaveBeenCalledWith(expect.anything(), "error");
   });
 });
@@ -399,6 +421,7 @@ it("does not change a background research's frozen defaults on attach or model s
   const events = new Map<string, (event: any, ctx: any) => unknown>();
   let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
   host({
+    registerTool() {},
     on: (name: string, handler: (event: any, ctx: any) => unknown) =>
       events.set(name, handler),
     getThinkingLevel: () => "high",
@@ -465,6 +488,7 @@ it.each(["new", "load", "cancel"])(
     vi.mocked(client.snapshot).mockResolvedValue(fixture);
     let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
     host({
+      registerTool() {},
       on: vi.fn(),
       getThinkingLevel: () => "low",
       registerCommand: (_name: string, c: typeof registered) => {
@@ -514,6 +538,7 @@ it("runs check maintenance only for check/start and reports interrupted research
   } as Awaited<ReturnType<typeof client.checkTask>>);
   let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
   host({
+    registerTool() {},
     on: vi.fn(),
     registerCommand: (_name: string, c: typeof registered) => {
       registered = c;
@@ -542,12 +567,13 @@ it("runs check maintenance only for check/start and reports interrupted research
   expect(client.loadResearch).not.toHaveBeenCalled();
 });
 
-it("keeps the started research selected across extension reload, then stops only it", async () => {
+it("keeps the started research selected across reload, then selects its read-only history after stop", async () => {
   vi.mocked(client.startResearch).mockResolvedValue(connection);
   vi.mocked(client.snapshot).mockResolvedValue(fixture);
   let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
   const events = new Map<string, (event: any) => Promise<void>>();
   const pi = {
+    registerTool() {},
     on: (name: string, handler: (event: any) => Promise<void>) =>
       events.set(name, handler),
     getThinkingLevel: () => "low",
@@ -573,9 +599,13 @@ it("keeps the started research selected across extension reload, then stops only
     "info",
   );
   expect(client.loadResearch).not.toHaveBeenCalled();
+  expect(openHistoryViewer).toHaveBeenCalledWith(
+    client.statePath(),
+    connection.research.research_id,
+  );
   await registered.handler("pause", ctx);
   expect(ctx.ui.notify).toHaveBeenLastCalledWith(
-    expect.stringContaining("No research selected"),
+    expect.stringContaining("This research is stopped"),
     "error",
   );
 });
@@ -585,6 +615,7 @@ it("exposes configuration as read-only and rejects reload without dispatching an
   vi.mocked(client.snapshot).mockResolvedValue(fixture);
   let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
   host({
+    registerTool() {},
     on: vi.fn(),
     getThinkingLevel: () => "low",
     registerCommand: (_name: string, c: typeof registered) => {

@@ -17,7 +17,12 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Store } from "../src/store/index.js";
-import { researchBash, researchBashOperations } from "../src/runner/shell.js";
+import {
+  createEvaluationOperations,
+  guardedBashOperations,
+} from "../src/runner/shell.js";
+import { ProcessGuard } from "../src/resources/process-guard.js";
+import { BackgroundJobs } from "../src/background/jobs.js";
 import { mergeConfig } from "../src/config/index.js";
 import type {
   Research,
@@ -26,15 +31,16 @@ import type {
   TaskLimits,
   Evaluation,
 } from "../src/protocol/index.js";
-const cleanups: (() => void)[] = [];
-afterEach(() => {
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
   vi.unstubAllEnvs();
-  for (const cleanup of cleanups.splice(0)) cleanup();
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 function fixture(
   options: {
     replyRegistration?: boolean;
     replyBegin?: boolean;
+    replyFinish?: boolean;
     rejectedMetrics?: string;
     beginErrors?: { message: string; code?: string }[];
   } = {},
@@ -108,6 +114,8 @@ function fixture(
       if (handled.has(item.id)) continue;
       if (item.method === "begin_evaluation" && options.replyBegin === false)
         continue;
+      if (item.method === "finish_evaluation" && options.replyFinish === false)
+        continue;
       if (
         item.method === "evaluation_process" &&
         options.replyRegistration === false
@@ -151,30 +159,146 @@ function fixture(
     token: "token",
   };
   const control = { controlTimeoutMs: 200, killGraceMs: 30 };
-  const operations = researchBashOperations(store, "research", worker, actor, {
-    ...control,
-    evaluation: true,
-  });
-  const ordinaryOperations = researchBashOperations(
+  const operations = createEvaluationOperations(
     store,
     "research",
     worker,
     actor,
-    control,
+    {
+      ...control,
+    },
   );
-  const bash = researchBash(store, "research", worker, actor, control);
+  const guard = new ProcessGuard();
+  cleanups.push(() => guard.close());
+  const ordinaryOperations = guardedBashOperations(guard);
   return {
     root,
     store,
     operations,
     ordinaryOperations,
-    bash,
     methods,
     args,
     evaluation,
+    worker,
+    actor,
+    control,
   };
 }
-describe("ordinary bash with durable full-experiment registration", () => {
+
+function backgroundFixture(options: Parameters<typeof fixture>[0] = {}) {
+  const f = fixture(options);
+  const jobs = new BackgroundJobs({
+    root: join(f.root, "jobs"),
+    sessionId: "worker-session",
+    evaluation: (input, execution) =>
+      createEvaluationOperations(f.store, "research", f.worker, f.actor, {
+        ...f.control,
+        onPhase: execution.phase,
+        onExit: execution.exited,
+        onTerminationError: execution.terminationError,
+        onEvaluation: (run) =>
+          execution.evidence(
+            {
+              evaluation_id: run.evaluation_id,
+              run_number: run.run_number,
+              directory: run.output_directory,
+            },
+            run.log_path,
+          ),
+      }).exec(input.command, input.cwd, {
+        signal: execution.signal,
+        timeout: input.timeout,
+        onData() {}, // The experiment log retains the full output.
+      }),
+  });
+  return { ...f, jobs };
+}
+
+describe("background formal experiments", () => {
+  it("does not finish on exit code zero before SQLite validation; reuses the experiment log", async () => {
+    const { jobs, root, store, evaluation } = backgroundFixture({
+      replyFinish: false,
+    });
+    try {
+      const task = await jobs.start(
+        { command: "printf measured", evaluation: true, wait: 0 },
+        root,
+      );
+      expect(task.status).toBe("queued");
+      let finishId = "";
+      await vi.waitFor(() => {
+        finishId =
+          store
+            .pending("research", "supervisor")
+            .find((r) => r.method === "finish_evaluation")?.id ?? "";
+        expect(finishId).not.toBe("");
+      });
+      expect(await jobs.get(task.job_id)).toMatchObject({
+        status: "finishing",
+        exit_code: 0,
+        log: evaluation.log_path,
+      });
+      expect(jobs.pending()).toEqual([]);
+      expect(existsSync(join(jobs.directory, task.job_id, "output.log"))).toBe(
+        false,
+      );
+      store.finish(finishId, {
+        result: { ...evaluation, status: "failed", error: "Invalid metrics" },
+      });
+      const result = await jobs.get(task.job_id, 5);
+      expect(result).toMatchObject({ status: "failed", exit_code: 0 });
+      expect(result.error).toContain("Invalid metrics");
+      expect(readFileSync(evaluation.log_path, "utf8")).toContain("measured");
+    } finally {
+      await jobs.close();
+    }
+  });
+
+  it("cancels queued work before allocating an experiment directory", async () => {
+    const { jobs, root, store, methods, evaluation } = backgroundFixture({
+      replyBegin: false,
+    });
+    try {
+      const task = await jobs.start(
+        { command: "printf should-not-run", evaluation: true, wait: 0 },
+        root,
+      );
+      await vi.waitFor(() =>
+        expect(
+          store
+            .pending("research", "supervisor")
+            .some((r) => r.method === "begin_evaluation"),
+        ).toBe(true),
+      );
+      const result = await jobs.stop(task.job_id);
+      expect(result.status).toBe("stopped");
+      expect(result.evaluation).toBeUndefined();
+      expect(methods).toContain("cancel_evaluation_request");
+      expect(existsSync(evaluation.output_directory)).toBe(false);
+    } finally {
+      await jobs.close();
+    }
+  });
+
+  it("records execution timeout before returning a final background result", async () => {
+    const { jobs, root, methods, args } = backgroundFixture();
+    try {
+      const task = await jobs.start(
+        { command: "sleep 10", evaluation: true, wait: 0, timeout: 0.1 },
+        root,
+      );
+      const result = await jobs.get(task.job_id, 5);
+      expect(result.status).toBe("timed_out");
+      expect(methods).toContain("finish_evaluation");
+      expect(args[methods.indexOf("finish_evaluation")]!.error).toBe(
+        "timeout:0.1",
+      );
+    } finally {
+      await jobs.close();
+    }
+  });
+});
+describe("formal-experiment executor", () => {
   it("runs the formal experiment from the current worktree directory after checking it exists", async () => {
     const { root, operations, methods } = fixture();
     const build = join(root, "build");
@@ -257,7 +381,7 @@ describe("ordinary bash with durable full-experiment registration", () => {
     await expect(
       operations.exec("printf never", root, { onData() {} }),
     ).rejects.toThrow("filesystem capacity");
-    expect(methods).toEqual(["begin_evaluation"]);
+    expect(methods).toEqual(["begin_evaluation", "cancel_evaluation_request"]);
   });
 
   it("warns about missing and extra directories but starts the SQLite-assigned run in a precreated directory", async () => {
@@ -297,7 +421,6 @@ describe("ordinary bash with durable full-experiment registration", () => {
     expect(log).toContain("[warning]");
     expect(log).toContain("measured");
     expect(text).toContain(log);
-    expect(text).toContain("the next formal call allocates run-4");
     expect(existsSync(join(root, "evo-worker", "run-1"))).toBe(false);
     expect(existsSync(join(root, "evo-worker", "run-99"))).toBe(true);
   });
@@ -337,57 +460,37 @@ describe("ordinary bash with durable full-experiment registration", () => {
     expect(existsSync(evaluation.output_directory)).toBe(false);
   });
 
-  it("keeps the evaluation declaration local to each native bash tool invocation", async () => {
+  it("only declared background experiments register evidence; ordinary tasks stay ordinary", async () => {
     vi.stubEnv("LC_ALL", "C");
-    const { bash, methods, args, evaluation } = fixture();
-    // The run directory reaches the evaluator only through the Worker's own
-    // command line; the runtime injects no output-directory variable.
+    const { jobs, root, methods, args, evaluation } = backgroundFixture();
     const formalCommand =
       'sleep 0.05; printf "%s" "${EVORESEARCH_OUTPUT_DIR-unset}"; test -d ' +
       JSON.stringify(evaluation.output_directory);
-    const [formal, ordinary] = await Promise.all([
-      bash.execute(
-        "formal",
-        { command: formalCommand, evaluation: true },
-        undefined,
-        undefined,
-        undefined!,
-      ),
-      bash.execute(
-        "ordinary",
-        { command: 'sleep 0.1; printf "%s" ordinary' },
-        undefined,
-        undefined,
-        undefined!,
-      ),
-    ]);
-    expect(formal.content).toEqual([
-      { type: "text", text: expect.stringContaining("unset") },
-    ]);
-    expect(JSON.stringify(formal.content)).toContain(
-      "the next formal call allocates run-2",
-    );
-    expect(ordinary.content).toEqual([{ type: "text", text: "ordinary" }]);
-    expect(methods).toEqual([
-      "begin_evaluation",
-      "evaluation_process",
-      "finish_evaluation",
-    ]);
-    expect(args[0]).toMatchObject({ command: formalCommand });
-    const explicitOrdinary = await bash.execute(
-      "explicit-false",
-      {
-        command: "printf experiment",
-        evaluation: false,
-      },
-      undefined,
-      undefined,
-      undefined!,
-    );
-    expect(explicitOrdinary.content).toEqual([
-      { type: "text", text: "experiment" },
-    ]);
-    expect(methods).toHaveLength(3);
+    try {
+      const [formal, ordinary] = await Promise.all([
+        jobs.start(
+          { command: formalCommand, evaluation: true, wait: null },
+          root,
+        ),
+        jobs.start(
+          { command: 'sleep 0.1; printf "%s" ordinary', wait: null },
+          root,
+        ),
+      ]);
+      expect(formal.status).toBe("succeeded");
+      expect(readFileSync(formal.log!, "utf8")).toBe("unset");
+      expect(ordinary.status).toBe("succeeded");
+      expect(ordinary.evaluation).toBeUndefined();
+      expect(readFileSync(ordinary.log!, "utf8")).toBe("ordinary");
+      expect(methods).toEqual([
+        "begin_evaluation",
+        "evaluation_process",
+        "finish_evaluation",
+      ]);
+      expect(args[0]).toMatchObject({ command: formalCommand });
+    } finally {
+      await jobs.close();
+    }
   });
 
   it("closes the execution log even when fsync fails", async () => {
@@ -432,7 +535,6 @@ describe("ordinary bash with durable full-experiment registration", () => {
     });
     expect(result.exitCode).toBe(0);
     expect(text).toContain("result");
-    expect(text).toContain("the next formal call allocates run-2");
     expect(readFileSync(evaluation.log_path, "utf8")).toBe("result");
     expect(methods).toEqual([
       "begin_evaluation",

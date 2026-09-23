@@ -106,7 +106,14 @@ export class Supervisor {
       this.stopReason = reason;
     this.closing = true;
     this.stopDeadline = Math.min(this.stopDeadline, Date.now() + timeoutMs);
-    for (const role of this.roles.values()) role.controller.abort();
+    for (const role of this.roles.values())
+      role.controller.abort(
+        new Error(
+          this.stopReason === "user_stop"
+            ? "Research stopped by user."
+            : "Owning Pi runtime is shutting down.",
+        ),
+      );
     if (!this.guardClosing && this.guard)
       this.guardClosing = this.guard
         .close()

@@ -66,7 +66,7 @@ LLMScheduler 覆盖三个角色、摘要请求和 pi-subagents 经受管理 Pi p
 
 例如两项 Research 都设置上限 4，它们可以各有 4 个活动请求。即使共用用户级 SQLite，也不存在一个总额度 4。
 
-第三方插件直接使用其他 SDK/HTTP 调模型，不会自动进入该调度器。长 shell 的超时由进程管理负责；正式实验同时受到 `bash.timeout` 和任务 `evaluation_timeout_seconds` 限制，取较小值，执行开始后才计时。
+第三方插件直接使用其他 SDK/HTTP 调模型，不会自动进入该调度器。长 shell 的超时由进程管理负责；正式实验同时受到 `background_bash.timeout` 和任务 `evaluation_timeout_seconds` 限制，取较小值，执行开始后才计时。
 
 ## 配置在新建研究时固定
 

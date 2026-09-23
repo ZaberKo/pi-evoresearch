@@ -265,8 +265,12 @@ describe("Pi host integration", () => {
         string,
         Omit<RegisteredCommand, "name" | "sourceInfo">
       >(),
-      events: string[] = [];
+      events: string[] = [],
+      tools: string[] = [];
     host({
+      registerTool(tool: ToolDefinition) {
+        tools.push(tool.name);
+      },
       registerCommand: (
         name: string,
         command: Omit<RegisteredCommand, "name" | "sourceInfo">,
@@ -274,6 +278,7 @@ describe("Pi host integration", () => {
       on: (name: string) => events.push(name),
     } as unknown as ExtensionAPI);
     expect([...commands.keys()]).toEqual(["evoresearch"]);
+    expect(tools).toEqual(["background_bash", "bash_job"]);
     expect(events).not.toContain("input");
     expect(commands.get("evoresearch")!.getArgumentCompletions!("sta")).toEqual(
       [{ value: "start", label: "start" }],
@@ -338,6 +343,7 @@ describe("Pi host integration", () => {
       .spyOn(embedded, "shutdownOwnedResearches")
       .mockResolvedValue(undefined);
     host({
+      registerTool() {},
       registerCommand() {},
       on: (
         name: string,

@@ -1,5 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import type { GuardRequest, GuardResponse } from "./process-guard.js";
+import {
+  ProcessGuard,
+  type GuardedChild,
+  type GuardRequest,
+  type GuardResponse,
+} from "./process-guard.js";
 import { inspectProcessGroup, terminateProcessTree } from "./process-group.js";
 import { protectWindowsProcessTree } from "./windows-job.js";
 
@@ -8,8 +13,10 @@ if (!process.send)
 
 // Complete registration before installing the spawn listener. The Node helper
 // has not started any experiment yet, so descendants cannot escape a late attach.
+const commandOwner = process.argv.includes("--command-owner");
+let windowsJob: ReturnType<typeof protectWindowsProcessTree>;
 try {
-  protectWindowsProcessTree();
+  windowsJob = protectWindowsProcessTree();
 } catch (error) {
   if (process.connected)
     process.send(
@@ -23,13 +30,36 @@ try {
     );
 }
 
-const children = new Map<number, ChildProcess>();
+process.send?.(
+  { type: "protection", enabled: !!windowsJob } satisfies GuardResponse,
+  () => {},
+);
+const children = new Map<number, ChildProcess | GuardedChild>();
+const commandOwners = new WeakMap<ChildProcess | GuardedChild, ProcessGuard>();
 let shuttingDown = false;
 let pendingSends = 0;
 let shutdownTimer: ReturnType<typeof setTimeout> | undefined;
 
-function killGroup(child: ChildProcess, signal: NodeJS.Signals = "SIGKILL") {
-  if (child.pid) terminateProcessTree(child.pid, signal);
+function killGroup(
+  child: ChildProcess | GuardedChild,
+  signal: NodeJS.Signals = "SIGKILL",
+) {
+  const owner = commandOwners.get(child);
+  const killing = owner
+    ? owner.close()
+    : child.pid
+      ? terminateProcessTree(child.pid, signal)
+      : Promise.resolve();
+  void killing.catch((error) => {
+    const id = [...children].find(([, entry]) => entry === child)?.[0];
+    if (id !== undefined)
+      send({
+        type: "error",
+        id,
+        message: String(error),
+        code: "PROCESS_TERMINATION_FAILED",
+      });
+  });
 }
 function send(message: GuardResponse) {
   if (!process.connected) return;
@@ -58,10 +88,13 @@ function shutdown() {
     child.stdout?.resume();
     child.stderr?.resume();
   }
-  shutdownTimer = setTimeout(() => {
-    for (const child of children.values()) killGroup(child);
-    process.exit(1);
-  }, 2000);
+  shutdownTimer = setTimeout(
+    () => {
+      for (const child of children.values()) killGroup(child);
+      process.exit(1);
+    },
+    process.platform === "win32" && !commandOwner ? 5000 : 2000,
+  );
   finishShutdown();
 }
 process.on("disconnect", shutdown);
@@ -97,13 +130,22 @@ process.on("message", (message: GuardRequest) => {
   try {
     // No IPC fd reaches the experiment. Closing the owner connection can therefore
     // be detected even if experiments keep running after the owner's death.
-    const child = spawn(message.command, message.args, {
-      cwd: message.options.cwd,
-      env: message.options.env,
-      detached: process.platform !== "win32",
-      windowsHide: true,
-      stdio: [message.options.stdio?.[0] ?? "ignore", "pipe", "pipe"],
-    });
+    // Each Windows command gets an owner which joins its Job before spawning.
+    // This removes the race of assigning an already-running command to a Job.
+    const owner =
+      process.platform === "win32" && !commandOwner
+        ? new ProcessGuard({ commandOwner: true })
+        : undefined;
+    const child = owner
+      ? owner.spawn(message.command, message.args, message.options)
+      : spawn(message.command, message.args, {
+          cwd: message.options.cwd,
+          env: message.options.env,
+          detached: process.platform !== "win32",
+          windowsHide: true,
+          stdio: [message.options.stdio?.[0] ?? "ignore", "pipe", "pipe"],
+        });
+    if (owner) commandOwners.set(child, owner);
     // Registration is synchronous with spawn, before a queued disconnect can run.
     children.set(message.id, child);
     child.stdin?.on("error", () => {});
@@ -124,7 +166,12 @@ process.on("message", (message: GuardRequest) => {
       });
     }
     child.on("error", (error) =>
-      send({ type: "error", id: message.id, message: error.message }),
+      send({
+        type: "error",
+        id: message.id,
+        message: error.message,
+        code: (error as NodeJS.ErrnoException).code,
+      }),
     );
     child.on("close", (code, signal) => {
       void (async () => {
@@ -145,10 +192,25 @@ process.on("message", (message: GuardRequest) => {
           }
           await new Promise((resolve) => setTimeout(resolve, 25));
         }
+        // A Windows command owner itself is the one remaining active process.
+        // Keep tracking redirected descendants even after the shell has exited.
+        if (commandOwner && windowsJob) {
+          while (windowsJob.activeProcesses() > 1)
+            await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        if (owner) await owner.close();
         children.delete(message.id);
         send({ type: "close", id: message.id, code, signal });
         finishShutdown();
-      })().catch(() => shutdown());
+      })().catch((error) => {
+        send({
+          type: "error",
+          id: message.id,
+          message: String(error),
+          code: "PROCESS_EXIT_UNCONFIRMED",
+        });
+        shutdown();
+      });
     });
   } catch (error) {
     send({ type: "error", id: message.id, message: String(error) });

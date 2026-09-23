@@ -422,6 +422,10 @@ it("rejects a report commit whose code changed after the evaluated candidate was
       encoding: "utf8",
     }).trim();
   const reportPath = experimentRelativePath(f.worker) + "/report.md";
+  await writeFile(
+    join(f.worker.worktree_path, ".gitignore"),
+    "/.evoresearch/\n",
+  );
   await mkdir(
     join(f.worker.worktree_path, experimentRelativePath(f.worker), "run-1"),
     {

@@ -13,13 +13,14 @@ import { processIdentity, sleep } from "../src/util.js";
 const exec = promisify(execFile);
 const rootPath = resolve(".");
 it.each([
-  { followPi: false, interrupt: false, refresh: false },
-  { followPi: true, interrupt: false, refresh: false },
-  { followPi: false, interrupt: true, refresh: false },
-  { followPi: false, interrupt: false, refresh: true },
+  { followPi: false, interrupt: false, refresh: false, background: false },
+  { followPi: true, interrupt: false, refresh: false, background: false },
+  { followPi: false, interrupt: true, refresh: false, background: false },
+  { followPi: false, interrupt: false, refresh: true, background: false },
+  { followPi: false, interrupt: false, refresh: false, background: true },
 ])(
-  "runs real research with guarded shells (defaults=$followPi, interrupted=$interrupt, refresh=$refresh)",
-  async ({ followPi, interrupt, refresh }) => {
+  "runs real research with guarded shells (defaults=$followPi, interrupted=$interrupt, refresh=$refresh, background=$background)",
+  async ({ followPi, interrupt, refresh, background }) => {
     const root = await mkdtemp(join(tmpdir(), "evoresearch-e2e-")),
       repo = join(root, "project"),
       agentDir = join(root, "agent");
@@ -57,17 +58,23 @@ export default function(pi){
    return call('launch_worker',{parent_worker_id:rows.find(w=>w.status==='completed')?.worker_id??null,description:'Reproduce the prepared baseline result',assignment:'# Keep the fixed model\\n\\n## Proposal\\nPreserve the prepared model and execute the declared evaluation to establish reproducible evidence.'});
   }
   if(role==='reviewer'){
+   if(${background}){
+    if(step++===0)return call('background_bash',{command:'sleep 0.5; git diff --stat',wait:0,description:'Inspect implementation diff'});
+    if(!JSON.stringify(context.messages).includes('Background tasks finished'))return fauxAssistantMessage('Waiting for background inspection.');
+    return fauxAssistantMessage('# Findings\\n\\nBackground inspection finished; the implementation matches the proposal.');
+   }
    if(step++===0)return call('read',{path:'model.py'});
    return fauxAssistantMessage('# Findings\\n\\nThe committed model faithfully implements this fixed baseline assignment; evidence: model.py.');
   }
   const w=rows.find(w=>w.worker_id===workerId);if(!w)throw new Error('Fixture role identity missing: '+JSON.stringify({role,workerId,prompt:getCurrentSystemPrompt(context.messages)}));const record=w.experiment_path;
   if(getCurrentTools(context.messages)?.some(t=>['get_worker','list_completed_workers','get_result_frontier'].includes(t.name)))throw new Error('Worker received population queries');
   const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError && !(last.toolName==='complete_worker' && JSON.stringify(last).includes('primary.loss must equal the mean 0.5; received 9')))throw new Error('Unexpected worker tool failure '+JSON.stringify(last));
+  if(${background} && step===4 && !JSON.stringify(context.messages).includes('Background tasks finished'))return fauxAssistantMessage('Waiting for background evaluation.');
   switch(step++){
    case 0:return call('bash',{command:'echo \"# implementation reviewed before commit\" >> model.py'});
    case 1:return call('request_review',{});
    case 2:return call('bash',{command:'git add model.py '+record+'/assignment.md && git commit -m implementation'});
-   case 3:return call('bash',{command:'python3 model.py --output-dir '+record+'/run-1',evaluation:true});
+   case 3:return call('background_bash',{command:'python3 model.py --output-dir '+record+'/run-1',evaluation:true,wait:${background}?0:null,description:'Measure proposal'});
    case 4:return call('write',{path:record+'/result.json',content:JSON.stringify({primary:{loss:9},auxiliary:{note:"observed"},selected_runs:[1]})});
    case 5:return call('bash',{command:'git add '+record+' && git commit -m results'});
    case 6:return call('complete_worker',{report:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+'/run-1/metrics.json. A future assignment could test a different model.'});
@@ -357,6 +364,16 @@ Write metrics.json into the output directory using primary and auxiliary objects
       }
       expect(workers[1]?.parent_worker_id).toBe(workers[0]?.worker_id);
       expect(store.evaluations(researchId)).toHaveLength(2);
+      if (background) {
+        for (const worker of workers) {
+          const log = await readFile(worker.session!.file_path, "utf8");
+          expect(log).toContain("Waiting for background evaluation.");
+          expect(log).toContain("evoresearch-background-jobs");
+          expect(log).toContain("succeeded");
+        }
+        for (const review of store.reviews(researchId))
+          expect(review.feedback).toContain("Background inspection finished");
+      }
       expect(store.getResearch(researchId).status).toBe("paused");
       expect(store.getResearch(researchId).researcher_refresh_count).toBe(
         supervisor.researcher_refresh_count + (refresh ? 1 : 0),

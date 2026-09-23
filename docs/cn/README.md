@@ -12,6 +12,7 @@ pi-evoresearch 在 Pi 内运行种群式研究：Researcher 选择研究方向�
 | 三个 Agent 谁调用谁，哪些步骤并行、哪些等待                | [架构与角色协作](ARCHITECTURE.md)   |
 | 每个 Agent 的上下文与通知文字，compact 和 refresh 如何工作 | [上下文构成与压缩](CONTEXT.md)      |
 | 框架增加了哪些 tool call，参数和返回值是什么               | [Agent 工具参考](TOOLS.md)          |
+| 如何运行、查看和停止后台命令，完成后如何通知 Agent | [后台 Shell 任务](BACKGROUND.md) |
 | `/evoresearch` 与 Researcher `/compact` 怎么用             | [人工命令参考](COMMANDS.md)         |
 | research.md、spec、metrics、result 各自写什么              | [任务与测量约定](TASKS.md)          |
 | SQLite 有哪些表，Research/Worker 存什么，如何记录历史      | [数据库设计](DATABASE.md)           |

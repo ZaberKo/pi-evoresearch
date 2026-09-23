@@ -12,7 +12,8 @@
 | `refresh_researcher`             | 可用       | —      | —        | —                             |
 | `request_review`                 | —          | 可用   | —        | —                             |
 | `complete_worker`                | —          | 可用   | —        | —                             |
-| `bash` 的 `evaluation:true` 扩展 | —          | 可用   | —        | —                             |
+| `background_bash` / `bash_job` | 可用 | 可用 | 只读检查 | 不额外注入 |
+| `background_bash` 的 `evaluation:true` | — | 可用 | — | — |
 | `list_completed_workers`         | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
 | `get_worker`                     | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
 | `get_result_frontier`            | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
@@ -65,7 +66,7 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 { "handoff_path": "researcher_handoff.md" }
 ```
 
-路径相对于 Research 目录。调用前需结束本 Researcher 的辅助任务并完成结果交付。旧 Researcher 在当前完整工具批次后停止，新会话总结全部旧保留上下文，不继承旧对话尾部；summary 包含研究讨论摘要，并附文件引用和 SQLite 的在途 Worker 简表。其中 handoff 只保留路径和读取说明，不注入正文。Worker 和 Reviewer 继续运行，未交付通知留在 inbox。详见 [refresh](CONTEXT.md#refresh新会话只继承-summary)。
+路径相对于 Research 目录。调用前需结束本 Researcher 的辅助任务并完成结果交付，并结束或停止其后台 Shell 任务。旧 Researcher 在当前完整工具批次后停止，新会话总结全部旧保留上下文，不继承旧对话尾部；summary 包含研究讨论摘要，并附文件引用和 SQLite 的在途 Worker 简表。其中 handoff 只保留路径和读取说明，不注入正文。Worker 和 Reviewer 继续运行，未交付通知留在 inbox。详见 [refresh](CONTEXT.md#refresh新会话只继承-summary)。
 
 ## request_review
 
@@ -81,11 +82,11 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 
 启动 Reviewer 前会检查 Worker 根目录的 `.gitignore` 是普通文件，且其规则仍忽略整个 `.evoresearch/` 目录；缺失、删除或否定规则会直接返回错误给 Worker，不启动 Reviewer。修复后可重新调用。
 
-以下仍会返回错误：辅助任务未交付、已有审查/实验在进行、派发会话无法形成完整边界、Reviewer 运行失败、反馈为空、工作区在审查期间变化。最后一项用于确保反馈绑定的是实际检查的代码。修正问题后可重新调用。
+以下仍会返回错误：辅助任务未交付、后台 Shell 任务未结束、已有审查/实验在进行、派发会话无法形成完整边界、Reviewer 运行失败、反馈为空、工作区在审查期间变化。最后一项用于确保反馈绑定的是实际检查的代码。修正问题后可重新调用。
 
-## bash：新增 evaluation 参数
+## 正式实验：background_bash 的 evaluation 参数
 
-本框架复用 Pi Bash 工具，为 Worker 增加可选布尔参数 `evaluation`：
+正式实验只通过 Worker 的 `background_bash` 工具声明 `evaluation: true`。普通 `bash` 使用原生参数，仅用于普通命令，不提供实验入口。以下为 `background_bash` 的调用参数：
 
 ```json
 {
@@ -107,9 +108,38 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 4. 在 command 执行前创建分配的目录和 `execution.log`。若目标目录已存在则报错保留证据，不覆盖；该次登记的编号仍保留。
 5. 执行 Worker 给出的命令，结束后读取该目录的 `metrics.json`，记录退出状态和测量。
 
-Worker 必须自己把正确目录传给 evaluator；程序不改写 command、不推断输出参数，也不自动分配 GPU。Worker 根据自身先前工具结果和目录判断下次编号；每次正式 Bash 都在输出中报告已分配编号、目录和下次编号，失败也保留编号。SQLite 在目录不一致时仍是权威来源，不再要求 Worker 调用查询工具。评估脚本必须接受已存在的输出目录。
+Worker 必须自己把正确目录传给 evaluator；程序不改写 command、不推断输出参数，也不自动分配 GPU。Worker 根据自身先前工具结果和目录判断下次编号；获得执行名额后，工具结果和完成通知包含已分配编号和目录，失败也保留编号。SQLite 在目录不一致时仍是权威来源，不再要求 Worker 调用查询工具。评估脚本必须接受已存在的输出目录。
 
-执行超时从命令实际开始算，不包含排队。取消运行先清理托管进程，再释放名额；状态未知的进程仍占名额。工具返回沿用 Bash 的文本输出/截断行为，完整记录可按工具提供的路径读取。失败 run 不会自动关闭 Worker。
+执行超时从命令实际开始算，不包含排队。取消运行先清理托管进程，再释放名额；状态未知的进程仍占名额。工具返回状态和日志路径，不返回日志正文；等待行为与普通后台命令一致，需要一直等待时使用 `wait: null`。失败 run 不会自动关闭 Worker。
+
+## background_bash 与 bash_job
+
+后台执行只新增这两个工具，不覆盖原来的 `bash`。普通 Pi 会话随插件自动注册，正式 Researcher、Worker、Reviewer 在创建时自动加载同一套实现；辅助 Subagent 不额外注入，不能假定它继承父会话的全部工具。
+
+用法写在模型可见的工具描述和参数 schema 中，三个正式角色的提示词另有职责说明。Agent 不必先阅读外部文档才能使用。
+
+```js
+background_bash({ command: "python -u analyze.py", description: "分析数据分布", wait: 3 })
+bash_job({ action: "list" })
+bash_job({ action: "get", job_id: "job_abcdefghijkl", wait: 10 })
+bash_job({ action: "stop", job_id: "job_abcdefghijkl" })
+```
+
+| 参数或行为 | 说明 |
+| --- | --- |
+| `description` | 可选的简短用途说明，用于任务展示 |
+| `background_bash.wait` | 默认 3 秒，非负有限数或 null（一直等待结束），无固定秒数上限；到期只返回，原命令继续运行 |
+| `timeout` | 可选的实际执行秒数上限；省略时不额外限时，转入后台不会重置 |
+| `bash_job` | `list` 返回带字段名的任务短块和日志位置；`get` 再补完整命令、时间和结果；`stop` 明确返回已停止、仍在停止或原本已结束。均为文字，任务归属当前会话 |
+| `get.wait` | 默认 0 秒，非负有限数或 null（一直等待结束），无固定秒数上限；等待不会重新运行或停止命令 |
+| 日志读取 | 工具返回与完成通知只提供状态、必要错误原因和日志路径，不附日志正文；Agent 用 `read` 分段读取、`grep` 搜索或在权限允许时用普通 `bash` 筛选 |
+| 完成通知 | Agent 可继续工作或结束本轮等待；结果准备好后自动交付，已直接返回的最终状态不再重复通知，确认送达不要求读取日志 |
+
+`get` 查到失败任务仍然属于查询成功，失败状态保留在任务信息中；参数或任务标识错误才是查询失败。`include_finished: true` 展示最近 20 个已结束任务并提示被省略的历史数量。
+
+默认等待完成通知，不为最终结果反复查询；只有要中途检查日志、决定继续或停止时才使用 get 的正数 wait。没有周期性进度通知。
+
+正式 Worker 还可声明 `evaluation:true`，完成包含指标校验与数据库收尾。正式实验排队、运行和收尾期间 Worker 用 read/grep 读取日志；bash、background_bash、subagent 被禁用，确认实验停止或结束后才能修改实现。Reviewer 仍只用于只读、低成本检查。简化流程图、完整参数和生命周期见 [后台 Shell 任务](BACKGROUND.md#完成通知)。
 
 ## complete_worker
 
@@ -117,7 +147,7 @@ Worker 必须自己把正确目录传给 evaluator；程序不改写 command、�
 { "report": "# 实验报告\n\n实现、测量、选中运行、证据路径和结论……" }
 ```
 
-`report` 是非空 Markdown 全文，最多 200000 字符。调用前 Worker 应完成实验，提交 `result.json`、运行指标和相应实现；辅助任务必须已交付。报告内容由程序写入并提交到 `evo-<worker-id>/report.md`。
+`report` 是非空 Markdown 全文，最多 200000 字符。调用前 Worker 应完成实验，提交 `result.json`、运行指标和相应实现；辅助任务必须已交付，后台 Shell 任务必须已结束或停止。报告内容由程序写入并提交到 `evo-<worker-id>/report.md`。
 
 程序核对 Schema、原始测量与已提交测量、最终代码、成功运行选择完整性和均值；不检查审查“通过”字段，也不重新执行实验。成功返回以下完成记录：
 

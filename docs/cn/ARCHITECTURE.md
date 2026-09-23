@@ -38,11 +38,12 @@ sequenceDiagram
     V-->>S: 最终 Markdown 反馈
     S-->>W: request_review 返回反馈原文
     Note over W: 根据反馈修复，必要时再次请求审查
-    W->>S: bash(command, evaluation=true)
+    W->>S: background_bash(command, evaluation=true)
+    S-->>W: 短等待未完成时返回任务 ID 和当前状态
     S->>S: 等待实验名额，登记 run 并创建目录
     S->>E: 执行命令
     E-->>S: 退出状态、metrics.json、日志
-    S-->>W: Bash 工具返回
+    S-->>W: 完成通知，或等待中的工具返回最终状态
     W->>S: complete_worker(report)
     S->>S: 校验结果，写入并提交 report.md
     S-->>W: 完成记录
@@ -57,7 +58,8 @@ sequenceDiagram
 | ------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------- |
 | `launch_worker`           | proposal 已接受并登记                            | 不等 Worker 完成；Researcher 可以继续派发和研究                                 |
 | `request_review`          | Reviewer 已结束，反馈已经可用                    | Worker 在该工具调用中等待                                                       |
-| `bash({evaluation:true})` | 排队与命令执行结束，运行结果已经登记或已返回错误 | Worker 在同一次工具调用中等待                                                   |
+| `background_bash` | 短等待到期或任务已结束 | 返回任务标识后继续执行，完成结果通过通知交付；正式实验包含数据库收尾 |
+| `background_bash({evaluation:true})` | 返回当前状态；最终完成包含实验校验和记录 | 未完成时后台继续，完成通知唤醒 Worker；也可设置 wait:null 等待最终结果 |
 | `complete_worker`         | 结果已登记，报告已写入并提交                     | 等待校验和提交；当前工具批次结束后停止模型生成，由 runner 保存会话、关闭 Worker |
 | `refresh_researcher`      | handoff 文件已写入、刷新请求已接受               | 不等 Worker；旧 Researcher 在当前工具批次结束后收尾                             |
 
@@ -116,3 +118,5 @@ Research 的 `running/pausing/paused` 控制新 proposal 是否继续接受，�
 | [store](../../src/store/index.ts)、[llm](../../src/llm/index.ts)                             | SQLite、历史、模型请求调度                            |
 | [shell](../../src/runner/shell.ts)、[ProcessGuard](../../src/resources/process-guard.ts)     | 正式实验执行与进程看护                                |
 | [host](../../src/host.ts)、[server](../../src/server/index.ts)、[web](../../web/src/App.tsx) | Pi 入口、TUI、本地网页                                |
+
+后台命令与角色等待、退出的配合见 [后台 Shell 任务](BACKGROUND.md)。任务管理仍在本插件内；进程执行与通知是共享模块，没有新增独立安装包。
