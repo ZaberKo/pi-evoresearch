@@ -254,6 +254,43 @@ it("rejects untracked files, including ignored evidence, while permitting ignore
   await expect(checkBaseline(f.task)).resolves.toBeTruthy();
 });
 
+it("requires the committed gitignore to hide research state", async () => {
+  const f = await fixture();
+  await writeFile(join(f.repo, ".gitignore"), "data.txt\ncache/\n*.bin\n");
+  await f.commit();
+  await expect(checkTask(f.taskPath)).rejects.toThrow(
+    /does not ignore \/\.evoresearch\//,
+  );
+  await writeFile(
+    join(f.repo, ".gitignore"),
+    "data.txt\ncache/\n*.bin\n/.evoresearch/\n!/.evoresearch/\n",
+  );
+  await f.commit();
+  await expect(checkTask(f.taskPath)).rejects.toThrow(
+    /does not ignore \/\.evoresearch\//,
+  );
+  await writeFile(
+    join(f.repo, ".gitignore"),
+    "data.txt\ncache/\n*.bin\n/.evoresearch/\n",
+  );
+  await f.commit();
+  await expect(checkTask(f.taskPath)).resolves.toBeTruthy();
+});
+
+it.skipIf(process.platform === "win32")(
+  "rejects a committed symlink even when its target text looks like an ignore rule",
+  async () => {
+    const f = await fixture();
+    await rm(join(f.repo, ".gitignore"));
+    await symlink("/.evoresearch/", join(f.repo, ".gitignore"));
+    await git(f.repo, ["add", "--", ".gitignore"]);
+    await git(f.repo, ["commit", "-qm", "symlinked ignore"]);
+    await expect(
+      tooling.checkTooling(f.repo, await head(f.repo)),
+    ).rejects.toThrow(/does not ignore/);
+  },
+);
+
 it("requires committed Git LFS patterns for experiment artifacts", async () => {
   const f = await fixture();
   await writeFile(join(f.repo, ".gitattributes"), "*.md text\n");

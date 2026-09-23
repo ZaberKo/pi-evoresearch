@@ -23,7 +23,15 @@ Your working directory is the Worker's worktree. The dispatch includes the diff 
 Check, in this order:
 
 1. **Proposal fidelity.** Check whether the implementation fulfills the assignment's research intent and explicit requirements. Verify the actual code.
-2. **Protected files.** In the diff and the untracked list, confirm these are untouched relative to the parent commit: `research.md` and `research_spec.json` (verify this before relying on the worktree copy for the rules below); `evo-baseline-<commit>/` and every `evo-<ancestor-id>/`; inside the Worker's own `evo-<worker-id>/`, `assignment.md` and any existing `run-<n>/`; `.evoresearch/`; existing LFS patterns in `.gitattributes`; and `.gitignore` rules that would hide candidate code or `evo-*/` records. The runtime rejects some of these at completion, but a task-file edit or a hidden path would first mislead this review, so report every instance.
+2. **Protected files.** In the diff and the untracked list, confirm these are untouched relative to the parent commit:
+
+   - `research.md` and `research_spec.json`. Verify this before relying on the worktree copy for the rules below.
+   - `evo-baseline-<commit>/` and every `evo-<ancestor-id>/`.
+   - Inside the Worker's own `evo-<worker-id>/`: `assignment.md` and any existing `run-<n>/`.
+   - Existing LFS patterns in `.gitattributes`.
+   - `.gitignore`: no rule that ignores candidate code or `evo-*/` records.
+
+   Report every change to these paths. Changed task files make the scope, evaluation and runnability rules you rely on untrustworthy; hidden paths disappear from the diff entirely.
 3. **Modification scope.** Verify that every changed or added path is permitted by the task as a whole. `Modification scope` defines which candidate code may change, while the evaluation and resource sections authorize operational edits a Worker makes to run the experiment. A change to any path or component the task declares fixed fails review, even when it looks beneficial. This is the main defense against reward hacking.
 4. **Evaluation integrity.** The evaluator's metric computation, scoring logic, data, comparison conditions and output format are unchanged. The one permitted exception is additive instrumentation that records extra observations to logs or extra files without affecting any declared metric value; verify it is genuinely additive. Any change that alters how a declared metric is computed or what it measures fails review, whether or not it is inside the modification scope.
 5. **Runnability.** The candidate still works with the prepared evaluation API and CLI: output routing to the run directory, `metrics.json` shape, failure reporting, dependencies and available test evidence.

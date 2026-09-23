@@ -129,6 +129,7 @@ function database(root: string) {
 import { execFileSync } from "node:child_process";
 import {
   createWorktree,
+  researchStateIgnored,
   validateCandidate,
   committedRecord,
   safePath,
@@ -164,6 +165,23 @@ async function preparedWorker() {
   git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
   return { root, repo, s, w };
 }
+
+describe("root research-state ignore rules", () => {
+  it.each([
+    ["/.evoresearch/\n", true],
+    [".evoresearch/\n", true],
+    ["# state\r\n/.evoresearch/  \r\n", true],
+    ["", false],
+    ["# /.evoresearch/\n", false],
+    ["/.evoresearch/researches/\n", false],
+    ["/.evoresearch/*\n", false],
+    ["/.evoresearch/\n!/.evoresearch/\n", false],
+    ["/.evoresearch/\n!/.evoresearch/\n/.evoresearch/researches/\n", false],
+    ["/.EVORESEARCH/\n", false],
+  ])("checks the directory itself for %j", (rules, expected) => {
+    expect(researchStateIgnored(rules)).toBe(expected);
+  });
+});
 
 describe("Git identity and permission boundaries", () => {
   it.skipIf(process.platform === "win32")(
@@ -230,6 +248,28 @@ describe("Git identity and permission boundaries", () => {
       "commit",
     );
   });
+  it("rejects a worktree whose gitignore no longer hides research state", async () => {
+    const { s, w } = await preparedWorker();
+    await writeFile(join(w.worktree_path, ".gitignore"), "src/ignored.js\n");
+    await expect(validateCandidate(researchTask(s), w, true)).rejects.toThrow(
+      /must ignore \/\.evoresearch\//,
+    );
+  });
+  it.skipIf(process.platform === "win32")(
+    "rejects a symlinked worktree gitignore",
+    async () => {
+      const { s, w } = await preparedWorker();
+      await writeFile(
+        join(w.worktree_path, "ignore-rules"),
+        "/.evoresearch/\n",
+      );
+      await rm(join(w.worktree_path, ".gitignore"));
+      await symlink("ignore-rules", join(w.worktree_path, ".gitignore"));
+      await expect(validateCandidate(researchTask(s), w, true)).rejects.toThrow(
+        /regular file/,
+      );
+    },
+  );
   it("treats .gitignore'd files as non-candidate content and protects ancestor records", async () => {
     const { s, w } = await preparedWorker();
     await writeFile(join(w.worktree_path, "src/ignored.js"), "cache output");

@@ -79,6 +79,8 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 
 工具返回 Reviewer 最终 Markdown **原文字符串**，不是带 verdict 的对象。没有 `submit_review` 工具，也没有程序化“通过/修复/需要决策”字段。Worker 根据反馈修复或再次请求审查；程序不根据反馈措辞禁止实验或关闭 Worker。
 
+启动 Reviewer 前会检查 Worker 根目录的 `.gitignore` 是普通文件，且其规则仍忽略整个 `.evoresearch/` 目录；缺失、删除或否定规则会直接返回错误给 Worker，不启动 Reviewer。修复后可重新调用。
+
 以下仍会返回错误：辅助任务未交付、已有审查/实验在进行、派发会话无法形成完整边界、Reviewer 运行失败、反馈为空、工作区在审查期间变化。最后一项用于确保反馈绑定的是实际检查的代码。修正问题后可重新调用。
 
 ## bash：新增 evaluation 参数

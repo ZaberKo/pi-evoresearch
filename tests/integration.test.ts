@@ -108,6 +108,7 @@ export default function(pi){
       join(repo, ".gitattributes"),
       "*.ckpt filter=lfs diff=lfs merge=lfs -text\n",
     );
+    await writeFile(join(repo, ".gitignore"), "/.evoresearch/\n");
     const git = (...args: string[]) => exec("git", ["-C", repo, ...args]);
     await git("init", "--quiet");
     await git("config", "user.email", "test@example.invalid");

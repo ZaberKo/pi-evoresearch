@@ -131,7 +131,7 @@ Windows 自动尝试 Job Object：ProcessGuard 在接受命令前把自身加入
 
 ## 清理与备份
 
-`.evoresearch/` 加入仓库的 Git exclude；项目递归扫描、测试和构建也应排除它。默认保留所有 worktree，目前没有自动归档或垃圾回收命令。
+准备好的项目在已提交的 `.gitignore` 中写入 `/.evoresearch/`。`/evoresearch check` 用 baseline 提交里的这份文件确认该目录被忽略；`request_review()` 再检查 Worker 工作区里的 `.gitignore` 仍忽略它。校验直接用 `ignore` 库解释根目录 `.gitignore` 的内容，检查 `.evoresearch/` 目录本身，不创建临时仓库，也不读取或修改 `.git/info/exclude`、全局忽略规则或 Git 模板。项目递归扫描、测试和构建也应排除它。默认保留所有 worktree，目前没有自动归档或垃圾回收命令。
 
 清理前确认没有活动进程、保存被引用的非 Git 文件，并用 Git worktree 命令管理检出目录。历史证据仍需要 Git 对象和 LFS 内容；对话仍需要原生会话文件。删除 worktree 后，读取依赖该路径的证据或查询当前 HEAD 也会受影响。
 

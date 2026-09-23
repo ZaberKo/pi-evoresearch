@@ -53,6 +53,7 @@ it.each(
       join(project, ".gitattributes"),
       "*.bin filter=lfs diff=lfs merge=lfs -text\n",
     );
+    writeFileSync(join(project, ".gitignore"), "/.evoresearch/\n");
     await git(project, ["add", "."]);
     await git(project, ["commit", "--quiet", "-m", "initial"]);
     const branch =

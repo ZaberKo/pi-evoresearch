@@ -46,6 +46,7 @@
     "@ucast/mongo": "^3.0.0",
     "better-sqlite3": "^12.11.1",
     "drizzle-orm": "^0.45.2",
+    "ignore": "^7.0.9",
     "jiti": "^2.7.0",
     "picomatch": "^4.0.3",
     "yaml": "^2.8.1"

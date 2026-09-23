@@ -24,7 +24,16 @@ Read the request, the domain entry and the repository. Decide the goal, the prim
 
 Create the branch `evo-baseline-<commit>` from the original HEAD, where `<commit>` is that commit's abbreviated ID: its first seven lowercase hexadecimal characters, for example `evo-baseline-3f9c2ab` for `3f9c2ab8…`. The branch and its root-level evidence directory share this name.
 
-If any branches matching `evo-baseline-*` or `evo-<worker-id>` (from previous research) already exist, list the baseline branches and up to a few worker branches with a total count, then ask whether to delete all of them. On confirmation, delete every such branch and their worktrees before proceeding. Otherwise stop preparation.
+If any `evo-baseline-*` or `evo-<worker-id>` branches exist, or the repository has a `.evoresearch/` directory, previous research remains need cleaning:
+
+- List the baseline branches, up to a few worker branches with a total count, and whether `.evoresearch/` is present.
+- Ask whether to delete all of them.
+- On confirmation, clean in this order:
+  1. Remove worktrees first (`git worktree remove`), then delete the branches (`git branch -d`).
+  2. Prune unreachable objects and LFS cache (`git reflog expire --expire=now --all && git gc --prune=now`, `git lfs prune`). Without this, previous research artifacts remain reachable in the object store and LFS cache, and Agents may reference stale evidence.
+  3. Delete `.evoresearch/`.
+
+If the user declines, stop and do not proceed with preparation.
 
 ### 3. Establish the evaluation interface
 
@@ -53,14 +62,20 @@ The prepared branch ends up shaped like this (names other than the task files an
 │   ├── run-1/                   metrics.json, logs, effective config, artifacts
 │   └── run-2/
 ├── .gitattributes               Git LFS patterns for large artifacts (checkpoints, samples)
-└── .gitignore                   caches, build output, environments, datasets
+└── .gitignore                   caches, build output, environments, datasets, /.evoresearch/
 ```
 
 Each Worker later gets the same layout in its own worktree, adding `evo-<worker-id>/` with `assignment.md`, `run-<n>/`, `result.json` and `report.md`.
 
 Apply the domain's refinements to these interfaces. Copy scripts the domain marks for the project into it as files, run their self-checks there, and list those it declares fixed in the fixed part of the modification scope. Everything Workers need during research must be committed in the project; Worker commands must not reference the domain directory.
 
-Create or update `.gitignore` for the project's language and its generated content: caches, build output, virtual environments, downloaded datasets. The runtime treats ignored files as not being candidate code, so ignore nothing a Worker is expected to edit. Experiment outputs are different: everything a run writes into `evo-baseline-<commit>/run-<n>/` (and later `evo-<worker-id>/run-<n>/`) is evidence and is committed with the run, so do not ignore `evo-*/`. Store large artifacts such as checkpoints, generated samples or traces through Git LFS: install it (`git lfs install`), declare patterns with `git lfs track` in `.gitattributes`, and commit that file with the baseline. `/evoresearch check` verifies that Git and Git LFS are installed, the LFS clean filter is configured, and LFS patterns are committed in `.gitattributes`.
+Create or update `.gitignore` and Git LFS for this project:
+
+- Ignore generated content for the project's language: caches, build output, virtual environments, and downloaded datasets.
+- Ignore `/.evoresearch/` at the repository root. It is runtime state.
+- Leave out any path a Worker is expected to edit. The runtime treats ignored files as outside the candidate code.
+- Leave `evo-*/` unignored. Everything a run writes into `evo-baseline-<commit>/run-<n>/`, and later `evo-<worker-id>/run-<n>/`, is evidence and is committed with the run.
+- Store large artifacts such as checkpoints, generated samples, or traces through Git LFS. Install it (`git lfs install`), declare patterns with `git lfs track` in `.gitattributes`, and commit that file with the baseline. `/evoresearch check` verifies that Git and Git LFS are installed, the LFS clean filter is configured, the LFS patterns are committed in `.gitattributes`, and the committed `.gitignore` ignores `/.evoresearch/`.
 
 Verify how a fresh worktree obtains dependencies and fixed inputs: Git does not copy ignored datasets or virtual environments. Use accessible external input paths or document setup that makes them available in each worktree.
 
@@ -92,7 +107,7 @@ For the final code, decide whether one run or several repetitions are needed (th
 
 Write `evo-baseline-<commit>/result.json` from the actual `metrics.json` files of the final code's successful runs, using a script for arithmetic: one run copies its `primary` and `auxiliary` and lists `selected_runs: [n]`; several runs take the arithmetic mean of each primary and of each auxiliary that is numeric in every run, summarize other observations truthfully, and list all of them ascending. Earlier or failed runs are not included. Write `report.md` with commands, code version, actual evaluation conditions, selected and earlier runs, measurements and evidence paths. An exceeded performance target is still a valid baseline when execution and measurement succeeded.
 
-Commit the prepared code, both task files, `.pi/evoresearch.jsonc` when this preparation created it, `.gitignore`, `.gitattributes` and every file in the baseline directory together, large artifacts included through LFS, with a message that says what was prepared and measured (for example the evaluation interface introduced and the baseline runs recorded); Agents later read this history as the starting point of the research. Use the same standard for any intermediate commits on the branch. Run `/evoresearch check` in Pi and fix reported errors. It reads `research.md` in the current directory. It checks the tooling (Git, Git LFS), files and arithmetic, not exit codes or whether every successful run was selected; those remain your responsibility.
+Commit the prepared code, both task files, `.pi/evoresearch.jsonc` when this preparation created it, `.gitignore`, `.gitattributes` and every file in the baseline directory together, large artifacts included through LFS, with a message that says what was prepared and measured (for example the evaluation interface introduced and the baseline runs recorded); Agents later read this history as the starting point of the research. Use the same standard for any intermediate commits on the branch. Run `/evoresearch check` in Pi and fix reported errors. It reads `research.md` in the current directory. It checks the tooling (Git, Git LFS), the committed `/.evoresearch/` ignore rule, files and arithmetic, not exit codes or whether every successful run was selected; those remain your responsibility.
 
 ### 8. Deliver
 

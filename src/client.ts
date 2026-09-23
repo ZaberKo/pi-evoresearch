@@ -13,7 +13,7 @@ import {
 import { checkTooling } from "./evaluation/tooling.js";
 import { parseTask, researchDocuments } from "./task/index.js";
 import { resolveConfig, parseConfig } from "./config/index.js";
-import { ensureExclude, safePath } from "./git.js";
+import { safePath } from "./git.js";
 import { id, fail } from "./util.js";
 import { ensureOwnedResearch } from "./supervisor/embedded.js";
 import {
@@ -265,7 +265,6 @@ export async function startResearch(
   const store = new Store(statePath());
   let directory: string | undefined;
   try {
-    await ensureExclude(task.repo);
     const researchesDirectory = await safePath(
       task.repo,
       ".evoresearch/researches",

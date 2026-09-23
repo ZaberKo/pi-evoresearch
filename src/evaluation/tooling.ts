@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { readAt } from "../git.js";
+import { git as runGit, readAt, researchStateIgnored } from "../git.js";
 import { fail } from "../util.js";
 
 const exec = promisify(execFile);
@@ -112,6 +112,21 @@ export async function checkTooling(
       "No Git LFS patterns are committed in .gitattributes at " +
         commit.slice(0, 7) +
         ". Declare the large experiment artifacts (checkpoints, samples, traces) with `git lfs track '<pattern>'` and commit .gitattributes with the baseline.",
+    );
+  let gitignore = "";
+  try {
+    const entry = await runGit(repo, ["ls-tree", commit, "--", ".gitignore"]);
+    const mode = entry.split(" ")[0];
+    if (mode === "100644" || mode === "100755")
+      gitignore = await readAt(repo, commit, ".gitignore");
+  } catch {
+    // No .gitignore at the prepared commit; reported below.
+  }
+  if (!researchStateIgnored(gitignore))
+    fail(
+      "Committed .gitignore at " +
+        commit.slice(0, 7) +
+        " does not ignore /.evoresearch/. Add that pattern so research state stays out of Git, and commit .gitignore with the baseline.",
     );
   return { git, git_lfs: lfs, lfs_patterns: patterns };
 }

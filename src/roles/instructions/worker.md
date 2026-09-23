@@ -42,6 +42,7 @@ Protected paths, read-only:
 - `evo-baseline-<commit>/` and every `evo-<ancestor-id>/`: inherited history (rejected by the runtime).
 - Inside your `evo-<worker-id>/`: `assignment.md`, the contents of any `run-<n>/` once the run has ended, and `report.md`, which the runtime writes.
 - `.evoresearch/`: research state (rejected by the runtime).
+- The `.gitignore` pattern that ignores `/.evoresearch/`. Keep it, and do not negate it. `request_review()` rejects a worktree that no longer ignores that directory.
 - `.gitattributes`: add LFS patterns; keep the existing ones, they cover inherited artifacts.
 - Fixed evaluation code and conditions as declared in the task's Modification scope, except the additive instrumentation described below.
 - Anything outside this worktree: the repository root checkout and other Workers' worktrees.

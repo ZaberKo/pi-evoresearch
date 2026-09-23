@@ -28,6 +28,7 @@ import { mergeConfig } from "../src/config/index.js";
 import type { Research, Worker } from "../src/protocol/index.js";
 import { hash } from "../src/util.js";
 import { reference } from "../src/pi/context.js";
+import { request } from "../src/runner/rpc.js";
 const roots: string[] = [];
 const stores: Store[] = [];
 async function directory() {
@@ -287,6 +288,44 @@ function dispatch(
   ).dispatch(id, method, args);
 }
 describe("Supervisor runner recovery and authorization", () => {
+  it.each([
+    "",
+    "/.evoresearch/\n!/.evoresearch/\n",
+    "/.evoresearch/\n!/.evoresearch/\n/.evoresearch/researches/\n",
+  ])(
+    "rejects invalid ignore rules before launching a Reviewer: %j",
+    async (rules) => {
+      const f = await serviceFixture();
+      const actor = await bindWorker(f);
+      const runRole = vi.fn();
+      const supervisor = new Supervisor(f.db, f.s.research_id, { runRole });
+      await writeFile(join(f.w.worktree_path, ".gitignore"), rules);
+      // Even a local exclusion cannot substitute for the project's gitignore.
+      await writeFile(join(f.repo, ".git/info/exclude"), "/.evoresearch/\n");
+      const response = request(
+        f.db,
+        f.s.research_id,
+        "supervisor",
+        "request_review",
+        { actor },
+        "invalid-ignore",
+      );
+      (supervisor as unknown as { pump(): void }).pump();
+      await expect(response).rejects.toThrow(/must ignore \/\.evoresearch\//);
+      expect(runRole).not.toHaveBeenCalled();
+      expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe(
+        "running",
+      );
+      expect(f.db.reviews(f.s.research_id)).toHaveLength(0);
+      await writeFile(
+        join(f.w.worktree_path, ".gitignore"),
+        "/.evoresearch/\n",
+      );
+      await expect(
+        f.service.candidate(f.w.worker_id, true),
+      ).resolves.toHaveProperty("code_hash");
+    },
+  );
   it("rejects an old launch nonce and another Worker target before changing state", async () => {
     const f = await serviceFixture(),
       actor = await bindWorker(f),

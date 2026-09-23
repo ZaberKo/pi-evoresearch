@@ -10,9 +10,10 @@ import {
   mkdir,
   access,
 } from "node:fs/promises";
+import ignore from "ignore";
 import { dirname, join, resolve, relative, sep } from "node:path";
 import type { Worker, TaskSpec } from "./protocol/index.js";
-import { hash, inside, fail, atomicWrite } from "./util.js";
+import { hash, inside, fail } from "./util.js";
 const exec = promisify(execFile);
 export async function git(cwd: string, args: string[]): Promise<string> {
   return (
@@ -32,25 +33,14 @@ export async function gitOutputPath(
   if (!output.endsWith("\n")) fail("Git did not return a terminated path");
   return output.slice(0, -1);
 }
-export async function ensureExclude(repo: string): Promise<void> {
-  const dir = await gitOutputPath(repo, [
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-common-dir",
-  ]);
-  const path = join(dir, "info", "exclude");
-  let old = "";
-  try {
-    old = await readFile(path, "utf8");
-  } catch {}
-  if (!old.split("\n").includes("/.evoresearch/"))
-    await atomicWrite(path, old + "\n/.evoresearch/\n");
+/** Check only the supplied root .gitignore, independently of local Git settings. */
+export function researchStateIgnored(gitignore: string): boolean {
+  return ignore({ ignorecase: false }).add(gitignore).ignores(".evoresearch/");
 }
 export async function createWorktree(
   task: TaskSpec,
   worker: Worker,
 ): Promise<void> {
-  await ensureExclude(task.repo);
   await mkdir(dirname(worker.worktree_path), { recursive: true });
   try {
     await access(worker.worktree_path);
@@ -151,6 +141,19 @@ export async function validateCandidate(
         ". Preserve any new commits, switch back to this Worker's branch with the intended implementation, then retry.",
     );
   const commit = await head(w.worktree_path);
+  let gitignore = "";
+  try {
+    const path = join(w.worktree_path, ".gitignore");
+    if (!(await lstat(path)).isFile())
+      fail(".gitignore must be a regular file, not a symbolic link.");
+    gitignore = await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (!researchStateIgnored(gitignore))
+    fail(
+      ".gitignore must ignore /.evoresearch/. Research state is not candidate code.",
+    );
   try {
     await git(w.worktree_path, [
       "merge-base",

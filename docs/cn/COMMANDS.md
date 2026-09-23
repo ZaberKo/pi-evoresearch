@@ -12,7 +12,7 @@
 | ----------------------------------- | ----------------------------------------------------------------------------------------- |
 | `/evoresearch`                      | 已连接时打开研究面板，否则显示帮助                                                        |
 | `/evoresearch help`                 | 显示帮助                                                                                  |
-| `/evoresearch check`                | 读取 `research.md`，检查任务/spec、配置、Git/Git LFS、baseline 和证据；核对当前项目的旧状态并提醒，不启动研究 |
+| `/evoresearch check`                | 读取 `research.md`，检查任务/spec、配置、Git/Git LFS、`.gitignore` 对 `/.evoresearch/` 的忽略、baseline 和证据；核对当前项目的旧状态并提醒，不启动研究 |
 | `/evoresearch start`                | 复用 check；拒绝项目已有活实例，选择新建或加载同任务旧进度，成功后选定该研究并打开面板    |
 | `/evoresearch view`                 | 打开已选定研究的 TUI                                                                      |
 | `/evoresearch dashboard`            | 打开本地网页，或打印完整访问链接                                                          |
@@ -22,7 +22,7 @@
 | `/evoresearch compact [researcher]` | 请求 Researcher 定制压缩，忙时等当前完整操作结束                                          |
 | `/evoresearch config`               | 只查看启动时保存的配置、来源和角色模型；未选定研究时查看当前文件配置                      |
 
-`check` 不调用 LLM、setup 或 evaluator，也不创建研究记录。它验证 baseline 文件、JSON Schema、汇总关系以及运行时依赖的 Git/LFS 配置；任务特有的软件、数据和硬件由准备流程验证。`start` 还会确认检查期间分支、HEAD 和工作区没有改变。
+`check` 不调用 LLM、setup 或 evaluator，也不创建研究记录。它验证 baseline 文件、JSON Schema、汇总关系、运行时依赖的 Git/LFS 配置，以及 baseline 提交的 `.gitignore` 忽略 `/.evoresearch/`；任务特有的软件、数据和硬件由准备流程验证。`start` 还会确认检查期间分支、HEAD 和工作区没有改变。
 
 ## 暂停与恢复的准确含义
 
