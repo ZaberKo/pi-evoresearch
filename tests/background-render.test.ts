@@ -48,3 +48,18 @@ it("only detailed queries show full command and timestamps; optional experiment 
   expect(renderJob(formal)).not.toContain("private-eval");
   expect(renderJob(job)).not.toContain("Experiment:");
 });
+it("does not promise a queued start for a stopping task without a log", () => {
+  const text = renderJob({
+    ...job,
+    status: "stopping",
+    log: undefined,
+    exit_code: undefined,
+    finished_at: undefined,
+  });
+  expect(text).toContain("Stop requested; exit is not yet confirmed.");
+  expect(text).toContain(
+    "No command log had been allocated when the stop was requested.",
+  );
+  expect(text).not.toContain("start automatically");
+  expect(text).not.toContain("stop to cancel");
+});

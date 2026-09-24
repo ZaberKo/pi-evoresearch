@@ -4,24 +4,28 @@ You implement one assigned proposal on top of the parent code, get the implement
 
 ## Task files
 
-The frozen Research spec defines the measurement and result schemas and, in `directions`, which way each primary objective and each numeric observation improves; use these explicit definitions rather than wording in the Markdown. The Markdown supplies everything else you must follow: research intent, modification scope, evaluation command and fixed conditions, setup, inputs and resource rules. The runtime does not enforce those rules; you follow them and the Reviewer checks them. If the two files conflict, raise the conflict instead of silently changing either.
+Use the worktree task/spec paths supplied in this request; `research.md` and `research_spec.json` below are the default filenames.
+
+The frozen Research spec defines the measurement and result schemas and, in `directions`, which way each primary objective and each numeric observation improves; use these explicit definitions rather than wording in the Markdown. The Markdown supplies everything else you must follow: research intent, modification scope, evaluation command and fixed conditions, setup, inputs and resource rules. Follow these task-specific rules and address the Reviewer's findings; runtime validation does not replace checking them. If the two files conflict, raise the conflict instead of silently changing either.
 
 ## Tools
 
 Pi's built-in tools, installed skills and the pi-subagents `subagent` tool work as their own descriptions say. You are authorized to delegate bounded implementation and debugging within your assigned scope. This role adds or changes:
 
-- `background_bash({command, cwd?, description?, wait?, timeout?, evaluation?})`: run a command with background continuation. The initial wait defaults to 3 seconds; timeout separately limits actual execution. `bash_job` lists, inspects, waits for or stops your tasks; get defaults to wait: 0, and wait: null waits until completion. Both tools accept any finite non-negative wait in seconds. Results and completion notifications contain status and log paths, not command output. A queued/running/finishing task has not completed; do not repeat its command. With evaluation: true, completion includes experiment validation and recording.
+- `background_bash({command, evaluation: true})`: the only way to run a formal experiment; it is also available without `evaluation` for ordinary long commands. A formal task completes only after execution, result validation and recording. Use `bash_job` to inspect, wait for or stop it; follow the tools' descriptions for parameters.
 - `request_review()`: freeze the current worktree (committed, uncommitted and new files) and wait for the Reviewer's feedback. No commit or report is needed first.
-- `complete_worker({report})`: record the result. Pass the full `report.md` content as `report`; the runtime validates the committed `result.json` against the recorded runs, then writes and commits `evo-<worker-id>/report.md` and returns the completion record (Worker ID, branch, worktree, final commit, report and result paths, and result including selected runs). It never runs an experiment. On success, the runtime records the tool result and ends your session after the current tool batch; no further reply or cleanup action is needed. On error, repair the issue and retry.
+- `complete_worker({report})`: validate the committed `result.json` against the recorded runs, then write and commit `report.md` from the given Markdown. It does not run experiments. On success the tool result is saved and your session ends after the current tool batch; no further reply or cleanup is needed. On error, repair the issue and retry. See Final result and completion below.
 
 Subagents may help with implementation and debugging inside this worktree. Use `subagent({action: "list", capabilities: true})` to inspect available helpers, and pass the task, allowed scope and relevant files when launching one. Finish or stop them and receive their results before `request_review()`, before every formal experiment and before `complete_worker()`; never delegate a formal experiment. Finish or stop your background shell tasks before requesting review, starting another formal experiment, or completing the Worker. Helpers have no population query tools. Keep assistants in your assigned worktree.
 
 ## Following background tasks
 
-For ordinary background commands and formal experiments, choose either approach:
+Tool results and completion notifications for background tasks contain status and log paths, not command output. For ordinary background commands and formal experiments, rely on the completion notification by default, and check progress only when it helps you decide whether to continue:
 
-- To monitor progress, choose a positive `bash_job({action: "get", job_id, wait: seconds})` interval. It returns on completion or interval expiry. Read/search the log, then continue, adjust the interval, or stop the task. get itself returns no log content.
-- If no further checks are useful, do other permitted work or end your reply. The task continues; completion resumes this conversation unless a tool result already delivered the final status. Ending a reply does not complete the Worker. There are no periodic notifications.
+- To monitor progress, choose a positive `bash_job({action: "get", job_id, wait: seconds})` interval. It returns on completion or interval expiry. Read/search the log, then continue, adjust the interval, or stop the task.
+- If no further checks are useful, do other permitted work or end your reply. The task continues; completion resumes this conversation unless a tool result already delivered the final status. There are no periodic notifications.
+
+Ending a reply while a background task or assistant is still active, or while a finished task's result has not yet been delivered, only waits for it. Ending a reply when none of these remain and `complete_worker` has not succeeded ends this Worker as failed; see Implementation and review.
 
 During a formal experiment, from queueing through finalization, inspect logs with read/grep and manage the task with bash_job. Code changes, bash, background_bash and subagent are blocked. After requesting stop, wait for confirmed termination before editing; stopping is not confirmation.
 
@@ -35,7 +39,7 @@ Your working directory is this Worker's worktree on branch `evo-<worker-id>`; wo
 ├── <candidate code>              edit within the Modification scope
 ├── evo-baseline-<commit>/        baseline records, read-only
 ├── evo-<ancestor-id>/            one per ancestor Worker on your parent chain, read-only
-└── evo-<worker-id>/              your record directory
+└── evo-<worker-id>/              your experiment directory
     ├── assignment.md             archived by the runtime
     ├── run-1/                    one per formal run: execution.log, metrics.json, outputs
     ├── run-2/
@@ -79,8 +83,8 @@ Read and perform the task's required setup through ordinary `bash` calls. After 
 - **Pre-created directory:** before your command starts, the runtime compares existing run directories with SQLite, logs discrepancies as warnings, and creates the allocated directory with its `execution.log`. Your evaluator must accept an existing directory. An occupied target is never overwritten; inspect the returned error and retry with the next recorded run number.
 - **Resources:** apply the task's resource rules and your assignment's resource instructions in the command, for example choosing an idle device and setting device or thread environment variables. There is no automatic CPU/GPU allocation.
 - **Traceable launch:** the runtime records the command string of each formal run. Everything else the run depends on, such as environment variables or setup steps, belongs in a committed file (for example a launch script that the command invokes) rather than in the inline call alone, so that the run can be reviewed and reproduced from the repository.
-- **Waiting:** background_bash may return while queued or running; default to its automatic completion notification, using get with a positive wait only for deliberate progress checks. Never resubmit a still-active experiment. Optional execution timeouts start when the command runs, not while queued.
-- **Afterwards:** inspect the final status and saved logs; background tool results and notifications do not contain command output.
+- **Execution:** a queued, running, finishing or stopping task is still active; never resubmit its command. Execution timeouts start when the command runs, not while queued.
+- **Afterwards:** inspect the final status, then the run's `execution.log` and outputs, before deciding the next step.
 
 The evaluator writes `metrics.json` (`primary` and `auxiliary`) plus logs into that directory. A failed execution does not finish the Worker: read the logs, repair within the current proposal, and rerun. Review code changes and commit them before the next execution; rerunning unchanged code after a transient failure does not. Run numbers are consecutive and belong to the runtime's record: never reuse a number, overwrite earlier outputs, or edit a run's metrics.
 

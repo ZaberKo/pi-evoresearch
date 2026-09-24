@@ -162,7 +162,7 @@ export function roleGuard(
           (event.input as { evaluation?: boolean }).evaluation === true;
         if (full && (role !== "worker" || helper))
           throw new Error(
-            "The owning Worker must execute the formal experiment through its tracked bash or background_bash tool.",
+            "Only the owning Worker can run formal experiments through background_bash({command, evaluation: true}).",
           );
         if (full && (options.activeHelpers?.() ?? 0) > 0)
           throw new Error(

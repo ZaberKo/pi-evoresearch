@@ -56,13 +56,21 @@ export function renderJob(job: JobRecord, detailed = false): string {
           field("Experiment directory", job.evaluation.directory),
         ]
       : []),
-    ...(!finished(job.status)
+    ...(job.status === "stopping"
       ? [
-          "This task has not finished. Completion will be delivered automatically; if only the final result is needed, do other work or end your turn without polling. To check progress before completion, use bash_job get with a positive wait, then inspect the log and decide whether to continue or stop. Do not repeat the command.",
+          "Stop requested; exit is not yet confirmed. Do not repeat the command. Completion resumes this session, or use bash_job get to wait for the final status.",
         ]
-      : []),
+      : !finished(job.status)
+        ? [
+            "Task still active; do not repeat the command. Use bash_job get to check or wait, or stop to cancel. Otherwise do other permitted work or end your reply; completion resumes this session.",
+          ]
+        : []),
     job.log
       ? "Command output is not included. Use read with offset/limit, grep, or permitted bash commands to inspect the log as needed."
-      : "No command log has been allocated. Queued experiments start automatically when capacity is available. The completion notification will include the log path if allocated; do not poll just to obtain it.",
+      : finished(job.status)
+        ? "The task ended before a command log was allocated."
+        : job.status === "stopping"
+          ? "No command log had been allocated when the stop was requested."
+          : "No command log has been allocated yet. Queued experiments start automatically when capacity is available; do not poll just to obtain a log path.",
   ].join("\n");
 }

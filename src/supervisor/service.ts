@@ -186,7 +186,7 @@ export class ResearchService {
       this.store.saveWorker(m, worker);
       this.notify(
         m,
-        `Worker ${workerId}: ${error}`,
+        `Worker ${workerId}\nStatus: ${status}\nSource: ${source}\nOperation: ${operation}\nError: ${error}`,
         "worker_problem",
         workerId,
       );

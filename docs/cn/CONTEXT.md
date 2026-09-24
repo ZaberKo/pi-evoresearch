@@ -12,7 +12,7 @@
 - [worker.md](../../src/roles/instructions/worker.md)
 - [reviewer.md](../../src/roles/instructions/reviewer.md)
 
-角色 Markdown 规则是静态文件。Researcher 的文件树使用默认文件名；真实绝对路径和自定义任务文件名通过消息或 summary 提供，不由程序拼入角色规则文件。
+角色 Markdown 规则是静态文件，文件树使用默认文件名。真实绝对路径和自定义任务文件名通过消息或 summary 提供，不由程序拼入角色规则文件。Worker 和 Reviewer 的初始化消息给出本 Worker 工作区内的任务/spec 路径，避免沿用 Researcher 所在原仓库的路径。
 
 原生会话中可见的 custom message 在发送给模型时转换为 user 消息；这并不是来自真人的新指令。其框架来源、Worker 身份和消息内容会明确说明。工具结果仍是与 tool call 对应的原生 tool result。
 
@@ -115,7 +115,7 @@ refresh 不等待 Worker，也不重启它们。尚未交付的完成结果由�
 
 以父 Worker 的固定 `SessionRef` 建立原生子会话，验证来源身份、分支内容和工具交互闭合。首次运行前执行一次专用继承 compact：总结父实现、实验、调试发现、证据路径和不确定性，明确当前是新 assignment；不保留父对话尾部。随后附当前任务消息。
 
-Worker 不再附加种群列表、全研究状态或待处理 inbox。子 Worker 的继承摘要聚焦父实现、实验与本地证据，并要求省略无关 Worker 和研究收件箱内容。Worker 及其助手没有研究查询工具；自身正式 Bash 结果会提供已分配的 run 目录和下次编号。
+Worker 不再附加种群列表、全研究状态或待处理 inbox。子 Worker 的继承摘要聚焦父实现、实验与本地证据，并要求省略无关 Worker 和研究收件箱内容。Worker 及其助手没有研究查询工具；正式 `background_bash` 结果与完成通知在分配后提供本次 run 编号和目录。
 
 Worker 首次继承使用 `context.worker_inheritance.summary_tokens`。此后使用 Pi 普通 compact，包括用户插件正常参与的流程；框架没有手动压缩指定 Worker 的命令。
 
@@ -135,7 +135,7 @@ Worker 调用 `request_review()` 时才创建 Reviewer。程序读取固定的 R
 - 当前 assignment 全文。
 - 相对父提交的实际工作区 diff，包括未提交的受跟踪文件修改。
 - 未跟踪的新文件列表，供 Reviewer 自己读取。
-- 数据库中同一 candidate commit 的已有审查反馈。
+- 数据库中同一 HEAD 提交的已有审查反馈。相同 HEAD 下的未提交内容可能已经变化，提示词要求 Reviewer 对照当前文件重新核实旧问题。
 
 Reviewer 不继承 Worker 的整段实现对话，也不读取 Researcher 派发之后的新对话。不会额外注入研究状态总表、待处理通知或冻结任务全文；任务规则来自其继承背景及按需读文件。构造审查任务所需的 assignment、身份和既有 Review 仍会从记录中取得，“不注入研究状态”不等于完全不用数据库。
 

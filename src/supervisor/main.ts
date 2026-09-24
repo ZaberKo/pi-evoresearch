@@ -727,7 +727,7 @@ export class Supervisor {
           fail(
             "request_review cannot run while Worker status is " +
               w.status +
-              " or after a final result has been recorded. If an evaluation is in progress, wait for its bash call to return before requesting review. Closed Workers cannot request another review.",
+              " or after a final result has been recorded. If an experiment is in progress, receive its final status through a completion notification or bash_job get before requesting review. Closed Workers cannot request another review.",
           );
         for (const item of this.runtimes().filter(
           (item) =>
@@ -788,7 +788,7 @@ export class Supervisor {
             fail(
               "request_review cannot run while Worker status is " +
                 current.status +
-                " or after a final result has been recorded. If an evaluation is in progress, wait for its bash call to return before requesting review. Closed Workers cannot request another review.",
+                " or after a final result has been recorded. If an experiment is in progress, receive its final status through a completion notification or bash_job get before requesting review. Closed Workers cannot request another review.",
             );
           this.store.saveWorker(m, {
             ...current,

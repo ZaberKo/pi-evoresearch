@@ -25,7 +25,7 @@ export interface SummaryRequest {
 }
 export type Summarize = (request: SummaryRequest) => Promise<string>;
 const researchSummaryInstructions =
-  "Summarize earlier research discussion. Preserve hypotheses, uncertainty, decisions, evidence references and unfinished work. Do not invent or rewrite experiment identities, commits, states or measured metrics; authoritative facts are appended separately. Distinguish observations from suggested next steps. Condense bulky tool JSON and repeated logs into relevant findings and evidence references; omit obsolete state dumps and full task/handoff file contents.";
+  "Summarize earlier research discussion. Preserve hypotheses, uncertainty, decisions, evidence references and unfinished work. Retain the experiment identities, commits and measured values needed to support findings; do not invent them or present historical states as current. Distinguish observations from suggested next steps. Condense bulky tool JSON and repeated logs into relevant findings and evidence references; omit obsolete state dumps and full task/handoff file contents.";
 export type FactsSource = string | (() => string | Promise<string>);
 export async function factsText(source?: FactsSource): Promise<string> {
   return typeof source === "function" ? await source() : (source ?? "");
@@ -207,7 +207,7 @@ export async function protectedSummary(
   if (!text.trim()) throw new Error("Compaction returned an empty summary.");
   const exact = await factsText(facts);
   return exact
-    ? `${text}\n\n## Authoritative experiment facts\n\n${exact}`
+    ? `${text}\n\n## Research context when this summary was written\n\n${exact}`
     : text;
 }
 /** Native child session, not an extra archival snapshot. No newer source entries are copied. */

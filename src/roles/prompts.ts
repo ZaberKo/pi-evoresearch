@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { experimentRelativePath } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
@@ -22,7 +22,9 @@ export function roleTaskContext(
   if (!worker) throw new Error("Worker identity is required");
   const identity = `Worker ID: ${worker.worker_id}
 Worktree: ${worker.worktree_path} (branch ${worker.branch})
-Parent commit: ${worker.parent_commit}`;
+Parent commit: ${worker.parent_commit}
+Research instructions in this worktree: ${join(worker.worktree_path, basename(research.research_instructions.file_path))}
+Research specification in this worktree: ${join(worker.worktree_path, basename(research.research_specification.file_path))}`;
   const assignment = `Current assignment:\n${worker.assignment.content}`;
   if (role === "reviewer")
     return `${identity}
@@ -37,7 +39,7 @@ Frozen research spec (schemas and directions):
 ${research.research_specification.content}
 
 ${identity}
-Record directory: ${experiment} (formal run n writes to ${experiment}/run-n; complete_worker writes ${experiment}/report.md)
+Experiment directory: ${experiment} (formal run n writes to ${experiment}/run-n; complete_worker writes ${experiment}/report.md)
 
 ${assignment}`;
 }

@@ -49,7 +49,7 @@ proposal 策略、环境准备、评估命令和重复测量要求。
 | `max_parallel_evaluations`   | 正整数；本研究同时运行的正式实验数                                                                 |
 | `evaluation_timeout_seconds` | 正秒数；单次正式实验执行时限，不含排队                                                             |
 
-限制省略或为 `null` 表示不设该项限制。达到总数或时间预算后停止新派发，已有 Worker 继续工作；Worker 数量满时拒绝新的派发，Researcher 等空位后再尝试；正式实验容量满时，同一次 Bash 调用在队列中等待。所有限制只作用于本项 Research。
+限制省略或为 `null` 表示不设该项限制。达到总数或时间预算后停止新派发，已有 Worker 继续工作；Worker 数量满时拒绝新的派发，Researcher 等空位后再尝试；正式实验容量满时，`background_bash` 任务在队列中等待，获得名额后自动开始。所有限制只作用于本项 Research。
 
 正文没有强制标题模板。程序不从 Markdown 提取 Goal、proposal 标题、审查结论或硬件指令，也不根据某个词是否出现决定任务是否合格。准备 skill 提供写作指导，YAML 和 JSON 提供需要机器校验的数据。
 

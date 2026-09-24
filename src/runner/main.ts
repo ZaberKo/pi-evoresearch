@@ -335,13 +335,13 @@ async function runRoleWithStore(
         .map((r) => `Review ${r.review_id}:\n\n${r.feedback}`)
         .join("\n\n---\n\n");
       prompt += `\n\nRead these new files as part of review:
-${untracked}
+${untracked || "None."}
 
 Actual worktree implementation diff (including uncommitted tracked changes):
-${diff}
+${diff || "None."}
 
-Existing review feedback for this candidate:
-${reviews}`;
+Earlier review feedback at this HEAD. Working-tree contents may have changed; verify findings against the current files:
+${reviews || "None."}`;
     }
     let sessionRef: SessionRef | null =
       role === "researcher"

@@ -167,6 +167,8 @@ bash_job({ action: "stop", job_id: "job_abcdefghijkl" })
 
 用途是快速比较大量**已完成**方案，默认 30 项，`limit` 为 1–100。不列 baseline、在途或失败 Worker。
 
+默认按 `created_at` 降序排列。按主指标排序使用 `field: "primary"` 和 spec 声明的 `key`（不带 `primary.` 前缀）；`direction` 省略时也是降序，不会根据指标优化方向自动改变。
+
 ```json
 {
   "filters": { "primary.loss": { "$lt": 0.2 } },

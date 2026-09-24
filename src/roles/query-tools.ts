@@ -23,12 +23,23 @@ export function queryTools(q: Queries): ToolDefinition[] {
                   Type.Literal(value),
                 ),
               ),
-              key: Type.Optional(Type.String()),
+              key: Type.Optional(
+                Type.String({
+                  description:
+                    "Required when field is primary: a declared primary metric key, without the primary. prefix.",
+                }),
+              ),
               direction: Type.Optional(
-                Type.Union([Type.Literal("asc"), Type.Literal("desc")]),
+                Type.Union([Type.Literal("asc"), Type.Literal("desc")], {
+                  description:
+                    "Defaults to desc; choose asc for smaller values first. Metric optimization directions do not change this default.",
+                }),
               ),
             },
-            { additionalProperties: false },
+            {
+              additionalProperties: false,
+              description: "Defaults to created_at descending (newest first).",
+            },
           ),
         ),
         limit: Type.Optional(
@@ -74,8 +85,15 @@ export function queryTools(q: Queries): ToolDefinition[] {
       name: "get_result_frontier",
       label: "Result frontier",
       description:
-        "Compare the prepared baseline and completed Workers: return all tied best results or the full Pareto front, paginated without choosing parents. Each item has source baseline/worker; baseline has worker_id null.",
-      parameters: Type.Object({ cursor: Type.Optional(Type.String()) }),
+        "Compare the prepared baseline and completed Workers using the spec's primary objective directions. Return all tied best results or the Pareto front in pages of up to 30, without choosing parents or checking task constraints written in prose. Each item has source baseline/worker; baseline has worker_id null. Copy next_cursor unchanged to continue the original snapshot; null means finished. Omit cursor to query current results.",
+      parameters: Type.Object({
+        cursor: Type.Optional(
+          Type.String({
+            description:
+              "Opaque next_cursor from this tool's previous result. Do not construct it or use a list_completed_workers cursor.",
+          }),
+        ),
+      }),
       async execute(_id, input) {
         const args = input as Record<string, unknown>;
         return output(q.frontier(args.cursor as string | undefined));

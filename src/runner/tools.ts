@@ -71,7 +71,7 @@ export function roleTools(context: {
       name: "launch_worker",
       label: "Launch worker",
       description:
-        "Accept assignment Markdown text (proposal and execution instructions), archive it as assignment.md, and create an independent Worker/worktree from a completed parent or null for the prepared baseline.",
+        "Launch an independent Worker/worktree from a completed parent or null for the prepared baseline. Archive the high-level proposal and necessary constraints as assignment.md; the Worker chooses implementation details.",
       parameters: Type.Object({
         // A JSON Schema type array preserves null/string values during Pi's
         // argument conversion; a union can coerce the string "null" to null.
@@ -112,7 +112,7 @@ export function roleTools(context: {
       name: "refresh_researcher",
       label: "Refresh Researcher",
       description:
-        "Summarize the full previous conversation and start a fresh Researcher without retaining the old dialogue tail. The runtime saves `handoff` as researcher_handoff.md; it appends file references and in-progress Workers from SQLite to the discussion summary. Workers continue.",
+        "Replace this Researcher with a fresh session using a summary of the current conversation, including earlier summaries, without retaining the old dialogue tail. Save `handoff` as researcher_handoff.md and append file references and in-progress Workers from SQLite. Finish or stop your assistants and background tasks first. Workers continue. On success this session ends after the current tool batch; no further reply or cleanup is needed.",
       parameters: Type.Object(
         {
           handoff: Type.String({
@@ -125,7 +125,7 @@ export function roleTools(context: {
       async execute(callId, input) {
         if (context.background?.hasWork())
           throw new Error(
-            "Finish or stop this Researcher's background tasks and receive their results with bash_job before refreshing.",
+            "Finish or stop this Researcher's background tasks and receive their final status through completion notifications or bash_job before refreshing.",
           );
         if (activity.count())
           throw new Error(
@@ -146,12 +146,12 @@ export function roleTools(context: {
       name: "request_review",
       label: "Review implementation",
       description:
-        "Review the implemented worktree before committing and running a full experiment. Fix review findings first; no report is required.",
+        "Freeze the current implementation, including uncommitted and new files, and wait for the Reviewer's Markdown feedback as this tool's result. No prior commit or report is required. Finish or stop assistants and background tasks first; address findings before the formal experiment.",
       parameters: Type.Object({}, { additionalProperties: false }),
       async execute(callId) {
         if (context.background?.hasWork())
           throw new Error(
-            "Finish or stop background tasks and receive their results with bash_job before requesting review.",
+            "Finish or stop background tasks and receive their final status through completion notifications or bash_job before requesting review.",
           );
         if (activity.count())
           throw new Error(
@@ -182,7 +182,7 @@ export function roleTools(context: {
       async execute(callId, input) {
         if (context.background?.hasWork())
           throw new Error(
-            "Finish or stop background tasks and receive their results with bash_job before completing the Worker.",
+            "Finish or stop background tasks and receive their final status through completion notifications or bash_job before completing the Worker.",
           );
         if (activity.count())
           throw new Error(

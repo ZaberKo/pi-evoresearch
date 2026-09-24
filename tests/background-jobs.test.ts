@@ -7,6 +7,7 @@ import {
   finished,
   type EvaluationExecutor,
 } from "../src/background/jobs.js";
+import { renderJob } from "../src/background/render.js";
 
 const roots: string[] = [];
 const managers: BackgroundJobs[] = [];
@@ -240,6 +241,58 @@ it("keeps formal work pending through finalization even after an exit code exist
   } finally {
     release();
   }
+});
+
+it("reports a cancelled queued experiment without promising it will start or produce a log", async () => {
+  let entered!: () => void;
+  const queued = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const { jobs, root } = await setup(async (_input, execution) => {
+    execution.signal.throwIfAborted();
+    entered();
+    await new Promise<void>((_resolve, reject) => {
+      execution.signal.addEventListener(
+        "abort",
+        () => reject(execution.signal.reason),
+        { once: true },
+      );
+    });
+    return { exitCode: 0 };
+  });
+  const task = await jobs.start(
+    { command: "evaluate", evaluation: true, wait: 0 },
+    root,
+  );
+  await queued;
+  expect(renderJob(task)).toContain(
+    "start automatically when capacity is available",
+  );
+  const result = await jobs.stop(task.job_id);
+  expect(result.status).toBe("stopped");
+  expect(result.log).toBeUndefined();
+  const text = renderJob(result);
+  expect(text).toContain("The task ended before a command log was allocated.");
+  expect(text).not.toContain("start automatically");
+  expect(text).not.toContain("completion resumes");
+});
+
+it("reports a rejected experiment without suggesting a future log or notification", async () => {
+  const { jobs, root } = await setup(async () => {
+    throw new Error("The worktree has uncommitted implementation changes.");
+  });
+  const result = await jobs.start(
+    { command: "evaluate", evaluation: true, wait: null },
+    root,
+  );
+  expect(result.status).toBe("failed");
+  expect(result.log).toBeUndefined();
+  const text = renderJob(result);
+  expect(text).toContain("uncommitted implementation changes");
+  expect(text).toContain("The task ended before a command log was allocated.");
+  expect(text).not.toContain("start automatically");
+  expect(text).not.toContain("completion resumes");
+  expect(jobs.pending()).toEqual([]);
 });
 
 it("validates units and unsupported formal evaluations before launching", async () => {
