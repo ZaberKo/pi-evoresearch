@@ -203,7 +203,7 @@ export async function reserveResearchDirectory(
 ): Promise<{ research_id: string; directory: string }> {
   while (true) {
     const researchId = nextId();
-    if (!/^[a-z2-7]{12}$/.test(researchId))
+    if (!/^[a-z0-9]{12}$/.test(researchId))
       fail("Invalid generated research identity");
     if (store.hasResearch(researchId)) continue;
     const directory = join(parent, researchId);

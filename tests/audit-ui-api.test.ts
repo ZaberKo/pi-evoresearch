@@ -142,8 +142,8 @@ describe("independent TUI race regressions", () => {
     const p = panel();
     try {
       await vi.waitFor(() => expect(client.snapshot).toHaveBeenCalled());
-      p.handleInput("2");
-      p.handleInput("\r");
+      p.handleInput("\r"); // Open Researcher from Agents.
+      p.handleInput("\x0e");
       p.editor.setText("First message");
       p.handleInput("\r");
       await vi.waitFor(() => expect(client.command).toHaveBeenCalledOnce());
@@ -159,8 +159,8 @@ describe("independent TUI race regressions", () => {
     vi.mocked(client.command).mockRejectedValue(new Error("Connection lost"));
     const p = panel();
     try {
-      p.handleInput("2");
-      p.handleInput("\r");
+      p.handleInput("\r"); // Open Researcher from Agents.
+      p.handleInput("\x0e");
       p.editor.setText("Do not lose this instruction");
       p.handleInput("\r");
       await vi.waitFor(() =>

@@ -48,7 +48,7 @@ export default function(pi){
   if((getCurrentSystemPrompt(context.messages)??'').includes('Summarize'))return fauxAssistantMessage('Parent implementation and its committed evidence were checked. Preserve the current assignment and all exact facts.');
   const role=(getCurrentSystemPrompt(context.messages)??'').match(/^# (Researcher|Worker|Reviewer)$/m)?.[1]?.toLowerCase();
   const db=new Database(${JSON.stringify(join(agentDir, "evoresearch/state.sqlite"))});const researchRow=db.prepare('SELECT data FROM researches ORDER BY rowid DESC LIMIT 1').get();const s=JSON.parse(researchRow.data);const sid=s.research_id;
-  const taskText=[...context.messages].reverse().map(m=>typeof m.content==='string'?m.content:(m.content??[]).filter(p=>p.type==='text').map(p=>p.text).join(' ')).find(text=>text.includes('Worker ID: '))??'';const workerId=taskText.match(/Worker ID: ([a-z2-7]+)/)?.[1];const rows=db.prepare('SELECT data FROM workers WHERE research_id=? ORDER BY created_at').all(sid).map(r=>JSON.parse(r.data));db.close();
+  const taskText=[...context.messages].reverse().map(m=>typeof m.content==='string'?m.content:(m.content??[]).filter(p=>p.type==='text').map(p=>p.text).join(' ')).find(text=>text.includes('Worker ID: '))??'';const workerId=taskText.match(/Worker ID: ([a-z0-9]+)/)?.[1];const rows=db.prepare('SELECT data FROM workers WHERE research_id=? ORDER BY created_at').all(sid).map(r=>JSON.parse(r.data));db.close();
   const call=(name,args)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
   if(role==='researcher'){
    const pending=context.messages.findLast(m=>m.role==='toolResult'&&m.isError);if(pending)throw new Error('Unexpected tool failure: '+JSON.stringify(pending));

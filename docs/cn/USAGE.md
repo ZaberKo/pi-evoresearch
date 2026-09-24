@@ -43,29 +43,38 @@ Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段�
 
 `check` 不调用模型、不运行 setup 或实验，也不创建研究记录。baseline 必须已经完成；它能核对测量文件及均值，不能证明准备阶段每条命令成功、没有遗漏成功重复、结果来自最终代码。这些由准备 Agent 实际执行，并在交付说明中告知用户。后续 Worker 的正式实验另有运行时记录核验。
 
-交互式 Pi 中，start 新建或加载研究成功后直接进入研究面板，默认显示 Population。按 Esc 返回普通 Pi，研究继续运行；用 `/evoresearch view` 或 `/evoresearch` 再次进入。普通 Pi 输入框的聊天不会发给 Researcher；面板 Researcher 页的输入才发给 Researcher。所有 `/evoresearch ...` 管理命令在普通 Pi 输入框执行。
+交互式 Pi 中，start 新建或加载研究成功后直接进入研究面板，默认显示 Agents。按 Esc 返回普通 Pi，研究继续运行；用 `/evoresearch view` 或 `/evoresearch` 再次进入。普通 Pi 输入框的聊天不会发给 Researcher；面板 Researcher 会话的输入才发给 Researcher。所有 `/evoresearch ...` 管理命令在普通 Pi 输入框执行。
 
 ## 3. 使用 TUI
 
 ### 页面与选择
 
-浏览时按 **←/→** 循环切页，也可以按数字直接选择：
+面板只有三个页面，浏览时按 **←/→** 或 **1–3** 切换：
 
-| 数字      | 页面                                               |
-| --------- | -------------------------------------------------- |
-| 1         | Population：演化树、Worker 状态和指标              |
-| 2         | Researcher：查看对话；进入即开始输入               |
-| 3         | 选中 Worker 的对话，只读                           |
-| 4 / 5 / 6 | Activity 操作记录 / Inbox 消息记录 / Settings 配置 |
-| 7         | 选中 Worker 的 Reviewer 对话，只读；↑/↓ 切换审查   |
+| 数字 | 页面       | 内容                                                     |
+| ---- | ---------- | -------------------------------------------------------- |
+| 1    | Agents     | Researcher、所有未结束的 Worker，以及正在审查的 Reviewer |
+| 2    | Population | baseline 和全部 Worker 的代码继承树、状态与结果          |
+| 3    | Settings   | 只读的模型默认值、角色配置、任务限制、并发和上下文设置   |
 
-输入时数字和方向键用于编辑文字。Esc 先关闭补全、退出筛选或回到浏览；浏览时 Esc 返回普通 Pi，研究继续运行。页面切换会保留 Researcher 草稿。
+Agents 是默认入口。它展示当前委派关系，Reviewer 放在对应 Worker 下；Worker 结束后从这里移除，仍可在 Population 查看。排队、等待实验及正在实验的 Worker 也属于未结束任务。pi-subagents 助手的工具输出、消息和 widget 仍在所属 Agent 会话内使用 Pi 原生组件展示。
 
-Population 中 ↑/↓ 选择 Worker，Space 折叠或展开后代，Enter 打开 Worker 对话。Population 和 Worker 页中 Ctrl+F 筛选 Worker。
+```text
+Researcher                         running
+├─ Worker abcdefghijkl             evaluating · 方案简述
+└─ Worker mnopqrstuvwx             reviewing  · 方案简述
+   └─ Reviewer                     reviewing
+```
 
-Pi 的 fullscreen 模式支持点击顶部页签切页、点击 Researcher 输入框进入编辑、滚轮滚动内容。可在 Pi `/settings` 设置 TUI mode，或用 `pi --tui-mode fullscreen` 启动。普通 regular 模式由终端管理鼠标和滚动，使用上述键盘操作即可；扩展不会自行开启终端鼠标捕获。
+↑/↓ 选择 Agent，Enter 打开会话；会话里 Esc 返回原页面。Researcher 会话可显式启用输入，Worker 与 Reviewer 只读。已经打开的会话在 Agent 结束后仍可阅读。首页只读查看停止的研究时保留 Researcher 入口，历史 Worker 从 Population 打开。
 
-面板顶部显示 Researcher 状态与最近错误。若启动失败，先处理显示的原因，再返回普通 Pi 执行 `/evoresearch resume` 重试。
+Population 中 ↑/↓ 选择 Worker，Space 折叠或展开后代，Ctrl+F 筛选。Enter 打开选中 Worker 会话，**r** 打开它的审查会话；审查会话中 ↑/↓ 切换最新会话和已保存的历次审查。baseline 展示证据和指标，没有 Agent 会话。
+
+三页均占满终端，标题、选中项和运行状态使用当前 Pi 主题配色：运行中用强调色，等待/暂停用警示色，成功用绿色，失败用红色，次要信息与停止状态置灰；同时保留状态文字。
+
+研究面板支持点击页签、点击 Agent 行打开会话、滚轮选择 Agent 或滚动会话；启用输入后可点击编辑框定位光标。无需改变 Pi 的 TUI 模式：Pi fullscreen 使用原生鼠标分发；regular 模式在面板获得焦点时保存终端鼠标设置并启用捕获，失去焦点或退出时恢复。滚轮在面板内操作，不滚动宿主终端历史。需要终端原生文本选择时可使用终端支持的 Shift+拖选。顶层页面按 Esc 返回普通 Pi，研究继续运行。
+
+面板显示 Researcher 状态和最近错误。启动失败时，先处理原因，再返回普通 Pi 执行 `/evoresearch resume`。
 
 ### 指标
 
@@ -75,20 +84,22 @@ Pi 的 fullscreen 模式支持点击顶部页签切页、点击 Researcher 输�
 
 ### 与 Researcher 对话
 
-按 2 进入 Researcher 页后即可输入：
+在 Agents 中选中 Researcher，按 Enter 打开会话。初始为浏览状态，底部输入框置灰；按 **Ctrl+N** 或点击灰色输入框才启用输入，此后：
 
 - **Enter**：空闲时开始处理；忙时作为 **steer**，在 Pi 接收新指令的下一个边界交付，不强杀当前 shell。
 - **Pi 的 follow-up 快捷键**：作为 **queue**，等待当前工作结束。Linux/macOS 默认 Alt+Enter，Windows/WSL 默认 Ctrl+Q；面板提示当前配置的按键。
 
-输入时，Ctrl+←/→、Ctrl+End、PgUp/PgDn 保留 Pi 编辑行为。要滚动历史，先按 Esc 进入浏览状态；按 Enter 回到输入。浏览状态不会因 Enter 或 follow-up 键发送草稿，切换页面也会保留草稿。
+输入时，Ctrl+←/→、Ctrl+End、PgUp/PgDn 保留 Pi 编辑行为。**Ctrl+N** 在输入和浏览之间切换；Esc 也可退出输入，点击输入框上边框同样回到浏览状态。浏览状态的 Enter 不启用输入、不发送草稿；切换模式或页面均保留草稿。停止后的只读面板仍显示置灰输入框，按 Ctrl+N 或点击输入框会提示研究已停止，不能输入。
 
-持有研究的 Pi 中，Researcher 页支持文件路径补全、已加载插件命令、skill 和 prompt template。`/model`、`/reload`、`/quit` 等未适配的 Pi 内置命令应先按 Esc 回到浏览，再按 Esc 回普通 Pi 输入框执行。
+Ctrl+N 仅在 Researcher 会话页面生效，不注册全局快捷键，也不影响 Pi 会话选择器中的同名快捷键。若 Pi 的其他操作或 Researcher 插件占用此键，保留原绑定，使用鼠标启用输入、Esc 退出。macOS 使用 Control 键，不是 Command 键。
+
+持有研究的 Pi 中，Researcher 会话支持文件路径补全、已加载插件命令、skill 和 prompt template。`/model`、`/reload`、`/quit` 等未适配的 Pi 内置命令应按 Esc 依次退出输入、会话和面板，再在普通 Pi 输入框执行。
 
 输入 `/compact`，可附压缩要求，或在面板外执行 `/evoresearch compact`，都请求 Researcher 定制压缩；忙时等当前完整操作结束，不重启会话。Worker 和 Reviewer 不提供手动压缩入口。压缩与重建的区别见[上下文设计](CONTEXT.md)。
 
 ### 历史与保留上下文
 
-在 Researcher 浏览状态、Worker 或 Reviewer 页中：
+在 Researcher 浏览状态、Worker 或 Reviewer 会话中：
 
 | 按键                           | 作用                             |
 | ------------------------------ | -------------------------------- |

@@ -36,7 +36,7 @@
 
 | 字段               | 含义                                                                             |
 | ------------------ | -------------------------------------------------------------------------------- |
-| `parent_worker_id` | 同一 Research 的 completed Worker ID；`null` 使用冻结的 baseline                 |
+| `parent_worker_id` | 必填。同一 Research 的 completed Worker ID；baseline 必须传 JSON `null`，不能传字符串 `"null"`。不存在的 ID 返回 Worker 不存在的错误 |
 | `description`      | 非空简短说明，最多 500 字符，独立存储用于列表展示                                |
 | `assignment`       | 非空 Markdown 全文，最多 200000 字符；不是文件路径，也不是必须写到实现细节的计划 |
 

@@ -41,7 +41,7 @@
 
 ## Researcher 面板中的输入
 
-普通 Pi 聊天和 Researcher 聊天是两个会话。交互式 start 成功后自动打开 Population；按 2 到 Researcher 页即可输入。输入时 Esc 回到浏览，浏览时 Esc 返回普通 Pi，研究继续运行，用 `/evoresearch view` 再次进入：
+普通 Pi 聊天和 Researcher 聊天是两个会话。交互式 start 成功后自动打开 Agents；选中 Researcher 按 Enter 打开会话，按 Ctrl+N 切换输入开关（也可点击灰色输入框启用）。Esc 依次回到会话浏览、Agent 树和普通 Pi，研究继续运行，用 `/evoresearch view` 再次进入：
 
 - Enter：空闲时启动处理；忙时按 `steer` 交付新指令。
 - Pi follow-up 快捷键：按 `queue` 等当前工作结束后交付。

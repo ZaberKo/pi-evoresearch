@@ -239,6 +239,14 @@ export class ResearchService {
     actor: Actor,
   ) {
     this.verify(actor, ["researcher"]);
+    if (parentId === "null")
+      fail(
+        'parent_worker_id is the string "null". For the baseline, pass JSON null without quotes: "parent_worker_id": null. The string "null" is not a Worker ID.',
+      );
+    if (parentId !== null && typeof parentId !== "string")
+      fail(
+        'parent_worker_id is required: pass JSON null (not the string "null") for the baseline, or an existing completed Worker ID.',
+      );
     const fingerprint = hash(
       JSON.stringify({ parentId, assignment, description }),
     );

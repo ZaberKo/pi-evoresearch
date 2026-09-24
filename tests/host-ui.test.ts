@@ -193,6 +193,7 @@ describe("Pi host integration", () => {
       keys as KeybindingsManager,
     );
     try {
+      panel.handleInput("2");
       await vi.waitFor(() =>
         expect(panel.render(70).join("\n")).toContain("Baseline"),
       );
@@ -204,7 +205,7 @@ describe("Pi host integration", () => {
       expect(metrics).toMatch(/energy:\s+0/);
       expect(metrics).toContain("Auxiliary observables");
       expect(metrics).toContain("Branch: evo-worker");
-      panel.handleInput("7"); // Reviewer
+      panel.handleInput("r"); // Selected Worker reviews
       panel.handleInput("\x1b[B"); // Select the recorded review below Latest
       await vi.waitFor(() =>
         expect(panel.render(70).join("\n")).toContain("REVIEWER CONTEXT"),
@@ -224,7 +225,8 @@ describe("Pi host integration", () => {
       ).toBe(true);
       panel.handleInput("\x05"); // User-configured tool expansion, Reviewer
       expect(expand).toHaveBeenLastCalledWith(true);
-      panel.handleInput("3"); // Worker
+      panel.handleInput("\x1b"); // Back to Population
+      panel.handleInput("\r"); // Selected Worker conversation
       await vi.waitFor(() =>
         expect(panel.render(70).join("\n")).toContain("REVIEWER CONTEXT"),
       );
@@ -397,6 +399,7 @@ describe("Pi host integration", () => {
       vi.fn(),
     );
     try {
+      panel.handleInput("2");
       await vi.waitFor(() =>
         expect(panel.render(100).join("\n")).toContain("completed"),
       );
@@ -405,7 +408,9 @@ describe("Pi host integration", () => {
       await vi.waitFor(() =>
         expect(panel.render(100).join("\n")).toContain("ONLY WORKER A"),
       );
+      panel.handleInput("\x1b"); // Back to the population tree.
       panel.handleInput("\x1b[B");
+      panel.handleInput("\r");
       expect(panel.render(100).join("\n")).not.toContain("ONLY WORKER A");
       await vi.waitFor(() =>
         expect(panel.render(100).join("\n")).toContain(
@@ -446,8 +451,8 @@ describe("Pi host integration", () => {
     );
     try {
       await panel.refresh();
-      panel.handleInput("2");
-      panel.handleInput("\r");
+      panel.handleInput("\r"); // Open Researcher from Agents
+      panel.handleInput("\x0e");
       panel.editor.setAutocompleteProvider(
         new CombinedAutocompleteProvider(
           [{ name: "hello" }, { name: "help" }],
@@ -464,6 +469,8 @@ describe("Pi host integration", () => {
       expect(done).not.toHaveBeenCalled();
       panel.handleInput("\x07");
       expect(panel.editor.focused).toBe(false);
+      panel.handleInput("\x1b"); // Back to Agents.
+      expect(done).not.toHaveBeenCalled();
       panel.handleInput("\x1b");
       expect(done).toHaveBeenCalledOnce();
     } finally {
@@ -501,12 +508,14 @@ describe("Pi host integration", () => {
       await panel.refresh();
       await new Promise((r) => setTimeout(r, 0));
       expect(panel.render(120).join("\n")).toContain("Population");
-      panel.handleInput("2");
-      panel.handleInput("\r"); // Enter Researcher input
+      panel.handleInput("\r"); // Open Researcher from Agents
+      panel.handleInput("\x0e"); // Enter Researcher input
       expect(panel.render(120).join("\n")).toContain("Researcher · input");
       panel.handleInput("\x14"); // Ctrl+T
       expect(panel.render(120).join("\n")).toContain("Researcher · input");
       panel.handleInput("\x1b");
+      expect(done).not.toHaveBeenCalled();
+      panel.handleInput("\x1b"); // Back to Agents.
       expect(done).not.toHaveBeenCalled();
       panel.handleInput("\x1b");
       expect(done).toHaveBeenCalledOnce();

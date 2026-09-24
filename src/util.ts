@@ -1,11 +1,14 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { randomBytes, createHash } from "node:crypto";
+import { randomInt, createHash } from "node:crypto";
 import { mkdir, open, rename, readFile } from "node:fs/promises";
 import { dirname, resolve, relative, isAbsolute, sep, win32 } from "node:path";
 export function id(): string {
-  const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
-  return Array.from(randomBytes(12), (b) => alphabet[b & 31]).join("");
+  const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+  return Array.from(
+    { length: 12 },
+    () => alphabet[randomInt(alphabet.length)],
+  ).join("");
 }
 export const hash = (value: string | Buffer): string =>
   createHash("sha256").update(value).digest("hex");

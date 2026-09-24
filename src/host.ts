@@ -76,7 +76,7 @@ const COMMANDS = [
 const HELP = [
   "/evoresearch check · validate research.md in the current directory",
   "/evoresearch start · start from research.md in the current directory",
-  "/evoresearch view · population and background sessions",
+  "/evoresearch view · agent tree, population and settings",
   "/evoresearch dashboard · open the local browser",
   "/evoresearch config · inspect fixed research settings",
   "/evoresearch compact [researcher] · compact Researcher when idle",
@@ -250,6 +250,14 @@ export default function evoresearch(pi: ExtensionAPI) {
           ctx.ui,
           keys,
         )),
+      {
+        overlay: true,
+        overlayOptions: {
+          width: "100%",
+          maxHeight: "100%",
+          anchor: "top-left",
+        },
+      },
     );
   };
   pi.on("session_shutdown", async (event) => {

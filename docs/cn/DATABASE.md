@@ -6,6 +6,8 @@ SQLite 保存当前协调状态和可追溯的研究事件。**当前记录是�
 
 数据库默认位于 `~/.pi/agent/evoresearch/state.sqlite`；设置 `PI_CODING_AGENT_DIR` 后位于该目录的 `evoresearch/state.sqlite`。同一用户数据库可保存多项 Research，但同一 Git 项目同时只允许一项运行（暂停也占用）；各项研究的预算和并发额度独立。
 
+Research、Worker 等内部 ID 由程序随机生成，长度为 12，字符集为小写 `a–z` 和数字 `0–9`。Agent 引用已有 Worker ID 即可；查询不存在的 Worker 返回不存在的错误。
+
 ## 实现方式与事务
 
 - `better-sqlite3` 提供 SQLite 连接，Drizzle 声明 schema 并执行常规类型化读写。

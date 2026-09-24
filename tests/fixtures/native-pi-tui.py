@@ -60,21 +60,40 @@ try:
     send("/outside\r")
     wait(lambda: len(events()) == 1)
     send("/evoresearch start\r")
-    wait(lambda: "Workers 0" in ansi.sub("", output))
-    wait(lambda: "[1 Population]" in ansi.sub("", output))
+    wait(lambda: "[1 Agents]" in ansi.sub("", output))
     wait(lambda: "Researcher failed" in ansi.sub("", output))
-    send("2")  # Researcher opens directly in input mode.
+    mark = len(output)
+    # Mouse clicks work inside our full-terminal panel in both Pi modes.
+    send("\x1b[<0;20;2M\x1b[<0;20;2m")
+    wait(lambda: "[2 Population]" in ansi.sub("", output[mark:]))
+    wait(lambda: "Baseline" in ansi.sub("", output[mark:]))
+    mark = len(output)
+    send("3")
+    wait(lambda: "[3 Settings]" in ansi.sub("", output[mark:]))
+    wait(lambda: "Task limits" in ansi.sub("", output[mark:]))
+    mark = len(output)
+    send("1")
+    wait(lambda: "[1 Agents]" in ansi.sub("", output[mark:]))
+    send("\r")  # Open Researcher from the Agents tree in browse mode.
+    wait(lambda: "Researcher · browse history" in ansi.sub("", output))
+    send("\x0e")
     wait(lambda: "Researcher · input" in ansi.sub("", output))
     send("TUI_INPUT_1234567")
     wait(lambda: "TUI_INPUT_1234567" in ansi.sub("", output))
-    send("\x1b")  # Browse without taking editor keys.
-    wait(lambda: "Researcher · browse history" in ansi.sub("", output))
     mark = len(output)
-    send("\r")  # Return to native editing.
+    send("\x0e")  # Toggle back to browsing without losing the draft.
+    wait(lambda: "Researcher · browse history" in ansi.sub("", output[mark:]))
+    mark = len(output)
+    send("\x0e")  # Return to native editing.
     wait(lambda: "Researcher · input" in ansi.sub("", output[mark:]))
+    mark = len(output)
     send("\x1b")  # Return to browsing.
     wait(lambda: "Researcher · browse history" in ansi.sub("", output[mark:]))
     # Allow Escape-prefix disambiguation before the next Escape.
+    end = time.monotonic() + 0.2
+    while time.monotonic() < end:
+        pump()
+    send("\x1b")  # Return to the Agents tree.
     end = time.monotonic() + 0.2
     while time.monotonic() < end:
         pump()
@@ -89,9 +108,15 @@ try:
     wait(lambda: "Research stopped;" in ansi.sub("", output))
     send("/evoresearch view\r")
     mark = len(output)
-    wait(lambda: "[1 Population]" in ansi.sub("", output[mark:]))
-    send("2")
+    wait(lambda: "[1 Agents]" in ansi.sub("", output[mark:]))
+    send("\r")
     wait(lambda: "Stopped research · read only" in ansi.sub("", output[mark:]))
+    send("\x0e")
+    wait(lambda: "This research is stopped" in ansi.sub("", output[mark:]))
+    send("\x1b") # Back to Agents.
+    end = time.monotonic() + 0.2
+    while time.monotonic() < end:
+        pump()
     send("\x1b")
     end = time.monotonic() + 0.2
     while time.monotonic() < end:

@@ -51,12 +51,12 @@ Each accepted proposal creates a separate Worker. It implements, requests review
 /evoresearch dashboard
 ```
 
-- **TUI:** Browse pages with ←/→ or 1–7. Population shows Worker objectives and observations; Enter opens the selected Worker and 7 opens its reviews. Pi fullscreen mode also supports clicking page tabs and scrolling with the mouse wheel.
-- **Researcher chat:** Open page 2 to write immediately. Enter sends normally, or steers when busy; Pi's configured follow-up key queues a message. Esc returns to browsing, preserving the draft; another Esc returns to Pi. While browsing, c switches history/context. Worker and Reviewer pages are read-only.
-- **Ordinary Pi:** Esc closes the panel. Use built-in commands such as `/model` and `/reload` there. The Researcher panel supports loaded plugin commands, skills and file completion, but does not embed every built-in command.
+- **TUI:** Three full-terminal pages: **Agents** shows the Researcher, active Workers and their current Reviewers; **Population** shows baseline and all Workers; **Settings** groups read-only configuration. Use ←/→ or 1–3. Enter opens a selected Agent; Population also offers **r** for review history. Status colors follow the Pi theme. Mouse clicks and wheel scrolling work inside the panel in both Pi modes; leaving the panel restores host mouse behavior.
+- **Researcher chat:** Select Researcher in Agents and press Enter to browse its conversation, then Ctrl+N to toggle input. Clicking the grey input box also enables it; clicking its top border returns to browsing. Enter sends or steers when busy; Pi's configured follow-up key queues a message. Esc leaves editing, then returns from the conversation to the tree. Worker and Reviewer conversations are read-only. Native Pi components display subagent tools and messages inside the owning conversation.
+- **Ordinary Pi:** Esc from a top-level page closes the panel. Use built-in commands such as `/model` and `/reload` there. The Researcher panel supports loaded plugin commands, skills and file completion, but does not embed every built-in command.
 - **Dashboard:** open the command's complete authenticated URL. No Vite command or second terminal is needed. It includes the tree, metric charts, execution details and role conversations. Keep the link private.
 
-Interactive start opens the research panel automatically. Press Esc to return to ordinary Pi while research continues; use `/evoresearch view` to reopen it.
+Interactive start opens Agents automatically. Press Esc from a top-level page to return to ordinary Pi while research continues; use `/evoresearch view` to reopen it.
 
 See [TUI controls](docs/cn/USAGE.md#3-使用-tui) and [chart/context semantics](docs/cn/UI.md). Closing a panel or browser leaves research running inside its owning Pi process. **Keep that Pi running.** Exiting it stops its Agents and managed experiments.
 

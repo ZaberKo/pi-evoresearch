@@ -186,7 +186,7 @@ export async function validateCandidate(
   for (const p of changed) {
     if (p.startsWith(".evoresearch/")) fail("Research state cannot be edited");
     if (
-      /^evo-(?:[a-z2-7]{12}|baseline-[0-9a-f]{7})\//.test(p) &&
+      /^evo-(?:[a-z0-9]{12}|baseline-[0-9a-f]{7})\//.test(p) &&
       !p.startsWith(records)
     )
       fail("Ancestor records are immutable: " + p);
@@ -231,7 +231,7 @@ export async function validateCandidate(
       fail("Commit implementation before execution: " + p);
     if (p.startsWith(".evoresearch/")) fail("Research state cannot be edited");
     if (
-      /^evo-(?:[a-z2-7]{12}|baseline-[0-9a-f]{7})\//.test(p) &&
+      /^evo-(?:[a-z0-9]{12}|baseline-[0-9a-f]{7})\//.test(p) &&
       !p.startsWith(records)
     )
       fail("Ancestor records are immutable: " + p);
@@ -268,7 +268,7 @@ export async function validateCandidate(
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       if (!allowUncommitted)
         fail("Commit implementation before execution: " + p);
-      if (/^evo-(?:[a-z2-7]{12}|baseline-[0-9a-f]{7})\//.test(p))
+      if (/^evo-(?:[a-z0-9]{12}|baseline-[0-9a-f]{7})\//.test(p))
         fail("Ancestor records are immutable: " + p);
       entries.delete(p);
       continue;
@@ -317,7 +317,7 @@ export async function validateCandidate(
     if (entry !== committed) {
       if (!allowUncommitted)
         fail("Commit implementation before execution: " + p);
-      if (/^evo-(?:[a-z2-7]{12}|baseline-[0-9a-f]{7})\//.test(p))
+      if (/^evo-(?:[a-z0-9]{12}|baseline-[0-9a-f]{7})\//.test(p))
         fail("Ancestor records are immutable: " + p);
     }
     entries.set(p, entry);

@@ -163,7 +163,7 @@ export class BackgroundJobs {
       for (const entry of await readdir(this.directory, {
         withFileTypes: true,
       })) {
-        if (!entry.isDirectory() || !/^job_[a-z2-7]{12}$/.test(entry.name))
+        if (!entry.isDirectory() || !/^job_[a-z0-9]{12}$/.test(entry.name))
           continue;
         let raw: string;
         try {

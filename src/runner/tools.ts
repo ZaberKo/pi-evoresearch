@@ -64,15 +64,14 @@ export function roleTools(context: {
       name: "launch_worker",
       label: "Launch worker",
       description:
-        "Launch an independent Worker/worktree from a completed parent or null for the prepared baseline. Archive the high-level proposal and necessary constraints as assignment.md; the Worker chooses implementation details.",
+        'Launch an independent Worker/worktree. parent_worker_id is required: pass JSON null (not the string "null") for the prepared baseline, or an existing completed Worker ID to inherit its code. Archive the high-level proposal and necessary constraints as assignment.md; the Worker chooses implementation details.',
       parameters: Type.Object({
-        // A JSON Schema type array preserves null/string values during Pi's
-        // argument conversion; a union can coerce the string "null" to null.
+        // Preserve the input's null/string type through Pi's argument
+        // conversion instead of trying coercion across union branches.
         parent_worker_id: Type.Unsafe<string | null>({
           type: ["string", "null"],
-          pattern: "^[a-z2-7]{12}$",
           description:
-            'Use JSON null (not the string "null") for baseline, or an existing completed Worker ID. Do not use "baseline" or an empty string.',
+            'Required. Pass JSON null for baseline, never the string "null". Otherwise supply an existing completed Worker ID from this Research.',
         }),
         description: Type.String({
           minLength: 1,

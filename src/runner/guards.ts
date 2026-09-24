@@ -144,7 +144,7 @@ export function roleGuard(
           if (rel.startsWith(".evoresearch/"))
             throw new Error("Research state cannot be edited");
           if (
-            /^evo-(?:[a-z2-7]{12}|baseline-[0-9a-f]{7})\//.test(rel) &&
+            /^evo-(?:[a-z0-9]{12}|baseline-[0-9a-f]{7})\//.test(rel) &&
             !ownRecord
           )
             throw new Error("Ancestor records are immutable");

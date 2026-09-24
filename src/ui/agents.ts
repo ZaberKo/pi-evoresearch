@@ -1,0 +1,66 @@
+import type { Snapshot } from "../protocol/index.js";
+import { TERMINAL_WORKERS } from "../protocol/index.js";
+import { workerDescription } from "../domain/worker.js";
+
+export interface AgentNode {
+  target: string;
+  role: "researcher" | "worker" | "reviewer";
+  workerId?: string;
+  label: string;
+  prefix: string;
+  status: string;
+  description: string;
+}
+
+/** This tree represents current delegation, not code inheritance. */
+export function activeAgents(
+  snapshot: Snapshot,
+  readOnly = false,
+): AgentNode[] {
+  const nodes: AgentNode[] = [
+    {
+      target: "researcher",
+      role: "researcher",
+      label: "Researcher",
+      prefix: "",
+      status: readOnly ? "stopped" : snapshot.research.researcher_status,
+      description:
+        "Research decisions and proposals · Enter to open conversation",
+    },
+  ];
+  const workers = readOnly
+    ? []
+    : snapshot.workers
+        .filter((worker) => !TERMINAL_WORKERS.has(worker.status))
+        .slice()
+        .sort(
+          (a, b) =>
+            a.created_at - b.created_at ||
+            a.worker_id.localeCompare(b.worker_id),
+        );
+  for (const [index, worker] of workers.entries()) {
+    const last = index === workers.length - 1;
+    nodes.push({
+      target: worker.worker_id,
+      role: "worker",
+      workerId: worker.worker_id,
+      label: "Worker " + worker.worker_id,
+      prefix: last ? "└─ " : "├─ ",
+      status: snapshot.evaluation_queue?.includes(worker.worker_id)
+        ? "waiting for experiment"
+        : worker.status,
+      description: workerDescription(worker),
+    });
+    if (worker.status === "reviewing")
+      nodes.push({
+        target: "reviewer:" + worker.worker_id,
+        role: "reviewer",
+        workerId: worker.worker_id,
+        label: "Reviewer",
+        prefix: (last ? "   " : "│  ") + "└─ ",
+        status: "reviewing",
+        description: "Reviewing " + worker.worker_id + " · read only",
+      });
+  }
+  return nodes;
+}

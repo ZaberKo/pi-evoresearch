@@ -1,3 +1,4 @@
+import { mergeConfig } from "../src/config/index.js";
 import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +15,7 @@ import {
   setKeybindings,
   type Terminal,
   type TuiMouseEvent,
+  Text,
 } from "@earendil-works/pi-tui";
 // Inspect the installed Pi defaults in tests; runtime receives this manager from Pi.
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
@@ -22,6 +24,8 @@ import { ResearchPanel } from "../src/ui/panel.js";
 import { ConversationView } from "../src/ui/conversation.js";
 import * as client from "../src/client.js";
 import type { Snapshot } from "../src/protocol/index.js";
+import * as embedded from "../src/supervisor/embedded.js";
+import type { ResearchSession } from "../src/pi/session.js";
 
 vi.mock("../src/client.js", async (original) => ({
   ...(await original<typeof client>()),
@@ -44,6 +48,7 @@ function setup(
   bindings: ConstructorParameters<typeof KeybindingsManager>[0] = {},
   fullscreen = false,
   readOnly = false,
+  activateInput = true,
 ) {
   initTheme("dark", false);
   const keys = new KeybindingsManager(bindings);
@@ -76,6 +81,8 @@ function setup(
       research_id: "r",
       ...researchFixtureDocuments({ title: "Keys", primary: [] }),
       status: "running",
+      researcher_status: "running",
+      config: { effective: mergeConfig(), pi_model_defaults: {}, sources: [] },
     },
     workers: [],
     reviews: [],
@@ -121,7 +128,8 @@ function setup(
     keys,
   );
   panels.push(panel);
-  panel.handleInput("2");
+  panel.handleInput("\r"); // Open Researcher from the Agents tree.
+  if (activateInput && !readOnly) panel.handleInput("\x0e");
   return {
     panel,
     keys,
@@ -131,7 +139,204 @@ function setup(
   };
 }
 describe("research panel keyboard routing", () => {
-  it("navigates with arrows and numbers only outside text input, preserving drafts", () => {
+  it.each(["\x0e", "\x1b[110;5u", "\x1b[27;5;110~"])(
+    "toggles input with Ctrl+N (%j), without sending or discarding the draft",
+    (input) => {
+      const { panel } = setup({}, false, false, false);
+      panel.editor.setText("Keep this draft");
+      panel.handleInput("\r");
+      expect(panel.editor.focused).toBe(false);
+      panel.handleInput(input);
+      expect(panel.editor.focused).toBe(true);
+      panel.handleInput(input);
+      expect(panel.editor.focused).toBe(false);
+      expect(panel.editor.getText()).toBe("Keep this draft");
+      expect(client.command).not.toHaveBeenCalled();
+      panel.handleInput("3");
+      panel.handleInput(input);
+      expect(panel.render(120).join("\n")).toContain("[3 Settings]");
+      expect(panel.editor.focused).toBe(false);
+    },
+  );
+  it("preserves a Pi Ctrl+N override and allows mouse activation instead", () => {
+    const { panel } = setup(
+      { "tui.editor.cursorLeft": "ctrl+n" },
+      false,
+      false,
+      false,
+    );
+    panel.editor.setText("draft");
+    panel.handleInput("\x0e");
+    expect(panel.editor.focused).toBe(false);
+    const lines = panel.render(120);
+    const y = lines.findIndex((line) => line.includes("Click here to write"));
+    expect(y).toBeGreaterThan(0);
+    panel.handleMouse({
+      type: "click",
+      button: "left",
+      x: 4,
+      y,
+    } as TuiMouseEvent);
+    expect(panel.editor.focused).toBe(true);
+    panel.handleInput("\x0e");
+    expect(panel.editor.getCursor().col).toBe(4);
+    expect(panel.editor.focused).toBe(true);
+    const draftRow = panel
+      .render(120)
+      .findIndex((line) => line.includes("draf")); // Cursor styling splits the final character.
+    expect(draftRow).toBeGreaterThan(0);
+    panel.handleMouse({
+      type: "click",
+      button: "left",
+      x: 4,
+      y: draftRow - 1,
+    } as TuiMouseEvent);
+    expect(panel.editor.focused).toBe(false);
+    expect(panel.editor.getText()).toBe("draft");
+    expect(client.command).not.toHaveBeenCalled();
+  });
+  it("preserves a Researcher plugin's Ctrl+N shortcut in both input modes", () => {
+    const { panel } = setup({}, false, false, false);
+    const shortcut = vi.fn((input: string) => input === "\x0e");
+    panel.editor.onExtensionShortcut = shortcut;
+    panel.handleInput("\x0e");
+    expect(shortcut).toHaveBeenCalledOnce();
+    expect(panel.editor.focused).toBe(false);
+    const y = panel
+      .render(120)
+      .findIndex((line) => line.includes("click here to write"));
+    panel.handleMouse({
+      type: "click",
+      button: "left",
+      x: 4,
+      y,
+    } as TuiMouseEvent);
+    expect(panel.editor.focused).toBe(true);
+    panel.handleInput("\x0e");
+    expect(shortcut).toHaveBeenCalledTimes(2);
+    expect(panel.editor.focused).toBe(true);
+    panel.handleInput("\x1b");
+    expect(panel.editor.focused).toBe(false);
+    expect(client.command).not.toHaveBeenCalled();
+  });
+  it("keeps the scrolled conversation visible while a closing live session switches to saved history", async () => {
+    const entries = [
+      {
+        message: fauxAssistantMessage([
+          {
+            type: "text",
+            text: Array.from({ length: 100 }, (_, i) => `History ${i}`).join(
+              "\n\n",
+            ),
+          },
+        ]),
+      },
+    ];
+    const owned = vi.spyOn(embedded, "getOwnedSession").mockReturnValue({
+      manager: { getBranch: () => entries, getCwd: () => "/tmp" },
+      sessionRef: () => ({ file_path: "/tmp/session.jsonl" }),
+      session: {
+        systemPrompt: "System",
+        agent: { state: { pendingToolCalls: new Set() } },
+        extensionRunner: { getMarkdownTransformers: () => [] },
+        subscribe: () => () => {},
+      },
+    } as unknown as ResearchSession);
+    const { panel } = setup({}, false, false, false);
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("History 99"),
+    );
+    panel.handleInput("\x1b[5~"); // Scroll above the latest messages.
+    const before = panel
+      .render(120)
+      .flatMap((line) => line.match(/History \d+/g) ?? []);
+    expect(before.length).toBeGreaterThan(0);
+    let resolveLog!: (
+      value: Awaited<ReturnType<typeof client.sessionLog>>,
+    ) => void;
+    vi.mocked(client.sessionLog).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveLog = resolve;
+        }),
+    );
+    owned.mockReturnValue(undefined);
+    const refreshing = panel.refresh();
+    await vi.waitFor(() => expect(client.sessionLog).toHaveBeenCalled());
+    expect(
+      panel.render(120).flatMap((line) => line.match(/History \d+/g) ?? []),
+    ).toEqual(before);
+    resolveLog({
+      entries,
+      total: 1,
+      next_before: null,
+      path: "/tmp/session.jsonl",
+      system_prompt: "System",
+    } as Awaited<ReturnType<typeof client.sessionLog>>);
+    await refreshing;
+    expect(
+      panel.render(120).flatMap((line) => line.match(/History \d+/g) ?? []),
+    ).toEqual(before);
+    await panel.refresh();
+    expect(
+      panel.render(120).flatMap((line) => line.match(/History \d+/g) ?? []),
+    ).toEqual(before);
+  });
+  it("opens Worker and nested Reviewer sessions read-only and preserves an opened session after completion", async () => {
+    const { panel, data } = setup({}, false, false, false);
+    data.workers.push({
+      worker_id: "worker-a",
+      parent_worker_id: null,
+      status: "reviewing",
+      created_at: 1,
+      description: "Investigate caching",
+      assignment: { content: "Investigate caching" },
+      worktree_path: "/tmp/worker-a",
+    } as Snapshot["workers"][number]);
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("History 99"),
+    );
+    panel.handleInput("\x1b");
+    expect(panel.render(120).join("\n")).toContain("└─ Reviewer");
+    panel.handleInput("\x1b[B");
+    panel.handleInput("\r");
+    await vi.waitFor(() =>
+      expect(client.sessionLog).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "worker-a",
+        1,
+        "history",
+      ),
+    );
+    expect(panel.render(120).join("\n")).toContain(
+      "Worker worker-a · read only",
+    );
+    panel.handleInput("\r");
+    expect(panel.editor.focused).toBe(false);
+    panel.handleInput("\x1b");
+    panel.handleInput("\x1b[B");
+    panel.handleInput("\r");
+    await vi.waitFor(() =>
+      expect(client.sessionLog).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "reviewer:worker-a",
+        1,
+        "history",
+      ),
+    );
+    data.workers[0]!.status = "completed";
+    await panel.refresh();
+    expect(panel.render(120).join("\n")).toContain(
+      "Latest Reviewer session · worker-a · read only",
+    );
+    expect(panel.editor.focused).toBe(false);
+    panel.handleInput("\x1b");
+    const tree = panel.render(120).join("\n");
+    expect(tree).not.toContain("Worker worker-a");
+    expect(tree).toContain("0 active Workers");
+    expect(client.command).not.toHaveBeenCalled();
+  });
+  it("keeps page navigation separate from conversation input and preserves drafts", () => {
     const { panel } = setup();
     panel.handleInput("1234567");
     panel.handleInput("\x1b[D");
@@ -139,17 +344,17 @@ describe("research panel keyboard routing", () => {
     expect(panel.editor.getCursor().col).toBe(6);
     panel.handleInput("\x1b");
     panel.handleInput("\x1b[D");
-    expect(panel.render(120).join("\n")).toContain("[1 Population]");
-    panel.handleInput("\x1b[D");
-    expect(panel.render(120).join("\n")).toContain("[7 Reviewer]");
+    expect(panel.render(120).join("\n")).toContain("[3 Settings]");
     panel.handleInput("\x1b[C");
-    expect(panel.render(120).join("\n")).toContain("[1 Population]");
-    panel.handleInput("2");
-    expect(panel.editor.focused).toBe(true);
+    expect(panel.render(120).join("\n")).toContain("[1 Agents]");
+    panel.handleInput("\r");
+    expect(panel.editor.focused).toBe(false);
     expect(panel.editor.getText()).toBe("1234567");
+    panel.handleInput("\x0e");
+    expect(panel.editor.focused).toBe(true);
     expect(client.command).not.toHaveBeenCalled();
   });
-  it("clicks wrapped tabs and the editor and scrolls conversation history with the wheel", async () => {
+  it("clicks page tabs and agent rows without activating message input", async () => {
     const { panel } = setup();
     await vi.waitFor(() => expect(client.sessionLog).toHaveBeenCalled());
     const click = (x: number, y: number) =>
@@ -167,18 +372,19 @@ describe("research panel keyboard routing", () => {
         ctrl: false,
       });
     let lines = panel.render(32);
-    const reviewerRow = lines.findIndex((line) => line.includes("7 Reviewer"));
-    expect(reviewerRow).toBeGreaterThan(1);
-    expect(
-      click(lines[reviewerRow]!.indexOf("7 Reviewer"), reviewerRow),
-    ).toEqual({ handled: true });
-    expect(panel.render(32).join("\n")).toContain("[7 Reviewer]");
+    const settingsRow = lines.findIndex((line) => line.includes("3 Settings"));
+    click(lines[settingsRow]!.indexOf("3 Settings"), settingsRow);
+    expect(panel.render(32).join("\n")).toContain("[3 Settings]");
     lines = panel.render(32);
-    const researcherRow = lines.findIndex((line) =>
-      line.includes("2 Researcher"),
+    click(lines[1]!.indexOf("1 Agents"), 1);
+    lines = panel.render(32);
+    const researcher = lines.findIndex((line) => line.includes("› Researcher"));
+    click(4, researcher);
+    expect(panel.render(120).join("\n")).toContain(
+      "Researcher · browse history",
     );
-    click(lines[researcherRow]!.indexOf("2 Researcher"), researcherRow);
-    expect(panel.editor.focused).toBe(true);
+    expect(panel.editor.focused).toBe(false);
+    panel.handleInput("\x0e");
     await vi.waitFor(async () => {
       await panel.refresh();
       expect(panel.render(120).join("\n")).toContain("History 99");
@@ -194,25 +400,97 @@ describe("research panel keyboard routing", () => {
     expect(panel.editor.focused).toBe(true);
     expect(client.command).not.toHaveBeenCalled();
   });
-  it("receives terminal mouse clicks through Pi's fullscreen dispatcher", async () => {
+  it("receives mouse clicks through Pi's fullscreen overlay dispatcher", async () => {
     const { panel, tui, terminalInput } = setup({}, true);
+    panel.handleInput("1"); // Still input until Escape.
     panel.handleInput("\x1b");
     panel.handleInput("1");
-    tui.addChild(panel);
-    tui.setFocus(panel);
+    tui.showOverlay(panel, {
+      width: "100%",
+      maxHeight: "100%",
+      anchor: "top-left",
+    });
     tui.start();
     try {
       await new Promise((resolve) => setTimeout(resolve, 30));
-      // SGR mouse press/release, one-based terminal column 20 and row 2.
       terminalInput("\x1b[<0;20;2M");
       terminalInput("\x1b[<0;20;2m");
       await vi.waitFor(() =>
-        expect(panel.render(120).join("\n")).toContain("[2 Researcher]"),
+        expect(panel.render(120).join("\n")).toContain("[2 Population]"),
       );
-      expect(panel.editor.focused).toBe(true);
+      expect(panel.editor.focused).toBe(false);
     } finally {
       tui.stop();
     }
+  });
+  it.each([false, true])(
+    "routes wheel input into the Agent conversation instead of the host transcript (fullscreen=%s)",
+    async (fullscreen) => {
+      const { panel, tui, terminalInput } = setup({}, fullscreen, false, false);
+      const screen = tui as TuiAltScreen;
+      tui.addChild(
+        new Text(
+          Array.from({ length: 300 }, (_, i) => `Host ${i}`).join("\n"),
+          0,
+          0,
+        ),
+      );
+      tui.showOverlay(panel, {
+        width: "100%",
+        maxHeight: "100%",
+        anchor: "top-left",
+      });
+      tui.start();
+      try {
+        await vi.waitFor(() =>
+          expect(panel.render(120).join("\n")).toContain("History 99"),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const hostTop = screen.viewportTop;
+        for (let i = 0; i < 12; i++) terminalInput("\x1b[<64;20;15M");
+        const history = () =>
+          panel.render(120).flatMap((line) => line.match(/History \d+/g) ?? []);
+        await vi.waitFor(() => expect(history()).not.toContain("History 99"));
+        const scrolled = history();
+        expect(scrolled.length).toBeGreaterThan(0);
+        expect(panel.render(120).join("\n")).toContain("[1 Agents]");
+        expect(screen.viewportTop).toBe(hostTop);
+        await panel.refresh();
+        expect(history()).toEqual(scrolled);
+        for (let i = 0; i < 20; i++) terminalInput("\x1b[<65;20;15M");
+        await vi.waitFor(() => expect(history()).toContain("History 99"));
+        expect(screen.viewportTop).toBe(hostTop);
+      } finally {
+        tui.stop();
+      }
+    },
+  );
+  it("releases regular-mode mouse capture for nested dialogs and when the panel closes", () => {
+    const { panel, tui } = setup({}, false, false, false);
+    const write = vi.spyOn(tui.terminal, "write");
+    const view = tui.showOverlay(panel, {
+      width: "100%",
+      maxHeight: "100%",
+      anchor: "top-left",
+    });
+    expect(write).toHaveBeenLastCalledWith(
+      expect.stringContaining("\x1b[?1006h"),
+    );
+    const dialog = tui.showOverlay(new Text("Dialog", 0, 0));
+    expect(write).toHaveBeenLastCalledWith(
+      expect.stringContaining("\x1b[?1006l"),
+    );
+    dialog.hide();
+    expect(write).toHaveBeenLastCalledWith(
+      expect.stringContaining("\x1b[?1006h"),
+    );
+    view.hide();
+    expect(write).toHaveBeenLastCalledWith(
+      expect.stringContaining("\x1b[?1006l"),
+    );
+    const calls = write.mock.calls.length;
+    panel.dispose();
+    expect(write).toHaveBeenCalledTimes(calls);
   });
   it("displays persisted startup failures on the Population page", async () => {
     const { panel, data } = setup();
@@ -245,7 +523,7 @@ describe("research panel keyboard routing", () => {
     for (const filtering of [false, true]) {
       if (filtering) {
         panel.handleInput("\x1b");
-        panel.handleInput("1");
+        panel.handleInput("2");
         panel.handleInput("\x06");
       }
       panel.editor.setText(draft);
@@ -297,7 +575,7 @@ describe("research panel keyboard routing", () => {
     expect(vi.mocked(client.command).mock.calls.length).toBe(calls);
     expect(panel.editor.getText()).toBe("Keep draft");
     expect(panel.editor.focused).toBe(false);
-    panel.handleInput("\r");
+    panel.handleInput("\x0e");
     expect(panel.editor.focused).toBe(true);
   });
   it.each([
@@ -330,14 +608,15 @@ describe("research panel keyboard routing", () => {
     panel.editor.setText("Undelivered message");
     panel.handleInput("\r");
     panel.handleInput("\x1b");
-    panel.handleInput("1");
+    panel.handleInput("2");
     panel.handleInput("\x06");
     panel.editor.setText("worker filter");
     reject(new Error("Disconnected"));
     await vi.waitFor(() => expect(panel.editor.disableSubmit).toBe(false));
     expect(panel.editor.getText()).toBe("worker filter");
     panel.handleInput("\x1b");
-    panel.handleInput("2");
+    panel.handleInput("1");
+    panel.handleInput("\r");
     expect(panel.editor.getText()).toBe("Undelivered message");
   });
   it("shows the platform's configured follow-up key and honors a remapped submit key", async () => {
@@ -372,17 +651,17 @@ describe("research panel keyboard routing", () => {
     const { panel } = setup();
     panel.editor.setText("Researcher draft");
     panel.handleInput("\x1b");
-    panel.handleInput("1");
+    panel.handleInput("2");
     panel.handleInput("\x06");
     panel.editor.setText("worker filter");
     panel.handleInput("\x1b");
-    panel.handleInput("2");
+    panel.handleInput("1");
+    panel.handleInput("\r");
     expect(panel.editor.getText()).toBe("Researcher draft");
-    panel.handleInput("\x1b");
     panel.handleInput("\x1b[5~");
     panel.handleInput("\x1b[1;5F");
     expect(panel.editor.getText()).toBe("Researcher draft");
-    panel.handleInput("\r");
+    panel.handleInput("\x0e");
     expect(panel.editor.focused).toBe(true);
   });
   it("scrolls history only in browse focus and restores native thinking visibility with Ctrl+T", async () => {
@@ -401,7 +680,7 @@ describe("research panel keyboard routing", () => {
     const toggle = vi.spyOn(ConversationView.prototype, "setHideThinking");
     panel.handleInput("\x14");
     expect(toggle).toHaveBeenLastCalledWith(true);
-    panel.handleInput("\r");
+    panel.handleInput("\x0e");
     panel.handleInput("\x14");
     expect(toggle).toHaveBeenLastCalledWith(false);
     expect(panel.editor.getText()).toBe("");
@@ -427,34 +706,56 @@ describe("research panel keyboard routing", () => {
   });
 });
 
-it("focuses Researcher immediately and reserves numbers and arrows for editing until Escape", () => {
-  const { panel } = setup();
-  expect(panel.editor.focused).toBe(true);
+it("opens conversations from Agents in browse mode and enables only Researcher input", () => {
+  const { panel } = setup({}, false, false, false);
+  expect(panel.editor.focused).toBe(false);
+  expect(panel.render(120).join("\n")).toContain(
+    "Ctrl+N or click here to write to Researcher",
+  );
+  panel.handleInput("3");
+  expect(panel.render(120).join("\n")).toContain("[3 Settings]");
+  panel.handleInput("1");
+  panel.handleInput("\r");
+  expect(panel.editor.focused).toBe(false);
+  panel.handleInput("\x0e");
   panel.handleInput("1234567");
   panel.handleInput("\x1b[D");
   panel.handleInput("x");
   expect(panel.editor.getText()).toBe("123456x7");
-  expect(panel.render(120).join("\n")).toContain("[2 Researcher]");
-  panel.handleInput("\x1b");
-  panel.handleInput("\x1b[C");
-  expect(panel.render(120).join("\n")).toContain("[3 Worker]");
-  panel.handleInput("2");
-  expect(panel.editor.focused).toBe(true);
+  panel.handleInput("\x1b"); // browse
+  panel.handleInput("\x1b"); // tree
+  expect(panel.render(120).join("\n")).not.toContain(
+    "Researcher · browse history",
+  );
+  panel.handleInput("\r");
+  expect(panel.editor.focused).toBe(false);
   expect(panel.editor.getText()).toBe("123456x7");
 });
 
-it("shows stopped Researcher history without an editable input or message submission", async () => {
+it("fills the terminal viewport on all three pages", async () => {
+  const { panel } = setup({}, false, false, false);
+  await vi.waitFor(() => expect(client.snapshot).toHaveBeenCalled());
+  for (let page = 1; page <= 3; page++) {
+    panel.handleInput(String(page));
+    const lines = panel.render(120);
+    expect(lines).toHaveLength(45);
+    expect(lines.some((line) => line.includes("Esc return"))).toBe(true);
+  }
+});
+
+it("shows stopped Researcher history with disabled input", async () => {
   const { panel } = setup({}, false, true);
   await panel.refresh();
   expect(panel.render(120).join("\n")).toContain(
     "Stopped research · read only",
   );
-  panel.handleInput("\r");
+  panel.handleInput("\x0e");
+  expect(panel.render(120).join("\n")).toContain("This research is stopped");
   panel.handleInput("Cannot send this");
   expect(panel.editor.focused).toBe(false);
   expect(panel.editor.getText()).toBe("");
   panel.editor.onSubmit?.("Cannot bypass read-only mode");
   expect(client.command).not.toHaveBeenCalled();
-  panel.handleInput("\x1b[C");
-  expect(panel.render(120).join("\n")).toContain("[3 Worker]");
+  panel.handleInput("\x1b");
+  expect(panel.render(120).join("\n")).toContain("[1 Agents]");
 });

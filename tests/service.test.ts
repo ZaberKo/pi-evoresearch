@@ -202,6 +202,30 @@ async function serviceFixture(maxProposals: number | null = null) {
   service.updateWorker(w.worker_id, { status: "running" });
   return { root, repo, db, s, service, actor, w, source, assignment };
 }
+it("explains quoted null and unknown parent IDs without regex errors or accepting a proposal", async () => {
+  const f = await serviceFixture();
+  const launch = (parent: string | null) =>
+    f.service.launch(
+      parent,
+      f.assignment,
+      "Explore the proposal",
+      null,
+      "invalid-parent:" + parent,
+      f.actor,
+    );
+  await expect(launch("null")).rejects.toThrow(
+    'pass JSON null without quotes: "parent_worker_id": null',
+  );
+  for (const parent of ["baseline", "", "not-a-worker", "a01b89cdefgh"]) {
+    await expect(launch(parent)).rejects.toThrow("Unknown worker: " + parent);
+  }
+  await expect(launch(undefined as unknown as null)).rejects.toThrow(
+    "parent_worker_id is required",
+  );
+  expect(f.db.workers(f.s.research_id)).toHaveLength(1);
+  expect(f.db.getResearch(f.s.research_id).worker_launches).toBe(1);
+});
+
 async function passReview(
   f: Awaited<ReturnType<typeof serviceFixture>>,
   key = "review-1",

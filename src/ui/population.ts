@@ -3,6 +3,8 @@ import { Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { Snapshot, Worker } from "../protocol/index.js";
 import { paretoFront, resultPoints } from "../domain/frontier.js";
 import { workerMetrics, workerMetricSummary } from "./metrics.js";
+import type { Theme } from "@earendil-works/pi-coding-agent";
+import { statusText } from "./style.js";
 
 /** The tree follows selection; the inspector scrolls independently. */
 export function populationView(options: {
@@ -13,8 +15,11 @@ export function populationView(options: {
   width: number;
   height: number;
   scroll: number;
+  theme?: Theme;
 }): { lines: string[]; scroll: number } {
   const { snapshot, rows, index, collapsed, width, height } = options;
+  const paint = (color: Parameters<Theme["fg"]>[0], text: string) =>
+    options.theme?.fg(color, text) ?? text;
   const worker = rows[index]?.worker;
   const task = snapshot.task;
   const status = (w: Worker) =>
@@ -33,10 +38,10 @@ export function populationView(options: {
       (i === index ? "› " : "  ") +
       indent +
       (collapsed.has(w.worker_id) ? "⊞ " : "├ ") +
-      w.worker_id +
+      paint(i === index ? "accent" : "text", w.worker_id) +
       " · " +
-      status(w) +
-      (pf.has(w.worker_id) ? " · PF" : "") +
+      (options.theme ? statusText(options.theme, status(w)) : status(w)) +
+      (pf.has(w.worker_id) ? paint("success", " · PF") : "") +
       " · " +
       workerDescription(w);
     return [
@@ -48,9 +53,10 @@ export function populationView(options: {
   });
   tree.unshift(
     (worker ? "  " : "› ") +
-      "Baseline · " +
+      paint("accent", "Baseline") +
+      " · " +
       snapshot.research.baseline.commit.slice(0, 12) +
-      (pf.has("baseline") ? " · PF" : ""),
+      (pf.has("baseline") ? paint("success", " · PF") : ""),
     ...(wide
       ? workerMetricSummary(
           { result: snapshot.research.baseline.result },
@@ -80,27 +86,29 @@ export function populationView(options: {
   const details = new Text(
     (worker
       ? [
-          worker.worker_id +
+          paint("accent", worker.worker_id) +
             " · " +
-            status(worker) +
+            (options.theme
+              ? statusText(options.theme, status(worker))
+              : status(worker)) +
             (pf.has(worker.worker_id) ? " · PF" : ""),
           ...workerMetrics(worker, task, detailWidth),
           "",
-          "Code",
+          paint("accent", "Code"),
           "Parent: " + (worker.parent_worker_id ?? "baseline"),
           "Branch: " + worker.branch,
           "Worktree: " + worker.worktree_path,
           "Commit: " +
             (worker.final_commit ?? worker.candidate_commit ?? "Not committed"),
           "",
-          "Assignment: " + workerDescription(worker),
+          paint("accent", "Assignment: ") + workerDescription(worker),
           worker.assignment.content,
           ...(worker.last_error?.message
             ? ["Error: " + worker.last_error?.message]
             : []),
         ]
       : [
-          "Baseline · prepared before research" +
+          paint("accent", "Baseline · prepared before research") +
             (pf.has("baseline") ? " · PF" : ""),
           ...workerMetrics(
             { result: snapshot.research.baseline.result },
