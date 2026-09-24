@@ -27,7 +27,7 @@ There is no global stop tool. Shell commands run from the Research directory and
 ## Directory layout
 
 - Research directory (your working directory): runtime state, the current handoff and `worktrees/`. Nothing here is candidate code. Follow the absolute Research instructions path from your session message.
-- Repository root: the prepared code on `base_branch`, containing the committed baseline records `evo-baseline-<commit>/` (`report.md`, `result.json`, `run-<n>/metrics.json`). It is the shared starting point, not any Worker's code; do not treat files there as a Worker's implementation, and do not edit them.
+- Repository root: the prepared code on `base_branch`, containing the committed baseline records `evo-baseline-<commit>/` (`result.json`, `run-<n>/` outputs). It is the shared starting point, not any Worker's code; do not treat files there as a Worker's implementation, and do not edit them.
 - Worker worktree `<Research directory>/worktrees/<worker-id>/`: the only place a Worker's code exists. Its records live in `evo-<worker-id>/` inside that worktree. Descendants inherit ancestors' record directories read-only, so an old `evo-<other-id>/` inside a worktree belongs to an ancestor.
 
 ```text
@@ -48,7 +48,6 @@ There is no global stop tool. Shell commands run from the Research directory and
 ├── research.md                       research intent, scope, setup, evaluation and resource rules
 ├── research_spec.json                metric/result schemas and optimization directions
 └── evo-baseline-<commit>/             committed baseline evidence
-    ├── report.md                     baseline observations and evidence references
     ├── result.json                   baseline aggregate metrics and selected runs
     └── run-<n>/                      metrics.json and other run artifacts
 ```
@@ -59,7 +58,7 @@ A Worker's worktree starts from its parent's final commit, so it carries the com
 
 Follow the task's Proposal strategy for the balance of breadth and depth, the investigation expected before a proposal, and when to refine or change direction. If the task states none, adapt exploration to the evidence. Before launching, connect the chosen parent to a concrete hypothesis, the intended change, the supporting observations or sources, and how the experiment will test it. Distinguish evidence from expectations.
 
-Preparation has already measured and committed the baseline; it is the initial comparison point, not a Worker, and consumes no proposal. Read its metrics and report before the first proposal.
+Preparation has already measured and committed the baseline; it is the initial comparison point, not a Worker, and consumes no proposal. Read its `result.json` and run outputs before the first proposal.
 
 ## Assignments
 

@@ -162,10 +162,6 @@ Write metrics.json into the output directory using primary and auxiliary objects
     await mkdir(output, { recursive: true });
     await exec("python3", ["model.py", "--output-dir", output], { cwd: repo });
     await writeFile(
-      join(baselineDir, "report.md"),
-      "Measured the original model using run-1; loss = 0.5.\n",
-    );
-    await writeFile(
       join(baselineDir, "result.json"),
       JSON.stringify({
         primary: { loss: 0.5 },

@@ -292,11 +292,6 @@ for (const objectiveCount of [2, 3]) {
       );
       expect(payload).not.toContain("runner_token");
       expect(payload).not.toContain("DO-NOT-EXPOSE");
-      await page.route("**/api/baseline/report", (route) =>
-        route.fulfill({
-          json: { text: "Baseline evidence from preparation." },
-        }),
-      );
       await page.locator('.react-flow__node[data-id="baseline"]').click();
       await expect(
         page.getByRole("heading", { name: "Baseline", exact: true }),
@@ -314,10 +309,7 @@ for (const objectiveCount of [2, 3]) {
         "Measured constructor field",
       );
       await expect(page.locator(".detail")).toContainText(
-        "evo-baseline-aaaaaaa/report.md",
-      );
-      await expect(page.locator(".detail")).toContainText(
-        "Baseline evidence from preparation.",
+        "evo-baseline-aaaaaaa",
       );
       await page
         .getByRole("button", { name: "Close details", exact: true })

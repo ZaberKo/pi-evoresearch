@@ -10,7 +10,6 @@ export function baselineFixture(
   return {
     commit,
     directory: join(repo, branch),
-    report_path: join(repo, branch, "report.md"),
     result: { ...metrics, selected_runs: [1] },
   };
 }

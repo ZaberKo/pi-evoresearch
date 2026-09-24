@@ -65,7 +65,7 @@ export function validateMetricValues(
           k +
           ". Declared keys: " +
           JSON.stringify(research.task.auxiliary.map((o) => o.key)) +
-          ". Put additional discussion in report.md.",
+          ". metrics.json accepts only declared observations; keep interpretation outside this file.",
       );
   const observations: unknown[] = [metrics.auxiliary];
   while (observations.length) {

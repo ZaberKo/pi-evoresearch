@@ -245,7 +245,7 @@ export function aggregateResult(
     !isDeepStrictEqual(metrics.auxiliary, runs[0]!.metrics.auxiliary)
   )
     fail(
-      "result.json auxiliary must copy the single selected run unchanged. Put interpretation in report.md.",
+      "result.json auxiliary must copy the single selected run unchanged; interpretation does not belong in result.json.",
     );
   for (const observation of task.auxiliary) {
     const values = runs.map((e) => e.metrics.auxiliary[observation.key]);

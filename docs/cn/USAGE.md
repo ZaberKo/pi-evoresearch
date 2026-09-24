@@ -24,7 +24,7 @@ pi install /absolute/path/to/pi-evoresearch
 1. 从原项目 HEAD 创建 `evo-baseline-<commit>` 分支，`<commit>` 是该 commit ID 的前 7 位十六进制字符。
 2. 整理评估 API 和 CLI，使其接受输出目录并写出 `metrics.json`。
 3. 在项目根目录生成 `research.md`（目标、proposal 策略、修改范围、评估命令与条件、setup）和 `research_spec.json`（`directions` 方向表及两份测量 JSON Schema）。
-4. 按任务和 spec 验证完整流程，包括 fresh checkout 的 setup、API/CLI、指标、输出隔离及失败处理；通过后跑完整 baseline，每次运行以 `evo-baseline-<commit>/run-n` 作为评估命令的输出目录，再把 `result.json` 和 `report.md` 写入同名目录。
+4. 按任务和 spec 验证完整流程，包括 fresh checkout 的 setup、API/CLI、指标、输出隔离及失败处理；通过后跑完整 baseline，每次运行以 `evo-baseline-<commit>/run-n` 作为评估命令的输出目录，再把 `result.json` 写入同名目录。
 5. 将准备代码、任务文件与 baseline 证据一起提交，再运行检查。只要求最终 commit，不要求测量前先提交一次。
 
 Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段应验证依赖和固定输入如何获得，使用可访问的外部路径或明确的 setup。skill 会修改并提交项目，但不会自动开始研究。也可根据[任务格式与测量约定](TASKS.md)自行准备。
@@ -41,7 +41,7 @@ Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段�
 
 `start` 读取当前目录的 `research.md` 和 `research_spec.json`，自动检查两个任务文件、配置、当前 baseline 分支、干净工作区、已提交文件及结果算术；检查通过后固定当前 HEAD 和 baseline，再启动 Researcher。只想检查、不启动时使用 `/evoresearch check`。
 
-`check` 不调用模型、不运行 setup 或实验，也不创建研究记录。baseline 必须已经完成；它能核对测量文件及均值，不能证明准备阶段每条命令成功、没有遗漏成功重复、结果来自最终代码。这些由准备 Agent 实际执行并在报告中说明。后续 Worker 的正式实验另有运行时记录核验。
+`check` 不调用模型、不运行 setup 或实验，也不创建研究记录。baseline 必须已经完成；它能核对测量文件及均值，不能证明准备阶段每条命令成功、没有遗漏成功重复、结果来自最终代码。这些由准备 Agent 实际执行，并在交付说明中告知用户。后续 Worker 的正式实验另有运行时记录核验。
 
 交互式 Pi 中，start 新建或加载研究成功后直接进入研究面板，默认显示 Population。按 Esc 返回普通 Pi，研究继续运行；用 `/evoresearch view` 或 `/evoresearch` 再次进入。普通 Pi 输入框的聊天不会发给 Researcher；面板 Researcher 页的输入才发给 Researcher。所有 `/evoresearch ...` 管理命令在普通 Pi 输入框执行。
 

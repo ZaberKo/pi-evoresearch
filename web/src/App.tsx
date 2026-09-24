@@ -1020,21 +1020,6 @@ function BaselineDetail({
   onClose: () => void;
 }) {
   const baseline = snapshot.research.baseline;
-  const [report, setReport] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    setReport(null);
-    setError("");
-    void api<{ text: string }>("/api/baseline/report", {
-      signal: controller.signal,
-    })
-      .then((response) => setReport(response.text))
-      .catch((error) => {
-        if (error.name !== "AbortError") setError(error.message);
-      });
-    return () => controller.abort();
-  }, [snapshot.research.research_id, baseline.commit]);
   return (
     <aside className="detail">
       <div className="detail-header">
@@ -1091,15 +1076,8 @@ function BaselineDetail({
           {baseline.result.selected_runs.map((n) => "run-" + n).join(", ")}
         </p>
         <p>
-          Report: <code>{baseline.report_path}</code>
+          Directory: <code>{baseline.directory}</code>
         </p>
-        {error ? (
-          <p className="muted">{error}</p>
-        ) : report === null ? (
-          <p className="muted">Loading baseline report…</p>
-        ) : (
-          <MarkdownDocument content={report} />
-        )}
       </div>
     </aside>
   );

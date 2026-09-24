@@ -41,7 +41,7 @@ export function resultPoints(snapshot: Snapshot): ResultPoint[] {
       worker_id: null,
       result: baseline.result,
       commit: baseline.commit,
-      report_path: baseline.report_path,
+      report_path: null,
       accepted_at: research.created_at,
     },
     ...validWorkers(workers, snapshot.task.primary)

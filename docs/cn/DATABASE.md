@@ -52,7 +52,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `research_id`、`directory`             | 研究 ID、绝对运行目录                                                                                     |
 | `research_instructions`                | `{file_path,content}`，启动时冻结的任务 Markdown 路径和全文                                               |
 | `research_specification`               | `{file_path,content}`，启动时冻结的 spec 路径和 JSON 文本                                                 |
-| `baseline`                             | 起点提交、证据目录、报告路径、导入的 result，结构见下方                                                   |
+| `baseline`                             | 起点提交、证据目录、导入的 result，结构见下方                                                             |
 | `config`                               | 新建研究时冻结的合并配置、Pi 默认模型与来源记录，结构见下方                                               |
 | `status`、`pause_reason`               | running/pausing/paused；暂停原因 user/budget/null                                                         |
 | `created_at`                           | 开始时间，毫秒时间戳，也是 walltime 预算起点                                                              |
@@ -73,7 +73,6 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
   "baseline": {
     "commit": "准备完成后的最终提交",
     "directory": "/project/evo-baseline-a1b2c3d",
-    "report_path": "/project/evo-baseline-a1b2c3d/report.md",
     "result": {
       "primary": { "loss": 0.3 },
       "auxiliary": {},

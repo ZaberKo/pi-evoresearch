@@ -23,7 +23,6 @@ describe("Pareto population", () => {
         ...researchFixtureDocuments({ primary: objectives }),
         baseline: {
           commit: "base",
-          report_path: "evo-baseline-aaaaaaa/report.md",
           result: {
             selected_runs: [1],
             primary: { x: 2, y: 2 },

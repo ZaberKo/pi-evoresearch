@@ -47,7 +47,7 @@ Your working directory is this Worker's worktree on branch `evo-<worker-id>`; wo
     └── report.md                 written by complete_worker
 ```
 
-Your branch starts at the parent's final commit, so the worktree contains the committed records of the whole chain baseline → ancestors → parent; the direct parent's report is the most recent inherited record. Only a summary of the direct parent's session is inherited into your context; read inherited implementation evidence from these local files as needed. Write current evidence only in `evo-<worker-id>/`.
+Your branch starts at the parent's final commit, so the worktree contains the committed records of the whole chain baseline → ancestors → parent. If the parent is a completed Worker, its report is the most recent inherited record; a Worker starting from the baseline has no parent report. Only a summary of a parent Worker's session is inherited into your context; read inherited implementation evidence from these local files as needed. Write current evidence only in `evo-<worker-id>/`.
 
 Protected paths, read-only:
 

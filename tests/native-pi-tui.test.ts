@@ -78,10 +78,6 @@ it.each(
       join(project, branch, "result.json"),
       JSON.stringify({ ...metrics, selected_runs: [1] }),
     );
-    writeFileSync(
-      join(project, branch, "report.md"),
-      "# Baseline\nRun 1 completed.\n",
-    );
     mkdirSync(join(project, ".pi"));
     // No network/model is needed for this UI test; role startup can report the unavailable model.
     writeFileSync(

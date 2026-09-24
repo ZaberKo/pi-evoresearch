@@ -57,7 +57,6 @@ The prepared branch ends up shaped like this (names other than the task files an
 │   ├── evaluate.py              fixed scoring API: evaluate(config, output_dir)
 │   └── cli.py                   python -m eval.cli --output-dir <dir>
 ├── evo-baseline-3f9c2ab/        baseline records, all committed
-│   ├── report.md
 │   ├── result.json              aggregate of the selected runs
 │   ├── run-1/                   metrics.json, logs, effective config, artifacts
 │   └── run-2/
@@ -99,16 +98,16 @@ Exercise the whole path a Worker will follow, on small real inputs into temporar
 
 ### 6. Measure the baseline
 
-Run the task's full-evaluation command through ordinary shell commands under the data, hardware conditions and repetition policy Workers will use, one run per output directory `evo-baseline-<commit>/run-1`, `run-2`, .... Run numbers only increase: when a run fails or you change the code or conditions, fix the cause and run again as the next number; never reuse or overwrite a run directory. Earlier runs stay as history and are explained in the report.
+Run the task's full-evaluation command through ordinary shell commands under the data, hardware conditions and repetition policy Workers will use, one run per output directory `evo-baseline-<commit>/run-1`, `run-2`, .... Run numbers only increase: when a run fails or you change the code or conditions, fix the cause and run again as the next number; never reuse or overwrite a run directory. Earlier runs stay as history.
 
 For the final code, decide whether one run or several repetitions are needed (the same policy Workers must follow, so write it in `research.md`) and run them. Confirm each command succeeded and inspect the actual outputs. Missing results leave preparation unfinished.
 
 ### 7. Summarize and commit
 
-Write `evo-baseline-<commit>/result.json` from the actual `metrics.json` files of the final code's successful runs, using a script for arithmetic: one run copies its `primary` and `auxiliary` and lists `selected_runs: [n]`; several runs take the arithmetic mean of each primary and of each auxiliary that is numeric in every run, summarize other observations truthfully, and list all of them ascending. Earlier or failed runs are not included. Write `report.md` with commands, code version, actual evaluation conditions, selected and earlier runs, measurements and evidence paths. An exceeded performance target is still a valid baseline when execution and measurement succeeded.
+Write `evo-baseline-<commit>/result.json` from the actual `metrics.json` files of the final code's successful runs, using a script for arithmetic: one run copies its `primary` and `auxiliary` and lists `selected_runs: [n]`; several runs take the arithmetic mean of each primary and of each auxiliary that is numeric in every run, summarize other observations truthfully, and list all of them ascending. Earlier or failed runs are not included. An exceeded performance target is still a valid baseline when execution and measurement succeeded.
 
 Commit the prepared code, both task files, `.pi/evoresearch.jsonc` when this preparation created it, `.gitignore`, `.gitattributes` and every file in the baseline directory together, large artifacts included through LFS, with a message that says what was prepared and measured (for example the evaluation interface introduced and the baseline runs recorded); Agents later read this history as the starting point of the research. Use the same standard for any intermediate commits on the branch.
 
 ### 8. Deliver
 
-Report the branch and final commit, task and spec paths, baseline results and report path, evaluation API/CLI, verification command and outcome, effective limits, the domain used, and anything unverified or blocked. Do not push, merge or start research unless asked.
+Report the branch and final commit, task and spec paths, baseline results and evidence directory, earlier runs left out of the baseline and why, evaluation API/CLI, verification command and outcome, effective limits, the domain used, and anything unverified or blocked. Do not push, merge or start research unless asked.

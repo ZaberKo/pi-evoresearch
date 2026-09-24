@@ -13,7 +13,6 @@
   .gitattributes                         # 大文件的 Git LFS 规则
   .pi/evoresearch.jsonc                   # 可选项目配置（或 evoresearch.json，二选一）
   evo-baseline-<commit>/                  # 与 baseline 分支同名
-    report.md
     result.json
     run-1/
       metrics.json

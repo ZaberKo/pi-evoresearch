@@ -79,7 +79,7 @@ describe("population metric inspector", () => {
       expect(text).toContain("Auxiliary observables");
       expect(text).toContain("Baseline observation");
       expect(text.replace(/\s+/g, "")).toContain(
-        "evo-baseline-aaaaaaa/report.md",
+        "Evidence:",
       );
     },
   );

@@ -61,7 +61,6 @@ export async function startFixture(options: { devOrigins: string[] }) {
     baseline: {
       commit: baseCommit,
       directory: join(directory, "evo-baseline-aaaaaaa"),
-      report_path: join(directory, "evo-baseline-aaaaaaa/report.md"),
       result: {
         selected_runs: [1],
         primary: { accuracy: 0.7, latency_ms: 50, memory_mb: 500 },

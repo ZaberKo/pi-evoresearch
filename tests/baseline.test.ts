@@ -59,7 +59,6 @@ async function fixture(repoName?: string) {
   const spec = researchSpecDocument({ loss: "min" }, ["memory", "note"]);
   await writeFile(researchSpecPath, JSON.stringify(spec));
   const directory = join(repo, branch),
-    report = join(directory, "report.md"),
     result = join(directory, "result.json");
   const metric = (loss: number) => ({
     primary: { loss },
@@ -75,10 +74,6 @@ async function fixture(repoName?: string) {
       JSON.stringify(metric(loss!)),
     );
   }
-  await writeFile(
-    report,
-    "# Baseline report\n\nRuns 1 and 2 succeeded on the final code. No runs were excluded. Mean loss 3.\n",
-  );
   await writeFile(
     result,
     JSON.stringify({ ...metric(3), selected_runs: [1, 2] }),
@@ -98,7 +93,6 @@ async function fixture(repoName?: string) {
     researchSpecPath,
     spec,
     task,
-    report,
     result,
     metric,
     commit,
@@ -133,7 +127,7 @@ it("checks committed Markdown, spec and plain baseline files at the final branch
   expect(checked.tooling.git).toMatch(/^git version/);
   expect(checked.tooling.git_lfs).toMatch(/^git-lfs/);
   expect(checked.tooling.lfs_patterns).toEqual(["*.ckpt"]);
-  expect(await readFile(f.report, "utf8")).toMatch(/^# Baseline report/);
+  expect(checked.baseline).not.toHaveProperty("report_path");
   await expect(
     readFile(join(f.directory, "executions.json")),
   ).rejects.toMatchObject({ code: "ENOENT" });
@@ -165,7 +159,7 @@ it("checks the named branch and permits other committed baseline archives", asyn
   const f = await fixture();
   await mkdir(join(f.repo, "evo-baseline-0000000"));
   await writeFile(
-    join(f.repo, "evo-baseline-0000000", "report.md"),
+    join(f.repo, "evo-baseline-0000000", "result.json"),
     "old archive",
   );
   await f.commit();
@@ -224,10 +218,6 @@ it.each(["commit", "branch", "dirty"])(
 it("freezes the final commit without treating the branch suffix as measurement provenance", async () => {
   const f = await fixture();
   await writeFile(join(f.repo, "model.py"), "final prepared implementation\n");
-  await writeFile(
-    f.report,
-    "# Final baseline\nThe preparation Agent verified these runs after its last implementation change.\n",
-  );
   await f.commit();
   const baseline = await checkBaseline(f.task);
   expect(baseline.commit).toBe(await head(f.repo));
@@ -499,10 +489,6 @@ it("reads only selected runs, leaving failed or older run exclusion to preparati
     f.result,
     JSON.stringify({ ...f.metric(2), selected_runs: [2] }),
   );
-  await writeFile(
-    f.report,
-    "# Baseline\nRun 1 is from an older implementation; run 2 succeeded; run 100 failed.\n",
-  );
   await f.commit();
   await expect(checkBaseline(f.task)).resolves.toMatchObject({
     result: { ...f.metric(2), selected_runs: [2] },
@@ -525,7 +511,7 @@ it("copies a single run's auxiliary observations unchanged", async () => {
   );
 });
 
-it.each(["report.md", "result.json", "run-1/metrics.json"])(
+it.each(["result.json", "run-1/metrics.json"])(
   "rejects missing committed %s",
   async (file) => {
     const f = await fixture();
@@ -537,11 +523,8 @@ it.each(["report.md", "result.json", "run-1/metrics.json"])(
   },
 );
 
-it("rejects an empty report and a missing baseline directory", async () => {
+it("rejects a missing baseline directory", async () => {
   const f = await fixture();
-  await writeFile(f.report, " \n");
-  await f.commit();
-  await expect(checkBaseline(f.task)).rejects.toThrow("report.md is empty");
   await rm(f.directory, { recursive: true });
   await f.commit();
   await expect(checkBaseline(f.task)).rejects.toThrow(
@@ -562,7 +545,7 @@ it("protects inherited baseline files from Worker edits", async () => {
     parent_commit: await head(f.repo),
   } as Worker;
   await createWorktree(f.task, w);
-  await writeFile(join(w.worktree_path, f.branch, "report.md"), "tampered");
+  await writeFile(join(w.worktree_path, f.branch, "result.json"), "tampered");
   await expect(validateCandidate(f.task, w, true)).rejects.toThrow(
     "Ancestor records are immutable",
   );

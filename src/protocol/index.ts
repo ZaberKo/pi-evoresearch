@@ -89,7 +89,6 @@ export interface ResearchDocument {
 export interface Baseline {
   commit: string;
   directory: string;
-  report_path: string;
   result: ExperimentResult;
 }
 export interface RecordedError<Source extends string> {

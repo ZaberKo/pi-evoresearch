@@ -181,7 +181,6 @@ describe("SQLite transactions and history", () => {
     expect(saved.baseline).toEqual({
       commit: s.baseline.commit,
       directory: join(root, "evo-baseline-aaaaaaa"),
-      report_path: join(root, "evo-baseline-aaaaaaa/report.md"),
       result: { primary: { loss: 100 }, auxiliary: {}, selected_runs: [1] },
     });
     for (const removed of [

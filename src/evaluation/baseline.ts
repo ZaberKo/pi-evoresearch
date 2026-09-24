@@ -126,12 +126,6 @@ export async function checkBaseline(task: TaskSpec): Promise<Baseline> {
       );
     }
   };
-  const report = await read("report.md");
-  if (!report.trim())
-    fail(
-      directory +
-        "/report.md is empty. Explain measured results and selected/excluded runs, then commit it.",
-    );
   const data = parseResult(await read("result.json"), task);
   if (
     !data.selected_runs.length ||
@@ -151,12 +145,11 @@ export async function checkBaseline(task: TaskSpec): Promise<Baseline> {
   );
   const result = aggregateResult(data, task, runs);
   await assertBaselineUnchanged(task, commit);
-  // No synthetic execution status: preparation selects runs and explains exclusions
-  // in its report. File validation can recompute selected measurements, not prove exit codes.
+  // No synthetic execution status: preparation selects successful runs. File
+  // validation can recompute selected measurements, not prove exit codes.
   return {
     commit,
     directory: join(task.repo, directory),
-    report_path: join(task.repo, directory, "report.md"),
     result: {
       primary: result.primary,
       auxiliary: result.auxiliary,

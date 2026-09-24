@@ -272,7 +272,7 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 | `id`、`source`          | baseline 的 id 为 `baseline`；source 为 baseline/worker |
 | `worker_id`             | Worker ID；baseline 为 null                             |
 | `result`                | primary、auxiliary、selected_runs                       |
-| `commit`、`report_path` | 对应完成提交与绝对报告路径                              |
+| `commit`、`report_path` | 对应完成提交与绝对报告路径；baseline 的报告路径为 null  |
 | `accepted_at`           | baseline 导入或 Worker 完成的时间，毫秒时间戳           |
 
 方向来自 spec，计算只用 primary。被支配的 baseline 会离开前沿，但仍保存在 Research 记录中。cursor 固定同一历史版本；省略后重新查询当前前沿。

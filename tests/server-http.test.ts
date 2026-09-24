@@ -1,5 +1,4 @@
 import { resolve } from "node:path";
-import { researchTask } from "../src/task/index.js";
 import {
   researchFixtureDocuments,
   researchSpecDocument,
@@ -690,36 +689,4 @@ it("selects an old execution log without exposing another Worker or a future run
   expect(await truncated.json()).toMatchObject({
     error: "Recorded execution log has been truncated",
   });
-});
-
-it("serves baseline reports from the frozen commit with the same authentication boundary", async () => {
-  const f = await fixture();
-  const { git, head } = await import("../src/git.js");
-  const repo = join(f.root, "project"),
-    directory = "evo-baseline-aaaaaaa";
-  mkdirSync(join(repo, directory), { recursive: true });
-  await git(repo, ["init", "--quiet"]);
-  await git(repo, ["config", "user.email", "test@example.invalid"]);
-  await git(repo, ["config", "user.name", "Test"]);
-  writeFileSync(join(repo, directory, "report.md"), "Measured baseline report");
-  await git(repo, ["add", "."]);
-  await git(repo, ["commit", "--quiet", "-m", "baseline"]);
-  const commit = await head(repo);
-  f.store.mutate("researchone", "fixture_baseline", (m) => {
-    m.research.baseline.directory = join(
-      repo,
-      researchTask(m.research).base_branch,
-    );
-    m.research.baseline = baselineFixture(repo, commit);
-    m.research.baseline.directory = join(repo, directory);
-    m.research.baseline.report_path = join(repo, directory, "report.md");
-  });
-  writeFileSync(join(repo, directory, "report.md"), "Unmeasured later report");
-  await git(repo, ["add", "."]);
-  await git(repo, ["commit", "--quiet", "-m", "later"]);
-  const url = f.server.address + "/api/baseline/report";
-  expect((await fetch(url)).status).toBe(403);
-  const response = await fetch(url, { headers: f.headers });
-  expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ text: "Measured baseline report" });
 });
