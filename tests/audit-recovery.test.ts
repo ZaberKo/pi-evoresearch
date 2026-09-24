@@ -58,7 +58,7 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     await rm(root, { recursive: true, force: true });
   });
   const limits = {
-    max_workers: null,
+    max_concurrent_workers: null,
     max_proposals: null,
     max_walltime: null,
     max_parallel_evaluations: null,

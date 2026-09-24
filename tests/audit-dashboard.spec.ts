@@ -13,7 +13,7 @@ async function fixture() {
   const root = mkdtempSync(join(tmpdir(), "evo-browser-audit-")),
     store = new Store(join(root, "state.db"));
   const limits: TaskLimits = {
-    max_workers: null,
+    max_concurrent_workers: null,
     max_proposals: null,
     max_walltime: null,
     max_parallel_evaluations: null,

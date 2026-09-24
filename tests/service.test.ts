@@ -47,7 +47,7 @@ function research(
   commit = "a".repeat(40),
 ): Research {
   const limits = {
-    max_workers: null,
+    max_concurrent_workers: null,
     max_proposals: null,
     max_walltime: null,
     max_parallel_evaluations: null,
@@ -769,10 +769,10 @@ describe("research lifecycle", () => {
     );
   });
 
-  it("treats max_workers as temporary capacity and applies each configured limit independently", async () => {
+  it("treats max_concurrent_workers as temporary capacity and applies each configured limit independently", async () => {
     const f = await serviceFixture();
     f.db.mutate(f.s.research_id, "limit", (m) => {
-      m.research.limits.max_workers = 1;
+      m.research.limits.max_concurrent_workers = 1;
     });
     await expect(
       f.service.launch(

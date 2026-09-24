@@ -46,6 +46,7 @@ export interface JobRecord {
 }
 export interface JobExecution {
   signal: AbortSignal;
+  env: NodeJS.ProcessEnv;
   phase: (status: "queued" | "running" | "finishing") => Promise<void>;
   evidence: (
     value: NonNullable<JobRecord["evaluation"]>,
@@ -216,7 +217,12 @@ export class BackgroundJobs {
     })());
   }
 
-  async start(input: BashInput, cwd: string, signal?: AbortSignal) {
+  async start(
+    input: BashInput,
+    cwd: string,
+    signal?: AbortSignal,
+    env?: NodeJS.ProcessEnv,
+  ) {
     const wait = validateWait(input.wait, 3);
     if (typeof input.command !== "string" || !input.command.trim())
       throw new Error("command must not be empty.");
@@ -260,9 +266,11 @@ export class BackgroundJobs {
     this.jobs.set(jobId, job);
     const abort = () => job.controller.abort();
     signal?.addEventListener("abort", abort, { once: true });
+    const environment = { ...(env ?? process.env) };
+    delete environment.EVORESEARCH_RUNNER_TOKEN;
     const registered = this.persist(job);
     job.done = registered.then(
-      () => this.execute(job, { ...input, cwd: record.cwd }),
+      () => this.execute(job, { ...input, cwd: record.cwd }, environment),
       (error) => {
         record.status = "failed";
         record.error = "Cannot register task: " + errorMessage(error);
@@ -291,6 +299,7 @@ export class BackgroundJobs {
   private async execute(
     job: Job,
     input: BashInput & { cwd: string },
+    env: NodeJS.ProcessEnv,
   ): Promise<void> {
     const record = job.record;
     let output: Awaited<ReturnType<typeof open>> | undefined;
@@ -300,6 +309,7 @@ export class BackgroundJobs {
       job.controller.signal.throwIfAborted();
       const execution: JobExecution = {
         signal: job.controller.signal,
+        env,
         phase: async (phase) => {
           if (!job.controller.signal.aborted) record.status = phase;
           await this.persist(job);
@@ -323,8 +333,6 @@ export class BackgroundJobs {
       else {
         output = await open(record.log!, "wx", 0o600);
         const guard = this.options.guard ?? (this.guard ??= new ProcessGuard());
-        const env = { ...process.env };
-        delete env.EVORESEARCH_RUNNER_TOKEN;
         await execution.phase("running");
         result = await executeShell({
           args: ["-c", input.command],

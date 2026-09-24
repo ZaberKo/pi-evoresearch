@@ -48,7 +48,7 @@ function fixture(
   const root = mkdtempSync(join(tmpdir(), "evo-shell-")),
     store = new Store(join(root, "state.db"));
   const limits: TaskLimits = {
-    max_workers: null,
+    max_concurrent_workers: null,
     max_proposals: null,
     max_walltime: null,
     max_parallel_evaluations: null,
@@ -208,6 +208,7 @@ function backgroundFixture(options: Parameters<typeof fixture>[0] = {}) {
       }).exec(input.command, input.cwd, {
         signal: execution.signal,
         timeout: input.timeout,
+        env: execution.env,
         onData() {}, // The experiment log retains the full output.
       }),
   });
@@ -488,6 +489,34 @@ describe("formal-experiment executor", () => {
         "finish_evaluation",
       ]);
       expect(args[0]).toMatchObject({ command: formalCommand });
+    } finally {
+      await jobs.close();
+    }
+  });
+
+  it("records and executes prefixed experiments with the supplied session environment", async () => {
+    vi.stubEnv("LC_ALL", "C");
+    vi.stubEnv("PI_MODEL", "stale-host-model");
+    const { jobs, root, args } = backgroundFixture();
+    const command =
+      'export EVO_SHELL_TEST=ready\nprintf \'%s|%s|%s\' "$EVO_SHELL_TEST" "$PI_SESSION_ID" "${PI_MODEL-unset}"';
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PI_SESSION_ID: "worker-session",
+    };
+    delete env.PI_MODEL;
+    try {
+      const result = await jobs.start(
+        { command, evaluation: true, wait: null },
+        root,
+        undefined,
+        env,
+      );
+      expect(result.status).toBe("succeeded");
+      expect(args[0]).toMatchObject({ command });
+      expect(readFileSync(result.log!, "utf8")).toBe(
+        "ready|worker-session|unset",
+      );
     } finally {
       await jobs.close();
     }

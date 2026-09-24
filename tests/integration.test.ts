@@ -126,7 +126,7 @@ export default function(pi){
     const task = `---
 repo: ${JSON.stringify(repo)}
 base_branch: "${"evo-baseline-" + commit.slice(0, 7)}"
-max_workers: 1
+max_concurrent_workers: 1
 max_proposals: 2
 ---
 # Reproducible model search

@@ -1,7 +1,12 @@
 import type { ProcessGuard } from "../resources/process-guard.js";
 import { mkdir, open, readdir, stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { BashOperations } from "@earendil-works/pi-coding-agent";
+import {
+  createBashToolDefinition,
+  type BashOperations,
+  type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
+import type { ShellSettings } from "../pi/shell.js";
 import type { Evaluation, Worker } from "../protocol/index.js";
 import type { Actor } from "../supervisor/service.js";
 import { Store } from "../store/index.js";
@@ -179,7 +184,7 @@ export function createEvaluationOperations(
         }
         output = await open(evaluation.log_path, "wx", 0o600);
         if (warning) await output.writeFile(warning);
-        const env = { ...process.env, ...options.env };
+        const env = { ...(options.env ?? process.env) };
         delete env.EVORESEARCH_RUNNER_TOKEN;
         let timedOut = false,
           appliedTimeout = options.timeout;
@@ -309,6 +314,23 @@ export function createEvaluationOperations(
   };
 }
 /** Ordinary Pi bash tools keep their native rendering and result handling; only process ownership changes. */
+export function managedBashTool(
+  cwd: string,
+  guard: ProcessGuard,
+  settings: () => ShellSettings,
+): ToolDefinition {
+  const tool = createBashToolDefinition(cwd) as unknown as ToolDefinition;
+  tool.execute = (id, input, signal, onUpdate, ctx) => {
+    const current = settings();
+    const scoped = createBashToolDefinition(ctx.cwd, {
+      commandPrefix: current.getShellCommandPrefix(),
+      operations: guardedBashOperations(guard, current.getShellPath()),
+    }) as unknown as ToolDefinition;
+    return scoped.execute(id, input, signal, onUpdate, ctx);
+  };
+  return tool;
+}
+
 export function guardedBashOperations(
   guard: ProcessGuard,
   shellPath?: string | (() => string | undefined),

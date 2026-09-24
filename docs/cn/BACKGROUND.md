@@ -18,6 +18,14 @@
 
 Agent 可直接看到工具的 `description` 和参数 schema 中的说明，包括等待与执行超时的区别、默认值、如何查询或停止、按需读取日志、完成通知以及不要重复启动仍在运行的命令。三个正式角色的 system prompt 另外说明各自的职责约束；只有正式 Worker 的工具 schema 提供 `evaluation` 参数。使用这些工具不依赖 Agent 自己去阅读本页文档。
 
+## Shell 配置和环境
+
+`bash` 与 `background_bash`（包括正式实验）都使用 Pi 的 `shellPath` 和 `shellCommandPrefix`。这是 Pi 自身的设置：用户文件为 `~/.pi/agent/settings.json`（设置 `PI_CODING_AGENT_DIR` 时改用该目录），项目文件为 `<项目>/.pi/settings.json`，按 Pi 的项目信任规则加载覆盖项；不是 `.pi/config.json` 或 evoresearch 配置。
+
+`shellCommandPrefix` 在每条命令前添加一次，例如 `source /path/to/env.sh`。后台任务和正式实验记录包含此前缀的实际执行命令。Shell 不自动读取交互式或登录启动文件；需要的环境初始化应通过前缀或命令显式指定。
+
+后台任务在提交时继承进程环境，并与原生 `bash` 一样补充 Pi 的 bin 搜索路径及当前会话的 `PI_SESSION_ID`、`PI_SESSION_FILE`、`PI_PROVIDER`、`PI_MODEL`、`PI_REASONING_LEVEL`。环境变量值不会写入任务记录。正式实验另加实验运行所需的环境变量；为便于复现，实验依赖的初始化脚本应保存在项目中。
+
 ## 启动与短暂等待
 
 ```js

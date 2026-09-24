@@ -1,15 +1,12 @@
 import { Type } from "typebox";
-import {
-  createBashToolDefinition,
-  type ToolDefinition,
-} from "@earendil-works/pi-coding-agent";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Role, Research, Worker } from "../protocol/index.js";
 import type { Store } from "../store/index.js";
 import type { Actor } from "../supervisor/service.js";
 import type { ResearchSession } from "../pi/session.js";
 import type { AssistantActivity } from "../delegation/activity.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
-import { guardedBashOperations } from "./shell.js";
+import { managedBashTool } from "./shell.js";
 import { reference } from "../pi/context.js";
 
 type Rpc = <T>(
@@ -60,11 +57,7 @@ export function roleTools(context: {
   const tools: ToolDefinition[] = [];
   if (shellGuard)
     tools.push(
-      createBashToolDefinition(cwd, {
-        operations: guardedBashOperations(shellGuard, () =>
-          handle().session.settingsManager.getShellPath(),
-        ),
-      }) as unknown as ToolDefinition,
+      managedBashTool(cwd, shellGuard, () => handle().session.settingsManager),
     );
   if (role === "researcher") {
     tools.push({

@@ -6,11 +6,7 @@ import { experimentRelativePath } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
 import { stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import {
-  ModelRuntime,
-  createBashToolDefinition,
-  type ToolDefinition,
-} from "@earendil-works/pi-coding-agent";
+import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { Role, SessionRef } from "../protocol/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { Store } from "../store/index.js";
@@ -28,7 +24,7 @@ import {
   roleTaskContext,
 } from "../roles/prompts.js";
 import { roleGuard, guardExtension } from "./guards.js";
-import { guardedBashOperations, createEvaluationOperations } from "./shell.js";
+import { managedBashTool, createEvaluationOperations } from "./shell.js";
 import { createBackgroundExtension } from "../background/extension.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
 import type { ResearchSession } from "../pi/session.js";
@@ -165,7 +161,7 @@ async function runRoleWithStore(
     root: resolve(agentDir, "background-jobs"),
     ownerSignal: options.signal,
     guard: options.shellGuard,
-    shellPath: () => handle?.session.settingsManager.getShellPath(),
+    settings: () => handle!.session.settingsManager,
     isClosing: () =>
       closing || controller.signal.aborted || fatal !== undefined,
     hasQueuedMessages: () => handle?.session.agent.hasQueuedMessages() ?? false,
@@ -200,6 +196,7 @@ async function runRoleWithStore(
             return operations.exec(input.command, input.cwd, {
               signal: execution.signal,
               timeout: input.timeout,
+              env: execution.env,
               onData() {}, // The experiment log retains the full output.
             });
           }
@@ -271,21 +268,12 @@ async function runRoleWithStore(
         ? []
         : queryTools(new Queries(store, research.research_id));
     const helperBash = options.shellGuard
-      ? (createBashToolDefinition(cwd, {
-          operations: guardedBashOperations(options.shellGuard, () =>
-            handle?.session.settingsManager.getShellPath(),
-          ),
-        }) as unknown as ToolDefinition)
+      ? managedBashTool(
+          cwd,
+          options.shellGuard,
+          () => handle!.session.settingsManager,
+        )
       : undefined;
-    if (helperBash)
-      helperBash.execute = async (id, input, signal, onUpdate, ctx) => {
-        const scoped = createBashToolDefinition(ctx.cwd, {
-          operations: guardedBashOperations(options.shellGuard!, () =>
-            handle?.session.settingsManager.getShellPath(),
-          ),
-        }) as unknown as ToolDefinition;
-        return scoped.execute(id, input, signal, onUpdate, ctx);
-      };
     unbind = bindRuntime(scope, {
       get providers() {
         return runtime.getProviders().map(scheduler.providerGate);

@@ -60,7 +60,7 @@ const fixture = {
       repo: "/tmp",
     }),
     limits: {
-      max_workers: null,
+      max_concurrent_workers: null,
       max_proposals: null,
       max_walltime: null,
     },

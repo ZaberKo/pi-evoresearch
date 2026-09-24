@@ -14,7 +14,7 @@
 // this file never holds secrets.
 //
 // Worker counts, research stop conditions and evaluation timeouts belong in
-// research.md frontmatter (max_workers, max_proposals, max_walltime,
+// research.md frontmatter (max_concurrent_workers, max_proposals, max_walltime,
 // max_parallel_evaluations, evaluation_timeout_seconds), not here.
 //
 // A research keeps the configuration read when it is created. File edits apply

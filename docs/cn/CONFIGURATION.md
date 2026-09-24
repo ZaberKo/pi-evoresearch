@@ -40,6 +40,8 @@
 
 实际角色会话记录最终采用的模型；Research 顶层没有另一份 role_models。普通 Subagent 按 nicobailon/pi-subagents 的调用参数、Agent 定义和配置选择模型；未覆盖时使用调用角色的模型。内置助手可能设置自己的 thinking，不能据“模型相同”推断 thinking 也与父角色相同。专用 research-explorer 不固定模型或 thinking。
 
+Shell 的 `shellPath`、`shellCommandPrefix` 属于 Pi 自身的 `settings.json`，不属于这里冻结的框架配置。文件位置及执行行为见[后台 Shell 配置](BACKGROUND.md#shell-配置和环境)。
+
 ## 上下文参数作用于哪里
 
 Researcher 的自动阈值压缩、手动 `/compact` 和溢出压缩共用定制机制。compact 总结较早内容并保留近期对话；refresh 总结全部可用旧上下文，不继承原文尾部。两者使用同一 summary 构建机制。
@@ -48,13 +50,13 @@ Reviewer **仅初始化继承时**借用 Researcher 的摘要和近期原文预�
 
 预算按实际模型窗口和输出空间收缩，不等于无条件生成或保留指定数量的 token。不同角色具体加载什么文件、事实和消息，见[上下文设计](CONTEXT.md)。
 
-## 三种独立的容量限制
+## 三种容量限制
 
 | 限制             | 来源                               | 占用与释放                           |
 | ---------------- | ---------------------------------- | ------------------------------------ |
 | 模型请求并发     | 配置 `llm.max_concurrent_requests` | 实际响应流进行时占用，结束后释放     |
-| 在途 Worker 数量 | 任务 `max_workers`                 | 从 proposal 接受直到 Worker 进入终态 |
-| 正式实验并行数   | 任务 `max_parallel_evaluations`    | 正式实验实际执行期间占用，排队不占用 |
+| 在途 Worker 数量 | 任务 `max_concurrent_workers`      | 从 proposal 接受直到 Worker 进入终态；省略时默认 8 |
+| 正式实验并行数   | 任务 `max_parallel_evaluations`    | 实际执行期间占用；省略或为 `null` 时沿用 Worker 上限 |
 
 等待 shell、Reviewer 或助手结果不会持续占用模型槽，但 Worker 仍然在途。Reviewer 不另设驻留数量上限，每个 Worker 同时最多一个活动审查。正式实验满额时按接纳顺序等待；`pause` 不阻止已有 Worker 继续排队和运行实验。
 

@@ -45,7 +45,7 @@ async function fixture(name = "researchone") {
   mkdirSync(web);
   writeFileSync(join(web, "index.html"), "<h1>Research</h1>");
   const limits: TaskLimits = {
-    max_workers: null,
+    max_concurrent_workers: null,
     max_proposals: null,
     max_walltime: null,
     max_parallel_evaluations: null,

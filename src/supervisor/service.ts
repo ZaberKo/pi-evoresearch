@@ -18,6 +18,7 @@ import type {
   Evaluation,
   Metrics,
   ExperimentResult,
+  TaskLimits,
 } from "../protocol/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { Store, type Mutation } from "../store/index.js";
@@ -45,6 +46,9 @@ export interface Actor {
 
   token: string;
   nonce?: string;
+}
+function evaluationCapacityLimit(limits: TaskLimits): number | null {
+  return limits.max_parallel_evaluations ?? limits.max_concurrent_workers;
 }
 export class ResearchService {
   constructor(
@@ -338,15 +342,15 @@ export class ResearchService {
             "budget_exhausted",
           );
         if (
-          l.max_workers !== null &&
+          l.max_concurrent_workers !== null &&
           this.store
             .workers(this.researchId)
             .filter((w) => !TERMINAL_WORKERS.has(w.status)).length >=
-            l.max_workers
+            l.max_concurrent_workers
         )
           fail(
-            "Worker capacity full (max_workers=" +
-              research.limits.max_workers +
+            "Worker capacity full (max_concurrent_workers=" +
+              research.limits.max_concurrent_workers +
               "). No proposal was accepted. Wait for an active Worker to finish, then retry.",
             "capacity_full",
           );
@@ -677,7 +681,7 @@ export class ResearchService {
     );
   }
   hasEvaluationCapacity(): boolean {
-    const limit = this.research().limits.max_parallel_evaluations;
+    const limit = evaluationCapacityLimit(this.research().limits);
     return (
       limit === null ||
       this.store
@@ -732,11 +736,12 @@ export class ResearchService {
           )
         )
           fail("Worker already has an execution");
+        const evaluationLimit = evaluationCapacityLimit(m.research.limits);
         if (
-          m.research.limits.max_parallel_evaluations !== null &&
+          evaluationLimit !== null &&
           all.filter((e) =>
             ["starting", "running", "unknown"].includes(e.status),
-          ).length >= m.research.limits.max_parallel_evaluations
+          ).length >= evaluationLimit
         )
           fail("Execution capacity full", "capacity_full");
         const runNumber =

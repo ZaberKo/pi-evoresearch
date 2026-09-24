@@ -543,12 +543,12 @@ export function App() {
             label="ACTIVE WORKERS"
             value={
               String(active) +
-              (research.limits.max_workers
-                ? " / " + research.limits.max_workers
+              (research.limits.max_concurrent_workers
+                ? " / " + research.limits.max_concurrent_workers
                 : "")
             }
             detail={
-              research.limits.max_workers
+              research.limits.max_concurrent_workers
                 ? "Concurrent capacity"
                 : "No worker limit"
             }
@@ -1495,7 +1495,16 @@ function Settings({ snapshot }: { snapshot: Snapshot }) {
           </p>
           <dl className="settings-list">
             <dt>Active workers</dt>
-            <dd>{research.limits.max_workers ?? "Unlimited"}</dd>
+            <dd>{research.limits.max_concurrent_workers ?? "Unlimited"}</dd>
+            <dt>Parallel evaluations</dt>
+            <dd>
+              {research.limits.max_parallel_evaluations ??
+                research.limits.max_concurrent_workers ??
+                "Unlimited"}
+              {research.limits.max_parallel_evaluations === null
+                ? " (from Worker limit)"
+                : ""}
+            </dd>
             <dt>Worker launches</dt>
             <dd>
               {research.worker_launches +

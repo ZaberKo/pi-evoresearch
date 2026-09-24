@@ -81,7 +81,7 @@ Verify how a fresh worktree obtains dependencies and fixed inputs: Git does not 
 
 ### 4. Write the task files
 
-Write `research.md` at the repository root, using the [research template](assets/research_template.md) as a writing guide, not a form. Set the absolute `repo`, prepared `base_branch`, an optional YAML `title` for display, and limits only when specified.
+Write `research.md` at the repository root, following the structure of the [research template](assets/research_template.md) and replacing each section's guidance with content for this task; omit sections the template marks optional when they do not apply. Keep every YAML field and fill in the absolute `repo`, prepared `base_branch` and a short `title`. Keep the template's limit values unless the user specifies others.
 
 The task file states the problem and its rules; the research is the Researcher's. Write what the Agents cannot obtain by reading the repository or their role instructions: the goal and its acceptance limits, what may change and what stays fixed, how to run, verify and interpret an evaluation, where inputs and evidence live, the hardware and what concurrent Workers must coordinate. Leave analysis, candidate ideas and conclusions to the Researcher: where your own investigation produced a finding, name the evidence file that shows it rather than the finding. The Agents already know run numbering, artifact placement and record directories from their role instructions, and they can read the fixed code, so describe the evaluator's contract, not its internals. A section that runs past a few paragraphs is usually doing the Agents' work.
 

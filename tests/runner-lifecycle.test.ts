@@ -64,7 +64,7 @@ it("persists the settled session after stop cancels ordinary runner RPCs", async
     process_start_identity: null,
     last_error: null,
     limits: {
-      max_workers: null,
+      max_concurrent_workers: null,
       max_proposals: null,
       max_walltime: null,
       max_parallel_evaluations: null,

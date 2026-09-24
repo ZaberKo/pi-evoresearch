@@ -26,7 +26,7 @@
 repo: /absolute/path/to/project
 base_branch: evo-baseline-a1b2c3d
 title: 示例研究
-max_workers: 3
+max_concurrent_workers: 3
 max_proposals: 30
 max_walltime: 12h
 max_parallel_evaluations: 2
@@ -43,13 +43,13 @@ proposal 策略、环境准备、评估命令和重复测量要求。
 
 | 可选限制                     | 类型与含义                                                                                         |
 | ---------------------------- | -------------------------------------------------------------------------------------------------- |
-| `max_workers`                | 正整数；已经接受、尚未进入终态的 Worker 数量上限                                                   |
+| `max_concurrent_workers`     | 正整数；已接受、尚未进入终态的 Worker 数量上限；省略时默认 8，显式 `null` 不限量                   |
 | `max_proposals`              | 正整数；研究累计接受的 proposal 数量上限                                                           |
 | `max_walltime`               | 正秒数或时长字符串，如 `12h`、`1h30min`；至少 1 毫秒；从研究创建开始计算接收新 proposal 的时间窗口 |
-| `max_parallel_evaluations`   | 正整数；本研究同时运行的正式实验数                                                                 |
+| `max_parallel_evaluations`   | 正整数；本研究同时运行的正式实验数；省略或为 `null` 时沿用 `max_concurrent_workers`                 |
 | `evaluation_timeout_seconds` | 正秒数；单次正式实验执行时限，不含排队                                                             |
 
-限制省略或为 `null` 表示不设该项限制。达到总数或时间预算后停止新派发，已有 Worker 继续工作；Worker 数量满时拒绝新的派发，Researcher 等空位后再尝试；正式实验容量满时，`background_bash` 任务在队列中等待，获得名额后自动开始。所有限制只作用于本项 Research。
+除上表说明的默认值外，限制省略或为 `null` 表示不设该项限制。若两个并发字段均为 `null`，正式实验也不限量。达到 proposal 总数或时间预算后停止新派发，已有 Worker 继续工作；在途 Worker 数量满时拒绝新的派发，Researcher 等空位后再尝试；正式实验容量满时，`background_bash` 任务在队列中等待，获得名额后自动开始。所有限制只作用于本项 Research。
 
 正文没有强制标题模板。程序不从 Markdown 提取 Goal、proposal 标题、审查结论或硬件指令，也不根据某个词是否出现决定任务是否合格。准备 skill 提供写作指导，YAML 和 JSON 提供需要机器校验的数据。
 

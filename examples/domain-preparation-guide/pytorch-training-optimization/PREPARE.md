@@ -75,7 +75,12 @@ One experiment (training, evaluation, timing) per accelerator. Before a formal r
 
 - NVIDIA: `nvidia-smi --query-gpu=index,memory.used,utilization.gpu --format=csv`; `CUDA_VISIBLE_DEVICES=<index>`; device `cuda:0`.
 - AMD (ROCm): `amd-smi monitor --gfx --vram-usage` (fallback `rocm-smi --showuse --showmemuse`); `CUDA_VISIBLE_DEVICES=<index>` (ROCm builds honor it; `HIP_VISIBLE_DEVICES` is equivalent); device `cuda:0`.
-- Huawei Ascend: `npu-smi info` (HBM usage and AICore columns); `ASCEND_RT_VISIBLE_DEVICES=<index>`; device `npu:0` via `torch_npu`. The CANN environment is usually already set in the shell that started pi; if `ASCEND_HOME_PATH` is empty, source `set_env.sh` first, typically `source /usr/local/Ascend/ascend-toolkit/set_env.sh`. Record the actual path in the task.
+- Huawei Ascend: `npu-smi info` (HBM usage and AICore columns); `ASCEND_RT_VISIBLE_DEVICES=<index>`; device `npu:0` via `torch_npu`. Before starting the launch script, source the CANN `set_env.sh` scripts, typically:
+
+  ```sh
+  source /usr/local/Ascend/ascend-toolkit/set_env.sh
+  source /usr/local/Ascend/nnal/atb/set_env.sh
+  ```
 
 CPU cores are shared by all concurrent experiments. Read the core count with `nproc` and divide it by the number of experiments that can run at once (`max_parallel_evaluations`, or the device count when that is smaller); the integer quotient is the value for `OMP_NUM_THREADS`, `MKL_NUM_THREADS` and `OPENBLAS_NUM_THREADS`, exported before Python starts because the runtimes read them at import, and the bound for data-loader workers. When latency is timed on the CPU, also pin each experiment to its own core range with `taskset -c`.
 

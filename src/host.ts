@@ -38,7 +38,7 @@ export { ResearchPanel } from "./ui/panel.js";
 
 const RESEARCH_FILE = "research.md";
 const LIMIT_KEYS = [
-  "max_workers",
+  "max_concurrent_workers",
   "max_proposals",
   "max_walltime",
   "max_parallel_evaluations",
@@ -155,9 +155,9 @@ export function researchSummary(s: Snapshot): string[] {
       " queued",
     "Workers " +
       active +
-      (s.research.limits.max_workers === null
+      (s.research.limits.max_concurrent_workers === null
         ? ""
-        : "/" + s.research.limits.max_workers) +
+        : "/" + s.research.limits.max_concurrent_workers) +
       " · experiments " +
       running,
     s.research.status +

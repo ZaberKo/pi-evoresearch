@@ -8,7 +8,7 @@ import { parseWalltime } from "./walltime.js";
 import { parseResearchSpec, researchSpecPath } from "./spec.js";
 
 const positiveInteger = new Set([
-  "max_workers",
+  "max_concurrent_workers",
   "max_proposals",
   "max_parallel_evaluations",
 ]);
@@ -63,7 +63,11 @@ export function parseTaskText(
   const limits = {} as TaskLimits;
   for (const name of limitNames as (keyof TaskLimits)[]) {
     const value = data[name];
-    if (value === undefined || value === null) {
+    if (value === undefined) {
+      limits[name] = name === "max_concurrent_workers" ? 8 : null;
+      continue;
+    }
+    if (value === null) {
       limits[name] = null;
       continue;
     }

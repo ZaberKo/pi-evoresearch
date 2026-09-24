@@ -29,7 +29,7 @@ export interface Observation {
   direction?: "min" | "max";
 }
 export interface TaskLimits {
-  max_workers: number | null;
+  max_concurrent_workers: number | null;
   max_proposals: number | null;
   /** Normalized elapsed seconds; task YAML also accepts duration strings. */
   max_walltime: number | null;

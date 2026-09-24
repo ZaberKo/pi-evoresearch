@@ -82,9 +82,9 @@ The native `subagent` tool handles ordinary assistants. Only the Researcher rece
 - Global settings: `~/.pi/agent/evoresearch/config.jsonc` or `config.json`.
 - Project settings: `<your-project>/.pi/evoresearch.jsonc` or `.pi/evoresearch.json`.
 - Keep one file at each location. Comments and trailing commas belong in `.jsonc`. Annotated fields: [examples/evoresearch.config.jsonc](examples/evoresearch.config.jsonc).
-- Research limits: optional `max_workers`, `max_proposals`, `max_walltime`, `max_parallel_evaluations` and `evaluation_timeout_seconds` in the task's YAML frontmatter.
+- Research limits: `max_concurrent_workers` defaults to 8 when omitted; `max_parallel_evaluations` defaults to that Worker limit when omitted or null. `max_proposals`, `max_walltime` and `evaluation_timeout_seconds` are optional task YAML limits.
 
-For example, user-level config containing `{"llm":{"max_concurrent_requests":4}}` gives each Research a default limit of four concurrent managed model requests. Project config can override it; Researches do not share a combined limit. Long shell experiments release model slots; unfinished Workers still count toward `max_workers`. CPU/GPU arrangements belong in the task and assignments, not a framework resource allocator. Formal experiments wait in submission order when their concurrency limit is full; the queued task starts automatically, and execution timeouts start only when the command runs.
+For example, user-level config containing `{"llm":{"max_concurrent_requests":4}}` gives each Research a default limit of four concurrent managed model requests. Project config can override it; Researches do not share a combined limit. Long shell experiments release model slots; unfinished Workers still count toward `max_concurrent_workers`. CPU/GPU arrangements belong in the task and assignments, not a framework resource allocator. Formal experiments wait in submission order when their concurrency limit is full; the queued task starts automatically, and execution timeouts start only when the command runs.
 
 `PI_CODING_AGENT_DIR` replaces `~/.pi/agent` when set. `/evoresearch config` shows applied settings; configuration is fixed when a research is created. File edits apply only to new researches. See [configuration](docs/cn/CONFIGURATION.md) for role overrides and when changes take effect.
 

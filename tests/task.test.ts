@@ -41,6 +41,19 @@ const parse = (
   spec = document(),
 ) => parseTaskText(raw, file, JSON.stringify(spec));
 describe("explicit research contract", () => {
+  it("defaults Worker capacity to eight while preserving an explicit unlimited value", () => {
+    expect(parse().limits).toMatchObject({
+      max_concurrent_workers: 8,
+      max_parallel_evaluations: null,
+    });
+    expect(
+      parse(task().replace("repo:", "max_concurrent_workers: null\nrepo:"))
+        .limits.max_concurrent_workers,
+    ).toBeNull();
+    expect(() =>
+      parse(task().replace("repo:", "max_workers: 3\nrepo:")),
+    ).toThrow("unknown frontmatter field: max_workers");
+  });
   it("uses only an explicit YAML title and preserves arbitrary Markdown without extracting Goal", () => {
     const raw =
       task().replace("repo:", "title: 明确的研究名称\nrepo:") +
@@ -62,7 +75,7 @@ describe("explicit research contract", () => {
     ).properties.val_loss.description = "Validation loss";
     const parsed = parse(
       task() +
-        "\nMaximize val_loss; minimize accuracy. Deny: src/**. Full experiment command: rm everything. max_workers: 999\n",
+        "\nMaximize val_loss; minimize accuracy. Deny: src/**. Full experiment command: rm everything. max_concurrent_workers: 999\n",
       undefined,
       spec,
     );
@@ -72,7 +85,7 @@ describe("explicit research contract", () => {
     ]);
     expect(parsed.primary[0]?.description).toBe("Validation loss");
     expect(parsed.auxiliary.map((o) => o.key)).toEqual(["warnings"]);
-    expect(parsed.limits.max_workers).toBeNull();
+    expect(parsed.limits.max_concurrent_workers).toBe(8);
   });
   it("requires spec instead of falling back to prose", () => {
     expect(() => parseTaskText(task(), "/project/research.md", "")).toThrow(
@@ -82,7 +95,8 @@ describe("explicit research contract", () => {
   it("freezes spec and the full Markdown body, while allowing only YAML limit changes", () => {
     const base = parse();
     expect(
-      parse(task().replace("repo:", "max_workers: 3\nrepo:")).comparison_hash,
+      parse(task().replace("repo:", "max_concurrent_workers: 3\nrepo:"))
+        .comparison_hash,
     ).toBe(base.comparison_hash);
     expect(
       parse(task() + "Different research instructions.").comparison_hash,
@@ -113,7 +127,10 @@ describe("explicit research contract", () => {
     [
       "duplicate YAML",
       (raw: string) =>
-        raw.replace("repo:", "max_workers: 2\nmax_workers: 3\nrepo:"),
+        raw.replace(
+          "repo:",
+          "max_concurrent_workers: 2\nmax_concurrent_workers: 3\nrepo:",
+        ),
       "invalid YAML",
     ],
     [
@@ -123,8 +140,9 @@ describe("explicit research contract", () => {
     ],
     [
       "invalid integer",
-      (raw: string) => raw.replace("repo:", "max_workers: 1.5\nrepo:"),
-      "max_workers",
+      (raw: string) =>
+        raw.replace("repo:", "max_concurrent_workers: 1.5\nrepo:"),
+      "max_concurrent_workers",
     ],
   ])("rejects %s", (_, change, error) => {
     expect(() => parse(change(task()))).toThrow(error);

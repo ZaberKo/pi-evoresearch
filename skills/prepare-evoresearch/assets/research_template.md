@@ -2,12 +2,12 @@
 title: "Short research name for display"
 repo: "Absolute path to the target Git repository"
 base_branch: "evo-baseline- followed by the original project HEAD's first seven hexadecimal characters"
-max_workers: null # Simultaneous Workers; new proposals are rejected while full; retry after capacity is available.
-max_proposals: null # Total accepted proposals; reaching it pauses dispatch.
-max_walltime: null # Time budget since first start, e.g. 12h or 1h30min; reaching it pauses dispatch.
-max_parallel_evaluations: null # Formal experiments running at once; others queue.
-evaluation_timeout_seconds: null # Kills one formal experiment after this execution time.
-# Set limits only when specified; omit or use null to disable.
+max_concurrent_workers: 8 # Accepted, unfinished Workers at once; change only for an explicit or verified capacity need.
+max_proposals: null # Total Workers the Researcher may launch.
+max_walltime: null # Time for launching Workers since the research first started, e.g. 12h or 1h30min.
+max_parallel_evaluations: null # Maximum experiments that can run in parallel; null means the same as max_concurrent_workers.
+evaluation_timeout_seconds: null # Execution time limit for one experiment; null means no limit.
+# Keep every field. Use null for unspecified budgets and timeouts.
 ---
 
 # Short title describing the concrete research task

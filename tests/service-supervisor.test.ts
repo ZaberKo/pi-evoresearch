@@ -53,7 +53,7 @@ function research(
   commit = "a".repeat(40),
 ): Research {
   const limits = {
-    max_workers: null,
+    max_concurrent_workers: null,
     max_proposals: null,
     max_walltime: null,
     max_parallel_evaluations: null,
@@ -862,6 +862,35 @@ describe("formal execution admission queue", () => {
       );
     return { ...f, supervisor, first, second, pump, enqueue, until, idle };
   }
+
+  it("inherits Worker capacity for queued experiments and honors an explicit evaluation limit", async () => {
+    const f = await queueFixture();
+    f.db.mutate(f.s.research_id, "inherit-evaluation-limit", (m) => {
+      m.research.limits.max_concurrent_workers = 1;
+      m.research.limits.max_parallel_evaluations = null;
+    });
+    await f.service.beginEvaluation(
+      f.first.worker.worker_id,
+      "node src/model.js",
+      "inherit-first",
+    );
+    expect(f.service.hasEvaluationCapacity()).toBe(false);
+    f.enqueue(f.second, "inherit-second");
+    f.pump();
+    await f.idle();
+    expect(f.db.response("inherit-second")?.finished_at).toBeNull();
+    expect(f.db.evaluations(f.s.research_id)).toHaveLength(1);
+
+    f.db.mutate(f.s.research_id, "explicit-evaluation-limit", (m) => {
+      m.research.limits.max_parallel_evaluations = 2;
+    });
+    expect(f.service.hasEvaluationCapacity()).toBe(true);
+    await f.until(() =>
+      expect(f.db.response("inherit-second")?.finished_at).not.toBeNull(),
+    );
+    await f.idle();
+    expect(f.db.evaluations(f.s.research_id)).toHaveLength(2);
+  });
 
   it("admits FIFO even for equal timestamps, keeps waiting in one request, and releases after failure", async () => {
     const f = await queueFixture();

@@ -17,7 +17,7 @@ export async function startFixture(options: { devOrigins: string[] }) {
   const store = new Store(join(directory, "state.sqlite"));
   const researchId = id();
   const limits: TaskLimits = {
-    max_workers: 4,
+    max_concurrent_workers: 4,
     max_proposals: 30,
     max_walltime: null,
     max_parallel_evaluations: null,

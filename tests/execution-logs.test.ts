@@ -43,7 +43,7 @@ function research(
   commit = "a".repeat(40),
 ): Research {
   const limits = {
-    max_workers: null,
+    max_concurrent_workers: null,
     max_proposals: null,
     max_walltime: null,
     max_parallel_evaluations: null,

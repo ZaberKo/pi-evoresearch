@@ -17,6 +17,7 @@ import {
 import { CompletionInbox } from "../pi/completion-inbox.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
 import { errorMessage } from "../util.js";
+import { shellEnvironment, type ShellSettings } from "../pi/shell.js";
 
 import { renderJob, renderJobList } from "./render.js";
 
@@ -45,7 +46,7 @@ export function createBackgroundExtension(
     root?: string;
     ownerSignal?: AbortSignal;
     guard?: ProcessGuard;
-    shellPath?: () => string | undefined;
+    settings?: () => ShellSettings;
     evaluation?: EvaluationExecutor;
     isClosing?: () => boolean;
     hasQueuedMessages?: () => boolean;
@@ -61,6 +62,11 @@ export function createBackgroundExtension(
   let waking = false;
   let piApi: ExtensionAPI | undefined;
   const closing = () => closed || (options.isClosing?.() ?? false);
+  const settings = (ctx: ExtensionContext): ShellSettings =>
+    options.settings?.() ??
+    SettingsManager.create(ctx.cwd, getAgentDir(), {
+      projectTrusted: ctx.isProjectTrusted(),
+    });
   const seen = () =>
     context ? backgroundReceipts(context.sessionManager) : new Set<string>();
   const onError = (error: unknown) => {
@@ -144,12 +150,7 @@ export function createBackgroundExtension(
       root: options.root ?? resolve(getAgentDir(), "background-jobs"),
       sessionId,
       guard: options.guard,
-      shellPath:
-        options.shellPath ??
-        (() =>
-          SettingsManager.create(ctx.cwd, getAgentDir(), {
-            projectTrusted: ctx.isProjectTrusted(),
-          }).getShellPath()),
+      shellPath: () => settings(context!).getShellPath(),
       evaluation: options.evaluation,
       onChange: wake,
     });
@@ -242,8 +243,17 @@ export function createBackgroundExtension(
         { additionalProperties: false },
       ),
       async execute(_id, input, signal, _update, ctx) {
+        if (typeof input.command !== "string" || !input.command.trim())
+          throw new Error("command must not be empty.");
+        const prefix = settings(ctx).getShellCommandPrefix();
+        const command = prefix ? `${prefix}\n${input.command}` : input.command;
         return toolResult(
-          await bind(ctx).start(input as BashInput, ctx.cwd, signal),
+          await bind(ctx).start(
+            { ...input, command } as BashInput,
+            ctx.cwd,
+            signal,
+            shellEnvironment(ctx),
+          ),
         );
       },
     });
