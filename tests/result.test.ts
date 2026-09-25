@@ -1,7 +1,6 @@
 import { resolve } from "node:path";
 import { experimentRelativePath } from "../src/worker-paths.js";
 import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
-import { researchTask } from "../src/task/index.js";
 import {
   researchSpecFixture,
   researchSpecDocument,
@@ -53,7 +52,7 @@ async function fixture() {
     experiment_path: resolve(root, "evo-abcdefghijkl"),
     parent_commit: commit,
   } as Worker;
-  const candidate = await validateCandidate(researchTask(research), worker);
+  const candidate = await validateCandidate(worker);
   const evaluations: Evaluation[] = [];
   async function run(loss: number, status: Evaluation["status"] = "succeeded") {
     const n = evaluations.length + 1,
@@ -64,7 +63,7 @@ async function fixture() {
       auxiliary: { memory: loss * 10, note: "Observed run " + n },
     };
     await writeFile(join(output, "metrics.json"), JSON.stringify(metrics));
-    const current = await validateCandidate(researchTask(research), worker);
+    const current = await validateCandidate(worker);
     const e = {
       evaluation_id: "run-" + n,
       worker_id: worker.worker_id,
@@ -99,7 +98,7 @@ async function fixture() {
       raw,
       research,
       worker,
-      await validateCandidate(researchTask(research), worker),
+      await validateCandidate(worker),
       evaluations,
     );
   return {
@@ -264,27 +263,22 @@ it("reviews uncommitted tracked and new files with a fingerprint that survives c
   const f = await fixture();
   await writeFile(join(f.root, "model.txt"), "new implementation");
   await writeFile(join(f.root, "new.txt"), "new source");
-  const reviewed = await validateCandidate(
-    researchTask(f.research),
-    f.worker,
-    true,
-  );
+  const reviewed = await validateCandidate(f.worker, true);
   expect(reviewed.code_hash).not.toBe(f.candidate.code_hash);
-  await expect(
-    validateCandidate(researchTask(f.research), f.worker),
-  ).rejects.toThrow("Commit implementation");
+  await expect(validateCandidate(f.worker)).rejects.toThrow(
+    "Commit implementation",
+  );
   await git(f.root, ["add", "model.txt", "new.txt"]);
   await git(f.root, ["commit", "--quiet", "-m", "reviewed code"]);
-  expect(
-    (await validateCandidate(researchTask(f.research), f.worker)).code_hash,
-  ).toBe(reviewed.code_hash);
+  expect((await validateCandidate(f.worker)).code_hash).toBe(
+    reviewed.code_hash,
+  );
   await git(f.root, ["update-index", "--assume-unchanged", "model.txt"]);
   await writeFile(join(f.root, "model.txt"), "hidden modification");
-  await expect(
-    validateCandidate(researchTask(f.research), f.worker),
-  ).rejects.toThrow("Commit implementation");
-  expect(
-    (await validateCandidate(researchTask(f.research), f.worker, true))
-      .code_hash,
-  ).not.toBe(reviewed.code_hash);
+  await expect(validateCandidate(f.worker)).rejects.toThrow(
+    "Commit implementation",
+  );
+  expect((await validateCandidate(f.worker, true)).code_hash).not.toBe(
+    reviewed.code_hash,
+  );
 });

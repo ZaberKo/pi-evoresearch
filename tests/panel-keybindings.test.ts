@@ -16,6 +16,8 @@ import {
   type Terminal,
   type TuiMouseEvent,
   Text,
+  CURSOR_MARKER,
+  visibleWidth,
 } from "@earendil-works/pi-tui";
 // Inspect the installed Pi defaults in tests; runtime receives this manager from Pi.
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
@@ -93,6 +95,7 @@ function setup(
   } as unknown as Snapshot;
   vi.mocked(client.snapshot).mockResolvedValue(data);
   vi.mocked(client.sessionLog).mockResolvedValue({
+    model: null,
     entries: [
       {
         message: {
@@ -139,12 +142,187 @@ function setup(
   };
 }
 describe("research panel keyboard routing", () => {
+  it.each([false, true])(
+    "keeps output following across resize and input toggles (fullscreen=%s)",
+    async (fullscreen) => {
+      const { panel, tui } = setup({}, fullscreen, false, false);
+      await vi.waitFor(() =>
+        expect(panel.render(120).join("\n")).toContain("History 99"),
+      );
+      panel.handleInput("\r");
+      panel.editor.setText("Draft, not submitted");
+      Object.assign(tui.terminal, { rows: 16, columns: 64 });
+      let lines = panel.render(64);
+      expect(lines).toHaveLength(16);
+      expect(lines.join("\n")).toContain("History 99");
+      expect(lines.join("\n")).toContain("Draft, not submitted");
+      expect(lines.join("\n")).toContain("INPUT");
+      panel.handleMouse({ type: "wheel", wheelDelta: -20 } as TuiMouseEvent);
+      expect(panel.render(64).join("\n")).not.toContain("History 99");
+      panel.handleInput("\x1b");
+      Object.assign(tui.terminal, { rows: 24, columns: 80 });
+      lines = panel.render(80);
+      expect(lines).toHaveLength(24);
+      expect(lines.join("\n")).not.toContain("History 99");
+      expect(lines.join("\n")).toContain("history · Ctrl+End latest");
+      panel.handleInput("\x1b[1;5F");
+      expect(panel.render(80).join("\n")).toContain("History 99");
+      expect(client.command).not.toHaveBeenCalled();
+    },
+  );
+  it("keeps an editable cursor and status dock in a very short terminal", async () => {
+    const { panel, tui } = setup();
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("History 99"),
+    );
+    panel.editor.setText("A multiline draft\n".repeat(12) + "CURSOR HERE");
+    Object.assign(tui.terminal, { rows: 8, columns: 40 });
+    const lines = panel.render(40);
+    expect(lines).toHaveLength(8);
+    expect(lines.some((line) => line.includes(CURSOR_MARKER))).toBe(true);
+    expect(lines.join("\n")).toContain("INPUT");
+    expect(lines.every((line) => visibleWidth(line) <= 40)).toBe(true);
+    expect(client.command).not.toHaveBeenCalled();
+  });
+  it("resumes following on submission, but does not undo a later manual scroll when delivery finishes", async () => {
+    const { panel } = setup();
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("History 99"),
+    );
+    panel.handleMouse({ type: "wheel", wheelDelta: -15 } as TuiMouseEvent);
+    expect(panel.render(120).join("\n")).not.toContain("History 99");
+    let delivered!: () => void;
+    vi.mocked(client.command).mockReturnValue(
+      new Promise((resolve) => {
+        delivered = () => resolve({ commit_seq: 2 });
+      }),
+    );
+    panel.editor.setText("Continue research");
+    panel.handleInput("\r");
+    expect(panel.render(120).join("\n")).toContain("History 99");
+    panel.handleMouse({ type: "wheel", wheelDelta: -15 } as TuiMouseEvent);
+    const history = () =>
+      panel.render(120).flatMap((line) => line.match(/History \d+/g) ?? []);
+    const before = history();
+    delivered();
+    await vi.waitFor(() => expect(panel.editor.disableSubmit).toBe(false));
+    expect(history()).toEqual(before);
+  });
+  it("follows later output after scrolling down to the end, including an extra wheel tick at the end", async () => {
+    const { panel, data } = setup({}, false, false, false);
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("History 99"),
+    );
+    panel.handleMouse({ type: "wheel", wheelDelta: -12 } as TuiMouseEvent);
+    expect(panel.render(120).join("\n")).not.toContain("History 99");
+    panel.handleMouse({ type: "wheel", wheelDelta: 1000 } as TuiMouseEvent);
+    expect(panel.render(120).join("\n")).toContain("History 99");
+    panel.handleMouse({ type: "wheel", wheelDelta: 3 } as TuiMouseEvent);
+    vi.mocked(client.sessionLog).mockResolvedValue({
+      model: null,
+      entries: [
+        {
+          message: fauxAssistantMessage([
+            {
+              type: "text",
+              text: Array.from({ length: 120 }, (_, i) => `History ${i}`).join(
+                "\n\n",
+              ),
+            },
+          ]),
+        },
+      ],
+      total: 1,
+      next_before: null,
+      path: "/tmp/session.jsonl",
+      system_prompt: "System",
+    });
+    data.as_of_seq++;
+    await panel.refresh();
+    expect(panel.render(120).join("\n")).toContain("History 119");
+  });
+  it("enables input with Enter without submitting the draft, and leaves with Escape", () => {
+    const { panel } = setup({}, false, false, false);
+    panel.editor.setText("Existing draft");
+    panel.handleInput("\r");
+    expect(panel.editor.focused).toBe(true);
+    expect(client.command).not.toHaveBeenCalled();
+    panel.handleInput("\x1b");
+    expect(panel.editor.focused).toBe(false);
+    expect(panel.editor.getText()).toBe("Existing draft");
+    panel.handleInput("\r");
+    expect(panel.editor.focused).toBe(true);
+    expect(client.command).not.toHaveBeenCalled();
+  });
+  it.each([60, 120])(
+    "scrolls Population panes independently with wheel and keyboard at width %i",
+    async (width) => {
+      const { panel, data } = setup({}, false, false, false);
+      data.task.auxiliary = [
+        { key: "notes", description: "Recorded evidence" },
+      ];
+      data.research.baseline.result.auxiliary.notes = Array.from(
+        { length: 80 },
+        (_, i) => `Evidence ${i}`,
+      );
+      data.workers = Array.from(
+        { length: 40 },
+        (_, i) =>
+          ({
+            worker_id: `worker-${i}`,
+            parent_worker_id: null,
+            status: "completed",
+            description: `Proposal ${i}`,
+            assignment: { content: `Assignment ${i}` },
+            result: null,
+          }) as Snapshot["workers"][number],
+      );
+      await panel.refresh();
+      panel.handleInput("2");
+      const output = () => panel.render(width).join("\n");
+      const range = (name: string) =>
+        output().match(new RegExp(`${name} \\d+–\\d+/\\d+`))?.[0];
+      const initialTree = range("Tree");
+      const initialDetails = range("Details");
+      const lines = panel.render(width);
+      const detailHeader = lines.findIndex((line) =>
+        line.includes("Details ·"),
+      );
+      const detailX = width >= 110 ? 80 : 5;
+      panel.handleMouse({
+        type: "wheel",
+        x: detailX,
+        y: detailHeader + 2,
+        wheelDelta: 8,
+      } as TuiMouseEvent);
+      expect(range("Tree")).toBe(initialTree);
+      expect(range("Details")).not.toBe(initialDetails);
+      const scrolledDetails = range("Details");
+      const treeHeader = panel
+        .render(width)
+        .findIndex((line) => line.includes("Baseline · ↑↓"));
+      panel.handleMouse({
+        type: "wheel",
+        x: 5,
+        y: treeHeader + 2,
+        wheelDelta: 8,
+      } as TuiMouseEvent);
+      expect(range("Tree")).not.toBe(initialTree);
+      expect(range("Details")).toBe(scrolledDetails);
+      panel.handleInput("\x1b[1;5H"); // First tree page, without moving details.
+      expect(range("Tree")).toBe(initialTree);
+      panel.handleInput("\t"); // Details focus.
+      panel.handleInput("\x1b[1;5F");
+      expect(output()).toContain("Evidence 79");
+      expect(range("Tree")).toBe(initialTree);
+      expect(client.command).not.toHaveBeenCalled();
+    },
+  );
   it.each(["\x0e", "\x1b[110;5u", "\x1b[27;5;110~"])(
     "toggles input with Ctrl+N (%j), without sending or discarding the draft",
     (input) => {
       const { panel } = setup({}, false, false, false);
       panel.editor.setText("Keep this draft");
-      panel.handleInput("\r");
       expect(panel.editor.focused).toBe(false);
       panel.handleInput(input);
       expect(panel.editor.focused).toBe(true);
@@ -169,7 +347,7 @@ describe("research panel keyboard routing", () => {
     panel.handleInput("\x0e");
     expect(panel.editor.focused).toBe(false);
     const lines = panel.render(120);
-    const y = lines.findIndex((line) => line.includes("Click here to write"));
+    const y = lines.findIndex((line) => line.includes("click here to write"));
     expect(y).toBeGreaterThan(0);
     panel.handleMouse({
       type: "click",
@@ -237,6 +415,8 @@ describe("research panel keyboard routing", () => {
       sessionRef: () => ({ file_path: "/tmp/session.jsonl" }),
       session: {
         systemPrompt: "System",
+        getContextUsage: () => undefined,
+        thinkingLevel: "off",
         agent: { state: { pendingToolCalls: new Set() } },
         extensionRunner: { getMarkdownTransformers: () => [] },
         subscribe: () => () => {},
@@ -282,6 +462,60 @@ describe("research panel keyboard routing", () => {
       panel.render(120).flatMap((line) => line.match(/History \d+/g) ?? []),
     ).toEqual(before);
   });
+
+  it("turns an already open Researcher read-only when the research stops", async () => {
+    const { panel, data } = setup();
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("History 99"),
+    );
+    panel.editor.setText("Keep this draft");
+    data.research.researcher_status = "stopped";
+    await panel.refresh();
+    expect(panel.editor.focused).toBe(false);
+    expect(panel.render(120).join("\n")).toContain(
+      "Research stopped · message input unavailable",
+    );
+    panel.handleInput("\x0e");
+    expect(panel.editor.focused).toBe(false);
+    panel.editor.onSubmit?.("Do not send this");
+    expect(client.command).not.toHaveBeenCalled();
+    expect(panel.editor.getText()).toBe("Keep this draft");
+  });
+  it("keeps Population selection stable when a new child is inserted in an earlier branch", async () => {
+    const { panel, data } = setup({}, false, false, false);
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("History 99"),
+    );
+    const add = (id: string, parent: string | null, created: number) =>
+      data.workers.push({
+        worker_id: id,
+        parent_worker_id: parent,
+        status: "running",
+        created_at: created,
+        description: "Description " + id,
+        assignment: { content: "Assignment" },
+        worktree_path: "/tmp/" + id,
+      } as Snapshot["workers"][number]);
+    add("first", null, 1);
+    add("selected", null, 2);
+    await panel.refresh();
+    panel.handleInput("\x1b");
+    panel.handleInput("2");
+    panel.handleInput("\x1b[B");
+    panel.handleInput("\x1b[B");
+    add("new-child", "first", 3);
+    await panel.refresh();
+    panel.render(120);
+    panel.handleInput("\r");
+    await vi.waitFor(() =>
+      expect(client.sessionLog).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "selected",
+        1,
+        "history",
+      ),
+    );
+  });
   it("opens Worker and nested Reviewer sessions read-only and preserves an opened session after completion", async () => {
     const { panel, data } = setup({}, false, false, false);
     data.workers.push({
@@ -298,8 +532,29 @@ describe("research panel keyboard routing", () => {
     );
     panel.handleInput("\x1b");
     expect(panel.render(120).join("\n")).toContain("└─ Reviewer");
-    panel.handleInput("\x1b[B");
-    panel.handleInput("\r");
+    const agentLines = panel.render(120);
+    const workerRow = agentLines.findIndex((line) =>
+      line.includes("Worker · worker-a"),
+    );
+    expect(workerRow).toBeGreaterThan(0);
+    expect(agentLines[workerRow]).not.toContain("Investigate caching");
+    const descriptionRow = agentLines.findIndex((line) =>
+      line.includes("Investigate caching"),
+    );
+    expect(descriptionRow).toBeGreaterThan(workerRow);
+    panel.handleMouse({
+      type: "click",
+      button: "left",
+      x: 8,
+      y: descriptionRow,
+      screenX: 8,
+      screenY: descriptionRow,
+      width: 120,
+      height: 45,
+      shift: false,
+      alt: false,
+      ctrl: false,
+    });
     await vi.waitFor(() =>
       expect(client.sessionLog).toHaveBeenLastCalledWith(
         expect.anything(),
@@ -332,7 +587,7 @@ describe("research panel keyboard routing", () => {
     expect(panel.editor.focused).toBe(false);
     panel.handleInput("\x1b");
     const tree = panel.render(120).join("\n");
-    expect(tree).not.toContain("Worker worker-a");
+    expect(tree).not.toContain("Worker · worker-a");
     expect(tree).toContain("0 active Workers");
     expect(client.command).not.toHaveBeenCalled();
   });

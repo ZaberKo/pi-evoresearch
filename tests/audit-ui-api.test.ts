@@ -115,6 +115,7 @@ function panel() {
   } as Terminal;
   vi.mocked(client.snapshot).mockResolvedValue(fixture);
   vi.mocked(client.sessionLog).mockResolvedValue({
+    model: null,
     entries: [],
     total: 0,
     next_before: null,

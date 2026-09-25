@@ -30,7 +30,6 @@ import type {
   InboxMessage,
   ResearchEvent,
   Snapshot,
-  Json,
 } from "../protocol/index.js";
 import { fail, hash, id } from "../util.js";
 export interface Mutation {

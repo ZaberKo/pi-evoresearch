@@ -28,7 +28,6 @@ import {
 } from "./support/research-session.js";
 import { submitResearchInput } from "../src/pi/ui.js";
 import { mergeConfig } from "../src/config/index.js";
-import type { TaskSpec } from "../src/protocol/index.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -164,7 +163,6 @@ it.each(["prompt", "continuation"] as const)(
               configRoot: cwd,
               agentDir,
               config,
-              task: {} as TaskSpec,
               initialPrompt: "Research " + name,
               modelRuntime: runtime,
             }),
@@ -283,7 +281,6 @@ it("external model sync and disposal run plugin lifecycle hooks in the owning ro
         agentDir,
         config: mergeConfig().effective,
         modelDefaults: () => ({ model, thinking: "off" }),
-        task: {} as TaskSpec,
         initialPrompt: "Inspect scope",
         modelRuntime: runtime,
         extensionFactories: [

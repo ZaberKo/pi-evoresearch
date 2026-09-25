@@ -76,7 +76,7 @@ try:
     wait(lambda: "[1 Agents]" in ansi.sub("", output[mark:]))
     send("\r")  # Open Researcher from the Agents tree in browse mode.
     wait(lambda: "Researcher · browse history" in ansi.sub("", output))
-    send("\x0e")
+    send("\r")  # Enter enables input without submitting.
     wait(lambda: "Researcher · input" in ansi.sub("", output))
     send("TUI_INPUT_1234567")
     wait(lambda: "TUI_INPUT_1234567" in ansi.sub("", output))

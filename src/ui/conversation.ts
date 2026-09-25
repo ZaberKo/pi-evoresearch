@@ -109,12 +109,40 @@ export class ConversationView {
   ): ToolExecutionComponent {
     let component = this.tools.get(id);
     if (!component) {
+      const definition = this.sources.tool?.(name);
+      // Pi's custom-call fallback shows only the name. Add argument rendering
+      // while retaining its native result preview and expand/collapse behavior.
+      const renderer =
+        definition && !definition.renderCall
+          ? ({
+              ...definition,
+              renderCall: (args, theme, context) => {
+                const lines = (JSON.stringify(args, null, 2) ?? "{}").split(
+                  "\n",
+                );
+                const visible = context?.expanded ? lines : lines.slice(0, 8);
+                return new Text(
+                  theme.fg("toolTitle", theme.bold(name)) +
+                    "\n" +
+                    theme.fg("toolOutput", visible.join("\n")) +
+                    (visible.length < lines.length
+                      ? theme.fg(
+                          "muted",
+                          "\n… expand tools to see all arguments",
+                        )
+                      : ""),
+                  0,
+                  0,
+                );
+              },
+            } satisfies ToolDefinition)
+          : definition;
       component = new ToolExecutionComponent(
         name,
         id,
         args,
         {},
-        this.sources.tool?.(name),
+        renderer,
         this.tui,
         this.cwd,
       );

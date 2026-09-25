@@ -27,7 +27,6 @@ import {
 import { ProcessGuard } from "../src/resources/process-guard.js";
 import { dirname } from "node:path";
 import { DEFAULT_CONFIG } from "../src/config/index.js";
-import type { TaskSpec } from "../src/protocol/index.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -121,7 +120,6 @@ async function setup(
         researcher: { model: "faux/test", thinking: "off" },
       },
     },
-    task: {} as TaskSpec,
     initialPrompt: "Research.",
     modelRuntime: runtime,
     customTools: tools,

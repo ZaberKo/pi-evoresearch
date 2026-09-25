@@ -1,4 +1,5 @@
 import { experimentRelativePath } from "../worker-paths.js";
+import { isResearchStopped } from "../domain/research.js";
 import { researchTask } from "../task/index.js";
 import { parseTaskText } from "../task/index.js";
 import { readSessionLog } from "./session-log.js";
@@ -49,7 +50,7 @@ function json(res: ServerResponse, status: number, value: unknown) {
   });
   res.end(JSON.stringify(value));
 }
-async function prefix(
+async function readRecordedLogTail(
   path: string,
   bytes: number,
   limit = 1024 * 1024,
@@ -90,6 +91,8 @@ export async function startServer(
   const researchId = service.researchId;
   const queries = new Queries(store, researchId);
   const instance = service.research().instance_id;
+  const readOnly = () =>
+    Boolean(options.readOnly) || isResearchStopped(service.research());
   let address = "";
   const sockets = new Set<ServerResponse>();
   const cookieName =
@@ -140,7 +143,7 @@ export async function startServer(
         instance_id: instance,
         protocol_version: 1,
         first_seq: 1,
-        read_only: options.readOnly ?? false,
+        read_only: readOnly(),
       });
       return;
     }
@@ -362,18 +365,18 @@ export async function startServer(
             snap.as_of_seq,
           );
           if (!mark) fail("No recorded log at this point", "not_found");
-          text = await prefix(mark.path, mark.bytes);
+          text = await readRecordedLogTail(mark.path, mark.bytes);
         } else fail("Unknown artifact kind");
         json(res, 200, { text: text.slice(0, 1024 * 1024) });
         return;
       }
       if (req.method === "POST" && url.pathname === "/api/commands") {
-        if (options.readOnly)
+        const input = await body(req);
+        if (readOnly())
           fail(
             "This research is open for read-only inspection. Use /evoresearch start to load saved progress.",
             "forbidden",
           );
-        const input = await body(req);
         if (
           typeof input.request_id !== "string" ||
           !input.request_id.trim() ||
@@ -402,6 +405,11 @@ export async function startServer(
               );
             task = parseTaskText(t.raw, t.path, t.spec);
             task.repo = await realpath(task.repo);
+            if (readOnly())
+              fail(
+                "This research stopped while validating the task. Start a new research to continue.",
+                "forbidden",
+              );
           }
           result = service.resume(input.request_id, task);
         } else if (input.command === "message") {

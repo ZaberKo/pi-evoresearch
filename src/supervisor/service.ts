@@ -10,6 +10,7 @@ import { parseReviewResult } from "../roles/review.js";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
+  Research,
   Worker,
   WorkerError,
   InboxMessage,
@@ -29,6 +30,7 @@ import {
   inspectProcessGroup,
 } from "../resources/process-group.js";
 import { paretoFront, resultPoints } from "../domain/frontier.js";
+import { isResearchStopped } from "../domain/research.js";
 /** Returned by complete_worker once the result is recorded. */
 export interface CompletionRecord {
   worker_id: string;
@@ -148,6 +150,13 @@ export class ResearchService {
   }
   research() {
     return this.store.getResearch(this.researchId);
+  }
+  private requireNotStopped(research: Research) {
+    if (isResearchStopped(research))
+      fail(
+        "This research has stopped and is read-only. Use /evoresearch start to begin a new research.",
+        "research_stopped",
+      );
   }
   private notify(
     m: Mutation,
@@ -329,6 +338,7 @@ export class ResearchService {
       this.researchId,
       "proposal_accepted",
       (m) => {
+        this.requireNotStopped(m.research);
         this.verify(actor, ["researcher"]);
         if (m.research.status !== "running")
           fail(
@@ -419,6 +429,7 @@ export class ResearchService {
       this.researchId,
       "paused",
       (m) => {
+        this.requireNotStopped(m.research);
         m.research.status = "pausing";
         m.research.pause_reason = reason;
         this.notify(
@@ -438,6 +449,7 @@ export class ResearchService {
       this.researchId,
       "resumed",
       (m) => {
+        this.requireNotStopped(m.research);
         if (!task && m.research.researcher_status === "refresh_pending")
           fail(
             "Researcher is already rebuilding. Wait for it to become ready before resuming proposal dispatch.",
@@ -539,6 +551,7 @@ export class ResearchService {
   checkDeadline() {
     const s = this.research();
     if (
+      !isResearchStopped(s) &&
       s.status === "running" &&
       ((s.limits.max_walltime !== null &&
         Date.now() - s.created_at >= s.limits.max_walltime * 1000) ||
@@ -552,9 +565,12 @@ export class ResearchService {
     return this.store.mutate(
       this.researchId,
       "user_message",
-      (m) => ({
-        message_id: this.notify(m, text, "user", null, mode).message_id,
-      }),
+      (m) => {
+        this.requireNotStopped(m.research);
+        return {
+          message_id: this.notify(m, text, "user", null, mode).message_id,
+        };
+      },
       requestId,
       hash(JSON.stringify({ text, mode })),
     );
@@ -609,11 +625,7 @@ export class ResearchService {
   }
   async candidate(workerId: string, forReview = false) {
     const w = this.store.worker(this.researchId, workerId);
-    const candidate = await validateCandidate(
-      researchTask(this.research()),
-      w,
-      forReview,
-    );
+    const candidate = await validateCandidate(w, forReview);
     const path = w.assignment.file_path;
     const assignment = forReview
       ? await readFile(await safePath(w.worktree_path, path), "utf8")
@@ -1163,6 +1175,7 @@ Read the report for observations, additional measurements and optional next idea
     if (previous) return previous;
     const text = handoffText.replace(/\r\n/g, "\n").replace(/\n?$/, "\n");
     const research = this.research();
+    this.requireNotStopped(research);
     const relativePath = "researcher_handoff.md";
     await atomicWrite(
       await safePath(research.directory, relativePath, false),
@@ -1172,6 +1185,7 @@ Read the report for observations, additional measurements and optional next idea
       this.researchId,
       "researcher_refresh_requested",
       (m) => {
+        this.requireNotStopped(m.research);
         this.verify(actor, ["researcher"]);
         m.research.researcher_status = "refresh_pending";
         this.store.setSetting(researcherContextKey(this.researchId), {

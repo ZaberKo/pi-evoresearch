@@ -1,3 +1,4 @@
+import { isResearchStopped } from "../../src/domain/research.js";
 import { MarkdownDocument } from "./MarkdownDocument";
 import { workerDescription } from "../../src/domain/worker.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -36,13 +37,7 @@ type Meta = {
   instance_id: string;
   protocol_version: number;
 };
-type Tab =
-  | "tree"
-  | "results"
-  | "activity"
-  | "inbox"
-  | "researcher"
-  | "settings";
+type Tab = "tree" | "results" | "activity" | "researcher" | "settings";
 type CandidateData = {
   worker?: Worker;
   waitingForEvaluation?: boolean;
@@ -349,7 +344,13 @@ export function App() {
   }, [playing, latest]);
   const send = useCallback(
     async (name: string, fields: Record<string, unknown> = {}) => {
-      if (!connected || !liveRef.current || busy || metaRef.current?.read_only)
+      if (
+        !connected ||
+        !liveRef.current ||
+        busy ||
+        metaRef.current?.read_only ||
+        (snapshot && isResearchStopped(snapshot.research))
+      )
         return false;
       setBusy(true);
       try {
@@ -364,7 +365,7 @@ export function App() {
         if (mounted.current) setBusy(false);
       }
     },
-    [connected, busy],
+    [connected, busy, snapshot],
   );
   const select = (id: string) => setSelected(id);
   const seek = (value: number) => {
@@ -395,7 +396,8 @@ export function App() {
     historyLoading ||
     !connected ||
     busy ||
-    !!metaRef.current?.read_only;
+    !!metaRef.current?.read_only ||
+    isResearchStopped(research);
   const worker = workers.find((w) => w.worker_id === selected);
   const active = workers.filter((w) => !terminal.has(w.status)).length;
   const running = snapshot.evaluations.filter(
@@ -432,9 +434,8 @@ export function App() {
               ["tree", "⌘", "Population"],
               ["results", "↗", "Results"],
               ["activity", "◉", "Activity"],
-              ["inbox", "▤", "Inbox"],
               ["researcher", "✦", "Researcher"],
-              ["settings", "⚙", "Run settings"],
+              ["settings", "⚙", "Settings"],
             ] as const
           ).map(([id, icon, title]) => (
             <button
@@ -444,7 +445,7 @@ export function App() {
             >
               <span aria-hidden>{icon}</span>
               {title}
-              {id === "inbox" &&
+              {id === "researcher" &&
                 snapshot.messages.some((m) => !m.acknowledged_at) && <i />}
             </button>
           ))}
@@ -453,7 +454,7 @@ export function App() {
           <span className={"connection-dot " + (connected ? "online" : "")} />
           <span>
             {connected
-              ? metaRef.current?.read_only
+              ? metaRef.current?.read_only || isResearchStopped(research)
                 ? "Saved research · read only"
                 : "Supervisor connected"
               : "Reconnecting…"}
@@ -649,49 +650,6 @@ export function App() {
             </>
           )}
           {tab === "activity" && <Activity snapshot={snapshot} />}
-          {tab === "inbox" && (
-            <section>
-              <div className="section-heading">
-                <div>
-                  <p className="eyebrow">PERSISTED MESSAGES</p>
-                  <h2>Research inbox</h2>
-                </div>
-                <span className="muted">
-                  Read by you ≠ handled by Researcher
-                </span>
-              </div>
-              <div className="message-list">
-                {[...snapshot.messages].reverse().map((m) => (
-                  <article className="message-card" key={m.message_id}>
-                    <div className="chart-heading">
-                      <strong>{m.kind.replaceAll("_", " ")}</strong>
-                      <span
-                        className={
-                          "pill " + (!m.acknowledged_at ? "warning" : "")
-                        }
-                      >
-                        {m.acknowledged_at ? "Acknowledged" : "Pending"}
-                      </span>
-                    </div>
-                    <p className="muted">
-                      {m.role}
-                      {m.worker_id ? " · " + m.worker_id : ""} ·{" "}
-                      {new Date(m.created_at).toLocaleString()}
-                    </p>
-                    <pre>{m.text}</pre>
-                  </article>
-                ))}
-                {!snapshot.messages.length && (
-                  <div className="empty">
-                    The inbox is empty.
-                    <span>
-                      Results, suggestions, and user messages will appear here.
-                    </span>
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
           {tab === "researcher" && (
             <section className="conversation">
               <div className="section-heading">
@@ -706,6 +664,7 @@ export function App() {
                   Compact context
                 </button>
               </div>
+              <NotificationHistory snapshot={snapshot} />
               <SessionLog
                 key="researcher"
                 target="researcher"
@@ -1012,6 +971,14 @@ function Population({
     </section>
   );
 }
+function MetricDirection({ direction }: { direction?: "min" | "max" }) {
+  return direction ? (
+    <small className="metric-direction">
+      {direction === "min" ? "↓ minimize" : "↑ maximize"}
+    </small>
+  ) : null;
+}
+
 function BaselineDetail({
   snapshot,
   onClose,
@@ -1044,7 +1011,8 @@ function BaselineDetail({
           {snapshot.task.primary.map((objective) => (
             <div key={objective.key}>
               <dt>
-                {objective.key} · {objective.direction}
+                {objective.key}{" "}
+                <MetricDirection direction={objective.direction} />
               </dt>
               <dd>{display(baseline.result.primary[objective.key])}</dd>
             </div>
@@ -1054,7 +1022,10 @@ function BaselineDetail({
         <dl>
           {snapshot.task.auxiliary.map((observation) => (
             <div key={observation.key}>
-              <dt>{observation.key}</dt>
+              <dt>
+                {observation.key}{" "}
+                <MetricDirection direction={observation.direction} />
+              </dt>
               <dd>
                 <pre>
                   {display(
@@ -1179,9 +1150,7 @@ function Detail({
                     <div key={o.key}>
                       <span>
                         {o.key}
-                        <small>
-                          {o.direction === "min" ? "↓ minimize" : "↑ maximize"}
-                        </small>
+                        <MetricDirection direction={o.direction} />
                       </span>
                       <strong>{display(worker.result!.primary[o.key])}</strong>
                     </div>
@@ -1196,7 +1165,15 @@ function Detail({
                     )
                     .map(([key, value]) => (
                       <div key={key}>
-                        <span>{key}</span>
+                        <span>
+                          {key}{" "}
+                          <MetricDirection
+                            direction={
+                              snapshot.task.auxiliary.find((o) => o.key === key)
+                                ?.direction
+                            }
+                          />
+                        </span>
                         <strong>{display(value)}</strong>
                       </div>
                     ))}
@@ -1374,12 +1351,13 @@ function Activity({ snapshot }: { snapshot: Snapshot }) {
         </span>
       </div>
       <p className="muted">
-        Ordinary assistants and workflows are shown in their owning role’s
-        conversation.
+        Current research only. Active Workers appear alongside its saved
+        experiment and review records. Ordinary assistants appear in their
+        owning role’s conversation.
       </p>
       <div className="activity-grid">
         <section className="chart-card">
-          <h3>Workers</h3>
+          <h3>Active Workers</h3>
           {snapshot.workers
             .filter((w) => !terminal.has(w.status))
             .map((w) => (
@@ -1398,31 +1376,6 @@ function Activity({ snapshot }: { snapshot: Snapshot }) {
             ))}
           {!snapshot.workers.some((w) => !terminal.has(w.status)) && (
             <p className="muted">No active workers.</p>
-          )}
-        </section>
-        <section className="chart-card">
-          <h3>Implementation reviews</h3>
-          {reviewing.map((w) => (
-            <div className="activity-row" key={"active:" + w.worker_id}>
-              <div>
-                <strong>Reviewer · in progress</strong>
-                <code>Worker {w.worker_id}</code>
-                <code>Candidate {w.candidate_commit ?? "not recorded"}</code>
-              </div>
-              <span className="pill">Reviewing</span>
-            </div>
-          ))}
-          {[...snapshot.reviews].reverse().map((r) => (
-            <details className="review" key={r.review_id}>
-              <summary>Reviewer · {r.worker_id} · Review</summary>
-              <p className="muted">{new Date(r.created_at).toLocaleString()}</p>
-              <code>Review {r.review_id}</code>
-              <code>Candidate {r.candidate_commit}</code>
-              <MarkdownDocument content={r.feedback} />
-            </details>
-          ))}
-          {!reviewing.length && !snapshot.reviews.length && (
-            <p className="muted">No implementation reviews recorded.</p>
           )}
         </section>
         <section className="chart-card">
@@ -1445,6 +1398,43 @@ function Activity({ snapshot }: { snapshot: Snapshot }) {
           ))}
           {!snapshot.evaluations.length && (
             <p className="muted">No experiments started.</p>
+          )}
+        </section>
+        <section className="chart-card">
+          <h3>Implementation reviews</h3>
+          <p className="muted">
+            Review history for Workers in this research; these are not previous
+            research runs.
+          </p>
+          {reviewing.map((w) => (
+            <div className="activity-row" key={"active:" + w.worker_id}>
+              <div>
+                <strong>Reviewer · in progress</strong>
+                <code>Worker {w.worker_id}</code>
+                <code>Candidate {w.candidate_commit ?? "not recorded"}</code>
+              </div>
+              <span className="pill">Reviewing</span>
+            </div>
+          ))}
+          {[...snapshot.reviews].reverse().map((r) => (
+            <details className="review" key={r.review_id}>
+              <summary>
+                Worker {r.worker_id} · {new Date(r.created_at).toLocaleString()}
+              </summary>
+              <p>
+                {
+                  snapshot.workers.find((w) => w.worker_id === r.worker_id)
+                    ?.description
+                }
+              </p>
+              <p className="muted">{new Date(r.created_at).toLocaleString()}</p>
+              <code>Review {r.review_id}</code>
+              <code>Candidate {r.candidate_commit}</code>
+              <MarkdownDocument content={r.feedback} />
+            </details>
+          ))}
+          {!reviewing.length && !snapshot.reviews.length && (
+            <p className="muted">No implementation reviews recorded.</p>
           )}
         </section>
       </div>
@@ -1561,5 +1551,47 @@ function Settings({ snapshot }: { snapshot: Snapshot }) {
         </section>
       </div>
     </section>
+  );
+}
+
+function NotificationHistory({ snapshot }: { snapshot: Snapshot }) {
+  const pending = snapshot.messages.filter((m) => !m.acknowledged_at).length;
+  return (
+    <details className="chart-card notification-history">
+      <summary>
+        Notification history · {pending} pending · {snapshot.messages.length}{" "}
+        total
+      </summary>
+      <p className="muted">
+        Messages for this research. Opening this history does not acknowledge
+        messages for the Researcher.
+      </p>
+      <div className="message-list">
+        {[...snapshot.messages].reverse().map((m) => (
+          <article className="message-card" key={m.message_id}>
+            <div className="chart-heading">
+              <strong>{m.kind.replaceAll("_", " ")}</strong>
+              <span className={"pill " + (!m.acknowledged_at ? "warning" : "")}>
+                {m.acknowledged_at ? "Acknowledged" : "Pending"}
+              </span>
+            </div>
+            <p className="muted">
+              {m.role}
+              {m.worker_id ? " · " + m.worker_id : ""} ·{" "}
+              {new Date(m.created_at).toLocaleString()}
+            </p>
+            <pre>{m.text}</pre>
+          </article>
+        ))}
+        {!snapshot.messages.length && (
+          <div className="empty">
+            The inbox is empty.
+            <span>
+              Results, suggestions, and user messages will appear here.
+            </span>
+          </div>
+        )}
+      </div>
+    </details>
   );
 }

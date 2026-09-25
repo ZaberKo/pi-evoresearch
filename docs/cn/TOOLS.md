@@ -36,7 +36,7 @@
 
 | 字段               | 含义                                                                             |
 | ------------------ | -------------------------------------------------------------------------------- |
-| `parent_worker_id` | 必填。同一 Research 的 completed Worker ID；baseline 必须传 JSON `null`，不能传字符串 `"null"`。不存在的 ID 返回 Worker 不存在的错误 |
+| `parent_worker_id` | 必填。同一 Research 的 completed Worker ID；baseline 传 JSON `null`，也接受精确的字符串 `"null"`。工具入口将后者转换为真正的 null 后再提交，兼容模型提供方的文本序列化；不转换大小写、空白或其他字符串。不存在的 ID 返回 Worker 不存在的错误 |
 | `description`      | 非空简短说明，最多 500 字符，独立存储用于列表展示                                |
 | `assignment`       | 非空 Markdown 全文，最多 200000 字符；不是文件路径，也不是必须写到实现细节的计划 |
 

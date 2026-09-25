@@ -18,7 +18,7 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
-import type { Research, TaskSpec, Worker } from "../src/protocol/index.js";
+import type { Research, Worker } from "../src/protocol/index.js";
 import { roleGuard } from "../src/runner/guards.js";
 import {
   bindRuntime,
@@ -379,7 +379,6 @@ describe("explicit background evaluation authority", () => {
             worker: { model: "faux/test", thinking: "off" },
           },
         },
-        task: {} as TaskSpec,
         initialPrompt: "Implement the assignment",
         modelRuntime: runtime,
         customTools: [ordinaryBash as unknown as ToolDefinition],

@@ -96,6 +96,17 @@ describe("framework configuration", () => {
       }`).llm?.max_concurrent_requests,
     ).toBe(3);
   });
+  it.each([
+    '{"llm":{"max_concurrent_requests":1/* comment */2}}',
+    '{"llm":{"max_concurrent_requests":1// comment\n2}}',
+    '{"llm":{"max_concurrent_requests":3} /* unfinished',
+    '{"llm":{"max_concurrent_requests":3},,}',
+  ])(
+    "rejects invalid JSONC without joining tokens or accepting a partial parse: %s",
+    (raw) => {
+      expect(() => parseConfig(raw)).toThrow(/Invalid JSONC/);
+    },
+  );
   it("loads a .jsonc file and rejects keeping both suffixes", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "evoresearch-config-"));
     dirs.push(root);

@@ -311,6 +311,31 @@ for (const objectiveCount of [2, 3]) {
       await expect(page.locator(".detail")).toContainText(
         "evo-baseline-aaaaaaa",
       );
+      const baselineRadar = page.locator(
+        '.metric-chart[aria-label="Worker radar"]',
+      );
+      await baselineRadar
+        .getByRole("checkbox", { name: "energy", exact: true })
+        .check();
+      for (const radius of await baselineRadar
+        .locator("svg circle")
+        .evaluateAll((nodes) =>
+          nodes.map((node) =>
+            Math.hypot(
+              Number(node.getAttribute("cx")) - 180,
+              Number(node.getAttribute("cy")) - 180,
+            ),
+          ),
+        )) {
+        expect(radius).toBeCloseTo(53);
+      }
+      await expect(baselineRadar.locator(".baseline-ring")).toHaveCount(1);
+      await baselineRadar
+        .getByRole("button", { name: "Reset ranges to this frame" })
+        .click();
+      await page.screenshot({
+        path: `/tmp/evoresearch-baseline-${objectiveCount}.png`,
+      });
       await page
         .getByRole("button", { name: "Close details", exact: true })
         .click();
@@ -337,8 +362,13 @@ for (const objectiveCount of [2, 3]) {
       const coordinates = page.locator(
         '.metric-chart[aria-label="Frontier coordinates"]',
       );
-      await expect(coordinates.getByRole("group")).toHaveCount(1);
-      const metricOptions = coordinates.getByRole("group", {
+      await expect(coordinates.getByRole("group")).toHaveCount(0);
+      await expect(page.locator(".frontier-curve")).toHaveCount(1);
+      await page.screenshot({
+        path: `/tmp/evoresearch-results-${objectiveCount}.png`,
+        fullPage: true,
+      });
+      const metricOptions = page.getByRole("group", {
         name: "Chart metrics",
         exact: true,
       });
@@ -367,6 +397,13 @@ for (const objectiveCount of [2, 3]) {
         .getByRole("checkbox", { name: "energy", exact: true })
         .check();
       await expect(coordinates.locator(".metric-axis")).toHaveCount(2);
+      await expect(page.locator(".chart-grid .chart-card")).toHaveCount(2);
+      await expect(
+        page.getByRole("img", { name: "energy measured results", exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("img", { name: "accuracy versus energy", exact: true }),
+      ).toBeVisible();
       await expect(coordinates.locator("svg circle")).toHaveCount(5);
       await expect(
         coordinates.getByText(/Missing or nonnumeric observations leave gaps/),
@@ -375,6 +412,24 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         coordinates.getByRole("button", { name: /^[abcd]{12}$/ }),
       ).toHaveCount(3);
+      // All result charts share the controls and remain usable on a narrow display.
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true);
+      const cards = await page
+        .locator(".chart-grid > .chart-card")
+        .evaluateAll((nodes) =>
+          nodes.map((node) => node.getBoundingClientRect().left),
+        );
+      expect(new Set(cards).size).toBe(1);
+      await page.screenshot({
+        path: `/tmp/evoresearch-results-${objectiveCount}-mobile.png`,
+        fullPage: true,
+      });
+      await page.setViewportSize({ width: 1440, height: 1000 });
       for (const checkbox of await primaryAxes.getByRole("checkbox").all())
         await checkbox.check();
       await coordinates
@@ -514,7 +569,9 @@ for (const objectiveCount of [2, 3]) {
         page.getByRole("heading", { name: "Implementation reviews" }),
       ).toBeVisible();
       await page
-        .getByText("Reviewer · " + ids[0] + " · Review", { exact: true })
+        .locator("summary")
+        .filter({ hasText: "Worker " + ids[0] })
+        .filter({ hasNotText: "run-" })
         .click();
       await expect(
         page.getByText("Proposal implemented correctly", { exact: true }),

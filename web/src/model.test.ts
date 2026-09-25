@@ -1,6 +1,5 @@
-import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { describe, expect, it } from "vitest";
-import type { Objective, Worker, Snapshot } from "../../src/protocol";
+import type { Objective, Worker } from "../../src/protocol";
 import {
   ancestors,
   frontier,
@@ -8,8 +7,7 @@ import {
   sessionText,
   treePositions,
   validWorkers,
-  rangesAt,
-  completed,
+  resultPoints,
   compactNumber,
   display,
 } from "./model";
@@ -65,6 +63,16 @@ describe("measured population semantics", () => {
     for (const w of first)
       expect(after.get(w.worker_id)).toEqual(before.get(w.worker_id));
   });
+
+  it("resolves deep parent chains even when timestamps tie and children sort first", () => {
+    const chain = [5, 4, 3, 2, 1].map((id) => ({
+      ...worker(String(id), 1, 1, id === 5 ? null : String(id + 1)),
+      created_at: 1,
+    }));
+    const positions = treePositions(chain);
+    expect(positions.size).toBe(6);
+    expect(positions.get("1")!.x).toBe(5 * 290);
+  });
   it("guards cyclic ancestry when browsing damaged data", () => {
     expect(
       ancestors("1", [worker("1", 1, 1, "2"), worker("2", 2, 2, "1")]),
@@ -104,43 +112,6 @@ describe("measured population semantics", () => {
       },
     ]);
   });
-  it("does not borrow future normalization bounds when replay moves backward", () => {
-    const past = {
-      task: { primary: objectives },
-      as_of_seq: 3,
-      workers: [worker("1", 0.8, 2)],
-      research: {
-        baseline: {
-          result: {
-            selected_runs: [1],
-            primary: { accuracy: 0.8, latency: 2 },
-            auxiliary: {},
-          },
-        },
-        ...researchFixtureDocuments({ primary: objectives }),
-      },
-    } as unknown as Snapshot;
-    const future = {
-      seq: 9,
-      ranges: {
-        accuracy: [0, 1] as [number, number],
-        latency: [0, 100] as [number, number],
-      },
-    };
-    const frame = rangesAt(past, future);
-    expect(frame.seq).toBe(3);
-    expect(frame.ranges.latency).toEqual([2, 2]);
-    expect(
-      rangesAt(
-        {
-          ...past,
-          as_of_seq: 4,
-          workers: [...past.workers, worker("2", 0.9, 1)],
-        },
-        frame,
-      ),
-    ).toBe(frame);
-  });
   it("marks new out-of-range values beyond an initially equal axis", () => {
     expect(normalize(4, [3, 3], "max")).toBeGreaterThan(1);
     expect(normalize(2, [3, 3], "max")).toBeLessThan(0);
@@ -157,7 +128,13 @@ describe("measured population semantics", () => {
       finished_at: 10,
     };
     expect(
-      completed([second, first], objectives).map((w) => w.worker_id),
+      resultPoints({
+        task: { primary: objectives },
+        research: { baseline: { result: first.result } },
+        workers: [second, first],
+      } as unknown as import("../../src/protocol").Snapshot)
+        .filter((p) => p.source === "worker")
+        .map((p) => p.worker_id),
     ).toEqual(["1", "2"]);
   });
 

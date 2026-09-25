@@ -8,7 +8,6 @@ import { fauxProvider, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { createResearchSession } from "./support/research-session.js";
 import { settledRoleError } from "../src/runner/main.js";
 import { mergeConfig } from "../src/config/index.js";
-import type { TaskSpec } from "../src/protocol/index.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -79,7 +78,6 @@ it("does not fail a role at intermediate agent_end when native overflow compacti
     configRoot: root,
     agentDir,
     config,
-    task: {} as TaskSpec,
     initialPrompt: "Preserve measured experiment evidence.",
     modelRuntime: runtime,
   });

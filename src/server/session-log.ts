@@ -1,10 +1,13 @@
 import type { SessionLogPage } from "../protocol/index.js";
 import { open } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import {
+  buildSessionProjection,
+  type SessionEntry,
+} from "@earendil-works/pi-coding-agent";
 import type { Store } from "../store/index.js";
 import { fail } from "../util.js";
-import { modelContextEntries } from "../pi/context-entries.js";
+import { projectionContextEntries } from "../pi/context-entries.js";
 
 export async function readSessionLog(
   store: Store,
@@ -30,6 +33,7 @@ export async function readSessionLog(
     ref = review.session;
     if (!ref)
       return {
+        model: null,
         entries: [],
         total: 0,
         next_before: null,
@@ -50,6 +54,7 @@ export async function readSessionLog(
   );
   if (!mark)
     return {
+      model: null,
       entries: [],
       total: 0,
       next_before: null,
@@ -88,16 +93,18 @@ export async function readSessionLog(
       entry.type === "custom" &&
       entry.customType === "evoresearch.system_prompt",
   );
+  const projection = buildSessionProjection(entries, ref?.leaf_id);
   const visible =
-    options.view === "context"
-      ? modelContextEntries(entries, ref?.leaf_id)
-      : entries;
+    options.view === "context" ? projectionContextEntries(projection) : entries;
   const before =
     options.before === null ? visible.length : Number(options.before);
   if (!Number.isSafeInteger(before) || before < 0 || before > visible.length)
     fail("Invalid session page cursor");
   const start = Math.max(0, before - 100);
   return {
+    model: projection.model
+      ? projection.model.provider + "/" + projection.model.modelId
+      : null,
     entries: visible.slice(start, before),
     total: visible.length,
     next_before: start || null,

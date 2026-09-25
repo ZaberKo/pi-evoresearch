@@ -167,6 +167,49 @@ async function preparedWorker() {
 }
 
 import { ResearchService, type Actor } from "../src/supervisor/service.js";
+it.each(["running", "pausing", "paused"] as const)(
+  "keeps a stopped research read-only regardless of its preserved %s proposal state",
+  async (status) => {
+    const root = await directory();
+    const db = database(root);
+    const s = research(root);
+    s.status = status;
+    s.researcher_status = "stopped";
+    s.limits.max_walltime = 0;
+    db.createResearch(s);
+    await mkdir(s.directory, { recursive: true });
+    const service = new ResearchService(db, s.research_id);
+    const actor: Actor = {
+      role: "researcher",
+      token: db.issueToken(s.research_id, "researcher"),
+    };
+    const before = db.getResearch(s.research_id);
+    expect(() => service.pause()).toThrow("stopped and is read-only");
+    expect(() => service.resume()).toThrow("stopped and is read-only");
+    expect(() => service.message("continue", "queue", "late-message")).toThrow(
+      "stopped and is read-only",
+    );
+    await expect(
+      service.launch(
+        null,
+        "Investigate",
+        "Proposal",
+        null,
+        "late-launch",
+        actor,
+      ),
+    ).rejects.toThrow("stopped and is read-only");
+    await expect(
+      service.refresh("Continue researching", "late-refresh", actor),
+    ).rejects.toThrow("stopped and is read-only");
+    service.checkDeadline();
+    expect(db.getResearch(s.research_id)).toEqual(before);
+    expect(db.messages(s.research_id)).toEqual([]);
+    expect(db.workers(s.research_id)).toEqual([]);
+    expect(await readdir(s.directory)).toEqual([]);
+  },
+);
+
 async function serviceFixture(maxProposals: number | null = null) {
   const { root, repo, commit } = await repository();
   const db = database(root),

@@ -283,10 +283,7 @@ async function runRoleWithStore(
     });
     const tools = roleTools({
       role,
-      research,
       worker,
-      store,
-      actor,
       activity,
       background,
       handle: () => handle!,
@@ -359,7 +356,6 @@ ${reviews || "None."}`;
         sessionDirty = true;
         await rpc("model_changed", { model, thinking });
       },
-      task: researchTask(research),
       initialPrompt: prompt,
       systemInstructions: roleInstructions(role),
       sessionRef,

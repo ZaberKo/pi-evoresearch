@@ -1,6 +1,7 @@
 import {
   buildSessionProjection,
   type SessionEntry,
+  type SessionProjection,
 } from "@earendil-works/pi-coding-agent";
 
 /** Model-visible entries with original identities, for cuts and context views.
@@ -10,7 +11,13 @@ export function modelContextEntries(
   entries: SessionEntry[],
   leafId?: string | null,
 ): SessionEntry[] {
-  return buildSessionProjection(entries, leafId).entries.flatMap(
+  return projectionContextEntries(buildSessionProjection(entries, leafId));
+}
+
+export function projectionContextEntries(
+  projection: SessionProjection,
+): SessionEntry[] {
+  return projection.entries.flatMap(
     ({ sourceEntry, messages }): SessionEntry[] => {
       const message = messages[0];
       if (!message) return [];

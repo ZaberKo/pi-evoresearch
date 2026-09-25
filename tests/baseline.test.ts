@@ -546,7 +546,7 @@ it("protects inherited baseline files from Worker edits", async () => {
   } as Worker;
   await createWorktree(f.task, w);
   await writeFile(join(w.worktree_path, f.branch, "result.json"), "tampered");
-  await expect(validateCandidate(f.task, w, true)).rejects.toThrow(
+  await expect(validateCandidate(w, true)).rejects.toThrow(
     "Ancestor records are immutable",
   );
 });

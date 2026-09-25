@@ -121,7 +121,6 @@ export async function head(cwd: string): Promise<string> {
   return (await git(cwd, ["rev-parse", "HEAD"])).trim();
 }
 export async function validateCandidate(
-  task: TaskSpec,
   w: Worker,
   allowUncommitted = false,
 ): Promise<{ commit: string; code_hash: string }> {

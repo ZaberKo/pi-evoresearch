@@ -1,4 +1,3 @@
-import { researchSpecFixture } from "../src/dev/fixture-spec.js";
 import { afterEach, expect, it } from "vitest";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -17,7 +16,7 @@ import {
   createResearchSession,
   type ResearchSession,
 } from "./support/research-session.js";
-import type { Role, RoleConfig, TaskSpec } from "../src/protocol/index.js";
+import type { Role, RoleConfig } from "../src/protocol/index.js";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -147,10 +146,6 @@ async function fixture() {
       configRoot: root,
       agentDir,
       config: chosen,
-      task: {
-        spec: researchSpecFixture(),
-        raw: "# Task\nMeasure actual results.",
-      } as TaskSpec,
       initialPrompt: "Current research task",
       modelDefaults: () => defaults,
       factsPrompt: "worker=abc loss=0.123456789",

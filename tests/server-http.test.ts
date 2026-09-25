@@ -252,6 +252,13 @@ describe("real local HTTP boundary", () => {
         summary: "PROTECTED SUMMARY",
         tokensBefore: 1000,
       },
+      {
+        type: "model_change",
+        id: "model",
+        parentId: "compact",
+        provider: "saved",
+        modelId: "selected-model",
+      },
     ];
     const text = entries.map((e) => JSON.stringify(e)).join("\n") + "\n";
     writeFileSync(path, text);
@@ -267,8 +274,18 @@ describe("real local HTTP boundary", () => {
       JSON.stringify({
         type: "message",
         id: "future",
-        parentId: "compact",
+        parentId: "model",
         message: { role: "user", content: "FUTURE SECRET" },
+      }) + "\n",
+    );
+    appendFileSync(
+      path,
+      JSON.stringify({
+        type: "model_change",
+        id: "future-model",
+        parentId: "future",
+        provider: "future",
+        modelId: "hidden-model",
       }) + "\n",
     );
     const get = async (query = "") =>
@@ -278,16 +295,20 @@ describe("real local HTTP boundary", () => {
         })
       ).json();
     const page = await get();
-    expect(page.total).toBe(207);
+    expect(page.total).toBe(208);
+    expect(page.model).toBe("saved/selected-model");
     expect(page.entries).toHaveLength(100);
     expect(page.system_prompt).toBe("BASE SYSTEM");
     const older = await get("&before=" + page.next_before);
     const first = await get("&before=" + older.next_before);
+    expect(older.model).toBe(page.model);
+    expect(first.model).toBe(page.model);
     expect(
       [...first.entries, ...older.entries, ...page.entries].map((e) => e.id),
     ).toEqual(entries.map((e) => e.id));
     expect(JSON.stringify(page)).not.toContain("FUTURE SECRET");
     const context = await get("&view=context");
+    expect(context.model).toBe(page.model);
     expect(context.entries.map((e: { id: string }) => e.id)).toEqual([
       "compact",
       "m204",
@@ -381,6 +402,34 @@ describe("real local HTTP boundary", () => {
       });
     expect((await send("worker-id")).status).toBe(400);
     expect((await send("researcher")).status).toBe(200);
+  });
+  it("makes an already open server read-only after the Researcher is stopped", async () => {
+    const f = await fixture();
+    f.store.mutate(f.service.researchId, "supervisor_closed", (m) => {
+      m.research.researcher_status = "stopped";
+    });
+    const stopped = f.service.research();
+    const meta = await (await fetch(f.server.address + "/api/meta")).json();
+    expect(meta.read_only).toBe(true);
+    for (const command of ["compact", "message", "pause", "resume"]) {
+      const response = await fetch(f.server.address + "/api/commands", {
+        method: "POST",
+        headers: f.headers,
+        body: JSON.stringify({
+          command,
+          request_id: "stopped-" + command,
+          text: "Do not enqueue this message",
+          mode: "queue",
+        }),
+      });
+      expect(response.status).toBe(403);
+    }
+    expect(f.service.research()).toEqual(stopped);
+    expect(f.store.pending(f.service.researchId, "researcher")).toEqual([]);
+    expect(
+      (await fetch(f.server.address + "/api/snapshot", { headers: f.headers }))
+        .status,
+    ).toBe(200);
   });
   it("serves ordinary no-Origin requests and blocks foreign origins and unauthenticated access", async () => {
     const { server, headers } = await fixture();

@@ -13,7 +13,7 @@ The frozen Research spec defines the measurement and result schemas and, in `dir
 Pi's built-in tools, installed skills and the pi-subagents `subagent` tool work as their own descriptions say. You are authorized to delegate bounded investigation within this role. This role adds:
 
 - `launch_worker({parent_worker_id, description, assignment})`: accept a proposal and start an independent Worker on its own branch and worktree.
-  - `parent_worker_id` (required): the completed Worker whose code the new Worker builds on, or JSON `null` to start from the baseline. Write `null` without quotes; the string `"null"` is rejected.
+  - `parent_worker_id` (required): the completed Worker whose code the new Worker builds on, or JSON `null` to start from the baseline. The exact string `"null"` is also accepted for providers that serialize null as text.
   - `description`: one short sentence naming the research direction, shown in Worker lists.
   - `assignment`: the proposal in Markdown, saved as the Worker's `assignment.md`.
 - `refresh_researcher({handoff})`: rebuild your context from a handoff Markdown and conversation summary while Workers continue. See Coordination below for what to include. Finish or stop your Subagents and background shell tasks and receive their results first.

@@ -62,6 +62,54 @@ function fixture(count = 80) {
 
 describe("population metric inspector", () => {
   it.each([44, 120])(
+    "keeps fixed full-height panes for both short and overflowing content at width %i",
+    (width) => {
+      const options = { ...fixture(0), width, height: 50, index: -1 };
+      const short = populationView(options);
+      options.snapshot.research.baseline.result.auxiliary.notes = Array.from(
+        { length: 100 },
+        (_, i) => `Observation ${i}`,
+      );
+      const long = populationView({ ...options, scroll: 80 });
+      expect(short.lines).toHaveLength(50);
+      expect(long.lines).toHaveLength(50);
+      expect(long.regions).toEqual(short.regions);
+      for (const view of [short, long]) {
+        for (const [name, region] of Object.entries(view.regions)) {
+          expect(view.lines[region.y + region.height - 1]).toContain(
+            name === "tree" ? "Tree " : "Details ",
+          );
+        }
+        if (width >= 110)
+          expect(view.lines.every((line) => line.includes(" │ "))).toBe(true);
+      }
+    },
+  );
+  it("wraps long tree descriptions and summaries, and scrolls them without losing selection or detail position", () => {
+    const options = { ...fixture(2), height: 12, index: 0, scroll: 4 };
+    options.rows[0]!.worker.description =
+      "Long description ".repeat(60) + "LAST_DESCRIPTION_WORD";
+    options.snapshot.task.primary.push({
+      key: "last_primary_metric_with_long_name",
+      direction: "min",
+      description: "",
+    });
+    const first = populationView({ ...options, treeScroll: 0 });
+    let treeText = "";
+    for (let treeScroll = 0; treeScroll < 70; treeScroll += 8) {
+      const view = populationView({ ...options, treeScroll });
+      expect(view.scroll).toBe(first.scroll);
+      expect(view.lines[0]).toContain("Workers 1/2");
+      treeText += view.lines.map((line) => line.split(" │ ")[0]).join("\n");
+    }
+    expect(treeText).toContain("LAST_DESCRIPTION_WORD");
+    expect(treeText.replace(/\s+/g, "")).toContain(
+      "last_primary_metric_with_long_name",
+    );
+    const selected = populationView({ ...options, index: 1 });
+    expect(selected.treeItems.some((item) => item.index === 1)).toBe(true);
+  });
+  it.each([44, 120])(
     "shows the baseline with all measurements before any Workers at width %i",
     (width) => {
       const options = { ...fixture(0), width, index: -1, height: 25 };
@@ -78,9 +126,7 @@ describe("population metric inspector", () => {
       expect(text).toContain("Primary objectives");
       expect(text).toContain("Auxiliary observables");
       expect(text).toContain("Baseline observation");
-      expect(text.replace(/\s+/g, "")).toContain(
-        "Evidence:",
-      );
+      expect(text.replace(/\s+/g, "")).toContain("Evidence:");
     },
   );
 

@@ -68,7 +68,7 @@ Researcher                         running
 
 ↑/↓ 选择 Agent，Enter 打开会话；会话里 Esc 返回原页面。Researcher 会话可显式启用输入，Worker 与 Reviewer 只读。已经打开的会话在 Agent 结束后仍可阅读。首页只读查看停止的研究时保留 Researcher 入口，历史 Worker 从 Population 打开。
 
-Population 中 ↑/↓ 选择 Worker，Space 折叠或展开后代，Ctrl+F 筛选。Enter 打开选中 Worker 会话，**r** 打开它的审查会话；审查会话中 ↑/↓ 切换最新会话和已保存的历次审查。baseline 展示证据和指标，没有 Agent 会话。
+Population 的树面板中 ↑/↓ 选择 Worker，Space 折叠或展开后代，Ctrl+F 筛选。Enter 打开选中 Worker 会话，**r** 打开它的审查会话；审查会话中 ↑/↓ 切换最新会话和已保存的历次审查。baseline 展示证据和指标，没有 Agent 会话。
 
 三页均占满终端，标题、选中项和运行状态使用当前 Pi 主题配色：运行中用强调色，等待/暂停用警示色，成功用绿色，失败用红色，次要信息与停止状态置灰；同时保留状态文字。
 
@@ -80,18 +80,22 @@ Population 中 ↑/↓ 选择 Worker，Space 折叠或展开后代，Ctrl+F 筛�
 
 演化树以已测量的 baseline 为起点，baseline 不计为 Worker。列表显示主指标和数值辅助观测摘要；选中项的详情分别列出 **Primary objectives** 和 **Auxiliary observables**，包括文本、布尔值及结构化观察。
 
-宽窗口左右排列列表与详情，窄窗口在列表下显示详情，并只保留选中位置附近的列表项。PgUp/PgDn 滚动详情，Ctrl+Home/End 跳到详情首尾。摘要中的 `≈` 表示舍入，详情显示完整数值；`—` 表示没有结果。正式完成前的运行测量不会冒充 Worker 最终分数。
+宽窗口左右两栏占满页面可用高度；窄窗口按固定 40%/60% 比例上下排列。两栏各自滚动，分割尺寸不随内容长度改变；栏头和底部行数提示固定。长摘要会换行，可继续向下滚动查看。
+
+鼠标滚轮操作指针所在栏；点击树行选择 baseline 或 Worker，点击详情切换焦点。**Tab** 切换左右（或上下）栏；**PgUp/PgDn** 翻动焦点栏，**Ctrl+Home/End** 跳到该栏首尾。树中的 ↑/↓ 用于选择，详情中的 ↑/↓ 用于逐行滚动。摘要中的 `≈` 表示舍入，详情显示完整数值；`—` 表示没有结果。正式完成前的运行测量不会冒充 Worker 最终分数。
 
 ### 与 Researcher 对话
 
-在 Agents 中选中 Researcher，按 Enter 打开会话。初始为浏览状态，底部输入框置灰；按 **Ctrl+N** 或点击灰色输入框才启用输入，此后：
+在 Agents 中选中 Researcher，按 Enter 打开会话。初始为浏览状态，底部输入框置灰；按 **Enter**、**Ctrl+N** 或点击灰色输入框才启用输入，此后：
 
 - **Enter**：空闲时开始处理；忙时作为 **steer**，在 Pi 接收新指令的下一个边界交付，不强杀当前 shell。
 - **Pi 的 follow-up 快捷键**：作为 **queue**，等待当前工作结束。Linux/macOS 默认 Alt+Enter，Windows/WSL 默认 Ctrl+Q；面板提示当前配置的按键。
 
-输入时，Ctrl+←/→、Ctrl+End、PgUp/PgDn 保留 Pi 编辑行为。**Ctrl+N** 在输入和浏览之间切换；Esc 也可退出输入，点击输入框上边框同样回到浏览状态。浏览状态的 Enter 不启用输入、不发送草稿；切换模式或页面均保留草稿。停止后的只读面板仍显示置灰输入框，按 Ctrl+N 或点击输入框会提示研究已停止，不能输入。
+发送消息后会跟随新输出；再次手动向上滚动时暂停跟随，手动滚回底部或浏览状态按 Ctrl+End 可恢复。仅编辑草稿不会跳转历史位置。
 
-Ctrl+N 仅在 Researcher 会话页面生效，不注册全局快捷键，也不影响 Pi 会话选择器中的同名快捷键。若 Pi 的其他操作或 Researcher 插件占用此键，保留原绑定，使用鼠标启用输入、Esc 退出。macOS 使用 Control 键，不是 Command 键。
+输入时，Ctrl+←/→、Ctrl+End、PgUp/PgDn 保留 Pi 编辑行为。**Ctrl+N** 在输入和浏览之间切换；Esc 也可退出输入，点击输入框上边框同样回到浏览状态。浏览状态的 Enter 只启用输入，不发送草稿；切换模式或页面均保留草稿。停止后的只读面板仍显示置灰输入框，按 Enter、Ctrl+N 或点击输入框会提示研究已停止，不能输入。
+
+Ctrl+N 仅在 Researcher 会话页面生效，不注册全局快捷键，也不影响 Pi 会话选择器中的同名快捷键。若 Pi 的其他操作或 Researcher 插件占用此键，保留原绑定，使用 Enter 或鼠标启用输入、Esc 退出。macOS 使用 Control 键，不是 Command 键。
 
 持有研究的 Pi 中，Researcher 会话支持文件路径补全、已加载插件命令、skill 和 prompt template。`/model`、`/reload`、`/quit` 等未适配的 Pi 内置命令应按 Esc 依次退出输入、会话和面板，再在普通 Pi 输入框执行。
 
@@ -128,7 +132,7 @@ Ctrl+N 仅在 Researcher 会话页面生效，不注册全局快捷键，也不�
 /evoresearch dashboard
 ```
 
-打开完整链接即可，正常使用不需要启动 Vite。网页展示演化树、主指标进展、PF 和个体比较；Researcher、Worker Session 及各次 Reviewer session 均可切换历史与保留上下文。图表选轴和界面设计见[界面说明](UI.md)。
+打开完整链接即可，正常使用不需要启动 Vite。网页展示演化树、所选指标进展、PF 和个体比较；Results 顶部的 Chart metrics 统一控制下方图表，通知记录合并在 Researcher 页；Researcher、Worker Session 及各次 Reviewer session 均可切换历史与保留上下文。图表选轴和界面设计见[界面说明](UI.md)。
 
 本机服务只监听回环地址，首次访问使用链接中的 token 建立浏览器认证，并检查 Host 和 Origin。完整链接包含访问凭据；不带凭据直接打开根地址可能提示 Authentication required。
 

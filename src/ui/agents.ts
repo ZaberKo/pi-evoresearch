@@ -44,7 +44,7 @@ export function activeAgents(
       target: worker.worker_id,
       role: "worker",
       workerId: worker.worker_id,
-      label: "Worker " + worker.worker_id,
+      label: workerLabel(worker.worker_id),
       prefix: last ? "└─ " : "├─ ",
       status: snapshot.evaluation_queue?.includes(worker.worker_id)
         ? "waiting for experiment"
@@ -63,4 +63,9 @@ export function activeAgents(
       });
   }
   return nodes;
+}
+
+/** Stable identity shared by the delegation and population trees. */
+export function workerLabel(id: string): string {
+  return "Worker · " + id;
 }

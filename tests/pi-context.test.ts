@@ -42,11 +42,7 @@ import {
 import { AssistantActivity } from "../src/delegation/activity.js";
 import { roleInstructions } from "../src/roles/prompts.js";
 import { fileURLToPath } from "node:url";
-import type {
-  FrameworkConfig,
-  TaskSpec,
-  SessionRef,
-} from "../src/protocol/index.js";
+import type { FrameworkConfig, SessionRef } from "../src/protocol/index.js";
 
 const roots: string[] = [];
 function directory() {
@@ -175,7 +171,6 @@ describe("Pi native context probes", () => {
       configRoot: root,
       agentDir,
       config,
-      task: {} as TaskSpec,
       initialPrompt: "Current assignment",
       modelRuntime: runtime,
       providerGate: (p) => {
@@ -255,7 +250,6 @@ describe("Pi native context probes", () => {
         configRoot: root,
         agentDir,
         config,
-        task: {} as TaskSpec,
         initialPrompt: "",
         sessionRef: reference(original),
         modelRuntime: runtime,
@@ -406,7 +400,6 @@ describe("Pi native context probes", () => {
           configRoot: root,
           agentDir,
           config,
-          task: {} as TaskSpec,
           initialPrompt: "PRIVATE_OWNER_HISTORY",
           modelRuntime: runtime,
           activity,
@@ -531,7 +524,6 @@ describe("Pi native context probes", () => {
       configRoot: root,
       agentDir,
       config,
-      task: {} as TaskSpec,
       initialPrompt: "",
       sessionRef: reference(original),
       modelRuntime: runtime,
@@ -778,7 +770,6 @@ describe("Fresh Researcher context", () => {
       configRoot: root,
       agentDir,
       config,
-      task: {} as TaskSpec,
       initialPrompt,
       modelRuntime: runtime,
       factsPrompt: "Frozen task and current experiment facts",
@@ -854,7 +845,6 @@ describe("Research memory failure diagnostics", () => {
       configRoot: root,
       agentDir,
       config,
-      task: {} as TaskSpec,
       initialPrompt: "",
       sessionRef: reference(original),
       modelRuntime: runtime,
@@ -975,7 +965,6 @@ describe("Native workflow lifecycle integration", () => {
         configRoot: root,
         agentDir,
         config,
-        task: {} as TaskSpec,
         initialPrompt: "START_WORKFLOW_TEST",
         modelRuntime: runtime,
         activity,

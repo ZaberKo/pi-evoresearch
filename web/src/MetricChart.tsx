@@ -6,18 +6,19 @@ import {
   normalize,
   resultPoints,
   type ResultPoint,
-  type RangeFrame,
 } from "./model";
 import {
   metricAxes,
   metricPath,
   metricRangesAt,
   metricValue,
+  radarFraction,
   type MetricAxis,
+  type RangeFrame,
 } from "./chart-metrics";
 
 const palette = ["#70e5bb", "#c4a3ff", "#f7c875", "#85b9ff", "#ef969e"];
-type Props = { snapshot: Snapshot } & (
+type Props = { snapshot: Snapshot; visibleAxes?: MetricAxis[] } & (
   | { mode: "radar"; worker: Worker }
   | { mode: "radar"; point: ResultPoint }
   | { mode: "parallel"; points: ResultPoint[]; onSelect: (id: string) => void }
@@ -32,7 +33,8 @@ export function MetricChart(props: Props) {
         axes.filter((axis) => axis.source === "primary").map((axis) => axis.id),
       ),
   );
-  const visible = axes.filter((axis) => selected.has(axis.id));
+  const visible =
+    props.visibleAxes ?? axes.filter((axis) => selected.has(axis.id));
   const [frozen, setFrozen] = useState<RangeFrame | null>(null);
   const frame = useMemo(
     () => metricRangesAt(snapshot, axes, frozen),
@@ -58,43 +60,18 @@ export function MetricChart(props: Props) {
       className="metric-chart"
       aria-label={mode === "radar" ? "Worker radar" : "Frontier coordinates"}
     >
-      <fieldset className="metric-selection">
-        <legend>Chart metrics</legend>
-        {axes.map((axis) => (
-          <label
-            key={axis.id}
-            className={"metric-" + axis.source}
-            title={
-              axis.source === "primary"
-                ? "Primary objective"
-                : "Numeric auxiliary observable"
-            }
-          >
-            <input
-              type="checkbox"
-              checked={selected.has(axis.id)}
-              onChange={(event) => {
-                const checked = event.target.checked;
-                setSelected((current) => {
-                  const next = new Set(current);
-                  if (checked) next.add(axis.id);
-                  else next.delete(axis.id);
-                  return next;
-                });
-              }}
-            />
-            {axis.key}
-            {axis.source === "auxiliary" && (
-              <small aria-hidden="true">Aux</small>
-            )}
-          </label>
-        ))}
-      </fieldset>
+      {!props.visibleAxes && (
+        <MetricSelection
+          axes={axes}
+          selected={selected}
+          onChange={setSelected}
+        />
+      )}
       <p className="muted">
-        Selection changes this chart only. PF membership uses all primary
-        objectives. Axes follow the declared min/max direction, with preferred
-        values {mode === "radar" ? "outward" : "at the top"}. An auxiliary axis
-        without a declared direction shows larger values there.
+        PF membership uses all primary objectives. Axes follow the declared
+        min/max direction, with preferred values{" "}
+        {mode === "radar" ? "outward" : "at the top"}. An auxiliary axis without
+        a declared direction shows larger values there.
       </p>
       {!workers.length ? (
         <p className="muted">No accepted results at this frame.</p>
@@ -103,13 +80,14 @@ export function MetricChart(props: Props) {
       ) : mode === "radar" && visible.length < 3 ? (
         <p className="muted">
           A radar chart needs at least three selected metrics. Read the values
-          below; two primary objectives also have a scatter plot in Results.
+          below, or compare one or two metrics in Results.
         </p>
       ) : (
         <MetricPlot
           axes={visible}
           workers={workers}
           ranges={frame.ranges}
+          baseline={snapshot.research.baseline.result}
           mode={mode}
           onSelect={props.mode === "parallel" ? props.onSelect : undefined}
         />
@@ -120,10 +98,26 @@ export function MetricChart(props: Props) {
           as zero.
         </p>
       )}
+      {mode === "radar" && (
+        <p className="muted">
+          Baseline = second ring. Better values extend outward; worse values
+          move inward. Area is not a score.
+          {visible.some(
+            (axis) =>
+              metricValue(
+                { result: snapshot.research.baseline.result },
+                axis,
+              ) === undefined,
+          ) &&
+            " Axes missing a baseline measurement use the measured range instead."}
+        </p>
+      )}
       <div className="chart-toolbar">
         <span className="muted">
-          Fixed ranges · equal bounds centered · out-of-range values marked
-          amber.{mode === "radar" && " Area is not a score."}
+          {mode === "radar"
+            ? "Fixed scale · baseline at 50% radius."
+            : "Fixed ranges · equal bounds centered."}{" "}
+          Out-of-range values are marked amber.
         </span>
         <button onClick={() => setFrozen(metricRangesAt(snapshot, axes, null))}>
           Reset ranges to this frame
@@ -138,12 +132,14 @@ function MetricPlot({
   workers,
   ranges,
   mode,
+  baseline,
   onSelect,
 }: {
   axes: MetricAxis[];
   workers: ResultPoint[];
   ranges: RangeFrame["ranges"];
   mode: "radar" | "parallel";
+  baseline: Snapshot["research"]["baseline"]["result"];
   onSelect?: (id: string) => void;
 }) {
   const radar = mode === "radar";
@@ -165,6 +161,15 @@ function MetricPlot({
       center + Math.sin(angle) * radius * fraction,
     ];
   };
+  const fraction = (value: number, axis: MetricAxis) =>
+    radar
+      ? radarFraction(
+          value,
+          metricValue({ result: baseline }, axis),
+          ranges[axis.id]!,
+          axis.direction,
+        )
+      : normalize(value, ranges[axis.id]!, axis.direction ?? "max");
   return (
     <div className={radar ? "radar" : "wide-chart"}>
       <svg
@@ -181,7 +186,7 @@ function MetricPlot({
           [0.25, 0.5, 0.75, 1].map((r) => (
             <polygon
               key={r}
-              className="radar-grid"
+              className={r === 0.5 ? "radar-grid baseline-ring" : "radar-grid"}
               points={axes.map((_, i) => point(i, r).join(",")).join(" ")}
             />
           ))}
@@ -248,16 +253,7 @@ function MetricPlot({
               range = ranges[axis.id];
             return value === undefined || !range
               ? undefined
-              : point(
-                  i,
-                  Math.max(
-                    0,
-                    Math.min(
-                      1,
-                      normalize(value, range, axis.direction ?? "max"),
-                    ),
-                  ),
-                );
+              : point(i, Math.max(0, Math.min(1, fraction(value, axis))));
           });
           const color = palette[index % palette.length];
           return (
@@ -291,7 +287,8 @@ function MetricPlot({
                   value = values[i],
                   range = ranges[axis.id];
                 if (!p || value === undefined || !range) return null;
-                const outside = value < range[0] || value > range[1];
+                const position = fraction(value, axis);
+                const outside = position < 0 || position > 1;
                 return (
                   <circle
                     key={axis.id}
@@ -317,5 +314,48 @@ function MetricPlot({
         })}
       </svg>
     </div>
+  );
+}
+
+export function MetricSelection({
+  axes,
+  selected,
+  onChange,
+}: {
+  axes: MetricAxis[];
+  selected: Set<string>;
+  onChange: (update: (current: Set<string>) => Set<string>) => void;
+}) {
+  return (
+    <fieldset className="metric-selection">
+      <legend>Chart metrics</legend>
+      {axes.map((axis) => (
+        <label
+          key={axis.id}
+          className={"metric-" + axis.source}
+          title={
+            axis.source === "primary"
+              ? "Primary objective"
+              : "Numeric auxiliary observable"
+          }
+        >
+          <input
+            type="checkbox"
+            checked={selected.has(axis.id)}
+            onChange={(event) => {
+              const checked = event.target.checked;
+              onChange((current) => {
+                const next = new Set(current);
+                if (checked) next.add(axis.id);
+                else next.delete(axis.id);
+                return next;
+              });
+            }}
+          />
+          {axis.key}
+          {axis.source === "auxiliary" && <small aria-hidden="true">Aux</small>}
+        </label>
+      ))}
+    </fieldset>
   );
 }

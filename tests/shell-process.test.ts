@@ -121,6 +121,28 @@ it("preserves a log write failure and terminates the running command", async () 
   ).rejects.toThrow("Execution log write failed");
 });
 
+it("drains guarded output buffered behind a slow log writer before returning", async () => {
+  const guard = new ProcessGuard();
+  guards.push(guard);
+  let output = "";
+  const result = await executeShell({
+    args: [
+      "-c",
+      "printf first; sleep 0.02; printf second; sleep 0.02; printf third",
+    ],
+    cwd: process.cwd(),
+    env: { ...process.env, LC_ALL: "C" },
+    guard,
+    onData() {},
+    async writeOutput(chunk) {
+      await delay(100);
+      output += chunk.toString();
+    },
+  });
+  expect(result.exitCode).toBe(0);
+  expect(output).toBe("firstsecondthird");
+});
+
 it("does not immediately time out a shell whose configured limit exceeds Node's timer range", async () => {
   const result = await executeShell({
     args: ["-c", "sleep 0.1; printf completed"],

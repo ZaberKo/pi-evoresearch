@@ -20,7 +20,6 @@ import {
 } from "@earendil-works/pi-ai";
 import { createResearchSession } from "../src/pi/session.js";
 import { mergeConfig } from "../src/config/index.js";
-import type { TaskSpec } from "../src/protocol/index.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -139,7 +138,6 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       configRoot: project,
       agentDir,
       config,
-      task: {} as TaskSpec,
       initialPrompt: "",
       modelRuntime: runtime,
     });

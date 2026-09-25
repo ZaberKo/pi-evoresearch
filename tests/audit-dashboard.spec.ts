@@ -55,6 +55,10 @@ async function fixture() {
   });
   return {
     service,
+    stop: () =>
+      store.mutate(research.research_id, "supervisor_closed", (m) => {
+        m.research.researcher_status = "stopped";
+      }),
     url:
       server.address +
       "/?research=" +
@@ -159,7 +163,10 @@ test("recovers live updates when an event-triggered snapshot returns a temporary
     await expect(
       page.getByText("Supervisor connected", { exact: true }),
     ).toBeVisible({ timeout: 8000 });
-    await page.getByRole("button", { name: "Inbox", exact: false }).click();
+    await page
+      .getByRole("button", { name: "Researcher", exact: false })
+      .click();
+    await page.locator(".notification-history > summary").click();
     await expect(
       page.getByText("A recovered observation", { exact: true }),
     ).toBeVisible();
@@ -184,7 +191,10 @@ test("refreshes a burst of research changes from one latest-sequence notificatio
     await expect(
       page.getByText("Supervisor connected", { exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Inbox", exact: false }).click();
+    await page
+      .getByRole("button", { name: "Researcher", exact: false })
+      .click();
+    await page.locator(".notification-history > summary").click();
     for (let i = 0; i < 40; i++)
       f.service.message("Batch observation " + i, "queue", "batch-" + i);
     await expect(
@@ -194,6 +204,33 @@ test("refreshes a burst of research changes from one latest-sequence notificatio
       page.getByText("Batch observation 39", { exact: true }),
     ).toBeVisible();
     expect(snapshotRequests).toBe(2);
+  } finally {
+    await page.close();
+    await f.close();
+  }
+});
+
+test("an open dashboard becomes read-only when the research stops", async ({
+  page,
+}) => {
+  const f = await fixture();
+  try {
+    await page.goto(f.url);
+    await page
+      .getByRole("button", { name: "Researcher", exact: false })
+      .click();
+    const input = page.getByLabel("Message Researcher", { exact: true });
+    await expect(input).toBeEnabled();
+    await input.fill("An unsent observation");
+    f.stop();
+    await expect(input).toBeDisabled();
+    await expect(input).toHaveValue("An unsent observation");
+    await expect(
+      page.getByRole("button", { name: "Compact context" }),
+    ).toBeDisabled();
+    await expect(
+      page.getByText("Saved research · read only", { exact: true }),
+    ).toBeVisible();
   } finally {
     await page.close();
     await f.close();

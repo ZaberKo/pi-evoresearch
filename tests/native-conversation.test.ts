@@ -44,6 +44,48 @@ function event(view: ConversationView, value: unknown) {
 }
 
 describe("native incremental research conversation", () => {
+  it("shows arguments without losing Pi result previews for tools without custom render hooks", () => {
+    initTheme("dark", false);
+    const view = new ConversationView(tui(), "/tmp", {
+      tool: () =>
+        ({ name: "bash_job", label: "Background job" }) as ToolDefinition,
+    });
+    try {
+      event(view, {
+        type: "tool_execution_start",
+        toolName: "bash_job",
+        toolCallId: "job-call",
+        args: { action: "get", job_id: "job-42", wait: 0 },
+      });
+      const text = render(view);
+      expect(text).toContain("bash_job");
+      expect(text).toContain('"action": "get"');
+      expect(text).toContain('"job_id": "job-42"');
+      expect(text).toContain('"wait": 0');
+      event(view, {
+        type: "tool_execution_end",
+        toolCallId: "job-call",
+        isError: false,
+        result: {
+          content: [
+            {
+              type: "text",
+              text: Array.from(
+                { length: 30 },
+                (_, i) => "OUTPUT_LINE_" + i,
+              ).join("\n"),
+            },
+          ],
+        },
+      });
+      expect(render(view)).not.toContain("OUTPUT_LINE_29");
+      view.setExpanded(true);
+      expect(render(view)).toContain("OUTPUT_LINE_29");
+    } finally {
+      view.dispose();
+    }
+  });
+
   it("keeps assistant/tool instances while partial tool output arrives, then finishes the same tool", () => {
     initTheme("dark", false);
     const result = vi.fn(

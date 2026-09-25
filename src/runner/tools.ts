@@ -1,8 +1,6 @@
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { Role, Research, Worker } from "../protocol/index.js";
-import type { Store } from "../store/index.js";
-import type { Actor } from "../supervisor/service.js";
+import type { Role, Worker } from "../protocol/index.js";
 import type { ResearchSession } from "../pi/session.js";
 import type { AssistantActivity } from "../delegation/activity.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
@@ -25,10 +23,7 @@ const result = (value: unknown) => ({
 });
 export function roleTools(context: {
   role: Role;
-  research: Research;
   worker?: Worker;
-  store: Store;
-  actor: Actor & { nonce: string };
   activity: AssistantActivity;
   background?: { hasWork(): boolean };
   handle: () => ResearchSession;
@@ -41,10 +36,7 @@ export function roleTools(context: {
 }): ToolDefinition[] {
   const {
     role,
-    research,
     worker,
-    store,
-    actor,
     activity,
     handle,
     rpc,
@@ -64,14 +56,14 @@ export function roleTools(context: {
       name: "launch_worker",
       label: "Launch worker",
       description:
-        'Launch an independent Worker/worktree. parent_worker_id is required: pass JSON null (not the string "null") for the prepared baseline, or an existing completed Worker ID to inherit its code. Archive the high-level proposal and necessary constraints as assignment.md; the Worker chooses implementation details.',
+        'Launch an independent Worker/worktree. parent_worker_id is required: pass JSON null for the prepared baseline, or an existing completed Worker ID to inherit its code. The exact string "null" is also accepted for providers that serialize null as text. Archive the high-level proposal and necessary constraints as assignment.md; the Worker chooses implementation details.',
       parameters: Type.Object({
-        // Preserve the input's null/string type through Pi's argument
-        // conversion instead of trying coercion across union branches.
+        // Preserve the provider's input through validation; normalize only the
+        // exact baseline sentinel when sending the launch request below.
         parent_worker_id: Type.Unsafe<string | null>({
           type: ["string", "null"],
           description:
-            'Required. Pass JSON null for baseline, never the string "null". Otherwise supply an existing completed Worker ID from this Research.',
+            'Required. Pass JSON null for baseline; the exact string "null" is also accepted. Otherwise supply an existing completed Worker ID from this Research.',
         }),
         description: Type.String({
           minLength: 1,
@@ -94,7 +86,12 @@ export function roleTools(context: {
         const researcher_session_snapshot = reference(handle().manager);
         const accepted = await rpc<{ result: unknown }>(
           "launch",
-          { ...args, researcher_session_snapshot },
+          {
+            ...args,
+            parent_worker_id:
+              args.parent_worker_id === "null" ? null : args.parent_worker_id,
+            researcher_session_snapshot,
+          },
           "launch:" + handle().manager.getSessionId() + ":" + callId,
         );
         return result(accepted.result);

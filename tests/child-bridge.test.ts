@@ -443,4 +443,46 @@ describe("required research helper bridge", () => {
     expect(cancelled).toBe(true);
     await expect(readFile(handle.entryPath, "utf8")).rejects.toThrow();
   });
+
+  it("waits for a cancelled helper tool to release its owner resources before disposal resolves", async () => {
+    let begin!: () => void;
+    const started = new Promise<void>((resolve) => {
+      begin = resolve;
+    });
+    let cleanedUp = false;
+    const handle = await bridge("async cancellation cleanup", {
+      queryTools: [
+        {
+          name: "bash",
+          label: "Bash",
+          description: "Run a command.",
+          parameters: Type.Object({}),
+          async execute(_id, _input, signal) {
+            begin();
+            await new Promise<void>((resolve) =>
+              signal!.addEventListener("abort", () => resolve(), {
+                once: true,
+              }),
+            );
+            // Process/provider cleanup may finish after its HTTP socket closes.
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            cleanedUp = true;
+            throw new Error("owner stopped");
+          },
+        },
+      ],
+    });
+    const child = inChild(
+      handle.entryPath,
+      `
+      try { await tools.get("bash").execute("bash",{},undefined,undefined,ctx); }
+      catch (error) { console.log(JSON.stringify({failed:true})); }
+    `,
+    );
+    await started;
+    await handle.dispose();
+    const cleanupFinishedAtDisposal = cleanedUp;
+    expect(await child.result).toEqual({ failed: true });
+    expect(cleanupFinishedAtDisposal).toBe(true);
+  });
 });

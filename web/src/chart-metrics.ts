@@ -1,5 +1,11 @@
 import type { Snapshot, Metrics } from "../../src/protocol";
-import { resultPoints, type RangeFrame } from "./model";
+import { normalize, resultPoints, type ResultPoint } from "./model";
+
+/** Numeric display ranges captured at one event sequence. */
+export interface RangeFrame {
+  seq: number;
+  ranges: Record<string, [number, number]>;
+}
 
 // Display axes are separate from the objectives used to accept and rank results.
 export interface MetricAxis {
@@ -86,4 +92,52 @@ export function metricPath(
   if (closed && points.length > 1 && points[0] && points.at(-1))
     path.push(`M${points.at(-1)!.join(",")} L${points[0].join(",")}`);
   return path.join(" ");
+}
+
+/** Symmetric distance from baseline, anchored to the second of four rings.
+ * Half-sized arithmetic keeps differences of opposite finite extremes finite.
+ * Observed deviations use 40% radius, leaving room on both sides of baseline.
+ */
+export function radarFraction(
+  value: number,
+  baseline: number | undefined,
+  range: [number, number],
+  direction: "min" | "max" = "max",
+): number {
+  if (baseline === undefined) return normalize(value, range, direction);
+  if (value === baseline) return 0.5;
+  const scale = Math.max(
+    Math.abs(range[0] / 2 - baseline / 2),
+    Math.abs(range[1] / 2 - baseline / 2),
+    Math.abs(baseline / 2) * 0.1,
+    Number.MIN_VALUE,
+  );
+  return (
+    0.5 +
+    (direction === "min" ? -1 : 1) * 0.4 * ((value / 2 - baseline / 2) / scale)
+  );
+}
+
+/** This is a display-only frontier, never the Research's primary-objective PF. */
+export function displayFrontier(
+  points: ResultPoint[],
+  axes: MetricAxis[],
+): ResultPoint[] {
+  if (!axes.length || axes.some((axis) => !axis.direction)) return [];
+  const measured = points.filter((p) =>
+    axes.every((a) => metricValue(p, a) !== undefined),
+  );
+  return measured.filter(
+    (candidate) =>
+      !measured.some((other) => {
+        let better = false;
+        for (const axis of axes) {
+          const a = metricValue(other, axis)!,
+            b = metricValue(candidate, axis)!;
+          if (axis.direction === "min" ? a > b : a < b) return false;
+          if (a !== b) better = true;
+        }
+        return better;
+      }),
+  );
 }

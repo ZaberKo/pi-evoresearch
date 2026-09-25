@@ -29,9 +29,20 @@ it("requires an explicit parent even for baseline", () => {
   });
   expect(() => validate()).toThrow(/parent_worker_id/);
 });
-it.each([null, "a01b89cdefgh"])(
-  "passes parent %j through validation and execution to the supervisor",
-  async (parent) => {
+it.each([
+  [null, null],
+  ["null", null],
+  ["a01b89cdefgh", "a01b89cdefgh"],
+  ["NULL", "NULL"],
+  [" null", " null"],
+  ["null ", "null "],
+  ["None", "None"],
+  ["baseline", "baseline"],
+  ["", ""],
+  ["not-a-worker", "not-a-worker"],
+])(
+  "sends parent %j as %j without changing the recorded tool arguments",
+  async (parent, expected) => {
     const rpc = vi.fn().mockResolvedValue({ result: { worker_id: "new" } });
     const launch = roleTools({
       role: "researcher",
@@ -47,22 +58,24 @@ it.each([null, "a01b89cdefgh"])(
     } as unknown as Parameters<typeof roleTools>[0]).find(
       (tool) => tool.name === "launch_worker",
     )!;
+    const args = Object.freeze(validate(parent));
     await launch.execute(
       "launch",
-      validate(parent),
+      args,
       undefined,
       undefined,
       {} as never,
     );
     expect(rpc).toHaveBeenCalledWith(
       "launch",
-      expect.objectContaining({ parent_worker_id: parent }),
+      expect.objectContaining({ parent_worker_id: expected }),
       "launch:researcher-session:launch",
     );
+    expect(args.parent_worker_id).toBe(parent);
   },
 );
 it.each(["null", "baseline", "", "not-a-worker"])(
-  "preserves parent string %j for a readable supervisor error instead of a regex error",
+  "preserves parent string %j during schema validation",
   (parent) => {
     expect(validate(parent)).toMatchObject({ parent_worker_id: parent });
   },

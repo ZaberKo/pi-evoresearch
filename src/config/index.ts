@@ -1,6 +1,7 @@
 import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { parse, printParseErrorCode, type ParseError } from "jsonc-parser";
 import type {
   FrameworkConfig,
   ResolvedConfig,
@@ -56,73 +57,15 @@ function positive(value: unknown, where: string, integer = true): void {
     );
 }
 function parseJsonc(input: string): unknown {
-  let json = "";
-  let i = 0;
-  while (i < input.length) {
-    const c = input[i]!;
-    if (c === '"') {
-      const start = i++;
-      while (i < input.length) {
-        if (input[i] === "\\") {
-          i += 2;
-          continue;
-        }
-        if (input[i] === '"') {
-          i++;
-          break;
-        }
-        i++;
-      }
-      json += input.slice(start, i);
-      continue;
-    }
-    if (c === "/" && input[i + 1] === "/") {
-      while (i < input.length && input[i] !== "\n") i++;
-      continue;
-    }
-    if (c === "/" && input[i + 1] === "*") {
-      i += 2;
-      while (i < input.length && !(input[i] === "*" && input[i + 1] === "/"))
-        i++;
-      if (i >= input.length)
-        throw new SyntaxError("Unterminated block comment");
-      i += 2;
-      continue;
-    }
-    json += c;
-    i++;
+  const errors: ParseError[] = [];
+  const value = parse(input, errors, { allowTrailingComma: true });
+  if (errors.length) {
+    const first = errors[0]!;
+    throw new SyntaxError(
+      `Invalid JSONC at offset ${first.offset}: ${printParseErrorCode(first.error)}`,
+    );
   }
-  let stripped = "";
-  i = 0;
-  while (i < json.length) {
-    if (json[i] === '"') {
-      const start = i++;
-      while (i < json.length) {
-        if (json[i] === "\\") {
-          i += 2;
-          continue;
-        }
-        if (json[i] === '"') {
-          i++;
-          break;
-        }
-        i++;
-      }
-      stripped += json.slice(start, i);
-      continue;
-    }
-    if (json[i] === ",") {
-      let j = i + 1;
-      while (j < json.length && /\s/.test(json[j]!)) j++;
-      if (json[j] === "}" || json[j] === "]") {
-        i++;
-        continue;
-      }
-    }
-    stripped += json[i];
-    i++;
-  }
-  return JSON.parse(stripped);
+  return value;
 }
 export function parseConfig(input: string | unknown): ConfigInput {
   const root = record(

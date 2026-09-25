@@ -1,4 +1,3 @@
-import { researchSpecFixture } from "../src/dev/fixture-spec.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   mkdtempSync,
@@ -25,11 +24,7 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
-import type {
-  FrameworkConfig,
-  Research,
-  TaskSpec,
-} from "../src/protocol/index.js";
+import type { FrameworkConfig, Research } from "../src/protocol/index.js";
 import { roleGuard } from "../src/runner/guards.js";
 import { parseReviewResult } from "../src/roles/review.js";
 import { assertClosedBranch, reference } from "../src/pi/context.js";
@@ -63,6 +58,53 @@ const config: FrameworkConfig = {
   },
 };
 describe("independent context and role-boundary regressions", () => {
+  it("runs extension shutdown with a live context when inherited summarization fails", async () => {
+    const root = directory(),
+      agentDir = join(root, "agent");
+    mkdirSync(agentDir);
+    const parent = SessionManager.create(root, join(root, "sessions"));
+    parent.appendMessage({
+      role: "user",
+      content: "Recorded parent implementation evidence",
+      timestamp: Date.now(),
+    });
+    parent.appendMessage(fauxAssistantMessage("Measured parent result"));
+    const fake = fauxProvider({
+      provider: "faux",
+      models: [{ id: "test", contextWindow: 32768, maxTokens: 2048 }],
+      tokensPerSecond: Infinity,
+    });
+    const runtime = await ModelRuntime.create({
+      modelsPath: null,
+      authPath: join(agentDir, "auth.json"),
+      refreshOnCreate: false,
+    });
+    runtime.registerNativeProvider(fake.provider);
+    const shutdowns: string[] = [];
+    await expect(
+      createResearchSession({
+        role: "worker",
+        cwd: root,
+        configRoot: root,
+        agentDir,
+        config,
+        parentRef: reference(parent),
+        initialPrompt: "Implement the next assignment",
+        modelRuntime: runtime,
+        summarize: async () => {
+          throw new Error("Summary provider unavailable");
+        },
+        extensionFactories: [
+          (pi) => {
+            pi.on("session_shutdown", (_event, ctx) => {
+              shutdowns.push(ctx.cwd);
+            });
+          },
+        ],
+      }),
+    ).rejects.toThrow("Summary provider unavailable");
+    expect(shutdowns).toEqual([root]);
+  });
   it.each([
     { machine: "remote-host" },
     { worktree: true },
@@ -190,7 +232,6 @@ describe("independent context and role-boundary regressions", () => {
         configRoot: root,
         agentDir,
         config,
-        task: { spec: researchSpecFixture(), raw: "# Task" } as TaskSpec,
         initialPrompt: "Research",
         sessionRef: reference(parent),
         modelRuntime: runtime,
@@ -318,7 +359,6 @@ describe("independent context and role-boundary regressions", () => {
         configRoot: root,
         agentDir,
         config,
-        task: { spec: researchSpecFixture(), raw: "# Task" } as TaskSpec,
         initialPrompt: "Research",
         sessionRef: reference(parent),
         modelRuntime: runtime,
@@ -474,7 +514,6 @@ describe("independent context and role-boundary regressions", () => {
         configRoot: root,
         agentDir,
         config,
-        task: {} as TaskSpec,
         initialPrompt: "Review committed implementation",
         modelRuntime: runtime,
       }),

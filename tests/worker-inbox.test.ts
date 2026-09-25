@@ -25,7 +25,7 @@ import {
   createResearchSession,
   type ResearchSession,
 } from "./support/research-session.js";
-import type { InboxMessage, TaskSpec } from "../src/protocol/index.js";
+import type { InboxMessage } from "../src/protocol/index.js";
 import { inboxMessageIds, WorkerInbox } from "../src/runner/worker-inbox.js";
 import { durableSessionReference } from "../src/runner/lifecycle.js";
 
@@ -108,7 +108,6 @@ async function setup(options: {
         researcher: { model: "faux/test", thinking: "off" },
       },
     },
-    task: {} as TaskSpec,
     initialPrompt: "Continue the research.",
     modelRuntime: runtime,
     customTools: options.tools,

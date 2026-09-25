@@ -284,6 +284,8 @@ export const TERMINAL_WORKERS: ReadonlySet<WorkerStatus> = new Set([
 export const PROTOCOL_VERSION = 1;
 
 export interface SessionLogPage {
+  /** Selected session branch at the recorded watermark, independent of pagination. */
+  model: string | null;
   entries: unknown[];
   total: number;
   next_before: number | null;

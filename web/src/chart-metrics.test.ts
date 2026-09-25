@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 import type { Snapshot, Worker } from "../../src/protocol";
 import {
   metricAxes,
+  radarFraction,
+  displayFrontier,
   metricPath,
   metricRangesAt,
   metricValue,
 } from "./chart-metrics";
-import { frontier, normalize } from "./model";
+import { frontier, normalize, resultPoints } from "./model";
 
 function snapshot(): Snapshot {
   return {
@@ -212,5 +214,56 @@ describe("display metric axes", () => {
     expect(metricPath([a, b, c], true)).toBe("M1,2 L3,4 L5,6 Z");
     expect(metricPath([a])).toBe("M1,2");
     expect(metricPath([])).toBe("");
+  });
+});
+
+describe("baseline reference and display frontiers", () => {
+  it("anchors positive, negative, zero and extreme baselines at the second ring", () => {
+    for (const baseline of [
+      0,
+      -11.3,
+      100,
+      Number.MAX_VALUE,
+      -Number.MAX_VALUE,
+    ]) {
+      for (const direction of ["min", "max"] as const) {
+        expect(
+          radarFraction(baseline, baseline, [baseline, baseline], direction),
+        ).toBe(0.5);
+      }
+    }
+    expect(radarFraction(-12, -11, [-12, -10], "min")).toBeGreaterThan(0.5);
+    expect(radarFraction(-10, -11, [-12, -10], "min")).toBeLessThan(0.5);
+    expect(radarFraction(1, 0, [-1, 1], "max")).toBeCloseTo(0.9);
+    expect(radarFraction(-1, 0, [-1, 1], "max")).toBeCloseTo(0.1);
+    expect(
+      radarFraction(Number.MAX_VALUE, -Number.MAX_VALUE, [
+        -Number.MAX_VALUE,
+        Number.MAX_VALUE,
+      ]),
+    ).toBeCloseTo(0.9);
+    // New results can exceed the frozen scale; the renderer clamps and marks them.
+    expect(radarFraction(100, 0, [-1, 1])).toBeGreaterThan(1);
+    expect(radarFraction(5, undefined, [0, 10], "min")).toBe(0.5);
+  });
+
+  it("computes the displayed frontier without changing the research frontier", () => {
+    const data = snapshot(),
+      points = resultPoints(data),
+      axes = metricAxes(data);
+    const energy = { ...axes[2]!, direction: "max" as const };
+    expect(
+      displayFrontier(points, [axes[0]!, energy]).map((p) => p.id),
+    ).toEqual(["one", "two"]);
+    expect(frontier(points, data.task.primary).map((p) => p.id)).toEqual([
+      "one",
+    ]);
+    expect(displayFrontier(points, [axes[0]!, axes[2]!])).toEqual([]);
+    expect(displayFrontier(points, [])).toEqual([]);
+    const missing = structuredClone(points);
+    missing.find((p) => p.id === "two")!.result.auxiliary.energy = null;
+    expect(
+      displayFrontier(missing, [axes[0]!, energy]).map((p) => p.id),
+    ).toEqual(["baseline", "one"]);
   });
 });

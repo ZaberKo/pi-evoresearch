@@ -24,7 +24,6 @@ import {
 } from "../src/delegation/runtime-bridge.js";
 import { AssistantActivity } from "../src/delegation/activity.js";
 import { mergeConfig } from "../src/config/index.js";
-import type { TaskSpec } from "../src/protocol/index.js";
 
 const cleanup: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -60,9 +59,7 @@ async function fixture() {
         stringify({
           name,
           description: "Exercise the research runner policy",
-          ...(runner
-            ? { runner }
-            : { tools: "read", model: "faux/test" }),
+          ...(runner ? { runner } : { tools: "read", model: "faux/test" }),
         }) +
         "---\nReturn the requested policy probe result.\n",
     );
@@ -133,7 +130,6 @@ async function fixture() {
       configRoot: root,
       agentDir,
       config,
-      task: {} as TaskSpec,
       initialPrompt: "Exercise the research helper policy.",
       modelRuntime: runtime,
       activity,

@@ -200,7 +200,7 @@ describe("Git identity and permission boundaries", () => {
   it("preserves Git failures that do not mean a non-ancestor candidate", async () => {
     const { s, w } = await preparedWorker();
     w.parent_commit = "f".repeat(40);
-    await expect(validateCandidate(researchTask(s), w)).rejects.toMatchObject({
+    await expect(validateCandidate(w)).rejects.toMatchObject({
       code: 128,
     });
   });
@@ -210,16 +210,14 @@ describe("Git identity and permission boundaries", () => {
       const { s, w } = await preparedWorker();
       if (target === "detached") git(w.worktree_path, "switch", "--detach");
       else git(w.worktree_path, "switch", "-c", target);
-      await expect(validateCandidate(researchTask(s), w, true)).rejects.toThrow(
+      await expect(validateCandidate(w, true)).rejects.toThrow(
         "Worker must stay on branch " + w.branch,
       );
-      await expect(validateCandidate(researchTask(s), w)).rejects.toThrow(
+      await expect(validateCandidate(w)).rejects.toThrow(
         "Worker must stay on branch " + w.branch,
       );
       git(w.worktree_path, "switch", w.branch);
-      await expect(
-        validateCandidate(researchTask(s), w),
-      ).resolves.toHaveProperty("commit");
+      await expect(validateCandidate(w)).resolves.toHaveProperty("commit");
     },
   );
   it("creates a separate worktree and accepts only committed allowed changes", async () => {
@@ -231,12 +229,10 @@ describe("Git identity and permission boundaries", () => {
       join(w.worktree_path, "src/model.js"),
       'console.log("improved");\n',
     );
-    await expect(validateCandidate(researchTask(s), w)).rejects.toThrow(
-      "Commit implementation",
-    );
+    await expect(validateCandidate(w)).rejects.toThrow("Commit implementation");
     git(w.worktree_path, "add", "src/model.js");
     git(w.worktree_path, "commit", "--quiet", "-m", "implementation");
-    expect((await validateCandidate(researchTask(s), w)).commit).toBe(
+    expect((await validateCandidate(w)).commit).toBe(
       await head(w.worktree_path),
     );
   });
@@ -244,14 +240,12 @@ describe("Git identity and permission boundaries", () => {
     const { s, w } = await preparedWorker();
     git(w.worktree_path, "mv", "src/protected.ts", "src/renamed.ts");
     git(w.worktree_path, "commit", "--quiet", "-m", "rename");
-    await expect(validateCandidate(researchTask(s), w)).resolves.toHaveProperty(
-      "commit",
-    );
+    await expect(validateCandidate(w)).resolves.toHaveProperty("commit");
   });
   it("rejects a worktree whose gitignore no longer hides research state", async () => {
     const { s, w } = await preparedWorker();
     await writeFile(join(w.worktree_path, ".gitignore"), "src/ignored.js\n");
-    await expect(validateCandidate(researchTask(s), w, true)).rejects.toThrow(
+    await expect(validateCandidate(w, true)).rejects.toThrow(
       /must ignore \/\.evoresearch\//,
     );
   });
@@ -265,30 +259,24 @@ describe("Git identity and permission boundaries", () => {
       );
       await rm(join(w.worktree_path, ".gitignore"));
       await symlink("ignore-rules", join(w.worktree_path, ".gitignore"));
-      await expect(validateCandidate(researchTask(s), w, true)).rejects.toThrow(
-        /regular file/,
-      );
+      await expect(validateCandidate(w, true)).rejects.toThrow(/regular file/);
     },
   );
   it("treats .gitignore'd files as non-candidate content and protects ancestor records", async () => {
     const { s, w } = await preparedWorker();
     await writeFile(join(w.worktree_path, "src/ignored.js"), "cache output");
-    const clean = await validateCandidate(researchTask(s), w);
+    const clean = await validateCandidate(w);
     await rm(join(w.worktree_path, "src/ignored.js"));
-    expect((await validateCandidate(researchTask(s), w)).code_hash).toBe(
-      clean.code_hash,
-    );
+    expect((await validateCandidate(w)).code_hash).toBe(clean.code_hash);
     const ancestor = "evo-abcdefghijkl";
     await mkdir(join(w.worktree_path, ancestor));
     await writeFile(join(w.worktree_path, ancestor, "report.md"), "overwrite");
-    await expect(validateCandidate(researchTask(s), w, true)).rejects.toThrow(
+    await expect(validateCandidate(w, true)).rejects.toThrow(
       "Ancestor records",
     );
     git(w.worktree_path, "add", ancestor);
     git(w.worktree_path, "commit", "--quiet", "-m", "ancestor");
-    await expect(validateCandidate(researchTask(s), w)).rejects.toThrow(
-      "Ancestor records",
-    );
+    await expect(validateCandidate(w)).rejects.toThrow("Ancestor records");
   });
   it("rejects symlink escape even when the target does not exist", async () => {
     const root = await directory();
@@ -347,14 +335,12 @@ describe("Git identity and permission boundaries", () => {
   });
   it("protects uncommitted assignment changes and preserves code hash across report-only commits", async () => {
     const { s, w } = await preparedWorker();
-    const before = await validateCandidate(researchTask(s), w);
+    const before = await validateCandidate(w);
     await writeFile(
       join(w.worktree_path, experimentRelativePath(w), "assignment.md"),
       "changed",
     );
-    await expect(validateCandidate(researchTask(s), w)).rejects.toThrow(
-      "Commit implementation",
-    );
+    await expect(validateCandidate(w)).rejects.toThrow("Commit implementation");
     git(
       w.worktree_path,
       "restore",
@@ -366,7 +352,7 @@ describe("Git identity and permission boundaries", () => {
     );
     git(w.worktree_path, "add", experimentRelativePath(w) + "/report.md");
     git(w.worktree_path, "commit", "--quiet", "-m", "report");
-    const after = await validateCandidate(researchTask(s), w);
+    const after = await validateCandidate(w);
     expect(after.commit).not.toBe(before.commit);
     expect(after.code_hash).toBe(before.code_hash);
   });
@@ -387,7 +373,7 @@ describe("inherited experiment records", () => {
     );
     git(parent.worktree_path, "add", experimentRelativePath(parent));
     git(parent.worktree_path, "commit", "--quiet", "-m", "parent result");
-    await validateCandidate(researchTask(s), parent);
+    await validateCandidate(parent);
     const child = worker(s, "nopqrstuvwxy");
     child.parent_worker_id = parent.worker_id;
     child.parent_commit = await head(parent.worktree_path);
@@ -413,9 +399,7 @@ describe("inherited experiment records", () => {
     );
     git(child.worktree_path, "add", experimentRelativePath(child));
     git(child.worktree_path, "commit", "--quiet", "-m", "child result");
-    await expect(
-      validateCandidate(researchTask(s), child),
-    ).resolves.toHaveProperty("commit");
+    await expect(validateCandidate(child)).resolves.toHaveProperty("commit");
     const grandchild = worker(s, "opqrstuvwxyz");
     grandchild.parent_worker_id = child.worker_id;
     grandchild.parent_commit = await head(child.worktree_path);
@@ -439,9 +423,9 @@ describe("inherited experiment records", () => {
       "-m",
       "grandchild assignment",
     );
-    await expect(
-      validateCandidate(researchTask(s), grandchild),
-    ).resolves.toHaveProperty("commit");
+    await expect(validateCandidate(grandchild)).resolves.toHaveProperty(
+      "commit",
+    );
     expect(
       await readFile(
         join(
@@ -479,8 +463,8 @@ describe("inherited experiment records", () => {
     );
     git(grandchild.worktree_path, "add", experimentRelativePath(parent));
     git(grandchild.worktree_path, "commit", "--quiet", "-m", "mutate ancestor");
-    await expect(
-      validateCandidate(researchTask(s), grandchild),
-    ).rejects.toThrow("Ancestor records are immutable");
+    await expect(validateCandidate(grandchild)).rejects.toThrow(
+      "Ancestor records are immutable",
+    );
   });
 });

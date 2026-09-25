@@ -34,7 +34,6 @@ import type {
   Role,
   RoleConfig,
   SessionRef,
-  TaskSpec,
 } from "../protocol/index.js";
 import {
   reference,
@@ -55,7 +54,6 @@ export interface ResearchSessionOptions {
   cwd: string;
   configRoot: string;
   config: FrameworkConfig;
-  task: TaskSpec;
   initialPrompt: string;
   systemInstructions?: string;
   sessionRef?: SessionRef | null;
@@ -332,52 +330,47 @@ export async function createResearchSession(
         });
       }
     };
-    try {
-      await updateCompaction();
-      if (inherited)
-        await initializeInheritedContext({
-          manager,
-          role: options.role as "worker" | "reviewer",
-          initialPrompt: options.initialPrompt,
-          summarize,
-          summaryTokens,
-          keepRecentTokens,
-          facts: options.factsPrompt,
-        });
-      else if (
-        !options.sessionRef &&
-        options.role === "researcher" &&
-        options.refreshSource
-      )
-        await initializeRefreshedContext({
-          manager,
-          source: options.refreshSource,
-          cwd: options.cwd,
-          sessionDir,
-          summarize,
-          summaryTokens,
-          facts: options.factsPrompt,
-          allowInterruptedSource: options.allowInterruptedSource,
-          notice: options.reloadNotice,
-        });
-      else if (!options.sessionRef)
-        manager.appendCustomMessageEntry(
-          "evoresearch-task",
-          options.initialPrompt,
-          true,
-        );
-      if (!options.sessionRef && !options.refreshSource && options.reloadNotice)
-        manager.appendCustomMessageEntry(
-          "evoresearch-reload",
-          options.reloadNotice,
-          true,
-        );
-      // Let native Pi handle context pressure when the session starts a turn.
-      result.session.refreshContext();
-    } catch (error) {
-      result.session.dispose();
-      throw error;
-    }
+    await updateCompaction();
+    if (inherited)
+      await initializeInheritedContext({
+        manager,
+        role: options.role as "worker" | "reviewer",
+        initialPrompt: options.initialPrompt,
+        summarize,
+        summaryTokens,
+        keepRecentTokens,
+        facts: options.factsPrompt,
+      });
+    else if (
+      !options.sessionRef &&
+      options.role === "researcher" &&
+      options.refreshSource
+    )
+      await initializeRefreshedContext({
+        manager,
+        source: options.refreshSource,
+        cwd: options.cwd,
+        sessionDir,
+        summarize,
+        summaryTokens,
+        facts: options.factsPrompt,
+        allowInterruptedSource: options.allowInterruptedSource,
+        notice: options.reloadNotice,
+      });
+    else if (!options.sessionRef)
+      manager.appendCustomMessageEntry(
+        "evoresearch-task",
+        options.initialPrompt,
+        true,
+      );
+    if (!options.sessionRef && !options.refreshSource && options.reloadNotice)
+      manager.appendCustomMessageEntry(
+        "evoresearch-reload",
+        options.reloadNotice,
+        true,
+      );
+    // Let native Pi handle context pressure when the session starts a turn.
+    result.session.refreshContext();
     // Native continuations and calls from the host UI must retain this role's
     // helper-discovery scope without changing globals for other sessions.
     for (const method of [

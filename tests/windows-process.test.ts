@@ -36,12 +36,19 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 function child() {
-  return Object.assign(new EventEmitter(), {
+  const processChild = Object.assign(new EventEmitter(), {
     pid: 12345,
     stdout: new PassThrough(),
     stderr: new PassThrough(),
     stdin: new PassThrough(),
   });
+  // A real ChildProcess close cannot leave its pipe writers open. Preserve
+  // buffered readable data, but end both mock pipes so consumers can drain them.
+  processChild.once("close", () => {
+    processChild.stdout.end();
+    processChild.stderr.end();
+  });
+  return processChild;
 }
 it("uses native Pi Git Bash selection and awaits registration before releasing Windows input", async () => {
   windows();

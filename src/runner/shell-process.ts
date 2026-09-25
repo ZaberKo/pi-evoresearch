@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import type { Readable } from "node:stream";
+import { finished } from "node:stream/promises";
 import type { ProcessGuard } from "../resources/process-guard.js";
 import { getShellConfig } from "@earendil-works/pi-coding-agent";
 import {
@@ -134,6 +135,18 @@ export async function executeShell(execution: ShellExecution) {
     };
     child.stdout!.on("data", (chunk: Buffer) => data(chunk, child.stdout!));
     child.stderr!.on("data", (chunk: Buffer) => data(chunk, child.stderr!));
+    const outputDrained = Promise.all(
+      [child.stdout!, child.stderr!].map((stream) =>
+        finished(stream, {
+          readable: true,
+          writable: false,
+          cleanup: true,
+        }).catch((error) => {
+          failure ??= error instanceof Error ? error : new Error(String(error));
+          abort();
+        }),
+      ),
+    );
     child.stdin?.on("error", () => {});
     execution.signal?.addEventListener("abort", abort, { once: true });
     child.once("spawn", () => {
@@ -203,8 +216,11 @@ export async function executeShell(execution: ShellExecution) {
               error instanceof Error ? error : new Error(String(error));
             abort();
           }
-          // The caller closes the log as soon as we settle. Drain every queued
-          // write on both success and failure before allowing that close.
+          // GuardedChild.close confirms process exit, but its readable pipes
+          // can still contain data paused behind a slow log write. Drain them
+          // before observing the final write chain and letting the caller close
+          // the log, on both success and failure.
+          await outputDrained;
           await writeChain;
         } finally {
           cancelTimeout?.();

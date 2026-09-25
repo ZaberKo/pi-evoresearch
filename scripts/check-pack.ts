@@ -130,9 +130,13 @@ try {
       name: "evoresearch-package-probe",
       private: true,
       type: "module",
-      pnpm: { onlyBuiltDependencies: ["better-sqlite3"] },
       dependencies: { "pi-evoresearch": "file:" + join(directory, archive) },
     }),
+  );
+  // pnpm 11+ reads build approval from the workspace configuration, not package.json.
+  await writeFile(
+    join(consumer, "pnpm-workspace.yaml"),
+    "allowBuilds:\n  better-sqlite3: true\n",
   );
   await exec("pnpm", ["install", "--ignore-scripts", "--prefer-offline"], {
     cwd: consumer,

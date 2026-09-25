@@ -1,8 +1,3 @@
-import {
-  validWorkers,
-  resultPoints,
-  type ResultPoint,
-} from "../../src/domain/frontier";
 export {
   validWorkers,
   resultPoints,
@@ -11,40 +6,10 @@ export {
 } from "../../src/domain/frontier";
 import {
   TERMINAL_WORKERS,
-  type Objective,
-  type Snapshot,
   type Worker,
+  type Snapshot,
 } from "../../src/protocol";
 export const terminal = TERMINAL_WORKERS;
-export function completed(
-  workers: Worker[],
-  objectives: Objective[],
-): Worker[] {
-  // Stable display order for completions sharing a timestamp.
-  return validWorkers(workers, objectives).sort(
-    (a, b) =>
-      a.finished_at! - b.finished_at! || a.worker_id.localeCompare(b.worker_id),
-  );
-}
-export function bounds(
-  workers: (Worker | ResultPoint)[],
-  objectives: Objective[],
-): Record<string, [number, number]> {
-  return Object.fromEntries(
-    objectives.map((o) => {
-      const v = workers
-        .filter((point) =>
-          "status" in point
-            ? validWorkers([point], objectives).length > 0
-            : objectives.every((o) =>
-                Number.isFinite(point.result.primary[o.key]),
-              ),
-        )
-        .map((w) => w.result!.primary[o.key]!);
-      return [o.key, v.length ? [Math.min(...v), Math.max(...v)] : [0, 1]];
-    }),
-  );
-}
 export function normalize(
   value: number,
   range: [number, number],
@@ -85,7 +50,8 @@ export function treePositions(
     (a, b) =>
       a.created_at - b.created_at || a.worker_id.localeCompare(b.worker_id),
   );
-  for (let pass = 0; pending.length && pass <= workers.length; pass++) {
+  while (pending.length) {
+    const before = pending.length;
     for (let i = 0; i < pending.length; i++) {
       const w = pending[i]!;
       const p = w.parent_worker_id ?? "baseline";
@@ -97,6 +63,7 @@ export function treePositions(
       positions.set(w.worker_id, { x: depth * 290, y: lane * 154 });
       pending.splice(i--, 1);
     }
+    if (pending.length === before) break;
   }
   return positions;
 }
@@ -172,21 +139,6 @@ export function hasSnapshot(value: unknown): value is Snapshot {
     "as_of_seq" in value &&
     Array.isArray((value as Snapshot).workers)
   );
-}
-
-export interface RangeFrame {
-  seq: number;
-  ranges: Record<string, [number, number]>;
-}
-export function rangesAt(
-  snapshot: Snapshot,
-  frozen: RangeFrame | null,
-): RangeFrame {
-  if (frozen && snapshot.as_of_seq >= frozen.seq) return frozen;
-  return {
-    seq: snapshot.as_of_seq,
-    ranges: bounds(resultPoints(snapshot), snapshot.task.primary),
-  };
 }
 
 export function compactNumber(value: number, precision = 6): string {

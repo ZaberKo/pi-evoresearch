@@ -174,6 +174,7 @@ export async function createChildBridge(options: {
 }): Promise<{ entryPath: string; dispose(): Promise<void> }> {
   const token = randomBytes(32).toString("hex");
   const active = new Set<AbortController>();
+  const requests = new Set<Promise<void>>();
   const callbacks = new Map<
     string,
     {
@@ -182,17 +183,21 @@ export async function createChildBridge(options: {
     }
   >();
   let closed = false;
+  let disposal: Promise<void> | undefined;
   const server = createServer((request, response) => {
-    void serve(request, response).catch((error) => {
-      if (response.destroyed) return;
-      if (!response.headersSent) {
-        response.statusCode = 500;
-        response.setHeader("Content-Type", "application/x-ndjson");
-      }
-      response.end(
-        JSON.stringify({ kind: "error", message: failure(error) }) + "\n",
-      );
-    });
+    const serving = serve(request, response)
+      .catch((error) => {
+        if (response.destroyed) return;
+        if (!response.headersSent) {
+          response.statusCode = 500;
+          response.setHeader("Content-Type", "application/x-ndjson");
+        }
+        response.end(
+          JSON.stringify({ kind: "error", message: failure(error) }) + "\n",
+        );
+      })
+      .finally(() => requests.delete(serving));
+    requests.add(serving);
   });
   server.requestTimeout = 0;
   server.timeout = 0;
@@ -510,22 +515,26 @@ export async function createChildBridge(options: {
   }
   return {
     entryPath,
-    async dispose() {
-      if (closed) return;
-      closed = true;
-      for (const controller of active)
-        controller.abort(new Error("The owning research role has stopped."));
-      for (const callback of callbacks.values())
-        callback.reject(new Error("The owning research role has stopped."));
-      callbacks.clear();
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      if (directory) await rm(directory, { recursive: true, force: true });
-      else {
-        // A replacement role may already have rebound this native session. An
-        // older disposer must never remove the replacement's connection.
-        await revokeConnection();
-      }
+    dispose() {
+      return (disposal ??= (async () => {
+        closed = true;
+        for (const controller of active)
+          controller.abort(new Error("The owning research role has stopped."));
+        for (const callback of callbacks.values())
+          callback.reject(new Error("The owning research role has stopped."));
+        callbacks.clear();
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        // Closing HTTP connections does not finish cancelled tools/providers.
+        // Keep their owner resources alive until asynchronous cleanup drains.
+        await Promise.allSettled([...requests]);
+        if (directory) await rm(directory, { recursive: true, force: true });
+        else {
+          // A replacement role may already have rebound this native session. An
+          // older disposer must never remove the replacement's connection.
+          await revokeConnection();
+        }
+      })());
     },
   };
 }
