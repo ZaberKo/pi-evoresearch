@@ -1,6 +1,8 @@
+import type { SessionDisplay } from "../protocol/index.js";
 import {
   type SessionEntry,
   CustomEditor,
+  copyToClipboard,
   getMarkdownTheme,
   getSelectListTheme,
   type Theme,
@@ -21,10 +23,11 @@ import {
 import { isResearchStopped } from "../domain/research.js";
 import { populationView, type PopulationPane } from "./population.js";
 import { activeAgents, type AgentNode } from "./agents.js";
-import { badge, statusLabel, statusText, surface } from "./style.js";
+import { statusLabel, statusText, surface } from "./style.js";
 import { PanelViewport, panelStack, panelRegions } from "./viewport.js";
 import { sessionStatusLines } from "./session-status.js";
 import { PanelMouse } from "./mouse.js";
+import { PaneTextSelection } from "./text-selection.js";
 import { modelContextEntries } from "../pi/context-entries.js";
 import type { Snapshot, Worker } from "../protocol/index.js";
 import {
@@ -59,15 +62,17 @@ export class ResearchPanel implements Component {
   private researcherDraft = "";
   private hideThinking = false;
   private scroll = 0;
-  private populationTreeScroll: number | undefined;
-  private populationFocus: PopulationPane = "tree";
+  private populationListScroll: number | undefined;
+  private populationFocus: PopulationPane = "list";
   private populationLayout: ReturnType<typeof populationView> | undefined;
   private populationTop = 0;
+  private populationSelection:
+    | { pane: PopulationPane; text: PaneTextSelection }
+    | undefined;
   private readonly transcript: PanelViewport;
   private expanded = false;
   private filtering = false;
   private filter = "";
-  private collapsed = new Set<string>();
   private logs: Component[] = [];
   private logKey = "";
   private contextView = false;
@@ -77,6 +82,7 @@ export class ResearchPanel implements Component {
   private sessionPath = "";
   private systemPrompt: string | null = null;
   private recordedEntries: NativeEntry[] = [];
+  private recordedDisplay: SessionDisplay | null = null;
   private recordedModel: string | null = null;
   private conversationTarget: string | null = null;
   private error = "";
@@ -101,6 +107,7 @@ export class ResearchPanel implements Component {
   }
   set focused(value: boolean) {
     this.hasFocus = value;
+    if (!value) this.populationSelection = undefined;
     this.mouse?.setActive(value && !this.stopped);
   }
   constructor(
@@ -138,8 +145,8 @@ export class ResearchPanel implements Component {
         this.editor.focused = false;
         this.editor.setText("");
         this.index = 0;
-        this.selected = this.rows()[0]?.worker.worker_id ?? null;
-        this.populationTreeScroll = undefined;
+        this.selected = this.rows()[0]?.worker_id ?? null;
+        this.populationListScroll = undefined;
         this.scroll = 0;
         this.repaint();
       }
@@ -157,8 +164,8 @@ export class ResearchPanel implements Component {
       if (this.filtering) {
         this.filter = text;
         this.index = 0;
-        this.selected = this.rows()[0]?.worker.worker_id ?? null;
-        this.populationTreeScroll = undefined;
+        this.selected = this.rows()[0]?.worker_id ?? null;
+        this.populationListScroll = undefined;
         this.scroll = 0;
         this.repaint();
       }
@@ -219,7 +226,7 @@ export class ResearchPanel implements Component {
     if (workerId) {
       this.selected = workerId;
       this.index = this.rows().findIndex(
-        ({ worker }) => worker.worker_id === workerId,
+        (worker) => worker.worker_id === workerId,
       );
     }
     this.opened = role;
@@ -283,6 +290,7 @@ export class ResearchPanel implements Component {
       this.logs = [];
       this.recordedEntries = [];
       this.recordedModel = null;
+      this.recordedDisplay = null;
       this.nextBefore = null;
       this.sessionPath = "";
       this.systemPrompt = null;
@@ -396,14 +404,13 @@ export class ResearchPanel implements Component {
       if (this.index >= 0 && this.selected) {
         const rows = this.rows();
         const selectedIndex = rows.findIndex(
-          (row) => row.worker.worker_id === this.selected,
+          (row) => row.worker_id === this.selected,
         );
         this.index =
           selectedIndex >= 0
             ? selectedIndex
             : Math.min(this.index, rows.length - 1);
-        if (!this.opened)
-          this.selected = rows[this.index]?.worker.worker_id ?? null;
+        if (!this.opened) this.selected = rows[this.index]?.worker_id ?? null;
       }
       if (previousReview) {
         const reviewIndex = this.reviewChoices().findIndex(
@@ -442,6 +449,7 @@ export class ResearchPanel implements Component {
             );
             this.recordedEntries = response.entries as NativeEntry[];
             this.recordedModel = response.model;
+            this.recordedDisplay = response.display;
             this.nextBefore = response.next_before;
             this.logSequence = data.as_of_seq;
             this.sessionPath = response.path ?? "";
@@ -541,59 +549,18 @@ export class ResearchPanel implements Component {
       this.repaint();
     }
   }
-  private rows(): { worker: Worker; depth: number }[] {
-    if (!this.data) return [];
-    const all = this.data.workers;
-    const byParent = new Map<string | null, Worker[]>();
-    for (const worker of all) {
-      const list = byParent.get(worker.parent_worker_id) ?? [];
-      list.push(worker);
-      byParent.set(worker.parent_worker_id, list);
-    }
-    for (const list of byParent.values())
-      list.sort(
+  private rows(): Worker[] {
+    const query = this.filter.toLowerCase();
+    return (this.data?.workers ?? [])
+      .filter((worker) =>
+        `${worker.worker_id} ${worker.description} ${worker.assignment.content}`
+          .toLowerCase()
+          .includes(query),
+      )
+      .sort(
         (a, b) =>
           a.created_at - b.created_at || a.worker_id.localeCompare(b.worker_id),
       );
-    const matched = new Set<string>();
-    if (this.filter) {
-      for (const worker of all)
-        if (
-          (
-            worker.worker_id +
-            " " +
-            worker.description +
-            " " +
-            worker.assignment.content
-          )
-            .toLowerCase()
-            .includes(this.filter.toLowerCase())
-        ) {
-          let current: Worker | undefined = worker;
-          const seen = new Set<string>();
-          while (current && !seen.has(current.worker_id)) {
-            seen.add(current.worker_id);
-            matched.add(current.worker_id);
-            current = all.find(
-              (w) => w.worker_id === current!.parent_worker_id,
-            );
-          }
-        }
-    }
-    const rows: { worker: Worker; depth: number }[] = [],
-      seen = new Set<string>(),
-      walk = (parent: string | null, depth: number) => {
-        for (const worker of byParent.get(parent) ?? []) {
-          if (seen.has(worker.worker_id)) continue;
-          seen.add(worker.worker_id);
-          if (this.filter && !matched.has(worker.worker_id)) continue;
-          rows.push({ worker, depth });
-          if (this.filter || !this.collapsed.has(worker.worker_id))
-            walk(worker.worker_id, depth + 1);
-        }
-      };
-    walk(null, 0);
-    return rows;
   }
   private toggleTools() {
     if (!this.target() || this.filtering) return;
@@ -651,6 +618,7 @@ export class ResearchPanel implements Component {
   }
   handleInput(input: string) {
     if (this.mouse.handleInput(input)) return;
+    this.populationSelection = undefined;
     if (matchesKey(input, "escape")) {
       if (this.editing() && this.editor.isShowingAutocomplete())
         this.editor.handleInput(input);
@@ -732,16 +700,16 @@ export class ResearchPanel implements Component {
     if (!this.opened && this.tab === 1) {
       if (matchesKey(input, "tab")) {
         this.populationFocus =
-          this.populationFocus === "tree" ? "details" : "tree";
+          this.populationFocus === "list" ? "details" : "list";
         this.repaint();
         return;
       }
       const pane = this.populationFocus;
       if (matchesKey(input, "pageUp") || matchesKey(input, "pageDown")) {
-        const height = this.populationLayout?.regions[pane].height ?? 12;
+        const height = this.populationLayout?.contentRegions[pane].height ?? 10;
         this.scrollPopulation(
           pane,
-          (matchesKey(input, "pageDown") ? 1 : -1) * Math.max(1, height - 2),
+          (matchesKey(input, "pageDown") ? 1 : -1) * Math.max(1, height),
         );
         return;
       }
@@ -749,7 +717,7 @@ export class ResearchPanel implements Component {
         const offset = matchesKey(input, "ctrl+end")
           ? Number.MAX_SAFE_INTEGER
           : 0;
-        if (pane === "tree") this.populationTreeScroll = offset;
+        if (pane === "list") this.populationListScroll = offset;
         else this.scroll = offset;
         this.repaint();
         return;
@@ -873,34 +841,43 @@ export class ResearchPanel implements Component {
             this.index + (matchesKey(input, "down") ? 1 : -1),
           ),
         );
-        this.selected = rows[this.index]?.worker.worker_id ?? null;
-        this.populationTreeScroll = undefined;
+        this.selected = rows[this.index]?.worker_id ?? null;
+        this.populationListScroll = undefined;
         this.scroll = 0;
         this.repaint();
         return;
       }
       if (matchesKey(input, "enter") && this.index >= 0) {
-        this.openConversation("worker", rows[this.index]!.worker.worker_id);
+        this.openConversation("worker", rows[this.index]!.worker_id);
         return;
       }
       if (input === "r" && this.index >= 0) {
-        this.openConversation("reviewer", rows[this.index]!.worker.worker_id);
+        this.openConversation("reviewer", rows[this.index]!.worker_id);
         return;
-      }
-      if (input === " ") {
-        const id = rows[this.index]?.worker.worker_id;
-        if (id) {
-          if (this.collapsed.has(id)) this.collapsed.delete(id);
-          else this.collapsed.add(id);
-          this.populationTreeScroll = undefined;
-          this.repaint();
-        }
       }
     }
   }
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (!this.opened && this.tab === 1 && this.populationLayout) {
       const y = event.y - this.populationTop;
+      if (
+        this.populationSelection &&
+        event.button === "left" &&
+        (event.type === "drag" || event.type === "release")
+      ) {
+        if (event.type === "drag")
+          this.populationSelection.text.move(event.x, y);
+        else {
+          const text = this.populationSelection.text.finish(event.x, y);
+          if (text)
+            void copyToClipboard(text).catch((error) => {
+              this.error = "Could not copy selection: " + String(error);
+              this.repaint();
+            });
+        }
+        this.repaint();
+        return { handled: true };
+      }
       const pane = (
         Object.keys(this.populationLayout.regions) as PopulationPane[]
       ).find((name) => {
@@ -912,20 +889,44 @@ export class ResearchPanel implements Component {
           y < region.y + region.height
         );
       });
+      if (event.type === "press" && event.button === "left") {
+        this.populationSelection = undefined;
+        if (pane) {
+          const region = this.populationSelectionRegion(pane);
+          if (
+            region.height > 0 &&
+            y >= region.y &&
+            y < region.y + region.height
+          ) {
+            this.populationSelection = {
+              pane,
+              text: new PaneTextSelection(
+                region,
+                this.populationLayout.lines,
+                event.x,
+                y,
+              ),
+            };
+            this.repaint();
+            return { capture: true };
+          }
+        }
+      }
       if (pane && event.type === "wheel") {
         this.populationFocus = pane;
         this.scrollPopulation(pane, event.wheelDelta ?? 0);
         return { handled: true };
       }
       if (pane && event.type === "click" && event.button === "left") {
+        this.populationSelection = undefined;
         this.populationFocus = pane;
         const row =
-          pane === "tree"
-            ? this.populationLayout.treeItems.find((item) => item.y === y)
+          pane === "list"
+            ? this.populationLayout.listItems.find((item) => item.y === y)
             : undefined;
         if (row) {
           this.index = row.index;
-          this.selected = this.rows()[row.index]?.worker.worker_id ?? null;
+          this.selected = this.rows()[row.index]?.worker_id ?? null;
           this.scroll = 0;
         }
         this.repaint();
@@ -1002,11 +1003,15 @@ export class ResearchPanel implements Component {
     }
     return undefined;
   }
+  private populationSelectionRegion(pane: PopulationPane) {
+    return this.populationLayout!.contentRegions[pane];
+  }
   private scrollPopulation(pane: PopulationPane, delta: number) {
-    if (pane === "tree")
-      this.populationTreeScroll = Math.max(
+    this.populationSelection = undefined;
+    if (pane === "list")
+      this.populationListScroll = Math.max(
         0,
-        (this.populationTreeScroll ?? this.populationLayout?.treeScroll ?? 0) +
+        (this.populationListScroll ?? this.populationLayout?.listScroll ?? 0) +
           delta,
       );
     else this.scroll = Math.max(0, this.scroll + delta);
@@ -1018,6 +1023,7 @@ export class ResearchPanel implements Component {
     this.repaint();
   }
   private changeTab(tab: number) {
+    this.populationSelection = undefined;
     this.closeConversation();
     this.tab = tab;
     this.filtering = false;
@@ -1065,10 +1071,7 @@ export class ResearchPanel implements Component {
             .map((line) => indent + this.theme.fg("muted", line)),
         );
       }
-      return lines.map((line) => ({
-        node,
-        line: chosen ? surface(this.theme, line, width, true) : line,
-      }));
+      return lines.map((line) => ({ node, line }));
     });
     const selectedRow = Math.max(
       0,
@@ -1098,7 +1101,7 @@ export class ResearchPanel implements Component {
       y: headerHeight + 2 + offset,
     }));
     return [
-      surface(this.theme, heading, width),
+      heading,
       "",
       ...visible.map(({ line }) => line),
       "",
@@ -1149,7 +1152,13 @@ export class ResearchPanel implements Component {
       ],
       ["Role overrides", research.config.effective.roles],
       ["Model request concurrency", research.config.effective.llm],
-      ["Context settings", research.config.effective.context],
+      [
+        "Dashboard",
+        {
+          dashboard_ip: research.config.effective.dashboard_ip,
+          dashboard_port: research.config.effective.dashboard_port,
+        },
+      ],
       ["Configuration sources", research.config.sources],
     ];
     return [
@@ -1203,6 +1212,7 @@ export class ResearchPanel implements Component {
         following: this.transcript.scroll.isFollowingEnd,
         session: this.live?.session,
         recordedModel: this.recordedModel,
+        recordedDisplay: this.recordedDisplay,
       }),
       ...(this.statuses.size
         ? [truncateToWidth([...this.statuses.values()].join(" · "), width)]
@@ -1211,7 +1221,7 @@ export class ResearchPanel implements Component {
   }
   render(width: number): string[] {
     const heading =
-      badge(this.theme, "◆ evoresearch") +
+      this.theme.fg("accent", "◆ evoresearch") +
       " · " +
       (this.data?.task.title ?? this.connection.research.research_id);
     this.tabRegions = [];
@@ -1239,10 +1249,7 @@ export class ResearchPanel implements Component {
         index === this.tab ? "accent" : "muted",
         label,
       );
-      tabs[tabs.length - 1] +=
-        index === this.tab
-          ? surface(this.theme, tabText, label.length, true)
-          : tabText;
+      tabs[tabs.length - 1] += tabText;
       column += label.length;
     }
     const label = this.researcherOpen()
@@ -1355,7 +1362,7 @@ export class ResearchPanel implements Component {
           : this.tab === 0
             ? " · ↑↓ select · Enter open"
             : this.tab === 1
-              ? " · Tab switch pane · ↑↓ select/scroll · Enter conversation · r reviews · Space fold · Ctrl+F search · PgUp/PgDn scroll pane"
+              ? " · Tab switch pane · ↑↓ select/scroll · Enter conversation · r reviews · Ctrl+F search · PgUp/PgDn scroll pane · Drag to copy"
               : " · PgUp/PgDn scroll") +
         (this.target()
           ? " · c " +
@@ -1402,18 +1409,23 @@ export class ResearchPanel implements Component {
         snapshot: this.data,
         rows,
         index: this.index,
-        collapsed: this.collapsed,
         width,
         height: available,
         scroll: this.scroll,
-        treeScroll: this.populationTreeScroll,
+        listScroll: this.populationListScroll,
         focus: this.populationFocus,
         theme: this.theme,
       });
       this.scroll = view.scroll;
-      this.populationTreeScroll = view.treeScroll;
+      this.populationListScroll = view.listScroll;
       this.populationLayout = view;
       this.populationTop = regions.header.length;
+      if (this.populationSelection) {
+        const { pane, text } = this.populationSelection;
+        if (text.matches(view.lines, this.populationSelectionRegion(pane)))
+          return finish(text.render(view.lines));
+        this.populationSelection = undefined;
+      }
       return finish(view.lines);
     }
     if (this.opened) return finish(this.transcript.render(width, available));

@@ -41,7 +41,13 @@ export function panelStack(
       component: renderedLines(lines),
       basis: height,
     })),
-  ).render(width);
+  )
+    .render(width)
+    // Native messages carry OSC 133 A/B/C scrollback marks. A repainting panel
+    // must not emit them: iTerm2 retains their gutter triangles after it closes.
+    // Pi's fullscreen layout painter strips these too, but regular overlays
+    // call render(width) directly. Keep other controls (cursor, links, images).
+    .map((line) => line.replace(/\x1b\]133;[ABC](?:\x07|\x1b\\)/g, ""));
 }
 
 /** Reserve an input dock and at least one transcript row in a short terminal. */

@@ -1,3 +1,4 @@
+import { useChartWidth } from "./useChartWidth";
 import { useEffect, useMemo, useState } from "react";
 import type { Snapshot, Worker } from "../../src/protocol";
 import {
@@ -12,6 +13,7 @@ import {
   metricPath,
   metricRangesAt,
   metricValue,
+  metricLabel,
   radarFraction,
   type MetricAxis,
   type RangeFrame,
@@ -21,7 +23,7 @@ const palette = ["#70e5bb", "#c4a3ff", "#f7c875", "#85b9ff", "#ef969e"];
 type Props = { snapshot: Snapshot; visibleAxes?: MetricAxis[] } & (
   | { mode: "radar"; worker: Worker }
   | { mode: "radar"; point: ResultPoint }
-  | { mode: "parallel"; points: ResultPoint[]; onSelect: (id: string) => void }
+  | { mode: "parallel"; points: ResultPoint[]; interactive?: boolean }
 );
 
 export function MetricChart(props: Props) {
@@ -89,7 +91,7 @@ export function MetricChart(props: Props) {
           ranges={frame.ranges}
           baseline={snapshot.research.baseline.result}
           mode={mode}
-          onSelect={props.mode === "parallel" ? props.onSelect : undefined}
+          interactive={props.mode === "parallel" && props.interactive}
         />
       )}
       {missing && (
@@ -133,17 +135,18 @@ function MetricPlot({
   ranges,
   mode,
   baseline,
-  onSelect,
+  interactive,
 }: {
   axes: MetricAxis[];
   workers: ResultPoint[];
   ranges: RangeFrame["ranges"];
   mode: "radar" | "parallel";
   baseline: Snapshot["research"]["baseline"]["result"];
-  onSelect?: (id: string) => void;
+  interactive?: boolean;
 }) {
+  const { ref, width: containerWidth } = useChartWidth();
   const radar = mode === "radar";
-  const width = radar ? 360 : Math.max(660, axes.length * 150);
+  const width = radar ? 360 : Math.max(containerWidth, axes.length * 200);
   const height = radar ? 360 : 290;
   const center = 180,
     radius = 106;
@@ -171,10 +174,10 @@ function MetricPlot({
         )
       : normalize(value, ranges[axis.id]!, axis.direction ?? "max");
   return (
-    <div className={radar ? "radar" : "wide-chart"}>
+    <div ref={ref} className={radar ? "radar" : "wide-chart"}>
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        style={radar ? undefined : { minWidth: Math.min(width, 1000) }}
+        style={radar ? undefined : { width, maxWidth: "none" }}
         role="img"
         aria-label={
           radar
@@ -211,7 +214,7 @@ function MetricPlot({
                 y={label[1]}
               >
                 {axis.source === "auxiliary" ? "Aux · " : ""}
-                {axis.key}
+                {metricLabel(axis)}
                 <title>
                   {axis.key +
                     " · " +
@@ -230,8 +233,9 @@ function MetricPlot({
                     x={end[0]}
                     y={42}
                   >
-                    {compactNumber(range[axis.direction === "min" ? 0 : 1])}{" "}
-                    {axis.direction === "min" ? "↓" : "↑"}
+                    {compactNumber(
+                      range[axis.direction === "min" ? 0 : 1],
+                    )}{" "}
                   </text>
                   <text
                     className="axis-label"
@@ -260,16 +264,10 @@ function MetricPlot({
             <g
               key={worker.id}
               className="parallel-candidate"
-              tabIndex={onSelect ? 0 : undefined}
-              role={onSelect ? "button" : undefined}
+              data-candidate-id={interactive ? worker.id : undefined}
+              tabIndex={interactive ? 0 : undefined}
+              role={interactive ? "button" : undefined}
               aria-label={worker.id}
-              onClick={() => onSelect?.(worker.id)}
-              onKeyDown={(event) => {
-                if (onSelect && (event.key === "Enter" || event.key === " ")) {
-                  event.preventDefault();
-                  onSelect(worker.id);
-                }
-              }}
             >
               <path
                 d={metricPath(points, radar)}
@@ -297,18 +295,20 @@ function MetricPlot({
                     r={outside ? 6 : 3}
                     fill={outside ? "#f7c875" : color}
                   >
-                    <title>
-                      {worker.id +
-                        " · " +
-                        axis.key +
-                        ": " +
-                        display(value) +
-                        (outside ? " · outside frozen range" : "")}
-                    </title>
+                    {!interactive && (
+                      <title>
+                        {worker.id +
+                          " · " +
+                          axis.key +
+                          ": " +
+                          display(value) +
+                          (outside ? " · outside frozen range" : "")}
+                      </title>
+                    )}
                   </circle>
                 );
               })}
-              <title>{worker.id}</title>
+              {!interactive && <title>{worker.id}</title>}
             </g>
           );
         })}

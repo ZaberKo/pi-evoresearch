@@ -1,3 +1,4 @@
+import { mergeCompaction } from "../config/index.js";
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
@@ -99,7 +100,7 @@ export async function discoverResearchResources(options: {
 }
 
 /** Keep Pi's native global/project merge and save behavior, but write only to memory.
- * Framework compaction lives in the project layer so native save() cannot erase it.
+ * Role overrides live in the project layer without changing persisted Pi settings.
  */
 export function sessionSettings(persisted: SettingsManager) {
   const project = persisted.getProjectSettings();
@@ -121,10 +122,10 @@ export function sessionSettings(persisted: SettingsManager) {
         "project",
         JSON.stringify({
           ...manager.getProjectSettings(),
-          compaction: {
-            ...manager.getProjectSettings().compaction,
-            ...compaction,
-          },
+          compaction: mergeCompaction(
+            manager.getProjectSettings().compaction,
+            compaction,
+          ),
         }),
       );
       await manager.reload();

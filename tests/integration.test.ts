@@ -24,7 +24,7 @@ it.each([
     const root = await mkdtemp(join(tmpdir(), "evoresearch-e2e-")),
       repo = join(root, "project"),
       agentDir = join(root, "agent");
-    await mkdir(join(repo, ".pi"), { recursive: true });
+    await mkdir(join(repo, ".pi/evoresearch"), { recursive: true });
     await mkdir(agentDir);
     const entry = join(rootPath, "extensions/evoresearch.ts");
     const provider = join(repo, ".pi/fixture-provider.ts");
@@ -99,14 +99,14 @@ export default function(pi){
       }),
     );
     await writeFile(
-      join(repo, ".pi/evoresearch.json"),
+      join(repo, ".pi/evoresearch/config.json"),
       JSON.stringify({
         roles: followPi
           ? {}
           : {
-              researcher: { model: "fixture/test", thinking: "off" },
-              worker: { model: "fixture/test", thinking: "off" },
-              reviewer: { model: "fixture/test", thinking: "off" },
+              researcher: { model: "fixture/test", thinkingLevel: "off" },
+              worker: { model: "fixture/test", thinkingLevel: "off" },
+              reviewer: { model: "fixture/test", thinkingLevel: "off" },
             },
         llm: { max_concurrent_requests: 1 },
       }),
@@ -350,7 +350,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
       if (followPi) {
         expect(store.getResearch(researchId).config.pi_model_defaults).toEqual({
           model: "fixture/test",
-          thinking: "low",
+          thinkingLevel: "low",
         });
         for (const w of workers) {
           const log = await readFile(w.session!.file_path, "utf8");

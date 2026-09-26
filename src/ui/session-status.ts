@@ -1,12 +1,10 @@
 import type { AgentSession, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { badge, statusLabel, surface } from "./style.js";
+import { badge, statusText, surface } from "./style.js";
 
-function count(value: number): string {
-  return value < 1000
-    ? String(Math.round(value))
-    : (value / 1000).toFixed(1) + "k";
-}
+import type { SessionDisplay } from "../protocol/index.js";
+import { sessionDisplay } from "../pi/session-display.js";
+import { tokenCount } from "./session-format.js";
 
 /** Always describes the selected role, never the host Pi session. */
 export function sessionStatusLines(options: {
@@ -18,20 +16,22 @@ export function sessionStatusLines(options: {
   following: boolean;
   session?: AgentSession;
   recordedModel: string | null;
+  recordedDisplay?: SessionDisplay | null;
 }): string[] {
   const { theme, width, role, mode, following, session, recordedModel } =
     options;
   const state = session?.isCompacting ? "compacting" : options.status;
-  const model = session?.model
-    ? session.model.provider + "/" + session.model.id
-    : recordedModel;
-  const usage = session?.getContextUsage();
+  const display = session ? sessionDisplay(session) : options.recordedDisplay;
+  const model = display?.model_name ?? recordedModel ?? "model unavailable";
+  const usage = display?.context_usage;
   const context =
     usage?.tokens != null
-      ? `context ≈${count(usage.tokens)}/${count(usage.contextWindow)}` +
+      ? `context ${tokenCount(usage.tokens)}/${tokenCount(usage.contextWindow)}` +
         (usage.percent == null ? "" : ` (${Math.round(usage.percent)}%)`)
-      : "context unavailable";
-  const gap = theme.fg("border", " · ");
+      : usage
+        ? `context ?/${tokenCount(usage.contextWindow)}`
+        : "context unavailable";
+  const gap = theme.fg("border", " | ");
   const join = (values: string[]) => values.join(gap);
   const fit = (left: string, right: string) => {
     const rightWidth = Math.min(width, visibleWidth(right));
@@ -54,25 +54,17 @@ export function sessionStatusLines(options: {
     following ? "accent" : "warning",
     following ? "↓ following" : "history · Ctrl+End latest",
   );
-  const stateLabel = statusLabel(theme, state);
+  const stateLabel = statusText(theme, state);
   const roleLabel = badge(theme, "◆ " + role);
   if (
-    visibleWidth(join([roleLabel, stateLabel, modeLabel, followLabel])) > width
+    visibleWidth(join([roleLabel, modeLabel, followLabel])) > width
   )
     followLabel = theme.fg(
       following ? "accent" : "warning",
       following ? "↓ following" : "↑ history",
     );
   const follow = width >= 60 ? [followLabel] : [];
-  const stateRoom = Math.max(
-    0,
-    width - visibleWidth(join([modeLabel, ...follow])) - visibleWidth(gap),
-  );
-  const right = join([
-    ...(stateRoom ? [truncateToWidth(stateLabel, stateRoom)] : []),
-    modeLabel,
-    ...follow,
-  ]);
+  const right = join([modeLabel, ...follow]);
   const saved =
     !session && width >= 110 ? theme.fg("muted", "saved session") : "";
   const first = fit(join([roleLabel, ...(saved ? [saved] : [])]), right);
@@ -88,16 +80,16 @@ export function sessionStatusLines(options: {
       ? 0
       : Math.round((Math.max(0, Math.min(100, percent)) / 100) * 8);
   const bar =
-    percent == null || width < 100
+    percent == null || width < 120
       ? ""
       : theme.fg(contextColor, "█".repeat(filled)) +
         theme.fg("borderMuted", "░".repeat(8 - filled)) +
         " ";
   const contextLabel =
-    width >= 100
+    width >= 80
       ? context
       : percent != null
-        ? `${Math.round(percent)}% context`
+        ? `${Math.round(percent)}% ctx`
         : width >= 55
           ? "context unavailable"
           : "ctx ?";
@@ -109,15 +101,22 @@ export function sessionStatusLines(options: {
           : `${session.pendingMessageCount} queued`,
       )
     : "";
+  const speed = display?.response_speed;
+  const speedLabel = speed
+    ? `TPS: ${speed.tokens_per_second.toFixed(1)} tok/s`
+    : "TPS: —";
   const secondRight = join([
+    theme.fg("thinkingText", "think:" + (display?.thinking_level ?? "?")),
     bar + theme.fg(percent == null ? "muted" : contextColor, contextLabel),
-    ...(queue ? [queue] : []),
+    ...(width >= 60 ? [theme.fg("accent", speedLabel)] : []),
+    ...(queue && width >= 160 ? [queue] : []),
+    stateLabel,
   ]);
-  const secondLeft = join([
-    theme.fg("accent", "◇ " + (model ?? "model unavailable")),
-    ...(session && width >= 100
-      ? [theme.fg("thinkingText", "thinking " + session.thinkingLevel)]
-      : []),
-  ]);
-  return [first, fit(secondLeft, secondRight)];
+  const secondLeft = theme.fg("accent", model);
+  const modelRoom = Math.max(
+    0,
+    width - visibleWidth(secondRight) - visibleWidth(gap),
+  );
+  const second = join([truncateToWidth(secondLeft, modelRoom), secondRight]);
+  return [first, surface(theme, truncateToWidth(second, width), width)];
 }

@@ -64,7 +64,7 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     max_parallel_evaluations: null,
     evaluation_timeout_seconds: null,
   };
-  const config = mergeConfig();
+  const config = mergeConfig({ dashboard_port: 0 });
   await mkdir(join(root, "worker"));
   let baseCommit = "a".repeat(40);
   if (prepareGit) {
@@ -583,8 +583,6 @@ it("rejects a delayed register call after the runner ended instead of restoring 
     actor: f.actor,
     pid: process.pid,
     process_start: start,
-    actual_model: "faux/test",
-    actual_thinking: "off",
   });
   await entered.promise;
   f.store.setSetting(f.runtimeKey, {

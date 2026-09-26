@@ -11,7 +11,7 @@
   research.md
   research_spec.json
   .gitattributes                         # 大文件的 Git LFS 规则
-  .pi/evoresearch.jsonc                   # 可选项目配置（或 evoresearch.json，二选一）
+  .pi/evoresearch/config.jsonc                   # 可选项目配置（或 config.json，二选一）
   evo-baseline-<commit>/                  # 与 baseline 分支同名
     result.json
     run-1/

@@ -65,7 +65,7 @@ export function activeAgents(
   return nodes;
 }
 
-/** Stable identity shared by the delegation and population trees. */
+/** Stable identity shared by the delegation tree and population list. */
 export function workerLabel(id: string): string {
   return "Worker · " + id;
 }

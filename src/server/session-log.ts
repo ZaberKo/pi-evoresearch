@@ -8,6 +8,7 @@ import {
 import type { Store } from "../store/index.js";
 import { fail } from "../util.js";
 import { projectionContextEntries } from "../pi/context-entries.js";
+import { recordedSessionDisplay } from "../pi/session-display.js";
 
 export async function readSessionLog(
   store: Store,
@@ -34,6 +35,7 @@ export async function readSessionLog(
     if (!ref)
       return {
         model: null,
+        display: null,
         entries: [],
         total: 0,
         next_before: null,
@@ -55,6 +57,7 @@ export async function readSessionLog(
   if (!mark)
     return {
       model: null,
+      display: null,
       entries: [],
       total: 0,
       next_before: null,
@@ -102,6 +105,7 @@ export async function readSessionLog(
     fail("Invalid session page cursor");
   const start = Math.max(0, before - 100);
   return {
+    display: recordedSessionDisplay(entries, ref?.leaf_id),
     model: projection.model
       ? projection.model.provider + "/" + projection.model.modelId
       : null,

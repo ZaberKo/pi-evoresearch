@@ -95,42 +95,6 @@ export function duration(ms: number): string {
       ? Math.floor(s / 60) + "m " + (s % 60) + "s"
       : Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m";
 }
-export function sessionText(
-  entries: unknown[],
-): { role: string; text: string; id: string }[] {
-  return entries.flatMap((entry, index) => {
-    if (!entry || typeof entry !== "object") return [];
-    const e = entry as Record<string, unknown>;
-    const m = (
-      e.message && typeof e.message === "object" ? e.message : e
-    ) as Record<string, unknown>;
-    const role =
-      typeof m.role === "string"
-        ? m.role
-        : typeof e.type === "string"
-          ? e.type
-          : "entry";
-    const content = m.content ?? m.summary ?? e.summary;
-    let text = "";
-    if (typeof content === "string") text = content;
-    else if (Array.isArray(content))
-      text = content
-        .map((part) => {
-          if (typeof part === "string") return part;
-          if (!part || typeof part !== "object") return "";
-          const p = part as Record<string, unknown>;
-          if (p.type === "toolCall")
-            return String(p.name) + "\n" + JSON.stringify(p.arguments, null, 2);
-          if (p.type === "thinking" && typeof p.thinking === "string")
-            return "Thinking:\n" + p.thinking;
-          if (p.type === "image") return "[Image attachment]";
-          return typeof p.text === "string" ? p.text : "";
-        })
-        .filter(Boolean)
-        .join("\n");
-    return text ? [{ role, text, id: String(e.id ?? index) }] : [];
-  });
-}
 export function hasSnapshot(value: unknown): value is Snapshot {
   return (
     !!value &&

@@ -27,7 +27,6 @@ import { join, resolve } from "node:path";
 import host, {
   parseArguments,
   ResearchPanel,
-  researchSummary,
 } from "../src/host.js";
 import { ConversationView } from "../src/ui/conversation.js";
 import type { Connection } from "../src/client.js";
@@ -523,7 +522,6 @@ describe("Pi host integration", () => {
     } finally {
       panel.dispose();
     }
-    expect(researchSummary(fixture)).toHaveLength(4);
   });
   it("loads the built package entry using Pi public extension discovery", async () => {
     const root = mkdtempSync(join(tmpdir(), "evo-host-"));

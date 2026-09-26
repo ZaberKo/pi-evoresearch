@@ -14,17 +14,46 @@ afterEach(async () => {
   );
 });
 describe("framework configuration", () => {
-  it("merges individual role/context fields with project overrides taking precedence", () => {
+  it("defaults the dashboard address and independently merges IP/port overrides", () => {
+    expect(mergeConfig().effective).toMatchObject({
+      dashboard_ip: "127.0.0.1",
+      dashboard_port: 40233,
+    });
+    expect(
+      mergeConfig(
+        { dashboard_ip: "::1", dashboard_port: 41000 },
+        { dashboard_port: 0 },
+      ).effective,
+    ).toMatchObject({ dashboard_ip: "::1", dashboard_port: 0 });
+  });
+  it("merges individual role and native compaction fields with project overrides taking precedence", () => {
     const result = mergeConfig(
       {
         llm: { max_concurrent_requests: 3 },
-        roles: { worker: { model: "provider/model", thinking: "high" } },
-        context: { researcher: { summary_tokens: 2000 } },
+        roles: {
+          worker: { model: "provider/model", thinkingLevel: "high" },
+          researcher: {
+            compaction: {
+              reserveTokens: 2000,
+              modelOverrides: {
+                "p/a": { reserveTokens: 3000, keepRecentTokens: 100 },
+                "p/b": { reserveTokens: 4000 },
+              },
+            },
+          },
+        },
       },
       {
         llm: { max_concurrent_requests: 9 },
-        roles: { worker: { thinking: "low" } },
-        context: { researcher: { compact_at: 0.6 } },
+        roles: {
+          worker: { thinkingLevel: "low" },
+          researcher: {
+            compaction: {
+              enabled: false,
+              modelOverrides: { "p/a": { keepRecentTokens: 200 } },
+            },
+          },
+        },
       },
     );
     expect(result.effective.llm.max_concurrent_requests).toBe(9);
@@ -32,13 +61,19 @@ describe("framework configuration", () => {
     expect(result).not.toHaveProperty("research_limit");
     expect(result.effective.roles.worker).toEqual({
       model: "provider/model",
-      thinking: "low",
+      thinkingLevel: "low",
+      inheritance_summary_tokens: 12000,
     });
-    expect(result.effective.context.researcher).toEqual({
-      summary_tokens: 2000,
-      compact_at: 0.6,
-      keep_recent_tokens: 20000,
+    expect(result.effective.roles.researcher.compaction).toEqual({
+      reserveTokens: 2000,
+      enabled: false,
+      modelOverrides: {
+        "p/a": { reserveTokens: 3000, keepRecentTokens: 200 },
+        "p/b": { reserveTokens: 4000 },
+      },
     });
+    expect(result.effective).not.toHaveProperty("context");
+    expect(mergeConfig().effective.roles.researcher.compaction).toBeUndefined();
   });
   it("uses defaults unless a configuration overrides the research limit", () => {
     expect(mergeConfig().effective.llm.max_concurrent_requests).toBe(4);
@@ -49,19 +84,71 @@ describe("framework configuration", () => {
       ).effective.llm.max_concurrent_requests,
     ).toBe(2);
   });
+  it("accepts native zero-token overrides without replacing them with defaults", () => {
+    const compaction = {
+      enabled: false,
+      reserveTokens: 0,
+      keepRecentTokens: 0,
+      modelOverrides: { "p/m": { reserveTokens: 0, keepRecentTokens: 0 } },
+    };
+    expect(
+      mergeConfig({}, { roles: { reviewer: { compaction } } }).effective.roles
+        .reviewer.compaction,
+    ).toEqual(compaction);
+  });
   it.each([
+    "../examples/example_config.jsonc",
+    "../skills/prepare-evoresearch/assets/config.jsonc",
+  ])("validates the distributed configuration template %s", async (file) => {
+    const input = parseConfig(
+      await readFile(new URL(file, import.meta.url), "utf8"),
+    );
+    expect(
+      mergeConfig({}, input).effective.roles.worker.inheritance_summary_tokens,
+    ).toBe(12000);
+  });
+  it.each([
+    { dashboard_ip: "not-an-ip" },
+    { dashboard_ip: "fe80::1%eth0" },
+    { dashboard_ip: "localhost:40233" },
+    { dashboard_port: -1 },
+    { dashboard_port: 65536 },
+    { dashboard_port: 1.5 },
+    { dashboard_port: "40233" },
     { workers: { max_active: 8 } },
     { review: { max_active: 2 } },
     { evaluation: { timeout_seconds: 3600 } },
     { budget: { max_proposals: 9 } },
     { roles: { researcher: { model: "just-model" } } },
-    { roles: { worker: { thinking: "unlimited" } } },
-    { roles: { worker: { thinking: ["low"] } } },
+    { roles: { worker: { thinking: "high" } } },
+    { roles: { worker: { thinkingLevel: "unlimited" } } },
+    { roles: { worker: { thinkingLevel: ["low"] } } },
     { llm: { max_concurrent_requests: 0 } },
     { llm: { max_concurrent_requests: 1.5 } },
     { llm: { max_concurrent_requests: Infinity } },
-    { context: { researcher: { compact_at: 1 } } },
-    { context: { worker_inheritance: { summary_tokens: 0 } } },
+    { context: {} },
+    { roles: { worker: { inheritance_summary_tokens: 0 } } },
+    { roles: { reviewer: { inheritance_summary_tokens: 100 } } },
+    { roles: { researcher: { compaction: { enabled: "yes" } } } },
+    { roles: { worker: { compaction: { reserveTokens: -1 } } } },
+    { roles: { worker: { compaction: { keepRecentTokens: 1.5 } } } },
+    { roles: { worker: { compaction: { keepRecentTokens: Infinity } } } },
+    { roles: { worker: { compaction: { keep_recent_tokens: 100 } } } },
+    {
+      roles: {
+        worker: {
+          compaction: { modelOverrides: { "p/m": { reserveTokens: "100" } } },
+        },
+      },
+    },
+    {
+      roles: {
+        worker: {
+          compaction: { modelOverrides: { "p/m": { enabled: false } } },
+        },
+      },
+    },
+    { roles: { worker: { compaction: { modelOverrides: { invalid: {} } } } } },
     { roles: { verifier: {} } },
   ])("rejects invalid config %j", (value) => {
     expect(() => parseConfig(value)).toThrow();
@@ -71,21 +158,53 @@ describe("framework configuration", () => {
     dirs.push(root);
     const repo = path.join(root, "repo"),
       agent = path.join(root, "agent");
-    await mkdir(path.join(repo, ".pi"), { recursive: true });
+    await mkdir(path.join(repo, ".pi/evoresearch"), { recursive: true });
     await mkdir(path.join(agent, "evoresearch"), { recursive: true });
     await writeFile(
       path.join(agent, "evoresearch/config.json"),
-      JSON.stringify({ llm: { max_concurrent_requests: 6 } }),
+      JSON.stringify({
+        dashboard_ip: "127.0.0.2",
+        dashboard_port: 41000,
+        llm: { max_concurrent_requests: 6 },
+      }),
     );
+    expect((await resolveConfig(repo, agent)).effective).toMatchObject({
+      dashboard_ip: "127.0.0.2",
+      dashboard_port: 41000,
+    });
     await writeFile(
-      path.join(repo, ".pi/evoresearch.json"),
-      JSON.stringify({ roles: { reviewer: { thinking: "high" } } }),
+      path.join(repo, ".pi/evoresearch/config.json"),
+      JSON.stringify({
+        dashboard_port: 0,
+        roles: { reviewer: { thinkingLevel: "high" } },
+      }),
     );
     const resolved = await resolveConfig(repo, agent);
     expect(resolved.sources.map((v) => v.scope)).toEqual(["global", "project"]);
     expect(resolved.sources.every((v) => v.hash.length === 64)).toBe(true);
-    expect(resolved.effective.roles.reviewer.thinking).toBe("high");
+    expect(resolved.effective.roles.reviewer.thinkingLevel).toBe("high");
     expect(resolved.effective.llm.max_concurrent_requests).toBe(6);
+    expect(resolved.effective).toMatchObject({
+      dashboard_ip: "127.0.0.2",
+      dashboard_port: 0,
+    });
+    expect(resolved.sources.map((source) => source.path)).toEqual([
+      path.join(agent, "evoresearch/config.json"),
+      path.join(repo, ".pi/evoresearch/config.json"),
+    ]);
+  });
+  it("uses built-in defaults when neither configuration file exists", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "evoresearch-config-"));
+    dirs.push(root);
+    const resolved = await resolveConfig(
+      path.join(root, "repo"),
+      path.join(root, "agent"),
+    );
+    expect(resolved.sources).toEqual([]);
+    expect(resolved.effective).toMatchObject({
+      dashboard_ip: "127.0.0.1",
+      dashboard_port: 40233,
+    });
   });
   it("reads JSONC comments and trailing commas", () => {
     expect(
@@ -112,16 +231,16 @@ describe("framework configuration", () => {
     dirs.push(root);
     const repo = path.join(root, "repo"),
       agent = path.join(root, "agent");
-    await mkdir(path.join(repo, ".pi"), { recursive: true });
+    await mkdir(path.join(repo, ".pi/evoresearch"), { recursive: true });
     await mkdir(path.join(agent, "evoresearch"), { recursive: true });
     const template = await readFile(
       new URL(
-        "../skills/prepare-evoresearch/assets/evoresearch.config.jsonc",
+        "../skills/prepare-evoresearch/assets/config.jsonc",
         import.meta.url,
       ),
       "utf8",
     );
-    await writeFile(path.join(repo, ".pi/evoresearch.jsonc"), template);
+    await writeFile(path.join(repo, ".pi/evoresearch/config.jsonc"), template);
     const resolved = await resolveConfig(repo, agent);
     expect(resolved.sources.map((v) => v.path.endsWith(".jsonc"))).toEqual([
       true,
@@ -132,16 +251,16 @@ describe("framework configuration", () => {
     });
     expect(resolved.effective.roles.researcher).toEqual({});
     await writeFile(
-      path.join(repo, ".pi/evoresearch.json"),
+      path.join(repo, ".pi/evoresearch/config.json"),
       JSON.stringify({ llm: { max_concurrent_requests: 2 } }),
     );
     await expect(resolveConfig(repo, agent)).rejects.toThrow(/Keep one/);
   });
   it("returns independent mutable values without corrupting defaults", () => {
     const first = mergeConfig();
-    first.effective.context.researcher.summary_tokens = 1;
-    expect(mergeConfig().effective.context.researcher.summary_tokens).toBe(
-      12000,
-    );
+    first.effective.roles.worker.inheritance_summary_tokens = 1;
+    expect(
+      mergeConfig().effective.roles.worker.inheritance_summary_tokens,
+    ).toBe(12000);
   });
 });

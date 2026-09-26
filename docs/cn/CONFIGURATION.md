@@ -11,44 +11,68 @@
 | 文件                                                                          | 用途                                |
 | ----------------------------------------------------------------------------- | ----------------------------------- |
 | `~/.pi/agent/evoresearch/config.json` 或 `config.jsonc`                       | 为每项研究提供用户级默认值          |
-| `<repo>/.pi/evoresearch.json` 或 `.pi/evoresearch.jsonc`                      | 目标项目的覆盖项，repo 来自任务文件 |
+| `<repo>/.pi/evoresearch/config.json` 或 `.pi/evoresearch/config.jsonc`                      | 目标项目的覆盖项，repo 来自任务文件 |
 
-同一位置只保留一个文件。`.jsonc` 可以写 `//`、`/* */` 注释和尾随逗号；`.json` 不能带注释。设置 `PI_CODING_AGENT_DIR` 后，全局文件位于该目录的 `evoresearch/config.jsonc` 或 `config.json`。未知字段会报错。带字段说明的参考文件见 [evoresearch.config.jsonc](../../examples/evoresearch.config.jsonc)。准备项目时，技能会把 `roles` 和 `context` 整段注释掉的一份写到 `.pi/evoresearch.jsonc`。
+同一位置只保留一个文件。`.jsonc` 可以写 `//`、`/* */` 注释和尾随逗号；`.json` 不能带注释。设置 `PI_CODING_AGENT_DIR` 后，全局文件位于该目录的 `evoresearch/config.jsonc` 或 `config.json`。未知字段会报错。带字段说明的参考文件见 [example_config.jsonc](../../examples/example_config.jsonc)。准备项目时，技能会把 `roles` 整段注释掉的一份写到 `.pi/evoresearch/config.jsonc`。
 
 | 配置字段                                             | 内置默认 | 含义                                                            |
 | ---------------------------------------------------- | -------- | --------------------------------------------------------------- |
+| `dashboard_ip` | `127.0.0.1` | Dashboard 监听 IPv4 / IPv6 地址；`0.0.0.0` / `::` 监听所有网卡 |
+| `dashboard_port` | `40233` | 监听端口，`0` 表示由系统分配可用端口 |
 | `llm.max_concurrent_requests`                        | `4`      | 每项研究同时进行的模型响应流数量                                |
 | `llm.request_timeout_seconds`                        | `600`    | 每次请求实际开始后的秒数上限，不含排队                          |
-| `roles.researcher`、`roles.worker`、`roles.reviewer` | `{}`     | 可分别指定 `model` 和 `thinking`                                |
-| `context.researcher.compact_at`                      | `0.7`    | Researcher 上下文占模型窗口的压缩触发比例，必须介于 0 和 1 之间 |
-| `context.researcher.summary_tokens`                  | `12000`  | Researcher 历史摘要预算                                         |
-| `context.researcher.keep_recent_tokens`              | `20000`  | compact 保留近期原文的预算                                      |
-| `context.worker_inheritance.summary_tokens`          | `12000`  | 子 Worker 初次继承父会话时的摘要预算                            |
+| `roles.<role>.model`、`roles.<role>.thinkingLevel` | 不覆盖 | 分别继承研究启动时捕获的 Pi 模型和 thinking |
+| `roles.<role>.compaction` | 不覆盖 | 沿用 Pi 原生字段，覆盖该角色的压缩设置 |
+| `roles.worker.inheritance_summary_tokens` | `12000` | 子 Worker 首次继承父会话时的摘要输出预算 |
 
 项目配置可以提高或降低用户级的并发值。合并后的配置保存在数据库 `config.effective`，来源保存在 `config.sources`。
 
 ## 模型和 thinking 在启动时确定
 
-`model` 与 `thinking` 各自按“角色显式配置 → 启动时冻结的 Pi 默认设置”解析：
+`model` 与 `thinkingLevel` 各自按“角色显式配置 → 启动时冻结的 Pi 默认设置”解析：
 
 - `/evoresearch start` 保存当时宿主 Pi 的模型和 thinking。
 - 没有可用默认模型、且有角色未显式指定模型时，启动报错；不可用的显式模型也会报错。
 
 冻结值存入 `config.pi_model_defaults`。整个框架配置也在新建 Research 时保存为固定快照；之后的 `/model`、thinking 切换、pause/resume、refresh 和加载旧进度都不重新读取或修改这份配置。
 
-模型名使用 Pi 可用的 `provider/model`。thinking 可选 `off/minimal/low/medium/high/xhigh/max`。凭据沿用 Pi 的 `auth.json`、`models.json`、环境变量和可发现插件 provider，不复制密钥进研究配置或数据库。
+模型名使用 Pi 可用的 `provider/model`。`thinkingLevel` 可选 `off/minimal/low/medium/high/xhigh/max`。凭据沿用 Pi 的 `auth.json`、`models.json`、环境变量和可发现插件 provider，不复制密钥进研究配置或数据库。
 
 实际角色会话记录最终采用的模型；Research 顶层没有另一份 role_models。普通 Subagent 按 nicobailon/pi-subagents 的调用参数、Agent 定义和配置选择模型；未覆盖时使用调用角色的模型。内置助手可能设置自己的 thinking，不能据“模型相同”推断 thinking 也与父角色相同。专用 research-explorer 不固定模型或 thinking。
 
 Shell 的 `shellPath`、`shellCommandPrefix` 属于 Pi 自身的 `settings.json`，不属于这里冻结的框架配置。文件位置及执行行为见[后台 Shell 配置](BACKGROUND.md#shell-配置和环境)。
 
-## 上下文参数作用于哪里
+## 按角色覆盖 Pi 压缩设置
 
-Researcher 的自动阈值压缩、手动 `/compact` 和溢出压缩共用定制机制。compact 总结较早内容并保留近期对话；refresh 总结全部可用旧上下文，不继承原文尾部。两者使用同一 summary 构建机制。
+三个角色分别支持 `roles.<role>.compaction`，字段与 Pi 原生设置一致。省略或 `{}` 表示继承 Pi 的 `~/.pi/agent/settings.json` 和项目 `.pi/settings.json`；不是重新应用框架默认值。Pi 未配置时的默认值为 `enabled: true`、`reserveTokens: 16384`、`keepRecentTokens: 20000`。
 
-Reviewer **仅初始化继承时**借用 Researcher 的摘要和近期原文预算，以保留派发指令及其完整工具结果；后续压缩使用普通 Pi 机制。Worker **仅首次继承父 Worker 时**使用 `worker_inheritance`；后续也使用普通 Pi 压缩。
+```jsonc
+{
+  "roles": {
+    "researcher": {
+      "compaction": {
+        "reserveTokens": 32768,
+        "keepRecentTokens": 20000
+      }
+    },
+    "worker": {
+      "compaction": {},
+      "inheritance_summary_tokens": 12000
+    },
+    "reviewer": { "compaction": {} }
+  }
+}
+```
 
-预算按实际模型窗口和输出空间收缩，不等于无条件生成或保留指定数量的 token。不同角色具体加载什么文件、事实和消息，见[上下文设计](CONTEXT.md)。
+框架全局和项目配置先按角色、字段合并。创建角色时，再将其覆盖项合并到该角色内存中的 Pi 项目设置，保留未覆盖的字段，不写回磁盘。解析优先级沿用 Pi；如果继承的 Pi 配置已有模型专属预算，它仍优先于普通预算。
+
+`enabled` 必须为布尔值；`reserveTokens`、`keepRecentTokens` 与模型专属的两个 token 字段接受非负安全整数。Worker 的 `inheritance_summary_tokens` 必须为正安全整数，只允许设置在 Worker 上。`enabled: false` 仅关闭自动压缩，不跳过初始化摘要、显式 compact 或 refresh。若需要自定义摘要时 `reserveTokens` 太小而无法分配任何输出 token，则明确报错。
+
+Researcher 的自动、手动和溢出压缩仍生成研究专用摘要，compact 保留近期原文、refresh 不继承尾部。其摘要输出预算采用 Pi 普通历史摘要的 `floor(reserveTokens × 0.8)` 规则。Reviewer 初始化采用 Reviewer 自己解析后的同一预算规则及 `keepRecentTokens`，完整派发批次优先于近期长度目标；后续采用原生 Pi compact。Worker 首次继承用 `inheritance_summary_tokens`，不保留父对话尾部；从 baseline 开始不生成继承摘要。
+
+专用摘要输出还受实际模型输出上限和可用窗口约束，不能保证写满预算；程序追加的文件引用及在途 Worker 信息不计入模型生成预算。完整工具交互和窗口校验仍保留。具体上下文构成见[上下文设计](CONTEXT.md)。
+
+框架只冻结角色覆盖项；未覆盖的 Pi 设置在各角色会话创建时读取，当前会话使用自己的内存副本。这与启动时冻结的模型/thinking 默认值不同。
 
 ## 三种容量限制
 
@@ -81,3 +105,18 @@ LLMScheduler 覆盖三个角色、摘要请求和 pi-subagents 经受管理 Pi p
 更新任务限制时，启动原文保持不变，当前限制及其变更来源另存数据库。`resume` 不清零已用预算。配置和存储字段见[数据库设计](DATABASE.md)，命令语义见[人工命令](COMMANDS.md)。
 
 实现入口：[config/index.ts](../../src/config/index.ts)、[llm/index.ts](../../src/llm/index.ts)、[pi/context.ts](../../src/pi/context.ts)。
+
+## Dashboard 地址
+
+`dashboard_ip` 和 `dashboard_port` 都可以省略，默认使用 `127.0.0.1:40233`。
+
+例如 `.pi/evoresearch/config.json`：
+
+```json
+{
+  "dashboard_ip": "127.0.0.1",
+  "dashboard_port": 40233
+}
+```
+
+配置随研究创建时保存，运行中不重载。停止后的只读 Dashboard 使用该研究保存的地址设置；重新启动同一项目会关闭其旧的只读查看服务，释放端口。固定端口已被其他进程或项目占用时，启动报错，不悄悄换端口；可为其他项目设置不同端口，或使用 `0`。监听所有网卡时，打开链接仍使用本机回环地址；从其他设备访问时改为该主机的局域网 IP，并保留原始认证 fragment。Host、Origin 和 token 校验仍然生效。

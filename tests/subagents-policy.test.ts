@@ -117,7 +117,7 @@ async function fixture() {
     bindRuntime(scope, { providers: [fake.provider], queryTools: [] }),
   );
   const config = mergeConfig().effective;
-  config.roles.worker = { model: "faux/test", thinking: "off" };
+  config.roles.worker = { model: "faux/test", thinkingLevel: "off" };
   let ctx: ExtensionContext | undefined;
   let manager:
     | import("@earendil-works/pi-coding-agent").SessionManager

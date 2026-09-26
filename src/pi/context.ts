@@ -203,6 +203,10 @@ export async function protectedSummary(
   summarize: Summarize,
   facts?: FactsSource,
 ): Promise<string> {
+  if (!Number.isSafeInteger(request.maxTokens) || request.maxTokens < 1)
+    throw new Error(
+      "Summary output budget is empty. Increase this role's compaction.reserveTokens (or Worker inheritance_summary_tokens) before retrying.",
+    );
   const text = await summarize(request);
   if (!text.trim()) throw new Error("Compaction returned an empty summary.");
   const exact = await factsText(facts);

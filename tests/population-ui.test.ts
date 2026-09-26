@@ -51,8 +51,7 @@ function fixture(count = 80) {
   } as unknown as Snapshot;
   return {
     snapshot,
-    rows: snapshot.workers.map((worker) => ({ worker, depth: 0 })),
-    collapsed: new Set<string>(),
+    rows: snapshot.workers,
     index: 0,
     width: 120,
     height: 25,
@@ -61,6 +60,23 @@ function fixture(count = 80) {
 }
 
 describe("population metric inspector", () => {
+  it("labels the baseline commit, keeps inherited Workers flat, and starts assignments on a new line", () => {
+    const options = { ...fixture(3), width: 160, height: 70, listScroll: 0 };
+    options.rows[1]!.parent_worker_id = options.rows[0]!.worker_id;
+    options.rows[2]!.parent_worker_id = options.rows[1]!.worker_id;
+    const view = populationView(options);
+    const left = view.lines.map((line) => line.split(" │ ")[0]!);
+    const headers = left.filter((line) => line.includes("Worker ·"));
+    expect(headers.map((line) => line.indexOf("Worker ·"))).toEqual([2, 2, 2]);
+    expect(left.join("\n")).not.toMatch(/[├└⊞]/);
+    expect(left.join("\n")).toContain("Baseline · commit aaaaaaaaaaaa");
+    const right = view.lines.map((line) =>
+      (line.split(" │ ")[1] ?? "").trimEnd(),
+    );
+    const assignment = right.findIndex((line) => line === "Assignment:");
+    expect(assignment).toBeGreaterThan(0);
+    expect(right[assignment + 1]).toBe("Implementation 0");
+  });
   it.each([44, 120])(
     "keeps fixed full-height panes for both short and overflowing content at width %i",
     (width) => {
@@ -76,8 +92,13 @@ describe("population metric inspector", () => {
       expect(long.regions).toEqual(short.regions);
       for (const view of [short, long]) {
         for (const [name, region] of Object.entries(view.regions)) {
+          expect(view.lines[region.y + 1]).toContain("─".repeat(region.width));
+          const body =
+            view.contentRegions[name as keyof typeof view.contentRegions];
+          expect(body.y).toBe(region.y + 2);
+          expect(body.height).toBe(region.height - 3);
           expect(view.lines[region.y + region.height - 1]).toContain(
-            name === "tree" ? "Tree " : "Details ",
+            name === "list" ? "List " : "Details ",
           );
         }
         if (width >= 110)
@@ -85,29 +106,29 @@ describe("population metric inspector", () => {
       }
     },
   );
-  it("wraps long tree descriptions and summaries, and scrolls them without losing selection or detail position", () => {
+  it("wraps long list descriptions and summaries, and scrolls them without losing selection or detail position", () => {
     const options = { ...fixture(2), height: 12, index: 0, scroll: 4 };
-    options.rows[0]!.worker.description =
+    options.rows[0]!.description =
       "Long description ".repeat(60) + "LAST_DESCRIPTION_WORD";
     options.snapshot.task.primary.push({
       key: "last_primary_metric_with_long_name",
       direction: "min",
       description: "",
     });
-    const first = populationView({ ...options, treeScroll: 0 });
-    let treeText = "";
-    for (let treeScroll = 0; treeScroll < 70; treeScroll += 8) {
-      const view = populationView({ ...options, treeScroll });
+    const first = populationView({ ...options, listScroll: 0 });
+    let listText = "";
+    for (let listScroll = 0; listScroll < 70; listScroll += 8) {
+      const view = populationView({ ...options, listScroll });
       expect(view.scroll).toBe(first.scroll);
       expect(view.lines[0]).toContain("Workers 1/2");
-      treeText += view.lines.map((line) => line.split(" │ ")[0]).join("\n");
+      listText += view.lines.map((line) => line.split(" │ ")[0]).join("\n");
     }
-    expect(treeText).toContain("LAST_DESCRIPTION_WORD");
-    expect(treeText.replace(/\s+/g, "")).toContain(
+    expect(listText).toContain("LAST_DESCRIPTION_WORD");
+    expect(listText.replace(/\s+/g, "")).toContain(
       "last_primary_metric_with_long_name",
     );
     const selected = populationView({ ...options, index: 1 });
-    expect(selected.treeItems.some((item) => item.index === 1)).toBe(true);
+    expect(selected.listItems.some((item) => item.index === 1)).toBe(true);
   });
   it.each([44, 120])(
     "shows the baseline with all measurements before any Workers at width %i",
@@ -153,11 +174,11 @@ describe("population metric inspector", () => {
     },
   );
 
-  it("scrolls long structured observations without moving the tree selection or losing later values", () => {
+  it("scrolls long structured observations without moving the list selection or losing later values", () => {
     const options = fixture();
     options.index = 70;
     options.height = 14;
-    const worker = options.rows[70]!.worker;
+    const worker = options.rows[70]!;
     worker.result!.auxiliary.notes = Array.from({ length: 40 }, (_, i) => ({
       sample: "样本" + i,
       message: "Observation " + i,

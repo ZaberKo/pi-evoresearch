@@ -79,7 +79,7 @@ function research(
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
-    config: mergeConfig(),
+    config: mergeConfig({ dashboard_port: 0 }),
     ...researchFixtureDocuments({
       spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),
@@ -226,8 +226,6 @@ it("registers embedded sessions by the owned nonce and host identity instead of 
     },
     pid: process.pid,
     process_start: await processIdentity(process.pid),
-    actual_model: null,
-    actual_thinking: null,
   };
   await expect(
     f.internal.dispatch("register", "register", args),
@@ -1079,13 +1077,14 @@ it.each(["refresh", "reload", "retry"] as const)(
       actor: { role: "researcher", token: options.token, nonce: options.nonce },
       pid: process.pid,
       process_start: await processIdentity(process.pid),
-      actual_model: null,
-      actual_thinking: null,
       session_id: "new-session",
       context_request_id: "transition",
     };
     await f.internal.dispatch("ready", "register", args);
     await f.internal.dispatch("ready-again", "register", args);
+    expect(
+      f.store.db.prepare("SELECT key FROM settings WHERE key GLOB 'model:*'").all(),
+    ).toEqual([]);
     expect(f.store.getResearch(f.s.research_id).researcher_refresh_count).toBe(
       kind === "refresh" ? 1 : 0,
     );

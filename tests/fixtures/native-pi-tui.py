@@ -11,13 +11,37 @@ import subprocess
 import sys
 import termios
 import time
+import shlex
+import uuid
 
-node, cli, extension, project, trace, mode = sys.argv[1:]
+node, cli, extension, project, trace, mode, host = sys.argv[1:]
+tmux_socket = "evo-ui-" + uuid.uuid4().hex[:16]
+tmux_result = {}
+command = [node, cli, "--offline", "--tui-mode", mode, "-e", extension]
+env = dict(os.environ)
+if host == "tmux":
+    config = os.path.join(os.path.dirname(trace), "tmux-test.conf")
+    with open(config, "w") as file:
+        file.write('set -g status off\nset -g mouse on\nset -s escape-time 10\nset -s extended-keys on\n'
+                   'set -g default-terminal tmux-256color\nset -s set-clipboard on\n'
+                   'set -as terminal-features ",xterm-256color:RGB:clipboard"\n')
+    command = ["tmux", "-L", tmux_socket, "-f", config, "new-session", "-s", "test", shlex.join(command)]
+    env.pop("TMUX", None)
+    # Exercise Pi's OSC 52 path, without writing to the machine's desktop clipboard.
+    env.update(SSH_CONNECTION="test", DISPLAY="", WAYLAND_DISPLAY="")
+
+def tmux(*args):
+    return subprocess.check_output(["tmux", "-L", tmux_socket, *args], text=True).strip()
+
+def mouse_flags():
+    return tmux("display-message", "-p", "#{mouse_standard_flag}:#{mouse_button_flag}:#{mouse_all_flag}:#{mouse_sgr_flag}")
+
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 140, 0, 0))
 child = subprocess.Popen(
-    [node, cli, "--offline", "--tui-mode", mode, "-e", extension], cwd=project,
+    command, cwd=project, env=env,
     stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+    preexec_fn=lambda: fcntl.ioctl(slave, termios.TIOCSCTTY, 0),
 )
 os.close(slave)
 output = ""
@@ -59,6 +83,7 @@ try:
     wait(lambda: "USER-PLUGIN-WIDGET" in ansi.sub("", output))
     send("/outside\r")
     wait(lambda: len(events()) == 1)
+    original_mouse = mouse_flags() if host == "tmux" else None
     send("/evoresearch start\r")
     wait(lambda: "[1 Agents]" in ansi.sub("", output))
     wait(lambda: "Researcher failed" in ansi.sub("", output))
@@ -67,6 +92,30 @@ try:
     send("\x1b[<0;20;2M\x1b[<0;20;2m")
     wait(lambda: "[2 Population]" in ansi.sub("", output[mark:]))
     wait(lambda: "Baseline" in ansi.sub("", output[mark:]))
+    if host == "tmux":
+        # Find the actual content row: error notices may occupy multiple header rows.
+        screen = tmux("capture-pane", "-p").splitlines()
+        y = next(i + 1 for i, line in enumerate(screen) if "Baseline · commit" in line)
+        send(f"\x1b[<0;3;{y}M\x1b[<32;101;{y}M\x1b[<0;101;{y}m")
+        def copied():
+            result = subprocess.run(["tmux", "-L", tmux_socket, "show-buffer"], capture_output=True, text=True)
+            return "Baseline · commit" in result.stdout and "│" not in result.stdout
+        wait(copied)
+        tmux_result["clipboard"] = True
+        # Resize the outer terminal; tmux must give Pi its pane's new dimensions.
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 90, 0, 0))
+        wait(lambda: tmux("display-message", "-p", "#{pane_width}x#{pane_height}") == "90x24")
+        wait(lambda: "Details ·" in tmux("capture-pane", "-p") and "│" not in tmux("capture-pane", "-p"))
+        tmux_result["resized"] = True
+        screen = tmux("capture-pane", "-p")
+        old_range = re.search(r"Details \d+–\d+/\d+", screen).group()
+        detail_y = next(i + 3 for i, line in enumerate(screen.splitlines()) if "Details ·" in line)
+        send(f"\x1b[<65;5;{detail_y}M")
+        wait(lambda: old_range not in tmux("capture-pane", "-p"))
+        assert tmux("display-message", "-p", "#{pane_in_mode}") == "0", "Wheel entered tmux copy mode"
+        tmux_result["wheel"] = True
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 140, 0, 0))
+        wait(lambda: "│" in tmux("capture-pane", "-p"))
     mark = len(output)
     send("3")
     wait(lambda: "[3 Settings]" in ansi.sub("", output[mark:]))
@@ -104,6 +153,9 @@ try:
         pump()
     send("/outside\r")
     wait(lambda: len(events()) == 2)
+    if host == "tmux":
+        assert mouse_flags() == original_mouse, (original_mouse, mouse_flags())
+        tmux_result["mouse_restored"] = True
     send("/evoresearch stop\r")
     wait(lambda: "Research stopped;" in ansi.sub("", output))
     send("/evoresearch view\r")
@@ -123,12 +175,17 @@ try:
         pump()
     send("/outside\r")
     wait(lambda: len(events()) == 3)
-    print(json.dumps({"events": events(), "population": True, "researcher": True}))
+    print(json.dumps({"events": events(), "population": True, "researcher": True, "tmux": tmux_result}))
 except Exception:
     sys.stderr.write(ansi.sub("", output)[-18000:])
     raise
 finally:
-    os.killpg(child.pid, signal.SIGTERM)
+    if host == "tmux":
+        subprocess.run(["tmux", "-L", tmux_socket, "kill-server"], capture_output=True)
+    try:
+        os.killpg(child.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
     try:
         child.wait(timeout=3)
     except subprocess.TimeoutExpired:

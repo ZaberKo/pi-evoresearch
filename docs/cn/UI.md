@@ -6,17 +6,19 @@
 
 ## TUI 页面结构
 
-默认的 Agents 页呈现当前角色委派树：Researcher 为根，未结束的 Worker 为子节点；Worker 状态为 reviewing 时，在其下显示 Reviewer。这与 Population 的代码继承树不同，完成或失败的 Worker 只保留在 Population 中。树选中项按稳定的 Agent 标识保持，节点结束时移出树；已经打开的会话继续保留供阅读。 Population 和 Agents 均以 `Worker · ID` 标明角色身份，状态与身份同一行，提案说明独立换行；描述行也属于该 Worker 的鼠标选择区域。
+默认的 Agents 页呈现当前角色委派树：Researcher 为根，未结束的 Worker 为子节点；Worker 状态为 reviewing 时，在其下显示 Reviewer。所有 Worker 同层显示，不按代码继承关系嵌套；完成或失败的 Worker 只保留在 Population 中。树选中项按稳定的 Agent 标识保持，节点结束时移出树；已经打开的会话继续保留供阅读。 Population 和 Agents 均以 `Worker · ID` 标明角色身份，状态与身份同一行，提案说明独立换行；描述行也属于该 Worker 的鼠标选择区域。
 
 Enter 或鼠标点击 Agent 打开全屏会话，Esc 返回原页面。Population 也可打开历史 Worker 和审查会话，因此不再设置独立 Worker、Reviewer、Activity 或 Inbox 页。会话继续复用 Pi 的流式消息、工具自定义渲染和 widget，pi-subagents 的信息在所属会话中显示。 工具未提供 `renderCall` 时，面板补充工具名与格式化 JSON 参数；长参数可展开，结果仍用 Pi 原生预览与折叠，不改写发送给模型的工具结果。
 
 Settings 按当前任务限制、启动时 Pi 默认模型、角色覆盖、模型并发、上下文设置和配置来源分组，只读展示。颜色来自当前 Pi 主题，选中项和运行状态用强调色，等待用 warning，完成用 success，失败用 error；状态文字同时保留。
 
-## 演化树
+## Population 与代码继承
 
-根节点是已测 baseline；其他节点各对应一个 Worker。连线按 `parent_worker_id` 表示代码继承，null 连向 baseline。Researcher 的派发、Reviewer 和 Subagent 调用不形成代码父代。
+TUI Population 将 baseline 和全部 Worker 平铺显示，Worker 按创建时间排序，不提供后代折叠。Baseline 后的 `commit` 是基线代码的 Git 提交哈希缩写，详情显示完整值。
 
-树深表示继承次数，不表示执行时间；同层 Worker 不必一起完成。Worker 修复或增加 run 不新增节点。界面提供搜索、折叠、状态筛选和详情；选择一个节点不会改变 Researcher 的派发策略。
+代码继承树只在 Dashboard 展示：根节点是已测 baseline；其他节点各对应一个 Worker。连线按 `parent_worker_id` 表示代码继承，null 连向 baseline。Researcher 的派发、Reviewer 和 Subagent 调用不形成代码父代。
+
+树深表示继承次数，不表示执行时间；同层 Worker 不必一起完成。Worker 修复或增加 run 不新增节点。Dashboard 提供搜索、折叠、状态筛选和详情；选择一个节点不会改变 Researcher 的派发策略。
 
 Worker 状态与结果优劣分开：审查反馈供 Worker 判断和修复，completed 表示结果已正式接受。未完成结果不参加排名；baseline 参与比较但不增加已完成 Worker 数。分数变差仍可完成并作为父代。
 
@@ -24,16 +26,38 @@ Worker 状态与结果优劣分开：审查反馈供 Worker 判断和修复，co
 
 ## 指标展示
 
-TUI Population 使用两个独立滚动的面板：宽窗口左右排列，占满页面可用高度；窄窗口按固定 40%/60% 的比例上下排列。分隔位置和面板高度仅由终端尺寸决定，不随内容长度变化。栏头、行数提示固定，内容不足时在栏内补空白；长列表摘要换行，不截断。鼠标滚轮滚动指针所在栏，点击切换焦点；Tab 切换栏，PgUp/PgDn 和 Ctrl+Home/End 操作焦点栏，↑/↓ 在树中选择、在详情中滚动。详情先列 Primary objectives 及 min/max，再列 Auxiliary observables（声明了方向的数值观测同样标注）。文本换行、JSON 缩进；零、false 和 null 保留实际含义，缺失值表示未测量。列表摘要可能舍入并标 `≈`，详情使用完整值。
+TUI Population 使用两个独立滚动的面板：宽窗口左右排列，占满页面可用高度；窄窗口按固定 40%/60% 的比例上下排列。分隔位置和面板高度仅由终端尺寸决定，不随内容长度变化。栏头、分隔线和行数提示固定，内容不足时在栏内补空白；长列表摘要换行，不截断。鼠标滚轮滚动指针所在栏，点击切换焦点；Tab 切换栏，PgUp/PgDn 和 Ctrl+Home/End 操作焦点栏，↑/↓ 在列表中选择、在详情中滚动。详情先列 Primary objectives 及 ↑ maximize / ↓ minimize，再列 Auxiliary observables（声明了方向的数值观测同样标注）。文本换行、JSON 缩进；零、false 和 null 保留实际含义，缺失值表示未测量。列表摘要可能舍入并标 `≈`，详情使用完整值。
 
 Dashboard 的 Baseline 与 Worker 详情均用 `↑ maximize / ↓ minimize` 表示主目标及已声明方向的辅助指标，未声明方向时不推断。
 
-Dashboard 侧栏有五页：Population（代码继承树与证据）、Results（指标比较）、Activity（执行与审查记录）、Researcher（对话与通知）、Settings（配置）。Inbox 不再独占一页，通知记录在 Researcher 页折叠展示，显示 pending 数量；展开不会替 Researcher 确认消息。Activity 上方显示运行中的 Worker，下方并列实验执行与审查历史。Implementation reviews 是当前打开的 Research 内各 Worker 的审查，不是多次 start 的研究列表。
+Dashboard 侧栏依次为 **Agents → Population → Results → Activity → Settings**，默认进入 Agents。完整研究 Markdown 和运行统计只放在 Agents，其他页直接显示各自内容。已送达的通知直接显示在 Researcher 原生会话中，不再另列 Notification history。尚未送达的消息显示在对话末尾，以 Pending delivery 标明它们尚未进入上下文；查看网页不会确认或消费通知。压缩掉的原文可切换 Session history 查看。
+
+Agents 使用与 Population 相同的 React Flow 画板，支持缩放、平移和缩略图。默认显示当前委派：Researcher → 未结束的 Worker → 正在审查的 Reviewer；Worker 同层排列，不按代码继承关系嵌套。勾选 **Show saved Agents** 可加入已结束的 Worker 和审查节点。节点结构变化时重新适配画板视野，普通状态或消息更新不重置视野。
+
+点击节点在侧边打开会话，默认查看 **Retained context**，可切换 **Session history** 并分页。前者是 Pi 压缩后保留的消息，后者包含压缩前的原生会话记录；都不代表逐次 API 请求的完整输入。只有 Researcher 提供输入和 compact；停止、历史查询、断线等只读条件下输入和发送控件置灰，草稿保留。Worker、Reviewer 只读；Reviewer 可按审查时间切换会话，并展开相应反馈。
+
+Population 详情保留 Metrics、Assignment、Report、Result、Runs；不再放 Diff、Review、Session 页签。**View Worker conversation** 跳到 Agents 打开该 Worker，**View Reviewer history** 打开其审查记录；即使 Worker 已结束，也会把所选历史分支临时加入画板。关闭会话后恢复当前委派显示。代码继承关系只在 Population 的演化树展示。
+
+Activity 集中展示当前 Research 的 Worker 执行、实验和审查记录，审查条目链接到 Agents 的对应 Reviewer。Implementation reviews 不是多次 start 的研究列表。
+
+### 页面地址
+
+使用 React Router 的浏览器路由：`/agents`、`/population`、`/results`、`/activity`、`/settings`。根地址跳到 Agents。打开会话使用 `/agents?agent=<target>`（Researcher 为 `researcher`，Worker 为 ID，Reviewer 为 `reviewer:<worker-id>`，具体审查为 `review:<review-id>`）；打开候选详情使用 `/population?worker=<worker-id>`，baseline 使用 `worker=baseline`。浏览器前进、后退与刷新保留这些选择。认证 fragment 交换成 cookie 后移除，不写入后续页面地址。
+
+### 记录历史的范围
+
+底部不再常驻 Event 进度条，也不自动播放事件。Activity 的 **Recorded history** 折叠区保留事件序号、前后步进和滑块，用于查看各次数据库变更后的状态；选择历史状态后，全局显示只读提示，可通过 **Return to current state** 回到当前状态。
+
+事件能重建 Research、Worker、审查、实验与通知的持久化状态。会话和日志依据已记录的文件水位读取，报告和结果依赖已提交的证据；文件仍需可读。LLM 实时占用、实验等待队列、尚未落盘的输出及每次请求临时变换的模型上下文都不在完整回放范围内。因此这里是“记录历史”，不是完整运行现场重放。
+
+结果图的 SVG 宽度通过 ResizeObserver 与容器同步，字体保持 12px，不随大屏整体放大；平行坐标轴多时横向滚动。
 
 Results 顶部只有一处 **Chart metrics**，控制下面所有趋势图、前沿图和平行坐标。允许混选主目标与数值 auxiliary，默认全部 primary。顺序按规范中的 primary、auxiliary 排列，不按点击先后；空选时显示提示。
 
-- **Progress**：每个选中指标一张图，宽屏两列、窄屏一列；只选一个时占满一行。显示实际结果点；声明 min/max 的指标还显示历史最好值阶梯线，未声明方向的观测只连接实际测量点。横轴可切换经过时间和有效完成 Worker 数，baseline 位于 0；缺失辅助测量不会改变其他结果的完成序号。
-- **Best measured candidates**：取勾选列表中前两个指标画二维散点。两者均声明方向时，连接这两个指标下的非支配结果；这是“展示指标的前沿”，不是研究的正式 PF。连线只是视觉引导，不代表额外实测方案。只选一个时显示单轴结果；没有方向时不推断优劣；没有配对测量时提示无数据。超过两个指标仍只显示前两个，不提供三维图。
+指标标题、坐标轴标签和悬浮卡片统一用薄荷绿表示 primary、紫色表示 auxiliary，并用 ↑ / ↓ 标明已声明的优化方向；未声明方向不加箭头。趋势线沿用指标类别颜色，前沿散点的颜色仍表示是否属于展示前沿。悬浮卡片每行一个指标，名称与数值左右排列，长数值显示简写、悬停数值可读完整值。鼠标点击数据点不增加动画或固定选中效果；卡片出现时淡入，详情按钮负责进入 Population。
+
+- **Progress**：每个选中指标一张图，宽屏两列、窄屏一列；宽屏只选一个时也保持半宽。显示实际结果点；声明 min/max 的指标还显示历史最好值阶梯线，未声明方向的观测只连接实际测量点。横轴可切换经过时间和有效完成 Worker 数，baseline 位于 0；缺失辅助测量不会改变其他结果的完成序号。
+- **Best measured candidates**：取勾选列表中前两个指标画二维散点。两者均声明方向时，连接这两个指标下的非支配结果；这是“展示指标的前沿”，不是研究的正式 PF。连线只是视觉引导，不代表额外实测方案。只选一个时显示单轴结果；没有方向时不推断优劣；没有配对测量时提示无数据。超过两个指标仍只显示前两个，不提供三维图。各点大小相同，薄荷绿表示展示前沿，灰蓝表示其他候选。坐标轴展示实测范围刻度，等值范围只标中心值。鼠标悬停结果点或 PF 列表、键盘聚焦时显示浮动简介卡片，包含提案、状态和所选指标；移入卡片可点击详情按钮进入 Population，触屏点击也可打开卡片。不使用模态弹窗。
 - **平行坐标与正式 PF 列表**：成员始终按全部 primary 计算，勾选只改变显示字段，不改变研究排名。
 - **雷达图**：在 baseline / Worker 详情中独立选择至少三个指标。baseline 固定在由内向外第二圈，即半径 50%；相对 baseline 更好向外、更差向内。不显示范围数值标签，悬停点可读实际值。
 
@@ -47,7 +71,7 @@ Results 顶部只有一处 **Chart metrics**，控制下面所有趋势图、前
 
 研究显示名取任务 YAML 的 `title`，省略时使用文件名。Worker 列表使用 `launch_worker` 单独提交的 `description`；程序不解析 Markdown 标题或 Goal 来生成这些名称。
 
-Dashboard 的 Research instructions 展示完整研究 Markdown；assignment、Worker 报告和审查反馈也以文档阅读。网页通过 `react-markdown` 和 `remark-gfm` 渲染标题、列表、表格和代码块，不把正文拆成一组由关键词推断的字段。
+Dashboard 的 Research instructions 展示完整研究 Markdown；assignment、Worker 报告和审查反馈也以文档阅读。网页通过 `react-markdown` 和 `remark-gfm` 渲染标题、列表、表格和代码块；`remark-frontmatter` 将 YAML 前置内容作为代码块完整显示，代码块和行内代码统一使用深色样式，不把正文拆成一组由关键词推断的字段。
 
 Agent 查询工具另有目的：列表只返回 ID、description 和 result；单个 Worker 详情提供 assignment/report 路径，Agent 按需读取全文。数据库中保留 Markdown 全文，与工具只返回路径并不矛盾。详见[工具参考](TOOLS.md)。
 
@@ -55,23 +79,48 @@ Agent 查询工具另有目的：列表只返回 ID、description 和 result；�
 
 交互式 `/evoresearch start` 读取当前目录的 `research.md`，成功后选定这项 Research，并直接打开 Agents 页面。面板通过 Pi 的 `ctx.ui.custom` 全终端覆盖层打开，各页占满终端，复用 Pi 的 CustomEditor、消息与工具输出组件、ScrollView 和 VStack，没有嵌套一套 InteractiveMode。ScrollView 负责滚动边界和跟随状态；VStack 负责固定区域的拼装与补齐。普通模式的 custom overlay 只接收宽度，因此保留一层显式高度适配，让两种宿主模式使用相同逻辑。窗口缩小时优先保留输入、状态栏及至少一行正文。Esc 依次关闭补全、退出输入或筛选、退出会话，最后从顶层页面返回宿主 Pi；研究继续运行。之后用 `/evoresearch view` 或 `/evoresearch` 再次进入。
 
-Researcher 会话默认浏览，输入框置灰；按 Enter、Ctrl+N 或点击输入框启用编辑，发送消息使用原生 `AgentSession.prompt()`，保留 input hook、skill/模板展开、已加载插件命令、文件补全及 queue/steer。编辑状态下 Enter 在忙时使用 steer，空闲时正常开始对话；follow-up 快捷键在忙时排队。面板实现多角色页面、演化树和导航；`/evoresearch pause`、`resume`、`stop` 等管理命令在宿主 Pi 输入框执行，未适配的 Pi 内置命令同样回宿主执行。
+Researcher 会话默认浏览，输入框置灰；按 Enter、Ctrl+N 或点击输入框启用编辑，发送消息使用原生 `AgentSession.prompt()`，保留 input hook、skill/模板展开、已加载插件命令、文件补全及 queue/steer。编辑状态下 Enter 在忙时使用 steer，空闲时正常开始对话；follow-up 快捷键在忙时排队。面板实现多角色页面、Population 列表和导航；`/evoresearch pause`、`resume`、`stop` 等管理命令在宿主 Pi 输入框执行，未适配的 Pi 内置命令同样回宿主执行。
 
-输入时 Pi 的配置按键与已加载 Researcher 插件快捷键优先；只读页和浏览状态由面板导航。关闭面板恢复宿主，不改写全局快捷键。选中角色可使用临时 UI 叠层、widget 和插件状态文字。角色页参考 powerline 的分段方式提供固定两行状态栏：第一行将角色标签与运行状态、输入模式、跟随状态分组，第二行展示模型和资源信息；宽窗口带上下文用量条，70% 起用 warning、90% 起用 error 色。窄窗口优先保留运行状态和输入模式，缩短上下文读数并隐藏 thinking 等次要文字。使用 Pi 当前主题的前景和底色，兼容深色与浅色主题，不要求 Nerd Font。显示内容包括：角色及状态、INPUT/BROWSE/READ ONLY、跟随或浏览历史、模型、thinking、上下文估算及排队消息数。实时值取所选角色的 AgentSession；历史页按会话分支和历史水位独立读取已保存的模型，不随 history/context 切换或分页改变；无法获知的实时上下文用量显示 unavailable，不用宿主模型或 Research 配置默认值冒充实际值。状态行始终限制在终端宽度内，避免挤占整个会话区域。
+输入时 Pi 的配置按键与已加载 Researcher 插件快捷键优先；只读页和浏览状态由面板导航。关闭面板恢复宿主，不改写全局快捷键。选中角色可使用临时 UI 叠层、widget 和插件状态文字。
 
-页签、Agents 选中行、Population 选中节点和焦点栏头统一使用主题底色；Settings 的分组标题使用同一套表面样式。运行、完成、等待和停止分别辅以 `●`、`✓`、`◷`、`○` 标记，失败用 `!`，状态文字仍然保留。图标均为常见 Unicode 字符，不依赖 emoji 或 Powerline 私用字体字形。
+角色页使用固定两行状态栏：第一行显示角色、INPUT/BROWSE/READ ONLY 和跟随状态；第二行依次显示模型、`think:<等级>`、上下文占用、当前回复的 TPS，运行状态放在最后。宽窗口带上下文用量条，70% 起用 warning、90% 起用 error 色；窄窗口优先保留模型、thinking 和上下文，省略用量条、TPS 和排队消息数。使用 Pi 当前主题的前景和底色，不要求 Nerd Font。
+
+TUI 与 Dashboard 对话状态栏采用相同数据口径：
+
+- 上下文只使用最近一次有效 API 回复中的用量；新增用户消息或工具输出不会使读数增加，直到下一次 API 返回。不使用 Pi 的字符估算，也不改变 Pi 自动压缩的判断。压缩、上下文编辑或切换模型后，旧用量失效，暂时显示未知。
+- TPS 表示当前这一次回复的输出 tokens / 耗时，耗时从回复开始事件到结束事件，包含等待首字的时间。生成过程中使用 Pi 对文本、thinking 和工具调用内容的估算，统一显示 `TPS: … tok/s`，不加近似符号；结束后使用 API 的输出 token 数校正，空闲时保留最近一次完成回复的速度。没有有效用量或耗时则显示 `TPS: —`，不把整个会话平均值当作当前速度。
+- 模型与 thinking、API 用量从原生会话分支读取。`evoresearch.session_display` 仅补存模型显示名和窗口大小等模型描述；`evoresearch.response_timing` 仅补存回复对应的消息 ID 与耗时。两者都不是 LLM 消息，不重复存储 token 用量，也不增加 SQLite 模型记录。
+- 历史页遵守会话分支与历史水位，分页不改变读数。Dashboard 打开活动会话时，每秒读取内存中的实时状态；关闭会话、查看历史页或研究停止后不使用实时读数。
+
+状态行始终限制在终端宽度内。返回宿主 Pi 后不显示 evoresearch 常驻 widget 或 footer 状态，也不为这些展示轮询研究；宿主已有 footer 插件保持原样。
+
+顶部标题、页签和 Agents 使用主题前景色强调，选中页签保留括号、选中 Agent 保留箭头，不铺背景色。Population 条目、焦点栏头和 Settings 分组继续使用主题底色；Population 栏头与正文之间有独立分隔线，避免相邻高亮连成一片。运行、完成、等待和停止分别辅以 `●`、`✓`、`◷`、`○` 标记，失败用 `!`，状态文字仍然保留。图标均为常见 Unicode 字符，不依赖 emoji 或 Powerline 私用字体字形。
 
 角色页不加载宿主的自定义 header/footer/editor，不依赖 `pi-powerline-footer`。后台角色启动时没有交互 UI，依赖 `session_start` 中 `hasUI` 判断的界面插件不会初始化其编辑器或页脚；打开面板不会重发启动事件。宿主 Pi 已安装的美化插件仍在宿主界面正常使用。其他边界见[插件集成](SUBAGENTS.md)。
+
+面板最终输出会移除 Pi 原生消息携带的 OSC 133 A/B/C 消息边界标记，避免反复重绘时在 iTerm2 左侧积累蓝色三角，并残留到退出面板之后。颜色、链接、图片和输入光标控制序列保留，宿主 Pi 自身的消息标记不受修改。已经留在终端中的标记不会因更新代码而自动消失。
 
 正式角色与 Supervisor 均由启动研究的 Pi 进程持有，可以使用插件自定义工具渲染和流式会话。没有独立 `attach` 或 `detach` 命令；同一 Git 项目不允许同时运行另一项 Research。关闭面板不释放研究，`/evoresearch stop` 才会停止角色、托管进程并收尾留档；正常退出 Pi 复用相同收尾流程。
 
 `check` 和 `start` 会检查当前项目的历史记录。已有研究时给出提醒；确认旧进程异常退出后，补记中断状态并警告。用户选择加载旧进度时创建新的 Researcher 上下文，但不会自动重跑不明结果的实验。完整退出与恢复边界见[文件与恢复](STORAGE.md)。
 
+## tmux
+
+面板复用 Pi 的终端与键盘适配，不修改用户的 tmux 配置，也不要求开启 `allow-passthrough`。布局取当前 pane 提供的终端尺寸，不依赖整个显示器或 tmux window 的大小。regular 模式使用 SGR 点击、滚轮及拖动报告；fullscreen 使用 Pi 原生鼠标分发。离开面板后恢复宿主鼠标状态。
+
+本机 tmux 3.4 的真实 PTY 测试覆盖两种 Pi 模式下的切页、鼠标拖选、滚轮、OSC 52 复制到 tmux 缓冲区、窗口缩放、输入开关及退出后恢复宿主。测试使用独立 tmux server，不读取或修改用户配置；它不等于验证所有终端的桌面剪贴板。
+
+使用配置与复制边界见[使用指南](USAGE.md#tmux)。修改过的 Enter 由 Pi 自身解析，面板不另设一套 tmux 按键；Pi 自带 `docs/tmux.md` 说明了 extended keys 的版本要求。
+
 ## 会话与历史
 
 TUI 与 Dashboard 都可查看 Researcher、Worker 和每次 Reviewer 的历史及保留上下文，并加载更早记录。记录来自 Pi 原生 JSONL；基础 system prompt 另以原生 custom entry 保存。
 
-面板在 Pi 两种 TUI 模式中都接收鼠标滚轮。fullscreen 复用 Pi 原生分发；regular 在面板持有焦点时使用 SGR 鼠标报告，将滚轮和点击转换为相同的面板事件。终端鼠标模式先保存，切出到其他弹窗或退出面板时恢复，不修改 Pi 的全局设置。
+Dashboard 对话顶部同样显示模型名、`think:<等级>`、上下文用量/容量及百分比，配有用量条和高占用颜色提示。数据来自所选会话在该历史时刻保存的原生状态；并非宿主 Pi 的状态。
+
+Dashboard 按原生消息类型展示：正文使用 Markdown，思考单独折叠，通知和压缩摘要保留各自标签。工具调用独立成卡片，标题展示工具名、关键参数和返回状态；展开后查看完整 JSON 输入、原样输出、图片附件及可用的结构化结果。调用与结果按 `toolCallId` 配对，不再把工具参数塞进 assistant 正文，也不重复展示结果。`Returned` 只表示工具调用返回，例如 `background_bash` 返回时实验仍可能运行；缺少结果时标为 `No recorded result`，不据此推断正在运行。分页边界或压缩后只剩结果时仍显示独立结果卡片，加载到对应调用后自动合并。网页状态更新保留展开状态。
+
+面板在 Pi 两种 TUI 模式中都接收鼠标滚轮。fullscreen 复用 Pi 原生分发；regular 在面板持有焦点时使用 SGR 鼠标报告，将滚轮、点击和按住鼠标移动转换为相同的面板事件。终端鼠标模式先保存，切出到其他弹窗或退出面板时恢复，不修改 Pi 的全局设置。Population 支持拖选可见正文，选区限制在拖动起点所在栏，松开后使用 Pi 的剪贴板接口复制纯文本，不混入相邻栏或分隔线。滚动、切页、键盘操作或该栏内容变化时清除选区；文本选择不改变当前 Worker。
 
 对话滚动直接使用 Pi 原生 ScrollView 的状态管理，不另存一套 follow/最大滚动位置。TUI 打开会话时跟随最新输出；手动向上滚动后停止跟随。发送 Researcher 消息（包括 steer/queue）时恢复跟随，Ctrl+End 或手动滚回底部也会恢复。恢复发生在提交时，若用户在等待消息投递期间又手动滚动，稍后完成的投递不会把视图拉回底部。仅编辑草稿不改变滚动位置。实时 Agent 结束后，读取保存记录期间保留原会话画面，避免临时清空内容将浏览位置重置到顶部。
 
@@ -81,11 +130,13 @@ TUI 与 Dashboard 都可查看 Researcher、Worker 和每次 Reviewer 的历史�
 
 Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型。修改磁盘上的框架配置或宿主 Pi 的 `/model` 不会更新这些值，没有运行中 reload；任务预算仍可按 `resume` 读取 `research.md` 的规则单独调整。
 
+模型名称与 thinking 分行显示，角色未覆盖的字段标明继承自启动时的 Pi 默认值。Compaction overrides 按角色展示框架覆盖项，空对象表示继承 Pi 配置，不冒充已经解析的实际预算；Worker 另列首次继承摘要预算。Configuration sources 展示启动时实际读取的配置文件路径，SHA-256 指纹默认折叠，不把当前磁盘配置当作历史配置。Dashboard 分组单独显示当前网页服务的监听 IP、配置端口和实际访问地址；只有端口显式为 `0` 时才标为 Automatic。
+
 ## 网页服务与安全
 
 生产页面使用 React、TypeScript、React Flow 和 SVG 图表，树位置由项目代码计算。Vite 只用于开发和构建。发行包带预构建页面，Supervisor 的本地 HTTP 服务同时提供页面、API 和 SSE，`/evoresearch dashboard` 无需启动 Vite。
 
-服务只监听 `127.0.0.1`，检查 Host 和浏览器 Origin；认证 token 位于打开链接的 URL fragment，前端交换 cookie 后清除 fragment。控制操作检查权限和研究身份，API 不提供任意文件路径读取，Worker 凭证不会随网页状态发送。token 是访问凭据，并非一次性链接，不要公开分享。
+服务默认监听 `127.0.0.1:40233`，可通过 `dashboard_ip`、`dashboard_port` 设置；检查 Host 和浏览器 Origin，监听所有网卡时也只接受本机 IP 对应的 Host。认证 token 位于打开链接的 URL fragment，前端交换 cookie 后清除 fragment。控制操作检查权限和研究身份，API 不提供任意文件路径读取，Worker 凭证不会随网页状态发送。token 是访问凭据，并非一次性链接，不要公开分享。
 
 这面向可信本机使用，不是多用户远程部署方案；同一系统用户本就可以读取本机状态与文件。正常 dashboard 与开发 Vite 的来源处理不同，开发连接方式见[开发指南](DEVELOPMENT.md)。
 

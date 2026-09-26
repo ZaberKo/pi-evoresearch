@@ -1,3 +1,4 @@
+import { DEFAULT_CONFIG } from "../config/index.js";
 import {
   captureRuntimeScope,
   currentRuntimeBinding,
@@ -50,7 +51,7 @@ export interface ResearchSessionOptions {
   role: Role;
   /** Defaults frozen at Research start, separate from explicit role overrides. */
   modelDefaults?: () => RoleConfig | undefined;
-  onModelChange?: (model: string, thinking: string) => Promise<void>;
+  onModelChange?: (model: string, thinkingLevel: string) => Promise<void>;
   cwd: string;
   configRoot: string;
   config: FrameworkConfig;
@@ -89,8 +90,6 @@ export interface ResearchSession extends CreateAgentSessionResult {
   runtime: ModelRuntime;
   loader: ResourceLoader;
   sessionRef(): SessionRef;
-  actualModel(): string | null;
-  actualThinking(): AgentSession["thinkingLevel"];
   sendCustomMessage: AgentSession["sendCustomMessage"];
   compactWhenIdle: AgentSession["compact"];
   promptWhenReady: AgentSession["prompt"];
@@ -148,7 +147,7 @@ export async function createResearchSession(
       ...options.config.roles[options.role],
     });
     const roleConfig = desiredRole();
-    let summaryThinking = (roleConfig.thinking ??
+    let summaryThinking = (roleConfig.thinkingLevel ??
       persistedSettings.getDefaultThinkingLevel()) as
       | AgentSession["thinkingLevel"]
       | undefined;
@@ -158,11 +157,8 @@ export async function createResearchSession(
         "Role model must use provider/model syntax: " + modelSpec,
       );
     let model: ReturnType<ModelRuntime["getModel"]>;
-    let summaryTokens =
-      options.role === "worker"
-        ? options.config.context.worker_inheritance.summary_tokens
-        : options.config.context.researcher.summary_tokens;
-    let keepRecentTokens = options.config.context.researcher.keep_recent_tokens;
+    let summaryTokens = 0;
+    let keepRecentTokens = 0;
     let maxContextTokens: number | undefined;
     const summarize: Summarize =
       options.summarize ??
@@ -204,6 +200,7 @@ export async function createResearchSession(
         researcherCompaction({
           summarize,
           get summaryTokens() {
+            updateBudgets();
             return summaryTokens;
           },
           get maxContextTokens() {
@@ -256,6 +253,8 @@ export async function createResearchSession(
       );
     const memorySettings = sessionSettings(persistedSettings);
     const settings = memorySettings.manager;
+    if (roleConfig.compaction !== undefined)
+      await memorySettings.setCompaction(roleConfig.compaction);
     // Recalculate from configured budgets after every model switch.
     const updateBudgets = () => {
       const usableContext = Math.max(
@@ -263,42 +262,39 @@ export async function createResearchSession(
         model!.contextWindow -
           Math.min(model!.maxTokens, Math.floor(model!.contextWindow / 4)),
       );
-      summaryTokens = Math.max(
-        1,
-        Math.min(
-          options.role === "worker"
-            ? options.config.context.worker_inheritance.summary_tokens
-            : options.config.context.researcher.summary_tokens,
-          model!.maxTokens,
-          Math.floor(usableContext / 4),
-        ),
+      const compaction = settings.getCompactionSettings(model!);
+      // Match Pi's ordinary history-summary output budget. Worker inheritance
+      // is the one independent budget; subsequent Worker compact is native Pi.
+      const requested =
+        options.role === "worker"
+          ? (options.config.roles.worker.inheritance_summary_tokens ??
+            DEFAULT_CONFIG.roles.worker.inheritance_summary_tokens!)
+          : Math.floor(compaction.reserveTokens * 0.8);
+      summaryTokens = Math.min(
+        requested,
+        model!.maxTokens > 0 ? model!.maxTokens : Infinity,
+        Math.max(1, Math.floor(usableContext / 4)),
       );
-      keepRecentTokens = Math.max(
-        1,
-        Math.min(
-          options.config.context.researcher.keep_recent_tokens,
-          Math.floor(usableContext / 2),
-        ),
-      );
+      keepRecentTokens = compaction.keepRecentTokens;
       maxContextTokens = Math.max(
         1,
         usableContext - Math.min(2048, Math.floor(usableContext / 4)),
       );
     };
-    const thinking = roleConfig.thinking;
+    const thinkingLevel = roleConfig.thinkingLevel;
     if (
-      thinking &&
+      thinkingLevel &&
       !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(
-        thinking,
+        thinkingLevel,
       )
     )
-      throw new Error("Unsupported thinking level: " + thinking);
+      throw new Error("Unsupported thinking level: " + thinkingLevel);
     // Construct without starting extensions or an LLM turn. This lets native Pi
     // select the actual model before inherited context is compacted for its window.
     const result = await createAgentSessionFromServices({
       services: { ...services, cwd: options.cwd, settingsManager: settings },
       model: explicitModel,
-      thinkingLevel: thinking as CreateAgentSessionOptions["thinkingLevel"],
+      thinkingLevel: thinkingLevel as CreateAgentSessionOptions["thinkingLevel"],
       sessionManager: manager,
       customTools: options.customTools,
     });
@@ -312,25 +308,6 @@ export async function createResearchSession(
     }
     summaryThinking = result.session.thinkingLevel;
     updateBudgets();
-    const updateCompaction = async () => {
-      if (options.role === "researcher") {
-        const budget = {
-          reserveTokens: Math.ceil(
-            model!.contextWindow *
-              (1 - options.config.context.researcher.compact_at),
-          ),
-          keepRecentTokens,
-        };
-        await memorySettings.setCompaction({
-          enabled: true,
-          ...budget,
-          // Pi's per-model settings take precedence over ordinary budgets.
-          // Researcher memory is governed by the research configuration.
-          modelOverrides: { [`${model!.provider}/${model!.id}`]: budget },
-        });
-      }
-    };
-    await updateCompaction();
     if (inherited)
       await initializeInheritedContext({
         manager,
@@ -446,14 +423,13 @@ export async function createResearchSession(
             result.session.model.id !== next.id
           )
             await result.session.setModel(next);
-          if (choice.thinking !== undefined)
+          if (choice.thinkingLevel !== undefined)
             result.session.setThinkingLevel(
-              choice.thinking as AgentSession["thinkingLevel"],
+              choice.thinkingLevel as AgentSession["thinkingLevel"],
             );
           model = next;
           summaryThinking = result.session.thinkingLevel;
           updateBudgets();
-          await updateCompaction();
           await options.onModelChange?.(spec, result.session.thinkingLevel);
           lastChoice = fingerprint;
         }),
@@ -488,11 +464,6 @@ export async function createResearchSession(
       runtime,
       loader,
       sessionRef: () => reference(manager),
-      actualModel: () =>
-        result.session.model
-          ? result.session.model.provider + "/" + result.session.model.id
-          : null,
-      actualThinking: () => result.session.thinkingLevel,
       sendCustomMessage,
       async promptWhenReady(...args) {
         await readyForInput();

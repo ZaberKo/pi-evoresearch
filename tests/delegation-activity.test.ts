@@ -573,7 +573,7 @@ it.each(["foreground", "background", "shutdown"] as const)(
     let handle: Awaited<ReturnType<typeof createResearchSession>> | undefined;
     const activity = new AssistantActivity(() => handle?.manager);
     const config = mergeConfig().effective;
-    config.roles.worker = { model: "faux/test", thinking: "off" };
+    config.roles.worker = { model: "faux/test", thinkingLevel: "off" };
     try {
       handle = await withRuntimeScope(scope, () =>
         createResearchSession({
@@ -709,7 +709,7 @@ it("closing one role does not terminate another role's foreground helper", async
   });
   runtime.registerNativeProvider(fake.provider);
   const config = mergeConfig().effective;
-  config.roles.worker = { model: "faux/test", thinking: "off" };
+  config.roles.worker = { model: "faux/test", thinkingLevel: "off" };
   const scopes = [root + "-one", root + "-two"];
   const cleanups = scopes.map((scope) =>
     bindRuntime(scope, { providers: [fake.provider], queryTools: [] }),

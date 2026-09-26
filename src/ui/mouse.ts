@@ -2,7 +2,7 @@ import type { TUI, TuiMouseEvent } from "@earendil-works/pi-tui";
 
 // Xterm private-mode save/restore keeps the host's mouse settings intact.
 const SAVE_MODES = "\x1b[?1000;1002;1003;1006;1016s";
-const CAPTURE = "\x1b[?1002l\x1b[?1003l\x1b[?1016l\x1b[?1000h\x1b[?1006h";
+const CAPTURE = "\x1b[?1003l\x1b[?1016l\x1b[?1000h\x1b[?1002h\x1b[?1006h";
 // Explicitly disable capture first. Terminals without XTSAVE/XTRESTORE (such
 // as xterm.js) then fall back to regular Pi's normal, uncaptured mouse state.
 const RESTORE_MODES =
@@ -11,7 +11,9 @@ const RESTORE_MODES =
 /** Fullscreen Pi already dispatches mouse events. Regular Pi needs scoped capture. */
 export class PanelMouse {
   private active = false;
-  private pressed: { button: number; x: number; y: number } | undefined;
+  private pressed:
+    | { button: number; x: number; y: number; moved: boolean }
+    | undefined;
   constructor(
     private tui: TUI,
     private dispatch: (event: TuiMouseEvent) => void,
@@ -66,11 +68,20 @@ export class PanelMouse {
           type: "wheel",
           wheelDelta: button & 1 ? 3 : -3,
         });
-    } else if (!(button & (32 | 128))) {
-      if (match[4] === "M") this.pressed = { button: button & 3, x, y };
-      else {
+    } else if (button & 32) {
+      if (this.pressed) {
+        this.pressed.moved ||= this.pressed.x !== x || this.pressed.y !== y;
+        this.dispatch({ ...event, type: "drag" });
+      }
+    } else if (!(button & 128)) {
+      if (match[4] === "M") {
+        this.pressed = { button: button & 3, x, y, moved: false };
+        this.dispatch(event);
+      } else {
+        this.dispatch({ ...event, type: "release" });
         if (
           this.pressed?.button === (button & 3) &&
+          !this.pressed.moved &&
           this.pressed.x === x &&
           this.pressed.y === y
         )

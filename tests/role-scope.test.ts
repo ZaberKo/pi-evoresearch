@@ -155,7 +155,7 @@ it.each(["prompt", "continuation"] as const)(
           });
           runtime.registerNativeProvider(fake.provider);
           const config = mergeConfig().effective;
-          config.roles.worker = { model: "faux/test", thinking: "off" };
+          config.roles.worker = { model: "faux/test", thinkingLevel: "off" };
           const handle = await withRuntimeScope(bindingName, () =>
             createResearchSession({
               role: "worker",
@@ -280,7 +280,7 @@ it("external model sync and disposal run plugin lifecycle hooks in the owning ro
         configRoot: root,
         agentDir,
         config: mergeConfig().effective,
-        modelDefaults: () => ({ model, thinking: "off" }),
+        modelDefaults: () => ({ model, thinkingLevel: "off" }),
         initialPrompt: "Inspect scope",
         modelRuntime: runtime,
         extensionFactories: [

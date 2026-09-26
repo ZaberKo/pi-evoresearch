@@ -4,7 +4,6 @@ import {
   ancestors,
   frontier,
   normalize,
-  sessionText,
   treePositions,
   validWorkers,
   resultPoints,
@@ -89,28 +88,6 @@ describe("measured population semantics", () => {
     expect(normalize(0, [-limit, limit], "max")).toBe(0.5);
     expect(normalize(limit, [-limit, limit], "max")).toBe(1);
     expect(normalize(limit, [-limit, limit], "min")).toBe(0);
-  });
-  it("reads native Pi message text without HTML execution", () => {
-    expect(
-      sessionText([
-        {
-          id: "x",
-          message: {
-            role: "assistant",
-            content: [
-              { type: "text", text: "<script>x</script>" },
-              { type: "toolCall", name: "bash", arguments: { command: "ls" } },
-            ],
-          },
-        },
-      ]),
-    ).toEqual([
-      {
-        id: "x",
-        role: "assistant",
-        text: '<script>x</script>\nbash\n{\n  "command": "ls"\n}',
-      },
-    ]);
   });
   it("marks new out-of-range values beyond an initially equal axis", () => {
     expect(normalize(4, [3, 3], "max")).toBeGreaterThan(1);

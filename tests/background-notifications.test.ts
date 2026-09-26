@@ -117,7 +117,7 @@ async function setup(
       ...DEFAULT_CONFIG,
       roles: {
         ...DEFAULT_CONFIG.roles,
-        researcher: { model: "faux/test", thinking: "off" },
+        researcher: { model: "faux/test", thinkingLevel: "off" },
       },
     },
     initialPrompt: "Research.",

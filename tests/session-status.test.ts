@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  SessionManager,
   initTheme,
   getMarkdownTheme,
   type AgentSession,
@@ -7,6 +8,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { sessionStatusLines } from "../src/ui/session-status.js";
+import { recordSessionDisplay } from "../src/pi/session-display.js";
 import { surface } from "../src/ui/style.js";
 // Use both installed native palettes to exercise foreground/background resets.
 import { theme as nativeTheme } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
@@ -23,7 +25,8 @@ const base = {
 };
 it("uses the selected live session's model, context, thinking and queue", () => {
   const session = {
-    model: { provider: "selected", id: "review-model" },
+    sessionManager: SessionManager.inMemory(),
+    model: { provider: "selected", id: "review-model", contextWindow: 100000 },
     thinkingLevel: "high",
     pendingMessageCount: 2,
     isCompacting: true,
@@ -33,13 +36,15 @@ it("uses the selected live session's model, context, thinking and queue", () => 
       percent: 90,
     }),
   } as unknown as AgentSession;
+  recordSessionDisplay(session.sessionManager, session);
   const text = sessionStatusLines({ ...base, session }).join("\n");
   expect(text).toContain("Reviewer · abc123");
-  expect(text).toContain("● compacting");
+  expect(text).toContain("compacting");
   expect(text).toContain("READ ONLY");
-  expect(text).toContain("selected/review-model");
-  expect(text).toContain("thinking high");
-  expect(text).toContain("context ≈90.0k/100.0k (90%)");
+  expect(text).toContain("review-model");
+  expect(text).toContain("think:high");
+  expect(text).toContain("context ?/100.0k");
+  expect(text).toContain("TPS: —");
   expect(text).toContain("2 queued messages");
   expect(text).not.toContain("saved session");
 });
@@ -64,6 +69,28 @@ it("keeps ANSI themed status rows within the available terminal width", () => {
   expect(rows).toHaveLength(2);
   expect(rows.every((row) => visibleWidth(row) <= 28)).toBe(true);
   expect(rows[0]).not.toBe(stripTerminalSequences(rows[0]!));
+});
+it("keeps model, thinking and context together at normal and compact widths", () => {
+  const recordedDisplay = {
+    model: "zai/glm-5.3",
+    model_name: "GLM-5.3",
+    thinking_level: "max",
+    response_speed: {
+      tokens_per_second: 42.3,
+      estimated: true,
+      streaming: true,
+    },
+    context_usage: { tokens: 12000, contextWindow: 1000000, percent: 1.2 },
+  };
+  for (const width of [60, 80, 120, 180]) {
+    const text = sessionStatusLines({ ...base, width, recordedDisplay }).join(
+      "\n",
+    );
+    expect(text).toContain("GLM-5.3");
+    expect(text).toContain("think:max");
+    if (width >= 60) expect(text).toContain("TPS: 42.3 tok/s");
+    expect(text).toContain(width >= 80 ? "12.0k/1.0M" : "1% ctx");
+  }
 });
 
 it.each(["dark", "light"])(

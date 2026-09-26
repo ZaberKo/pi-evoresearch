@@ -129,9 +129,11 @@ async function fixture() {
     rmSync(root, { recursive: true, force: true });
   });
   const config = mergeConfig().effective;
-  config.context.researcher.summary_tokens = 512;
-  config.context.researcher.keep_recent_tokens = 64;
-  config.context.worker_inheritance.summary_tokens = 512;
+  config.roles.researcher.compaction = {
+    reserveTokens: 640,
+    keepRecentTokens: 64,
+  };
+  config.roles.worker.inheritance_summary_tokens = 512;
   let defaults: RoleConfig | undefined;
   async function session(
     role: Role = "worker",
@@ -139,7 +141,7 @@ async function fixture() {
     tools = false,
   ) {
     const chosen = structuredClone(config);
-    chosen.roles[role] = explicit;
+    chosen.roles[role] = { ...chosen.roles[role], ...explicit };
     const handle = await createResearchSession({
       role,
       cwd: root,
@@ -157,7 +159,7 @@ async function fixture() {
               description: "Test model selection during a tool.",
               parameters: Type.Object({}),
               async execute() {
-                defaults = { model: "configured/b", thinking: "high" };
+                defaults = { model: "configured/b", thinkingLevel: "high" };
                 return {
                   content: [{ type: "text" as const, text: "Host selected b" }],
                   details: {},
@@ -188,7 +190,7 @@ it("uses Pi settings, models.json endpoint/headers and auth.json through the rea
   const f = await fixture(),
     handle = await f.session();
   await handle.session.prompt("Check configured API.");
-  expect(handle.actualModel()).toBe("configured/a");
+  expect(handle.session.model).toMatchObject({ provider: "configured", id: "a" });
   expect(f.requests).toHaveLength(1);
   expect(f.requests[0]).toMatchObject({
     model: "a",
@@ -207,7 +209,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
     f.requestTool();
     await handle.session.prompt("Use the test tool, then report.");
     expect(f.requests.map((r) => r.model)).toEqual(["a", "b"]);
-    expect(handle.actualThinking()).toBe("high");
+    expect(handle.session.thinkingLevel).toBe("high");
     expect(
       handle.manager
         .getBranch()
@@ -224,33 +226,41 @@ it.each(["researcher", "worker", "reviewer"] as const)(
   "keeps explicit model/thinking overrides for %s",
   async (role) => {
     const f = await fixture();
-    f.setDefaults({ model: "configured/a", thinking: "high" });
+    f.setDefaults({ model: "configured/a", thinkingLevel: "high" });
     const handle = await f.session(role, {
       model: "configured/explicit",
-      thinking: "off",
+      thinkingLevel: "off",
     });
     await handle.session.prompt("First response.");
-    f.setDefaults({ model: "configured/b", thinking: "medium" });
+    f.setDefaults({ model: "configured/b", thinkingLevel: "medium" });
     await handle.sendCustomMessage(
       { customType: "test", content: "Second response.", display: true },
       { triggerTurn: true },
     );
     expect(f.requests.map((r) => r.model)).toEqual(["explicit", "explicit"]);
-    expect(handle.actualThinking()).toBe("off");
+    expect(handle.session.thinkingLevel).toBe("off");
   },
 );
-it("uses the newly selected model for Researcher compact and recalculates its window budget", async () => {
+it("uses the newly selected model and its native per-model compaction budget", async () => {
   const f = await fixture(),
-    handle = await f.session("researcher");
+    handle = await f.session("researcher", {
+      compaction: {
+        reserveTokens: 640,
+        keepRecentTokens: 64,
+        modelOverrides: { "configured/b": { reserveTokens: 1000 } },
+      },
+    });
   await handle.session.prompt("Earlier evidence ".repeat(300));
   await handle.session.prompt("Recent request");
-  f.setDefaults({ model: "configured/b", thinking: "high" });
+  f.setDefaults({ model: "configured/b", thinkingLevel: "high" });
   await handle.compactWhenIdle();
   expect(f.requests.map((r) => r.model)).toEqual(["a", "a", "b"]);
   expect(f.requests.at(-1)!.reasoning).toBe("high");
-  expect(handle.session.settingsManager.getCompactionReserveTokens()).toBe(
-    Math.ceil(65536 * 0.3),
-  );
+  expect(
+    handle.session.settingsManager.getCompactionReserveTokens(
+      handle.session.model,
+    ),
+  ).toBe(1000);
   expect(
     JSON.stringify(handle.manager.buildSessionContext().messages),
   ).toContain("loss=0.123456789");
@@ -266,33 +276,33 @@ it("rejects an unavailable selected model without silently calling another provi
     ),
   ).rejects.toThrow("unavailable");
   expect(f.requests).toHaveLength(0);
-  expect(handle.actualModel()).toBe("configured/a");
+  expect(handle.session.model).toMatchObject({ provider: "configured", id: "a" });
 });
 
 it("starts from the current host selection even when Pi persisted settings name another model", async () => {
   const f = await fixture();
-  f.setDefaults({ model: "configured/b", thinking: "off" });
+  f.setDefaults({ model: "configured/b", thinkingLevel: "off" });
   const handle = await f.session();
   await handle.session.prompt("Use current TUI selection.");
   expect(f.requests.map((r) => r.model)).toEqual(["b"]);
 });
 it.each([
   { model: "configured/explicit" },
-  { thinking: "off" },
+  { thinkingLevel: "off" },
 ] as RoleConfig[])(
   "inherits only fields not explicitly configured: %j",
   async (explicit) => {
     const f = await fixture();
-    f.setDefaults({ model: "configured/a", thinking: "high" });
+    f.setDefaults({ model: "configured/a", thinkingLevel: "high" });
     const handle = await f.session("worker", explicit);
     await handle.session.prompt("Before switch");
-    f.setDefaults({ model: "configured/b", thinking: "off" });
+    f.setDefaults({ model: "configured/b", thinkingLevel: "off" });
     await handle.sendCustomMessage(
       { customType: "test", content: "After switch", display: true },
       { triggerTurn: true },
     );
     expect(f.requests.at(-1)!.model).toBe(explicit.model ? "explicit" : "b");
-    expect(handle.actualThinking()).toBe("off");
+    expect(handle.session.thinkingLevel).toBe("off");
   },
 );
 
@@ -308,16 +318,16 @@ it("preserves project settings and framework compact budgets across native setti
   writeFileSync(projectPath, projectText);
   const globalText = readFileSync(join(f.agentDir, "settings.json"), "utf8");
   const worker = await f.session("worker");
-  expect(worker.actualThinking()).toBe("high");
+  expect(worker.session.thinkingLevel).toBe("high");
   worker.session.settingsManager.setHideThinkingBlock(true);
   await worker.session.settingsManager.flush();
   expect(worker.session.settingsManager.getRetrySettings().maxRetries).toBe(7);
   expect(worker.session.settingsManager.getCompactionEnabled()).toBe(false);
 
   const researcher = await f.session("researcher");
-  f.setDefaults({ model: "configured/b", thinking: "off" });
+  f.setDefaults({ model: "configured/b", thinkingLevel: "off" });
   await researcher.syncModel();
-  const expectedReserve = Math.ceil(65536 * 0.3);
+  const expectedReserve = 640;
   researcher.session.settingsManager.setHideThinkingBlock(true);
   researcher.session.settingsManager.setDefaultThinkingLevel("low");
   await researcher.session.settingsManager.flush();
@@ -325,7 +335,7 @@ it("preserves project settings and framework compact budgets across native setti
     maxRetries: 7,
     baseDelayMs: 17,
   });
-  expect(researcher.session.settingsManager.getCompactionEnabled()).toBe(true);
+  expect(researcher.session.settingsManager.getCompactionEnabled()).toBe(false);
   expect(researcher.session.settingsManager.getCompactionReserveTokens()).toBe(
     expectedReserve,
   );
@@ -345,9 +355,8 @@ it("lets native Pi recover a stale saved model default while rejecting a stale e
   const saved = JSON.parse(readFileSync(path, "utf8"));
   writeFileSync(path, JSON.stringify({ ...saved, defaultModel: "missing" }));
   const handle = await f.session();
-  expect(["configured/a", "configured/b", "configured/explicit"]).toContain(
-    handle.actualModel(),
-  );
+  expect(handle.session.model?.provider).toBe("configured");
+  expect(["a", "b", "explicit"]).toContain(handle.session.model?.id);
   await expect(
     f.session("worker", { model: "configured/missing" }),
   ).rejects.toThrow("not in the Pi model catalog");

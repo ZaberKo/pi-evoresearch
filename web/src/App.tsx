@@ -1,3 +1,5 @@
+import { useDashboardRoute, type Tab } from "./useDashboardRoute";
+import { Agents } from "./Agents";
 import { isResearchStopped } from "../../src/domain/research.js";
 import { MarkdownDocument } from "./MarkdownDocument";
 import { workerDescription } from "../../src/domain/worker.js";
@@ -30,14 +32,13 @@ import {
 } from "./model";
 import { Results } from "./Charts";
 import { MetricChart } from "./MetricChart";
-import { SessionLog, SessionDisclosure } from "./SessionLog";
 type Meta = {
   read_only?: boolean;
   research_id: string;
   instance_id: string;
   protocol_version: number;
+  dashboard: { bind_ip: string; configured_port: number; address: string };
 };
-type Tab = "tree" | "results" | "activity" | "researcher" | "settings";
 type CandidateData = {
   worker?: Worker;
   waitingForEvaluation?: boolean;
@@ -124,9 +125,10 @@ export function App() {
   const [cursor, setCursor] = useState<number | null>(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<Tab>("tree");
-  const [selected, setSelected] = useState<string | null>(null);
-  const [playing, setPlaying] = useState(false);
+  const { tab, agentTarget, selected, openPage } = useDashboardRoute();
+  const setTab = (page: Tab) => openPage(page);
+  const setSelected = (id: string | null) => openPage("tree", id);
+  const setAgentTarget = (target: string | null) => openPage("agents", target);
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState("");
   const [mode, setMode] = useState<"queue" | "steer">("queue");
@@ -326,22 +328,6 @@ export function App() {
       });
     return () => controller.abort();
   }, [cursor]);
-  useEffect(() => {
-    if (!playing) return;
-    const timer = setInterval(
-      () =>
-        setCursor((current) => {
-          const next = (current ?? latest) + 1;
-          if (next >= latest) {
-            setPlaying(false);
-            return latest;
-          }
-          return next;
-        }),
-      850,
-    );
-    return () => clearInterval(timer);
-  }, [playing, latest]);
   const send = useCallback(
     async (name: string, fields: Record<string, unknown> = {}) => {
       if (
@@ -373,7 +359,6 @@ export function App() {
     if (cursor === null) setHistoryKey((k) => k + 1);
     setHistoryLoading(true);
     setCursor(Math.max(1, value));
-    setPlaying(false);
   };
   if (!snapshot)
     return (
@@ -419,7 +404,7 @@ export function App() {
           href="#"
           onClick={(e) => {
             e.preventDefault();
-            setTab("tree");
+            setTab("agents");
           }}
         >
           <span className="brand-mark">e</span>
@@ -431,10 +416,10 @@ export function App() {
         <nav>
           {(
             [
+              ["agents", "✦", "Agents"],
               ["tree", "⌘", "Population"],
               ["results", "↗", "Results"],
               ["activity", "◉", "Activity"],
-              ["researcher", "✦", "Researcher"],
               ["settings", "⚙", "Settings"],
             ] as const
           ).map(([id, icon, title]) => (
@@ -445,7 +430,7 @@ export function App() {
             >
               <span aria-hidden>{icon}</span>
               {title}
-              {id === "researcher" &&
+              {id === "agents" &&
                 snapshot.messages.some((m) => !m.acknowledged_at) && <i />}
             </button>
           ))}
@@ -497,10 +482,14 @@ export function App() {
             </button>
           </div>
         </header>
-        <details className="research-instructions">
-          <summary>Research instructions · {snapshot.task.path}</summary>
-          <MarkdownDocument content={research.research_instructions.content} />
-        </details>
+        {tab === "agents" && (
+          <details className="research-instructions">
+            <summary>Research instructions · {snapshot.task.path}</summary>
+            <MarkdownDocument
+              content={research.research_instructions.content}
+            />
+          </details>
+        )}
         {error && (
           <div className="notice danger" role="alert">
             {error}
@@ -512,7 +501,11 @@ export function App() {
         {historical && (
           <div className="notice">
             Historical state · sequence {snapshot.as_of_seq}. Controls are
-            disabled. All details use this same point in time.
+            disabled. Saved state and recorded evidence only; live queues and
+            in-flight output are unavailable.
+            <button onClick={() => setCursor(null)}>
+              Return to current state
+            </button>
           </div>
         )}
         {!connected && (
@@ -521,63 +514,65 @@ export function App() {
             disabled.
           </div>
         )}
-        <div
-          className={"stats " + (historyLoading ? "history-loading" : "")}
-          aria-busy={historyLoading}
-        >
-          <Stat
-            label="LLM REQUESTS"
-            value={
-              historical || snapshot.llm.active === null
-                ? "—"
-                : snapshot.llm.active + " / " + snapshot.llm.limit
-            }
-            detail={
-              historical
-                ? "Historical occupancy unavailable"
-                : snapshot.llm.queued === null
-                  ? "Queue occupancy unknown"
-                  : snapshot.llm.queued + " waiting"
-            }
-          />
-          <Stat
-            label="ACTIVE WORKERS"
-            value={
-              String(active) +
-              (research.limits.max_concurrent_workers
-                ? " / " + research.limits.max_concurrent_workers
-                : "")
-            }
-            detail={
-              research.limits.max_concurrent_workers
-                ? "Concurrent capacity"
-                : "No worker limit"
-            }
-          />
-          <Stat
-            label="EXPERIMENTS"
-            value={String(running)}
-            detail="Currently executing"
-          />
-          <Stat
-            label="COMPLETED WORKERS"
-            value={String(finished)}
-            detail={
-              workers.filter((w) => w.status === "failed").length + " failed"
-            }
-          />
-          <Stat
-            label="RESEARCH TIME"
-            value={
-              historical ? "—" : duration(latestTime - research.created_at)
-            }
-            detail={
-              research.limits.max_walltime
-                ? duration(research.limits.max_walltime * 1000) + " budget"
-                : "No time limit"
-            }
-          />
-        </div>
+        {tab === "agents" && (
+          <div
+            className={"stats " + (historyLoading ? "history-loading" : "")}
+            aria-busy={historyLoading}
+          >
+            <Stat
+              label="LLM REQUESTS"
+              value={
+                historical || snapshot.llm.active === null
+                  ? "—"
+                  : snapshot.llm.active + " / " + snapshot.llm.limit
+              }
+              detail={
+                historical
+                  ? "Historical occupancy unavailable"
+                  : snapshot.llm.queued === null
+                    ? "Queue occupancy unknown"
+                    : snapshot.llm.queued + " waiting"
+              }
+            />
+            <Stat
+              label="ACTIVE WORKERS"
+              value={
+                String(active) +
+                (research.limits.max_concurrent_workers
+                  ? " / " + research.limits.max_concurrent_workers
+                  : "")
+              }
+              detail={
+                research.limits.max_concurrent_workers
+                  ? "Concurrent capacity"
+                  : "No worker limit"
+              }
+            />
+            <Stat
+              label="EXPERIMENTS"
+              value={String(running)}
+              detail="Currently executing"
+            />
+            <Stat
+              label="COMPLETED WORKERS"
+              value={String(finished)}
+              detail={
+                workers.filter((w) => w.status === "failed").length + " failed"
+              }
+            />
+            <Stat
+              label="RESEARCH TIME"
+              value={
+                historical ? "—" : duration(latestTime - research.created_at)
+              }
+              detail={
+                research.limits.max_walltime
+                  ? duration(research.limits.max_walltime * 1000) + " budget"
+                  : "No time limit"
+              }
+            />
+          </div>
+        )}
         <div
           className={
             "workspace-content " + (historyLoading ? "history-loading" : "")
@@ -629,9 +624,12 @@ export function App() {
                           workerDescription(worker) +
                           "). ",
                       );
-                      setTab("researcher");
+                      openPage("agents", "researcher");
                     }}
                     readonly={readonly}
+                    onOpenAgent={(target) => {
+                      openPage("agents", target);
+                    }}
                   />
                 )}
               </div>
@@ -643,33 +641,78 @@ export function App() {
                 key={historical ? "history-" + historyKey : "live"}
                 snapshot={snapshot}
                 onSelect={(id) => {
-                  select(id);
-                  setTab("tree");
+                  openPage("tree", id);
                 }}
               />
             </>
           )}
-          {tab === "activity" && <Activity snapshot={snapshot} />}
-          {tab === "researcher" && (
-            <section className="conversation">
-              <div className="section-heading">
-                <div>
-                  <p className="eyebrow">RESEARCH DIRECTION</p>
-                  <h2>Researcher</h2>
+          {tab === "activity" && (
+            <>
+              <details
+                className="recorded-history"
+                open={historical || undefined}
+              >
+                <summary>Recorded history</summary>
+                <p className="muted">
+                  Browse saved database states and recorded evidence. Live
+                  request occupancy, evaluation queues and in-flight output are
+                  not replayed.
+                </p>
+                <div className="recorded-history-controls">
+                  <button
+                    className={!historical ? "live active" : "live"}
+                    onClick={() => {
+                      setCursor(null);
+                    }}
+                  >
+                    <span />
+                    Live
+                  </button>
+                  <button
+                    aria-label="Previous event"
+                    disabled={(cursor ?? latest) <= 1}
+                    onClick={() => seek(Math.max(1, (cursor ?? latest) - 1))}
+                  >
+                    ‹
+                  </button>
+                  <input
+                    aria-label="History event sequence"
+                    type="range"
+                    min={1}
+                    max={latest}
+                    value={cursor ?? latest}
+                    onChange={(e) => seek(Number(e.target.value))}
+                  />
+                  <button
+                    aria-label="Next event"
+                    disabled={(cursor ?? latest) >= latest}
+                    onClick={() =>
+                      seek(Math.min(latest, (cursor ?? latest) + 1))
+                    }
+                  >
+                    ›
+                  </button>
+                  <span className="timeline-label">
+                    Event {snapshot.as_of_seq} <span>/ {latest}</span>
+                  </span>
                 </div>
-                <button
-                  disabled={readonly}
-                  onClick={() => void send("compact", { target: "researcher" })}
-                >
-                  Compact context
-                </button>
-              </div>
-              <NotificationHistory snapshot={snapshot} />
-              <SessionLog
-                key="researcher"
-                target="researcher"
-                seq={snapshot.as_of_seq}
+              </details>
+              <Activity
+                snapshot={snapshot}
+                onOpenAgent={(target) => {
+                  openPage("agents", target);
+                }}
               />
+            </>
+          )}
+          {tab === "agents" && (
+            <Agents
+              snapshot={snapshot}
+              selected={agentTarget}
+              onSelect={setAgentTarget}
+              readonly={readonly}
+              onCompact={() => void send("compact", { target: "researcher" })}
+            >
               <form
                 className="composer"
                 onSubmit={(e) => {
@@ -700,6 +743,7 @@ export function App() {
                   </span>
                   <select
                     aria-label="Message delivery"
+                    disabled={readonly}
                     value={mode}
                     onChange={(e) =>
                       setMode(e.target.value as "queue" | "steer")
@@ -716,61 +760,15 @@ export function App() {
                   </button>
                 </div>
               </form>
-            </section>
+            </Agents>
           )}
-          {tab === "settings" && <Settings snapshot={snapshot} />}
+          {tab === "settings" && (
+            <Settings
+              snapshot={snapshot}
+              dashboard={metaRef.current?.dashboard}
+            />
+          )}
         </div>
-        <footer className="timeline">
-          <button
-            className={!historical ? "live active" : "live"}
-            onClick={() => {
-              setCursor(null);
-              setPlaying(false);
-            }}
-          >
-            <span />
-            Live
-          </button>
-          <button
-            aria-label={playing ? "Pause playback" : "Play history"}
-            disabled={!latest}
-            onClick={() => {
-              if (!historical) {
-                setHistoryKey((k) => k + 1);
-                setHistoryLoading(true);
-                setCursor(1);
-              }
-              setPlaying(!playing);
-            }}
-          >
-            {playing ? "Ⅱ" : "▷"}
-          </button>
-          <button
-            aria-label="Previous event"
-            disabled={(cursor ?? latest) <= 1}
-            onClick={() => seek(Math.max(1, (cursor ?? latest) - 1))}
-          >
-            ‹
-          </button>
-          <input
-            aria-label="History event sequence"
-            type="range"
-            min={1}
-            max={latest}
-            value={cursor ?? latest}
-            onChange={(e) => seek(Number(e.target.value))}
-          />
-          <button
-            aria-label="Next event"
-            disabled={(cursor ?? latest) >= latest}
-            onClick={() => seek(Math.min(latest, (cursor ?? latest) + 1))}
-          >
-            ›
-          </button>
-          <span className="timeline-label">
-            Event {snapshot.as_of_seq} <span>/ {latest}</span>
-          </span>
-        </footer>
       </main>
     </div>
   );
@@ -1059,12 +1057,14 @@ function Detail({
   onClose,
   onContinue,
   readonly,
+  onOpenAgent,
 }: {
   worker: Worker;
   snapshot: Snapshot;
   onClose: () => void;
   onContinue: () => void;
   readonly: boolean;
+  onOpenAgent: (target: string) => void;
 }) {
   const [section, setSection] = useState("metrics");
   const [selectedRun, setSelectedRun] = useState<string | null>(null);
@@ -1095,16 +1095,7 @@ function Detail({
         </span>
       </div>
       <div className="detail-tabs">
-        {[
-          "metrics",
-          "assignment",
-          "report",
-          "result",
-          "diff",
-          "review",
-          "runs",
-          "session",
-        ].map((t) => (
+        {["metrics", "assignment", "report", "result", "runs"].map((t) => (
           <button
             key={t}
             className={section === t ? "active" : ""}
@@ -1198,43 +1189,13 @@ function Detail({
             )}
           </>
         )}
-        {["assignment", "report", "result", "diff"].includes(section) && (
+        {["assignment", "report", "result"].includes(section) && (
           <Artifact
             key={worker.worker_id + ":" + section + ":" + snapshot.as_of_seq}
             workerId={worker.worker_id}
             kind={section}
             seq={snapshot.as_of_seq}
           />
-        )}
-        {section === "review" && (
-          <>
-            <SessionDisclosure
-              initiallyOpen={worker.status === "reviewing"}
-              label="Latest Reviewer session (including interrupted reviews)"
-              target={"reviewer:" + worker.worker_id}
-              seq={snapshot.as_of_seq}
-            />
-            {snapshot.reviews
-              .filter((r) => r.worker_id === worker.worker_id)
-              .map((r) => (
-                <article className="review" key={r.review_id}>
-                  <span className="pill">Review</span>
-                  <p className="muted">
-                    {new Date(r.created_at).toLocaleString()}
-                  </p>
-                  <code>{r.candidate_commit}</code>
-                  <MarkdownDocument content={r.feedback} />
-                  <SessionDisclosure
-                    label={"Reviewer session · " + r.review_id}
-                    target={"review:" + r.review_id}
-                    seq={snapshot.as_of_seq}
-                  />
-                </article>
-              ))}
-            {!snapshot.reviews.some(
-              (r) => r.worker_id === worker.worker_id,
-            ) && <p className="muted">No review at this point.</p>}
-          </>
         )}
         {section === "runs" && (
           <>
@@ -1270,18 +1231,14 @@ function Detail({
             )}
           </>
         )}
-        {section === "session" && (
-          <>
-            <p className="muted">Worker conversation · read only</p>
-            <SessionLog
-              key={worker.worker_id}
-              target={worker.worker_id}
-              seq={snapshot.as_of_seq}
-            />
-          </>
-        )}
       </div>
       <div className="detail-footer">
+        <button onClick={() => onOpenAgent(worker.worker_id)}>
+          View Worker conversation ↗
+        </button>
+        <button onClick={() => onOpenAgent("reviewer:" + worker.worker_id)}>
+          View Reviewer history ↗
+        </button>
         <button className="primary" disabled={readonly} onClick={onContinue}>
           Suggest continuing from here ↗
         </button>
@@ -1337,7 +1294,13 @@ function Artifact({
     </pre>
   );
 }
-function Activity({ snapshot }: { snapshot: Snapshot }) {
+function Activity({
+  snapshot,
+  onOpenAgent,
+}: {
+  snapshot: Snapshot;
+  onOpenAgent: (target: string) => void;
+}) {
   const reviewing = snapshot.workers.filter((w) => w.status === "reviewing");
   return (
     <section>
@@ -1413,7 +1376,9 @@ function Activity({ snapshot }: { snapshot: Snapshot }) {
                 <code>Worker {w.worker_id}</code>
                 <code>Candidate {w.candidate_commit ?? "not recorded"}</code>
               </div>
-              <span className="pill">Reviewing</span>
+              <button onClick={() => onOpenAgent(`reviewer:${w.worker_id}`)}>
+                View Reviewer ↗
+              </button>
             </div>
           ))}
           {[...snapshot.reviews].reverse().map((r) => (
@@ -1430,7 +1395,9 @@ function Activity({ snapshot }: { snapshot: Snapshot }) {
               <p className="muted">{new Date(r.created_at).toLocaleString()}</p>
               <code>Review {r.review_id}</code>
               <code>Candidate {r.candidate_commit}</code>
-              <MarkdownDocument content={r.feedback} />
+              <button onClick={() => onOpenAgent(`review:${r.review_id}`)}>
+                View Reviewer conversation and feedback ↗
+              </button>
             </details>
           ))}
           {!reviewing.length && !snapshot.reviews.length && (
@@ -1441,7 +1408,13 @@ function Activity({ snapshot }: { snapshot: Snapshot }) {
     </section>
   );
 }
-function Settings({ snapshot }: { snapshot: Snapshot }) {
+function Settings({
+  snapshot,
+  dashboard,
+}: {
+  snapshot: Snapshot;
+  dashboard?: Meta["dashboard"];
+}) {
   const { research } = snapshot;
   return (
     <section>
@@ -1510,88 +1483,120 @@ function Settings({ snapshot }: { snapshot: Snapshot }) {
             <dd>{research.config.effective.llm.request_timeout_seconds}s</dd>
           </dl>
           <h3>Pi defaults captured at research start</h3>
-          <code>
-            {research.config.pi_model_defaults.model ?? "No default model"}
-          </code>
-          <span>{research.config.pi_model_defaults.thinking ?? "off"}</span>
+          <dl className="settings-list model-settings captured-model">
+            <dt>Model</dt>
+            <dd>
+              <code>
+                {research.config.pi_model_defaults.model ??
+                  "No default model recorded"}
+              </code>
+            </dd>
+            <dt>Thinking level</dt>
+            <dd>
+              {research.config.pi_model_defaults.thinkingLevel ??
+                "No preference recorded"}
+            </dd>
+          </dl>
           <h3>Configured model preferences</h3>
           {Object.entries(research.config.effective.roles).map(
             ([role, config]) => (
               <div className="model-row" key={role}>
                 <strong>{role}</strong>
-                <code>
-                  {config.model ?? "Inherited from captured Pi defaults"}
-                </code>
-                <span className="muted">
-                  {config.thinking ?? "Inherited from captured Pi defaults"}
-                </span>
+                <dl className="settings-list model-settings">
+                  <dt>Model</dt>
+                  <dd>
+                    <code>
+                      {config.model ??
+                        research.config.pi_model_defaults.model ??
+                        "No model recorded"}
+                    </code>
+                    {!config.model && (
+                      <small>Inherited from captured Pi defaults</small>
+                    )}
+                  </dd>
+                  <dt>Thinking level</dt>
+                  <dd>
+                    {config.thinkingLevel ??
+                      research.config.pi_model_defaults.thinkingLevel ??
+                      "No preference recorded"}
+                    {!config.thinkingLevel && (
+                      <small>Inherited from captured Pi defaults</small>
+                    )}
+                  </dd>
+                </dl>
               </div>
             ),
           )}
         </section>
         <section className="chart-card">
-          <h3>Context policy</h3>
-          <pre>
-            {JSON.stringify(research.config.effective.context, null, 2)}
-          </pre>
+          <h3>Compaction overrides</h3>
           <p className="muted">
-            Researcher: protected custom compact. Worker and Reviewer: special
-            initialization, then native compact.
+            Each role inherits Pi settings. Empty overrides keep Pi's
+            configuration, including per-model settings.
+          </p>
+          {Object.entries(research.config.effective.roles).map(
+            ([role, config]) => (
+              <div className="model-row" key={role}>
+                <strong>{role}</strong>
+                <pre>{JSON.stringify(config.compaction ?? {}, null, 2)}</pre>
+                {role === "worker" && (
+                  <p className="muted">
+                    Parent-session summary budget:{" "}
+                    {config.inheritance_summary_tokens} tokens
+                  </p>
+                )}
+              </div>
+            ),
+          )}
+          <p className="muted">
+            Researcher keeps its research-specific summary for compact and
+            refresh. Worker and Reviewer use native Pi compact after
+            initialization.
           </p>
         </section>
         <section className="chart-card">
+          <h3>Dashboard</h3>
+          <p className="muted">
+            Current server binding. Omitted settings use the built-in defaults.
+          </p>
+          <dl className="settings-list">
+            <dt>Bind IP</dt>
+            <dd>{dashboard?.bind_ip ?? "Unavailable"}</dd>
+            <dt>Configured port</dt>
+            <dd>
+              {dashboard?.configured_port === 0
+                ? "Automatic"
+                : (dashboard?.configured_port ?? "Unavailable")}
+            </dd>
+            <dt>Current address</dt>
+            <dd>
+              <code>{dashboard?.address ?? "Unavailable"}</code>
+            </dd>
+          </dl>
+        </section>
+        <section className="chart-card">
           <h3>Configuration sources</h3>
+          <p className="muted">
+            Files used at research start. This research keeps its saved
+            configuration.
+          </p>
+          {!research.config.sources.length && (
+            <p className="muted">
+              No configuration files recorded. Built-in defaults were used.
+            </p>
+          )}
           {research.config.sources.map((s) => (
             <div className="model-row" key={s.path}>
               <strong>{s.scope}</strong>
               <code>{s.path}</code>
-              <small>{s.hash}</small>
+              <details className="config-fingerprint">
+                <summary>Recorded file fingerprint · SHA-256</summary>
+                <code>{s.hash}</code>
+              </details>
             </div>
           ))}
         </section>
       </div>
     </section>
-  );
-}
-
-function NotificationHistory({ snapshot }: { snapshot: Snapshot }) {
-  const pending = snapshot.messages.filter((m) => !m.acknowledged_at).length;
-  return (
-    <details className="chart-card notification-history">
-      <summary>
-        Notification history · {pending} pending · {snapshot.messages.length}{" "}
-        total
-      </summary>
-      <p className="muted">
-        Messages for this research. Opening this history does not acknowledge
-        messages for the Researcher.
-      </p>
-      <div className="message-list">
-        {[...snapshot.messages].reverse().map((m) => (
-          <article className="message-card" key={m.message_id}>
-            <div className="chart-heading">
-              <strong>{m.kind.replaceAll("_", " ")}</strong>
-              <span className={"pill " + (!m.acknowledged_at ? "warning" : "")}>
-                {m.acknowledged_at ? "Acknowledged" : "Pending"}
-              </span>
-            </div>
-            <p className="muted">
-              {m.role}
-              {m.worker_id ? " · " + m.worker_id : ""} ·{" "}
-              {new Date(m.created_at).toLocaleString()}
-            </p>
-            <pre>{m.text}</pre>
-          </article>
-        ))}
-        {!snapshot.messages.length && (
-          <div className="empty">
-            The inbox is empty.
-            <span>
-              Results, suggestions, and user messages will appear here.
-            </span>
-          </div>
-        )}
-      </div>
-    </details>
   );
 }

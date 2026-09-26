@@ -81,7 +81,7 @@ Pi 保留边界之后的近期原始对话及工具结果
 
 手动 `/compact`、自动阈值触发和溢出压缩都走 Researcher 的 `session_before_compact` 扩展。Pi 决定保留边界；程序总结待压缩消息及跨边界的 turn prefix，并把已有 summary 一起提供给模型。原始 JSONL 历史不删除。
 
-Researcher 的压缩阈值和近期对话预算以研究配置为准，优先于 Pi 的普通及按模型压缩设置；覆盖只存在于该角色的内存设置中，不写回用户配置。Worker 和 Reviewer 后续压缩仍沿用 Pi 设置。
+三个角色的压缩参数均继承 Pi 用户/项目设置，再合并各自的 `roles.<role>.compaction` 覆盖；按模型配置遵循 Pi 原生优先级。Researcher 不再强制开启自动压缩或固定 70% 阈值。覆盖只存在于角色内存设置，不写回用户配置。Researcher compact/refresh 的摘要输出预算从该角色解析后的 `reserveTokens` 按 Pi 普通历史摘要规则（80%）计算，并受模型输出与窗口上限约束。
 
 面板输入 `/compact` 和管理命令触发的手动压缩共用入口：先等待会话空闲和辅助任务交付结束，再生成摘要，不用 compact 中断正在运行的工具。摘要为空、生成失败或附加内容与近期对话无法放入实际模型窗口时，本次定制压缩取消并记录诊断，不退回一个遗漏这些内容的通用摘要。
 
@@ -117,7 +117,7 @@ refresh 不等待 Worker，也不重启它们。尚未交付的完成结果由�
 
 Worker 不再附加种群列表、全研究状态或待处理 inbox。子 Worker 的继承摘要聚焦父实现、实验与本地证据，并要求省略无关 Worker 和研究收件箱内容。Worker 及其助手没有研究查询工具；正式 `background_bash` 结果与完成通知在分配后提供本次 run 编号和目录。
 
-Worker 首次继承使用 `context.worker_inheritance.summary_tokens`。此后使用 Pi 普通 compact，包括用户插件正常参与的流程；框架没有手动压缩指定 Worker 的命令。
+Worker 首次继承使用 `roles.worker.inheritance_summary_tokens`。此后使用 Pi 普通 compact，包括用户插件正常参与的流程；框架没有手动压缩指定 Worker 的命令。
 
 ## Reviewer：继承派发意图
 
@@ -139,7 +139,7 @@ Worker 调用 `request_review()` 时才创建 Reviewer。程序读取固定的 R
 
 Reviewer 不继承 Worker 的整段实现对话，也不读取 Researcher 派发之后的新对话。不会额外注入研究状态总表、待处理通知或冻结任务全文；任务规则来自其继承背景及按需读文件。构造审查任务所需的 assignment、身份和既有 Review 仍会从记录中取得，“不注入研究状态”不等于完全不用数据库。
 
-首次整理使用 Researcher 的摘要/近期原文预算。最后派发批次完整性优先于近期 token 目标。之后的 Reviewer 压缩是 Pi 普通 compact，不再使用 Researcher 的定制摘要。
+首次整理使用 Reviewer 自己的 `compaction` 设置：摘要预算由 `reserveTokens` 的 80% 计算，近期原文由 `keepRecentTokens` 决定。最后派发批次完整性优先于近期 token 目标。之后的 Reviewer 压缩是 Pi 普通 compact，不再使用 Researcher 的定制摘要。
 
 ## 通知如何进入上下文
 

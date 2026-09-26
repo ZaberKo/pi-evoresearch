@@ -54,7 +54,7 @@ Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段�
 | 数字 | 页面       | 内容                                                     |
 | ---- | ---------- | -------------------------------------------------------- |
 | 1    | Agents     | Researcher、所有未结束的 Worker，以及正在审查的 Reviewer |
-| 2    | Population | baseline 和全部 Worker 的代码继承树、状态与结果          |
+| 2    | Population | baseline 和全部 Worker 的平铺列表、状态与结果          |
 | 3    | Settings   | 只读的模型默认值、角色配置、任务限制、并发和上下文设置   |
 
 Agents 是默认入口。它展示当前委派关系，Reviewer 放在对应 Worker 下；Worker 结束后从这里移除，仍可在 Population 查看。排队、等待实验及正在实验的 Worker 也属于未结束任务。pi-subagents 助手的工具输出、消息和 widget 仍在所属 Agent 会话内使用 Pi 原生组件展示。
@@ -68,21 +68,36 @@ Researcher                         running
 
 ↑/↓ 选择 Agent，Enter 打开会话；会话里 Esc 返回原页面。Researcher 会话可显式启用输入，Worker 与 Reviewer 只读。已经打开的会话在 Agent 结束后仍可阅读。首页只读查看停止的研究时保留 Researcher 入口，历史 Worker 从 Population 打开。
 
-Population 的树面板中 ↑/↓ 选择 Worker，Space 折叠或展开后代，Ctrl+F 筛选。Enter 打开选中 Worker 会话，**r** 打开它的审查会话；审查会话中 ↑/↓ 切换最新会话和已保存的历次审查。baseline 展示证据和指标，没有 Agent 会话。
+Population 的列表中 ↑/↓ 选择 Worker，Ctrl+F 筛选；Worker 按创建时间排列，不按继承关系缩进。Enter 打开选中 Worker 会话，**r** 打开它的审查会话；审查会话中 ↑/↓ 切换最新会话和已保存的历次审查。baseline 展示证据和指标，没有 Agent 会话。
 
 三页均占满终端，标题、选中项和运行状态使用当前 Pi 主题配色：运行中用强调色，等待/暂停用警示色，成功用绿色，失败用红色，次要信息与停止状态置灰；同时保留状态文字。
 
-研究面板支持点击页签、点击 Agent 行打开会话、滚轮选择 Agent 或滚动会话；启用输入后可点击编辑框定位光标。无需改变 Pi 的 TUI 模式：Pi fullscreen 使用原生鼠标分发；regular 模式在面板获得焦点时保存终端鼠标设置并启用捕获，失去焦点或退出时恢复。滚轮在面板内操作，不滚动宿主终端历史。需要终端原生文本选择时可使用终端支持的 Shift+拖选。顶层页面按 Esc 返回普通 Pi，研究继续运行。
+研究面板支持点击页签、点击 Agent 行打开会话、滚轮选择 Agent 或滚动会话；启用输入后可点击编辑框定位光标。无需改变 Pi 的 TUI 模式：Pi fullscreen 使用原生鼠标分发；regular 模式在面板获得焦点时保存终端鼠标设置并启用捕获，失去焦点或退出时恢复。滚轮在面板内操作，不滚动宿主终端历史。Population 正文可直接拖选文字，松开后调用 Pi 的剪贴板功能复制；选区只在起始栏内，不会混入另一栏。选区限于当前可见内容，滚动或内容变化后清除。其他页面需要终端原生文本选择时可使用终端支持的 Shift+拖选。顶层页面按 Esc 返回普通 Pi，研究继续运行。
 
 面板显示 Researcher 状态和最近错误。启动失败时，先处理原因，再返回普通 Pi 执行 `/evoresearch resume`。
 
 ### 指标
 
-演化树以已测量的 baseline 为起点，baseline 不计为 Worker。列表显示主指标和数值辅助观测摘要；选中项的详情分别列出 **Primary objectives** 和 **Auxiliary observables**，包括文本、布尔值及结构化观察。
+Population 第一项是已测量的 baseline，它不计为 Worker；其后的 `commit` 表示基线代码的 Git 提交哈希缩写。列表显示主指标和数值辅助观测摘要；选中项的详情分别列出 **Primary objectives** 和 **Auxiliary observables**，包括文本、布尔值及结构化观察。
 
 宽窗口左右两栏占满页面可用高度；窄窗口按固定 40%/60% 比例上下排列。两栏各自滚动，分割尺寸不随内容长度改变；栏头和底部行数提示固定。长摘要会换行，可继续向下滚动查看。
 
-鼠标滚轮操作指针所在栏；点击树行选择 baseline 或 Worker，点击详情切换焦点。**Tab** 切换左右（或上下）栏；**PgUp/PgDn** 翻动焦点栏，**Ctrl+Home/End** 跳到该栏首尾。树中的 ↑/↓ 用于选择，详情中的 ↑/↓ 用于逐行滚动。摘要中的 `≈` 表示舍入，详情显示完整数值；`—` 表示没有结果。正式完成前的运行测量不会冒充 Worker 最终分数。
+鼠标滚轮操作指针所在栏；点击列表项选择 baseline 或 Worker，点击详情切换焦点。**Tab** 切换左右（或上下）栏；**PgUp/PgDn** 翻动焦点栏，**Ctrl+Home/End** 跳到该栏首尾。列表中的 ↑/↓ 用于选择，详情中的 ↑/↓ 用于逐行滚动。摘要中的 `≈` 表示舍入，详情显示完整数值；`—` 表示没有结果。正式完成前的运行测量不会冒充 Worker 最终分数。
+
+### tmux
+
+建议在自己的 `~/.tmux.conf` 中启用：
+
+```tmux
+set -g mouse on
+set -g extended-keys on
+```
+
+tmux 3.5 及以上还可加 `set -g extended-keys-format csi-u`；3.2–3.4 不要加这一行，Pi 支持其默认的 xterm 扩展按键格式。普通 Enter、Esc、方向键和数字切页沿用原操作；修改过的 Enter 是否能区分，取决于外层终端和 tmux 的键盘配置。
+
+Population 的拖选复制复用 Pi 剪贴板接口。如果通过 SSH/无桌面环境依赖 OSC 52 复制到本地终端，需要 tmux 允许应用写入剪贴板（`set -s set-clipboard on`），以及外层终端支持并允许 OSC 52。`external` 不接受内部应用写入；无需为此开启 `allow-passthrough`。详见 [tmux 官方剪贴板说明](https://github.com/tmux/tmux/wiki/Clipboard)。这些设置由用户决定，插件不会自动更改。
+
+颜色仍取自 Pi 主题；如果 tmux 内外配色不同，核对外层终端的 RGB 能力声明，不要为不支持真彩色的终端盲目强制 RGB。
 
 ### 与 Researcher 对话
 
@@ -132,7 +147,7 @@ Ctrl+N 仅在 Researcher 会话页面生效，不注册全局快捷键，也不�
 /evoresearch dashboard
 ```
 
-打开完整链接即可，正常使用不需要启动 Vite。网页展示演化树、所选指标进展、PF 和个体比较；Results 顶部的 Chart metrics 统一控制下方图表，通知记录合并在 Researcher 页；Researcher、Worker Session 及各次 Reviewer session 均可切换历史与保留上下文。图表选轴和界面设计见[界面说明](UI.md)。
+打开完整链接即可，正常使用不需要启动 Vite。默认地址是 `http://127.0.0.1:40233`，通过框架配置的 `dashboard_ip` / `dashboard_port` 修改。网页默认进入 `/agents`，其他页面也有独立路由，支持浏览器前进、后退及刷新：研究说明与运行统计只在这里显示，下方委派画板按 Researcher → Worker → Reviewer 排列。点击节点在侧边查看保留上下文或完整会话历史；Researcher 可直接输入，停止、历史状态和断线时置灰。Show saved Agents 可显示历史角色，Population 和 Activity 也提供对应会话入口。Results 顶部的 Chart metrics 统一控制下方图表；悬停结果点显示简介卡片，卡片内按钮进入 Population 详情。Activity 的 Recorded history 可查看持久化历史状态，不代表完整运行现场回放。图表选轴和界面设计见[界面说明](UI.md)。
 
 本机服务只监听回环地址，首次访问使用链接中的 token 建立浏览器认证，并检查 Host 和 Origin。完整链接包含访问凭据；不带凭据直接打开根地址可能提示 Authentication required。
 
@@ -154,7 +169,7 @@ baseline 的分支和证据目录同名。每个 Worker 的分支为 `evo-<worke
 
 ## 6. 配置与更新
 
-全局配置位于 `~/.pi/agent/evoresearch/config.jsonc` 或 `config.json`，项目配置位于 `.pi/evoresearch.jsonc` 或 `.pi/evoresearch.json`。同一位置只保留一个文件；注释和尾随逗号写在 `.jsonc`。设置 `PI_CODING_AGENT_DIR` 后，全局文件改从该目录下的 `evoresearch/config.jsonc` 或 `config.json` 读取。各字段说明见 [examples/evoresearch.config.jsonc](../../examples/evoresearch.config.jsonc)。
+全局配置位于 `~/.pi/agent/evoresearch/config.jsonc` 或 `config.json`，项目配置位于 `.pi/evoresearch/config.jsonc` 或 `.pi/evoresearch/config.json`。同一位置只保留一个文件；注释和尾随逗号写在 `.jsonc`。设置 `PI_CODING_AGENT_DIR` 后，全局文件改从该目录下的 `evoresearch/config.jsonc` 或 `config.json` 读取。各字段说明见 [examples/example_config.jsonc](../../examples/example_config.jsonc)。
 
 API 凭据沿用 Pi。未显式配置的角色模型和 thinking 使用启动时冻结的 Pi 默认值；之后切换 `/model` 不影响后台 Research。Worker 数和研究预算写在 `research.md`；LLM 并发等框架设置写在配置文件。用 `/evoresearch config` 查看已应用配置和角色模型，修改后的生效规则见[配置说明](CONFIGURATION.md)。
 

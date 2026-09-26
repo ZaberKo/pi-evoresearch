@@ -28,7 +28,21 @@ for (const objectiveCount of [2, 3]) {
       max_parallel_evaluations: null,
       evaluation_timeout_seconds: null,
     };
-    const config = mergeConfig();
+    const config = mergeConfig({
+      dashboard_port: 0,
+      roles: { reviewer: { thinkingLevel: "off" } },
+    });
+    config.pi_model_defaults = {
+      model: "fixture/research-model",
+      thinkingLevel: "max",
+    };
+    config.sources = [
+      {
+        scope: "project",
+        path: join(root, ".pi/evoresearch/config.jsonc"),
+        hash: "a".repeat(64),
+      },
+    ];
     const task = {
       repo: root,
       title: "Architecture search",
@@ -85,6 +99,8 @@ for (const objectiveCount of [2, 3]) {
       process_start_identity: null,
       last_error: null,
     };
+    research.research_instructions.content +=
+      '\n```python\nprint("measure")\n```\n';
     store.createResearch(research);
     const ids = [
       "aaaaaaaaaaaa",
@@ -142,8 +158,25 @@ for (const objectiveCount of [2, 3]) {
       const entries = [
         {
           type: "custom",
-          id: "system",
+          id: "display",
           parentId: null,
+          customType: "evoresearch.session_display",
+          data: {
+            model: "zai/glm-5.3",
+            model_name: "GLM-5.3",
+            contextWindow: 1000000,
+          },
+        },
+        {
+          type: "thinking_level_change",
+          id: "thinking",
+          parentId: "display",
+          thinkingLevel: "max",
+        },
+        {
+          type: "custom",
+          id: "system",
+          parentId: "thinking",
           customType: "evoresearch.system_prompt",
           data: name + " SYSTEM PROMPT",
         },
@@ -160,12 +193,115 @@ for (const objectiveCount of [2, 3]) {
           message: { role: "user", content: name + " RETAINED MESSAGE" },
         },
         {
+          type: "message",
+          id: "tool-call",
+          parentId: "kept",
+          message: {
+            role: "assistant",
+            provider: "zai",
+            model: "glm-5.3",
+            stopReason: "toolUse",
+            usage: {
+              input: 11000,
+              output: 1000,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 12000,
+            },
+            content: [
+              {
+                type: "thinking",
+                thinking: "Check progress without rerunning the experiment.",
+              },
+              {
+                type: "text",
+                text: "**Inspecting** the background experiment.",
+              },
+              {
+                type: "toolCall",
+                id: "background-call",
+                name: "background_bash",
+                arguments: {
+                  command: "python evaluate.py",
+                  desc: "Measure the candidate",
+                  evaluation: true,
+                  wait: 3,
+                },
+              },
+              {
+                type: "toolCall",
+                id: "read-call",
+                name: "read",
+                arguments: { path: "/project/missing.log", offset: null },
+              },
+            ],
+          },
+        },
+        {
+          type: "message",
+          id: "read-output",
+          parentId: "tool-call",
+          message: {
+            role: "toolResult",
+            toolCallId: "read-call",
+            toolName: "read",
+            isError: true,
+            content: [
+              { type: "text", text: "File not found: /project/missing.log" },
+            ],
+          },
+        },
+        {
+          type: "message",
+          id: "background-output",
+          parentId: "read-output",
+          message: {
+            role: "toolResult",
+            toolCallId: "background-call",
+            toolName: "background_bash",
+            isError: false,
+            content: [
+              {
+                type: "text",
+                text: "Job evaluation-1 is running. Read /project/run-1/execution.log for output.",
+              },
+            ],
+            details: { job_id: "evaluation-1", status: "running" },
+          },
+        },
+        {
           type: "compaction",
           id: "compact",
-          parentId: "kept",
+          parentId: "background-output",
           firstKeptEntryId: "kept",
           summary: name + " SUMMARY",
           tokensBefore: 100,
+        },
+        {
+          type: "message",
+          id: "latest-reply",
+          parentId: "compact",
+          message: {
+            role: "assistant",
+            provider: "zai",
+            model: "glm-5.3",
+            content: [{ type: "text", text: "Continuing after compaction." }],
+            stopReason: "stop",
+            usage: {
+              input: 11000,
+              output: 1000,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 12000,
+            },
+          },
+        },
+        {
+          type: "custom",
+          id: "timing",
+          parentId: "latest-reply",
+          customType: "evoresearch.response_timing",
+          data: { message_id: "latest-reply", duration_ms: 20000 },
         },
       ];
       const text = entries.map((e) => JSON.stringify(e)).join("\n") + "\n";
@@ -176,7 +312,7 @@ for (const objectiveCount of [2, 3]) {
         session: {
           file_path: path,
           session_id: name,
-          leaf_id: "compact",
+          leaf_id: "timing",
           branch_hash: "test",
         },
       };
@@ -200,6 +336,8 @@ for (const objectiveCount of [2, 3]) {
     for (const [target, session] of [
       ["researcher", researcherSession],
       [ids[0]!, workerSession],
+      [ids[3]!, workerSession],
+      ["reviewer:" + ids[3], reviewSession],
       ["reviewer:" + ids[0], reviewSession],
     ] as const) {
       store.watermark(
@@ -256,6 +394,57 @@ for (const objectiveCount of [2, 3]) {
         page.getByRole("heading", { name: "Architecture search" }),
       ).toBeVisible();
       await expect(page.getByText("Supervisor connected")).toBeVisible();
+      await page
+        .getByRole("button", { name: "Settings", exact: false })
+        .click();
+      const dashboardSettings = page.locator(".chart-card").filter({
+        has: page.getByRole("heading", { name: "Dashboard", exact: true }),
+      });
+      await expect(dashboardSettings.locator("dd")).toHaveText([
+        "127.0.0.1",
+        "Automatic",
+        server.address,
+      ]);
+      const capturedModel = page.locator(".captured-model");
+      await expect(capturedModel.locator("dd")).toHaveText([
+        "fixture/research-model",
+        "max",
+      ]);
+      const reviewerModel = page
+        .locator(".model-row")
+        .filter({ has: page.locator("strong", { hasText: /^reviewer$/ }) })
+        .locator(".model-settings");
+      await expect(reviewerModel.locator("dd").last()).toHaveText("off");
+      await expect(
+        reviewerModel.locator("dd").last().locator("small"),
+      ).toHaveCount(0);
+      const compactionSettings = page.locator(".chart-card").filter({
+        has: page.getByRole("heading", {
+          name: "Compaction overrides",
+          exact: true,
+        }),
+      });
+      await expect(compactionSettings.locator("pre")).toHaveText([
+        "{}",
+        "{}",
+        "{}",
+      ]);
+      await expect(compactionSettings).toContainText(
+        "Parent-session summary budget: 12000 tokens",
+      );
+      await expect(page.locator(".config-fingerprint")).not.toHaveAttribute(
+        "open",
+      );
+      await expect(
+        page.getByText(
+          "Files used at research start. This research keeps its saved configuration.",
+        ),
+      ).toBeVisible();
+      await page.screenshot({
+        path: `/tmp/evoresearch-settings-${objectiveCount}.png`,
+        fullPage: true,
+      });
+      await page.getByRole("button", { name: "Agents", exact: false }).click();
       const instructions = page.locator(".research-instructions");
       await instructions.locator("summary").click();
       await expect(instructions.locator("article")).toContainText(
@@ -266,6 +455,22 @@ for (const objectiveCount of [2, 3]) {
       );
       await instructions.locator("summary").click();
       await expect(page).not.toHaveURL(/token=/);
+      await page.locator(".research-instructions > summary").click();
+      const markdown = page.locator(".markdown-document");
+      await expect(markdown.locator(".language-yaml")).toBeVisible();
+      await expect(markdown.locator(".language-python")).toBeVisible();
+      for (const block of await markdown.locator("pre").all()) {
+        await expect(block).toHaveCSS("background-color", "rgb(16, 26, 24)");
+        await expect(block.locator("code")).toHaveCSS(
+          "color",
+          "rgb(220, 232, 225)",
+        );
+      }
+      await page.locator(".research-instructions > summary").click();
+      await expect(page.locator(".stats")).toBeVisible();
+      await page.getByRole("button", { name: /Population/ }).click();
+      await expect(page.locator(".research-instructions")).toHaveCount(0);
+      await expect(page.locator(".stats")).toHaveCount(0);
       // Queue changes are live mailbox data, not research-history events.
       const queueSeq = service.research().state_version;
       store.enqueue(
@@ -340,6 +545,8 @@ for (const objectiveCount of [2, 3]) {
         .getByRole("button", { name: "Close details", exact: true })
         .click();
       await page.getByRole("button", { name: /Results/ }).click();
+      await expect(page.locator(".research-instructions")).toHaveCount(0);
+      await expect(page.locator(".stats")).toHaveCount(0);
       const progress = page.getByRole("img", {
         name: "accuracy measured results and historical best",
         exact: true,
@@ -364,6 +571,68 @@ for (const objectiveCount of [2, 3]) {
       );
       await expect(coordinates.getByRole("group")).toHaveCount(0);
       await expect(page.locator(".frontier-curve")).toHaveCount(1);
+      const scatter = page.locator(".frontier-plot");
+      expect(
+        new Set(
+          await scatter
+            .locator("circle")
+            .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("r"))),
+        ).size,
+      ).toBe(1);
+      for (const plot of [scatter, coordinates.locator("svg")]) {
+        await expect
+          .poll(() =>
+            plot.evaluate(
+              (svg: SVGSVGElement) =>
+                svg.getBoundingClientRect().width / svg.viewBox.baseVal.width,
+            ),
+          )
+          .toBeCloseTo(1, 1);
+        await expect(plot.locator(".axis-label").first()).toHaveCSS(
+          "font-size",
+          "12px",
+        );
+      }
+      await expect(scatter.locator(".frontier-tick")).toHaveCount(6);
+      await scatter.getByRole("button", { name: ids[0], exact: true }).hover();
+      const preview = page.getByRole("region", { name: "Candidate summary" });
+      await expect(preview).toContainText("Candidate 0");
+      await preview.hover();
+      await page.waitForTimeout(300);
+      await expect(preview).toBeVisible();
+      const point = scatter.getByRole("button", { name: ids[0], exact: true });
+      await point.click();
+      await expect(preview).toBeVisible();
+      expect(
+        await preview.evaluate(
+          (element) =>
+            element
+              .getAnimations()
+              .filter((animation) => animation.playState === "running").length,
+        ),
+      ).toBe(0);
+      await page.screenshot({
+        path: `/tmp/evoresearch-preview-row-${objectiveCount}.png`,
+      });
+      for (const row of await preview.locator(".preview-metric").all()) {
+        const { label, value } = await row.evaluate((element) => ({
+          label: element.querySelector("dt")!.getBoundingClientRect().toJSON(),
+          value: element.querySelector("dd")!.getBoundingClientRect().toJSON(),
+        }));
+        expect(value.x).toBeGreaterThan(label.x + label.width - 1);
+        expect(Math.abs(value.y - label.y)).toBeLessThan(5);
+      }
+      await expect(
+        scatter.locator(".metric-label.metric-primary").first(),
+      ).toContainText("↑");
+      await page.screenshot({
+        path: `/tmp/evoresearch-hover-${objectiveCount}.png`,
+      });
+      await expect(
+        page.getByRole("heading", { name: "Every result tells a story." }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(preview).not.toBeVisible();
       await page.screenshot({
         path: `/tmp/evoresearch-results-${objectiveCount}.png`,
         fullPage: true,
@@ -390,6 +659,11 @@ for (const objectiveCount of [2, 3]) {
         .getByRole("checkbox", { name: "accuracy", exact: true })
         .check();
       await expect(coordinates.locator("svg circle")).toHaveCount(3);
+      const grid = page.locator(".chart-grid");
+      const gridWidth = (await grid.boundingBox())!.width;
+      expect(
+        (await grid.locator(".chart-card").boundingBox())!.width,
+      ).toBeLessThan(gridWidth * 0.55);
       expect(await coordinates.locator("svg").innerHTML()).not.toMatch(
         /NaN|Infinity/,
       );
@@ -398,6 +672,33 @@ for (const objectiveCount of [2, 3]) {
         .check();
       await expect(coordinates.locator(".metric-axis")).toHaveCount(2);
       await expect(page.locator(".chart-grid .chart-card")).toHaveCount(2);
+      for (const selector of [
+        ".chart-heading .metric-auxiliary",
+        ".frontier-plot .metric-auxiliary",
+        ".metric-axis.metric-auxiliary .axis-label",
+      ]) {
+        const label = page.locator(selector).first();
+        await expect(label).toHaveCSS("color", "rgb(196, 163, 255)");
+      }
+      for (const selector of [
+        ".chart-heading .metric-primary",
+        ".frontier-plot .metric-primary",
+        ".metric-axis.metric-primary .axis-label",
+      ]) {
+        await expect(page.locator(selector).first()).toHaveCSS(
+          "color",
+          "rgb(112, 229, 187)",
+        );
+      }
+      await scatter.getByRole("button", { name: ids[0], exact: true }).hover();
+      await expect(preview.locator(".metric-kind")).toHaveText([
+        "Primary",
+        "Aux",
+      ]);
+      await page.screenshot({
+        path: `/tmp/evoresearch-metric-preview-${objectiveCount}.png`,
+      });
+      await page.keyboard.press("Escape");
       await expect(
         page.getByRole("img", { name: "energy measured results", exact: true }),
       ).toBeVisible();
@@ -435,6 +736,13 @@ for (const objectiveCount of [2, 3]) {
       await coordinates
         .getByRole("button", { name: ids[2], exact: true })
         .press("Enter");
+      await expect(
+        page.getByRole("region", { name: "Candidate summary" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Open Worker details" }),
+      ).toBeFocused();
+      await page.keyboard.press("Enter");
       const incompleteRadar = page.locator(
         '.metric-chart[aria-label="Worker radar"]',
       );
@@ -467,6 +775,7 @@ for (const objectiveCount of [2, 3]) {
         .getByRole("button", { name: ids[0], exact: true })
         .first()
         .press("Enter");
+      await page.getByRole("button", { name: "Open Worker details" }).click();
       const radar = page.locator('.metric-chart[aria-label="Worker radar"]');
       const radarImage = radar.getByRole("img", {
         name: "Selected metrics for " + ids[0],
@@ -513,22 +822,128 @@ for (const objectiveCount of [2, 3]) {
         fullPage: true,
       });
       await page.setViewportSize({ width: 1440, height: 1000 });
-      await page.getByRole("button", { name: "session", exact: true }).click();
       await expect(
-        page.getByText("WORKER EARLIER 0", { exact: true }),
-      ).toBeVisible();
+        page
+          .locator(".detail")
+          .getByRole("button", { name: /^(diff|review|session)$/ }),
+      ).toHaveCount(0);
       await page
-        .getByRole("button", { name: "Retained context", exact: true })
+        .getByRole("button", { name: "View Worker conversation" })
         .click();
       await expect(
         page.getByText("WORKER RETAINED MESSAGE", { exact: true }),
       ).toBeVisible();
+      await expect(page.getByLabel("Agent session status")).toContainText(
+        "GLM-5.3",
+      );
+      await expect(page.getByLabel("Agent session status")).toContainText(
+        "think:max",
+      );
+      await expect(page.getByLabel("Agent session status")).toContainText(
+        "12.0k/1.0M (1%)",
+      );
+      await page.screenshot({
+        path: `/tmp/evoresearch-session-status-${objectiveCount}.png`,
+      });
+      await expect(page.getByLabel("Agent session status")).toContainText(
+        "TPS: 50.0 tok/s",
+      );
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(page.getByLabel("Agent session status")).toBeVisible();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true);
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      const tools = page.locator(".session-tool");
+      await expect(tools).toHaveCount(2);
+      const backgroundTool = tools.filter({
+        has: page.locator(".session-tool-name", { hasText: "background_bash" }),
+      });
+      await expect(backgroundTool.locator(".session-tool-status")).toHaveText(
+        "Returned",
+      );
+      await expect(backgroundTool.locator("summary").first()).toContainText(
+        "python evaluate.py",
+      );
+      await expect(page.locator(".session-thinking")).not.toHaveAttribute(
+        "open",
+      );
+      await backgroundTool.locator("summary").first().click();
+      await expect(backgroundTool.getByLabel("Tool input")).toContainText(
+        '"wait": 3',
+      );
+      await expect(backgroundTool.getByLabel("Tool output")).toContainText(
+        "Job evaluation-1 is running",
+      );
+      await expect(
+        tools
+          .filter({
+            has: page.locator(".session-tool-name", { hasText: /^read$/ }),
+          })
+          .locator(".session-tool-status"),
+      ).toHaveText("Error");
+      await expect(
+        page
+          .locator(".session-entry.assistant")
+          .filter({ hasText: "background_bash" }),
+      ).toHaveCount(0);
+      const previousVersion = service.research().state_version;
+      const refreshed = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === "/api/session-log" &&
+          url.searchParams.get("target") === ids[0] &&
+          Number(url.searchParams.get("as_of")) > previousVersion
+        );
+      });
+      store.mutate(research.research_id, "research_changed", (m) => {
+        m.research.researcher_refresh_count += 1;
+      });
+      await refreshed;
+      await expect(page.locator(".session-log")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      );
+      await expect(backgroundTool.locator("details").first()).toHaveAttribute(
+        "open",
+      );
+      await backgroundTool.evaluate((element) => {
+        const log = element.closest(".session-log")!;
+        log.scrollTop +=
+          element.getBoundingClientRect().top - log.getBoundingClientRect().top;
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true);
+      await page.screenshot({
+        path: `/tmp/evoresearch-session-tools-${objectiveCount}-mobile.png`,
+        fullPage: true,
+      });
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.screenshot({
+        path: `/tmp/evoresearch-session-tools-${objectiveCount}.png`,
+        fullPage: true,
+      });
+      await page
+        .getByRole("button", { name: "Session history", exact: true })
+        .click();
       await expect(
         page.getByText("WORKER EARLIER 0", { exact: true }),
-      ).toHaveCount(0);
-      await page.getByRole("button", { name: "review", exact: true }).click();
+      ).toBeVisible();
+      await page.getByRole("button", { name: "View Reviewer history" }).click();
+      await expect(
+        page.getByText("REVIEWER RETAINED MESSAGE", { exact: true }),
+      ).toBeVisible();
       await page
-        .getByText("Reviewer session · review-first", { exact: true })
+        .getByLabel("Review session", { exact: true })
+        .selectOption("review:review-first");
+      await page
+        .getByRole("button", { name: "Session history", exact: true })
         .click();
       await expect(
         page.getByText("REVIEWER EARLIER 0", { exact: true }),
@@ -536,9 +951,6 @@ for (const objectiveCount of [2, 3]) {
       await page
         .getByRole("button", { name: "Retained context", exact: true })
         .click();
-      await expect(
-        page.getByText("REVIEWER RETAINED MESSAGE", { exact: true }),
-      ).toBeVisible();
       await expect(
         page.getByText("REVIEWER EARLIER 0", { exact: true }),
       ).toHaveCount(0);
@@ -548,6 +960,11 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         page.getByText("REVIEWER SYSTEM PROMPT", { exact: true }),
       ).toBeVisible();
+      await page
+        .getByRole("button", { name: "Close Agent conversation" })
+        .click();
+      await page.getByRole("button", { name: /Population/ }).click();
+      await page.locator(`.react-flow__node[data-id="${ids[0]}"]`).click();
       await page.getByRole("button", { name: "runs", exact: true }).click();
       await expect(
         page.getByText("EVIDENCE FROM RUN 2", { exact: true }),
@@ -573,9 +990,22 @@ for (const objectiveCount of [2, 3]) {
         .filter({ hasText: "Worker " + ids[0] })
         .filter({ hasNotText: "run-" })
         .click();
+      await page
+        .getByRole("button", {
+          name: "View Reviewer conversation and feedback",
+        })
+        .click();
+      await page.locator(".agent-context-drawer .review > summary").click();
       await expect(
         page.getByText("Proposal implemented correctly", { exact: true }),
       ).toBeVisible();
+      await page
+        .getByRole("button", { name: "Close Agent conversation" })
+        .click();
+      await page
+        .getByRole("button", { name: /Activity/ })
+        .first()
+        .click();
       await page
         .getByText("Worker " + ids[0] + " · run-1 · succeeded", { exact: true })
         .click();
@@ -593,6 +1023,11 @@ for (const objectiveCount of [2, 3]) {
         fullPage: true,
       });
       await page
+        .getByRole("button", { name: /Activity/ })
+        .first()
+        .click();
+      await page.locator(".recorded-history > summary").click();
+      await page
         .getByRole("slider", { name: "History event sequence" })
         .fill("1");
       await expect(
@@ -601,16 +1036,94 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         page.getByRole("button", { name: /Pause/ }).first(),
       ).toBeDisabled();
+      await page.getByRole("button", { name: /Population/ }).click();
       await expect(
-        page.getByRole("heading", { name: "Candidate 0", exact: true }),
+        page.locator(`.react-flow__node[data-id="${ids[0]}"]`),
       ).toHaveCount(0);
-      await page.getByRole("button", { name: "Live", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Return to current state", exact: true })
+        .click();
       await expect(
         page.getByRole("button", { name: /Pause/ }).first(),
       ).toBeEnabled();
       await page
-        .getByRole("button", { name: /Researcher/, exact: false })
+        .getByRole("button", { name: /Agents/, exact: false })
         .first()
+        .click();
+      const roster = page.getByLabel("Agent delegation canvas");
+      await expect(roster.locator(".react-flow__node")).toHaveCount(2);
+      await roster.locator(`.react-flow__node[data-id="${ids[3]}"]`).click();
+      await expect(
+        page.getByText("WORKER RETAINED MESSAGE", { exact: true }),
+      ).toBeVisible();
+      await expect(page.getByLabel("Message Researcher")).toHaveCount(0);
+      store.mutate(research.research_id, "worker_changed", (m) => {
+        const worker = store.worker(research.research_id, ids[3]!);
+        worker.status = "reviewing";
+        store.saveWorker(m, worker);
+      });
+      await page
+        .getByRole("button", { name: "Close Agent conversation" })
+        .click();
+      await roster
+        .locator(`.react-flow__node[data-id="reviewer:${ids[3]}"]`)
+        .click();
+      await expect(
+        page.getByText("REVIEWER RETAINED MESSAGE", { exact: true }),
+      ).toBeVisible();
+      await expect(page.getByLabel("Message Researcher")).toHaveCount(0);
+      await page.screenshot({
+        path: `/tmp/evoresearch-agents-${objectiveCount}.png`,
+        fullPage: true,
+      });
+      store.mutate(research.research_id, "worker_changed", (m) => {
+        const worker = store.worker(research.research_id, ids[3]!);
+        worker.status = "running";
+        store.saveWorker(m, worker);
+      });
+      // The open session keeps its saved branch visible after the review finishes.
+      await expect(
+        roster.locator(`.react-flow__node[data-id="reviewer:${ids[3]}"]`),
+      ).toHaveCount(1);
+      await expect(
+        page.getByText("REVIEWER RETAINED MESSAGE", { exact: true }),
+      ).toBeVisible();
+      await page
+        .getByRole("button", { name: "Close Agent conversation" })
+        .click();
+      await expect(
+        roster.locator(`.react-flow__node[data-id="reviewer:${ids[3]}"]`),
+      ).toHaveCount(0);
+      await page.getByRole("checkbox", { name: "Show saved Agents" }).check();
+      await expect(
+        roster.locator(`.react-flow__node[data-id="${ids[0]}"]`),
+      ).toHaveCount(1);
+      await expect
+        .poll(() =>
+          roster.evaluate((canvas) => {
+            const bounds = canvas.getBoundingClientRect();
+            return [...canvas.querySelectorAll(".react-flow__node")].every(
+              (node) => {
+                const rect = node.getBoundingClientRect();
+                return (
+                  rect.left >= bounds.left &&
+                  rect.right <= bounds.right &&
+                  rect.top >= bounds.top &&
+                  rect.bottom <= bounds.bottom
+                );
+              },
+            );
+          }),
+        )
+        .toBe(true);
+      await page.screenshot({
+        path: `/tmp/evoresearch-agents-canvas-${objectiveCount}.png`,
+      });
+      await roster
+        .locator('.react-flow__node[data-id="researcher"]')
+        .press("Enter");
+      await page
+        .getByRole("button", { name: "Session history", exact: true })
         .click();
       await page.getByRole("button", { name: /Load earlier entries/ }).click();
       await expect(
@@ -637,6 +1150,9 @@ for (const objectiveCount of [2, 3]) {
         text: "Explore the smaller model.",
         mode: "steer",
       });
+      await page
+        .getByRole("button", { name: "Close Agent conversation" })
+        .click();
       store.mutate(research.research_id, "researcher_failed", (m) => {
         m.research.researcher_status = "failed";
         m.research.last_error = {

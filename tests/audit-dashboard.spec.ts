@@ -1,7 +1,7 @@
 import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
 import { test, expect } from "@playwright/test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Store } from "../src/store/index.js";
@@ -32,7 +32,7 @@ async function fixture() {
       auxiliary: [],
       limits,
     } as unknown as TaskSpec),
-    config: mergeConfig(),
+    config: mergeConfig({ dashboard_port: 0 }),
     status: "running",
     pause_reason: null,
     created_at: Date.now(),
@@ -55,6 +55,41 @@ async function fixture() {
   });
   return {
     service,
+    deliverPending() {
+      const messages = store.messages(research.research_id, true);
+      const path = join(root, "researcher.jsonl");
+      const content =
+        messages
+          .map((message, index) =>
+            JSON.stringify({
+              type: "custom_message",
+              id: `notice-${index}`,
+              parentId: index ? `notice-${index - 1}` : null,
+              timestamp: new Date().toISOString(),
+              customType: "evoresearch-inbox",
+              content: message.text,
+              display: true,
+              details: { message_ids: [message.message_id] },
+            }),
+          )
+          .join("\n") + "\n";
+      writeFileSync(path, content);
+      store.watermark(
+        research.research_id,
+        "researcher",
+        service.research().state_version,
+        path,
+        Buffer.byteLength(content),
+      );
+      service.acknowledge(
+        messages.map((m) => m.message_id),
+        {
+          role: "researcher",
+          token: store.issueToken(research.research_id, "researcher"),
+        },
+        "delivered",
+      );
+    },
     stop: () =>
       store.mutate(research.research_id, "supervisor_closed", (m) => {
         m.research.researcher_status = "stopped";
@@ -163,10 +198,10 @@ test("recovers live updates when an event-triggered snapshot returns a temporary
     await expect(
       page.getByText("Supervisor connected", { exact: true }),
     ).toBeVisible({ timeout: 8000 });
+    await page.getByRole("button", { name: "Agents", exact: false }).click();
     await page
-      .getByRole("button", { name: "Researcher", exact: false })
+      .locator('.agents-canvas .react-flow__node[data-id="researcher"]')
       .click();
-    await page.locator(".notification-history > summary").click();
     await expect(
       page.getByText("A recovered observation", { exact: true }),
     ).toBeVisible();
@@ -191,10 +226,10 @@ test("refreshes a burst of research changes from one latest-sequence notificatio
     await expect(
       page.getByText("Supervisor connected", { exact: true }),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Agents", exact: false }).click();
     await page
-      .getByRole("button", { name: "Researcher", exact: false })
+      .locator('.agents-canvas .react-flow__node[data-id="researcher"]')
       .click();
-    await page.locator(".notification-history > summary").click();
     for (let i = 0; i < 40; i++)
       f.service.message("Batch observation " + i, "queue", "batch-" + i);
     await expect(
@@ -216,8 +251,9 @@ test("an open dashboard becomes read-only when the research stops", async ({
   const f = await fixture();
   try {
     await page.goto(f.url);
+    await page.getByRole("button", { name: "Agents", exact: false }).click();
     await page
-      .getByRole("button", { name: "Researcher", exact: false })
+      .locator('.agents-canvas .react-flow__node[data-id="researcher"]')
       .click();
     const input = page.getByLabel("Message Researcher", { exact: true });
     await expect(input).toBeEnabled();
@@ -231,6 +267,55 @@ test("an open dashboard becomes read-only when the research stops", async ({
     await expect(
       page.getByText("Saved research · read only", { exact: true }),
     ).toBeVisible();
+  } finally {
+    await page.close();
+    await f.close();
+  }
+});
+
+test("page and Agent URLs survive refresh and browser history; notifications appear once in the conversation", async ({
+  page,
+}) => {
+  const f = await fixture();
+  try {
+    await page.goto(
+      f.url
+        .replace("/?", "/agents?")
+        .replace("#token=", "&agent=researcher#token="),
+    );
+    await expect(page.getByLabel("Message Researcher")).toBeVisible();
+    await expect(page).toHaveURL(/\/agents\?.*agent=researcher$/);
+    f.service.message("A delivered notification", "queue", "notice");
+    await expect(page.locator(".pending-message")).toContainText(
+      "A delivered notification",
+    );
+    f.deliverPending();
+    await expect(page.locator(".pending-message")).toHaveCount(0);
+    await expect(
+      page.getByText("A delivered notification", { exact: true }),
+    ).toHaveCount(1);
+    await expect(page.locator(".session-entry.notification")).toContainText(
+      "A delivered notification",
+    );
+    await page.reload();
+    await expect(page.getByLabel("Message Researcher")).toBeVisible();
+    await page
+      .getByRole("button", { name: "Close Agent conversation" })
+      .click();
+    await page.getByRole("button", { name: "Results", exact: false }).click();
+    await expect(page).toHaveURL(/\/results\?/);
+    await page.getByRole("button", { name: "Settings", exact: false }).click();
+    await expect(page).toHaveURL(/\/settings\?/);
+    await page.goBack();
+    await expect(
+      page.getByRole("heading", { name: "Every result tells a story." }),
+    ).toBeVisible();
+    await page.goBack();
+    await expect(page.getByLabel("Agent delegation canvas")).toBeVisible();
+    await page.goBack();
+    await expect(page.getByLabel("Message Researcher")).toBeVisible();
+    await page.goForward();
+    await expect(page.getByLabel("Message Researcher")).toHaveCount(0);
   } finally {
     await page.close();
     await f.close();

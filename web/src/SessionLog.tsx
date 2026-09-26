@@ -1,23 +1,80 @@
 import { useEffect, useState } from "react";
-import type { SessionLogPage } from "../../src/protocol";
+import type {
+  InboxMessage,
+  SessionLogPage,
+  SessionDisplay,
+} from "../../src/protocol";
 import { api } from "./api";
-import { sessionText } from "./model";
+import { Conversation } from "./Conversation";
+import { MarkdownDocument } from "./MarkdownDocument";
+import { SessionStatus } from "./SessionStatus";
 
-export function SessionLog({ target, seq }: { target: string; seq: number }) {
-  const [view, setView] = useState<"history" | "context">("history");
+export function SessionLog({
+  target,
+  seq,
+  status = "saved",
+  live = false,
+  initialView = "history",
+  pendingMessages = [],
+}: {
+  target: string;
+  seq: number;
+  status?: string;
+  live?: boolean;
+  initialView?: "history" | "context";
+  pendingMessages?: InboxMessage[];
+}) {
+  const [view, setView] = useState<"history" | "context">(initialView);
   const [page, setPage] = useState<
     (SessionLogPage & { frame: number; view: string; target: string }) | null
   >(null);
   const [before, setBefore] = useState<number | undefined>();
   const [pinned, setPinned] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const [liveStatus, setLiveStatus] = useState<{
+    target: string;
+    display: SessionDisplay;
+    compacting: boolean;
+  } | null>(null);
+  useEffect(() => {
+    setLiveStatus(null);
+    if (!live || pinned !== null) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const value = await api<{
+          display: SessionDisplay;
+          compacting: boolean;
+        } | null>("/api/session-status?target=" + encodeURIComponent(target), {
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted)
+          setLiveStatus(value ? { ...value, target } : null);
+      } catch {
+        if (!controller.signal.aborted) setLiveStatus(null);
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(poll, 1000);
+      }
+    };
+    void poll();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [target, live, pinned]);
+  const current =
+    live && pinned === null && liveStatus?.target === target
+      ? liveStatus
+      : null;
+
   const [loading, setLoading] = useState(false);
   const [reload, setReload] = useState(0);
   // Browsing older pages freezes the sequence; live refresh must not erase them.
   const frame = pinned === null ? seq : Math.min(pinned, seq);
   const cursor = pinned !== null && seq < pinned ? undefined : before;
   const visiblePage =
-    page?.frame === frame && page.view === view && page.target === target
+    page && page.frame <= frame && page.view === view && page.target === target
       ? page
       : null;
   useEffect(() => {
@@ -75,8 +132,28 @@ export function SessionLog({ target, seq }: { target: string; seq: number }) {
     setPage(null);
     setReload((n) => n + 1);
   };
+  const delivered = new Set(
+    (visiblePage?.entries ?? []).flatMap((entry) => {
+      if (!entry || typeof entry !== "object") return [];
+      const data = entry as {
+        details?: { message_ids?: unknown };
+        message?: { details?: { message_ids?: unknown } };
+      };
+      const ids = (data.message ?? data).details?.message_ids;
+      return Array.isArray(ids)
+        ? ids.filter((id): id is string => typeof id === "string")
+        : [];
+    }),
+  );
   return (
-    <div className="session-log">
+    <div className="session-log" aria-busy={loading}>
+      {(visiblePage || current) && (
+        <SessionStatus
+          display={current?.display ?? visiblePage?.display ?? null}
+          model={visiblePage?.model ?? null}
+          status={current?.compacting ? "compacting" : status}
+        />
+      )}
       <div className="chart-toolbar">
         <button
           aria-pressed={view === "history"}
@@ -122,48 +199,29 @@ export function SessionLog({ target, seq }: { target: string; seq: number }) {
       )}
       {error && <p className="muted">{error}</p>}
       {loading && <p className="muted">Loading session…</p>}
-      {visiblePage &&
-        sessionText(visiblePage.entries).map((entry) => (
-          <article className={"session-entry " + entry.role} key={entry.id}>
-            <p className="eyebrow">{entry.role}</p>
-            {entry.role === "toolResult" ? (
-              <details>
-                <summary>Tool output</summary>
-                <pre>{entry.text}</pre>
-              </details>
-            ) : (
-              <pre>{entry.text}</pre>
-            )}
+      {visiblePage && <Conversation entries={visiblePage.entries} />}
+      {pendingMessages
+        .filter((message) => !delivered.has(message.message_id))
+        .map((message) => (
+          <article
+            className="session-entry pending-message"
+            key={message.message_id}
+          >
+            <p className="eyebrow">
+              Pending delivery · {message.kind.replaceAll("_", " ")}
+            </p>
+            <p className="muted">Not yet part of the Researcher context.</p>
+            <MarkdownDocument content={message.text} />
           </article>
         ))}
-      {!loading && !error && !visiblePage?.entries.length && (
-        <div className="empty compact">
-          No conversation recorded at this point.
-        </div>
-      )}
+      {!loading &&
+        !error &&
+        !visiblePage?.entries.length &&
+        !pendingMessages.length && (
+          <div className="empty compact">
+            No conversation recorded at this point.
+          </div>
+        )}
     </div>
-  );
-}
-
-export function SessionDisclosure({
-  target,
-  seq,
-  label,
-  initiallyOpen = false,
-}: {
-  target: string;
-  seq: number;
-  label: string;
-  initiallyOpen?: boolean;
-}) {
-  const [open, setOpen] = useState(initiallyOpen);
-  return (
-    <details
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary>{label}</summary>
-      {open && <SessionLog key={target} target={target} seq={seq} />}
-    </details>
   );
 }

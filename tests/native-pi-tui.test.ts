@@ -2,7 +2,7 @@ import { git } from "../src/git.js";
 import { researchSpecDocument } from "../src/dev/fixture-spec.js";
 import { expect, it } from "vitest";
 import { VERSION } from "@earendil-works/pi-coding-agent";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,13 +15,18 @@ const cliPaths = [
     ? [process.env.EVORESEARCH_TEST_PI_CLI]
     : []),
 ];
+const hasTmux = spawnSync("tmux", ["-V"]).status === 0;
 it.each(
   cliPaths.flatMap((cliPath) =>
-    ["regular", "fullscreen"].map((mode) => [cliPath, mode] as const),
+    ["regular", "fullscreen"].flatMap((mode) =>
+      (hasTmux ? ["direct", "tmux"] : ["direct"]).map(
+        (host) => [cliPath, mode, host] as const,
+      ),
+    ),
   ),
 )(
-  "real native Pi TUI returns to the host and user plugin after panel exit (%s, %s)",
-  async (cliPath, mode) => {
+  "real native Pi TUI returns to the host and user plugin after panel exit (%s, %s, %s)",
+  async (cliPath, mode, host) => {
     const root = mkdtempSync(join(tmpdir(), "evo-native-tui-"));
     const agentDir = join(root, "agent"),
       project = join(root, "project"),
@@ -78,10 +83,10 @@ it.each(
       join(project, branch, "result.json"),
       JSON.stringify({ ...metrics, selected_runs: [1] }),
     );
-    mkdirSync(join(project, ".pi"));
+    mkdirSync(join(project, ".pi", "evoresearch"), { recursive: true });
     // No network/model is needed for this UI test; role startup can report the unavailable model.
     writeFileSync(
-      join(project, ".pi", "evoresearch.json"),
+      join(project, ".pi", "evoresearch", "config.json"),
       JSON.stringify({
         roles: {
           researcher: { model: "unavailable/test" },
@@ -104,6 +109,7 @@ it.each(
           project,
           trace,
           mode,
+          host,
         ],
         {
           env: {
@@ -120,6 +126,14 @@ it.each(
       const result = JSON.parse(stdout);
       expect(result.population).toBe(true);
       expect(result.researcher).toBe(true);
+      if (host === "tmux") {
+        expect(result.tmux).toMatchObject({
+          resized: true,
+          clipboard: true,
+          wheel: true,
+          mouse_restored: true,
+        });
+      }
       expect(result.events).toHaveLength(3);
       expect(
         new Set(result.events.map((e: { session: string }) => e.session)).size,

@@ -131,7 +131,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
     });
     runtime.registerNativeProvider(fake.provider);
     const config = mergeConfig().effective;
-    config.roles[role] = { model: "faux/test", thinking: "off" };
+    config.roles[role] = { model: "faux/test", thinkingLevel: "off" };
     const handle = await createResearchSession({
       role,
       cwd,

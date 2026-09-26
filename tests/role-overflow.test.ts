@@ -71,7 +71,7 @@ it("does not fail a role at intermediate agent_end when native overflow compacti
   });
   runtime.registerNativeProvider(fake.provider);
   const config = mergeConfig().effective;
-  config.roles.worker = { model: "faux/test", thinking: "off" };
+  config.roles.worker = { model: "faux/test", thinkingLevel: "off" };
   const handle = await createResearchSession({
     role: "worker",
     cwd: root,

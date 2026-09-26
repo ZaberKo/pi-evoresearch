@@ -4,7 +4,7 @@
 // Comments and trailing commas are allowed in .jsonc. .json is comment-free.
 //
 //   ~/.pi/agent/evoresearch/config.jsonc   or config.json     global defaults
-//   <repo>/.pi/evoresearch.jsonc           or evoresearch.json  project overrides
+//   <repo>/.pi/evoresearch/config.jsonc     or config.json     project overrides
 //
 // PI_CODING_AGENT_DIR, when set, replaces ~/.pi/agent, so the global file
 // becomes $PI_CODING_AGENT_DIR/evoresearch/config.jsonc (or config.json).
@@ -22,6 +22,9 @@
 // and their sources.
 //
 {
+  // Dashboard bind address and port. Use port 0 to select an available port.
+  "dashboard_ip": "127.0.0.1",
+  "dashboard_port": 40233,
   "llm": {
     // Per-Research cap on in-flight model requests (streaming only). Long shell,
     // waiting for review and idle helpers do not occupy a slot. Default 4.
@@ -34,48 +37,36 @@
     "request_timeout_seconds": 600
   },
 
-  // Optional. Omit the whole object, a role, or a field to inherit:
-  // explicit role configuration → Pi defaults frozen at research start.
+  // Optional model/thinkingLevel overrides. Omitted fields inherit
+  // Pi defaults frozen at research start.
   // An unavailable selected model is an error. Later /model and thinking
   // switches and loading an existing research do not change the frozen defaults.
+  // Compaction instead inherits Pi settings when each role session is created.
   "roles": {
     "researcher": {
-      // "provider/model", no spaces. Replace with a model Pi actually has.
       "model": "provider/research-model",
-      // One of: off, minimal, low, medium, high, xhigh, max.
-      "thinking": "max"
+      "thinkingLevel": "max",
+      // Native Pi compaction overrides. Omitted fields inherit Pi settings.
+      "compaction": {
+        // "enabled": true,
+        // "reserveTokens": 16384,
+        // "keepRecentTokens": 20000,
+      }
     },
     "worker": {
       "model": "provider/coding-model",
-      "thinking": "max"
+      "thinkingLevel": "max",
+      "compaction": {},
+      // Output budget only for the initial summary of a parent Worker session.
+      // No inheritance summary is needed when starting from baseline.
+      "inheritance_summary_tokens": 12000
     },
     "reviewer": {
       "model": "provider/review-model",
-      "thinking": "max"
-    }
-  },
-
-  "context": {
-    // Researcher-only compact (threshold, manual /compact and overflow).
-    // Reviewer reuses these budgets only for its first inheritance compact,
-    // then ordinary Pi compact. The snapshot is taken at dispatch.
-    "researcher": {
-      // Trigger when used context / window exceeds this fraction.
-      // Exclusive (0, 1). Default 0.7.
-      "compact_at": 0.7,
-      // Token budget for the summary of older turns. Default 12000.
-      "summary_tokens": 12000,
-      // Recent turns kept verbatim (full tool traces). Default 20000.
-      // Together with summary_tokens this must still leave room for the
-      // frozen task, protected facts and the model's output.
-      "keep_recent_tokens": 20000
-    },
-
-    // Used only for the child's first inheritance compact from its parent
-    // Worker. Later Worker compact is ordinary Pi compact.
-    "worker_inheritance": {
-      // Token budget for the parent-session summary. Default 12000.
-      "summary_tokens": 12000
+      "thinkingLevel": "max",
+      // Initialization uses this role's resolved reserveTokens/keepRecentTokens;
+      // it always retains the complete final Researcher launch/tool exchange.
+      "compaction": {}
     }
   }
 }

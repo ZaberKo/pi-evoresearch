@@ -68,6 +68,21 @@ test("one-command development handles an occupied port, browser authentication a
           page.getByText("Supervisor connected", { exact: true }),
         ).toBeVisible();
         expect(new URL(page.url()).hash).toBe("");
+        await page.getByRole("button", { name: /Results/ }).click();
+        await page
+          .locator(".frontier-plot")
+          .getByRole("button")
+          .first()
+          .click();
+        await expect(
+          page.getByRole("region", { name: "Candidate summary" }),
+        ).toBeVisible();
+        await page
+          .getByRole("button", { name: "Close candidate summary" })
+          .click();
+        await expect(
+          page.getByRole("region", { name: "Candidate summary" }),
+        ).toHaveCount(0);
         await expect.poll(() => hmrConnected).toBe(true);
         const snapshot = await (
           await context.request.get(url.origin + "/api/snapshot")

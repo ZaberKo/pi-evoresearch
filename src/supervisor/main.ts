@@ -615,11 +615,6 @@ export class Supervisor {
         });
         if (a.session)
           await this.session(actor, a.session, a.pid, a.process_start);
-        if (
-          (a.actual_model !== null && typeof a.actual_model !== "string") ||
-          (a.actual_thinking !== null && typeof a.actual_thinking !== "string")
-        )
-          fail("Invalid actual model information");
         this.store.mutate(
           this.researchId,
           "role_registered",
@@ -644,16 +639,6 @@ export class Supervisor {
                 });
               }
             }
-
-            this.store.setSetting(
-              "model:" +
-                this.researchId +
-                ":" +
-                actor.role +
-                ":" +
-                (workerId ?? actor.nonce),
-              { model: a.actual_model, thinking: a.actual_thinking },
-            );
             return {};
           },
           requestId,
@@ -665,7 +650,7 @@ export class Supervisor {
         if (
           typeof a.model !== "string" ||
           !/^[^/]+\/.+$/.test(a.model) ||
-          typeof a.thinking !== "string"
+          typeof a.thinkingLevel !== "string"
         )
           fail("Invalid role model information");
         return this.store.mutate(
@@ -1207,6 +1192,7 @@ export class Supervisor {
       this.requireOpen();
       server = await startServer(this.store, this.service, {
         devOrigin: process.env.EVORESEARCH_DEV_ORIGIN,
+        getSession: (target) => this.getSession(target)?.session,
       });
       this.requireOpen();
       this.store.mutate(this.researchId, "supervisor_listening", (m) => {

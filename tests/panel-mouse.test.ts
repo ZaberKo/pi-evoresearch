@@ -56,12 +56,30 @@ it("preserves keyboard input, validates mouse coordinates, and clicks only at th
   expect(dispatch).not.toHaveBeenCalled();
   mouse.handleInput("\x1b[<0;10;12M");
   mouse.handleInput("\x1b[<0;11;12m");
-  expect(dispatch).not.toHaveBeenCalled();
+  expect(dispatch.mock.calls.map(([event]) => event.type)).toEqual([
+    "press",
+    "release",
+  ]);
   mouse.handleInput("\x1b[<0;10;12M");
   mouse.handleInput("\x1b[<0;10;12m");
   expect(dispatch).toHaveBeenLastCalledWith(
     expect.objectContaining({ type: "click", button: "left", x: 9, y: 11 }),
   );
+});
+it("reports dragging and does not turn a drag back to its origin into a click", () => {
+  const { mouse, dispatch, write } = setup();
+  mouse.setActive(true);
+  expect(write).toHaveBeenCalledWith(expect.stringContaining("\x1b[?1002h"));
+  mouse.handleInput("\x1b[<0;10;12M");
+  mouse.handleInput("\x1b[<32;15;13M");
+  mouse.handleInput("\x1b[<32;10;12M");
+  mouse.handleInput("\x1b[<0;10;12m");
+  expect(dispatch.mock.calls.map(([event]) => event.type)).toEqual([
+    "press",
+    "drag",
+    "drag",
+    "release",
+  ]);
 });
 it("leaves native fullscreen mouse capture and dispatch untouched", () => {
   const { mouse, write, dispatch } = setup("fullscreen");

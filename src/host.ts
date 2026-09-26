@@ -5,8 +5,6 @@ import {
   type ExtensionAPI,
   type ExtensionCommandContext,
 } from "@earendil-works/pi-coding-agent";
-import type { Snapshot } from "./protocol/index.js";
-import { TERMINAL_WORKERS } from "./protocol/index.js";
 import {
   checkTask,
   startResearch,
@@ -138,45 +136,6 @@ export function parseArguments(
   if (started) parts.push(current);
   return parts;
 }
-export function researchSummary(s: Snapshot): string[] {
-  const active = s.workers.filter(
-    (w) => !TERMINAL_WORKERS.has(w.status),
-  ).length;
-  const running = s.evaluations.filter((e) =>
-    ["running", "starting", "unknown"].includes(e.status),
-  ).length;
-  return [
-    "LLM " +
-      (s.llm.active ?? "?") +
-      "/" +
-      s.llm.limit +
-      " · " +
-      (s.llm.queued ?? "?") +
-      " queued",
-    "Workers " +
-      active +
-      (s.research.limits.max_concurrent_workers === null
-        ? ""
-        : "/" + s.research.limits.max_concurrent_workers) +
-      " · experiments " +
-      running,
-    s.research.status +
-      (s.research.pause_reason ? " (" + s.research.pause_reason + ")" : "") +
-      " · proposals " +
-      s.research.worker_launches +
-      (s.research.limits.max_proposals === null
-        ? ""
-        : "/" + s.research.limits.max_proposals),
-    "Research " +
-      s.research.research_id +
-      " · refreshes " +
-      s.research.researcher_refresh_count +
-      " · " +
-      (s.research.config.effective.roles.researcher.model ??
-        s.research.config.pi_model_defaults.model ??
-        "/evoresearch view"),
-  ];
-}
 // Preserve the selected research across Pi extension reloads in this process.
 const selectionKey = Symbol.for("pi-evoresearch:selected-research");
 const selectionRoot = globalThis as typeof globalThis & {
@@ -189,50 +148,23 @@ export default function evoresearch(pi: ExtensionAPI) {
   if (hasRuntimeBinding()) return;
   createBackgroundExtension().extension(pi);
   let connection: Connection | null = selection.connection;
-  let timer: ReturnType<typeof setInterval> | undefined;
-  let polling = false;
-  let attachment = 0;
   let currentContext: ExtensionCommandContext | undefined;
   let panel: ResearchPanel | undefined;
   const clear = () => {
     panel?.dispose();
     panel = undefined;
-    attachment++;
-    if (timer) clearInterval(timer);
-    timer = undefined;
     currentContext?.ui.setWidget("evoresearch", undefined);
     currentContext?.ui.setStatus("evoresearch", undefined);
     currentContext = undefined;
-  };
-  const update = async () => {
-    if (!connection || !currentContext || polling) return;
-    polling = true;
-    const generation = attachment,
-      activeConnection = connection,
-      ctx = currentContext;
-    try {
-      const data = await snapshot(activeConnection);
-      if (generation !== attachment) return;
-      ctx.ui.setWidget("evoresearch", researchSummary(data));
-      ctx.ui.setStatus("evoresearch", data.research.status);
-    } catch {
-      if (generation !== attachment) return;
-      ctx.ui.setStatus("evoresearch", "disconnected · /evoresearch start");
-    } finally {
-      polling = false;
-      if (generation !== attachment && connection) void update();
-    }
   };
   const attach = async (value: Connection, ctx: ExtensionCommandContext) => {
     clear();
     connection = value;
     selection.connection = value;
     currentContext = ctx;
-    const generation = attachment;
-    await update();
-    if (generation !== attachment) return false;
-    timer = setInterval(() => void update(), 3000);
-    timer.unref();
+    // Clear any widgets left by a previously loaded extension version.
+    ctx.ui.setWidget("evoresearch", undefined);
+    ctx.ui.setStatus("evoresearch", undefined);
     return true;
   };
   const openPanel = async (ctx: ExtensionCommandContext) => {
@@ -367,7 +299,7 @@ export default function evoresearch(pi: ExtensionAPI) {
                   model: ctx.model
                     ? ctx.model.provider + "/" + ctx.model.id
                     : undefined,
-                  thinking: pi.getThinkingLevel(),
+                  thinkingLevel: pi.getThinkingLevel(),
                 }),
                 ctx,
               ))
@@ -475,7 +407,6 @@ export default function evoresearch(pi: ExtensionAPI) {
               sameLimits(task.limits, current.limits) ? undefined : path,
             );
           } else await command(connection, action);
-          await update();
           return;
         }
         if (action === "compact") {

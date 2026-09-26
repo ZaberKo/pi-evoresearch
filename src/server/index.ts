@@ -1,3 +1,8 @@
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import { sessionDisplay } from "../pi/session-display.js";
+import { networkInterfaces } from "node:os";
+import { isIP } from "node:net";
+import { parseConfig } from "../config/index.js";
 import { experimentRelativePath } from "../worker-paths.js";
 import { isResearchStopped } from "../domain/research.js";
 import { researchTask } from "../task/index.js";
@@ -83,12 +88,21 @@ export async function startServer(
   service: ResearchService,
   options: {
     port?: number;
+    ip?: string;
     webDirectory?: string;
     devOrigin?: string | string[];
     readOnly?: boolean;
+    getSession?: (target: string) => AgentSession | undefined;
   } = {},
 ) {
   const researchId = service.researchId;
+  const config = service.research().config.effective;
+  const bindIp = options.ip ?? config.dashboard_ip;
+  const bindPort = options.port ?? config.dashboard_port;
+  parseConfig({ dashboard_ip: bindIp, dashboard_port: bindPort });
+  const hostAt = (ip: string, port: number) =>
+    new URL(`http://${isIP(ip) === 6 ? `[${ip}]` : ip}:${port}`).host;
+  const allowedHosts = new Set<string>();
   const queries = new Queries(store, researchId);
   const instance = service.research().instance_id;
   const readOnly = () =>
@@ -120,10 +134,11 @@ export async function startServer(
         : [];
     const developmentOrigin =
       origin !== undefined && devOrigins.includes(origin);
-    if (origin && origin !== address && !developmentOrigin)
-      fail("Origin is not allowed: " + origin, "forbidden");
-    if (req.headers.host && req.headers.host !== new URL(address).host)
+    const requestHost = req.headers.host ?? new URL(address).host;
+    if (!allowedHosts.has(requestHost))
       fail("Unexpected Host header", "forbidden");
+    if (origin && origin !== `http://${requestHost}` && !developmentOrigin)
+      fail("Origin is not allowed: " + origin, "forbidden");
     if (developmentOrigin) {
       res.setHeader("Access-Control-Allow-Origin", origin!);
       res.setHeader("Access-Control-Allow-Credentials", "true");
@@ -144,6 +159,7 @@ export async function startServer(
         protocol_version: 1,
         first_seq: 1,
         read_only: readOnly(),
+        dashboard: { bind_ip: bindIp, configured_port: bindPort, address },
       });
       return;
     }
@@ -300,6 +316,26 @@ export async function startServer(
       }
       if (req.method === "GET" && url.pathname === "/api/config") {
         json(res, 200, store.snapshot(researchId, seq).research.config);
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/api/session-status") {
+        if (url.searchParams.has("as_of"))
+          fail("Live session status has no historical view");
+        const session = readOnly()
+          ? undefined
+          : options.getSession?.(
+              url.searchParams.get("target") ?? "researcher",
+            );
+        json(
+          res,
+          200,
+          session
+            ? {
+                display: sessionDisplay(session),
+                compacting: session.isCompacting,
+              }
+            : null,
+        );
         return;
       }
       if (req.method === "GET" && url.pathname === "/api/session-log") {
@@ -477,11 +513,22 @@ export async function startServer(
   }
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(options.port ?? 0, "127.0.0.1", () => resolve());
+    server.listen(bindPort, bindIp, () => resolve());
   });
   const bound = server.address();
   if (!bound || typeof bound === "string") throw new Error("No server address");
-  address = "http://127.0.0.1:" + bound.port;
+  const wildcard = bindIp === "0.0.0.0" || bindIp === "::";
+  const advertisedIp =
+    bindIp === "0.0.0.0" ? "127.0.0.1" : bindIp === "::" ? "::1" : bindIp;
+  allowedHosts.add(hostAt(bindIp, bound.port));
+  allowedHosts.add(hostAt(advertisedIp, bound.port));
+  if (wildcard) {
+    for (const records of Object.values(networkInterfaces()))
+      for (const iface of records ?? [])
+        if (bindIp === "::" || iface.family === "IPv4")
+          allowedHosts.add(hostAt(iface.address, bound.port));
+  }
+  address = "http://" + hostAt(advertisedIp, bound.port);
   return {
     address,
     server,

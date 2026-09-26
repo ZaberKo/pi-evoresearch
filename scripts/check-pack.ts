@@ -55,7 +55,7 @@ try {
     "package/skills/prepare-evoresearch/SKILL.md",
     "package/skills/prepare-evoresearch/assets/research_template.md",
     "package/skills/prepare-evoresearch/assets/research_spec_example.json",
-    "package/skills/prepare-evoresearch/assets/evoresearch.config.jsonc",
+    "package/skills/prepare-evoresearch/assets/config.jsonc",
     "package/skills/create-evoresearch-domain/SKILL.md",
     "package/skills/create-evoresearch-domain/assets/PREPARE_template.md",
   ])
@@ -277,7 +277,7 @@ for (const background of [false, true]) {
   const runtime = await ModelRuntime.create({modelsPath: null, authPath: join(agentDir, "auth.json"), refreshOnCreate: false});
   runtime.registerNativeProvider(fake.provider);
   const config = mergeConfig().effective;
-  config.roles.researcher = {model: "pack-probe/test", thinking: "off"};
+  config.roles.researcher = {model: "pack-probe/test", thinkingLevel: "off"};
   const scope = "pack-probe-" + background;
   const unbind = bindRuntime(scope, {providers: [fake.provider], queryTools: ["get_worker", "list_completed_workers", "get_result_frontier"].map(name => ({
     name, label: name, description: "Package probe query", parameters: {type: "object", properties: {}},
@@ -319,7 +319,7 @@ const delegationSkills = skills.filter(skill => skill.name === "pi-subagents");
 assert.equal(delegationSkills.length, 1, "Installed Subagent package must expose its native skill");
 assert.equal(await realpath(delegationSkills[0].filePath), await realpath(join(subagentsRoot, "skills/pi-subagents/SKILL.md")), "Delegation skill must come from the independently installed package");
 assert.ok(loader.getPrompts().prompts.some(prompt => prompt.name === "parallel-research"), "Installed Subagent prompt templates must be discoverable");
-for (const relative of ["assets/research_template.md", "assets/research_spec_example.json", "assets/evoresearch.config.jsonc"])
+for (const relative of ["assets/research_template.md", "assets/research_spec_example.json", "assets/config.jsonc"])
   assert.ok((await readFile(join(matches[0].baseDir, relative), "utf8")).trim(), "Missing installed skill resource: " + relative);
 await writeFile(join(process.cwd(), "probe-completed"), "ok");
   }});

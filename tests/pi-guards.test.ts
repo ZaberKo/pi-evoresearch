@@ -376,7 +376,7 @@ describe("explicit background evaluation authority", () => {
           ...DEFAULT_CONFIG,
           roles: {
             ...DEFAULT_CONFIG.roles,
-            worker: { model: "faux/test", thinking: "off" },
+            worker: { model: "faux/test", thinkingLevel: "off" },
           },
         },
         initialPrompt: "Implement the assignment",

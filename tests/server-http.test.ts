@@ -1,3 +1,7 @@
+import {
+  SessionManager,
+  type AgentSession,
+} from "@earendil-works/pi-coding-agent";
 import { resolve } from "node:path";
 import {
   researchFixtureDocuments,
@@ -22,6 +26,7 @@ import { startServer } from "../src/server/index.js";
 import {
   openHistoryViewer,
   closeHistoryViewers,
+  closeHistoryViewer,
   latestProjectResearch,
 } from "../src/server/history-viewer.js";
 import { git } from "../src/git.js";
@@ -37,7 +42,10 @@ const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
-async function fixture(name = "researchone") {
+async function fixture(
+  name = "researchone",
+  getSession?: (target: string) => AgentSession | undefined,
+) {
   const root = mkdtempSync(join(tmpdir(), "evo-http-")),
     store = new Store(join(root, "state.db"));
   const web = join(root, "web");
@@ -60,7 +68,7 @@ async function fixture(name = "researchone") {
     research_id: name,
     directory: root,
     ...researchFixtureDocuments(task),
-    config: mergeConfig(),
+    config: mergeConfig({ dashboard_port: 0 }),
     status: "running",
     pause_reason: null,
     created_at: 1,
@@ -78,7 +86,10 @@ async function fixture(name = "researchone") {
   };
   store.createResearch(research);
   const service = new ResearchService(store, name),
-    server = await startServer(store, service, { webDirectory: web });
+    server = await startServer(store, service, {
+      webDirectory: web,
+      getSession,
+    });
   cleanups.push(async () => {
     await server.close();
     store.close();
@@ -95,6 +106,111 @@ async function fixture(name = "researchone") {
   };
 }
 describe("real local HTTP boundary", () => {
+  it("serves volatile selected-session status without writing state or leaking into history", async () => {
+    const manager = SessionManager.inMemory();
+    const session = {
+      sessionManager: manager,
+      model: { provider: "zai", id: "glm", name: "GLM", contextWindow: 100000 },
+      thinkingLevel: "max",
+      isCompacting: true,
+    } as unknown as AgentSession;
+    const f = await fixture("livestatus", (target) =>
+      target === "researcher" ? session : undefined,
+    );
+    const get = (query = "") =>
+      fetch(f.server.address + "/api/session-status" + query, {
+        headers: f.headers,
+      });
+    const seq = f.store.snapshot(f.service.researchId).as_of_seq;
+    expect(await (await get()).json()).toMatchObject({
+      compacting: true,
+      display: {
+        model_name: "GLM",
+        thinking_level: "max",
+        response_speed: null,
+      },
+    });
+    expect(f.store.snapshot(f.service.researchId).as_of_seq).toBe(seq);
+    expect(await (await get("?target=missing")).json()).toBeNull();
+    expect((await get("?as_of=1")).status).toBe(400);
+    f.store.mutate(f.service.researchId, "test_stop", (m) => {
+      m.research.researcher_status = "stopped";
+    });
+    expect(await (await get()).json()).toBeNull();
+  });
+  it("reports the invalid dashboard field instead of replacing it with a default", async () => {
+    const f = await fixture();
+    f.store.mutate(f.service.researchId, "test_binding", (m) => {
+      m.research.config.effective.dashboard_port = -1;
+    });
+    await expect(startServer(f.store, f.service)).rejects.toThrow(
+      "dashboard_port must be an integer",
+    );
+  });
+  it("uses the configured IP and port, preserves origin checks, and serves page routes", async () => {
+    const f = await fixture();
+    for (const route of [
+      "/agents",
+      "/population?worker=example",
+      "/results",
+      "/activity",
+      "/settings",
+    ])
+      expect(await (await fetch(f.server.address + route)).text()).toContain(
+        "<h1>Research</h1>",
+      );
+    expect(
+      (await (await fetch(f.server.address + "/api/meta")).json()).dashboard,
+    ).toEqual({
+      bind_ip: "127.0.0.1",
+      configured_port: 0,
+      address: f.server.address,
+    });
+    f.store.mutate(f.service.researchId, "test_binding", (m) => {
+      m.research.config.effective.dashboard_port = Number(
+        new URL(f.server.address).port,
+      );
+    });
+    await expect(startServer(f.store, f.service)).rejects.toMatchObject({
+      code: "EADDRINUSE",
+    });
+    f.store.mutate(f.service.researchId, "test_binding", (m) => {
+      m.research.config.effective.dashboard_ip = "0.0.0.0";
+      m.research.config.effective.dashboard_port = 0;
+    });
+    const server = await startServer(f.store, f.service);
+    try {
+      expect(server.server.address()).toMatchObject({ address: "0.0.0.0" });
+      expect(
+        (
+          await fetch(server.address + "/api/meta", {
+            headers: { Origin: server.address },
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await fetch(server.address + "/api/meta", {
+            headers: { Origin: "https://foreign.example" },
+          })
+        ).status,
+      ).toBe(403);
+    } finally {
+      await server.close();
+    }
+  });
+  it("releases a saved viewer's fixed port before opening the next server", async () => {
+    const f = await fixture();
+    const viewer = await openHistoryViewer(
+      join(f.root, "state.db"),
+      f.service.researchId,
+    );
+    const port = Number(new URL(viewer.address).port);
+    await closeHistoryViewer(join(f.root, "state.db"), f.service.researchId);
+    const next = await startServer(f.store, f.service, { port });
+    await next.close();
+  });
+
   it("serves saved conversations after stopping without starting a Supervisor or accepting commands", async () => {
     const f = await fixture();
     await git(f.root, ["init", "--quiet"]);
@@ -259,6 +375,17 @@ describe("real local HTTP boundary", () => {
         provider: "saved",
         modelId: "selected-model",
       },
+      {
+        type: "custom",
+        id: "display",
+        parentId: "model",
+        customType: "evoresearch.session_display",
+        data: {
+          model: "saved/selected-model",
+          model_name: "Selected Model",
+          contextWindow: 100000,
+        },
+      },
     ];
     const text = entries.map((e) => JSON.stringify(e)).join("\n") + "\n";
     writeFileSync(path, text);
@@ -274,7 +401,7 @@ describe("real local HTTP boundary", () => {
       JSON.stringify({
         type: "message",
         id: "future",
-        parentId: "model",
+        parentId: "display",
         message: { role: "user", content: "FUTURE SECRET" },
       }) + "\n",
     );
@@ -295,20 +422,26 @@ describe("real local HTTP boundary", () => {
         })
       ).json();
     const page = await get();
-    expect(page.total).toBe(208);
+    expect(page.total).toBe(209);
     expect(page.model).toBe("saved/selected-model");
+    expect(page.display.model_name).toBe("Selected Model");
+    expect(page.display.thinking_level).toBe("off");
+    expect(page.display.context_usage.percent).toBeNull();
     expect(page.entries).toHaveLength(100);
     expect(page.system_prompt).toBe("BASE SYSTEM");
     const older = await get("&before=" + page.next_before);
     const first = await get("&before=" + older.next_before);
     expect(older.model).toBe(page.model);
     expect(first.model).toBe(page.model);
+    expect(older.display).toEqual(page.display);
+    expect(first.display).toEqual(page.display);
     expect(
       [...first.entries, ...older.entries, ...page.entries].map((e) => e.id),
     ).toEqual(entries.map((e) => e.id));
     expect(JSON.stringify(page)).not.toContain("FUTURE SECRET");
     const context = await get("&view=context");
     expect(context.model).toBe(page.model);
+    expect(context.display).toEqual(page.display);
     expect(context.entries.map((e: { id: string }) => e.id)).toEqual([
       "compact",
       "m204",

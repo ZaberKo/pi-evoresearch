@@ -1,3 +1,4 @@
+import { closeHistoryViewer } from "./server/history-viewer.js";
 import { existsSync } from "node:fs";
 import { researchTask } from "./task/index.js";
 import type { SessionLogPage } from "./protocol/index.js";
@@ -249,8 +250,8 @@ export async function startResearch(
   const piModelDefaults: RoleConfig = {
     ...(selectedModel ? { model: selectedModel } : {}),
     // Pi 0.85.1 resolves thinking as per-model → saved default → medium.
-    thinking:
-      defaults?.thinking ??
+    thinkingLevel:
+      defaults?.thinkingLevel ??
       modelThinking ??
       settings.getDefaultThinkingLevel() ??
       "medium",
@@ -305,6 +306,8 @@ export async function startResearch(
       await rm(directory, { recursive: true, force: true });
       throw error;
     }
+    for (const previous of project)
+      await closeHistoryViewer(store.path, previous.research.research_id);
     await ensureOwnedResearch(store.path, researchId);
     return await connectionFor(store, researchId);
   } finally {
@@ -320,6 +323,11 @@ export async function loadResearch(researchId: string): Promise<Connection> {
       fail(
         "This research already has a running owner; stop it there before loading saved progress.",
       );
+    const project = await checkProject(
+      researchTask(store.getResearch(researchId)).repo,
+    );
+    for (const previous of project)
+      await closeHistoryViewer(store.path, previous.research.research_id);
     await ensureOwnedResearch(store.path, researchId, (ownerStore, mutation) =>
       prepareResearchReload(ownerStore, researchId, mutation),
     );

@@ -1,3 +1,5 @@
+import type { CompactionSettings } from "@earendil-works/pi-coding-agent";
+
 export type Json =
   | null
   | boolean
@@ -57,23 +59,20 @@ export interface TaskSpec {
 }
 export interface RoleConfig {
   model?: string;
-  thinking?: string;
+  thinkingLevel?: string;
+  compaction?: CompactionSettings;
+  /** Worker-only budget for the initial parent-session summary. */
+  inheritance_summary_tokens?: number;
 }
 export interface FrameworkConfig {
+  dashboard_ip: string;
+  dashboard_port: number;
   llm: { max_concurrent_requests: number; request_timeout_seconds: number };
   roles: Record<Role, RoleConfig>;
-  context: {
-    researcher: {
-      compact_at: number;
-      summary_tokens: number;
-      keep_recent_tokens: number;
-    };
-    worker_inheritance: { summary_tokens: number };
-  };
 }
 export interface ResolvedConfig {
   effective: FrameworkConfig;
-  pi_model_defaults: RoleConfig;
+  pi_model_defaults: Pick<RoleConfig, "model" | "thinkingLevel">;
   sources: { path: string; hash: string; scope: "global" | "project" }[];
 }
 export interface SessionRef {
@@ -283,9 +282,25 @@ export const TERMINAL_WORKERS: ReadonlySet<WorkerStatus> = new Set([
 ]);
 export const PROTOCOL_VERSION = 1;
 
+export interface SessionDisplay {
+  response_speed: {
+    tokens_per_second: number;
+    estimated: boolean;
+    streaming: boolean;
+  } | null;
+  model: string | null;
+  model_name: string | null;
+  thinking_level: string | null;
+  context_usage: {
+    tokens: number | null;
+    contextWindow: number;
+    percent: number | null;
+  } | null;
+}
 export interface SessionLogPage {
   /** Selected session branch at the recorded watermark, independent of pagination. */
   model: string | null;
+  display: SessionDisplay | null;
   entries: unknown[];
   total: number;
   next_before: number | null;

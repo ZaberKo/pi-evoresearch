@@ -161,13 +161,22 @@ describe("SQLite transactions and history", () => {
       s = research(root);
     s.config.pi_model_defaults = {
       model: "fixture/start-model",
-      thinking: "high",
+      thinkingLevel: "high",
+    };
+    s.config.effective.roles.researcher = {
+      model: "fixture/research-model",
+      thinkingLevel: "max",
+      compaction: { reserveTokens: 32768, keepRecentTokens: 20000 },
     };
     db.createResearch(s);
     const row = db.db
       .prepare("SELECT data FROM researches WHERE id=?")
       .get(s.research_id) as { data: string };
     const saved = JSON.parse(row.data);
+    expect(saved.config).toEqual(s.config);
+    expect(saved.config.effective).not.toHaveProperty("context");
+    expect(saved.config.pi_model_defaults).not.toHaveProperty("thinking");
+    expect(db.snapshot(s.research_id).research.config).toEqual(s.config);
     expect(saved.research_instructions).toEqual(s.research_instructions);
     expect(Object.keys(saved.research_instructions).sort()).toEqual([
       "content",

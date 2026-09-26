@@ -51,7 +51,7 @@ The prepared branch ends up shaped like this (names other than the task files an
 <repo>/                          branch evo-baseline-3f9c2ab
 ├── research.md                  task (frontmatter: repo, base_branch, limits)
 ├── research_spec.json           directions, metrics_schema, result_schema
-├── .pi/evoresearch.jsonc        project config; roles and context stay commented
+├── .pi/evoresearch/config.jsonc  project config; role overrides stay commented
 ├── src/…                        candidate code Workers may change (Modification scope)
 ├── eval/
 │   ├── evaluate.py              fixed scoring API: evaluate(config, output_dir)
@@ -90,7 +90,7 @@ Write `research_spec.json` beside it, following the [spec example](assets/resear
 
 Review the Markdown and JSON together: keys, types and directions must agree, and the prose must describe the same measurements.
 
-Create `.pi/` if it does not exist and copy [evoresearch.config.jsonc](assets/evoresearch.config.jsonc) to `.pi/evoresearch.jsonc` so the user can adjust framework settings. Leave `roles` and `context` commented unless the user named a model, a thinking level, or a context budget; uncomment only those fields and replace each placeholder model id. If `.pi/evoresearch.json` or `.pi/evoresearch.jsonc` already exists, keep that file. The runtime reads one of the two names and rejects keeping both.
+Create `.pi/evoresearch/` if it does not exist and copy [config.jsonc](assets/config.jsonc) to `.pi/evoresearch/config.jsonc` so the user can adjust framework settings. Leave `roles` commented unless the user named a model, a thinking level, or a context budget; uncomment only those fields and replace each placeholder model id. If `.pi/evoresearch/config.json` or `.pi/evoresearch/config.jsonc` already exists, keep that file. The runtime reads one of the two names and rejects keeping both.
 
 ### 5. Verify end to end
 
@@ -106,7 +106,7 @@ For the final code, decide whether one run or several repetitions are needed (th
 
 Write `evo-baseline-<commit>/result.json` from the actual `metrics.json` files of the final code's successful runs, using a script for arithmetic: one run copies its `primary` and `auxiliary` and lists `selected_runs: [n]`; several runs take the arithmetic mean of each primary and of each auxiliary that is numeric in every run, summarize other observations truthfully, and list all of them ascending. Earlier or failed runs are not included. An exceeded performance target is still a valid baseline when execution and measurement succeeded.
 
-Commit the prepared code, both task files, `.pi/evoresearch.jsonc` when this preparation created it, `.gitignore`, `.gitattributes` and every file in the baseline directory together, large artifacts included through LFS, with a message that says what was prepared and measured (for example the evaluation interface introduced and the baseline runs recorded); Agents later read this history as the starting point of the research. Use the same standard for any intermediate commits on the branch.
+Commit the prepared code, both task files, `.pi/evoresearch/config.jsonc` when this preparation created it, `.gitignore`, `.gitattributes` and every file in the baseline directory together, large artifacts included through LFS, with a message that says what was prepared and measured (for example the evaluation interface introduced and the baseline runs recorded); Agents later read this history as the starting point of the research. Use the same standard for any intermediate commits on the branch.
 
 ### 8. Deliver
 

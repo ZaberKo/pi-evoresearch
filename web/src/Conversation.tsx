@@ -1,0 +1,142 @@
+import { useMemo } from "react";
+import { MarkdownDocument } from "./MarkdownDocument";
+import {
+  conversationItems,
+  toolInputPreview,
+  type ContentBlock,
+  type ToolItem,
+} from "./session-content";
+
+function Blocks({
+  blocks,
+  literal = false,
+}: {
+  blocks: ContentBlock[];
+  literal?: boolean;
+}) {
+  return (
+    <>
+      {blocks.map((block, index) => {
+        if (block.type === "text")
+          return literal ? (
+            <pre key={index}>{block.text}</pre>
+          ) : (
+            <MarkdownDocument key={index} content={block.text} />
+          );
+        if (block.type === "thinking")
+          return (
+            <details className="session-thinking" key={index}>
+              <summary>Thinking</summary>
+              <MarkdownDocument content={block.text} />
+            </details>
+          );
+        if (block.type === "image")
+          return (
+            <details className="session-attachment" key={index}>
+              <summary>Image attachment · {block.mimeType}</summary>
+              {block.source ? (
+                <img
+                  src={block.source}
+                  alt="Recorded session attachment"
+                  loading="lazy"
+                />
+              ) : (
+                <p className="muted">
+                  Image preview unavailable in this record.
+                </p>
+              )}
+            </details>
+          );
+        return (
+          <details key={index}>
+            <summary>Recorded content</summary>
+            <pre>{JSON.stringify(block.value, null, 2)}</pre>
+          </details>
+        );
+      })}
+    </>
+  );
+}
+
+function ToolCard({ tool }: { tool: ToolItem }) {
+  const status = tool.result
+    ? tool.result.isError
+      ? "error"
+      : "returned"
+    : "unrecorded";
+  return (
+    <article className={`session-tool ${status}`}>
+      <details>
+        <summary className="session-tool-heading">
+          <span className="session-tool-name">{tool.name}</span>
+          <span className="session-tool-status">
+            {status === "error"
+              ? "Error"
+              : status === "returned"
+                ? "Returned"
+                : "No recorded result"}
+          </span>
+          <span className="session-tool-preview">
+            {tool.hasCall
+              ? toolInputPreview(tool.input)
+              : "Call is outside the loaded messages"}
+          </span>
+        </summary>
+        <div className="session-tool-body">
+          {tool.callId && (
+            <p className="muted session-call-id">Call ID · {tool.callId}</p>
+          )}
+          {tool.hasCall && (
+            <section aria-label="Tool input">
+              <h4>Input</h4>
+              <pre>
+                {tool.input === undefined
+                  ? "No arguments recorded."
+                  : JSON.stringify(tool.input, null, 2)}
+              </pre>
+            </section>
+          )}
+          <section aria-label="Tool output">
+            <h4>Output</h4>
+            {tool.result ? (
+              tool.result.blocks.length ? (
+                <Blocks blocks={tool.result.blocks} literal />
+              ) : (
+                <p className="muted">No output content.</p>
+              )
+            ) : (
+              <p className="muted">
+                No result in these recorded messages. This alone does not mean
+                the tool is still running.
+              </p>
+            )}
+          </section>
+          {tool.result?.details != null && (
+            <details>
+              <summary>Structured result details</summary>
+              <pre>{JSON.stringify(tool.result.details, null, 2)}</pre>
+            </details>
+          )}
+        </div>
+      </details>
+    </article>
+  );
+}
+
+export function Conversation({ entries }: { entries: unknown[] }) {
+  const items = useMemo(() => conversationItems(entries), [entries]);
+  return (
+    <>
+      {items.map((item) =>
+        item.kind === "tool" ? (
+          <ToolCard key={item.id} tool={item} />
+        ) : (
+          <article className={`session-entry ${item.role}`} key={item.id}>
+            <p className="eyebrow">{item.label}</p>
+            <Blocks blocks={item.blocks} />
+          </article>
+        ),
+      )}
+    </>
+  );
+}

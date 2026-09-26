@@ -66,7 +66,7 @@ const fixture = {
     },
     status: "running",
     worker_launches: 0,
-    config: mergeConfig(),
+    config: mergeConfig({ dashboard_port: 0 }),
   },
   workers: [],
   evaluations: [],
@@ -116,6 +116,7 @@ function panel() {
   vi.mocked(client.snapshot).mockResolvedValue(fixture);
   vi.mocked(client.sessionLog).mockResolvedValue({
     model: null,
+    display: null,
     entries: [],
     total: 0,
     next_before: null,
@@ -208,38 +209,25 @@ describe("independent TUI race regressions", () => {
       await registered.handler("stop", ctx);
     }
   });
-  it("does not resurrect a stopped research widget when an old snapshot request completes", async () => {
-    const pending = deferred<Snapshot>();
-    vi.mocked(client.snapshot).mockImplementation((active) =>
-      active.readOnly
-        ? Promise.resolve({
-            ...fixture,
-            research: { ...fixture.research, status: "paused" },
-          })
-        : pending.promise,
-    );
-    vi.mocked(client.loadResearch).mockResolvedValue(connection);
+  it("does not install a host widget or poll snapshots after research commands", async () => {
     vi.mocked(client.startResearch).mockResolvedValue(connection);
     let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
     host({
       registerTool() {},
       on: vi.fn(),
       getThinkingLevel: () => "low",
-      registerCommand: (_name: string, c: typeof registered) => {
-        registered = c;
-      },
+      registerCommand: (_name: string, c: typeof registered) => { registered = c; },
     } as unknown as ExtensionAPI);
     const ui = { setWidget: vi.fn(), setStatus: vi.fn(), notify: vi.fn() };
     const ctx = { cwd: "/tmp", ui } as unknown as ExtensionCommandContext;
-    const attaching = registered.handler("start", ctx);
-    await vi.waitFor(() => expect(client.snapshot).toHaveBeenCalled());
+    vi.mocked(client.snapshot).mockClear();
+    await registered.handler("start", ctx);
+    await registered.handler("pause", ctx);
     await registered.handler("stop", ctx);
-    pending.resolve(fixture);
-    await attaching;
-    expect(ui.setStatus).toHaveBeenLastCalledWith("evoresearch", "paused");
-    expect(ui.setWidget.mock.calls.at(-1)?.[1]).toContain(
-      "paused · proposals 0",
-    );
+    expect(ui.setWidget).toHaveBeenCalled();
+    expect(ui.setWidget.mock.calls.every(([, value]) => value === undefined)).toBe(true);
+    expect(ui.setStatus.mock.calls.every(([, value]) => value === undefined)).toBe(true);
+    expect(client.snapshot).not.toHaveBeenCalled();
     expect(ui.notify).not.toHaveBeenCalledWith(expect.anything(), "error");
   });
 });
@@ -278,7 +266,7 @@ it("serves a committed diff without executing Git text-conversion programs", asy
         base_branch: "evo-baseline-" + parent.slice(0, 7),
       }),
       directory: root,
-      config: mergeConfig(),
+      config: mergeConfig({ dashboard_port: 0 }),
       created_at: 1,
       state_version: 0,
       worker_launches: 0,
@@ -332,7 +320,7 @@ it("returns file-based current detail while keeping review history in the databa
     const research = {
       ...fixture.research,
       directory: root,
-      config: mergeConfig(),
+      config: mergeConfig({ dashboard_port: 0 }),
       created_at: 1,
       state_version: 0,
       worker_launches: 0,
@@ -442,7 +430,7 @@ it("does not change a background research's frozen defaults on attach or model s
     await registered.handler("start", ctx);
     expect(client.startResearch).toHaveBeenLastCalledWith("/tmp/research.md", {
       model: "configured/a",
-      thinking: "high",
+      thinkingLevel: "high",
     });
     vi.mocked(client.checkTask).mockResolvedValue({
       project: [{ research: fixture.research, owner: "alive", unclean: false }],

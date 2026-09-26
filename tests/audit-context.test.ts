@@ -42,19 +42,21 @@ afterEach(() => {
     rmSync(root, { recursive: true, force: true });
 });
 const config: FrameworkConfig = {
+  dashboard_ip: "127.0.0.1",
+  dashboard_port: 0,
   llm: { max_concurrent_requests: 2, request_timeout_seconds: 30 },
   roles: {
-    researcher: { model: "faux/test", thinking: "off" },
-    worker: { model: "faux/test", thinking: "off" },
-    reviewer: { model: "faux/test", thinking: "off" },
-  },
-  context: {
     researcher: {
-      compact_at: 0.7,
-      summary_tokens: 512,
-      keep_recent_tokens: 64,
+      model: "faux/test",
+      thinkingLevel: "off",
+      compaction: { reserveTokens: 640, keepRecentTokens: 64 },
     },
-    worker_inheritance: { summary_tokens: 512 },
+    worker: {
+      model: "faux/test",
+      thinkingLevel: "off",
+      inheritance_summary_tokens: 512,
+    },
+    reviewer: { model: "faux/test", thinkingLevel: "off" },
   },
 };
 describe("independent context and role-boundary regressions", () => {
@@ -190,7 +192,7 @@ describe("independent context and role-boundary regressions", () => {
       });
       const last = fauxAssistantMessage("Recent answer");
       if (mode === "automatic preflight")
-        last.usage = { ...last.usage, input: 6000, totalTokens: 6000 };
+        last.usage = { ...last.usage, input: 7900, totalTokens: 7900 };
       parent.appendMessage(last);
       const fake = fauxProvider({
         provider: "faux",

@@ -82,11 +82,20 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
     }
   },
   "config": {
-    "effective": { "llm": {}, "roles": {}, "context": {} },
-    "pi_model_defaults": { "model": "provider/model", "thinking": "high" },
+    "effective": {
+      "dashboard_ip": "127.0.0.1",
+      "dashboard_port": 40233,
+      "llm": { "max_concurrent_requests": 4, "request_timeout_seconds": 600 },
+      "roles": {
+        "researcher": {},
+        "worker": { "inheritance_summary_tokens": 12000 },
+        "reviewer": {}
+      }
+    },
+    "pi_model_defaults": { "model": "provider/model", "thinkingLevel": "high" },
     "sources": [
       {
-        "path": "/project/.pi/evoresearch.json",
+        "path": "/project/.pi/evoresearch/config.json",
         "hash": "文件内容校验值",
         "scope": "project"
       }
@@ -95,7 +104,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 }
 ```
 
-上例省略 effective 子字段，完整值见[配置](CONFIGURATION.md)。`sources.scope=global` 仅表示用户级文件来源，不表示跨 Research 的全局额度。Pi 默认设置在 start 时记录，后续不随宿主 `/model` 改变。没有顶层 role_models 或 Worker 配置副本。
+上例使用默认框架配置，字段说明见[配置](CONFIGURATION.md)。角色覆盖的 `model`、`thinkingLevel` 和 `compaction` 保存在 `config.effective.roles`；不再有独立的 `config.effective.context`。这些内容随完整 Research JSON 存入 SQLite，没有额外的同名列。`sources.scope=global` 仅表示用户级文件来源，不表示跨 Research 的全局额度。启动时捕获的 Pi 模型和 `thinkingLevel` 存入 `pi_model_defaults`，后续不随宿主 `/model` 改变。没有顶层 role_models 或 Worker 配置副本。
 
 `resume` 读取仓库根的 `research.md`。其中的限制与当前生效限制不同时更新 `limits`，并在 settings 记录预算来源；不会改写 SQLite 里启动时冻结的两个文档。显示和校验当前预算应读 `limits`，而不是重新从初始 Markdown 取限额。
 

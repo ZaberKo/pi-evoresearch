@@ -1,3 +1,5 @@
+import type { CompactionSettings } from "@earendil-works/pi-coding-agent";
+import { isIP } from "node:net";
 import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -10,25 +12,19 @@ import type {
 } from "../protocol/index.js";
 
 export type ConfigInput = {
+  dashboard_ip?: string;
+  dashboard_port?: number;
   llm?: Partial<FrameworkConfig["llm"]>;
   roles?: Partial<Record<Role, RoleConfig>>;
-  context?: {
-    researcher?: Partial<FrameworkConfig["context"]["researcher"]>;
-    worker_inheritance?: Partial<
-      FrameworkConfig["context"]["worker_inheritance"]
-    >;
-  };
 };
 export const DEFAULT_CONFIG: FrameworkConfig = {
+  dashboard_ip: "127.0.0.1",
+  dashboard_port: 40233,
   llm: { max_concurrent_requests: 4, request_timeout_seconds: 600 },
-  roles: { researcher: {}, worker: {}, reviewer: {} },
-  context: {
-    researcher: {
-      compact_at: 0.7,
-      summary_tokens: 12000,
-      keep_recent_tokens: 20000,
-    },
-    worker_inheritance: { summary_tokens: 12000 },
+  roles: {
+    researcher: {},
+    worker: { inheritance_summary_tokens: 12000 },
+    reviewer: {},
   },
 };
 function record(value: unknown, where: string): Record<string, unknown> {
@@ -56,6 +52,67 @@ function positive(value: unknown, where: string, integer = true): void {
       `${where} must be a positive ${integer ? "safe integer" : "number"}`,
     );
 }
+
+/** Merge only native compaction fields, preserving partial per-model overrides. */
+export function mergeCompaction(
+  base: CompactionSettings = {},
+  override: CompactionSettings = {},
+): CompactionSettings {
+  const merged = { ...base, ...override };
+  if (base.modelOverrides || override.modelOverrides) {
+    merged.modelOverrides = Object.fromEntries(
+      [
+        ...new Set([
+          ...Object.keys(base.modelOverrides ?? {}),
+          ...Object.keys(override.modelOverrides ?? {}),
+        ]),
+      ].map((model) => [
+        model,
+        {
+          ...base.modelOverrides?.[model],
+          ...override.modelOverrides?.[model],
+        },
+      ]),
+    );
+  }
+  return structuredClone(merged);
+}
+function validateCompaction(value: unknown, where: string): void {
+  const compaction = record(value, where);
+  keys(
+    compaction,
+    ["enabled", "reserveTokens", "keepRecentTokens", "modelOverrides"],
+    where,
+  );
+  if (
+    compaction.enabled !== undefined &&
+    typeof compaction.enabled !== "boolean"
+  )
+    throw new Error(`${where}.enabled must be a boolean`);
+  const tokens = (settings: Record<string, unknown>, name: string) => {
+    for (const key of ["reserveTokens", "keepRecentTokens"]) {
+      const n = settings[key];
+      if (
+        n !== undefined &&
+        (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0)
+      )
+        throw new Error(`${name}.${key} must be a non-negative safe integer`);
+    }
+  };
+  tokens(compaction, where);
+  if (compaction.modelOverrides !== undefined)
+    for (const [model, value] of Object.entries(
+      record(compaction.modelOverrides, `${where}.modelOverrides`),
+    )) {
+      if (!/^[^\s/]+\/[^\s]+$/.test(model))
+        throw new Error(`${where}.modelOverrides keys must be provider/model`);
+      const name = `${where}.modelOverrides[${JSON.stringify(model)}]`;
+      const settings = record(value, name);
+      keys(settings, ["reserveTokens", "keepRecentTokens"], name);
+      tokens(settings, name);
+    }
+}
+
 function parseJsonc(input: string): unknown {
   const errors: ParseError[] = [];
   const value = parse(input, errors, { allowTrailingComma: true });
@@ -72,7 +129,26 @@ export function parseConfig(input: string | unknown): ConfigInput {
     typeof input === "string" ? parseJsonc(input) : input,
     "config",
   );
-  keys(root, ["llm", "roles", "context"], "config");
+  keys(root, ["dashboard_ip", "dashboard_port", "llm", "roles"], "config");
+  if (
+    root.dashboard_ip !== undefined &&
+    (typeof root.dashboard_ip !== "string" ||
+      !isIP(root.dashboard_ip) ||
+      root.dashboard_ip.includes("%"))
+  )
+    throw new Error(
+      "dashboard_ip must be an IPv4 or IPv6 address without a zone suffix",
+    );
+  if (
+    root.dashboard_port !== undefined &&
+    (typeof root.dashboard_port !== "number" ||
+      !Number.isInteger(root.dashboard_port) ||
+      root.dashboard_port < 0 ||
+      root.dashboard_port > 65535)
+  )
+    throw new Error(
+      "dashboard_port must be an integer from 0 to 65535 (0 selects an available port)",
+    );
   if (root.llm !== undefined) {
     const llm = record(root.llm, "llm");
     keys(llm, ["max_concurrent_requests", "request_timeout_seconds"], "llm");
@@ -90,7 +166,23 @@ export function parseConfig(input: string | unknown): ConfigInput {
     keys(roles, ["researcher", "worker", "reviewer"], "roles");
     for (const [name, value] of Object.entries(roles)) {
       const role = record(value, `roles.${name}`);
-      keys(role, ["model", "thinking"], `roles.${name}`);
+      keys(
+        role,
+        [
+          "model",
+          "thinkingLevel",
+          "compaction",
+          ...(name === "worker" ? ["inheritance_summary_tokens"] : []),
+        ],
+        `roles.${name}`,
+      );
+      if (role.compaction !== undefined)
+        validateCompaction(role.compaction, `roles.${name}.compaction`);
+      if (role.inheritance_summary_tokens !== undefined)
+        positive(
+          role.inheritance_summary_tokens,
+          `roles.${name}.inheritance_summary_tokens`,
+        );
       if (
         role.model !== undefined &&
         (typeof role.model !== "string" ||
@@ -98,46 +190,13 @@ export function parseConfig(input: string | unknown): ConfigInput {
       )
         throw new Error(`roles.${name}.model must be provider/model`);
       if (
-        role.thinking !== undefined &&
-        (typeof role.thinking !== "string" ||
+        role.thinkingLevel !== undefined &&
+        (typeof role.thinkingLevel !== "string" ||
           !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(
-            role.thinking,
+            role.thinkingLevel,
           ))
       )
-        throw new Error(`Invalid roles.${name}.thinking`);
-    }
-  }
-  if (root.context !== undefined) {
-    const context = record(root.context, "context");
-    keys(context, ["researcher", "worker_inheritance"], "context");
-    if (context.researcher !== undefined) {
-      const r = record(context.researcher, "context.researcher");
-      keys(
-        r,
-        ["compact_at", "summary_tokens", "keep_recent_tokens"],
-        "context.researcher",
-      );
-      if (
-        r.compact_at !== undefined &&
-        (typeof r.compact_at !== "number" ||
-          !Number.isFinite(r.compact_at) ||
-          r.compact_at <= 0 ||
-          r.compact_at >= 1)
-      )
-        throw new Error(
-          "context.researcher.compact_at must be between 0 and 1",
-        );
-      for (const k of ["summary_tokens", "keep_recent_tokens"])
-        if (r[k] !== undefined) positive(r[k], `context.researcher.${k}`);
-    }
-    if (context.worker_inheritance !== undefined) {
-      const w = record(
-        context.worker_inheritance,
-        "context.worker_inheritance",
-      );
-      keys(w, ["summary_tokens"], "context.worker_inheritance");
-      if (w.summary_tokens !== undefined)
-        positive(w.summary_tokens, "context.worker_inheritance.summary_tokens");
+        throw new Error(`Invalid roles.${name}.thinkingLevel`);
     }
   }
   return structuredClone(root) as ConfigInput;
@@ -150,29 +209,33 @@ export function mergeConfig(
   parseConfig(global);
   parseConfig(project);
   const roles = {} as Record<Role, RoleConfig>;
-  for (const role of ["researcher", "worker", "reviewer"] as const)
-    roles[role] = { ...global.roles?.[role], ...project.roles?.[role] };
+  for (const role of ["researcher", "worker", "reviewer"] as const) {
+    const base = global.roles?.[role];
+    const override = project.roles?.[role];
+    roles[role] = { ...DEFAULT_CONFIG.roles[role], ...base, ...override };
+    if (base?.compaction !== undefined || override?.compaction !== undefined)
+      roles[role].compaction = mergeCompaction(
+        base?.compaction,
+        override?.compaction,
+      );
+  }
   return {
-    effective: {
+    effective: structuredClone({
+      dashboard_ip:
+        project.dashboard_ip ??
+        global.dashboard_ip ??
+        DEFAULT_CONFIG.dashboard_ip,
+      dashboard_port:
+        project.dashboard_port ??
+        global.dashboard_port ??
+        DEFAULT_CONFIG.dashboard_port,
       llm: {
         ...DEFAULT_CONFIG.llm,
         ...global.llm,
         ...project.llm,
       },
       roles,
-      context: {
-        researcher: {
-          ...DEFAULT_CONFIG.context.researcher,
-          ...global.context?.researcher,
-          ...project.context?.researcher,
-        },
-        worker_inheritance: {
-          ...DEFAULT_CONFIG.context.worker_inheritance,
-          ...global.context?.worker_inheritance,
-          ...project.context?.worker_inheritance,
-        },
-      },
-    },
+    }),
     pi_model_defaults: {},
     sources: [],
   };
@@ -225,8 +288,8 @@ export async function resolveConfig(
     path.join(agentDir, "evoresearch/config.json"),
   ]);
   const projectFile = await pick([
-    path.join(repo, ".pi/evoresearch.jsonc"),
-    path.join(repo, ".pi/evoresearch.json"),
+    path.join(repo, ".pi/evoresearch/config.jsonc"),
+    path.join(repo, ".pi/evoresearch/config.json"),
   ]);
   const global = globalFile ? await load(globalFile, "global") : {};
   const project = projectFile ? await load(projectFile, "project") : {};

@@ -5,6 +5,7 @@ import {
   initializeInheritedContext,
 } from "../src/pi/context.js";
 import { AssistantActivity } from "../src/delegation/activity.js";
+import { recordedSessionDisplay } from "../src/pi/session-display.js";
 import { Store } from "../src/store/index.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
@@ -45,7 +46,7 @@ it("persists the settled session after stop cancels ordinary runner RPCs", async
   mkdirSync(agentDir);
   const store = new Store(join(agentDir, "evoresearch", "state.sqlite"));
   const config = mergeConfig();
-  config.effective.roles.researcher = { model: "faux/test", thinking: "off" };
+  config.effective.roles.researcher = { model: "faux/test", thinkingLevel: "off" };
   const research: Research = {
     ...researchFixtureDocuments({ repo: root }),
     research_id: "abcdefghijkl",
@@ -175,6 +176,11 @@ it("persists the settled session after stop cancels ordinary runner RPCs", async
     expect(saved.at(-1)?.branch_hash).toBe(
       reference(handle!.manager).branch_hash,
     );
+    expect(recordedSessionDisplay(handle!.manager.getEntries(), saved.at(-1)?.leaf_id)).toMatchObject({
+      model: "faux/test",
+      thinking_level: "off",
+      context_usage: { contextWindow: 64000 },
+    });
     expect(JSON.stringify(handle!.manager.getBranch())).toContain(
       "Tool stopped with recorded final output",
     );

@@ -32,6 +32,20 @@ function snapshot(): Snapshot {
 }
 
 describe("active Agent tree", () => {
+  it("keeps inherited Workers as siblings under the Researcher", () => {
+    const data = snapshot();
+    data.workers.find((w) => w.worker_id === "review")!.parent_worker_id =
+      "queued";
+    data.workers.find((w) => w.worker_id === "evaluate")!.parent_worker_id =
+      "review";
+    const nodes = activeAgents(data);
+    expect(
+      nodes.filter((node) => node.role === "worker").map((node) => node.prefix),
+    ).toEqual(["├─ ", "├─ ", "└─ "]);
+    expect(nodes.find((node) => node.role === "reviewer")?.prefix).toBe(
+      "│  └─ ",
+    );
+  });
   it("shows current delegation with a Reviewer beneath only its reviewing Worker", () => {
     const nodes = activeAgents(snapshot());
     expect(nodes.map(({ target }) => target)).toEqual([

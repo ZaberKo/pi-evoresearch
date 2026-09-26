@@ -15,6 +15,13 @@ export interface MetricAxis {
   direction?: "min" | "max";
 }
 
+export function metricLabel(axis: MetricAxis): string {
+  return (
+    axis.key +
+    (axis.direction === "min" ? " ↓" : axis.direction === "max" ? " ↑" : "")
+  );
+}
+
 export function metricValue(
   worker: { result: Metrics | null },
   axis: MetricAxis,

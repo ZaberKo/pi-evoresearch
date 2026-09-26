@@ -19,6 +19,10 @@ import { AssistantActivity } from "../delegation/activity.js";
 import { roleTools } from "./tools.js";
 import { queryTools } from "../roles/query-tools.js";
 import {
+  recordSessionDisplay,
+  observeSessionResponse,
+} from "../pi/session-display.js";
+import {
   researcherMemory,
   roleInstructions,
   roleTaskContext,
@@ -352,9 +356,9 @@ ${reviews || "None."}`;
       configRoot: researchTask(research).repo,
       config: research.config.effective,
       modelDefaults: () => research.config.pi_model_defaults,
-      onModelChange: async (model, thinking) => {
+      onModelChange: async (model, thinkingLevel) => {
         sessionDirty = true;
-        await rpc("model_changed", { model, thinking });
+        await rpc("model_changed", { model, thinkingLevel });
       },
       initialPrompt: prompt,
       systemInstructions: roleInstructions(role),
@@ -401,6 +405,7 @@ ${reviews || "None."}`;
         throw new Error("Required research tool is missing: " + tool);
     const identity = await processIdentity(process.pid);
     if (!identity) throw new Error("Cannot verify runner process identity.");
+    recordSessionDisplay(handle.manager, handle.session);
     let persisted = false;
     try {
       await stat(handle.sessionRef().file_path);
@@ -412,10 +417,9 @@ ${reviews || "None."}`;
       pid: process.pid,
       process_start: identity,
       session: persisted ? handle.sessionRef() : null,
-      actual_model: handle.actualModel(),
-      actual_thinking: handle.actualThinking(),
     });
     unsubscribe = handle.session.subscribe((event) => {
+      observeSessionResponse(handle!.session, handle!.manager, event);
       if (
         [
           "message_start",
@@ -436,6 +440,7 @@ ${reviews || "None."}`;
     const saveSession = async (force = false, signal = controller.signal) => {
       if (!handle) return false;
       if (!sessionDirty && !force) return lastSessionHash !== "";
+      recordSessionDisplay(handle.manager, handle.session);
       const leaf = handle.manager.getLeafId();
       if (!force && leaf === lastLeaf) {
         sessionDirty = false;

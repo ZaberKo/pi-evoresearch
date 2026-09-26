@@ -96,3 +96,16 @@ export async function closeHistoryViewers(): Promise<void> {
     }),
   );
 }
+
+/** Release a saved viewer before the same project starts using its configured port. */
+export async function closeHistoryViewer(
+  dbPath: string,
+  researchId: string,
+): Promise<void> {
+  const identity = resolve(dbPath) + ":" + researchId;
+  const opening = viewers.get(identity);
+  if (!opening) return;
+  viewers.delete(identity);
+  const viewer = await opening.catch(() => undefined);
+  await viewer?.close();
+}
