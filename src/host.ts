@@ -71,6 +71,12 @@ const COMMANDS = [
   "stop",
   "resume",
 ];
+const COMMAND_DESCRIPTIONS: Record<string, string> = {
+  pause: "Pause new proposals; accepted and queued Workers continue",
+  resume:
+    "Allow new proposals, or retry a failed Researcher; read research.md limits",
+  stop: "Cancel roles and managed processes; keep records and Pi open",
+};
 const HELP = [
   "/evoresearch check · validate research.md in the current directory",
   "/evoresearch start · start from research.md in the current directory",
@@ -78,8 +84,10 @@ const HELP = [
   "/evoresearch dashboard · open the local browser",
   "/evoresearch config · inspect fixed research settings",
   "/evoresearch compact [researcher] · compact Researcher when idle",
-  "/evoresearch pause | resume · resume reads research.md for limit changes",
-  "/evoresearch stop · stop research safely, keeping Pi open",
+  "/evoresearch pause · stop new proposals; accepted/queued Workers continue",
+  "/evoresearch resume · allow new proposals; read research.md for limit changes",
+  "/evoresearch stop · cancel roles and managed processes; save records, keep Pi open",
+  "Pause does not freeze Researcher conversations. Resume does not restart Workers.",
   "Outside the panel, input goes to your ordinary Pi session. Esc returns there.",
 ].join("\n");
 export function parseArguments(
@@ -209,7 +217,11 @@ export default function evoresearch(pi: ExtensionAPI) {
       "Population research: task files, experiments and native agent conversations",
     getArgumentCompletions: (prefix) => {
       const items = COMMANDS.filter((name) => name.startsWith(prefix)).map(
-        (name) => ({ value: name, label: name }),
+        (name) => ({
+          value: name,
+          label: name,
+          description: COMMAND_DESCRIPTIONS[name],
+        }),
       );
       return items.length ? items : null;
     },

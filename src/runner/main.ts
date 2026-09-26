@@ -320,7 +320,11 @@ async function runRoleWithStore(
       ]);
       const reviews = store
         .reviews(research.research_id, worker!.worker_id)
-        .filter((r) => r.candidate_commit === worker!.candidate_commit)
+        .filter(
+          (r) =>
+            r.status === "completed" &&
+            r.candidate_commit === worker!.candidate_commit,
+        )
         .map((r) => `Review ${r.review_id}:\n\n${r.feedback}`)
         .join("\n\n---\n\n");
       prompt += `\n\nRead these new files as part of review:

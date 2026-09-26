@@ -1,21 +1,15 @@
 import { workerLabel } from "./agents.js";
 import { workerDescription } from "../domain/worker.js";
-import { Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Text, truncateToWidth } from "@earendil-works/pi-tui";
 import type { Snapshot, Worker } from "../protocol/index.js";
 import { paretoFront, resultPoints } from "../domain/frontier.js";
 import { workerMetrics, workerMetricSummary } from "./metrics.js";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { statusLabel, surface } from "./style.js";
 
-export type PopulationPane = "list" | "details";
-export interface PopulationRegion {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+export type PopulationPage = "list" | "details";
 
-/** Fixed viewports: content never determines the split or pane height. */
+/** A single full-height page: either the population list or one candidate's details. */
 export function populationView(options: {
   snapshot: Snapshot;
   rows: Worker[];
@@ -25,13 +19,12 @@ export function populationView(options: {
   scroll: number;
   theme?: Theme;
   listScroll?: number;
-  focus?: PopulationPane;
+  page?: PopulationPage;
 }): {
   lines: string[];
   scroll: number;
   listScroll: number;
-  regions: Record<PopulationPane, PopulationRegion>;
-  contentRegions: Record<PopulationPane, PopulationRegion>;
+  contentHeight: number;
   listItems: { y: number; index: number }[];
 } {
   const { snapshot, rows, index, width, height } = options;
@@ -46,31 +39,10 @@ export function populationView(options: {
   const pf = new Set(
     paretoFront(resultPoints(snapshot), task.primary).map((point) => point.id),
   );
-  const wide = width >= 110;
-  const listWidth = wide ? Math.floor(width * 0.45) : width;
-  const detailWidth = wide ? width - listWidth - 3 : width;
-  const listHeight = wide
-    ? height
-    : Math.max(0, Math.floor((height - 1) * 0.4));
-  const regions = {
-    list: { x: 0, y: 0, width: listWidth, height: listHeight },
-    details: {
-      x: wide ? listWidth + 3 : 0,
-      y: wide ? 0 : listHeight + 1,
-      width: detailWidth,
-      height: wide ? height : Math.max(0, height - listHeight - 1),
-    },
-  };
-  // A separator keeps heading and selected-item backgrounds from merging.
-  const contentRegion = (region: PopulationRegion): PopulationRegion => ({
-    ...region,
-    y: region.y + 2,
-    height: Math.max(0, region.height - 3),
-  });
-  const contentRegions = {
-    list: contentRegion(regions.list),
-    details: contentRegion(regions.details),
-  };
+  const page = options.page ?? "list";
+  const listWidth = Math.max(1, width);
+  const detailWidth = listWidth;
+  const contentHeight = Math.max(0, height - 3);
   const blocks = [
     [
       (worker ? "  " : "› ") +
@@ -111,7 +83,7 @@ export function populationView(options: {
     listOwners.push(...lines.map(() => i - 1));
     return lines;
   });
-  const listCapacity = contentRegions.list.height;
+  const listCapacity = contentHeight;
   const selectedLine = Math.max(0, listOwners.indexOf(index));
   const listScroll = Math.max(
     0,
@@ -167,70 +139,45 @@ export function populationView(options: {
     0,
     0,
   ).render(detailWidth);
-  const detailHeight = contentRegions.details.height;
+  const detailHeight = contentHeight;
   const scroll = Math.max(
     0,
     Math.min(options.scroll, details.length - detailHeight),
   );
-  const pane = (
-    name: PopulationPane,
-    title: string,
-    content: string[],
-    offset: number,
-  ): string[] => {
-    const region = regions[name];
-    const capacity = contentRegions[name].height;
-    if (region.height <= 0) return [];
-    const label = paint(
-      options.focus === name ? "accent" : "muted",
-      (options.focus === name ? "▸ " : "  ") + title,
-    );
-    const heading = options.theme
-      ? surface(options.theme, label, region.width, options.focus === name)
-      : truncateToWidth(label, region.width);
-    if (region.height === 1) return [heading];
-    const body = content.slice(offset, offset + capacity);
-    return [
-      heading,
-      ...(region.height >= 3
-        ? [paint("border", "─".repeat(region.width))]
-        : []),
-      ...body,
-      ...Array(Math.max(0, capacity - body.length)).fill(""),
-      truncateToWidth(
-        paint(
-          "muted",
-          `${name === "list" ? "List" : "Details"} ${capacity ? offset + 1 : 0}–${Math.min(content.length, offset + capacity)}/${content.length} · scroll`,
-        ),
-        region.width,
-      ),
-    ];
-  };
-  const leftPane = pane(
-    "list",
-    (worker ? "Workers " + (index + 1) + "/" + rows.length : "Baseline") +
-      " · ↑↓ select",
-    list,
-    listScroll,
-  );
-  const right = pane("details", "Details · ↑↓ scroll", details, scroll);
-  const listItems = listOwners
-    .slice(listScroll, listScroll + listCapacity)
-    .map((index, y) => ({ index, y: contentRegions.list.y + y }));
-  const lines = wide
-    ? Array.from({ length: height }, (_, i) => {
-        const left = truncateToWidth(leftPane[i] ?? "", listWidth);
-        return (
-          left +
-          " ".repeat(Math.max(0, listWidth - visibleWidth(left))) +
-          paint("border", " │ ") +
-          (right[i] ?? "")
-        );
-      })
-    : [
-        ...leftPane,
-        ...(height > 0 ? [paint("border", "─".repeat(width))] : []),
-        ...right,
-      ];
-  return { lines, scroll, listScroll, regions, contentRegions, listItems };
+  const content = page === "list" ? list : details;
+  const offset = page === "list" ? listScroll : scroll;
+  const title =
+    page === "list"
+      ? `Population · Baseline + ${rows.length} Workers · ↑↓ select · Enter details`
+      : `${worker ? workerLabel(worker.worker_id) : "Baseline"} · Details · Esc back`;
+  const body = content.slice(offset, offset + contentHeight);
+  const lines =
+    height <= 0
+      ? []
+      : [
+          truncateToWidth(paint("accent", title), width),
+          ...(height >= 3
+            ? [paint("border", "─".repeat(Math.max(0, width)))]
+            : []),
+          ...body,
+          ...Array(Math.max(0, contentHeight - body.length)).fill(""),
+          ...(height >= 2
+            ? [
+                truncateToWidth(
+                  paint(
+                    "muted",
+                    `${page === "list" ? "List" : "Details"} ${contentHeight && content.length ? offset + 1 : 0}–${Math.min(content.length, offset + contentHeight)}/${content.length} · scroll`,
+                  ),
+                  width,
+                ),
+              ]
+            : []),
+        ];
+  const listItems =
+    page === "list"
+      ? listOwners
+          .slice(listScroll, listScroll + contentHeight)
+          .map((index, y) => ({ index, y: y + 2 }))
+      : [];
+  return { lines, scroll, listScroll, contentHeight, listItems };
 }

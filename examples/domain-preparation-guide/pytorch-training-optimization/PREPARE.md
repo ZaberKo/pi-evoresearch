@@ -46,6 +46,8 @@ The project's own quality metric with its direction is the primary objective; se
 - Training hyperparameters, including the training budget (epochs or steps), optimizer, schedule, batch size and regularization. The task caps the run time through `evaluation_timeout_seconds` or a stated limit.
 - Fixed: dataset splits, scoring and target rules, the copied timing protocol, metric writing. Preparation may refactor these to establish the boundary.
 
+All changes stay at the PyTorch level, expressed through the framework's Python API and its existing operators. Do not pursue gains by writing custom low-level kernels or compiled extensions—Triton, raw CUDA/C++/HIP, inline PTX, or similar—even inside the model or training code. `torch.compile` and standard built-in backends are allowed because they are driven from the same PyTorch API.
+
 ## Guide proposal development
 
 The following captures this domain's approach to proposal development. Carry it into the task's `Proposal strategy`, adapting to the project. The specific analysis methods and candidate ideas are the Researcher's. A training run takes hours, so a proposal deserves more thought than the run takes.

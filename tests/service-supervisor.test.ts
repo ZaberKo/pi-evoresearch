@@ -214,7 +214,8 @@ async function passReview(
 ) {
   f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
   const candidate = await f.service.candidate(f.w.worker_id);
-  return f.service.acceptReview(
+  return acceptReview(
+    f,
     f.w.worker_id,
     {
       candidate_commit: candidate.commit,
@@ -723,7 +724,8 @@ describe("Completion after implementation review changes", () => {
     const f = await reportFixture();
     const candidate = await f.service.candidate(f.w.worker_id);
     f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
-    await f.service.acceptReview(
+    await acceptReview(
+      f,
       f.w.worker_id,
       {
         ...candidate,
@@ -771,6 +773,14 @@ describe("Completion after implementation review changes", () => {
         expect(f.db.response(requestId)?.error).toBe(
           "Review provider unavailable",
         );
+        expect(
+          f.db.reviews(f.s.research_id).find((r) => r.review_id === requestId),
+        ).toMatchObject({
+          status: "failed",
+          feedback: "",
+          last_error: { message: "Review provider unavailable" },
+          finished_at: expect.any(Number),
+        });
       });
       await expect(
         f.service.complete(
@@ -1070,3 +1080,17 @@ describe("formal execution admission queue", () => {
     expect(f.db.evaluations(f.s.research_id)).toEqual([]);
   });
 });
+
+async function acceptReview(
+  f: Awaited<ReturnType<typeof serviceFixture>>,
+  workerId: string,
+  result: Parameters<ResearchService["acceptReview"]>[1],
+  requestId: string,
+) {
+  f.service.startReview(
+    workerId,
+    { commit: result.candidate_commit, code_hash: result.code_hash },
+    requestId,
+  );
+  return f.service.acceptReview(workerId, result, requestId, requestId);
+}

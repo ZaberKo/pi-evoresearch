@@ -150,6 +150,26 @@ function setup(
   };
 }
 describe("research panel keyboard routing", () => {
+  it("shows total recorded tokens and input-weighted cache hit rate only on the Agents overview", async () => {
+    const { panel, data } = setup({}, false, false, false);
+    data.usage = {
+      input: 500,
+      output: 100,
+      cache_read: 1500,
+      cache_write: 0,
+      total_tokens: 2100,
+      cache_hit_rate: 0.75,
+      incomplete: false,
+    };
+    await panel.refresh();
+    panel.handleInput("\x1b");
+    expect(panel.render(120).join("\n")).toContain(
+      "Tokens 2.1k (cache hit 75.0%)",
+    );
+    panel.handleInput("2");
+    expect(panel.render(120).join("\n")).not.toContain("cache hit");
+  });
+
   it("shows captured thinkingLevel and per-role compaction in Settings", async () => {
     const { panel, data } = setup({}, false, false, false);
     data.research.config = mergeConfig({
@@ -200,71 +220,27 @@ describe("research panel keyboard routing", () => {
     );
   });
   it.each([false, true])(
-    "receives Population drag gestures through Pi's dispatcher (fullscreen=%s)",
+    "leaves Population text selection to the terminal (fullscreen=%s)",
     async (fullscreen) => {
-      const copy = vi.mocked(pi.copyToClipboard).mockResolvedValue(undefined);
-      const { panel, tui, terminalInput } = setup({}, fullscreen, false, false);
-      await panel.refresh();
-      panel.handleInput("\x1b");
-      panel.handleInput("2");
-      tui.showOverlay(panel, {
-        width: "100%",
-        maxHeight: "100%",
-        anchor: "top-left",
-      });
-      tui.start();
-      try {
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        const y =
-          panel
-            .render(120)
-            .findIndex((line) => line.includes("Baseline · commit")) + 1;
-        terminalInput(`\x1b[<0;3;${y}M`);
-        terminalInput(`\x1b[<32;101;${y}M`);
-        terminalInput(`\x1b[<0;101;${y}m`);
-        await vi.waitFor(() => expect(copy).toHaveBeenCalledTimes(1));
-        expect(copy.mock.calls[0]![0]).toContain("Baseline · commit");
-        expect(copy.mock.calls[0]![0]).not.toContain("│");
-        expect(copy.mock.calls[0]![0]).not.toContain(
-          "prepared before research",
-        );
-      } finally {
-        tui.stop();
-      }
-    },
-  );
-  it.each([false, true])(
-    "copies a Population drag inside its starting pane (fullscreen=%s)",
-    async (fullscreen) => {
-      const copy = vi.mocked(pi.copyToClipboard).mockResolvedValue(undefined);
+      const copy = vi.mocked(pi.copyToClipboard);
       const { panel } = setup({}, fullscreen, false, false);
       await panel.refresh();
       panel.handleInput("\x1b");
       panel.handleInput("2");
-      const lines = panel.render(120);
-      const y = lines.findIndex((line) => line.includes("Baseline · commit"));
-      const dispatch = (type: TuiMouseEvent["type"], x: number, row = y) =>
-        panel.handleMouse({
-          type,
-          button: "left",
-          x,
-          y: row,
-        } as TuiMouseEvent);
-      expect(dispatch("press", 2)).toEqual({ capture: true });
-      dispatch("drag", 100);
-      expect(panel.render(120).join("\n")).toContain("\x1b[7m");
-      dispatch("release", 100);
-      expect(copy).toHaveBeenCalledTimes(1);
-      expect(copy.mock.calls[0]![0]).toContain("Baseline · commit");
-      expect(copy.mock.calls[0]![0]).not.toContain("prepared before research");
-      expect(copy.mock.calls[0]![0]).not.toContain("│");
-      // Scrolling clears the old highlight; it must never follow unrelated text.
-      panel.handleMouse({
-        type: "wheel",
-        x: 10,
-        y,
-        wheelDelta: 3,
-      } as TuiMouseEvent);
+      const y = panel
+        .render(120)
+        .findIndex((line) => line.includes("Baseline · commit"));
+      for (const type of ["press", "drag", "release"] as const) {
+        expect(
+          panel.handleMouse({
+            type,
+            button: "left",
+            x: 20,
+            y,
+          } as TuiMouseEvent),
+        ).not.toEqual({ capture: true });
+      }
+      expect(copy).not.toHaveBeenCalled();
       expect(panel.render(120).join("\n")).not.toContain("\x1b[7m");
     },
   );
@@ -409,7 +385,7 @@ describe("research panel keyboard routing", () => {
     expect(client.command).not.toHaveBeenCalled();
   });
   it.each([60, 120])(
-    "scrolls Population panes independently with wheel and keyboard at width %i",
+    "opens full-width Population details and returns to the list at width %i",
     async (width) => {
       const { panel, data } = setup({}, false, false, false);
       data.task.auxiliary = [
@@ -436,39 +412,31 @@ describe("research panel keyboard routing", () => {
       const output = () => panel.render(width).join("\n");
       const range = (name: string) =>
         output().match(new RegExp(`${name} \\d+–\\d+/\\d+`))?.[0];
-      const initialTree = range("List");
+      const initialList = range("List");
+      expect(output()).not.toContain("Primary objectives");
+      panel.handleInput("\r");
+      expect(output()).toContain("Baseline · Details");
       const initialDetails = range("Details");
-      const lines = panel.render(width);
-      const detailHeader = lines.findIndex((line) =>
-        line.includes("Details ·"),
-      );
-      const detailX = width >= 110 ? 80 : 5;
-      panel.handleMouse({
-        type: "wheel",
-        x: detailX,
-        y: detailHeader + 2,
-        wheelDelta: 8,
-      } as TuiMouseEvent);
-      expect(range("List")).toBe(initialTree);
-      expect(range("Details")).not.toBe(initialDetails);
-      const scrolledDetails = range("Details");
-      const treeHeader = panel
+      const detailHeader = panel
         .render(width)
-        .findIndex((line) => line.includes("Baseline · ↑↓"));
+        .findIndex((line) => line.includes("Details ·"));
       panel.handleMouse({
         type: "wheel",
         x: 5,
-        y: treeHeader + 2,
+        y: detailHeader + 2,
         wheelDelta: 8,
       } as TuiMouseEvent);
-      expect(range("List")).not.toBe(initialTree);
-      expect(range("Details")).toBe(scrolledDetails);
-      panel.handleInput("\x1b[1;5H"); // First tree page, without moving details.
-      expect(range("List")).toBe(initialTree);
-      panel.handleInput("\t"); // Details focus.
+      expect(range("Details")).not.toBe(initialDetails);
       panel.handleInput("\x1b[1;5F");
       expect(output()).toContain("Evidence 79");
-      expect(range("List")).toBe(initialTree);
+      panel.handleInput("\x1b");
+      expect(range("List")).toBe(initialList);
+      panel.handleInput("\x1b[B");
+      panel.handleInput("\r");
+      expect(output()).toContain("Worker · worker-0 · Details");
+      expect(output()).toContain("Assignment 0");
+      panel.handleInput("\x1b");
+      expect(output()).toContain("› Worker · worker-0");
       expect(client.command).not.toHaveBeenCalled();
     },
   );
@@ -662,6 +630,10 @@ describe("research panel keyboard routing", () => {
     await panel.refresh();
     panel.render(120);
     panel.handleInput("\r");
+    expect(panel.render(120).join("\n")).toContain(
+      "Worker · selected · Details",
+    );
+    panel.handleInput("c");
     await vi.waitFor(() =>
       expect(client.sessionLog).toHaveBeenLastCalledWith(
         expect.anything(),

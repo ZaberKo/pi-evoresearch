@@ -119,7 +119,7 @@ describe("SQLite historical queries", () => {
       [2, "running"],
       [3, "failed"],
       [4, "queued"],
-      [5, "needs_decision"],
+      [5, "interrupted"],
     ] as const) {
       const worker = add(number);
       store.mutate(research.research_id, "status", (m) =>

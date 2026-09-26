@@ -539,8 +539,8 @@ it("records multiple interrupted Workers and executions before releasing the own
   f.supervisor.stop(0);
   await running;
   expect(f.store.workers(f.s.research_id).map((w) => w.status)).toEqual([
-    "needs_decision",
-    "needs_decision",
+    "interrupted",
+    "interrupted",
   ]);
   expect(f.store.evaluations(f.s.research_id).map((e) => e.status)).toEqual([
     "unknown",
@@ -723,13 +723,33 @@ it("explicit stop records a graceful user stop and permits another start in the 
   });
   await ensureOwnedResearch(f.store.path, f.s.research_id);
   const instance = f.store.getResearch(f.s.research_id).instance_id!;
+  f.store.mutate(f.s.research_id, "review_started", (m) => {
+    f.store.saveReview(m, {
+      review_id: "stopped-review",
+      research_id: f.s.research_id,
+      worker_id: f.w.worker_id,
+      status: "running",
+      candidate_commit: "a".repeat(40),
+      code_hash: "code",
+      feedback: "",
+      session: null,
+      created_at: Date.now(),
+      finished_at: null,
+      last_error: null,
+    });
+  });
   await stopOwnedResearch(f.store.path, f.s.research_id);
+  expect(f.store.reviews(f.s.research_id)[0]).toMatchObject({
+    status: "interrupted",
+    last_error: { operation: "shutdown" },
+    finished_at: expect.any(Number),
+  });
   expect(f.store.getResearch(f.s.research_id).process_id).toBeNull();
   expect(
     f.store.setting<SupervisorRun>(supervisorRunKey(f.s.research_id, instance))
       ?.exit?.reason,
   ).toBe("user_stop");
-  expect(f.store.workers(f.s.research_id)[0]?.status).toBe("needs_decision");
+  expect(f.store.workers(f.s.research_id)[0]?.status).toBe("interrupted");
   await ensureOwnedResearch(f.store.path, f.s.research_id);
   expect(f.store.getResearch(f.s.research_id).process_id).toBe(process.pid);
   await stopOwnedResearch(f.store.path, f.s.research_id);
@@ -898,7 +918,7 @@ it("repairs a dead owner without launching roles, and explicit reload preserves 
   expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(true);
   expect(runRole).not.toHaveBeenCalled();
   expect(f.store.worker(f.s.research_id, f.w.worker_id)).toMatchObject({
-    status: "needs_decision",
+    status: "interrupted",
     last_error: { operation: "reconcile_interruption" },
   });
   expect(f.store.response(command)?.error_code).toBe("request_cancelled");
@@ -1002,6 +1022,21 @@ it("retries partially saved interruption records and writes the closed marker la
   f.store.mutate(f.s.research_id, "second_worker", (m) =>
     f.store.saveWorker(m, { ...worker(f.s, "second"), status: "reviewing" }),
   );
+  f.store.mutate(f.s.research_id, "review_started", (m) => {
+    f.store.saveReview(m, {
+      review_id: "partial-review",
+      research_id: f.s.research_id,
+      worker_id: "second",
+      status: "running",
+      candidate_commit: "a".repeat(40),
+      code_hash: "code",
+      feedback: "",
+      session: null,
+      created_at: Date.now(),
+      finished_at: null,
+      last_error: null,
+    });
+  });
   const save = f.store.saveWorker.bind(f.store);
   const injected = vi
     .spyOn(f.store, "saveWorker")
@@ -1016,13 +1051,18 @@ it("retries partially saved interruption records and writes the closed marker la
     f.store.setting<SupervisorRun>(supervisorRunKey(f.s.research_id, "partial"))
       ?.state,
   ).not.toBe("closed");
+  const review = f.store.reviews(f.s.research_id)[0];
+  expect(review).toMatchObject({
+    status: "interrupted",
+    last_error: { operation: "reconcile_interruption" },
+    finished_at: expect.any(Number),
+  });
   const first = f.store.worker(f.s.research_id, f.w.worker_id);
   injected.mockRestore();
   await reconcileStoppedResearch(f.store, f.s.research_id);
   expect(f.store.worker(f.s.research_id, f.w.worker_id)).toEqual(first);
-  expect(f.store.worker(f.s.research_id, "second").status).toBe(
-    "needs_decision",
-  );
+  expect(f.store.reviews(f.s.research_id)[0]).toEqual(review);
+  expect(f.store.worker(f.s.research_id, "second").status).toBe("interrupted");
   expect(
     f.store.setting<SupervisorRun>(
       supervisorRunKey(f.s.research_id, "partial"),
@@ -1083,7 +1123,9 @@ it.each(["refresh", "reload", "retry"] as const)(
     await f.internal.dispatch("ready", "register", args);
     await f.internal.dispatch("ready-again", "register", args);
     expect(
-      f.store.db.prepare("SELECT key FROM settings WHERE key GLOB 'model:*'").all(),
+      f.store.db
+        .prepare("SELECT key FROM settings WHERE key GLOB 'model:*'")
+        .all(),
     ).toEqual([]);
     expect(f.store.getResearch(f.s.research_id).researcher_refresh_count).toBe(
       kind === "refresh" ? 1 : 0,

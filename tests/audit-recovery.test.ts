@@ -151,6 +151,9 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
   store.mutate(research.research_id, "fixture", (m) => {
     store.saveWorker(m, worker);
     store.saveReview(m, {
+      status: "completed",
+      finished_at: Date.now(),
+      last_error: null,
       review_id: "review",
       research_id: research.research_id,
       worker_id: worker.worker_id,

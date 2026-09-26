@@ -105,7 +105,7 @@ export function prepareResearchReload(
       : undefined;
     const workers = store
       .workers(researchId)
-      .filter((w) => w.status === "needs_decision")
+      .filter((w) => w.status === "interrupted")
       .map((w) => ({
         worker_id: w.worker_id,
         description: w.description,
@@ -266,13 +266,9 @@ export async function startResearch(
   const store = new Store(statePath());
   let directory: string | undefined;
   try {
-    const researchesDirectory = await safePath(
-      task.repo,
-      ".evoresearch/researches",
-      false,
-    );
-    await mkdir(researchesDirectory, { recursive: true, mode: 0o700 });
-    const reserved = await reserveResearchDirectory(store, researchesDirectory);
+    const researchRoot = await safePath(task.repo, ".evoresearch", false);
+    await mkdir(researchRoot, { recursive: true, mode: 0o700 });
+    const reserved = await reserveResearchDirectory(store, researchRoot);
     const researchId = reserved.research_id;
     directory = reserved.directory;
     // Freeze input documents and configuration in the research_started transaction.

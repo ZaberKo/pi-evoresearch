@@ -210,7 +210,8 @@ async function passReview(
 ) {
   f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
   const candidate = await f.service.candidate(f.w.worker_id);
-  return f.service.acceptReview(
+  return acceptReview(
+    f,
     f.w.worker_id,
     {
       candidate_commit: candidate.commit,
@@ -419,3 +420,17 @@ it("resumes changed limits with a repository alias without requiring a clean pre
   ).resolves.toMatchObject({ commit_seq: expect.any(Number) });
   expect(f.db.getResearch(f.s.research_id).limits.max_proposals).toBe(5);
 });
+
+async function acceptReview(
+  f: Awaited<ReturnType<typeof serviceFixture>>,
+  workerId: string,
+  result: Parameters<ResearchService["acceptReview"]>[1],
+  requestId: string,
+) {
+  f.service.startReview(
+    workerId,
+    { commit: result.candidate_commit, code_hash: result.code_hash },
+    requestId,
+  );
+  return f.service.acceptReview(workerId, result, requestId, requestId);
+}

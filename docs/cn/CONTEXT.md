@@ -38,7 +38,7 @@ runner 还会发出开始或继续该角色工作的短指令。普通 Worker �
 Research instructions: /project/research.md — 读取研究目标和约束
 Research specification: /project/research_spec.json — 读取 Schema 和方向
 Repository root: /project
-Research directory: /project/.evoresearch/researches/<research-id>
+Research directory: /project/.evoresearch/<research-id>
 ```
 
 system prompt 要求 Researcher 先读任务 Markdown 和 spec，再开始研究。文件名可自定义；消息中的实际路径用于定位文件。baseline 和已完成 Worker 的证据通过文件或查询工具按需读取。
@@ -66,7 +66,7 @@ Researcher 的 compact 与 refresh 使用同一个 `researcherSummary()`。结�
 ]
 ```
 
-包括 queued/running/reviewing/evaluating；排除 completed/failed/needs_decision。这里不附完整 assignment、结果、全部历史 Worker 或 inbox。数组在摘要生成后读取当前快照构造，不要求摘要模型重写 Worker 状态。
+包括 queued/running/reviewing/evaluating；排除 completed/failed/interrupted。这里不附完整 assignment、结果、全部历史 Worker 或 inbox。数组在摘要生成后读取当前快照构造，不要求摘要模型重写 Worker 状态。
 
 摘要可以保留历史实验中有意义的结论和证据引用；“不附结果总表”并不等于删除研究已经获得的知识。
 
@@ -189,3 +189,11 @@ Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模�
 ## 后台命令完成消息
 
 `background_bash` 使用独立的 `evoresearch-background-jobs` 自定义消息，按所属会话交付任务说明、状态、退出信息、必要错误原因和日志路径，不附带日志正文。它与 Worker 报告复用 `CompletionInbox` 的结束边界交付及正常空闲唤醒逻辑；工具已返回最终结果时不再重复通知。日志由 Agent 通过 `read`、`grep` 或允许的 `bash` 按需读取；通知送达与日志是否已读无关。普通后台命令与正式实验共用这套通知。默认等待自动完成通知；get 的正数 wait 用于主动观察进展，不额外安排周期提醒。后台命令投递由完成事件与 Agent 结束事件触发，仅在存在未交付完成结果时重试，不再为每个会话持续轮询。具体接口及中止行为见 [后台 Shell 任务](BACKGROUND.md)。
+
+## 摘要用量记录
+
+Researcher 定制 compact、refresh，以及 Worker / Reviewer 初始继承所调用的摘要模型，都会通过 Pi 的 `SessionManager.appendUsage()` 将 API 返回用量记录到所属原生会话。摘要内容仍按原设计写入 compaction；同一用量不同时写进 usage 和 compaction，避免重复计数。Worker / Reviewer 后续原生 compact 的用量继续由 Pi 记录。
+
+usage 是统计元数据，不是 user/assistant 消息，不进入模型上下文。即使它早于新会话的首条回复，第一行也仍是 Pi 的 session 文件头。Pi 会先在内存保留尚无 assistant 回复的新会话，首条回复落盘时将文件头及已有记录一起写入；此时界面可读取活跃会话的内存统计。如果进程在首次落盘前被强杀，这部分内存记录无法恢复，框架不为此创建第二份日志。
+
+会话中的 `evoresearch.usage_scope` 元数据以当前 session ID 标明本会话新增工作的起点，排除继承的历史消耗；`evoresearch.helper_session` 只记录助手原生 session 路径，供汇总时读取原始用量，不复制用量或对话。统计复用 Pi 原生 JSONL 解析，并缓存未变动文件的合计；SQLite 仅复用已有会话路径索引。

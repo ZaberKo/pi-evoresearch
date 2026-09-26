@@ -26,7 +26,7 @@ Worker 状态与结果优劣分开：审查反馈供 Worker 判断和修复，co
 
 ## 指标展示
 
-TUI Population 使用两个独立滚动的面板：宽窗口左右排列，占满页面可用高度；窄窗口按固定 40%/60% 的比例上下排列。分隔位置和面板高度仅由终端尺寸决定，不随内容长度变化。栏头、分隔线和行数提示固定，内容不足时在栏内补空白；长列表摘要换行，不截断。鼠标滚轮滚动指针所在栏，点击切换焦点；Tab 切换栏，PgUp/PgDn 和 Ctrl+Home/End 操作焦点栏，↑/↓ 在列表中选择、在详情中滚动。详情先列 Primary objectives 及 ↑ maximize / ↓ minimize，再列 Auxiliary observables（声明了方向的数值观测同样标注）。文本换行、JSON 缩进；零、false 和 null 保留实际含义，缺失值表示未测量。列表摘要可能舍入并标 `≈`，详情使用完整值。
+TUI Population 使用全宽列表，↑/↓ 或单击选择 baseline / Worker，Enter 打开全宽详情，Esc 返回并保留列表位置。列表与详情都占满页面可用高度，标题、分隔线和行数提示固定，内容不足时补空白；长内容换行并可滚动。鼠标滚轮、PgUp/PgDn、Ctrl+Home/End 滚动当前页面，详情中 ↑/↓ 逐行滚动。Worker 详情按 `c` 打开其会话，按 `r` 打开审查历史；退出会话返回详情。详情先列 Primary objectives 及 ↑ maximize / ↓ minimize，再列 Auxiliary observables（声明了方向的数值观测同样标注）。文本换行、JSON 缩进；零、false 和 null 保留实际含义，缺失值表示未测量。列表摘要可能舍入并标 `≈`，详情使用完整值。
 
 Dashboard 的 Baseline 与 Worker 详情均用 `↑ maximize / ↓ minimize` 表示主目标及已声明方向的辅助指标，未声明方向时不推断。
 
@@ -81,6 +81,8 @@ Agent 查询工具另有目的：列表只返回 ID、description 和 result；�
 
 Researcher 会话默认浏览，输入框置灰；按 Enter、Ctrl+N 或点击输入框启用编辑，发送消息使用原生 `AgentSession.prompt()`，保留 input hook、skill/模板展开、已加载插件命令、文件补全及 queue/steer。编辑状态下 Enter 在忙时使用 steer，空闲时正常开始对话；follow-up 快捷键在忙时排队。面板实现多角色页面、Population 列表和导航；`/evoresearch pause`、`resume`、`stop` 等管理命令在宿主 Pi 输入框执行，未适配的 Pi 内置命令同样回宿主执行。
 
+宿主 Pi 的 `/evoresearch` 命令补全与 help 分别说明 pause、resume、stop。面板暂停状态旁显示 `new proposals paused`：仅关闭新增 proposal，已接受（含排队）的 Worker 继续，Researcher 输入与结果通知仍可用。`resume` 重新开放派发，不重启 Worker；`stop` 才取消角色和托管进程。完整边界见[命令参考](COMMANDS.md)。
+
 输入时 Pi 的配置按键与已加载 Researcher 插件快捷键优先；只读页和浏览状态由面板导航。关闭面板恢复宿主，不改写全局快捷键。选中角色可使用临时 UI 叠层、widget 和插件状态文字。
 
 角色页使用固定两行状态栏：第一行显示角色、INPUT/BROWSE/READ ONLY 和跟随状态；第二行依次显示模型、`think:<等级>`、上下文占用、当前回复的 TPS，运行状态放在最后。宽窗口带上下文用量条，70% 起用 warning、90% 起用 error 色；窄窗口优先保留模型、thinking 和上下文，省略用量条、TPS 和排队消息数。使用 Pi 当前主题的前景和底色，不要求 Nerd Font。
@@ -94,7 +96,7 @@ TUI 与 Dashboard 对话状态栏采用相同数据口径：
 
 状态行始终限制在终端宽度内。返回宿主 Pi 后不显示 evoresearch 常驻 widget 或 footer 状态，也不为这些展示轮询研究；宿主已有 footer 插件保持原样。
 
-顶部标题、页签和 Agents 使用主题前景色强调，选中页签保留括号、选中 Agent 保留箭头，不铺背景色。Population 条目、焦点栏头和 Settings 分组继续使用主题底色；Population 栏头与正文之间有独立分隔线，避免相邻高亮连成一片。运行、完成、等待和停止分别辅以 `●`、`✓`、`◷`、`○` 标记，失败用 `!`，状态文字仍然保留。图标均为常见 Unicode 字符，不依赖 emoji 或 Powerline 私用字体字形。
+顶部标题、页签和 Agents 使用主题前景色强调，选中页签保留括号、选中 Agent 保留箭头，不铺背景色。Population 选中条目和 Settings 分组继续使用主题底色；Population 标题与正文之间有独立分隔线，避免相邻高亮连成一片。运行、完成、等待和停止分别辅以 `●`、`✓`、`◷`、`○` 标记，失败用 `!`，状态文字仍然保留。图标均为常见 Unicode 字符，不依赖 emoji 或 Powerline 私用字体字形。
 
 角色页不加载宿主的自定义 header/footer/editor，不依赖 `pi-powerline-footer`。后台角色启动时没有交互 UI，依赖 `session_start` 中 `hasUI` 判断的界面插件不会初始化其编辑器或页脚；打开面板不会重发启动事件。宿主 Pi 已安装的美化插件仍在宿主界面正常使用。其他边界见[插件集成](SUBAGENTS.md)。
 
@@ -108,7 +110,7 @@ TUI 与 Dashboard 对话状态栏采用相同数据口径：
 
 面板复用 Pi 的终端与键盘适配，不修改用户的 tmux 配置，也不要求开启 `allow-passthrough`。布局取当前 pane 提供的终端尺寸，不依赖整个显示器或 tmux window 的大小。regular 模式使用 SGR 点击、滚轮及拖动报告；fullscreen 使用 Pi 原生鼠标分发。离开面板后恢复宿主鼠标状态。
 
-本机 tmux 3.4 的真实 PTY 测试覆盖两种 Pi 模式下的切页、鼠标拖选、滚轮、OSC 52 复制到 tmux 缓冲区、窗口缩放、输入开关及退出后恢复宿主。测试使用独立 tmux server，不读取或修改用户配置；它不等于验证所有终端的桌面剪贴板。
+本机 tmux 3.4 的真实 PTY 测试覆盖两种 Pi 模式下的切页、进入 Population 详情、滚轮、窗口缩放、输入开关及退出后恢复宿主。测试使用独立 tmux server，不读取或修改用户配置；它不等于验证所有终端的桌面剪贴板。
 
 使用配置与复制边界见[使用指南](USAGE.md#tmux)。修改过的 Enter 由 Pi 自身解析，面板不另设一套 tmux 按键；Pi 自带 `docs/tmux.md` 说明了 extended keys 的版本要求。
 
@@ -120,7 +122,7 @@ Dashboard 对话顶部同样显示模型名、`think:<等级>`、上下文用量
 
 Dashboard 按原生消息类型展示：正文使用 Markdown，思考单独折叠，通知和压缩摘要保留各自标签。工具调用独立成卡片，标题展示工具名、关键参数和返回状态；展开后查看完整 JSON 输入、原样输出、图片附件及可用的结构化结果。调用与结果按 `toolCallId` 配对，不再把工具参数塞进 assistant 正文，也不重复展示结果。`Returned` 只表示工具调用返回，例如 `background_bash` 返回时实验仍可能运行；缺少结果时标为 `No recorded result`，不据此推断正在运行。分页边界或压缩后只剩结果时仍显示独立结果卡片，加载到对应调用后自动合并。网页状态更新保留展开状态。
 
-面板在 Pi 两种 TUI 模式中都接收鼠标滚轮。fullscreen 复用 Pi 原生分发；regular 在面板持有焦点时使用 SGR 鼠标报告，将滚轮、点击和按住鼠标移动转换为相同的面板事件。终端鼠标模式先保存，切出到其他弹窗或退出面板时恢复，不修改 Pi 的全局设置。Population 支持拖选可见正文，选区限制在拖动起点所在栏，松开后使用 Pi 的剪贴板接口复制纯文本，不混入相邻栏或分隔线。滚动、切页、键盘操作或该栏内容变化时清除选区；文本选择不改变当前 Worker。
+面板在 Pi 两种 TUI 模式中都接收鼠标滚轮。fullscreen 复用 Pi 原生分发；regular 在面板持有焦点时使用 SGR 鼠标报告，将滚轮、点击和按住鼠标移动转换为相同的面板事件。终端鼠标模式先保存，切出到其他弹窗或退出面板时恢复，不修改 Pi 的全局设置。不提供自定义拖选或自动复制；文字选择由终端负责，例如 iTerm2 的 Option＋拖动。Population 列表与详情均为单栏，终端按行选择不会混入另一个面板。
 
 对话滚动直接使用 Pi 原生 ScrollView 的状态管理，不另存一套 follow/最大滚动位置。TUI 打开会话时跟随最新输出；手动向上滚动后停止跟随。发送 Researcher 消息（包括 steer/queue）时恢复跟随，Ctrl+End 或手动滚回底部也会恢复。恢复发生在提交时，若用户在等待消息投递期间又手动滚动，稍后完成的投递不会把视图拉回底部。仅编辑草稿不改变滚动位置。实时 Agent 结束后，读取保存记录期间保留原会话画面，避免临时清空内容将浏览位置重置到顶部。
 
@@ -145,3 +147,23 @@ Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型
 实现入口：[panel.ts](../../src/ui/panel.ts)、[population.ts](../../src/ui/population.ts)、[App.tsx](../../web/src/App.tsx)、[MarkdownDocument.tsx](../../web/src/MarkdownDocument.tsx)、[session-log.ts](../../src/server/session-log.ts)。
 
 面板只有 Agents、Population、Settings 三页，1–3 和 ←/→ 用于切页。Researcher 会话默认浏览。按 Enter、Ctrl+N 或点击灰色输入框启用输入后，这些键才作为普通文本与光标移动；Ctrl+N 或 Esc 回到浏览模式。已打开的面板和网页也会在收到停止状态后立即变为只读，草稿保留；停止后的面板保留置灰输入框，按 Enter、Ctrl+N 或点击输入框会说明输入不可用；网页也禁用修改操作，HTTP 服务拒绝所有研究控制命令。
+
+## 研究总用量
+
+Agents 首页（TUI 和 Dashboard）显示 `Tokens 2.1M (cache hit 75.0%)`：
+
+- 总 tokens 累计 API 已报告的 input、output、cacheRead 和 cacheWrite，包含三个正式角色、历次 refresh、摘要请求及研究内的 Pi subagent；这不是当前上下文大小，也不是费用。
+- 缓存命中率为所有请求的 `cacheRead / (input + cacheRead + cacheWrite)`，按输入 token 加权；没有输入记录时显示 `—`。不估算流式过程中的未确认用量。
+- 数据来自原生 session；旧对话的继承副本及 subagent 工具返回里的重复用量不再计数。已停止的研究仍可从这些文件恢复统计，无独立 usage 文件或用量数据库表。
+- 文件未生成或已被删除时显示 `partial records`，表示当前只是可读取记录的合计。固定事件序号的历史视图不提供这项累计值，避免把当前用量误显示为当时用量。外部 runner 未提供 Pi 原生用量记录的消耗不在统计范围内。
+
+### 会话记录与中断状态
+
+Dashboard 的 System prompt 卡片位于会话标题与状态下方、消息滚动区外，只展示该 Agent 会话保存的基础系统指令。Session file 与模型、thinking、上下文和 TPS 同属会话信息区，文件行在状态行上方；展开文件名可查看和复制完整路径。Full History 查看保存的历史（含压缩前记录）；Context 查看 Pi 压缩后保留的摘要与消息，并非最终发送给模型的完整 API 请求。Show earlier 仅加载更早的记录，不执行 Agent，也不恢复任务。两种查看模式使用紧凑分段切换；浏览更早记录时，独立提示条说明实时更新暂停，并提供 Resume live updates（实时会话）或 Back to latest（保存的会话）入口。
+
+Worker 因研究停止、异常退出或未正常收尾而中断时，持久化状态为 `interrupted`。TUI 和 Dashboard 直接使用该状态（Dashboard 显示为 `Interrupted`），具体原因保留在错误详情中，不再根据错误内容推断显示状态。
+
+
+Reviewer 的状态直接来自每次审查记录：`running / completed / failed / interrupted`，不再以 `saved` 代替结果。历史选择器显示每次审查的状态，失败和中断记录同样可以查看已有会话与错误原因；`completed` 仅表示正常返回意见，不表示审查通过。
+
+Dashboard 的 Researcher 输入框支持 `/compact` 和 `/compact 补充要求`，调用与 TUI 相同的定制压缩流程；没有独立的 Compact 按钮。其他 slash 命令暂不支持，需在 Pi TUI 使用。每个 Worker 在画板上只有一个 Reviewer 节点，节点标注审查次数，在会话内选择每次审查，不为每次调用另画节点。

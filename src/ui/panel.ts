@@ -1,8 +1,8 @@
+import { tokenCount } from "./session-format.js";
 import type { SessionDisplay } from "../protocol/index.js";
 import {
   type SessionEntry,
   CustomEditor,
-  copyToClipboard,
   getMarkdownTheme,
   getSelectListTheme,
   type Theme,
@@ -21,13 +21,12 @@ import {
   type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
 import { isResearchStopped } from "../domain/research.js";
-import { populationView, type PopulationPane } from "./population.js";
+import { populationView, type PopulationPage } from "./population.js";
 import { activeAgents, type AgentNode } from "./agents.js";
 import { statusLabel, statusText, surface } from "./style.js";
 import { PanelViewport, panelStack, panelRegions } from "./viewport.js";
 import { sessionStatusLines } from "./session-status.js";
 import { PanelMouse } from "./mouse.js";
-import { PaneTextSelection } from "./text-selection.js";
 import { modelContextEntries } from "../pi/context-entries.js";
 import type { Snapshot, Worker } from "../protocol/index.js";
 import {
@@ -63,12 +62,9 @@ export class ResearchPanel implements Component {
   private hideThinking = false;
   private scroll = 0;
   private populationListScroll: number | undefined;
-  private populationFocus: PopulationPane = "list";
+  private populationPage: PopulationPage = "list";
   private populationLayout: ReturnType<typeof populationView> | undefined;
   private populationTop = 0;
-  private populationSelection:
-    | { pane: PopulationPane; text: PaneTextSelection }
-    | undefined;
   private readonly transcript: PanelViewport;
   private expanded = false;
   private filtering = false;
@@ -107,7 +103,6 @@ export class ResearchPanel implements Component {
   }
   set focused(value: boolean) {
     this.hasFocus = value;
-    if (!value) this.populationSelection = undefined;
     this.mouse?.setActive(value && !this.stopped);
   }
   constructor(
@@ -196,7 +191,7 @@ export class ResearchPanel implements Component {
             "Reviewer · " +
             r.worker_id +
             " · " +
-            "Review" +
+            r.status +
             " · " +
             r.review_id,
         })),
@@ -378,6 +373,10 @@ export class ResearchPanel implements Component {
       this.repaint();
     } else if (this.opened) {
       this.closeConversation();
+      this.repaint();
+    } else if (this.tab === 1 && this.populationPage === "details") {
+      this.populationPage = "list";
+      this.scroll = 0;
       this.repaint();
     } else {
       this.dispose();
@@ -618,7 +617,6 @@ export class ResearchPanel implements Component {
   }
   handleInput(input: string) {
     if (this.mouse.handleInput(input)) return;
-    this.populationSelection = undefined;
     if (matchesKey(input, "escape")) {
       if (this.editing() && this.editor.isShowingAutocomplete())
         this.editor.handleInput(input);
@@ -698,17 +696,11 @@ export class ResearchPanel implements Component {
       return;
     }
     if (!this.opened && this.tab === 1) {
-      if (matchesKey(input, "tab")) {
-        this.populationFocus =
-          this.populationFocus === "list" ? "details" : "list";
-        this.repaint();
-        return;
-      }
-      const pane = this.populationFocus;
+      const page = this.populationPage;
       if (matchesKey(input, "pageUp") || matchesKey(input, "pageDown")) {
-        const height = this.populationLayout?.contentRegions[pane].height ?? 10;
+        const height = this.populationLayout?.contentHeight ?? 10;
         this.scrollPopulation(
-          pane,
+          page,
           (matchesKey(input, "pageDown") ? 1 : -1) * Math.max(1, height),
         );
         return;
@@ -717,16 +709,16 @@ export class ResearchPanel implements Component {
         const offset = matchesKey(input, "ctrl+end")
           ? Number.MAX_SAFE_INTEGER
           : 0;
-        if (pane === "list") this.populationListScroll = offset;
+        if (page === "list") this.populationListScroll = offset;
         else this.scroll = offset;
         this.repaint();
         return;
       }
       if (
-        pane === "details" &&
+        page === "details" &&
         (matchesKey(input, "up") || matchesKey(input, "down"))
       ) {
-        this.scrollPopulation(pane, matchesKey(input, "down") ? 1 : -1);
+        this.scrollPopulation(page, matchesKey(input, "down") ? 1 : -1);
         return;
       }
     }
@@ -826,6 +818,13 @@ export class ResearchPanel implements Component {
     }
     if (this.tab === 1) {
       const rows = this.rows();
+      if (this.populationPage === "details") {
+        if (input === "c" && this.index >= 0)
+          this.openConversation("worker", rows[this.index]!.worker_id);
+        else if (input === "r" && this.index >= 0)
+          this.openConversation("reviewer", rows[this.index]!.worker_id);
+        return;
+      }
       if (matchesKey(input, "ctrl+f")) {
         this.filtering = true;
         this.editor.focused = true;
@@ -847,12 +846,10 @@ export class ResearchPanel implements Component {
         this.repaint();
         return;
       }
-      if (matchesKey(input, "enter") && this.index >= 0) {
-        this.openConversation("worker", rows[this.index]!.worker_id);
-        return;
-      }
-      if (input === "r" && this.index >= 0) {
-        this.openConversation("reviewer", rows[this.index]!.worker_id);
+      if (matchesKey(input, "enter")) {
+        this.populationPage = "details";
+        this.scroll = 0;
+        this.repaint();
         return;
       }
     }
@@ -860,77 +857,27 @@ export class ResearchPanel implements Component {
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (!this.opened && this.tab === 1 && this.populationLayout) {
       const y = event.y - this.populationTop;
-      if (
-        this.populationSelection &&
-        event.button === "left" &&
-        (event.type === "drag" || event.type === "release")
-      ) {
-        if (event.type === "drag")
-          this.populationSelection.text.move(event.x, y);
-        else {
-          const text = this.populationSelection.text.finish(event.x, y);
-          if (text)
-            void copyToClipboard(text).catch((error) => {
-              this.error = "Could not copy selection: " + String(error);
-              this.repaint();
-            });
+      if (y >= 2 && y < 2 + this.populationLayout.contentHeight) {
+        if (event.type === "wheel") {
+          this.scrollPopulation(this.populationPage, event.wheelDelta ?? 0);
+          return { handled: true };
         }
-        this.repaint();
-        return { handled: true };
-      }
-      const pane = (
-        Object.keys(this.populationLayout.regions) as PopulationPane[]
-      ).find((name) => {
-        const region = this.populationLayout!.regions[name];
-        return (
-          event.x >= region.x &&
-          event.x < region.x + region.width &&
-          y >= region.y &&
-          y < region.y + region.height
-        );
-      });
-      if (event.type === "press" && event.button === "left") {
-        this.populationSelection = undefined;
-        if (pane) {
-          const region = this.populationSelectionRegion(pane);
-          if (
-            region.height > 0 &&
-            y >= region.y &&
-            y < region.y + region.height
-          ) {
-            this.populationSelection = {
-              pane,
-              text: new PaneTextSelection(
-                region,
-                this.populationLayout.lines,
-                event.x,
-                y,
-              ),
-            };
+        if (
+          this.populationPage === "list" &&
+          event.type === "click" &&
+          event.button === "left"
+        ) {
+          const row = this.populationLayout.listItems.find(
+            (item) => item.y === y,
+          );
+          if (row) {
+            this.index = row.index;
+            this.selected = this.rows()[row.index]?.worker_id ?? null;
+            this.scroll = 0;
             this.repaint();
-            return { capture: true };
           }
+          return { handled: true };
         }
-      }
-      if (pane && event.type === "wheel") {
-        this.populationFocus = pane;
-        this.scrollPopulation(pane, event.wheelDelta ?? 0);
-        return { handled: true };
-      }
-      if (pane && event.type === "click" && event.button === "left") {
-        this.populationSelection = undefined;
-        this.populationFocus = pane;
-        const row =
-          pane === "list"
-            ? this.populationLayout.listItems.find((item) => item.y === y)
-            : undefined;
-        if (row) {
-          this.index = row.index;
-          this.selected = this.rows()[row.index]?.worker_id ?? null;
-          this.scroll = 0;
-        }
-        this.repaint();
-        return { handled: true };
       }
     }
     if (event.type === "click" && event.button === "left") {
@@ -1003,12 +950,8 @@ export class ResearchPanel implements Component {
     }
     return undefined;
   }
-  private populationSelectionRegion(pane: PopulationPane) {
-    return this.populationLayout!.contentRegions[pane];
-  }
-  private scrollPopulation(pane: PopulationPane, delta: number) {
-    this.populationSelection = undefined;
-    if (pane === "list")
+  private scrollPopulation(page: PopulationPage, delta: number) {
+    if (page === "list")
       this.populationListScroll = Math.max(
         0,
         (this.populationListScroll ?? this.populationLayout?.listScroll ?? 0) +
@@ -1023,9 +966,9 @@ export class ResearchPanel implements Component {
     this.repaint();
   }
   private changeTab(tab: number) {
-    this.populationSelection = undefined;
     this.closeConversation();
     this.tab = tab;
+    this.populationPage = "list";
     this.filtering = false;
     this.editor.focused = false;
     this.repaint();
@@ -1187,17 +1130,26 @@ export class ResearchPanel implements Component {
         : this.opened === "worker"
           ? "Worker " + this.selected
           : "Reviewer · " + this.selected;
+    const worker = this.data?.workers.find(
+      (w) => w.worker_id === this.selected,
+    );
     const status =
       this.opened === "researcher"
         ? this.readOnly
           ? "stopped"
           : (this.data?.research.researcher_status ?? "starting")
         : this.opened === "worker"
-          ? (this.data?.workers.find((w) => w.worker_id === this.selected)
-              ?.status ?? "unknown")
-          : this.live
-            ? "reviewing"
-            : "saved";
+          ? worker
+            ? worker.status
+            : "unknown"
+          : ((
+              this.data?.reviews.find(
+                (r) => "review:" + r.review_id === this.target(),
+              ) ??
+              this.data?.reviews
+                .filter((r) => r.worker_id === this.selected)
+                .at(-1)
+            )?.status ?? "unknown");
     return [
       ...sessionStatusLines({
         theme: this.theme,
@@ -1283,6 +1235,14 @@ export class ResearchPanel implements Component {
               this.theme,
               this.readOnly ? "stopped" : this.data.research.status,
             ) +
+              this.theme.fg(
+                "muted",
+                !this.readOnly &&
+                  (this.data.research.status === "pausing" ||
+                    this.data.research.status === "paused")
+                  ? " · new proposals paused"
+                  : "",
+              ) +
               this.theme.fg("muted", " · LLM ") +
               this.data.llm.active +
               "/" +
@@ -1292,6 +1252,18 @@ export class ResearchPanel implements Component {
                 " · " + this.data.llm.queued + " waiting · Researcher ",
               ) +
               statusText(this.theme, this.data.research.researcher_status),
+            0,
+            0,
+          ).render(width)
+        : []),
+      ...(this.tab === 0 && !this.opened && this.data?.usage
+        ? new Text(
+            this.theme.fg("accent", "Tokens ") +
+              tokenCount(this.data.usage.total_tokens) +
+              this.theme.fg(
+                "muted",
+                ` (cache hit ${this.data.usage.cache_hit_rate === null ? "—" : (this.data.usage.cache_hit_rate * 100).toFixed(1) + "%"})${this.data.usage.incomplete ? " · partial records" : ""}`,
+              ),
             0,
             0,
           ).render(width)
@@ -1355,14 +1327,19 @@ export class ResearchPanel implements Component {
     const footer = this.editing()
       ? "Esc browse · Pi editor keys"
       : "←→ / 1–3 pages · " +
-        (this.opened ? "Esc back" : "Esc return") +
+        (this.opened || (this.tab === 1 && this.populationPage === "details")
+          ? "Esc back"
+          : "Esc return") +
         (this.opened
           ? " · PgUp/PgDn scroll · Ctrl+End latest" +
             (this.opened === "reviewer" ? " · ↑↓ review" : "")
           : this.tab === 0
             ? " · ↑↓ select · Enter open"
             : this.tab === 1
-              ? " · Tab switch pane · ↑↓ select/scroll · Enter conversation · r reviews · Ctrl+F search · PgUp/PgDn scroll pane · Drag to copy"
+              ? this.populationPage === "list"
+                ? " · ↑↓ select · Enter details · Ctrl+F search · PgUp/PgDn scroll"
+                : " · ↑↓ / PgUp/PgDn scroll" +
+                  (this.index >= 0 ? " · c conversation · r reviews" : "")
               : " · PgUp/PgDn scroll") +
         (this.target()
           ? " · c " +
@@ -1413,19 +1390,13 @@ export class ResearchPanel implements Component {
         height: available,
         scroll: this.scroll,
         listScroll: this.populationListScroll,
-        focus: this.populationFocus,
+        page: this.populationPage,
         theme: this.theme,
       });
       this.scroll = view.scroll;
       this.populationListScroll = view.listScroll;
       this.populationLayout = view;
       this.populationTop = regions.header.length;
-      if (this.populationSelection) {
-        const { pane, text } = this.populationSelection;
-        if (text.matches(view.lines, this.populationSelectionRegion(pane)))
-          return finish(text.render(view.lines));
-        this.populationSelection = undefined;
-      }
       return finish(view.lines);
     }
     if (this.opened) return finish(this.transcript.render(width, available));

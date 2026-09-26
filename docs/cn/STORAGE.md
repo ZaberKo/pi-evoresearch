@@ -17,7 +17,7 @@
     run-1/
       metrics.json
       其他需要留档的运行产物…
-  .evoresearch/researches/<research-id>/
+  .evoresearch/<research-id>/
     researcher_handoff.md                # 最新一次 refresh 的交接文件
     worktrees/<worker-id>/               # Worker 自己的项目根目录
       项目代码和从父提交继承的记录…
@@ -50,11 +50,11 @@ Git worktree 共享对象库，但检出的文件仍各自占磁盘。ignored �
 
 ## 用户级文件
 
-| 默认位置                                                    | 用途                                     |
-| ----------------------------------------------------------- | ---------------------------------------- |
-| `~/.pi/agent/evoresearch/config.json` 或 `config.jsonc`     | 用户级框架配置                           |
-| `~/.pi/agent/evoresearch/state.sqlite`                      | 所有研究的协调数据和事件                 |
-| `~/.pi/agent/sessions/`                                     | Pi 原生会话文件，按数据库保存的实际路径访问 |
+| 默认位置                                                | 用途                                        |
+| ------------------------------------------------------- | ------------------------------------------- |
+| `~/.pi/agent/evoresearch/config.json` 或 `config.jsonc` | 用户级框架配置                              |
+| `~/.pi/agent/evoresearch/state.sqlite`                  | 所有研究的协调数据和事件                    |
+| `~/.pi/agent/sessions/`                                 | Pi 原生会话文件，按数据库保存的实际路径访问 |
 
 设置 `PI_CODING_AGENT_DIR` 后，用该目录替换 `~/.pi/agent`。数据库是框架自己的状态存储，并非 Pi 的服务；进程句柄、连接和可重建队列仍在 Supervisor 内存中。
 
@@ -98,12 +98,12 @@ SQLite 当前记录与对应事件在同一事务提交。Git 提交、文件写
 
 `/evoresearch check` 读取当前目录的 `research.md`，只核对该 Git 项目的研究记录，不因此启动 Agent；TUI 提醒已有研究，对未正常收尾的记录显示 warning。`start` 复用这项检查，其他命令不执行旧状态补记。进程 ID 和启动身份仍然对应活进程时保持原状；身份无法确认时也不会假定进程已死。对于确认已停止但缺少完整收尾标记的实例，补齐中断记录，然后再执行用户命令。这一步不要求用户先选择继续研究。
 
-Supervisor 启动时创建新的 `instance_id` 并保存运行记录。`/evoresearch stop` 与正常退出 Pi 共用收尾代码，取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态。stop 只停止选定研究，不关闭 Pi；完成后清除界面选择，允许随后 start。若角色或托管进程未及时结束，stop 返回“仍在停止”的错误，Supervisor 继续收尾并保留项目占用，期间不能启动另一项研究。退出 Pi 则停止该进程持有的全部研究并阻止新启动；即使此前 stop 尚未完成，也会转入有时间上限的宿主退出流程。收尾写入失败明确报错，不宣称日志已完整保存。
+Supervisor 启动时创建新的 `instance_id` 并保存运行记录。`/evoresearch stop` 与正常退出 Pi 共用收尾代码，取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态。stop 只停止选定研究，不关闭 Pi；完成后保留当前研究的只读查看，允许随后 start。若角色或托管进程未及时结束，stop 返回“仍在停止”的错误，Supervisor 继续收尾并保留项目占用，期间不能启动另一项研究。退出 Pi 则停止该进程持有的全部研究并阻止新启动；即使此前 stop 尚未完成，也会转入有时间上限的宿主退出流程。收尾写入失败明确报错，不宣称日志已完整保存。
 
 正常收尾逐项登记中断 Worker、实验和日志，取消旧实例未处理的命令，以及已退出进程或正在关闭的宿主所持有的 LLM 请求；仍存活的外部助手所持请求继续保留。最后才写入 `closed` 标记及退出原因（Pi 正常退出为 `normal_exit`，用户 stop 为 `user_stop`）。如果进程消失而没有这个标记，下次核对会记录 `unclean_exit` 和发现时间，不猜测是强杀、崩溃还是断电，也不伪造实际退出时间。中途写入失败不标记收尾完成；后续 check 或 start 可继续补齐。并发核对时，较慢的旧操作不会覆盖已经完成的收尾或新实例状态。
 
 - 已完成 Worker、结果、会话和未处理 inbox 保留。
-- 未完成 Worker（包括尚未启动的 assignment）转为 `needs_decision`，保留工作区和中断原因，不自动重新执行。
+- 未完成 Worker（包括尚未启动的 assignment）转为 `interrupted`，保留工作区和中断原因，不自动重新执行。
 - 未确认结束的实验保存为 `unknown`，核对进程身份并补登现有日志边界；不能仅凭输出文件推断成功。可能仍存活的实验继续保留不确定状态及相应容量约束。
 - 不恢复实验进程内存、不重放半截工具调用、不自动启动 Researcher。
 
@@ -127,6 +127,8 @@ Windows 自动尝试 Job Object：ProcessGuard 在接受命令前把自身加入
 可选原生依赖缺失或 Job 注册失败时记录 warning，继续通过 `taskkill /T /F` best-effort 运行，不阻止研究启动。`taskkill` 启动失败会尝试终止原 PID，但不会把这当成进程树已清理；非零退出且目标仍存活、或 5 秒没有返回时，都会报告清理错误。降级模式不能可靠跟踪已脱离 shell 的后代。该机制不覆盖通过外部服务启动的进程、WSL 内部进程或未归入 Job 的其他进程，也未完成 Windows 真机验证，不能承诺任意进程树的强制终止保证。
 
 这些管理范围不自动覆盖插件自行 spawn 的进程。nicobailon/pi-subagents 的后台助手有自己的 runner 和终止流程；助手执行的项目命令、第三方扩展或自行分离的后代，不因此获得本项目 ProcessGuard 的完整清理保证。宿主被强杀时不能承诺所有插件进程都已退出。具体集成与限制见[Subagent 集成](SUBAGENTS.md)。
+
+项目内的新研究直接存放在 `.evoresearch/<research-id>/`。研究 ID 是 12 位小写字母与数字；如需增加项目共享文件，应使用语义明确、与研究 ID 不冲突的名称。当前没有其他固定顶层内容，也不迁移旧目录。
 
 ## 清理与备份
 

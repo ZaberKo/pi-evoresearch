@@ -275,7 +275,8 @@ async function passReview(
 ) {
   f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
   const candidate = await f.service.candidate(f.w.worker_id);
-  return f.service.acceptReview(
+  return acceptReview(
+    f,
     f.w.worker_id,
     {
       candidate_commit: candidate.commit,
@@ -292,7 +293,8 @@ it("records repeated feedback verbatim without classifying it or closing the Wor
   for (const feedback of ["Fix the implementation", "needs_decision", "pass"]) {
     f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
     const candidate = await f.service.candidate(f.w.worker_id, true);
-    await f.service.acceptReview(
+    await acceptReview(
+      f,
       f.w.worker_id,
       {
         candidate_commit: candidate.commit,
@@ -592,7 +594,8 @@ describe("research lifecycle", () => {
     f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
     const candidate = await f.service.candidate(f.w.worker_id);
     await expect(
-      f.service.acceptReview(
+      acceptReview(
+        f,
         f.w.worker_id,
         {
           candidate_commit: candidate.commit,
@@ -614,7 +617,23 @@ describe("research lifecycle", () => {
         "not-reviewed",
       ),
     ).rejects.toThrow();
-    await passReview(f, "grounded-pass");
+    await f.service.acceptReview(
+      f.w.worker_id,
+      {
+        candidate_commit: candidate.commit,
+        code_hash: candidate.code_hash,
+        feedback: "Grounded feedback",
+        session: null,
+      },
+      "grounded-pass",
+      "invalid-pass",
+    );
+    expect(f.db.reviews(f.s.research_id)).toHaveLength(1);
+    expect(f.db.reviews(f.s.research_id)[0]).toMatchObject({
+      review_id: "invalid-pass",
+      status: "completed",
+      feedback: "Grounded feedback",
+    });
     expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
   });
 
@@ -882,7 +901,8 @@ describe("research lifecycle", () => {
     await passReview(f);
     f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
     const candidate = await f.service.candidate(f.w.worker_id);
-    await f.service.acceptReview(
+    await acceptReview(
+      f,
       f.w.worker_id,
       {
         candidate_commit: candidate.commit,
@@ -1186,3 +1206,17 @@ it("queues a Worker result during refresh for the next Researcher without waitin
       .some((m) => m.message_id === notice.message_id),
   ).toBe(false);
 });
+
+async function acceptReview(
+  f: Awaited<ReturnType<typeof serviceFixture>>,
+  workerId: string,
+  result: Parameters<ResearchService["acceptReview"]>[1],
+  requestId: string,
+) {
+  f.service.startReview(
+    workerId,
+    { commit: result.candidate_commit, code_hash: result.code_hash },
+    requestId,
+  );
+  return f.service.acceptReview(workerId, result, requestId, requestId);
+}

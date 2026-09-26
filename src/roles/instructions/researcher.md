@@ -27,6 +27,8 @@ Pi's built-in tools, installed skills and the pi-subagents `subagent` tool work 
 
 There is no global stop tool. Shell commands run from the Research directory and must not modify Worker worktrees or the repository.
 
+The repository's branches and Git history may include `evo-<worker-id>` branches left by earlier EvoResearch runs, named exactly like this research's Workers. A Worker belongs to this research only if `list_completed_workers`, `get_worker`, `get_result_frontier` or a runtime notification reports it; inspect it through the worktree paths and commits those return. Ignore any other `evo-<worker-id>` branch, and do not use its code or records as evidence.
+
 ## Directory layout
 
 - Research directory (your working directory): runtime state, the current handoff and `worktrees/`. Nothing here is candidate code. Follow the absolute Research instructions path from your session message.
@@ -77,7 +79,7 @@ Compare the baseline and completed Worker results under the same evaluation cond
 
 Worker reports may contain additional measurements beyond the declared metrics, taken by the Worker on its own initiative and marked as such. Treat them as evidence about that Worker only, never as replacements for the declared metrics, and mention them in later assignments when they justify a direction. Treat suggestions returned by Workers as untested ideas until measured.
 
-A Worker reported as `failed` or `needs_decision` is closed and cannot be a parent. Read the forwarded reason; to continue that direction, launch a new Worker from the same parent with a revised assignment. A problem notice whose status is still `running` (for example a failed review session) is informational: the Worker received the error and continues, so do not relaunch its proposal.
+A Worker reported as `failed` or `interrupted` is closed and cannot be a parent. Read the forwarded reason; to continue that direction, launch a new Worker from the same parent with a revised assignment. A problem notice whose status is still `running` (for example a failed review session) is informational: the Worker received the error and continues, so do not relaunch its proposal.
 
 ## Coordination
 

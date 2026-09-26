@@ -1,8 +1,10 @@
+import { ResearchUsageReader } from "../src/server/research-usage.js";
+import { sessionUsage } from "../src/pi/usage.js";
 import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { researchSpecFixture } from "../src/dev/fixture-spec.js";
 import { researcherMemory } from "../src/roles/prompts.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   mkdtempSync,
   mkdirSync,
@@ -415,6 +417,17 @@ describe("Pi native context probes", () => {
           .poll(() => activity.ready(handle.session.isIdle), { timeout: 20000 })
           .toBe(true);
         await handle.session.waitForIdle();
+        const ownUsage = sessionUsage(
+          handle.manager.getSessionId(),
+          handle.manager.getEntries(),
+        );
+        expect(ownUsage.helpers.length).toBeGreaterThan(0);
+        const total = await new ResearchUsageReader().read(
+          [],
+          [handle.manager],
+        );
+        expect(total.incomplete).toBe(false);
+        expect(total.total_tokens).toBeGreaterThan(ownUsage.usage.total_tokens);
         expect(childSawQuery).toBe(true);
         expect(childSawBash).toBe(true);
         expect(
@@ -1310,3 +1323,99 @@ describe("per-role native compaction configuration", () => {
     },
   );
 });
+
+it.each(["researcher", "worker", "reviewer"] as const)(
+  "%s records initialization summary usage in native metadata and survives reopening",
+  async (role) => {
+    const root = directory(),
+      agentDir = join(root, "agent");
+    mkdirSync(agentDir);
+    const fake = fauxProvider({
+      provider: "faux",
+      models: [{ id: "test", contextWindow: 32768, maxTokens: 4096 }],
+      tokensPerSecond: Infinity,
+    });
+    const summary = {
+      ...fauxAssistantMessage("Inherited summary"),
+      usage: {
+        input: 100,
+        output: 20,
+        cacheRead: 50,
+        cacheWrite: 10,
+        totalTokens: 180,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+    };
+    fake.setResponses([
+      summary,
+      fauxAssistantMessage("Ready ".repeat(300)),
+      fauxAssistantMessage("Second reply"),
+      summary,
+    ]);
+    const runtime = await ModelRuntime.create({
+      modelsPath: null,
+      authPath: join(agentDir, "auth.json"),
+      refreshOnCreate: false,
+    });
+    runtime.registerNativeProvider(fake.provider);
+    const summaryCall = vi.spyOn(runtime, "completeSimple");
+    const roleConfig = structuredClone(config);
+    roleConfig.roles.reviewer.compaction = {
+      reserveTokens: 640,
+      keepRecentTokens: 64,
+    };
+    const fixed = reference(source(root));
+    const handle = await createResearchSession({
+      role,
+      cwd: root,
+      configRoot: root,
+      agentDir,
+      config: roleConfig,
+      modelRuntime: runtime,
+      initialPrompt: "Current assignment",
+      ...(role === "worker"
+        ? { parentRef: fixed }
+        : role === "reviewer"
+          ? { researcherSessionSnapshot: fixed }
+          : { refreshSource: fixed }),
+    });
+    const path = handle.manager.getSessionFile()!;
+    try {
+      const records = () =>
+        handle.manager.getEntries().filter((entry) => entry.type === "usage");
+      expect(records()).toHaveLength(1);
+      expect(records()[0]).toMatchObject({
+        kind: "research_summary",
+        usage: (await summaryCall.mock.results[0]!.value).usage,
+      });
+      expect(
+        JSON.stringify(handle.manager.buildSessionContext().messages),
+      ).not.toContain("research_summary");
+      await handle.session.prompt("Continue " + "evidence ".repeat(200));
+      if (role === "researcher") {
+        await handle.session.prompt("Another turn before compact");
+        await handle.session.compact();
+        expect(records()).toHaveLength(2);
+        // The same cost is not also attached to the compaction record.
+        expect(
+          handle.manager
+            .getEntries()
+            .filter((entry) => entry.type === "compaction")
+            .every((entry) => !entry.usage),
+        ).toBe(true);
+      }
+    } finally {
+      await handle.dispose();
+    }
+    const restored = SessionManager.open(path);
+    expect(
+      restored.getEntries().filter((entry) => entry.type === "usage"),
+    ).toHaveLength(role === "researcher" ? 2 : 1);
+    const lines = readFileSync(path, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(lines[0].type).toBe("session");
+    expect(lines.filter((entry) => entry.type === "session")).toHaveLength(1);
+  },
+);

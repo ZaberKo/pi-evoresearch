@@ -1,3 +1,4 @@
+import { ResearchUsageReader } from "./research-usage.js";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { sessionDisplay } from "../pi/session-display.js";
 import { networkInterfaces } from "node:os";
@@ -93,6 +94,7 @@ export async function startServer(
     devOrigin?: string | string[];
     readOnly?: boolean;
     getSession?: (target: string) => AgentSession | undefined;
+    getSessions?: () => AgentSession[];
   } = {},
 ) {
   const researchId = service.researchId;
@@ -104,6 +106,12 @@ export async function startServer(
     new URL(`http://${isIP(ip) === 6 ? `[${ip}]` : ip}:${port}`).host;
   const allowedHosts = new Set<string>();
   const queries = new Queries(store, researchId);
+  const usageReader = new ResearchUsageReader();
+  const readUsage = () =>
+    usageReader.read(
+      store.researchSessionPaths(researchId),
+      options.getSessions?.().map((session) => session.sessionManager),
+    );
   const instance = service.research().instance_id;
   const readOnly = () =>
     Boolean(options.readOnly) || isResearchStopped(service.research());
@@ -197,6 +205,7 @@ export async function startServer(
         const snapshot = store.snapshot(researchId, seq);
         json(res, 200, {
           ...snapshot,
+          usage: seq === undefined ? await readUsage() : null,
           workers: snapshot.workers.map(publicWorker),
         });
         return;
@@ -258,27 +267,36 @@ export async function startServer(
           )
             after = seq;
         };
-        const runtime = () => {
-          if (closed) return;
-          const research = service.research();
-          const counts = store.requestCounts(researchId);
-          const llm = {
-            active: counts.find((row) => row.state === "active")?.n ?? 0,
-            queued: counts.find((row) => row.state === "queued")?.n ?? 0,
-            limit: research.config.effective.llm.max_concurrent_requests,
-          };
-          const data = JSON.stringify({
-            research_id: researchId,
-            llm,
-            evaluation_queue: store.evaluationQueue(researchId),
-          });
-          if (data !== lastRuntime) {
-            lastRuntime = data;
-            write("event: runtime\ndata: " + data + "\n\n");
+        let readingRuntime = false;
+        const runtime = async () => {
+          if (closed || readingRuntime) return;
+          readingRuntime = true;
+          try {
+            const research = service.research();
+            const counts = store.requestCounts(researchId);
+            const llm = {
+              active: counts.find((row) => row.state === "active")?.n ?? 0,
+              queued: counts.find((row) => row.state === "queued")?.n ?? 0,
+              limit: research.config.effective.llm.max_concurrent_requests,
+            };
+            const data = JSON.stringify({
+              research_id: researchId,
+              llm,
+              evaluation_queue: store.evaluationQueue(researchId),
+              usage: await readUsage(),
+            });
+            if (data !== lastRuntime) {
+              lastRuntime = data;
+              write("event: runtime\ndata: " + data + "\n\n");
+            }
+          } catch {
+            finish();
+          } finally {
+            readingRuntime = false;
           }
         };
         push();
-        runtime();
+        void runtime();
         if (!closed) {
           timers.push(
             setInterval(() => {
@@ -288,13 +306,7 @@ export async function startServer(
                 finish();
               }
             }, 200),
-            setInterval(() => {
-              try {
-                runtime();
-              } catch {
-                finish();
-              }
-            }, 1000),
+            setInterval(() => void runtime(), 1000),
             setInterval(() => write(": heartbeat\n\n"), 15000),
           );
         }

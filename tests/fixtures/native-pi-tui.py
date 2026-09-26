@@ -23,12 +23,10 @@ if host == "tmux":
     config = os.path.join(os.path.dirname(trace), "tmux-test.conf")
     with open(config, "w") as file:
         file.write('set -g status off\nset -g mouse on\nset -s escape-time 10\nset -s extended-keys on\n'
-                   'set -g default-terminal tmux-256color\nset -s set-clipboard on\n'
-                   'set -as terminal-features ",xterm-256color:RGB:clipboard"\n')
+                   'set -g default-terminal tmux-256color\n'
+                   'set -as terminal-features ",xterm-256color:RGB"\n')
     command = ["tmux", "-L", tmux_socket, "-f", config, "new-session", "-s", "test", shlex.join(command)]
     env.pop("TMUX", None)
-    # Exercise Pi's OSC 52 path, without writing to the machine's desktop clipboard.
-    env.update(SSH_CONNECTION="test", DISPLAY="", WAYLAND_DISPLAY="")
 
 def tmux(*args):
     return subprocess.check_output(["tmux", "-L", tmux_socket, *args], text=True).strip()
@@ -92,19 +90,13 @@ try:
     send("\x1b[<0;20;2M\x1b[<0;20;2m")
     wait(lambda: "[2 Population]" in ansi.sub("", output[mark:]))
     wait(lambda: "Baseline" in ansi.sub("", output[mark:]))
+    send("\r")
+    wait(lambda: "Baseline · Details" in ansi.sub("", output[mark:]))
     if host == "tmux":
-        # Find the actual content row: error notices may occupy multiple header rows.
-        screen = tmux("capture-pane", "-p").splitlines()
-        y = next(i + 1 for i, line in enumerate(screen) if "Baseline · commit" in line)
-        send(f"\x1b[<0;3;{y}M\x1b[<32;101;{y}M\x1b[<0;101;{y}m")
-        def copied():
-            result = subprocess.run(["tmux", "-L", tmux_socket, "show-buffer"], capture_output=True, text=True)
-            return "Baseline · commit" in result.stdout and "│" not in result.stdout
-        wait(copied)
-        tmux_result["clipboard"] = True
+        tmux_result["details"] = True
         # Resize the outer terminal; tmux must give Pi its pane's new dimensions.
-        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 90, 0, 0))
-        wait(lambda: tmux("display-message", "-p", "#{pane_width}x#{pane_height}") == "90x24")
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 90, 0, 0))
+        wait(lambda: tmux("display-message", "-p", "#{pane_width}x#{pane_height}") == "90x18")
         wait(lambda: "Details ·" in tmux("capture-pane", "-p") and "│" not in tmux("capture-pane", "-p"))
         tmux_result["resized"] = True
         screen = tmux("capture-pane", "-p")
@@ -115,7 +107,8 @@ try:
         assert tmux("display-message", "-p", "#{pane_in_mode}") == "0", "Wheel entered tmux copy mode"
         tmux_result["wheel"] = True
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 140, 0, 0))
-        wait(lambda: "│" in tmux("capture-pane", "-p"))
+        wait(lambda: tmux("display-message", "-p", "#{pane_width}x#{pane_height}") == "140x40")
+        assert "│" not in tmux("capture-pane", "-p")
     mark = len(output)
     send("3")
     wait(lambda: "[3 Settings]" in ansi.sub("", output[mark:]))

@@ -72,7 +72,7 @@ Population 的列表中 ↑/↓ 选择 Worker，Ctrl+F 筛选；Worker 按创建
 
 三页均占满终端，标题、选中项和运行状态使用当前 Pi 主题配色：运行中用强调色，等待/暂停用警示色，成功用绿色，失败用红色，次要信息与停止状态置灰；同时保留状态文字。
 
-研究面板支持点击页签、点击 Agent 行打开会话、滚轮选择 Agent 或滚动会话；启用输入后可点击编辑框定位光标。无需改变 Pi 的 TUI 模式：Pi fullscreen 使用原生鼠标分发；regular 模式在面板获得焦点时保存终端鼠标设置并启用捕获，失去焦点或退出时恢复。滚轮在面板内操作，不滚动宿主终端历史。Population 正文可直接拖选文字，松开后调用 Pi 的剪贴板功能复制；选区只在起始栏内，不会混入另一栏。选区限于当前可见内容，滚动或内容变化后清除。其他页面需要终端原生文本选择时可使用终端支持的 Shift+拖选。顶层页面按 Esc 返回普通 Pi，研究继续运行。
+研究面板支持点击页签、点击 Agent 行打开会话、滚轮选择 Agent 或滚动会话；启用输入后可点击编辑框定位光标。无需改变 Pi 的 TUI 模式：Pi fullscreen 使用原生鼠标分发；regular 模式在面板获得焦点时保存终端鼠标设置并启用捕获，失去焦点或退出时恢复。滚轮在面板内操作，不滚动宿主终端历史。Population 使用全宽列表，Enter 打开所选条目的全宽详情，Esc 返回列表；Worker 详情按 `c` 查看会话、`r` 查看审查历史。所有页面均使用终端原生文字选择，例如 iTerm2 的 Option＋拖动，其他终端按其选择快捷键操作；面板不自动复制。顶层页面按 Esc 返回普通 Pi，研究继续运行。
 
 面板显示 Researcher 状态和最近错误。启动失败时，先处理原因，再返回普通 Pi 执行 `/evoresearch resume`。
 
@@ -95,7 +95,7 @@ set -g extended-keys on
 
 tmux 3.5 及以上还可加 `set -g extended-keys-format csi-u`；3.2–3.4 不要加这一行，Pi 支持其默认的 xterm 扩展按键格式。普通 Enter、Esc、方向键和数字切页沿用原操作；修改过的 Enter 是否能区分，取决于外层终端和 tmux 的键盘配置。
 
-Population 的拖选复制复用 Pi 剪贴板接口。如果通过 SSH/无桌面环境依赖 OSC 52 复制到本地终端，需要 tmux 允许应用写入剪贴板（`set -s set-clipboard on`），以及外层终端支持并允许 OSC 52。`external` 不接受内部应用写入；无需为此开启 `allow-passthrough`。详见 [tmux 官方剪贴板说明](https://github.com/tmux/tmux/wiki/Clipboard)。这些设置由用户决定，插件不会自动更改。
+面板不实现剪贴板写入，也无需为它开启 OSC 52；使用终端原生选择或 tmux copy mode 复制。
 
 颜色仍取自 Pi 主题；如果 tmux 内外配色不同，核对外层终端的 RGB 能力声明，不要为不支持真彩色的终端盲目强制 RGB。
 
@@ -160,6 +160,8 @@ Ctrl+N 仅在 Researcher 会话页面生效，不注册全局快捷键，也不�
 - `/evoresearch check`：读取 `research.md`，核对该项目的遗留状态，提醒已有研究和异常退出，不启动 Agent。
 - `/evoresearch start`：读取 `research.md` 并先执行检查；已有运行实例时拒绝重复启动；否则选择全新开始或加载同任务旧进度，成功后后续命令针对这项研究。
 - `/evoresearch stop`：停止角色和托管进程，记录日志和中断状态，保留 Pi 运行；仍可使用 `view`/`dashboard` 只读查看，继续研究可再次 start 并选择加载旧进度。
+
+暂停不冻结 Researcher 对话：它仍可处理消息和整理结果。已有 Worker 尚未全部结束时显示 `pausing`，全部结束后显示 `paused`；两者都只禁止新增 proposal。恢复时系统通知 Researcher 可以继续派发，不重启已有 Worker。暂停期间仍计入总时间限制，累计 proposal 数也不重置。
 
 Researcher 明确失败后不会无限自动重试。修正报错原因后执行 `resume`（此时不要改 `research.md` 里的限制），或点击网页的 **Retry Researcher**。程序等旧角色收尾后创建新会话，保留旧记录，不重放未完成工具，也不重启其他 Worker。即使预算耗尽也能重建以继续分析；已有暂停保持不变。等 Researcher 就绪后再次 `resume` 才恢复派发；需要增加预算时，先改 `research.md` 的限制再执行 `resume`，它会更新限制、恢复派发并重建失败角色。
 

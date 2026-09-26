@@ -36,7 +36,8 @@ export function badge(
 }
 
 export function statusIcon(status: string): string {
-  if (["failed", "needs_decision", "unknown"].includes(status)) return "!";
+  if (status === "interrupted") return "○";
+  if (["failed", "unknown"].includes(status)) return "!";
   if (["completed", "succeeded"].includes(status)) return "✓";
   if (["stopped", "idle", "saved", "ready"].includes(status)) return "○";
   if (
@@ -63,21 +64,24 @@ export function statusText(
 ): string {
   status ||= "unknown";
   kind ||= "unknown";
-  const color = ["failed", "needs_decision", "unknown"].includes(kind)
-    ? "error"
-    : ["completed", "succeeded"].includes(kind)
-      ? "success"
-      : [
-            "queued",
-            "starting",
-            "paused",
-            "pausing",
-            "refresh_pending",
-            "waiting for experiment",
-          ].includes(kind)
-        ? "warning"
-        : ["stopped", "idle", "saved", "ready"].includes(kind)
-          ? "muted"
-          : "accent";
+  const color =
+    kind === "interrupted"
+      ? "warning"
+      : ["failed", "unknown"].includes(kind)
+        ? "error"
+        : ["completed", "succeeded"].includes(kind)
+          ? "success"
+          : [
+                "queued",
+                "starting",
+                "paused",
+                "pausing",
+                "refresh_pending",
+                "waiting for experiment",
+              ].includes(kind)
+            ? "warning"
+            : ["stopped", "idle", "saved", "ready"].includes(kind)
+              ? "muted"
+              : "accent";
   return theme.fg(color, status);
 }

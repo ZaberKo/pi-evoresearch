@@ -88,6 +88,7 @@ it.each(
     writeFileSync(
       join(project, ".pi", "evoresearch", "config.json"),
       JSON.stringify({
+        dashboard_port: 0,
         roles: {
           researcher: { model: "unavailable/test" },
           worker: { model: "unavailable/test" },
@@ -129,7 +130,7 @@ it.each(
       if (host === "tmux") {
         expect(result.tmux).toMatchObject({
           resized: true,
-          clipboard: true,
+          details: true,
           wheel: true,
           mouse_restored: true,
         });

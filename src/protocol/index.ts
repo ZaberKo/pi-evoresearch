@@ -15,7 +15,7 @@ export const WORKER_STATUSES = [
   "evaluating",
   "completed",
   "failed",
-  "needs_decision",
+  "interrupted",
 ] as const;
 export type WorkerStatus = (typeof WORKER_STATUSES)[number];
 export type ResearchStatus = "running" | "pausing" | "paused";
@@ -153,7 +153,11 @@ export interface Worker {
   last_error: WorkerError | null;
   runner_token: string;
 }
+export type ReviewStatus = "running" | "completed" | "failed" | "interrupted";
 export interface Review {
+  status: ReviewStatus;
+  finished_at: number | null;
+  last_error: WorkerError | null;
   review_id: string;
   research_id: string;
   worker_id: string;
@@ -245,7 +249,19 @@ export interface ResearchEvent {
     message?: EntityChanges;
   };
 }
+export interface ResearchUsage {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  total_tokens: number;
+  /** Cache-read / all input tokens, in [0, 1]; null before any recorded input. */
+  cache_hit_rate: number | null;
+  incomplete: boolean;
+}
 export interface Snapshot {
+  /** Native session totals; unavailable for fixed-sequence history. */
+  usage?: ResearchUsage | null;
   /** Parsed from the frozen documents for consumers; not stored in researches. */
   task: TaskSpec;
   /** Live-only admission order; omitted from fixed-sequence history. */
@@ -278,7 +294,7 @@ export interface ApiError {
 export const TERMINAL_WORKERS: ReadonlySet<WorkerStatus> = new Set([
   "completed",
   "failed",
-  "needs_decision",
+  "interrupted",
 ]);
 export const PROTOCOL_VERSION = 1;
 

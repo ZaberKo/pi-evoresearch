@@ -393,6 +393,13 @@ export class Supervisor {
         w.session = session;
         this.store.saveWorker(m, w);
       }
+      if (actor.role === "reviewer") {
+        const review = this.store
+          .reviews(this.researchId, actor.worker_id)
+          .find((r) => r.review_id === currentBinding.runtime.request_id);
+        if (review?.status === "running")
+          this.store.saveReview(m, { ...review, session });
+      }
       this.store.watermark(
         this.researchId,
         actor.role === "reviewer" ? "reviewer:" + target : target,
@@ -450,6 +457,8 @@ export class Supervisor {
           .reviews(this.researchId, runtime.worker_id)
           .find(
             (review) =>
+              review.status === "completed" &&
+              review.review_id === runtime.request_id &&
               review.session?.session_id === runtime.session!.session_id &&
               review.candidate_commit === runtime.candidate_commit &&
               review.code_hash === runtime.code_hash,
@@ -473,6 +482,7 @@ export class Supervisor {
       this.store.finish(runtime.request_id!, response);
       return;
     }
+    this.service.finishReviewError(runtime.request_id!, error, "run");
     this.save(target, { ...runtime, done: true, error });
     const worker = this.store.worker(this.researchId, runtime.worker_id!);
     if (worker.status === "reviewing")
@@ -757,34 +767,17 @@ export class Supervisor {
           fail(
             "Review already pending for this Worker. Wait for the existing request_review() call to return its feedback before requesting another review.",
           );
-        this.store.mutate(this.researchId, "review_requested", (m) => {
-          this.forActor(actor);
-          const current = this.store.worker(this.researchId, workerId!);
-          if (
-            TERMINAL_WORKERS.has(current.status) ||
-            current.final_commit !== null ||
-            current.status === "evaluating" ||
-            this.store
-              .evaluations(this.researchId, workerId!)
-              .some((e) =>
-                ["starting", "running", "unknown"].includes(e.status),
-              )
-          )
-            fail(
-              "request_review cannot run while Worker status is " +
-                current.status +
-                " or after a final result has been recorded. If an experiment is in progress, receive its final status through a completion notification or bash_job get before requesting review. Closed Workers cannot request another review.",
-            );
-          this.store.saveWorker(m, {
-            ...current,
-            status: "reviewing",
-            candidate_commit: candidate.commit,
-          });
-          return {};
-        });
+        this.forActor(actor);
+        this.service.startReview(workerId!, candidate, requestId);
         try {
           await this.launch("reviewer", workerId, requestId, candidate);
         } catch (error) {
+          if (this.closing) throw error;
+          this.service.finishReviewError(
+            requestId,
+            errorMessage(error),
+            "start",
+          );
           this.service.workerProblem(
             workerId!,
             errorMessage(error),
@@ -816,6 +809,7 @@ export class Supervisor {
             session: a.session,
           },
           requestId,
+          original,
         );
         this.save(binding.target, {
           ...binding.runtime,
@@ -1129,7 +1123,7 @@ export class Supervisor {
           uncertain.length
             ? "Worker exited while execution status is uncertain. Execution evidence is preserved; verify whether the process is still alive."
             : "Worker exited before closing its result; its native session is preserved.",
-          "needs_decision",
+          "interrupted",
           "supervisor",
           "check_worker_exit",
         );
@@ -1193,6 +1187,10 @@ export class Supervisor {
       server = await startServer(this.store, this.service, {
         devOrigin: process.env.EVORESEARCH_DEV_ORIGIN,
         getSession: (target) => this.getSession(target)?.session,
+        getSessions: () =>
+          [...this.roles.values()].flatMap((role) =>
+            role.session ? [role.session.session] : [],
+          ),
       });
       this.requireOpen();
       this.store.mutate(this.researchId, "supervisor_listening", (m) => {

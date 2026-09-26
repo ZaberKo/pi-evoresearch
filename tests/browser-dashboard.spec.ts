@@ -321,6 +321,9 @@ for (const objectiveCount of [2, 3]) {
     const workerSession = nativeSession("WORKER");
     const researcherSession = nativeSession("RESEARCHER", 105);
     const review = {
+      status: "completed" as const,
+      finished_at: Date.now(),
+      last_error: null,
       review_id: "review-first",
       research_id: research.research_id,
       worker_id: ids[0]!,
@@ -468,6 +471,9 @@ for (const objectiveCount of [2, 3]) {
       }
       await page.locator(".research-instructions > summary").click();
       await expect(page.locator(".stats")).toBeVisible();
+      await expect(
+        page.locator(".stat").filter({ hasText: "TOTAL TOKENS" }),
+      ).toContainText("cache hit");
       await page.getByRole("button", { name: /Population/ }).click();
       await expect(page.locator(".research-instructions")).toHaveCount(0);
       await expect(page.locator(".stats")).toHaveCount(0);
@@ -902,7 +908,7 @@ for (const objectiveCount of [2, 3]) {
         m.research.researcher_refresh_count += 1;
       });
       await refreshed;
-      await expect(page.locator(".session-log")).toHaveAttribute(
+      await expect(page.locator(".session-view")).toHaveAttribute(
         "aria-busy",
         "false",
       );
@@ -930,7 +936,7 @@ for (const objectiveCount of [2, 3]) {
         fullPage: true,
       });
       await page
-        .getByRole("button", { name: "Session history", exact: true })
+        .getByRole("button", { name: "Full History", exact: true })
         .click();
       await expect(
         page.getByText("WORKER EARLIER 0", { exact: true }),
@@ -943,23 +949,26 @@ for (const objectiveCount of [2, 3]) {
         .getByLabel("Review session", { exact: true })
         .selectOption("review:review-first");
       await page
-        .getByRole("button", { name: "Session history", exact: true })
+        .getByRole("button", { name: "Full History", exact: true })
         .click();
       await expect(
         page.getByText("REVIEWER EARLIER 0", { exact: true }),
       ).toBeVisible();
-      await page
-        .getByRole("button", { name: "Retained context", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Context", exact: true }).click();
       await expect(
         page.getByText("REVIEWER EARLIER 0", { exact: true }),
       ).toHaveCount(0);
-      await page
-        .getByText("Session file and base system prompt", { exact: true })
-        .click();
+      await page.getByText("System prompt", { exact: true }).click();
       await expect(
         page.getByText("REVIEWER SYSTEM PROMPT", { exact: true }),
       ).toBeVisible();
+      await expect(
+        page.locator(".agent-system-prompt .session-info"),
+      ).toContainText("REVIEWER SYSTEM PROMPT");
+      await expect(page.locator(".session-log .session-info")).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: "Compact context", exact: true }),
+      ).toHaveCount(0);
       await page
         .getByRole("button", { name: "Close Agent conversation" })
         .click();
@@ -1123,15 +1132,13 @@ for (const objectiveCount of [2, 3]) {
         .locator('.react-flow__node[data-id="researcher"]')
         .press("Enter");
       await page
-        .getByRole("button", { name: "Session history", exact: true })
+        .getByRole("button", { name: "Full History", exact: true })
         .click();
-      await page.getByRole("button", { name: /Load earlier entries/ }).click();
+      await page.getByRole("button", { name: /Show earlier/ }).click();
       await expect(
         page.getByText("RESEARCHER EARLIER 0", { exact: true }),
       ).toBeVisible();
-      await page
-        .getByRole("button", { name: "Retained context", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Context", exact: true }).click();
       await expect(
         page.getByText("RESEARCHER RETAINED MESSAGE", { exact: true }),
       ).toBeVisible();

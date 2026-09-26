@@ -57,17 +57,16 @@ export function Agents({
   selected,
   onSelect,
   readonly,
-  onCompact,
   children,
 }: {
   snapshot: Snapshot;
   selected: string | null;
   onSelect: (target: string | null) => void;
   readonly: boolean;
-  onCompact: () => void;
   children: ReactNode;
 }) {
   const [includeSaved, setIncludeSaved] = useState(false);
+  const [promptHost, setPromptHost] = useState<HTMLDivElement | null>(null);
   // Controlled nodes must carry React Flow's measurements across snapshot updates.
   const [measurements, setMeasurements] = useState<
     Record<string, { width: number; height: number }>
@@ -150,7 +149,10 @@ export function Agents({
         role: "reviewer",
         workerId: worker.worker_id,
         label: "Reviewer",
-        status: "saved",
+        status:
+          snapshot.reviews
+            .filter((r) => r.worker_id === worker.worker_id)
+            .at(-1)?.status ?? "unknown",
         description: "Saved review sessions",
         prefix: "",
       };
@@ -159,7 +161,10 @@ export function Agents({
         id: review.target,
         type: "agent",
         position: { x: 660, y: index * 170 },
-        data: { ...review },
+        data: {
+          ...review,
+          description: `${snapshot.reviews.filter((r) => r.worker_id === worker.worker_id).length} review sessions · open to choose`,
+        },
         selected:
           selected === review.target ||
           selectedReview?.worker_id === worker.worker_id,
@@ -276,7 +281,7 @@ export function Agents({
               <p className="eyebrow">AGENT CONVERSATION</p>
               <h3>{label}</h3>
               <p className="muted">
-                {review ? "Saved review" : (chosen?.status ?? "Saved session")}
+                {review ? review.status : (chosen?.status ?? "Saved session")}
                 {(!researcher || readonly) && " · read only"}
               </p>
             </div>
@@ -287,11 +292,7 @@ export function Agents({
               ×
             </button>
           </header>
-          {researcher && (
-            <button disabled={readonly} onClick={onCompact}>
-              Compact context
-            </button>
-          )}
+          <div ref={setPromptHost} className="agent-system-prompt" />
           {reviewer && (
             <>
               <label className="review-session-picker">
@@ -306,12 +307,16 @@ export function Agents({
                   </option>
                   {reviews.map((r) => (
                     <option key={r.review_id} value={`review:${r.review_id}`}>
-                      {new Date(r.created_at).toLocaleString()} · {r.review_id}
+                      {new Date(r.created_at).toLocaleString()} · {r.status} ·{" "}
+                      {r.review_id}
                     </option>
                   ))}
                 </select>
               </label>
-              {review && (
+              {review?.last_error && (
+                <p className="muted">{review.last_error.message}</p>
+              )}
+              {review?.feedback && (
                 <details className="review">
                   <summary>
                     Review feedback · {review.candidate_commit.slice(0, 12)}
@@ -330,12 +335,14 @@ export function Agents({
             key={sessionTarget}
             target={sessionTarget}
             seq={snapshot.as_of_seq}
-            status={review ? "saved" : (chosen?.status ?? "saved")}
+            status={review ? review.status : (chosen?.status ?? "saved")}
             live={
               !readonly &&
-              active.some((agent) => agent.target === sessionTarget) &&
-              !review
+              (review
+                ? review.status === "running"
+                : active.some((agent) => agent.target === sessionTarget))
             }
+            promptHost={promptHost}
             initialView="context"
             pendingMessages={
               researcher

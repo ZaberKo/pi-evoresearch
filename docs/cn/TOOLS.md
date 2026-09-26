@@ -76,7 +76,7 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 {}
 ```
 
-冻结当前工作区的内容指纹，启动一个 Reviewer，并在同一次工具调用中等待反馈。可以审查未提交和新增文件，不要求先写报告。
+冻结当前工作区的内容指纹，启动一个 Reviewer，并在同一次工具调用中等待反馈。每次审查独立记录运行状态（running/completed/failed/interrupted）；completed 仅表示返回意见，不是审查通过。可以审查未提交和新增文件，不要求先写报告。
 
 工具返回 Reviewer 最终 Markdown **原文字符串**，不是带 verdict 的对象。没有 `submit_review` 工具，也没有程序化“通过/修复/需要决策”字段。Worker 根据反馈修复或再次请求审查；程序不根据反馈措辞禁止实验或关闭 Worker。
 
@@ -239,10 +239,10 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
   "ancestor_ids": ["bcdefghijklm"],
   "parent_commit": "父代提交",
   "current_commit": "查询时的 HEAD",
-  "worktree": "/project/.evoresearch/researches/<research-id>/worktrees/abcdefghijkl",
-  "experiment": "/project/.evoresearch/researches/<research-id>/worktrees/abcdefghijkl/evo-abcdefghijkl",
-  "assignment": "/project/.evoresearch/researches/<research-id>/worktrees/abcdefghijkl/evo-abcdefghijkl/assignment.md",
-  "report": "/project/.evoresearch/researches/<research-id>/worktrees/abcdefghijkl/evo-abcdefghijkl/report.md",
+  "worktree": "/project/.evoresearch/<research-id>/worktrees/abcdefghijkl",
+  "experiment": "/project/.evoresearch/<research-id>/worktrees/abcdefghijkl/evo-abcdefghijkl",
+  "assignment": "/project/.evoresearch/<research-id>/worktrees/abcdefghijkl/evo-abcdefghijkl/assignment.md",
+  "report": "/project/.evoresearch/<research-id>/worktrees/abcdefghijkl/evo-abcdefghijkl/report.md",
   "result": {
     "primary": { "loss": 0.15 },
     "auxiliary": {},

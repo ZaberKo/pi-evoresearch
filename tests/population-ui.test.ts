@@ -65,44 +65,41 @@ describe("population metric inspector", () => {
     options.rows[1]!.parent_worker_id = options.rows[0]!.worker_id;
     options.rows[2]!.parent_worker_id = options.rows[1]!.worker_id;
     const view = populationView(options);
-    const left = view.lines.map((line) => line.split(" │ ")[0]!);
+    const left = view.lines;
     const headers = left.filter((line) => line.includes("Worker ·"));
     expect(headers.map((line) => line.indexOf("Worker ·"))).toEqual([2, 2, 2]);
     expect(left.join("\n")).not.toMatch(/[├└⊞]/);
     expect(left.join("\n")).toContain("Baseline · commit aaaaaaaaaaaa");
-    const right = view.lines.map((line) =>
-      (line.split(" │ ")[1] ?? "").trimEnd(),
+    const right = populationView({ ...options, page: "details" }).lines.map(
+      (line) => line.trimEnd(),
     );
     const assignment = right.findIndex((line) => line === "Assignment:");
     expect(assignment).toBeGreaterThan(0);
     expect(right[assignment + 1]).toBe("Implementation 0");
   });
   it.each([44, 120])(
-    "keeps fixed full-height panes for both short and overflowing content at width %i",
+    "keeps list and detail pages full height at width %i",
     (width) => {
       const options = { ...fixture(0), width, height: 50, index: -1 };
-      const short = populationView(options);
-      options.snapshot.research.baseline.result.auxiliary.notes = Array.from(
-        { length: 100 },
-        (_, i) => `Observation ${i}`,
-      );
-      const long = populationView({ ...options, scroll: 80 });
-      expect(short.lines).toHaveLength(50);
-      expect(long.lines).toHaveLength(50);
-      expect(long.regions).toEqual(short.regions);
-      for (const view of [short, long]) {
-        for (const [name, region] of Object.entries(view.regions)) {
-          expect(view.lines[region.y + 1]).toContain("─".repeat(region.width));
-          const body =
-            view.contentRegions[name as keyof typeof view.contentRegions];
-          expect(body.y).toBe(region.y + 2);
-          expect(body.height).toBe(region.height - 3);
-          expect(view.lines[region.y + region.height - 1]).toContain(
-            name === "list" ? "List " : "Details ",
+      for (const page of ["list", "details"] as const) {
+        const short = populationView({ ...options, page });
+        options.snapshot.research.baseline.result.auxiliary.notes = Array.from(
+          { length: 100 },
+          (_, i) => `Observation ${i}`,
+        );
+        const long = populationView({ ...options, page, scroll: 80 });
+        for (const view of [short, long]) {
+          expect(view.lines).toHaveLength(50);
+          expect(view.contentHeight).toBe(47);
+          expect(view.lines[1]).toBe("─".repeat(width));
+          expect(view.lines[49]).toContain(
+            page === "list" ? "List " : "Details ",
+          );
+          expect(view.lines.join("\n")).not.toContain(" │ ");
+          expect(view.lines.every((line) => visibleWidth(line) <= width)).toBe(
+            true,
           );
         }
-        if (width >= 110)
-          expect(view.lines.every((line) => line.includes(" │ "))).toBe(true);
       }
     },
   );
@@ -120,8 +117,8 @@ describe("population metric inspector", () => {
     for (let listScroll = 0; listScroll < 70; listScroll += 8) {
       const view = populationView({ ...options, listScroll });
       expect(view.scroll).toBe(first.scroll);
-      expect(view.lines[0]).toContain("Workers 1/2");
-      listText += view.lines.map((line) => line.split(" │ ")[0]).join("\n");
+      expect(view.lines[0]).toContain("Population · Baseline + 2 Workers");
+      listText += view.lines.join("\n");
     }
     expect(listText).toContain("LAST_DESCRIPTION_WORD");
     expect(listText.replace(/\s+/g, "")).toContain(
@@ -136,7 +133,7 @@ describe("population metric inspector", () => {
       const options = { ...fixture(0), width, index: -1, height: 25 };
       let text = "";
       for (const scroll of [0, 10, 20]) {
-        const view = populationView({ ...options, scroll });
+        const view = populationView({ ...options, page: "details", scroll });
         text += view.lines.join("\n");
         expect(view.lines.length).toBeLessThanOrEqual(options.height);
         expect(view.lines.every((line) => visibleWidth(line) <= width)).toBe(
@@ -156,7 +153,7 @@ describe("population metric inspector", () => {
     (width) => {
       const options = { ...fixture(), width };
       for (let index = 0; index < options.rows.length; index++) {
-        const view = populationView({ ...options, index });
+        const view = populationView({ ...options, page: "details", index });
         const text = view.lines.join("\n");
         expect(text).toContain("Primary objectives");
         expect(text).toContain("Auxiliary observables");
@@ -185,8 +182,8 @@ describe("population metric inspector", () => {
     }));
     let text = "";
     for (let scroll = 0; scroll < 260; scroll += 10) {
-      const view = populationView({ ...options, scroll });
-      expect(view.lines[0]).toContain("Workers 71/80");
+      const view = populationView({ ...options, page: "details", scroll });
+      expect(view.lines[0]).toContain("Worker · worker-70");
       expect(view.lines.length).toBeLessThanOrEqual(options.height);
       text += view.lines.join("\n");
     }
@@ -194,7 +191,12 @@ describe("population metric inspector", () => {
     expect(text).toContain("样本39");
     expect(text).toContain("/worktrees/worker-70");
     expect(
-      populationView({ ...options, index: 71, scroll: 0 }).lines.join("\n"),
+      populationView({
+        ...options,
+        page: "details",
+        index: 71,
+        scroll: 0,
+      }).lines.join("\n"),
     ).toContain("71.123456789123");
   });
 
@@ -237,9 +239,9 @@ describe("population metric inspector", () => {
       "Aux · No numeric values",
     );
     for (const index of [-1, 0])
-      expect(populationView({ ...options, index }).lines.join("\n")).toContain(
-        "None defined",
-      );
+      expect(
+        populationView({ ...options, page: "details", index }).lines.join("\n"),
+      ).toContain("None defined");
   });
 
   it("distinguishes an explicitly recorded null observation from a missing field", () => {
@@ -271,7 +273,7 @@ describe("population metric inspector", () => {
     (height) => {
       const options = { ...fixture(), height, width: 44, index: 79 };
       for (const scroll of [0, 10000]) {
-        const view = populationView({ ...options, scroll });
+        const view = populationView({ ...options, page: "details", scroll });
         expect(view.lines.length).toBeLessThanOrEqual(height);
         expect(view.lines.every((line) => visibleWidth(line) <= 44)).toBe(true);
       }
@@ -283,7 +285,7 @@ it("shows experiment waiting separately from Worker lifecycle and preserves metr
   const options = fixture(1);
   options.snapshot.workers[0]!.status = "running";
   options.snapshot.evaluation_queue = [options.snapshot.workers[0]!.worker_id];
-  const text = populationView(options).lines.join("\n");
+  const text = populationView({ ...options, page: "details" }).lines.join("\n");
   expect(text).toContain("waiting for experiment");
   expect(text).toContain("Primary objectives");
   expect(text).toContain("Auxiliary observables");

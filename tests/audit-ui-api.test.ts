@@ -216,7 +216,9 @@ describe("independent TUI race regressions", () => {
       registerTool() {},
       on: vi.fn(),
       getThinkingLevel: () => "low",
-      registerCommand: (_name: string, c: typeof registered) => { registered = c; },
+      registerCommand: (_name: string, c: typeof registered) => {
+        registered = c;
+      },
     } as unknown as ExtensionAPI);
     const ui = { setWidget: vi.fn(), setStatus: vi.fn(), notify: vi.fn() };
     const ctx = { cwd: "/tmp", ui } as unknown as ExtensionCommandContext;
@@ -225,8 +227,12 @@ describe("independent TUI race regressions", () => {
     await registered.handler("pause", ctx);
     await registered.handler("stop", ctx);
     expect(ui.setWidget).toHaveBeenCalled();
-    expect(ui.setWidget.mock.calls.every(([, value]) => value === undefined)).toBe(true);
-    expect(ui.setStatus.mock.calls.every(([, value]) => value === undefined)).toBe(true);
+    expect(
+      ui.setWidget.mock.calls.every(([, value]) => value === undefined),
+    ).toBe(true);
+    expect(
+      ui.setStatus.mock.calls.every(([, value]) => value === undefined),
+    ).toBe(true);
     expect(client.snapshot).not.toHaveBeenCalled();
     expect(ui.notify).not.toHaveBeenCalledWith(expect.anything(), "error");
   });
@@ -366,6 +372,9 @@ it("returns file-based current detail while keeping review history in the databa
     const add = (i: number) =>
       store.mutate(research.research_id, "review", (m) =>
         store.saveReview(m, {
+          status: "completed",
+          finished_at: Date.now(),
+          last_error: null,
           review_id: "review-" + i,
           research_id: research.research_id,
           worker_id: "worker",

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import type {
   InboxMessage,
   SessionLogPage,
@@ -16,6 +17,7 @@ export function SessionLog({
   live = false,
   initialView = "history",
   pendingMessages = [],
+  promptHost,
 }: {
   target: string;
   seq: number;
@@ -23,6 +25,7 @@ export function SessionLog({
   live?: boolean;
   initialView?: "history" | "context";
   pendingMessages?: InboxMessage[];
+  promptHost?: HTMLElement | null;
 }) {
   const [view, setView] = useState<"history" | "context">(initialView);
   const [page, setPage] = useState<
@@ -145,83 +148,128 @@ export function SessionLog({
         : [];
     }),
   );
-  return (
-    <div className="session-log" aria-busy={loading}>
-      {(visiblePage || current) && (
-        <SessionStatus
-          display={current?.display ?? visiblePage?.display ?? null}
-          model={visiblePage?.model ?? null}
-          status={current?.compacting ? "compacting" : status}
-        />
-      )}
-      <div className="chart-toolbar">
-        <button
-          aria-pressed={view === "history"}
-          onClick={() => reset("history")}
-        >
-          Session history
-        </button>
-        <button
-          aria-pressed={view === "context"}
-          onClick={() => reset("context")}
-        >
-          Retained context
-        </button>
-        {pinned !== null && (
-          <button onClick={() => reset(view)}>Latest session page</button>
-        )}
-      </div>
+  const systemPrompt = visiblePage?.path ? (
+    <details className="session-info">
+      <summary>System prompt</summary>
       <p className="muted">
-        {view === "history"
-          ? "Native session history, including messages before compaction."
-          : "Messages retained by Pi after compaction. Per-request plugin transformations are not a recorded API request."}
+        Base instructions saved for this Agent. Per-request plugin changes are
+        not included.
       </p>
-      {visiblePage?.path && (
-        <details>
-          <summary>Session file and base system prompt</summary>
-          <pre>{visiblePage.path}</pre>
-          <pre>
-            {visiblePage.system_prompt ??
-              "No base system prompt recorded in this session."}
-          </pre>
-        </details>
+      <pre>{visiblePage.system_prompt ?? "No system prompt recorded."}</pre>
+    </details>
+  ) : null;
+  return (
+    <div className="session-view" aria-busy={loading}>
+      {(visiblePage || current) && (
+        <div className="session-metadata" aria-label="Session information">
+          {visiblePage?.path && (
+            <details className="session-file-path">
+              <summary>
+                <span>Session file</span>
+                <code title={visiblePage.path}>
+                  {visiblePage.path.split(/[\\/]/).at(-1)}
+                </code>
+              </summary>
+              <code className="session-file-full-path">{visiblePage.path}</code>
+            </details>
+          )}
+          <SessionStatus
+            display={current?.display ?? visiblePage?.display ?? null}
+            model={visiblePage?.model ?? null}
+            status={current?.compacting ? "compacting" : status}
+          />
+        </div>
       )}
-      {visiblePage?.next_before != null && (
-        <button
-          disabled={loading}
-          onClick={() => {
-            setPinned(frame);
-            setBefore(visiblePage.next_before!);
-          }}
+      <div className="session-navigation">
+        <div
+          className="session-view-switch"
+          role="group"
+          aria-label="Conversation view"
         >
-          Load earlier entries ({visiblePage.next_before} remaining)
-        </button>
-      )}
-      {error && <p className="muted">{error}</p>}
-      {loading && <p className="muted">Loading session…</p>}
-      {visiblePage && <Conversation entries={visiblePage.entries} />}
-      {pendingMessages
-        .filter((message) => !delivered.has(message.message_id))
-        .map((message) => (
-          <article
-            className="session-entry pending-message"
-            key={message.message_id}
+          <button
+            aria-pressed={view === "history"}
+            onClick={() => reset("history")}
           >
-            <p className="eyebrow">
-              Pending delivery · {message.kind.replaceAll("_", " ")}
-            </p>
-            <p className="muted">Not yet part of the Researcher context.</p>
-            <MarkdownDocument content={message.text} />
-          </article>
-        ))}
-      {!loading &&
-        !error &&
-        !visiblePage?.entries.length &&
-        !pendingMessages.length && (
-          <div className="empty compact">
-            No conversation recorded at this point.
+            Full History
+          </button>
+          <button
+            aria-pressed={view === "context"}
+            onClick={() => reset("context")}
+          >
+            Context
+          </button>
+        </div>
+        <p className="muted session-view-description">
+          {view === "history"
+            ? "Saved history, including messages before compaction."
+            : "Summaries and messages retained after compaction."}
+          {view === "context" && (
+            <span
+              className="session-context-note"
+              title="Pi and plugins may transform these messages before sending them. This view is not an exact API request."
+              aria-label="Pi and plugins may transform these messages before sending them; this is not an exact API request."
+            >
+              ⓘ
+            </span>
+          )}
+        </p>
+      </div>
+      {pinned !== null && (
+        <div className="session-history-notice">
+          <span>
+            {live
+              ? "Browsing earlier history · live updates paused"
+              : "Browsing earlier history"}
+          </span>
+          <button onClick={() => reset(view)}>
+            {live ? "Resume live updates ↓" : "Back to latest ↓"}
+          </button>
+        </div>
+      )}
+      {promptHost ? createPortal(systemPrompt, promptHost) : systemPrompt}
+      <div className="session-log">
+        {visiblePage?.next_before != null && (
+          <div className="session-earlier">
+            <button
+              disabled={loading}
+              onClick={() => {
+                setPinned(frame);
+                setBefore(visiblePage.next_before!);
+              }}
+            >
+              {loading ? "Loading…" : "↑ Show earlier"}
+              <span className="session-earlier-count">
+                {visiblePage.next_before} more records
+              </span>
+            </button>
           </div>
         )}
+        {error && <p className="muted">{error}</p>}
+        {loading && <p className="muted">Loading session…</p>}
+        {visiblePage && <Conversation entries={visiblePage.entries} />}
+        {pendingMessages
+          .filter((message) => !delivered.has(message.message_id))
+          .map((message) => (
+            <article
+              className="session-entry pending-message"
+              key={message.message_id}
+            >
+              <p className="eyebrow">
+                Pending delivery · {message.kind.replaceAll("_", " ")}
+              </p>
+              <p className="muted">Not yet part of the Researcher context.</p>
+              <MarkdownDocument content={message.text} />
+            </article>
+          ))}
+        {!loading &&
+          !error &&
+          !visiblePage?.entries.length &&
+          !pendingMessages.length && (
+            <div className="empty compact">
+              No conversation recorded at this point.
+            </div>
+          )}
+      </div>
     </div>
   );
 }

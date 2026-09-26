@@ -106,13 +106,31 @@ export async function finishResearchRun(
       });
     });
   }
+  for (const review of store.reviews(researchId)) {
+    if (review.status !== "running") continue;
+    store.mutate(researchId, "review_interrupted", (m) => {
+      if (!current()) return;
+      store.saveReview(m, {
+        ...review,
+        status: "interrupted",
+        finished_at: Date.now(),
+        last_error: {
+          source: "supervisor",
+          operation:
+            reason === "unclean_exit" ? "reconcile_interruption" : "shutdown",
+          occurred_at: recordedAt,
+          message,
+        },
+      });
+    });
+  }
   for (const worker of store.workers(researchId)) {
     if (TERMINAL_WORKERS.has(worker.status)) continue;
     store.mutate(researchId, "worker_interrupted", (m) => {
       if (!current()) return;
       store.saveWorker(m, {
         ...worker,
-        status: "needs_decision",
+        status: "interrupted",
         last_error: {
           source: "supervisor",
           operation:

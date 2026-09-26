@@ -182,7 +182,7 @@ export class ResearchService {
   workerProblem(
     workerId: string,
     error: string,
-    status: "failed" | "needs_decision" | "running",
+    status: "failed" | "interrupted" | "running",
     source: WorkerError["source"],
     operation: string,
   ) {
@@ -643,18 +643,83 @@ export class ResearchService {
       fail("Assignment differs from accepted assignment");
     return candidate;
   }
+  startReview(
+    workerId: string,
+    candidate: { commit: string; code_hash: string },
+    reviewId: string,
+  ) {
+    return this.store.mutate(this.researchId, "review_started", (m) => {
+      const worker = this.store.worker(this.researchId, workerId);
+      if (
+        TERMINAL_WORKERS.has(worker.status) ||
+        worker.final_commit !== null ||
+        worker.status === "evaluating" ||
+        this.store
+          .evaluations(this.researchId, workerId)
+          .some((e) => ["starting", "running", "unknown"].includes(e.status)) ||
+        this.store
+          .reviews(this.researchId, workerId)
+          .some((r) => r.status === "running")
+      )
+        fail(
+          "request_review cannot start while Worker status is " +
+            worker.status +
+            " or another review/experiment remains active",
+        );
+      this.store.saveReview(m, {
+        review_id: reviewId,
+        research_id: this.researchId,
+        worker_id: workerId,
+        candidate_commit: candidate.commit,
+        code_hash: candidate.code_hash,
+        status: "running",
+        feedback: "",
+        session: null,
+        created_at: Date.now(),
+        finished_at: null,
+        last_error: null,
+      });
+      this.store.saveWorker(m, {
+        ...worker,
+        status: "reviewing",
+        candidate_commit: candidate.commit,
+      });
+      return {};
+    });
+  }
+  finishReviewError(reviewId: string, message: string, operation: string) {
+    this.store.mutate(this.researchId, "review_failed", (m) => {
+      const review = this.store
+        .reviews(this.researchId)
+        .find((r) => r.review_id === reviewId);
+      if (!review || review.status !== "running") return;
+      this.store.saveReview(m, {
+        ...review,
+        status: "failed",
+        finished_at: Date.now(),
+        last_error: {
+          source: "reviewer",
+          operation,
+          message,
+          occurred_at: new Date().toISOString(),
+        },
+      });
+    });
+  }
   async acceptReview(
     workerId: string,
-    result: Omit<
+    result: Pick<
       Review,
-      "review_id" | "research_id" | "worker_id" | "created_at"
+      "candidate_commit" | "code_hash" | "feedback" | "session"
     >,
     requestId: string,
+    reviewId: string,
   ) {
     result = { ...result, ...parseReviewResult(result) };
     const fingerprint = hash(
       JSON.stringify({
         workerId,
+        reviewId,
         candidate_commit: result.candidate_commit,
         code_hash: result.code_hash,
         feedback: result.feedback,
@@ -682,12 +747,22 @@ export class ResearchService {
         const w = this.store.worker(this.researchId, workerId);
         if (w.status !== "reviewing" || w.final_commit !== null)
           fail("Worker is not awaiting implementation review");
+        const pending = this.store
+          .reviews(this.researchId, workerId)
+          .find((r) => r.review_id === reviewId);
+        if (
+          !pending ||
+          pending.status !== "running" ||
+          pending.candidate_commit !== result.candidate_commit ||
+          pending.code_hash !== result.code_hash
+        )
+          fail("Review is not running for this candidate");
         const review: Review = {
+          ...pending,
           ...result,
-          review_id: id(),
-          research_id: this.researchId,
-          worker_id: workerId,
-          created_at: Date.now(),
+          status: "completed",
+          finished_at: Date.now(),
+          last_error: null,
         };
         this.store.saveReview(m, review);
         w.status = "running";

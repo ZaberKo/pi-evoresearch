@@ -15,6 +15,7 @@ import {
   inArray,
   isNull,
   lte,
+  notLike,
   sql,
 } from "drizzle-orm";
 import * as tables from "./schema.js";
@@ -918,6 +919,20 @@ export class Store {
     const old = this.watermarkedSession(researchId, target, seq)!;
     if (old.path !== path || old.bytes !== bytes)
       fail("A historical session watermark is immutable");
+  }
+  /** Session paths only; usage remains in native Pi files, not SQLite. */
+  researchSessionPaths(researchId: string): string[] {
+    return this.orm
+      .selectDistinct({ path: tables.sessionWatermarks.path })
+      .from(tables.sessionWatermarks)
+      .where(
+        and(
+          eq(tables.sessionWatermarks.research_id, researchId),
+          notLike(tables.sessionWatermarks.target, "log:%"),
+        ),
+      )
+      .all()
+      .map((row) => row.path);
   }
   watermarkedSession(
     researchId: string,

@@ -74,7 +74,12 @@ const rows = db
   .all();
 assert.ok(rows.length, "Pi command did not start a research");
 const research = JSON.parse(rows[0].data);
-assert.equal(research.process_id, process.pid, "Pi must own the research");
+assert.equal(research.directory, join(cwd, ".evoresearch", research.research_id));
+assert.equal(
+  research.process_id,
+  process.pid,
+  "Pi must own the research: " + JSON.stringify(research.last_error),
+);
 db.close();
 process.stdout.write(JSON.stringify({ research_id: research.research_id }));
 const keepAlive = setInterval(() => {}, 1000);

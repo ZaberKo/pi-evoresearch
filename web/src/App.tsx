@@ -1,3 +1,5 @@
+import { researcherSubmission } from "./researcher-submission";
+import { tokenCount } from "../../src/ui/session-format.js";
 import { useDashboardRoute, type Tab } from "./useDashboardRoute";
 import { Agents } from "./Agents";
 import { isResearchStopped } from "../../src/domain/research.js";
@@ -57,7 +59,7 @@ const labels: Record<string, string> = {
   evaluating: "Running experiment",
   completed: "Completed",
   failed: "Failed",
-  needs_decision: "Researcher decision",
+  interrupted: "Interrupted",
 };
 function Candidate({ data }: NodeProps<CandidateNode>) {
   const w = data.worker;
@@ -260,6 +262,7 @@ export function App() {
               research_id: string;
               llm: Snapshot["llm"];
               evaluation_queue: string[];
+              usage: Snapshot["usage"];
             };
             if (value.research_id !== meta.research_id)
               throw new Error("Unexpected runtime research");
@@ -269,6 +272,7 @@ export function App() {
                   ? {
                       ...current,
                       llm: value.llm,
+                      usage: value.usage,
                       evaluation_queue: value.evaluation_queue,
                     }
                   : current,
@@ -465,6 +469,15 @@ export function App() {
             </span>
             <button
               disabled={readonly}
+              title={
+                readonly
+                  ? "Saved research is read only"
+                  : research.researcher_status === "failed"
+                    ? "Rebuild the failed Researcher; existing Workers are not restarted"
+                    : research.status === "running"
+                      ? "Pause new proposals. Accepted and queued Workers continue; Researcher conversations remain active."
+                      : "Allow new proposals again. Existing Workers are not restarted."
+              }
               onClick={() =>
                 void send(
                   research.researcher_status === "failed" ||
@@ -558,6 +571,17 @@ export function App() {
               value={String(finished)}
               detail={
                 workers.filter((w) => w.status === "failed").length + " failed"
+              }
+            />
+            <Stat
+              label="TOTAL TOKENS"
+              value={
+                snapshot.usage ? tokenCount(snapshot.usage.total_tokens) : "—"
+              }
+              detail={
+                snapshot.usage
+                  ? `(cache hit ${snapshot.usage.cache_hit_rate === null ? "—" : (snapshot.usage.cache_hit_rate * 100).toFixed(1) + "%"})${snapshot.usage.incomplete ? " · partial records" : ""}`
+                  : "Usage unavailable at this historical position"
               }
             />
             <Stat
@@ -711,20 +735,24 @@ export function App() {
               selected={agentTarget}
               onSelect={setAgentTarget}
               readonly={readonly}
-              onCompact={() => void send("compact", { target: "researcher" })}
             >
               <form
                 className="composer"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (text.trim())
-                    void send("message", {
-                      text: text.trim(),
-                      mode,
-                      target: "researcher",
-                    }).then((ok) => {
-                      if (ok) setText("");
-                    });
+                  if (!text.trim() || readonly) return;
+                  try {
+                    const submission = researcherSubmission(text, mode);
+                    void send(submission.command, submission.args).then(
+                      (ok) => {
+                        if (ok) setText("");
+                      },
+                    );
+                  } catch (error) {
+                    setError(
+                      error instanceof Error ? error.message : String(error),
+                    );
+                  }
                 }}
               >
                 <label htmlFor="research-message">Message Researcher</label>
@@ -732,7 +760,7 @@ export function App() {
                   id="research-message"
                   value={text}
                   onChange={(e) => setText(e.target.value)}
-                  placeholder="Discuss a direction, share an observation, or suggest a candidate…"
+                  placeholder="Message Researcher, or /compact [instructions]…"
                   disabled={readonly}
                 />
                 <div>
@@ -1369,22 +1397,30 @@ function Activity({
             Review history for Workers in this research; these are not previous
             research runs.
           </p>
-          {reviewing.map((w) => (
-            <div className="activity-row" key={"active:" + w.worker_id}>
-              <div>
-                <strong>Reviewer · in progress</strong>
-                <code>Worker {w.worker_id}</code>
-                <code>Candidate {w.candidate_commit ?? "not recorded"}</code>
+          {reviewing
+            .filter(
+              (w) =>
+                !snapshot.reviews.some(
+                  (r) => r.worker_id === w.worker_id && r.status === "running",
+                ),
+            )
+            .map((w) => (
+              <div className="activity-row" key={"active:" + w.worker_id}>
+                <div>
+                  <strong>Reviewer · in progress</strong>
+                  <code>Worker {w.worker_id}</code>
+                  <code>Candidate {w.candidate_commit ?? "not recorded"}</code>
+                </div>
+                <button onClick={() => onOpenAgent(`reviewer:${w.worker_id}`)}>
+                  View Reviewer ↗
+                </button>
               </div>
-              <button onClick={() => onOpenAgent(`reviewer:${w.worker_id}`)}>
-                View Reviewer ↗
-              </button>
-            </div>
-          ))}
+            ))}
           {[...snapshot.reviews].reverse().map((r) => (
             <details className="review" key={r.review_id}>
               <summary>
-                Worker {r.worker_id} · {new Date(r.created_at).toLocaleString()}
+                Worker {r.worker_id} · {r.status} ·{" "}
+                {new Date(r.created_at).toLocaleString()}
               </summary>
               <p>
                 {

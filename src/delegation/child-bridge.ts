@@ -1,3 +1,4 @@
+import { hasUsageScope, usageScopeType } from "../pi/usage.js";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   createServer,
@@ -169,6 +170,7 @@ export async function createChildBridge(options: {
   binding: RuntimeBinding;
   modelRuntime: ModelRuntime;
   directory?: string;
+  onSession?: (path: string) => void;
   /** Stable native-session resource retained by upstream resume contracts. */
   entryPath?: string;
 }): Promise<{ entryPath: string; dispose(): Promise<void> }> {
@@ -245,6 +247,11 @@ export async function createChildBridge(options: {
         if (typeof input.error === "string")
           callback.reject(new Error(input.error));
         else callback.resolve(input.value);
+        send({ kind: "result", value: null });
+      } else if (request.url === "/session") {
+        if (typeof input.path !== "string")
+          throw new Error("Missing helper session path.");
+        options.onSession?.(input.path);
         send({ kind: "result", value: null });
       } else if (request.url === "/manifest") {
         const available = options.modelRuntime.getAvailableSnapshot();
@@ -609,6 +616,14 @@ export async function connectChildBridge(
     {},
     lifetime.signal,
   )) as Manifest;
+  pi.on("session_start", async (_event, ctx) => {
+    if (!hasUsageScope(ctx.sessionManager))
+      pi.appendEntry(usageScopeType, {
+        session_id: ctx.sessionManager.getSessionId(),
+      });
+    const path = ctx.sessionManager.getSessionFile();
+    if (path) await exchange(connection, "/session", { path }, lifetime.signal);
+  });
   const proxies = new Map<string, Provider>();
   const invokeProvider = (
     description: ProviderDescription,

@@ -24,10 +24,7 @@ import {
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import host, {
-  parseArguments,
-  ResearchPanel,
-} from "../src/host.js";
+import host, { parseArguments, ResearchPanel } from "../src/host.js";
 import { ConversationView } from "../src/ui/conversation.js";
 import type { Connection } from "../src/client.js";
 import type { Snapshot } from "../src/protocol/index.js";
@@ -141,6 +138,9 @@ describe("Pi host integration", () => {
       ],
       reviews: [
         {
+          status: "completed",
+          finished_at: Date.now(),
+          last_error: null,
           review_id: "review",
           worker_id: "worker",
           feedback: "Checked implementation",
@@ -197,6 +197,7 @@ describe("Pi host integration", () => {
         expect(panel.render(70).join("\n")).toContain("Baseline"),
       );
       panel.handleInput("\x1b[B"); // Select the first Worker below the baseline.
+      panel.handleInput("\r"); // Open the full-width details page.
       await vi.waitFor(() =>
         expect(panel.render(70).join("\n")).toContain("0.123456789123"),
       );
@@ -225,7 +226,7 @@ describe("Pi host integration", () => {
       panel.handleInput("\x05"); // User-configured tool expansion, Reviewer
       expect(expand).toHaveBeenLastCalledWith(true);
       panel.handleInput("\x1b"); // Back to Population
-      panel.handleInput("\r"); // Selected Worker conversation
+      panel.handleInput("c"); // Selected Worker conversation
       await vi.waitFor(() =>
         expect(panel.render(70).join("\n")).toContain("REVIEWER CONTEXT"),
       );
@@ -404,12 +405,15 @@ describe("Pi host integration", () => {
       );
       panel.handleInput("\x1b[B"); // Select the first Worker below the baseline.
       panel.handleInput("\r");
+      panel.handleInput("c");
       await vi.waitFor(() =>
         expect(panel.render(100).join("\n")).toContain("ONLY WORKER A"),
       );
-      panel.handleInput("\x1b"); // Back to the population tree.
+      panel.handleInput("\x1b"); // Back to Worker details.
+      panel.handleInput("\x1b"); // Back to the population list.
       panel.handleInput("\x1b[B");
       panel.handleInput("\r");
+      panel.handleInput("c");
       expect(panel.render(100).join("\n")).not.toContain("ONLY WORKER A");
       await vi.waitFor(() =>
         expect(panel.render(100).join("\n")).toContain(

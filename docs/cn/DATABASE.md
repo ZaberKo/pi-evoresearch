@@ -114,7 +114,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | -------------------------------------------- | ------------------------------------------------------------------------------ |
 | `worker_id`、`research_id`                   | Worker 及所属研究                                                              |
 | `parent_worker_id`、`parent_commit`          | 直接父 Worker 或 null、创建时固定的父代码提交                                  |
-| `status`                                     | queued/running/reviewing/evaluating/completed/failed/needs_decision            |
+| `status`                                     | queued/running/reviewing/evaluating/completed/failed/interrupted               |
 | `description`                                | launch 单独传入的简短 proposal 说明                                            |
 | `assignment`                                 | `{file_path,content}`，assignment 绝对路径与原文；没有从 Markdown 抽取的 title |
 | `worktree_path`、`branch`、`experiment_path` | 工作目录、Git 分支、自身实验记录目录                                           |
@@ -138,9 +138,15 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 ### Review
 
-每条含 review_id、research_id、worker_id、candidate_commit、code_hash、feedback、session、created_at。feedback 是 Reviewer 最终 Markdown；没有 verdict/decision 枚举。candidate_commit 是审查请求时 HEAD，code_hash 还覆盖当时允许送审的未提交和新文件内容。
+每条含 review_id、research_id、worker_id、candidate_commit、code_hash、status、feedback、session、created_at、finished_at、last_error。feedback 是 Reviewer 最终 Markdown；没有 verdict/decision 枚举。candidate_commit 是审查请求时 HEAD，code_hash 还覆盖当时允许送审的未提交和新文件内容。
 
-程序核对审查结束时内容未变，再保存反馈并还给 Worker。Review 记录用于证据与历史，不用于批准正式实验。
+每次审查在启动时创建一条 `running` 记录，之后更新同一条记录：
+
+- `completed`：正常返回意见；不表示代码通过审查。
+- `failed`：审查启动或运行出错。
+- `interrupted`：研究停止或异常退出导致审查中断。
+
+`created_at` 是请求获准开始的时间，`finished_at` 在结束时填写；`feedback` 在完成前为空字符串，`session` 随会话保存更新。失败和中断原因存入结构化 `last_error`。程序核对审查结束时内容未变，再保存反馈并还给 Worker。后续 Reviewer 只继承已完成审查的反馈。Review 记录用于证据与历史，不用于批准正式实验。
 
 ### Evaluation
 

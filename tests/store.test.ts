@@ -567,7 +567,7 @@ it("records the end of every terminal Worker outcome and clears it on resumed wo
   db.createResearch(s);
   const w = worker(s);
   db.mutate(s.research_id, "created", (m) => db.saveWorker(m, w));
-  for (const status of ["failed", "needs_decision"] as const) {
+  for (const status of ["failed", "interrupted"] as const) {
     db.mutate(s.research_id, status, (m) => db.saveWorker(m, { ...w, status }));
     const stopped = db.worker(s.research_id, w.worker_id);
     expect(stopped.finished_at).toEqual(expect.any(Number));

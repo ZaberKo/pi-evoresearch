@@ -58,7 +58,10 @@ export function activeAgents(
         workerId: worker.worker_id,
         label: "Reviewer",
         prefix: (last ? "   " : "│  ") + "└─ ",
-        status: "reviewing",
+        status:
+          snapshot.reviews
+            .filter((r) => r.worker_id === worker.worker_id)
+            .at(-1)?.status ?? "unknown",
         description: "Reviewing " + worker.worker_id + " · read only",
       });
   }

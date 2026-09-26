@@ -91,7 +91,7 @@ export function roleGuard(
             "reviewing",
             "evaluating",
             "completed",
-            "needs_decision",
+            "interrupted",
             "failed",
           ].includes(current.status)) &&
         ["write", "edit", "bash", "background_bash", "subagent"].includes(

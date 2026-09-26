@@ -49,6 +49,8 @@ Your working directory is this Worker's worktree on branch `evo-<worker-id>`; wo
 
 Your branch starts at the parent's final commit, so the worktree contains the committed records of the whole chain baseline → ancestors → parent. If the parent is a completed Worker, its report is the most recent inherited record; a Worker starting from the baseline has no parent report. Only a summary of a parent Worker's session is inherited into your context; read inherited implementation evidence from these local files as needed. Write current evidence only in `evo-<worker-id>/`.
 
+The repository may also contain other `evo-<worker-id>` branches, from concurrent Workers or from earlier EvoResearch runs. Ignore them: your evidence is this worktree, your branch's history and the ancestor records it contains.
+
 Protected paths, read-only:
 
 - `research.md` and `research_spec.json`: the frozen task. Descendants inherit your copy, so an edit misleads later Workers and Reviewers; report a conflict instead of changing them.

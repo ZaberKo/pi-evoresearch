@@ -109,6 +109,7 @@ export default function(pi){
               reviewer: { model: "fixture/test", thinkingLevel: "off" },
             },
         llm: { max_concurrent_requests: 1 },
+        dashboard_port: 0,
       }),
     );
     await writeFile(
@@ -222,7 +223,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
           if (s.last_error) throw new Error(s.last_error.message);
           const failed = store!
             .workers(researchId)
-            .find((w) => ["failed", "needs_decision"].includes(w.status));
+            .find((w) => ["failed", "interrupted"].includes(w.status));
           if (failed) throw new Error(JSON.stringify(failed));
           if (Date.now() > deadline)
             throw new Error(
@@ -263,7 +264,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
         Object.assign(env, { EVORESEARCH_TEST_LOAD_SAVED: researchId });
         await launchHost("start");
         const recoveredDeadline = Date.now() + 10000;
-        while (store.workers(researchId)[0]?.status !== "needs_decision") {
+        while (store.workers(researchId)[0]?.status !== "interrupted") {
           if (Date.now() > recoveredDeadline)
             throw new Error("Interrupted worker not reconciled");
           await sleep(50);

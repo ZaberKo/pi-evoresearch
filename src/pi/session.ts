@@ -1,3 +1,4 @@
+import { hasUsageScope, usageScopeType, helperSessionType } from "./usage.js";
 import { DEFAULT_CONFIG } from "../config/index.js";
 import {
   captureRuntimeScope,
@@ -130,10 +131,20 @@ export async function createResearchSession(
       inherited = true;
     } else manager = SessionManager.create(options.cwd, sessionDir);
   }
+  if (!hasUsageScope(manager))
+    manager.appendCustomEntry(usageScopeType, {
+      session_id: manager.getSessionId(),
+    });
+  const helperPaths = new Set<string>();
   const binding = currentRuntimeBinding();
   const childBridge = binding
     ? await createChildBridge({
         binding,
+        onSession: (path) => {
+          if (helperPaths.has(path)) return;
+          helperPaths.add(path);
+          manager.appendCustomEntry(helperSessionType, { file_path: path });
+        },
         modelRuntime: runtime,
         entryPath: manager.getSessionFile()! + ".evoresearch-bridge.mjs",
       })
@@ -183,6 +194,14 @@ export async function createResearchSession(
             reasoning: summaryThinking === "off" ? undefined : summaryThinking,
             signal: request.signal,
           },
+        );
+        // Usage is metadata, not a conversation message. Record it even when
+        // the provider reports a billed failure; do not duplicate it on compaction.
+        manager.appendUsage(
+          "research_summary",
+          result.provider,
+          result.model,
+          result.usage,
         );
         if (result.stopReason === "error" || result.stopReason === "aborted")
           throw new Error(result.errorMessage ?? "Summary request failed.");
@@ -294,7 +313,8 @@ export async function createResearchSession(
     const result = await createAgentSessionFromServices({
       services: { ...services, cwd: options.cwd, settingsManager: settings },
       model: explicitModel,
-      thinkingLevel: thinkingLevel as CreateAgentSessionOptions["thinkingLevel"],
+      thinkingLevel:
+        thinkingLevel as CreateAgentSessionOptions["thinkingLevel"],
       sessionManager: manager,
       customTools: options.customTools,
     });
