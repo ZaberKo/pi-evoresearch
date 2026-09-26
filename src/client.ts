@@ -4,6 +4,8 @@ import { researchTask } from "./task/index.js";
 import type { SessionLogPage } from "./protocol/index.js";
 import { mkdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { networkInterfaces } from "node:os";
+import { isIP } from "node:net";
 import { getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { Research, Snapshot, RoleConfig } from "./protocol/index.js";
 import { Store, type Mutation } from "./store/index.js";
@@ -154,16 +156,23 @@ function localAddress(address: string): URL {
   } catch {
     fail("Invalid Supervisor address");
   }
+  const hostname = url.hostname.replace(/^\[|\]$/g, "");
+  const local =
+    (isIP(hostname) === 4 && hostname.startsWith("127.")) ||
+    hostname === "::1" ||
+    Object.values(networkInterfaces()).some((records) =>
+      records?.some(({ address }) => hostname === address),
+    );
   if (
     url.protocol !== "http:" ||
-    url.hostname !== "127.0.0.1" ||
+    !local ||
     url.username ||
     url.password ||
     url.search ||
     url.hash ||
     url.pathname !== "/"
   )
-    fail("Supervisor address must be a local loopback origin");
+    fail("Supervisor address must be an HTTP origin on this machine");
   return url;
 }
 /** The owner has already completed startup; verify its local API instance. */

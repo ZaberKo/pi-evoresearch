@@ -47,7 +47,9 @@ export function command(
   return api("/api/commands", {
     method: "POST",
     body: JSON.stringify({
-      request_id: crypto.randomUUID(),
+      request_id: Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join(""),
       command,
       ...fields,
     }),

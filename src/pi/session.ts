@@ -51,8 +51,7 @@ import {
 export interface ResearchSessionOptions {
   role: Role;
   /** Defaults frozen at Research start, separate from explicit role overrides. */
-  modelDefaults?: () => RoleConfig | undefined;
-  onModelChange?: (model: string, thinkingLevel: string) => Promise<void>;
+  modelDefaults?: RoleConfig;
   cwd: string;
   configRoot: string;
   config: FrameworkConfig;
@@ -94,7 +93,6 @@ export interface ResearchSession extends CreateAgentSessionResult {
   sendCustomMessage: AgentSession["sendCustomMessage"];
   compactWhenIdle: AgentSession["compact"];
   promptWhenReady: AgentSession["prompt"];
-  syncModel(): Promise<void>;
   runInScope<T>(callback: () => T): T;
   dispose(): Promise<void>;
 }
@@ -153,11 +151,10 @@ export async function createResearchSession(
   let initialized: CreateAgentSessionResult | undefined;
   let disposeSubagentModules: (() => void) | undefined;
   try {
-    const desiredRole = () => ({
-      ...options.modelDefaults?.(),
+    const roleConfig = {
+      ...options.modelDefaults,
       ...options.config.roles[options.role],
-    });
-    const roleConfig = desiredRole();
+    };
     let summaryThinking = (roleConfig.thinkingLevel ??
       persistedSettings.getDefaultThinkingLevel()) as
       | AgentSession["thinkingLevel"]
@@ -174,6 +171,7 @@ export async function createResearchSession(
     const summarize: Summarize =
       options.summarize ??
       (async (request) => {
+        updateBudgets();
         const result = await runtime.completeSimple(
           model!,
           {
@@ -274,8 +272,13 @@ export async function createResearchSession(
     const settings = memorySettings.manager;
     if (roleConfig.compaction !== undefined)
       await memorySettings.setCompaction(roleConfig.compaction);
-    // Recalculate from configured budgets after every model switch.
+    // Native extensions may select a model within this session. Summary requests
+    // use that live selection, without re-reading the host or frozen role config.
     const updateBudgets = () => {
+      if (initialized?.session.model) {
+        model = initialized.session.model;
+        summaryThinking = initialized.session.thinkingLevel;
+      }
       const usableContext = Math.max(
         1,
         model!.contextWindow -
@@ -406,62 +409,6 @@ export async function createResearchSession(
     let compactQueue: Promise<unknown> = Promise.resolve();
     let disposed = false;
     let disposeWork: Promise<void> | undefined;
-    let lastChoice = JSON.stringify(roleConfig);
-    let modelQueue: Promise<void> = Promise.resolve();
-    const initialModel = model.provider + "/" + model.id;
-    const syncModel = (): Promise<void> => {
-      const pending = modelQueue.then(() =>
-        inScope(async () => {
-          if (disposed || result.session.isCompacting) return;
-          const choice = desiredRole(),
-            fingerprint = JSON.stringify(choice);
-          if (fingerprint === lastChoice) return;
-          const spec = choice.model ?? initialModel;
-          const slash = spec.indexOf("/");
-          if (slash < 1)
-            throw new Error(
-              "Role model must use provider/model syntax: " + spec,
-            );
-          let next = runtime.getModel(
-            spec.slice(0, slash),
-            spec.slice(slash + 1),
-          );
-          if (!next) {
-            await runtime.refresh({ allowNetwork: false });
-            gate();
-            next = runtime.getModel(
-              spec.slice(0, slash),
-              spec.slice(slash + 1),
-            );
-          }
-          if (!next)
-            throw new Error(
-              "Selected Pi model is unavailable to this research role: " + spec,
-            );
-          if (
-            result.session.model?.provider !== next.provider ||
-            result.session.model.id !== next.id
-          )
-            await result.session.setModel(next);
-          if (choice.thinkingLevel !== undefined)
-            result.session.setThinkingLevel(
-              choice.thinkingLevel as AgentSession["thinkingLevel"],
-            );
-          model = next;
-          summaryThinking = result.session.thinkingLevel;
-          updateBudgets();
-          await options.onModelChange?.(spec, result.session.thinkingLevel);
-          lastChoice = fingerprint;
-        }),
-      );
-      modelQueue = pending.catch(() => undefined);
-      return pending;
-    };
-    // Public Agent listeners are awaited. Apply after tools, before Pi captures
-    // the model/thinking snapshot for the next LLM turn. Never interrupt a stream.
-    const unsubscribeModel = result.session.agent.subscribe(async (event) => {
-      if (event.type === "turn_end") await syncModel();
-    });
     const readyForInput = async () => {
       // Pi sendCustomMessage(triggerTurn) bypasses prompt()'s manual-compaction
       // guard. Serialize delivery before native queue/steer handling.
@@ -470,7 +417,6 @@ export async function createResearchSession(
       while (result.session.isCompacting && !disposed)
         await new Promise((resolve) => setTimeout(resolve, 20));
       if (disposed) throw new Error("Research session is disposed.");
-      await syncModel();
     };
     const sendCustomMessage: AgentSession["sendCustomMessage"] = async (
       ...args
@@ -489,7 +435,6 @@ export async function createResearchSession(
         await readyForInput();
         return result.session.prompt(...args);
       },
-      syncModel,
       runInScope: inScope,
       compactWhenIdle(instructions?: string) {
         const compact = compactQueue.then(async () => {
@@ -503,7 +448,6 @@ export async function createResearchSession(
           )
             await new Promise((resolve) => setTimeout(resolve, 20));
           if (disposed) throw new Error("Research session is disposed.");
-          await syncModel();
           return result.session.compact(instructions);
         });
         compactQueue = compact.catch(() => undefined);
@@ -512,7 +456,6 @@ export async function createResearchSession(
       dispose() {
         if (disposeWork) return disposeWork;
         disposed = true;
-        unsubscribeModel();
         // AgentSession.abort() does not cancel manual compaction. Wait for its
         // cancellation before releasing the store/provider/extension resources.
         result.session.abortCompaction();
@@ -528,7 +471,6 @@ export async function createResearchSession(
             const outcomes = await Promise.allSettled([
               activity.shutdown(),
               aborting,
-              modelQueue,
               compactQueue,
             ]);
             const failed = outcomes.find(

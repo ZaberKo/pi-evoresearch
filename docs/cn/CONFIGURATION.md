@@ -36,6 +36,8 @@
 
 冻结值存入 `config.pi_model_defaults`。整个框架配置也在新建 Research 时保存为固定快照；之后的 `/model`、thinking 切换、pause/resume、refresh 和加载旧进度都不重新读取或修改这份配置。
 
+研究启动时捕获的模型默认值与角色覆盖只在创建会话时合并，不随宿主后续选择重复同步，也不轮询配置切换模型。角色插件通过 Pi 原生接口改变本会话模型时，仍由原生会话保存模型记录，定制摘要也使用会话当前的模型和 thinking。
+
 模型名使用 Pi 可用的 `provider/model`。`thinkingLevel` 可选 `off/minimal/low/medium/high/xhigh/max`。凭据沿用 Pi 的 `auth.json`、`models.json`、环境变量和可发现插件 provider，不复制密钥进研究配置或数据库。
 
 实际角色会话记录最终采用的模型；Research 顶层没有另一份 role_models。普通 Subagent 按 nicobailon/pi-subagents 的调用参数、Agent 定义和配置选择模型；未覆盖时使用调用角色的模型。内置助手可能设置自己的 thinking，不能据“模型相同”推断 thinking 也与父角色相同。专用 research-explorer 不固定模型或 thinking。
@@ -120,3 +122,5 @@ LLMScheduler 覆盖三个角色、摘要请求和 pi-subagents 经受管理 Pi p
 ```
 
 配置随研究创建时保存，运行中不重载。停止后的只读 Dashboard 使用该研究保存的地址设置；重新启动同一项目会关闭其旧的只读查看服务，释放端口。固定端口已被其他进程或项目占用时，启动报错，不悄悄换端口；可为其他项目设置不同端口，或使用 `0`。监听所有网卡时，打开链接仍使用本机回环地址；从其他设备访问时改为该主机的局域网 IP，并保留原始认证 fragment。Host、Origin 和 token 校验仍然生效。
+
+宿主连接支持本机 IPv4、IPv6 回环及本机网卡地址；不会连接任意远端地址。使用 `0.0.0.0` / `::` 监听时，本机链接分别使用 `127.0.0.1` / `[::1]`。局域网 HTTP 页面也支持发送消息、暂停、恢复和 `/compact`，仍需认证并通过 Host / Origin 校验。

@@ -656,25 +656,6 @@ export class Supervisor {
 
         return {};
       }
-      case "model_changed": {
-        if (
-          typeof a.model !== "string" ||
-          !/^[^/]+\/.+$/.test(a.model) ||
-          typeof a.thinkingLevel !== "string"
-        )
-          fail("Invalid role model information");
-        return this.store.mutate(
-          this.researchId,
-          "role_model_changed",
-          (m) => {
-            this.service.verify(actor, [actor.role]);
-            this.forActor(actor);
-
-            return {};
-          },
-          requestId,
-        );
-      }
       case "session":
         await this.session(actor, a.session);
         return {};

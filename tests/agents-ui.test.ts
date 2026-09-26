@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { activeAgents } from "../src/ui/agents.js";
-import type { Snapshot, Worker } from "../src/protocol/index.js";
+import type { Worker } from "../src/protocol/index.js";
 
-function snapshot(): Snapshot {
+function snapshot(): Parameters<typeof activeAgents>[0] {
   return {
     research: { researcher_status: "running" },
     workers: [
@@ -28,7 +28,22 @@ function snapshot(): Snapshot {
       },
     ] as Worker[],
     evaluation_queue: ["evaluate"],
-  } as Snapshot;
+    reviews: [
+      {
+        review_id: "current-review",
+        research_id: "research",
+        worker_id: "review",
+        candidate_commit: "a".repeat(40),
+        code_hash: "b".repeat(64),
+        status: "running",
+        created_at: 2,
+        finished_at: null,
+        last_error: null,
+        session: null,
+        feedback: "",
+      },
+    ],
+  };
 }
 
 describe("active Agent tree", () => {

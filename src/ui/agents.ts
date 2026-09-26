@@ -14,7 +14,9 @@ export interface AgentNode {
 
 /** This tree represents current delegation, not code inheritance. */
 export function activeAgents(
-  snapshot: Snapshot,
+  snapshot: Pick<Snapshot, "workers" | "reviews" | "evaluation_queue"> & {
+    research: Pick<Snapshot["research"], "researcher_status">;
+  },
   readOnly = false,
 ): AgentNode[] {
   const nodes: AgentNode[] = [

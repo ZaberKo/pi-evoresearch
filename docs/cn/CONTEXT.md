@@ -197,3 +197,5 @@ Researcher 定制 compact、refresh，以及 Worker / Reviewer 初始继承所�
 usage 是统计元数据，不是 user/assistant 消息，不进入模型上下文。即使它早于新会话的首条回复，第一行也仍是 Pi 的 session 文件头。Pi 会先在内存保留尚无 assistant 回复的新会话，首条回复落盘时将文件头及已有记录一起写入；此时界面可读取活跃会话的内存统计。如果进程在首次落盘前被强杀，这部分内存记录无法恢复，框架不为此创建第二份日志。
 
 会话中的 `evoresearch.usage_scope` 元数据以当前 session ID 标明本会话新增工作的起点，排除继承的历史消耗；`evoresearch.helper_session` 只记录助手原生 session 路径，供汇总时读取原始用量，不复制用量或对话。统计复用 Pi 原生 JSONL 解析，并缓存未变动文件的合计；SQLite 仅复用已有会话路径索引。
+
+模型请求取消、超时或并发槽释放失败时，若 provider 已返回响应，保留其内容和 API 用量，只将响应状态标记为失败或中断。不会用零值覆盖已返回的计费用量；provider 没有提供的用量仍无法恢复。

@@ -211,7 +211,7 @@ export class LLMScheduler {
           options,
         );
       const stream = createAssistantMessageEventStream();
-      const emitFailure = (error: unknown) => {
+      const emitFailure = (error: unknown, outcome?: AssistantMessage) => {
         const message: AssistantMessage = {
           role: "assistant",
           content: [],
@@ -232,6 +232,9 @@ export class LLMScheduler {
               total: 0,
             },
           },
+          // The provider may have billed a partial or completed response before
+          // cancellation or slot cleanup failed. Preserve that evidence.
+          ...outcome,
           stopReason:
             options?.signal?.aborted || scheduler.stopSignal?.aborted
               ? "aborted"
@@ -307,7 +310,10 @@ export class LLMScheduler {
           }
         }
         if (failed || !outcome) {
-          emitFailure(failure ?? new Error("Provider returned no response"));
+          emitFailure(
+            failure ?? new Error("Provider returned no response"),
+            outcome,
+          );
         } else {
           if (terminal) stream.push(terminal);
           stream.end(outcome);

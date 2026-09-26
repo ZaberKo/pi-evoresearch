@@ -1,3 +1,4 @@
+import { dashboardUrl, snapshot as clientSnapshot } from "../src/client.js";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { usageScopeType } from "../src/pi/usage.js";
 import {
@@ -201,6 +202,29 @@ describe("real local HTTP boundary", () => {
       await server.close();
     }
   });
+  it.each(["127.0.0.2", "::1", "::"])(
+    "connects the host client to %s",
+    async (ip) => {
+      const f = await fixture();
+      f.store.mutate(f.service.researchId, "test_binding", (m) => {
+        m.research.config.effective.dashboard_ip = ip;
+      });
+      const server = await startServer(f.store, f.service);
+      try {
+        const connection = {
+          address: server.address,
+          research: f.service.research(),
+          token: f.store.issueToken(f.service.researchId, "admin"),
+        };
+        expect(dashboardUrl(connection)).toContain(server.address);
+        expect((await clientSnapshot(connection)).research.research_id).toBe(
+          f.service.researchId,
+        );
+      } finally {
+        await server.close();
+      }
+    },
+  );
   it("releases a saved viewer's fixed port before opening the next server", async () => {
     const f = await fixture();
     const viewer = await openHistoryViewer(
@@ -431,6 +455,7 @@ describe("real local HTTP boundary", () => {
     expect(page.display.context_usage.percent).toBeNull();
     expect(page.entries).toHaveLength(100);
     expect(page.system_prompt).toBe("BASE SYSTEM");
+    expect(await get()).toEqual(page);
     const older = await get("&before=" + page.next_before);
     const first = await get("&before=" + older.next_before);
     expect(older.model).toBe(page.model);
@@ -455,6 +480,13 @@ describe("real local HTTP boundary", () => {
         })
       ).status,
     ).toBe(400);
+    // Re-reading must observe file changes and reject truncation.
+    writeFileSync(path, text.replace("BASE SYSTEM", "EDIT SYSTEM"));
+    expect((await get()).system_prompt).toBe("EDIT SYSTEM");
+    writeFileSync(path, "");
+    expect(await get()).toMatchObject({
+      error: "Recorded session has been truncated",
+    });
   });
 
   it("opens each Reviewer session without confusing later reviews or future records", async () => {

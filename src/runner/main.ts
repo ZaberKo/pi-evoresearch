@@ -359,11 +359,7 @@ ${reviews || "None."}`;
       cwd,
       configRoot: researchTask(research).repo,
       config: research.config.effective,
-      modelDefaults: () => research.config.pi_model_defaults,
-      onModelChange: async (model, thinkingLevel) => {
-        sessionDirty = true;
-        await rpc("model_changed", { model, thinkingLevel });
-      },
+      modelDefaults: research.config.pi_model_defaults,
       initialPrompt: prompt,
       systemInstructions: roleInstructions(role),
       sessionRef,
@@ -470,8 +466,7 @@ ${reviews || "None."}`;
     const startPrompt = (message: string) => {
       firstTurnDone = false;
       promptWork = handle!
-        .syncModel()
-        .then(() => handle!.session.prompt(message))
+        .promptWhenReady(message)
         .catch(failPrompt)
         .finally(() => {
           firstTurnDone = true;
@@ -493,8 +488,6 @@ ${reviews || "None."}`;
         )?.nonce !== actor.nonce
       )
         break;
-      if (!closing && handle.session.isIdle && !handle.session.isCompacting)
-        await handle.syncModel();
       await saveSession();
       const mailbox = roleMailbox(role, worker?.worker_id);
       for (const item of mailbox

@@ -30,11 +30,11 @@ TUI Population 使用全宽列表，↑/↓ 或单击选择 baseline / Worker，
 
 Dashboard 的 Baseline 与 Worker 详情均用 `↑ maximize / ↓ minimize` 表示主目标及已声明方向的辅助指标，未声明方向时不推断。
 
-Dashboard 侧栏依次为 **Agents → Population → Results → Activity → Settings**，默认进入 Agents。完整研究 Markdown 和运行统计只放在 Agents，其他页直接显示各自内容。已送达的通知直接显示在 Researcher 原生会话中，不再另列 Notification history。尚未送达的消息显示在对话末尾，以 Pending delivery 标明它们尚未进入上下文；查看网页不会确认或消费通知。压缩掉的原文可切换 Session history 查看。
+Dashboard 侧栏依次为 **Agents → Population → Results → Activity → Settings**，默认进入 Agents。完整研究 Markdown 和运行统计只放在 Agents，其他页直接显示各自内容。已送达的通知直接显示在 Researcher 原生会话中，不再另列 Notification history。尚未送达的消息显示在对话末尾，以 Pending delivery 标明它们尚未进入上下文；查看网页不会确认或消费通知。压缩掉的原文可切换 Full History 查看。
 
 Agents 使用与 Population 相同的 React Flow 画板，支持缩放、平移和缩略图。默认显示当前委派：Researcher → 未结束的 Worker → 正在审查的 Reviewer；Worker 同层排列，不按代码继承关系嵌套。勾选 **Show saved Agents** 可加入已结束的 Worker 和审查节点。节点结构变化时重新适配画板视野，普通状态或消息更新不重置视野。
 
-点击节点在侧边打开会话，默认查看 **Retained context**，可切换 **Session history** 并分页。前者是 Pi 压缩后保留的消息，后者包含压缩前的原生会话记录；都不代表逐次 API 请求的完整输入。只有 Researcher 提供输入和 compact；停止、历史查询、断线等只读条件下输入和发送控件置灰，草稿保留。Worker、Reviewer 只读；Reviewer 可按审查时间切换会话，并展开相应反馈。
+点击节点在侧边打开会话，默认查看 **Context**，可切换 **Full History** 并分页。前者是 Pi 压缩后保留的消息，后者包含压缩前的原生会话记录；都不代表逐次 API 请求的完整输入。只有 Researcher 提供输入，通过 `/compact [说明]` 调用压缩；停止、历史查询、断线等只读条件下输入和发送控件置灰，草稿保留。Worker、Reviewer 只读；Reviewer 可按审查时间切换会话，并展开相应反馈。
 
 Population 详情保留 Metrics、Assignment、Report、Result、Runs；不再放 Diff、Review、Session 页签。**View Worker conversation** 跳到 Agents 打开该 Worker，**View Reviewer history** 打开其审查记录；即使 Worker 已结束，也会把所选历史分支临时加入画板。关闭会话后恢复当前委派显示。代码继承关系只在 Population 的演化树展示。
 
@@ -166,4 +166,6 @@ Worker 因研究停止、异常退出或未正常收尾而中断时，持久化�
 
 Reviewer 的状态直接来自每次审查记录：`running / completed / failed / interrupted`，不再以 `saved` 代替结果。历史选择器显示每次审查的状态，失败和中断记录同样可以查看已有会话与错误原因；`completed` 仅表示正常返回意见，不表示审查通过。
 
-Dashboard 的 Researcher 输入框支持 `/compact` 和 `/compact 补充要求`，调用与 TUI 相同的定制压缩流程；没有独立的 Compact 按钮。其他 slash 命令暂不支持，需在 Pi TUI 使用。每个 Worker 在画板上只有一个 Reviewer 节点，节点标注审查次数，在会话内选择每次审查，不为每次调用另画节点。
+Dashboard 的 Researcher 输入框支持 `/compact` 和 `/compact 补充要求`，调用与 TUI 相同的定制压缩流程；没有独立的 Compact 按钮。其他 slash 命令暂不支持。启动研究的 Pi 中，TUI 研究对话框还支持该角色已加载的插件命令、prompt template 和 `/skill:名称`；`/model`、`/reload` 等 Pi 内置命令需回到普通 Pi 输入框使用。另一个 Pi 打开的 view/dashboard 仅供只读查看，不能发送消息或执行 `/compact`。每个 Worker 在画板上只有一个 Reviewer 节点，节点标注审查次数，在会话内选择每次审查，不为每次调用另画节点。
+
+会话分页每次直接读取并解析所选记录范围内的原生会话文件，不缓存解析结果。读取前检查文件是否被截断，历史查询不会显示记录字节边界之后的内容。

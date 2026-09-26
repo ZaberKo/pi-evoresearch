@@ -149,7 +149,7 @@ async function fixture() {
       agentDir,
       config: chosen,
       initialPrompt: "Current research task",
-      modelDefaults: () => defaults,
+      modelDefaults: defaults,
       factsPrompt: "worker=abc loss=0.123456789",
       customTools: tools
         ? [
@@ -190,7 +190,10 @@ it("uses Pi settings, models.json endpoint/headers and auth.json through the rea
   const f = await fixture(),
     handle = await f.session();
   await handle.session.prompt("Check configured API.");
-  expect(handle.session.model).toMatchObject({ provider: "configured", id: "a" });
+  expect(handle.session.model).toMatchObject({
+    provider: "configured",
+    id: "a",
+  });
   expect(f.requests).toHaveLength(1);
   expect(f.requests[0]).toMatchObject({
     model: "a",
@@ -202,20 +205,20 @@ it("uses Pi settings, models.json endpoint/headers and auth.json through the rea
   );
 });
 it.each(["researcher", "worker", "reviewer"] as const)(
-  "switches the unconfigured %s at the next LLM turn, including within a tool loop",
+  "keeps the frozen model for %s when host defaults change during a tool loop",
   async (role) => {
     const f = await fixture(),
       handle = await f.session(role, {}, true);
     f.requestTool();
     await handle.session.prompt("Use the test tool, then report.");
-    expect(f.requests.map((r) => r.model)).toEqual(["a", "b"]);
-    expect(handle.session.thinkingLevel).toBe("high");
+    expect(f.requests.map((r) => r.model)).toEqual(["a", "a"]);
+    expect(handle.session.thinkingLevel).toBe("off");
     expect(
       handle.manager
         .getBranch()
         .filter((e) => e.type === "model_change")
         .at(-1),
-    ).toMatchObject({ provider: "configured", modelId: "b" });
+    ).toMatchObject({ provider: "configured", modelId: "a" });
     expect(
       JSON.parse(readFileSync(join(f.agentDir, "settings.json"), "utf8"))
         .defaultModel,
@@ -252,7 +255,10 @@ it("uses the newly selected model and its native per-model compaction budget", a
     });
   await handle.session.prompt("Earlier evidence ".repeat(300));
   await handle.session.prompt("Recent request");
-  f.setDefaults({ model: "configured/b", thinkingLevel: "high" });
+  await handle.runInScope(() =>
+    handle.session.setModel(handle.runtime.getModel("configured", "b")!),
+  );
+  handle.session.setThinkingLevel("high");
   await handle.compactWhenIdle();
   expect(f.requests.map((r) => r.model)).toEqual(["a", "a", "b"]);
   expect(f.requests.at(-1)!.reasoning).toBe("high");
@@ -265,18 +271,11 @@ it("uses the newly selected model and its native per-model compaction budget", a
     JSON.stringify(handle.manager.buildSessionContext().messages),
   ).toContain("loss=0.123456789");
 });
-it("rejects an unavailable selected model without silently calling another provider", async () => {
-  const f = await fixture(),
-    handle = await f.session();
+it("rejects an unavailable frozen model before making a request", async () => {
+  const f = await fixture();
   f.setDefaults({ model: "configured/missing" });
-  await expect(
-    handle.sendCustomMessage(
-      { customType: "test", content: "Never send", display: true },
-      { triggerTurn: true },
-    ),
-  ).rejects.toThrow("unavailable");
+  await expect(f.session()).rejects.toThrow("not in the Pi model catalog");
   expect(f.requests).toHaveLength(0);
-  expect(handle.session.model).toMatchObject({ provider: "configured", id: "a" });
 });
 
 it("starts from the current host selection even when Pi persisted settings name another model", async () => {
@@ -301,8 +300,8 @@ it.each([
       { customType: "test", content: "After switch", display: true },
       { triggerTurn: true },
     );
-    expect(f.requests.at(-1)!.model).toBe(explicit.model ? "explicit" : "b");
-    expect(handle.session.thinkingLevel).toBe("off");
+    expect(f.requests.at(-1)!.model).toBe(explicit.model ? "explicit" : "a");
+    expect(handle.session.thinkingLevel).toBe(explicit.thinkingLevel ?? "high");
   },
 );
 
@@ -326,7 +325,6 @@ it("preserves project settings and framework compact budgets across native setti
 
   const researcher = await f.session("researcher");
   f.setDefaults({ model: "configured/b", thinkingLevel: "off" });
-  await researcher.syncModel();
   const expectedReserve = 640;
   researcher.session.settingsManager.setHideThinkingBlock(true);
   researcher.session.settingsManager.setDefaultThinkingLevel("low");

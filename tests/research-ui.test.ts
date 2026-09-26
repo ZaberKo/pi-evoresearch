@@ -46,7 +46,6 @@ function handleFixture() {
       }),
     },
     manager: { getCwd: () => "/tmp" },
-    syncModel: vi.fn(async () => {}),
     compactWhenIdle: vi.fn(async () => {}),
     dispose: vi.fn(),
     runInScope: vi.fn((callback: () => unknown) => callback()),
@@ -55,7 +54,6 @@ function handleFixture() {
     promptWhenReady: async (
       ...args: Parameters<ResearchSession["promptWhenReady"]>
     ) => {
-      await handle.syncModel();
       return handle.session.prompt(args[0], args[1]);
     },
   });
@@ -68,7 +66,7 @@ function handleFixture() {
 }
 
 describe("live research session input", () => {
-  it("uses native prompt with model synchronization and allows queued input before the model finishes", async () => {
+  it("uses native prompt and allows queued input before the model finishes", async () => {
     const { handle, actual } = handleFixture();
     let finish!: () => void;
     const accepted = vi.fn();
@@ -85,7 +83,6 @@ describe("live research session input", () => {
       accepted,
     );
     await vi.waitFor(() => expect(accepted).toHaveBeenCalledOnce());
-    expect(actual.syncModel).toHaveBeenCalledOnce();
     expect(actual.session.prompt).toHaveBeenCalledWith(
       "@src/code.ts investigate",
       expect.objectContaining({ streamingBehavior: "steer" }),
@@ -125,15 +122,15 @@ describe("live research session input", () => {
       expect(actual.session.prompt).not.toHaveBeenCalled();
     },
   );
-  it("propagates model setup failures without claiming the input was accepted", async () => {
+  it("propagates input failures without claiming the input was accepted", async () => {
     const { handle, actual } = handleFixture();
-    actual.syncModel.mockRejectedValue(new Error("Model missing"));
+    actual.session.prompt.mockRejectedValue(new Error("Model missing"));
     const accepted = vi.fn();
     await expect(
       submitResearchInput(handle, "hello", "queue", accepted),
     ).rejects.toThrow("Model missing");
     expect(accepted).not.toHaveBeenCalled();
-    expect(actual.session.prompt).not.toHaveBeenCalled();
+    expect(actual.session.prompt).toHaveBeenCalledOnce();
   });
 });
 

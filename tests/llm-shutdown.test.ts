@@ -52,6 +52,20 @@ function fixture() {
     ...fake.provider,
     streamSimple() {
       const message = fauxAssistantMessage("finished");
+      message.usage = {
+        input: 100,
+        output: 20,
+        cacheRead: 10,
+        cacheWrite: 0,
+        totalTokens: 130,
+        cost: {
+          input: 1,
+          output: 2,
+          cacheRead: 0.1,
+          cacheWrite: 0,
+          total: 3.1,
+        },
+      };
       source.push({ type: "start", partial: message });
       finish = () => {
         source.push({ type: "done", reason: "stop", message });
@@ -91,6 +105,11 @@ it("late provider completion after owner cancellation and store close cannot rej
   const response = await stream.result();
   expect(response.stopReason).toBe("aborted");
   expect(response.errorMessage).toContain("Owner closed");
+  expect(response.usage.totalTokens).toBe(130);
+  expect(response.usage.cost.total).toBe(3.1);
+  expect(response.content).toEqual([
+    expect.objectContaining({ text: "finished" }),
+  ]);
   await delay(25); // Vitest also fails on an unhandled cleanup rejection.
 });
 
@@ -145,6 +164,10 @@ it("a live SQLite slot-release failure becomes a role error before any success e
     "Failed to release LLM concurrency slot",
   );
   expect(response.errorMessage).toContain("release write refused");
+  expect(response.usage.totalTokens).toBe(130);
+  expect(response.content).toEqual([
+    expect.objectContaining({ text: "finished" }),
+  ]);
   expect(events).toContain("error");
   expect(events).not.toContain("done");
   expect(f.store.db.prepare("SELECT state FROM requests").get()).toMatchObject({
@@ -164,4 +187,21 @@ it("a live request-registration SQL failure is reported by the model stream", as
   expect(response.stopReason).toBe("error");
   expect(response.errorMessage).toContain("request write refused");
   expect(f.finish).toBeUndefined();
+});
+
+it("preserves provider usage when a timeout settles with a billed response", async () => {
+  const f = fixture();
+  f.store.mutate(f.researchId, "timeout", (m) => {
+    m.research.config.effective.llm.request_timeout_seconds = 0.01;
+  });
+  const stream = new LLMScheduler(f.store, f.researchId, "worker")
+    .providerGate(f.backend)
+    .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }));
+  await until(() => !!f.finish);
+  await delay(30);
+  f.finish!();
+  const response = await stream.result();
+  expect(response.stopReason).toBe("error");
+  expect(response.errorMessage).toContain("timeout");
+  expect(response.usage.totalTokens).toBe(130);
 });

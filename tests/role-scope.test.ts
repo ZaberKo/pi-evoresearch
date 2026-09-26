@@ -270,7 +270,7 @@ it("external model sync and disposal run plugin lifecycle hooks in the owning ro
     providers: [],
     queryTools: [],
   });
-  let model = "faux/a";
+  const model = "faux/a";
   let handle: ResearchSession | undefined;
   try {
     handle = await withRuntimeScope("lifecycle-owner", () =>
@@ -280,7 +280,7 @@ it("external model sync and disposal run plugin lifecycle hooks in the owning ro
         configRoot: root,
         agentDir,
         config: mergeConfig().effective,
-        modelDefaults: () => ({ model, thinkingLevel: "off" }),
+        modelDefaults: { model, thinkingLevel: "off" },
         initialPrompt: "Inspect scope",
         modelRuntime: runtime,
         extensionFactories: [
@@ -295,9 +295,10 @@ it("external model sync and disposal run plugin lifecycle hooks in the owning ro
         ],
       }),
     );
-    model = "faux/b";
     expect(hasRuntimeBinding()).toBe(false);
-    await handle.syncModel();
+    await handle.runInScope(() =>
+      handle!.session.setModel(runtime.getModel("faux", "b")!),
+    );
     await handle.dispose();
     expect(observations).toEqual([
       ["model", true],
