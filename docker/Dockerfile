@@ -61,6 +61,7 @@ RUN pnpm add --global @earendil-works/pi-coding-agent \
     && printf '%s\n' '{"npmCommand":["pnpm"]}' > ~/.pi/agent/settings.json \
     && pi install npm:pi-subagents \
     && pi install npm:pi-web-access \
+    && pi install npm:pi-powerline-footer \
     && git lfs install --skip-repo
 
 COPY --chown=pi:pi package.json pnpm-lock.yaml pnpm-workspace.yaml /opt/pi-evoresearch/
