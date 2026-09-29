@@ -25,7 +25,7 @@
 | 首次 Researcher                 | 无                                                                | 任务 Markdown/spec 路径及用途、仓库根、Research 目录                                             | 无 Worker 表、无任务全文   |
 | 从 baseline 创建的 Worker       | 无父会话                                                          | 冻结 Markdown/spec 全文、assignment 全文、身份、父提交和工作/记录目录                            | 无全研究状态               |
 | 从已完成 Worker 创建的子 Worker | 父 Worker 当前保留上下文的摘要；不保留父对话尾部                  | 与 baseline Worker 相同                                                                          | 无全研究状态               |
-| Reviewer                        | 派发时 Researcher 的较早讨论摘要 + 近期原文，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息、实际 diff、新文件列表、同一 candidate commit 的既有反馈 | 不附研究状态总表或 inbox   |
+| Reviewer                        | 派发时 Researcher 的较早讨论摘要 + 近期原文，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息、同一 candidate commit 的既有反馈；通过工具按需读取 diff 和文件 | 不附研究状态总表或 inbox   |
 | refresh 后的 Researcher         | 全部旧保留上下文的摘要；不复制旧对话尾部                          | 路径说明在共享 summary 中                                                                        | 当前尚未结束的 Worker 简表 |
 
 runner 还会发出开始或继续该角色工作的短指令。普通 Worker 会话继续时使用记录的原生会话，不重复做首次初始化；显式加载已停止研究时，Researcher 创建新会话，以旧对话摘要和退出说明初始化，不直接续接旧消息。
@@ -129,13 +129,12 @@ Worker 首次继承使用 `roles.worker.inheritance_summary_tokens`。此后使�
 
 ### 构造本次审查上下文
 
-Worker 调用 `request_review()` 时才创建 Reviewer。程序读取固定的 Researcher 会话，将更早讨论摘要化，保留近期原文，并强制保留最后派发 assistant 消息及其工具结果。然后追加本次审查任务：
+Worker 调用 `request_review()` 时创建或复用 Reviewer。传入 reviewer_id 时继续该 Reviewer 的原生会话并追加新一轮任务；只有新建时才进行以下继承。程序读取固定的 Researcher 会话，将更早讨论摘要化，保留近期原文，并强制保留最后派发 assistant 消息及其工具结果。然后追加本次审查任务：
 
 - Worker ID、worktree、父提交、请求审查时的 HEAD。
 - 当前 assignment 全文。
-- 相对父提交的实际工作区 diff，包括未提交的受跟踪文件修改。
-- 未跟踪的新文件列表，供 Reviewer 自己读取。
-- 数据库中同一 HEAD 提交的已有审查反馈。相同 HEAD 下的未提交内容可能已经变化，提示词要求 Reviewer 对照当前文件重新核实旧问题。
+- 不预先注入完整 diff 或文件清单。Reviewer 根据明确的父提交与待审核提交，通过 Git 先查看变更摘要和路径，再按文件读取正文；同时检查工作区状态。这样已保存的大型运行日志不会撑爆启动缓冲区或上下文。
+- 数据库中同一 HEAD 提交的已有审查反馈。每轮都要求明确作出批准或要求修改的结论，旧批准不自动批准新 commit。
 
 Reviewer 不继承 Worker 的整段实现对话，也不读取 Researcher 派发之后的新对话。不会额外注入研究状态总表、待处理通知或冻结任务全文；任务规则来自其继承背景及按需读文件。构造审查任务所需的 assignment、身份和既有 Review 仍会从记录中取得，“不注入研究状态”不等于完全不用数据库。
 

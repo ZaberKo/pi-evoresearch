@@ -24,6 +24,7 @@ export async function readSessionLog(
     fail("Unknown session view");
   const snapshot = store.snapshot(researchId, options.seq);
   let target = options.target;
+  const reviewRound = target.startsWith("review:");
   let ref = snapshot.research.researcher_session;
   if (target.startsWith("review:")) {
     const review = snapshot.reviews.find(
@@ -90,6 +91,13 @@ export async function readSessionLog(
     }
   } finally {
     await file.close();
+  }
+  // Reused Reviewers append to the same native file. A specific review round's
+  // Full History must stop at its saved leaf, not include subsequent rounds.
+  if (reviewRound && ref?.leaf_id) {
+    const boundary = entries.findIndex((entry) => entry.id === ref.leaf_id);
+    if (boundary < 0) fail("Recorded review session leaf is missing");
+    entries.splice(boundary + 1);
   }
   const prompt = entries.findLast(
     (entry) =>

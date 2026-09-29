@@ -33,7 +33,7 @@ import { createBackgroundExtension } from "../background/extension.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
 import type { ResearchSession } from "../pi/session.js";
 import { request } from "./rpc.js";
-import { git, readAt } from "../git.js";
+import { readAt } from "../git.js";
 import {
   inboxMessageIds,
   isWorkerResult,
@@ -285,6 +285,7 @@ async function runRoleWithStore(
       queryTools: helperBash ? [...queries, helperBash] : queries,
       guard,
     });
+    let reviewDecision: "approved" | "changes_requested" | undefined;
     const tools = roleTools({
       role,
       worker,
@@ -295,6 +296,9 @@ async function runRoleWithStore(
       shellGuard: options.shellGuard,
       cwd,
       isClosing: () => closing,
+      onReviewDecision: (decision) => {
+        reviewDecision = decision;
+      },
       onRefresh: () => {
         refreshed = true;
         closing = true;
@@ -306,18 +310,6 @@ async function runRoleWithStore(
     });
     let prompt = roleTaskContext(role, research, worker);
     if (role === "reviewer") {
-      const diff = await git(worker!.worktree_path, [
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        worker!.parent_commit,
-        "--",
-      ]);
-      const untracked = await git(worker!.worktree_path, [
-        "ls-files",
-        "--others",
-        "--exclude-standard",
-      ]);
       const reviews = store
         .reviews(research.research_id, worker!.worker_id)
         .filter(
@@ -327,13 +319,9 @@ async function runRoleWithStore(
         )
         .map((r) => `Review ${r.review_id}:\n\n${r.feedback}`)
         .join("\n\n---\n\n");
-      prompt += `\n\nRead these new files as part of review:
-${untracked || "None."}
-
-Actual worktree implementation diff (including uncommitted tracked changes):
-${diff || "None."}
-
-Earlier review feedback at this HEAD. Working-tree contents may have changed; verify findings against the current files:
+      // Saved run logs can dwarf both exec buffers and the model context.
+      // The Reviewer has exact commit references and reads diffs through tools.
+      prompt += `\n\nEarlier review feedback at this HEAD:
 ${reviews || "None."}`;
     }
     let sessionRef: SessionRef | null =
@@ -341,7 +329,21 @@ ${reviews || "None."}`;
         ? research.researcher_session
         : role === "worker"
           ? worker!.session
-          : null;
+          : (() => {
+              const round = store
+                .reviews(research.research_id, worker!.worker_id)
+                .find((r) => r.review_id === options.reviewRequestId);
+              return (
+                store
+                  .reviews(research.research_id, worker!.worker_id)
+                  .findLast(
+                    (r) =>
+                      r.review_id !== options.reviewRequestId &&
+                      r.reviewer_id === round?.reviewer_id &&
+                      r.session,
+                  )?.session ?? null
+              );
+            })();
     // A recorded complete result can be closed after recovery without re-running the experiment.
     if (role === "worker" && worker!.final_commit && worker!.result) {
       completed = true;
@@ -475,9 +477,11 @@ ${reviews || "None."}`;
     };
     if (!completed)
       startPrompt(
-        sessionRef
-          ? "Resume from the recorded conversation. Reconcile the recorded task and execution evidence before repeating any tool action."
-          : `Begin the current ${role} task. Follow the role boundary and persisted task above.`,
+        role === "reviewer"
+          ? `Review the current committed version ${worker!.candidate_commit}. This is a new review round; prior approval does not approve this version.${sessionRef ? "\n\n" + prompt : " Follow the review task above."}`
+          : sessionRef
+            ? "Resume from the recorded conversation. Reconcile the recorded task and execution evidence before repeating any tool action."
+            : `Begin the current ${role} task. Follow the role boundary and persisted task above.`,
       );
     while (!controller.signal.aborted) {
       if (fatal) throw fatal;
@@ -580,6 +584,10 @@ ${reviews || "None."}`;
         await handle.session.waitForIdle();
         await saveSession(true);
         if (!roleReady()) continue;
+        if (!reviewDecision)
+          throw new Error(
+            "Reviewer ended without approve_review() or request_changes().",
+          );
         const feedback = lastAssistant(handle.session);
         if (!feedback.trim())
           throw new Error("Reviewer ended without feedback.");
@@ -587,7 +595,7 @@ ${reviews || "None."}`;
           "review_result",
           {
             review_request_id: options.reviewRequestId,
-            result: { feedback },
+            result: { feedback, decision: reviewDecision },
             session: handle.sessionRef(),
           },
           "review-feedback:" + options.reviewRequestId,

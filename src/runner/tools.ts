@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { Role, Worker } from "../protocol/index.js";
+import type { Role, Worker, Review } from "../protocol/index.js";
 import type { ResearchSession } from "../pi/session.js";
 import type { AssistantActivity } from "../delegation/activity.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
@@ -33,6 +33,7 @@ export function roleTools(context: {
   isClosing: () => boolean;
   onRefresh: () => void;
   onComplete: () => void;
+  onReviewDecision?: (decision: "approved" | "changes_requested") => void;
 }): ToolDefinition[] {
   const {
     role,
@@ -135,9 +136,16 @@ export function roleTools(context: {
       name: "request_review",
       label: "Review implementation",
       description:
-        "Freeze the current implementation, including uncommitted and new files, and wait for the Reviewer's Markdown feedback as this tool's result. No prior commit or report is required. Finish or stop assistants and background tasks first; address findings before the formal experiment.",
-      parameters: Type.Object({}, { additionalProperties: false }),
-      async execute(callId) {
+        'Review the current committed implementation and assignment. Finish assistants and background tasks first. Returns Reviewer ID, commit, decision and Markdown feedback. Omit reviewer_id or pass null (also accepts the string "null") for a new Reviewer; supply this Worker\'s saved Reviewer ID to continue its conversation. Only an approved commit can run a formal experiment.',
+      parameters: Type.Object(
+        {
+          reviewer_id: Type.Optional(
+            Type.Unsafe<string | null>({ type: ["string", "null"] }),
+          ),
+        },
+        { additionalProperties: false },
+      ),
+      async execute(callId, input) {
         if (context.background?.hasWork())
           throw new Error(
             "Finish or stop background tasks and receive their final status through completion notifications or bash_job before requesting review.",
@@ -146,19 +154,26 @@ export function roleTools(context: {
           throw new Error(
             "Wait for assistants to finish before freezing candidate code.",
           );
-        const response = await rpc<{ result: { feedback: string } }>(
+        const response = await rpc<{ result: Review }>(
           "request_review",
-          { worker_id: worker!.worker_id },
+          {
+            worker_id: worker!.worker_id,
+            reviewer_id:
+              (input as { reviewer_id?: string | null }).reviewer_id ?? null,
+          },
           "review:" + handle().manager.getSessionId() + ":" + callId,
         );
-        return result(response.result.feedback);
+        const review = response.result;
+        return result(
+          `Reviewer: ${review.reviewer_id}\nCommit: ${review.candidate_commit}\nDecision: ${review.decision}\n\n${review.feedback}`,
+        );
       },
     });
     tools.push({
       name: "complete_worker",
       label: "Complete worker",
       description:
-        "Record this Worker's result after result.json and the selected runs' metrics.json are committed. Pass the report Markdown as `report`; the runtime validates result.json against the recorded runs, then writes and commits evo-<worker-id>/report.md and returns the completion record. On error, repair the reported issue and retry; completion is recorded only after success. This never runs an experiment. On success the tool result is saved and the runtime ends this Worker after the current tool batch; no further reply or action is needed.",
+        "Record this Worker's result after result.json and all experiment artifacts are committed (large files through Git LFS). Pass the report Markdown as `report`; the runtime validates result.json against the recorded runs, then writes and commits evo-<worker-id>/report.md and returns the completion record. On error, repair the reported issue and retry; completion is recorded only after success. This never runs an experiment. On success the tool result is saved and the runtime ends this Worker after the current tool batch; no further reply or action is needed.",
       parameters: Type.Object(
         {
           report: Type.String({
@@ -187,6 +202,34 @@ export function roleTools(context: {
         return result(response.result);
       },
     });
+  } else if (role === "reviewer") {
+    for (const [name, decision] of [
+      ["approve_review", "approved"],
+      ["request_changes", "changes_requested"],
+    ] as const) {
+      tools.push({
+        name,
+        label:
+          decision === "approved"
+            ? "Approve implementation"
+            : "Request changes",
+        description:
+          "Record this review's decision. Finish inspection and background checks first, then end with your findings as ordinary Markdown. This decision applies only to the commit under review.",
+        parameters: Type.Object({}, { additionalProperties: false }),
+        async execute() {
+          if (activity.count() || context.background?.hasWork())
+            throw new Error(
+              "Finish assistants and background checks before deciding the review.",
+            );
+          if (!context.onReviewDecision)
+            throw new Error("Review decision handler unavailable");
+          context.onReviewDecision(decision);
+          return result(
+            `Decision recorded: ${decision}. Now provide your final Markdown feedback.`,
+          );
+        },
+      });
+    }
   }
   return tools;
 }

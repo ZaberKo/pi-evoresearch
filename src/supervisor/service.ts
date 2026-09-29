@@ -1,8 +1,10 @@
+import { validateLfsIntegrity } from "../evaluation/tooling.js";
+import { isDeepStrictEqual } from "node:util";
 import {
   researcherContextKey,
   type ResearcherContext,
 } from "./researcher-context.js";
-import { experimentRelativePath } from "../worker-paths.js";
+import { experimentRelativePath, runEvidencePaths } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
 import { readMetrics } from "../evaluation/metrics.js";
 import { validateResult } from "../evaluation/result.js";
@@ -24,7 +26,13 @@ import type {
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { Store, type Mutation } from "../store/index.js";
 import { id, hash, fail, errorMessage, atomicWrite } from "../util.js";
-import { safePath, git, validateCandidate, committedRecord } from "../git.js";
+import {
+  safePath,
+  git,
+  head,
+  validateCandidate,
+  committedRecord,
+} from "../git.js";
 import {
   executionProcessState,
   inspectProcessGroup,
@@ -623,19 +631,95 @@ export class ResearchService {
       return updated;
     });
   }
-  async candidate(workerId: string, forReview = false) {
+  async candidate(
+    workerId: string,
+    phase: "review" | "execution" | "completion" = "review",
+  ) {
     const w = this.store.worker(this.researchId, workerId);
-    const candidate = await validateCandidate(w, forReview);
-    const path = w.assignment.file_path;
-    const assignment = forReview
-      ? await readFile(await safePath(w.worktree_path, path), "utf8")
-      : (
-          await committedRecord(
-            researchTask(this.research()),
+    const runs = this.store.evaluations(this.researchId, workerId);
+    const commit = await head(w.worktree_path);
+    // Completion validates the measured Git history and results, not review approval.
+    const reviews =
+      phase === "completion"
+        ? []
+        : this.store.reviews(this.researchId, workerId);
+    if (
+      reviews.some(
+        (r) => !Number.isSafeInteger(r.run_boundary) || r.run_boundary < 0,
+      )
+    )
+      fail("Invalid review run boundary in research records");
+    const review = reviews.findLast((r) => r.candidate_commit === commit);
+    const writable =
+      phase === "execution" &&
+      review?.status === "completed" &&
+      review.decision === "approved"
+        ? runEvidencePaths(
             w,
-            "assignment.md",
+            runs.filter(
+              (run) =>
+                run.run_number > review.run_boundary &&
+                run.candidate_commit === commit,
+            ),
           )
-        ).text;
+        : [];
+    const candidate = await validateCandidate(w, writable);
+    if (candidate.commit !== commit)
+      fail(
+        "Worker HEAD changed during validation; finish concurrent Git operations before retrying.",
+      );
+    // Once prior runs were committed for a review, later revisions cannot rewrite them.
+    const boundary = reviews.findLast((r) => r.run_boundary > 0);
+    if (boundary) {
+      const paths = runEvidencePaths(
+        w,
+        runs.filter((run) => run.run_number <= boundary.run_boundary),
+      );
+      if (paths.length) {
+        const changed = (
+          await git(w.worktree_path, [
+            "diff",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            boundary.candidate_commit,
+            commit,
+            "--",
+            ...paths.map((path) => ":(literal)" + path),
+          ])
+        )
+          .split("\0")
+          .filter(Boolean);
+        if (changed.length)
+          fail(
+            "Previously saved run evidence changed. Restore these files; review cannot authorize rewriting past measurements:\n" +
+              changed.map((path) => "- " + JSON.stringify(path)).join("\n"),
+          );
+      }
+    }
+    // Check all recorded measurements, not only the runs selected in result.json.
+    for (const run of runs) {
+      if (!run.metrics) continue;
+      const actual = readMetrics(
+        await readFile(
+          await safePath(
+            w.worktree_path,
+            join(run.output_directory, "metrics.json"),
+          ),
+          "utf8",
+        ),
+        { task: researchTask(this.research()) },
+      );
+      if (!isDeepStrictEqual(actual, run.metrics))
+        fail(
+          "Metrics changed after execution: " +
+            join(run.output_directory, "metrics.json") +
+            ". Restore the original measured file; do not rewrite past measurements.",
+        );
+    }
+    const assignment = (
+      await committedRecord(researchTask(this.research()), w, "assignment.md")
+    ).text;
     if (
       assignment.replaceAll("\r\n", "\n") !==
       w.assignment.content.replaceAll("\r\n", "\n")
@@ -645,8 +729,9 @@ export class ResearchService {
   }
   startReview(
     workerId: string,
-    candidate: { commit: string; code_hash: string },
+    candidate: { commit: string },
     reviewId: string,
+    reviewerId: string,
   ) {
     return this.store.mutate(this.researchId, "review_started", (m) => {
       const worker = this.store.worker(this.researchId, workerId);
@@ -667,11 +752,15 @@ export class ResearchService {
             " or another review/experiment remains active",
         );
       this.store.saveReview(m, {
+        run_boundary: this.store
+          .evaluations(this.researchId, workerId)
+          .reduce((max, run) => Math.max(max, run.run_number), 0),
         review_id: reviewId,
+        reviewer_id: reviewerId,
+        decision: null,
         research_id: this.researchId,
         worker_id: workerId,
         candidate_commit: candidate.commit,
-        code_hash: candidate.code_hash,
         status: "running",
         feedback: "",
         session: null,
@@ -710,7 +799,7 @@ export class ResearchService {
     workerId: string,
     result: Pick<
       Review,
-      "candidate_commit" | "code_hash" | "feedback" | "session"
+      "candidate_commit" | "decision" | "feedback" | "session"
     >,
     requestId: string,
     reviewId: string,
@@ -721,8 +810,8 @@ export class ResearchService {
         workerId,
         reviewId,
         candidate_commit: result.candidate_commit,
-        code_hash: result.code_hash,
         feedback: result.feedback,
+        decision: result.decision,
       }),
     );
     const previous = this.store.replay<Review>(
@@ -732,11 +821,8 @@ export class ResearchService {
       fingerprint,
     );
     if (previous) return previous;
-    const current = await this.candidate(workerId, true);
-    if (
-      current.commit !== result.candidate_commit ||
-      current.code_hash !== result.code_hash
-    )
+    const current = await this.candidate(workerId);
+    if (current.commit !== result.candidate_commit)
       fail(
         "Candidate changed during review: the worktree no longer matches the frozen implementation (files were added, modified or removed while the Reviewer worked). Run `git status`, remove stray files or commit intended changes, then call request_review() again.",
       );
@@ -753,8 +839,7 @@ export class ResearchService {
         if (
           !pending ||
           pending.status !== "running" ||
-          pending.candidate_commit !== result.candidate_commit ||
-          pending.code_hash !== result.code_hash
+          pending.candidate_commit !== result.candidate_commit
         )
           fail("Review is not running for this candidate");
         const review: Review = {
@@ -805,7 +890,30 @@ export class ResearchService {
       command.includes("\0")
     )
       fail("Full experiment command is empty or invalid");
-    const candidate = await this.candidate(workerId);
+    const candidate = await this.candidate(workerId, "execution");
+    const priorReview = this.store.reviews(this.researchId, workerId).at(-1);
+    let reviewChanges = "";
+    if (priorReview && priorReview.candidate_commit !== candidate.commit) {
+      const paths = (
+        await git(this.store.worker(this.researchId, workerId).worktree_path, [
+          "diff",
+          "--no-renames",
+          "--name-only",
+          "-z",
+          priorReview.candidate_commit,
+          candidate.commit,
+          "--",
+        ])
+      )
+        .split("\0")
+        .filter(Boolean);
+      reviewChanges =
+        "\nHEAD differs from the last reviewed commit. " +
+        (paths.length
+          ? "Changed files:\n" +
+            paths.map((path) => "- " + JSON.stringify(path)).join("\n")
+          : "No file differences, but the new commit still requires approval.");
+    }
     return this.store.mutate(
       this.researchId,
       "evaluation_started",
@@ -822,6 +930,18 @@ export class ResearchService {
           fail("Worker no longer active");
         if (w.status === "reviewing")
           fail("Wait for the current implementation review to finish");
+        const latestReview = this.store
+          .reviews(this.researchId, workerId)
+          .findLast((r) => r.candidate_commit === candidate.commit);
+        if (
+          !latestReview ||
+          latestReview.status !== "completed" ||
+          latestReview.decision !== "approved"
+        )
+          fail(
+            "Formal experiments require Reviewer approval for the current commit. Commit the implementation and assignment, call request_review(), and obtain approval before background_bash({command, evaluation: true}). A completed review requesting changes is not approval." +
+              reviewChanges,
+          );
         const all = this.store.evaluations(this.researchId);
         if (
           all.some(
@@ -851,7 +971,6 @@ export class ResearchService {
           run_number: runNumber,
           output_directory: output,
           candidate_commit: candidate.commit,
-          code_hash: candidate.code_hash,
           command,
           status: "starting",
           created_at: Date.now(),
@@ -939,9 +1058,11 @@ export class ResearchService {
       );
     if (exitCode === 0 && !error) {
       try {
-        const c = await this.candidate(worker.worker_id);
-        if (c.code_hash !== evaluation.code_hash)
-          fail("Code changed during execution");
+        const c = await this.candidate(worker.worker_id, "execution");
+        if (c.commit !== evaluation.candidate_commit)
+          fail(
+            "Worker HEAD changed during execution. Keep the approved commit unchanged until the experiment has finished validation; commit artifacts only after the final tool result.",
+          );
         let raw: string;
         try {
           raw = await readFile(
@@ -1061,7 +1182,7 @@ export class ResearchService {
     // Implementation, result.json and run evidence must already be committed
     // and valid before anything is written: a rejected result leaves the
     // branch untouched.
-    const candidate = await this.candidate(workerId);
+    const candidate = await this.candidate(workerId, "completion");
     const resultFile = await committedRecord(
       researchTask(this.research()),
       w,
@@ -1079,6 +1200,7 @@ export class ResearchService {
       candidate,
       evaluations,
     );
+    await validateLfsIntegrity(w.worktree_path, candidate.commit);
     const evidenceFingerprint = hash(JSON.stringify(evaluations));
     // Only now write the report into the Worker's own record directory and
     // commit it on top of the validated commit.
@@ -1122,7 +1244,7 @@ export class ResearchService {
         { cause: error },
       );
     }
-    const final = await this.candidate(workerId);
+    const final = await this.candidate(workerId, "completion");
     const report = await committedRecord(
       researchTask(this.research()),
       w,
@@ -1131,6 +1253,7 @@ export class ResearchService {
     const changed = (
       await git(w.worktree_path, [
         "diff",
+        "--no-renames",
         "--name-only",
         "-z",
         candidate.commit,
@@ -1140,11 +1263,7 @@ export class ResearchService {
     )
       .split("\0")
       .filter(Boolean);
-    if (
-      report.commit !== final.commit ||
-      final.code_hash !== candidate.code_hash ||
-      changed.some((p) => p !== reportPath)
-    )
+    if (report.commit !== final.commit || changed.some((p) => p !== reportPath))
       fail(
         "Worker HEAD changed while recording the report. Finish concurrent edits/commits, then retry complete_worker() against a stable HEAD.",
       );

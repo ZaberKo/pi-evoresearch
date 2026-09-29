@@ -325,16 +325,29 @@ for (const objectiveCount of [2, 3]) {
       finished_at: Date.now(),
       last_error: null,
       review_id: "review-first",
+      run_boundary: 0,
+      reviewer_id: "reviewer-test",
+      decision: "approved" as const,
       research_id: research.research_id,
       worker_id: ids[0]!,
       candidate_commit: research.baseline.commit,
-      code_hash: "hash",
+
       feedback: "Proposal implemented correctly",
       session: reviewSession.session,
       created_at: Date.now(),
     };
     store.mutate(research.research_id, "review_changed", (m) =>
       store.saveReview(m, review),
+    );
+    store.mutate(research.research_id, "review_changed", (m) =>
+      store.saveReview(m, {
+        ...review,
+        review_id: "review-second",
+        candidate_commit: "b".repeat(40),
+        decision: "changes_requested",
+        feedback: "Please revise the new implementation",
+        created_at: review.created_at + 1,
+      }),
     );
     for (const [target, session] of [
       ["researcher", researcherSession],
@@ -361,7 +374,7 @@ for (const objectiveCount of [2, 3]) {
         run_number: run,
         output_directory: join(root, "run-" + run),
         candidate_commit: research.baseline.commit,
-        code_hash: "hash",
+
         command: "python model.py",
         status: "succeeded",
         created_at: Date.now(),
@@ -945,9 +958,50 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         page.getByText("REVIEWER RETAINED MESSAGE", { exact: true }),
       ).toBeVisible();
+      await expect(page.locator(".review-round-details")).toContainText(
+        "bbbbbbbbbbbb",
+      );
+      await expect(page.locator(".review-round-details")).toContainText(
+        "Changes requested",
+      );
+      await expect(
+        page.getByLabel("Review round", { exact: true }).locator("option"),
+      ).toHaveCount(3);
+      await expect(
+        page.getByRole("heading", {
+          name: "Reviewer · reviewer-test",
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(page.locator(".review-worker-link")).toHaveText(
+        ids[0] + " ↗",
+      );
+      await page.locator(".agent-context-drawer .review > summary").click();
+      await page.screenshot({
+        path: `/tmp/evoresearch-reviewer-${objectiveCount}-desktop.png`,
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(
+        await page
+          .locator(".agent-context-drawer")
+          .evaluate((el) => el.scrollWidth <= el.clientWidth),
+      ).toBe(true);
+      await page.screenshot({
+        path: `/tmp/evoresearch-reviewer-${objectiveCount}-mobile.png`,
+      });
+      await page.setViewportSize({ width: 1440, height: 1000 });
       await page
-        .getByLabel("Review session", { exact: true })
+        .getByLabel("Review round", { exact: true })
         .selectOption("review:review-first");
+      await expect(
+        page.locator(".agent-context-drawer .review"),
+      ).not.toHaveAttribute("open");
+      await expect(page.locator(".review-round-details")).toContainText(
+        research.baseline.commit.slice(0, 12),
+      );
+      await expect(page.locator(".review-round-details")).toContainText(
+        "Approved",
+      );
       await page
         .getByRole("button", { name: "Full History", exact: true })
         .click();
@@ -995,9 +1049,9 @@ for (const objectiveCount of [2, 3]) {
         page.getByRole("heading", { name: "Implementation reviews" }),
       ).toBeVisible();
       await page
+        .locator("details.review")
+        .filter({ hasText: "Reviewer reviewer-test · approved" })
         .locator("summary")
-        .filter({ hasText: "Worker " + ids[0] })
-        .filter({ hasNotText: "run-" })
         .click();
       await page
         .getByRole("button", {

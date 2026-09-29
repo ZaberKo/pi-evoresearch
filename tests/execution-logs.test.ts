@@ -135,7 +135,7 @@ function evaluation(s: Research, w: Worker, evaluationId: string): Evaluation {
     run_number: 1,
     output_directory: join(w.worktree_path, experimentRelativePath(w), "run-1"),
     candidate_commit: s.baseline.commit,
-    code_hash: "code",
+
     command: "node src/model.js",
     status: "starting",
     created_at: Date.now(),

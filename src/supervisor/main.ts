@@ -61,7 +61,6 @@ export interface Runtime {
   error?: string;
   session?: SessionRef;
   candidate_commit?: string;
-  code_hash?: string;
   result?: unknown;
 }
 const PENDING = Symbol("pending");
@@ -176,7 +175,7 @@ export class Supervisor {
     role: Role,
     workerId?: string,
     requestId?: string,
-    reviewCandidate?: { commit: string; code_hash: string },
+    reviewCandidate?: { commit: string },
   ) {
     this.requireOpen();
     const target =
@@ -210,7 +209,6 @@ export class Supervisor {
       ...(role === "reviewer"
         ? {
             candidate_commit: reviewCandidate!.commit,
-            code_hash: reviewCandidate!.code_hash,
           }
         : {}),
     };
@@ -460,8 +458,7 @@ export class Supervisor {
               review.status === "completed" &&
               review.review_id === runtime.request_id &&
               review.session?.session_id === runtime.session!.session_id &&
-              review.candidate_commit === runtime.candidate_commit &&
-              review.code_hash === runtime.code_hash,
+              review.candidate_commit === runtime.candidate_commit,
           )
       : undefined;
     if (accepted) {
@@ -735,7 +732,7 @@ export class Supervisor {
             );
           return PENDING;
         }
-        const candidate = await this.service.candidate(workerId!, true);
+        const candidate = await this.service.candidate(workerId!);
         // Another request may have claimed this Worker while candidate files were read.
         if (
           this.runtimes().some(
@@ -749,7 +746,33 @@ export class Supervisor {
             "Review already pending for this Worker. Wait for the existing request_review() call to return its feedback before requesting another review.",
           );
         this.forActor(actor);
-        this.service.startReview(workerId!, candidate, requestId);
+        const reuseId = a.reviewer_id === "null" ? null : a.reviewer_id;
+        if (reuseId != null && (typeof reuseId !== "string" || !reuseId.trim()))
+          fail("reviewer_id must be a Reviewer ID or null");
+        const earlier =
+          reuseId == null
+            ? undefined
+            : this.store
+                .reviews(this.researchId, workerId)
+                .findLast((r) => r.reviewer_id === reuseId);
+        if (
+          reuseId != null &&
+          (!earlier || earlier.status === "running" || !earlier.session)
+        )
+          fail(
+            "reviewer_id must identify an idle saved Reviewer belonging to this Worker",
+          );
+        // The prior round may already have returned its result while its native
+        // session is still disposing. Never open the same JSONL with two writers.
+        const priorRuntime =
+          earlier && this.runtime("review:" + earlier.review_id);
+        if (priorRuntime && this.roles.has(priorRuntime.nonce)) return PENDING;
+        this.service.startReview(
+          workerId!,
+          candidate,
+          requestId,
+          reuseId ?? id(),
+        );
         try {
           await this.launch("reviewer", workerId, requestId, candidate);
         } catch (error) {
@@ -786,7 +809,6 @@ export class Supervisor {
           {
             ...result,
             candidate_commit: binding.runtime.candidate_commit!,
-            code_hash: binding.runtime.code_hash!,
             session: a.session,
           },
           requestId,

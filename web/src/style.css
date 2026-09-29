@@ -454,15 +454,39 @@ main {
   border-radius: 3px;
   margin-left: auto;
 }
-.collapse {
-  position: absolute;
-  left: 15px;
-  bottom: -17px;
-  background: #1d2d25;
-  font-size: 8px;
-  padding: 3px 7px;
-  border-radius: 10px;
-  color: #aacbb8;
+.branch-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  flex-shrink: 0;
+  margin-left: auto;
+  min-width: 32px;
+  min-height: 24px;
+  padding: 3px 6px;
+  border: 1px solid #3b514966;
+  border-radius: 6px;
+  background: #22352c;
+  color: #b1cbbb;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.branch-toggle[aria-expanded="false"] {
+  color: var(--mint);
+  border-color: #70e5bb66;
+}
+.branch-toggle svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.branch-toggle:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
 }
 .react-flow__handle {
   background: #638370;
@@ -1953,13 +1977,17 @@ textarea:focus-visible,
 .review-session-picker {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px 16px;
   flex-wrap: wrap;
-  margin: 16px 0;
+  margin: 0 0 16px;
+  font-size: 12px;
+  color: var(--muted);
 }
 .review-session-picker select {
   min-width: 0;
   max-width: 100%;
+  flex: 1 1 220px;
+  font-size: 12px;
 }
 .composer :disabled {
   opacity: 0.5;
@@ -2125,4 +2153,58 @@ textarea:focus-visible,
   margin-top: 10px;
   user-select: text;
   overflow-wrap: anywhere;
+}
+
+.review-round-panel {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-bottom: 16px;
+  background: #14201c;
+}
+.review-round-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 14px;
+  margin: 0;
+  font-size: 13px;
+}
+.review-round-panel .review {
+  margin: 16px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.review-round-panel .review > .markdown-document {
+  max-height: 32vh;
+  overflow: auto;
+}
+.review-round-panel .review-worker-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mint);
+  font: inherit;
+}
+.review-round-panel .review-worker-link:hover {
+  text-decoration: underline;
+}
+.review-error {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: #eabf83;
+}
+.review-round-details .review-changes-requested {
+  color: #eabf83;
+}
+.review-round-details dt {
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.review-round-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.review-round-details .review-approved {
+  color: var(--mint);
 }

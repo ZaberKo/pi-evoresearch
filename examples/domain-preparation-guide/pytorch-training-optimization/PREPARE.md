@@ -13,12 +13,12 @@ Prepare an existing Python/PyTorch training project so that research can improve
 
 Separate what candidates change (model construction, data transforms, training code and hyperparameters) from what stays fixed (dataset splits, scoring, the timing workload, metric writing) so that a candidate cannot alter its own scorer. Reuse the project's components; the typical stages are build data, build model, train and return the checkpoint selected by the existing validation rule, build a predictor from that checkpoint, score it on the fixed evaluation set, time it, write `metrics.json`. Keep the fixed side free of hard-coded shapes so architecture and input changes pass through it, and support evaluating a saved checkpoint without retraining.
 
-Write the launch as a shell script beside the evaluator, holding the environment and the command with literal values. Before each formal run the Worker fills in the idle device and the output directory, commits, and runs the script as the formal command, so every run's launch is on record:
+Write and commit a launch script beside the evaluator that preserves fixed settings and accepts device and output directory as arguments. The Worker passes the assigned device and allocated run directory in each recorded formal command, without editing or committing the launcher between repetitions:
 
 ```sh
-export CUDA_VISIBLE_DEVICES=1
+export CUDA_VISIBLE_DEVICES="$1"
 export OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 OPENBLAS_NUM_THREADS=8
-python evoresearch_eval.py --output-dir evo-<worker-id>/run-3
+python evoresearch_eval.py --output-dir "$2"
 ```
 
 The output directory `--output-dir` receives everything the run produces: `metrics.json`, logs, the selected checkpoint, the raw latency samples.

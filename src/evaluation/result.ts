@@ -1,4 +1,4 @@
-import { experimentRelativePath } from "../worker-paths.js";
+import { experimentRelativePath, runEvidencePaths } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import type {
   Worker,
   TaskSpec,
 } from "../protocol/index.js";
-import { git, readAt, safePath } from "../git.js";
+import { git, onlyEvidenceChanges, readAt, safePath } from "../git.js";
 import { fail } from "../util.js";
 import { validateMeasurement } from "../task/spec.js";
 import { readMetrics, validateMetricValues } from "./metrics.js";
@@ -54,7 +54,7 @@ export async function validateResult(
   raw: string,
   research: Research,
   worker: Worker,
-  candidate: { commit: string; code_hash: string },
+  candidate: { commit: string },
   evaluations: Evaluation[],
 ): Promise<WorkerResult> {
   const data = parseResult(raw, researchTask(research));
@@ -66,47 +66,33 @@ export async function validateResult(
     fail("Finish or resolve all executions before completing this Worker");
 
   const runs = [...evaluations].sort((a, b) => a.run_number - b.run_number);
-  // Even reverting to an earlier hash must not resurrect measurements from before
-  // a different implementation was run. Git also catches intervening
-  // committed edits when no experiment was run on them.
+  // The last attempted version is authoritative, even if its run failed.
+  const measuredCommit = runs.at(-1)?.candidate_commit;
   const boundary = runs.findLastIndex(
-    (e) => e.code_hash !== candidate.code_hash,
+    (e) => e.candidate_commit !== measuredCommit,
   );
-  const eligible: Evaluation[] = [];
-  const revisions = new Map<string, boolean>();
-  for (const e of runs.slice(boundary + 1)) {
-    if (e.status !== "succeeded" || !e.metrics || e.exit_code !== 0 || e.error)
-      continue;
-    let unchanged = revisions.get(e.candidate_commit);
-    if (unchanged === undefined) {
-      try {
-        await git(worker.worktree_path, [
-          "merge-base",
-          "--is-ancestor",
-          e.candidate_commit,
-          candidate.commit,
-        ]);
-      } catch (error) {
-        // A rewritten/discarded revision cannot supply final-branch evidence,
-        // but must not prevent later successful runs from being accepted.
-        if ((error as { code?: unknown }).code !== 1) throw error;
-        revisions.set(e.candidate_commit, false);
-        continue;
-      }
-      unchanged = !(
-        await git(worker.worktree_path, [
-          "log",
-          "--format=%H",
-          e.candidate_commit + ".." + candidate.commit,
-          "--",
-          ".",
-          ":(exclude)" + experimentRelativePath(worker) + "/**",
-        ])
-      ).trim();
-      revisions.set(e.candidate_commit, unchanged);
-    }
-    if (unchanged) eligible.push(e);
-  }
+  const eligible =
+    measuredCommit &&
+    (await onlyEvidenceChanges(
+      worker,
+      measuredCommit,
+      candidate.commit,
+      runEvidencePaths(
+        worker,
+        runs.filter((run) => run.candidate_commit === measuredCommit),
+      ),
+    ))
+      ? runs
+          .slice(boundary + 1)
+          .filter(
+            (e) =>
+              e.candidate_commit === measuredCommit &&
+              e.status === "succeeded" &&
+              e.metrics &&
+              e.exit_code === 0 &&
+              !e.error,
+          )
+      : [];
   if (!eligible.length)
     fail(
       "No successful runs of the final implementation on the current branch history. Run the final code with background_bash({command, evaluation: true}); after success regenerate result.json and add an evidence commit without rewriting the measured implementation commit.",
@@ -165,11 +151,38 @@ export async function validateResult(
           " differs from its recorded measurement. Restore the original metrics, commit the file, then retry complete_worker().",
       );
   }
-  return aggregateResult(
+  const result = aggregateResult(
     data,
     researchTask(research),
     eligible.map((e) => ({ number: e.run_number, metrics: e.metrics! })),
   );
+  // Logs are framework-owned evidence, including successful older versions.
+  // Inspect Git object types without loading potentially huge log contents or
+  // comparing checkout bytes with LFS pointers / line-ending conversions.
+  const logDirectories = runEvidencePaths(
+    worker,
+    runs.filter((run) => run.status === "succeeded"),
+  );
+  for (const directory of logDirectories) {
+    const path = directory + "/execution.log";
+    let type = "";
+    try {
+      type = await git(worker.worktree_path, [
+        "cat-file",
+        "-t",
+        candidate.commit + ":" + path,
+      ]);
+    } catch {
+      // The actionable error below also covers a missing committed file.
+    }
+    if (type.trim() !== "blob")
+      fail(
+        "Commit " +
+          path +
+          " before complete_worker(). Preserve the runtime's execution.log for every successful run, including earlier versions; restore the original log instead of replacing it with a placeholder.",
+      );
+  }
+  return result;
 }
 
 export function parseResult(raw: string, task: TaskSpec): WorkerResult {

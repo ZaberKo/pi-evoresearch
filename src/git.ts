@@ -1,5 +1,7 @@
-import { experimentRelativePath } from "./worker-paths.js";
-import { createHash } from "node:crypto";
+import {
+  experimentRelativePath,
+  isResearchRecordPath,
+} from "./worker-paths.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
@@ -13,7 +15,7 @@ import {
 import ignore from "ignore";
 import { dirname, join, resolve, relative, sep } from "node:path";
 import type { Worker, TaskSpec } from "./protocol/index.js";
-import { hash, inside, fail } from "./util.js";
+import { inside, fail } from "./util.js";
 const exec = promisify(execFile);
 export async function git(cwd: string, args: string[]): Promise<string> {
   return (
@@ -120,10 +122,67 @@ export async function readAt(
 export async function head(cwd: string): Promise<string> {
   return (await git(cwd, ["rev-parse", "HEAD"])).trim();
 }
+/** Exact allocated directories; callers select the review boundary and phase. */
+export function isRunEvidence(
+  path: string,
+  directories: readonly string[],
+): boolean {
+  return directories.some((directory) => path.startsWith(directory + "/"));
+}
+
+/** Inspect every intervening commit: an edit followed by a revert is still an edit. */
+export async function onlyEvidenceChanges(
+  w: Worker,
+  from: string,
+  to: string,
+  runDirectories: readonly string[],
+): Promise<boolean> {
+  try {
+    await git(w.worktree_path, ["merge-base", "--is-ancestor", from, to]);
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1) return false;
+    throw error;
+  }
+  const range = from + ".." + to;
+  // A merge can conceal changes along a side branch; finalization is linear.
+  if (
+    (await git(w.worktree_path, ["rev-list", "--min-parents=2", range])).trim()
+  )
+    return false;
+  // Empty pretty format plus -z emits only NUL-terminated paths from each
+  // commit. Unlike an endpoint diff, this retains edits followed by reverts.
+  // One history walk avoids launching a diff process for every evidence commit.
+  const changed = (
+    await git(w.worktree_path, [
+      "log",
+      "--format=",
+      "--name-only",
+      "--no-renames",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-show-signature",
+      "--no-color",
+      "--ignore-submodules=none",
+      "-z",
+      range,
+      "--",
+    ])
+  )
+    .split("\0")
+    .filter(Boolean);
+  const records = experimentRelativePath(w);
+  return changed.every(
+    (path) =>
+      path === records + "/result.json" ||
+      path === records + "/report.md" ||
+      isRunEvidence(path, runDirectories),
+  );
+}
+
 export async function validateCandidate(
   w: Worker,
-  allowUncommitted = false,
-): Promise<{ commit: string; code_hash: string }> {
+  writableRuns: readonly string[] = [],
+): Promise<{ commit: string }> {
   const branch = (
     await git(w.worktree_path, ["symbolic-ref", "--quiet", "HEAD"]).catch(
       (error: { code?: string | number }) => {
@@ -174,7 +233,7 @@ export async function validateCandidate(
         "--name-only",
         "-z",
         w.parent_commit,
-        ...(allowUncommitted ? [] : [commit]),
+        commit,
         "--",
       ])
     )
@@ -184,10 +243,7 @@ export async function validateCandidate(
   const records = experimentRelativePath(w) + "/";
   for (const p of changed) {
     if (p.startsWith(".evoresearch/")) fail("Research state cannot be edited");
-    if (
-      /^evo-(?:[a-z0-9]{12}|baseline-[0-9a-f]{7})\//.test(p) &&
-      !p.startsWith(records)
-    )
+    if (isResearchRecordPath(p) && !p.startsWith(records))
       fail("Ancestor records are immutable: " + p);
     try {
       await safePath(w.worktree_path, p);
@@ -200,6 +256,12 @@ export async function validateCandidate(
     .filter(Boolean);
   for (const entry of tree) {
     const filename = entry.slice(entry.indexOf("\t") + 1);
+    if (filename.startsWith(records) && entry.startsWith("120000 "))
+      fail(
+        "Worker evidence must not be a symlink: " +
+          filename +
+          ". Save the actual artifact inside its run directory and commit its contents (use Git LFS for large files).",
+      );
     if (entry.startsWith("160000 ") && changed.has(filename))
       fail(
         "Changed submodules require an explicit supported evaluation adapter: " +
@@ -207,7 +269,14 @@ export async function validateCandidate(
       );
   }
   const dirty = (
-    await git(w.worktree_path, ["diff", "--name-only", "-z", "HEAD", "--"])
+    await git(w.worktree_path, [
+      "diff",
+      "--no-renames",
+      "--name-only",
+      "-z",
+      "HEAD",
+      "--",
+    ])
   )
     .split("\0")
     .filter(Boolean);
@@ -222,107 +291,56 @@ export async function validateCandidate(
   )
     .split("\0")
     .filter(Boolean);
-  for (const p of [...dirty, ...untracked]) {
-    if (
-      !allowUncommitted &&
-      (!p.startsWith(records) || p === records + "assignment.md")
-    )
-      fail("Commit implementation before execution: " + p);
+  // Evidence must be saved even if a project ignore rule accidentally matches it.
+  const untrackedEvidence = (
+    await git(w.worktree_path, ["ls-files", "--others", "-z", "--", records])
+  )
+    .split("\0")
+    .filter(Boolean);
+  const pending = [...new Set([...dirty, ...untracked, ...untrackedEvidence])];
+  const forbidden = pending.filter(
+    (path) => !isRunEvidence(path, writableRuns),
+  );
+  for (const p of pending) {
+    if (p.startsWith(records)) {
+      try {
+        if ((await lstat(resolve(w.worktree_path, p))).isSymbolicLink())
+          fail(
+            "Worker evidence must not be a symlink: " +
+              p +
+              ". Save the actual artifact inside its run directory and commit its contents (use Git LFS for large files).",
+          );
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
     if (p.startsWith(".evoresearch/")) fail("Research state cannot be edited");
-    if (
-      /^evo-(?:[a-z0-9]{12}|baseline-[0-9a-f]{7})\//.test(p) &&
-      !p.startsWith(records)
-    )
+    if (isResearchRecordPath(p) && !p.startsWith(records))
       fail("Ancestor records are immutable: " + p);
+
     try {
       await safePath(w.worktree_path, p);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     }
   }
-  const entries = new Map(
-    tree.map((entry) => {
-      const tab = entry.indexOf("\t");
-      return [entry.slice(tab + 1), entry.slice(0, tab)];
-    }),
-  );
-  // Hash actual files even if Git's index hides edits via assume-unchanged.
-  // The same Git blob identities make pre-commit review equal post-commit execution.
+  if (forbidden.length)
+    fail(
+      "Commit implementation and existing evidence before review/completion; during an experiment only allocated runs after the review boundary may change. Unexpected uncommitted files:\n" +
+        forbidden.map((path) => "- " + JSON.stringify(path)).join("\n") +
+        "\nRestore protected records. Commit intended changes before retrying; any new commit requires request_review() approval before another formal experiment.",
+    );
+  // Git deliberately hides these paths from ordinary status/diff checks. Reject
+  // the flags rather than implement another filesystem/content hashing scheme.
   const hidden = (await git(w.worktree_path, ["ls-files", "-v", "-z"]))
     .split("\0")
-    .filter((line) => /^[a-zS] /.test(line))
-    .map((line) => line.slice(2));
-  const paths = new Set([...dirty, ...untracked, ...hidden]);
-  for (const p of entries.keys()) if (p.startsWith(records)) entries.delete(p);
-  for (const p of paths) {
-    if (p.startsWith(records)) {
-      entries.delete(p);
-      continue;
-    }
-    const committed = entries.get(p);
-    let info;
-    try {
-      info = await lstat(join(w.worktree_path, p));
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-      if (!allowUncommitted)
-        fail("Commit implementation before execution: " + p);
-      if (/^evo-(?:[a-z0-9]{12}|baseline-[0-9a-f]{7})\//.test(p))
-        fail("Ancestor records are immutable: " + p);
-      entries.delete(p);
-      continue;
-    }
-    if (committed?.startsWith("160000 ")) {
-      const changes = (
-        await git(w.worktree_path, [
-          "--literal-pathspecs",
-          "diff",
-          "HEAD",
-          "--",
-          p,
-        ])
-      ).trim();
-      if (changes)
-        fail(
-          "Changed submodules require an explicit supported evaluation adapter: " +
-            p,
-        );
-      continue;
-    }
-    if (!info.isFile() && !info.isSymbolicLink())
-      fail("Unsupported implementation file: " + p);
-    await safePath(w.worktree_path, p);
-    const mode = info.isSymbolicLink()
-      ? "120000"
-      : process.platform === "win32"
-        ? (committed?.slice(0, 6) ?? "100644")
-        : info.mode & 0o111
-          ? "100755"
-          : "100644";
-    const blob = info.isSymbolicLink()
-      ? undefined
-      : (
-          await git(w.worktree_path, ["hash-object", "--path=" + p, "--", p])
-        ).trim();
-    const link = info.isSymbolicLink()
-      ? await readlink(join(w.worktree_path, p))
-      : undefined;
-    const oid =
-      blob ??
-      createHash(commit.length === 64 ? "sha256" : "sha1")
-        .update("blob " + Buffer.byteLength(link!) + "\0" + link)
-        .digest("hex");
-    const entry = mode + " blob " + oid;
-    if (entry !== committed) {
-      if (!allowUncommitted)
-        fail("Commit implementation before execution: " + p);
-      if (/^evo-(?:[a-z0-9]{12}|baseline-[0-9a-f]{7})\//.test(p))
-        fail("Ancestor records are immutable: " + p);
-    }
-    entries.set(p, entry);
-  }
-  const fingerprint = [...entries].map(([p, entry]) => entry + "\t" + p).sort();
-  return { commit, code_hash: hash(fingerprint.join("\0")) };
+    .filter((line) => /^[a-zS] /.test(line));
+  if (hidden.length)
+    fail(
+      "Clear assume-unchanged/skip-worktree flags before review or execution: " +
+        hidden.map((line) => line.slice(2)).join(", "),
+    );
+  return { commit };
 }
 export async function committedRecord(
   task: TaskSpec,
@@ -339,7 +357,7 @@ export async function committedRecord(
     fail(
       "Cannot read committed " +
         path +
-        ". Create it in this Worker's worktree, add and commit it, then retry complete_worker(). Details: " +
+        ". Create it in this Worker's worktree, add and commit it, then retry the requested operation. Details: " +
         (error instanceof Error ? error.message : String(error)),
     );
   }
@@ -358,7 +376,7 @@ export async function committedRecord(
     fail(
       "Commit " +
         path +
-        " before completion: its current contents differ from HEAD. Add and commit the repaired file, then retry complete_worker().",
+        " before continuing: its current contents differ from HEAD. Add and commit the repaired file, then retry the requested operation.",
     );
   return { commit, text };
 }

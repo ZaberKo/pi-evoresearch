@@ -1,5 +1,8 @@
 import { stopOwnedResearch } from "../src/supervisor/embedded.js";
-import { openHistoryViewer } from "../src/server/history-viewer.js";
+import {
+  openHistoryViewer,
+  projectResearches,
+} from "../src/server/history-viewer.js";
 import { resolve } from "node:path";
 import { researchFixtureDocuments } from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
@@ -30,6 +33,7 @@ vi.mock("../src/supervisor/embedded.js", async (original) => ({
 vi.mock("../src/server/history-viewer.js", async (original) => ({
   ...(await original<typeof import("../src/server/history-viewer.js")>()),
   openHistoryViewer: vi.fn(),
+  projectResearches: vi.fn(),
 }));
 vi.mock("../src/client.js", async (original) => ({
   ...(await original<typeof client>()),
@@ -376,10 +380,12 @@ it("returns file-based current detail while keeping review history in the databa
           finished_at: Date.now(),
           last_error: null,
           review_id: "review-" + i,
+          run_boundary: 0,
+          reviewer_id: "reviewer-test",
+          decision: "approved" as const,
           research_id: research.research_id,
           worker_id: "worker",
           candidate_commit: "a".repeat(40),
-          code_hash: "code",
 
           feedback: "Repair " + i,
           session: null,
@@ -603,7 +609,7 @@ it("keeps the started research selected across reload, then selects its read-onl
   );
   await registered.handler("pause", ctx);
   expect(ctx.ui.notify).toHaveBeenLastCalledWith(
-    expect.stringContaining("This research is stopped"),
+    expect.stringContaining("This viewer is read only"),
     "error",
   );
 });
@@ -641,4 +647,69 @@ it("exposes configuration as read-only and rejects reload without dispatching an
   } finally {
     await registered.handler("stop", ctx);
   }
+});
+
+it.each(["view", "dashboard"])(
+  "selects current-project research for %s without starting or taking control",
+  async (action) => {
+    const older = { ...fixture.research, research_id: "older", created_at: 1 };
+    vi.mocked(projectResearches).mockResolvedValue([fixture.research, older]);
+    vi.mocked(client.snapshot).mockResolvedValue(fixture);
+    let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+    const exec = vi.fn(async () => ({ code: 0 }));
+    host({
+      registerTool() {},
+      on: vi.fn(),
+      exec,
+      registerCommand: (_name: string, command: typeof registered) => {
+        registered = command;
+      },
+    } as unknown as ExtensionAPI);
+    const ctx = {
+      cwd: "/project",
+      hasUI: true,
+      ui: {
+        notify: vi.fn(),
+        setWidget: vi.fn(),
+        setStatus: vi.fn(),
+        custom: vi.fn(),
+        select: vi.fn(async (_title: string, options: string[]) => options[1]),
+      },
+    } as unknown as ExtensionCommandContext;
+    await registered.handler(action, ctx);
+    expect(projectResearches).toHaveBeenCalledWith(
+      client.statePath(),
+      "/project",
+    );
+    expect(openHistoryViewer).toHaveBeenCalledWith(client.statePath(), "older");
+    expect(client.startResearch).not.toHaveBeenCalled();
+    expect(client.loadResearch).not.toHaveBeenCalled();
+    if (action === "view") expect(ctx.ui.custom).toHaveBeenCalled();
+    // Selecting an actively running research still gives this Pi no write access.
+    await registered.handler("pause", ctx);
+    expect(client.command).not.toHaveBeenCalled();
+  },
+);
+
+it("cancels the research picker without opening a viewer", async () => {
+  vi.mocked(projectResearches).mockResolvedValue([
+    fixture.research,
+    { ...fixture.research, research_id: "other" },
+  ]);
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  host({
+    registerTool() {},
+    on: vi.fn(),
+    registerCommand: (_name: string, command: typeof registered) => {
+      registered = command;
+    },
+  } as unknown as ExtensionAPI);
+  const ctx = {
+    cwd: "/project",
+    hasUI: true,
+    ui: { notify: vi.fn(), select: vi.fn(async () => undefined) },
+  } as unknown as ExtensionCommandContext;
+  await registered.handler("dashboard", ctx);
+  expect(openHistoryViewer).not.toHaveBeenCalled();
+  expect(ctx.ui.notify).not.toHaveBeenCalled();
 });

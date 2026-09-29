@@ -9,61 +9,6 @@ const exec = promisify(execFile);
 export interface Tooling {
   git: string;
   git_lfs: string;
-  /** Direct LFS patterns at the prepared commit, retaining Git's C-style quoting. */
-  lfs_patterns: string[];
-}
-
-/** Read direct declarations, not glob matches or macro expansion. Preserve the
- * original spelling so quoted whitespace and octal-escaped paths stay intact.
- * Git permits attributes immediately after a closing pattern quote.
- */
-function lfsPatterns(attributes: string): string[] {
-  const escapes: Record<string, string> = {
-    a: "\x07",
-    b: "\b",
-    f: "\f",
-    n: "\n",
-    r: "\r",
-    t: "\t",
-    v: "\v",
-    '"': '"',
-    "\\": "\\",
-  };
-  return attributes
-    .replace(/^\uFEFF/, "")
-    .split("\n")
-    .flatMap((source) => {
-      const line = source.trim();
-      if (!line || line.startsWith("#")) return [];
-      const pattern = line.match(
-        /^"(?:[^"\\]|\\(?:["\\abfnrtv]|[0-3][0-7]{2}))*"|^[^\s"]\S*/,
-      )?.[0];
-      if (!pattern) return [];
-      const decoded = pattern.startsWith('"')
-        ? pattern
-            .slice(1, -1)
-            .replace(/\\([0-3][0-7]{2}|.)/g, (_, escape: string) =>
-              escape.length === 3
-                ? String.fromCharCode(Number.parseInt(escape, 8))
-                : escapes[escape]!,
-            )
-        : pattern;
-      if (!decoded || decoded.startsWith("!") || decoded.startsWith("[attr]"))
-        return [];
-      const attrs = line.slice(pattern.length).trim().split(/\s+/);
-      // Git ignores a whole line containing an invalid attribute name; an inline
-      // '# comment' is therefore not a comment and cannot prove an LFS rule.
-      if (
-        attrs.some(
-          (attr) => !/^[-!]?[A-Za-z0-9_.][A-Za-z0-9_.-]*(?:=.*)?$/.test(attr),
-        )
-      )
-        return [];
-      return attrs.findLast((attr) => /^[-!]?filter(?:=|$)/.test(attr)) ===
-        "filter=lfs"
-        ? [pattern]
-        : [];
-    });
 }
 
 async function output(command: string, args: string[]): Promise<string | null> {
@@ -100,19 +45,7 @@ export async function checkTooling(
         repo +
         ". Run `git lfs install` (or `git lfs install --local` inside the repository) so that tracked artifacts are stored through LFS in every worktree.",
     );
-  let attributes = "";
-  try {
-    attributes = await readAt(repo, commit, ".gitattributes");
-  } catch {
-    // No .gitattributes at the prepared commit; reported below.
-  }
-  const patterns = lfsPatterns(attributes);
-  if (!patterns.length)
-    fail(
-      "No Git LFS patterns are committed in .gitattributes at " +
-        commit.slice(0, 7) +
-        ". Declare the large experiment artifacts (checkpoints, samples, traces) with `git lfs track '<pattern>'` and commit .gitattributes with the baseline.",
-    );
+  await validateLfsIntegrity(repo, commit);
   let gitignore = "";
   try {
     const entry = await runGit(repo, ["ls-tree", commit, "--", ".gitignore"]);
@@ -128,5 +61,31 @@ export async function checkTooling(
         commit.slice(0, 7) +
         " does not ignore /.evoresearch/. Add that pattern so research state stays out of Git, and commit .gitignore with the baseline.",
     );
-  return { git, git_lfs: lfs, lfs_patterns: patterns };
+  return { git, git_lfs: lfs };
+}
+
+/** Validate committed pointers and their actual local contents through Git LFS. */
+export async function validateLfsIntegrity(
+  repo: string,
+  commit: string,
+): Promise<void> {
+  try {
+    // Every referenced local object is required, even if fetch filters exclude it.
+    await runGit(repo, [
+      "-c",
+      "lfs.fetchexclude=",
+      "lfs",
+      "fsck",
+      "--pointers",
+      "--objects",
+      commit,
+    ]);
+  } catch (error) {
+    fail(
+      "Git LFS integrity validation failed at " +
+        commit.slice(0, 7) +
+        ". Committed LFS pointers must be valid and their contents must exist intact in local LFS storage. Restore missing or damaged objects from the original files; correct any attribute/pointer errors and commit the repaired files. Details: " +
+        String(error),
+    );
+  }
 }

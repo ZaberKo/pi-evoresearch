@@ -142,6 +142,8 @@ describe("Pi host integration", () => {
           finished_at: Date.now(),
           last_error: null,
           review_id: "review",
+          reviewer_id: "reviewer-test",
+          decision: "approved" as const,
           worker_id: "worker",
           feedback: "Checked implementation",
         },

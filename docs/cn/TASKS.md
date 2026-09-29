@@ -112,10 +112,10 @@ baseline 使用相同的结果格式与算术规则，不过它在研究启动�
 
 ## 正式实验的文件交接
 
-Worker 通过 `background_bash({command, evaluation: true})` 声明正式实验。返回时可能仍是排队或执行中，需等待最终结果；具体见 [后台 Shell 任务](BACKGROUND.md)。框架根据 SQLite 分配下一个 `run-n`，在执行 command 前创建输出目录；评估脚本接收这个已存在的目录，并把 `metrics.json` 写进去。失败运行保留编号。
+Worker 通过 `background_bash({command, evaluation: true})` 声明正式实验。返回时可能仍是排队或执行中，需等待最终结果；具体见 [后台 Shell 任务](BACKGROUND.md)。框架根据 SQLite 分配下一个 `run-<n>/`，在执行 command 前创建输出目录；评估脚本接收这个已存在的目录，并把 `metrics.json` 写进去。失败运行保留编号。
 
 框架不根据命令字符串猜测是否为实验，也不自动发现或预约 GPU。设备、线程、固定输入和 setup 由任务及 assignment 约定，Worker 在命令中落实。具体参数和失败处理见[工具参考](TOOLS.md)。
 
 重要运行产物和测量应随 Git 留档，大文件使用 Git LFS。任务正文还应说明需要保留哪些证据、如何复现、哪些外部输入可以通过固定路径或 setup 获得。文件布局见[存储与恢复](STORAGE.md)。
 
-启动检查确认 Git/LFS 可用、LFS clean filter 已配置，并检查根目录已提交的 `.gitattributes` 中存在直接 `filter=lfs` 规则。注释和属性宏定义本身不算路径规则，此检查不展开宏；带引号的路径模式保留完整拼写。检查不证明每个产物都匹配 LFS 规则，准备阶段仍应核对实际文件的 Git 属性和归档结果。
+启动检查确认 Git/LFS 可用、LFS clean filter 已配置，并通过 Git LFS 原生 `fsck --pointers --objects` 校验提交中的指针和本地 LFS 对象内容，遵循 Git 的属性宏、嵌套规则和覆盖语义，不再自行解析 `.gitattributes`。尚未产生大文件时不会用示例文件名推测规则；准备阶段必须为实际 checkpoint 等大文件配置 LFS 并核对归档结果。

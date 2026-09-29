@@ -11,6 +11,7 @@
 | `launch_worker`                  | 可用       | —      | —        | —                             |
 | `refresh_researcher`             | 可用       | —      | —        | —                             |
 | `request_review`                 | —          | 可用   | —        | —                             |
+| `approve_review`、`request_changes` | — | — | 可用 | — |
 | `complete_worker`                | —          | 可用   | —        | —                             |
 | `background_bash` / `bash_job` | 可用 | 可用 | 只读检查 | 不额外注入 |
 | `background_bash` 的 `evaluation:true` | — | 可用 | — | — |
@@ -70,15 +71,15 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 
 ## request_review
 
-参数为空对象：
+唯一可选参数是 `reviewer_id`：省略、JSON `null` 或字符串 `"null"` 创建 Reviewer；传入本 Worker 的已有 Reviewer ID 则继续其会话。不能使用其他 Worker 的 Reviewer。
 
 ```json
-{}
+{"reviewer_id": null}
 ```
 
-冻结当前工作区的内容指纹，启动一个 Reviewer，并在同一次工具调用中等待反馈。每次审查独立记录运行状态（running/completed/failed/interrupted）；completed 仅表示返回意见，不是审查通过。可以审查未提交和新增文件，不要求先写报告。
+必须先提交实现和 assignment，再请求审核。工具等待审核结束，返回普通文本：Reviewer ID、commit、decision，随后是 Markdown 反馈。`review_id` 是内部每轮审核 ID，不提供给 Worker；同一个 `reviewer_id` 可以有多轮记录。
 
-工具返回 Reviewer 最终 Markdown **原文字符串**，不是带 verdict 的对象。没有 `submit_review` 工具，也没有程序化“通过/修复/需要决策”字段。Worker 根据反馈修复或再次请求审查；程序不根据反馈措辞禁止实验或关闭 Worker。
+Reviewer 调用无参数 `approve_review()` 或 `request_changes()` 表达结论，然后以普通 Markdown 回复。长反馈不放入工具 JSON 参数。运行状态 `completed` 和结论独立：只有 `completed` 且 `decision: approved` 才允许对该 commit 启动正式实验；新 commit 必须重新审核。同一 commit 再次审核时，以最近一轮为准。
 
 启动 Reviewer 前会检查 Worker 根目录的 `.gitignore` 是普通文件，且其规则仍忽略整个 `.evoresearch/` 目录；缺失、删除或否定规则会直接返回错误给 Worker，不启动 Reviewer。修复后可重新调用。
 
@@ -97,7 +98,7 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 ```
 
 - 省略 `evaluation` 或设为 false：普通 shell，用于 setup、实现、调试和 Git。
-- `evaluation:true`：正式实验，要求代码已提交、证据与工作区一致，且不在审查期间。
+- `evaluation:true`：正式实验，要求当前 commit 已由本 Worker 的 Reviewer 明确批准、实现已提交、证据与工作区一致，且不在审查期间。
 - `timeout`：本次调用的秒数限制；与任务 `evaluation_timeout_seconds` 同时存在时取较小值。
 
 正式实验的执行顺序：
@@ -278,3 +279,11 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 方向来自 spec，计算只用 primary。被支配的 baseline 会离开前沿，但仍保存在 Research 记录中。cursor 固定同一历史版本；省略后重新查询当前前沿。
 
 实现：[role tools](../../src/runner/tools.ts)、[query tools](../../src/roles/query-tools.ts)、[queries](../../src/store/queries.ts)、[result-filter](../../src/store/result-filter.ts)、[service](../../src/supervisor/service.ts)。
+
+### 最终版本与重复测量
+
+结果只汇总最后测量版本的成功 runs，所有 selected_runs 必须对应同一个 commit；失败和旧版本运行只保留历史。一次成功运行直接采用，多次成功运行按既定规则取均值。重复期间保持 HEAD 不变，最后提交结果文件。新实现即使改回旧内容，也不能复用旧版本的 runs。
+
+Git 直接检查提交与工作区，不保存自定义代码指纹。审核记录 run_boundary；实验期间仅豁免该边界之后、属于当前 Worker 和当前获批 commit 的实际分配 run 目录。目录可包含 metrics、日志、checkpoint 等全部产物，不按文件名白名单猜测。脚本、配置和 assignment 不应放入 run 目录。complete_worker 校验已提交结果及全部证据，不新增审核批准门槛。
+
+正式实验前，程序要求 HEAD 与获批 commit 一致。审核后的多轮实验可以不提交中间产物，但每轮所有输出必须写入框架分配的 run 目录；不允许修改审核边界以前的旧 run。若产生新 commit（即使只保存实验产物），下一次实验前仍须 request_review 并通过。修改实现前先单独提交已有 runs。complete_worker 前提交全部产物和 result.json；checkpoint 等大文件用 Git LFS，不放入忽略目录。提交最终结果并完成不需要额外审核。

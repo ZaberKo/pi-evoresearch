@@ -1126,7 +1126,8 @@ it("fills the terminal viewport on all three pages", async () => {
 });
 
 it("shows stopped Researcher history with disabled input", async () => {
-  const { panel } = setup({}, false, true);
+  const { panel, data } = setup({}, false, true);
+  data.research.researcher_status = "stopped";
   await panel.refresh();
   expect(panel.render(120).join("\n")).toContain(
     "Stopped research · read only",
@@ -1140,4 +1141,46 @@ it("shows stopped Researcher history with disabled input", async () => {
   expect(client.command).not.toHaveBeenCalled();
   panel.handleInput("\x1b");
   expect(panel.render(120).join("\n")).toContain("[1 Agents]");
+});
+
+it("shows running Agents in a read-only viewer without granting input authority", async () => {
+  const { panel, data } = setup({}, false, true);
+  data.workers.push({
+    worker_id: "worker-a",
+    status: "reviewing",
+    created_at: 1,
+    description: "Inspect the current implementation",
+    assignment: { content: "Inspect the current implementation" },
+    worktree_path: "/tmp/worker-a",
+  } as Snapshot["workers"][number]);
+  await panel.refresh();
+  await vi.waitFor(() =>
+    expect(panel.render(120).join("\n")).toContain("History 99"),
+  );
+  let text = panel.render(120).join("\n");
+  expect(text).toContain("Read-only viewer");
+  expect(text).not.toContain("stopped");
+  panel.handleInput("\x0e");
+  panel.editor.onSubmit?.("Cannot control another Pi's research");
+  expect(panel.editor.focused).toBe(false);
+  expect(client.command).not.toHaveBeenCalled();
+
+  panel.handleInput("\x1b");
+  text = panel.render(120).join("\n");
+  expect(text).toContain("Current agents");
+  expect(text).toContain("1 active Workers");
+  expect(text).toContain("Worker · worker-a");
+  expect(text).toContain("Reviewer");
+  panel.handleInput("\x1b[B");
+  panel.handleInput("\r");
+  await vi.waitFor(() =>
+    expect(client.sessionLog).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "worker-a",
+      1,
+      "history",
+    ),
+  );
+  expect(panel.render(120).join("\n")).toContain("Worker worker-a · read only");
+  expect(client.command).not.toHaveBeenCalled();
 });

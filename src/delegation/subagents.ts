@@ -45,6 +45,11 @@ export const REVIEWER_HELPER_TOOLS = [
   "subagent",
   "bg_wait",
   "contact_supervisor",
+  "web_enable",
+  "web_search",
+  "source_check",
+  "fetch_content",
+  "get_search_content",
 ];
 
 export async function subagentsExtension(options: {

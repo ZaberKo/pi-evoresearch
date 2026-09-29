@@ -138,6 +138,7 @@ describe("independent context and role-boundary regressions", () => {
     expect(
       parseReviewResult({
         feedback: "Candidate matches assignment: model.py:12",
+        decision: "approved",
       }).feedback,
     ).toBe("Candidate matches assignment: model.py:12");
   });

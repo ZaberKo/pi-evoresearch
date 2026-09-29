@@ -10,7 +10,7 @@ pi-evoresearch 是 Pi 扩展。Researcher、Worker、Reviewer 都是独立的 Pi
 | ---------- | --------------------------------------------------------------------- | ----------------------- | ---------------------------------------------------- |
 | Researcher | 阅读任务、综合证据、选择父代、提出高层 proposal、分配任务中的资源安排 | Research 目录           | 可结束当前对话等待通知；也可主动 refresh             |
 | Worker     | 调查代码、自主选择技术实现、调试、请求审查、执行正式实验、整理结果    | 自己的 worktree         | `complete_worker({report})` 成功并保存最终会话后完成 |
-| Reviewer   | 检查 proposal 实现、修改范围、评估完整性和可运行性                    | 被审 Worker 的 worktree | 结束对话，最终 Markdown 原样返回 Worker              |
+| Reviewer   | 检查 proposal 实现、修改范围、评估完整性和可运行性                    | 被审 Worker 的 worktree | 明确批准或要求修改，再返回 Markdown 反馈              |
 
 Researcher 的 assignment 类似人给实现者的 prompt：说明方向、依据和必要约束，不要求预先完成代码调查或逐文件实现方案。Worker 自己解决实现细节。Reviewer 检查研究意图和明确要求，不预测最终指标。
 
@@ -33,11 +33,12 @@ sequenceDiagram
     S-->>R: worker_id / accepted
     S->>W: 创建 worktree 并启动会话
     Note over R,W: Researcher 与已接受的 Worker 并行工作
-    W->>S: request_review()
-    S->>V: 创建审查会话，固定待审代码
-    V-->>S: 最终 Markdown 反馈
-    S-->>W: request_review 返回反馈原文
-    Note over W: 根据反馈修复，必要时再次请求审查
+    W->>W: commit 实现与 assignment
+    W->>S: request_review(reviewer_id?)
+    S->>V: 创建或复用审查会话，固定待审 commit
+    V-->>S: 明确结论与最终 Markdown 反馈
+    S-->>W: request_review 返回 Reviewer ID、commit、decision 和 Markdown
+    Note over W: 如需修改，重新 commit 并请求批准
     W->>S: background_bash(command, evaluation=true)
     S-->>W: 短等待未完成时返回任务 ID 和当前状态
     S->>S: 等待实验名额，登记 run 并创建目录
@@ -91,13 +92,13 @@ Researcher 忙碌时，完成报告保留在 SQLite inbox。当前工作、已�
 | 研究目标、proposal 是否值得尝试、选择哪个父代 | Researcher                                  |
 | 具体实现、调试和响应审查意见                  | Worker                                      |
 | 修改范围、固定评估条件、proposal 忠实度       | Agent 遵循任务，Reviewer 检查               |
-| 审查意见如何影响后续实现                      | Worker 判断；程序不解析“通过/不通过”        |
+| 审查意见如何影响后续实现                      | Reviewer 显式 decision；程序不解析 Markdown 推断结论        |
 | 代码已提交、继承记录未改、测量对应当前实现    | 程序校验                                    |
 | JSON Schema、run 选择完整性、指标算术         | 程序校验                                    |
 | 并发、状态记录、消息交付、受管理进程清理      | Supervisor 与运行时                         |
 | GPU/CPU 设备及资源分配                        | 任务和 assignment 约定，Worker 在命令中落实 |
 
-没有“必须存在通过审查的记录才能运行/完成”的程序门槛。审查期间仍禁止并发正式实验，审查结束时仍核对工作区未变化；这些用于保持证据一致，不是审批结论。
+正式实验开始前必须存在当前 commit 的最新一轮 completed 且 approved 审核。审核记录 run_boundary（当时已分配的最大 run 编号）；实验期间只允许该边界之后、框架实际分配给当前 Worker 且测量同一 commit 的 run 目录产生未提交产物。审核与完成前要求产物已提交。任何新 commit 都需要重新审核才能继续实验；完成不新增审核门槛。审查期间禁止并发正式实验，结束时核对工作区仍未变化。
 
 正式结果来自最终实现的全部符合条件的成功运行，不能挑 best/last。主指标和完整数值型辅助观测由程序复算均值。单目标比较保留所有并列最佳；多目标按全部 primary 计算 Pareto 前沿，包括 baseline。任务正文中的额外接受条件由 Agent 判断。详见 [TASKS.md](TASKS.md)。
 

@@ -1,6 +1,8 @@
 import type { Review } from "../protocol/index.js";
 
-export type ReviewResult = Pick<Review, "feedback">;
+export type ReviewResult = Pick<Review, "feedback"> & {
+  decision: NonNullable<Review["decision"]>;
+};
 /** Validate transport only. Never interpret a decision or headings in Markdown. */
 export function parseReviewResult(parsed: unknown): ReviewResult {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
@@ -8,5 +10,10 @@ export function parseReviewResult(parsed: unknown): ReviewResult {
   const value = parsed as Record<string, unknown>;
   if (typeof value.feedback !== "string" || !value.feedback.trim())
     throw new Error("Reviewer returned empty or invalid feedback.");
-  return { feedback: value.feedback };
+  if (value.decision !== "approved" && value.decision !== "changes_requested")
+    throw new Error("Reviewer must explicitly approve or request changes.");
+  return {
+    feedback: value.feedback,
+    decision: value.decision,
+  };
 }

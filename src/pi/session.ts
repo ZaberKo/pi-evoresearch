@@ -1,3 +1,4 @@
+import { withSessionConsole } from "./session-console.js";
 import { hasUsageScope, usageScopeType, helperSessionType } from "./usage.js";
 import { DEFAULT_CONFIG } from "../config/index.js";
 import {
@@ -99,7 +100,7 @@ export interface ResearchSession extends CreateAgentSessionResult {
 export async function createResearchSession(
   options: ResearchSessionOptions,
 ): Promise<ResearchSession> {
-  const inScope = captureRuntimeScope();
+  const runtimeScope = captureRuntimeScope();
   const agentDir = options.agentDir ?? getAgentDir();
   const persistedSettings = SettingsManager.create(
     options.configRoot,
@@ -133,391 +134,412 @@ export async function createResearchSession(
     manager.appendCustomEntry(usageScopeType, {
       session_id: manager.getSessionId(),
     });
-  const helperPaths = new Set<string>();
-  const binding = currentRuntimeBinding();
-  const childBridge = binding
-    ? await createChildBridge({
-        binding,
-        onSession: (path) => {
-          if (helperPaths.has(path)) return;
-          helperPaths.add(path);
-          manager.appendCustomEntry(helperSessionType, { file_path: path });
-        },
-        modelRuntime: runtime,
-        entryPath: manager.getSessionFile()! + ".evoresearch-bridge.mjs",
-      })
-    : undefined;
-  const activity = options.activity ?? new AssistantActivity(() => manager);
-  let initialized: CreateAgentSessionResult | undefined;
-  let disposeSubagentModules: (() => void) | undefined;
-  try {
-    const roleConfig = {
-      ...options.modelDefaults,
-      ...options.config.roles[options.role],
-    };
-    let summaryThinking = (roleConfig.thinkingLevel ??
-      persistedSettings.getDefaultThinkingLevel()) as
-      | AgentSession["thinkingLevel"]
-      | undefined;
-    const modelSpec = roleConfig.model;
-    if (modelSpec && !/^[^/]+\/.+$/.test(modelSpec))
-      throw new Error(
-        "Role model must use provider/model syntax: " + modelSpec,
-      );
-    let model: ReturnType<ModelRuntime["getModel"]>;
-    let summaryTokens = 0;
-    let keepRecentTokens = 0;
-    let maxContextTokens: number | undefined;
-    const summarize: Summarize =
-      options.summarize ??
-      (async (request) => {
-        updateBudgets();
-        const result = await runtime.completeSimple(
-          model!,
-          {
-            systemPrompt: request.instructions,
-            messages: [
-              {
-                role: "user",
-                content:
-                  (request.previousSummary
-                    ? `Previous summary:\n${request.previousSummary}\n\n`
-                    : "") + request.conversation,
-                timestamp: Date.now(),
-              },
-            ],
+  const inScope = <T>(run: () => T): T =>
+    runtimeScope(() =>
+      withSessionConsole(
+        (diagnostic) =>
+          manager.appendCustomEntry("evoresearch.diagnostic", diagnostic),
+        run,
+      ),
+    );
+  return inScope(async () => {
+    const helperPaths = new Set<string>();
+    const binding = currentRuntimeBinding();
+    const childBridge = binding
+      ? await createChildBridge({
+          binding,
+          onSession: (path) => {
+            if (helperPaths.has(path)) return;
+            helperPaths.add(path);
+            manager.appendCustomEntry(helperSessionType, { file_path: path });
           },
-          {
-            maxTokens: Math.min(request.maxTokens, summaryTokens),
-            reasoning: summaryThinking === "off" ? undefined : summaryThinking,
-            signal: request.signal,
-          },
-        );
-        // Usage is metadata, not a conversation message. Record it even when
-        // the provider reports a billed failure; do not duplicate it on compaction.
-        manager.appendUsage(
-          "research_summary",
-          result.provider,
-          result.model,
-          result.usage,
-        );
-        if (result.stopReason === "error" || result.stopReason === "aborted")
-          throw new Error(result.errorMessage ?? "Summary request failed.");
-        return result.content
-          .filter((c) => c.type === "text")
-          .map((c) => c.text)
-          .join("\n");
-      });
-    const factories = [
-      activityExtension(activity),
-      ...(options.extensionFactories ?? []),
-    ];
-    if (options.role === "researcher")
-      factories.push(
-        researcherCompaction({
-          summarize,
-          get summaryTokens() {
-            updateBudgets();
-            return summaryTokens;
-          },
-          get maxContextTokens() {
-            return maxContextTokens;
-          },
-          facts: options.factsPrompt,
-        }),
-      );
-    const resources = await discoverResearchResources({
-      configRoot: options.configRoot,
-      agentDir,
-      persistedSettings,
-      additionalExtensionPaths: options.additionalExtensionPaths,
-    });
-    const subagentFactory = await subagentsExtension({
-      installation: resources.subagents,
-      role: options.role,
-      childExtensionPath: childBridge?.entryPath,
-      wrapPi: (pi) => activity.wrapPi(pi),
-    });
-    disposeSubagentModules = () => subagentFactory.dispose();
-    const services = await researchServices({
-      configRoot: options.configRoot,
-      agentDir,
-      persistedSettings,
-      modelRuntime: runtime,
-      subagentFactory,
-      resources,
-      extensionFactories: [...factories, researchInputGuard],
-      systemInstructions: options.systemInstructions,
-    });
-    const loader = services.resourceLoader;
-    const gate = () => {
-      if (options.providerGate)
-        for (const provider of runtime.getProviders())
-          runtime.registerNativeProvider(options.providerGate(provider));
-    };
-    gate();
-    // Only role/host choices are explicit. Pi resolves saved/default/provider model
-    // selection and clamps thinking itself when no choice has been made.
-    const explicitModel = modelSpec
-      ? runtime.getModel(
-          modelSpec.slice(0, modelSpec.indexOf("/")),
-          modelSpec.slice(modelSpec.indexOf("/") + 1),
-        )
+          modelRuntime: runtime,
+          entryPath: manager.getSessionFile()! + ".evoresearch-bridge.mjs",
+        })
       : undefined;
-    if (modelSpec && !explicitModel)
-      throw new Error(
-        "Configured model is not in the Pi model catalog: " + modelSpec,
-      );
-    const memorySettings = sessionSettings(persistedSettings);
-    const settings = memorySettings.manager;
-    if (roleConfig.compaction !== undefined)
-      await memorySettings.setCompaction(roleConfig.compaction);
-    // Native extensions may select a model within this session. Summary requests
-    // use that live selection, without re-reading the host or frozen role config.
-    const updateBudgets = () => {
-      if (initialized?.session.model) {
-        model = initialized.session.model;
-        summaryThinking = initialized.session.thinkingLevel;
-      }
-      const usableContext = Math.max(
-        1,
-        model!.contextWindow -
-          Math.min(model!.maxTokens, Math.floor(model!.contextWindow / 4)),
-      );
-      const compaction = settings.getCompactionSettings(model!);
-      // Match Pi's ordinary history-summary output budget. Worker inheritance
-      // is the one independent budget; subsequent Worker compact is native Pi.
-      const requested =
-        options.role === "worker"
-          ? (options.config.roles.worker.inheritance_summary_tokens ??
-            DEFAULT_CONFIG.roles.worker.inheritance_summary_tokens!)
-          : Math.floor(compaction.reserveTokens * 0.8);
-      summaryTokens = Math.min(
-        requested,
-        model!.maxTokens > 0 ? model!.maxTokens : Infinity,
-        Math.max(1, Math.floor(usableContext / 4)),
-      );
-      keepRecentTokens = compaction.keepRecentTokens;
-      maxContextTokens = Math.max(
-        1,
-        usableContext - Math.min(2048, Math.floor(usableContext / 4)),
-      );
-    };
-    const thinkingLevel = roleConfig.thinkingLevel;
-    if (
-      thinkingLevel &&
-      !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(
-        thinkingLevel,
-      )
-    )
-      throw new Error("Unsupported thinking level: " + thinkingLevel);
-    // Construct without starting extensions or an LLM turn. This lets native Pi
-    // select the actual model before inherited context is compacted for its window.
-    const result = await createAgentSessionFromServices({
-      services: { ...services, cwd: options.cwd, settingsManager: settings },
-      model: explicitModel,
-      thinkingLevel:
-        thinkingLevel as CreateAgentSessionOptions["thinkingLevel"],
-      sessionManager: manager,
-      customTools: options.customTools,
-    });
-    initialized = result;
-    model = result.session.model;
-    if (!model) {
-      throw new Error(
-        result.modelFallbackMessage ??
-          "No available Pi model. Configure Pi credentials and select a Pi model.",
-      );
-    }
-    summaryThinking = result.session.thinkingLevel;
-    updateBudgets();
-    if (inherited)
-      await initializeInheritedContext({
-        manager,
-        role: options.role as "worker" | "reviewer",
-        initialPrompt: options.initialPrompt,
-        summarize,
-        summaryTokens,
-        keepRecentTokens,
-        facts: options.factsPrompt,
-      });
-    else if (
-      !options.sessionRef &&
-      options.role === "researcher" &&
-      options.refreshSource
-    )
-      await initializeRefreshedContext({
-        manager,
-        source: options.refreshSource,
-        cwd: options.cwd,
-        sessionDir,
-        summarize,
-        summaryTokens,
-        facts: options.factsPrompt,
-        allowInterruptedSource: options.allowInterruptedSource,
-        notice: options.reloadNotice,
-      });
-    else if (!options.sessionRef)
-      manager.appendCustomMessageEntry(
-        "evoresearch-task",
-        options.initialPrompt,
-        true,
-      );
-    if (!options.sessionRef && !options.refreshSource && options.reloadNotice)
-      manager.appendCustomMessageEntry(
-        "evoresearch-reload",
-        options.reloadNotice,
-        true,
-      );
-    // Let native Pi handle context pressure when the session starts a turn.
-    result.session.refreshContext();
-    // Native continuations and calls from the host UI must retain this role's
-    // helper-discovery scope without changing globals for other sessions.
-    for (const method of [
-      "prompt",
-      "sendCustomMessage",
-      "compact",
-      "executeBash",
-    ] as const) {
-      const original = result.session[method].bind(result.session) as (
-        ...args: any[]
-      ) => any;
-      (result.session as any)[method] = (...args: any[]) =>
-        inScope(() => original(...args));
-    }
-    await result.session.bindExtensions({});
-    subagentFactory.assertReady();
-    // Keep the base system prompt in the native session, without a parallel log.
-    // Per-request extension transformations are not a saved request transcript.
-    const recordedPrompt = manager
-      .getBranch()
-      .findLast(
-        (entry) =>
-          entry.type === "custom" &&
-          entry.customType === "evoresearch.system_prompt",
-      );
-    if (
-      recordedPrompt?.type !== "custom" ||
-      recordedPrompt.data !== result.session.systemPrompt
-    )
-      manager.appendCustomEntry(
-        "evoresearch.system_prompt",
-        result.session.systemPrompt,
-      );
-
-    gate();
-    let compactQueue: Promise<unknown> = Promise.resolve();
-    let disposed = false;
-    let disposeWork: Promise<void> | undefined;
-    const readyForInput = async () => {
-      // Pi sendCustomMessage(triggerTurn) bypasses prompt()'s manual-compaction
-      // guard. Serialize delivery before native queue/steer handling.
-      await compactQueue;
-      // Pre-prompt auto compaction starts before Pi marks the agent streaming.
-      while (result.session.isCompacting && !disposed)
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      if (disposed) throw new Error("Research session is disposed.");
-    };
-    const sendCustomMessage: AgentSession["sendCustomMessage"] = async (
-      ...args
-    ) => {
-      await readyForInput();
-      return result.session.sendCustomMessage(...args);
-    };
-    return {
-      ...result,
-      manager,
-      runtime,
-      loader,
-      sessionRef: () => reference(manager),
-      sendCustomMessage,
-      async promptWhenReady(...args) {
-        await readyForInput();
-        return result.session.prompt(...args);
-      },
-      runInScope: inScope,
-      compactWhenIdle(instructions?: string) {
-        const compact = compactQueue.then(async () => {
-          await result.session.waitForIdle();
-          // A native role can be idle while background assistants still owe it
-          // results. Every manual entry point waits for their delivery too.
-          while (
-            !disposed &&
-            (result.session.isCompacting ||
-              !activity.ready(result.session.isIdle))
-          )
-            await new Promise((resolve) => setTimeout(resolve, 20));
-          if (disposed) throw new Error("Research session is disposed.");
-          return result.session.compact(instructions);
-        });
-        compactQueue = compact.catch(() => undefined);
-        return compact;
-      },
-      dispose() {
-        if (disposeWork) return disposeWork;
-        disposed = true;
-        // AgentSession.abort() does not cancel manual compaction. Wait for its
-        // cancellation before releasing the store/provider/extension resources.
-        result.session.abortCompaction();
-        result.session.abortBranchSummary();
-        result.session.abortBash();
-        const aborting = result.session.abort();
-        // Headless Pi's agent_end may wait for background children. Stop those
-        // concurrently, before awaiting the parent's drain.
-        disposeWork = (async () => {
-          try {
-            // A helper shutdown failure must not abandon the native abort or a
-            // still-cancelling summary while its providers/store are released.
-            const outcomes = await Promise.allSettled([
-              activity.shutdown(),
-              aborting,
-              compactQueue,
-            ]);
-            const failed = outcomes.find(
-              (outcome) => outcome.status === "rejected",
-            );
-            if (failed?.status === "rejected") throw failed.reason;
-          } finally {
-            try {
-              await inScope(() =>
-                result.session.extensionRunner?.emit({
-                  type: "session_shutdown",
-                  reason: "quit",
-                }),
-              );
-            } finally {
-              try {
-                result.session.dispose();
-              } finally {
-                disposeSubagentModules?.();
-                await childBridge?.dispose();
-              }
-            }
-          }
-        })();
-        return disposeWork;
-      },
-    };
-  } catch (error) {
+    const activity = options.activity ?? new AssistantActivity(() => manager);
+    let initialized: CreateAgentSessionResult | undefined;
+    let disposeSubagentModules: (() => void) | undefined;
+    let disposeExtensionModules: (() => void) | undefined;
     try {
-      if (initialized) {
-        try {
-          await inScope(() =>
-            initialized!.session.extensionRunner?.emit({
-              type: "session_shutdown",
-              reason: "quit",
-            }),
+      const roleConfig = {
+        ...options.modelDefaults,
+        ...options.config.roles[options.role],
+      };
+      let summaryThinking = (roleConfig.thinkingLevel ??
+        persistedSettings.getDefaultThinkingLevel()) as
+        | AgentSession["thinkingLevel"]
+        | undefined;
+      const modelSpec = roleConfig.model;
+      if (modelSpec && !/^[^/]+\/.+$/.test(modelSpec))
+        throw new Error(
+          "Role model must use provider/model syntax: " + modelSpec,
+        );
+      let model: ReturnType<ModelRuntime["getModel"]>;
+      let summaryTokens = 0;
+      let keepRecentTokens = 0;
+      let maxContextTokens: number | undefined;
+      const summarize: Summarize =
+        options.summarize ??
+        (async (request) => {
+          updateBudgets();
+          const result = await runtime.completeSimple(
+            model!,
+            {
+              systemPrompt: request.instructions,
+              messages: [
+                {
+                  role: "user",
+                  content:
+                    (request.previousSummary
+                      ? `Previous summary:\n${request.previousSummary}\n\n`
+                      : "") + request.conversation,
+                  timestamp: Date.now(),
+                },
+              ],
+            },
+            {
+              maxTokens: Math.min(request.maxTokens, summaryTokens),
+              reasoning:
+                summaryThinking === "off" ? undefined : summaryThinking,
+              signal: request.signal,
+            },
           );
-        } finally {
-          initialized.session.dispose();
+          // Usage is metadata, not a conversation message. Record it even when
+          // the provider reports a billed failure; do not duplicate it on compaction.
+          manager.appendUsage(
+            "research_summary",
+            result.provider,
+            result.model,
+            result.usage,
+          );
+          if (result.stopReason === "error" || result.stopReason === "aborted")
+            throw new Error(result.errorMessage ?? "Summary request failed.");
+          return result.content
+            .filter((c) => c.type === "text")
+            .map((c) => c.text)
+            .join("\n");
+        });
+      const factories = [
+        activityExtension(activity),
+        ...(options.extensionFactories ?? []),
+      ];
+      if (options.role === "researcher")
+        factories.push(
+          researcherCompaction({
+            summarize,
+            get summaryTokens() {
+              updateBudgets();
+              return summaryTokens;
+            },
+            get maxContextTokens() {
+              return maxContextTokens;
+            },
+            facts: options.factsPrompt,
+          }),
+        );
+      const resources = await discoverResearchResources({
+        configRoot: options.configRoot,
+        agentDir,
+        persistedSettings,
+        additionalExtensionPaths: options.additionalExtensionPaths,
+      });
+      const subagentFactory = await subagentsExtension({
+        installation: resources.subagents,
+        role: options.role,
+        childExtensionPath: childBridge?.entryPath,
+        wrapPi: (pi) => activity.wrapPi(pi),
+      });
+      disposeSubagentModules = () => subagentFactory.dispose();
+      const services = await researchServices({
+        configRoot: options.configRoot,
+        agentDir,
+        persistedSettings,
+        modelRuntime: runtime,
+        subagentFactory,
+        resources,
+        extensionFactories: [...factories, researchInputGuard],
+        systemInstructions: options.systemInstructions,
+      });
+      disposeExtensionModules = services.disposeExtensionModules;
+      const loader = services.resourceLoader;
+      const gate = () => {
+        if (options.providerGate)
+          for (const provider of runtime.getProviders())
+            runtime.registerNativeProvider(options.providerGate(provider));
+      };
+      gate();
+      // Only role/host choices are explicit. Pi resolves saved/default/provider model
+      // selection and clamps thinking itself when no choice has been made.
+      const explicitModel = modelSpec
+        ? runtime.getModel(
+            modelSpec.slice(0, modelSpec.indexOf("/")),
+            modelSpec.slice(modelSpec.indexOf("/") + 1),
+          )
+        : undefined;
+      if (modelSpec && !explicitModel)
+        throw new Error(
+          "Configured model is not in the Pi model catalog: " + modelSpec,
+        );
+      const memorySettings = sessionSettings(persistedSettings);
+      const settings = memorySettings.manager;
+      if (roleConfig.compaction !== undefined)
+        await memorySettings.setCompaction(roleConfig.compaction);
+      // Native extensions may select a model within this session. Summary requests
+      // use that live selection, without re-reading the host or frozen role config.
+      const updateBudgets = () => {
+        if (initialized?.session.model) {
+          model = initialized.session.model;
+          summaryThinking = initialized.session.thinkingLevel;
         }
+        const usableContext = Math.max(
+          1,
+          model!.contextWindow -
+            Math.min(model!.maxTokens, Math.floor(model!.contextWindow / 4)),
+        );
+        const compaction = settings.getCompactionSettings(model!);
+        // Match Pi's ordinary history-summary output budget. Worker inheritance
+        // is the one independent budget; subsequent Worker compact is native Pi.
+        const requested =
+          options.role === "worker"
+            ? (options.config.roles.worker.inheritance_summary_tokens ??
+              DEFAULT_CONFIG.roles.worker.inheritance_summary_tokens!)
+            : Math.floor(compaction.reserveTokens * 0.8);
+        summaryTokens = Math.min(
+          requested,
+          model!.maxTokens > 0 ? model!.maxTokens : Infinity,
+          Math.max(1, Math.floor(usableContext / 4)),
+        );
+        keepRecentTokens = compaction.keepRecentTokens;
+        maxContextTokens = Math.max(
+          1,
+          usableContext - Math.min(2048, Math.floor(usableContext / 4)),
+        );
+      };
+      const thinkingLevel = roleConfig.thinkingLevel;
+      if (
+        thinkingLevel &&
+        !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(
+          thinkingLevel,
+        )
+      )
+        throw new Error("Unsupported thinking level: " + thinkingLevel);
+      // Construct without starting extensions or an LLM turn. This lets native Pi
+      // select the actual model before inherited context is compacted for its window.
+      const result = await createAgentSessionFromServices({
+        services: { ...services, cwd: options.cwd, settingsManager: settings },
+        model: explicitModel,
+        thinkingLevel:
+          thinkingLevel as CreateAgentSessionOptions["thinkingLevel"],
+        sessionManager: manager,
+        customTools: options.customTools,
+      });
+      initialized = result;
+      model = result.session.model;
+      if (!model) {
+        throw new Error(
+          result.modelFallbackMessage ??
+            "No available Pi model. Configure Pi credentials and select a Pi model.",
+        );
       }
-    } catch {
-      // Keep the initialization failure as the actionable error.
-    } finally {
-      disposeSubagentModules?.();
-      await childBridge?.dispose();
+      summaryThinking = result.session.thinkingLevel;
+      updateBudgets();
+      if (inherited)
+        await initializeInheritedContext({
+          manager,
+          role: options.role as "worker" | "reviewer",
+          initialPrompt: options.initialPrompt,
+          summarize,
+          summaryTokens,
+          keepRecentTokens,
+          facts: options.factsPrompt,
+        });
+      else if (
+        !options.sessionRef &&
+        options.role === "researcher" &&
+        options.refreshSource
+      )
+        await initializeRefreshedContext({
+          manager,
+          source: options.refreshSource,
+          cwd: options.cwd,
+          sessionDir,
+          summarize,
+          summaryTokens,
+          facts: options.factsPrompt,
+          allowInterruptedSource: options.allowInterruptedSource,
+          notice: options.reloadNotice,
+        });
+      else if (!options.sessionRef)
+        manager.appendCustomMessageEntry(
+          "evoresearch-task",
+          options.initialPrompt,
+          true,
+        );
+      if (!options.sessionRef && !options.refreshSource && options.reloadNotice)
+        manager.appendCustomMessageEntry(
+          "evoresearch-reload",
+          options.reloadNotice,
+          true,
+        );
+      // Let native Pi handle context pressure when the session starts a turn.
+      result.session.refreshContext();
+      // Native continuations and calls from the host UI must retain this role's
+      // helper-discovery scope without changing globals for other sessions.
+      for (const method of [
+        "prompt",
+        "sendCustomMessage",
+        "compact",
+        "executeBash",
+        "abort",
+        "abortCompaction",
+        "abortBranchSummary",
+        "abortBash",
+      ] as const) {
+        const original = result.session[method].bind(result.session) as (
+          ...args: any[]
+        ) => any;
+        (result.session as any)[method] = (...args: any[]) =>
+          inScope(() => original(...args));
+      }
+      await result.session.bindExtensions({});
+      subagentFactory.assertReady();
+      // Keep the base system prompt in the native session, without a parallel log.
+      // Per-request extension transformations are not a saved request transcript.
+      const recordedPrompt = manager
+        .getBranch()
+        .findLast(
+          (entry) =>
+            entry.type === "custom" &&
+            entry.customType === "evoresearch.system_prompt",
+        );
+      if (
+        recordedPrompt?.type !== "custom" ||
+        recordedPrompt.data !== result.session.systemPrompt
+      )
+        manager.appendCustomEntry(
+          "evoresearch.system_prompt",
+          result.session.systemPrompt,
+        );
+
+      gate();
+      let compactQueue: Promise<unknown> = Promise.resolve();
+      let disposed = false;
+      let disposeWork: Promise<void> | undefined;
+      const readyForInput = async () => {
+        // Pi sendCustomMessage(triggerTurn) bypasses prompt()'s manual-compaction
+        // guard. Serialize delivery before native queue/steer handling.
+        await compactQueue;
+        // Pre-prompt auto compaction starts before Pi marks the agent streaming.
+        while (result.session.isCompacting && !disposed)
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        if (disposed) throw new Error("Research session is disposed.");
+      };
+      const sendCustomMessage: AgentSession["sendCustomMessage"] = async (
+        ...args
+      ) => {
+        await readyForInput();
+        return result.session.sendCustomMessage(...args);
+      };
+      return {
+        ...result,
+        manager,
+        runtime,
+        loader,
+        sessionRef: () => reference(manager),
+        sendCustomMessage,
+        async promptWhenReady(...args) {
+          await readyForInput();
+          return result.session.prompt(...args);
+        },
+        runInScope: inScope,
+        compactWhenIdle(instructions?: string) {
+          const compact = compactQueue.then(async () => {
+            await result.session.waitForIdle();
+            // A native role can be idle while background assistants still owe it
+            // results. Every manual entry point waits for their delivery too.
+            while (
+              !disposed &&
+              (result.session.isCompacting ||
+                !activity.ready(result.session.isIdle))
+            )
+              await new Promise((resolve) => setTimeout(resolve, 20));
+            if (disposed) throw new Error("Research session is disposed.");
+            return result.session.compact(instructions);
+          });
+          compactQueue = compact.catch(() => undefined);
+          return compact;
+        },
+        dispose() {
+          return inScope(() => {
+            if (disposeWork) return disposeWork;
+            disposed = true;
+            // AgentSession.abort() does not cancel manual compaction. Wait for its
+            // cancellation before releasing the store/provider/extension resources.
+            result.session.abortCompaction();
+            result.session.abortBranchSummary();
+            result.session.abortBash();
+            const aborting = result.session.abort();
+            // Headless Pi's agent_end may wait for background children. Stop those
+            // concurrently, before awaiting the parent's drain.
+            disposeWork = (async () => {
+              try {
+                // A helper shutdown failure must not abandon the native abort or a
+                // still-cancelling summary while its providers/store are released.
+                const outcomes = await Promise.allSettled([
+                  activity.shutdown(),
+                  aborting,
+                  compactQueue,
+                ]);
+                const failed = outcomes.find(
+                  (outcome) => outcome.status === "rejected",
+                );
+                if (failed?.status === "rejected") throw failed.reason;
+              } finally {
+                try {
+                  await inScope(() =>
+                    result.session.extensionRunner?.emit({
+                      type: "session_shutdown",
+                      reason: "quit",
+                    }),
+                  );
+                } finally {
+                  try {
+                    result.session.dispose();
+                  } finally {
+                    disposeExtensionModules?.();
+                    disposeSubagentModules?.();
+                    await childBridge?.dispose();
+                  }
+                }
+              }
+            })();
+            return disposeWork;
+          });
+        },
+      };
+    } catch (error) {
+      try {
+        if (initialized) {
+          try {
+            await inScope(() =>
+              initialized!.session.extensionRunner?.emit({
+                type: "session_shutdown",
+                reason: "quit",
+              }),
+            );
+          } finally {
+            initialized.session.dispose();
+          }
+        }
+      } catch {
+        // Keep the initialization failure as the actionable error.
+      } finally {
+        disposeExtensionModules?.();
+        disposeSubagentModules?.();
+        await childBridge?.dispose();
+      }
+      throw error;
     }
-    throw error;
-  }
+  });
 }

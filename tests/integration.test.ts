@@ -2,7 +2,14 @@ import { subagentsPackagePath } from "./support/research-session.js";
 import { openRecordedSession, assertClosedBranch } from "../src/pi/context.js";
 import { researchSpecDocument } from "../src/dev/fixture-spec.js";
 import { it, expect } from "vitest";
-import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  writeFile,
+  readFile,
+  rm,
+  stat,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
@@ -18,9 +25,16 @@ it.each([
   { followPi: false, interrupt: true, refresh: false, background: false },
   { followPi: false, interrupt: false, refresh: true, background: false },
   { followPi: false, interrupt: false, refresh: false, background: true },
+  {
+    followPi: false,
+    interrupt: false,
+    refresh: false,
+    background: false,
+    reuse: true,
+  },
 ])(
-  "runs real research with guarded shells (defaults=$followPi, interrupted=$interrupt, refresh=$refresh, background=$background)",
-  async ({ followPi, interrupt, refresh, background }) => {
+  "runs real research with guarded shells (defaults=$followPi, interrupted=$interrupt, refresh=$refresh, background=$background, reuse=$reuse)",
+  async ({ followPi, interrupt, refresh, background, reuse = false }) => {
     const root = await mkdtemp(join(tmpdir(), "evoresearch-e2e-")),
       repo = join(root, "project"),
       agentDir = join(root, "agent");
@@ -33,7 +47,10 @@ it.each([
       "node_modules/@earendil-works/pi-ai/dist/index.js",
     );
     const modelScript =
-      "import sys,json,time\nfrom pathlib import Path\ntime.sleep(3)\nout=Path(sys.argv[sys.argv.index('--output-dir')+1])\nout.mkdir(parents=True,exist_ok=True)\n(out/'metrics.json').write_text(json.dumps({'primary':{'loss':0.5},'auxiliary':{'note':'observed'}}))\n";
+      "import sys,json,time\nfrom pathlib import Path\ntime.sleep(3)\nout=Path(sys.argv[sys.argv.index('--output-dir')+1])\nout.mkdir(parents=True,exist_ok=True)\n(out/'metrics.json').write_text(json.dumps({'primary':{'loss':0.5},'auxiliary':{'note':'observed'}}))\n" +
+      (reuse
+        ? "if '--verbose-fixture' in sys.argv: print('Measured output\\n' * 2400000, end='')\n"
+        : "");
     await writeFile(join(repo, "model.py"), modelScript);
     await writeFile(
       provider,
@@ -43,7 +60,7 @@ import { join } from 'node:path';
 export default function(pi){
 
  const f=fauxProvider({provider:'fixture',models:['test','switched'].map(id=>({id,reasoning:true,contextWindow:64000,maxTokens:4096})),tokensPerSecond:Infinity});
- let step=0;
+ let step=0, reviewAgain=false, evidenceReview=0;
  function respond(context){
   if((getCurrentSystemPrompt(context.messages)??'').includes('Summarize'))return fauxAssistantMessage('Parent implementation and its committed evidence were checked. Preserve the current assignment and all exact facts.');
   const role=(getCurrentSystemPrompt(context.messages)??'').match(/^# (Researcher|Worker|Reviewer)$/m)?.[1]?.toLowerCase();
@@ -61,20 +78,34 @@ export default function(pi){
    if(${background}){
     if(step++===0)return call('background_bash',{command:'sleep 0.5; git diff --stat',wait:0,description:'Inspect implementation diff'});
     if(!JSON.stringify(context.messages).includes('Background tasks finished'))return fauxAssistantMessage('Waiting for background inspection.');
-    return fauxAssistantMessage('# Findings\\n\\nBackground inspection finished; the implementation matches the proposal.');
+    if(!context.messages.slice(context.messages.findLastIndex(m=>m.role==='user'&&JSON.stringify(m.content).includes('Review the current committed version'))).some(m=>m.role==='toolResult'&&m.toolName==='approve_review'))return call('approve_review',{});
+   return fauxAssistantMessage('# Findings\\n\\nBackground inspection finished; the implementation matches the proposal.');
    }
    if(step++===0)return call('read',{path:'model.py'});
+   if(!context.messages.slice(context.messages.findLastIndex(m=>m.role==='user'&&JSON.stringify(m.content).includes('Review the current committed version'))).some(m=>m.role==='toolResult'&&m.toolName==='approve_review'))return call('approve_review',{});
    return fauxAssistantMessage('# Findings\\n\\nThe committed model faithfully implements this fixed baseline assignment; evidence: model.py.');
   }
   const w=rows.find(w=>w.worker_id===workerId);if(!w)throw new Error('Fixture role identity missing: '+JSON.stringify({role,workerId,prompt:getCurrentSystemPrompt(context.messages)}));const record=w.experiment_path;
   if(getCurrentTools(context.messages)?.some(t=>['get_worker','list_completed_workers','get_result_frontier'].includes(t.name)))throw new Error('Worker received population queries');
   const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError && !(last.toolName==='complete_worker' && JSON.stringify(last).includes('primary.loss must equal the mean 0.5; received 9')))throw new Error('Unexpected worker tool failure '+JSON.stringify(last));
   if(${background} && step===4 && !JSON.stringify(context.messages).includes('Background tasks finished'))return fauxAssistantMessage('Waiting for background evaluation.');
+  if(${reuse} && step===3 && !reviewAgain){
+   reviewAgain=true;
+   const review=context.messages.findLast(m=>m.role==='toolResult'&&m.toolName==='request_review');
+   const text=review.content.find(p=>p.type==='text').text;
+   return call('request_review',{reviewer_id:text.match(/Reviewer: ([a-z0-9]+)/)[1]});
+  }
+  if(${reuse} && step===4 && evidenceReview<2){
+   if(evidenceReview++===0)return call('bash',{command:'git add '+record+' && git commit -m saved-runs'});
+   const review=context.messages.findLast(m=>m.role==='toolResult'&&m.toolName==='request_review');
+   const text=review.content.find(p=>p.type==='text').text;
+   return call('request_review',{reviewer_id:text.match(/Reviewer: ([a-z0-9]+)/)[1]});
+  }
   switch(step++){
    case 0:return call('bash',{command:'echo \"# implementation reviewed before commit\" >> model.py'});
-   case 1:return call('request_review',{});
-   case 2:return call('bash',{command:'git add model.py '+record+'/assignment.md && git commit -m implementation'});
-   case 3:return call('background_bash',{command:'python3 model.py --output-dir '+record+'/run-1',evaluation:true,wait:${background}?0:null,description:'Measure proposal'});
+   case 1:return call('bash',{command:'git add model.py '+record+'/assignment.md && git commit -m implementation'});
+   case 2:return call('request_review',{});
+   case 3:return call('background_bash',{command:'python3 model.py --output-dir '+record+'/run-1'+(${reuse}?' --verbose-fixture':''),evaluation:true,wait:${background}?0:null,description:'Measure proposal'});
    case 4:return call('write',{path:record+'/result.json',content:JSON.stringify({primary:{loss:9},auxiliary:{note:"observed"},selected_runs:[1]})});
    case 5:return call('bash',{command:'git add '+record+' && git commit -m results'});
    case 6:return call('complete_worker',{report:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+'/run-1/metrics.json. A future assignment could test a different model.'});
@@ -146,7 +177,7 @@ Only modify \`model.py\` and \`evo-*/**\`.
 ### Method
 Full experiment command:
 \`\`\`sh
-python3 model.py --output-dir evo-<worker-id>/run-<n>
+python3 model.py --output-dir evo-<worker-id>/run-<n>/
 \`\`\`
 Working directory: .
 ### Outputs
@@ -239,6 +270,17 @@ Write metrics.json into the output directory using primary and auxiliary objects
       );
       const running = store.evaluations(researchId)[0]!;
       const supervisor = store.getResearch(researchId);
+      if (reuse) {
+        const rounds = store.reviews(researchId);
+        const firstWorker = rounds[0]!.worker_id;
+        const pair = rounds.filter((r) => r.worker_id === firstWorker);
+        expect(pair).toHaveLength(2);
+        expect(pair[0]!.reviewer_id).toBe(pair[1]!.reviewer_id);
+        expect(pair[0]!.review_id).not.toBe(pair[1]!.review_id);
+        expect(pair[0]!.session!.session_id).toBe(pair[1]!.session!.session_id);
+        expect(pair[0]!.session!.leaf_id).not.toBe(pair[1]!.session!.leaf_id);
+        expect(pair.every((r) => r.decision === "approved")).toBe(true);
+      }
       expect(store.reviews(researchId)[0]?.created_at).toBeLessThanOrEqual(
         running.created_at,
       );
@@ -361,6 +403,27 @@ Write metrics.json into the output directory using primary and auxiliary objects
       }
       expect(workers[1]?.parent_worker_id).toBe(workers[0]?.worker_id);
       expect(store.evaluations(researchId)).toHaveLength(2);
+      if (reuse) {
+        for (const worker of workers) {
+          const rounds = store.reviews(researchId, worker.worker_id);
+          expect(rounds).toHaveLength(3);
+          expect(new Set(rounds.map((round) => round.reviewer_id)).size).toBe(
+            1,
+          );
+          expect(rounds[2]!.run_boundary).toBe(1);
+          expect(rounds[2]!.decision).toBe("approved");
+          expect(
+            (await stat(join(worker.experiment_path, "run-1/execution.log")))
+              .size,
+          ).toBeGreaterThan(32 * 1024 * 1024);
+          const reviewHistory = await readFile(
+            rounds[2]!.session!.file_path,
+            "utf8",
+          );
+          expect(reviewHistory).not.toContain("Committed implementation diff:");
+          expect(reviewHistory.length).toBeLessThan(1024 * 1024);
+        }
+      }
       if (background) {
         for (const worker of workers) {
           const log = await readFile(worker.session!.file_path, "utf8");

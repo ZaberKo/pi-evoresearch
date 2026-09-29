@@ -54,7 +54,7 @@ Write one bullet per additional measurement or observation with its output key i
 
 Name the prepared evaluation API, where it lives and how to call it, the fixed comparison conditions (data, splits, seeds, required repetitions), and how raw measurements within one run become metric values. The Agents can read the code: describe the contract, not the internals.
 
-Give the full-evaluation command with its output-directory argument shown as the Worker's run directory (for example `--output-dir evo-<worker-id>/run-<n>`), and the cheaper verification command Workers may use to check the interface before a formal run.
+Give the full-evaluation command with its output-directory argument shown as the Worker's run directory (for example `--output-dir evo-<worker-id>/run-<n>/`), and the cheaper verification command Workers may use to check the interface before a formal run.
 
 ### Outputs
 

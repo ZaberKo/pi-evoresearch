@@ -516,7 +516,7 @@ it("records multiple interrupted Workers and executions before releasing the own
         run_number: 1,
         output_directory: join(f.root, id),
         candidate_commit: f.s.baseline.commit,
-        code_hash: "code",
+
         command: "test",
         status: "running",
         created_at: 1,
@@ -726,11 +726,14 @@ it("explicit stop records a graceful user stop and permits another start in the 
   f.store.mutate(f.s.research_id, "review_started", (m) => {
     f.store.saveReview(m, {
       review_id: "stopped-review",
+      run_boundary: 0,
+      reviewer_id: "reviewer-test",
+      decision: "approved" as const,
       research_id: f.s.research_id,
       worker_id: f.w.worker_id,
       status: "running",
       candidate_commit: "a".repeat(40),
-      code_hash: "code",
+
       feedback: "",
       session: null,
       created_at: Date.now(),
@@ -1025,11 +1028,14 @@ it("retries partially saved interruption records and writes the closed marker la
   f.store.mutate(f.s.research_id, "review_started", (m) => {
     f.store.saveReview(m, {
       review_id: "partial-review",
+      run_boundary: 0,
+      reviewer_id: "reviewer-test",
+      decision: "approved" as const,
       research_id: f.s.research_id,
       worker_id: "second",
       status: "running",
       candidate_commit: "a".repeat(40),
-      code_hash: "code",
+
       feedback: "",
       session: null,
       created_at: Date.now(),

@@ -39,7 +39,7 @@ Frozen research spec (schemas and directions):
 ${research.research_specification.content}
 
 ${identity}
-Experiment directory: ${experiment} (formal run n writes to ${experiment}/run-n; complete_worker writes ${experiment}/report.md)
+Experiment directory: ${experiment} (formal run n writes to ${experiment}/run-<n>/; complete_worker writes ${experiment}/report.md)
 
 ${assignment}`;
 }

@@ -24,7 +24,7 @@ pi install /absolute/path/to/pi-evoresearch
 1. 从原项目 HEAD 创建 `evo-baseline-<commit>` 分支，`<commit>` 是该 commit ID 的前 7 位十六进制字符。
 2. 整理评估 API 和 CLI，使其接受输出目录并写出 `metrics.json`。
 3. 在项目根目录生成 `research.md`（目标、proposal 策略、修改范围、评估命令与条件、setup）和 `research_spec.json`（`directions` 方向表及两份测量 JSON Schema）。
-4. 按任务和 spec 验证完整流程，包括 fresh checkout 的 setup、API/CLI、指标、输出隔离及失败处理；通过后跑完整 baseline，每次运行以 `evo-baseline-<commit>/run-n` 作为评估命令的输出目录，再把 `result.json` 写入同名目录。
+4. 按任务和 spec 验证完整流程，包括 fresh checkout 的 setup、API/CLI、指标、输出隔离及失败处理；通过后跑完整 baseline，每次运行以 `evo-baseline-<commit>/run-<n>/` 作为评估命令的输出目录，再把 `result.json` 写入同名目录。
 5. 将准备代码、任务文件与 baseline 证据一起提交，再运行检查。只要求最终 commit，不要求测量前先提交一次。
 
 Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段应验证依赖和固定输入如何获得，使用可访问的外部路径或明确的 setup。skill 会修改并提交项目，但不会自动开始研究。也可根据[任务格式与测量约定](TASKS.md)自行准备。
@@ -68,7 +68,7 @@ Researcher                         running
 
 ↑/↓ 选择 Agent，Enter 打开会话；会话里 Esc 返回原页面。Researcher 会话可显式启用输入，Worker 与 Reviewer 只读。已经打开的会话在 Agent 结束后仍可阅读。首页只读查看停止的研究时保留 Researcher 入口，历史 Worker 从 Population 打开。
 
-Population 的列表中 ↑/↓ 选择 Worker，Ctrl+F 筛选；Worker 按创建时间排列，不按继承关系缩进。Enter 打开选中 Worker 会话，**r** 打开它的审查会话；审查会话中 ↑/↓ 切换最新会话和已保存的历次审查。baseline 展示证据和指标，没有 Agent 会话。
+Population 的列表中 ↑/↓ 选择 Worker，Ctrl+F 筛选；Worker 按创建时间排列，不按继承关系缩进。Enter 打开选中 Worker 详情，**c** 打开它的会话，**r** 打开它的审查会话；审查会话中 ↑/↓ 切换最新会话和已保存的历次审查。baseline 展示证据和指标，没有 Agent 会话。
 
 三页均占满终端，标题、选中项和运行状态使用当前 Pi 主题配色：运行中用强调色，等待/暂停用警示色，成功用绿色，失败用红色，次要信息与停止状态置灰；同时保留状态文字。
 
@@ -141,11 +141,13 @@ Ctrl+N 仅在 Researcher 会话页面生效，不注册全局快捷键，也不�
 
 ## 4. 使用 dashboard
 
-在连接研究的 Pi 中执行：
+在项目目录打开的 Pi 中执行（不要求先 start）：
 
 ```text
 /evoresearch dashboard
 ```
+
+当前 Pi 尚未选定研究时，`view` 和 `dashboard` 会查找当前 Git 项目的研究：交互界面中有多项时供选择，只有一项时直接打开；非交互调用默认打开最新一项。这样打开的研究始终只读，不启动 Agent，也不接管另一 Pi 的研究。
 
 打开完整链接即可，正常使用不需要启动 Vite。默认地址是 `http://127.0.0.1:40233`，通过框架配置的 `dashboard_ip` / `dashboard_port` 修改。网页默认进入 `/agents`，其他页面也有独立路由，支持浏览器前进、后退及刷新：研究说明与运行统计只在这里显示，下方委派画板按 Researcher → Worker → Reviewer 排列。点击节点在侧边查看保留上下文或完整会话历史；Researcher 可直接输入，停止、历史状态和断线时置灰。Show saved Agents 可显示历史角色，Population 和 Activity 也提供对应会话入口。Results 顶部的 Chart metrics 统一控制下方图表；悬停结果点显示简介卡片，卡片内按钮进入 Population 详情。Activity 的 Recorded history 可查看持久化历史状态，不代表完整运行现场回放。图表选轴和界面设计见[界面说明](UI.md)。
 

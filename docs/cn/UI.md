@@ -34,7 +34,7 @@ Dashboard 侧栏依次为 **Agents → Population → Results → Activity → S
 
 Agents 使用与 Population 相同的 React Flow 画板，支持缩放、平移和缩略图。默认显示当前委派：Researcher → 未结束的 Worker → 正在审查的 Reviewer；Worker 同层排列，不按代码继承关系嵌套。勾选 **Show saved Agents** 可加入已结束的 Worker 和审查节点。节点结构变化时重新适配画板视野，普通状态或消息更新不重置视野。
 
-点击节点在侧边打开会话，默认查看 **Context**，可切换 **Full History** 并分页。前者是 Pi 压缩后保留的消息，后者包含压缩前的原生会话记录；都不代表逐次 API 请求的完整输入。只有 Researcher 提供输入，通过 `/compact [说明]` 调用压缩；停止、历史查询、断线等只读条件下输入和发送控件置灰，草稿保留。Worker、Reviewer 只读；Reviewer 可按审查时间切换会话，并展开相应反馈。
+点击节点在侧边打开会话，默认查看 **Context**，可切换 **Full History** 并分页。前者是 Pi 压缩后保留的消息，后者包含压缩前的原生会话记录；都不代表逐次 API 请求的完整输入。只有 Researcher 提供输入，通过 `/compact [说明]` 调用压缩；停止、历史查询、断线等只读条件下输入和发送控件置灰，草稿保留。Worker、Reviewer 只读；Reviewer 可按审查轮次切换会话，并展开相应反馈。每次真正开始的 `request_review()` 对应一轮；复用同一 Reviewer 也会新建一轮，轮询结果不增加轮次。侧边栏标题显示真正的 Reviewer ID；审查信息区提供关联 Worker 的会话入口、被审查的 commit，以及完成后的批准或要求修改结论。轮次选择器只列轮次与时间，反馈独立折叠；切换轮次后重新收起，避免误认上一轮反馈。打开默认节点时显示最新一轮。复用 Reviewer 保留之前的上下文，继续使用所有角色共用的最近消息分页，不按审查轮次另作折叠；查看历史轮次时，内容截止到该轮保存的会话位置，不显示后续轮次。
 
 Population 详情保留 Metrics、Assignment、Report、Result、Runs；不再放 Diff、Review、Session 页签。**View Worker conversation** 跳到 Agents 打开该 Worker，**View Reviewer history** 打开其审查记录；即使 Worker 已结束，也会把所选历史分支临时加入画板。关闭会话后恢复当前委派显示。代码继承关系只在 Population 的演化树展示。
 
@@ -100,6 +100,8 @@ TUI 与 Dashboard 对话状态栏采用相同数据口径：
 
 角色页不加载宿主的自定义 header/footer/editor，不依赖 `pi-powerline-footer`。后台角色启动时没有交互 UI，依赖 `session_start` 中 `hasUI` 判断的界面插件不会初始化其编辑器或页脚；打开面板不会重发启动事件。宿主 Pi 已安装的美化插件仍在宿主界面正常使用。其他边界见[插件集成](SUBAGENTS.md)。
 
+后台研究会话中的 `console.debug/log/info/warn/error` 写入对应原生 session 的 `evoresearch.diagnostic` 元数据，保留级别和文本，不直接打印到终端，避免破坏 TUI 的光标与增量重绘。异步插件回调沿用所属会话，宿主会话的 console 输出不受影响。这些诊断不进入模型上下文，也不新增日志文件或数据库表；直接调用 `process.stdout/stderr.write` 不在此路由范围内。
+
 面板最终输出会移除 Pi 原生消息携带的 OSC 133 A/B/C 消息边界标记，避免反复重绘时在 iTerm2 左侧积累蓝色三角，并残留到退出面板之后。颜色、链接、图片和输入光标控制序列保留，宿主 Pi 自身的消息标记不受修改。已经留在终端中的标记不会因更新代码而自动消失。
 
 正式角色与 Supervisor 均由启动研究的 Pi 进程持有，可以使用插件自定义工具渲染和流式会话。没有独立 `attach` 或 `detach` 命令；同一 Git 项目不允许同时运行另一项 Research。关闭面板不释放研究，`/evoresearch stop` 才会停止角色、托管进程并收尾留档；正常退出 Pi 复用相同收尾流程。
@@ -164,8 +166,12 @@ Dashboard 的 System prompt 卡片位于会话标题与状态下方、消息滚�
 Worker 因研究停止、异常退出或未正常收尾而中断时，持久化状态为 `interrupted`。TUI 和 Dashboard 直接使用该状态（Dashboard 显示为 `Interrupted`），具体原因保留在错误详情中，不再根据错误内容推断显示状态。
 
 
-Reviewer 的状态直接来自每次审查记录：`running / completed / failed / interrupted`，不再以 `saved` 代替结果。历史选择器显示每次审查的状态，失败和中断记录同样可以查看已有会话与错误原因；`completed` 仅表示正常返回意见，不表示审查通过。
+Reviewer 的状态直接来自每次审查记录：`running / completed / failed / interrupted`，不再以 `saved` 代替结果。历史审查界面显示每轮审查的状态、Reviewer ID 和批准/要求修改结论；Dashboard 将轮次与时间放在选择器中，身份与结论放在标题和审查信息区。同一 Reviewer 可对应多轮记录，TUI 选择器同时显示轮次编号，避免复用后的同结论记录无法区分。失败和中断记录同样可以查看已有会话与错误原因；`completed` 仅表示正常返回意见，是否通过由 `decision` 单独表示。
+
+只读权限不等于研究已停止。另一个 Pi 打开的 TUI 会按研究记录显示运行状态与当前 Worker/Reviewer，仍可进入它们的会话查看历史；Researcher 输入保持禁用。只有记录中的 Researcher 为 stopped 时，才显示停止状态并收起当前运行角色。
 
 Dashboard 的 Researcher 输入框支持 `/compact` 和 `/compact 补充要求`，调用与 TUI 相同的定制压缩流程；没有独立的 Compact 按钮。其他 slash 命令暂不支持。启动研究的 Pi 中，TUI 研究对话框还支持该角色已加载的插件命令、prompt template 和 `/skill:名称`；`/model`、`/reload` 等 Pi 内置命令需回到普通 Pi 输入框使用。另一个 Pi 打开的 view/dashboard 仅供只读查看，不能发送消息或执行 `/compact`。每个 Worker 在画板上只有一个 Reviewer 节点，节点标注审查次数，在会话内选择每次审查，不为每次调用另画节点。
 
 会话分页每次直接读取并解析所选记录范围内的原生会话文件，不缓存解析结果。读取前检查文件是否被截断，历史查询不会显示记录字节边界之后的内容。
+
+研究会话通过独立 Jiti 加载器加载用户启用的插件，已验证经 Jiti 转换的 TypeScript 模块状态相互隔离。`pi-web-access` 按 package.json 的包名识别，使用每会话独立的 ESM 模块标识加载包内代码，隔离搜索结果与抓取任务状态；会话结束或初始化失败时注销对应加载钩子，不修改已安装的插件文件。复用同一 Reviewer 会话时沿用同一实例。该适配保留 TODO，后续替换为更通用的会话级加载方案。它不隔离进程全局对象，web-access 现有的代理 fetch 行为保持不变。其他插件尚不保证全部隔离：原生 ESM（`.mjs` 或 `type: module` 下的 `.js`）及 CommonJS 依赖仍可能使用 Node 的共享模块缓存，一个角色启动或关闭时可能影响另一个角色的插件状态。仅关闭 Jiti 的 `moduleCache` 和 `tryNative` 不足以解决这个限制。Pi-ai 的公开子路径按实际目录解析，避免根入口别名把 utils/transcript 拼接到 compat.js 后面。Reviewer 允许 web-access 的启用、搜索、抓取和读取结果工具，但不因此获得写文件或其他角色控制权限。

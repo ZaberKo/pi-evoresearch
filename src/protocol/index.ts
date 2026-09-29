@@ -155,14 +155,17 @@ export interface Worker {
 }
 export type ReviewStatus = "running" | "completed" | "failed" | "interrupted";
 export interface Review {
+  /** Largest allocated run number at review start; older evidence is committed. */
+  run_boundary: number;
   status: ReviewStatus;
   finished_at: number | null;
   last_error: WorkerError | null;
   review_id: string;
+  reviewer_id: string;
+  decision: "approved" | "changes_requested" | null;
   research_id: string;
   worker_id: string;
   candidate_commit: string;
-  code_hash: string;
   /** Final Reviewer response, preserved as free-form Markdown. */
   feedback: string;
   session: SessionRef | null;
@@ -175,7 +178,6 @@ export interface Evaluation {
   run_number: number;
   output_directory: string;
   candidate_commit: string;
-  code_hash: string;
   command: string;
   status: "starting" | "running" | "succeeded" | "failed" | "unknown";
   created_at: number;

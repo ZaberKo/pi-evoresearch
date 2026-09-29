@@ -280,7 +280,8 @@ async function passReview(
     f.w.worker_id,
     {
       candidate_commit: candidate.commit,
-      code_hash: candidate.code_hash,
+
+      decision: "approved",
 
       feedback: "Faithful",
       session: null,
@@ -292,13 +293,15 @@ it("records repeated feedback verbatim without classifying it or closing the Wor
   const f = await serviceFixture();
   for (const feedback of ["Fix the implementation", "needs_decision", "pass"]) {
     f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
-    const candidate = await f.service.candidate(f.w.worker_id, true);
+    const candidate = await f.service.candidate(f.w.worker_id);
     await acceptReview(
       f,
       f.w.worker_id,
       {
         candidate_commit: candidate.commit,
-        code_hash: candidate.code_hash,
+
+        decision: "approved",
+
         feedback,
         session: null,
       },
@@ -315,6 +318,10 @@ it("records repeated feedback verbatim without classifying it or closing the Wor
 async function successfulExecution(
   f: Awaited<ReturnType<typeof serviceFixture>>,
 ) {
+  await passReview(
+    f,
+    "execution-review-" + f.db.reviews(f.s.research_id).length,
+  );
   const result = await f.service.beginEvaluation(
     f.w.worker_id,
     "node src/model.js",
@@ -327,6 +334,7 @@ async function successfulExecution(
     "test-exited-process",
   );
   await mkdir(e.output_directory, { recursive: true });
+  await writeFile(e.log_path, "");
   await writeFile(
     join(e.output_directory, "metrics.json"),
     JSON.stringify({
@@ -401,6 +409,8 @@ describe("research lifecycle", () => {
     });
     expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
 
+    git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+    git(f.w.worktree_path, "commit", "-qm", "preserve failed run");
     await writeFile(
       join(f.w.worktree_path, "src/model.js"),
       'console.log("repaired");\n',
@@ -416,13 +426,14 @@ describe("research lifecycle", () => {
       )
     ).result;
     expect(retry.run_number).toBe(2);
-    expect(retry.code_hash).not.toBe(failed.code_hash);
+    expect(retry.candidate_commit).not.toBe(failed.candidate_commit);
     f.service.evaluationProcess(
       retry.evaluation_id,
       999999999,
       "test-exited-process",
     );
     await mkdir(retry.output_directory);
+    await writeFile(retry.log_path, "Recovered run\n");
     await writeFile(
       join(retry.output_directory, "metrics.json"),
       '{"primary":{"loss":0.4},"auxiliary":{"observation":"Recovered after repair"}}',
@@ -599,7 +610,8 @@ describe("research lifecycle", () => {
         f.w.worker_id,
         {
           candidate_commit: candidate.commit,
-          code_hash: candidate.code_hash,
+
+          decision: "approved",
 
           feedback: "  ",
           session: null,
@@ -621,7 +633,9 @@ describe("research lifecycle", () => {
       f.w.worker_id,
       {
         candidate_commit: candidate.commit,
-        code_hash: candidate.code_hash,
+
+        decision: "approved",
+
         feedback: "Grounded feedback",
         session: null,
       },
@@ -631,6 +645,8 @@ describe("research lifecycle", () => {
     expect(f.db.reviews(f.s.research_id)).toHaveLength(1);
     expect(f.db.reviews(f.s.research_id)[0]).toMatchObject({
       review_id: "invalid-pass",
+      reviewer_id: "reviewer-invalid-pass",
+      decision: "approved" as const,
       status: "completed",
       feedback: "Grounded feedback",
     });
@@ -906,7 +922,8 @@ describe("research lifecycle", () => {
       f.w.worker_id,
       {
         candidate_commit: candidate.commit,
-        code_hash: candidate.code_hash,
+
+        decision: "approved",
 
         feedback: "Missing detail",
         session: null,
@@ -1215,8 +1232,261 @@ async function acceptReview(
 ) {
   f.service.startReview(
     workerId,
-    { commit: result.candidate_commit, code_hash: result.code_hash },
+    { commit: result.candidate_commit },
     requestId,
+    "reviewer-" + requestId,
   );
   return f.service.acceptReview(workerId, result, requestId, requestId);
 }
+
+it("requires explicit approval of the exact current commit before each formal experiment", async () => {
+  const f = await serviceFixture();
+  const start = (key: string) =>
+    f.service.beginEvaluation(f.w.worker_id, "node src/model.js", key);
+  await expect(start("unreviewed")).rejects.toThrow("Reviewer approval");
+  const candidate = await f.service.candidate(f.w.worker_id);
+  await acceptReview(
+    f,
+    f.w.worker_id,
+    {
+      candidate_commit: candidate.commit,
+      decision: "changes_requested",
+      feedback:
+        "The Markdown says approved, but the structured decision requires fixes.",
+      session: null,
+    },
+    "changes",
+  );
+  await expect(start("rejected")).rejects.toThrow("Reviewer approval");
+  await passReview(f, "approved");
+  await writeFile(
+    join(f.w.worktree_path, "src/model.js"),
+    "// changed after approval\n",
+  );
+  await expect(start("dirty")).rejects.toThrow("Commit implementation");
+  git(f.w.worktree_path, "add", "src/model.js");
+  git(f.w.worktree_path, "commit", "--quiet", "-m", "new version");
+  await expect(start("new-commit")).rejects.toThrow("Reviewer approval");
+  await expect(start("new-commit-files")).rejects.toThrow("src/model.js");
+  await passReview(f, "new-approval");
+  const admitted = await start("approved-version");
+  expect(admitted.result.candidate_commit).toBe(await head(f.w.worktree_path));
+});
+
+async function measuredRun(
+  f: Awaited<ReturnType<typeof serviceFixture>>,
+  key: string,
+  loss = 1,
+) {
+  const run = (
+    await f.service.beginEvaluation(
+      f.w.worker_id,
+      "evaluate --output-dir run",
+      key,
+    )
+  ).result;
+  f.service.evaluationProcess(
+    run.evaluation_id,
+    999999999,
+    "test-exited-process",
+  );
+  await mkdir(run.output_directory);
+  await writeFile(
+    join(run.output_directory, "metrics.json"),
+    JSON.stringify({
+      primary: { loss },
+      auxiliary: { observation: "measured" },
+    }),
+  );
+  await writeFile(join(run.output_directory, "execution.log"), "finished\n");
+  await writeFile(
+    join(run.output_directory, "checkpoint.pt"),
+    "checkpoint payload\n",
+  );
+  await writeFile(
+    join(run.output_directory, "latency-samples.json"),
+    "[1,2,3]\n",
+  );
+  const finished = await f.service.finishEvaluation(
+    run.evaluation_id,
+    0,
+    null,
+    key + "-finished",
+  );
+  expect(finished.result).toMatchObject({ status: "succeeded", error: null });
+  return run;
+}
+
+it("runs multiple repetitions at the approved HEAD with LFS artifacts, then commits once and completes", async () => {
+  const f = await serviceFixture();
+  git(f.w.worktree_path, "lfs", "install", "--local");
+  await writeFile(
+    join(f.w.worktree_path, ".gitattributes"),
+    "*.pt filter=lfs diff=lfs merge=lfs -text\n",
+  );
+  git(f.w.worktree_path, "add", ".gitattributes");
+  git(f.w.worktree_path, "commit", "-qm", "prepare artifact tracking");
+  await passReview(f);
+  const approved = await head(f.w.worktree_path);
+  const first = await measuredRun(f, "repetition-1", 1);
+  const originalMetrics = await readFile(
+    join(first.output_directory, "metrics.json"),
+    "utf8",
+  );
+  await writeFile(
+    join(first.output_directory, "metrics.json"),
+    originalMetrics.replace('"loss":1', '"loss":99'),
+  );
+  await expect(
+    f.service.beginEvaluation(
+      f.w.worker_id,
+      "evaluate",
+      "tampered-measurement",
+    ),
+  ).rejects.toThrow("Metrics changed after execution");
+  await writeFile(
+    join(first.output_directory, "metrics.json"),
+    originalMetrics,
+  );
+  const second = await measuredRun(f, "repetition-2", 3);
+  expect(first.candidate_commit).toBe(approved);
+  expect(second.candidate_commit).toBe(approved);
+  expect(await head(f.w.worktree_path)).toBe(approved);
+  expect(f.db.reviews(f.s.research_id)[0]?.run_boundary).toBe(0);
+  await expect(f.service.candidate(f.w.worker_id)).rejects.toThrow(
+    "checkpoint.pt",
+  );
+  await writeFile(
+    join(f.w.experiment_path, "result.json"),
+    JSON.stringify({
+      primary: { loss: 2 },
+      auxiliary: { observation: "measured" },
+      selected_runs: [1, 2],
+    }),
+  );
+  const session = {
+    file_path: "/native/worker.jsonl",
+    session_id: "worker",
+    leaf_id: "last",
+    branch_hash: "0".repeat(64),
+  };
+  await expect(
+    f.service.complete(f.w.worker_id, "# Report", session, "too-early"),
+  ).rejects.toThrow("checkpoint.pt");
+  git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+  git(f.w.worktree_path, "commit", "-qm", "preserve all measured evidence");
+  expect(
+    git(
+      f.w.worktree_path,
+      "show",
+      "HEAD:" + experimentRelativePath(f.w) + "/run-1/checkpoint.pt",
+    ),
+  ).toContain("version https://git-lfs.github.com/spec/v1");
+  await expect(
+    f.service.beginEvaluation(
+      f.w.worker_id,
+      "evaluate",
+      "after-evidence-commit",
+    ),
+  ).rejects.toThrow("Reviewer approval");
+  await f.service.complete(
+    f.w.worker_id,
+    "# Report",
+    session,
+    "finished-repetitions",
+  );
+  expect(
+    f.db.worker(f.s.research_id, f.w.worker_id).result?.selected_runs,
+  ).toEqual([1, 2]);
+  expect(f.db.reviews(f.s.research_id)).toHaveLength(1);
+});
+
+it("uses the review run boundary, rejects invented directories and protects previously committed runs", async () => {
+  const f = await serviceFixture();
+  await passReview(f);
+  const first = await measuredRun(f, "first-version");
+  git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+  git(
+    f.w.worktree_path,
+    "commit",
+    "-qm",
+    "preserve unsatisfactory run separately",
+  );
+  await writeFile(
+    join(f.w.worktree_path, "src/model.js"),
+    "// revised implementation\n",
+  );
+  git(f.w.worktree_path, "add", "src/model.js");
+  git(f.w.worktree_path, "commit", "-qm", "revise implementation");
+  await passReview(f, "revision-review");
+  expect(f.db.reviews(f.s.research_id).at(-1)?.run_boundary).toBe(1);
+  await writeFile(join(first.output_directory, "checkpoint.pt"), "tampered");
+  await expect(
+    f.service.beginEvaluation(f.w.worker_id, "evaluate", "old-dirty"),
+  ).rejects.toThrow("checkpoint.pt");
+  git(
+    f.w.worktree_path,
+    "restore",
+    experimentRelativePath(f.w) + "/run-1/checkpoint.pt",
+  );
+  const invented = join(f.w.experiment_path, "run-999");
+  await mkdir(invented);
+  await writeFile(join(invented, "metrics.json"), "{}");
+  await expect(
+    f.service.beginEvaluation(f.w.worker_id, "evaluate", "fake-run"),
+  ).rejects.toThrow("run-999/metrics.json");
+  await rm(invented, { recursive: true });
+  await measuredRun(f, "second-version");
+  await writeFile(
+    join(first.output_directory, "checkpoint.pt"),
+    "committed tamper",
+  );
+  git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+  git(f.w.worktree_path, "commit", "-qm", "tamper with old evidence");
+  await expect(f.service.candidate(f.w.worker_id)).rejects.toThrow(
+    "Previously saved run evidence changed",
+  );
+});
+
+it("rejects source edits at experiment finish and lists every unexpected file", async () => {
+  const f = await serviceFixture();
+  await passReview(f);
+  const run = (
+    await f.service.beginEvaluation(f.w.worker_id, "evaluate", "changed-run")
+  ).result;
+  f.service.evaluationProcess(
+    run.evaluation_id,
+    999999999,
+    "test-exited-process",
+  );
+  await mkdir(run.output_directory);
+  await writeFile(
+    join(run.output_directory, "metrics.json"),
+    JSON.stringify({
+      primary: { loss: 1 },
+      auxiliary: { observation: "measured" },
+    }),
+  );
+  await writeFile(
+    join(run.output_directory, "checkpoint.pt"),
+    "legitimate output",
+  );
+  await writeFile(
+    join(f.w.worktree_path, "src/model.js"),
+    "changed during execution",
+  );
+  await writeFile(
+    join(f.w.worktree_path, "unexpected.txt"),
+    "another outside file",
+  );
+  const finished = await f.service.finishEvaluation(
+    run.evaluation_id,
+    0,
+    null,
+    "changed-run-finished",
+  );
+  expect(finished.result.status).toBe("failed");
+  expect(finished.result.error).toContain("src/model.js");
+  expect(finished.result.error).toContain("unexpected.txt");
+  expect(finished.result.error).not.toContain("checkpoint.pt");
+});

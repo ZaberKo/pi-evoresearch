@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -126,7 +127,7 @@ it("checks committed Markdown, spec and plain baseline files at the final branch
   expect(checked.baseline).not.toHaveProperty("inputs");
   expect(checked.tooling.git).toMatch(/^git version/);
   expect(checked.tooling.git_lfs).toMatch(/^git-lfs/);
-  expect(checked.tooling.lfs_patterns).toEqual(["*.ckpt"]);
+
   expect(checked.baseline).not.toHaveProperty("report_path");
   await expect(
     readFile(join(f.directory, "executions.json")),
@@ -281,69 +282,46 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("requires committed Git LFS patterns for experiment artifacts", async () => {
+it("validates real LFS pointers through Git, including attribute macros and overrides", async () => {
   const f = await fixture();
-  await writeFile(join(f.repo, ".gitattributes"), "*.md text\n");
-  await f.commit();
-  await expect(checkTask(f.taskPath)).rejects.toThrow(
-    /No Git LFS patterns are committed in \.gitattributes/,
-  );
-  await expect(startResearch(f.taskPath)).rejects.toThrow(
-    /No Git LFS patterns/,
-  );
+  await git(f.repo, ["lfs", "install", "--local"]);
+  const artifact = f.branch + "/run-1/checkpoint.pt";
   await writeFile(
     join(f.repo, ".gitattributes"),
-    "*.md text\nevo-*/run-*/*.pt filter=lfs diff=lfs merge=lfs -text\n",
+    "[attr]large filter=lfs diff=lfs merge=lfs -text\n*.pt large\n",
   );
+  await writeFile(join(f.repo, artifact), "checkpoint payload\n");
   await f.commit();
-  expect((await checkTask(f.taskPath)).tooling.lfs_patterns).toEqual([
-    "evo-*/run-*/*.pt",
+  expect(await git(f.repo, ["show", "HEAD:" + artifact])).toContain(
+    "version https://git-lfs.github.com/spec/v1",
+  );
+  await expect(
+    tooling.checkTooling(f.repo, await head(f.repo)),
+  ).resolves.toHaveProperty("git_lfs");
+
+  // A plain blob under an effective LFS rule must be rejected by native Git LFS.
+  const plain = (
+    await git(f.repo, ["hash-object", "-w", "--no-filters", artifact])
+  ).trim();
+  await git(f.repo, [
+    "update-index",
+    "--cacheinfo",
+    "100644," + plain + "," + artifact,
   ]);
-});
+  await git(f.repo, ["commit", "-qm", "invalid plain artifact"]);
+  await expect(
+    tooling.checkTooling(f.repo, await head(f.repo)),
+  ).rejects.toThrow("Git LFS integrity validation failed");
 
-it.each([
-  "# *.pt filter=lfs\n  # *.bin filter=lfs\n",
-  '"filename filter=lfs" text\n',
-  "[attr]large filter=lfs\n",
-  "!*.pt filter=lfs\n",
-  "*.pt filter=lfs !filter\n",
-  "*.pt filter=lfs -filter=lfs\n",
-  "*.pt filter=lfs # inline comments are not supported\n",
-  '"unfinished pattern filter=lfs\n',
-])(
-  "does not accept a non-rule as a committed LFS pattern: %s",
-  async (attributes) => {
-    const f = await fixture();
-    await writeFile(join(f.repo, ".gitattributes"), attributes);
-    await f.commit();
-    await expect(
-      tooling.checkTooling(f.repo, await head(f.repo)),
-    ).rejects.toThrow("No Git LFS patterns are committed");
-  },
-);
-
-it("preserves complete C-quoted LFS patterns and agrees with Git's attribute parsing", async () => {
-  const f = await fixture();
-  const patterns = ['"check points/*.pt"', '"check\\040points/*.bin"'];
+  // Later overrides are interpreted by Git, not by finding the text filter=lfs.
   await writeFile(
     join(f.repo, ".gitattributes"),
-    patterns[0] + " filter=lfs diff=lfs -text\n" + patterns[1] + "filter=lfs\n",
+    "*.pt filter=lfs\n*.pt -filter\n",
   );
   await f.commit();
-  expect(
-    (await tooling.checkTooling(f.repo, await head(f.repo))).lfs_patterns,
-  ).toEqual(patterns);
-  expect(
-    await git(f.repo, [
-      "check-attr",
-      "filter",
-      "--",
-      "check points/model.pt",
-      "check points/model.bin",
-    ]),
-  ).toBe(
-    "check points/model.pt: filter: lfs\ncheck points/model.bin: filter: lfs\n",
-  );
+  await expect(
+    tooling.checkTooling(f.repo, await head(f.repo)),
+  ).resolves.toHaveProperty("git_lfs");
 });
 
 it("requires committed companion spec even if Git ignores it", async () => {
@@ -546,7 +524,7 @@ it("protects inherited baseline files from Worker edits", async () => {
   } as Worker;
   await createWorktree(f.task, w);
   await writeFile(join(w.worktree_path, f.branch, "result.json"), "tampered");
-  await expect(validateCandidate(w, true)).rejects.toThrow(
+  await expect(validateCandidate(w)).rejects.toThrow(
     "Ancestor records are immutable",
   );
 });
@@ -562,3 +540,36 @@ it("rejects symlink evidence and hidden index changes", async () => {
   await writeFile(join(f.repo, "model.py"), "hidden");
   await expect(checkBaseline(f.task)).rejects.toThrow("assume-unchanged");
 });
+
+it.each(["missing", "corrupt"])(
+  "rejects %s local LFS contents even when fetch filters exclude the file",
+  async (condition) => {
+    const f = await fixture();
+    await git(f.repo, ["lfs", "install", "--local"]);
+    const payload = "saved checkpoint contents\n";
+    const artifact = join(f.repo, f.branch, "run-1", "checkpoint.ckpt");
+    await writeFile(artifact, payload);
+    await f.commit();
+    const commit = await head(f.repo);
+    await expect(tooling.checkTooling(f.repo, commit)).resolves.toHaveProperty(
+      "git_lfs",
+    );
+    const oid = createHash("sha256").update(payload).digest("hex");
+    const object = join(
+      f.repo,
+      ".git",
+      "lfs",
+      "objects",
+      oid.slice(0, 2),
+      oid.slice(2, 4),
+      oid,
+    );
+    expect(await readFile(object, "utf8")).toBe(payload);
+    if (condition === "missing") await rm(object);
+    else await writeFile(object, "damaged payload");
+    await git(f.repo, ["config", "lfs.fetchexclude", "*"]);
+    await expect(tooling.checkTooling(f.repo, commit)).rejects.toThrow(
+      "Git LFS integrity validation failed",
+    );
+  },
+);

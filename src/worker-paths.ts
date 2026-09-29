@@ -1,5 +1,5 @@
 import { isAbsolute, relative, sep } from "node:path";
-import type { Worker } from "./protocol/index.js";
+import type { Worker, Evaluation } from "./protocol/index.js";
 import { fail, inside } from "./util.js";
 /** Git evidence names are derived from the stored absolute paths, never stored twice. */
 export function experimentRelativePath(
@@ -21,4 +21,29 @@ export function experimentRelativePath(
       "Worker experiment_path must identify an experiment directory inside worktree_path",
     );
   return path;
+}
+
+/** The reserved evidence namespace has one definition for tool and Git guards. */
+export function isResearchRecordPath(path: string): boolean {
+  return /^evo-(?:[a-z0-9]{12}|baseline-[0-9a-f]{7})\//.test(path);
+}
+
+/** Only directories allocated to this Worker are evidence, never arbitrary run-* names. */
+export function runEvidencePaths(worker: Worker, runs: Evaluation[]): string[] {
+  return runs
+    .filter((run) => run.worker_id === worker.worker_id)
+    .map((run) => {
+      const path = relative(worker.worktree_path, run.output_directory)
+        .split(sep)
+        .join("/");
+      const expected =
+        experimentRelativePath(worker) + "/run-" + run.run_number;
+      if (
+        !Number.isSafeInteger(run.run_number) ||
+        run.run_number < 1 ||
+        path !== expected
+      )
+        fail("Invalid recorded run directory: " + run.output_directory);
+      return path;
+    });
 }

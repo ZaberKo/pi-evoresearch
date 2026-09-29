@@ -219,7 +219,8 @@ async function passReview(
     f.w.worker_id,
     {
       candidate_commit: candidate.commit,
-      code_hash: candidate.code_hash,
+
+      decision: "approved",
 
       feedback: "Faithful",
       session: null,
@@ -243,6 +244,7 @@ async function successfulExecution(
     "test-exited-process",
   );
   await mkdir(e.output_directory, { recursive: true });
+  await writeFile(e.log_path, "");
   await writeFile(
     join(e.output_directory, "metrics.json"),
     JSON.stringify({
@@ -322,9 +324,18 @@ describe("Supervisor runner recovery and authorization", () => {
         join(f.w.worktree_path, ".gitignore"),
         "/.evoresearch/\n",
       );
-      await expect(
-        f.service.candidate(f.w.worker_id, true),
-      ).resolves.toHaveProperty("code_hash");
+      git(f.w.worktree_path, "add", ".gitignore");
+      git(
+        f.w.worktree_path,
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        "restore ignore",
+      );
+      await expect(f.service.candidate(f.w.worker_id)).resolves.toHaveProperty(
+        "commit",
+      );
     },
   );
   it("rejects an old launch nonce and another Worker target before changing state", async () => {
@@ -478,7 +489,7 @@ describe("Supervisor runner recovery and authorization", () => {
         role: "reviewer",
         workerId: string,
         requestId: string,
-        candidate: { commit: string; code_hash: string },
+        candidate: { commit: string },
       ): Promise<void>;
     };
     try {
@@ -731,6 +742,8 @@ describe("Completion after implementation review changes", () => {
         ...candidate,
         candidate_commit: candidate.commit,
 
+        decision: "changes_requested",
+
         feedback: "The assignment is not fully implemented",
         session: null,
       },
@@ -748,7 +761,7 @@ describe("Completion after implementation review changes", () => {
       f.db.worker(f.s.research_id, f.w.worker_id).final_commit,
     ).toBeTruthy();
   });
-  it("returns a Reviewer failure to the Worker without creating an approval requirement", async () => {
+  it("returns a Reviewer failure without adding a completion approval gate", async () => {
     const f = await reportFixture();
     const actor = await bindWorker(f);
     const supervisor = new Supervisor(f.db, f.s.research_id, {
@@ -777,6 +790,7 @@ describe("Completion after implementation review changes", () => {
           f.db.reviews(f.s.research_id).find((r) => r.review_id === requestId),
         ).toMatchObject({
           status: "failed",
+          decision: null,
           feedback: "",
           last_error: { message: "Review provider unavailable" },
           finished_at: expect.any(Number),
@@ -1089,8 +1103,79 @@ async function acceptReview(
 ) {
   f.service.startReview(
     workerId,
-    { commit: result.candidate_commit, code_hash: result.code_hash },
+    { commit: result.candidate_commit },
     requestId,
+    "reviewer-" + requestId,
   );
   return f.service.acceptReview(workerId, result, requestId, requestId);
 }
+
+it("reuses only an own saved Reviewer and waits for its previous session writer to stop", async () => {
+  const f = await serviceFixture();
+  await passReview(f, "original-round");
+  const original = f.db.reviews(f.s.research_id)[0]!;
+  f.db.mutate(f.s.research_id, "saved-reviewer", (m) => {
+    f.db.saveReview(m, {
+      ...original,
+      session: {
+        file_path: "/saved/reviewer.jsonl",
+        session_id: "saved",
+        leaf_id: "leaf",
+        branch_hash: "a".repeat(64),
+      },
+    });
+  });
+  f.db.mutate(f.s.research_id, "foreign-worker", (m) => {
+    f.db.saveWorker(m, { ...f.w, worker_id: "another-worker" });
+  });
+  f.db.mutate(f.s.research_id, "foreign-reviewer", (m) => {
+    f.db.saveReview(m, {
+      ...original,
+      review_id: "foreign-round",
+      reviewer_id: "foreign-reviewer",
+      worker_id: "another-worker",
+    });
+  });
+  const actor = await bindWorker(f);
+  const runRole = vi.fn(async () => {});
+  const supervisor = new Supervisor(f.db, f.s.research_id, { runRole });
+  const internal = supervisor as unknown as { roles: Map<string, unknown> };
+  f.db.setSetting("runtime:" + f.s.research_id + ":review:original-round", {
+    role: "reviewer",
+    worker_id: f.w.worker_id,
+    request_id: "original-round",
+    nonce: "disposing",
+    token: "old",
+    done: true,
+  });
+  internal.roles.set("disposing", {});
+  try {
+    for (const reviewer_id of ["missing", "foreign-reviewer", "", 12])
+      await expect(
+        dispatch(supervisor, "bad-" + String(reviewer_id), "request_review", {
+          actor,
+          reviewer_id,
+        }),
+      ).rejects.toThrow("reviewer_id");
+    const args = { actor, reviewer_id: original.reviewer_id };
+    await dispatch(supervisor, "reuse", "request_review", args);
+    expect(
+      f.db.reviews(f.s.research_id).some((r) => r.review_id === "reuse"),
+    ).toBe(false);
+    expect(runRole).not.toHaveBeenCalled();
+    internal.roles.delete("disposing");
+    await dispatch(supervisor, "reuse", "request_review", args);
+    await vi.waitFor(() => expect(runRole).toHaveBeenCalledOnce());
+    expect(
+      f.db.reviews(f.s.research_id).find((r) => r.review_id === "reuse"),
+    ).toMatchObject({
+      reviewer_id: original.reviewer_id,
+      status: "running",
+      decision: null,
+      candidate_commit: original.candidate_commit,
+    });
+  } finally {
+    internal.roles.delete("disposing");
+    supervisor.stop();
+  }
+});

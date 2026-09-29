@@ -336,7 +336,7 @@ describe("SQLite historical queries", () => {
             "run-" + number,
           ),
           candidate_commit: "measured-code",
-          code_hash: "internal-code-hash",
+
           command: "evaluate",
           status: number === 4 ? "failed" : "succeeded",
           created_at: number,

@@ -30,7 +30,7 @@ import {
   openHistoryViewer,
   closeHistoryViewers,
   closeHistoryViewer,
-  latestProjectResearch,
+  projectResearches,
 } from "../src/server/history-viewer.js";
 import { git } from "../src/git.js";
 import { mergeConfig } from "../src/config/index.js";
@@ -240,9 +240,11 @@ describe("real local HTTP boundary", () => {
   it("serves saved conversations after stopping without starting a Supervisor or accepting commands", async () => {
     const f = await fixture();
     await git(f.root, ["init", "--quiet"]);
-    expect(await latestProjectResearch(join(f.root, "state.db"), f.root)).toBe(
-      f.service.researchId,
-    );
+    expect(
+      (await projectResearches(join(f.root, "state.db"), f.root)).map(
+        (r) => r.research_id,
+      ),
+    ).toEqual([f.service.researchId]);
     const path = join(f.root, "saved-session.jsonl");
     const history =
       JSON.stringify({
@@ -489,74 +491,83 @@ describe("real local HTTP boundary", () => {
     });
   });
 
-  it("opens each Reviewer session without confusing later reviews or future records", async () => {
-    const f = await fixture();
-    const worker = {
-      worker_id: "worker",
-      parent_worker_id: null,
-      created_at: 1,
-      finished_at: null,
-      research_id: f.service.researchId,
-      status: "reviewing",
-      session: null,
-    } as Worker;
-    f.store.mutate(f.service.researchId, "worker_changed", (m) =>
-      f.store.saveWorker(m, worker),
-    );
-    const sessions: string[] = [];
-    for (const name of ["first", "second"]) {
-      const path = join(f.root, name + ".jsonl");
-      sessions.push(path);
-      const text =
-        JSON.stringify({
-          type: "message",
-          id: name,
-          parentId: null,
-          message: { role: "user", content: name + " REVIEW" },
-        }) + "\n";
-      writeFileSync(path, text);
-      f.store.mutate(f.service.researchId, "review_changed", (m) => {
-        f.store.saveReview(m, {
-          status: "completed",
-          finished_at: Date.now(),
-          last_error: null,
-          review_id: name,
-          research_id: f.service.researchId,
-          worker_id: "worker",
-          session: {
-            file_path: path,
-            leaf_id: name,
-            session_id: name,
-            branch_hash: "0".repeat(64),
-          },
-        } as Review);
-        f.store.watermark(
-          f.service.researchId,
-          "reviewer:worker",
-          m.research.state_version + 1,
-          path,
-          Buffer.byteLength(text),
-        );
-      });
-    }
-    const get = async (target: string, asOf?: number) =>
-      fetch(
-        f.server.address +
-          "/api/session-log?target=" +
-          encodeURIComponent(target) +
-          (asOf ? "&as_of=" + asOf : ""),
-        { headers: f.headers },
+  it.each([false, true])(
+    "opens each review round without later records (reused=%s)",
+    async (reuse) => {
+      const f = await fixture();
+      const worker = {
+        worker_id: "worker",
+        parent_worker_id: null,
+        created_at: 1,
+        finished_at: null,
+        research_id: f.service.researchId,
+        status: "reviewing",
+        session: null,
+      } as Worker;
+      f.store.mutate(f.service.researchId, "worker_changed", (m) =>
+        f.store.saveWorker(m, worker),
       );
-    expect(await (await get("review:first")).text()).toContain("first REVIEW");
-    expect(await (await get("review:first")).text()).not.toContain(
-      "second REVIEW",
-    );
-    expect(await (await get("reviewer:worker")).text()).toContain(
-      "second REVIEW",
-    );
-    expect((await get("review:second", 2)).status).toBe(404);
-    expect((await get("reviewer:other")).status).toBe(404);
-  });
+      const sessions: string[] = [];
+      let fullText = "";
+      for (const name of ["first", "second"]) {
+        const path = join(f.root, (reuse ? "shared" : name) + ".jsonl");
+        sessions.push(path);
+        const text =
+          JSON.stringify({
+            type: "message",
+            id: name,
+            parentId: null,
+            message: { role: "user", content: name + " REVIEW" },
+          }) + "\n";
+        fullText = reuse ? fullText + text : text;
+        writeFileSync(path, fullText);
+        f.store.mutate(f.service.researchId, "review_changed", (m) => {
+          f.store.saveReview(m, {
+            status: "completed",
+            finished_at: Date.now(),
+            last_error: null,
+            review_id: name,
+            reviewer_id: "reviewer-test",
+            decision: "approved" as const,
+            research_id: f.service.researchId,
+            worker_id: "worker",
+            session: {
+              file_path: path,
+              leaf_id: name,
+              session_id: name,
+              branch_hash: "0".repeat(64),
+            },
+          } as Review);
+          f.store.watermark(
+            f.service.researchId,
+            "reviewer:worker",
+            m.research.state_version + 1,
+            path,
+            Buffer.byteLength(fullText),
+          );
+        });
+      }
+      const get = async (target: string, asOf?: number) =>
+        fetch(
+          f.server.address +
+            "/api/session-log?target=" +
+            encodeURIComponent(target) +
+            (asOf ? "&as_of=" + asOf : ""),
+          { headers: f.headers },
+        );
+      expect(await (await get("review:first")).text()).toContain(
+        "first REVIEW",
+      );
+      expect(await (await get("review:first")).text()).not.toContain(
+        "second REVIEW",
+      );
+      expect(await (await get("reviewer:worker")).text()).toContain(
+        "second REVIEW",
+      );
+      expect((await get("review:second", 2)).status).toBe(404);
+      expect((await get("reviewer:other")).status).toBe(404);
+    },
+  );
 
   it("limits manual compaction to Researcher", async () => {
     const f = await fixture();

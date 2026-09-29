@@ -155,10 +155,12 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
       finished_at: Date.now(),
       last_error: null,
       review_id: "review",
+      run_boundary: 0,
+      reviewer_id: "reviewer-test",
+      decision: "approved" as const,
       research_id: research.research_id,
       worker_id: worker.worker_id,
       candidate_commit: worker.candidate_commit!,
-      code_hash: "code",
 
       feedback: "Correct",
       session: null,
@@ -208,7 +210,7 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
 
 it("does not let a delayed review request replace an execution already admitted", async () => {
   const f = await fixture(),
-    pending = deferred<{ commit: string; code_hash: string }>(),
+    pending = deferred<{ commit: string }>(),
     entered = deferred<void>();
   let first = true;
   vi.spyOn(f.supervisor.service, "candidate").mockImplementation(async () => {
@@ -217,7 +219,7 @@ it("does not let a delayed review request replace an execution already admitted"
       entered.resolve();
       return pending.promise;
     }
-    return { commit: f.worker.candidate_commit!, code_hash: "code" };
+    return { commit: f.worker.candidate_commit! };
   });
   f.internal.launch = vi.fn(async () => {});
   const review = f.internal.dispatch("late-review", "request_review", {
@@ -230,7 +232,7 @@ it("does not let a delayed review request replace an execution already admitted"
     "execution",
   );
   const rejected = expect(review).rejects.toThrow("status is evaluating");
-  pending.resolve({ commit: f.worker.candidate_commit!, code_hash: "code" });
+  pending.resolve({ commit: f.worker.candidate_commit! });
   await rejected;
   expect(
     f.store.worker(f.research.research_id, f.worker.worker_id).status,
@@ -475,7 +477,6 @@ it("rejects a report commit whose code changed after the evaluated candidate was
     f.store.saveReview(m, {
       ...f.store.reviews(f.research.research_id, f.worker.worker_id).at(-1)!,
       candidate_commit: candidate.commit,
-      code_hash: candidate.code_hash,
     });
     f.store.saveWorker(m, {
       ...f.store.worker(f.research.research_id, f.worker.worker_id),
@@ -488,7 +489,7 @@ it("rejects a report commit whose code changed after the evaluated candidate was
       run_number: 1,
       output_directory: output,
       candidate_commit: candidate.commit,
-      code_hash: candidate.code_hash,
+
       command: "true",
       status: "succeeded",
       created_at: Date.now(),

@@ -24,7 +24,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | -------------------- | ---------------------------------------------------- | ---------------------- |
 | `researches`         | 每项研究的完整当前 Research JSON                     | 是                     |
 | `workers`            | 每个 Worker 的完整当前 JSON，另有检索列              | 是                     |
-| `reviews`            | 每次审查的代码指纹、反馈和会话引用                   | 是                     |
+| `reviews`            | 每轮审核的 commit、结论、反馈和会话引用                   | 是                     |
 | `evaluations`        | 每次正式运行的状态、命令、测量与进程信息             | 是                     |
 | `inbox`              | 面向 Agent 的持久消息和确认状态                      | 是                     |
 | `events`             | 上述实体在各次变更中的增量                           | 它本身就是历史日志     |
@@ -128,7 +128,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `last_error`                                 | 带来源、操作、时间和原因的最近错误或 null                                      |
 | `runner_token`                               | 内部 Worker 凭据，不进入 Agent 查询返回值                                      |
 
-只有直接父代入库；`ancestor_ids` 在查询时沿父代关系构建。Worker 不保存配置副本、assignment_hash、派发状态版本或完成状态版本，也不保存“已获审查批准的 code_hash”。Review 和 Evaluation 各自保留检查/测量代码指纹。
+只有直接父代入库；`ancestor_ids` 在查询时沿父代关系构建。Worker 不保存配置副本、assignment_hash、派发状态版本或完成状态版本，也不保存重复的审核状态。Review 和 Evaluation 直接记录审核/测量的 Git commit，不保存自定义代码指纹。
 
 完成分两阶段：先写 result/final_commit/report，后保存最终会话并标记 completed。因此内部行可以暂时具有 result 而 status 仍为 running；Agent 的 `get_worker` 在 completed 前仍返回 `result:null`。
 
@@ -138,7 +138,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 ### Review
 
-每条含 review_id、research_id、worker_id、candidate_commit、code_hash、status、feedback、session、created_at、finished_at、last_error。feedback 是 Reviewer 最终 Markdown；没有 verdict/decision 枚举。candidate_commit 是审查请求时 HEAD，code_hash 还覆盖当时允许送审的未提交和新文件内容。
+每条含 review_id、reviewer_id、research_id、worker_id、candidate_commit、run_boundary、decision、status、feedback、session、created_at、finished_at、last_error。review_id 标识单轮审核，reviewer_id 标识可复用的 Reviewer。decision 在完成前为 null，完成时为 approved 或 changes_requested。feedback 是最终 Markdown；candidate_commit 是已提交的审核版本；run_boundary 是审核开始时该 Worker 已分配的最大 run 编号（没有时为 0），用于限制实验期间可写的产物目录。
 
 每次审查在启动时创建一条 `running` 记录，之后更新同一条记录：
 
@@ -146,11 +146,11 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 - `failed`：审查启动或运行出错。
 - `interrupted`：研究停止或异常退出导致审查中断。
 
-`created_at` 是请求获准开始的时间，`finished_at` 在结束时填写；`feedback` 在完成前为空字符串，`session` 随会话保存更新。失败和中断原因存入结构化 `last_error`。程序核对审查结束时内容未变，再保存反馈并还给 Worker。后续 Reviewer 只继承已完成审查的反馈。Review 记录用于证据与历史，不用于批准正式实验。
+`created_at` 是请求获准开始的时间，`finished_at` 在结束时填写；`feedback` 在完成前为空字符串，`session` 随会话保存更新。失败和中断原因存入结构化 `last_error`。程序核对审查结束时内容未变，再保存反馈并还给 Worker。指定 reviewer_id 会继续该 Reviewer 的原生会话，每轮保留自己的会话边界。正式实验要求该 commit 最近一轮审核 completed 且 approved。
 
 ### Evaluation
 
-每条含 evaluation_id、research_id、worker_id、run_number、output_directory、candidate_commit、code_hash、command、status、created_at、ended_at、pid、process_start、exit_code、metrics、log_path、error。
+每条含 evaluation_id、research_id、worker_id、run_number、output_directory、candidate_commit、command、status、created_at、ended_at、pid、process_start、exit_code、metrics、log_path、error。
 
 status 为 starting/running/succeeded/failed/unknown。正式接纳才分配 run_number，排队本身仍在 mailbox 中。unknown 表示进程状态尚不能确认，不能直接当作已释放实验名额。
 

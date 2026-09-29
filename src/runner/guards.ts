@@ -1,4 +1,7 @@
-import { experimentRelativePath } from "../worker-paths.js";
+import {
+  experimentRelativePath,
+  isResearchRecordPath,
+} from "../worker-paths.js";
 import { resolve, relative, sep } from "node:path";
 import {
   type ExtensionFactory,
@@ -16,12 +19,18 @@ import { REVIEWER_HELPER_TOOLS } from "../delegation/subagents.js";
  * accepted ("Candidate changed during review"). Formal experiments
  * (`evaluation: true`) are rejected separately for every non-Worker role.
  */
-const REVIEWER_TOOLS = new Set(REVIEWER_HELPER_TOOLS);
+const REVIEWER_TOOLS = new Set([
+  ...REVIEWER_HELPER_TOOLS,
+  "approve_review",
+  "request_changes",
+]);
 const RESEARCH_MUTATIONS = new Set([
   "launch_worker",
   "request_review",
   "complete_worker",
   "refresh_researcher",
+  "approve_review",
+  "request_changes",
 ]);
 export interface GuardOptions {
   ownerSessionId?: () => string | null;
@@ -143,10 +152,7 @@ export function roleGuard(
           );
           if (rel.startsWith(".evoresearch/"))
             throw new Error("Research state cannot be edited");
-          if (
-            /^evo-(?:[a-z0-9]{12}|baseline-[0-9a-f]{7})\//.test(rel) &&
-            !ownRecord
-          )
+          if (isResearchRecordPath(rel) && !ownRecord)
             throw new Error("Ancestor records are immutable");
         }
       }

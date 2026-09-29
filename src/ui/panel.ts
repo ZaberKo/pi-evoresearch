@@ -183,18 +183,19 @@ export class ResearchPanel implements Component {
         : []),
       ...this.data.reviews
         .filter((r) => r.worker_id === workerId)
-        .slice()
-        .reverse()
-        .map((r) => ({
+        .map((r, index) => ({
           target: "review:" + r.review_id,
           label:
-            "Reviewer · " +
-            r.worker_id +
+            "Review " +
+            (index + 1) +
+            " · Reviewer " +
+            r.reviewer_id +
             " · " +
             r.status +
             " · " +
-            r.review_id,
-        })),
+            (r.decision ?? "pending"),
+        }))
+        .reverse(),
     ];
   }
   private target() {
@@ -204,11 +205,11 @@ export class ResearchPanel implements Component {
       return this.reviewChoices()[this.reviewIndex]?.target ?? null;
     return null;
   }
+  private get researchStopped(): boolean {
+    return !!(this.data && isResearchStopped(this.data.research));
+  }
   private get readOnly(): boolean {
-    return (
-      !!this.connection.readOnly ||
-      !!(this.data && isResearchStopped(this.data.research))
-    );
+    return !!this.connection.readOnly || this.researchStopped;
   }
   private researcherOpen() {
     return this.opened === "researcher";
@@ -593,8 +594,9 @@ export class ResearchPanel implements Component {
   private toggleResearcherInput() {
     if (!this.researcherOpen()) return;
     if (this.readOnly)
-      this.inputNotice =
-        "This research is stopped; message input is unavailable.";
+      this.inputNotice = this.researchStopped
+        ? "This research is stopped; message input is unavailable."
+        : "This viewer is read only; send messages from the Pi running this research.";
     else {
       this.inputNotice = "";
       this.browsing = !this.browsing;
@@ -604,7 +606,9 @@ export class ResearchPanel implements Component {
   }
   private inactiveInput(width: number): string[] {
     const message = this.readOnly
-      ? "Research stopped · message input unavailable"
+      ? this.researchStopped
+        ? "Research stopped · message input unavailable"
+        : "Read-only viewer · message input unavailable"
       : this.inputToggleAvailable()
         ? "Enter / Ctrl+N or click here to write to Researcher"
         : "Enter / click here to write to Researcher (Ctrl+N assigned in Pi)";
@@ -793,7 +797,7 @@ export class ResearchPanel implements Component {
       return;
     }
     if (this.tab === 0 && this.data) {
-      const nodes = activeAgents(this.data, this.readOnly);
+      const nodes = activeAgents(this.data, this.researchStopped);
       const index = Math.max(
         0,
         nodes.findIndex((node) => node.target === this.agentTarget),
@@ -928,7 +932,7 @@ export class ResearchPanel implements Component {
       }
       if (!this.opened && this.tab === 1) return { handled: true };
       if (!this.opened && this.tab === 0 && this.data) {
-        const nodes = activeAgents(this.data, this.readOnly);
+        const nodes = activeAgents(this.data, this.researchStopped);
         const index = Math.max(
           0,
           nodes.findIndex((node) => node.target === this.agentTarget),
@@ -979,7 +983,7 @@ export class ResearchPanel implements Component {
     headerHeight: number,
   ): string[] {
     if (!this.data || height < 1) return [];
-    const nodes = activeAgents(this.data, this.readOnly);
+    const nodes = activeAgents(this.data, this.researchStopped);
     let index = nodes.findIndex((node) => node.target === this.agentTarget);
     if (index < 0) {
       index = 0;
@@ -1031,7 +1035,7 @@ export class ResearchPanel implements Component {
     const heading =
       this.theme.fg(
         "accent",
-        this.readOnly ? "Saved research" : "Current agents",
+        this.researchStopped ? "Saved research" : "Current agents",
       ) +
       this.theme.fg(
         "muted",
@@ -1135,7 +1139,7 @@ export class ResearchPanel implements Component {
     );
     const status =
       this.opened === "researcher"
-        ? this.readOnly
+        ? this.researchStopped
           ? "stopped"
           : (this.data?.research.researcher_status ?? "starting")
         : this.opened === "worker"
@@ -1207,7 +1211,9 @@ export class ResearchPanel implements Component {
     const label = this.researcherOpen()
       ? "Researcher · " +
         (this.readOnly
-          ? "read only · saved session"
+          ? this.researchStopped
+            ? "read only · saved session"
+            : "read only"
           : this.browsing
             ? "browse history"
             : "input")
@@ -1233,11 +1239,11 @@ export class ResearchPanel implements Component {
         ? new Text(
             statusText(
               this.theme,
-              this.readOnly ? "stopped" : this.data.research.status,
+              this.researchStopped ? "stopped" : this.data.research.status,
             ) +
               this.theme.fg(
                 "muted",
-                !this.readOnly &&
+                !this.researchStopped &&
                   (this.data.research.status === "pausing" ||
                     this.data.research.status === "paused")
                   ? " · new proposals paused"
@@ -1304,7 +1310,9 @@ export class ResearchPanel implements Component {
             this.theme.fg(
               "muted",
               this.readOnly
-                ? "Stopped research · read only"
+                ? this.researchStopped
+                  ? "Stopped research · read only"
+                  : "Read-only viewer · control this research from its owning Pi"
                 : this.browsing
                   ? (this.inputToggleAvailable()
                       ? "Enter / Ctrl+N / click input: write"

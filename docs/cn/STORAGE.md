@@ -36,7 +36,7 @@
 
 Researcher 在研究目录工作，没有自己的候选代码 worktree。Worker 的分支为 `evo-<worker-id>`，Reviewer 在该 Worker 的 worktree 审查。子 Worker 从父提交建立新分支，自己的证据写在新 ID 目录；继承来的 baseline 和父代记录保持只读。
 
-`research_id`、`worker_id`、`evaluation_id` 使用 12 字符随机 ID。`run-n` 是单个 Worker 内的执行序号，失败后不回收。实际路径也存入数据库，无需通过 ID 猜路径。
+`research_id`、`worker_id`、`evaluation_id` 使用 12 字符随机 ID。`run-<n>/` 是单个 Worker 内的执行序号，失败后不回收。实际路径也存入数据库，无需通过 ID 猜路径。
 
 ## baseline 与证据提交
 
@@ -44,7 +44,7 @@ baseline 分支和目录的后缀是**准备前** HEAD 的前 7 位小写十六�
 
 每个 Worker 应提交 assignment、最终 report/result、运行测量和重要产物，大文件使用 Git LFS。Git/LFS 必须已安装和配置，`.gitattributes` 中需有已提交的 LFS 模式。正式运行由框架保存 `execution.log`；baseline 不要求这个文件，也没有 `executions.json`。
 
-完成校验强制核对 assignment、report/result 和选中运行的 metrics，以及它们与代码、执行记录的关系。其他产物是否完整留档由 Worker 按任务及角色要求执行；代码不会逐项检查所有 checkpoint、样本或日志。因此只有 commit ID，不能证明所有未提交的大文件都已保存。
+完成校验强制核对 assignment、report/result 和选中运行的 metrics，以及它们与代码、执行记录的关系；所有成功运行（包括旧版本）的 `execution.log` 必须在最终提交中保存为文件，空日志也允许。日志检查不读取整份正文，也不把 Git 中的 LFS 指针或换行转换后的字节数与运行时日志长度直接比较。其他产物是否完整留档由 Worker 按任务及角色要求执行；代码不会逐项检查所有 checkpoint、样本或自定义日志。因此只有 commit ID，不能证明所有曾经生成的大文件都已保存。准备检查和 Worker 完成检查使用 Git LFS 原生 `fsck --pointers --objects`：验证指针与属性规则，并要求该提交引用的 LFS 对象在本地存在且内容哈希正确；校验时不允许 `lfs.fetchexclude` 跳过文件，不访问远程下载。缺失或损坏时需从原始文件恢复本地对象；Git LFS 原生 fsck 可能将损坏对象移入其 `lfs/bad` 目录。
 
 Git worktree 共享对象库，但检出的文件仍各自占磁盘。ignored 数据、虚拟环境和未提交文件不会自动复制给子 Worker；setup 必须能在新 worktree 工作。worktree 也不隔离 GPU、端口或外部输出目录。
 
@@ -85,7 +85,7 @@ Pi compact 会追加摘要，旧历史仍在文件中。界面因此能分别展
 | -------------- | ----------------------------------------------------------------------------------------- |
 | start          | 保存冻结任务、baseline、配置、研究身份和初始事件                                          |
 | launch         | 保存 Worker、assignment、父代和会话引用，同时增加累计派发数；随后创建 worktree 并启动角色 |
-| review         | 冻结审查对象，保存反馈和 Reviewer 会话；没有程序解析的审查决定字段                        |
+| review         | 冻结 commit 和 run_boundary，保存显式 decision、Markdown 反馈和 Reviewer 会话                        |
 | evaluation     | 排队；取得容量后登记 run、代码及命令；创建目录并执行；记录进程、退出状态和测量            |
 | complete       | 校验已提交结果与证据；写入并提交报告；登记最终结果；保存 Worker 会话后标记完成并写入通知  |
 | inbox delivery | 消息先在 SQLite 排队；完整消息及其 ID 写入 Researcher 会话并落盘后，确认已投递            |
@@ -139,3 +139,11 @@ Windows 自动尝试 Job Object：ProcessGuard 在接受命令前把自身加入
 完整备份应包含目标项目及 Git/LFS 对象、需要保留的外部输出、SQLite 的一致备份和所有被引用的 Pi 会话。可先正常退出持有进程再备份；不要只复制正在写入的 `state.sqlite` 而遗漏 WAL。仅复制项目无法恢复所有协调状态与对话。
 
 当前不提供旧框架版本的数据迁移或兼容层。使用不兼容存储格式时应使用独立状态目录开始新研究，不把修改旧库结构当作常规恢复步骤。
+
+### 多轮实验的提交边界
+
+同一获批 commit 可以连续运行多轮，所有输出（包括 checkpoint、samples、trace）必须在各自分配的 `run-<n>/` 内；无需逐轮提交。准备修改实现时，先将已有 runs 保存为单独的证据 commit，再修改代码。任何新 commit 都需要重新获得审核批准才能继续实验。最终 result.json 只汇总最后一个测量 commit 的全部成功 runs；旧版本和失败 runs 保留为历史。
+
+结束时 Worker 提交全部实验产物和 result.json，大文件使用 Git LFS；background_bash 不自动提交。complete_worker 验证最终提交相对测量 commit 只改变合法的新 run 产物与结果文件，再单独写入并提交 report.md。Git LFS 属性、指针及本地对象内容交给 Git LFS 原生校验，不自行解析 .gitattributes 或猜测产物文件名。
+
+Worker 实验产物必须保存实际文件，不能只提交指向其他位置的符号链接；大文件内容通过 Git LFS 保存。普通源码中合法的工作区内部符号链接不受此限制。

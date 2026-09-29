@@ -11,7 +11,7 @@ import {
   useNodesInitialized,
   useReactFlow,
 } from "@xyflow/react";
-import type { Snapshot } from "../../src/protocol";
+import type { Review, Snapshot } from "../../src/protocol";
 import { activeAgents, type AgentNode } from "../../src/ui/agents";
 import { isResearchStopped } from "../../src/domain/research";
 import { workerDescription } from "../../src/domain/worker";
@@ -38,6 +38,14 @@ function AgentCard({ data }: NodeProps<GraphNode>) {
   );
 }
 const nodeTypes = { agent: AgentCard };
+
+function reviewDecision(review: Review): string {
+  if (review.status === "running") return "Awaiting decision";
+  if (review.status !== "completed") return "No completed decision";
+  if (review.decision === "approved") return "Approved";
+  if (review.decision === "changes_requested") return "Changes requested";
+  return "No decision recorded";
+}
 
 function FitDelegation({ topology }: { topology: string }) {
   const initialized = useNodesInitialized();
@@ -153,7 +161,7 @@ export function Agents({
           snapshot.reviews
             .filter((r) => r.worker_id === worker.worker_id)
             .at(-1)?.status ?? "unknown",
-        description: "Saved review sessions",
+        description: "Saved review rounds",
         prefix: "",
       };
       roster.push(review);
@@ -163,7 +171,7 @@ export function Agents({
         position: { x: 660, y: index * 170 },
         data: {
           ...review,
-          description: `${snapshot.reviews.filter((r) => r.worker_id === worker.worker_id).length} review sessions · open to choose`,
+          description: `${snapshot.reviews.filter((r) => r.worker_id === worker.worker_id).length} review rounds · open to choose`,
         },
         selected:
           selected === review.target ||
@@ -186,11 +194,15 @@ export function Agents({
   const reviewing = savedWorker?.status === "reviewing";
   // The latest watermark may include an interrupted review with no submitted feedback.
   const sessionTarget = selected;
-  const review = reviews.find((r) => `review:${r.review_id}` === sessionTarget);
+  const review = selectedReview ?? (reviewer ? reviews[0] : undefined);
   const chosen = roster.find((n) => n.target === selected);
   const label = researcher
     ? "Researcher"
-    : `${reviewer ? "Reviewer" : "Worker"} · ${savedWorker?.worker_id ?? selected}`;
+    : reviewer
+      ? review
+        ? `Reviewer · ${review.reviewer_id}`
+        : "Reviewer"
+      : `Worker · ${savedWorker?.worker_id ?? selected}`;
   return (
     <section>
       <div className="section-heading">
@@ -294,37 +306,78 @@ export function Agents({
           </header>
           <div ref={setPromptHost} className="agent-system-prompt" />
           {reviewer && (
-            <>
+            <section className="review-round-panel" aria-label="Review details">
               <label className="review-session-picker">
-                Review session
+                Review round
                 <select
-                  aria-label="Review session"
+                  aria-label="Review round"
                   value={sessionTarget}
                   onChange={(e) => onSelect(e.target.value)}
                 >
                   <option value={latestTarget!}>
-                    {reviewing ? "Current review" : "Latest recorded session"}
+                    {reviewing ? "Current review" : "Latest review"}
+                    {reviews.length > 0 && ` · Round ${reviews.length}`}
                   </option>
-                  {reviews.map((r) => (
+                  {reviews.map((r, index) => (
                     <option key={r.review_id} value={`review:${r.review_id}`}>
-                      {new Date(r.created_at).toLocaleString()} · {r.status} ·{" "}
-                      {r.review_id}
+                      Round {reviews.length - index} ·{" "}
+                      {new Date(r.created_at).toLocaleString()}
                     </option>
                   ))}
                 </select>
               </label>
+              {review && (
+                <dl className="review-round-details">
+                  <div>
+                    <dt>Worker</dt>
+                    <dd>
+                      <button
+                        className="review-worker-link"
+                        onClick={() => onSelect(review.worker_id)}
+                      >
+                        {review.worker_id} ↗
+                      </button>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Commit under review</dt>
+                    <dd>
+                      <code title={review.candidate_commit}>
+                        {review.candidate_commit.slice(0, 12)}
+                      </code>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Decision</dt>
+                    <dd
+                      className={
+                        review.status === "completed" &&
+                        review.decision === "approved"
+                          ? "review-approved"
+                          : review.status === "completed" &&
+                              review.decision === "changes_requested"
+                            ? "review-changes-requested"
+                            : undefined
+                      }
+                    >
+                      {reviewDecision(review)}
+                    </dd>
+                  </div>
+                </dl>
+              )}
               {review?.last_error && (
-                <p className="muted">{review.last_error.message}</p>
+                <p className="review-error">
+                  <strong>Review {review.status}:</strong>{" "}
+                  {review.last_error.message}
+                </p>
               )}
               {review?.feedback && (
-                <details className="review">
-                  <summary>
-                    Review feedback · {review.candidate_commit.slice(0, 12)}
-                  </summary>
+                <details className="review" key={review.review_id}>
+                  <summary>Review feedback</summary>
                   <MarkdownDocument content={review.feedback} />
                 </details>
               )}
-            </>
+            </section>
           )}
           {!researcher && !reviewer && (reviews.length > 0 || reviewing) && (
             <button onClick={() => onSelect(latestTarget!)}>

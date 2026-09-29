@@ -48,7 +48,8 @@ type CandidateData = {
   selected: boolean;
   pf: boolean;
   collapsed: boolean;
-  hidden: number;
+  descendantCount: number;
+  collapseEnabled: boolean;
   toggle: () => void;
 };
 type CandidateNode = Node<CandidateData, "candidate">;
@@ -63,6 +64,7 @@ const labels: Record<string, string> = {
 };
 function Candidate({ data }: NodeProps<CandidateNode>) {
   const w = data.worker;
+  const branchAction = `${data.collapsed ? "Show" : "Hide"} ${data.descendantCount} descendant ${data.descendantCount === 1 ? "Worker" : "Workers"}`;
   return (
     <div
       className={
@@ -82,6 +84,24 @@ function Candidate({ data }: NodeProps<CandidateNode>) {
             : "Prepared baseline"}
         </span>
         {data.pf && <span className="pf-tag">PF</span>}
+        {data.descendantCount > 0 && data.collapseEnabled && (
+          <button
+            type="button"
+            className="branch-toggle nodrag nopan"
+            aria-label={`${branchAction} of ${w?.worker_id ?? "baseline"}`}
+            aria-expanded={!data.collapsed}
+            title={branchAction}
+            onClick={(e) => {
+              e.stopPropagation();
+              data.toggle();
+            }}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d={data.collapsed ? "m6 4 4 4-4 4" : "m4 6 4 4 4-4"} />
+            </svg>
+            <span>{data.descendantCount}</span>
+          </button>
+        )}
       </div>
       <strong>{workerDescription(w) ?? "Baseline"}</strong>
       <code title={w?.worker_id ?? data.baseline?.commit}>
@@ -101,21 +121,6 @@ function Candidate({ data }: NodeProps<CandidateNode>) {
           </span>
         )}
       </div>
-      {data.hidden > 0 && (
-        <button
-          className="collapse nodrag"
-          aria-label={
-            (data.collapsed ? "Expand " : "Collapse ") +
-            (w?.worker_id ?? "baseline")
-          }
-          onClick={(e) => {
-            e.stopPropagation();
-            data.toggle();
-          }}
-        >
-          {data.collapsed ? "+" : "−"} {data.hidden} descendants
-        </button>
-      )}
       <Handle type="source" position={Position.Right} />
     </div>
   );
@@ -443,9 +448,11 @@ export function App() {
           <span className={"connection-dot " + (connected ? "online" : "")} />
           <span>
             {connected
-              ? metaRef.current?.read_only || isResearchStopped(research)
+              ? isResearchStopped(research)
                 ? "Saved research · read only"
-                : "Supervisor connected"
+                : metaRef.current?.read_only
+                  ? "Read-only viewer"
+                  : "Supervisor connected"
               : "Reconnecting…"}
           </span>
           <code title={research.research_id}>{research.research_id}</code>
@@ -471,7 +478,7 @@ export function App() {
               disabled={readonly}
               title={
                 readonly
-                  ? "Saved research is read only"
+                  ? "Controls are unavailable in this view"
                   : research.researcher_status === "failed"
                     ? "Rebuild the failed Researcher; existing Workers are not restarted"
                     : research.status === "running"
@@ -760,14 +767,24 @@ export function App() {
                   id="research-message"
                   value={text}
                   onChange={(e) => setText(e.target.value)}
-                  placeholder="Message Researcher, or /compact [instructions]…"
+                  placeholder={
+                    isResearchStopped(research)
+                      ? "Research stopped · message input unavailable"
+                      : metaRef.current?.read_only
+                        ? "Read-only viewer · message input unavailable"
+                        : "Message Researcher, or /compact [instructions]…"
+                  }
                   disabled={readonly}
                 />
                 <div>
                   <span className="muted">
-                    {mode === "queue"
-                      ? "Delivered after current work."
-                      : "Delivered at the next supported tool boundary."}
+                    {isResearchStopped(research)
+                      ? "This research is stopped."
+                      : metaRef.current?.read_only
+                        ? "Send messages from the Pi running this research."
+                        : mode === "queue"
+                          ? "Delivered after current work."
+                          : "Delivered at the next supported tool boundary."}
                   </span>
                   <select
                     aria-label="Message delivery"
@@ -880,7 +897,8 @@ function Population({
         selected: selected === "baseline",
         pf: pf.has("baseline"),
         collapsed: collapsed.has("baseline"),
-        hidden: workers.length,
+        descendantCount: workers.length,
+        collapseEnabled: !search && filter === "all",
         toggle: () =>
           setCollapsed((v) => {
             const n = new Set(v);
@@ -903,7 +921,8 @@ function Population({
           selected: selected === w.worker_id,
           pf: pf.has(w.worker_id),
           collapsed: collapsed.has(w.worker_id),
-          hidden: countDescendants(w.worker_id, workers),
+          descendantCount: countDescendants(w.worker_id, workers),
+          collapseEnabled: !search && filter === "all",
           toggle: () =>
             setCollapsed((v) => {
               const n = new Set(v);
@@ -1429,7 +1448,7 @@ function Activity({
                 }
               </p>
               <p className="muted">{new Date(r.created_at).toLocaleString()}</p>
-              <code>Review {r.review_id}</code>
+              <code>Reviewer {r.reviewer_id} · {r.decision ?? "pending"}</code>
               <code>Candidate {r.candidate_commit}</code>
               <button onClick={() => onOpenAgent(`review:${r.review_id}`)}>
                 View Reviewer conversation and feedback ↗

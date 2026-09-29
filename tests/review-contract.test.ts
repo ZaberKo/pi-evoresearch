@@ -9,6 +9,8 @@ describe("review result contract", () => {
     { feedback: " " },
     { verdict: "pass" },
     { feedback: 42 },
+    { feedback: "approved" },
+    { feedback: "OK", decision: "pass" },
   ])("rejects a malformed control payload: %j", (value) => {
     expect(() => parseReviewResult(value)).toThrow();
   });
@@ -16,8 +18,9 @@ describe("review result contract", () => {
   it("preserves arbitrary Markdown without interpreting verdict-like text", () => {
     const feedback =
       '## 检查结果\n\nVerdict: needs_decision\n\n```json\n{"verdict":"repair_required"}\n```';
-    expect(parseReviewResult({ feedback })).toEqual({
+    expect(parseReviewResult({ feedback, decision: "approved" })).toEqual({
       feedback,
+      decision: "approved",
     });
   });
 });

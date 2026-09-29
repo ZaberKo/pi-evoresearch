@@ -2,29 +2,32 @@ import { resolve } from "node:path";
 import { Store } from "../store/index.js";
 import { ResearchService } from "../supervisor/service.js";
 import { startServer } from "./index.js";
+import type { Research } from "../protocol/index.js";
 import type { Connection } from "../client.js";
 import { existsSync } from "node:fs";
 import { projectIdentity } from "../supervisor/project.js";
 import { researchTask } from "../task/index.js";
 
-export async function latestProjectResearch(
+export async function projectResearches(
   dbPath: string,
   cwd: string,
-): Promise<string | undefined> {
-  if (!existsSync(dbPath)) return;
+): Promise<Research[]> {
+  if (!existsSync(dbPath)) return [];
   const project = await projectIdentity(cwd);
   const store = new Store(dbPath);
   try {
+    const matches: Research[] = [];
     for (const research of store
       .researches()
       .sort((a, b) => b.created_at - a.created_at)) {
       try {
         if ((await projectIdentity(researchTask(research).repo)) === project)
-          return research.research_id;
+          matches.push(research);
       } catch {
         /* An unrelated project's repository may no longer exist. */
       }
     }
+    return matches;
   } finally {
     store.close();
   }

@@ -30,7 +30,7 @@ import { ResearchPanel } from "./ui/panel.js";
 import {
   openHistoryViewer,
   closeHistoryViewers,
-  latestProjectResearch,
+  projectResearches,
 } from "./server/history-viewer.js";
 export { ResearchPanel } from "./ui/panel.js";
 
@@ -341,10 +341,27 @@ export default function evoresearch(pi: ExtensionAPI) {
           return;
         }
         if (!connection && (action === "view" || action === "dashboard")) {
-          const saved = await latestProjectResearch(statePath(), ctx.cwd);
-          if (!saved)
+          const saved = await projectResearches(statePath(), ctx.cwd);
+          let research = saved[0];
+          if (!research)
             throw new Error("No saved research exists for this Git project.");
-          await attach(await openHistoryViewer(statePath(), saved), ctx);
+          if (ctx.hasUI && saved.length > 1) {
+            const choices = saved.map(
+              (item) =>
+                `${item.research_id} · ${researchTask(item).title} · ${item.status} · ${new Date(item.created_at).toLocaleString()}`,
+            );
+            const choice = await ctx.ui.select(
+              "Open research from this Git project (read only)",
+              choices,
+            );
+            if (!choice) return;
+            research = saved[choices.indexOf(choice)];
+            if (!research) return;
+          }
+          await attach(
+            await openHistoryViewer(statePath(), research.research_id),
+            ctx,
+          );
         }
         if (!connection)
           throw new Error("No research selected. Use /evoresearch start.");
@@ -354,7 +371,7 @@ export default function evoresearch(pi: ExtensionAPI) {
             throw new Error("Use /evoresearch stop without arguments.");
           if (connection.readOnly) {
             ctx.ui.notify(
-              "Viewing saved research; no running research to stop.",
+              "This viewer is read only. Stop a running research from the Pi that started it.",
               "info",
             );
             return;
@@ -399,7 +416,7 @@ export default function evoresearch(pi: ExtensionAPI) {
         if (action === "pause" || action === "resume") {
           if (connection.readOnly)
             throw new Error(
-              "This research is stopped. Use /evoresearch start to load saved progress.",
+              "This viewer is read only. Control a running research from the Pi that started it; use /evoresearch start to load stopped research.",
             );
           requireNoArguments(action, rest);
           if (action === "resume") {

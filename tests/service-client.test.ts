@@ -215,7 +215,8 @@ async function passReview(
     f.w.worker_id,
     {
       candidate_commit: candidate.commit,
-      code_hash: candidate.code_hash,
+
+      decision: "approved",
 
       feedback: "Faithful",
       session: null,
@@ -429,8 +430,9 @@ async function acceptReview(
 ) {
   f.service.startReview(
     workerId,
-    { commit: result.candidate_commit, code_hash: result.code_hash },
+    { commit: result.candidate_commit },
     requestId,
+    "reviewer-" + requestId,
   );
   return f.service.acceptReview(workerId, result, requestId, requestId);
 }

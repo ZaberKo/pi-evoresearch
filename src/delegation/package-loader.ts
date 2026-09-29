@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
-import { registerHooks } from "node:module";
+import { realpathSync, statSync } from "node:fs";
+import { createRequire, registerHooks } from "node:module";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createJiti } from "jiti/native";
 
 // Use native ESM even when this extension itself is loaded through Pi/Jiti.
 const nativeLoader = createJiti(import.meta.url);
+const resolvePath = createRequire(import.meta.url).resolve;
 
 /** Isolate one installed package's ESM state without copying or rewriting it. */
 export function createPackageLoader(
@@ -15,6 +17,15 @@ export function createPackageLoader(
   const scope = randomUUID();
   const parameter = "evoresearch_module_scope";
   const prefix = pathToFileURL(realpathSync(root)).href + "/";
+  const directoryAliases = Object.entries(aliases)
+    .filter(([, path]) => {
+      try {
+        return statSync(path).isDirectory();
+      } catch {
+        return false;
+      }
+    })
+    .sort(([a], [b]) => b.length - a.length);
   const scoped = (url: string) => {
     const target = new URL(url);
     target.searchParams.set(parameter, scope);
@@ -29,7 +40,19 @@ export function createPackageLoader(
         new URL(context.parentURL).searchParams.get(parameter) !== scope
       )
         return nextResolve(specifier, context);
-      const alias = aliases[specifier];
+      const directoryAlias = directoryAliases.find(([name]) =>
+        specifier.startsWith(name + "/"),
+      );
+      const alias =
+        aliases[specifier] ??
+        (directoryAlias
+          ? resolvePath(
+              join(
+                directoryAlias[1],
+                specifier.slice(directoryAlias[0].length + 1),
+              ),
+            )
+          : undefined);
       const result = nextResolve(
         alias ? pathToFileURL(alias).href : specifier,
         context,

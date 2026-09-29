@@ -134,6 +134,7 @@ import {
   committedRecord,
   safePath,
   head,
+  onlyEvidenceChanges,
 } from "../src/git.js";
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
@@ -210,7 +211,7 @@ describe("Git identity and permission boundaries", () => {
       const { s, w } = await preparedWorker();
       if (target === "detached") git(w.worktree_path, "switch", "--detach");
       else git(w.worktree_path, "switch", "-c", target);
-      await expect(validateCandidate(w, true)).rejects.toThrow(
+      await expect(validateCandidate(w)).rejects.toThrow(
         "Worker must stay on branch " + w.branch,
       );
       await expect(validateCandidate(w)).rejects.toThrow(
@@ -245,7 +246,7 @@ describe("Git identity and permission boundaries", () => {
   it("rejects a worktree whose gitignore no longer hides research state", async () => {
     const { s, w } = await preparedWorker();
     await writeFile(join(w.worktree_path, ".gitignore"), "src/ignored.js\n");
-    await expect(validateCandidate(w, true)).rejects.toThrow(
+    await expect(validateCandidate(w)).rejects.toThrow(
       /must ignore \/\.evoresearch\//,
     );
   });
@@ -259,7 +260,7 @@ describe("Git identity and permission boundaries", () => {
       );
       await rm(join(w.worktree_path, ".gitignore"));
       await symlink("ignore-rules", join(w.worktree_path, ".gitignore"));
-      await expect(validateCandidate(w, true)).rejects.toThrow(/regular file/);
+      await expect(validateCandidate(w)).rejects.toThrow(/regular file/);
     },
   );
   it("treats .gitignore'd files as non-candidate content and protects ancestor records", async () => {
@@ -267,13 +268,11 @@ describe("Git identity and permission boundaries", () => {
     await writeFile(join(w.worktree_path, "src/ignored.js"), "cache output");
     const clean = await validateCandidate(w);
     await rm(join(w.worktree_path, "src/ignored.js"));
-    expect((await validateCandidate(w)).code_hash).toBe(clean.code_hash);
+    expect((await validateCandidate(w)).commit).toBe(clean.commit);
     const ancestor = "evo-abcdefghijkl";
     await mkdir(join(w.worktree_path, ancestor));
     await writeFile(join(w.worktree_path, ancestor, "report.md"), "overwrite");
-    await expect(validateCandidate(w, true)).rejects.toThrow(
-      "Ancestor records",
-    );
+    await expect(validateCandidate(w)).rejects.toThrow("Ancestor records");
     git(w.worktree_path, "add", ancestor);
     git(w.worktree_path, "commit", "--quiet", "-m", "ancestor");
     await expect(validateCandidate(w)).rejects.toThrow("Ancestor records");
@@ -322,18 +321,18 @@ describe("Git identity and permission boundaries", () => {
     );
     await expect(
       committedRecord(researchTask(s), w, "report.md"),
-    ).rejects.toThrow("report.md before completion");
+    ).rejects.toThrow("report.md before continuing");
     git(w.worktree_path, "update-index", "--assume-unchanged", "--", report);
     await expect(
       committedRecord(researchTask(s), w, "report.md"),
-    ).rejects.toThrow("report.md before completion");
+    ).rejects.toThrow("report.md before continuing");
     git(w.worktree_path, "update-index", "--no-assume-unchanged", "--", report);
     git(w.worktree_path, "add", report);
     await expect(
       committedRecord(researchTask(s), w, "report.md"),
-    ).rejects.toThrow("report.md before completion");
+    ).rejects.toThrow("report.md before continuing");
   });
-  it("protects uncommitted assignment changes and preserves code hash across report-only commits", async () => {
+  it("protects uncommitted assignment changes and permits report-only finalization", async () => {
     const { s, w } = await preparedWorker();
     const before = await validateCandidate(w);
     await writeFile(
@@ -354,7 +353,9 @@ describe("Git identity and permission boundaries", () => {
     git(w.worktree_path, "commit", "--quiet", "-m", "report");
     const after = await validateCandidate(w);
     expect(after.commit).not.toBe(before.commit);
-    expect(after.code_hash).toBe(before.code_hash);
+    expect(await onlyEvidenceChanges(w, before.commit, after.commit, [])).toBe(
+      true,
+    );
   });
 });
 
@@ -468,3 +469,148 @@ describe("inherited experiment records", () => {
     );
   });
 });
+
+it("does not let ignore rules hide uncommitted experiment evidence from review or completion", async () => {
+  const { w } = await preparedWorker();
+  const run = experimentRelativePath(w) + "/run-1";
+  await writeFile(
+    join(w.worktree_path, ".gitignore"),
+    "/.evoresearch/\n*.pt\n",
+  );
+  git(w.worktree_path, "add", ".gitignore");
+  git(w.worktree_path, "commit", "-qm", "project ignores checkpoints");
+  await mkdir(join(w.worktree_path, run));
+  await writeFile(join(w.worktree_path, run, "checkpoint.pt"), "must be saved");
+  await expect(validateCandidate(w, [run])).resolves.toHaveProperty("commit");
+  await expect(validateCandidate(w)).rejects.toThrow("run-1/checkpoint.pt");
+});
+
+it.each(["src/model.js", "old-evidence"])(
+  "detects both sides when %s is moved into a writable run",
+  async (source) => {
+    const { w } = await preparedWorker();
+    const currentRun = experimentRelativePath(w) + "/run-2";
+    if (source === "old-evidence") {
+      source = experimentRelativePath(w) + "/run-1/metrics.json";
+      await mkdir(join(w.worktree_path, experimentRelativePath(w), "run-1"));
+      await writeFile(join(w.worktree_path, source), "{}");
+      git(w.worktree_path, "add", source);
+      git(w.worktree_path, "commit", "-qm", "preserve prior run");
+    }
+    await mkdir(join(w.worktree_path, currentRun));
+    git(w.worktree_path, "mv", source, currentRun + "/moved");
+    await expect(validateCandidate(w, [currentRun])).rejects.toThrow(source);
+  },
+);
+
+it("checks every intermediate commit in a batch without corrupting unusual filenames", async () => {
+  const { w } = await preparedWorker();
+  const before = await head(w.worktree_path);
+  const run = experimentRelativePath(w) + "/run-1";
+  await mkdir(join(w.worktree_path, run));
+  const names =
+    process.platform === "win32"
+      ? ["samples.json", "checkpoint.pt"]
+      : ["\nleading", "mid\nline\tname", "trailing\n"];
+  for (const name of names) {
+    await writeFile(join(w.worktree_path, run, name), "evidence");
+    git(w.worktree_path, "add", run);
+    git(w.worktree_path, "commit", "-qm", "save artifact");
+  }
+  git(
+    w.worktree_path,
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "empty evidence checkpoint",
+  );
+  const saved = await head(w.worktree_path);
+  expect(await onlyEvidenceChanges(w, before, saved, [run])).toBe(true);
+  expect(await onlyEvidenceChanges(w, saved, saved, [run])).toBe(true);
+  await writeFile(join(w.worktree_path, "src/model.js"), "changed");
+  git(w.worktree_path, "add", "src/model.js");
+  git(w.worktree_path, "commit", "-qm", "change implementation");
+  git(
+    w.worktree_path,
+    "restore",
+    "--source=" + saved,
+    "--staged",
+    "--worktree",
+    "src/model.js",
+  );
+  git(w.worktree_path, "commit", "-qm", "restore implementation");
+  expect(
+    await onlyEvidenceChanges(w, before, await head(w.worktree_path), [run]),
+  ).toBe(false);
+  expect(
+    await onlyEvidenceChanges(w, await head(w.worktree_path), before, [run]),
+  ).toBe(false);
+});
+
+it("rejects merged evidence histories even when the files are all artifacts", async () => {
+  const { w } = await preparedWorker();
+  const before = await head(w.worktree_path);
+  const run = experimentRelativePath(w) + "/run-1";
+  git(w.worktree_path, "switch", "-c", "evidence-side");
+  await mkdir(join(w.worktree_path, run));
+  await writeFile(join(w.worktree_path, run, "sample.json"), "{}");
+  git(w.worktree_path, "add", run);
+  git(w.worktree_path, "commit", "-qm", "side evidence");
+  git(w.worktree_path, "switch", w.branch);
+  git(
+    w.worktree_path,
+    "merge",
+    "--no-ff",
+    "-qm",
+    "merge evidence",
+    "evidence-side",
+  );
+  expect(
+    await onlyEvidenceChanges(w, before, await head(w.worktree_path), [run]),
+  ).toBe(false);
+});
+
+it.skipIf(process.platform === "win32")(
+  "rejects linked artifacts before and after commit while allowing internal source links",
+  async () => {
+    const { w } = await preparedWorker();
+    await writeFile(
+      join(w.worktree_path, ".gitignore"),
+      "/.evoresearch/\ncache/\n",
+    );
+    await symlink("model.js", join(w.worktree_path, "src/model-alias.js"));
+    git(w.worktree_path, "add", ".gitignore", "src/model-alias.js");
+    git(w.worktree_path, "commit", "-qm", "source link and ignored cache");
+    await expect(validateCandidate(w)).resolves.toHaveProperty("commit");
+    await mkdir(join(w.worktree_path, "cache"));
+    await writeFile(
+      join(w.worktree_path, "cache/checkpoint.pt"),
+      "checkpoint bytes",
+    );
+    const run = experimentRelativePath(w) + "/run-1";
+    await mkdir(join(w.worktree_path, run));
+    await symlink(
+      "../../cache/checkpoint.pt",
+      join(w.worktree_path, run, "checkpoint.pt"),
+    );
+    await expect(validateCandidate(w, [run])).rejects.toThrow(
+      "Worker evidence must not be a symlink",
+    );
+    git(w.worktree_path, "add", run);
+    git(w.worktree_path, "commit", "-qm", "only a link was archived");
+    await expect(validateCandidate(w)).rejects.toThrow(
+      "Worker evidence must not be a symlink",
+    );
+    git(w.worktree_path, "rm", run + "/checkpoint.pt");
+    git(w.worktree_path, "commit", "-qm", "remove invalid link");
+    await symlink(
+      "../cache",
+      join(w.worktree_path, experimentRelativePath(w), "run-2"),
+    );
+    git(w.worktree_path, "add", experimentRelativePath(w) + "/run-2");
+    git(w.worktree_path, "commit", "-qm", "linked run directory");
+    await expect(validateCandidate(w)).rejects.toThrow(
+      "Worker evidence must not be a symlink",
+    );
+  },
+);
