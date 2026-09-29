@@ -36,7 +36,7 @@ export function badge(
 }
 
 export function statusIcon(status: string): string {
-  if (status === "interrupted") return "○";
+  if (["interrupted", "abandoned", "cancelled"].includes(status)) return "○";
   if (["failed", "unknown"].includes(status)) return "!";
   if (["completed", "succeeded"].includes(status)) return "✓";
   if (["stopped", "idle", "saved", "ready"].includes(status)) return "○";
@@ -44,6 +44,7 @@ export function statusIcon(status: string): string {
     [
       "paused",
       "pausing",
+      "cancelling",
       "queued",
       "starting",
       "waiting for experiment",
@@ -73,9 +74,11 @@ export function statusText(
           ? "success"
           : [
                 "queued",
+                "cancelling",
                 "starting",
                 "paused",
                 "pausing",
+                "cancelling",
                 "refresh_pending",
                 "waiting for experiment",
               ].includes(kind)

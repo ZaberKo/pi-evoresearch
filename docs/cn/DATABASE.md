@@ -35,7 +35,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `mailbox`            | runner/Supervisor 控制请求、参数、响应和错误         | 不等同于 Agent inbox   |
 | `session_watermarks` | 各研究版本允许读取的会话/日志字节边界                | 为历史文件读取提供边界 |
 
-`inbox` 是“要交给模型的消息”；`mailbox` 是“程序之间需要处理的方法调用”；`requests` 是“LLM API 请求的队列”。三者不能混用。
+`inbox` 是“要交给 Researcher 的通知或人工输入”，人工 slash 命令可由 Pi 直接处理，不一定发给模型；`mailbox` 是“程序之间需要处理的方法调用”；`requests` 是“LLM API 请求的队列”。三者不能混用。
 
 ## 关系和索引
 
@@ -65,7 +65,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `researcher_status`                    | Researcher 独立运行状态；与 Research.status 分开，运行中常见 starting/running/idle/refresh_pending/failed |
 | `limits`                               | 当前生效的任务数量、时间和实验限制                                                                        |
 | `api_address`、`instance_id`           | 本地管理服务地址与拥有者实例身份                                                                          |
-| `process_id`、`process_start_identity` | 持有研究的进程及其启动身份；避免只凭可能复用的 PID 认领                                                   |
+| `process_id`、`process_start_identity` | 后台 Supervisor 的进程及其启动身份；不使用前台 Pi 的 PID，避免只凭可能复用的 PID 认领                    |
 | `last_error`                           | 最近错误或 null，格式见下方                                                                               |
 
 两个文件分开保存，Markdown 不被拆成 Goal/章节字段。`Snapshot.task` 是从冻结文本解析出的消费视图，不是 researches 中重复保存的 `task` 对象。
@@ -106,7 +106,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 上例使用默认框架配置，字段说明见[配置](CONFIGURATION.md)。角色覆盖的 `model`、`thinkingLevel` 和 `compaction` 保存在 `config.effective.roles`；不再有独立的 `config.effective.context`。这些内容随完整 Research JSON 存入 SQLite，没有额外的同名列。`sources.scope=global` 仅表示用户级文件来源，不表示跨 Research 的全局额度。启动时捕获的 Pi 模型和 `thinkingLevel` 存入 `pi_model_defaults`，后续不随宿主 `/model` 改变。没有顶层 role_models 或 Worker 配置副本。
 
-`resume` 读取仓库根的 `research.md`。其中的限制与当前生效限制不同时更新 `limits`，并在 settings 记录预算来源；不会改写 SQLite 里启动时冻结的两个文档。显示和校验当前预算应读 `limits`，而不是重新从初始 Markdown 取限额。
+`resume` 读取已连接研究保存的 `research.md` 原路径，不使用当前前台 Pi 的工作目录。其中的限制与当前生效限制不同时更新 `limits`，并在 settings 记录预算来源；不会改写 SQLite 里启动时冻结的两个文档。显示和校验当前预算应读 `limits`，而不是重新从初始 Markdown 取限额。
 
 ## workers：完整当前 Worker
 
@@ -114,7 +114,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | -------------------------------------------- | ------------------------------------------------------------------------------ |
 | `worker_id`、`research_id`                   | Worker 及所属研究                                                              |
 | `parent_worker_id`、`parent_commit`          | 直接父 Worker 或 null、创建时固定的父代码提交                                  |
-| `status`                                     | queued/running/reviewing/evaluating/completed/failed/interrupted               |
+| `status`                                     | queued/running/reviewing/evaluating/cancelling/completed/abandoned/cancelled/failed/interrupted               |
 | `description`                                | launch 单独传入的简短 proposal 说明                                            |
 | `assignment`                                 | `{file_path,content}`，assignment 绝对路径与原文；没有从 Markdown 抽取的 title |
 | `worktree_path`、`branch`、`experiment_path` | 工作目录、Git 分支、自身实验记录目录                                           |
@@ -139,6 +139,8 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 ### Review
 
 每条含 review_id、reviewer_id、research_id、worker_id、candidate_commit、run_boundary、decision、status、feedback、session、created_at、finished_at、last_error。review_id 标识单轮审核，reviewer_id 标识可复用的 Reviewer。decision 在完成前为 null，完成时为 approved 或 changes_requested。feedback 是最终 Markdown；candidate_commit 是已提交的审核版本；run_boundary 是审核开始时该 Worker 已分配的最大 run 编号（没有时为 0），用于限制实验期间可写的产物目录。
+
+新建 Reviewer 时，已有的 session 引用也用于查找同一 Worker 的初始化背景摘要缓存。摘要及近期对话保留边界保存在原生 JSONL 的 compaction 中，不在 SQLite 再存一份；复用规则见 [上下文设计](CONTEXT.md#构造本次审查上下文)。
 
 每次审查在启动时创建一条 `running` 记录，之后更新同一条记录：
 
@@ -227,8 +229,12 @@ Research 的 source 为 researcher/supervisor；Worker 为 worker/reviewer/super
 
 commands 使用 `(research_id,request_id)` 去重，核对操作类型/请求指纹，成功重试返回已保存结果；不会再增加 proposal、重复登记同一次完成。Agent 的新工具调用通常是新请求 ID，不能把随意重发当作原请求重放。
 
-inbox 保留未确认消息；消息持久写入原生会话后才确认。settings 中的 `researcher_context:<research_id>` 记录当前上下文转换请求、类型、旧会话引用及应用后的会话 ID；它支持 refresh/显式加载/失败重试，不以刷新计数作为索引。`supervisor_run:<research_id>:<instance_id>` 记录实例启动和完整收尾标记，只有所有状态修正完成才写 closed；退出原因与记录时间也保存在这里：`normal_exit` 表示 Pi 正常退出，`user_stop` 表示用户停止研究但 Pi 继续运行，`unclean_exit` 表示后来发现未完整收尾。settings 中的 `project_owner:<Git 公共目录>` 保存项目持有者，启动时在 SQLite 事务内校验并更新。runtime 登记依靠 nonce/token 校验当前实例。这些记录不是额外的全文会话镜像。
+inbox 保留未确认消息。结果通知在完整消息持久写入原生会话后确认；人工输入则先保存 `evoresearch.input_delivery` 派发元数据并确认，再交给 Pi 的原生命令/输入处理。后者表示已经开始派发，不保证模型或命令执行完成；崩溃后的不确定输入不会自动重放。具体顺序见[上下文与通知](CONTEXT.md#其他消息与-subagent)。
+
+settings 中的 `researcher_context:<research_id>` 记录当前上下文转换请求、类型、旧会话引用及应用后的会话 ID；它支持 refresh/显式加载/失败重试，不以刷新计数作为索引。`supervisor_run:<research_id>:<instance_id>` 记录实例启动和完整收尾标记，只有所有状态修正完成才写 closed；退出原因与记录时间也保存在这里：`normal_exit` 表示 Supervisor 正常收尾退出，`user_stop` 表示用户停止研究，`unclean_exit` 表示后来发现未完整收尾。退出前台 Pi 不产生研究退出记录。settings 中的 `project_owner:<Git 公共目录>` 保存项目持有者，启动时在 SQLite 事务内校验并更新。runtime 登记依靠 nonce/token 校验当前实例，并保存实际角色子进程的 PID 与启动身份，供关闭和恢复时检查。这些记录不是额外的全文会话镜像。
 
 数据库不包含 Git 对象、LFS 实体和全部会话内容。完整备份需要同时保留它们，操作建议见 [STORAGE.md](STORAGE.md)。当前历史从事件起点累计应用，尚无超大事件历史的检查点或吞吐保证。
 
 实现：[schema.ts](../../src/store/schema.ts)、[bootstrap.ts](../../src/store/bootstrap.ts)、[Store](../../src/store/index.ts)、[changes.ts](../../src/store/changes.ts)、[协议类型](../../src/protocol/index.ts)。
+
+Worker 的可选 `cancellation` 记录 Researcher 提供的 `reason` 和 `requested_at`；cancelling 仍占并发容量。abandoned 有已提交 report 和 final_commit，但 result 为 null，不计入已完成结果集合。不新增表或旧数据迁移。

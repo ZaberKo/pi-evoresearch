@@ -440,8 +440,13 @@ main {
   box-shadow: 0 0 7px #8db9ff66;
 }
 .status-dot.reviewing,
-.status-dot.interrupted {
+.status-dot.interrupted,
+.status-dot.cancelling {
   background: #e5bd79;
+}
+.status-dot.abandoned,
+.status-dot.cancelled {
+  background: #89988f;
 }
 .status-dot.failed {
   background: #e79a9a;

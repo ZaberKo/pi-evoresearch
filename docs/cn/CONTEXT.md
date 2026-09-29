@@ -66,7 +66,7 @@ Researcher 的 compact 与 refresh 使用同一个 `researcherSummary()`。结�
 ]
 ```
 
-包括 queued/running/reviewing/evaluating；排除 completed/failed/interrupted。这里不附完整 assignment、结果、全部历史 Worker 或 inbox。数组在摘要生成后读取当前快照构造，不要求摘要模型重写 Worker 状态。
+包括 queued/running/reviewing/evaluating/cancelling；排除 completed/abandoned/cancelled/failed/interrupted。这里不附完整 assignment、结果、全部历史 Worker 或 inbox。数组在摘要生成后读取当前快照构造，不要求摘要模型重写 Worker 状态。
 
 摘要可以保留历史实验中有意义的结论和证据引用；“不附结果总表”并不等于删除研究已经获得的知识。
 
@@ -136,19 +136,25 @@ Worker 调用 `request_review()` 时创建或复用 Reviewer。传入 reviewer_i
 - 不预先注入完整 diff 或文件清单。Reviewer 根据明确的父提交与待审核提交，通过 Git 先查看变更摘要和路径，再按文件读取正文；同时检查工作区状态。这样已保存的大型运行日志不会撑爆启动缓冲区或上下文。
 - 数据库中同一 HEAD 提交的已有审查反馈。每轮都要求明确作出批准或要求修改的结论，旧批准不自动批准新 commit。
 
+同一 Worker 新建多个 Reviewer 时，共享背景只初始化一次。程序通过该 Worker 已有的 Review.session 引用，在原生 JSONL 中读取固定派发快照之后、Reviewer 开始对话之前的第一条 compaction。复用其中的摘要与近期原文保留起点，近期原文仍从原始派发快照取得。随后通过一条普通 user 消息提交完整的本轮任务并启动审查，不再另外写入任务 custom message 和重复的启动短指令。同一 HEAD 的已有反馈仍按上面的规则单独组成任务内容，不复制其他 Reviewer 的工具调用或后续判断。
+
+初始化 compaction 只使用 Pi 原生字段，不写自定义 details 或 cache_key；不新增摘要文件、SQLite 字段或表。同一 Worker 的派发快照固定，后续新 Reviewer 沿用首次背景及保留边界，不按模型、配置或摘要指令重新计算缓存标识。后续上下文压力仍由 Pi 处理。没有已保存的初始化记录时生成背景；缓存文件缺失、损坏或分支校验不通过时从原始快照重新生成。原始快照本身校验失败仍报错，不能靠缓存绕过。命中缓存不再请求摘要模型，也不复制原先的摘要用量。
+
+传已有 reviewer_id 则直接恢复其会话，沿用已有摘要和完整审查历史，不走新 Reviewer 初始化缓存。这是继续同一个审查对话。
+
 Reviewer 不继承 Worker 的整段实现对话，也不读取 Researcher 派发之后的新对话。不会额外注入研究状态总表、待处理通知或冻结任务全文；任务规则来自其继承背景及按需读文件。构造审查任务所需的 assignment、身份和既有 Review 仍会从记录中取得，“不注入研究状态”不等于完全不用数据库。
 
 首次整理使用 Reviewer 自己的 `compaction` 设置：摘要预算由 `reserveTokens` 的 80% 计算，近期原文由 `keepRecentTokens` 决定。最后派发批次完整性优先于近期 token 目标。之后的 Reviewer 压缩是 Pi 普通 compact，不再使用 Researcher 的定制摘要。
 
 ## 通知如何进入上下文
 
-### Worker 完成通知
+### Worker 结果与状态通知
 
-`WorkerInbox` 使用 Pi 原生 `agent_before_settle`：Researcher 处理完当前工作、已有排队消息和自动恢复流程，准备进入空闲时，统一检查完成报告。
+`WorkerInbox` 使用 Pi 原生 `agent_before_settle`：Researcher 处理完当前工作、已有排队消息和自动恢复流程，准备进入空闲时，统一检查 Worker 通知。
 
-1. Worker 完成后，Supervisor 将 `kind=result` 消息写入 SQLite inbox。Researcher 忙碌时不提前排入占位通知。
-2. 正常结束前，`agent_before_settle` 读取所有尚未交付的完成结果，固定本批 ID；不会等待其他 Worker 完成。
-3. 从每个 Worker 的 `final_commit` 读取报告，合并为一条 `evoresearch-inbox` custom message。通过事件返回的 `entries` 交给 Pi 保存，并请求继续运行。模型看到一条 user 消息，包含批次说明及所有 Worker 的结果与报告全文。
+1. Worker 完成、主动放弃、取消或出错后，Supervisor 将 `result`、`worker_abandoned`、`worker_cancelled` 或 `worker_problem` 消息写入 SQLite inbox，统一使用 queue 模式。Researcher 忙碌时不提前排入占位通知。
+2. 正常结束前，`agent_before_settle` 读取所有尚未交付的 Worker 通知，固定本批 ID；不会等待其他 Worker 完成。
+3. 对 completed/abandoned 从 `final_commit` 读取报告；失败通知包含简短原始错误及详细记录入口，未正常交付时附最后回复；取消通知包含 Researcher 的原因。合并为一条 `evoresearch-inbox` custom message。通过事件返回的 `entries` 交给 Pi 保存，并请求继续运行。模型看到一条 user 消息，包含批次说明及本批 Worker 的结果、报告或状态说明。
 4. 如果报告在 Researcher 已经空闲后才到达，runner 的 inbox 轮询使用同一套批次构造逻辑，通过原生消息接口唤醒 Researcher。
 5. 两个入口共用读取锁；读取结束后再次检查会话状态。读取期间发生 refresh、停止或空闲会话开始新工作时，不强行交付。批次确定后完成的 Worker 留给下一次检查。
 6. 完整消息及其 ID 写入原生会话并持久化后，才逐条确认 inbox。仅构造或返回消息不算交付；其他插件撤销的事件提案仍可重试。未恢复的模型错误或取消不因待交付报告自动继续。
@@ -157,7 +163,7 @@ Reviewer 不继承 Worker 的整段实现对话，也不读取 Researcher 派发
 
 ### 其他消息与 Subagent
 
-人工 queue 消息走 follow-up，steer 按 Pi 的边界进入当前工作；不会强杀 shell。失败、预算等非 result 通知按其记录的 mode 单独投递，不自动混入完成报告批次。
+人工输入先由 Supervisor 写入 inbox，再由 Researcher 的原生 Pi 会话处理；queue 消息走 follow-up，steer 按 Pi 的边界进入当前工作，不会强杀 shell。输入派发前，会话写入 `evoresearch.input_delivery` 元数据并确认 inbox，避免 refresh 或进程退出后重复执行命令；这条元数据不会作为第二条用户消息进入模型上下文。该记录代表已开始派发，不证明模型完成处理；中途崩溃后的不确定输入不会自动重放。失败、预算等非 result 通知按其记录的 mode 单独投递，不自动混入完成报告批次。
 
 nicobailon/pi-subagents 0.70.1 把后台结果格式化为 `subagent-notify` custom message，相邻成功结果可由上游短暂合并。它没有指定 `deliverAs`，因此在 Pi 0.87.0 中，父角色忙时使用默认 steer，空闲时触发新一轮；不是正式 Worker 的结束前汇总机制。框架保留这一上游机制，不解析报告文字来猜测运行身份。详见 [SUBAGENTS.md](SUBAGENTS.md)。
 
@@ -167,11 +173,11 @@ nicobailon/pi-subagents 0.70.1 把后台结果格式化为 `subagent-notify` cus
 
 Pi 的 `context_edit` 可以排除或替换模型看到的消息，例如排除重试中废弃的回复。继承、refresh 摘要及“当前上下文”视图通过 Pi 原生投影读取这些调整后的内容；“历史”视图和分支 hash 仍使用原始记录。
 
-TUI 浏览状态的 c 键 和 Dashboard 的 History / Retained context 可分别查看原始历史和按 Pi 规则重建的保留上下文。基础 system prompt 另存为原生 custom entry；界面不是每次 API 请求的完整抓包，用户插件临时改写的最终 payload 没有全部记录。
+TUI 浏览状态的 c 键和 Dashboard 的 Full History / Context 可分别查看原始历史和按 Pi 规则重建的保留上下文。基础 system prompt 另存为原生 custom entry；界面不是每次 API 请求的完整抓包，用户插件临时改写的最终 payload 没有全部记录。
 
 refresh 是主动的正常交接。显式加载已停止研究复用这套 summary 机制，并追加退出原因、待决策 Worker 和不确定实验信息；旧对话中的未完成调用只作为摘要素材，不作为工具调用重放。加载不增加刷新计数。命令入口的状态核对不创建 Agent，详见 [STORAGE.md](STORAGE.md)。
 
-正常 stop 或退出 Pi 时，角色先中断会话和辅助任务，等待当前工具与压缩请求收尾，再用独立的短超时提交最终会话引用。这样最后产生的工具结果也能进入已记录历史；收尾提交不会因为普通任务的取消信号而被立即拒绝。强制结束进程仍可能缺少这一最后提交。
+正常 stop 或后台 Supervisor 收到退出信号时，角色先中断会话和辅助任务，等待当前工具与压缩请求收尾，再用独立的短超时提交最终会话引用。这样最后产生的工具结果也能进入已记录历史；收尾提交不会因为普通任务的取消信号而被立即拒绝。强制结束进程仍可能缺少这一最后提交。退出前台 Pi 不停止后台 Supervisor 或角色；新 Pi 可通过 `/evoresearch attach` 重新连接。
 
 实现：[prompts.ts](../../src/roles/prompts.ts)、[context.ts](../../src/pi/context.ts)、[session.ts](../../src/pi/session.ts)、[runner](../../src/runner/main.ts)、[worker-inbox.ts](../../src/runner/worker-inbox.ts)。
 
@@ -180,6 +186,10 @@ refresh 是主动的正常交接。显式加载已停止研究复用这套 summa
 初始化任务、审查材料、完成通知、摘要说明和控制通知由相应 TypeScript 代码直接组合。短消息与调用逻辑放在一起，条件由代码判断；不使用额外模板库，也不为每句话建立 Markdown 文件。assignment、报告和审查反馈作为原文插入，不作 HTML 转义，不解释正文中的 `$1`、`{{...}}` 等字符。
 
 完整角色规则仍保存在 `src/roles/instructions/*.md`，`research-explorer` 定义仍保存在 `src/roles/agents/research-explorer.md`。它们承担独立的角色说明，和程序生成的短通知用途不同。
+
+编写这些内容时，以接收它的 Agent 为准：角色规则解释职责、决策依据和约束，工具描述说明参数与操作效果，运行消息提供当前事实与可执行的下一步。不在普通提示中解释 SQLite、会话 leaf、工具结果持久化等存储细节。错误说明保留必要原因和证据入口，但不能要求 Researcher 修复 Git 分支，或要求 Worker 修复 Researcher 会话；这类问题应改为选择可用方案、报告阻碍或请用户处理。
+
+摘要同样按接收角色取舍：Researcher 保留研究决策和待办；Worker 保留父实现与实验证据，不把父任务的收尾指令当成新任务；Reviewer 保留审查所需的目标、约束和提案背景，不继承调度职责。历史状态明确标注为摘要生成时的快照；同一提交的历史审查材料提供决定与反馈，不注入无操作用途的审查轮次 ID。
 
 Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模板名 参数`，使用 `$1`、`$2`、`$ARGUMENTS` 等参数。它不参与框架内部消息的构造。
 
@@ -193,7 +203,7 @@ Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模�
 
 Researcher 定制 compact、refresh，以及 Worker / Reviewer 初始继承所调用的摘要模型，都会通过 Pi 的 `SessionManager.appendUsage()` 将 API 返回用量记录到所属原生会话。摘要内容仍按原设计写入 compaction；同一用量不同时写进 usage 和 compaction，避免重复计数。Worker / Reviewer 后续原生 compact 的用量继续由 Pi 记录。
 
-usage 是统计元数据，不是 user/assistant 消息，不进入模型上下文。即使它早于新会话的首条回复，第一行也仍是 Pi 的 session 文件头。Pi 会先在内存保留尚无 assistant 回复的新会话，首条回复落盘时将文件头及已有记录一起写入；此时界面可读取活跃会话的内存统计。如果进程在首次落盘前被强杀，这部分内存记录无法恢复，框架不为此创建第二份日志。
+usage 是统计元数据，不是 user/assistant 消息，不进入模型上下文。即使它早于新会话的首条回复，第一行也仍是 Pi 的 session 文件头。Pi 会先在角色进程内存中保留尚无 assistant 回复的新会话，首条回复落盘时将文件头及已有记录一起写入。当前跨进程研究总用量从持久会话文件汇总，尚未落盘的初始化摘要用量要等文件写入后才计入。如果进程在首次落盘前被强杀，这部分内存记录无法恢复，框架不为此创建第二份日志。
 
 会话中的 `evoresearch.usage_scope` 元数据以当前 session ID 标明本会话新增工作的起点，排除继承的历史消耗；`evoresearch.helper_session` 只记录助手原生 session 路径，供汇总时读取原始用量，不复制用量或对话。统计复用 Pi 原生 JSONL 解析，并缓存未变动文件的合计；SQLite 仅复用已有会话路径索引。
 

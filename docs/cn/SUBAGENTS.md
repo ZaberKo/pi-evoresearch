@@ -4,7 +4,7 @@
 
 本框架复用 Pi 中已安装并启用的 **nicobailon/pi-subagents**，npm 包名为 `pi-subagents`；当前集成测试使用原版 **0.70.1**。Researcher、Worker、Reviewer 由框架直接创建；它们内部的局部调查和实施助手使用上游 `subagent` 工具。两者各自管理生命周期，普通助手不占 proposal 或正式 Worker 名额。
 
-同一个已安装包会为各角色建立独立的内存模块实例，避免某个角色关闭时，上游清理逻辑误停其他角色的助手。加载器使用 Node 的模块解析接口，为该包内部的 ESM 导入加上角色标识；Pi SDK 仍解析到宿主安装。角色退出后注销解析钩子。不会复制或改写上游包文件，也不改变上游工具和通知行为。
+同一个已安装包在各角色独立进程中加载，插件模块变量、缓存和关闭清理互不影响。Pi SDK 解析到启动方已安装的同一套模块文件，但内存分别属于各进程。框架不复制或改写上游包文件，也不改变上游工具、通知和前后台助手的运行策略。
 
 ## 正式角色与普通助手
 
@@ -65,11 +65,25 @@ Pi 加载已安装插件的公开扩展入口后，上游注册 `subagent` 工�
 
 Researcher、Reviewer 的助手桥接可注册 `list_completed_workers`、`get_worker`、`get_result_frontier`；助手定义还需要允许相应工具才能调用。`research-explorer` 显式列出三者。Worker 及其助手没有这三个查询，只处理自身任务和允许的本地材料。查询工具已有说明与 Schema，不再额外把它们的说明注入通用助手提示词。
 
-前台助手是同一进程内的新 Pi 会话；后台助手由上游独立 runner 进程运行。前台不会自动加载父会话的全部扩展，后台默认按上游发现规则加载，Agent 也可以明确指定扩展列表。本框架通过公开 `required-child-extensions` 接口传递必需的研究桥接，所以 `extensions: []` 不能跳过所属角色的权限和请求调度。无需通过修改全局 cwd 或进程环境变量来临时选择角色。
+前台助手是所属角色进程内的新 Pi 会话；后台助手由上游独立 runner 进程运行。这是 pi-subagents 自己的设计，本框架只把 Researcher、Worker、Reviewer 三类正式角色分到不同进程，不强制把角色内部每个助手再拆进程。前台不会自动加载父会话的全部扩展，后台默认按上游发现规则加载，Agent 也可以明确指定扩展列表。本框架通过公开 `required-child-extensions` 接口传递必需的研究桥接，所以 `extensions: []` 不能跳过所属角色的权限和请求调度。无需通过修改全局 cwd 或进程环境变量来临时选择角色。
 
-每个所属角色提供自己的经认证本机回环桥接；子会话的研究查询、权限检查和模型请求回到该角色处理，不另开一套可写研究数据库，也不把凭据或 provider 闭包复制进后台进程。各角色还独立加载上游模块实例，避免一个角色关闭时清理其他角色仍在运行的助手。
+每个所属角色提供自己的经认证本机回环桥接；子会话的研究查询、权限检查和模型请求回到该角色处理，不另开一套可写研究数据库，也不把凭据或 provider 闭包复制进后台进程。一个角色关闭时，只清理自己进程内注册的助手。
 
 持久会话旁保留固定的 `.evoresearch-bridge.mjs` 入口，使同一会话恢复后，上游保存的助手 resume 仍能找到原来的扩展路径。入口本身不含令牌；实际连接地址和令牌在旁边以 `0600` 权限保存为 `.connection.json`，角色结束时删除连接文件、关闭服务。重新打开同一会话会原子更新连接文件，旧入口无需改变。仅用于临时非持久运行的桥接目录则整体删除。这些文件不是安装到用户 Agent 目录的永久助手定义。
+
+## 助手会话存储
+
+正式角色的 JSONL 默认位于 `~/.pi/agent/sessions/--<工作目录编码>--/`，不按 Researcher、Worker、Reviewer 名称分类。pi-subagents 默认在父会话旁创建去掉 `.jsonl` 后缀的同名目录，存放该会话派生的助手记录：
+
+```text
+--<工作目录编码>--/
+  <父会话>.jsonl
+  <父会话>/
+    …运行 ID、run-*、async-* 或 forks 等子目录…/
+      <助手会话>.jsonl
+```
+
+实际子目录由上游按执行方式组织，不保证每种调用具有相同层级。调用参数 `sessionDir` 或 pi-subagents 配置 `defaultSessionDir` 可以覆盖默认位置；没有父会话路径时才退回临时目录。框架使用上游记录的 `sessionFile` 追踪助手，不通过目录结构猜身份，也不把助手对话复制到 SQLite。用户级 Pi 目录可由 `PI_CODING_AGENT_DIR` 改变，正式角色的路径及备份边界见[文件与会话](STORAGE.md#原生会话引用)。
 
 ## 调用与结果交付
 
@@ -98,7 +112,7 @@ workflow 的结构化 `workflowChildren` 终态清单用于确认由父 workflow
 
 ## 权限与运行边界
 
-普通助手没有 `launch_worker`、`refresh_researcher`、`request_review` 或 `complete_worker` 等研究控制工具；`background_bash({evaluation: true})` 只属于正式 Worker。原生 Pi 助手的嵌套委派继续传递所属角色桥接。
+普通助手没有 `launch_worker`、`stop_worker`、`refresh_researcher`、`request_review` 或 `complete_worker` 等研究控制工具；`background_bash({evaluation: true})` 只属于正式 Worker。原生 Pi 助手的嵌套委派继续传递所属角色桥接。
 
 Researcher 不修改候选代码；Worker 与助手在自己的 worktree 和任务明确许可范围工作；Reviewer 及其助手只读，可以作不改变 worktree 的低成本检查。Reviewer 完成时还会验证候选工作区没有变化，变化会导致此次反馈被拒绝，由 Worker 修复后重新请求审查。
 
@@ -112,6 +126,8 @@ Researcher 不修改候选代码；Worker 与助手在自己的 worktree 和任�
 
 ## 安装、用户资源与 UI
 
+大多数提供工具、skill、prompt 模板、hook 或 provider 的 Pi 插件可以直接复用，前提是支持 Pi 无界面模式，并遵守所属角色的工具权限。后台角色各自加载插件实例；独立进程提供内存隔离，不代表所有交互功能都会转接到前台。
+
 先通过 `pi install npm:pi-subagents` 安装插件；已有安装无需再装。研究角色通过 Pi 的 `DefaultPackageManager` 读取目标项目和用户配置，找到已启用安装的公开扩展入口。项目覆盖、资源过滤和禁用状态遵循 Pi；未安装或扩展被禁用时明确报错，不退回本包的开发依赖，也不自动修改用户配置。若显式启用了两个不同副本，启动会列出冲突入口，要求配置只保留一个。
 
 发行包不携带 pi-subagents，不修改上游源码；package.json 的开发依赖仅用于测试。各正式角色从同一磁盘安装加载自己的插件实例，隔离角色关闭和助手生命周期。加载时如 Pi 自身一样提供宿主 SDK 模块，独立插件无需在自己的目录安装这些可选 peer dependency。required-child-extensions、capability-ceiling 通过该安装的公开导出调用；`research-explorer` 通过官方 `pi.events` 注册协议加入 Researcher 会话。
@@ -120,7 +136,27 @@ Researcher 不修改候选代码；Worker 与助手在自己的 worktree 和任�
 
 用户插件能加载，不代表 Reviewer 或助手可以调用其所有工具。上游 Agent 定义和框架权限共同决定可用工具；第三方直接文件写入不受操作系统沙箱保护。
 
-本机 TUI 复用 Pi 消息、工具输出和输入组件，可显示选中角色的 select/confirm/input/custom 叠层、widget 和状态；未选中角色没有交互 UI。Researcher 输入支持插件命令、skill、模板、input hook 和 queue/steer。Pi 内置 `/model`、`/reload`、`/quit` 等回普通输入框执行。完整 FleetView、启动 widget 重放和全局 header/footer/editor 替换不作全面兼容承诺。
+本机 TUI 复用 Pi 消息、工具输出、输入和滚动组件，显示原生会话历史和角色进程传来的运行信息。Researcher 输入经 Supervisor 交付，支持无需交互 UI 的插件命令、skill、模板、input hook 和 queue/steer。所有后台角色以无 UI 模式运行：select/confirm/input/custom、widget、插件快捷键和 header/footer/editor 不跨进程转发，也不会因打开 view 而重新初始化插件。工具与消息仍可查看，但插件的专用渲染函数不传给前台，回退到 Pi 标准参数/结果展示。Pi 内置 `/model`、`/reload`、`/quit` 等回普通输入框执行。
+
+### 无界面模式与询问用户的工具
+
+三个正式角色不绑定 UI context，当前 Pi SDK 向插件报告 `ctx.mode === "print"`、`ctx.hasUI === false`。即使打开 view 或 Dashboard，也不会改变后台角色的模式。使用原生 UI 接口时：
+
+- `select`、`input`、`editor` 和 `custom` 立即返回 `undefined`，不等待用户。
+- `confirm` 立即返回 `false`，不会自动批准。
+- `custom` 的组件工厂，以及 widget/header/footer 等 UI 工厂不会执行；状态和通知 UI 方法不显示界面。
+
+ask-user / ask-question 这类插件也可以兼容后台执行，需遵守以下约定：
+
+1. 询问用户前检查 `ctx.hasUI`；创建终端组件前检查 `ctx.mode === "tui"`。
+2. 无 UI 时立即返回明确的“UI 不可用”结果或错误。可以同时从模型工具列表中隐藏交互工具，但执行函数仍应保留检查。
+3. 正确处理取消结果，不无限重试，不等待只有用户操作才会触发的回调，也不把未回答当作用户批准。
+
+符合这些约定时，工具会结束并将结果交回 Agent，不会因为等不到用户而卡住。Pi 官方 `question` 示例也会在非 TUI 模式直接返回 UI 不可用。这里的兼容指能够在无人值守模式下正常结束调用，**不代表问题会自动转发到 EvoResearch 的 TUI 或 Dashboard**；插件支持其他 RPC/ACP 宿主的交互，也不等于已接入我们的界面。
+
+这不等于自动禁用所有交互工具：当前工具定义没有通用的 `requiresUI` 标记，已注册工具仍可能出现在模型可用列表中；正式角色的工具权限检查照常生效。插件若另建一个只由按键回调结束的 Promise、不断重试已取消的弹窗，或自行等待外部输入，仍可能卡住。独立角色进程隔离内存，不保证任意插件都能无人值守运行；`llm.request_timeout_seconds` 也不是插件工具的执行超时。遇到具体不兼容插件，应核对其无界面处理，或用 Pi 的资源配置禁用对应扩展；当前没有单独的按角色扩展排除配置。
+
+原生模式约定见 [Pi 扩展文档](https://github.com/earendil-works/pi/blob/v0.87.0/packages/coding-agent/docs/extensions.md#mode-behavior)。框架不通过工具名称或扫描插件源码猜测它是否需要 UI。
 
 ## 上游依据
 

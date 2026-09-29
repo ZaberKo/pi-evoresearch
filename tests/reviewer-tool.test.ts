@@ -11,9 +11,7 @@ it("Reviewer finishes with native final Markdown, with a separate explicit decis
     "request_changes",
   ]);
   const prompt = roleInstructions("reviewer");
-  expect(prompt).toContain(
-    "end your turn with your review findings as Markdown",
-  );
+  expect(prompt).toContain("your final feedback as ordinary Markdown");
   expect(prompt).not.toContain("verdict");
   expect(prompt).not.toContain("submit_review");
 });

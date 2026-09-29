@@ -46,7 +46,7 @@ Write one bullet per additional measurement or observation with its output key i
 
 ## Modification scope
 
-- List each permission and each fixed boundary as its own item, using clear language and repository-relative paths or globs: which candidate files may change, which measurement helpers, scoring rules and comparison conditions stay fixed, and what a proposal must not do. The Reviewer checks these rules and returns feedback for the Worker to address; the runtime protects research state and inherited records without interpreting review approval.
+State the research boundaries explicitly required by the user or domain, at the level of capabilities and behavior. Do not invent a file-by-file allowlist or implementation plan; name a specific path only when an explicit requirement applies to it. The Researcher develops proposals within these boundaries, and the Reviewer judges actual changes against the task and evaluation conditions. Omit this section if there are no additional task-specific boundaries.
 
 ## Evaluation
 

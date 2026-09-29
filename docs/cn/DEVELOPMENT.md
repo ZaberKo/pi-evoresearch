@@ -4,6 +4,8 @@
 
 日常使用见[使用指南](USAGE.md)。本项目需要 Node.js 22.19+、Git、Git LFS、pnpm，以及已配置模型的 Pi；JavaScript/TypeScript 开发统一使用 pnpm。
 
+后台 Supervisor 和角色子进程需要可从磁盘导入的 Pi SDK，因此启动研究需使用 Node.js 安装的 Pi。仅在宿主内提供虚拟模块、没有对应 SDK 文件的 standalone Pi 不支持此后台运行方式；启动检查会明确报错，不会把内存函数序列化给子进程或悄悄安装另一套 SDK。
+
 ## 本地安装
 
 在插件仓库执行，将下列路径替换为实际绝对路径：
@@ -39,11 +41,11 @@ Pi 不需要单独开启开发者模式，本地安装直接引用该目录，�
 | `pnpm test` / `test:ui` / `test:browser` | 核心、图表单元、浏览器测试；范围见[测试](TESTING.md)                                            |
 | `pnpm check:pack`                        | 构建打包并在干净 pnpm 项目验证安装与资源发现                                                    |
 
-命令名中的 `:runtime`、`:web` 只是 scripts 的命名，分别表示 Pi 中运行的部分和浏览器部分。
+命令名中的 `:runtime`、`:web` 只是 scripts 的命名，分别表示 Pi 扩展及后台进程部分和浏览器部分。
 
 ## 修改与更新
 
-本地目录不变就不需重新 `pi install`。运行时代码变更后，应正常退出持有研究的 Pi，再构建并启动：
+本地目录不变就不需重新 `pi install`。运行时代码变更前，先用 `/evoresearch stop` 正常停止需要更新的研究，再构建：
 
 ```sh
 pnpm install --frozen-lockfile   # 依赖未变时可省略
@@ -51,7 +53,7 @@ pnpm check
 pnpm build
 ```
 
-退出 Pi 会中断它持有的研究。重启后用 `/evoresearch start`，它读取当前目录的 `research.md`；检查提醒后选择加载旧进度。恢复不会自动续跑已中断训练。
+重载前台扩展或重启 Pi 后用 `/evoresearch start`，它读取当前目录的 `research.md`；检查提醒后选择加载旧进度。恢复不会自动续跑已中断训练。只退出或重启前台 Pi 不会停止、更新后台 Supervisor，新的 Pi 可用 `attach` 重新连接。
 
 入口 `extensions/evoresearch.ts` 导入编译后的 `dist/host.js`。`/reload` 不会编译，也不能替换已在运行的 Supervisor 或保证清除 ESM 缓存；它不是 runtime 热升级。不要在重要实验运行中替换运行时代码。
 
@@ -73,7 +75,7 @@ pnpm dev:fixtures
 
 连接真实研究开发页面时：
 
-1. 启动持有研究的 Pi 时设置 `EVORESEARCH_DEV_ORIGIN=http://127.0.0.1:5173`。
+1. 执行 `start` 前，为前台 Pi 设置 `EVORESEARCH_DEV_ORIGIN=http://127.0.0.1:5173`，由后台 Supervisor 继承。仅在 attach 时设置不会改变已启动服务。
 2. 从 `/evoresearch dashboard` 取得服务地址和认证 fragment。
 3. 在插件仓库执行 `EVORESEARCH_SERVER=http://127.0.0.1:<实际端口> pnpm dev:web`。
 4. 打开 Vite 的地址，并在其后附上同一个 `/#token=…`。若 Vite 换了端口，允许的 Origin 也必须一致。
@@ -88,13 +90,13 @@ Vite 代理 `/api` 到 Supervisor；生产使用时 HTTP 服务直接提供预�
 node --inspect-brk=127.0.0.1:9229 /absolute/path/to/pi-evoresearch/node_modules/@earendil-works/pi-coding-agent/dist/cli.js
 ```
 
-编辑器通过 Node Attach 连接 9229，继续运行；构建包含 source map，可在 `src` 设置断点。普通开发无需 inspector。
+编辑器通过 Node Attach 连接 9229，继续运行；构建包含 source map，可在 `src` 设置断点。该端口只调试前台 Pi；后台启动不继承 inspector 参数，避免多个角色争用同一端口。普通开发无需 inspector。
 
 依赖声明使用版本范围，精确解析版本由 `pnpm-lock.yaml` 管理。当前锁文件用于验证 Pi 0.87.0 和 [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) 0.70.1。更新依赖后需更新锁文件，并运行[测试](TESTING.md)中的集成检查。分别用 `pnpm exec pi --version` 和 `pi --version` 查看开发 Pi 与全局 Pi。
 
-Pi 核心包和 TypeBox 声明为可选 peer dependencies，运行时由宿主 Pi 提供。这里的 optional 用于阻止包管理器自动补装另一套 SDK，并不表示扩展可以脱离 Pi 运行。开发依赖另行安装这些包，供 TypeScript 和 tests 使用，不随发行包安装。研究只从 Pi 内启动，不提供独立研究 CLI。
+Pi 核心包和 TypeBox 声明为可选 peer dependencies，运行时使用启动方 Pi 已安装的模块文件。这里的 optional 用于阻止包管理器自动补装另一套 SDK，并不表示可以缺少 Pi SDK。开发依赖另行安装这些包，供 TypeScript 和 tests 使用，不随发行包安装。研究从 Pi 命令启动，没有独立面向用户的研究 CLI；启动后的后台进程不依赖前台 Pi 保持存活。
 
-扩展入口通过 Pi 官方加载器取得宿主模块，再交给编译后的运行时及角色各自的 pi-subagents 加载器；后台助手桥接也使用同一入口。代码见 [extensions/runtime.ts](../../extensions/runtime.ts)。这保证整个加载链路使用宿主 SDK，而不是仅入口复用、内部又解析到插件自己的另一份 SDK。
+扩展入口通过 Pi 官方加载器取得宿主模块及文件路径，子进程 bootstrap 通过这些路径重新导入同一套 SDK。只传递可序列化的路径和启动数据，不跨进程传递 provider、插件或会话闭包。代码见 [extensions/runtime.ts](../../extensions/runtime.ts) 和 [process/bootstrap.ts](../../src/process/bootstrap.ts)。角色从自身资源配置加载工具、hooks、provider 和认证资料；不会依赖前台 Pi 内存中的临时注册状态。
 
 `pi-subagents` 仅列为开发依赖，供自动化测试显式加载原版插件。发行包既不依赖它自动安装，也不 bundled；不需要 pnpm 补丁或特殊 nodeLinker。`pnpm check:pack` 分别在隔离目录安装本包、Pi 宿主和 pi-subagents，验证本包没有安装 Pi 副本、宿主加载、资源发现和真实前后台助手调用。Pi 当前没有声明式的插件依赖自动安装机制，所需插件由用户通过 `pi install` 安装并启用。
 

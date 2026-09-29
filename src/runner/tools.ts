@@ -57,7 +57,7 @@ export function roleTools(context: {
       name: "launch_worker",
       label: "Launch worker",
       description:
-        'Launch an independent Worker/worktree. parent_worker_id is required: pass JSON null for the prepared baseline, or an existing completed Worker ID to inherit its code. The exact string "null" is also accepted for providers that serialize null as text. Archive the high-level proposal and necessary constraints as assignment.md; the Worker chooses implementation details.',
+        'Launch an independent Worker/worktree. parent_worker_id is required: pass JSON null (or the string "null") for the prepared baseline, or an existing completed Worker ID to inherit its code. The tool saves your assignment as assignment.md. Describe the proposal and necessary constraints; the Worker chooses implementation details.',
       parameters: Type.Object({
         // Preserve the provider's input through validation; normalize only the
         // exact baseline sentinel when sending the launch request below.
@@ -99,10 +99,33 @@ export function roleTools(context: {
       },
     });
     tools.push({
+      name: "stop_worker",
+      label: "Stop Worker",
+      description:
+        "Cancel one Worker's remaining work when it is no longer worth pursuing. Provide the evidence or coordination reason. This stops its review and managed tasks, preserves its files and history, and sends a notification after shutdown. Already recorded completions are preserved. Cancellation is final; to revisit the direction, launch a new Worker.",
+      parameters: Type.Object(
+        {
+          worker_id: Type.String(),
+          reason: Type.String({ minLength: 1, maxLength: 8000 }),
+        },
+        { additionalProperties: false },
+      ),
+      async execute(callId, input) {
+        const args = input as { worker_id: string; reason: string };
+        return result(
+          await rpc(
+            "stop_worker",
+            args,
+            "stop-worker:" + handle().manager.getSessionId() + ":" + callId,
+          ),
+        );
+      },
+    });
+    tools.push({
       name: "refresh_researcher",
       label: "Refresh Researcher",
       description:
-        "Replace this Researcher with a fresh session using a summary of the current conversation, including earlier summaries, without retaining the old dialogue tail. Save `handoff` as researcher_handoff.md and append file references and in-progress Workers from SQLite. Finish or stop your assistants and background tasks first. Workers continue. On success this session ends after the current tool batch; no further reply or cleanup is needed.",
+        "Continue the research in a fresh conversation using a summary, your handoff and current unfinished Workers. Finish or stop your assistants and background tasks and receive their results first; make this your final action. The tool replaces researcher_handoff.md with `handoff`; Workers keep running. On success this conversation ends with no further reply or cleanup needed. The full previous dialogue is not carried over.",
       parameters: Type.Object(
         {
           handoff: Type.String({
@@ -173,12 +196,16 @@ export function roleTools(context: {
       name: "complete_worker",
       label: "Complete worker",
       description:
-        "Record this Worker's result after result.json and all experiment artifacts are committed (large files through Git LFS). Pass the report Markdown as `report`; the runtime validates result.json against the recorded runs, then writes and commits evo-<worker-id>/report.md and returns the completion record. On error, repair the reported issue and retry; completion is recorded only after success. This never runs an experiment. On success the tool result is saved and the runtime ends this Worker after the current tool batch; no further reply or action is needed.",
+        "Submit a measured result with status completed, or a reasoned decision not to continue with status abandoned. Finish other work and commit implementation and available evidence first, using Git LFS for large files. completed requires result.json matching your recorded formal runs; abandoned does not require result.json or a formal run. Pass the Markdown report as `report`; the tool writes and commits evo-<worker-id>/report.md and sends your outcome to the Researcher. Make this your final action. If it fails, repair the reported issue and retry; on success your work ends with no further reply or cleanup needed.",
       parameters: Type.Object(
         {
+          status: Type.Union([
+            Type.Literal("completed"),
+            Type.Literal("abandoned"),
+          ]),
           report: Type.String({
             description:
-              "Full report.md content: implementation, code version, selected and excluded runs, evidence paths, results, observations and clearly separated follow-up ideas.",
+              "Report Markdown: findings and evidence paths; for completed, measured results and selected/excluded runs; for abandoned, the reason to stop, evidence so far and what remains untested. Distinguish observations from suggestions.",
           }),
         },
         { additionalProperties: false },
@@ -192,10 +219,13 @@ export function roleTools(context: {
           throw new Error(
             "Wait for assistants to finish before finalizing the Worker.",
           );
-        const { report } = input as { report: string };
+        const { status, report } = input as {
+          status: "completed" | "abandoned";
+          report: string;
+        };
         const response = await rpc<{ result: unknown }>(
           "complete",
-          { session: handle().sessionRef(), report },
+          { session: handle().sessionRef(), status, report },
           "complete:" + handle().manager.getSessionId() + ":" + callId,
         );
         onComplete();

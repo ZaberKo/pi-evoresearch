@@ -42,36 +42,50 @@ Review the generated files, then run:
 
 `start` reads `research.md` in the current directory and automatically checks the baseline branch, clean worktree, committed evidence, schemas and result arithmetic before starting model calls. `/evoresearch check` runs those checks separately without an LLM or experiment. The starting commit and baseline results are frozen for this Research.
 
-Each accepted proposal creates a separate Worker. It commits the implementation and the original assignment, requests review, and can run formal `background_bash` experiments only after the Reviewer approves that exact commit. Several repetitions may run without intermediate commits; all artifacts stay in their allocated `run-<n>/` directories. Before revising an unsatisfactory implementation, the Worker preserves its runs in a separate evidence commit. Any new commit requires fresh approval before another experiment, including an evidence-only commit. The Worker commits all final artifacts (large files through Git LFS) and `result.json`, then passes its report to `complete_worker`, which validates results and writes and commits `report.md`; completion does not add another approval gate. The Researcher can build on completed Workers while others continue working.
+Each accepted proposal creates a separate Worker. It commits the implementation and the original assignment, requests review, and can run formal `background_bash` experiments only after the Reviewer approves that exact commit. Several repetitions may run without intermediate commits; all artifacts stay in their allocated `run-<n>/` directories. Before revising an unsatisfactory implementation, the Worker preserves its runs in a separate evidence commit. Any new commit requires fresh approval before another experiment, including an evidence-only commit. The Worker commits all final artifacts (large files through Git LFS) and `result.json`, then passes its report to `complete_worker`, which validates results and writes and commits `report.md`; completion does not add another approval gate. The Researcher can build on completed Workers while others continue working. Workers may close an unpromising direction with `complete_worker({status: "abandoned", report})` without formal results. Measured completions use `status: "completed"`. The Researcher can cancel a single Worker with `stop_worker({worker_id, reason})`; capacity is released only after shutdown is confirmed. All Worker outcome notifications are batched after the Researcher finishes its current work.
 
 ## Watch and guide research
 
 ```text
+/evoresearch attach    # In another Pi: choose a research, or add its research_id
 /evoresearch view
 /evoresearch dashboard
 ```
 
 - **TUI:** Three full-terminal pages: **Agents** shows the Researcher, active Workers and their current Reviewers; **Population** shows baseline and all Workers; **Settings** groups read-only configuration. Use ←/→ or 1–3. Enter opens a selected Agent; in Population, Enter opens details, **c** opens its conversation and **r** opens review history. Status colors follow the Pi theme. Mouse clicks and wheel scrolling work inside the panel in both Pi modes; leaving the panel restores host mouse behavior.
 - **Researcher chat:** Select Researcher in Agents and press Enter to browse its conversation, then Enter to enable input or Ctrl+N to toggle it. Clicking the grey input box also enables it; clicking its top border returns to browsing. Enter sends or steers when busy; Pi's configured follow-up key queues a message. Esc leaves editing, then returns from the conversation to the tree. Worker and Reviewer conversations are read-only. Native Pi components display subagent tools and messages inside the owning conversation.
-- **Ordinary Pi:** Esc from a top-level page closes the panel. Use built-in commands such as `/model` and `/reload` there. The Researcher panel supports loaded plugin commands, skills and file completion, but does not embed every built-in command.
+- **Ordinary Pi:** Esc from a top-level page closes the panel. Use built-in commands such as `/model` and `/reload` there. The Researcher input is delivered to its background session through the Supervisor; the panel does not embed every Pi command or plugin UI.
 - **Dashboard:** open the command's complete authenticated URL. No Vite command or second terminal is needed. Agents is the default page, with a delegation canvas and role conversations; Population holds candidate evidence and links to saved sessions. Results supports metric selection and hover cards. Activity includes recorded-state history, which is not a complete live-execution replay. Keep the link private.
 
-Interactive start opens Agents automatically. Press Esc from a top-level page to return to ordinary Pi while research continues; use `/evoresearch view` to reopen it.
+Interactive start automatically attaches and opens Agents. In another Pi, use `/evoresearch attach` to choose from the current Git project's researches, or `/evoresearch attach <research_id>` to connect directly. Running researches remain controllable; stopped researches open read-only. `view` and `dashboard` require an attachment and do not choose a research themselves. Press Esc from a top-level page to return to ordinary Pi; use `/evoresearch view` to reopen it.
 
-See [TUI controls](docs/cn/USAGE.md#3-使用-tui) and [chart/context semantics](docs/cn/UI.md). Closing a panel or browser leaves research running inside its owning Pi process. **Keep that Pi running.** Exiting it stops its Agents and managed experiments.
+See [TUI controls](docs/cn/USAGE.md#3-使用-tui) and [chart/context semantics](docs/cn/UI.md). The Supervisor runs independently in the background, and each role has its own Pi session process. Closing a panel, browser or frontend Pi leaves the research running. Use `stop` to end it; use `attach` from a new Pi to reconnect.
 
 Useful commands:
 
 ```text
 /evoresearch pause     # Stop new proposals; accepted Workers finish
-/evoresearch resume    # Read research.md; resume dispatch, or retry a failed Researcher when limits are unchanged
+/evoresearch resume    # Read the attached research's original research.md; resume dispatch or retry a failed Researcher
 /evoresearch compact   # Custom Researcher compaction at a safe boundary
 /evoresearch check     # Read research.md; validate and reconcile this project; warn about interrupted research
 /evoresearch start     # Read research.md; choose new / load saved progress; reject an already-running project
+/evoresearch attach    # Choose an existing research; accepts an optional research_id
 /evoresearch stop      # Stop roles and managed processes safely; keep Pi open
 ```
 
 Changing limits in `research.md` does not reset spent budget or change the task's objectives, evaluation or baseline. `resume` applies those limit changes. If the Researcher fails, fix the reported cause and use `resume` without changing limits to create a fresh Researcher after the old one finishes cleanup. Its prior session stays available; Workers keep running. A failed Researcher can be retried even with exhausted budgets; existing pauses stay in effect. Once it is ready, use `resume` again to resume dispatch, or edit limits in `research.md` and `resume` to apply them and resume. Recovery preserves records and marks interrupted Workers for a Researcher decision; it does not automatically resume training.
+
+## Plugin compatibility
+
+Most Pi plugins providing tools, skills, prompt templates, hooks or providers can be reused in research Agents, subject to each role's tool permissions. Each role loads plugins in its own process and runs without a UI (`ctx.hasUI === false`, `ctx.mode === "print"`).
+
+Interactive plugins such as ask-user tools are compatible with unattended execution when they:
+
+- Check `ctx.hasUI` before asking for input, and `ctx.mode === "tui"` before constructing terminal components.
+- Return a clear UI-unavailable result or error when interaction is unavailable. They may also hide their interactive tools, but should keep this check in the tool handler.
+- Handle cancellation without retrying indefinitely or waiting for a callback that requires a user interface.
+
+This allows the Agent to continue without a dialog; it does **not** forward questions to EvoResearch's TUI or Dashboard. Custom dialogs, widgets and plugin renderers are not forwarded across processes. See [plugin integration and headless behavior](docs/cn/SUBAGENTS.md#无界面模式与询问用户的工具).
 
 ## Models and limits
 
@@ -108,7 +122,7 @@ Coordination records live in `~/.pi/agent/evoresearch/state.sqlite`; conversatio
 
 ## Develop and update
 
-Local installation references this checkout. After runtime changes, build and restart the owning Pi; `/reload` does not compile or upgrade a running research coordinator. For dashboard-only changes, `pnpm build:web` followed by a browser refresh is enough.
+Local installation references this checkout. After runtime changes, build, stop the research and start it again; reloading or restarting a frontend Pi does not upgrade its background research coordinator. For dashboard-only changes, `pnpm build:web` followed by a browser refresh is enough.
 
 For dashboard development without Pi, model calls or training:
 

@@ -27,8 +27,9 @@ Research instructions in this worktree: ${join(worker.worktree_path, basename(re
 Research specification in this worktree: ${join(worker.worktree_path, basename(research.research_specification.file_path))}`;
   const assignment = `Current assignment:\n${worker.assignment.content}`;
   if (role === "reviewer")
-    return `${identity}
-Worktree HEAD at review request: ${worker.candidate_commit ?? ""}
+    return `Review the current committed version ${worker.candidate_commit ?? ""}. Make a fresh decision based on the current files, even if this commit was reviewed before.
+
+${identity}
 
 ${assignment}`;
   const experiment = experimentRelativePath(worker);
@@ -62,7 +63,7 @@ export function researcherMemory(snapshot: Snapshot): string {
           `Research handoff: ${handoff} — read this file for the latest Researcher handoff; each refresh replaces it.`,
         ]
       : []),
-    "In-progress Workers (current SQLite state):\n" +
+    "In-progress Workers at context preparation (use get_worker for updates):\n" +
       JSON.stringify(
         snapshot.workers
           .filter((worker) => !TERMINAL_WORKERS.has(worker.status))

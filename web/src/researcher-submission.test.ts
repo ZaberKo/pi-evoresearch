@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
 import { researcherSubmission } from "./researcher-submission";
 
-it("routes compact with optional instructions instead of sending it as chat", () => {
+it("forwards compact and its instructions to the Researcher command handler", () => {
   expect(researcherSubmission(" /compact ", "queue")).toEqual({
-    command: "compact",
-    args: { target: "researcher", instructions: undefined },
+    command: "message",
+    args: { target: "researcher", text: "/compact", mode: "queue" },
   });
   expect(
     researcherSubmission(
@@ -12,14 +12,15 @@ it("routes compact with optional instructions instead of sending it as chat", ()
       "steer",
     ),
   ).toEqual({
-    command: "compact",
+    command: "message",
     args: {
       target: "researcher",
-      instructions: "Keep measurements\nand pending work",
+      text: "/compact Keep measurements\nand pending work",
+      mode: "steer",
     },
   });
 });
-it("keeps ordinary messages and rejects unsupported slash commands", () => {
+it("forwards ordinary messages and extension commands through the same path", () => {
   expect(researcherSubmission("Continue comparing results", "steer")).toEqual({
     command: "message",
     args: {
@@ -28,7 +29,8 @@ it("keeps ordinary messages and rejects unsupported slash commands", () => {
       target: "researcher",
     },
   });
-  expect(() => researcherSubmission("/compactly", "queue")).toThrow(
-    "supports /compact",
-  );
+  expect(researcherSubmission("/plugin-command", "queue")).toEqual({
+    command: "message",
+    args: { text: "/plugin-command", mode: "queue", target: "researcher" },
+  });
 });

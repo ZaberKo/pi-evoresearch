@@ -315,6 +315,7 @@ export class Queries {
           ? { run_number: run.run_number, status: run.status }
           : null,
         last_error: worker.last_error,
+        ...(worker.cancellation ? { cancellation: worker.cancellation } : {}),
       };
     });
     try {

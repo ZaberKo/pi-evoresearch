@@ -8,6 +8,8 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Store } from "../src/store/index.js";
+import { researchOwnerState } from "../src/supervisor/lifecycle.js";
+import { processIdentity, sleep } from "../src/util.js";
 
 const cliPaths = [
   resolve("node_modules/@earendil-works/pi-coding-agent/dist/cli.js"),
@@ -152,6 +154,34 @@ it.each(
         )?.exit?.reason,
       ).toBe("user_stop");
     } finally {
+      // A failed PTY assertion must not leave this fixture's detached daemon
+      // running after its database and worktree are removed.
+      for (const research of store.researches()) {
+        if (
+          research.process_id &&
+          (await processIdentity(research.process_id)) ===
+            research.process_start_identity
+        ) {
+          try {
+            process.kill(research.process_id, "SIGTERM");
+          } catch {}
+          const deadline = Date.now() + 10_000;
+          while (
+            (await researchOwnerState(research)) !== "stopped" &&
+            Date.now() < deadline
+          )
+            await sleep(50);
+          if (
+            (await researchOwnerState(research)) !== "stopped" &&
+            (await processIdentity(research.process_id)) ===
+              research.process_start_identity
+          ) {
+            try {
+              process.kill(research.process_id, "SIGKILL");
+            } catch {}
+          }
+        }
+      }
       store.close();
       rmSync(root, { recursive: true, force: true });
     }

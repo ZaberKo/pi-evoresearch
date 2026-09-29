@@ -28,7 +28,7 @@ import host, { parseArguments, ResearchPanel } from "../src/host.js";
 import { ConversationView } from "../src/ui/conversation.js";
 import type { Connection } from "../src/client.js";
 import type { Snapshot } from "../src/protocol/index.js";
-import * as embedded from "../src/supervisor/embedded.js";
+import * as viewers from "../src/server/history-viewer.js";
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -190,7 +190,6 @@ describe("Pi host integration", () => {
         token: "test",
       } as Connection,
       vi.fn(),
-      undefined,
       keys as KeybindingsManager,
     );
     try {
@@ -338,13 +337,13 @@ describe("Pi host integration", () => {
     expect(renderer).toHaveBeenCalled();
     view.dispose();
   });
-  it("quits owned researches only when the whole host quits, not on reload or session replacement", async () => {
+  it("closes only local history viewers when Pi quits and preserves attachment across reload", async () => {
     const events = new Map<
       string,
       (event: { reason: string }) => Promise<void>
     >();
     const shutdown = vi
-      .spyOn(embedded, "shutdownOwnedResearches")
+      .spyOn(viewers, "closeHistoryViewers")
       .mockResolvedValue(undefined);
     host({
       registerTool() {},
@@ -451,7 +450,6 @@ describe("Pi host integration", () => {
         token: "private",
       } as Connection,
       done,
-      undefined,
       keys as KeybindingsManager,
     );
     try {

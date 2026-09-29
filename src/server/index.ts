@@ -1,6 +1,7 @@
 import { ResearchUsageReader } from "./research-usage.js";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { sessionDisplay } from "../pi/session-display.js";
+import type { RemoteSession } from "../runner/process-session.js";
 import { networkInterfaces } from "node:os";
 import { isIP } from "node:net";
 import { parseConfig } from "../config/index.js";
@@ -95,6 +96,10 @@ export async function startServer(
     readOnly?: boolean;
     getSession?: (target: string) => AgentSession | undefined;
     getSessions?: () => AgentSession[];
+    getRemoteSession?: (target: string) => RemoteSession | undefined;
+    onStop?: () => void;
+    isStopping?: () => boolean;
+    onReleaseViewer?: () => Promise<void>;
   } = {},
 ) {
   const researchId = service.researchId;
@@ -113,8 +118,12 @@ export async function startServer(
       options.getSessions?.().map((session) => session.sessionManager),
     );
   const instance = service.research().instance_id;
+  let stopping = false;
   const readOnly = () =>
-    Boolean(options.readOnly) || isResearchStopped(service.research());
+    stopping ||
+    Boolean(options.isStopping?.()) ||
+    Boolean(options.readOnly) ||
+    isResearchStopped(service.research());
   let address = "";
   const sockets = new Set<ServerResponse>();
   const cookieName =
@@ -167,6 +176,7 @@ export async function startServer(
         protocol_version: 1,
         first_seq: 1,
         read_only: readOnly(),
+        saved_viewer: Boolean(options.readOnly && options.onReleaseViewer),
         dashboard: { bind_ip: bindIp, configured_port: bindPort, address },
       });
       return;
@@ -198,6 +208,17 @@ export async function startServer(
         fail("Authentication required", "forbidden");
       if (req.method === "POST" && !req.headers.authorization && !origin)
         fail("Origin required for cookie commands", "forbidden");
+      if (req.method === "POST" && url.pathname === "/api/release-viewer") {
+        if (!options.readOnly || !options.onReleaseViewer)
+          fail("This server is not a saved viewer", "forbidden");
+        res.once("finish", () => {
+          void options.onReleaseViewer!().catch(() => {
+            // The caller waits for the listener to close and reports failure.
+          });
+        });
+        json(res, 200, { ok: true });
+        return;
+      }
       const seq = url.searchParams.has("as_of")
         ? Number(url.searchParams.get("as_of"))
         : undefined;
@@ -333,20 +354,47 @@ export async function startServer(
       if (req.method === "GET" && url.pathname === "/api/session-status") {
         if (url.searchParams.has("as_of"))
           fail("Live session status has no historical view");
+        const target = url.searchParams.get("target") ?? "researcher";
+        const remote = readOnly()
+          ? undefined
+          : options.getRemoteSession?.(target);
+        const session = readOnly() ? undefined : options.getSession?.(target);
+        json(
+          res,
+          200,
+          remote
+            ? remote.status()
+            : session
+              ? {
+                  display: sessionDisplay(session),
+                  compacting: session.isCompacting,
+                }
+              : null,
+        );
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/api/session-live") {
+        if (url.searchParams.has("as_of"))
+          fail("Live session events have no historical view");
+        const after = url.searchParams.has("after")
+          ? Number(url.searchParams.get("after"))
+          : undefined;
+        if (after !== undefined && (!Number.isSafeInteger(after) || after < 0))
+          fail("Invalid session event cursor");
         const session = readOnly()
           ? undefined
-          : options.getSession?.(
+          : options.getRemoteSession?.(
               url.searchParams.get("target") ?? "researcher",
             );
         json(
           res,
           200,
           session
-            ? {
-                display: sessionDisplay(session),
-                compacting: session.isCompacting,
-              }
-            : null,
+            ? await session.read(
+                after,
+                url.searchParams.get("epoch") ?? undefined,
+              )
+            : { live: false, epoch: "", sequence: 0, events: [] },
         );
         return;
       }
@@ -372,6 +420,8 @@ export async function startServer(
         let text = "";
         if (kind === "assignment") text = w.assignment.content;
         else if (kind === "report" || kind === "result") {
+          if (kind === "result" && !w.result)
+            fail("This Worker has no submitted measured result", "not_found");
           if (!w.report || !w.final_commit)
             fail("No report at this point", "not_found");
           text = await readAt(
@@ -432,7 +482,16 @@ export async function startServer(
         )
           fail("request_id is required");
         let result: { seq: number } | undefined;
-        if (input.command === "pause")
+        if (input.command === "stop") {
+          if (!options.onStop)
+            fail("This server cannot stop the research", "forbidden");
+          // Close admission before replying, including commands from a second
+          // attached client while roles are still saving their final records.
+          stopping = true;
+          options.onStop();
+          json(res, 200, { commit_seq: service.research().state_version });
+          return;
+        } else if (input.command === "pause")
           result = service.pause("user", input.request_id);
         else if (input.command === "resume") {
           let task;

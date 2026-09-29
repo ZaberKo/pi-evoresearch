@@ -43,6 +43,8 @@ pnpm check:pack
 
 更多测试位于 `tests/` 和 `web/src/`。浏览器配置为 [playwright.config.ts](../../web/playwright.config.ts)。依赖版本以 package.json 和 pnpm 锁文件为准，升级 Pi/pi-subagents 后需重新验证其原生接口集成。
 
+`reviewer-context-cache.test.ts` 检查独立 Reviewer 复用初始化摘要、隔离旧审查内容、沿用首次保留边界、缓存损坏后的重建，以及摘要用量不重复计数。`integration.test.ts` 的 `cache=true` 场景通过真实角色进程验证同一 Worker 两次新建 Reviewer 时只调用一次初始化摘要模型；`reuse=true` 继续覆盖复用同一 Reviewer 的完整会话。
+
 命令与解析边界回归包括：带引号、换行及末尾空格的仓库/worktree 路径，POSIX 文件名中的字面反斜杠，Git 非祖先与执行失败的区别，Bash stdin 传输中的多行文本和命令替换字符，异常 procfs 记录，非 ASCII 游标签名，以及 `/compact` 的空白分隔形式。
 
 ## 文档修改的检查
@@ -67,7 +69,7 @@ pnpm check:pack
 
 ## Pi 核心依赖的测试边界
 
-单元测试通过 [setup.ts](../../tests/setup.ts) 显式提供开发依赖中的宿主模块；这不等于验证发布安装。`check:pack` 另行确认发行包没有本地 Pi 核心依赖，且角色会话使用实际宿主的 `AgentSession`，防止本地 node_modules 掩盖加载错误。
+单元测试通过 [setup.ts](../../tests/setup.ts) 显式提供开发依赖中的宿主模块；这不等于验证发布安装。`check:pack` 另行确认发行包没有本地 Pi 核心依赖、包含后台 Supervisor/角色 bootstrap 入口，且直接创建的角色会话使用实际宿主的 `AgentSession`，防止本地 node_modules 掩盖加载错误。它还实际启动发行包的角色子进程，验证子进程能导入宿主 SDK 并报告预设的研究不存在错误；完整研究运行、IPC 断线和后台存活仍由进程集成测试验证。
 
 [integration.test.ts](../../tests/integration.test.ts) 使用 [research-host.mjs](../../tests/fixtures/research-host.mjs) 建立真实 Pi 会话，经扩展命令系统执行 `/evoresearch start` 及其加载旧进度选择，覆盖模型默认值、Worker/Reviewer 流程、refresh 和中断恢复。这个无界面的宿主仅用于测试；真实 TUI 行为另由 PTY 测试覆盖，包括 start 后的界面操作与 stop 后继续使用 Pi。
 
@@ -81,8 +83,14 @@ TUI 导航回归覆盖发送后恢复跟随且后续手动滚动不被异步投�
 
 后台清理回归还覆盖 Supervisor 先传递停止原因再关闭共享进程管理器、失败任务查询仍为正常工具结果，以及 Windows taskkill 的失败和超时反馈。Windows 每命令 Job Object 的内核行为仍需原生测试环境验证。
 
-Worker 实验证据的回归覆盖：同一获批 commit 多轮运行且中途不提交；checkpoint/LFS 与任意测量附件；审核 run_boundary 对旧 run 的保护；拒绝未分配的 run 目录；统一提交结果后直接完成；仅保存产物的新 commit 也必须重新审核才能运行；Git 原生属性宏和覆盖规则下的 LFS 指针验证。见 `service.test.ts`、`baseline.test.ts` 和 `result.test.ts`。插件隔离测试覆盖经 Jiti 转换的 TypeScript 插件及识别为 pi-web-access 的 ESM 包（包括包内导入），验证三个角色的启动/关闭不清除彼此的状态，并验证 Pi 当前提供的 `@sinclair/typebox`、`@mariozechner/*` 导入别名；不代表原生 ESM/CommonJS 模块已完全隔离，已知共享状态限制见 `UI.md`。
+Worker 实验证据的回归覆盖：同一获批 commit 多轮运行且中途不提交；checkpoint/LFS 与任意测量附件；审核 run_boundary 对旧 run 的保护；拒绝未分配的 run 目录；统一提交结果后直接完成；仅保存产物的新 commit 也必须重新审核才能运行；Git 原生属性宏和覆盖规则下的 LFS 指针验证。见 `service.test.ts`、`baseline.test.ts` 和 `result.test.ts`。插件加载测试保留 Pi 当前提供的 `@sinclair/typebox`、`@mariozechner/*` 导入别名检查；角色间状态隔离现在由独立进程提供，不能仅用同一测试进程中的 Jiti 模块加载结果代替真实角色进程验证。角色内部 pi-subagents 的助手策略保持上游语义。
 
 Git 完整性检查显式关闭 rename detection，确保源码或旧证据移动到本轮 run 目录时仍检查原路径。提交历史检查批量读取逐提交路径，覆盖修改后回滚、空提交、合并拒绝及包含换行的文件名。Worker 证据符号链接在提交前后均拒绝，防止只保存链接而遗漏 checkpoint 内容。
 
-结果校验覆盖成功运行的 execution.log 已提交、空日志合法，以及旧版本日志仍须保存。Reviewer 复用的原生集成场景提交超过 32 MiB 的运行日志后再次审核，验证启动不再读取或注入完整产物 diff。TUI 回归区分只读权限与停止状态：其他 Pi 可查看正在运行的 Worker/Reviewer，但不能发送消息。
+结果校验覆盖成功运行的 execution.log 已提交、空日志合法，以及旧版本日志仍须保存。Reviewer 复用的原生集成场景提交超过 32 MiB 的运行日志后再次审核，验证启动不再读取或注入完整产物 diff。
+
+attach 命令回归检查未连接时 view/dashboard 报错、单项研究仍显示选择器、显式 ID 非交互连接、取消或错误保留旧连接，以及退出前台 Pi 不调用研究停止。`integration.test.ts` 使用真实进程验证 Researcher/Worker/Supervisor PID 分开、实验期间退出前台后 Supervisor 继续运行、另一 Pi attach 到同一实例，以及预算暂停后人工输入仍能进入原会话；崩溃场景杀掉实际 Supervisor，检查角色/实验停止与显式加载。HTTP 回归检查第一客户端 stop 已接受、角色尚未收尾时，第二客户端不能再提交输入或 pause。
+
+[role-process.test.ts](../../tests/role-process.test.ts) 检查真实角色子进程及启动错误、原生人工输入与命令派发、新研究等待旧会话写入进程退出，以及服务端事件缓冲上限和快照请求收尾。[remote-conversation.test.ts](../../tests/remote-conversation.test.ts) 检查事件序号、快照衔接、断线重连和取消订阅；只 mock API 的界面测试不能证明后端进程存活。历史与进行中回复的渲染衔接另见 [native-conversation.test.ts](../../tests/native-conversation.test.ts)。运行中已 attach 的 Pi 可以发送 Researcher 输入，Worker/Reviewer 和已停止研究仍只读。
+
+[pi-compatibility.test.ts](../../tests/pi-compatibility.test.ts) 还分别验证三个角色的原生无 UI 会话：在启动 hook 和工具执行中直接调用对话接口，确认 `hasUI=false`、模式为 print、确认返回 false、其余输入返回 undefined，且 custom/widget 工厂不执行。这验证 SDK 的默认行为，不代表任意插件自行创建的等待逻辑都不会卡住。

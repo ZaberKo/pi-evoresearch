@@ -2,14 +2,18 @@
 
 [文档目录](README.md) · [上下文](CONTEXT.md) · [工具](TOOLS.md) · [数据库](DATABASE.md)
 
-pi-evoresearch 是 Pi 扩展。Researcher、Worker、Reviewer 都是独立的 Pi `AgentSession`，与 Supervisor 一起运行在持有研究的 Pi 进程中。Supervisor 是 TypeScript 管理程序，不是第四个研究 Agent。
+pi-evoresearch 是 Pi 扩展。Supervisor 独立运行在后台，每个 Researcher、Worker、Reviewer 在自己的 Node.js 进程中运行 Pi `AgentSession`。前台 Pi 的 view 和浏览器 Dashboard 连接同一个 Supervisor，负责展示和输入，不持有角色会话。Supervisor 是 TypeScript 管理程序，不是第四个研究 Agent。
+
+后台进程使用启动方已安装的同一套 Pi SDK 文件，但不共享 JavaScript 模块缓存、插件内存或 `globalThis`。因此某个角色的插件初始化、关闭或修改全局 `fetch` 不会影响另外两个角色。各角色内部的 pi-subagents 助手仍按上游自己的方式运行，框架不改造它的前后台执行策略。
+
+运行要求为 Node.js 安装的 Pi SDK；只有内存虚拟模块、没有可供子进程导入的 SDK 文件的 standalone Pi 不能用于启动研究。初始化参数通过本机父子进程 IPC 传递，不通过 shell 拼接命令或序列化插件函数。
 
 ## 角色职责与执行位置
 
 | 角色       | 负责什么                                                              | 工作目录                | 如何结束一次工作                                     |
 | ---------- | --------------------------------------------------------------------- | ----------------------- | ---------------------------------------------------- |
 | Researcher | 阅读任务、综合证据、选择父代、提出高层 proposal、分配任务中的资源安排 | Research 目录           | 可结束当前对话等待通知；也可主动 refresh             |
-| Worker     | 调查代码、自主选择技术实现、调试、请求审查、执行正式实验、整理结果    | 自己的 worktree         | `complete_worker({report})` 成功并保存最终会话后完成 |
+| Worker     | 调查代码、自主选择技术实现、调试、请求审查、执行正式实验、整理结果    | 自己的 worktree         | `complete_worker({status, report})` 成功并保存最终会话后完成 |
 | Reviewer   | 检查 proposal 实现、修改范围、评估完整性和可运行性                    | 被审 Worker 的 worktree | 明确批准或要求修改，再返回 Markdown 反馈              |
 
 Researcher 的 assignment 类似人给实现者的 prompt：说明方向、依据和必要约束，不要求预先完成代码调查或逐文件实现方案。Worker 自己解决实现细节。Reviewer 检查研究意图和明确要求，不预测最终指标。
@@ -45,7 +49,7 @@ sequenceDiagram
     S->>E: 执行命令
     E-->>S: 退出状态、metrics.json、日志
     S-->>W: 完成通知，或等待中的工具返回最终状态
-    W->>S: complete_worker(report)
+    W->>S: complete_worker(status, report)
     S->>S: 校验结果，写入并提交 report.md
     S-->>W: 完成记录
     W->>S: 保存最终会话并收尾
@@ -106,14 +110,17 @@ Researcher 忙碌时，完成报告保留在 SQLite inbox。当前工作、已�
 
 Research 的 `running/pausing/paused` 控制新 proposal 是否继续接受，与 Researcher 会话本身的运行状态分开。`pause` 和预算到限不取消已接受 Worker。Worker 容量满只拒绝新增派发，释放容量后可继续。
 
-首次交互式 start 成功后选定 Research 并打开研究面板，后续命令针对它。同一 Git 项目（含关联 worktree）同时只允许一项运行中的研究。`stop` 与 Pi 正常退出共用角色、托管进程和日志的收尾代码，但只停止当前研究并保留 Pi 运行。关闭面板或浏览器不停止研究；退出持有研究的 Pi 会结束该进程内的角色和托管实验。该实现不是一个独立常驻后台服务。重新 start 加载旧进度的规则和平台限制见 [STORAGE.md](STORAGE.md)。
+首次交互式 start 成功后自动 attach 并打开研究面板，后续命令针对它。同一 Git 项目（含关联 worktree）同时只允许一项运行中的研究。新 Pi 使用 `attach [research_id]` 连接已有研究；`view` 和 `dashboard` 只使用当前连接，不隐式选择。关闭面板、浏览器或前台 Pi 不停止研究；`stop` 才取消角色、托管进程并收尾留档。后台化不意味着系统重启后自动恢复。重新 start 加载旧进度的规则和平台限制见 [STORAGE.md](STORAGE.md)。
+
+Researcher 的人工输入、queue/steer 和研究管理命令统一提交给 Supervisor。它检查研究状态并投递给所属角色，不替 Researcher 做研究决策；研究策略和 proposal 编排仍由 Researcher 承担。完成的对话以 Pi 原生 session 为准，运行中的会话信息从角色进程传回，前台断开不取消已接受的工作。进程意外退出后不自动重放未知结果的工具调用。
 
 ## 实现入口
 
 | 代码                                                                                         | 职责                                                  |
 | -------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| [client.ts](../../src/client.ts)、[task](../../src/task/index.ts)                            | check/start、冻结任务和配置、加载旧进度与任务预算更新 |
+| [client.ts](../../src/client.ts)、[task](../../src/task/index.ts)                            | check/start/attach、冻结任务和配置、加载旧进度与任务预算更新 |
 | [supervisor](../../src/supervisor/main.ts)、[service](../../src/supervisor/service.ts)       | 角色生命周期、状态变更、审查和完成协议                |
+| [detached](../../src/supervisor/detached.ts)、[daemon](../../src/supervisor/daemon.ts)、[bootstrap](../../src/process/bootstrap.ts) | 后台 Supervisor 启动、进程入口及 Pi SDK 初始化 |
 | [runner](../../src/runner/main.ts)、[tools](../../src/runner/tools.ts)                       | 独立会话运行、Agent 工具、消息和收尾                  |
 | [pi/context.ts](../../src/pi/context.ts)、[pi/session.ts](../../src/pi/session.ts)           | 上下文继承、compact、refresh 和模型会话               |
 | [store](../../src/store/index.ts)、[llm](../../src/llm/index.ts)                             | SQLite、历史、模型请求调度                            |
@@ -121,3 +128,5 @@ Research 的 `running/pausing/paused` 控制新 proposal 是否继续接受，�
 | [host](../../src/host.ts)、[server](../../src/server/index.ts)、[web](../../web/src/App.tsx) | Pi 入口、TUI、本地网页                                |
 
 后台命令与角色等待、退出的配合见 [后台 Shell 任务](BACKGROUND.md)。任务管理仍在本插件内；进程执行与通知是共享模块，没有新增独立安装包。
+
+Worker 可主动 abandoned 并保存证据报告；Researcher 可 stop_worker 单独取消。Supervisor 先记录 cancelling，停止所属角色并确认退出，再记录 cancelled；不覆盖已登记报告的收尾流程。成功、放弃、失败及取消通知共用收尾批量投递。

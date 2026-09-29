@@ -11,7 +11,6 @@ import {
   parseSkillBlock,
   sessionEntryToContextMessages,
   type AgentSessionEvent,
-  type AgentSession,
   type ToolDefinition,
   type SessionEntry,
   type MarkdownTransformer,
@@ -35,19 +34,28 @@ type DisposableComponent = Component & {
   setHideThinkingBlock?(hide: boolean): void;
 };
 
+/** Keep a tool result with the assistant call that owns it at the page boundary. */
+export function recentConversationEntries(
+  entries: NativeEntry[],
+  limit: number,
+) {
+  let start = Math.max(0, entries.length - limit);
+  const first = entries.slice(start).find((entry) => entry.message)?.message;
+  if (first?.role === "toolResult") {
+    for (let index = start - 1; index >= 0; index--) {
+      if (entries[index]?.message?.role === "assistant") {
+        start = index;
+        break;
+      }
+    }
+  }
+  return { entries: entries.slice(start), earlier: start };
+}
+
 export interface ConversationSources {
   tool?(name: string): ToolDefinition | undefined;
   message?(customType: string): MessageRenderer | undefined;
   markdown?(): MarkdownTransformer[];
-}
-export function liveConversationSources(
-  session: AgentSession,
-): ConversationSources {
-  return {
-    tool: (name) => session.getToolDefinition(name),
-    message: (name) => session.extensionRunner.getMessageRenderer(name),
-    markdown: () => session.extensionRunner.getMarkdownTransformers(),
-  };
 }
 function textContent(content: unknown): string {
   if (typeof content === "string") return content;
@@ -112,31 +120,28 @@ export class ConversationView {
       const definition = this.sources.tool?.(name);
       // Pi's custom-call fallback shows only the name. Add argument rendering
       // while retaining its native result preview and expand/collapse behavior.
-      const renderer =
-        definition && !definition.renderCall
-          ? ({
-              ...definition,
-              renderCall: (args, theme, context) => {
-                const lines = (JSON.stringify(args, null, 2) ?? "{}").split(
-                  "\n",
-                );
-                const visible = context?.expanded ? lines : lines.slice(0, 8);
-                return new Text(
-                  theme.fg("toolTitle", theme.bold(name)) +
-                    "\n" +
-                    theme.fg("toolOutput", visible.join("\n")) +
-                    (visible.length < lines.length
-                      ? theme.fg(
-                          "muted",
-                          "\n… expand tools to see all arguments",
-                        )
-                      : ""),
-                  0,
-                  0,
-                );
-              },
-            } satisfies ToolDefinition)
-          : definition;
+      const renderer = !definition?.renderCall
+        ? ({
+            ...definition,
+            renderCall: (args, theme, context) => {
+              const lines = (JSON.stringify(args, null, 2) ?? "{}").split("\n");
+              const visible = context?.expanded ? lines : lines.slice(0, 8);
+              return new Text(
+                theme.fg("toolTitle", theme.bold(name)) +
+                  "\n" +
+                  theme.fg("toolOutput", visible.join("\n")) +
+                  (visible.length < lines.length
+                    ? theme.fg("muted", "\n… expand tools to see all arguments")
+                    : ""),
+                0,
+                0,
+              );
+            },
+          } satisfies Pick<
+            ToolDefinition,
+            "renderCall" | "renderResult" | "renderShell"
+          >)
+        : definition;
       component = new ToolExecutionComponent(
         name,
         id,
@@ -309,7 +314,15 @@ export class ConversationView {
     }
   }
   event(event: AgentSessionEvent) {
-    if (event.type === "message_start" && event.message.role === "assistant")
+    if (event.type === "entry_appended") {
+      // Boundary messages bypass message_end. Pi projects displayable entries;
+      // metadata entries produce no messages, just as when restoring history.
+      for (const message of sessionEntryToContextMessages(event.entry))
+        this.append(message as unknown as Message);
+    } else if (
+      event.type === "message_start" &&
+      event.message.role === "assistant"
+    )
       this.assistant(event.message as unknown as Message, true);
     else if (event.type === "message_update")
       this.assistant(event.message as unknown as Message, true);

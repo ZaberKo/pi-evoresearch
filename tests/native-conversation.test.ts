@@ -44,47 +44,125 @@ function event(view: ConversationView, value: unknown) {
 }
 
 describe("native incremental research conversation", () => {
-  it("shows arguments without losing Pi result previews for tools without custom render hooks", () => {
+  it.each([false, true])(
+    "applies native entry visibility to live appended entries (context=%s)",
+    (showHidden) => {
+      initTheme("dark", false);
+      const view = new ConversationView(tui(), "/tmp", {}, showHidden);
+      const entries = [
+        { type: "custom", customType: "receipt", data: { id: "job-1" } },
+        {
+          type: "custom_message",
+          customType: "background-result",
+          content: "Background job completed",
+          display: true,
+          timestamp: new Date().toISOString(),
+        },
+        {
+          type: "custom_message",
+          customType: "context-only",
+          content: "Hidden context note",
+          display: false,
+          timestamp: new Date().toISOString(),
+        },
+      ];
+      try {
+        for (const entry of entries)
+          event(view, { type: "entry_appended", entry });
+        expect(view.components).toHaveLength(showHidden ? 2 : 1);
+        const live = render(view);
+        expect(live).toContain("Background job completed");
+        expect(live.includes("Hidden context note")).toBe(showHidden);
+        view.reset(entries);
+        expect(render(view)).toBe(live);
+      } finally {
+        view.dispose();
+      }
+    },
+  );
+
+  it("renders remote tool calls and results without loading plugin code into the viewer", () => {
     initTheme("dark", false);
-    const view = new ConversationView(tui(), "/tmp", {
-      tool: () =>
-        ({ name: "bash_job", label: "Background job" }) as ToolDefinition,
-    });
+    const view = new ConversationView(tui(), "/tmp");
     try {
-      event(view, {
-        type: "tool_execution_start",
-        toolName: "bash_job",
-        toolCallId: "job-call",
-        args: { action: "get", job_id: "job-42", wait: 0 },
-      });
-      const text = render(view);
-      expect(text).toContain("bash_job");
-      expect(text).toContain('"action": "get"');
-      expect(text).toContain('"job_id": "job-42"');
-      expect(text).toContain('"wait": 0');
+      const call = fauxAssistantMessage([
+        fauxToolCall(
+          "external_tool",
+          { query: "a remote query" },
+          { id: "remote-call" },
+        ),
+      ]);
+      view.reset([]);
+      view.restoreStreaming(call, new Set(["remote-call"]));
+      event(view, { type: "message_end", message: call });
       event(view, {
         type: "tool_execution_end",
-        toolCallId: "job-call",
+        toolCallId: "remote-call",
         isError: false,
-        result: {
-          content: [
-            {
-              type: "text",
-              text: Array.from(
-                { length: 30 },
-                (_, i) => "OUTPUT_LINE_" + i,
-              ).join("\n"),
-            },
-          ],
-        },
+        result: { content: [{ type: "text", text: "remote result" }] },
       });
-      expect(render(view)).not.toContain("OUTPUT_LINE_29");
-      view.setExpanded(true);
-      expect(render(view)).toContain("OUTPUT_LINE_29");
+      expect(render(view)).toContain("a remote query");
+      expect(render(view)).toContain("remote result");
+      expect(
+        view.components.filter(
+          (component) => component instanceof AssistantMessageComponent,
+        ),
+      ).toHaveLength(1);
+      expect(
+        view.components.filter(
+          (component) => component instanceof ToolExecutionComponent,
+        ),
+      ).toHaveLength(1);
     } finally {
       view.dispose();
     }
   });
+  it.each([true, false])(
+    "shows arguments and native result previews without custom hooks (local definition=%s)",
+    (hasDefinition) => {
+      initTheme("dark", false);
+      const view = new ConversationView(tui(), "/tmp", {
+        tool: () =>
+          hasDefinition
+            ? ({ name: "bash_job", label: "Background job" } as ToolDefinition)
+            : undefined,
+      });
+      try {
+        event(view, {
+          type: "tool_execution_start",
+          toolName: "bash_job",
+          toolCallId: "job-call",
+          args: { action: "get", job_id: "job-42", wait: 0 },
+        });
+        const text = render(view);
+        expect(text).toContain("bash_job");
+        expect(text).toContain('"action": "get"');
+        expect(text).toContain('"job_id": "job-42"');
+        expect(text).toContain('"wait": 0');
+        event(view, {
+          type: "tool_execution_end",
+          toolCallId: "job-call",
+          isError: false,
+          result: {
+            content: [
+              {
+                type: "text",
+                text: Array.from(
+                  { length: 30 },
+                  (_, i) => "OUTPUT_LINE_" + i,
+                ).join("\n"),
+              },
+            ],
+          },
+        });
+        expect(render(view)).not.toContain("OUTPUT_LINE_29");
+        view.setExpanded(true);
+        expect(render(view)).toContain("OUTPUT_LINE_29");
+      } finally {
+        view.dispose();
+      }
+    },
+  );
 
   it("keeps assistant/tool instances while partial tool output arrives, then finishes the same tool", () => {
     initTheme("dark", false);

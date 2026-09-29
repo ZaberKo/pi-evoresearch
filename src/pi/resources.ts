@@ -1,4 +1,3 @@
-import { createPackageLoader } from "../delegation/package-loader.js";
 import { createJiti } from "jiti";
 import { getHostModules } from "./host-modules.js";
 import { mergeCompaction } from "../config/index.js";
@@ -150,9 +149,8 @@ export async function researchServices(options: {
   const { agentDir, persistedSettings } = options;
   const resources = options.resources;
   const host = getHostModules();
-  // Give Jiti-transformed extensions session-local module state. This is not
-  // complete isolation: native ESM/CJS imports can still share Node's cache,
-  // even with moduleCache/tryNative disabled. See docs/cn/UI.md.
+  // Each framework role owns a process. The loader keeps Pi SDK imports and
+  // public extension aliases consistent; process boundaries isolate globals.
   const aliases = { ...host.aliases };
   const ai = aliases["@earendil-works/pi-ai/compat"];
   if (ai) {
@@ -186,85 +184,55 @@ export async function researchServices(options: {
     virtualModules: modules,
     alias: aliases,
   });
-  const packageLoaders = new Map<
-    string,
-    ReturnType<typeof createPackageLoader>
-  >();
-  const disposeExtensionModules = () => {
-    for (const moduleLoader of packageLoaders.values()) moduleLoader.dispose();
-    packageLoaders.clear();
-  };
-  const isolatedFactories = resources.extensions.map((path) => ({
+  const extensionFactories = resources.extensions.map((path) => ({
     name: path,
     factory: async (pi: Parameters<ExtensionFactory>[0]) => {
-      const entry = realpathSync(path);
-      const pkg = owningPackage(entry);
-      let factory: ExtensionFactory;
-      if (pkg?.name === "pi-web-access") {
-        // TODO: Replace this package-specific isolation with a more elegant
-        // session-scoped extension loading API when available. This separates
-        // module state, not process globals (notably web-access's proxy fetch).
-        let moduleLoader = packageLoaders.get(pkg.root);
-        if (!moduleLoader) {
-          moduleLoader = createPackageLoader(pkg.root, aliases);
-          packageLoaders.set(pkg.root, moduleLoader);
-        }
-        factory = (
-          await moduleLoader.load<{ default: ExtensionFactory }>(entry)
-        ).default;
-      } else {
-        factory = await loader.import<ExtensionFactory>(path, {
-          default: true,
-        });
-      }
+      const factory = await loader.import<ExtensionFactory>(path, {
+        default: true,
+      });
       if (typeof factory !== "function")
         throw new Error("Extension must export a factory: " + path);
       await factory(pi);
     },
   }));
-  try {
-    const services = await createAgentSessionServices({
-      cwd: options.configRoot,
-      agentDir,
-      settingsManager: persistedSettings,
-      modelRuntime: options.modelRuntime,
-      resourceLoaderOptions: {
-        noExtensions: true,
-        noSkills: true,
-        noPromptTemplates: true,
-        additionalExtensionPaths: [],
-        additionalSkillPaths: resources.skills,
-        additionalPromptTemplatePaths: resources.prompts,
-        noThemes: true,
-        additionalThemePaths: resources.themes,
-        extensionFactories: [
-          ...isolatedFactories,
-          options.subagentFactory,
-          ...options.extensionFactories,
-        ],
-        ...(options.systemInstructions
-          ? {
-              appendSystemPromptOverride: (base: string[]) => [
-                ...base,
-                options.systemInstructions!,
-              ],
-            }
-          : {}),
-      },
-    });
-    const errors = [
-      ...services.resourceLoader
-        .getExtensions()
-        .errors.map((e) => e.path + ": " + e.error),
-      ...services.diagnostics
-        .filter((d) => d.type === "error")
-        .map((d) => d.message),
-    ];
-    if (errors.length)
-      throw new Error("Pi extension loading failed: " + errors.join("; "));
-    return { ...services, disposeExtensionModules };
-  } catch (error) {
-    disposeExtensionModules();
-    throw error;
-  }
+  const services = await createAgentSessionServices({
+    cwd: options.configRoot,
+    agentDir,
+    settingsManager: persistedSettings,
+    modelRuntime: options.modelRuntime,
+    resourceLoaderOptions: {
+      noExtensions: true,
+      noSkills: true,
+      noPromptTemplates: true,
+      additionalExtensionPaths: [],
+      additionalSkillPaths: resources.skills,
+      additionalPromptTemplatePaths: resources.prompts,
+      noThemes: true,
+      additionalThemePaths: resources.themes,
+      extensionFactories: [
+        ...extensionFactories,
+        options.subagentFactory,
+        ...options.extensionFactories,
+      ],
+      ...(options.systemInstructions
+        ? {
+            appendSystemPromptOverride: (base: string[]) => [
+              ...base,
+              options.systemInstructions!,
+            ],
+          }
+        : {}),
+    },
+  });
+  const errors = [
+    ...services.resourceLoader
+      .getExtensions()
+      .errors.map((e) => e.path + ": " + e.error),
+    ...services.diagnostics
+      .filter((d) => d.type === "error")
+      .map((d) => d.message),
+  ];
+  if (errors.length)
+    throw new Error("Pi extension loading failed: " + errors.join("; "));
+  return services;
 }

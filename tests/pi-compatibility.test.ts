@@ -19,6 +19,8 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { createResearchSession } from "../src/pi/session.js";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 import { mergeConfig } from "../src/config/index.js";
 
 const roots: string[] = [];
@@ -26,6 +28,109 @@ afterEach(() => {
   for (const root of roots.splice(0))
     rmSync(root, { recursive: true, force: true });
 });
+
+it.each(["researcher", "worker", "reviewer"] as const)(
+  "%s keeps plugin dialogs non-interactive in startup hooks and tool execution",
+  async (role) => {
+    const root = mkdtempSync(join(tmpdir(), "evo-headless-ui-"));
+    roots.push(root);
+    const agentDir = join(root, "agent");
+    const cwd = join(root, role);
+    mkdirSync(agentDir, { recursive: true });
+    mkdirSync(cwd, { recursive: true });
+    writeFileSync(
+      join(agentDir, "settings.json"),
+      JSON.stringify({ packages: [subagentsPackagePath] }),
+    );
+    const fake = fauxProvider({
+      provider: "faux",
+      models: [{ id: "test", contextWindow: 32768, maxTokens: 2048 }],
+      tokensPerSecond: Infinity,
+    });
+    fake.setResponses([
+      fauxAssistantMessage([fauxToolCall("headless_ui_probe", {})]),
+      fauxAssistantMessage("No user interaction was available."),
+    ]);
+    const runtime = await ModelRuntime.create({
+      modelsPath: null,
+      authPath: join(agentDir, "auth.json"),
+      refreshOnCreate: false,
+    });
+    runtime.registerNativeProvider(fake.provider);
+    const observed: { mode: string; hasUI: boolean; answers: unknown[] }[] = [];
+    let componentCalls = 0;
+    const probe = async (ctx: ExtensionContext) => {
+      // Deliberately omit a hasUI guard: native no-UI methods must still settle.
+      const answers = await Promise.all([
+        ctx.ui.select("Choose", ["Yes", "No"]),
+        ctx.ui.confirm("Confirm", "Proceed?"),
+        ctx.ui.input("Answer"),
+        ctx.ui.editor("Edit", "draft"),
+        ctx.ui.custom(() => {
+          componentCalls++;
+          throw new Error("A headless session must not construct terminal UI");
+        }),
+      ]);
+      ctx.ui.setWidget("probe", () => {
+        componentCalls++;
+        throw new Error("A headless session must not construct widgets");
+      });
+      observed.push({ mode: ctx.mode, hasUI: ctx.hasUI, answers });
+    };
+    const config = mergeConfig().effective;
+    config.roles[role] = { model: "faux/test", thinkingLevel: "off" };
+    const handle = await createResearchSession({
+      role,
+      cwd,
+      configRoot: cwd,
+      agentDir,
+      config,
+      initialPrompt: "",
+      modelRuntime: runtime,
+      extensionFactories: [
+        (pi) => {
+          pi.on("session_start", async (_event, ctx) => probe(ctx));
+          pi.registerTool({
+            name: "headless_ui_probe",
+            label: "Headless UI probe",
+            description: "Exercise native dialogs without an interactive UI",
+            parameters: Type.Object({}),
+            async execute(_id, _args, _signal, _update, ctx) {
+              await probe(ctx);
+              return {
+                content: [{ type: "text", text: "UI unavailable; no answer." }],
+                details: {},
+              };
+            },
+          });
+        },
+      ],
+    });
+    try {
+      expect(observed).toHaveLength(1);
+      // The tool remains registered: no-UI mode does not automatically hide it.
+      expect(handle.session.getActiveToolNames()).toContain(
+        "headless_ui_probe",
+      );
+      await handle.session.prompt("Run the UI probe once.");
+      expect(observed).toEqual([
+        {
+          mode: "print",
+          hasUI: false,
+          answers: [undefined, false, undefined, undefined, undefined],
+        },
+        {
+          mode: "print",
+          hasUI: false,
+          answers: [undefined, false, undefined, undefined, undefined],
+        },
+      ]);
+      expect(componentCalls).toBe(0);
+    } finally {
+      await handle.dispose();
+    }
+  },
+);
 
 it.each(["researcher", "worker", "reviewer"] as const)(
   "%s discovers user/project skills and executes installed extension tools in its own cwd",

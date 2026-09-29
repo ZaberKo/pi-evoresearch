@@ -395,6 +395,7 @@ it("freezes the first submitted report while its native tool result is still clo
         branch_hash: "0".repeat(64),
       },
       "replacement",
+      "completed",
     ),
   ).rejects.toThrow("result recorded: true");
   expect(
@@ -524,6 +525,7 @@ it("rejects a report commit whose code changed after the evaluated candidate was
         branch_hash: "0".repeat(64),
       },
       "concurrent-result",
+      "completed",
     ),
   ).rejects.toThrow("HEAD changed");
   expect(

@@ -1,15 +1,14 @@
 import { tokenCount } from "./session-format.js";
 import type { SessionDisplay } from "../protocol/index.js";
 import {
-  type SessionEntry,
   CustomEditor,
   getMarkdownTheme,
   getSelectListTheme,
   type Theme,
-  type ExtensionUIContext,
   type KeybindingsManager,
 } from "@earendil-works/pi-coding-agent";
 import {
+  CombinedAutocompleteProvider,
   Markdown,
   Text,
   matchesKey,
@@ -29,21 +28,16 @@ import { sessionStatusLines } from "./session-status.js";
 import { PanelMouse } from "./mouse.js";
 import { modelContextEntries } from "../pi/context-entries.js";
 import type { Snapshot, Worker } from "../protocol/index.js";
-import {
-  snapshot,
-  sessionLog,
-  command,
-  statePath,
-  type Connection,
-} from "../client.js";
-import { getOwnedSession } from "../supervisor/embedded.js";
-import type { ResearchSession } from "../pi/session.js";
-import { attachResearchUI, submitResearchInput } from "../pi/ui.js";
+import { snapshot, sessionLog, command, type Connection } from "../client.js";
 import {
   ConversationView,
-  liveConversationSources,
   type NativeEntry,
+  recentConversationEntries,
 } from "./conversation.js";
+import {
+  RemoteConversationFeed,
+  type LiveConversationPage,
+} from "./remote-session.js";
 
 const TABS = ["Agents", "Population", "Settings"] as const;
 export class ResearchPanel implements Component {
@@ -88,12 +82,12 @@ export class ResearchPanel implements Component {
   private loading = false;
   private sending = false;
   private submission = 0;
-  private live: ResearchSession | undefined;
-  private unbindUI: (() => void) | undefined;
-  private unsubscribe: (() => void) | undefined;
+  private live = false;
+  private remote: RemoteConversationFeed | undefined;
+  private liveEntryLimit = 100;
+  private liveCompacting = false;
+  private liveError = "";
   private conversation: ConversationView | undefined;
-  private widgets = new Map<string, Component & { dispose?(): void }>();
-  private statuses = new Map<string, string>();
   private timer: ReturnType<typeof setInterval>;
   readonly editor: CustomEditor;
   private hasFocus = false;
@@ -110,7 +104,6 @@ export class ResearchPanel implements Component {
     private theme: Theme,
     private connection: Connection,
     private done: () => void,
-    private hostUI?: ExtensionUIContext,
     private keybindings: KeybindingsManager = getKeybindings() as KeybindingsManager,
   ) {
     this.transcript = new PanelViewport(
@@ -248,118 +241,117 @@ export class ResearchPanel implements Component {
     this.transcript.scroll.scrollTo(0, { disableFollow: true });
     this.connectLive(null);
   }
-  private resetLiveConversation() {
-    if (!this.live || !this.conversation) return;
-    const branch = this.live.manager.getBranch();
-    this.conversation.reset(
-      (this.contextView
-        ? modelContextEntries(branch)
-        : branch) as unknown as NativeEntry[],
-    );
-    this.sessionPath = this.live.sessionRef().file_path;
-    this.systemPrompt = this.live.session.systemPrompt;
-  }
   private connectLive(target: string | null) {
-    const live =
-      target && !this.readOnly
-        ? getOwnedSession(
-            statePath(),
-            this.connection.research.research_id,
-            target,
-          )
-        : undefined;
-    if (target === this.conversationTarget && live === this.live) {
-      if (this.conversation) this.logs = this.conversation.components;
-      return;
-    }
-    // Closing an Agent switches the same view from live components to JSONL.
-    // Keep the visible transcript until that async read completes: an empty
-    // intermediate frame would clamp a manually scrolled viewport to zero.
-    const retainHistory =
-      target !== null &&
-      target === this.conversationTarget &&
-      !!this.live &&
-      !live;
-    this.conversationTarget = target;
-    this.logKey = "";
-    if (!retainHistory) {
+    if (target !== this.conversationTarget) {
+      this.remote?.dispose();
+      this.remote = undefined;
+      this.live = false;
+      this.liveCompacting = false;
+      this.liveError = "";
+      this.conversationTarget = target;
+      this.logKey = "";
       this.logs = [];
       this.recordedEntries = [];
       this.recordedModel = null;
       this.recordedDisplay = null;
       this.nextBefore = null;
+      this.liveEntryLimit = 100;
       this.sessionPath = "";
       this.systemPrompt = null;
-    }
-    this.unbindUI?.();
-    for (const widget of this.widgets.values()) widget.dispose?.();
-    this.widgets.clear();
-    this.statuses.clear();
-    this.unsubscribe?.();
-    this.unbindUI = undefined;
-    this.unsubscribe = undefined;
-    if (!retainHistory) {
       this.conversation?.dispose();
       this.conversation = undefined;
-    }
-    this.live = live;
-    if (!live) return;
-    if (this.hostUI)
-      this.unbindUI = attachResearchUI(
-        live,
-        this.hostUI,
-        this.editor,
-        (message) => {
-          this.error = message;
-          this.repaint();
-        },
-        {
-          setWidget: (key, content) => {
-            this.widgets.get(key)?.dispose?.();
-            if (content === undefined) this.widgets.delete(key);
-            else
-              this.widgets.set(
-                key,
-                typeof content === "function"
-                  ? content(this.tui, this.theme)
-                  : new Text(content.join("\n"), 0, 0),
-              );
-            this.repaint();
-          },
-          setStatus: (key, text) => {
-            if (text === undefined) this.statuses.delete(key);
-            else this.statuses.set(key, text);
-            this.repaint();
-          },
-        },
-        this.keybindings,
+      this.editor.setAutocompleteProvider(
+        new CombinedAutocompleteProvider(
+          [],
+          this.data?.research.directory ?? process.cwd(),
+        ),
       );
-    this.conversation = new ConversationView(
-      this.tui,
-      live.manager.getCwd(),
-      liveConversationSources(live.session),
-      this.contextView,
+    }
+    if (!target || this.readOnly) {
+      this.remote?.dispose();
+      this.remote = undefined;
+      // Preserve the visible conversation until its persisted page arrives.
+      if (this.live) this.logKey = "";
+      this.live = false;
+      return;
+    }
+    if (this.remote) return;
+    this.remote = new RemoteConversationFeed(
+      this.connection,
+      target,
+      (page) => this.receiveLive(page),
+      (error) => {
+        this.liveError = error instanceof Error ? error.message : String(error);
+        this.repaint();
+      },
     );
-    this.resetLiveConversation();
-    const streaming = live.session.agent.state.streamingMessage;
-    this.conversation.restoreStreaming(
-      streaming?.role === "assistant" ? streaming : undefined,
-      live.session.agent.state.pendingToolCalls,
-    );
-    this.conversation.setExpanded(this.expanded);
-    this.conversation.setHideThinking(this.hideThinking);
-    this.logs = this.conversation.components;
-    this.unsubscribe = live.session.subscribe((event) => {
-      if (!this.conversation) return;
+  }
+  private receiveLive(page: LiveConversationPage) {
+    if (this.stopped) return;
+    this.liveError = "";
+    if (!page.live) {
+      if (this.live) {
+        this.logKey = "";
+        this.live = false;
+        void this.refresh();
+      }
+      return;
+    }
+    this.live = true;
+    if (page.display !== undefined) this.recordedDisplay = page.display;
+    this.liveCompacting = page.compacting ?? false;
+    if (page.reset) {
+      const current = page.reset;
+      const entries = this.contextView
+        ? modelContextEntries(current.entries)
+        : current.entries;
+      const anchor = this.recordedEntries[0]?.id;
+      const anchorIndex =
+        !this.transcript.scroll.isFollowingEnd && anchor
+          ? entries.findIndex((entry) => entry.id === anchor)
+          : -1;
+      const pageEntries = recentConversationEntries(
+        entries as unknown as NativeEntry[],
+        Math.max(
+          this.liveEntryLimit,
+          anchorIndex < 0 ? 0 : entries.length - anchorIndex,
+        ),
+      );
+      this.nextBefore = pageEntries.earlier || null;
+      this.recordedEntries = pageEntries.entries;
+      this.sessionPath = current.path ?? "";
+      this.systemPrompt = current.system_prompt;
+      this.recordedDisplay = current.display;
+      this.recordedModel = current.display?.model ?? null;
+      this.liveCompacting = current.compacting ?? this.liveCompacting;
+      this.conversation?.dispose();
+      this.conversation = new ConversationView(
+        this.tui,
+        current.cwd,
+        {},
+        this.contextView,
+      );
+      this.conversation.reset(this.recordedEntries);
+      this.conversation.restoreStreaming(
+        current.streaming_message ?? undefined,
+        new Set(current.pending_tool_calls),
+      );
+      this.conversation.setExpanded(this.expanded);
+      this.conversation.setHideThinking(this.hideThinking);
+      this.logs = this.conversation.components;
+      this.editor.setAutocompleteProvider(
+        new CombinedAutocompleteProvider(current.commands, current.cwd),
+      );
+    }
+    for (const { event } of page.events) {
       if (
         (event.type === "compaction_end" && event.result) ||
-        (this.contextView &&
-          (event.type === "turn_end" || event.type === "agent_settled"))
+        (this.contextView && event.type === "agent_settled")
       )
-        this.resetLiveConversation();
-      else this.conversation.event(event);
-      this.repaint();
-    });
+        this.remote?.resync();
+      else this.conversation?.event(event);
+    }
+    this.repaint();
   }
   private closeOrClearFilter() {
     if (this.filtering) {
@@ -435,7 +427,7 @@ export class ResearchPanel implements Component {
           );
           if (this.stopped) return;
           const current = this.target();
-          if (current === target && this.contextView === view) {
+          if (current === target && this.contextView === view && !this.live) {
             this.conversation?.dispose();
             this.conversation = new ConversationView(
               this.tui,
@@ -472,7 +464,13 @@ export class ResearchPanel implements Component {
   }
   private async loadEarlier() {
     const target = this.target();
-    if (!target || this.live || this.nextBefore == null || this.loading) return;
+    if (!target || this.nextBefore == null || this.loading) return;
+    if (this.live) {
+      this.liveEntryLimit += 100;
+      this.remote?.resync();
+      this.transcript.scroll.scrollTo(0, { disableFollow: true });
+      return;
+    }
     this.loading = true;
     this.transcript.scroll.scrollTo(this.transcript.scroll.scrollTop, {
       disableFollow: true,
@@ -521,21 +519,7 @@ export class ResearchPanel implements Component {
     // Pi clears the editor before onSubmit; retain history even if delivery fails.
     this.editor.addToHistory(text);
     try {
-      const live = getOwnedSession(
-        statePath(),
-        this.connection.research.research_id,
-        "researcher",
-      );
-      if (live) await submitResearchInput(live, text, mode, accepted);
-      else if (text.trim() === "/compact")
-        await command(this.connection, "compact", { target: "researcher" });
-      else {
-        if (text.trimStart().startsWith("/"))
-          throw new Error(
-            "Slash commands require a locally owned Researcher. Use its owning Pi session.",
-          );
-        await command(this.connection, "message", { text, mode });
-      }
+      await command(this.connection, "message", { text, mode });
       await this.refresh();
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
@@ -596,7 +580,7 @@ export class ResearchPanel implements Component {
     if (this.readOnly)
       this.inputNotice = this.researchStopped
         ? "This research is stopped; message input is unavailable."
-        : "This viewer is read only; send messages from the Pi running this research.";
+        : "This is a saved research viewer; attach to a running research to send messages.";
     else {
       this.inputNotice = "";
       this.browsing = !this.browsing;
@@ -1086,9 +1070,6 @@ export class ResearchPanel implements Component {
         ...(this.logs.length
           ? this.logs.flatMap((component) => component.render(width))
           : ["No conversation recorded at this point."]),
-        ...[...this.widgets.values()].flatMap((component) =>
-          component.render(width),
-        ),
       ];
     const { research } = this.data;
     const sections: [string, unknown][] = [
@@ -1166,13 +1147,11 @@ export class ResearchPanel implements Component {
             ? "browse"
             : "read only",
         following: this.transcript.scroll.isFollowingEnd,
-        session: this.live?.session,
+        live: this.live,
+        isCompacting: this.liveCompacting,
         recordedModel: this.recordedModel,
         recordedDisplay: this.recordedDisplay,
       }),
-      ...(this.statuses.size
-        ? [truncateToWidth([...this.statuses.values()].join(" · "), width)]
-        : []),
     ];
   }
   render(width: number): string[] {
@@ -1295,11 +1274,16 @@ export class ResearchPanel implements Component {
             0,
           ).render(width)
         : []),
-      ...(this.error || this.loadError || this.inputNotice
+      ...(this.error || this.loadError || this.liveError || this.inputNotice
         ? new Text(
             this.theme.fg(
-              this.error || this.loadError ? "error" : "warning",
-              this.error || this.loadError || this.inputNotice,
+              this.error || this.loadError || this.liveError
+                ? "error"
+                : "warning",
+              this.error ||
+                this.loadError ||
+                this.liveError ||
+                this.inputNotice,
             ),
             0,
             0,
@@ -1312,7 +1296,7 @@ export class ResearchPanel implements Component {
               this.readOnly
                 ? this.researchStopped
                   ? "Stopped research · read only"
-                  : "Read-only viewer · control this research from its owning Pi"
+                  : "Saved research · attach to a running research to send messages"
                 : this.browsing
                   ? (this.inputToggleAvailable()
                       ? "Enter / Ctrl+N / click input: write"
@@ -1352,7 +1336,7 @@ export class ResearchPanel implements Component {
         (this.target()
           ? " · c " +
             (this.contextView ? "history" : "context") +
-            (this.live ? "" : " · p older") +
+            (this.nextBefore ? " · p older" : "") +
             " · " +
             this.keybindings.getKeys("app.tools.expand").join("/") +
             " tools · " +
@@ -1421,12 +1405,8 @@ export class ResearchPanel implements Component {
     this.stopped = true;
     this.mouse.setActive(false);
     clearInterval(this.timer);
-    for (const widget of this.widgets.values()) widget.dispose?.();
-    this.widgets.clear();
-    this.statuses.clear();
-    this.unbindUI?.();
-    this.unsubscribe?.();
+    this.remote?.dispose();
     this.conversation?.dispose();
-    this.live = undefined;
+    this.live = false;
   }
 }

@@ -12,6 +12,7 @@
 | `refresh_researcher`             | 可用       | —      | —        | —                             |
 | `request_review`                 | —          | 可用   | —        | —                             |
 | `approve_review`、`request_changes` | — | — | 可用 | — |
+| `stop_worker`                    | 可用       | —      | —        | —                             |
 | `complete_worker`                | —          | 可用   | —        | —                             |
 | `background_bash` / `bash_job` | 可用 | 可用 | 只读检查 | 不额外注入 |
 | `background_bash` 的 `evaluation:true` | — | 可用 | — | — |
@@ -142,27 +143,26 @@ bash_job({ action: "stop", job_id: "job_abcdefghijkl" })
 
 正式 Worker 还可声明 `evaluation:true`，完成包含指标校验与数据库收尾。正式实验排队、运行和收尾期间 Worker 用 read/grep 读取日志；bash、background_bash、subagent 被禁用，确认实验停止或结束后才能修改实现。Reviewer 仍只用于只读、低成本检查。简化流程图、完整参数和生命周期见 [后台 Shell 任务](BACKGROUND.md#完成通知)。
 
+## stop_worker
+
+Researcher 调用 `stop_worker({worker_id, reason})` 取消单个 Worker，reason 是非空说明。排队中的 Worker 不再启动；运行中的 Worker、其 Reviewer 和受管理任务收到停止信号。状态先记为 `cancelling`，直到角色、命令清理进程和已登记实验均确认退出后才记为 `cancelled`、释放名额并通知 Researcher。无法确认退出时保持 cancelling。保存 worktree、分支、会话及取消原因，不要求模型生成最后报告。重复请求不会重复取消；已经登记报告、正在收尾或已结束的 Worker 保持原结果。
+
 ## complete_worker
 
 ```json
-{ "report": "# 实验报告\n\n实现、测量、选中运行、证据路径和结论……" }
+{ "status": "completed", "report": "# Report\n实现、测量、运行记录、证据路径和结论……" }
 ```
 
-`report` 是非空 Markdown 全文，最多 200000 字符。调用前 Worker 应完成实验，提交 `result.json`、运行指标和相应实现；辅助任务必须已交付，后台 Shell 任务必须已结束或停止。报告内容由程序写入并提交到 `evo-<worker-id>/report.md`。
+`status` 必填，为 `completed` 或 `abandoned`。`report` 是非空 Markdown 全文，最多 200000 字符。两种状态都要求结束辅助任务和后台 Shell 工作、提交实现及现有证据；大文件通过 Git LFS 提交。程序写入并提交 `evo-<worker-id>/report.md`。
 
-程序核对 Schema、原始测量与已提交测量、最终代码、成功运行选择完整性和均值；不检查审查“通过”字段，也不重新执行实验。成功返回以下完成记录：
+- `completed`：要求已提交 `result.json` 和正式实验记录，核对 Schema、原始与已提交测量、最终代码、成功运行完整性和均值。不新增审查批准门槛，也不重新执行实验；结果比 baseline 差仍可正常完成。
+- `abandoned`：Worker 根据已有证据或具体阻碍决定不再继续，报告说明原因、已做工作及未验证部分。不要求正式实验或 `result.json`，不伪造指标，保留已有实验记录；不进入结果排名或作为父代。
 
-| 字段                               | 含义                                       |
-| ---------------------------------- | ------------------------------------------ |
-| `worker_id`、`branch`              | Worker 身份与分支                          |
-| `worktree_path`、`experiment_path` | 绝对工作目录、实验记录目录                 |
-| `final_commit`                     | 写入并提交报告后的最终提交                 |
-| `report_path`、`result_path`       | 相对于 worktree 的记录文件路径             |
-| `result`                           | 已校验的 primary、auxiliary、selected_runs |
+返回记录包含 `worker_id`、`status`、`branch`、`worktree_path`、`experiment_path`、`final_commit`、`report_path`、`result_path` 和 `result`；abandoned 的后两项为 null。
 
-成功工具结果正常保存，当前工具批次结束后不再请求模型生成回复；随后 runner 保存最终会话，程序再将 Worker 标为 completed 并通知 Researcher。只有 completed Worker 能作为父代；只登记结果而未收尾时，查询仍按未完成处理。
+工具成功后保存其结果，当前工具批次结束后不再请求模型；runner 保存最终会话，再登记 completed/abandoned 并通知 Researcher。保存失败时不登记成功，Worker 根据错误修复后重试。报告写入或提交后失败可能留下文件或提交，不自动回滚 Git。
 
-错误会明确指出字段、文件或状态，Worker 可修正后重试。结果校验失败发生在报告写入前；文件写入或提交之后失败则可能已留下文件、暂存内容或报告提交，不会自动回滚 Git。应根据错误修复，不能改写原始测量来迎合校验。
+如果 Worker 在没有待完成任务时直接结束对话、没有记录完成或主动放弃，记为 failed。通知说明它未正常交付，并附最后回复；Researcher 无需了解 Worker 内部工具调用细节。
 
 ## list_completed_workers
 
@@ -286,4 +286,4 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 
 Git 直接检查提交与工作区，不保存自定义代码指纹。审核记录 run_boundary；实验期间仅豁免该边界之后、属于当前 Worker 和当前获批 commit 的实际分配 run 目录。目录可包含 metrics、日志、checkpoint 等全部产物，不按文件名白名单猜测。脚本、配置和 assignment 不应放入 run 目录。complete_worker 校验已提交结果及全部证据，不新增审核批准门槛。
 
-正式实验前，程序要求 HEAD 与获批 commit 一致。审核后的多轮实验可以不提交中间产物，但每轮所有输出必须写入框架分配的 run 目录；不允许修改审核边界以前的旧 run。若产生新 commit（即使只保存实验产物），下一次实验前仍须 request_review 并通过。修改实现前先单独提交已有 runs。complete_worker 前提交全部产物和 result.json；checkpoint 等大文件用 Git LFS，不放入忽略目录。提交最终结果并完成不需要额外审核。
+正式实验前，程序要求 HEAD 与获批 commit 一致。审核后的多轮实验可以不提交中间产物，但每轮所有输出必须写入框架分配的 run 目录；不允许修改审核边界以前的旧 run。若产生新 commit（即使只保存实验产物），下一次实验前仍须 request_review 并通过。修改实现前先单独提交已有 runs。以 completed 完成前提交全部产物和 result.json；checkpoint 等大文件用 Git LFS，不放入忽略目录。提交最终结果并完成不需要额外审核。

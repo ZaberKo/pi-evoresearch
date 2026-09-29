@@ -1,21 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type {
-  ExtensionUIContext,
-  KeybindingsManager,
-  CustomEditor,
-} from "@earendil-works/pi-coding-agent";
-import type { Editor } from "@earendil-works/pi-tui";
 import type { ResearchSession } from "../src/pi/session.js";
-import {
-  attachResearchUI,
-  researchCommands,
-  submitResearchInput,
-} from "../src/pi/ui.js";
+import { researchCommands, submitResearchInput } from "../src/pi/ui.js";
 
 function handleFixture() {
-  const original = { theme: {} } as ExtensionUIContext;
-  let ui = original;
-  let mode = "print";
   const runner = {
     getRegisteredCommands: () => [
       {
@@ -24,13 +11,6 @@ function handleFixture() {
         getArgumentCompletions: vi.fn(),
       },
     ],
-    getUIContext: () => ui,
-    setUIContext: vi.fn((value, selectedMode) => {
-      ui = value;
-      mode = selectedMode;
-    }),
-    createContext: () => ({ ui, mode }),
-    getShortcuts: vi.fn(() => new Map()),
   };
   const handle = {
     session: {
@@ -61,7 +41,6 @@ function handleFixture() {
     handle: handle as unknown as ResearchSession,
     actual: handle,
     runner,
-    original,
   };
 }
 
@@ -131,74 +110,5 @@ describe("live research session input", () => {
     ).rejects.toThrow("Model missing");
     expect(accepted).not.toHaveBeenCalled();
     expect(actual.session.prompt).toHaveBeenCalledOnce();
-  });
-});
-
-describe("selected session UI lifetime", () => {
-  it("runs plugin shortcuts in the selected role scope and restores the editor callback", async () => {
-    const { handle, actual, runner } = handleFixture();
-    const previous = vi.fn(() => false);
-    const editor = {
-      setAutocompleteProvider: vi.fn(),
-      onExtensionShortcut: previous,
-    } as unknown as CustomEditor;
-    const notify = vi.fn();
-    const handler = vi.fn(() => {
-      throw new Error("Shortcut failure");
-    });
-    runner.getShortcuts.mockReturnValue(new Map([["ctrl+y", { handler }]]));
-    const keys = {
-      getResolvedBindings: () => ({}),
-    } as unknown as KeybindingsManager;
-    const close = attachResearchUI(
-      handle,
-      { theme: {} } as ExtensionUIContext,
-      editor,
-      notify,
-      undefined,
-      keys,
-    );
-    expect(editor.onExtensionShortcut!("\x19")).toBe(true);
-    await vi.waitFor(() =>
-      expect(notify).toHaveBeenCalledWith(
-        expect.stringContaining("Shortcut failure"),
-      ),
-    );
-    expect(actual.runInScope).toHaveBeenCalledOnce();
-    expect(handler).toHaveBeenCalledWith(
-      expect.objectContaining({ mode: "tui" }),
-    );
-    close();
-    expect(editor.onExtensionShortcut).toBe(previous);
-  });
-  it("restores the prior UI without re-emitting session_start or stopping the role", () => {
-    const { handle, actual, runner, original } = handleFixture();
-    const editor = {
-      setAutocompleteProvider: vi.fn(),
-      setText: vi.fn(),
-      getText: () => "draft",
-    } as unknown as Editor;
-    const host = {
-      theme: {},
-      getAllThemes: () => [],
-      getTheme: () => undefined,
-    } as unknown as ExtensionUIContext;
-    const notify = vi.fn();
-    const close = attachResearchUI(handle, host, editor, notify);
-    const scoped = runner.getUIContext();
-    scoped.notify("hello");
-    scoped.setEditorText("new draft");
-    expect(notify).toHaveBeenCalledWith("hello");
-    expect(editor.setText).toHaveBeenCalledWith("new draft");
-    expect(runner.createContext().mode).toBe("tui");
-    expect(actual.session.bindExtensions).not.toHaveBeenCalled();
-    close();
-    close();
-    expect(runner.getUIContext()).toBe(original);
-    expect(runner.createContext().mode).toBe("print");
-    expect(actual.session.abort).not.toHaveBeenCalled();
-    expect(actual.dispose).not.toHaveBeenCalled();
-    scoped.notify("stale");
-    expect(notify).toHaveBeenCalledTimes(1);
   });
 });

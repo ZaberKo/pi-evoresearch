@@ -3,7 +3,7 @@ import { gitOutputPath } from "../git.js";
 import { researchTask } from "../task/index.js";
 import { fail } from "../util.js";
 import type { Store } from "../store/index.js";
-import { researchOwnerState } from "./lifecycle.js";
+import { researchOwnerState, reconcileStoppedResearch } from "./lifecycle.js";
 
 export async function projectIdentity(repo: string): Promise<string> {
   return realpath(
@@ -25,17 +25,21 @@ export async function projectClaim(
   );
   const key = "project_owner:" + common;
   const previous = store.setting<string>(key);
-  const previousOwner = previous ? store.getResearch(previous) : undefined;
-  const ownerIdentity = (research: typeof previousOwner) =>
+  const ownerIdentity = (
+    research: ReturnType<Store["getResearch"]> | undefined,
+  ) =>
     JSON.stringify([
       research?.process_id,
       research?.process_start_identity,
       research?.instance_id,
     ]);
+  if (previous && previous !== researchId)
+    await reconcileStoppedResearch(store, previous);
+  const previousOwner = previous ? store.getResearch(previous) : undefined;
   if (
-    previous &&
     previous !== researchId &&
-    (await researchOwnerState(store.getResearch(previous))) !== "stopped"
+    previousOwner &&
+    (await researchOwnerState(previousOwner)) !== "stopped"
   )
     fail("This Git project already has a running research: " + previous);
   return () => {

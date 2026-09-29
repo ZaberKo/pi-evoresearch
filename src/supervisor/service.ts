@@ -7,7 +7,10 @@ import {
 import { experimentRelativePath, runEvidencePaths } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
 import { readMetrics } from "../evaluation/metrics.js";
-import { validateResult } from "../evaluation/result.js";
+import {
+  validateResult,
+  validateCommittedRunLogs,
+} from "../evaluation/result.js";
 import { parseReviewResult } from "../roles/review.js";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -47,8 +50,9 @@ export interface CompletionRecord {
   experiment_path: string;
   final_commit: string;
   report_path: string;
-  result_path: string;
-  result: ExperimentResult;
+  status: "completed" | "abandoned";
+  result_path: string | null;
+  result: ExperimentResult | null;
 }
 export interface Actor {
   role: "researcher" | "worker" | "reviewer";
@@ -66,10 +70,10 @@ export class ResearchService {
     readonly researchId: string,
     readonly inspectProcess = inspectProcessGroup,
   ) {}
-  async reconcileExecutions() {
+  async reconcileExecutions(workerId?: string) {
     const inspected = await Promise.all(
       this.store
-        .evaluations(this.researchId, undefined, [
+        .evaluations(this.researchId, workerId, [
           "starting",
           "running",
           "unknown",
@@ -193,22 +197,73 @@ export class ResearchService {
     status: "failed" | "interrupted" | "running",
     source: WorkerError["source"],
     operation: string,
+    lastResponse?: string,
   ) {
     return this.store.mutate(this.researchId, "worker_problem", (m) => {
       const worker = this.store.worker(this.researchId, workerId);
-      if (TERMINAL_WORKERS.has(worker.status)) return {};
+      if (TERMINAL_WORKERS.has(worker.status) || worker.status === "cancelling")
+        return {};
       worker.status = status;
       worker.last_error = {
         source,
         operation,
         occurred_at: new Date().toISOString(),
-        message: error,
+        message:
+          error + (lastResponse ? "\n\nLast response:\n" + lastResponse : ""),
       };
       this.store.saveWorker(m, worker);
       this.notify(
         m,
-        `Worker ${workerId}\nStatus: ${status}\nSource: ${source}\nOperation: ${operation}\nError: ${error}`,
+        `Worker ${workerId}\nStatus: ${status}\nStage: ${operation}\nReason: ${error.length > 1600 ? error.slice(0, 1600) + "…" : error}\nUse get_worker if you need the full error or evidence paths.${lastResponse ? "\n\nLast response:\n" + lastResponse : ""}`,
         "worker_problem",
+        workerId,
+      );
+      this.settle(m);
+      return {};
+    });
+  }
+  requestWorkerStop(workerId: string, reason: string, requestId: string) {
+    if (typeof reason !== "string" || !reason.trim() || reason.length > 8000)
+      fail("Provide a nonempty cancellation reason of at most 8000 characters");
+    return this.store.mutate(
+      this.researchId,
+      "worker_cancel_requested",
+      (m) => {
+        const worker = this.store.worker(this.researchId, workerId);
+        // A recorded completion owns the closing phase; do not overwrite its result.
+        if (
+          TERMINAL_WORKERS.has(worker.status) ||
+          worker.final_commit ||
+          worker.status === "cancelling"
+        )
+          return {
+            worker_id: workerId,
+            status: worker.status,
+            cancellation_requested: worker.status === "cancelling",
+          };
+        worker.status = "cancelling";
+        worker.cancellation = { reason, requested_at: Date.now() };
+        this.store.saveWorker(m, worker);
+        return {
+          worker_id: workerId,
+          status: worker.status,
+          cancellation_requested: true,
+        };
+      },
+      requestId,
+      hash(JSON.stringify({ workerId, reason })),
+    );
+  }
+  finishWorkerStop(workerId: string) {
+    return this.store.mutate(this.researchId, "worker_cancelled", (m) => {
+      const worker = this.store.worker(this.researchId, workerId);
+      if (worker.status !== "cancelling") return {};
+      worker.status = "cancelled";
+      this.store.saveWorker(m, worker);
+      this.notify(
+        m,
+        `Worker ${workerId} cancelled by the Researcher.\nReason: ${worker.cancellation!.reason}\nSaved worktree: ${worker.worktree_path}`,
+        "worker_cancelled",
         workerId,
       );
       this.settle(m);
@@ -301,7 +356,7 @@ export class ResearchService {
         fail(
           "Parent " +
             parentId +
-            " must be completed with a final session; current status: " +
+            " must have a completed result and saved history; current status: " +
             parent.status +
             ". Inspect get_worker, choose a completed parent, or use null for baseline.",
         );
@@ -317,9 +372,9 @@ export class ResearchService {
         fail(
           "Parent branch " +
             parent.branch +
-            " is missing. Restore it at the completed commit " +
+            " is missing. Choose another completed parent, or ask the user to restore this branch at commit " +
             parent.final_commit +
-            ", or choose another completed parent.",
+            ". Do not modify the repository yourself.",
         );
       }
       // Read the branch once on acceptance. Additional empty commits are harmless;
@@ -338,7 +393,7 @@ export class ResearchService {
         fail(
           "Parent branch " +
             parent.branch +
-            " changed after completion. Restore its completed code and evidence, or use another parent; unmeasured changes cannot inherit the old result.",
+            " changed after completion; its current code no longer matches the measured result. Choose another parent or report this to the user; do not restore or modify the branch yourself.",
         );
     }
     const workerId = id();
@@ -524,13 +579,8 @@ export class ResearchService {
           m.research.researcher_status = "refresh_pending";
           m.research.last_error = null;
           retryMessage = [
-            `The user requested a fresh Researcher after failure: ${previous.reason}`,
-            ...(previous.old_session
-              ? [
-                  `Previous native session: ${previous.old_session.file_path}; leaf ${previous.old_session.leaf_id}.`,
-                ]
-              : []),
-            "Rebuild from durable facts; do not replay unfinished tools. Accepted Workers are unchanged.",
+            `Your previous conversation ended with an error: ${previous.reason}`,
+            "Continue from the supplied summary and current Worker states. Check the outcome of earlier actions before repeating them; accepted Workers have not been relaunched.",
           ].join("\n");
         }
         if (!retryOnly) {
@@ -541,7 +591,7 @@ export class ResearchService {
           m,
           [
             retryOnly
-              ? "Researcher retry requested. Research state and proposal budgets are unchanged."
+              ? `Your conversation is restarting. Research remains ${m.research.status}; accepted Workers and used budgets are unchanged.`
               : "Research resumed. Continue proposing work when capacity is available.",
             limitsMessage,
             retryMessage,
@@ -737,6 +787,7 @@ export class ResearchService {
       const worker = this.store.worker(this.researchId, workerId);
       if (
         TERMINAL_WORKERS.has(worker.status) ||
+        worker.status === "cancelling" ||
         worker.final_commit !== null ||
         worker.status === "evaluating" ||
         this.store
@@ -926,7 +977,11 @@ export class ResearchService {
         )
           fail("Execution request cancelled before shell start");
         const w = this.store.worker(this.researchId, workerId);
-        if (TERMINAL_WORKERS.has(w.status) || w.final_commit !== null)
+        if (
+          TERMINAL_WORKERS.has(w.status) ||
+          w.status === "cancelling" ||
+          w.final_commit !== null
+        )
           fail("Worker no longer active");
         if (w.status === "reviewing")
           fail("Wait for the current implementation review to finish");
@@ -1135,7 +1190,8 @@ export class ResearchService {
             finalLogBytes,
           );
         const w = this.store.worker(this.researchId, e.worker_id);
-        if (!TERMINAL_WORKERS.has(w.status)) w.status = "running";
+        if (!TERMINAL_WORKERS.has(w.status) && w.status !== "cancelling")
+          w.status = "running";
         this.store.saveWorker(m, w);
         return e;
       },
@@ -1153,8 +1209,11 @@ export class ResearchService {
     reportText: string,
     session: SessionRef,
     requestId: string,
+    status: "completed" | "abandoned",
   ) {
-    const fingerprint = hash(JSON.stringify({ workerId }));
+    if (status !== "completed" && status !== "abandoned")
+      fail("status must be completed or abandoned");
+    const fingerprint = hash(JSON.stringify({ workerId, status, reportText }));
     const previous = this.store.replay<CompletionRecord>(
       this.researchId,
       "result_recorded",
@@ -1173,7 +1232,7 @@ export class ResearchService {
       );
     if (typeof reportText !== "string" || !reportText.trim())
       fail(
-        "complete_worker requires the report Markdown as its `report` argument: implementation, code version, selected and excluded runs, evidence paths, results and observations.",
+        "complete_worker requires nonempty report Markdown: findings and evidence paths; for completed, measured results and selected/excluded runs; for abandoned, the reason to stop and what remains untested.",
       );
     if (reportText.length > 200000)
       fail(
@@ -1183,23 +1242,34 @@ export class ResearchService {
     // and valid before anything is written: a rejected result leaves the
     // branch untouched.
     const candidate = await this.candidate(workerId, "completion");
-    const resultFile = await committedRecord(
-      researchTask(this.research()),
-      w,
-      "result.json",
-    );
-    if (resultFile.commit !== candidate.commit)
-      fail(
-        "Worker HEAD changed while validating completion. Finish concurrent edits/commits, then retry complete_worker() against a stable HEAD.",
-      );
     const evaluations = this.store.evaluations(this.researchId, workerId);
-    const result = await validateResult(
-      resultFile.text,
-      this.research(),
-      w,
-      candidate,
-      evaluations,
-    );
+    if (
+      evaluations.some((run) =>
+        ["starting", "running", "unknown"].includes(run.status),
+      )
+    )
+      fail("Finish or resolve all executions before closing this Worker");
+    let result: ExperimentResult | null = null;
+    if (status === "completed") {
+      const resultFile = await committedRecord(
+        researchTask(this.research()),
+        w,
+        "result.json",
+      );
+      if (resultFile.commit !== candidate.commit)
+        fail(
+          "Worker HEAD changed while validating completion. Retry against a stable HEAD.",
+        );
+      result = await validateResult(
+        resultFile.text,
+        this.research(),
+        w,
+        candidate,
+        evaluations,
+      );
+    }
+    if (status === "abandoned")
+      await validateCommittedRunLogs(w, candidate.commit, evaluations);
     await validateLfsIntegrity(w.worktree_path, candidate.commit);
     const evidenceFingerprint = hash(JSON.stringify(evaluations));
     // Only now write the report into the Worker's own record directory and
@@ -1238,7 +1308,7 @@ export class ResearchService {
           " in " +
           w.worktree_path +
           ". The Worker is not complete. Check the path, filesystem permissions and Git error below, " +
-          "resolve the cause, then retry complete_worker({report}). The report may already be written or staged; " +
+          "resolve the cause, then retry complete_worker({status, report}). The report may already be written or staged; " +
           "preserve the measured implementation and run evidence. Details: " +
           errorMessage(error),
         { cause: error },
@@ -1297,7 +1367,10 @@ export class ResearchService {
           experiment_path: worker.experiment_path,
           final_commit: report.commit,
           report_path: reportPath,
-          result_path: experimentRelativePath(worker) + "/result.json",
+          status,
+          result_path: result
+            ? experimentRelativePath(worker) + "/result.json"
+            : null,
           result,
         };
       },
@@ -1327,21 +1400,20 @@ export class ResearchService {
       "worker_completed",
       (m) => {
         const w = this.store.worker(this.researchId, workerId);
-        if (!w.final_commit || !w.result || !w.report || w.status !== "running")
+        if (!w.final_commit || !w.report || w.status !== "running")
           fail("Worker has not recorded a result");
         Object.assign(w, {
           session,
-          status: "completed",
+          status: w.result ? "completed" : "abandoned",
           finished_at: Date.now(),
         });
         this.store.saveWorker(m, w);
         this.notify(
           m,
-          `Worker ${workerId} completed. Worktree: ${w.worktree_path}
+          `Worker ${workerId} ${w.status}. Worktree: ${w.worktree_path}
 Report: ${w.final_commit}:${experimentRelativePath(w)}/report.md (${w.report.file_path})
-Result: ${JSON.stringify(w.result)}
-Read the report for observations, additional measurements and optional next ideas.`,
-          "result",
+${w.result ? "Result: " + JSON.stringify(w.result) : "No comparable final result was submitted."}`,
+          w.result ? "result" : "worker_abandoned",
           workerId,
         );
         this.settle(m);

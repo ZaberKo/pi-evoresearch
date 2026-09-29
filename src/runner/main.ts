@@ -14,6 +14,7 @@ import { Queries } from "../store/queries.js";
 import type { Actor } from "../supervisor/service.js";
 import { LLMScheduler } from "../llm/index.js";
 import { createResearchSession } from "../pi/session.js";
+import { submitResearchInput } from "../pi/ui.js";
 import { bindRuntime, withRuntimeScope } from "../delegation/runtime-bridge.js";
 import { AssistantActivity } from "../delegation/activity.js";
 import { roleTools } from "./tools.js";
@@ -36,7 +37,7 @@ import { request } from "./rpc.js";
 import { readAt } from "../git.js";
 import {
   inboxMessageIds,
-  isWorkerResult,
+  isWorkerNotification,
   WorkerInbox,
 } from "./worker-inbox.js";
 import { errorMessage, id, processIdentity, sleep } from "../util.js";
@@ -158,7 +159,7 @@ async function runRoleWithStore(
   let unsubscribe: () => void = () => {};
   let fatal: unknown;
   let closing = false;
-  let completed = false;
+  let completionRecorded = false;
   let refreshed = false;
   let firstTurnDone = false;
   const background = createBackgroundExtension({
@@ -215,6 +216,8 @@ async function runRoleWithStore(
       closing || controller.signal.aborted || fatal !== undefined,
     hasQueuedMessages: () => handle?.session.agent.hasQueuedMessages() ?? false,
     render: async (message) => {
+      if (!["result", "worker_abandoned"].includes(message.kind))
+        return message.text;
       const result = store.worker(research.research_id, message.worker_id!);
       if (!result.final_commit || !result.report)
         throw new Error(
@@ -304,7 +307,7 @@ async function runRoleWithStore(
         closing = true;
       },
       onComplete: () => {
-        completed = true;
+        completionRecorded = true;
         closing = true;
       },
     });
@@ -317,7 +320,7 @@ async function runRoleWithStore(
             r.status === "completed" &&
             r.candidate_commit === worker!.candidate_commit,
         )
-        .map((r) => `Review ${r.review_id}:\n\n${r.feedback}`)
+        .map((r) => `Earlier decision: ${r.decision}\n\n${r.feedback}`)
         .join("\n\n---\n\n");
       // Saved run logs can dwarf both exec buffers and the model context.
       // The Reviewer has exact commit references and reads diffs through tools.
@@ -345,8 +348,8 @@ ${reviews || "None."}`;
               );
             })();
     // A recorded complete result can be closed after recovery without re-running the experiment.
-    if (role === "worker" && worker!.final_commit && worker!.result) {
-      completed = true;
+    if (role === "worker" && worker!.final_commit && worker!.report) {
+      completionRecorded = true;
       closing = true;
       firstTurnDone = true;
     }
@@ -375,7 +378,16 @@ ${reviews || "None."}`;
           : undefined,
       researcherSessionSnapshot:
         role === "reviewer" ? worker!.researcher_session_snapshot : undefined,
-      customTools: tools,
+      reviewerContextSessions:
+        role === "reviewer" && !sessionRef
+          ? store
+              .reviews(research.research_id, worker!.worker_id)
+              .toReversed()
+              .flatMap((review) => (review.session ? [review.session] : []))
+          : undefined,
+      // The owning role receives its queries explicitly. Helper discovery may
+      // load the framework extension, but parent tools must not depend on it.
+      customTools: [...queries, ...tools],
       providerGate: scheduler.providerGate,
       factsPrompt:
         role === "researcher"
@@ -395,7 +407,7 @@ ${reviews || "None."}`;
       // Native stop boundary runs after every result in the tool batch is saved,
       // before another model request or queued follow-up is consumed.
       handle.session.agent.finishTurn = (turn, signal) =>
-        refreshed || completed
+        refreshed || completionRecorded
           ? { action: "end" }
           : previousFinish?.(turn, signal);
     }
@@ -475,13 +487,15 @@ ${reviews || "None."}`;
           sessionDirty = true;
         });
     };
-    if (!completed)
+    if (!completionRecorded)
       startPrompt(
         role === "reviewer"
-          ? `Review the current committed version ${worker!.candidate_commit}. This is a new review round; prior approval does not approve this version.${sessionRef ? "\n\n" + prompt : " Follow the review task above."}`
+          ? prompt
           : sessionRef
-            ? "Resume from the recorded conversation. Reconcile the recorded task and execution evidence before repeating any tool action."
-            : `Begin the current ${role} task. Follow the role boundary and persisted task above.`,
+            ? "Continue from your conversation. Check the current task and execution evidence before repeating an action whose outcome is uncertain."
+            : role === "researcher"
+              ? "Read the research task, spec and baseline evidence, then begin directing the research."
+              : "Investigate and carry out your assigned proposal within the task's rules.",
       );
     while (!controller.signal.aborted) {
       if (fatal) throw fatal;
@@ -550,8 +564,57 @@ ${reviews || "None."}`;
           // Refresh still acknowledges batches already recorded by this
           // session, but leaves every undelivered message for the successor.
           if (closing) continue;
-          if (isWorkerResult(message)) continue;
+          if (isWorkerNotification(message)) continue;
           if (queuedMessages.has(message.message_id)) continue;
+          // Human input uses native Pi command/template/input-hook dispatch.
+          // Pause gates new Worker admission, not Researcher conversations.
+          if (message.kind === "user") {
+            // Pi writes a new session only after its first assistant response.
+            // Keep early user input queued until that native file exists.
+            if (!(await durableSessionReference(handle.manager))) continue;
+            handle.manager.appendCustomEntry("evoresearch.input_delivery", {
+              message_id: message.message_id,
+              text: message.text,
+              mode: message.mode,
+            });
+            sessionDirty = true;
+            // Persist the delivery attempt before invoking commands. A crash
+            // must never silently execute an uncertain command a second time.
+            if (!(await saveSession(true)))
+              throw new Error(
+                "Cannot dispatch input before its native session is durable",
+              );
+            // A native command may refresh/close this Researcher immediately.
+            // Acknowledge the durable attempt before invoking it, rather than
+            // depending on a later mailbox pass in the old session.
+            await rpc(
+              "acknowledge",
+              { message_ids: [message.message_id] },
+              "ack:" + message.message_id,
+            );
+            queuedMessages.add(message.message_id);
+            const delivery = submitResearchInput(
+              handle,
+              message.text,
+              message.mode,
+            )
+              .catch(async (error) => {
+                if (controller.signal.aborted) return;
+                await handle!.sendCustomMessage({
+                  customType: "evoresearch-input-error",
+                  content: "Input was not completed: " + errorMessage(error),
+                  display: true,
+                  details: { message_id: message.message_id },
+                });
+              })
+              .catch(failPrompt)
+              .finally(() => {
+                sessionDirty = true;
+                maintenance.delete(delivery);
+              });
+            maintenance.add(delivery);
+            continue;
+          }
           queuedMessages.add(message.message_id);
           const sending = handle.sendCustomMessage(
             {
@@ -586,7 +649,7 @@ ${reviews || "None."}`;
         if (!roleReady()) continue;
         if (!reviewDecision)
           throw new Error(
-            "Reviewer ended without approve_review() or request_changes().",
+            "Reviewer ended without recording a review decision.",
           );
         const feedback = lastAssistant(handle.session);
         if (!feedback.trim())
@@ -604,7 +667,7 @@ ${reviews || "None."}`;
         break;
       }
       if (role === "worker" && settled) {
-        if (completed) {
+        if (completionRecorded) {
           await Promise.all(maintenance);
           await saveSession(true);
           if (!roleReady()) continue;
@@ -617,9 +680,11 @@ ${reviews || "None."}`;
         }
         const current = dynamicWorker()!;
         if (TERMINAL_WORKERS.has(current.status)) break;
-        throw new Error(
-          "Worker ended without completing its assignment. Last response:\n" +
-            lastAssistant(handle.session),
+        throw Object.assign(
+          new Error(
+            "The Worker ended without a recorded result or an explicit abandonment report.",
+          ),
+          { lastResponse: lastAssistant(handle.session) },
         );
       }
       if (refreshed && !handle.session.isStreaming) {
@@ -638,6 +703,7 @@ ${reviews || "None."}`;
       try {
         await rpc("failed", {
           error: errorMessage(error),
+          last_response: (error as { lastResponse?: string })?.lastResponse,
           review_request_id: options.reviewRequestId,
         });
       } catch {}

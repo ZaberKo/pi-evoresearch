@@ -234,7 +234,7 @@ export function createBackgroundExtension(
                 evaluation: Type.Optional(
                   Type.Boolean({
                     description:
-                      "Declare a formal experiment. Completion includes result validation and SQLite recording, not just process exit.",
+                      "Run a formal experiment on the approved commit. Wait for the task's final status: a zero exit code alone does not mean the measurements were accepted.",
                   }),
                 ),
               }

@@ -10,6 +10,9 @@ for (const entry of [
   "roles/templates.js",
   "roles/templates.js.map",
   "roles/templates.d.ts",
+  "supervisor/embedded.js",
+  "supervisor/embedded.js.map",
+  "supervisor/embedded.d.ts",
 ])
   await rm(new URL("../dist/" + entry, import.meta.url), {
     recursive: true,

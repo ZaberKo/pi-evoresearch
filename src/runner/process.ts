@@ -1,0 +1,120 @@
+import { mkdir, open } from "node:fs/promises";
+import { join } from "node:path";
+import { spawnRuntimeProcess } from "../process/spawn.js";
+import { processIdentity } from "../util.js";
+import {
+  RemoteSession,
+  type RoleProcessEvent,
+  type RoleProcessRequest,
+} from "./process-session.js";
+import type { RoleProcessOptions } from "./process-entry.js";
+
+export async function launchRoleProcess(
+  options: RoleProcessOptions,
+  lifecycle: {
+    directory: string;
+    cwd?: string;
+    signal: AbortSignal;
+    registered(pid: number, identity: string): void;
+    guardRegistered?(pid: number, identity: string | null): void;
+  },
+): Promise<{ session: RemoteSession; done: Promise<void> }> {
+  const logDirectory = join(lifecycle.directory, "logs");
+  await mkdir(logDirectory, { recursive: true });
+  const log = await open(
+    join(
+      logDirectory,
+      `${options.role}-${options.workerId ?? options.researchId}-${options.nonce}.log`,
+    ),
+    "a",
+    0o600,
+  );
+  let spawned: ReturnType<typeof spawnRuntimeProcess>;
+  try {
+    spawned = spawnRuntimeProcess("role", {
+      logFd: log.fd,
+      cwd: lifecycle.cwd ?? lifecycle.directory,
+    });
+  } finally {
+    await log.close();
+  }
+  const { child, start } = spawned;
+  const session = new RemoteSession(options.nonce, child);
+  let reportedError: string | undefined;
+  let completed = false;
+  let initialized = false;
+  let forceTimer: ReturnType<typeof setTimeout> | undefined;
+  let killTimer: ReturnType<typeof setTimeout> | undefined;
+  const abort = () => {
+    if (!initialized) child.kill("SIGTERM");
+    else if (child.connected)
+      child.send(
+        {
+          type: "role_abort",
+          reason: String(lifecycle.signal.reason ?? "Research stopped"),
+        } satisfies RoleProcessRequest,
+        () => {},
+      );
+    forceTimer ??= setTimeout(() => {
+      child.kill("SIGTERM");
+      killTimer = setTimeout(() => child.kill("SIGKILL"), 1_000);
+    }, 4_000);
+  };
+  const done = new Promise<void>((resolve, reject) => {
+    child.on(
+      "message",
+      (
+        message: RoleProcessEvent | { type: "bootstrap_error"; error: string },
+      ) => {
+        if (message.type === "bootstrap_error") reportedError = message.error;
+        else if (message.type === "role_ready") {
+          lifecycle.guardRegistered?.(message.guard_pid, message.guard_start);
+          if (lifecycle.signal.aborted) abort();
+        } else if (message.type === "role_complete") {
+          completed = true;
+          reportedError = message.error;
+        } else session.receive(message);
+      },
+    );
+    child.once("error", (error) => {
+      reportedError = error.message;
+    });
+    child.once("close", (code, signal) => {
+      lifecycle.signal.removeEventListener("abort", abort);
+      if (forceTimer) clearTimeout(forceTimer);
+      if (killTimer) clearTimeout(killTimer);
+      session.close();
+      if (
+        lifecycle.signal.aborted ||
+        (completed && !reportedError && code === 0)
+      )
+        resolve();
+      else
+        reject(
+          new Error(
+            reportedError ??
+              `Agent process exited unexpectedly (${signal ?? code ?? "unknown"})`,
+          ),
+        );
+    });
+  });
+  // Attach before awaiting PID identity so startup failures cannot go unhandled.
+  void done.catch(() => {});
+  lifecycle.signal.addEventListener("abort", abort, { once: true });
+  try {
+    if (!child.pid) throw new Error("Agent process did not start");
+    const identity = await processIdentity(child.pid);
+    if (!identity) throw new Error("Cannot verify Agent process identity");
+    lifecycle.registered(child.pid, identity);
+    if (lifecycle.signal.aborted) abort();
+    else {
+      initialized = true;
+      start(options);
+    }
+  } catch (error) {
+    child.kill("SIGKILL");
+    await done.catch(() => {});
+    throw error;
+  }
+  return { session, done };
+}

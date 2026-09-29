@@ -755,6 +755,7 @@ describe("Completion after implementation review changes", () => {
         f.report,
         f.session,
         "complete-after-rejection",
+        "completed",
       ),
     ).resolves.toMatchObject({ result: { worker_id: f.w.worker_id } });
     expect(
@@ -802,6 +803,7 @@ describe("Completion after implementation review changes", () => {
           f.report,
           f.session,
           "complete-after-failed-review",
+          "completed",
         ),
       ).resolves.toMatchObject({ result: { worker_id: f.w.worker_id } });
       expect(
@@ -822,6 +824,7 @@ describe("Completion after implementation review changes", () => {
         f.report,
         f.session,
         "complete-without-gate",
+        "completed",
       ),
     ).resolves.toMatchObject({ result: { worker_id: f.w.worker_id } });
     expect(reviewReads).not.toHaveBeenCalled();

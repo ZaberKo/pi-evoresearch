@@ -26,6 +26,7 @@ const REVIEWER_TOOLS = new Set([
 ]);
 const RESEARCH_MUTATIONS = new Set([
   "launch_worker",
+  "stop_worker",
   "request_review",
   "complete_worker",
   "refresh_researcher",
@@ -71,7 +72,7 @@ export function roleGuard(
         )
       )
         throw new Error(
-          "This role is closing its recorded result or handoff; no further actions are accepted.",
+          "Your result or handoff has been submitted; no further actions are accepted.",
         );
       if (
         role === "worker" &&
@@ -86,7 +87,7 @@ export function roleGuard(
         );
       if (helper && RESEARCH_MUTATIONS.has(event.toolName))
         throw new Error(
-          "Ordinary assistants do not receive research lifecycle authority.",
+          "This tool is reserved for the supervising research role. Complete your delegated task and return your findings to it.",
         );
       if (role === "reviewer" && !REVIEWER_TOOLS.has(event.toolName))
         throw new Error(
@@ -100,6 +101,9 @@ export function roleGuard(
             "reviewing",
             "evaluating",
             "completed",
+            "abandoned",
+            "cancelled",
+            "cancelling",
             "interrupted",
             "failed",
           ].includes(current.status)) &&

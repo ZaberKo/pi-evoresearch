@@ -45,6 +45,8 @@ Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段�
 
 交互式 Pi 中，start 新建或加载研究成功后直接进入研究面板，默认显示 Agents。按 Esc 返回普通 Pi，研究继续运行；用 `/evoresearch view` 或 `/evoresearch` 再次进入。普通 Pi 输入框的聊天不会发给 Researcher；面板 Researcher 会话的输入才发给 Researcher。所有 `/evoresearch ...` 管理命令在普通 Pi 输入框执行。
 
+Supervisor 和三类 Agent 使用独立后台进程；退出前台 Pi 不停止研究。新开 Pi 后先运行 `/evoresearch attach`，从当前 Git 项目的研究列表选择，或 `/evoresearch attach <research_id>` 直接连接。`view` 和 `dashboard` 不再自动选择研究，未连接时会提醒先 attach。连接运行中的研究可以继续管理和向 Researcher 输入；连接已停止的研究只读，不会自动恢复。
+
 ## 3. 使用 TUI
 
 ### 页面与选择
@@ -57,7 +59,7 @@ Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段�
 | 2    | Population | baseline 和全部 Worker 的平铺列表、状态与结果          |
 | 3    | Settings   | 只读的模型默认值、角色配置、任务限制、并发和上下文设置   |
 
-Agents 是默认入口。它展示当前委派关系，Reviewer 放在对应 Worker 下；Worker 结束后从这里移除，仍可在 Population 查看。排队、等待实验及正在实验的 Worker 也属于未结束任务。pi-subagents 助手的工具输出、消息和 widget 仍在所属 Agent 会话内使用 Pi 原生组件展示。
+Agents 是默认入口。它展示当前委派关系，Reviewer 放在对应 Worker 下；Worker 结束后从这里移除，仍可在 Population 查看。排队、等待实验及正在实验的 Worker 也属于未结束任务。pi-subagents 助手的工具输出和消息仍在所属 Agent 会话内展示。
 
 ```text
 Researcher                         running
@@ -80,9 +82,7 @@ Population 的列表中 ↑/↓ 选择 Worker，Ctrl+F 筛选；Worker 按创建
 
 Population 第一项是已测量的 baseline，它不计为 Worker；其后的 `commit` 表示基线代码的 Git 提交哈希缩写。列表显示主指标和数值辅助观测摘要；选中项的详情分别列出 **Primary objectives** 和 **Auxiliary observables**，包括文本、布尔值及结构化观察。
 
-宽窗口左右两栏占满页面可用高度；窄窗口按固定 40%/60% 比例上下排列。两栏各自滚动，分割尺寸不随内容长度改变；栏头和底部行数提示固定。长摘要会换行，可继续向下滚动查看。
-
-鼠标滚轮操作指针所在栏；点击列表项选择 baseline 或 Worker，点击详情切换焦点。**Tab** 切换左右（或上下）栏；**PgUp/PgDn** 翻动焦点栏，**Ctrl+Home/End** 跳到该栏首尾。列表中的 ↑/↓ 用于选择，详情中的 ↑/↓ 用于逐行滚动。摘要中的 `≈` 表示舍入，详情显示完整数值；`—` 表示没有结果。正式完成前的运行测量不会冒充 Worker 最终分数。
+列表和详情分别使用全宽页面；Enter 打开详情，Esc 返回列表。长摘要会换行，可用滚轮或 **PgUp/PgDn** 滚动。列表中的 ↑/↓ 用于选择，详情中的 ↑/↓ 用于逐行滚动。摘要中的 `≈` 表示舍入，详情显示完整数值；`—` 表示没有结果。正式完成前的运行测量不会冒充 Worker 最终分数。
 
 ### tmux
 
@@ -110,9 +110,9 @@ tmux 3.5 及以上还可加 `set -g extended-keys-format csi-u`；3.2–3.4 不�
 
 输入时，Ctrl+←/→、Ctrl+End、PgUp/PgDn 保留 Pi 编辑行为。**Ctrl+N** 在输入和浏览之间切换；Esc 也可退出输入，点击输入框上边框同样回到浏览状态。浏览状态的 Enter 只启用输入，不发送草稿；切换模式或页面均保留草稿。停止后的只读面板仍显示置灰输入框，按 Enter、Ctrl+N 或点击输入框会提示研究已停止，不能输入。
 
-Ctrl+N 仅在 Researcher 会话页面生效，不注册全局快捷键，也不影响 Pi 会话选择器中的同名快捷键。若 Pi 的其他操作或 Researcher 插件占用此键，保留原绑定，使用 Enter 或鼠标启用输入、Esc 退出。macOS 使用 Control 键，不是 Command 键。
+Ctrl+N 仅在 Researcher 会话页面生效，不注册全局快捷键，也不影响 Pi 会话选择器中的同名快捷键。若前台 Pi 的其他按键操作占用此键，保留原绑定，使用 Enter 或鼠标启用输入、Esc 退出；后台 Researcher 插件的快捷键不转发到面板。macOS 使用 Control 键，不是 Command 键。
 
-持有研究的 Pi 中，Researcher 会话支持文件路径补全、已加载插件命令、skill 和 prompt template。`/model`、`/reload`、`/quit` 等未适配的 Pi 内置命令应按 Esc 依次退出输入、会话和面板，再在普通 Pi 输入框执行。
+Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要求交互 UI 的插件命令、skill 和 prompt template；TUI 从后台读取命令补全信息。`/model`、`/reload`、`/quit` 等未适配的 Pi 内置命令应按 Esc 依次退出输入、会话和面板，再在普通 Pi 输入框执行。
 
 输入 `/compact`，可附压缩要求，或在面板外执行 `/evoresearch compact`，都请求 Researcher 定制压缩；忙时等当前完整操作结束，不重启会话。Worker 和 Reviewer 不提供手动压缩入口。压缩与重建的区别见[上下文设计](CONTEXT.md)。
 
@@ -131,43 +131,47 @@ Ctrl+N 仅在 Researcher 会话页面生效，不注册全局快捷键，也不�
 
 工具展开和 thinking 切换在 Researcher 输入状态也可用。记录来自 Pi 原生 JSONL；保留上下文包括摘要、仍保留的消息及已保存的基础 system prompt。它不是逐次模型请求的完整记录，不包含插件临时改写的全部请求内容。
 
-角色会话已结束或尚未创建时，面板读取保存的历史记录。Researcher 重建期间输入的普通文本会暂存 inbox；此时仅支持不带附加提示的 `/compact`，其余会话命令需等新 Researcher 就绪。
+会话默认存放在用户级 Pi sessions 目录，按角色的工作目录分组，不按角色名称分目录。正式角色和 pi-subagents 助手的具体位置见[会话存储](STORAGE.md#原生会话引用)。
+
+角色会话已结束或尚未创建时，面板读取保存的历史记录。Researcher 重建期间输入的普通文本会暂存 inbox，待会话就绪后交付。
 
 ### 与 Pi 按键和插件的关系
 
 输入框、补全、消息与工具输出组件复用 Pi；研究页面、演化树、指标和导航由扩展实现。面板不改写 Pi 全局绑定，关闭后恢复普通 Pi。
 
-输入和筛选时保留 Pi 编辑按键及 Researcher 插件快捷键；数字键、左右方向键不会切页。只读页面和浏览状态使用面板导航，面板不再占用 F 系列按键。插件 UI 的具体支持边界见[插件共存](SUBAGENTS.md)。
+输入和筛选时保留 Pi 编辑按键；数字键、左右方向键不会切页。只读页面和浏览状态使用面板导航，面板不再占用 F 系列按键。后台角色不绑定前台插件 UI，具体支持边界见[插件共存](SUBAGENTS.md)。
 
 ## 4. 使用 dashboard
 
-在项目目录打开的 Pi 中执行（不要求先 start）：
+`start` 已自动连接到新建或加载的研究；另一个 Pi 则先 attach，再打开网页：
 
 ```text
+/evoresearch attach
 /evoresearch dashboard
 ```
 
-当前 Pi 尚未选定研究时，`view` 和 `dashboard` 会查找当前 Git 项目的研究：交互界面中有多项时供选择，只有一项时直接打开；非交互调用默认打开最新一项。这样打开的研究始终只读，不启动 Agent，也不接管另一 Pi 的研究。
+`attach` 无参数时列出当前 Git 项目的研究供选择，传入 `research_id` 则直接连接。运行中的研究连接到同一个后台 Supervisor；已停止的研究仅打开保存记录。`view` 和 `dashboard` 本身不弹出选择界面。
 
 打开完整链接即可，正常使用不需要启动 Vite。默认地址是 `http://127.0.0.1:40233`，通过框架配置的 `dashboard_ip` / `dashboard_port` 修改。网页默认进入 `/agents`，其他页面也有独立路由，支持浏览器前进、后退及刷新：研究说明与运行统计只在这里显示，下方委派画板按 Researcher → Worker → Reviewer 排列。点击节点在侧边查看保留上下文或完整会话历史；Researcher 可直接输入，停止、历史状态和断线时置灰。Show saved Agents 可显示历史角色，Population 和 Activity 也提供对应会话入口。Results 顶部的 Chart metrics 统一控制下方图表；悬停结果点显示简介卡片，卡片内按钮进入 Population 详情。Activity 的 Recorded history 可查看持久化历史状态，不代表完整运行现场回放。图表选轴和界面设计见[界面说明](UI.md)。
 
-本机服务只监听回环地址，首次访问使用链接中的 token 建立浏览器认证，并检查 Host 和 Origin。完整链接包含访问凭据；不带凭据直接打开根地址可能提示 Authentication required。
+服务默认监听回环地址，也可通过 `dashboard_ip` 配置本机网卡地址或监听所有网卡。首次访问使用链接中的 token 建立浏览器认证，并检查 Host 和 Origin。完整链接包含访问凭据；不带凭据直接打开根地址可能提示 Authentication required。
 
 开发页面时用 `pnpm dev:fixtures`：一个命令启动模拟数据服务和 Vite，无需 Pi，不连接真实研究或调用模型。按它打印的完整链接访问。其他开发方式见[开发指南](DEVELOPMENT.md)。
 
 ## 5. 暂停、恢复与结果
 
 - `/evoresearch pause`：停止接受新 proposal；已接受的 Worker，包括仍在排队的，继续执行和收尾。
-- `/evoresearch resume`：读取 `research.md`。限制未改时按原限制恢复派发；Researcher 已失败且限制未改时只请求重建，保留当前暂停状态和预算。限制已改时应用新限制并恢复派发。可以修改未提交的限制，但不能顺带更改任务正文、Research spec 或 baseline。
+- `/evoresearch resume`：读取已连接研究原路径的 `research.md`。限制未改时按原限制恢复派发；Researcher 已失败且限制未改时只请求重建，保留当前暂停状态和预算。限制已改时应用新限制并恢复派发。可以修改未提交的限制，但不能顺带更改任务正文、Research spec 或 baseline。
 - `/evoresearch check`：读取 `research.md`，核对该项目的遗留状态，提醒已有研究和异常退出，不启动 Agent。
 - `/evoresearch start`：读取 `research.md` 并先执行检查；已有运行实例时拒绝重复启动；否则选择全新开始或加载同任务旧进度，成功后后续命令针对这项研究。
+- `/evoresearch attach [research_id]`：连接已有研究。省略 ID 时交互选择；不新建研究，也不重启已停止的角色。
 - `/evoresearch stop`：停止角色和托管进程，记录日志和中断状态，保留 Pi 运行；仍可使用 `view`/`dashboard` 只读查看，继续研究可再次 start 并选择加载旧进度。
 
 暂停不冻结 Researcher 对话：它仍可处理消息和整理结果。已有 Worker 尚未全部结束时显示 `pausing`，全部结束后显示 `paused`；两者都只禁止新增 proposal。恢复时系统通知 Researcher 可以继续派发，不重启已有 Worker。暂停期间仍计入总时间限制，累计 proposal 数也不重置。
 
 Researcher 明确失败后不会无限自动重试。修正报错原因后执行 `resume`（此时不要改 `research.md` 里的限制），或点击网页的 **Retry Researcher**。程序等旧角色收尾后创建新会话，保留旧记录，不重放未完成工具，也不重启其他 Worker。即使预算耗尽也能重建以继续分析；已有暂停保持不变。等 Researcher 就绪后再次 `resume` 才恢复派发；需要增加预算时，先改 `research.md` 的限制再执行 `resume`，它会更新限制、恢复派发并重建失败角色。
 
-关面板、关浏览器不会停止研究。**退出持有研究的 Pi 会停止研究 Agent 和托管实验**；它不是独立后台服务。重新 start 并选择加载旧进度会恢复记录和角色管理，中断训练不会自动续跑，需检查 Worker 状态并与 Researcher 决定下一步。进程与平台边界见[存储与恢复](STORAGE.md)。
+关面板、关浏览器或退出前台 Pi 不会停止研究；使用 `stop` 才停止后台角色及托管实验。新的 Pi 通过 `attach` 重新连接。后台 Supervisor 异常退出或电脑重启不等于自动恢复：重新 start 并选择加载旧进度会恢复记录和角色管理，中断训练不会自动续跑，需检查 Worker 状态并与 Researcher 决定下一步。进程与平台边界见[存储与恢复](STORAGE.md)。
 
 baseline 的分支和证据目录同名。每个 Worker 的分支为 `evo-<worker-id>`，其 worktree 中的同名目录保存 `assignment.md`、`report.md`、`result.json` 及 `run-1/`、`run-2/` 等。失败运行保留编号；最终结果只汇总最终实现的成功正式运行，重复测量取均值。父 Worker 和 baseline 的记录保留在各自目录内，不与当前 Worker 混用。界面详情提供实际 worktree 和证据路径。
 
@@ -177,4 +181,4 @@ baseline 的分支和证据目录同名。每个 Worker 的分支为 `evo-<worke
 
 API 凭据沿用 Pi。未显式配置的角色模型和 thinking 使用启动时冻结的 Pi 默认值；之后切换 `/model` 不影响后台 Research。Worker 数和研究预算写在 `research.md`；LLM 并发等框架设置写在配置文件。用 `/evoresearch config` 查看已应用配置和角色模型，修改后的生效规则见[配置说明](CONFIGURATION.md)。
 
-本地安装后，源码更新需要重新构建；运行时代码还需重启持有研究的 Pi，`/reload` 不能热替换活动研究。操作步骤见[开发指南](DEVELOPMENT.md)，人工操作见[命令参考](COMMANDS.md)，角色调用及查询返回值见[Agent 工具](TOOLS.md)。
+本地安装后，源码更新需要重新构建；运行时代码还需 stop 后重新 start，前台 Pi 的 `/reload` 或重启不能热替换后台活动研究。操作步骤见[开发指南](DEVELOPMENT.md)，人工操作见[命令参考](COMMANDS.md)，角色调用及查询返回值见[Agent 工具](TOOLS.md)。

@@ -1,6 +1,8 @@
 # pi-evoresearch 中文文档
 
-pi-evoresearch 在 Pi 内运行种群式研究：Researcher 选择研究方向和代码父代，Worker 在独立 worktree 实现并测量 proposal，Reviewer 检查实现并将意见交还 Worker。程序负责会话、消息、并发、证据校验和持久化。
+pi-evoresearch 通过 Pi 启动种群式研究：Supervisor 在独立后台进程协调，Researcher、Worker、Reviewer 各自在独立的 Pi SDK 进程运行。Researcher 选择研究方向和代码父代，Worker 在独立 worktree 实现并测量 proposal，Reviewer 检查实现并将意见交还 Worker。程序负责会话、消息、并发、证据校验和持久化。
+
+退出前台 Pi 不停止研究；新 Pi 用 `/evoresearch attach [research_id]` 连接，再打开 `view` 或 `dashboard`。`start` 成功后自动连接，停止研究使用 `/evoresearch stop`。
 
 这些文档描述仓库当前实现。Agent 应遵循的研究约束、程序实际强制校验的条件、尚未验证的平台能力会分别说明。
 
@@ -32,7 +34,7 @@ pi-evoresearch 在 Pi 内运行种群式研究：Researcher 选择研究方向�
 | Research              | 一次 `start` 创建的研究，拥有冻结任务、baseline、预算和 Worker 种群     |
 | proposal / assignment | Researcher 提出的高层研究任务；交给 Worker 的全文保存为 `assignment.md` |
 | Worker                | 一个 proposal 的实现者；重试实验仍是同一个 Worker                       |
-| Review / Reviewer     | 一次审查记录 / 执行该审查的独立 Agent 会话                              |
+| Review / Reviewer     | 一次审查记录 / 可复用的审查 Agent；同一 Reviewer 会话可以对应多轮审查     |
 | Evaluation / run      | 一次正式实验执行；一个 Worker 可以有多个 run                            |
 | baseline              | 准备阶段已测量、已提交的起点；没有 Worker ID，不占 proposal 预算        |
 | Subagent              | 三个角色内部的辅助 Agent，由 pi-subagents 管理，不是种群中的 Worker     |

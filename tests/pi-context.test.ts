@@ -129,7 +129,7 @@ describe("Pi native context probes", () => {
       child.getEntries().filter((e) => e.type === "compaction"),
     ).toHaveLength(1);
   });
-  it("Reviewer retains recent Researcher dialogue and separates current review instructions", async () => {
+  it("Reviewer initializes shared background before the runner submits its review task", async () => {
     const root = directory(),
       parent = source(root),
       out = join(root, "reviewer");
@@ -145,7 +145,7 @@ describe("Pi native context probes", () => {
     });
     const prompt = JSON.stringify(child.buildSessionContext().messages);
     expect(prompt).toContain("Recent decision retained verbatim");
-    expect(prompt).toContain("Check candidate deadbeef");
+    expect(prompt).not.toContain("Check candidate deadbeef");
     expect(prompt).toContain("Earlier research summary");
     expect(readFileSync(child.getSessionFile()!, "utf8")).toContain(
       "Initial research discussion",

@@ -64,6 +64,8 @@ export interface ResearchSessionOptions {
   allowInterruptedSource?: boolean;
   reloadNotice?: string;
   researcherSessionSnapshot?: SessionRef | null;
+  /** Prior review sessions belonging to this Worker, newest first. */
+  reviewerContextSessions?: SessionRef[];
   customTools?: ToolDefinition[];
   providerGate?: (provider: Provider) => Provider;
   factsPrompt?: FactsSource;
@@ -160,7 +162,6 @@ export async function createResearchSession(
     const activity = options.activity ?? new AssistantActivity(() => manager);
     let initialized: CreateAgentSessionResult | undefined;
     let disposeSubagentModules: (() => void) | undefined;
-    let disposeExtensionModules: (() => void) | undefined;
     try {
       const roleConfig = {
         ...options.modelDefaults,
@@ -261,7 +262,6 @@ export async function createResearchSession(
         extensionFactories: [...factories, researchInputGuard],
         systemInstructions: options.systemInstructions,
       });
-      disposeExtensionModules = services.disposeExtensionModules;
       const loader = services.resourceLoader;
       const gate = () => {
         if (options.providerGate)
@@ -353,6 +353,15 @@ export async function createResearchSession(
           summaryTokens,
           keepRecentTokens,
           facts: options.factsPrompt,
+          reviewerCache:
+            options.role === "reviewer" && options.researcherSessionSnapshot
+              ? {
+                  source: options.researcherSessionSnapshot,
+                  sessions: options.reviewerContextSessions ?? [],
+                  cwd: options.cwd,
+                  sessionDir,
+                }
+              : undefined,
         });
       else if (
         !options.sessionRef &&
@@ -370,7 +379,7 @@ export async function createResearchSession(
           allowInterruptedSource: options.allowInterruptedSource,
           notice: options.reloadNotice,
         });
-      else if (!options.sessionRef)
+      else if (!options.sessionRef && options.role !== "reviewer")
         manager.appendCustomMessageEntry(
           "evoresearch-task",
           options.initialPrompt,
@@ -507,7 +516,6 @@ export async function createResearchSession(
                   try {
                     result.session.dispose();
                   } finally {
-                    disposeExtensionModules?.();
                     disposeSubagentModules?.();
                     await childBridge?.dispose();
                   }
@@ -535,7 +543,6 @@ export async function createResearchSession(
       } catch {
         // Keep the initialization failure as the actionable error.
       } finally {
-        disposeExtensionModules?.();
         disposeSubagentModules?.();
         await childBridge?.dispose();
       }

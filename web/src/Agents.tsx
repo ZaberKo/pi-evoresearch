@@ -226,7 +226,7 @@ export function Agents({
       <p className="muted">
         {includeSaved
           ? "Showing current and saved Agents from this research."
-          : "Showing unfinished Workers and active Reviewers from this research. Show saved Agents also includes completed, failed and interrupted Workers and saved reviews."}
+          : "Showing unfinished Workers and active Reviewers from this research. Show saved Agents also includes completed, abandoned, cancelled, failed and interrupted Workers and saved reviews."}
         {savedWorker &&
           !active.some((node) => node.workerId === savedWorker.worker_id) &&
           " The opened historical branch is also included."}

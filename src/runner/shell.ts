@@ -54,23 +54,23 @@ async function runDirectoryWarning(
     const unexpected = [...actual].filter((name) => !expected.has(name)).sort();
     if (!missing.length && !unexpected.length) return;
     return (
-      "[warning] Run directories differ from SQLite in " +
+      "[warning] Run directories differ from recorded allocations in " +
       directory +
       "; missing: " +
       (missing.join(", ") || "none") +
       "; unexpected: " +
       (unexpected.join(", ") || "none") +
-      ". SQLite remains authoritative; this execution uses run-" +
+      ". Do not renumber existing runs; this execution uses run-" +
       evaluation.run_number +
       ".\n"
     );
   } catch (error) {
     return (
-      "[warning] Cannot compare run directories with SQLite in " +
+      "[warning] Cannot verify earlier run directories in " +
       directory +
       ": " +
       errorMessage(error) +
-      ". SQLite remains authoritative; this execution uses run-" +
+      ". This execution uses its allocated run-" +
       evaluation.run_number +
       ".\n"
     );
@@ -177,7 +177,7 @@ export function createEvaluationOperations(
                 evaluation.output_directory +
                 ". The command was not started and existing evidence was not overwritten. " +
                 "Inspect the directory and this tool result before retrying; " +
-                "SQLite retains this run number and the next formal call allocates a new one.",
+                "This run number remains used; the next formal call allocates a new one.",
               { cause: error },
             );
           throw error;

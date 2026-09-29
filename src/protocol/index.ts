@@ -14,6 +14,9 @@ export const WORKER_STATUSES = [
   "reviewing",
   "evaluating",
   "completed",
+  "abandoned",
+  "cancelled",
+  "cancelling",
   "failed",
   "interrupted",
 ] as const;
@@ -151,6 +154,8 @@ export interface Worker {
   session: SessionRef | null;
   researcher_session_snapshot: SessionRef | null;
   last_error: WorkerError | null;
+  /** Present only after the Researcher requests cancellation. */
+  cancellation?: { reason: string; requested_at: number };
   runner_token: string;
 }
 export type ReviewStatus = "running" | "completed" | "failed" | "interrupted";
@@ -215,6 +220,7 @@ export interface WorkerDetails {
   report: string | null;
   result: ExperimentResult | null;
   latest_run: { run_number: number; status: Evaluation["status"] } | null;
+  cancellation?: Worker["cancellation"];
   /** May describe an already repaired problem; status is authoritative. */
   last_error: WorkerError | null;
 }
@@ -295,6 +301,8 @@ export interface ApiError {
 }
 export const TERMINAL_WORKERS: ReadonlySet<WorkerStatus> = new Set([
   "completed",
+  "abandoned",
+  "cancelled",
   "failed",
   "interrupted",
 ]);

@@ -1,4 +1,9 @@
 import { git } from "../src/git.js";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
+import { getHostModules } from "../src/pi/host-modules.js";
 import { requests } from "../src/store/schema.js";
 import { resolve } from "node:path";
 import { researchTask } from "../src/task/index.js";
@@ -142,7 +147,13 @@ async function fixture(options: SupervisorOptions = {}) {
   store.mutate(s.research_id, "worker_fixture", (m) => store.saveWorker(m, w));
   const supervisor = new Supervisor(store, s.research_id, options);
   const internal = supervisor as unknown as {
-    launch(role: "researcher" | "worker", workerId?: string): Promise<void>;
+    launch(
+      role: "researcher" | "worker" | "reviewer",
+      workerId?: string,
+      requestId?: string,
+      candidate?: { commit: string },
+    ): Promise<void>;
+    cancelWorker(worker: Worker): Promise<void>;
     alive(runtime: Runtime): Promise<boolean>;
     dispatch(id: string, method: string, args: unknown): Promise<unknown>;
     schedule(): Promise<void>;
@@ -155,7 +166,103 @@ async function fixture(options: SupervisorOptions = {}) {
   return { root, store, s, w, supervisor, internal };
 }
 
-it("runs concurrent role sessions in the host with independent nonces and cancels all together", async () => {
+it.each([false, true])(
+  "cancels only the requested Worker and its Reviewer, waiting for their exit (started=%s)",
+  async (started) => {
+    const drain = deferred<void>();
+    const roles: RunnerOptions[] = [];
+    const f = await fixture({
+      runRole: async (options) => {
+        roles.push(options);
+        await new Promise<void>((resolve) =>
+          options.signal!.addEventListener("abort", () => resolve(), {
+            once: true,
+          }),
+        );
+        if (options.workerId) await drain.promise;
+      },
+    });
+    await f.internal.launch("researcher");
+    if (started) {
+      f.supervisor.service.updateWorker(f.w.worker_id, { status: "running" });
+      await f.internal.launch("worker", f.w.worker_id);
+      f.supervisor.service.startReview(
+        f.w.worker_id,
+        { commit: f.w.parent_commit },
+        "review-round",
+        "reviewer-one",
+      );
+      await f.internal.launch("reviewer", f.w.worker_id, "review-round", {
+        commit: f.w.parent_commit,
+      });
+    }
+    const researcher = roles.find((role) => role.role === "researcher")!;
+    const actor = {
+      role: "researcher",
+      token: researcher.token,
+      nonce: researcher.nonce,
+    };
+    try {
+      const response = await f.internal.dispatch("stop-worker", "stop_worker", {
+        actor,
+        worker_id: f.w.worker_id,
+        reason: "Another experiment disproved the premise",
+      });
+      expect(response).toMatchObject({
+        status: started ? "cancelling" : "cancelled",
+      });
+      expect(researcher.signal!.aborted).toBe(false);
+      for (const role of roles.filter((role) => role.workerId))
+        expect(role.signal!.aborted).toBe(true);
+      if (started) {
+        expect(
+          f.store
+            .messages(f.s.research_id)
+            .filter((m) => m.worker_id === f.w.worker_id),
+        ).toEqual([]);
+        const worker = roles.find((role) => role.role === "worker")!;
+        await expect(
+          f.internal.dispatch("late-action", "request_review", {
+            actor: {
+              role: "worker",
+              token: worker.token,
+              nonce: worker.nonce,
+              worker_id: f.w.worker_id,
+            },
+          }),
+        ).rejects.toThrow("being cancelled");
+        drain.resolve();
+        await vi.waitFor(async () => {
+          await f.internal.cancelWorker(
+            f.store.worker(f.s.research_id, f.w.worker_id),
+          );
+          expect(f.store.worker(f.s.research_id, f.w.worker_id).status).toBe(
+            "cancelled",
+          );
+        });
+        expect(f.store.reviews(f.s.research_id, f.w.worker_id)[0]?.status).toBe(
+          "interrupted",
+        );
+      }
+      await f.internal.dispatch("stop-worker", "stop_worker", {
+        actor,
+        worker_id: f.w.worker_id,
+        reason: "Another experiment disproved the premise",
+      });
+      expect(
+        f.store
+          .messages(f.s.research_id)
+          .filter((m) => m.kind === "worker_cancelled"),
+      ).toHaveLength(1);
+    } finally {
+      drain.resolve();
+      f.supervisor.stop();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  },
+);
+
+it("supports injected role runners with independent nonces and cancels all together", async () => {
   const started: RunnerOptions[] = [];
   const settled: Promise<void>[] = [];
   const sessions = new Map<string, ResearchSession>();
@@ -202,7 +309,7 @@ it("runs concurrent role sessions in the host with independent nonces and cancel
   );
 });
 
-it("registers embedded sessions by the owned nonce and host identity instead of CLI arguments", async () => {
+it("registers injected sessions by their tracked nonce and process identity", async () => {
   const ready = deferred<RunnerOptions>();
   const finished = deferred<void>();
   const f = await fixture({
@@ -328,7 +435,7 @@ it.each(["running", "paused"] as const)(
     expect(started).toHaveLength(2);
     const retry = f.supervisor.service.resume("retry-explicitly");
     const notice = f.store.messages(f.s.research_id).at(-1)!.text;
-    expect(notice).toContain("Researcher retry requested.");
+    expect(notice).toContain("Your conversation is restarting.");
     expect(notice).not.toContain("Research resumed.");
     expect(notice).toContain("provider exhausted retries");
     expect(f.supervisor.service.resume("retry-explicitly").duplicate).toBe(
@@ -439,8 +546,8 @@ it.each(["running", "paused"] as const)(
     const notice = f.store.messages(f.s.research_id).at(-1)!.text;
     expect(notice).toContain("Research resumed.");
     expect(notice).toContain("Task limits updated.");
-    expect(notice).toContain("The user requested a fresh Researcher");
-    expect(notice).not.toContain("Researcher retry requested.");
+    expect(notice).toContain("Your previous conversation ended with an error:");
+    expect(notice).not.toContain("Your conversation is restarting.");
     expect(f.supervisor.service.research()).toMatchObject({
       status: "running",
       researcher_status: "refresh_pending",
@@ -711,17 +818,67 @@ it("blocks new research operations immediately once shutdown starts", async () =
     );
 });
 
-it("explicit stop records a graceful user stop and permits another start in the same Pi", async () => {
-  const { ensureOwnedResearch, stopOwnedResearch } = await import(
-    "../src/supervisor/embedded.js"
-  );
+it("detaches Supervisor ownership from Pi and supports authenticated stop and restart", async () => {
+  const { startSupervisor } = await import("../src/supervisor/detached.js");
+  const stop = async () => {
+    const state = f.store.getResearch(f.s.research_id);
+    const response = await fetch(state.api_address + "/api/commands", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + f.store.issueToken(f.s.research_id, "admin"),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        command: "stop",
+        request_id: "stop-" + state.instance_id,
+      }),
+    });
+    expect(response.status).toBe(200);
+    await vi.waitFor(
+      () => expect(f.store.getResearch(f.s.research_id).process_id).toBeNull(),
+      { timeout: 10000 },
+    );
+  };
   const f = await fixture();
   f.store.mutate(f.s.research_id, "prepare", (m) => {
     m.research.status = "paused";
-    m.research.researcher_status = "stopped";
+    m.research.researcher_status = "failed";
+    f.store.saveWorker(m, { ...f.w, status: "interrupted" });
     return {};
   });
-  await ensureOwnedResearch(f.store.path, f.s.research_id);
+  cleanup.push(async () => {
+    const pid = f.store.getResearch(f.s.research_id).process_id;
+    if (pid) {
+      try {
+        process.kill(pid, "SIGTERM");
+      } catch {}
+    }
+  });
+  // Simulate a frontend Pi that launches research and exits completely. The
+  // detached child must outlive both that process and its startup IPC channel.
+  const aliases = getHostModules().aliases;
+  const launchScript = `
+    import { createJiti } from ${JSON.stringify(pathToFileURL(createRequire(import.meta.url).resolve("jiti")).href)};
+    import { pathToFileURL } from "node:url";
+    const aliases = ${JSON.stringify(aliases)};
+    const modules = {};
+    for (const [name, path] of Object.entries(aliases)) modules[name] = await import(pathToFileURL(path).href);
+    const loader = createJiti(${JSON.stringify(pathToFileURL(resolve("dist/process/bootstrap.js")).href)}, { tryNative: false, moduleCache: false, virtualModules: modules, alias: aliases });
+    const { setHostModules } = await loader.import(${JSON.stringify(pathToFileURL(resolve("dist/pi/host-modules.js")).href)});
+    setHostModules({ modules, aliases });
+    const { startSupervisor } = await loader.import(${JSON.stringify(pathToFileURL(resolve("dist/supervisor/detached.js")).href)});
+    await startSupervisor(${JSON.stringify(f.store.path)}, ${JSON.stringify(f.s.research_id)});
+  `;
+  await promisify(execFile)(
+    process.execPath,
+    ["--input-type=module", "--eval", launchScript],
+    { timeout: 15_000 },
+  );
+  expect(f.store.getResearch(f.s.research_id).process_id).not.toBe(process.pid);
+  expect(f.store.getResearch(f.s.research_id).process_id).toBeGreaterThan(0);
+  await expect(
+    startSupervisor(f.store.path, f.s.research_id),
+  ).rejects.toThrow();
   const instance = f.store.getResearch(f.s.research_id).instance_id!;
   f.store.mutate(f.s.research_id, "review_started", (m) => {
     f.store.saveReview(m, {
@@ -741,7 +898,7 @@ it("explicit stop records a graceful user stop and permits another start in the 
       last_error: null,
     });
   });
-  await stopOwnedResearch(f.store.path, f.s.research_id);
+  await stop();
   expect(f.store.reviews(f.s.research_id)[0]).toMatchObject({
     status: "interrupted",
     last_error: { operation: "shutdown" },
@@ -753,19 +910,13 @@ it("explicit stop records a graceful user stop and permits another start in the 
       ?.exit?.reason,
   ).toBe("user_stop");
   expect(f.store.workers(f.s.research_id)[0]?.status).toBe("interrupted");
-  await ensureOwnedResearch(f.store.path, f.s.research_id);
-  expect(f.store.getResearch(f.s.research_id).process_id).toBe(process.pid);
-  await stopOwnedResearch(f.store.path, f.s.research_id);
-});
-
-it("rejects a delayed research start even when host exit began before any research was registered", async () => {
-  const { shutdownOwnedResearches, ensureOwnedResearch } = await import(
-    "../src/supervisor/embedded.js"
-  );
-  await shutdownOwnedResearches(20);
-  await expect(
-    ensureOwnedResearch("/does-not-exist/state.sqlite", "abcdefghijkl"),
-  ).rejects.toThrow("Pi is shutting down");
+  f.store.mutate(f.s.research_id, "retry_fixture", (m) => {
+    m.research.researcher_status = "failed";
+    return {};
+  });
+  await startSupervisor(f.store.path, f.s.research_id);
+  expect(f.store.getResearch(f.s.research_id).process_id).not.toBe(process.pid);
+  await stop();
 });
 
 it("settles an old owner's queued experiments on recovery without replaying their commands", async () => {
@@ -799,7 +950,7 @@ it("settles an old owner's queued experiments on recovery without replaying thei
       error_code: "request_cancelled",
     });
     expect(f.store.response("old-admission")?.error).toContain(
-      "owning Pi session ended",
+      "previous Supervisor ended",
     );
     expect(begin).not.toHaveBeenCalled();
     expect(f.store.evaluations(f.s.research_id)).toEqual([]);

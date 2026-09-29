@@ -27,8 +27,6 @@ import { ResearchPanel } from "../src/ui/panel.js";
 import { ConversationView } from "../src/ui/conversation.js";
 import * as client from "../src/client.js";
 import type { Snapshot } from "../src/protocol/index.js";
-import * as embedded from "../src/supervisor/embedded.js";
-import type { ResearchSession } from "../src/pi/session.js";
 
 vi.mock("@earendil-works/pi-coding-agent", async (original) => ({
   ...(await original<typeof pi>()),
@@ -39,9 +37,7 @@ vi.mock("../src/client.js", async (original) => ({
   snapshot: vi.fn(),
   sessionLog: vi.fn(),
   command: vi.fn(),
-}));
-vi.mock("../src/supervisor/embedded.js", () => ({
-  getOwnedSession: () => undefined,
+  get: vi.fn(),
 }));
 const originalKeys = getKeybindings();
 const panels: ResearchPanel[] = [];
@@ -99,6 +95,12 @@ function setup(
     llm: { active: 0, queued: 0, limit: 4 },
   } as unknown as Snapshot;
   vi.mocked(client.snapshot).mockResolvedValue(data);
+  vi.mocked(client.get).mockResolvedValue({
+    live: false,
+    epoch: "",
+    sequence: 0,
+    events: [],
+  });
   vi.mocked(client.sessionLog).mockResolvedValue({
     model: null,
     display: null,
@@ -134,7 +136,6 @@ function setup(
       readOnly,
     } as client.Connection,
     vi.fn(),
-    undefined,
     keys,
   );
   panels.push(panel);
@@ -532,22 +533,30 @@ describe("research panel keyboard routing", () => {
         ]),
       },
     ];
-    const owned = vi.spyOn(embedded, "getOwnedSession").mockReturnValue({
-      manager: { getBranch: () => entries, getCwd: () => "/tmp" },
-      sessionRef: () => ({ file_path: "/tmp/session.jsonl" }),
-      session: {
-        sessionManager: pi.SessionManager.inMemory(),
-        systemPrompt: "System",
-        getContextUsage: () => undefined,
-        thinkingLevel: "off",
-        agent: { state: { pendingToolCalls: new Set() } },
-        extensionRunner: { getMarkdownTransformers: () => [] },
-        subscribe: () => () => {},
-      },
-    } as unknown as ResearchSession);
     const { panel } = setup({}, false, false, false);
+    vi.mocked(client.get).mockResolvedValue({
+      live: true,
+      epoch: "role-one",
+      sequence: 0,
+      events: [],
+      reset: {
+        entries,
+        cwd: "/tmp",
+        path: "/tmp/session.jsonl",
+        system_prompt: "System",
+        display: null,
+        commands: [],
+        pending_tool_calls: [],
+      },
+    });
     await vi.waitFor(() =>
       expect(panel.render(120).join("\n")).toContain("History 99"),
+    );
+    await vi.waitFor(() =>
+      expect(client.get).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining("epoch=role-one"),
+      ),
     );
     panel.handleInput("\x1b[5~"); // Scroll above the latest messages.
     const before = panel
@@ -563,8 +572,13 @@ describe("research panel keyboard routing", () => {
           resolveLog = resolve;
         }),
     );
-    owned.mockReturnValue(undefined);
-    const refreshing = panel.refresh();
+    vi.mocked(client.sessionLog).mockClear();
+    vi.mocked(client.get).mockResolvedValue({
+      live: false,
+      epoch: "role-one",
+      sequence: 0,
+      events: [],
+    });
     await vi.waitFor(() => expect(client.sessionLog).toHaveBeenCalled());
     expect(
       panel.render(120).flatMap((line) => line.match(/History \d+/g) ?? []),
@@ -576,10 +590,11 @@ describe("research panel keyboard routing", () => {
       path: "/tmp/session.jsonl",
       system_prompt: "System",
     } as Awaited<ReturnType<typeof client.sessionLog>>);
-    await refreshing;
-    expect(
-      panel.render(120).flatMap((line) => line.match(/History \d+/g) ?? []),
-    ).toEqual(before);
+    await vi.waitFor(() =>
+      expect(
+        panel.render(120).flatMap((line) => line.match(/History \d+/g) ?? []),
+      ).toEqual(before),
+    );
     await panel.refresh();
     expect(
       panel.render(120).flatMap((line) => line.match(/History \d+/g) ?? []),

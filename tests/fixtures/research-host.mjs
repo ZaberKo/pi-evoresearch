@@ -75,10 +75,11 @@ const rows = db
 assert.ok(rows.length, "Pi command did not start a research");
 const research = JSON.parse(rows[0].data);
 assert.equal(research.directory, join(cwd, ".evoresearch", research.research_id));
-assert.equal(
+assert.ok(research.process_id > 0, "Background Supervisor must be running");
+assert.notEqual(
   research.process_id,
   process.pid,
-  "Pi must own the research: " + JSON.stringify(research.last_error),
+  "Supervisor must run independently from the frontend Pi: " + JSON.stringify(research.last_error),
 );
 db.close();
 process.stdout.write(JSON.stringify({ research_id: research.research_id }));

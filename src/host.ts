@@ -7,8 +7,10 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
   checkTask,
+  attachResearch,
   startResearch,
   loadResearch,
+  stopResearch,
   command,
   snapshot,
   dashboardUrl,
@@ -22,13 +24,8 @@ import { parseTask, researchTask } from "./task/index.js";
 import runtimeBridge, {
   hasRuntimeBinding,
 } from "./delegation/runtime-bridge.js";
-import {
-  shutdownOwnedResearches,
-  stopOwnedResearch,
-} from "./supervisor/embedded.js";
 import { ResearchPanel } from "./ui/panel.js";
 import {
-  openHistoryViewer,
   closeHistoryViewers,
   projectResearches,
 } from "./server/history-viewer.js";
@@ -63,6 +60,7 @@ const COMMANDS = [
   "help",
   "check",
   "start",
+  "attach",
   "view",
   "dashboard",
   "config",
@@ -72,6 +70,7 @@ const COMMANDS = [
   "resume",
 ];
 const COMMAND_DESCRIPTIONS: Record<string, string> = {
+  attach: "Connect to an existing research; choose one or provide its ID",
   pause: "Pause new proposals; accepted and queued Workers continue",
   resume:
     "Allow new proposals, or retry a failed Researcher; read research.md limits",
@@ -80,15 +79,17 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
 const HELP = [
   "/evoresearch check · validate research.md in the current directory",
   "/evoresearch start · start from research.md in the current directory",
+  "/evoresearch attach [research_id] · connect to a running or saved research",
   "/evoresearch view · agent tree, population and settings",
   "/evoresearch dashboard · open the local browser",
   "/evoresearch config · inspect fixed research settings",
   "/evoresearch compact [researcher] · compact Researcher when idle",
   "/evoresearch pause · stop new proposals; accepted/queued Workers continue",
-  "/evoresearch resume · allow new proposals; read research.md for limit changes",
+  "/evoresearch resume · allow new proposals; read attached research.md for limit changes",
   "/evoresearch stop · cancel roles and managed processes; save records, keep Pi open",
   "Pause does not freeze Researcher conversations. Resume does not restart Workers.",
   "Outside the panel, input goes to your ordinary Pi session. Esc returns there.",
+  "Research runs in the background after Pi exits. Reconnect with attach; stop ends it.",
 ].join("\n");
 export function parseArguments(
   text: string,
@@ -187,7 +188,6 @@ export default function evoresearch(pi: ExtensionAPI) {
             panel = undefined;
             done();
           },
-          ctx.ui,
           keys,
         )),
       {
@@ -205,11 +205,7 @@ export default function evoresearch(pi: ExtensionAPI) {
     if (event.reason === "quit") {
       connection = null;
       selection.connection = null;
-      try {
-        await shutdownOwnedResearches();
-      } finally {
-        await closeHistoryViewers();
-      }
+      await closeHistoryViewers();
     }
   });
   pi.registerCommand("evoresearch", {
@@ -259,7 +255,9 @@ export default function evoresearch(pi: ExtensionAPI) {
               throw new Error(
                 "This Git project already has a running research: " +
                   active.research.research_id +
-                  ". Stop it in its owning Pi before starting another.",
+                  ". Use /evoresearch attach " +
+                  active.research.research_id +
+                  " to connect; stop it before starting another.",
               );
             const previous = checked.project
               .map((record) => record.research)
@@ -325,6 +323,40 @@ export default function evoresearch(pi: ExtensionAPI) {
           }
           return;
         }
+        if (action === "attach") {
+          if (rest.length > 1)
+            throw new Error("Use /evoresearch attach [research_id].");
+          let researchId = rest[0];
+          if (!researchId) {
+            if (!ctx.hasUI)
+              throw new Error(
+                "Research selection requires interactive Pi. Use /evoresearch attach <research_id>.",
+              );
+            const saved = await projectResearches(statePath(), ctx.cwd);
+            if (!saved.length)
+              throw new Error("No saved research exists for this Git project.");
+            const choices = saved.map(
+              (item) =>
+                `${item.research_id} · ${researchTask(item).title} · ${item.status} · ${new Date(item.created_at).toLocaleString()}`,
+            );
+            const choice = await ctx.ui.select(
+              "Attach to research from this Git project",
+              choices,
+            );
+            if (!choice) return;
+            researchId = saved[choices.indexOf(choice)]?.research_id;
+            if (!researchId) return;
+          }
+          const value = await attachResearch(researchId);
+          await attach(value, ctx);
+          ctx.ui.notify(
+            "Attached to research: " +
+              value.research.research_id +
+              (value.readOnly ? " · saved research, read only" : ""),
+            "info",
+          );
+          return;
+        }
         if (action === "config" && rest.length)
           throw new Error(
             "Research configuration is fixed at start. Use /evoresearch config to inspect it; start a new research to apply changed configuration.",
@@ -340,50 +372,21 @@ export default function evoresearch(pi: ExtensionAPI) {
           );
           return;
         }
-        if (!connection && (action === "view" || action === "dashboard")) {
-          const saved = await projectResearches(statePath(), ctx.cwd);
-          let research = saved[0];
-          if (!research)
-            throw new Error("No saved research exists for this Git project.");
-          if (ctx.hasUI && saved.length > 1) {
-            const choices = saved.map(
-              (item) =>
-                `${item.research_id} · ${researchTask(item).title} · ${item.status} · ${new Date(item.created_at).toLocaleString()}`,
-            );
-            const choice = await ctx.ui.select(
-              "Open research from this Git project (read only)",
-              choices,
-            );
-            if (!choice) return;
-            research = saved[choices.indexOf(choice)];
-            if (!research) return;
-          }
-          await attach(
-            await openHistoryViewer(statePath(), research.research_id),
-            ctx,
-          );
-        }
+        if (action === "view" || action === "dashboard")
+          requireNoArguments(action, rest);
         if (!connection)
-          throw new Error("No research selected. Use /evoresearch start.");
+          throw new Error(
+            "No research attached. Use /evoresearch attach [research_id], or /evoresearch start to start a research.",
+          );
         if (!currentContext && !(await attach(connection, ctx))) return;
         if (action === "stop") {
           if (rest.length)
             throw new Error("Use /evoresearch stop without arguments.");
           if (connection.readOnly) {
-            ctx.ui.notify(
-              "This viewer is read only. Stop a running research from the Pi that started it.",
-              "info",
-            );
+            ctx.ui.notify("This saved research is already stopped.", "info");
             return;
           }
-          await stopOwnedResearch(statePath(), connection.research.research_id);
-          await attach(
-            await openHistoryViewer(
-              statePath(),
-              connection.research.research_id,
-            ),
-            ctx,
-          );
+          await attach(await stopResearch(connection), ctx);
           ctx.ui.notify(
             "Research stopped; logs and interruption records saved. Use /evoresearch view or dashboard for read-only inspection.",
             "info",
@@ -416,14 +419,14 @@ export default function evoresearch(pi: ExtensionAPI) {
         if (action === "pause" || action === "resume") {
           if (connection.readOnly)
             throw new Error(
-              "This viewer is read only. Control a running research from the Pi that started it; use /evoresearch start to load stopped research.",
+              "This saved research is read only. Use /evoresearch start to load stopped research.",
             );
           requireNoArguments(action, rest);
           if (action === "resume") {
-            const path = researchFile(ctx.cwd);
-            const task = await parseTask(path);
             const current = (await snapshot(connection)).research;
             const frozen = researchTask(current);
+            const path = frozen.path;
+            const task = await parseTask(path);
             if (
               task.repo !== frozen.repo ||
               task.comparison_hash !== frozen.comparison_hash

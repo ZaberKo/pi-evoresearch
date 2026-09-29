@@ -19,6 +19,8 @@
       其他需要留档的运行产物…
   .evoresearch/<research-id>/
     researcher_handoff.md                # 最新一次 refresh 的交接文件
+    supervisor.log                       # 后台 Supervisor 启动与进程诊断
+    logs/<role>-<id>-<nonce>.log          # 角色进程 stdout/stderr，非实验日志
     worktrees/<worker-id>/               # Worker 自己的项目根目录
       项目代码和从父提交继承的记录…
       evo-<worker-id>/
@@ -32,9 +34,11 @@
         run-2/…
 ```
 
-命令固定读取仓库根的 `research.md`，配对规则见[任务约定](TASKS.md)。研究目录不另存任务 Markdown 或 spec。SQLite 里的启动原文不改，已提交的任务文件也随 Git 继承。Researcher 的工作目录就是这个研究目录。
+`check`、`start` 读取当前目录的 `research.md`；`resume` 使用已连接研究保存的任务文件路径，配对规则见[任务约定](TASKS.md)。研究目录不另存任务 Markdown 或 spec。SQLite 里的启动原文不改，已提交的任务文件也随 Git 继承。Researcher 的工作目录就是这个研究目录。
 
 Researcher 在研究目录工作，没有自己的候选代码 worktree。Worker 的分支为 `evo-<worker-id>`，Reviewer 在该 Worker 的 worktree 审查。子 Worker 从父提交建立新分支，自己的证据写在新 ID 目录；继承来的 baseline 和父代记录保持只读。
+
+后台进程的启动和原始 stdout/stderr 写入上述诊断文件，不输出到前台终端，也不作为模型上下文。它们与正式实验的 `run-<n>/execution.log` 分开；后者仍是需要提交的实验记录。
 
 `research_id`、`worker_id`、`evaluation_id` 使用 12 字符随机 ID。`run-<n>/` 是单个 Worker 内的执行序号，失败后不回收。实际路径也存入数据库，无需通过 ID 猜路径。
 
@@ -62,6 +66,20 @@ Git worktree 共享对象库，但检出的文件仍各自占磁盘。ignored �
 
 ## 原生会话引用
 
+三个正式角色沿用 Pi 按工作目录分组的存储方式，默认路径为：
+
+```text
+~/.pi/agent/sessions/--<工作目录编码>--/<时间戳>_<session-id>.jsonl
+```
+
+工作目录编码来自绝对路径：去掉开头的路径分隔符，再将路径分隔符和冒号替换为 `-`。Researcher 使用 `<项目>/.evoresearch/<research_id>/`；Worker 与审查它的 Reviewer 都使用该 Worker 的 worktree，因此位于同一个 sessions 子目录，但各有独立 JSONL。这里不按角色名称再分目录，也不把对话 JSONL 存入项目研究目录。界面的 Session file 显示实际文件路径。
+
+Researcher refresh 创建新会话文件；复用 Reviewer 则继续写同一个文件，各轮审查保存各自的历史边界。角色与文件的对应关系以数据库引用为准，不能只靠目录名判断。路径构造见 [session.ts](../../src/pi/session.ts)。
+
+同一 Worker 创建独立的新 Reviewer 时，初始化背景摘要可从既有 Reviewer JSONL 的初始化 compaction 复用；查找入口是已有 Review.session 引用，不另建缓存文件或数据库字段。缓存不包含本轮审查任务，命中时不重复计算摘要用量。复用与文件异常处理见 [上下文设计](CONTEXT.md#构造本次审查上下文)。
+
+pi-subagents 的助手会话默认放在父 JSONL 旁边的同名目录内，由上游按运行 ID、前后台任务及 fork 等方式继续分组。显式 `sessionDir` 或插件的 `defaultSessionDir` 可改变位置；没有父会话路径时，上游使用临时目录。详见 [Subagent 会话存储](SUBAGENTS.md#助手会话存储)。这些对话与研究目录中的进程诊断日志不同，备份会话时应连同助手目录一起保留。
+
 数据库不把整段对话复制进 Worker JSON，而是保存引用：
 
 ```json
@@ -88,31 +106,36 @@ Pi compact 会追加摘要，旧历史仍在文件中。界面因此能分别展
 | review         | 冻结 commit 和 run_boundary，保存显式 decision、Markdown 反馈和 Reviewer 会话                        |
 | evaluation     | 排队；取得容量后登记 run、代码及命令；创建目录并执行；记录进程、退出状态和测量            |
 | complete       | 校验已提交结果与证据；写入并提交报告；登记最终结果；保存 Worker 会话后标记完成并写入通知  |
-| inbox delivery | 消息先在 SQLite 排队；完整消息及其 ID 写入 Researcher 会话并落盘后，确认已投递            |
+| 结果通知交付   | 消息先在 SQLite inbox 排队；完整消息及其 ID 写入 Researcher 会话并落盘后，确认已投递      |
+| 人工输入派发   | 先在 inbox 排队；会话持久保存输入派发元数据并确认 inbox，再调用 Pi 原生输入或命令处理     |
 
 SQLite 当前记录与对应事件在同一事务提交。Git 提交、文件写入和 SQLite 之间没有一个共同事务。工具失败可能留下已创建文件或报告提交，不能把错误理解为所有磁盘操作都已回滚；根据返回的具体错误修复后重试。Worker 完成通知的批量交付和去重见[上下文设计](CONTEXT.md)。
 
 ## 退出、状态核对和显式加载
 
-同一 Git 项目同时只允许一个运行中的 Research，包括暂停状态；所有关联 worktree 通过规范化的 Git 公共目录识别为同一个项目。SQLite 的 `project_owner:<Git 公共目录>` 记录项目持有者，Supervisor 启动事务同时校验和登记所有权，避免并发启动绕过前置检查。停止后保留指针供下次核对，确认原进程停止后才允许接管。一个 Research 同时由一个活 Supervisor 管理，运行在持有它的 Pi 进程中。关面板、浏览器或 Pi `/reload` 不停止研究；退出持有进程会停止派发、取消角色和托管实验，并执行有时间上限的收尾。
+同一 Git 项目同时只允许一个运行中的 Research，包括暂停状态；所有关联 worktree 通过规范化的 Git 公共目录识别为同一个项目。SQLite 的 `project_owner:<Git 公共目录>` 记录项目持有者，Supervisor 启动事务同时校验和登记所有权，避免并发启动绕过前置检查。停止后保留指针供下次核对，确认原进程停止后才允许接管。一个 Research 同时由一个独立后台 Supervisor 管理，其 PID 和启动身份用于识别实例。前台 Pi 只是客户端：关面板、浏览器、Pi `/reload` 或退出前台 Pi 都不会停止后台研究。
 
-`/evoresearch check` 读取当前目录的 `research.md`，只核对该 Git 项目的研究记录，不因此启动 Agent；TUI 提醒已有研究，对未正常收尾的记录显示 warning。`start` 复用这项检查，其他命令不执行旧状态补记。进程 ID 和启动身份仍然对应活进程时保持原状；身份无法确认时也不会假定进程已死。对于确认已停止但缺少完整收尾标记的实例，补齐中断记录，然后再执行用户命令。这一步不要求用户先选择继续研究。
+`/evoresearch check` 读取当前目录的 `research.md`，核对该 Git 项目的研究记录，不因此启动 Agent；TUI 提醒已有研究，对未正常收尾的记录显示 warning。`start` 复用这项项目检查；`attach` 连接已停止的研究时也会核对该研究并补齐中断记录，但不执行 baseline 等完整启动检查。进程 ID 和启动身份仍然对应活进程时保持原状；身份无法确认时也不会假定进程已死。对于确认已停止但缺少完整收尾标记的实例，补齐中断记录后再打开只读查看或执行显式加载。
 
-Supervisor 启动时创建新的 `instance_id` 并保存运行记录。`/evoresearch stop` 与正常退出 Pi 共用收尾代码，取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态。stop 只停止选定研究，不关闭 Pi；完成后保留当前研究的只读查看，允许随后 start。若角色或托管进程未及时结束，stop 返回“仍在停止”的错误，Supervisor 继续收尾并保留项目占用，期间不能启动另一项研究。退出 Pi 则停止该进程持有的全部研究并阻止新启动；即使此前 stop 尚未完成，也会转入有时间上限的宿主退出流程。收尾写入失败明确报错，不宣称日志已完整保存。
+状态核对和重新启动都需确认上一实例的角色进程已经退出，避免旧角色仍在写会话或 worktree 时启动新的执行者。即使已有 closed 标记，也会检查已登记的角色 PID 与启动身份；尚存活或身份无法确认时，等待超时会明确报错，不直接接管。
 
-正常收尾逐项登记中断 Worker、实验和日志，取消旧实例未处理的命令，以及已退出进程或正在关闭的宿主所持有的 LLM 请求；仍存活的外部助手所持请求继续保留。最后才写入 `closed` 标记及退出原因（Pi 正常退出为 `normal_exit`，用户 stop 为 `user_stop`）。如果进程消失而没有这个标记，下次核对会记录 `unclean_exit` 和发现时间，不猜测是强杀、崩溃还是断电，也不伪造实际退出时间。中途写入失败不标记收尾完成；后续 check 或 start 可继续补齐。并发核对时，较慢的旧操作不会覆盖已经完成的收尾或新实例状态。
+Supervisor 启动时创建新的 `instance_id` 并保存运行记录。`/evoresearch stop` 请求后台取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态；它只停止已连接的研究，不关闭前台 Pi。完成后保留当前研究的只读查看，允许随后 start。若角色或托管进程未及时结束，stop 返回“仍在停止”的错误，Supervisor 继续收尾并保留项目占用，期间不能启动另一项研究。收尾写入失败明确报错，不宣称日志已完整保存。
+
+正常收尾逐项登记中断 Worker、实验和日志，取消旧实例未处理的命令，以及已退出角色所持有的 LLM 请求；仍存活的外部助手所持请求继续保留。最后才写入 `closed` 标记及退出原因；用户 stop 为 `user_stop`。前台 Pi 退出不写研究退出记录。如果 Supervisor 消失而没有这个标记，下次核对会记录 `unclean_exit` 和发现时间，不猜测是强杀、崩溃还是断电，也不伪造实际退出时间。中途写入失败不标记收尾完成；后续 check 或 start 可继续补齐。并发核对时，较慢的旧操作不会覆盖已经完成的收尾或新实例状态。
 
 - 已完成 Worker、结果、会话和未处理 inbox 保留。
 - 未完成 Worker（包括尚未启动的 assignment）转为 `interrupted`，保留工作区和中断原因，不自动重新执行。
 - 未确认结束的实验保存为 `unknown`，核对进程身份并补登现有日志边界；不能仅凭输出文件推断成功。可能仍存活的实验继续保留不确定状态及相应容量约束。
 - 不恢复实验进程内存、不重放半截工具调用、不自动启动 Researcher。
 
-新的 Pi 本身不加载旧研究。`/evoresearch start` 在交互界面发现同项目、同一份 `research.md` 的已停止研究时，提供全新开始或加载某项旧研究的选择：
+新的 Pi 通过 `/evoresearch attach` 连接仍在运行的 Supervisor，继续查看和输入；连接已停止记录时仅查看，不启动角色。`/evoresearch start` 在交互界面发现同项目、同一份 `research.md` 的已停止研究时，提供全新开始或加载某项旧研究的选择：
 
 - **全新开始**：创建独立 `research_id`，冻结当前任务、baseline 和配置，使用干净的上下文；刷新计数从 0 开始，旧研究保持独立。
 - **加载旧研究**：保留原研究身份、已用预算、开始时间和成果，创建新的 Researcher 原生会话。加载来源的准备与管理权认领在同一事务完成，争抢失败不会改写旧研究的上下文引用。复用 refresh 的共享 summary 构建机制，附上正常退出或未正常收尾的说明，以及需要决策的 Worker 和不确定实验。旧对话仅用于摘要，不复制最近消息、不重放工具交互。原任务和配置不会被当前文件悄悄替换。
 
-不再提供独立 `attach` 命令。首次 `start` 成功后自动选定该 Research，后续操作针对它；Pi `/reload` 保留当前进程中的选择。`start` 发现本项目已有活实例时拒绝重复启动，提示先在持有它的 Pi 中停止，不提供重新连接入口。`view` 只打开已选定研究。加载不自动重新启动旧 Worker，也不解除既有暂停或预算限制。无交互界面的 `start` 在没有活实例时直接创建新研究。
+首次 `start` 成功后自动 attach 到该 Research，后续操作针对它；Pi `/reload` 保留当前进程中的选择。`attach` 无参数时列出当前 Git 项目的研究，传 `research_id` 时直接连接。`view` 和 `dashboard` 未 attach 时会报错，不自动选择研究。`start` 发现已有活实例时拒绝重复启动，提示先 attach，必要时停止它。加载不自动重新启动旧 Worker，也不解除既有暂停或预算限制。无交互界面的 `start` 在没有活实例时直接创建新研究。
+
+运行中 attach 连接已发布的 Supervisor 地址，并核对研究 ID 和实例 ID。已停止记录由当前 Pi 创建临时只读 HTTP 服务，优先使用研究配置端口；端口已占用时才使用系统分配端口。另一 Pi 启动研究前，可以通过认证请求关闭占用该端口的本地只读服务，再由 Supervisor 监听。此操作不停止运行中的 Supervisor。只读服务随前台退出关闭；被关闭后再次 `attach`，然后运行 `dashboard` 获取新的完整链接。
 
 `researcher_refresh_count` 仅统计成功的主动 refresh：新上下文构建成功并登记后增加一次，重复登记不重复增加。失败、尚未完成、加载旧研究、失败重试和退出状态核对都不增加。运行身份由已有 nonce/token 校验，refresh 来源按请求关联，不依赖这个统计值。
 
@@ -120,9 +143,9 @@ Supervisor 启动时创建新的 `instance_id` 并保存运行记录。`/evorese
 
 ## 外部进程与平台
 
-托管 shell/实验通过 ProcessGuard 清理。正常停止时继续转发命令已经写入管道的剩余输出，避免退出过程中丢弃日志尾部；输出读取阻塞不会阻止辅助进程收尾。POSIX 使用进程组和守护机制，尽量在持有进程退出或异常消失后终止关联进程。
+每个角色进程保持与 Supervisor 的 IPC 连接，Supervisor 异常消失时角色会收到断开并中止，不把前台客户端断开误认为研究结束。角色与托管 shell/实验通过退出流程和 ProcessGuard 清理。正常停止时继续转发命令已经写入管道的剩余输出，避免退出过程中丢弃日志尾部；输出读取阻塞不会阻止辅助进程收尾。POSIX 使用进程组和守护机制，尽量在角色或管理进程退出后终止关联进程。内核强杀、第三方自行分离的进程仍不能承诺完整清理。
 
-Windows 自动尝试 Job Object：ProcessGuard 在接受命令前把自身加入 Job，并独占一个不可继承的句柄。命令后代继承 Job 归属，即使原 shell 已退出，也仍在这个 Job 中；辅助进程退出或被强杀后，Windows 根据 `KILL_ON_JOB_CLOSE` 终止剩余成员。Pi 退出而辅助进程仍存活时，由已有的连接断开处理让辅助进程执行清理并退出。共享 ProcessGuard 还为每条命令创建独立的管理进程，该进程先加入自己的 Job，再启动真实命令，避免在命令启动后才绑定 Job 的竞争。命令的 shell 退出后，通过 Job 的活动进程计数继续等待其后代；取消单个命令时只关闭对应管理进程及其 Job，不影响其他命令。
+Windows 自动尝试 Job Object：ProcessGuard 在接受命令前把自身加入 Job，并独占一个不可继承的句柄。命令后代继承 Job 归属，即使原 shell 已退出，也仍在这个 Job 中；辅助进程退出或被强杀后，Windows 根据 `KILL_ON_JOB_CLOSE` 终止剩余成员。所属角色进程退出而辅助进程仍存活时，由连接断开处理让辅助进程执行清理并退出；前台 Pi 退出不触发这条路径。共享 ProcessGuard 还为每条命令创建独立的管理进程，该进程先加入自己的 Job，再启动真实命令，避免在命令启动后才绑定 Job 的竞争。命令的 shell 退出后，通过 Job 的活动进程计数继续等待其后代；取消单个命令时只关闭对应管理进程及其 Job，不影响其他命令。
 
 可选原生依赖缺失或 Job 注册失败时记录 warning，继续通过 `taskkill /T /F` best-effort 运行，不阻止研究启动。`taskkill` 启动失败会尝试终止原 PID，但不会把这当成进程树已清理；非零退出且目标仍存活、或 5 秒没有返回时，都会报告清理错误。降级模式不能可靠跟踪已脱离 shell 的后代。该机制不覆盖通过外部服务启动的进程、WSL 内部进程或未归入 Job 的其他进程，也未完成 Windows 真机验证，不能承诺任意进程树的强制终止保证。
 
@@ -136,7 +159,7 @@ Windows 自动尝试 Job Object：ProcessGuard 在接受命令前把自身加入
 
 清理前确认没有活动进程、保存被引用的非 Git 文件，并用 Git worktree 命令管理检出目录。历史证据仍需要 Git 对象和 LFS 内容；对话仍需要原生会话文件。删除 worktree 后，读取依赖该路径的证据或查询当前 HEAD 也会受影响。
 
-完整备份应包含目标项目及 Git/LFS 对象、需要保留的外部输出、SQLite 的一致备份和所有被引用的 Pi 会话。可先正常退出持有进程再备份；不要只复制正在写入的 `state.sqlite` 而遗漏 WAL。仅复制项目无法恢复所有协调状态与对话。
+完整备份应包含目标项目及 Git/LFS 对象、需要保留的外部输出、SQLite 的一致备份和所有被引用的 Pi 会话。可先用 `stop` 正常停止研究再备份；只退出前台 Pi 不会停止写入。不要只复制正在写入的 `state.sqlite` 而遗漏 WAL。仅复制项目无法恢复所有协调状态与对话。
 
 当前不提供旧框架版本的数据迁移或兼容层。使用不兼容存储格式时应使用独立状态目录开始新研究，不把修改旧库结构当作常规恢复步骤。
 
@@ -144,6 +167,8 @@ Windows 自动尝试 Job Object：ProcessGuard 在接受命令前把自身加入
 
 同一获批 commit 可以连续运行多轮，所有输出（包括 checkpoint、samples、trace）必须在各自分配的 `run-<n>/` 内；无需逐轮提交。准备修改实现时，先将已有 runs 保存为单独的证据 commit，再修改代码。任何新 commit 都需要重新获得审核批准才能继续实验。最终 result.json 只汇总最后一个测量 commit 的全部成功 runs；旧版本和失败 runs 保留为历史。
 
-结束时 Worker 提交全部实验产物和 result.json，大文件使用 Git LFS；background_bash 不自动提交。complete_worker 验证最终提交相对测量 commit 只改变合法的新 run 产物与结果文件，再单独写入并提交 report.md。Git LFS 属性、指针及本地对象内容交给 Git LFS 原生校验，不自行解析 .gitattributes 或猜测产物文件名。
+以 completed 结束时 Worker 提交全部实验产物和 result.json，大文件使用 Git LFS；background_bash 不自动提交。complete_worker 验证最终提交相对测量 commit 只改变合法的新 run 产物与结果文件，再单独写入并提交 report.md。Git LFS 属性、指针及本地对象内容交给 Git LFS 原生校验，不自行解析 .gitattributes 或猜测产物文件名。
 
 Worker 实验产物必须保存实际文件，不能只提交指向其他位置的符号链接；大文件内容通过 Git LFS 保存。普通源码中合法的工作区内部符号链接不受此限制。
+
+主动 abandoned 同样保存并提交 report.md，但不要求 result.json；已有 runs 不被删除或改写。单独取消保存原分支、worktree 和会话，cancellation 记录决策原因，不能确认进程退出时保持 cancelling。

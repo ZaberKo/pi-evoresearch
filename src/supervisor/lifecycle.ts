@@ -3,7 +3,8 @@ import type { Research } from "../protocol/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { Store } from "../store/index.js";
 import { mailbox, requests, settings } from "../store/schema.js";
-import { processIdentity } from "../util.js";
+import { processIdentity, parseLinuxProcessStat, sleep } from "../util.js";
+import { readFile } from "node:fs/promises";
 import { ResearchService } from "./service.js";
 
 export interface SupervisorRun {
@@ -22,6 +23,24 @@ export async function researchOwnerState(
   research: Pick<Research, "process_id" | "process_start_identity">,
 ): Promise<"alive" | "stopped" | "unknown"> {
   if (!research.process_id) return "stopped";
+  // An orphaned detached process can remain as a zombie until PID 1 reaps it.
+  // kill(pid, 0) succeeds for zombies, but they cannot own a running research.
+  if (process.platform === "linux") {
+    try {
+      const parsed = parseLinuxProcessStat(
+        await readFile(`/proc/${research.process_id}/stat`, "utf8"),
+        research.process_id,
+      );
+      if (parsed?.state === "Z" || parsed?.state === "X") return "stopped";
+    } catch (error) {
+      if (
+        ["ENOENT", "ESRCH"].includes(
+          (error as NodeJS.ErrnoException).code ?? "",
+        )
+      )
+        return "stopped";
+    }
+  }
   const actual = await processIdentity(research.process_id);
   if (actual !== null && research.process_start_identity !== null)
     return actual === research.process_start_identity ? "alive" : "stopped";
@@ -32,6 +51,62 @@ export async function researchOwnerState(
     return (error as NodeJS.ErrnoException).code === "ESRCH"
       ? "stopped"
       : "unknown";
+  }
+}
+
+/** An orphan role may still be aborting tools and flushing its native session.
+ * Do not hand its worktree/session to a new Supervisor until that writer exits.
+ * PID start identities prevent unrelated processes from blocking PID reuse.
+ */
+export async function waitForRoleProcesses(
+  store: Store,
+  researchId: string,
+  timeoutMs = 6500,
+): Promise<void> {
+  const owner = store.getResearch(researchId);
+  let runtimes = store.orm
+    .select()
+    .from(settings)
+    .where(like(settings.key, "runtime:" + researchId + ":%"))
+    .all()
+    .flatMap((row) => {
+      const runtime = row.data as {
+        pid?: number | null;
+        start?: string | null;
+        role?: string;
+      };
+      // Injected test runners share their Supervisor's process and have no
+      // independent writer to drain. Production roles always have another PID.
+      return runtime.pid && runtime.pid !== owner.process_id
+        ? [
+            {
+              pid: runtime.pid,
+              start: runtime.start ?? null,
+              role: runtime.role ?? "Agent",
+            },
+          ]
+        : [];
+    });
+  const deadline = Date.now() + timeoutMs;
+  while (runtimes.length) {
+    const pending = [];
+    for (const runtime of runtimes)
+      if (
+        (await researchOwnerState({
+          process_id: runtime.pid,
+          process_start_identity: runtime.start,
+        })) !== "stopped"
+      )
+        pending.push(runtime);
+    if (!pending.length) return;
+    if (Date.now() >= deadline)
+      throw new Error(
+        "Previous Agent processes are still shutting down (" +
+          pending.map(({ role, pid }) => role + " PID " + pid).join(", ") +
+          "). Wait for them to exit before restarting this research.",
+      );
+    runtimes = pending;
+    await sleep(50);
   }
 }
 
@@ -51,6 +126,8 @@ export async function finishResearchRun(
   const current = () =>
     store.getResearch(researchId).instance_id === instance &&
     store.setting<SupervisorRun>(key)?.state !== "closed";
+  if (!current()) return;
+  await waitForRoleProcesses(store, researchId);
   if (!current()) return;
   const service = new ResearchService(store, researchId);
   const owner = store.getResearch(researchId);
@@ -86,10 +163,10 @@ export async function finishResearchRun(
   const recordedAt = new Date().toISOString();
   const message =
     reason === "normal_exit"
-      ? "Pi exited normally; unfinished work was stopped."
+      ? "Supervisor exited normally; unfinished work was stopped."
       : reason === "user_stop"
         ? "The user stopped this research; unfinished work was stopped and recorded."
-        : "The previous Pi process is gone without a completed shutdown record. The exact cause and interruption time are unknown.";
+        : "The previous Supervisor process is gone without a completed shutdown record. The exact cause and interruption time are unknown.";
   if (!current()) return;
   await service.reconcileExecutions();
   if (!current()) return;
@@ -208,12 +285,17 @@ export async function reconcileStoppedResearch(
   const research = store.getResearch(researchId);
   if (
     !research.instance_id ||
-    store.setting<SupervisorRun>(
-      supervisorRunKey(researchId, research.instance_id),
-    )?.state === "closed" ||
     (await researchOwnerState(research)) !== "stopped"
   )
     return false;
+  if (
+    store.setting<SupervisorRun>(
+      supervisorRunKey(researchId, research.instance_id),
+    )?.state === "closed"
+  ) {
+    await waitForRoleProcesses(store, researchId);
+    return false;
+  }
   await finishResearchRun(
     store,
     researchId,

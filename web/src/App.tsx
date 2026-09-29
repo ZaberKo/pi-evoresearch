@@ -59,6 +59,9 @@ const labels: Record<string, string> = {
   reviewing: "Reviewing",
   evaluating: "Running experiment",
   completed: "Completed",
+  abandoned: "Abandoned",
+  cancelled: "Cancelled",
+  cancelling: "Cancelling",
   failed: "Failed",
   interrupted: "Interrupted",
 };
@@ -781,7 +784,7 @@ export function App() {
                     {isResearchStopped(research)
                       ? "This research is stopped."
                       : metaRef.current?.read_only
-                        ? "Send messages from the Pi running this research."
+                        ? "Saved research is open for read-only inspection."
                         : mode === "queue"
                           ? "Delivered after current work."
                           : "Delivered at the next supported tool boundary."}
@@ -1142,15 +1145,17 @@ function Detail({
         </span>
       </div>
       <div className="detail-tabs">
-        {["metrics", "assignment", "report", "result", "runs"].map((t) => (
-          <button
-            key={t}
-            className={section === t ? "active" : ""}
-            onClick={() => setSection(t)}
-          >
-            {t}
-          </button>
-        ))}
+        {["metrics", "assignment", "report", "result", "runs"]
+          .filter((tab) => tab !== "result" || worker.result !== null)
+          .map((t) => (
+            <button
+              key={t}
+              className={section === t ? "active" : ""}
+              onClick={() => setSection(t)}
+            >
+              {t}
+            </button>
+          ))}
       </div>
       <div className="detail-body">
         <dl className="identity">
@@ -1169,6 +1174,11 @@ function Detail({
             </code>
           </dd>
         </dl>
+        {worker.cancellation && (
+          <div className="notice">
+            Cancellation requested by Researcher: {worker.cancellation.reason}
+          </div>
+        )}
         {worker.last_error?.message && (
           <div className="notice danger">{worker.last_error?.message}</div>
         )}
@@ -1448,7 +1458,9 @@ function Activity({
                 }
               </p>
               <p className="muted">{new Date(r.created_at).toLocaleString()}</p>
-              <code>Reviewer {r.reviewer_id} · {r.decision ?? "pending"}</code>
+              <code>
+                Reviewer {r.reviewer_id} · {r.decision ?? "pending"}
+              </code>
               <code>Candidate {r.candidate_commit}</code>
               <button onClick={() => onOpenAgent(`review:${r.review_id}`)}>
                 View Reviewer conversation and feedback ↗

@@ -6,6 +6,14 @@ export function inboxMessageIds(manager: SessionManager): Set<string> {
   return new Set(
     manager.getBranch().flatMap((entry) => {
       if (
+        entry.type === "custom" &&
+        entry.customType === "evoresearch.input_delivery"
+      ) {
+        const messageId = (entry.data as { message_id?: unknown } | undefined)
+          ?.message_id;
+        return typeof messageId === "string" ? [messageId] : [];
+      }
+      if (
         entry.type !== "custom_message" ||
         entry.customType !== "evoresearch-inbox"
       )
@@ -19,8 +27,15 @@ export function inboxMessageIds(manager: SessionManager): Set<string> {
   );
 }
 
-export function isWorkerResult(message: InboxMessage): boolean {
-  return message.kind === "result" && message.mode === "queue";
+export function isWorkerNotification(message: InboxMessage): boolean {
+  return (
+    [
+      "result",
+      "worker_problem",
+      "worker_abandoned",
+      "worker_cancelled",
+    ].includes(message.kind) && message.mode === "queue"
+  );
 }
 
 /** Research-specific selection and rendering; delivery is shared with shell jobs. */
@@ -38,7 +53,7 @@ export class WorkerInbox extends CompletionInbox {
       pending: () =>
         options
           .pending()
-          .filter(isWorkerResult)
+          .filter(isWorkerNotification)
           .map((m) => m.message_id),
       render: async (id) => {
         const message = options.pending().find((m) => m.message_id === id);
@@ -47,9 +62,9 @@ export class WorkerInbox extends CompletionInbox {
       },
       message: (ids, reports) => ({
         customType: "evoresearch-inbox",
-        content: `Completed Worker results (${ids.length}). Consider all results in this batch.\n\n${reports.join("\n\n---\n\n")}`,
+        content: `Worker updates (${ids.length}). Consider these outcomes together.\n\n${reports.join("\n\n---\n\n")}`,
         display: true,
-        details: { kind: "result", message_ids: ids },
+        details: { kind: "worker_updates", message_ids: ids },
       }),
     });
   }

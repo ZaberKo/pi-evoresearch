@@ -17,9 +17,25 @@ import { promisify } from "node:util";
 import { Store } from "../src/store/index.js";
 import { inspectProcessGroup } from "../src/resources/process-group.js";
 import { processIdentity, sleep } from "../src/util.js";
+import { researchOwnerState } from "../src/supervisor/lifecycle.js";
+import { existsSync } from "node:fs";
 const exec = promisify(execFile);
 const rootPath = resolve(".");
 it.each([
+  {
+    followPi: false,
+    interrupt: false,
+    refresh: false,
+    background: false,
+    closure: "abandoned",
+  },
+  {
+    followPi: false,
+    interrupt: false,
+    refresh: false,
+    background: false,
+    closure: "cancelled",
+  },
   { followPi: false, interrupt: false, refresh: false, background: false },
   { followPi: true, interrupt: false, refresh: false, background: false },
   { followPi: false, interrupt: true, refresh: false, background: false },
@@ -30,11 +46,26 @@ it.each([
     interrupt: false,
     refresh: false,
     background: false,
+    cache: true,
+  },
+  {
+    followPi: false,
+    interrupt: false,
+    refresh: false,
+    background: false,
     reuse: true,
   },
 ])(
-  "runs real research with guarded shells (defaults=$followPi, interrupted=$interrupt, refresh=$refresh, background=$background, reuse=$reuse)",
-  async ({ followPi, interrupt, refresh, background, reuse = false }) => {
+  "runs real research with guarded shells (defaults=$followPi, interrupted=$interrupt, refresh=$refresh, background=$background, reuse=$reuse, cache=$cache, closure=$closure)",
+  async ({
+    followPi,
+    interrupt,
+    refresh,
+    background,
+    reuse = false,
+    cache = false,
+    closure = "",
+  }) => {
     const root = await mkdtemp(join(tmpdir(), "evoresearch-e2e-")),
       repo = join(root, "project"),
       agentDir = join(root, "agent");
@@ -68,6 +99,10 @@ export default function(pi){
   const taskText=[...context.messages].reverse().map(m=>typeof m.content==='string'?m.content:(m.content??[]).filter(p=>p.type==='text').map(p=>p.text).join(' ')).find(text=>text.includes('Worker ID: '))??'';const workerId=taskText.match(/Worker ID: ([a-z0-9]+)/)?.[1];const rows=db.prepare('SELECT data FROM workers WHERE research_id=? ORDER BY created_at').all(sid).map(r=>JSON.parse(r.data));db.close();
   const call=(name,args)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
   if(role==='researcher'){
+   if(${JSON.stringify(closure)} && rows.length) {
+    if(${JSON.stringify(closure)}==='cancelled' && rows[0].status==='evaluating') return call('stop_worker',{worker_id:rows[0].worker_id,reason:'Sibling evidence refuted the premise'});
+    return fauxAssistantMessage('Waiting for the Worker outcome.');
+   }
    const pending=context.messages.findLast(m=>m.role==='toolResult'&&m.isError);if(pending)throw new Error('Unexpected tool failure: '+JSON.stringify(pending));
    if(${refresh} && s.worker_launches===1 && rows.some(w=>w.status==='completed') && s.researcher_refresh_count===0)return call('refresh_researcher',{handoff:'# Saved handoff only in file'});
    if(s.worker_launches>=2)return fauxAssistantMessage('Budget reached; I will collect results.');
@@ -89,17 +124,22 @@ export default function(pi){
   if(getCurrentTools(context.messages)?.some(t=>['get_worker','list_completed_workers','get_result_frontier'].includes(t.name)))throw new Error('Worker received population queries');
   const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError && !(last.toolName==='complete_worker' && JSON.stringify(last).includes('primary.loss must equal the mean 0.5; received 9')))throw new Error('Unexpected worker tool failure '+JSON.stringify(last));
   if(${background} && step===4 && !JSON.stringify(context.messages).includes('Background tasks finished'))return fauxAssistantMessage('Waiting for background evaluation.');
-  if(${reuse} && step===3 && !reviewAgain){
+  if(${reuse || cache} && step===3 && !reviewAgain){
    reviewAgain=true;
    const review=context.messages.findLast(m=>m.role==='toolResult'&&m.toolName==='request_review');
    const text=review.content.find(p=>p.type==='text').text;
-   return call('request_review',{reviewer_id:text.match(/Reviewer: ([a-z0-9]+)/)[1]});
+   return call('request_review',${cache} ? {} : {reviewer_id:text.match(/Reviewer: ([a-z0-9]+)/)[1]});
   }
   if(${reuse} && step===4 && evidenceReview<2){
    if(evidenceReview++===0)return call('bash',{command:'git add '+record+' && git commit -m saved-runs'});
    const review=context.messages.findLast(m=>m.role==='toolResult'&&m.toolName==='request_review');
    const text=review.content.find(p=>p.type==='text').text;
    return call('request_review',{reviewer_id:text.match(/Reviewer: ([a-z0-9]+)/)[1]});
+  }
+  if(${JSON.stringify(closure)}==='abandoned') {
+   if(step++===0)return call('bash',{command:'git add '+record+'/assignment.md && git commit -m assignment'});
+   if(step===2)return call('complete_worker',{status:'abandoned',report:'# Findings\\nThe probe is unpromising. No formal experiment was run.'});
+   throw new Error('Abandoned Worker requested another model turn');
   }
   switch(step++){
    case 0:return call('bash',{command:'echo \"# implementation reviewed before commit\" >> model.py'});
@@ -108,10 +148,10 @@ export default function(pi){
    case 3:return call('background_bash',{command:'python3 model.py --output-dir '+record+'/run-1'+(${reuse}?' --verbose-fixture':''),evaluation:true,wait:${background}?0:null,description:'Measure proposal'});
    case 4:return call('write',{path:record+'/result.json',content:JSON.stringify({primary:{loss:9},auxiliary:{note:"observed"},selected_runs:[1]})});
    case 5:return call('bash',{command:'git add '+record+' && git commit -m results'});
-   case 6:return call('complete_worker',{report:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+'/run-1/metrics.json. A future assignment could test a different model.'});
+   case 6:return call('complete_worker',{status:'completed',report:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+'/run-1/metrics.json. A future assignment could test a different model.'});
    case 7:return call('write',{path:record+'/result.json',content:JSON.stringify({primary:{loss:0.5},auxiliary:{note:"observed"},selected_runs:[1]})});
    case 8:return call('bash',{command:'git add '+record+' && git commit -m corrected-result'});
-   case 9:return call('complete_worker',{report:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+'/run-1/metrics.json. A future assignment could test a different model.'});
+   case 9:return call('complete_worker',{status:'completed',report:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+'/run-1/metrics.json. A future assignment could test a different model.'});
    default:throw new Error('Worker requested another model turn after successful completion');
   }
  }
@@ -137,7 +177,11 @@ export default function(pi){
           : {
               researcher: { model: "fixture/test", thinkingLevel: "off" },
               worker: { model: "fixture/test", thinkingLevel: "off" },
-              reviewer: { model: "fixture/test", thinkingLevel: "off" },
+              reviewer: {
+                model: "fixture/test",
+                thinkingLevel: "off",
+                ...(cache ? { compaction: { keepRecentTokens: 1 } } : {}),
+              },
             },
         llm: { max_concurrent_requests: 1 },
         dashboard_port: 0,
@@ -265,11 +309,77 @@ Write metrics.json into the output directory using primary and auxiliary objects
           await sleep(100);
         }
       };
+      if (closure === "abandoned") {
+        await wait(() => store!.workers(researchId)[0]?.status === "abandoned");
+        const worker = store.workers(researchId)[0]!;
+        expect(worker.result).toBeNull();
+        expect(store.evaluations(researchId)).toEqual([]);
+        expect(worker.report?.content).toContain(
+          "No formal experiment was run",
+        );
+        await wait(() =>
+          store!
+            .messages(researchId)
+            .some(
+              (m) =>
+                m.kind === "worker_abandoned" && m.acknowledged_at !== null,
+            ),
+        );
+        expect(
+          await readFile(
+            store.getResearch(researchId).researcher_session!.file_path,
+            "utf8",
+          ),
+        ).toContain("The probe is unpromising");
+        return;
+      }
       await wait(() =>
         store!.evaluations(researchId).some((e) => e.status === "running"),
       );
       const running = store.evaluations(researchId)[0]!;
       const supervisor = store.getResearch(researchId);
+      if (closure === "cancelled") {
+        const token = store.issueToken(researchId, "admin");
+        const submitted = await fetch(
+          supervisor.api_address + "/api/commands",
+          {
+            method: "POST",
+            headers: {
+              Authorization: "Bearer " + token,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              request_id: "cancel-worker-input",
+              command: "message",
+              text: "Reconsider this experiment using the new evidence.",
+              mode: "queue",
+            }),
+          },
+        );
+        expect(submitted.ok).toBe(true);
+        await wait(() => store!.workers(researchId)[0]?.status === "cancelled");
+        expect(
+          await inspectProcessGroup(running.pid!, running.process_start!),
+        ).toBe("exited");
+        const worker = store.workers(researchId)[0]!;
+        expect(worker.cancellation?.reason).toBe(
+          "Sibling evidence refuted the premise",
+        );
+        expect(worker.result).toBeNull();
+        expect(await readFile(worker.session!.file_path, "utf8")).toContain(
+          "background_bash",
+        );
+        await wait(() =>
+          store!
+            .messages(researchId)
+            .some(
+              (m) =>
+                m.kind === "worker_cancelled" && m.acknowledged_at !== null,
+            ),
+        );
+        expect(await researchOwnerState(supervisor)).toBe("alive");
+        return;
+      }
       if (reuse) {
         const rounds = store.reviews(researchId);
         const firstWorker = rounds[0]!.worker_id;
@@ -297,6 +407,10 @@ Write metrics.json into the output directory using primary and auxiliary objects
         );
         owner!.kill("SIGKILL");
         await exited;
+        // Losing the frontend alone must not terminate the experiment. Kill
+        // the actual Supervisor to exercise role IPC/guard interruption.
+        expect(await researchOwnerState(supervisor)).toBe("alive");
+        process.kill(supervisor.process_id!, "SIGKILL");
         const deadline = Date.now() + 5000;
         while ((await inspectProcessGroup(running.pid!)) !== "exited") {
           if (Date.now() > deadline)
@@ -325,6 +439,22 @@ Write metrics.json into the output directory using primary and auxiliary objects
         ).toBeUndefined();
         return;
       }
+      if (followPi) {
+        const exited = new Promise<void>((resolve) =>
+          owner!.once("exit", () => resolve()),
+        );
+        owner!.kill("SIGTERM");
+        await exited;
+        expect(await researchOwnerState(supervisor)).toBe("alive");
+        const attached = await launchHost("attach", researchId);
+        expect(attached.research_id).toBe(researchId);
+        expect(store.getResearch(researchId).instance_id).toBe(
+          supervisor.instance_id,
+        );
+        expect(store.getResearch(researchId).process_id).toBe(
+          supervisor.process_id,
+        );
+      }
       if (followPi)
         await writeFile(
           join(repo, ".pi/settings.json"),
@@ -339,11 +469,14 @@ Write metrics.json into the output directory using primary and auxiliary objects
       const researcher = store.setting<{ pid: number; start: string }>(
         "runtime:" + researchId + ":researcher",
       )!;
-      expect(researcher.pid).toBe(supervisor.process_id);
+      expect(researcher.pid).toBeGreaterThan(0);
+      expect(researcher.pid).not.toBe(supervisor.process_id);
       const workerRuntime = store.setting<{ pid: number }>(
         "runtime:" + researchId + ":" + store.workers(researchId)[0]!.worker_id,
       )!;
-      expect(workerRuntime.pid).toBe(supervisor.process_id);
+      expect(workerRuntime.pid).toBeGreaterThan(0);
+      expect(workerRuntime.pid).not.toBe(supervisor.process_id);
+      expect(workerRuntime.pid).not.toBe(researcher.pid);
       expect(running.pid).not.toBe(supervisor.process_id);
       await wait(
         () =>
@@ -403,6 +536,73 @@ Write metrics.json into the output directory using primary and auxiliary objects
       }
       expect(workers[1]?.parent_worker_id).toBe(workers[0]?.worker_id);
       expect(store.evaluations(researchId)).toHaveLength(2);
+      if (cache) {
+        for (const worker of workers) {
+          const rounds = store.reviews(researchId, worker.worker_id);
+          expect(rounds).toHaveLength(2);
+          expect(rounds[0]!.reviewer_id).not.toBe(rounds[1]!.reviewer_id);
+          expect(rounds[0]!.session!.session_id).not.toBe(
+            rounds[1]!.session!.session_id,
+          );
+          const histories = await Promise.all(
+            rounds.map(async (round) =>
+              (await readFile(round.session!.file_path, "utf8"))
+                .trim()
+                .split("\n")
+                .map((line) => JSON.parse(line)),
+            ),
+          );
+          const compactions = histories.map((entries) =>
+            entries
+              .slice(
+                entries.findIndex(
+                  (e) => e.id === worker.researcher_session_snapshot!.leaf_id,
+                ) + 1,
+              )
+              .find((e) => e.type === "compaction"),
+          );
+          expect(compactions[0]).toBeDefined();
+          expect(compactions[0]).not.toHaveProperty("details");
+          expect(compactions[1]).not.toHaveProperty("details");
+          for (const entries of histories) {
+            const own = entries.slice(
+              entries.findIndex(
+                (e) => e.id === worker.researcher_session_snapshot!.leaf_id,
+              ) + 1,
+            );
+            expect(
+              own.filter(
+                (e) =>
+                  e.type === "custom_message" &&
+                  e.customType === "evoresearch-task",
+              ),
+            ).toHaveLength(0);
+            expect(
+              own.filter(
+                (e) => e.type === "message" && e.message.role === "user",
+              ),
+            ).toHaveLength(1);
+          }
+          expect(compactions[1]?.summary).toBe(compactions[0]?.summary);
+          // Count only this session's usage, excluding copied Researcher history.
+          const ownUsage = histories.map((entries) =>
+            entries
+              .slice(
+                entries.findIndex(
+                  (e) =>
+                    e.type === "custom" &&
+                    e.customType === "evoresearch.usage_scope" &&
+                    e.data.session_id === entries[0].id,
+                ),
+              )
+              .filter(
+                (e) => e.type === "usage" && e.kind === "research_summary",
+              ),
+          );
+          expect(ownUsage[0]).toHaveLength(1);
+          expect(ownUsage[1]).toHaveLength(0);
+        }
+      }
       if (reuse) {
         for (const worker of workers) {
           const rounds = store.reviews(researchId, worker.worker_id);
@@ -492,7 +692,59 @@ Write metrics.json into the output directory using primary and auxiliary objects
       );
       expect(status.ok).toBe(true);
       expect(await status.text()).not.toContain("runner_token");
+      if (followPi) {
+        const input = "Human follow-up after attaching from a new Pi.";
+        const submitted = await fetch(
+          store.getResearch(researchId).api_address + "/api/commands",
+          {
+            method: "POST",
+            headers: {
+              Authorization: "Bearer " + token,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              request_id: "new-frontend-input",
+              command: "message",
+              text: input,
+              mode: "queue",
+            }),
+          },
+        );
+        expect(submitted.ok).toBe(true);
+        const delivered = Date.now() + 10_000;
+        while (
+          !(
+            await readFile(
+              store.getResearch(researchId).researcher_session!.file_path,
+              "utf8",
+            )
+          ).includes(input)
+        ) {
+          if (Date.now() >= delivered)
+            throw new Error(
+              "Reattached input was not delivered: " +
+                JSON.stringify({
+                  research: store.getResearch(researchId),
+                  messages: store.messages(researchId),
+                  sessionTail: (
+                    await readFile(
+                      store.getResearch(researchId).researcher_session!
+                        .file_path,
+                      "utf8",
+                    )
+                  ).slice(-8000),
+                }),
+            );
+          await sleep(50);
+        }
+      }
     } finally {
+      // Startup can fail after spawning a detached Supervisor but before the
+      // fixture announces its ID. Still clean this fixture's recorded process.
+      const dbPath = join(agentDir, "evoresearch/state.sqlite");
+      if (!store && existsSync(dbPath)) store = new Store(dbPath);
+      if (store && !researchId)
+        researchId = store.researches()[0]?.research_id ?? "";
       if (store && researchId) {
         const s = store.getResearch(researchId);
         if (
@@ -503,7 +755,22 @@ Write metrics.json into the output directory using primary and auxiliary objects
             process.kill(s.process_id, "SIGTERM");
           } catch {}
         }
-        await sleep(500);
+        const deadline = Date.now() + 10_000;
+        while (
+          (await researchOwnerState(s)) !== "stopped" &&
+          Date.now() < deadline
+        )
+          await sleep(50);
+        if (
+          (await researchOwnerState(s)) !== "stopped" &&
+          s.process_id &&
+          (await processIdentity(s.process_id)) === s.process_start_identity
+        ) {
+          try {
+            process.kill(s.process_id, "SIGKILL");
+          } catch {}
+          await sleep(500);
+        }
         store.close();
       }
       if (owner && owner.exitCode === null && owner.signalCode === null) {

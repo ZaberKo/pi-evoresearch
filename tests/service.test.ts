@@ -245,6 +245,188 @@ async function serviceFixture(maxProposals: number | null = null) {
   service.updateWorker(w.worker_id, { status: "running" });
   return { root, repo, db, s, service, actor, w, source, assignment };
 }
+it("records an abandonment report without inventing measurements and preserves completion on a late stop", async () => {
+  const f = await serviceFixture(1);
+  const session = {
+    file_path: "/native/worker.jsonl",
+    session_id: "worker",
+    leaf_id: "final",
+    branch_hash: "0".repeat(64),
+  };
+  const report =
+    '# Findings\nProbe refuted the hypothesis. No formal run. Quoted evidence: "worse".\n';
+  await expect(
+    f.service.complete(
+      f.w.worker_id,
+      report,
+      session,
+      "missing-result",
+      "completed",
+    ),
+  ).rejects.toThrow();
+  const recorded = await f.service.complete(
+    f.w.worker_id,
+    report,
+    session,
+    "abandon",
+    "abandoned",
+  );
+  expect(recorded.result).toMatchObject({
+    status: "abandoned",
+    result: null,
+    result_path: null,
+  });
+  expect(
+    git(
+      f.w.worktree_path,
+      "show",
+      recorded.result.final_commit +
+        ":" +
+        experimentRelativePath(f.w) +
+        "/report.md",
+    ),
+  ).toBe(report.trim());
+  expect(
+    (
+      await f.service.complete(
+        f.w.worker_id,
+        report,
+        session,
+        "abandon",
+        "abandoned",
+      )
+    ).duplicate,
+  ).toBe(true);
+  await expect(
+    f.service.complete(
+      f.w.worker_id,
+      "Changed reason",
+      session,
+      "abandon",
+      "abandoned",
+    ),
+  ).rejects.toThrow();
+  f.service.requestWorkerStop(f.w.worker_id, "No longer needed", "late-stop");
+  expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
+  expect(
+    f.db.messages(f.s.research_id).filter((m) => m.worker_id === f.w.worker_id),
+  ).toEqual([]);
+  f.service.closeWorker(f.w.worker_id, session, "close");
+  f.service.closeWorker(f.w.worker_id, session, "close");
+  expect(f.db.worker(f.s.research_id, f.w.worker_id)).toMatchObject({
+    status: "abandoned",
+    result: null,
+  });
+  expect(
+    f.db.messages(f.s.research_id).filter((m) => m.worker_id === f.w.worker_id),
+  ).toMatchObject([{ kind: "worker_abandoned", mode: "queue" }]);
+  await expect(
+    f.service.launch(
+      f.w.worker_id,
+      "Reuse",
+      "Reuse abandoned",
+      null,
+      "invalid-parent",
+      f.actor,
+    ),
+  ).rejects.toThrow();
+});
+
+it("keeps cancellation active until confirmed, with one notification and no replacement by a late failure", async () => {
+  const f = await serviceFixture();
+  const candidate = await f.service.candidate(f.w.worker_id);
+  // Cancellation can overtake Git validation that began before the request.
+  const lateExecution = expect(
+    f.service.beginEvaluation(f.w.worker_id, "evaluate", "late-execution"),
+  ).rejects.toThrow("Worker no longer active");
+  f.service.requestWorkerStop(
+    f.w.worker_id,
+    "Sibling evidence refutes this direction",
+    "cancel",
+  );
+  await lateExecution;
+  expect(() =>
+    f.service.startReview(f.w.worker_id, candidate, "late-review", "reviewer"),
+  ).toThrow("Worker status is cancelling");
+  expect(f.db.reviews(f.s.research_id, f.w.worker_id)).toEqual([]);
+  expect(f.db.evaluations(f.s.research_id, f.w.worker_id)).toEqual([]);
+  f.service.requestWorkerStop(
+    f.w.worker_id,
+    "Sibling evidence refutes this direction",
+    "cancel",
+  );
+  f.service.workerProblem(f.w.worker_id, "Aborted", "failed", "worker", "run");
+  expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("cancelling");
+  const session = {
+    file_path: "/native/worker.jsonl",
+    session_id: "worker",
+    leaf_id: "final",
+    branch_hash: "0".repeat(64),
+  };
+  await expect(
+    f.service.complete(
+      f.w.worker_id,
+      "Late report",
+      session,
+      "late",
+      "abandoned",
+    ),
+  ).rejects.toThrow("current status: cancelling");
+  f.service.finishWorkerStop(f.w.worker_id);
+  f.service.finishWorkerStop(f.w.worker_id);
+  const worker = f.db.worker(f.s.research_id, f.w.worker_id);
+  expect(worker.status).toBe("cancelled");
+  expect(worker.finished_at).not.toBeNull();
+  expect(worker.cancellation?.reason).toContain("Sibling evidence");
+  expect(
+    f.db.messages(f.s.research_id).filter((m) => m.worker_id === f.w.worker_id),
+  ).toMatchObject([{ kind: "worker_cancelled" }]);
+});
+
+it("does not let abandonment discard existing successful run evidence", async () => {
+  const f = await serviceFixture();
+  const execution = await successfulExecution(f);
+  const session = {
+    file_path: "/native/worker.jsonl",
+    session_id: "worker",
+    leaf_id: "final",
+    branch_hash: "0".repeat(64),
+  };
+  await rm(execution.log_path);
+  git(f.w.worktree_path, "add", "-A");
+  git(f.w.worktree_path, "commit", "--quiet", "-m", "missing log");
+  await expect(
+    f.service.complete(
+      f.w.worker_id,
+      "Not worth continuing",
+      session,
+      "abandon-missing-log",
+      "abandoned",
+    ),
+  ).rejects.toThrow("execution.log");
+  expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
+});
+
+it("keeps the full diagnostic locally while limiting failure notification detail", async () => {
+  const f = await serviceFixture();
+  const diagnostic = "Storage unavailable: " + "detail ".repeat(1000);
+  f.service.workerProblem(
+    f.w.worker_id,
+    diagnostic,
+    "failed",
+    "supervisor",
+    "start_worker",
+  );
+  expect(f.db.worker(f.s.research_id, f.w.worker_id).last_error?.message).toBe(
+    diagnostic,
+  );
+  const notice = f.db
+    .messages(f.s.research_id)
+    .find((m) => m.kind === "worker_problem")!;
+  expect(notice.text).toContain("Storage unavailable");
+  expect(notice.text).toContain("get_worker");
+  expect(notice.text.length).toBeLessThan(2000);
+});
 it("explains quoted null and unknown parent IDs without regex errors or accepting a proposal", async () => {
   const f = await serviceFixture();
   const launch = (parent: string | null) =>
@@ -470,6 +652,7 @@ describe("research lifecycle", () => {
         branch_hash: "0".repeat(64),
       },
       "recovered-result",
+      "completed",
     );
     expect(
       f.db.worker(f.s.research_id, f.w.worker_id).result?.primary.loss,
@@ -740,6 +923,7 @@ describe("research lifecycle", () => {
           reportText,
           session,
           "repairable-result",
+          "completed",
         ),
       ).rejects.toThrow(error);
       expect(f.service.research().state_version).toBe(before);
@@ -748,7 +932,13 @@ describe("research lifecycle", () => {
       ).toBeNull();
     }
     await expect(
-      f.service.complete(f.w.worker_id, "  \n", session, "empty-report"),
+      f.service.complete(
+        f.w.worker_id,
+        "  \n",
+        session,
+        "empty-report",
+        "completed",
+      ),
     ).rejects.toThrow("report");
     await writeFile(resultPath, validResult.replace('"loss":0', '"loss":9'));
     git(f.w.worktree_path, "add", experimentRelativePath(f.w));
@@ -760,7 +950,13 @@ describe("research lifecycle", () => {
       "invalid result for validation",
     );
     await expect(
-      f.service.complete(f.w.worker_id, reportText, session, "complete-1"),
+      f.service.complete(
+        f.w.worker_id,
+        reportText,
+        session,
+        "complete-1",
+        "completed",
+      ),
     ).rejects.toThrow("must equal the mean");
     expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
     expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
@@ -772,7 +968,13 @@ describe("research lifecycle", () => {
     expect(git(f.w.worktree_path, "log", "--format=%s", "--", report)).toBe("");
     const measuredCommit = git(f.w.worktree_path, "rev-parse", "HEAD");
     const completion = (
-      await f.service.complete(f.w.worker_id, reportText, session, "complete-1")
+      await f.service.complete(
+        f.w.worker_id,
+        reportText,
+        session,
+        "complete-1",
+        "completed",
+      )
     ).result;
     // The runtime writes and commits the report itself, on top of the
     // Worker's validated result and run evidence.
@@ -849,9 +1051,10 @@ describe("research lifecycle", () => {
         "# Measured result",
         session,
         "retry-report",
+        "completed",
       ),
     ).rejects.toThrow(
-      "resolve the cause, then retry complete_worker({report})",
+      "resolve the cause, then retry complete_worker({status, report})",
     );
     expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
     expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
@@ -862,6 +1065,7 @@ describe("research lifecycle", () => {
       "# Measured result",
       session,
       "retry-report",
+      "completed",
     );
     expect(notices()).toHaveLength(0);
     f.service.closeWorker(f.w.worker_id, session, "close-repaired");
@@ -1069,7 +1273,7 @@ it("freezes each parent's current branch commit and keeps null dispatch on the i
       "changed-parent",
       f.actor,
     ),
-  ).rejects.toThrow("unmeasured changes cannot inherit the old result");
+  ).rejects.toThrow("changed after completion");
   git(
     f.repo,
     "commit",
@@ -1194,6 +1398,7 @@ it("queues a Worker result during refresh for the next Researcher without waitin
     "# Measured result",
     session,
     "complete-during-refresh",
+    "completed",
   );
   f.service.closeWorker(f.w.worker_id, session, "close-during-refresh");
   expect(f.service.research().researcher_status).toBe("refresh_pending");
@@ -1371,7 +1576,13 @@ it("runs multiple repetitions at the approved HEAD with LFS artifacts, then comm
     branch_hash: "0".repeat(64),
   };
   await expect(
-    f.service.complete(f.w.worker_id, "# Report", session, "too-early"),
+    f.service.complete(
+      f.w.worker_id,
+      "# Report",
+      session,
+      "too-early",
+      "completed",
+    ),
   ).rejects.toThrow("checkpoint.pt");
   git(f.w.worktree_path, "add", experimentRelativePath(f.w));
   git(f.w.worktree_path, "commit", "-qm", "preserve all measured evidence");
@@ -1394,6 +1605,7 @@ it("runs multiple repetitions at the approved HEAD with LFS artifacts, then comm
     "# Report",
     session,
     "finished-repetitions",
+    "completed",
   );
   expect(
     f.db.worker(f.s.research_id, f.w.worker_id).result?.selected_runs,

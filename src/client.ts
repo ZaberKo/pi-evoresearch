@@ -1,4 +1,7 @@
-import { closeHistoryViewer } from "./server/history-viewer.js";
+import {
+  closeHistoryViewer,
+  openHistoryViewer,
+} from "./server/history-viewer.js";
 import { existsSync } from "node:fs";
 import { researchTask } from "./task/index.js";
 import type { SessionLogPage } from "./protocol/index.js";
@@ -17,8 +20,8 @@ import { checkTooling } from "./evaluation/tooling.js";
 import { parseTask, researchDocuments } from "./task/index.js";
 import { resolveConfig, parseConfig } from "./config/index.js";
 import { safePath } from "./git.js";
-import { id, fail } from "./util.js";
-import { ensureOwnedResearch } from "./supervisor/embedded.js";
+import { id, fail, sleep } from "./util.js";
+import { startSupervisor } from "./supervisor/detached.js";
 import {
   reconcileStoppedResearch,
   researchOwnerState,
@@ -130,7 +133,7 @@ export function prepareResearchReload(
       `Previous runtime exit: ${run?.exit?.reason ?? "no completed shutdown record"}.\nRecorded or detected at: ${run?.exit?.recorded_at ?? "unknown"}.`,
       ...(!run?.exit || run.exit.reason === "unclean_exit"
         ? [
-            "The previous Pi process disappeared without completing shutdown. Its exact exit\ncause and time are unknown. The old conversation may describe work as running;\nthe reconciled SQLite state below supersedes those statements. Do not infer a\nsuccessful experiment from partial output or replay unfinished tool calls.",
+            "The previous Supervisor process disappeared without completing shutdown. Its exact exit\ncause and time are unknown. The old conversation may describe work as running;\nthe reconciled SQLite state below supersedes those statements. Do not infer a\nsuccessful experiment from partial output or replay unfinished tool calls.",
           ]
         : []),
       `Workers requiring a decision and their recorded interruption information:\n${JSON.stringify(workers, null, 2)}`,
@@ -175,14 +178,71 @@ function localAddress(address: string): URL {
     fail("Supervisor address must be an HTTP origin on this machine");
   return url;
 }
+/** A stopped viewer in another Pi may still occupy the configured dashboard port. */
+export async function releaseHistoryViewerPort(
+  store: Store,
+  research: Research,
+): Promise<void> {
+  const { dashboard_ip: ip, dashboard_port: port } = research.config.effective;
+  if (!port) return;
+  const host = ip === "0.0.0.0" ? "127.0.0.1" : ip === "::" ? "::1" : ip;
+  const address = localAddress(
+    `http://${isIP(host) === 6 ? `[${host}]` : host}:${port}`,
+  ).origin;
+  const metadata = async () => {
+    const response = await fetch(address + "/api/meta", {
+      signal: AbortSignal.timeout(1000),
+      redirect: "error",
+    });
+    return response.ok ? await response.json() : null;
+  };
+  const meta = await metadata().catch(() => null);
+  if (
+    meta?.saved_viewer !== true ||
+    meta.read_only !== true ||
+    typeof meta.research_id !== "string" ||
+    !store.hasResearch(meta.research_id) ||
+    meta.instance_id !== store.getResearch(meta.research_id).instance_id
+  )
+    return;
+  const response = await fetch(address + "/api/release-viewer", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + store.issueToken(meta.research_id, "admin"),
+    },
+    signal: AbortSignal.timeout(1500),
+    redirect: "error",
+  });
+  if (!response.ok)
+    fail(
+      "Could not release the saved dashboard viewer. Close its Pi and retry.",
+    );
+  await response.json();
+  const deadline = Date.now() + 5000;
+  while (true) {
+    const current = await metadata().catch(() => null);
+    if (
+      !current ||
+      current.saved_viewer !== true ||
+      current.research_id !== meta.research_id
+    )
+      return;
+    if (Date.now() >= deadline)
+      fail("The saved dashboard viewer did not close. Close its Pi and retry.");
+    await sleep(50);
+  }
+}
 /** The owner has already completed startup; verify its local API instance. */
 async function connectionFor(
   store: Store,
   researchId: string,
 ): Promise<Connection> {
   const research = store.getResearch(researchId);
-  if (!research.api_address || research.process_id !== process.pid)
-    fail("Research manager is not running in this Pi process");
+  if (
+    !research.api_address ||
+    (await researchOwnerState(research)) === "stopped"
+  )
+    fail("The research Supervisor is not running");
   localAddress(research.api_address);
   const response = await fetch(research.api_address + "/api/meta", {
     signal: AbortSignal.timeout(1500),
@@ -238,7 +298,7 @@ export async function startResearch(
   } = await checkTask(path);
   if (project.some((record) => record.owner !== "stopped"))
     fail(
-      "This Git project already has a running research; stop it in its owning Pi before starting another.",
+      "This Git project already has a running research. Attach to it and stop it before starting another.",
     );
   await assertBaselineUnchanged(task, baseline.commit);
   // Freeze Pi defaults separately from explicit role choices.
@@ -313,7 +373,8 @@ export async function startResearch(
     }
     for (const previous of project)
       await closeHistoryViewer(store.path, previous.research.research_id);
-    await ensureOwnedResearch(store.path, researchId);
+    await releaseHistoryViewerPort(store, store.getResearch(researchId));
+    await startSupervisor(store.path, researchId);
     return await connectionFor(store, researchId);
   } finally {
     store.close();
@@ -333,13 +394,63 @@ export async function loadResearch(researchId: string): Promise<Connection> {
     );
     for (const previous of project)
       await closeHistoryViewer(store.path, previous.research.research_id);
-    await ensureOwnedResearch(store.path, researchId, (ownerStore, mutation) =>
-      prepareResearchReload(ownerStore, researchId, mutation),
-    );
+    await releaseHistoryViewerPort(store, store.getResearch(researchId));
+    await startSupervisor(store.path, researchId, true);
     return await connectionFor(store, researchId);
   } finally {
     store.close();
   }
+}
+/** Attach never starts a Supervisor or a role. Any local Pi may control a live
+ * Supervisor; stopped research is opened as a saved, read-only viewer.
+ */
+export async function attachResearch(researchId: string): Promise<Connection> {
+  if (!/^[a-z0-9]{12}$/.test(researchId)) fail("Invalid research_id");
+  if (!existsSync(statePath()))
+    fail("No saved researches. Run /evoresearch start first.");
+  const store = new Store(statePath());
+  try {
+    const research = store.getResearch(researchId);
+    if ((await researchOwnerState(research)) !== "stopped")
+      return await connectionFor(store, researchId);
+    await reconcileStoppedResearch(store, researchId);
+  } finally {
+    store.close();
+  }
+  return openHistoryViewer(statePath(), researchId);
+}
+
+export async function stopResearch(
+  connection: Connection,
+): Promise<Connection> {
+  if (connection.readOnly) fail("This research is already stopped.");
+  const store = new Store(statePath());
+  const researchId = connection.research.research_id;
+  try {
+    const owner = store.getResearch(researchId);
+    try {
+      await command(connection, "stop");
+    } catch (error) {
+      if ((await researchOwnerState(owner)) !== "stopped") throw error;
+    }
+    const deadline = Date.now() + 20_000;
+    while ((await researchOwnerState(owner)) !== "stopped") {
+      if (Date.now() >= deadline)
+        fail(
+          "Research is still stopping. Attach again to inspect its state before starting another.",
+        );
+      await sleep(100);
+    }
+    const current = store.getResearch(researchId);
+    if (current.instance_id !== owner.instance_id)
+      fail(
+        "Another Supervisor started this research while it was stopping. Attach again to inspect it.",
+      );
+    await reconcileStoppedResearch(store, researchId);
+  } finally {
+    store.close();
+  }
+  return openHistoryViewer(statePath(), researchId);
 }
 export async function get<T>(connection: Connection, path: string): Promise<T> {
   localAddress(connection.address);

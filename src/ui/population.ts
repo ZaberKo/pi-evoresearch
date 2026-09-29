@@ -113,6 +113,12 @@ export function populationView(options: {
           paint("accent", "Assignment:"),
           workerDescription(worker),
           worker.assignment.content,
+          ...(worker.cancellation
+            ? [
+                "Cancellation requested by Researcher: " +
+                  worker.cancellation.reason,
+              ]
+            : []),
           ...(worker.last_error?.message
             ? ["Error: " + worker.last_error?.message]
             : []),

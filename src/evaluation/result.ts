@@ -156,6 +156,16 @@ export async function validateResult(
     researchTask(research),
     eligible.map((e) => ({ number: e.run_number, metrics: e.metrics! })),
   );
+  await validateCommittedRunLogs(worker, candidate.commit, runs);
+  return result;
+}
+
+/** Keep recorded log evidence when closing with results or abandoning a direction. */
+export async function validateCommittedRunLogs(
+  worker: Worker,
+  commit: string,
+  runs: Evaluation[],
+): Promise<void> {
   // Logs are framework-owned evidence, including successful older versions.
   // Inspect Git object types without loading potentially huge log contents or
   // comparing checkout bytes with LFS pointers / line-ending conversions.
@@ -170,7 +180,7 @@ export async function validateResult(
       type = await git(worker.worktree_path, [
         "cat-file",
         "-t",
-        candidate.commit + ":" + path,
+        commit + ":" + path,
       ]);
     } catch {
       // The actionable error below also covers a missing committed file.
@@ -182,7 +192,6 @@ export async function validateResult(
           " before complete_worker(). Preserve the runtime's execution.log for every successful run, including earlier versions; restore the original log instead of replacing it with a placeholder.",
       );
   }
-  return result;
 }
 
 export function parseResult(raw: string, task: TaskSpec): WorkerResult {

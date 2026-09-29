@@ -11,6 +11,10 @@ import { join } from "node:path";
 import {
   ModelRuntime,
   SessionManager,
+  initTheme,
+  CustomMessageComponent,
+  UserMessageComponent,
+  AssistantMessageComponent,
   type ToolDefinition,
   type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
@@ -20,6 +24,8 @@ import {
   fauxToolCall,
   Type,
 } from "@earendil-works/pi-ai";
+import type { TUI } from "@earendil-works/pi-tui";
+import { ConversationView } from "../src/ui/conversation.js";
 import { DEFAULT_CONFIG } from "../src/config/index.js";
 import {
   createResearchSession,
@@ -115,6 +121,94 @@ async function setup(options: {
   });
   return { handle, inbox, fake, errors };
 }
+
+it.each(["boundary", "idle"])(
+  "renders %s completion reports live exactly once, matching saved history",
+  async (mode) => {
+    initTheme("dark", false);
+    const pending = mode === "boundary" ? [result("A")] : [];
+    const { handle, inbox, fake, errors } = await setup({ pending });
+    const view = new ConversationView(
+      { requestRender() {} } as TUI,
+      handle.manager.getCwd(),
+    );
+    const snapshot = () =>
+      JSON.parse(JSON.stringify(handle.manager.getBranch()));
+    view.reset(snapshot());
+    const unsubscribe = handle.session.subscribe((event) => {
+      // Match the JSON transport used by the remote TUI.
+      view.event(JSON.parse(JSON.stringify(event)));
+    });
+    fake.setResponses([
+      fauxAssistantMessage("Finished current work."),
+      fauxAssistantMessage("Handled the Worker report."),
+    ]);
+    try {
+      await handle.session.prompt("Finish current work.");
+      if (mode === "idle") {
+        pending.push(result("A"));
+        await inbox.wakeWhenIdle(handle.session);
+      }
+      expect(errors).toEqual([]);
+      expect(fake.state.callCount).toBe(2);
+      for (const [kind, count] of [
+        [UserMessageComponent, 1],
+        [AssistantMessageComponent, 2],
+        [CustomMessageComponent, 2],
+      ] as const)
+        expect(
+          view.components.filter((item) => item instanceof kind),
+        ).toHaveLength(count);
+      const render = () =>
+        view.components.flatMap((item) => item.render(110)).join("\n");
+      const live = render();
+      expect(live).toContain("Full report for A");
+      view.reset(snapshot());
+      expect(render()).toBe(live);
+    } finally {
+      unsubscribe();
+      view.dispose();
+      await handle.dispose();
+    }
+  },
+);
+
+it("batches failed, abandoned and cancelled Workers at settlement alongside measured results", async () => {
+  const pending = [
+    result("measured"),
+    ...["worker_problem", "worker_abandoned", "worker_cancelled"].map(
+      (kind) => ({ ...result(kind), kind }),
+    ),
+  ];
+  const { handle, fake, errors } = await setup({ pending });
+  fake.setResponses([
+    fauxAssistantMessage("Finish current investigation."),
+    (context) => {
+      const text = JSON.stringify(context.messages);
+      for (const message of pending)
+        expect(text).toContain("Full report for " + message.worker_id);
+      return fauxAssistantMessage("Considered all four outcomes.");
+    },
+  ]);
+  try {
+    await handle.session.prompt("Investigate.");
+    expect(fake.state.callCount).toBe(2);
+    expect(errors).toEqual([]);
+    const batches = handle.manager
+      .getBranch()
+      .filter(
+        (entry) =>
+          entry.type === "custom_message" &&
+          entry.customType === "evoresearch-inbox",
+      );
+    expect(batches).toHaveLength(1);
+    expect([...inboxMessageIds(handle.manager)]).toEqual(
+      pending.map((message) => message.message_id),
+    );
+  } finally {
+    await handle.dispose();
+  }
+});
 
 it.each([undefined, "all"] as const)(
   "batches reports after ordinary queues drain, preserving Pi mode %s",

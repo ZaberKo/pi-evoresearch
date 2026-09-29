@@ -43,7 +43,13 @@ try {
     ),
     "package/dist/roles/agents/research-explorer.md",
     "package/dist/supervisor/main.js",
-    "package/dist/supervisor/embedded.js",
+    "package/dist/supervisor/detached.js",
+    "package/dist/supervisor/daemon.js",
+    "package/dist/process/spawn.js",
+    "package/dist/process/bootstrap.js",
+    "package/dist/runner/process-entry.js",
+    "package/dist/runner/process.js",
+    "package/dist/runner/process-session.js",
     "package/dist/supervisor/lifecycle.js",
     "package/dist/supervisor/project.js",
     "package/dist/supervisor/researcher-context.js",
@@ -67,6 +73,10 @@ try {
     );
   if (entries.includes("package/dist/roles/instructions/subagent.md"))
     throw new Error("Removed generic Subagent prompt leaked into the package");
+  if (
+    entries.some((path) => path.startsWith("package/dist/supervisor/embedded."))
+  )
+    throw new Error("Removed in-process Supervisor leaked into the package");
   if (
     entries.some((path) =>
       /^package\/(tmp|web|tests|src|examples|\.git)\//.test(path),
@@ -240,6 +250,19 @@ const store = new Store(join(process.cwd(), "probe.sqlite"));
 store.setSetting("package_probe", { ok: true });
 assert.deepEqual(store.setting("package_probe"), { ok: true });
 store.close();
+// The installed extension has no local Pi peers. Its child bootstrap must still
+// load the host's exact SDK, then report a normal role-level validation error.
+const { launchRoleProcess } = await load.import(new URL("./runner/process.js", entry).href);
+let rolePid;
+const child = await launchRoleProcess({
+  role: "researcher", dbPath: join(process.cwd(), "probe.sqlite"),
+  researchId: "missingfixture", token: "fixture", nonce: "fixture",
+}, {
+  directory: process.cwd(), signal: new AbortController().signal,
+  registered(pid) { rolePid = pid; },
+});
+assert.ok(rolePid && rolePid !== process.pid, "Packed role must have an independent PID");
+await assert.rejects(child.done, /Unknown research/);
 const { roleInstructions } = await load.import(new URL("./roles/prompts.js", entry).href);
 for (const role of ["researcher", "worker", "reviewer"])
   assert.ok(new RegExp("^# " + role + "$", "im").test(roleInstructions(role)), "Missing installed role prompt: " + role);

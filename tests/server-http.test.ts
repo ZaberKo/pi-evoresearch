@@ -1,4 +1,9 @@
-import { dashboardUrl, snapshot as clientSnapshot } from "../src/client.js";
+import {
+  dashboardUrl,
+  snapshot as clientSnapshot,
+  releaseHistoryViewerPort,
+} from "../src/client.js";
+import { fork, type ChildProcess } from "node:child_process";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { usageScopeType } from "../src/pi/usage.js";
 import {
@@ -236,6 +241,66 @@ describe("real local HTTP boundary", () => {
     const next = await startServer(f.store, f.service, { port });
     await next.close();
   });
+
+  it("reclaims a configured port from another frontend's saved viewer", async () => {
+    const f = await fixture();
+    const port = Number(new URL(f.server.address).port);
+    await f.server.close();
+    f.store.mutate(f.service.researchId, "test_stopped", (m) => {
+      m.research.config.effective.dashboard_port = port;
+      m.research.researcher_status = "stopped";
+    });
+    const child = fork(
+      resolve("tests/fixtures/history-viewer.mjs"),
+      [f.store.path, f.service.researchId],
+      { silent: true },
+    );
+    const opened = (process: ChildProcess) =>
+      new Promise<string>((resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(new Error("Saved viewer did not open")),
+          5000,
+        );
+        process.once("message", (message) => {
+          clearTimeout(timeout);
+          const result = message as { address?: string; error?: string };
+          if (result.address) resolve(result.address);
+          else reject(new Error(result.error));
+        });
+      });
+    try {
+      expect(await opened(child)).toBe(f.server.address);
+      await releaseHistoryViewerPort(f.store, f.service.research());
+      const next = await startServer(f.store, f.service);
+      try {
+        expect(next.address).toBe(f.server.address);
+        // A stopping/live Supervisor has no viewer-release capability.
+        expect(
+          (
+            await fetch(next.address + "/api/release-viewer", {
+              method: "POST",
+              headers: f.headers,
+            })
+          ).status,
+        ).toBe(403);
+        const reopening = opened(child);
+        child.send("open");
+        const fallback = await reopening;
+        expect(fallback).not.toBe(next.address);
+        expect((await fetch(fallback + "/api/meta")).status).toBe(200);
+      } finally {
+        await next.close();
+      }
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        const exited = new Promise<void>((resolve) =>
+          child.once("exit", () => resolve()),
+        );
+        child.kill("SIGTERM");
+        await exited;
+      }
+    }
+  }, 15000);
 
   it("serves saved conversations after stopping without starting a Supervisor or accepting commands", async () => {
     const f = await fixture();

@@ -15,12 +15,17 @@ export function sessionStatusLines(options: {
   mode: "input" | "browse" | "read only";
   following: boolean;
   session?: AgentSession;
+  live?: boolean;
+  isCompacting?: boolean;
   recordedModel: string | null;
   recordedDisplay?: SessionDisplay | null;
 }): string[] {
   const { theme, width, role, mode, following, session, recordedModel } =
     options;
-  const state = session?.isCompacting ? "compacting" : options.status;
+  const state =
+    (session?.isCompacting ?? options.isCompacting)
+      ? "compacting"
+      : options.status;
   const display = session ? sessionDisplay(session) : options.recordedDisplay;
   const model = display?.model_name ?? recordedModel ?? "model unavailable";
   const usage = display?.context_usage;
@@ -56,9 +61,7 @@ export function sessionStatusLines(options: {
   );
   const stateLabel = statusText(theme, state);
   const roleLabel = badge(theme, "◆ " + role);
-  if (
-    visibleWidth(join([roleLabel, modeLabel, followLabel])) > width
-  )
+  if (visibleWidth(join([roleLabel, modeLabel, followLabel])) > width)
     followLabel = theme.fg(
       following ? "accent" : "warning",
       following ? "↓ following" : "↑ history",
@@ -66,7 +69,9 @@ export function sessionStatusLines(options: {
   const follow = width >= 60 ? [followLabel] : [];
   const right = join([modeLabel, ...follow]);
   const saved =
-    !session && width >= 110 ? theme.fg("muted", "saved session") : "";
+    !session && !options.live && width >= 110
+      ? theme.fg("muted", "saved session")
+      : "";
   const first = fit(join([roleLabel, ...(saved ? [saved] : [])]), right);
   const percent = usage?.percent;
   const contextColor =
@@ -93,12 +98,13 @@ export function sessionStatusLines(options: {
         : width >= 55
           ? "context unavailable"
           : "ctx ?";
-  const queue = session?.pendingMessageCount
+  const pendingMessages = session?.pendingMessageCount;
+  const queue = pendingMessages
     ? theme.fg(
         "warning",
         width >= 100
-          ? `${session.pendingMessageCount} queued messages`
-          : `${session.pendingMessageCount} queued`,
+          ? `${pendingMessages} queued messages`
+          : `${pendingMessages} queued`,
       )
     : "";
   const speed = display?.response_speed;

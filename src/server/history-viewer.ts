@@ -55,10 +55,16 @@ export async function openHistoryViewer(
       const store = new Store(dbPath);
       try {
         const research = store.getResearch(researchId);
-        const server = await startServer(
-          store,
-          new ResearchService(store, researchId),
-          { readOnly: true },
+        const service = new ResearchService(store, researchId);
+        const options = {
+          readOnly: true,
+          onReleaseViewer: () => closeHistoryViewer(dbPath, researchId),
+        };
+        const server = await startServer(store, service, options).catch(
+          (error: NodeJS.ErrnoException) => {
+            if (error.code !== "EADDRINUSE") throw error;
+            return startServer(store, service, { ...options, port: 0 });
+          },
         );
         return {
           connection: {

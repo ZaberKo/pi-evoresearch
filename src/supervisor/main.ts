@@ -26,6 +26,7 @@ import {
   type SessionRef,
   type Review,
   type Evaluation,
+  type Worker,
 } from "../protocol/index.js";
 import { LLMScheduler } from "../llm/index.js";
 import {
@@ -33,10 +34,13 @@ import {
   assertClosedBranch,
   completeLaunchSnapshot,
 } from "../pi/context.js";
-import { runRole, type RunnerOptions } from "../runner/main.js";
+import type { RunnerOptions } from "../runner/main.js";
+import { launchRoleProcess } from "../runner/process.js";
+import type { RemoteSession } from "../runner/process-session.js";
 import type { ResearchSession } from "../pi/session.js";
 import {
   finishResearchRun,
+  researchOwnerState,
   reconcileStoppedResearch,
   supervisorRunKey,
   type SupervisorRun,
@@ -45,7 +49,7 @@ import {
   researcherContextKey,
   type ResearcherContext,
 } from "./researcher-context.js";
-import { ProcessGuard } from "../resources/process-guard.js";
+import type { ProcessGuard } from "../resources/process-guard.js";
 
 export interface Runtime {
   role: Role;
@@ -57,6 +61,8 @@ export interface Runtime {
   pid: number | null;
   start: string | null;
   launched_at: number;
+  guard_pid?: number;
+  guard_start?: string | null;
   done?: boolean;
   error?: string;
   session?: SessionRef;
@@ -75,6 +81,7 @@ interface LiveRole {
   controller: AbortController;
   promise: Promise<void>;
   session?: ResearchSession;
+  remote?: RemoteSession;
 }
 export class Supervisor {
   readonly service: ResearchService;
@@ -85,11 +92,12 @@ export class Supervisor {
   private roles = new Map<string, LiveRole>();
   private retired = false;
   private guard?: ProcessGuard;
+  private workerOperations = new Map<string, number>();
   private stopDeadline = Infinity;
   private stopReason: "normal_exit" | "user_stop" = "normal_exit";
   private guardClosing?: Promise<void>;
   private guardClosed = false;
-  /** Handles are local references, never JSONL copies or remote UI proxies. */
+  /** Native handles are used only by the injected test runner. */
   getSession(target = "researcher"): ResearchSession | undefined {
     return [...this.roles.values()].find((role) => {
       if (role.target === target) return true;
@@ -99,6 +107,16 @@ export class Supervisor {
         target === "reviewer:" + runtime.worker_id
       );
     })?.session;
+  }
+  getRemoteSession(target = "researcher"): RemoteSession | undefined {
+    return [...this.roles.values()].find((role) => {
+      if (role.target === target) return true;
+      const runtime = this.runtime(role.target);
+      return (
+        runtime?.role === "reviewer" &&
+        target === "reviewer:" + runtime.worker_id
+      );
+    })?.remote;
   }
   stop(timeoutMs = 5000, reason?: "normal_exit" | "user_stop"): void {
     if (reason === "normal_exit" || (!this.closing && reason))
@@ -110,7 +128,7 @@ export class Supervisor {
         new Error(
           this.stopReason === "user_stop"
             ? "Research stopped by user."
-            : "Owning Pi runtime is shutting down.",
+            : "Research Supervisor is shutting down.",
         ),
       );
     if (!this.guardClosing && this.guard)
@@ -216,18 +234,15 @@ export class Supervisor {
     const live: LiveRole = { target, controller, promise: Promise.resolve() };
     this.roles.set(runtime.nonce, live);
     this.save(target, runtime);
-    const identity = await processIdentity(process.pid);
-    if (this.closing) {
-      this.roles.delete(runtime.nonce);
-      this.requireOpen();
+    if (this.options.runRole) {
+      runtime.pid = process.pid;
+      runtime.start = await processIdentity(process.pid);
+      this.save(target, runtime);
     }
-    runtime.pid = process.pid;
-    runtime.start = identity;
-    this.save(target, runtime);
     live.promise = Promise.resolve()
-      .then(() => {
+      .then(async () => {
         if (controller.signal.aborted) return;
-        return (this.options.runRole ?? runRole)({
+        const options = {
           role,
           researchId: this.researchId,
           dbPath: this.store.path,
@@ -236,18 +251,51 @@ export class Supervisor {
           nonce: runtime.nonce,
           token,
           agentDir: dirname(dirname(this.store.path)),
+        };
+        if (this.options.runRole)
+          return this.options.runRole({
+            ...options,
+            signal: controller.signal,
+            shellGuard: this.guard ?? this.options.shellGuard,
+            onSession: (session) => {
+              live.session = session;
+            },
+          });
+        const launched = await launchRoleProcess(options, {
+          directory: this.service.research().directory,
+          cwd:
+            role === "researcher"
+              ? this.service.research().directory
+              : this.store.worker(this.researchId, workerId!).worktree_path,
           signal: controller.signal,
-          shellGuard: this.guard ?? this.options.shellGuard,
-          onSession: (session) => {
-            live.session = session;
+          guardRegistered: (pid, identity) => {
+            const current = this.runtime(target);
+            if (current?.nonce === runtime.nonce)
+              this.save(target, {
+                ...current,
+                guard_pid: pid,
+                guard_start: identity,
+              });
+          },
+          registered: (pid, identity) => {
+            runtime.pid = pid;
+            runtime.start = identity;
+            this.save(target, runtime);
           },
         });
+        live.remote = launched.session;
+        await launched.done;
       })
       .catch(async (error) => {
         if (this.retired || this.closing) return;
         const current = this.runtime(target);
         if (!current || current.nonce !== runtime.nonce || current.done) return;
         const message = errorMessage(error);
+        if (
+          workerId &&
+          this.store.worker(this.researchId, workerId).status === "cancelling"
+        )
+          return;
         if (role === "reviewer") await this.endReview(target, current, message);
         else {
           this.save(target, { ...current, done: true, error: message });
@@ -574,6 +622,27 @@ export class Supervisor {
     method: string,
     a: any,
   ): Promise<unknown> {
+    const workerId = a?.actor?.worker_id;
+    if (typeof workerId === "string")
+      this.workerOperations.set(
+        workerId,
+        (this.workerOperations.get(workerId) ?? 0) + 1,
+      );
+    try {
+      return await this.dispatchOperation(requestId, method, a);
+    } finally {
+      if (typeof workerId === "string") {
+        const remaining = this.workerOperations.get(workerId)! - 1;
+        if (remaining) this.workerOperations.set(workerId, remaining);
+        else this.workerOperations.delete(workerId);
+      }
+    }
+  }
+  private async dispatchOperation(
+    requestId: string,
+    method: string,
+    a: any,
+  ): Promise<unknown> {
     if (
       ["launch", "request_review", "begin_evaluation", "refresh"].includes(
         method,
@@ -590,6 +659,18 @@ export class Supervisor {
       ["review_result", "close_worker", "failed", "session"].includes(method),
     );
     const workerId = actor.worker_id;
+    if (
+      workerId &&
+      this.store.worker(this.researchId, workerId).status === "cancelling" &&
+      ![
+        "session",
+        "failed",
+        "finish_evaluation",
+        "evaluation_process",
+        "cancel_evaluation_request",
+      ].includes(method)
+    )
+      fail("This Worker is being cancelled; no new work is accepted");
     switch (method) {
       case "register": {
         if (
@@ -604,7 +685,7 @@ export class Supervisor {
         // Identity lookup yields: revalidate the nonce after it completes.
         const currentBinding = this.forActor(actor);
         if (
-          a.pid !== process.pid ||
+          a.pid !== currentBinding.runtime.pid ||
           !this.roles.has(currentBinding.runtime.nonce)
         )
           fail("Session was not launched by this research manager");
@@ -656,6 +737,25 @@ export class Supervisor {
       case "session":
         await this.session(actor, a.session);
         return {};
+      case "stop_worker": {
+        this.requireOpen();
+        this.authorized(actor, "researcher");
+        if (typeof a.worker_id !== "string") fail("A Worker ID is required");
+        this.service.requestWorkerStop(a.worker_id, a.reason, requestId);
+        const worker = this.store.worker(this.researchId, a.worker_id);
+        if (worker.status === "cancelling") await this.cancelWorker(worker);
+        const current = this.store.worker(this.researchId, a.worker_id);
+        return {
+          worker_id: current.worker_id,
+          status: current.status,
+          message:
+            current.status === "cancelling"
+              ? "Cancellation requested. Capacity is released after shutdown is confirmed; a notification will follow."
+              : current.final_commit && current.status === "running"
+                ? "The Worker already recorded its report and is finishing; cancellation was not applied."
+                : "Current Worker status: " + current.status,
+        };
+      }
       case "launch":
         this.authorized(actor, "researcher");
         if (a.researcher_session_snapshot)
@@ -727,7 +827,7 @@ export class Supervisor {
             )
           )
             fail(
-              "Researcher ended before the launch tool results were saved. Restore the recorded Researcher session and finish the launch batch before requesting review.",
+              "Review cannot start because the assignment's launch context was not saved completely. Repeating this request cannot repair it; preserve your work and report this blocker when abandoning the assignment.",
               "incomplete_launch_snapshot",
             );
           return PENDING;
@@ -893,6 +993,7 @@ export class Supervisor {
           a.report as string,
           a.session,
           requestId,
+          a.status,
         );
       case "close_worker": {
         this.authorized(actor, "worker");
@@ -916,6 +1017,11 @@ export class Supervisor {
         this.authorized(actor, "researcher");
         return this.service.acknowledge(a.message_ids, actor, requestId);
       case "failed": {
+        if (
+          workerId &&
+          this.store.worker(this.researchId, workerId).status === "cancelling"
+        )
+          return {};
         // A repeated failure during cleanup must not cancel an accepted retry.
         if (binding.runtime.done) return {};
         const error = String(a.error ?? "Agent failed");
@@ -932,6 +1038,7 @@ export class Supervisor {
             "failed",
             "worker",
             "run",
+            typeof a.last_response === "string" ? a.last_response : undefined,
           );
         else await this.endReview(binding.target, binding.runtime, error);
         this.save(binding.target, {
@@ -988,6 +1095,75 @@ export class Supervisor {
           this.stop();
         });
     }
+  }
+  private async cancelWorker(worker: Worker): Promise<void> {
+    const owned = this.runtimes().filter(
+      ({ runtime }) => runtime.worker_id === worker.worker_id,
+    );
+    const live = owned.flatMap(({ runtime }) => {
+      const role = this.roles.get(runtime.nonce);
+      return role ? [role] : [];
+    });
+    for (const role of live)
+      role.controller.abort(
+        new Error(
+          "Worker cancelled by the Researcher: " + worker.cancellation!.reason,
+        ),
+      );
+    // Each role's guard drains its own commands/helpers. Keep the slot until
+    // role writers have exited and any formal execution is confirmed gone.
+    if (live.length || this.workerOperations.has(worker.worker_id)) return;
+    for (const { runtime } of owned)
+      if (
+        runtime.guard_pid &&
+        (await researchOwnerState({
+          process_id: runtime.guard_pid,
+          process_start_identity: runtime.guard_start ?? null,
+        })) !== "stopped"
+      )
+        return;
+    const executions = await this.service.reconcileExecutions(worker.worker_id);
+    if (
+      this.closing ||
+      this.workerOperations.has(worker.worker_id) ||
+      executions.some((item) => item.state !== "exited")
+    )
+      return;
+    if (
+      this.store.worker(this.researchId, worker.worker_id).status !==
+      "cancelling"
+    )
+      return;
+    for (const review of this.store.reviews(
+      this.researchId,
+      worker.worker_id,
+    )) {
+      if (review.status !== "running") continue;
+      this.store.mutate(this.researchId, "review_interrupted", (m) => {
+        this.store.saveReview(m, {
+          ...review,
+          status: "interrupted",
+          finished_at: Date.now(),
+          last_error: {
+            source: "supervisor",
+            operation: "cancel_worker",
+            occurred_at: new Date().toISOString(),
+            message: worker.cancellation!.reason,
+          },
+        });
+      });
+    }
+    for (const { target, runtime } of owned) {
+      this.save(target, { ...runtime, done: true });
+      if (runtime.role === "reviewer" && runtime.request_id)
+        this.store.finish(
+          runtime.request_id,
+          null,
+          "Worker cancelled by the Researcher",
+          "request_cancelled",
+        );
+    }
+    this.service.finishWorkerStop(worker.worker_id);
   }
   private async schedule() {
     if (this.closing) return;
@@ -1047,8 +1223,14 @@ export class Supervisor {
       !["failed", "stopped"].includes(this.service.research().researcher_status)
     )
       await this.launch("researcher");
+    for (const worker of this.store.workers(this.researchId))
+      if (worker.status === "cancelling") await this.cancelWorker(worker);
     for (const item of this.runtimes().filter(
-      (item) => item.runtime.role === "reviewer" && !item.runtime.done,
+      (item) =>
+        item.runtime.role === "reviewer" &&
+        !item.runtime.done &&
+        this.store.worker(this.researchId, item.runtime.worker_id!).status !==
+          "cancelling",
     )) {
       if (!(await this.alive(item.runtime)))
         await this.endReview(
@@ -1058,13 +1240,15 @@ export class Supervisor {
         );
     }
     for (let worker of this.store.workers(this.researchId)) {
-      if (TERMINAL_WORKERS.has(worker.status)) continue;
+      if (TERMINAL_WORKERS.has(worker.status) || worker.status === "cancelling")
+        continue;
       const runtime = this.runtime(worker.worker_id);
       if (runtime && !runtime.done && (await this.alive(runtime))) {
         continue;
       }
       worker = this.store.worker(this.researchId, worker.worker_id);
-      if (TERMINAL_WORKERS.has(worker.status)) continue;
+      if (TERMINAL_WORKERS.has(worker.status) || worker.status === "cancelling")
+        continue;
       if (worker.status === "queued") {
         try {
           await createWorktree(researchTask(research), worker);
@@ -1084,6 +1268,11 @@ export class Supervisor {
               await atomicWrite(assignment, worker.assignment.content);
             else throw error;
           }
+          if (
+            this.store.worker(this.researchId, worker.worker_id).status !==
+            "queued"
+          )
+            continue;
           this.service.updateWorker(worker.worker_id, {
             status: "running",
           });
@@ -1160,10 +1349,9 @@ export class Supervisor {
         m.research.instance_id !== observed.instance_id
       )
         fail(
-          "Another Pi instance claimed this research; run /evoresearch start again",
+          "Another Supervisor claimed this research; run /evoresearch start again",
         );
-      if (occupied)
-        fail("This research is already owned by a live Pi instance");
+      if (occupied) fail("This research is already owned by a live Supervisor");
       if (this.closing) fail("Research manager was closed before startup");
       claimProject();
       this.options.prepare?.(m);
@@ -1181,7 +1369,7 @@ export class Supervisor {
     });
     let server: Awaited<ReturnType<typeof startServer>> | undefined;
     try {
-      this.guard = this.options.shellGuard ?? new ProcessGuard();
+      this.guard = this.options.shellGuard;
       this.requireOpen();
       await this.service.reconcileExecutions();
       this.requireOpen();
@@ -1189,7 +1377,10 @@ export class Supervisor {
       this.requireOpen();
       server = await startServer(this.store, this.service, {
         devOrigin: process.env.EVORESEARCH_DEV_ORIGIN,
+        onStop: () => this.stop(5000, "user_stop"),
+        isStopping: () => this.closing,
         getSession: (target) => this.getSession(target)?.session,
+        getRemoteSession: (target) => this.getRemoteSession(target),
         getSessions: () =>
           [...this.roles.values()].flatMap((role) =>
             role.session ? [role.session.session] : [],
@@ -1200,7 +1391,7 @@ export class Supervisor {
         m.research.api_address = server!.address;
         return {};
       });
-      // A previous owner cannot leave a live in-process Bash caller behind.
+      // Recovery waits for the previous role processes to exit.
       // Preserve old requests for inspection, but never execute their commands
       // after recovery. Existing admitted executions are reconciled separately.
       for (const item of this.store.pending(this.researchId, "supervisor")) {
@@ -1208,7 +1399,7 @@ export class Supervisor {
           this.store.finish(
             item.id,
             null,
-            "The owning Pi session ended while this experiment was waiting. Inspect the preserved Worker session before retrying.",
+            "The previous Supervisor ended while this experiment was waiting. Inspect the preserved Worker session before retrying.",
             "request_cancelled",
           );
       }
@@ -1251,7 +1442,9 @@ export class Supervisor {
           (this.roles.size ||
             this.inflight.size ||
             (this.guardClosing && !this.guardClosed)) &&
-          (this.stopReason === "user_stop" || Date.now() < this.stopDeadline)
+          ((!this.options.runRole && this.roles.size > 0) ||
+            this.stopReason === "user_stop" ||
+            Date.now() < this.stopDeadline)
         ) {
           this.pump();
           await sleep(10);
