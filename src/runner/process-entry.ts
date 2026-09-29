@@ -21,6 +21,7 @@ export type RoleProcessOptions = Pick<
   | "token"
   | "nonce"
   | "agentDir"
+  | "reviewerContext"
 >;
 
 /** One native Pi session and its plugins per operating-system process. */
@@ -117,6 +118,9 @@ export async function runChild(payload: unknown): Promise<void> {
       ...options,
       signal: controller.signal,
       shellGuard: guard,
+      onReviewerContext(context) {
+        send({ type: "reviewer_context", context });
+      },
       onSession(value) {
         flushPartial();
         unsubscribe?.();

@@ -54,7 +54,7 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 
 父 Worker 必须完成并有最终会话；程序检查其分支当前内容仍与完成结果一致，才固定新 Worker 的 `parent_commit`。暂停、预算或容量限制、无效父代、父代证据变化都会返回具体错误。同一回复可包含多次派发；是否被接受逐项检查。
 
-同时保存派发会话的引用，供后续 Reviewer 继承；不会在 launch 时预先运行审查或摘要模型。来源边界见 [CONTEXT.md](CONTEXT.md#reviewer继承派发意图)。
+同时保存派发会话的引用，供后续 Reviewer 提取摘要及近期对话文字；不会在 launch 时预先运行审查或摘要模型。来源边界见 [CONTEXT.md](CONTEXT.md#reviewer继承派发意图)。
 
 ## refresh_researcher
 
@@ -72,7 +72,7 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 
 ## request_review
 
-唯一可选参数是 `reviewer_id`：省略、JSON `null` 或字符串 `"null"` 创建 Reviewer；传入本 Worker 的已有 Reviewer ID 则继续其会话。不能使用其他 Worker 的 Reviewer。
+唯一可选参数是 `reviewer_id`：省略、JSON `null` 或字符串 `"null"` 创建 Reviewer；传入本 Worker 的已有 Reviewer ID 则继续其会话。不能使用其他 Worker 的 Reviewer。新 Reviewer 使用独立会话，首次输入包含 XML 包裹的 Researcher 全部有效上下文摘要（包含近期对话）、另外附上的近期完整文字和当前任务；复用时只追加当前任务。不自动附带数据库中的既有审查反馈。
 
 ```json
 {"reviewer_id": null}

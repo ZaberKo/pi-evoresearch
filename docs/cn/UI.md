@@ -161,6 +161,7 @@ Agents 首页（TUI 和 Dashboard）显示 `Tokens 2.1M (cache hit 75.0%)`：
 - 总 tokens 累计 API 已报告的 input、output、cacheRead 和 cacheWrite，包含三个正式角色、历次 refresh、摘要请求及研究内的 Pi subagent；这不是当前上下文大小，也不是费用。
 - 缓存命中率为所有请求的 `cacheRead / (input + cacheRead + cacheWrite)`，按输入 token 加权；没有输入记录时显示 `—`。不估算流式过程中的未确认用量。
 - 数据来自原生 session；旧对话的继承副本及 subagent 工具返回里的重复用量不再计数。已停止的研究仍可从这些文件恢复统计，无独立 usage 文件或用量数据库表。
+- 会话文件缺失、损坏行被原生解析器跳过或末尾记录尚未写完时，已知用量仍显示，但标记为不完整。
 - 文件未生成或已被删除时显示 `partial records`，表示当前只是可读取记录的合计。固定事件序号的历史视图不提供这项累计值，避免把当前用量误显示为当时用量。外部 runner 未提供 Pi 原生用量记录的消耗不在统计范围内。
 
 ### 会话记录与中断状态

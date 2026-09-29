@@ -8,6 +8,7 @@ import {
   type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import type { SessionDisplay } from "../protocol/index.js";
+import { sessionBranch } from "./context-entries.js";
 
 const modelEntryType = "evoresearch.session_display";
 const timingEntryType = "evoresearch.response_timing";
@@ -118,19 +119,8 @@ export function recordedSessionDisplay(
   entries: SessionEntry[],
   leafId?: string | null,
 ): SessionDisplay | null {
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
-  let entry = byId.get(
-    leafId === undefined ? (entries.at(-1)?.id ?? "") : (leafId ?? ""),
-  );
-  const branch: SessionEntry[] = [];
-  const seen = new Set<string>();
-  while (entry && !seen.has(entry.id)) {
-    seen.add(entry.id);
-    branch.push(entry);
-    entry = entry.parentId ? byId.get(entry.parentId) : undefined;
-  }
+  const branch = sessionBranch(entries, leafId);
   if (!branch.length) return null;
-  branch.reverse();
   const projection = buildSessionProjection(branch, branch.at(-1)!.id);
   const model = projection.model
     ? `${projection.model.provider}/${projection.model.modelId}`

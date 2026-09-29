@@ -1,3 +1,4 @@
+import type { ReviewerBackground } from "../pi/context.js";
 import { mkdir, open } from "node:fs/promises";
 import { join } from "node:path";
 import { spawnRuntimeProcess } from "../process/spawn.js";
@@ -16,6 +17,7 @@ export async function launchRoleProcess(
     cwd?: string;
     signal: AbortSignal;
     registered(pid: number, identity: string): void;
+    onReviewerContext?(context: ReviewerBackground): void;
     guardRegistered?(pid: number, identity: string | null): void;
   },
 ): Promise<{ session: RemoteSession; done: Promise<void> }> {
@@ -73,6 +75,8 @@ export async function launchRoleProcess(
         } else if (message.type === "role_complete") {
           completed = true;
           reportedError = message.error;
+        } else if (message.type === "reviewer_context") {
+          lifecycle.onReviewerContext?.(message.context);
         } else session.receive(message);
       },
     );

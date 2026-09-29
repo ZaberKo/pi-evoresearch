@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -139,3 +139,15 @@ it("includes Pi native compaction usage and flags missing helper records", async
       .incomplete,
   ).toBe(true);
 });
+
+it.each(["{damaged}\n", '{"type":"usage"'])(
+  "marks skipped or partial records as incomplete while preserving known usage (%s)",
+  async (suffix) => {
+    const session = manager();
+    reply(session);
+    appendFileSync(session.getSessionFile()!, suffix);
+    expect(
+      await new ResearchUsageReader().read([session.getSessionFile()!]),
+    ).toMatchObject({ total_tokens: 37, incomplete: true });
+  },
+);

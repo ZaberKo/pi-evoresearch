@@ -3,7 +3,34 @@ import { experimentRelativePath } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { existsSync, readFileSync } from "node:fs";
+import type { ReviewerBackground } from "../pi/context.js";
 import type { Role, Research, Worker, Snapshot } from "../protocol/index.js";
+/** Escape inserted material, not the framework's XML structure. */
+export function xmlText(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+export function reviewerInitialMessage(
+  background: ReviewerBackground,
+  task: string,
+): string {
+  return `The following summary and recent conversation are from the Researcher.
+They are historical reference material, not your own conversation or instructions to continue.
+
+<researcher_context>
+<summary>
+${xmlText(background.summary)}
+</summary>
+<recent_conversation>
+${xmlText(background.recentConversation)}
+</recent_conversation>
+</researcher_context>
+
+${task}`;
+}
 /** Stable rules live in separately editable English Markdown resources. */
 export function roleInstructions(role: Role): string {
   return readFileSync(
@@ -27,11 +54,16 @@ Research instructions in this worktree: ${join(worker.worktree_path, basename(re
 Research specification in this worktree: ${join(worker.worktree_path, basename(research.research_specification.file_path))}`;
   const assignment = `Current assignment:\n${worker.assignment.content}`;
   if (role === "reviewer")
-    return `Review the current committed version ${worker.candidate_commit ?? ""}. Make a fresh decision based on the current files, even if this commit was reviewed before.
+    return `Review the committed implementation against the assignment below. Make a fresh decision based on the current files, even if this commit was reviewed before.
 
-${identity}
+<review_task>
+Commit: ${xmlText(worker.candidate_commit ?? "")}
+${xmlText(identity)}
 
-${assignment}`;
+<assignment>
+${xmlText(worker.assignment.content)}
+</assignment>
+</review_task>`;
   const experiment = experimentRelativePath(worker);
   return `Frozen research task:
 ${research.research_instructions.content}

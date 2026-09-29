@@ -1,3 +1,4 @@
+import type { ReviewerBackground } from "../pi/context.js";
 import { projectClaim } from "./project.js";
 import { researchError } from "../research-error.js";
 import { researchTask } from "../task/index.js";
@@ -86,6 +87,7 @@ interface LiveRole {
 export class Supervisor {
   readonly service: ResearchService;
   private closing = false;
+  private reviewerContexts = new Map<string, ReviewerBackground>();
   private inflight = new Set<string>();
   private completedLaunchSnapshots = new Set<string>();
   private admittingEvaluation = false;
@@ -122,6 +124,7 @@ export class Supervisor {
     if (reason === "normal_exit" || (!this.closing && reason))
       this.stopReason = reason;
     this.closing = true;
+    this.reviewerContexts.clear();
     this.stopDeadline = Math.min(this.stopDeadline, Date.now() + timeoutMs);
     for (const role of this.roles.values())
       role.controller.abort(
@@ -251,10 +254,26 @@ export class Supervisor {
           nonce: runtime.nonce,
           token,
           agentDir: dirname(dirname(this.store.path)),
+          reviewerContext:
+            role === "reviewer"
+              ? this.reviewerContexts.get(workerId!)
+              : undefined,
+        };
+        const onReviewerContext = (context: ReviewerBackground) => {
+          if (
+            role === "reviewer" &&
+            !this.closing &&
+            !this.retired &&
+            !TERMINAL_WORKERS.has(
+              this.store.worker(this.researchId, workerId!).status,
+            )
+          )
+            this.reviewerContexts.set(workerId!, context);
         };
         if (this.options.runRole)
           return this.options.runRole({
             ...options,
+            onReviewerContext,
             signal: controller.signal,
             shellGuard: this.guard ?? this.options.shellGuard,
             onSession: (session) => {
@@ -262,6 +281,7 @@ export class Supervisor {
             },
           });
         const launched = await launchRoleProcess(options, {
+          onReviewerContext,
           directory: this.service.research().directory,
           cwd:
             role === "researcher"
@@ -321,6 +341,7 @@ export class Supervisor {
       })
       .finally(() => {
         this.roles.delete(runtime.nonce);
+        if (role === "worker") this.reviewerContexts.delete(workerId!);
       });
     // Catch storage/reporting failures as well: one role must not crash the host.
     void live.promise.catch(() => {});

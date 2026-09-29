@@ -116,7 +116,7 @@ it("records extension startup, turn and shutdown diagnostics in each native sess
           console.debug("diagnostic:%s:dispose", role);
           dispose();
         };
-        await handle.session.prompt("Begin");
+        await handle.promptWhenReady("Begin");
         await handle.dispose();
         const restored = SessionManager.open(handle.manager.getSessionFile()!);
         const diagnostics = restored

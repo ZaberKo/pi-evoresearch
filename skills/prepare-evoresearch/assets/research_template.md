@@ -56,13 +56,13 @@ Name the prepared evaluation API, where it lives and how to call it, the fixed c
 
 Give the full-evaluation command with its output-directory argument shown as the Worker's run directory (for example `--output-dir evo-<worker-id>/run-<n>/`), and the cheaper verification command Workers may use to check the interface before a formal run.
 
-### Outputs
-
-Name the evidence the command writes beside `metrics.json` (logs, checkpoints, raw samples) and anything Workers should inspect after a run.
-
 ### Inputs and environment
 
 Record the fixed inputs (paths and how a fresh worktree obtains them), dependency setup, activation commands and environment variables the experiment needs, as ordinary shell instructions the Worker runs before implementation. Omit this subsection when nothing is needed.
+
+### Outputs
+
+Name the evidence the command writes beside `metrics.json` (logs, checkpoints, raw samples) and anything Workers should inspect after a run.
 
 ### Resources and coordination
 

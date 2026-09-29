@@ -1,8 +1,7 @@
 import {
   reference,
   completeLaunchSnapshot,
-  openFixedBranch,
-  initializeInheritedContext,
+  prepareReviewerBackground,
 } from "../src/pi/context.js";
 import { AssistantActivity } from "../src/delegation/activity.js";
 import { recordedSessionDisplay } from "../src/pi/session-display.js";
@@ -46,7 +45,10 @@ it("persists the settled session after stop cancels ordinary runner RPCs", async
   mkdirSync(agentDir);
   const store = new Store(join(agentDir, "evoresearch", "state.sqlite"));
   const config = mergeConfig();
-  config.effective.roles.researcher = { model: "faux/test", thinkingLevel: "off" };
+  config.effective.roles.researcher = {
+    model: "faux/test",
+    thinkingLevel: "off",
+  };
   const research: Research = {
     ...researchFixtureDocuments({ repo: root }),
     research_id: "abcdefghijkl",
@@ -176,7 +178,12 @@ it("persists the settled session after stop cancels ordinary runner RPCs", async
     expect(saved.at(-1)?.branch_hash).toBe(
       reference(handle!.manager).branch_hash,
     );
-    expect(recordedSessionDisplay(handle!.manager.getEntries(), saved.at(-1)?.leaf_id)).toMatchObject({
+    expect(
+      recordedSessionDisplay(
+        handle!.manager.getEntries(),
+        saved.at(-1)?.leaf_id,
+      ),
+    ).toMatchObject({
       model: "faux/test",
       thinking_level: "off",
       context_usage: { contextWindow: 64000 },
@@ -251,16 +258,16 @@ describe("native role lifecycle boundaries", () => {
       dirname(launch.file_path),
     )!;
     expect(snapshot.leaf_id).toBe(last);
-    const child = openFixedBranch(snapshot, root, join(root, "reviewer"));
-    await initializeInheritedContext({
-      manager: child,
-      role: "reviewer",
-      initialPrompt: "REVIEW_ONLY",
+    const child = SessionManager.create(root, join(root, "reviewer"));
+    const background = await prepareReviewerBackground({
+      source: snapshot,
+      cwd: root,
+      sessionDir: join(root, "reviewer"),
       summarize: async () => "Older research summary",
       summaryTokens: 100,
       keepRecentTokens: 1,
     });
-    const context = JSON.stringify(child.buildSessionContext().messages);
+    const context = JSON.stringify(background);
     expect(context).toContain("launch_worker");
     expect(context).toContain("RESEARCHER_DISPATCH_REASON");
     expect(context).toContain("accepted");

@@ -28,7 +28,8 @@ import {
 } from "@earendil-works/pi-ai";
 import {
   openFixedBranch,
-  initializeInheritedContext,
+  initializeWorkerContext,
+  prepareReviewerBackground,
   initializeRefreshedContext,
   type SummaryRequest,
   reference,
@@ -108,13 +109,11 @@ describe("Pi native context probes", () => {
     mkdirSync(childDir);
     const child = openFixedBranch(fixed, join(root, "worktree"), childDir);
     expect(child.getSessionId()).not.toBe(parent.getSessionId());
-    await initializeInheritedContext({
+    await initializeWorkerContext({
       manager: child,
-      role: "worker",
       initialPrompt: "Implement new assignment",
       summarize: async () => "Parent code findings",
       summaryTokens: 512,
-      keepRecentTokens: 64,
       facts: "worker=abc metric=0.123456789",
     });
     const disk = readFileSync(child.getSessionFile()!, "utf8");
@@ -134,23 +133,193 @@ describe("Pi native context probes", () => {
       parent = source(root),
       out = join(root, "reviewer");
     mkdirSync(out);
-    const child = openFixedBranch(reference(parent), root, out);
-    await initializeInheritedContext({
-      manager: child,
-      role: "reviewer",
-      initialPrompt: "Check candidate deadbeef against assignment",
+    const child = SessionManager.create(root, out);
+    const background = await prepareReviewerBackground({
+      source: reference(parent),
+      cwd: root,
+      sessionDir: out,
       summarize: async () => "Earlier research summary",
       summaryTokens: 512,
       keepRecentTokens: 64,
     });
-    const prompt = JSON.stringify(child.buildSessionContext().messages);
-    expect(prompt).toContain("Recent decision retained verbatim");
-    expect(prompt).not.toContain("Check candidate deadbeef");
-    expect(prompt).toContain("Earlier research summary");
-    expect(readFileSync(child.getSessionFile()!, "utf8")).toContain(
+    expect(background.recentConversation).toContain(
+      "Recent decision retained verbatim",
+    );
+    expect(background.summary).toBe("Earlier research summary");
+    expect(child.buildSessionContext().messages).toEqual([]);
+    expect(JSON.stringify(child.getEntries())).not.toContain(
       "Initial research discussion",
     );
   });
+  it("sends fresh, cached and resumed Reviewers only their own system and tool state", async () => {
+    const root = directory(),
+      agentDir = join(root, "agent");
+    mkdirSync(agentDir);
+    const parent = source(root);
+    parent.appendMessage({
+      role: "system",
+      content: "RESEARCHER_SYSTEM_MUST_NOT_TRANSFER",
+      timestamp: Date.now(),
+      sections: {
+        addendum: "RESEARCHER_ROLE_MUST_NOT_TRANSFER",
+        cwd: "RESEARCHER_CWD",
+      },
+      toolsAdded: [
+        {
+          name: "launch_worker",
+          description: "Researcher-only",
+          parameters: { type: "object", properties: {} },
+        },
+      ],
+    });
+    const fixed = reference(parent);
+    const bytes = readFileSync(fixed.file_path, "utf8");
+    const requests: Parameters<typeof getCurrentSystemPrompt>[0][] = [];
+    const fake = fauxProvider({
+      provider: "faux",
+      models: [{ id: "test", contextWindow: 32768, maxTokens: 4096 }],
+      tokensPerSecond: Infinity,
+    });
+    fake.setResponses(
+      Array.from({ length: 3 }, () => (context) => {
+        requests.push(structuredClone(context.messages));
+        return fauxAssistantMessage("REVIEWER_OWN_FINDING");
+      }),
+    );
+    const runtime = await ModelRuntime.create({
+      modelsPath: null,
+      authPath: join(agentDir, "auth.json"),
+      refreshOnCreate: false,
+    });
+    runtime.registerNativeProvider(fake.provider);
+    const summarize = vi.fn(async () => "RESEARCHER_BACKGROUND_SUMMARY");
+    const roleConfig = structuredClone(config);
+    roleConfig.roles.reviewer.compaction = {
+      enabled: false,
+      keepRecentTokens: 64,
+    };
+    const saved: ReturnType<typeof reference>[] = [];
+    let cached: import("../src/pi/context.js").ReviewerBackground | undefined;
+    for (const mode of ["fresh", "cached", "resume"] as const) {
+      const task = `<review_task>CHECK_${mode}</review_task>`;
+      const handle = await createResearchSession({
+        role: "reviewer",
+        cwd: root,
+        configRoot: root,
+        agentDir,
+        config: roleConfig,
+        modelRuntime: runtime,
+        initialPrompt: task,
+        systemInstructions: roleInstructions("reviewer"),
+        researcherSessionSnapshot: fixed,
+        reviewerContext: cached,
+        onReviewerContext: (context) => {
+          cached = context;
+        },
+        sessionRef: mode === "resume" ? saved[1] : undefined,
+        summarize,
+        customTools: [
+          {
+            name: "review_probe",
+            label: "Probe",
+            description: "Reviewer probe",
+            parameters: Type.Object({}),
+            execute: async () => ({
+              content: [{ type: "text", text: "ok" }],
+              details: {},
+            }),
+          },
+        ],
+      });
+      try {
+        if (mode === "resume") expect(handle.initialPrompt).toBe(task);
+        else {
+          expect(handle.initialPrompt).toContain("<researcher_context>");
+          expect(handle.manager.buildSessionContext().messages).toEqual([]);
+          expect(
+            handle.manager.getEntries().some((e) => e.type === "compaction"),
+          ).toBe(false);
+        }
+        await handle.promptWhenReady(handle.initialPrompt);
+        saved.push(handle.sessionRef());
+      } finally {
+        await handle.dispose();
+      }
+    }
+    expect(summarize).toHaveBeenCalledTimes(1);
+    expect(requests).toHaveLength(3);
+    for (const messages of requests) {
+      expect(getCurrentSystemPrompt(messages)).toContain("# Reviewer");
+      expect(JSON.stringify(messages)).not.toContain(
+        "RESEARCHER_SYSTEM_MUST_NOT_TRANSFER",
+      );
+      expect(JSON.stringify(messages)).not.toContain(
+        "RESEARCHER_ROLE_MUST_NOT_TRANSFER",
+      );
+      expect(
+        getCurrentTools(messages).some((t) => t.name === "launch_worker"),
+      ).toBe(false);
+      expect(
+        getCurrentTools(messages).some((t) => t.name === "review_probe"),
+      ).toBe(true);
+      expect(messages.some((m) => m.role === "toolResult")).toBe(false);
+    }
+    expect(requests[0]!.filter((m) => m.role === "assistant")).toHaveLength(0);
+    expect(requests[1]!.filter((m) => m.role === "assistant")).toHaveLength(0);
+    expect(JSON.stringify(requests[2])).toContain("REVIEWER_OWN_FINDING");
+    expect(requests[2]!.filter((m) => m.role === "user")).toHaveLength(2);
+    expect(readFileSync(fixed.file_path, "utf8")).toBe(bytes);
+  });
+  it.each([false, true])(
+    "checks a fresh Reviewer's receiving model capacity (oversized task: %s)",
+    async (oversizedTask) => {
+      const root = directory(),
+        agentDir = join(root, "agent");
+      mkdirSync(agentDir);
+      const fixed = reference(source(root));
+      const fake = fauxProvider({
+        provider: "faux",
+        models: [{ id: "test", contextWindow: 16384, maxTokens: 2048 }],
+        tokensPerSecond: Infinity,
+      });
+      const runtime = await ModelRuntime.create({
+        modelsPath: null,
+        authPath: join(agentDir, "auth.json"),
+        refreshOnCreate: false,
+      });
+      runtime.registerNativeProvider(fake.provider);
+      const task = oversizedTask
+        ? "assignment ".repeat(20000)
+        : "<review_task>Commit A: Preserve this complete assignment.</review_task>";
+      const summarize = vi.fn(async () => "Condensed research constraints");
+      const cache = vi.fn();
+      const roleConfig = structuredClone(config);
+      roleConfig.roles.reviewer.compaction = { reserveTokens: 640 };
+      const creating = createResearchSession({
+        role: "reviewer",
+        cwd: root,
+        configRoot: root,
+        agentDir,
+        config: roleConfig,
+        modelRuntime: runtime,
+        initialPrompt: task,
+        researcherSessionSnapshot: fixed,
+        reviewerContext: {
+          summary: "Research goal",
+          recentConversation: "quoted researcher reasoning ".repeat(20000),
+        },
+        onReviewerContext: cache,
+        summarize,
+      });
+      await expect(creating).rejects.toThrow(
+        oversizedTask
+          ? "Shorten the assignment"
+          : "retained conversation and assignment were not truncated",
+      );
+      expect(summarize).not.toHaveBeenCalled();
+      expect(cache).not.toHaveBeenCalled();
+    },
+  );
   it("loads the actual SDK and enabled subagents package and runs a request through the provider decorator", async () => {
     const root = directory(),
       agentDir = join(root, "agent");
@@ -463,7 +632,7 @@ describe("Pi native context probes", () => {
     30000,
   );
 
-  it("Reviewer skips an empty summary interval and inherited compact boundaries stay valid", async () => {
+  it("Reviewer summarizes the full effective snapshot even when all dialogue is retained", async () => {
     const root = directory(),
       parent = source(root);
     const keep = parent
@@ -476,45 +645,56 @@ describe("Pi native context probes", () => {
       )!;
     parent.appendCompaction("PREVIOUS COMPACTED KNOWLEDGE", keep.id, 900);
     const out = join(root, "reviewer");
-    mkdirSync(out);
-    const child = openFixedBranch(reference(parent), root, out);
+    const child = SessionManager.create(root, out);
     let calls = 0;
-    await initializeInheritedContext({
-      manager: child,
-      role: "reviewer",
-      initialPrompt: "Review this candidate",
+    const background = await prepareReviewerBackground({
+      source: reference(parent),
+      cwd: root,
+      sessionDir: out,
       summarize: async (request) => {
         calls++;
         expect(request.conversation).toContain("PREVIOUS COMPACTED KNOWLEDGE");
+        expect(request.conversation).toContain("Recent important discussion");
+        expect(request.conversation).toContain(
+          "Recent decision retained verbatim",
+        );
+        expect(request.conversation).not.toContain(
+          "Initial research discussion",
+        );
         return "Merged inherited summary";
       },
       summaryTokens: 512,
       keepRecentTokens: 1000,
     });
     expect(calls).toBe(1);
-    const context = JSON.stringify(child.buildSessionContext().messages);
-    expect(context).toContain("Recent important discussion");
-    expect(context).not.toContain("Initial research discussion");
-    expect(context).toContain("Merged inherited summary");
-    const short = SessionManager.inMemory(root);
+    expect(background.recentConversation).toContain(
+      "Recent important discussion",
+    );
+    expect(JSON.stringify(background)).not.toContain(
+      "Initial research discussion",
+    );
+    expect(background.summary).toBe("Merged inherited summary");
+    const short = SessionManager.create(root, join(root, "short"));
     short.appendMessage({
       role: "user",
       content: "Only recent task",
       timestamp: Date.now(),
     });
-    await initializeInheritedContext({
-      manager: short,
-      role: "reviewer",
-      initialPrompt: "Check implementation",
-      summarize: async () => {
-        throw new Error("Should not request a summary for an empty interval");
+    short.appendMessage(fauxAssistantMessage("Recent reply"));
+    const recent = await prepareReviewerBackground({
+      source: reference(short),
+      cwd: root,
+      sessionDir: out,
+      summarize: async (request) => {
+        expect(request.conversation).toContain("Only recent task");
+        expect(request.conversation).toContain("Recent reply");
+        return "Summary of the entire short discussion";
       },
       summaryTokens: 512,
       keepRecentTokens: 1000,
     });
-    expect(JSON.stringify(short.buildSessionContext().messages)).toContain(
-      "Only recent task",
-    );
+    expect(recent.recentConversation).toContain("Only recent task");
+    expect(recent.summary).toBe("Summary of the entire short discussion");
   });
   it("a failing Researcher summary cancels compact without falling back to generic Pi memory", async () => {
     const root = directory(),
@@ -585,16 +765,14 @@ describe("Independent Pi recovery and inheritance regression review", () => {
     mkdirSync(out);
     const child = openFixedBranch(reference(parent), root, out);
     let input = "";
-    await initializeInheritedContext({
+    await initializeWorkerContext({
       manager: child,
-      role: "worker",
       initialPrompt: "Implement child assignment",
       summarize: async (request) => {
         input = request.conversation;
         return "Combined inheritance memory";
       },
       summaryTokens: 512,
-      keepRecentTokens: 64,
     });
     expect(input).toContain("ESSENTIAL PREVIOUS IMPLEMENTATION KNOWLEDGE");
     expect(input).toContain("Recent important discussion");
@@ -810,8 +988,12 @@ describe("Fresh Researcher context", () => {
       await handle.session.prompt(
         "Continue the current research using the saved evidence. ".repeat(10),
       );
-      expect(summaries).toHaveLength(1);
-      expect(summaries[0]).toContain(initialPrompt);
+      expect(summaries.length).toBeGreaterThan(1);
+      expect(
+        summaries
+          .filter((text) => text.includes("Earlier research evidence"))
+          .join(""),
+      ).toContain(initialPrompt);
       expect(
         handle.manager.getEntries().filter((e) => e.type === "compaction"),
       ).toHaveLength(1);
@@ -835,6 +1017,57 @@ describe("Fresh Researcher context", () => {
 });
 
 describe("Research memory failure diagnostics", () => {
+  it("does not count the replaced summary as retained dialogue during repeated compaction", async () => {
+    const root = directory(),
+      agentDir = join(root, "agent");
+    mkdirSync(agentDir);
+    const original = source(root);
+    original.appendCompaction(
+      "OLD LARGE SUMMARY ".repeat(2000),
+      original.getBranch()[0]!.id,
+      12000,
+    );
+    const fake = fauxProvider({
+      provider: "faux",
+      models: [{ id: "test", contextWindow: 8192, maxTokens: 2048 }],
+      tokensPerSecond: Infinity,
+    });
+    const runtime = await ModelRuntime.create({
+      modelsPath: null,
+      authPath: join(agentDir, "auth.json"),
+      refreshOnCreate: false,
+    });
+    runtime.registerNativeProvider(fake.provider);
+    const summaries: string[] = [];
+    const handle = await createResearchSession({
+      role: "researcher",
+      cwd: root,
+      configRoot: root,
+      agentDir,
+      config,
+      initialPrompt: "",
+      sessionRef: reference(original),
+      modelRuntime: runtime,
+      summarize: async (request) => {
+        summaries.push(request.conversation);
+        return "SMALL REPLACEMENT SUMMARY";
+      },
+    });
+    try {
+      await handle.compactWhenIdle();
+      const context = JSON.stringify(
+        handle.manager.buildSessionContext().messages,
+      );
+      expect(summaries.join("")).toContain("OLD LARGE SUMMARY");
+      expect(context).toContain("SMALL REPLACEMENT SUMMARY");
+      expect(context).toContain("Recent decision retained verbatim");
+      expect(context).not.toContain("OLD LARGE SUMMARY");
+      expect(fake.state.callCount).toBe(0);
+    } finally {
+      await handle.dispose();
+    }
+  });
+
   it("preserves the original session when protected facts cannot fit instead of truncating or using default compact", async () => {
     const root = directory(),
       agentDir = join(root, "agent");
@@ -1062,12 +1295,10 @@ describe("Researcher refresh summary", () => {
       return "Summary of corrected evidence";
     };
     const child = openFixedBranch(fixed, root, join(root, "worker"));
-    await initializeInheritedContext({
+    await initializeWorkerContext({
       manager: child,
-      role: "worker",
       initialPrompt: "Current assignment",
       summaryTokens: 100,
-      keepRecentTokens: 0,
       summarize,
     });
     const refreshed = SessionManager.create(root, join(root, "refreshed"));
@@ -1240,7 +1471,7 @@ describe("per-role native compaction configuration", () => {
       writeFileSync(join(agentDir, "settings.json"), globalText);
       writeFileSync(join(root, ".pi/settings.json"), projectText);
       const roleConfig = structuredClone(config);
-      const reserveTokens = { researcher: 640, worker: 960, reviewer: 1280 }[
+      const reserveTokens = { researcher: 640, worker: 960, reviewer: 12000 }[
         role
       ];
       roleConfig.roles[role].compaction = {
@@ -1250,7 +1481,7 @@ describe("per-role native compaction configuration", () => {
       roleConfig.roles.worker.inheritance_summary_tokens = 321;
       const fake = fauxProvider({
         provider: "faux",
-        models: [{ id: "test", contextWindow: 32768, maxTokens: 4096 }],
+        models: [{ id: "test", contextWindow: 32768, maxTokens: 16000 }],
         tokensPerSecond: Infinity,
       });
       const runtime = await ModelRuntime.create({
@@ -1296,9 +1527,10 @@ describe("per-role native compaction configuration", () => {
         expect(requests[0]!.maxTokens).toBe(
           role === "worker" ? 321 : Math.floor(reserveTokens * 0.8),
         );
-        const context = JSON.stringify(
-          handle.manager.buildSessionContext().messages,
-        );
+        const context =
+          role === "reviewer"
+            ? handle.initialPrompt
+            : JSON.stringify(handle.manager.buildSessionContext().messages);
         expect(context).toContain("Inherited findings");
         if (role === "reviewer")
           expect(context).toContain("Recent decision retained verbatim");

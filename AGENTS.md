@@ -1,5 +1,6 @@
 # Project instructions
 
+- Never modify or patch third-party code, including Pi, pi-subagents, or other plugins and dependencies. This includes dependency source edits, maintained patches, and runtime monkey-patching of third-party implementations. Do not propose such modifications as solutions. Implement changes within pi-evoresearch using supported third-party APIs and extension points; when those interfaces are insufficient, explain the limitation and discuss alternatives within this boundary.
 - Use the installed pnpm for JavaScript/TypeScript development: pnpm install, pnpm exec and pnpm dlx. Do not use npm or npx, or add another package-manager lockfile. The current local pnpm version is 12.5.1.
 - Keep tmp/ outside the package workspace and release contents. Its repositories are optional design references, not implementation requirements.
 - Design pi-evoresearch as a generic framework driven by a search-task Markdown file. Follow explicit user-defined edit scope and task rules; do not invent research objectives or constraints.

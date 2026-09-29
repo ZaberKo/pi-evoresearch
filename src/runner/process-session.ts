@@ -1,3 +1,4 @@
+import type { ReviewerBackground } from "../pi/context.js";
 import type { ChildProcess } from "node:child_process";
 import type {
   AgentSessionEvent,
@@ -30,6 +31,7 @@ export type RoleProcessRequest =
   | { type: "session_snapshot"; id: number }
   | { type: "role_abort"; reason: string };
 export type RoleProcessEvent =
+  | { type: "reviewer_context"; context: ReviewerBackground }
   | { type: "role_ready"; guard_pid: number; guard_start: string | null }
   | { type: "session_ready" }
   | { type: "session_closed" }

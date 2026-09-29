@@ -7,7 +7,10 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Store } from "../store/index.js";
 import { fail } from "../util.js";
-import { projectionContextEntries } from "../pi/context-entries.js";
+import {
+  projectionContextEntries,
+  sessionBranch,
+} from "../pi/context-entries.js";
 import { recordedSessionDisplay } from "../pi/session-display.js";
 
 export async function readSessionLog(
@@ -99,12 +102,13 @@ export async function readSessionLog(
     if (boundary < 0) fail("Recorded review session leaf is missing");
     entries.splice(boundary + 1);
   }
-  const prompt = entries.findLast(
+  const branch = sessionBranch(entries, ref?.leaf_id);
+  const prompt = branch.findLast(
     (entry) =>
       entry.type === "custom" &&
       entry.customType === "evoresearch.system_prompt",
   );
-  const projection = buildSessionProjection(entries, ref?.leaf_id);
+  const projection = buildSessionProjection(branch);
   const visible =
     options.view === "context" ? projectionContextEntries(projection) : entries;
   const before =

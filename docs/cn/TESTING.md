@@ -43,7 +43,9 @@ pnpm check:pack
 
 更多测试位于 `tests/` 和 `web/src/`。浏览器配置为 [playwright.config.ts](../../web/playwright.config.ts)。依赖版本以 package.json 和 pnpm 锁文件为准，升级 Pi/pi-subagents 后需重新验证其原生接口集成。
 
-`reviewer-context-cache.test.ts` 检查独立 Reviewer 复用初始化摘要、隔离旧审查内容、沿用首次保留边界、缓存损坏后的重建，以及摘要用量不重复计数。`integration.test.ts` 的 `cache=true` 场景通过真实角色进程验证同一 Worker 两次新建 Reviewer 时只调用一次初始化摘要模型；`reuse=true` 继续覆盖复用同一 Reviewer 的完整会话。
+`reviewer-background.test.ts` 检查固定派发边界、背景生成不复制 Researcher system、不修改源文件，以及来源损坏时拒绝生成，并验证长工具结果末尾完整保留、keepRecentTokens 只改变摘录范围、不改变覆盖完整快照的摘要输入。短对话即使全部作为近期摘录保留，也会生成整体摘要。`context-budget.test.ts` 检查超长历史分块摘要、取消、无法缩短时终止，以及 Reviewer 完整任务与近期背景超限时报错而不改写、没有额外固定余量。`reviewer-prompt.test.ts` 检查 Markdown、XML 闭合标签和 assignment 的引用边界；`pi-context.test.ts` 捕获首次、缓存命中和复用 Reviewer 的实际 provider 输入，确认只使用 Reviewer 自己的 system 与工具，历史派发只作为文字参考。`integration.test.ts` 的 `cache=true` 场景通过真实角色进程验证同一 Worker 两次新建 Reviewer 时只调用一次初始化摘要模型、首次输入正常持久化且不新增缓存元数据；`reuse=true` 继续覆盖复用同一 Reviewer 的完整会话。
+
+`session-branches.test.ts` 检查缺失位置、断裂祖先、重复 ID 与循环引用，不允许原生投影误回退到其他对话。`server-http.test.ts` 覆盖压缩和多分支历史中 system prompt 的归属；`pi-context.test.ts` 覆盖连续压缩时不重复计算旧摘要；`research-usage.test.ts` 覆盖损坏或未写完的 JSONL 记录不被当成完整用量。
 
 命令与解析边界回归包括：带引号、换行及末尾空格的仓库/worktree 路径，POSIX 文件名中的字面反斜杠，Git 非祖先与执行失败的区别，Bash stdin 传输中的多行文本和命令替换字符，异常 procfs 记录，非 ASCII 游标签名，以及 `/compact` 的空白分隔形式。
 

@@ -552,39 +552,48 @@ Write metrics.json into the output directory using primary and auxiliary objects
                 .map((line) => JSON.parse(line)),
             ),
           );
-          const compactions = histories.map((entries) =>
-            entries
-              .slice(
-                entries.findIndex(
-                  (e) => e.id === worker.researcher_session_snapshot!.leaf_id,
-                ) + 1,
-              )
-              .find((e) => e.type === "compaction"),
+          const inputs = histories.map(
+            (entries) =>
+              entries.find(
+                (e) => e.type === "message" && e.message.role === "user",
+              )?.message.content,
           );
-          expect(compactions[0]).toBeDefined();
-          expect(compactions[0]).not.toHaveProperty("details");
-          expect(compactions[1]).not.toHaveProperty("details");
+          // Both rounds inspect the same commit/assignment but have independent sessions.
+          expect(inputs[0]).toBeDefined();
+          expect(inputs[1]).toEqual(inputs[0]);
           for (const entries of histories) {
-            const own = entries.slice(
-              entries.findIndex(
+            expect(
+              entries.some(
+                (e) =>
+                  e.type === "custom" &&
+                  e.customType === "evoresearch.reviewer_context",
+              ),
+            ).toBe(false);
+            expect(
+              entries.some(
                 (e) => e.id === worker.researcher_session_snapshot!.leaf_id,
-              ) + 1,
+              ),
+            ).toBe(false);
+            expect(entries.filter((e) => e.type === "compaction")).toHaveLength(
+              0,
             );
             expect(
-              own.filter(
+              entries.filter(
                 (e) =>
                   e.type === "custom_message" &&
                   e.customType === "evoresearch-task",
               ),
             ).toHaveLength(0);
-            expect(
-              own.filter(
-                (e) => e.type === "message" && e.message.role === "user",
-              ),
-            ).toHaveLength(1);
+            const users = entries.filter(
+              (e) => e.type === "message" && e.message.role === "user",
+            );
+            expect(users).toHaveLength(1);
+            const input = JSON.stringify(users[0]);
+            expect(input).toContain("<researcher_context>");
+            expect(input).toContain("<review_task>");
+            expect(input).not.toContain("Earlier review feedback");
           }
-          expect(compactions[1]?.summary).toBe(compactions[0]?.summary);
-          // Count only this session's usage, excluding copied Researcher history.
+          // A cache hit does not bill the first Reviewer's summary again.
           const ownUsage = histories.map((entries) =>
             entries
               .slice(

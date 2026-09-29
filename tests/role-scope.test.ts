@@ -167,6 +167,14 @@ it.each(["prompt", "continuation"] as const)(
               modelRuntime: runtime,
             }),
           );
+          for (const method of [
+            "prompt",
+            "sendCustomMessage",
+            "compact",
+            "executeBash",
+            "abort",
+          ])
+            expect(Object.hasOwn(handle.session, method)).toBe(false);
           handles.push(handle);
           return { handle, fake, cwd, agentDir };
         }),
@@ -180,7 +188,7 @@ it.each(["prompt", "continuation"] as const)(
                 "Delegate the scoped inspection.",
                 "queue",
               )
-            : handle.session.sendCustomMessage(
+            : handle.sendCustomMessage(
                 {
                   customType: "test-external",
                   content: "Delegate the scoped inspection.",

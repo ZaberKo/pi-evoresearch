@@ -42,9 +42,8 @@ export class ResearchUsageReader {
           else {
             const text = await readFile(path, "utf8");
             // A live child may currently be appending a line. Count only complete entries.
-            const entries = parseSessionEntries(
-              text.slice(0, text.lastIndexOf("\n") + 1),
-            );
+            const complete = text.slice(0, text.lastIndexOf("\n") + 1);
+            const entries = parseSessionEntries(complete);
             const header = entries[0];
             if (header?.type !== "session")
               throw new Error("Missing native session header");
@@ -52,6 +51,12 @@ export class ResearchUsageReader {
               header.id,
               entries.filter((entry) => entry.type !== "session"),
             );
+            // Pi skips malformed JSONL lines. Keep the known subtotal, but do
+            // not claim complete accounting when records were skipped or torn.
+            result.usage.incomplete ||=
+              text.slice(complete.length).trim().length > 0 ||
+              entries.length !==
+                complete.split("\n").filter((line) => line.trim()).length;
             this.cache.set(path, { stamp, result });
           }
         }

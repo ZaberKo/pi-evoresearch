@@ -1,3 +1,9 @@
+import {
+  assertReviewerInputFits,
+  summarizeWithinWindow,
+  summaryInput,
+  textTokens,
+} from "./context-budget.js";
 import { withSessionConsole } from "./session-console.js";
 import { hasUsageScope, usageScopeType, helperSessionType } from "./usage.js";
 import { DEFAULT_CONFIG } from "../config/index.js";
@@ -17,6 +23,7 @@ import {
   sessionSettings,
 } from "./resources.js";
 import { researchInputGuard } from "./ui.js";
+import { reviewerInitialMessage } from "../roles/prompts.js";
 import { join, resolve } from "node:path";
 import {
   createAgentSessionFromServices,
@@ -42,9 +49,11 @@ import {
   reference,
   openFixedBranch,
   openRecordedSession,
-  initializeInheritedContext,
+  initializeWorkerContext,
+  prepareReviewerBackground,
   initializeRefreshedContext,
   researcherCompaction,
+  type ReviewerBackground,
   type FactsSource,
   type Summarize,
 } from "./context.js";
@@ -64,8 +73,9 @@ export interface ResearchSessionOptions {
   allowInterruptedSource?: boolean;
   reloadNotice?: string;
   researcherSessionSnapshot?: SessionRef | null;
-  /** Prior review sessions belonging to this Worker, newest first. */
-  reviewerContextSessions?: SessionRef[];
+  /** Volatile background from the owning Supervisor; never extracted from JSONL. */
+  reviewerContext?: ReviewerBackground;
+  onReviewerContext?: (context: ReviewerBackground) => void;
   customTools?: ToolDefinition[];
   providerGate?: (provider: Provider) => Provider;
   factsPrompt?: FactsSource;
@@ -89,6 +99,8 @@ function nativeSessionDir(cwd: string, agentDir: string): string {
   );
 }
 export interface ResearchSession extends CreateAgentSessionResult {
+  /** Complete first input; fresh Reviewers include their quoted Researcher background. */
+  initialPrompt: string;
   manager: SessionManager;
   runtime: ModelRuntime;
   loader: ResourceLoader;
@@ -96,6 +108,7 @@ export interface ResearchSession extends CreateAgentSessionResult {
   sendCustomMessage: AgentSession["sendCustomMessage"];
   compactWhenIdle: AgentSession["compact"];
   promptWhenReady: AgentSession["prompt"];
+  abort(): Promise<void>;
   runInScope<T>(callback: () => T): T;
   dispose(): Promise<void>;
 }
@@ -121,12 +134,7 @@ export async function createResearchSession(
   if (options.sessionRef) {
     manager = openRecordedSession(options.sessionRef, options.cwd, sessionDir);
   } else {
-    const source =
-      options.role === "worker"
-        ? options.parentRef
-        : options.role === "reviewer"
-          ? options.researcherSessionSnapshot
-          : null;
+    const source = options.role === "worker" ? options.parentRef : null;
     if (source) {
       manager = openFixedBranch(source, options.cwd, sessionDir);
       inherited = true;
@@ -180,7 +188,7 @@ export async function createResearchSession(
       let summaryTokens = 0;
       let keepRecentTokens = 0;
       let maxContextTokens: number | undefined;
-      const summarize: Summarize =
+      const summarizeOnce: Summarize =
         options.summarize ??
         (async (request) => {
           updateBudgets();
@@ -191,10 +199,7 @@ export async function createResearchSession(
               messages: [
                 {
                   role: "user",
-                  content:
-                    (request.previousSummary
-                      ? `Previous summary:\n${request.previousSummary}\n\n`
-                      : "") + request.conversation,
+                  content: summaryInput(request),
                   timestamp: Date.now(),
                 },
               ],
@@ -221,6 +226,14 @@ export async function createResearchSession(
             .map((c) => c.text)
             .join("\n");
         });
+      const summarize: Summarize = (request) => {
+        updateBudgets();
+        return summarizeWithinWindow(
+          { ...request, maxTokens: Math.min(request.maxTokens, summaryTokens) },
+          summarizeOnce,
+          model!.contextWindow,
+        );
+      };
       const factories = [
         activityExtension(activity),
         ...(options.extensionFactories ?? []),
@@ -292,11 +305,6 @@ export async function createResearchSession(
           model = initialized.session.model;
           summaryThinking = initialized.session.thinkingLevel;
         }
-        const usableContext = Math.max(
-          1,
-          model!.contextWindow -
-            Math.min(model!.maxTokens, Math.floor(model!.contextWindow / 4)),
-        );
         const compaction = settings.getCompactionSettings(model!);
         // Match Pi's ordinary history-summary output budget. Worker inheritance
         // is the one independent budget; subsequent Worker compact is native Pi.
@@ -308,13 +316,9 @@ export async function createResearchSession(
         summaryTokens = Math.min(
           requested,
           model!.maxTokens > 0 ? model!.maxTokens : Infinity,
-          Math.max(1, Math.floor(usableContext / 4)),
         );
         keepRecentTokens = compaction.keepRecentTokens;
-        maxContextTokens = Math.max(
-          1,
-          usableContext - Math.min(2048, Math.floor(usableContext / 4)),
-        );
+        maxContextTokens = model!.contextWindow - compaction.reserveTokens;
       };
       const thinkingLevel = roleConfig.thinkingLevel;
       if (
@@ -344,24 +348,14 @@ export async function createResearchSession(
       }
       summaryThinking = result.session.thinkingLevel;
       updateBudgets();
+      let initialPrompt = options.initialPrompt;
       if (inherited)
-        await initializeInheritedContext({
+        await initializeWorkerContext({
           manager,
-          role: options.role as "worker" | "reviewer",
           initialPrompt: options.initialPrompt,
           summarize,
           summaryTokens,
-          keepRecentTokens,
           facts: options.factsPrompt,
-          reviewerCache:
-            options.role === "reviewer" && options.researcherSessionSnapshot
-              ? {
-                  source: options.researcherSessionSnapshot,
-                  sessions: options.reviewerContextSessions ?? [],
-                  cwd: options.cwd,
-                  sessionDir,
-                }
-              : undefined,
         });
       else if (
         !options.sessionRef &&
@@ -393,26 +387,54 @@ export async function createResearchSession(
         );
       // Let native Pi handle context pressure when the session starts a turn.
       result.session.refreshContext();
-      // Native continuations and calls from the host UI must retain this role's
-      // helper-discovery scope without changing globals for other sessions.
-      for (const method of [
-        "prompt",
-        "sendCustomMessage",
-        "compact",
-        "executeBash",
-        "abort",
-        "abortCompaction",
-        "abortBranchSummary",
-        "abortBash",
-      ] as const) {
-        const original = result.session[method].bind(result.session) as (
-          ...args: any[]
-        ) => any;
-        (result.session as any)[method] = (...args: any[]) =>
-          inScope(() => original(...args));
-      }
       await result.session.bindExtensions({});
       subagentFactory.assertReady();
+      gate();
+      if (
+        options.role === "reviewer" &&
+        !options.sessionRef &&
+        options.researcherSessionSnapshot
+      ) {
+        updateBudgets();
+        const inputTokens =
+          maxContextTokens! -
+          textTokens(result.session.systemPrompt) -
+          textTokens(
+            JSON.stringify(
+              result.session.agent.state.tools.map(
+                ({ name, description, parameters }) => ({
+                  name,
+                  description,
+                  parameters,
+                }),
+              ),
+            ),
+          );
+        // Check the intact task before spending tokens preparing any background.
+        assertReviewerInputFits({
+          background: { summary: "", recentConversation: "" },
+          task: initialPrompt,
+          inputTokens,
+        });
+        const background =
+          options.reviewerContext ??
+          (await prepareReviewerBackground({
+            source: options.researcherSessionSnapshot,
+            cwd: options.cwd,
+            sessionDir,
+            summarize,
+            summaryTokens,
+            keepRecentTokens,
+          }));
+        assertReviewerInputFits({
+          background,
+          task: initialPrompt,
+          inputTokens,
+        });
+        initialPrompt = reviewerInitialMessage(background, initialPrompt);
+        if (!options.reviewerContext) options.onReviewerContext?.(background);
+      }
+
       // Keep the base system prompt in the native session, without a parallel log.
       // Per-request extension transformations are not a saved request transcript.
       const recordedPrompt = manager
@@ -431,7 +453,6 @@ export async function createResearchSession(
           result.session.systemPrompt,
         );
 
-      gate();
       let compactQueue: Promise<unknown> = Promise.resolve();
       let disposed = false;
       let disposeWork: Promise<void> | undefined;
@@ -444,38 +465,48 @@ export async function createResearchSession(
           await new Promise((resolve) => setTimeout(resolve, 20));
         if (disposed) throw new Error("Research session is disposed.");
       };
-      const sendCustomMessage: AgentSession["sendCustomMessage"] = async (
-        ...args
-      ) => {
-        await readyForInput();
-        return result.session.sendCustomMessage(...args);
-      };
+      const sendCustomMessage: AgentSession["sendCustomMessage"] = (...args) =>
+        inScope(async () => {
+          await readyForInput();
+          return result.session.sendCustomMessage(...args);
+        });
       return {
         ...result,
+        initialPrompt,
         manager,
         runtime,
         loader,
         sessionRef: () => reference(manager),
         sendCustomMessage,
-        async promptWhenReady(...args) {
-          await readyForInput();
-          return result.session.prompt(...args);
-        },
+        promptWhenReady: (...args) =>
+          inScope(async () => {
+            await readyForInput();
+            return result.session.prompt(...args);
+          }),
+        abort: () =>
+          inScope(async () => {
+            result.session.abortCompaction();
+            result.session.abortBranchSummary();
+            result.session.abortBash();
+            await result.session.abort();
+          }),
         runInScope: inScope,
         compactWhenIdle(instructions?: string) {
-          const compact = compactQueue.then(async () => {
-            await result.session.waitForIdle();
-            // A native role can be idle while background assistants still owe it
-            // results. Every manual entry point waits for their delivery too.
-            while (
-              !disposed &&
-              (result.session.isCompacting ||
-                !activity.ready(result.session.isIdle))
-            )
-              await new Promise((resolve) => setTimeout(resolve, 20));
-            if (disposed) throw new Error("Research session is disposed.");
-            return result.session.compact(instructions);
-          });
+          const compact = compactQueue.then(() =>
+            inScope(async () => {
+              await result.session.waitForIdle();
+              // A native role can be idle while background assistants still owe it
+              // results. Every manual entry point waits for their delivery too.
+              while (
+                !disposed &&
+                (result.session.isCompacting ||
+                  !activity.ready(result.session.isIdle))
+              )
+                await new Promise((resolve) => setTimeout(resolve, 20));
+              if (disposed) throw new Error("Research session is disposed.");
+              return result.session.compact(instructions);
+            }),
+          );
           compactQueue = compact.catch(() => undefined);
           return compact;
         },

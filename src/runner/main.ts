@@ -1,3 +1,4 @@
+import type { ReviewerBackground } from "../pi/context.js";
 import {
   researcherContextKey,
   type ResearcherContext,
@@ -54,6 +55,8 @@ export interface RunnerOptions {
   modelRuntime?: ModelRuntime;
   signal?: AbortSignal;
   shellGuard?: ProcessGuard;
+  reviewerContext?: ReviewerBackground;
+  onReviewerContext?: (context: ReviewerBackground) => void;
   onSession?: (handle: ResearchSession | undefined) => void;
 }
 import {
@@ -133,10 +136,7 @@ async function runRoleWithStore(
   const abort = () => {
     controller.abort();
     if (handle) {
-      handle.session.abortCompaction();
-      handle.session.abortBranchSummary();
-      handle.session.abortBash();
-      void handle.session.abort().catch(() => {});
+      void handle.abort().catch(() => {});
     }
   };
   if (options.signal?.aborted) abort();
@@ -311,22 +311,7 @@ async function runRoleWithStore(
         closing = true;
       },
     });
-    let prompt = roleTaskContext(role, research, worker);
-    if (role === "reviewer") {
-      const reviews = store
-        .reviews(research.research_id, worker!.worker_id)
-        .filter(
-          (r) =>
-            r.status === "completed" &&
-            r.candidate_commit === worker!.candidate_commit,
-        )
-        .map((r) => `Earlier decision: ${r.decision}\n\n${r.feedback}`)
-        .join("\n\n---\n\n");
-      // Saved run logs can dwarf both exec buffers and the model context.
-      // The Reviewer has exact commit references and reads diffs through tools.
-      prompt += `\n\nEarlier review feedback at this HEAD:
-${reviews || "None."}`;
-    }
+    const prompt = roleTaskContext(role, research, worker);
     let sessionRef: SessionRef | null =
       role === "researcher"
         ? research.researcher_session
@@ -378,13 +363,8 @@ ${reviews || "None."}`;
           : undefined,
       researcherSessionSnapshot:
         role === "reviewer" ? worker!.researcher_session_snapshot : undefined,
-      reviewerContextSessions:
-        role === "reviewer" && !sessionRef
-          ? store
-              .reviews(research.research_id, worker!.worker_id)
-              .toReversed()
-              .flatMap((review) => (review.session ? [review.session] : []))
-          : undefined,
+      reviewerContext: options.reviewerContext,
+      onReviewerContext: options.onReviewerContext,
       // The owning role receives its queries explicitly. Helper discovery may
       // load the framework extension, but parent tools must not depend on it.
       customTools: [...queries, ...tools],
@@ -490,7 +470,7 @@ ${reviews || "None."}`;
     if (!completionRecorded)
       startPrompt(
         role === "reviewer"
-          ? prompt
+          ? handle.initialPrompt
           : sessionRef
             ? "Continue from your conversation. Check the current task and execution evidence before repeating an action whose outcome is uncertain."
             : role === "researcher"
@@ -638,7 +618,9 @@ ${reviews || "None."}`;
         // after settlement needs an explicit native wake-up. Process ordinary
         // inbox messages first so reports cannot jump ahead of queued input.
         if (firstTurnDone)
-          void workerInbox.wakeWhenIdle(handle.session).catch(failPrompt);
+          void handle
+            .runInScope(() => workerInbox.wakeWhenIdle(handle!.session))
+            .catch(failPrompt);
       }
       const roleReady = () =>
         !background.hasWork() && activity.ready(handle!.session.isIdle);
@@ -695,7 +677,7 @@ ${reviews || "None."}`;
       // Native plugin notifications may start another turn; no unconditional agent_end wake-up.
       await sleep(150);
     }
-    if (controller.signal.aborted) await handle.session.abort();
+    if (controller.signal.aborted) await handle.abort();
     await promptWork;
     await saveSession(true);
   } catch (error) {

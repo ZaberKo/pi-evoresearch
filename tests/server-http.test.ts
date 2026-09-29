@@ -6,6 +6,7 @@ import {
 import { fork, type ChildProcess } from "node:child_process";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { usageScopeType } from "../src/pi/usage.js";
+import { reference } from "../src/pi/context.js";
 import {
   SessionManager,
   type AgentSession,
@@ -21,6 +22,7 @@ import {
   mkdtempSync,
   mkdirSync,
   writeFileSync,
+  readFileSync,
   appendFileSync,
   rmSync,
   symlinkSync,
@@ -554,6 +556,45 @@ describe("real local HTTP boundary", () => {
     expect(await get()).toMatchObject({
       error: "Recorded session has been truncated",
     });
+  });
+
+  it("reads the selected branch's system prompt even when another branch has newer metadata", async () => {
+    const f = await fixture();
+    const manager = SessionManager.create(f.root, join(f.root, "sessions"));
+    const root = manager.appendMessage({
+      role: "user",
+      content: "Start",
+      timestamp: Date.now(),
+    });
+    manager.appendCustomEntry("evoresearch.system_prompt", "SELECTED SYSTEM");
+    const keep = manager.appendMessage(fauxAssistantMessage("SELECTED REPLY"));
+    manager.appendCompaction("SELECTED SUMMARY", keep, 100);
+    const saved = reference(manager);
+    manager.branch(root);
+    manager.appendCustomEntry(
+      "evoresearch.system_prompt",
+      "OTHER BRANCH SYSTEM",
+    );
+    manager.appendMessage(fauxAssistantMessage("OTHER BRANCH REPLY"));
+    f.store.mutate(f.service.researchId, "session_updated", (m) => {
+      m.research.researcher_session = saved;
+      f.store.watermark(
+        f.service.researchId,
+        "researcher",
+        m.research.state_version + 1,
+        saved.file_path,
+        Buffer.byteLength(readFileSync(saved.file_path)),
+      );
+    });
+    const response = await fetch(
+      f.server.address + "/api/session-log?view=context",
+      { headers: f.headers },
+    );
+    expect(response.ok).toBe(true);
+    const page = await response.json();
+    expect(page.system_prompt).toBe("SELECTED SYSTEM");
+    expect(JSON.stringify(page.entries)).toContain("SELECTED SUMMARY");
+    expect(JSON.stringify(page.entries)).not.toContain("OTHER BRANCH");
   });
 
   it.each([false, true])(

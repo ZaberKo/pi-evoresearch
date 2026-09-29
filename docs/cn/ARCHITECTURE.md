@@ -75,7 +75,7 @@ sequenceDiagram
 - `parent_worker_id=null` 表示从 start 时固定的 baseline commit 开始。
 - 指定父 Worker 时，它必须已经 completed，且保有最终结果和会话。程序核对其分支当前 HEAD 的内容仍与完成结果一致，再固定新 Worker 的 `parent_commit`。
 - 每个 Worker 创建自己的 `evo-<worker-id>` 分支及 worktree，继承父提交中的代码和已提交历史证据。
-- 子 Worker 的背景来自父 Worker 的会话；Reviewer 的背景来自 Researcher 派发本 proposal 时的会话。二者不是同一个来源。
+- 子 Worker 的背景来自父 Worker 的会话；Reviewer 的背景来自 Researcher 派发本 proposal 时的会话，但仅以摘要和近期对话文字传入独立的新会话，不复制其 system 或原生对话记录。二者不是同一个来源。
 
 种群树只表达代码父代。引用其他 Worker 的报告、调用 Reviewer 或启动 Subagent，都不会增加代码父代边。
 
@@ -130,3 +130,5 @@ Researcher 的人工输入、queue/steer 和研究管理命令统一提交给 Su
 后台命令与角色等待、退出的配合见 [后台 Shell 任务](BACKGROUND.md)。任务管理仍在本插件内；进程执行与通知是共享模块，没有新增独立安装包。
 
 Worker 可主动 abandoned 并保存证据报告；Researcher 可 stop_worker 单独取消。Supervisor 先记录 cancelling，停止所属角色并确认退出，再记录 cancelled；不覆盖已登记报告的收尾流程。成功、放弃、失败及取消通知共用收尾批量投递。
+
+Reviewer 初始化背景按 Worker ID 缓存在 Supervisor 内存。首次生成后由角色进程通过 IPC 回传，之后新建 Reviewer 通过启动 IPC 接收；不走持久化请求表。Worker 结束或 Supervisor 关闭即释放，重启后按需重新生成。复用同一 Reviewer 则继续自己的原生会话。

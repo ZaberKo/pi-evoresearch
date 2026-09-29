@@ -70,7 +70,9 @@ Shell 的 `shellPath`、`shellCommandPrefix` 属于 Pi 自身的 `settings.json`
 
 `enabled` 必须为布尔值；`reserveTokens`、`keepRecentTokens` 与模型专属的两个 token 字段接受非负安全整数。Worker 的 `inheritance_summary_tokens` 必须为正安全整数，只允许设置在 Worker 上。`enabled: false` 仅关闭自动压缩，不跳过初始化摘要、显式 compact 或 refresh。若需要自定义摘要时 `reserveTokens` 太小而无法分配任何输出 token，则明确报错。
 
-Researcher 的自动、手动和溢出压缩仍生成研究专用摘要，compact 保留近期原文、refresh 不继承尾部。其摘要输出预算采用 Pi 普通历史摘要的 `floor(reserveTokens × 0.8)` 规则。Reviewer 初始化采用 Reviewer 自己解析后的同一预算规则及 `keepRecentTokens`，完整派发批次优先于近期长度目标；后续采用原生 Pi compact。Worker 首次继承用 `inheritance_summary_tokens`，不保留父对话尾部；从 baseline 开始不生成继承摘要。
+Researcher 的自动、手动和溢出压缩仍生成研究专用摘要，compact 保留近期原文、refresh 不继承尾部。摘要输出预算采用 Pi 普通历史摘要的 `min(floor(reserveTokens × 0.8), 模型输出上限)` 规则。Reviewer 对固定派发快照的全部有效上下文（包含近期对话）生成摘要，采用同一预算；另外附上的近期消息使用 Pi 的 `keepRecentTokens` 切分边界，完整保留会话中记录的文本，包括超过 2,000 字符的工具结果。初始化为独立会话加 XML 参考材料，不创建 compaction，后续压缩才采用原生 Pi compact。Worker 首次继承用可配置的 `inheritance_summary_tokens`，不保留父对话尾部；从 baseline 开始不生成继承摘要。
+
+`keepRecentTokens` 只控制附带的近期摘录，摘要始终覆盖全部有效上下文。Reviewer 首次输入按 `模型窗口 - reserveTokens` 检查，计入 system/tool 定义、背景与完整 assignment；超限报错，不重新摘要或截断近期对话。没有额外的 ¼ 窗口上限、固定 2,048-token 余量、128-token 下限或三轮摘要策略。自定义摘要请求只预留该次输出预算与指令，过长的待摘要历史才分块处理。已有的三个配置入口——`reserveTokens`、`keepRecentTokens`、Worker 的 `inheritance_summary_tokens`——足以控制这些上下文预算，不新增平行参数。
 
 专用摘要输出还受实际模型输出上限和可用窗口约束，不能保证写满预算；程序追加的文件引用及在途 Worker 信息不计入模型生成预算。完整工具交互和窗口校验仍保留。具体上下文构成见[上下文设计](CONTEXT.md)。
 

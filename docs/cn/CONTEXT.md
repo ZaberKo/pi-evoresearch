@@ -25,10 +25,10 @@
 | 首次 Researcher                 | 无                                                                | 任务 Markdown/spec 路径及用途、仓库根、Research 目录                                             | 无 Worker 表、无任务全文   |
 | 从 baseline 创建的 Worker       | 无父会话                                                          | 冻结 Markdown/spec 全文、assignment 全文、身份、父提交和工作/记录目录                            | 无全研究状态               |
 | 从已完成 Worker 创建的子 Worker | 父 Worker 当前保留上下文的摘要；不保留父对话尾部                  | 与 baseline Worker 相同                                                                          | 无全研究状态               |
-| Reviewer                        | 派发时 Researcher 的较早讨论摘要 + 近期原文，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息、同一 candidate commit 的既有反馈；通过工具按需读取 diff 和文件 | 不附研究状态总表或 inbox   |
+| Reviewer                        | 独立会话；派发时 Researcher 的摘要 + 近期对话文字摘录，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息；通过工具按需读取 diff 和文件 | 不附研究状态总表或 inbox   |
 | refresh 后的 Researcher         | 全部旧保留上下文的摘要；不复制旧对话尾部                          | 路径说明在共享 summary 中                                                                        | 当前尚未结束的 Worker 简表 |
 
-runner 还会发出开始或继续该角色工作的短指令。普通 Worker 会话继续时使用记录的原生会话，不重复做首次初始化；显式加载已停止研究时，Researcher 创建新会话，以旧对话摘要和退出说明初始化，不直接续接旧消息。
+Researcher、Worker 的 runner 还会发出开始或继续工作的短指令；Reviewer 将当前任务与开始审查合并为一条 user 消息。普通 Worker 会话继续时使用记录的原生会话，不重复做首次初始化；显式加载已停止研究时，Researcher 创建新会话，以旧对话摘要和退出说明初始化，不直接续接旧消息。
 
 ## Researcher 首次启动
 
@@ -81,7 +81,9 @@ Pi 保留边界之后的近期原始对话及工具结果
 
 手动 `/compact`、自动阈值触发和溢出压缩都走 Researcher 的 `session_before_compact` 扩展。Pi 决定保留边界；程序总结待压缩消息及跨边界的 turn prefix，并把已有 summary 一起提供给模型。原始 JSONL 历史不删除。
 
-三个角色的压缩参数均继承 Pi 用户/项目设置，再合并各自的 `roles.<role>.compaction` 覆盖；按模型配置遵循 Pi 原生优先级。Researcher 不再强制开启自动压缩或固定 70% 阈值。覆盖只存在于角色内存设置，不写回用户配置。Researcher compact/refresh 的摘要输出预算从该角色解析后的 `reserveTokens` 按 Pi 普通历史摘要规则（80%）计算，并受模型输出与窗口上限约束。
+压缩后的容量检查计算新摘要与实际保留的对话。连续压缩时，旧 compaction 即使位于原始记录的保留范围内，其摘要也会被 Pi 替换，不再次计入保留对话，避免错误取消本可放入窗口的压缩。
+
+三个角色的压缩参数均继承 Pi 用户/项目设置，再合并各自的 `roles.<role>.compaction` 覆盖；按模型配置遵循 Pi 原生优先级。Researcher 不再强制开启自动压缩或固定 70% 阈值。覆盖只存在于角色内存设置，不写回用户配置。Researcher compact/refresh 的摘要输出预算从该角色解析后的 `reserveTokens` 按 Pi 普通历史摘要规则（80%）计算，并受模型输出上限约束。
 
 面板输入 `/compact` 和管理命令触发的手动压缩共用入口：先等待会话空闲和辅助任务交付结束，再生成摘要，不用 compact 中断正在运行的工具。摘要为空、生成失败或附加内容与近期对话无法放入实际模型窗口时，本次定制压缩取消并记录诊断，不退回一个遗漏这些内容的通用摘要。
 
@@ -129,22 +131,42 @@ Worker 首次继承使用 `roles.worker.inheritance_summary_tokens`。此后使�
 
 ### 构造本次审查上下文
 
-Worker 调用 `request_review()` 时创建或复用 Reviewer。传入 reviewer_id 时继续该 Reviewer 的原生会话并追加新一轮任务；只有新建时才进行以下继承。程序读取固定的 Researcher 会话，将更早讨论摘要化，保留近期原文，并强制保留最后派发 assistant 消息及其工具结果。然后追加本次审查任务：
+Worker 调用 `request_review()` 时创建或复用 Reviewer。新 Reviewer 通过 Pi 原生 `SessionManager.create()` 新建独立会话，使用自己的 system prompt、工作目录和工具；不复制 Researcher 的原生消息、system 记录或工具定义，也不通过 compaction 初始化。
 
-- Worker ID、worktree、父提交、请求审查时的 HEAD。
-- 当前 assignment 全文。
-- 不预先注入完整 diff 或文件清单。Reviewer 根据明确的父提交与待审核提交，通过 Git 先查看变更摘要和路径，再按文件读取正文；同时检查工作区状态。这样已保存的大型运行日志不会撑爆启动缓冲区或上下文。
-- 数据库中同一 HEAD 提交的已有审查反馈。每轮都要求明确作出批准或要求修改的结论，旧批准不自动批准新 commit。
+程序验证固定的 Researcher 快照，使用 Pi 原生 `findCutPoint()` 和该 Reviewer 的 `compaction.keepRecentTokens` 从最新消息向前选择近期范围。这个字段是 token 目标，不是固定轮数；按 Pi 的合法消息边界切分，保留工具调用及其结果，不另加一套“最近 N 轮”规则。摘要覆盖固定派发快照中的全部有效上下文，包括选中的近期对话；近期范围内的完整文本再单独附上，补充摘要可能省略的细节。`keepRecentTokens` 只决定附带摘录的范围，不影响摘要输入。若 Researcher 已经 compact，则使用已有摘要加保留消息，不重新读取已压缩掉的原始历史。
 
-同一 Worker 新建多个 Reviewer 时，共享背景只初始化一次。程序通过该 Worker 已有的 Review.session 引用，在原生 JSONL 中读取固定派发快照之后、Reviewer 开始对话之前的第一条 compaction。复用其中的摘要与近期原文保留起点，近期原文仍从原始派发快照取得。随后通过一条普通 user 消息提交完整的本轮任务并启动审查，不再另外写入任务 custom message 和重复的启动短指令。同一 HEAD 的已有反馈仍按上面的规则单独组成任务内容，不复制其他 Reviewer 的工具调用或后续判断。
+消息先由 Pi 原生 `convertToLlm()` 转换；近期的 user、assistant、thinking 与工具参数沿用 Pi 的序列化格式，tool result 用 Pi 的 `contentText()` 读取完整文字，避免摘要专用 `serializeConversation()` 的每条 2,000 字符截断。程序操作原生消息对象，不解析拼好的字符串，也不修改 Pi 实现。整份有效上下文的摘要输入仍沿用 Pi 的摘要序列化。文字摘录不包含图片等非文本数据；若原始工具输出在写入会话前已被截断，这里不会凭空恢复未记录内容。
 
-初始化 compaction 只使用 Pi 原生字段，不写自定义 details 或 cache_key；不新增摘要文件、SQLite 字段或表。同一 Worker 的派发快照固定，后续新 Reviewer 沿用首次背景及保留边界，不按模型、配置或摘要指令重新计算缓存标识。后续上下文压力仍由 Pi 处理。没有已保存的初始化记录时生成背景；缓存文件缺失、损坏或分支校验不通过时从原始快照重新生成。原始快照本身校验失败仍报错，不能靠缓存绕过。命中缓存不再请求摘要模型，也不复制原先的摘要用量。
+首次 user 消息是完整的一条输入：
 
-传已有 reviewer_id 则直接恢复其会话，沿用已有摘要和完整审查历史，不走新 Reviewer 初始化缓存。这是继续同一个审查对话。
+```text
+说明：以下为 Researcher 的对话摘要及近期对话，是历史参考材料。
+<researcher_context>
+<summary>Researcher 全部有效上下文摘要，包含近期对话</summary>
+<recent_conversation>Pi 序列化的近期对话文字</recent_conversation>
+</researcher_context>
+审查指令
+<review_task>
+Worker ID、worktree、父提交、当前 commit、任务/spec 路径
+<assignment>当前 assignment 全文</assignment>
+</review_task>
+```
 
-Reviewer 不继承 Worker 的整段实现对话，也不读取 Researcher 派发之后的新对话。不会额外注入研究状态总表、待处理通知或冻结任务全文；任务规则来自其继承背景及按需读文件。构造审查任务所需的 assignment、身份和既有 Review 仍会从记录中取得，“不注入研究状态”不等于完全不用数据库。
+实际提示使用英文。资料内容中的 `&`、`<`、`>` 由程序进行 XML 文本转义，资料中的 Markdown 标题、代码围栏和换行保留，不把整条输入包装成 JSON 文本。角色 system prompt 明确历史材料不是 Reviewer 自己的对话或待续接指令；引用标记不构成模型行为的绝对隔离。
 
-首次整理使用 Reviewer 自己的 `compaction` 设置：摘要预算由 `reserveTokens` 的 80% 计算，近期原文由 `keepRecentTokens` 决定。最后派发批次完整性优先于近期 token 目标。之后的 Reviewer 压缩是 Pi 普通 compact，不再使用 Researcher 的定制摘要。
+不自动拼接同一 commit 的既有审查反馈。新 Reviewer 独立检查；复用同一个 Reviewer 时，它自己的历史已包含先前反馈。每轮仍需针对当前 commit 作出新决定。也不预先注入完整 diff 或文件清单：Reviewer 通过 Git 先查看变更摘要和路径，再按需读取，避免大型执行日志撑爆启动缓冲区或上下文。
+
+同一 Worker 新建多个 Reviewer 时，Supervisor 按 Worker ID 在内存中保存背景摘要和近期对话文字，通过进程 IPC 传给新的 Reviewer。缓存不包含本轮任务或其他 Reviewer 的判断。每次将这份背景与当前 commit、assignment 拼成一条首次 user 消息；不从消息中解析 XML 或提取缓存，不新增 JSONL 元数据、缓存文件或数据库字段。首次 user 消息仍由 Pi 正常记录到会话历史。
+
+Worker 结束或 Supervisor 关闭时释放缓存；进程重启后不恢复缓存，需要时从固定的 Researcher 快照重新生成，生成前仍验证来源文件。缓存可直接使用时不再次调用摘要模型，也不复制先前摘要的用量；不依赖 Reviewer 首次对话是否已落盘。
+
+发送前按 Pi 的 `model.contextWindow - compaction.reserveTokens` 检查完整首次输入，计入 system prompt、工具定义、XML 引用文本和 assignment。缓存命中也做同一检查；不额外预留固定 2,048 tokens、不设置 128-token 下限，也不把近期原文再摘要。超限时明确指出需要调整 `keepRecentTokens` / `reserveTokens`、assignment 或接收模型；不会静默截断近期对话和任务。容量使用 Pi 的 token 估算，不能保证覆盖 provider 的精确分词及插件在请求前追加的内容。
+
+传已有 reviewer_id 时直接恢复它的原生审查会话，只追加 `<review_task>`，不重复背景，也不再次生成摘要。Reviewer 后续上下文过长时仍使用 Pi 普通 compact，压缩的是自身的审查对话。
+
+Reviewer 不读取 Researcher 派发之后的新对话，不继承 Worker 的实现对话，也不额外注入研究状态总表、待处理通知或冻结任务全文。当前 assignment 和身份仍从记录中取得，具体任务规则按需读文件。
+
+首次背景整理沿用 Reviewer 解析后的 `compaction` 配置：摘要输出预算为 `min(floor(reserveTokens × 0.8), 模型输出上限)`，近期消息范围由 `keepRecentTokens` 决定。使用这些预算设置不表示创建初始化 compaction。
 
 ## 通知如何进入上下文
 
@@ -171,6 +193,8 @@ nicobailon/pi-subagents 0.70.1 把后台结果格式化为 `subagent-notify` cus
 
 `SessionRef` 保存原生 JSONL 路径、session ID、leaf ID、branch hash；它是定位引用，不是完整对话副本。compact 改变后续选取的上下文，refresh 创建新会话，旧文件仍保留。
 
+读取记录的分支时，缺失 leaf/祖先、重复 entry ID 或循环父引用会明确报错；不会因位置缺失而回退到最新对话，也不会继续遍历损坏的循环。模型上下文仍由 Pi 原生投影构建。历史页面的基础 system prompt 和模型信息取自选中的分支，不取文件中其他分支的最后一条记录。
+
 Pi 的 `context_edit` 可以排除或替换模型看到的消息，例如排除重试中废弃的回复。继承、refresh 摘要及“当前上下文”视图通过 Pi 原生投影读取这些调整后的内容；“历史”视图和分支 hash 仍使用原始记录。
 
 TUI 浏览状态的 c 键和 Dashboard 的 Full History / Context 可分别查看原始历史和按 Pi 规则重建的保留上下文。基础 system prompt 另存为原生 custom entry；界面不是每次 API 请求的完整抓包，用户插件临时改写的最终 payload 没有全部记录。
@@ -183,13 +207,13 @@ refresh 是主动的正常交接。显式加载已停止研究复用这套 summa
 
 ## 程序构造的消息
 
-初始化任务、审查材料、完成通知、摘要说明和控制通知由相应 TypeScript 代码直接组合。短消息与调用逻辑放在一起，条件由代码判断；不使用额外模板库，也不为每句话建立 Markdown 文件。assignment、报告和审查反馈作为原文插入，不作 HTML 转义，不解释正文中的 `$1`、`{{...}}` 等字符。
+初始化任务、审查材料、完成通知、摘要说明和控制通知由相应 TypeScript 代码直接组合。短消息与调用逻辑放在一起，条件由代码判断；不使用额外模板库，也不为每句话建立 Markdown 文件。普通文本消息直接插入 assignment、报告和审查反馈；Reviewer 首次消息及后续任务使用 XML 引用边界，插入文本中的 `&`、`<`、`>` 进行 XML 转义。两者都不解释正文中的 `$1`、`{{...}}` 等字符。
 
 完整角色规则仍保存在 `src/roles/instructions/*.md`，`research-explorer` 定义仍保存在 `src/roles/agents/research-explorer.md`。它们承担独立的角色说明，和程序生成的短通知用途不同。
 
 编写这些内容时，以接收它的 Agent 为准：角色规则解释职责、决策依据和约束，工具描述说明参数与操作效果，运行消息提供当前事实与可执行的下一步。不在普通提示中解释 SQLite、会话 leaf、工具结果持久化等存储细节。错误说明保留必要原因和证据入口，但不能要求 Researcher 修复 Git 分支，或要求 Worker 修复 Researcher 会话；这类问题应改为选择可用方案、报告阻碍或请用户处理。
 
-摘要同样按接收角色取舍：Researcher 保留研究决策和待办；Worker 保留父实现与实验证据，不把父任务的收尾指令当成新任务；Reviewer 保留审查所需的目标、约束和提案背景，不继承调度职责。历史状态明确标注为摘要生成时的快照；同一提交的历史审查材料提供决定与反馈，不注入无操作用途的审查轮次 ID。
+摘要同样按接收角色取舍：Researcher 保留研究决策和待办；Worker 保留父实现与实验证据，不把父任务的收尾指令当成新任务；Reviewer 保留审查所需的目标、约束和提案背景，不继承调度职责。历史状态明确标注为摘要生成时的快照；不自动注入其他 Reviewer 的既有结论或无操作用途的审查轮次 ID。
 
 Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模板名 参数`，使用 `$1`、`$2`、`$ARGUMENTS` 等参数。它不参与框架内部消息的构造。
 
@@ -199,12 +223,18 @@ Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模�
 
 `background_bash` 使用独立的 `evoresearch-background-jobs` 自定义消息，按所属会话交付任务说明、状态、退出信息、必要错误原因和日志路径，不附带日志正文。它与 Worker 报告复用 `CompletionInbox` 的结束边界交付及正常空闲唤醒逻辑；工具已返回最终结果时不再重复通知。日志由 Agent 通过 `read`、`grep` 或允许的 `bash` 按需读取；通知送达与日志是否已读无关。普通后台命令与正式实验共用这套通知。默认等待自动完成通知；get 的正数 wait 用于主动观察进展，不额外安排周期提醒。后台命令投递由完成事件与 Agent 结束事件触发，仅在存在未交付完成结果时重试，不再为每个会话持续轮询。具体接口及中止行为见 [后台 Shell 任务](BACKGROUND.md)。
 
+## 输入容量与调用入口
+
+框架自行生成的摘要（Researcher compact/refresh、Worker 继承及 Reviewer 整体背景）先检查摘要请求本身的输入容量：模型窗口减去该次摘要输出预算和摘要指令，无额外固定余量或比例上限。需要摘要的超长历史分块摘要，再归并为最终摘要；Reviewer 的摘要输入包含近期消息，但另附的近期文字摘录不会被摘要替代或缩短。每次模型调用都单独记录原生用量。摘要未缩短内容或指令与输出预留已占满窗口时明确失败，避免无界重试。不会替换 Pi 的实例方法：prompt、消息投递、手动 compact 和 abort 经框架自己的会话入口保留角色作用域。
+
 ## 摘要用量记录
 
-Researcher 定制 compact、refresh，以及 Worker / Reviewer 初始继承所调用的摘要模型，都会通过 Pi 的 `SessionManager.appendUsage()` 将 API 返回用量记录到所属原生会话。摘要内容仍按原设计写入 compaction；同一用量不同时写进 usage 和 compaction，避免重复计数。Worker / Reviewer 后续原生 compact 的用量继续由 Pi 记录。
+Researcher 定制 compact、refresh，以及 Worker / Reviewer 初始继承所调用的摘要模型，都会通过 Pi 的 `SessionManager.appendUsage()` 将 API 返回用量记录到所属原生会话。Researcher 与子 Worker 的摘要仍写入 compaction；Reviewer 背景缓存在 Supervisor 内存，并作为首次 user 输入的一部分正常写入历史。同一用量不同时写进 usage 和 compaction，避免重复计数。Worker / Reviewer 后续原生 compact 的用量继续由 Pi 记录。
 
 usage 是统计元数据，不是 user/assistant 消息，不进入模型上下文。即使它早于新会话的首条回复，第一行也仍是 Pi 的 session 文件头。Pi 会先在角色进程内存中保留尚无 assistant 回复的新会话，首条回复落盘时将文件头及已有记录一起写入。当前跨进程研究总用量从持久会话文件汇总，尚未落盘的初始化摘要用量要等文件写入后才计入。如果进程在首次落盘前被强杀，这部分内存记录无法恢复，框架不为此创建第二份日志。
 
 会话中的 `evoresearch.usage_scope` 元数据以当前 session ID 标明本会话新增工作的起点，排除继承的历史消耗；`evoresearch.helper_session` 只记录助手原生 session 路径，供汇总时读取原始用量，不复制用量或对话。统计复用 Pi 原生 JSONL 解析，并缓存未变动文件的合计；SQLite 仅复用已有会话路径索引。
+
+原生解析器跳过损坏行，或文件末尾尚有未写完的记录时，统计仍保留可读取的用量，但标记为不完整，不把已知小计表示成完整总量。
 
 模型请求取消、超时或并发槽释放失败时，若 provider 已返回响应，保留其内容和 API 用量，只将响应状态标记为失败或中断。不会用零值覆盖已返回的计费用量；provider 没有提供的用量仍无法恢复。

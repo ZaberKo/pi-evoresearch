@@ -76,7 +76,7 @@ Git worktree 共享对象库，但检出的文件仍各自占磁盘。ignored �
 
 Researcher refresh 创建新会话文件；复用 Reviewer 则继续写同一个文件，各轮审查保存各自的历史边界。角色与文件的对应关系以数据库引用为准，不能只靠目录名判断。路径构造见 [session.ts](../../src/pi/session.ts)。
 
-同一 Worker 创建独立的新 Reviewer 时，初始化背景摘要可从既有 Reviewer JSONL 的初始化 compaction 复用；查找入口是已有 Review.session 引用，不另建缓存文件或数据库字段。缓存不包含本轮审查任务，命中时不重复计算摘要用量。复用与文件异常处理见 [上下文设计](CONTEXT.md#构造本次审查上下文)。
+同一 Worker 的 Reviewer 共享背景仅缓存在 Supervisor 内存，通过 IPC 交给角色进程；Worker 结束或 Supervisor 关闭时释放。不会新增缓存文件、数据库字段或 JSONL 缓存元数据，也不从 user 消息提取缓存。完整首次输入由 Pi 正常记录为一条 user 消息。Reviewer 是独立新会话，不复制 Researcher 原生历史或初始化 compaction。详见 [上下文设计](CONTEXT.md#构造本次审查上下文)。
 
 pi-subagents 的助手会话默认放在父 JSONL 旁边的同名目录内，由上游按运行 ID、前后台任务及 fork 等方式继续分组。显式 `sessionDir` 或插件的 `defaultSessionDir` 可改变位置；没有父会话路径时，上游使用临时目录。详见 [Subagent 会话存储](SUBAGENTS.md#助手会话存储)。这些对话与研究目录中的进程诊断日志不同，备份会话时应连同助手目录一起保留。
 
@@ -92,6 +92,8 @@ pi-subagents 的助手会话默认放在父 JSONL 旁边的同名目录内，由
 ```
 
 `leaf_id` 固定要读取的历史位置，`branch_hash` 用于核对该分支内容。Worker 的 `researcher_session_snapshot` 指向派发时的 Researcher 历史，包含 `launch_worker` 的 assistant 消息及该批真实工具结果。Reviewer 以它构造继承上下文；这不是当前 Researcher 会话的实时镜像。
+
+记录的位置或祖先缺失、entry ID 重复、父引用成环时拒绝读取该分支；不自动改写或修复 JSONL，也不切到文件最新对话。历史查看的字节水位继续限制可读范围，基础 system prompt 则跟随选中的分支。
 
 Pi compact 会追加摘要，旧历史仍在文件中。界面因此能分别展示完整历史和压缩后保留的上下文。历史查询通过数据库保存的会话长度水位限制可见范围；报告按 `commit:path` 读取，避免用现在的文件内容冒充过去版本。
 

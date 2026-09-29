@@ -140,7 +140,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 每条含 review_id、reviewer_id、research_id、worker_id、candidate_commit、run_boundary、decision、status、feedback、session、created_at、finished_at、last_error。review_id 标识单轮审核，reviewer_id 标识可复用的 Reviewer。decision 在完成前为 null，完成时为 approved 或 changes_requested。feedback 是最终 Markdown；candidate_commit 是已提交的审核版本；run_boundary 是审核开始时该 Worker 已分配的最大 run 编号（没有时为 0），用于限制实验期间可写的产物目录。
 
-新建 Reviewer 时，已有的 session 引用也用于查找同一 Worker 的初始化背景摘要缓存。摘要及近期对话保留边界保存在原生 JSONL 的 compaction 中，不在 SQLite 再存一份；复用规则见 [上下文设计](CONTEXT.md#构造本次审查上下文)。
+Review.session 用于展示审查历史和继续同一个 Reviewer 会话。新建独立 Reviewer 的共享背景仅存在 Supervisor 内存，经 IPC 传递，不存入 SQLite 或额外 JSONL 元数据；也不通过 Review.session 查找缓存。详见 [上下文设计](CONTEXT.md#构造本次审查上下文)。
 
 每次审查在启动时创建一条 `running` 记录，之后更新同一条记录：
 
