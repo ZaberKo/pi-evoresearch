@@ -1,5 +1,12 @@
-import { ArrowDown, ArrowUp, Clock3, FileCode2, Info, ScrollText } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Clock3,
+  FileCode2,
+  Info,
+  ScrollText,
+} from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type {
   InboxMessage,
@@ -131,7 +138,47 @@ export function SessionLog({
       });
     return () => controller.abort();
   }, [target, frame, view, cursor, reload]);
+  const logRef = useRef<HTMLDivElement>(null);
+  // Distance from the bottom of the log; 0 means the view follows new entries.
+  const fromBottom = useRef(0);
+  const [showJump, setShowJump] = useState(false);
+  const measure = () => {
+    const el = logRef.current;
+    if (!el) return;
+    fromBottom.current = Math.max(
+      0,
+      el.scrollHeight - el.scrollTop - el.clientHeight,
+    );
+    setShowJump(fromBottom.current > 240);
+  };
+  const scrollToBottom = () => {
+    const el = logRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    measure();
+  };
+  const pendingCount = pendingMessages.length;
+  useLayoutEffect(() => {
+    const el = logRef.current;
+    if (!el) return;
+    if (fromBottom.current < 32 && pinned === null)
+      el.scrollTop = el.scrollHeight;
+    // Earlier pages are prepended, so keep the reader's position relative to the end.
+    else if (pinned !== null)
+      el.scrollTop = el.scrollHeight - el.clientHeight - fromBottom.current;
+    measure();
+  }, [visiblePage?.entries, pendingCount, pinned, loading]);
+  useEffect(() => {
+    const el = logRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      if (fromBottom.current < 32) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const reset = (next: "history" | "context") => {
+    fromBottom.current = 0;
     setView(next);
     setBefore(undefined);
     setPinned(null);
@@ -231,50 +278,66 @@ export function SessionLog({
         </div>
       )}
       {promptHost ? createPortal(systemPrompt, promptHost) : systemPrompt}
-      <div className="session-log">
-        {visiblePage?.next_before != null && (
-          <div className="session-earlier">
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={ArrowUp}
-              disabled={loading}
-              onClick={() => {
-                setPinned(frame);
-                setBefore(visiblePage.next_before!);
-              }}
-            >
-              {loading ? "Loading…" : "Show earlier"}
-              <span className="session-earlier-count">
-                {visiblePage.next_before} more records
-              </span>
-            </Button>
-          </div>
-        )}
-        {error && <p className="muted">{error}</p>}
-        {loading && <p className="muted session-loading">Loading session…</p>}
-        {visiblePage && <Conversation entries={visiblePage.entries} />}
-        {pendingMessages
-          .filter((message) => !delivered.has(message.message_id))
-          .map((message) => (
-            <article
-              className="session-entry pending-message"
-              key={message.message_id}
-            >
-              <p className="eyebrow">
-                <Clock3 aria-hidden />
-                Pending delivery · {message.kind.replaceAll("_", " ")}
-              </p>
-              <p className="muted">Not yet part of the Researcher context.</p>
-              <MarkdownDocument content={message.text} />
-            </article>
-          ))}
-        {!loading &&
-          !error &&
-          !visiblePage?.entries.length &&
-          !pendingMessages.length && (
-            <EmptyState compact icon={ScrollText} title="No conversation recorded at this point." />
+      <div className="session-log-frame">
+        <div className="session-log" ref={logRef} onScroll={measure}>
+          {visiblePage?.next_before != null && (
+            <div className="session-earlier">
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={ArrowUp}
+                disabled={loading}
+                onClick={() => {
+                  setPinned(frame);
+                  setBefore(visiblePage.next_before!);
+                }}
+              >
+                {loading ? "Loading…" : "Show earlier"}
+                <span className="session-earlier-count">
+                  {visiblePage.next_before} more records
+                </span>
+              </Button>
+            </div>
           )}
+          {error && <p className="muted">{error}</p>}
+          {loading && <p className="muted session-loading">Loading session…</p>}
+          {visiblePage && <Conversation entries={visiblePage.entries} />}
+          {pendingMessages
+            .filter((message) => !delivered.has(message.message_id))
+            .map((message) => (
+              <article
+                className="session-entry pending-message"
+                key={message.message_id}
+              >
+                <p className="eyebrow">
+                  <Clock3 aria-hidden />
+                  Pending delivery · {message.kind.replaceAll("_", " ")}
+                </p>
+                <p className="muted">Not yet part of the Researcher context.</p>
+                <MarkdownDocument content={message.text} />
+              </article>
+            ))}
+          {!loading &&
+            !error &&
+            !visiblePage?.entries.length &&
+            !pendingMessages.length && (
+              <EmptyState
+                compact
+                icon={ScrollText}
+                title="No conversation recorded at this point."
+              />
+            )}
+        </div>
+        {showJump && pinned === null && (
+          <Button
+            size="sm"
+            className="session-jump"
+            icon={ArrowDown}
+            onClick={scrollToBottom}
+          >
+            Jump to latest
+          </Button>
+        )}
       </div>
     </div>
   );

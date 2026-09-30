@@ -141,7 +141,7 @@ it.each(
         expect(result.tmux).toMatchObject({
           resized: true,
           details: true,
-          wheel: true,
+          scroll: true,
           mouse_restored: true,
         });
       }

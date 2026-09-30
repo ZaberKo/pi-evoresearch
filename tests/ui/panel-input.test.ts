@@ -6,7 +6,7 @@ import {
   CustomEditor,
   getSelectListTheme,
 } from "@earendil-works/pi-coding-agent";
-import type { TuiMouseEvent } from "@earendil-works/pi-tui";
+import { Input, type TuiMouseEvent } from "@earendil-works/pi-tui";
 
 vi.mock("@earendil-works/pi-coding-agent", async (original) => ({
   ...(await original<typeof pi>()),
@@ -56,14 +56,18 @@ describe("Research panel input", () => {
     },
   );
 
-  it("preserves a Pi Ctrl+N override and allows mouse activation instead", () => {
+  it("preserves a Pi Ctrl+N override and allows Enter or fullscreen clicks instead", () => {
     const { panel } = panelFixture({
       bindings: { "tui.editor.cursorLeft": "ctrl+n" },
       activateInput: false,
+      fullscreen: true,
     });
     panel.editor.setText("draft");
     panel.handleInput("\x0e");
     expect(panel.editor.focused).toBe(false);
+    expect(panel.render(120).join("\n")).toContain(
+      "Ctrl+N is assigned in Pi; press Enter to write.",
+    );
     const lines = panel.render(120);
     const y = lines.findIndex((line) => line.includes("click here to write"));
     expect(y).toBeGreaterThan(0);
@@ -93,7 +97,7 @@ describe("Research panel input", () => {
   });
 
   it("preserves a Researcher plugin's Ctrl+N shortcut in both input modes", () => {
-    const { panel } = panelFixture({ activateInput: false });
+    const { panel } = panelFixture({ activateInput: false, fullscreen: true });
     const shortcut = vi.fn((input: string) => input === "\x0e");
     panel.editor.onExtensionShortcut = shortcut;
     panel.handleInput("\x0e");
@@ -117,7 +121,7 @@ describe("Research panel input", () => {
     expect(client.command).not.toHaveBeenCalled();
   });
 
-  it("preserves native cursor movement and paging in Researcher input and filters", () => {
+  it("preserves native cursor movement and paging in Researcher input", () => {
     const { panel, keys, tui } = panelFixture();
     const native = new CustomEditor(
       tui,
@@ -128,30 +132,50 @@ describe("Research panel input", () => {
       { length: 30 },
       (_, i) => `line ${i} two words`,
     ).join("\n");
-    for (const filtering of [false, true]) {
-      if (filtering) {
-        panel.handleInput("\x1b");
-        panel.handleInput("2");
-        panel.handleInput("\x06");
-      }
-      panel.editor.setText(draft);
-      native.setText(draft);
-      panel.editor.render(100);
-      native.render(100);
-      for (const key of [
-        "\x1b[1;5D",
-        "\x1b[1;5C",
-        "\x1b[1;5H",
-        "\x1b[1;5F",
-        "\x1b[5~",
-        "\x1b[6~",
-        "\x06",
-      ]) {
-        panel.handleInput(key);
-        native.handleInput(key);
-        expect(panel.editor.getCursor()).toEqual(native.getCursor());
-        expect(panel.editor.getText()).toBe(native.getText());
-      }
+    panel.editor.setText(draft);
+    native.setText(draft);
+    panel.editor.render(100);
+    native.render(100);
+    for (const key of [
+      "\x1b[1;5D",
+      "\x1b[1;5C",
+      "\x1b[1;5H",
+      "\x1b[1;5F",
+      "\x1b[5~",
+      "\x1b[6~",
+      "\x06",
+    ]) {
+      panel.handleInput(key);
+      native.handleInput(key);
+      expect(panel.editor.getCursor()).toEqual(native.getCursor());
+      expect(panel.editor.getText()).toBe(native.getText());
+    }
+  });
+
+  it("gives every filter key to Pi's native single-line Input", () => {
+    const { panel } = panelFixture({ activateInput: false });
+    const native = new Input({ prompt: "Filter › " });
+    native.focused = true;
+    panel.handleInput("\x1b");
+    panel.handleInput("2");
+    panel.handleInput("\x06");
+    const filterLine = () =>
+      panel.render(100).find((line) => line.startsWith("Filter › "));
+    for (const key of [
+      "two words here",
+      "\x1b[1;5D",
+      "\x1b[1;5D",
+      "\x17",
+      "1",
+      "\x1b[1;5C",
+      "\x01",
+      "x",
+      "\x1b[5~",
+      "\x06",
+    ]) {
+      panel.handleInput(key);
+      native.handleInput(key);
+      expect(filterLine()).toBe(native.render(100)[0]);
     }
   });
 
@@ -225,10 +249,11 @@ describe("Research panel input", () => {
     panel.handleInput("\x1b");
     panel.handleInput("2");
     panel.handleInput("\x06");
-    panel.editor.setText("worker filter");
+    panel.handleInput("worker filter");
     reject(new Error("Disconnected"));
     await vi.waitFor(() => expect(panel.editor.disableSubmit).toBe(false));
-    expect(panel.editor.getText()).toBe("worker filter");
+    expect(panel.render(120).join("\n")).toContain("Filter › worker filter");
+    expect(panel.editor.getText()).toBe("Undelivered message");
     panel.handleInput("\x1b");
     panel.handleInput("1");
     panel.handleInput("\r");
@@ -275,7 +300,8 @@ describe("Research panel input", () => {
     panel.handleInput("\x1b");
     panel.handleInput("2");
     panel.handleInput("\x06");
-    panel.editor.setText("worker filter");
+    panel.handleInput("worker filter");
+    expect(panel.editor.getText()).toBe("Researcher draft");
     panel.handleInput("\x1b");
     panel.handleInput("1");
     panel.handleInput("\r");

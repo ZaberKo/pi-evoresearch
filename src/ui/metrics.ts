@@ -16,6 +16,7 @@ export function workerMetrics(
   worker: { result: Metrics | null },
   task: TaskSpec,
   width = 70,
+  heading: (title: string) => string = (title) => title,
 ): string[] {
   const section = (title: string, entries: [string, unknown][]) => {
     const labelWidth = Math.min(
@@ -24,7 +25,7 @@ export function workerMetrics(
       Math.max(0, ...entries.map(([label]) => visibleWidth(label) + 1)),
     );
     return [
-      title,
+      heading(title),
       ...(!entries.length
         ? ["  None defined"]
         : entries.flatMap(([label, value]) => {

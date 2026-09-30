@@ -5,7 +5,6 @@ import type { Baseline, Worker } from "@evo/protocol";
 import { workerDescription } from "@evo/domain/worker";
 import { Badge, StatusBadge } from "@/components/ui";
 import { compactNumber } from "@/lib/model";
-import { workerStatusLabel } from "@/lib/status";
 
 export type CandidateData = {
   worker?: Worker;
@@ -40,7 +39,7 @@ function Candidate({ data }: NodeProps<CandidateGraphNode>) {
           data.waitingForEvaluation ? (
             <StatusBadge status="waiting" label="Waiting for experiment" />
           ) : (
-            <StatusBadge status={w.status} label={workerStatusLabel(w.status)} />
+            <StatusBadge status={w.status} />
           )
         ) : (
           <Badge tone="accent">
@@ -80,7 +79,11 @@ function Candidate({ data }: NodeProps<CandidateGraphNode>) {
           Object.entries(result.primary)
             .slice(0, 2)
             .map(([key, value]) => (
-              <span className="candidate-metric" key={key} title={String(value)}>
+              <span
+                className="candidate-metric"
+                key={key}
+                title={String(value)}
+              >
                 <span>{key}</span>
                 <b>{compactNumber(value)}</b>
               </span>

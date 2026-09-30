@@ -48,9 +48,7 @@ export function activeAgents(
       workerId: worker.worker_id,
       label: workerLabel(worker.worker_id),
       prefix: last ? "└─ " : "├─ ",
-      status: snapshot.evaluation_queue?.includes(worker.worker_id)
-        ? "waiting for experiment"
-        : worker.status,
+      status: workerStatus(snapshot, worker),
       description: workerDescription(worker),
     });
     if (worker.status === "reviewing")
@@ -68,6 +66,16 @@ export function activeAgents(
       });
   }
   return nodes;
+}
+
+/** A queued candidate is still `evaluating`, but is not running yet. */
+export function workerStatus(
+  snapshot: Pick<Snapshot, "evaluation_queue">,
+  worker: Pick<Snapshot["workers"][number], "worker_id" | "status">,
+): string {
+  return snapshot.evaluation_queue?.includes(worker.worker_id)
+    ? "waiting for experiment"
+    : worker.status;
 }
 
 /** Stable identity shared by the delegation tree and population list. */

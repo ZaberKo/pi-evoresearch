@@ -74,7 +74,12 @@ Population 的列表中 ↑/↓ 选择 Worker，Ctrl+F 筛选；Worker 按创建
 
 三页均占满终端，标题、选中项和运行状态使用当前 Pi 主题配色：运行中用强调色，等待/暂停用警示色，成功用绿色，失败用红色，次要信息与停止状态置灰；同时保留状态文字。
 
-研究面板支持点击页签、点击 Agent 行打开会话、滚轮选择 Agent 或滚动会话；启用输入后可点击编辑框定位光标。无需改变 Pi 的 TUI 模式：Pi fullscreen 使用原生鼠标分发；regular 模式在面板获得焦点时保存终端鼠标设置并启用捕获，失去焦点或退出时恢复。滚轮在面板内操作，不滚动宿主终端历史。Population 使用全宽列表，Enter 打开所选条目的全宽详情，Esc 返回列表；Worker 详情按 `c` 查看会话、`r` 查看审查历史。所有页面均使用终端原生文字选择，例如 iTerm2 的 Option＋拖动，其他终端按其选择快捷键操作；面板不自动复制。顶层页面按 Esc 返回普通 Pi，研究继续运行。
+所有操作都有键盘路径，底部一行列出当前可用按键。鼠标行为跟随 Pi 的 TUI 模式，面板不另行捕获鼠标：
+
+- **regular（Pi 默认）**：鼠标完全交给终端，可直接拖选、复制文字，滚轮照常作用于终端；面板用键盘操作。
+- **fullscreen**：在 Pi 设置中把 `tuiMode` 设为 `fullscreen`，或以 `pi --tui-mode fullscreen` 启动。Pi 原生分发鼠标：可点击页签、Agent 行、Population 条目和输入框，滚轮滚动当前页面或会话，不影响宿主会话。点击以外的拖动交给 Pi 原生文字选择，默认松开即复制（Pi 设置 `fullscreenCopyOnSelect`）。
+
+Population 使用全宽列表，Enter 打开所选条目的全宽详情，Esc 返回列表；Worker 详情按 `c` 查看会话、`r` 查看审查历史。顶层页面按 Esc 返回普通 Pi，研究继续运行。
 
 面板显示 Researcher 状态和最近错误。启动失败时，先处理原因，再返回普通 Pi 执行 `/evoresearch resume`。
 
@@ -82,7 +87,7 @@ Population 的列表中 ↑/↓ 选择 Worker，Ctrl+F 筛选；Worker 按创建
 
 Population 第一项是已测量的 baseline，它不计为 Worker；其后的 `commit` 表示基线代码的 Git 提交哈希缩写。列表显示主指标和数值辅助观测摘要；选中项的详情分别列出 **Primary objectives** 和 **Auxiliary observables**，包括文本、布尔值及结构化观察。
 
-列表和详情分别使用全宽页面；Enter 打开详情，Esc 返回列表。长摘要会换行，可用滚轮或 **PgUp/PgDn** 滚动。列表中的 ↑/↓ 用于选择，详情中的 ↑/↓ 用于逐行滚动。摘要中的 `≈` 表示舍入，详情显示完整数值；`—` 表示没有结果。正式完成前的运行测量不会冒充 Worker 最终分数。
+列表和详情分别使用全宽页面，标题行右侧显示当前行范围；Enter 打开详情，Esc 返回列表。长摘要会换行，可用 **PgUp/PgDn**（fullscreen 下也可用滚轮）滚动。列表中的 ↑/↓ 用于选择，详情中的 ↑/↓ 用于逐行滚动。摘要中的 `≈` 表示舍入，详情显示完整数值；`—` 表示没有结果。正式完成前的运行测量不会冒充 Worker 最终分数。
 
 ### tmux
 
@@ -95,22 +100,22 @@ set -g extended-keys on
 
 tmux 3.5 及以上还可加 `set -g extended-keys-format csi-u`；3.2–3.4 不要加这一行，Pi 支持其默认的 xterm 扩展按键格式。普通 Enter、Esc、方向键和数字切页沿用原操作；修改过的 Enter 是否能区分，取决于外层终端和 tmux 的键盘配置。
 
-面板不实现剪贴板写入，也无需为它开启 OSC 52；使用终端原生选择或 tmux copy mode 复制。
+面板本身不写剪贴板。regular 模式下用终端原生选择或 tmux copy mode 复制；fullscreen 下由 Pi 原生选择负责复制，行为以 Pi 的 `fullscreenCopyOnSelect` 设置为准。
 
 颜色仍取自 Pi 主题；如果 tmux 内外配色不同，核对外层终端的 RGB 能力声明，不要为不支持真彩色的终端盲目强制 RGB。
 
 ### 与 Researcher 对话
 
-在 Agents 中选中 Researcher，按 Enter 打开会话。初始为浏览状态，底部输入框置灰；按 **Enter**、**Ctrl+N** 或点击灰色输入框才启用输入，此后：
+在 Agents 中选中 Researcher，按 Enter 打开会话。初始为浏览状态，底部输入框置灰；按 **Enter** 或 **Ctrl+N**（fullscreen 下也可点击输入框）才启用输入，此后：
 
 - **Enter**：空闲时开始处理；忙时作为 **steer**，在 Pi 接收新指令的下一个边界交付，不强杀当前 shell。
 - **Pi 的 follow-up 快捷键**：作为 **queue**，等待当前工作结束。Linux/macOS 默认 Alt+Enter，Windows/WSL 默认 Ctrl+Q；面板提示当前配置的按键。
 
 发送消息后会跟随新输出；再次手动向上滚动时暂停跟随，手动滚回底部或浏览状态按 Ctrl+End 可恢复。仅编辑草稿不会跳转历史位置。
 
-输入时，Ctrl+←/→、Ctrl+End、PgUp/PgDn 保留 Pi 编辑行为。**Ctrl+N** 在输入和浏览之间切换；Esc 也可退出输入，点击输入框上边框同样回到浏览状态。浏览状态的 Enter 只启用输入，不发送草稿；切换模式或页面均保留草稿。停止后的只读面板仍显示置灰输入框，按 Enter、Ctrl+N 或点击输入框会提示研究已停止，不能输入。
+输入时，Ctrl+←/→、Ctrl+End、PgUp/PgDn 保留 Pi 编辑行为。**Ctrl+N** 在输入和浏览之间切换；Esc 也可退出输入，fullscreen 下点击输入框上边框同样回到浏览状态。浏览状态的 Enter 只启用输入，不发送草稿；切换模式或页面均保留草稿。Population 的 Ctrl+F 筛选使用 Pi 原生单行输入框，与 Researcher 草稿互不影响。停止后的只读面板仍显示置灰输入框，按 Enter 或 Ctrl+N 会提示研究已停止，不能输入。
 
-Ctrl+N 仅在 Researcher 会话页面生效，不注册全局快捷键，也不影响 Pi 会话选择器中的同名快捷键。若前台 Pi 的其他按键操作占用此键，保留原绑定，使用 Enter 或鼠标启用输入、Esc 退出；后台 Researcher 插件的快捷键不转发到面板。macOS 使用 Control 键，不是 Command 键。
+Ctrl+N 仅在 Researcher 会话页面生效，不注册全局快捷键，也不影响 Pi 会话选择器中的同名快捷键。若前台 Pi 的其他按键操作占用此键，保留原绑定，使用 Enter 启用输入、Esc 退出；后台 Researcher 插件的快捷键不转发到面板。macOS 使用 Control 键，不是 Command 键。
 
 Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要求交互 UI 的插件命令、skill 和 prompt template；TUI 从后台读取命令补全信息。`/model`、`/reload`、`/quit` 等未适配的 Pi 内置命令应按 Esc 依次退出输入、会话和面板，再在普通 Pi 输入框执行。
 

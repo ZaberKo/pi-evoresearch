@@ -156,10 +156,10 @@ export function Topbar({
           status={status}
           className="research-status"
           label={
-            <span style={{ textTransform: "capitalize" }}>
+            <>
               {status}
               {research.pause_reason === "budget" ? " · budget reached" : ""}
-            </span>
+            </>
           }
         />
         <Button
@@ -189,7 +189,9 @@ export function BootScreen({ error }: { error: string }) {
       <BrandMark />
       <p className="eyebrow">EvoResearch</p>
       <h1>
-        {error ? "Connection needs attention" : "Opening your research workspace"}
+        {error
+          ? "Connection needs attention"
+          : "Opening your research workspace"}
       </h1>
       <p>{error || "Reading the persisted research state…"}</p>
       {error ? (
@@ -201,7 +203,11 @@ export function BootScreen({ error }: { error: string }) {
           Reconnect
         </Button>
       ) : (
-        <span className="boot-spinner" role="progressbar" aria-label="Loading" />
+        <span
+          className="boot-spinner"
+          role="progressbar"
+          aria-label="Loading"
+        />
       )}
     </div>
   );

@@ -16,11 +16,12 @@ export function renderedLines(lines: string[]): Component {
  */
 export class PanelViewport {
   readonly scroll: ScrollView;
-  constructor(content: Component, requestRender: () => void) {
-    this.scroll = new ScrollView(content, {
-      follow: "end",
-      overscroll: "contain",
-    });
+  constructor(
+    content: Component,
+    requestRender: () => void,
+    follow: "end" | "none" = "end",
+  ) {
+    this.scroll = new ScrollView(content, { follow, overscroll: "contain" });
     this.requestRender = requestRender;
   }
   private requestRender: () => void;

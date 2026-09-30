@@ -1,19 +1,12 @@
 import type { Snapshot, Worker } from "@evo/protocol";
 
-export type Tone = "accent" | "info" | "success" | "warning" | "danger" | "neutral";
-
-const workerLabels: Record<string, string> = {
-  queued: "Queued",
-  running: "Working",
-  reviewing: "Reviewing",
-  evaluating: "Running experiment",
-  completed: "Completed",
-  abandoned: "Abandoned",
-  cancelled: "Cancelled",
-  cancelling: "Cancelling",
-  failed: "Failed",
-  interrupted: "Interrupted",
-};
+export type Tone =
+  | "accent"
+  | "info"
+  | "success"
+  | "warning"
+  | "danger"
+  | "neutral";
 
 const tones: Record<string, Tone> = {
   running: "info",
@@ -49,10 +42,6 @@ export function isLiveStatus(status: string): boolean {
   return statusTone(status) === "info";
 }
 
-export function workerStatusLabel(status: string): string {
-  return workerLabels[status] ?? status;
-}
-
 export function isWaitingForExperiment(snapshot: Snapshot, workerId: string) {
   return snapshot.evaluation_queue?.includes(workerId) ?? false;
 }
@@ -61,5 +50,5 @@ export function isWaitingForExperiment(snapshot: Snapshot, workerId: string) {
 export function workerState(snapshot: Snapshot, worker: Worker) {
   return isWaitingForExperiment(snapshot, worker.worker_id)
     ? { status: "waiting", label: "Waiting for experiment" }
-    : { status: worker.status, label: workerStatusLabel(worker.status) };
+    : { status: worker.status, label: worker.status };
 }

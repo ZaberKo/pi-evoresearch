@@ -208,6 +208,8 @@
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
+  transform-origin: top left;
+  animation: pop-in var(--duration-base) var(--ease-out);
 }
 .candidate-preview header {
   display: flex;

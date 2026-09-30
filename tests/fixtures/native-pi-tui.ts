@@ -102,7 +102,10 @@ async function wait(predicate: () => boolean): Promise<void> {
     abort.signal.throwIfAborted();
     if (exitStatus) throw new Error(`Pi exited: ${JSON.stringify(exitStatus)}`);
     if (performance.now() > deadline)
-      throw new Error("Timed out waiting for Pi TUI");
+      throw new Error(
+        "Timed out waiting for Pi TUI" +
+          (host === "tmux" ? ":\n" + tmux("capture-pane", "-p") : ""),
+      );
     await sleep(50, undefined, { signal: abort.signal });
   }
 }
@@ -126,25 +129,31 @@ try {
   const originalMouse = host === "tmux" ? mouseFlags() : undefined;
   send("/evoresearch start\r");
   await wait(() => screenOutput().includes("[1 Agents]"));
-  await wait(() => screenOutput().includes("Researcher failed"));
+  await wait(() => screenOutput().includes("Researcher ! failed"));
   let mark = output.length;
-  // Mouse clicks work inside our full-terminal panel in both Pi modes.
-  send("\x1b[<0;20;2M\x1b[<0;20;2m");
+  const fullscreen = mode === "fullscreen";
+  if (fullscreen) send("\x1b[<0;20;2M\x1b[<0;20;2m");
+  else {
+    // Regular mode leaves selection and scrollback to the terminal.
+    if (host === "tmux") assert.equal(mouseFlags(), originalMouse);
+    send("2");
+  }
   await wait(() => screenOutput(mark).includes("[2 Population]"));
   await wait(() => screenOutput(mark).includes("Baseline"));
   send("\r");
   await wait(() => screenOutput(mark).includes("Baseline · Details"));
   if (host === "tmux") {
     tmuxResult.details = true;
-    child.resize(90, 18);
+    // Short enough that the baseline details overflow and must scroll.
+    child.resize(90, 14);
     await wait(
       () =>
         tmux("display-message", "-p", "#{pane_width}x#{pane_height}") ===
-        "90x18",
+        "90x14",
     );
     await wait(() => {
       const screen = tmux("capture-pane", "-p");
-      return screen.includes("Details ·") && !screen.includes("│");
+      return screen.includes("· Details") && !screen.includes("│");
     });
     tmuxResult.resized = true;
     const screen = tmux("capture-pane", "-p");
@@ -152,16 +161,16 @@ try {
     assert(oldRange, "Missing details scroll range");
     const detailRow = screen
       .split("\n")
-      .findIndex((line) => line.includes("Details ·"));
+      .findIndex((line) => line.includes("· Details"));
     assert(detailRow >= 0);
-    send(`\x1b[<65;5;${detailRow + 3}M`);
+    send(fullscreen ? `\x1b[<65;5;${detailRow + 3}M` : "\x1b[6~");
     await wait(() => !tmux("capture-pane", "-p").includes(oldRange));
     assert.equal(
       tmux("display-message", "-p", "#{pane_in_mode}"),
       "0",
-      "Wheel entered tmux copy mode",
+      "Scrolling entered tmux copy mode",
     );
-    tmuxResult.wheel = true;
+    tmuxResult.scroll = true;
     child.resize(140, 40);
     await wait(
       () =>

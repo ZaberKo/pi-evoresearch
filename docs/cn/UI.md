@@ -6,9 +6,9 @@
 
 ## TUI 页面结构
 
-默认的 Agents 页呈现当前角色委派树：Researcher 为根，未结束的 Worker 为子节点；Worker 状态为 reviewing 时，在其下显示 Reviewer。所有 Worker 同层显示，不按代码继承关系嵌套；完成或失败的 Worker 只保留在 Population 中。树选中项按稳定的 Agent 标识保持，节点结束时移出树；已经打开的会话继续保留供阅读。 Population 和 Agents 均以 `Worker · ID` 标明角色身份，状态与身份同一行，提案说明独立换行；描述行也属于该 Worker 的鼠标选择区域。
+默认的 Agents 页呈现当前角色委派树：Researcher 为根，未结束的 Worker 为子节点；Worker 状态为 reviewing 时，在其下显示 Reviewer。所有 Worker 同层显示，不按代码继承关系嵌套；完成或失败的 Worker 只保留在 Population 中。树选中项按稳定的 Agent 标识保持，节点结束时移出树；已经打开的会话继续保留供阅读。 Population 和 Agents 均以 `Worker · ID` 标明角色身份，状态与身份同一行，提案说明独立换行；fullscreen 下描述行也属于该 Worker 的点击区域。
 
-Enter 或鼠标点击 Agent 打开全屏会话，Esc 返回原页面。Population 也可打开历史 Worker 和审查会话，因此不再设置独立 Worker、Reviewer、Activity 或 Inbox 页。会话复用 Pi 的消息和工具输出组件，pi-subagents 的信息在所属会话中显示。面板直接复用 Pi 原生工具名、参数显示、结果预览与折叠，不改写发送给模型的工具结果，也不在前台加载插件的自定义 renderer 或 widget。
+Enter（fullscreen 下也可点击）打开 Agent 的全屏会话，Esc 返回原页面。Population 也可打开历史 Worker 和审查会话，因此不再设置独立 Worker、Reviewer、Activity 或 Inbox 页。会话复用 Pi 的消息和工具输出组件，pi-subagents 的信息在所属会话中显示。面板直接复用 Pi 原生工具名、参数显示、结果预览与折叠，不改写发送给模型的工具结果，也不在前台加载插件的自定义 renderer 或 widget。
 
 Settings 按当前任务限制、启动时 Pi 默认模型、角色覆盖、模型并发、上下文设置和配置来源分组，只读展示。颜色来自当前 Pi 主题，选中项和运行状态用强调色，等待用 warning，完成用 success，失败用 error；状态文字同时保留。
 
@@ -26,7 +26,7 @@ Worker 状态与结果优劣分开：审查反馈供 Worker 判断和修复，co
 
 ## 指标展示
 
-TUI Population 使用全宽列表，↑/↓ 或单击选择 baseline / Worker，Enter 打开全宽详情，Esc 返回并保留列表位置。列表与详情都占满页面可用高度，标题、分隔线和行数提示固定，内容不足时补空白；长内容换行并可滚动。鼠标滚轮、PgUp/PgDn、Ctrl+Home/End 滚动当前页面，详情中 ↑/↓ 逐行滚动。Worker 详情按 `c` 打开其会话，按 `r` 打开审查历史；退出会话返回详情。详情先列 Primary objectives 及 ↑ maximize / ↓ minimize，再列 Auxiliary observables（声明了方向的数值观测同样标注）。文本换行、JSON 缩进；零、false 和 null 保留实际含义，缺失值表示未测量。列表摘要可能舍入并标 `≈`，详情使用完整值。
+TUI Population 使用全宽列表，↑/↓（fullscreen 下也可单击）选择 baseline / Worker，Enter 打开全宽详情，Esc 返回并保留列表位置。列表与详情都占满页面可用高度，标题（右侧为行数范围）与分隔线固定，内容不足时补空白；长内容换行并可滚动。PgUp/PgDn、Ctrl+Home/End（fullscreen 下还有滚轮）滚动当前页面，详情中 ↑/↓ 逐行滚动。Ctrl+F 打开 Pi 原生单行输入框筛选，Enter 应用、Esc 清除，筛选条件显示在标题中。Worker 详情按 `c` 打开其会话，按 `r` 打开审查历史；退出会话返回详情。详情先列 Primary objectives 及 ↑ maximize / ↓ minimize，再列 Auxiliary observables（声明了方向的数值观测同样标注）。文本换行、JSON 缩进；零、false 和 null 保留实际含义，缺失值表示未测量。列表摘要可能舍入并标 `≈`，详情使用完整值。
 
 Dashboard 的 Baseline 与 Worker 详情均用 `↑ maximize / ↓ minimize` 表示主目标及已声明方向的辅助指标，未声明方向时不推断。
 
@@ -79,7 +79,7 @@ Agent 查询工具另有目的：列表只返回 ID、description 和 result；�
 
 交互式 `/evoresearch start` 读取当前目录的 `research.md`，成功后选定这项 Research，并直接打开 Agents 页面。面板通过 Pi 的 `ctx.ui.custom` 全终端覆盖层打开，各页占满终端，复用 Pi 的 CustomEditor、消息与工具输出组件、ScrollView 和 VStack，没有嵌套一套 InteractiveMode。ScrollView 负责滚动边界和跟随状态；VStack 负责固定区域的拼装与补齐。普通模式的 custom overlay 只接收宽度，因此保留一层显式高度适配，让两种宿主模式使用相同逻辑。窗口缩小时优先保留输入、状态栏及至少一行正文。Esc 依次关闭补全、退出输入或筛选、退出会话，最后从顶层页面返回宿主 Pi；研究继续运行。之后用 `/evoresearch view` 或 `/evoresearch` 再次进入。
 
-Researcher 会话默认浏览，输入框置灰；按 Enter、Ctrl+N 或点击输入框启用编辑。输入统一经 Supervisor 投递到 Researcher 进程，由原生 `AgentSession.prompt()` 处理，保留 input hook、skill/模板展开、无需交互 UI 的已加载插件命令及 queue/steer；命令补全信息从角色进程读取。编辑状态下 Enter 在忙时使用 steer，空闲时正常开始对话；follow-up 快捷键在忙时排队。面板实现多角色页面、Population 列表和导航；`/evoresearch pause`、`resume`、`stop` 等管理命令在宿主 Pi 输入框执行，未适配的 Pi 内置命令同样回宿主执行。
+Researcher 会话默认浏览，输入框置灰；按 Enter、Ctrl+N（fullscreen 下也可点击输入框）启用编辑。输入统一经 Supervisor 投递到 Researcher 进程，由原生 `AgentSession.prompt()` 处理，保留 input hook、skill/模板展开、无需交互 UI 的已加载插件命令及 queue/steer；命令补全信息从角色进程读取。编辑状态下 Enter 在忙时使用 steer，空闲时正常开始对话；follow-up 快捷键在忙时排队。面板实现多角色页面、Population 列表和导航；`/evoresearch pause`、`resume`、`stop` 等管理命令在宿主 Pi 输入框执行，未适配的 Pi 内置命令同样回宿主执行。
 
 宿主 Pi 的 `/evoresearch` 命令补全与 help 分别说明 pause、resume、stop。面板暂停状态旁显示 `new proposals paused`：仅关闭新增 proposal，已接受（含排队）的 Worker 继续，Researcher 输入与结果通知仍可用。`resume` 重新开放派发，不重启 Worker；`stop` 才取消角色和托管进程。完整边界见[命令参考](COMMANDS.md)。
 
@@ -96,7 +96,7 @@ TUI 与 Dashboard 对话状态栏采用相同数据口径：
 
 状态行始终限制在终端宽度内。返回宿主 Pi 后不显示 evoresearch 常驻 widget 或 footer 状态，也不为这些展示轮询研究；宿主已有 footer 插件保持原样。
 
-顶部标题、页签和 Agents 使用主题前景色强调，选中页签保留括号、选中 Agent 保留箭头，不铺背景色。Population 选中条目和 Settings 分组继续使用主题底色；Population 标题与正文之间有独立分隔线，避免相邻高亮连成一片。运行、完成、等待和停止分别辅以 `●`、`✓`、`◷`、`○` 标记，失败用 `!`，状态文字仍然保留。图标均为常见 Unicode 字符，不依赖 emoji 或 Powerline 私用字体字形。
+页头固定两行：第一行是研究标题，右侧为研究状态；第二行是页签，右侧为 Researcher 状态与模型并发。打开会话时再加一行位置（如 `Agents › Researcher · browse history`）。页脚按 Pi 的提示样式列出当前可用按键（按键 dim、动作 muted），宽度不足时在提示之间换行；打开会话时页脚上方是会话状态栏。Token 用量只显示在 Agents 页标题行右侧。顶部标题、页签和 Agents 使用主题前景色强调，选中页签保留括号、选中 Agent 保留箭头，不铺背景色。Population 选中条目和 Settings 分组继续使用主题底色；Population 标题与正文之间有独立分隔线，避免相邻高亮连成一片。运行、完成、等待和停止分别辅以 `●`、`✓`、`◷`、`○` 标记，失败用 `!`，状态文字仍然保留。图标均为常见 Unicode 字符，不依赖 emoji 或 Powerline 私用字体字形。
 
 角色页不加载宿主的自定义 header/footer/editor，不依赖 `pi-powerline-footer`。后台角色启动时没有交互 UI，依赖 `session_start` 中 `hasUI` 判断的界面插件不会初始化其编辑器或页脚；打开面板不会重发启动事件。宿主 Pi 已安装的美化插件仍在宿主界面正常使用。其他边界见[插件集成](SUBAGENTS.md)。
 
@@ -114,9 +114,9 @@ TUI 实时会话通过 `/api/session-live` 读取角色内存快照及后续事�
 
 ## tmux
 
-面板复用 Pi 的终端与键盘适配，不修改用户的 tmux 配置，也不要求开启 `allow-passthrough`。布局取当前 pane 提供的终端尺寸，不依赖整个显示器或 tmux window 的大小。regular 模式使用 SGR 点击、滚轮及拖动报告；fullscreen 使用 Pi 原生鼠标分发。离开面板后恢复宿主鼠标状态。
+面板复用 Pi 的终端与键盘适配，不修改用户的 tmux 配置，也不要求开启 `allow-passthrough`。布局取当前 pane 提供的终端尺寸，不依赖整个显示器或 tmux window 的大小。面板不开启终端鼠标报告：regular 模式下鼠标归终端（及 tmux），fullscreen 使用 Pi 原生鼠标分发。
 
-本机 tmux 3.4 的真实 PTY 测试覆盖两种 Pi 模式下的切页、进入 Population 详情、滚轮、窗口缩放、输入开关及退出后恢复宿主。测试使用独立 tmux server，不读取或修改用户配置；它不等于验证所有终端的桌面剪贴板。
+本机 tmux 3.4 的真实 PTY 测试覆盖两种 Pi 模式下的切页、进入 Population 详情并滚动、窗口缩放、输入开关及退出后恢复宿主；regular 模式还检查打开面板后 tmux 的鼠标标志不变，fullscreen 模式检查点击与滚轮。测试使用独立 tmux server，不读取或修改用户配置；它不等于验证所有终端的桌面剪贴板。
 
 使用配置与复制边界见[使用指南](USAGE.md#tmux)。修改过的 Enter 由 Pi 自身解析，面板不另设一套 tmux 按键；Pi 自带 `docs/tmux.md` 说明了 extended keys 的版本要求。
 
@@ -130,7 +130,7 @@ Dashboard 按原生消息类型展示：正文使用 Markdown，思考单独折�
 
 TUI 和 Dashboard 将 Pi 的 `nestedCalls` 记录展示在父工具下面；TUI 不把没有独立历史消息的嵌套执行事件创建成独立工具卡片。父工具结果到达后显示与重开历史一致的调用名称、状态、参数及错误。记录被 Pi 截断、参数省略或调用尚未结束时如实标注，不补造未保存的子调用输出。
 
-面板在 Pi 两种 TUI 模式中都接收鼠标滚轮。fullscreen 复用 Pi 原生分发；regular 在面板持有焦点时使用 SGR 鼠标报告，将滚轮、点击和按住鼠标移动转换为相同的面板事件。终端鼠标模式先保存，切出到其他弹窗或退出面板时恢复，不修改 Pi 的全局设置。不提供自定义拖选或自动复制；文字选择由终端负责，例如 iTerm2 的 Option＋拖动。Population 列表与详情均为单栏，终端按行选择不会混入另一个面板。
+鼠标遵循 Pi 的 TUI 模式约定：regular 模式把鼠标留给终端，因为终端拥有滚动历史；每项操作都保留键盘路径。面板不自行开启鼠标报告，因此 regular 下可直接用终端拖选复制，滚轮也照常作用于终端。fullscreen 下 Pi 把规范化的鼠标事件分发给面板的 `handleMouse`：面板只认领页签、Agent 行、Population 条目、输入框的点击以及滚轮；其余拖动交给 Pi 原生文字选择（`fullscreenCopyOnSelect` 默认松开即复制）。滚轮始终由面板处理，不会滚动面板背后的宿主会话。鼠标相关提示（如“click here”）只在 fullscreen 显示。Population 列表与详情均为单栏，按行选择不会混入另一个面板。
 
 对话滚动直接使用 Pi 原生 ScrollView 的状态管理，不另存一套 follow/最大滚动位置。TUI 打开会话时跟随最新输出；手动向上滚动后停止跟随。发送 Researcher 消息（包括 steer/queue）时恢复跟随，Ctrl+End 或手动滚回底部也会恢复。恢复发生在提交时，若用户在等待消息投递期间又手动滚动，稍后完成的投递不会把视图拉回底部。仅编辑草稿不改变滚动位置。实时 Agent 结束后，读取保存记录期间保留原会话画面，避免临时清空内容将浏览位置重置到顶部。
 
@@ -154,9 +154,9 @@ Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型
 
 页面目前读取完整状态快照，历史状态从事件重建。尚无超大种群按需加载或吞吐保证；性能范围以[测试](TESTING.md)为准。
 
-实现入口：[panel.ts](../../src/ui/panel.ts)、[population.ts](../../src/ui/population.ts)、[App.tsx](../../web/src/app/App.tsx)、[features/](../../web/src/features/)、[theme/tokens.css](../../web/src/theme/tokens.css)、[MarkdownDocument.tsx](../../web/src/components/MarkdownDocument.tsx)、[session-log.ts](../../src/server/session-log.ts)。
+实现入口：[panel.ts](../../src/ui/panel.ts)（布局与按键路由）、[conversation-pane.ts](../../src/ui/conversation-pane.ts)（会话）、[researcher-input.ts](../../src/ui/researcher-input.ts)（输入）、[population-page.ts](../../src/ui/population-page.ts)、[pages.ts](../../src/ui/pages.ts)（Agents 与 Settings）、[chrome.ts](../../src/ui/chrome.ts)（页头与按键提示）、[population.ts](../../src/ui/population.ts)、[App.tsx](../../web/src/app/App.tsx)、[features/](../../web/src/features/)、[theme/tokens.css](../../web/src/theme/tokens.css)、[MarkdownDocument.tsx](../../web/src/components/MarkdownDocument.tsx)、[session-log.ts](../../src/server/session-log.ts)。
 
-面板只有 Agents、Population、Settings 三页，1–3 和 ←/→ 用于切页。Researcher 会话默认浏览。按 Enter、Ctrl+N 或点击灰色输入框启用输入后，这些键才作为普通文本与光标移动；Ctrl+N 或 Esc 回到浏览模式。已打开的面板和网页也会在收到停止状态后立即变为只读，草稿保留；停止后的面板保留置灰输入框，按 Enter、Ctrl+N 或点击输入框会说明输入不可用；网页也禁用修改操作，HTTP 服务拒绝所有研究控制命令。
+面板只有 Agents、Population、Settings 三页，1–3 和 ←/→ 用于切页。Researcher 会话默认浏览。按 Enter、Ctrl+N（fullscreen 下也可点击输入框）启用输入后，这些键才作为普通文本与光标移动；Ctrl+N 或 Esc 回到浏览模式。已打开的面板和网页也会在收到停止状态后立即变为只读，草稿保留；停止后的面板保留置灰输入框，按 Enter 或 Ctrl+N 会说明输入不可用；网页也禁用修改操作，HTTP 服务拒绝所有研究控制命令。
 
 ## 研究总用量
 

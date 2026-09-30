@@ -61,7 +61,7 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 独立进程测试验证前台 Pi 退出后研究继续运行、另一 Pi attach、stop 与强杀后的角色和实验清理、重复恢复不重复写记录。通知测试同时检查真实模型输入和会话历史，确保失败、放弃和成功结果都按队列交付。
 
-HTTP 与 TUI 分别验证角色输入、停止后的只读状态、历史水位、分页、用量和错误提示。TUI 还覆盖短窗口、草稿、按键优先级、异步提交与刷新、嵌套弹窗和鼠标捕获恢复。PTY 测试使用 TypeScript 和 `node-pty` 启动项目依赖中的 Pi CLI；可通过 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI，不要求全局安装 Pi。安装时编译 `node-pty` 仍可能需要 Python 和 C/C++ 工具，测试脚本自身不调用 Python。
+HTTP 与 TUI 分别验证角色输入、停止后的只读状态、历史水位、分页、用量和错误提示。TUI 还覆盖短窗口、草稿、按键优先级、异步提交与刷新、嵌套弹窗、regular 模式不开启鼠标报告，以及 fullscreen 的点击与滚轮分发。PTY 测试使用 TypeScript 和 `node-pty` 启动项目依赖中的 Pi CLI；可通过 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI，不要求全局安装 Pi。安装时编译 `node-pty` 仍可能需要 Python 和 C/C++ 工具，测试脚本自身不调用 Python。
 
 `check:pack` 另行验证发行包不安装本地 Pi 副本、后台入口完整，并使用实际宿主 SDK 加载扩展与 pi-subagents；开发目录中通过 `setup.ts` 的测试不代替发行安装验证。
 

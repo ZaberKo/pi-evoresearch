@@ -90,10 +90,10 @@ describe("population metric inspector", () => {
         const long = populationView({ ...options, page, scroll: 80 });
         for (const view of [short, long]) {
           expect(view.lines).toHaveLength(50);
-          expect(view.contentHeight).toBe(47);
+          expect(view.contentHeight).toBe(48);
           expect(view.lines[1]).toBe("─".repeat(width));
-          expect(view.lines[49]).toContain(
-            page === "list" ? "List " : "Details ",
+          expect(view.lines[0]).toMatch(
+            page === "list" ? /List \d+–\d+\/\d+$/ : /Details \d+–\d+\/\d+$/,
           );
           expect(view.lines.join("\n")).not.toContain(" │ ");
           expect(view.lines.every((line) => visibleWidth(line) <= width)).toBe(

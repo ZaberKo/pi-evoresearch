@@ -1,6 +1,7 @@
-import { workerLabel } from "./agents.js";
+import { workerLabel, workerStatus } from "./agents.js";
 import { workerDescription } from "../domain/worker.js";
-import { Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { Text } from "@earendil-works/pi-tui";
+import { spread } from "./chrome.js";
 import type { Snapshot, Worker } from "../protocol/index.js";
 import { paretoFront, resultPoints } from "../domain/frontier.js";
 import { workerMetrics, workerMetricSummary } from "./metrics.js";
@@ -20,6 +21,7 @@ export function populationView(options: {
   theme?: Theme;
   listScroll?: number;
   page?: PopulationPage;
+  filter?: string;
 }): {
   lines: string[];
   scroll: number;
@@ -30,19 +32,17 @@ export function populationView(options: {
   const { snapshot, rows, index, width, height } = options;
   const paint = (color: Parameters<Theme["fg"]>[0], text: string) =>
     options.theme?.fg(color, text) ?? text;
+  const heading = (title: string) => paint("accent", title);
   const worker = rows[index];
   const task = snapshot.task;
-  const status = (w: Worker) =>
-    snapshot.evaluation_queue?.includes(w.worker_id)
-      ? "waiting for experiment"
-      : w.status;
+  const status = (w: Worker) => workerStatus(snapshot, w);
   const pf = new Set(
     paretoFront(resultPoints(snapshot), task.primary).map((point) => point.id),
   );
   const page = options.page ?? "list";
   const listWidth = Math.max(1, width);
   const detailWidth = listWidth;
-  const contentHeight = Math.max(0, height - 3);
+  const contentHeight = Math.max(0, height - 2);
   const blocks = [
     [
       (worker ? "  " : "› ") +
@@ -100,8 +100,8 @@ export function populationView(options: {
             (options.theme
               ? statusLabel(options.theme, status(worker))
               : status(worker)) +
-            (pf.has(worker.worker_id) ? " · PF" : ""),
-          ...workerMetrics(worker, task, detailWidth),
+            (pf.has(worker.worker_id) ? paint("success", " · PF") : ""),
+          ...workerMetrics(worker, task, detailWidth, heading),
           "",
           paint("accent", "Code"),
           "Parent: " + (worker.parent_worker_id ?? "baseline"),
@@ -125,11 +125,12 @@ export function populationView(options: {
         ]
       : [
           paint("accent", "Baseline · prepared before research") +
-            (pf.has("baseline") ? " · PF" : ""),
+            (pf.has("baseline") ? paint("success", " · PF") : ""),
           ...workerMetrics(
             { result: snapshot.research.baseline.result },
             task,
             detailWidth,
+            heading,
           ),
           "",
           "Branch: " + snapshot.task.base_branch,
@@ -154,30 +155,31 @@ export function populationView(options: {
   const offset = page === "list" ? listScroll : scroll;
   const title =
     page === "list"
-      ? `Population · Baseline + ${rows.length} Workers · ↑↓ select · Enter details`
-      : `${worker ? workerLabel(worker.worker_id) : "Baseline"} · Details · Esc back`;
+      ? paint("accent", "Population") +
+        paint(
+          "muted",
+          ` · Baseline + ${rows.length} Workers` +
+            (options.filter ? ` · filter “${options.filter}”` : ""),
+        )
+      : paint(
+          "accent",
+          `${worker ? workerLabel(worker.worker_id) : "Baseline"} · Details`,
+        );
+  const range = paint(
+    "dim",
+    `${page === "list" ? "List" : "Details"} ${contentHeight && content.length ? offset + 1 : 0}–${Math.min(content.length, offset + contentHeight)}/${content.length}`,
+  );
   const body = content.slice(offset, offset + contentHeight);
   const lines =
     height <= 0
       ? []
       : [
-          truncateToWidth(paint("accent", title), width),
-          ...(height >= 3
-            ? [paint("border", "─".repeat(Math.max(0, width)))]
+          spread(title, range, width, 12),
+          ...(height >= 2
+            ? [paint("borderMuted", "─".repeat(Math.max(0, width)))]
             : []),
           ...body,
           ...Array(Math.max(0, contentHeight - body.length)).fill(""),
-          ...(height >= 2
-            ? [
-                truncateToWidth(
-                  paint(
-                    "muted",
-                    `${page === "list" ? "List" : "Details"} ${contentHeight && content.length ? offset + 1 : 0}–${Math.min(content.length, offset + contentHeight)}/${content.length} · scroll`,
-                  ),
-                  width,
-                ),
-              ]
-            : []),
         ];
   const listItems =
     page === "list"

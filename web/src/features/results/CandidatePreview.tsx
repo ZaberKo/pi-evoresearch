@@ -10,7 +10,6 @@ import type { Snapshot } from "@evo/protocol";
 import { workerDescription } from "@evo/domain/worker";
 import { Button, IconButton, StatusBadge } from "@/components/ui";
 import { compactNumber, display, type ResultPoint } from "@/lib/model";
-import { workerStatusLabel } from "@/lib/status";
 import { metricLabel, metricValue, type MetricAxis } from "./chart-metrics";
 
 type Preview = { id: string; anchor: Element; focusAction: boolean };
@@ -95,7 +94,10 @@ export function useCandidatePreview() {
       if (event.pointerType !== "mouse") show(event.target);
     },
     onKeyDown: (event) => {
-      if ((event.key === "Enter" || event.key === " ") && show(event.target, true))
+      if (
+        (event.key === "Enter" || event.key === " ") &&
+        show(event.target, true)
+      )
         event.preventDefault();
     },
   };
@@ -182,10 +184,7 @@ export function CandidatePreview({
       </p>
       <p className="preview-meta">
         {worker ? (
-          <StatusBadge
-            status={worker.status}
-            label={workerStatusLabel(worker.status)}
-          />
+          <StatusBadge status={worker.status} />
         ) : (
           <StatusBadge status="idle" label="Prepared" />
         )}

@@ -40,12 +40,85 @@ describe("Research panel navigation", () => {
       output.indexOf("Worker · child"),
     );
     panel.handleInput("\x06");
-    panel.editor.setText("child");
-    panel.editor.onSubmit?.("child");
+    panel.handleInput("child");
+    expect(panel.render(120).join("\n")).toContain("Filter › child");
+    panel.handleInput("\r");
     const filtered = panel.render(120).join("\n");
+    expect(filtered).not.toContain("Filter › ");
+    expect(filtered).toContain("filter “child”");
     expect(filtered).toContain("Worker · child");
     expect(filtered).not.toContain("Worker · first");
     expect(filtered).not.toContain("Worker · second");
+  });
+
+  it.each([false, true])(
+    "keeps the filtered Worker selected after clearing the filter and refreshing details (fullscreen=%s)",
+    async (fullscreen) => {
+      const { panel, data } = panelFixture({
+        activateInput: false,
+        fullscreen,
+      });
+      data.workers = Array.from({ length: 15 }, (_, i) => ({
+        worker_id: `worker-${i}`,
+        status: "running",
+        created_at: i,
+        description: `Proposal ${i}`,
+        assignment: { content: `Assignment ${i}` },
+        worktree_path: `/tmp/worker-${i}`,
+        result: null,
+      })) as Snapshot["workers"];
+      await vi.waitFor(() =>
+        expect(panel.render(120).join("\n")).toContain("History 99"),
+      );
+      panel.handleInput("\x1b");
+      panel.handleInput("2");
+      panel.handleInput("\x06");
+      panel.handleInput("worker-14");
+      panel.render(120);
+      panel.handleInput("\x1b");
+      expect(panel.render(120).join("\n")).toContain("› Worker · worker-14");
+      panel.handleInput("\r");
+      const details = () => panel.render(120).join("\n");
+      expect(details()).toContain("Worker · worker-14 · Details");
+      expect(details()).toContain("Assignment 14");
+      await panel.refresh();
+      expect(details()).toContain("Worker · worker-14 · Details");
+      panel.handleInput("c");
+      await vi.waitFor(() =>
+        expect(client.sessionLog).toHaveBeenLastCalledWith(
+          expect.anything(),
+          "worker-14",
+          1,
+          "history",
+        ),
+      );
+    },
+  );
+
+  it("selects Baseline when clearing a filter with no matching Workers", async () => {
+    const { panel, data } = panelFixture({ activateInput: false });
+    data.workers = [
+      {
+        worker_id: "first",
+        status: "running",
+        created_at: 1,
+        description: "First proposal",
+        assignment: { content: "First assignment" },
+        result: null,
+      },
+    ] as Snapshot["workers"];
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("History 99"),
+    );
+    panel.handleInput("\x1b");
+    panel.handleInput("2");
+    panel.handleInput("\x06");
+    panel.handleInput("no-match");
+    panel.handleInput("\x1b");
+    panel.handleInput("\r");
+    expect(panel.render(120).join("\n")).toContain("Baseline · Details");
+    await panel.refresh();
+    expect(panel.render(120).join("\n")).toContain("Baseline · Details");
   });
 
   it.each([60, 120])(
@@ -83,7 +156,7 @@ describe("Research panel navigation", () => {
       const initialDetails = range("Details");
       const detailHeader = panel
         .render(width)
-        .findIndex((line) => line.includes("Details ·"));
+        .findIndex((line) => line.includes("· Details"));
       panel.handleMouse({
         type: "wheel",
         x: 5,
@@ -115,7 +188,7 @@ describe("Research panel navigation", () => {
     await panel.refresh();
     expect(panel.editor.focused).toBe(false);
     expect(panel.render(120).join("\n")).toContain(
-      "Research stopped · message input unavailable",
+      "Stopped research · read only · message input unavailable",
     );
     panel.handleInput("\x0e");
     expect(panel.editor.focused).toBe(false);
@@ -262,9 +335,9 @@ describe("Research panel navigation", () => {
   it("opens conversations from Agents in browse mode and enables only Researcher input", () => {
     const { panel } = panelFixture({ activateInput: false });
     expect(panel.editor.focused).toBe(false);
-    expect(panel.render(120).join("\n")).toContain(
-      "Ctrl+N or click here to write to Researcher",
-    );
+    const dock = panel.render(120).join("\n");
+    expect(dock).toContain("Enter or Ctrl+N to write to Researcher");
+    expect(dock).not.toContain("click");
     panel.handleInput("3");
     expect(panel.render(120).join("\n")).toContain("[3 Settings]");
     panel.handleInput("1");

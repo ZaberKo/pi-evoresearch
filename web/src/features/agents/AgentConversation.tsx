@@ -74,10 +74,7 @@ export function AgentConversation({
           </p>
           <h3>{label}</h3>
           <div className="drawer-meta">
-            <StatusBadge
-              status={status}
-              label={review ? review.status : (chosen?.status ?? "Saved session")}
-            />
+            <StatusBadge status={status} />
             {(!researcher || readonly) && <Badge>read only</Badge>}
           </div>
         </div>

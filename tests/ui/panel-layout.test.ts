@@ -157,7 +157,7 @@ describe("Research panel layout", () => {
     await vi.waitFor(() =>
       expect(panel.render(120).join("\n")).toContain("completionGuard"),
     );
-    expect(panel.render(120).join("\n")).toContain("Researcher failed");
+    expect(panel.render(120).join("\n")).toContain("Researcher ! failed");
     expect(panel.render(120).join("\n")).toContain("/evoresearch resume");
   });
 

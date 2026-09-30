@@ -974,7 +974,7 @@ for (const objectiveCount of [2, 3]) {
           exact: true,
         }),
       ).toBeVisible();
-      await expect(page.locator(".review-worker-link")).toHaveText(ids[0]);
+      await expect(page.locator(".review-worker-link")).toHaveText(ids[0]!);
       await page.locator(".agent-context-drawer .review > summary").click();
       await page.screenshot({
         path: `/tmp/evoresearch-reviewer-${objectiveCount}-desktop.png`,

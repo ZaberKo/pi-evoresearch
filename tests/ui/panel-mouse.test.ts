@@ -49,7 +49,7 @@ describe("Research panel mouse", () => {
   );
 
   it("clicks page tabs and agent rows without activating message input", async () => {
-    const { panel } = panelFixture();
+    const { panel } = panelFixture({ fullscreen: true });
     await vi.waitFor(() => expect(client.sessionLog).toHaveBeenCalled());
     const click = (x: number, y: number) =>
       panel.handleMouse({
@@ -119,11 +119,11 @@ describe("Research panel mouse", () => {
     }
   });
 
-  it.each([false, true])(
-    "routes wheel input into the Agent conversation instead of the host transcript (fullscreen=%s)",
-    async (fullscreen) => {
+  it(
+    "routes fullscreen wheel input into the Agent conversation instead of the host transcript",
+    async () => {
       const { panel, tui, terminalInput } = panelFixture({
-        fullscreen: fullscreen,
+        fullscreen: true,
         activateInput: false,
       });
       const screen = tui as TuiAltScreen;
@@ -165,7 +165,7 @@ describe("Research panel mouse", () => {
     },
   );
 
-  it("releases regular-mode mouse capture for nested dialogs and when the panel closes", () => {
+  it("leaves regular-mode mouse input, selection and scrollback to the terminal", () => {
     const { panel, tui } = panelFixture({ activateInput: false });
     const write = vi.spyOn(tui.terminal, "write");
     const view = tui.showOverlay(panel, {
@@ -173,23 +173,12 @@ describe("Research panel mouse", () => {
       maxHeight: "100%",
       anchor: "top-left",
     });
-    expect(write).toHaveBeenLastCalledWith(
-      expect.stringContaining("\x1b[?1006h"),
-    );
-    const dialog = tui.showOverlay(new Text("Dialog", 0, 0));
-    expect(write).toHaveBeenLastCalledWith(
-      expect.stringContaining("\x1b[?1006l"),
-    );
-    dialog.hide();
-    expect(write).toHaveBeenLastCalledWith(
-      expect.stringContaining("\x1b[?1006h"),
-    );
+    panel.handleInput("\x1b[<0;20;2M");
+    panel.handleInput("\x1b[<0;20;2m");
     view.hide();
-    expect(write).toHaveBeenLastCalledWith(
-      expect.stringContaining("\x1b[?1006l"),
-    );
-    const calls = write.mock.calls.length;
     panel.dispose();
-    expect(write).toHaveBeenCalledTimes(calls);
+    for (const [output] of write.mock.calls)
+      expect(String(output)).not.toMatch(/\x1b\[\?10(00|02|03|06)h/);
+    expect(panel.render(120).join("\n")).toContain("[1 Agents]");
   });
 });
