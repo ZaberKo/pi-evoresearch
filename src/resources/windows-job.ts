@@ -1,13 +1,18 @@
 import { createRequire } from "node:module";
 
+export interface WindowsJob {
+  assign(pid: number): void;
+  activeProcesses(): number;
+  terminate(): void;
+  close(): void;
+}
+
 /** Called only by the dedicated ProcessGuard, before it accepts spawn requests.
  * The guard owns the only job handle. Windows closes it on normal exit or forced
  * termination, killing the guard's remaining descendants as well. Do not call
  * this in the Pi host: unrelated user tools must not become part of this job.
  */
-export function protectWindowsProcessTree():
-  | { activeProcesses(): number }
-  | undefined {
+export function createWindowsJob(): WindowsJob | undefined {
   if (process.platform !== "win32") return;
   // Optional native binding, loaded synchronously so no command can run before
   // registration. Missing/unsupported bindings are handled by the guard caller.
@@ -48,12 +53,22 @@ export function protectWindowsProcessTree():
     "void *",
     "void *",
   ]);
-  const currentProcess = kernel.func(
-    "__stdcall",
-    "GetCurrentProcess",
+  const openProcess = kernel.func("__stdcall", "OpenProcess", "void *", [
+    "uint32_t",
+    "int",
+    "uint32_t",
+  ]);
+  const terminate = kernel.func("__stdcall", "TerminateJobObject", "int", [
     "void *",
-    [],
-  );
+    "uint32_t",
+  ]);
+  const query = kernel.func("__stdcall", "QueryInformationJobObject", "int", [
+    "void *",
+    "int",
+    "void *",
+    "uint32_t",
+    "void *",
+  ]);
   const lastError = kernel.func("__stdcall", "GetLastError", "uint32_t", []);
   const close = kernel.func("__stdcall", "CloseHandle", "int", ["void *"]);
   const failure = (operation: string) =>
@@ -71,20 +86,32 @@ export function protectWindowsProcessTree():
     );
     if (!setLimits(job, 9, limits, limits.length))
       throw failure("SetInformationJobObject");
-    if (!assign(job, currentProcess()))
-      throw failure("AssignProcessToJobObject");
   } catch (error) {
     close(job);
     throw error;
   }
+  let closed = false;
   return {
+    assign(pid) {
+      // AssignProcessToJobObject requires SET_QUOTA and TERMINATE access.
+      const processHandle = openProcess(0x0100 | 0x0001, 0, pid);
+      if (!processHandle) throw failure("OpenProcess");
+      try {
+        if (!assign(job, processHandle))
+          throw failure("AssignProcessToJobObject");
+      } finally {
+        close(processHandle);
+      }
+    },
+    terminate() {
+      if (!terminate(job, 1)) throw failure("TerminateJobObject");
+    },
+    close() {
+      if (closed) return;
+      if (!close(job)) throw failure("CloseHandle");
+      closed = true;
+    },
     activeProcesses() {
-      const query = kernel.func(
-        "__stdcall",
-        "QueryInformationJobObject",
-        "int",
-        ["void *", "int", "void *", "uint32_t", "void *"],
-      );
       // JOBOBJECT_BASIC_ACCOUNTING_INFORMATION: four LARGE_INTEGERs + four DWORDs.
       const accounting = Buffer.alloc(48);
       if (!query(job, 1, accounting, accounting.length, null))
@@ -92,7 +119,18 @@ export function protectWindowsProcessTree():
       return accounting.readUInt32LE(40);
     },
   };
-  // Intentionally retain the native handle until this guard process exits.
-  // Closing it here would terminate this process too. Children inherit job
-  // membership, not the handle, including descendants that outlive their shell.
+}
+
+export function protectWindowsProcessTree(): WindowsJob | undefined {
+  const job = createWindowsJob();
+  if (!job) return;
+  try {
+    job.assign(process.pid);
+    return job;
+  } catch (error) {
+    job.close();
+    throw error;
+  }
+  // Self-owned protection is retained until process exit. Per-command jobs
+  // are instead held by the outer guard, which can terminate and query them.
 }

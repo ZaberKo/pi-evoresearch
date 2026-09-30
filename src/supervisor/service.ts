@@ -1,3 +1,6 @@
+import { like } from "drizzle-orm";
+import { settings } from "../store/schema.js";
+import type { GuardCleanup } from "../resources/guard-report.js";
 import { validateLfsIntegrity } from "../evaluation/tooling.js";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -70,6 +73,32 @@ export class ResearchService {
     readonly researchId: string,
     readonly inspectProcess = inspectProcessGroup,
   ) {}
+  /** Terminal status does not release a slot while its commands/reviews drain. */
+  reservedWorkerIds(): Set<string> {
+    const ids = new Set(
+      this.store
+        .workers(this.researchId)
+        .filter((worker) => !TERMINAL_WORKERS.has(worker.status))
+        .map((worker) => worker.worker_id),
+    );
+    for (const row of this.store.orm
+      .select()
+      .from(settings)
+      .where(like(settings.key, "runtime:" + this.researchId + ":%"))
+      .all()) {
+      const runtime = row.data as {
+        worker_id?: string;
+        cleanup?: GuardCleanup;
+      };
+      if (
+        runtime.worker_id &&
+        runtime.cleanup &&
+        runtime.cleanup.status !== "confirmed"
+      )
+        ids.add(runtime.worker_id);
+    }
+    return ids;
+  }
   async reconcileExecutions(workerId?: string) {
     const inspected = await Promise.all(
       this.store
@@ -424,15 +453,12 @@ export class ResearchService {
           );
         if (
           l.max_concurrent_workers !== null &&
-          this.store
-            .workers(this.researchId)
-            .filter((w) => !TERMINAL_WORKERS.has(w.status)).length >=
-            l.max_concurrent_workers
+          this.reservedWorkerIds().size >= l.max_concurrent_workers
         )
           fail(
             "Worker capacity full (max_concurrent_workers=" +
               research.limits.max_concurrent_workers +
-              "). No proposal was accepted. Wait for an active Worker to finish, then retry.",
+              "). No proposal was accepted. Wait for Workers and their process cleanup to finish, then retry.",
             "capacity_full",
           );
         const worktreePath = join(m.research.directory, "worktrees", workerId);

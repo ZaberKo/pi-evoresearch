@@ -15,7 +15,7 @@ it.skipIf(process.platform !== "win32").each(["command", "close", "force"])(
         "-e",
         `
         const { spawn } = require('node:child_process');
-        const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+        const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true, detached: true });
         child.on('spawn', () => { console.log(child.pid); child.unref(); });
       `,
       ]);
@@ -79,7 +79,7 @@ it.skipIf(process.platform !== "win32")(
         "-e",
         `
       const {spawn} = require('node:child_process');
-      const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{},500)'], {stdio:'ignore'});
+      const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{},500)'], {stdio:'ignore', detached:true});
       child.on('spawn', () => { console.log(child.pid); child.unref(); });
     `,
       ]);

@@ -1,4 +1,5 @@
 import { runRole, type RunnerOptions } from "./main.js";
+import type { GuardReportTarget } from "../resources/guard-report.js";
 import { ProcessGuard } from "../resources/process-guard.js";
 import type { ResearchSession } from "../pi/session.js";
 import { sessionDisplay } from "../pi/session-display.js";
@@ -22,13 +23,13 @@ export type RoleProcessOptions = Pick<
   | "nonce"
   | "agentDir"
   | "reviewerContext"
->;
+> & { guardReport?: GuardReportTarget };
 
 /** One native Pi session and its plugins per operating-system process. */
 export async function runChild(payload: unknown): Promise<void> {
   const options = payload as RoleProcessOptions;
   const controller = new AbortController();
-  const guard = new ProcessGuard();
+  const guard = new ProcessGuard({ report: options.guardReport });
   let handle: ResearchSession | undefined;
   let unsubscribe: (() => void) | undefined;
   let sequence = 0;
@@ -98,6 +99,7 @@ export async function runChild(payload: unknown): Promise<void> {
   process.on("message", receive);
   // Parent cancellation may arrive while the bootstrap imports this module.
   // The parent repeats it once our cancellation listener is installed.
+  send({ type: "role_ready", guard_pid: guard.pid!, guard_start: null });
   send({
     type: "role_ready",
     guard_pid: guard.pid!,

@@ -43,6 +43,7 @@ import {
   finishResearchRun,
   researchOwnerState,
   reconcileStoppedResearch,
+  reconcileRoleCleanup,
   supervisorRunKey,
   type SupervisorRun,
 } from "./lifecycle.js";
@@ -50,6 +51,7 @@ import {
   researcherContextKey,
   type ResearcherContext,
 } from "./researcher-context.js";
+import type { GuardCleanup } from "../resources/guard-report.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
 
 export interface Runtime {
@@ -64,6 +66,7 @@ export interface Runtime {
   launched_at: number;
   guard_pid?: number;
   guard_start?: string | null;
+  cleanup?: GuardCleanup;
   done?: boolean;
   error?: string;
   session?: SessionRef;
@@ -83,6 +86,7 @@ interface LiveRole {
   promise: Promise<void>;
   session?: ResearchSession;
   remote?: RemoteSession;
+  cleanup?: Promise<GuardCleanup>;
 }
 export class Supervisor {
   readonly service: ResearchService;
@@ -209,6 +213,11 @@ export class Supervisor {
     if (previous && (await this.alive(previous))) {
       return;
     }
+    if (previous?.cleanup && previous.cleanup.status !== "confirmed")
+      fail(
+        "Previous Agent cleanup is not confirmed. Inspect its process cleanup error before restarting.",
+        "cleanup_unconfirmed",
+      );
     const token =
       role === "worker"
         ? this.store.worker(this.researchId, workerId!).runner_token
@@ -227,6 +236,9 @@ export class Supervisor {
       pid: null,
       start: null,
       launched_at: Date.now(),
+      ...(!this.options.runRole
+        ? { cleanup: { status: "pending" as const } }
+        : {}),
       ...(role === "reviewer"
         ? {
             candidate_commit: reviewCandidate!.commit,
@@ -288,6 +300,9 @@ export class Supervisor {
               ? this.service.research().directory
               : this.store.worker(this.researchId, workerId!).worktree_path,
           signal: controller.signal,
+          cleanupStarted: (cleanup) => {
+            live.cleanup = cleanup;
+          },
           guardRegistered: (pid, identity) => {
             const current = this.runtime(target);
             if (current?.nonce === runtime.nonce)
@@ -304,6 +319,7 @@ export class Supervisor {
           },
         });
         live.remote = launched.session;
+        live.cleanup = launched.cleanup;
         await launched.done;
       })
       .catch(async (error) => {
@@ -319,7 +335,7 @@ export class Supervisor {
         if (role === "reviewer") await this.endReview(target, current, message);
         else {
           this.save(target, { ...current, done: true, error: message });
-          if (role === "worker")
+          if (role === "worker") {
             this.service.workerProblem(
               workerId!,
               message,
@@ -327,7 +343,9 @@ export class Supervisor {
               "worker",
               "run",
             );
-          else
+
+            this.abortWorkerReviews(workerId!, message);
+          } else
             this.store.mutate(this.researchId, "researcher_failed", (m) => {
               m.research.researcher_status = "failed";
               m.research.last_error = researchError(
@@ -339,12 +357,81 @@ export class Supervisor {
             });
         }
       })
-      .finally(() => {
-        this.roles.delete(runtime.nonce);
-        if (role === "worker") this.reviewerContexts.delete(workerId!);
+      .finally(async () => {
+        try {
+          if (role === "worker" && !this.retired && !this.closing)
+            this.abortWorkerReviews(workerId!, "Worker process ended");
+          // Failure is recorded immediately; resource ownership remains reserved
+          // while the independent guard finishes, even after the Agent has died.
+          if (!this.options.runRole) {
+            // If creation failed before a child/guard existed, there is no
+            // independent cleanup to await. Later failures register the promise.
+            const cleanup = live.cleanup
+              ? await live.cleanup
+              : { status: "confirmed" as const };
+            if (!this.retired) {
+              const current = this.runtime(target);
+              if (current?.nonce === runtime.nonce) {
+                this.save(target, { ...current, cleanup });
+                if (cleanup.status === "unconfirmed")
+                  this.store.mutate(
+                    this.researchId,
+                    "agent_cleanup_unconfirmed",
+                    (m) => {
+                      m.research.last_error = researchError(
+                        "supervisor",
+                        "cleanup",
+                        cleanup.error ?? "Agent cleanup could not be confirmed",
+                      );
+                      return {
+                        role,
+                        worker_id: workerId,
+                        error: cleanup.error,
+                      };
+                    },
+                  );
+              }
+            }
+          }
+        } finally {
+          this.roles.delete(runtime.nonce);
+          if (role === "worker") this.reviewerContexts.delete(workerId!);
+        }
       });
     // Catch storage/reporting failures as well: one role must not crash the host.
     void live.promise.catch(() => {});
+  }
+  private abortWorkerReviews(workerId: string, reason: string): void {
+    for (const { target, runtime } of this.runtimes()) {
+      if (
+        runtime.role !== "reviewer" ||
+        runtime.worker_id !== workerId ||
+        runtime.done
+      )
+        continue;
+      const message = "Review cancelled because its Worker exited: " + reason;
+      this.roles.get(runtime.nonce)?.controller.abort(new Error(message));
+      this.store.mutate(this.researchId, "review_interrupted", (m) => {
+        const review = this.store
+          .reviews(this.researchId, workerId)
+          .find((entry) => entry.review_id === runtime.request_id);
+        if (review?.status === "running")
+          this.store.saveReview(m, {
+            ...review,
+            status: "interrupted",
+            finished_at: Date.now(),
+            last_error: {
+              source: "reviewer",
+              operation: "worker_exit",
+              message,
+              occurred_at: new Date().toISOString(),
+            },
+          });
+      });
+      this.save(target, { ...runtime, done: true, error: message });
+      if (runtime.request_id)
+        this.store.finish(runtime.request_id, null, message, "review_ended");
+    }
   }
   private authorized(actor: Actor, role: Role, workerId?: string) {
     this.service.verify(actor, [role]);
@@ -812,6 +899,24 @@ export class Supervisor {
             );
           return PENDING;
         }
+        const previousCleanups = this.runtimes().filter(
+          ({ runtime }) =>
+            runtime.role === "reviewer" &&
+            runtime.worker_id === workerId &&
+            runtime.done &&
+            runtime.cleanup &&
+            runtime.cleanup.status !== "confirmed",
+        );
+        if (
+          previousCleanups.some(
+            ({ runtime }) => runtime.cleanup?.status === "unconfirmed",
+          )
+        )
+          fail(
+            "Previous Reviewer process cleanup is unconfirmed; inspect the research cleanup error before starting another review.",
+            "cleanup_unconfirmed",
+          );
+        if (previousCleanups.length) return PENDING;
         const w = this.store.worker(this.researchId, workerId!);
         if (
           TERMINAL_WORKERS.has(w.status) ||
@@ -1052,7 +1157,7 @@ export class Supervisor {
             m.research.last_error = researchError("researcher", "run", error);
             return {};
           });
-        else if (actor.role === "worker")
+        else if (actor.role === "worker") {
           this.service.workerProblem(
             workerId!,
             error,
@@ -1061,7 +1166,8 @@ export class Supervisor {
             "run",
             typeof a.last_response === "string" ? a.last_response : undefined,
           );
-        else await this.endReview(binding.target, binding.runtime, error);
+          this.abortWorkerReviews(workerId!, error);
+        } else await this.endReview(binding.target, binding.runtime, error);
         this.save(binding.target, {
           ...this.runtime(binding.target)!,
           done: true,
@@ -1143,6 +1249,13 @@ export class Supervisor {
         })) !== "stopped"
       )
         return;
+    if (
+      owned.some(
+        ({ runtime }) =>
+          runtime.cleanup && runtime.cleanup.status !== "confirmed",
+      )
+    )
+      return;
     const executions = await this.service.reconcileExecutions(worker.worker_id);
     if (
       this.closing ||
@@ -1196,9 +1309,28 @@ export class Supervisor {
     researcher = this.runtime("researcher");
     const live = observedLive && researcher && !researcher.done;
     const researcherFinishing = researcher && this.roles.has(researcher.nonce);
+    const cleanupBlocked =
+      researcher?.cleanup && researcher.cleanup.status !== "confirmed";
     if (
       !live &&
       !researcherFinishing &&
+      cleanupBlocked &&
+      research.researcher_status !== "failed"
+    ) {
+      this.store.mutate(this.researchId, "researcher_cleanup_blocked", (m) => {
+        m.research.researcher_status = "failed";
+        m.research.last_error = researchError(
+          "researcher",
+          "cleanup",
+          researcher?.cleanup?.error ??
+            "Previous Researcher process cleanup is not confirmed; retry after resolving the cleanup error.",
+        );
+      });
+    }
+    if (
+      !live &&
+      !researcherFinishing &&
+      !cleanupBlocked &&
       research.researcher_status === "refresh_pending"
     ) {
       this.store.mutate(this.researchId, "researcher_refreshed", (m) => {
@@ -1432,6 +1564,11 @@ export class Supervisor {
         this.service.checkDeadline();
         if (Date.now() - lastSchedule > 500) {
           lastSchedule = Date.now();
+          await reconcileRoleCleanup(
+            this.store,
+            this.researchId,
+            new Set(this.roles.keys()),
+          );
           await this.schedule();
           await this.service.reconcileExecutions();
           await new LLMScheduler(

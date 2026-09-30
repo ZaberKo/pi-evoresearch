@@ -153,7 +153,9 @@ it("starts each role in a distinct SDK process and captures startup failures out
     }
     for (const { pid } of identities)
       expect(await processIdentity(pid)).toBeNull();
-    const files = await readdir(join(directory, "logs"));
+    const files = (await readdir(join(directory, "logs"))).filter((file) =>
+      file.endsWith(".log"),
+    );
     expect(files).toHaveLength(3);
     for (const file of files)
       expect(await readFile(join(directory, "logs", file), "utf8")).toContain(
@@ -195,6 +197,14 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
       const provider = fauxProvider({provider:'fixture',models:[{id:'test',contextWindow:32768,maxTokens:4096}],tokensPerSecond:Infinity});
       provider.setResponses([fauxAssistantMessage('Ready'), fauxAssistantMessage('Handled human input')]);
       pi.registerProvider(provider.provider);
+      console.warn('role-log:load');
+      pi.on('session_start', async () => {
+        await new Promise(resolve => setTimeout(resolve, 5));
+        console.log('role-log:start');
+        process.stderr.write('role-log:stderr\\n');
+      });
+      pi.on('before_agent_start', () => console.info('role-log:turn'));
+      pi.on('session_shutdown', () => console.error('role-log:shutdown'));
       pi.on('session_start',()=>writeFile(${JSON.stringify(join(root, "role-cwd.txt"))},process.cwd()));
       pi.registerCommand('probe',{description:'Write test argument',handler:args=>writeFile(${JSON.stringify(commandOutput)},args)});
     }
@@ -298,6 +308,19 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
     expect(
       store.messages(researchId).filter((message) => message.kind === "user"),
     ).toHaveLength(2);
+    supervisor.stop(5_000, "user_stop");
+    await running;
+    const files = (await readdir(join(directory, "logs"))).filter((file) =>
+      file.endsWith(".log"),
+    );
+    expect(files).toHaveLength(1);
+    const log = await readFile(join(directory, "logs", files[0]!), "utf8");
+    for (const phase of ["load", "start", "stderr", "turn", "shutdown"])
+      expect(log).toContain("role-log:" + phase);
+    const ref = store.getResearch(researchId).researcher_session!;
+    const transcript = await readFile(ref.file_path, "utf8");
+    expect(transcript).not.toContain("role-log:");
+    expect(transcript).not.toContain("evoresearch.diagnostic");
   } finally {
     supervisor.stop(5_000, "user_stop");
     await running;
@@ -306,9 +329,14 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
   }
 }, 45_000);
 
-it.each([false, true])(
-  "waits for orphan session writers before a new research claims the project (closed marker: %s)",
-  async (closed) => {
+it.each([
+  { closed: false, guard: false },
+  { closed: true, guard: false },
+  { closed: false, guard: true },
+  { closed: true, guard: true },
+])(
+  "waits for orphan roles and guards before a project claim ($closed, $guard)",
+  async ({ closed, guard }) => {
     const { spawn } = await import("node:child_process");
     const { git } = await import("../src/git.js");
     const { mergeConfig } = await import("../src/config/index.js");
@@ -368,7 +396,7 @@ it.each([false, true])(
     store.setSetting(projectKey, "previous");
     const child = spawn(
       process.execPath,
-      ["-e", "setTimeout(() => process.exit(0), 500)"],
+      ["-e", "setInterval(() => {}, 1000)"],
       { stdio: "ignore" },
     );
     const exited = new Promise<void>((resolve) =>
@@ -379,8 +407,14 @@ it.each([false, true])(
       expect(identity).not.toBeNull();
       store.setSetting("runtime:previous:researcher", {
         role: "researcher",
-        pid: child.pid,
-        start: identity,
+        ...(guard
+          ? {
+              pid: 999999998,
+              start: "gone",
+              guard_pid: child.pid,
+              guard_start: identity,
+            }
+          : { pid: child.pid, start: identity }),
         done: true,
       });
       await expect(waitForRoleProcesses(store, "previous", 10)).rejects.toThrow(
@@ -394,6 +428,7 @@ it.each([false, true])(
       await new Promise((resolve) => setTimeout(resolve, 75));
       expect(claimReady).toBe(false);
       expect(store.setting(projectKey)).toBe("previous");
+      child.kill();
       await exited;
       const claim = await preparing;
       store.mutate("next", "test_claim", () => {

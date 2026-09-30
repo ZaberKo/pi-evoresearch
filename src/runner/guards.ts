@@ -60,7 +60,7 @@ export function roleGuard(
         !inside(resolve(current.worktree_path), resolve(ctx.cwd))
       )
         throw new Error(
-          "Worker assistants must execute inside their owning Worker's worktree. Read explicitly permitted external inputs by path.",
+          "Worker subagents must run inside their owning Worker's worktree. Read explicitly permitted external inputs by path.",
         );
       if (
         options.closing?.() &&
@@ -91,7 +91,7 @@ export function roleGuard(
         );
       if (role === "reviewer" && !REVIEWER_TOOLS.has(event.toolName))
         throw new Error(
-          "Reviewer cannot edit files or change research state. Inspect with read tools or read-only shell commands and leave the worktree unchanged.",
+          "Reviewer cannot use this tool: it cannot edit files or change research state. Inspect with read, search, shell, query, web or subagent tools and leave the worktree unchanged.",
         );
       if (
         role === "worker" &&
@@ -119,7 +119,7 @@ export function roleGuard(
         (options.activeHelpers?.() ?? 0) > 0
       )
         throw new Error(
-          "Wait for active assistants to finish before freezing code or completing the experiment.",
+          "Wait for active subagents to finish and deliver their results before requesting review or completing the Worker.",
         );
       if (
         ["request_review", "complete_worker", "refresh_researcher"].includes(
@@ -176,7 +176,7 @@ export function roleGuard(
           );
         if (full && (options.activeHelpers?.() ?? 0) > 0)
           throw new Error(
-            "Wait for assistants before starting the full experiment.",
+            "Wait for subagents to finish before starting a formal experiment.",
           );
         if (full && (options.activeBackgroundJobs?.() ?? 0) > 0)
           throw new Error(

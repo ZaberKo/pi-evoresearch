@@ -38,17 +38,18 @@ Researcher、Worker 的 runner 还会发出开始或继续工作的短指令；R
 Research instructions: /project/research.md — 读取研究目标和约束
 Research specification: /project/research_spec.json — 读取 Schema 和方向
 Repository root: /project
+Baseline evidence: /project/evo-baseline-<commit> — baseline 的 result.json 与 run-<n>/ 输出
 Research directory: /project/.evoresearch/<research-id>
 ```
 
-system prompt 要求 Researcher 先读任务 Markdown 和 spec，再开始研究。文件名可自定义；消息中的实际路径用于定位文件。baseline 和已完成 Worker 的证据通过文件或查询工具按需读取。
+system prompt 要求 Researcher 先读任务 Markdown、spec 和 baseline 证据，再开始研究。文件名可自定义；消息中的实际路径用于定位文件。已完成 Worker 的证据通过文件或查询工具按需读取。
 
 ## Researcher 的共享 summary
 
 Researcher 的 compact 与 refresh 使用同一个 `researcherSummary()`。结果包含：
 
 1. **模型生成的研究讨论摘要**：保留假设、决策、实测观察、证据引用和未解决问题；精简重复日志、大量工具 JSON 和过时状态。
-2. **程序附加的文件引用**：任务 Markdown、spec 的路径与用途，以及仓库根和 Research 目录；存在交接文件时附其路径与读取说明，不加载这些文件全文。
+2. **程序附加的文件引用**：任务 Markdown、spec 的路径与用途，以及仓库根、baseline 证据目录和 Research 目录；存在交接文件时附其路径与读取说明，不加载这些文件全文。
 3. **程序根据当前 SQLite 状态生成的在途 Worker 数组**：
 
 ```json

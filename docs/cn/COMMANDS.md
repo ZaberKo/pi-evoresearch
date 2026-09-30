@@ -15,6 +15,7 @@
 | `/evoresearch check`                | 读取 `research.md`，检查任务/spec、配置、Git/Git LFS、`.gitignore` 对 `/.evoresearch/` 的忽略、baseline 和证据；核对当前项目的旧状态并提醒，不启动研究 |
 | `/evoresearch start`                | 复用 check；拒绝项目已有活实例，选择新建或加载同任务旧进度，成功后选定该研究并打开面板    |
 | `/evoresearch attach [research_id]`  | 无参数时列出当前 Git 项目的研究供选择；传 ID 时直接连接。运行中可管理，已停止时只读，不启动或恢复角色 |
+| `/evoresearch detach`              | 无参数；清除当前 Pi 的连接，不停止后台研究；若连接的是已停止研究，关闭本 Pi 为它创建的只读服务 |
 | `/evoresearch view`                 | 打开已选定研究的 TUI                                                                      |
 | `/evoresearch dashboard`            | 打开本地网页，或打印完整访问链接                                                          |
 | `/evoresearch stop`                 | 停止当前研究的角色和托管进程，保存日志、中断状态；Pi 保持运行                             |
@@ -67,6 +68,8 @@
 研究通过 Pi 中的 `/evoresearch start` 启动。Supervisor 独立运行在后台，Researcher、Worker 和 Reviewer 各用独立的 Pi 会话进程。本包不提供独立的 `evoresearch` 终端命令。
 
 关闭面板、浏览器或前台 Pi 都不停止研究。新 Pi 可执行 `/evoresearch attach`，在当前 Git 项目的研究列表中选择；即使只有一项也会显示选择界面。`/evoresearch attach <research_id>` 直接连接指定研究，不要求 Pi 位于该项目目录。非交互调用必须传入 ID。取消选择或连接失败时保留之前的连接。多个 Pi 可以同时查看并向同一后台研究提交命令。
+
+`detach` 无参数，仅清除当前 Pi 的选中项，不影响后台研究或其他客户端；再次 `/reload` 也不会恢复已断开的选择。若当前连接为只读，同时关闭本 Pi 为该研究创建的查看服务，其浏览器页面将断开。查看其他历史研究可直接再次 `attach` 选择，也可先 `detach`。
 
 `view` 和 `dashboard` 只打开已连接的研究，不再隐式选择。尚未 attach 时会提示先执行 `attach` 或 `start`。`attach` 不重启已停止的研究；继续研究应使用 `start` 并选择加载旧进度。
 

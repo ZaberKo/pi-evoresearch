@@ -438,6 +438,7 @@ describe("Pi native context probes", () => {
                 spec: researchSpecFixture(),
               }),
               directory: root,
+              baseline: { directory: "/fixture/evo-baseline-abcdef0" },
             },
             workers: [],
             messages: [],
@@ -500,7 +501,7 @@ describe("Pi native context probes", () => {
         Array.from({ length: 20 }, () => (context) => {
           if (
             (getCurrentSystemPrompt(context.messages) ?? "").includes(
-              "You investigate research questions for the Researcher.",
+              "You answer one investigation question for the Researcher",
             )
           ) {
             childPrompts.push(getCurrentSystemPrompt(context.messages) ?? "");

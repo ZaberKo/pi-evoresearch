@@ -110,6 +110,7 @@ describe("explicit research contract", () => {
       roleTaskContext("researcher", {
         ...researchFixtureDocuments(base),
         directory: "/research",
+        baseline: { directory: "/project/evo-baseline-abcdef0" },
       } as Research),
     ).toContain(base.spec.path);
   });

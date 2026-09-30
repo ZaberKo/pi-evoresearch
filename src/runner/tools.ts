@@ -57,14 +57,14 @@ export function roleTools(context: {
       name: "launch_worker",
       label: "Launch worker",
       description:
-        'Launch an independent Worker/worktree. parent_worker_id is required: pass JSON null (or the string "null") for the prepared baseline, or an existing completed Worker ID to inherit its code. The tool saves your assignment as assignment.md. Describe the proposal and necessary constraints; the Worker chooses implementation details.',
+        "Start a new Worker in its own worktree and branch. parent_worker_id is required: JSON null for the prepared baseline, or the ID of a completed Worker whose final code the new Worker inherits. The assignment is saved as the Worker's assignment.md. Describe the research direction, supporting evidence and necessary constraints; the Worker chooses implementation details. Returns the new worker_id; a paused, budget-exhausted or capacity-full rejection creates no Worker.",
       parameters: Type.Object({
         // Preserve the provider's input through validation; normalize only the
         // exact baseline sentinel when sending the launch request below.
         parent_worker_id: Type.Unsafe<string | null>({
           type: ["string", "null"],
           description:
-            'Required. Pass JSON null for baseline; the exact string "null" is also accepted. Otherwise supply an existing completed Worker ID from this Research.',
+            "Required. JSON null for the baseline, or the ID of a completed Worker in this Research.",
         }),
         description: Type.String({
           minLength: 1,
@@ -74,7 +74,7 @@ export function roleTools(context: {
         }),
         assignment: Type.String({
           description:
-            "High-level proposal, supporting context and necessary constraints. The Worker investigates and chooses implementation details.",
+            "Proposal Markdown: the idea to investigate, why it is worth trying, relevant evidence and necessary constraints. The Worker investigates the code and chooses implementation details.",
         }),
       }),
       async execute(callId, input) {
@@ -125,7 +125,7 @@ export function roleTools(context: {
       name: "refresh_researcher",
       label: "Refresh Researcher",
       description:
-        "Continue the research in a fresh conversation using a summary, your handoff and current unfinished Workers. Finish or stop your assistants and background tasks and receive their results first; make this your final action. The tool replaces researcher_handoff.md with `handoff`; Workers keep running. On success this conversation ends with no further reply or cleanup needed. The full previous dialogue is not carried over.",
+        "Continue the research in a fresh conversation using a summary, your handoff and current unfinished Workers. Finish or stop your subagents and background tasks and receive their results first; make this your final action. The tool replaces researcher_handoff.md with `handoff`; Workers keep running. On success this conversation ends with no further reply or cleanup needed. The full previous dialogue is not carried over.",
       parameters: Type.Object(
         {
           handoff: Type.String({
@@ -142,7 +142,7 @@ export function roleTools(context: {
           );
         if (activity.count())
           throw new Error(
-            "Finish or stop this Researcher’s assistants before refreshing.",
+            "Finish or stop this Researcher's subagents before refreshing.",
           );
         const { handoff } = input as { handoff: string };
         const response = await rpc<{ result: unknown }>(
@@ -159,7 +159,7 @@ export function roleTools(context: {
       name: "request_review",
       label: "Review implementation",
       description:
-        'Review the current committed implementation and assignment. Finish assistants and background tasks first. Returns Reviewer ID, commit, decision and Markdown feedback. Omit reviewer_id or pass null (also accepts the string "null") for a new Reviewer; supply this Worker\'s saved Reviewer ID to continue its conversation. Only an approved commit can run a formal experiment.',
+        "Have the current commit reviewed. First commit the implementation with evo-<worker-id>/assignment.md, leave no uncommitted or untracked files, and finish subagents and background tasks. Blocks until the Reviewer finishes; code is frozen meanwhile. Returns the Reviewer ID, reviewed commit, decision and Markdown findings. Omit reviewer_id (or pass null) for a new Reviewer, or pass a Reviewer ID returned earlier to this Worker to continue that Reviewer's conversation. Only an approved commit can run formal experiments; every new commit needs a new approval.",
       parameters: Type.Object(
         {
           reviewer_id: Type.Optional(
@@ -175,7 +175,7 @@ export function roleTools(context: {
           );
         if (activity.count())
           throw new Error(
-            "Wait for assistants to finish before freezing candidate code.",
+            "Wait for subagents to finish before requesting review.",
           );
         const response = await rpc<{ result: Review }>(
           "request_review",
@@ -196,7 +196,7 @@ export function roleTools(context: {
       name: "complete_worker",
       label: "Complete worker",
       description:
-        "Submit a measured result with status completed, or a reasoned decision not to continue with status abandoned. Finish other work and commit implementation and available evidence first, using Git LFS for large files. completed requires result.json matching your recorded formal runs; abandoned does not require result.json or a formal run. Pass the Markdown report as `report`; the tool writes and commits evo-<worker-id>/report.md and sends your outcome to the Researcher. Make this your final action. If it fails, repair the reported issue and retry; on success your work ends with no further reply or cleanup needed.",
+        "Close this Worker: status completed submits a measured result, status abandoned a reasoned decision not to continue. First finish subagents and background tasks and commit the implementation and evidence, using Git LFS for large files; the worktree must be clean. completed requires a committed result.json matching the successful formal runs of your final implementation; abandoned needs neither result.json nor a formal run. Pass the Markdown report as `report`; the tool writes and commits evo-<worker-id>/report.md and sends your outcome to the Researcher. Make this your final action. If it fails, repair the reported issue and retry; on success your work ends with no further reply or cleanup needed.",
       parameters: Type.Object(
         {
           status: Type.Union([
@@ -217,7 +217,7 @@ export function roleTools(context: {
           );
         if (activity.count())
           throw new Error(
-            "Wait for assistants to finish before finalizing the Worker.",
+            "Wait for subagents to finish before completing the Worker.",
           );
         const { status, report } = input as {
           status: "completed" | "abandoned";
@@ -244,12 +244,15 @@ export function roleTools(context: {
             ? "Approve implementation"
             : "Request changes",
         description:
-          "Record this review's decision. Finish inspection and background checks first, then end with your findings as ordinary Markdown. This decision applies only to the commit under review.",
+          (decision === "approved"
+            ? "Approve the commit under review: it meets the review criteria and may run formal experiments."
+            : "Request changes to the commit under review: it does not meet the review criteria, or an essential check remains unresolved.") +
+          " Call once, after finishing inspection, subagents and background checks, then end with your findings as ordinary Markdown for the Worker. Applies only to the commit under review.",
         parameters: Type.Object({}, { additionalProperties: false }),
         async execute() {
           if (activity.count() || context.background?.hasWork())
             throw new Error(
-              "Finish assistants and background checks before deciding the review.",
+              "Finish subagents and background checks before deciding the review.",
             );
           if (!context.onReviewDecision)
             throw new Error("Review decision handler unavailable");

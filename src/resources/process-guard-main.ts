@@ -7,6 +7,7 @@ import {
 } from "./process-guard.js";
 import { inspectProcessGroup, terminateProcessTree } from "./process-group.js";
 import { protectWindowsProcessTree } from "./windows-job.js";
+import { writeGuardReport, type GuardReportTarget } from "./guard-report.js";
 
 if (!process.send)
   throw new Error("Process guard requires a private owner IPC channel");
@@ -16,7 +17,7 @@ if (!process.send)
 const commandOwner = process.argv.includes("--command-owner");
 let windowsJob: ReturnType<typeof protectWindowsProcessTree>;
 try {
-  windowsJob = protectWindowsProcessTree();
+  if (!commandOwner) windowsJob = protectWindowsProcessTree();
 } catch (error) {
   if (process.connected)
     process.send(
@@ -30,14 +31,30 @@ try {
     );
 }
 
-process.send?.(
-  { type: "protection", enabled: !!windowsJob } satisfies GuardResponse,
-  () => {},
-);
+const reportIndex = process.argv.indexOf("--report");
+const report: GuardReportTarget | undefined =
+  reportIndex < 0 ? undefined : JSON.parse(process.argv[reportIndex + 1]!);
+const cleanupErrors: string[] = [];
+const pendingKills = new Set<Promise<void>>();
+let confirmed = false;
+process.once("exit", () => {
+  if (report) {
+    try {
+      writeGuardReport(report, {
+        pid: process.pid,
+        confirmed,
+        errors: cleanupErrors,
+      });
+    } catch {
+      /* Missing receipt is treated as unconfirmed by the Supervisor. */
+    }
+  }
+});
 const children = new Map<number, ChildProcess | GuardedChild>();
 const commandOwners = new WeakMap<ChildProcess | GuardedChild, ProcessGuard>();
 let shuttingDown = false;
 let pendingSends = 0;
+let shutdownPoll: ReturnType<typeof setTimeout> | undefined;
 let shutdownTimer: ReturnType<typeof setTimeout> | undefined;
 
 function killGroup(
@@ -50,16 +67,23 @@ function killGroup(
     : child.pid
       ? terminateProcessTree(child.pid, signal)
       : Promise.resolve();
-  void killing.catch((error) => {
-    const id = [...children].find(([, entry]) => entry === child)?.[0];
-    if (id !== undefined)
-      send({
-        type: "error",
-        id,
-        message: String(error),
-        code: "PROCESS_TERMINATION_FAILED",
-      });
-  });
+  pendingKills.add(killing);
+  void killing
+    .catch((error) => {
+      cleanupErrors.push(String(error));
+      const id = [...children].find(([, entry]) => entry === child)?.[0];
+      if (id !== undefined)
+        send({
+          type: "error",
+          id,
+          message: String(error),
+          code: "PROCESS_TERMINATION_FAILED",
+        });
+    })
+    .finally(() => {
+      pendingKills.delete(killing);
+      finishShutdown();
+    });
 }
 function send(message: GuardResponse) {
   if (!process.connected) return;
@@ -76,7 +100,25 @@ function send(message: GuardResponse) {
   }
 }
 function finishShutdown() {
-  if (!shuttingDown || children.size || pendingSends) return;
+  if (!shuttingDown || children.size || pendingSends || pendingKills.size)
+    return;
+  if (windowsJob) {
+    try {
+      // Per-command Jobs should already be empty. If a downgraded command
+      // left descendants, do not write a successful receipt before Job close.
+      if (windowsJob.activeProcesses() > 1) {
+        shutdownPoll ??= setTimeout(() => {
+          shutdownPoll = undefined;
+          finishShutdown();
+        }, 25);
+        return;
+      }
+    } catch (error) {
+      cleanupErrors.push(String(error));
+    }
+  }
+  confirmed = cleanupErrors.length === 0;
+  if (shutdownPoll) clearTimeout(shutdownPoll);
   if (shutdownTimer) clearTimeout(shutdownTimer);
   process.exit(0);
 }
@@ -90,10 +132,12 @@ function shutdown() {
   }
   shutdownTimer = setTimeout(
     () => {
-      for (const child of children.values()) killGroup(child);
+      cleanupErrors.push(
+        "Process cleanup timed out; remaining descendants are unconfirmed",
+      );
       process.exit(1);
     },
-    process.platform === "win32" && !commandOwner ? 5000 : 2000,
+    process.platform === "win32" ? (commandOwner ? 6500 : 11500) : 2000,
   );
   finishShutdown();
 }
@@ -134,7 +178,10 @@ process.on("message", (message: GuardRequest) => {
     // This removes the race of assigning an already-running command to a Job.
     const owner =
       process.platform === "win32" && !commandOwner
-        ? new ProcessGuard({ commandOwner: true })
+        ? new ProcessGuard({
+            commandOwner: true,
+            onWarning: (message) => send({ type: "warning", message }),
+          })
         : undefined;
     const child = owner
       ? owner.spawn(message.command, message.args, message.options)
@@ -165,14 +212,20 @@ process.on("message", (message: GuardRequest) => {
         });
       });
     }
-    child.on("error", (error) =>
+    child.on("error", (error) => {
+      if (
+        ["PROCESS_EXIT_UNCONFIRMED", "PROCESS_TERMINATION_FAILED"].includes(
+          (error as NodeJS.ErrnoException).code ?? "",
+        )
+      )
+        cleanupErrors.push(String(error));
       send({
         type: "error",
         id: message.id,
         message: error.message,
         code: (error as NodeJS.ErrnoException).code,
-      }),
-    );
+      });
+    });
     child.on("close", (code, signal) => {
       void (async () => {
         // A redirected background descendant may outlive its shell and stdio.
@@ -181,6 +234,7 @@ process.on("message", (message: GuardRequest) => {
           const state = await inspectProcessGroup(child.pid);
           if (state === "exited") break;
           if (state === "unknown") {
+            cleanupErrors.push("Cannot confirm experiment process group exit");
             killGroup(child);
             send({
               type: "error",
@@ -192,17 +246,12 @@ process.on("message", (message: GuardRequest) => {
           }
           await new Promise((resolve) => setTimeout(resolve, 25));
         }
-        // A Windows command owner itself is the one remaining active process.
-        // Keep tracking redirected descendants even after the shell has exited.
-        if (commandOwner && windowsJob) {
-          while (windowsJob.activeProcesses() > 1)
-            await new Promise((resolve) => setTimeout(resolve, 25));
-        }
         if (owner) await owner.close();
         children.delete(message.id);
         send({ type: "close", id: message.id, code, signal });
         finishShutdown();
       })().catch((error) => {
+        cleanupErrors.push(String(error));
         send({
           type: "error",
           id: message.id,

@@ -233,7 +233,7 @@ it("does not reject Windows guard startup and retains its private IPC child API"
   helper.emit("close", 0);
   await closing;
   expect(errors).toEqual([]);
-  expect(mocks.fork.mock.calls[0]?.[2]).toMatchObject({ detached: false });
+  expect(mocks.fork.mock.calls[0]?.[2]).toMatchObject({ detached: true });
 });
 it("reports uncertain tree cleanup when taskkill cannot start, even after attempting the leader", async () => {
   windows();
@@ -263,7 +263,7 @@ it("reports taskkill nonzero exit and stderr while the target is still alive", a
   );
 });
 
-it("accepts a taskkill race when the process has already exited", async () => {
+it("does not mistake a vanished leader for confirmed descendant cleanup", async () => {
   windows();
   const killer = new EventEmitter();
   mocks.spawn.mockReturnValue(killer);
@@ -272,35 +272,8 @@ it("accepts a taskkill race when the process has already exited", async () => {
   });
   const stopping = terminateProcessTree(12345);
   killer.emit("close", 128);
-  await expect(stopping).resolves.toBeUndefined();
+  await expect(stopping).rejects.toThrow("taskkill failed (exit 128)");
 });
-
-it.each([true, false])(
-  "only confirms command-owner shutdown when Job protection was enabled (%s)",
-  async (enabled) => {
-    windows();
-    const helper = Object.assign(new EventEmitter(), {
-      pid: 22222,
-      connected: true,
-      send: vi.fn((_message, callback) => callback?.(null)),
-    });
-    mocks.fork.mockReturnValue(helper);
-    const guard = new ProcessGuard({ commandOwner: true });
-    helper.emit("message", { type: "protection", enabled });
-    const command = guard.spawn("bash.exe", ["-c", "echo hi"]);
-    const errors: Error[] = [];
-    command.on("error", (error) => errors.push(error));
-    await Promise.resolve();
-    const stopping = guard.close();
-    helper.emit("close", 0);
-    await stopping;
-    expect(command.closed).toBe(true);
-    expect(errors).toHaveLength(enabled ? 0 : 1);
-    if (!enabled)
-      expect(errors[0]).toMatchObject({ code: "PROCESS_EXIT_UNCONFIRMED" });
-    expect(mocks.fork.mock.calls[0]?.[1]).toEqual(["--command-owner"]);
-  },
-);
 
 it("bounds a hung taskkill and reports the timeout", async () => {
   windows();

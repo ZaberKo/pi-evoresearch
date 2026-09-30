@@ -1,3 +1,8 @@
+import {
+  readGuardCleanup,
+  roleGuardReport,
+  type GuardCleanup,
+} from "../resources/guard-report.js";
 import { and, eq, inArray, isNull, like } from "drizzle-orm";
 import type { Research } from "../protocol/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
@@ -5,6 +10,8 @@ import { Store } from "../store/index.js";
 import { mailbox, requests, settings } from "../store/schema.js";
 import { processIdentity, parseLinuxProcessStat, sleep } from "../util.js";
 import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { ResearchService } from "./service.js";
 
 export interface SupervisorRun {
@@ -41,6 +48,19 @@ export async function researchOwnerState(
         return "stopped";
     }
   }
+  if (process.platform === "darwin") {
+    try {
+      const { stdout } = await promisify(execFile)(
+        "/bin/ps",
+        ["-p", String(research.process_id), "-o", "stat="],
+        { env: { ...process.env, LC_ALL: "C" }, timeout: 2000 },
+      );
+      if (["Z", "X"].includes(stdout.trim().charAt(0))) return "stopped";
+    } catch {
+      // An unsuccessful probe is not evidence of exit. Identity/kill below
+      // still distinguishes a missing process from an inaccessible one.
+    }
+  }
   const actual = await processIdentity(research.process_id);
   if (actual !== null && research.process_start_identity !== null)
     return actual === research.process_start_identity ? "alive" : "stopped";
@@ -55,13 +75,14 @@ export async function researchOwnerState(
 }
 
 /** An orphan role may still be aborting tools and flushing its native session.
+ * Its independent guard can outlive it while terminating command descendants.
  * Do not hand its worktree/session to a new Supervisor until that writer exits.
  * PID start identities prevent unrelated processes from blocking PID reuse.
  */
 export async function waitForRoleProcesses(
   store: Store,
   researchId: string,
-  timeoutMs = 6500,
+  timeoutMs = 12_000,
 ): Promise<void> {
   const owner = store.getResearch(researchId);
   let runtimes = store.orm
@@ -74,18 +95,31 @@ export async function waitForRoleProcesses(
         pid?: number | null;
         start?: string | null;
         role?: string;
+        guard_pid?: number;
+        guard_start?: string | null;
       };
       // Injected test runners share their Supervisor's process and have no
       // independent writer to drain. Production roles always have another PID.
-      return runtime.pid && runtime.pid !== owner.process_id
-        ? [
-            {
-              pid: runtime.pid,
-              start: runtime.start ?? null,
-              role: runtime.role ?? "Agent",
-            },
-          ]
-        : [];
+      return [
+        ...(runtime.pid && runtime.pid !== owner.process_id
+          ? [
+              {
+                pid: runtime.pid,
+                start: runtime.start ?? null,
+                role: runtime.role ?? "Agent",
+              },
+            ]
+          : []),
+        ...(runtime.guard_pid
+          ? [
+              {
+                pid: runtime.guard_pid,
+                start: runtime.guard_start ?? null,
+                role: (runtime.role ?? "Agent") + " ProcessGuard",
+              },
+            ]
+          : []),
+      ];
     });
   const deadline = Date.now() + timeoutMs;
   while (runtimes.length) {
@@ -98,7 +132,7 @@ export async function waitForRoleProcesses(
         })) !== "stopped"
       )
         pending.push(runtime);
-    if (!pending.length) return;
+    if (!pending.length) break;
     if (Date.now() >= deadline)
       throw new Error(
         "Previous Agent processes are still shutting down (" +
@@ -107,6 +141,82 @@ export async function waitForRoleProcesses(
       );
     runtimes = pending;
     await sleep(50);
+  }
+  await reconcileRoleCleanup(store, researchId);
+}
+
+/** Re-read receipts after recovery or a slow cleanup, without replaying work. */
+export async function reconcileRoleCleanup(
+  store: Store,
+  researchId: string,
+  liveNonces: ReadonlySet<string> = new Set(),
+): Promise<void> {
+  const research = store.getResearch(researchId);
+  for (const row of store.orm
+    .select()
+    .from(settings)
+    .where(like(settings.key, "runtime:" + researchId + ":%"))
+    .all()) {
+    const runtime = row.data as {
+      nonce: string;
+      role: string;
+      worker_id?: string;
+      pid?: number | null;
+      start?: string | null;
+      guard_pid?: number;
+      guard_start?: string | null;
+      cleanup?: GuardCleanup;
+    };
+    if (
+      liveNonces.has(runtime.nonce) ||
+      !runtime.cleanup ||
+      runtime.cleanup.status === "confirmed" ||
+      !runtime.guard_pid
+    )
+      continue;
+    const cleanup = readGuardCleanup(
+      roleGuardReport(
+        research.directory,
+        runtime.role,
+        runtime.worker_id ?? researchId,
+        runtime.nonce,
+      ),
+      runtime.guard_pid,
+    );
+    if (
+      runtime.cleanup.status === "unconfirmed" &&
+      cleanup.status === "unconfirmed"
+    )
+      continue;
+    if (
+      runtime.pid &&
+      (await researchOwnerState({
+        process_id: runtime.pid,
+        process_start_identity: runtime.start ?? null,
+      })) !== "stopped"
+    )
+      continue;
+    if (
+      (await researchOwnerState({
+        process_id: runtime.guard_pid,
+        process_start_identity: runtime.guard_start ?? null,
+      })) !== "stopped"
+    )
+      continue;
+    const current = store.setting<typeof runtime>(row.key);
+    if (
+      current?.nonce !== runtime.nonce ||
+      current.cleanup?.status === cleanup.status
+    )
+      continue;
+    store.mutate(researchId, "agent_cleanup_" + cleanup.status, () => {
+      store.setSetting(row.key, { ...current, cleanup });
+      return {
+        role: runtime.role,
+        worker_id: runtime.worker_id,
+        error: cleanup.error,
+      };
+    });
   }
 }
 

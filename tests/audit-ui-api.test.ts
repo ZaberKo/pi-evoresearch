@@ -692,7 +692,9 @@ it("exposes configuration as read-only and rejects reload without dispatching an
       JSON.stringify(fixture.research.config, null, 2),
       "info",
     );
-    expect(registered.getArgumentCompletions?.("det")).toBeNull();
+    expect(registered.getArgumentCompletions?.("det")).toEqual([
+      expect.objectContaining({ value: "detach" }),
+    ]);
   } finally {
     await registered.handler("stop", ctx);
   }

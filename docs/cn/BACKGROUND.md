@@ -136,7 +136,7 @@ flowchart TD
 
 用户主动中断 Agent 后，完成结果不会自行重启模型；若还要停止已经在后台的命令，可用 `bash_job`。Research stop 或所属角色退出会清理该角色任务，记录停止原因。研究角色在收到 Supervisor 的退出信号时，先同步记录停止意图和原因，再清理共享 ProcessGuard，避免用户 stop 被误记成普通失败。退出、reload 或切换前台 Pi 会话不影响独立后台研究；普通 Pi 会话自己的后台任务仍在该会话退出、reload、切换/新建时清理。`/evoresearch stop` 只停止已连接的研究。
 
-Windows 的共享 ProcessGuard 为每条命令创建独立管理进程，该进程在启动命令前加入自己的 Job Object；原 shell 退出后继续通过 Job 成员计数等待后代结束。单任务停止关闭对应管理进程，其他命令继续运行；整个 Research 停止则清理全部。没有 Job Object 时继续使用 best-effort `taskkill`，缺失或注册失败不阻止启动。`taskkill` 的启动失败、非零退出和超时会记录清理错误；不能确认退出时不宣称已停止。平台边界见 [存储与进程清理](STORAGE.md)。
+Windows 的共享 ProcessGuard 为每条命令持有独立 Job Object。命令启动助手先加入 Job，随后才运行命令；shell 退出后仍等待 Job 中的后代。单任务取消直接终止对应 Job，并等待成员归零；其他命令继续运行。没有 Job Object 时允许 best-effort `taskkill`，不因原生依赖缺失而拒绝启动。`taskkill` 的启动失败、非零退出和超时均报告错误，原 PID 消失不能将这些错误变成成功。角色异常退出后，独立 Guard 通过 IPC 断连收尾；Supervisor 核对清理结果后才释放关联 Worker 的资源名额。强杀场景、清理结果文件及降级限制见[存储与进程清理](STORAGE.md)。
 
 ## 正式实验
 

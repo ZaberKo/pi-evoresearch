@@ -163,7 +163,7 @@ describe("explicit background evaluation authority", () => {
         ),
       ).toMatchObject({
         block: true,
-        reason: expect.stringContaining("Reviewer cannot edit"),
+        reason: expect.stringContaining("Reviewer cannot use this tool"),
       });
   });
 
@@ -174,7 +174,7 @@ describe("explicit background evaluation authority", () => {
     });
     expect(await guard(bash("printf experiment", true), ctx())).toMatchObject({
       block: true,
-      reason: expect.stringContaining("Wait for assistants"),
+      reason: expect.stringContaining("Wait for subagents"),
     });
     expect(await guard(bash("printf experiment"), ctx())).toBeUndefined();
     expect(

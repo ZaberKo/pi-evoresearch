@@ -4,7 +4,6 @@ import {
   summaryInput,
   textTokens,
 } from "./context-budget.js";
-import { withSessionConsole } from "./session-console.js";
 import { hasUsageScope, usageScopeType, helperSessionType } from "./usage.js";
 import { DEFAULT_CONFIG } from "../config/index.js";
 import {
@@ -115,7 +114,7 @@ export interface ResearchSession extends CreateAgentSessionResult {
 export async function createResearchSession(
   options: ResearchSessionOptions,
 ): Promise<ResearchSession> {
-  const runtimeScope = captureRuntimeScope();
+  const inScope = captureRuntimeScope();
   const agentDir = options.agentDir ?? getAgentDir();
   const persistedSettings = SettingsManager.create(
     options.configRoot,
@@ -144,14 +143,6 @@ export async function createResearchSession(
     manager.appendCustomEntry(usageScopeType, {
       session_id: manager.getSessionId(),
     });
-  const inScope = <T>(run: () => T): T =>
-    runtimeScope(() =>
-      withSessionConsole(
-        (diagnostic) =>
-          manager.appendCustomEntry("evoresearch.diagnostic", diagnostic),
-        run,
-      ),
-    );
   return inScope(async () => {
     const helperPaths = new Set<string>();
     const binding = currentRuntimeBinding();

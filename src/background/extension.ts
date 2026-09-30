@@ -234,7 +234,7 @@ export function createBackgroundExtension(
                 evaluation: Type.Optional(
                   Type.Boolean({
                     description:
-                      "Run a formal experiment on the approved commit. Wait for the task's final status: a zero exit code alone does not mean the measurements were accepted.",
+                      "Run a formal experiment on the approved commit in the next allocated run directory. Wait for this background task's final status: a zero exit code alone does not mean the measurements were accepted.",
                   }),
                 ),
               }

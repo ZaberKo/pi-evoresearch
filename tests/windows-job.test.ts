@@ -1,6 +1,9 @@
 import { createRequire } from "node:module";
 import { afterEach, expect, it, vi } from "vitest";
-import { protectWindowsProcessTree } from "../src/resources/windows-job.js";
+import {
+  createWindowsJob,
+  protectWindowsProcessTree,
+} from "../src/resources/windows-job.js";
 
 // Exercise actual FFI structure layout while replacing only the OS calls.
 const koffi = createRequire(import.meta.url)("koffi") as typeof import("koffi");
@@ -23,7 +26,8 @@ function nativeCalls(fail?: string) {
       buffer.writeUInt32LE(3, 40);
       return fail === "QueryInformationJobObject" ? 0 : 1;
     }),
-    GetCurrentProcess: vi.fn(() => -1n),
+    OpenProcess: vi.fn(() => (fail === "OpenProcess" ? null : -1n)),
+    TerminateJobObject: vi.fn(() => (fail === "TerminateJobObject" ? 0 : 1)),
     GetLastError: vi.fn(() => 5),
     CloseHandle: vi.fn(() => 1),
   };
@@ -59,7 +63,7 @@ it("enables kill-on-close before assigning the guard and retains sole handle own
   const remaining = Buffer.from(limits);
   remaining.writeUInt32LE(0, 16);
   expect(remaining.equals(Buffer.alloc(size))).toBe(true);
-  expect(calls.CloseHandle).not.toHaveBeenCalled();
+  expect(calls.CloseHandle).toHaveBeenCalledExactlyOnceWith(-1n);
 });
 
 it.each([
@@ -74,7 +78,11 @@ it.each([
       operation + " failed (Windows error 5)",
     );
     expect(calls.CloseHandle.mock.calls).toEqual(
-      operation === "CreateJobObjectW" ? [] : [[123n]],
+      operation === "CreateJobObjectW"
+        ? []
+        : operation === "AssignProcessToJobObject"
+          ? [[-1n], [123n]]
+          : [[123n]],
     );
     if (operation !== "AssignProcessToJobObject")
       expect(calls.AssignProcessToJobObject).not.toHaveBeenCalled();
@@ -104,4 +112,25 @@ it("counts active processes including the command owner and reports inspection f
   expect(() => job.activeProcesses()).toThrow(
     "QueryInformationJobObject failed",
   );
+});
+
+it("holds a command Job outside its members and explicitly terminates and closes it", () => {
+  const { calls } = nativeCalls();
+  const job = createWindowsJob()!;
+  expect(calls.AssignProcessToJobObject).not.toHaveBeenCalled();
+  job.assign(42);
+  expect(calls.OpenProcess).toHaveBeenCalledWith(0x101, 0, 42);
+  job.terminate();
+  expect(calls.TerminateJobObject).toHaveBeenCalledWith(123n, 1);
+  job.close();
+  job.close();
+  expect(calls.CloseHandle.mock.calls).toEqual([[-1n], [123n]]);
+});
+it("reports assignment and termination failures without losing the owning handle", () => {
+  const { calls } = nativeCalls("OpenProcess");
+  const job = createWindowsJob()!;
+  expect(() => job.assign(42)).toThrow("OpenProcess failed");
+  calls.TerminateJobObject.mockReturnValue(0);
+  expect(() => job.terminate()).toThrow("TerminateJobObject failed");
+  job.close();
 });

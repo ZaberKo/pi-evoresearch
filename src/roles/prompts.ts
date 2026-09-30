@@ -82,6 +82,7 @@ function researchFileReferences(research: Research): string {
   return `Research instructions: ${research.research_instructions.file_path} — read this Markdown for research intent and task constraints.
 Research specification: ${research.research_specification.file_path} — read this JSON for measurement/result schemas and directions.
 Repository root: ${researchTask(research).repo}
+Baseline evidence: ${research.baseline.directory} — result.json and run-<n>/ outputs of the prepared baseline.
 Research directory: ${research.directory}`;
 }
 

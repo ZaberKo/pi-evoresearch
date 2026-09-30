@@ -6,6 +6,7 @@ import {
   DefaultResourceLoader,
   initTheme,
   type ExtensionAPI,
+  type ExtensionCommandContext,
   type KeybindingsManager,
   type RegisteredCommand,
   type Theme,
@@ -29,6 +30,7 @@ import { ConversationView } from "../src/ui/conversation.js";
 import type { Connection } from "../src/client.js";
 import type { Snapshot } from "../src/protocol/index.js";
 import * as viewers from "../src/server/history-viewer.js";
+import * as client from "../src/client.js";
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -88,6 +90,87 @@ const fixture = {
   llm: { active: 1, queued: 2, limit: 4 },
 } as unknown as Snapshot;
 describe("Pi host integration", () => {
+  it.each([false, true])(
+    "detaches locally, preserves stop's read-only attachment and clears reload selection (stopped=%s)",
+    async (stopped) => {
+      const live: Connection = {
+        research: fixture.research,
+        address: "http://127.0.0.1:9876",
+        token: "test",
+      };
+      const saved: Connection = { ...live, readOnly: true };
+      vi.spyOn(client, "attachResearch").mockResolvedValue(live);
+      const stop = vi.spyOn(client, "stopResearch").mockResolvedValue(saved);
+      const close = vi.spyOn(viewers, "closeHistoryViewer").mockResolvedValue();
+      const send = vi.spyOn(client, "command");
+      const ctx = {
+        cwd: "/tmp",
+        hasUI: true,
+        ui: {
+          notify: vi.fn(),
+          setWidget: vi.fn(),
+          setStatus: vi.fn(),
+          custom: vi.fn().mockResolvedValue(undefined),
+        },
+      } as unknown as ExtensionCommandContext;
+      const register = () => {
+        let command!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+        host({
+          registerTool() {},
+          on() {},
+          registerCommand(_name: string, value: typeof command) {
+            command = value;
+          },
+        } as unknown as ExtensionAPI);
+        return command;
+      };
+      let registered = register();
+      await registered.handler("detach", ctx);
+      await registered.handler("attach abcdefghijkl", ctx);
+      if (stopped) {
+        await registered.handler("stop", ctx);
+        expect(stop).toHaveBeenCalledWith(live);
+        await registered.handler("view", ctx);
+        expect(ctx.ui.custom).toHaveBeenCalledOnce();
+        await registered.handler("pause", ctx);
+        expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+          expect.stringContaining("read only"),
+          "error",
+        );
+      }
+      await registered.handler("detach unexpected", ctx);
+      expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+        expect.stringContaining("takes no arguments"),
+        "error",
+      );
+      expect(close).not.toHaveBeenCalled();
+      await registered.handler("detach", ctx);
+      expect(stop).toHaveBeenCalledTimes(stopped ? 1 : 0);
+      expect(send).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledTimes(stopped ? 1 : 0);
+      if (stopped)
+        expect(close).toHaveBeenCalledWith(
+          client.statePath(),
+          live.research.research_id,
+        );
+      registered = register(); // A plugin reload must not restore the attachment.
+      for (const action of ["view", "dashboard"]) {
+        await registered.handler(action, ctx);
+        expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+          expect.stringContaining("No research attached"),
+          "error",
+        );
+      }
+      await registered.handler("detach", ctx);
+      expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+        "No research attached.",
+        "info",
+      );
+      expect(registered.getArgumentCompletions!("det")).toMatchObject([
+        { value: "detach" },
+      ]);
+    },
+  );
   it("shows exact primary and auxiliary values in a narrow population view and opens Reviewer context", async () => {
     initTheme("dark", false);
     const data = {

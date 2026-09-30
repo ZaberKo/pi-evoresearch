@@ -486,7 +486,7 @@ describe("independent context and role-boundary regressions", () => {
         denied = results.some(
           (message) =>
             message.isError &&
-            /Reviewer cannot edit|not found|Unknown tool|not available/.test(
+            /Reviewer cannot use this tool|not found|Unknown tool|not available/.test(
               JSON.stringify(message.content),
             ),
         );

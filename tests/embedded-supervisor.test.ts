@@ -14,7 +14,7 @@ import {
 } from "../src/dev/fixture-spec.js";
 import { baselineFixture } from "./helpers/baseline.js";
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/store/index.js";
@@ -31,6 +31,7 @@ import type { ResearchSession } from "../src/pi/session.js";
 import type { ProcessGuard } from "../src/resources/process-guard.js";
 import {
   finishResearchRun,
+  researchOwnerState,
   reconcileStoppedResearch,
   supervisorRunKey,
   type SupervisorRun,
@@ -919,6 +920,175 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
   await stop();
 });
 
+it.each(["stop", "kill", "agent"] as const)(
+  "drains a detached Supervisor's role, guard and command before recovery (%s)",
+  async (ending) => {
+    const { startSupervisor } = await import("../src/supervisor/detached.js");
+    const { subagentsPackagePath } = await import(
+      "./support/research-session.js"
+    );
+    const f = await fixture();
+    const agentDir = join(f.root, "agent");
+    const pidFile = join(f.root, "command.pid");
+    const commandScript = join(f.root, "command.cjs");
+    const plugin = join(f.root, "provider.ts");
+    await writeFile(
+      commandScript,
+      `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`,
+    );
+    // POSIX quoting is also supported by Pi's configured Git Bash on Windows.
+    const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
+    const command =
+      quote(process.execPath.replaceAll("\\", "/")) +
+      " " +
+      quote(commandScript.replaceAll("\\", "/"));
+    await writeFile(
+      plugin,
+      `
+      import { fauxProvider, fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
+      export default function(pi) {
+        const provider = fauxProvider({provider:'fixture', models:[{id:'test',contextWindow:32768,maxTokens:4096}], tokensPerSecond:Infinity});
+        provider.setResponses([fauxAssistantMessage(fauxToolCall('bash', {command:${JSON.stringify(command)}}), {stopReason:'toolUse'})]);
+        pi.registerProvider(provider.provider);
+      }
+    `,
+    );
+    await writeFile(
+      join(agentDir, "settings.json"),
+      JSON.stringify({
+        packages: [subagentsPackagePath],
+        extensions: [plugin],
+      }),
+    );
+    f.store.mutate(f.s.research_id, "prepare_process_test", (m) => {
+      m.research.config = mergeConfig({
+        dashboard_port: 0,
+        roles: { researcher: { model: "fixture/test", thinkingLevel: "off" } },
+      });
+      f.store.saveWorker(m, { ...f.w, status: "interrupted" });
+    });
+    let owner: Research | undefined;
+    let runtime: Runtime | undefined;
+    let commandPid: number | undefined;
+    try {
+      await startSupervisor(f.store.path, f.s.research_id);
+      owner = f.store.getResearch(f.s.research_id);
+      await vi.waitFor(
+        async () => {
+          commandPid = Number(await readFile(pidFile, "utf8"));
+          expect(commandPid).toBeGreaterThan(0);
+          runtime = f.store.setting<Runtime>(
+            "runtime:" + f.s.research_id + ":researcher",
+          );
+          expect(runtime?.guard_pid).toBeGreaterThan(0);
+          expect(
+            f.store.getResearch(f.s.research_id).researcher_session,
+          ).not.toBeNull();
+        },
+        { timeout: 20_000, interval: 100 },
+      );
+      const commandStart = await processIdentity(commandPid!);
+      if (ending === "agent") {
+        process.kill(runtime!.pid!, "SIGKILL");
+        await vi.waitFor(
+          () =>
+            expect(f.store.getResearch(f.s.research_id)).toMatchObject({
+              researcher_status: "failed",
+              last_error: { source: "researcher", operation: "run" },
+            }),
+          { timeout: 10_000 },
+        );
+        await vi.waitFor(
+          () =>
+            expect(
+              f.store.setting<Runtime>(
+                "runtime:" + f.s.research_id + ":researcher",
+              )?.cleanup?.status,
+            ).toBe("confirmed"),
+          { timeout: 15_000 },
+        );
+        expect(await researchOwnerState(owner)).toBe("alive");
+        expect(
+          await researchOwnerState({
+            process_id: commandPid!,
+            process_start_identity: commandStart,
+          }),
+        ).toBe("stopped");
+      }
+      if (ending === "kill") process.kill(owner.process_id!, "SIGKILL");
+      else {
+        const response = await fetch(owner.api_address + "/api/commands", {
+          method: "POST",
+          headers: {
+            Authorization:
+              "Bearer " + f.store.issueToken(f.s.research_id, "admin"),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            command: "stop",
+            request_id: "stop-with-command",
+          }),
+        });
+        expect(response.status).toBe(200);
+      }
+      await vi.waitFor(
+        async () => expect(await researchOwnerState(owner!)).toBe("stopped"),
+        { timeout: 15_000 },
+      );
+      // The same recovery path is used by attach. It must not finish while
+      // the disconnected role or its independent command guard is still alive.
+      await reconcileStoppedResearch(f.store, f.s.research_id);
+      for (const [pid, start] of [
+        [runtime!.pid, runtime!.start],
+        [runtime!.guard_pid, runtime!.guard_start],
+        [commandPid, commandStart],
+      ] as const)
+        expect(
+          await researchOwnerState({
+            process_id: pid!,
+            process_start_identity: start ?? null,
+          }),
+        ).toBe("stopped");
+      expect(
+        f.store.setting<Runtime>("runtime:" + f.s.research_id + ":researcher")
+          ?.cleanup?.status,
+      ).toBe("confirmed");
+      expect(f.store.getResearch(f.s.research_id)).toMatchObject({
+        process_id: null,
+        api_address: null,
+        researcher_status: "stopped",
+      });
+      expect(
+        f.store.setting<SupervisorRun>(
+          supervisorRunKey(f.s.research_id, owner.instance_id!),
+        )?.exit?.reason,
+      ).toBe(ending === "kill" ? "unclean_exit" : "user_stop");
+      expect(f.store.pending(f.s.research_id, "supervisor")).toEqual([]);
+      if (ending === "kill")
+        expect(f.store.getResearch(f.s.research_id).last_error?.operation).toBe(
+          "reconcile_interruption",
+        );
+      const version = f.store.getResearch(f.s.research_id).state_version;
+      expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(
+        false,
+      );
+      expect(f.store.getResearch(f.s.research_id).state_version).toBe(version);
+    } finally {
+      if (owner && (await researchOwnerState(owner)) !== "stopped") {
+        try {
+          process.kill(owner.process_id!, "SIGKILL");
+        } catch {}
+        await vi.waitFor(
+          async () => expect(await researchOwnerState(owner!)).toBe("stopped"),
+          { timeout: 10_000 },
+        );
+      }
+      await reconcileStoppedResearch(f.store, f.s.research_id);
+    }
+  },
+  60_000,
+);
+
 it("settles an old owner's queued experiments on recovery without replaying their commands", async () => {
   const ready = deferred<void>();
   const f = await fixture({
@@ -1449,4 +1619,159 @@ it("checks and reconciles only the selected Git project, retaining abnormal-exit
     if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = saved;
   }
+});
+
+it("records a Worker crash once and aborts only its pending Reviewer", async () => {
+  let crash!: (error: Error) => void;
+  const roles: RunnerOptions[] = [];
+  const f = await fixture({
+    runRole: async (options) => {
+      roles.push(options);
+      if (options.role === "worker")
+        return new Promise<void>((_resolve, reject) => {
+          crash = reject;
+        });
+      await new Promise<void>((resolve) =>
+        options.signal!.addEventListener("abort", () => resolve(), {
+          once: true,
+        }),
+      );
+    },
+  });
+  await f.internal.launch("researcher");
+  f.supervisor.service.updateWorker(f.w.worker_id, { status: "running" });
+  await f.internal.launch("worker", f.w.worker_id);
+  f.supervisor.service.startReview(
+    f.w.worker_id,
+    { commit: f.w.parent_commit },
+    "orphan-review",
+    "reviewer-one",
+  );
+  await f.internal.launch("reviewer", f.w.worker_id, "orphan-review", {
+    commit: f.w.parent_commit,
+  });
+  crash(new Error("Agent process exited unexpectedly (SIGKILL)"));
+  await vi.waitFor(() =>
+    expect(f.store.worker(f.s.research_id, f.w.worker_id).status).toBe(
+      "failed",
+    ),
+  );
+  expect(roles.find((role) => role.role === "reviewer")!.signal!.aborted).toBe(
+    true,
+  );
+  expect(
+    roles.find((role) => role.role === "researcher")!.signal!.aborted,
+  ).toBe(false);
+  expect(f.store.reviews(f.s.research_id)[0]).toMatchObject({
+    status: "interrupted",
+    last_error: { operation: "worker_exit" },
+  });
+  const notices = f.store
+    .messages(f.s.research_id)
+    .filter((message) => message.kind === "worker_problem");
+  expect(notices).toHaveLength(1);
+  expect(notices[0]).toMatchObject({ mode: "queue" });
+  expect(notices[0]!.text).toContain("SIGKILL");
+  f.supervisor.stop();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+});
+
+it("reserves terminal Worker capacity until both Worker and Reviewer cleanup are confirmed", async () => {
+  const f = await fixture();
+  f.supervisor.service.updateWorker(f.w.worker_id, { status: "failed" });
+  const key = "runtime:" + f.s.research_id + ":";
+  f.store.setSetting(key + f.w.worker_id, {
+    worker_id: f.w.worker_id,
+    cleanup: { status: "pending" },
+  });
+  f.store.setSetting(key + "review:test", {
+    worker_id: f.w.worker_id,
+    cleanup: { status: "unconfirmed" },
+  });
+  expect([...f.supervisor.service.reservedWorkerIds()]).toEqual([
+    f.w.worker_id,
+  ]);
+  f.store.setSetting(key + f.w.worker_id, {
+    worker_id: f.w.worker_id,
+    cleanup: { status: "confirmed" },
+  });
+  expect([...f.supervisor.service.reservedWorkerIds()]).toEqual([
+    f.w.worker_id,
+  ]);
+  f.store.setSetting(key + "review:test", {
+    worker_id: f.w.worker_id,
+    cleanup: { status: "confirmed" },
+  });
+  expect(f.supervisor.service.reservedWorkerIds().size).toBe(0);
+});
+
+it("recovery requires a matching cleanup receipt and can accept a late receipt", async () => {
+  const { reconcileRoleCleanup } = await import(
+    "../src/supervisor/lifecycle.js"
+  );
+  const { writeGuardReport, roleGuardReport } = await import(
+    "../src/resources/guard-report.js"
+  );
+  const f = await fixture();
+  const key = "runtime:" + f.s.research_id + ":" + f.w.worker_id;
+  const runtime = {
+    role: "worker",
+    nonce: "launch-one",
+    worker_id: f.w.worker_id,
+    guard_pid: 2147483647,
+    guard_start: null,
+    cleanup: { status: "pending" },
+  };
+  f.store.setSetting(key, runtime);
+  await reconcileRoleCleanup(f.store, f.s.research_id);
+  expect(f.store.setting<Runtime>(key)?.cleanup?.status).toBe("unconfirmed");
+  await mkdir(join(f.s.directory, "logs"), { recursive: true });
+  const target = roleGuardReport(
+    f.s.directory,
+    "worker",
+    f.w.worker_id,
+    runtime.nonce,
+  );
+  writeGuardReport(
+    { ...target, launch: "wrong-launch" },
+    { pid: runtime.guard_pid, confirmed: true, errors: [] },
+  );
+  await reconcileRoleCleanup(f.store, f.s.research_id);
+  expect(f.store.setting<Runtime>(key)?.cleanup?.status).toBe("unconfirmed");
+  writeGuardReport(target, {
+    pid: runtime.guard_pid,
+    confirmed: true,
+    errors: [],
+  });
+  await reconcileRoleCleanup(f.store, f.s.research_id);
+  expect(f.store.setting<Runtime>(key)?.cleanup?.status).toBe("confirmed");
+});
+
+it("keeps the Supervisor running when a Researcher retry is blocked on cleanup", async () => {
+  const f = await fixture({
+    runRole: async () => {
+      throw new Error("must not launch");
+    },
+  });
+  f.store.mutate(f.s.research_id, "retry_requested", (m) => {
+    m.research.researcher_status = "starting";
+    f.store.saveWorker(m, { ...f.w, status: "failed" });
+  });
+  f.store.setSetting("runtime:" + f.s.research_id + ":researcher", {
+    role: "researcher",
+    nonce: "old",
+    done: true,
+    pid: null,
+    start: null,
+    cleanup: { status: "unconfirmed", error: "ProcessGuard receipt missing" },
+  });
+  await expect(f.internal.schedule()).resolves.toBeUndefined();
+  expect(f.store.getResearch(f.s.research_id)).toMatchObject({
+    status: "running",
+    researcher_status: "failed",
+    last_error: {
+      operation: "cleanup",
+      message: "ProcessGuard receipt missing",
+    },
+  });
 });

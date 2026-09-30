@@ -112,6 +112,8 @@ Markdown 正文不解析为研究规则或审查结论。YAML、JSON、Mongo 风
 
 ## 平台
 
-Linux/WSL 已有真实 shell 和 PTY 测试。macOS 有进程看护实现，仍需真机验证。Windows 使用 Pi 可发现的 Git Bash/配置 shell，以及 PowerShell 进程身份检查。ProcessGuard 在启动命令前通过可选依赖 Koffi 调用 Windows API，把自身加入启用 `KILL_ON_JOB_CLOSE` 的 Job Object；命令及其后代继承 Job 归属。辅助进程退出或被强杀后，Windows 关闭它持有的唯一 Job 句柄，终止其中剩余进程。
+Linux/WSL 已有真实 shell 和 PTY 测试。macOS 仍需真机验证。Windows 使用 Pi 可发现的 Git Bash/配置 shell，以及 PowerShell 进程身份检查。ProcessGuard 通过可选 Koffi 调用 Windows Job API：外层 Guard 持有各命令 Job，先将启动助手加入 Job，再发送执行请求；取消调用 `TerminateJobObject`，等待 Job 活动进程归零。外层 Guard 自己所在的 Job 提供强杀兜底。
 
-平台分支自动选择，无需用户配置。原生依赖缺失或 Job 注册失败时，向宿主发出 warning，继续使用 best-effort `taskkill /T /F`；单条命令取消仍使用该终止路径。该 Job 只覆盖 ProcessGuard 启动的 Windows 进程，不覆盖插件自行创建的进程或 WSL 内部 Linux 进程。Windows 内核行为尚需真机验证；已提供只在 Windows 执行的集成测试。
+平台自动选择。Guard detached 启动并保留 IPC，避免 Node/libuv 在 Agent 退出时先杀掉清理者；仍受外部宿主 Job 的限制。Job 不可用时 warning 后继续 best-effort taskkill；不能把原 PID 消失当作整棵进程树退出。角色的清理结果单独写在研究日志目录，Supervisor 核对后释放 Worker 名额。没有修改 Pi、Node 或第三方插件实现。
+
+Windows Job 句柄所有权、先登记后执行、等待退出和错误分支有模拟测试，另有只在 Windows 运行的真实后代进程测试；Linux 测试通过不代表 Windows 内核行为已验证。进程范围和强杀时的日志限制见[存储与恢复](STORAGE.md)。

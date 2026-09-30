@@ -85,6 +85,8 @@ TUI 导航回归覆盖发送后恢复跟随且后续手动滚动不被异步投�
 
 后台清理回归还覆盖 Supervisor 先传递停止原因再关闭共享进程管理器、失败任务查询仍为正常工具结果，以及 Windows taskkill 的失败和超时反馈。Windows 每命令 Job Object 的内核行为仍需原生测试环境验证。
 
+独立 Supervisor 的真实进程回归覆盖运行原生 Researcher 和托管 Bash 命令时执行 stop 或强杀 Supervisor：随后调用 attach 使用的恢复流程，确认角色、ProcessGuard、命令均退出，补记退出原因、取消遗留请求，重复核对不重复写入。另有角色已退出但守护进程仍存活时阻止重新认领项目的测试，以及 macOS 僵尸进程和身份探测失败的模拟测试；这些不替代 macOS、Windows 真机验证。
+
 Worker 实验证据的回归覆盖：同一获批 commit 多轮运行且中途不提交；checkpoint/LFS 与任意测量附件；审核 run_boundary 对旧 run 的保护；拒绝未分配的 run 目录；统一提交结果后直接完成；仅保存产物的新 commit 也必须重新审核才能运行；Git 原生属性宏和覆盖规则下的 LFS 指针验证。见 `service.test.ts`、`baseline.test.ts` 和 `result.test.ts`。插件加载测试保留 Pi 当前提供的 `@sinclair/typebox`、`@mariozechner/*` 导入别名检查；角色间状态隔离现在由独立进程提供，不能仅用同一测试进程中的 Jiti 模块加载结果代替真实角色进程验证。角色内部 pi-subagents 的助手策略保持上游语义。
 
 Git 完整性检查显式关闭 rename detection，确保源码或旧证据移动到本轮 run 目录时仍检查原路径。提交历史检查批量读取逐提交路径，覆盖修改后回滚、空提交、合并拒绝及包含换行的文件名。Worker 证据符号链接在提交前后均拒绝，防止只保存链接而遗漏 checkpoint 内容。
@@ -96,3 +98,7 @@ attach 命令回归检查未连接时 view/dashboard 报错、单项研究仍显
 [role-process.test.ts](../../tests/role-process.test.ts) 检查真实角色子进程及启动错误、原生人工输入与命令派发、新研究等待旧会话写入进程退出，以及服务端事件缓冲上限和快照请求收尾。[remote-conversation.test.ts](../../tests/remote-conversation.test.ts) 检查事件序号、快照衔接、断线重连和取消订阅；只 mock API 的界面测试不能证明后端进程存活。历史与进行中回复的渲染衔接另见 [native-conversation.test.ts](../../tests/native-conversation.test.ts)。运行中已 attach 的 Pi 可以发送 Researcher 输入，Worker/Reviewer 和已停止研究仍只读。
 
 [pi-compatibility.test.ts](../../tests/pi-compatibility.test.ts) 还分别验证三个角色的原生无 UI 会话：在启动 hook 和工具执行中直接调用对话接口，确认 `hasUI=false`、模式为 print、确认返回 false、其余输入返回 undefined，且 custom/widget 工厂不执行。这验证 SDK 的默认行为，不代表任意插件自行创建的等待逻辑都不会卡住。
+
+`role-scope.test.ts` 检查自有会话封装保留 Pi 原始方法与全局 console 方法，同时正确传递角色运行范围。`role-process.test.ts` 通过真实后台角色验证插件启动、异步回调、对话和退出日志进入角色日志文件，不进入会话 JSONL；输出重定向不依赖全局 console 拦截。
+
+本轮进程清理回归包括：Supervisor 存活时单独强杀 Researcher，确认失败状态、Guard 清理结果和命令退出；Worker 异常退出取消关联 Reviewer，保留 Researcher 并通过 queue 发送一次失败通知；终态 Worker 等待自己及 Reviewer 的清理后释放容量；恢复拒绝缺失或错误启动标识的清理结果并接受晚到的有效结果。Windows 模拟测试覆盖 Job 由外层持有、命令发出前完成加入、取消等待 Job 清空、查询失败及启动助手崩溃后的清理。原生 Windows 后代测试使用 detached 子进程，避免 Node 自身的父进程退出清理掩盖 Job 问题；这些原生测试仍需在 Windows 执行。

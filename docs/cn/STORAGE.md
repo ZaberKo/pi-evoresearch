@@ -38,7 +38,7 @@
 
 Researcher 在研究目录工作，没有自己的候选代码 worktree。Worker 的分支为 `evo-<worker-id>`，Reviewer 在该 Worker 的 worktree 审查。子 Worker 从父提交建立新分支，自己的证据写在新 ID 目录；继承来的 baseline 和父代记录保持只读。
 
-后台进程的启动和原始 stdout/stderr 写入上述诊断文件，不输出到前台终端，也不作为模型上下文。它们与正式实验的 `run-<n>/execution.log` 分开；后者仍是需要提交的实验记录。
+后台进程的启动和原始 stdout/stderr（包括插件 console 输出）写入上述诊断文件，不输出到前台终端，不写入原生会话 JSONL，也不作为模型上下文。它们与正式实验的 `run-<n>/execution.log` 分开；后者仍是需要提交的实验记录。
 
 `research_id`、`worker_id`、`evaluation_id` 使用 12 字符随机 ID。`run-<n>/` 是单个 Worker 内的执行序号，失败后不回收。实际路径也存入数据库，无需通过 ID 猜路径。
 
@@ -119,7 +119,7 @@ SQLite 当前记录与对应事件在同一事务提交。Git 提交、文件写
 
 `/evoresearch check` 读取当前目录的 `research.md`，核对该 Git 项目的研究记录，不因此启动 Agent；TUI 提醒已有研究，对未正常收尾的记录显示 warning。`start` 复用这项项目检查；`attach` 连接已停止的研究时也会核对该研究并补齐中断记录，但不执行 baseline 等完整启动检查。进程 ID 和启动身份仍然对应活进程时保持原状；身份无法确认时也不会假定进程已死。对于确认已停止但缺少完整收尾标记的实例，补齐中断记录后再打开只读查看或执行显式加载。
 
-状态核对和重新启动都需确认上一实例的角色进程已经退出，避免旧角色仍在写会话或 worktree 时启动新的执行者。即使已有 closed 标记，也会检查已登记的角色 PID 与启动身份；尚存活或身份无法确认时，等待超时会明确报错，不直接接管。
+状态核对和重新启动都需确认上一实例的角色进程及其 ProcessGuard 已经退出，避免角色先退出、独立的守护进程仍在终止实验时就封存日志或启动新的执行者。即使已有 closed 标记，也会检查已登记的角色和守护进程 PID 与启动身份；尚存活或身份无法确认时，等待超时会明确报错，不直接接管。Linux 和 macOS 的僵尸进程视为已经退出；PID 被其他新进程复用不会当作旧实例仍存活。
 
 Supervisor 启动时创建新的 `instance_id` 并保存运行记录。`/evoresearch stop` 请求后台取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态；它只停止已连接的研究，不关闭前台 Pi。完成后保留当前研究的只读查看，允许随后 start。若角色或托管进程未及时结束，stop 返回“仍在停止”的错误，Supervisor 继续收尾并保留项目占用，期间不能启动另一项研究。收尾写入失败明确报错，不宣称日志已完整保存。
 
@@ -129,6 +129,8 @@ Supervisor 启动时创建新的 `instance_id` 并保存运行记录。`/evorese
 - 未完成 Worker（包括尚未启动的 assignment）转为 `interrupted`，保留工作区和中断原因，不自动重新执行。
 - 未确认结束的实验保存为 `unknown`，核对进程身份并补登现有日志边界；不能仅凭输出文件推断成功。可能仍存活的实验继续保留不确定状态及相应容量约束。
 - 不恢复实验进程内存、不重放半截工具调用、不自动启动 Researcher。
+
+这里的补记写入 SQLite 的状态、事件和错误详情，不向原生 Pi JSONL 伪造 Assistant 报错或工具返回。会话查看仍以最后成功登记的会话引用和读取边界为准；Supervisor 消失后角色写入 JSONL、但未能登记的尾部内容不会自动扩大这个边界，内存里尚未落盘的流式内容也无法恢复。实验 `execution.log` 则在清理完成后补登现有文件长度，不从残缺输出推断成功。
 
 新的 Pi 通过 `/evoresearch attach` 连接仍在运行的 Supervisor，继续查看和输入；连接已停止记录时仅查看，不启动角色。`/evoresearch start` 在交互界面发现同项目、同一份 `research.md` 的已停止研究时，提供全新开始或加载某项旧研究的选择：
 
@@ -147,9 +149,17 @@ Supervisor 启动时创建新的 `instance_id` 并保存运行记录。`/evorese
 
 每个角色进程保持与 Supervisor 的 IPC 连接，Supervisor 异常消失时角色会收到断开并中止，不把前台客户端断开误认为研究结束。角色与托管 shell/实验通过退出流程和 ProcessGuard 清理。正常停止时继续转发命令已经写入管道的剩余输出，避免退出过程中丢弃日志尾部；输出读取阻塞不会阻止辅助进程收尾。POSIX 使用进程组和守护机制，尽量在角色或管理进程退出后终止关联进程。内核强杀、第三方自行分离的进程仍不能承诺完整清理。
 
-Windows 自动尝试 Job Object：ProcessGuard 在接受命令前把自身加入 Job，并独占一个不可继承的句柄。命令后代继承 Job 归属，即使原 shell 已退出，也仍在这个 Job 中；辅助进程退出或被强杀后，Windows 根据 `KILL_ON_JOB_CLOSE` 终止剩余成员。所属角色进程退出而辅助进程仍存活时，由连接断开处理让辅助进程执行清理并退出；前台 Pi 退出不触发这条路径。共享 ProcessGuard 还为每条命令创建独立的管理进程，该进程先加入自己的 Job，再启动真实命令，避免在命令启动后才绑定 Job 的竞争。命令的 shell 退出后，通过 Job 的活动进程计数继续等待其后代；取消单个命令时只关闭对应管理进程及其 Job，不影响其他命令。
+Windows 自动尝试 Job Object：每个角色的独立 ProcessGuard 在接受命令前加入一个启用 `KILL_ON_JOB_CLOSE` 的 Job，作为自身意外退出时的内核兜底。它还为每条命令创建独立 Job，**句柄由外层 Guard 持有**，命令启动助手先加入该 Job，随后才收到启动命令。这样没有“实验已经执行才加入 Job”的窗口。原 shell 退出后，外层 Guard 继续查询 Job，等待被重定向输出的后代结束；取消时调用 `TerminateJobObject`，确认成员数归零后再报告结束，其他命令不受影响。启动助手意外退出也会触发其 Job 的清理。
 
-可选原生依赖缺失或 Job 注册失败时记录 warning，继续通过 `taskkill /T /F` best-effort 运行，不阻止研究启动。`taskkill` 启动失败会尝试终止原 PID，但不会把这当成进程树已清理；非零退出且目标仍存活、或 5 秒没有返回时，都会报告清理错误。降级模式不能可靠跟踪已脱离 shell 的后代。该机制不覆盖通过外部服务启动的进程、WSL 内部进程或未归入 Job 的其他进程，也未完成 Windows 真机验证，不能承诺任意进程树的强制终止保证。
+Guard 在 Windows 上也采用 detached 启动，避免所属 Agent 被强杀时，被 Node/libuv 的父进程退出清理连带终止，来不及处理 IPC 断连。detached 不代表可以逃离外部宿主不允许脱离的 Job。Job 句柄不传给实验；外层 Guard 死亡时最后一个句柄关闭，由 Windows 终止其 Job 中的成员。
+
+可选原生依赖缺失或 Job 注册失败时记录 warning，仍允许 best-effort 运行，使用 `taskkill /T /F`。清理等待覆盖 taskkill 的 5 秒期限，不提前退出；启动失败、非零退出和超时都会报告错误，即使原 PID 已消失也不把失败改成成功。降级模式不能可靠跟踪已脱离 shell 的后代，成功执行 fallback 不构成 Job 级保证。该机制不覆盖外部服务、WSL 内部进程或未归入 Job 的进程；尚未完成 Windows 真机验证。
+
+Supervisor 会分别记录 Agent 退出和资源清理。每次角色启动在 `logs/<role>-<id>-<nonce>.cleanup.json` 留一份 Guard 清理结果，包括启动标识、Guard PID、是否完成清理检查及错误。Guard 在退出前通过临时文件和 rename 写入；Supervisor 等待 Guard 退出后读取，恢复时也核对启动标识和 PID。文件缺失、损坏、标识不匹配或清理超时均记为 `unconfirmed`，不推断所有后代已退出。结果保存在已有 runtime settings 中，不新增数据库表，不改写原生会话 JSONL。
+
+单独强杀未完成的 Worker 时，Supervisor 立即记录 `failed`，用 queue inbox 通知 Researcher，并取消这个 Worker 尚在执行的 Reviewer；相关审查记为 `interrupted`。Worker 的失败或完成状态不立即释放并发名额：其自身及 Reviewer 的 Guard 仍在收尾或结果未确认时继续占用，晚到的成功清理结果可以解除占用。Reviewer 单独失败时，等待它的 Worker 收到审查错误；旧 Reviewer 未完成清理前不启动下一轮。Researcher 单独失败不会自动重启，也不会连带停止其他 Worker。
+
+清理结果未确认时保留错误和容量约束，需要排查残留进程，不能仅修改 Agent 状态来假定资源已释放。正常管道收尾会继续读取已写入输出；强制终止 Windows 命令 Job 会同时终止启动助手，因此仍在助手内存或尚未转发的管道输出不能保证保存。
 
 这些管理范围不自动覆盖插件自行 spawn 的进程。nicobailon/pi-subagents 的后台助手有自己的 runner 和终止流程；助手执行的项目命令、第三方扩展或自行分离的后代，不因此获得本项目 ProcessGuard 的完整清理保证。宿主被强杀时不能承诺所有插件进程都已退出。具体集成与限制见[Subagent 集成](SUBAGENTS.md)。
 

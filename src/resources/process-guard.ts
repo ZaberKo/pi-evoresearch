@@ -3,6 +3,8 @@ import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { PassThrough, Writable } from "node:stream";
+import { createWindowsJob, type WindowsJob } from "./windows-job.js";
+import type { GuardReportTarget } from "./guard-report.js";
 
 export interface GuardSpawnOptions {
   cwd?: string;
@@ -23,7 +25,6 @@ export type GuardRequest =
   | { type: "shutdown" };
 export type GuardResponse =
   | { type: "warning"; message: string }
-  | { type: "protection"; enabled: boolean }
   | { type: "spawn"; id: number; pid: number }
   | { type: "data"; id: number; stream: "stdout" | "stderr"; data: string }
   | { type: "error"; id: number; message: string; code?: string }
@@ -96,18 +97,32 @@ export class ProcessGuard {
   private closing = false;
   private failure: Error | undefined;
   private readonly exited: Promise<void>;
-  private windowsJobProtected = false;
+  private job?: WindowsJob;
+  private helperExited = false;
+  private closeRequested = false;
+  private cleanupError?: Error;
 
-  constructor(private readonly options: { commandOwner?: boolean } = {}) {
+  constructor(
+    options: {
+      commandOwner?: boolean;
+      report?: GuardReportTarget;
+      onWarning?: (message: string) => void;
+    } = {},
+  ) {
     const compiled = new URL("./process-guard-main.js", import.meta.url);
     const entry = existsSync(compiled)
       ? compiled
       : new URL("./process-guard-main.ts", import.meta.url);
     this.helper = fork(
       fileURLToPath(entry),
-      options.commandOwner ? ["--command-owner"] : [],
+      [
+        ...(options.commandOwner ? ["--command-owner"] : []),
+        ...(options.report ? ["--report", JSON.stringify(options.report)] : []),
+      ],
       {
-        detached: process.platform !== "win32",
+        // Survive the Agent's death to run fallback cleanup as well. Windows
+        // non-detached children may otherwise die in libuv's own Job first.
+        detached: true,
         stdio: ["ignore", "ignore", "ignore", "ipc"],
         execArgv: entry.pathname.endsWith(".ts") ? ["--import", "tsx"] : [],
         env: Object.fromEntries(
@@ -117,6 +132,24 @@ export class ProcessGuard {
         ),
       },
     );
+    if (options.commandOwner && this.helper.pid) {
+      let job: WindowsJob | undefined;
+      try {
+        job = createWindowsJob();
+        job?.assign(this.helper.pid);
+        this.job = job;
+      } catch (error) {
+        job?.close();
+        const message =
+          "Windows command Job unavailable; using best-effort taskkill cleanup: " +
+          String(error);
+        if (options.onWarning) options.onWarning(message);
+        else
+          process.emitWarning(message, { code: "EVORESEARCH_PROCESS_GUARD" });
+      }
+    }
+    // No spawn request is sent until assignment above has completed. The
+    // helper only starts experiments in response to those requests.
     this.helper.on("message", (message: GuardResponse) =>
       this.receive(message),
     );
@@ -125,31 +158,86 @@ export class ProcessGuard {
     });
     this.exited = new Promise((resolve) => {
       this.helper.once("close", () => {
-        for (const child of this.children.values()) {
-          if (
-            !(
-              this.options.commandOwner &&
-              this.windowsJobProtected &&
-              this.closing
-            )
-          )
-            child.emit(
-              "error",
-              this.failure ??
-                Object.assign(
-                  new Error(
-                    "Process guard exited before command cleanup could be confirmed",
-                  ),
-                  { code: "PROCESS_EXIT_UNCONFIRMED" },
-                ),
-            );
-          child.finish(null, null);
-        }
-        this.children.clear();
-        this.closing = true;
-        resolve();
+        this.helperExited = true;
+        void this.finishHelperExit().finally(resolve);
       });
     });
+  }
+
+  private async finishHelperExit(): Promise<void> {
+    const expected = this.closing && !!this.job;
+    if (this.job) {
+      try {
+        // Also reap descendants if the command relay itself crashed.
+        this.job.terminate();
+        const deadline = Date.now() + 5_000;
+        while (this.job.activeProcesses() !== 0) {
+          if (Date.now() >= deadline)
+            throw new Error("Windows command Job cleanup timed out");
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      } catch (error) {
+        this.cleanupError = error as Error;
+      } finally {
+        try {
+          this.job.close();
+        } catch (error) {
+          this.cleanupError ??= error as Error;
+        }
+      }
+    }
+    for (const child of this.children.values()) {
+      if (!expected || this.cleanupError) {
+        const verifiedJob = !!this.job && !this.cleanupError;
+        child.emit(
+          "error",
+          Object.assign(
+            this.cleanupError ??
+              this.failure ??
+              new Error(
+                verifiedJob
+                  ? "Command relay exited unexpectedly; its Windows Job has been cleaned up"
+                  : "Process guard exited before command cleanup could be confirmed",
+              ),
+            {
+              code: verifiedJob
+                ? "COMMAND_RELAY_EXITED"
+                : "PROCESS_EXIT_UNCONFIRMED",
+            },
+          ),
+        );
+      }
+      child.finish(null, this.closeRequested ? "SIGKILL" : null);
+    }
+    this.children.clear();
+    this.closing = true;
+  }
+
+  private async finishCommand(
+    message: Extract<GuardResponse, { type: "close" }>,
+    child: GuardedChild,
+  ): Promise<void> {
+    try {
+      // The relay is the single remaining member on natural completion.
+      // A shell's exit alone says nothing about redirected descendants.
+      while (
+        this.job &&
+        !this.helperExited &&
+        !this.closing &&
+        this.job.activeProcesses() > 1
+      )
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      if (this.helperExited || this.closing) return;
+      child.finish(message.code, message.signal);
+      this.children.delete(message.id);
+    } catch (error) {
+      this.cleanupError = error as Error;
+      child.emit(
+        "error",
+        Object.assign(error as Error, { code: "PROCESS_EXIT_UNCONFIRMED" }),
+      );
+      void this.close().catch(() => {});
+    }
   }
 
   get pid(): number | undefined {
@@ -183,9 +271,18 @@ export class ProcessGuard {
   async close(): Promise<void> {
     if (!this.closing) {
       this.closing = true;
-      this.send({ type: "shutdown" });
+      this.closeRequested = true;
+      if (this.job) {
+        try {
+          this.job.terminate();
+        } catch (error) {
+          this.cleanupError = error as Error;
+          this.send({ type: "shutdown" });
+        }
+      } else this.send({ type: "shutdown" });
     }
     await this.exited;
+    if (this.cleanupError) throw this.cleanupError;
   }
 
   private send(
@@ -206,10 +303,6 @@ export class ProcessGuard {
   }
 
   private receive(message: GuardResponse) {
-    if (message.type === "protection") {
-      this.windowsJobProtected = message.enabled;
-      return;
-    }
     if (message.type === "warning") {
       process.emitWarning(message.message, {
         code: "EVORESEARCH_PROCESS_GUARD",
@@ -238,8 +331,11 @@ export class ProcessGuard {
         );
         break;
       case "close":
-        child.finish(message.code, message.signal);
-        this.children.delete(message.id);
+        if (this.job) void this.finishCommand(message, child);
+        else {
+          child.finish(message.code, message.signal);
+          this.children.delete(message.id);
+        }
         break;
     }
   }

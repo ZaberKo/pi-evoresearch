@@ -32,7 +32,14 @@ it.each(["worker", "reviewer"] as const)(
       expect(context).not.toContain(research.research_instructions.content);
       expect(context).not.toContain(research.research_specification.content);
     }
-    expect(context).toContain(assignment);
+    expect(context).toContain(
+      role === "reviewer"
+        ? assignment
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;")
+        : assignment,
+    );
     expect(context).toContain(join("/worktree", "custom_research.md"));
     expect(context).toContain(join("/worktree", "custom_research_spec.json"));
     expect(context).not.toContain(research.research_instructions.file_path);
@@ -47,6 +54,7 @@ it.each(["worker", "reviewer"] as const)(
 it("Researcher memory contains only file references and in-progress Worker summaries", () => {
   const research = {
     directory: "/research",
+    baseline: { directory: "/project/evo-baseline-abcdef0" },
     research_instructions: {
       file_path: "/project/custom.md",
       content: "SECRET FULL MARKDOWN",
@@ -101,6 +109,7 @@ it("Researcher memory contains only file references and in-progress Worker summa
     expect(memory).not.toContain(text);
   const initial = roleTaskContext("researcher", research);
   expect(initial).toContain(research.research_instructions.file_path);
+  expect(initial).toContain("Baseline evidence: /project/evo-baseline-abcdef0");
   expect(initial).not.toContain("SECRET FULL MARKDOWN");
   expect(initial).not.toContain('"worker_id"');
 });

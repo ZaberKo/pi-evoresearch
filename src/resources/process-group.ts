@@ -172,17 +172,9 @@ export async function terminateProcessTree(
           reject(Object.assign(error, { code: "PROCESS_TERMINATION_FAILED" }));
         else resolve();
       };
-      const gone = () => {
-        try {
-          process.kill(pid, 0);
-          return false;
-        } catch (error) {
-          return (error as NodeJS.ErrnoException).code === "ESRCH";
-        }
-      };
       const fallback = (error: Error) => {
         if (settled) return;
-        if (gone()) return complete();
+
         try {
           process.kill(pid, signal);
         } catch {}
@@ -210,7 +202,7 @@ export async function terminateProcessTree(
         killer.once("error", fallback);
         killer.once("close", (code) => {
           if (settled) return;
-          if (code === 0 || gone()) complete();
+          if (code === 0) complete();
           else
             complete(
               new Error(

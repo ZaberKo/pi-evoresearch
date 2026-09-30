@@ -26,6 +26,7 @@ import runtimeBridge, {
 } from "./delegation/runtime-bridge.js";
 import { ResearchPanel } from "./ui/panel.js";
 import {
+  closeHistoryViewer,
   closeHistoryViewers,
   projectResearches,
 } from "./server/history-viewer.js";
@@ -61,6 +62,7 @@ const COMMANDS = [
   "check",
   "start",
   "attach",
+  "detach",
   "view",
   "dashboard",
   "config",
@@ -71,6 +73,7 @@ const COMMANDS = [
 ];
 const COMMAND_DESCRIPTIONS: Record<string, string> = {
   attach: "Connect to an existing research; choose one or provide its ID",
+  detach: "Disconnect this Pi from the selected research; leave it running",
   pause: "Pause new proposals; accepted and queued Workers continue",
   resume:
     "Allow new proposals, or retry a failed Researcher; read research.md limits",
@@ -80,6 +83,7 @@ const HELP = [
   "/evoresearch check · validate research.md in the current directory",
   "/evoresearch start · start from research.md in the current directory",
   "/evoresearch attach [research_id] · connect to a running or saved research",
+  "/evoresearch detach · disconnect this Pi; leave background research running",
   "/evoresearch view · agent tree, population and settings",
   "/evoresearch dashboard · open the local browser",
   "/evoresearch config · inspect fixed research settings",
@@ -321,6 +325,25 @@ export default function evoresearch(pi: ExtensionAPI) {
             );
             if (ctx.hasUI) await openPanel(ctx);
           }
+          return;
+        }
+        if (action === "detach") {
+          requireNoArguments(action, rest);
+          const previous = connection;
+          clear();
+          connection = null;
+          selection.connection = null;
+          if (previous?.readOnly)
+            await closeHistoryViewer(
+              statePath(),
+              previous.research.research_id,
+            );
+          ctx.ui.notify(
+            previous
+              ? "Detached from research: " + previous.research.research_id
+              : "No research attached.",
+            "info",
+          );
           return;
         }
         if (action === "attach") {

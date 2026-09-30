@@ -38,6 +38,13 @@ afterEach(() => {
 it.each(["prompt", "continuation"] as const)(
   "external %s preserves concurrent role helper providers, tools and shell ownership",
   async (entry) => {
+    const consoleMethods = {
+      debug: console.debug,
+      log: console.log,
+      info: console.info,
+      warn: console.warn,
+      error: console.error,
+    };
     const root = mkdtempSync(join(tmpdir(), "evo-role-scope-"));
     roots.push(root);
     const bridge = fileURLToPath(
@@ -173,6 +180,7 @@ it.each(["prompt", "continuation"] as const)(
             "compact",
             "executeBash",
             "abort",
+            "dispose",
           ])
             expect(Object.hasOwn(handle.session, method)).toBe(false);
           handles.push(handle);
@@ -228,6 +236,8 @@ it.each(["prompt", "continuation"] as const)(
       release();
       await Promise.allSettled(handles.map((handle) => handle.dispose()));
       for (const unbind of unbinds) unbind();
+      for (const [name, method] of Object.entries(consoleMethods))
+        expect(console[name as keyof typeof consoleMethods]).toBe(method);
     }
   },
   20000,
