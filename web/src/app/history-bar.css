@@ -1,0 +1,243 @@
+/* Floating history dock ---------------------------------------------------- */
+.history-dock-wrap {
+  position: sticky;
+  bottom: 0;
+  z-index: 15;
+  display: flex;
+  justify-content: center;
+  padding: 0 var(--page-gutter) var(--space-4);
+  pointer-events: none;
+}
+.history-dock {
+  --dock-tone: var(--color-accent);
+  --dock-tone-soft: var(--color-accent-soft);
+  --dock-tone-border: var(--color-accent-border);
+  --dock-tone-text: var(--color-accent-text);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: min(760px, 100%);
+  height: 52px;
+  padding: 0 var(--space-4) 0 6px;
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--color-surface-raised) 88%, transparent);
+  backdrop-filter: saturate(1.4) blur(16px);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-lg);
+  transition:
+    border-color var(--duration-base),
+    box-shadow var(--duration-base);
+}
+.history-dock.historical {
+  --dock-tone: var(--color-warning);
+  --dock-tone-soft: var(--color-warning-soft);
+  --dock-tone-border: var(--color-warning-border);
+  --dock-tone-text: var(--color-warning);
+  border-color: var(--color-warning-border);
+  box-shadow:
+    var(--shadow-lg),
+    0 0 0 4px var(--color-warning-soft);
+}
+
+/* Mode slot: fixed width so entering history never resizes the track. */
+.history-dock-mode {
+  display: flex;
+  flex-shrink: 0;
+  width: 124px;
+  margin-right: var(--space-2);
+}
+.history-dock-live,
+.history-dock-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  height: 38px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--dock-tone-text);
+  background: var(--dock-tone-soft);
+  border: 1px solid var(--dock-tone-border);
+  border-radius: var(--radius-full);
+}
+.history-dock-live i {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  background: var(--dock-tone);
+  border-radius: 50%;
+}
+.history-dock-live i::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border: 1.5px solid var(--dock-tone);
+  border-radius: 50%;
+  opacity: 0;
+  animation: dock-pulse 2.4s var(--ease-out) infinite;
+}
+@keyframes dock-pulse {
+  0% {
+    opacity: 0.7;
+    transform: scale(0.6);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+.history-dock-back {
+  cursor: pointer;
+  transition:
+    background var(--duration-fast),
+    color var(--duration-fast);
+}
+.history-dock-back:hover {
+  color: var(--color-text-inverse);
+  background: var(--dock-tone);
+}
+.history-dock-back svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Track ------------------------------------------------------------------- */
+.history-dock-track {
+  --thumb: 16px;
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  margin: 0 var(--space-2);
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+}
+.history-dock-track:disabled {
+  cursor: default;
+}
+.history-dock-track::-webkit-slider-runnable-track {
+  height: 4px;
+  background: linear-gradient(
+    to right,
+    var(--dock-tone) var(--progress),
+    var(--color-border-strong) var(--progress)
+  );
+  border-radius: var(--radius-full);
+}
+.history-dock-track::-moz-range-track {
+  height: 4px;
+  background: var(--color-border-strong);
+  border-radius: var(--radius-full);
+}
+.history-dock-track::-moz-range-progress {
+  height: 4px;
+  background: var(--dock-tone);
+  border-radius: var(--radius-full);
+}
+.history-dock-track::-webkit-slider-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc((4px - var(--thumb)) / 2);
+  background: var(--color-surface-raised);
+  border: 2px solid var(--dock-tone);
+  border-radius: 50%;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  transition: box-shadow var(--duration-fast);
+  appearance: none;
+}
+.history-dock-track::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--thumb);
+  height: var(--thumb);
+  background: var(--color-surface-raised);
+  border: 2px solid var(--dock-tone);
+  border-radius: 50%;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+}
+.history-dock-track:hover::-webkit-slider-thumb,
+.history-dock-track:active::-webkit-slider-thumb {
+  box-shadow: 0 0 0 6px var(--dock-tone-soft);
+}
+.history-dock-track:hover::-moz-range-thumb,
+.history-dock-track:active::-moz-range-thumb {
+  box-shadow: 0 0 0 6px var(--dock-tone-soft);
+}
+.history-dock-track:focus-visible {
+  outline: none;
+}
+.history-dock-track:focus-visible::-webkit-slider-thumb {
+  box-shadow: var(--shadow-focus);
+}
+.history-dock-track:focus-visible::-moz-range-thumb {
+  box-shadow: var(--shadow-focus);
+}
+
+/* Readout ----------------------------------------------------------------- */
+.history-dock-readout {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  margin-left: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.15;
+}
+.history-dock-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+}
+.history-dock.historical .history-dock-caption {
+  color: var(--dock-tone-text);
+}
+.history-dock-caption i {
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid transparent;
+  border-radius: 50%;
+}
+.history-dock-caption i[data-active] {
+  border-color: var(--color-border-strong);
+  border-top-color: var(--dock-tone);
+  animation: spin 0.8s linear infinite;
+}
+.history-dock-seq {
+  font-weight: var(--weight-medium);
+  color: var(--color-text-strong);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.history-dock-seq > span {
+  color: var(--color-text-subtle);
+  font-weight: var(--weight-regular);
+}
+
+@media (max-width: 650px) {
+  .history-dock-wrap {
+    padding: 0 var(--space-2) var(--space-2);
+  }
+  .history-dock {
+    padding-right: var(--space-3);
+  }
+  .history-dock-mode {
+    width: 76px;
+    margin-right: 0;
+  }
+  .history-dock-wide {
+    display: none;
+  }
+  .history-dock-track {
+    margin: 0 2px;
+  }
+}

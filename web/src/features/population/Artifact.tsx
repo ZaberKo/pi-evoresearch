@@ -15,11 +15,12 @@ export function Artifact({
   seq: number;
   evaluationId?: string;
 }) {
+  // Callers key this by artifact identity only; a history move keeps the
+  // previous text on screen until the recorded version at `seq` arrives.
   const [value, setValue] = useState<string | null>(null),
     [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
-    setValue(null);
     setError("");
     const query = new URLSearchParams({
       worker: workerId,

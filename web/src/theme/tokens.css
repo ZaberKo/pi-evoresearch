@@ -91,6 +91,7 @@
 
   --sidebar-width: 236px;
   --topbar-height: 72px;
+  --history-bar-height: 68px;
   --content-max-width: 1680px;
   --page-gutter: var(--space-8);
 }

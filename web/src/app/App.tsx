@@ -1,10 +1,8 @@
-import clsx from "clsx";
 import { useState } from "react";
 import { isResearchStopped } from "@evo/domain/research";
 import { workerDescription } from "@evo/domain/worker";
-import { Button, Notice } from "@/components/ui";
+import { Notice } from "@/components/ui";
 import { Activity } from "@/features/activity/Activity";
-import { RecordedHistory } from "@/features/activity/RecordedHistory";
 import { Agents } from "@/features/agents/Agents";
 import {
   ResearcherComposer,
@@ -17,6 +15,7 @@ import {
 import { PopulationPage } from "@/features/population/PopulationPage";
 import { Results } from "@/features/results/Results";
 import { Settings } from "@/features/settings/Settings";
+import { HistoryBar } from "./HistoryBar";
 import { BootScreen, Sidebar, Topbar, pages } from "./Shell";
 import { useDashboardRoute } from "./useDashboardRoute";
 import { useResearchConnection } from "./useResearchConnection";
@@ -74,20 +73,6 @@ export function App() {
                 {error}
               </Notice>
             )}
-            {historical && (
-              <Notice
-                tone="info"
-                action={
-                  <Button size="sm" onClick={connection.returnToLive}>
-                    Return to current state
-                  </Button>
-                }
-              >
-                Historical state · sequence {snapshot.as_of_seq}. Controls are
-                disabled. Saved state and recorded evidence only; live queues
-                and in-flight output are unavailable.
-              </Notice>
-            )}
             {!connected && (
               <Notice>
                 Connection lost. Showing the last verified snapshot; controls
@@ -98,21 +83,10 @@ export function App() {
           {page === "agents" && (
             <>
               <ResearchInstructions snapshot={snapshot} />
-              <ResearchStats
-                snapshot={snapshot}
-                historical={historical}
-                loading={historyLoading}
-              />
+              <ResearchStats snapshot={snapshot} historical={historical} />
             </>
           )}
-          <div
-            className={clsx(
-              "workspace-content",
-              historyLoading && "history-loading",
-            )}
-            aria-busy={historyLoading}
-            inert={historyLoading || undefined}
-          >
+          <div className="workspace-content" aria-busy={historyLoading}>
             {page === "agents" && (
               <Agents
                 snapshot={snapshot}
@@ -165,26 +139,24 @@ export function App() {
               />
             )}
             {page === "activity" && (
-              <>
-                <RecordedHistory
-                  snapshot={snapshot}
-                  cursor={connection.cursor}
-                  latest={connection.latest}
-                  historical={historical}
-                  onSeek={connection.seek}
-                  onLive={connection.returnToLive}
-                />
-                <Activity
-                  snapshot={snapshot}
-                  onOpenAgent={(target) => route.openPage("agents", target)}
-                />
-              </>
+              <Activity
+                snapshot={snapshot}
+                onOpenAgent={(target) => route.openPage("agents", target)}
+              />
             )}
             {page === "settings" && (
               <Settings snapshot={snapshot} dashboard={meta?.dashboard} />
             )}
           </div>
         </div>
+        <HistoryBar
+          shownSeq={snapshot.as_of_seq}
+          cursor={connection.cursor}
+          latest={connection.latest}
+          loading={historyLoading}
+          onSeek={connection.seek}
+          onLive={connection.returnToLive}
+        />
       </main>
     </div>
   );

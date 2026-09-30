@@ -53,7 +53,11 @@
   font-variant-numeric: tabular-nums;
 }
 .population-canvas {
-  height: clamp(460px, 64vh, 700px);
+  height: clamp(
+    460px,
+    calc(100vh - 304px - var(--history-bar-height)),
+    760px
+  );
 }
 
 .tree-legend {
@@ -279,7 +283,9 @@
   top: calc(var(--topbar-height) + var(--space-4));
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - var(--topbar-height) - var(--space-8));
+  max-height: calc(
+    100vh - var(--topbar-height) - var(--history-bar-height) - var(--space-8)
+  );
   padding: 0;
   overflow: hidden;
 }

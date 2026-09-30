@@ -1,4 +1,3 @@
-import clsx from "clsx";
 import {
   CheckCircle2,
   Clock,
@@ -76,11 +75,9 @@ function useNow(enabled: boolean) {
 export function ResearchStats({
   snapshot,
   historical,
-  loading,
 }: {
   snapshot: Snapshot;
   historical: boolean;
-  loading: boolean;
 }) {
   const { research, workers } = snapshot;
   const now = useNow(!historical);
@@ -95,10 +92,7 @@ export function ResearchStats({
   const elapsed = now - research.created_at;
   const llm = snapshot.llm;
   return (
-    <div
-      className={clsx("stats", loading && "history-loading")}
-      aria-busy={loading}
-    >
+    <div className="stats">
       <Stat
         icon={Cpu}
         label="LLM REQUESTS"

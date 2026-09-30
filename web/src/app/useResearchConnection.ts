@@ -195,31 +195,58 @@ export function useResearchConnection() {
     };
   }, []);
 
+  // One history request at a time, always for the newest cursor. Aborting on
+  // every change would starve a continuous scrub until the pointer stops.
+  const history = useRef<{
+    wanted: number | null;
+    loaded: number | null;
+    request: AbortController | null;
+  }>({ wanted: null, loaded: null, request: null });
+
   useEffect(() => {
+    const state = history.current;
     liveRef.current = cursor === null;
+    state.wanted = cursor;
     if (cursor === null) {
+      state.request?.abort();
+      state.request = null;
+      state.loaded = null;
       setHistoryLoading(false);
       if (metaRef.current)
         void reloadRef.current().catch((e) => setError(String(e)));
       return;
     }
+    if (state.request) return;
     const controller = new AbortController();
-    void api<Snapshot>("/api/snapshot?as_of=" + cursor, {
-      signal: controller.signal,
-    })
-      .then((next) => {
-        if (!hasSnapshot(next)) throw new Error("Invalid history snapshot");
-        setSnapshot(next);
+    state.request = controller;
+    void (async () => {
+      try {
+        while (state.wanted !== null && state.wanted !== state.loaded) {
+          const target = state.wanted;
+          const next = await api<Snapshot>("/api/snapshot?as_of=" + target, {
+            signal: controller.signal,
+          });
+          if (!hasSnapshot(next)) throw new Error("Invalid history snapshot");
+          if (controller.signal.aborted) return;
+          state.loaded = target;
+          setSnapshot(next);
+        }
         setHistoryLoading(false);
-      })
-      .catch((e) => {
-        if (e.name !== "AbortError") {
-          setError(e.message);
+      } catch (e) {
+        if (!controller.signal.aborted) {
+          setError(e instanceof Error ? e.message : String(e));
           setHistoryLoading(false);
         }
-      });
-    return () => controller.abort();
+      } finally {
+        if (state.request === controller) state.request = null;
+      }
+    })();
   }, [cursor]);
+
+  useEffect(() => {
+    const state = history.current;
+    return () => state.request?.abort();
+  }, []);
 
   const send = useCallback(
     async (name: string, fields: Record<string, unknown> = {}) => {
@@ -248,10 +275,12 @@ export function useResearchConnection() {
   );
 
   const seek = (value: number) => {
+    const target = Math.max(1, value);
+    if (target === cursor) return;
     liveRef.current = false;
     if (cursor === null) setHistoryKey((k) => k + 1);
     setHistoryLoading(true);
-    setCursor(Math.max(1, value));
+    setCursor(target);
   };
 
   const historical = cursor !== null;

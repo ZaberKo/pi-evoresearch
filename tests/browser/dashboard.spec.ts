@@ -1084,24 +1084,43 @@ for (const objectiveCount of [2, 3]) {
         path: "/tmp/evoresearch-dashboard.png",
         fullPage: true,
       });
+      const historyBar = page.getByRole("group", { name: "Recorded history" });
+      await expect(historyBar).toBeInViewport();
+      await expect(historyBar).toContainText("Live");
+      const readout = historyBar.locator(".history-dock-seq");
+      const historyRequests: number[] = [];
+      page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (url.pathname === "/api/snapshot" && url.searchParams.has("as_of"))
+          historyRequests.push(Number(url.searchParams.get("as_of")));
+      });
+      const slider = page.getByRole("slider", {
+        name: "History event sequence",
+      });
+      const sliderBox = await slider.boundingBox();
+      await slider.fill("1");
+      await expect(historyBar).toContainText(/Historical state · sequence 1\b/);
+      await expect(readout).toHaveText(/^1\/\d+$/);
+      expect(await slider.boundingBox()).toEqual(sliderBox);
+      await expect(page.locator(".workspace-content")).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: /Pause/ }).first(),
+      ).toBeDisabled();
+      await expect(
+        page.locator(`.react-flow__node[data-id="${ids[0]}"]`),
+      ).toHaveCount(0);
+      await page.getByRole("button", { name: "Next event" }).click();
+      await expect(slider).toHaveValue("2");
+      await expect(historyBar).toContainText(/Historical state · sequence 2\b/);
+      await expect(readout).toHaveText(/^2\/\d+$/);
+      expect(historyRequests).toEqual([1, 2]);
       await page
         .getByRole("link", { name: /Activity/ })
         .first()
         .click();
-      await page.locator(".recorded-history > summary").click();
-      await page
-        .getByRole("slider", { name: "History event sequence" })
-        .fill("1");
-      await expect(
-        page.getByText(/Historical state · sequence 1/),
-      ).toBeVisible();
-      await expect(
-        page.getByRole("button", { name: /Pause/ }).first(),
-      ).toBeDisabled();
+      await expect(historyBar).toBeInViewport();
+      await expect(slider).toHaveValue("2");
       await page.getByRole("link", { name: /Population/ }).click();
-      await expect(
-        page.locator(`.react-flow__node[data-id="${ids[0]}"]`),
-      ).toHaveCount(0);
       await page
         .getByRole("button", { name: "Return to current state", exact: true })
         .click();

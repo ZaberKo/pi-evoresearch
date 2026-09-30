@@ -157,7 +157,7 @@ export function WorkerDetail({
         section === "report" ||
         section === "result") && (
         <Artifact
-          key={worker.worker_id + ":" + section + ":" + snapshot.as_of_seq}
+          key={worker.worker_id + ":" + section}
           workerId={worker.worker_id}
           kind={section}
           seq={snapshot.as_of_seq}
@@ -201,7 +201,7 @@ export function WorkerDetail({
               title={`run-${String(currentRun.run_number)} execution log`}
             >
               <Artifact
-                key={currentRun.evaluation_id + ":" + snapshot.as_of_seq}
+                key={currentRun.evaluation_id}
                 workerId={worker.worker_id}
                 kind="log"
                 seq={snapshot.as_of_seq}

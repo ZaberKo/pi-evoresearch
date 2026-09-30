@@ -86,8 +86,13 @@ export function SessionLog({
   // Browsing older pages freezes the sequence; live refresh must not erase them.
   const frame = pinned === null ? seq : Math.min(pinned, seq);
   const cursor = pinned !== null && seq < pinned ? undefined : before;
+  // A newer page stays up only while the older frame loads, so scrubbing
+  // history backwards does not blank the log between requests.
   const visiblePage =
-    page && page.frame <= frame && page.view === view && page.target === target
+    page &&
+    (page.frame <= frame || loading) &&
+    page.view === view &&
+    page.target === target
       ? page
       : null;
   useEffect(() => {
