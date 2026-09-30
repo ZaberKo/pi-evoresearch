@@ -1,0 +1,48 @@
+import { useEffect, useState } from "react";
+import { MarkdownDocument } from "@/components/MarkdownDocument";
+import { api } from "@/lib/api";
+
+export type ArtifactKind = "assignment" | "report" | "result" | "log";
+
+export function Artifact({
+  workerId,
+  kind,
+  seq,
+  evaluationId,
+}: {
+  workerId: string;
+  kind: ArtifactKind;
+  seq: number;
+  evaluationId?: string;
+}) {
+  const [value, setValue] = useState<string | null>(null),
+    [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    setValue(null);
+    setError("");
+    const query = new URLSearchParams({
+      worker: workerId,
+      kind,
+      as_of: String(seq),
+    });
+    if (evaluationId) query.set("evaluation_id", evaluationId);
+    void api<{ text: string }>("/api/artifact?" + query, {
+      signal: controller.signal,
+    })
+      .then((v) => setValue(v.text))
+      .catch((e) => {
+        if (e.name !== "AbortError") setError(e.message);
+      });
+    return () => controller.abort();
+  }, [workerId, kind, seq, evaluationId]);
+  if (error) return <p className="muted">{error}</p>;
+  if (value === null)
+    return <p className="muted artifact-loading">Loading recorded artifact…</p>;
+  const content = value || "No content recorded at this point.";
+  return kind === "assignment" || kind === "report" ? (
+    <MarkdownDocument content={content} />
+  ) : (
+    <pre className="artifact">{content}</pre>
+  );
+}

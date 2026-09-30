@@ -144,7 +144,9 @@ Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型
 
 ## 网页服务与安全
 
-生产页面使用 React、TypeScript、React Flow 和 SVG 图表，树位置由项目代码计算。Vite 只用于开发和构建。发行包带预构建页面，Supervisor 的本地 HTTP 服务同时提供页面、API 和 SSE，`/evoresearch dashboard` 无需启动 Vite。
+生产页面使用 React、TypeScript、React Flow 和 SVG 图表，树位置由项目代码计算。Vite 只用于开发和构建。
+
+网页颜色只来自 [tokens.css](../../web/src/theme/tokens.css) 的 CSS 变量，分两层：`--palette-*` 原始色板只在该文件内使用；组件、React Flow 的 `--xy-*` 变量和 SVG 图表只引用 `--color-*`、`--chart-*` 等语义变量，SVG 颜色通过 class 设置而非属性。默认深色，侧栏可切换浅色，选择保存在浏览器 localStorage。换色时改色板或 `[data-theme]` 下的语义映射；新增主题只需新增一组语义映射并登记到 [theme.ts](../../web/src/theme/theme.ts)。发行包带预构建页面，Supervisor 的本地 HTTP 服务同时提供页面、API 和 SSE，`/evoresearch dashboard` 无需启动 Vite。
 
 服务默认监听 `127.0.0.1:40233`，可通过 `dashboard_ip`、`dashboard_port` 设置；检查 Host 和浏览器 Origin，监听所有网卡时也只接受本机 IP 对应的 Host。认证 token 位于打开链接的 URL fragment，前端交换 cookie 后清除 fragment。控制操作检查权限和研究身份，API 不提供任意文件路径读取，Worker 凭证不会随网页状态发送。token 是访问凭据，并非一次性链接，不要公开分享。
 
@@ -152,7 +154,7 @@ Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型
 
 页面目前读取完整状态快照，历史状态从事件重建。尚无超大种群按需加载或吞吐保证；性能范围以[测试](TESTING.md)为准。
 
-实现入口：[panel.ts](../../src/ui/panel.ts)、[population.ts](../../src/ui/population.ts)、[App.tsx](../../web/src/App.tsx)、[MarkdownDocument.tsx](../../web/src/MarkdownDocument.tsx)、[session-log.ts](../../src/server/session-log.ts)。
+实现入口：[panel.ts](../../src/ui/panel.ts)、[population.ts](../../src/ui/population.ts)、[App.tsx](../../web/src/app/App.tsx)、[features/](../../web/src/features/)、[theme/tokens.css](../../web/src/theme/tokens.css)、[MarkdownDocument.tsx](../../web/src/components/MarkdownDocument.tsx)、[session-log.ts](../../src/server/session-log.ts)。
 
 面板只有 Agents、Population、Settings 三页，1–3 和 ←/→ 用于切页。Researcher 会话默认浏览。按 Enter、Ctrl+N 或点击灰色输入框启用输入后，这些键才作为普通文本与光标移动；Ctrl+N 或 Esc 回到浏览模式。已打开的面板和网页也会在收到停止状态后立即变为只读，草稿保留；停止后的面板保留置灰输入框，按 Enter、Ctrl+N 或点击输入框会说明输入不可用；网页也禁用修改操作，HTTP 服务拒绝所有研究控制命令。
 

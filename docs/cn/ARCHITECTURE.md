@@ -134,7 +134,7 @@ Researcher 的人工输入、queue/steer 和研究管理命令统一提交给 Su
 | [evaluation/](../../src/evaluation/result.ts)、[git.ts](../../src/git.ts)、[worker-paths.ts](../../src/worker-paths.ts) | baseline、实验和完成证据校验，以及 Git 操作和统一路径 |
 | [store/](../../src/store/index.ts)、[llm/](../../src/llm/index.ts) | SQLite 事务、历史查询，以及模型请求调度 |
 | [server/](../../src/server/index.ts) | HTTP 认证、路由和事件流；[assets.ts](../../src/server/assets.ts) 提供静态页面，[artifacts.ts](../../src/server/artifacts.ts) 读取历史实验工件 |
-| [ui/](../../src/ui/panel.ts)、[web/](../../web/src/App.tsx) | TUI 与浏览器；TUI 面板管理导航和交互，Agents、Population、Settings 的页面展示各自独立 |
+| [ui/](../../src/ui/panel.ts)、[web/](../../web/src/app/App.tsx) | TUI 与浏览器；TUI 面板管理导航和交互，Agents、Population、Settings 的页面展示各自独立 |
 | [dev/](../../src/dev/fixtures.ts) | 本地网页演示数据，不进入发行 runtime |
 
 `supervisor/main.ts` 管理正在运行的进程，`supervisor/service.ts` 校验并变更持久状态，二者不互相代替。`resources/` 负责“谁拥有和清理进程”，`process/` 负责“怎样启动和探测进程”。通用 `util.ts` 仅保留 ID、文件、路径、定时器和错误等基础工具。

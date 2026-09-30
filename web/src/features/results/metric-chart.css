@@ -1,0 +1,240 @@
+/* Metric identity colours ------------------------------------------------- */
+.metric-primary {
+  --metric: var(--chart-primary);
+}
+.metric-auxiliary {
+  --metric: var(--chart-auxiliary);
+}
+.metric-label.metric-primary,
+.metric-label.metric-auxiliary,
+.metric-axis .axis-label {
+  color: var(--metric);
+  fill: var(--metric);
+}
+
+/* SVG primitives --------------------------------------------------------- */
+.plot {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.gridline {
+  stroke: var(--chart-grid);
+  stroke-width: 1;
+}
+.axis-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  fill: var(--chart-axis);
+}
+.data-point {
+  fill: var(--chart-neutral);
+  stroke: var(--chart-point-stroke);
+  stroke-width: 2;
+  cursor: pointer;
+  transition:
+    fill var(--duration-fast),
+    stroke var(--duration-fast);
+}
+.data-point:hover,
+.data-point:focus-visible {
+  stroke: var(--color-text-strong);
+  outline: none;
+}
+.data-point:focus:not(:focus-visible),
+.parallel-candidate:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Radar and parallel coordinates ----------------------------------------- */
+.metric-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.metric-chart .chart-note,
+.chart-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.chart-empty {
+  margin: 0;
+  padding: var(--space-5);
+  font-size: var(--text-xs);
+  text-align: center;
+  color: var(--color-text-muted);
+  background: var(--color-surface-sunken);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+}
+.radar {
+  width: 100%;
+  max-width: 320px;
+  margin: 0 auto;
+}
+.radar svg {
+  display: block;
+  width: 100%;
+  max-height: 260px;
+  overflow: visible;
+}
+.radar-grid {
+  fill: none;
+  stroke: var(--chart-grid);
+  stroke-width: 1;
+}
+.radar-grid.baseline-ring {
+  stroke: var(--chart-axis);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+.wide-chart {
+  overflow: auto;
+}
+.wide-chart svg {
+  display: block;
+  width: 100%;
+}
+
+.parallel-candidate {
+  --series: var(--chart-series-1);
+  cursor: pointer;
+}
+.parallel-candidate.series-2 {
+  --series: var(--chart-series-2);
+}
+.parallel-candidate.series-3 {
+  --series: var(--chart-series-3);
+}
+.parallel-candidate.series-4 {
+  --series: var(--chart-series-4);
+}
+.parallel-candidate.series-5 {
+  --series: var(--chart-series-5);
+}
+.series-line {
+  fill: none;
+  stroke: var(--series);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  opacity: 0.85;
+  transition:
+    stroke-width var(--duration-fast),
+    opacity var(--duration-fast);
+}
+.series-line.filled {
+  fill: color-mix(in srgb, var(--chart-primary) 20%, transparent);
+}
+.series-point {
+  fill: var(--series);
+}
+.series-point.out-of-range {
+  fill: var(--chart-out-of-range);
+}
+.parallel-candidate:hover .series-line,
+.parallel-candidate:focus-visible .series-line {
+  stroke-width: 4.5;
+  opacity: 1;
+}
+
+.chart-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+.chart-toolbar > .muted {
+  font-size: var(--text-xs);
+}
+.metric-chart[aria-label="Worker radar"] .chart-toolbar {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* Metric chips ----------------------------------------------------------- */
+.metric-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.metric-selection legend {
+  float: left;
+  margin-right: var(--space-2);
+  padding: 0;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+}
+.metric-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px 0 10px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-muted);
+  background: var(--color-control);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  user-select: none;
+  overflow-wrap: anywhere;
+  transition:
+    background var(--duration-fast),
+    border-color var(--duration-fast),
+    color var(--duration-fast);
+}
+.metric-chip:hover {
+  color: var(--color-text);
+  background: var(--color-control-hover);
+}
+.metric-chip input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.metric-chip-dot {
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--metric);
+  border-radius: 50%;
+  transition: background var(--duration-fast);
+}
+.metric-chip:has(input:checked) {
+  color: var(--color-text-strong);
+  background: color-mix(in srgb, var(--metric) 14%, transparent);
+  border-color: color-mix(in srgb, var(--metric) 45%, transparent);
+}
+.metric-chip:has(input:checked) .metric-chip-dot {
+  background: var(--metric);
+}
+.metric-chip:has(input:focus-visible) {
+  box-shadow: var(--shadow-focus);
+}
+.metric-chip small {
+  font-size: var(--text-2xs);
+  color: var(--metric);
+}
+.metric-direction {
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-regular);
+  color: var(--color-text-subtle);
+}

@@ -1,0 +1,118 @@
+.markdown-document {
+  min-width: 0;
+  font-size: var(--text-md);
+  line-height: 1.7;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+.markdown-document > :first-child {
+  margin-top: 0;
+}
+.markdown-document > :last-child {
+  margin-bottom: 0;
+}
+.markdown-document h1,
+.markdown-document h2,
+.markdown-document h3,
+.markdown-document h4 {
+  margin: 1.6em 0 0.6em;
+  line-height: 1.35;
+}
+.markdown-document h1 {
+  font-size: var(--text-xl);
+}
+.markdown-document h2 {
+  font-size: var(--text-lg);
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid var(--color-border);
+}
+.markdown-document h3 {
+  font-size: var(--text-md);
+}
+.markdown-document h4 {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+.markdown-document p,
+.markdown-document ul,
+.markdown-document ol,
+.markdown-document table,
+.markdown-document pre,
+.markdown-document blockquote {
+  margin: 0 0 1em;
+}
+.markdown-document ul,
+.markdown-document ol {
+  padding-left: 1.4em;
+}
+.markdown-document li + li {
+  margin-top: 0.3em;
+}
+.markdown-document li::marker {
+  color: var(--color-text-subtle);
+}
+.markdown-document a {
+  color: var(--color-accent-text);
+  text-decoration: underline;
+  text-decoration-color: var(--color-accent-border);
+  text-underline-offset: 3px;
+}
+.markdown-document strong {
+  color: var(--color-text-strong);
+  font-weight: var(--weight-semibold);
+}
+.markdown-document hr {
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  margin: 1.6em 0;
+}
+.markdown-document pre {
+  overflow-x: auto;
+  white-space: pre;
+  padding: 14px 16px;
+  font-size: var(--text-xs);
+  line-height: 1.65;
+  color: var(--color-code-text);
+  background: var(--color-code-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.markdown-document pre code {
+  font-size: inherit;
+  color: inherit;
+  background: transparent;
+  padding: 0;
+}
+.markdown-document :not(pre) > code {
+  padding: 1px 5px;
+  font-size: 0.86em;
+  color: var(--color-code-inline-text);
+  background: var(--color-code-inline-bg);
+  border-radius: var(--radius-xs);
+}
+.markdown-document table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.markdown-document th,
+.markdown-document td {
+  padding: 7px 12px;
+  border: 1px solid var(--color-border);
+  text-align: left;
+}
+.markdown-document th {
+  font-weight: var(--weight-semibold);
+  background: var(--color-surface-sunken);
+}
+.markdown-document blockquote {
+  padding: 2px 0 2px 16px;
+  color: var(--color-text-muted);
+  border-left: 3px solid var(--color-accent-border);
+}
+.markdown-document img {
+  max-width: 100%;
+  border-radius: var(--radius-md);
+}

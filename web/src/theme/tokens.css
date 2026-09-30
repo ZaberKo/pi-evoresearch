@@ -1,0 +1,283 @@
+/*
+ * Design tokens.
+ *
+ * Tier 1 (--palette-*) holds raw colour values and is only referenced here.
+ * Tier 2 (semantic tokens) is what components use. A theme is a remapping of
+ * tier 2; add a new [data-theme="..."] block to introduce another one.
+ */
+
+:root {
+  /* Neutral scale: cool grey with a slight teal cast. */
+  --palette-ink-950: #090c0d;
+  --palette-ink-925: #0c1011;
+  --palette-ink-900: #101516;
+  --palette-ink-875: #13191a;
+  --palette-ink-850: #171e1f;
+  --palette-ink-800: #1d2526;
+  --palette-ink-750: #242d2e;
+  --palette-ink-700: #2d3839;
+  --palette-ink-600: #3f4c4d;
+  --palette-ink-500: #5e6d6f;
+  --palette-ink-400: #869597;
+  --palette-ink-300: #a9b6b7;
+  --palette-ink-200: #cdd6d6;
+  --palette-ink-100: #e6ecec;
+  --palette-ink-50: #f4f7f7;
+  --palette-white: #ffffff;
+
+  --palette-mint-300: #9ff0d2;
+  --palette-mint-400: #70e5bb;
+  --palette-mint-500: #3fcf9c;
+  --palette-mint-600: #16a878;
+  --palette-mint-700: #0d8660;
+  --palette-mint-950: #04261a;
+
+  --palette-violet-300: #d9c6ff;
+  --palette-violet-400: #c4a3ff;
+  --palette-violet-600: #7b4fd8;
+
+  --palette-blue-400: #85b9ff;
+  --palette-blue-600: #2f6fdc;
+
+  --palette-amber-400: #f5c876;
+  --palette-amber-600: #a86d00;
+
+  --palette-red-400: #f29389;
+  --palette-red-600: #c8382e;
+
+  --palette-rose-400: #ef969e;
+  --palette-rose-600: #c24558;
+
+  /* Theme-independent scales. */
+  --font-sans:
+    "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", sans-serif;
+  --font-mono:
+    "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SFMono-Regular",
+    Menlo, monospace;
+
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 19px;
+  --text-2xl: 24px;
+  --text-3xl: 28px;
+
+  --weight-regular: 420;
+  --weight-medium: 520;
+  --weight-semibold: 600;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 999px;
+
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --sidebar-width: 236px;
+  --topbar-height: 72px;
+  --content-max-width: 1680px;
+  --page-gutter: var(--space-8);
+}
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --color-bg: var(--palette-ink-925);
+  --color-bg-subtle: var(--palette-ink-950);
+  --color-surface: var(--palette-ink-900);
+  --color-surface-raised: var(--palette-ink-875);
+  --color-surface-sunken: var(--palette-ink-950);
+  --color-surface-hover: var(--palette-ink-800);
+  --color-surface-active: var(--palette-ink-750);
+  --color-overlay: var(--palette-ink-875);
+  --color-backdrop: rgb(3 6 7 / 0.62);
+
+  --color-border: rgb(210 235 235 / 0.08);
+  --color-border-strong: rgb(210 235 235 / 0.14);
+  --color-border-focus: var(--palette-mint-400);
+
+  --color-text: var(--palette-ink-100);
+  --color-text-strong: var(--palette-white);
+  --color-text-muted: var(--palette-ink-400);
+  --color-text-subtle: var(--palette-ink-500);
+  --color-text-inverse: var(--palette-ink-950);
+
+  --color-accent: var(--palette-mint-400);
+  --color-accent-hover: var(--palette-mint-300);
+  --color-accent-text: var(--palette-mint-400);
+  --color-accent-contrast: var(--palette-mint-950);
+  --color-accent-soft: rgb(112 229 187 / 0.1);
+  --color-accent-border: rgb(112 229 187 / 0.32);
+
+  --color-control: var(--palette-ink-850);
+  --color-control-hover: var(--palette-ink-800);
+  --color-control-border: rgb(210 235 235 / 0.12);
+  --color-input: var(--palette-ink-950);
+
+  --color-success: var(--palette-mint-400);
+  --color-success-soft: rgb(112 229 187 / 0.1);
+  --color-success-border: rgb(112 229 187 / 0.28);
+  --color-info: var(--palette-blue-400);
+  --color-info-soft: rgb(133 185 255 / 0.1);
+  --color-info-border: rgb(133 185 255 / 0.28);
+  --color-warning: var(--palette-amber-400);
+  --color-warning-soft: rgb(245 200 118 / 0.1);
+  --color-warning-border: rgb(245 200 118 / 0.3);
+  --color-danger: var(--palette-red-400);
+  --color-danger-soft: rgb(242 147 137 / 0.1);
+  --color-danger-border: rgb(242 147 137 / 0.32);
+  --color-neutral: var(--palette-ink-400);
+  --color-neutral-soft: rgb(210 235 235 / 0.06);
+  --color-neutral-border: rgb(210 235 235 / 0.14);
+
+  /* Agent roles. */
+  --color-role-researcher: var(--palette-mint-400);
+  --color-role-worker: var(--palette-blue-400);
+  --color-role-reviewer: var(--palette-violet-400);
+
+  /* Data visualisation. Primary = mint, auxiliary = violet (see docs/cn/UI.md). */
+  --chart-primary: var(--palette-mint-400);
+  --chart-auxiliary: var(--palette-violet-400);
+  --chart-neutral: #8a9caa;
+  --chart-out-of-range: var(--palette-amber-400);
+  --chart-grid: rgb(210 235 235 / 0.1);
+  --chart-axis: var(--palette-ink-400);
+  --chart-point-stroke: var(--palette-ink-900);
+  --chart-series-1: var(--palette-mint-400);
+  --chart-series-2: var(--palette-violet-400);
+  --chart-series-3: var(--palette-amber-400);
+  --chart-series-4: var(--palette-blue-400);
+  --chart-series-5: var(--palette-rose-400);
+
+  --color-code-bg: #0b1112;
+  --color-code-text: #d6e2e0;
+  --color-code-inline-bg: rgb(112 229 187 / 0.08);
+  --color-code-inline-text: #a8ebd0;
+
+  --color-canvas: var(--palette-ink-950);
+  --color-canvas-dots: rgb(210 235 235 / 0.1);
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-md: 0 6px 20px -6px rgb(0 0 0 / 0.5);
+  --shadow-lg: 0 24px 60px -12px rgb(0 0 0 / 0.65);
+  --shadow-focus: 0 0 0 3px rgb(112 229 187 / 0.22);
+  --highlight-top: inset 0 1px 0 rgb(255 255 255 / 0.03);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --color-bg: var(--palette-ink-50);
+  --color-bg-subtle: #eef2f2;
+  --color-surface: var(--palette-white);
+  --color-surface-raised: var(--palette-white);
+  --color-surface-sunken: #f2f5f5;
+  --color-surface-hover: #eef2f2;
+  --color-surface-active: #e5ebeb;
+  --color-overlay: var(--palette-white);
+  --color-backdrop: rgb(16 24 26 / 0.28);
+
+  --color-border: rgb(16 40 42 / 0.09);
+  --color-border-strong: rgb(16 40 42 / 0.16);
+  --color-border-focus: var(--palette-mint-600);
+
+  --color-text: #172021;
+  --color-text-strong: #0a0f10;
+  --color-text-muted: #5a696b;
+  --color-text-subtle: #7d8b8d;
+  --color-text-inverse: var(--palette-white);
+
+  --color-accent: var(--palette-mint-600);
+  --color-accent-hover: var(--palette-mint-700);
+  --color-accent-text: var(--palette-mint-700);
+  --color-accent-contrast: var(--palette-white);
+  --color-accent-soft: rgb(22 168 120 / 0.09);
+  --color-accent-border: rgb(22 168 120 / 0.34);
+
+  --color-control: var(--palette-white);
+  --color-control-hover: #f2f5f5;
+  --color-control-border: rgb(16 40 42 / 0.16);
+  --color-input: var(--palette-white);
+
+  --color-success: var(--palette-mint-700);
+  --color-success-soft: rgb(22 168 120 / 0.1);
+  --color-success-border: rgb(22 168 120 / 0.3);
+  --color-info: var(--palette-blue-600);
+  --color-info-soft: rgb(47 111 220 / 0.08);
+  --color-info-border: rgb(47 111 220 / 0.26);
+  --color-warning: var(--palette-amber-600);
+  --color-warning-soft: rgb(168 109 0 / 0.08);
+  --color-warning-border: rgb(168 109 0 / 0.28);
+  --color-danger: var(--palette-red-600);
+  --color-danger-soft: rgb(200 56 46 / 0.07);
+  --color-danger-border: rgb(200 56 46 / 0.26);
+  --color-neutral: #6b797b;
+  --color-neutral-soft: rgb(16 40 42 / 0.05);
+  --color-neutral-border: rgb(16 40 42 / 0.14);
+
+  --color-role-researcher: var(--palette-mint-600);
+  --color-role-worker: var(--palette-blue-600);
+  --color-role-reviewer: var(--palette-violet-600);
+
+  --chart-primary: var(--palette-mint-600);
+  --chart-auxiliary: var(--palette-violet-600);
+  --chart-neutral: #8796a2;
+  --chart-out-of-range: var(--palette-amber-600);
+  --chart-grid: rgb(16 40 42 / 0.1);
+  --chart-axis: #5a696b;
+  --chart-point-stroke: var(--palette-white);
+  --chart-series-1: var(--palette-mint-600);
+  --chart-series-2: var(--palette-violet-600);
+  --chart-series-3: var(--palette-amber-600);
+  --chart-series-4: var(--palette-blue-600);
+  --chart-series-5: var(--palette-rose-600);
+
+  --color-code-bg: #f3f6f6;
+  --color-code-text: #1c2728;
+  --color-code-inline-bg: rgb(22 168 120 / 0.09);
+  --color-code-inline-text: #0b6e4f;
+
+  --color-canvas: #f3f6f6;
+  --color-canvas-dots: rgb(16 40 42 / 0.13);
+
+  --shadow-sm: 0 1px 2px rgb(16 40 42 / 0.06);
+  --shadow-md: 0 8px 24px -10px rgb(16 40 42 / 0.2);
+  --shadow-lg: 0 24px 64px -16px rgb(16 40 42 / 0.28);
+  --shadow-focus: 0 0 0 3px rgb(22 168 120 / 0.2);
+  --highlight-top: inset 0 1px 0 rgb(255 255 255 / 0.6);
+}
+
+@media (max-width: 1250px) {
+  :root {
+    --sidebar-width: 208px;
+    --page-gutter: var(--space-6);
+  }
+}
+@media (max-width: 1000px) {
+  :root {
+    --sidebar-width: 68px;
+  }
+}
+@media (max-width: 650px) {
+  :root {
+    --sidebar-width: 0px;
+    --page-gutter: var(--space-4);
+  }
+}

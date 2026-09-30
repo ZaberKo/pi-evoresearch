@@ -203,7 +203,7 @@ test("recovers live updates when an event-triggered snapshot returns a temporary
     await expect(
       page.getByText("Supervisor connected", { exact: true }),
     ).toBeVisible({ timeout: 8000 });
-    await page.getByRole("button", { name: "Agents", exact: false }).click();
+    await page.getByRole("link", { name: "Agents", exact: false }).click();
     await page
       .locator('.agents-canvas .react-flow__node[data-id="researcher"]')
       .click();
@@ -231,7 +231,7 @@ test("refreshes a burst of research changes from one latest-sequence notificatio
     await expect(
       page.getByText("Supervisor connected", { exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Agents", exact: false }).click();
+    await page.getByRole("link", { name: "Agents", exact: false }).click();
     await page
       .locator('.agents-canvas .react-flow__node[data-id="researcher"]')
       .click();
@@ -256,7 +256,7 @@ test("an open dashboard becomes read-only when the research stops", async ({
   const f = await fixture();
   try {
     await page.goto(f.url);
-    await page.getByRole("button", { name: "Agents", exact: false }).click();
+    await page.getByRole("link", { name: "Agents", exact: false }).click();
     await page
       .locator('.agents-canvas .react-flow__node[data-id="researcher"]')
       .click();
@@ -270,7 +270,7 @@ test("an open dashboard becomes read-only when the research stops", async ({
       page.getByRole("button", { name: "Compact context" }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole("button", { name: "Send message ↗", exact: true }),
+      page.getByRole("button", { name: "Send message", exact: true }),
     ).toBeDisabled();
     await expect(
       page.getByText("Saved research · read only", { exact: true }),
@@ -310,9 +310,9 @@ test("page and Agent URLs survive refresh and browser history; notifications app
     await page
       .getByRole("button", { name: "Close Agent conversation" })
       .click();
-    await page.getByRole("button", { name: "Results", exact: false }).click();
+    await page.getByRole("link", { name: "Results", exact: false }).click();
     await expect(page).toHaveURL(/\/results\?/);
-    await page.getByRole("button", { name: "Settings", exact: false }).click();
+    await page.getByRole("link", { name: "Settings", exact: false }).click();
     await expect(page).toHaveURL(/\/settings\?/);
     await page.goBack();
     await expect(
@@ -334,7 +334,7 @@ test("LAN HTTP can submit dashboard commands without randomUUID", async ({
   page,
 }) => {
   const source = ts.transpileModule(
-    readFileSync(resolve("web/src/api.ts"), "utf8"),
+    readFileSync(resolve("web/src/lib/api.ts"), "utf8"),
     {
       compilerOptions: {
         target: ts.ScriptTarget.ES2022,

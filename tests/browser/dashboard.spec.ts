@@ -410,9 +410,7 @@ for (const objectiveCount of [2, 3]) {
         page.getByRole("heading", { name: "Architecture search" }),
       ).toBeVisible();
       await expect(page.getByText("Supervisor connected")).toBeVisible();
-      await page
-        .getByRole("button", { name: "Settings", exact: false })
-        .click();
+      await page.getByRole("link", { name: "Settings", exact: false }).click();
       const dashboardSettings = page.locator(".chart-card").filter({
         has: page.getByRole("heading", { name: "Dashboard", exact: true }),
       });
@@ -460,7 +458,7 @@ for (const objectiveCount of [2, 3]) {
         path: `/tmp/evoresearch-settings-${objectiveCount}.png`,
         fullPage: true,
       });
-      await page.getByRole("button", { name: "Agents", exact: false }).click();
+      await page.getByRole("link", { name: "Agents", exact: false }).click();
       const instructions = page.locator(".research-instructions");
       await instructions.locator("summary").click();
       await expect(instructions.locator("article")).toContainText(
@@ -476,10 +474,10 @@ for (const objectiveCount of [2, 3]) {
       await expect(markdown.locator(".language-yaml")).toBeVisible();
       await expect(markdown.locator(".language-python")).toBeVisible();
       for (const block of await markdown.locator("pre").all()) {
-        await expect(block).toHaveCSS("background-color", "rgb(16, 26, 24)");
+        await expect(block).toHaveCSS("background-color", "rgb(11, 17, 18)");
         await expect(block.locator("code")).toHaveCSS(
           "color",
-          "rgb(220, 232, 225)",
+          "rgb(214, 226, 224)",
         );
       }
       await page.locator(".research-instructions > summary").click();
@@ -487,7 +485,7 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         page.locator(".stat").filter({ hasText: "TOTAL TOKENS" }),
       ).toContainText("cache hit");
-      await page.getByRole("button", { name: /Population/ }).click();
+      await page.getByRole("link", { name: /Population/ }).click();
       await expect(page.locator(".research-instructions")).toHaveCount(0);
       await expect(page.locator(".stats")).toHaveCount(0);
       // Queue changes are live mailbox data, not research-history events.
@@ -542,7 +540,7 @@ for (const objectiveCount of [2, 3]) {
         .getByRole("checkbox", { name: "energy", exact: true })
         .check();
       for (const radius of await baselineRadar
-        .locator("svg circle")
+        .locator('svg[role="img"] circle')
         .evaluateAll((nodes) =>
           nodes.map((node) =>
             Math.hypot(
@@ -563,7 +561,7 @@ for (const objectiveCount of [2, 3]) {
       await page
         .getByRole("button", { name: "Close details", exact: true })
         .click();
-      await page.getByRole("button", { name: /Results/ }).click();
+      await page.getByRole("link", { name: /Results/ }).click();
       await expect(page.locator(".research-instructions")).toHaveCount(0);
       await expect(page.locator(".stats")).toHaveCount(0);
       const progress = page.getByRole("img", {
@@ -598,7 +596,7 @@ for (const objectiveCount of [2, 3]) {
             .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("r"))),
         ).size,
       ).toBe(1);
-      for (const plot of [scatter, coordinates.locator("svg")]) {
+      for (const plot of [scatter, coordinates.locator('svg[role="img"]')]) {
         await expect
           .poll(() =>
             plot.evaluate(
@@ -677,15 +675,17 @@ for (const objectiveCount of [2, 3]) {
       await primaryAxes
         .getByRole("checkbox", { name: "accuracy", exact: true })
         .check();
-      await expect(coordinates.locator("svg circle")).toHaveCount(3);
+      await expect(coordinates.locator('svg[role="img"] circle')).toHaveCount(
+        3,
+      );
       const grid = page.locator(".chart-grid");
       const gridWidth = (await grid.boundingBox())!.width;
       expect(
         (await grid.locator(".chart-card").boundingBox())!.width,
       ).toBeLessThan(gridWidth * 0.55);
-      expect(await coordinates.locator("svg").innerHTML()).not.toMatch(
-        /NaN|Infinity/,
-      );
+      expect(
+        await coordinates.locator('svg[role="img"]').innerHTML(),
+      ).not.toMatch(/NaN|Infinity/);
       await auxiliaryAxes
         .getByRole("checkbox", { name: "energy", exact: true })
         .check();
@@ -724,7 +724,9 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         page.getByRole("img", { name: "accuracy versus energy", exact: true }),
       ).toBeVisible();
-      await expect(coordinates.locator("svg circle")).toHaveCount(5);
+      await expect(coordinates.locator('svg[role="img"] circle')).toHaveCount(
+        5,
+      );
       await expect(
         coordinates.getByText(/Missing or nonnumeric observations leave gaps/),
       ).toBeVisible();
@@ -773,20 +775,19 @@ for (const objectiveCount of [2, 3]) {
           /Missing or nonnumeric observations leave gaps/,
         ),
       ).toBeVisible();
-      await expect(incompleteRadar.locator("svg circle")).toHaveCount(
-        objectiveCount,
-      );
-      await expect(incompleteRadar.locator("svg path")).toHaveAttribute(
-        "fill",
-        "none",
-      );
+      await expect(
+        incompleteRadar.locator('svg[role="img"] circle'),
+      ).toHaveCount(objectiveCount);
+      await expect(
+        incompleteRadar.locator('svg[role="img"] path'),
+      ).toHaveAttribute("fill", "none");
       expect(
-        await incompleteRadar.locator("svg path").getAttribute("d"),
+        await incompleteRadar.locator('svg[role="img"] path').getAttribute("d"),
       ).not.toContain("Z");
       await page
         .getByRole("button", { name: "Close details", exact: true })
         .click();
-      await page.getByRole("button", { name: /Results/ }).click();
+      await page.getByRole("link", { name: /Results/ }).click();
       await page
         .getByRole("button", { name: "Valid completions", exact: true })
         .click();
@@ -973,9 +974,7 @@ for (const objectiveCount of [2, 3]) {
           exact: true,
         }),
       ).toBeVisible();
-      await expect(page.locator(".review-worker-link")).toHaveText(
-        ids[0] + " ↗",
-      );
+      await expect(page.locator(".review-worker-link")).toHaveText(ids[0]);
       await page.locator(".agent-context-drawer .review > summary").click();
       await page.screenshot({
         path: `/tmp/evoresearch-reviewer-${objectiveCount}-desktop.png`,
@@ -1026,9 +1025,9 @@ for (const objectiveCount of [2, 3]) {
       await page
         .getByRole("button", { name: "Close Agent conversation" })
         .click();
-      await page.getByRole("button", { name: /Population/ }).click();
+      await page.getByRole("link", { name: /Population/ }).click();
       await page.locator(`.react-flow__node[data-id="${ids[0]}"]`).click();
-      await page.getByRole("button", { name: "runs", exact: true }).click();
+      await page.getByRole("button", { name: "Runs", exact: true }).click();
       await expect(
         page.getByText("EVIDENCE FROM RUN 2", { exact: true }),
       ).toBeVisible();
@@ -1042,7 +1041,7 @@ for (const objectiveCount of [2, 3]) {
         page.getByText("EVIDENCE FROM RUN 2", { exact: true }),
       ).toHaveCount(0);
       await page
-        .getByRole("button", { name: /Activity/, exact: false })
+        .getByRole("link", { name: /Activity/, exact: false })
         .first()
         .click();
       await expect(
@@ -1066,7 +1065,7 @@ for (const objectiveCount of [2, 3]) {
         .getByRole("button", { name: "Close Agent conversation" })
         .click();
       await page
-        .getByRole("button", { name: /Activity/ })
+        .getByRole("link", { name: /Activity/ })
         .first()
         .click();
       await page
@@ -1078,7 +1077,7 @@ for (const objectiveCount of [2, 3]) {
           .getByText("Execution evaluation-1", { exact: true }),
       ).toBeVisible();
       await page
-        .getByRole("button", { name: /Population/, exact: false })
+        .getByRole("link", { name: /Population/, exact: false })
         .first()
         .click();
       await page.screenshot({
@@ -1086,7 +1085,7 @@ for (const objectiveCount of [2, 3]) {
         fullPage: true,
       });
       await page
-        .getByRole("button", { name: /Activity/ })
+        .getByRole("link", { name: /Activity/ })
         .first()
         .click();
       await page.locator(".recorded-history > summary").click();
@@ -1099,7 +1098,7 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         page.getByRole("button", { name: /Pause/ }).first(),
       ).toBeDisabled();
-      await page.getByRole("button", { name: /Population/ }).click();
+      await page.getByRole("link", { name: /Population/ }).click();
       await expect(
         page.locator(`.react-flow__node[data-id="${ids[0]}"]`),
       ).toHaveCount(0);
@@ -1110,7 +1109,7 @@ for (const objectiveCount of [2, 3]) {
         page.getByRole("button", { name: /Pause/ }).first(),
       ).toBeEnabled();
       await page
-        .getByRole("button", { name: /Agents/, exact: false })
+        .getByRole("link", { name: /Agents/, exact: false })
         .first()
         .click();
       const roster = page.getByLabel("Agent delegation canvas");
@@ -1224,7 +1223,7 @@ for (const objectiveCount of [2, 3]) {
         };
       });
       await page
-        .getByRole("button", { name: "↻ Retry Researcher", exact: true })
+        .getByRole("button", { name: "Retry Researcher", exact: true })
         .click();
       await expect
         .poll(() => store.getResearch(research.research_id).researcher_status)
@@ -1233,7 +1232,7 @@ for (const objectiveCount of [2, 3]) {
       expect(store.worker(research.research_id, ids[3]!).status).toBe(
         "running",
       );
-      await page.getByRole("button", { name: /Population/ }).click();
+      await page.getByRole("link", { name: /Population/ }).click();
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(page.locator(".mobile-worker-list")).toBeVisible();
       expect(

@@ -1,0 +1,56 @@
+import { X } from "lucide-react";
+import type { ReactNode } from "react";
+import { IconButton } from "@/components/ui";
+
+/** Side panel shell shared by the baseline and Worker details. */
+export function DetailPanel({
+  eyebrow,
+  title,
+  meta,
+  description,
+  tabs,
+  footer,
+  onClose,
+  children,
+}: {
+  eyebrow: string;
+  title: ReactNode;
+  meta?: ReactNode;
+  description?: ReactNode;
+  tabs?: ReactNode;
+  footer?: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <aside className="detail card">
+      <div className="detail-header">
+        <div className="detail-heading">
+          <p className="eyebrow">{eyebrow}</p>
+          <h2>{title}</h2>
+          {meta && <div className="detail-meta">{meta}</div>}
+          {description && <p className="muted">{description}</p>}
+        </div>
+        <IconButton icon={X} label="Close details" onClick={onClose} />
+      </div>
+      {tabs}
+      <div className="detail-body">{children}</div>
+      {footer && <div className="detail-footer">{footer}</div>}
+    </aside>
+  );
+}
+
+export function DetailSection({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="detail-section">
+      <h3>{title}</h3>
+      {children}
+    </section>
+  );
+}

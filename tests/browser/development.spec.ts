@@ -68,7 +68,7 @@ test("one-command development handles an occupied port, browser authentication a
           page.getByText("Supervisor connected", { exact: true }),
         ).toBeVisible();
         expect(new URL(page.url()).hash).toBe("");
-        await page.getByRole("button", { name: /Results/ }).click();
+        await page.getByRole("link", { name: /Results/ }).click();
         await page
           .locator(".frontier-plot")
           .getByRole("button")

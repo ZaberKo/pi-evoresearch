@@ -16,7 +16,15 @@
     "esModuleInterop": true,
     "types": [
       "vite/client"
-    ]
+    ],
+    "paths": {
+      "@/*": [
+        "./src/*"
+      ],
+      "@evo/*": [
+        "../src/*"
+      ]
+    }
   },
   "include": [
     "src",

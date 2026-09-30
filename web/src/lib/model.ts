@@ -1,0 +1,108 @@
+export {
+  validWorkers,
+  resultPoints,
+  type ResultPoint,
+  paretoFront as frontier,
+} from "@evo/domain/frontier";
+import { TERMINAL_WORKERS, type Worker, type Snapshot } from "@evo/protocol";
+export const terminal = TERMINAL_WORKERS;
+export function normalize(
+  value: number,
+  range: [number, number],
+  direction: "min" | "max",
+) {
+  const span = range[1] - range[0];
+  const raw =
+    range[0] === range[1]
+      ? value === range[0]
+        ? 0.5
+        : value < range[0]
+          ? -1
+          : 2
+      : Number.isFinite(span)
+        ? (value - range[0]) / span
+        : (value / 2 - range[0] / 2) / (range[1] / 2 - range[0] / 2);
+  return direction === "max" ? raw : 1 - raw;
+}
+export function ancestors(id: string, workers: Worker[]): Set<string> {
+  const lookup = new Map(workers.map((w) => [w.worker_id, w]));
+  const result = new Set<string>();
+  let current: string | null = id;
+  while (current && !result.has(current)) {
+    result.add(current);
+    current = lookup.get(current)?.parent_worker_id ?? null;
+  }
+  return result;
+}
+export function treePositions(
+  workers: Worker[],
+): Map<string, { x: number; y: number }> {
+  const positions = new Map<string, { x: number; y: number }>([
+    ["baseline", { x: 0, y: 0 }],
+  ]);
+  const depths = new Map<string, number>([["baseline", 0]]);
+  const lanes = new Map<number, number>();
+  const pending = [...workers].sort(
+    (a, b) =>
+      a.created_at - b.created_at || a.worker_id.localeCompare(b.worker_id),
+  );
+  while (pending.length) {
+    const before = pending.length;
+    for (let i = 0; i < pending.length; i++) {
+      const w = pending[i]!;
+      const p = w.parent_worker_id ?? "baseline";
+      if (!depths.has(p)) continue;
+      const depth = depths.get(p)! + 1;
+      const lane = lanes.get(depth) ?? 0;
+      depths.set(w.worker_id, depth);
+      lanes.set(depth, lane + 1);
+      positions.set(w.worker_id, { x: depth * 290, y: lane * 154 });
+      pending.splice(i--, 1);
+    }
+    if (pending.length === before) break;
+  }
+  return positions;
+}
+export function countDescendants(id: string, workers: Worker[]): number {
+  const children = new Map<string, string[]>();
+  for (const w of workers) {
+    const p = w.parent_worker_id ?? "baseline";
+    children.set(p, [...(children.get(p) ?? []), w.worker_id]);
+  }
+  const seen = new Set<string>();
+  const queue = [...(children.get(id) ?? [])];
+  for (const child of queue) {
+    if (seen.has(child)) continue;
+    seen.add(child);
+    queue.push(...(children.get(child) ?? []));
+  }
+  return seen.size;
+}
+export function display(value: unknown): string {
+  if (value === undefined) return "Not measured";
+  if (typeof value === "number") return String(value);
+  return typeof value === "string" ? value : JSON.stringify(value, null, 2);
+}
+export function duration(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return s < 60
+    ? s + "s"
+    : s < 3600
+      ? Math.floor(s / 60) + "m " + (s % 60) + "s"
+      : Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m";
+}
+export function hasSnapshot(value: unknown): value is Snapshot {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "research" in value &&
+    "as_of_seq" in value &&
+    Array.isArray((value as Snapshot).workers)
+  );
+}
+
+export function compactNumber(value: number, precision = 6): string {
+  return Number.isFinite(value)
+    ? String(Number(value.toPrecision(precision)))
+    : String(value);
+}
