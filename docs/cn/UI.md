@@ -8,7 +8,7 @@
 
 默认的 Agents 页呈现当前角色委派树：Researcher 为根，未结束的 Worker 为子节点；Worker 状态为 reviewing 时，在其下显示 Reviewer。所有 Worker 同层显示，不按代码继承关系嵌套；完成或失败的 Worker 只保留在 Population 中。树选中项按稳定的 Agent 标识保持，节点结束时移出树；已经打开的会话继续保留供阅读。 Population 和 Agents 均以 `Worker · ID` 标明角色身份，状态与身份同一行，提案说明独立换行；描述行也属于该 Worker 的鼠标选择区域。
 
-Enter 或鼠标点击 Agent 打开全屏会话，Esc 返回原页面。Population 也可打开历史 Worker 和审查会话，因此不再设置独立 Worker、Reviewer、Activity 或 Inbox 页。会话复用 Pi 的消息和工具输出组件，pi-subagents 的信息在所属会话中显示。面板展示工具名与格式化 JSON 参数，长参数可展开；结果使用 Pi 原生预览与折叠，不改写发送给模型的工具结果，也不在前台加载插件的自定义 renderer 或 widget。
+Enter 或鼠标点击 Agent 打开全屏会话，Esc 返回原页面。Population 也可打开历史 Worker 和审查会话，因此不再设置独立 Worker、Reviewer、Activity 或 Inbox 页。会话复用 Pi 的消息和工具输出组件，pi-subagents 的信息在所属会话中显示。面板直接复用 Pi 原生工具名、参数显示、结果预览与折叠，不改写发送给模型的工具结果，也不在前台加载插件的自定义 renderer 或 widget。
 
 Settings 按当前任务限制、启动时 Pi 默认模型、角色覆盖、模型并发、上下文设置和配置来源分组，只读展示。颜色来自当前 Pi 主题，选中项和运行状态用强调色，等待用 warning，完成用 success，失败用 error；状态文字同时保留。
 
@@ -127,6 +127,8 @@ TUI 与 Dashboard 都可查看 Researcher、Worker 和每次 Reviewer 的历史�
 Dashboard 对话顶部同样显示模型名、`think:<等级>`、上下文用量/容量及百分比，配有用量条和高占用颜色提示。数据来自所选会话在该历史时刻保存的原生状态；并非宿主 Pi 的状态。
 
 Dashboard 按原生消息类型展示：正文使用 Markdown，思考单独折叠，通知和压缩摘要保留各自标签。工具调用独立成卡片，标题展示工具名、关键参数和返回状态；展开后查看完整 JSON 输入、原样输出、图片附件及可用的结构化结果。调用与结果按 `toolCallId` 配对，不再把工具参数塞进 assistant 正文，也不重复展示结果。`Returned` 只表示工具调用返回，例如 `background_bash` 返回时实验仍可能运行；缺少结果时标为 `No recorded result`，不据此推断正在运行。分页边界或压缩后只剩结果时仍显示独立结果卡片，加载到对应调用后自动合并。网页状态更新保留展开状态。
+
+TUI 和 Dashboard 将 Pi 的 `nestedCalls` 记录展示在父工具下面；TUI 不把没有独立历史消息的嵌套执行事件创建成独立工具卡片。父工具结果到达后显示与重开历史一致的调用名称、状态、参数及错误。记录被 Pi 截断、参数省略或调用尚未结束时如实标注，不补造未保存的子调用输出。
 
 面板在 Pi 两种 TUI 模式中都接收鼠标滚轮。fullscreen 复用 Pi 原生分发；regular 在面板持有焦点时使用 SGR 鼠标报告，将滚轮、点击和按住鼠标移动转换为相同的面板事件。终端鼠标模式先保存，切出到其他弹窗或退出面板时恢复，不修改 Pi 的全局设置。不提供自定义拖选或自动复制；文字选择由终端负责，例如 iTerm2 的 Option＋拖动。Population 列表与详情均为单栏，终端按行选择不会混入另一个面板。
 

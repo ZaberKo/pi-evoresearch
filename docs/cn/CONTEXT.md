@@ -188,7 +188,7 @@ Reviewer 不读取 Researcher 派发之后的新对话，不继承 Worker 的实
 
 人工输入先由 Supervisor 写入 inbox，再由 Researcher 的原生 Pi 会话处理；queue 消息走 follow-up，steer 按 Pi 的边界进入当前工作，不会强杀 shell。输入派发前，会话写入 `evoresearch.input_delivery` 元数据并确认 inbox，避免 refresh 或进程退出后重复执行命令；这条元数据不会作为第二条用户消息进入模型上下文。该记录代表已开始派发，不证明模型完成处理；中途崩溃后的不确定输入不会自动重放。失败、预算等非 result 通知按其记录的 mode 单独投递，不自动混入完成报告批次。
 
-nicobailon/pi-subagents 0.70.1 把后台结果格式化为 `subagent-notify` custom message，相邻成功结果可由上游短暂合并。它没有指定 `deliverAs`，因此在 Pi 0.87.0 中，父角色忙时使用默认 steer，空闲时触发新一轮；不是正式 Worker 的结束前汇总机制。框架保留这一上游机制，不解析报告文字来猜测运行身份。详见 [SUBAGENTS.md](SUBAGENTS.md)。
+nicobailon/pi-subagents 0.73.1 把后台结果格式化为 `subagent-notify` custom message，相邻成功结果可由上游短暂合并。它没有指定 `deliverAs`，因此在 Pi 0.99.1 中，父角色忙时使用默认 steer，空闲时触发新一轮；不是正式 Worker 的结束前汇总机制。框架保留这一上游机制，不解析报告文字来猜测运行身份。详见 [SUBAGENTS.md](SUBAGENTS.md)。
 
 ## 历史、恢复与查看
 
@@ -226,15 +226,17 @@ Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模�
 
 ## 输入容量与调用入口
 
-框架自行生成的摘要（Researcher compact/refresh、Worker 继承及 Reviewer 整体背景）先检查摘要请求本身的输入容量：模型窗口减去该次摘要输出预算和摘要指令，无额外固定余量或比例上限。需要摘要的超长历史分块摘要，再归并为最终摘要；Reviewer 的摘要输入包含近期消息，但另附的近期文字摘录不会被摘要替代或缩短。每次模型调用都单独记录原生用量。摘要未缩短内容或指令与输出预留已占满窗口时明确失败，避免无界重试。不会替换 Pi 的实例方法：prompt、消息投递、手动 compact 和 abort 经框架自己的会话入口保留角色作用域。
+框架自行生成的摘要（Researcher compact/refresh、Worker 继承及 Reviewer 整体背景）先检查摘要请求本身的输入容量：模型窗口减去该次摘要输出预算和摘要指令，无额外固定余量或比例上限。需要摘要的超长历史分块摘要，再归并为最终摘要；Reviewer 的摘要输入包含近期消息，但另附的近期文字摘录不会被摘要替代或缩短。每次模型调用都单独记录原生用量。摘要未缩短内容或指令与输出预留已占满窗口时明确失败，避免无界重试。不会替换 Pi 的实例方法：prompt、消息投递、手动 compact 和 abort 经框架自己的会话入口保留角色作用域。输入接收使用 Pi 的 `preflightResult` 回调：首条 prompt 仍在执行输入钩子或自动压缩时，后续输入等待准备完成；开始请求后恢复 Pi 原生 steer/follow-up 排队，避免同时启动两个请求。
 
 ## 摘要用量记录
 
 Researcher 定制 compact、refresh，以及 Worker / Reviewer 初始继承所调用的摘要模型，都会通过 Pi 的 `SessionManager.appendUsage()` 将 API 返回用量记录到所属原生会话。Researcher 与子 Worker 的摘要仍写入 compaction；Reviewer 背景缓存在 Supervisor 内存，并作为首次 user 输入的一部分正常写入历史。同一用量不同时写进 usage 和 compaction，避免重复计数。Worker / Reviewer 后续原生 compact 的用量继续由 Pi 记录。
 
-usage 是统计元数据，不是 user/assistant 消息，不进入模型上下文。即使它早于新会话的首条回复，第一行也仍是 Pi 的 session 文件头。Pi 会先在角色进程内存中保留尚无 assistant 回复的新会话，首条回复落盘时将文件头及已有记录一起写入。当前跨进程研究总用量从持久会话文件汇总，尚未落盘的初始化摘要用量要等文件写入后才计入。如果进程在首次落盘前被强杀，这部分内存记录无法恢复，框架不为此创建第二份日志。
+usage 是统计元数据，不是 user/assistant 消息，不进入模型上下文。即使它早于新会话的首条回复，第一行也仍是 Pi 的 session 文件头。Pi 0.99.1 在首条 user 或 assistant 消息写入时创建会话文件，同时写入文件头及已有记录；只有初始化元数据、尚无对话消息时仍保留在内存中。当前跨进程研究总用量从持久会话文件汇总，尚未落盘的初始化摘要用量要等文件写入后才计入。如果进程在首次落盘前被强杀，这部分内存记录无法恢复，框架不为此创建第二份日志。
 
 会话中的 `evoresearch.usage_scope` 元数据以当前 session ID 标明本会话新增工作的起点，排除继承的历史消耗；`evoresearch.helper_session` 只记录助手原生 session 路径，供汇总时读取原始用量，不复制用量或对话。统计复用 Pi 原生 JSONL 解析，并缓存未变动文件的合计；SQLite 仅复用已有会话路径索引。
+
+工具自身返回的原生 `usage` 也计入研究总量。Pi 会把嵌套工具用量合并到最外层工具结果，且不保存逐个嵌套调用的用量，因此执行 `subagent`／`bg_wait` 返回用量时，框架通过公开事件在同一 JSONL 追加 `evoresearch.helper_tool_usage` 元数据，标明对应外层调用及应排除的助手汇总。统计先扣除这部分重复量，再读取助手会话；其余工具自身的模型用量保留。此记录不进入模型上下文，不改写原生工具结果，也不新增文件或数据库字段。
 
 原生解析器跳过损坏行，或文件末尾尚有未写完的记录时，统计仍保留可读取的用量，但标记为不完整，不把已知小计表示成完整总量。
 

@@ -2,7 +2,7 @@
 
 [文档入口](README.md) · [三个角色的调用关系](ARCHITECTURE.md) · [上下文](CONTEXT.md)
 
-本框架复用 Pi 中已安装并启用的 **nicobailon/pi-subagents**，npm 包名为 `pi-subagents`；当前集成测试使用原版 **0.70.1**。Researcher、Worker、Reviewer 由框架直接创建；它们内部的局部调查和实施助手使用上游 `subagent` 工具。两者各自管理生命周期，普通助手不占 proposal 或正式 Worker 名额。
+本框架复用 Pi 中已安装并启用的 **nicobailon/pi-subagents**，npm 包名为 `pi-subagents`；当前集成测试使用原版 **0.73.1**，Pi SDK 为 **0.99.1**。Researcher、Worker、Reviewer 由框架直接创建；它们内部的局部调查和实施助手使用上游 `subagent` 工具。两者各自管理生命周期，普通助手不占 proposal 或正式 Worker 名额。
 
 同一个已安装包在各角色独立进程中加载，插件模块变量、缓存和关闭清理互不影响。Pi SDK 解析到启动方已安装的同一套模块文件，但内存分别属于各进程。框架不复制或改写上游包文件，也不改变上游工具、通知和前后台助手的运行策略。
 
@@ -40,7 +40,7 @@ Pi 加载已安装插件的公开扩展入口后，上游注册 `subagent` 工�
 
 因此保留 [research-explorer.md](../../src/roles/agents/research-explorer.md)，仅 Researcher 注册并使用，不覆盖任何内置定义。
 
-该定义启用 `read`、`grep`、`find`、`ls`、`bash` 和三个研究查询。采用 `systemPromptMode: replace`、`defaultContext: fresh`，继承项目指令、不自动继承 skill 目录；不固定模型。`acceptanceRole: read-only` 说明验收用途，它不是操作系统权限边界；角色工具限制仍生效。上游 0.70.1 已删除 `completionGuard`，定义中不再传入该字段。
+该定义启用 `read`、`grep`、`find`、`ls`、`bash` 和三个研究查询。采用 `systemPromptMode: replace`、`defaultContext: fresh`，继承项目指令、不自动继承 skill 目录；不固定模型。`acceptanceRole: read-only` 说明验收用途，它不是操作系统权限边界；角色工具限制仍生效。定义不使用上游已移除的 `completionGuard` 字段。
 
 调用示例：
 
@@ -100,7 +100,7 @@ subagent({ action: "stop", id: "<run-id>" });
 
 运行 ID 原样来自工具结果；不要把 Agent 名称、display label 或种群 Worker ID 当成运行 ID。
 
-后台结束后，上游投递 `subagent-notify` custom message。0.70.1 默认短暂合并相邻成功结果，失败或需要处理的结果及时投递。通知没有设置 `deliverAs`，在 Pi 0.87.0 中，调用角色正忙时按默认 steer 排入，空闲时触发新一轮。这里保留上游语义，不修改整个角色的 `followUpMode`。
+后台结束后，上游投递 `subagent-notify` custom message。0.73.1 默认短暂合并相邻成功结果，失败或需要处理的结果及时投递。通知没有设置 `deliverAs`，在 Pi 0.99.1 中，调用角色正忙时按默认 steer 排入，空闲时触发新一轮。这里保留上游语义，不修改整个角色的 `followUpMode`。
 
 **这与正式 Worker 通知不同。** 正式 Worker 先写 SQLite inbox，Researcher 在原生 `agent_before_settle` 阶段合并全部待交付报告；已空闲时则由 runner 唤醒。助手通知不写入这个 inbox，不重复投递一份正式报告，也不能据其完成就把种群 Worker 标成完成。正式流程见[上下文设计](CONTEXT.md#通知如何进入上下文)。
 
@@ -156,7 +156,7 @@ ask-user / ask-question 这类插件也可以兼容后台执行，需遵守以�
 
 这不等于自动禁用所有交互工具：当前工具定义没有通用的 `requiresUI` 标记，已注册工具仍可能出现在模型可用列表中；正式角色的工具权限检查照常生效。插件若另建一个只由按键回调结束的 Promise、不断重试已取消的弹窗，或自行等待外部输入，仍可能卡住。独立角色进程隔离内存，不保证任意插件都能无人值守运行；`llm.request_timeout_seconds` 也不是插件工具的执行超时。遇到具体不兼容插件，应核对其无界面处理，或用 Pi 的资源配置禁用对应扩展；当前没有单独的按角色扩展排除配置。
 
-原生模式约定见 [Pi 扩展文档](https://github.com/earendil-works/pi/blob/v0.87.0/packages/coding-agent/docs/extensions.md#mode-behavior)。框架不通过工具名称或扫描插件源码猜测它是否需要 UI。
+原生模式约定见 [Pi 扩展文档](https://github.com/earendil-works/pi/blob/v0.99.1/packages/coding-agent/docs/extensions.md#mode-behavior)。框架不通过工具名称或扫描插件源码猜测它是否需要 UI。
 
 ## 上游依据
 
@@ -165,4 +165,10 @@ ask-user / ask-question 这类插件也可以兼容后台执行，需遵守以�
 - [subagent 工具](https://github.com/nicobailon/pi-subagents/blob/main/docs/tool-reference.md)
 - [后台通知与配置](https://github.com/nicobailon/pi-subagents/blob/main/docs/configuration.md)
 
-这些链接指向上游当前文档；当前已验证的是 npm 发布包 0.70.1，验证范围见[集成测试](TESTING.md)。运行时使用用户实际启用的版本，因此需保有本文所用的公开接口。升级时需要重新核对协议、权限、通知、调度和终止语义，不能只更新版本号。
+这些链接指向上游当前文档；当前已验证的是 npm 发布包 0.73.1，验证范围见[集成测试](TESTING.md)。运行时使用用户实际启用的版本，因此需保有本文所用的公开接口。升级时需要重新核对协议、权限、通知、调度和终止语义，不能只更新版本号。
+
+Pi 0.99.1 的嵌套工具调用 `ctx.executeTool()` 仍经过角色的 `tool_call` 检查；嵌套调用不扩大 Worker 或 Reviewer 的权限。Reviewer 允许 `subagents_enable` 按需启用上游助手工具。跨进程桥只转发框架查询和托管 Bash；其他插件的嵌套调用由所在子会话的原生 Pi 执行。
+
+`complete_worker`、`refresh_researcher`、`approve_review` 和 `request_changes` 使用 Pi 原生 `exposure: "model-only"`：模型可以直接调用，其他工具不能通过 `ctx.executeTool()` 间接调用，避免在一个尚未返回的外层工具中结束角色或提交最终决定。原有角色、状态和证据校验继续生效。
+
+Pi CLI 新增的内置 MCP、codemode 和 tool-search 不会自动加载到 SDK 角色会话，本框架目前未额外启用这些内置扩展。已安装第三方扩展仍按既有发现机制加载；不要把升级 SDK 版本等同于启用了全部 CLI 内置功能。

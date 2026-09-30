@@ -43,6 +43,7 @@ export const REVIEWER_HELPER_TOOLS = [
   "get_worker",
   "get_result_frontier",
   "subagent",
+  "subagents_enable",
   "bg_wait",
   "contact_supervisor",
   "web_enable",
@@ -94,7 +95,7 @@ export async function subagentsExtension(options: {
           options.installation.version +
           " at " +
           options.installation.root +
-          ". Research requires the public child-extension and capability APIs (tested with 0.70.1).",
+          ". Research requires the public child-extension and capability APIs (tested with 0.73.1).",
         { cause },
       );
     }
@@ -163,7 +164,7 @@ export async function subagentsExtension(options: {
           pi.events.emit("pi-subagents:runtime-agent-register:v1", request);
           if (!request.result)
             throw new Error(
-              "The installed pi-subagents does not provide runtime Agent registration. Use a release supporting the v1 extension API (tested with 0.70.1).",
+              "The installed pi-subagents does not provide runtime Agent registration. Use a release supporting the v1 extension API (tested with 0.73.1).",
             );
           if (!request.result.ok) throw request.result.error;
           registrations.push(request.result.registration);

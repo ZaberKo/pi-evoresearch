@@ -123,6 +123,7 @@ export function roleTools(context: {
     });
     tools.push({
       name: "refresh_researcher",
+      exposure: "model-only",
       label: "Refresh Researcher",
       description:
         "Continue the research in a fresh conversation using a summary, your handoff and current unfinished Workers. Finish or stop your subagents and background tasks and receive their results first; make this your final action. The tool replaces researcher_handoff.md with `handoff`; Workers keep running. On success this conversation ends with no further reply or cleanup needed. The full previous dialogue is not carried over.",
@@ -194,6 +195,7 @@ export function roleTools(context: {
     });
     tools.push({
       name: "complete_worker",
+      exposure: "model-only",
       label: "Complete worker",
       description:
         "Close this Worker: status completed submits a measured result, status abandoned a reasoned decision not to continue. First finish subagents and background tasks and commit the implementation and evidence, using Git LFS for large files; the worktree must be clean. completed requires a committed result.json matching the successful formal runs of your final implementation; abandoned needs neither result.json nor a formal run. Pass the Markdown report as `report`; the tool writes and commits evo-<worker-id>/report.md and sends your outcome to the Researcher. Make this your final action. If it fails, repair the reported issue and retry; on success your work ends with no further reply or cleanup needed.",
@@ -239,6 +241,7 @@ export function roleTools(context: {
     ] as const) {
       tools.push({
         name,
+        exposure: "model-only",
         label:
           decision === "approved"
             ? "Approve implementation"

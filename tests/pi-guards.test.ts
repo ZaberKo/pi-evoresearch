@@ -424,3 +424,107 @@ it.each(["list_completed_workers", "get_worker", "get_result_frontier"])(
     }
   },
 );
+
+it("allows the native subagent activation tool for Reviewers", async () => {
+  const guard = roleGuard("reviewer", {} as Research, undefined);
+  expect(
+    await guard(
+      {
+        type: "tool_call",
+        toolName: "subagents_enable",
+        toolCallId: "enable",
+        input: {},
+      } as ToolCallEvent,
+      {} as ExtensionContext,
+    ),
+  ).toBeUndefined();
+});
+
+it.each(["worker", "reviewer"] as const)(
+  "%s guards also reject forbidden writes invoked through ctx.executeTool",
+  async (role) => {
+    const root = mkdtempSync(join(tmpdir(), "evo-nested-tools-"));
+    roots.push(root);
+    const agentDir = join(root, "agent");
+    mkdirSync(agentDir);
+    const fake = fauxProvider({
+      provider: "faux",
+      models: [{ id: "test", contextWindow: 32768, maxTokens: 2048 }],
+      tokensPerSecond: Infinity,
+    });
+    fake.setResponses([
+      fauxAssistantMessage([
+        fauxToolCall("bash", { command: "nested-write-probe" }),
+      ]),
+      fauxAssistantMessage("The nested write was rejected."),
+    ]);
+    const runtime = await ModelRuntime.create({
+      modelsPath: null,
+      authPath: join(agentDir, "auth.json"),
+      refreshOnCreate: false,
+    });
+    runtime.registerNativeProvider(fake.provider);
+    const worker = { worktree_path: root, status: "running" } as Worker;
+    const guard = roleGuard(role, {} as Research, worker);
+    let rejected = false;
+    let nestedEvent: ToolCallEvent | undefined;
+    const handle = await createResearchSession({
+      role,
+      cwd: root,
+      configRoot: root,
+      agentDir,
+      config: {
+        ...DEFAULT_CONFIG,
+        roles: {
+          ...DEFAULT_CONFIG.roles,
+          [role]: { model: "faux/test", thinkingLevel: "off" },
+        },
+      },
+      initialPrompt: "Probe nested tool permission checks.",
+      modelRuntime: runtime,
+      extensionFactories: [
+        (pi) => {
+          pi.on("tool_call", async (event, ctx) => {
+            if (event.toolName === "write") nestedEvent = event;
+            return guard(event, ctx);
+          });
+        },
+      ],
+      customTools: [
+        {
+          name: "bash",
+          label: "Nested probe",
+          description: "Probe nested tool calls without executing a shell",
+          parameters: createBashToolDefinition(root).parameters,
+          async execute(_id, _args, _signal, _update, ctx) {
+            const outcome = await ctx.executeTool("write", {
+              path: join(root, ".evoresearch", "forbidden.txt"),
+              content: "must not be written",
+            });
+            rejected = outcome.isError;
+            return outcome.result;
+          },
+        },
+      ],
+    });
+    try {
+      await handle.session.prompt("Run the nested write probe.");
+      expect(rejected).toBe(true);
+      expect(nestedEvent?.parentToolCallId).toBeTruthy();
+      expect(
+        handle.manager
+          .getBranch()
+          .some(
+            (entry) =>
+              entry.type === "message" &&
+              entry.message.role === "toolResult" &&
+              entry.message.nestedCalls?.calls.some(
+                (call) => call.name === "write" && call.status === "error",
+              ),
+          ),
+      ).toBe(true);
+    } finally {
+      await handle.dispose();
+    }
+  },
+);

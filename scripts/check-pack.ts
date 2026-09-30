@@ -124,7 +124,7 @@ try {
   for (const name of core) {
     if (
       manifest.dependencies?.[name] ||
-      manifest.peerDependencies?.[name] !== "*" ||
+      !manifest.peerDependencies?.[name] ||
       !manifest.peerDependenciesMeta?.[name]?.optional
     )
       throw new Error(
@@ -287,7 +287,7 @@ for (const background of [false, true]) {
   let childCalled = false, queryCalls = 0, launched = false;
   const fake = fauxProvider({provider: "pack-probe", models: [{id: "test"}], tokensPerSecond: Infinity});
   fake.setResponses(Array.from({length: 12}, () => context => {
-    if (getCurrentSystemPrompt(context.messages).includes("You investigate research questions for the Researcher")) {
+    if (getCurrentSystemPrompt(context.messages).includes("You answer one investigation question for the Researcher")) {
       childCalled = true;
       return fauxAssistantMessage(queryCalls ? "independently installed child completed" : [fauxToolCall("get_worker", {})]);
     }

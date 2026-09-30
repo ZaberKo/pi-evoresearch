@@ -117,6 +117,33 @@ function ToolCard({ tool }: { tool: ToolItem }) {
               <pre>{JSON.stringify(tool.result.details, null, 2)}</pre>
             </details>
           )}
+          {tool.result?.nestedCalls && (
+            <section
+              aria-label="Nested tool calls"
+              className="session-nested-tools"
+            >
+              <h4>Nested calls · {tool.result.nestedCalls.calls.length}</h4>
+              {tool.result.nestedCalls.calls.map((call) => (
+                <details key={call.id}>
+                  <summary>
+                    {call.name} · {call.status}
+                  </summary>
+                  {call.arguments !== undefined && (
+                    <pre>{JSON.stringify(call.arguments, null, 2)}</pre>
+                  )}
+                  {call.argumentsBytes !== undefined && (
+                    <p className="muted">
+                      Arguments omitted ({call.argumentsBytes} bytes)
+                    </p>
+                  )}
+                  {call.error && <pre>{call.error}</pre>}
+                </details>
+              ))}
+              {!tool.result.nestedCalls.complete && (
+                <p className="muted">Nested call record is incomplete.</p>
+              )}
+            </section>
+          )}
         </div>
       </details>
     </article>

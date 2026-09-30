@@ -1,4 +1,8 @@
-import { hasUsageScope, usageScopeType } from "../pi/usage.js";
+import {
+  hasUsageScope,
+  usageScopeType,
+  researchToolUsage,
+} from "../pi/usage.js";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   createServer,
@@ -32,6 +36,7 @@ import {
 import type {
   ExtensionAPI,
   ExtensionContext,
+  ExtensionToolContext,
   ModelRuntime,
   ToolCallEvent,
   ToolDefinition,
@@ -102,18 +107,24 @@ function publicModel(model: Model<Api>): Model<Api> {
 }
 
 /** Only the public context fields used by the research bridge cross the process boundary. */
-function context(value: ChildContext): ExtensionContext {
+function context(value: ChildContext): ExtensionToolContext {
   if (typeof value?.cwd !== "string" || typeof value?.sessionId !== "string")
     throw new Error("Invalid research helper context.");
   return {
     cwd: value.cwd,
     model: value.model,
     thinkingLevel: value.thinkingLevel,
+    // Only research queries and managed Bash execute on this side of the bridge.
+    // Nested calls belong to the child's Pi session, where its hooks and history live.
+    tools: [],
+    executeTool: async () => {
+      throw new Error("Nested tools must execute in the owning child session.");
+    },
     sessionManager: {
       getSessionId: () => value.sessionId,
       getSessionFile: () => value.sessionFile,
     },
-  } as ExtensionContext;
+  } as unknown as ExtensionToolContext;
 }
 function childContext(ctx: ExtensionContext): ChildContext {
   return {
@@ -609,6 +620,7 @@ export async function connectChildBridge(
   pi: ExtensionAPI,
   connection: Connection,
 ): Promise<void> {
+  researchToolUsage(pi);
   const lifetime = new AbortController();
   const manifest = (await exchange(
     connection,

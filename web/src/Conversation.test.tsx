@@ -23,6 +23,37 @@ const result = (id: string, text: string, isError = false) =>
   });
 
 describe("structured session presentation", () => {
+  it("keeps native nested call records under the parent, including omissions and errors", () => {
+    const entries = [
+      message("assistant", "assistant", {
+        content: [call("outer", "wrapper")],
+      }),
+      message("result", "toolResult", {
+        toolCallId: "outer",
+        content: [],
+        isError: false,
+        nestedCalls: {
+          complete: false,
+          calls: [
+            {
+              id: "outer/1",
+              name: "write",
+              status: "error",
+              argumentsBytes: 9000,
+              error: "Blocked",
+            },
+          ],
+        },
+      }),
+    ];
+    expect(conversationItems(entries)).toHaveLength(1);
+    const html = renderToStaticMarkup(<Conversation entries={entries} />);
+    expect(html).toContain("Nested tool calls");
+    expect(html).toContain("write");
+    expect(html).toContain("Blocked");
+    expect(html).toContain("9000");
+    expect(html).toContain("record is incomplete");
+  });
   it("preserves block order and pairs parallel calls by ID even when results arrive in reverse order", () => {
     const entries = [
       message("assistant", "assistant", {

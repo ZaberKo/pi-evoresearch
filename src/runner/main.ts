@@ -619,7 +619,14 @@ async function runRoleWithStore(
         // inbox messages first so reports cannot jump ahead of queued input.
         if (firstTurnDone)
           void handle
-            .runInScope(() => workerInbox.wakeWhenIdle(handle!.session))
+            .runInScope(() =>
+              workerInbox.wakeWhenIdle({
+                get isIdle() {
+                  return handle!.session.isIdle;
+                },
+                sendCustomMessage: handle!.sendCustomMessage,
+              }),
+            )
             .catch(failPrompt);
       }
       const roleReady = () =>

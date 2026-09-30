@@ -17,7 +17,8 @@ import {
   type MessageRenderer,
 } from "@earendil-works/pi-coding-agent";
 import { Text, type Component, type TUI } from "@earendil-works/pi-tui";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, NestedToolCalls } from "@earendil-works/pi-ai";
+import { NestedCallsView } from "./nested-calls.js";
 
 export type NativeEntry = {
   id?: string;
@@ -78,6 +79,7 @@ export class ConversationView {
   private expanded = false;
   private hideThinking = false;
   private completedTools = new Set<string>();
+  private nested = new Map<string, NestedCallsView>();
   constructor(
     private tui: TUI,
     private cwd: string,
@@ -118,36 +120,12 @@ export class ConversationView {
     let component = this.tools.get(id);
     if (!component) {
       const definition = this.sources.tool?.(name);
-      // Pi's custom-call fallback shows only the name. Add argument rendering
-      // while retaining its native result preview and expand/collapse behavior.
-      const renderer = !definition?.renderCall
-        ? ({
-            ...definition,
-            renderCall: (args, theme, context) => {
-              const lines = (JSON.stringify(args, null, 2) ?? "{}").split("\n");
-              const visible = context?.expanded ? lines : lines.slice(0, 8);
-              return new Text(
-                theme.fg("toolTitle", theme.bold(name)) +
-                  "\n" +
-                  theme.fg("toolOutput", visible.join("\n")) +
-                  (visible.length < lines.length
-                    ? theme.fg("muted", "\n… expand tools to see all arguments")
-                    : ""),
-                0,
-                0,
-              );
-            },
-          } satisfies Pick<
-            ToolDefinition,
-            "renderCall" | "renderResult" | "renderShell"
-          >)
-        : definition;
       component = new ToolExecutionComponent(
         name,
         id,
         args,
         {},
-        renderer,
+        definition ?? {},
         this.tui,
         this.cwd,
       );
@@ -210,6 +188,30 @@ export class ConversationView {
   }
   private result(message: Message, partial = false) {
     const id = String(message.toolCallId);
+    // Pi attaches the canonical nested record at message_start, after the
+    // outer tool_execution_end. Accept it even if that tool was already drawn.
+    const nested = message.nestedCalls as NestedToolCalls | undefined;
+    if (nested) {
+      const parent =
+        this.tools.get(id) ??
+        this.ensureTool(
+          id,
+          String(message.toolName ?? "Tool result"),
+          undefined,
+        );
+      const existing = this.nested.get(id);
+      if (existing) existing.record = nested;
+      else {
+        const component = new NestedCallsView(nested);
+        component.setExpanded(this.expanded);
+        this.components.splice(
+          this.components.indexOf(parent) + 1,
+          0,
+          component,
+        );
+        this.nested.set(id, component);
+      }
+    }
     if (this.completedTools.has(id)) return;
     if (!partial) this.completedTools.add(id);
     const tool = this.tools.get(id);
@@ -314,11 +316,19 @@ export class ConversationView {
     }
   }
   event(event: AgentSessionEvent) {
+    // Nested execution events have no independent transcript messages. The
+    // parent's native nestedCalls record is rendered on completion and replay.
+    if ("parentToolCallId" in event && event.parentToolCallId) return;
     if (event.type === "entry_appended") {
       // Boundary messages bypass message_end. Pi projects displayable entries;
       // metadata entries produce no messages, just as when restoring history.
       for (const message of sessionEntryToContextMessages(event.entry))
         this.append(message as unknown as Message);
+    } else if (
+      event.type === "message_start" &&
+      event.message.role === "toolResult"
+    ) {
+      this.result(event.message as unknown as Message);
     } else if (
       event.type === "message_start" &&
       event.message.role === "assistant"
@@ -384,6 +394,7 @@ export class ConversationView {
     this.components.length = 0;
     this.tools.clear();
     this.completedTools.clear();
+    this.nested.clear();
     this.streaming = undefined;
   }
 }

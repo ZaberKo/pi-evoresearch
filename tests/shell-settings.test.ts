@@ -8,6 +8,7 @@ import {
   SettingsManager,
   type ExtensionAPI,
   type ExtensionContext,
+  type ExtensionToolContext,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { shellEnvironment } from "../src/pi/shell.js";
@@ -37,7 +38,11 @@ async function context() {
     isIdle: () => false,
     hasPendingMessages: () => false,
     isProjectTrusted: () => true,
-  } as unknown as ExtensionContext;
+    tools: [],
+    executeTool: vi
+      .fn()
+      .mockRejectedValue(new Error("Unexpected nested tool call")),
+  } as unknown as ExtensionToolContext;
 }
 
 it.each([true, false])(

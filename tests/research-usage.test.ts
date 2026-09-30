@@ -82,6 +82,10 @@ it("counts compacted history and summary calls once, excludes inherited copies a
   parent.appendCustomEntry(helperSessionType, {
     file_path: helper.getSessionFile(),
   });
+  parent.appendCustomEntry("evoresearch.helper_tool_usage", {
+    tool_call_id: "helper",
+    usage: usage(0, 3, 30, 0),
+  });
   parent.appendMessage({
     role: "toolResult",
     toolCallId: "helper",

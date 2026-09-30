@@ -4,11 +4,13 @@ Population research inside [Pi](https://github.com/earendil-works/pi). A **Resea
 
 Describe the goal, research method, modification scope and evaluation procedure in `research.md`, and define the measurement schemas and optimization directions in `research_spec.json`. Follow the population in Pi's TUI or its inheritance tree in a local dashboard, inspect Agent conversations, and guide the Researcher while it works.
 
-[中文使用指南](docs/cn/USAGE.md) · [Architecture](docs/cn/ARCHITECTURE.md) · [Commands and tools](docs/cn/COMMANDS.md) · [Configuration](docs/cn/CONFIGURATION.md)
+[中文使用指南](docs/cn/USAGE.md) · [PyTorch + Docker 快速上手](examples/nas-guide.md) · [Architecture](docs/cn/ARCHITECTURE.md) · [Commands and tools](docs/cn/COMMANDS.md) · [Configuration](docs/cn/CONFIGURATION.md)
 
 ## Install
 
-Requirements: Node.js **22.19+**, pnpm, Git, and Pi with a working model. Research starts inside the Pi TUI with `/evoresearch start`; the extension uses the host Pi SDK (tested with **0.87.0**) and reuses your enabled [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) Pi plugin (tested with **0.70.1**). It does not bundle or patch that plugin.
+Requirements: Node.js **22.19+**, pnpm, Git, and Pi with a working model. Research starts inside the Pi TUI with `/evoresearch start`; the extension uses the host Pi SDK (tested with **0.99.1**) and reuses your enabled [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) Pi plugin (tested with **0.73.1**). It does not bundle or patch that plugin.
+
+Only the current Pi/plugin versions are supported; no compatibility layer is maintained for older releases.
 
 In this checkout:
 

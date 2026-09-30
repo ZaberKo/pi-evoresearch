@@ -4,7 +4,12 @@ import {
   summaryInput,
   textTokens,
 } from "./context-budget.js";
-import { hasUsageScope, usageScopeType, helperSessionType } from "./usage.js";
+import {
+  hasUsageScope,
+  usageScopeType,
+  helperSessionType,
+  researchToolUsage,
+} from "./usage.js";
 import { DEFAULT_CONFIG } from "../config/index.js";
 import {
   captureRuntimeScope,
@@ -226,6 +231,7 @@ export async function createResearchSession(
         );
       };
       const factories = [
+        researchToolUsage,
         activityExtension(activity),
         ...(options.extensionFactories ?? []),
       ];
@@ -445,6 +451,7 @@ export async function createResearchSession(
         );
 
       let compactQueue: Promise<unknown> = Promise.resolve();
+      let inputAdmission: Promise<void> = Promise.resolve();
       let disposed = false;
       let disposeWork: Promise<void> | undefined;
       const readyForInput = async () => {
@@ -456,10 +463,31 @@ export async function createResearchSession(
           await new Promise((resolve) => setTimeout(resolve, 20));
         if (disposed) throw new Error("Research session is disposed.");
       };
+      // Pi is not streaming while prompt() prepares input, compaction and plugin
+      // hooks. Serialize admission until Pi starts or queues the request, not
+      // until its model response ends, so steering remains available mid-run.
+      const admitInput = <T>(start: (admitted: () => void) => Promise<T>) => {
+        const previous = inputAdmission;
+        let admitted!: () => void;
+        inputAdmission = new Promise<void>((resolve) => {
+          admitted = resolve;
+        });
+        return inScope(async () => {
+          try {
+            await previous;
+            await readyForInput();
+            return await start(admitted);
+          } finally {
+            admitted();
+          }
+        });
+      };
       const sendCustomMessage: AgentSession["sendCustomMessage"] = (...args) =>
-        inScope(async () => {
-          await readyForInput();
-          return result.session.sendCustomMessage(...args);
+        admitInput((admitted) => {
+          const sending = result.session.sendCustomMessage(...args);
+          // sendCustomMessage synchronously starts or queues its input.
+          admitted();
+          return sending;
         });
       return {
         ...result,
@@ -469,11 +497,16 @@ export async function createResearchSession(
         loader,
         sessionRef: () => reference(manager),
         sendCustomMessage,
-        promptWhenReady: (...args) =>
-          inScope(async () => {
-            await readyForInput();
-            return result.session.prompt(...args);
-          }),
+        promptWhenReady: (text, options) =>
+          admitInput((admitted) =>
+            result.session.prompt(text, {
+              ...options,
+              preflightResult(disposition) {
+                options?.preflightResult?.(disposition);
+                admitted();
+              },
+            }),
+          ),
         abort: () =>
           inScope(async () => {
             result.session.abortCompaction();

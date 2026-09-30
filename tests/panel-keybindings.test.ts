@@ -19,6 +19,7 @@ import {
   Text,
   CURSOR_MARKER,
   visibleWidth,
+  stripTerminalSequences,
 } from "@earendil-works/pi-tui";
 // Inspect the installed Pi defaults in tests; runtime receives this manager from Pi.
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
@@ -188,7 +189,7 @@ describe("research panel keyboard routing", () => {
     await panel.refresh();
     panel.handleInput("\x1b");
     panel.handleInput("3");
-    const rendered = panel.render(120).join("\n");
+    const rendered = stripTerminalSequences(panel.render(120).join("\n"));
     expect(rendered).toContain('"thinkingLevel": "high"');
     expect(rendered).toContain('"thinkingLevel": "max"');
     expect(rendered).toContain('"reserveTokens": 32768');

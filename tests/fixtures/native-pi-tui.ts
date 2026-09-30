@@ -1,0 +1,247 @@
+/** Exercise the real Pi CLI through a PTY; no LLM requests or TUI mocks. */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { spawn } from "node-pty";
+
+const [node, cli, extension, project, trace, mode, host] =
+  process.argv.slice(2);
+assert(node && cli && extension && project && trace && mode && host);
+const tmuxSocket = `evo-ui-${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+const tmuxResult: Record<string, boolean> = {};
+let executable = node;
+let args = [cli, "--offline", "--tui-mode", mode, "-e", extension];
+const env = { ...process.env };
+if (host === "tmux") {
+  const config = join(dirname(trace), "tmux-test.conf");
+  writeFileSync(
+    config,
+    [
+      "set -g status off",
+      "set -g mouse on",
+      "set -s escape-time 10",
+      "set -s extended-keys on",
+      "set -g default-terminal tmux-256color",
+      'set -as terminal-features ",xterm-256color:RGB"',
+      "",
+    ].join("\n"),
+  );
+  const command = [executable, ...args]
+    .map((arg) => `'${arg.replaceAll("'", "'\\''")}'`)
+    .join(" ");
+  executable = "tmux";
+  args = ["-L", tmuxSocket, "-f", config, "new-session", "-s", "test", command];
+  delete env.TMUX;
+}
+
+function tmux(...args: string[]): string {
+  return execFileSync("tmux", ["-L", tmuxSocket, ...args], {
+    encoding: "utf8",
+    timeout: 2000,
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+}
+function mouseFlags(): string {
+  return tmux(
+    "display-message",
+    "-p",
+    "#{mouse_standard_flag}:#{mouse_button_flag}:#{mouse_all_flag}:#{mouse_sgr_flag}",
+  );
+}
+
+const child = spawn(executable, args, {
+  name: "xterm-256color",
+  cols: 140,
+  rows: 40,
+  cwd: project,
+  env,
+});
+let output = "";
+let exitStatus: { exitCode: number; signal?: number } | undefined;
+const exited = new Promise<void>((resolve) => {
+  child.onExit((event) => {
+    exitStatus = event;
+    resolve();
+  });
+});
+const abort = new AbortController();
+const interrupt = () => abort.abort(new Error("PTY test interrupted"));
+process.on("SIGTERM", interrupt);
+process.on("SIGINT", interrupt);
+// Retain a partial cursor query when a terminal escape sequence spans chunks.
+let queryTail = "";
+child.onData((chunk) => {
+  output += chunk;
+  const queries = queryTail + chunk;
+  for (const _ of queries.matchAll(/\x1b\[6n/g)) child.write("\x1b[1;1R");
+  queryTail = queries.slice(-3);
+});
+const ansi =
+  /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)|\x1b[ -/]*[@-~]/g;
+const screenOutput = (start = 0) => output.slice(start).replace(ansi, "");
+const send = (text: string) => child.write(text);
+function events(): unknown[] {
+  let content: string;
+  try {
+    content = readFileSync(trace!, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  return content
+    .split("\n")
+    .slice(0, -1)
+    .map((line) => JSON.parse(line));
+}
+async function wait(predicate: () => boolean): Promise<void> {
+  const deadline = performance.now() + 15_000;
+  while (!predicate()) {
+    abort.signal.throwIfAborted();
+    if (exitStatus) throw new Error(`Pi exited: ${JSON.stringify(exitStatus)}`);
+    if (performance.now() > deadline)
+      throw new Error("Timed out waiting for Pi TUI");
+    await sleep(50, undefined, { signal: abort.signal });
+  }
+}
+// Keep receiving output while Pi disambiguates consecutive Escape keys.
+const settleEscape = () => sleep(200, undefined, { signal: abort.signal });
+function signalChild(signal: NodeJS.Signals): void {
+  if (exitStatus) return;
+  try {
+    // forkpty creates a new POSIX session; terminate its foreground descendants too.
+    if (process.platform === "win32") child.kill(signal);
+    else process.kill(-child.pid, signal);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
+}
+
+try {
+  await wait(() => screenOutput().includes("USER-PLUGIN-WIDGET"));
+  send("/outside\r");
+  await wait(() => events().length === 1);
+  const originalMouse = host === "tmux" ? mouseFlags() : undefined;
+  send("/evoresearch start\r");
+  await wait(() => screenOutput().includes("[1 Agents]"));
+  await wait(() => screenOutput().includes("Researcher failed"));
+  let mark = output.length;
+  // Mouse clicks work inside our full-terminal panel in both Pi modes.
+  send("\x1b[<0;20;2M\x1b[<0;20;2m");
+  await wait(() => screenOutput(mark).includes("[2 Population]"));
+  await wait(() => screenOutput(mark).includes("Baseline"));
+  send("\r");
+  await wait(() => screenOutput(mark).includes("Baseline · Details"));
+  if (host === "tmux") {
+    tmuxResult.details = true;
+    child.resize(90, 18);
+    await wait(
+      () =>
+        tmux("display-message", "-p", "#{pane_width}x#{pane_height}") ===
+        "90x18",
+    );
+    await wait(() => {
+      const screen = tmux("capture-pane", "-p");
+      return screen.includes("Details ·") && !screen.includes("│");
+    });
+    tmuxResult.resized = true;
+    const screen = tmux("capture-pane", "-p");
+    const oldRange = screen.match(/Details \d+–\d+\/\d+/)?.[0];
+    assert(oldRange, "Missing details scroll range");
+    const detailRow = screen
+      .split("\n")
+      .findIndex((line) => line.includes("Details ·"));
+    assert(detailRow >= 0);
+    send(`\x1b[<65;5;${detailRow + 3}M`);
+    await wait(() => !tmux("capture-pane", "-p").includes(oldRange));
+    assert.equal(
+      tmux("display-message", "-p", "#{pane_in_mode}"),
+      "0",
+      "Wheel entered tmux copy mode",
+    );
+    tmuxResult.wheel = true;
+    child.resize(140, 40);
+    await wait(
+      () =>
+        tmux("display-message", "-p", "#{pane_width}x#{pane_height}") ===
+        "140x40",
+    );
+    assert(!tmux("capture-pane", "-p").includes("│"));
+  }
+  mark = output.length;
+  send("3");
+  await wait(() => screenOutput(mark).includes("[3 Settings]"));
+  await wait(() => screenOutput(mark).includes("Task limits"));
+  mark = output.length;
+  send("1");
+  await wait(() => screenOutput(mark).includes("[1 Agents]"));
+  send("\r"); // Open Researcher from the Agents tree in browse mode.
+  await wait(() => screenOutput().includes("Researcher · browse history"));
+  send("\r"); // Enter enables input without submitting.
+  await wait(() => screenOutput().includes("Researcher · input"));
+  send("TUI_INPUT_1234567");
+  await wait(() => screenOutput().includes("TUI_INPUT_1234567"));
+  mark = output.length;
+  send("\x0e"); // Toggle back to browsing without losing the draft.
+  await wait(() => screenOutput(mark).includes("Researcher · browse history"));
+  mark = output.length;
+  send("\x0e"); // Return to native editing.
+  await wait(() => screenOutput(mark).includes("Researcher · input"));
+  mark = output.length;
+  send("\x1b"); // Return to browsing, then the Agents tree, then ordinary Pi.
+  await wait(() => screenOutput(mark).includes("Researcher · browse history"));
+  await settleEscape();
+  send("\x1b");
+  await settleEscape();
+  send("\x1b");
+  await settleEscape();
+  send("/outside\r");
+  await wait(() => events().length === 2);
+  if (host === "tmux") {
+    assert.equal(mouseFlags(), originalMouse);
+    tmuxResult.mouse_restored = true;
+  }
+  send("/evoresearch stop\r");
+  await wait(() => screenOutput().includes("Research stopped;"));
+  mark = output.length;
+  send("/evoresearch view\r");
+  await wait(() => screenOutput(mark).includes("[1 Agents]"));
+  send("\r");
+  await wait(() => screenOutput(mark).includes("Stopped research · read only"));
+  send("\x0e");
+  await wait(() => screenOutput(mark).includes("This research is stopped"));
+  send("\x1b");
+  await settleEscape();
+  send("\x1b");
+  await settleEscape();
+  send("/outside\r");
+  await wait(() => events().length === 3);
+  process.stdout.write(
+    JSON.stringify({
+      events: events(),
+      population: true,
+      researcher: true,
+      tmux: tmuxResult,
+    }) + "\n",
+  );
+} catch (error) {
+  process.stderr.write(screenOutput().slice(-18_000) + "\n");
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  if (host === "tmux") {
+    try {
+      tmux("kill-server");
+    } catch {
+      /* The server may have already exited. */
+    }
+  }
+  signalChild("SIGTERM");
+  await Promise.race([exited, sleep(3000, undefined, { ref: false })]);
+  signalChild("SIGKILL");
+  await exited;
+  process.off("SIGTERM", interrupt);
+  process.off("SIGINT", interrupt);
+}

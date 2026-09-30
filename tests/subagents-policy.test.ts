@@ -175,7 +175,10 @@ async function fixture() {
           { mission: false, ...input },
           undefined,
           undefined,
-          ctx!,
+          handle.session.extensionRunner!.createToolContext(
+            "policy-probe",
+            undefined,
+          ),
         ),
       );
     },

@@ -24,6 +24,8 @@
 
 工具参数通过 Pi 的 schema 校验，业务层进一步检查身份、状态和证据。失败返回可修正的工具错误，不应把错误理解成成功接受。下面的 JSON 例子只说明接口形状；示例指标需替换为实际 spec 声明的字段。
 
+`complete_worker`、`refresh_researcher`、`approve_review`、`request_changes` 仅允许所属角色的模型直接调用（Pi `model-only`）；其他工具不能通过 `ctx.executeTool()` 间接调用它们。参数及直接调用流程不变。
+
 ## launch_worker
 
 ```json

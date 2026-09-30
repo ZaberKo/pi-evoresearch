@@ -23,7 +23,7 @@ pnpm check:pack
 | `test:browser` | 构建网页后运行 Chromium 交互、认证与重连测试                                   |
 | `check:pack`   | 隔离安装发行包、Pi 宿主和 pi-subagents，验证宿主 SDK 复用、Pi 命令与前后台助手 |
 
-针对单项修改可运行 `pnpm exec vitest run tests/result.test.ts`。真实 TUI 测试使用 Python 3，通过 PTY 启动项目依赖中的 Pi CLI，不要求全局安装 Pi；可用 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI。
+针对单项修改可运行 `pnpm exec vitest run tests/result.test.ts`。真实 TUI 测试使用 TypeScript 和开发依赖 `node-pty`，通过 PTY 启动项目依赖中的 Pi CLI，不要求全局安装 Pi；可用 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI。安装时若需要编译 `node-pty`，仍需 Python 与 C/C++ 构建工具（由开发依赖 `node-gyp` 调用）；测试脚本本身不再调用 Python。
 
 ## 按功能查找测试
 
@@ -77,7 +77,7 @@ pnpm check:pack
 
 近期回归还覆盖：check 补记与旧研究加载的并发、stop 超时继续保留项目占用、最终会话和日志收尾、Windows 命令路径、提交错误在面板刷新后仍可见、历史日志截短报错及有限极大指标值的图表渲染。它们各自覆盖构造出的失败场景，不构成任意崩溃或平台保证。
 
-TUI 导航回归覆盖发送后恢复跟随且后续手动滚动不被异步投递覆盖、调整窗口与输入模式时保留原生滚动语义、短窗口长草稿光标可见、左右方向键与数字页签、输入时保留原生编辑行为、草稿保存、换行页签的鼠标命中、regular/fullscreen 下滚轮只滚动 Agent 会话，以及其他弹窗获得焦点和退出面板时鼠标捕获的恢复。PTY 测试分别在 regular/fullscreen 模式验证启动失败可见、鼠标切页、进入/退出输入、返回主 Pi 和停止研究。`session-status.test.ts` 检查状态栏使用选中角色的数据、未知值显示及 ANSI 字符宽度；`server-http.test.ts` 检查保存的模型不随分页或 history/context 切换改变，也不读取历史水位之后的模型变更。当前原生集成环境为 Pi 0.87.0 与 pi-subagents 0.70.1。
+TUI 导航回归覆盖发送后恢复跟随且后续手动滚动不被异步投递覆盖、调整窗口与输入模式时保留原生滚动语义、短窗口长草稿光标可见、左右方向键与数字页签、输入时保留原生编辑行为、草稿保存、换行页签的鼠标命中、regular/fullscreen 下滚轮只滚动 Agent 会话，以及其他弹窗获得焦点和退出面板时鼠标捕获的恢复。PTY 测试分别在 regular/fullscreen 模式验证启动失败可见、鼠标切页、进入/退出输入、返回主 Pi 和停止研究。`session-status.test.ts` 检查状态栏使用选中角色的数据、未知值显示及 ANSI 字符宽度；`server-http.test.ts` 检查保存的模型不随分页或 history/context 切换改变，也不读取历史水位之后的模型变更。当前原生集成环境为 Pi 0.99.1 与 pi-subagents 0.73.1。
 
 ## 后台 Shell 回归
 
@@ -99,6 +99,10 @@ attach 命令回归检查未连接时 view/dashboard 报错、单项研究仍显
 
 [pi-compatibility.test.ts](../../tests/pi-compatibility.test.ts) 还分别验证三个角色的原生无 UI 会话：在启动 hook 和工具执行中直接调用对话接口，确认 `hasUI=false`、模式为 print、确认返回 false、其余输入返回 undefined，且 custom/widget 工厂不执行。这验证 SDK 的默认行为，不代表任意插件自行创建的等待逻辑都不会卡住。
 
+Pi 0.99.1 升级回归还覆盖 `ctx.executeTool()` 的嵌套写入仍经过 Worker／Reviewer 权限检查、Reviewer 可调用 `subagents_enable`，以及 prompt 准备和自动压缩期间收到人工输入时不会同时启动两个模型请求。分别见 `pi-guards.test.ts` 和 `audit-context.test.ts`。
+
 `role-scope.test.ts` 检查自有会话封装保留 Pi 原始方法与全局 console 方法，同时正确传递角色运行范围。`role-process.test.ts` 通过真实后台角色验证插件启动、异步回调、对话和退出日志进入角色日志文件，不进入会话 JSONL；输出重定向不依赖全局 console 拦截。
 
 本轮进程清理回归包括：Supervisor 存活时单独强杀 Researcher，确认失败状态、Guard 清理结果和命令退出；Worker 异常退出取消关联 Reviewer，保留 Researcher 并通过 queue 发送一次失败通知；终态 Worker 等待自己及 Reviewer 的清理后释放容量；恢复拒绝缺失或错误启动标识的清理结果并接受晚到的有效结果。Windows 模拟测试覆盖 Job 由外层持有、命令发出前完成加入、取消等待 Job 清空、查询失败及启动助手崩溃后的清理。原生 Windows 后代测试使用 detached 子进程，避免 Node 自身的父进程退出清理掩盖 Job 问题；这些原生测试仍需在 Windows 执行。
+
+[pi-tool-orchestration.test.ts](../../tests/pi-tool-orchestration.test.ts) 通过原生 SDK 验证结束类工具只允许模型直接调用，以及多层嵌套工具用量与助手会话去重；TUI／网页会话测试覆盖嵌套记录归属、截断提示和实时完成与历史重放的一致性。

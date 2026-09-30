@@ -92,7 +92,7 @@ export default function(pi){
 
  const f=fauxProvider({provider:'fixture',models:['test','switched'].map(id=>({id,reasoning:true,contextWindow:64000,maxTokens:4096})),tokensPerSecond:Infinity});
  let step=0, reviewAgain=false, evidenceReview=0;
- function respond(context){
+ async function respond(context){
   if((getCurrentSystemPrompt(context.messages)??'').includes('Summarize'))return fauxAssistantMessage('Parent implementation and its committed evidence were checked. Preserve the current assignment and all exact facts.');
   const role=(getCurrentSystemPrompt(context.messages)??'').match(/^# (Researcher|Worker|Reviewer)$/m)?.[1]?.toLowerCase();
   const db=new Database(${JSON.stringify(join(agentDir, "evoresearch/state.sqlite"))});const researchRow=db.prepare('SELECT data FROM researches ORDER BY rowid DESC LIMIT 1').get();const s=JSON.parse(researchRow.data);const sid=s.research_id;
@@ -107,6 +107,18 @@ export default function(pi){
    if(${refresh} && s.worker_launches===1 && rows.some(w=>w.status==='completed') && s.researcher_refresh_count===0)return call('refresh_researcher',{handoff:'# Saved handoff only in file'});
    if(s.worker_launches>=2)return fauxAssistantMessage('Budget reached; I will collect results.');
    if(s.worker_launches===1&&!rows.some(w=>w.status==='completed'))return fauxAssistantMessage('Waiting for the accepted Worker.');
+   // Completion is recorded before process cleanup releases the Worker slot.
+   // Keep the deterministic model from launching against that transient state.
+   if(rows.some(w=>w.status==='completed')) {
+    const cleanupDb=new Database(${JSON.stringify(join(agentDir, "evoresearch/state.sqlite"))});
+    try {
+     const deadline=Date.now()+10000;
+     while(cleanupDb.prepare('SELECT data FROM settings WHERE key LIKE ?').all('runtime:'+sid+':%').map(r=>JSON.parse(r.data)).some(r=>r.worker_id&&r.cleanup&&r.cleanup.status!=='confirmed')) {
+      if(Date.now()>deadline) throw new Error('Worker process cleanup did not finish before the next proposal');
+      await new Promise(resolve=>setTimeout(resolve,25));
+     }
+    } finally {cleanupDb.close();}
+   }
    return call('launch_worker',{parent_worker_id:rows.find(w=>w.status==='completed')?.worker_id??null,description:'Reproduce the prepared baseline result',assignment:'# Keep the fixed model\\n\\n## Proposal\\nPreserve the prepared model and execute the declared evaluation to establish reproducible evidence.'});
   }
   if(role==='reviewer'){

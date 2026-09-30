@@ -103,9 +103,11 @@ it.each(
     const store = new Store(join(agentDir, "evoresearch", "state.sqlite"));
     try {
       const { stdout } = await promisify(execFile)(
-        "python3",
+        process.execPath,
         [
-          resolve("tests/fixtures/native-pi-tui.py"),
+          "--import",
+          "tsx",
+          resolve("tests/fixtures/native-pi-tui.ts"),
           process.execPath,
           cliPath,
           resolve("extensions/evoresearch.ts"),

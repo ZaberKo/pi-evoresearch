@@ -44,6 +44,95 @@ function event(view: ConversationView, value: unknown) {
 }
 
 describe("native incremental research conversation", () => {
+  it("keeps nested events inside their parent and renders the same bounded record on replay", () => {
+    initTheme("dark", false);
+    const view = new ConversationView(tui(), "/tmp");
+    const call = fauxAssistantMessage([
+      fauxToolCall("wrapper", {}, { id: "outer" }),
+    ]);
+    const message = {
+      role: "toolResult",
+      toolCallId: "outer",
+      toolName: "wrapper",
+      content: [{ type: "text", text: "Parent output" }],
+      isError: false,
+      nestedCalls: {
+        complete: false,
+        calls: [
+          {
+            id: "outer/1",
+            name: "read",
+            arguments: { path: "model.py" },
+            status: "ok",
+          },
+          {
+            id: "outer/2",
+            name: "write",
+            argumentsBytes: 9000,
+            status: "error",
+            error: "Blocked",
+          },
+          { id: "outer/3", name: "bash", status: "unfinished" },
+        ],
+      },
+    };
+    try {
+      view.append(call as unknown as Record<string, unknown>);
+      event(view, {
+        type: "tool_execution_start",
+        toolCallId: "outer/1",
+        parentToolCallId: "outer",
+        toolName: "read",
+        args: { path: "model.py" },
+      });
+      event(view, {
+        type: "tool_execution_update",
+        toolCallId: "outer/1",
+        parentToolCallId: "outer",
+        partialResult: {
+          content: [{ type: "text", text: "unrecorded child output" }],
+        },
+      });
+      event(view, {
+        type: "tool_execution_end",
+        toolCallId: "outer/1",
+        parentToolCallId: "outer",
+        result: { content: [] },
+        isError: false,
+      });
+      expect(
+        view.components.filter(
+          (component) => component instanceof ToolExecutionComponent,
+        ),
+      ).toHaveLength(1);
+      event(view, {
+        type: "tool_execution_end",
+        toolCallId: "outer",
+        result: { content: message.content },
+        isError: false,
+      });
+      event(view, { type: "message_start", message });
+      event(view, { type: "message_end", message });
+      view.setExpanded(true);
+      const live = render(view);
+      expect(live).toContain("Nested calls · 3");
+      expect(live).toContain("read · ok");
+      expect(live).toContain("Arguments omitted (9000 bytes)");
+      expect(live).toContain("record is incomplete");
+      expect(live).not.toContain("unrecorded child output");
+      view.reset([
+        { message: call as unknown as Record<string, unknown> },
+        { message },
+      ]);
+      expect(render(view)).toBe(live);
+      // A context edit/page boundary may leave only the parent result.
+      view.reset([{ message }]);
+      expect(render(view)).toContain("Parent output");
+      expect(render(view)).toContain("Nested calls · 3");
+    } finally {
+      view.dispose();
+    }
+  });
   it.each([false, true])(
     "applies native entry visibility to live appended entries (context=%s)",
     (showHidden) => {
@@ -136,9 +225,9 @@ describe("native incremental research conversation", () => {
         });
         const text = render(view);
         expect(text).toContain("bash_job");
-        expect(text).toContain('"action": "get"');
-        expect(text).toContain('"job_id": "job-42"');
-        expect(text).toContain('"wait": 0');
+        expect(text).toContain('action="get"');
+        expect(text).toContain('job_id="job-42"');
+        expect(text).toContain("wait=0");
         event(view, {
           type: "tool_execution_end",
           toolCallId: "job-call",

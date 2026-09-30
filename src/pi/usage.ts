@@ -1,6 +1,7 @@
 import type {
   SessionManager,
   SessionEntry,
+  ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { ResearchUsage } from "../protocol/index.js";
@@ -12,6 +13,40 @@ export type UsageSession = Pick<
 
 export const usageScopeType = "evoresearch.usage_scope";
 export const helperSessionType = "evoresearch.helper_session";
+const helperToolUsageType = "evoresearch.helper_tool_usage";
+
+/** Pi folds nested tool usage into the outer result without per-call usage.
+ * Retain the exact helper aggregate to subtract when counting helper files.
+ * Observe final execution events; do not alter upstream results or Pi totals.
+ */
+export function researchToolUsage(pi: ExtensionAPI): void {
+  const roots = new Map<string, string>();
+  pi.on("tool_execution_start", (event) => {
+    roots.set(
+      event.toolCallId,
+      event.parentToolCallId
+        ? (roots.get(event.parentToolCallId) ?? event.parentToolCallId)
+        : event.toolCallId,
+    );
+  });
+  pi.on("tool_execution_end", (event) => {
+    if (event.toolName === "subagent" || event.toolName === "bg_wait") {
+      const usage = (event.result as { usage?: Usage } | undefined)?.usage;
+      if (usage)
+        pi.appendEntry(helperToolUsageType, {
+          tool_call_id: roots.get(event.toolCallId) ?? event.toolCallId,
+          usage,
+        });
+    }
+    roots.delete(event.toolCallId);
+  });
+  pi.on("agent_end", () => {
+    roots.clear();
+  });
+  pi.on("session_start", () => {
+    roots.clear();
+  });
+}
 
 /** Branches copy earlier entries. The session identity marks where new work begins. */
 export function hasUsageScope(manager: UsageSession): boolean {
@@ -55,16 +90,14 @@ export function addUsage(
   total.cache_hit_rate = prompt ? total.cache_read / prompt : null;
 }
 
-/** Like Pi's getSessionStats, count recorded usage, including compacted history.
- * Helpers are read from their own sessions: upstream tool-result usage is a
- * repeated aggregate, so it must not also be counted here.
- */
+/** Count native usage, including tools, excluding copied history and helper aggregates. */
 export function sessionUsage(
   sessionId: string,
   entries: readonly SessionEntry[],
 ) {
   const usage = emptyUsage();
   const helpers = new Set<string>();
+  const helperUsage = new Map<string, ResearchUsage>();
   let own = false;
   for (const entry of entries) {
     if (
@@ -75,6 +108,15 @@ export function sessionUsage(
     )
       own = true;
     if (!own) continue;
+    if (entry.type === "custom" && entry.customType === helperToolUsageType) {
+      const data = entry.data as {
+        tool_call_id: string;
+        usage: Usage;
+      };
+      const subtotal = helperUsage.get(data.tool_call_id) ?? emptyUsage();
+      addUsage(subtotal, data.usage);
+      helperUsage.set(data.tool_call_id, subtotal);
+    }
     if (entry.type === "custom" && entry.customType === helperSessionType) {
       const path = (entry.data as { file_path?: unknown } | undefined)
         ?.file_path;
@@ -88,6 +130,22 @@ export function sessionUsage(
       if (entry.usage) addUsage(usage, entry.usage);
     } else if (entry.type === "message" && entry.message.role === "assistant") {
       addUsage(usage, entry.message.usage);
+    } else if (
+      entry.type === "message" &&
+      entry.message.role === "toolResult"
+    ) {
+      const recorded = entry.message.usage;
+      const excluded =
+        helperUsage.get(entry.message.toolCallId) ?? emptyUsage();
+      helperUsage.delete(entry.message.toolCallId);
+      if (!recorded) continue;
+      usage.incomplete ||= excluded.incomplete;
+      addUsage(usage, {
+        input: recorded.input - excluded.input,
+        output: recorded.output - excluded.output,
+        cacheRead: recorded.cacheRead - excluded.cache_read,
+        cacheWrite: recorded.cacheWrite - excluded.cache_write,
+      });
     }
   }
   usage.incomplete = !own || usage.incomplete;

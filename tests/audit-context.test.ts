@@ -208,9 +208,11 @@ describe("independent context and role-boundary regressions", () => {
         tokensPerSecond: Infinity,
       });
       let modelCalls = 0;
+      const receivedContexts: string[] = [];
       fake.setResponses(
-        Array.from({ length: 2 }, () => () => {
+        Array.from({ length: 2 }, () => (context) => {
           modelCalls++;
+          receivedContexts.push(JSON.stringify(context));
           return fauxAssistantMessage("Received the user message");
         }),
       );
@@ -253,7 +255,7 @@ describe("independent context and role-boundary regressions", () => {
         const compact =
           mode !== "automatic preflight"
             ? handle.compactWhenIdle()
-            : handle.session.prompt("Resume the recorded session.");
+            : handle.promptWhenReady("Resume the recorded session.");
         if (mode === "manual with background helper") {
           await new Promise((resolve) => setTimeout(resolve, 30));
           expect(handle.session.isIdle).toBe(true);
@@ -290,11 +292,21 @@ describe("independent context and role-boundary regressions", () => {
         expect(modelCalls).toBe(0);
         release();
         await Promise.all([compact, delivery]);
-        expect(modelCalls).toBe(mode === "automatic preflight" ? 2 : 1);
-        const entries = handle.manager.getBranch();
-        const compactIndex = entries.findLastIndex(
-          (e) => e.type === "compaction",
+        // Steering admitted at startup may join the first request or the next
+        // one. Both are valid; it must reach the model after compaction.
+        expect(modelCalls).toBeGreaterThanOrEqual(1);
+        expect(modelCalls).toBeLessThanOrEqual(
+          mode === "automatic preflight" ? 2 : 1,
         );
+        expect(
+          receivedContexts.some((context) =>
+            context.includes("New user steer"),
+          ),
+        ).toBe(true);
+        const entries = handle.manager.getBranch();
+        // The first compaction was held above. Pi may compact again after a
+        // subsequent model response; the inbox need not come after that one.
+        const compactIndex = entries.findIndex((e) => e.type === "compaction");
         const inboxIndex = entries.findIndex(
           (e) =>
             (e.type === "custom_message" &&

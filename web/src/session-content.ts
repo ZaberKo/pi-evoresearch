@@ -1,3 +1,5 @@
+import type { NestedToolCalls } from "@earendil-works/pi-ai";
+
 type RecordValue = Record<string, unknown>;
 
 function record(value: unknown): RecordValue | undefined {
@@ -29,7 +31,12 @@ export interface ToolItem {
   name: string;
   hasCall: boolean;
   input?: unknown;
-  result?: { blocks: ContentBlock[]; isError: boolean; details?: unknown };
+  result?: {
+    blocks: ContentBlock[];
+    isError: boolean;
+    details?: unknown;
+    nestedCalls?: NestedToolCalls;
+  };
 }
 
 export function contentBlocks(content: unknown): ContentBlock[] {
@@ -129,6 +136,7 @@ export function conversationItems(entries: unknown[]): ConversationItem[] {
         blocks: contentBlocks(message.content),
         isError: message.isError === true,
         details: message.details,
+        nestedCalls: message.nestedCalls as NestedToolCalls | undefined,
       };
       const call = callId ? calls.get(callId) : undefined;
       if (call) {
