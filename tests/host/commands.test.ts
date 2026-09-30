@@ -1,4 +1,5 @@
 import { projectResearches } from "../../src/server/history-viewer.js";
+import { openDashboard, closeDashboards } from "../../src/server/dashboard.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +19,10 @@ import type { Snapshot } from "../../src/protocol/index.js";
 vi.mock("../../src/server/history-viewer.js", async (original) => ({
   ...(await original<typeof import("../../src/server/history-viewer.js")>()),
   projectResearches: vi.fn(),
+}));
+vi.mock("../../src/server/dashboard.js", () => ({
+  openDashboard: vi.fn(),
+  closeDashboards: vi.fn(),
 }));
 vi.mock("../../src/client.js", async (original) => ({
   ...(await original<typeof client>()),
@@ -71,6 +76,7 @@ const connection = {
   token: "test",
 } as client.Connection;
 beforeEach(() => {
+  vi.mocked(openDashboard).mockResolvedValue(connection);
   vi.mocked(client.attachResearch).mockResolvedValue(connection);
   vi.mocked(client.stopResearch).mockResolvedValue({
     ...connection,
@@ -321,13 +327,19 @@ it("keeps the started research selected across reload, then selects its read-onl
   await registered.handler("start", ctx);
   await events.get("session_shutdown")!({ reason: "reload" });
   host(pi);
+  vi.mocked(closeDashboards).mockClear();
   await registered.handler("stop", ctx);
+  expect(closeDashboards).toHaveBeenCalled();
   expect(client.stopResearch).toHaveBeenCalledWith(connection);
   expect(ctx.ui.notify).toHaveBeenLastCalledWith(
     expect.stringContaining("Research stopped;"),
     "info",
   );
   expect(client.loadResearch).not.toHaveBeenCalled();
+  vi.mocked(closeDashboards).mockClear();
+  await registered.handler("stop", ctx);
+  expect(closeDashboards).toHaveBeenCalledOnce();
+  expect(client.stopResearch).toHaveBeenCalledOnce();
   await registered.handler("pause", ctx);
   expect(ctx.ui.notify).toHaveBeenLastCalledWith(
     expect.stringContaining("This saved research is read only"),
@@ -375,7 +387,13 @@ it("exposes configuration as read-only and rejects reload without dispatching an
 it.each(["view", "dashboard"])(
   "requires attach before %s and never opens a picker implicitly",
   async (action) => {
-    const older = { ...fixture.research, research_id: "older", created_at: 1 };
+    const older = {
+      ...fixture.research,
+      research_id: "older",
+      created_at: 1,
+      status: "stopped" as const,
+      researcher_status: "stopped" as const,
+    };
     vi.mocked(projectResearches).mockResolvedValue([fixture.research, older]);
     vi.mocked(client.snapshot).mockResolvedValue(fixture);
     let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
@@ -411,6 +429,12 @@ it.each(["view", "dashboard"])(
     expect(exec).not.toHaveBeenCalled();
 
     await registered.handler("attach", ctx);
+    expect(ctx.ui.select).toHaveBeenCalledWith(
+      "Attach to research from this Git project",
+      expect.arrayContaining([
+        expect.stringContaining("older · Research · stopped"),
+      ]),
+    );
     expect(projectResearches).toHaveBeenCalledWith(
       client.statePath(),
       "/project",

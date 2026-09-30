@@ -93,6 +93,7 @@
   --topbar-height: 72px;
   --history-bar-height: 56px;
   --content-max-width: 1680px;
+  --flow-node-width: 264px;
   --page-gutter: var(--space-8);
 }
 

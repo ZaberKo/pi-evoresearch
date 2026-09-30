@@ -472,11 +472,9 @@ async function runRoleWithStore(
       startPrompt(
         role === "reviewer"
           ? handle.initialPrompt
-          : sessionRef
+          : sessionRef || initialContext?.source
             ? "Continue from your conversation. Check the current task and execution evidence before repeating an action whose outcome is uncertain."
-            : role === "researcher"
-              ? "Read the research task, spec and baseline evidence, then begin directing the research."
-              : "Investigate and carry out your assigned proposal within the task's rules.",
+            : handle.initialPrompt,
       );
     while (!controller.signal.aborted) {
       if (fatal) throw fatal;

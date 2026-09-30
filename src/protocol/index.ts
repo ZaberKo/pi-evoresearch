@@ -21,7 +21,7 @@ export const WORKER_STATUSES = [
   "interrupted",
 ] as const;
 export type WorkerStatus = (typeof WORKER_STATUSES)[number];
-export type ResearchStatus = "running" | "pausing" | "paused";
+export type ResearchStatus = "running" | "pausing" | "paused" | "stopped";
 export interface Objective {
   key: string;
   direction: "min" | "max";
@@ -109,6 +109,7 @@ export interface Research {
   baseline: Baseline;
   config: ResolvedConfig;
   status: ResearchStatus;
+  /** Retained across stop so explicit reload can preserve paused dispatch. */
   pause_reason: "user" | "budget" | null;
   created_at: number;
   state_version: number;

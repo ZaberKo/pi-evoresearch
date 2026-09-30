@@ -4,6 +4,7 @@ import type {
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { id as requestId } from "../util.js";
+import { usageScopeType } from "../pi/usage.js";
 
 type RecordValue = Record<string, unknown>;
 const object = (value: unknown): RecordValue =>
@@ -218,10 +219,11 @@ export class AssistantActivity {
     this.lastLeaf = leaf;
     const branch = manager.getBranch();
     let boundary = -1;
-    for (let i = 0; i < branch.length; i++)
+    for (const [i, entry] of branch.entries())
       if (
-        branch[i]!.type === "custom_message" &&
-        (branch[i] as { customType?: string }).customType === "evoresearch-task"
+        entry.type === "custom" &&
+        entry.customType === usageScopeType &&
+        object(entry.data).session_id === session
       )
         boundary = i;
     this.replaying = true;

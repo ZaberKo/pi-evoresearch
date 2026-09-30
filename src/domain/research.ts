@@ -1,8 +1,6 @@
 import type { Research } from "../protocol/index.js";
 
-/** Shutdown keeps proposal/pause state intact; the stopped Researcher marks a closed run. */
-export function isResearchStopped(
-  research: Pick<Research, "researcher_status">,
-): boolean {
-  return research.researcher_status === "stopped";
+/** Research status is authoritative; a role's status does not define its owner. */
+export function isResearchStopped(research: Pick<Research, "status">): boolean {
+  return research.status === "stopped";
 }

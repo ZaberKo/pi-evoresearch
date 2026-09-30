@@ -179,13 +179,13 @@ export function Population({
       </ul>
       <div className="tree-legend">
         <span>
-          <i className="legend-edge" /> Code inheritance
+          <i className="legend-edge" aria-hidden /> Code inheritance
         </span>
         <span>
-          <i className="legend-edge highlighted" /> Selected lineage
+          <i className="legend-edge highlighted" aria-hidden /> Selected lineage
         </span>
         <span>
-          <i className="legend-frontier" /> Pareto frontier
+          <i className="legend-frontier" aria-hidden /> Pareto frontier
         </span>
       </div>
     </section>

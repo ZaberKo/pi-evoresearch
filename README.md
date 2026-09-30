@@ -63,6 +63,8 @@ Each new Reviewer starts an independent Pi session. Its first input contains an 
 
 Interactive start automatically attaches and opens Agents. In another Pi, use `/evoresearch attach` to choose from the current Git project's researches, or `/evoresearch attach <research_id>` to connect directly. Running researches remain controllable; stopped researches open read-only. `/evoresearch stop` keeps the attachment for read-only viewing. `/evoresearch detach` clears this Pi’s attachment without stopping the research; it also closes this Pi’s local viewer for the selected stopped research. `view` and `dashboard` require an attachment and do not choose a research themselves. Press Esc from a top-level page to return to ordinary Pi; use `/evoresearch view` to reopen it.
 
+The browser server starts on demand with `/evoresearch dashboard` in the current Pi process. Stop, detach, switching attachments or quitting Pi closes its listener and browser connections; the background Supervisor has only a separate loopback control API. After stopping, run `dashboard` again to open a read-only browser server. Quitting Pi still leaves an active research running in the background.
+
 See [TUI controls](docs/cn/USAGE.md#3-使用-tui) and [chart/context semantics](docs/cn/UI.md). The Supervisor runs independently in the background, and each role has its own Pi session process. Closing a panel, browser or frontend Pi leaves the research running. Use `stop` to end it; use `attach` from a new Pi to reconnect.
 
 Useful commands:

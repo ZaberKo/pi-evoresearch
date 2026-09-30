@@ -254,7 +254,7 @@ it("uses the newly selected model and its native per-model compaction budget", a
       },
     });
   await handle.session.prompt("Earlier evidence ".repeat(300));
-  await handle.session.prompt("Recent request");
+  await handle.session.prompt("Recent request ".repeat(20));
   await handle.runInScope(() =>
     handle.session.setModel(handle.runtime.getModel("configured", "b")!),
   );
@@ -262,6 +262,9 @@ it("uses the newly selected model and its native per-model compaction budget", a
   await handle.compactWhenIdle();
   expect(f.requests.map((r) => r.model)).toEqual(["a", "a", "b"]);
   expect(f.requests.at(-1)!.reasoning).toBe("high");
+  expect(JSON.stringify(f.requests.at(-1)!.messages)).toContain(
+    "Earlier evidence",
+  );
   expect(
     handle.session.settingsManager.getCompactionReserveTokens(
       handle.session.model,

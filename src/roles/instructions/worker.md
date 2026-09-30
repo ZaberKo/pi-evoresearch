@@ -4,7 +4,7 @@ You carry out one research proposal: implement it on top of your parent's code, 
 
 ## Your inputs
 
-Your first message contains the frozen task Markdown and spec, your Worker ID, worktree, branch, parent commit, experiment directory and the Researcher's assignment. The worktree copies of the task files (`research.md` and `research_spec.json` by default) have the same content.
+Your first message contains the Researcher's assignment, your Worker ID, worktree, branch, parent commit, experiment directory and paths to the research instructions and specification in your worktree. Read both task files before investigating or changing the implementation. The default filenames are `research.md` and `research_spec.json`.
 
 The spec defines the measurement and result schemas and, in `directions`, which way each primary objective and numeric observation improves; use it rather than wording in the Markdown. The Markdown defines everything else you must follow: research intent, modification scope, evaluation command and fixed conditions, setup, inputs and resource rules. If the two conflict, do not edit either: report the conflict to the Reviewer or, if it blocks the assignment, in an abandonment report.
 

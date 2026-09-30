@@ -81,6 +81,6 @@
 
 Pi 命令注册见 [host.ts](../../src/host.ts)，面板连接见 [client.ts](../../src/client.ts)；状态变更及实际操作见 [supervisor/service.ts](../../src/supervisor/service.ts)。退出、显式加载和中断实验的边界见[存储与恢复](STORAGE.md)。
 
-当前 Pi 的 `/evoresearch stop` 完成后，会自动连接该研究的只读查看服务；`view` 和 `dashboard` 读取 SQLite 状态、已保存会话及实验记录，不启动 Agent。若由另一客户端停止研究或后台异常退出，先重新 `attach`，再运行 `view` / `dashboard` 获取有效连接。只读查看不能发送消息、pause、resume 或 compact；继续研究应使用 `start` 并选择加载旧进度。退出 Pi 时本地只读服务一起关闭，运行中的后台 Supervisor 不受影响。停止前已打开的浏览器可能断开，应使用当前连接生成的新链接。
+当前 Pi 的 `/evoresearch stop` 完成后保留只读 attachment，并关闭已打开的 Dashboard 服务和浏览器连接。`view` 仍可查看记录；再次显式执行 `dashboard` 才启动新的只读网页服务，不启动 Agent。若由另一客户端停止研究或后台异常退出，网页服务也会关闭；先重新 `attach`，再运行 `view` / `dashboard` 获取有效连接。只读查看不能发送消息、pause、resume 或 compact；继续研究应使用 `start` 并选择加载旧进度。Dashboard 服务由当前 Pi 持有，detach、切换 attachment 或退出 Pi 时关闭；运行中的后台 Supervisor 不受前台退出影响。
 
 再次 `start` 成功后，当前选中项会切换到本次启动的 Research，之后的 `view`、`dashboard` 和管理命令都作用于它。选择新建会获得新的 research_id，旧记录保留；已经打开的旧研究网页不会自动切换到新研究。

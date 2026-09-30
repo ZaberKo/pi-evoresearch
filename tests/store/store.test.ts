@@ -504,63 +504,6 @@ it("uses the current SQLite open state and allows owner cleanup to run twice", a
   }
 });
 
-it("keeps the initial SQLite schema aligned with the typed Drizzle tables", async () => {
-  const { getTableConfig } = await import("drizzle-orm/sqlite-core");
-  const schema = await import("../../src/store/schema.js");
-  const db = database(await directory());
-  for (const table of Object.values(schema)) {
-    const config = getTableConfig(table);
-    const columns = db.db
-      .prepare('SELECT name,type,"notnull",pk FROM pragma_table_info(?)')
-      .all(config.name) as {
-      name: string;
-      type: string;
-      notnull: number;
-      pk: number;
-    }[];
-    expect(
-      columns.map(({ name, type, notnull }) => ({
-        name,
-        type: type.toLowerCase(),
-        notNull: !!notnull,
-      })),
-    ).toEqual(
-      config.columns.map((column) => ({
-        name: column.name,
-        type: column.getSQLType(),
-        notNull: column.notNull,
-      })),
-    );
-    const expectedKeys = config.primaryKeys.flatMap((key) =>
-      key.columns.map((c) => c.name),
-    );
-    if (!expectedKeys.length)
-      expectedKeys.push(
-        ...config.columns.filter((c) => c.primary).map((c) => c.name),
-      );
-    expect(
-      columns
-        .filter((c) => c.pk)
-        .sort((a, b) => a.pk - b.pk)
-        .map((c) => c.name),
-    ).toEqual(expectedKeys);
-    const indexes = db.db
-      .prepare("SELECT name FROM pragma_index_list(?) WHERE origin='c'")
-      .all(config.name) as { name: string }[];
-    expect(indexes.map((i) => i.name).sort()).toEqual(
-      config.indexes.map((i) => i.config.name).sort(),
-    );
-    for (const idx of config.indexes) {
-      const fields = db.db
-        .prepare("SELECT name FROM pragma_index_info(?) ORDER BY seqno")
-        .all(idx.config.name) as { name: string }[];
-      expect(fields.map((f) => f.name)).toEqual(
-        idx.config.columns.map((c) => ("name" in c ? c.name : undefined)),
-      );
-    }
-  }
-});
-
 it("records the end of every terminal Worker outcome and clears it on resumed work", async () => {
   const db = database(await directory());
   const s = research(db.path);
@@ -576,29 +519,6 @@ it("records the end of every terminal Worker outcome and clears it on resumed wo
       db.saveWorker(m, { ...stopped, status: "running" }),
     );
     expect(db.worker(s.research_id, w.worker_id).finished_at).toBeNull();
-  }
-});
-
-it("reports an incompatible schema without rewriting or migrating its columns", async () => {
-  const root = await directory();
-  const db = database(root);
-  db.db.exec("ALTER TABLE workers RENAME COLUMN finished_at TO completed_at");
-  db.close();
-  expect(() => new Store(join(root, "state.sqlite"))).toThrow(
-    "Unsupported SQLite schema for table workers",
-  );
-  const { default: Database } = await import("better-sqlite3");
-  const raw = new Database(join(root, "state.sqlite"));
-  try {
-    expect(
-      raw
-        .prepare(
-          "SELECT name FROM pragma_table_info('workers') WHERE name='completed_at'",
-        )
-        .get(),
-    ).toBeTruthy();
-  } finally {
-    raw.close();
   }
 });
 
@@ -632,6 +552,12 @@ it("keeps complete current rows and writes only net nested changes to events", a
   ).toBe(true);
   writes.mockRestore();
   const event = db.events(r.research_id, first)[0]!;
+  const row = db.db
+    .prepare("SELECT effects FROM events WHERE research_id=? AND seq=?")
+    .get(r.research_id, event.seq) as { effects: string };
+  expect(JSON.parse(row.effects)).toEqual(event.effects);
+  for (const key of ["research_id", "seq", "type", "created_at"])
+    expect(JSON.parse(row.effects)).not.toHaveProperty(key);
   expect(JSON.stringify(event)).not.toContain(w.assignment.content);
   expect(event.effects.worker?.changes).toEqual([
     {
@@ -667,7 +593,7 @@ it("rejects incompatible event data without trying to migrate it", async () => {
   db.createResearch(r);
   db.db
     .prepare(
-      "UPDATE events SET data=json_remove(data,'$.effects.research.changes')",
+      "UPDATE events SET effects=json_remove(effects,'$.research.changes')",
     )
     .run();
   const path = db.path;

@@ -18,6 +18,36 @@ import {
 
 afterEach(() => vi.restoreAllMocks());
 
+it.each([null, "user", "budget"] as const)(
+  "records stopped directly and restores dispatch from pause reason %s on explicit startup",
+  async (reason) => {
+    const ready = deferred<void>();
+    const f = await supervisorFixture({ onReady: () => ready.resolve() });
+    f.internal.schedule = async () => {};
+    f.store.mutate(f.s.research_id, "saved_stopped", (m) => {
+      m.research.status = "stopped";
+      m.research.researcher_status = "stopped";
+      m.research.pause_reason = reason;
+    });
+    const running = f.run();
+    await ready.promise;
+    expect(f.store.getResearch(f.s.research_id).status).toBe(
+      reason === null ? "running" : "paused",
+    );
+    f.supervisor.stop(100, "user_stop");
+    await running;
+    const research = f.store.getResearch(f.s.research_id);
+    expect(research.status).toBe("stopped");
+    expect(research.pause_reason).toBe(reason);
+    const run = f.store.setting<SupervisorRun>(
+      supervisorRunKey(research.research_id, research.instance_id!),
+    );
+    expect(run?.exit?.reason).toBe("user_stop");
+    expect(run).not.toHaveProperty("state");
+    expect(run).not.toHaveProperty("instance_id");
+  },
+);
+
 it("reports an absent owner as stopped", async () => {
   expect(
     await researchOwnerState({
@@ -248,8 +278,8 @@ it.each(["role", "guard"] as const)(
     expect(
       f.store.setting<SupervisorRun>(
         supervisorRunKey(f.s.research_id, current.instance_id!),
-      )?.state,
-    ).toBe("running");
+      )?.exit,
+    ).toBeUndefined();
     await expect(
       new Supervisor(f.store, f.s.research_id).run(),
     ).rejects.toThrow("already owned");

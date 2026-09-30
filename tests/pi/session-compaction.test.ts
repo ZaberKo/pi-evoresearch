@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { reference } from "../../src/pi/context.js";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createResearchSession } from "../support/research-session.js";
 import {
   contextConfig as config,
@@ -138,7 +139,7 @@ it("a failing Researcher summary cancels compact without falling back to generic
   }
 });
 
-it("lets native automatic compact handle an oversized initial context", async () => {
+it("lets native automatic compact handle oversized recorded context", async () => {
   const root = directory(),
     agentDir = join(root, "agent");
   mkdirSync(agentDir);
@@ -158,6 +159,13 @@ it("lets native automatic compact handle an oversized initial context", async ()
   fake.setResponses([fauxAssistantMessage("Research continues")]);
   const runtime = await createContextRuntime(agentDir, fake.provider);
   const initialPrompt = "Earlier research evidence. ".repeat(4000);
+  const recorded = SessionManager.create(root, join(root, "sessions"));
+  recorded.appendMessage({
+    role: "user",
+    content: initialPrompt,
+    timestamp: Date.now(),
+  });
+  recorded.appendMessage(fauxAssistantMessage("Recorded earlier conclusions"));
   const summaries: string[] = [];
   const handle = await createResearchSession({
     role: "researcher",
@@ -166,6 +174,7 @@ it("lets native automatic compact handle an oversized initial context", async ()
     agentDir,
     config,
     initialPrompt,
+    sessionRef: reference(recorded),
     modelRuntime: runtime,
     factsPrompt: "Frozen task and current experiment facts",
     summarize: async (request) => {

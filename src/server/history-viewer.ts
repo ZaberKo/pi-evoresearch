@@ -7,6 +7,7 @@ import type { Connection } from "../client.js";
 import { existsSync } from "node:fs";
 import { projectIdentity } from "../supervisor/project.js";
 import { researchTask } from "../task/index.js";
+import { reconcileStoppedResearch } from "../supervisor/lifecycle.js";
 
 export async function projectResearches(
   dbPath: string,
@@ -21,11 +22,14 @@ export async function projectResearches(
       .researches()
       .sort((a, b) => b.created_at - a.created_at)) {
       try {
-        if ((await projectIdentity(researchTask(research).repo)) === project)
-          matches.push(research);
+        if ((await projectIdentity(researchTask(research).repo)) !== project)
+          continue;
       } catch {
         /* An unrelated project's repository may no longer exist. */
+        continue;
       }
+      await reconcileStoppedResearch(store, research.research_id);
+      matches.push(store.getResearch(research.research_id));
     }
     return matches;
   } finally {
@@ -58,14 +62,11 @@ export async function openHistoryViewer(
         const service = new ResearchService(store, researchId);
         const options = {
           readOnly: true,
-          onReleaseViewer: () => closeHistoryViewer(dbPath, researchId),
+          ip: "127.0.0.1",
+          port: 0,
+          apiOnly: true,
         };
-        const server = await startServer(store, service, options).catch(
-          (error: NodeJS.ErrnoException) => {
-            if (error.code !== "EADDRINUSE") throw error;
-            return startServer(store, service, { ...options, port: 0 });
-          },
-        );
+        const server = await startServer(store, service, options);
         return {
           connection: {
             research,

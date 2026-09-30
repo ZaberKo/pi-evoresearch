@@ -53,11 +53,7 @@
   font-variant-numeric: tabular-nums;
 }
 .population-canvas {
-  height: clamp(
-    460px,
-    calc(100vh - 304px - var(--history-bar-height)),
-    760px
-  );
+  height: clamp(460px, calc(100vh - 304px - var(--history-bar-height)), 760px);
 }
 
 .tree-legend {
@@ -79,7 +75,7 @@
   display: inline-block;
   width: 22px;
   height: 2px;
-  background: var(--xy-edge-stroke);
+  background: var(--color-border-strong);
   border-radius: 2px;
 }
 .legend-edge.highlighted {
@@ -91,7 +87,8 @@
   height: 10px;
   border: 1.5px solid var(--chart-primary);
   border-radius: 3px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--chart-primary) 20%, transparent);
+  box-shadow: 0 0 0 2px
+    color-mix(in srgb, var(--chart-primary) 20%, transparent);
 }
 
 /* Candidate node --------------------------------------------------------- */
@@ -99,7 +96,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  width: 248px;
+  width: var(--flow-node-width);
   min-height: 124px;
   padding: 12px 14px;
   background: var(--color-surface-raised);
@@ -115,7 +112,11 @@
   border-color: var(--color-accent-border);
 }
 .candidate.frontier {
-  border-color: color-mix(in srgb, var(--chart-primary) 45%, var(--color-border-strong));
+  border-color: color-mix(
+    in srgb,
+    var(--chart-primary) 45%,
+    var(--color-border-strong)
+  );
 }
 .candidate.baseline {
   background: linear-gradient(

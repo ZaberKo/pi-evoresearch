@@ -278,7 +278,6 @@ export async function prepareReviewerBackground(options: {
 /** A child Worker retains its parent history on disk, with only summary and task in context. */
 export async function initializeWorkerContext(options: {
   manager: SessionManager;
-  initialPrompt: string;
   summarize: Summarize;
   summaryTokens: number;
   facts?: FactsSource;
@@ -300,14 +299,9 @@ export async function initializeWorkerContext(options: {
     options.summarize,
     await factsText(options.facts),
   );
-  const taskId = manager.appendCustomMessageEntry(
-    "evoresearch-task",
-    options.initialPrompt,
-    true,
-  );
   manager.appendCompaction(
     summary,
-    taskId,
+    null,
     Math.ceil(conversation.length / 4),
     { role: "worker", purpose: "initial-inheritance" },
     true,

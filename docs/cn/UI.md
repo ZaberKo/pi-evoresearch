@@ -34,6 +34,8 @@ Dashboard 侧栏依次为 **Agents → Population → Results → Activity → S
 
 Agents 使用与 Population 相同的 React Flow 画板，支持缩放、平移和缩略图。默认显示当前委派：Researcher → 未结束的 Worker → 正在审查的 Reviewer；Worker 同层排列，不按代码继承关系嵌套。勾选 **Show saved Agents** 可加入已结束的 Worker 和审查节点。节点结构变化时重新适配画板视野，普通状态或消息更新不重置视野。
 
+宽且足够高的桌面窗口中，Agents 的统计卡片采用紧凑排版，画板使用剩余高度，默认收起研究说明时无需滚动即可看到整个画板；较小窗口或展开研究说明时允许页面滚动。Agents 与 Population 的节点宽度一致，首次适配及“适配全部”均不超过 1 倍缩放，用户仍可手动放大。Population 图例中的普通线表示代码继承，强调线表示选中节点的祖先路径。
+
 点击节点在侧边打开会话，默认查看 **Context**，可切换 **Full History** 并分页。前者是 Pi 压缩后保留的消息，后者包含压缩前的原生会话记录；都不代表逐次 API 请求的完整输入。只有 Researcher 提供输入，通过 `/compact [说明]` 调用压缩；停止、历史查询、断线等只读条件下输入和发送控件置灰，草稿保留。Worker、Reviewer 只读；Reviewer 可按审查轮次切换会话，并展开相应反馈。每次真正开始的 `request_review()` 对应一轮；复用同一 Reviewer 也会新建一轮，轮询结果不增加轮次。侧边栏标题显示真正的 Reviewer ID；审查信息区提供关联 Worker 的会话入口、被审查的 commit，以及完成后的批准或要求修改结论。轮次选择器只列轮次与时间，反馈独立折叠；切换轮次后重新收起，避免误认上一轮反馈。打开默认节点时显示最新一轮。复用 Reviewer 保留之前的上下文，继续使用所有角色共用的最近消息分页，不按审查轮次另作折叠；查看历史轮次时，内容截止到该轮保存的会话位置，不显示后续轮次。
 
 Population 详情保留 Metrics、Assignment、Report、Result、Runs；不再放 Diff、Review、Session 页签。**View Worker conversation** 跳到 Agents 打开该 Worker，**View Reviewer history** 打开其审查记录；即使 Worker 已结束，也会把所选历史分支临时加入画板。关闭会话后恢复当前委派显示。代码继承关系只在 Population 的演化树展示。
@@ -128,7 +130,7 @@ TUI 与 Dashboard 都可查看 Researcher、Worker 和每次 Reviewer 的历史�
 
 Dashboard 对话顶部同样显示模型名、`think:<等级>`、上下文用量/容量及百分比，配有用量条和高占用颜色提示。数据来自所选会话在该历史时刻保存的原生状态；并非宿主 Pi 的状态。
 
-Dashboard 按原生消息类型展示：正文使用 Markdown，思考单独折叠，通知和压缩摘要保留各自标签。工具调用独立成卡片，标题展示工具名、关键参数和返回状态；展开后查看完整 JSON 输入、原样输出、图片附件及可用的结构化结果。调用与结果按 `toolCallId` 配对，不再把工具参数塞进 assistant 正文，也不重复展示结果。`Returned` 只表示工具调用返回，例如 `background_bash` 返回时实验仍可能运行；缺少结果时标为 `No recorded result`，不据此推断正在运行。分页边界或压缩后只剩结果时仍显示独立结果卡片，加载到对应调用后自动合并。网页状态更新保留展开状态。
+Dashboard 按原生消息类型展示：user 正文按原文显示，保留换行、缩进、Markdown 标记和 XML 文本，不作 Markdown 渲染；首次任务也直接显示为 User，不另加 `evoresearch-task` 卡片。assistant 正文使用 Markdown，思考单独折叠，通知和压缩摘要保留各自标签。工具调用独立成卡片，标题展示工具名、关键参数和返回状态；展开后查看完整 JSON 输入、原样输出、图片附件及可用的结构化结果。调用与结果按 `toolCallId` 配对，不再把工具参数塞进 assistant 正文，也不重复展示结果。`Returned` 只表示工具调用返回，例如 `background_bash` 返回时实验仍可能运行；缺少结果时标为 `No recorded result`，不据此推断正在运行。分页边界或压缩后只剩结果时仍显示独立结果卡片，加载到对应调用后自动合并。网页状态更新保留展开状态。
 
 TUI 和 Dashboard 将 Pi 的 `nestedCalls` 记录展示在父工具下面；TUI 不把没有独立历史消息的嵌套执行事件创建成独立工具卡片。父工具结果到达后显示与重开历史一致的调用名称、状态、参数及错误。记录被 Pi 截断、参数省略或调用尚未结束时如实标注，不补造未保存的子调用输出。
 
@@ -148,7 +150,7 @@ Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型
 
 生产页面使用 React、TypeScript、React Flow 和 SVG 图表，树位置由项目代码计算。Vite 只用于开发和构建。
 
-网页颜色只来自 [tokens.css](../../web/src/theme/tokens.css) 的 CSS 变量，分两层：`--palette-*` 原始色板只在该文件内使用；组件、React Flow 的 `--xy-*` 变量和 SVG 图表只引用 `--color-*`、`--chart-*` 等语义变量，SVG 颜色通过 class 设置而非属性。默认深色，侧栏可切换浅色，选择保存在浏览器 localStorage。换色时改色板或 `[data-theme]` 下的语义映射；新增主题只需新增一组语义映射并登记到 [theme.ts](../../web/src/theme/theme.ts)。发行包带预构建页面，Supervisor 的本地 HTTP 服务同时提供页面、API 和 SSE，`/evoresearch dashboard` 无需启动 Vite。
+网页颜色只来自 [tokens.css](../../web/src/theme/tokens.css) 的 CSS 变量，分两层：`--palette-*` 原始色板只在该文件内使用；组件、React Flow 的 `--xy-*` 变量和 SVG 图表只引用 `--color-*`、`--chart-*` 等语义变量，SVG 颜色通过 class 设置而非属性。默认深色，侧栏可切换浅色，选择保存在浏览器 localStorage。换色时改色板或 `[data-theme]` 下的语义映射；新增主题只需新增一组语义映射并登记到 [theme.ts](../../web/src/theme/theme.ts)。发行包带预构建页面，`/evoresearch dashboard` 在当前 Pi 中按需启动网页服务，无需启动 Vite。运行中的 API 和 SSE 转发到 Supervisor 的随机回环控制端口；Supervisor 不提供网页。stop、detach、切换 attachment 或退出 Pi 时网页服务关闭；stop 后再次执行 `dashboard` 可打开只读网页。
 
 服务默认监听 `127.0.0.1:40233`，可通过 `dashboard_ip`、`dashboard_port` 设置；检查 Host 和浏览器 Origin，监听所有网卡时也只接受本机 IP 对应的 Host。认证 token 位于打开链接的 URL fragment，前端交换 cookie 后清除 fragment。控制操作检查权限和研究身份，API 不提供任意文件路径读取，Worker 凭证不会随网页状态发送。token 是访问凭据，并非一次性链接，不要公开分享。
 

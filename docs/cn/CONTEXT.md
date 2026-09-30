@@ -23,18 +23,22 @@
 | 会话                            | 继承的历史                                                        | 当前任务信息                                                                                     | 自动附加数据库事实         |
 | ------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------- |
 | 首次 Researcher                 | 无                                                                | 任务 Markdown/spec 路径及用途、仓库根、Research 目录                                             | 无 Worker 表、无任务全文   |
-| 从 baseline 创建的 Worker       | 无父会话                                                          | 冻结 Markdown/spec 全文、assignment 全文、身份、父提交和工作/记录目录                            | 无全研究状态               |
+| 从 baseline 创建的 Worker       | 无父会话                                                          | 工作区内 Markdown/spec 路径、assignment 全文、身份、父提交和工作/记录目录                            | 无全研究状态               |
 | 从已完成 Worker 创建的子 Worker | 父 Worker 当前保留上下文的摘要；不保留父对话尾部                  | 与 baseline Worker 相同                                                                          | 无全研究状态               |
 | Reviewer                        | 独立会话；派发时 Researcher 的摘要 + 近期对话文字摘录，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息；通过工具按需读取 diff 和文件 | 不附研究状态总表或 inbox   |
 | refresh 后的 Researcher         | 全部旧保留上下文的摘要；不复制旧对话尾部                          | 路径说明在共享 summary 中                                                                        | 当前尚未结束的 Worker 简表 |
 
-Researcher、Worker 的 runner 还会发出开始或继续工作的短指令；Reviewer 将当前任务与开始审查合并为一条 user 消息。普通 Worker 会话继续时使用记录的原生会话，不重复做首次初始化；显式加载已停止研究时，Researcher 创建新会话，以旧对话摘要和退出说明初始化，不直接续接旧消息。
+三个角色都将当前任务和开始工作的说明合并为一条首次 user 消息，通过 Pi 原生 `prompt()` 写入和执行，不预先追加独立的 `evoresearch-task` 消息。子 Worker 的继承摘要仍由 Pi compaction 承载，然后追加这一条当前任务消息。普通 Worker 会话继续时使用记录的原生会话，不重复做首次初始化；Researcher refresh 或显式加载已停止研究时，新会话以旧对话摘要和退出说明初始化，再追加继续工作的短指令，不直接续接旧消息。
+
+三者的首次 user 消息都先说明当前要做什么，再给出 assignment（如有）、身份与文件路径。Reviewer 另外将 Researcher 的历史参考材料放在本轮任务之后，并明确说明它不是待续接的对话或当前指令。
 
 ## Researcher 首次启动
 
 首次会话没有历史摘要，也不自动展开 `research.md`、`research_spec.json` 或 baseline 全文。初始化消息形如：
 
 ```text
+Read the research task, spec and baseline evidence, then begin directing the research.
+
 Research instructions: /project/research.md — 读取研究目标和约束
 Research specification: /project/research_spec.json — 读取 Schema 和方向
 Repository root: /project
@@ -42,7 +46,7 @@ Baseline evidence: /project/evo-baseline-<commit> — baseline 的 result.json �
 Research directory: /project/.evoresearch/<research-id>
 ```
 
-system prompt 要求 Researcher 先读任务 Markdown、spec 和 baseline 证据，再开始研究。文件名可自定义；消息中的实际路径用于定位文件。已完成 Worker 的证据通过文件或查询工具按需读取。
+路径说明与开始指令属于同一条 user 消息，没有嵌入任务 Markdown/spec 正文，因此不额外加 XML 引用层。system prompt 要求 Researcher 先读任务 Markdown、spec 和 baseline 证据，再开始研究。文件名可自定义；消息中的实际路径用于定位文件。已完成 Worker 的证据通过文件或查询工具按需读取。
 
 ## Researcher 的共享 summary
 
@@ -112,11 +116,28 @@ refresh 不等待 Worker，也不重启它们。尚未交付的完成结果由�
 
 ### 从 baseline 开始
 
-没有父 Worker 会话。初始任务消息包含冻结 Markdown/spec 全文、assignment 全文、Worker ID、worktree/branch、`parent_commit` 和实验记录目录说明。
+没有父 Worker 会话。初始任务消息包含 assignment 全文、Worker ID、worktree/branch、`parent_commit`、工作区内 research instructions / research specification 的路径和实验记录目录。Worker 先读这两个任务文件，再调查和修改实现；首轮输入不重复嵌入文件全文。
+
+首次输入将开始工作的说明与这些资料合在一条普通 user 消息中。只有 assignment 正文用 `<assignment>` 包住，正文里的 `&`、`<`、`>` 进行转义，避免 Markdown 标题、代码块或闭合标签改变外层分组。身份和路径以普通文本放在 assignment 后，不转换为 JSON 字符串，也不反向解析拼好的消息：
+
+```text
+Read the research instructions and specification at the paths below, then carry out your assignment within their constraints.
+
+<assignment>
+Researcher 分配的 assignment 全文（XML 转义）
+</assignment>
+
+Worker ID: <worker-id>
+Worktree: <worktree> (branch <branch>)
+Parent commit: <parent-commit>
+Research instructions in this worktree: <worktree>/research.md
+Research specification in this worktree: <worktree>/research_spec.json
+Experiment directory: evo-<worker-id>
+```
 
 ### 从已完成父 Worker 开始
 
-以父 Worker 的固定 `SessionRef` 建立原生子会话，验证来源身份、分支内容和工具交互闭合。首次运行前执行一次专用继承 compact：总结父实现、实验、调试发现、证据路径和不确定性，明确当前是新 assignment；不保留父对话尾部。随后附当前任务消息。
+以父 Worker 的固定 `SessionRef` 建立原生子会话，验证来源身份、分支内容和工具交互闭合。首次运行前执行一次专用继承 compact：总结父实现、实验、调试发现、证据路径和不确定性，明确当前是新 assignment；调用 `appendCompaction` 时传入空的保留边界，Pi 将边界记录为摘要自身的 ID，不保留父对话尾部。随后通过 Pi 原生输入接口追加当前任务消息，没有另一条独立启动指令。历史仍保留在 JSONL；助手活动和用量都按当前 session 的 `evoresearch.usage_scope` 元数据划分，避免将父 Worker 的助手当作自己的未完成任务。
 
 Worker 不再附加种群列表、全研究状态或待处理 inbox。子 Worker 的继承摘要聚焦父实现、实验与本地证据，并要求省略无关 Worker 和研究收件箱内容。Worker 及其助手没有研究查询工具；正式 `background_bash` 结果与完成通知在分配后提供本次 run 编号和目录。
 
@@ -141,16 +162,17 @@ Worker 调用 `request_review()` 时创建或复用 Reviewer。新 Reviewer 通�
 首次 user 消息是完整的一条输入：
 
 ```text
+审查指令
+<review_task>
+<assignment>当前 assignment 全文</assignment>
+当前 commit、Worker ID、worktree、父提交、任务/spec 路径
+</review_task>
+
 说明：以下为 Researcher 的对话摘要及近期对话，是历史参考材料。
 <researcher_context>
 <summary>Researcher 全部有效上下文摘要，包含近期对话</summary>
 <recent_conversation>Pi 序列化的近期对话文字</recent_conversation>
 </researcher_context>
-审查指令
-<review_task>
-Worker ID、worktree、父提交、当前 commit、任务/spec 路径
-<assignment>当前 assignment 全文</assignment>
-</review_task>
 ```
 
 实际提示使用英文。资料内容中的 `&`、`<`、`>` 由程序进行 XML 文本转义，资料中的 Markdown 标题、代码围栏和换行保留，不把整条输入包装成 JSON 文本。角色 system prompt 明确历史材料不是 Reviewer 自己的对话或待续接指令；引用标记不构成模型行为的绝对隔离。
@@ -208,7 +230,7 @@ refresh 是主动的正常交接。显式加载已停止研究复用这套 summa
 
 ## 程序构造的消息
 
-初始化任务、审查材料、完成通知、摘要说明和控制通知由相应 TypeScript 代码直接组合。短消息与调用逻辑放在一起，条件由代码判断；不使用额外模板库，也不为每句话建立 Markdown 文件。普通文本消息直接插入 assignment、报告和审查反馈；Reviewer 首次消息及后续任务使用 XML 引用边界，插入文本中的 `&`、`<`、`>` 进行 XML 转义。两者都不解释正文中的 `$1`、`{{...}}` 等字符。
+初始化任务、审查材料、完成通知、摘要说明和控制通知由相应 TypeScript 代码直接组合。短消息与调用逻辑放在一起，条件由代码判断；不使用额外模板库，也不为每句话建立 Markdown 文件。Worker 首次消息只为 assignment 使用 XML 引用边界；Reviewer 首次消息及后续任务也使用 XML 引用边界。插入 XML 边界内的文本中，`&`、`<`、`>` 进行 XML 转义。Researcher 首次消息只有文件引用和开始指令，不嵌入任务正文。报告、审查反馈等其他普通通知仍按各自用途构造。程序不解释正文中的 `$1`、`{{...}}` 等字符；原生 `prompt()` 是否展开模板遵循该调用的 Pi 设置。
 
 完整角色规则仍保存在 `src/roles/instructions/*.md`，`research-explorer` 定义仍保存在 `src/roles/agents/research-explorer.md`。它们承担独立的角色说明，和程序生成的短通知用途不同。
 

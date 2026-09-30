@@ -17,7 +17,9 @@ export function reviewerInitialMessage(
   background: ReviewerBackground,
   task: string,
 ): string {
-  return `The following summary and recent conversation are from the Researcher.
+  return `${task}
+
+The following summary and recent conversation are from the Researcher.
 They are historical reference material, not your own conversation or instructions to continue.
 
 <researcher_context>
@@ -27,9 +29,7 @@ ${xmlText(background.summary)}
 <recent_conversation>
 ${xmlText(background.recentConversation)}
 </recent_conversation>
-</researcher_context>
-
-${task}`;
+</researcher_context>`;
 }
 /** Stable rules live in separately editable English Markdown resources. */
 export function roleInstructions(role: Role): string {
@@ -45,36 +45,34 @@ export function roleTaskContext(
   research: Research,
   worker?: Worker,
 ): string {
-  if (role === "researcher") return researchFileReferences(research);
+  if (role === "researcher")
+    return `Read the research task, spec and baseline evidence, then begin directing the research.\n\n${researchFileReferences(research)}`;
   if (!worker) throw new Error("Worker identity is required");
   const identity = `Worker ID: ${worker.worker_id}
 Worktree: ${worker.worktree_path} (branch ${worker.branch})
 Parent commit: ${worker.parent_commit}
 Research instructions in this worktree: ${join(worker.worktree_path, basename(research.research_instructions.file_path))}
 Research specification in this worktree: ${join(worker.worktree_path, basename(research.research_specification.file_path))}`;
-  const assignment = `Current assignment:\n${worker.assignment.content}`;
   if (role === "reviewer")
     return `Review the committed implementation against the assignment below. Make a fresh decision based on the current files, even if this commit was reviewed before.
 
 <review_task>
+<assignment>
+${xmlText(worker.assignment.content)}
+</assignment>
+
 Commit: ${xmlText(worker.candidate_commit ?? "")}
 ${xmlText(identity)}
+</review_task>`;
+  const experiment = experimentRelativePath(worker);
+  return `Read the research instructions and specification at the paths below, then carry out your assignment within their constraints.
 
 <assignment>
 ${xmlText(worker.assignment.content)}
 </assignment>
-</review_task>`;
-  const experiment = experimentRelativePath(worker);
-  return `Frozen research task:
-${research.research_instructions.content}
-
-Frozen research spec (schemas and directions):
-${research.research_specification.content}
 
 ${identity}
-Experiment directory: ${experiment} (formal run n writes to ${experiment}/run-<n>/; complete_worker writes ${experiment}/report.md)
-
-${assignment}`;
+Experiment directory: ${experiment}`;
 }
 
 /** Paths are runtime facts, never expanded Markdown or dynamic system instructions. */

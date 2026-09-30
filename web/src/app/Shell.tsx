@@ -138,7 +138,7 @@ export function Topbar({
   const stopped = isResearchStopped(research);
   const failed = research.researcher_status === "failed";
   const running = research.status === "running";
-  const status = stopped ? "stopped" : research.status;
+  const status = research.status;
   return (
     <header className="topbar">
       <div>

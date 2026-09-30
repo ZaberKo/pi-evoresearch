@@ -334,11 +334,12 @@ describe("client control boundaries", () => {
     expect(f.db.getResearch(f.s.research_id).limits.max_proposals).toBe(10);
     expect(f.db.getResearch(f.s.research_id).worker_launches).toBe(1);
     expect(f.db.getResearch(f.s.research_id).status).toBe("running");
-    expect(
-      f.db.setting<{ raw: string; hash: string }>(
-        "budget_source:" + f.s.research_id + ":" + accepted.commit_seq,
-      ),
-    ).toMatchObject({ raw: revised, hash: hash(revised) });
+    const budgetSource = f.db.setting<{ raw: string; hash: string }>(
+      "budget_source:" + f.s.research_id + ":" + accepted.commit_seq,
+    );
+    expect(budgetSource).toMatchObject({ raw: revised, hash: hash(revised) });
+    expect(budgetSource).not.toHaveProperty("before");
+    expect(budgetSource).not.toHaveProperty("limits");
     expect(f.db.messages(f.s.research_id).at(-1)).toMatchObject({
       kind: "resume",
     });

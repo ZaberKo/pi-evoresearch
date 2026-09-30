@@ -1,6 +1,7 @@
 import { ResearchUsageReader } from "./research-usage.js";
 import { readArtifact } from "./artifacts.js";
 import { serveAsset } from "./assets.js";
+import { proxyApi } from "./proxy.js";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { sessionDisplay } from "../pi/session-display.js";
 import type { RemoteSession } from "../runner/process-session.js";
@@ -59,7 +60,8 @@ export async function startServer(
     getRemoteSession?: (target: string) => RemoteSession | undefined;
     onStop?: () => void;
     isStopping?: () => boolean;
-    onReleaseViewer?: () => Promise<void>;
+    apiOnly?: boolean;
+    apiProxy?: string;
   } = {},
 ) {
   const researchId = service.researchId;
@@ -136,7 +138,6 @@ export async function startServer(
         protocol_version: 1,
         first_seq: 1,
         read_only: readOnly(),
-        saved_viewer: Boolean(options.readOnly && options.onReleaseViewer),
         dashboard: { bind_ip: bindIp, configured_port: bindPort, address },
       });
       return;
@@ -168,15 +169,12 @@ export async function startServer(
         fail("Authentication required", "forbidden");
       if (req.method === "POST" && !req.headers.authorization && !origin)
         fail("Origin required for cookie commands", "forbidden");
-      if (req.method === "POST" && url.pathname === "/api/release-viewer") {
-        if (!options.readOnly || !options.onReleaseViewer)
-          fail("This server is not a saved viewer", "forbidden");
-        res.once("finish", () => {
-          void options.onReleaseViewer!().catch(() => {
-            // The caller waits for the listener to close and reports failure.
-          });
-        });
-        json(res, 200, { ok: true });
+      if (options.apiProxy) {
+        if (req.method === "POST" && readOnly())
+          fail("This research is open for read-only inspection.", "forbidden");
+        sockets.add(res);
+        res.once("close", () => sockets.delete(res));
+        await proxyApi(req, res, options.apiProxy, token!);
         return;
       }
       const seq = url.searchParams.has("as_of")
@@ -467,6 +465,7 @@ export async function startServer(
       }
       fail("Unknown API route", "not_found");
     }
+    if (options.apiOnly) fail("Unknown API route", "not_found");
     if (req.method !== "GET") fail("Unsupported method");
     await serveAsset(url.pathname, res, options.webDirectory);
   }

@@ -59,14 +59,14 @@ export function App() {
         researchId={research.research_id}
         historical={historical}
       />
-      <main className="main">
+      <main className={page === "agents" ? "main agents-workspace" : "main"}>
         <Topbar
           snapshot={snapshot}
           pageTitle={pages.find((p) => p.id === page)!.title}
           readonly={readonly}
           onCommand={(name) => void send(name)}
         />
-        <div className="page">
+        <div className={page === "agents" ? "page page-agents" : "page"}>
           <div className="page-notices">
             {error && (
               <Notice tone="danger" role="alert" onDismiss={() => setError("")}>

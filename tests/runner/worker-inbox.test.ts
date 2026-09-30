@@ -261,7 +261,7 @@ it.each(["boundary", "idle"])(
       for (const [kind, count] of [
         [UserMessageComponent, 1],
         [AssistantMessageComponent, 2],
-        [CustomMessageComponent, 2],
+        [CustomMessageComponent, 1], // The inbox; initialization no longer adds a custom task message.
       ] as const)
         expect(
           view.components.filter((item) => item instanceof kind),

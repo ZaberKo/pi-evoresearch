@@ -1,5 +1,4 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useNodesInitialized, useReactFlow } from "@xyflow/react";
 import { ChevronRight } from "lucide-react";
 import type { Snapshot } from "@evo/protocol";
 import {
@@ -12,19 +11,6 @@ import { AgentConversation } from "./AgentConversation";
 import { AgentIdentity, agentNodeTypes } from "./AgentCard";
 import { delegationGraph } from "./delegation";
 import "./agents.css";
-
-function FitDelegation({ topology }: { topology: string }) {
-  const initialized = useNodesInitialized();
-  const { fitView } = useReactFlow();
-  useEffect(() => {
-    if (!initialized) return;
-    const frame = requestAnimationFrame(() => {
-      void fitView({ padding: 0.16, maxZoom: 1 });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [initialized, topology, fitView]);
-  return null;
-}
 
 export function Agents({
   snapshot,
@@ -52,7 +38,9 @@ export function Agents({
   const flow = useMeasuredNodes(graph.nodes);
   const historicalBranch =
     graph.savedWorker &&
-    !graph.active.some((node) => node.workerId === graph.savedWorker!.worker_id);
+    !graph.active.some(
+      (node) => node.workerId === graph.savedWorker!.worker_id,
+    );
   return (
     <section className="agents-page">
       <SectionHeading
@@ -64,7 +52,8 @@ export function Agents({
             conversation; code ancestry lives in Population.
             {!includeSaved &&
               " Saved Agents include completed, abandoned, cancelled, failed and interrupted Workers and their reviews."}
-            {historicalBranch && " The opened historical branch is also included."}
+            {historicalBranch &&
+              " The opened historical branch is also included."}
           </>
         }
         actions={
@@ -82,9 +71,7 @@ export function Agents({
         nodeTypes={agentNodeTypes}
         onNodeClick={(_, node) => onSelect(node.id)}
         onKeyDown={(event) => activateFocusedNode(event, onSelect)}
-      >
-        <FitDelegation topology={graph.nodes.map((node) => node.id).join(",")} />
-      </FlowCanvas>
+      />
       <ul className="mobile-agent-list" aria-label="Agents">
         {graph.roster.map((agent) => (
           <li key={agent.target}>

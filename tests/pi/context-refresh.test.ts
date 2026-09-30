@@ -54,7 +54,6 @@ it("uses Pi context edits for inheritance, refresh and launch snapshots without 
   const child = openFixedBranch(fixed, root, join(root, "worker"));
   await initializeWorkerContext({
     manager: child,
-    initialPrompt: "Current assignment",
     summaryTokens: 100,
     summarize,
   });

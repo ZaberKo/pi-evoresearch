@@ -68,8 +68,18 @@ export function Results({
         </p>
       </section>
       <SectionHeading
-        eyebrow="Measured progress"
-        title="Every result tells a story."
+        eyebrow="Measured results"
+        title="Metric progress"
+        description={
+          visible.length ? (
+            <>
+              Points show measured results; step lines show the best value so
+              far.
+              {visible.some((metric) => !metric.direction) &&
+                " Metrics without an optimization direction use lines connecting measurements."}
+            </>
+          ) : undefined
+        }
         actions={
           <SegmentedControl
             label="Progress axis"
@@ -100,12 +110,10 @@ export function Results({
               </Badge>
             </div>
             <p className="muted chart-description">
-              {snapshot.task[o.source].find((a) => a.key === o.key)?.description}
-            </p>
-            <p className="muted chart-note">
-              {o.direction
-                ? "Points show measured results; the step line shows the best value so far."
-                : "Connected points show measurements over time; no improvement direction is declared."}
+              {
+                snapshot.task[o.source].find((a) => a.key === o.key)
+                  ?.description
+              }
             </p>
             <ProgressChart
               objective={o}

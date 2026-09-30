@@ -268,10 +268,12 @@ it("replays durable receipts and pending native delivery across tracker reconstr
   expect(new AssistantActivity(() => f.manager).count()).toBe(0);
 });
 
-it("does not inherit ownership of a parent's helpers across the task boundary", () => {
+it("does not inherit ownership of a parent's helpers across the session scope boundary", () => {
   const f = fixture();
   f.started("parent");
-  f.manager.appendCustomMessageEntry("evoresearch-task", "Own task", true);
+  f.manager.appendCustomEntry("evoresearch.usage_scope", {
+    session_id: f.manager.getSessionId(),
+  });
   expect(new AssistantActivity(() => f.manager).count()).toBe(0);
 });
 

@@ -167,13 +167,14 @@ async function preparedWorker() {
 }
 
 import { ResearchService, type Actor } from "../../src/supervisor/service.js";
-it.each(["running", "pausing", "paused"] as const)(
-  "keeps a stopped research read-only regardless of its preserved %s proposal state",
-  async (status) => {
+it.each([null, "user", "budget"] as const)(
+  "keeps stopped research read-only with pause reason %s",
+  async (reason) => {
     const root = await directory();
     const db = database(root);
     const s = research(root);
-    s.status = status;
+    s.pause_reason = reason;
+    s.status = "stopped";
     s.researcher_status = "stopped";
     s.limits.max_walltime = 0;
     db.createResearch(s);

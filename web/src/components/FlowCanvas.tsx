@@ -5,12 +5,16 @@ import {
   Controls,
   MiniMap,
   ReactFlow,
+  useNodesInitialized,
+  useReactFlow,
+  useStore,
   type Edge,
   type Node,
   type ReactFlowProps,
 } from "@xyflow/react";
 import {
   useCallback,
+  useEffect,
   useState,
   type KeyboardEvent,
   type ReactNode,
@@ -19,6 +23,23 @@ import type { NodeChange } from "@xyflow/react";
 import { useTheme } from "@/theme/theme";
 
 type Size = { width: number; height: number };
+const flowFitOptions = { padding: 0.16, maxZoom: 1 };
+
+/** Fit when the graph or available space changes, preserving pan/zoom during live updates. */
+function FitCanvas({ topology }: { topology: string }) {
+  const initialized = useNodesInitialized();
+  const width = useStore((state) => state.width);
+  const height = useStore((state) => state.height);
+  const { fitView } = useReactFlow();
+  useEffect(() => {
+    if (!initialized || !width || !height) return;
+    const frame = requestAnimationFrame(() => {
+      void fitView(flowFitOptions);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [initialized, topology, width, height, fitView]);
+  return null;
+}
 
 /** Controlled nodes must carry React Flow's measurements across snapshot updates. */
 export function useMeasuredNodes<N extends Node>(nodes: N[]) {
@@ -74,9 +95,13 @@ export function FlowCanvas<N extends Node, E extends Edge = Edge>({
 }) {
   const [theme] = useTheme();
   return (
-    <div className={clsx("flow-frame tree-canvas", className)} aria-label={label}>
+    <div
+      className={clsx("flow-frame tree-canvas", className)}
+      aria-label={label}
+    >
       <ReactFlow<N, E>
         fitView
+        fitViewOptions={flowFitOptions}
         minZoom={0.2}
         maxZoom={1.6}
         nodesDraggable={false}
@@ -86,13 +111,16 @@ export function FlowCanvas<N extends Node, E extends Edge = Edge>({
         {...props}
       >
         <Background variant={BackgroundVariant.Dots} gap={20} size={1.3} />
-        <Controls showInteractive={false} />
+        <Controls showInteractive={false} fitViewOptions={flowFitOptions} />
         <MiniMap
           pannable
           zoomable
           nodeBorderRadius={8}
           style={{ width: 168, height: 112 }}
           nodeClassName={(node) => (node.selected ? "minimap-selected" : "")}
+        />
+        <FitCanvas
+          topology={props.nodes?.map((node) => node.id).join(",") ?? ""}
         />
         {children}
       </ReactFlow>

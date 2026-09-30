@@ -21,6 +21,7 @@ import {
 import { resolveConfig } from "./config/index.js";
 import type { TaskLimits } from "./protocol/index.js";
 import { parseTask, researchTask } from "./task/index.js";
+import { openDashboard, closeDashboards } from "./server/dashboard.js";
 import runtimeBridge, {
   hasRuntimeBinding,
 } from "./delegation/runtime-bridge.js";
@@ -171,6 +172,7 @@ export default function evoresearch(pi: ExtensionAPI) {
     currentContext = undefined;
   };
   const attach = async (value: Connection, ctx: ExtensionCommandContext) => {
+    await closeDashboards();
     clear();
     connection = value;
     selection.connection = value;
@@ -209,6 +211,7 @@ export default function evoresearch(pi: ExtensionAPI) {
     if (event.reason === "quit") {
       connection = null;
       selection.connection = null;
+      await closeDashboards();
       await closeHistoryViewers();
     }
   });
@@ -337,6 +340,7 @@ export default function evoresearch(pi: ExtensionAPI) {
           clear();
           connection = null;
           selection.connection = null;
+          await closeDashboards();
           if (previous?.readOnly)
             await closeHistoryViewer(
               statePath(),
@@ -409,6 +413,7 @@ export default function evoresearch(pi: ExtensionAPI) {
         if (action === "stop") {
           if (rest.length)
             throw new Error("Use /evoresearch stop without arguments.");
+          await closeDashboards();
           if (connection.readOnly) {
             ctx.ui.notify("This saved research is already stopped.", "info");
             return;
@@ -429,7 +434,9 @@ export default function evoresearch(pi: ExtensionAPI) {
           return;
         }
         if (action === "dashboard") {
-          const url = dashboardUrl(connection);
+          const url = dashboardUrl(
+            await openDashboard(statePath(), connection),
+          );
           const opener =
             process.platform === "darwin"
               ? "open"

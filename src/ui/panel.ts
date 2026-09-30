@@ -211,7 +211,9 @@ export class ResearchPanel implements Component {
         return;
       }
     }
-    const numberedTab = TABS.findIndex((_, index) => input === String(index + 1));
+    const numberedTab = TABS.findIndex(
+      (_, index) => input === String(index + 1),
+    );
     if (numberedTab >= 0) {
       this.changeTab(numberedTab);
       return;
@@ -302,9 +304,10 @@ export class ResearchPanel implements Component {
       theme.fg("dim", " · ") +
       bold(theme, data?.task.title ?? this.connection.research.research_id);
     const state = data
-      ? statusLabel(theme, this.researchStopped ? "stopped" : data.research.status) +
+      ? statusLabel(theme, data.research.status) +
         (!this.researchStopped &&
-        (data.research.status === "pausing" || data.research.status === "paused")
+        (data.research.status === "pausing" ||
+          data.research.status === "paused")
           ? theme.fg("muted", " · new proposals paused")
           : "")
       : "";
@@ -324,15 +327,18 @@ export class ResearchPanel implements Component {
       y: region.y + 1,
     }));
     const label =
-      this.pane.role === "researcher" ? this.researcherLabel() : this.pane.label();
+      this.pane.role === "researcher"
+        ? this.researcherLabel()
+        : this.pane.label();
     const lastError = data?.research.last_error;
-    const problem =
-      this.input.error || this.loadError || this.pane.liveError;
+    const problem = this.input.error || this.loadError || this.pane.liveError;
     const text = (line: string) => new Text(line, 0, 0).render(width);
     return [
       spread(title, state, width, 16),
       ...tabs.lines,
-      ...(label ? text(theme.fg("accent", TABS[this.tab] + " › ") + label) : []),
+      ...(label
+        ? text(theme.fg("accent", TABS[this.tab] + " › ") + label)
+        : []),
       ...(lastError && (this.tab === 0 || this.pane.role === "researcher")
         ? text(
             theme.fg(
@@ -345,7 +351,12 @@ export class ResearchPanel implements Component {
           )
         : []),
       ...(problem || this.input.notice
-        ? text(theme.fg(problem ? "error" : "warning", problem || this.input.notice))
+        ? text(
+            theme.fg(
+              problem ? "error" : "warning",
+              problem || this.input.notice,
+            ),
+          )
         : []),
       rule(theme, width),
     ];

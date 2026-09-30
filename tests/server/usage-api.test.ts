@@ -55,6 +55,7 @@ it("restores total tokens across Researcher refresh sessions without counting ex
   });
   expect((await read("?as_of=1")).usage).toBeNull();
   f.store.mutate(f.service.researchId, "research_stopped", (m) => {
+    m.research.status = "stopped";
     m.research.researcher_status = "stopped";
   });
   expect((await read()).usage.total_tokens).toBe(70);

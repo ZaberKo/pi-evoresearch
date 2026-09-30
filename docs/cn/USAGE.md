@@ -159,6 +159,8 @@ Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要
 
 打开完整链接即可，正常使用不需要启动 Vite。默认地址是 `http://127.0.0.1:40233`，通过框架配置的 `dashboard_ip` / `dashboard_port` 修改。网页默认进入 `/agents`，其他页面也有独立路由，支持浏览器前进、后退及刷新：研究说明与运行统计只在这里显示，下方委派画板按 Researcher → Worker → Reviewer 排列。点击节点在侧边查看保留上下文或完整会话历史；Researcher 可直接输入，停止、历史状态和断线时置灰。Show saved Agents 可显示历史角色，Population 和 Activity 也提供对应会话入口。Results 顶部的 Chart metrics 统一控制下方图表；悬停结果点显示简介卡片，卡片内按钮进入 Population 详情。页面底部的全局 Recorded history 栏可查看持久化历史状态，所有页面同步切换，不代表完整运行现场回放。图表选轴和界面设计见[界面说明](UI.md)。
 
+网页服务由当前 Pi 按需启动，stop、detach、切换 attachment 或退出 Pi 时关闭并释放端口。stop 保留只读 attachment；再次执行 `dashboard` 才重新打开只读网页。其他客户端停止研究或后台 Supervisor 退出，也会使运行中网页服务关闭。
+
 服务默认监听回环地址，也可通过 `dashboard_ip` 配置本机网卡地址或监听所有网卡。首次访问使用链接中的 token 建立浏览器认证，并检查 Host 和 Origin。完整链接包含访问凭据；不带凭据直接打开根地址可能提示 Authentication required。
 
 开发页面时用 `pnpm dev:fixtures`：一个命令启动模拟数据服务和 Vite，无需 Pi，不连接真实研究或调用模型。按它打印的完整链接访问。其他开发方式见[开发指南](DEVELOPMENT.md)。

@@ -45,6 +45,7 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
   const f = await supervisorFixture();
   f.store.mutate(f.s.research_id, "prepare", (m) => {
     m.research.status = "paused";
+    m.research.pause_reason = "user";
     m.research.researcher_status = "failed";
     f.store.saveWorker(m, { ...f.w, status: "interrupted" });
     return {};

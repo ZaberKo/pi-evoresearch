@@ -28,7 +28,7 @@ import {
 } from "./resources.js";
 import { researchInputGuard } from "./ui.js";
 import { SessionInput } from "./session-input.js";
-import { reviewerInitialMessage } from "../roles/prompts.js";
+import { reviewerInitialMessage, xmlText } from "../roles/prompts.js";
 import { join, resolve } from "node:path";
 import {
   createAgentSessionFromServices,
@@ -350,7 +350,6 @@ export async function createResearchSession(
       if (inherited)
         await initializeWorkerContext({
           manager,
-          initialPrompt: options.initialPrompt,
           summarize,
           summaryTokens,
           facts: options.factsPrompt,
@@ -371,18 +370,8 @@ export async function createResearchSession(
           allowInterruptedSource: options.allowInterruptedSource,
           notice: options.reloadNotice,
         });
-      else if (!options.sessionRef && options.role !== "reviewer")
-        manager.appendCustomMessageEntry(
-          "evoresearch-task",
-          options.initialPrompt,
-          true,
-        );
       if (!options.sessionRef && !options.refreshSource && options.reloadNotice)
-        manager.appendCustomMessageEntry(
-          "evoresearch-reload",
-          options.reloadNotice,
-          true,
-        );
+        initialPrompt += `\n\n<reload_notice>\n${xmlText(options.reloadNotice)}\n</reload_notice>`;
       // Let native Pi handle context pressure when the session starts a turn.
       result.session.refreshContext();
       await result.session.bindExtensions({});

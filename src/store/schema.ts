@@ -15,8 +15,8 @@ import type {
   ResearchEvent,
 } from "../protocol/index.js";
 
-// JSON preserves the full event/state document. Ordinary columns index identity,
-// ownership and scheduling; Store writes both representations in one transaction.
+// JSON preserves complete entities and incremental event effects. Ordinary columns
+// support identity, ownership and scheduling queries; Store writes them atomically.
 export const researches = sqliteTable("researches", {
   id: text().primaryKey(),
   data: text({ mode: "json" }).$type<Research>().notNull(),
@@ -31,12 +31,10 @@ export const workers = sqliteTable(
     parent_id: text(),
     status: text().$type<Worker["status"]>().notNull(),
     created_at: real().notNull(),
-    finished_at: real(),
     data: text({ mode: "json" }).$type<Worker>().notNull(),
   },
   (t) => [
     index("workers_research_status").on(t.research_id, t.status, t.created_at),
-    index("workers_parent").on(t.research_id, t.parent_id),
   ],
 );
 export const events = sqliteTable(
@@ -48,12 +46,9 @@ export const events = sqliteTable(
     seq: integer().notNull(),
     type: text().notNull(),
     created_at: real().notNull(),
-    data: text({ mode: "json" }).$type<ResearchEvent>().notNull(),
+    effects: text({ mode: "json" }).$type<ResearchEvent["effects"]>().notNull(),
   },
-  (t) => [
-    primaryKey({ columns: [t.research_id, t.seq] }),
-    index("events_research_type").on(t.research_id, t.type, t.seq),
-  ],
+  (t) => [primaryKey({ columns: [t.research_id, t.seq] })],
 );
 export const reviews = sqliteTable(
   "reviews",
@@ -75,12 +70,16 @@ export const evaluations = sqliteTable(
   },
   (t) => [index("evaluations_worker").on(t.research_id, t.worker_id)],
 );
-export const inbox = sqliteTable("inbox", {
-  id: text().primaryKey(),
-  research_id: text().notNull(),
-  acknowledged_at: real(),
-  data: text({ mode: "json" }).$type<InboxMessage>().notNull(),
-});
+export const inbox = sqliteTable(
+  "inbox",
+  {
+    id: text().primaryKey(),
+    research_id: text().notNull(),
+    acknowledged_at: real(),
+    data: text({ mode: "json" }).$type<InboxMessage>().notNull(),
+  },
+  (t) => [index("inbox_pending").on(t.research_id, t.acknowledged_at)],
+);
 export const commands = sqliteTable(
   "commands",
   {
@@ -117,20 +116,26 @@ export const requests = sqliteTable(
     started_at: real(),
     ended_at: real(),
   },
-  (t) => [index("request_queue").on(t.state, t.created_at)],
+  (t) => [
+    index("request_queue").on(t.research_id, t.state, t.created_at, t.id),
+  ],
 );
-export const mailbox = sqliteTable("mailbox", {
-  id: text().primaryKey(),
-  research_id: text().notNull(),
-  target: text().notNull(),
-  method: text().notNull(),
-  args: text().notNull(),
-  result: text(),
-  error: text(),
-  error_code: text(),
-  created_at: real().notNull(),
-  finished_at: real(),
-});
+export const mailbox = sqliteTable(
+  "mailbox",
+  {
+    id: text().primaryKey(),
+    research_id: text().notNull(),
+    target: text().notNull(),
+    method: text().notNull(),
+    args: text().notNull(),
+    result: text(),
+    error: text(),
+    error_code: text(),
+    created_at: real().notNull(),
+    finished_at: real(),
+  },
+  (t) => [index("mailbox_pending").on(t.research_id, t.target, t.finished_at)],
+);
 export const sessionWatermarks = sqliteTable(
   "session_watermarks",
   {

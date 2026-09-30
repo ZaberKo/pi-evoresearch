@@ -580,8 +580,6 @@ export class ResearchService {
               path: task.path,
               raw: task.raw,
               hash: task.hash,
-              before,
-              limits: task.limits,
             },
           );
           limitsMessage = `Task limits updated. Before: ${JSON.stringify(before)}; now: ${JSON.stringify(task.limits)}. Used totals and baseline are unchanged.`;

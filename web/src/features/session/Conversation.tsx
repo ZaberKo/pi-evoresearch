@@ -29,15 +29,21 @@ const roleIcons: Record<string, LucideIcon> = {
 function Blocks({
   blocks,
   literal = false,
+  plain = false,
 }: {
   blocks: ContentBlock[];
   literal?: boolean;
+  plain?: boolean;
 }) {
   return (
     <>
       {blocks.map((block, index) => {
         if (block.type === "text")
-          return literal ? (
+          return plain ? (
+            <div className="session-user-text" key={index}>
+              {block.text}
+            </div>
+          ) : literal ? (
             <pre key={index}>{block.text}</pre>
           ) : (
             <MarkdownDocument key={index} content={block.text} />
@@ -189,7 +195,7 @@ export function Conversation({ entries }: { entries: unknown[] }) {
               {Icon && <Icon aria-hidden />}
               {item.label}
             </p>
-            <Blocks blocks={item.blocks} />
+            <Blocks blocks={item.blocks} plain={item.role === "user"} />
           </article>
         );
       })}

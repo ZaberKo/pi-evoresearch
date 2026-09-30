@@ -627,7 +627,7 @@ export class Supervisor {
         .where(
           and(
             eq(events.research_id, this.researchId),
-            sql`json_extract(${events.data}, '$.effects.review.entity_id') = ${accepted.review_id}`,
+            sql`json_extract(${events.effects}, '$.review.entity_id') = ${accepted.review_id}`,
           ),
         )
         .orderBy(desc(events.seq))
@@ -684,7 +684,7 @@ export class Supervisor {
       () => {
         this.store.setSetting(
           "evaluation_cancelled:" + this.researchId + ":" + beginId,
-          { worker_id: actor.worker_id, request_id: requestId },
+          true,
         );
         this.store.finish(
           beginId,
@@ -1511,9 +1511,10 @@ export class Supervisor {
       if (this.closing) fail("Research manager was closed before startup");
       claimProject();
       this.options.prepare?.(m);
+      if (m.research.status === "stopped")
+        m.research.status =
+          m.research.pause_reason === null ? "running" : "paused";
       this.store.setSetting(supervisorRunKey(this.researchId, instance), {
-        instance_id: instance,
-        state: "running",
         started_at: new Date().toISOString(),
       } satisfies SupervisorRun);
       m.research.instance_id = instance;
@@ -1532,7 +1533,9 @@ export class Supervisor {
       await this.service.captureLogs(true);
       this.requireOpen();
       server = await startServer(this.store, this.service, {
-        devOrigin: process.env.EVORESEARCH_DEV_ORIGIN,
+        ip: "127.0.0.1",
+        port: 0,
+        apiOnly: true,
         onStop: () => this.stop(5000, "user_stop"),
         isStopping: () => this.closing,
         getSession: (target) => this.getSession(target)?.session,

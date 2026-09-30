@@ -19,8 +19,7 @@ import {
   sql,
 } from "drizzle-orm";
 import * as tables from "./schema.js";
-import { getTableConfig } from "drizzle-orm/sqlite-core";
-import { initialSchema } from "./bootstrap.js";
+import { initializeDatabase } from "./bootstrap.js";
 import { mkdirSync, chmodSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
@@ -56,45 +55,7 @@ export class Store {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new Database(path);
     try {
-      this.db.exec(
-        "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;",
-      );
-      this.db.exec(initialSchema);
-      for (const table of Object.values(tables)) {
-        const config = getTableConfig(table);
-        const columns = this.db
-          .prepare("SELECT name,type FROM pragma_table_info(?) ORDER BY cid")
-          .all(config.name) as { name: string; type: string }[];
-        if (
-          columns.length !== config.columns.length ||
-          columns.some(
-            (column, index) =>
-              column.name !== config.columns[index]!.name ||
-              column.type.toLowerCase() !== config.columns[index]!.getSQLType(),
-          )
-        )
-          fail(
-            "Unsupported SQLite schema for table " +
-              config.name +
-              " at " +
-              path +
-              ". This version does not migrate older databases. Keep the existing database for its original version; use a separate PI_CODING_AGENT_DIR for a new research.",
-            "unsupported_schema",
-          );
-      }
-      if (
-        this.db
-          .prepare(
-            "SELECT 1 FROM events WHERE seq=1 AND json_type(data,'$.effects.research.changes') IS NOT 'array' LIMIT 1",
-          )
-          .get()
-      )
-        fail(
-          "Unsupported event data format at " +
-            path +
-            ". This version requires incremental event records and does not migrate older databases. Use a separate PI_CODING_AGENT_DIR for a new research.",
-          "unsupported_schema",
-        );
+      initializeDatabase(this.db, path);
     } catch (error) {
       this.db.close();
       throw error;
@@ -212,7 +173,7 @@ export class Store {
           seq: 1,
           type: event.type,
           created_at: event.created_at,
-          data: event,
+          effects: event.effects,
         })
         .run();
     });
@@ -283,7 +244,7 @@ export class Store {
           seq: event.seq,
           type,
           created_at: event.created_at,
-          data: event,
+          effects: event.effects,
         })
         .run();
       const response = { result, seq: event.seq };
@@ -394,7 +355,6 @@ export class Store {
         .update(tables.workers)
         .set({
           status: w.status,
-          finished_at: w.finished_at,
           data: this.updatedData(tables.workers.data, old.data, w),
         })
         .where(eq(tables.workers.id, w.worker_id))
@@ -408,7 +368,6 @@ export class Store {
           parent_id: w.parent_worker_id,
           status: w.status,
           created_at: w.created_at,
-          finished_at: w.finished_at,
           data: w,
         })
         .run();
@@ -604,7 +563,7 @@ export class Store {
   }
   events(researchId: string, after: number, limit = 500): ResearchEvent[] {
     return this.orm
-      .select({ data: tables.events.data })
+      .select()
       .from(tables.events)
       .where(
         and(
@@ -614,8 +573,7 @@ export class Store {
       )
       .orderBy(tables.events.seq)
       .limit(limit)
-      .all()
-      .map((row) => row.data);
+      .all();
   }
   requestCounts(researchId: string) {
     return this.orm
@@ -695,8 +653,8 @@ export class Store {
       reviews = new Map<string, Review>(),
       evaluations = new Map<string, Evaluation>(),
       messages = new Map<string, InboxMessage>();
-    for (const { data: e } of this.orm
-      .select({ data: tables.events.data })
+    for (const e of this.orm
+      .select({ effects: tables.events.effects })
       .from(tables.events)
       .where(
         and(

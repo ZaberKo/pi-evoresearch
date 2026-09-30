@@ -31,7 +31,7 @@ export function PopulationPage({
   return (
     <>
       <SectionHeading
-        eyebrow="Evolution, one proposal at a time"
+        eyebrow="Candidate ancestry"
         title="Population"
         description="Every Worker branches from the baseline or an earlier Worker. Select a candidate to inspect its evidence."
         actions={
@@ -48,7 +48,11 @@ export function PopulationPage({
         }
       />
       <div className={clsx("population-layout", detail && "with-detail")}>
-        <Population snapshot={snapshot} selected={selected} onSelect={onSelect} />
+        <Population
+          snapshot={snapshot}
+          selected={selected}
+          onSelect={onSelect}
+        />
         {selected === "baseline" && (
           <BaselineDetail snapshot={snapshot} onClose={() => onSelect(null)} />
         )}

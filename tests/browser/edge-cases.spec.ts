@@ -97,6 +97,7 @@ async function fixture() {
     },
     stop: () =>
       store.mutate(research.research_id, "supervisor_closed", (m) => {
+        m.research.status = "stopped";
         m.research.researcher_status = "stopped";
       }),
     url:
@@ -112,6 +113,100 @@ async function fixture() {
     },
   };
 }
+test("fits the Agents canvas on wide desktops and uses consistent node scale and visible legends", async ({
+  page,
+}, testInfo) => {
+  const f = await fixture();
+  try {
+    await page.setViewportSize({ width: 3840, height: 2160 });
+    await page.goto(f.url);
+    const canvas = page.getByLabel("Agent delegation canvas");
+    const agent = canvas.locator(".agent-node").first();
+    const history = page.getByRole("group", { name: "Recorded history" });
+    await expect(agent).toBeVisible();
+    for (const viewport of [
+      { width: 3840, height: 2160 },
+      { width: 1920, height: 960 },
+      { width: 1440, height: 900 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await expect(agent).toBeInViewport({ ratio: 1 });
+      await expect
+        .poll(async () => {
+          const frame = await canvas.boundingBox();
+          const bar = await history.boundingBox();
+          return frame && bar ? frame.y + frame.height <= bar.y + 1 : false;
+        })
+        .toBe(true);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => document.documentElement.scrollHeight <= innerHeight + 1,
+          ),
+        )
+        .toBe(true);
+    }
+    await page.setViewportSize({ width: 1920, height: 960 });
+    await expect(agent).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: testInfo.outputPath("agents-wide.png") });
+    const agentWidth = await agent.evaluate(
+      (element) => getComputedStyle(element).width,
+    );
+    await expect
+      .poll(async () => (await agent.boundingBox())?.width)
+      .toBeCloseTo(264, 1);
+    await page.getByRole("link", { name: "Population", exact: false }).click();
+    const candidate = page.locator(".population-canvas .candidate").first();
+    await expect(candidate).toBeVisible();
+    expect(
+      await candidate.evaluate((element) => getComputedStyle(element).width),
+    ).toBe(agentWidth);
+    await expect
+      .poll(async () => (await candidate.boundingBox())?.width)
+      .toBeCloseTo(264, 1);
+    const legend = page.locator(".legend-edge:not(.highlighted)");
+    for (const theme of ["dark", "light"] as const) {
+      if (theme === "light")
+        await page
+          .getByRole("button", { name: "Switch to light theme" })
+          .click();
+      expect(
+        await legend.evaluate(
+          (element) => getComputedStyle(element).backgroundColor,
+        ),
+      ).not.toBe("rgba(0, 0, 0, 0)");
+    }
+    await page.getByRole("link", { name: "Results", exact: false }).click();
+    const explanation = page.getByText(
+      "Points show measured results; step lines show the best value so far.",
+      { exact: true },
+    );
+    await expect(explanation).toHaveCount(1);
+    await expect(page.locator(".chart-grid")).not.toContainText("step line");
+    await expect(page.locator(".chart-grid .chart-description")).toHaveText([
+      "Loss",
+    ]);
+    await page.getByRole("link", { name: "Agents", exact: false }).click();
+    await page.getByText("Research instructions", { exact: true }).click();
+    await expect(page.locator(".research-instructions")).toHaveAttribute(
+      "open",
+      "",
+    );
+    await expect(canvas).toBeVisible();
+    await page.getByText("Research instructions", { exact: true }).click();
+    await page.setViewportSize({ width: 960, height: 640 });
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => document.documentElement.scrollHeight > innerHeight,
+        ),
+      )
+      .toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
 test("recovers after the first connection handshake has a transient network failure", async ({
   page,
 }) => {
@@ -316,7 +411,7 @@ test("page and Agent URLs survive refresh and browser history; notifications app
     await expect(page).toHaveURL(/\/settings\?/);
     await page.goBack();
     await expect(
-      page.getByRole("heading", { name: "Every result tells a story." }),
+      page.getByRole("heading", { name: "Metric progress" }),
     ).toBeVisible();
     await page.goBack();
     await expect(page.getByLabel("Agent delegation canvas")).toBeVisible();

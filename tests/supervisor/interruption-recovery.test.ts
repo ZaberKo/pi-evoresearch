@@ -82,8 +82,6 @@ it("repairs a dead owner without launching roles, and explicit reload preserves 
     f.store.saveWorker(m, { ...f.w, status: "running" });
   });
   f.store.setSetting(supervisorRunKey(f.s.research_id, "dead-owner"), {
-    instance_id: "dead-owner",
-    state: "running",
     started_at: "2026-01-01T00:00:00Z",
   } satisfies SupervisorRun);
   const command = f.store.enqueue(
@@ -237,8 +235,8 @@ it("retries partially saved interruption records and writes the closed marker la
   ).rejects.toThrow("interrupted again");
   expect(
     f.store.setting<SupervisorRun>(supervisorRunKey(f.s.research_id, "partial"))
-      ?.state,
-  ).not.toBe("closed");
+      ?.exit,
+  ).toBeUndefined();
   const review = f.store.reviews(f.s.research_id)[0];
   expect(review).toMatchObject({
     status: "interrupted",
@@ -255,7 +253,7 @@ it("retries partially saved interruption records and writes the closed marker la
     f.store.setting<SupervisorRun>(
       supervisorRunKey(f.s.research_id, "partial"),
     ),
-  ).toMatchObject({ state: "closed", exit: { reason: "unclean_exit" } });
+  ).toMatchObject({ exit: { reason: "unclean_exit" } });
 });
 
 it("preserves normal shutdown information on subsequent reconciliation and reload", async () => {

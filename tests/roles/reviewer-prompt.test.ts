@@ -27,6 +27,13 @@ it("quotes Markdown, tool output and closing XML tags without JSON-wrapping the 
     { summary: material, recentConversation: `[Assistant]: ${material}` },
     task,
   );
+  expect(prompt.startsWith(task + "\n\n")).toBe(true);
+  expect(prompt.indexOf("</review_task>")).toBeLessThan(
+    prompt.indexOf("<researcher_context>"),
+  );
+  expect(task.indexOf("</assignment>")).toBeLessThan(
+    task.indexOf("Commit: review-sha"),
+  );
   for (const tag of [
     "researcher_context",
     "summary",

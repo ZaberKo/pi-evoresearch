@@ -77,7 +77,7 @@ docker run --rm pi-evoresearch:dev bash -ic \
 
 ## Dashboard 网络
 
-Dashboard 默认监听容器内 `127.0.0.1:40233`。使用 bridge 网络和端口映射时，在启动新研究前将项目 `.pi/evoresearch/config.jsonc` 设置为 `"dashboard_ip": "0.0.0.0"`、`"dashboard_port": 40233`，并给 `docker run` 增加 `-p 127.0.0.1:40233:40233`。然后从宿主机浏览器打开 `/evoresearch dashboard` 给出的完整认证 URL。只设置 `-p` 而不改变容器内监听地址是不够的。运行研究的网页由后台 Supervisor 提供；已停止记录的只读服务也优先使用配置端口，因此同一映射可继续使用。配置端口被其他服务占用时，只读服务才分配其他端口，此时固定的 40233 映射不适用。
+Dashboard 默认监听容器内 `127.0.0.1:40233`。使用 bridge 网络和端口映射时，在启动新研究前将项目 `.pi/evoresearch/config.jsonc` 设置为 `"dashboard_ip": "0.0.0.0"`、`"dashboard_port": 40233`，并给 `docker run` 增加 `-p 127.0.0.1:40233:40233`。然后从宿主机浏览器打开 `/evoresearch dashboard` 给出的完整认证 URL。只设置 `-p` 而不改变容器内监听地址是不够的。运行中和已停止研究的网页服务都由当前 Pi 按需启动，stop 或退出 Pi 会关闭；停止后再次执行 `dashboard` 可打开只读网页，同一映射可继续使用。配置端口被其他服务占用时会分配其他端口，此时固定的 40233 映射不适用。后台 Supervisor 只保留随机回环端口的内部控制 API。
 
 ## NVIDIA GPU
 

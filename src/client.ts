@@ -119,60 +119,6 @@ function localAddress(address: string): URL {
     fail("Supervisor address must be an HTTP origin on this machine");
   return url;
 }
-/** A stopped viewer in another Pi may still occupy the configured dashboard port. */
-export async function releaseHistoryViewerPort(
-  store: Store,
-  research: Research,
-): Promise<void> {
-  const { dashboard_ip: ip, dashboard_port: port } = research.config.effective;
-  if (!port) return;
-  const host = ip === "0.0.0.0" ? "127.0.0.1" : ip === "::" ? "::1" : ip;
-  const address = localAddress(
-    `http://${isIP(host) === 6 ? `[${host}]` : host}:${port}`,
-  ).origin;
-  const metadata = async () => {
-    const response = await fetch(address + "/api/meta", {
-      signal: AbortSignal.timeout(1000),
-      redirect: "error",
-    });
-    return response.ok ? await response.json() : null;
-  };
-  const meta = await metadata().catch(() => null);
-  if (
-    meta?.saved_viewer !== true ||
-    meta.read_only !== true ||
-    typeof meta.research_id !== "string" ||
-    !store.hasResearch(meta.research_id) ||
-    meta.instance_id !== store.getResearch(meta.research_id).instance_id
-  )
-    return;
-  const response = await fetch(address + "/api/release-viewer", {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + store.issueToken(meta.research_id, "admin"),
-    },
-    signal: AbortSignal.timeout(1500),
-    redirect: "error",
-  });
-  if (!response.ok)
-    fail(
-      "Could not release the saved dashboard viewer. Close its Pi and retry.",
-    );
-  await response.json();
-  const deadline = performance.now() + 5000;
-  while (true) {
-    const current = await metadata().catch(() => null);
-    if (
-      !current ||
-      current.saved_viewer !== true ||
-      current.research_id !== meta.research_id
-    )
-      return;
-    if (performance.now() >= deadline)
-      fail("The saved dashboard viewer did not close. Close its Pi and retry.");
-    await sleep(50);
-  }
-}
 /** The owner has already completed startup; verify its local API instance. */
 async function connectionFor(
   store: Store,
@@ -314,7 +260,6 @@ export async function startResearch(
     }
     for (const previous of project)
       await closeHistoryViewer(store.path, previous.research.research_id);
-    await releaseHistoryViewerPort(store, store.getResearch(researchId));
     await startSupervisor(store.path, researchId);
     return await connectionFor(store, researchId);
   } finally {
@@ -335,7 +280,6 @@ export async function loadResearch(researchId: string): Promise<Connection> {
     );
     for (const previous of project)
       await closeHistoryViewer(store.path, previous.research.research_id);
-    await releaseHistoryViewerPort(store, store.getResearch(researchId));
     await startSupervisor(store.path, researchId, true);
     return await connectionFor(store, researchId);
   } finally {

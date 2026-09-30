@@ -184,6 +184,7 @@ describe("Research panel navigation", () => {
       expect(panel.render(120).join("\n")).toContain("History 99"),
     );
     panel.editor.setText("Keep this draft");
+    data.research.status = "stopped";
     data.research.researcher_status = "stopped";
     await panel.refresh();
     expect(panel.editor.focused).toBe(false);
@@ -360,6 +361,7 @@ describe("Research panel navigation", () => {
 
   it("shows stopped Researcher history with disabled input", async () => {
     const { panel, data } = panelFixture({ readOnly: true });
+    data.research.status = "stopped";
     data.research.researcher_status = "stopped";
     await panel.refresh();
     expect(panel.render(120).join("\n")).toContain(

@@ -30,6 +30,7 @@ import { ConversationView } from "../../src/ui/conversation.js";
 import type { Connection } from "../../src/client.js";
 import type { Snapshot } from "../../src/protocol/index.js";
 import * as viewers from "../../src/server/history-viewer.js";
+import * as dashboards from "../../src/server/dashboard.js";
 import * as client from "../../src/client.js";
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -428,6 +429,9 @@ describe("Pi host integration", () => {
     const shutdown = vi
       .spyOn(viewers, "closeHistoryViewers")
       .mockResolvedValue(undefined);
+    const closeDashboard = vi
+      .spyOn(dashboards, "closeDashboards")
+      .mockResolvedValue(undefined);
     host({
       registerTool() {},
       registerCommand() {},
@@ -440,8 +444,10 @@ describe("Pi host integration", () => {
     for (const reason of ["reload", "new", "resume", "fork"])
       await stop({ reason });
     expect(shutdown).not.toHaveBeenCalled();
+    expect(closeDashboard).not.toHaveBeenCalled();
     await stop({ reason: "quit" });
     expect(shutdown).toHaveBeenCalledOnce();
+    expect(closeDashboard).toHaveBeenCalledOnce();
   });
   it("clears the previous worker immediately when the next historical log fails to load", async () => {
     initTheme("dark", false);

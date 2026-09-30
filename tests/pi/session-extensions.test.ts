@@ -50,7 +50,7 @@ it("loads the actual SDK and enabled subagents package and runs a request throug
     expect(
       handle.session.getAllTools().some((t) => t.name === "subagent"),
     ).toBe(true);
-    await handle.session.prompt("Proceed with the current assignment.");
+    await handle.promptWhenReady(handle.initialPrompt);
     expect(calls).toBe(1);
     const promptEntry = handle.manager
       .getBranch()

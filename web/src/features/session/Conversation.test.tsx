@@ -23,6 +23,27 @@ const result = (id: string, text: string, isError = false) =>
   });
 
 describe("structured session presentation", () => {
+  it("shows user inputs verbatim, including Markdown and XML, while assistants still render Markdown", () => {
+    const text =
+      "# Task\n\n**literal**\n```xml\n<worker_task>\n  &lt;quoted&gt;\n</worker_task>\n```";
+    const html = renderToStaticMarkup(
+      <Conversation
+        entries={[
+          message("initial", "user", { content: text }),
+          message("reply", "assistant", { content: "**Rendered reply**" }),
+        ]}
+      />,
+    );
+    expect(html).toContain('class="session-entry user"');
+    expect(html).toContain('class="session-user-text"');
+    expect(html).toContain(
+      "# Task\n\n**literal**\n```xml\n&lt;worker_task&gt;\n  &amp;lt;quoted&amp;gt;",
+    );
+    expect(html).not.toContain("<h1>");
+    expect(html).not.toContain("<strong>literal</strong>");
+    expect(html).toContain("<strong>Rendered reply</strong>");
+    expect(html).not.toContain("evoresearch-task");
+  });
   it("keeps native nested call records under the parent, including omissions and errors", () => {
     const entries = [
       message("assistant", "assistant", {

@@ -224,6 +224,47 @@
   margin-top: var(--space-6);
 }
 
+/* On roomy desktops, the delegation canvas uses the space left below the stats.
+   Expanded instructions or notices may still grow the page; smaller screens scroll. */
+@media (min-width: 1251px) and (min-height: 800px) {
+  .agents-workspace {
+    height: 100dvh;
+  }
+  .agents-workspace > .topbar,
+  .agents-workspace > .history-bar {
+    flex-shrink: 0;
+  }
+  .page-agents {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding-block: var(--space-4);
+  }
+  .page-agents > .page-notices,
+  .page-agents > .research-instructions,
+  .page-agents > .stats {
+    flex-shrink: 0;
+  }
+  .page-agents > .workspace-content {
+    flex: 1;
+    min-height: 320px;
+  }
+  .page-agents .agents-page {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+  .page-agents .agents-page > .section-heading {
+    flex-shrink: 0;
+    margin-bottom: var(--space-3);
+  }
+  .page-agents .agents-canvas {
+    flex: 1;
+    height: auto;
+    min-height: 240px;
+  }
+}
+
 /* Boot screen ------------------------------------------------------------ */
 .boot {
   display: flex;

@@ -646,7 +646,7 @@ for (const objectiveCount of [2, 3]) {
         path: `/tmp/evoresearch-hover-${objectiveCount}.png`,
       });
       await expect(
-        page.getByRole("heading", { name: "Every result tells a story." }),
+        page.getByRole("heading", { name: "Metric progress" }),
       ).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(preview).not.toBeVisible();

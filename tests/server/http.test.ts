@@ -276,6 +276,7 @@ it("limits manual compaction to Researcher", async () => {
 it("makes an already open server read-only after the Researcher is stopped", async () => {
   const f = await fixture();
   f.store.mutate(f.service.researchId, "supervisor_closed", (m) => {
+    m.research.status = "stopped";
     m.research.researcher_status = "stopped";
   });
   const stopped = f.service.research();

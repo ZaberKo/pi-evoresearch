@@ -1,8 +1,6 @@
 import { expect, it } from "vitest";
-import { fork, type ChildProcess } from "node:child_process";
-import { resolve, join } from "node:path";
+import { join } from "node:path";
 import { writeFileSync } from "node:fs";
-import { releaseHistoryViewerPort } from "../../src/client.js";
 import { startServer } from "../../src/server/index.js";
 import {
   openHistoryViewer,
@@ -13,77 +11,19 @@ import {
 import { git } from "../../src/git.js";
 import { httpFixture as fixture } from "../support/http-server.js";
 
-it("releases a saved viewer's fixed port before opening the next server", async () => {
+it("keeps the saved view API on a random loopback port without serving web pages", async () => {
   const f = await fixture();
   const viewer = await openHistoryViewer(
     join(f.root, "state.db"),
     f.service.researchId,
   );
+  expect((await fetch(viewer.address + "/agents")).status).toBe(404);
+  expect(new URL(viewer.address).hostname).toBe("127.0.0.1");
   const port = Number(new URL(viewer.address).port);
   await closeHistoryViewer(join(f.root, "state.db"), f.service.researchId);
   const next = await startServer(f.store, f.service, { port });
   await next.close();
 });
-
-it("reclaims a configured port from another frontend's saved viewer", async () => {
-  const f = await fixture();
-  const port = Number(new URL(f.server.address).port);
-  await f.server.close();
-  f.store.mutate(f.service.researchId, "test_stopped", (m) => {
-    m.research.config.effective.dashboard_port = port;
-    m.research.researcher_status = "stopped";
-  });
-  const child = fork(
-    resolve("tests/fixtures/history-viewer.mjs"),
-    [f.store.path, f.service.researchId],
-    { silent: true },
-  );
-  const opened = (process: ChildProcess) =>
-    new Promise<string>((resolve, reject) => {
-      const timeout = setTimeout(
-        () => reject(new Error("Saved viewer did not open")),
-        5000,
-      );
-      process.once("message", (message) => {
-        clearTimeout(timeout);
-        const result = message as { address?: string; error?: string };
-        if (result.address) resolve(result.address);
-        else reject(new Error(result.error));
-      });
-    });
-  try {
-    expect(await opened(child)).toBe(f.server.address);
-    await releaseHistoryViewerPort(f.store, f.service.research());
-    const next = await startServer(f.store, f.service);
-    try {
-      expect(next.address).toBe(f.server.address);
-      // A stopping/live Supervisor has no viewer-release capability.
-      expect(
-        (
-          await fetch(next.address + "/api/release-viewer", {
-            method: "POST",
-            headers: f.headers,
-          })
-        ).status,
-      ).toBe(403);
-      const reopening = opened(child);
-      child.send("open");
-      const fallback = await reopening;
-      expect(fallback).not.toBe(next.address);
-      expect((await fetch(fallback + "/api/meta")).status).toBe(200);
-    } finally {
-      await next.close();
-    }
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      const exited = new Promise<void>((resolve) =>
-        child.once("exit", () => resolve()),
-      );
-      child.kill("SIGTERM");
-      await exited;
-    }
-  }
-}, 15000);
 
 it("serves saved conversations after stopping without starting a Supervisor or accepting commands", async () => {
   const f = await fixture();

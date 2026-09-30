@@ -14,7 +14,8 @@ Research、Worker 等内部 ID 由程序随机生成，长度为 12，字符集�
 - 查询中的 JSON 函数、历史分页、PRAGMA、初始化 DDL 等仍有参数化 SQL。不是完全禁止 SQL，也不是所有业务都裸拼 SQL。
 - 启用 foreign_keys、WAL、synchronous=FULL、busy_timeout=5000ms。
 - 状态写入使用同步 `BEGIN IMMEDIATE` 事务；事务回调禁止 async，Git/文件/模型操作不放进 SQLite 事务长期等待。
-- 表结构与事件格式检查不通过会明确报错；当前版本不迁移旧数据库。
+- 初始化与结构检查集中在 `store/bootstrap.ts`。首次设置 WAL 时如遇其他进程正在切换模式，会有限重试。空库在写事务里再次确认后建表，中途失败完整回滚；已有库在读事务里校验，不占用写锁，也不会自动补表或重建索引。
+- 检查字段名称、类型、非空约束、主键及索引列顺序，事件格式不符也会明确报错；当前版本不迁移旧数据库。
 
 Git 提交和数据库事务不是一个跨系统原子事务。完成过程必须先核查文件与提交，再登记状态；失败时可能留下已写文件或 Git 提交，重试会重新验证证据。
 
@@ -24,7 +25,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | -------------------- | ---------------------------------------------------- | ---------------------- |
 | `researches`         | 每项研究的完整当前 Research JSON                     | 是                     |
 | `workers`            | 每个 Worker 的完整当前 JSON，另有检索列              | 是                     |
-| `reviews`            | 每轮审核的 commit、结论、反馈和会话引用                   | 是                     |
+| `reviews`            | 每轮审核的 commit、结论、反馈和会话引用              | 是                     |
 | `evaluations`        | 每次正式运行的状态、命令、测量与进程信息             | 是                     |
 | `inbox`              | 面向 Agent 的持久消息和确认状态                      | 是                     |
 | `events`             | 上述实体在各次变更中的增量                           | 它本身就是历史日志     |
@@ -41,7 +42,9 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 `researches.id` 唯一标识研究。Worker、Review、Evaluation、Inbox 都带 research_id；Review/Evaluation 另带 worker_id。Worker JSON 的 `parent_worker_id` 对应表列 `parent_id`，null 表示 baseline。
 
-`workers` 把 id、research_id、parent_id、status、created_at、finished_at 提取为普通列，与 `data` JSON 同事务维护。索引用于研究内状态/创建时间查询和父代查找。Review/Evaluation 有研究与 Worker 联合检索索引；events 的主键为 `(research_id,seq)`，另有 type 索引。
+`workers` 把 id、research_id、parent_id、status、created_at 提取为普通列，与 `data` JSON 同事务维护。`(research_id,status,created_at)` 索引支持研究内状态与创建时间查询；按研究读取父代关系也可用该索引的 research_id 前缀，无需另一个 parent_id 索引。finished_at 只保存在 JSON 中，查询排序直接读取该字段。Review/Evaluation 有研究与 Worker 联合检索索引；events 按 `(research_id,seq)` 查询，不额外维护未使用的 type 索引。
+
+轮询队列按实际查询建立索引：requests 使用 `(research_id,state,created_at,id)`，inbox 使用 `(research_id,acknowledged_at)`，mailbox 使用 `(research_id,target,finished_at)`。查询待处理记录时不用扫描其他研究或全部已处理记录。mailbox 仍按 SQLite rowid 的插入顺序处理，索引不改变调度顺序。
 
 这些逻辑关系并非全部靠 SQL 外键约束实现。Store 还检查所属 Research、不可变 Worker 身份/assignment、事件内实体一致性。不要绕过 Store 只改一份 JSON 或只改检索列。
 
@@ -49,24 +52,24 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 下表是 `data` 内的字段，SQL 表本身只有 `id` 和 `data`。
 
-| 字段                                   | 含义                                                                                                      |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `research_id`、`directory`             | 研究 ID、绝对运行目录                                                                                     |
-| `research_instructions`                | `{file_path,content}`，启动时冻结的任务 Markdown 路径和全文                                               |
-| `research_specification`               | `{file_path,content}`，启动时冻结的 spec 路径和 JSON 文本                                                 |
-| `baseline`                             | 起点提交、证据目录、导入的 result，结构见下方                                                             |
-| `config`                               | 新建研究时冻结的合并配置、Pi 默认模型与来源记录，结构见下方                                               |
-| `status`、`pause_reason`               | running/pausing/paused；暂停原因 user/budget/null                                                         |
-| `created_at`                           | 开始时间，毫秒时间戳，也是 walltime 预算起点                                                              |
-| `state_version`                        | 本 Research 最近一次已提交业务状态变更的序号                                                              |
-| `worker_launches`                      | 已接受的 proposal 总数，失败 Worker 也占已用次数                                                          |
-| `researcher_refresh_count`             | 当前 Research 成功完成的主动 refresh 次数，从 0 开始；只用于统计，不参与身份校验                          |
-| `researcher_session`                   | 当前 Researcher 的 SessionRef，尚未保存时为 null                                                          |
-| `researcher_status`                    | Researcher 独立运行状态；与 Research.status 分开，运行中常见 starting/running/idle/refresh_pending/failed |
-| `limits`                               | 当前生效的任务数量、时间和实验限制                                                                        |
-| `api_address`、`instance_id`           | 本地管理服务地址与拥有者实例身份                                                                          |
-| `process_id`、`process_start_identity` | 后台 Supervisor 的进程及其启动身份；不使用前台 Pi 的 PID，避免只凭可能复用的 PID 认领                    |
-| `last_error`                           | 最近错误或 null，格式见下方                                                                               |
+| 字段                                   | 含义                                                                                                                                                |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `research_id`、`directory`             | 研究 ID、绝对运行目录                                                                                                                               |
+| `research_instructions`                | `{file_path,content}`，启动时冻结的任务 Markdown 路径和全文                                                                                         |
+| `research_specification`               | `{file_path,content}`，启动时冻结的 spec 路径和 JSON 文本                                                                                           |
+| `baseline`                             | 起点提交、证据目录、导入的 result，结构见下方                                                                                                       |
+| `config`                               | 新建研究时冻结的合并配置、Pi 默认模型与来源记录，结构见下方                                                                                         |
+| `status`、`pause_reason`               | running/pausing/paused/stopped；研究状态直接读取 status。暂停原因 user/budget/null 在 stop 后保留，显式重新加载时据此恢复暂停                       |
+| `created_at`                           | 开始时间，毫秒时间戳，也是 walltime 预算起点                                                                                                        |
+| `state_version`                        | 本 Research 最近一次已提交业务状态变更的序号                                                                                                        |
+| `worker_launches`                      | 已接受的 proposal 总数，失败 Worker 也占已用次数                                                                                                    |
+| `researcher_refresh_count`             | 当前 Research 成功完成的主动 refresh 次数，从 0 开始；只用于统计，不参与身份校验                                                                    |
+| `researcher_session`                   | 当前 Researcher 的 SessionRef，尚未保存时为 null                                                                                                    |
+| `researcher_status`                    | Researcher 会话自身状态，常见 starting/running/idle/ready/refresh_pending/failed/stopped；不能用它替代研究 status，例如 paused 研究仍可处理已有结果 |
+| `limits`                               | 当前生效的任务数量、时间和实验限制                                                                                                                  |
+| `api_address`、`instance_id`           | 本地管理服务地址与拥有者实例身份                                                                                                                    |
+| `process_id`、`process_start_identity` | 后台 Supervisor 的进程及其启动身份；不使用前台 Pi 的 PID，避免只凭可能复用的 PID 认领                                                               |
+| `last_error`                           | 最近错误或 null，格式见下方                                                                                                                         |
 
 两个文件分开保存，Markdown 不被拆成 Goal/章节字段。`Snapshot.task` 是从冻结文本解析出的消费视图，不是 researches 中重复保存的 `task` 对象。
 
@@ -110,23 +113,23 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 ## workers：完整当前 Worker
 
-| 字段                                         | 含义                                                                           |
-| -------------------------------------------- | ------------------------------------------------------------------------------ |
-| `worker_id`、`research_id`                   | Worker 及所属研究                                                              |
-| `parent_worker_id`、`parent_commit`          | 直接父 Worker 或 null、创建时固定的父代码提交                                  |
-| `status`                                     | queued/running/reviewing/evaluating/cancelling/completed/abandoned/cancelled/failed/interrupted               |
-| `description`                                | launch 单独传入的简短 proposal 说明                                            |
-| `assignment`                                 | `{file_path,content}`，assignment 绝对路径与原文；没有从 Markdown 抽取的 title |
-| `worktree_path`、`branch`、`experiment_path` | 工作目录、Git 分支、自身实验记录目录                                           |
-| `created_at`、`finished_at`                  | 创建和终态时间；未结束为 null                                                  |
-| `candidate_commit`                           | 最近登记的候选提交，可能尚无记录；不保证等于当前 HEAD                          |
-| `final_commit`                               | complete 登记的报告提交，未登记为 null                                         |
-| `report`                                     | `{file_path,content}` 或 null，已登记报告的绝对路径和原文                      |
-| `result`                                     | 校验后的 `{primary,auxiliary,selected_runs}` 或 null                           |
-| `session`                                    | Worker 的原生会话引用或 null                                                   |
-| `researcher_session_snapshot`                | 包含派发消息及完整真实工具批次的固定 Researcher 会话引用或 null                |
-| `last_error`                                 | 带来源、操作、时间和原因的最近错误或 null                                      |
-| `runner_token`                               | 内部 Worker 凭据，不进入 Agent 查询返回值                                      |
+| 字段                                         | 含义                                                                                            |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `worker_id`、`research_id`                   | Worker 及所属研究                                                                               |
+| `parent_worker_id`、`parent_commit`          | 直接父 Worker 或 null、创建时固定的父代码提交                                                   |
+| `status`                                     | queued/running/reviewing/evaluating/cancelling/completed/abandoned/cancelled/failed/interrupted |
+| `description`                                | launch 单独传入的简短 proposal 说明                                                             |
+| `assignment`                                 | `{file_path,content}`，assignment 绝对路径与原文；没有从 Markdown 抽取的 title                  |
+| `worktree_path`、`branch`、`experiment_path` | 工作目录、Git 分支、自身实验记录目录                                                            |
+| `created_at`、`finished_at`                  | 创建和终态时间；未结束为 null                                                                   |
+| `candidate_commit`                           | 最近登记的候选提交，可能尚无记录；不保证等于当前 HEAD                                           |
+| `final_commit`                               | complete 登记的报告提交，未登记为 null                                                          |
+| `report`                                     | `{file_path,content}` 或 null，已登记报告的绝对路径和原文                                       |
+| `result`                                     | 校验后的 `{primary,auxiliary,selected_runs}` 或 null                                            |
+| `session`                                    | Worker 的原生会话引用或 null                                                                    |
+| `researcher_session_snapshot`                | 包含派发消息及完整真实工具批次的固定 Researcher 会话引用或 null                                 |
+| `last_error`                                 | 带来源、操作、时间和原因的最近错误或 null                                                       |
+| `runner_token`                               | 内部 Worker 凭据，不进入 Agent 查询返回值                                                       |
 
 只有直接父代入库；`ancestor_ids` 在查询时沿父代关系构建。Worker 不保存配置副本、assignment_hash、派发状态版本或完成状态版本，也不保存重复的审核状态。Review 和 Evaluation 直接记录审核/测量的 Git commit，不保存自定义代码指纹。
 
@@ -209,7 +212,7 @@ Research 的 source 为 researcher/supervisor；Worker 为 worker/reviewer/super
 }
 ```
 
-这是增量形状示例。删除对象字段使用 `{"operation":"remove","path":[...]}`；path 是字符串数组，字段名中的点号或引号不会被当作分隔符。
+这是读出的事件形状示例。SQLite 的 research_id、seq、type、created_at 各保存在对应列；JSON 列 effects 只保存上述 effects 对象，不再重复保存事件外壳。`Store.events()` 读取列和 effects，直接返回完整事件；历史回放只读取 effects。删除对象字段使用 `{"operation":"remove","path":[...]}`；path 是字符串数组，字段名中的点号或引号不会被当作分隔符。
 
 `state_version=12` 表示这项 Research 的第 12 个业务状态版本，可能由 Worker、运行、消息确认或任务预算变化引起，不是 Researcher 的第 12 轮对话。框架配置在新建研究时固定。`researcher_refresh_count` 只统计成功的主动 refresh，不包含加载旧研究、失败重试或退出修复。内部模型排队或 settings 写入并非全部单独产生研究事件。
 
@@ -227,11 +230,28 @@ Research 的 source 为 researcher/supervisor；Worker 为 worker/reviewer/super
 
 ## 请求重试与备份边界
 
+协调表保留独立用途，字段的取舍如下：
+
+| 表                   | 字段设计与保留原因                                                                                                                                                                                             |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `commands`           | research_id/request_id 为去重身份，kind 和 request_hash 检查是否错误复用请求；result 保存返回值及提交序号，重试直接返回原结果。                                                                                |
+| `requests`           | research_id/source 标识调度范围和来源；owner_pid/owner_start 识别真正的请求进程；state 判断是否占用容量；created_at 决定排队顺序，started_at/ended_at 仅用于诊断排队和占用时间，不用于 token、TPS 或费用统计。 |
+| `mailbox`            | research_id/target/method/args 描述跨进程调用，result/error/error_code 保存完成回复；finished_at 为 null 表示待处理，created_at 保留请求时间。参数和响应由程序进行 JSON 序列化。                               |
+| `settings`           | 保存内部协调元数据，不是用户配置文件的镜像。项目占用、运行登记、上下文交接、调度公平性、预算来源和游标密钥仍各有读取路径；当前没有必要为每种小记录再建独立表。                                                 |
+| `capabilities`       | hash 为认证查询主键；research_id/role/target 限定权限。这里只存 token 的 hash，启动 Agent 所需的原始 token 仍由其 Worker/runtime 记录保存，两者用途不同。                                                      |
+| `session_watermarks` | research_id/target/seq 定位历史版本，path/bytes 限定允许读取的文件及长度；不保存会话正文或 token 统计副本。                                                                                                    |
+
+已结束的 requests 和 mailbox 当前仍保留，前者可排查进程和并发占用，后者还支持请求重试。自动删除需要明确的保留与重试期限，不能仅按“已完成”判断后统一清空。这里没有新增清理策略。
+
 commands 使用 `(research_id,request_id)` 去重，核对操作类型/请求指纹，成功重试返回已保存结果；不会再增加 proposal、重复登记同一次完成。Agent 的新工具调用通常是新请求 ID，不能把随意重发当作原请求重放。
 
 inbox 保留未确认消息。结果通知在完整消息持久写入原生会话后确认；人工输入则先保存 `evoresearch.input_delivery` 派发元数据并确认，再交给 Pi 的原生命令/输入处理。后者表示已经开始派发，不保证模型或命令执行完成；崩溃后的不确定输入不会自动重放。具体顺序见[上下文与通知](CONTEXT.md#其他消息与-subagent)。
 
-settings 中的 `researcher_context:<research_id>` 记录当前上下文转换请求、类型、旧会话引用及应用后的会话 ID；它支持 refresh/显式加载/失败重试，不以刷新计数作为索引。`supervisor_run:<research_id>:<instance_id>` 记录实例启动和完整收尾标记，只有所有状态修正完成才写 closed；退出原因与记录时间也保存在这里：`normal_exit` 表示 Supervisor 正常收尾退出，`user_stop` 表示用户停止研究，`unclean_exit` 表示后来发现未完整收尾。退出前台 Pi 不产生研究退出记录。settings 中的 `project_owner:<Git 公共目录>` 保存项目持有者，启动时在 SQLite 事务内校验并更新。runtime 登记依靠 nonce/token 校验当前实例，并保存实际角色子进程的 PID 与启动身份，供关闭和恢复时检查。这些记录不是额外的全文会话镜像。
+settings 中的 `researcher_context:<research_id>` 记录当前上下文转换请求、类型、旧会话引用及应用后的会话 ID；它支持 refresh/显式加载/失败重试，不以刷新计数作为索引。`supervisor_run:<research_id>:<instance_id>` 只保存 started_at 和完整收尾后才追加的 exit，实例 ID 已在 key 中，不再重复存储；是否完成收尾直接看 exit 是否存在，不额外保存 running/closed 字段。退出原因与记录时间保存在 exit 中：`normal_exit` 表示 Supervisor 正常收尾退出，`user_stop` 表示用户停止研究，`unclean_exit` 表示后来发现未完整收尾。退出前台 Pi 不产生研究退出记录。settings 中的 `project_owner:<Git 公共目录>` 保存项目持有者，启动时在 SQLite 事务内校验并更新。runtime 登记依靠 nonce/token 校验当前实例，并保存实际角色子进程的 PID 与启动身份，供关闭和恢复时检查。这些记录不是额外的全文会话镜像。
+
+预算来源 `budget_source:<research_id>:<seq>` 只保存文件路径、原文和 hash；旧限额、新限额已由研究事件保存，不重复放入 settings。正式运行的取消标记 `evaluation_cancelled:<research_id>:<request_id>` 只保存 true，身份与取消请求已在控制请求及去重记录中保存。
+
+保留的重复表示各有用途：当前行服务实时查询，事件增量服务历史回放；Worker 的状态、时间等检索列与完整 JSON 在同一事务里同步，供 SQL 筛选和排序。冻结任务里的初始预算与当前 limits 分别表示初始输入和后来调整后的限制。inbox、mailbox、requests 分别保存 Agent 投递、跨进程控制和模型排队，不合并。session_watermarks、进程启动身份、能力凭据和上下文转换记录参与历史边界、清理、授权或恢复，均仍有实际读取路径。
 
 数据库不包含 Git 对象、LFS 实体和全部会话内容。完整备份需要同时保留它们，操作建议见 [STORAGE.md](STORAGE.md)。当前历史从事件起点累计应用，尚无超大事件历史的检查点或吞吐保证。
 

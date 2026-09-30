@@ -50,6 +50,7 @@ it("serves the selected live session's deltas, validates cursors, and stops expo
     events: [],
   });
   f.store.mutate(f.service.researchId, "stopped", (m) => {
+    m.research.status = "stopped";
     m.research.researcher_status = "stopped";
   });
   expect(
@@ -85,6 +86,7 @@ it("serves volatile selected-session status without writing state or leaking int
   expect(await (await get("?target=missing")).json()).toBeNull();
   expect((await get("?as_of=1")).status).toBe(400);
   f.store.mutate(f.service.researchId, "test_stop", (m) => {
+    m.research.status = "stopped";
     m.research.researcher_status = "stopped";
   });
   expect(await (await get()).json()).toBeNull();

@@ -388,9 +388,15 @@ it.each([
         last_error: null,
       });
     store.setSetting(supervisorRunKey("previous", "dead-owner"), {
-      instance_id: "dead-owner",
-      state: closed ? "closed" : "running",
       started_at: null,
+      ...(closed
+        ? {
+            exit: {
+              reason: "user_stop",
+              recorded_at: new Date().toISOString(),
+            },
+          }
+        : {}),
     });
     const projectKey = "project_owner:" + (await projectIdentity(root));
     store.setSetting(projectKey, "previous");

@@ -13,9 +13,8 @@ import { inspectProcess } from "../process/state.js";
 import { ResearchService } from "./service.js";
 
 export interface SupervisorRun {
-  instance_id: string;
-  state: "running" | "closed";
   started_at: string | null;
+  /** Written only after every shutdown correction is complete. */
   exit?: {
     reason: "normal_exit" | "user_stop" | "unclean_exit";
     recorded_at: string;
@@ -181,7 +180,7 @@ export async function reconcileRoleCleanup(
 }
 
 /** Persist interruption facts only. This function never starts an Agent or command.
- * Each entity has its own event; the final closed marker is written only after
+ * Each entity has its own event; the final exit receipt is written only after
  * every record and log boundary succeeded. A crash halfway through is retryable.
  */
 export async function finishResearchRun(
@@ -192,10 +191,10 @@ export async function finishResearchRun(
 ): Promise<void> {
   const key = supervisorRunKey(researchId, instance);
   // Another check/start may finish this instance while process or log probes
-  // await I/O. Never overwrite its closed record or a newly prepared reload.
+  // await I/O. Never overwrite its completed exit receipt or a new reload.
   const current = () =>
     store.getResearch(researchId).instance_id === instance &&
-    store.setting<SupervisorRun>(key)?.state !== "closed";
+    store.setting<SupervisorRun>(key)?.exit === undefined;
   if (!current()) return;
   await waitForRoleProcesses(store, researchId);
   if (!current()) return;
@@ -330,6 +329,7 @@ export async function finishResearchRun(
     m.research.process_id = null;
     m.research.process_start_identity = null;
     m.research.researcher_status = "stopped";
+    m.research.status = "stopped";
     if (reason === "unclean_exit")
       m.research.last_error = {
         source: "supervisor",
@@ -339,9 +339,7 @@ export async function finishResearchRun(
       };
     const run = store.setting<SupervisorRun>(key);
     store.setSetting(key, {
-      instance_id: instance,
       started_at: run?.started_at ?? null,
-      state: "closed",
       exit: { reason, recorded_at: recordedAt },
     } satisfies SupervisorRun);
     return { instance_id: instance, reason, recorded_at: recordedAt };
@@ -361,7 +359,7 @@ export async function reconcileStoppedResearch(
   if (
     store.setting<SupervisorRun>(
       supervisorRunKey(researchId, research.instance_id),
-    )?.state === "closed"
+    )?.exit !== undefined
   ) {
     await waitForRoleProcesses(store, researchId);
     return false;

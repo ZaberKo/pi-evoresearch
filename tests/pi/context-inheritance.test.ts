@@ -29,7 +29,6 @@ it("extracts only the fixed branch and gives a Worker one initial compaction", a
   expect(child.getSessionId()).not.toBe(parent.getSessionId());
   await initializeWorkerContext({
     manager: child,
-    initialPrompt: "Implement new assignment",
     summarize: async () => "Parent code findings",
     summaryTokens: 512,
     facts: "worker=abc metric=0.123456789",
@@ -40,7 +39,15 @@ it("extracts only the fixed branch and gives a Worker one initial compaction", a
   const prompt = JSON.stringify(child.buildSessionContext().messages);
   expect(prompt).toContain("Parent code findings");
   expect(prompt).toContain("metric=0.123456789");
-  expect(prompt).toContain("Implement new assignment");
+  expect(child.buildSessionContext().messages).toHaveLength(1);
+  child.appendMessage({
+    role: "user",
+    content: "Implement new assignment",
+    timestamp: Date.now(),
+  });
+  expect(JSON.stringify(child.buildSessionContext().messages)).toContain(
+    "Implement new assignment",
+  );
   expect(prompt).not.toContain("Recent important discussion");
   expect(
     child.getEntries().filter((e) => e.type === "compaction"),
@@ -75,7 +82,6 @@ it("Worker inheritance includes the previous compact summary and all retained ta
   let input = "";
   await initializeWorkerContext({
     manager: child,
-    initialPrompt: "Implement child assignment",
     summarize: async (request) => {
       input = request.conversation;
       return "Combined inheritance memory";
