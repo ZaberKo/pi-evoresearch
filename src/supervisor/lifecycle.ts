@@ -8,10 +8,8 @@ import type { Research } from "../protocol/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { Store } from "../store/index.js";
 import { mailbox, requests, settings } from "../store/schema.js";
-import { processIdentity, parseLinuxProcessStat, sleep } from "../util.js";
-import { readFile } from "node:fs/promises";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { sleep } from "../util.js";
+import { inspectProcess } from "../process/state.js";
 import { ResearchService } from "./service.js";
 
 export interface SupervisorRun {
@@ -29,61 +27,11 @@ export const supervisorRunKey = (researchId: string, instance: string) =>
 export async function researchOwnerState(
   research: Pick<Research, "process_id" | "process_start_identity">,
 ): Promise<"alive" | "stopped" | "unknown"> {
-  if (!research.process_id) return "stopped";
-  if (process.platform === "win32") {
-    // Most historical roles and guards are already gone. Avoid starting a
-    // PowerShell process for each of them; surviving PIDs still need identity
-    // verification below so PID reuse cannot keep a research occupied.
-    try {
-      process.kill(research.process_id, 0);
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "ESRCH"
-        ? "stopped"
-        : "unknown";
-    }
-  }
-  // An orphaned detached process can remain as a zombie until PID 1 reaps it.
-  // kill(pid, 0) succeeds for zombies, but they cannot own a running research.
-  if (process.platform === "linux") {
-    try {
-      const parsed = parseLinuxProcessStat(
-        await readFile(`/proc/${research.process_id}/stat`, "utf8"),
-        research.process_id,
-      );
-      if (parsed?.state === "Z" || parsed?.state === "X") return "stopped";
-    } catch (error) {
-      if (
-        ["ENOENT", "ESRCH"].includes(
-          (error as NodeJS.ErrnoException).code ?? "",
-        )
-      )
-        return "stopped";
-    }
-  }
-  if (process.platform === "darwin") {
-    try {
-      const { stdout } = await promisify(execFile)(
-        "/bin/ps",
-        ["-p", String(research.process_id), "-o", "stat="],
-        { env: { ...process.env, LC_ALL: "C" }, timeout: 2000 },
-      );
-      if (["Z", "X"].includes(stdout.trim().charAt(0))) return "stopped";
-    } catch {
-      // An unsuccessful probe is not evidence of exit. Identity/kill below
-      // still distinguishes a missing process from an inaccessible one.
-    }
-  }
-  const actual = await processIdentity(research.process_id);
-  if (actual !== null && research.process_start_identity !== null)
-    return actual === research.process_start_identity ? "alive" : "stopped";
-  try {
-    process.kill(research.process_id, 0);
-    return "unknown";
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ESRCH"
-      ? "stopped"
-      : "unknown";
-  }
+  const state = await inspectProcess(
+    research.process_id,
+    research.process_start_identity,
+  );
+  return state === "exited" ? "stopped" : state;
 }
 
 /** An orphan role may still be aborting tools and flushing its native session.
@@ -133,7 +81,7 @@ export async function waitForRoleProcesses(
           : []),
       ];
     });
-  const deadline = Date.now() + timeoutMs;
+  const deadline = performance.now() + timeoutMs;
   while (runtimes.length) {
     const pending = [];
     for (const runtime of runtimes)
@@ -145,7 +93,7 @@ export async function waitForRoleProcesses(
       )
         pending.push(runtime);
     if (!pending.length) break;
-    if (Date.now() >= deadline)
+    if (performance.now() >= deadline)
       throw new Error(
         "Previous Agent processes are still shutting down (" +
           pending.map(({ role, pid }) => role + " PID " + pid).join(", ") +

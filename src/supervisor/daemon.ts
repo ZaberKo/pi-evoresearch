@@ -1,6 +1,6 @@
 import { Store } from "../store/index.js";
 import { Supervisor } from "./main.js";
-import { prepareResearchReload } from "../client.js";
+import { prepareResearchReload } from "./reload.js";
 
 export interface SupervisorLaunch {
   dbPath: string;

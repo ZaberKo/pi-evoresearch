@@ -102,7 +102,11 @@ Pi 核心包和 TypeBox 声明为可选 peer dependencies，运行时使用启�
 
 `web/` 是内部 pnpm 子项目，共用根锁文件；`tmp/` 中的参考仓库不进入 workspace 或发行包。
 
+`tests/` 与源码按模块对应分组，共享测试环境放在 `tests/support/`，独立测试宿主放在 `tests/fixtures/`。修改模块时可先运行对应目录的 Vitest 测试，再按实际影响验证 SDK、后台进程或浏览器集成；目录与清理约定见[测试](TESTING.md)。
+
 ## 命令执行和文本解析
+
+进程身份与存活探测放在 `src/process/`，Windows 的 PowerShell 和 taskkill 实现集中在 `src/process/windows.ts`。Supervisor 只将底层探测结果转换为研究状态，不自己执行平台命令。ProcessGuard 与 Job Object 保留在 `src/resources/`，负责命令所有权、退出确认和清理报告。等待清理的期限使用单调时钟，避免系统时间调整影响退出等待。
 
 框架的 Git、Git LFS、进程查询和浏览器启动使用可执行文件加参数数组，不把路径或报告拼接为 shell 命令。业务 Git 操作通过 `src/git.ts`，环境检查在 `src/evaluation/tooling.ts` 调用 CLI。读取 Git 输出的路径时只去掉最后一个换行，不对路径使用 `trim()`。本机路径转换为 Git 路径时只转换本平台的目录分隔符，保留 POSIX 文件名中的反斜杠。传递字面文件名与传递 Git pathspec（例如排除实验目录）需要明确区分。
 

@@ -101,7 +101,7 @@ export async function executeShell(execution: ShellExecution) {
       } catch {}
       if (!killTimer)
         killTimer = setTimeout(() => {
-          killSentAt = Date.now();
+          killSentAt = performance.now();
           try {
             if (execution.guard) child.kill("SIGKILL");
             else
@@ -200,7 +200,8 @@ export async function executeShell(execution: ShellExecution) {
                 if (state === "exited") break;
                 if (
                   state === "unknown" ||
-                  (killSentAt !== undefined && Date.now() - killSentAt > 2000)
+                  (killSentAt !== undefined &&
+                    performance.now() - killSentAt > 2000)
                 )
                   throw Object.assign(
                     new Error(

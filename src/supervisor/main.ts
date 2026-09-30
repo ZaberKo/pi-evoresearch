@@ -14,13 +14,13 @@ import { createWorktree, safePath } from "../git.js";
 import {
   atomicWrite,
   id,
-  processIdentity,
   sleep,
   errorMessage,
   errorCode,
   fail,
   hash,
 } from "../util.js";
+import { processIdentity } from "../process/identity.js";
 import {
   TERMINAL_WORKERS,
   type Role,
@@ -129,7 +129,10 @@ export class Supervisor {
       this.stopReason = reason;
     this.closing = true;
     this.reviewerContexts.clear();
-    this.stopDeadline = Math.min(this.stopDeadline, Date.now() + timeoutMs);
+    this.stopDeadline = Math.min(
+      this.stopDeadline,
+      performance.now() + timeoutMs,
+    );
     for (const role of this.roles.values())
       role.controller.abort(
         new Error(
@@ -1602,7 +1605,7 @@ export class Supervisor {
             (this.guardClosing && !this.guardClosed)) &&
           ((!this.options.runRole && this.roles.size > 0) ||
             this.stopReason === "user_stop" ||
-            Date.now() < this.stopDeadline)
+            performance.now() < this.stopDeadline)
         ) {
           this.pump();
           await sleep(10);

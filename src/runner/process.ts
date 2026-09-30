@@ -2,8 +2,9 @@ import type { ReviewerBackground } from "../pi/context.js";
 import { mkdir, open } from "node:fs/promises";
 import { join } from "node:path";
 import { spawnRuntimeProcess } from "../process/spawn.js";
-import { processIdentity, sleep } from "../util.js";
-import { researchOwnerState } from "../supervisor/lifecycle.js";
+import { sleep } from "../util.js";
+import { processIdentity } from "../process/identity.js";
+import { inspectProcess } from "../process/state.js";
 import {
   readGuardCleanup,
   roleGuardReport,
@@ -76,14 +77,9 @@ export async function launchRoleProcess(
             error:
               "Agent exited before ProcessGuard registration; cleanup could not be verified",
           };
-    const deadline = Date.now() + 12_000;
-    while (
-      (await researchOwnerState({
-        process_id: guardPid,
-        process_start_identity: guardStart,
-      })) !== "stopped"
-    ) {
-      if (Date.now() >= deadline)
+    const deadline = performance.now() + 12_000;
+    while ((await inspectProcess(guardPid, guardStart)) !== "exited") {
+      if (performance.now() >= deadline)
         return {
           status: "unconfirmed",
           error: `ProcessGuard PID ${guardPid} did not finish cleanup within 12 seconds`,

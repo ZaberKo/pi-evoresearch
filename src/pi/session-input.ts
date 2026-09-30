@@ -1,0 +1,146 @@
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import type { AssistantActivity } from "../delegation/activity.js";
+
+/** Serializes input preparation and compaction without blocking mid-turn steering. */
+export class SessionInput {
+  private admission: Promise<void> = Promise.resolve();
+  private cancellation = new AbortController();
+  private readonly compactions = new Set<Promise<unknown>>();
+  private disposed = false;
+  private closing?: Promise<void>;
+
+  constructor(
+    private readonly session: AgentSession,
+    private readonly activity: Pick<AssistantActivity, "ready">,
+    private readonly runInScope: <T>(callback: () => T) => T,
+  ) {}
+
+  private async readyForInput(check: () => void): Promise<void> {
+    // Auto compaction starts before Pi marks the model request streaming.
+    // Its cancellation can take time to settle; cancelled inputs need not wait.
+    while (this.session.isCompacting) {
+      check();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+
+  private admit<T>(
+    start: (admitted: () => void, check: () => void) => Promise<T>,
+  ): Promise<T> {
+    const signal = this.cancellation.signal;
+    const check = () => {
+      if (this.disposed) throw new Error("Research session is disposed.");
+      signal.throwIfAborted();
+    };
+    const previous = this.admission;
+    let admitted!: () => void;
+    this.admission = new Promise<void>((resolve) => {
+      admitted = resolve;
+    });
+    return this.runInScope(async () => {
+      try {
+        check();
+        // A plugin input hook can outlive cancellation. Release queued work
+        // immediately, then reject that hook at the public preflight boundary.
+        let cancelled!: () => void;
+        try {
+          await new Promise<void>((resolve, reject) => {
+            cancelled = () => reject(signal.reason);
+            signal.addEventListener("abort", cancelled, { once: true });
+            void previous.then(resolve);
+          });
+        } finally {
+          signal.removeEventListener("abort", cancelled);
+        }
+        await this.readyForInput(check);
+        check();
+        return await start(admitted, check);
+      } finally {
+        admitted();
+      }
+    });
+  }
+
+  readonly sendCustomMessage: AgentSession["sendCustomMessage"] = (...args) =>
+    this.admit((admitted) => {
+      const sending = this.session.sendCustomMessage(...args);
+      // Native custom-message delivery synchronously starts or queues input.
+      admitted();
+      return sending;
+    });
+
+  readonly promptWhenReady: AgentSession["prompt"] = (text, options) =>
+    this.admit((admitted, check) =>
+      this.session.prompt(text, {
+        ...options,
+        preflightResult(disposition) {
+          check();
+          options?.preflightResult?.(disposition);
+          admitted();
+        },
+      }),
+    );
+
+  readonly compactWhenIdle: AgentSession["compact"] = (instructions) => {
+    // Idle alone does not cover asynchronous input preparation or helpers
+    // which still owe the role a result. Hold admission through compaction.
+    const compact = this.admit(async (_admitted, check) => {
+      await this.session.waitForIdle();
+      while (
+        !this.disposed &&
+        (this.session.isCompacting || !this.activity.ready(this.session.isIdle))
+      ) {
+        check();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      check();
+      return this.session.compact(instructions);
+    });
+    const tracked = compact
+      .catch(() => undefined)
+      .finally(() => {
+        this.compactions.delete(tracked);
+      });
+    this.compactions.add(tracked);
+    return compact;
+  };
+
+  private abortNativeWork(): Promise<void> {
+    // Native abort does not itself cancel manual compaction or shell commands.
+    this.session.abortCompaction();
+    this.session.abortBranchSummary();
+    this.session.abortBash();
+    return this.session.abort();
+  }
+
+  abort(): Promise<void> {
+    return this.runInScope(() => {
+      this.cancellation.abort(new Error("Research input was aborted."));
+      this.cancellation = new AbortController();
+      return this.abortNativeWork();
+    });
+  }
+
+  /** Cancel pending admission and drain native work before disposing plugins.
+   * A blocked plugin input hook is rejected at preflight when it returns.
+   */
+  close(): Promise<void> {
+    return this.runInScope(() => {
+      if (this.closing) return this.closing;
+      this.disposed = true;
+      this.cancellation.abort(new Error("Research session is disposed."));
+      const aborting = this.abortNativeWork();
+      this.closing = (async () => {
+        const outcomes = await Promise.allSettled([
+          aborting,
+          ...this.compactions,
+        ]);
+        const failed = outcomes.find(
+          (outcome) => outcome.status === "rejected",
+        );
+        if (failed?.status === "rejected") throw failed.reason;
+      })();
+      return this.closing;
+    });
+  }
+}

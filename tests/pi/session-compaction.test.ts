@@ -1,0 +1,312 @@
+import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
+import { researchSpecFixture } from "../../src/dev/fixture-spec.js";
+import { researcherMemory } from "../../src/roles/prompts.js";
+import { expect, it } from "vitest";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
+import { reference } from "../../src/pi/context.js";
+import { createResearchSession } from "../support/research-session.js";
+import {
+  contextConfig as config,
+  createContextRuntime,
+  createContextSource as source,
+  useContextDirectories,
+} from "../support/pi-context.js";
+
+const directory = useContextDirectories();
+
+it("Researcher compact always uses protected custom memory; Reviewer later compact uses Pi default", async () => {
+  for (const role of ["researcher", "reviewer"] as const) {
+    const root = directory(),
+      agentDir = join(root, "agent");
+    mkdirSync(agentDir);
+    writeFileSync(
+      join(agentDir, "settings.json"),
+      JSON.stringify({
+        compaction: {
+          enabled: true,
+          reserveTokens: 512,
+          keepRecentTokens: 64,
+        },
+      }),
+    );
+    const original = source(root);
+    const fake = fauxProvider({
+      provider: "faux",
+      models: [{ id: "test", contextWindow: 8192, maxTokens: 2048 }],
+      tokensPerSecond: Infinity,
+    });
+    fake.setResponses([fauxAssistantMessage("Native default summary")]);
+    const runtime = await createContextRuntime(agentDir, fake.provider);
+    let customCalls = 0;
+    const handle = await createResearchSession({
+      role,
+      cwd: root,
+      configRoot: root,
+      agentDir,
+      config,
+      initialPrompt: "",
+      sessionRef: reference(original),
+      modelRuntime: runtime,
+      factsPrompt:
+        researcherMemory({
+          task: {
+            raw: "# Frozen instructions",
+            spec: researchSpecFixture(),
+          },
+          research: {
+            ...researchFixtureDocuments({
+              raw: "# Frozen instructions",
+              spec: researchSpecFixture(),
+            }),
+            directory: root,
+            baseline: { directory: "/fixture/evo-baseline-abcdef0" },
+          },
+          workers: [],
+          messages: [],
+          as_of_seq: 1,
+        } as unknown as import("../../src/protocol/index.js").Snapshot) +
+        "\nEXACT: worker=abc commit=deadbeef loss=0.123456789",
+      summarize: async () => {
+        customCalls++;
+        return "Custom research memory";
+      },
+    });
+    try {
+      await handle.compactWhenIdle();
+      const latest = handle.manager
+        .getEntries()
+        .filter((e) => e.type === "compaction")
+        .at(-1)!;
+      expect(latest.type).toBe("compaction");
+      if (latest.type !== "compaction") throw new Error("missing compact");
+      if (role === "researcher") {
+        expect(customCalls).toBe(1);
+        expect(latest.summary).toContain("loss=0.123456789");
+        expect(latest.summary).not.toContain("# Frozen instructions");
+        expect(latest.summary).toContain("Research instructions:");
+        expect(latest.summary).not.toContain(researchSpecFixture().raw);
+        expect(fake.state.callCount).toBe(0);
+      } else {
+        expect(customCalls).toBe(0);
+        expect(latest.summary).toContain("Native default summary");
+        expect(fake.state.callCount).toBe(1);
+      }
+      expect(
+        JSON.stringify(handle.manager.buildSessionContext().messages),
+      ).toContain("Recent decision retained verbatim");
+    } finally {
+      await handle.dispose();
+    }
+  }
+});
+
+it("a failing Researcher summary cancels compact without falling back to generic Pi memory", async () => {
+  const root = directory(),
+    agentDir = join(root, "agent");
+  mkdirSync(agentDir);
+  const original = source(root);
+  const fake = fauxProvider({
+    provider: "faux",
+    models: [{ id: "test", contextWindow: 8192, maxTokens: 2048 }],
+    tokensPerSecond: Infinity,
+  });
+  fake.setResponses([fauxAssistantMessage("THIS FALLBACK MUST NEVER RUN")]);
+  const runtime = await createContextRuntime(agentDir, fake.provider);
+  const handle = await createResearchSession({
+    role: "researcher",
+    cwd: root,
+    configRoot: root,
+    agentDir,
+    config,
+    initialPrompt: "",
+    sessionRef: reference(original),
+    modelRuntime: runtime,
+    summarize: async () => {
+      throw new Error("Summary API failed");
+    },
+  });
+  try {
+    await expect(handle.compactWhenIdle()).rejects.toThrow();
+    expect(fake.state.callCount).toBe(0);
+    expect(
+      handle.manager.getEntries().filter((e) => e.type === "compaction"),
+    ).toHaveLength(0);
+  } finally {
+    await handle.dispose();
+  }
+});
+
+it("lets native automatic compact handle an oversized initial context", async () => {
+  const root = directory(),
+    agentDir = join(root, "agent");
+  mkdirSync(agentDir);
+  const userSettings = JSON.stringify({
+    compaction: {
+      modelOverrides: {
+        "faux/test": { reserveTokens: 640, keepRecentTokens: 64 },
+      },
+    },
+  });
+  writeFileSync(join(agentDir, "settings.json"), userSettings);
+  const fake = fauxProvider({
+    provider: "faux",
+    models: [{ id: "test", contextWindow: 8192, maxTokens: 2048 }],
+    tokensPerSecond: Infinity,
+  });
+  fake.setResponses([fauxAssistantMessage("Research continues")]);
+  const runtime = await createContextRuntime(agentDir, fake.provider);
+  const initialPrompt = "Earlier research evidence. ".repeat(4000);
+  const summaries: string[] = [];
+  const handle = await createResearchSession({
+    role: "researcher",
+    cwd: root,
+    configRoot: root,
+    agentDir,
+    config,
+    initialPrompt,
+    modelRuntime: runtime,
+    factsPrompt: "Frozen task and current experiment facts",
+    summarize: async (request) => {
+      summaries.push(request.conversation);
+      return "Earlier conclusions and evidence references";
+    },
+  });
+  try {
+    expect(summaries).toHaveLength(0);
+    expect(
+      handle.session.settingsManager.getCompactionSettings(
+        handle.session.model,
+      ),
+    ).toMatchObject({
+      reserveTokens: 640,
+      keepRecentTokens: 64,
+    });
+    expect(JSON.stringify(handle.session.state.messages)).toContain(
+      initialPrompt,
+    );
+    // Give native Pi a recent turn to retain while summarizing the earlier context.
+    await handle.session.prompt(
+      "Continue the current research using the saved evidence. ".repeat(10),
+    );
+    expect(summaries.length).toBeGreaterThan(1);
+    expect(
+      summaries
+        .filter((text) => text.includes("Earlier research evidence"))
+        .join(""),
+    ).toContain(initialPrompt);
+    expect(
+      handle.manager.getEntries().filter((e) => e.type === "compaction"),
+    ).toHaveLength(1);
+    const context = JSON.stringify(
+      handle.manager.buildSessionContext().messages,
+    );
+    expect(context).toContain("Earlier conclusions and evidence references");
+    expect(context).toContain("Frozen task and current experiment facts");
+    expect(context).toContain("Research continues");
+    expect(context).not.toContain(initialPrompt);
+    expect(readFileSync(handle.sessionRef().file_path, "utf8")).toContain(
+      initialPrompt,
+    );
+    expect(readFileSync(join(agentDir, "settings.json"), "utf8")).toBe(
+      userSettings,
+    );
+  } finally {
+    await handle.dispose();
+  }
+});
+
+it("does not count the replaced summary as retained dialogue during repeated compaction", async () => {
+  const root = directory(),
+    agentDir = join(root, "agent");
+  mkdirSync(agentDir);
+  const original = source(root);
+  original.appendCompaction(
+    "OLD LARGE SUMMARY ".repeat(2000),
+    original.getBranch()[0]!.id,
+    12000,
+  );
+  const fake = fauxProvider({
+    provider: "faux",
+    models: [{ id: "test", contextWindow: 8192, maxTokens: 2048 }],
+    tokensPerSecond: Infinity,
+  });
+  const runtime = await createContextRuntime(agentDir, fake.provider);
+  const summaries: string[] = [];
+  const handle = await createResearchSession({
+    role: "researcher",
+    cwd: root,
+    configRoot: root,
+    agentDir,
+    config,
+    initialPrompt: "",
+    sessionRef: reference(original),
+    modelRuntime: runtime,
+    summarize: async (request) => {
+      summaries.push(request.conversation);
+      return "SMALL REPLACEMENT SUMMARY";
+    },
+  });
+  try {
+    await handle.compactWhenIdle();
+    const context = JSON.stringify(
+      handle.manager.buildSessionContext().messages,
+    );
+    expect(summaries.join("")).toContain("OLD LARGE SUMMARY");
+    expect(context).toContain("SMALL REPLACEMENT SUMMARY");
+    expect(context).toContain("Recent decision retained verbatim");
+    expect(context).not.toContain("OLD LARGE SUMMARY");
+    expect(fake.state.callCount).toBe(0);
+  } finally {
+    await handle.dispose();
+  }
+});
+
+it("preserves the original session when protected facts cannot fit instead of truncating or using default compact", async () => {
+  const root = directory(),
+    agentDir = join(root, "agent");
+  mkdirSync(agentDir);
+  const original = source(root);
+  const fake = fauxProvider({
+    provider: "faux",
+    models: [{ id: "test", contextWindow: 8192, maxTokens: 2048 }],
+    tokensPerSecond: Infinity,
+  });
+  fake.setResponses([fauxAssistantMessage("FORBIDDEN DEFAULT FALLBACK")]);
+  const runtime = await createContextRuntime(agentDir, fake.provider);
+  const handle = await createResearchSession({
+    role: "researcher",
+    cwd: root,
+    configRoot: root,
+    agentDir,
+    config,
+    initialPrompt: "",
+    sessionRef: reference(original),
+    modelRuntime: runtime,
+    factsPrompt: "Exact evidence ".repeat(10000),
+    summarize: async () => "Short discussion summary",
+  });
+  try {
+    await expect(handle.compactWhenIdle()).rejects.toThrow("cancelled");
+    expect(fake.state.callCount).toBe(0);
+    expect(
+      handle.manager.getEntries().some((e) => e.type === "compaction"),
+    ).toBe(false);
+    const failure = handle.manager
+      .getEntries()
+      .find(
+        (e) =>
+          e.type === "custom" &&
+          e.customType === "evoresearch-compaction-error",
+      );
+    expect(JSON.stringify(failure)).toContain(
+      "exceed the available model context",
+    );
+    expect(
+      JSON.stringify(handle.manager.buildSessionContext().messages),
+    ).toContain("Recent decision retained verbatim");
+  } finally {
+    await handle.dispose();
+  }
+});

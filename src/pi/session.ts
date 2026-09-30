@@ -27,6 +27,7 @@ import {
   sessionSettings,
 } from "./resources.js";
 import { researchInputGuard } from "./ui.js";
+import { SessionInput } from "./session-input.js";
 import { reviewerInitialMessage } from "../roles/prompts.js";
 import { join, resolve } from "node:path";
 import {
@@ -450,63 +451,8 @@ export async function createResearchSession(
           result.session.systemPrompt,
         );
 
-      const compactWork = new Set<Promise<unknown>>();
-      let inputAdmission: Promise<void> = Promise.resolve();
-      let inputCancellation = new AbortController();
-      let disposed = false;
+      const input = new SessionInput(result.session, activity, inScope);
       let disposeWork: Promise<void> | undefined;
-      const readyForInput = async () => {
-        // Pre-prompt auto compaction starts before Pi marks the agent streaming.
-        while (result.session.isCompacting && !disposed)
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        if (disposed) throw new Error("Research session is disposed.");
-      };
-      // Pi is not streaming while prompt() prepares input, compaction and plugin
-      // hooks. Serialize admission until Pi starts or queues the request, not
-      // until its model response ends, so steering remains available mid-run.
-      const admitInput = <T>(
-        start: (admitted: () => void, check: () => void) => Promise<T>,
-      ) => {
-        const signal = inputCancellation.signal;
-        const check = () => {
-          if (disposed) throw new Error("Research session is disposed.");
-          signal.throwIfAborted();
-        };
-        const previous = inputAdmission;
-        let admitted!: () => void;
-        inputAdmission = new Promise<void>((resolve) => {
-          admitted = resolve;
-        });
-        return inScope(async () => {
-          try {
-            check();
-            // A plugin's input hook may still be pending when the session is
-            // cancelled. Release queued work without waiting on that hook.
-            let cancelled!: () => void;
-            try {
-              await new Promise<void>((resolve, reject) => {
-                cancelled = () => reject(signal.reason);
-                signal.addEventListener("abort", cancelled, { once: true });
-                void previous.then(resolve);
-              });
-            } finally {
-              signal.removeEventListener("abort", cancelled);
-            }
-            await readyForInput();
-            check();
-            return await start(admitted, check);
-          } finally {
-            admitted();
-          }
-        });
-      };
-      const sendCustomMessage: AgentSession["sendCustomMessage"] = (...args) =>
-        admitInput((admitted) => {
-          const sending = result.session.sendCustomMessage(...args);
-          // sendCustomMessage synchronously starts or queues its input.
-          admitted();
-          return sending;
-        });
       return {
         ...result,
         initialPrompt,
@@ -514,68 +460,15 @@ export async function createResearchSession(
         runtime,
         loader,
         sessionRef: () => reference(manager),
-        sendCustomMessage,
-        promptWhenReady: (text, options) =>
-          admitInput((admitted, check) =>
-            result.session.prompt(text, {
-              ...options,
-              preflightResult(disposition) {
-                // An asynchronous input hook can finish after abort/disposal. Pi has
-                // not started its model turn yet, so reject at this public boundary.
-                check();
-                options?.preflightResult?.(disposition);
-                admitted();
-              },
-            }),
-          ),
-        abort: () =>
-          inScope(async () => {
-            inputCancellation.abort(new Error("Research input was aborted."));
-            inputCancellation = new AbortController();
-            result.session.abortCompaction();
-            result.session.abortBranchSummary();
-            result.session.abortBash();
-            await result.session.abort();
-          }),
+        sendCustomMessage: input.sendCustomMessage,
+        promptWhenReady: input.promptWhenReady,
+        abort: () => input.abort(),
         runInScope: inScope,
-        compactWhenIdle(instructions?: string) {
-          // Reserve the same admission queue as input. Pi reports idle during
-          // prompt preparation, so waitForIdle alone can race its async hooks.
-          // Hold admission through compact; later input must use the new context.
-          const compact = admitInput(async (_admitted, check) => {
-            await result.session.waitForIdle();
-            // A native role can be idle while background assistants still owe it
-            // results. Every manual entry point waits for their delivery too.
-            while (
-              !disposed &&
-              (result.session.isCompacting ||
-                !activity.ready(result.session.isIdle))
-            ) {
-              check();
-              await new Promise((resolve) => setTimeout(resolve, 20));
-            }
-            check();
-            return result.session.compact(instructions);
-          });
-          const tracked = compact
-            .catch(() => undefined)
-            .finally(() => {
-              compactWork.delete(tracked);
-            });
-          compactWork.add(tracked);
-          return compact;
-        },
+        compactWhenIdle: input.compactWhenIdle,
         dispose() {
           return inScope(() => {
             if (disposeWork) return disposeWork;
-            disposed = true;
-            inputCancellation.abort(new Error("Research session is disposed."));
-            // AgentSession.abort() does not cancel manual compaction. Wait for its
-            // cancellation before releasing the store/provider/extension resources.
-            result.session.abortCompaction();
-            result.session.abortBranchSummary();
-            result.session.abortBash();
-            const aborting = result.session.abort();
+            const closingInput = input.close();
             // Headless Pi's agent_end may wait for background children. Stop those
             // concurrently, before awaiting the parent's drain.
             disposeWork = (async () => {
@@ -584,8 +477,7 @@ export async function createResearchSession(
                 // still-cancelling summary while its providers/store are released.
                 const outcomes = await Promise.allSettled([
                   activity.shutdown(),
-                  aborting,
-                  ...compactWork,
+                  closingInput,
                 ]);
                 const failed = outcomes.find(
                   (outcome) => outcome.status === "rejected",

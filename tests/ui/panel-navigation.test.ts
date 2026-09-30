@@ -1,0 +1,349 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as pi from "@earendil-works/pi-coding-agent";
+import * as client from "../../src/client.js";
+import { panelFixture } from "../support/panel.js";
+import type { Snapshot } from "../../src/protocol/index.js";
+import type { TuiMouseEvent } from "@earendil-works/pi-tui";
+
+vi.mock("@earendil-works/pi-coding-agent", async (original) => ({
+  ...(await original<typeof pi>()),
+  copyToClipboard: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("../../src/client.js", async (original) => ({
+  ...(await original<typeof client>()),
+  snapshot: vi.fn(),
+  sessionLog: vi.fn(),
+  command: vi.fn(),
+  get: vi.fn(),
+}));
+beforeEach(() => vi.resetAllMocks());
+afterEach(() => vi.restoreAllMocks());
+
+describe("Research panel navigation", () => {
+  it("lists Workers by creation time regardless of ancestry and filters without adding ancestors", async () => {
+    const { panel, data } = panelFixture({ activateInput: false });
+    data.workers = [
+      { worker_id: "first", parent_worker_id: null, created_at: 1 },
+      { worker_id: "child", parent_worker_id: "first", created_at: 3 },
+      { worker_id: "second", parent_worker_id: null, created_at: 2 },
+    ].map((worker) => ({
+      ...worker,
+      status: "running",
+      description: worker.worker_id,
+      assignment: { content: worker.worker_id },
+    })) as Snapshot["workers"];
+    await panel.refresh();
+    panel.handleInput("\x1b");
+    panel.handleInput("2");
+    const output = panel.render(120).join("\n");
+    expect(output.indexOf("Worker · second")).toBeLessThan(
+      output.indexOf("Worker · child"),
+    );
+    panel.handleInput("\x06");
+    panel.editor.setText("child");
+    panel.editor.onSubmit?.("child");
+    const filtered = panel.render(120).join("\n");
+    expect(filtered).toContain("Worker · child");
+    expect(filtered).not.toContain("Worker · first");
+    expect(filtered).not.toContain("Worker · second");
+  });
+
+  it.each([60, 120])(
+    "opens full-width Population details and returns to the list at width %i",
+    async (width) => {
+      const { panel, data } = panelFixture({ activateInput: false });
+      data.task.auxiliary = [
+        { key: "notes", description: "Recorded evidence" },
+      ];
+      data.research.baseline.result.auxiliary.notes = Array.from(
+        { length: 80 },
+        (_, i) => `Evidence ${i}`,
+      );
+      data.workers = Array.from(
+        { length: 40 },
+        (_, i) =>
+          ({
+            worker_id: `worker-${i}`,
+            parent_worker_id: null,
+            status: "completed",
+            description: `Proposal ${i}`,
+            assignment: { content: `Assignment ${i}` },
+            result: null,
+          }) as Snapshot["workers"][number],
+      );
+      await panel.refresh();
+      panel.handleInput("2");
+      const output = () => panel.render(width).join("\n");
+      const range = (name: string) =>
+        output().match(new RegExp(`${name} \\d+–\\d+/\\d+`))?.[0];
+      const initialList = range("List");
+      expect(output()).not.toContain("Primary objectives");
+      panel.handleInput("\r");
+      expect(output()).toContain("Baseline · Details");
+      const initialDetails = range("Details");
+      const detailHeader = panel
+        .render(width)
+        .findIndex((line) => line.includes("Details ·"));
+      panel.handleMouse({
+        type: "wheel",
+        x: 5,
+        y: detailHeader + 2,
+        wheelDelta: 8,
+      } as TuiMouseEvent);
+      expect(range("Details")).not.toBe(initialDetails);
+      panel.handleInput("\x1b[1;5F");
+      expect(output()).toContain("Evidence 79");
+      panel.handleInput("\x1b");
+      expect(range("List")).toBe(initialList);
+      panel.handleInput("\x1b[B");
+      panel.handleInput("\r");
+      expect(output()).toContain("Worker · worker-0 · Details");
+      expect(output()).toContain("Assignment 0");
+      panel.handleInput("\x1b");
+      expect(output()).toContain("› Worker · worker-0");
+      expect(client.command).not.toHaveBeenCalled();
+    },
+  );
+
+  it("turns an already open Researcher read-only when the research stops", async () => {
+    const { panel, data } = panelFixture();
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("History 99"),
+    );
+    panel.editor.setText("Keep this draft");
+    data.research.researcher_status = "stopped";
+    await panel.refresh();
+    expect(panel.editor.focused).toBe(false);
+    expect(panel.render(120).join("\n")).toContain(
+      "Research stopped · message input unavailable",
+    );
+    panel.handleInput("\x0e");
+    expect(panel.editor.focused).toBe(false);
+    panel.editor.onSubmit?.("Do not send this");
+    expect(client.command).not.toHaveBeenCalled();
+    expect(panel.editor.getText()).toBe("Keep this draft");
+  });
+
+  it("keeps Population selection stable when a new child is inserted in an earlier branch", async () => {
+    const { panel, data } = panelFixture({ activateInput: false });
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("History 99"),
+    );
+    const add = (id: string, parent: string | null, created: number) =>
+      data.workers.push({
+        worker_id: id,
+        parent_worker_id: parent,
+        status: "running",
+        created_at: created,
+        description: "Description " + id,
+        assignment: { content: "Assignment" },
+        worktree_path: "/tmp/" + id,
+      } as Snapshot["workers"][number]);
+    add("first", null, 1);
+    add("selected", null, 2);
+    await panel.refresh();
+    panel.handleInput("\x1b");
+    panel.handleInput("2");
+    panel.handleInput("\x1b[B");
+    panel.handleInput("\x1b[B");
+    add("new-child", "first", 3);
+    await panel.refresh();
+    panel.render(120);
+    panel.handleInput("\r");
+    expect(panel.render(120).join("\n")).toContain(
+      "Worker · selected · Details",
+    );
+    panel.handleInput("c");
+    await vi.waitFor(() =>
+      expect(client.sessionLog).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "selected",
+        1,
+        "history",
+      ),
+    );
+  });
+
+  it("opens Worker and nested Reviewer sessions read-only and preserves an opened session after completion", async () => {
+    const { panel, data } = panelFixture({ activateInput: false });
+    data.workers.push({
+      worker_id: "worker-a",
+      parent_worker_id: null,
+      status: "reviewing",
+      created_at: 1,
+      description: "Investigate caching",
+      assignment: { content: "Investigate caching" },
+      worktree_path: "/tmp/worker-a",
+    } as Snapshot["workers"][number]);
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("History 99"),
+    );
+    panel.handleInput("\x1b");
+    expect(panel.render(120).join("\n")).toContain("└─ Reviewer");
+    const agentLines = panel.render(120);
+    const workerRow = agentLines.findIndex((line) =>
+      line.includes("Worker · worker-a"),
+    );
+    expect(workerRow).toBeGreaterThan(0);
+    expect(agentLines[workerRow]).not.toContain("Investigate caching");
+    const descriptionRow = agentLines.findIndex((line) =>
+      line.includes("Investigate caching"),
+    );
+    expect(descriptionRow).toBeGreaterThan(workerRow);
+    panel.handleMouse({
+      type: "click",
+      button: "left",
+      x: 8,
+      y: descriptionRow,
+      screenX: 8,
+      screenY: descriptionRow,
+      width: 120,
+      height: 45,
+      shift: false,
+      alt: false,
+      ctrl: false,
+    });
+    await vi.waitFor(() =>
+      expect(client.sessionLog).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "worker-a",
+        1,
+        "history",
+      ),
+    );
+    expect(panel.render(120).join("\n")).toContain(
+      "Worker worker-a · read only",
+    );
+    panel.handleInput("\r");
+    expect(panel.editor.focused).toBe(false);
+    panel.handleInput("\x1b");
+    panel.handleInput("\x1b[B");
+    panel.handleInput("\r");
+    await vi.waitFor(() =>
+      expect(client.sessionLog).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "reviewer:worker-a",
+        1,
+        "history",
+      ),
+    );
+    data.workers[0]!.status = "completed";
+    await panel.refresh();
+    expect(panel.render(120).join("\n")).toContain(
+      "Latest Reviewer session · worker-a · read only",
+    );
+    expect(panel.editor.focused).toBe(false);
+    panel.handleInput("\x1b");
+    const tree = panel.render(120).join("\n");
+    expect(tree).not.toContain("Worker · worker-a");
+    expect(tree).toContain("0 active Workers");
+    expect(client.command).not.toHaveBeenCalled();
+  });
+
+  it("keeps page navigation separate from conversation input and preserves drafts", () => {
+    const { panel } = panelFixture();
+    panel.handleInput("1234567");
+    panel.handleInput("\x1b[D");
+    expect(panel.editor.getText()).toBe("1234567");
+    expect(panel.editor.getCursor().col).toBe(6);
+    panel.handleInput("\x1b");
+    panel.handleInput("\x1b[D");
+    expect(panel.render(120).join("\n")).toContain("[3 Settings]");
+    panel.handleInput("\x1b[C");
+    expect(panel.render(120).join("\n")).toContain("[1 Agents]");
+    panel.handleInput("\r");
+    expect(panel.editor.focused).toBe(false);
+    expect(panel.editor.getText()).toBe("1234567");
+    panel.handleInput("\x0e");
+    expect(panel.editor.focused).toBe(true);
+    expect(client.command).not.toHaveBeenCalled();
+  });
+
+  it("opens conversations from Agents in browse mode and enables only Researcher input", () => {
+    const { panel } = panelFixture({ activateInput: false });
+    expect(panel.editor.focused).toBe(false);
+    expect(panel.render(120).join("\n")).toContain(
+      "Ctrl+N or click here to write to Researcher",
+    );
+    panel.handleInput("3");
+    expect(panel.render(120).join("\n")).toContain("[3 Settings]");
+    panel.handleInput("1");
+    panel.handleInput("\r");
+    expect(panel.editor.focused).toBe(false);
+    panel.handleInput("\x0e");
+    panel.handleInput("1234567");
+    panel.handleInput("\x1b[D");
+    panel.handleInput("x");
+    expect(panel.editor.getText()).toBe("123456x7");
+    panel.handleInput("\x1b"); // browse
+    panel.handleInput("\x1b"); // tree
+    expect(panel.render(120).join("\n")).not.toContain(
+      "Researcher · browse history",
+    );
+    panel.handleInput("\r");
+    expect(panel.editor.focused).toBe(false);
+    expect(panel.editor.getText()).toBe("123456x7");
+  });
+
+  it("shows stopped Researcher history with disabled input", async () => {
+    const { panel, data } = panelFixture({ readOnly: true });
+    data.research.researcher_status = "stopped";
+    await panel.refresh();
+    expect(panel.render(120).join("\n")).toContain(
+      "Stopped research · read only",
+    );
+    panel.handleInput("\x0e");
+    expect(panel.render(120).join("\n")).toContain("This research is stopped");
+    panel.handleInput("Cannot send this");
+    expect(panel.editor.focused).toBe(false);
+    expect(panel.editor.getText()).toBe("");
+    panel.editor.onSubmit?.("Cannot bypass read-only mode");
+    expect(client.command).not.toHaveBeenCalled();
+    panel.handleInput("\x1b");
+    expect(panel.render(120).join("\n")).toContain("[1 Agents]");
+  });
+
+  it("shows running Agents in a read-only viewer without granting input authority", async () => {
+    const { panel, data } = panelFixture({ readOnly: true });
+    data.workers.push({
+      worker_id: "worker-a",
+      status: "reviewing",
+      created_at: 1,
+      description: "Inspect the current implementation",
+      assignment: { content: "Inspect the current implementation" },
+      worktree_path: "/tmp/worker-a",
+    } as Snapshot["workers"][number]);
+    await panel.refresh();
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("History 99"),
+    );
+    let text = panel.render(120).join("\n");
+    expect(text).toContain("Read-only viewer");
+    expect(text).not.toContain("stopped");
+    panel.handleInput("\x0e");
+    panel.editor.onSubmit?.("Cannot control another Pi's research");
+    expect(panel.editor.focused).toBe(false);
+    expect(client.command).not.toHaveBeenCalled();
+
+    panel.handleInput("\x1b");
+    text = panel.render(120).join("\n");
+    expect(text).toContain("Current agents");
+    expect(text).toContain("1 active Workers");
+    expect(text).toContain("Worker · worker-a");
+    expect(text).toContain("Reviewer");
+    panel.handleInput("\x1b[B");
+    panel.handleInput("\r");
+    await vi.waitFor(() =>
+      expect(client.sessionLog).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "worker-a",
+        1,
+        "history",
+      ),
+    );
+    expect(panel.render(120).join("\n")).toContain(
+      "Worker worker-a · read only",
+    );
+    expect(client.command).not.toHaveBeenCalled();
+  });
+});

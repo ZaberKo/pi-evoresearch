@@ -1,13 +1,13 @@
 import { ResearchUsageReader } from "./research-usage.js";
+import { readArtifact } from "./artifacts.js";
+import { serveAsset } from "./assets.js";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { sessionDisplay } from "../pi/session-display.js";
 import type { RemoteSession } from "../runner/process-session.js";
 import { networkInterfaces } from "node:os";
 import { isIP } from "node:net";
 import { parseConfig } from "../config/index.js";
-import { experimentRelativePath } from "../worker-paths.js";
 import { isResearchStopped } from "../domain/research.js";
-import { researchTask } from "../task/index.js";
 import { parseTaskText } from "../task/index.js";
 import { readSessionLog } from "./session-log.js";
 import {
@@ -15,23 +15,11 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
-import { readFile, open, stat, realpath } from "node:fs/promises";
-import { resolve, join, extname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { realpath } from "node:fs/promises";
 import type { Store } from "../store/index.js";
 import type { ResearchService } from "../supervisor/service.js";
 import { Queries, publicWorker } from "../store/queries.js";
-import { fail, inside, errorMessage } from "../util.js";
-import { git, readAt } from "../git.js";
-const MIME: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".json": "application/json",
-  ".png": "image/png",
-  ".woff2": "font/woff2",
-};
+import { fail, errorMessage } from "../util.js";
 async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
   let size = 0;
   const parts: Buffer[] = [];
@@ -56,34 +44,6 @@ function json(res: ServerResponse, status: number, value: unknown) {
     "X-Content-Type-Options": "nosniff",
   });
   res.end(JSON.stringify(value));
-}
-async function readRecordedLogTail(
-  path: string,
-  bytes: number,
-  limit = 1024 * 1024,
-): Promise<string> {
-  const f = await open(path, "r");
-  try {
-    if ((await f.stat()).size < bytes)
-      fail("Recorded execution log has been truncated");
-    const length = Math.min(bytes, limit);
-    const buf = Buffer.alloc(length);
-    let offset = 0;
-    while (offset < length) {
-      const { bytesRead } = await f.read(
-        buf,
-        offset,
-        length - offset,
-        bytes - length + offset,
-      );
-      if (!bytesRead) fail("Recorded execution log has been truncated");
-      offset += bytesRead;
-    }
-    const text = buf.toString("utf8");
-    return bytes > limit ? text.slice(text.indexOf("\n") + 1) : text;
-  } finally {
-    await f.close();
-  }
 }
 export async function startServer(
   store: Store,
@@ -412,60 +372,13 @@ export async function startServer(
         return;
       }
       if (req.method === "GET" && url.pathname === "/api/artifact") {
-        const workerId = url.searchParams.get("worker") ?? "";
-        const snap = store.snapshot(researchId, seq);
-        const w = snap.workers.find((x) => x.worker_id === workerId);
-        if (!w) fail("Unknown historical worker", "not_found");
-        const kind = url.searchParams.get("kind");
-        let text = "";
-        if (kind === "assignment") text = w.assignment.content;
-        else if (kind === "report" || kind === "result") {
-          if (kind === "result" && !w.result)
-            fail("This Worker has no submitted measured result", "not_found");
-          if (!w.report || !w.final_commit)
-            fail("No report at this point", "not_found");
-          text = await readAt(
-            researchTask(snap.research).repo,
-            w.final_commit,
-            kind === "result"
-              ? experimentRelativePath(w) + "/result.json"
-              : experimentRelativePath(w) + "/report.md",
-          );
-        } else if (kind === "diff") {
-          const commit = w.final_commit ?? w.candidate_commit;
-          if (!commit)
-            fail("No committed candidate at this point", "not_found");
-          text = await git(researchTask(snap.research).repo, [
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            w.parent_commit,
-            commit,
-            "--",
-          ]);
-        } else if (kind === "log") {
-          const evaluationId = url.searchParams.get("evaluation_id");
-          const visible = snap.evaluations.filter(
-            (x) => x.worker_id === workerId,
-          );
-          const e =
-            evaluationId === null
-              ? visible.at(-1)
-              : visible.find((x) => x.evaluation_id === evaluationId);
-          if (!e)
-            fail(
-              "No matching execution for this Worker at this point",
-              "not_found",
-            );
-          const mark = store.watermarkedSession(
-            researchId,
-            "log:" + e.evaluation_id,
-            snap.as_of_seq,
-          );
-          if (!mark) fail("No recorded log at this point", "not_found");
-          text = await readRecordedLogTail(mark.path, mark.bytes);
-        } else fail("Unknown artifact kind");
-        json(res, 200, { text: text.slice(0, 1024 * 1024) });
+        const text = await readArtifact(store, researchId, {
+          workerId: url.searchParams.get("worker") ?? "",
+          seq,
+          kind: url.searchParams.get("kind"),
+          evaluationId: url.searchParams.get("evaluation_id"),
+        });
+        json(res, 200, { text });
         return;
       }
       if (req.method === "POST" && url.pathname === "/api/commands") {
@@ -555,32 +468,7 @@ export async function startServer(
       fail("Unknown API route", "not_found");
     }
     if (req.method !== "GET") fail("Unsupported method");
-    const root =
-      options.webDirectory ??
-      fileURLToPath(new URL("../web/", import.meta.url));
-    let path = resolve(root, "." + decodeURIComponent(url.pathname));
-    if (!inside(root, path)) fail("Invalid asset path", "forbidden");
-    try {
-      if ((await stat(path)).isDirectory()) path = join(path, "index.html");
-    } catch {
-      if (extname(path)) fail("Asset not found", "not_found");
-      path = join(root, "index.html");
-    }
-    const actual = await realpath(path);
-    if (!inside(await realpath(root), actual))
-      fail("Invalid asset", "forbidden");
-    const bytes = await readFile(actual);
-    res.writeHead(200, {
-      "Content-Type": MIME[extname(path)] ?? "application/octet-stream",
-      "X-Content-Type-Options": "nosniff",
-      "Cache-Control":
-        extname(path) === ".html"
-          ? "no-store"
-          : "public, max-age=31536000, immutable",
-      "Content-Security-Policy":
-        "default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'",
-    });
-    res.end(bytes);
+    await serveAsset(url.pathname, res, options.webDirectory);
   }
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

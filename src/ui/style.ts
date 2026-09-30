@@ -78,7 +78,6 @@ export function statusText(
                 "starting",
                 "paused",
                 "pausing",
-                "cancelling",
                 "refresh_pending",
                 "waiting for experiment",
               ].includes(kind)

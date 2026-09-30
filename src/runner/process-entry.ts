@@ -4,7 +4,8 @@ import { ProcessGuard } from "../resources/process-guard.js";
 import type { ResearchSession } from "../pi/session.js";
 import { sessionDisplay } from "../pi/session-display.js";
 import { researchCommands } from "../pi/ui.js";
-import { errorMessage, processIdentity } from "../util.js";
+import { errorMessage } from "../util.js";
+import { processIdentity } from "../process/identity.js";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type {
   RoleProcessEvent,

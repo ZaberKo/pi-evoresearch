@@ -11,7 +11,7 @@ import { networkInterfaces } from "node:os";
 import { isIP } from "node:net";
 import { getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { Research, Snapshot, RoleConfig } from "./protocol/index.js";
-import { Store, type Mutation } from "./store/index.js";
+import { Store } from "./store/index.js";
 import {
   assertBaselineUnchanged,
   checkBaseline,
@@ -28,10 +28,6 @@ import {
   supervisorRunKey,
   type SupervisorRun,
 } from "./supervisor/lifecycle.js";
-import {
-  researcherContextKey,
-  type ResearcherContext,
-} from "./supervisor/researcher-context.js";
 import { projectIdentity } from "./supervisor/project.js";
 import { discoverResearchResources } from "./pi/resources.js";
 export interface Connection {
@@ -97,68 +93,6 @@ export async function checkProject(repo: string) {
   }
 }
 
-export function prepareResearchReload(
-  store: Store,
-  researchId: string,
-  mutation?: Mutation,
-): void {
-  const prepare = (m: Mutation) => {
-    const research = m.research;
-    if (research.process_id !== null)
-      fail("The previous research owner has not been reconciled.");
-    const oldContext = store.setting<ResearcherContext>(
-      researcherContextKey(researchId),
-    );
-    const source = research.researcher_session ?? oldContext?.source ?? null;
-    const run = research.instance_id
-      ? store.setting<SupervisorRun>(
-          supervisorRunKey(researchId, research.instance_id),
-        )
-      : undefined;
-    const workers = store
-      .workers(researchId)
-      .filter((w) => w.status === "interrupted")
-      .map((w) => ({
-        worker_id: w.worker_id,
-        description: w.description,
-        assignment: w.assignment.file_path,
-        worktree: w.worktree_path,
-        experiment: w.experiment_path,
-        last_error: w.last_error,
-      }));
-    const evaluations = store
-      .evaluations(researchId)
-      .filter((e) => e.status === "unknown")
-      .map((e) => ({
-        worker_id: e.worker_id,
-        run_number: e.run_number,
-        output_directory: e.output_directory,
-        error: e.error,
-      }));
-    const notice = [
-      "The user explicitly loaded this stopped research into a new Researcher session.\nPreviously completed results and research limits remain in effect. No interrupted\nWorker, Reviewer, tool call, or experiment has been restarted automatically.",
-      `Previous runtime exit: ${run?.exit?.reason ?? "no completed shutdown record"}.\nRecorded or detected at: ${run?.exit?.recorded_at ?? "unknown"}.`,
-      ...(!run?.exit || run.exit.reason === "unclean_exit"
-        ? [
-            "The previous Supervisor process disappeared without completing shutdown. Its exact exit\ncause and time are unknown. The old conversation may describe work as running;\nthe reconciled SQLite state below supersedes those statements. Do not infer a\nsuccessful experiment from partial output or replay unfinished tool calls.",
-          ]
-        : []),
-      `Workers requiring a decision and their recorded interruption information:\n${JSON.stringify(workers, null, 2)}`,
-      `Experiment processes whose outcome remains uncertain:\n${JSON.stringify(evaluations, null, 2)}`,
-    ].join("\n\n");
-    store.setSetting(researcherContextKey(researchId), {
-      request_id: id(),
-      kind: "reload",
-      source: source?.leaf_id ? source : null,
-      notice,
-    } satisfies ResearcherContext);
-    research.researcher_session = null;
-    research.researcher_status = "starting";
-    return {};
-  };
-  if (mutation) prepare(mutation);
-  else store.mutate(researchId, "research_reload_requested", prepare);
-}
 function localAddress(address: string): URL {
   let url: URL;
   try {
@@ -225,7 +159,7 @@ export async function releaseHistoryViewerPort(
       "Could not release the saved dashboard viewer. Close its Pi and retry.",
     );
   await response.json();
-  const deadline = Date.now() + 5000;
+  const deadline = performance.now() + 5000;
   while (true) {
     const current = await metadata().catch(() => null);
     if (
@@ -234,7 +168,7 @@ export async function releaseHistoryViewerPort(
       current.research_id !== meta.research_id
     )
       return;
-    if (Date.now() >= deadline)
+    if (performance.now() >= deadline)
       fail("The saved dashboard viewer did not close. Close its Pi and retry.");
     await sleep(50);
   }
@@ -440,9 +374,9 @@ export async function stopResearch(
     } catch (error) {
       if ((await researchOwnerState(owner)) !== "stopped") throw error;
     }
-    const deadline = Date.now() + 20_000;
+    const deadline = performance.now() + 20_000;
     while ((await researchOwnerState(owner)) !== "stopped") {
-      if (Date.now() >= deadline)
+      if (performance.now() >= deadline)
         fail(
           "Research is still stopping. Attach again to inspect its state before starting another.",
         );

@@ -12,13 +12,8 @@ import {
   type DeferredFetchOptions,
 } from "@earendil-works/pi-ai";
 import { Store } from "../store/index.js";
-import {
-  id,
-  processIdentity,
-  sleep,
-  errorMessage,
-  scheduleTimeout,
-} from "../util.js";
+import { id, sleep, errorMessage, scheduleTimeout } from "../util.js";
+import { processIdentity } from "../process/identity.js";
 type StreamMethod = "stream" | "streamSimple" | "fetchDeferred";
 const nested = new AsyncLocalStorage<{
   provider: Provider;

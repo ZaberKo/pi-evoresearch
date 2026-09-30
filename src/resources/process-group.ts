@@ -1,10 +1,10 @@
-import { spawn, execFile } from "node:child_process";
-import { win32 } from "node:path";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { processIdentity, parseLinuxProcessStat } from "../util.js";
+import { processIdentity, parseLinuxProcessStat } from "../process/identity.js";
 import { readFile, readdir } from "node:fs/promises";
 import type { Evaluation } from "../protocol/index.js";
-export type ProcessState = "alive" | "exited" | "unknown";
+import { inspectProcess, type ProcessState } from "../process/state.js";
+import { terminateWindowsProcessTree } from "../process/windows.js";
 export async function executionProcessState(
   e: Evaluation,
   neverStarted = false,
@@ -24,24 +24,9 @@ export async function inspectProcessGroup(
   start?: string,
 ): Promise<ProcessState> {
   if (process.platform === "win32") {
-    // Windows has no POSIX process groups. Recovery can verify the shell PID;
-    // descendants which outlive it are explicitly outside this best-effort mode.
-    try {
-      process.kill(pid, 0);
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "ESRCH"
-        ? "exited"
-        : "unknown";
-    }
-    if (start !== undefined) {
-      const actual = await processIdentity(pid);
-      return actual === null
-        ? "unknown"
-        : actual === start
-          ? "alive"
-          : "exited";
-    }
-    return "alive";
+    // Windows recovery verifies the shell PID; descendants which outlive it
+    // remain outside this best-effort probe.
+    return inspectProcess(pid, start);
   }
   if (process.platform === "darwin") {
     if (start !== undefined) {
@@ -160,70 +145,7 @@ export async function terminateProcessTree(
 ): Promise<void> {
   if (!Number.isSafeInteger(pid) || pid <= 0) return;
   if (process.platform === "win32") {
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      let stderr = "";
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const complete = (error?: Error) => {
-        if (settled) return;
-        settled = true;
-        if (timer) clearTimeout(timer);
-        if (error)
-          reject(Object.assign(error, { code: "PROCESS_TERMINATION_FAILED" }));
-        else resolve();
-      };
-      const fallback = (error: Error) => {
-        if (settled) return;
-
-        try {
-          process.kill(pid, signal);
-        } catch {}
-        // Killing the leader alone cannot prove that its tree was cleaned up.
-        complete(
-          new Error(
-            "taskkill could not run; attempted to stop the leader, but descendant cleanup is unconfirmed: " +
-              error.message,
-          ),
-        );
-      };
-      try {
-        const killer = spawn(
-          win32.join(
-            process.env.SystemRoot ?? "C:\\Windows",
-            "System32",
-            "taskkill.exe",
-          ),
-          ["/F", "/T", "/PID", String(pid)],
-          { stdio: ["ignore", "ignore", "pipe"], windowsHide: true },
-        );
-        killer.stderr?.on("data", (data: Buffer) => {
-          stderr = (stderr + data.toString()).slice(-2048);
-        });
-        killer.once("error", fallback);
-        killer.once("close", (code) => {
-          if (settled) return;
-          if (code === 0) complete();
-          else
-            complete(
-              new Error(
-                `taskkill failed (exit ${code ?? "unknown"}): ${stderr.trim() || "No diagnostic output"}`,
-              ),
-            );
-        });
-        timer = setTimeout(() => {
-          complete(
-            new Error(
-              "taskkill did not finish within 5 seconds; process cleanup is unconfirmed.",
-            ),
-          );
-          try {
-            killer.kill();
-          } catch {}
-        }, 5000);
-      } catch (error) {
-        fallback(error as Error);
-      }
-    });
+    await terminateWindowsProcessTree(pid, signal);
     return;
   }
 

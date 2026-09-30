@@ -1,0 +1,159 @@
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
+import {
+  TuiAltScreen,
+  TuiMainScreen,
+  getKeybindings,
+  setKeybindings,
+  type Terminal,
+} from "@earendil-works/pi-tui";
+import { onTestFinished, vi } from "vitest";
+// Tests inspect Pi's installed defaults; production receives this manager from Pi.
+import { KeybindingsManager } from "../../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
+import * as client from "../../src/client.js";
+import { mergeConfig } from "../../src/config/index.js";
+import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
+import type {
+  Research,
+  Snapshot,
+  TaskLimits,
+} from "../../src/protocol/index.js";
+import { researchTask } from "../../src/task/index.js";
+import { ResearchPanel } from "../../src/ui/panel.js";
+import { baselineFixture } from "./baseline.js";
+
+/** Real Pi screens/editors with only the remote API mocked by each test suite. */
+export function panelFixture(
+  options: {
+    bindings?: ConstructorParameters<typeof KeybindingsManager>[0];
+    fullscreen?: boolean;
+    readOnly?: boolean;
+    activateInput?: boolean;
+  } = {},
+) {
+  const {
+    bindings = {},
+    fullscreen = false,
+    readOnly = false,
+    activateInput = true,
+  } = options;
+  const originalKeys = getKeybindings();
+  let panel: ResearchPanel | undefined;
+  onTestFinished(() => {
+    try {
+      panel?.dispose();
+    } finally {
+      setKeybindings(originalKeys);
+    }
+  });
+  initTheme("dark", false);
+  const keys = new KeybindingsManager(bindings);
+  setKeybindings(keys);
+  let terminalInput: ((input: string) => void) | undefined;
+  const Screen = fullscreen ? TuiAltScreen : TuiMainScreen;
+  const tui = new Screen({
+    columns: 120,
+    rows: 45,
+    kittyProtocolActive: false,
+    start(onInput) {
+      terminalInput = onInput;
+    },
+    stop() {},
+    async drainInput() {},
+    write() {},
+    moveBy() {},
+    hideCursor() {},
+    showCursor() {},
+    clearLine() {},
+    clearFromCursor() {},
+    clearScreen() {},
+    setTitle() {},
+    setProgress() {},
+  } as Terminal);
+  const limits: TaskLimits = {
+    max_concurrent_workers: null,
+    max_proposals: null,
+    max_walltime: null,
+    max_parallel_evaluations: null,
+    evaluation_timeout_seconds: null,
+  };
+  const research: Research = {
+    baseline: baselineFixture("/tmp"),
+    research_id: "r",
+    directory: "/tmp/.evoresearch/r",
+    ...researchFixtureDocuments({ title: "Keys", repo: "/tmp", limits }),
+    status: "running",
+    researcher_status: "running",
+    config: mergeConfig(),
+    pause_reason: null,
+    created_at: 1,
+    state_version: 1,
+    worker_launches: 0,
+    researcher_refresh_count: 0,
+    researcher_session: null,
+    limits,
+    api_address: null,
+    instance_id: null,
+    process_id: null,
+    process_start_identity: null,
+    last_error: null,
+  };
+  const data: Snapshot = {
+    task: researchTask(research),
+    research,
+    workers: [],
+    reviews: [],
+    evaluations: [],
+    messages: [],
+    as_of_seq: 1,
+    llm: { active: 0, queued: 0, limit: 4 },
+  };
+  vi.mocked(client.snapshot).mockResolvedValue(data);
+  vi.mocked(client.get).mockResolvedValue({
+    live: false,
+    epoch: "",
+    sequence: 0,
+    events: [],
+  });
+  vi.mocked(client.sessionLog).mockResolvedValue({
+    model: null,
+    display: null,
+    entries: [
+      {
+        message: fauxAssistantMessage([
+          { type: "thinking", thinking: "THINKING EVIDENCE" },
+          {
+            type: "text",
+            text: Array.from({ length: 100 }, (_, i) => `History ${i}`).join(
+              "\n\n",
+            ),
+          },
+        ]),
+      },
+    ],
+    total: 1,
+    next_before: null,
+    path: "/tmp/session.jsonl",
+    system_prompt: "System",
+  });
+  vi.mocked(client.command).mockResolvedValue({ commit_seq: 2 });
+  const theme = { fg: (_: string, text: string) => text } as Theme;
+  const connection: client.Connection = {
+    research,
+    address: "http://127.0.0.1",
+    token: "test",
+    readOnly,
+  };
+  panel = new ResearchPanel(tui, theme, connection, vi.fn(), keys);
+  panel.handleInput("\r"); // Open the Researcher from the Agents tree.
+  if (activateInput && !readOnly) panel.handleInput("\x0e");
+  return {
+    panel,
+    keys,
+    tui,
+    data,
+    theme,
+    connection,
+    terminalInput: (input: string) => terminalInput?.(input),
+  };
+}

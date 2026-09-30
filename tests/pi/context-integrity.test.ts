@@ -1,0 +1,178 @@
+import { expect, it } from "vitest";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import {
+  assertClosedBranch,
+  openFixedBranch,
+  reference,
+} from "../../src/pi/context.js";
+import type { SessionRef } from "../../src/protocol/index.js";
+import {
+  createContextSource as source,
+  useContextDirectories,
+} from "../support/pi-context.js";
+
+const directory = useContextDirectories();
+
+it("rejects unfinished tool-call source boundaries but accepts the matching tool result", () => {
+  const root = directory(),
+    parent = source(root),
+    out = join(root, "child");
+  mkdirSync(out);
+  const call = fauxToolCall("read", { path: "assignment.md" });
+  parent.appendMessage(fauxAssistantMessage(call, { stopReason: "toolUse" }));
+  expect(() => openFixedBranch(reference(parent), root, out)).toThrow(
+    "unfinished tool interaction",
+  );
+  parent.appendMessage({
+    role: "toolResult",
+    toolCallId: call.id,
+    toolName: "read",
+    content: [{ type: "text", text: "assignment" }],
+    isError: false,
+    timestamp: Date.now(),
+  });
+  expect(openFixedBranch(reference(parent), root, out).getSessionId()).not.toBe(
+    parent.getSessionId(),
+  );
+});
+
+it("does not rewrite empty or unsupported source files while validating a reference", () => {
+  const root = directory(),
+    empty = join(root, "empty.jsonl");
+  writeFileSync(empty, "");
+  expect(() =>
+    openFixedBranch(
+      {
+        file_path: empty,
+        session_id: "original",
+        leaf_id: "leaf",
+        branch_hash: "0".repeat(64),
+      },
+      root,
+      root,
+    ),
+  ).toThrow("empty");
+  expect(readFileSync(empty, "utf8")).toBe("");
+  const unsupported = join(root, "unsupported.jsonl");
+  const original =
+    JSON.stringify({
+      type: "session",
+      version: 2,
+      id: "original",
+      cwd: root,
+      timestamp: new Date().toISOString(),
+    }) + "\n";
+  writeFileSync(unsupported, original);
+  expect(() =>
+    openFixedBranch(
+      {
+        file_path: unsupported,
+        session_id: "original",
+        leaf_id: "leaf",
+        branch_hash: "0".repeat(64),
+      },
+      root,
+      root,
+    ),
+  ).toThrow("Unsupported native session format");
+  expect(readFileSync(unsupported, "utf8")).toBe(original);
+});
+
+it("fixed history remains available after the Researcher moves to a different branch", () => {
+  const root = directory(),
+    parent = source(root),
+    fixed = reference(parent),
+    branchPoint = parent.getBranch()[0]!.id;
+  parent.branch(branchPoint);
+  parent.appendMessage(fauxAssistantMessage("A different future branch"));
+  const out = join(root, "child");
+  mkdirSync(out);
+  const child = openFixedBranch(fixed, root, out);
+  const disk = readFileSync(child.getSessionFile()!, "utf8");
+  expect(disk).toContain("Recent decision retained verbatim");
+  expect(disk).not.toContain("A different future branch");
+});
+
+it("rejects incomplete or malformed recorded hashes without rewriting the source", () => {
+  const root = directory();
+  const parent = source(root);
+  const fixed = reference(parent);
+  const before = readFileSync(fixed.file_path, "utf8");
+  for (const branch_hash of [undefined, "", "not-a-hash"]) {
+    const invalid = { ...fixed, branch_hash } as unknown as SessionRef;
+    expect(() => openFixedBranch(invalid, root, root)).toThrow(
+      "valid branch hash",
+    );
+    expect(readFileSync(fixed.file_path, "utf8")).toBe(before);
+  }
+});
+
+it("detects same-ID transcript edits without creating a replacement branch", () => {
+  const root = directory(),
+    parent = source(root),
+    fixed = reference(parent),
+    path = parent.getSessionFile()!;
+  expect(fixed.branch_hash).toMatch(/^[a-f0-9]{64}$/);
+  writeFileSync(
+    path,
+    readFileSync(path, "utf8").replace(
+      "Recent decision retained verbatim",
+      "Changed research decision",
+    ),
+  );
+  expect(() => openFixedBranch(fixed, root, root)).toThrow(
+    "content has changed",
+  );
+});
+
+it("rejects unclosed source interactions and orphan results using native session entries", () => {
+  const root = directory(),
+    manager = SessionManager.create(root, join(root, "sessions"));
+  manager.appendMessage(
+    fauxAssistantMessage(fauxToolCall("read", { path: "x" }, { id: "call" }), {
+      stopReason: "toolUse",
+    }),
+  );
+  expect(() => assertClosedBranch(manager, manager.getLeafId()!)).toThrow(
+    "unfinished tool",
+  );
+  manager.appendMessage({
+    role: "toolResult",
+    toolCallId: "unknown",
+    toolName: "read",
+    content: [{ type: "text", text: "value" }],
+    isError: false,
+    timestamp: Date.now(),
+  });
+  expect(() => assertClosedBranch(manager, manager.getLeafId()!)).toThrow(
+    "without its call",
+  );
+});
+
+it("does not accept one result as closing two calls with the same pending ID", () => {
+  const root = directory(),
+    manager = SessionManager.create(root, join(root, "sessions"));
+  manager.appendMessage(
+    fauxAssistantMessage(
+      [
+        fauxToolCall("read", { path: "a" }, { id: "duplicate" }),
+        fauxToolCall("read", { path: "b" }, { id: "duplicate" }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+  );
+  manager.appendMessage({
+    role: "toolResult",
+    toolCallId: "duplicate",
+    toolName: "read",
+    content: [{ type: "text", text: "a" }],
+    isError: false,
+    timestamp: Date.now(),
+  });
+  expect(() => assertClosedBranch(manager, manager.getLeafId()!)).toThrow(
+    "duplicate pending",
+  );
+});

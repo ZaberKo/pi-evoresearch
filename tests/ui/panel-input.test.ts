@@ -1,0 +1,289 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as pi from "@earendil-works/pi-coding-agent";
+import * as client from "../../src/client.js";
+import { panelFixture } from "../support/panel.js";
+import {
+  CustomEditor,
+  getSelectListTheme,
+} from "@earendil-works/pi-coding-agent";
+import type { TuiMouseEvent } from "@earendil-works/pi-tui";
+
+vi.mock("@earendil-works/pi-coding-agent", async (original) => ({
+  ...(await original<typeof pi>()),
+  copyToClipboard: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("../../src/client.js", async (original) => ({
+  ...(await original<typeof client>()),
+  snapshot: vi.fn(),
+  sessionLog: vi.fn(),
+  command: vi.fn(),
+  get: vi.fn(),
+}));
+beforeEach(() => vi.resetAllMocks());
+afterEach(() => vi.restoreAllMocks());
+
+describe("Research panel input", () => {
+  it("enables input with Enter without submitting the draft, and leaves with Escape", () => {
+    const { panel } = panelFixture({ activateInput: false });
+    panel.editor.setText("Existing draft");
+    panel.handleInput("\r");
+    expect(panel.editor.focused).toBe(true);
+    expect(client.command).not.toHaveBeenCalled();
+    panel.handleInput("\x1b");
+    expect(panel.editor.focused).toBe(false);
+    expect(panel.editor.getText()).toBe("Existing draft");
+    panel.handleInput("\r");
+    expect(panel.editor.focused).toBe(true);
+    expect(client.command).not.toHaveBeenCalled();
+  });
+
+  it.each(["\x0e", "\x1b[110;5u", "\x1b[27;5;110~"])(
+    "toggles input with Ctrl+N (%j), without sending or discarding the draft",
+    (input) => {
+      const { panel } = panelFixture({ activateInput: false });
+      panel.editor.setText("Keep this draft");
+      expect(panel.editor.focused).toBe(false);
+      panel.handleInput(input);
+      expect(panel.editor.focused).toBe(true);
+      panel.handleInput(input);
+      expect(panel.editor.focused).toBe(false);
+      expect(panel.editor.getText()).toBe("Keep this draft");
+      expect(client.command).not.toHaveBeenCalled();
+      panel.handleInput("3");
+      panel.handleInput(input);
+      expect(panel.render(120).join("\n")).toContain("[3 Settings]");
+      expect(panel.editor.focused).toBe(false);
+    },
+  );
+
+  it("preserves a Pi Ctrl+N override and allows mouse activation instead", () => {
+    const { panel } = panelFixture({
+      bindings: { "tui.editor.cursorLeft": "ctrl+n" },
+      activateInput: false,
+    });
+    panel.editor.setText("draft");
+    panel.handleInput("\x0e");
+    expect(panel.editor.focused).toBe(false);
+    const lines = panel.render(120);
+    const y = lines.findIndex((line) => line.includes("click here to write"));
+    expect(y).toBeGreaterThan(0);
+    panel.handleMouse({
+      type: "click",
+      button: "left",
+      x: 4,
+      y,
+    } as TuiMouseEvent);
+    expect(panel.editor.focused).toBe(true);
+    panel.handleInput("\x0e");
+    expect(panel.editor.getCursor().col).toBe(4);
+    expect(panel.editor.focused).toBe(true);
+    const draftRow = panel
+      .render(120)
+      .findIndex((line) => line.includes("draf")); // Cursor styling splits the final character.
+    expect(draftRow).toBeGreaterThan(0);
+    panel.handleMouse({
+      type: "click",
+      button: "left",
+      x: 4,
+      y: draftRow - 1,
+    } as TuiMouseEvent);
+    expect(panel.editor.focused).toBe(false);
+    expect(panel.editor.getText()).toBe("draft");
+    expect(client.command).not.toHaveBeenCalled();
+  });
+
+  it("preserves a Researcher plugin's Ctrl+N shortcut in both input modes", () => {
+    const { panel } = panelFixture({ activateInput: false });
+    const shortcut = vi.fn((input: string) => input === "\x0e");
+    panel.editor.onExtensionShortcut = shortcut;
+    panel.handleInput("\x0e");
+    expect(shortcut).toHaveBeenCalledOnce();
+    expect(panel.editor.focused).toBe(false);
+    const y = panel
+      .render(120)
+      .findIndex((line) => line.includes("click here to write"));
+    panel.handleMouse({
+      type: "click",
+      button: "left",
+      x: 4,
+      y,
+    } as TuiMouseEvent);
+    expect(panel.editor.focused).toBe(true);
+    panel.handleInput("\x0e");
+    expect(shortcut).toHaveBeenCalledTimes(2);
+    expect(panel.editor.focused).toBe(true);
+    panel.handleInput("\x1b");
+    expect(panel.editor.focused).toBe(false);
+    expect(client.command).not.toHaveBeenCalled();
+  });
+
+  it("preserves native cursor movement and paging in Researcher input and filters", () => {
+    const { panel, keys, tui } = panelFixture();
+    const native = new CustomEditor(
+      tui,
+      { borderColor: (s) => s, selectList: getSelectListTheme() },
+      keys,
+    );
+    const draft = Array.from(
+      { length: 30 },
+      (_, i) => `line ${i} two words`,
+    ).join("\n");
+    for (const filtering of [false, true]) {
+      if (filtering) {
+        panel.handleInput("\x1b");
+        panel.handleInput("2");
+        panel.handleInput("\x06");
+      }
+      panel.editor.setText(draft);
+      native.setText(draft);
+      panel.editor.render(100);
+      native.render(100);
+      for (const key of [
+        "\x1b[1;5D",
+        "\x1b[1;5C",
+        "\x1b[1;5H",
+        "\x1b[1;5F",
+        "\x1b[5~",
+        "\x1b[6~",
+        "\x06",
+      ]) {
+        panel.handleInput(key);
+        native.handleInput(key);
+        expect(panel.editor.getCursor()).toEqual(native.getCursor());
+        expect(panel.editor.getText()).toBe(native.getText());
+      }
+    }
+  });
+
+  it("uses Enter for steer and the configured follow-up binding for queue, never sending while browsing", async () => {
+    const { panel } = panelFixture({
+      bindings: { "app.message.followUp": "ctrl+q" },
+    });
+    panel.editor.setText("Steer request");
+    panel.handleInput("\r");
+    await vi.waitFor(() =>
+      expect(client.command).toHaveBeenCalledWith(
+        expect.anything(),
+        "message",
+        { text: "Steer request", mode: "steer" },
+      ),
+    );
+    await vi.waitFor(() => expect(panel.editor.disableSubmit).toBe(false));
+    panel.editor.setText("Queued request");
+    panel.handleInput("\x11");
+    await vi.waitFor(() =>
+      expect(client.command).toHaveBeenCalledWith(
+        expect.anything(),
+        "message",
+        { text: "Queued request", mode: "queue" },
+      ),
+    );
+    await vi.waitFor(() => expect(panel.editor.disableSubmit).toBe(false));
+    const calls = vi.mocked(client.command).mock.calls.length;
+    panel.editor.setText("Keep draft");
+    panel.handleInput("\x1b"); // Browse history
+    panel.handleInput("\x11");
+    expect(vi.mocked(client.command).mock.calls.length).toBe(calls);
+    expect(panel.editor.getText()).toBe("Keep draft");
+    expect(panel.editor.focused).toBe(false);
+    panel.handleInput("\x0e");
+    expect(panel.editor.focused).toBe(true);
+  });
+
+  it.each([
+    ["alt+enter", "\x1b\r"],
+    ["ctrl+q", "\x11"],
+  ] as const)(
+    "queues with the %s binding used by Pi on different platforms",
+    async (binding, input) => {
+      const { panel } = panelFixture({
+        bindings: { "app.message.followUp": binding },
+      });
+      panel.editor.setText("Platform queue");
+      panel.handleInput(input);
+      await vi.waitFor(() =>
+        expect(client.command).toHaveBeenCalledWith(
+          expect.anything(),
+          "message",
+          { text: "Platform queue", mode: "queue" },
+        ),
+      );
+      expect(panel.editor.getText()).toBe("");
+    },
+  );
+
+  it("restores a failed submission to the Researcher draft without overwriting a Worker filter", async () => {
+    const { panel } = panelFixture();
+    let reject!: (error: Error) => void;
+    vi.mocked(client.command).mockReturnValue(
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+    );
+    panel.editor.setText("Undelivered message");
+    panel.handleInput("\r");
+    panel.handleInput("\x1b");
+    panel.handleInput("2");
+    panel.handleInput("\x06");
+    panel.editor.setText("worker filter");
+    reject(new Error("Disconnected"));
+    await vi.waitFor(() => expect(panel.editor.disableSubmit).toBe(false));
+    expect(panel.editor.getText()).toBe("worker filter");
+    panel.handleInput("\x1b");
+    panel.handleInput("1");
+    panel.handleInput("\r");
+    expect(panel.editor.getText()).toBe("Undelivered message");
+  });
+
+  it("shows the platform's configured follow-up key and honors a remapped submit key", async () => {
+    const { panel, keys } = panelFixture({
+      bindings: { "tui.input.submit": "f4" },
+    });
+    expect(panel.render(120).join("\n")).toContain(
+      keys.getKeys("app.message.followUp").join("/"),
+    );
+    panel.editor.setText("Remapped submit");
+    panel.handleInput("\x1bOS");
+    await vi.waitFor(() =>
+      expect(client.command).toHaveBeenCalledWith(
+        expect.anything(),
+        "message",
+        { text: "Remapped submit", mode: "steer" },
+      ),
+    );
+    expect(panel.editor.focused).toBe(true);
+  });
+
+  it("gives remapped editor keys and Researcher plugin shortcuts while editing", () => {
+    const { panel } = panelFixture({
+      bindings: { "tui.editor.cursorWordLeft": "f3" },
+    });
+    panel.editor.setText("one two");
+    panel.handleInput("\x1bOR");
+    expect(panel.editor.getCursor().col).toBe(4);
+    const shortcut = vi.fn((input: string) => input === "\x1bOS");
+    panel.editor.onExtensionShortcut = shortcut;
+    panel.handleInput("\x1bOS");
+    expect(shortcut).toHaveBeenCalledOnce();
+    expect(panel.editor.focused).toBe(true);
+    expect(panel.editor.getText()).toBe("one two");
+  });
+
+  it("keeps Researcher draft separate from a Worker filter and preserves it across history focus", () => {
+    const { panel } = panelFixture();
+    panel.editor.setText("Researcher draft");
+    panel.handleInput("\x1b");
+    panel.handleInput("2");
+    panel.handleInput("\x06");
+    panel.editor.setText("worker filter");
+    panel.handleInput("\x1b");
+    panel.handleInput("1");
+    panel.handleInput("\r");
+    expect(panel.editor.getText()).toBe("Researcher draft");
+    panel.handleInput("\x1b[5~");
+    panel.handleInput("\x1b[1;5F");
+    expect(panel.editor.getText()).toBe("Researcher draft");
+    panel.handleInput("\x0e");
+    expect(panel.editor.focused).toBe(true);
+  });
+});

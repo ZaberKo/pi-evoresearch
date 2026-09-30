@@ -13,7 +13,8 @@ import { Store } from "../store/index.js";
 import { request } from "./rpc.js";
 import { safePath } from "../git.js";
 import { executeShell, validateShellOptions } from "./shell-process.js";
-import { processIdentity, errorMessage, id } from "../util.js";
+import { errorMessage, id } from "../util.js";
+import { processIdentity } from "../process/identity.js";
 
 export interface EvaluationControlOptions {
   controlTimeoutMs?: number;

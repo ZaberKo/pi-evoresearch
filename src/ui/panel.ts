@@ -2,14 +2,12 @@ import { tokenCount } from "./session-format.js";
 import type { SessionDisplay } from "../protocol/index.js";
 import {
   CustomEditor,
-  getMarkdownTheme,
   getSelectListTheme,
   type Theme,
   type KeybindingsManager,
 } from "@earendil-works/pi-coding-agent";
 import {
   CombinedAutocompleteProvider,
-  Markdown,
   Text,
   matchesKey,
   truncateToWidth,
@@ -22,7 +20,9 @@ import {
 import { isResearchStopped } from "../domain/research.js";
 import { populationView, type PopulationPage } from "./population.js";
 import { activeAgents, type AgentNode } from "./agents.js";
-import { statusLabel, statusText, surface } from "./style.js";
+import { agentsView } from "./agents-view.js";
+import { settingsView } from "./settings-view.js";
+import { statusText } from "./style.js";
 import { PanelViewport, panelStack, panelRegions } from "./viewport.js";
 import { sessionStatusLines } from "./session-status.js";
 import { PanelMouse } from "./mouse.js";
@@ -961,93 +961,6 @@ export class ResearchPanel implements Component {
     this.editor.focused = false;
     this.repaint();
   }
-  private agentsView(
-    width: number,
-    height: number,
-    headerHeight: number,
-  ): string[] {
-    if (!this.data || height < 1) return [];
-    const nodes = activeAgents(this.data, this.researchStopped);
-    let index = nodes.findIndex((node) => node.target === this.agentTarget);
-    if (index < 0) {
-      index = 0;
-      this.agentTarget = "researcher";
-    }
-    const selected = nodes[index]!;
-    const description = new Text(
-      selected.role === "worker"
-        ? "Enter to read this Worker’s conversation · read only"
-        : selected.description,
-      0,
-      0,
-    ).render(width);
-    const treeHeight = Math.max(
-      1,
-      height - Math.min(description.length, 3) - 4,
-    );
-    const rows = nodes.flatMap((node) => {
-      const chosen = node.target === this.agentTarget;
-      const title =
-        (chosen ? this.theme.fg("accent", "› ") : "  ") +
-        this.theme.fg("border", node.prefix) +
-        this.theme.fg(chosen ? "accent" : "text", node.label) +
-        "  " +
-        statusLabel(this.theme, node.status);
-      const lines = new Text(title, 0, 0).render(width);
-      if (node.role === "worker") {
-        const indent = " ".repeat(2 + node.prefix.length);
-        lines.push(
-          ...new Text(node.description, 0, 0)
-            .render(Math.max(1, width - indent.length))
-            .map((line) => indent + this.theme.fg("muted", line)),
-        );
-      }
-      return lines.map((line) => ({ node, line }));
-    });
-    const selectedRow = Math.max(
-      0,
-      rows.findIndex((row) => row.node.target === this.agentTarget),
-    );
-    const start = Math.max(
-      0,
-      Math.min(
-        rows.length - treeHeight,
-        selectedRow - Math.floor(treeHeight / 2),
-      ),
-    );
-    const visible = rows.slice(start, start + treeHeight);
-    const heading =
-      this.theme.fg(
-        "accent",
-        this.researchStopped ? "Saved research" : "Current agents",
-      ) +
-      this.theme.fg(
-        "muted",
-        " · " +
-          nodes.filter((n) => n.role === "worker").length +
-          " active Workers",
-      );
-    this.agentRegions = visible.map(({ node }, offset) => ({
-      node,
-      y: headerHeight + 2 + offset,
-    }));
-    return [
-      heading,
-      "",
-      ...visible.map(({ line }) => line),
-      "",
-      this.theme.fg("border", "─".repeat(width)),
-      ...description.slice(0, 3),
-      ...(nodes.length === 1
-        ? [
-            this.theme.fg(
-              "muted",
-              "Completed Workers and their reviews are available in Population.",
-            ),
-          ]
-        : []),
-    ];
-  }
   private content(width: number): string[] {
     if (!this.data) return ["Loading the persisted research state…"];
     if (this.opened)
@@ -1071,41 +984,7 @@ export class ResearchPanel implements Component {
           ? this.logs.flatMap((component) => component.render(width))
           : ["No conversation recorded at this point."]),
       ];
-    const { research } = this.data;
-    const sections: [string, unknown][] = [
-      ["Task limits · current", research.limits],
-      [
-        "Pi model defaults · captured at start",
-        research.config.pi_model_defaults,
-      ],
-      ["Role overrides", research.config.effective.roles],
-      ["Model request concurrency", research.config.effective.llm],
-      [
-        "Dashboard",
-        {
-          dashboard_ip: research.config.effective.dashboard_ip,
-          dashboard_port: research.config.effective.dashboard_port,
-        },
-      ],
-      ["Configuration sources", research.config.sources],
-    ];
-    return [
-      this.theme.fg(
-        "muted",
-        "Read only · framework settings are fixed when the research starts.",
-      ),
-      "",
-      ...sections.flatMap(([title, value]) => [
-        surface(this.theme, this.theme.fg("accent", "◇ " + title), width),
-        ...new Markdown(
-          "```json\n" + JSON.stringify(value, null, 2) + "\n```",
-          0,
-          0,
-          getMarkdownTheme(),
-        ).render(width),
-        "",
-      ]),
-    ];
+    return settingsView(this.data.research, this.theme, width);
   }
   private conversationStatus(width: number): string[] {
     if (!this.opened) return [];
@@ -1369,8 +1248,22 @@ export class ResearchPanel implements Component {
         .slice(0, this.tui.terminal.rows)
         .map((line) => truncateToWidth(line, width));
     };
-    if (!this.opened && this.tab === 0 && this.data)
-      return finish(this.agentsView(width, available, regions.header.length));
+    if (!this.opened && this.tab === 0 && this.data) {
+      const view = agentsView({
+        snapshot: this.data,
+        saved: this.researchStopped,
+        target: this.agentTarget,
+        theme: this.theme,
+        width,
+        height: available,
+      });
+      this.agentTarget = view.target;
+      this.agentRegions = view.regions.map(({ node, y }) => ({
+        node,
+        y: regions.header.length + y,
+      }));
+      return finish(view.lines);
+    }
     if (!this.opened && this.tab === 1 && this.data) {
       const rows = this.rows();
       this.index = Math.max(-1, Math.min(this.index, rows.length - 1));

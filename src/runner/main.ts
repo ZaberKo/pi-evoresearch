@@ -41,7 +41,8 @@ import {
   isWorkerNotification,
   WorkerInbox,
 } from "./worker-inbox.js";
-import { errorMessage, id, processIdentity, sleep } from "../util.js";
+import { errorMessage, id, sleep } from "../util.js";
+import { processIdentity } from "../process/identity.js";
 
 export interface RunnerOptions {
   role: Role;

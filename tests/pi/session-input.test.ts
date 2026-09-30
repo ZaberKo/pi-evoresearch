@@ -1,0 +1,166 @@
+import { afterEach, expect, it, vi } from "vitest";
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import { SessionInput } from "../../src/pi/session-input.js";
+
+afterEach(() => vi.useRealTimers());
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function fixture() {
+  vi.useFakeTimers();
+  const native = {
+    isCompacting: false,
+    isIdle: true,
+    prompt: vi.fn<AgentSession["prompt"]>(async (_text, options) => {
+      options?.preflightResult?.("started");
+    }),
+    sendCustomMessage: vi.fn<AgentSession["sendCustomMessage"]>(async () => {}),
+    compact: vi.fn<AgentSession["compact"]>(),
+    waitForIdle: vi.fn<AgentSession["waitForIdle"]>(async () => {}),
+    abortCompaction: vi.fn(),
+    abortBranchSummary: vi.fn(),
+    abortBash: vi.fn(),
+    abort: vi.fn<AgentSession["abort"]>(async () => {}),
+  };
+  const activity = { ready: vi.fn((idle: boolean) => idle) };
+  const input = new SessionInput(
+    native as unknown as AgentSession,
+    activity,
+    (callback) => callback(),
+  );
+  return { native, activity, input };
+}
+
+it("waits for input preparation but admits steering while the model turn is still running", async () => {
+  const { native, input } = fixture();
+  const prepared = deferred(),
+    finished = deferred();
+  native.prompt.mockImplementationOnce(async (_text, options) => {
+    await prepared.promise;
+    options?.preflightResult?.("started");
+    await finished.promise;
+  });
+  const first = input.promptWhenReady("First request");
+  const steer = input.promptWhenReady("New evidence", {
+    streamingBehavior: "steer",
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(native.prompt).toHaveBeenCalledTimes(1);
+  prepared.resolve();
+  await steer;
+  expect(native.prompt).toHaveBeenCalledTimes(2);
+  expect(native.prompt.mock.calls[1]?.[1]?.streamingBehavior).toBe("steer");
+  finished.resolve();
+  await first;
+});
+
+it.each(["prompt", "custom message"])(
+  "releases queued input after a native %s throws before acceptance",
+  async (mode) => {
+    const { native, input } = fixture();
+    const fail = () => {
+      throw new Error("Input rejected");
+    };
+    if (mode === "prompt") native.prompt.mockImplementationOnce(fail);
+    else native.sendCustomMessage.mockImplementationOnce(fail);
+    const rejected =
+      mode === "prompt"
+        ? input.promptWhenReady("Rejected")
+        : input.sendCustomMessage({
+            customType: "test",
+            content: "Rejected",
+            display: true,
+          });
+    const rejection = expect(rejected).rejects.toThrow("Input rejected");
+    const next = input.promptWhenReady("Next request");
+    await Promise.all([rejection, next]);
+    expect(native.prompt.mock.calls.at(-1)?.[0]).toBe("Next request");
+  },
+);
+
+it("does not hold later input behind a custom message's entire model turn", async () => {
+  const { native, input } = fixture();
+  const completed = deferred();
+  native.sendCustomMessage.mockImplementationOnce(() => completed.promise);
+  const notification = input.sendCustomMessage(
+    { customType: "test", content: "New result", display: true },
+    { triggerTurn: true, deliverAs: "followUp" },
+  );
+  await input.promptWhenReady("Human steer", { streamingBehavior: "steer" });
+  expect(native.sendCustomMessage).toHaveBeenCalledTimes(1);
+  expect(native.prompt).toHaveBeenCalledTimes(1);
+  completed.resolve();
+  await notification;
+});
+
+it("waits for outstanding helpers and holds new input until manual compaction finishes", async () => {
+  const { native, activity, input } = fixture();
+  const summary = deferred<Awaited<ReturnType<AgentSession["compact"]>>>();
+  activity.ready.mockReturnValue(false);
+  native.compact.mockReturnValue(summary.promise);
+  const compact = input.compactWhenIdle("Keep current findings");
+  const prompt = input.promptWhenReady("Continue");
+  await vi.advanceTimersByTimeAsync(40);
+  expect(native.compact).not.toHaveBeenCalled();
+  expect(native.prompt).not.toHaveBeenCalled();
+  activity.ready.mockReturnValue(true);
+  await vi.advanceTimersByTimeAsync(20);
+  expect(native.compact).toHaveBeenCalledWith("Keep current findings");
+  expect(native.prompt).not.toHaveBeenCalled();
+  summary.resolve({} as Awaited<ReturnType<AgentSession["compact"]>>);
+  await Promise.all([compact, prompt]);
+  expect(native.prompt).toHaveBeenCalledTimes(1);
+});
+
+it("rejects aborted input during automatic compaction while fresh input still waits for cleanup", async () => {
+  const { native, input } = fixture();
+  native.isCompacting = true;
+  let cancelled = false;
+  const first = input.promptWhenReady("Old input").catch((error: unknown) => {
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("aborted");
+    cancelled = true;
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  await input.abort();
+  const fresh = input.promptWhenReady("New input");
+  await vi.advanceTimersByTimeAsync(40);
+  expect(cancelled).toBe(true);
+  expect(native.prompt).not.toHaveBeenCalled();
+  native.isCompacting = false;
+  await vi.advanceTimersByTimeAsync(20);
+  await Promise.all([first, fresh]);
+  expect(native.prompt.mock.calls.map(([text]) => text)).toEqual(["New input"]);
+});
+
+it("closes once, cancels each native operation, and rejects subsequent input", async () => {
+  const { native, input } = fixture();
+  const closing = input.close();
+  expect(input.close()).toBe(closing);
+  await closing;
+  for (const cancel of [
+    native.abortCompaction,
+    native.abortBranchSummary,
+    native.abortBash,
+    native.abort,
+  ])
+    expect(cancel).toHaveBeenCalledTimes(1);
+  await expect(input.promptWhenReady("After closing")).rejects.toThrow(
+    "disposed",
+  );
+  await expect(
+    input.sendCustomMessage({
+      customType: "test",
+      content: "After closing",
+      display: true,
+    }),
+  ).rejects.toThrow("disposed");
+  expect(native.prompt).not.toHaveBeenCalled();
+  expect(native.sendCustomMessage).not.toHaveBeenCalled();
+});

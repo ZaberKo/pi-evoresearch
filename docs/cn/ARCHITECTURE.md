@@ -116,16 +116,30 @@ Researcher 的人工输入、queue/steer 和研究管理命令统一提交给 Su
 
 ## 实现入口
 
-| 代码                                                                                         | 职责                                                  |
-| -------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| [client.ts](../../src/client.ts)、[task](../../src/task/index.ts)                            | check/start/attach、冻结任务和配置、加载旧进度与任务预算更新 |
-| [supervisor](../../src/supervisor/main.ts)、[service](../../src/supervisor/service.ts)       | 角色生命周期、状态变更、审查和完成协议                |
-| [detached](../../src/supervisor/detached.ts)、[daemon](../../src/supervisor/daemon.ts)、[bootstrap](../../src/process/bootstrap.ts) | 后台 Supervisor 启动、进程入口及 Pi SDK 初始化 |
-| [runner](../../src/runner/main.ts)、[tools](../../src/runner/tools.ts)                       | 独立会话运行、Agent 工具、消息和收尾                  |
-| [pi/context.ts](../../src/pi/context.ts)、[pi/session.ts](../../src/pi/session.ts)           | 上下文继承、compact、refresh 和模型会话               |
-| [store](../../src/store/index.ts)、[llm](../../src/llm/index.ts)                             | SQLite、历史、模型请求调度                            |
-| [shell](../../src/runner/shell.ts)、[ProcessGuard](../../src/resources/process-guard.ts)     | 正式实验执行与进程看护                                |
-| [host](../../src/host.ts)、[server](../../src/server/index.ts)、[web](../../web/src/App.tsx) | Pi 入口、TUI、本地网页                                |
+代码按职责分组。前台通过 HTTP 访问 Supervisor；角色通过 IPC 调用 Supervisor 的业务操作。平台进程探测位于底层模块，不依赖 Supervisor 或数据库。
+
+| 目录 / 入口 | 职责 |
+| --- | --- |
+| [host.ts](../../src/host.ts)、[client.ts](../../src/client.ts) | Pi 命令入口，以及 check/start/attach、服务连接和客户端请求 |
+| [protocol/](../../src/protocol/index.ts)、[domain/](../../src/domain/frontier.ts) | 跨进程的数据类型、状态枚举，以及纯领域计算 |
+| [task/](../../src/task/index.ts)、[config/](../../src/config/index.ts) | 任务与 spec 校验、配置合并、预算规则 |
+| [supervisor/](../../src/supervisor/main.ts) | 管理活跃角色、派发操作、退出与恢复；[service.ts](../../src/supervisor/service.ts) 负责持久化业务规则，[reload.ts](../../src/supervisor/reload.ts) 准备重新加载时的 Researcher 上下文 |
+| [runner/](../../src/runner/main.ts) | 单个角色的进程、会话、工具、消息投递和收尾；通过 IPC 请求业务操作 |
+| [pi/](../../src/pi/session.ts) | Pi SDK 资源与会话适配、上下文构造和用量；[session-input.ts](../../src/pi/session-input.ts) 单独管理输入准备、压缩、取消和关闭的顺序 |
+| [roles/](../../src/roles/prompts.ts) | 三类角色的指令、初始消息和专属工具定义 |
+| [delegation/](../../src/delegation/subagents.ts) | pi-subagents 公开接口集成、助手活动和权限桥接 |
+| [background/](../../src/background/jobs.ts) | 后台命令任务、等待与完成通知 |
+| [process/](../../src/process/spawn.ts) | Node 子进程启动、Pi SDK bootstrap、PID 身份与存活探测；[windows.ts](../../src/process/windows.ts) 集中 PowerShell 身份查询和 taskkill 实现 |
+| [resources/](../../src/resources/process-guard.ts) | 命令进程的所有权与清理确认、ProcessGuard 和 Windows Job Object；底层进程查询复用 process 模块 |
+| [evaluation/](../../src/evaluation/result.ts)、[git.ts](../../src/git.ts)、[worker-paths.ts](../../src/worker-paths.ts) | baseline、实验和完成证据校验，以及 Git 操作和统一路径 |
+| [store/](../../src/store/index.ts)、[llm/](../../src/llm/index.ts) | SQLite 事务、历史查询，以及模型请求调度 |
+| [server/](../../src/server/index.ts) | HTTP 认证、路由和事件流；[assets.ts](../../src/server/assets.ts) 提供静态页面，[artifacts.ts](../../src/server/artifacts.ts) 读取历史实验工件 |
+| [ui/](../../src/ui/panel.ts)、[web/](../../web/src/App.tsx) | TUI 与浏览器；TUI 面板管理导航和交互，Agents、Population、Settings 的页面展示各自独立 |
+| [dev/](../../src/dev/fixtures.ts) | 本地网页演示数据，不进入发行 runtime |
+
+`supervisor/main.ts` 管理正在运行的进程，`supervisor/service.ts` 校验并变更持久状态，二者不互相代替。`resources/` 负责“谁拥有和清理进程”，`process/` 负责“怎样启动和探测进程”。通用 `util.ts` 仅保留 ID、文件、路径、定时器和错误等基础工具。
+
+TUI 和浏览器共享的 Agent 列表模型位于 [ui/agents.ts](../../src/ui/agents.ts)，不导入 Pi 的渲染组件；原生终端展示位于 [ui/agents-view.ts](../../src/ui/agents-view.ts)。修改交互时在面板中处理，修改页面布局时在对应的展示模块中处理。
 
 后台命令与角色等待、退出的配合见 [后台 Shell 任务](BACKGROUND.md)。任务管理仍在本插件内；进程执行与通知是共享模块，没有新增独立安装包。
 
