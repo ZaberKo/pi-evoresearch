@@ -10,48 +10,13 @@ import {
   type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
 import type { Role } from "../protocol/index.js";
+import type { RuntimeAgentRegistration } from "pi-subagents/agents";
+import { REVIEWER_HELPER_TOOLS } from "../roles/tools.js";
 
 // Load only upstream PUBLIC exports from the installed package.
-interface Registration {
-  dispose(): void;
-}
-interface RequiredApi {
-  registerRequiredChildExtensions(input: {
-    sessionId: string;
-    extensions: { id: string; path: string }[];
-  }): Registration;
-}
-interface CeilingApi {
-  registerSubagentCapabilityCeiling(input: {
-    sessionId: string;
-    source: string;
-    ceiling: {
-      allowedTools?: string[];
-    };
-  }): Registration;
-}
-
-export const REVIEWER_HELPER_TOOLS = [
-  "read",
-  "grep",
-  "find",
-  "ls",
-  "bash",
-  "background_bash",
-  "bash_job",
-  "list_completed_workers",
-  "get_worker",
-  "get_result_frontier",
-  "subagent",
-  "subagents_enable",
-  "bg_wait",
-  "contact_supervisor",
-  "web_enable",
-  "web_search",
-  "source_check",
-  "fetch_content",
-  "get_search_content",
-];
+type RequiredApi = typeof import("pi-subagents/required-child-extensions");
+type CeilingApi = typeof import("pi-subagents/capability-ceiling");
+type AgentsApi = typeof import("pi-subagents/agents");
 
 export async function subagentsExtension(options: {
   role: Role;
@@ -66,7 +31,7 @@ export async function subagentsExtension(options: {
   const require = createRequire(
     join(options.installation.root, "package.json"),
   );
-  const [upstream, required, ceilings] = await (async () => {
+  const [upstream, required, ceilings, agents] = await (async () => {
     try {
       const loaded = await Promise.all([
         loader
@@ -78,14 +43,16 @@ export async function subagentsExtension(options: {
         loader.load<CeilingApi>(
           require.resolve("pi-subagents/capability-ceiling"),
         ),
+        loader.load<AgentsApi>(require.resolve("pi-subagents/agents")),
       ]);
       if (
         typeof loaded[0] !== "function" ||
         typeof loaded[1].registerRequiredChildExtensions !== "function" ||
-        typeof loaded[2].registerSubagentCapabilityCeiling !== "function"
+        typeof loaded[2].registerSubagentCapabilityCeiling !== "function" ||
+        typeof loaded[3].registerAgentViaEvents !== "function"
       )
         throw new Error(
-          "Missing public extension factory or child integration APIs.",
+          "Missing public extension factory, child integration or Agent registration APIs.",
         );
       return loaded;
     } catch (cause) {
@@ -95,7 +62,7 @@ export async function subagentsExtension(options: {
           options.installation.version +
           " at " +
           options.installation.root +
-          ". Research requires the public child-extension and capability APIs (tested with 0.73.1).",
+          ". Research requires the public child-extension, capability and Agent registration APIs (tested with 0.73.1).",
         { cause },
       );
     }
@@ -104,7 +71,7 @@ export async function subagentsExtension(options: {
   let activationError: unknown;
   const factory: ExtensionFactory = async (pi) => {
     await upstream(options.wrapPi?.(pi) ?? pi);
-    const registrations: Registration[] = [];
+    const registrations: RuntimeAgentRegistration[] = [];
     const cleanup = () => {
       for (const registration of registrations.splice(0).reverse())
         registration.dispose();
@@ -142,32 +109,27 @@ export async function subagentsExtension(options: {
               "utf8",
             ),
           );
-          const { name, tools, ...definition } = frontmatter;
-          if (name !== "research-explorer" || typeof tools !== "string")
+          const { name, tools, description, ...definition } = frontmatter;
+          if (
+            name !== "research-explorer" ||
+            typeof tools !== "string" ||
+            typeof description !== "string"
+          )
             throw new Error("Invalid bundled research-explorer definition.");
-          const request: {
-            version: 1;
-            name: string;
-            definition: Record<string, unknown>;
-            result?:
-              | { ok: true; registration: Registration }
-              | { ok: false; error: Error };
-          } = {
-            version: 1,
-            name,
-            definition: {
-              ...definition,
-              tools: tools.split(",").map((tool) => tool.trim()),
-              systemPrompt: body.trim(),
-            },
-          };
-          pi.events.emit("pi-subagents:runtime-agent-register:v1", request);
-          if (!request.result)
-            throw new Error(
-              "The installed pi-subagents does not provide runtime Agent registration. Use a release supporting the v1 extension API (tested with 0.73.1).",
-            );
-          if (!request.result.ok) throw request.result.error;
-          registrations.push(request.result.registration);
+          // The upstream factory owns the wrapped Pi API. Let its event
+          // listener register against that exact instance, not this API object.
+          registrations.push(
+            agents.registerAgentViaEvents({
+              pi,
+              name,
+              definition: {
+                ...definition,
+                description,
+                tools: tools.split(",").map((tool) => tool.trim()),
+                systemPrompt: body.trim(),
+              },
+            }),
+          );
         }
         ready = true;
       } catch (error) {

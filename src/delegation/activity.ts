@@ -229,7 +229,16 @@ export class AssistantActivity {
       for (const entry of branch.slice(boundary + 1)) {
         if (this.entries.has(entry.id)) continue;
         this.entries.add(entry.id);
-        if (entry.type === "message" && entry.message.role === "assistant")
+        // Pi persists partial tool calls in interrupted/failed/deferred replies,
+        // but never executes them. Only replay requests Pi could have dispatched;
+        // lifecycle receipts below still retain helpers that actually started.
+        if (
+          entry.type === "message" &&
+          entry.message.role === "assistant" &&
+          entry.message.stopReason !== "aborted" &&
+          entry.message.stopReason !== "error" &&
+          entry.message.stopReason !== "deferred"
+        )
           for (const part of entry.message.content)
             if (part.type === "toolCall")
               this.toolCall(part.id, part.name, part.arguments);

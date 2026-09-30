@@ -10,6 +10,7 @@ type Message = Parameters<AgentSession["sendCustomMessage"]>[0];
  */
 export class CompletionInbox {
   private preparing = false;
+  private readonly inFlight = new Set<string>();
   private outcome: "completed" | "aborted" | "error" | undefined;
 
   constructor(
@@ -40,7 +41,9 @@ export class CompletionInbox {
       const pending = this.options.pending();
       if (!pending.length) return;
       const seen = this.options.seen();
-      const batch = pending.filter((id) => !seen.has(id));
+      const batch = pending.filter(
+        (id) => !seen.has(id) && !this.inFlight.has(id),
+      );
       if (!batch.length) return;
       const texts = await Promise.all(batch.map(this.options.render));
       if (this.options.isClosing() || !allowed()) return;
@@ -50,12 +53,23 @@ export class CompletionInbox {
         nowSeen.has(id) ? [] : [{ id, text: texts[index]! }],
       );
       if (!remaining.length) return;
-      continuation = accept(
-        this.options.message(
-          remaining.map((item) => item.id),
-          remaining.map((item) => item.text),
-        ),
+      const ids = remaining.map((item) => item.id);
+      const message = this.options.message(
+        ids,
+        remaining.map((item) => item.text),
       );
+      // Input preparation can defer acceptance without making Pi busy yet.
+      // Reserve only this batch so settlement can still deliver newer results.
+      for (const id of ids) this.inFlight.add(id);
+      const release = () => {
+        for (const id of ids) this.inFlight.delete(id);
+      };
+      try {
+        continuation = Promise.resolve(accept(message)).finally(release);
+      } catch (error) {
+        release();
+        throw error;
+      }
     } catch (error) {
       this.options.onError(error);
     } finally {

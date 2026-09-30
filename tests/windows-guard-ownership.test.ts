@@ -98,3 +98,18 @@ it("still terminates descendants after an unexpected relay crash", async () => {
   expect(f.job.terminate).toHaveBeenCalled();
   expect(f.errors[0]).toMatchObject({ code: "COMMAND_RELAY_EXITED" });
 });
+it("bounds Job cleanup even when the wall clock stops advancing", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Date, "now").mockReturnValue(0);
+  const f = fixture();
+  await Promise.resolve();
+  const stopping = f.guard.close();
+  const rejected = expect(stopping).rejects.toThrow(
+    "Windows command Job cleanup timed out",
+  );
+  f.helper.emit("close", 1);
+  await vi.advanceTimersByTimeAsync(5_000);
+  await rejected;
+  expect(f.errors[0]).toMatchObject({ code: "PROCESS_EXIT_UNCONFIRMED" });
+  expect(f.job.close).toHaveBeenCalledOnce();
+});

@@ -26,6 +26,7 @@ import {
 } from "../src/resources/process-group.js";
 import { processIdentity } from "../src/util.js";
 import { executeShell } from "../src/runner/shell-process.js";
+import { spawnRuntimeProcess } from "../src/process/spawn.js";
 
 const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 const windows = () =>
@@ -233,8 +234,23 @@ it("does not reject Windows guard startup and retains its private IPC child API"
   helper.emit("close", 0);
   await closing;
   expect(errors).toEqual([]);
-  expect(mocks.fork.mock.calls[0]?.[2]).toMatchObject({ detached: true });
+  expect(mocks.fork.mock.calls[0]?.[2]).toMatchObject({
+    detached: true,
+    windowsHide: true,
+  });
 });
+it.each(["role", "supervisor"] as const)(
+  "hides the Windows console for background %s processes",
+  (entry) => {
+    windows();
+    mocks.fork.mockReturnValue(new EventEmitter());
+    spawnRuntimeProcess(entry, { detached: entry === "supervisor" });
+    expect(mocks.fork.mock.calls[0]?.[2]).toMatchObject({
+      detached: entry === "supervisor",
+      windowsHide: true,
+    });
+  },
+);
 it("reports uncertain tree cleanup when taskkill cannot start, even after attempting the leader", async () => {
   windows();
   const killer = new EventEmitter();

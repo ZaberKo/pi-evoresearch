@@ -18,6 +18,7 @@ import { checkBaseline } from "../src/evaluation/baseline.js";
 import { parseTask } from "../src/task/index.js";
 import { researchSpecDocument } from "../src/dev/fixture-spec.js";
 import type { Worker } from "../src/protocol/index.js";
+import { subagentsPackagePath } from "./support/research-session.js";
 
 const roots: string[] = [];
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -31,6 +32,13 @@ afterEach(async () => {
 async function fixture(repoName?: string) {
   const root = await mkdtemp(join(tmpdir(), "evo-baseline-"));
   roots.push(root);
+  const agentDir = await mkdtemp(join(tmpdir(), "evo-baseline-agent-"));
+  roots.push(agentDir);
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  await writeFile(
+    join(agentDir, "settings.json"),
+    JSON.stringify({ packages: [subagentsPackagePath] }),
+  );
   const repo = repoName ? join(root, repoName) : root;
   await mkdir(repo, { recursive: true });
   await git(repo, ["init", "--quiet"]);
@@ -86,6 +94,7 @@ async function fixture(repoName?: string) {
   await commit();
   const task = await parseTask(taskPath);
   return {
+    agentDir,
     repo,
     original,
     branch,
@@ -137,6 +146,26 @@ it("checks committed Markdown, spec and plain baseline files at the final branch
   ).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+it.each([{}, { packages: [{ source: subagentsPackagePath, extensions: [] }] }])(
+  "check/start reject a missing or disabled required plugin (%j)",
+  async (settings) => {
+    const f = await fixture();
+    await writeFile(
+      join(f.agentDir, "settings.json"),
+      JSON.stringify(settings),
+    );
+    await expect(checkTask(f.taskPath)).rejects.toThrow(
+      "pi install npm:pi-subagents",
+    );
+    await expect(startResearch(f.taskPath)).rejects.toThrow(
+      "pi install npm:pi-subagents",
+    );
+    await expect(readFile(statePath())).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
+
 it.each(["model.py", "research.md", "research_spec.json"])(
   "check/start reject dirty %s without editing the worktree",
   async (file) => {
@@ -179,9 +208,6 @@ it.each(["commit", "branch", "dirty"])(
   "start rejects a %s change during tooling preflight before creating research state",
   async (change) => {
     const f = await fixture();
-    const agentDir = await mkdtemp(join(tmpdir(), "evo-preflight-agent-"));
-    roots.push(agentDir);
-    process.env.PI_CODING_AGENT_DIR = agentDir;
     const checkTooling = tooling.checkTooling;
     vi.spyOn(tooling, "checkTooling").mockImplementationOnce(
       async (...args) => {

@@ -122,6 +122,113 @@ async function setup(options: {
   return { handle, inbox, fake, errors };
 }
 
+it("does not enqueue the same report again while input preparation delays delivery", async () => {
+  const preparing = deferred(),
+    release = deferred();
+  const pending: InboxMessage[] = [];
+  const { handle, inbox, fake } = await setup({
+    pending,
+    extensions: [
+      (pi) => {
+        pi.on("before_agent_start", async () => {
+          preparing.resolve();
+          await release.promise;
+        });
+      },
+    ],
+  });
+  fake.setResponses(
+    Array.from({ length: 4 }, () => fauxAssistantMessage("Done")),
+  );
+  const work: Promise<unknown>[] = [];
+  try {
+    work.push(handle.promptWhenReady("Current request"));
+    await preparing.promise;
+    pending.push(result("A"));
+    const target = {
+      get isIdle() {
+        return handle.session.isIdle;
+      },
+      sendCustomMessage: handle.sendCustomMessage,
+    };
+    work.push(inbox.wakeWhenIdle(target));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    work.push(inbox.wakeWhenIdle(target));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release.resolve();
+    await Promise.all(work);
+    const batches = handle.manager
+      .getBranch()
+      .filter(
+        (entry) =>
+          entry.type === "custom_message" &&
+          entry.customType === "evoresearch-inbox",
+      );
+    expect(batches).toHaveLength(1);
+  } finally {
+    release.resolve();
+    await Promise.allSettled(work);
+    await handle.dispose();
+  }
+});
+
+it("retries a report after asynchronous acceptance fails before recording it", async () => {
+  const pending: InboxMessage[] = [];
+  const { handle, inbox, fake } = await setup({ pending });
+  fake.setResponses([fauxAssistantMessage("Report considered.")]);
+  pending.push(result("A"));
+  try {
+    await expect(
+      inbox.wakeWhenIdle({
+        isIdle: true,
+        sendCustomMessage: async () => {
+          throw new Error("Input preparation failed");
+        },
+      }),
+    ).rejects.toThrow("Input preparation failed");
+    expect(inboxMessageIds(handle.manager).size).toBe(0);
+
+    await inbox.wakeWhenIdle(handle.session);
+    expect([...inboxMessageIds(handle.manager)]).toEqual(["result-A"]);
+    expect(fake.state.callCount).toBe(1);
+  } finally {
+    await handle.dispose();
+  }
+});
+
+it("delivers new reports at settlement while an earlier idle wake is still running", async () => {
+  const pending: InboxMessage[] = [];
+  const { handle, inbox, fake } = await setup({ pending });
+  fake.setResponses([
+    () => {
+      pending.push(result("B"));
+      return fauxAssistantMessage("Report A considered.");
+    },
+    fauxAssistantMessage("Report B considered."),
+  ]);
+  pending.push(result("A"));
+  try {
+    await inbox.wakeWhenIdle(handle.session);
+    const batches = handle.manager
+      .getBranch()
+      .filter(
+        (entry) =>
+          entry.type === "custom_message" &&
+          entry.customType === "evoresearch-inbox",
+      );
+    expect(batches).toHaveLength(2);
+    expect(batches[0]).toMatchObject({
+      details: { message_ids: ["result-A"] },
+    });
+    expect(batches[1]).toMatchObject({
+      details: { message_ids: ["result-B"] },
+    });
+    expect(fake.state.callCount).toBe(2);
+  } finally {
+    await handle.dispose();
+  }
+});
+
 it.each(["boundary", "idle"])(
   "renders %s completion reports live exactly once, matching saved history",
   async (mode) => {

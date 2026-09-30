@@ -12,7 +12,7 @@
 | ----------------------------------- | ----------------------------------------------------------------------------------------- |
 | `/evoresearch`                      | 已连接时打开研究面板，否则显示帮助                                                        |
 | `/evoresearch help`                 | 显示帮助                                                                                  |
-| `/evoresearch check`                | 读取 `research.md`，检查任务/spec、配置、Git/Git LFS、`.gitignore` 对 `/.evoresearch/` 的忽略、baseline 和证据；核对当前项目的旧状态并提醒，不启动研究 |
+| `/evoresearch check`                | 读取 `research.md`，检查任务/spec、配置、Git/Git LFS、`.gitignore` 对 `/.evoresearch/` 的忽略、baseline 和证据，以及 pi-subagents 已安装、启用且无副本冲突；核对当前项目的旧状态并提醒，不启动研究 |
 | `/evoresearch start`                | 复用 check；拒绝项目已有活实例，选择新建或加载同任务旧进度，成功后选定该研究并打开面板    |
 | `/evoresearch attach [research_id]`  | 无参数时列出当前 Git 项目的研究供选择；传 ID 时直接连接。运行中可管理，已停止时只读，不启动或恢复角色 |
 | `/evoresearch detach`              | 无参数；清除当前 Pi 的连接，不停止后台研究；若连接的是已停止研究，关闭本 Pi 为它创建的只读服务 |

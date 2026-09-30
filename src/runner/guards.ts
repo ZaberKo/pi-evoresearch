@@ -11,7 +11,7 @@ import {
 import type { Role, Research, Worker } from "../protocol/index.js";
 import { safePath } from "../git.js";
 import { inside, errorMessage } from "../util.js";
-import { REVIEWER_HELPER_TOOLS } from "../delegation/subagents.js";
+import { REVIEWER_HELPER_TOOLS } from "../roles/tools.js";
 
 /**
  * Tools the Reviewer may call. `bash` is included for read-only inspection and

@@ -30,6 +30,18 @@ export async function researchOwnerState(
   research: Pick<Research, "process_id" | "process_start_identity">,
 ): Promise<"alive" | "stopped" | "unknown"> {
   if (!research.process_id) return "stopped";
+  if (process.platform === "win32") {
+    // Most historical roles and guards are already gone. Avoid starting a
+    // PowerShell process for each of them; surviving PIDs still need identity
+    // verification below so PID reuse cannot keep a research occupied.
+    try {
+      process.kill(research.process_id, 0);
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ESRCH"
+        ? "stopped"
+        : "unknown";
+    }
+  }
   // An orphaned detached process can remain as a zombie until PID 1 reaps it.
   // kill(pid, 0) succeeds for zombies, but they cannot own a running research.
   if (process.platform === "linux") {

@@ -1,4 +1,9 @@
-import { fork, type ChildProcess } from "node:child_process";
+import {
+  fork,
+  type ChildProcess,
+  type ForkOptions,
+  type SpawnOptions,
+} from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { getHostModules } from "../pi/host-modules.js";
@@ -24,8 +29,9 @@ export function spawnRuntimeProcess(
     throw new Error(
       "Background runtime is missing. Run pnpm build:runtime first.",
     );
-  const child = fork(fileURLToPath(bootstrap), [], {
+  const forkOptions = {
     detached: options.detached ?? false,
+    windowsHide: true,
     cwd: options.cwd,
     execArgv: [],
     stdio: [
@@ -35,7 +41,8 @@ export function spawnRuntimeProcess(
       "ipc",
     ],
     serialization: "json",
-  });
+  } satisfies ForkOptions & Pick<SpawnOptions, "windowsHide">;
+  const child = fork(fileURLToPath(bootstrap), [], forkOptions);
   let started = false;
   return {
     child,

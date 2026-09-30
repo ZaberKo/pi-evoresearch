@@ -80,7 +80,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   stop: "Cancel roles and managed processes; keep records and Pi open",
 };
 const HELP = [
-  "/evoresearch check · validate research.md in the current directory",
+  "/evoresearch check · validate research.md and required Pi plugins",
   "/evoresearch start · start from research.md in the current directory",
   "/evoresearch attach [research_id] · connect to a running or saved research",
   "/evoresearch detach · disconnect this Pi; leave background research running",
@@ -250,7 +250,11 @@ export default function evoresearch(pi: ExtensionAPI) {
             );
           }
           if (action === "check") {
-            ctx.ui.notify("Task checks passed: " + path, "info");
+            ctx.ui.notify(
+              "Task checks passed (pi-subagents installed and enabled): " +
+                path,
+              "info",
+            );
           } else {
             const active = checked.project.find(
               (record) => record.owner !== "stopped",

@@ -121,6 +121,8 @@ SQLite 当前记录与对应事件在同一事务提交。Git 提交、文件写
 
 状态核对和重新启动都需确认上一实例的角色进程及其 ProcessGuard 已经退出，避免角色先退出、独立的守护进程仍在终止实验时就封存日志或启动新的执行者。即使已有 closed 标记，也会检查已登记的角色和守护进程 PID 与启动身份；尚存活或身份无法确认时，等待超时会明确报错，不直接接管。Linux 和 macOS 的僵尸进程视为已经退出；PID 被其他新进程复用不会当作旧实例仍存活。
 
+Windows 先探测 PID 是否存在，明确已退出时不再启动 PowerShell 查询身份，避免历史角色较多时反复创建查询进程。存在的 PID 仍需比对启动身份，权限或身份无法确认时保持 `unknown`，不据此接管。
+
 Supervisor 启动时创建新的 `instance_id` 并保存运行记录。`/evoresearch stop` 请求后台取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态；它只停止已连接的研究，不关闭前台 Pi。完成后保留当前研究的只读查看，允许随后 start。若角色或托管进程未及时结束，stop 返回“仍在停止”的错误，Supervisor 继续收尾并保留项目占用，期间不能启动另一项研究。收尾写入失败明确报错，不宣称日志已完整保存。
 
 正常收尾逐项登记中断 Worker、实验和日志，取消旧实例未处理的命令，以及已退出角色所持有的 LLM 请求；仍存活的外部助手所持请求继续保留。最后才写入 `closed` 标记及退出原因；用户 stop 为 `user_stop`。前台 Pi 退出不写研究退出记录。如果 Supervisor 消失而没有这个标记，下次核对会记录 `unclean_exit` 和发现时间，不猜测是强杀、崩溃还是断电，也不伪造实际退出时间。中途写入失败不标记收尾完成；后续 check 或 start 可继续补齐。并发核对时，较慢的旧操作不会覆盖已经完成的收尾或新实例状态。
@@ -151,7 +153,7 @@ Supervisor 启动时创建新的 `instance_id` 并保存运行记录。`/evorese
 
 Windows 自动尝试 Job Object：每个角色的独立 ProcessGuard 在接受命令前加入一个启用 `KILL_ON_JOB_CLOSE` 的 Job，作为自身意外退出时的内核兜底。它还为每条命令创建独立 Job，**句柄由外层 Guard 持有**，命令启动助手先加入该 Job，随后才收到启动命令。这样没有“实验已经执行才加入 Job”的窗口。原 shell 退出后，外层 Guard 继续查询 Job，等待被重定向输出的后代结束；取消时调用 `TerminateJobObject`，确认成员数归零后再报告结束，其他命令不受影响。启动助手意外退出也会触发其 Job 的清理。
 
-Guard 在 Windows 上也采用 detached 启动，避免所属 Agent 被强杀时，被 Node/libuv 的父进程退出清理连带终止，来不及处理 IPC 断连。detached 不代表可以逃离外部宿主不允许脱离的 Job。Job 句柄不传给实验；外层 Guard 死亡时最后一个句柄关闭，由 Windows 终止其 Job 中的成员。
+Guard 在 Windows 上也采用 detached 启动，避免所属 Agent 被强杀时，被 Node/libuv 的父进程退出清理连带终止，来不及处理 IPC 断连。Supervisor、角色和 Guard 启动使用 `windowsHide`，避免创建可见后台控制台；这不改变 IPC 或退出归属。detached 不代表可以逃离外部宿主不允许脱离的 Job。Job 句柄不传给实验；外层 Guard 死亡时最后一个句柄关闭，由 Windows 终止其 Job 中的成员。等待命令 Job 清空的超时使用单调时钟，不受系统时间回拨影响。
 
 可选原生依赖缺失或 Job 注册失败时记录 warning，仍允许 best-effort 运行，使用 `taskkill /T /F`。清理等待覆盖 taskkill 的 5 秒期限，不提前退出；启动失败、非零退出和超时都会报告错误，即使原 PID 已消失也不把失败改成成功。降级模式不能可靠跟踪已脱离 shell 的后代，成功执行 fallback 不构成 Job 级保证。该机制不覆盖外部服务、WSL 内部进程或未归入 Job 的进程；尚未完成 Windows 真机验证。
 

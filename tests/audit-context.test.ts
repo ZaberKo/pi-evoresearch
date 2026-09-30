@@ -166,6 +166,145 @@ describe("independent context and role-boundary regressions", () => {
       "without its call",
     );
   });
+  it.each(["compact", "abort", "dispose"])(
+    "handles %s during input preparation without starting overlapping or cancelled turns",
+    async (operation) => {
+      const root = directory(),
+        agentDir = join(root, "agent");
+      mkdirSync(agentDir);
+      const parent = SessionManager.create(root, join(root, "sessions"));
+      parent.appendMessage({
+        role: "user",
+        content: "Earlier discussion ".repeat(500),
+        timestamp: Date.now(),
+      });
+      parent.appendMessage(fauxAssistantMessage("Earlier answer ".repeat(500)));
+      parent.appendMessage({
+        role: "user",
+        content: "Recent request",
+        timestamp: Date.now(),
+      });
+      parent.appendMessage(fauxAssistantMessage("Recent answer"));
+      const fake = fauxProvider({
+        provider: "faux",
+        models: [{ id: "test", contextWindow: 32768, maxTokens: 2048 }],
+        tokensPerSecond: Infinity,
+      });
+      const runtime = await ModelRuntime.create({
+        modelsPath: null,
+        authPath: join(agentDir, "auth.json"),
+        refreshOnCreate: false,
+      });
+      runtime.registerNativeProvider(fake.provider);
+      let releaseInput!: () => void,
+        enteredInput!: () => void,
+        releaseSummary!: () => void,
+        enteredSummary!: () => void;
+      const inputBlocked = new Promise<void>((resolve) => {
+        releaseInput = resolve;
+      });
+      const inputEntered = new Promise<void>((resolve) => {
+        enteredInput = resolve;
+      });
+      const summaryBlocked = new Promise<void>((resolve) => {
+        releaseSummary = resolve;
+      });
+      const summaryEntered = new Promise<void>((resolve) => {
+        enteredSummary = resolve;
+      });
+      let summaryStarted = false;
+      let modelCalls = 0;
+      fake.setResponses(
+        Array.from({ length: 2 }, () => () => {
+          modelCalls++;
+          return fauxAssistantMessage("Received input");
+        }),
+      );
+      const handle = await createResearchSession({
+        role: "researcher",
+        cwd: root,
+        configRoot: root,
+        agentDir,
+        config,
+        initialPrompt: "Research",
+        sessionRef: reference(parent),
+        modelRuntime: runtime,
+        extensionFactories: [
+          (pi) => {
+            pi.on("before_agent_start", async (event) => {
+              if (event.prompt === "First input") {
+                enteredInput();
+                await inputBlocked;
+              }
+            });
+          },
+        ],
+        summarize: async () => {
+          summaryStarted = true;
+          enteredSummary();
+          await summaryBlocked;
+          return "Earlier research findings";
+        },
+      });
+      const work: Promise<unknown>[] = [];
+      try {
+        const first = handle.promptWhenReady("First input");
+        work.push(first);
+        void first.catch(() => undefined);
+        await inputEntered;
+        expect(handle.session.isIdle).toBe(true);
+        if (operation !== "compact") {
+          const compact = handle.compactWhenIdle();
+          const later = handle.promptWhenReady("Later input");
+          work.push(compact, later);
+          void compact.catch(() => undefined);
+          void later.catch(() => undefined);
+          if (operation === "abort") await handle.abort();
+          else await handle.dispose();
+          const reason = operation === "abort" ? "aborted" : "disposed";
+          // Neither cancellation nor queued operations wait for the plugin hook.
+          await expect(compact).rejects.toThrow(reason);
+          await expect(later).rejects.toThrow(reason);
+          expect(modelCalls).toBe(0);
+          if (operation === "abort") {
+            // A fresh input may run before the old plugin hook returns. The
+            // aborted input must still never launch a second model request.
+            await handle.promptWhenReady("New input after abort");
+            expect(modelCalls).toBe(1);
+          }
+          releaseInput();
+          await expect(first).rejects.toThrow(reason);
+          expect(modelCalls).toBe(operation === "abort" ? 1 : 0);
+          expect(JSON.stringify(handle.manager.getBranch())).not.toContain(
+            "First input",
+          );
+          return;
+        }
+        const compact = handle.compactWhenIdle();
+        const later = handle.promptWhenReady("Later input");
+        work.push(compact, later);
+        void compact.catch(() => undefined);
+        void later.catch(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(summaryStarted).toBe(false);
+        releaseInput();
+        await first;
+        await summaryEntered;
+        expect(modelCalls).toBe(1);
+        releaseSummary();
+        await Promise.all([compact, later]);
+        expect(modelCalls).toBe(2);
+        expect(
+          JSON.stringify(handle.manager.buildSessionContext().messages),
+        ).toContain("Later input");
+      } finally {
+        releaseInput();
+        releaseSummary();
+        await handle.dispose();
+        await Promise.allSettled(work);
+      }
+    },
+  );
   it.each([
     "manual",
     "automatic preflight",

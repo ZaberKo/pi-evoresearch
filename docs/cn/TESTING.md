@@ -103,6 +103,12 @@ Pi 0.99.1 升级回归还覆盖 `ctx.executeTool()` 的嵌套写入仍经过 Wor
 
 `role-scope.test.ts` 检查自有会话封装保留 Pi 原始方法与全局 console 方法，同时正确传递角色运行范围。`role-process.test.ts` 通过真实后台角色验证插件启动、异步回调、对话和退出日志进入角色日志文件，不进入会话 JSONL；输出重定向不依赖全局 console 拦截。
 
+输入准备阶段的回归使用真实 Pi SDK 和本地确定性模型，验证异步 `before_agent_start` 尚未返回时，手动 compact 不会提前开始；abort／dispose 会取消排队输入与压缩，迟到钩子不会重新启动请求。`delegation-activity.test.ts` 验证历史中 aborted/error/deferred 回复里未执行的助手调用不造成永久等待，同时真实助手和错误 `bg_wait` 结果仍正确跟踪。
+
+`worker-inbox.test.ts` 还覆盖输入准备中重复唤醒不会重复写入同一报告、异步接受失败后仍可重试，以及上一批唤醒尚未结束时新一批报告仍能在正常结束边界交付。后台 Shell 通知复用同一投递器，其取消和去重检查也一并运行。
+
+Windows 模拟回归还检查后台进程的 `windowsHide`、冻结系统时间时 Job 清理仍按期限结束，以及已退出 PID 不启动 PowerShell、PID 复用和权限未知的处理。这些断言验证框架调用方式，不替代 Windows 真机上的控制台和内核 Job 行为验证。
+
 本轮进程清理回归包括：Supervisor 存活时单独强杀 Researcher，确认失败状态、Guard 清理结果和命令退出；Worker 异常退出取消关联 Reviewer，保留 Researcher 并通过 queue 发送一次失败通知；终态 Worker 等待自己及 Reviewer 的清理后释放容量；恢复拒绝缺失或错误启动标识的清理结果并接受晚到的有效结果。Windows 模拟测试覆盖 Job 由外层持有、命令发出前完成加入、取消等待 Job 清空、查询失败及启动助手崩溃后的清理。原生 Windows 后代测试使用 detached 子进程，避免 Node 自身的父进程退出清理掩盖 Job 问题；这些原生测试仍需在 Windows 执行。
 
 [pi-tool-orchestration.test.ts](../../tests/pi-tool-orchestration.test.ts) 通过原生 SDK 验证结束类工具只允许模型直接调用，以及多层嵌套工具用量与助手会话去重；TUI／网页会话测试覆盖嵌套记录归属、截断提示和实时完成与历史重放的一致性。

@@ -55,3 +55,63 @@ it("does not infer macOS owner death from failed ps probes", async () => {
     }),
   ).toBe("unknown");
 });
+
+it.each([
+  ["ESRCH", "stopped"],
+  ["EPERM", "unknown"],
+] as const)(
+  "handles a Windows PID probe failure (%s) without launching PowerShell",
+  async (code, expected) => {
+    Object.defineProperty(process, "platform", { value: "win32" });
+    vi.spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error("PID probe failed"), { code });
+    });
+    expect(
+      await researchOwnerState({
+        process_id: 12345,
+        process_start_identity: "win32:100",
+      }),
+    ).toBe(expected);
+    expect(probe).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  ["win32:100", "alive"],
+  ["win32:99", "stopped"],
+  [null, "unknown"],
+] as const)(
+  "verifies a surviving Windows PID against its recorded identity (%s)",
+  async (identity, expected) => {
+    Object.defineProperty(process, "platform", { value: "win32" });
+    vi.spyOn(process, "kill").mockReturnValue(true);
+    probe.mockResolvedValue({ stdout: "100\r\n" });
+    expect(
+      await researchOwnerState({
+        process_id: 12345,
+        process_start_identity: identity,
+      }),
+    ).toBe(expected);
+    expect(probe).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([true, false])(
+  "rechecks Windows PID presence after an unavailable identity (still present: %s)",
+  async (present) => {
+    Object.defineProperty(process, "platform", { value: "win32" });
+    const kill = vi.spyOn(process, "kill").mockReturnValueOnce(true);
+    kill.mockImplementation(() => {
+      if (present) return true;
+      throw Object.assign(new Error("Process exited"), { code: "ESRCH" });
+    });
+    probe.mockRejectedValue(new Error("Metadata unavailable"));
+    expect(
+      await researchOwnerState({
+        process_id: 12345,
+        process_start_identity: "win32:100",
+      }),
+    ).toBe(present ? "unknown" : "stopped");
+    expect(kill).toHaveBeenCalledTimes(2);
+  },
+);

@@ -33,6 +33,7 @@ import {
   type ResearcherContext,
 } from "./supervisor/researcher-context.js";
 import { projectIdentity } from "./supervisor/project.js";
+import { discoverResearchResources } from "./pi/resources.js";
 export interface Connection {
   research: Research;
   address: string;
@@ -48,6 +49,12 @@ export async function checkTask(path: string) {
   const project = await checkProject(task.repo);
   const baseline = await checkBaseline(task);
   const tooling = await checkTooling(task.repo, baseline.commit);
+  const agentDir = getAgentDir();
+  await discoverResearchResources({
+    configRoot: task.repo,
+    agentDir,
+    persistedSettings: SettingsManager.create(task.repo, agentDir),
+  });
   return { ...task, baseline, tooling, project };
 }
 /** Check only this Git project; never start a Supervisor or Agent. */

@@ -1,4 +1,9 @@
-import { fork, type ChildProcess } from "node:child_process";
+import {
+  fork,
+  type ChildProcess,
+  type ForkOptions,
+  type SpawnOptions,
+} from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -113,24 +118,26 @@ export class ProcessGuard {
     const entry = existsSync(compiled)
       ? compiled
       : new URL("./process-guard-main.ts", import.meta.url);
+    const forkOptions = {
+      // Survive the Agent's death to run fallback cleanup as well. Windows
+      // non-detached children may otherwise die in libuv's own Job first.
+      detached: true,
+      windowsHide: true,
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+      execArgv: entry.pathname.endsWith(".ts") ? ["--import", "tsx"] : [],
+      env: Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([key]) => key !== "EVORESEARCH_RUNNER_TOKEN",
+        ),
+      ),
+    } satisfies ForkOptions & Pick<SpawnOptions, "windowsHide">;
     this.helper = fork(
       fileURLToPath(entry),
       [
         ...(options.commandOwner ? ["--command-owner"] : []),
         ...(options.report ? ["--report", JSON.stringify(options.report)] : []),
       ],
-      {
-        // Survive the Agent's death to run fallback cleanup as well. Windows
-        // non-detached children may otherwise die in libuv's own Job first.
-        detached: true,
-        stdio: ["ignore", "ignore", "ignore", "ipc"],
-        execArgv: entry.pathname.endsWith(".ts") ? ["--import", "tsx"] : [],
-        env: Object.fromEntries(
-          Object.entries(process.env).filter(
-            ([key]) => key !== "EVORESEARCH_RUNNER_TOKEN",
-          ),
-        ),
-      },
+      forkOptions,
     );
     if (options.commandOwner && this.helper.pid) {
       let job: WindowsJob | undefined;
@@ -170,9 +177,9 @@ export class ProcessGuard {
       try {
         // Also reap descendants if the command relay itself crashed.
         this.job.terminate();
-        const deadline = Date.now() + 5_000;
+        const deadline = performance.now() + 5_000;
         while (this.job.activeProcesses() !== 0) {
-          if (Date.now() >= deadline)
+          if (performance.now() >= deadline)
             throw new Error("Windows command Job cleanup timed out");
           await new Promise((resolve) => setTimeout(resolve, 25));
         }

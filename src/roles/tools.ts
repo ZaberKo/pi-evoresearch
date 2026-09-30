@@ -1,0 +1,22 @@
+/** Inspection tools shared by a Reviewer and its delegated helpers. */
+export const REVIEWER_HELPER_TOOLS = [
+  "read",
+  "grep",
+  "find",
+  "ls",
+  "bash",
+  "background_bash",
+  "bash_job",
+  "list_completed_workers",
+  "get_worker",
+  "get_result_frontier",
+  "subagent",
+  "subagents_enable",
+  "bg_wait",
+  "contact_supervisor",
+  "web_enable",
+  "web_search",
+  "source_check",
+  "fetch_content",
+  "get_search_content",
+];

@@ -1,4 +1,8 @@
-import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
+import {
+  fauxAssistantMessage,
+  fauxToolCall,
+  getCurrentSystemPrompt,
+} from "@earendil-works/pi-ai";
 import { EventEmitter } from "node:events";
 import { expect, it, vi } from "vitest";
 import {
@@ -284,6 +288,37 @@ it("replayed tool results retain unresolved async work without reading result pr
   });
   expect(f.activity.count()).toBe(1);
 });
+
+it.each(["aborted", "error", "deferred"] as const)(
+  "does not wait for unexecuted tool calls in a %s response after reopening",
+  (stopReason) => {
+    const f = fixture();
+    f.manager.appendMessage(
+      fauxAssistantMessage(
+        fauxToolCall("subagent", { agent: "scout", task: "Not dispatched" }),
+        { stopReason },
+      ),
+    );
+    const recovered = new AssistantActivity(() => f.manager);
+    expect(recovered.ready(true)).toBe(true);
+
+    // An earlier helper may still be active despite the parent's failed reply.
+    f.started("real-helper");
+    expect(recovered.count()).toBe(1);
+    expect(recovered.ready(true)).toBe(false);
+    f.manager.appendMessage({
+      role: "toolResult",
+      toolCallId: "wait-result",
+      toolName: "bg_wait",
+      content: [],
+      details: { completions: [{ runId: "real-helper", success: false }] },
+      isError: true,
+      timestamp: Date.now(),
+    });
+    expect(recovered.ready(true)).toBe(true);
+    expect(new AssistantActivity(() => f.manager).ready(true)).toBe(true);
+  },
+);
 
 it("a failed resume keeps its previous completion consumed; successful revival owns new work", () => {
   const f = fixture();

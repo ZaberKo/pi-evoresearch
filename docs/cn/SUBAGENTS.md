@@ -6,6 +6,24 @@
 
 同一个已安装包在各角色独立进程中加载，插件模块变量、缓存和关闭清理互不影响。Pi SDK 解析到启动方已安装的同一套模块文件，但内存分别属于各进程。框架不复制或改写上游包文件，也不改变上游工具、通知和前后台助手的运行策略。
 
+## 依赖边界
+
+正式角色的创建、Supervisor、Worker 调度、审查和实验证据校验均由 EvoResearch 自己实现，使用 Pi SDK，不借用 pi-subagents 的 runner。当前启动检查仍要求启用 pi-subagents，因此辅助插件的加载或必需接口不满足时，研究会明确报错；独立进程不等于消除了接口依赖。
+
+| 集成点 | 使用的上游接口 | 用途 |
+| --- | --- | --- |
+| 插件入口与发现 | Pi 包资源发现、pi-subagents 公开扩展入口 | 加载用户实际启用的安装，提供 `subagent` 等工具 |
+| `research-explorer` | `pi-subagents/agents` 的 `registerAgentViaEvents` | 仅向 Researcher 的插件实例注册调查助手；注册协议由上游公开 helper 处理 |
+| 子会话约束 | `required-child-extensions`、`capability-ceiling` | 传递请求调度、查询工具和角色权限；Reviewer 助手不能扩权 |
+| 活动与关闭 | 生命周期事件、版本化 RPC、`subagent` / `bg_wait` 的结构化结果 | 等待助手结果进入上下文，关闭时请求停止并等待退出证明 |
+| 用量 | 原生会话引用、Pi 工具执行事件中的 usage | 汇总助手实际用量，扣除父工具结果中的重复统计 |
+
+加载与注册集中在 [subagents.ts](../../src/delegation/subagents.ts)，生命周期协议集中在 [activity.ts](../../src/delegation/activity.ts)。公开接口类型来自上游导出；框架自身的 Reviewer 工具权限放在 [roles/tools.ts](../../src/roles/tools.ts)，不依赖插件加载器。会话桥接、数据库和正式角色进程均不导入上游私有实现。
+
+仍需关注上游生命周期事件和工具结果中的 `notificationDeliveredAt`、`workflowChildren`、`processTerminal` 等结构。这些结构变化会影响等待与关闭；不能通过忽略解析失败、只看工具返回或放宽审查门槛来解耦。也不从通知正文猜测运行身份。升级后需执行真实前台／后台助手、通知、权限和退出测试。
+
+现阶段 pi-subagents 是必装且必须启用的插件，不提供无助手运行模式，以保持角色能力和测试路径一致。解耦集中在公开接口和集成模块的边界，不通过增加另一套运行模式实现。
+
 ## 正式角色与普通助手
 
 | 对象          | 由谁创建         | 用途                                                        |
@@ -108,6 +126,8 @@ subagent({ action: "stop", id: "<run-id>" });
 
 workflow 的结构化 `workflowChildren` 终态清单用于确认由父 workflow 汇总交付、没有单独完成通知的子任务；仍需等父通知进入会话。已接受但尚未录入会话的通知，在同一会话恢复时按原文补交；已录入同一标识的消息不重复追加。角色关闭通过公开 RPC 停止后台任务或中断分离的前台任务，并等待退出证明；停止助手与中断父会话同时开始，避免 Pi 的非交互等待流程相互阻塞。
 
+历史中因 `aborted`、`error` 或 `deferred` 而未执行的 assistant 工具调用，不计为正在运行的助手。已经实际启动的任务仍依据生命周期记录等待收尾；失败的 `bg_wait` 结果若包含已交付的终态结果，仍会解除对应等待。
+
 关闭时，即使助手停止流程报错，角色也会等待自己的模型请求和压缩取消结束后再释放会话资源。重复关闭同一会话共享同一次收尾，不会重复触发插件退出事件。
 
 ## 权限与运行边界
@@ -130,7 +150,9 @@ Researcher 不修改候选代码；Worker 与助手在自己的 worktree 和任�
 
 先通过 `pi install npm:pi-subagents` 安装插件；已有安装无需再装。研究角色通过 Pi 的 `DefaultPackageManager` 读取目标项目和用户配置，找到已启用安装的公开扩展入口。项目覆盖、资源过滤和禁用状态遵循 Pi；未安装或扩展被禁用时明确报错，不退回本包的开发依赖，也不自动修改用户配置。若显式启用了两个不同副本，启动会列出冲突入口，要求配置只保留一个。
 
-发行包不携带 pi-subagents，不修改上游源码；package.json 的开发依赖仅用于测试。各正式角色从同一磁盘安装加载自己的插件实例，隔离角色关闭和助手生命周期。加载时如 Pi 自身一样提供宿主 SDK 模块，独立插件无需在自己的目录安装这些可选 peer dependency。required-child-extensions、capability-ceiling 通过该安装的公开导出调用；`research-explorer` 通过官方 `pi.events` 注册协议加入 Researcher 会话。
+`/evoresearch check` 与 `start` 复用上述发现逻辑，提前检查已安装、已启用且只有一个扩展入口。检查阶段不执行插件代码、不启动 Agent；这项检查不代替角色启动时的插件加载和公开接口校验。
+
+发行包不携带 pi-subagents，不修改上游源码；package.json 的开发依赖用于编译检查公开接口类型和运行测试。各正式角色从同一磁盘安装加载自己的插件实例，隔离角色关闭和助手生命周期。加载时如 Pi 自身一样提供宿主 SDK 模块，独立插件无需在自己的目录安装这些可选 peer dependency。required-child-extensions、capability-ceiling 通过该安装的公开导出调用；`research-explorer` 使用公开 `registerAgentViaEvents`，由上游将定义注册到其实际持有的 Pi 实例。
 
 正式角色通过 Pi ResourceLoader 加载用户实际启用的 extensions、skills、prompt 模板、themes 和 provider，不强制恢复被禁用的 pi-subagents skill 或模板。上游 skill 可按需读取，不把其全文额外注入 system prompt。资源发现根是任务 repo；执行 cwd 则是 Research 目录或对应 worktree。宿主临时 `-e`、`--skill` 参数不自动变成这些角色的资源配置。
 
