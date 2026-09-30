@@ -28,28 +28,28 @@ export function HistoryBar({
   const progress = latest > 1 ? ((position - 1) / (latest - 1)) * 100 : 100;
   const digits = String(latest).length;
   return (
-    <div className="history-dock-wrap">
+    <footer className={clsx("history-bar", historical && "historical")}>
       <div
-        className={clsx("history-dock", historical && "historical")}
+        className="history-bar-inner"
         role="group"
         aria-label="Recorded history"
         title={replayNote}
       >
-        <div className="history-dock-mode">
+        <div className="history-bar-mode">
           {historical ? (
             <button
               type="button"
-              className="history-dock-back"
+              className="history-bar-back"
               aria-label="Return to current state"
               onClick={onLive}
             >
               <Undo2 aria-hidden />
               <span>
-                <span className="history-dock-wide">Back to </span>live
+                <span className="history-bar-wide">Back to </span>live
               </span>
             </button>
           ) : (
-            <span className="history-dock-live">
+            <span className="history-bar-live">
               <i aria-hidden />
               Live
             </span>
@@ -63,7 +63,7 @@ export function HistoryBar({
           onClick={() => onSeek(position - 1)}
         />
         <input
-          className="history-dock-track"
+          className="history-bar-track"
           aria-label="History event sequence"
           type="range"
           min={1}
@@ -81,14 +81,14 @@ export function HistoryBar({
           onClick={() => onSeek(Math.min(latest, position + 1))}
         />
         <div
-          className="history-dock-readout"
+          className="history-bar-readout"
           style={{ width: `max(68px, ${digits * 2 + 2}ch)` }}
         >
-          <span className="history-dock-caption">
+          <span className="history-bar-caption">
             <i data-active={loading || undefined} aria-hidden />
             {historical ? "History" : "Event"}
           </span>
-          <span className="history-dock-seq">
+          <span className="history-bar-seq">
             {position}
             <span>/{latest}</span>
           </span>
@@ -99,6 +99,6 @@ export function HistoryBar({
             : ""}
         </span>
       </div>
-    </div>
+    </footer>
   );
 }

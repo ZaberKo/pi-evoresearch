@@ -1087,7 +1087,7 @@ for (const objectiveCount of [2, 3]) {
       const historyBar = page.getByRole("group", { name: "Recorded history" });
       await expect(historyBar).toBeInViewport();
       await expect(historyBar).toContainText("Live");
-      const readout = historyBar.locator(".history-dock-seq");
+      const readout = historyBar.locator(".history-bar-seq");
       const historyRequests: number[] = [];
       page.on("request", (request) => {
         const url = new URL(request.url());
