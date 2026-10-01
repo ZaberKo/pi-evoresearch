@@ -1,3 +1,4 @@
+import { checkHistoryPlayback } from "./history-playback.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
 import { test, expect, type Locator } from "@playwright/test";
@@ -533,9 +534,15 @@ for (const objectiveCount of [2, 3]) {
       }
       await page.locator(".research-instructions > summary").click();
       if (objectiveCount === 2) {
-        await page.getByRole("button", { name: "Switch to light theme" }).click();
-        await page.screenshot({ path: "/tmp/evoresearch-agents-light-canvas.png" });
-        await page.getByRole("button", { name: "Switch to dark theme" }).click();
+        await page
+          .getByRole("button", { name: "Switch to light theme" })
+          .click();
+        await page.screenshot({
+          path: "/tmp/evoresearch-agents-light-canvas.png",
+        });
+        await page
+          .getByRole("button", { name: "Switch to dark theme" })
+          .click();
       }
       await expect(page.locator(".stats")).toBeVisible();
       await expect(
@@ -545,9 +552,15 @@ for (const objectiveCount of [2, 3]) {
       await expect(page.locator(".research-instructions")).toHaveCount(0);
       await expect(page.locator(".stats")).toHaveCount(0);
       if (objectiveCount === 2) {
-        await page.getByRole("button", { name: "Switch to light theme" }).click();
-        await page.screenshot({ path: "/tmp/evoresearch-population-light-canvas.png" });
-        await page.getByRole("button", { name: "Switch to dark theme" }).click();
+        await page
+          .getByRole("button", { name: "Switch to light theme" })
+          .click();
+        await page.screenshot({
+          path: "/tmp/evoresearch-population-light-canvas.png",
+        });
+        await page
+          .getByRole("button", { name: "Switch to dark theme" })
+          .click();
       }
       // Queue changes are live mailbox data, not research-history events.
       const queueSeq = service.research().state_version;
@@ -1155,6 +1168,7 @@ for (const objectiveCount of [2, 3]) {
       );
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(page.getByLabel("Agent session status")).toBeVisible();
+      await expect(page.locator(".session-statusline .badge")).toHaveCount(0);
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -1383,11 +1397,54 @@ for (const objectiveCount of [2, 3]) {
       const slider = page.getByRole("slider", {
         name: "History event sequence",
       });
-      const sliderBox = await slider.boundingBox();
+      const liveTrackBounds = new Map<number, unknown>();
+      const captureHistoryBar = async (mode: "live" | "history") => {
+        if (objectiveCount !== 2) return;
+        for (const width of [1440, 390]) {
+          await page.setViewportSize({ width, height: 1000 });
+          for (const theme of ["light", "dark"]) {
+            await page
+              .getByRole("button", { name: `Switch to ${theme} theme` })
+              .evaluate((button: HTMLButtonElement) => button.click());
+            await expect(page.locator("html")).toHaveAttribute(
+              "data-theme",
+              theme,
+            );
+            await historyBar.screenshot({
+              animations: "disabled",
+              path: `/tmp/history-bar-${mode}-${theme}-${width}.png`,
+            });
+            const track = await slider.boundingBox();
+            expect(track!.width).toBeGreaterThanOrEqual(80);
+            if (mode === "history")
+              expect(track).toEqual(liveTrackBounds.get(width));
+            if (mode === "live") {
+              liveTrackBounds.set(width, track);
+              await expect(
+                historyBar.getByRole("button", {
+                  name: "Play recorded history",
+                }),
+              ).toBeDisabled();
+              await expect(
+                historyBar.getByRole("button", { name: "Playback speed" }),
+              ).toBeDisabled();
+              expect((await historyBar.boundingBox())!.height).toBe(56);
+            }
+          }
+        }
+        await page.setViewportSize({ width: 1440, height: 1000 });
+      };
+      await expect(historyBar.locator(".history-bar-caption")).toHaveText(
+        "Event",
+      );
+      await captureHistoryBar("live");
       await slider.fill("1");
       await expect(historyBar).toContainText(/Historical state · sequence 1\b/);
       await expect(readout).toHaveText(/^1\/\d+$/);
-      expect(await slider.boundingBox()).toEqual(sliderBox);
+      await expect(historyBar.locator(".history-bar-caption")).toHaveText(
+        "Event",
+      );
+      await captureHistoryBar("history");
       await expect(page.locator(".workspace-content")).toBeVisible();
       await expect(
         page.getByRole("button", { name: /Pause/ }).first(),
@@ -1395,7 +1452,7 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         page.locator(`.react-flow__node[data-id="${ids[0]}"]`),
       ).toHaveCount(0);
-      await page.getByRole("button", { name: "Next event" }).click();
+      await slider.fill("2");
       await expect(slider).toHaveValue("2");
       await expect(historyBar).toContainText(/Historical state · sequence 2\b/);
       await expect(readout).toHaveText(/^2\/\d+$/);
@@ -1407,6 +1464,97 @@ for (const objectiveCount of [2, 3]) {
       await expect(historyBar).toBeInViewport();
       await expect(slider).toHaveValue("2");
       await page.getByRole("link", { name: /Population/ }).click();
+      const replayEnd = Number(await slider.getAttribute("max"));
+      await slider.fill(String(replayEnd - 2));
+      await expect(historyBar).toContainText(
+        `Historical state · sequence ${replayEnd - 2} ·`,
+      );
+      const speedButton = historyBar.getByRole("button", {
+        name: "Playback speed",
+      });
+      await expect(speedButton).toHaveAttribute(
+        "title",
+        "Playback speed: 50 events/s",
+      );
+      await speedButton.click();
+      const speedSlider = historyBar.getByRole("slider", {
+        name: "Events per second",
+      });
+      await expect(speedSlider).toHaveAttribute("min", "1");
+      await expect(speedSlider).toHaveAttribute("max", "100");
+      await expect(speedSlider).toHaveAttribute("step", "1");
+      // Keep the pause interaction observable even with a short replay.
+      await speedSlider.fill("1");
+      await page.keyboard.press("Escape");
+      await historyBar
+        .getByRole("button", { name: "Play recorded history" })
+        .click();
+      await expect(
+        historyBar.getByRole("button", { name: "Pause replay" }),
+      ).toBeVisible();
+      await historyBar.getByRole("button", { name: "Pause replay" }).click();
+      await expect(
+        historyBar.getByRole("button", { name: "Play recorded history" }),
+      ).toBeEnabled();
+      await expect(
+        historyBar.getByRole("button", { name: "Previous event" }),
+      ).toHaveCount(0);
+      await expect(
+        historyBar.getByRole("button", { name: "Next event" }),
+      ).toHaveCount(0);
+      await speedButton.click();
+      await speedSlider.fill("100");
+      await expect(speedButton).toHaveAttribute(
+        "title",
+        "Playback speed: 100 events/s",
+      );
+      await page.screenshot({
+        path: `/tmp/evoresearch-replay-speed-${objectiveCount}.png`,
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(speedSlider).toBeInViewport();
+      expect(
+        await page.locator(".history-bar-speed-panel").evaluate((panel) => {
+          const rect = panel.getBoundingClientRect();
+          return rect.left >= 0 && rect.right <= window.innerWidth;
+        }),
+      ).toBe(true);
+      if (objectiveCount === 2)
+        await page.screenshot({
+          path: "/tmp/evoresearch-replay-speed-mobile.png",
+        });
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.keyboard.press("Escape");
+      await expect(speedSlider).toHaveCount(0);
+      await speedButton.click();
+      await speedSlider.fill("50");
+      await page.keyboard.press("Escape");
+      // A newly recorded event must not move the endpoint of a running replay.
+      await historyBar
+        .getByRole("button", { name: "Play recorded history" })
+        .click();
+      store.mutate(research.research_id, "worker_changed", (m) => {
+        store.saveWorker(m, store.worker(research.research_id, ids[3]!));
+      });
+      await expect(slider).toHaveValue(String(replayEnd));
+      await expect(historyBar).toContainText(
+        `Historical state · sequence ${replayEnd} ·`,
+      );
+      await expect(
+        historyBar.getByRole("button", { name: "Pause replay" }),
+      ).toHaveCount(0);
+      await expect(
+        historyBar.getByRole("button", { name: "Return to current state" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Pause", exact: true }).first(),
+      ).toBeDisabled();
+      await page.screenshot({
+        path: `/tmp/evoresearch-history-replay-${objectiveCount}.png`,
+      });
+      // Wait for the live notification above before starting a separate replay.
+      await expect(slider).toHaveAttribute("max", String(replayEnd + 1));
+      if (objectiveCount === 2) await checkHistoryPlayback(page);
       await page
         .getByRole("button", { name: "Return to current state", exact: true })
         .click();

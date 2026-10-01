@@ -23,7 +23,6 @@ import "./session.css";
 export function SessionLog({
   target,
   seq,
-  status = "saved",
   live = false,
   initialView = "history",
   pendingMessages = [],
@@ -31,7 +30,6 @@ export function SessionLog({
 }: {
   target: string;
   seq: number;
-  status?: string;
   live?: boolean;
   initialView?: "history" | "context";
   pendingMessages?: InboxMessage[];
@@ -235,7 +233,7 @@ export function SessionLog({
           <SessionStatus
             display={current?.display ?? visiblePage?.display ?? null}
             model={visiblePage?.model ?? null}
-            status={current?.compacting ? "compacting" : status}
+            compacting={current?.compacting}
           />
         </div>
       )}

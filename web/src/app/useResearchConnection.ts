@@ -31,6 +31,7 @@ export function useResearchConnection() {
   const [busy, setBusy] = useState(false);
   const [historyKey, setHistoryKey] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<Error | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
   const [meta, setMeta] = useState<Meta | null>(null);
   const liveRef = useRef(true),
@@ -223,6 +224,7 @@ export function useResearchConnection() {
       state.request?.abort();
       state.request = null;
       state.loaded = null;
+      setHistoryError(null);
       setHistoryLoading(false);
       if (metaRef.current)
         void reloadRef.current().catch((e) => setError(String(e)));
@@ -246,7 +248,9 @@ export function useResearchConnection() {
         setHistoryLoading(false);
       } catch (e) {
         if (!controller.signal.aborted) {
-          setError(e instanceof Error ? e.message : String(e));
+          const failure = e instanceof Error ? e : new Error(String(e));
+          setHistoryError(failure);
+          setError(failure.message);
           setHistoryLoading(false);
         }
       } finally {
@@ -286,14 +290,17 @@ export function useResearchConnection() {
     [connected, busy, snapshot],
   );
 
-  const seek = (value: number) => {
-    const target = Math.max(1, value);
-    if (target === cursor) return;
-    liveRef.current = false;
-    if (cursor === null) setHistoryKey((k) => k + 1);
-    setHistoryLoading(true);
-    setCursor(target);
-  };
+  const seek = useCallback(
+    (value: number) => {
+      const target = Math.max(1, value);
+      if (target === cursor) return;
+      liveRef.current = false;
+      if (cursor === null) setHistoryKey((k) => k + 1);
+      setHistoryLoading(true);
+      setCursor(target);
+    },
+    [cursor],
+  );
 
   const historical = cursor !== null;
   const readonly =
@@ -312,6 +319,7 @@ export function useResearchConnection() {
     historical,
     historyKey,
     historyLoading,
+    historyError,
     connected,
     readonly,
     error,

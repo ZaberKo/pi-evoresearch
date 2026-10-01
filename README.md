@@ -132,7 +132,25 @@ Coordination records live in `~/.pi/agent/evoresearch/state.sqlite`; conversatio
 
 ## Develop and update
 
-Local installation references this checkout, so source updates do not require another `pi install`. To update runtime code, use `/evoresearch stop` for the running research, run `pnpm sync` in this checkout, then restart Pi in the research project and use `/evoresearch start` to load the stopped progress. `pnpm sync` runs `pnpm install --frozen-lockfile`, `pnpm check`, and `pnpm build`. Use plain `pnpm install` only when dependency changes should update the lockfile. Restarting or reloading only the frontend Pi does not update an active background Supervisor. For dashboard-only changes, `pnpm build:web` followed by a browser refresh is enough.
+Local installation references this checkout, so source updates do not require another `pi install`.
+
+Update runtime code in this order:
+
+1. Optional. When non-UI changes should take effect, stop the running research with `/evoresearch stop`.
+2. In this checkout, run `pnpm pi-sync`.
+3. Restart Pi in the research project and run `/evoresearch start` to load the stopped progress.
+
+`pnpm pi-sync` runs:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm check
+pnpm build
+```
+
+- Use plain `pnpm install` when dependency changes should update the lockfile.
+- Restarting or reloading only the frontend Pi leaves an active background Supervisor unchanged.
+- For dashboard-only changes, run `pnpm build:web` and refresh the browser.
 
 For dashboard development without Pi, model calls or training:
 

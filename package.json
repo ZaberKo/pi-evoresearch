@@ -32,7 +32,7 @@
     "build:runtime": "tsc -p tsconfig.build.json && tsx scripts/copy-role-prompts.ts",
     "build:web": "pnpm --filter @pi-evoresearch/dashboard build",
     "check": "tsc --noEmit && pnpm --filter @pi-evoresearch/dashboard check",
-    "sync": "pnpm install --frozen-lockfile && pnpm check && pnpm build",
+    "pi-sync": "pnpm install --frozen-lockfile && pnpm check && pnpm build",
     "test": "pnpm build && vitest run",
     "test:ui": "pnpm --filter @pi-evoresearch/dashboard test",
     "dev:fixtures": "pnpm --filter @pi-evoresearch/dashboard dev:fixtures",

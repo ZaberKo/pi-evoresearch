@@ -1,16 +1,15 @@
 import { Brain, Cpu, Gauge } from "lucide-react";
 import type { SessionDisplay } from "@evo/protocol";
 import { tokenCount } from "@evo/ui/session-format";
-import { StatusBadge } from "@/components/ui";
 
 export function SessionStatus({
   display,
   model,
-  status,
+  compacting = false,
 }: {
   display: SessionDisplay | null;
   model: string | null;
-  status: string;
+  compacting?: boolean;
 }) {
   const usage = display?.context_usage;
   const percent = usage?.percent;
@@ -48,7 +47,9 @@ export function SessionStatus({
             aria-valuemax={100}
             aria-valuenow={Math.round(Math.min(100, Math.max(0, percent)))}
           >
-            <span style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
+            <span
+              style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
+            />
           </span>
         )}
       </span>
@@ -61,7 +62,9 @@ export function SessionStatus({
           ? `TPS: ${display.response_speed.tokens_per_second.toFixed(1)} tok/s`
           : "TPS: —"}
       </span>
-      <StatusBadge status={status} className="session-status-state" />
+      {compacting && (
+        <span className="session-status-compacting">Compacting…</span>
+      )}
     </div>
   );
 }

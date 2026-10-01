@@ -106,9 +106,8 @@
 .critical .context-meter > span {
   background: var(--color-danger);
 }
-.session-statusline .session-status-state {
-  margin-left: auto;
-  font-family: var(--font-sans);
+.session-status-compacting {
+  color: var(--color-warning);
 }
 
 /* Navigation ------------------------------------------------------------- */
@@ -459,8 +458,5 @@
   }
   .session-tool {
     margin-right: 0;
-  }
-  .session-statusline .session-status-state {
-    margin-left: 0;
   }
 }

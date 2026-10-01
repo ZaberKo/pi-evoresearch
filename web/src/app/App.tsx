@@ -158,6 +158,7 @@ export function App() {
           cursor={connection.cursor}
           latest={connection.latest}
           loading={historyLoading}
+          historyError={connection.historyError}
           onSeek={connection.seek}
           onLive={connection.returnToLive}
         />

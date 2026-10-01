@@ -16,10 +16,9 @@ it("distinguishes live estimated speed from API-backed context and completed spe
     },
   };
   const html = renderToStaticMarkup(
-    <SessionStatus display={display} model={null} status="running" />,
+    <SessionStatus display={display} model={null} />,
   );
-  expect(html).toContain("running");
-  expect(html.indexOf("TPS: 42.3")).toBeLessThan(html.indexOf(">running<"));
+  expect(html).not.toContain("session-status-state");
   expect(html).not.toContain("≈");
   expect(html).toContain("TPS: 42.3 tok/s");
   expect(html).toContain("Context 12.0k/1.0M");
@@ -30,9 +29,7 @@ it("distinguishes live estimated speed from API-backed context and completed spe
     streaming: false,
   };
   expect(
-    renderToStaticMarkup(
-      <SessionStatus display={display} model={null} status="stopped" />,
-    ),
+    renderToStaticMarkup(<SessionStatus display={display} model={null} />),
   ).toContain("TPS: 50.0 tok/s");
 });
 it("does not render display metadata or response timings as conversation messages", () => {
@@ -46,4 +43,12 @@ it("does not render display metadata or response timings as conversation message
       },
     ]),
   ).toEqual([]);
+});
+
+it("shows only the transient compaction activity in the usage bar", () => {
+  expect(
+    renderToStaticMarkup(
+      <SessionStatus display={null} model={null} compacting />,
+    ),
+  ).toContain("Compacting…");
 });

@@ -32,7 +32,6 @@ Pi 不需要单独开启开发者模式，本地安装直接引用该目录，�
 | 命令                                     | 做什么                                                                                          |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `pnpm install`                           | 安装依赖；已有锁文件的可复现安装用 `--frozen-lockfile`                                          |
-| `pnpm sync`                              | 按锁文件安装依赖、类型检查并构建；本地插件代码更新后、重载前执行                                |
 | `pnpm build:runtime`                     | 编译扩展后端 TypeScript，并复制英文角色 system prompt 和 Agent 定义；执行一次后结束，不监控文件 |
 | `pnpm build:web`                         | 构建浏览器页面到 `dist/web`；执行一次后结束                                                     |
 | `pnpm build`                             | 顺序构建 runtime 和 web                                                                         |
@@ -41,6 +40,7 @@ Pi 不需要单独开启开发者模式，本地安装直接引用该目录，�
 | `pnpm check`                             | 检查运行时与网页 TypeScript                                                                     |
 | `pnpm test` / `test:ui` / `test:browser` | 核心、图表单元、浏览器测试；范围见[测试](TESTING.md)                                            |
 | `pnpm check:pack`                        | 构建打包并在干净 pnpm 项目验证安装与资源发现                                                    |
+| `pnpm pi-sync`                           | 按锁文件安装依赖、类型检查并构建；本地插件代码更新后、重载前执行                                |
 
 命令名中的 `:runtime`、`:web` 只是 scripts 的命名，分别表示 Pi 扩展及后台进程部分和浏览器部分。
 
@@ -49,10 +49,10 @@ Pi 不需要单独开启开发者模式，本地安装直接引用该目录，�
 本地目录不变就不需重新 `pi install`。运行时代码变更前，先用 `/evoresearch stop` 正常停止需要更新的研究，再执行：
 
 ```sh
-pnpm sync
+pnpm pi-sync
 ```
 
-`pnpm sync` 依次执行 `pnpm install --frozen-lockfile`、`pnpm check` 和 `pnpm build`。依赖与锁文件未变时，安装会很快结束。刚修改 `package.json` 并需要写回锁文件时，改用 `pnpm install`，不要加 `--frozen-lockfile`。
+`pnpm pi-sync` 依次执行 `pnpm install --frozen-lockfile`、`pnpm check` 和 `pnpm build`。依赖与锁文件未变时，安装会很快结束。刚修改 `package.json` 并需要写回锁文件时，改用 `pnpm install`，不要加 `--frozen-lockfile`。
 
 重载前台扩展或重启 Pi 后用 `/evoresearch start`，它读取当前目录的 `research.md`；检查提醒后选择加载旧进度。恢复不会自动续跑已中断训练。只退出或重启前台 Pi 不会停止、更新后台 Supervisor，新的 Pi 可用 `attach` 重新连接。
 

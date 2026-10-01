@@ -1,8 +1,9 @@
 import clsx from "clsx";
-import { ChevronLeft, ChevronRight, Undo2 } from "lucide-react";
-import type { CSSProperties } from "react";
+import { Gauge, Pause, Play, Undo2 } from "lucide-react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { IconButton } from "@/components/ui";
 import "./history-bar.css";
+import { useHistoryPlayback } from "./useHistoryPlayback";
 
 const replayNote =
   "Recorded history: saved database states and recorded evidence. Live request occupancy, evaluation queues and in-flight output are not replayed.";
@@ -13,6 +14,7 @@ export function HistoryBar({
   cursor,
   latest,
   loading,
+  historyError,
   onSeek,
   onLive,
 }: {
@@ -20,9 +22,47 @@ export function HistoryBar({
   cursor: number | null;
   latest: number;
   loading: boolean;
+  historyError: Error | null;
   onSeek: (seq: number) => void;
   onLive: () => void;
 }) {
+  const playback = useHistoryPlayback({
+    cursor,
+    shownSeq,
+    latest,
+    loading,
+    historyError,
+    onSeek,
+  });
+  const { speed, setSpeed, playing } = playback;
+  const [speedOpen, setSpeedOpen] = useState(false);
+  const speedControl = useRef<HTMLDivElement>(null);
+  const speedId = useId();
+  useEffect(() => {
+    if (!speedOpen) return;
+    const outside = (event: PointerEvent) => {
+      if (!speedControl.current?.contains(event.target as Node))
+        setSpeedOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setSpeedOpen(false);
+        speedControl.current?.querySelector("button")?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape, true);
+    };
+  }, [speedOpen]);
+
+  const seek = (seq: number) => {
+    playback.stop();
+    onSeek(seq);
+  };
   const historical = cursor !== null;
   const position = cursor ?? latest;
   const progress = latest > 1 ? ((position - 1) / (latest - 1)) * 100 : 100;
@@ -41,7 +81,11 @@ export function HistoryBar({
               type="button"
               className="history-bar-back"
               aria-label="Return to current state"
-              onClick={onLive}
+              onClick={() => {
+                playback.stop();
+                setSpeedOpen(false);
+                onLive();
+              }}
             >
               <Undo2 aria-hidden />
               <span>
@@ -55,13 +99,53 @@ export function HistoryBar({
             </span>
           )}
         </div>
-        <IconButton
-          icon={ChevronLeft}
-          size="sm"
-          label="Previous event"
-          disabled={position <= 1}
-          onClick={() => onSeek(position - 1)}
-        />
+        <div
+          className="history-bar-playback"
+          role="group"
+          aria-label="Replay controls"
+        >
+          <IconButton
+            variant="ghost"
+            icon={playing ? Pause : Play}
+            size="sm"
+            label={playing ? "Pause replay" : "Play recorded history"}
+            disabled={!historical || (!playing && position >= latest)}
+            onClick={playing ? playback.stop : playback.start}
+          />
+          <div className="history-bar-speed" ref={speedControl}>
+            <IconButton
+              icon={Gauge}
+              size="sm"
+              label="Playback speed"
+              title={`Playback speed: ${speed} events/s`}
+              disabled={!historical}
+              aria-expanded={speedOpen}
+              aria-controls={speedId}
+              onClick={() => setSpeedOpen(!speedOpen)}
+            />
+            {speedOpen && (
+              <div id={speedId} className="history-bar-speed-panel">
+                <label htmlFor={`${speedId}-range`}>
+                  Playback speed <strong>{speed} events/s</strong>
+                </label>
+                <input
+                  id={`${speedId}-range`}
+                  aria-label="Events per second"
+                  type="range"
+                  min={1}
+                  max={100}
+                  step={1}
+                  value={speed}
+                  onChange={(event) => setSpeed(Number(event.target.value))}
+                />
+                <div className="history-bar-speed-limits">
+                  <span>1/s</span>
+                  <span>100/s</span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
         <input
           className="history-bar-track"
           aria-label="History event sequence"
@@ -71,22 +155,16 @@ export function HistoryBar({
           value={position}
           disabled={latest < 1}
           style={{ "--progress": progress + "%" } as CSSProperties}
-          onChange={(e) => onSeek(Number(e.target.value))}
+          onChange={(e) => seek(Number(e.target.value))}
         />
-        <IconButton
-          icon={ChevronRight}
-          size="sm"
-          label="Next event"
-          disabled={position >= latest}
-          onClick={() => onSeek(Math.min(latest, position + 1))}
-        />
+
         <div
           className="history-bar-readout"
           style={{ width: `max(68px, ${digits * 2 + 2}ch)` }}
         >
           <span className="history-bar-caption">
             <i data-active={loading || undefined} aria-hidden />
-            {historical ? "History" : "Event"}
+            Event
           </span>
           <span className="history-bar-seq">
             {position}

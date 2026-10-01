@@ -180,7 +180,6 @@ export function AgentConversation({
           key={selected}
           target={selected}
           seq={snapshot.as_of_seq}
-          status={status}
           live={
             !readonly &&
             (review
