@@ -70,13 +70,17 @@ See [TUI controls](docs/cn/USAGE.md#3-使用-tui) and [chart/context semantics](
 Useful commands:
 
 ```text
-/evoresearch pause     # Stop new proposals; accepted Workers finish
-/evoresearch resume    # Read the attached research's original research.md; resume dispatch or retry a failed Researcher
-/evoresearch compact   # Custom Researcher compaction at a safe boundary
-/evoresearch check     # Read research.md; validate and reconcile this project; warn about interrupted research
-/evoresearch start     # Read research.md; choose new / load saved progress; reject an already-running project
-/evoresearch attach    # Choose an existing research; accepts an optional research_id
-/evoresearch stop      # Stop roles and managed processes safely; keep Pi open
+/evoresearch                         # Open the attached research's panel, or show help
+/evoresearch help                    # Show command help
+/evoresearch check                   # Validate research.md and required plugins
+/evoresearch start                   # Start new research or choose stopped progress
+/evoresearch attach [research_id]    # Choose a research, or connect by ID
+/evoresearch detach                  # Disconnect this Pi; background research continues
+/evoresearch view                    # Open the attached research's TUI
+/evoresearch dashboard               # Open the attached research's dashboard
+/evoresearch pause                   # Stop new proposals; accepted and queued Workers continue
+/evoresearch resume                  # Resume dispatch or retry a failed Researcher
+/evoresearch stop                    # Stop roles and managed processes; keep Pi open
 ```
 
 Changing limits in `research.md` does not reset spent budget or change the task's objectives, evaluation or baseline. `resume` applies those limit changes. If the Researcher fails, fix the reported cause and use `resume` without changing limits to create a fresh Researcher after the old one finishes cleanup. Its prior session stays available; Workers keep running. A failed Researcher can be retried even with exhausted budgets; existing pauses stay in effect. Once it is ready, use `resume` again to resume dispatch, or edit limits in `research.md` and `resume` to apply them and resume. Recovery preserves records and marks interrupted Workers for a Researcher decision; it does not automatically resume training.
@@ -106,7 +110,7 @@ The native `subagent` tool handles ordinary assistants. Only the Researcher rece
 
 For example, user-level config containing `{"llm":{"max_concurrent_requests":4}}` gives each Research a default limit of four concurrent managed model requests. Project config can override it; Researches do not share a combined limit. Long shell experiments release model slots; unfinished Workers still count toward `max_concurrent_workers`. CPU/GPU arrangements belong in the task and assignments, not a framework resource allocator. Formal experiments wait in submission order when their concurrency limit is full; the queued task starts automatically, and execution timeouts start only when the command runs.
 
-`PI_CODING_AGENT_DIR` replaces `~/.pi/agent` when set. `/evoresearch config` shows applied settings; configuration is fixed when a research is created. File edits apply only to new researches. See [configuration](docs/cn/CONFIGURATION.md) for role overrides and when changes take effect.
+`PI_CODING_AGENT_DIR` replaces `~/.pi/agent` when set. The TUI and Dashboard Settings pages show applied settings; configuration is fixed when a research is created. File edits apply only to new researches. See [configuration](docs/cn/CONFIGURATION.md) for role overrides and when changes take effect.
 
 ## Results and storage
 
@@ -124,11 +128,11 @@ Results use all successful runs of the final implementation: one run keeps its v
 
 Pareto comparison uses every primary objective's explicit `min`/`max` direction, including the baseline. It does not infer extra acceptance constraints from prose. Baseline file checks validate selected evidence but cannot prove historical exit status; the preparation Agent must verify successful, complete measurement.
 
-Coordination records live in `~/.pi/agent/evoresearch/state.sqlite`; conversations use Pi's native sessions. Reports, selected measurements and run artifacts are committed to Git, with large artifacts stored through Git LFS (`evoresearch check` verifies Git and Git LFS are installed and configured, and validates committed LFS pointers using Git LFS). See [storage and recovery](docs/cn/STORAGE.md) and [context handling](docs/cn/CONTEXT.md).
+Coordination records live in `~/.pi/agent/evoresearch/state.sqlite`; conversations use Pi's native sessions. Reports, selected measurements and run artifacts are committed to Git, with large artifacts stored through Git LFS (`/evoresearch check` verifies Git and Git LFS are installed and configured, and validates committed LFS pointers using Git LFS). See [storage and recovery](docs/cn/STORAGE.md) and [context handling](docs/cn/CONTEXT.md).
 
 ## Develop and update
 
-Local installation references this checkout. After runtime changes, build, stop the research and start it again; reloading or restarting a frontend Pi does not upgrade its background research coordinator. For dashboard-only changes, `pnpm build:web` followed by a browser refresh is enough.
+Local installation references this checkout, so source updates do not require another `pi install`. To update runtime code, use `/evoresearch stop` for the running research, run `pnpm build` in this checkout, then restart Pi in the research project and use `/evoresearch start` to load the stopped progress. Run `pnpm install` first if dependencies changed. Restarting or reloading only the frontend Pi does not update an active background Supervisor. For dashboard-only changes, `pnpm build:web` followed by a browser refresh is enough.
 
 For dashboard development without Pi, model calls or training:
 
@@ -139,3 +143,16 @@ pnpm dev:fixtures
 One command starts disposable demo data and Vite. Open its complete printed URL; frontend edits update automatically, and Ctrl+C closes both services.
 
 See [development commands](docs/cn/DEVELOPMENT.md) and [tests](docs/cn/TESTING.md). Linux/WSL has real process/TUI coverage; macOS needs real-device validation. Windows automatically uses a Job Object for ProcessGuard descendants when available, falling back to best-effort cleanup with a warning. Windows kernel behavior still needs real-device validation.
+
+### Delete old SQLite data
+
+During development, a database upgrade may require discarding old SQLite data. For a non-Docker installation, stop all research and exit Pi before deleting it:
+
+```sh
+evo_agent_dir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+rm -f -- "$evo_agent_dir/evoresearch/state.sqlite" \
+  "$evo_agent_dir/evoresearch/state.sqlite-wal" \
+  "$evo_agent_dir/evoresearch/state.sqlite-shm"
+```
+
+This clears research records for all projects in that Pi agent directory; project files, Git branches and native Pi sessions remain.

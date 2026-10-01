@@ -1,9 +1,8 @@
 import { resolve } from "node:path";
 import { createBackgroundExtension } from "./background/extension.js";
-import {
-  getAgentDir,
-  type ExtensionAPI,
-  type ExtensionCommandContext,
+import type {
+  ExtensionAPI,
+  ExtensionCommandContext,
 } from "@earendil-works/pi-coding-agent";
 import {
   checkTask,
@@ -18,7 +17,6 @@ import {
   statePath,
   type Connection,
 } from "./client.js";
-import { resolveConfig } from "./config/index.js";
 import type { TaskLimits } from "./protocol/index.js";
 import { parseTask, researchTask } from "./task/index.js";
 import { openDashboard, closeDashboards } from "./server/dashboard.js";
@@ -66,8 +64,6 @@ const COMMANDS = [
   "detach",
   "view",
   "dashboard",
-  "config",
-  "compact",
   "pause",
   "stop",
   "resume",
@@ -87,8 +83,6 @@ const HELP = [
   "/evoresearch detach · disconnect this Pi; leave background research running",
   "/evoresearch view · agent tree, population and settings",
   "/evoresearch dashboard · open the local browser",
-  "/evoresearch config · inspect fixed research settings",
-  "/evoresearch compact [researcher] · compact Researcher when idle",
   "/evoresearch pause · stop new proposals; accepted/queued Workers continue",
   "/evoresearch resume · allow new proposals; read attached research.md for limit changes",
   "/evoresearch stop · cancel roles and managed processes; save records, keep Pi open",
@@ -388,21 +382,6 @@ export default function evoresearch(pi: ExtensionAPI) {
           );
           return;
         }
-        if (action === "config" && rest.length)
-          throw new Error(
-            "Research configuration is fixed at start. Use /evoresearch config to inspect it; start a new research to apply changed configuration.",
-          );
-        if (action === "config" && !connection) {
-          ctx.ui.notify(
-            JSON.stringify(
-              await resolveConfig(ctx.cwd, getAgentDir()),
-              null,
-              2,
-            ),
-            "info",
-          );
-          return;
-        }
         if (action === "view" || action === "dashboard")
           requireNoArguments(action, rest);
         if (!connection)
@@ -473,28 +452,6 @@ export default function evoresearch(pi: ExtensionAPI) {
               sameLimits(task.limits, current.limits) ? undefined : path,
             );
           } else await command(connection, action);
-          return;
-        }
-        if (action === "compact") {
-          if (
-            rest.length > 1 ||
-            (rest[0] !== undefined && rest[0] !== "researcher")
-          )
-            throw new Error(
-              "Use /evoresearch compact [researcher]. Worker compaction is automatic.",
-            );
-          await command(connection, "compact", {
-            target: rest[0] ?? "researcher",
-          });
-          ctx.ui.notify(
-            "Compaction requested; it waits for the current operation to finish.",
-            "info",
-          );
-          return;
-        }
-        if (action === "config") {
-          const research = (await snapshot(connection)).research;
-          ctx.ui.notify(JSON.stringify(research.config, null, 2), "info");
           return;
         }
         throw new Error("Unknown command.\n" + HELP);

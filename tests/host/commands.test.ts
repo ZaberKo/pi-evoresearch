@@ -92,7 +92,7 @@ afterEach(() => {
   if (selection) selection.connection = null;
 });
 describe("Pi extension command restrictions", () => {
-  it("rejects Worker IDs in the Pi compact command", async () => {
+  it("does not expose compact as a host command", async () => {
     vi.mocked(client.loadResearch).mockResolvedValue(connection);
     vi.mocked(client.startResearch).mockResolvedValue(connection);
     vi.mocked(client.snapshot).mockResolvedValue(fixture);
@@ -112,16 +112,13 @@ describe("Pi extension command restrictions", () => {
     try {
       await registered.handler("start", ctx);
       vi.mocked(client.command).mockClear();
-      await registered.handler("compact worker-id", ctx);
+      expect(registered.getArgumentCompletions?.("compact")).toBeNull();
+      await registered.handler("compact", ctx);
       expect(client.command).not.toHaveBeenCalled();
       expect(ctx.ui.notify).toHaveBeenLastCalledWith(
-        expect.stringContaining("Worker compaction is automatic"),
+        expect.stringContaining("Unknown command"),
         "error",
       );
-      await registered.handler("compact", ctx);
-      expect(client.command).toHaveBeenCalledWith(connection, "compact", {
-        target: "researcher",
-      });
     } finally {
       await registered.handler("stop", ctx);
     }
@@ -347,7 +344,7 @@ it("keeps the started research selected across reload, then selects its read-onl
   );
 });
 
-it("exposes configuration as read-only and rejects reload without dispatching an agent message", async () => {
+it("does not expose config as a host command", async () => {
   vi.mocked(client.startResearch).mockResolvedValue(connection);
   vi.mocked(client.snapshot).mockResolvedValue(fixture);
   let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
@@ -365,17 +362,13 @@ it("exposes configuration as read-only and rejects reload without dispatching an
   } as unknown as ExtensionCommandContext;
   try {
     await registered.handler("start", ctx);
-    await registered.handler("config reload", ctx);
+    expect(registered.getArgumentCompletions?.("config")).toBeNull();
+    await registered.handler("config", ctx);
     expect(ctx.ui.notify).toHaveBeenLastCalledWith(
-      expect.stringContaining("configuration is fixed at start"),
+      expect.stringContaining("Unknown command"),
       "error",
     );
     expect(client.command).not.toHaveBeenCalled();
-    await registered.handler("config", ctx);
-    expect(ctx.ui.notify).toHaveBeenLastCalledWith(
-      JSON.stringify(fixture.research.config, null, 2),
-      "info",
-    );
     expect(registered.getArgumentCompletions?.("det")).toEqual([
       expect.objectContaining({ value: "detach" }),
     ]);

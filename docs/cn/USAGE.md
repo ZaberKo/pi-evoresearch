@@ -119,7 +119,7 @@ Ctrl+N 仅在 Researcher 会话页面生效，不注册全局快捷键，也不�
 
 Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要求交互 UI 的插件命令、skill 和 prompt template；TUI 从后台读取命令补全信息。`/model`、`/reload`、`/quit` 等未适配的 Pi 内置命令应按 Esc 依次退出输入、会话和面板，再在普通 Pi 输入框执行。
 
-输入 `/compact`，可附压缩要求，或在面板外执行 `/evoresearch compact`，都请求 Researcher 定制压缩；忙时等当前完整操作结束，不重启会话。Worker 和 Reviewer 不提供手动压缩入口。压缩与重建的区别见[上下文设计](CONTEXT.md)。
+在 TUI 或 Dashboard 的 Researcher 输入框输入 `/compact`，可附压缩要求；忙时等当前完整操作结束，不重启会话。Worker 和 Reviewer 不提供手动压缩入口。压缩与重建的区别见[上下文设计](CONTEXT.md)。
 
 ### 历史与保留上下文
 
@@ -186,6 +186,6 @@ baseline 的分支和证据目录同名。每个 Worker 的分支为 `evo-<worke
 
 全局配置位于 `~/.pi/agent/evoresearch/config.jsonc` 或 `config.json`，项目配置位于 `.pi/evoresearch/config.jsonc` 或 `.pi/evoresearch/config.json`。同一位置只保留一个文件；注释和尾随逗号写在 `.jsonc`。设置 `PI_CODING_AGENT_DIR` 后，全局文件改从该目录下的 `evoresearch/config.jsonc` 或 `config.json` 读取。各字段说明见 [examples/example_config.jsonc](../../examples/example_config.jsonc)。
 
-API 凭据沿用 Pi。未显式配置的角色模型和 thinking 使用启动时冻结的 Pi 默认值；之后切换 `/model` 不影响后台 Research。Worker 数和研究预算写在 `research.md`；LLM 并发等框架设置写在配置文件。用 `/evoresearch config` 查看已应用配置和角色模型，修改后的生效规则见[配置说明](CONFIGURATION.md)。
+API 凭据沿用 Pi。未显式配置的角色模型和 thinking 使用启动时冻结的 Pi 默认值；之后切换 `/model` 不影响后台 Research。Worker 数和研究预算写在 `research.md`；LLM 并发等框架设置写在配置文件。TUI 和 Dashboard 的 Settings 页面可查看已应用配置和角色模型，修改后的生效规则见[配置说明](CONFIGURATION.md)。
 
 本地安装后，源码更新需要重新构建；运行时代码还需 stop 后重新 start，前台 Pi 的 `/reload` 或重启不能热替换后台活动研究。操作步骤见[开发指南](DEVELOPMENT.md)，人工操作见[命令参考](COMMANDS.md)，角色调用及查询返回值见[Agent 工具](TOOLS.md)。

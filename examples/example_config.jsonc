@@ -18,8 +18,8 @@
 // max_parallel_evaluations, evaluation_timeout_seconds), not here.
 //
 // A research keeps the configuration read when it is created. File edits apply
-// to the next new research. `/evoresearch config` shows the applied values
-// and their sources.
+// to the next new research. TUI and Dashboard Settings show the applied
+// values and their sources.
 //
 {
   // Dashboard bind address and port. Use port 0 to select an available port.

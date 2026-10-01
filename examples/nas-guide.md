@@ -109,8 +109,6 @@ Use uv (.venv is already configured with all packages installed); use only GPUs 
 | `/evoresearch dashboard` | 打开已连接研究的网页或输出完整访问链接 |
 | `/evoresearch pause` | 暂停新 proposal；已接受及排队中的 Worker 继续执行 |
 | `/evoresearch resume` | 恢复派发，或请求重建失败的 Researcher |
-| `/evoresearch compact [researcher]` | 压缩 Researcher；忙时等待当前操作结束 |
-| `/evoresearch config` | 已连接时查看保存的配置，未连接时查看当前文件配置 |
 | `/evoresearch stop` | 停止角色和托管实验，保存记录，Pi 保持运行 |
 
 Docker 中将 `dashboard` 给出的完整链接复制到宿主机浏览器。

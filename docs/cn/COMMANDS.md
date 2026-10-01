@@ -6,7 +6,7 @@
 
 ## Pi 中的命令
 
-在普通 Pi 输入框使用。`check`、`start` 和 `resume` 都不接受路径。`check`、`start` 读取当前目录的 `research.md` 及其配套 `research_spec.json`；`resume` 读取已连接研究原路径的任务文件，不受当前 Pi 工作目录影响。`check` 核对当前 Git 项目的遗留状态并提醒已有研究和异常退出，不启动 Agent；`start` 复用同一检查。`attach` 连接已停止的研究时也会核对该研究并补齐中断记录，但不执行完整启动检查或恢复角色。`start` 成功后自动 attach 到该研究；也可用 `attach` 连接已有研究。除检查、启动、连接和未连接时的配置查询外，操作都针对当前已连接的研究。
+在普通 Pi 输入框使用。`check`、`start` 和 `resume` 都不接受路径。`check`、`start` 读取当前目录的 `research.md` 及其配套 `research_spec.json`；`resume` 读取已连接研究原路径的任务文件，不受当前 Pi 工作目录影响。`check` 核对当前 Git 项目的遗留状态并提醒已有研究和异常退出，不启动 Agent；`start` 复用同一检查。`attach` 连接已停止的研究时也会核对该研究并补齐中断记录，但不执行完整启动检查或恢复角色。`start` 成功后自动 attach 到该研究；也可用 `attach` 连接已有研究。其余操作都针对当前已连接的研究。
 
 | 命令                                | 行为                                                                                      |
 | ----------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -21,8 +21,6 @@
 | `/evoresearch stop`                 | 停止当前研究的角色和托管进程，保存日志、中断状态；Pi 保持运行                             |
 | `/evoresearch pause`                | 停止接受新 proposal，已有 Worker 继续执行                                                 |
 | `/evoresearch resume`               | 读取已连接研究原路径的 `research.md`。限制未改时恢复派发或只重建失败的 Researcher；限制已改时应用新限制并恢复派发 |
-| `/evoresearch compact [researcher]` | 请求 Researcher 定制压缩，忙时等当前完整操作结束                                          |
-| `/evoresearch config`               | 只查看启动时保存的配置、来源和角色模型；未选定研究时查看当前文件配置                      |
 
 `check` 不调用 LLM、setup 或 evaluator，也不创建研究记录。它验证 baseline 文件、JSON Schema、汇总关系、运行时依赖的 Git/LFS 配置，以及 baseline 提交的 `.gitignore` 忽略 `/.evoresearch/`；任务特有的软件、数据和硬件由准备流程验证。`start` 还会确认检查期间分支、HEAD 和工作区没有改变。
 
@@ -57,7 +55,7 @@
 
 - Enter：空闲时启动处理；忙时按 `steer` 交付新指令。
 - Pi follow-up 快捷键：按 `queue` 等当前工作结束后交付。
-- `/compact`：定制压缩，可附加压缩要求；也可回普通输入框使用 `/evoresearch compact`。
+- `/compact`：定制压缩，可附加压缩要求；Dashboard 的 Researcher 输入框也支持。
 
 面板与 Dashboard 都把输入交给后台 Supervisor，再投递给 Researcher，由原生会话处理插件命令、skill、prompt template 和 input hook；要求交互 UI 的命令不可用。Researcher 正在重建或没有可用会话时，输入保留在 inbox，待会话就绪后处理。所有 `/evoresearch ...` 管理命令都应按 Esc 返回普通 Pi 后输入。
 
