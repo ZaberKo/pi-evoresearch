@@ -143,7 +143,7 @@ export function Population({
         </select>
         <div className="population-count" aria-label="Population summary">
           <Badge tone="neutral">
-            <b>{workers.length}</b> workers + baseline
+            <b>{workers.length}</b> workers
           </Badge>
           <Badge tone="accent">
             <b>{pf.size}</b> on frontier
