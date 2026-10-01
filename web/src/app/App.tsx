@@ -26,6 +26,8 @@ export function App() {
   const route = useDashboardRoute();
   const [draft, setDraft] = useState("");
   const [mode, setMode] = useState<DeliveryMode>("queue");
+  const [populationMetrics, setPopulationMetrics] =
+    useState<Set<string> | null>(null);
   const {
     snapshot,
     meta,
@@ -109,6 +111,8 @@ export function App() {
             )}
             {page === "population" && (
               <PopulationPage
+                selectedMetrics={populationMetrics}
+                onMetricsChange={setPopulationMetrics}
                 snapshot={snapshot}
                 selected={route.selectedWorker}
                 readonly={readonly}

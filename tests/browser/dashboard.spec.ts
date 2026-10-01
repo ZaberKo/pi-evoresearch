@@ -1,6 +1,6 @@
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator } from "@playwright/test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,6 +15,13 @@ import type {
   TaskSpec,
   Evaluation,
 } from "../../src/protocol/index.js";
+async function setMetricChecked(checkbox: Locator, checked: boolean) {
+  if ((await checkbox.isChecked()) !== checked) {
+    await checkbox.focus();
+    await checkbox.press("Space");
+  }
+}
+
 for (const objectiveCount of [2, 3]) {
   test(`real dashboard supports ${objectiveCount}-objective PF, metric selection, history, queue/steer, and mobile browsing`, async ({
     page,
@@ -30,7 +37,10 @@ for (const objectiveCount of [2, 3]) {
     };
     const config = mergeConfig({
       dashboard_port: 0,
-      roles: { reviewer: { thinkingLevel: "off" } },
+      roles: {
+        researcher: { compaction: { reserveTokens: 16384 } },
+        reviewer: { thinkingLevel: "off" },
+      },
     });
     config.pi_model_defaults = {
       model: "fixture/research-model",
@@ -115,10 +125,21 @@ for (const objectiveCount of [2, 3]) {
         parent_worker_id: i === 2 ? ids[0]! : null,
         parent_commit: research.baseline.commit,
         status: i === 3 ? "running" : "completed",
-        description: "Candidate " + i,
+        description:
+          "Candidate " +
+          i +
+          (i === 0
+            ? ": Compiled fixed-depth CUDA-graph inference fast path to ≤75% latency"
+            : ""),
         assignment: {
           file_path: resolve(resolve(root, "evo-" + ids[i]), "assignment.md"),
-          content: "# Candidate " + i + "\nChange the implementation.",
+          content:
+            "# Candidate " +
+            i +
+            "\nChange the implementation.\n\n" +
+            "Preserve the measurement conditions and record the experiment evidence.\n\n".repeat(
+              60,
+            ),
         },
         worktree_path: root,
         branch: "worker-" + i,
@@ -405,7 +426,30 @@ for (const objectiveCount of [2, 3]) {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     try {
+      await page.emulateMedia({
+        colorScheme: objectiveCount === 2 ? "light" : "dark",
+      });
       await page.goto(server.address + "/#token=" + token);
+      const themeRoot = page.locator("html");
+      await expect(themeRoot).toHaveAttribute(
+        "data-theme",
+        objectiveCount === 2 ? "light" : "dark",
+      );
+      if (objectiveCount === 2) {
+        await page.emulateMedia({ colorScheme: "dark" });
+        await expect(themeRoot).toHaveAttribute("data-theme", "dark");
+        await page
+          .getByRole("button", { name: "Switch to light theme" })
+          .click();
+        await page.emulateMedia({ colorScheme: "light" });
+        await page.emulateMedia({ colorScheme: "dark" });
+        await expect(themeRoot).toHaveAttribute("data-theme", "light");
+        await page.reload();
+        await expect(themeRoot).toHaveAttribute("data-theme", "light");
+        await page
+          .getByRole("button", { name: "Switch to dark theme" })
+          .click();
+      }
       await expect(
         page.getByRole("heading", { name: "Architecture search" }),
       ).toBeVisible();
@@ -440,10 +484,16 @@ for (const objectiveCount of [2, 3]) {
         }),
       });
       await expect(compactionSettings.locator("pre")).toHaveText([
-        "{}",
+        JSON.stringify({ reserveTokens: 16384 }, null, 2),
         "{}",
         "{}",
       ]);
+      await expect(compactionSettings.locator(".json-key")).toHaveText(
+        '"reserveTokens"',
+      );
+      await expect(compactionSettings.locator(".json-number")).toHaveText(
+        "16384",
+      );
       await expect(compactionSettings).toContainText(
         "Parent-session summary budget: 12000 tokens",
       );
@@ -482,6 +532,11 @@ for (const objectiveCount of [2, 3]) {
         );
       }
       await page.locator(".research-instructions > summary").click();
+      if (objectiveCount === 2) {
+        await page.getByRole("button", { name: "Switch to light theme" }).click();
+        await page.screenshot({ path: "/tmp/evoresearch-agents-light-canvas.png" });
+        await page.getByRole("button", { name: "Switch to dark theme" }).click();
+      }
       await expect(page.locator(".stats")).toBeVisible();
       await expect(
         page.locator(".stat").filter({ hasText: "TOTAL TOKENS" }),
@@ -489,6 +544,11 @@ for (const objectiveCount of [2, 3]) {
       await page.getByRole("link", { name: /Population/ }).click();
       await expect(page.locator(".research-instructions")).toHaveCount(0);
       await expect(page.locator(".stats")).toHaveCount(0);
+      if (objectiveCount === 2) {
+        await page.getByRole("button", { name: "Switch to light theme" }).click();
+        await page.screenshot({ path: "/tmp/evoresearch-population-light-canvas.png" });
+        await page.getByRole("button", { name: "Switch to dark theme" }).click();
+      }
       // Queue changes are live mailbox data, not research-history events.
       const queueSeq = service.research().state_version;
       store.enqueue(
@@ -524,7 +584,23 @@ for (const objectiveCount of [2, 3]) {
       );
       expect(payload).not.toContain("runner_token");
       expect(payload).not.toContain("DO-NOT-EXPOSE");
+      const populationCanvas = page.locator(".population-canvas");
+      const canvasWidth = (await populationCanvas.boundingBox())!.width;
       await page.locator('.react-flow__node[data-id="baseline"]').click();
+      await expect
+        .poll(() =>
+          page.locator(".detail").evaluate((panel) => {
+            const rect = panel.getBoundingClientRect();
+            return {
+              fixed: getComputedStyle(panel).position === "fixed",
+              top: rect.top,
+              right: Math.round(rect.right),
+              bottom: Math.round(rect.bottom),
+            };
+          }),
+        )
+        .toEqual({ fixed: true, top: 0, right: 1440, bottom: 1000 });
+      expect((await populationCanvas.boundingBox())!.width).toBe(canvasWidth);
       await expect(
         page.getByRole("heading", { name: "Baseline", exact: true }),
       ).toBeVisible();
@@ -546,9 +622,31 @@ for (const objectiveCount of [2, 3]) {
       const baselineRadar = page.locator(
         '.metric-chart[aria-label="Worker radar"]',
       );
-      await baselineRadar
-        .getByRole("checkbox", { name: "energy", exact: true })
-        .check();
+      await expect(
+        page.locator(".detail").getByRole("group", { name: "Chart metrics" }),
+      ).toHaveCount(0);
+      const baselineEnergy = page
+        .locator(".detail .metric-values")
+        .getByRole("checkbox", {
+          name: "energy",
+          exact: true,
+        });
+      await baselineEnergy.focus();
+      await baselineEnergy.press("Space");
+      await expect(baselineEnergy).toBeChecked();
+      await baselineEnergy.press("Space");
+      await expect(baselineEnergy).not.toBeChecked();
+      // Clicking the value selects the entire metric row, not only its checkbox.
+      await page
+        .locator(".detail .auxiliary-values")
+        .getByText("500", { exact: true })
+        .click();
+      await expect(
+        page.locator(".detail .metric-values").getByRole("checkbox", {
+          name: "energy",
+          exact: true,
+        }),
+      ).toBeChecked();
       for (const radius of await baselineRadar
         .locator('svg[role="img"] circle')
         .evaluateAll((nodes) =>
@@ -777,9 +875,13 @@ for (const objectiveCount of [2, 3]) {
       const incompleteRadar = page.locator(
         '.metric-chart[aria-label="Worker radar"]',
       );
-      await incompleteRadar
-        .getByRole("checkbox", { name: "energy", exact: true })
-        .check();
+      // A missing value keeps the shared axis selected; it produces a gap.
+      await expect(
+        page.locator(".detail .metric-values").getByRole("checkbox", {
+          name: "energy",
+          exact: true,
+        }),
+      ).toBeChecked();
       await expect(
         incompleteRadar.getByText(
           /Missing or nonnumeric observations leave gaps/,
@@ -810,41 +912,95 @@ for (const objectiveCount of [2, 3]) {
       const radarImage = radar.getByRole("img", {
         name: "Selected metrics for " + ids[0],
       });
+      // Population's choices survive closing details and visiting Results.
+      await expect(
+        page.locator(".detail .metric-values").getByRole("checkbox", {
+          name: "energy",
+          exact: true,
+        }),
+      ).toBeChecked();
+      await expect(radarImage).toBeVisible();
+      await setMetricChecked(
+        page.locator(".detail .metric-values").getByRole("checkbox", {
+          name: "energy",
+          exact: true,
+        }),
+        false,
+      );
       if (objectiveCount === 2) {
         await expect(radarImage).toHaveCount(0);
         await expect(
           radar.getByText(/A radar chart needs at least three/),
         ).toBeVisible();
       } else await expect(radarImage).toBeVisible();
-      await radar
-        .getByRole("checkbox", { name: "energy", exact: true })
-        .check();
+      await setMetricChecked(
+        page
+          .locator(".detail .metric-values")
+          .getByRole("checkbox", { name: "energy", exact: true }),
+        true,
+      );
       await expect(radarImage).toBeVisible();
       await expect(radar.locator(".metric-axis.metric-auxiliary")).toHaveCount(
         1,
       );
       await expect(page.locator(".auxiliary-values")).toContainText("50");
-      await radar
-        .getByRole("checkbox", { name: "accuracy", exact: true })
-        .uncheck();
-      await radar
-        .getByRole("checkbox", { name: "latency", exact: true })
-        .uncheck();
+      await setMetricChecked(
+        page
+          .locator(".detail .metric-values")
+          .getByRole("checkbox", { name: "accuracy", exact: true }),
+        false,
+      );
+      await setMetricChecked(
+        page
+          .locator(".detail .metric-values")
+          .getByRole("checkbox", { name: "latency", exact: true }),
+        false,
+      );
       await expect(radarImage).toHaveCount(0);
       await expect(
         radar.getByText(/A radar chart needs at least three/),
       ).toBeVisible();
-      for (const checkbox of await radar.getByRole("checkbox").all())
-        await checkbox.uncheck();
+      for (const checkbox of await page
+        .locator(".detail .metric-values")
+        .getByRole("checkbox")
+        .all())
+        await setMetricChecked(checkbox, false);
       await expect(
         radar.getByText("Select at least one metric to display."),
       ).toBeVisible();
-      for (const checkbox of await radar.getByRole("checkbox").all())
-        await checkbox.check();
+      for (const checkbox of await page
+        .locator(".detail .metric-values")
+        .getByRole("checkbox")
+        .all())
+        await setMetricChecked(checkbox, true);
       await page.setViewportSize({ width: 390, height: 844 });
+      await expect
+        .poll(() =>
+          page.locator(".detail").evaluate((panel) => {
+            const rect = panel.getBoundingClientRect();
+            return { left: rect.left, width: rect.width, height: rect.height };
+          }),
+        )
+        .toEqual({ left: 0, width: 390, height: 844 });
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true);
+      await page.locator(".detail-heading h2").click();
+      await page.locator(".detail .primary-values").scrollIntoViewIfNeeded();
+      expect(
+        await page.locator(".detail .metric-values").evaluateAll((groups) =>
+          groups.every((group) => {
+            const bounds = group.getBoundingClientRect();
+            return [...group.children].every((row) => {
+              const rect = row.getBoundingClientRect();
+              return (
+                Math.abs(rect.left - bounds.left - 1) < 1 &&
+                Math.abs(rect.right - bounds.right + 1) < 1
+              );
+            });
+          }),
         ),
       ).toBe(true);
       await page.screenshot({
@@ -852,6 +1008,125 @@ for (const objectiveCount of [2, 3]) {
         fullPage: true,
       });
       await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.screenshot({
+        path: `/tmp/evoresearch-metric-rows-${objectiveCount}-desktop.png`,
+      });
+      // Long assignments must scroll inside the body without shrinking the tabs.
+      const detail = page.locator(".detail");
+      await expect(
+        detail.getByRole("button", { name: "View Reviewer history" }),
+      ).toHaveCount(0);
+      const sections = detail.getByRole("group", {
+        name: "Candidate sections",
+      });
+      for (const height of [1000, 720]) {
+        await page.setViewportSize({ width: 1440, height });
+        await sections
+          .getByRole("button", { name: "Assignment", exact: true })
+          .click();
+        await expect(detail.locator(".markdown-document")).toContainText(
+          "Preserve the measurement conditions",
+        );
+        const layout = await detail.evaluate((panel) => {
+          const header = panel
+            .querySelector(".detail-header")!
+            .getBoundingClientRect();
+          const tabs = panel
+            .querySelector(".detail-tabs")!
+            .getBoundingClientRect();
+          const body = panel.querySelector(".detail-body")!;
+          const bodyRect = body.getBoundingClientRect();
+          const footer = panel
+            .querySelector(".detail-footer")!
+            .getBoundingClientRect();
+          const buttons = [...panel.querySelectorAll(".detail-tabs button")];
+          return {
+            headerAboveTabs: header.bottom <= tabs.top + 1,
+            tabsAboveBody: tabs.bottom <= bodyRect.top + 1,
+            bodyAboveFooter: bodyRect.bottom <= footer.top + 1,
+            buttonsFit: buttons.every((button) => {
+              const bounds = button.getBoundingClientRect();
+              return bounds.top >= tabs.top && bounds.bottom <= tabs.bottom;
+            }),
+            bodyScrolls: body.scrollHeight > body.clientHeight,
+          };
+        });
+        expect(layout).toEqual({
+          headerAboveTabs: true,
+          tabsAboveBody: true,
+          bodyAboveFooter: true,
+          buttonsFit: true,
+          bodyScrolls: true,
+        });
+        if (height === 720 && objectiveCount === 2)
+          await page.screenshot({
+            path: "/tmp/evoresearch-population-drawer.png",
+          });
+        await detail.locator(".detail-body").evaluate((body) => {
+          body.scrollTop = body.scrollHeight;
+        });
+        await sections
+          .getByRole("button", { name: "Metrics", exact: true })
+          .click();
+        await expect(
+          sections.getByRole("button", { name: "Metrics", exact: true }),
+        ).toHaveAttribute("aria-pressed", "true");
+      }
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      // This display fixture has no Git evidence commit; supply the recorded JSON text.
+      const resultText = JSON.stringify(
+        {
+          selected_runs: [1],
+          primary: { accuracy: 0.800000000000001, latency: 10 },
+          auxiliary: { notes: "Measured", valid: true, missing: null },
+        },
+        null,
+        2,
+      );
+      await page.route("**/api/artifact?*", async (route) => {
+        if (
+          new URL(route.request().url()).searchParams.get("kind") !== "result"
+        )
+          return route.fallback();
+        await route.fulfill({ json: { text: resultText } });
+      });
+      await sections
+        .getByRole("button", { name: "Result", exact: true })
+        .click();
+      await expect(detail.locator(".artifact")).toHaveText(resultText);
+      await expect(detail.locator(".artifact .json-key").first()).toBeVisible();
+      await expect(
+        detail.locator(".artifact .json-number").first(),
+      ).toBeVisible();
+      if (objectiveCount === 2) {
+        await page.screenshot({ path: "/tmp/evoresearch-json-dark.png" });
+        await page.evaluate(() =>
+          (
+            document.querySelector(
+              '[aria-label="Switch to light theme"]',
+            ) as HTMLButtonElement
+          ).click(),
+        );
+        await expect(page.locator("html")).toHaveAttribute(
+          "data-theme",
+          "light",
+        );
+        await page.screenshot({ path: "/tmp/evoresearch-json-light.png" });
+        await page.evaluate(() =>
+          (
+            document.querySelector(
+              '[aria-label="Switch to dark theme"]',
+            ) as HTMLButtonElement
+          ).click(),
+        );
+      }
+      await page.keyboard.press("Escape");
+      await expect(detail).toHaveCount(0);
+      await page.unroute("**/api/artifact?*");
+      await expect(page).not.toHaveURL(/worker=/);
+      await populationCanvas
+        .locator(`.react-flow__node[data-id="${ids[0]}"]`)
+        .click();
       await expect(
         page
           .locator(".detail")
@@ -886,6 +1161,7 @@ for (const objectiveCount of [2, 3]) {
         ),
       ).toBe(true);
       await page.setViewportSize({ width: 1440, height: 1000 });
+      await expect(page.locator(".session-view .json-key")).toHaveCount(0);
       const tools = page.locator(".session-tool");
       await expect(tools).toHaveCount(2);
       const backgroundTool = tools.filter({

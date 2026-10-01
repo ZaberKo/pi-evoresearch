@@ -8,6 +8,7 @@ it("submits distinct command IDs without secure-context randomUUID", async () =>
     globalThis.crypto,
   );
   vi.stubGlobal("crypto", { getRandomValues });
+  vi.stubGlobal("sessionStorage", { getItem: () => "fixture-token" });
   const fetch = vi.fn(async (_path: string, _init: RequestInit) => ({
     ok: true,
     json: async () => ({ commit_seq: 1 }),

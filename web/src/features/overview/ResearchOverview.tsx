@@ -27,6 +27,7 @@ export function ResearchInstructions({ snapshot }: { snapshot: Snapshot }) {
       </summary>
       <MarkdownDocument
         content={snapshot.research.research_instructions.content}
+        highlightJson
       />
     </details>
   );

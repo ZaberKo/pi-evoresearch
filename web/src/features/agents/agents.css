@@ -181,24 +181,6 @@
 }
 
 /* Conversation drawer ---------------------------------------------------- */
-.agent-context-drawer {
-  position: fixed;
-  inset: 0 0 0 auto;
-  z-index: 45;
-  display: flex;
-  flex-direction: column;
-  width: min(880px, 94vw);
-  background: var(--color-bg-subtle);
-  border-left: 1px solid var(--color-border-strong);
-  box-shadow: var(--shadow-lg);
-  animation: drawer-in var(--duration-base) var(--ease-out);
-}
-@keyframes drawer-in {
-  from {
-    opacity: 0;
-    transform: translateX(24px);
-  }
-}
 .drawer-header {
   display: flex;
   align-items: flex-start;
@@ -399,9 +381,6 @@
   }
   .mobile-agent-list {
     display: block;
-  }
-  .agent-context-drawer {
-    width: 100vw;
   }
   .drawer-header,
   .drawer-footer {

@@ -60,7 +60,7 @@ export function AgentConversation({
   const RoleIcon = roleIcons[role];
   return (
     <section
-      className="agent-context-drawer conversation"
+      className="side-drawer agent-context-drawer conversation"
       aria-label={`${label} conversation`}
     >
       <header className="drawer-header">

@@ -1,25 +1,16 @@
 import clsx from "clsx";
-import {
-  GitBranchPlus,
-  History,
-  MessagesSquare,
-  ScrollText,
-} from "lucide-react";
+import { GitBranchPlus, MessagesSquare, ScrollText } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Snapshot, Worker } from "@evo/protocol";
 import { workerDescription } from "@evo/domain/worker";
-import {
-  Button,
-  EmptyState,
-  MetricDirection,
-  Notice,
-  StatusBadge,
-} from "@/components/ui";
-import { display } from "@/lib/model";
+import { Button, EmptyState, Notice, StatusBadge } from "@/components/ui";
 import { workerState } from "@/lib/status";
-import { MetricChart } from "@/features/results/MetricChart";
 import { Artifact } from "./Artifact";
 import { DetailPanel, DetailSection } from "./DetailPanel";
+import {
+  CandidateMetrics,
+  type CandidateMetricSelection,
+} from "./CandidateMetrics";
 
 const sections = {
   metrics: "Metrics",
@@ -37,6 +28,7 @@ export function WorkerDetail({
   onContinue,
   readonly,
   onOpenAgent,
+  metrics,
 }: {
   worker: Worker;
   snapshot: Snapshot;
@@ -44,6 +36,7 @@ export function WorkerDetail({
   onContinue: () => void;
   readonly: boolean;
   onOpenAgent: (target: string) => void;
+  metrics: CandidateMetricSelection;
 }) {
   const [section, setSection] = useState<Section>("metrics");
   const [selectedRun, setSelectedRun] = useState<string | null>(null);
@@ -70,7 +63,11 @@ export function WorkerDetail({
       }
       onClose={onClose}
       tabs={
-        <div className="detail-tabs" role="group" aria-label="Candidate sections">
+        <div
+          className="detail-tabs"
+          role="group"
+          aria-label="Candidate sections"
+        >
           {(Object.keys(sections) as Section[])
             .filter((tab) => tab !== "result" || worker.result !== null)
             .map((tab) => (
@@ -88,22 +85,13 @@ export function WorkerDetail({
       }
       footer={
         <>
-          <div className="detail-footer-links">
-            <Button
-              size="sm"
-              icon={MessagesSquare}
-              onClick={() => onOpenAgent(worker.worker_id)}
-            >
-              View Worker conversation
-            </Button>
-            <Button
-              size="sm"
-              icon={History}
-              onClick={() => onOpenAgent("reviewer:" + worker.worker_id)}
-            >
-              View Reviewer history
-            </Button>
-          </div>
+          <Button
+            size="sm"
+            icon={MessagesSquare}
+            onClick={() => onOpenAgent(worker.worker_id)}
+          >
+            View Worker conversation
+          </Button>
           <Button
             variant="primary"
             block
@@ -132,7 +120,9 @@ export function WorkerDetail({
           <dt>Current evidence</dt>
           <dd>
             <code>
-              {worker.final_commit ?? worker.candidate_commit ?? "Not committed"}
+              {worker.final_commit ??
+                worker.candidate_commit ??
+                "Not committed"}
             </code>
           </dd>
         </div>
@@ -147,7 +137,11 @@ export function WorkerDetail({
       )}
       {section === "metrics" &&
         (worker.result ? (
-          <WorkerMetrics snapshot={snapshot} worker={worker} />
+          <CandidateMetrics
+            snapshot={snapshot}
+            worker={worker}
+            selection={metrics}
+          />
         ) : (
           <EmptyState compact title="Not measured">
             Implementation review is not an experiment result.
@@ -214,72 +208,5 @@ export function WorkerDetail({
         </>
       )}
     </DetailPanel>
-  );
-}
-
-function WorkerMetrics({
-  snapshot,
-  worker,
-}: {
-  snapshot: Snapshot;
-  worker: Worker;
-}) {
-  const result = worker.result!;
-  const numeric = Object.entries(result.auxiliary).filter(
-    ([, value]) => typeof value === "number" && Number.isFinite(value),
-  );
-  const structured = Object.entries(result.auxiliary).filter(
-    ([, value]) => typeof value !== "number" || !Number.isFinite(value),
-  );
-  return (
-    <>
-      <MetricChart
-        key={worker.worker_id}
-        snapshot={snapshot}
-        mode="radar"
-        worker={worker}
-      />
-      <DetailSection title="Primary objectives">
-        <div className="metric-values">
-          {snapshot.task.primary.map((o) => (
-            <div key={o.key}>
-              <span>
-                {o.key}
-                <MetricDirection direction={o.direction} />
-              </span>
-              <strong>{display(result.primary[o.key])}</strong>
-            </div>
-          ))}
-        </div>
-      </DetailSection>
-      <DetailSection title="Auxiliary observables">
-        <div className="metric-values auxiliary-values">
-          {numeric.map(([key, value]) => (
-            <div key={key}>
-              <span>
-                {key}{" "}
-                <MetricDirection
-                  direction={
-                    snapshot.task.auxiliary.find((o) => o.key === key)
-                      ?.direction
-                  }
-                />
-              </span>
-              <strong>{display(value)}</strong>
-            </div>
-          ))}
-        </div>
-        {structured.map(([key, value]) => (
-          <details
-            className="disclosure structured-value"
-            key={key}
-            open={typeof value !== "object"}
-          >
-            <summary>{key}</summary>
-            <pre>{display(value)}</pre>
-          </details>
-        ))}
-      </DetailSection>
-    </>
   );
 }

@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Snapshot } from "@evo/protocol";
+import { JsonCode } from "@/components/JsonCode";
 import { Card, SectionHeading } from "@/components/ui";
 import { duration } from "@/lib/model";
 import type { Meta } from "@/app/useResearchConnection";
@@ -185,7 +186,9 @@ export function Settings({
           {roles.map(([role, config]) => (
             <div className="model-row" key={role}>
               <strong>{role}</strong>
-              <pre>{JSON.stringify(config.compaction ?? {}, null, 2)}</pre>
+              <JsonCode
+                text={JSON.stringify(config.compaction ?? {}, null, 2)}
+              />
               {role === "worker" && (
                 <p className="muted">
                   Parent-session summary budget:{" "}

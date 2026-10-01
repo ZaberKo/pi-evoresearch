@@ -170,6 +170,10 @@
 
   --color-code-bg: #0b1112;
   --color-code-text: #d6e2e0;
+  --color-json-key: var(--palette-blue-400);
+  --color-json-string: var(--palette-mint-400);
+  --color-json-number: var(--palette-amber-400);
+  --color-json-literal: var(--palette-violet-400);
   --color-code-inline-bg: rgb(112 229 187 / 0.08);
   --color-code-inline-text: #a8ebd0;
 
@@ -253,11 +257,15 @@
 
   --color-code-bg: #f3f6f6;
   --color-code-text: #1c2728;
+  --color-json-key: var(--palette-blue-600);
+  --color-json-string: var(--palette-mint-700);
+  --color-json-number: var(--palette-amber-600);
+  --color-json-literal: var(--palette-violet-600);
   --color-code-inline-bg: rgb(22 168 120 / 0.09);
   --color-code-inline-text: #0b6e4f;
 
-  --color-canvas: #f3f6f6;
-  --color-canvas-dots: rgb(16 40 42 / 0.13);
+  --color-canvas: #e3ebeb;
+  --color-canvas-dots: rgb(16 40 42 / 0.18);
 
   --shadow-sm: 0 1px 2px rgb(16 40 42 / 0.06);
   --shadow-md: 0 8px 24px -10px rgb(16 40 42 / 0.2);

@@ -1,0 +1,15 @@
+.json-code {
+  color: var(--color-code-text);
+  background: var(--color-code-bg);
+  overflow: auto;
+}
+.json-code code {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  padding: 0;
+}
+.json-key { color: var(--color-json-key); }
+.json-string { color: var(--color-json-string); }
+.json-number { color: var(--color-json-number); }
+.json-literal { color: var(--color-json-literal); }

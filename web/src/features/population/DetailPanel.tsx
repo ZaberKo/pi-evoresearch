@@ -1,8 +1,8 @@
 import { X } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { IconButton } from "@/components/ui";
 
-/** Side panel shell shared by the baseline and Worker details. */
+/** Window-edge drawer shared by the baseline and Worker details. */
 export function DetailPanel({
   eyebrow,
   title,
@@ -22,8 +22,15 @@ export function DetailPanel({
   onClose: () => void;
   children: ReactNode;
 }) {
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [onClose]);
   return (
-    <aside className="detail card">
+    <aside className="side-drawer detail" aria-label={eyebrow}>
       <div className="detail-header">
         <div className="detail-heading">
           <p className="eyebrow">{eyebrow}</p>

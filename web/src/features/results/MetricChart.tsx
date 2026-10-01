@@ -86,8 +86,8 @@ export function MetricChart(props: Props) {
         <p className="chart-empty">Select at least one metric to display.</p>
       ) : mode === "radar" && visible.length < 3 ? (
         <p className="chart-empty">
-          A radar chart needs at least three selected metrics. Read the values
-          below, or compare one or two metrics in Results.
+          A radar chart needs at least three selected metrics. Select more
+          metrics, or compare one or two metrics in Results.
         </p>
       ) : (
         <MetricPlot

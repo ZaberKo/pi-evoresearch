@@ -28,7 +28,7 @@ Worker 状态与结果优劣分开：审查反馈供 Worker 判断和修复，co
 
 TUI Population 使用全宽列表，↑/↓（fullscreen 下也可单击）选择 baseline / Worker，Enter 打开全宽详情，Esc 返回并保留列表位置。列表与详情都占满页面可用高度，标题（右侧为行数范围）与分隔线固定，内容不足时补空白；长内容换行并可滚动。PgUp/PgDn、Ctrl+Home/End（fullscreen 下还有滚轮）滚动当前页面，详情中 ↑/↓ 逐行滚动。Ctrl+F 打开 Pi 原生单行输入框筛选，Enter 应用、Esc 清除，筛选条件显示在标题中。Worker 详情按 `c` 打开其会话，按 `r` 打开审查历史；退出会话返回详情。详情先列 Primary objectives 及 ↑ maximize / ↓ minimize，再列 Auxiliary observables（声明了方向的数值观测同样标注）。文本换行、JSON 缩进；零、false 和 null 保留实际含义，缺失值表示未测量。列表摘要可能舍入并标 `≈`，详情使用完整值。
 
-Dashboard 的 Baseline 与 Worker 详情均用 `↑ maximize / ↓ minimize` 表示主目标及已声明方向的辅助指标，未声明方向时不推断。
+Dashboard 的 Baseline 与 Worker 详情共用指标列表：每行一个指标，名称在左、完整值在右；主目标和辅助指标使用各自的主题颜色，均用 `↑ maximize / ↓ minimize` 表示已声明方向，未声明方向时不推断。点击数值指标整行或使用键盘勾选，雷达图显示在列表下方，不再另列 Chart metrics 选择区。选择在当前 Dashboard 中保留，切换候选、关闭详情或切换页面后继续使用；不影响 Results 页的独立选择。当前候选缺少某项数值时，仍可保留该轴，图中留空，不当作零。对象和数组默认折叠，可展开查看完整数据；缺失值、null、false 和零保持各自含义。
 
 Dashboard 侧栏依次为 **Agents → Population → Results → Activity → Settings**，默认进入 Agents。完整研究 Markdown 和运行统计只放在 Agents，其他页直接显示各自内容。已送达的通知直接显示在 Researcher 原生会话中，不再另列 Notification history。尚未送达的消息显示在对话末尾，以 Pending delivery 标明它们尚未进入上下文；查看网页不会确认或消费通知。压缩掉的原文可切换 Full History 查看。
 
@@ -38,7 +38,7 @@ Agents 使用与 Population 相同的 React Flow 画板，支持缩放、平移�
 
 点击节点在侧边打开会话，默认查看 **Context**，可切换 **Full History** 并分页。前者是 Pi 压缩后保留的消息，后者包含压缩前的原生会话记录；都不代表逐次 API 请求的完整输入。只有 Researcher 提供输入，通过 `/compact [说明]` 调用压缩；停止、历史查询、断线等只读条件下输入和发送控件置灰，草稿保留。Worker、Reviewer 只读；Reviewer 可按审查轮次切换会话，并展开相应反馈。每次真正开始的 `request_review()` 对应一轮；复用同一 Reviewer 也会新建一轮，轮询结果不增加轮次。侧边栏标题显示真正的 Reviewer ID；审查信息区提供关联 Worker 的会话入口、被审查的 commit，以及完成后的批准或要求修改结论。轮次选择器只列轮次与时间，反馈独立折叠；切换轮次后重新收起，避免误认上一轮反馈。打开默认节点时显示最新一轮。复用 Reviewer 保留之前的上下文，继续使用所有角色共用的最近消息分页，不按审查轮次另作折叠；查看历史轮次时，内容截止到该轮保存的会话位置，不显示后续轮次。
 
-Population 详情保留 Metrics、Assignment、Report、Result、Runs；不再放 Diff、Review、Session 页签。**View Worker conversation** 跳到 Agents 打开该 Worker，**View Reviewer history** 打开其审查记录；即使 Worker 已结束，也会把所选历史分支临时加入画板。关闭会话后恢复当前委派显示。代码继承关系只在 Population 的演化树展示。
+Population 的 Baseline 与 Worker 详情和 Agents 会话使用相同的窗口右侧抽屉，覆盖页面，不挤压画板；窄屏占满窗口。标题、页签及底部操作固定，中间内容独立滚动，Esc 或关闭按钮收起详情。Worker 详情保留 Metrics、Assignment、Report、Result、Runs；不再放 Diff、Review、Session 页签或 Reviewer history 按钮。**View Worker conversation** 跳到 Agents 打开该 Worker，审查记录从其会话或 Agents、Activity 进入；即使 Worker 已结束，也会把所选历史分支临时加入画板。关闭会话后恢复当前委派显示。代码继承关系只在 Population 的演化树展示。
 
 Activity 集中展示当前 Research 的 Worker 执行、实验和审查记录，审查条目链接到 Agents 的对应 Reviewer。Implementation reviews 不是多次 start 的研究列表。
 
@@ -63,7 +63,7 @@ Results 顶部只有一处 **Chart metrics**，控制下面所有趋势图、前
 - **Progress**：每个选中指标一张图，宽屏两列、窄屏一列；宽屏只选一个时也保持半宽。显示实际结果点；声明 min/max 的指标还显示历史最好值阶梯线，未声明方向的观测只连接实际测量点。横轴可切换经过时间和有效完成 Worker 数，baseline 位于 0；缺失辅助测量不会改变其他结果的完成序号。
 - **Best measured candidates**：取勾选列表中前两个指标画二维散点。两者均声明方向时，连接这两个指标下的非支配结果；这是“展示指标的前沿”，不是研究的正式 PF。连线只是视觉引导，不代表额外实测方案。只选一个时显示单轴结果；没有方向时不推断优劣；没有配对测量时提示无数据。超过两个指标仍只显示前两个，不提供三维图。各点大小相同，薄荷绿表示展示前沿，灰蓝表示其他候选。坐标轴展示实测范围刻度，等值范围只标中心值。鼠标悬停结果点或 PF 列表、键盘聚焦时显示浮动简介卡片，包含提案、状态和所选指标；移入卡片可点击详情按钮进入 Population，触屏点击也可打开卡片。不使用模态弹窗。
 - **平行坐标与正式 PF 列表**：成员始终按全部 primary 计算，勾选只改变显示字段，不改变研究排名。
-- **雷达图**：在 baseline / Worker 详情中独立选择至少三个指标。baseline 固定在由内向外第二圈，即半径 50%；相对 baseline 更好向外、更差向内。不显示范围数值标签，悬停点可读实际值。
+- **雷达图**：在 baseline / Worker 详情中点击指标行选择至少三个指标，选择由 Population 共用并保留，独立于 Results。图位于指标列表下方，baseline 固定在由内向外第二圈，即半径 50%；相对 baseline 更好向外、更差向内。不显示范围数值标签，悬停点可读实际值。
 
 平行坐标和雷达图按 spec `directions` 归一化：min 越小越向上／向外，max 越大越向上／向外；未声明方向的辅助轴向上／向外仅表示更大。缺失或非数值不补零、不转成数值轴。某轴没有 baseline 测量时，雷达图该轴回退到实测范围，第二圈不表示该轴有 baseline 证据。
 
@@ -152,7 +152,9 @@ Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型
 
 生产页面使用 React、TypeScript、React Flow 和 SVG 图表，树位置由项目代码计算。Vite 只用于开发和构建。
 
-网页颜色只来自 [tokens.css](../../web/src/theme/tokens.css) 的 CSS 变量，分两层：`--palette-*` 原始色板只在该文件内使用；组件、React Flow 的 `--xy-*` 变量和 SVG 图表只引用 `--color-*`、`--chart-*` 等语义变量，SVG 颜色通过 class 设置而非属性。默认深色，侧栏可切换浅色，选择保存在浏览器 localStorage。换色时改色板或 `[data-theme]` 下的语义映射；新增主题只需新增一组语义映射并登记到 [theme.ts](../../web/src/theme/theme.ts)。发行包带预构建页面，`/evoresearch dashboard` 在当前 Pi 中按需启动网页服务，无需启动 Vite。运行中的 API 和 SSE 转发到 Supervisor 的随机回环控制端口；Supervisor 不提供网页。stop、detach、切换 attachment 或退出 Pi 时网页服务关闭；stop 后再次执行 `dashboard` 可打开只读网页。
+网页颜色只来自 [tokens.css](../../web/src/theme/tokens.css) 的 CSS 变量，分两层：`--palette-*` 原始色板只在该文件内使用；组件、React Flow 的 `--xy-*` 变量和 SVG 图表只引用 `--color-*`、`--chart-*` 等语义变量，SVG 颜色通过 class 设置而非属性。默认跟随系统／浏览器的明暗设置，并随系统变化更新；侧栏手动选择后以该选择为准，保存在浏览器 localStorage。换色时改色板或 `[data-theme]` 下的语义映射；新增主题只需新增一组语义映射并登记到 [theme.ts](../../web/src/theme/theme.ts)。发行包带预构建页面，`/evoresearch dashboard` 在当前 Pi 中按需启动网页服务，无需启动 Vite。运行中的 API 和 SSE 转发到 Supervisor 的随机回环控制端口；Supervisor 不提供网页。stop、detach、切换 attachment 或退出 Pi 时网页服务关闭；stop 后再次执行 `dashboard` 可打开只读网页。
+
+Result、Settings 的配置对象、结构化指标和非对话文档中的 JSON 代码块共用语法高亮，保留原始文本与数值精度。Agent 对话与上下文中的代码块继续按原样展示，不启用这层高亮。
 
 服务默认使用 `https://127.0.0.1:40233`，可通过 `dashboard_ip`、`dashboard_port` 设置；默认自动生成自签名证书，也可通过 `dashboard_tls` 指定证书。检查 Host 和浏览器 Origin，监听所有网卡时也只接受本机 IP 对应的 Host。认证 token 位于打开链接的 URL fragment，前端将它保存在当前标签页的 sessionStorage，清除 fragment，并通过请求头访问 API；不使用 cookie。token 只在当前 Dashboard 服务运行期间有效，stop、detach、切换 attachment 或退出 Pi 后，旧链接不能认证新服务。控制操作检查权限和研究身份，API 不提供任意文件路径读取，Worker 凭证不会随网页状态发送。完整链接是访问凭据，不要公开分享。
 

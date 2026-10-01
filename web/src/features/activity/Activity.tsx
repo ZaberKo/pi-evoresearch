@@ -1,9 +1,4 @@
-import {
-  ArrowUpRight,
-  FlaskConical,
-  ShieldCheck,
-  Users,
-} from "lucide-react";
+import { ArrowUpRight, FlaskConical, ShieldCheck, Users } from "lucide-react";
 import type { Snapshot } from "@evo/protocol";
 import { workerDescription } from "@evo/domain/worker";
 import {
@@ -40,11 +35,6 @@ export function Activity({
         eyebrow="Execution"
         title="Activity"
         description="Current research only. Active Workers appear alongside saved experiment and review records; ordinary assistants appear in their owning role’s conversation."
-        actions={
-          <Badge tone="info">
-            Shell execution does not occupy an LLM request slot.
-          </Badge>
-        }
       />
       <div className="activity-grid">
         <Card

@@ -1,4 +1,3 @@
-import clsx from "clsx";
 import { Sparkles, X } from "lucide-react";
 import type { Snapshot } from "@evo/protocol";
 import { Button, SectionHeading } from "@/components/ui";
@@ -16,6 +15,8 @@ export function PopulationPage({
   onSelect,
   onContinue,
   onOpenAgent,
+  selectedMetrics,
+  onMetricsChange,
 }: {
   snapshot: Snapshot;
   selected: string | null;
@@ -25,9 +26,11 @@ export function PopulationPage({
   onSelect: (id: string | null) => void;
   onContinue: (workerId: string) => void;
   onOpenAgent: (target: string) => void;
+  selectedMetrics: ReadonlySet<string> | null;
+  onMetricsChange: (selected: Set<string>) => void;
 }) {
   const worker = snapshot.workers.find((w) => w.worker_id === selected);
-  const detail = Boolean(worker) || selected === "baseline";
+  const metrics = { selected: selectedMetrics, onChange: onMetricsChange };
   return (
     <>
       <SectionHeading
@@ -47,26 +50,25 @@ export function PopulationPage({
           )
         }
       />
-      <div className={clsx("population-layout", detail && "with-detail")}>
-        <Population
+      <Population snapshot={snapshot} selected={selected} onSelect={onSelect} />
+      {selected === "baseline" && (
+        <BaselineDetail
           snapshot={snapshot}
-          selected={selected}
-          onSelect={onSelect}
+          metrics={metrics}
+          onClose={() => onSelect(null)}
         />
-        {selected === "baseline" && (
-          <BaselineDetail snapshot={snapshot} onClose={() => onSelect(null)} />
-        )}
-        {worker && (
-          <WorkerDetail
-            worker={worker}
-            snapshot={snapshot}
-            onClose={() => onSelect(null)}
-            onContinue={() => onContinue(worker.worker_id)}
-            readonly={readonly}
-            onOpenAgent={onOpenAgent}
-          />
-        )}
-      </div>
+      )}
+      {worker && (
+        <WorkerDetail
+          worker={worker}
+          snapshot={snapshot}
+          onClose={() => onSelect(null)}
+          onContinue={() => onContinue(worker.worker_id)}
+          readonly={readonly}
+          onOpenAgent={onOpenAgent}
+          metrics={metrics}
+        />
+      )}
     </>
   );
 }

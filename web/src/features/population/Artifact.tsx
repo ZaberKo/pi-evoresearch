@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { MarkdownDocument } from "@/components/MarkdownDocument";
+import { JsonCode } from "@/components/JsonCode";
 import { api } from "@/lib/api";
 
 export type ArtifactKind = "assignment" | "report" | "result" | "log";
@@ -42,7 +43,9 @@ export function Artifact({
     return <p className="muted artifact-loading">Loading recorded artifact…</p>;
   const content = value || "No content recorded at this point.";
   return kind === "assignment" || kind === "report" ? (
-    <MarkdownDocument content={content} />
+    <MarkdownDocument content={content} highlightJson />
+  ) : kind === "result" && value ? (
+    <JsonCode text={value} className="artifact" />
   ) : (
     <pre className="artifact">{content}</pre>
   );
