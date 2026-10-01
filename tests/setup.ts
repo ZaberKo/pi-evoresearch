@@ -10,6 +10,10 @@ import * as value from "typebox/value";
 import { createJiti } from "jiti";
 import { fileURLToPath } from "node:url";
 import { setHostModules } from "../src/pi/host-modules.js";
+import { Agent, setGlobalDispatcher } from "undici";
+
+// Browser dashboard fixtures use ephemeral self-signed certificates.
+setGlobalDispatcher(new Agent({ connect: { rejectUnauthorized: false } }));
 
 // Unit tests provide their SDK through explicit development dependencies.
 const modules: Record<string, unknown> = {

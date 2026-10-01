@@ -21,6 +21,20 @@ it("keeps the saved view API on a random loopback port without serving web pages
   expect(new URL(viewer.address).hostname).toBe("127.0.0.1");
   const port = Number(new URL(viewer.address).port);
   await closeHistoryViewer(join(f.root, "state.db"), f.service.researchId);
+  expect(f.store.capability(viewer.token)).toBeUndefined();
+  const reopened = await openHistoryViewer(
+    join(f.root, "state.db"),
+    f.service.researchId,
+  );
+  expect(reopened.token).not.toBe(viewer.token);
+  expect(
+    (
+      await fetch(reopened.address + "/api/snapshot", {
+        headers: { Authorization: "Bearer " + viewer.token },
+      })
+    ).status,
+  ).toBe(403);
+  await closeHistoryViewer(join(f.root, "state.db"), f.service.researchId);
   const next = await startServer(f.store, f.service, { port });
   await next.close();
 });
@@ -56,6 +70,7 @@ it("serves saved conversations after stopping without starting a Supervisor or a
   );
   try {
     expect(viewer.readOnly).toBe(true);
+    expect(f.store.capability(viewer.token)).toBeUndefined();
     const headers = { Authorization: "Bearer " + viewer.token };
     const meta = await (await fetch(viewer.address + "/api/meta")).json();
     expect(meta.read_only).toBe(true);
@@ -87,4 +102,27 @@ it("serves saved conversations after stopping without starting a Supervisor or a
   } finally {
     await closeHistoryViewers();
   }
+});
+
+it("retains evidence isolation without polling for other frontends", async () => {
+  const f = await fixture();
+  const viewer = await openHistoryViewer(
+    join(f.root, "state.db"),
+    f.service.researchId,
+  );
+  f.store.mutate(f.service.researchId, "new_instance", (m) => {
+    m.research.instance_id = "next-instance";
+  });
+  expect(
+    (
+      await fetch(viewer.address + "/api/snapshot", {
+        headers: { Authorization: "Bearer " + viewer.token },
+      })
+    ).status,
+  ).toBe(403);
+  const reopened = await openHistoryViewer(f.store.path, f.service.researchId);
+  expect(reopened.research.instance_id).toBe("next-instance");
+  expect(reopened.token).not.toBe(viewer.token);
+  await expect(fetch(viewer.address + "/api/meta")).rejects.toThrow();
+  await closeHistoryViewer(f.store.path, f.service.researchId);
 });

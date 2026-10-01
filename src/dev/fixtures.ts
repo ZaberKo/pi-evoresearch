@@ -168,12 +168,11 @@ export async function startFixture(options: { devOrigins: string[] }) {
     m.research.api_address = server.address;
     return {};
   });
-  const token = store.issueToken(researchId, "admin");
+  const token = server.browserToken!;
   return {
     address: server.address,
     token,
     async close() {
-      server.server.closeAllConnections();
       await server.close();
       store.close();
       await rm(directory, { recursive: true, force: true });

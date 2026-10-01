@@ -137,7 +137,10 @@ export function Settings({
                 "Model",
                 <code>{defaults.model ?? "No default model recorded"}</code>,
               ],
-              ["Thinking level", defaults.thinkingLevel ?? "No preference recorded"],
+              [
+                "Thinking level",
+                defaults.thinkingLevel ?? "No preference recorded",
+              ],
             ]}
           />
           <h4 className="settings-subheading">Configured model preferences</h4>
@@ -211,7 +214,16 @@ export function Settings({
                   ? "Automatic"
                   : (dashboard?.configured_port ?? "Unavailable"),
               ],
-              ["Current address", <code>{dashboard?.address ?? "Unavailable"}</code>],
+              [
+                "Current address",
+                <code>{dashboard?.address ?? "Unavailable"}</code>,
+              ],
+              [
+                "TLS certificate",
+                research.config.effective.dashboard_tls
+                  ? "Configured"
+                  : "Automatic self-signed",
+              ],
             ]}
           />
         </SettingsCard>

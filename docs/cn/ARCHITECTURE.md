@@ -108,6 +108,8 @@ Researcher 忙碌时，完成报告保留在 SQLite inbox。当前工作、已�
 
 ## 运行生命周期
 
+每项研究同时只有一个前台 Pi attachment，由 [attachment.ts](../../src/attachment.ts) 在现有 SQLite settings 中原子认领。占用记录包含 Pi PID、进程启动身份及进程内 nonce；reload 保留，stop 不释放，detach、退出或成功切换研究时释放。后续 attach 确认原 Pi 已退出后可接手；没有额外锁文件、心跳或后台服务。这与 Supervisor 对 Git 项目的运行占用分开：前台退出释放 attachment，但不停止研究。
+
 Research 的 `status` 直接记录 running/pausing/paused/stopped，是研究状态的唯一判断来源，与 Researcher 会话本身的工作状态分开。`pause` 和预算到限不取消已接受 Worker。stop 完整收尾后写 stopped，并保留 pause_reason；显式加载旧进度时恢复为 paused（有暂停原因）或 running。Worker 容量满只拒绝新增派发，释放容量后可继续。
 
 首次交互式 start 成功后自动 attach 并打开研究面板，后续命令针对它。同一 Git 项目（含关联 worktree）同时只允许一项运行中的研究。新 Pi 使用 `attach [research_id]` 连接已有研究；`view` 和 `dashboard` 只使用当前连接，不隐式选择。关闭面板、浏览器或前台 Pi 不停止研究；`stop` 才取消角色、托管进程并收尾留档。后台化不意味着系统重启后自动恢复。重新 start 加载旧进度的规则和平台限制见 [STORAGE.md](STORAGE.md)。
@@ -116,7 +118,7 @@ Researcher 的人工输入、queue/steer 和研究管理命令统一提交给 Su
 
 ## 实现入口
 
-代码按职责分组。前台通过 HTTP 访问 Supervisor；角色通过 IPC 调用 Supervisor 的业务操作。平台进程探测位于底层模块，不依赖 Supervisor 或数据库。
+代码按职责分组。前台通过回环 HTTP 访问 Supervisor，浏览器 Dashboard 始终使用 HTTPS；角色通过 IPC 调用 Supervisor 的业务操作。平台进程探测位于底层模块，不依赖 Supervisor 或数据库。
 
 | 目录 / 入口 | 职责 |
 | --- | --- |
@@ -133,7 +135,7 @@ Researcher 的人工输入、queue/steer 和研究管理命令统一提交给 Su
 | [resources/](../../src/resources/process-guard.ts) | 命令进程的所有权与清理确认、ProcessGuard 和 Windows Job Object；底层进程查询复用 process 模块 |
 | [evaluation/](../../src/evaluation/result.ts)、[git.ts](../../src/git.ts)、[worker-paths.ts](../../src/worker-paths.ts) | baseline、实验和完成证据校验，以及 Git 操作和统一路径 |
 | [store/](../../src/store/index.ts)、[llm/](../../src/llm/index.ts) | SQLite 事务、历史查询，以及模型请求调度 |
-| [server/](../../src/server/index.ts) | HTTP 认证、路由和事件流；[dashboard.ts](../../src/server/dashboard.ts) 管理前台网页生命周期，[proxy.ts](../../src/server/proxy.ts) 转发后台 API 与 SSE，[assets.ts](../../src/server/assets.ts) 提供静态页面，[artifacts.ts](../../src/server/artifacts.ts) 读取历史实验工件 |
+| [server/](../../src/server/index.ts) | Dashboard HTTPS / Supervisor 回环 HTTP 认证、路由和事件流；[dashboard.ts](../../src/server/dashboard.ts) 管理前台网页生命周期，[proxy.ts](../../src/server/proxy.ts) 转发后台 API 与 SSE，[assets.ts](../../src/server/assets.ts) 提供静态页面，[artifacts.ts](../../src/server/artifacts.ts) 读取历史实验工件 |
 | [ui/](../../src/ui/panel.ts)、[web/](../../web/src/app/App.tsx) | TUI 与浏览器；TUI 面板管理导航和交互，Agents、Population、Settings 的页面展示各自独立 |
 | [dev/](../../src/dev/fixtures.ts) | 本地网页演示数据，不进入发行 runtime |
 

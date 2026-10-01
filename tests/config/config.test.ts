@@ -18,6 +18,7 @@ describe("framework configuration", () => {
     expect(mergeConfig().effective).toMatchObject({
       dashboard_ip: "127.0.0.1",
       dashboard_port: 40233,
+      dashboard_tls: null,
     });
     expect(
       mergeConfig(
@@ -25,6 +26,23 @@ describe("framework configuration", () => {
         { dashboard_port: 0 },
       ).effective,
     ).toMatchObject({ dashboard_ip: "::1", dashboard_port: 0 });
+  });
+  it("accepts absolute dashboard certificate paths and lets the project disable a global pair", () => {
+    const pair = {
+      cert_path: "/tmp/dashboard.crt",
+      key_path: "/tmp/dashboard.key",
+    };
+    expect(parseConfig({ dashboard_tls: pair }).dashboard_tls).toEqual(pair);
+    expect(
+      mergeConfig({ dashboard_tls: pair }).effective.dashboard_tls,
+    ).toEqual(pair);
+    expect(
+      mergeConfig({ dashboard_tls: pair }, { dashboard_tls: null }).effective
+        .dashboard_tls,
+    ).toBeNull();
+    expect(() =>
+      parseConfig({ dashboard_tls: { ...pair, key_path: "relative.key" } }),
+    ).toThrow("absolute path");
   });
   it("merges individual role and native compaction fields with project overrides taking precedence", () => {
     const result = mergeConfig(

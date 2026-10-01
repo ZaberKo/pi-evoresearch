@@ -1,10 +1,32 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi, onTestFinished } from "vitest";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { openDashboard, closeDashboards } from "../../src/server/dashboard.js";
 import { httpFixture } from "../support/http-server.js";
 import { processIdentity } from "../../src/process/identity.js";
 import type { Connection } from "../../src/client.js";
+import { startServer } from "../../src/server/index.js";
 
 afterEach(closeDashboards);
+
+it("uses another port when the configured dashboard port is occupied", async () => {
+  const f = await fixture();
+  const other = await startServer(f.store, f.service, { port: 0 });
+  try {
+    f.store.mutate(f.service.researchId, "dashboard_port", (m) => {
+      m.research.config.effective.dashboard_port = Number(
+        new URL(other.address).port,
+      );
+    });
+    const dashboard = await openDashboard(f.store.path, f.connection);
+    expect(dashboard.address).not.toBe(other.address);
+    expect((await fetch(dashboard.address + "/api/meta")).status).toBe(200);
+    await closeDashboards();
+    expect((await fetch(other.address + "/api/meta")).status).toBe(200);
+  } finally {
+    await other.close();
+  }
+});
 
 async function fixture() {
   const stopped = vi.fn();
@@ -34,6 +56,7 @@ it("opens a separate frontend on demand, proxies authenticated commands, and rel
   const dashboard = await openDashboard(f.store.path, f.connection, {
     webDirectory: f.web,
   });
+  const headers = { Authorization: "Bearer " + dashboard.token };
   expect(dashboard.address).not.toBe(f.server.address);
   expect((await openDashboard(f.store.path, f.connection)).address).toBe(
     dashboard.address,
@@ -43,25 +66,23 @@ it("opens a separate frontend on demand, proxies authenticated commands, and rel
   expect(
     (await fetch(dashboard.address + "/api/snapshot", { headers: f.headers }))
       .status,
+  ).toBe(403);
+  expect(
+    (await fetch(dashboard.address + "/api/snapshot", { headers })).status,
   ).toBe(200);
   expect(
     (
       await fetch(dashboard.address + "/api/snapshot", {
-        headers: { ...f.headers, Origin: "https://evil.example" },
+        headers: { ...headers, Origin: "https://evil.example" },
       })
     ).status,
   ).toBe(403);
-  const login = await fetch(dashboard.address + "/api/session", {
-    method: "POST",
-    body: JSON.stringify({ token: f.token }),
-  });
-  const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
   const pause = { command: "pause", request_id: "pause-from-dashboard" };
   expect(
     (
       await fetch(dashboard.address + "/api/commands", {
         method: "POST",
-        headers: { Cookie: cookie },
+        headers: { Cookie: "evoresearch_fake=wrong" },
         body: JSON.stringify(pause),
       })
     ).status,
@@ -70,7 +91,7 @@ it("opens a separate frontend on demand, proxies authenticated commands, and rel
     (
       await fetch(dashboard.address + "/api/commands", {
         method: "POST",
-        headers: { Cookie: cookie, Origin: dashboard.address },
+        headers: { ...headers, Origin: dashboard.address },
         body: JSON.stringify(pause),
       })
     ).status,
@@ -80,7 +101,7 @@ it("opens a separate frontend on demand, proxies authenticated commands, and rel
     (
       await fetch(dashboard.address + "/api/commands", {
         method: "POST",
-        headers: f.headers,
+        headers,
         body: JSON.stringify({
           command: "stop",
           request_id: "stop-from-browser",
@@ -94,12 +115,50 @@ it("opens a separate frontend on demand, proxies authenticated commands, and rel
   expect((await fetch(f.server.address + "/api/meta")).status).toBe(200);
 });
 
-it("streams SSE and closes the frontend when a different client stops the research", async () => {
+it("invalidates its URL token and session bearer when the frontend closes", async () => {
   const f = await fixture();
-  const dashboard = await openDashboard(f.store.path, f.connection);
+  const first = await openDashboard(f.store.path, f.connection);
+  const oldToken = first.token;
+  await closeDashboards();
+  const second = await openDashboard(f.store.path, f.connection);
+  expect(second.token).not.toBe(oldToken);
+  expect(
+    (
+      await fetch(second.address + "/api/snapshot", {
+        headers: { Authorization: "Bearer " + oldToken },
+      })
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await fetch(second.address + "/api/snapshot", {
+        headers: { Authorization: "Bearer " + second.token },
+      })
+    ).status,
+  ).toBe(200);
+});
+
+it("streams SSE and closes the frontend when its Supervisor process exits", async () => {
+  const f = await fixture();
+  const owner = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    stdio: "ignore",
+  });
+  await once(owner, "spawn");
+  onTestFinished(() => {
+    owner.kill();
+  });
+  const start = await processIdentity(owner.pid!);
+  f.store.mutate(f.service.researchId, "detached_owner", (m) => {
+    m.research.process_id = owner.pid!;
+    m.research.process_start_identity = start;
+  });
+  const dashboard = await openDashboard(f.store.path, {
+    ...f.connection,
+    research: f.service.research(),
+  });
   const controller = new AbortController();
   const response = await fetch(dashboard.address + "/api/events", {
-    headers: f.headers,
+    headers: { Authorization: "Bearer " + dashboard.token },
     signal: controller.signal,
   });
   const reader = response.body!.getReader();
@@ -107,18 +166,27 @@ it("streams SSE and closes the frontend when a different client stops the resear
     ": connected",
   );
   controller.abort();
-  f.store.mutate(f.service.researchId, "supervisor_closed", (m) => {
-    m.research.status = "stopped";
-    m.research.researcher_status = "stopped";
-    m.research.api_address = null;
-    m.research.process_id = null;
-    m.research.process_start_identity = null;
-  });
+  const exited = once(owner, "exit");
+  owner.kill();
+  await exited;
   await vi.waitFor(
     async () => {
       await expect(fetch(dashboard.address + "/api/meta")).rejects.toThrow();
     },
     { timeout: 3000 },
+  );
+});
+
+it("rejects a stale live attachment before returning a dashboard URL", async () => {
+  const f = await fixture();
+  f.store.mutate(f.service.researchId, "supervisor_closed", (m) => {
+    m.research.status = "stopped";
+    m.research.api_address = null;
+    m.research.process_id = null;
+    m.research.process_start_identity = null;
+  });
+  await expect(openDashboard(f.store.path, f.connection)).rejects.toThrow(
+    "Run /evoresearch attach again",
   );
 });
 
@@ -132,20 +200,45 @@ it("can explicitly reopen a stopped research read-only and closes it on frontend
     ...f.connection,
     readOnly: true,
   });
+  const headers = { Authorization: "Bearer " + dashboard.token };
   const meta = await (await fetch(dashboard.address + "/api/meta")).json();
   expect(meta.read_only).toBe(true);
   expect(
     (
       await fetch(dashboard.address + "/api/commands", {
         method: "POST",
-        headers: f.headers,
+        headers,
         body: JSON.stringify({ command: "resume", request_id: "no-resume" }),
       })
     ).status,
   ).toBe(403);
   expect(
-    (await fetch(dashboard.address + "/api/snapshot", { headers: f.headers }))
-      .status,
+    (await fetch(dashboard.address + "/api/snapshot", { headers })).status,
+  ).toBe(200);
+  await closeDashboards();
+  await expect(fetch(dashboard.address + "/api/meta")).rejects.toThrow();
+});
+
+it("keeps a read-only dashboard until this Pi explicitly closes it", async () => {
+  const f = await fixture();
+  f.store.mutate(f.service.researchId, "supervisor_closed", (m) => {
+    m.research.status = "stopped";
+  });
+  const dashboard = await openDashboard(f.store.path, {
+    ...f.connection,
+    readOnly: true,
+  });
+  const repeated = await openDashboard(f.store.path, {
+    ...f.connection,
+    readOnly: true,
+  });
+  expect(repeated).toEqual(dashboard);
+  expect(
+    (
+      await fetch(dashboard.address + "/api/snapshot", {
+        headers: { Authorization: "Bearer " + dashboard.token },
+      })
+    ).status,
   ).toBe(200);
   await closeDashboards();
   await expect(fetch(dashboard.address + "/api/meta")).rejects.toThrow();

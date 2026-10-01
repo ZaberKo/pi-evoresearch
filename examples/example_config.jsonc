@@ -25,6 +25,12 @@
   // Dashboard bind address and port. Use port 0 to select an available port.
   "dashboard_ip": "127.0.0.1",
   "dashboard_port": 40233,
+  // Optional certificate and private key for HTTPS. By default, the
+  // dashboard uses an ephemeral self-signed certificate.
+  // "dashboard_tls": {
+  //   "cert_path": "/absolute/path/to/dashboard.crt",
+  //   "key_path": "/absolute/path/to/dashboard.key"
+  // },
   "llm": {
     // Per-Research cap on in-flight model requests (streaming only). Long shell,
     // waiting for review and idle helpers do not occupy a slot. Default 4.

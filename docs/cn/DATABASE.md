@@ -88,6 +88,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
     "effective": {
       "dashboard_ip": "127.0.0.1",
       "dashboard_port": 40233,
+      "dashboard_tls": null,
       "llm": { "max_concurrent_requests": 4, "request_timeout_seconds": 600 },
       "roles": {
         "researcher": {},
@@ -248,6 +249,8 @@ commands 使用 `(research_id,request_id)` 去重，核对操作类型/请求指
 inbox 保留未确认消息。结果通知在完整消息持久写入原生会话后确认；人工输入则先保存 `evoresearch.input_delivery` 派发元数据并确认，再交给 Pi 的原生命令/输入处理。后者表示已经开始派发，不保证模型或命令执行完成；崩溃后的不确定输入不会自动重放。具体顺序见[上下文与通知](CONTEXT.md#其他消息与-subagent)。
 
 settings 中的 `researcher_context:<research_id>` 记录当前上下文转换请求、类型、旧会话引用及应用后的会话 ID；它支持 refresh/显式加载/失败重试，不以刷新计数作为索引。`supervisor_run:<research_id>:<instance_id>` 只保存 started_at 和完整收尾后才追加的 exit，实例 ID 已在 key 中，不再重复存储；是否完成收尾直接看 exit 是否存在，不额外保存 running/closed 字段。退出原因与记录时间保存在 exit 中：`normal_exit` 表示 Supervisor 正常收尾退出，`user_stop` 表示用户停止研究，`unclean_exit` 表示后来发现未完整收尾。退出前台 Pi 不产生研究退出记录。settings 中的 `project_owner:<Git 公共目录>` 保存项目持有者，启动时在 SQLite 事务内校验并更新。runtime 登记依靠 nonce/token 校验当前实例，并保存实际角色子进程的 PID 与启动身份，供关闭和恢复时检查。这些记录不是额外的全文会话镜像。
+
+`attachment_owner:<research_id>` 保存唯一 attached Pi 的 `{pid,start,nonce}`；这不是 Supervisor 的运行身份。SQLite 事务确保两个 Pi 不能同时认领，进程启动身份识别 PID 复用，nonce 防止错误释放别人的占用并保留 reload 身份。stop 保留记录；detach、退出或切换研究时删除。Pi 被 kill 后，下次 attach 验证进程已退出再替换，并撤销遗留的管理 token；无法确认退出时不会抢占。无需新增表或锁文件。
 
 预算来源 `budget_source:<research_id>:<seq>` 只保存文件路径、原文和 hash；旧限额、新限额已由研究事件保存，不重复放入 settings。正式运行的取消标记 `evaluation_cancelled:<research_id>:<request_id>` 只保存 true，身份与取消请求已在控制请求及去重记录中保存。
 

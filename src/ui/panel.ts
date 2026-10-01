@@ -45,6 +45,7 @@ export class ResearchPanel implements Component {
   private loadError = "";
   private stopped = false;
   private loading = false;
+  private connected = true;
   private tabRegions: TabRegion[] = [];
   private bodyTop = 0;
   private dockRegion = { y: 0, height: 0, start: 0 };
@@ -87,6 +88,7 @@ export class ResearchPanel implements Component {
       isOpen: () => this.pane.role === "researcher",
       readOnly: () => this.readOnly,
       stopped: () => this.researchStopped,
+      disconnected: () => !this.connected,
       escape: () => this.back(),
       beforeSend: () => this.pane.transcript.scroll.scrollToEnd(),
       afterSend: () => this.refresh(),
@@ -118,7 +120,9 @@ export class ResearchPanel implements Component {
   }
 
   private get readOnly(): boolean {
-    return !!this.connection.readOnly || this.researchStopped;
+    return (
+      !this.connected || !!this.connection.readOnly || this.researchStopped
+    );
   }
 
   private repaint() {
@@ -172,8 +176,16 @@ export class ResearchPanel implements Component {
     if (this.loading || this.pane.busy || this.stopped) return;
     this.loading = true;
     try {
-      const data = await snapshot(this.connection);
+      let data: Snapshot;
+      try {
+        data = await snapshot(this.connection);
+      } catch (error) {
+        this.connected = false;
+        this.input.browse();
+        throw error;
+      }
       if (this.stopped) return;
+      this.connected = true;
       this.data = data;
       this.loadError = "";
       if (this.readOnly) this.input.browse();
@@ -303,24 +315,27 @@ export class ResearchPanel implements Component {
       theme.fg("accent", "◆ evoresearch") +
       theme.fg("dim", " · ") +
       bold(theme, data?.task.title ?? this.connection.research.research_id);
-    const state = data
-      ? statusLabel(theme, data.research.status) +
-        (!this.researchStopped &&
-        (data.research.status === "pausing" ||
-          data.research.status === "paused")
-          ? theme.fg("muted", " · new proposals paused")
-          : "")
-      : "";
-    const stats = data
-      ? theme.fg("muted", "Researcher ") +
-        statusLabel(theme, data.research.researcher_status) +
-        theme.fg("dim", " · ") +
-        theme.fg("muted", "LLM ") +
-        data.llm.active +
-        "/" +
-        data.llm.limit +
-        theme.fg("muted", " · " + data.llm.queued + " waiting")
-      : "";
+    const state = !this.connected
+      ? theme.fg("warning", "disconnected")
+      : data
+        ? statusLabel(theme, data.research.status) +
+          (!this.researchStopped &&
+          (data.research.status === "pausing" ||
+            data.research.status === "paused")
+            ? theme.fg("muted", " · new proposals paused")
+            : "")
+        : "";
+    const stats =
+      data && this.connected
+        ? theme.fg("muted", "Researcher ") +
+          statusLabel(theme, data.research.researcher_status) +
+          theme.fg("dim", " · ") +
+          theme.fg("muted", "LLM ") +
+          data.llm.active +
+          "/" +
+          data.llm.limit +
+          theme.fg("muted", " · " + data.llm.queued + " waiting")
+        : "";
     const tabs = tabBar(theme, TABS, this.tab, width, stats);
     this.tabRegions = tabs.regions.map((region) => ({
       ...region,

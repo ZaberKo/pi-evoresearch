@@ -1,44 +1,24 @@
-// Project evoresearch configuration.
-//
-// Preparation copies this file to <repo>/.pi/evoresearch/config.jsonc. The runtime
-// also accepts <repo>/.pi/evoresearch/config.json and the global files
-// ~/.pi/agent/evoresearch/config.jsonc or config.json. Keep one file per
-// location. .jsonc may contain comments and trailing commas; .json may not.
-//
-// PI_CODING_AGENT_DIR, when set, replaces ~/.pi/agent.
-//
-// Merge is built-in defaults → global → project. Unknown fields are errors.
-// Credentials stay in Pi (auth.json, models.json, env, discovered providers);
-// this file never holds secrets.
-//
-// Worker counts, research stop conditions and evaluation timeouts belong in
-// research.md frontmatter (max_concurrent_workers, max_proposals, max_walltime,
-// max_parallel_evaluations, evaluation_timeout_seconds), not here.
-//
-// A research keeps the configuration read when it is created. Editing this
-// file applies to the next new research. `/evoresearch config` shows the
-// applied values and their sources.
-//
+// Project configuration: <repo>/.pi/evoresearch/config.jsonc.
+// Changes apply to new research. Worker limits and evaluation budgets go in research.md.
 {
   // Dashboard bind address and port. Use port 0 to select an available port.
   "dashboard_ip": "127.0.0.1",
   "dashboard_port": 40233,
+  // Optional HTTPS certificate; defaults to an ephemeral self-signed certificate.
+  // "dashboard_tls": {
+  //   "cert_path": "/absolute/path/to/dashboard.crt",
+  //   "key_path": "/absolute/path/to/dashboard.key"
+  // },
   "llm": {
-    // Per-Research cap on in-flight model requests (streaming only). Long shell,
-    // waiting for review and idle helpers do not occupy a slot. Default 4.
-    // User-level values are defaults for each Research. Project values override
-    // them. Different Researches have independent request capacity.
+    // Maximum concurrent model requests per research.
     "max_concurrent_requests": 4,
 
-    // Seconds from when a request actually starts (queue time excluded).
-    // Default 600. A positive number; need not be an integer.
+    // Request timeout in seconds, excluding queue time.
     "request_timeout_seconds": 600
   },
 
-  // Optional per-role overrides. model/thinkingLevel inherit Pi defaults captured
-  // at research start. Compaction inherits Pi user/project settings instead;
-  // these are native Pi names, and an empty object keeps inherited values.
-  // Uncomment only the fields needed; replace model placeholders before use.
+  // Optional role overrides; omitted fields inherit Pi settings.
+  // Uncomment needed fields and replace model placeholders before use.
   // "roles": {
   //   "researcher": {
   //     "model": "provider/research-model",
@@ -57,9 +37,6 @@
   //     "compaction": {}
   //   }
   // }
-  // Set enabled, reserveTokens and keepRecentTokens inside each compaction object.
-  // Pi defaults: enabled=true, reserveTokens=16384, keepRecentTokens=20000.
-  // enabled=false disables automatic compact, not initialization or refresh.
-  // Worker inheritance_summary_tokens defaults to 12000 and only controls the
-  // first parent-session summary; later compact uses the Worker's Pi settings.
+  // compaction uses Pi's enabled, reserveTokens and keepRecentTokens fields.
+  // inheritance_summary_tokens controls the Worker's initial parent-session summary.
 }

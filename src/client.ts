@@ -1,7 +1,4 @@
-import {
-  closeHistoryViewer,
-  openHistoryViewer,
-} from "./server/history-viewer.js";
+import { openHistoryViewer } from "./server/history-viewer.js";
 import { existsSync } from "node:fs";
 import { researchTask } from "./task/index.js";
 import type { SessionLogPage } from "./protocol/index.js";
@@ -30,6 +27,7 @@ import {
 } from "./supervisor/lifecycle.js";
 import { projectIdentity } from "./supervisor/project.js";
 import { discoverResearchResources } from "./pi/resources.js";
+import { claimAttachment, releaseAttachment } from "./attachment.js";
 export interface Connection {
   research: Research;
   address: string;
@@ -38,6 +36,28 @@ export interface Connection {
 }
 export function statePath() {
   return join(getAgentDir(), "evoresearch", "state.sqlite");
+}
+export function revokeConnectionToken(connection: Connection): void {
+  const path = statePath();
+  if (!existsSync(path)) return;
+  const store = new Store(path);
+  try {
+    store.revokeToken(connection.token);
+  } finally {
+    store.close();
+  }
+}
+export async function releaseResearchAttachment(
+  connection: Connection,
+): Promise<void> {
+  const path = statePath();
+  if (!existsSync(path)) return;
+  const store = new Store(path);
+  try {
+    await releaseAttachment(store, connection.research.research_id);
+  } finally {
+    store.close();
+  }
 }
 export async function checkTask(path: string) {
   const task = await parseTask(resolve(path));
@@ -93,7 +113,7 @@ export async function checkProject(repo: string) {
   }
 }
 
-function localAddress(address: string): URL {
+function localAddress(address: string, allowHttps = false): URL {
   let url: URL;
   try {
     url = new URL(address);
@@ -108,7 +128,7 @@ function localAddress(address: string): URL {
       records?.some(({ address }) => hostname === address),
     );
   if (
-    url.protocol !== "http:" ||
+    (url.protocol !== "http:" && !(allowHttps && url.protocol === "https:")) ||
     !local ||
     url.username ||
     url.password ||
@@ -116,7 +136,10 @@ function localAddress(address: string): URL {
     url.hash ||
     url.pathname !== "/"
   )
-    fail("Supervisor address must be an HTTP origin on this machine");
+    fail(
+      "Address must be a local HTTP origin" +
+        (allowHttps ? " or HTTPS origin" : ""),
+    );
   return url;
 }
 /** The owner has already completed startup; verify its local API instance. */
@@ -150,7 +173,20 @@ async function connectionFor(
   return {
     research,
     address: research.api_address,
-    token: store.issueToken(researchId, "admin"),
+    // The Supervisor may stop/restart while the readiness request is in flight.
+    // Check and issue together so shutdown cannot revoke tokens before this insert.
+    token: store.immediate(() => {
+      const current = store.getResearch(researchId);
+      if (
+        current.instance_id !== research.instance_id ||
+        current.api_address !== research.api_address ||
+        current.status === "stopped"
+      )
+        fail(
+          "Research changed while attaching. Run /evoresearch attach again.",
+        );
+      return store.issueToken(researchId, "admin");
+    }),
   };
 }
 export async function reserveResearchDirectory(
@@ -221,11 +257,13 @@ export async function startResearch(
     );
   const store = new Store(statePath());
   let directory: string | undefined;
+  let claimed = false;
+  let researchId: string | undefined;
   try {
     const researchRoot = await safePath(task.repo, ".evoresearch", false);
     await mkdir(researchRoot, { recursive: true, mode: 0o700 });
     const reserved = await reserveResearchDirectory(store, researchRoot);
-    const researchId = reserved.research_id;
+    researchId = reserved.research_id;
     directory = reserved.directory;
     // Freeze input documents and configuration in the research_started transaction.
     const research: Research = {
@@ -258,10 +296,12 @@ export async function startResearch(
       await rm(directory, { recursive: true, force: true });
       throw error;
     }
-    for (const previous of project)
-      await closeHistoryViewer(store.path, previous.research.research_id);
+    claimed = await claimAttachment(store, researchId);
     await startSupervisor(store.path, researchId);
     return await connectionFor(store, researchId);
+  } catch (error) {
+    if (claimed && researchId) await releaseAttachment(store, researchId);
+    throw error;
   } finally {
     store.close();
   }
@@ -269,40 +309,45 @@ export async function startResearch(
 /** Load a saved research after the user selects it in start. Never attach to a live owner. */
 export async function loadResearch(researchId: string): Promise<Connection> {
   const store = new Store(statePath());
+  let claimed = false;
   try {
+    claimed = await claimAttachment(store, researchId);
     await reconcileStoppedResearch(store, researchId);
     if ((await researchOwnerState(store.getResearch(researchId))) !== "stopped")
       fail(
         "This research already has a running owner; stop it there before loading saved progress.",
       );
-    const project = await checkProject(
-      researchTask(store.getResearch(researchId)).repo,
-    );
-    for (const previous of project)
-      await closeHistoryViewer(store.path, previous.research.research_id);
     await startSupervisor(store.path, researchId, true);
     return await connectionFor(store, researchId);
+  } catch (error) {
+    if (claimed) await releaseAttachment(store, researchId);
+    throw error;
   } finally {
     store.close();
   }
 }
-/** Attach never starts a Supervisor or a role. Any local Pi may control a live
- * Supervisor; stopped research is opened as a saved, read-only viewer.
+/** A research has one attached frontend Pi, including saved read-only viewing.
+ * Attach never starts a Supervisor or role.
  */
 export async function attachResearch(researchId: string): Promise<Connection> {
   if (!/^[a-z0-9]{12}$/.test(researchId)) fail("Invalid research_id");
   if (!existsSync(statePath()))
     fail("No saved researches. Run /evoresearch start first.");
   const store = new Store(statePath());
+  let claimed = false;
   try {
+    claimed = await claimAttachment(store, researchId);
     const research = store.getResearch(researchId);
     if ((await researchOwnerState(research)) !== "stopped")
       return await connectionFor(store, researchId);
     await reconcileStoppedResearch(store, researchId);
+    return await openHistoryViewer(store.path, researchId);
+  } catch (error) {
+    if (claimed) await releaseAttachment(store, researchId);
+    throw error;
   } finally {
     store.close();
   }
-  return openHistoryViewer(statePath(), researchId);
 }
 
 export async function stopResearch(
@@ -313,10 +358,16 @@ export async function stopResearch(
   const researchId = connection.research.research_id;
   try {
     const owner = store.getResearch(researchId);
+    if (owner.instance_id !== connection.research.instance_id)
+      fail("Research instance changed. Attach again before stopping it.");
     try {
       await command(connection, "stop");
     } catch (error) {
-      if ((await researchOwnerState(owner)) !== "stopped") throw error;
+      if (
+        store.getResearch(researchId).status !== "stopped" &&
+        (await researchOwnerState(owner)) !== "stopped"
+      )
+        throw error;
     }
     const deadline = performance.now() + 20_000;
     while ((await researchOwnerState(owner)) !== "stopped") {
@@ -402,7 +453,7 @@ export async function command(
   return value;
 }
 export function dashboardUrl(connection: Connection) {
-  localAddress(connection.address);
+  localAddress(connection.address, true);
   return connection.address + "/#token=" + encodeURIComponent(connection.token);
 }
 export async function resumeResearch(connection: Connection, path?: string) {

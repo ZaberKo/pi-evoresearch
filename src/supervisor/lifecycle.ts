@@ -330,6 +330,7 @@ export async function finishResearchRun(
     m.research.process_start_identity = null;
     m.research.researcher_status = "stopped";
     m.research.status = "stopped";
+    store.revokeResearchAdminTokens(researchId);
     if (reason === "unclean_exit")
       m.research.last_error = {
         source: "supervisor",

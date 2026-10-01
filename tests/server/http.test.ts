@@ -1,18 +1,61 @@
 import { expect, it, vi } from "vitest";
-import { get as httpGet } from "node:http";
-import { dashboardUrl, snapshot as clientSnapshot } from "../../src/client.js";
+import { get as httpsGet } from "node:https";
+import { connect as connectTcp } from "node:net";
+import { readFileSync } from "node:fs";
+import { dashboardUrl } from "../../src/client.js";
 import { startServer } from "../../src/server/index.js";
 import { resolve } from "node:path";
 import { researchSpecDocument } from "../../src/dev/fixture-spec.js";
 import { httpFixture as fixture } from "../support/http-server.js";
+const tls = {
+  cert_path: resolve("tests/fixtures/dashboard-test-cert.pem"),
+  key_path: resolve("tests/fixtures/dashboard-test-key.pem"),
+};
+function trustedStatus(url: string, origin?: string): Promise<number> {
+  return new Promise((resolveStatus, reject) => {
+    httpsGet(
+      url,
+      {
+        ca: readFileSync(tls.cert_path),
+        headers: origin ? { Origin: origin } : undefined,
+      },
+      (response) => {
+        response.resume();
+        resolveStatus(response.statusCode ?? 0);
+      },
+    ).on("error", reject);
+  });
+}
 
-it("rejects another attached client's input as soon as stop is accepted", async () => {
+it("closes an incomplete TLS handshake without waiting for the peer", async () => {
+  const f = await fixture();
+  const url = new URL(f.server.address);
+  const socket = connectTcp(Number(url.port), "127.0.0.1");
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("connect", resolve);
+      socket.once("error", reject);
+    });
+    await Promise.race([
+      f.server.close(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("TLS shutdown hung")), 1000),
+      ),
+    ]);
+  } finally {
+    socket.destroy();
+  }
+});
+
+it("closes control admission as soon as stop is accepted", async () => {
   const stopped = vi.fn();
-  const f = await fixture("stopadmission", undefined, { onStop: stopped });
+  const f = await fixture("stopadmission", undefined, {
+    onStop: stopped,
+    apiOnly: true,
+  });
   f.store.mutate(f.service.researchId, "researcher_ready", (m) => {
     m.research.researcher_status = "ready";
   });
-  const second = f.store.issueToken(f.service.researchId, "admin");
   const post = (token: string, command: string, args = {}) =>
     fetch(f.server.address + "/api/commands", {
       method: "POST",
@@ -29,14 +72,33 @@ it("rejects another attached client's input as soon as stop is accepted", async 
     "ready",
   );
   expect(
-    (await post(second, "message", { text: "Do more work", mode: "queue" }))
+    (await post(f.token, "message", { text: "Do more work", mode: "queue" }))
       .status,
   ).toBe(403);
-  expect((await post(second, "pause")).status).toBe(403);
+  expect((await post(f.token, "pause")).status).toBe(403);
+  expect((await post(f.token, "stop")).status).toBe(403);
+  expect(stopped).toHaveBeenCalledOnce();
   expect(f.store.messages(f.service.researchId)).toHaveLength(0);
   expect(
     await (await fetch(f.server.address + "/api/meta")).json(),
   ).toMatchObject({ read_only: true });
+});
+
+it("rejects requests to an old live API after the research is restarted", async () => {
+  const f = await fixture("instanceguard", undefined, { apiOnly: true });
+  f.store.mutate(f.service.researchId, "new_instance", (m) => {
+    m.research.instance_id = "next-instance";
+  });
+  const response = await fetch(f.server.address + "/api/commands", {
+    method: "POST",
+    headers: f.headers,
+    body: JSON.stringify({ command: "pause", request_id: "stale-pause" }),
+  });
+  expect(response.status).toBe(403);
+  expect(await response.json()).toMatchObject({
+    error: expect.stringContaining("instance changed"),
+  });
+  expect(f.service.research().status).toBe("running");
 });
 
 it("returns file-based current detail while keeping review history in the database", async () => {
@@ -147,22 +209,24 @@ it("uses the configured IP and port, preserves origin checks, and serves page ro
     m.research.config.effective.dashboard_ip = "0.0.0.0";
     m.research.config.effective.dashboard_port = 0;
   });
+  const automatic = await startServer(f.store, f.service);
+  expect(automatic.address).toMatch(/^https:\/\//);
+  await automatic.close();
+  f.store.mutate(f.service.researchId, "test_tls", (m) => {
+    m.research.config.effective.dashboard_tls = tls;
+  });
   const server = await startServer(f.store, f.service);
   try {
     expect(server.server.address()).toMatchObject({ address: "0.0.0.0" });
+    expect(server.address).toMatch(/^https:\/\//);
     expect(
-      (
-        await fetch(server.address + "/api/meta", {
-          headers: { Origin: server.address },
-        })
-      ).status,
+      await trustedStatus(server.address + "/api/meta", server.address),
     ).toBe(200);
     expect(
-      (
-        await fetch(server.address + "/api/meta", {
-          headers: { Origin: "https://foreign.example" },
-        })
-      ).status,
+      await trustedStatus(
+        server.address + "/api/meta",
+        "https://foreign.example",
+      ),
     ).toBe(403);
   } finally {
     await server.close();
@@ -175,18 +239,28 @@ it.each(["127.0.0.2", "::1", "::"])(
     const f = await fixture();
     f.store.mutate(f.service.researchId, "test_binding", (m) => {
       m.research.config.effective.dashboard_ip = ip;
+      if (ip === "::") m.research.config.effective.dashboard_tls = tls;
     });
     const server = await startServer(f.store, f.service);
     try {
       const connection = {
         address: server.address,
         research: f.service.research(),
-        token: f.store.issueToken(f.service.researchId, "admin"),
+        token: server.browserToken!,
       };
       expect(dashboardUrl(connection)).toContain(server.address);
-      expect((await clientSnapshot(connection)).research.research_id).toBe(
-        f.service.researchId,
-      );
+      if (ip === "::")
+        expect(await trustedStatus(server.address + "/api/meta")).toBe(200);
+      else
+        expect(
+          (
+            await (
+              await fetch(server.address + "/api/snapshot", {
+                headers: { Authorization: "Bearer " + server.browserToken },
+              })
+            ).json()
+          ).research.research_id,
+        ).toBe(f.service.researchId);
     } finally {
       await server.close();
     }
@@ -319,9 +393,12 @@ it("serves ordinary no-Origin requests and blocks foreign origins and unauthenti
   ).toBe(403);
   const hostStatus = await new Promise<number | undefined>(
     (resolve, reject) => {
-      httpGet(
+      httpsGet(
         server.address + "/api/snapshot",
-        { headers: { ...headers, Host: "evil.example" } },
+        {
+          rejectUnauthorized: false,
+          headers: { ...headers, Host: "evil.example" },
+        },
         (response) => {
           response.resume();
           resolve(response.statusCode);
@@ -332,43 +409,27 @@ it("serves ordinary no-Origin requests and blocks foreign origins and unauthenti
   expect(hostStatus).toBe(403);
 });
 
-it("uses per-research cookies and requires an Origin for cookie mutations", async () => {
+it("uses per-listener bearer tokens and never authenticates a cookie", async () => {
   const a = await fixture("researcha"),
     b = await fixture("researchb");
-  const login = async (f: typeof a) => {
-    const r = await fetch(f.server.address + "/api/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: f.token }),
-    });
-    expect(r.status).toBe(200);
-    return r.headers.get("set-cookie")!.split(";")[0]!;
-  };
-  const ca = await login(a),
-    cb = await login(b);
-  expect(ca.split("=")[0]).not.toBe(cb.split("=")[0]);
-  const cookie = ca + "; " + cb;
+  expect(a.token).not.toBe(b.token);
   expect(
     (
       await fetch(a.server.address + "/api/snapshot", {
-        headers: { Cookie: cookie },
+        headers: { Cookie: "evoresearch_researcha=" + a.token },
       })
     ).status,
-  ).toBe(200);
+  ).toBe(403);
+  expect(
+    (await fetch(a.server.address + "/api/snapshot", { headers: b.headers }))
+      .status,
+  ).toBe(403);
   const command = {
     method: "POST",
-    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    headers: { ...a.headers, "Content-Type": "application/json" },
     body: JSON.stringify({ command: "pause", request_id: "pause" }),
   };
   expect(
     (await fetch(a.server.address + "/api/commands", command)).status,
-  ).toBe(403);
-  expect(
-    (
-      await fetch(a.server.address + "/api/commands", {
-        ...command,
-        headers: { ...command.headers, Origin: a.server.address },
-      })
-    ).status,
   ).toBe(200);
 });

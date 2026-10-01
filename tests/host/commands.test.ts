@@ -32,6 +32,8 @@ vi.mock("../../src/client.js", async (original) => ({
   stopResearch: vi.fn(),
   loadResearch: vi.fn(),
   startResearch: vi.fn(),
+  revokeConnectionToken: vi.fn(),
+  releaseResearchAttachment: vi.fn(),
   checkTask: vi.fn(async () => ({ project: [] })),
 }));
 const fixture = {
@@ -80,6 +82,7 @@ beforeEach(() => {
   vi.mocked(client.attachResearch).mockResolvedValue(connection);
   vi.mocked(client.stopResearch).mockResolvedValue({
     ...connection,
+    token: "viewer-test",
     readOnly: true,
   });
 });
@@ -326,8 +329,10 @@ it("keeps the started research selected across reload, then selects its read-onl
   host(pi);
   vi.mocked(closeDashboards).mockClear();
   await registered.handler("stop", ctx);
-  expect(closeDashboards).toHaveBeenCalled();
+  expect(closeDashboards).toHaveBeenCalledOnce();
+  expect(client.revokeConnectionToken).toHaveBeenCalledWith(connection);
   expect(client.stopResearch).toHaveBeenCalledWith(connection);
+  expect(client.releaseResearchAttachment).not.toHaveBeenCalled();
   expect(ctx.ui.notify).toHaveBeenLastCalledWith(
     expect.stringContaining("Research stopped;"),
     "info",
@@ -335,12 +340,177 @@ it("keeps the started research selected across reload, then selects its read-onl
   expect(client.loadResearch).not.toHaveBeenCalled();
   vi.mocked(closeDashboards).mockClear();
   await registered.handler("stop", ctx);
-  expect(closeDashboards).toHaveBeenCalledOnce();
+  expect(closeDashboards).not.toHaveBeenCalled();
   expect(client.stopResearch).toHaveBeenCalledOnce();
   await registered.handler("pause", ctx);
   expect(ctx.ui.notify).toHaveBeenLastCalledWith(
     expect.stringContaining("This saved research is read only"),
     "error",
+  );
+});
+
+it("keeps the dashboard open when stopping fails before the attachment changes", async () => {
+  vi.mocked(client.startResearch).mockResolvedValue(connection);
+  vi.mocked(client.stopResearch).mockRejectedValueOnce(
+    new Error("Research is still stopping"),
+  );
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  host({
+    registerTool() {},
+    on: vi.fn(),
+    getThinkingLevel: () => "low",
+    registerCommand: (_name: string, command: typeof registered) => {
+      registered = command;
+    },
+  } as unknown as ExtensionAPI);
+  const ctx = {
+    cwd: "/tmp",
+    ui: { notify: vi.fn(), setWidget: vi.fn(), setStatus: vi.fn() },
+  } as unknown as ExtensionCommandContext;
+  await registered.handler("start", ctx);
+  vi.mocked(closeDashboards).mockClear();
+  await registered.handler("stop", ctx);
+  expect(closeDashboards).not.toHaveBeenCalled();
+  expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+    expect.stringContaining("Research is still stopping"),
+    "error",
+  );
+});
+
+it("revokes this Pi's control token when detaching", async () => {
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  host({
+    registerTool() {},
+    on: vi.fn(),
+    getThinkingLevel: () => "low",
+    registerCommand: (_name: string, command: typeof registered) => {
+      registered = command;
+    },
+  } as unknown as ExtensionAPI);
+  const ctx = {
+    cwd: "/tmp",
+    ui: { notify: vi.fn(), setWidget: vi.fn(), setStatus: vi.fn() },
+  } as unknown as ExtensionCommandContext;
+  await registered.handler("attach research", ctx);
+  await registered.handler("detach", ctx);
+  expect(closeDashboards).toHaveBeenCalled();
+  expect(client.revokeConnectionToken).toHaveBeenCalledWith(connection);
+  expect(client.releaseResearchAttachment).toHaveBeenCalledWith(connection);
+});
+
+it("releases the old attachment only after a successful switch", async () => {
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  host({
+    registerTool() {},
+    on: vi.fn(),
+    registerCommand: (_: string, command: typeof registered) => {
+      registered = command;
+    },
+  } as unknown as ExtensionAPI);
+  const ctx = {
+    cwd: "/tmp",
+    ui: { notify: vi.fn(), setWidget: vi.fn(), setStatus: vi.fn() },
+  } as unknown as ExtensionCommandContext;
+  await registered.handler("attach research", ctx);
+  vi.mocked(closeDashboards).mockClear();
+  vi.mocked(client.attachResearch).mockRejectedValueOnce(
+    new Error("Already attached to another Pi"),
+  );
+  await registered.handler("attach nextresearch", ctx);
+  expect(client.releaseResearchAttachment).not.toHaveBeenCalled();
+  expect(closeDashboards).not.toHaveBeenCalled();
+  const next = {
+    ...connection,
+    token: "next-token",
+    research: { ...connection.research, research_id: "nextresearch" },
+  };
+  vi.mocked(client.attachResearch).mockResolvedValueOnce(next);
+  await registered.handler("attach nextresearch", ctx);
+  expect(client.releaseResearchAttachment).toHaveBeenCalledWith(connection);
+  expect(client.releaseResearchAttachment).toHaveBeenCalledOnce();
+  await registered.handler("detach", ctx);
+  expect(client.releaseResearchAttachment).toHaveBeenLastCalledWith(next);
+});
+
+it("releases a new claim if replacing the old dashboard fails", async () => {
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  host({
+    registerTool() {},
+    on: vi.fn(),
+    registerCommand: (_: string, command: typeof registered) => {
+      registered = command;
+    },
+  } as unknown as ExtensionAPI);
+  const ctx = {
+    cwd: "/tmp",
+    ui: { notify: vi.fn(), setWidget: vi.fn(), setStatus: vi.fn() },
+  } as unknown as ExtensionCommandContext;
+  await registered.handler("attach research", ctx);
+  const next = {
+    ...connection,
+    token: "next-token",
+    research: { ...connection.research, research_id: "nextresearch" },
+  };
+  vi.mocked(client.attachResearch).mockResolvedValueOnce(next);
+  vi.mocked(closeDashboards).mockRejectedValueOnce(
+    new Error("Cannot close dashboard"),
+  );
+  await registered.handler("attach nextresearch", ctx);
+  expect(client.releaseResearchAttachment).toHaveBeenCalledWith(next);
+  expect(client.releaseResearchAttachment).not.toHaveBeenCalledWith(connection);
+  expect(client.revokeConnectionToken).toHaveBeenCalledWith(next);
+});
+
+it("retains the attachment when detach cleanup fails, so detach can be retried", async () => {
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  host({
+    registerTool() {},
+    on: vi.fn(),
+    registerCommand: (_: string, command: typeof registered) => {
+      registered = command;
+    },
+  } as unknown as ExtensionAPI);
+  const ctx = {
+    cwd: "/tmp",
+    ui: { notify: vi.fn(), setWidget: vi.fn(), setStatus: vi.fn() },
+  } as unknown as ExtensionCommandContext;
+  await registered.handler("attach research", ctx);
+  vi.mocked(closeDashboards).mockRejectedValueOnce(
+    new Error("Cannot close dashboard"),
+  );
+  await registered.handler("detach", ctx);
+  expect(client.releaseResearchAttachment).not.toHaveBeenCalled();
+  await registered.handler("detach", ctx);
+  expect(client.releaseResearchAttachment).toHaveBeenCalledWith(connection);
+});
+
+it("retains attachment on reload and releases it on Pi quit after local servers close", async () => {
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  const events = new Map<
+    string,
+    (event: { reason: string }) => Promise<void>
+  >();
+  host({
+    registerTool() {},
+    on: (name: string, handler: (event: { reason: string }) => Promise<void>) =>
+      events.set(name, handler),
+    registerCommand: (_: string, command: typeof registered) => {
+      registered = command;
+    },
+  } as unknown as ExtensionAPI);
+  const ctx = {
+    cwd: "/tmp",
+    ui: { notify: vi.fn(), setWidget: vi.fn(), setStatus: vi.fn() },
+  } as unknown as ExtensionCommandContext;
+  await registered.handler("attach research", ctx);
+  vi.mocked(closeDashboards).mockClear();
+  await events.get("session_shutdown")!({ reason: "reload" });
+  expect(client.releaseResearchAttachment).not.toHaveBeenCalled();
+  expect(closeDashboards).not.toHaveBeenCalled();
+  await events.get("session_shutdown")!({ reason: "quit" });
+  expect(client.releaseResearchAttachment).toHaveBeenCalledWith(connection);
+  expect(vi.mocked(closeDashboards).mock.invocationCallOrder[0]).toBeLessThan(
+    vi.mocked(client.releaseResearchAttachment).mock.invocationCallOrder[0]!,
   );
 });
 

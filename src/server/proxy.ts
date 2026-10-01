@@ -28,7 +28,7 @@ export function proxyApi(
       },
       (response) => {
         response.on("error", (error) => res.destroy(error));
-        // Keep CORS and cookies at the frontend boundary, not the internal API.
+        // Keep CORS at the frontend boundary; forward only the Supervisor token.
         for (const name of [
           "content-type",
           "cache-control",

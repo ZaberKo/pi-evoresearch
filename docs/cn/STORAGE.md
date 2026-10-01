@@ -141,7 +141,7 @@ Supervisor 启动时创建新的 `instance_id` 并保存运行记录。`/evorese
 
 首次 `start` 成功后自动 attach 到该 Research，后续操作针对它；Pi `/reload` 保留当前进程中的选择。`attach` 无参数时列出当前 Git 项目的研究，传 `research_id` 时直接连接。`view` 和 `dashboard` 未 attach 时会报错，不自动选择研究。`start` 发现已有活实例时拒绝重复启动，提示先 attach，必要时停止它。加载不自动重新启动旧 Worker，也不解除既有暂停或预算限制。无交互界面的 `start` 在没有活实例时直接创建新研究。
 
-运行中 attach 连接已发布的 Supervisor 内部 API，并核对研究 ID 和实例 ID。已停止记录由当前 Pi 创建随机回环端口的只读 API，供 TUI 获取保存状态；两者均不提供网页。`dashboard` 按需在当前 Pi 启动独立网页服务，运行中将已认证 API 请求转发到 Supervisor，停止后直接读取保存记录。网页服务优先使用研究配置端口，占用时改用系统分配端口。stop、detach、切换 attachment 或退出 Pi 都关闭网页服务；stop 保留只读 attachment，不自动重开网页。另一 Pi 的网页服务不会被抢占或关闭。
+attach 首先在 SQLite 原子占用该研究，运行中和已停止的记录均只允许一个 Pi attach；原 Pi detach、退出或被确认已退出后，另一 Pi 才可接手。运行中连接已发布的 Supervisor 内部 API，并核对研究 ID 和实例 ID。已停止记录由当前 Pi 创建随机回环端口的只读 API，供 TUI 获取保存状态；两者均不提供网页。`dashboard` 按需在当前 Pi 启动独立网页服务，运行中将已认证 API 请求转发到 Supervisor，停止后直接读取保存记录。网页服务优先使用研究配置端口，占用时改用系统分配端口。stop、detach、切换 attachment 或退出 Pi 都关闭网页服务；stop 保留只读 attachment 及其占用，不自动重开网页。只读服务不轮询其他 Pi；实时网页仅保留 Supervisor 进程退出检测。
 
 `researcher_refresh_count` 仅统计成功的主动 refresh：新上下文构建成功并登记后增加一次，重复登记不重复增加。失败、尚未完成、加载旧研究、失败重试和退出状态核对都不增加。运行身份由已有 nonce/token 校验，refresh 来源按请求关联，不依赖这个统计值。
 

@@ -65,9 +65,9 @@
 
 研究通过 Pi 中的 `/evoresearch start` 启动。Supervisor 独立运行在后台，Researcher、Worker 和 Reviewer 各用独立的 Pi 会话进程。本包不提供独立的 `evoresearch` 终端命令。
 
-关闭面板、浏览器或前台 Pi 都不停止研究。新 Pi 可执行 `/evoresearch attach`，在当前 Git 项目的研究列表中选择；即使只有一项也会显示选择界面。`/evoresearch attach <research_id>` 直接连接指定研究，不要求 Pi 位于该项目目录。非交互调用必须传入 ID。取消选择或连接失败时保留之前的连接。多个 Pi 可以同时查看并向同一后台研究提交命令。
+关闭面板、浏览器或前台 Pi 都不停止研究。新 Pi 可执行 `/evoresearch attach`，在当前 Git 项目的研究列表中选择；即使只有一项也会显示选择界面。`/evoresearch attach <research_id>` 直接连接指定研究，不要求 Pi 位于该项目目录。非交互调用必须传入 ID。取消选择或连接失败时保留之前的连接。同一研究同时只允许一个 Pi attach，包括已停止研究的只读查看；先在原 Pi detach 或退出，再用另一个 Pi 连接。原 Pi 被 kill 后，下次 attach 确认进程已退出便可接手，不需要手动删锁。
 
-`detach` 无参数，仅清除当前 Pi 的选中项，不影响后台研究或其他客户端；再次 `/reload` 也不会恢复已断开的选择。若当前连接为只读，同时关闭本 Pi 为该研究创建的查看服务，其浏览器页面将断开。查看其他历史研究可直接再次 `attach` 选择，也可先 `detach`。
+`detach` 无参数，关闭当前 Pi 的本地查看服务并释放 attachment，不停止后台研究；再次 `/reload` 也不会恢复已断开的选择。查看其他历史研究可直接再次 `attach` 选择，新连接成功后释放旧研究；连接失败保留原选中项。正常退出 Pi 也释放占用；`/reload` 保留占用。
 
 `view` 和 `dashboard` 只打开已连接的研究，不再隐式选择。尚未 attach 时会提示先执行 `attach` 或 `start`。`attach` 不重启已停止的研究；继续研究应使用 `start` 并选择加载旧进度。
 
@@ -75,10 +75,12 @@
 
 `stop` 等待角色、托管进程和日志收尾，前台 Pi 保持运行。若等待超时，明确提示仍在停止，旧研究继续占用项目；后台收尾完成后才可再次 start。后台运行不等于电脑重启后自动恢复。
 
+`stop` 保留 attachment 占用。停止已开始后，不再接受消息或其他控制操作；需要另一个 Pi 接手查看时，仍须 detach 或退出当前 Pi。
+
 ## 实现入口
 
 Pi 命令注册见 [host.ts](../../src/host.ts)，面板连接见 [client.ts](../../src/client.ts)；状态变更及实际操作见 [supervisor/service.ts](../../src/supervisor/service.ts)。退出、显式加载和中断实验的边界见[存储与恢复](STORAGE.md)。
 
-当前 Pi 的 `/evoresearch stop` 完成后保留只读 attachment，并关闭已打开的 Dashboard 服务和浏览器连接。`view` 仍可查看记录；再次显式执行 `dashboard` 才启动新的只读网页服务，不启动 Agent。若由另一客户端停止研究或后台异常退出，网页服务也会关闭；先重新 `attach`，再运行 `view` / `dashboard` 获取有效连接。只读查看不能发送消息、pause、resume 或 compact；继续研究应使用 `start` 并选择加载旧进度。Dashboard 服务由当前 Pi 持有，detach、切换 attachment 或退出 Pi 时关闭；运行中的后台 Supervisor 不受前台退出影响。
+当前 Pi 的 `/evoresearch stop` 完成后保留只读 attachment，并关闭已打开的 Dashboard 服务和浏览器连接。`view` 仍可查看记录；再次显式执行 `dashboard` 才启动新的只读网页服务，不启动 Agent。后台 Supervisor 进程异常退出时，实时网页服务也会关闭；在当前 Pi 中重新执行 `attach` 后，再运行 `view` / `dashboard` 获取只读连接。只读查看不能发送消息、pause、resume 或 compact；继续研究应使用 `start` 并选择加载旧进度。Dashboard 服务由当前 Pi 持有，detach、切换 attachment 或退出 Pi 时关闭；运行中的后台 Supervisor 不受前台退出影响。
 
 再次 `start` 成功后，当前选中项会切换到本次启动的 Research，之后的 `view`、`dashboard` 和管理命令都作用于它。选择新建会获得新的 research_id，旧记录保留；已经打开的旧研究网页不会自动切换到新研究。

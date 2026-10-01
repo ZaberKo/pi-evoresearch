@@ -76,7 +76,7 @@ export async function httpFixture(
     getSession,
     ...serverOptions,
   });
-  const token = store.issueToken(name, "admin");
+  const token = server.browserToken ?? store.issueToken(name, "admin");
   return {
     root,
     web,

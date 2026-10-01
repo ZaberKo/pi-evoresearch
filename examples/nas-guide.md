@@ -111,7 +111,7 @@ Use uv (.venv is already configured with all packages installed); use only GPUs 
 | `/evoresearch resume` | 恢复派发，或请求重建失败的 Researcher |
 | `/evoresearch stop` | 停止角色和托管实验，保存记录，Pi 保持运行 |
 
-Docker 中将 `dashboard` 给出的完整链接复制到宿主机浏览器。
+Docker 中将 `dashboard` 给出的完整 HTTPS 链接复制到宿主机浏览器。默认自签名证书会显示浏览器警告；可在全局配置中用 `dashboard_tls` 指定受信任的证书和私钥。
 
 TUI 中选中 Researcher，按 Enter 查看对话，再按 Enter 开启输入；Esc 返回。也可通过 Dashboard 发消息。在 Researcher 输入框使用 `/compact` 可附加摘要要求。
 

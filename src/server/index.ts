@@ -11,16 +11,19 @@ import { parseConfig } from "../config/index.js";
 import { isResearchStopped } from "../domain/research.js";
 import { parseTaskText } from "../task/index.js";
 import { readSessionLog } from "./session-log.js";
+import { dashboardTls } from "./tls.js";
 import {
-  createServer,
+  createServer as createHttpServer,
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import type { Socket } from "node:net";
 import { realpath } from "node:fs/promises";
 import type { Store } from "../store/index.js";
 import type { ResearchService } from "../supervisor/service.js";
 import { Queries, publicWorker } from "../store/queries.js";
-import { fail, errorMessage } from "../util.js";
+import { fail, errorMessage, id } from "../util.js";
 async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
   let size = 0;
   const parts: Buffer[] = [];
@@ -62,15 +65,26 @@ export async function startServer(
     isStopping?: () => boolean;
     apiOnly?: boolean;
     apiProxy?: string;
+    apiProxyToken?: string;
   } = {},
 ) {
   const researchId = service.researchId;
+  const instance = service.research().instance_id;
   const config = service.research().config.effective;
   const bindIp = options.ip ?? config.dashboard_ip;
   const bindPort = options.port ?? config.dashboard_port;
   parseConfig({ dashboard_ip: bindIp, dashboard_port: bindPort });
+  if (options.apiProxy && !options.apiProxyToken)
+    fail("Dashboard proxy token is required");
+  const tlsOptions = options.apiOnly
+    ? undefined
+    : await dashboardTls(config.dashboard_tls);
+  const scheme = tlsOptions ? "https" : "http";
+  const browserToken = options.apiOnly ? undefined : id() + id() + id();
+  const viewerToken =
+    options.apiOnly && options.readOnly ? id() + id() + id() : undefined;
   const hostAt = (ip: string, port: number) =>
-    new URL(`http://${isIP(ip) === 6 ? `[${ip}]` : ip}:${port}`).host;
+    new URL(`${scheme}://${isIP(ip) === 6 ? `[${ip}]` : ip}:${port}`).host;
   const allowedHosts = new Set<string>();
   const queries = new Queries(store, researchId);
   const usageReader = new ResearchUsageReader();
@@ -79,7 +93,6 @@ export async function startServer(
       store.researchSessionPaths(researchId),
       options.getSessions?.().map((session) => session.sessionManager),
     );
-  const instance = service.research().instance_id;
   let stopping = false;
   const readOnly = () =>
     stopping ||
@@ -88,9 +101,8 @@ export async function startServer(
     isResearchStopped(service.research());
   let address = "";
   const sockets = new Set<ServerResponse>();
-  const cookieName =
-    "evoresearch_" + researchId.replace(/[^a-zA-Z0-9_-]/g, "_");
-  const server = createServer((req, res) => {
+  const connections = new Set<Socket>();
+  const handleRequest = (req: IncomingMessage, res: ServerResponse) => {
     void handle(req, res).catch((error) => {
       if (res.headersSent) {
         res.end();
@@ -102,9 +114,16 @@ export async function startServer(
         code: code ?? "invalid_request",
       });
     });
+  };
+  const server = tlsOptions
+    ? createHttpsServer(tlsOptions, handleRequest)
+    : createHttpServer(handleRequest);
+  server.on("connection", (socket) => {
+    connections.add(socket);
+    socket.once("close", () => connections.delete(socket));
   });
   async function handle(req: IncomingMessage, res: ServerResponse) {
-    const url = new URL(req.url ?? "/", address || "http://127.0.0.1");
+    const url = new URL(req.url ?? "/", address || `${scheme}://127.0.0.1`);
     const origin = req.headers.origin;
     const devOrigins = Array.isArray(options.devOrigin)
       ? options.devOrigin
@@ -116,11 +135,15 @@ export async function startServer(
     const requestHost = req.headers.host ?? new URL(address).host;
     if (!allowedHosts.has(requestHost))
       fail("Unexpected Host header", "forbidden");
-    if (origin && origin !== `http://${requestHost}` && !developmentOrigin)
+    if (origin && origin !== `${scheme}://${requestHost}` && !developmentOrigin)
       fail("Origin is not allowed: " + origin, "forbidden");
+    if (service.research().instance_id !== instance)
+      fail(
+        "Research instance changed. Attach again to inspect it.",
+        "forbidden",
+      );
     if (developmentOrigin) {
       res.setHeader("Access-Control-Allow-Origin", origin!);
-      res.setHeader("Access-Control-Allow-Credentials", "true");
       res.setHeader("Vary", "Origin");
     }
     if (req.method === "OPTIONS") {
@@ -142,39 +165,23 @@ export async function startServer(
       });
       return;
     }
-    const cookie = req.headers.cookie
-      ?.split(";")
-      .map((x) => x.trim())
-      .find((x) => x.startsWith(cookieName + "="))
-      ?.slice(cookieName.length + 1);
-    const token =
-      req.headers.authorization?.replace(/^Bearer\s+/, "") ?? cookie;
-    if (url.pathname === "/api/session" && req.method === "POST") {
-      const input = await body(req);
-      if (typeof input.token !== "string") fail("Missing token", "forbidden");
-      const cap = store.capability(input.token);
-      if (cap?.research_id !== researchId || cap.role !== "admin")
-        fail("Invalid session token", "forbidden");
-      const session = store.issueToken(researchId, "admin");
-      res.setHeader(
-        "Set-Cookie",
-        cookieName + "=" + session + "; HttpOnly; SameSite=Strict; Path=/api",
-      );
-      json(res, 200, { ok: true });
-      return;
-    }
+    const token = req.headers.authorization?.replace(/^Bearer\s+/, "");
     if (url.pathname.startsWith("/api/")) {
-      const cap = token ? store.capability(token) : undefined;
-      if (cap?.research_id !== researchId || cap.role !== "admin")
-        fail("Authentication required", "forbidden");
-      if (req.method === "POST" && !req.headers.authorization && !origin)
-        fail("Origin required for cookie commands", "forbidden");
+      const authorized = options.apiOnly
+        ? options.readOnly
+          ? Boolean(token && token === viewerToken)
+          : (() => {
+              const cap = token ? store.capability(token) : undefined;
+              return cap?.research_id === researchId && cap.role === "admin";
+            })()
+        : Boolean(token && token === browserToken);
+      if (!authorized) fail("Authentication required", "forbidden");
       if (options.apiProxy) {
         if (req.method === "POST" && readOnly())
           fail("This research is open for read-only inspection.", "forbidden");
         sockets.add(res);
         res.once("close", () => sockets.delete(res));
-        await proxyApi(req, res, options.apiProxy, token!);
+        await proxyApi(req, res, options.apiProxy, options.apiProxyToken!);
         return;
       }
       const seq = url.searchParams.has("as_of")
@@ -381,23 +388,22 @@ export async function startServer(
       }
       if (req.method === "POST" && url.pathname === "/api/commands") {
         const input = await body(req);
-        if (readOnly())
-          fail(
-            "This research is open for read-only inspection. Use /evoresearch start to load saved progress.",
-            "forbidden",
-          );
         if (
           typeof input.request_id !== "string" ||
           !input.request_id.trim() ||
           input.request_id.length > 200
         )
           fail("request_id is required");
+        if (readOnly())
+          fail(
+            "This research is open for read-only inspection. Use /evoresearch start to load saved progress.",
+            "forbidden",
+          );
         let result: { seq: number } | undefined;
         if (input.command === "stop") {
           if (!options.onStop)
             fail("This server cannot stop the research", "forbidden");
-          // Close admission before replying, including commands from a second
-          // attached client while roles are still saving their final records.
+          // Close admission before replying, while roles save final records.
           stopping = true;
           options.onStop();
           json(res, 200, { commit_seq: service.research().state_version });
@@ -486,13 +492,22 @@ export async function startServer(
         if (bindIp === "::" || iface.family === "IPv4")
           allowedHosts.add(hostAt(iface.address, bound.port));
   }
-  address = "http://" + hostAt(advertisedIp, bound.port);
+  address = scheme + "://" + hostAt(advertisedIp, bound.port);
+  let closing: Promise<void> | undefined;
   return {
     address,
+    browserToken,
+    viewerToken,
     server,
-    async close() {
-      for (const socket of sockets) socket.end();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+    close() {
+      return (closing ??= new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+        for (const response of sockets) response.end();
+        server.closeAllConnections();
+        // closeAllConnections only sees established HTTP requests. A peer can
+        // leave a raw TCP socket waiting for the TLS handshake indefinitely.
+        for (const socket of connections) socket.destroy();
+      }));
     },
   };
 }

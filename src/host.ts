@@ -15,6 +15,8 @@ import {
   dashboardUrl,
   resumeResearch,
   statePath,
+  revokeConnectionToken,
+  releaseResearchAttachment,
   type Connection,
 } from "./client.js";
 import type { TaskLimits } from "./protocol/index.js";
@@ -89,6 +91,7 @@ const HELP = [
   "Pause does not freeze Researcher conversations. Resume does not restart Workers.",
   "Outside the panel, input goes to your ordinary Pi session. Esc returns there.",
   "Research runs in the background after Pi exits. Reconnect with attach; stop ends it.",
+  "Each research allows one attached Pi. Detach or quit before connecting from another Pi.",
 ].join("\n");
 export function parseArguments(
   text: string,
@@ -166,8 +169,33 @@ export default function evoresearch(pi: ExtensionAPI) {
     currentContext = undefined;
   };
   const attach = async (value: Connection, ctx: ExtensionCommandContext) => {
-    await closeDashboards();
-    clear();
+    const previous = connection;
+    const sameResearch =
+      previous?.research.research_id === value.research.research_id;
+    const sameConnection =
+      sameResearch &&
+      previous?.address === value.address &&
+      previous.token === value.token;
+    try {
+      if (!sameConnection) await closeDashboards();
+      if (previous && previous.token !== value.token) {
+        if (previous.readOnly && (!sameResearch || !value.readOnly))
+          await closeHistoryViewer(statePath(), previous.research.research_id);
+        revokeConnectionToken(previous);
+      }
+      clear();
+      if (previous && !sameResearch) await releaseResearchAttachment(previous);
+    } catch (error) {
+      // Connecting the new research acquired its claim first. If replacing
+      // the old UI fails, do not strand a second claim in this Pi.
+      if (!sameConnection) revokeConnectionToken(value);
+      if (!sameResearch) {
+        if (value.readOnly)
+          await closeHistoryViewer(statePath(), value.research.research_id);
+        await releaseResearchAttachment(value);
+      }
+      throw error;
+    }
     connection = value;
     selection.connection = value;
     currentContext = ctx;
@@ -203,10 +231,15 @@ export default function evoresearch(pi: ExtensionAPI) {
   pi.on("session_shutdown", async (event) => {
     clear();
     if (event.reason === "quit") {
+      const previous = connection;
       connection = null;
       selection.connection = null;
       await closeDashboards();
       await closeHistoryViewers();
+      if (previous) {
+        revokeConnectionToken(previous);
+        await releaseResearchAttachment(previous);
+      }
     }
   });
   pi.registerCommand("evoresearch", {
@@ -332,14 +365,18 @@ export default function evoresearch(pi: ExtensionAPI) {
           requireNoArguments(action, rest);
           const previous = connection;
           clear();
-          connection = null;
-          selection.connection = null;
           await closeDashboards();
           if (previous?.readOnly)
             await closeHistoryViewer(
               statePath(),
               previous.research.research_id,
             );
+          if (previous) {
+            revokeConnectionToken(previous);
+            await releaseResearchAttachment(previous);
+          }
+          connection = null;
+          selection.connection = null;
           ctx.ui.notify(
             previous
               ? "Detached from research: " + previous.research.research_id
@@ -392,7 +429,6 @@ export default function evoresearch(pi: ExtensionAPI) {
         if (action === "stop") {
           if (rest.length)
             throw new Error("Use /evoresearch stop without arguments.");
-          await closeDashboards();
           if (connection.readOnly) {
             ctx.ui.notify("This saved research is already stopped.", "info");
             return;

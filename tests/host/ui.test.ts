@@ -1,7 +1,7 @@
 import { mergeConfig } from "../../src/config/index.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
-import { describe, expect, it, vi, afterEach } from "vitest";
+import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
 import {
   DefaultResourceLoader,
   initTheme,
@@ -32,6 +32,9 @@ import type { Snapshot } from "../../src/protocol/index.js";
 import * as viewers from "../../src/server/history-viewer.js";
 import * as dashboards from "../../src/server/dashboard.js";
 import * as client from "../../src/client.js";
+beforeEach(() => {
+  vi.spyOn(client, "releaseResearchAttachment").mockResolvedValue();
+});
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -445,6 +448,7 @@ describe("Pi host integration", () => {
       await stop({ reason });
     expect(shutdown).not.toHaveBeenCalled();
     expect(closeDashboard).not.toHaveBeenCalled();
+    expect(client.releaseResearchAttachment).not.toHaveBeenCalled();
     await stop({ reason: "quit" });
     expect(shutdown).toHaveBeenCalledOnce();
     expect(closeDashboard).toHaveBeenCalledOnce();

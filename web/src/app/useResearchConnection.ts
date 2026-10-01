@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Snapshot } from "@evo/protocol";
 import { isResearchStopped } from "@evo/domain/research";
-import { api, authenticate, command, ApiFailure } from "@/lib/api";
+import {
+  api,
+  authenticate,
+  command,
+  ApiFailure,
+  streamEvents,
+} from "@/lib/api";
 import { hasSnapshot } from "@/lib/model";
 
 export type Meta = {
@@ -36,7 +42,7 @@ export function useResearchConnection() {
 
   useEffect(() => {
     mounted.current = true;
-    let source: EventSource | undefined;
+    let stream: AbortController | undefined;
     let reconnect: ReturnType<typeof setTimeout> | undefined;
     let cancelled = false,
       refreshing = false,
@@ -48,13 +54,13 @@ export function useResearchConnection() {
       }
     };
     const retry = () => {
-      source?.close();
+      stream?.abort();
       clearTimeout(reconnect);
       if (!cancelled) reconnect = setTimeout(() => void connect(), 2000);
     };
     const recover = (error: unknown) => {
       report(error);
-      source?.close();
+      stream?.abort();
       // Retry transport and temporary server failures. Identity/protocol/authentication
       // errors require a fresh connection from Pi rather than an endless retry loop.
       if (
@@ -123,12 +129,11 @@ export function useResearchConnection() {
         setMeta(meta);
         await fetchLatest();
         if (cancelled) return;
-        source = new EventSource("/api/events?after=" + seqRef.current, {
-          withCredentials: true,
-        });
-        const receive = (event: MessageEvent) => {
+        const controller = new AbortController();
+        stream = controller;
+        const receive = (data: string) => {
           try {
-            const value = JSON.parse(event.data) as {
+            const value = JSON.parse(data) as {
               research_id: string;
               seq: number;
             };
@@ -140,12 +145,12 @@ export function useResearchConnection() {
             void fetchLatest().catch(recover);
           } catch (e) {
             report(e);
-            source?.close();
+            controller.abort();
           }
         };
-        source.addEventListener("runtime", (event) => {
+        const receiveRuntime = (data: string) => {
           try {
-            const value = JSON.parse((event as MessageEvent).data) as {
+            const value = JSON.parse(data) as {
               research_id: string;
               llm: Snapshot["llm"];
               evaluation_queue: string[];
@@ -167,21 +172,28 @@ export function useResearchConnection() {
           } catch (e) {
             report(e);
           }
-        });
-        source.addEventListener("change", receive as EventListener);
-        source.onopen = () => {
-          if (!cancelled) {
-            setConnected(true);
-            setError("");
-          }
         };
-        source.onerror = () => {
-          source?.close();
-          if (!cancelled) {
-            setConnected(false);
-            retry();
-          }
-        };
+        void streamEvents(
+          "/api/events?after=" + seqRef.current,
+          controller.signal,
+          () => {
+            if (!cancelled) {
+              setConnected(true);
+              setError("");
+            }
+          },
+          (type, data) => {
+            if (type === "change") receive(data);
+            else if (type === "runtime") receiveRuntime(data);
+          },
+        ).then(
+          () => {
+            if (!cancelled && !controller.signal.aborted) retry();
+          },
+          (error) => {
+            if (!cancelled && !controller.signal.aborted) recover(error);
+          },
+        );
       } catch (e) {
         recover(e);
       }
@@ -190,7 +202,7 @@ export function useResearchConnection() {
     return () => {
       cancelled = true;
       mounted.current = false;
-      source?.close();
+      stream?.abort();
       clearTimeout(reconnect);
     };
   }, []);

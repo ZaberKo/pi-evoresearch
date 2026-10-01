@@ -28,13 +28,26 @@ export async function openDashboard(
     opening = (async () => {
       const store = new Store(dbPath);
       let timer: ReturnType<typeof setInterval> | undefined;
+      let closing: Promise<void> | undefined;
       try {
         const researchId = connection.research.research_id;
         const service = new ResearchService(store, researchId);
+        const current = service.research();
+        if (
+          current.instance_id !== connection.research.instance_id ||
+          (!connection.readOnly &&
+            (isResearchStopped(current) ||
+              current.api_address !== connection.address ||
+              (await researchOwnerState(current)) === "stopped"))
+        )
+          throw new Error(
+            "This attachment is no longer active. Run /evoresearch attach again before opening the dashboard.",
+          );
         const serverOptions = {
           webDirectory: options.webDirectory,
           readOnly: connection.readOnly,
           apiProxy: connection.readOnly ? undefined : connection.address,
+          apiProxyToken: connection.readOnly ? undefined : connection.token,
           devOrigin: process.env.EVORESEARCH_DEV_ORIGIN,
         };
         const server = await startServer(store, service, serverOptions).catch(
@@ -43,48 +56,41 @@ export async function openDashboard(
             return startServer(store, service, { ...serverOptions, port: 0 });
           },
         );
-        let closing: Promise<void> | undefined;
         const close = () =>
           (closing ??= (async () => {
             if (timer) clearInterval(timer);
             try {
-              server.server.closeAllConnections();
               await server.close();
             } finally {
               store.close();
             }
           })());
         if (!connection.readOnly) {
+          // Normal stop/switch/detach closes this listener in the host. Only
+          // watch for a lost background process; saved viewers need no polling.
           let checking = false;
           timer = setInterval(() => {
             if (checking || closing) return;
             checking = true;
             void (async () => {
-              const current = service.research();
-              if (
-                isResearchStopped(current) ||
-                current.instance_id !== connection.research.instance_id ||
-                current.api_address !== connection.address ||
-                (await researchOwnerState(current)) === "stopped"
-              ) {
-                if (dashboards.get(identity) === opening)
-                  dashboards.delete(identity);
-                await close();
-              }
+              if ((await researchOwnerState(current)) !== "stopped") return;
+              if (dashboards.get(identity) === opening)
+                dashboards.delete(identity);
+              await close();
             })()
-              .catch(() => {
-                if (dashboards.get(identity) === opening)
-                  dashboards.delete(identity);
-                return close();
-              })
               .finally(() => {
                 checking = false;
-              });
-          }, 250);
+              })
+              .catch(() => undefined);
+          }, 1000);
           timer.unref();
         }
         return {
-          connection: { ...connection, address: server.address },
+          connection: {
+            ...connection,
+            address: server.address,
+            token: server.browserToken!,
+          },
           close,
         };
       } catch (error) {

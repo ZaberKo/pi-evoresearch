@@ -258,10 +258,12 @@ it("retries partially saved interruption records and writes the closed marker la
 
 it("preserves normal shutdown information on subsequent reconciliation and reload", async () => {
   const f = await supervisorFixture();
+  const admin = f.store.issueToken(f.s.research_id, "admin");
   f.store.mutate(f.s.research_id, "owner", (m) => {
     m.research.instance_id = "normal";
   });
   await finishResearchRun(f.store, f.s.research_id, "normal", "normal_exit");
+  expect(f.store.capability(admin)).toBeUndefined();
   const state = f.store.getResearch(f.s.research_id);
   expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(false);
   expect(f.store.getResearch(f.s.research_id)).toEqual(state);

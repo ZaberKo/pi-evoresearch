@@ -728,6 +728,9 @@ export class Store {
       .onConflictDoNothing()
       .run();
   }
+  deleteSetting(key: string) {
+    this.orm.delete(tables.settings).where(eq(tables.settings.key, key)).run();
+  }
   issueToken(
     researchId: string,
     role: string,
@@ -750,6 +753,23 @@ export class Store {
       .from(tables.capabilities)
       .where(eq(tables.capabilities.hash, hash(token)))
       .get();
+  }
+  revokeToken(token: string): void {
+    this.orm
+      .delete(tables.capabilities)
+      .where(eq(tables.capabilities.hash, hash(token)))
+      .run();
+  }
+  revokeResearchAdminTokens(researchId: string): void {
+    this.orm
+      .delete(tables.capabilities)
+      .where(
+        and(
+          eq(tables.capabilities.research_id, researchId),
+          eq(tables.capabilities.role, "admin"),
+        ),
+      )
+      .run();
   }
   enqueue(
     researchId: string,

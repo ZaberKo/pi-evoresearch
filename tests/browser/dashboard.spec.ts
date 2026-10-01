@@ -401,7 +401,7 @@ for (const objectiveCount of [2, 3]) {
     const server = await startServer(store, service, {
       webDirectory: resolve("dist/web"),
     });
-    const token = store.issueToken(research.research_id, "admin");
+    const token = server.browserToken!;
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     try {
@@ -418,6 +418,7 @@ for (const objectiveCount of [2, 3]) {
         "127.0.0.1",
         "Automatic",
         server.address,
+        "Automatic self-signed",
       ]);
       const capturedModel = page.locator(".captured-model");
       await expect(capturedModel.locator("dd")).toHaveText([
@@ -510,7 +511,16 @@ for (const objectiveCount of [2, 3]) {
       ).toHaveCount(0);
 
       const payload = await page.evaluate(
-        async () => await (await fetch("/api/snapshot")).text(),
+        async () =>
+          await (
+            await fetch("/api/snapshot", {
+              headers: {
+                Authorization:
+                  "Bearer " +
+                  sessionStorage.getItem("evoresearch.dashboard-token"),
+              },
+            })
+          ).text(),
       );
       expect(payload).not.toContain("runner_token");
       expect(payload).not.toContain("DO-NOT-EXPOSE");

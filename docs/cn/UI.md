@@ -44,7 +44,7 @@ Activity 集中展示当前 Research 的 Worker 执行、实验和审查记录�
 
 ### 页面地址
 
-使用 React Router 的浏览器路由：`/agents`、`/population`、`/results`、`/activity`、`/settings`。根地址跳到 Agents。打开会话使用 `/agents?agent=<target>`（Researcher 为 `researcher`，Worker 为 ID，Reviewer 为 `reviewer:<worker-id>`，具体审查为 `review:<review-id>`）；打开候选详情使用 `/population?worker=<worker-id>`，baseline 使用 `worker=baseline`。浏览器前进、后退与刷新保留这些选择。认证 fragment 交换成 cookie 后移除，不写入后续页面地址。
+使用 React Router 的浏览器路由：`/agents`、`/population`、`/results`、`/activity`、`/settings`。根地址跳到 Agents。打开会话使用 `/agents?agent=<target>`（Researcher 为 `researcher`，Worker 为 ID，Reviewer 为 `reviewer:<worker-id>`，具体审查为 `review:<review-id>`）；打开候选详情使用 `/population?worker=<worker-id>`，baseline 使用 `worker=baseline`。浏览器前进、后退与刷新保留这些选择。认证 fragment 保存到当前标签页的 sessionStorage 后移除，不写入后续页面地址。
 
 ### 记录历史的范围
 
@@ -90,6 +90,8 @@ Researcher 会话默认浏览，输入框置灰；按 Enter、Ctrl+N（fullscree
 输入时使用前台 Pi 的编辑按键；只读页和浏览状态由面板导航。关闭面板恢复宿主，不改写全局快捷键。后台插件的快捷键、临时 UI 叠层、widget、header/footer/editor 不跨进程转发。角色本身始终以无交互 UI 模式运行，不因用户打开会话而切换执行方式。
 
 角色页使用固定两行状态栏：第一行显示角色、INPUT/BROWSE/READ ONLY 和跟随状态；第二行依次显示模型、`think:<等级>`、上下文占用、当前回复的 TPS，运行状态放在最后。宽窗口带上下文用量条，70% 起用 warning、90% 起用 error 色；窄窗口优先保留模型、thinking 和上下文，省略用量条、TPS 和排队消息数。使用 Pi 当前主题的前景和底色，不要求 Nerd Font。
+
+TUI 的现有快照轮询检测到连接失败时，保留已加载内容和输入草稿，显示 disconnected 并禁用 Researcher 输入。临时断线恢复后可重新输入；研究已停止或重启时，应返回 Pi 重新 `attach`，不会自动切换到另一种查看服务。
 
 TUI 与 Dashboard 对话状态栏采用相同数据口径：
 
@@ -152,7 +154,7 @@ Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型
 
 网页颜色只来自 [tokens.css](../../web/src/theme/tokens.css) 的 CSS 变量，分两层：`--palette-*` 原始色板只在该文件内使用；组件、React Flow 的 `--xy-*` 变量和 SVG 图表只引用 `--color-*`、`--chart-*` 等语义变量，SVG 颜色通过 class 设置而非属性。默认深色，侧栏可切换浅色，选择保存在浏览器 localStorage。换色时改色板或 `[data-theme]` 下的语义映射；新增主题只需新增一组语义映射并登记到 [theme.ts](../../web/src/theme/theme.ts)。发行包带预构建页面，`/evoresearch dashboard` 在当前 Pi 中按需启动网页服务，无需启动 Vite。运行中的 API 和 SSE 转发到 Supervisor 的随机回环控制端口；Supervisor 不提供网页。stop、detach、切换 attachment 或退出 Pi 时网页服务关闭；stop 后再次执行 `dashboard` 可打开只读网页。
 
-服务默认监听 `127.0.0.1:40233`，可通过 `dashboard_ip`、`dashboard_port` 设置；检查 Host 和浏览器 Origin，监听所有网卡时也只接受本机 IP 对应的 Host。认证 token 位于打开链接的 URL fragment，前端交换 cookie 后清除 fragment。控制操作检查权限和研究身份，API 不提供任意文件路径读取，Worker 凭证不会随网页状态发送。token 是访问凭据，并非一次性链接，不要公开分享。
+服务默认使用 `https://127.0.0.1:40233`，可通过 `dashboard_ip`、`dashboard_port` 设置；默认自动生成自签名证书，也可通过 `dashboard_tls` 指定证书。检查 Host 和浏览器 Origin，监听所有网卡时也只接受本机 IP 对应的 Host。认证 token 位于打开链接的 URL fragment，前端将它保存在当前标签页的 sessionStorage，清除 fragment，并通过请求头访问 API；不使用 cookie。token 只在当前 Dashboard 服务运行期间有效，stop、detach、切换 attachment 或退出 Pi 后，旧链接不能认证新服务。控制操作检查权限和研究身份，API 不提供任意文件路径读取，Worker 凭证不会随网页状态发送。完整链接是访问凭据，不要公开分享。
 
 这面向可信本机使用，不是多用户远程部署方案；同一系统用户本就可以读取本机状态与文件。正常 dashboard 与开发 Vite 的来源处理不同，开发连接方式见[开发指南](DEVELOPMENT.md)。
 
@@ -160,7 +162,7 @@ Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型
 
 实现入口：[panel.ts](../../src/ui/panel.ts)（布局与按键路由）、[conversation-pane.ts](../../src/ui/conversation-pane.ts)（会话）、[researcher-input.ts](../../src/ui/researcher-input.ts)（输入）、[population-page.ts](../../src/ui/population-page.ts)、[pages.ts](../../src/ui/pages.ts)（Agents 与 Settings）、[chrome.ts](../../src/ui/chrome.ts)（页头与按键提示）、[population.ts](../../src/ui/population.ts)、[App.tsx](../../web/src/app/App.tsx)、[features/](../../web/src/features/)、[theme/tokens.css](../../web/src/theme/tokens.css)、[MarkdownDocument.tsx](../../web/src/components/MarkdownDocument.tsx)、[session-log.ts](../../src/server/session-log.ts)。
 
-面板只有 Agents、Population、Settings 三页，1–3 和 ←/→ 用于切页。Researcher 会话默认浏览。按 Enter、Ctrl+N（fullscreen 下也可点击输入框）启用输入后，这些键才作为普通文本与光标移动；Ctrl+N 或 Esc 回到浏览模式。已打开的面板和网页也会在收到停止状态后立即变为只读，草稿保留；停止后的面板保留置灰输入框，按 Enter 或 Ctrl+N 会说明输入不可用；网页也禁用修改操作，HTTP 服务拒绝所有研究控制命令。
+面板只有 Agents、Population、Settings 三页，1–3 和 ←/→ 用于切页。Researcher 会话默认浏览。按 Enter、Ctrl+N（fullscreen 下也可点击输入框）启用输入后，这些键才作为普通文本与光标移动；Ctrl+N 或 Esc 回到浏览模式。已打开的面板和网页也会在收到停止状态后立即变为只读，草稿保留；停止后的面板保留置灰输入框，按 Enter 或 Ctrl+N 会说明输入不可用；网页也禁用修改操作，HTTPS 服务拒绝所有研究控制命令。
 
 ## 研究总用量
 
@@ -181,7 +183,7 @@ Worker 因研究停止、异常退出或未正常收尾而中断时，持久化�
 
 Reviewer 的状态直接来自每次审查记录：`running / completed / failed / interrupted`，不再以 `saved` 代替结果。历史审查界面显示每轮审查的状态、Reviewer ID 和批准/要求修改结论；Dashboard 将轮次与时间放在选择器中，身份与结论放在标题和审查信息区。同一 Reviewer 可对应多轮记录，TUI 选择器同时显示轮次编号，避免复用后的同结论记录无法区分。失败和中断记录同样可以查看已有会话与错误原因；`completed` 仅表示正常返回意见，是否通过由 `decision` 单独表示。
 
-只读权限不等于研究已停止。Worker、Reviewer 会话及历史时间点始终只读；已停止研究的 Researcher 输入也禁用。另一个 Pi attach 到运行中的 Supervisor 后可以正常输入和管理，同样按研究记录显示当前 Worker/Reviewer。前台断线不会改变后台角色状态，也不会自动重发已经提交的输入。
+只读权限不等于研究已停止。Worker、Reviewer 会话及历史时间点始终只读；已停止研究的 Researcher 输入也禁用。每项研究只有一个 attached Pi，运行中和只读查看都占用 attachment；detach 或退出后另一 Pi 才可接手。前台断线不会改变后台角色状态，也不会自动重发已经提交的输入。
 
 TUI 和 Dashboard 的 Researcher 输入统一交给后台处理，支持 `/compact` 和 `/compact 补充要求`，调用同一套定制压缩流程；没有独立的 Compact 按钮。两者也支持该角色已加载且不要求交互 UI 的插件命令、prompt template 和 `/skill:名称`；TUI 从角色读取补全列表。`/model`、`/reload` 等 Pi 内置命令需回到普通 Pi 输入框使用。每个 Worker 在画板上只有一个 Reviewer 节点，节点标注审查次数，在会话内选择每次审查，不为每次调用另画节点。
 

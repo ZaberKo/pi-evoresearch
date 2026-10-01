@@ -1,8 +1,7 @@
-import ts from "typescript";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
 import { test, expect } from "@playwright/test";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Store } from "../../src/store/index.js";
@@ -105,7 +104,7 @@ async function fixture() {
       "/?research=" +
       research.research_id +
       "#token=" +
-      store.issueToken(research.research_id, "admin"),
+      server.browserToken,
     async close() {
       await server.close();
       store.close();
@@ -250,14 +249,14 @@ test("keeps retrying if the first reconnect handshake also fails", async ({
   }
 });
 
-test("retries bootstrap authentication after a temporary transport failure", async ({
+test("retries the initial snapshot after a temporary transport failure", async ({
   page,
 }) => {
   const f = await fixture();
-  let loginRequests = 0;
+  let snapshotRequests = 0;
   try {
-    await page.route("**/api/session", (route) =>
-      ++loginRequests === 1
+    await page.route("**/api/snapshot", (route) =>
+      ++snapshotRequests === 1
         ? route.abort("connectionfailed")
         : route.continue(),
     );
@@ -265,7 +264,7 @@ test("retries bootstrap authentication after a temporary transport failure", asy
     await expect(page.getByText("Connected", { exact: true })).toBeVisible({
       timeout: 8000,
     });
-    expect(loginRequests).toBe(2);
+    expect(snapshotRequests).toBeGreaterThanOrEqual(2);
     expect(new URL(page.url()).hash).toBe("");
   } finally {
     await page.close();
@@ -419,53 +418,4 @@ test("page and Agent URLs survive refresh and browser history; notifications app
     await page.close();
     await f.close();
   }
-});
-
-test("LAN HTTP can submit dashboard commands without randomUUID", async ({
-  page,
-}) => {
-  const source = ts.transpileModule(
-    readFileSync(resolve("web/src/lib/api.ts"), "utf8"),
-    {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.ES2022,
-      },
-    },
-  ).outputText;
-  const requests: Record<string, unknown>[] = [];
-  await page.route("http://192.0.2.1/**", async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api.js")
-      return route.fulfill({
-        contentType: "application/javascript",
-        body: source,
-      });
-    if (path === "/api/commands") {
-      requests.push(route.request().postDataJSON());
-      return route.fulfill({
-        contentType: "application/json",
-        body: '{"commit_seq":1}',
-      });
-    }
-    return route.fulfill({
-      contentType: "text/html",
-      body: "<html><body>LAN fixture</body></html>",
-    });
-  });
-  await page.goto("http://192.0.2.1/");
-  const result = await page.evaluate(async () => {
-    const path = "/api.js";
-    const { command } = await import(path);
-    await command("pause");
-    await command("message", { text: "/compact", mode: "queue" });
-    return { secure: window.isSecureContext, uuid: typeof crypto.randomUUID };
-  });
-  expect(result).toEqual({ secure: false, uuid: "undefined" });
-  expect(requests.map((request) => request.command)).toEqual([
-    "pause",
-    "message",
-  ]);
-  expect(requests[0]!.request_id).toMatch(/^[0-9a-f]{32}$/);
-  expect(requests[1]!.request_id).not.toBe(requests[0]!.request_id);
 });

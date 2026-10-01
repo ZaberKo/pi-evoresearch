@@ -38,6 +38,7 @@ export class ResearcherInput {
       isOpen: () => boolean;
       readOnly: () => boolean;
       stopped: () => boolean;
+      disconnected: () => boolean;
       escape: () => void;
       /** Return to the latest output before a message is delivered. */
       beforeSend: () => void;
@@ -97,9 +98,11 @@ export class ResearcherInput {
   toggle() {
     if (!this.deps.isOpen()) return;
     if (this.deps.readOnly())
-      this.notice = this.deps.stopped()
-        ? "This research is stopped; message input is unavailable."
-        : "This is a saved research viewer; attach to a running research to send messages.";
+      this.notice = this.deps.disconnected()
+        ? "Connection unavailable; if the research has stopped or restarted, return to Pi and run /evoresearch attach again."
+        : this.deps.stopped()
+          ? "This research is stopped; message input is unavailable."
+          : "This is a saved research viewer; attach to a running research to send messages.";
     else {
       this.notice = "";
       this.browsing = !this.browsing;
@@ -196,12 +199,12 @@ export class ResearcherInput {
     const pointer = this.deps.tui.mode === "fullscreen";
     const key = this.toggleKeyAvailable() ? "Enter or Ctrl+N" : "Enter";
     const message = this.deps.readOnly()
-      ? this.deps.stopped()
-        ? "Stopped research · read only · message input unavailable"
-        : "Read-only viewer · attach to a running research to send messages"
-      : (pointer
-          ? key.replace(" or ", ", ") + " or click here"
-          : key) +
+      ? this.deps.disconnected()
+        ? "Disconnected · message input unavailable · /evoresearch attach to reconnect"
+        : this.deps.stopped()
+          ? "Stopped research · read only · message input unavailable"
+          : "Read-only viewer · attach to a running research to send messages"
+      : (pointer ? key.replace(" or ", ", ") + " or click here" : key) +
         " to write to Researcher" +
         (this.toggleKeyAvailable() ? "" : " (Ctrl+N is assigned in Pi)");
     const border = theme.fg("borderMuted", "─".repeat(Math.max(0, width)));

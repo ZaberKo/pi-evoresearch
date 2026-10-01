@@ -1,7 +1,7 @@
 import type { CompactionSettings } from "@earendil-works/pi-coding-agent";
 import { isIP } from "node:net";
 import { access, readFile } from "node:fs/promises";
-import path from "node:path";
+import path, { isAbsolute } from "node:path";
 import { createHash } from "node:crypto";
 import { parse, printParseErrorCode, type ParseError } from "jsonc-parser";
 import type {
@@ -14,12 +14,14 @@ import type {
 export type ConfigInput = {
   dashboard_ip?: string;
   dashboard_port?: number;
+  dashboard_tls?: { cert_path: string; key_path: string } | null;
   llm?: Partial<FrameworkConfig["llm"]>;
   roles?: Partial<Record<Role, RoleConfig>>;
 };
 export const DEFAULT_CONFIG: FrameworkConfig = {
   dashboard_ip: "127.0.0.1",
   dashboard_port: 40233,
+  dashboard_tls: null,
   llm: { max_concurrent_requests: 4, request_timeout_seconds: 600 },
   roles: {
     researcher: {},
@@ -129,7 +131,11 @@ export function parseConfig(input: string | unknown): ConfigInput {
     typeof input === "string" ? parseJsonc(input) : input,
     "config",
   );
-  keys(root, ["dashboard_ip", "dashboard_port", "llm", "roles"], "config");
+  keys(
+    root,
+    ["dashboard_ip", "dashboard_port", "dashboard_tls", "llm", "roles"],
+    "config",
+  );
   if (
     root.dashboard_ip !== undefined &&
     (typeof root.dashboard_ip !== "string" ||
@@ -149,6 +155,13 @@ export function parseConfig(input: string | unknown): ConfigInput {
     throw new Error(
       "dashboard_port must be an integer from 0 to 65535 (0 selects an available port)",
     );
+  if (root.dashboard_tls !== undefined && root.dashboard_tls !== null) {
+    const tls = record(root.dashboard_tls, "dashboard_tls");
+    keys(tls, ["cert_path", "key_path"], "dashboard_tls");
+    for (const name of ["cert_path", "key_path"])
+      if (typeof tls[name] !== "string" || !isAbsolute(tls[name]))
+        throw new Error(`dashboard_tls.${name} must be an absolute path`);
+  }
   if (root.llm !== undefined) {
     const llm = record(root.llm, "llm");
     keys(llm, ["max_concurrent_requests", "request_timeout_seconds"], "llm");
@@ -229,6 +242,10 @@ export function mergeConfig(
         project.dashboard_port ??
         global.dashboard_port ??
         DEFAULT_CONFIG.dashboard_port,
+      dashboard_tls:
+        project.dashboard_tls !== undefined
+          ? project.dashboard_tls
+          : (global.dashboard_tls ?? DEFAULT_CONFIG.dashboard_tls),
       llm: {
         ...DEFAULT_CONFIG.llm,
         ...global.llm,

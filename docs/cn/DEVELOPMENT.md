@@ -75,12 +75,12 @@ pnpm dev:fixtures
 
 连接真实研究开发页面时：
 
-1. 执行 `start` 前，为前台 Pi 设置 `EVORESEARCH_DEV_ORIGIN=http://127.0.0.1:5173`，由后台 Supervisor 继承。仅在 attach 时设置不会改变已启动服务。
+1. 打开 Dashboard 前，为前台 Pi 设置 `EVORESEARCH_DEV_ORIGIN=https://127.0.0.1:5173`。Dashboard 由当前 Pi 提供，读取该进程的环境变量；修改后需重启 Pi。
 2. 从 `/evoresearch dashboard` 取得服务地址和认证 fragment。
-3. 在插件仓库执行 `EVORESEARCH_SERVER=http://127.0.0.1:<实际端口> pnpm dev:web`。
+3. 在插件仓库执行 `EVORESEARCH_SERVER=https://127.0.0.1:<实际端口> pnpm dev:web`。
 4. 打开 Vite 的地址，并在其后附上同一个 `/#token=…`。若 Vite 换了端口，允许的 Origin 也必须一致。
 
-Vite 代理 `/api` 到 Supervisor；生产使用时 HTTP 服务直接提供预构建页面、API 和 SSE，不需要这套开发代理。
+Vite 代理 `/api` 到 Dashboard 服务；生产使用时 HTTPS 服务直接提供预构建页面、API 和 SSE，不需要这套开发代理。开发服务器也使用自动生成的自签名证书。
 
 ## 断点与依赖
 

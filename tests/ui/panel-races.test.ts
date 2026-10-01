@@ -12,6 +12,31 @@ vi.mock("../../src/client.js", async (original) => ({
 beforeEach(() => vi.resetAllMocks());
 
 describe("Researcher input during HTTP submission", () => {
+  it("disables input after losing the Supervisor and preserves the draft until reconnect", async () => {
+    const { panel, data } = panelFixture();
+    await panel.refresh();
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("input"),
+    );
+    panel.editor.setText("Keep this draft");
+    vi.mocked(client.snapshot).mockRejectedValue(
+      new Error("Supervisor disconnected"),
+    );
+    await vi.waitFor(async () => {
+      await panel.refresh();
+      expect(panel.render(120).join("\n")).toContain(
+        "Disconnected · message input unavailable",
+      );
+    });
+    panel.handleInput("\r");
+    expect(client.command).not.toHaveBeenCalled();
+    expect(panel.editor.getText()).toBe("Keep this draft");
+    vi.mocked(client.snapshot).mockResolvedValue(data);
+    await panel.refresh();
+    panel.handleInput("\x0e");
+    panel.handleInput("\r");
+    await vi.waitFor(() => expect(client.command).toHaveBeenCalledOnce());
+  });
   it("keeps a new draft typed while the previous message is being sent", async () => {
     const { panel } = panelFixture();
     let delivered!: (value: { commit_seq: number }) => void;

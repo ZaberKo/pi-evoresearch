@@ -70,6 +70,7 @@ export interface RoleConfig {
 export interface FrameworkConfig {
   dashboard_ip: string;
   dashboard_port: number;
+  dashboard_tls: { cert_path: string; key_path: string } | null;
   llm: { max_concurrent_requests: number; request_timeout_seconds: number };
   roles: Record<Role, RoleConfig>;
 }

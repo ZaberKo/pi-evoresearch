@@ -2,7 +2,7 @@
 
 [文档入口](README.md) · [开发](DEVELOPMENT.md) · [架构](ARCHITECTURE.md)
 
-测试按源码模块放在 `tests/<模块>/`，网页组件单元测试保留在 `web/src/`。使用临时 Git 仓库、独立 Pi 目录、本地 HTTP 和确定性模型 provider，不需要付费 API。纯单元测试与真实 SDK、进程集成测试各自保留。
+测试按源码模块放在 `tests/<模块>/`，网页组件单元测试保留在 `web/src/`。使用临时 Git 仓库、独立 Pi 目录、本地 HTTPS Dashboard、回环 HTTP 控制 API 和确定性模型 provider，不需要付费 API。纯单元测试与真实 SDK、进程集成测试各自保留。
 
 ## 运行入口
 
@@ -25,27 +25,27 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 ## 按模块查找
 
-| 目录                                                                  | 主要职责                                                                 |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| [task](../../tests/task/) / [config](../../tests/config/)             | Markdown/spec 配对、Schema、指标方向、配置覆盖及默认值                   |
-| [git](../../tests/git/) / [evaluation](../../tests/evaluation/)       | Git 路径与历史、LFS、baseline、run 证据及最终结果完整性                  |
-| [domain](../../tests/domain/) / [store](../../tests/store/)           | 前沿、事务、递归增量、筛选游标和历史水位                                 |
-| [llm](../../tests/llm/)                                               | 请求并发、排队、超时与关闭                                               |
-| [pi](../../tests/pi/)                                                 | 角色会话、继承、刷新、压缩、输入串行、用量和 SDK 扩展接口                |
-| [roles](../../tests/roles/) / [delegation](../../tests/delegation/)   | 审查契约与反馈、prompt 引用边界、助手授权、资源传递与交付                |
-| [runner](../../tests/runner/) / [background](../../tests/background/) | 角色 RPC、权限、实验执行、后台 Shell 与通知投递                          |
-| [process](../../tests/process/)                                       | PID 身份、存活状态、平台启动参数、PowerShell 和 taskkill                 |
-| [resources](../../tests/resources/)                                   | 进程组、ProcessGuard IPC、Job Object 所有权及退出清理                    |
-| [supervisor](../../tests/supervisor/)                                 | 派发与项目占用、角色生命周期、独立后台进程、退出恢复和上下文刷新         |
-| [server](../../tests/server/) / [client](../../tests/client/)         | HTTP 认证、SSE、历史会话、提交中的产物、静态资源、地址和服务连接         |
-| [host](../../tests/host/) / [ui](../../tests/ui/)                     | 命令与 attach、TUI 导航、输入草稿、鼠标、视口和会话显示                  |
-| [integration](../../tests/integration/)                               | 真实 Pi 扩展研究流程，以及 regular/fullscreen、直接终端/tmux 的 PTY 操作 |
-| [browser](../../tests/browser/)                                       | Dashboard 浏览器交互、历史边界、认证、重连与开发代理                     |
-| [util](../../tests/util/)                                             | ID 与超时工具                                                            |
+| 目录                                                                  | 主要职责                                                                                |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| [task](../../tests/task/) / [config](../../tests/config/)             | Markdown/spec 配对、Schema、指标方向、配置覆盖及默认值                                  |
+| [git](../../tests/git/) / [evaluation](../../tests/evaluation/)       | Git 路径与历史、LFS、baseline、run 证据及最终结果完整性                                 |
+| [domain](../../tests/domain/) / [store](../../tests/store/)           | 前沿、事务、递归增量、筛选游标和历史水位                                                |
+| [llm](../../tests/llm/)                                               | 请求并发、排队、超时与关闭                                                              |
+| [pi](../../tests/pi/)                                                 | 角色会话、继承、刷新、压缩、输入串行、用量和 SDK 扩展接口                               |
+| [roles](../../tests/roles/) / [delegation](../../tests/delegation/)   | 审查契约与反馈、prompt 引用边界、助手授权、资源传递与交付                               |
+| [runner](../../tests/runner/) / [background](../../tests/background/) | 角色 RPC、权限、实验执行、后台 Shell 与通知投递                                         |
+| [process](../../tests/process/)                                       | PID 身份、存活状态、平台启动参数、PowerShell 和 taskkill                                |
+| [resources](../../tests/resources/)                                   | 进程组、ProcessGuard IPC、Job Object 所有权及退出清理                                   |
+| [supervisor](../../tests/supervisor/)                                 | 派发与项目占用、角色生命周期、独立后台进程、退出恢复和上下文刷新                        |
+| [server](../../tests/server/) / [client](../../tests/client/)         | Dashboard HTTPS 与回环 HTTP 认证、SSE、历史会话、提交中的产物、静态资源、地址和服务连接 |
+| [host](../../tests/host/) / [ui](../../tests/ui/)                     | 命令与 attach、TUI 导航、输入草稿、鼠标、视口和会话显示                                 |
+| [integration](../../tests/integration/)                               | 真实 Pi 扩展研究流程，以及 regular/fullscreen、直接终端/tmux 的 PTY 操作                |
+| [browser](../../tests/browser/)                                       | Dashboard 浏览器交互、历史边界、认证、重连与开发代理                                    |
+| [util](../../tests/util/)                                             | ID 与超时工具                                                                           |
 
 ## Fixture 与新增测试约定
 
-[support](../../tests/support/) 存放共享的 baseline、Pi 会话、HTTP 服务和进程样本；[fixtures](../../tests/fixtures/) 存放需要独立进程执行的测试宿主。[setup.ts](../../tests/setup.ts) 只提供开发依赖中的宿主 SDK，不启动研究，也不共享可变业务状态。
+[support](../../tests/support/) 存放共享的 baseline、Pi 会话、HTTPS / HTTP 服务和进程样本；[fixtures](../../tests/fixtures/) 存放需要独立进程执行的测试宿主。[setup.ts](../../tests/setup.ts) 提供开发依赖中的宿主 SDK，并仅在测试进程内允许连接临时自签名 HTTPS 服务；它不启动研究，也不共享可变业务状态。
 
 - 测试文件按一个模块或明确契约命名，不使用不断追加不同职责的 `audit-*` 文件。跨模块流程放在集成测试，或保留在负责该契约的模块中。
 - Fixture 只共享重复的环境准备和清理；模型响应、配置覆盖、触发动作与预期结果应在测试中可见。
@@ -61,7 +61,9 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 独立进程测试验证前台 Pi 退出后研究继续运行、另一 Pi attach、stop 与强杀后的角色和实验清理、重复恢复不重复写记录。通知测试同时检查真实模型输入和会话历史，确保失败、放弃和成功结果都按队列交付。
 
-HTTP 与 TUI 分别验证角色输入、停止后的只读状态、历史水位、分页、用量和错误提示。TUI 还覆盖短窗口、草稿、按键优先级、异步提交与刷新、嵌套弹窗、regular 模式不开启鼠标报告，以及 fullscreen 的点击与滚轮分发。PTY 测试使用 TypeScript 和 `node-pty` 启动项目依赖中的 Pi CLI；可通过 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI，不要求全局安装 Pi。安装时编译 `node-pty` 仍可能需要 Python 和 C/C++ 工具，测试脚本自身不调用 Python。
+[attachment 测试](../../tests/client/attachment.test.ts) 使用两个真实进程竞争同一 SQLite 占用，验证唯一认领、detach 后交接、被 kill 后接手、PID 复用与 reload 保留身份；Host 测试验证 stop 保留占用、退出释放和切换失败的回滚。
+
+网页 API 与 TUI 分别验证角色输入、停止后的只读状态、历史水位、分页、用量和错误提示。TUI 还覆盖短窗口、草稿、按键优先级、异步提交与刷新、嵌套弹窗、regular 模式不开启鼠标报告，以及 fullscreen 的点击与滚轮分发。PTY 测试使用 TypeScript 和 `node-pty` 启动项目依赖中的 Pi CLI；可通过 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI，不要求全局安装 Pi。安装时编译 `node-pty` 仍可能需要 Python 和 C/C++ 工具，测试脚本自身不调用 Python。
 
 `check:pack` 另行验证发行包不安装本地 Pi 副本、后台入口完整，并使用实际宿主 SDK 加载扩展与 pi-subagents；开发目录中通过 `setup.ts` 的测试不代替发行安装验证。
 

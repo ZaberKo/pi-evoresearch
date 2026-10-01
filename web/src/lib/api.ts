@@ -6,12 +6,18 @@ export class ApiFailure extends Error {
     super(message);
   }
 }
+const tokenKey = "evoresearch.dashboard-token";
+function token(): string {
+  const value = sessionStorage.getItem(tokenKey);
+  if (!value) throw new Error("Open the dashboard from Pi to authenticate.");
+  return value;
+}
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
-    credentials: "same-origin",
     ...init,
     headers: {
       ...init?.headers,
+      Authorization: "Bearer " + token(),
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
     },
   });
@@ -27,17 +33,61 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 export async function authenticate(): Promise<void> {
   const fragment = new URLSearchParams(window.location.hash.slice(1));
-  const token = fragment.get("token");
-  if (token) {
-    await api("/api/session", {
-      method: "POST",
-      body: JSON.stringify({ token }),
-    });
+  const urlToken = fragment.get("token");
+  if (urlToken) {
+    sessionStorage.setItem(tokenKey, urlToken);
     window.history.replaceState(
       window.history.state,
       "",
       window.location.pathname + window.location.search,
     );
+  }
+  token();
+}
+
+/** Stream server-sent events through fetch so authentication stays in a header. */
+export async function streamEvents(
+  path: string,
+  signal: AbortSignal,
+  onOpen: () => void,
+  onEvent: (type: string, data: string) => void,
+): Promise<void> {
+  const response = await fetch(path, {
+    signal,
+    headers: { Authorization: "Bearer " + token() },
+  });
+  if (!response.ok) throw new ApiFailure(response.statusText, response.status);
+  if (!response.body) throw new Error("Event stream has no body");
+  onOpen();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  let eventType = "message";
+  let data: string[] = [];
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      pending += decoder.decode(chunk.value, { stream: true });
+      if (pending.length > 1024 * 1024)
+        throw new Error("Event stream line is too long");
+      let newline: number;
+      while ((newline = pending.indexOf("\n")) >= 0) {
+        const line = pending.slice(0, newline).replace(/\r$/, "");
+        pending = pending.slice(newline + 1);
+        if (!line) {
+          if (data.length) onEvent(eventType, data.join("\n"));
+          eventType = "message";
+          data = [];
+        } else if (line.startsWith("event:")) {
+          eventType = line.slice(6).trimStart();
+        } else if (line.startsWith("data:")) {
+          data.push(line.slice(5).replace(/^ /, ""));
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
   }
 }
 export function command(

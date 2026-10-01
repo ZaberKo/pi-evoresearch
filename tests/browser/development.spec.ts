@@ -38,13 +38,13 @@ test("one-command development handles an occupied port, browser authentication a
       .poll(
         () => {
           if (startupError) throw startupError;
-          return /http:\/\/127\.0\.0\.1:\d+\/#token=[a-z0-9]+/.test(output);
+          return /https:\/\/127\.0\.0\.1:\d+\/#token=[a-z0-9]+/.test(output);
         },
         { timeout: 15000 },
       )
       .toBe(true);
     const link = output.match(
-      /http:\/\/127\.0\.0\.1:\d+\/#token=[a-z0-9]+/,
+      /https:\/\/127\.0\.0\.1:\d+\/#token=[a-z0-9]+/,
     )![0];
     const origin = new URL(link).origin;
     let fixtureDirectory = "";
@@ -84,8 +84,9 @@ test("one-command development handles an occupied port, browser authentication a
           page.getByRole("region", { name: "Candidate summary" }),
         ).toHaveCount(0);
         await expect.poll(() => hmrConnected).toBe(true);
+        const headers = { Authorization: "Bearer " + url.hash.slice(7) };
         const snapshot = await (
-          await context.request.get(url.origin + "/api/snapshot")
+          await context.request.get(url.origin + "/api/snapshot", { headers })
         ).json();
         fixtureDirectory = snapshot.research.directory;
         backendAddress = snapshot.research.api_address;
@@ -96,7 +97,12 @@ test("one-command development handles an occupied port, browser authentication a
               (
                 await fetch("/api/commands", {
                   method: "POST",
-                  headers: { "Content-Type": "application/json" },
+                  headers: {
+                    "Content-Type": "application/json",
+                    Authorization:
+                      "Bearer " +
+                      sessionStorage.getItem("evoresearch.dashboard-token"),
+                  },
                   body: JSON.stringify({
                     command: "pause",
                     request_id: crypto.randomUUID(),
@@ -108,7 +114,7 @@ test("one-command development handles an occupied port, browser authentication a
         const foreign = await context.request.post(
           url.origin + "/api/commands",
           {
-            headers: { Origin: "https://untrusted.example" },
+            headers: { ...headers, Origin: "https://untrusted.example" },
             data: { command: "resume", request_id: "foreign-origin" },
           },
         );

@@ -21,6 +21,7 @@ export function settingsView(
       {
         dashboard_ip: research.config.effective.dashboard_ip,
         dashboard_port: research.config.effective.dashboard_port,
+        dashboard_tls: research.config.effective.dashboard_tls,
       },
     ],
     ["Configuration sources", research.config.sources],

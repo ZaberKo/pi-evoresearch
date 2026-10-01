@@ -1,12 +1,19 @@
 import { fileURLToPath } from "node:url";
-import { createServer as createHttpServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import type { Duplex } from "node:stream";
 import { createServer, type ViteDevServer } from "vite";
 import { startFixture } from "../src/dev/fixtures.js";
+import { dashboardTls } from "../src/server/tls.js";
 
 // Keep the disposable data and Vite in one process, with one shutdown path.
 const options = { devOrigins: [] as string[] };
 const fixture = await startFixture(options);
-const http = createHttpServer();
+const httpsServer = createHttpsServer(await dashboardTls(null));
+const connections = new Set<Duplex>();
+httpsServer.on("connection", (socket) => {
+  connections.add(socket);
+  socket.once("close", () => connections.delete(socket));
+});
 let vite: ViteDevServer | undefined;
 let closing: Promise<void> | undefined;
 function close() {
@@ -15,9 +22,12 @@ function close() {
       await vite?.close();
     } finally {
       try {
-        http.closeAllConnections();
-        if (http.listening)
-          await new Promise<void>((done) => http.close(() => done()));
+        const closed = httpsServer.listening
+          ? new Promise<void>((done) => httpsServer.close(() => done()))
+          : Promise.resolve();
+        httpsServer.closeAllConnections();
+        for (const socket of connections) socket.destroy();
+        await closed;
       } finally {
         await fixture.close();
       }
@@ -28,16 +38,16 @@ function close() {
 function listen(port: number) {
   return new Promise<void>((done, reject) => {
     const ready = () => {
-      http.off("error", failed);
+      httpsServer.off("error", failed);
       done();
     };
     const failed = (error: Error) => {
-      http.off("listening", ready);
+      httpsServer.off("listening", ready);
       reject(error);
     };
-    http.once("listening", ready);
-    http.once("error", failed);
-    http.listen(port, "127.0.0.1");
+    httpsServer.once("listening", ready);
+    httpsServer.once("error", failed);
+    httpsServer.listen(port, "127.0.0.1");
   });
 }
 
@@ -45,23 +55,25 @@ try {
   vite = await createServer({
     root: fileURLToPath(new URL("./", import.meta.url)),
     server: {
-      // Middleware mode leaves process signals and both HTTP servers under our ownership.
+      // Middleware mode leaves process signals and both HTTPS servers under our ownership.
       middlewareMode: true,
-      hmr: { server: http },
-      proxy: { "/api": { target: fixture.address, changeOrigin: true } },
+      hmr: { server: httpsServer },
+      proxy: {
+        "/api": { target: fixture.address, changeOrigin: true, secure: false },
+      },
     },
   });
-  http.on("request", vite.middlewares);
+  httpsServer.on("request", vite.middlewares);
   try {
     await listen(5173);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
     await listen(0);
   }
-  const bound = http.address();
+  const bound = httpsServer.address();
   if (!bound || typeof bound === "string") throw new Error("No Vite address");
-  const origin = "http://127.0.0.1:" + bound.port;
-  options.devOrigins.push(origin, "http://localhost:" + bound.port);
+  const origin = "https://127.0.0.1:" + bound.port;
+  options.devOrigins.push(origin, "https://localhost:" + bound.port);
   process.stdout.write(
     "\nDashboard ready (demo data; no Pi, models or experiments).\n" +
       origin +

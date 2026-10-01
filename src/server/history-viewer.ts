@@ -39,6 +39,7 @@ export async function projectResearches(
 
 interface Viewer {
   connection: Connection;
+  isCurrent(): boolean;
   close(): Promise<void>;
 }
 const key = Symbol.for("pi-evoresearch:history-viewers");
@@ -54,6 +55,15 @@ export async function openHistoryViewer(
 ): Promise<Connection> {
   const identity = resolve(dbPath) + ":" + researchId;
   let opening = viewers.get(identity);
+  if (opening) {
+    const viewer = await opening;
+    if (viewer.isCurrent()) return viewer.connection;
+    if (viewers.get(identity) === opening) {
+      viewers.delete(identity);
+      await viewer.close();
+    }
+    return openHistoryViewer(dbPath, researchId);
+  }
   if (!opening) {
     opening = (async () => {
       const store = new Store(dbPath);
@@ -67,21 +77,29 @@ export async function openHistoryViewer(
           apiOnly: true,
         };
         const server = await startServer(store, service, options);
-        return {
-          connection: {
-            research,
-            address: server.address,
-            token: store.issueToken(researchId, "admin"),
-            readOnly: true,
-          },
-          async close() {
+        const token = server.viewerToken!;
+        let closing: Promise<void> | undefined;
+        const close = () =>
+          (closing ??= (async () => {
             try {
-              server.server.closeAllConnections();
               await server.close();
             } finally {
               store.close();
             }
+          })());
+        return {
+          connection: {
+            research,
+            address: server.address,
+            token,
+            readOnly: true,
           },
+          // A local load can replace the instance before connecting its UI.
+          // Check only on explicit reopen; there is no saved-view polling.
+          isCurrent: () =>
+            !store.closed &&
+            service.research().instance_id === research.instance_id,
+          close,
         };
       } catch (error) {
         store.close();
@@ -107,7 +125,7 @@ export async function closeHistoryViewers(): Promise<void> {
   );
 }
 
-/** Release a saved viewer before the same project starts using its configured port. */
+/** Release this Pi's saved viewer when its attachment is replaced or detached. */
 export async function closeHistoryViewer(
   dbPath: string,
   researchId: string,

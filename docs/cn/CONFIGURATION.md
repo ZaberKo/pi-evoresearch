@@ -19,6 +19,7 @@
 | ---------------------------------------------------- | -------- | --------------------------------------------------------------- |
 | `dashboard_ip` | `127.0.0.1` | Dashboard 监听 IPv4 / IPv6 地址；`0.0.0.0` / `::` 监听所有网卡 |
 | `dashboard_port` | `40233` | 监听端口，`0` 表示由系统分配可用端口 |
+| `dashboard_tls` | `null` | 可选的 HTTPS 证书与私钥绝对路径；省略时自动生成进程内自签名证书 |
 | `llm.max_concurrent_requests`                        | `4`      | 每项研究同时进行的模型响应流数量                                |
 | `llm.request_timeout_seconds`                        | `600`    | 每次请求实际开始后的秒数上限，不含排队                          |
 | `roles.<role>.model`、`roles.<role>.thinkingLevel` | 不覆盖 | 分别继承研究启动时捕获的 Pi 模型和 thinking |
@@ -112,7 +113,7 @@ LLMScheduler 覆盖三个角色、摘要请求和 pi-subagents 经受管理 Pi p
 
 ## Dashboard 地址
 
-`dashboard_ip` 和 `dashboard_port` 都可以省略，默认使用 `127.0.0.1:40233`。
+`dashboard_ip`、`dashboard_port` 和 `dashboard_tls` 都可以省略，默认使用 `https://127.0.0.1:40233`。Dashboard 始终使用 HTTPS；默认自签名证书仅在当前 Pi 进程内保存，浏览器首次访问会显示证书警告。跳过警告能加密流量，但不能防止主动冒充服务器；局域网访问应配置受浏览器信任的证书。
 
 例如 `.pi/evoresearch/config.json`：
 
@@ -123,8 +124,21 @@ LLMScheduler 覆盖三个角色、摘要请求和 pi-subagents 经受管理 Pi p
 }
 ```
 
+也可在用户级 `~/.pi/agent/evoresearch/config.json`（或 `.jsonc`）中提供证书，供该用户启动的 Dashboard 使用；项目配置可以覆盖它：
+
+```json
+{
+  "dashboard_tls": {
+    "cert_path": "/absolute/path/to/dashboard.crt",
+    "key_path": "/absolute/path/to/dashboard.key"
+  }
+}
+```
+
+证书需覆盖浏览器实际访问的主机名或 IP；私钥文件只应由运行 Pi 的用户读取。设置 `dashboard_tls: null` 可在项目级覆盖全局证书，重新使用自动生成的自签名证书。
+
 配置随研究创建时保存，运行中不重载。`/evoresearch dashboard` 才由当前 Pi 启动网页服务并使用配置端口；若端口已占用，改用系统分配端口，不关闭另一 Pi 或无关进程的服务。Supervisor 的内部控制 API 始终使用随机回环端口，不占用 Dashboard 配置端口。
 
 运行中和已停止研究都使用相同的网页服务生命周期：stop、detach、切换 attachment 或退出 Pi 会关闭服务；stop 后可再次执行 `dashboard` 打开只读网页。应使用命令返回的实际链接。监听所有网卡时，本机链接仍使用回环地址；从其他设备访问时改为该主机的局域网 IP，并保留原始认证 fragment。Host、Origin 和 token 校验仍然生效。
 
-宿主连接支持本机 IPv4、IPv6 回环及本机网卡地址；不会连接任意远端地址。使用 `0.0.0.0` / `::` 监听时，本机链接分别使用 `127.0.0.1` / `[::1]`。局域网 HTTP 页面也支持发送消息、暂停、恢复和 `/compact`，仍需认证并通过 Host / Origin 校验。
+宿主连接支持本机 IPv4、IPv6 回环及本机网卡地址；不会连接任意远端地址。使用 `0.0.0.0` / `::` 监听时，本机链接分别使用 `127.0.0.1` / `[::1]`。局域网 HTTPS 页面也支持发送消息、暂停、恢复和 `/compact`，仍需认证并通过 Host / Origin 校验。

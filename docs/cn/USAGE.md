@@ -148,7 +148,7 @@ Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要
 
 ## 4. 使用 dashboard
 
-`start` 已自动连接到新建或加载的研究；另一个 Pi 则先 attach，再打开网页：
+`start` 已自动连接到新建或加载的研究。换到另一个 Pi 时，先在原 Pi detach 或退出，再 attach 并打开网页：
 
 ```text
 /evoresearch attach
@@ -157,11 +157,13 @@ Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要
 
 `attach` 无参数时列出当前 Git 项目的研究供选择，传入 `research_id` 则直接连接。运行中的研究连接到同一个后台 Supervisor；已停止的研究仅打开保存记录。`view` 和 `dashboard` 本身不弹出选择界面。
 
-打开完整链接即可，正常使用不需要启动 Vite。默认地址是 `http://127.0.0.1:40233`，通过框架配置的 `dashboard_ip` / `dashboard_port` 修改。网页默认进入 `/agents`，其他页面也有独立路由，支持浏览器前进、后退及刷新：研究说明与运行统计只在这里显示，下方委派画板按 Researcher → Worker → Reviewer 排列。点击节点在侧边查看保留上下文或完整会话历史；Researcher 可直接输入，停止、历史状态和断线时置灰。Show saved Agents 可显示历史角色，Population 和 Activity 也提供对应会话入口。Results 顶部的 Chart metrics 统一控制下方图表；悬停结果点显示简介卡片，卡片内按钮进入 Population 详情。页面底部的全局 Recorded history 栏可查看持久化历史状态，所有页面同步切换，不代表完整运行现场回放。图表选轴和界面设计见[界面说明](UI.md)。
+打开完整链接即可，正常使用不需要启动 Vite。默认地址是 `https://127.0.0.1:40233`，通过框架配置的 `dashboard_ip` / `dashboard_port` 修改。网页默认进入 `/agents`，其他页面也有独立路由，支持浏览器前进、后退及刷新：研究说明与运行统计只在这里显示，下方委派画板按 Researcher → Worker → Reviewer 排列。点击节点在侧边查看保留上下文或完整会话历史；Researcher 可直接输入，停止、历史状态和断线时置灰。Show saved Agents 可显示历史角色，Population 和 Activity 也提供对应会话入口。Results 顶部的 Chart metrics 统一控制下方图表；悬停结果点显示简介卡片，卡片内按钮进入 Population 详情。页面底部的全局 Recorded history 栏可查看持久化历史状态，所有页面同步切换，不代表完整运行现场回放。图表选轴和界面设计见[界面说明](UI.md)。
 
-网页服务由当前 Pi 按需启动，stop、detach、切换 attachment 或退出 Pi 时关闭并释放端口。stop 保留只读 attachment；再次执行 `dashboard` 才重新打开只读网页。其他客户端停止研究或后台 Supervisor 退出，也会使运行中网页服务关闭。
+默认使用自签名证书，浏览器会提示证书不受信任；如需免警告或可靠防止局域网中间人冒充服务端，可配置 `dashboard_tls` 使用受信任证书。
 
-服务默认监听回环地址，也可通过 `dashboard_ip` 配置本机网卡地址或监听所有网卡。首次访问使用链接中的 token 建立浏览器认证，并检查 Host 和 Origin。完整链接包含访问凭据；不带凭据直接打开根地址可能提示 Authentication required。
+网页服务由当前 Pi 按需启动，stop、detach、切换 attachment 或退出 Pi 时关闭并释放端口。stop 保留只读 attachment 及其占用；再次执行 `dashboard` 才重新打开只读网页。后台 Supervisor 进程退出，也会使实时网页服务关闭。只读查看服务不轮询其他 Pi 的状态，由当前 Pi 关闭。
+
+服务默认监听回环地址，也可通过 `dashboard_ip` 配置本机网卡地址或监听所有网卡。首次访问使用链接中的 token 建立当前服务的浏览器认证，并检查 Host 和 Origin。token 存在当前标签页的 sessionStorage 中，以请求头发送；不使用 cookie。stop、detach、切换 attachment 或退出 Pi 后旧链接失效。完整链接包含访问凭据；不带凭据直接打开根地址可能提示 Authentication required。
 
 开发页面时用 `pnpm dev:fixtures`：一个命令启动模拟数据服务和 Vite，无需 Pi，不连接真实研究或调用模型。按它打印的完整链接访问。其他开发方式见[开发指南](DEVELOPMENT.md)。
 
