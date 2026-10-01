@@ -15,6 +15,7 @@ export function AgentConversation({
   roster,
   active,
   readonly,
+  historical,
   onSelect,
   children,
 }: {
@@ -23,6 +24,7 @@ export function AgentConversation({
   roster: AgentNode[];
   active: AgentNode[];
   readonly: boolean;
+  historical: boolean;
   onSelect: (target: string | null) => void;
   children: ReactNode;
 }) {
@@ -45,8 +47,14 @@ export function AgentConversation({
     .sort((a, b) => b.created_at - a.created_at);
   const latestTarget = savedWorker && `reviewer:${savedWorker.worker_id}`;
   const reviewing = savedWorker?.status === "reviewing";
-  // The latest watermark may include an interrupted review with no submitted feedback.
+  // The latest round can be interrupted without submitted feedback.
   const review = selectedReview ?? (reviewer ? reviews[0] : undefined);
+  const sessionTarget = review ? `review:${review.review_id}` : selected;
+  const session = researcher
+    ? snapshot.research.researcher_session
+    : reviewer
+      ? review?.session
+      : savedWorker?.session;
   const chosen = roster.find((n) => n.target === selected);
   const label = researcher
     ? "Researcher"
@@ -177,9 +185,10 @@ export function AgentConversation({
           </Button>
         )}
         <SessionLog
-          key={selected}
-          target={selected}
+          key={`${sessionTarget}:${session?.session_id ?? "pending"}:${historical}`}
+          target={sessionTarget}
           seq={snapshot.as_of_seq}
+          historical={historical}
           live={
             !readonly &&
             (review

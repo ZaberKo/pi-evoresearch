@@ -35,10 +35,12 @@ export function useResearchConnection() {
   const [pendingCount, setPendingCount] = useState(0);
   const [meta, setMeta] = useState<Meta | null>(null);
   const liveRef = useRef(true),
+    liveSnapshot = useRef<Snapshot | null>(null),
+    sending = useRef(false),
     metaRef = useRef<Meta | null>(null),
     seqRef = useRef(0),
     mounted = useRef(false),
-    knownWorkers = useRef(0),
+    knownWorkers = useRef<number | null>(null),
     reloadRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
@@ -46,8 +48,8 @@ export function useResearchConnection() {
     let stream: AbortController | undefined;
     let reconnect: ReturnType<typeof setTimeout> | undefined;
     let cancelled = false,
-      refreshing = false,
       dirty = false;
+    let refreshing: Promise<void> | undefined;
     const report = (e: unknown) => {
       if (!cancelled) {
         setError(e instanceof Error ? e.message : String(e));
@@ -57,7 +59,10 @@ export function useResearchConnection() {
     const retry = () => {
       stream?.abort();
       clearTimeout(reconnect);
-      if (!cancelled) reconnect = setTimeout(() => void connect(), 2000);
+      if (!cancelled) {
+        setConnected(false);
+        reconnect = setTimeout(() => void connect(), 2000);
+      }
     };
     const recover = (error: unknown) => {
       report(error);
@@ -71,13 +76,10 @@ export function useResearchConnection() {
       )
         retry();
     };
-    const fetchLatest = async () => {
-      if (refreshing) {
-        dirty = true;
-        return;
-      }
-      refreshing = true;
-      try {
+    const fetchLatest = (): Promise<void> => {
+      dirty = true;
+      if (refreshing) return refreshing;
+      refreshing = (async () => {
         do {
           dirty = false;
           const next = await api<Snapshot>("/api/snapshot");
@@ -91,28 +93,31 @@ export function useResearchConnection() {
           if (cancelled) return;
           seqRef.current = next.as_of_seq;
           setLatest(next.as_of_seq);
-          if (liveRef.current) {
-            setSnapshot(next);
-            if (
-              knownWorkers.current > 0 &&
-              next.workers.length > knownWorkers.current
-            )
-              setPendingCount(
-                (n) => n + next.workers.length - knownWorkers.current,
-              );
-            knownWorkers.current = next.workers.length;
-          }
+          liveSnapshot.current = next;
+          if (liveRef.current) setSnapshot(next);
+          const added =
+            knownWorkers.current === null
+              ? 0
+              : Math.max(0, next.workers.length - knownWorkers.current);
+          if (added) setPendingCount((n) => n + added);
+          knownWorkers.current = next.workers.length;
         } while (dirty && !cancelled);
-      } finally {
-        refreshing = false;
-      }
+      })().finally(() => {
+        refreshing = undefined;
+      });
+      return refreshing;
     };
-    reloadRef.current = fetchLatest;
+    reloadRef.current = () =>
+      fetchLatest().catch((error) => {
+        recover(error);
+        throw error;
+      });
     const connect = async () => {
       try {
         await authenticate();
         if (cancelled) return;
         const meta = await api<Meta>("/api/meta");
+        if (cancelled) return;
         if (meta.protocol_version !== 1)
           throw new Error("Dashboard and Supervisor protocol versions differ.");
         const expected = new URLSearchParams(location.search).get("research");
@@ -133,6 +138,7 @@ export function useResearchConnection() {
         const controller = new AbortController();
         stream = controller;
         const receive = (data: string) => {
+          if (cancelled || controller.signal.aborted) return;
           try {
             const value = JSON.parse(data) as {
               research_id: string;
@@ -150,6 +156,7 @@ export function useResearchConnection() {
           }
         };
         const receiveRuntime = (data: string) => {
+          if (cancelled || controller.signal.aborted) return;
           try {
             const value = JSON.parse(data) as {
               research_id: string;
@@ -159,17 +166,17 @@ export function useResearchConnection() {
             };
             if (value.research_id !== meta.research_id)
               throw new Error("Unexpected runtime research");
-            if (!cancelled && liveRef.current)
-              setSnapshot((current) =>
-                current
-                  ? {
-                      ...current,
-                      llm: value.llm,
-                      usage: value.usage,
-                      evaluation_queue: value.evaluation_queue,
-                    }
-                  : current,
-              );
+            const current = liveSnapshot.current;
+            if (current) {
+              const next = {
+                ...current,
+                llm: value.llm,
+                usage: value.usage,
+                evaluation_queue: value.evaluation_queue,
+              };
+              liveSnapshot.current = next;
+              if (liveRef.current) setSnapshot(next);
+            }
           } catch (e) {
             report(e);
           }
@@ -178,7 +185,7 @@ export function useResearchConnection() {
           "/api/events?after=" + seqRef.current,
           controller.signal,
           () => {
-            if (!cancelled) {
+            if (!cancelled && !controller.signal.aborted) {
               setConnected(true);
               setError("");
             }
@@ -218,16 +225,21 @@ export function useResearchConnection() {
 
   useEffect(() => {
     const state = history.current;
-    liveRef.current = cursor === null;
-    state.wanted = cursor;
     if (cursor === null) {
       state.request?.abort();
       state.request = null;
       state.loaded = null;
       setHistoryError(null);
-      setHistoryLoading(false);
       if (metaRef.current)
-        void reloadRef.current().catch((e) => setError(String(e)));
+        void reloadRef
+          .current()
+          .catch((e) => {
+            if (mounted.current) setError(String(e));
+          })
+          .finally(() => {
+            if (mounted.current && liveRef.current) setHistoryLoading(false);
+          });
+      else setHistoryLoading(false);
       return;
     }
     if (state.request) return;
@@ -237,20 +249,35 @@ export function useResearchConnection() {
       try {
         while (state.wanted !== null && state.wanted !== state.loaded) {
           const target = state.wanted;
-          const next = await api<Snapshot>("/api/snapshot?as_of=" + target, {
-            signal: controller.signal,
-          });
+          let next: Snapshot;
+          try {
+            next = await api<Snapshot>("/api/snapshot?as_of=" + target, {
+              signal: controller.signal,
+            });
+          } catch (e) {
+            if (controller.signal.aborted) return;
+            // A failed, superseded frame must not strand the newer cursor.
+            if (state.wanted !== target) continue;
+            throw e;
+          }
           if (!hasSnapshot(next)) throw new Error("Invalid history snapshot");
+          if (
+            next.as_of_seq !== target ||
+            next.research.research_id !== metaRef.current?.research_id
+          )
+            throw new Error(
+              "History snapshot does not match the requested research and event.",
+            );
           if (controller.signal.aborted) return;
           state.loaded = target;
           setSnapshot(next);
         }
+        setHistoryError(null);
         setHistoryLoading(false);
       } catch (e) {
         if (!controller.signal.aborted) {
           const failure = e instanceof Error ? e : new Error(String(e));
           setHistoryError(failure);
-          setError(failure.message);
           setHistoryLoading(false);
         }
       } finally {
@@ -269,25 +296,38 @@ export function useResearchConnection() {
       if (
         !connected ||
         !liveRef.current ||
-        busy ||
+        sending.current ||
+        historyLoading ||
         metaRef.current?.read_only ||
-        (snapshot && isResearchStopped(snapshot.research))
+        (liveSnapshot.current &&
+          isResearchStopped(liveSnapshot.current.research))
       )
         return false;
+      sending.current = true;
       setBusy(true);
       try {
         await command(name, fields);
-        await reloadRef.current();
         setError("");
+        // Acceptance is durable. A failed refresh must not invite the user to
+        // resend an already accepted command with a different request ID.
+        try {
+          await reloadRef.current();
+        } catch (e) {
+          setError(
+            "Command accepted, but refreshing the view failed: " +
+              (e instanceof Error ? e.message : String(e)),
+          );
+        }
         return true;
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
         return false;
       } finally {
+        sending.current = false;
         if (mounted.current) setBusy(false);
       }
     },
-    [connected, busy, snapshot],
+    [connected, historyLoading],
   );
 
   const seek = useCallback(
@@ -295,6 +335,7 @@ export function useResearchConnection() {
       const target = Math.max(1, value);
       if (target === cursor) return;
       liveRef.current = false;
+      history.current.wanted = target;
       if (cursor === null) setHistoryKey((k) => k + 1);
       setHistoryLoading(true);
       setCursor(target);
@@ -322,13 +363,25 @@ export function useResearchConnection() {
     historyError,
     connected,
     readonly,
-    error,
-    setError,
+    error: historyError?.message ?? error,
+    setError(message: string) {
+      setHistoryError(null);
+      setError(message);
+    },
     pendingCount,
     clearPending: () => setPendingCount(0),
     send,
     seek,
-    returnToLive: () => setCursor(null),
+    returnToLive: () => {
+      history.current.wanted = null;
+      history.current.request?.abort();
+      liveRef.current = true;
+      setHistoryError(null);
+      setHistoryLoading(true);
+      // Never re-enable controls over a historical picture while reloading.
+      setSnapshot(liveSnapshot.current);
+      setCursor(null);
+    },
   };
 }
 

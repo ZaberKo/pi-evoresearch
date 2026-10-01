@@ -181,10 +181,10 @@ describe("execution log boundaries", () => {
       "finish",
     );
     expect(
-      f.db.watermarkedSession(f.s.research_id, "log:run", before),
+      f.db.executionLogBoundary(f.s.research_id, "run", before),
     ).toBeUndefined();
     expect(
-      f.db.watermarkedSession(f.s.research_id, "log:run", done.seq)?.bytes,
+      f.db.executionLogBoundary(f.s.research_id, "run", done.seq)?.bytes,
     ).toBe(12);
     await writeFile(f.e.log_path, "unrelated later modification");
     vi.mocked(fileSystem.stat).mockClear();
@@ -193,15 +193,17 @@ describe("execution log boundaries", () => {
     expect(fileSystem.stat).not.toHaveBeenCalled();
     expect(f.db.getResearch(f.s.research_id).state_version).toBe(done.seq);
     expect(
-      f.db.watermarkedSession(f.s.research_id, "log:run", done.seq)?.bytes,
+      f.db.executionLogBoundary(f.s.research_id, "run", done.seq)?.bytes,
     ).toBe(12);
   });
   it("reports archival failures instead of treating them as completed log capture", async () => {
     const f = await logFixture();
     await writeFile(f.e.log_path, "tail");
-    const watermark = vi.spyOn(f.db, "watermark").mockImplementation(() => {
-      throw new Error("database write failed");
-    });
+    const watermark = vi
+      .spyOn(f.db, "recordExecutionLogBoundary")
+      .mockImplementation(() => {
+        throw new Error("database write failed");
+      });
     await expect(f.service.captureLogs(true)).rejects.toThrow(
       "database write failed",
     );
@@ -212,9 +214,9 @@ describe("execution log boundaries", () => {
     await expect(f.service.captureLogs(true)).rejects.toThrow("denied");
     await f.service.captureLogs(true);
     expect(
-      f.db.watermarkedSession(
+      f.db.executionLogBoundary(
         f.s.research_id,
-        "log:run",
+        "run",
         f.db.getResearch(f.s.research_id).state_version,
       )?.bytes,
     ).toBe(4);
@@ -225,17 +227,17 @@ describe("execution log boundaries", () => {
     await f.service.captureLogs();
     const before = f.db.getResearch(f.s.research_id).state_version;
     expect(
-      f.db.watermarkedSession(f.s.research_id, "log:run", before)?.bytes,
+      f.db.executionLogBoundary(f.s.research_id, "run", before)?.bytes,
     ).toBe(7);
     await writeFile(f.e.log_path, "partial and tail");
     await f.service.captureLogs();
     expect(
-      f.db.watermarkedSession(f.s.research_id, "log:run", before)?.bytes,
+      f.db.executionLogBoundary(f.s.research_id, "run", before)?.bytes,
     ).toBe(7);
     expect(
-      f.db.watermarkedSession(
+      f.db.executionLogBoundary(
         f.s.research_id,
-        "log:run",
+        "run",
         f.db.getResearch(f.s.research_id).state_version,
       )?.bytes,
     ).toBe(16);
@@ -249,17 +251,17 @@ describe("execution log boundaries", () => {
     );
     await f.service.captureLogs();
     expect(
-      f.db.watermarkedSession(
+      f.db.executionLogBoundary(
         f.s.research_id,
-        "log:recovered",
+        "recovered",
         f.db.getResearch(f.s.research_id).state_version,
       ),
     ).toBeUndefined();
     await f.service.captureLogs(true);
     expect(
-      f.db.watermarkedSession(
+      f.db.executionLogBoundary(
         f.s.research_id,
-        "log:recovered",
+        "recovered",
         f.db.getResearch(f.s.research_id).state_version,
       )?.bytes,
     ).toBe(16);
@@ -286,12 +288,12 @@ describe("execution log boundaries", () => {
     release();
     await scan;
     expect(
-      f.db.watermarkedSession(f.s.research_id, "log:run", done.seq)?.bytes,
+      f.db.executionLogBoundary(f.s.research_id, "run", done.seq)?.bytes,
     ).toBe(16);
     expect(
-      f.db.watermarkedSession(
+      f.db.executionLogBoundary(
         f.s.research_id,
-        "log:run",
+        "run",
         f.db.getResearch(f.s.research_id).state_version,
       )?.bytes,
     ).toBe(16);

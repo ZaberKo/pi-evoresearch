@@ -53,8 +53,8 @@ it("closes control admission as soon as stop is accepted", async () => {
     onStop: stopped,
     apiOnly: true,
   });
-  f.store.mutate(f.service.researchId, "researcher_ready", (m) => {
-    m.research.researcher_status = "ready";
+  f.store.mutate(f.service.researchId, "researcher_idle", (m) => {
+    m.research.researcher_status = "idle";
   });
   const post = (token: string, command: string, args = {}) =>
     fetch(f.server.address + "/api/commands", {
@@ -69,7 +69,7 @@ it("closes control admission as soon as stop is accepted", async () => {
   expect(stopped).toHaveBeenCalledOnce();
   // Admission closes immediately, before final session writes update SQLite.
   expect(f.store.getResearch(f.service.researchId).researcher_status).toBe(
-    "ready",
+    "idle",
   );
   expect(
     (await post(f.token, "message", { text: "Do more work", mode: "queue" }))

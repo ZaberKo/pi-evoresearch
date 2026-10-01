@@ -1,3 +1,4 @@
+import { reference } from "../../src/pi/session-records.js";
 import { expect, it } from "vitest";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -24,19 +25,13 @@ it("restores total tokens across Researcher refresh sessions without counting ex
       },
     });
     f.store.mutate(f.service.researchId, "session_updated", (m) => {
-      f.store.watermark(
-        f.service.researchId,
-        "researcher",
-        m.research.state_version + 1,
-        manager.getSessionFile()!,
-        0,
-      );
+      m.research.researcher_session = reference(manager);
     });
   }
   f.store.mutate(f.service.researchId, "evaluation_changed", (m) => {
-    f.store.watermark(
+    f.store.recordExecutionLogBoundary(
       f.service.researchId,
-      "log:eval",
+      "eval",
       m.research.state_version + 1,
       join(f.root, "execution.log"),
       0,

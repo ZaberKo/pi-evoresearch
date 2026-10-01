@@ -192,10 +192,7 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     schedule(): Promise<void>;
     alive(runtime: Runtime): Promise<boolean>;
     launch(role: string, workerId?: string, requestId?: string): Promise<void>;
-    validateSession(
-      actor: Actor,
-      session: SessionRef,
-    ): Promise<{ size: number }>;
+    validateSession(actor: Actor, session: SessionRef): Promise<void>;
   };
   return {
     root,
@@ -270,12 +267,13 @@ it("does not resurrect a finished runtime when a liveness probe returns late", a
 
 it("does not reopen a finished runner while a native session file is being validated", async () => {
   const f = await fixture(),
-    pending = deferred<{ size: number }>(),
+    pending = deferred<void>(),
     entered = deferred<void>();
   const session = {
     file_path: "native.jsonl",
     session_id: "session",
     leaf_id: "leaf",
+    last_entry_id: "leaf",
     branch_hash: "0".repeat(64),
   };
   f.internal.validateSession = async () => {
@@ -292,7 +290,7 @@ it("does not reopen a finished runner while a native session file is being valid
     done: true,
     error: "finished",
   });
-  pending.resolve({ size: 120 });
+  pending.resolve();
   await saving;
   expect(f.store.setting<Runtime>(f.runtimeKey)).toMatchObject({
     done: true,
@@ -393,6 +391,7 @@ it("freezes the first submitted report while its native tool result is still clo
         file_path: "session",
         session_id: "session",
         leaf_id: "leaf",
+        last_entry_id: "leaf",
         branch_hash: "0".repeat(64),
       },
       "replacement",
@@ -523,6 +522,7 @@ it("rejects a report commit whose code changed after the evaluated candidate was
         file_path: "native",
         session_id: "session",
         leaf_id: "leaf",
+        last_entry_id: "leaf",
         branch_hash: "0".repeat(64),
       },
       "concurrent-result",

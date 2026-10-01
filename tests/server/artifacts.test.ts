@@ -155,9 +155,9 @@ it("returns the tail of a large recorded execution log without partial lines or 
   f.store.mutate(f.service.researchId, "execution", (m) => {
     f.store.saveWorker(m, worker);
     f.store.saveEvaluation(m, evaluation);
-    f.store.watermark(
+    f.store.recordExecutionLogBoundary(
       f.service.researchId,
-      "log:" + evaluation.evaluation_id,
+      evaluation.evaluation_id,
       m.research.state_version + 1,
       path,
       Buffer.byteLength(recorded),
@@ -205,9 +205,9 @@ it("selects an old execution log without exposing another Worker or a future run
     } as import("../../src/protocol/index.js").Evaluation;
     store.mutate(service.researchId, "evaluation_changed", (m) => {
       store.saveEvaluation(m, evaluation);
-      store.watermark(
+      store.recordExecutionLogBoundary(
         service.researchId,
-        "log:" + evaluation_id,
+        evaluation_id,
         m.research.state_version + 1,
         path,
         Buffer.byteLength(text),

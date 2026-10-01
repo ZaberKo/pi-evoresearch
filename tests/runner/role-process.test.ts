@@ -187,12 +187,13 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
   await mkdir(agentDir, { recursive: true });
   await git(root, ["init", "--quiet"]);
   const commandOutput = join(root, "native-command.txt");
+  const commandRelease = join(root, "native-command-release.txt");
   const plugin = join(root, "fake-provider.ts");
   await writeFile(
     plugin,
     `
     import { fauxProvider, fauxAssistantMessage } from '@earendil-works/pi-ai';
-    import { writeFile } from 'node:fs/promises';
+    import { writeFile, access } from 'node:fs/promises';
     export default function(pi) {
       const provider = fauxProvider({provider:'fixture',models:[{id:'test',contextWindow:32768,maxTokens:4096}],tokensPerSecond:Infinity});
       provider.setResponses([fauxAssistantMessage('Ready'), fauxAssistantMessage('Handled human input')]);
@@ -206,7 +207,11 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
       pi.on('before_agent_start', () => console.info('role-log:turn'));
       pi.on('session_shutdown', () => console.error('role-log:shutdown'));
       pi.on('session_start',()=>writeFile(${JSON.stringify(join(root, "role-cwd.txt"))},process.cwd()));
-      pi.registerCommand('probe',{description:'Write test argument',handler:args=>writeFile(${JSON.stringify(commandOutput)},args)});
+      pi.registerCommand('probe',{description:'Write test argument',handler:async args=>{
+        await writeFile(${JSON.stringify(commandOutput)},args);
+        while (!await access(${JSON.stringify(commandRelease)}).then(()=>true,()=>false))
+          await new Promise(resolve=>setTimeout(resolve,10));
+      }});
     }
   `,
   );
@@ -260,6 +265,7 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
         expect(store.getResearch(researchId).last_error).toBeNull();
         const state = await supervisor.getRemoteSession()?.read();
         expect(JSON.stringify(state?.reset?.entries)).toContain("Ready");
+        expect(store.getResearch(researchId).researcher_status).toBe("idle");
       },
       { timeout: 20_000, interval: 100 },
     );
@@ -287,6 +293,19 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
         expect(await readFile(commandOutput, "utf8")).toBe("accepted"),
       { timeout: 10_000 },
     );
+    await vi.waitFor(
+      () => {
+        expect(store.getResearch(researchId).researcher_status).toBe("running");
+      },
+      { timeout: 10_000 },
+    );
+    await writeFile(commandRelease, "continue");
+    await vi.waitFor(
+      () => {
+        expect(store.getResearch(researchId).researcher_status).toBe("idle");
+      },
+      { timeout: 10_000 },
+    );
     supervisor.service.pause("user");
     supervisor.service.message("Continue", "queue", "native-user-request");
     await vi.waitFor(
@@ -295,6 +314,7 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
         expect(JSON.stringify(state.reset?.entries)).toContain(
           "Handled human input",
         );
+        expect(store.getResearch(researchId).researcher_status).toBe("idle");
         expect(
           state.reset?.entries.filter(
             (entry) =>
@@ -310,6 +330,7 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
     ).toHaveLength(2);
     supervisor.stop(5_000, "user_stop");
     await running;
+    expect(store.getResearch(researchId).researcher_status).toBe("stopped");
     const files = (await readdir(join(directory, "logs"))).filter((file) =>
       file.endsWith(".log"),
     );
@@ -322,6 +343,7 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
     expect(transcript).not.toContain("role-log:");
     expect(transcript).not.toContain("evoresearch.diagnostic");
   } finally {
+    await writeFile(commandRelease, "continue");
     supervisor.stop(5_000, "user_stop");
     await running;
     store.close();

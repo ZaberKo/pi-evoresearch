@@ -1,4 +1,6 @@
+import { writeSessionFile } from "../support/session-file.js";
 import { checkHistoryPlayback } from "./history-playback.js";
+import { checkAcceptedCommandRefreshFailure } from "./command-feedback.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
 import { test, expect, type Locator } from "@playwright/test";
@@ -119,6 +121,7 @@ for (const objectiveCount of [2, 3]) {
       "cccccccccccc",
       "dddddddddddd",
     ];
+    let unfinishedWorkerSeq = 0;
     for (let i = 0; i < 4; i++) {
       const worker: Worker = {
         worker_id: ids[i]!,
@@ -171,6 +174,20 @@ for (const objectiveCount of [2, 3]) {
         last_error: null,
         runner_token: "DO-NOT-EXPOSE",
       };
+      if (i === 0) {
+        store.mutate(research.research_id, "worker_running", (m) =>
+          store.saveWorker(m, {
+            ...worker,
+            status: "running",
+            result: null,
+            final_commit: null,
+            finished_at: null,
+          }),
+        );
+        unfinishedWorkerSeq = store.getResearch(
+          research.research_id,
+        ).state_version;
+      }
       store.mutate(research.research_id, "worker_changed", (m) =>
         store.saveWorker(m, worker),
       );
@@ -326,18 +343,7 @@ for (const objectiveCount of [2, 3]) {
           data: { message_id: "latest-reply", duration_ms: 20000 },
         },
       ];
-      const text = entries.map((e) => JSON.stringify(e)).join("\n") + "\n";
-      writeFileSync(path, text);
-      return {
-        path,
-        bytes: Buffer.byteLength(text),
-        session: {
-          file_path: path,
-          session_id: name,
-          leaf_id: "timing",
-          branch_hash: "test",
-        },
-      };
+      return { session: writeSessionFile(path, entries) };
     };
     const reviewSession = nativeSession("REVIEWER");
     const workerSession = nativeSession("WORKER");
@@ -371,21 +377,25 @@ for (const objectiveCount of [2, 3]) {
         created_at: review.created_at + 1,
       }),
     );
-    for (const [target, session] of [
-      ["researcher", researcherSession],
-      [ids[0]!, workerSession],
-      [ids[3]!, workerSession],
-      ["reviewer:" + ids[3], reviewSession],
-      ["reviewer:" + ids[0], reviewSession],
-    ] as const) {
-      store.watermark(
-        research.research_id,
-        target,
-        store.getResearch(research.research_id).state_version,
-        session.path,
-        session.bytes,
-      );
+    store.mutate(research.research_id, "session_updated", (m) => {
+      m.research.researcher_session = researcherSession.session;
+    });
+    for (const workerId of [ids[0]!, ids[3]!]) {
+      store.mutate(research.research_id, "session_updated", (m) => {
+        store.saveWorker(m, {
+          ...store.worker(research.research_id, workerId),
+          session: workerSession.session,
+        });
+      });
     }
+    store.mutate(research.research_id, "review_changed", (m) => {
+      store.saveReview(m, {
+        ...review,
+        review_id: "review-other-worker",
+        reviewer_id: "reviewer-other",
+        worker_id: ids[3]!,
+      });
+    });
     for (let run = 1; run <= 2; run++) {
       const path = join(root, "run-" + run + ".log");
       writeFileSync(path, "EVIDENCE FROM RUN " + run);
@@ -398,21 +408,21 @@ for (const objectiveCount of [2, 3]) {
         candidate_commit: research.baseline.commit,
 
         command: "python model.py",
-        status: "succeeded",
-        created_at: Date.now(),
-        ended_at: Date.now(),
+        status: run === 2 ? "failed" : "succeeded",
+        created_at: research.created_at + 1000,
+        ended_at: research.created_at + (run === 1 ? 61000 : 21000),
         pid: null,
         process_start: null,
-        exit_code: 0,
+        exit_code: run === 2 ? 1 : 0,
         metrics: null,
         log_path: path,
-        error: null,
+        error: run === 2 ? "Evaluation command failed" : null,
       };
       store.mutate(research.research_id, "evaluation_changed", (m) => {
         store.saveEvaluation(m, evaluation);
-        store.watermark(
+        store.recordExecutionLogBoundary(
           research.research_id,
-          "log:" + evaluation.evaluation_id,
+          evaluation.evaluation_id,
           m.research.state_version + 1,
           path,
           Buffer.byteLength("EVIDENCE FROM RUN " + run),
@@ -1106,6 +1116,18 @@ for (const objectiveCount of [2, 3]) {
       await sections
         .getByRole("button", { name: "Result", exact: true })
         .click();
+      const times = detail.getByRole("region", { name: "Run time totals" });
+      await expect(times).toContainText("1m 0s");
+      await expect(times).toContainText("1m 20s");
+      await expect(detail.locator(".detail-context")).toContainText(
+        "Final commit",
+      );
+      expect(
+        (await detail.locator(".detail-context").boundingBox())!.y,
+      ).toBeLessThan((await sections.boundingBox())!.y);
+      await expect(
+        detail.locator(".detail-body .candidate-identity"),
+      ).toHaveCount(0);
       await expect(detail.locator(".artifact")).toHaveText(resultText);
       await expect(detail.locator(".artifact .json-key").first()).toBeVisible();
       await expect(
@@ -1113,6 +1135,14 @@ for (const objectiveCount of [2, 3]) {
       ).toBeVisible();
       if (objectiveCount === 2) {
         await page.screenshot({ path: "/tmp/evoresearch-json-dark.png" });
+        await times.screenshot({
+          path: "/tmp/evoresearch-run-time-cards-dark.png",
+        });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await times.screenshot({
+          path: "/tmp/evoresearch-run-time-cards-mobile.png",
+        });
+        await page.setViewportSize({ width: 1440, height: 1000 });
         await page.evaluate(() =>
           (
             document.querySelector(
@@ -1125,6 +1155,10 @@ for (const objectiveCount of [2, 3]) {
           "light",
         );
         await page.screenshot({ path: "/tmp/evoresearch-json-light.png" });
+        await times.screenshot({
+          path: "/tmp/evoresearch-run-time-cards-light.png",
+          animations: "disabled",
+        });
         await page.evaluate(() =>
           (
             document.querySelector(
@@ -1133,6 +1167,27 @@ for (const objectiveCount of [2, 3]) {
           ).click(),
         );
       }
+      const timeline = page.getByRole("slider", {
+        name: "History event sequence",
+      });
+      await timeline.fill(String(unfinishedWorkerSeq));
+      await expect(
+        sections.getByRole("button", { name: "Result", exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        sections.getByRole("button", { name: "Metrics", exact: true }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(
+        detail.getByText("Not measured", { exact: false }),
+      ).toBeVisible();
+      await expect(detail.locator(".artifact")).toHaveCount(0);
+      await page
+        .getByRole("button", { name: "Return to current state" })
+        .click();
+      await expect(
+        sections.getByRole("button", { name: "Result", exact: true }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(times).toContainText("1m 20s");
       await page.keyboard.press("Escape");
       await expect(detail).toHaveCount(0);
       await page.unroute("**/api/artifact?*");
@@ -1328,18 +1383,38 @@ for (const objectiveCount of [2, 3]) {
       await page.getByRole("link", { name: /Population/ }).click();
       await page.locator(`.react-flow__node[data-id="${ids[0]}"]`).click();
       await page.getByRole("button", { name: "Runs", exact: true }).click();
+      const run1 = page.getByRole("article", { name: "run-1", exact: true });
+      const run2 = page.getByRole("article", { name: "run-2", exact: true });
+      await expect(run1).toContainText("1m 0s");
+      await expect(run2).toContainText("20s");
+      await expect(run2).toContainText("failed");
       await expect(
-        page.getByText("EVIDENCE FROM RUN 2", { exact: true }),
-      ).toBeVisible();
-      await page
-        .getByRole("button", { name: "View run-1 log", exact: true })
-        .click();
+        page.getByRole("button", { name: /View run-.* log/ }),
+      ).toHaveCount(0);
       await expect(
         page.getByText("EVIDENCE FROM RUN 1", { exact: true }),
-      ).toBeVisible();
+      ).toHaveCount(0);
       await expect(
         page.getByText("EVIDENCE FROM RUN 2", { exact: true }),
       ).toHaveCount(0);
+      await run1.locator("summary").click();
+      await expect(
+        run1.getByText("EVIDENCE FROM RUN 1", { exact: true }),
+      ).toBeVisible();
+      await run2.locator("summary").click();
+      await expect(
+        run2.getByText("EVIDENCE FROM RUN 2", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        run1.getByText("EVIDENCE FROM RUN 1", { exact: true }),
+      ).toBeVisible();
+      if (objectiveCount === 2)
+        await page.screenshot({ path: "/tmp/evoresearch-worker-runs.png" });
+      await run1.locator("summary").click();
+      await expect(run1.locator(".artifact")).toHaveCount(0);
+      await expect(
+        run2.getByText("EVIDENCE FROM RUN 2", { exact: true }),
+      ).toBeVisible();
       await page
         .getByRole("link", { name: /Activity/, exact: false })
         .first()
@@ -1663,6 +1738,8 @@ for (const objectiveCount of [2, 3]) {
         text: "Explore the smaller model.",
         mode: "steer",
       });
+      await expect(page.getByLabel("Message Researcher")).toHaveValue("");
+      await checkAcceptedCommandRefreshFailure(page);
       await page
         .getByRole("button", { name: "Close Agent conversation" })
         .click();

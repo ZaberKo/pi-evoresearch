@@ -1,7 +1,16 @@
+import {
+  branchHash,
+  readRecordedSession,
+  openRecordedSession,
+} from "./session-records.js";
+export {
+  reference,
+  readRecordedSession,
+  openRecordedSession,
+} from "./session-records.js";
 import { contentText } from "@earendil-works/pi-ai";
 import {
   SessionManager,
-  CURRENT_SESSION_VERSION,
   sessionEntryToContextMessages,
   estimateTokens,
   convertToLlm,
@@ -11,10 +20,8 @@ import {
   type SessionBeforeCompactEvent,
   type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
-import { readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import type { Role, SessionRef } from "../protocol/index.js";
-import { modelContextEntries, sessionBranch } from "./context-entries.js";
+import { modelContextEntries } from "./context-entries.js";
 
 export interface SummaryRequest {
   role: Role;
@@ -38,79 +45,6 @@ export interface ReviewerBackground {
 export type FactsSource = string | (() => string | Promise<string>);
 export async function factsText(source?: FactsSource): Promise<string> {
   return typeof source === "function" ? await source() : (source ?? "");
-}
-function branchHash(entries: SessionEntry[]): string {
-  return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
-}
-export function reference(
-  manager: SessionManager,
-  leafId = manager.getLeafId(),
-): SessionRef {
-  const path = manager.getSessionFile();
-  if (!path)
-    throw new Error("Research sessions must persist in native Pi JSONL.");
-  return {
-    file_path: path,
-    session_id: manager.getSessionId(),
-    leaf_id: leafId,
-    branch_hash: branchHash(leafId ? manager.getBranch(leafId) : []),
-  };
-}
-/** Validate before Pi.open: opening empty or unsupported files can create or rewrite them. */
-export function openRecordedSession(
-  ref: SessionRef,
-  cwd: string,
-  sessionDir: string,
-  requireCurrentBranch = true,
-): SessionManager {
-  const lines = readFileSync(ref.file_path, "utf8")
-    .split("\n")
-    .filter((line) => line.trim());
-  if (!lines.length) throw new Error("The recorded session file is empty.");
-  let header: { type?: string; id?: string; version?: number };
-  try {
-    header = JSON.parse(lines[0]!);
-  } catch {
-    throw new Error("The recorded session header is invalid.");
-  }
-  if (header.type !== "session" || header.id !== ref.session_id)
-    throw new Error("Session identity does not match the recorded reference.");
-  if (header.version !== CURRENT_SESSION_VERSION)
-    throw new Error(
-      "Unsupported native session format; research recovery does not rewrite source sessions.",
-    );
-  try {
-    for (const line of lines.slice(1)) {
-      const entry = JSON.parse(line);
-      if (!requireCurrentBranch && entry.id === ref.leaf_id) break;
-    }
-  } catch {
-    throw new Error("The recorded session contains a damaged JSONL record.");
-  }
-  if (
-    typeof ref.branch_hash !== "string" ||
-    !/^[a-f0-9]{64}$/.test(ref.branch_hash)
-  )
-    throw new Error(
-      "The recorded session reference requires a valid branch hash.",
-    );
-  const manager = SessionManager.open(ref.file_path, sessionDir, cwd);
-  if (ref.leaf_id && !manager.getEntry(ref.leaf_id))
-    throw new Error("The fixed source session leaf is missing.");
-  const recordedBranch = sessionBranch(manager.getEntries(), ref.leaf_id);
-  if (branchHash(recordedBranch) !== ref.branch_hash)
-    throw new Error("The recorded source branch content has changed.");
-  if (
-    requireCurrentBranch &&
-    ref.leaf_id &&
-    !sessionBranch(manager.getEntries()).some(
-      (entry) => entry.id === ref.leaf_id,
-    )
-  )
-    throw new Error(
-      "The current session branch no longer descends from the recorded leaf.",
-    );
-  return manager;
 }
 export function assertClosedBranch(
   manager: SessionManager,
@@ -158,11 +92,10 @@ export function openFixedBranch(
 export function completeLaunchSnapshot(
   ref: SessionRef,
   cwd: string,
-  sessionDir: string,
 ): SessionRef | null {
   if (!ref.leaf_id)
     throw new Error("The launch snapshot has no conversation entry");
-  const manager = openRecordedSession(ref, cwd, sessionDir, false);
+  const { manager } = readRecordedSession(ref, cwd, { scope: "available" });
   const initial = modelContextEntries(manager.getEntries(), ref.leaf_id);
   const pending = new Set<string>();
   const consume = (entry: SessionEntry) => {
@@ -189,7 +122,12 @@ export function completeLaunchSnapshot(
     } else consume(entry);
     if (!pending.size) {
       assertClosedBranch(manager, leaf);
-      return reference(manager, leaf);
+      return {
+        ...ref,
+        leaf_id: leaf,
+        last_entry_id: leaf,
+        branch_hash: branchHash(manager.getBranch(leaf)),
+      };
     }
   }
   return null;
@@ -234,15 +172,14 @@ export async function protectedSummary(
 export async function prepareReviewerBackground(options: {
   source: SessionRef;
   cwd: string;
-  sessionDir: string;
   summarize: Summarize;
   summaryTokens: number;
   keepRecentTokens: number;
 }): Promise<ReviewerBackground> {
-  const { source: ref, cwd, sessionDir } = options;
+  const { source: ref, cwd } = options;
   if (!ref.leaf_id)
     throw new Error("The fixed source session leaf is missing.");
-  const source = openRecordedSession(ref, cwd, sessionDir, false);
+  const { manager: source } = readRecordedSession(ref, cwd);
   assertClosedBranch(source, ref.leaf_id);
   const entries = modelContextEntries(source.getEntries(), ref.leaf_id);
   const lastCompact = entries.findLastIndex(
@@ -333,7 +270,6 @@ export async function initializeRefreshedContext(options: {
   manager: SessionManager;
   source: SessionRef;
   cwd: string;
-  sessionDir: string;
   summarize: Summarize;
   summaryTokens: number;
   facts?: FactsSource;
@@ -342,12 +278,7 @@ export async function initializeRefreshedContext(options: {
 }): Promise<void> {
   if (!options.source.leaf_id)
     throw new Error("Refresh source session has no conversation.");
-  const source = openRecordedSession(
-    options.source,
-    options.cwd,
-    options.sessionDir,
-    false,
-  );
+  const { manager: source } = readRecordedSession(options.source, options.cwd);
   // On an explicit reload, an incomplete tool interaction is historical input
   // to the summarizer, never replayed as native tool calls or fabricated results.
   if (!options.allowInterruptedSource)

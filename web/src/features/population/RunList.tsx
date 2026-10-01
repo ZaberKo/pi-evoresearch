@@ -1,0 +1,94 @@
+import { useState } from "react";
+import type { Evaluation } from "@evo/protocol";
+import { Badge, EmptyState, StatusBadge } from "@/components/ui";
+import { duration } from "@/lib/model";
+import { runDuration } from "@/lib/run-time";
+import { Artifact } from "./Artifact";
+
+function RunCard({
+  run,
+  seq,
+  selected,
+}: {
+  run: Evaluation;
+  seq: number;
+  selected: boolean;
+}) {
+  const [logOpen, setLogOpen] = useState(false);
+  const elapsed = runDuration(run);
+  return (
+    <article className="run-card" aria-label={`run-${run.run_number}`}>
+      <header>
+        <h3>run-{run.run_number}</h3>
+        <div className="run-badges">
+          {selected && <Badge tone="accent">Selected</Badge>}
+          <StatusBadge status={run.status} />
+        </div>
+      </header>
+      <dl className="run-facts">
+        <div>
+          <dt title="From admission through final validation; excludes queue time.">
+            Duration
+          </dt>
+          <dd>
+            {elapsed === null
+              ? run.status === "starting" || run.status === "running"
+                ? "In progress"
+                : "Not recorded"
+              : duration(elapsed)}
+          </dd>
+        </div>
+        <div>
+          <dt>Code commit</dt>
+          <dd>
+            <code title={run.candidate_commit}>{run.candidate_commit}</code>
+          </dd>
+        </div>
+      </dl>
+      <pre>{run.command}</pre>
+      <p className="muted run-directory">{run.output_directory}</p>
+      {run.error && <p className="run-error">{run.error}</p>}
+      <details
+        className="run-log"
+        onToggle={(event) => setLogOpen(event.currentTarget.open)}
+      >
+        <summary>Execution log</summary>
+        {logOpen && (
+          <Artifact
+            workerId={run.worker_id}
+            kind="log"
+            seq={seq}
+            evaluationId={run.evaluation_id}
+          />
+        )}
+      </details>
+    </article>
+  );
+}
+
+export function RunList({
+  runs,
+  selectedRuns,
+  seq,
+}: {
+  runs: Evaluation[];
+  selectedRuns: number[];
+  seq: number;
+}) {
+  if (!runs.length)
+    return <EmptyState compact title="No execution at this point." />;
+  return (
+    <div className="run-list">
+      {[...runs]
+        .sort((a, b) => a.run_number - b.run_number)
+        .map((run) => (
+          <RunCard
+            key={run.evaluation_id}
+            run={run}
+            seq={seq}
+            selected={selectedRuns.includes(run.run_number)}
+          />
+        ))}
+    </div>
+  );
+}

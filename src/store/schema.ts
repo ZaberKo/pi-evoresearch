@@ -136,14 +136,25 @@ export const mailbox = sqliteTable(
   },
   (t) => [index("mailbox_pending").on(t.research_id, t.target, t.finished_at)],
 );
-export const sessionWatermarks = sqliteTable(
-  "session_watermarks",
+export const executionLogWatermarks = sqliteTable(
+  "execution_log_watermarks",
   {
     research_id: text().notNull(),
-    target: text().notNull(),
+    evaluation_id: text().notNull(),
     seq: integer().notNull(),
     path: text().notNull(),
     bytes: integer().notNull(),
   },
-  (t) => [primaryKey({ columns: [t.research_id, t.target, t.seq] })],
+  (t) => [primaryKey({ columns: [t.research_id, t.evaluation_id, t.seq] })],
+);
+
+/** File identity index for usage aggregation, never a historical content boundary. */
+export const sessionFiles = sqliteTable(
+  "session_files",
+  {
+    research_id: text().notNull(),
+    session_id: text().notNull(),
+    path: text().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.research_id, t.session_id] })],
 );

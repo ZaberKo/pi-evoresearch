@@ -83,6 +83,9 @@ export async function checkHistoryPlayback(page: Page) {
   }
   await timeline.fill("1");
   await loaded(1);
+  await expect(
+    page.getByText("History unavailable for playback test", { exact: true }),
+  ).toHaveCount(0);
   await play.click();
   await loaded(endpoint);
   await expect(pause).toHaveCount(0);

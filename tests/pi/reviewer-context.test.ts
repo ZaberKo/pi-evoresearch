@@ -29,7 +29,6 @@ it("Reviewer initializes shared background before the runner submits its review 
   const background = await prepareReviewerBackground({
     source: reference(parent),
     cwd: root,
-    sessionDir: out,
     summarize: async () => "Earlier research summary",
     summaryTokens: 512,
     keepRecentTokens: 64,
@@ -223,7 +222,6 @@ it("Reviewer summarizes the full effective snapshot even when all dialogue is re
   const background = await prepareReviewerBackground({
     source: reference(parent),
     cwd: root,
-    sessionDir: out,
     summarize: async (request) => {
       calls++;
       expect(request.conversation).toContain("PREVIOUS COMPACTED KNOWLEDGE");
@@ -255,7 +253,6 @@ it("Reviewer summarizes the full effective snapshot even when all dialogue is re
   const recent = await prepareReviewerBackground({
     source: reference(short),
     cwd: root,
-    sessionDir: out,
     summarize: async (request) => {
       expect(request.conversation).toContain("Only recent task");
       expect(request.conversation).toContain("Recent reply");

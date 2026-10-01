@@ -39,9 +39,7 @@ it("uses Pi context edits for inheritance, refresh and launch snapshots without 
   original.appendMessage(fauxAssistantMessage("Recovered normally"));
   const fixed = reference(original);
   expect(() => assertClosedBranch(original, fixed.leaf_id!)).not.toThrow();
-  expect(completeLaunchSnapshot(fixed, root, join(root, "original"))).toEqual(
-    fixed,
-  );
+  expect(completeLaunchSnapshot(fixed, root)).toEqual(fixed);
   const projected = JSON.stringify(modelContextEntries(original.getEntries()));
   expect(projected).toContain("CORRECTED_INPUT");
   expect(projected).not.toContain("SUPERSEDED_INPUT");
@@ -62,7 +60,6 @@ it("uses Pi context edits for inheritance, refresh and launch snapshots without 
     manager: refreshed,
     source: fixed,
     cwd: root,
-    sessionDir: join(root, "original"),
     summaryTokens: 100,
     summarize,
   });
@@ -120,7 +117,6 @@ it("summarizes all retained history including an earlier summary, and copies no 
     manager: fresh,
     source: fixed,
     cwd: root,
-    sessionDir: join(root, "refreshed"),
     summaryTokens: 512,
     summarize: async (request) => {
       requests.push(request);
@@ -180,7 +176,6 @@ it("summarizes an explicitly reloaded interrupted conversation without replaying
     manager: fresh,
     source,
     cwd: root,
-    sessionDir: join(root, "new"),
     summaryTokens: 512,
     allowInterruptedSource: true,
     notice:

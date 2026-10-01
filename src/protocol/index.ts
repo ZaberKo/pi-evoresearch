@@ -22,6 +22,13 @@ export const WORKER_STATUSES = [
 ] as const;
 export type WorkerStatus = (typeof WORKER_STATUSES)[number];
 export type ResearchStatus = "running" | "pausing" | "paused" | "stopped";
+export type ResearcherStatus =
+  | "starting"
+  | "running"
+  | "idle"
+  | "refresh_pending"
+  | "failed"
+  | "stopped";
 export interface Objective {
   key: string;
   direction: "min" | "max";
@@ -82,7 +89,10 @@ export interface ResolvedConfig {
 export interface SessionRef {
   file_path: string;
   session_id: string;
+  /** Current context branch; it may point behind the end of history. */
   leaf_id: string | null;
+  /** Last persisted native entry included in Full History. */
+  last_entry_id: string | null;
   branch_hash: string;
 }
 export interface ResearchDocument {
@@ -118,7 +128,7 @@ export interface Research {
   /** Successfully initialized explicit refreshes within this Research; starts at zero. */
   researcher_refresh_count: number;
   researcher_session: SessionRef | null;
-  researcher_status: string;
+  researcher_status: ResearcherStatus;
   limits: TaskLimits;
   api_address: string | null;
   instance_id: string | null;
@@ -326,7 +336,7 @@ export interface SessionDisplay {
   } | null;
 }
 export interface SessionLogPage {
-  /** Selected session branch at the recorded watermark, independent of pagination. */
+  /** Selected session branch at the recorded entry boundary, independent of pagination. */
   model: string | null;
   display: SessionDisplay | null;
   entries: unknown[];

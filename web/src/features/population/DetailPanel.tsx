@@ -9,6 +9,7 @@ export function DetailPanel({
   meta,
   description,
   tabs,
+  context,
   footer,
   onClose,
   children,
@@ -18,6 +19,7 @@ export function DetailPanel({
   meta?: ReactNode;
   description?: ReactNode;
   tabs?: ReactNode;
+  context?: ReactNode;
   footer?: ReactNode;
   onClose: () => void;
   children: ReactNode;
@@ -40,6 +42,7 @@ export function DetailPanel({
         </div>
         <IconButton icon={X} label="Close details" onClick={onClose} />
       </div>
+      {context && <div className="detail-context">{context}</div>}
       {tabs}
       <div className="detail-body">{children}</div>
       {footer && <div className="detail-footer">{footer}</div>}

@@ -39,7 +39,7 @@ export function statusIcon(status: string): string {
   if (["interrupted", "abandoned", "cancelled"].includes(status)) return "○";
   if (["failed", "unknown"].includes(status)) return "!";
   if (["completed", "succeeded"].includes(status)) return "✓";
-  if (["stopped", "idle", "saved", "ready"].includes(status)) return "○";
+  if (["stopped", "idle", "saved"].includes(status)) return "○";
   if (
     [
       "paused",
@@ -47,6 +47,7 @@ export function statusIcon(status: string): string {
       "cancelling",
       "queued",
       "starting",
+      "refresh_pending",
       "waiting for experiment",
     ].includes(status)
   )
@@ -76,13 +77,13 @@ export function statusText(
                 "queued",
                 "cancelling",
                 "starting",
+                "refresh_pending",
                 "paused",
                 "pausing",
-                "refresh_pending",
                 "waiting for experiment",
               ].includes(kind)
             ? "warning"
-            : ["stopped", "idle", "saved", "ready"].includes(kind)
+            : ["stopped", "idle", "saved"].includes(kind)
               ? "muted"
               : "accent";
   return theme.fg(color, status);

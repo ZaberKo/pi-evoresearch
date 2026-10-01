@@ -50,6 +50,7 @@ it.each(["running", "paused"] as const)(
       file_path: "/native/failed-researcher.jsonl",
       session_id: "old",
       leaf_id: "unfinished",
+      last_entry_id: "unfinished",
       branch_hash: "a".repeat(64),
     };
     f.store.mutate(f.s.research_id, "context_fixture", (m) => {
@@ -218,6 +219,7 @@ it("refresh freezes the final closed session after cleanup and preserves queued 
     file_path: "/native/researcher.jsonl",
     session_id: "old",
     leaf_id: "before-tool-result",
+    last_entry_id: "before-tool-result",
     branch_hash: "a".repeat(64),
   };
   f.store.mutate(f.s.research_id, "session", (m) => {
@@ -230,6 +232,7 @@ it("refresh freezes the final closed session after cleanup and preserves queued 
   const finalSource = {
     ...source,
     leaf_id: "after-tool-result",
+    last_entry_id: "after-tool-result",
     branch_hash: "b".repeat(64),
   };
   f.store.mutate(f.s.research_id, "final_session_and_worker_result", (m) => {
@@ -323,6 +326,7 @@ it("retains the source and interruption notice when rebuilding a failed context 
     file_path: "/old/session.jsonl",
     session_id: "old",
     leaf_id: "leaf",
+    last_entry_id: "leaf",
     branch_hash: "a".repeat(64),
   };
   f.store.setSetting(researcherContextKey(f.s.research_id), {

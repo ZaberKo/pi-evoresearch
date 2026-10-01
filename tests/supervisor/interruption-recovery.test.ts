@@ -71,6 +71,7 @@ it("repairs a dead owner without launching roles, and explicit reload preserves 
     file_path: "/saved/researcher.jsonl",
     session_id: "previous",
     leaf_id: "leaf",
+    last_entry_id: "leaf",
     branch_hash: "a".repeat(64),
   };
   f.store.mutate(f.s.research_id, "old_owner", (m) => {

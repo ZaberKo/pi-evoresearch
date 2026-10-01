@@ -84,9 +84,9 @@ export async function readArtifact(
         : visible.find((item) => item.evaluation_id === options.evaluationId);
     if (!evaluation)
       fail("No matching execution for this Worker at this point", "not_found");
-    const mark = store.watermarkedSession(
+    const mark = store.executionLogBoundary(
       researchId,
-      "log:" + evaluation.evaluation_id,
+      evaluation.evaluation_id,
       snapshot.as_of_seq,
     );
     if (!mark) fail("No recorded log at this point", "not_found");

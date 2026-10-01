@@ -117,7 +117,8 @@ it("accepts an extra diagnostic index while still requiring framework indexes", 
 });
 
 it.each([
-  "DROP TABLE session_watermarks",
+  "DROP TABLE execution_log_watermarks",
+  "DROP TABLE session_files",
   "DROP INDEX mailbox_pending",
   "DROP INDEX request_queue; CREATE INDEX request_queue ON requests(state,created_at)",
   "DROP TABLE researches; CREATE TABLE researches(id TEXT PRIMARY KEY NOT NULL,data TEXT)",

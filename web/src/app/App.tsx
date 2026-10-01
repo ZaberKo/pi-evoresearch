@@ -95,6 +95,7 @@ export function App() {
                 selected={route.agentTarget}
                 onSelect={(target) => route.openPage("agents", target)}
                 readonly={readonly}
+                historical={historical}
               >
                 <ResearcherComposer
                   text={draft}
@@ -116,7 +117,7 @@ export function App() {
                 snapshot={snapshot}
                 selected={route.selectedWorker}
                 readonly={readonly}
-                pendingCount={connection.pendingCount}
+                pendingCount={historical ? 0 : connection.pendingCount}
                 onDismissPending={connection.clearPending}
                 onSelect={(id) => route.openPage("population", id)}
                 onContinue={(workerId) => {

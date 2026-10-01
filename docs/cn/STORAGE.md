@@ -86,16 +86,17 @@ pi-subagents 的助手会话默认放在父 JSONL 旁边的同名目录内，由
 {
   "file_path": "/absolute/path/to/session.jsonl",
   "session_id": "native-session-id",
-  "leaf_id": "entry-id",
+  "leaf_id": "context-leaf-id",
+  "last_entry_id": "last-recorded-entry-id",
   "branch_hash": "content-hash"
 }
 ```
 
-`leaf_id` 固定要读取的历史位置，`branch_hash` 用于核对该分支内容。Worker 的 `researcher_session_snapshot` 指向派发时的 Researcher 历史，包含 `launch_worker` 的 assistant 消息及该批真实工具结果。Reviewer 以它构造继承上下文；这不是当前 Researcher 会话的实时镜像。
+`leaf_id` 固定当前上下文分支，`last_entry_id` 固定完整历史的最后一条原生记录，`branch_hash` 用于核对选中分支内容。回退分支不会清除之前的完整历史，因此两个 ID 可以不同。Worker 的 `researcher_session_snapshot` 指向派发时的 Researcher 历史，包含 `launch_worker` 的 assistant 消息及该批真实工具结果。Reviewer 以它构造继承上下文；这不是当前 Researcher 会话的实时镜像。
 
-记录的位置或祖先缺失、entry ID 重复、父引用成环时拒绝读取该分支；不自动改写或修复 JSONL，也不切到文件最新对话。历史查看的字节水位继续限制可读范围，基础 system prompt 则跟随选中的分支。
+记录的位置或祖先缺失、entry ID 重复、父引用成环时拒绝读取该分支；不自动改写或修复 JSONL，也不切到文件最新对话。历史读取到保存的 `last_entry_id` 即停止，基础 system prompt 跟随 `leaf_id` 指定的分支。
 
-Pi compact 会追加摘要，旧历史仍在文件中。界面因此能分别展示完整历史和压缩后保留的上下文。历史查询通过数据库保存的会话长度水位限制可见范围；报告按 `commit:path` 读取，避免用现在的文件内容冒充过去版本。
+Pi compact 会追加摘要，旧历史仍在文件中。界面因此能分别展示完整历史和压缩后保留的上下文。历史查询使用实体快照中的原生记录 ID 限制可见范围，不保存会话字节偏移；报告按 `commit:path` 读取，避免用现在的文件内容冒充过去版本。
 
 `refresh_researcher({handoff})` 覆盖研究目录中的同一份 `researcher_handoff.md`。新会话只继承汇总 summary，summary 引用该文件而不加载全文；旧会话正常留档。交接文件不另建每代副本。具体顺序见[上下文设计](CONTEXT.md)。
 

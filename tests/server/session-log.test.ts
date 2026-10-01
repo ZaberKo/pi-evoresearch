@@ -1,3 +1,4 @@
+import { writeSessionFile } from "../support/session-file.js";
 import { expect, it } from "vitest";
 import { join } from "node:path";
 import { writeFileSync, readFileSync, appendFileSync } from "node:fs";
@@ -139,14 +140,14 @@ it("paginates complete native history and uses Pi compaction semantics for retai
       },
     },
   ];
-  const text = entries.map((e) => JSON.stringify(e)).join("\n") + "\n";
-  writeFileSync(path, text);
-  f.store.watermark(
+  const saved = writeSessionFile(path, entries);
+  const text = readFileSync(path, "utf8");
+  const { seq } = f.store.mutate(
     f.service.researchId,
-    "researcher",
-    1,
-    path,
-    Buffer.byteLength(text),
+    "session_updated",
+    (m) => {
+      m.research.researcher_session = saved;
+    },
   );
   appendFileSync(
     path,
@@ -169,7 +170,7 @@ it("paginates complete native history and uses Pi compaction semantics for retai
   );
   const get = async (query = "") =>
     (
-      await fetch(f.server.address + "/api/session-log?as_of=1" + query, {
+      await fetch(f.server.address + "/api/session-log?as_of=" + seq + query, {
         headers: f.headers,
       })
     ).json();
@@ -208,10 +209,12 @@ it("paginates complete native history and uses Pi compaction semantics for retai
   ).toBe(400);
   // Re-reading must observe file changes and reject truncation.
   writeFileSync(path, text.replace("BASE SYSTEM", "EDIT SYSTEM"));
-  expect((await get()).system_prompt).toBe("EDIT SYSTEM");
+  expect(await get()).toMatchObject({
+    error: "The recorded source branch content has changed.",
+  });
   writeFileSync(path, "");
   expect(await get()).toMatchObject({
-    error: "Recorded session has been truncated",
+    error: "The recorded session file is empty.",
   });
 });
 
@@ -232,13 +235,6 @@ it("reads the selected branch's system prompt even when another branch has newer
   manager.appendMessage(fauxAssistantMessage("OTHER BRANCH REPLY"));
   f.store.mutate(f.service.researchId, "session_updated", (m) => {
     m.research.researcher_session = saved;
-    f.store.watermark(
-      f.service.researchId,
-      "researcher",
-      m.research.state_version + 1,
-      saved.file_path,
-      Buffer.byteLength(readFileSync(saved.file_path)),
-    );
   });
   const response = await fetch(
     f.server.address + "/api/session-log?view=context",
@@ -267,20 +263,17 @@ it.each([false, true])(
     f.store.mutate(f.service.researchId, "worker_changed", (m) =>
       f.store.saveWorker(m, worker),
     );
-    const sessions: string[] = [];
-    let fullText = "";
+    let records: unknown[] = [];
     for (const name of ["first", "second"]) {
       const path = join(f.root, (reuse ? "shared" : name) + ".jsonl");
-      sessions.push(path);
-      const text =
-        JSON.stringify({
-          type: "message",
-          id: name,
-          parentId: null,
-          message: { role: "user", content: name + " REVIEW" },
-        }) + "\n";
-      fullText = reuse ? fullText + text : text;
-      writeFileSync(path, fullText);
+      const entry = {
+        type: "message",
+        id: name,
+        parentId: null,
+        message: { role: "user", content: name + " REVIEW" },
+      };
+      records = reuse ? [...records, entry] : [entry];
+      const session = writeSessionFile(path, records);
       f.store.mutate(f.service.researchId, "review_changed", (m) => {
         f.store.saveReview(m, {
           status: "completed",
@@ -291,20 +284,8 @@ it.each([false, true])(
           decision: "approved" as const,
           research_id: f.service.researchId,
           worker_id: "worker",
-          session: {
-            file_path: path,
-            leaf_id: name,
-            session_id: name,
-            branch_hash: "0".repeat(64),
-          },
+          session,
         } as Review);
-        f.store.watermark(
-          f.service.researchId,
-          "reviewer:worker",
-          m.research.state_version + 1,
-          path,
-          Buffer.byteLength(fullText),
-        );
       });
     }
     const get = async (target: string, asOf?: number) =>
@@ -327,24 +308,20 @@ it.each([false, true])(
   },
 );
 
-it("reads session bytes and configuration only as recorded at the requested historical point", async () => {
+it("reads session entries and configuration only as recorded at the requested historical point", async () => {
   const { root, store, service, server, headers } = await fixture();
-  const file = join(root, "session.jsonl"),
-    old =
-      JSON.stringify({
-        id: "past",
-        parentId: null,
-        type: "message",
-        message: { role: "user", content: "PAST" },
-      }) + "\n";
-  writeFileSync(file, old);
-  store.watermark(
-    service.researchId,
-    "researcher",
-    1,
-    file,
-    Buffer.byteLength(old),
-  );
+  const file = join(root, "session.jsonl");
+  const ref = writeSessionFile(file, [
+    {
+      id: "past",
+      parentId: null,
+      type: "message",
+      message: { role: "user", content: "PAST" },
+    },
+  ]);
+  const { seq } = store.mutate(service.researchId, "session_updated", (m) => {
+    m.research.researcher_session = ref;
+  });
   appendFileSync(
     file,
     JSON.stringify({
@@ -356,12 +333,12 @@ it("reads session bytes and configuration only as recorded at the requested hist
     m.research.config.effective.llm.max_concurrent_requests = 99;
   });
   const session = await (
-    await fetch(server.address + "/api/session-log?as_of=1", { headers })
+    await fetch(server.address + "/api/session-log?as_of=" + seq, { headers })
   ).text();
   expect(session).toContain("PAST");
   expect(session).not.toContain("FUTURE");
   const config = await (
-    await fetch(server.address + "/api/config?as_of=1", { headers })
+    await fetch(server.address + "/api/config?as_of=" + seq, { headers })
   ).json();
   expect(config.effective.llm.max_concurrent_requests).toBe(4);
   expect(

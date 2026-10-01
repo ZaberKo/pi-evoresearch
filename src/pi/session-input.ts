@@ -1,5 +1,6 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { AssistantActivity } from "../delegation/activity.js";
+import { SessionActivity } from "./session-activity.js";
 
 /** Serializes input preparation and compaction without blocking mid-turn steering. */
 export class SessionInput {
@@ -8,12 +9,23 @@ export class SessionInput {
   private readonly compactions = new Set<Promise<unknown>>();
   private disposed = false;
   private closing?: Promise<void>;
+  private readonly observer?: SessionActivity;
 
   constructor(
     private readonly session: AgentSession,
     private readonly activity: Pick<AssistantActivity, "ready">,
     private readonly runInScope: <T>(callback: () => T) => T,
-  ) {}
+    onActivityChange?: (active: boolean) => void,
+  ) {
+    if (onActivityChange)
+      this.observer = new SessionActivity(session, onActivityChange);
+  }
+
+  private track<T>(work: () => Promise<T>): Promise<T> {
+    return this.observer
+      ? this.observer.run(work, this.cancellation.signal)
+      : work();
+  }
 
   private async readyForInput(check: () => void): Promise<void> {
     // Auto compaction starts before Pi marks the model request streaming.
@@ -63,22 +75,27 @@ export class SessionInput {
 
   readonly sendCustomMessage: AgentSession["sendCustomMessage"] = (...args) =>
     this.admit((admitted) => {
-      const sending = this.session.sendCustomMessage(...args);
-      // Native custom-message delivery synchronously starts or queues input.
-      admitted();
-      return sending;
+      const send = () => {
+        const sending = this.session.sendCustomMessage(...args);
+        // Native custom-message delivery synchronously starts or queues input.
+        admitted();
+        return sending;
+      };
+      return args[1]?.triggerTurn ? this.track(send) : send();
     });
 
   readonly promptWhenReady: AgentSession["prompt"] = (text, options) =>
     this.admit((admitted, check) =>
-      this.session.prompt(text, {
-        ...options,
-        preflightResult(disposition) {
-          check();
-          options?.preflightResult?.(disposition);
-          admitted();
-        },
-      }),
+      this.track(() =>
+        this.session.prompt(text, {
+          ...options,
+          preflightResult(disposition) {
+            check();
+            options?.preflightResult?.(disposition);
+            admitted();
+          },
+        }),
+      ),
     );
 
   readonly compactWhenIdle: AgentSession["compact"] = (instructions) => {
@@ -94,7 +111,7 @@ export class SessionInput {
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
       check();
-      return this.session.compact(instructions);
+      return this.track(() => this.session.compact(instructions));
     });
     const tracked = compact
       .catch(() => undefined)
@@ -117,6 +134,9 @@ export class SessionInput {
     return this.runInScope(() => {
       this.cancellation.abort(new Error("Research input was aborted."));
       this.cancellation = new AbortController();
+      // An input hook may never reach preflight after cancellation. New input
+      // belongs to a new admission chain; old callbacks own only their gates.
+      this.admission = Promise.resolve();
       return this.abortNativeWork();
     });
   }
@@ -128,6 +148,7 @@ export class SessionInput {
     return this.runInScope(() => {
       if (this.closing) return this.closing;
       this.disposed = true;
+      this.observer?.close();
       this.cancellation.abort(new Error("Research session is disposed."));
       const aborting = this.abortNativeWork();
       this.closing = (async () => {

@@ -1,6 +1,6 @@
+import { writeSessionFile } from "../support/session-file.js";
 import { expect, it } from "vitest";
 import { join } from "node:path";
-import { writeFileSync } from "node:fs";
 import { startServer } from "../../src/server/index.js";
 import {
   openHistoryViewer,
@@ -48,21 +48,17 @@ it("serves saved conversations after stopping without starting a Supervisor or a
     ),
   ).toEqual([f.service.researchId]);
   const path = join(f.root, "saved-session.jsonl");
-  const history =
-    JSON.stringify({
+  const ref = writeSessionFile(path, [
+    {
       type: "message",
       id: "saved",
       parentId: null,
       message: { role: "user", content: "Saved research conversation" },
-    }) + "\n";
-  writeFileSync(path, history);
-  f.store.watermark(
-    f.service.researchId,
-    "researcher",
-    1,
-    path,
-    Buffer.byteLength(history),
-  );
+    },
+  ]);
+  f.store.mutate(f.service.researchId, "session_updated", (m) => {
+    m.research.researcher_session = ref;
+  });
   const before = f.store.getResearch(f.service.researchId);
   const viewer = await openHistoryViewer(
     join(f.root, "state.db"),

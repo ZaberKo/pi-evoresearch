@@ -148,8 +148,8 @@ export class ResearchService {
       recover ? undefined : ["starting", "running", "unknown"],
     );
     for (const evaluation of evaluations) {
-      const target = "log:" + evaluation.evaluation_id;
-      const old = this.store.watermarkedSession(
+      const target = evaluation.evaluation_id;
+      const old = this.store.executionLogBoundary(
         this.researchId,
         target,
         this.research().state_version,
@@ -179,7 +179,7 @@ export class ResearchService {
           current.log_path !== evaluation.log_path
         )
           return;
-        this.store.watermark(
+        this.store.recordExecutionLogBoundary(
           this.researchId,
           target,
           m.research.state_version + 1,
@@ -1206,9 +1206,9 @@ export class ResearchService {
         });
         this.store.saveEvaluation(m, e);
         if (finalLogBytes !== undefined)
-          this.store.watermark(
+          this.store.recordExecutionLogBoundary(
             this.researchId,
-            "log:" + evalId,
+            evalId,
             m.research.state_version + 1,
             e.log_path,
             finalLogBytes,

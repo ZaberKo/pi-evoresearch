@@ -13,7 +13,7 @@ import { fauxProvider } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   durableSessionReference,
   roleMailbox,
@@ -240,9 +240,7 @@ describe("native role lifecycle boundaries", () => {
       timestamp: Date.now(),
     });
     const root = roots.at(-1)!;
-    expect(
-      completeLaunchSnapshot(launch, root, dirname(launch.file_path)),
-    ).toBeNull();
+    expect(completeLaunchSnapshot(launch, root)).toBeNull();
     const last = session.appendMessage({
       role: "toolResult",
       toolCallId: "b",
@@ -252,17 +250,12 @@ describe("native role lifecycle boundaries", () => {
       timestamp: Date.now(),
     });
     session.appendMessage(fauxAssistantMessage("LATER_RESEARCH_MUST_NOT_LEAK"));
-    const snapshot = completeLaunchSnapshot(
-      launch,
-      root,
-      dirname(launch.file_path),
-    )!;
+    const snapshot = completeLaunchSnapshot(launch, root)!;
     expect(snapshot.leaf_id).toBe(last);
     const child = SessionManager.create(root, join(root, "reviewer"));
     const background = await prepareReviewerBackground({
       source: snapshot,
       cwd: root,
-      sessionDir: join(root, "reviewer"),
       summarize: async () => "Older research summary",
       summaryTokens: 100,
       keepRecentTokens: 1,
@@ -273,9 +266,7 @@ describe("native role lifecycle boundaries", () => {
     expect(context).toContain("accepted");
     expect(context).toContain("evidence");
     expect(context).not.toContain("LATER_RESEARCH_MUST_NOT_LEAK");
-    expect(
-      completeLaunchSnapshot(snapshot, root, dirname(launch.file_path)),
-    ).toEqual(snapshot);
+    expect(completeLaunchSnapshot(snapshot, root)).toEqual(snapshot);
   });
   it("keeps Reviewer from consuming Worker compact commands", () => {
     expect(roleMailbox("reviewer", "worker-a")).toBeNull();

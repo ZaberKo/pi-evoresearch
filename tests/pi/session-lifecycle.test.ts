@@ -106,8 +106,10 @@ it.each(["compact", "abort", "dispose"])(
         return fauxAssistantMessage("Received input");
       }),
     );
+    const activityStates: boolean[] = [];
     const handle = await createResearchSession({
       role: "researcher",
+      onActivityChange: (active) => activityStates.push(active),
       cwd: root,
       configRoot: root,
       agentDir,
@@ -139,6 +141,7 @@ it.each(["compact", "abort", "dispose"])(
       void first.catch(() => undefined);
       await inputEntered;
       expect(handle.session.isIdle).toBe(true);
+      expect(activityStates).toEqual([true]);
       if (operation !== "compact") {
         const compact = handle.compactWhenIdle();
         const later = handle.promptWhenReady("Later input");
@@ -157,6 +160,7 @@ it.each(["compact", "abort", "dispose"])(
           // aborted input must still never launch a second model request.
           await handle.promptWhenReady("New input after abort");
           expect(modelCalls).toBe(1);
+          expect(activityStates.at(-1)).toBe(false);
         }
         releaseInput();
         await expect(first).rejects.toThrow(reason);
@@ -177,9 +181,11 @@ it.each(["compact", "abort", "dispose"])(
       await first;
       await summaryEntered;
       expect(modelCalls).toBe(1);
+      expect(activityStates.at(-1)).toBe(true);
       releaseSummary();
       await Promise.all([compact, later]);
       expect(modelCalls).toBe(2);
+      expect(activityStates.at(-1)).toBe(false);
       expect(
         JSON.stringify(handle.manager.buildSessionContext().messages),
       ).toContain("Later input");

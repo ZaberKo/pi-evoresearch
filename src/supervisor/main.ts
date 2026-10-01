@@ -5,7 +5,7 @@ import { researchTask } from "../task/index.js";
 import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
 import { events, requests, settings } from "../store/schema.js";
 import { parseReviewResult } from "../roles/review.js";
-import { readFile, stat, mkdir, open, realpath } from "node:fs/promises";
+import { readFile, mkdir, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Store, type Mutation } from "../store/index.js";
 import { ResearchService, type Actor } from "./service.js";
@@ -31,7 +31,7 @@ import {
 } from "../protocol/index.js";
 import { LLMScheduler } from "../llm/index.js";
 import {
-  openRecordedSession,
+  readRecordedSession,
   assertClosedBranch,
   completeLaunchSnapshot,
 } from "../pi/context.js";
@@ -458,66 +458,36 @@ export class Supervisor {
       join(dirname(dirname(this.store.path)), "sessions"),
       session.file_path,
     );
-    const handle = await open(file, "r");
-    try {
-      const info = await handle.stat();
-      if (!info.isFile()) fail("Native session must be a file");
-      const headerBuffer = Buffer.alloc(Math.min(info.size, 65536));
-      const { bytesRead } = await handle.read(
-        headerBuffer,
-        0,
-        headerBuffer.length,
-        0,
-      );
-      let header: { type?: string; id?: string; cwd?: string };
-      try {
-        header = JSON.parse(
-          headerBuffer.subarray(0, bytesRead).toString("utf8").split("\n")[0]!,
-        );
-      } catch {
-        fail("Invalid native Pi session header");
+    const cwd =
+      actor.role === "researcher"
+        ? this.service.research().directory
+        : this.store.worker(this.researchId, actor.worker_id!).worktree_path;
+    const { manager, header } = readRecordedSession(
+      { ...session, file_path: file },
+      cwd,
+    );
+    if (!header.cwd || (await realpath(header.cwd)) !== (await realpath(cwd)))
+      fail("Native session belongs to another role or worktree");
+    if (closed) {
+      if (!session.leaf_id) fail("A closed native session leaf is required");
+      assertClosedBranch(manager, session.leaf_id);
+      if (actor.role === "worker") {
+        const recorded = this.store.worker(
+          this.researchId,
+          actor.worker_id!,
+        ).session;
+        if (
+          !recorded ||
+          recorded.session_id !== session.session_id ||
+          (recorded.leaf_id &&
+            !manager
+              .getBranch(session.leaf_id)
+              .some((entry) => entry.id === recorded.leaf_id))
+        )
+          fail(
+            "Final Worker context must descend from its recorded result session",
+          );
       }
-      const cwd =
-        actor.role === "researcher"
-          ? this.service.research().directory
-          : this.store.worker(this.researchId, actor.worker_id!).worktree_path;
-      if (
-        header.type !== "session" ||
-        header.id !== session.session_id ||
-        !header.cwd ||
-        (await realpath(header.cwd)) !== (await realpath(cwd))
-      )
-        fail("Native session belongs to another role or worktree");
-      const manager = openRecordedSession(
-        session,
-        cwd,
-        join(dirname(dirname(this.store.path)), "sessions"),
-        false,
-      );
-      if (closed) {
-        if (!session.leaf_id) fail("A closed native session leaf is required");
-        assertClosedBranch(manager, session.leaf_id);
-        if (actor.role === "worker") {
-          const recorded = this.store.worker(
-            this.researchId,
-            actor.worker_id!,
-          ).session;
-          if (
-            !recorded ||
-            recorded.session_id !== session.session_id ||
-            (recorded.leaf_id &&
-              !manager
-                .getBranch(session.leaf_id)
-                .some((entry) => entry.id === recorded.leaf_id))
-          )
-            fail(
-              "Final Worker context must descend from its recorded result session",
-            );
-        }
-      }
-      return info;
-    } finally {
-      await handle.close();
     }
   }
   private async session(
@@ -529,17 +499,12 @@ export class Supervisor {
     this.forActor(actor, true);
     const target =
       actor.role === "researcher" ? "researcher" : actor.worker_id!;
-    const info = await this.validateSession(actor, session);
+    await this.validateSession(actor, session);
     this.store.mutate(this.researchId, "session_updated", (m) => {
       this.service.verify(actor, [actor.role]);
       const currentBinding = this.forActor(actor, true);
       if (actor.role === "researcher") {
         m.research.researcher_session = session;
-        m.research.researcher_status = ["refresh_pending", "failed"].includes(
-          m.research.researcher_status,
-        )
-          ? m.research.researcher_status
-          : "ready";
       } else if (actor.role === "worker") {
         const w = this.store.worker(this.researchId, target);
         if (
@@ -557,13 +522,6 @@ export class Supervisor {
         if (review?.status === "running")
           this.store.saveReview(m, { ...review, session });
       }
-      this.store.watermark(
-        this.researchId,
-        actor.role === "reviewer" ? "reviewer:" + target : target,
-        m.research.state_version + 1,
-        session.file_path,
-        info.size,
-      );
       this.save(currentBinding.target, {
         ...currentBinding.runtime,
         session,
@@ -585,7 +543,6 @@ export class Supervisor {
     const complete = completeLaunchSnapshot(
       initial,
       this.service.research().directory,
-      join(dirname(dirname(this.store.path)), "sessions"),
     );
     if (!complete) return false;
     this.completedLaunchSnapshots.add(complete.branch_hash);
@@ -820,6 +777,11 @@ export class Supervisor {
           (m) => {
             this.service.verify(actor, [actor.role]);
             this.forActor(actor);
+            if (
+              actor.role === "researcher" &&
+              m.research.researcher_status === "starting"
+            )
+              m.research.researcher_status = "idle";
             if (actor.role === "researcher" && a.context_request_id) {
               const key = researcherContextKey(this.researchId);
               const context = this.store.setting<ResearcherContext>(key);
@@ -848,6 +810,27 @@ export class Supervisor {
       case "session":
         await this.session(actor, a.session);
         return {};
+      case "researcher_activity": {
+        this.service.verify(actor, ["researcher"]);
+        if (a.status !== "running" && a.status !== "idle")
+          fail("Invalid Researcher activity status");
+        const research = this.service.research();
+        // Late settlement must not undo shutdown, failure or a context handoff.
+        if (
+          research.status === "stopped" ||
+          !["idle", "running"].includes(research.researcher_status) ||
+          research.researcher_status === a.status
+        )
+          return {};
+        return this.store.mutate(
+          this.researchId,
+          "researcher_activity",
+          (m) => {
+            m.research.researcher_status = a.status;
+            return {};
+          },
+        );
+      }
       case "stop_worker": {
         this.requireOpen();
         this.authorized(actor, "researcher");

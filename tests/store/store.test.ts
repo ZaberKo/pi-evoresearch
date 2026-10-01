@@ -338,14 +338,26 @@ describe("SQLite transactions and history", () => {
       expect(db.snapshot(s.research_id).workers).toHaveLength(1);
     },
   );
-  it("does not include later events in historical results or overwrite session watermarks", async () => {
+  it("does not include later events in historical results or overwrite execution log boundaries", async () => {
     const root = await directory(),
       db = database(root),
       s = research(root);
     db.createResearch(s);
-    db.watermark(s.research_id, "researcher", 1, "/native/session.jsonl", 30);
+    db.recordExecutionLogBoundary(
+      s.research_id,
+      "evaluation",
+      1,
+      "/native/execution.log",
+      30,
+    );
     expect(() =>
-      db.watermark(s.research_id, "researcher", 1, "/native/session.jsonl", 60),
+      db.recordExecutionLogBoundary(
+        s.research_id,
+        "evaluation",
+        1,
+        "/native/execution.log",
+        60,
+      ),
     ).toThrow("immutable");
     db.mutate(s.research_id, "accepted", (m) => db.saveWorker(m, worker(s)));
     const history = db.snapshot(s.research_id, 1);
@@ -356,7 +368,7 @@ describe("SQLite transactions and history", () => {
       db.snapshot(s.research_id, db.getResearch(s.research_id).state_version)
         .llm.active,
     ).toBeNull();
-    expect(db.watermarkedSession(s.research_id, "researcher", 1)?.bytes).toBe(
+    expect(db.executionLogBoundary(s.research_id, "evaluation", 1)?.bytes).toBe(
       30,
     );
   });
@@ -444,48 +456,49 @@ describe("SQLite transactions and history", () => {
   });
 });
 
-describe("transaction-bound session watermarks", () => {
-  it("binds a native session read boundary to the event being committed", async () => {
+describe("transaction-bound execution log boundaries", () => {
+  it("binds an execution log read boundary to the event being committed", async () => {
     const root = await directory(),
       db = database(root),
       s = research(root);
     db.createResearch(s);
     const result = db.mutate(s.research_id, "session_updated", (m) => {
-      db.watermark(
+      db.recordExecutionLogBoundary(
         s.research_id,
-        "researcher",
+        "evaluation",
         m.research.state_version + 1,
-        "/session.jsonl",
+        "/execution.log",
         120,
       );
       return {};
     });
     expect(
-      db.watermarkedSession(s.research_id, "researcher", result.seq),
-    ).toEqual({ path: "/session.jsonl", bytes: 120 });
+      db.executionLogBoundary(s.research_id, "evaluation", result.seq),
+    ).toEqual({ path: "/execution.log", bytes: 120 });
     expect(() =>
-      db.watermark(
+      db.recordExecutionLogBoundary(
         s.research_id,
-        "researcher",
+        "evaluation",
         result.seq + 1,
-        "/session.jsonl",
+        "/execution.log",
         180,
       ),
-    ).toThrow("Invalid session watermark");
+    ).toThrow("Invalid execution log boundary");
     expect(() =>
       db.mutate(s.research_id, "failed_update", (m) => {
-        db.watermark(
+        db.recordExecutionLogBoundary(
           s.research_id,
-          "researcher",
+          "evaluation",
           m.research.state_version + 1,
-          "/session.jsonl",
+          "/execution.log",
           180,
         );
         throw new Error("rollback");
       }),
     ).toThrow("rollback");
     expect(
-      db.watermarkedSession(s.research_id, "researcher", result.seq + 1)?.bytes,
+      db.executionLogBoundary(s.research_id, "evaluation", result.seq + 1)
+        ?.bytes,
     ).toBe(120);
   });
 });

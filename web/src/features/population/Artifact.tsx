@@ -32,9 +32,11 @@ export function Artifact({
     void api<{ text: string }>("/api/artifact?" + query, {
       signal: controller.signal,
     })
-      .then((v) => setValue(v.text))
+      .then((v) => {
+        if (!controller.signal.aborted) setValue(v.text);
+      })
       .catch((e) => {
-        if (e.name !== "AbortError") setError(e.message);
+        if (!controller.signal.aborted) setError(e.message);
       });
     return () => controller.abort();
   }, [workerId, kind, seq, evaluationId]);

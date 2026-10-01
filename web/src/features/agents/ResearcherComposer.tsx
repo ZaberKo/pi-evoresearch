@@ -1,5 +1,5 @@
 import { SendHorizontal } from "lucide-react";
-import type { FormEvent, KeyboardEvent } from "react";
+import type { Dispatch, FormEvent, KeyboardEvent, SetStateAction } from "react";
 import { Button } from "@/components/ui";
 import { researcherSubmission } from "./researcher-submission";
 
@@ -17,7 +17,7 @@ export function ResearcherComposer({
   onError,
 }: {
   text: string;
-  onTextChange: (text: string) => void;
+  onTextChange: Dispatch<SetStateAction<string>>;
   mode: DeliveryMode;
   onModeChange: (mode: DeliveryMode) => void;
   readonly: boolean;
@@ -32,7 +32,8 @@ export function ResearcherComposer({
     try {
       const submission = researcherSubmission(text, mode);
       void onSend(submission.command, submission.args).then((ok) => {
-        if (ok) onTextChange("");
+        // Another page can replace the shared draft while the send is pending.
+        if (ok) onTextChange((current) => (current === text ? "" : current));
       });
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));

@@ -21,7 +21,8 @@ CREATE TABLE requests(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,own
 CREATE INDEX request_queue ON requests(research_id,state,created_at,id);
 CREATE TABLE mailbox(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,target TEXT NOT NULL,method TEXT NOT NULL,args TEXT NOT NULL,result TEXT,error TEXT,error_code TEXT,created_at REAL NOT NULL,finished_at REAL);
 CREATE INDEX mailbox_pending ON mailbox(research_id,target,finished_at);
-CREATE TABLE session_watermarks(research_id TEXT NOT NULL,target TEXT NOT NULL,seq INTEGER NOT NULL,path TEXT NOT NULL,bytes INTEGER NOT NULL,PRIMARY KEY(research_id,target,seq));
+CREATE TABLE execution_log_watermarks(research_id TEXT NOT NULL,evaluation_id TEXT NOT NULL,seq INTEGER NOT NULL,path TEXT NOT NULL,bytes INTEGER NOT NULL,PRIMARY KEY(research_id,evaluation_id,seq));
+CREATE TABLE session_files(research_id TEXT NOT NULL,session_id TEXT NOT NULL,path TEXT NOT NULL,PRIMARY KEY(research_id,session_id));
 `;
 
 const journalRetryDelay = new Int32Array(new SharedArrayBuffer(4));

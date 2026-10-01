@@ -34,11 +34,15 @@ Dashboard 侧栏依次为 **Agents → Population → Results → Activity → S
 
 Agents 使用与 Population 相同的 React Flow 画板，支持缩放、平移和缩略图。默认显示当前委派：Researcher → 未结束的 Worker → 正在审查的 Reviewer；Worker 同层排列，不按代码继承关系嵌套。勾选 **Show saved Agents** 可加入已结束的 Worker 和审查节点。节点结构变化时重新适配画板视野，普通状态或消息更新不重置视野。
 
+Researcher 节点直接显示其状态：`starting` 初始化，`running` 处理输入（包括输入准备、模型推理、工具执行和压缩），`idle` 等待输入或通知，`refresh_pending` 等待刷新／重试，`failed` 运行失败，`stopped` 已停止。通知仅进入 inbox 不改变状态；正式处理才进入 `running`。研究暂停只限制新 Worker 派发，不意味着 Researcher 空闲。Worker 保留任务阶段状态；Reviewer 的 `completed` 表示审查结束，通过与否由独立的审查结论表示。
+
 宽且足够高的桌面窗口中，Agents 的统计卡片采用紧凑排版，画板使用剩余高度，默认收起研究说明时无需滚动即可看到整个画板；较小窗口或展开研究说明时允许页面滚动。Agents 与 Population 的节点宽度一致，首次适配及“适配全部”均不超过 1 倍缩放，用户仍可手动放大。Population 图例中的普通线表示代码继承，强调线表示选中节点的祖先路径。
 
 点击节点在侧边打开会话，默认查看 **Context**，可切换 **Full History** 并分页。前者是 Pi 压缩后保留的消息，后者包含压缩前的原生会话记录；都不代表逐次 API 请求的完整输入。只有 Researcher 提供输入，通过 `/compact [说明]` 调用压缩；停止、历史查询、断线等只读条件下输入和发送控件置灰，草稿保留。Worker、Reviewer 只读；Reviewer 可按审查轮次切换会话，并展开相应反馈。每次真正开始的 `request_review()` 对应一轮；复用同一 Reviewer 也会新建一轮，轮询结果不增加轮次。侧边栏标题显示真正的 Reviewer ID；审查信息区提供关联 Worker 的会话入口、被审查的 commit，以及完成后的批准或要求修改结论。轮次选择器只列轮次与时间，反馈独立折叠；切换轮次后重新收起，避免误认上一轮反馈。打开默认节点时显示最新一轮。复用 Reviewer 保留之前的上下文，继续使用所有角色共用的最近消息分页，不按审查轮次另作折叠；查看历史轮次时，内容截止到该轮保存的会话位置，不显示后续轮次。
 
-Population 的 Baseline 与 Worker 详情和 Agents 会话使用相同的窗口右侧抽屉，覆盖页面，不挤压画板；窄屏占满窗口。标题、页签及底部操作固定，中间内容独立滚动，Esc 或关闭按钮收起详情。Worker 详情保留 Metrics、Assignment、Report、Result、Runs；不再放 Diff、Review、Session 页签或 Reviewer history 按钮。**View Worker conversation** 跳到 Agents 打开该 Worker，审查记录从其会话或 Agents、Activity 进入；即使 Worker 已结束，也会把所选历史分支临时加入画板。关闭会话后恢复当前委派显示。代码继承关系只在 Population 的演化树展示。
+Population 的 Baseline 与 Worker 详情和 Agents 会话使用相同的窗口右侧抽屉，覆盖页面，不挤压画板；窄屏占满窗口。标题、页签及底部操作固定，中间内容独立滚动，Esc 或关闭按钮收起详情。Worker 的 Code parent、Parent commit 和 Final commit（尚未完成时为 Candidate commit）固定在页签上方；最终提交保存提交的报告与结果，run 卡片的 Code commit 则是该次实验使用的代码版本。Worker 详情保留 Metrics、Assignment、Report、Result、Runs；不再放 Diff、Review、Session 页签或 Reviewer history 按钮。**View Worker conversation** 跳到 Agents 打开该 Worker，审查记录从其会话或 Agents、Activity 进入；即使 Worker 已结束，也会把所选历史分支临时加入画板。关闭会话后恢复当前委派显示。代码继承关系只在 Population 的演化树展示。
+
+Runs 按 run 编号依次显示独立卡片，包含状态、耗时、代码提交、命令和输出目录；结果采用的 run 标记为 Selected。每张卡片自带默认折叠的 Execution log，展开时才加载对应 evaluation 的日志，多个日志可以同时展开。Result 页签顶部显示该 Worker 的 selected_runs 累计耗时及全部 runs 累计耗时（包括失败 run）。耗时按 ended_at − created_at 计算，包含启动与结束校验、不含排队等待；未结束或缺失记录的耗时明确标注且不计入合计。合计是各 run 时长之和，不是研究经过的墙钟时间。
 
 Activity 集中展示当前 Research 的 Worker 执行、实验和审查记录，审查条目链接到 Agents 的对应 Reviewer。Implementation reviews 不是多次 start 的研究列表。
 
@@ -52,7 +56,7 @@ Activity 集中展示当前 Research 的 Worker 执行、实验和审查记录�
 
 拖动滑块时，客户端同一时间只保留一个历史快照请求，完成后直接读取最新的游标位置，不会每步中止上一个请求而导致拖动全程拿不到结果。新快照返回前，页面继续显示上一份快照，不隐藏内容，也不设为 `inert`；序号旁的小转圈表示仍在加载。候选产物和会话日志同理：切换序号时保留旧内容直到新内容返回，只有切换 Worker、分区或运行时才显示加载占位。
 
-事件能重建 Research、Worker、审查、实验与通知的持久化状态。会话和日志依据已记录的文件水位读取，报告和结果依赖已提交的证据；文件仍需可读。LLM 实时占用、实验等待队列、尚未落盘的输出及每次请求临时变换的模型上下文都不在完整回放范围内。因此这里是“记录历史”，不是完整运行现场重放。
+事件能重建 Research、Worker、审查、实验与通知的持久化状态。会话依据原生记录 ID 读取，实验日志依据单独保存的日志边界读取，报告和结果依赖已提交的证据；文件仍需可读。LLM 实时占用、实验等待队列、尚未落盘的输出及每次请求临时变换的模型上下文都不在完整回放范围内。因此这里是“记录历史”，不是完整运行现场重放。
 
 结果图的 SVG 宽度通过 ResizeObserver 与容器同步，字体保持 12px，不随大屏整体放大；平行坐标轴多时横向滚动。
 
@@ -142,7 +146,9 @@ TUI 和 Dashboard 将 Pi 的 `nestedCalls` 记录展示在父工具下面；TUI 
 
 “保留上下文”是按 Pi compact 规则还原的摘要与消息，不是逐次模型请求抓包；插件在请求前临时改写的最终 payload 没有完整保存。
 
-网页的历史游标使用数据库事件序号；树、指标、审查、日志和会话在同一水位查看。历史模式禁用控制。SSE 通知最新序号，客户端合并通知后读取状态，断线重连重新同步；后台完成记录不依赖浏览器在线。会话和执行日志只读取记录水位以内的字节；文件已经截短时明确报错，不把残缺文件当完整历史返回。
+网页的历史游标使用数据库事件序号；树、指标、审查、日志和会话在同一水位查看。历史模式禁用控制。SSE 通知最新序号，客户端合并通知后读取状态，断线重连重新同步；后台完成记录不依赖浏览器在线。会话使用该版本 SessionRef 的 `last_entry_id` 限定 Full History，使用 `leaf_id` 还原 Context；不保存或查询会话字节水位。实验日志在独立的日志边界表中保存可读长度。原生记录边界缺失、选中分支内容变化或日志被截短时明确报错。
+
+历史读取失败的提示在后续成功读取或返回 Live 时清除。Population 若保留了 Result 选项卡，但回放时点尚无结果，会暂时显示 Metrics；回到已有结果的时点后恢复 Result。命令已被服务端接受、仅后续画面刷新失败时，仍清空已发送草稿，并明确提示刷新失败，避免误导用户重复提交。
 
 Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型。修改磁盘上的框架配置或宿主 Pi 的 `/model` 不会更新这些值，没有运行中 reload；任务预算仍可按 `resume` 读取 `research.md` 的规则单独调整。
 
@@ -161,6 +167,26 @@ Result、Settings 的配置对象、结构化指标和非对话文档中的 JSON
 这面向可信本机使用，不是多用户远程部署方案；同一系统用户本就可以读取本机状态与文件。正常 dashboard 与开发 Vite 的来源处理不同，开发连接方式见[开发指南](DEVELOPMENT.md)。
 
 页面目前读取完整状态快照，历史状态从事件重建。尚无超大种群按需加载或吞吐保证；性能范围以[测试](TESTING.md)为准。
+
+### Dashboard 浏览器状态边界
+
+React 状态不等于研究历史。研究事实来自当前事件快照；交互偏好、请求状态和布局测量留在浏览器，不写入历史。状态按以下范围管理：
+
+| 位置 | 状态及范围 |
+| --- | --- |
+| `useResearchConnection` | 当前展示快照、最新序号、历史游标、连接/请求/错误状态、服务身份、新候选计数。实时快照单独保留；SSE 在回放时只能更新实时副本与最新序号，不覆盖历史画面。返回 Live 先恢复实时副本，刷新成功后才开放控制。历史请求串行合并，过时请求失败不阻塞新游标。发送中的 ref 防止同一批事件重复提交。 |
+| `App` | Researcher 草稿、投递模式、Population 指标选择在页面与候选切换间保留；发送回执只清除本次提交的草稿。新候选提示只在 Live 显示。 |
+| `useDashboardRoute` | 页面和所选 Agent/Worker 存在 URL，由路由管理；历史位置不改写 URL 选择。所选实体尚未出现的历史帧不展示其详情。 |
+| `HistoryBar` / `useHistoryPlayback` | 速度、播放时钟、速度弹窗属于浏览器操作。播放以时间推进目标序号；手动定位或返回 Live 停止播放。加载失败停止播放，不自动执行研究控制命令。 |
+| `SessionLog` | 查看模式、分页游标、分页固定帧、已加载记录、加载/错误状态、实时状态、重载计数、滚动距离与跳转按钮。切换目标、审查轮次、原生 session 或 Live/History 模式时重建；全局回放改变帧时清除局部分页固定位置。异步响应必须仍属于当前请求。Latest review 的请求明确绑定最新 review ID，新轮次尚无会话时不借用上一轮内容。 |
+| `AgentConversation` / `Agents` | System prompt 的 portal 容器只用于布局；显示已保存 Agent 的开关是浏览偏好。实时状态不会写回研究快照。 |
+| `Population` / `WorkerDetail` / `RunList` | 搜索、筛选、分支折叠保留在当前页面。Worker 详情按 Worker ID 重建，Result 在尚无结果的帧回退到 Metrics；每个 run 的日志展开状态按 evaluation ID 隔离。 |
+| `Artifact` | 产物正文与错误按 Worker、产物种类、run 和事件序号加载。允许加载时暂留上一帧正文；取消后的响应不能覆盖当前内容。 |
+| `Results` / `MetricChart` | 指标选择、进度横轴、冻结图表范围是显示设置。Results 切页或切换 Live/History 会重建；冻结范围回退到更早事件时丢弃未来数据。Population 的指标选择由 App 单独保留。 |
+| `CandidatePreview` | 悬浮对象、关闭计时器、锚点、焦点与位置仅用于预览；候选或锚点消失后关闭，不能在未来帧重新冒出旧预览。 |
+| `FlowCanvas` / `useChartWidth` | 节点尺寸、画布 pan/zoom 和图表宽度仅影响布局，不改变实体、指标或历史游标；尺寸 observer 与动画帧随组件清理。 |
+| `ResearchStats` | 浏览器时钟仅用于实时经过时间；历史视图不使用当前时间估算当时用量。 |
+| `theme` / `api` | 主题使用 localStorage，认证使用标签页 sessionStorage；两者不随历史游标回放。研究快照、产物和会话正文不持久化到这些存储中。 |
 
 实现入口：[panel.ts](../../src/ui/panel.ts)（布局与按键路由）、[conversation-pane.ts](../../src/ui/conversation-pane.ts)（会话）、[researcher-input.ts](../../src/ui/researcher-input.ts)（输入）、[population-page.ts](../../src/ui/population-page.ts)、[pages.ts](../../src/ui/pages.ts)（Agents 与 Settings）、[chrome.ts](../../src/ui/chrome.ts)（页头与按键提示）、[population.ts](../../src/ui/population.ts)、[App.tsx](../../web/src/app/App.tsx)、[features/](../../web/src/features/)、[theme/tokens.css](../../web/src/theme/tokens.css)、[MarkdownDocument.tsx](../../web/src/components/MarkdownDocument.tsx)、[session-log.ts](../../src/server/session-log.ts)。
 
@@ -189,7 +215,7 @@ Reviewer 的状态直接来自每次审查记录：`running / completed / failed
 
 TUI 和 Dashboard 的 Researcher 输入统一交给后台处理，支持 `/compact` 和 `/compact 补充要求`，调用同一套定制压缩流程；没有独立的 Compact 按钮。两者也支持该角色已加载且不要求交互 UI 的插件命令、prompt template 和 `/skill:名称`；TUI 从角色读取补全列表。`/model`、`/reload` 等 Pi 内置命令需回到普通 Pi 输入框使用。每个 Worker 在画板上只有一个 Reviewer 节点，节点标注审查次数，在会话内选择每次审查，不为每次调用另画节点。
 
-会话分页每次直接读取并解析所选记录范围内的原生会话文件，不缓存解析结果。读取前检查文件是否被截断，历史查询不会显示记录字节边界之后的内容。
+会话分页每次直接读取并解析所选记录范围内的原生会话文件，不缓存解析结果。读取到已记录的原生 entry ID 即停止；历史查询不会纳入后续记录，也不会因为后续半行或损坏记录而改变已保存的历史。
 
 三类角色分别在独立进程中加载用户启用的插件，模块变量、ESM/CommonJS 缓存和全局 `fetch` 自然分开，不再依靠 web-access 专用的模块标识来隔离角色。插件的工具、生命周期 hook 和 provider 在各自角色进程正常运行；角色内部 pi-subagents 的前后台助手仍遵循上游实现，不属于另行改造范围。进程隔离不隔离共享文件、网络服务或 GPU。Pi-ai 的公开子路径按实际目录解析，避免根入口别名把 utils/transcript 拼接到 compat.js 后面。Reviewer 允许 web-access 的启用、搜索、抓取和读取结果工具，但不因此获得写文件或其他角色控制权限。
 

@@ -1,3 +1,4 @@
+import { addFixtureRuns } from "./fixture-runs.js";
 import { resolve } from "node:path";
 import { researchFixtureDocuments } from "./fixture-spec.js";
 import { researchSpecFixture } from "./fixture-spec.js";
@@ -127,7 +128,7 @@ export async function startFixture(options: { devOrigins: string[] }) {
       result:
         i < 15
           ? {
-              selected_runs: [1],
+              selected_runs: i === 0 ? [2, 3] : [1],
               primary: {
                 accuracy: 0.76 + i * 0.008,
                 latency_ms: 28 - i * 0.65 + (i % 4) * 2,
@@ -151,6 +152,7 @@ export async function startFixture(options: { devOrigins: string[] }) {
       store.saveWorker(m, worker);
       return {};
     });
+    await addFixtureRuns(store, worker, i === 0);
     workers.push(worker);
   }
   const server = await startServer(

@@ -237,9 +237,9 @@ async function runRoleWithStore(
   });
   const inFlightCommands = new Set<string>();
   const maintenance = new Set<Promise<unknown>>();
+  let activityReports: Promise<unknown> = Promise.resolve();
   let sessionDirty = true,
-    lastLeaf: string | null = null,
-    lastSessionHash = "";
+    lastSessionFingerprint = "";
   let promptWork: Promise<unknown> | undefined;
   let persistFinalSession:
     | ((force?: boolean, signal?: AbortSignal) => Promise<boolean>)
@@ -376,6 +376,22 @@ async function runRoleWithStore(
           : undefined,
       modelRuntime: runtime,
       activity,
+      onActivityChange:
+        role === "researcher"
+          ? (active) => {
+              // Preserve transition order across asynchronous supervisor RPCs.
+              activityReports = activityReports
+                .then(() => {
+                  if (closing || fatal || controller.signal.aborted) return;
+                  return rpc("researcher_activity", {
+                    status: active ? "running" : "idle",
+                  });
+                })
+                .catch((error) => {
+                  if (!closing && !controller.signal.aborted) fatal = error;
+                });
+            }
+          : undefined,
       agentDir,
       extensionFactories: [
         guardExtension(guard),
@@ -434,24 +450,18 @@ async function runRoleWithStore(
     });
     const saveSession = async (force = false, signal = controller.signal) => {
       if (!handle) return false;
-      if (!sessionDirty && !force) return lastSessionHash !== "";
+      if (!sessionDirty && !force) return lastSessionFingerprint !== "";
       recordSessionDisplay(handle.manager, handle.session);
-      const leaf = handle.manager.getLeafId();
-      if (!force && leaf === lastLeaf) {
-        sessionDirty = false;
-        return lastSessionHash !== "";
-      }
       const ref = await durableSessionReference(handle.manager);
       if (!ref) return false;
-      const fingerprint = ref.branch_hash;
-      if (fingerprint === lastSessionHash) {
-        sessionDirty = handle.manager.getLeafId() !== ref.leaf_id;
-        return true;
+      const fingerprint = JSON.stringify(ref);
+      if (fingerprint !== lastSessionFingerprint) {
+        await rpc("session", { session: ref }, id(), signal);
+        lastSessionFingerprint = fingerprint;
       }
-      await rpc("session", { session: ref }, id(), signal);
-      lastLeaf = ref.leaf_id;
-      lastSessionHash = fingerprint;
-      sessionDirty = handle.manager.getLeafId() !== ref.leaf_id;
+      sessionDirty =
+        handle.manager.getLeafId() !== ref.leaf_id ||
+        (handle.manager.getEntries().at(-1)?.id ?? null) !== ref.last_entry_id;
       return true;
     };
     persistFinalSession = saveSession;
@@ -715,7 +725,7 @@ async function runRoleWithStore(
         if (interrupted && persistFinalSession)
           await persistFinalSession(true, AbortSignal.timeout(1500));
       } finally {
-        await Promise.allSettled(maintenance);
+        await Promise.allSettled([...maintenance, activityReports]);
         unbind();
       }
     }

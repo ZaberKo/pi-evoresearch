@@ -25,6 +25,7 @@ const tones: Record<string, Tone> = {
   succeeded: "success",
   approved: "success",
   idle: "accent",
+  refresh_pending: "warning",
   failed: "danger",
   abandoned: "neutral",
   cancelled: "neutral",

@@ -55,7 +55,7 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 ## 重要集成边界
 
-上下文测试分别验证完整历史摘要、近期对话原文、父 Worker 继承、Reviewer 背景缓存、角色独立 system prompt 与工具，以及损坏分支的拒绝行为。[session-input](../../tests/pi/session-input.test.ts) 单独验证输入准备、取消和压缩的调度；[session-lifecycle](../../tests/pi/session-lifecycle.test.ts) 保留真实 SDK 的异步 hook 与输入竞态。
+上下文测试分别验证完整历史摘要、近期对话原文、父 Worker 继承、Reviewer 背景缓存、角色独立 system prompt 与工具，以及损坏分支的拒绝行为。[session-input](../../tests/pi/session-input.test.ts) 单独验证输入准备、取消和压缩的调度；[session-lifecycle](../../tests/pi/session-lifecycle.test.ts) 保留真实 SDK 的异步 hook 与输入竞态，包括取消后旧钩子仍未返回时的新输入与活动状态。上下文及 Supervisor 测试还覆盖 JSONL 原生记录边界、切回旧分支后 Full History 与 Context 的区别、后续半行及文件换行格式变化不影响历史、只读检查不改写源文件，以及边界内损坏记录的拒绝。
 
 实验测试验证同一获批 commit 多轮运行、run 边界保护、checkpoint/LFS、旧日志留档、统一提交后完成，以及保存产物后的新 commit 必须重新审核才能继续正式运行。Git 测试涵盖 rename、合并、修改后回滚、符号链接和特殊文件名；不靠产物名称推断任务规则。
 
@@ -63,7 +63,9 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 [attachment 测试](../../tests/client/attachment.test.ts) 使用两个真实进程竞争同一 SQLite 占用，验证唯一认领、detach 后交接、被 kill 后接手、PID 复用与 reload 保留身份；Host 测试验证 stop 保留占用、退出释放和切换失败的回滚。
 
-网页 API 与 TUI 分别验证角色输入、停止后的只读状态、历史水位、分页、用量和错误提示。TUI 还覆盖短窗口、草稿、按键优先级、异步提交与刷新、嵌套弹窗、regular 模式不开启鼠标报告，以及 fullscreen 的点击与滚轮分发。PTY 测试使用 TypeScript 和 `node-pty` 启动项目依赖中的 Pi CLI；可通过 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI，不要求全局安装 Pi。安装时编译 `node-pty` 仍可能需要 Python 和 C/C++ 工具，测试脚本自身不调用 Python。
+网页 API 与 TUI 分别验证角色输入、停止后的只读状态、历史水位、分页、用量和错误提示。浏览器回归覆盖历史错误恢复、回退到尚无结果时的详情页签，以及命令已接受但刷新失败时清空草稿。TUI 还覆盖短窗口、草稿、按键优先级、异步提交与刷新、嵌套弹窗、regular 模式不开启鼠标报告，以及 fullscreen 的点击与滚轮分发。PTY 测试使用 TypeScript 和 `node-pty` 启动项目依赖中的 Pi CLI；可通过 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI，不要求全局安装 Pi。安装时编译 `node-pty` 仍可能需要 Python 和 C/C++ 工具，测试脚本自身不调用 Python。
+
+[浏览器状态隔离测试](../../tests/browser/state-isolation.spec.ts) 用受控请求顺序验证：旧历史请求失败不阻塞新游标；返回 Live 刷新期间控制禁用；全局回放和原生 session 更换能解除旧分页；新候选计数不混入历史；同批重复提交只发送一次；Reviewer 新轮次尚无会话时不显示上一轮正文。浏览器状态的范围与保留规则见 [UI 文档](UI.md#dashboard-浏览器状态边界)。
 
 `check:pack` 另行验证发行包不安装本地 Pi 副本、后台入口完整，并使用实际宿主 SDK 加载扩展与 pi-subagents；开发目录中通过 `setup.ts` 的测试不代替发行安装验证。
 
@@ -75,3 +77,5 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 - 测试通过只证明构造出的场景。文档修改仍需核对协议、prompt、参数、可执行示例及链接，不能把文档描述视为支持证据。
 
 平台与恢复边界见[存储与恢复](STORAGE.md)，插件边界见[Subagent 集成](SUBAGENTS.md)。
+
+`pnpm dev:fixtures` 的 Population 中，第一个 Worker 包含三个 runs：一次失败、两次成功，后两次被 selected_runs 采用；每个 run 都有独立日志文件和记录水位。另有正在运行且尚无结束时间的 run，便于检查 Runs 和 Result 耗时展示。

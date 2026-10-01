@@ -71,7 +71,6 @@ function fixture(result = "WORKER_ACCEPTED") {
   const options = {
     source,
     cwd,
-    sessionDir,
     summarize: vi.fn(async (_request: SummaryRequest) => "SHARED_BACKGROUND"),
     summaryTokens: 512,
     keepRecentTokens: 1,

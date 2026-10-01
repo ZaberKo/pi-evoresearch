@@ -91,6 +91,7 @@ export interface ResearchSessionOptions {
   additionalExtensionPaths?: string[];
   extensionFactories?: ExtensionFactory[];
   activity?: AssistantActivity;
+  onActivityChange?: (active: boolean) => void;
 }
 function nativeSessionDir(cwd: string, agentDir: string): string {
   return join(
@@ -363,7 +364,6 @@ export async function createResearchSession(
           manager,
           source: options.refreshSource,
           cwd: options.cwd,
-          sessionDir,
           summarize,
           summaryTokens,
           facts: options.factsPrompt,
@@ -408,7 +408,6 @@ export async function createResearchSession(
           (await prepareReviewerBackground({
             source: options.researcherSessionSnapshot,
             cwd: options.cwd,
-            sessionDir,
             summarize,
             summaryTokens,
             keepRecentTokens,
@@ -440,7 +439,12 @@ export async function createResearchSession(
           result.session.systemPrompt,
         );
 
-      const input = new SessionInput(result.session, activity, inScope);
+      const input = new SessionInput(
+        result.session,
+        activity,
+        inScope,
+        options.onActivityChange,
+      );
       let disposeWork: Promise<void> | undefined;
       return {
         ...result,

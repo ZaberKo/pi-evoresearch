@@ -60,6 +60,7 @@ export function PopulationPage({
       )}
       {worker && (
         <WorkerDetail
+          key={worker.worker_id}
           worker={worker}
           snapshot={snapshot}
           onClose={() => onSelect(null)}

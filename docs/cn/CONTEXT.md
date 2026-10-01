@@ -214,7 +214,9 @@ nicobailon/pi-subagents 0.73.1 把后台结果格式化为 `subagent-notify` cus
 
 ## 历史、恢复与查看
 
-`SessionRef` 保存原生 JSONL 路径、session ID、leaf ID、branch hash；它是定位引用，不是完整对话副本。compact 改变后续选取的上下文，refresh 创建新会话，旧文件仍保留。
+Agent 从自己的 Pi SessionManager 捕获会话引用，确认文件已持久化后提交给 Supervisor。只读读取按引用中的 `last_entry_id` 找到完整记录即停止，之后追加的内容不参与该历史快照；使用 Pi 的 `SessionManager.inMemory()` 构建原生上下文投影，避免文件打开 API 修整写入中的源文件。边界缺失、选中分支缺失或其哈希不匹配时明确报错。Researcher 派发工具批次尚未闭合时，专门读取后来已完成的记录以寻找闭合节点，再冻结新的记录 ID；实际恢复或继承父 Worker 会话时，要求源文件完整后才使用原生打开／分支 API。
+
+`SessionRef` 保存原生 JSONL 路径、session ID、leaf ID、last entry ID、branch hash。`leaf_id` 确定当前上下文分支，`last_entry_id` 确定 Full History 的最后一条记录；切回早期分支时两者可以不同。引用随 Research/Worker/Review 的事件历史保存，不另存会话字节边界；它是定位引用，不是完整对话副本。compact 改变后续选取的上下文，refresh 创建新会话，旧文件仍保留。
 
 读取记录的分支时，缺失 leaf/祖先、重复 entry ID 或循环父引用会明确报错；不会因位置缺失而回退到最新对话，也不会继续遍历损坏的循环。模型上下文仍由 Pi 原生投影构建。历史页面的基础 system prompt 和模型信息取自选中的分支，不取文件中其他分支的最后一条记录。
 
@@ -250,7 +252,7 @@ Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模�
 
 框架自行生成的摘要（Researcher compact/refresh、Worker 继承及 Reviewer 整体背景）先检查摘要请求本身的输入容量：模型窗口减去该次摘要输出预算和摘要指令，无额外固定余量或比例上限。需要摘要的超长历史分块摘要，再归并为最终摘要；Reviewer 的摘要输入包含近期消息，但另附的近期文字摘录不会被摘要替代或缩短。每次模型调用都单独记录原生用量。摘要未缩短内容或指令与输出预留已占满窗口时明确失败，避免无界重试。不会替换 Pi 的实例方法：prompt、消息投递、手动 compact 和 abort 经框架自己的会话入口保留角色作用域。输入接收使用 Pi 的 `preflightResult` 回调：首条 prompt 仍在执行输入钩子或自动压缩时，后续输入等待准备完成；开始请求后恢复 Pi 原生 steer/follow-up 排队，避免同时启动两个请求。
 
-手动 compact 与输入共用接收队列：等待输入准备及当前轮次结束，再检查助手结果是否已交付，然后开始压缩；排在压缩之后的输入使用压缩后的上下文。abort／dispose 会取消尚未开始的排队输入与 compact。第三方异步输入钩子无法被框架强行结束，但其迟到返回不会再启动已取消的模型请求；dispose 仍等待实际开始的压缩取消结束后才释放资源。
+手动 compact 与输入共用接收队列：等待输入准备及当前轮次结束，再检查助手结果是否已交付，然后开始压缩；排在压缩之后的输入使用压缩后的上下文。abort／dispose 会取消尚未开始的排队输入与 compact。第三方异步输入钩子无法被框架强行结束，但取消后会立即释放该输入的排队和活动状态，后续输入不必等待旧钩子返回；其迟到返回不会启动已取消的模型请求，也不会释放新输入的占用；dispose 仍等待实际开始的压缩取消结束后才释放资源。
 
 ## 摘要用量记录
 

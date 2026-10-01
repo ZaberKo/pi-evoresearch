@@ -7,6 +7,9 @@ import {
   assertClosedBranch,
   openFixedBranch,
   reference,
+  readRecordedSession,
+  completeLaunchSnapshot,
+  prepareReviewerBackground,
 } from "../../src/pi/context.js";
 import type { SessionRef } from "../../src/protocol/index.js";
 import {
@@ -49,6 +52,7 @@ it("does not rewrite empty or unsupported source files while validating a refere
         file_path: empty,
         session_id: "original",
         leaf_id: "leaf",
+        last_entry_id: "leaf",
         branch_hash: "0".repeat(64),
       },
       root,
@@ -72,6 +76,7 @@ it("does not rewrite empty or unsupported source files while validating a refere
         file_path: unsupported,
         session_id: "original",
         leaf_id: "leaf",
+        last_entry_id: "leaf",
         branch_hash: "0".repeat(64),
       },
       root,
@@ -175,4 +180,52 @@ it("does not accept one result as closing two calls with the same pending ID", (
   expect(() => assertClosedBranch(manager, manager.getLeafId()!)).toThrow(
     "duplicate pending",
   );
+});
+
+it("reads live context through a native in-memory snapshot without repairing a partial tail", async () => {
+  const root = directory(),
+    parent = source(root),
+    ref = reference(parent);
+  const original = readFileSync(ref.file_path);
+  const partial = Buffer.concat([
+    original,
+    Buffer.from('{"type":"message","id":"pending"'),
+  ]);
+  writeFileSync(ref.file_path, partial);
+  const saved = readRecordedSession(ref, root);
+  expect(saved.manager.getEntries().at(-1)?.id).toBe(ref.last_entry_id);
+  expect(saved.manager.getSessionFile()).toBeUndefined();
+  expect(saved.manager.getBranch(ref.leaf_id!)).toEqual(parent.getBranch());
+  expect(completeLaunchSnapshot(ref, root)).toEqual(ref);
+  const background = await prepareReviewerBackground({
+    source: ref,
+    cwd: root,
+    summarize: async () => "Research context",
+    summaryTokens: 100,
+    keepRecentTokens: 10000,
+  });
+  expect(background.recentConversation).toContain(
+    "Recent decision retained verbatim",
+  );
+  expect(readFileSync(ref.file_path)).toEqual(partial);
+  expect(() => openFixedBranch(ref, root, root)).toThrow(
+    "incomplete JSONL record",
+  );
+  expect(readFileSync(ref.file_path)).toEqual(partial);
+});
+
+it("rejects a source leaf outside the complete byte boundary and complete malformed records", () => {
+  const root = directory(),
+    parent = source(root),
+    ref = reference(parent);
+  const original = readFileSync(ref.file_path, "utf8");
+  writeFileSync(ref.file_path, original.trimEnd());
+  expect(() => readRecordedSession(ref, root)).toThrow(
+    "history boundary is missing or incomplete",
+  );
+  writeFileSync(ref.file_path, original + "{broken}\n");
+  expect(() =>
+    readRecordedSession({ ...ref, last_entry_id: "missing" }, root),
+  ).toThrow("damaged JSONL record");
+  expect(readFileSync(ref.file_path, "utf8")).toBe(original + "{broken}\n");
 });

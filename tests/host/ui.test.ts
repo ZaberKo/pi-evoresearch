@@ -34,6 +34,7 @@ import * as dashboards from "../../src/server/dashboard.js";
 import * as client from "../../src/client.js";
 beforeEach(() => {
   vi.spyOn(client, "releaseResearchAttachment").mockResolvedValue();
+  vi.spyOn(client, "revokeConnectionToken").mockImplementation(() => {});
 });
 afterEach(() => {
   vi.unstubAllGlobals();

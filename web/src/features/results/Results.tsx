@@ -1,5 +1,5 @@
 import { Crown, GitCompareArrows, SlidersHorizontal } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import type { Snapshot } from "@evo/protocol";
 import { Badge, Card, SectionHeading, SegmentedControl } from "@/components/ui";
 import { compactNumber, display, frontier, resultPoints } from "@/lib/model";
@@ -30,6 +30,9 @@ export function Results({
   const { preview, containerProps, close, keepOpen, scheduleClose } =
     useCandidatePreview();
   const candidate = measured.find((point) => point.id === preview?.id);
+  useLayoutEffect(() => {
+    if (preview && (!candidate || !preview.anchor.isConnected)) close();
+  });
   return (
     <div className="results" {...containerProps}>
       {candidate && (

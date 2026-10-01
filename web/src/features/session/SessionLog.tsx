@@ -24,6 +24,7 @@ export function SessionLog({
   target,
   seq,
   live = false,
+  historical = false,
   initialView = "history",
   pendingMessages = [],
   promptHost,
@@ -31,6 +32,7 @@ export function SessionLog({
   target: string;
   seq: number;
   live?: boolean;
+  historical?: boolean;
   initialView?: "history" | "context";
   pendingMessages?: InboxMessage[];
   promptHost?: HTMLElement | null;
@@ -82,8 +84,10 @@ export function SessionLog({
   const [loading, setLoading] = useState(false);
   const [reload, setReload] = useState(0);
   // Browsing older pages freezes the sequence; live refresh must not erase them.
-  const frame = pinned === null ? seq : Math.min(pinned, seq);
-  const cursor = pinned !== null && seq < pinned ? undefined : before;
+  const movedFromPage =
+    pinned !== null && (seq < pinned || (historical && seq !== pinned));
+  const frame = pinned === null || movedFromPage ? seq : pinned;
+  const cursor = movedFromPage ? undefined : before;
   // A newer page stays up only while the older frame loads, so scrubbing
   // history backwards does not blank the log between requests.
   const visiblePage =
@@ -94,11 +98,11 @@ export function SessionLog({
       ? page
       : null;
   useEffect(() => {
-    if (pinned !== null && seq < pinned) {
+    if (movedFromPage) {
       setPinned(null);
       setBefore(undefined);
     }
-  }, [seq, pinned]);
+  }, [movedFromPage]);
   useEffect(() => {
     const controller = new AbortController();
     setError("");

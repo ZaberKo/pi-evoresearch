@@ -1,12 +1,13 @@
-import clsx from "clsx";
-import { GitBranchPlus, MessagesSquare, ScrollText } from "lucide-react";
-import { useEffect, useState } from "react";
+import { GitBranchPlus, MessagesSquare } from "lucide-react";
+import { useState } from "react";
 import type { Snapshot, Worker } from "@evo/protocol";
 import { workerDescription } from "@evo/domain/worker";
 import { Button, EmptyState, Notice, StatusBadge } from "@/components/ui";
 import { workerState } from "@/lib/status";
 import { Artifact } from "./Artifact";
-import { DetailPanel, DetailSection } from "./DetailPanel";
+import { DetailPanel } from "./DetailPanel";
+import { RunTimeSummary } from "./RunTimeSummary";
+import { RunList } from "./RunList";
 import {
   CandidateMetrics,
   type CandidateMetricSelection,
@@ -38,18 +39,16 @@ export function WorkerDetail({
   onOpenAgent: (target: string) => void;
   metrics: CandidateMetricSelection;
 }) {
-  const [section, setSection] = useState<Section>("metrics");
-  const [selectedRun, setSelectedRun] = useState<string | null>(null);
+  const [preferredSection, setSection] = useState<Section>("metrics");
+  // Historical frames can predate the result. Keep a visible tab selected,
+  // while preserving the user's choice for frames where that tab exists.
+  const section =
+    preferredSection === "result" && !worker.result
+      ? "metrics"
+      : preferredSection;
   const evaluations = snapshot.evaluations.filter(
     (e) => e.worker_id === worker.worker_id,
   );
-  const currentRun =
-    evaluations.find((e) => e.evaluation_id === selectedRun) ??
-    evaluations.at(-1);
-  useEffect(() => {
-    setSection("metrics");
-    setSelectedRun(null);
-  }, [worker.worker_id]);
   const state = workerState(snapshot, worker);
   return (
     <DetailPanel
@@ -62,6 +61,34 @@ export function WorkerDetail({
         </>
       }
       onClose={onClose}
+      context={
+        <dl className="candidate-identity">
+          <div>
+            <dt>Code parent</dt>
+            <dd>{worker.parent_worker_id ?? "Baseline"}</dd>
+          </div>
+          <div>
+            <dt>Parent commit</dt>
+            <dd>
+              <code title={worker.parent_commit}>{worker.parent_commit}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>{worker.final_commit ? "Final commit" : "Candidate commit"}</dt>
+            <dd>
+              <code
+                title={
+                  worker.final_commit ?? worker.candidate_commit ?? undefined
+                }
+              >
+                {worker.final_commit ??
+                  worker.candidate_commit ??
+                  "Not committed"}
+              </code>
+            </dd>
+          </div>
+        </dl>
+      }
       tabs={
         <div
           className="detail-tabs"
@@ -105,28 +132,6 @@ export function WorkerDetail({
         </>
       }
     >
-      <dl className="identity kv">
-        <div>
-          <dt>Code parent</dt>
-          <dd>{worker.parent_worker_id ?? "Baseline"}</dd>
-        </div>
-        <div>
-          <dt>Parent commit</dt>
-          <dd>
-            <code>{worker.parent_commit}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>Current evidence</dt>
-          <dd>
-            <code>
-              {worker.final_commit ??
-                worker.candidate_commit ??
-                "Not committed"}
-            </code>
-          </dd>
-        </div>
-      </dl>
       {worker.cancellation && (
         <Notice>
           Cancellation requested by Researcher: {worker.cancellation.reason}
@@ -147,6 +152,12 @@ export function WorkerDetail({
             Implementation review is not an experiment result.
           </EmptyState>
         ))}
+      {section === "result" && worker.result && (
+        <RunTimeSummary
+          runs={evaluations}
+          selectedRuns={worker.result.selected_runs}
+        />
+      )}
       {(section === "assignment" ||
         section === "report" ||
         section === "result") && (
@@ -158,54 +169,11 @@ export function WorkerDetail({
         />
       )}
       {section === "runs" && (
-        <>
-          <div className="run-list">
-            {evaluations.map((e) => {
-              const current = currentRun?.evaluation_id === e.evaluation_id;
-              return (
-                <article
-                  className={clsx("run-card", current && "active")}
-                  key={e.evaluation_id}
-                >
-                  <header>
-                    <h3>run-{String(e.run_number)}</h3>
-                    <StatusBadge status={e.status} />
-                  </header>
-                  <code className="run-commit" title={e.candidate_commit}>
-                    Code: {e.candidate_commit}
-                  </code>
-                  <pre>{e.command}</pre>
-                  <p className="muted run-directory">{e.output_directory}</p>
-                  {e.error && <p className="run-error">{e.error}</p>}
-                  <Button
-                    size="sm"
-                    variant={current ? "primary" : "default"}
-                    icon={ScrollText}
-                    aria-pressed={current}
-                    onClick={() => setSelectedRun(e.evaluation_id)}
-                  >
-                    View run-{String(e.run_number)} log
-                  </Button>
-                </article>
-              );
-            })}
-          </div>
-          {currentRun ? (
-            <DetailSection
-              title={`run-${String(currentRun.run_number)} execution log`}
-            >
-              <Artifact
-                key={currentRun.evaluation_id}
-                workerId={worker.worker_id}
-                kind="log"
-                seq={snapshot.as_of_seq}
-                evaluationId={currentRun.evaluation_id}
-              />
-            </DetailSection>
-          ) : (
-            <EmptyState compact title="No execution at this point." />
-          )}
-        </>
+        <RunList
+          runs={evaluations}
+          selectedRuns={worker.result?.selected_runs ?? []}
+          seq={snapshot.as_of_seq}
+        />
       )}
     </DetailPanel>
   );

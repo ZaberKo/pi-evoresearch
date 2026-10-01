@@ -60,6 +60,40 @@ it("waits for input preparation but admits steering while the model turn is stil
   await first;
 });
 
+it("starts a fresh admission chain after cancelling a lone blocked input hook", async () => {
+  const { native, input } = fixture();
+  const oldHook = deferred(),
+    freshHook = deferred();
+  for (const hook of [oldHook, freshHook])
+    native.prompt.mockImplementationOnce(async (_text, options) => {
+      await hook.promise;
+      options?.preflightResult?.("started");
+    });
+  const old = input.promptWhenReady("Old");
+  const rejected = expect(old).rejects.toThrow("aborted");
+  await vi.advanceTimersByTimeAsync(0);
+  await input.abort();
+  const fresh = input.promptWhenReady("Fresh");
+  const later = input.promptWhenReady("After fresh");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(native.prompt.mock.calls.map(([text]) => text)).toEqual([
+    "Old",
+    "Fresh",
+  ]);
+
+  oldHook.resolve();
+  await rejected;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(native.prompt).toHaveBeenCalledTimes(2);
+  freshHook.resolve();
+  await Promise.all([fresh, later]);
+  expect(native.prompt.mock.calls.map(([text]) => text)).toEqual([
+    "Old",
+    "Fresh",
+    "After fresh",
+  ]);
+});
+
 it.each(["prompt", "custom message"])(
   "releases queued input after a native %s throws before acceptance",
   async (mode) => {

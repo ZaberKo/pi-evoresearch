@@ -52,6 +52,7 @@ it.each([
           getLeafId: () => null,
           getSessionFile: () => "/tmp/researcher.jsonl",
           getSessionId: () => "researcher-session",
+          getEntries: () => [],
         },
       }),
       rpc,

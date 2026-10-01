@@ -5,7 +5,7 @@ import type {
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import type { Role, SessionRef } from "../protocol/index.js";
-import { reference } from "../pi/context.js";
+import { reference, readRecordedSession } from "../pi/context.js";
 /** Intermediate agent_end may still be followed by native overflow compact/retry. */
 export function settledRoleError(
   event: AgentSessionEvent,
@@ -33,7 +33,7 @@ export function lastAssistant(session: AgentSession): string {
     .map((part) => part.text)
     .join("\n");
 }
-/** Pi defers its first JSONL write until an assistant message. Never acknowledge memory-only inbox entries. */
+/** Verify the captured native entry exists on disk before acknowledging inbox delivery. */
 export async function durableSessionReference(
   manager: SessionManager,
 ): Promise<SessionRef | null> {
@@ -47,6 +47,7 @@ export async function durableSessionReference(
   }
   try {
     await file.sync();
+    readRecordedSession(ref, manager.getCwd());
     return ref;
   } finally {
     await file.close();

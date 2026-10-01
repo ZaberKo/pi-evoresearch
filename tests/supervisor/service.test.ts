@@ -252,6 +252,7 @@ it("records an abandonment report without inventing measurements and preserves c
     file_path: "/native/worker.jsonl",
     session_id: "worker",
     leaf_id: "final",
+    last_entry_id: "final",
     branch_hash: "0".repeat(64),
   };
   const report =
@@ -362,6 +363,7 @@ it("keeps cancellation active until confirmed, with one notification and no repl
     file_path: "/native/worker.jsonl",
     session_id: "worker",
     leaf_id: "final",
+    last_entry_id: "final",
     branch_hash: "0".repeat(64),
   };
   await expect(
@@ -391,6 +393,7 @@ it("does not let abandonment discard existing successful run evidence", async ()
     file_path: "/native/worker.jsonl",
     session_id: "worker",
     leaf_id: "final",
+    last_entry_id: "final",
     branch_hash: "0".repeat(64),
   };
   await rm(execution.log_path);
@@ -650,6 +653,7 @@ describe("research lifecycle", () => {
         file_path: "/native/worker.jsonl",
         session_id: "native",
         leaf_id: "last",
+        last_entry_id: "last",
         branch_hash: "0".repeat(64),
       },
       "recovered-result",
@@ -895,6 +899,7 @@ describe("research lifecycle", () => {
       file_path: "/native/worker.jsonl",
       session_id: "native",
       leaf_id: "last",
+      last_entry_id: "last",
       branch_hash: "0".repeat(64),
     };
     const resultPath = join(
@@ -1042,6 +1047,7 @@ describe("research lifecycle", () => {
       file_path: "/native/worker.jsonl",
       session_id: "native",
       leaf_id: "last",
+      last_entry_id: "last",
       branch_hash: "0".repeat(64),
     };
     const notices = () =>
@@ -1239,6 +1245,7 @@ it("freezes each parent's current branch commit and keeps null dispatch on the i
       file_path: "native.jsonl",
       session_id: "native",
       leaf_id: "last",
+      last_entry_id: "last",
       branch_hash: "0".repeat(64),
     },
   });
@@ -1392,6 +1399,7 @@ it("queues a Worker result during refresh for the next Researcher without waitin
     file_path: "/native/worker.jsonl",
     session_id: "worker",
     leaf_id: "last",
+    last_entry_id: "last",
     branch_hash: "0".repeat(64),
   };
   await f.service.complete(
@@ -1574,6 +1582,7 @@ it("runs multiple repetitions at the approved HEAD with LFS artifacts, then comm
     file_path: "/native/worker.jsonl",
     session_id: "worker",
     leaf_id: "last",
+    last_entry_id: "last",
     branch_hash: "0".repeat(64),
   };
   await expect(

@@ -34,7 +34,8 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `capabilities`       | 认证凭据的 hash、研究、角色、目标                    | 不重放                 |
 | `requests`           | 模型请求排队、active/done/cancelled 与时间           | 不重放为历史占用       |
 | `mailbox`            | runner/Supervisor 控制请求、参数、响应和错误         | 不等同于 Agent inbox   |
-| `session_watermarks` | 各研究版本允许读取的会话/日志字节边界                | 为历史文件读取提供边界 |
+| `session_files` | 研究内原生 session ID 与文件路径的索引 | 不保存内容边界；用于跨 refresh 汇总用量 |
+| `execution_log_watermarks` | 各研究版本允许读取的实验日志字节边界 | 为实验日志历史读取提供边界 |
 
 `inbox` 是“要交给 Researcher 的通知或人工输入”，人工 slash 命令可由 Pi 直接处理，不一定发给模型；`mailbox` 是“程序之间需要处理的方法调用”；`requests` 是“LLM API 请求的队列”。三者不能混用。
 
@@ -65,7 +66,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `worker_launches`                      | 已接受的 proposal 总数，失败 Worker 也占已用次数                                                                                                    |
 | `researcher_refresh_count`             | 当前 Research 成功完成的主动 refresh 次数，从 0 开始；只用于统计，不参与身份校验                                                                    |
 | `researcher_session`                   | 当前 Researcher 的 SessionRef，尚未保存时为 null                                                                                                    |
-| `researcher_status`                    | Researcher 会话自身状态，常见 starting/running/idle/ready/refresh_pending/failed/stopped；不能用它替代研究 status，例如 paused 研究仍可处理已有结果 |
+| `researcher_status`                    | Researcher 状态：starting/running/idle/refresh_pending/failed/stopped。running 覆盖输入准备、推理、工具执行和压缩；idle 表示本轮结束，等待输入或通知。不能用它替代研究 status，例如 paused 研究仍可处理已有结果 |
 | `limits`                               | 当前生效的任务数量、时间和实验限制                                                                                                                  |
 | `api_address`、`instance_id`           | 本地管理服务地址与拥有者实例身份                                                                                                                    |
 | `process_id`、`process_start_identity` | 后台 Supervisor 的进程及其启动身份；不使用前台 Pi 的 PID，避免只凭可能复用的 PID 认领                                                               |
@@ -227,7 +228,7 @@ Research 的 source 为 researcher/supervisor；Worker 为 worker/reviewer/super
 - UCAST 对 result JSON 执行筛选，嵌入 SQLite 查询后再排序/分页；不是把所有 Worker 正文读入 JavaScript 筛选。
 - `get_worker` 只查当前详情，并在数据库读事务结束后读取 Git HEAD；文件系统和数据库之间不构成一个联合历史快照。
 
-历史 snapshot 不伪造当时的 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史。JSONL 和 execution.log 的历史可读长度由 session_watermarks 限定；文件短于已记录水位时读取报错。水位不保存文件副本，也不检测文件被同等长度的内容覆盖；原始日志仍需保留。events 只重建研究实体，不保证还原任意时刻所有文件和进程。
+历史 snapshot 不伪造当时的 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史。JSONL 的历史读取直接使用实体 SessionRef：`last_entry_id` 限定完整历史，`leaf_id` 与 `branch_hash` 定位并校验选中分支；不另外保存会话字节边界。`session_files` 仅索引曾经使用的会话文件，以便 refresh 后仍能汇总旧会话用量。execution.log 的可读长度单独由 `execution_log_watermarks` 限定；文件短于已记录边界时读取报错。日志边界不保存文件副本，也不检测同等长度覆盖；原始文件仍需保留。events 只重建研究实体，不保证还原任意时刻所有文件和进程。
 
 ## 请求重试与备份边界
 
@@ -240,7 +241,8 @@ Research 的 source 为 researcher/supervisor；Worker 为 worker/reviewer/super
 | `mailbox`            | research_id/target/method/args 描述跨进程调用，result/error/error_code 保存完成回复；finished_at 为 null 表示待处理，created_at 保留请求时间。参数和响应由程序进行 JSON 序列化。                               |
 | `settings`           | 保存内部协调元数据，不是用户配置文件的镜像。项目占用、运行登记、上下文交接、调度公平性、预算来源和游标密钥仍各有读取路径；当前没有必要为每种小记录再建独立表。                                                 |
 | `capabilities`       | hash 为认证查询主键；research_id/role/target 限定权限。这里只存 token 的 hash，启动 Agent 所需的原始 token 仍由其 Worker/runtime 记录保存，两者用途不同。                                                      |
-| `session_watermarks` | research_id/target/seq 定位历史版本，path/bytes 限定允许读取的文件及长度；不保存会话正文或 token 统计副本。                                                                                                    |
+| `session_files` | research_id/session_id 唯一定位原生文件，path 不可更换；不保存会话正文、历史边界或 token 统计副本。 |
+| `execution_log_watermarks` | research_id/evaluation_id/seq 定位实验日志版本，path/bytes 限定可读文件及长度；不用于 session。 |
 
 已结束的 requests 和 mailbox 当前仍保留，前者可排查进程和并发占用，后者还支持请求重试。自动删除需要明确的保留与重试期限，不能仅按“已完成”判断后统一清空。这里没有新增清理策略。
 
@@ -254,7 +256,7 @@ settings 中的 `researcher_context:<research_id>` 记录当前上下文转换�
 
 预算来源 `budget_source:<research_id>:<seq>` 只保存文件路径、原文和 hash；旧限额、新限额已由研究事件保存，不重复放入 settings。正式运行的取消标记 `evaluation_cancelled:<research_id>:<request_id>` 只保存 true，身份与取消请求已在控制请求及去重记录中保存。
 
-保留的重复表示各有用途：当前行服务实时查询，事件增量服务历史回放；Worker 的状态、时间等检索列与完整 JSON 在同一事务里同步，供 SQL 筛选和排序。冻结任务里的初始预算与当前 limits 分别表示初始输入和后来调整后的限制。inbox、mailbox、requests 分别保存 Agent 投递、跨进程控制和模型排队，不合并。session_watermarks、进程启动身份、能力凭据和上下文转换记录参与历史边界、清理、授权或恢复，均仍有实际读取路径。
+保留的重复表示各有用途：当前行服务实时查询，事件增量服务历史回放；Worker 的状态、时间等检索列与完整 JSON 在同一事务里同步，供 SQL 筛选和排序。冻结任务里的初始预算与当前 limits 分别表示初始输入和后来调整后的限制。inbox、mailbox、requests 分别保存 Agent 投递、跨进程控制和模型排队，不合并。session_files、execution_log_watermarks、进程启动身份、能力凭据和上下文转换记录参与历史边界、清理、授权或恢复，均仍有实际读取路径。
 
 数据库不包含 Git 对象、LFS 实体和全部会话内容。完整备份需要同时保留它们，操作建议见 [STORAGE.md](STORAGE.md)。当前历史从事件起点累计应用，尚无超大事件历史的检查点或吞吐保证。
 

@@ -30,7 +30,8 @@ export function useHistoryPlayback(input: PlaybackInput) {
       const state = current.current;
       if (
         state.cursor === null ||
-        state.historyError !== run.initialError ||
+        (state.historyError !== null &&
+          state.historyError !== run.initialError) ||
         (!state.loading && state.shownSeq === run.clock.end)
       ) {
         setRun(null);

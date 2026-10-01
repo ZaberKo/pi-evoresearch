@@ -15,7 +15,6 @@ import {
   inArray,
   isNull,
   lte,
-  notLike,
   sql,
 } from "drizzle-orm";
 import * as tables from "./schema.js";
@@ -30,6 +29,7 @@ import type {
   InboxMessage,
   ResearchEvent,
   Snapshot,
+  SessionRef,
 } from "../protocol/index.js";
 import { fail, hash, id } from "../util.js";
 export interface Mutation {
@@ -150,6 +150,7 @@ export class Store {
     this.immediate(() => {
       initialize?.();
       research.state_version = 1;
+      this.indexSessionFile(research.research_id, research.researcher_session);
       this.orm
         .insert(tables.researches)
         .values({ id: research.research_id, data: research })
@@ -201,6 +202,15 @@ export class Store {
       } finally {
         this.mutationSequence = undefined;
       }
+      if (
+        m.research.researcher_session?.session_id !==
+          before.researcher_session?.session_id ||
+        m.research.researcher_session?.file_path !==
+          before.researcher_session?.file_path
+      )
+        this.indexSessionFile(researchId, m.research.researcher_session);
+      this.indexSessionFile(researchId, m.effects.worker?.session);
+      this.indexSessionFile(researchId, m.effects.review?.session);
       m.research.state_version = before.state_version + 1;
       m.effects.research = m.research;
       this.orm
@@ -871,9 +881,9 @@ export class Store {
       .where(eq(tables.mailbox.id, requestId))
       .get();
   }
-  watermark(
+  recordExecutionLogBoundary(
     researchId: string,
-    target: string,
+    evaluationId: string,
     seq: number,
     path: string,
     bytes: number,
@@ -888,53 +898,77 @@ export class Store {
           ? this.mutationSequence.seq
           : this.getResearch(researchId).state_version)
     )
-      fail("Invalid session watermark");
+      fail("Invalid execution log boundary");
     this.orm
-      .insert(tables.sessionWatermarks)
-      .values({ research_id: researchId, target, seq, path, bytes })
+      .insert(tables.executionLogWatermarks)
+      .values({
+        research_id: researchId,
+        evaluation_id: evaluationId,
+        seq,
+        path,
+        bytes,
+      })
       .onConflictDoNothing()
       .run();
-    const old = this.watermarkedSession(researchId, target, seq)!;
+    const old = this.executionLogBoundary(researchId, evaluationId, seq)!;
     if (old.path !== path || old.bytes !== bytes)
-      fail("A historical session watermark is immutable");
+      fail("A historical execution log boundary is immutable");
   }
-  /** Session paths only; usage remains in native Pi files, not SQLite. */
-  researchSessionPaths(researchId: string): string[] {
-    return this.orm
-      .selectDistinct({ path: tables.sessionWatermarks.path })
-      .from(tables.sessionWatermarks)
+  private indexSessionFile(
+    researchId: string,
+    ref: SessionRef | null | undefined,
+  ): void {
+    if (!ref) return;
+    this.orm
+      .insert(tables.sessionFiles)
+      .values({
+        research_id: researchId,
+        session_id: ref.session_id,
+        path: ref.file_path,
+      })
+      .onConflictDoNothing()
+      .run();
+    const saved = this.orm
+      .select({ path: tables.sessionFiles.path })
+      .from(tables.sessionFiles)
       .where(
         and(
-          eq(tables.sessionWatermarks.research_id, researchId),
-          notLike(tables.sessionWatermarks.target, "log:%"),
+          eq(tables.sessionFiles.research_id, researchId),
+          eq(tables.sessionFiles.session_id, ref.session_id),
         ),
       )
+      .get();
+    if (saved?.path !== ref.file_path)
+      fail("A recorded session file identity is immutable");
+  }
+  /** Includes prior Researcher sessions after refresh; no usage or content copy. */
+  researchSessionPaths(researchId: string): string[] {
+    return this.orm
+      .selectDistinct({ path: tables.sessionFiles.path })
+      .from(tables.sessionFiles)
+      .where(eq(tables.sessionFiles.research_id, researchId))
       .all()
       .map((row) => row.path);
   }
-  watermarkedSession(
+  executionLogBoundary(
     researchId: string,
-    target: string,
+    evaluationId: string,
     seq: number,
-    path?: string,
   ): { path: string; bytes: number } | undefined {
     return this.orm
       .select({
-        path: tables.sessionWatermarks.path,
-        bytes: tables.sessionWatermarks.bytes,
+        path: tables.executionLogWatermarks.path,
+        bytes: tables.executionLogWatermarks.bytes,
       })
-      .from(tables.sessionWatermarks)
+      .from(tables.executionLogWatermarks)
       .where(
         and(
-          eq(tables.sessionWatermarks.research_id, researchId),
-          eq(tables.sessionWatermarks.target, target),
-          lte(tables.sessionWatermarks.seq, seq),
-          path === undefined
-            ? undefined
-            : eq(tables.sessionWatermarks.path, path),
+          eq(tables.executionLogWatermarks.research_id, researchId),
+          eq(tables.executionLogWatermarks.evaluation_id, evaluationId),
+          lte(tables.executionLogWatermarks.seq, seq),
         ),
       )
-      .orderBy(desc(tables.sessionWatermarks.seq))
+      .orderBy(desc(tables.executionLogWatermarks.seq))
       .limit(1)
       .get();
   }

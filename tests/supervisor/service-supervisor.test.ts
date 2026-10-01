@@ -14,6 +14,7 @@ import {
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import {
+  appendFile,
   mkdtemp,
   mkdir,
   rm,
@@ -27,6 +28,7 @@ import { Store } from "../../src/store/index.js";
 import { mergeConfig } from "../../src/config/index.js";
 import type { Research, Worker } from "../../src/protocol/index.js";
 import { hash } from "../../src/util.js";
+import { readSessionLog } from "../../src/server/session-log.js";
 import { reference } from "../../src/pi/context.js";
 import { request } from "../../src/runner/rpc.js";
 const roots: string[] = [];
@@ -579,11 +581,12 @@ describe("Supervisor runner recovery and authorization", () => {
       file_path: "/native/unfinished.jsonl",
       session_id: "old",
       leaf_id: "unfinished-tool",
+      last_entry_id: "unfinished-tool",
       branch_hash: "0".repeat(64),
     };
     f.db.mutate(f.s.research_id, "old_context", (m) => {
       m.research.researcher_session = source;
-      m.research.researcher_status = "ready";
+      m.research.researcher_status = "idle";
       m.research.status = "pausing";
     });
     f.db.setSetting("runtime:" + f.s.research_id + ":researcher", {
@@ -628,11 +631,12 @@ describe("Supervisor runner recovery and authorization", () => {
       file_path: "/native/live.jsonl",
       session_id: "live",
       leaf_id: "leaf",
+      last_entry_id: "leaf",
       branch_hash: "0".repeat(64),
     };
     f.db.mutate(f.s.research_id, "context", (m) => {
       m.research.researcher_session = source;
-      m.research.researcher_status = "ready";
+      m.research.researcher_status = "idle";
     });
     f.db.setSetting("runtime:" + f.s.research_id + ":researcher", {
       role: "researcher",
@@ -657,7 +661,7 @@ describe("Supervisor runner recovery and authorization", () => {
     expect(f.service.research().researcher_session).toEqual(source);
     expect(f.service.research().researcher_status).toBe("failed");
   });
-  it("records a verified native session watermark and rejects another worktree header", async () => {
+  it("records verified native entry identities and rejects another worktree header", async () => {
     const f = await serviceFixture(),
       actor = await bindWorker(f),
       supervisor = new Supervisor(f.db, f.s.research_id);
@@ -690,16 +694,66 @@ describe("Supervisor runner recovery and authorization", () => {
       SessionManager.open(file, sessions, f.w.worktree_path),
     );
     await dispatch(supervisor, "session", "session", { actor, session: ref });
-    const saved = f.db.watermarkedSession(
-      f.s.research_id,
-      f.w.worker_id,
-      f.service.research().state_version,
+    expect(f.db.worker(f.s.research_id, f.w.worker_id).session).toEqual(ref);
+    expect(ref.last_entry_id).toBe("leaf");
+    // A concurrent writer has only emitted part of its next JSONL record.
+    const original = await readFile(file);
+    const next =
+      JSON.stringify({
+        type: "message",
+        id: "next",
+        parentId: "leaf",
+        timestamp: new Date().toISOString(),
+        message: { role: "user", content: "下一条消息", timestamp: Date.now() },
+      }) + "\n";
+    const partial = next.slice(0, 30);
+    await appendFile(file, partial);
+    await dispatch(supervisor, "partial-session", "session", {
+      actor,
+      session: ref,
+    });
+    const seq = f.service.research().state_version;
+    expect(await readFile(file, "utf8")).toBe(
+      original.toString("utf8") + partial,
     );
-    expect(saved?.path).toBe(file);
-    expect(saved?.bytes).toBe((await readFile(file)).length);
+    expect(
+      f.db
+        .snapshot(f.s.research_id, seq)
+        .workers.find((w) => w.worker_id === f.w.worker_id)?.session,
+    ).toEqual(ref);
+    const history = () =>
+      readSessionLog(f.db, f.s.research_id, {
+        target: f.w.worker_id,
+        seq,
+        view: "history",
+        before: null,
+      });
+    expect((await history()).entries).toEqual([
+      expect.objectContaining({ id: "leaf" }),
+    ]);
+    await appendFile(file, next.slice(partial.length));
+    expect((await history()).entries).toEqual([
+      expect.objectContaining({ id: "leaf" }),
+    ]);
+    await appendFile(file, "{broken}\n");
+    await expect(
+      dispatch(supervisor, "earlier-intact-session", "session", {
+        actor,
+        session: ref,
+      }),
+    ).resolves.toBeDefined();
+
     await writeFile(
       file,
-      JSON.stringify({ type: "session", id: "native", cwd: f.repo }) + "\n",
+      original
+        .toString("utf8")
+        .split("\n")
+        .map((line, index) =>
+          index === 0
+            ? JSON.stringify({ ...JSON.parse(line), cwd: f.repo })
+            : line,
+        )
+        .join("\n"),
     );
     await expect(
       dispatch(supervisor, "bad-session", "session", { actor, session: ref }),
@@ -727,6 +781,7 @@ describe("Completion after implementation review changes", () => {
       file_path: "/native/worker.jsonl",
       session_id: "native",
       leaf_id: "result",
+      last_entry_id: "result",
       branch_hash: "0".repeat(64),
     };
     return { ...f, reportPath, report, session };
@@ -1124,6 +1179,7 @@ it("reuses only an own saved Reviewer and waits for its previous session writer 
         file_path: "/saved/reviewer.jsonl",
         session_id: "saved",
         leaf_id: "leaf",
+        last_entry_id: "leaf",
         branch_hash: "a".repeat(64),
       },
     });

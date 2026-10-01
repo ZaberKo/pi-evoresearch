@@ -72,8 +72,10 @@ it("does not fail a role at intermediate agent_end when native overflow compacti
   runtime.registerNativeProvider(fake.provider);
   const config = mergeConfig().effective;
   config.roles.worker = { model: "faux/test", thinkingLevel: "off" };
+  const activityStates: boolean[] = [];
   const handle = await createResearchSession({
     role: "worker",
+    onActivityChange: (active) => activityStates.push(active),
     cwd: root,
     configRoot: root,
     agentDir,
@@ -116,6 +118,7 @@ it("does not fail a role at intermediate agent_end when native overflow compacti
     expect(ordinaryRequests).toBe(3);
     expect(summaryRequests).toBeGreaterThan(0);
     expect(failures).toEqual([]);
+    expect(activityStates).toEqual([true, false, true, false]);
     expect(JSON.stringify(handle.session.messages)).toContain(
       "Recovered after compaction.",
     );
