@@ -87,7 +87,7 @@ export function Results({
             onChange={setAxis}
             options={[
               { value: "elapsed", label: "Elapsed time" },
-              { value: "count", label: "Valid completions" },
+              { value: "count", label: "Measured workers" },
             ]}
           />
         }

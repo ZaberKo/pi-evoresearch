@@ -37,12 +37,12 @@
 首次会话没有历史摘要，也不自动展开 `research.md`、`research_spec.json` 或 baseline 全文。初始化消息形如：
 
 ```text
-Read the research task, spec and baseline evidence, then begin directing the research.
+Read the research instructions, research specification and baseline evidence at the paths below, then begin directing the research.
 
-Research instructions: /project/research.md — 读取研究目标和约束
-Research specification: /project/research_spec.json — 读取 Schema 和方向
+Research instructions: /project/research.md
+Research specification: /project/research_spec.json
+Baseline evidence: /project/evo-baseline-<commit>
 Repository root: /project
-Baseline evidence: /project/evo-baseline-<commit> — baseline 的 result.json 与 run-<n>/ 输出
 Research directory: /project/.evoresearch/<research-id>
 ```
 

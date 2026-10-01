@@ -217,9 +217,9 @@ test("recovers after the first connection handshake has a transient network fail
       ++metaRequests === 1 ? route.abort("connectionfailed") : route.continue(),
     );
     await page.goto(f.url);
-    await expect(
-      page.getByText("Supervisor connected", { exact: true }),
-    ).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText("Connected", { exact: true })).toBeVisible({
+      timeout: 8000,
+    });
     expect(metaRequests).toBeGreaterThanOrEqual(2);
   } finally {
     await page.close();
@@ -240,9 +240,9 @@ test("keeps retrying if the first reconnect handshake also fails", async ({
       ++streams === 1 ? route.abort("connectionfailed") : route.continue(),
     );
     await page.goto(f.url);
-    await expect(
-      page.getByText("Supervisor connected", { exact: true }),
-    ).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("Connected", { exact: true })).toBeVisible({
+      timeout: 10000,
+    });
     expect(metaRequests).toBeGreaterThanOrEqual(3);
   } finally {
     await page.close();
@@ -262,9 +262,9 @@ test("retries bootstrap authentication after a temporary transport failure", asy
         : route.continue(),
     );
     await page.goto(f.url);
-    await expect(
-      page.getByText("Supervisor connected", { exact: true }),
-    ).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText("Connected", { exact: true })).toBeVisible({
+      timeout: 8000,
+    });
     expect(loginRequests).toBe(2);
     expect(new URL(page.url()).hash).toBe("");
   } finally {
@@ -288,16 +288,14 @@ test("recovers live updates when an event-triggered snapshot returns a temporary
         : route.continue(),
     );
     await page.goto(f.url);
-    await expect(
-      page.getByText("Supervisor connected", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText("Connected", { exact: true })).toBeVisible();
     f.service.message("A recovered observation", "queue", "audit-observation");
     await expect(page.getByRole("alert")).toContainText(
       "Temporarily unavailable",
     );
-    await expect(
-      page.getByText("Supervisor connected", { exact: true }),
-    ).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText("Connected", { exact: true })).toBeVisible({
+      timeout: 8000,
+    });
     await page.getByRole("link", { name: "Agents", exact: false }).click();
     await page
       .locator('.agents-canvas .react-flow__node[data-id="researcher"]')
@@ -323,9 +321,7 @@ test("refreshes a burst of research changes from one latest-sequence notificatio
       return route.continue();
     });
     await page.goto(f.url);
-    await expect(
-      page.getByText("Supervisor connected", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText("Connected", { exact: true })).toBeVisible();
     await page.getByRole("link", { name: "Agents", exact: false }).click();
     await page
       .locator('.agents-canvas .react-flow__node[data-id="researcher"]')

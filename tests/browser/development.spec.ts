@@ -65,7 +65,7 @@ test("one-command development handles an occupied port, browser authentication a
         url.hostname = hostname;
         await page.goto(url.href);
         await expect(
-          page.getByText("Supervisor connected", { exact: true }),
+          page.getByText("Connected", { exact: true }),
         ).toBeVisible();
         expect(new URL(page.url()).hash).toBe("");
         await page.getByRole("link", { name: /Results/ }).click();

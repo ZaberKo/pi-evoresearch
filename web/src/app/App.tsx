@@ -46,7 +46,7 @@ export function App() {
       ? "Saved research · read only"
       : viewerOnly
         ? "Read-only viewer"
-        : "Supervisor connected"
+        : "Connected"
     : "Reconnecting…";
   const page = route.page;
   return (

@@ -102,7 +102,7 @@ it("Researcher memory contains only file references and in-progress Worker summa
   const initial = roleTaskContext("researcher", research);
   expect(
     initial.startsWith(
-      "Read the research task, spec and baseline evidence, then begin directing the research.\n\nResearch instructions:",
+      "Read the research instructions, research specification and baseline evidence at the paths below, then begin directing the research.\n\nResearch instructions:",
     ),
   ).toBe(true);
   expect(initial).toContain(research.research_instructions.file_path);

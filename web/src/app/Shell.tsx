@@ -98,16 +98,17 @@ export function Sidebar({
       </nav>
       <div className="sidebar-bottom">
         <div className="connection-card">
-          <span className="connection-status">
-            <StatusDot status={connected ? "completed" : "waiting"} />
-            <span>{connectionLabel}</span>
-          </span>
-          <code className="id-chip" title={researchId}>
+          <span className="connection-card-label">Research ID</span>
+          <code className="connection-research-id" title={researchId}>
             {researchId}
           </code>
-          <p>
-            Local workspace · {historical ? "historical state" : "live state"}
-          </p>
+          <div className="connection-card-meta">
+            <span className="connection-status">
+              <StatusDot status={connected ? "completed" : "waiting"} />
+              <span>{connectionLabel}</span>
+            </span>
+            {historical && <span className="connection-history">History</span>}
+          </div>
         </div>
         <div className="sidebar-footer">
           <span>Theme</span>

@@ -1,4 +1,9 @@
-import { duration, compactNumber, normalize, type ResultPoint } from "@/lib/model";
+import {
+  duration,
+  compactNumber,
+  normalize,
+  type ResultPoint,
+} from "@/lib/model";
 import { chartFrame, ChartEmpty } from "./chart-common";
 import { metricValue, type MetricAxis } from "./chart-metrics";
 import { useChartWidth } from "./useChartWidth";
@@ -127,7 +132,7 @@ export function ProgressChart({
           textAnchor="end"
         >
           {axis === "count"
-            ? points.length - 1 + " valid workers"
+            ? points.length - 1 + " measured workers"
             : duration(maxX)}
         </text>
       </svg>

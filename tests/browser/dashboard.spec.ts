@@ -409,7 +409,7 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         page.getByRole("heading", { name: "Architecture search" }),
       ).toBeVisible();
-      await expect(page.getByText("Supervisor connected")).toBeVisible();
+      await expect(page.getByText("Connected", { exact: true })).toBeVisible();
       await page.getByRole("link", { name: "Settings", exact: false }).click();
       const dashboardSettings = page.locator(".chart-card").filter({
         has: page.getByRole("heading", { name: "Dashboard", exact: true }),
@@ -573,9 +573,9 @@ for (const objectiveCount of [2, 3]) {
       ).toHaveAttribute("cx", "56");
       await expect(progress.locator("circle")).toHaveCount(4);
       await page
-        .getByRole("button", { name: "Valid completions", exact: true })
+        .getByRole("button", { name: "Measured workers", exact: true })
         .click();
-      await expect(progress).toContainText("3 valid workers");
+      await expect(progress).toContainText("3 measured workers");
       await expect(
         progress.locator('circle[aria-label="baseline accuracy 0"]'),
       ).toHaveAttribute("cx", "56");
@@ -789,7 +789,7 @@ for (const objectiveCount of [2, 3]) {
         .click();
       await page.getByRole("link", { name: /Results/ }).click();
       await page
-        .getByRole("button", { name: "Valid completions", exact: true })
+        .getByRole("button", { name: "Measured workers", exact: true })
         .click();
       await page
         .getByRole("button", { name: ids[0], exact: true })

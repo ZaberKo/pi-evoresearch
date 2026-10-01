@@ -4,7 +4,7 @@ import { ChevronRight, Search } from "lucide-react";
 import type { Snapshot } from "@evo/protocol";
 import { workerDescription } from "@evo/domain/worker";
 import { FlowCanvas, useMeasuredNodes } from "@/components/FlowCanvas";
-import { StatusBadge } from "@/components/ui";
+import { Badge, StatusBadge } from "@/components/ui";
 import {
   ancestors,
   countDescendants,
@@ -141,10 +141,14 @@ export function Population({
           <option value="active">Active branches</option>
           <option value="frontier">Frontier branches</option>
         </select>
-        <span className="population-count muted">
-          <b>{workers.length}</b> Workers + baseline · <b>{pf.size}</b> on
-          frontier
-        </span>
+        <div className="population-count" aria-label="Population summary">
+          <Badge tone="neutral">
+            <b>{workers.length}</b> workers + baseline
+          </Badge>
+          <Badge tone="accent">
+            <b>{pf.size}</b> on frontier
+          </Badge>
+        </div>
       </div>
       <FlowCanvas
         className="population-canvas"
