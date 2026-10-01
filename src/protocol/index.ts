@@ -130,10 +130,10 @@ export interface Research {
   researcher_session: SessionRef | null;
   researcher_status: ResearcherStatus;
   limits: TaskLimits;
-  api_address: string | null;
-  instance_id: string | null;
-  process_id: number | null;
-  process_start_identity: string | null;
+  supervisor_url: string | null;
+  supervisor_instance_id: string | null;
+  supervisor_pid: number | null;
+  supervisor_start_identity: string | null;
   last_error: ResearchError | null;
 }
 
@@ -168,7 +168,6 @@ export interface Worker {
   last_error: WorkerError | null;
   /** Present only after the Researcher requests cancellation. */
   cancellation?: { reason: string; requested_at: number };
-  runner_token: string;
 }
 export type ReviewStatus = "running" | "completed" | "failed" | "interrupted";
 export interface Review {
@@ -198,9 +197,9 @@ export interface Evaluation {
   command: string;
   status: "starting" | "running" | "succeeded" | "failed" | "unknown";
   created_at: number;
-  ended_at: number | null;
+  finished_at: number | null;
   pid: number | null;
-  process_start: string | null;
+  process_start_identity: string | null;
   exit_code: number | null;
   metrics: Metrics | null;
   log_path: string;

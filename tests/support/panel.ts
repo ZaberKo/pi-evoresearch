@@ -92,10 +92,10 @@ export function panelFixture(
     researcher_refresh_count: 0,
     researcher_session: null,
     limits,
-    api_address: null,
-    instance_id: null,
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: null,
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
   };
   const data: Snapshot = {

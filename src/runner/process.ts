@@ -24,6 +24,7 @@ export async function launchRoleProcess(
     cwd?: string;
     signal: AbortSignal;
     registered(pid: number, identity: string): void;
+    exited?(at: number): void;
     onReviewerContext?(context: ReviewerBackground): void;
     guardRegistered?(pid: number, identity: string | null): void;
     cleanupStarted?(cleanup: Promise<GuardCleanup>): void;
@@ -89,6 +90,7 @@ export async function launchRoleProcess(
     return readGuardCleanup(guardReport, guardPid);
   };
   let reportedError: string | undefined;
+  let lifecycleError: string | undefined;
   let completed = false;
   let initialized = false;
   let forceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -114,24 +116,41 @@ export async function launchRoleProcess(
       (
         message: RoleProcessEvent | { type: "bootstrap_error"; error: string },
       ) => {
-        if (message.type === "bootstrap_error") {
-          bootstrapFailed = true;
-          reportedError = message.error;
-        } else if (message.type === "role_ready") {
-          guardPid = message.guard_pid;
-          guardStart = message.guard_start;
-          lifecycle.guardRegistered?.(message.guard_pid, message.guard_start);
-          if (lifecycle.signal.aborted) abort();
-        } else if (message.type === "role_complete") {
-          completed = true;
-          reportedError = message.error;
-        } else if (message.type === "reviewer_context") {
-          lifecycle.onReviewerContext?.(message.context);
-        } else session.receive(message);
+        try {
+          if (message.type === "bootstrap_error") {
+            bootstrapFailed = true;
+            reportedError = message.error;
+          } else if (message.type === "role_ready") {
+            guardPid = message.guard_pid;
+            guardStart = message.guard_start_identity;
+            lifecycle.guardRegistered?.(
+              message.guard_pid,
+              message.guard_start_identity,
+            );
+            if (lifecycle.signal.aborted) abort();
+          } else if (message.type === "role_complete") {
+            completed = true;
+            reportedError = message.error;
+          } else if (message.type === "reviewer_context") {
+            lifecycle.onReviewerContext?.(message.context);
+          } else session.receive(message);
+        } catch (error) {
+          lifecycleError ??= `Failed to handle Agent ${message.type}: ${error instanceof Error ? error.message : String(error)}`;
+          abort();
+        }
       },
     );
     child.once("error", (error) => {
       reportedError = error.message;
+    });
+    child.once("exit", () => {
+      try {
+        lifecycle.exited?.(Date.now());
+      } catch (error) {
+        // A persistence failure must not escape the process event handler or
+        // prevent close from completing session and ProcessGuard cleanup.
+        lifecycleError ??= `Failed to record Agent process exit: ${error instanceof Error ? error.message : String(error)}`;
+      }
     });
     child.once("close", (code, signal) => {
       lifecycle.signal.removeEventListener("abort", abort);
@@ -142,14 +161,15 @@ export async function launchRoleProcess(
         resolveCleanup({ status: "unconfirmed", error: String(error) }),
       );
       if (
-        lifecycle.signal.aborted ||
-        (completed && !reportedError && code === 0)
+        !lifecycleError &&
+        (lifecycle.signal.aborted ||
+          (completed && !reportedError && code === 0))
       )
         resolve();
       else
         reject(
           new Error(
-            reportedError ??
+            [reportedError, lifecycleError].filter(Boolean).join("\n") ||
               `Agent process exited unexpectedly (${signal ?? code ?? "unknown"})`,
           ),
         );

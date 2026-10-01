@@ -126,7 +126,7 @@ async function runRoleWithStore(
     !capability ||
     capability.research_id !== research.research_id ||
     capability.role !== role ||
-    capability.target !== (worker?.worker_id ?? null)
+    capability.worker_id !== (worker?.worker_id ?? null)
   )
     throw new Error("Runner capability does not match the role.");
   const agentDir = options.agentDir ?? dirname(dirname(options.dbPath));
@@ -159,6 +159,7 @@ async function runRoleWithStore(
   let unbind: () => void = () => {};
   let unsubscribe: () => void = () => {};
   let fatal: unknown;
+  let failed = false;
   let closing = false;
   let completionRecorded = false;
   let refreshed = false;
@@ -341,7 +342,7 @@ async function runRoleWithStore(
     }
     const initialContext =
       role === "researcher"
-        ? store.setting<ResearcherContext>(
+        ? store.metadata<ResearcherContext>(
             researcherContextKey(research.research_id),
           )
         : undefined;
@@ -426,7 +427,7 @@ async function runRoleWithStore(
       context_request_id: !sessionRef ? initialContext?.request_id : undefined,
       session_id: handle.manager.getSessionId(),
       pid: process.pid,
-      process_start: identity,
+      process_start_identity: identity,
       session: persisted ? handle.sessionRef() : null,
     });
     unsubscribe = handle.session.subscribe((event) => {
@@ -490,7 +491,7 @@ async function runRoleWithStore(
       if (fatal) throw fatal;
       if (
         role === "researcher" &&
-        store.setting<{ nonce: string }>(
+        store.metadata<{ nonce: string }>(
           "runtime:" + research.research_id + ":researcher",
         )?.nonce !== actor.nonce
       )
@@ -697,6 +698,7 @@ async function runRoleWithStore(
     await promptWork;
     await saveSession(true);
   } catch (error) {
+    failed = true;
     if (!controller.signal.aborted) {
       try {
         await rpc("failed", {
@@ -719,10 +721,10 @@ async function runRoleWithStore(
       if (handle) await handle.dispose();
     } finally {
       try {
-        // Stopping cancelled normal RPCs immediately. The Supervisor still
-        // drains final records, so persist the settled native transcript using
-        // a separate short deadline, including results emitted during abort.
-        if (interrupted && persistFinalSession)
+        // Failure and stop can bypass the loop's last session save. Persist
+        // the settled transcript, including error/abort output, even though
+        // ordinary RPCs have already been cancelled during cleanup.
+        if ((interrupted || failed) && persistFinalSession)
           await persistFinalSession(true, AbortSignal.timeout(1500));
       } finally {
         await Promise.allSettled([...maintenance, activityReports]);

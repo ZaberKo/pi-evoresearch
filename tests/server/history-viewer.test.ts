@@ -107,7 +107,7 @@ it("retains evidence isolation without polling for other frontends", async () =>
     f.service.researchId,
   );
   f.store.mutate(f.service.researchId, "new_instance", (m) => {
-    m.research.instance_id = "next-instance";
+    m.research.supervisor_instance_id = "next-instance";
   });
   expect(
     (
@@ -117,7 +117,7 @@ it("retains evidence isolation without polling for other frontends", async () =>
     ).status,
   ).toBe(403);
   const reopened = await openHistoryViewer(f.store.path, f.service.researchId);
-  expect(reopened.research.instance_id).toBe("next-instance");
+  expect(reopened.research.supervisor_instance_id).toBe("next-instance");
   expect(reopened.token).not.toBe(viewer.token);
   await expect(fetch(viewer.address + "/api/meta")).rejects.toThrow();
   await closeHistoryViewer(f.store.path, f.service.researchId);

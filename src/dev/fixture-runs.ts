@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Evaluation, Worker } from "../protocol/index.js";
 import type { Store } from "../store/index.js";
 
-/** Real per-run files and watermarks, served through the ordinary artifact API. */
+/** Real per-run files and recorded lengths, served through the ordinary artifact API. */
 export async function addFixtureRuns(
   store: Store,
   worker: Worker,
@@ -38,9 +38,9 @@ export async function addFixtureRuns(
       command: `uv run evaluate.py --output evo-${worker.worker_id}/run-${number}`,
       status: running ? "running" : failed ? "failed" : "succeeded",
       created_at: createdAt,
-      ended_at: running ? null : createdAt + elapsed,
+      finished_at: running ? null : createdAt + elapsed,
       pid: null,
-      process_start: null,
+      process_start_identity: null,
       exit_code: running ? null : failed ? 1 : 0,
       metrics:
         !failed && !running && worker.result
@@ -50,17 +50,11 @@ export async function addFixtureRuns(
             }
           : null,
       log_path: path,
+
       error: failed ? "Checkpoint could not be loaded." : null,
     };
     store.mutate(worker.research_id, "evaluation_changed", (m) => {
       store.saveEvaluation(m, evaluation);
-      store.recordExecutionLogBoundary(
-        worker.research_id,
-        evaluation.evaluation_id,
-        m.research.state_version + 1,
-        path,
-        Buffer.byteLength(log),
-      );
     });
     createdAt += elapsed;
   }

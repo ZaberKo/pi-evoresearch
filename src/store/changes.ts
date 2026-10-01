@@ -24,11 +24,12 @@ export function changesBetween(
   return [{ operation: "set", path, value: structuredClone(after) as Json }];
 }
 
-export function applyChanges<T>(
+/** Mutates exclusively owned replay state; never pass a published snapshot. */
+export function applyChangesInPlace<T>(
   before: T | undefined,
   changes: JsonChange[],
 ): T {
-  let value: any = structuredClone(before);
+  let value: any = before;
   for (const change of changes) {
     if (!change.path.length) {
       value =

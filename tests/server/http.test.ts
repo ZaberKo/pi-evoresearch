@@ -87,7 +87,7 @@ it("closes control admission as soon as stop is accepted", async () => {
 it("rejects requests to an old live API after the research is restarted", async () => {
   const f = await fixture("instanceguard", undefined, { apiOnly: true });
   f.store.mutate(f.service.researchId, "new_instance", (m) => {
-    m.research.instance_id = "next-instance";
+    m.research.supervisor_instance_id = "next-instance";
   });
   const response = await fetch(f.server.address + "/api/commands", {
     method: "POST",
@@ -126,7 +126,7 @@ it("returns file-based current detail while keeping review history in the databa
       result: null,
       session: null,
       researcher_session_snapshot: null,
-      runner_token: "private",
+
       last_error: null,
     }),
   );
@@ -267,7 +267,7 @@ it.each(["127.0.0.2", "::1", "::"])(
   },
 );
 
-it("redacts Worker credentials without deleting same-named metrics or schema fields", async () => {
+it("preserves metric and schema fields whose names resemble internal credentials", async () => {
   const f = await fixture();
   const metrics = {
     primary: { runner_token: 0.75 },
@@ -301,7 +301,6 @@ it("redacts Worker credentials without deleting same-named metrics or schema fie
       session: null,
       researcher_session_snapshot: null,
       last_error: null,
-      runner_token: "PRIVATE-WORKER-CREDENTIAL",
       result: metrics ? { ...metrics, selected_runs: [1] } : null,
     });
   });
@@ -317,7 +316,6 @@ it("redacts Worker credentials without deleting same-named metrics or schema fie
       primary: worker.result.primary,
       auxiliary: worker.result.auxiliary,
     }).toEqual(metrics);
-    expect(JSON.stringify(value)).not.toContain("PRIVATE-WORKER-CREDENTIAL");
     if (route === "/api/snapshot") {
       expect(value.research.baseline.result).toEqual({
         ...metrics,
@@ -433,3 +431,23 @@ it("uses per-listener bearer tokens and never authenticates a cookie", async () 
     (await fetch(a.server.address + "/api/commands", command)).status,
   ).toBe(200);
 });
+
+it.each(["failed", "stopped", "starting", "refresh_pending"] as const)(
+  "does not leave a compact command waiting for an unavailable Researcher (%s)",
+  async (status) => {
+    const f = await fixture();
+    f.store.mutate(f.service.researchId, "unavailable", (m) => {
+      m.research.researcher_status = status;
+    });
+    const response = await fetch(f.server.address + "/api/commands", {
+      method: "POST",
+      headers: f.headers,
+      body: JSON.stringify({
+        command: "compact",
+        request_id: "unavailable-compact",
+      }),
+    });
+    expect(response.ok).toBe(false);
+    expect(f.store.pending(f.service.researchId, "researcher")).toEqual([]);
+  },
+);

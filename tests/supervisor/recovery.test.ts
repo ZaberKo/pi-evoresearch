@@ -93,10 +93,10 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "failed",
-    api_address: null,
-    instance_id: null,
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: null,
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
     limits,
     config,
@@ -143,11 +143,6 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     session: null,
     researcher_session_snapshot: null,
     last_error: null,
-    runner_token: store.issueToken(
-      research.research_id,
-      "worker",
-      "mnopqrstuvwx",
-    ),
   };
   store.mutate(research.research_id, "fixture", (m) => {
     store.saveWorker(m, worker);
@@ -171,20 +166,21 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
   const actor: Actor = {
     role: "worker",
     worker_id: worker.worker_id,
-    token: worker.runner_token,
+    token: store.issueToken(research.research_id, "worker", worker.worker_id),
 
     nonce: "nonce",
   };
   const runtimeKey = "runtime:" + research.research_id + ":" + worker.worker_id;
-  store.setSetting(runtimeKey, {
+  store.setMetadata(runtimeKey, {
     role: "worker",
     worker_id: worker.worker_id,
     token: actor.token,
     nonce: actor.nonce!,
 
     pid: process.pid,
-    start: "test",
+    start_identity: "test",
     launched_at: Date.now(),
+    exited_at: null,
   } satisfies Runtime);
   const supervisor = new Supervisor(store, research.research_id, options);
   const internal = supervisor as unknown as {
@@ -252,14 +248,14 @@ it("does not resurrect a finished runtime when a liveness probe returns late", a
   };
   const scheduling = f.internal.schedule();
   await entered.promise;
-  f.store.setSetting(f.runtimeKey, {
-    ...f.store.setting<Runtime>(f.runtimeKey)!,
+  f.store.setMetadata(f.runtimeKey, {
+    ...f.store.metadata<Runtime>(f.runtimeKey)!,
     done: true,
     error: "finished while probing",
   });
   pending.resolve(true);
   await scheduling;
-  expect(f.store.setting<Runtime>(f.runtimeKey)).toMatchObject({
+  expect(f.store.metadata<Runtime>(f.runtimeKey)).toMatchObject({
     done: true,
     error: "finished while probing",
   });
@@ -285,14 +281,14 @@ it("does not reopen a finished runner while a native session file is being valid
     session,
   });
   await entered.promise;
-  f.store.setSetting(f.runtimeKey, {
-    ...f.store.setting<Runtime>(f.runtimeKey)!,
+  f.store.setMetadata(f.runtimeKey, {
+    ...f.store.metadata<Runtime>(f.runtimeKey)!,
     done: true,
     error: "finished",
   });
   pending.resolve();
   await saving;
-  expect(f.store.setting<Runtime>(f.runtimeKey)).toMatchObject({
+  expect(f.store.metadata<Runtime>(f.runtimeKey)).toMatchObject({
     done: true,
     error: "finished",
     session,
@@ -494,12 +490,13 @@ it("rejects a report commit whose code changed after the evaluated candidate was
       command: "true",
       status: "succeeded",
       created_at: Date.now(),
-      ended_at: Date.now(),
+      finished_at: Date.now(),
       pid: null,
-      process_start: null,
+      process_start_identity: null,
       exit_code: 0,
       metrics,
       log_path: join(output, "execution.log"),
+
       error: null,
     });
   });
@@ -559,7 +556,7 @@ it("launches fresh and restarted role sessions in the host without changing its 
       dbPath: f.store.path,
       agentDir: join(f.root, "agent"),
     });
-  expect(f.store.setting<Runtime>(f.runtimeKey)).toMatchObject({
+  expect(f.store.metadata<Runtime>(f.runtimeKey)).toMatchObject({
     pid: process.pid,
   });
 });
@@ -567,8 +564,8 @@ it("launches fresh and restarted role sessions in the host without changing its 
 it("rejects a delayed register call after the runner ended instead of restoring its old runtime", async () => {
   const f = await fixture();
   const start = await processIdentity(process.pid);
-  f.store.setSetting(f.runtimeKey, {
-    ...f.store.setting<Runtime>(f.runtimeKey)!,
+  f.store.setMetadata(f.runtimeKey, {
+    ...f.store.metadata<Runtime>(f.runtimeKey)!,
     start,
   });
   const pending = deferred<string>(),
@@ -589,11 +586,11 @@ it("rejects a delayed register call after the runner ended instead of restoring 
   const registration = f.internal.dispatch("late-register", "register", {
     actor: f.actor,
     pid: process.pid,
-    process_start: start,
+    process_start_identity: start,
   });
   await entered.promise;
-  f.store.setSetting(f.runtimeKey, {
-    ...f.store.setting<Runtime>(f.runtimeKey)!,
+  f.store.setMetadata(f.runtimeKey, {
+    ...f.store.metadata<Runtime>(f.runtimeKey)!,
     done: true,
     error: "Runner ended while registering",
   });
@@ -602,7 +599,7 @@ it("rejects a delayed register call after the runner ended instead of restoring 
     await original.readFile("/proc/" + process.pid + "/stat", "utf8"),
   );
   await rejected;
-  expect(f.store.setting<Runtime>(f.runtimeKey)).toMatchObject({
+  expect(f.store.metadata<Runtime>(f.runtimeKey)).toMatchObject({
     done: true,
     error: "Runner ended while registering",
   });
@@ -612,3 +609,115 @@ it("rejects a delayed register call after the runner ended instead of restoring 
       .some((event) => event.type === "role_registered"),
   ).toBe(false);
 });
+
+it.each([
+  "failed",
+  "interrupted",
+  "cancelled",
+  "completed",
+  "abandoned",
+] as const)(
+  "preserves final failure evidence while keeping accepted Worker results immutable (%s)",
+  async (status) => {
+    const f = await fixture();
+    const manager = SessionManager.create(
+      f.worker.worktree_path,
+      join(f.root, "agent", "sessions"),
+    );
+    manager.appendMessage(fauxAssistantMessage("Before exit"));
+    const before = reference(manager);
+    f.supervisor.service.updateWorker(f.worker.worker_id, {
+      status,
+      session: before,
+    });
+    const finishedAt = f.store.worker(
+      f.research.research_id,
+      f.worker.worker_id,
+    ).finished_at;
+    f.store.setMetadata(f.runtimeKey, {
+      ...f.store.metadata<Runtime>(f.runtimeKey)!,
+      done: true,
+    });
+    const seq = f.store.getResearch(f.research.research_id).state_version;
+    manager.appendMessage(
+      fauxAssistantMessage("Final diagnostic", {
+        stopReason: "error",
+        errorMessage: "Provider failed",
+      }),
+    );
+    const final = reference(manager);
+    const saving = f.internal.dispatch("final-session", "session", {
+      actor: f.actor,
+      session: final,
+    });
+    if (status === "completed" || status === "abandoned") {
+      await expect(saving).rejects.toThrow("immutable");
+      expect(
+        f.store.worker(f.research.research_id, f.worker.worker_id).session,
+      ).toEqual(before);
+    } else {
+      await saving;
+      expect(
+        f.store.worker(f.research.research_id, f.worker.worker_id),
+      ).toMatchObject({ status, session: final, finished_at: finishedAt });
+      expect(
+        f.store.snapshot(f.research.research_id, seq).workers[0]!.session,
+      ).toEqual(before);
+      expect(
+        f.store.snapshot(f.research.research_id).workers[0]!.session,
+      ).toEqual(final);
+    }
+  },
+);
+
+it.each(["failed", "interrupted", "completed"] as const)(
+  "keeps Reviewer final diagnostics without rewriting accepted feedback (%s)",
+  async (status) => {
+    const f = await fixture();
+    const manager = SessionManager.create(
+      f.worker.worktree_path,
+      join(f.root, "agent", "sessions"),
+    );
+    manager.appendMessage(fauxAssistantMessage("Before exit"));
+    const before = reference(manager);
+    const review = f.store.reviews(f.research.research_id)[0]!;
+    f.store.mutate(f.research.research_id, "review_ended", (m) =>
+      f.store.saveReview(m, { ...review, status, session: before }),
+    );
+    const actor: Actor = {
+      role: "reviewer",
+      worker_id: f.worker.worker_id,
+      token: f.store.issueToken(
+        f.research.research_id,
+        "reviewer",
+        f.worker.worker_id,
+      ),
+      nonce: "review-nonce",
+    };
+    f.store.setMetadata(
+      "runtime:" + f.research.research_id + ":review:" + review.review_id,
+      {
+        ...f.store.metadata<Runtime>(f.runtimeKey)!,
+        ...actor,
+        request_id: review.review_id,
+        done: true,
+        session: before,
+      },
+    );
+    manager.appendMessage(
+      fauxAssistantMessage("Final review failure", {
+        stopReason: "error",
+        errorMessage: "Review failed",
+      }),
+    );
+    const final = reference(manager);
+    await f.internal.dispatch("review-final-session", "session", {
+      actor,
+      session: final,
+    });
+    expect(f.store.reviews(f.research.research_id)[0]).toMatchObject({
+      status,
+      session: status === "completed" ? before : final,
+    });
+  },
+);

@@ -69,7 +69,7 @@ export async function startServer(
   } = {},
 ) {
   const researchId = service.researchId;
-  const instance = service.research().instance_id;
+  const instance = service.research().supervisor_instance_id;
   const config = service.research().config.effective;
   const bindIp = options.ip ?? config.dashboard_ip;
   const bindPort = options.port ?? config.dashboard_port;
@@ -137,7 +137,7 @@ export async function startServer(
       fail("Unexpected Host header", "forbidden");
     if (origin && origin !== `${scheme}://${requestHost}` && !developmentOrigin)
       fail("Origin is not allowed: " + origin, "forbidden");
-    if (service.research().instance_id !== instance)
+    if (service.research().supervisor_instance_id !== instance)
       fail(
         "Research instance changed. Attach again to inspect it.",
         "forbidden",
@@ -157,7 +157,7 @@ export async function startServer(
     if (url.pathname === "/api/meta") {
       json(res, 200, {
         research_id: researchId,
-        instance_id: instance,
+        supervisor_instance_id: instance,
         protocol_version: 1,
         first_seq: 1,
         read_only: readOnly(),
@@ -261,8 +261,8 @@ export async function startServer(
             const research = service.research();
             const counts = store.requestCounts(researchId);
             const llm = {
-              active: counts.find((row) => row.state === "active")?.n ?? 0,
-              queued: counts.find((row) => row.state === "queued")?.n ?? 0,
+              active: counts.find((row) => row.status === "active")?.n ?? 0,
+              queued: counts.find((row) => row.status === "queued")?.n ?? 0,
               limit: research.config.effective.llm.max_concurrent_requests,
             };
             const data = JSON.stringify({
@@ -457,6 +457,13 @@ export async function startServer(
             typeof input.target === "string" ? input.target : "researcher";
           if (target !== "researcher")
             fail("Only Researcher can be compacted manually");
+          if (
+            !["idle", "running"].includes(service.research().researcher_status)
+          )
+            fail(
+              "Researcher must be running or idle before compacting",
+              "conflict",
+            );
           store.enqueue(
             researchId,
             target,

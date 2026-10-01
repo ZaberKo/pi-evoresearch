@@ -140,11 +140,11 @@ it.each([
   [123, null, "running", true, "unknown"],
 ] as const)(
   "keeps incomplete execution registration uncertain (%s, %s, %s)",
-  async (pid, process_start, status, neverStarted, expected) => {
+  async (pid, process_start_identity, status, neverStarted, expected) => {
     const inspect = vi.fn();
     expect(
       await executionProcessState(
-        { pid, process_start, status } as Parameters<
+        { pid, process_start_identity, status } as Parameters<
           typeof executionProcessState
         >[0],
         neverStarted,

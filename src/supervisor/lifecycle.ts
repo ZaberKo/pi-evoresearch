@@ -7,7 +7,7 @@ import { and, eq, inArray, isNull, like } from "drizzle-orm";
 import type { Research } from "../protocol/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { Store } from "../store/index.js";
-import { mailbox, requests, settings } from "../store/schema.js";
+import { rpcCalls, llmRequests, metadata } from "../store/schema.js";
 import { sleep } from "../util.js";
 import { inspectProcess } from "../process/state.js";
 import { ResearchService } from "./service.js";
@@ -24,11 +24,11 @@ export const supervisorRunKey = (researchId: string, instance: string) =>
   "supervisor_run:" + researchId + ":" + instance;
 
 export async function researchOwnerState(
-  research: Pick<Research, "process_id" | "process_start_identity">,
+  research: Pick<Research, "supervisor_pid" | "supervisor_start_identity">,
 ): Promise<"alive" | "stopped" | "unknown"> {
   const state = await inspectProcess(
-    research.process_id,
-    research.process_start_identity,
+    research.supervisor_pid,
+    research.supervisor_start_identity,
   );
   return state === "exited" ? "stopped" : state;
 }
@@ -46,25 +46,25 @@ export async function waitForRoleProcesses(
   const owner = store.getResearch(researchId);
   let runtimes = store.orm
     .select()
-    .from(settings)
-    .where(like(settings.key, "runtime:" + researchId + ":%"))
+    .from(metadata)
+    .where(like(metadata.key, "runtime:" + researchId + ":%"))
     .all()
     .flatMap((row) => {
-      const runtime = row.data as {
+      const runtime = row.value as {
         pid?: number | null;
-        start?: string | null;
+        start_identity?: string | null;
         role?: string;
         guard_pid?: number;
-        guard_start?: string | null;
+        guard_start_identity?: string | null;
       };
       // Injected test runners share their Supervisor's process and have no
       // independent writer to drain. Production roles always have another PID.
       return [
-        ...(runtime.pid && runtime.pid !== owner.process_id
+        ...(runtime.pid && runtime.pid !== owner.supervisor_pid
           ? [
               {
                 pid: runtime.pid,
-                start: runtime.start ?? null,
+                start_identity: runtime.start_identity ?? null,
                 role: runtime.role ?? "Agent",
               },
             ]
@@ -73,7 +73,7 @@ export async function waitForRoleProcesses(
           ? [
               {
                 pid: runtime.guard_pid,
-                start: runtime.guard_start ?? null,
+                start_identity: runtime.guard_start_identity ?? null,
                 role: (runtime.role ?? "Agent") + " ProcessGuard",
               },
             ]
@@ -86,8 +86,8 @@ export async function waitForRoleProcesses(
     for (const runtime of runtimes)
       if (
         (await researchOwnerState({
-          process_id: runtime.pid,
-          process_start_identity: runtime.start,
+          supervisor_pid: runtime.pid,
+          supervisor_start_identity: runtime.start_identity,
         })) !== "stopped"
       )
         pending.push(runtime);
@@ -113,35 +113,40 @@ export async function reconcileRoleCleanup(
   const research = store.getResearch(researchId);
   for (const row of store.orm
     .select()
-    .from(settings)
-    .where(like(settings.key, "runtime:" + researchId + ":%"))
+    .from(metadata)
+    .where(like(metadata.key, "runtime:" + researchId + ":%"))
     .all()) {
-    const runtime = row.data as {
+    const runtime = row.value as {
       nonce: string;
       role: string;
       worker_id?: string;
       pid?: number | null;
-      start?: string | null;
+      start_identity?: string | null;
       guard_pid?: number;
-      guard_start?: string | null;
+      guard_start_identity?: string | null;
       cleanup?: GuardCleanup;
     };
     if (
       liveNonces.has(runtime.nonce) ||
       !runtime.cleanup ||
-      runtime.cleanup.status === "confirmed" ||
-      !runtime.guard_pid
+      runtime.cleanup.status === "confirmed"
     )
       continue;
-    const cleanup = readGuardCleanup(
-      roleGuardReport(
-        research.directory,
-        runtime.role,
-        runtime.worker_id ?? researchId,
-        runtime.nonce,
-      ),
-      runtime.guard_pid,
-    );
+    const cleanup: GuardCleanup = runtime.guard_pid
+      ? readGuardCleanup(
+          roleGuardReport(
+            research.directory,
+            runtime.role,
+            runtime.worker_id ?? researchId,
+            runtime.nonce,
+          ),
+          runtime.guard_pid,
+        )
+      : {
+          status: "unconfirmed",
+          error:
+            "Agent startup ended before ProcessGuard registration was saved; cleanup could not be verified",
+        };
     if (
       runtime.cleanup.status === "unconfirmed" &&
       cleanup.status === "unconfirmed"
@@ -150,38 +155,39 @@ export async function reconcileRoleCleanup(
     if (
       runtime.pid &&
       (await researchOwnerState({
-        process_id: runtime.pid,
-        process_start_identity: runtime.start ?? null,
+        supervisor_pid: runtime.pid,
+        supervisor_start_identity: runtime.start_identity ?? null,
       })) !== "stopped"
     )
       continue;
     if (
+      runtime.guard_pid &&
       (await researchOwnerState({
-        process_id: runtime.guard_pid,
-        process_start_identity: runtime.guard_start ?? null,
+        supervisor_pid: runtime.guard_pid,
+        supervisor_start_identity: runtime.guard_start_identity ?? null,
       })) !== "stopped"
     )
       continue;
-    const current = store.setting<typeof runtime>(row.key);
+    const current = store.metadata<typeof runtime>(row.key);
     if (
       current?.nonce !== runtime.nonce ||
       current.cleanup?.status === cleanup.status
     )
       continue;
-    store.mutate(researchId, "agent_cleanup_" + cleanup.status, () => {
-      store.setSetting(row.key, { ...current, cleanup });
-      return {
-        role: runtime.role,
-        worker_id: runtime.worker_id,
-        error: cleanup.error,
-      };
+    store.immediate(() => {
+      const latest = store.metadata<typeof runtime>(row.key);
+      if (
+        latest?.nonce === runtime.nonce &&
+        latest.cleanup?.status !== cleanup.status
+      )
+        store.setMetadata(row.key, { ...latest, cleanup });
     });
   }
 }
 
 /** Persist interruption facts only. This function never starts an Agent or command.
  * Each entity has its own event; the final exit receipt is written only after
- * every record and log boundary succeeded. A crash halfway through is retryable.
+ * every state correction succeeded. A crash halfway through is retryable.
  */
 export async function finishResearchRun(
   store: Store,
@@ -190,11 +196,11 @@ export async function finishResearchRun(
   reason: "normal_exit" | "user_stop" | "unclean_exit",
 ): Promise<void> {
   const key = supervisorRunKey(researchId, instance);
-  // Another check/start may finish this instance while process or log probes
+  // Another check/start may finish this instance while process probes
   // await I/O. Never overwrite its completed exit receipt or a new reload.
   const current = () =>
-    store.getResearch(researchId).instance_id === instance &&
-    store.setting<SupervisorRun>(key)?.exit === undefined;
+    store.getResearch(researchId).supervisor_instance_id === instance &&
+    store.metadata<SupervisorRun>(key)?.exit === undefined;
   if (!current()) return;
   await waitForRoleProcesses(store, researchId);
   if (!current()) return;
@@ -204,26 +210,26 @@ export async function finishResearchRun(
   const inspectedOwners = new Map<string, boolean>();
   for (const request of store.orm
     .select()
-    .from(requests)
+    .from(llmRequests)
     .where(
       and(
-        eq(requests.research_id, researchId),
-        inArray(requests.state, ["active", "queued"]),
+        eq(llmRequests.research_id, researchId),
+        inArray(llmRequests.status, ["active", "queued"]),
       ),
     )
     .all()) {
-    const identity = request.owner_pid + ":" + request.owner_start;
+    const identity = request.owner_pid + ":" + request.owner_start_identity;
     if (!inspectedOwners.has(identity)) {
       const belongsToClosingHost =
         reason !== "unclean_exit" &&
-        request.owner_pid === owner.process_id &&
-        request.owner_start === owner.process_start_identity;
+        request.owner_pid === owner.supervisor_pid &&
+        request.owner_start_identity === owner.supervisor_start_identity;
       inspectedOwners.set(
         identity,
         belongsToClosingHost ||
           (await researchOwnerState({
-            process_id: request.owner_pid,
-            process_start_identity: request.owner_start,
+            supervisor_pid: request.owner_pid,
+            supervisor_start_identity: request.owner_start_identity,
           })) === "stopped",
       );
     }
@@ -238,8 +244,6 @@ export async function finishResearchRun(
         : "The previous Supervisor process is gone without a completed shutdown record. The exact cause and interruption time are unknown.";
   if (!current()) return;
   await service.reconcileExecutions();
-  if (!current()) return;
-  await service.captureLogs(true);
   if (!current()) return;
   for (const evaluation of store.evaluations(researchId)) {
     if (!["starting", "running"].includes(evaluation.status)) continue;
@@ -295,39 +299,38 @@ export async function finishResearchRun(
     if (!current()) return;
     if (cancelledRequests.length)
       store.orm
-        .update(requests)
-        .set({ state: "cancelled", ended_at: Date.now() })
+        .delete(llmRequests)
         .where(
           and(
-            eq(requests.research_id, researchId),
-            inArray(requests.id, cancelledRequests),
-            inArray(requests.state, ["active", "queued"]),
+            eq(llmRequests.research_id, researchId),
+            inArray(llmRequests.id, cancelledRequests),
+            inArray(llmRequests.status, ["active", "queued"]),
           ),
         )
         .run();
     store.orm
-      .update(mailbox)
+      .update(rpcCalls)
       .set({
         finished_at: Date.now(),
-        error: message,
+        error_message: message,
         error_code: "request_cancelled",
       })
       .where(
-        and(eq(mailbox.research_id, researchId), isNull(mailbox.finished_at)),
+        and(eq(rpcCalls.research_id, researchId), isNull(rpcCalls.finished_at)),
       )
       .run();
     for (const row of store.orm
       .select()
-      .from(settings)
-      .where(like(settings.key, "runtime:" + researchId + ":%"))
+      .from(metadata)
+      .where(like(metadata.key, "runtime:" + researchId + ":%"))
       .all()) {
-      const runtime = row.data as Record<string, unknown>;
+      const runtime = row.value as Record<string, unknown>;
       if (!runtime.done)
-        store.setSetting(row.key, { ...runtime, done: true, error: message });
+        store.setMetadata(row.key, { ...runtime, done: true, error: message });
     }
-    m.research.api_address = null;
-    m.research.process_id = null;
-    m.research.process_start_identity = null;
+    m.research.supervisor_url = null;
+    m.research.supervisor_pid = null;
+    m.research.supervisor_start_identity = null;
     m.research.researcher_status = "stopped";
     m.research.status = "stopped";
     store.revokeResearchAdminTokens(researchId);
@@ -338,12 +341,16 @@ export async function finishResearchRun(
         occurred_at: recordedAt,
         message,
       };
-    const run = store.setting<SupervisorRun>(key);
-    store.setSetting(key, {
+    const run = store.metadata<SupervisorRun>(key);
+    store.setMetadata(key, {
       started_at: run?.started_at ?? null,
       exit: { reason, recorded_at: recordedAt },
     } satisfies SupervisorRun);
-    return { instance_id: instance, reason, recorded_at: recordedAt };
+    return {
+      supervisor_instance_id: instance,
+      reason,
+      recorded_at: recordedAt,
+    };
   });
 }
 
@@ -353,13 +360,13 @@ export async function reconcileStoppedResearch(
 ): Promise<boolean> {
   const research = store.getResearch(researchId);
   if (
-    !research.instance_id ||
+    !research.supervisor_instance_id ||
     (await researchOwnerState(research)) !== "stopped"
   )
     return false;
   if (
-    store.setting<SupervisorRun>(
-      supervisorRunKey(researchId, research.instance_id),
+    store.metadata<SupervisorRun>(
+      supervisorRunKey(researchId, research.supervisor_instance_id),
     )?.exit !== undefined
   ) {
     await waitForRoleProcesses(store, researchId);
@@ -368,7 +375,7 @@ export async function reconcileStoppedResearch(
   await finishResearchRun(
     store,
     researchId,
-    research.instance_id,
+    research.supervisor_instance_id,
     "unclean_exit",
   );
   return true;

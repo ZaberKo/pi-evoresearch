@@ -36,9 +36,9 @@ async function fixture() {
   });
   const start = await processIdentity(process.pid);
   f.store.mutate(f.service.researchId, "owner_ready", (m) => {
-    m.research.api_address = f.server.address;
-    m.research.process_id = process.pid;
-    m.research.process_start_identity = start;
+    m.research.supervisor_url = f.server.address;
+    m.research.supervisor_pid = process.pid;
+    m.research.supervisor_start_identity = start;
     // Pick a fixed frontend port distinct from the owner's ephemeral API.
     m.research.config.effective.dashboard_port = 0;
   });
@@ -149,8 +149,8 @@ it("streams SSE and closes the frontend when its Supervisor process exits", asyn
   });
   const start = await processIdentity(owner.pid!);
   f.store.mutate(f.service.researchId, "detached_owner", (m) => {
-    m.research.process_id = owner.pid!;
-    m.research.process_start_identity = start;
+    m.research.supervisor_pid = owner.pid!;
+    m.research.supervisor_start_identity = start;
   });
   const dashboard = await openDashboard(f.store.path, {
     ...f.connection,
@@ -181,9 +181,9 @@ it("rejects a stale live attachment before returning a dashboard URL", async () 
   const f = await fixture();
   f.store.mutate(f.service.researchId, "supervisor_closed", (m) => {
     m.research.status = "stopped";
-    m.research.api_address = null;
-    m.research.process_id = null;
-    m.research.process_start_identity = null;
+    m.research.supervisor_url = null;
+    m.research.supervisor_pid = null;
+    m.research.supervisor_start_identity = null;
   });
   await expect(openDashboard(f.store.path, f.connection)).rejects.toThrow(
     "Run /evoresearch attach again",

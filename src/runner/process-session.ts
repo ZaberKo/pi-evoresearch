@@ -32,7 +32,11 @@ export type RoleProcessRequest =
   | { type: "role_abort"; reason: string };
 export type RoleProcessEvent =
   | { type: "reviewer_context"; context: ReviewerBackground }
-  | { type: "role_ready"; guard_pid: number; guard_start: string | null }
+  | {
+      type: "role_ready";
+      guard_pid: number;
+      guard_start_identity: string | null;
+    }
   | { type: "session_ready" }
   | { type: "session_closed" }
   | { type: "session_event"; sequence: number; event: AgentSessionEvent }

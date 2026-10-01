@@ -106,10 +106,10 @@ for (const objectiveCount of [2, 3]) {
       researcher_session: null,
       researcher_status: "idle",
       limits,
-      api_address: null,
-      instance_id: "browser-instance",
-      process_id: null,
-      process_start_identity: null,
+      supervisor_url: null,
+      supervisor_instance_id: "browser-instance",
+      supervisor_pid: null,
+      supervisor_start_identity: null,
       last_error: null,
     };
     research.research_instructions.content +=
@@ -172,7 +172,6 @@ for (const objectiveCount of [2, 3]) {
         session: null,
         researcher_session_snapshot: null,
         last_error: null,
-        runner_token: "DO-NOT-EXPOSE",
       };
       if (i === 0) {
         store.mutate(research.research_id, "worker_running", (m) =>
@@ -410,23 +409,17 @@ for (const objectiveCount of [2, 3]) {
         command: "python model.py",
         status: run === 2 ? "failed" : "succeeded",
         created_at: research.created_at + 1000,
-        ended_at: research.created_at + (run === 1 ? 61000 : 21000),
+        finished_at: research.created_at + (run === 1 ? 61000 : 21000),
         pid: null,
-        process_start: null,
+        process_start_identity: null,
         exit_code: run === 2 ? 1 : 0,
         metrics: null,
         log_path: path,
+
         error: run === 2 ? "Evaluation command failed" : null,
       };
       store.mutate(research.research_id, "evaluation_changed", (m) => {
         store.saveEvaluation(m, evaluation);
-        store.recordExecutionLogBoundary(
-          research.research_id,
-          evaluation.evaluation_id,
-          m.research.state_version + 1,
-          path,
-          Buffer.byteLength("EVIDENCE FROM RUN " + run),
-        );
       });
     }
     const service = new ResearchService(store, research.research_id);
@@ -1608,8 +1601,9 @@ for (const objectiveCount of [2, 3]) {
       await historyBar
         .getByRole("button", { name: "Play recorded history" })
         .click();
-      store.mutate(research.research_id, "worker_changed", (m) => {
-        store.saveWorker(m, store.worker(research.research_id, ids[3]!));
+      store.mutate(research.research_id, "researcher_activity", (m) => {
+        m.research.researcher_status =
+          m.research.researcher_status === "idle" ? "running" : "idle";
       });
       await expect(slider).toHaveValue(String(replayEnd));
       await expect(historyBar).toContainText(

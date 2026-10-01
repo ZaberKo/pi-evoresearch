@@ -12,7 +12,7 @@ it("streams lightweight research changes and independent LLM occupancy", async (
   let text = "";
   store.db
     .prepare(
-      "INSERT INTO requests(id,research_id,owner_pid,owner_start,source,state,created_at) VALUES(?,?,?,?,?,?,?)",
+      "INSERT INTO llm_requests(id,research_id,owner_pid,owner_start_identity,source,status,created_at) VALUES(?,?,?,?,?,?,?)",
     )
     .run(
       "request",
@@ -122,5 +122,60 @@ it("rejects malformed and future notification cursors", async () => {
         })
       ).status,
     ).toBe(400);
+  }
+});
+
+it("streams queue cancellation without creating a research history event", async () => {
+  const { store, service, server, headers } = await fixture();
+  const { workerFixture } = await import("../support/supervisor.js");
+  const worker = workerFixture(service.research());
+  store.mutate(service.researchId, "worker_created", (m) =>
+    store.saveWorker(m, worker),
+  );
+  store.enqueue(
+    service.researchId,
+    "supervisor",
+    "begin_evaluation",
+    { worker_id: worker.worker_id },
+    "queued-run",
+  );
+  const seq = service.research().state_version;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    const response = await fetch(server.address + "/api/events?after=" + seq, {
+      headers,
+      signal: controller.signal,
+    });
+    reader = response.body!.getReader();
+    const until = async (expected: string) => {
+      let text = "";
+      while (!text.includes(expected)) {
+        const part = await reader!.read();
+        if (part.done)
+          throw new Error("Event stream ended before the runtime update");
+        text += new TextDecoder().decode(part.value);
+      }
+      expect(text).not.toContain("event: change");
+      expect(text).toContain("event: runtime");
+    };
+    await until('"evaluation_queue":' + JSON.stringify([worker.worker_id]));
+    store.mutate(
+      service.researchId,
+      "evaluation_cancel_requested",
+      () => {
+        store.finish("queued-run", null, "Cancelled before launch");
+        return { cancelled: true };
+      },
+      "cancel-request",
+    );
+    await until('"evaluation_queue":[]');
+    expect(service.research().state_version).toBe(seq);
+    expect(store.events(service.researchId, seq)).toEqual([]);
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
+    await reader?.cancel().catch(() => {});
   }
 });

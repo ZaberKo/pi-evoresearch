@@ -62,10 +62,10 @@ function research(
     researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "idle",
-    api_address: null,
-    instance_id: null,
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: null,
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
@@ -117,7 +117,6 @@ function worker(s: Research, workerId = "a01b89cdefgh"): Worker {
     session: null,
     researcher_session_snapshot: null,
     last_error: null,
-    runner_token: "test",
   };
 }
 function database(root: string) {

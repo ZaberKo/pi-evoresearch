@@ -24,14 +24,14 @@ export async function projectClaim(
     researchTask(store.getResearch(researchId)).repo,
   );
   const key = "project_owner:" + common;
-  const previous = store.setting<string>(key);
+  const previous = store.metadata<string>(key);
   const ownerIdentity = (
     research: ReturnType<Store["getResearch"]> | undefined,
   ) =>
     JSON.stringify([
-      research?.process_id,
-      research?.process_start_identity,
-      research?.instance_id,
+      research?.supervisor_pid,
+      research?.supervisor_start_identity,
+      research?.supervisor_instance_id,
     ]);
   if (previous && previous !== researchId)
     await reconcileStoppedResearch(store, previous);
@@ -44,7 +44,7 @@ export async function projectClaim(
     fail("This Git project already has a running research: " + previous);
   return () => {
     if (
-      store.setting<string>(key) !== previous ||
+      store.metadata<string>(key) !== previous ||
       (previous &&
         ownerIdentity(store.getResearch(previous)) !==
           ownerIdentity(previousOwner))
@@ -52,6 +52,6 @@ export async function projectClaim(
       fail(
         "Another research is starting in this Git project; run /evoresearch start again.",
       );
-    store.setSetting(key, researchId);
+    store.setMetadata(key, researchId);
   };
 }

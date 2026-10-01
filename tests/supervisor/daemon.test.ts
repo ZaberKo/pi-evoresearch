@@ -25,7 +25,7 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
   const { startSupervisor } = await import("../../src/supervisor/detached.js");
   const stop = async () => {
     const state = f.store.getResearch(f.s.research_id);
-    const response = await fetch(state.api_address + "/api/commands", {
+    const response = await fetch(state.supervisor_url + "/api/commands", {
       method: "POST",
       headers: {
         Authorization: "Bearer " + f.store.issueToken(f.s.research_id, "admin"),
@@ -33,12 +33,13 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
       },
       body: JSON.stringify({
         command: "stop",
-        request_id: "stop-" + state.instance_id,
+        request_id: "stop-" + state.supervisor_instance_id,
       }),
     });
     expect(response.status).toBe(200);
     await vi.waitFor(
-      () => expect(f.store.getResearch(f.s.research_id).process_id).toBeNull(),
+      () =>
+        expect(f.store.getResearch(f.s.research_id).supervisor_pid).toBeNull(),
       { timeout: 10000 },
     );
   };
@@ -51,7 +52,7 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
     return {};
   });
   f.onCleanup(async () => {
-    const pid = f.store.getResearch(f.s.research_id).process_id;
+    const pid = f.store.getResearch(f.s.research_id).supervisor_pid;
     if (pid) {
       try {
         process.kill(pid, "SIGTERM");
@@ -60,9 +61,9 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
         async () =>
           expect(
             await researchOwnerState({
-              process_id: pid,
-              process_start_identity: f.store.getResearch(f.s.research_id)
-                .process_start_identity,
+              supervisor_pid: pid,
+              supervisor_start_identity: f.store.getResearch(f.s.research_id)
+                .supervisor_start_identity,
             }),
           ).toBe("stopped"),
         { timeout: 10_000 },
@@ -90,12 +91,16 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
     ["--input-type=module", "--eval", launchScript],
     { timeout: 15_000 },
   );
-  expect(f.store.getResearch(f.s.research_id).process_id).not.toBe(process.pid);
-  expect(f.store.getResearch(f.s.research_id).process_id).toBeGreaterThan(0);
+  expect(f.store.getResearch(f.s.research_id).supervisor_pid).not.toBe(
+    process.pid,
+  );
+  expect(f.store.getResearch(f.s.research_id).supervisor_pid).toBeGreaterThan(
+    0,
+  );
   await expect(
     startSupervisor(f.store.path, f.s.research_id),
   ).rejects.toThrow();
-  const instance = f.store.getResearch(f.s.research_id).instance_id!;
+  const instance = f.store.getResearch(f.s.research_id).supervisor_instance_id!;
   f.store.mutate(f.s.research_id, "review_started", (m) => {
     f.store.saveReview(m, {
       review_id: "stopped-review",
@@ -120,9 +125,9 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
     last_error: { operation: "shutdown" },
     finished_at: expect.any(Number),
   });
-  expect(f.store.getResearch(f.s.research_id).process_id).toBeNull();
+  expect(f.store.getResearch(f.s.research_id).supervisor_pid).toBeNull();
   expect(
-    f.store.setting<SupervisorRun>(supervisorRunKey(f.s.research_id, instance))
+    f.store.metadata<SupervisorRun>(supervisorRunKey(f.s.research_id, instance))
       ?.exit?.reason,
   ).toBe("user_stop");
   expect(f.store.workers(f.s.research_id)[0]?.status).toBe("interrupted");
@@ -131,7 +136,9 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
     return {};
   });
   await startSupervisor(f.store.path, f.s.research_id);
-  expect(f.store.getResearch(f.s.research_id).process_id).not.toBe(process.pid);
+  expect(f.store.getResearch(f.s.research_id).supervisor_pid).not.toBe(
+    process.pid,
+  );
   await stop();
 });
 
@@ -194,7 +201,7 @@ it.each(["stop", "kill", "agent"] as const)(
         async () => {
           commandPid = Number(await readFile(pidFile, "utf8"));
           expect(commandPid).toBeGreaterThan(0);
-          runtime = f.store.setting<Runtime>(
+          runtime = f.store.metadata<Runtime>(
             "runtime:" + f.s.research_id + ":researcher",
           );
           expect(runtime?.guard_pid).toBeGreaterThan(0);
@@ -218,7 +225,7 @@ it.each(["stop", "kill", "agent"] as const)(
         await vi.waitFor(
           () =>
             expect(
-              f.store.setting<Runtime>(
+              f.store.metadata<Runtime>(
                 "runtime:" + f.s.research_id + ":researcher",
               )?.cleanup?.status,
             ).toBe("confirmed"),
@@ -227,14 +234,14 @@ it.each(["stop", "kill", "agent"] as const)(
         expect(await researchOwnerState(owner)).toBe("alive");
         expect(
           await researchOwnerState({
-            process_id: commandPid!,
-            process_start_identity: commandStart,
+            supervisor_pid: commandPid!,
+            supervisor_start_identity: commandStart,
           }),
         ).toBe("stopped");
       }
-      if (ending === "kill") process.kill(owner.process_id!, "SIGKILL");
+      if (ending === "kill") process.kill(owner.supervisor_pid!, "SIGKILL");
       else {
-        const response = await fetch(owner.api_address + "/api/commands", {
+        const response = await fetch(owner.supervisor_url + "/api/commands", {
           method: "POST",
           headers: {
             Authorization:
@@ -255,29 +262,38 @@ it.each(["stop", "kill", "agent"] as const)(
       // The same recovery path is used by attach. It must not finish while
       // the disconnected role or its independent command guard is still alive.
       await reconcileStoppedResearch(f.store, f.s.research_id);
+      const endedRuntime = f.store.metadata<Runtime>(
+        "runtime:" + f.s.research_id + ":researcher",
+      )!;
+      expect(endedRuntime.launched_at).toBeGreaterThan(0);
+      if (ending === "kill") expect(endedRuntime.exited_at).toBeNull();
+      else
+        expect(endedRuntime.exited_at).toBeGreaterThanOrEqual(
+          endedRuntime.launched_at,
+        );
       for (const [pid, start] of [
-        [runtime!.pid, runtime!.start],
-        [runtime!.guard_pid, runtime!.guard_start],
+        [runtime!.pid, runtime!.start_identity],
+        [runtime!.guard_pid, runtime!.guard_start_identity],
         [commandPid, commandStart],
       ] as const)
         expect(
           await researchOwnerState({
-            process_id: pid!,
-            process_start_identity: start ?? null,
+            supervisor_pid: pid!,
+            supervisor_start_identity: start ?? null,
           }),
         ).toBe("stopped");
       expect(
-        f.store.setting<Runtime>("runtime:" + f.s.research_id + ":researcher")
+        f.store.metadata<Runtime>("runtime:" + f.s.research_id + ":researcher")
           ?.cleanup?.status,
       ).toBe("confirmed");
       expect(f.store.getResearch(f.s.research_id)).toMatchObject({
-        process_id: null,
-        api_address: null,
+        supervisor_pid: null,
+        supervisor_url: null,
         researcher_status: "stopped",
       });
       expect(
-        f.store.setting<SupervisorRun>(
-          supervisorRunKey(f.s.research_id, owner.instance_id!),
+        f.store.metadata<SupervisorRun>(
+          supervisorRunKey(f.s.research_id, owner.supervisor_instance_id!),
         )?.exit?.reason,
       ).toBe(ending === "kill" ? "unclean_exit" : "user_stop");
       expect(f.store.pending(f.s.research_id, "supervisor")).toEqual([]);
@@ -293,7 +309,7 @@ it.each(["stop", "kill", "agent"] as const)(
     } finally {
       if (owner && (await researchOwnerState(owner)) !== "stopped") {
         try {
-          process.kill(owner.process_id!, "SIGKILL");
+          process.kill(owner.supervisor_pid!, "SIGKILL");
         } catch {}
         await vi.waitFor(
           async () => expect(await researchOwnerState(owner!)).toBe("stopped"),

@@ -1,5 +1,5 @@
 import { like } from "drizzle-orm";
-import { settings } from "../store/schema.js";
+import { metadata } from "../store/schema.js";
 import type { GuardCleanup } from "../resources/guard-report.js";
 import { validateLfsIntegrity } from "../evaluation/tooling.js";
 import { isDeepStrictEqual } from "node:util";
@@ -15,7 +15,7 @@ import {
   validateCommittedRunLogs,
 } from "../evaluation/result.js";
 import { parseReviewResult } from "../roles/review.js";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   Research,
@@ -83,10 +83,10 @@ export class ResearchService {
     );
     for (const row of this.store.orm
       .select()
-      .from(settings)
-      .where(like(settings.key, "runtime:" + this.researchId + ":%"))
+      .from(metadata)
+      .where(like(metadata.key, "runtime:" + this.researchId + ":%"))
       .all()) {
-      const runtime = row.data as {
+      const runtime = row.value as {
         worker_id?: string;
         cleanup?: GuardCleanup;
       };
@@ -125,7 +125,7 @@ export class ResearchService {
           );
           if (
             current.pid !== evaluation.pid ||
-            current.process_start !== evaluation.process_start
+            current.process_start_identity !== evaluation.process_start_identity
           )
             return {};
           if (["starting", "running", "unknown"].includes(current.status)) {
@@ -140,54 +140,6 @@ export class ResearchService {
       evaluation_id: evaluation.evaluation_id,
       state,
     }));
-  }
-  async captureLogs(recover = false): Promise<void> {
-    const evaluations = this.store.evaluations(
-      this.researchId,
-      undefined,
-      recover ? undefined : ["starting", "running", "unknown"],
-    );
-    for (const evaluation of evaluations) {
-      const target = evaluation.evaluation_id;
-      const old = this.store.executionLogBoundary(
-        this.researchId,
-        target,
-        this.research().state_version,
-      );
-      // Finished logs are sealed by finishEvaluation. Recovery only fills a
-      // missing boundary, never reinterprets an already sealed historical log.
-      if (recover && ["succeeded", "failed"].includes(evaluation.status) && old)
-        continue;
-      let bytes: number | undefined;
-      try {
-        bytes = await logSize(evaluation.log_path);
-      } catch (error) {
-        // Live scans retry inaccessible files; shutdown/recovery must report
-        // failures so that an incomplete archive is not marked closed.
-        if (recover) throw error;
-        continue;
-      }
-      if (bytes === undefined || old?.bytes === bytes) continue;
-      this.store.mutate(this.researchId, "execution_log_updated", (m) => {
-        const current = this.store.evaluation(
-          this.researchId,
-          evaluation.evaluation_id,
-        );
-        // Finishing can overtake stat(); don't overwrite its final boundary.
-        if (
-          current.status !== evaluation.status ||
-          current.log_path !== evaluation.log_path
-        )
-          return;
-        this.store.recordExecutionLogBoundary(
-          this.researchId,
-          target,
-          m.research.state_version + 1,
-          evaluation.log_path,
-          bytes,
-        );
-      });
-    }
   }
   research() {
     return this.store.getResearch(this.researchId);
@@ -315,11 +267,11 @@ export class ResearchService {
       cap.research_id !== this.researchId ||
       cap.role !== actor.role ||
       !roles.includes(actor.role) ||
-      cap.target !== (actor.worker_id ?? null)
+      cap.worker_id !== (actor.worker_id ?? null)
     )
       fail("Unauthorized role", "forbidden");
     if (actor.role === "researcher") {
-      const runtime = this.store.setting<{
+      const runtime = this.store.metadata<{
         token: string;
         nonce: string;
         done?: boolean;
@@ -487,11 +439,6 @@ export class ResearchService {
           session: null,
           researcher_session_snapshot: researcherSessionSnapshot,
           last_error: null,
-          runner_token: this.store.issueToken(
-            this.researchId,
-            "worker",
-            workerId,
-          ),
         };
         this.store.saveWorker(m, worker);
         m.research.worker_launches++;
@@ -571,22 +518,11 @@ export class ResearchService {
         if (task) {
           const before = m.research.limits;
           m.research.limits = task.limits;
-          this.store.setSetting(
-            "budget_source:" +
-              this.researchId +
-              ":" +
-              (m.research.state_version + 1),
-            {
-              path: task.path,
-              raw: task.raw,
-              hash: task.hash,
-            },
-          );
           limitsMessage = `Task limits updated. Before: ${JSON.stringify(before)}; now: ${JSON.stringify(task.limits)}. Used totals and baseline are unchanged.`;
         }
         let retryMessage = "";
         if (retryResearcher) {
-          const context = this.store.setting<ResearcherContext>(
+          const context = this.store.metadata<ResearcherContext>(
             researcherContextKey(this.researchId),
           );
           const previous = {
@@ -594,7 +530,7 @@ export class ResearchService {
               m.research.researcher_session ?? context?.source ?? null,
             reason: m.research.last_error?.message ?? "Researcher failed",
           };
-          this.store.setSetting(researcherContextKey(this.researchId), {
+          this.store.setMetadata(researcherContextKey(this.researchId), {
             request_id: requestId ?? id(),
             kind: "retry",
             source: previous.old_session,
@@ -995,7 +931,7 @@ export class ResearchService {
       (m) => {
         beforeAccept?.();
         if (
-          this.store.setting(
+          this.store.metadata(
             "evaluation_cancelled:" + this.researchId + ":" + requestId,
           )
         )
@@ -1053,9 +989,9 @@ export class ResearchService {
           command,
           status: "starting",
           created_at: Date.now(),
-          ended_at: null,
+          finished_at: null,
           pid: null,
-          process_start: null,
+          process_start_identity: null,
           exit_code: null,
           metrics: null,
           log_path: join(output, "execution.log"),
@@ -1074,12 +1010,20 @@ export class ResearchService {
   evaluationProcess(evalId: string, pid: number, start: string) {
     return this.store.mutate(this.researchId, "evaluation_process", (m) => {
       const e = this.store.evaluation(this.researchId, evalId);
-      if (e.status === "running" && e.pid === pid && e.process_start === start)
+      if (
+        e.status === "running" &&
+        e.pid === pid &&
+        e.process_start_identity === start
+      )
         return e;
       if (e.status !== "starting") fail("Execution was already started");
       if (!Number.isSafeInteger(pid) || pid <= 0 || !start)
         fail("Invalid execution process identity");
-      Object.assign(e, { pid, process_start: start, status: "running" });
+      Object.assign(e, {
+        pid,
+        process_start_identity: start,
+        status: "running",
+      });
       this.store.saveEvaluation(m, e);
       return e;
     });
@@ -1169,22 +1113,6 @@ export class ResearchService {
         error = e instanceof Error ? e.message : String(e);
       }
     }
-    // The shell caller drains, syncs and closes its log before this request.
-    // Commit the final read boundary with the outcome, including short runs
-    // which finish between periodic scans.
-    let finalLogBytes: number | undefined;
-    try {
-      finalLogBytes = await logSize(evaluation.log_path);
-    } catch (logError) {
-      // Confirmed process exit still records failure. A log failure must not
-      // strand a running record, or silently turn incomplete evidence into success.
-      error = [
-        error,
-        "Cannot record final log boundary: " + errorMessage(logError),
-      ]
-        .filter(Boolean)
-        .join("; ");
-    }
     return this.store.mutate(
       this.researchId,
       "evaluation_finished",
@@ -1194,25 +1122,17 @@ export class ResearchService {
           fail("Execution is already final");
         if (
           e.pid !== evaluation.pid ||
-          e.process_start !== evaluation.process_start
+          e.process_start_identity !== evaluation.process_start_identity
         )
           fail("Execution ownership changed while verifying exit");
         Object.assign(e, {
           exit_code: exitCode,
-          ended_at: Date.now(),
+          finished_at: Date.now(),
           metrics,
           error,
           status: exitCode === 0 && metrics && !error ? "succeeded" : "failed",
         });
         this.store.saveEvaluation(m, e);
-        if (finalLogBytes !== undefined)
-          this.store.recordExecutionLogBoundary(
-            this.researchId,
-            evalId,
-            m.research.state_version + 1,
-            e.log_path,
-            finalLogBytes,
-          );
         const w = this.store.worker(this.researchId, e.worker_id);
         if (!TERMINAL_WORKERS.has(w.status) && w.status !== "cancelling")
           w.status = "running";
@@ -1478,7 +1398,7 @@ ${w.result ? "Result: " + JSON.stringify(w.result) : "No comparable final result
         this.requireNotStopped(m.research);
         this.verify(actor, ["researcher"]);
         m.research.researcher_status = "refresh_pending";
-        this.store.setSetting(researcherContextKey(this.researchId), {
+        this.store.setMetadata(researcherContextKey(this.researchId), {
           request_id: requestId,
           kind: "refresh",
           source: null,
@@ -1492,15 +1412,5 @@ ${w.result ? "Result: " + JSON.stringify(w.result) : "No comparable final result
   frontier(asOf?: number) {
     const snap = this.store.snapshot(this.researchId, asOf);
     return paretoFront(resultPoints(snap), researchTask(snap.research).primary);
-  }
-}
-
-async function logSize(path: string): Promise<number | undefined> {
-  try {
-    return (await stat(path)).size;
-  } catch (error) {
-    // A failure before shell startup may legitimately have no log file.
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
   }
 }

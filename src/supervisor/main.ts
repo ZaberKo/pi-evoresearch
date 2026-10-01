@@ -2,8 +2,8 @@ import type { ReviewerBackground } from "../pi/context.js";
 import { projectClaim } from "./project.js";
 import { researchError } from "../research-error.js";
 import { researchTask } from "../task/index.js";
-import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
-import { events, requests, settings } from "../store/schema.js";
+import { and, eq, inArray, like } from "drizzle-orm";
+import { llmRequests, metadata } from "../store/schema.js";
 import { parseReviewResult } from "../roles/review.js";
 import { readFile, mkdir, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -62,16 +62,17 @@ export interface Runtime {
   token: string;
 
   pid: number | null;
-  start: string | null;
+  start_identity: string | null;
   launched_at: number;
   guard_pid?: number;
-  guard_start?: string | null;
+  guard_start_identity?: string | null;
   cleanup?: GuardCleanup;
   done?: boolean;
   error?: string;
   session?: SessionRef;
   candidate_commit?: string;
-  result?: unknown;
+  /** Observed child process exit; null when the exit time is unknown. */
+  exited_at: number | null;
 }
 const PENDING = Symbol("pending");
 export interface SupervisorOptions {
@@ -163,20 +164,25 @@ export class Supervisor {
     return "runtime:" + this.researchId + ":" + target;
   }
   private runtime(target: string) {
-    return this.store.setting<Runtime>(this.key(target));
+    return this.store.metadata<Runtime>(this.key(target));
   }
   private save(target: string, value: Runtime) {
-    this.store.setSetting(this.key(target), value);
+    // An awaited role operation can finish after the child's exit event.
+    // Preserve the observed timestamp when saving that operation's older copy.
+    const current = this.runtime(target);
+    if (current?.nonce === value.nonce && current.exited_at != null)
+      value = { ...value, exited_at: current.exited_at };
+    this.store.setMetadata(this.key(target), value);
   }
   private runtimes(): { target: string; runtime: Runtime }[] {
     return this.store.orm
       .select()
-      .from(settings)
-      .where(like(settings.key, this.key("%")))
+      .from(metadata)
+      .where(like(metadata.key, this.key("%")))
       .all()
       .map((row) => ({
         target: row.key.slice(this.key("").length),
-        runtime: row.data as Runtime,
+        runtime: row.value as Runtime,
       }));
   }
 
@@ -221,10 +227,11 @@ export class Supervisor {
         "Previous Agent cleanup is not confirmed. Inspect its process cleanup error before restarting.",
         "cleanup_unconfirmed",
       );
-    const token =
-      role === "worker"
-        ? this.store.worker(this.researchId, workerId!).runner_token
-        : this.store.issueToken(this.researchId, role, workerId ?? null);
+    const token = this.store.issueToken(
+      this.researchId,
+      role,
+      workerId ?? null,
+    );
     if (role === "reviewer" && !reviewCandidate)
       fail(
         "Reviewer launch requires the worktree candidate captured at request_review()",
@@ -237,8 +244,9 @@ export class Supervisor {
       token,
 
       pid: null,
-      start: null,
+      start_identity: null,
       launched_at: Date.now(),
+      exited_at: null,
       ...(!this.options.runRole
         ? { cleanup: { status: "pending" as const } }
         : {}),
@@ -254,7 +262,7 @@ export class Supervisor {
     this.save(target, runtime);
     if (this.options.runRole) {
       runtime.pid = process.pid;
-      runtime.start = await processIdentity(process.pid);
+      runtime.start_identity = await processIdentity(process.pid);
       this.save(target, runtime);
     }
     live.promise = Promise.resolve()
@@ -303,6 +311,12 @@ export class Supervisor {
               ? this.service.research().directory
               : this.store.worker(this.researchId, workerId!).worktree_path,
           signal: controller.signal,
+          exited: (exitedAt) => {
+            if (this.store.closed) return;
+            const current = this.runtime(target);
+            if (current?.nonce === runtime.nonce)
+              this.save(target, { ...current, exited_at: exitedAt });
+          },
           cleanupStarted: (cleanup) => {
             live.cleanup = cleanup;
           },
@@ -312,13 +326,17 @@ export class Supervisor {
               this.save(target, {
                 ...current,
                 guard_pid: pid,
-                guard_start: identity,
+                guard_start_identity: identity,
               });
           },
           registered: (pid, identity) => {
             runtime.pid = pid;
-            runtime.start = identity;
-            this.save(target, runtime);
+            runtime.start_identity = identity;
+            this.save(target, {
+              ...this.runtime(target)!,
+              pid,
+              start_identity: identity,
+            });
           },
         });
         live.remote = launched.session;
@@ -362,6 +380,14 @@ export class Supervisor {
       })
       .finally(async () => {
         try {
+          if (!this.retired && role !== "reviewer")
+            for (const request of this.store.pending(this.researchId, target))
+              this.store.finish(
+                request.id,
+                null,
+                "Agent exited before this command completed; it will not be replayed in a new session.",
+                "request_cancelled",
+              );
           if (role === "worker" && !this.retired && !this.closing)
             this.abortWorkerReviews(workerId!, "Worker process ended");
           // Failure is recorded immediately; resource ownership remains reserved
@@ -508,7 +534,7 @@ export class Supervisor {
       } else if (actor.role === "worker") {
         const w = this.store.worker(this.researchId, target);
         if (
-          TERMINAL_WORKERS.has(w.status) &&
+          ["completed", "abandoned"].includes(w.status) &&
           JSON.stringify(w.session) !== JSON.stringify(session)
         )
           fail("Completed Worker context is immutable");
@@ -519,13 +545,13 @@ export class Supervisor {
         const review = this.store
           .reviews(this.researchId, actor.worker_id)
           .find((r) => r.review_id === currentBinding.runtime.request_id);
-        if (review?.status === "running")
+        if (review && review.status !== "completed")
           this.store.saveReview(m, { ...review, session });
       }
       this.save(currentBinding.target, {
         ...currentBinding.runtime,
         session,
-        ...(pid ? { pid, start: start ?? null } : {}),
+        ...(pid ? { pid, start_identity: start ?? null } : {}),
       });
       return {};
     });
@@ -578,20 +604,12 @@ export class Supervisor {
           )
       : undefined;
     if (accepted) {
-      const row = this.store.orm
-        .select({ seq: events.seq })
-        .from(events)
-        .where(
-          and(
-            eq(events.research_id, this.researchId),
-            sql`json_extract(${events.effects}, '$.review.entity_id') = ${accepted.review_id}`,
-          ),
-        )
-        .orderBy(desc(events.seq))
-        .limit(1)
-        .get()!;
-      const response = { result: accepted, seq: row.seq, duplicate: true };
-      this.save(target, { ...runtime, done: true, result: response });
+      const response = this.store.reviewCompletionReceipt(
+        this.researchId,
+        accepted.review_id,
+      );
+      if (!response) fail("Completed review is missing its command receipt");
+      this.save(target, { ...runtime, done: true });
       this.store.finish(runtime.request_id!, response);
       return;
     }
@@ -616,7 +634,7 @@ export class Supervisor {
     this.authorized(actor, "worker");
     if (typeof beginId !== "string" || !beginId)
       fail("Missing execution request ID");
-    const row = this.store.mailboxRequest(beginId);
+    const row = this.store.rpcRequest(beginId);
     if (
       !row ||
       row.research_id !== this.researchId ||
@@ -639,7 +657,7 @@ export class Supervisor {
       this.researchId,
       "evaluation_cancel_requested",
       () => {
-        this.store.setSetting(
+        this.store.setMetadata(
           "evaluation_cancelled:" + this.researchId + ":" + beginId,
           true,
         );
@@ -744,9 +762,9 @@ export class Supervisor {
         if (
           !Number.isSafeInteger(a.pid) ||
           a.pid <= 0 ||
-          typeof a.process_start !== "string" ||
-          !a.process_start ||
-          (await processIdentity(a.pid)) !== a.process_start
+          typeof a.process_start_identity !== "string" ||
+          !a.process_start_identity ||
+          (await processIdentity(a.pid)) !== a.process_start_identity
         )
           fail("Runner identity does not match a live process");
         this.service.verify(actor, [actor.role]);
@@ -760,17 +778,18 @@ export class Supervisor {
         if (
           currentBinding.runtime.pid !== null &&
           (currentBinding.runtime.pid !== a.pid ||
-            (currentBinding.runtime.start !== null &&
-              currentBinding.runtime.start !== a.process_start))
+            (currentBinding.runtime.start_identity !== null &&
+              currentBinding.runtime.start_identity !==
+                a.process_start_identity))
         )
           fail("Runner already registered to a different process");
         this.save(currentBinding.target, {
           ...currentBinding.runtime,
           pid: a.pid,
-          start: a.process_start,
+          start_identity: a.process_start_identity,
         });
         if (a.session)
-          await this.session(actor, a.session, a.pid, a.process_start);
+          await this.session(actor, a.session, a.pid, a.process_start_identity);
         this.store.mutate(
           this.researchId,
           "role_registered",
@@ -784,7 +803,7 @@ export class Supervisor {
               m.research.researcher_status = "idle";
             if (actor.role === "researcher" && a.context_request_id) {
               const key = researcherContextKey(this.researchId);
-              const context = this.store.setting<ResearcherContext>(key);
+              const context = this.store.metadata<ResearcherContext>(key);
               if (
                 !context ||
                 context.request_id !== a.context_request_id ||
@@ -794,7 +813,7 @@ export class Supervisor {
               if (!context.applied_session_id) {
                 if (context.kind === "refresh")
                   m.research.researcher_refresh_count++;
-                this.store.setSetting(key, {
+                this.store.setMetadata(key, {
                   ...context,
                   applied_session_id: a.session_id,
                 });
@@ -874,7 +893,11 @@ export class Supervisor {
           if (existing.worker_id !== workerId)
             fail("Review request belongs to another Worker", "forbidden");
           if (existing.done) {
-            if (existing.result) return existing.result;
+            const receipt = this.store.reviewCompletionReceipt(
+              this.researchId,
+              requestId,
+            );
+            if (receipt) return receipt;
             fail(existing.error ?? "Review already ended", "review_ended");
           }
           if (!(await this.alive(existing)))
@@ -1030,7 +1053,6 @@ export class Supervisor {
           ...binding.runtime,
           session: a.session,
           done: true,
-          result: accepted,
         });
         this.store.finish(original, accepted);
         return {};
@@ -1038,7 +1060,7 @@ export class Supervisor {
       case "begin_evaluation":
         this.authorized(actor, "worker", a.worker_id);
         if (
-          this.store.setting(
+          this.store.metadata(
             "evaluation_cancelled:" + this.researchId + ":" + requestId,
           )
         )
@@ -1047,7 +1069,7 @@ export class Supervisor {
             "request_cancelled",
           );
         // Leave the original mailbox request pending. Admission is serialized
-        // by pump(), so later requests cannot overtake this queue head.
+        // by pump(), so later llmRequests cannot overtake this queue head.
         if (!this.service.hasEvaluationCapacity()) return PENDING;
         try {
           return await this.service.beginEvaluation(
@@ -1077,12 +1099,12 @@ export class Supervisor {
           "worker",
           this.store.evaluation(this.researchId, a.evaluation_id).worker_id,
         );
-        if ((await processIdentity(a.pid)) !== a.process_start)
+        if ((await processIdentity(a.pid)) !== a.process_start_identity)
           fail("Execution is not a live registered process");
         return this.service.evaluationProcess(
           a.evaluation_id,
           a.pid,
-          a.process_start,
+          a.process_start_identity,
         );
       case "finish_evaluation":
         this.authorized(
@@ -1230,8 +1252,8 @@ export class Supervisor {
       if (
         runtime.guard_pid &&
         (await researchOwnerState({
-          process_id: runtime.guard_pid,
-          process_start_identity: runtime.guard_start ?? null,
+          supervisor_pid: runtime.guard_pid,
+          supervisor_start_identity: runtime.guard_start_identity ?? null,
         })) !== "stopped"
       )
         return;
@@ -1321,13 +1343,13 @@ export class Supervisor {
     ) {
       this.store.mutate(this.researchId, "researcher_refreshed", (m) => {
         const key = researcherContextKey(this.researchId);
-        const context = this.store.setting<ResearcherContext>(key);
+        const context = this.store.metadata<ResearcherContext>(key);
         if (context?.kind === "refresh") {
           if (!m.research.researcher_session)
             throw new Error(
               "Refresh requires the final Researcher session reference.",
             );
-          this.store.setSetting(key, {
+          this.store.setMetadata(key, {
             ...context,
             source: m.research.researcher_session,
           });
@@ -1468,13 +1490,13 @@ export class Supervisor {
     const claimProject = await projectClaim(this.store, this.researchId);
     const observed = this.service.research();
     let occupied = false;
-    if (observed.process_id) {
-      const actual = await processIdentity(observed.process_id);
-      if (actual !== null && observed.process_start_identity !== null)
-        occupied = actual === observed.process_start_identity;
+    if (observed.supervisor_pid) {
+      const actual = await processIdentity(observed.supervisor_pid);
+      if (actual !== null && observed.supervisor_start_identity !== null)
+        occupied = actual === observed.supervisor_start_identity;
       else {
         try {
-          process.kill(observed.process_id, 0);
+          process.kill(observed.supervisor_pid, 0);
           occupied = true;
         } catch (error) {
           occupied = (error as NodeJS.ErrnoException).code !== "ESRCH";
@@ -1483,9 +1505,10 @@ export class Supervisor {
     }
     this.store.mutate(this.researchId, "supervisor_started", (m) => {
       if (
-        m.research.process_id !== observed.process_id ||
-        m.research.process_start_identity !== observed.process_start_identity ||
-        m.research.instance_id !== observed.instance_id
+        m.research.supervisor_pid !== observed.supervisor_pid ||
+        m.research.supervisor_start_identity !==
+          observed.supervisor_start_identity ||
+        m.research.supervisor_instance_id !== observed.supervisor_instance_id
       )
         fail(
           "Another Supervisor claimed this research; run /evoresearch start again",
@@ -1497,13 +1520,13 @@ export class Supervisor {
       if (m.research.status === "stopped")
         m.research.status =
           m.research.pause_reason === null ? "running" : "paused";
-      this.store.setSetting(supervisorRunKey(this.researchId, instance), {
+      this.store.setMetadata(supervisorRunKey(this.researchId, instance), {
         started_at: new Date().toISOString(),
       } satisfies SupervisorRun);
-      m.research.instance_id = instance;
-      m.research.process_id = process.pid;
-      m.research.process_start_identity = identity;
-      m.research.api_address = null;
+      m.research.supervisor_instance_id = instance;
+      m.research.supervisor_pid = process.pid;
+      m.research.supervisor_start_identity = identity;
+      m.research.supervisor_url = null;
       m.research.last_error = null;
       return {};
     });
@@ -1512,8 +1535,6 @@ export class Supervisor {
       this.guard = this.options.shellGuard;
       this.requireOpen();
       await this.service.reconcileExecutions();
-      this.requireOpen();
-      await this.service.captureLogs(true);
       this.requireOpen();
       server = await startServer(this.store, this.service, {
         ip: "127.0.0.1",
@@ -1530,11 +1551,11 @@ export class Supervisor {
       });
       this.requireOpen();
       this.store.mutate(this.researchId, "supervisor_listening", (m) => {
-        m.research.api_address = server!.address;
+        m.research.supervisor_url = server!.address;
         return {};
       });
       // Recovery waits for the previous role processes to exit.
-      // Preserve old requests for inspection, but never execute their commands
+      // Preserve old RPC requests for inspection, but never execute their commands
       // after recovery. Existing admitted executions are reconciled separately.
       for (const item of this.store.pending(this.researchId, "supervisor")) {
         if (item.method === "begin_evaluation")
@@ -1546,8 +1567,7 @@ export class Supervisor {
           );
       }
       this.options.onReady?.();
-      let lastSchedule = 0,
-        lastLogs = 0;
+      let lastSchedule = 0;
       while (!this.closing) {
         this.pump();
         this.service.checkDeadline();
@@ -1566,16 +1586,12 @@ export class Supervisor {
             "supervisor",
           ).reconcile();
         }
-        if (Date.now() - lastLogs > 1000) {
-          lastLogs = Date.now();
-          await this.service.captureLogs();
-        }
         await sleep(75);
       }
     } catch (error) {
       if (!this.closing)
         this.store.mutate(this.researchId, "supervisor_error", (m) => {
-          if (m.research.instance_id === instance)
+          if (m.research.supervisor_instance_id === instance)
             m.research.last_error = researchError("supervisor", "run", error);
           return {};
         });
@@ -1583,7 +1599,7 @@ export class Supervisor {
     } finally {
       this.stop();
       try {
-        // Abort requests together, but keep accepting their final records while
+        // Abort roles together, but keep accepting their final records while
         // they drain. No dispatch or evaluation is admitted during this window.
         while (
           (this.roles.size ||
@@ -1610,15 +1626,15 @@ export class Supervisor {
             this.researchId,
             "supervisor_shutdown_failed",
             (m) => {
-              if (m.research.instance_id !== instance) return;
+              if (m.research.supervisor_instance_id !== instance) return;
               m.research.last_error = researchError(
                 "supervisor",
                 "shutdown",
                 error,
               );
-              m.research.api_address = null;
-              m.research.process_id = null;
-              m.research.process_start_identity = null;
+              m.research.supervisor_url = null;
+              m.research.supervisor_pid = null;
+              m.research.supervisor_start_identity = null;
             },
           );
           throw error;

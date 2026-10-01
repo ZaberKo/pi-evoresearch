@@ -28,15 +28,6 @@ it("restores total tokens across Researcher refresh sessions without counting ex
       m.research.researcher_session = reference(manager);
     });
   }
-  f.store.mutate(f.service.researchId, "evaluation_changed", (m) => {
-    f.store.recordExecutionLogBoundary(
-      f.service.researchId,
-      "eval",
-      m.research.state_version + 1,
-      join(f.root, "execution.log"),
-      0,
-    );
-  });
   const read = async (suffix = "") =>
     (
       await fetch(f.server.address + "/api/snapshot" + suffix, {

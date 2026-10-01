@@ -14,11 +14,12 @@ async function fixture() {
     token: f.store.issueToken(f.s.research_id, "researcher"),
     nonce: "current-researcher",
   };
-  f.store.setSetting(`runtime:${f.s.research_id}:researcher`, {
+  f.store.setMetadata(`runtime:${f.s.research_id}:researcher`, {
     ...actor,
     pid: process.pid,
-    start: null,
+    start_identity: null,
     launched_at: Date.now(),
+    exited_at: null,
   } satisfies Runtime);
   let sequence = 0;
   const report = (status: string, nonce = actor.nonce) =>

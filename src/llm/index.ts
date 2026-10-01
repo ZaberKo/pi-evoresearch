@@ -1,5 +1,5 @@
 import { and, count, eq, inArray } from "drizzle-orm";
-import { requests } from "../store/schema.js";
+import { llmRequests } from "../store/schema.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   createAssistantMessageEventStream,
@@ -14,6 +14,7 @@ import {
 import { Store } from "../store/index.js";
 import { id, sleep, errorMessage, scheduleTimeout } from "../util.js";
 import { processIdentity } from "../process/identity.js";
+import { inspectProcess } from "../process/state.js";
 type StreamMethod = "stream" | "streamSimple" | "fetchDeferred";
 const nested = new AsyncLocalStorage<{
   provider: Provider;
@@ -41,14 +42,14 @@ export class LLMScheduler {
     const start = await processIdentity(process.pid);
     if (!start) throw new Error("Cannot verify request owner");
     this.store.orm
-      .insert(requests)
+      .insert(llmRequests)
       .values({
         id: requestId,
         research_id: this.researchId,
         owner_pid: process.pid,
-        owner_start: start,
+        owner_start_identity: start,
         source: this.source,
-        state: "queued",
+        status: "queued",
         created_at: Date.now(),
       })
       .run();
@@ -60,11 +61,11 @@ export class LLMScheduler {
           const research = this.store.getResearch(this.researchId);
           const active = this.store.orm
             .select({ n: count() })
-            .from(requests)
+            .from(llmRequests)
             .where(
               and(
-                eq(requests.research_id, this.researchId),
-                eq(requests.state, "active"),
+                eq(llmRequests.research_id, this.researchId),
+                eq(llmRequests.status, "active"),
               ),
             )
             .get()!.n;
@@ -72,25 +73,25 @@ export class LLMScheduler {
             return false;
           const rows = this.store.orm
             .select({
-              id: requests.id,
-              source: requests.source,
-              created_at: requests.created_at,
+              id: llmRequests.id,
+              source: llmRequests.source,
+              created_at: llmRequests.created_at,
             })
-            .from(requests)
+            .from(llmRequests)
             .where(
               and(
-                eq(requests.research_id, this.researchId),
-                eq(requests.state, "queued"),
+                eq(llmRequests.research_id, this.researchId),
+                eq(llmRequests.status, "queued"),
               ),
             )
-            .orderBy(requests.created_at, requests.id)
+            .orderBy(llmRequests.created_at, llmRequests.id)
             .all();
           const lastServed = new Map<string, number>();
           for (const row of rows)
             if (!lastServed.has(row.source))
               lastServed.set(
                 row.source,
-                this.store.setting<number>(
+                this.store.metadata<number>(
                   "llm_last_source/" + this.researchId + "/" + row.source,
                 ) ?? 0,
               );
@@ -102,21 +103,24 @@ export class LLMScheduler {
           );
           if (eligible[0]?.id !== requestId) return false;
           this.store.orm
-            .update(requests)
-            .set({ state: "active", started_at: Date.now() })
+            .update(llmRequests)
+            .set({ status: "active" })
             .where(
-              and(eq(requests.id, requestId), eq(requests.state, "queued")),
+              and(
+                eq(llmRequests.id, requestId),
+                eq(llmRequests.status, "queued"),
+              ),
             )
             .run();
           const sequence =
-            (this.store.setting<number>(
+            (this.store.metadata<number>(
               "llm_schedule_sequence/" + this.researchId,
             ) ?? 0) + 1;
-          this.store.setSetting(
+          this.store.setMetadata(
             "llm_schedule_sequence/" + this.researchId,
             sequence,
           );
-          this.store.setSetting(
+          this.store.setMetadata(
             "llm_last_source/" + this.researchId + "/" + this.source,
             sequence,
           );
@@ -127,9 +131,13 @@ export class LLMScheduler {
     } catch (e) {
       if (!this.store.closed)
         this.store.orm
-          .update(requests)
-          .set({ state: "cancelled", ended_at: Date.now() })
-          .where(and(eq(requests.id, requestId), eq(requests.state, "queued")))
+          .delete(llmRequests)
+          .where(
+            and(
+              eq(llmRequests.id, requestId),
+              eq(llmRequests.status, "queued"),
+            ),
+          )
           .run();
       throw e;
     }
@@ -139,34 +147,12 @@ export class LLMScheduler {
       released = true;
       // Bounded owner shutdown may dispose this connection before a provider
       // which ignored cancellation finally returns. Its research shutdown already
-      // records interrupted slots. Never write through a closed connection.
+      // removes interrupted slots. Never write through a closed connection.
       if (this.store.closed) return;
-      try {
-        this.store.orm
-          .update(requests)
-          .set({ state: "done", ended_at: Date.now() })
-          .where(and(eq(requests.id, requestId), eq(requests.state, "active")))
-          .run();
-      } catch (error) {
-        // Preserve the error, but relinquish capacity if cancellation can still
-        // be recorded. A failed role must not permanently occupy a live host slot.
-        try {
-          this.store.orm
-            .update(requests)
-            .set({ state: "cancelled", ended_at: Date.now() })
-            .where(
-              and(eq(requests.id, requestId), eq(requests.state, "active")),
-            )
-            .run();
-        } catch (cancelError) {
-          throw new Error(
-            errorMessage(error) +
-              "; cancellation also failed: " +
-              errorMessage(cancelError),
-          );
-        }
-        throw error;
-      }
+      this.store.orm
+        .delete(llmRequests)
+        .where(eq(llmRequests.id, requestId))
+        .run();
     };
   }
   providerGate = (provider: Provider): Provider => {
@@ -334,37 +320,31 @@ export class LLMScheduler {
   async reconcile(): Promise<void> {
     const owners = this.store.orm
       .selectDistinct({
-        owner_pid: requests.owner_pid,
-        owner_start: requests.owner_start,
+        owner_pid: llmRequests.owner_pid,
+        owner_start_identity: llmRequests.owner_start_identity,
       })
-      .from(requests)
+      .from(llmRequests)
       .where(
         and(
-          eq(requests.research_id, this.researchId),
-          inArray(requests.state, ["active", "queued"]),
+          eq(llmRequests.research_id, this.researchId),
+          inArray(llmRequests.status, ["active", "queued"]),
         ),
       )
       .all();
     for (const owner of owners) {
-      const actual = await processIdentity(owner.owner_pid);
-      if (actual === owner.owner_start) continue;
-      if (actual === null) {
-        try {
-          process.kill(owner.owner_pid, 0);
-          continue;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ESRCH") continue;
-        }
-      }
+      if (
+        (await inspectProcess(owner.owner_pid, owner.owner_start_identity)) !==
+        "exited"
+      )
+        continue;
       this.store.orm
-        .update(requests)
-        .set({ state: "cancelled", ended_at: Date.now() })
+        .delete(llmRequests)
         .where(
           and(
-            eq(requests.research_id, this.researchId),
-            eq(requests.owner_pid, owner.owner_pid),
-            eq(requests.owner_start, owner.owner_start),
-            inArray(requests.state, ["active", "queued"]),
+            eq(llmRequests.research_id, this.researchId),
+            eq(llmRequests.owner_pid, owner.owner_pid),
+            eq(llmRequests.owner_start_identity, owner.owner_start_identity),
+            inArray(llmRequests.status, ["active", "queued"]),
           ),
         )
         .run();

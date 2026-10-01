@@ -112,6 +112,7 @@ export function App() {
             )}
             {page === "population" && (
               <PopulationPage
+                historical={historical}
                 selectedMetrics={populationMetrics}
                 onMetricsChange={setPopulationMetrics}
                 snapshot={snapshot}

@@ -74,10 +74,10 @@ function fixture(
     researcher_session: null,
     researcher_status: "idle",
     limits,
-    api_address: null,
-    instance_id: "instance",
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: "instance",
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
   };
   store.createResearch(research);
@@ -103,6 +103,7 @@ function fixture(
     research_id: "research",
     output_directory: outputDirectory,
     log_path: join(outputDirectory, "execution.log"),
+
     status: "starting",
   } as Evaluation;
   const methods: string[] = [],
@@ -369,7 +370,7 @@ describe("formal-experiment executor", () => {
     expect(
       store.db
         .prepare(
-          "SELECT COUNT(*) AS n FROM mailbox WHERE method='begin_evaluation'",
+          "SELECT COUNT(*) AS n FROM rpc_calls WHERE method='begin_evaluation'",
         )
         .get(),
     ).toEqual({ n: 1 });
@@ -571,7 +572,7 @@ describe("formal-experiment executor", () => {
       "finish_evaluation",
     ]);
     expect(
-      store.db.prepare("SELECT COUNT(*) AS n FROM requests").get(),
+      store.db.prepare("SELECT COUNT(*) AS n FROM llm_requests").get(),
     ).toEqual({ n: 0 });
   });
   it("reports rejected metrics after OS success without submitting a second completion", async () => {
@@ -587,7 +588,7 @@ describe("formal-experiment executor", () => {
     ).rejects.toThrow("code 0, but the framework rejected");
     expect(text).toContain("metrics.json is missing");
     const rows = store.db
-      .prepare("SELECT args FROM mailbox WHERE method='finish_evaluation'")
+      .prepare("SELECT args FROM rpc_calls WHERE method='finish_evaluation'")
       .all() as { args: string }[];
     expect(rows).toHaveLength(1);
     expect(JSON.parse(rows[0]!.args).exit_code).toBe(0);
@@ -629,7 +630,7 @@ describe("formal-experiment executor", () => {
     await expect(promise).rejects.toThrow("aborted");
     expect(
       store.db
-        .prepare("SELECT args FROM mailbox WHERE method='finish_evaluation'")
+        .prepare("SELECT args FROM rpc_calls WHERE method='finish_evaluation'")
         .all().length,
     ).toBeGreaterThan(0);
   });
@@ -642,7 +643,7 @@ describe("formal-experiment executor", () => {
     ).rejects.toThrow();
     expect(existsSync(join(root, "forbidden-start"))).toBe(false);
     const rows = store.db
-      .prepare("SELECT args FROM mailbox WHERE method='finish_evaluation'")
+      .prepare("SELECT args FROM rpc_calls WHERE method='finish_evaluation'")
       .all() as { args: string }[];
     expect(rows).toHaveLength(1);
     expect(JSON.parse(rows[0]!.args).proof).toEqual({ never_started: true });
@@ -658,7 +659,7 @@ describe("formal-experiment executor", () => {
       }),
     ).rejects.toThrow("aborted");
     const rows = store.db
-      .prepare("SELECT method,args FROM mailbox ORDER BY created_at")
+      .prepare("SELECT method,args FROM rpc_calls ORDER BY created_at")
       .all() as { method: string; args: string }[];
     expect(rows.map((row) => row.method)).toEqual([
       "begin_evaluation",
@@ -673,7 +674,7 @@ describe("formal-experiment executor", () => {
     ).rejects.toThrow("timeout:0.05");
     expect(methods).toEqual([]);
     expect(
-      store.db.prepare("SELECT COUNT(*) AS n FROM requests").get(),
+      store.db.prepare("SELECT COUNT(*) AS n FROM llm_requests").get(),
     ).toEqual({ n: 0 });
   });
 

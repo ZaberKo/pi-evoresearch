@@ -1,5 +1,11 @@
 import { expect, it } from "vitest";
-import { writeFileSync, appendFileSync, mkdirSync, existsSync } from "node:fs";
+import {
+  writeFileSync,
+  rmSync,
+  appendFileSync,
+  mkdirSync,
+  existsSync,
+} from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { httpFixture as fixture } from "../support/http-server.js";
@@ -34,7 +40,7 @@ function artifactWorker(
     session: null,
     researcher_session_snapshot: null,
     last_error: null,
-    runner_token: "private",
+
     ...overrides,
   };
 }
@@ -128,7 +134,7 @@ it("reads submitted report and result from their recorded commit instead of late
   expect(JSON.parse(await read("result", recorded))).toEqual(result);
 });
 
-it("returns the tail of a large recorded execution log without partial lines or later bytes", async () => {
+it("returns the tail of a large recorded execution log without a partial first line", async () => {
   const f = await fixture();
   const worker = artifactWorker(f, { status: "evaluating", finished_at: null });
   const path = join(f.root, "execution.log");
@@ -144,26 +150,19 @@ it("returns the tail of a large recorded execution log without partial lines or 
     command: "evaluate",
     status: "succeeded",
     created_at: 1,
-    ended_at: 2,
+    finished_at: 2,
     pid: null,
-    process_start: null,
+    process_start_identity: null,
     exit_code: 0,
     metrics: null,
     log_path: path,
+
     error: null,
   };
   f.store.mutate(f.service.researchId, "execution", (m) => {
     f.store.saveWorker(m, worker);
     f.store.saveEvaluation(m, evaluation);
-    f.store.recordExecutionLogBoundary(
-      f.service.researchId,
-      evaluation.evaluation_id,
-      m.research.state_version + 1,
-      path,
-      Buffer.byteLength(recorded),
-    );
   });
-  appendFileSync(path, "Future unrecorded output\n");
   expect(
     await readArtifact(f.store, f.service.researchId, {
       workerId: worker.worker_id,
@@ -200,18 +199,12 @@ it("selects an old execution log without exposing another Worker or a future run
       worker_id,
       run_number,
       log_path: path,
+
       status: "succeeded",
       created_at: run_number,
     } as import("../../src/protocol/index.js").Evaluation;
     store.mutate(service.researchId, "evaluation_changed", (m) => {
       store.saveEvaluation(m, evaluation);
-      store.recordExecutionLogBoundary(
-        service.researchId,
-        evaluation_id,
-        m.research.state_version + 1,
-        path,
-        Buffer.byteLength(text),
-      );
     });
     return service.research().state_version;
   };
@@ -221,7 +214,6 @@ it("selects an old execution log without exposing another Worker or a future run
     store.saveWorker(m, { ...worker, worker_id: "worker-b" }),
   );
   add("foreign", "worker-b", 1, "ANOTHER WORKER");
-  appendFileSync(join(root, "first.log"), " FUTURE APPEND");
   const read = async (query: string) =>
     fetch(server.address + "/api/artifact?worker=worker-a&kind=log&" + query, {
       headers,
@@ -235,10 +227,7 @@ it("selects an old execution log without exposing another Worker or a future run
   expect((await read("evaluation_id=second&as_of=" + first)).status).toBe(404);
   expect((await read("evaluation_id=foreign")).status).toBe(404);
   expect((await read("evaluation_id=missing")).status).toBe(404);
-  writeFileSync(join(root, "first.log"), "CUT");
-  const truncated = await read("evaluation_id=first&as_of=" + second);
-  expect(truncated.status).toBe(400);
-  expect(await truncated.json()).toMatchObject({
-    error: "Recorded execution log has been truncated",
-  });
+  // No stored byte watermark: missing evidence is reported, not reconstructed.
+  rmSync(join(root, "first.log"));
+  expect((await read("evaluation_id=first&as_of=" + second)).status).toBe(404);
 });

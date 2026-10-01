@@ -78,10 +78,10 @@ export async function startFixture(options: { devOrigins: string[] }) {
     researcher_session: null,
     researcher_status: "idle",
     limits,
-    api_address: null,
-    instance_id: id(),
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: id(),
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
   };
   store.createResearch(research);
@@ -145,7 +145,6 @@ export async function startFixture(options: { devOrigins: string[] }) {
       session: null,
       researcher_session_snapshot: null,
       last_error: null,
-      runner_token: "fixture-only",
     };
     store.mutate(researchId, "worker_changed", (m) => {
       m.research.worker_launches++;
@@ -167,7 +166,7 @@ export async function startFixture(options: { devOrigins: string[] }) {
     },
   );
   store.mutate(researchId, "demo_ready", (m) => {
-    m.research.api_address = server.address;
+    m.research.supervisor_url = server.address;
     return {};
   });
   const token = server.browserToken!;

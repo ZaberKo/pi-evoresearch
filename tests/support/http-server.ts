@@ -63,10 +63,10 @@ export async function httpFixture(
     researcher_session: null,
     researcher_status: "idle",
     limits,
-    api_address: null,
-    instance_id: "instance",
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: "instance",
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
   };
   store.createResearch(research);

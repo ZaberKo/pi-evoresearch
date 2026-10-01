@@ -80,13 +80,13 @@ async function peer(store: Store, researchId: string) {
 it("keeps ownership across extension reload and releases it explicitly", async () => {
   const { store, researchId } = await fixture();
   expect(await claimAttachment(store, researchId)).toBe(true);
-  const recorded = store.setting(attachmentKey(researchId));
+  const recorded = store.metadata(attachmentKey(researchId));
   vi.resetModules();
   const reloaded = await import("../../src/attachment.js");
   expect(await reloaded.claimAttachment(store, researchId)).toBe(false);
-  expect(store.setting(attachmentKey(researchId))).toEqual(recorded);
+  expect(store.metadata(attachmentKey(researchId))).toEqual(recorded);
   await reloaded.releaseAttachment(store, researchId);
-  expect(store.setting(attachmentKey(researchId))).toBeUndefined();
+  expect(store.metadata(attachmentKey(researchId))).toBeUndefined();
 });
 
 it("allows one claimant, hands over after detach, and reclaims a killed Pi", async () => {
@@ -106,9 +106,9 @@ it("allows one claimant, hands over after detach, and reclaims a killed Pi", asy
   await expect(claimAttachment(store, researchId)).rejects.toThrow(
     "another Pi",
   );
-  const previous = store.setting(attachmentKey(researchId));
+  const previous = store.metadata(attachmentKey(researchId));
   await releaseAttachment(store, researchId);
-  expect(store.setting(attachmentKey(researchId))).toEqual(previous);
+  expect(store.metadata(attachmentKey(researchId))).toEqual(previous);
   await winner.send("release");
   expect((await next.send("claim")).acquired).toBe(true);
   const oldToken = store.issueToken(researchId, "admin");
@@ -124,23 +124,23 @@ it("distinguishes PID reuse and refuses to steal an owner whose identity is unkn
   const { store, researchId } = await fixture();
   const start = await processIdentity(process.pid);
   if (start !== null) {
-    store.setSetting(attachmentKey(researchId), {
+    store.setMetadata(attachmentKey(researchId), {
       pid: process.pid,
-      start: "previous-start",
+      start_identity: "previous-start",
       nonce: "stale-owner",
     });
     expect(await claimAttachment(store, researchId)).toBe(true);
     await releaseAttachment(store, researchId);
   }
-  store.setSetting(attachmentKey(researchId), {
+  store.setMetadata(attachmentKey(researchId), {
     pid: process.pid,
-    start: null,
+    start_identity: null,
     nonce: "unknown-owner",
   });
   await expect(claimAttachment(store, researchId)).rejects.toThrow(
     "another Pi",
   );
-  expect(store.setting(attachmentKey(researchId))).toMatchObject({
+  expect(store.metadata(attachmentKey(researchId))).toMatchObject({
     nonce: "unknown-owner",
   });
 });

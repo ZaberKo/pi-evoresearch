@@ -8,10 +8,12 @@ import { Artifact } from "./Artifact";
 function RunCard({
   run,
   seq,
+  historical,
   selected,
 }: {
   run: Evaluation;
   seq: number;
+  historical: boolean;
   selected: boolean;
 }) {
   const [logOpen, setLogOpen] = useState(false);
@@ -57,7 +59,11 @@ function RunCard({
           <Artifact
             workerId={run.worker_id}
             kind="log"
-            seq={seq}
+            seq={historical ? seq : undefined}
+            refresh={
+              !historical &&
+              ["starting", "running", "unknown"].includes(run.status)
+            }
             evaluationId={run.evaluation_id}
           />
         )}
@@ -70,10 +76,12 @@ export function RunList({
   runs,
   selectedRuns,
   seq,
+  historical,
 }: {
   runs: Evaluation[];
   selectedRuns: number[];
   seq: number;
+  historical: boolean;
 }) {
   if (!runs.length)
     return <EmptyState compact title="No execution at this point." />;
@@ -86,6 +94,7 @@ export function RunList({
             key={run.evaluation_id}
             run={run}
             seq={seq}
+            historical={historical}
             selected={selectedRuns.includes(run.run_number)}
           />
         ))}

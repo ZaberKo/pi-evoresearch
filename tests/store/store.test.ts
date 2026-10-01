@@ -60,10 +60,10 @@ function research(
     researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "idle",
-    api_address: null,
-    instance_id: null,
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: null,
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
@@ -115,7 +115,6 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     session: null,
     researcher_session_snapshot: null,
     last_error: null,
-    runner_token: "test",
   };
 }
 function database(root: string) {
@@ -338,27 +337,11 @@ describe("SQLite transactions and history", () => {
       expect(db.snapshot(s.research_id).workers).toHaveLength(1);
     },
   );
-  it("does not include later events in historical results or overwrite execution log boundaries", async () => {
+  it("does not include later events in historical results", async () => {
     const root = await directory(),
       db = database(root),
       s = research(root);
     db.createResearch(s);
-    db.recordExecutionLogBoundary(
-      s.research_id,
-      "evaluation",
-      1,
-      "/native/execution.log",
-      30,
-    );
-    expect(() =>
-      db.recordExecutionLogBoundary(
-        s.research_id,
-        "evaluation",
-        1,
-        "/native/execution.log",
-        60,
-      ),
-    ).toThrow("immutable");
     db.mutate(s.research_id, "accepted", (m) => db.saveWorker(m, worker(s)));
     const history = db.snapshot(s.research_id, 1);
     expect(history.workers).toEqual([]);
@@ -368,9 +351,6 @@ describe("SQLite transactions and history", () => {
       db.snapshot(s.research_id, db.getResearch(s.research_id).state_version)
         .llm.active,
     ).toBeNull();
-    expect(db.executionLogBoundary(s.research_id, "evaluation", 1)?.bytes).toBe(
-      30,
-    );
   });
   it("reads current entities without replay and preserves their order when the sequence becomes historical", async () => {
     const root = await directory(),
@@ -453,53 +433,6 @@ describe("SQLite transactions and history", () => {
         "same",
       ),
     ).toBe("same");
-  });
-});
-
-describe("transaction-bound execution log boundaries", () => {
-  it("binds an execution log read boundary to the event being committed", async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    db.createResearch(s);
-    const result = db.mutate(s.research_id, "session_updated", (m) => {
-      db.recordExecutionLogBoundary(
-        s.research_id,
-        "evaluation",
-        m.research.state_version + 1,
-        "/execution.log",
-        120,
-      );
-      return {};
-    });
-    expect(
-      db.executionLogBoundary(s.research_id, "evaluation", result.seq),
-    ).toEqual({ path: "/execution.log", bytes: 120 });
-    expect(() =>
-      db.recordExecutionLogBoundary(
-        s.research_id,
-        "evaluation",
-        result.seq + 1,
-        "/execution.log",
-        180,
-      ),
-    ).toThrow("Invalid execution log boundary");
-    expect(() =>
-      db.mutate(s.research_id, "failed_update", (m) => {
-        db.recordExecutionLogBoundary(
-          s.research_id,
-          "evaluation",
-          m.research.state_version + 1,
-          "/execution.log",
-          180,
-        );
-        throw new Error("rollback");
-      }),
-    ).toThrow("rollback");
-    expect(
-      db.executionLogBoundary(s.research_id, "evaluation", result.seq + 1)
-        ?.bytes,
-    ).toBe(120);
   });
 });
 
@@ -609,7 +542,91 @@ it("rejects incompatible event data without trying to migrate it", async () => {
       "UPDATE events SET effects=json_remove(effects,'$.research.changes')",
     )
     .run();
-  const path = db.path;
-  db.close();
-  expect(() => new Store(path)).toThrow("Unsupported event data format");
+  // Earlier databases have no data-format version, as well as older effects.
+  db.db.pragma("user_version=0");
+  const before = db.db.prepare("SELECT * FROM events").all();
+  expect(() => new Store(db.path)).toThrow("Unsupported SQLite data format");
+  expect(db.db.prepare("SELECT * FROM events").all()).toEqual(before);
+  expect(db.db.pragma("user_version", { simple: true })).toBe(0);
+});
+
+it("does not record no-op mutations but preserves their command receipts", async () => {
+  const root = await directory(),
+    db = database(root),
+    s = research(root),
+    w = worker(s);
+  db.createResearch(s);
+  db.mutate(s.research_id, "worker_created", (m) => db.saveWorker(m, w));
+  const seq = db.getResearch(s.research_id).state_version;
+  const action = vi.fn((m: import("../../src/store/index.js").Mutation) => {
+    db.saveWorker(m, db.worker(s.research_id, w.worker_id));
+    return { accepted: true };
+  });
+  const receipt = db.mutate(
+    s.research_id,
+    "unchanged",
+    action,
+    "request",
+    "args",
+  );
+  expect(receipt.seq).toBe(seq);
+  expect(db.events(s.research_id, 0).length).toBe(seq);
+  db.mutate(s.research_id, "changed", (m) => {
+    m.research.researcher_status = "running";
+  });
+  expect(
+    db.mutate(s.research_id, "unchanged", action, "request", "args"),
+  ).toEqual({ ...receipt, duplicate: true });
+  expect(action).toHaveBeenCalledTimes(1);
+  expect(() =>
+    db.mutate(s.research_id, "unchanged", action, "request", "different"),
+  ).toThrow("different arguments");
+});
+
+it("derives historical versions from event sequences without copying version patches", async () => {
+  const root = await directory(),
+    db = database(root),
+    s = research(root),
+    w = worker(s);
+  db.createResearch(s);
+  const created = db.mutate(s.research_id, "worker_created", (m) =>
+    db.saveWorker(m, w),
+  );
+  const expected = db.snapshot(s.research_id, created.seq);
+  db.mutate(s.research_id, "worker_running", (m) =>
+    db.saveWorker(m, { ...w, status: "running" }),
+  );
+  const events = db.events(s.research_id, 0);
+  expect(JSON.stringify(events)).not.toContain('"state_version"');
+  expect(events[1]!.effects.research).toBeUndefined();
+  const history = db.snapshot(s.research_id, created.seq);
+  expect(history).toEqual(expected);
+  history.workers[0]!.assignment.content = "consumer edit";
+  history.research.config.effective.llm.max_concurrent_requests = 999;
+  expect(db.snapshot(s.research_id, created.seq)).toEqual(expected);
+  expect(db.worker(s.research_id, w.worker_id).assignment.content).toBe(
+    w.assignment.content,
+  );
+});
+
+it("rejects incomplete event history instead of showing a partially rebuilt snapshot", async () => {
+  const root = await directory(),
+    db = database(root),
+    s = research(root);
+  db.createResearch(s);
+  db.mutate(s.research_id, "running", (m) => {
+    m.research.researcher_status = "running";
+  });
+  db.mutate(s.research_id, "idle", (m) => {
+    m.research.researcher_status = "idle";
+  });
+  db.mutate(s.research_id, "running", (m) => {
+    m.research.researcher_status = "running";
+  });
+  db.db
+    .prepare("DELETE FROM events WHERE research_id=? AND seq=2")
+    .run(s.research_id);
+  expect(() => db.snapshot(s.research_id, 3)).toThrow(
+    "Incomplete research event history",
+  );
 });

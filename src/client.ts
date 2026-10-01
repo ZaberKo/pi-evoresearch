@@ -94,9 +94,12 @@ export async function checkProject(repo: string) {
       if (identity !== common) continue;
       await reconcileStoppedResearch(store, record.research_id);
       const research = store.getResearch(record.research_id);
-      const run = research.instance_id
-        ? store.setting<SupervisorRun>(
-            supervisorRunKey(research.research_id, research.instance_id),
+      const run = research.supervisor_instance_id
+        ? store.metadata<SupervisorRun>(
+            supervisorRunKey(
+              research.research_id,
+              research.supervisor_instance_id,
+            ),
           )
         : undefined;
       records.push({
@@ -149,37 +152,37 @@ async function connectionFor(
 ): Promise<Connection> {
   const research = store.getResearch(researchId);
   if (
-    !research.api_address ||
+    !research.supervisor_url ||
     (await researchOwnerState(research)) === "stopped"
   )
     fail("The research Supervisor is not running");
-  localAddress(research.api_address);
-  const response = await fetch(research.api_address + "/api/meta", {
+  localAddress(research.supervisor_url);
+  const response = await fetch(research.supervisor_url + "/api/meta", {
     signal: AbortSignal.timeout(1500),
     redirect: "error",
   });
   const meta = (await response.json()) as {
     research_id: string;
-    instance_id: string;
+    supervisor_instance_id: string;
   };
   if (
     !response.ok ||
     meta.research_id !== researchId ||
-    meta.instance_id !== research.instance_id
+    meta.supervisor_instance_id !== research.supervisor_instance_id
   )
     fail(
       "Research manager did not become ready; inspect the persisted research error",
     );
   return {
     research,
-    address: research.api_address,
+    address: research.supervisor_url,
     // The Supervisor may stop/restart while the readiness request is in flight.
     // Check and issue together so shutdown cannot revoke tokens before this insert.
     token: store.immediate(() => {
       const current = store.getResearch(researchId);
       if (
-        current.instance_id !== research.instance_id ||
-        current.api_address !== research.api_address ||
+        current.supervisor_instance_id !== research.supervisor_instance_id ||
+        current.supervisor_url !== research.supervisor_url ||
         current.status === "stopped"
       )
         fail(
@@ -284,10 +287,10 @@ export async function startResearch(
       researcher_session: null,
       researcher_status: "starting",
       limits: task.limits,
-      api_address: null,
-      instance_id: null,
-      process_id: null,
-      process_start_identity: null,
+      supervisor_url: null,
+      supervisor_instance_id: null,
+      supervisor_pid: null,
+      supervisor_start_identity: null,
       last_error: null,
     };
     try {
@@ -358,7 +361,10 @@ export async function stopResearch(
   const researchId = connection.research.research_id;
   try {
     const owner = store.getResearch(researchId);
-    if (owner.instance_id !== connection.research.instance_id)
+    if (
+      owner.supervisor_instance_id !==
+      connection.research.supervisor_instance_id
+    )
       fail("Research instance changed. Attach again before stopping it.");
     try {
       await command(connection, "stop");
@@ -378,7 +384,7 @@ export async function stopResearch(
       await sleep(100);
     }
     const current = store.getResearch(researchId);
-    if (current.instance_id !== owner.instance_id)
+    if (current.supervisor_instance_id !== owner.supervisor_instance_id)
       fail(
         "Another Supervisor started this research while it was stopping. Attach again to inspect it.",
       );

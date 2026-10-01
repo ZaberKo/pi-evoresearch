@@ -34,10 +34,11 @@ export async function openDashboard(
         const service = new ResearchService(store, researchId);
         const current = service.research();
         if (
-          current.instance_id !== connection.research.instance_id ||
+          current.supervisor_instance_id !==
+            connection.research.supervisor_instance_id ||
           (!connection.readOnly &&
             (isResearchStopped(current) ||
-              current.api_address !== connection.address ||
+              current.supervisor_url !== connection.address ||
               (await researchOwnerState(current)) === "stopped"))
         )
           throw new Error(

@@ -210,7 +210,7 @@ it.each(["new", "load", "cancel"])(
         {
           research: {
             ...fixture.research,
-            instance_id: "old",
+            supervisor_instance_id: "old",
             research_instructions: {
               ...fixture.research.research_instructions,
               file_path: "/tmp/research.md",

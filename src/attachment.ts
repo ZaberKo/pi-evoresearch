@@ -5,7 +5,7 @@ import { fail, id } from "./util.js";
 
 interface AttachmentOwner {
   pid: number;
-  start: string | null;
+  start_identity: string | null;
   nonce: string;
 }
 
@@ -19,7 +19,7 @@ const root = globalThis as typeof globalThis & {
 const owner = () =>
   (root[key] ??= processIdentity(process.pid).then((start) => ({
     pid: process.pid,
-    start,
+    start_identity: start,
     nonce: id(),
   })));
 export const attachmentKey = (researchId: string) =>
@@ -36,11 +36,11 @@ export async function claimAttachment(
   const self = await owner();
   const key = attachmentKey(researchId);
   for (;;) {
-    const previous = store.setting<AttachmentOwner>(key);
+    const previous = store.metadata<AttachmentOwner>(key);
     if (previous?.nonce === self.nonce) return false;
     if (
       previous &&
-      (await inspectProcess(previous.pid, previous.start)) !== "exited"
+      (await inspectProcess(previous.pid, previous.start_identity)) !== "exited"
     )
       fail(
         "This research is attached to another Pi. Detach there or exit that Pi before attaching here.",
@@ -48,10 +48,10 @@ export async function claimAttachment(
     const claimed = store.immediate(() => {
       // The liveness probe awaits I/O. Check again under the write lock so
       // simultaneous claimants cannot replace each other's ownership.
-      if (store.setting<AttachmentOwner>(key)?.nonce !== previous?.nonce)
+      if (store.metadata<AttachmentOwner>(key)?.nonce !== previous?.nonce)
         return false;
       if (previous) store.revokeResearchAdminTokens(researchId);
-      store.setSetting(key, self);
+      store.setMetadata(key, self);
       return true;
     });
     if (claimed) return true;
@@ -65,7 +65,7 @@ export async function releaseAttachment(
   const self = await owner();
   store.immediate(() => {
     const key = attachmentKey(researchId);
-    if (store.setting<AttachmentOwner>(key)?.nonce === self.nonce)
-      store.deleteSetting(key);
+    if (store.metadata<AttachmentOwner>(key)?.nonce === self.nonce)
+      store.deleteMetadata(key);
   });
 }

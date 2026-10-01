@@ -100,11 +100,15 @@ export async function runChild(payload: unknown): Promise<void> {
   process.on("message", receive);
   // Parent cancellation may arrive while the bootstrap imports this module.
   // The parent repeats it once our cancellation listener is installed.
-  send({ type: "role_ready", guard_pid: guard.pid!, guard_start: null });
   send({
     type: "role_ready",
     guard_pid: guard.pid!,
-    guard_start: await processIdentity(guard.pid!),
+    guard_start_identity: null,
+  });
+  send({
+    type: "role_ready",
+    guard_pid: guard.pid!,
+    guard_start_identity: await processIdentity(guard.pid!),
   });
   const reportStatus = () => {
     if (handle)

@@ -38,166 +38,186 @@ afterEach(() => {
     rmSync(root, { recursive: true, force: true });
 });
 
-it("persists the settled session after stop cancels ordinary runner RPCs", async () => {
-  const root = mkdtempSync(join(tmpdir(), "evo-final-session-"));
-  roots.push(root);
-  const agentDir = join(root, "agent");
-  mkdirSync(agentDir);
-  const store = new Store(join(agentDir, "evoresearch", "state.sqlite"));
-  const config = mergeConfig();
-  config.effective.roles.researcher = {
-    model: "faux/test",
-    thinkingLevel: "off",
-  };
-  const research: Research = {
-    ...researchFixtureDocuments({ repo: root }),
-    research_id: "abcdefghijkl",
-    directory: root,
-    created_at: Date.now(),
-    state_version: 0,
-    status: "running",
-    pause_reason: null,
-    worker_launches: 0,
-    researcher_refresh_count: 0,
-    researcher_session: null,
-    researcher_status: "idle",
-    api_address: null,
-    instance_id: null,
-    process_id: null,
-    process_start_identity: null,
-    last_error: null,
-    limits: {
-      max_concurrent_workers: null,
-      max_proposals: null,
-      max_walltime: null,
-      max_parallel_evaluations: null,
-      evaluation_timeout_seconds: null,
-    },
-    baseline: baselineFixture(root),
-    config,
-  };
-  store.createResearch(research);
-  const token = store.issueToken(research.research_id, "researcher");
-  store.setSetting("runtime:" + research.research_id + ":researcher", {
-    nonce: "runner-nonce",
-  });
-  const runtime = await ModelRuntime.create({
-    modelsPath: null,
-    authPath: join(agentDir, "auth.json"),
-    refreshOnCreate: false,
-  });
-  const fake = fauxProvider({
-    provider: "faux",
-    models: [{ id: "test", contextWindow: 64000, maxTokens: 2048 }],
-    tokensPerSecond: Infinity,
-  });
-  fake.setResponses([
-    fauxAssistantMessage(fauxToolCall("wait_for_stop", {}), {
-      stopReason: "toolUse",
-    }),
-  ]);
-  runtime.registerNativeProvider(fake.provider);
-  let toolStarted!: () => void;
-  const started = new Promise<void>((resolve) => {
-    toolStarted = resolve;
-  });
-  const originalCreate = sessions.createResearchSession;
-  vi.spyOn(sessions, "createResearchSession").mockImplementation((options) =>
-    originalCreate({
-      ...options,
-      additionalExtensionPaths: [subagentsPackagePath],
-      extensionFactories: [
-        ...(options.extensionFactories ?? []),
-        runtimeBridge,
-      ],
-      customTools: [
-        ...(options.customTools ?? []),
-        {
-          name: "wait_for_stop",
-          label: "Wait",
-          description: "Wait for stop",
-          parameters: Type.Object({}),
-          async execute(_id, _input, signal) {
-            await new Promise<void>((resolve) => {
-              signal!.addEventListener("abort", () => setTimeout(resolve, 20), {
-                once: true,
-              });
-              toolStarted();
-            });
-            return {
-              content: [
-                {
-                  type: "text" as const,
-                  text: "Tool stopped with recorded final output",
-                },
-              ],
-              details: {},
-            };
-          },
-        },
-      ],
-    }),
-  );
-  const saved: SessionRef[] = [];
-  const pump = setInterval(() => {
-    for (const item of store.pending(research.research_id, "supervisor")) {
-      const args = JSON.parse(item.args);
-      if (item.method === "session") saved.push(args.session);
-      store.finish(item.id, {});
-    }
-  }, 5);
-  const controller = new AbortController();
-  let handle: sessions.ResearchSession | undefined;
-  const role = runRole({
-    role: "researcher",
-    researchId: research.research_id,
-    dbPath: store.path,
-    token,
-    nonce: "runner-nonce",
-    modelRuntime: runtime,
-    agentDir,
-    signal: controller.signal,
-    onSession: (value) => {
-      if (value) handle = value;
-    },
-  });
-  // Cancellation can reject an in-flight ordinary RPC; its bounded final save
-  // must still reach the Supervisor once the native tool result has settled.
-  const outcome = role.catch(() => undefined);
-  try {
-    await Promise.race([
-      started,
-      role.then(() => {
-        throw new Error("Runner exited before the cancellation probe started.");
-      }),
-    ]);
-    controller.abort();
-    await outcome;
-    expect(saved.length).toBeGreaterThan(0);
-    expect(saved.at(-1)?.leaf_id).toBe(handle!.manager.getLeafId());
-    expect(saved.at(-1)?.branch_hash).toBe(
-      reference(handle!.manager).branch_hash,
-    );
-    expect(
-      recordedSessionDisplay(
-        handle!.manager.getEntries(),
-        saved.at(-1)?.leaf_id,
-      ),
-    ).toMatchObject({
+it.each(["stop", "model-error"])(
+  "persists the final native session after %s",
+  async (mode) => {
+    const root = mkdtempSync(join(tmpdir(), "evo-final-session-"));
+    roots.push(root);
+    const agentDir = join(root, "agent");
+    mkdirSync(agentDir);
+    const store = new Store(join(agentDir, "evoresearch", "state.sqlite"));
+    const config = mergeConfig();
+    config.effective.roles.researcher = {
       model: "faux/test",
-      thinking_level: "off",
-      context_usage: { contextWindow: 64000 },
+      thinkingLevel: "off",
+    };
+    const research: Research = {
+      ...researchFixtureDocuments({ repo: root }),
+      research_id: "abcdefghijkl",
+      directory: root,
+      created_at: Date.now(),
+      state_version: 0,
+      status: "running",
+      pause_reason: null,
+      worker_launches: 0,
+      researcher_refresh_count: 0,
+      researcher_session: null,
+      researcher_status: "idle",
+      supervisor_url: null,
+      supervisor_instance_id: null,
+      supervisor_pid: null,
+      supervisor_start_identity: null,
+      last_error: null,
+      limits: {
+        max_concurrent_workers: null,
+        max_proposals: null,
+        max_walltime: null,
+        max_parallel_evaluations: null,
+        evaluation_timeout_seconds: null,
+      },
+      baseline: baselineFixture(root),
+      config,
+    };
+    store.createResearch(research);
+    const token = store.issueToken(research.research_id, "researcher");
+    store.setMetadata("runtime:" + research.research_id + ":researcher", {
+      nonce: "runner-nonce",
     });
-    expect(JSON.stringify(handle!.manager.getBranch())).toContain(
-      "Tool stopped with recorded final output",
+    const runtime = await ModelRuntime.create({
+      modelsPath: null,
+      authPath: join(agentDir, "auth.json"),
+      refreshOnCreate: false,
+    });
+    const fake = fauxProvider({
+      provider: "faux",
+      models: [{ id: "test", contextWindow: 64000, maxTokens: 2048 }],
+      tokensPerSecond: Infinity,
+    });
+    fake.setResponses([
+      mode === "stop"
+        ? fauxAssistantMessage(fauxToolCall("wait_for_stop", {}), {
+            stopReason: "toolUse",
+          })
+        : fauxAssistantMessage("Final failure evidence", {
+            stopReason: "error",
+            errorMessage: "Terminal fixture model failure",
+          }),
+    ]);
+    runtime.registerNativeProvider(fake.provider);
+    let toolStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      toolStarted = resolve;
+    });
+    const originalCreate = sessions.createResearchSession;
+    vi.spyOn(sessions, "createResearchSession").mockImplementation((options) =>
+      originalCreate({
+        ...options,
+        additionalExtensionPaths: [subagentsPackagePath],
+        extensionFactories: [
+          ...(options.extensionFactories ?? []),
+          runtimeBridge,
+        ],
+        customTools: [
+          ...(options.customTools ?? []),
+          {
+            name: "wait_for_stop",
+            label: "Wait",
+            description: "Wait for stop",
+            parameters: Type.Object({}),
+            async execute(_id, _input, signal) {
+              await new Promise<void>((resolve) => {
+                signal!.addEventListener(
+                  "abort",
+                  () => setTimeout(resolve, 20),
+                  {
+                    once: true,
+                  },
+                );
+                toolStarted();
+              });
+              return {
+                content: [
+                  {
+                    type: "text" as const,
+                    text: "Tool stopped with recorded final output",
+                  },
+                ],
+                details: {},
+              };
+            },
+          },
+        ],
+      }),
     );
-  } finally {
-    controller.abort();
-    await outcome;
-    clearInterval(pump);
-    store.close();
-  }
-}, 15000);
+    const saved: SessionRef[] = [];
+    const pump = setInterval(() => {
+      for (const item of store.pending(research.research_id, "supervisor")) {
+        const args = JSON.parse(item.args);
+        if (item.method === "session") saved.push(args.session);
+        store.finish(item.id, {});
+      }
+    }, 5);
+    const controller = new AbortController();
+    let handle: sessions.ResearchSession | undefined;
+    const role = runRole({
+      role: "researcher",
+      researchId: research.research_id,
+      dbPath: store.path,
+      token,
+      nonce: "runner-nonce",
+      modelRuntime: runtime,
+      agentDir,
+      signal: controller.signal,
+      onSession: (value) => {
+        if (value) handle = value;
+      },
+    });
+    // Cancellation can reject an in-flight ordinary RPC; its bounded final save
+    // must still reach the Supervisor once the native tool result has settled.
+    const outcome = role.catch(() => undefined);
+    try {
+      if (mode === "stop") {
+        await Promise.race([
+          started,
+          role.then(() => {
+            throw new Error(
+              "Runner exited before the cancellation probe started.",
+            );
+          }),
+        ]);
+        controller.abort();
+      } else
+        await expect(role).rejects.toThrow("Terminal fixture model failure");
+      await outcome;
+      expect(saved.length).toBeGreaterThan(0);
+      expect(saved.at(-1)?.leaf_id).toBe(handle!.manager.getLeafId());
+      expect(saved.at(-1)?.branch_hash).toBe(
+        reference(handle!.manager).branch_hash,
+      );
+      expect(
+        recordedSessionDisplay(
+          handle!.manager.getEntries(),
+          saved.at(-1)?.leaf_id,
+        ),
+      ).toMatchObject({
+        model: "faux/test",
+        thinking_level: "off",
+        context_usage: { contextWindow: 64000 },
+      });
+      expect(JSON.stringify(handle!.manager.getBranch())).toContain(
+        mode === "stop"
+          ? "Tool stopped with recorded final output"
+          : "Terminal fixture model failure",
+      );
+    } finally {
+      controller.abort();
+      await outcome;
+      clearInterval(pump);
+      store.close();
+    }
+  },
+  15000,
+);
 describe("native role lifecycle boundaries", () => {
   it("does not acknowledge an inbox entry before Pi creates the native JSONL file", async () => {
     const session = manager();

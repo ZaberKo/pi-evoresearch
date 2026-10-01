@@ -99,7 +99,7 @@ it.each(["running", "paused"] as const)(
     expect(f.supervisor.service.research().state_version).toBe(retry.seq);
     drain.resolve();
     await vi.waitFor(async () => {
-      const runtime = f.store.setting<Runtime>(
+      const runtime = f.store.metadata<Runtime>(
         "runtime:" + f.s.research_id + ":researcher",
       )!;
       expect(await f.internal.alive(runtime)).toBe(false);
@@ -114,7 +114,7 @@ it.each(["running", "paused"] as const)(
       worker_launches: 3,
     });
     expect(
-      f.store.setting("researcher_context:" + f.s.research_id),
+      f.store.metadata("researcher_context:" + f.s.research_id),
     ).toMatchObject({ kind: "retry", source });
     expect(f.store.worker(f.s.research_id, f.w.worker_id)).toEqual(
       beforeWorker,
@@ -253,14 +253,16 @@ it("refresh freezes the final closed session after cleanup and preserves queued 
   await vi.waitFor(async () =>
     expect(
       await f.internal.alive(
-        f.store.setting<Runtime>("runtime:" + f.s.research_id + ":researcher")!,
+        f.store.metadata<Runtime>(
+          "runtime:" + f.s.research_id + ":researcher",
+        )!,
       ),
     ).toBe(false),
   );
   await f.internal.schedule();
   expect(started).toHaveLength(2);
   expect(
-    f.store.setting("researcher_context:" + f.s.research_id),
+    f.store.metadata("researcher_context:" + f.s.research_id),
   ).toMatchObject({
     request_id: "refresh",
     kind: "refresh",
@@ -289,7 +291,7 @@ it.each(["refresh", "reload", "retry"] as const)(
         );
       },
     });
-    f.store.setSetting(researcherContextKey(f.s.research_id), {
+    f.store.setMetadata(researcherContextKey(f.s.research_id), {
       request_id: "transition",
       kind,
       source: null,
@@ -302,7 +304,7 @@ it.each(["refresh", "reload", "retry"] as const)(
     const args = {
       actor: { role: "researcher", token: options.token, nonce: options.nonce },
       pid: process.pid,
-      process_start: await processIdentity(process.pid),
+      process_start_identity: await processIdentity(process.pid),
       session_id: "new-session",
       context_request_id: "transition",
     };
@@ -310,7 +312,7 @@ it.each(["refresh", "reload", "retry"] as const)(
     await f.internal.dispatch("ready-again", "register", args);
     expect(
       f.store.db
-        .prepare("SELECT key FROM settings WHERE key GLOB 'model:*'")
+        .prepare("SELECT key FROM metadata WHERE key GLOB 'model:*'")
         .all(),
     ).toEqual([]);
     expect(f.store.getResearch(f.s.research_id).researcher_refresh_count).toBe(
@@ -329,7 +331,7 @@ it("retains the source and interruption notice when rebuilding a failed context 
     last_entry_id: "leaf",
     branch_hash: "a".repeat(64),
   };
-  f.store.setSetting(researcherContextKey(f.s.research_id), {
+  f.store.setMetadata(researcherContextKey(f.s.research_id), {
     request_id: "reload",
     kind: "reload",
     source,
@@ -340,10 +342,12 @@ it("retains the source and interruption notice when rebuilding a failed context 
     m.research.researcher_session = null;
   });
   f.supervisor.service.resume("retry-summary");
-  expect(f.store.setting(researcherContextKey(f.s.research_id))).toMatchObject({
-    kind: "retry",
-    source,
-    notice: "Previous Pi was interrupted",
-  });
+  expect(f.store.metadata(researcherContextKey(f.s.research_id))).toMatchObject(
+    {
+      kind: "retry",
+      source,
+      notice: "Previous Pi was interrupted",
+    },
+  );
   expect(f.store.getResearch(f.s.research_id).researcher_refresh_count).toBe(0);
 });

@@ -18,6 +18,9 @@ import {
 import { LLMScheduler } from "../../src/llm/index.js";
 import { sleep } from "../../src/util.js";
 import { processIdentity } from "../../src/process/identity.js";
+import * as processState from "../../src/process/state.js";
+import { linuxProcessStat } from "../support/process.js";
+import * as fsPromises from "node:fs/promises";
 import {
   mkdtemp,
   mkdir,
@@ -33,6 +36,10 @@ import { mergeConfig } from "../../src/config/index.js";
 import type { Research, Worker } from "../../src/protocol/index.js";
 import { hash } from "../../src/util.js";
 const roots: string[] = [];
+vi.mock("node:fs/promises", async (load) => {
+  const actual = await load<typeof import("node:fs/promises")>();
+  return { ...actual, readFile: vi.fn(actual.readFile) };
+});
 const stores: Store[] = [];
 async function directory() {
   const root = await mkdtemp(join(tmpdir(), "evo-review-"));
@@ -73,10 +80,10 @@ function research(
     researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "idle",
-    api_address: null,
-    instance_id: null,
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: null,
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
@@ -128,7 +135,6 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     session: null,
     researcher_session_snapshot: null,
     last_error: null,
-    runner_token: "test",
   };
 }
 function database(root: string) {
@@ -181,7 +187,7 @@ function controlled(name = "controlled") {
 function count(db: Store, state = "active") {
   return (
     db.db
-      .prepare("SELECT COUNT(*) AS n FROM requests WHERE state=?")
+      .prepare("SELECT COUNT(*) AS n FROM llm_requests WHERE status=?")
       .get(state) as { n: number }
   ).n;
 }
@@ -352,11 +358,11 @@ describe("real LLM stream leases", () => {
       db.createResearch(s);
       const ownerStart = (await processIdentity(process.pid))!;
       const insert = db.db.prepare(
-        "INSERT INTO requests(id,research_id,owner_pid,owner_start,source,state,created_at) VALUES(?,?,?,?,?,?,?)",
+        "INSERT INTO llm_requests(id,research_id,owner_pid,owner_start_identity,source,status,created_at) VALUES(?,?,?,?,?,?,?)",
       );
       // Older scheduling history determines fairness; these later requests must
       // remain behind the real acquire call in the same source's FIFO queue.
-      db.setSetting("llm_last_source/" + s.research_id + "/worker", 3);
+      db.setMetadata("llm_last_source/" + s.research_id + "/worker", 3);
       for (let index = 0; index < queuedCount; index++)
         insert.run(
           "later-" + index,
@@ -368,7 +374,7 @@ describe("real LLM stream leases", () => {
           Date.now() + 60_000 + index,
         );
       const readResearch = vi.spyOn(db, "getResearch");
-      const readSetting = vi.spyOn(db, "setting");
+      const readSetting = vi.spyOn(db, "metadata");
       const prepare = vi.spyOn(db.db, "prepare");
       const release = await new LLMScheduler(
         db,
@@ -381,7 +387,7 @@ describe("real LLM stream leases", () => {
       ).toEqual([["llm_last_source/" + s.research_id + "/worker"]]);
       expect(
         prepare.mock.calls.filter(([sql]) =>
-          /^select .*count\(\*\).*from "requests"/i.test(sql),
+          /^select .*count\(\*\).*from "llm_requests"/i.test(sql),
         ),
       ).toHaveLength(1);
       release();
@@ -441,7 +447,9 @@ describe("real LLM stream leases", () => {
     );
     await waitFor(() => backend.calls.length === 1);
     const rows = db.db
-      .prepare("SELECT research_id,source FROM requests WHERE state='active'")
+      .prepare(
+        "SELECT research_id,source FROM llm_requests WHERE status='active'",
+      )
       .all();
     expect(rows).toEqual([{ research_id: b.research_id, source: "reviewer" }]);
     backend.calls[0]!.finish();
@@ -544,7 +552,7 @@ describe("real LLM stream leases", () => {
       s = research(root);
     db.createResearch(s);
     const insert = db.db.prepare(
-      "INSERT INTO requests(id,research_id,owner_pid,owner_start,source,state,created_at) VALUES(?,?,?,?,?,?,?)",
+      "INSERT INTO llm_requests(id,research_id,owner_pid,owner_start_identity,source,status,created_at) VALUES(?,?,?,?,?,?,?)",
     );
     insert.run(
       "dead",
@@ -566,6 +574,55 @@ describe("real LLM stream leases", () => {
     );
     await new LLMScheduler(db, s.research_id, "worker").reconcile();
     expect(count(db)).toBe(1);
-    expect(count(db, "cancelled")).toBe(1);
+    expect(db.db.prepare("SELECT id FROM llm_requests").all()).toEqual([
+      { id: "live" },
+    ]);
   });
+});
+
+// A zombie retains its PID and creation identity until its parent reaps it.
+it.skipIf(process.platform !== "linux")(
+  "releases zombie-owned LLM slots even while their PID still exists",
+  async () => {
+    const root = await directory(),
+      db = database(root),
+      s = research(root);
+    db.createResearch(s);
+    const pid = 2147483646;
+    db.db
+      .prepare(
+        "INSERT INTO llm_requests(id,research_id,owner_pid,owner_start_identity,source,status,created_at) VALUES(?,?,?,?,?,?,?)",
+      )
+      .run("zombie", s.research_id, pid, "100", "worker", "active", Date.now());
+    const originalRead = fsPromises.readFile;
+    vi.spyOn(fsPromises, "readFile").mockImplementation(((path, ...args) =>
+      path === `/proc/${pid}/stat`
+        ? Promise.resolve(linuxProcessStat(pid, { state: "Z" }))
+        : originalRead(path, ...args)) as typeof fsPromises.readFile);
+    await new LLMScheduler(db, s.research_id, "supervisor").reconcile();
+    expect(count(db)).toBe(0);
+  },
+);
+
+it("retains request slots when process ownership cannot be established", async () => {
+  const root = await directory(),
+    db = database(root),
+    s = research(root);
+  db.createResearch(s);
+  db.db
+    .prepare(
+      "INSERT INTO llm_requests(id,research_id,owner_pid,owner_start_identity,source,status,created_at) VALUES(?,?,?,?,?,?,?)",
+    )
+    .run(
+      "unknown",
+      s.research_id,
+      12345,
+      "100",
+      "worker",
+      "active",
+      Date.now(),
+    );
+  vi.spyOn(processState, "inspectProcess").mockResolvedValue("unknown");
+  await new LLMScheduler(db, s.research_id, "supervisor").reconcile();
+  expect(count(db)).toBe(1);
 });

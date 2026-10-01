@@ -49,7 +49,7 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
       expect(await processIdentity(child.pid!)).toBeNull();
       const evaluation = {
         pid: child.pid,
-        process_start: start,
+        process_start_identity: start,
         status: "running",
       } as Evaluation;
       expect(await executionProcessState(evaluation)).toBe("alive");

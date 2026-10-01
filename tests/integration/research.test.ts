@@ -117,7 +117,7 @@ export default function(pi){
     const cleanupDb=new Database(${JSON.stringify(join(agentDir, "evoresearch/state.sqlite"))});
     try {
      const deadline=Date.now()+10000;
-     while(cleanupDb.prepare('SELECT data FROM settings WHERE key LIKE ?').all('runtime:'+sid+':%').map(r=>JSON.parse(r.data)).some(r=>r.worker_id&&r.cleanup&&r.cleanup.status!=='confirmed')) {
+     while(cleanupDb.prepare('SELECT value FROM metadata WHERE key LIKE ?').all('runtime:'+sid+':%').map(r=>JSON.parse(r.value)).some(r=>r.worker_id&&r.cleanup&&r.cleanup.status!=='confirmed')) {
       if(Date.now()>deadline) throw new Error('Worker process cleanup did not finish before the next proposal');
       await new Promise(resolve=>setTimeout(resolve,25));
      }
@@ -357,7 +357,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
       if (closure === "cancelled") {
         const token = store.issueToken(researchId, "admin");
         const submitted = await fetch(
-          supervisor.api_address + "/api/commands",
+          supervisor.supervisor_url + "/api/commands",
           {
             method: "POST",
             headers: {
@@ -375,7 +375,10 @@ Write metrics.json into the output directory using primary and auxiliary objects
         expect(submitted.ok).toBe(true);
         await wait(() => store!.workers(researchId)[0]?.status === "cancelled");
         expect(
-          await inspectProcessGroup(running.pid!, running.process_start!),
+          await inspectProcessGroup(
+            running.pid!,
+            running.process_start_identity!,
+          ),
         ).toBe("exited");
         const worker = store.workers(researchId)[0]!;
         expect(worker.cancellation?.reason).toBe(
@@ -413,7 +416,9 @@ Write metrics.json into the output directory using primary and auxiliary objects
       expect(
         (
           store.db
-            .prepare("SELECT COUNT(*) n FROM requests WHERE state='active'")
+            .prepare(
+              "SELECT COUNT(*) n FROM llm_requests WHERE status='active'",
+            )
             .get() as { n: number }
         ).n,
       ).toBe(0);
@@ -426,7 +431,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
         // Losing the frontend alone must not terminate the experiment. Kill
         // the actual Supervisor to exercise role IPC/guard interruption.
         expect(await researchOwnerState(supervisor)).toBe("alive");
-        process.kill(supervisor.process_id!, "SIGKILL");
+        process.kill(supervisor.supervisor_pid!, "SIGKILL");
         const deadline = Date.now() + 5000;
         while ((await inspectProcessGroup(running.pid!)) !== "exited") {
           if (Date.now() > deadline)
@@ -441,8 +446,8 @@ Write metrics.json into the output directory using primary and auxiliary objects
             throw new Error("Interrupted worker not reconciled");
           await sleep(50);
         }
-        expect(store.getResearch(researchId).instance_id).not.toBe(
-          supervisor.instance_id,
+        expect(store.getResearch(researchId).supervisor_instance_id).not.toBe(
+          supervisor.supervisor_instance_id,
         );
         expect(store.evaluations(researchId)).toHaveLength(1);
         expect(store.workers(researchId)).toHaveLength(1);
@@ -464,11 +469,11 @@ Write metrics.json into the output directory using primary and auxiliary objects
         expect(await researchOwnerState(supervisor)).toBe("alive");
         const attached = await launchHost("attach", researchId);
         expect(attached.research_id).toBe(researchId);
-        expect(store.getResearch(researchId).instance_id).toBe(
-          supervisor.instance_id,
+        expect(store.getResearch(researchId).supervisor_instance_id).toBe(
+          supervisor.supervisor_instance_id,
         );
-        expect(store.getResearch(researchId).process_id).toBe(
-          supervisor.process_id,
+        expect(store.getResearch(researchId).supervisor_pid).toBe(
+          supervisor.supervisor_pid,
         );
       }
       if (followPi)
@@ -482,18 +487,18 @@ Write metrics.json into the output directory using primary and auxiliary objects
             defaultThinkingLevel: "high",
           }),
         );
-      const researcher = store.setting<{ pid: number; start: string }>(
+      const researcher = store.metadata<{ pid: number; start: string }>(
         "runtime:" + researchId + ":researcher",
       )!;
       expect(researcher.pid).toBeGreaterThan(0);
-      expect(researcher.pid).not.toBe(supervisor.process_id);
-      const workerRuntime = store.setting<{ pid: number }>(
+      expect(researcher.pid).not.toBe(supervisor.supervisor_pid);
+      const workerRuntime = store.metadata<{ pid: number }>(
         "runtime:" + researchId + ":" + store.workers(researchId)[0]!.worker_id,
       )!;
       expect(workerRuntime.pid).toBeGreaterThan(0);
-      expect(workerRuntime.pid).not.toBe(supervisor.process_id);
+      expect(workerRuntime.pid).not.toBe(supervisor.supervisor_pid);
       expect(workerRuntime.pid).not.toBe(researcher.pid);
-      expect(running.pid).not.toBe(supervisor.process_id);
+      expect(running.pid).not.toBe(supervisor.supervisor_pid);
       await wait(
         () =>
           store!.workers(researchId).filter((w) => w.status === "completed")
@@ -712,7 +717,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
       );
       const token = store.issueToken(researchId, "admin");
       const status = await fetch(
-        store.getResearch(researchId).api_address + "/api/snapshot",
+        store.getResearch(researchId).supervisor_url + "/api/snapshot",
         { headers: { Authorization: "Bearer " + token } },
       );
       expect(status.ok).toBe(true);
@@ -720,7 +725,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
       if (followPi) {
         const input = "Human follow-up after attaching from a new Pi.";
         const submitted = await fetch(
-          store.getResearch(researchId).api_address + "/api/commands",
+          store.getResearch(researchId).supervisor_url + "/api/commands",
           {
             method: "POST",
             headers: {
@@ -773,11 +778,12 @@ Write metrics.json into the output directory using primary and auxiliary objects
       if (store && researchId) {
         const s = store.getResearch(researchId);
         if (
-          s.process_id &&
-          (await processIdentity(s.process_id)) === s.process_start_identity
+          s.supervisor_pid &&
+          (await processIdentity(s.supervisor_pid)) ===
+            s.supervisor_start_identity
         ) {
           try {
-            process.kill(s.process_id, "SIGTERM");
+            process.kill(s.supervisor_pid, "SIGTERM");
           } catch {}
         }
         const deadline = Date.now() + 10_000;
@@ -788,11 +794,12 @@ Write metrics.json into the output directory using primary and auxiliary objects
           await sleep(50);
         if (
           (await researchOwnerState(s)) !== "stopped" &&
-          s.process_id &&
-          (await processIdentity(s.process_id)) === s.process_start_identity
+          s.supervisor_pid &&
+          (await processIdentity(s.supervisor_pid)) ===
+            s.supervisor_start_identity
         ) {
           try {
-            process.kill(s.process_id, "SIGKILL");
+            process.kill(s.supervisor_pid, "SIGKILL");
           } catch {}
           await sleep(500);
         }

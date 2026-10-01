@@ -129,10 +129,10 @@ it("supports injected role runners with independent nonces and cancels all toget
   expect(new Set(started.map((o) => o.nonce)).size).toBe(2);
   expect(f.supervisor.getSession()).toBe(sessions.get("researcher"));
   expect(f.supervisor.getSession(f.w.worker_id)).toBe(sessions.get("worker"));
-  const researcher = f.store.setting<Runtime>(
+  const researcher = f.store.metadata<Runtime>(
     "runtime:" + f.s.research_id + ":researcher",
   )!;
-  const child = f.store.setting<Runtime>(
+  const child = f.store.metadata<Runtime>(
     "runtime:" + f.s.research_id + ":" + f.w.worker_id,
   )!;
   expect(researcher).toMatchObject({ pid: process.pid });
@@ -173,7 +173,7 @@ it("registers injected sessions by their tracked nonce and process identity", as
       nonce: options.nonce,
     },
     pid: process.pid,
-    process_start: await processIdentity(process.pid),
+    process_start_identity: await processIdentity(process.pid),
   };
   await expect(
     f.internal.dispatch("register", "register", args),
@@ -215,7 +215,7 @@ it("does not let a failed role cancel a different running role", async () => {
   expect(workerSignal!.aborted).toBe(false);
   f.supervisor.stop();
   await vi.waitFor(async () => {
-    const runtime = f.store.setting<Runtime>(
+    const runtime = f.store.metadata<Runtime>(
       "runtime:" + f.s.research_id + ":" + f.w.worker_id,
     )!;
     expect(await f.internal.alive(runtime)).toBe(false);
@@ -274,4 +274,34 @@ it("records a Worker crash once and aborts only its pending Reviewer", async () 
   expect(notices[0]).toMatchObject({ mode: "queue" });
   expect(notices[0]!.text).toContain("SIGKILL");
   f.supervisor.stop();
+});
+
+it("cancels pending role commands after a crash without deleting queued human input", async () => {
+  const failure = deferred<void>();
+  const f = await supervisorFixture({
+    runRole: async () => {
+      await failure.promise;
+      throw new Error("Researcher crashed");
+    },
+  });
+  await f.internal.launch("researcher");
+  f.store.enqueue(f.s.research_id, "researcher", "compact", {}, "old-compact");
+  f.supervisor.service.message(
+    "Continue when available",
+    "queue",
+    "human-input",
+  );
+  failure.resolve();
+  await vi.waitFor(() => {
+    expect(f.store.response("old-compact")).toMatchObject({
+      error_code: "request_cancelled",
+      finished_at: expect.any(Number),
+    });
+  });
+  expect(f.store.pending(f.s.research_id, "researcher")).toEqual([]);
+  expect(
+    f.store
+      .messages(f.s.research_id, true)
+      .some((m) => m.text === "Continue when available"),
+  ).toBe(true);
 });

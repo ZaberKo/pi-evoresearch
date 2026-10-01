@@ -13,7 +13,7 @@ import { hasSnapshot } from "@/lib/model";
 export type Meta = {
   read_only?: boolean;
   research_id: string;
-  instance_id: string;
+  supervisor_instance_id: string;
   protocol_version: number;
   dashboard: { bind_ip: string; configured_port: number; address: string };
 };
@@ -126,7 +126,8 @@ export function useResearchConnection() {
         if (
           metaRef.current &&
           (metaRef.current.research_id !== meta.research_id ||
-            metaRef.current.instance_id !== meta.instance_id)
+            metaRef.current.supervisor_instance_id !==
+              meta.supervisor_instance_id)
         )
           throw new Error(
             "Supervisor instance changed. Reopen the dashboard from Pi.",

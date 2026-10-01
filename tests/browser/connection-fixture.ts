@@ -46,10 +46,10 @@ export async function connectionFixture() {
     researcher_session: null,
     researcher_status: "idle",
     limits,
-    api_address: null,
-    instance_id: "audit-instance",
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: "audit-instance",
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
   };
   store.createResearch(research);

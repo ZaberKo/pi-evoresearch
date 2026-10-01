@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Review, Worker } from "../../src/protocol/index.js";
+import type { Evaluation, Review, Worker } from "../../src/protocol/index.js";
 import { writeSessionFile } from "../support/session-file.js";
 import { connectionFixture } from "./connection-fixture.js";
 
@@ -31,7 +32,6 @@ function addWorker(
     session: null,
     researcher_session_snapshot: null,
     last_error: null,
-    runner_token: "fixture",
   };
   f.store.mutate(f.research.research_id, "worker_changed", (m) =>
     f.store.saveWorker(m, worker),
@@ -300,6 +300,75 @@ test("new candidate count includes the first Worker and stays separate from repl
     await expect(notice).toHaveCount(0);
   } finally {
     await page.close();
+    await f.close();
+  }
+});
+
+test("expanded live logs refresh without events and history never leaks later output", async ({
+  page,
+}) => {
+  const f = await connectionFixture();
+  try {
+    const worker = addWorker(f, "logworker");
+    const logPath = join(f.root, "execution.log");
+    writeFileSync(logPath, "FIRST OUTPUT");
+    const run: Evaluation = {
+      evaluation_id: "logrun",
+      research_id: f.research.research_id,
+      worker_id: worker.worker_id,
+      run_number: 1,
+      output_directory: f.root,
+      candidate_commit: worker.parent_commit,
+      command: "evaluate",
+      status: "running",
+      created_at: Date.now(),
+      finished_at: null,
+      pid: null,
+      process_start_identity: null,
+      exit_code: null,
+      metrics: null,
+      log_path: logPath,
+      error: null,
+    };
+    const frame = f.store.mutate(
+      f.research.research_id,
+      "evaluation_started",
+      (m) => f.store.saveEvaluation(m, run),
+    ).seq;
+    let reads = 0;
+    page.on("request", (request) => {
+      if (request.url().includes("/api/artifact?")) reads++;
+    });
+    await page.goto(f.url);
+    await page.getByRole("link", { name: "Population" }).click();
+    await page.locator('.react-flow__node[data-id="logworker"]').click();
+    await page.getByRole("button", { name: "Runs", exact: true }).click();
+    const card = page.getByRole("article", { name: "run-1", exact: true });
+    await card.locator("summary").click();
+    await expect(card).toContainText("FIRST OUTPUT");
+    writeFileSync(logPath, "SECOND OUTPUT");
+    await expect(card).toContainText("SECOND OUTPUT");
+    expect(f.service.research().state_version).toBe(frame);
+    await card.locator("summary").click();
+    const collapsedReads = reads;
+    await page.waitForTimeout(1200);
+    expect(reads).toBe(collapsedReads);
+    await card.locator("summary").click();
+    await expect(card).toContainText("SECOND OUTPUT");
+    const history = timeline(page);
+    await history.slider.fill(String(frame - 1));
+    await history.loaded(frame - 1);
+    await history.slider.fill(String(frame));
+    await history.loaded(frame);
+    await card.locator("summary").click();
+    await expect(card).toContainText("not saved for this historical point");
+    await expect(card).not.toContainText("SECOND OUTPUT");
+    const historicalReads = reads;
+    await page.waitForTimeout(1200);
+    expect(reads).toBe(historicalReads);
+    await history.live();
+    await expect(card).toContainText("SECOND OUTPUT");
+  } finally {
     await f.close();
   }
 });

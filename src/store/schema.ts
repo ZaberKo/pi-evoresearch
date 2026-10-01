@@ -28,7 +28,7 @@ export const workers = sqliteTable(
     research_id: text()
       .notNull()
       .references(() => researches.id),
-    parent_id: text(),
+    parent_worker_id: text(),
     status: text().$type<Worker["status"]>().notNull(),
     created_at: real().notNull(),
     data: text({ mode: "json" }).$type<Worker>().notNull(),
@@ -80,48 +80,46 @@ export const inbox = sqliteTable(
   },
   (t) => [index("inbox_pending").on(t.research_id, t.acknowledged_at)],
 );
-export const commands = sqliteTable(
-  "commands",
+export const receipts = sqliteTable(
+  "receipts",
   {
     research_id: text().notNull(),
     request_id: text().notNull(),
     kind: text().notNull(),
-    result: text({ mode: "json" })
+    response: text({ mode: "json" })
       .$type<{ result: unknown; seq: number }>()
       .notNull(),
     request_hash: text(),
   },
   (t) => [primaryKey({ columns: [t.research_id, t.request_id] })],
 );
-export const settings = sqliteTable("settings", {
+export const metadata = sqliteTable("metadata", {
   key: text().primaryKey(),
-  data: text({ mode: "json" }).$type<unknown>().notNull(),
+  value: text({ mode: "json" }).$type<unknown>().notNull(),
 });
 export const capabilities = sqliteTable("capabilities", {
-  hash: text().primaryKey(),
+  token_hash: text().primaryKey(),
   research_id: text().notNull(),
   role: text().notNull(),
-  target: text(),
+  worker_id: text(),
 });
-export const requests = sqliteTable(
-  "requests",
+export const llmRequests = sqliteTable(
+  "llm_requests",
   {
     id: text().primaryKey(),
     research_id: text().notNull(),
     owner_pid: integer().notNull(),
-    owner_start: text().notNull(),
+    owner_start_identity: text().notNull(),
     source: text().notNull(),
-    state: text().$type<"queued" | "active" | "done" | "cancelled">().notNull(),
+    status: text().$type<"queued" | "active">().notNull(),
     created_at: real().notNull(),
-    started_at: real(),
-    ended_at: real(),
   },
   (t) => [
-    index("request_queue").on(t.research_id, t.state, t.created_at, t.id),
+    index("llm_requests_queue").on(t.research_id, t.status, t.created_at, t.id),
   ],
 );
-export const mailbox = sqliteTable(
-  "mailbox",
+export const rpcCalls = sqliteTable(
+  "rpc_calls",
   {
     id: text().primaryKey(),
     research_id: text().notNull(),
@@ -129,32 +127,22 @@ export const mailbox = sqliteTable(
     method: text().notNull(),
     args: text().notNull(),
     result: text(),
-    error: text(),
+    error_message: text(),
     error_code: text(),
     created_at: real().notNull(),
     finished_at: real(),
   },
-  (t) => [index("mailbox_pending").on(t.research_id, t.target, t.finished_at)],
+  (t) => [
+    index("rpc_calls_pending").on(t.research_id, t.target, t.finished_at),
+  ],
 );
-export const executionLogWatermarks = sqliteTable(
-  "execution_log_watermarks",
-  {
-    research_id: text().notNull(),
-    evaluation_id: text().notNull(),
-    seq: integer().notNull(),
-    path: text().notNull(),
-    bytes: integer().notNull(),
-  },
-  (t) => [primaryKey({ columns: [t.research_id, t.evaluation_id, t.seq] })],
-);
-
 /** File identity index for usage aggregation, never a historical content boundary. */
 export const sessionFiles = sqliteTable(
   "session_files",
   {
     research_id: text().notNull(),
     session_id: text().notNull(),
-    path: text().notNull(),
+    file_path: text().notNull(),
   },
   (t) => [primaryKey({ columns: [t.research_id, t.session_id] })],
 );

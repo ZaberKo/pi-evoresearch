@@ -62,7 +62,7 @@ Git worktree 共享对象库，但检出的文件仍各自占磁盘。ignored �
 
 设置 `PI_CODING_AGENT_DIR` 后，用该目录替换 `~/.pi/agent`。数据库是框架自己的状态存储，并非 Pi 的服务；进程句柄、连接和可重建队列仍在 Supervisor 内存中。
 
-数据库采用 WAL 和短写事务。进程运行期间还可能存在 `state.sqlite-wal`、`state.sqlite-shm`。每项研究通过 `process_id`、`process_start_identity` 和 `instance_id` 认领管理权；PID 与启动身份一起检查，避免 PID 被复用后误认进程。管理权检查和 SQLite 写锁解决的是不同问题。
+数据库采用 WAL 和短写事务。进程运行期间还可能存在 `state.sqlite-wal`、`state.sqlite-shm`。每项研究通过 `supervisor_pid`、`supervisor_start_identity` 和 `supervisor_instance_id` 认领管理权；PID 与启动身份一起检查，避免 PID 被复用后误认进程。管理权检查和 SQLite 写锁解决的是不同问题。
 
 ## 原生会话引用
 
@@ -102,15 +102,15 @@ Pi compact 会追加摘要，旧历史仍在文件中。界面因此能分别展
 
 ## 写入顺序与失败边界
 
-| 操作           | 主要持久化步骤                                                                            |
-| -------------- | ----------------------------------------------------------------------------------------- |
-| start          | 保存冻结任务、baseline、配置、研究身份和初始事件                                          |
-| launch         | 保存 Worker、assignment、父代和会话引用，同时增加累计派发数；随后创建 worktree 并启动角色 |
-| review         | 冻结 commit 和 run_boundary，保存显式 decision、Markdown 反馈和 Reviewer 会话                        |
-| evaluation     | 排队；取得容量后登记 run、代码及命令；创建目录并执行；记录进程、退出状态和测量            |
-| complete       | 校验已提交结果与证据；写入并提交报告；登记最终结果；保存 Worker 会话后标记完成并写入通知  |
-| 结果通知交付   | 消息先在 SQLite inbox 排队；完整消息及其 ID 写入 Researcher 会话并落盘后，确认已投递      |
-| 人工输入派发   | 先在 inbox 排队；会话持久保存输入派发元数据并确认 inbox，再调用 Pi 原生输入或命令处理     |
+| 操作         | 主要持久化步骤                                                                            |
+| ------------ | ----------------------------------------------------------------------------------------- |
+| start        | 保存冻结任务、baseline、配置、研究身份和初始事件                                          |
+| launch       | 保存 Worker、assignment、父代和会话引用，同时增加累计派发数；随后创建 worktree 并启动角色 |
+| review       | 冻结 commit 和 run_boundary，保存显式 decision、Markdown 反馈和 Reviewer 会话             |
+| evaluation   | 排队；取得容量后登记 run、代码及命令；创建目录并执行；记录进程、退出状态和测量            |
+| complete     | 校验已提交结果与证据；写入并提交报告；登记最终结果；保存 Worker 会话后标记完成并写入通知  |
+| 结果通知交付 | 消息先在 SQLite inbox 排队；完整消息及其 ID 写入 Researcher 会话并落盘后，确认已投递      |
+| 人工输入派发 | 先在 inbox 排队；会话持久保存输入派发元数据并确认 inbox，再调用 Pi 原生输入或命令处理     |
 
 SQLite 当前记录与对应事件在同一事务提交。Git 提交、文件写入和 SQLite 之间没有一个共同事务。工具失败可能留下已创建文件或报告提交，不能把错误理解为所有磁盘操作都已回滚；根据返回的具体错误修复后重试。Worker 完成通知的批量交付和去重见[上下文设计](CONTEXT.md)。
 
@@ -124,13 +124,13 @@ SQLite 当前记录与对应事件在同一事务提交。Git 提交、文件写
 
 Windows 先探测 PID 是否存在，明确已退出时不再启动 PowerShell 查询身份，避免历史角色较多时反复创建查询进程。存在的 PID 仍需比对启动身份，权限或身份无法确认时保持 `unknown`，不据此接管。
 
-Supervisor 启动时创建新的 `instance_id` 并保存运行记录。`/evoresearch stop` 请求后台取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态；它只停止已连接的研究，不关闭前台 Pi。完成后保留当前研究的只读查看，允许随后 start。若角色或托管进程未及时结束，stop 返回“仍在停止”的错误，Supervisor 继续收尾并保留项目占用，期间不能启动另一项研究。收尾写入失败明确报错，不宣称日志已完整保存。
+Supervisor 启动时创建新的 `supervisor_instance_id` 并保存运行记录。`/evoresearch stop` 请求后台取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态；它只停止已连接的研究，不关闭前台 Pi。完成后保留当前研究的只读查看，允许随后 start。若角色或托管进程未及时结束，stop 返回“仍在停止”的错误，Supervisor 继续收尾并保留项目占用，期间不能启动另一项研究。收尾写入失败明确报错，不宣称日志已完整保存。
 
-正常收尾逐项登记中断 Worker、实验和日志，取消旧实例未处理的命令，以及已退出角色所持有的 LLM 请求；仍存活的外部助手所持请求继续保留。最后在同一事务里把研究 status 写为 stopped，并追加实例 exit 记录及退出原因；用户 stop 为 `user_stop`。不另存 closed 字段。前台 Pi 退出不写研究退出记录。如果 Supervisor 消失而没有 exit，下次核对会记录 `unclean_exit` 和发现时间，不猜测是强杀、崩溃还是断电，也不伪造实际退出时间。中途写入失败不追加 exit；后续 check 或 start 可继续补齐。并发核对时，较慢的旧操作不会覆盖已经完成的收尾或新实例状态。
+正常收尾逐项登记中断 Worker、Reviewer 和实验，取消旧实例未处理的命令，以及已退出角色所持有的 LLM 请求；仍存活的外部助手所持请求继续保留。最后在同一事务里把研究 status 写为 stopped，并追加实例 exit 记录及退出原因；用户 stop 为 `user_stop`。不另存 closed 字段。前台 Pi 退出不写研究退出记录。如果 Supervisor 消失而没有 exit，下次核对会记录 `unclean_exit` 和发现时间，不猜测是强杀、崩溃还是断电，也不伪造实际退出时间。中途写入失败不追加 exit；后续 check 或 start 可继续补齐。并发核对时，较慢的旧操作不会覆盖已经完成的收尾或新实例状态。
 
 - 已完成 Worker、结果、会话和未处理 inbox 保留。
 - 未完成 Worker（包括尚未启动的 assignment）转为 `interrupted`，保留工作区和中断原因，不自动重新执行。
-- 未确认结束的实验保存为 `unknown`，核对进程身份并补登现有日志边界；不能仅凭输出文件推断成功。可能仍存活的实验继续保留不确定状态及相应容量约束。
+- 未确认结束的实验保存为 `unknown`，核对进程身份；不能仅凭输出文件推断成功。可能仍存活的实验继续保留不确定状态及相应容量约束。
 - 不恢复实验进程内存、不重放半截工具调用、不自动启动 Researcher。
 
 这里的补记写入 SQLite 的状态、事件和错误详情，不向原生 Pi JSONL 伪造 Assistant 报错或工具返回。会话查看仍以最后成功登记的会话引用和读取边界为准；Supervisor 消失后角色写入 JSONL、但未能登记的尾部内容不会自动扩大这个边界，内存里尚未落盘的流式内容也无法恢复。实验 `execution.log` 则在清理完成后补登现有文件长度，不从残缺输出推断成功。
@@ -158,9 +158,13 @@ Guard 在 Windows 上也采用 detached 启动，避免所属 Agent 被强杀时
 
 可选原生依赖缺失或 Job 注册失败时记录 warning，仍允许 best-effort 运行，使用 `taskkill /T /F`。清理等待覆盖 taskkill 的 5 秒期限，不提前退出；启动失败、非零退出和超时都会报告错误，即使原 PID 已消失也不把失败改成成功。降级模式不能可靠跟踪已脱离 shell 的后代，成功执行 fallback 不构成 Job 级保证。该机制不覆盖外部服务、WSL 内部进程或未归入 Job 的进程；尚未完成 Windows 真机验证。
 
-Supervisor 会分别记录 Agent 退出和资源清理。每次角色启动在 `logs/<role>-<id>-<nonce>.cleanup.json` 留一份 Guard 清理结果，包括启动标识、Guard PID、是否完成清理检查及错误。Guard 在退出前通过临时文件和 rename 写入；Supervisor 等待 Guard 退出后读取，恢复时也核对启动标识和 PID。文件缺失、损坏、标识不匹配或清理超时均记为 `unconfirmed`，不推断所有后代已退出。结果保存在已有 runtime settings 中，不新增数据库表，不改写原生会话 JSONL。
+Supervisor 会分别记录 Agent 退出和资源清理。每次角色启动在 `logs/<role>-<id>-<nonce>.cleanup.json` 留一份 Guard 清理结果，包括启动标识、Guard PID、是否完成清理检查及错误。Guard 在退出前通过临时文件和 rename 写入；Supervisor 等待 Guard 退出后读取，恢复时也核对启动标识和 PID。文件缺失、损坏、标识不匹配或清理超时均记为 `unconfirmed`，不推断所有后代已退出。结果保存在已有 runtime metadata 中，不新增数据库表，不改写原生会话 JSONL。
 
 单独强杀未完成的 Worker 时，Supervisor 立即记录 `failed`，用 queue inbox 通知 Researcher，并取消这个 Worker 尚在执行的 Reviewer；相关审查记为 `interrupted`。Worker 的失败或完成状态不立即释放并发名额：其自身及 Reviewer 的 Guard 仍在收尾或结果未确认时继续占用，晚到的成功清理结果可以解除占用。Reviewer 单独失败时，等待它的 Worker 收到审查错误；旧 Reviewer 未完成清理前不启动下一轮。Researcher 单独失败不会自动重启，也不会连带停止其他 Worker。
+
+可执行收尾的角色在失败或停止时，仍会保存最终原生会话引用，包括模型报错和工具取消后产生的记录。失败、中断或取消的 Worker，以及未完成审查的 Reviewer，允许补齐这些会话记录；已接纳的完成/放弃结果及完成审查的会话边界保持不变。SIGKILL 无法执行这一步，保留最后一次已确认的引用，不把未知内容补进历史。
+
+角色退出时取消其未完成的控制命令（如 `/compact`），避免在后续会话中重放；人类输入和 Worker 通知所在的 inbox 继续保留。Researcher 不处于 running/idle 时不接收新的手动压缩请求。LLM 名额按进程身份和退出状态回收，僵尸进程视为已退出，身份无法确认时继续保留占用。
 
 清理结果未确认时保留错误和容量约束，需要排查残留进程，不能仅修改 Agent 状态来假定资源已释放。正常管道收尾会继续读取已写入输出；强制终止 Windows 命令 Job 会同时终止启动助手，因此仍在助手内存或尚未转发的管道输出不能保证保存。
 

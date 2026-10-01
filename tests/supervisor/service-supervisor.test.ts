@@ -72,10 +72,10 @@ function research(
     researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "idle",
-    api_address: null,
-    instance_id: null,
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: null,
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
@@ -127,7 +127,6 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     session: null,
     researcher_session_snapshot: null,
     last_error: null,
-    runner_token: "test",
   };
 }
 function database(root: string) {
@@ -265,18 +264,19 @@ async function bindWorker(f: Awaited<ReturnType<typeof serviceFixture>>) {
     role: "worker",
     worker_id: f.w.worker_id,
 
-    token: f.w.runner_token,
+    token: f.db.issueToken(f.s.research_id, "worker", f.w.worker_id),
     nonce: "worker-nonce",
   };
-  f.db.setSetting("runtime:" + f.s.research_id + ":" + f.w.worker_id, {
+  f.db.setMetadata("runtime:" + f.s.research_id + ":" + f.w.worker_id, {
     role: "worker",
     worker_id: f.w.worker_id,
     nonce: actor.nonce!,
     token: actor.token,
 
     pid: process.pid,
-    start: await processIdentity(process.pid),
+    start_identity: await processIdentity(process.pid),
     launched_at: Date.now(),
+    exited_at: null,
   } satisfies Runtime);
   return actor;
 }
@@ -367,7 +367,7 @@ describe("Supervisor runner recovery and authorization", () => {
       dispatch(supervisor, "register", "register", {
         actor,
         pid: process.pid,
-        process_start: await processIdentity(process.pid),
+        process_start_identity: await processIdentity(process.pid),
       }),
     ).rejects.toThrow("not launched");
   });
@@ -434,7 +434,7 @@ describe("Supervisor runner recovery and authorization", () => {
         token,
         nonce: "review-nonce",
       };
-    f.db.setSetting("runtime:" + f.s.research_id + ":review:request", {
+    f.db.setMetadata("runtime:" + f.s.research_id + ":review:request", {
       role: "reviewer",
       worker_id: f.w.worker_id,
       request_id: "request",
@@ -442,8 +442,9 @@ describe("Supervisor runner recovery and authorization", () => {
       nonce: actor.nonce!,
 
       pid: process.pid,
-      start: await processIdentity(process.pid),
+      start_identity: await processIdentity(process.pid),
       launched_at: Date.now(),
+      exited_at: null,
     } satisfies Runtime);
     f.db.enqueue(
       f.s.research_id,
@@ -589,14 +590,15 @@ describe("Supervisor runner recovery and authorization", () => {
       m.research.researcher_status = "idle";
       m.research.status = "pausing";
     });
-    f.db.setSetting("runtime:" + f.s.research_id + ":researcher", {
+    f.db.setMetadata("runtime:" + f.s.research_id + ":researcher", {
       role: "researcher",
       token: f.actor.token,
       nonce: "researcher-old",
 
       pid: 999999999,
-      start: "gone",
+      start_identity: "gone",
       launched_at: Date.now(),
+      exited_at: null,
     } satisfies Runtime);
     const internal = supervisor as unknown as {
       alive(runtime: Runtime): Promise<boolean>;
@@ -638,14 +640,15 @@ describe("Supervisor runner recovery and authorization", () => {
       m.research.researcher_session = source;
       m.research.researcher_status = "idle";
     });
-    f.db.setSetting("runtime:" + f.s.research_id + ":researcher", {
+    f.db.setMetadata("runtime:" + f.s.research_id + ":researcher", {
       role: "researcher",
       token: f.actor.token,
       nonce: "researcher-live",
 
       pid: process.pid,
-      start: await processIdentity(process.pid),
+      start_identity: await processIdentity(process.pid),
       launched_at: Date.now(),
+      exited_at: null,
     } satisfies Runtime);
     const internal = supervisor as unknown as {
       launch(role: string): Promise<void>;
@@ -976,7 +979,7 @@ describe("formal execution admission queue", () => {
     const f = await queueFixture();
     f.enqueue(f.first, "z-first");
     f.enqueue(f.second, "a-second");
-    f.db.db.prepare("UPDATE mailbox SET created_at=1").run();
+    f.db.db.prepare("UPDATE rpc_calls SET created_at=1").run();
     expect(f.db.snapshot(f.s.research_id).evaluation_queue).toEqual([
       f.first.worker.worker_id,
       f.second.worker.worker_id,
@@ -1199,7 +1202,7 @@ it("reuses only an own saved Reviewer and waits for its previous session writer 
   const runRole = vi.fn(async () => {});
   const supervisor = new Supervisor(f.db, f.s.research_id, { runRole });
   const internal = supervisor as unknown as { roles: Map<string, unknown> };
-  f.db.setSetting("runtime:" + f.s.research_id + ":review:original-round", {
+  f.db.setMetadata("runtime:" + f.s.research_id + ":review:original-round", {
     role: "reviewer",
     worker_id: f.w.worker_id,
     request_id: "original-round",

@@ -10,11 +10,11 @@ pi-evoresearch 是 Pi 扩展。Supervisor 独立运行在后台，每个 Researc
 
 ## 角色职责与执行位置
 
-| 角色       | 负责什么                                                              | 工作目录                | 如何结束一次工作                                     |
-| ---------- | --------------------------------------------------------------------- | ----------------------- | ---------------------------------------------------- |
-| Researcher | 阅读任务、综合证据、选择父代、提出高层 proposal、分配任务中的资源安排 | Research 目录           | 可结束当前对话等待通知；也可主动 refresh             |
+| 角色       | 负责什么                                                              | 工作目录                | 如何结束一次工作                                             |
+| ---------- | --------------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------ |
+| Researcher | 阅读任务、综合证据、选择父代、提出高层 proposal、分配任务中的资源安排 | Research 目录           | 可结束当前对话等待通知；也可主动 refresh                     |
 | Worker     | 调查代码、自主选择技术实现、调试、请求审查、执行正式实验、整理结果    | 自己的 worktree         | `complete_worker({status, report})` 成功并保存最终会话后完成 |
-| Reviewer   | 检查 proposal 实现、修改范围、评估完整性和可运行性                    | 被审 Worker 的 worktree | 明确批准或要求修改，再返回 Markdown 反馈              |
+| Reviewer   | 检查 proposal 实现、修改范围、评估完整性和可运行性                    | 被审 Worker 的 worktree | 明确批准或要求修改，再返回 Markdown 反馈                     |
 
 Researcher 的 assignment 类似人给实现者的 prompt：说明方向、依据和必要约束，不要求预先完成代码调查或逐文件实现方案。Worker 自己解决实现细节。Reviewer 检查研究意图和明确要求，不预测最终指标。
 
@@ -59,14 +59,14 @@ sequenceDiagram
 
 ### 哪些调用会等待
 
-| 调用                      | 返回时已经完成什么                               | 调用者是否等整个任务                                                            |
-| ------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------- |
-| `launch_worker`           | proposal 已接受并登记                            | 不等 Worker 完成；Researcher 可以继续派发和研究                                 |
-| `request_review`          | Reviewer 已结束，反馈已经可用                    | Worker 在该工具调用中等待                                                       |
-| `background_bash` | 短等待到期或任务已结束 | 返回任务标识后继续执行，完成结果通过通知交付；正式实验包含数据库收尾 |
-| `background_bash({evaluation:true})` | 返回当前状态；最终完成包含实验校验和记录 | 未完成时后台继续，完成通知唤醒 Worker；也可设置 wait:null 等待最终结果 |
-| `complete_worker`         | 结果已登记，报告已写入并提交                     | 等待校验和提交；当前工具批次结束后停止模型生成，由 runner 保存会话、关闭 Worker |
-| `refresh_researcher`      | handoff 文件已写入、刷新请求已接受               | 不等 Worker；旧 Researcher 在当前工具批次结束后收尾                             |
+| 调用                                 | 返回时已经完成什么                       | 调用者是否等整个任务                                                            |
+| ------------------------------------ | ---------------------------------------- | ------------------------------------------------------------------------------- |
+| `launch_worker`                      | proposal 已接受并登记                    | 不等 Worker 完成；Researcher 可以继续派发和研究                                 |
+| `request_review`                     | Reviewer 已结束，反馈已经可用            | Worker 在该工具调用中等待                                                       |
+| `background_bash`                    | 短等待到期或任务已结束                   | 返回任务标识后继续执行，完成结果通过通知交付；正式实验包含数据库收尾            |
+| `background_bash({evaluation:true})` | 返回当前状态；最终完成包含实验校验和记录 | 未完成时后台继续，完成通知唤醒 Worker；也可设置 wait:null 等待最终结果          |
+| `complete_worker`                    | 结果已登记，报告已写入并提交             | 等待校验和提交；当前工具批次结束后停止模型生成，由 runner 保存会话、关闭 Worker |
+| `refresh_researcher`                 | handoff 文件已写入、刷新请求已接受       | 不等 Worker；旧 Researcher 在当前工具批次结束后收尾                             |
 
 一轮 Researcher 回复可以包含多次 `launch_worker` 调用；每个接受成功的 proposal 对应独立 Worker。实际同时运行多少个 Worker、模型请求和实验，分别受不同限制控制，不保证这些工具调用本身以某种 SDK 执行顺序并行。
 
@@ -91,16 +91,16 @@ Researcher 忙碌时，完成报告保留在 SQLite inbox。当前工作、已�
 
 ## 程序校验与研究判断的边界
 
-| 事项                                          | 当前由谁负责                                |
-| --------------------------------------------- | ------------------------------------------- |
-| 研究目标、proposal 是否值得尝试、选择哪个父代 | Researcher                                  |
-| 具体实现、调试和响应审查意见                  | Worker                                      |
-| 修改范围、固定评估条件、proposal 忠实度       | Agent 遵循任务，Reviewer 检查               |
-| 审查意见如何影响后续实现                      | Reviewer 显式 decision；程序不解析 Markdown 推断结论        |
-| 代码已提交、继承记录未改、测量对应当前实现    | 程序校验                                    |
-| JSON Schema、run 选择完整性、指标算术         | 程序校验                                    |
-| 并发、状态记录、消息交付、受管理进程清理      | Supervisor 与运行时                         |
-| GPU/CPU 设备及资源分配                        | 任务和 assignment 约定，Worker 在命令中落实 |
+| 事项                                          | 当前由谁负责                                         |
+| --------------------------------------------- | ---------------------------------------------------- |
+| 研究目标、proposal 是否值得尝试、选择哪个父代 | Researcher                                           |
+| 具体实现、调试和响应审查意见                  | Worker                                               |
+| 修改范围、固定评估条件、proposal 忠实度       | Agent 遵循任务，Reviewer 检查                        |
+| 审查意见如何影响后续实现                      | Reviewer 显式 decision；程序不解析 Markdown 推断结论 |
+| 代码已提交、继承记录未改、测量对应当前实现    | 程序校验                                             |
+| JSON Schema、run 选择完整性、指标算术         | 程序校验                                             |
+| 并发、状态记录、消息交付、受管理进程清理      | Supervisor 与运行时                                  |
+| GPU/CPU 设备及资源分配                        | 任务和 assignment 约定，Worker 在命令中落实          |
 
 正式实验开始前必须存在当前 commit 的最新一轮 completed 且 approved 审核。审核记录 run_boundary（当时已分配的最大 run 编号）；实验期间只允许该边界之后、框架实际分配给当前 Worker 且测量同一 commit 的 run 目录产生未提交产物。审核与完成前要求产物已提交。任何新 commit 都需要重新审核才能继续实验；完成不新增审核门槛。审查期间禁止并发正式实验，结束时核对工作区仍未变化。
 
@@ -108,7 +108,7 @@ Researcher 忙碌时，完成报告保留在 SQLite inbox。当前工作、已�
 
 ## 运行生命周期
 
-每项研究同时只有一个前台 Pi attachment，由 [attachment.ts](../../src/attachment.ts) 在现有 SQLite settings 中原子认领。占用记录包含 Pi PID、进程启动身份及进程内 nonce；reload 保留，stop 不释放，detach、退出或成功切换研究时释放。后续 attach 确认原 Pi 已退出后可接手；没有额外锁文件、心跳或后台服务。这与 Supervisor 对 Git 项目的运行占用分开：前台退出释放 attachment，但不停止研究。
+每项研究同时只有一个前台 Pi attachment，由 [attachment.ts](../../src/attachment.ts) 在现有 SQLite metadata 中原子认领。占用记录包含 Pi PID、进程启动身份及进程内 nonce；reload 保留，stop 不释放，detach、退出或成功切换研究时释放。后续 attach 确认原 Pi 已退出后可接手；没有额外锁文件、心跳或后台服务。这与 Supervisor 对 Git 项目的运行占用分开：前台退出释放 attachment，但不停止研究。
 
 Research 的 `status` 直接记录 running/pausing/paused/stopped，是研究状态的唯一判断来源，与 Researcher 会话本身的工作状态分开。`pause` 和预算到限不取消已接受 Worker。stop 完整收尾后写 stopped，并保留 pause_reason；显式加载旧进度时恢复为 paused（有暂停原因）或 running。Worker 容量满只拒绝新增派发，释放容量后可继续。
 
@@ -120,24 +120,24 @@ Researcher 的人工输入、queue/steer 和研究管理命令统一提交给 Su
 
 代码按职责分组。前台通过回环 HTTP 访问 Supervisor，浏览器 Dashboard 始终使用 HTTPS；角色通过 IPC 调用 Supervisor 的业务操作。平台进程探测位于底层模块，不依赖 Supervisor 或数据库。
 
-| 目录 / 入口 | 职责 |
-| --- | --- |
-| [host.ts](../../src/host.ts)、[client.ts](../../src/client.ts) | Pi 命令入口，以及 check/start/attach、服务连接和客户端请求 |
-| [protocol/](../../src/protocol/index.ts)、[domain/](../../src/domain/frontier.ts) | 跨进程的数据类型、状态枚举，以及纯领域计算 |
-| [task/](../../src/task/index.ts)、[config/](../../src/config/index.ts) | 任务与 spec 校验、配置合并、预算规则 |
-| [supervisor/](../../src/supervisor/main.ts) | 管理活跃角色、派发操作、退出与恢复；[service.ts](../../src/supervisor/service.ts) 负责持久化业务规则，[reload.ts](../../src/supervisor/reload.ts) 准备重新加载时的 Researcher 上下文 |
-| [runner/](../../src/runner/main.ts) | 单个角色的进程、会话、工具、消息投递和收尾；通过 IPC 请求业务操作 |
-| [pi/](../../src/pi/session.ts) | Pi SDK 资源与会话适配、上下文构造和用量；[session-input.ts](../../src/pi/session-input.ts) 单独管理输入准备、压缩、取消和关闭的顺序 |
-| [roles/](../../src/roles/prompts.ts) | 三类角色的指令、初始消息和专属工具定义 |
-| [delegation/](../../src/delegation/subagents.ts) | pi-subagents 公开接口集成、助手活动和权限桥接 |
-| [background/](../../src/background/jobs.ts) | 后台命令任务、等待与完成通知 |
-| [process/](../../src/process/spawn.ts) | Node 子进程启动、Pi SDK bootstrap、PID 身份与存活探测；[windows.ts](../../src/process/windows.ts) 集中 PowerShell 身份查询和 taskkill 实现 |
-| [resources/](../../src/resources/process-guard.ts) | 命令进程的所有权与清理确认、ProcessGuard 和 Windows Job Object；底层进程查询复用 process 模块 |
-| [evaluation/](../../src/evaluation/result.ts)、[git.ts](../../src/git.ts)、[worker-paths.ts](../../src/worker-paths.ts) | baseline、实验和完成证据校验，以及 Git 操作和统一路径 |
-| [store/](../../src/store/index.ts)、[llm/](../../src/llm/index.ts) | SQLite 事务、历史查询，以及模型请求调度 |
-| [server/](../../src/server/index.ts) | Dashboard HTTPS / Supervisor 回环 HTTP 认证、路由和事件流；[dashboard.ts](../../src/server/dashboard.ts) 管理前台网页生命周期，[proxy.ts](../../src/server/proxy.ts) 转发后台 API 与 SSE，[assets.ts](../../src/server/assets.ts) 提供静态页面，[artifacts.ts](../../src/server/artifacts.ts) 读取历史实验工件 |
-| [ui/](../../src/ui/panel.ts)、[web/](../../web/src/app/App.tsx) | TUI 与浏览器；TUI 面板管理导航和交互，Agents、Population、Settings 的页面展示各自独立 |
-| [dev/](../../src/dev/fixtures.ts) | 本地网页演示数据，不进入发行 runtime |
+| 目录 / 入口                                                                                                             | 职责                                                                                                                                                                                                                                                                                                           |
+| ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [host.ts](../../src/host.ts)、[client.ts](../../src/client.ts)                                                          | Pi 命令入口，以及 check/start/attach、服务连接和客户端请求                                                                                                                                                                                                                                                     |
+| [protocol/](../../src/protocol/index.ts)、[domain/](../../src/domain/frontier.ts)                                       | 跨进程的数据类型、状态枚举，以及纯领域计算                                                                                                                                                                                                                                                                     |
+| [task/](../../src/task/index.ts)、[config/](../../src/config/index.ts)                                                  | 任务与 spec 校验、配置合并、预算规则                                                                                                                                                                                                                                                                           |
+| [supervisor/](../../src/supervisor/main.ts)                                                                             | 管理活跃角色、派发操作、退出与恢复；[service.ts](../../src/supervisor/service.ts) 负责持久化业务规则，[reload.ts](../../src/supervisor/reload.ts) 准备重新加载时的 Researcher 上下文                                                                                                                           |
+| [runner/](../../src/runner/main.ts)                                                                                     | 单个角色的进程、会话、工具、消息投递和收尾；通过 IPC 请求业务操作                                                                                                                                                                                                                                              |
+| [pi/](../../src/pi/session.ts)                                                                                          | Pi SDK 资源与会话适配、上下文构造和用量；[session-input.ts](../../src/pi/session-input.ts) 单独管理输入准备、压缩、取消和关闭的顺序                                                                                                                                                                            |
+| [roles/](../../src/roles/prompts.ts)                                                                                    | 三类角色的指令、初始消息和专属工具定义                                                                                                                                                                                                                                                                         |
+| [delegation/](../../src/delegation/subagents.ts)                                                                        | pi-subagents 公开接口集成、助手活动和权限桥接                                                                                                                                                                                                                                                                  |
+| [background/](../../src/background/jobs.ts)                                                                             | 后台命令任务、等待与完成通知                                                                                                                                                                                                                                                                                   |
+| [process/](../../src/process/spawn.ts)                                                                                  | Node 子进程启动、Pi SDK bootstrap、PID 身份与存活探测；[windows.ts](../../src/process/windows.ts) 集中 PowerShell 身份查询和 taskkill 实现                                                                                                                                                                     |
+| [resources/](../../src/resources/process-guard.ts)                                                                      | 命令进程的所有权与清理确认、ProcessGuard 和 Windows Job Object；底层进程查询复用 process 模块                                                                                                                                                                                                                  |
+| [evaluation/](../../src/evaluation/result.ts)、[git.ts](../../src/git.ts)、[worker-paths.ts](../../src/worker-paths.ts) | baseline、实验和完成证据校验，以及 Git 操作和统一路径                                                                                                                                                                                                                                                          |
+| [store/](../../src/store/index.ts)、[llm/](../../src/llm/index.ts)                                                      | SQLite 事务、历史查询，以及模型请求调度                                                                                                                                                                                                                                                                        |
+| [server/](../../src/server/index.ts)                                                                                    | Dashboard HTTPS / Supervisor 回环 HTTP 认证、路由和事件流；[dashboard.ts](../../src/server/dashboard.ts) 管理前台网页生命周期，[proxy.ts](../../src/server/proxy.ts) 转发后台 API 与 SSE，[assets.ts](../../src/server/assets.ts) 提供静态页面，[artifacts.ts](../../src/server/artifacts.ts) 读取历史实验工件 |
+| [ui/](../../src/ui/panel.ts)、[web/](../../web/src/app/App.tsx)                                                         | TUI 与浏览器；TUI 面板管理导航和交互，Agents、Population、Settings 的页面展示各自独立                                                                                                                                                                                                                          |
+| [dev/](../../src/dev/fixtures.ts)                                                                                       | 本地网页演示数据，不进入发行 runtime                                                                                                                                                                                                                                                                           |
 
 `supervisor/main.ts` 管理正在运行的进程，`supervisor/service.ts` 校验并变更持久状态，二者不互相代替。`resources/` 负责“谁拥有和清理进程”，`process/` 负责“怎样启动和探测进程”。通用 `util.ts` 仅保留 ID、文件、路径、定时器和错误等基础工具。
 

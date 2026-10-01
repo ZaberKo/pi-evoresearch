@@ -14,15 +14,15 @@ export function prepareResearchReload(
 ): void {
   const prepare = (m: Mutation) => {
     const research = m.research;
-    if (research.process_id !== null)
+    if (research.supervisor_pid !== null)
       fail("The previous research owner has not been reconciled.");
-    const oldContext = store.setting<ResearcherContext>(
+    const oldContext = store.metadata<ResearcherContext>(
       researcherContextKey(researchId),
     );
     const source = research.researcher_session ?? oldContext?.source ?? null;
-    const run = research.instance_id
-      ? store.setting<SupervisorRun>(
-          supervisorRunKey(researchId, research.instance_id),
+    const run = research.supervisor_instance_id
+      ? store.metadata<SupervisorRun>(
+          supervisorRunKey(researchId, research.supervisor_instance_id),
         )
       : undefined;
     const workers = store
@@ -56,7 +56,7 @@ export function prepareResearchReload(
       `Workers requiring a decision and their recorded interruption information:\n${JSON.stringify(workers, null, 2)}`,
       `Experiment processes whose outcome remains uncertain:\n${JSON.stringify(evaluations, null, 2)}`,
     ].join("\n\n");
-    store.setSetting(researcherContextKey(researchId), {
+    store.setMetadata(researcherContextKey(researchId), {
       request_id: id(),
       kind: "reload",
       source: source?.leaf_id ? source : null,

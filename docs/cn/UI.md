@@ -42,7 +42,7 @@ Researcher 节点直接显示其状态：`starting` 初始化，`running` 处理
 
 Population 的 Baseline 与 Worker 详情和 Agents 会话使用相同的窗口右侧抽屉，覆盖页面，不挤压画板；窄屏占满窗口。标题、页签及底部操作固定，中间内容独立滚动，Esc 或关闭按钮收起详情。Worker 的 Code parent、Parent commit 和 Final commit（尚未完成时为 Candidate commit）固定在页签上方；最终提交保存提交的报告与结果，run 卡片的 Code commit 则是该次实验使用的代码版本。Worker 详情保留 Metrics、Assignment、Report、Result、Runs；不再放 Diff、Review、Session 页签或 Reviewer history 按钮。**View Worker conversation** 跳到 Agents 打开该 Worker，审查记录从其会话或 Agents、Activity 进入；即使 Worker 已结束，也会把所选历史分支临时加入画板。关闭会话后恢复当前委派显示。代码继承关系只在 Population 的演化树展示。
 
-Runs 按 run 编号依次显示独立卡片，包含状态、耗时、代码提交、命令和输出目录；结果采用的 run 标记为 Selected。每张卡片自带默认折叠的 Execution log，展开时才加载对应 evaluation 的日志，多个日志可以同时展开。Result 页签顶部显示该 Worker 的 selected_runs 累计耗时及全部 runs 累计耗时（包括失败 run）。耗时按 ended_at − created_at 计算，包含启动与结束校验、不含排队等待；未结束或缺失记录的耗时明确标注且不计入合计。合计是各 run 时长之和，不是研究经过的墙钟时间。
+Runs 按 run 编号依次显示独立卡片，包含状态、耗时、代码提交、命令和输出目录；结果采用的 run 标记为 Selected。每张卡片自带默认折叠的 Execution log，展开时才加载对应 evaluation 的日志，多个日志可以同时展开。Result 页签顶部显示该 Worker 的 selected_runs 累计耗时及全部 runs 累计耗时（包括失败 run）。耗时按 finished_at − created_at 计算，包含启动与结束校验、不含排队等待；未结束或缺失记录的耗时明确标注且不计入合计。合计是各 run 时长之和，不是研究经过的墙钟时间。
 
 Activity 集中展示当前 Research 的 Worker 执行、实验和审查记录，审查条目链接到 Agents 的对应 Reviewer。Implementation reviews 不是多次 start 的研究列表。
 
@@ -56,7 +56,7 @@ Activity 集中展示当前 Research 的 Worker 执行、实验和审查记录�
 
 拖动滑块时，客户端同一时间只保留一个历史快照请求，完成后直接读取最新的游标位置，不会每步中止上一个请求而导致拖动全程拿不到结果。新快照返回前，页面继续显示上一份快照，不隐藏内容，也不设为 `inert`；序号旁的小转圈表示仍在加载。候选产物和会话日志同理：切换序号时保留旧内容直到新内容返回，只有切换 Worker、分区或运行时才显示加载占位。
 
-事件能重建 Research、Worker、审查、实验与通知的持久化状态。会话依据原生记录 ID 读取，实验日志依据单独保存的日志边界读取，报告和结果依赖已提交的证据；文件仍需可读。LLM 实时占用、实验等待队列、尚未落盘的输出及每次请求临时变换的模型上下文都不在完整回放范围内。因此这里是“记录历史”，不是完整运行现场重放。
+事件能重建 Research、Worker、审查、实验与通知的持久化状态。会话依据原生记录 ID 读取，实验日志只展示该时点已经结束运行的完整日志，报告和结果依赖已提交的证据；文件仍需可读。LLM 实时占用、实验等待队列、尚未落盘的输出及每次请求临时变换的模型上下文都不在完整回放范围内。因此这里是“记录历史”，不是完整运行现场重放。
 
 结果图的 SVG 宽度通过 ResizeObserver 与容器同步，字体保持 12px，不随大屏整体放大；平行坐标轴多时横向滚动。
 
@@ -146,7 +146,7 @@ TUI 和 Dashboard 将 Pi 的 `nestedCalls` 记录展示在父工具下面；TUI 
 
 “保留上下文”是按 Pi compact 规则还原的摘要与消息，不是逐次模型请求抓包；插件在请求前临时改写的最终 payload 没有完整保存。
 
-网页的历史游标使用数据库事件序号；树、指标、审查、日志和会话在同一水位查看。历史模式禁用控制。SSE 通知最新序号，客户端合并通知后读取状态，断线重连重新同步；后台完成记录不依赖浏览器在线。会话使用该版本 SessionRef 的 `last_entry_id` 限定 Full History，使用 `leaf_id` 还原 Context；不保存或查询会话字节水位。实验日志在独立的日志边界表中保存可读长度。原生记录边界缺失、选中分支内容变化或日志被截短时明确报错。
+网页的历史游标使用数据库事件序号；树、指标、审查和会话按同一事件版本查看。历史模式禁用控制。SSE 通知最新序号，客户端合并通知后读取状态，断线重连重新同步；后台完成记录不依赖浏览器在线。会话使用该版本 SessionRef 的 `last_entry_id` 限定 Full History，使用 `leaf_id` 还原 Context；不保存或查询会话字节水位。实验日志不生成增长事件，也不记录字节边界。Live 模式只在展开日志时每次请求结束后间隔一秒刷新，收起、切换历史或运行结束后停止轮询。历史中已成功或失败的运行展示结束日志；尚未结束或状态未知时提示未保存该时点输出。原生会话记录边界缺失或选中分支内容变化时明确报错。
 
 历史读取失败的提示在后续成功读取或返回 Live 时清除。Population 若保留了 Result 选项卡，但回放时点尚无结果，会暂时显示 Metrics；回到已有结果的时点后恢复 Result。命令已被服务端接受、仅后续画面刷新失败时，仍清空已发送草稿，并明确提示刷新失败，避免误导用户重复提交。
 
@@ -172,21 +172,21 @@ Result、Settings 的配置对象、结构化指标和非对话文档中的 JSON
 
 React 状态不等于研究历史。研究事实来自当前事件快照；交互偏好、请求状态和布局测量留在浏览器，不写入历史。状态按以下范围管理：
 
-| 位置 | 状态及范围 |
-| --- | --- |
-| `useResearchConnection` | 当前展示快照、最新序号、历史游标、连接/请求/错误状态、服务身份、新候选计数。实时快照单独保留；SSE 在回放时只能更新实时副本与最新序号，不覆盖历史画面。返回 Live 先恢复实时副本，刷新成功后才开放控制。历史请求串行合并，过时请求失败不阻塞新游标。发送中的 ref 防止同一批事件重复提交。 |
-| `App` | Researcher 草稿、投递模式、Population 指标选择在页面与候选切换间保留；发送回执只清除本次提交的草稿。新候选提示只在 Live 显示。 |
-| `useDashboardRoute` | 页面和所选 Agent/Worker 存在 URL，由路由管理；历史位置不改写 URL 选择。所选实体尚未出现的历史帧不展示其详情。 |
-| `HistoryBar` / `useHistoryPlayback` | 速度、播放时钟、速度弹窗属于浏览器操作。播放以时间推进目标序号；手动定位或返回 Live 停止播放。加载失败停止播放，不自动执行研究控制命令。 |
-| `SessionLog` | 查看模式、分页游标、分页固定帧、已加载记录、加载/错误状态、实时状态、重载计数、滚动距离与跳转按钮。切换目标、审查轮次、原生 session 或 Live/History 模式时重建；全局回放改变帧时清除局部分页固定位置。异步响应必须仍属于当前请求。Latest review 的请求明确绑定最新 review ID，新轮次尚无会话时不借用上一轮内容。 |
-| `AgentConversation` / `Agents` | System prompt 的 portal 容器只用于布局；显示已保存 Agent 的开关是浏览偏好。实时状态不会写回研究快照。 |
-| `Population` / `WorkerDetail` / `RunList` | 搜索、筛选、分支折叠保留在当前页面。Worker 详情按 Worker ID 重建，Result 在尚无结果的帧回退到 Metrics；每个 run 的日志展开状态按 evaluation ID 隔离。 |
-| `Artifact` | 产物正文与错误按 Worker、产物种类、run 和事件序号加载。允许加载时暂留上一帧正文；取消后的响应不能覆盖当前内容。 |
-| `Results` / `MetricChart` | 指标选择、进度横轴、冻结图表范围是显示设置。Results 切页或切换 Live/History 会重建；冻结范围回退到更早事件时丢弃未来数据。Population 的指标选择由 App 单独保留。 |
-| `CandidatePreview` | 悬浮对象、关闭计时器、锚点、焦点与位置仅用于预览；候选或锚点消失后关闭，不能在未来帧重新冒出旧预览。 |
-| `FlowCanvas` / `useChartWidth` | 节点尺寸、画布 pan/zoom 和图表宽度仅影响布局，不改变实体、指标或历史游标；尺寸 observer 与动画帧随组件清理。 |
-| `ResearchStats` | 浏览器时钟仅用于实时经过时间；历史视图不使用当前时间估算当时用量。 |
-| `theme` / `api` | 主题使用 localStorage，认证使用标签页 sessionStorage；两者不随历史游标回放。研究快照、产物和会话正文不持久化到这些存储中。 |
+| 位置                                      | 状态及范围                                                                                                                                                                                                                                                                                                       |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useResearchConnection`                   | 当前展示快照、最新序号、历史游标、连接/请求/错误状态、服务身份、新候选计数。实时快照单独保留；SSE 在回放时只能更新实时副本与最新序号，不覆盖历史画面。返回 Live 先恢复实时副本，刷新成功后才开放控制。历史请求串行合并，过时请求失败不阻塞新游标。发送中的 ref 防止同一批事件重复提交。                          |
+| `App`                                     | Researcher 草稿、投递模式、Population 指标选择在页面与候选切换间保留；发送回执只清除本次提交的草稿。新候选提示只在 Live 显示。                                                                                                                                                                                   |
+| `useDashboardRoute`                       | 页面和所选 Agent/Worker 存在 URL，由路由管理；历史位置不改写 URL 选择。所选实体尚未出现的历史帧不展示其详情。                                                                                                                                                                                                    |
+| `HistoryBar` / `useHistoryPlayback`       | 速度、播放时钟、速度弹窗属于浏览器操作。播放以时间推进目标序号；手动定位或返回 Live 停止播放。加载失败停止播放，不自动执行研究控制命令。                                                                                                                                                                         |
+| `SessionLog`                              | 查看模式、分页游标、分页固定帧、已加载记录、加载/错误状态、实时状态、重载计数、滚动距离与跳转按钮。切换目标、审查轮次、原生 session 或 Live/History 模式时重建；全局回放改变帧时清除局部分页固定位置。异步响应必须仍属于当前请求。Latest review 的请求明确绑定最新 review ID，新轮次尚无会话时不借用上一轮内容。 |
+| `AgentConversation` / `Agents`            | System prompt 的 portal 容器只用于布局；显示已保存 Agent 的开关是浏览偏好。实时状态不会写回研究快照。                                                                                                                                                                                                            |
+| `Population` / `WorkerDetail` / `RunList` | 搜索、筛选、分支折叠保留在当前页面。Worker 详情按 Worker ID 重建，Result 在尚无结果的帧回退到 Metrics；每个 run 的日志展开状态按 evaluation ID 隔离。                                                                                                                                                            |
+| `Artifact`                                | 产物正文与错误按 Worker、产物种类、run 和事件序号加载。允许加载时暂留上一帧正文；取消后的响应不能覆盖当前内容。                                                                                                                                                                                                  |
+| `Results` / `MetricChart`                 | 指标选择、进度横轴、冻结图表范围是显示设置。Results 切页或切换 Live/History 会重建；冻结范围回退到更早事件时丢弃未来数据。Population 的指标选择由 App 单独保留。                                                                                                                                                 |
+| `CandidatePreview`                        | 悬浮对象、关闭计时器、锚点、焦点与位置仅用于预览；候选或锚点消失后关闭，不能在未来帧重新冒出旧预览。                                                                                                                                                                                                             |
+| `FlowCanvas` / `useChartWidth`            | 节点尺寸、画布 pan/zoom 和图表宽度仅影响布局，不改变实体、指标或历史游标；尺寸 observer 与动画帧随组件清理。                                                                                                                                                                                                     |
+| `ResearchStats`                           | 浏览器时钟仅用于实时经过时间；历史视图不使用当前时间估算当时用量。                                                                                                                                                                                                                                               |
+| `theme` / `api`                           | 主题使用 localStorage，认证使用标签页 sessionStorage；两者不随历史游标回放。研究快照、产物和会话正文不持久化到这些存储中。                                                                                                                                                                                       |
 
 实现入口：[panel.ts](../../src/ui/panel.ts)（布局与按键路由）、[conversation-pane.ts](../../src/ui/conversation-pane.ts)（会话）、[researcher-input.ts](../../src/ui/researcher-input.ts)（输入）、[population-page.ts](../../src/ui/population-page.ts)、[pages.ts](../../src/ui/pages.ts)（Agents 与 Settings）、[chrome.ts](../../src/ui/chrome.ts)（页头与按键提示）、[population.ts](../../src/ui/population.ts)、[App.tsx](../../web/src/app/App.tsx)、[features/](../../web/src/features/)、[theme/tokens.css](../../web/src/theme/tokens.css)、[MarkdownDocument.tsx](../../web/src/components/MarkdownDocument.tsx)、[session-log.ts](../../src/server/session-log.ts)。
 
@@ -207,7 +207,6 @@ Agents 首页（TUI 和 Dashboard）显示 `Tokens 2.1M (cache hit 75.0%)`：
 Dashboard 的 System prompt 卡片位于会话标题与状态下方、消息滚动区外，只展示该 Agent 会话保存的基础系统指令。Session file 与模型、thinking、上下文和 TPS 同属会话信息区，文件行在状态行上方；展开文件名可查看和复制完整路径。Full History 查看保存的历史（含压缩前记录）；Context 查看 Pi 压缩后保留的摘要与消息，并非最终发送给模型的完整 API 请求。Show earlier 仅加载更早的记录，不执行 Agent，也不恢复任务。两种查看模式使用紧凑分段切换；浏览更早记录时，独立提示条说明实时更新暂停，并提供 Resume live updates（实时会话）或 Back to latest（保存的会话）入口。
 
 Worker 因研究停止、异常退出或未正常收尾而中断时，持久化状态为 `interrupted`。TUI 和 Dashboard 直接使用该状态（Dashboard 显示为 `Interrupted`），具体原因保留在错误详情中，不再根据错误内容推断显示状态。
-
 
 Reviewer 的状态直接来自每次审查记录：`running / completed / failed / interrupted`，不再以 `saved` 代替结果。历史审查界面显示每轮审查的状态、Reviewer ID 和批准/要求修改结论；Dashboard 将轮次与时间放在选择器中，身份与结论放在标题和审查信息区。同一 Reviewer 可对应多轮记录，TUI 选择器同时显示轮次编号，避免复用后的同结论记录无法区分。失败和中断记录同样可以查看已有会话与错误原因；`completed` 仅表示正常返回意见，是否通过由 `decision` 单独表示。
 

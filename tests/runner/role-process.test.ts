@@ -111,62 +111,97 @@ it("closing a role rejects in-flight snapshot requests and reports no live sessi
   expect(f.remote.status()).toBeNull();
 });
 
-it("starts each role in a distinct SDK process and captures startup failures outside the terminal", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "evo-role-process-"));
-  const controller = new AbortController();
-  const dbPath = join(directory, "agent", "evoresearch", "state.sqlite");
-  const store = new Store(dbPath);
-  store.close();
-  const identities: { pid: number; identity: string }[] = [];
-  const launched: Awaited<ReturnType<typeof launchRoleProcess>>[] = [];
-  try {
-    for (const role of ["researcher", "worker", "reviewer"] as const) {
-      launched.push(
-        await launchRoleProcess(
-          {
-            role,
-            researchId: "missing-research",
-            dbPath,
-            token: "fixture-capability",
-            nonce: role + "-nonce",
-            workerId: role === "researcher" ? undefined : "worker-id",
-            reviewRequestId: role === "reviewer" ? "review-id" : undefined,
-          },
-          {
-            directory,
-            signal: controller.signal,
-            registered(pid, identity) {
-              identities.push({ pid, identity });
+it.each([
+  "normal",
+  "exit-write-failure",
+  "abort-exit-write-failure",
+  "guard-write-failure",
+])(
+  "isolates role startup failures and exit persistence errors (%s)",
+  async (mode) => {
+    const directory = await mkdtemp(join(tmpdir(), "evo-role-process-"));
+    const controllers: AbortController[] = [];
+    const dbPath = join(directory, "agent", "evoresearch", "state.sqlite");
+    const store = new Store(dbPath);
+    store.close();
+    const identities: { pid: number; identity: string }[] = [];
+    const launched: Awaited<ReturnType<typeof launchRoleProcess>>[] = [];
+    try {
+      for (const role of ["researcher", "worker", "reviewer"] as const) {
+        const controller = new AbortController();
+        controllers.push(controller);
+        launched.push(
+          await launchRoleProcess(
+            {
+              role,
+              researchId: "missing-research",
+              dbPath,
+              token: "fixture-capability",
+              nonce: role + "-nonce",
+              workerId: role === "researcher" ? undefined : "worker-id",
+              reviewRequestId: role === "reviewer" ? "review-id" : undefined,
             },
-          },
-        ),
+            {
+              directory,
+              signal: controller.signal,
+              registered(pid, identity) {
+                identities.push({ pid, identity });
+              },
+              guardRegistered() {
+                if (mode === "guard-write-failure")
+                  throw new Error("guard write refused");
+              },
+              exited() {
+                if (mode === "abort-exit-write-failure") controller.abort();
+                if (mode.includes("exit-write-failure"))
+                  throw new Error("exit write refused");
+              },
+            },
+          ),
+        );
+      }
+      expect(identities).toHaveLength(3);
+      expect(new Set(identities.map(({ pid }) => pid)).size).toBe(3);
+      expect(identities.every(({ pid }) => pid !== process.pid)).toBe(true);
+      const settled = await Promise.allSettled(
+        launched.map(({ done }) => done),
       );
-    }
-    expect(identities).toHaveLength(3);
-    expect(new Set(identities.map(({ pid }) => pid)).size).toBe(3);
-    expect(identities.every(({ pid }) => pid !== process.pid)).toBe(true);
-    const settled = await Promise.allSettled(launched.map(({ done }) => done));
-    for (const result of settled) {
-      expect(result.status).toBe("rejected");
-      if (result.status === "rejected")
-        expect(String(result.reason)).toContain("Unknown research");
-    }
-    for (const { pid } of identities)
-      expect(await processIdentity(pid)).toBeNull();
-    const files = (await readdir(join(directory, "logs"))).filter((file) =>
-      file.endsWith(".log"),
-    );
-    expect(files).toHaveLength(3);
-    for (const file of files)
-      expect(await readFile(join(directory, "logs", file), "utf8")).toContain(
-        "Unknown research",
+      for (const result of settled) {
+        expect(result.status).toBe("rejected");
+        if (result.status === "rejected") {
+          if (mode === "normal" || mode === "exit-write-failure")
+            expect(String(result.reason)).toContain("Unknown research");
+          if (mode === "guard-write-failure")
+            expect(String(result.reason)).toContain(
+              "Failed to handle Agent role_ready: guard write refused",
+            );
+          if (mode.includes("exit-write-failure"))
+            expect(String(result.reason)).toContain(
+              "Failed to record Agent process exit: exit write refused",
+            );
+        }
+      }
+      for (const role of launched)
+        expect(await role.cleanup).toMatchObject({ status: "confirmed" });
+      for (const { pid } of identities)
+        expect(await processIdentity(pid)).toBeNull();
+      const files = (await readdir(join(directory, "logs"))).filter((file) =>
+        file.endsWith(".log"),
       );
-  } finally {
-    controller.abort();
-    await Promise.allSettled(launched.map(({ done }) => done));
-    await rm(directory, { recursive: true, force: true });
-  }
-}, 60_000);
+      expect(files).toHaveLength(3);
+      if (mode === "normal" || mode === "exit-write-failure")
+        for (const file of files)
+          expect(
+            await readFile(join(directory, "logs", file), "utf8"),
+          ).toContain("Unknown research");
+    } finally {
+      for (const controller of controllers) controller.abort();
+      await Promise.allSettled(launched.map(({ done }) => done));
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
 
 it("runs a real headless Researcher and dispatches persisted user commands through native Pi", async () => {
   const { mkdir, writeFile } = await import("node:fs/promises");
@@ -250,10 +285,10 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
     researcher_session: null,
     researcher_status: "starting",
     limits,
-    api_address: null,
-    instance_id: null,
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: null,
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
   });
   const supervisor = new Supervisor(store, researchId);
@@ -273,7 +308,7 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
     expect(await readFile(join(root, "role-cwd.txt"), "utf8")).toBe(directory);
     const initial = await remote.read();
     expect(initial.reset?.commands.map(({ name }) => name)).toContain("probe");
-    const runtime = store.setting<{ pid: number }>(
+    const runtime = store.metadata<{ pid: number }>(
       "runtime:" + researchId + ":researcher",
     );
     expect(runtime?.pid).not.toBe(process.pid);
@@ -402,14 +437,14 @@ it.each([
         researcher_session: null,
         researcher_status: "starting",
         limits,
-        api_address: null,
-        instance_id: researchId === "previous" ? "dead-owner" : null,
-        process_id: researchId === "previous" && !closed ? 999999999 : null,
-        process_start_identity:
+        supervisor_url: null,
+        supervisor_instance_id: researchId === "previous" ? "dead-owner" : null,
+        supervisor_pid: researchId === "previous" && !closed ? 999999999 : null,
+        supervisor_start_identity:
           researchId === "previous" && !closed ? "dead" : null,
         last_error: null,
       });
-    store.setSetting(supervisorRunKey("previous", "dead-owner"), {
+    store.setMetadata(supervisorRunKey("previous", "dead-owner"), {
       started_at: null,
       ...(closed
         ? {
@@ -421,7 +456,7 @@ it.each([
         : {}),
     });
     const projectKey = "project_owner:" + (await projectIdentity(root));
-    store.setSetting(projectKey, "previous");
+    store.setMetadata(projectKey, "previous");
     const child = spawn(
       process.execPath,
       ["-e", "setInterval(() => {}, 1000)"],
@@ -433,16 +468,16 @@ it.each([
     try {
       const identity = await processIdentity(child.pid!);
       expect(identity).not.toBeNull();
-      store.setSetting("runtime:previous:researcher", {
+      store.setMetadata("runtime:previous:researcher", {
         role: "researcher",
         ...(guard
           ? {
               pid: 999999998,
-              start: "gone",
+              start_identity: "gone",
               guard_pid: child.pid,
-              guard_start: identity,
+              guard_start_identity: identity,
             }
-          : { pid: child.pid, start: identity }),
+          : { pid: child.pid, start_identity: identity }),
         done: true,
       });
       await expect(waitForRoleProcesses(store, "previous", 10)).rejects.toThrow(
@@ -455,7 +490,7 @@ it.each([
       });
       await new Promise((resolve) => setTimeout(resolve, 75));
       expect(claimReady).toBe(false);
-      expect(store.setting(projectKey)).toBe("previous");
+      expect(store.metadata(projectKey)).toBe("previous");
       child.kill();
       await exited;
       const claim = await preparing;
@@ -463,7 +498,7 @@ it.each([
         claim();
         return {};
       });
-      expect(store.setting(projectKey)).toBe("next");
+      expect(store.metadata(projectKey)).toBe("next");
     } finally {
       if (child.exitCode === null) child.kill("SIGKILL");
       await exited;

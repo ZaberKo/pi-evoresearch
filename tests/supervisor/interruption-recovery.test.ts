@@ -1,4 +1,4 @@
-import { requests } from "../../src/store/schema.js";
+import { llmRequests } from "../../src/store/schema.js";
 import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { processIdentity } from "../../src/process/identity.js";
@@ -37,7 +37,7 @@ it("settles an old owner's queued experiments on recovery without replaying thei
       actor: {
         role: "worker",
         worker_id: f.w.worker_id,
-        token: f.w.runner_token,
+        token: f.store.issueToken(f.s.research_id, "worker", f.w.worker_id),
         nonce: "old-session",
       },
       worker_id: f.w.worker_id,
@@ -75,14 +75,14 @@ it("repairs a dead owner without launching roles, and explicit reload preserves 
     branch_hash: "a".repeat(64),
   };
   f.store.mutate(f.s.research_id, "old_owner", (m) => {
-    m.research.instance_id = "dead-owner";
-    m.research.process_id = 999999999;
-    m.research.process_start_identity = "gone";
+    m.research.supervisor_instance_id = "dead-owner";
+    m.research.supervisor_pid = 999999999;
+    m.research.supervisor_start_identity = "gone";
     m.research.researcher_session = source;
     m.research.researcher_refresh_count = 4;
     f.store.saveWorker(m, { ...f.w, status: "running" });
   });
-  f.store.setSetting(supervisorRunKey(f.s.research_id, "dead-owner"), {
+  f.store.setMetadata(supervisorRunKey(f.s.research_id, "dead-owner"), {
     started_at: "2026-01-01T00:00:00Z",
   } satisfies SupervisorRun);
   const command = f.store.enqueue(
@@ -104,7 +104,7 @@ it("repairs a dead owner without launching roles, and explicit reload preserves 
     researcher_status: "stopped",
     researcher_refresh_count: 4,
     researcher_session: source,
-    process_id: null,
+    supervisor_pid: null,
   });
   expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(false);
   expect(f.store.getResearch(f.s.research_id).state_version).toBe(
@@ -116,7 +116,7 @@ it("repairs a dead owner without launching roles, and explicit reload preserves 
     researcher_session: null,
     researcher_refresh_count: 4,
   });
-  const context = f.store.setting<ResearcherContext>(
+  const context = f.store.metadata<ResearcherContext>(
     researcherContextKey(f.s.research_id),
   )!;
   expect(context).toMatchObject({ kind: "reload", source });
@@ -129,9 +129,9 @@ it("never reconciles an owner whose process identity is still alive", async () =
   const f = await supervisorFixture();
   const identity = await processIdentity(process.pid);
   f.store.mutate(f.s.research_id, "live_owner", (m) => {
-    m.research.instance_id = "alive";
-    m.research.process_id = process.pid;
-    m.research.process_start_identity = identity;
+    m.research.supervisor_instance_id = "alive";
+    m.research.supervisor_pid = process.pid;
+    m.research.supervisor_start_identity = identity;
   });
   const before = f.store.snapshot(f.s.research_id);
   expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(false);
@@ -143,7 +143,7 @@ it.each(["closed", "replaced"] as const)(
   async (transition) => {
     const f = await supervisorFixture();
     f.store.mutate(f.s.research_id, "old_owner", (m) => {
-      m.research.instance_id = "old";
+      m.research.supervisor_instance_id = "old";
     });
     const inspecting = deferred<void>();
     const release = deferred<void>();
@@ -171,7 +171,7 @@ it.each(["closed", "replaced"] as const)(
       prepareResearchReload(f.store, f.s.research_id);
     } else
       f.store.mutate(f.s.research_id, "replacement_owner", (m) => {
-        m.research.instance_id = "replacement";
+        m.research.supervisor_instance_id = "replacement";
         m.research.researcher_status = "starting";
       });
     const request = f.store.enqueue(
@@ -195,9 +195,9 @@ it.each(["closed", "replaced"] as const)(
 it("retries partially saved interruption records and writes the closed marker last", async () => {
   const f = await supervisorFixture();
   f.store.mutate(f.s.research_id, "old_owner", (m) => {
-    m.research.instance_id = "partial";
-    m.research.process_id = 999999999;
-    m.research.process_start_identity = "gone";
+    m.research.supervisor_instance_id = "partial";
+    m.research.supervisor_pid = 999999999;
+    m.research.supervisor_start_identity = "gone";
     f.store.saveWorker(m, { ...f.w, status: "running" });
   });
   f.store.mutate(f.s.research_id, "second_worker", (m) =>
@@ -235,8 +235,9 @@ it("retries partially saved interruption records and writes the closed marker la
     reconcileStoppedResearch(f.store, f.s.research_id),
   ).rejects.toThrow("interrupted again");
   expect(
-    f.store.setting<SupervisorRun>(supervisorRunKey(f.s.research_id, "partial"))
-      ?.exit,
+    f.store.metadata<SupervisorRun>(
+      supervisorRunKey(f.s.research_id, "partial"),
+    )?.exit,
   ).toBeUndefined();
   const review = f.store.reviews(f.s.research_id)[0];
   expect(review).toMatchObject({
@@ -251,7 +252,7 @@ it("retries partially saved interruption records and writes the closed marker la
   expect(f.store.reviews(f.s.research_id)[0]).toEqual(review);
   expect(f.store.worker(f.s.research_id, "second").status).toBe("interrupted");
   expect(
-    f.store.setting<SupervisorRun>(
+    f.store.metadata<SupervisorRun>(
       supervisorRunKey(f.s.research_id, "partial"),
     ),
   ).toMatchObject({ exit: { reason: "unclean_exit" } });
@@ -261,7 +262,7 @@ it("preserves normal shutdown information on subsequent reconciliation and reloa
   const f = await supervisorFixture();
   const admin = f.store.issueToken(f.s.research_id, "admin");
   f.store.mutate(f.s.research_id, "owner", (m) => {
-    m.research.instance_id = "normal";
+    m.research.supervisor_instance_id = "normal";
   });
   await finishResearchRun(f.store, f.s.research_id, "normal", "normal_exit");
   expect(f.store.capability(admin)).toBeUndefined();
@@ -269,7 +270,7 @@ it("preserves normal shutdown information on subsequent reconciliation and reloa
   expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(false);
   expect(f.store.getResearch(f.s.research_id)).toEqual(state);
   prepareResearchReload(f.store, f.s.research_id);
-  const context = f.store.setting<ResearcherContext>(
+  const context = f.store.metadata<ResearcherContext>(
     researcherContextKey(f.s.research_id),
   )!;
   expect(context.notice).toContain("normal_exit");
@@ -281,35 +282,115 @@ it("preserves normal shutdown information on subsequent reconciliation and reloa
 it("preserves live external request owners while releasing dead owners during reconciliation", async () => {
   const f = await supervisorFixture();
   f.store.mutate(f.s.research_id, "old_owner", (m) => {
-    m.research.instance_id = "dead-host";
-    m.research.process_id = 999999999;
-    m.research.process_start_identity = "gone";
+    m.research.supervisor_instance_id = "dead-host";
+    m.research.supervisor_pid = 999999999;
+    m.research.supervisor_start_identity = "gone";
   });
   f.store.orm
-    .insert(requests)
+    .insert(llmRequests)
     .values([
       {
         id: "live-helper",
         research_id: f.s.research_id,
         owner_pid: process.pid,
-        owner_start: (await processIdentity(process.pid))!,
+        owner_start_identity: (await processIdentity(process.pid))!,
         source: "helper",
-        state: "active",
+        status: "active",
         created_at: 1,
       },
       {
         id: "dead-host",
         research_id: f.s.research_id,
         owner_pid: 999999999,
-        owner_start: "gone",
+        owner_start_identity: "gone",
         source: "researcher",
-        state: "active",
+        status: "active",
         created_at: 1,
       },
     ])
     .run();
   await reconcileStoppedResearch(f.store, f.s.research_id);
-  const rows = f.store.orm.select().from(requests).all();
-  expect(rows.find((r) => r.id === "live-helper")?.state).toBe("active");
-  expect(rows.find((r) => r.id === "dead-host")?.state).toBe("cancelled");
+  const rows = f.store.orm.select().from(llmRequests).all();
+  expect(rows.find((r) => r.id === "live-helper")?.status).toBe("active");
+  expect(rows.find((r) => r.id === "dead-host")).toBeUndefined();
+});
+
+it("recovers accepted Reviewer feedback from its completion receipt after later session updates", async () => {
+  const f = await supervisorFixture();
+  const reviewId = "round-1",
+    candidate = "a".repeat(40);
+  const session = {
+    file_path: "/reviewer/session.jsonl",
+    session_id: "reviewer-session",
+    leaf_id: "feedback",
+    last_entry_id: "feedback",
+    branch_hash: "branch",
+  };
+  f.store.enqueue(
+    f.s.research_id,
+    "supervisor",
+    "request_review",
+    {},
+    reviewId,
+  );
+  const receipt = f.store.mutate(
+    f.s.research_id,
+    "implementation_reviewed",
+    (m) => {
+      const review: import("../../src/protocol/index.js").Review = {
+        review_id: reviewId,
+        reviewer_id: "reviewer",
+        research_id: f.s.research_id,
+        worker_id: f.w.worker_id,
+        candidate_commit: candidate,
+        run_boundary: 0,
+        status: "completed",
+        decision: "approved",
+        feedback: "Evidence checked",
+        session,
+        created_at: 1,
+        finished_at: 2,
+        last_error: null,
+      };
+      f.store.saveReview(m, review);
+      return review;
+    },
+    "reviewer-tool-call",
+  );
+  const updated = { ...session, last_entry_id: "usage", leaf_id: "usage" };
+  f.store.mutate(f.s.research_id, "review_session_updated", (m) => {
+    f.store.saveReview(m, { ...receipt.result, session: updated });
+  });
+  const seq = f.store.getResearch(f.s.research_id).state_version;
+  const runtime: import("../../src/supervisor/main.js").Runtime = {
+    role: "reviewer",
+    worker_id: f.w.worker_id,
+    request_id: reviewId,
+    nonce: "nonce",
+    token: f.store.issueToken(f.s.research_id, "reviewer", f.w.worker_id),
+    pid: null,
+    start_identity: null,
+    launched_at: 1,
+    exited_at: null,
+    session: updated,
+    candidate_commit: candidate,
+  };
+  const target = "review:" + reviewId;
+  const internal = f.supervisor as unknown as {
+    endReview(
+      target: string,
+      runtime: import("../../src/supervisor/main.js").Runtime,
+      error: string,
+    ): Promise<void>;
+  };
+  await internal.endReview(target, runtime, "Reviewer process exited");
+  const response = f.store.response(reviewId)!;
+  expect(response.error).toBeNull();
+  expect(JSON.parse(response.result!)).toEqual({ ...receipt, duplicate: true });
+  expect(f.store.getResearch(f.s.research_id).state_version).toBe(seq);
+  expect(
+    f.store.metadata<{ done: boolean }>(
+      "runtime:" + f.s.research_id + ":" + target,
+    )?.done,
+  ).toBe(true);
 });

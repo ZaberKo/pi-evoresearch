@@ -10,9 +10,9 @@ export async function executionProcessState(
   neverStarted = false,
   inspect = inspectProcessGroup,
 ): Promise<ProcessState> {
-  if (e.pid === null || e.process_start === null)
+  if (e.pid === null || e.process_start_identity === null)
     return neverStarted && e.status === "starting" ? "exited" : "unknown";
-  return inspect(e.pid, e.process_start);
+  return inspect(e.pid, e.process_start_identity);
 }
 
 /** Detached experiment shells own both their process group and session.

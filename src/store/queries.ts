@@ -17,16 +17,9 @@ import { Store } from "./index.js";
 import { fail, hash, id } from "../util.js";
 import { paretoFront, resultPoints } from "../domain/frontier.js";
 
-export type PublicWorker = Omit<
-  Worker,
-  "runner_token" | "researcher_session_snapshot"
->;
+export type PublicWorker = Omit<Worker, "researcher_session_snapshot">;
 export function publicWorker(worker: Worker): PublicWorker {
-  const {
-    runner_token: _,
-    researcher_session_snapshot: _snapshot,
-    ...visible
-  } = worker;
+  const { researcher_session_snapshot: _, ...visible } = worker;
   return visible;
 }
 function completedResult(worker: Worker) {
@@ -46,8 +39,8 @@ export class Queries {
     readonly store: Store,
     readonly researchId: string,
   ) {
-    store.initializeSetting("cursor_key", id() + id());
-    this.key = store.setting<string>("cursor_key")!;
+    store.initializeMetadata("cursor_key", id() + id());
+    this.key = store.metadata<string>("cursor_key")!;
   }
   private cursor(seq: number, offset: number, query: string) {
     const body = Buffer.from(JSON.stringify({ seq, offset, query })).toString(
@@ -190,8 +183,8 @@ export class Queries {
         : this.store.snapshot(this.researchId, pos.seq);
     // Current queries read complete rows. Only a cursor pinned to an older version replays events.
     const cte = historical
-      ? `WITH workers AS (SELECT value AS data,json_extract(value,'$.worker_id') AS id,json_extract(value,'$.parent_worker_id') AS parent_id,json_extract(value,'$.status') AS status FROM json_each(?))`
-      : `WITH workers AS (SELECT data,id,parent_id,status FROM main.workers WHERE research_id=?)`;
+      ? `WITH workers AS (SELECT value AS data,json_extract(value,'$.worker_id') AS id,json_extract(value,'$.parent_worker_id') AS parent_worker_id,json_extract(value,'$.status') AS status FROM json_each(?))`
+      : `WITH workers AS (SELECT data,id,parent_worker_id,status FROM main.workers WHERE research_id=?)`;
     const sourceArg = historical
       ? JSON.stringify(historical.workers)
       : this.researchId;
@@ -277,9 +270,14 @@ export class Queries {
       const parents = new Map(
         (
           this.store.db
-            .prepare("SELECT id,parent_id FROM workers WHERE research_id=?")
-            .all(this.researchId) as { id: string; parent_id: string | null }[]
-        ).map((row) => [row.id, row.parent_id]),
+            .prepare(
+              "SELECT id,parent_worker_id FROM workers WHERE research_id=?",
+            )
+            .all(this.researchId) as {
+            id: string;
+            parent_worker_id: string | null;
+          }[]
+        ).map((row) => [row.id, row.parent_worker_id]),
       );
       const ancestors: string[] = [];
       const visited = new Set([workerId]);

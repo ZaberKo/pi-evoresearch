@@ -2,8 +2,8 @@ import type { Evaluation } from "@evo/protocol";
 
 /** Accepted run through final validation; queue time is outside this interval. */
 export function runDuration(run: Evaluation): number | null {
-  if (run.ended_at === null) return null;
-  const elapsed = run.ended_at - run.created_at;
+  if (run.finished_at === null) return null;
+  const elapsed = run.finished_at - run.created_at;
   return Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null;
 }
 

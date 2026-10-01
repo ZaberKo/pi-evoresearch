@@ -5,15 +5,10 @@ import { researchTask } from "../task/index.js";
 import { git, readAt } from "../git.js";
 import { fail } from "../util.js";
 
-async function readRecordedLogTail(
-  path: string,
-  bytes: number,
-  limit = 1024 * 1024,
-): Promise<string> {
+async function readLogTail(path: string, limit = 1024 * 1024): Promise<string> {
   const file = await open(path, "r");
   try {
-    if ((await file.stat()).size < bytes)
-      fail("Recorded execution log has been truncated");
+    const bytes = (await file.stat()).size;
     const length = Math.min(bytes, limit);
     const buffer = Buffer.alloc(length);
     let offset = 0;
@@ -24,7 +19,7 @@ async function readRecordedLogTail(
         length - offset,
         bytes - length + offset,
       );
-      if (!bytesRead) fail("Recorded execution log has been truncated");
+      if (!bytesRead) fail("Execution log changed while being read");
       offset += bytesRead;
     }
     const text = buffer.toString("utf8");
@@ -34,7 +29,7 @@ async function readRecordedLogTail(
   }
 }
 
-/** Resolve an artifact from the requested snapshot and its recorded evidence boundary. */
+/** Resolve evidence belonging to the requested snapshot; intermediate log output is not archived. */
 export async function readArtifact(
   store: Store,
   researchId: string,
@@ -84,13 +79,21 @@ export async function readArtifact(
         : visible.find((item) => item.evaluation_id === options.evaluationId);
     if (!evaluation)
       fail("No matching execution for this Worker at this point", "not_found");
-    const mark = store.executionLogBoundary(
-      researchId,
-      evaluation.evaluation_id,
-      snapshot.as_of_seq,
-    );
-    if (!mark) fail("No recorded log at this point", "not_found");
-    text = await readRecordedLogTail(mark.path, mark.bytes);
+    if (
+      options.seq !== undefined &&
+      !["succeeded", "failed"].includes(evaluation.status)
+    )
+      fail(
+        "Log output was not saved for this historical point. View the completed run or return to Live.",
+        "not_found",
+      );
+    try {
+      text = await readLogTail(evaluation.log_path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+        fail("No execution log is available for this run", "not_found");
+      throw error;
+    }
   } else fail("Unknown artifact kind");
   return text.slice(0, 1024 * 1024);
 }

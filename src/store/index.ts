@@ -1,4 +1,5 @@
-import { changesBetween, applyChanges } from "./changes.js";
+import { changesBetween } from "./changes.js";
+import { HistoryState } from "./history.js";
 import { researchTask } from "../task/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import Database from "better-sqlite3";
@@ -6,17 +7,7 @@ import {
   drizzle,
   type BetterSQLite3Database,
 } from "drizzle-orm/better-sqlite3";
-import {
-  and,
-  count,
-  desc,
-  eq,
-  gt,
-  inArray,
-  isNull,
-  lte,
-  sql,
-} from "drizzle-orm";
+import { and, count, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import * as tables from "./schema.js";
 import { initializeDatabase } from "./bootstrap.js";
 import { mkdirSync, chmodSync } from "node:fs";
@@ -43,14 +34,13 @@ export interface Mutation {
   };
   originals: Map<string, unknown>;
 }
-// SQLite's ID ordering is binary, not locale-dependent.
-const compareIds = (a: string, b: string): number =>
-  a < b ? -1 : a > b ? 1 : 0;
+function historyResearch({ state_version: _, ...research }: Research) {
+  return research;
+}
 export class Store {
   readonly db: Database.Database;
   readonly orm: BetterSQLite3Database;
   private transactionDepth = 0;
-  private mutationSequence: { researchId: string; seq: number } | undefined;
   constructor(readonly path: string) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new Database(path);
@@ -104,11 +94,11 @@ export class Store {
     if (!requestId) return undefined;
     const row = this.orm
       .select()
-      .from(tables.commands)
+      .from(tables.receipts)
       .where(
         and(
-          eq(tables.commands.research_id, researchId),
-          eq(tables.commands.request_id, requestId),
+          eq(tables.receipts.research_id, researchId),
+          eq(tables.receipts.request_id, requestId),
         ),
       )
       .get();
@@ -117,9 +107,29 @@ export class Store {
     if (row.request_hash !== (fingerprint ?? null))
       fail("Request ID reused for different arguments");
     return {
-      result: row.result.result as T,
-      seq: row.result.seq,
+      result: row.response.result as T,
+      seq: row.response.seq,
       duplicate: true,
+    };
+  }
+  /** The exact accepted tool result, even if later events updated the review session. */
+  reviewCompletionReceipt(researchId: string, reviewId: string) {
+    const row = this.orm
+      .select({ receipt: tables.receipts.response })
+      .from(tables.receipts)
+      .where(
+        and(
+          eq(tables.receipts.research_id, researchId),
+          eq(tables.receipts.kind, "implementation_reviewed"),
+          sql`json_extract(${tables.receipts.response}, '$.result.review_id') = ${reviewId}`,
+        ),
+      )
+      .get();
+    if (!row) return undefined;
+    return {
+      result: row.receipt.result as Review,
+      seq: row.receipt.seq,
+      duplicate: true as const,
     };
   }
   hasResearch(researchId: string): boolean {
@@ -163,7 +173,7 @@ export class Store {
         effects: {
           research: {
             entity_id: research.research_id,
-            changes: changesBetween(undefined, research),
+            changes: changesBetween(undefined, historyResearch(research)),
           },
         },
       };
@@ -195,13 +205,7 @@ export class Store {
         effects: {},
         originals: new Map(),
       };
-      let result: T;
-      this.mutationSequence = { researchId, seq: before.state_version + 1 };
-      try {
-        result = fn(m);
-      } finally {
-        this.mutationSequence = undefined;
-      }
+      const result = fn(m);
       if (
         m.research.researcher_session?.session_id !==
           before.researcher_session?.session_id ||
@@ -211,15 +215,7 @@ export class Store {
         this.indexSessionFile(researchId, m.research.researcher_session);
       this.indexSessionFile(researchId, m.effects.worker?.session);
       this.indexSessionFile(researchId, m.effects.review?.session);
-      m.research.state_version = before.state_version + 1;
       m.effects.research = m.research;
-      this.orm
-        .update(tables.researches)
-        .set({
-          data: this.updatedData(tables.researches.data, before, m.research),
-        })
-        .where(eq(tables.researches.id, researchId))
-        .run();
       const effects: ResearchEvent["effects"] = {};
       const identities = {
         research: "research_id",
@@ -233,39 +229,51 @@ export class Store {
       ) as (keyof typeof identities)[]) {
         const after = m.effects[kind]!;
         const original = kind === "research" ? before : m.originals.get(kind);
-        const changes = changesBetween(original, after);
+        const changes =
+          kind === "research"
+            ? changesBetween(
+                historyResearch(before),
+                historyResearch(m.research),
+              )
+            : changesBetween(original, after);
         if (changes.length)
           effects[kind] = {
             entity_id: (after as any)[identities[kind]],
             changes,
           };
       }
-      const event: ResearchEvent = {
-        research_id: researchId,
-        seq: m.research.state_version,
-        type,
-        created_at: Date.now(),
-        effects,
-      };
-      this.orm
-        .insert(tables.events)
-        .values({
-          research_id: researchId,
-          seq: event.seq,
-          type,
-          created_at: event.created_at,
-          effects: event.effects,
-        })
-        .run();
-      const response = { result, seq: event.seq };
+      // Sequence belongs to the event, not its Research patch. No-op commands
+      // still get an idempotency receipt, without advancing history.
+      const changed = Object.keys(effects).length > 0;
+      m.research.state_version = before.state_version + (changed ? 1 : 0);
+      if (changed) {
+        this.orm
+          .update(tables.researches)
+          .set({
+            data: this.updatedData(tables.researches.data, before, m.research),
+          })
+          .where(eq(tables.researches.id, before.research_id))
+          .run();
+        this.orm
+          .insert(tables.events)
+          .values({
+            research_id: researchId,
+            seq: m.research.state_version,
+            type,
+            created_at: Date.now(),
+            effects,
+          })
+          .run();
+      }
+      const response = { result, seq: m.research.state_version };
       if (requestId)
         this.orm
-          .insert(tables.commands)
+          .insert(tables.receipts)
           .values({
             research_id: researchId,
             request_id: requestId,
             kind: type,
-            result: response,
+            response,
             request_hash: fingerprint ?? null,
           })
           .run();
@@ -375,7 +383,7 @@ export class Store {
         .values({
           id: w.worker_id,
           research_id: w.research_id,
-          parent_id: w.parent_worker_id,
+          parent_worker_id: w.parent_worker_id,
           status: w.status,
           created_at: w.created_at,
           data: w,
@@ -587,15 +595,15 @@ export class Store {
   }
   requestCounts(researchId: string) {
     return this.orm
-      .select({ state: tables.requests.state, n: count() })
-      .from(tables.requests)
+      .select({ status: tables.llmRequests.status, n: count() })
+      .from(tables.llmRequests)
       .where(
         and(
-          eq(tables.requests.research_id, researchId),
-          inArray(tables.requests.state, ["active", "queued"]),
+          eq(tables.llmRequests.research_id, researchId),
+          inArray(tables.llmRequests.status, ["active", "queued"]),
         ),
       )
-      .groupBy(tables.requests.state)
+      .groupBy(tables.llmRequests.status)
       .all();
   }
 
@@ -639,8 +647,8 @@ export class Store {
       if (asOf === undefined) {
         const rows = this.requestCounts(researchId);
         llm = {
-          active: rows.find((x) => x.state === "active")?.n ?? 0,
-          queued: rows.find((x) => x.state === "queued")?.n ?? 0,
+          active: rows.find((x) => x.status === "active")?.n ?? 0,
+          queued: rows.find((x) => x.status === "queued")?.n ?? 0,
           limit: research.config.effective.llm.max_concurrent_requests,
         };
       }
@@ -658,98 +666,55 @@ export class Store {
         llm,
       };
     }
-    let historical: Research | null = null;
-    const workers = new Map<string, Worker>(),
-      reviews = new Map<string, Review>(),
-      evaluations = new Map<string, Evaluation>(),
-      messages = new Map<string, InboxMessage>();
-    for (const e of this.orm
-      .select({ effects: tables.events.effects })
-      .from(tables.events)
-      .where(
-        and(
-          eq(tables.events.research_id, researchId),
-          lte(tables.events.seq, asOf),
-        ),
-      )
-      .orderBy(tables.events.seq)
-      .all()) {
-      if (e.effects.research)
-        historical = applyChanges<Research>(
-          historical ?? undefined,
-          e.effects.research.changes,
-        );
-      for (const [kind, records] of [
-        ["worker", workers],
-        ["review", reviews],
-        ["evaluation", evaluations],
-        ["message", messages],
-      ] as const) {
-        const effect = e.effects[kind];
-        if (effect)
-          (records as Map<string, any>).set(
-            effect.entity_id,
-            applyChanges(records.get(effect.entity_id), effect.changes),
-          );
-      }
-    }
-    if (!historical) fail("History unavailable");
-    return {
-      research: historical,
-      task: researchTask(historical),
-      // Match live-table ordering, including when a paginated query switches
-      // from the current-table path to historical replay after another commit.
-      workers: [...workers.values()].sort(
-        (a, b) =>
-          a.created_at - b.created_at || compareIds(a.worker_id, b.worker_id),
-      ),
-      reviews: [...reviews.values()],
-      evaluations: [...evaluations.values()],
-      messages: [...messages.values()].sort(
-        (a, b) =>
-          a.created_at - b.created_at || compareIds(a.message_id, b.message_id),
-      ),
-      as_of_seq: asOf,
-      llm: {
-        active: null,
-        queued: null,
-        limit: historical.config.effective.llm.max_concurrent_requests,
-      },
-    };
+    const history = new HistoryState();
+    const events = this.db
+      .prepare<
+        [string, number],
+        { seq: number; effects: string }
+      >("SELECT seq,effects FROM events WHERE research_id=? AND seq<=? ORDER BY seq")
+      .iterate(researchId, asOf);
+    for (const event of events)
+      history.apply({ seq: event.seq, effects: JSON.parse(event.effects) });
+    return history.snapshot(asOf);
   }
-  setting<T>(key: string): T | undefined {
+  metadata<T>(key: string): T | undefined {
     return this.orm
-      .select({ data: tables.settings.data })
-      .from(tables.settings)
-      .where(eq(tables.settings.key, key))
-      .get()?.data as T | undefined;
+      .select({ value: tables.metadata.value })
+      .from(tables.metadata)
+      .where(eq(tables.metadata.key, key))
+      .get()?.value as T | undefined;
   }
-  setSetting(key: string, value: unknown) {
+  setMetadata(key: string, value: unknown) {
     this.orm
-      .insert(tables.settings)
-      .values({ key, data: value })
-      .onConflictDoUpdate({ target: tables.settings.key, set: { data: value } })
+      .insert(tables.metadata)
+      .values({ key, value })
+      .onConflictDoUpdate({ target: tables.metadata.key, set: { value } })
       .run();
   }
-  initializeSetting(key: string, value: unknown) {
+  initializeMetadata(key: string, value: unknown) {
     this.orm
-      .insert(tables.settings)
-      .values({ key, data: value })
+      .insert(tables.metadata)
+      .values({ key, value })
       .onConflictDoNothing()
       .run();
   }
-  deleteSetting(key: string) {
-    this.orm.delete(tables.settings).where(eq(tables.settings.key, key)).run();
+  deleteMetadata(key: string) {
+    this.orm.delete(tables.metadata).where(eq(tables.metadata.key, key)).run();
   }
   issueToken(
     researchId: string,
     role: string,
-    target: string | null = null,
+    workerId: string | null = null,
   ): string {
     const token = id() + id() + id();
     this.orm
       .insert(tables.capabilities)
-      .values({ hash: hash(token), research_id: researchId, role, target })
+      .values({
+        token_hash: hash(token),
+        research_id: researchId,
+        role,
+        worker_id: workerId,
+      })
       .run();
     return token;
   }
@@ -758,16 +723,16 @@ export class Store {
       .select({
         research_id: tables.capabilities.research_id,
         role: tables.capabilities.role,
-        target: tables.capabilities.target,
+        worker_id: tables.capabilities.worker_id,
       })
       .from(tables.capabilities)
-      .where(eq(tables.capabilities.hash, hash(token)))
+      .where(eq(tables.capabilities.token_hash, hash(token)))
       .get();
   }
   revokeToken(token: string): void {
     this.orm
       .delete(tables.capabilities)
-      .where(eq(tables.capabilities.hash, hash(token)))
+      .where(eq(tables.capabilities.token_hash, hash(token)))
       .run();
   }
   revokeResearchAdminTokens(researchId: string): void {
@@ -790,7 +755,7 @@ export class Store {
   ): string {
     const payload = JSON.stringify(args);
     this.orm
-      .insert(tables.mailbox)
+      .insert(tables.rpcCalls)
       .values({
         id: requestId,
         research_id: researchId,
@@ -801,14 +766,14 @@ export class Store {
       })
       .onConflictDoNothing()
       .run();
-    const existing = this.mailboxRequest(requestId)!;
+    const existing = this.rpcRequest(requestId)!;
     if (
       existing.research_id !== researchId ||
       existing.target !== target ||
       existing.method !== method ||
       existing.args !== payload
     )
-      fail("Mailbox request ID reused for different content");
+      fail("RPC request ID reused for different content");
     return requestId;
   }
   // SQLite insertion order breaks same-millisecond ties and survives clock
@@ -819,31 +784,31 @@ export class Store {
   ): { id: string; method: string; args: string }[] {
     return this.orm
       .select({
-        id: tables.mailbox.id,
-        method: tables.mailbox.method,
-        args: tables.mailbox.args,
+        id: tables.rpcCalls.id,
+        method: tables.rpcCalls.method,
+        args: tables.rpcCalls.args,
       })
-      .from(tables.mailbox)
+      .from(tables.rpcCalls)
       .where(
         and(
-          eq(tables.mailbox.research_id, researchId),
-          eq(tables.mailbox.target, target),
-          isNull(tables.mailbox.finished_at),
+          eq(tables.rpcCalls.research_id, researchId),
+          eq(tables.rpcCalls.target, target),
+          isNull(tables.rpcCalls.finished_at),
         ),
       )
       .orderBy(sql`rowid`)
       .all();
   }
-  mailboxRequest(requestId: string) {
+  rpcRequest(requestId: string) {
     return this.orm
       .select({
-        research_id: tables.mailbox.research_id,
-        target: tables.mailbox.target,
-        method: tables.mailbox.method,
-        args: tables.mailbox.args,
+        research_id: tables.rpcCalls.research_id,
+        target: tables.rpcCalls.target,
+        method: tables.rpcCalls.method,
+        args: tables.rpcCalls.args,
       })
-      .from(tables.mailbox)
-      .where(eq(tables.mailbox.id, requestId))
+      .from(tables.rpcCalls)
+      .where(eq(tables.rpcCalls.id, requestId))
       .get();
   }
   finish(
@@ -853,18 +818,18 @@ export class Store {
     errorCode?: string,
   ) {
     this.orm
-      .update(tables.mailbox)
+      .update(tables.rpcCalls)
       .set({
         result: JSON.stringify(result ?? null),
-        error: error ?? null,
+        error_message: error ?? null,
         error_code:
           error === undefined ? null : (errorCode ?? "internal_error"),
         finished_at: Date.now(),
       })
       .where(
         and(
-          eq(tables.mailbox.id, requestId),
-          isNull(tables.mailbox.finished_at),
+          eq(tables.rpcCalls.id, requestId),
+          isNull(tables.rpcCalls.finished_at),
         ),
       )
       .run();
@@ -872,47 +837,14 @@ export class Store {
   response(requestId: string) {
     return this.orm
       .select({
-        result: tables.mailbox.result,
-        error: tables.mailbox.error,
-        error_code: tables.mailbox.error_code,
-        finished_at: tables.mailbox.finished_at,
+        result: tables.rpcCalls.result,
+        error: tables.rpcCalls.error_message,
+        error_code: tables.rpcCalls.error_code,
+        finished_at: tables.rpcCalls.finished_at,
       })
-      .from(tables.mailbox)
-      .where(eq(tables.mailbox.id, requestId))
+      .from(tables.rpcCalls)
+      .where(eq(tables.rpcCalls.id, requestId))
       .get();
-  }
-  recordExecutionLogBoundary(
-    researchId: string,
-    evaluationId: string,
-    seq: number,
-    path: string,
-    bytes: number,
-  ) {
-    if (
-      !Number.isSafeInteger(bytes) ||
-      bytes < 0 ||
-      !Number.isSafeInteger(seq) ||
-      seq < 1 ||
-      seq >
-        (this.mutationSequence?.researchId === researchId
-          ? this.mutationSequence.seq
-          : this.getResearch(researchId).state_version)
-    )
-      fail("Invalid execution log boundary");
-    this.orm
-      .insert(tables.executionLogWatermarks)
-      .values({
-        research_id: researchId,
-        evaluation_id: evaluationId,
-        seq,
-        path,
-        bytes,
-      })
-      .onConflictDoNothing()
-      .run();
-    const old = this.executionLogBoundary(researchId, evaluationId, seq)!;
-    if (old.path !== path || old.bytes !== bytes)
-      fail("A historical execution log boundary is immutable");
   }
   private indexSessionFile(
     researchId: string,
@@ -924,12 +856,12 @@ export class Store {
       .values({
         research_id: researchId,
         session_id: ref.session_id,
-        path: ref.file_path,
+        file_path: ref.file_path,
       })
       .onConflictDoNothing()
       .run();
     const saved = this.orm
-      .select({ path: tables.sessionFiles.path })
+      .select({ path: tables.sessionFiles.file_path })
       .from(tables.sessionFiles)
       .where(
         and(
@@ -944,32 +876,10 @@ export class Store {
   /** Includes prior Researcher sessions after refresh; no usage or content copy. */
   researchSessionPaths(researchId: string): string[] {
     return this.orm
-      .selectDistinct({ path: tables.sessionFiles.path })
+      .selectDistinct({ path: tables.sessionFiles.file_path })
       .from(tables.sessionFiles)
       .where(eq(tables.sessionFiles.research_id, researchId))
       .all()
       .map((row) => row.path);
-  }
-  executionLogBoundary(
-    researchId: string,
-    evaluationId: string,
-    seq: number,
-  ): { path: string; bytes: number } | undefined {
-    return this.orm
-      .select({
-        path: tables.executionLogWatermarks.path,
-        bytes: tables.executionLogWatermarks.bytes,
-      })
-      .from(tables.executionLogWatermarks)
-      .where(
-        and(
-          eq(tables.executionLogWatermarks.research_id, researchId),
-          eq(tables.executionLogWatermarks.evaluation_id, evaluationId),
-          lte(tables.executionLogWatermarks.seq, seq),
-        ),
-      )
-      .orderBy(desc(tables.executionLogWatermarks.seq))
-      .limit(1)
-      .get();
   }
 }

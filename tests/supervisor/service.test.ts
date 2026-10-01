@@ -64,10 +64,10 @@ function research(
     researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "idle",
-    api_address: null,
-    instance_id: null,
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: null,
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
@@ -119,7 +119,6 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     session: null,
     researcher_session_snapshot: null,
     last_error: null,
-    runner_token: "test",
   };
 }
 function database(root: string) {
@@ -233,6 +232,10 @@ async function serviceFixture(maxProposals: number | null = null) {
     source,
     "launch-1",
     actor,
+  );
+  expect(accepted.result).not.toHaveProperty("runner_token");
+  expect(JSON.stringify(db.events(s.research_id, 0))).not.toContain(
+    "runner_token",
   );
   const w = db.worker(s.research_id, accepted.result.worker_id);
   await createWorktree(researchTask(s), w);
@@ -817,7 +820,7 @@ describe("research lifecycle", () => {
         "not-reviewed",
       ),
     ).rejects.toThrow();
-    await f.service.acceptReview(
+    const accepted = await f.service.acceptReview(
       f.w.worker_id,
       {
         candidate_commit: candidate.commit,
@@ -830,6 +833,22 @@ describe("research lifecycle", () => {
       "grounded-pass",
       "invalid-pass",
     );
+    // Later session updates must not change the completion receipt's sequence.
+    f.db.mutate(f.s.research_id, "review_session_updated", (m) =>
+      f.db.saveReview(m, {
+        ...f.db.reviews(f.s.research_id)[0]!,
+        session: {
+          file_path: "/reviewer/session.jsonl",
+          session_id: "review-session",
+          leaf_id: "last",
+          last_entry_id: "last",
+          branch_hash: "branch",
+        },
+      }),
+    );
+    expect(
+      f.db.reviewCompletionReceipt(f.s.research_id, "invalid-pass"),
+    ).toEqual({ ...accepted, duplicate: true });
     expect(f.db.reviews(f.s.research_id)).toHaveLength(1);
     expect(f.db.reviews(f.s.research_id)[0]).toMatchObject({
       review_id: "invalid-pass",
@@ -1319,7 +1338,7 @@ it("replaces the latest refresh handoff and returns only its path", async () => 
     "refresh_pending",
   );
   expect(f.db.messages(f.s.research_id, true)).toHaveLength(0);
-  expect(f.db.setting("researcher_context:" + f.s.research_id)).toEqual({
+  expect(f.db.metadata("researcher_context:" + f.s.research_id)).toEqual({
     request_id: "refresh-1",
     kind: "refresh",
     source: null,

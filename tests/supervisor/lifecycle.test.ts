@@ -39,20 +39,20 @@ it.each([null, "user", "budget"] as const)(
     const research = f.store.getResearch(f.s.research_id);
     expect(research.status).toBe("stopped");
     expect(research.pause_reason).toBe(reason);
-    const run = f.store.setting<SupervisorRun>(
-      supervisorRunKey(research.research_id, research.instance_id!),
+    const run = f.store.metadata<SupervisorRun>(
+      supervisorRunKey(research.research_id, research.supervisor_instance_id!),
     );
     expect(run?.exit?.reason).toBe("user_stop");
     expect(run).not.toHaveProperty("state");
-    expect(run).not.toHaveProperty("instance_id");
+    expect(run).not.toHaveProperty("supervisor_instance_id");
   },
 );
 
 it("reports an absent owner as stopped", async () => {
   expect(
     await researchOwnerState({
-      process_id: null,
-      process_start_identity: null,
+      supervisor_pid: null,
+      supervisor_start_identity: null,
     }),
   ).toBe("stopped");
 });
@@ -62,8 +62,8 @@ it("reports the current process with its recorded identity as alive", async () =
   expect(start).not.toBeNull();
   expect(
     await researchOwnerState({
-      process_id: process.pid,
-      process_start_identity: start,
+      supervisor_pid: process.pid,
+      supervisor_start_identity: start,
     }),
   ).toBe("alive");
 });
@@ -83,15 +83,15 @@ it("refuses a second live owner and releases ownership on normal host shutdown",
   const other = new Supervisor(f.store, f.s.research_id, { prepare });
   await expect(other.run()).rejects.toThrow("already owned");
   expect(prepare).not.toHaveBeenCalled();
-  expect(f.store.getResearch(f.s.research_id).process_id).toBe(process.pid);
+  expect(f.store.getResearch(f.s.research_id).supervisor_pid).toBe(process.pid);
   f.supervisor.stop(200);
   f.supervisor.stop(200);
   await running;
   expect(close).toHaveBeenCalledTimes(1);
   expect(f.store.getResearch(f.s.research_id)).toMatchObject({
-    process_id: null,
-    process_start_identity: null,
-    api_address: null,
+    supervisor_pid: null,
+    supervisor_start_identity: null,
+    supervisor_url: null,
   });
 });
 
@@ -99,17 +99,17 @@ it("rolls back context preparation together with ownership when startup fails", 
   const f = await supervisorFixture({
     prepare: (mutation) => {
       mutation.research.researcher_status = "starting";
-      f.store.setSetting("prepared-context", { source: "old-session" });
+      f.store.setMetadata("prepared-context", { source: "old-session" });
       throw new Error("invalid saved context");
     },
   });
   const before = f.store.snapshot(f.s.research_id);
   await expect(f.run()).rejects.toThrow("invalid saved context");
   expect(f.store.snapshot(f.s.research_id)).toEqual(before);
-  expect(f.store.setting("prepared-context")).toBeUndefined();
+  expect(f.store.metadata("prepared-context")).toBeUndefined();
   const { projectIdentity } = await import("../../src/supervisor/project.js");
   expect(
-    f.store.setting("project_owner:" + (await projectIdentity(f.root))),
+    f.store.metadata("project_owner:" + (await projectIdentity(f.root))),
   ).toBeUndefined();
 });
 
@@ -137,12 +137,13 @@ it("records multiple interrupted Workers and executions before releasing the own
         command: "test",
         status: "running",
         created_at: 1,
-        ended_at: null,
+        finished_at: null,
         pid: null,
-        process_start: null,
+        process_start_identity: null,
         exit_code: null,
         metrics: null,
         log_path: join(f.root, id, "execution.log"),
+
         error: null,
       };
       f.store.saveEvaluation(m, e);
@@ -152,7 +153,7 @@ it("records multiple interrupted Workers and executions before releasing the own
   vi.spyOn(f.supervisor.service, "reconcileExecutions").mockResolvedValue([]);
   const running = f.run();
   await ready.promise;
-  const address = f.store.getResearch(f.s.research_id).api_address!;
+  const address = f.store.getResearch(f.s.research_id).supervisor_url!;
   f.supervisor.stop(0);
   await running;
   expect(f.store.workers(f.s.research_id).map((w) => w.status)).toEqual([
@@ -164,9 +165,9 @@ it("records multiple interrupted Workers and executions before releasing the own
     "unknown",
   ]);
   expect(f.store.getResearch(f.s.research_id)).toMatchObject({
-    process_id: null,
-    process_start_identity: null,
-    api_address: null,
+    supervisor_pid: null,
+    supervisor_start_identity: null,
+    supervisor_url: null,
   });
   const seq = f.store.getResearch(f.s.research_id).state_version;
   const current = f.store.snapshot(f.s.research_id, seq);
@@ -186,15 +187,15 @@ it("closes the HTTP server and releases ownership even when interruption recordi
   vi.spyOn(f.supervisor.service, "reconcileExecutions").mockResolvedValue([]);
   const running = f.run();
   await ready.promise;
-  const address = f.store.getResearch(f.s.research_id).api_address!;
+  const address = f.store.getResearch(f.s.research_id).supervisor_url!;
   vi.spyOn(f.store, "saveWorker").mockImplementation(() => {
     throw new Error("injected write failure");
   });
   f.supervisor.stop(0);
   await expect(running).rejects.toThrow("injected write failure");
   expect(f.store.getResearch(f.s.research_id)).toMatchObject({
-    process_id: null,
-    api_address: null,
+    supervisor_pid: null,
+    supervisor_url: null,
     last_error: {
       source: "supervisor",
       operation: "shutdown",
@@ -239,7 +240,7 @@ it.each([false, true])(
     });
     await running;
     expect(performance.now() - before).toBeLessThan(500);
-    expect(f.store.getResearch(f.s.research_id).process_id).toBeNull();
+    expect(f.store.getResearch(f.s.research_id).supervisor_pid).toBeNull();
     never.resolve();
   },
 );
@@ -274,10 +275,10 @@ it.each(["role", "guard"] as const)(
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(settled).toBe(false);
     const current = f.store.getResearch(f.s.research_id);
-    expect(current.process_id).toBe(process.pid);
+    expect(current.supervisor_pid).toBe(process.pid);
     expect(
-      f.store.setting<SupervisorRun>(
-        supervisorRunKey(f.s.research_id, current.instance_id!),
+      f.store.metadata<SupervisorRun>(
+        supervisorRunKey(f.s.research_id, current.supervisor_instance_id!),
       )?.exit,
     ).toBeUndefined();
     await expect(
@@ -285,10 +286,10 @@ it.each(["role", "guard"] as const)(
     ).rejects.toThrow("already owned");
     release.resolve();
     await running;
-    expect(f.store.getResearch(f.s.research_id).process_id).toBeNull();
+    expect(f.store.getResearch(f.s.research_id).supervisor_pid).toBeNull();
     expect(
-      f.store.setting<SupervisorRun>(
-        supervisorRunKey(f.s.research_id, current.instance_id!),
+      f.store.metadata<SupervisorRun>(
+        supervisorRunKey(f.s.research_id, current.supervisor_instance_id!),
       )?.exit?.reason,
     ).toBe("user_stop");
   },
@@ -318,10 +319,10 @@ it("bounds a pending user stop when the host subsequently exits", async () => {
   f.supervisor.stop(20, "normal_exit");
   await running;
   expect(performance.now() - before).toBeLessThan(500);
-  expect(f.store.getResearch(f.s.research_id).process_id).toBeNull();
+  expect(f.store.getResearch(f.s.research_id).supervisor_pid).toBeNull();
   expect(
-    f.store.setting<SupervisorRun>(
-      supervisorRunKey(f.s.research_id, current.instance_id!),
+    f.store.metadata<SupervisorRun>(
+      supervisorRunKey(f.s.research_id, current.supervisor_instance_id!),
     )?.exit?.reason,
   ).toBe("normal_exit");
   release.resolve();

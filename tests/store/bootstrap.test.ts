@@ -117,10 +117,9 @@ it("accepts an extra diagnostic index while still requiring framework indexes", 
 });
 
 it.each([
-  "DROP TABLE execution_log_watermarks",
   "DROP TABLE session_files",
-  "DROP INDEX mailbox_pending",
-  "DROP INDEX request_queue; CREATE INDEX request_queue ON requests(state,created_at)",
+  "DROP INDEX rpc_calls_pending",
+  "DROP INDEX llm_requests_queue; CREATE INDEX llm_requests_queue ON llm_requests(status,created_at)",
   "DROP TABLE researches; CREATE TABLE researches(id TEXT PRIMARY KEY NOT NULL,data TEXT)",
   "DROP TABLE researches; CREATE TABLE researches(id TEXT NOT NULL,data TEXT NOT NULL)",
 ])(
@@ -178,18 +177,18 @@ it("uses research-scoped indexes for live queues without sorting mailbox inserti
       .map((row) => row.detail)
       .join("\n");
   const requests = plan(
-    "SELECT id FROM requests WHERE research_id=? AND state=? ORDER BY created_at,id",
+    "SELECT id FROM llm_requests WHERE research_id=? AND status=? ORDER BY created_at,id",
     "r",
     "queued",
   );
-  expect(requests).toContain("request_queue");
+  expect(requests).toContain("llm_requests_queue");
   expect(requests).not.toContain("TEMP B-TREE");
   const pending = plan(
-    "SELECT id FROM mailbox WHERE research_id=? AND target=? AND finished_at IS NULL ORDER BY rowid",
+    "SELECT id FROM rpc_calls WHERE research_id=? AND target=? AND finished_at IS NULL ORDER BY rowid",
     "r",
     "supervisor",
   );
-  expect(pending).toContain("mailbox_pending");
+  expect(pending).toContain("rpc_calls_pending");
   expect(pending).not.toContain("TEMP B-TREE");
   expect(
     plan(
@@ -295,4 +294,11 @@ it("reports an incompatible schema without rewriting or migrating its columns", 
   } finally {
     raw.close();
   }
+});
+
+it("rejects a different data format without migrating the database", () => {
+  const store = database();
+  store.db.pragma("user_version=0");
+  expect(() => new Store(store.path)).toThrow("Unsupported SQLite data format");
+  expect(store.db.pragma("user_version", { simple: true })).toBe(0);
 });

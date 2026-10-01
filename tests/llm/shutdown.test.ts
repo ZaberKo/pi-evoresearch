@@ -131,7 +131,9 @@ it("queued requests cancelled after database closure settle without writing thro
       Number(
         (
           f.store.db
-            .prepare("SELECT COUNT(*) n FROM requests WHERE state='queued'")
+            .prepare(
+              "SELECT COUNT(*) n FROM llm_requests WHERE status='queued'",
+            )
             .get() as { n: number }
         ).n,
       ) === 1,
@@ -150,7 +152,7 @@ it("a live SQLite slot-release failure becomes a role error before any success e
     .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }));
   await until(() => !!f.finish);
   f.store.db.exec(
-    "CREATE TRIGGER reject_release BEFORE UPDATE OF state ON requests WHEN NEW.state='done' BEGIN SELECT RAISE(ABORT, 'release write refused'); END",
+    "CREATE TRIGGER reject_release BEFORE DELETE ON llm_requests BEGIN SELECT RAISE(ABORT, 'release write refused'); END",
   );
   const events: string[] = [];
   const collecting = (async () => {
@@ -170,15 +172,18 @@ it("a live SQLite slot-release failure becomes a role error before any success e
   ]);
   expect(events).toContain("error");
   expect(events).not.toContain("done");
-  expect(f.store.db.prepare("SELECT state FROM requests").get()).toMatchObject({
-    state: "cancelled",
+  // A failed delete leaves the lease occupied until owner cleanup succeeds.
+  expect(
+    f.store.db.prepare("SELECT status FROM llm_requests").get(),
+  ).toMatchObject({
+    status: "active",
   });
 });
 
 it("a live request-registration SQL failure is reported by the model stream", async () => {
   const f = fixture();
   f.store.db.exec(
-    "CREATE TRIGGER reject_request BEFORE INSERT ON requests BEGIN SELECT RAISE(ABORT, 'request write refused'); END",
+    "CREATE TRIGGER reject_request BEFORE INSERT ON llm_requests BEGIN SELECT RAISE(ABORT, 'request write refused'); END",
   );
   const response = await new LLMScheduler(f.store, f.researchId, "worker")
     .providerGate(f.backend)

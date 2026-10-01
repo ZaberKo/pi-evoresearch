@@ -6,11 +6,7 @@ import {
   researchSpecDocument,
 } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
-import * as fileSystem from "node:fs/promises";
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, stat: vi.fn(actual.stat) };
-});
+import { readArtifact } from "../../src/server/artifacts.js";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,7 +23,6 @@ async function directory() {
   return root;
 }
 afterEach(async () => {
-  vi.mocked(fileSystem.stat).mockRestore();
   for (const store of stores.splice(0)) {
     try {
       store.close();
@@ -60,10 +55,10 @@ function research(
     researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "idle",
-    api_address: null,
-    instance_id: null,
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: null,
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
@@ -115,7 +110,6 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     session: null,
     researcher_session_snapshot: null,
     last_error: null,
-    runner_token: "test",
   };
 }
 function database(root: string) {
@@ -139,16 +133,17 @@ function evaluation(s: Research, w: Worker, evaluationId: string): Evaluation {
     command: "node src/model.js",
     status: "starting",
     created_at: Date.now(),
-    ended_at: null,
+    finished_at: null,
     pid: null,
-    process_start: null,
+    process_start_identity: null,
     exit_code: null,
     metrics: null,
     log_path: "/unused/log",
+
     error: null,
   };
 }
-describe("execution log boundaries", () => {
+describe("execution log access", () => {
   async function logFixture() {
     const root = await directory(),
       db = database(root),
@@ -170,149 +165,54 @@ describe("execution log boundaries", () => {
     service.evaluationProcess(e.evaluation_id, 12345, "process-start");
     return { root, db, s, e, service };
   }
-  it("seals a short run at completion and never rescans its finished log", async () => {
+  it("reads growing live logs without writing history and hides unfinished historical output", async () => {
     const f = await logFixture();
-    await writeFile(f.e.log_path, "last output\n");
-    const before = f.db.getResearch(f.s.research_id).state_version;
-    const done = await f.service.finishEvaluation(
-      f.e.evaluation_id,
-      1,
-      "exit 1",
-      "finish",
-    );
-    expect(
-      f.db.executionLogBoundary(f.s.research_id, "run", before),
-    ).toBeUndefined();
-    expect(
-      f.db.executionLogBoundary(f.s.research_id, "run", done.seq)?.bytes,
-    ).toBe(12);
-    await writeFile(f.e.log_path, "unrelated later modification");
-    vi.mocked(fileSystem.stat).mockClear();
-    await f.service.captureLogs();
-    await f.service.captureLogs(true);
-    expect(fileSystem.stat).not.toHaveBeenCalled();
-    expect(f.db.getResearch(f.s.research_id).state_version).toBe(done.seq);
-    expect(
-      f.db.executionLogBoundary(f.s.research_id, "run", done.seq)?.bytes,
-    ).toBe(12);
-  });
-  it("reports archival failures instead of treating them as completed log capture", async () => {
-    const f = await logFixture();
-    await writeFile(f.e.log_path, "tail");
-    const watermark = vi
-      .spyOn(f.db, "recordExecutionLogBoundary")
-      .mockImplementation(() => {
-        throw new Error("database write failed");
+    const seq = f.service.research().state_version;
+    const read = (historical?: number) =>
+      readArtifact(f.db, f.s.research_id, {
+        workerId: f.e.worker_id,
+        seq: historical,
+        kind: "log",
+        evaluationId: f.e.evaluation_id,
       });
-    await expect(f.service.captureLogs(true)).rejects.toThrow(
-      "database write failed",
+    await writeFile(f.e.log_path, "first\n");
+    expect(await read()).toBe("first\n");
+    await writeFile(f.e.log_path, "first\nsecond\n");
+    expect(await read()).toBe("first\nsecond\n");
+    expect(f.service.research().state_version).toBe(seq);
+    await expect(read(seq)).rejects.toThrow(
+      "not saved for this historical point",
     );
-    watermark.mockRestore();
-    vi.mocked(fileSystem.stat).mockRejectedValueOnce(
-      Object.assign(new Error("denied"), { code: "EACCES" }),
-    );
-    await expect(f.service.captureLogs(true)).rejects.toThrow("denied");
-    await f.service.captureLogs(true);
-    expect(
-      f.db.executionLogBoundary(
-        f.s.research_id,
-        "run",
-        f.db.getResearch(f.s.research_id).state_version,
-      )?.bytes,
-    ).toBe(4);
-  });
-  it("watches unfinished logs and restores a missing finished boundary once on recovery", async () => {
-    const f = await logFixture();
-    await writeFile(f.e.log_path, "partial");
-    await f.service.captureLogs();
-    const before = f.db.getResearch(f.s.research_id).state_version;
-    expect(
-      f.db.executionLogBoundary(f.s.research_id, "run", before)?.bytes,
-    ).toBe(7);
-    await writeFile(f.e.log_path, "partial and tail");
-    await f.service.captureLogs();
-    expect(
-      f.db.executionLogBoundary(f.s.research_id, "run", before)?.bytes,
-    ).toBe(7);
-    expect(
-      f.db.executionLogBoundary(
-        f.s.research_id,
-        "run",
-        f.db.getResearch(f.s.research_id).state_version,
-      )?.bytes,
-    ).toBe(16);
-    const recovered = {
-      ...f.e,
-      evaluation_id: "recovered",
-      status: "failed" as const,
-    };
-    f.db.mutate(f.s.research_id, "recovered_fixture", (m) =>
-      f.db.saveEvaluation(m, recovered),
-    );
-    await f.service.captureLogs();
-    expect(
-      f.db.executionLogBoundary(
-        f.s.research_id,
-        "recovered",
-        f.db.getResearch(f.s.research_id).state_version,
-      ),
-    ).toBeUndefined();
-    await f.service.captureLogs(true);
-    expect(
-      f.db.executionLogBoundary(
-        f.s.research_id,
-        "recovered",
-        f.db.getResearch(f.s.research_id).state_version,
-      )?.bytes,
-    ).toBe(16);
-  });
-  it("does not let an in-flight scan replace the final log boundary", async () => {
-    const f = await logFixture();
-    await writeFile(f.e.log_path, "partial");
-    const oldStat = await fileSystem.stat(f.e.log_path);
-    let release!: () => void;
-    vi.mocked(fileSystem.stat).mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          release = () => resolve(oldStat);
-        }),
-    );
-    const scan = f.service.captureLogs();
-    await writeFile(f.e.log_path, "partial and tail");
     const done = await f.service.finishEvaluation(
       f.e.evaluation_id,
       1,
       "exit 1",
       "finish",
     );
-    release();
-    await scan;
-    expect(
-      f.db.executionLogBoundary(f.s.research_id, "run", done.seq)?.bytes,
-    ).toBe(16);
-    expect(
-      f.db.executionLogBoundary(
-        f.s.research_id,
-        "run",
-        f.db.getResearch(f.s.research_id).state_version,
-      )?.bytes,
-    ).toBe(16);
-  });
-  it("records a final log failure after confirmed exit", async () => {
-    const f = await logFixture();
-    vi.mocked(fileSystem.stat).mockRejectedValueOnce(
-      Object.assign(new Error("denied"), { code: "EACCES" }),
+    expect(done.result.finished_at).toEqual(expect.any(Number));
+    expect(await read(done.seq)).toBe("first\nsecond\n");
+    await expect(read(seq)).rejects.toThrow(
+      "not saved for this historical point",
     );
+    expect(done.result).not.toHaveProperty("log_bytes");
+  });
+  it("records a failed run even when startup produced no log file", async () => {
+    const f = await logFixture();
     const done = await f.service.finishEvaluation(
       f.e.evaluation_id,
       1,
-      "shell failed",
+      "startup failed",
       "finish",
     );
     expect(done.result.status).toBe("failed");
-    expect(done.result.error).toContain(
-      "Cannot record final log boundary: denied",
-    );
-    expect(done.result.error).toContain("shell failed");
+    expect(done.result.error).toContain("startup failed");
+    await expect(
+      readArtifact(f.db, f.s.research_id, {
+        workerId: f.e.worker_id,
+        seq: done.seq,
+        kind: "log",
+        evaluationId: f.e.evaluation_id,
+      }),
+    ).rejects.toThrow("No execution log is available");
   });
 });

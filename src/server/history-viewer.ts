@@ -98,7 +98,8 @@ export async function openHistoryViewer(
           // Check only on explicit reopen; there is no saved-view polling.
           isCurrent: () =>
             !store.closed &&
-            service.research().instance_id === research.instance_id,
+            service.research().supervisor_instance_id ===
+              research.supervisor_instance_id,
           close,
         };
       } catch (error) {

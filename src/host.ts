@@ -301,7 +301,7 @@ export default function evoresearch(pi: ExtensionAPI) {
               .map((record) => record.research)
               .filter(
                 (research) =>
-                  research.instance_id &&
+                  research.supervisor_instance_id &&
                   resolve(research.research_instructions.file_path) ===
                     checked.path,
               );

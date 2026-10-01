@@ -28,6 +28,7 @@ export function WorkerDetail({
   onClose,
   onContinue,
   readonly,
+  historical,
   onOpenAgent,
   metrics,
 }: {
@@ -36,6 +37,7 @@ export function WorkerDetail({
   onClose: () => void;
   onContinue: () => void;
   readonly: boolean;
+  historical: boolean;
   onOpenAgent: (target: string) => void;
   metrics: CandidateMetricSelection;
 }) {
@@ -171,6 +173,7 @@ export function WorkerDetail({
       {section === "runs" && (
         <RunList
           runs={evaluations}
+          historical={historical}
           selectedRuns={worker.result?.selected_runs ?? []}
           seq={snapshot.as_of_seq}
         />

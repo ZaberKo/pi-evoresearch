@@ -78,9 +78,9 @@ assert.equal(
   research.directory,
   join(cwd, ".evoresearch", research.research_id),
 );
-assert.ok(research.process_id > 0, "Background Supervisor must be running");
+assert.ok(research.supervisor_pid > 0, "Background Supervisor must be running");
 assert.notEqual(
-  research.process_id,
+  research.supervisor_pid,
   process.pid,
   "Supervisor must run independently from the frontend Pi: " +
     JSON.stringify(research.last_error),

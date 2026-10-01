@@ -284,11 +284,9 @@ describe("required research helper bridge", () => {
       results.every((result) => result.content[0].text === "scheduled"),
     ).toBe(true);
     expect(maximum).toBe(1);
-    expect(store.db.prepare("SELECT state FROM requests").all()).toEqual([
-      { state: "done" },
-      { state: "done" },
-      { state: "done" },
-    ]);
+    expect(store.db.prepare("SELECT status FROM llm_requests").all()).toEqual(
+      [],
+    );
   });
 
   it("bridges request/response callbacks without serializing their functions", async () => {

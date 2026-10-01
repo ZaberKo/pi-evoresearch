@@ -59,10 +59,10 @@ function fixture() {
     researcher_session: null,
     researcher_status: "idle",
     limits,
-    api_address: null,
-    instance_id: "instance",
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: "instance",
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
   };
   store.createResearch(research);
@@ -97,7 +97,6 @@ function fixture() {
       session: null,
       researcher_session_snapshot: null,
       last_error: null,
-      runner_token: "secret",
     };
     store.mutate(research.research_id, "completed", (m) =>
       store.saveWorker(m, worker),
@@ -340,15 +339,16 @@ describe("SQLite historical queries", () => {
           command: "evaluate",
           status: number === 4 ? "failed" : "succeeded",
           created_at: number,
-          ended_at: number + 1,
+          finished_at: number + 1,
           pid: null,
-          process_start: null,
+          process_start_identity: null,
           exit_code: number === 4 ? 1 : 0,
           metrics:
             number === 4
               ? null
               : { primary: { loss: number === 2 ? 0.3 : 0.5 }, auxiliary: {} },
           log_path: "execution.log",
+
           error: number === 4 ? "Process exited with 1" : null,
         }),
       );

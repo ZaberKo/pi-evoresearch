@@ -5,7 +5,7 @@ const run = (number: number, end: number | null, status = "succeeded") =>
   ({
     run_number: number,
     created_at: 1000,
-    ended_at: end,
+    finished_at: end,
     status,
   }) as Evaluation;
 

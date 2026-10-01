@@ -71,10 +71,10 @@ function research(
     researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "idle",
-    api_address: null,
-    instance_id: null,
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: null,
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
@@ -126,7 +126,6 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     session: null,
     researcher_session_snapshot: null,
     last_error: null,
-    runner_token: "test",
   };
 }
 function database(root: string) {
@@ -314,35 +313,35 @@ describe("client control boundaries", () => {
     f.db.mutate(f.s.research_id, "saved", (m) => {
       m.research.status = "stopped";
     });
-    f.db.setSetting(attachmentKey(f.s.research_id), {
+    f.db.setMetadata(attachmentKey(f.s.research_id), {
       pid: process.pid,
       start: null,
       nonce: "other-pi",
     });
     await expect(loadResearch(f.s.research_id)).rejects.toThrow("another Pi");
     expect(f.db.getResearch(f.s.research_id).status).toBe("stopped");
-    expect(f.db.getResearch(f.s.research_id).instance_id).toBeNull();
+    expect(f.db.getResearch(f.s.research_id).supervisor_instance_id).toBeNull();
   });
   it("does not issue a new token when shutdown finishes during attach", async () => {
     const f = await serviceFixture();
     profile(f);
     f.db.mutate(f.s.research_id, "owner_ready", (m) => {
-      m.research.process_id = process.pid;
-      m.research.api_address = "http://127.0.0.1:12345";
-      m.research.instance_id = "live-instance";
+      m.research.supervisor_pid = process.pid;
+      m.research.supervisor_url = "http://127.0.0.1:12345";
+      m.research.supervisor_instance_id = "live-instance";
     });
     const issue = vi.spyOn(Store.prototype, "issueToken");
     vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
       f.db.mutate(f.s.research_id, "supervisor_closed", (m) => {
         m.research.status = "stopped";
-        m.research.api_address = null;
-        m.research.process_id = null;
+        m.research.supervisor_url = null;
+        m.research.supervisor_pid = null;
         f.db.revokeResearchAdminTokens(f.s.research_id);
       });
       return new Response(
         JSON.stringify({
           research_id: f.s.research_id,
-          instance_id: "live-instance",
+          supervisor_instance_id: "live-instance",
         }),
       );
     });
@@ -350,29 +349,29 @@ describe("client control boundaries", () => {
       "changed while attaching",
     );
     expect(issue).not.toHaveBeenCalled();
-    expect(f.db.setting(attachmentKey(f.s.research_id))).toBeUndefined();
+    expect(f.db.metadata(attachmentKey(f.s.research_id))).toBeUndefined();
   });
   it("preserves an existing attachment when a reconnect fails", async () => {
     const f = await serviceFixture();
     profile(f);
     await claimAttachment(f.db, f.s.research_id);
-    const recorded = f.db.setting(attachmentKey(f.s.research_id));
+    const recorded = f.db.metadata(attachmentKey(f.s.research_id));
     f.db.mutate(f.s.research_id, "owner_ready", (m) => {
-      m.research.process_id = process.pid;
-      m.research.api_address = "http://127.0.0.1:12345";
+      m.research.supervisor_pid = process.pid;
+      m.research.supervisor_url = "http://127.0.0.1:12345";
     });
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Disconnected"));
     await expect(attachResearch(f.s.research_id)).rejects.toThrow(
       "Disconnected",
     );
-    expect(f.db.setting(attachmentKey(f.s.research_id))).toEqual(recorded);
+    expect(f.db.metadata(attachmentKey(f.s.research_id))).toEqual(recorded);
     await releaseAttachment(f.db, f.s.research_id);
   });
   it("does not stop a restarted research through an old attachment", async () => {
     const f = await serviceFixture(),
       connection = profile(f);
     f.db.mutate(f.s.research_id, "new_instance", (m) => {
-      m.research.instance_id = "restarted-instance";
+      m.research.supervisor_instance_id = "restarted-instance";
     });
     await expect(stopResearch(connection)).rejects.toThrow("instance changed");
     expect(f.db.getResearch(f.s.research_id).status).toBe("running");
@@ -415,12 +414,15 @@ describe("client control boundaries", () => {
     expect(f.db.getResearch(f.s.research_id).limits.max_proposals).toBe(10);
     expect(f.db.getResearch(f.s.research_id).worker_launches).toBe(1);
     expect(f.db.getResearch(f.s.research_id).status).toBe("running");
-    const budgetSource = f.db.setting<{ raw: string; hash: string }>(
-      "budget_source:" + f.s.research_id + ":" + accepted.commit_seq,
-    );
-    expect(budgetSource).toMatchObject({ raw: revised, hash: hash(revised) });
-    expect(budgetSource).not.toHaveProperty("before");
-    expect(budgetSource).not.toHaveProperty("limits");
+    expect(
+      f.db.snapshot(f.s.research_id, accepted.commit_seq).research.limits
+        .max_proposals,
+    ).toBe(10);
+    expect(
+      f.db.db
+        .prepare("SELECT key FROM metadata WHERE key LIKE 'budget_source:%'")
+        .all(),
+    ).toEqual([]);
     expect(f.db.messages(f.s.research_id).at(-1)).toMatchObject({
       kind: "resume",
     });

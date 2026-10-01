@@ -155,10 +155,13 @@ it.each(
         ),
       ).toBe(true);
       const research = store.researches()[0]!;
-      expect(research.process_id).toBeNull();
+      expect(research.supervisor_pid).toBeNull();
       expect(
-        store.setting<{ exit?: { reason: string } }>(
-          "supervisor_run:" + research.research_id + ":" + research.instance_id,
+        store.metadata<{ exit?: { reason: string } }>(
+          "supervisor_run:" +
+            research.research_id +
+            ":" +
+            research.supervisor_instance_id,
         )?.exit?.reason,
       ).toBe("user_stop");
     } finally {
@@ -166,12 +169,12 @@ it.each(
       // running after its database and worktree are removed.
       for (const research of store.researches()) {
         if (
-          research.process_id &&
-          (await processIdentity(research.process_id)) ===
-            research.process_start_identity
+          research.supervisor_pid &&
+          (await processIdentity(research.supervisor_pid)) ===
+            research.supervisor_start_identity
         ) {
           try {
-            process.kill(research.process_id, "SIGTERM");
+            process.kill(research.supervisor_pid, "SIGTERM");
           } catch {}
           const deadline = Date.now() + 10_000;
           while (
@@ -181,11 +184,11 @@ it.each(
             await sleep(50);
           if (
             (await researchOwnerState(research)) !== "stopped" &&
-            (await processIdentity(research.process_id)) ===
-              research.process_start_identity
+            (await processIdentity(research.supervisor_pid)) ===
+              research.supervisor_start_identity
           ) {
             try {
-              process.kill(research.process_id, "SIGKILL");
+              process.kill(research.supervisor_pid, "SIGKILL");
             } catch {}
           }
         }

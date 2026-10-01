@@ -10,6 +10,7 @@ export function PopulationPage({
   snapshot,
   selected,
   readonly,
+  historical,
   pendingCount,
   onDismissPending,
   onSelect,
@@ -21,6 +22,7 @@ export function PopulationPage({
   snapshot: Snapshot;
   selected: string | null;
   readonly: boolean;
+  historical: boolean;
   pendingCount: number;
   onDismissPending: () => void;
   onSelect: (id: string | null) => void;
@@ -66,6 +68,7 @@ export function PopulationPage({
           onClose={() => onSelect(null)}
           onContinue={() => onContinue(worker.worker_id)}
           readonly={readonly}
+          historical={historical}
           onOpenAgent={onOpenAgent}
           metrics={metrics}
         />

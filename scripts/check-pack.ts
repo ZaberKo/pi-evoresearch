@@ -247,8 +247,8 @@ const packageRoot = ${JSON.stringify(packageRoot)};
 const entry = pathToFileURL(join(packageRoot, "dist/index.js"));
 const { Store } = await load.import(new URL("./store/index.js", entry).href);
 const store = new Store(join(process.cwd(), "probe.sqlite"));
-store.setSetting("package_probe", { ok: true });
-assert.deepEqual(store.setting("package_probe"), { ok: true });
+store.setMetadata("package_probe", { ok: true });
+assert.deepEqual(store.metadata("package_probe"), { ok: true });
 store.close();
 // The installed extension has no local Pi peers. Its child bootstrap must still
 // load the host's exact SDK, then report a normal role-level validation error.

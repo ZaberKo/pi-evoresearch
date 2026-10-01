@@ -47,10 +47,10 @@ export function researchFixture(
     researcher_refresh_count: 0,
     researcher_session: null,
     researcher_status: "idle",
-    api_address: null,
-    instance_id: null,
-    process_id: null,
-    process_start_identity: null,
+    supervisor_url: null,
+    supervisor_instance_id: null,
+    supervisor_pid: null,
+    supervisor_start_identity: null,
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
@@ -102,7 +102,6 @@ export function workerFixture(s: Research, workerId = "mnopqrstuvwx"): Worker {
     session: null,
     researcher_session_snapshot: null,
     last_error: null,
-    runner_token: "test",
   };
 }
 
@@ -132,7 +131,6 @@ export async function supervisorFixture(options: SupervisorOptions = {}) {
   const s = researchFixture(root);
   store.createResearch(s);
   const w = workerFixture(s);
-  w.runner_token = store.issueToken(s.research_id, "worker", w.worker_id);
   store.mutate(s.research_id, "worker_fixture", (m) => store.saveWorker(m, w));
   const supervisor = new Supervisor(store, s.research_id, options);
   // Await the actual lifecycle tasks so their final SQLite writes finish before
