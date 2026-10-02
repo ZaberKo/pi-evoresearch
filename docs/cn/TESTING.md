@@ -75,6 +75,7 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 ## 已知验证边界
 
+- Pi 1.0 与 npm pi-subagents 0.74.0 的后台助手测试和 `check:pack` 受上游缺失入口问题阻塞；官方修复 commit 的独立构建已通过 39 个助手集成测试，详情见 [Subagent 集成](SUBAGENTS.md)。
 - Linux/WSL 有真实进程、清理与 PTY 测试；macOS 平台分支仍需真机验证。Windows 模拟测试检查 Job 所有权、先登记后执行、退出期限与 best-effort 回退；[windows-job-native](../../tests/resources/windows-job-native.test.ts) 只在 Windows 执行，Linux 会跳过。
 - ProcessGuard 管理其启动且仍在管理范围内的程序；逃离进程组、第三方自行 spawn、看护自身被强杀不在完整保证内。
 - 本地模型、SDK 和 PTY 测试不代表付费模型长期运行，不证明所有第三方 UI 插件兼容，也未覆盖所有崩溃时刻、真实 GPU 续算和文件系统故障。

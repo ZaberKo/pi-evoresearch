@@ -8,9 +8,11 @@ Describe the goal, research method, modification scope and evaluation procedure 
 
 ## Install
 
-Requirements: Node.js **22.19+**, pnpm, Git, and Pi with a working model. Research starts inside the Pi TUI with `/evoresearch start`; the extension uses the host Pi SDK (tested with **0.99.1**) and reuses your enabled [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) Pi plugin (tested with **0.73.1**). It does not bundle or patch that plugin.
+Requirements: Node.js **22.19+**, pnpm, Git, and Pi with a working model. Research starts inside the Pi TUI with `/evoresearch start`; the extension uses the host Pi SDK (tested with **1.0.0**) and reuses your enabled [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) Pi plugin (development dependency: **0.74.0**). It does not bundle or patch that plugin.
 
 Only the current Pi/plugin versions are supported; no compatibility layer is maintained for older releases.
+
+Pi 1.0 removed `pi-agent-core/node`. The npm release of pi-subagents 0.74.0 still requires it for background assistants, so those calls currently fail. The [official fix](https://github.com/nicobailon/pi-subagents/pull/2634) is merged but not yet published to npm; updating through `pi install npm:pi-subagents` alone does not resolve this. The framework does not patch either dependency.
 
 In this checkout:
 
@@ -18,6 +20,7 @@ In this checkout:
 pnpm install
 pnpm build
 pi install npm:pi-subagents   # Skip if already installed and enabled
+pi install npm:pi-web-access # Web search and webpage reading for research Agents
 pi install /absolute/path/to/pi-evoresearch
 ```
 
@@ -56,7 +59,7 @@ Each new Reviewer starts an independent Pi session. Its first input contains an 
 /evoresearch dashboard
 ```
 
-- **TUI:** Three full-terminal pages: **Agents** shows the Researcher, active Workers and their current Reviewers; **Population** shows baseline and all Workers; **Settings** groups read-only configuration. Use ←/→ or 1–3. Enter opens a selected Agent; in Population, Enter opens details, **c** opens its conversation and **r** opens review history. Status colors follow the Pi theme, and the footer lists the keys available on the current page. The mouse follows Pi's TUI mode: in the default regular mode it stays with the terminal, so text selection, copying and scrollback work as usual; with `tuiMode: "fullscreen"` (or `pi --tui-mode fullscreen`) Pi delivers clicks and wheel scrolling to the panel, and drags use Pi's native selection and copy.
+- **TUI:** Three full-terminal pages: **Agents** shows the Researcher, active Workers and their current Reviewers; **Population** shows baseline and all Workers; **Settings** groups read-only configuration. Use ←/→ or 1–3. Enter opens a selected Agent; in Population, Enter opens details, **c** opens its conversation and **r** opens review history. Status colors follow the Pi theme, and the footer lists the keys available on the current page. The mouse follows Pi's TUI mode: Pi 1.0 defaults to fullscreen, where Pi delivers clicks and wheel scrolling to the panel, and drags use Pi's native selection and copy. With `tuiMode: "regular"` (or `pi --tui-mode regular`), the mouse stays with the terminal for text selection, copying and scrollback.
 - **Researcher chat:** Select Researcher in Agents and press Enter to browse its conversation, then Enter to enable input or Ctrl+N to toggle it. In fullscreen mode, clicking the grey input box also enables it and clicking its top border returns to browsing. Enter sends or steers when busy; Pi's configured follow-up key queues a message. Esc leaves editing, then returns from the conversation to the tree. Worker and Reviewer conversations are read-only. Native Pi components display subagent tools and messages inside the owning conversation.
 - **Ordinary Pi:** Esc from a top-level page closes the panel. Use built-in commands such as `/model` and `/reload` there. The Researcher input is delivered to its background session through the Supervisor; the panel does not embed every Pi command or plugin UI.
 - **Dashboard:** open the command's complete authenticated HTTPS URL. No Vite command or second terminal is needed. The default certificate is self-signed, so the browser warns until you provide a trusted certificate through `dashboard_tls` in the [framework configuration](docs/cn/CONFIGURATION.md). Agents is the default page, with a delegation canvas and role conversations; Population holds candidate evidence and links to saved sessions. Results supports metric selection and hover cards; Activity lists Workers, experiments and reviews. The event timeline applies across pages and restores recorded states, elapsed time and native token totals, while clearing live request counts, queues and TPS. Keep the link private.

@@ -62,7 +62,7 @@ export async function subagentsExtension(options: {
           options.installation.version +
           " at " +
           options.installation.root +
-          ". Research requires the public child-extension, capability and Agent registration APIs (tested with 0.73.1).",
+          ". Research requires the public child-extension, capability and Agent registration APIs.",
         { cause },
       );
     }

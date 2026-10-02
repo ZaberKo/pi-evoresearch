@@ -1,7 +1,7 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
   ProcessGuard,
-  type GuardedChild,
+  type CommandProcess,
   type GuardRequest,
   type GuardResponse,
 } from "./process-guard.js";
@@ -50,17 +50,14 @@ process.once("exit", () => {
     }
   }
 });
-const children = new Map<number, ChildProcess | GuardedChild>();
-const commandOwners = new WeakMap<ChildProcess | GuardedChild, ProcessGuard>();
+const children = new Map<number, CommandProcess>();
+const commandOwners = new WeakMap<CommandProcess, ProcessGuard>();
 let shuttingDown = false;
 let pendingSends = 0;
 let shutdownPoll: ReturnType<typeof setTimeout> | undefined;
 let shutdownTimer: ReturnType<typeof setTimeout> | undefined;
 
-function killGroup(
-  child: ChildProcess | GuardedChild,
-  signal: NodeJS.Signals = "SIGKILL",
-) {
+function killGroup(child: CommandProcess, signal: NodeJS.Signals = "SIGKILL") {
   const owner = commandOwners.get(child);
   const killing = owner
     ? owner.close()
@@ -183,7 +180,7 @@ process.on("message", (message: GuardRequest) => {
             onWarning: (message) => send({ type: "warning", message }),
           })
         : undefined;
-    const child = owner
+    const child: CommandProcess = owner
       ? owner.spawn(message.command, message.args, message.options)
       : spawn(message.command, message.args, {
           cwd: message.options.cwd,

@@ -525,7 +525,10 @@ describe("formal-experiment executor", () => {
 
   it("closes the execution log even when fsync fails", async () => {
     const { root, operations, evaluation } = fixture();
-    const original = fileSystem.open;
+    const { open: original } =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
     let opened: Awaited<ReturnType<typeof fileSystem.open>> | undefined;
     let close: ReturnType<typeof vi.spyOn> | undefined;
     const intercept = vi

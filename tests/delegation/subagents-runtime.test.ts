@@ -269,12 +269,17 @@ it("runs a native background Worker workflow and receives its durable notificati
       if (!dispatched) {
         dispatched = true;
         return fauxAssistantMessage(
-          fauxToolCall("subagent", {
-            workflowScript:
-              'return await runs.run("inspect", {agent:"delegate",task:"READ_WORKFLOW_EVIDENCE",model:"faux/test"});',
-            async: true,
-            mission: false,
-          }),
+          [
+            {
+              type: "text",
+              text: '```js workflow\nreturn await runs.run("inspect", {agent:"delegate",task:"READ_WORKFLOW_EVIDENCE",model:"faux/test"});\n```',
+            },
+            fauxToolCall("subagent", {
+              workflow: true,
+              async: true,
+              mission: false,
+            }),
+          ],
           { stopReason: "toolUse" },
         );
       }

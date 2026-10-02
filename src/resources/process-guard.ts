@@ -1,6 +1,7 @@
 import {
   fork,
   type ChildProcess,
+  type ChildProcessEventMap,
   type ForkOptions,
   type SpawnOptions,
 } from "node:child_process";
@@ -15,6 +16,20 @@ export interface GuardSpawnOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   stdio?: readonly ["pipe" | "ignore", "pipe", "pipe"];
+}
+/** The shared public process surface used by direct and guarded shell launches. */
+export interface CommandProcess extends Pick<
+  ChildProcess,
+  "pid" | "stdin" | "stdout" | "stderr" | "kill"
+> {
+  on<E extends keyof ChildProcessEventMap>(
+    event: E,
+    listener: (...args: ChildProcessEventMap[E]) => void,
+  ): void;
+  once<E extends keyof ChildProcessEventMap>(
+    event: E,
+    listener: (...args: ChildProcessEventMap[E]) => void,
+  ): void;
 }
 export type GuardRequest =
   | {

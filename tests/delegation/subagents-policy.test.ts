@@ -120,8 +120,7 @@ async function fixture() {
   config.roles.worker = { model: "faux/test", thinkingLevel: "off" };
   let ctx: ExtensionContext | undefined;
   let manager:
-    | import("@earendil-works/pi-coding-agent").SessionManager
-    | undefined;
+    import("@earendil-works/pi-coding-agent").SessionManager | undefined;
   const activity = new AssistantActivity(() => manager);
   const handle = await withRuntimeScope(scope, () =>
     createResearchSession({
@@ -199,9 +198,12 @@ describe("unmodified pi-subagents runner selection", () => {
   );
   it("allows an external CLI inside a workflow using upstream execution", async () => {
     const f = await fixture();
+    writeFileSync(
+      join(f.root, "workflow.js"),
+      "return await runs.run('cli', {agent:'policy-cli',task:'Run the fixture.',async:true,mission:false});",
+    );
     await f.run({
-      workflowScript:
-        "return await runs.run('cli', {agent:'policy-cli',task:'Run the fixture.',async:true,mission:false});",
+      workflow: "./workflow.js",
       async: true,
     });
     await expect

@@ -1,7 +1,10 @@
 import { spawn } from "node:child_process";
 import type { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
-import type { ProcessGuard } from "../resources/process-guard.js";
+import type {
+  CommandProcess,
+  ProcessGuard,
+} from "../resources/process-guard.js";
 import { getShellConfig } from "@earendil-works/pi-coding-agent";
 import {
   inspectProcessGroup,
@@ -66,7 +69,7 @@ export async function executeShell(execution: ShellExecution) {
     timedOut: boolean;
     timeout?: number;
   }>((resolve, reject) => {
-    const child = (
+    const child: CommandProcess = (
       execution.guard ? execution.guard.spawn.bind(execution.guard) : spawn
     )(shell.shell, args, {
       cwd: execution.cwd,

@@ -552,10 +552,13 @@ it.skipIf(process.platform !== "linux")(
       )
       .run("zombie", s.research_id, pid, "100", "worker", "active", Date.now());
     const originalRead = fsPromises.readFile;
-    vi.spyOn(fsPromises, "readFile").mockImplementation(((path, ...args) =>
+    vi.spyOn(fsPromises, "readFile").mockImplementation(((
+      path: Parameters<typeof fsPromises.readFile>[0],
+      ...args: [options?: Parameters<typeof fsPromises.readFile>[1]]
+    ) =>
       path === `/proc/${pid}/stat`
         ? Promise.resolve(linuxProcessStat(pid, { state: "Z" }))
-        : originalRead(path, ...args)) as typeof fsPromises.readFile);
+        : originalRead(path, args[0] ?? null)) as typeof fsPromises.readFile);
     await new LLMScheduler(db, s.research_id, "supervisor").reconcile();
     expect(count(db)).toBe(0);
   },

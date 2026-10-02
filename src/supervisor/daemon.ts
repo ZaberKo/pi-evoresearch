@@ -27,7 +27,7 @@ export async function runChild(payload: unknown): Promise<void> {
     onReady() {
       if (process.connected)
         process.send?.({ type: "supervisor_ready" }, () => {
-          if (process.connected) process.disconnect();
+          if (process.connected) process.disconnect?.();
         });
     },
   });
