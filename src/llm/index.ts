@@ -284,9 +284,18 @@ export class LLMScheduler {
           try {
             release?.();
           } catch (error) {
+            const original = failed
+              ? errorMessage(failure)
+              : outcome?.errorMessage;
             failed = true;
             failure = new Error(
-              "Failed to release LLM concurrency slot: " + errorMessage(error),
+              [
+                original,
+                "Failed to release LLM concurrency slot: " +
+                  errorMessage(error),
+              ]
+                .filter(Boolean)
+                .join("\n"),
             );
           }
         }

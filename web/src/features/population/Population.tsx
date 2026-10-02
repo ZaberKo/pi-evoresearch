@@ -3,7 +3,11 @@ import type { Edge } from "@xyflow/react";
 import { ChevronRight, Search } from "lucide-react";
 import type { Snapshot } from "@evo/protocol";
 import { workerDescription } from "@evo/domain/worker";
-import { FlowCanvas, useMeasuredNodes } from "@/components/FlowCanvas";
+import {
+  FlowCanvas,
+  activateFocusedNode,
+  useMeasuredNodes,
+} from "@/components/FlowCanvas";
 import { Badge, StatusBadge } from "@/components/ui";
 import {
   ancestors,
@@ -158,6 +162,7 @@ export function Population({
         edges={edges}
         nodeTypes={candidateNodeTypes}
         onNodeClick={(_, node) => onSelect(node.id)}
+        onKeyDown={(event) => activateFocusedNode(event, onSelect)}
       />
       <ul className="mobile-worker-list" aria-label="Candidates">
         <li>

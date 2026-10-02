@@ -1,0 +1,94 @@
+import { expect, it, vi } from "vitest";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
+import type { SessionRef } from "../../src/protocol/index.js";
+import { reference, readRecordedSession } from "../../src/pi/context.js";
+import { runRole } from "../../src/runner/main.js";
+import * as sessions from "../../src/pi/session.js";
+import { researcherContextKey } from "../../src/supervisor/researcher-context.js";
+import { supervisorFixture } from "../support/supervisor.js";
+import {
+  createContextRuntime,
+  createContextSource,
+} from "../support/pi-context.js";
+import { subagentsPackagePath } from "../support/research-session.js";
+
+it("publishes initialization diagnostics after the owning role was cancelled", async () => {
+  const f = await supervisorFixture();
+  await mkdir(f.s.directory, { recursive: true });
+  const agentDir = join(f.root, "agent");
+  const source = reference(createContextSource(f.s.directory));
+  f.store.mutate(f.s.research_id, "model_fixture", (m) => {
+    m.research.config.effective.roles.researcher = {
+      model: "faux/test",
+      thinkingLevel: "off",
+      compaction: { reserveTokens: 640, keepRecentTokens: 64 },
+    };
+  });
+  f.store.setMetadata(researcherContextKey(f.s.research_id), {
+    request_id: "refresh",
+    kind: "refresh",
+    source,
+  });
+  const token = f.store.issueToken(f.s.research_id, "researcher");
+  f.store.setMetadata("runtime:" + f.s.research_id + ":researcher", {
+    nonce: "cancelled-init",
+  });
+  const fake = fauxProvider({
+    provider: "faux",
+    models: [{ id: "test", contextWindow: 32768, maxTokens: 4096 }],
+    tokensPerSecond: Infinity,
+  });
+  fake.setResponses([
+    fauxAssistantMessage("", {
+      stopReason: "error",
+      errorMessage: "Billed initialization failure",
+    }),
+  ]);
+  const runtime = await createContextRuntime(agentDir, fake.provider);
+  const controller = new AbortController();
+  const complete = runtime.completeSimple.bind(runtime);
+  vi.spyOn(runtime, "completeSimple").mockImplementation(async (...args) => {
+    const response = await complete(...args);
+    controller.abort();
+    return response;
+  });
+  const create = sessions.createResearchSession;
+  vi.spyOn(sessions, "createResearchSession").mockImplementation((options) =>
+    create({ ...options, additionalExtensionPaths: [subagentsPackagePath] }),
+  );
+  const recorded: SessionRef[] = [];
+  const pump = setInterval(() => {
+    for (const call of f.store.pending(f.s.research_id, "supervisor")) {
+      const args = JSON.parse(call.args);
+      if (call.method === "session" && args.initialization_failed) {
+        expect(controller.signal.aborted).toBe(true);
+        recorded.push(args.session);
+      }
+      f.store.finish(call.id, {});
+    }
+  }, 5);
+  try {
+    await expect(
+      runRole({
+        role: "researcher",
+        researchId: f.s.research_id,
+        dbPath: f.store.path,
+        token,
+        nonce: "cancelled-init",
+        modelRuntime: runtime,
+        agentDir,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("Billed initialization failure");
+    expect(recorded).toHaveLength(1);
+    const { manager } = readRecordedSession(recorded[0]!, f.s.directory);
+    const usage = manager.getEntries().find((entry) => entry.type === "usage");
+    expect(usage).toMatchObject({ kind: "research_summary" });
+    expect(usage?.type === "usage" && usage.usage.input).toBeGreaterThan(0);
+  } finally {
+    clearInterval(pump);
+    controller.abort();
+  }
+});

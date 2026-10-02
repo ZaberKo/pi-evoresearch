@@ -1,26 +1,22 @@
-import { resolve } from "node:path";
-import { experimentRelativePath } from "../../src/worker-paths.js";
-import { researchTask } from "../../src/task/index.js";
-import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
-import { queryTools } from "../../src/roles/query-tools.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { baselineFixture } from "../support/baseline.js";
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Store } from "../../src/store/index.js";
-import { Queries } from "../../src/store/queries.js";
+import { join, resolve } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergeConfig } from "../../src/config/index.js";
+import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import type {
   Research,
-  Worker,
-  TaskSpec,
   TaskLimits,
-  Review,
-  Evaluation,
+  TaskSpec,
+  Worker,
 } from "../../src/protocol/index.js";
+import { queryTools } from "../../src/roles/query-tools.js";
+import { Store } from "../../src/store/index.js";
+import { Queries } from "../../src/store/queries.js";
+import { experimentRelativePath } from "../../src/worker-paths.js";
+import { baselineFixture } from "../support/baseline.js";
 const cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();

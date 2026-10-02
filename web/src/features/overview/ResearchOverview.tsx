@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Snapshot } from "@evo/protocol";
+import { isResearchStopped } from "@evo/domain/research";
 import { tokenCount } from "@evo/ui/session-format.js";
 import { MarkdownDocument } from "@/components/MarkdownDocument";
 import { duration, terminal, validWorkers } from "@/lib/model";
@@ -67,6 +68,7 @@ function useNow(enabled: boolean) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!enabled) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [enabled]);
@@ -81,7 +83,8 @@ export function ResearchStats({
   historical: boolean;
 }) {
   const { research, workers } = snapshot;
-  const now = useNow(!historical);
+  const stopped = isResearchStopped(research);
+  const now = useNow(!historical && !stopped);
   const active = workers.filter((w) => !terminal.has(w.status)).length;
   const running = snapshot.evaluations.filter(
     (e) => e.status === "running" || e.status === "starting",
@@ -90,7 +93,13 @@ export function ResearchStats({
   const failed = workers.filter((w) => w.status === "failed").length;
   const capacity = research.limits.max_concurrent_workers;
   const walltime = research.limits.max_walltime;
-  const elapsed = now - research.created_at;
+  const endpoint = stopped
+    ? snapshot.timing.stopped_at
+    : historical
+      ? snapshot.timing.recorded_at
+      : now;
+  const elapsed =
+    endpoint === null ? null : Math.max(0, endpoint - research.created_at);
   const llm = snapshot.llm;
   return (
     <div className="stats">
@@ -98,14 +107,18 @@ export function ResearchStats({
         icon={Cpu}
         label="LLM REQUESTS"
         value={
-          historical || llm.active === null ? "—" : llm.active + " / " + llm.limit
+          historical || llm.active === null
+            ? "—"
+            : llm.active + " / " + llm.limit
         }
         detail={
-          historical
-            ? "Historical occupancy unavailable"
-            : llm.queued === null
-              ? "Queue occupancy unknown"
-              : llm.queued + " waiting"
+          stopped
+            ? "Stopped"
+            : historical
+              ? "Live only"
+              : llm.queued === null
+                ? "Queue occupancy unknown"
+                : llm.queued + " waiting"
         }
         progress={
           historical || llm.active === null || !llm.limit
@@ -124,7 +137,7 @@ export function ResearchStats({
         icon={FlaskConical}
         label="EXPERIMENTS"
         value={String(running)}
-        detail="Currently executing"
+        detail={historical ? "At this event" : "Currently executing"}
       />
       <Stat
         icon={CheckCircle2}
@@ -139,16 +152,30 @@ export function ResearchStats({
         detail={
           snapshot.usage
             ? `(cache hit ${snapshot.usage.cache_hit_rate === null ? "—" : (snapshot.usage.cache_hit_rate * 100).toFixed(1) + "%"})${snapshot.usage.incomplete ? " · partial records" : ""}`
-            : "Usage unavailable at this historical position"
+            : "Usage unavailable"
         }
       />
       <Stat
         icon={Clock}
         label="RESEARCH TIME"
-        value={historical ? "—" : duration(elapsed)}
-        detail={walltime ? duration(walltime * 1000) + " budget" : "No time limit"}
+        value={elapsed === null ? "—" : duration(elapsed)}
+        detail={
+          stopped
+            ? elapsed === null
+              ? "Stop time unknown"
+              : snapshot.timing.stop_time_estimated
+                ? "Estimated from last activity"
+                : "Stopped"
+            : historical
+              ? "At this event"
+              : walltime
+                ? duration(walltime * 1000) + " budget"
+                : "No time limit"
+        }
         progress={
-          !historical && walltime ? (elapsed / (walltime * 1000)) * 100 : undefined
+          elapsed !== null && !stopped && walltime
+            ? (elapsed / (walltime * 1000)) * 100
+            : undefined
         }
       />
     </div>

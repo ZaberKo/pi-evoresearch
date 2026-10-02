@@ -1,40 +1,30 @@
-import { resolve } from "node:path";
-import { experimentRelativePath } from "../../src/worker-paths.js";
-import { researchTask } from "../../src/task/index.js";
-import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import {
-  researchSpecFixture,
-  researchSpecDocument,
-} from "../../src/dev/fixture-spec.js";
-import { baselineFixture } from "../support/baseline.js";
-import { afterEach, describe, it, expect } from "vitest";
-import {
-  mkdtemp,
   mkdir,
-  rm,
-  writeFile,
+  mkdtemp,
   readFile,
+  rm,
   symlink,
+  writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Store } from "../../src/store/index.js";
+import { join, resolve } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import { mergeConfig } from "../../src/config/index.js";
+import {
+  researchFixtureDocuments,
+  researchSpecFixture,
+} from "../../src/dev/fixture-spec.js";
 import type { Research, Worker } from "../../src/protocol/index.js";
-import { hash } from "../../src/util.js";
+import { researchTask } from "../../src/task/index.js";
+import { experimentRelativePath } from "../../src/worker-paths.js";
+import { baselineFixture } from "../support/baseline.js";
 const roots: string[] = [];
-const stores: Store[] = [];
 async function directory() {
   const root = await mkdtemp(join(tmpdir(), "evo-review-"));
   roots.push(root);
   return root;
 }
 afterEach(async () => {
-  for (const store of stores.splice(0)) {
-    try {
-      store.close();
-    } catch {}
-  }
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
   );
@@ -119,21 +109,16 @@ function worker(s: Research, workerId = "a01b89cdefgh"): Worker {
     last_error: null,
   };
 }
-function database(root: string) {
-  const store = new Store(join(root, "state.sqlite"));
-  stores.push(store);
-  return store;
-}
 
 import { execFileSync } from "node:child_process";
 import {
-  createWorktree,
-  researchStateIgnored,
-  validateCandidate,
   committedRecord,
-  safePath,
+  createWorktree,
   head,
   onlyEvidenceChanges,
+  researchStateIgnored,
+  safePath,
+  validateCandidate,
 } from "../../src/git.js";
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
@@ -198,7 +183,7 @@ describe("Git identity and permission boundaries", () => {
     },
   );
   it("preserves Git failures that do not mean a non-ancestor candidate", async () => {
-    const { s, w } = await preparedWorker();
+    const { w } = await preparedWorker();
     w.parent_commit = "f".repeat(40);
     await expect(validateCandidate(w)).rejects.toMatchObject({
       code: 128,
@@ -207,12 +192,9 @@ describe("Git identity and permission boundaries", () => {
   it.each(["another-branch", "detached"])(
     "rejects a Worker on %s even when its code is unchanged",
     async (target) => {
-      const { s, w } = await preparedWorker();
+      const { w } = await preparedWorker();
       if (target === "detached") git(w.worktree_path, "switch", "--detach");
       else git(w.worktree_path, "switch", "-c", target);
-      await expect(validateCandidate(w)).rejects.toThrow(
-        "Worker must stay on branch " + w.branch,
-      );
       await expect(validateCandidate(w)).rejects.toThrow(
         "Worker must stay on branch " + w.branch,
       );
@@ -221,7 +203,7 @@ describe("Git identity and permission boundaries", () => {
     },
   );
   it("creates a separate worktree and accepts only committed allowed changes", async () => {
-    const { s, w } = await preparedWorker();
+    const { w } = await preparedWorker();
     expect(git(w.worktree_path, "symbolic-ref", "--short", "HEAD")).toBe(
       "evo-" + w.worker_id,
     );
@@ -237,13 +219,13 @@ describe("Git identity and permission boundaries", () => {
     );
   });
   it("leaves candidate path permissions to the Reviewer, including renames", async () => {
-    const { s, w } = await preparedWorker();
+    const { w } = await preparedWorker();
     git(w.worktree_path, "mv", "src/protected.ts", "src/renamed.ts");
     git(w.worktree_path, "commit", "--quiet", "-m", "rename");
     await expect(validateCandidate(w)).resolves.toHaveProperty("commit");
   });
   it("rejects a worktree whose gitignore no longer hides research state", async () => {
-    const { s, w } = await preparedWorker();
+    const { w } = await preparedWorker();
     await writeFile(join(w.worktree_path, ".gitignore"), "src/ignored.js\n");
     await expect(validateCandidate(w)).rejects.toThrow(
       /must ignore \/\.evoresearch\//,
@@ -252,7 +234,7 @@ describe("Git identity and permission boundaries", () => {
   it.skipIf(process.platform === "win32")(
     "rejects a symlinked worktree gitignore",
     async () => {
-      const { s, w } = await preparedWorker();
+      const { w } = await preparedWorker();
       await writeFile(
         join(w.worktree_path, "ignore-rules"),
         "/.evoresearch/\n",
@@ -263,7 +245,7 @@ describe("Git identity and permission boundaries", () => {
     },
   );
   it("treats .gitignore'd files as non-candidate content and protects ancestor records", async () => {
-    const { s, w } = await preparedWorker();
+    const { w } = await preparedWorker();
     await writeFile(join(w.worktree_path, "src/ignored.js"), "cache output");
     const clean = await validateCandidate(w);
     await rm(join(w.worktree_path, "src/ignored.js"));
@@ -332,7 +314,7 @@ describe("Git identity and permission boundaries", () => {
     ).rejects.toThrow("report.md before continuing");
   });
   it("protects uncommitted assignment changes and permits report-only finalization", async () => {
-    const { s, w } = await preparedWorker();
+    const { w } = await preparedWorker();
     const before = await validateCandidate(w);
     await writeFile(
       join(w.worktree_path, experimentRelativePath(w), "assignment.md"),

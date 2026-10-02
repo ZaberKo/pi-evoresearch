@@ -8,7 +8,7 @@
 
 | 命令                | 范围                                                        |
 | ------------------- | ----------------------------------------------------------- |
-| `pnpm check`        | 运行时与网页 TypeScript                                     |
+| `pnpm check`        | 运行时与网页 TypeScript，包括未使用的局部声明和参数         |
 | `pnpm test`         | 先构建完整项目，再运行 `tests/**/*.test.ts`                 |
 | `pnpm test:ui`      | 网页数据模型、图表和 Markdown 等单元测试                    |
 | `pnpm test:browser` | 构建网页后运行 Chromium 页面、认证与重连测试                |
@@ -23,13 +23,15 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 真实角色进程和 TUI 测试读取 `dist/`，修改源码后先运行 `pnpm build`。首次运行浏览器测试需要 `pnpm exec playwright install chromium`；配置见 [playwright.config.ts](../../web/playwright.config.ts)。
 
+两份 TypeScript 配置都启用 `noUnusedLocals` 和 `noUnusedParameters`，普通类型检查即可发现重构后遗留的局部 helper、import 和参数；公开导出是否仍有调用需要另行审查。
+
 ## 按模块查找
 
 | 目录                                                                  | 主要职责                                                                                |
 | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | [task](../../tests/task/) / [config](../../tests/config/)             | Markdown/spec 配对、Schema、指标方向、配置覆盖及默认值                                  |
 | [git](../../tests/git/) / [evaluation](../../tests/evaluation/)       | Git 路径与历史、LFS、baseline、run 证据及最终结果完整性                                 |
-| [domain](../../tests/domain/) / [store](../../tests/store/)           | 前沿、事务、递归增量、筛选游标和历史水位                                                |
+| [domain](../../tests/domain/) / [store](../../tests/store/)           | 前沿、事务、递归增量、筛选游标和历史记录边界                                            |
 | [llm](../../tests/llm/)                                               | 请求并发、排队、超时与关闭                                                              |
 | [pi](../../tests/pi/)                                                 | 角色会话、继承、刷新、压缩、输入串行、用量和 SDK 扩展接口                               |
 | [roles](../../tests/roles/) / [delegation](../../tests/delegation/)   | 审查契约与反馈、prompt 引用边界、助手授权、资源传递与交付                               |
@@ -59,13 +61,15 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 实验测试验证同一获批 commit 多轮运行、run 边界保护、checkpoint/LFS、旧日志留档、统一提交后完成，以及保存产物后的新 commit 必须重新审核才能继续正式运行。Git 测试涵盖 rename、合并、修改后回滚、符号链接和特殊文件名；不靠产物名称推断任务规则。
 
-独立进程测试验证前台 Pi 退出后研究继续运行、另一 Pi attach、stop 与强杀后的角色和实验清理、重复恢复不重复写记录。通知测试同时检查真实模型输入和会话历史，确保失败、放弃和成功结果都按队列交付。
+独立进程测试验证前台 Pi 退出后研究继续运行、另一 Pi attach、stop 与强杀后的角色和实验清理、重复恢复不重复写记录，以及 Supervisor 取得实例前的真实启动失败。恢复测试在最终退出记录写入前注入故障，核对实体、事件、请求、runtime 和 token 一起回滚；重试后整轮提交并撤销全部角色凭据，不自动重启遗留 Worker。快照、SSE 与会话状态测试验证停止或历史查看时清空实时占用、等待队列和 TPS；回复速度只保存在进程内存，不写入 JSONL，重新打开会话不会恢复旧速度。通知测试同时检查真实模型输入和会话历史，确保失败、放弃和成功结果都按队列交付。
 
 [attachment 测试](../../tests/client/attachment.test.ts) 使用两个真实进程竞争同一 SQLite 占用，验证唯一认领、detach 后交接、被 kill 后接手、PID 复用与 reload 保留身份；Host 测试验证 stop 保留占用、退出释放和切换失败的回滚。
 
-网页 API 与 TUI 分别验证角色输入、停止后的只读状态、历史水位、分页、用量和错误提示。浏览器回归覆盖历史错误恢复、回退到尚无结果时的详情页签，以及命令已接受但刷新失败时清空草稿。TUI 还覆盖短窗口、草稿、按键优先级、异步提交与刷新、嵌套弹窗、regular 模式不开启鼠标报告，以及 fullscreen 的点击与滚轮分发。PTY 测试使用 TypeScript 和 `node-pty` 启动项目依赖中的 Pi CLI；可通过 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI，不要求全局安装 Pi。安装时编译 `node-pty` 仍可能需要 Python 和 C/C++ 工具，测试脚本自身不调用 Python。
+网页 API 与 TUI 分别验证角色输入、停止后的只读状态、历史记录边界、分页、用量和错误提示。浏览器回归覆盖历史错误恢复、回退到尚无结果时的详情页签，以及命令已接受但刷新失败时清空草稿。TUI 还覆盖短窗口、草稿、按键优先级、异步提交与刷新、嵌套弹窗、regular 模式不开启鼠标报告，以及 fullscreen 的点击与滚轮分发。PTY 测试使用 TypeScript 和 `node-pty` 启动项目依赖中的 Pi CLI；可通过 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI，不要求全局安装 Pi。安装时编译 `node-pty` 仍可能需要 Python 和 C/C++ 工具，测试脚本自身不调用 Python。
 
-[浏览器状态隔离测试](../../tests/browser/state-isolation.spec.ts) 用受控请求顺序验证：旧历史请求失败不阻塞新游标；返回 Live 刷新期间控制禁用；全局回放和原生 session 更换能解除旧分页；新候选计数不混入历史；同批重复提交只发送一次；Reviewer 新轮次尚无会话时不显示上一轮正文。浏览器状态的范围与保留规则见 [UI 文档](UI.md#dashboard-浏览器状态边界)。
+[conversation-lifecycle](../../tests/ui/conversation-lifecycle.test.ts) 验证 TUI 的快照或实时会话请求失败时清空 TPS 和压缩状态，同时保留对话、模型及上下文；重连从新快照开始。已结束 Worker 和固定历史审查不再轮询实时会话，动态 Latest Reviewer 仍可等待下一轮。
+
+[浏览器状态隔离测试](../../tests/browser/state-isolation.spec.ts) 用受控请求顺序验证：旧历史请求失败不阻塞新游标；返回 Live 刷新期间控制禁用；全局回放和原生 session 更换能解除旧分页；回退时隐藏较晚对话和 system prompt；新候选计数不混入历史；同批重复提交只发送一次；Reviewer 新轮次尚无会话时不显示上一轮正文；旧快照响应不能覆盖 stop 通知。测试还检查实际连接标签与历史隔离、历史状态停用实时动画、图表选择在回放前后保留，以及向前加载同一产物时保留已验证内容。停止后的 unknown run 日志允许尽力读取且不再轮询，早期历史不读取后来的日志。浏览器状态的范围与保留规则见 [UI 文档](UI.md#dashboard-浏览器状态边界)。
 
 `check:pack` 另行验证发行包不安装本地 Pi 副本、后台入口完整，并使用实际宿主 SDK 加载扩展与 pi-subagents；开发目录中通过 `setup.ts` 的测试不代替发行安装验证。
 
@@ -78,4 +82,6 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 平台与恢复边界见[存储与恢复](STORAGE.md)，插件边界见[Subagent 集成](SUBAGENTS.md)。
 
-`pnpm dev:fixtures` 的 Population 中，第一个 Worker 包含三个 runs：一次失败、两次成功，后两次被 selected_runs 采用；每个 run 都有独立日志文件和记录水位。另有正在运行且尚无结束时间的 run，便于检查 Runs 和 Result 耗时展示。
+`pnpm dev:fixtures` 的 Population 中，第一个 Worker 包含三个 runs：一次失败、两次成功，后两次被 selected_runs 采用；每个 run 都有独立日志文件，历史中只读取已结束运行的日志。另有正在运行且尚无结束时间的 run，便于检查 Runs 和 Result 耗时展示。
+
+历史累计用量的回归测试见 [research-usage.test.ts](../../tests/server/research-usage.test.ts) 和 [usage-api.test.ts](../../tests/server/usage-api.test.ts)：覆盖跨 refresh、继承副本、摘要与 subagent 去重，以及后续记录不混入较早历史。强杀时长估算见 [interruption-recovery.test.ts](../../tests/supervisor/interruption-recovery.test.ts) 和 [research-timing.test.ts](../../tests/store/research-timing.test.ts)：覆盖完整原生记录、半行、缺失文件、恢复期间的取消输出、重复核对与重启隔离。

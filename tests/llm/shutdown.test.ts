@@ -46,7 +46,7 @@ function fixture() {
     models: [{ id: "test" }],
     tokensPerSecond: Infinity,
   });
-  let finish: (() => void) | undefined;
+  let finish: ((error?: string) => void) | undefined;
   const source = createAssistantMessageEventStream();
   const backend = {
     ...fake.provider,
@@ -67,8 +67,12 @@ function fixture() {
         },
       };
       source.push({ type: "start", partial: message });
-      finish = () => {
-        source.push({ type: "done", reason: "stop", message });
+      finish = (error) => {
+        if (error) {
+          message.stopReason = "error";
+          message.errorMessage = error;
+          source.push({ type: "error", reason: "error", error: message });
+        } else source.push({ type: "done", reason: "stop", message });
         source.end(message);
       };
       // Deliberately ignore AbortSignal: simulate a misbehaving provider finishing late.
@@ -192,6 +196,24 @@ it("a live request-registration SQL failure is reported by the model stream", as
   expect(response.stopReason).toBe("error");
   expect(response.errorMessage).toContain("request write refused");
   expect(f.finish).toBeUndefined();
+});
+
+it("preserves a provider error when releasing its slot also fails", async () => {
+  const f = fixture();
+  const stream = new LLMScheduler(f.store, f.researchId, "worker")
+    .providerGate(f.backend)
+    .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }));
+  await until(() => !!f.finish);
+  f.store.db.exec(
+    "CREATE TRIGGER reject_release BEFORE DELETE ON llm_requests BEGIN SELECT RAISE(ABORT, 'release write refused'); END",
+  );
+  f.finish!("Provider rejected the request: HTTP 503");
+  const response = await stream.result();
+  expect(response.stopReason).toBe("error");
+  expect(response.errorMessage).toBe(
+    "Provider rejected the request: HTTP 503\nFailed to release LLM concurrency slot: release write refused",
+  );
+  expect(response.usage.totalTokens).toBe(130);
 });
 
 it("preserves provider usage when a timeout settles with a billed response", async () => {

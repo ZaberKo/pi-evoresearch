@@ -4,7 +4,7 @@ import {
   prepareReviewerBackground,
 } from "../../src/pi/context.js";
 import { AssistantActivity } from "../../src/delegation/activity.js";
-import { recordedSessionDisplay } from "../../src/pi/session-display.js";
+import { recordedSessionContext } from "../../src/pi/session-display.js";
 import { Store } from "../../src/store/index.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
@@ -195,7 +195,7 @@ it.each(["stop", "model-error"])(
         reference(handle!.manager).branch_hash,
       );
       expect(
-        recordedSessionDisplay(
+        recordedSessionContext(
           handle!.manager.getEntries(),
           saved.at(-1)?.leaf_id,
         ),
@@ -272,7 +272,7 @@ describe("native role lifecycle boundaries", () => {
     session.appendMessage(fauxAssistantMessage("LATER_RESEARCH_MUST_NOT_LEAK"));
     const snapshot = completeLaunchSnapshot(launch, root)!;
     expect(snapshot.leaf_id).toBe(last);
-    const child = SessionManager.create(root, join(root, "reviewer"));
+    SessionManager.create(root, join(root, "reviewer"));
     const background = await prepareReviewerBackground({
       source: snapshot,
       cwd: root,

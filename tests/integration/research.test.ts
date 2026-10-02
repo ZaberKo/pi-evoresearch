@@ -21,7 +21,7 @@ import { Store } from "../../src/store/index.js";
 import { inspectProcessGroup } from "../../src/resources/process-group.js";
 import { sleep } from "../../src/util.js";
 import { processIdentity } from "../../src/process/identity.js";
-import { researchOwnerState } from "../../src/supervisor/lifecycle.js";
+import { researchOwnerState } from "../../src/supervisor/processes.js";
 import { existsSync } from "node:fs";
 const exec = promisify(execFile);
 const rootPath = resolve(".");

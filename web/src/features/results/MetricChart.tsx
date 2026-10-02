@@ -25,7 +25,7 @@ import {
 
 /** Series colours come from `--chart-series-1..N` in the theme. */
 const seriesCount = 5;
-type Props = { snapshot: Snapshot; visibleAxes?: MetricAxis[] } & (
+type Props = { snapshot: Snapshot; visibleAxes: MetricAxis[] } & (
   | { mode: "radar"; worker: Worker }
   | { mode: "radar"; point: ResultPoint }
   | { mode: "parallel"; points: ResultPoint[]; interactive?: boolean }
@@ -34,14 +34,7 @@ type Props = { snapshot: Snapshot; visibleAxes?: MetricAxis[] } & (
 export function MetricChart(props: Props) {
   const { snapshot, mode } = props;
   const axes = useMemo(() => metricAxes(snapshot), [snapshot]);
-  const [selected, setSelected] = useState(
-    () =>
-      new Set(
-        axes.filter((axis) => axis.source === "primary").map((axis) => axis.id),
-      ),
-  );
-  const visible =
-    props.visibleAxes ?? axes.filter((axis) => selected.has(axis.id));
+  const visible = props.visibleAxes;
   const [frozen, setFrozen] = useState<RangeFrame | null>(null);
   const frame = useMemo(
     () => metricRangesAt(snapshot, axes, frozen),
@@ -67,13 +60,6 @@ export function MetricChart(props: Props) {
       className="metric-chart"
       aria-label={mode === "radar" ? "Worker radar" : "Frontier coordinates"}
     >
-      {!props.visibleAxes && (
-        <MetricSelection
-          axes={axes}
-          selected={selected}
-          onChange={setSelected}
-        />
-      )}
       <p className="muted chart-note">
         PF membership uses all primary objectives. Axes follow the declared
         min/max direction, with preferred values{" "}

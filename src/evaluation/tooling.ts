@@ -1,9 +1,6 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { executeCommand } from "../resources/commands.js";
 import { git as runGit, readAt, researchStateIgnored } from "../git.js";
 import { fail } from "../util.js";
-
-const exec = promisify(execFile);
 
 /** Tools the runtime and every Worker depend on, as reported by `check`. */
 export interface Tooling {
@@ -13,7 +10,7 @@ export interface Tooling {
 
 async function output(command: string, args: string[]): Promise<string | null> {
   try {
-    return (await exec(command, args, { encoding: "utf8" })).stdout.trim();
+    return (await executeCommand(command, args)).stdout.trim();
   } catch {
     return null;
   }

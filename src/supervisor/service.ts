@@ -67,6 +67,13 @@ export interface Actor {
 function evaluationCapacityLimit(limits: TaskLimits): number | null {
   return limits.max_parallel_evaluations ?? limits.max_concurrent_workers;
 }
+function executionError(message: string | null, explanation: string): string {
+  // A later process probe must not replace the failure which prompted it.
+  if (!message) return explanation;
+  return message === explanation || message.endsWith("\n" + explanation)
+    ? message
+    : message + "\n" + explanation;
+}
 export class ResearchService {
   constructor(
     readonly store: Store,
@@ -100,6 +107,8 @@ export class ResearchService {
     return ids;
   }
   async reconcileExecutions(workerId?: string) {
+    const owner = this.research();
+    if (isResearchStopped(owner)) return [];
     const inspected = await Promise.all(
       this.store
         .evaluations(this.researchId, workerId, [
@@ -119,6 +128,11 @@ export class ResearchService {
     for (const { evaluation, state } of inspected)
       if (state === "exited" && evaluation.status !== "unknown")
         this.store.mutate(this.researchId, "execution_reconciled", (m) => {
+          if (
+            isResearchStopped(m.research) ||
+            m.research.supervisor_instance_id !== owner.supervisor_instance_id
+          )
+            return {};
           const current = this.store.evaluation(
             this.researchId,
             evaluation.evaluation_id,
@@ -128,10 +142,12 @@ export class ResearchService {
             current.process_start_identity !== evaluation.process_start_identity
           )
             return {};
-          if (["starting", "running", "unknown"].includes(current.status)) {
+          if (["starting", "running"].includes(current.status)) {
             current.status = "unknown";
-            current.error =
-              "Execution process has exited; verify durable outcome evidence before accepting a result";
+            current.error = executionError(
+              current.error,
+              "Execution process has exited; verify durable outcome evidence before accepting a result",
+            );
             this.store.saveEvaluation(m, current);
           }
           return {};
@@ -1050,6 +1066,15 @@ export class ResearchService {
       fingerprint,
     );
     if (previous) return previous;
+    const owner = this.research();
+    this.requireNotStopped(owner);
+    // Shutdown can complete while process or evidence reads await I/O. A final
+    // outcome belongs only to the instance that began this validation.
+    const requireOwner = (research: Research) => {
+      this.requireNotStopped(research);
+      if (research.supervisor_instance_id !== owner.supervisor_instance_id)
+        fail("Research instance changed while verifying execution outcome");
+    };
     const evaluation = this.store.evaluation(this.researchId, evalId);
     if (!["starting", "running", "unknown"].includes(evaluation.status))
       fail("Execution is already final");
@@ -1067,12 +1092,15 @@ export class ResearchService {
         this.researchId,
         "evaluation_finished",
         (m) => {
+          requireOwner(m.research);
           const e = this.store.evaluation(this.researchId, evalId);
           if (!["starting", "running", "unknown"].includes(e.status))
             fail("Execution is already final");
           e.status = "unknown";
-          e.error =
-            "Cannot confirm execution process exit; execution remains unresolved";
+          e.error = executionError(
+            error ?? e.error,
+            "Cannot confirm execution process exit; execution remains unresolved",
+          );
           this.store.saveEvaluation(m, e);
           return e;
         },
@@ -1117,6 +1145,7 @@ export class ResearchService {
       this.researchId,
       "evaluation_finished",
       (m) => {
+        requireOwner(m.research);
         const e = this.store.evaluation(this.researchId, evalId);
         if (!["starting", "running", "unknown"].includes(e.status))
           fail("Execution is already final");

@@ -7,7 +7,7 @@ import {
   projectionContextEntries,
   sessionBranch,
 } from "../pi/context-entries.js";
-import { recordedSessionDisplay } from "../pi/session-display.js";
+import { recordedSessionContext } from "../pi/session-display.js";
 
 export async function readSessionLog(
   store: Store,
@@ -35,9 +35,8 @@ export async function readSessionLog(
     const worker = snapshot.workers.find((w) => w.worker_id === workerId);
     if (!worker) fail("Unknown session target", "not_found");
     ref = target.startsWith("reviewer:")
-      ? (snapshot.reviews.findLast(
-          (review) => review.worker_id === workerId && review.session,
-        )?.session ?? null)
+      ? (snapshot.reviews.findLast((review) => review.worker_id === workerId)
+          ?.session ?? null)
       : worker.session;
   }
   if (!ref)
@@ -66,8 +65,9 @@ export async function readSessionLog(
   if (!Number.isSafeInteger(before) || before < 0 || before > visible.length)
     fail("Invalid session page cursor");
   const start = Math.max(0, before - 100);
+  const display = recordedSessionContext(entries, ref.leaf_id);
   return {
-    display: recordedSessionDisplay(entries, ref.leaf_id),
+    display,
     model: projection.model
       ? projection.model.provider + "/" + projection.model.modelId
       : null,

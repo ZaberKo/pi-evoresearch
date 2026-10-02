@@ -217,7 +217,7 @@ it("Reviewer summarizes the full effective snapshot even when all dialogue is re
     )!;
   parent.appendCompaction("PREVIOUS COMPACTED KNOWLEDGE", keep.id, 900);
   const out = join(root, "reviewer");
-  const child = SessionManager.create(root, out);
+  SessionManager.create(root, out);
   let calls = 0;
   const background = await prepareReviewerBackground({
     source: reference(parent),

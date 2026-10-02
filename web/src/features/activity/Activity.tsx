@@ -34,7 +34,7 @@ export function Activity({
       <SectionHeading
         eyebrow="Execution"
         title="Activity"
-        description="Current research only. Active Workers appear alongside saved experiment and review records; ordinary assistants appear in their owning role’s conversation."
+        description="Workers, experiments and reviews at the displayed event. Subagents appear in their owning role’s conversation."
       />
       <div className="activity-grid">
         <Card

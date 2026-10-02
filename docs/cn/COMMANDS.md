@@ -6,7 +6,7 @@
 
 ## Pi 中的命令
 
-在普通 Pi 输入框使用。`check`、`start` 和 `resume` 都不接受路径。`check`、`start` 读取当前目录的 `research.md` 及其配套 `research_spec.json`；`resume` 读取已连接研究原路径的任务文件，不受当前 Pi 工作目录影响。`check` 核对当前 Git 项目的遗留状态并提醒已有研究和异常退出，不启动 Agent；`start` 复用同一检查。`attach` 连接已停止的研究时也会核对该研究并补齐中断记录，但不执行完整启动检查或恢复角色。`start` 成功后自动 attach 到该研究；也可用 `attach` 连接已有研究。其余操作都针对当前已连接的研究。
+在普通 Pi 输入框使用。`check`、`start` 和 `resume` 都不接受路径。`check`、`start` 读取当前目录的 `research.md` 及其配套 `research_spec.json`；`resume` 读取已连接研究原路径的任务文件，不受当前 Pi 工作目录影响。`check` 核对当前 Git 项目的遗留状态并提醒已有研究和异常退出，不启动 Agent；`start` 复用同一检查。`attach` 也核对 Supervisor 的进程身份，确认其异常退出时补齐中断记录，不依赖旧行是否仍写着 running；它不执行完整启动检查或恢复角色。`start` 成功后自动 attach 到该研究；也可用 `attach` 连接已有研究。其余操作都针对当前已连接的研究。
 
 | 命令                                | 行为                                                                                      |
 | ----------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -15,7 +15,7 @@
 | `/evoresearch check`                | 读取 `research.md`，检查任务/spec、配置、Git/Git LFS、`.gitignore` 对 `/.evoresearch/` 的忽略、baseline 和证据，以及 pi-subagents 已安装、启用且无副本冲突；核对当前项目的旧状态并提醒，不启动研究 |
 | `/evoresearch start`                | 复用 check；拒绝项目已有活实例，选择新建或加载同任务旧进度，成功后选定该研究并打开面板    |
 | `/evoresearch attach [research_id]`  | 无参数时列出当前 Git 项目的研究供选择；传 ID 时直接连接。运行中可管理，已停止时只读，不启动或恢复角色 |
-| `/evoresearch detach`              | 无参数；清除当前 Pi 的连接，不停止后台研究；若连接的是已停止研究，关闭本 Pi 为它创建的只读服务 |
+| `/evoresearch detach`              | 无参数；清除当前 Pi 的连接和本地 Dashboard／只读服务，释放 attachment，不停止后台研究 |
 | `/evoresearch view`                 | 打开已选定研究的 TUI                                                                      |
 | `/evoresearch dashboard`            | 打开本地网页，或打印完整访问链接                                                          |
 | `/evoresearch stop`                 | 停止当前研究的角色和托管进程，保存日志、中断状态；Pi 保持运行                             |

@@ -1,33 +1,196 @@
-import { llmRequests } from "../../src/store/schema.js";
-import { resolve } from "node:path";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { appendFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
+import { reference } from "../../src/pi/session-records.js";
+import { usageScopeType } from "../../src/pi/usage.js";
 import { processIdentity } from "../../src/process/identity.js";
 import type { ProcessGuard } from "../../src/resources/process-guard.js";
+import { llmRequests } from "../../src/store/schema.js";
+import * as processes from "../../src/supervisor/processes.js";
 import {
   finishResearchRun,
+  finishUnstartedResearch,
   reconcileStoppedResearch,
-  supervisorRunKey,
-  type SupervisorRun,
-} from "../../src/supervisor/lifecycle.js";
+} from "../../src/supervisor/recovery.js";
 import { prepareResearchReload } from "../../src/supervisor/reload.js";
-import { ResearchService } from "../../src/supervisor/service.js";
 import {
   researcherContextKey,
   type ResearcherContext,
 } from "../../src/supervisor/researcher-context.js";
 import {
+  supervisorRunKey,
+  type SupervisorRun,
+} from "../../src/supervisor/run-record.js";
+import {
+  deferred,
   supervisorFixture,
   workerFixture,
-  deferred,
 } from "../support/supervisor.js";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+it("freezes crash duration from the last native activity before recovery, ignoring torn writes and later shutdown output", async () => {
+  const f = await supervisorFixture();
+  const start = f.s.created_at;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(start + 10_000);
+  const manager = SessionManager.create(f.root, f.root);
+  manager.appendCustomEntry(usageScopeType, {
+    session_id: manager.getSessionId(),
+  });
+  f.store.mutate(f.s.research_id, "dead_owner", (m) => {
+    m.research.supervisor_instance_id = "dead";
+    m.research.supervisor_pid = 999999999;
+    m.research.researcher_session = reference(manager);
+  });
+  vi.setSystemTime(start + 60_000);
+  manager.appendMessage(fauxAssistantMessage("Last durable reply"));
+  appendFileSync(
+    manager.getSessionFile()!,
+    '{"type":"message","timestamp":"2099-01-01',
+  );
+  vi.setSystemTime(start + 86_400_000);
+  vi.spyOn(processes, "waitForRoleProcesses").mockImplementation(async () => {
+    // An orphan can still flush a cancellation message during recovery.
+    appendFileSync(manager.getSessionFile()!, "\n");
+    manager.appendMessage(fauxAssistantMessage("Orphan shutdown output"));
+  });
+  expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(true);
+  const final = f.store.snapshot(f.s.research_id);
+  expect(final.timing).toMatchObject({
+    stopped_at: start + 60_000,
+    stop_time_estimated: true,
+  });
+  expect(
+    f.store.metadata<SupervisorRun>(supervisorRunKey(f.s.research_id, "dead"))
+      ?.exit,
+  ).toEqual({
+    reason: "unclean_exit",
+    recorded_at: new Date(start + 86_400_000).toISOString(),
+  });
+  expect(
+    f.store.metadata<SupervisorRun>(supervisorRunKey(f.s.research_id, "dead"))
+      ?.last_activity_at,
+  ).toBe(new Date(start + 60_000).toISOString());
+  vi.setSystemTime(start + 172_800_000);
+  expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(false);
+  expect(f.store.snapshot(f.s.research_id).timing).toEqual(final.timing);
+  expect(f.store.snapshot(f.s.research_id, final.as_of_seq).timing).toEqual(
+    final.timing,
+  );
+});
+
+it("keeps the pre-drain crash estimate when repair fails and retries after cancellation output", async () => {
+  const f = await supervisorFixture();
+  const start = f.s.created_at;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(start + 60_000);
+  const manager = SessionManager.create(f.root, f.root);
+  manager.appendCustomEntry(usageScopeType, {
+    session_id: manager.getSessionId(),
+  });
+  manager.appendMessage(fauxAssistantMessage("Last real work"));
+  f.store.mutate(f.s.research_id, "dead_owner", (m) => {
+    m.research.supervisor_instance_id = "retry";
+    m.research.supervisor_pid = 999999999;
+    m.research.researcher_session = reference(manager);
+  });
+  vi.setSystemTime(start + 86_400_000);
+  vi.spyOn(processes, "waitForRoleProcesses").mockImplementationOnce(
+    async () => {
+      manager.appendMessage(
+        fauxAssistantMessage("Recovery cancellation output"),
+      );
+      throw new Error("Cleanup still pending");
+    },
+  );
+  await expect(
+    reconcileStoppedResearch(f.store, f.s.research_id),
+  ).rejects.toThrow("Cleanup still pending");
+  expect(f.store.getResearch(f.s.research_id).status).toBe("running");
+  vi.setSystemTime(start + 172_800_000);
+  await reconcileStoppedResearch(f.store, f.s.research_id);
+  expect(f.store.snapshot(f.s.research_id).timing.stopped_at).toBe(
+    start + 60_000,
+  );
+});
+
+it("closes a confirmed failed launch without inventing a Supervisor instance, and fences competing starts", async () => {
+  const f = await supervisorFixture();
+  const before = f.store.getResearch(f.s.research_id).state_version;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(f.s.created_at + 1000);
+  expect(
+    finishUnstartedResearch(
+      f.store,
+      f.s.research_id,
+      before - 1,
+      "stale failure",
+    ),
+  ).toBe(false);
+  expect(
+    finishUnstartedResearch(
+      f.store,
+      f.s.research_id,
+      before,
+      "permission denied",
+    ),
+  ).toBe(true);
+  expect(f.store.getResearch(f.s.research_id)).toMatchObject({
+    status: "stopped",
+    supervisor_instance_id: null,
+    last_error: {
+      operation: "startup",
+      message: "Research startup failed: permission denied",
+    },
+  });
+  expect(f.store.snapshot(f.s.research_id).timing.stopped_at).toBe(
+    f.s.created_at + 1000,
+  );
+  clock.mockReturnValue(f.s.created_at + 86_400_000);
+  expect(
+    finishUnstartedResearch(f.store, f.s.research_id, before, "retry"),
+  ).toBe(false);
+  expect(f.store.snapshot(f.s.research_id).timing.stopped_at).toBe(
+    f.s.created_at + 1000,
+  );
+});
+
+it("uses the last persisted event when native files are missing", async () => {
+  const f = await supervisorFixture();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(f.s.created_at + 60_000);
+  f.store.mutate(f.s.research_id, "last_activity", (m) => {
+    m.research.supervisor_instance_id = "dead";
+    m.research.supervisor_pid = 999999999;
+    m.research.researcher_session = {
+      file_path: "/missing/session.jsonl",
+      session_id: "missing",
+      leaf_id: null,
+      last_entry_id: null,
+      branch_hash: "a".repeat(64),
+    };
+  });
+  clock.mockReturnValue(f.s.created_at + 86_400_000);
+  await reconcileStoppedResearch(f.store, f.s.research_id);
+  expect(f.store.snapshot(f.s.research_id).timing).toMatchObject({
+    stopped_at: f.s.created_at + 60_000,
+    stop_time_estimated: true,
+  });
+});
 
 it("settles an old owner's queued experiments on recovery without replaying their commands", async () => {
   const ready = deferred<void>();
   const f = await supervisorFixture({
     onReady: () => ready.resolve(),
     shellGuard: { close: async () => {} } as unknown as ProcessGuard,
+  });
+  f.store.mutate(f.s.research_id, "dead_owner", (m) => {
+    m.research.supervisor_instance_id = "old-instance";
+    m.research.supervisor_pid = 999999999;
+    m.research.supervisor_start_identity = "gone";
   });
   f.store.enqueue(
     f.s.research_id,
@@ -54,7 +217,7 @@ it("settles an old owner's queued experiments on recovery without replaying thei
       error_code: "request_cancelled",
     });
     expect(f.store.response("old-admission")?.error).toContain(
-      "previous Supervisor ended",
+      "without a completed shutdown record",
     );
     expect(begin).not.toHaveBeenCalled();
     expect(f.store.evaluations(f.s.research_id)).toEqual([]);
@@ -147,14 +310,30 @@ it.each(["closed", "replaced"] as const)(
     });
     const inspecting = deferred<void>();
     const release = deferred<void>();
-    vi.spyOn(
-      ResearchService.prototype,
-      "reconcileExecutions",
-    ).mockImplementationOnce(async () => {
-      inspecting.resolve();
-      await release.promise;
-      return [];
-    });
+    f.store.orm
+      .insert(llmRequests)
+      .values({
+        id: "old-request",
+        research_id: f.s.research_id,
+        owner_pid: 999999998,
+        owner_start_identity: "gone",
+        source: "researcher",
+        status: "active",
+        created_at: 1,
+      })
+      .run();
+    const actualProbe = processes.researchOwnerState;
+    let delayedOnce = false;
+    vi.spyOn(processes, "researchOwnerState").mockImplementation(
+      async (owner) => {
+        if (owner.supervisor_pid === 999999998 && !delayedOnce) {
+          delayedOnce = true;
+          inspecting.resolve();
+          await release.promise;
+        }
+        return actualProbe(owner);
+      },
+    );
     const delayed = finishResearchRun(
       f.store,
       f.s.research_id,
@@ -192,7 +371,7 @@ it.each(["closed", "replaced"] as const)(
   },
 );
 
-it("retries partially saved interruption records and writes the closed marker last", async () => {
+it("rolls back the complete repair on failure, then commits all records and events together", async () => {
   const f = await supervisorFixture();
   f.store.mutate(f.s.research_id, "old_owner", (m) => {
     m.research.supervisor_instance_id = "partial";
@@ -224,12 +403,67 @@ it("retries partially saved interruption records and writes the closed marker la
       last_error: null,
     });
   });
-  const save = f.store.saveWorker.bind(f.store);
+  f.store.mutate(f.s.research_id, "evaluation_started", (m) =>
+    f.store.saveEvaluation(m, {
+      evaluation_id: "interrupted-run",
+      research_id: f.s.research_id,
+      worker_id: f.w.worker_id,
+      run_number: 1,
+      output_directory: "run-1",
+      candidate_commit: "a".repeat(40),
+      command: "run",
+      status: "running",
+      created_at: 1,
+      finished_at: null,
+      pid: 999999999,
+      process_start_identity: "gone",
+      exit_code: null,
+      metrics: null,
+      log_path: "execution.log",
+      error: "Original error",
+    }),
+  );
+  const admin = f.store.issueToken(f.s.research_id, "admin");
+  const roleTokens = ["researcher", "worker", "reviewer"].map((role) =>
+    f.store.issueToken(f.s.research_id, role, f.w.worker_id),
+  );
+  const request = f.store.enqueue(
+    f.s.research_id,
+    "supervisor",
+    "launch",
+    {},
+    "unanswered",
+  );
+  const runtimeKey = "runtime:" + f.s.research_id + ":" + f.w.worker_id;
+  f.store.setMetadata(runtimeKey, {
+    nonce: "old",
+    role: "worker",
+    done: false,
+    launched_at: "original",
+  });
+  f.store.orm
+    .insert(llmRequests)
+    .values({
+      id: "dead-llm",
+      research_id: f.s.research_id,
+      owner_pid: 999999999,
+      owner_start_identity: "gone",
+      source: "worker",
+      status: "active",
+      created_at: 1,
+    })
+    .run();
+  const key = supervisorRunKey(f.s.research_id, "partial");
+  const save = f.store.setMetadata.bind(f.store);
+  const before = f.store.snapshot(f.s.research_id);
+  const beforeRequest = f.store.response(request);
+  // Fail the final write, after entities, queues, capabilities and runtimes changed.
   const injected = vi
-    .spyOn(f.store, "saveWorker")
-    .mockImplementation((m, w) => {
-      if (w.worker_id === "second") throw new Error("interrupted again");
-      return save(m, w);
+    .spyOn(f.store, "setMetadata")
+    .mockImplementation((name, value) => {
+      if (name === key && (value as SupervisorRun).exit)
+        throw new Error("interrupted again");
+      return save(name, value);
     });
   await expect(
     reconcileStoppedResearch(f.store, f.s.research_id),
@@ -239,23 +473,48 @@ it("retries partially saved interruption records and writes the closed marker la
       supervisorRunKey(f.s.research_id, "partial"),
     )?.exit,
   ).toBeUndefined();
-  const review = f.store.reviews(f.s.research_id)[0];
-  expect(review).toMatchObject({
+  expect(f.store.snapshot(f.s.research_id)).toEqual(before);
+  expect(f.store.response(request)).toEqual(beforeRequest);
+  expect(f.store.metadata(runtimeKey)).toMatchObject({ done: false });
+  expect(f.store.capability(admin)).toBeDefined();
+  for (const token of roleTokens)
+    expect(f.store.capability(token)).toBeDefined();
+  injected.mockRestore();
+  await reconcileStoppedResearch(f.store, f.s.research_id);
+  expect(f.store.worker(f.s.research_id, f.w.worker_id).status).toBe(
+    "interrupted",
+  );
+  expect(f.store.reviews(f.s.research_id)[0]).toMatchObject({
     status: "interrupted",
     last_error: { operation: "reconcile_interruption" },
     finished_at: expect.any(Number),
   });
-  const first = f.store.worker(f.s.research_id, f.w.worker_id);
-  injected.mockRestore();
-  await reconcileStoppedResearch(f.store, f.s.research_id);
-  expect(f.store.worker(f.s.research_id, f.w.worker_id)).toEqual(first);
-  expect(f.store.reviews(f.s.research_id)[0]).toEqual(review);
   expect(f.store.worker(f.s.research_id, "second").status).toBe("interrupted");
   expect(
     f.store.metadata<SupervisorRun>(
       supervisorRunKey(f.s.research_id, "partial"),
     ),
   ).toMatchObject({ exit: { reason: "unclean_exit" } });
+  expect(f.store.response(request)?.error_code).toBe("request_cancelled");
+  expect(f.store.metadata(runtimeKey)).toMatchObject({
+    done: true,
+    error: expect.any(String),
+    launched_at: "original",
+  });
+  expect(f.store.capability(admin)).toBeUndefined();
+  for (const token of roleTokens)
+    expect(f.store.capability(token)).toBeUndefined();
+  expect(f.store.requestCounts(f.s.research_id)).toEqual([]);
+  expect(f.store.evaluations(f.s.research_id)[0]).toMatchObject({
+    status: "unknown",
+    finished_at: null,
+  });
+  expect(f.store.evaluations(f.s.research_id)[0]!.error).toContain(
+    "Original error",
+  );
+  const repaired = f.store.snapshot(f.s.research_id);
+  expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(false);
+  expect(f.store.snapshot(f.s.research_id)).toEqual(repaired);
 });
 
 it("preserves normal shutdown information on subsequent reconciliation and reload", async () => {
@@ -393,4 +652,21 @@ it("recovers accepted Reviewer feedback from its completion receipt after later 
       "runtime:" + f.s.research_id + ":" + target,
     )?.done,
   ).toBe(true);
+});
+
+it("interrupts an orphaned running Worker instead of launching a replacement role", async () => {
+  const runRole = vi.fn(async () => {});
+  const f = await supervisorFixture({ runRole });
+  f.store.mutate(f.s.research_id, "orphan", (m) => {
+    m.research.researcher_status = "failed";
+    f.store.saveWorker(m, { ...f.w, status: "running" });
+  });
+  await f.internal.schedule();
+  expect(f.store.worker(f.s.research_id, f.w.worker_id).status).toBe(
+    "interrupted",
+  );
+  expect(runRole).not.toHaveBeenCalled();
+  expect(f.store.messages(f.s.research_id)).toMatchObject([
+    { mode: "queue", worker_id: f.w.worker_id },
+  ]);
 });

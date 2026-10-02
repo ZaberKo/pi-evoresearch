@@ -77,7 +77,7 @@ export function Settings({
         <SettingsCard
           icon={Gauge}
           title="Task limits"
-          description="Optional limits use OR. Worker capacity waits for a slot; total budgets pause new proposals."
+          description="Worker capacity limits new launches; proposal and time budgets pause new proposals."
         >
           <Rows
             rows={[

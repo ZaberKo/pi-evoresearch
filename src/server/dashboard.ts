@@ -3,7 +3,7 @@ import type { Connection } from "../client.js";
 import { isResearchStopped } from "../domain/research.js";
 import { Store } from "../store/index.js";
 import { ResearchService } from "../supervisor/service.js";
-import { researchOwnerState } from "../supervisor/lifecycle.js";
+import { researchOwnerState } from "../supervisor/processes.js";
 import { startServer } from "./index.js";
 
 interface Dashboard {

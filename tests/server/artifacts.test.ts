@@ -1,11 +1,5 @@
 import { expect, it } from "vitest";
-import {
-  writeFileSync,
-  rmSync,
-  appendFileSync,
-  mkdirSync,
-  existsSync,
-} from "node:fs";
+import { writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { httpFixture as fixture } from "../support/http-server.js";
@@ -54,43 +48,17 @@ function repository(root: string) {
   return git;
 }
 
-it("serves a committed diff without executing Git text-conversion programs", async () => {
+it("rejects artifact types that are not used by candidate details", async () => {
   const f = await fixture();
-  const git = repository(f.root);
-  writeFileSync(join(f.root, ".gitattributes"), "*.txt diff=audit\n");
-  writeFileSync(join(f.root, "code.txt"), "before\n");
-  git("add", ".gitattributes", "code.txt");
-  git("commit", "-qm", "seed");
-  const parent = git("rev-parse", "HEAD");
-  writeFileSync(join(f.root, "code.txt"), "after\n");
-  git("add", "code.txt");
-  git("commit", "-qm", "candidate");
-  const commit = git("rev-parse", "HEAD");
-  const converter = join(f.root, "converter.sh");
-  writeFileSync(
-    converter,
-    '#!/bin/sh\ntouch "' + join(f.root, "converter-ran") + '"\ncat "$1"\n',
-    { mode: 0o755 },
-  );
-  git("config", "diff.audit.textconv", converter);
   f.store.mutate(f.service.researchId, "worker", (m) =>
-    f.store.saveWorker(
-      m,
-      artifactWorker(f, {
-        parent_commit: parent,
-        status: "reviewing",
-        candidate_commit: commit,
-        finished_at: null,
-      }),
-    ),
+    f.store.saveWorker(m, artifactWorker(f)),
   );
   const response = await fetch(
     f.server.address + "/api/artifact?worker=worker&kind=diff",
     { headers: f.headers },
   );
-  expect(response.status).toBe(200);
-  expect((await response.json()).text).toContain("+after");
-  expect(existsSync(join(f.root, "converter-ran"))).toBe(false);
+  expect(response.status).toBe(400);
+  expect((await response.json()).error).toBe("Unknown artifact kind");
 });
 
 it("reads submitted report and result from their recorded commit instead of later working files", async () => {
@@ -170,6 +138,48 @@ it("returns the tail of a large recorded execution log without a partial first l
       evaluationId: evaluation.evaluation_id,
     }),
   ).toBe("Last recorded line 中文\n");
+  const unknown = f.store.mutate(f.service.researchId, "interrupted", (m) =>
+    f.store.saveEvaluation(m, {
+      ...evaluation,
+      status: "unknown",
+      finished_at: null,
+    }),
+  ).seq;
+  const read = (seq: number) =>
+    readArtifact(f.store, f.service.researchId, {
+      workerId: worker.worker_id,
+      kind: "log",
+      evaluationId: evaluation.evaluation_id,
+      seq,
+    });
+  await expect(read(unknown)).rejects.toThrow(
+    "not saved for this historical point",
+  );
+  const stopped = f.store.mutate(f.service.researchId, "stopped", (m) => {
+    m.research.status = "stopped";
+  }).seq;
+  expect(await read(stopped)).toBe("Last recorded line 中文\n");
+  await expect(read(unknown)).rejects.toThrow(
+    "not saved for this historical point",
+  );
+});
+
+it("does not silently truncate structured or Markdown evidence to a log-sized limit", async () => {
+  const f = await fixture();
+  const content = "x".repeat(1024 * 1024) + "\nFinal instruction";
+  const worker = artifactWorker(f, {
+    assignment: { file_path: "assignment.md", content },
+  });
+  f.store.mutate(f.service.researchId, "worker", (m) =>
+    f.store.saveWorker(m, worker),
+  );
+  expect(
+    await readArtifact(f.store, f.service.researchId, {
+      workerId: worker.worker_id,
+      kind: "assignment",
+      evaluationId: null,
+    }),
+  ).toBe(content);
 });
 
 it("selects an old execution log without exposing another Worker or a future run", async () => {

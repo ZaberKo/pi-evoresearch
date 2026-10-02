@@ -80,12 +80,7 @@ export function conversationItems(entries: unknown[]): ConversationItem[] {
     const message = record(entry.message) ?? entry;
     const id = typeof entry.id === "string" ? entry.id : `entry-${index}`;
     const customType = message.customType ?? entry.customType;
-    if (
-      entry.type === "custom" &&
-      ["evoresearch.session_display", "evoresearch.response_timing"].includes(
-        typeof customType === "string" ? customType : "",
-      )
-    )
+    if (entry.type === "custom" && customType === "evoresearch.session_display")
       continue;
     const summaryType =
       entry.type === "compaction" || message.role === "compactionSummary"

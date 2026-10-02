@@ -2,11 +2,11 @@ import type { ReviewerBackground } from "../pi/context.js";
 import { projectClaim } from "./project.js";
 import { researchError } from "../research-error.js";
 import { researchTask } from "../task/index.js";
-import { and, eq, inArray, like } from "drizzle-orm";
-import { llmRequests, metadata } from "../store/schema.js";
+import { like } from "drizzle-orm";
+import { metadata } from "../store/schema.js";
 import { parseReviewResult } from "../roles/review.js";
 import { readFile, mkdir, realpath } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { Store, type Mutation } from "../store/index.js";
 import { ResearchService, type Actor } from "./service.js";
 import { startServer } from "../server/index.js";
@@ -25,7 +25,6 @@ import {
   TERMINAL_WORKERS,
   type Role,
   type SessionRef,
-  type Review,
   type Evaluation,
   type Worker,
 } from "../protocol/index.js";
@@ -40,19 +39,20 @@ import { launchRoleProcess } from "../runner/process.js";
 import type { RemoteSession } from "../runner/process-session.js";
 import type { ResearchSession } from "../pi/session.js";
 import {
-  finishResearchRun,
   researchOwnerState,
-  reconcileStoppedResearch,
   reconcileRoleCleanup,
-  supervisorRunKey,
-  type SupervisorRun,
-} from "./lifecycle.js";
+  requireSupervisorCommandCleanup,
+} from "./processes.js";
+import { finishResearchRun, reconcileStoppedResearch } from "./recovery.js";
+import { supervisorRunKey, type SupervisorRun } from "./run-record.js";
 import {
   researcherContextKey,
   type ResearcherContext,
 } from "./researcher-context.js";
 import type { GuardCleanup } from "../resources/guard-report.js";
-import type { ProcessGuard } from "../resources/process-guard.js";
+import { ProcessGuard } from "../resources/process-guard.js";
+import { withCommandGuard } from "../resources/commands.js";
+import { roleGuardReport } from "../resources/guard-report.js";
 
 export interface Runtime {
   role: Role;
@@ -521,6 +521,7 @@ export class Supervisor {
     session: SessionRef,
     pid?: number,
     start?: string,
+    initializationFailed = false,
   ) {
     this.forActor(actor, true);
     const target =
@@ -529,8 +530,9 @@ export class Supervisor {
     this.store.mutate(this.researchId, "session_updated", (m) => {
       this.service.verify(actor, [actor.role]);
       const currentBinding = this.forActor(actor, true);
+      this.store.registerSessionFile(this.researchId, session);
       if (actor.role === "researcher") {
-        m.research.researcher_session = session;
+        if (!initializationFailed) m.research.researcher_session = session;
       } else if (actor.role === "worker") {
         const w = this.store.worker(this.researchId, target);
         if (
@@ -555,7 +557,7 @@ export class Supervisor {
       });
       return {};
     });
-    if (actor.role === "researcher")
+    if (actor.role === "researcher" && !initializationFailed)
       for (const worker of this.store.workers(this.researchId)) {
         if (worker.researcher_session_snapshot?.file_path === session.file_path)
           this.finalizeResearcherSnapshot(worker.worker_id);
@@ -827,7 +829,18 @@ export class Supervisor {
         return {};
       }
       case "session":
-        await this.session(actor, a.session);
+        if (
+          a.initialization_failed !== undefined &&
+          a.initialization_failed !== true
+        )
+          fail("Invalid initialization diagnostic flag");
+        await this.session(
+          actor,
+          a.session,
+          undefined,
+          undefined,
+          a.initialization_failed === true,
+        );
         return {};
       case "researcher_activity": {
         this.service.verify(actor, ["researcher"]);
@@ -1069,7 +1082,7 @@ export class Supervisor {
             "request_cancelled",
           );
         // Leave the original mailbox request pending. Admission is serialized
-        // by pump(), so later llmRequests cannot overtake this queue head.
+        // by pump(), so later evaluation requests cannot overtake this queue head.
         if (!this.service.hasEvaluationCapacity()) return PENDING;
         try {
           return await this.service.beginEvaluation(
@@ -1448,32 +1461,13 @@ export class Supervisor {
               "start_worker",
             );
         }
-      } else if (
-        !runtime &&
-        !this.store
-          .evaluations(this.researchId, worker.worker_id)
-          .some((e) => ["starting", "running", "unknown"].includes(e.status))
-      ) {
-        // Recovery of the prepared->runtime reservation transaction boundary.
-        await this.launch("worker", worker.worker_id);
       } else {
         const uncertain = this.store
           .evaluations(this.researchId, worker.worker_id)
-          .filter((e) => ["starting", "running", "unknown"].includes(e.status));
-        for (const e of uncertain)
-          if (e.status !== "unknown")
-            this.store.mutate(this.researchId, "execution_unknown", (m) => {
-              this.store.saveEvaluation(m, {
-                ...e,
-                status: "unknown",
-                error:
-                  "Worker exited; reconcile execution before accepting results",
-              });
-              return {};
-            });
+          .some((e) => ["starting", "running", "unknown"].includes(e.status));
         this.service.workerProblem(
           worker.worker_id,
-          uncertain.length
+          uncertain
             ? "Worker exited while execution status is uncertain. Execution evidence is preserved; verify whether the process is still alive."
             : "Worker exited before closing its result; its native session is preserved.",
           "interrupted",
@@ -1484,9 +1478,33 @@ export class Supervisor {
     }
   }
   async run() {
+    this.requireOpen();
+    const instance = id();
+    const directory = this.service.research().directory;
+    const report = roleGuardReport(
+      directory,
+      "supervisor",
+      this.researchId,
+      instance,
+    );
+    await mkdir(join(directory, "logs"), { recursive: true });
+    this.guard = this.options.shellGuard ?? new ProcessGuard({ report });
+    try {
+      await withCommandGuard(this.guard, () => this.runWithGuard(instance));
+    } finally {
+      // Startup can fail before the ownership transaction or HTTP server exists.
+      // The temporary guard still owns any Git process started during those reads.
+      this.stop();
+      if (!this.retired) await this.guardClosing;
+    }
+  }
+  private async runWithGuard(instance: string) {
     await reconcileStoppedResearch(this.store, this.researchId);
-    const identity = await processIdentity(process.pid),
-      instance = id();
+    const identity = await processIdentity(process.pid);
+    const guardPid = this.options.shellGuard ? undefined : this.guard!.pid;
+    const guardIdentity = guardPid ? await processIdentity(guardPid) : null;
+    if (!this.options.shellGuard && !guardPid)
+      fail("Supervisor command guard did not start");
     const claimProject = await projectClaim(this.store, this.researchId);
     const observed = this.service.research();
     let occupied = false;
@@ -1515,6 +1533,7 @@ export class Supervisor {
         );
       if (occupied) fail("This research is already owned by a live Supervisor");
       if (this.closing) fail("Research manager was closed before startup");
+      requireSupervisorCommandCleanup(this.store, this.researchId);
       claimProject();
       this.options.prepare?.(m);
       if (m.research.status === "stopped")
@@ -1522,6 +1541,15 @@ export class Supervisor {
           m.research.pause_reason === null ? "running" : "paused";
       this.store.setMetadata(supervisorRunKey(this.researchId, instance), {
         started_at: new Date().toISOString(),
+        ...(guardPid
+          ? {
+              guard: {
+                pid: guardPid,
+                start_identity: guardIdentity,
+                cleanup: { status: "pending" as const },
+              },
+            }
+          : {}),
       } satisfies SupervisorRun);
       m.research.supervisor_instance_id = instance;
       m.research.supervisor_pid = process.pid;
@@ -1531,8 +1559,9 @@ export class Supervisor {
       return {};
     });
     let server: Awaited<ReturnType<typeof startServer>> | undefined;
+    let runFailed = false;
+    let runError: unknown;
     try {
-      this.guard = this.options.shellGuard;
       this.requireOpen();
       await this.service.reconcileExecutions();
       this.requireOpen();
@@ -1554,18 +1583,6 @@ export class Supervisor {
         m.research.supervisor_url = server!.address;
         return {};
       });
-      // Recovery waits for the previous role processes to exit.
-      // Preserve old RPC requests for inspection, but never execute their commands
-      // after recovery. Existing admitted executions are reconciled separately.
-      for (const item of this.store.pending(this.researchId, "supervisor")) {
-        if (item.method === "begin_evaluation")
-          this.store.finish(
-            item.id,
-            null,
-            "The previous Supervisor ended while this experiment was waiting. Inspect the preserved Worker session before retrying.",
-            "request_cancelled",
-          );
-      }
       this.options.onReady?.();
       let lastSchedule = 0;
       while (!this.closing) {
@@ -1589,6 +1606,8 @@ export class Supervisor {
         await sleep(75);
       }
     } catch (error) {
+      runFailed = true;
+      runError = error;
       if (!this.closing)
         this.store.mutate(this.researchId, "supervisor_error", (m) => {
           if (m.research.supervisor_instance_id === instance)
@@ -1637,6 +1656,13 @@ export class Supervisor {
               m.research.supervisor_start_identity = null;
             },
           );
+          if (runFailed)
+            throw new Error(
+              errorMessage(runError) +
+                "\n\nSupervisor shutdown failed: " +
+                errorMessage(error),
+              { cause: runError },
+            );
           throw error;
         }
       } finally {

@@ -1,23 +1,32 @@
-import { cp, mkdir, rm } from "node:fs/promises";
+import { access, cp, mkdir, readdir, rm } from "node:fs/promises";
 
 // tsc does not remove artifacts belonging to deleted source files.
-for (const name of ["cli.js", "cli.js.map", "cli.d.ts"])
-  await rm(new URL("../dist/" + name, import.meta.url), { force: true });
-
-// Remove generated resources whose source no longer exists.
-for (const entry of [
-  "roles/templates",
-  "roles/templates.js",
-  "roles/templates.js.map",
-  "roles/templates.d.ts",
-  "supervisor/embedded.js",
-  "supervisor/embedded.js.map",
-  "supervisor/embedded.d.ts",
-])
-  await rm(new URL("../dist/" + entry, import.meta.url), {
-    recursive: true,
-    force: true,
-  });
+async function removeOrphanedOutput(relative = ""): Promise<void> {
+  const directory = new URL("../dist/" + relative, import.meta.url);
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = relative + entry.name;
+    const output = new URL(entry.name, directory);
+    if (path === "web") continue;
+    if (path === "dev") {
+      await rm(output, { recursive: true, force: true });
+      continue;
+    }
+    if (entry.isDirectory()) {
+      await removeOrphanedOutput(path + "/");
+      if (!(await readdir(output)).length)
+        await rm(output, { recursive: true });
+      continue;
+    }
+    const source = path.replace(/\.(?:js(?:\.map)?|d\.ts)$/, ".ts");
+    try {
+      await access(new URL("../src/" + source, import.meta.url));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      await rm(output);
+    }
+  }
+}
+await removeOrphanedOutput();
 
 for (const directory of ["instructions", "agents"]) {
   const destination = new URL(

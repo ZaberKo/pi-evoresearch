@@ -22,13 +22,13 @@
 
 | 会话                            | 继承的历史                                                        | 当前任务信息                                                                                     | 自动附加数据库事实         |
 | ------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------- |
-| 首次 Researcher                 | 无                                                                | 任务 Markdown/spec 路径及用途、仓库根、Research 目录                                             | 无 Worker 表、无任务全文   |
+| 首次 Researcher                 | 无                                                                | 任务 Markdown/spec 与 baseline 证据路径、仓库根、Research 目录                                  | 无 Worker 表、无任务全文   |
 | 从 baseline 创建的 Worker       | 无父会话                                                          | 工作区内 Markdown/spec 路径、assignment 全文、身份、父提交和工作/记录目录                            | 无全研究状态               |
 | 从已完成 Worker 创建的子 Worker | 父 Worker 当前保留上下文的摘要；不保留父对话尾部                  | 与 baseline Worker 相同                                                                          | 无全研究状态               |
 | Reviewer                        | 独立会话；派发时 Researcher 的摘要 + 近期对话文字摘录，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息；通过工具按需读取 diff 和文件 | 不附研究状态总表或 inbox   |
 | refresh 后的 Researcher         | 全部旧保留上下文的摘要；不复制旧对话尾部                          | 路径说明在共享 summary 中                                                                        | 当前尚未结束的 Worker 简表 |
 
-三个角色都将当前任务和开始工作的说明合并为一条首次 user 消息，通过 Pi 原生 `prompt()` 写入和执行，不预先追加独立的 `evoresearch-task` 消息。子 Worker 的继承摘要仍由 Pi compaction 承载，然后追加这一条当前任务消息。普通 Worker 会话继续时使用记录的原生会话，不重复做首次初始化；Researcher refresh 或显式加载已停止研究时，新会话以旧对话摘要和退出说明初始化，再追加继续工作的短指令，不直接续接旧消息。
+三个角色都将当前任务和开始工作的说明合并为一条首次 user 消息，通过 Pi 原生 `prompt()` 写入和执行，不预先追加独立的任务消息。子 Worker 的继承摘要仍由 Pi compaction 承载，然后追加这一条当前任务消息。框架不恢复中断 Worker 的执行；Researcher refresh 或显式加载已停止研究时，新会话以旧对话摘要和退出说明初始化，再追加继续工作的短指令，不直接续接旧消息。
 
 三者的首次 user 消息都先说明当前要做什么，再给出 assignment（如有）、身份与文件路径。Reviewer 另外将 Researcher 的历史参考材料放在本轮任务之后，并明确说明它不是待续接的对话或当前指令。
 
@@ -258,9 +258,11 @@ Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模�
 
 Researcher 定制 compact、refresh，以及 Worker / Reviewer 初始继承所调用的摘要模型，都会通过 Pi 的 `SessionManager.appendUsage()` 将 API 返回用量记录到所属原生会话。Researcher 与子 Worker 的摘要仍写入 compaction；Reviewer 背景缓存在 Supervisor 内存，并作为首次 user 输入的一部分正常写入历史。同一用量不同时写进 usage 和 compaction，避免重复计数。Worker / Reviewer 后续原生 compact 的用量继续由 Pi 记录。
 
-usage 是统计元数据，不是 user/assistant 消息，不进入模型上下文。即使它早于新会话的首条回复，第一行也仍是 Pi 的 session 文件头。Pi 0.99.1 在首条 user 或 assistant 消息写入时创建会话文件，同时写入文件头及已有记录；只有初始化元数据、尚无对话消息时仍保留在内存中。当前跨进程研究总用量从持久会话文件汇总，尚未落盘的初始化摘要用量要等文件写入后才计入。如果进程在首次落盘前被强杀，这部分内存记录无法恢复，框架不为此创建第二份日志。
+usage 是统计元数据，不是 user/assistant 消息，不进入模型上下文。即使它早于新会话的首条回复，第一行也仍是 Pi 的 session 文件头。Pi 0.99.1 在首条 user 或 assistant 消息写入时创建会话文件，同时写入文件头及已有记录；只有初始化元数据、尚无对话消息时仍保留在内存中。初始化摘要或后续准备失败时，框架完成资源清理后保存该尝试：尚未落盘的会话通过原生 API 写入已接受的首次任务输入，保留已返回的用量和初始化错误元数据，不补造助手回复。随后用独立的有限超时提交诊断会话引用，纳入 SQLite 会话路径索引和研究总用量。失败的 Worker / Reviewer 引用仍可用于查看；失败的 Researcher 尝试只记录为运行诊断，不替换最后可用的上下文，也不将 refresh/reload 标记为已完成，重试仍从原来源整理背景。
 
-会话中的 `evoresearch.usage_scope` 元数据以当前 session ID 标明本会话新增工作的起点，排除继承的历史消耗；`evoresearch.helper_session` 只记录助手原生 session 路径，供汇总时读取原始用量，不复制用量或对话。统计复用 Pi 原生 JSONL 解析，并缓存未变动文件的合计；SQLite 仅复用已有会话路径索引。
+当前跨进程研究总用量从持久会话文件汇总。如果进程在首次落盘和失败收尾前被强杀，这部分内存记录无法恢复，框架不为此创建第二份日志。
+
+会话中的 `evoresearch.usage_scope` 元数据以当前 session ID 标明本会话新增工作的起点，排除继承的历史消耗；`evoresearch.helper_session` 只记录助手原生 session 路径，供汇总时读取原始用量，不复制用量或对话。统计复用 Pi 原生 JSONL 解析，在服务内存中缓存未变动文件的用量记录；当前视图可复用合计，历史视图按事件时间筛选。缓存不保留完整提示、工具输出或摘要正文；SQLite 仅复用已有会话路径索引。
 
 工具自身返回的原生 `usage` 也计入研究总量。Pi 会把嵌套工具用量合并到最外层工具结果，且不保存逐个嵌套调用的用量，因此执行 `subagent`／`bg_wait` 返回用量时，框架通过公开事件在同一 JSONL 追加 `evoresearch.helper_tool_usage` 元数据，标明对应外层调用及应排除的助手汇总。统计先扣除这部分重复量，再读取助手会话；其余工具自身的模型用量保留。此记录不进入模型上下文，不改写原生工具结果，也不新增文件或数据库字段。
 

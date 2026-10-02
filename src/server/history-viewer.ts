@@ -7,7 +7,7 @@ import type { Connection } from "../client.js";
 import { existsSync } from "node:fs";
 import { projectIdentity } from "../supervisor/project.js";
 import { researchTask } from "../task/index.js";
-import { reconcileStoppedResearch } from "../supervisor/lifecycle.js";
+import { reconcileStoppedResearch } from "../supervisor/recovery.js";
 
 export async function projectResearches(
   dbPath: string,

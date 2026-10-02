@@ -9,6 +9,7 @@ import { networkInterfaces } from "node:os";
 import { isIP } from "node:net";
 import { parseConfig } from "../config/index.js";
 import { isResearchStopped } from "../domain/research.js";
+import { PROTOCOL_VERSION } from "../protocol/index.js";
 import { parseTaskText } from "../task/index.js";
 import { readSessionLog } from "./session-log.js";
 import { dashboardTls } from "./tls.js";
@@ -158,8 +159,7 @@ export async function startServer(
       json(res, 200, {
         research_id: researchId,
         supervisor_instance_id: instance,
-        protocol_version: 1,
-        first_seq: 1,
+        protocol_version: PROTOCOL_VERSION,
         read_only: readOnly(),
         dashboard: { bind_ip: bindIp, configured_port: bindPort, address },
       });
@@ -191,7 +191,14 @@ export async function startServer(
         const snapshot = store.snapshot(researchId, seq);
         json(res, 200, {
           ...snapshot,
-          usage: seq === undefined ? await readUsage() : null,
+          usage:
+            seq === undefined
+              ? await readUsage()
+              : await usageReader.read(
+                  store.researchSessionPaths(researchId),
+                  [],
+                  snapshot.timing.recorded_at,
+                ),
           workers: snapshot.workers.map(publicWorker),
         });
         return;
@@ -258,18 +265,11 @@ export async function startServer(
           if (closed || readingRuntime) return;
           readingRuntime = true;
           try {
-            const research = service.research();
-            const counts = store.requestCounts(researchId);
-            const llm = {
-              active: counts.find((row) => row.status === "active")?.n ?? 0,
-              queued: counts.find((row) => row.status === "queued")?.n ?? 0,
-              limit: research.config.effective.llm.max_concurrent_requests,
-            };
+            const usage = await readUsage();
             const data = JSON.stringify({
               research_id: researchId,
-              llm,
-              evaluation_queue: store.evaluationQueue(researchId),
-              usage: await readUsage(),
+              ...store.runtimeStatus(researchId),
+              usage,
             });
             if (data !== lastRuntime) {
               lastRuntime = data;
@@ -310,10 +310,6 @@ export async function startServer(
             decodeURIComponent(url.pathname.slice("/api/workers/".length)),
           ),
         );
-        return;
-      }
-      if (req.method === "GET" && url.pathname === "/api/config") {
-        json(res, 200, store.snapshot(researchId, seq).research.config);
         return;
       }
       if (req.method === "GET" && url.pathname === "/api/session-status") {

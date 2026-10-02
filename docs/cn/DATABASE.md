@@ -73,6 +73,10 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 两个文件分开保存，Markdown 不被拆成 Goal/章节字段。`Snapshot.task` 是从冻结文本解析出的消费视图，不是 researches 中重复保存的 `task` 对象。
 
+整轮收尾由 `supervisor/recovery.ts` 统一写入：未完成实体、各自的事件、待处理命令、已退出拥有者的请求、runtime、该研究全部能力 token、研究状态与 Supervisor exit 在同一个写事务提交。恢复不重放命令或自动启动旧角色；已完成记录保持原样。ProcessGuard 负责进程终止，数据库收尾只登记已确认的中断事实。实验结束回调在异步核对后，还会在写事务内核对研究未停止、Supervisor 实例未改变；迟到的旧回调不能改写已经封存或重新加载的记录。
+
+`Snapshot.timing` 是只读派生视图：recorded_at 来自所选 seq 的 event.created_at；stopped_at 在研究停止后取对应实例的结束时间。正常结束取 exit.recorded_at；尚未取得 Supervisor 实例的启动失败取 supervisor_closed 事件时间；异常恢复取 supervisor_run.last_activity_at，并以 stop_time_estimated 标明估算。last_activity_at 取收尾前最后业务 event 与原生会话完整记录的最大时间，在等待旧进程前单独固定保存，重试收尾也不重新取证；exit.recorded_at 仍是检测后完成收尾的时间，两者含义不同。读取历史按当时的实例 ID 查询退出记录，不会混入重启后的实例。
+
 ```json
 {
   "baseline": {
@@ -157,11 +161,11 @@ Review.session 用于展示审查历史和继续同一个 Reviewer 会话。新�
 
 每条含 evaluation_id、research_id、worker_id、run_number、output_directory、candidate_commit、command、status、created_at、finished_at、pid、process_start_identity、exit_code、metrics、log_path、error。
 
-实验日志不保存逐时点长度，不定时扫描，也不因日志增长写入事件。Live 下展开日志后独立刷新；历史时点已 succeeded/failed 的运行读取结束日志（保留原有尾部大小限制），尚未结束或状态 unknown 的运行不展示日志正文。日志仍读取原文件，不保存中间输出副本。
+实验日志不保存逐时点长度，不定时扫描，也不因日志增长写入事件。Live 下展开日志后独立刷新；历史时点已 succeeded/failed 的运行读取结束日志（最多读取末尾 1 MiB），尚未结束的运行不展示后来追加的日志。研究已停止且状态 unknown 的运行可尽力读取现存日志，但不轮询，也不据此推断成功或结束时间。日志仍读取原文件，不保存中间输出副本。
 
 status 为 starting/running/succeeded/failed/unknown。正式接纳才分配 run_number，排队本身仍在 rpc_calls 中。unknown 表示进程状态尚不能确认，不能直接当作已释放实验名额。
 
-这里的 `metrics` 是**单次测量**，与 Worker 的 `result`（聚合结果）不同。成功时保存 `{primary,auxiliary}`；失败时可能为 null。error 是运行错误文本，进程身份字段是 pid/process_start_identity，不是 Research 的 supervisor_pid/supervisor_start_identity。
+这里的 `metrics` 是**单次测量**，与 Worker 的 `result`（聚合结果）不同。成功时保存 `{primary,auxiliary}`；失败时可能为 null。error 是运行错误文本；无法确认进程退出时保留原始报错，并附加未确认状态的说明，后续进程核对不覆盖已有原因。进程身份字段是 pid/process_start_identity，不是 Research 的 supervisor_pid/supervisor_start_identity。
 
 ### 最近错误
 
@@ -226,7 +230,7 @@ Reviewer 异常退出时若意见已被接纳，通过 Store 读取 `receipts` �
 - UCAST 对 result JSON 执行筛选，嵌入 SQLite 查询后再排序/分页；不是把所有 Worker 正文读入 JavaScript 筛选。
 - `get_worker` 只查当前详情，并在数据库读事务结束后读取 Git HEAD；文件系统和数据库之间不构成一个联合历史快照。
 
-历史 snapshot 不伪造当时的 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史。JSONL 的历史读取直接使用实体 SessionRef：`last_entry_id` 限定完整历史，`leaf_id` 与 `branch_hash` 定位并校验选中分支；不另外保存会话字节边界。`session_files` 仅索引曾经使用的会话文件，以便 refresh 后仍能汇总旧会话用量。execution.log 不保留中间历史；已结束运行的日志依赖原文件仍完整可读。events 只重建研究实体，不保证还原任意时刻所有文件和进程。
+历史 snapshot 与已停止研究的当前 snapshot 清空 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史，研究停止后返回空队列。快照与 SSE 共用实时状态读取规则，后台仍存活的外部请求不因界面清空而提前释放。JSONL 的对话历史读取直接使用实体 SessionRef：`last_entry_id` 限定完整历史，`leaf_id` 与 `branch_hash` 定位并校验选中分支；不另外保存会话字节边界。`session_files` 仅索引曾经使用的会话文件，以便 refresh 后仍能汇总旧会话用量。历史累计 tokens 和缓存命中率从原生用量记录按选中 event.created_at 汇总，不在 events 或 SQLite 中另存用量副本。execution.log 不保留中间历史；已结束运行的日志依赖原文件仍完整可读。events 只重建研究实体，不保证还原任意时刻所有文件和进程。
 
 ## 请求重试与备份边界
 
@@ -235,10 +239,10 @@ Reviewer 异常退出时若意见已被接纳，通过 Store 读取 `receipts` �
 | 表              | 字段设计与保留原因                                                                                                                                                                                                                            |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `receipts`      | research_id/request_id 为去重身份，kind 和 request_hash 检查是否错误复用请求；response 保存返回值及提交序号，重试直接返回原结果。                                                                                                             |
-| `llm_requests`  | research_id/source 标识调度范围和来源；owner_pid/owner_start_identity 识别真正的请求进程；status 判断是否占用容量；created_at 决定排队顺序。不保存开始、结束时间；释放、取消或确认所属进程已退出后删除记录。Token、TPS 与费用仍来自会话记录。 |
+| `llm_requests`  | research_id/source 标识调度范围和来源；owner_pid/owner_start_identity 识别真正的请求进程；status 判断是否占用容量；created_at 决定排队顺序。不保存开始、结束时间；释放、取消或确认所属进程已退出后删除记录。Token 与费用来自原生会话用量；TPS 只存在活动角色进程内存。 |
 | `rpc_calls`     | research_id/target/method/args 描述跨进程调用，result/error_message/error_code 保存完成回复；finished_at 为 null 表示待处理，created_at 保留请求时间。参数和响应由程序进行 JSON 序列化。                                                      |
 | `metadata`      | 以 key/value 保存内部协调元数据，不是用户配置文件的镜像。项目占用、运行登记、上下文交接、调度公平性和游标密钥仍各有读取路径；当前没有必要为每种小记录再建独立表。                                                                             |
-| `capabilities`  | token_hash 为认证查询主键；research_id/role/worker_id 限定权限。这里只存 token 的 hash，启动 Agent 所需的原始 token 由其 runtime 协调记录保存，两者用途不同。                                                                                 |
+| `capabilities`  | token_hash 为认证查询主键；research_id/role/worker_id 限定权限。完整收尾撤销该研究所有能力 token，单独替换已退出的前台附件仅撤销管理 token。这里只存 token 的 hash，启动 Agent 所需的原始 token 由其 runtime 协调记录保存，两者用途不同。                                                                                 |
 | `session_files` | research_id/session_id 唯一定位原生文件，file_path 不可更换；不保存会话正文、历史边界或 token 统计副本。                                                                                                                                      |
 
 llm_requests 仅保存当前排队与占用；rpc_calls 保留响应以支持跨进程请求重试，不能与临时调度记录一起清空。
@@ -247,13 +251,13 @@ receipts 使用 `(research_id,request_id)` 去重，核对操作类型/请求指
 
 inbox 保留未确认消息。结果通知在完整消息持久写入原生会话后确认；人工输入则先保存 `evoresearch.input_delivery` 派发元数据并确认，再交给 Pi 的原生命令/输入处理。后者表示已经开始派发，不保证模型或命令执行完成；崩溃后的不确定输入不会自动重放。具体顺序见[上下文与通知](CONTEXT.md#其他消息与-subagent)。
 
-metadata 中的 `researcher_context:<research_id>` 记录当前上下文转换请求、类型、旧会话引用及应用后的会话 ID；它支持 refresh/显式加载/失败重试，不以刷新计数作为索引。`supervisor_run:<research_id>:<supervisor_instance_id>` 只保存 started_at 和完整收尾后才追加的 exit，实例 ID 已在 key 中，不再重复存储；是否完成收尾直接看 exit 是否存在，不额外保存 running/closed 字段。退出原因与记录时间保存在 exit 中：`normal_exit` 表示 Supervisor 正常收尾退出，`user_stop` 表示用户停止研究，`unclean_exit` 表示后来发现未完整收尾。退出前台 Pi 不产生研究退出记录。metadata 中的 `project_owner:<Git 公共目录>` 保存项目持有者，启动时在 SQLite 事务内校验并更新。runtime 登记依靠 nonce/token 校验当前实例，并保存实际角色子进程的 PID 与启动身份，供关闭和恢复时检查。runtime 保留 launched_at，并在 Supervisor 实际观察到 Agent 子进程 exit 时记录 exited_at（毫秒时间戳）；启动失败或 Supervisor 已先退出而无法观察时为 null。done 是角色协议完成标记，不能代替进程退出。Supervisor 的 exit.recorded_at 是完整收尾的记录时间，异常恢复时不冒充实际退出时刻。这些记录不是额外的全文会话镜像。
+metadata 中的 `researcher_context:<research_id>` 记录当前上下文转换请求、类型、旧会话引用及应用后的会话 ID；它支持 refresh/显式加载/失败重试，不以刷新计数作为索引。`supervisor_run:<research_id>:<supervisor_instance_id>` 保存 started_at、Supervisor 自身命令 Guard 的登记和清理结果，以及完整收尾后才追加的 exit。guard 包含 PID、启动身份（查询不可用时为 null）和 cleanup 状态；receipt 路径由研究目录及该实例 ID 推导；它用于等待旧 Git/LFS 命令退出，不能由研究 stopped 状态替代。进程已退出但清理不确定时仍可保存 exit、打开只读记录；新的 Supervisor 不能接管该 Research 或同一 Git 项目，直至清理得到确认。实例 ID 已在 key 中，不再重复存储；是否完成收尾直接看 exit 是否存在，不额外保存 running/closed 字段。退出原因与记录时间保存在 exit 中：`normal_exit` 表示 Supervisor 正常收尾退出，`user_stop` 表示用户停止研究，`unclean_exit` 表示后来发现未完整收尾。退出前台 Pi 不产生研究退出记录。metadata 中的 `project_owner:<Git 公共目录>` 保存项目持有者，启动时在 SQLite 事务内校验并更新。runtime 登记依靠 nonce/token 校验当前实例，并保存实际角色子进程的 PID 与启动身份，供关闭和恢复时检查。runtime 保留 launched_at，并在 Supervisor 实际观察到 Agent 子进程 exit 时记录 exited_at（毫秒时间戳）；启动失败或 Supervisor 已先退出而无法观察时为 null。done 是角色协议完成标记，不能代替进程退出。Supervisor 的 exit.recorded_at 是完整收尾的记录时间，异常恢复时不冒充实际退出时刻；异常恢复前先保存估算的 last_activity_at，完整收尾后再写 exit。这些记录不是额外的全文会话镜像。
 
 `attachment_owner:<research_id>` 保存唯一 attached Pi 的 `{pid,start_identity,nonce}`；这不是 Supervisor 的运行身份。SQLite 事务确保两个 Pi 不能同时认领，进程启动身份识别 PID 复用，nonce 防止错误释放别人的占用并保留 reload 身份。stop 保留记录；detach、退出或切换研究时删除。Pi 被 kill 后，下次 attach 验证进程已退出再替换，并撤销遗留的管理 token；无法确认退出时不会抢占。无需新增表或锁文件。
 
 预算修改前后的 limits 由事件历史保留，不额外复制修改时的任务文件全文。正式运行的取消标记 `evaluation_cancelled:<research_id>:<request_id>` 只保存 true，身份与取消请求已在控制请求及去重记录中保存。
 
-保留的重复表示各有用途：当前行服务实时查询，事件增量服务历史回放；Worker 的状态、时间等检索列与完整 JSON 在同一事务里同步，供 SQL 筛选和排序。冻结任务里的初始预算与当前 limits 分别表示初始输入和后来调整后的限制。inbox、rpc_calls、llm_requests 分别保存 Agent 投递、跨进程控制和模型排队，不合并。session_files、进程启动身份、能力凭据和上下文转换记录参与历史边界、清理、授权或恢复，均仍有实际读取路径。
+保留的重复表示各有用途：当前行服务实时查询，事件增量服务历史回放；Worker 的状态、时间等检索列与完整 JSON 在同一事务里同步，供 SQL 筛选和排序。冻结任务里的初始预算与当前 limits 分别表示初始输入和后来调整后的限制。inbox、rpc_calls、llm_requests 分别保存 Agent 投递、跨进程控制和模型排队，不合并。session_files 用于跨会话用量汇总；实体上的原生记录 ID、进程启动身份、能力凭据和上下文转换记录分别参与历史边界、清理、授权或恢复。
 
 数据库不包含 Git 对象、LFS 实体和全部会话内容。完整备份需要同时保留它们，操作建议见 [STORAGE.md](STORAGE.md)。当前历史从事件起点累计应用，尚无超大事件历史的检查点或吞吐保证。
 

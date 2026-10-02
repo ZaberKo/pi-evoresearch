@@ -1,17 +1,15 @@
-import { resolve } from "node:path";
-import { experimentRelativePath } from "../../src/worker-paths.js";
-import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
-import {
-  researchSpecFixture,
-  researchSpecDocument,
-} from "../../src/dev/fixture-spec.js";
-import { afterEach, expect, it } from "vitest";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { git, head, validateCandidate } from "../../src/git.js";
+import { join, resolve } from "node:path";
+import { afterEach, expect, it } from "vitest";
+import {
+  researchFixtureDocuments,
+  researchSpecFixture,
+} from "../../src/dev/fixture-spec.js";
 import { mean, validateResult } from "../../src/evaluation/result.js";
+import { git, head, validateCandidate } from "../../src/git.js";
 import type { Evaluation, Research, Worker } from "../../src/protocol/index.js";
+import { experimentRelativePath } from "../../src/worker-paths.js";
 
 const roots: string[] = [];
 it("computes finite means without overflow or avoidable cancellation", () => {

@@ -181,6 +181,7 @@ export class ResearchPanel implements Component {
         data = await snapshot(this.connection);
       } catch (error) {
         this.connected = false;
+        this.pane.disconnect();
         this.input.browse();
         throw error;
       }
@@ -329,12 +330,14 @@ export class ResearchPanel implements Component {
       data && this.connected
         ? theme.fg("muted", "Researcher ") +
           statusLabel(theme, data.research.researcher_status) +
-          theme.fg("dim", " · ") +
-          theme.fg("muted", "LLM ") +
-          data.llm.active +
-          "/" +
-          data.llm.limit +
-          theme.fg("muted", " · " + data.llm.queued + " waiting")
+          (data.llm.active === null
+            ? ""
+            : theme.fg("dim", " · ") +
+              theme.fg("muted", "LLM ") +
+              data.llm.active +
+              "/" +
+              data.llm.limit +
+              theme.fg("muted", " · " + data.llm.queued + " waiting"))
         : "";
     const tabs = tabBar(theme, TABS, this.tab, width, stats);
     this.tabRegions = tabs.regions.map((region) => ({

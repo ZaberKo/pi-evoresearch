@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
-import {
-  researchSpecDocument,
-  researchSpecFixture,
-} from "../../src/dev/fixture-spec.js";
-import { parseResearchSpec } from "../../src/task/spec.js";
+import { researchSpecDocument } from "../../src/dev/fixture-spec.js";
 import { readMetrics } from "../../src/evaluation/metrics.js";
-import { parseResult, aggregateResult } from "../../src/evaluation/result.js";
+import { aggregateResult, parseResult } from "../../src/evaluation/result.js";
 import { parseTaskText } from "../../src/task/index.js";
+import { parseResearchSpec } from "../../src/task/spec.js";
 const raw =
   "---\nrepo: /project\nbase_branch: evo-baseline-aaaaaaa\n---\n# Research\nAny language is allowed.\n";
 const parse = (data: unknown) =>

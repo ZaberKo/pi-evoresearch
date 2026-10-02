@@ -39,7 +39,7 @@ export function statusIcon(status: string): string {
   if (["interrupted", "abandoned", "cancelled"].includes(status)) return "○";
   if (["failed", "unknown"].includes(status)) return "!";
   if (["completed", "succeeded"].includes(status)) return "✓";
-  if (["stopped", "idle", "saved"].includes(status)) return "○";
+  if (["stopped", "idle"].includes(status)) return "○";
   if (
     [
       "paused",
@@ -83,7 +83,7 @@ export function statusText(
                 "waiting for experiment",
               ].includes(kind)
             ? "warning"
-            : ["stopped", "idle", "saved"].includes(kind)
+            : ["stopped", "idle"].includes(kind)
               ? "muted"
               : "accent";
   return theme.fg(color, status);

@@ -8,6 +8,7 @@ import {
   writeFile,
   readFile,
   realpath,
+  access,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -50,7 +51,9 @@ try {
     "package/dist/runner/process-entry.js",
     "package/dist/runner/process.js",
     "package/dist/runner/process-session.js",
-    "package/dist/supervisor/lifecycle.js",
+    "package/dist/supervisor/recovery.js",
+    "package/dist/supervisor/processes.js",
+    "package/dist/supervisor/run-record.js",
     "package/dist/supervisor/project.js",
     "package/dist/supervisor/researcher-context.js",
     "package/dist/resources/process-guard.js",
@@ -67,16 +70,24 @@ try {
   ])
     if (!entries.includes(required))
       throw new Error("Missing packed runtime resource: " + required);
-  if (entries.some((path) => path.startsWith("package/dist/roles/templates")))
-    throw new Error(
-      "Removed internal message templates leaked into the package",
-    );
-  if (entries.includes("package/dist/roles/instructions/subagent.md"))
-    throw new Error("Removed generic Subagent prompt leaked into the package");
-  if (
-    entries.some((path) => path.startsWith("package/dist/supervisor/embedded."))
-  )
-    throw new Error("Removed in-process Supervisor leaked into the package");
+  for (const path of entries) {
+    if (
+      !path.startsWith("package/dist/") ||
+      path.startsWith("package/dist/web/") ||
+      path.endsWith("/")
+    )
+      continue;
+    const source = path
+      .slice("package/dist/".length)
+      .replace(/\.(?:js(?:\.map)?|d\.ts)$/, ".ts");
+    if (source.startsWith("dev/"))
+      throw new Error("Development runtime leaked into the package: " + path);
+    try {
+      await access(new URL("../src/" + source, import.meta.url));
+    } catch {
+      throw new Error("Packed runtime has no current source: " + path);
+    }
+  }
   if (
     entries.some((path) =>
       /^package\/(tmp|web|tests|src|examples|\.git)\//.test(path),
@@ -108,11 +119,7 @@ try {
     )
   )
     throw new Error("An upstream copy or patch leaked into the package");
-  if (manifest.dependencies?.["@tintinweb/pi-subagents"])
-    throw new Error(
-      "The replaced Subagents implementation remains a dependency",
-    );
-  if (manifest.bin || entries.includes("package/dist/cli.js"))
+  if (manifest.bin)
     throw new Error("A standalone research CLI leaked into the package");
   const core = [
     "@earendil-works/pi-coding-agent",

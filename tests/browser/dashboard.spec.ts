@@ -334,13 +334,6 @@ for (const objectiveCount of [2, 3]) {
             },
           },
         },
-        {
-          type: "custom",
-          id: "timing",
-          parentId: "latest-reply",
-          customType: "evoresearch.response_timing",
-          data: { message_id: "latest-reply", duration_ms: 20000 },
-        },
       ];
       return { session: writeSessionFile(path, entries) };
     };
@@ -1166,14 +1159,17 @@ for (const objectiveCount of [2, 3]) {
       await timeline.fill(String(unfinishedWorkerSeq));
       await expect(
         sections.getByRole("button", { name: "Result", exact: true }),
-      ).toHaveCount(0);
-      await expect(
-        sections.getByRole("button", { name: "Metrics", exact: true }),
       ).toHaveAttribute("aria-pressed", "true");
       await expect(
-        detail.getByText("Not measured", { exact: false }),
+        sections.getByRole("button", { name: "Metrics", exact: true }),
+      ).toHaveAttribute("aria-pressed", "false");
+      await expect(
+        detail.getByText("No result at this point.", { exact: true }),
       ).toBeVisible();
       await expect(detail.locator(".artifact")).toHaveCount(0);
+      await expect(times).toHaveCount(0);
+      if (objectiveCount === 2)
+        await detail.screenshot({ path: "/tmp/evoresearch-empty-result.png" });
       await page
         .getByRole("button", { name: "Return to current state" })
         .click();
@@ -1212,7 +1208,7 @@ for (const objectiveCount of [2, 3]) {
         path: `/tmp/evoresearch-session-status-${objectiveCount}.png`,
       });
       await expect(page.getByLabel("Agent session status")).toContainText(
-        "TPS: 50.0 tok/s",
+        "TPS: —",
       );
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(page.getByLabel("Agent session status")).toBeVisible();

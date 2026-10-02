@@ -1,5 +1,9 @@
 import { changesBetween } from "./changes.js";
 import { HistoryState } from "./history.js";
+import {
+  supervisorRunKey,
+  type SupervisorRun,
+} from "../supervisor/run-record.js";
 import { researchTask } from "../task/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import Database from "better-sqlite3";
@@ -7,7 +11,17 @@ import {
   drizzle,
   type BetterSQLite3Database,
 } from "drizzle-orm/better-sqlite3";
-import { and, count, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lte,
+  sql,
+} from "drizzle-orm";
 import * as tables from "./schema.js";
 import { initializeDatabase } from "./bootstrap.js";
 import { mkdirSync, chmodSync } from "node:fs";
@@ -196,90 +210,125 @@ export class Store {
     requestId?: string,
     fingerprint?: string,
   ): { result: T; seq: number; duplicate: boolean } {
+    return this.immediate(() =>
+      this.writeMutation(researchId, type, fn, requestId, fingerprint),
+    );
+  }
+  /** Separate events and receipts can share one commit without nested transactions. */
+  batch<T>(fn: (mutate: Store["mutate"]) => T): T {
     return this.immediate(() => {
-      const replay = this.replay<T>(researchId, type, requestId, fingerprint);
-      if (replay) return replay;
-      const before = this.getResearch(researchId);
-      const m: Mutation = {
-        research: structuredClone(before),
-        effects: {},
-        originals: new Map(),
+      let active = true;
+      let writing = false;
+      let failed = false;
+      const mutate: Store["mutate"] = (...args) => {
+        if (!active) fail("Mutation batch has ended");
+        if (writing) fail("Nested mutation is not supported");
+        writing = true;
+        try {
+          return this.writeMutation(...args);
+        } catch (error) {
+          failed = true;
+          throw error;
+        } finally {
+          writing = false;
+        }
       };
-      const result = fn(m);
-      if (
-        m.research.researcher_session?.session_id !==
-          before.researcher_session?.session_id ||
-        m.research.researcher_session?.file_path !==
-          before.researcher_session?.file_path
-      )
-        this.indexSessionFile(researchId, m.research.researcher_session);
-      this.indexSessionFile(researchId, m.effects.worker?.session);
-      this.indexSessionFile(researchId, m.effects.review?.session);
-      m.effects.research = m.research;
-      const effects: ResearchEvent["effects"] = {};
-      const identities = {
-        research: "research_id",
-        worker: "worker_id",
-        review: "review_id",
-        evaluation: "evaluation_id",
-        message: "message_id",
-      } as const;
-      for (const kind of Object.keys(
-        m.effects,
-      ) as (keyof typeof identities)[]) {
-        const after = m.effects[kind]!;
-        const original = kind === "research" ? before : m.originals.get(kind);
-        const changes =
-          kind === "research"
-            ? changesBetween(
-                historyResearch(before),
-                historyResearch(m.research),
-              )
-            : changesBetween(original, after);
-        if (changes.length)
-          effects[kind] = {
-            entity_id: (after as any)[identities[kind]],
-            changes,
-          };
+      try {
+        const result = fn(mutate);
+        if (failed) fail("Mutation batch failed");
+        return result;
+      } finally {
+        active = false;
       }
-      // Sequence belongs to the event, not its Research patch. No-op commands
-      // still get an idempotency receipt, without advancing history.
-      const changed = Object.keys(effects).length > 0;
-      m.research.state_version = before.state_version + (changed ? 1 : 0);
-      if (changed) {
-        this.orm
-          .update(tables.researches)
-          .set({
-            data: this.updatedData(tables.researches.data, before, m.research),
-          })
-          .where(eq(tables.researches.id, before.research_id))
-          .run();
-        this.orm
-          .insert(tables.events)
-          .values({
-            research_id: researchId,
-            seq: m.research.state_version,
-            type,
-            created_at: Date.now(),
-            effects,
-          })
-          .run();
-      }
-      const response = { result, seq: m.research.state_version };
-      if (requestId)
-        this.orm
-          .insert(tables.receipts)
-          .values({
-            research_id: researchId,
-            request_id: requestId,
-            kind: type,
-            response,
-            request_hash: fingerprint ?? null,
-          })
-          .run();
-      return { ...response, duplicate: false };
     });
   }
+  private writeMutation<T>(
+    researchId: string,
+    type: string,
+    fn: (m: Mutation) => T,
+    requestId?: string,
+    fingerprint?: string,
+  ): { result: T; seq: number; duplicate: boolean } {
+    const replay = this.replay<T>(researchId, type, requestId, fingerprint);
+    if (replay) return replay;
+    const before = this.getResearch(researchId);
+    const m: Mutation = {
+      research: structuredClone(before),
+      effects: {},
+      originals: new Map(),
+    };
+    const result = fn(m);
+    if (result && typeof (result as { then?: unknown }).then === "function")
+      fail("SQLite mutation callback must be synchronous");
+    if (
+      m.research.researcher_session?.session_id !==
+        before.researcher_session?.session_id ||
+      m.research.researcher_session?.file_path !==
+        before.researcher_session?.file_path
+    )
+      this.indexSessionFile(researchId, m.research.researcher_session);
+    this.indexSessionFile(researchId, m.effects.worker?.session);
+    this.indexSessionFile(researchId, m.effects.review?.session);
+    m.effects.research = m.research;
+    const effects: ResearchEvent["effects"] = {};
+    const identities = {
+      research: "research_id",
+      worker: "worker_id",
+      review: "review_id",
+      evaluation: "evaluation_id",
+      message: "message_id",
+    } as const;
+    for (const kind of Object.keys(m.effects) as (keyof typeof identities)[]) {
+      const after = m.effects[kind]!;
+      const original = kind === "research" ? before : m.originals.get(kind);
+      const changes =
+        kind === "research"
+          ? changesBetween(historyResearch(before), historyResearch(m.research))
+          : changesBetween(original, after);
+      if (changes.length)
+        effects[kind] = {
+          entity_id: (after as any)[identities[kind]],
+          changes,
+        };
+    }
+    // Sequence belongs to the event, not its Research patch. No-op commands
+    // still get an idempotency receipt, without advancing history.
+    const changed = Object.keys(effects).length > 0;
+    m.research.state_version = before.state_version + (changed ? 1 : 0);
+    if (changed) {
+      this.orm
+        .update(tables.researches)
+        .set({
+          data: this.updatedData(tables.researches.data, before, m.research),
+        })
+        .where(eq(tables.researches.id, before.research_id))
+        .run();
+      this.orm
+        .insert(tables.events)
+        .values({
+          research_id: researchId,
+          seq: m.research.state_version,
+          type,
+          created_at: Date.now(),
+          effects,
+        })
+        .run();
+    }
+    const response = { result, seq: m.research.state_version };
+    if (requestId)
+      this.orm
+        .insert(tables.receipts)
+        .values({
+          research_id: researchId,
+          request_id: requestId,
+          kind: type,
+          response,
+          request_hash: fingerprint ?? null,
+        })
+        .run();
+    return { ...response, duplicate: false };
+  }
+
   /** Current rows remain complete; only changed top-level JSON fields are replaced. */
   private updatedData(column: any, before: unknown, after: unknown) {
     if (!before) return after as any;
@@ -627,6 +676,31 @@ export class Store {
       ),
     ];
   }
+  /** Transient occupancy is available only while the current research is running. */
+  runtimeStatus(researchId: string): {
+    seq: number;
+    llm: Snapshot["llm"];
+    evaluation_queue: string[];
+  } {
+    if (!this.transactionDepth)
+      return this.transaction("BEGIN", () => this.runtimeStatus(researchId));
+    const research = this.getResearch(researchId);
+    const llm: Snapshot["llm"] = {
+      active: null,
+      queued: null,
+      limit: research.config.effective.llm.max_concurrent_requests,
+    };
+    if (research.status === "stopped")
+      return { seq: research.state_version, llm, evaluation_queue: [] };
+    const rows = this.requestCounts(researchId);
+    llm.active = rows.find((row) => row.status === "active")?.n ?? 0;
+    llm.queued = rows.find((row) => row.status === "queued")?.n ?? 0;
+    return {
+      seq: research.state_version,
+      llm,
+      evaluation_queue: this.evaluationQueue(researchId),
+    };
+  }
   snapshot(researchId: string, asOf?: number): Snapshot {
     if (!this.transactionDepth)
       return this.transaction("BEGIN", () => this.snapshot(researchId, asOf));
@@ -644,15 +718,10 @@ export class Store {
         queued: null,
         limit: research.config.effective.llm.max_concurrent_requests,
       };
-      if (asOf === undefined) {
-        const rows = this.requestCounts(researchId);
-        llm = {
-          active: rows.find((x) => x.status === "active")?.n ?? 0,
-          queued: rows.find((x) => x.status === "queued")?.n ?? 0,
-          limit: research.config.effective.llm.max_concurrent_requests,
-        };
-      }
-      return {
+      const runtime =
+        asOf === undefined ? this.runtimeStatus(researchId) : undefined;
+      if (runtime) llm = runtime.llm;
+      return this.withSnapshotTiming({
         research,
         task: researchTask(research),
         workers: this.workers(researchId),
@@ -661,10 +730,10 @@ export class Store {
         messages: this.messages(researchId),
         as_of_seq: research.state_version,
         ...(asOf === undefined
-          ? { evaluation_queue: this.evaluationQueue(researchId) }
+          ? { evaluation_queue: runtime!.evaluation_queue }
           : {}),
         llm,
-      };
+      });
     }
     const history = new HistoryState();
     const events = this.db
@@ -675,7 +744,60 @@ export class Store {
       .iterate(researchId, asOf);
     for (const event of events)
       history.apply({ seq: event.seq, effects: JSON.parse(event.effects) });
-    return history.snapshot(asOf);
+    return this.withSnapshotTiming(history.snapshot(asOf));
+  }
+  private withSnapshotTiming(snapshot: Omit<Snapshot, "timing">): Snapshot {
+    const { research, as_of_seq } = snapshot;
+    const event = this.orm
+      .select({ created_at: tables.events.created_at })
+      .from(tables.events)
+      .where(
+        and(
+          eq(tables.events.research_id, research.research_id),
+          eq(tables.events.seq, as_of_seq),
+        ),
+      )
+      .get();
+    if (!event) fail("History unavailable");
+    const run =
+      research.status === "stopped" && research.supervisor_instance_id
+        ? this.metadata<SupervisorRun>(
+            supervisorRunKey(
+              research.research_id,
+              research.supervisor_instance_id,
+            ),
+          )
+        : undefined;
+    const stoppedAt =
+      research.status === "stopped" && run?.exit
+        ? Date.parse(
+            run.exit.reason === "unclean_exit"
+              ? run.last_activity_at!
+              : run.exit.recorded_at,
+          )
+        : research.status === "stopped" && !research.supervisor_instance_id
+          ? (this.orm
+              .select({ created_at: tables.events.created_at })
+              .from(tables.events)
+              .where(
+                and(
+                  eq(tables.events.research_id, research.research_id),
+                  eq(tables.events.type, "supervisor_closed"),
+                  lte(tables.events.seq, as_of_seq),
+                ),
+              )
+              .orderBy(desc(tables.events.seq))
+              .get()?.created_at ?? null)
+          : null;
+    return {
+      ...snapshot,
+      timing: {
+        recorded_at: event.created_at,
+        stopped_at:
+          stoppedAt !== null && Number.isFinite(stoppedAt) ? stoppedAt : null,
+        stop_time_estimated: run?.exit?.reason === "unclean_exit",
+      },
+    };
   }
   metadata<T>(key: string): T | undefined {
     return this.orm
@@ -744,6 +866,12 @@ export class Store {
           eq(tables.capabilities.role, "admin"),
         ),
       )
+      .run();
+  }
+  revokeResearchTokens(researchId: string): void {
+    this.orm
+      .delete(tables.capabilities)
+      .where(eq(tables.capabilities.research_id, researchId))
       .run();
   }
   enqueue(
@@ -872,6 +1000,13 @@ export class Store {
       .get();
     if (saved?.path !== ref.file_path)
       fail("A recorded session file identity is immutable");
+  }
+  /** Called inside the owner's mutation for diagnostic attempts as well. */
+  registerSessionFile(researchId: string, ref: SessionRef): void {
+    if (!this.transactionDepth)
+      fail("Session file registration requires a transaction");
+    this.getResearch(researchId);
+    this.indexSessionFile(researchId, ref);
   }
   /** Includes prior Researcher sessions after refresh; no usage or content copy. */
   researchSessionPaths(researchId: string): string[] {

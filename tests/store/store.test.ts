@@ -1,25 +1,15 @@
-import { resolve } from "node:path";
-import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
-import {
-  researchSpecFixture,
-  researchSpecDocument,
-} from "../../src/dev/fixture-spec.js";
-import { baselineFixture } from "../support/baseline.js";
-import { afterEach, describe, it, expect, vi } from "vitest";
-import {
-  mkdtemp,
-  mkdir,
-  rm,
-  writeFile,
-  readFile,
-  symlink,
-} from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Store } from "../../src/store/index.js";
+import { join, resolve } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergeConfig } from "../../src/config/index.js";
+import {
+  researchFixtureDocuments,
+  researchSpecFixture,
+} from "../../src/dev/fixture-spec.js";
 import type { Research, Worker } from "../../src/protocol/index.js";
-import { hash } from "../../src/util.js";
+import { Store } from "../../src/store/index.js";
+import { baselineFixture } from "../support/baseline.js";
 const roots: string[] = [];
 const stores: Store[] = [];
 async function directory() {
@@ -296,6 +286,146 @@ describe("SQLite transactions and history", () => {
     expect(db.getResearch(s.research_id).worker_launches).toBe(0);
     expect(db.events(s.research_id, 0)).toHaveLength(1);
   });
+  it("batches separate events and receipts atomically and rejects escaped or nested writers", async () => {
+    const root = await directory(),
+      db = database(root),
+      s = research(root);
+    db.createResearch(s);
+    let escaped!: Store["mutate"];
+    expect(() =>
+      db.batch((mutate) => {
+        escaped = mutate;
+        mutate(
+          s.research_id,
+          "first",
+          (m) => db.saveWorker(m, worker(s)),
+          "first",
+        );
+        mutate(
+          s.research_id,
+          "second",
+          (m) => db.saveWorker(m, worker(s, "second")),
+          "second",
+        );
+        throw new Error("rollback the entire batch");
+      }),
+    ).toThrow("entire batch");
+    expect(db.workers(s.research_id)).toEqual([]);
+    expect(db.events(s.research_id, 0)).toHaveLength(1);
+    expect(db.replay(s.research_id, "first", "first")).toBeUndefined();
+    expect(() => escaped(s.research_id, "outside", () => {})).toThrow(
+      "batch has ended",
+    );
+    expect(() =>
+      db.batch((mutate) =>
+        mutate(s.research_id, "nested", () => {
+          mutate(s.research_id, "inside", () => {});
+        }),
+      ),
+    ).toThrow("Nested mutation");
+    expect(() =>
+      db.batch((mutate) =>
+        mutate(s.research_id, "nested", () => {
+          db.mutate(s.research_id, "inside", () => {});
+        }),
+      ),
+    ).toThrow("Nested write transaction");
+    expect(() =>
+      db.batch(async (mutate) => {
+        mutate(s.research_id, "async", (m) => db.saveWorker(m, worker(s)));
+      }),
+    ).toThrow("must be synchronous");
+    expect(db.workers(s.research_id)).toEqual([]);
+    expect(() =>
+      db.batch((mutate) => {
+        try {
+          mutate(s.research_id, "caught", (m) => {
+            db.saveWorker(m, worker(s));
+            throw new Error("failed mutation");
+          });
+        } catch {
+          /* Catching the error must not commit unjournaled rows. */
+        }
+      }),
+    ).toThrow("Mutation batch failed");
+    expect(db.workers(s.research_id)).toEqual([]);
+    const result = db.batch((mutate) => {
+      mutate(
+        s.research_id,
+        "first",
+        (m) => db.saveWorker(m, worker(s)),
+        "first",
+      );
+      return mutate(
+        s.research_id,
+        "second",
+        (m) => db.saveWorker(m, worker(s, "second")),
+        "second",
+      );
+    });
+    expect(result.seq).toBe(3);
+    expect(db.workers(s.research_id)).toHaveLength(2);
+    expect(db.events(s.research_id, 0).map((e) => e.type)).toEqual([
+      "research_started",
+      "first",
+      "second",
+    ]);
+    expect(db.replay(s.research_id, "first", "first")?.seq).toBe(2);
+  });
+
+  it("clears live occupancy and admission queues after stop without erasing live owners' leases", async () => {
+    const root = await directory(),
+      db = database(root),
+      s = research(root);
+    db.createResearch(s);
+    db.mutate(s.research_id, "worker_created", (m) =>
+      db.saveWorker(m, worker(s)),
+    );
+    db.db
+      .prepare("INSERT INTO llm_requests VALUES(?,?,?,?,?,?,?)")
+      .run(
+        "live-helper",
+        s.research_id,
+        process.pid,
+        "identity",
+        "helper",
+        "active",
+        1,
+      );
+    db.enqueue(
+      s.research_id,
+      "supervisor",
+      "begin_evaluation",
+      { worker_id: "mnopqrstuvwx" },
+      "queued",
+    );
+    const running = db.getResearch(s.research_id).state_version;
+    expect(db.snapshot(s.research_id).llm.active).toBe(1);
+    expect(db.runtimeStatus(s.research_id).evaluation_queue).toEqual([
+      "mnopqrstuvwx",
+    ]);
+    db.mutate(s.research_id, "stopped", (m) => {
+      m.research.status = "stopped";
+    });
+    const cleared = {
+      llm: {
+        active: null,
+        queued: null,
+        limit: s.config.effective.llm.max_concurrent_requests,
+      },
+      evaluation_queue: [],
+    };
+    expect(db.runtimeStatus(s.research_id)).toEqual({
+      ...cleared,
+      seq: db.getResearch(s.research_id).state_version,
+    });
+    expect(db.snapshot(s.research_id)).toMatchObject(cleared);
+    expect(db.snapshot(s.research_id, running).llm.active).toBeNull();
+    expect(db.requestCounts(s.research_id)).toEqual([
+      { status: "active", n: 1 },
+    ]);
+  });
+
   it("cannot overwrite another research through a colliding entity ID", async () => {
     const root = await directory(),
       db = database(root),

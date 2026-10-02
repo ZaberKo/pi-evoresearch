@@ -2,7 +2,9 @@ import { GitBranchPlus, MessagesSquare } from "lucide-react";
 import { useState } from "react";
 import type { Snapshot, Worker } from "@evo/protocol";
 import { workerDescription } from "@evo/domain/worker";
+import { isResearchStopped } from "@evo/domain/research";
 import { Button, EmptyState, Notice, StatusBadge } from "@/components/ui";
+import { MarkdownDocument } from "@/components/MarkdownDocument";
 import { workerState } from "@/lib/status";
 import { Artifact } from "./Artifact";
 import { DetailPanel } from "./DetailPanel";
@@ -41,13 +43,7 @@ export function WorkerDetail({
   onOpenAgent: (target: string) => void;
   metrics: CandidateMetricSelection;
 }) {
-  const [preferredSection, setSection] = useState<Section>("metrics");
-  // Historical frames can predate the result. Keep a visible tab selected,
-  // while preserving the user's choice for frames where that tab exists.
-  const section =
-    preferredSection === "result" && !worker.result
-      ? "metrics"
-      : preferredSection;
+  const [section, setSection] = useState<Section>("metrics");
   const evaluations = snapshot.evaluations.filter(
     (e) => e.worker_id === worker.worker_id,
   );
@@ -97,19 +93,17 @@ export function WorkerDetail({
           role="group"
           aria-label="Candidate sections"
         >
-          {(Object.keys(sections) as Section[])
-            .filter((tab) => tab !== "result" || worker.result !== null)
-            .map((tab) => (
-              <button
-                type="button"
-                key={tab}
-                className={section === tab ? "active" : ""}
-                aria-pressed={section === tab}
-                onClick={() => setSection(tab)}
-              >
-                {sections[tab]}
-              </button>
-            ))}
+          {(Object.keys(sections) as Section[]).map((tab) => (
+            <button
+              type="button"
+              key={tab}
+              className={section === tab ? "active" : ""}
+              aria-pressed={section === tab}
+              onClick={() => setSection(tab)}
+            >
+              {sections[tab]}
+            </button>
+          ))}
         </div>
       }
       footer={
@@ -150,30 +144,42 @@ export function WorkerDetail({
             selection={metrics}
           />
         ) : (
-          <EmptyState compact title="Not measured">
-            Implementation review is not an experiment result.
-          </EmptyState>
+          <EmptyState compact title="No result at this point." />
         ))}
-      {section === "result" && worker.result && (
-        <RunTimeSummary
-          runs={evaluations}
-          selectedRuns={worker.result.selected_runs}
-        />
+      {section === "result" &&
+        (worker.result ? (
+          <>
+            <RunTimeSummary
+              runs={evaluations}
+              selectedRuns={worker.result.selected_runs}
+            />
+            <Artifact
+              workerId={worker.worker_id}
+              kind="result"
+              seq={snapshot.as_of_seq}
+            />
+          </>
+        ) : (
+          <EmptyState compact title="No result at this point." />
+        ))}
+      {section === "assignment" && (
+        <MarkdownDocument content={worker.assignment.content} highlightJson />
       )}
-      {(section === "assignment" ||
-        section === "report" ||
-        section === "result") && (
-        <Artifact
-          key={worker.worker_id + ":" + section}
-          workerId={worker.worker_id}
-          kind={section}
-          seq={snapshot.as_of_seq}
-        />
-      )}
+      {section === "report" &&
+        (worker.report ? (
+          <Artifact
+            workerId={worker.worker_id}
+            kind="report"
+            seq={snapshot.as_of_seq}
+          />
+        ) : (
+          <EmptyState compact title="No report at this point." />
+        ))}
       {section === "runs" && (
         <RunList
           runs={evaluations}
           historical={historical}
+          stopped={isResearchStopped(snapshot.research)}
           selectedRuns={worker.result?.selected_runs ?? []}
           seq={snapshot.as_of_seq}
         />

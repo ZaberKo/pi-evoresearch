@@ -305,6 +305,31 @@ it.each([false, true])(
     );
     expect((await get("review:second", 2)).status).toBe(404);
     expect((await get("reviewer:other")).status).toBe(404);
+    const prior = f.service.research().state_version;
+    f.store.mutate(f.service.researchId, "review_started", (m) => {
+      f.store.saveReview(m, {
+        review_id: "pending",
+        research_id: f.service.researchId,
+        worker_id: "worker",
+        reviewer_id: "new-reviewer",
+        status: "running",
+        session: null,
+        decision: null,
+        feedback: "",
+        created_at: Date.now(),
+        finished_at: null,
+        last_error: null,
+        candidate_commit: "a".repeat(40),
+        run_boundary: 0,
+      });
+    });
+    expect((await (await get("reviewer:worker")).json()).entries).toEqual([]);
+    expect(await (await get("reviewer:worker", prior)).text()).toContain(
+      "second REVIEW",
+    );
+    expect(await (await get("review:second")).text()).toContain(
+      "second REVIEW",
+    );
   },
 );
 
@@ -337,11 +362,66 @@ it("reads session entries and configuration only as recorded at the requested hi
   ).text();
   expect(session).toContain("PAST");
   expect(session).not.toContain("FUTURE");
-  const config = await (
-    await fetch(server.address + "/api/config?as_of=" + seq, { headers })
+  const historical = await (
+    await fetch(server.address + "/api/snapshot?as_of=" + seq, { headers })
   ).json();
-  expect(config.effective.llm.max_concurrent_requests).toBe(4);
+  expect(historical.research.config.effective.llm.max_concurrent_requests).toBe(
+    4,
+  );
   expect(
     (await fetch(server.address + "/api/snapshot?as_of=0", { headers })).status,
   ).toBe(400);
+});
+
+it("keeps saved context metadata but clears response speed in replay and stopped views", async () => {
+  const f = await fixture();
+  const path = join(f.root, "timed-session.jsonl");
+  const assistant = fauxAssistantMessage([
+    { type: "text", text: "Saved answer" },
+  ]);
+  assistant.usage.input = 100;
+  assistant.usage.output = 50;
+  const saved = writeSessionFile(path, [
+    {
+      type: "model_change",
+      id: "model",
+      parentId: null,
+      provider: assistant.provider,
+      modelId: assistant.model,
+    },
+    {
+      type: "custom",
+      id: "display",
+      parentId: "model",
+      customType: "evoresearch.session_display",
+      data: {
+        model: assistant.provider + "/" + assistant.model,
+        model_name: "Saved Model",
+        contextWindow: 100000,
+      },
+    },
+    { type: "message", id: "answer", parentId: "display", message: assistant },
+  ]);
+  const { seq } = f.store.mutate(f.service.researchId, "session_saved", (m) => {
+    m.research.researcher_session = saved;
+  });
+  for (const query of ["", "?as_of=" + seq]) {
+    const data = await (
+      await fetch(f.server.address + "/api/session-log" + query, {
+        headers: f.headers,
+      })
+    ).json();
+    expect(data.display).toMatchObject({
+      model_name: "Saved Model",
+      context_usage: { tokens: 150 },
+    });
+    expect(data.display).not.toHaveProperty("response_speed");
+  }
+  f.store.mutate(f.service.researchId, "stop", (m) => {
+    m.research.status = "stopped";
+  });
+  const stopped = await (
+    await fetch(f.server.address + "/api/session-log", { headers: f.headers })
+  ).json();
+  expect(stopped.display).not.toHaveProperty("response_speed");
 });

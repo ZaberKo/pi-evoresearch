@@ -1,5 +1,7 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { httpFixture as fixture } from "../support/http-server.js";
+import { ResearchUsageReader } from "../../src/server/research-usage.js";
+import { emptyUsage } from "../../src/pi/usage.js";
 
 it("streams lightweight research changes and independent LLM occupancy", async () => {
   const { store, service, server, headers } = await fixture();
@@ -174,6 +176,78 @@ it("streams queue cancellation without creating a research history event", async
     expect(service.research().state_version).toBe(seq);
     expect(store.events(service.researchId, seq)).toEqual([]);
   } finally {
+    clearTimeout(timeout);
+    controller.abort();
+    await reader?.cancel().catch(() => {});
+  }
+});
+
+it("clears SSE occupancy when stop occurs during a usage read, even when an external lease remains", async () => {
+  const { store, service, server, headers } = await fixture();
+  store.db
+    .prepare("INSERT INTO llm_requests VALUES(?,?,?,?,?,?,?)")
+    .run(
+      "helper",
+      service.researchId,
+      process.pid,
+      "identity",
+      "helper",
+      "active",
+      1,
+    );
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let release: ((value: ReturnType<typeof emptyUsage>) => void) | undefined;
+  let restoreUsageRead: (() => void) | undefined;
+  try {
+    const response = await fetch(server.address + "/api/events", {
+      headers,
+      signal: controller.signal,
+    });
+    reader = response.body!.getReader();
+    const until = async (expected: string) => {
+      let text = "";
+      while (!text.includes(expected)) {
+        const part = await reader!.read();
+        if (part.done)
+          throw new Error("Event stream ended before the runtime update");
+        text += new TextDecoder().decode(part.value);
+      }
+      return text;
+    };
+    await until('"active":1');
+    let reading!: () => void;
+    const started = new Promise<void>((resolve) => {
+      reading = resolve;
+    });
+    const pending = new Promise<ReturnType<typeof emptyUsage>>((resolve) => {
+      release = resolve;
+    });
+    const usageRead = vi
+      .spyOn(ResearchUsageReader.prototype, "read")
+      .mockImplementationOnce(() => {
+        reading();
+        return pending;
+      });
+    restoreUsageRead = () => usageRead.mockRestore();
+    await started;
+    store.mutate(service.researchId, "stop", (m) => {
+      m.research.status = "stopped";
+    });
+    // A different usage subtotal forces an update; unchanged values could mask
+    // stale occupancy through the stream's normal deduplication.
+    release!({ ...emptyUsage(), output: 1, total_tokens: 1 });
+    const text = await until('"active":null');
+    expect(text).not.toContain('"active":1');
+    expect(text).toContain('"queued":null');
+    expect(text).toContain('"evaluation_queue":[]');
+    expect(store.requestCounts(service.researchId)).toEqual([
+      { status: "active", n: 1 },
+    ]);
+  } finally {
+    release?.(emptyUsage());
+    restoreUsageRead?.();
     clearTimeout(timeout);
     controller.abort();
     await reader?.cancel().catch(() => {});

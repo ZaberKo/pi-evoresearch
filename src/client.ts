@@ -19,12 +19,12 @@ import { resolveConfig, parseConfig } from "./config/index.js";
 import { safePath } from "./git.js";
 import { id, fail, sleep } from "./util.js";
 import { startSupervisor } from "./supervisor/detached.js";
+import { researchOwnerState } from "./supervisor/processes.js";
+import { reconcileStoppedResearch } from "./supervisor/recovery.js";
 import {
-  reconcileStoppedResearch,
-  researchOwnerState,
   supervisorRunKey,
   type SupervisorRun,
-} from "./supervisor/lifecycle.js";
+} from "./supervisor/run-record.js";
 import { projectIdentity } from "./supervisor/project.js";
 import { discoverResearchResources } from "./pi/resources.js";
 import { claimAttachment, releaseAttachment } from "./attachment.js";
@@ -116,7 +116,10 @@ export async function checkProject(repo: string) {
   }
 }
 
-function localAddress(address: string, allowHttps = false): URL {
+function localAddress(
+  address: string,
+  protocol: "http:" | "https:" = "http:",
+): URL {
   let url: URL;
   try {
     url = new URL(address);
@@ -131,7 +134,7 @@ function localAddress(address: string, allowHttps = false): URL {
       records?.some(({ address }) => hostname === address),
     );
   if (
-    (url.protocol !== "http:" && !(allowHttps && url.protocol === "https:")) ||
+    url.protocol !== protocol ||
     !local ||
     url.username ||
     url.password ||
@@ -140,8 +143,7 @@ function localAddress(address: string, allowHttps = false): URL {
     url.pathname !== "/"
   )
     fail(
-      "Address must be a local HTTP origin" +
-        (allowHttps ? " or HTTPS origin" : ""),
+      `Address must be a local ${protocol === "https:" ? "HTTPS" : "HTTP"} origin`,
     );
   return url;
 }
@@ -244,7 +246,7 @@ export async function startResearch(
       : undefined;
   const piModelDefaults: RoleConfig = {
     ...(selectedModel ? { model: selectedModel } : {}),
-    // Pi 0.85.1 resolves thinking as per-model → saved default → medium.
+    // Pi resolves thinking as per-model → saved default → medium.
     thinkingLevel:
       defaults?.thinkingLevel ??
       modelThinking ??
@@ -459,7 +461,7 @@ export async function command(
   return value;
 }
 export function dashboardUrl(connection: Connection) {
-  localAddress(connection.address, true);
+  localAddress(connection.address, "https:");
   return connection.address + "/#token=" + encodeURIComponent(connection.token);
 }
 export async function resumeResearch(connection: Connection, path?: string) {

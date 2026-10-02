@@ -30,7 +30,6 @@ const tones: Record<string, Tone> = {
   abandoned: "neutral",
   cancelled: "neutral",
   stopped: "neutral",
-  saved: "neutral",
   unknown: "neutral",
 };
 

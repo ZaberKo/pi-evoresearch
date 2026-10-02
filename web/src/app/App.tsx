@@ -32,6 +32,7 @@ export function App() {
     snapshot,
     meta,
     connected,
+    liveStopped,
     historical,
     historyLoading,
     readonly,
@@ -44,7 +45,7 @@ export function App() {
   const stopped = isResearchStopped(research);
   const viewerOnly = Boolean(meta?.read_only);
   const connectionLabel = connected
-    ? stopped
+    ? liveStopped
       ? "Saved research · read only"
       : viewerOnly
         ? "Read-only viewer"
@@ -52,7 +53,10 @@ export function App() {
     : "Reconnecting…";
   const page = route.page;
   return (
-    <div className="app-shell">
+    <div
+      className="app-shell"
+      data-recorded={historical || stopped || undefined}
+    >
       <Sidebar
         route={route}
         unread={snapshot.messages.some((m) => !m.acknowledged_at)}
@@ -139,7 +143,6 @@ export function App() {
             )}
             {page === "results" && (
               <Results
-                key={historical ? "history-" + connection.historyKey : "live"}
                 snapshot={snapshot}
                 onSelect={(id) => route.openPage("population", id)}
               />

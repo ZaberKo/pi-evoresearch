@@ -1,19 +1,32 @@
-import { resolve } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import * as processIdentities from "../../src/process/identity.js";
+import { processIdentity } from "../../src/process/identity.js";
+import { inspectProcess } from "../../src/process/state.js";
 import type { Evaluation } from "../../src/protocol/index.js";
-import { Supervisor } from "../../src/supervisor/main.js";
-import type { ProcessGuard } from "../../src/resources/process-guard.js";
 import {
+  roleGuardReport,
+  writeGuardReport,
+} from "../../src/resources/guard-report.js";
+import type { ProcessGuard } from "../../src/resources/process-guard.js";
+import { Supervisor } from "../../src/supervisor/main.js";
+import {
+  requireSupervisorCommandCleanup,
   researchOwnerState,
+  waitForRoleProcesses,
+} from "../../src/supervisor/processes.js";
+import { reconcileStoppedResearch } from "../../src/supervisor/recovery.js";
+import {
   supervisorRunKey,
   type SupervisorRun,
-} from "../../src/supervisor/lifecycle.js";
-import { processIdentity } from "../../src/process/identity.js";
+} from "../../src/supervisor/run-record.js";
+import { ResearchService } from "../../src/supervisor/service.js";
 import {
+  deferred,
+  researchFixture,
   supervisorFixture,
   workerFixture,
-  deferred,
 } from "../support/supervisor.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -43,6 +56,11 @@ it.each([null, "user", "budget"] as const)(
       supervisorRunKey(research.research_id, research.supervisor_instance_id!),
     );
     expect(run?.exit?.reason).toBe("user_stop");
+    const snapshot = f.store.snapshot(research.research_id);
+    expect(snapshot.timing.stopped_at).toBe(Date.parse(run!.exit!.recorded_at));
+    expect(snapshot.timing.stopped_at).toBeGreaterThanOrEqual(
+      research.created_at,
+    );
     expect(run).not.toHaveProperty("state");
     expect(run).not.toHaveProperty("supervisor_instance_id");
   },
@@ -55,6 +73,34 @@ it("reports an absent owner as stopped", async () => {
       supervisor_start_identity: null,
     }),
   ).toBe("stopped");
+});
+
+it("runs with a command guard whose start identity cannot be queried", async () => {
+  const ready = deferred<void>();
+  const f = await supervisorFixture({ onReady: () => ready.resolve() });
+  f.internal.schedule = async () => {};
+  const actualIdentity = processIdentity;
+  vi.spyOn(processIdentities, "processIdentity").mockImplementation((pid) =>
+    pid === process.pid ? actualIdentity(pid) : Promise.resolve(null),
+  );
+  const running = f.run();
+  await ready.promise;
+  const research = f.store.getResearch(f.s.research_id);
+  const key = supervisorRunKey(
+    f.s.research_id,
+    research.supervisor_instance_id!,
+  );
+  expect(f.store.metadata<SupervisorRun>(key)?.guard).toMatchObject({
+    pid: expect.any(Number),
+    start_identity: null,
+    cleanup: { status: "pending" },
+  });
+  f.supervisor.stop(5000, "user_stop");
+  await running;
+  expect(f.store.metadata<SupervisorRun>(key)).toMatchObject({
+    guard: { start_identity: null, cleanup: { status: "confirmed" } },
+    exit: { reason: "user_stop" },
+  });
 });
 
 it("reports the current process with its recorded identity as alive", async () => {
@@ -107,6 +153,14 @@ it("rolls back context preparation together with ownership when startup fails", 
   await expect(f.run()).rejects.toThrow("invalid saved context");
   expect(f.store.snapshot(f.s.research_id)).toEqual(before);
   expect(f.store.metadata("prepared-context")).toBeUndefined();
+  const logs = join(f.s.directory, "logs");
+  const receipt = (await readdir(logs)).find(
+    (name) => name.startsWith("supervisor-") && name.endsWith(".cleanup.json"),
+  );
+  expect(receipt).toBeDefined();
+  const cleanup = JSON.parse(await readFile(join(logs, receipt!), "utf8"));
+  expect(cleanup).toMatchObject({ confirmed: true, errors: [] });
+  expect(await inspectProcess(cleanup.pid)).toBe("exited");
   const { projectIdentity } = await import("../../src/supervisor/project.js");
   expect(
     f.store.metadata("project_owner:" + (await projectIdentity(f.root))),
@@ -188,11 +242,12 @@ it("closes the HTTP server and releases ownership even when interruption recordi
   const running = f.run();
   await ready.promise;
   const address = f.store.getResearch(f.s.research_id).supervisor_url!;
+  const failure = new Error("injected write failure");
   vi.spyOn(f.store, "saveWorker").mockImplementation(() => {
-    throw new Error("injected write failure");
+    throw failure;
   });
   f.supervisor.stop(0);
-  await expect(running).rejects.toThrow("injected write failure");
+  await expect(running).rejects.toBe(failure);
   expect(f.store.getResearch(f.s.research_id)).toMatchObject({
     supervisor_pid: null,
     supervisor_url: null,
@@ -204,6 +259,51 @@ it("closes the HTTP server and releases ownership even when interruption recordi
     },
   });
   await expect(fetch(address + "/api/meta")).rejects.toThrow();
+});
+
+it.each([
+  { label: "an Error", original: new Error("injected run failure") },
+  { label: "undefined", original: undefined },
+])("preserves $label when shutdown also fails", async ({ original }) => {
+  const f = await supervisorFixture({
+    shellGuard: { close: async () => {} } as unknown as ProcessGuard,
+  });
+  const shutdown = new Error("injected shutdown failure");
+  vi.spyOn(
+    ResearchService.prototype,
+    "reconcileExecutions",
+  ).mockRejectedValueOnce(original);
+  vi.spyOn(f.store, "saveWorker").mockImplementationOnce(() => {
+    throw shutdown;
+  });
+  const failure = await f.run().then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure).toHaveProperty("cause", original);
+  expect((failure as Error).message).toBe(
+    (original?.message ?? "undefined") +
+      "\n\nSupervisor shutdown failed: " +
+      shutdown.message,
+  );
+  const events = f.store.events(f.s.research_id, 0);
+  const runFailure = events.find((event) => event.type === "supervisor_error")!;
+  expect(runFailure).toBeDefined();
+  expect(
+    f.store.snapshot(f.s.research_id, runFailure.seq).research.last_error,
+  ).toMatchObject({
+    operation: "run",
+    message: original?.message ?? "undefined",
+  });
+  expect(
+    events.some((event) => event.type === "supervisor_shutdown_failed"),
+  ).toBe(true);
+  // The persisted field still describes the latest failure, independent of cause.
+  expect(f.store.getResearch(f.s.research_id).last_error).toMatchObject({
+    operation: "shutdown",
+    message: shutdown.message,
+  });
 });
 
 it.each([false, true])(
@@ -340,4 +440,88 @@ it("blocks new research operations immediately once shutdown starts", async () =
     await expect(f.internal.dispatch(method, method, {})).rejects.toThrow(
       "shutting down",
     );
+});
+
+it("preserves read-only recovery but blocks repository handover without a command guard receipt", async () => {
+  const f = await supervisorFixture();
+  const instance = "unclean-command-owner";
+  const report = roleGuardReport(
+    f.s.directory,
+    "supervisor",
+    f.s.research_id,
+    instance,
+  );
+  await mkdir(join(f.s.directory, "logs"), { recursive: true });
+  const key = supervisorRunKey(f.s.research_id, instance);
+  f.store.mutate(f.s.research_id, "old_owner", (m) => {
+    m.research.supervisor_instance_id = instance;
+    m.research.supervisor_pid = 999999999;
+    m.research.supervisor_start_identity = "gone";
+    f.store.setMetadata(key, {
+      started_at: "2026-01-01T00:00:00Z",
+      guard: {
+        pid: 999999998,
+        start_identity: "gone-guard",
+        cleanup: { status: "pending" },
+      },
+    } satisfies SupervisorRun);
+  });
+  await expect(
+    reconcileStoppedResearch(f.store, f.s.research_id),
+  ).resolves.toBe(true);
+  expect(f.store.metadata<SupervisorRun>(key)?.exit?.reason).toBe(
+    "unclean_exit",
+  );
+  expect(f.store.getResearch(f.s.research_id).status).toBe("stopped");
+  expect(f.store.metadata<SupervisorRun>(key)?.guard?.cleanup.status).toBe(
+    "unconfirmed",
+  );
+  await expect(f.run()).rejects.toThrow(
+    "Supervisor repository command cleanup is unconfirmed",
+  );
+  const { projectIdentity } = await import("../../src/supervisor/project.js");
+  f.store.setMetadata(
+    "project_owner:" + (await projectIdentity(f.root)),
+    f.s.research_id,
+  );
+  const another = researchFixture(f.root, "another-research");
+  f.store.createResearch(another);
+  await expect(
+    new Supervisor(f.store, another.research_id).run(),
+  ).rejects.toThrow("Supervisor repository command cleanup is unconfirmed");
+  writeGuardReport(report, { pid: 999999998, confirmed: true, errors: [] });
+  await expect(
+    reconcileStoppedResearch(f.store, f.s.research_id),
+  ).resolves.toBe(false);
+  expect(f.store.metadata<SupervisorRun>(key)).toMatchObject({
+    guard: { cleanup: { status: "confirmed" } },
+    exit: { reason: "unclean_exit" },
+  });
+  expect(() =>
+    requireSupervisorCommandCleanup(f.store, f.s.research_id),
+  ).not.toThrow();
+});
+
+it("waits for the old Supervisor command guard even if an exit receipt already exists", async () => {
+  const f = await supervisorFixture();
+  const instance = "closed-command-owner";
+  const key = supervisorRunKey(f.s.research_id, instance);
+  const identity = (await processIdentity(process.pid))!;
+  f.store.mutate(f.s.research_id, "closed_owner", (m) => {
+    m.research.supervisor_instance_id = instance;
+    m.research.supervisor_pid = null;
+    m.research.status = "stopped";
+    f.store.setMetadata(key, {
+      started_at: "2026-01-01T00:00:00Z",
+      exit: { reason: "user_stop", recorded_at: "2026-01-01T00:00:01Z" },
+      guard: {
+        pid: process.pid,
+        start_identity: identity,
+        cleanup: { status: "confirmed" },
+      },
+    } satisfies SupervisorRun);
+  });
+  await expect(
+    waitForRoleProcesses(f.store, f.s.research_id, 20),
+  ).rejects.toThrow("Supervisor ProcessGuard");
 });

@@ -404,8 +404,11 @@ it.each([
     const { projectClaim, projectIdentity } = await import(
       "../../src/supervisor/project.js"
     );
-    const { supervisorRunKey, waitForRoleProcesses } = await import(
-      "../../src/supervisor/lifecycle.js"
+    const { waitForRoleProcesses } = await import(
+      "../../src/supervisor/processes.js"
+    );
+    const { supervisorRunKey } = await import(
+      "../../src/supervisor/run-record.js"
     );
     const root = await mkdtemp(join(tmpdir(), "evo-orphan-role-"));
     await git(root, ["init", "--quiet"]);

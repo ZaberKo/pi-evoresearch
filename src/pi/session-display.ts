@@ -7,39 +7,35 @@ import {
   type SessionManager,
   type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
-import type { SessionDisplay } from "../protocol/index.js";
+import type { SessionContext, SessionDisplay } from "../protocol/index.js";
 import { sessionBranch } from "./context-entries.js";
 
 const modelEntryType = "evoresearch.session_display";
-const timingEntryType = "evoresearch.response_timing";
 interface ModelDisplay {
   model: string;
   model_name: string;
   contextWindow: number;
 }
-interface ResponseTiming {
-  message_id: string;
-  duration_ms: number;
-}
-const finished = new WeakMap<
+const completed = new WeakMap<
   AgentSession,
-  { message: object; duration_ms: number }[]
+  {
+    message: object;
+    speed: SessionDisplay["response_speed"];
+  }
 >();
 const responses = new WeakMap<
   AgentSession,
   { started: number; tokens: number }
 >();
 
-/** Runtime timing is volatile; only a completed response's duration is archived.
- * Token counts remain in Pi's native assistant usage, never a second copy.
- */
+/** Response speed is live telemetry only; never append it to the native history. */
 export function observeSessionResponse(
   session: AgentSession,
-  manager: SessionManager,
   event: AgentSessionEvent,
   now = performance.now(),
 ): void {
   if (event.type === "message_start" && event.message.role === "assistant") {
+    completed.delete(session);
     responses.set(session, { started: now, tokens: 0 });
   } else if (
     event.type === "message_update" &&
@@ -53,40 +49,25 @@ export function observeSessionResponse(
   ) {
     const response = responses.get(session);
     responses.delete(session);
-    if (!response || now <= response.started) return;
-    const pending = finished.get(session) ?? [];
-    pending.push({
+    completed.delete(session);
+    if (
+      !response ||
+      now <= response.started ||
+      event.message.stopReason === "error" ||
+      event.message.stopReason === "aborted" ||
+      event.message.usage.output <= 0
+    )
+      return;
+    completed.set(session, {
       message: event.message,
-      duration_ms: now - response.started,
+      speed: {
+        tokens_per_second:
+          event.message.usage.output / ((now - response.started) / 1000),
+        estimated: false,
+        streaming: false,
+      },
     });
-    finished.set(session, pending);
-  } else if (event.type === "turn_end") {
-    recordResponseTimings(manager, session);
   }
-}
-
-function recordResponseTimings(
-  manager: SessionManager,
-  session: AgentSession,
-): void {
-  const pending = finished.get(session);
-  if (!pending?.length) return;
-  const branch = manager.getBranch();
-  const remaining = [];
-  for (const response of pending) {
-    const entry = branch.findLast(
-      (item) => item.type === "message" && item.message === response.message,
-    );
-    if (!entry) {
-      remaining.push(response);
-      continue;
-    }
-    manager.appendCustomEntry(timingEntryType, {
-      message_id: entry.id,
-      duration_ms: response.duration_ms,
-    } satisfies ResponseTiming);
-  }
-  finished.set(session, remaining);
 }
 
 /** Persist only model metadata missing from native model_change entries. */
@@ -94,7 +75,6 @@ export function recordSessionDisplay(
   manager: SessionManager,
   session: AgentSession,
 ): void {
-  recordResponseTimings(manager, session);
   const model = session.model;
   if (!model) return;
   const data: ModelDisplay = {
@@ -115,10 +95,10 @@ export function recordSessionDisplay(
 }
 
 /** Read only the selected branch and never count messages after the last API usage. */
-export function recordedSessionDisplay(
+export function recordedSessionContext(
   entries: SessionEntry[],
   leafId?: string | null,
-): SessionDisplay | null {
+): SessionContext | null {
   const branch = sessionBranch(entries, leafId);
   if (!branch.length) return null;
   const projection = buildSessionProjection(branch, branch.at(-1)!.id);
@@ -155,19 +135,6 @@ export function recordedSessionDisplay(
       ? last.message
       : null;
   const tokens = message ? calculateContextTokens(message.usage) : null;
-  const latestResponse = branch
-    .slice(boundary + 1)
-    .findLast(
-      (item) => item.type === "message" && item.message.role === "assistant",
-    );
-  const timing = branch.findLast(
-    (item) =>
-      item.type === "custom" &&
-      item.customType === timingEntryType &&
-      (item.data as ResponseTiming).message_id === last?.id,
-  );
-  const duration =
-    timing?.type === "custom" ? (timing.data as ResponseTiming).duration_ms : 0;
   const window = matched?.contextWindow;
   return {
     model: model ?? matched?.model ?? null,
@@ -181,14 +148,6 @@ export function recordedSessionDisplay(
             percent: tokens === null ? null : (tokens / window) * 100,
           }
         : null,
-    response_speed:
-      message && last?.id === latestResponse?.id && duration > 0
-        ? {
-            tokens_per_second: message.usage.output / (duration / 1000),
-            estimated: false,
-            streaming: false,
-          }
-        : null,
   };
 }
 
@@ -196,7 +155,8 @@ export function sessionDisplay(
   session: AgentSession,
   now = performance.now(),
 ): SessionDisplay {
-  const display = recordedSessionDisplay(session.sessionManager.getBranch());
+  const branch = session.sessionManager.getBranch();
+  const display = recordedSessionContext(branch);
   const model = session.model;
   const window = model?.contextWindow;
   const modelId = model ? `${model.provider}/${model.id}` : null;
@@ -204,6 +164,24 @@ export function sessionDisplay(
     display?.model === modelId ? (display.context_usage?.tokens ?? null) : null;
   const response = responses.get(session);
   const elapsed = response ? (now - response.started) / 1000 : 0;
+  const finished = completed.get(session);
+  // A branch switch, model change, compaction or newer response invalidates the speed.
+  const latest =
+    finished && !response
+      ? branch.findLast(
+          (entry) =>
+            entry.type === "compaction" ||
+            entry.type === "context_edit" ||
+            entry.type === "model_change" ||
+            (entry.type === "message" && entry.message.role === "assistant"),
+        )
+      : undefined;
+  const completedSpeed =
+    display?.model === modelId &&
+    latest?.type === "message" &&
+    latest.message === finished?.message
+      ? finished!.speed
+      : null;
   return {
     model: modelId,
     model_name: model?.name || model?.id || null,
@@ -224,6 +202,6 @@ export function sessionDisplay(
             streaming: true,
           }
         : null
-      : (display?.response_speed ?? null),
+      : completedSpeed,
   };
 }

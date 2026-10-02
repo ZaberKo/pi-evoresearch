@@ -99,6 +99,11 @@ export function panelFixture(
     last_error: null,
   };
   const data: Snapshot = {
+    timing: {
+      recorded_at: research.created_at,
+      stopped_at: null,
+      stop_time_estimated: false,
+    },
     task: researchTask(research),
     research,
     workers: [],

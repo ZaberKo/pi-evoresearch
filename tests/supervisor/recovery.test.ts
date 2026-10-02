@@ -1,33 +1,30 @@
-import { resolve } from "node:path";
-import { experimentRelativePath } from "../../src/worker-paths.js";
-import { researchTask } from "../../src/task/index.js";
-import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
-import {
-  researchSpecFixture,
-  researchSpecDocument,
-} from "../../src/dev/fixture-spec.js";
-import { baselineFixture } from "../support/baseline.js";
-import { afterEach, expect, it, vi } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
-import { execFileSync, spawn } from "node:child_process";
-import { hash } from "../../src/util.js";
-import { processIdentity } from "../../src/process/identity.js";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { Store } from "../../src/store/index.js";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
 import { mergeConfig } from "../../src/config/index.js";
+import {
+  researchFixtureDocuments,
+  researchSpecFixture,
+} from "../../src/dev/fixture-spec.js";
+import { reference } from "../../src/pi/context.js";
+import { processIdentity } from "../../src/process/identity.js";
+import type { Research, SessionRef, Worker } from "../../src/protocol/index.js";
+import type { RunnerOptions } from "../../src/runner/main.js";
+import { request } from "../../src/runner/rpc.js";
+import { Store } from "../../src/store/index.js";
 import {
   Supervisor,
   type Runtime,
   type SupervisorOptions,
 } from "../../src/supervisor/main.js";
-import type { RunnerOptions } from "../../src/runner/main.js";
 import { type Actor } from "../../src/supervisor/service.js";
-import { reference } from "../../src/pi/context.js";
-import { request } from "../../src/runner/rpc.js";
-import type { Research, Worker, SessionRef } from "../../src/protocol/index.js";
+import { researchTask } from "../../src/task/index.js";
+import { experimentRelativePath } from "../../src/worker-paths.js";
+import { baselineFixture } from "../support/baseline.js";
 
 vi.mock("node:child_process", async (original) => {
   const actual = await original<typeof import("node:child_process")>();
@@ -423,7 +420,6 @@ it("rejects a report commit whose code changed after the evaluated candidate was
     execFileSync("git", ["-C", f.worker.worktree_path, ...args], {
       encoding: "utf8",
     }).trim();
-  const reportPath = experimentRelativePath(f.worker) + "/report.md";
   await writeFile(
     join(f.worker.worktree_path, ".gitignore"),
     "/.evoresearch/\n",

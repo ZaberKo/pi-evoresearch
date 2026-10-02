@@ -16,7 +16,6 @@ import {
 import { Link } from "react-router-dom";
 import clsx from "clsx";
 import type { Snapshot } from "@evo/protocol";
-import { isResearchStopped } from "@evo/domain/research";
 import { Button, IconButton, StatusBadge, StatusDot } from "@/components/ui";
 import { useTheme } from "@/theme/theme";
 import type { Page, useDashboardRoute } from "./useDashboardRoute";
@@ -136,7 +135,6 @@ export function Topbar({
   onCommand: (name: "pause" | "resume") => void;
 }) {
   const { research } = snapshot;
-  const stopped = isResearchStopped(research);
   const failed = research.researcher_status === "failed";
   const running = research.status === "running";
   const status = research.status;

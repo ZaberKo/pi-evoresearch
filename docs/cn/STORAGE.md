@@ -118,22 +118,24 @@ SQLite 当前记录与对应事件在同一事务提交。Git 提交、文件写
 
 同一 Git 项目同时只允许一个运行中的 Research，包括暂停状态；所有关联 worktree 通过规范化的 Git 公共目录识别为同一个项目。SQLite 的 `project_owner:<Git 公共目录>` 记录项目持有者，Supervisor 启动事务同时校验和登记所有权，避免并发启动绕过前置检查。停止后保留指针供下次核对，确认原进程停止后才允许接管。一个 Research 同时由一个独立后台 Supervisor 管理，其 PID 和启动身份用于识别实例。前台 Pi 只是客户端：关面板、浏览器、Pi `/reload` 或退出前台 Pi 都不会停止后台研究。
 
-`/evoresearch check` 读取当前目录的 `research.md`，核对该 Git 项目的研究记录，不因此启动 Agent；TUI 提醒已有研究，对未正常收尾的记录显示 warning。`start` 复用这项项目检查；`attach` 连接已停止的研究时也会核对该研究并补齐中断记录，但不执行 baseline 等完整启动检查。进程 ID 和启动身份仍然对应活进程时保持原状；身份无法确认时也不会假定进程已死。对于确认已停止但缺少完整收尾标记的实例，补齐中断记录后再打开只读查看或执行显式加载。
+`/evoresearch check` 读取当前目录的 `research.md`，核对该 Git 项目的研究记录，不因此启动 Agent；TUI 提醒已有研究，对未正常收尾的记录显示 warning。`start` 复用这项项目检查；`attach` 同样核对 Supervisor 的进程身份，确认异常退出后补齐中断记录，即使旧数据库状态仍为 running；它不执行 baseline 等完整启动检查。进程 ID 和启动身份仍然对应活进程时保持原状；身份无法确认时也不会假定进程已死。对于确认已停止但缺少完整收尾标记的实例，补齐中断记录后再打开只读查看或执行显式加载。
 
 状态核对和重新启动都需确认上一实例的角色进程及其 ProcessGuard 已经退出，避免角色先退出、独立的守护进程仍在终止实验时就封存日志或启动新的执行者。即使已有 exit 收尾记录，也会检查已登记的角色和守护进程 PID 与启动身份；尚存活或身份无法确认时，等待超时会明确报错，不直接接管。Linux 和 macOS 的僵尸进程视为已经退出；PID 被其他新进程复用不会当作旧实例仍存活。
 
 Windows 先探测 PID 是否存在，明确已退出时不再启动 PowerShell 查询身份，避免历史角色较多时反复创建查询进程。存在的 PID 仍需比对启动身份，权限或身份无法确认时保持 `unknown`，不据此接管。
 
-Supervisor 启动时创建新的 `supervisor_instance_id` 并保存运行记录。`/evoresearch stop` 请求后台取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态；它只停止已连接的研究，不关闭前台 Pi。完成后保留当前研究的只读查看，允许随后 start。若角色或托管进程未及时结束，stop 返回“仍在停止”的错误，Supervisor 继续收尾并保留项目占用，期间不能启动另一项研究。收尾写入失败明确报错，不宣称日志已完整保存。
+Supervisor 启动时创建新的 `supervisor_instance_id` 并保存运行记录。 若启动握手失败，前台先确认所启动的子进程退出，再调用统一收尾入口；尚未取得实例的失败启动直接记录 stopped 和原始失败说明，不伪造 Supervisor 运行记录。并发启动已推进状态时，不以旧失败覆盖新状态。`/evoresearch stop` 请求后台取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态；它只停止已连接的研究，不关闭前台 Pi。完成后保留当前研究的只读查看，允许随后 start。若角色或托管进程未及时结束，stop 返回“仍在停止”的错误，Supervisor 继续收尾并保留项目占用，期间不能启动另一项研究。收尾写入失败明确报错，不宣称日志已完整保存。
 
-正常收尾逐项登记中断 Worker、Reviewer 和实验，取消旧实例未处理的命令，以及已退出角色所持有的 LLM 请求；仍存活的外部助手所持请求继续保留。最后在同一事务里把研究 status 写为 stopped，并追加实例 exit 记录及退出原因；用户 stop 为 `user_stop`。不另存 closed 字段。前台 Pi 退出不写研究退出记录。如果 Supervisor 消失而没有 exit，下次核对会记录 `unclean_exit` 和发现时间，不猜测是强杀、崩溃还是断电，也不伪造实际退出时间。中途写入失败不追加 exit；后续 check 或 start 可继续补齐。并发核对时，较慢的旧操作不会覆盖已经完成的收尾或新实例状态。
+数据库收尾集中在 `supervisor/recovery.ts`：正常 stop 先取消角色并等待退出、处理最终登记；强杀后则由 check、attach 或 start 调用同一个恢复入口，不重建退出协议。确认旧角色及守护进程退出后，在一个 SQLite 写事务中登记全部未完成任务的中断、取消未处理命令、清理已退出拥有者的 LLM 请求、关闭 runtime、撤销该研究的管理及角色 token、写入 stopped 状态与实例 exit。各实体仍有独立事件，但整次收尾一起提交；任何写入失败都会整体回滚，下一次核对重新执行业务收尾。取证结果与进程清理回执先保存，供重试复用；它们不将任务提前标记为结束。进程探测与 ProcessGuard 清理回执在事务前处理，不在持锁期间等待进程。异步实验结束或进程核对返回后仍需检查当前实例，旧回调不能在封存或新实例接管后改变结果。
+
+用户 stop 的 exit 原因为 `user_stop`；Supervisor 消失且没有 exit 时记录 `unclean_exit` 和发现时间，不猜测是强杀、崩溃还是断电。恢复先读取最后业务 event 与原生会话（含 subagent）的完整记录时间，将最后可信活动作为估算结束时间保存到 supervisor_run.last_activity_at；缺少会话时退回业务 event。取证在旧进程的收尾等待之前完成，避免把恢复期间的取消消息或修复事件算成原运行时长。界面明确标注估算，不冒充实际退出时刻；重复核对不改变已保存的估算。check 和 attach 都调用恢复入口，start 的 checkTask 同样会检查；没有新增周期扫描。并发核对时，较慢的旧操作不会覆盖已完成的收尾或新实例状态。前台 Pi 退出不写研究退出记录。仍存活的外部助手所持 LLM 请求不被提前释放，但停止后的界面不再展示其占用。
 
 - 已完成 Worker、结果、会话和未处理 inbox 保留。
 - 未完成 Worker（包括尚未启动的 assignment）转为 `interrupted`，保留工作区和中断原因，不自动重新执行。
 - 未确认结束的实验保存为 `unknown`，核对进程身份；不能仅凭输出文件推断成功。可能仍存活的实验继续保留不确定状态及相应容量约束。
 - 不恢复实验进程内存、不重放半截工具调用、不自动启动 Researcher。
 
-这里的补记写入 SQLite 的状态、事件和错误详情，不向原生 Pi JSONL 伪造 Assistant 报错或工具返回。会话查看仍以最后成功登记的会话引用和读取边界为准；Supervisor 消失后角色写入 JSONL、但未能登记的尾部内容不会自动扩大这个边界，内存里尚未落盘的流式内容也无法恢复。实验 `execution.log` 则在清理完成后补登现有文件长度，不从残缺输出推断成功。
+这里的补记写入 SQLite 的状态、事件和错误详情，不向原生 Pi JSONL 伪造 Assistant 报错或工具返回。会话查看仍以最后成功登记的会话引用和读取边界为准；Supervisor 消失后角色写入 JSONL、但未能登记的尾部内容不会自动扩大这个边界，内存里尚未落盘的流式内容也无法恢复。实验 `execution.log` 保留在文件系统中，不记录文件长度、不生成日志增长事件，不从残缺输出推断成功。强杀后的展示按最后保存的状态尽力提供已有内容与中断原因，不补造丢失的输出；停止与历史视图清空 LLM 占用、实验等待队列及 TPS 等实时读数。
 
 新的 Pi 通过 `/evoresearch attach` 连接仍在运行的 Supervisor，继续查看和输入；连接已停止记录时仅查看，不启动角色。`/evoresearch start` 在交互界面发现同项目、同一份 `research.md` 的已停止研究时，提供全新开始或加载某项旧研究的选择：
 
@@ -152,13 +154,17 @@ attach 首先在 SQLite 原子占用该研究，运行中和已停止的记录�
 
 每个角色进程保持与 Supervisor 的 IPC 连接，Supervisor 异常消失时角色会收到断开并中止，不把前台客户端断开误认为研究结束。角色与托管 shell/实验通过退出流程和 ProcessGuard 清理。正常停止时继续转发命令已经写入管道的剩余输出，避免退出过程中丢弃日志尾部；输出读取阻塞不会阻止辅助进程收尾。POSIX 使用进程组和守护机制，尽量在角色或管理进程退出后终止关联进程。内核强杀、第三方自行分离的进程仍不能承诺完整清理。
 
-Windows 自动尝试 Job Object：每个角色的独立 ProcessGuard 在接受命令前加入一个启用 `KILL_ON_JOB_CLOSE` 的 Job，作为自身意外退出时的内核兜底。它还为每条命令创建独立 Job，**句柄由外层 Guard 持有**，命令启动助手先加入该 Job，随后才收到启动命令。这样没有“实验已经执行才加入 Job”的窗口。原 shell 退出后，外层 Guard 继续查询 Job，等待被重定向输出的后代结束；取消时调用 `TerminateJobObject`，确认成员数归零后再报告结束，其他命令不受影响。启动助手意外退出也会触发其 Job 的清理。
+Supervisor 也有独立 ProcessGuard，管理它自己执行的 Git/LFS 命令，包括 worktree 创建、提交、检出及证据校验；Git hooks、LFS filters 等命令后代也在该命令的管理范围内。Agent 内框架执行的 Git/LFS 复用该 Agent 自己的 Guard，两者不共享。单独强杀 Supervisor PID 后，其 Guard 通过 IPC 断连清理命令，不依赖同时杀掉 Supervisor 进程组。启动登记 Guard PID 和启动身份，receipt 路径由研究目录及该实例 ID 推导；查询启动身份不可用时记录 null，不阻止 best-effort 启动。停止及异常恢复先等待它退出，再读取 receipt。进程已退出但 receipt 无法确认时记录 unconfirmed，仍可完成收尾并只读查看；重新启动或切换同一 Git 项目的研究前必须确认清理。前台 `check` 等非 runtime 调用仍使用普通本地 Git 进程。
+
+Windows 自动尝试 Job Object：每个 ProcessGuard 在接受命令前加入一个启用 `KILL_ON_JOB_CLOSE` 的 Job，作为自身意外退出时的内核兜底。它还为每条命令创建独立 Job，**句柄由外层 Guard 持有**，命令启动助手先加入该 Job，随后才收到启动命令。这样没有“实验已经执行才加入 Job”的窗口。原 shell 退出后，外层 Guard 继续查询 Job，等待被重定向输出的后代结束；取消时调用 `TerminateJobObject`，确认成员数归零后再报告结束，其他命令不受影响。启动助手意外退出也会触发其 Job 的清理。
 
 Guard 在 Windows 上也采用 detached 启动，避免所属 Agent 被强杀时，被 Node/libuv 的父进程退出清理连带终止，来不及处理 IPC 断连。Supervisor、角色和 Guard 启动使用 `windowsHide`，避免创建可见后台控制台；这不改变 IPC 或退出归属。detached 不代表可以逃离外部宿主不允许脱离的 Job。Job 句柄不传给实验；外层 Guard 死亡时最后一个句柄关闭，由 Windows 终止其 Job 中的成员。等待命令 Job 清空的超时使用单调时钟，不受系统时间回拨影响。
 
 可选原生依赖缺失或 Job 注册失败时记录 warning，仍允许 best-effort 运行，使用 `taskkill /T /F`。清理等待覆盖 taskkill 的 5 秒期限，不提前退出；启动失败、非零退出和超时都会报告错误，即使原 PID 已消失也不把失败改成成功。降级模式不能可靠跟踪已脱离 shell 的后代，成功执行 fallback 不构成 Job 级保证。该机制不覆盖外部服务、WSL 内部进程或未归入 Job 的进程；尚未完成 Windows 真机验证。
 
 Supervisor 会分别记录 Agent 退出和资源清理。每次角色启动在 `logs/<role>-<id>-<nonce>.cleanup.json` 留一份 Guard 清理结果，包括启动标识、Guard PID、是否完成清理检查及错误。Guard 在退出前通过临时文件和 rename 写入；Supervisor 等待 Guard 退出后读取，恢复时也核对启动标识和 PID。文件缺失、损坏、标识不匹配或清理超时均记为 `unconfirmed`，不推断所有后代已退出。结果保存在已有 runtime metadata 中，不新增数据库表，不改写原生会话 JSONL。
+
+Supervisor 的 Guard 使用同样的 receipt 格式，文件为 `logs/supervisor-<research-id>-<instance-id>.cleanup.json`，登记及清理结果保存在该实例已有的 `supervisor_run` metadata 中；不新增 events 或日志内容副本。Windows 沿用同一 Job Object／best-effort 路径及其限制。
 
 单独强杀未完成的 Worker 时，Supervisor 立即记录 `failed`，用 queue inbox 通知 Researcher，并取消这个 Worker 尚在执行的 Reviewer；相关审查记为 `interrupted`。Worker 的失败或完成状态不立即释放并发名额：其自身及 Reviewer 的 Guard 仍在收尾或结果未确认时继续占用，晚到的成功清理结果可以解除占用。Reviewer 单独失败时，等待它的 Worker 收到审查错误；旧 Reviewer 未完成清理前不启动下一轮。Researcher 单独失败不会自动重启，也不会连带停止其他 Worker。
 

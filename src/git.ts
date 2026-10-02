@@ -2,8 +2,7 @@ import {
   experimentRelativePath,
   isResearchRecordPath,
 } from "./worker-paths.js";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { executeCommand } from "./resources/commands.js";
 import {
   readFile,
   realpath,
@@ -16,13 +15,11 @@ import ignore from "ignore";
 import { dirname, join, resolve, relative, sep } from "node:path";
 import type { Worker, TaskSpec } from "./protocol/index.js";
 import { inside, fail } from "./util.js";
-const exec = promisify(execFile);
 export async function git(cwd: string, args: string[]): Promise<string> {
   return (
-    await exec("git", args, {
+    await executeCommand("git", args, {
       cwd,
       maxBuffer: 32 * 1024 * 1024,
-      encoding: "utf8",
     })
   ).stdout;
 }

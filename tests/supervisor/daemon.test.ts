@@ -5,21 +5,41 @@ import { createRequire } from "node:module";
 import { getHostModules } from "../../src/pi/host-modules.js";
 import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { mergeConfig } from "../../src/config/index.js";
 import type { Research } from "../../src/protocol/index.js";
 import { processIdentity } from "../../src/process/identity.js";
 import { type Runtime } from "../../src/supervisor/main.js";
+import { researchOwnerState } from "../../src/supervisor/processes.js";
+import { reconcileStoppedResearch } from "../../src/supervisor/recovery.js";
 import {
-  researchOwnerState,
-  reconcileStoppedResearch,
   supervisorRunKey,
   type SupervisorRun,
-} from "../../src/supervisor/lifecycle.js";
+} from "../../src/supervisor/run-record.js";
 import { supervisorFixture } from "../support/supervisor.js";
 
 afterEach(() => vi.restoreAllMocks());
+
+it("records a child startup failure before ownership instead of leaving the research running", async () => {
+  const { startSupervisor } = await import("../../src/supervisor/detached.js");
+  const f = await supervisorFixture();
+  await rm(join(f.root, ".git"), { recursive: true });
+  await expect(
+    startSupervisor(f.store.path, f.s.research_id),
+  ).rejects.toThrow();
+  expect(f.store.getResearch(f.s.research_id)).toMatchObject({
+    status: "stopped",
+    researcher_status: "stopped",
+    supervisor_pid: null,
+    supervisor_instance_id: null,
+    last_error: { source: "supervisor", operation: "startup" },
+  });
+  expect(f.store.snapshot(f.s.research_id).timing.stopped_at).toEqual(
+    expect.any(Number),
+  );
+  expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(false);
+});
 
 it("detaches Supervisor ownership from Pi and supports authenticated stop and restart", async () => {
   const { startSupervisor } = await import("../../src/supervisor/detached.js");

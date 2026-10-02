@@ -81,6 +81,10 @@ sequenceDiagram
 
 会话如何截取、摘要和保留工具交互见 [CONTEXT.md](CONTEXT.md)。
 
+## 退出与恢复的职责
+
+ProcessGuard 处理进程及其命令后代的终止；`supervisor/processes.ts` 只核对进程身份和清理回执。`supervisor/recovery.ts` 是整轮数据库收尾的唯一入口，正常退出和异常恢复共用原子记录过程。正常 stop 先走角色退出协议，强杀恢复只登记中断，不自动重启旧角色。界面按最后保存的记录提供尽力展示，实时占用和速度不参与历史恢复。
+
 ## Worker 完成后如何通知 Researcher
 
 完成不是“工具返回一个成功 JSON”就结束。程序先登记结果，再保存 Worker 最终会话，最后在同一次状态变更中将 Worker 标为 completed 并写入 `kind=result` 的 inbox 消息。只有这时它才可作为父代。

@@ -1,16 +1,19 @@
 import { Brain, Cpu, Gauge } from "lucide-react";
-import type { SessionDisplay } from "@evo/protocol";
+import type { SessionContext, SessionDisplay } from "@evo/protocol";
 import { tokenCount } from "@evo/ui/session-format";
 
 export function SessionStatus({
   display,
   model,
   compacting = false,
+  responseSpeed,
 }: {
-  display: SessionDisplay | null;
+  display: SessionContext | null;
+  responseSpeed?: SessionDisplay["response_speed"];
   model: string | null;
   compacting?: boolean;
 }) {
+  const speed = responseSpeed;
   const usage = display?.context_usage;
   const percent = usage?.percent;
   const tone =
@@ -58,9 +61,7 @@ export function SessionStatus({
         title="Output tokens per second for this response, including request wait time. Live values are estimated. When idle, shows the latest completed response."
       >
         <Gauge aria-hidden />
-        {display?.response_speed
-          ? `TPS: ${display.response_speed.tokens_per_second.toFixed(1)} tok/s`
-          : "TPS: —"}
+        {speed ? `TPS: ${speed.tokens_per_second.toFixed(1)} tok/s` : "TPS: —"}
       </span>
       {compacting && (
         <span className="session-status-compacting">Compacting…</span>

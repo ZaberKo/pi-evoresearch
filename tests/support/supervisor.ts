@@ -3,6 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { git } from "../../src/git.js";
+import { spawn } from "node:child_process";
+import type { GuardedChild } from "../../src/resources/process-guard.js";
 import { Store } from "../../src/store/index.js";
 import { mergeConfig } from "../../src/config/index.js";
 import {
@@ -106,6 +108,18 @@ export function workerFixture(s: Research, workerId = "mnopqrstuvwx"): Worker {
 }
 
 export async function supervisorFixture(options: SupervisorOptions = {}) {
+  // Lifecycle tests inject a controlled close promise. Give that test double
+  // an actual command transport too, so startup Git follows the production API.
+  if (options.shellGuard && !options.shellGuard.spawn)
+    options.shellGuard.spawn = (command, args, spawnOptions) =>
+      spawn(command, args, {
+        ...spawnOptions,
+        detached: process.platform !== "win32",
+        windowsHide: true,
+        stdio: spawnOptions?.stdio
+          ? [...spawnOptions.stdio]
+          : ["ignore", "pipe", "pipe"],
+      }) as unknown as GuardedChild;
   const root = await mkdtemp(join(tmpdir(), "evo-supervisor-"));
   const cleanups: (() => Promise<void> | void)[] = [
     () => rm(root, { recursive: true, force: true }),

@@ -279,7 +279,13 @@ export interface ResearchUsage {
   incomplete: boolean;
 }
 export interface Snapshot {
-  /** Native session totals; unavailable for fixed-sequence history. */
+  /** Derived from existing event/run records, not a second persisted clock. */
+  timing: {
+    recorded_at: number;
+    stopped_at: number | null;
+    stop_time_estimated: boolean;
+  };
+  /** Native session totals, bounded by event time for fixed-sequence history. */
   usage?: ResearchUsage | null;
   /** Parsed from the frozen documents for consumers; not stored in researches. */
   task: TaskSpec;
@@ -317,14 +323,17 @@ export const TERMINAL_WORKERS: ReadonlySet<WorkerStatus> = new Set([
   "failed",
   "interrupted",
 ]);
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 3;
 
-export interface SessionDisplay {
+export interface SessionDisplay extends SessionContext {
   response_speed: {
     tokens_per_second: number;
     estimated: boolean;
     streaming: boolean;
   } | null;
+}
+/** Model and context facts recoverable from a saved native session branch. */
+export interface SessionContext {
   model: string | null;
   model_name: string | null;
   thinking_level: string | null;
@@ -337,7 +346,7 @@ export interface SessionDisplay {
 export interface SessionLogPage {
   /** Selected session branch at the recorded entry boundary, independent of pagination. */
   model: string | null;
-  display: SessionDisplay | null;
+  display: SessionContext | null;
   entries: unknown[];
   total: number;
   next_before: number | null;

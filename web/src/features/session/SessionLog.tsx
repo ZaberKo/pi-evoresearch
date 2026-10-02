@@ -41,8 +41,21 @@ export function SessionLog({
   const [page, setPage] = useState<
     (SessionLogPage & { frame: number; view: string; target: string }) | null
   >(null);
-  const [before, setBefore] = useState<number | undefined>();
-  const [pinned, setPinned] = useState<number | null>(null);
+  const [pagination, setPagination] = useState<{
+    frame: number;
+    cursor: number;
+    historical: boolean;
+  } | null>(null);
+  // Older pages stay pinned during live updates. Moving the global history
+  // cursor or changing mode releases pagination without changing the view.
+  const movedFromPage =
+    pagination !== null &&
+    (historical !== pagination.historical ||
+      seq < pagination.frame ||
+      (historical && seq !== pagination.frame));
+  const browsing = pagination !== null && !movedFromPage;
+  const frame = browsing ? pagination.frame : seq;
+  const cursor = browsing ? pagination.cursor : undefined;
   const [error, setError] = useState("");
   const [liveStatus, setLiveStatus] = useState<{
     target: string;
@@ -51,7 +64,7 @@ export function SessionLog({
   } | null>(null);
   useEffect(() => {
     setLiveStatus(null);
-    if (!live || pinned !== null) return;
+    if (!live || browsing) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -75,33 +88,20 @@ export function SessionLog({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [target, live, pinned]);
+  }, [target, live, browsing]);
   const current =
-    live && pinned === null && liveStatus?.target === target
-      ? liveStatus
-      : null;
+    live && !browsing && liveStatus?.target === target ? liveStatus : null;
 
   const [loading, setLoading] = useState(false);
   const [reload, setReload] = useState(0);
-  // Browsing older pages freezes the sequence; live refresh must not erase them.
-  const movedFromPage =
-    pinned !== null && (seq < pinned || (historical && seq !== pinned));
-  const frame = pinned === null || movedFromPage ? seq : pinned;
-  const cursor = movedFromPage ? undefined : before;
-  // A newer page stays up only while the older frame loads, so scrubbing
-  // history backwards does not blank the log between requests.
+  // Keep an earlier verified page while loading forward. A rewind must hide
+  // the newer page immediately, including its saved prompt and session details.
   const visiblePage =
-    page &&
-    (page.frame <= frame || loading) &&
-    page.view === view &&
-    page.target === target
+    page && page.frame <= frame && page.view === view && page.target === target
       ? page
       : null;
   useEffect(() => {
-    if (movedFromPage) {
-      setPinned(null);
-      setBefore(undefined);
-    }
+    if (movedFromPage) setPagination(null);
   }, [movedFromPage]);
   useEffect(() => {
     const controller = new AbortController();
@@ -168,13 +168,12 @@ export function SessionLog({
   useLayoutEffect(() => {
     const el = logRef.current;
     if (!el) return;
-    if (fromBottom.current < 32 && pinned === null)
-      el.scrollTop = el.scrollHeight;
+    if (fromBottom.current < 32 && !browsing) el.scrollTop = el.scrollHeight;
     // Earlier pages are prepended, so keep the reader's position relative to the end.
-    else if (pinned !== null)
+    else if (browsing)
       el.scrollTop = el.scrollHeight - el.clientHeight - fromBottom.current;
     measure();
-  }, [visiblePage?.entries, pendingCount, pinned, loading]);
+  }, [visiblePage?.entries, pendingCount, browsing, loading]);
   useEffect(() => {
     const el = logRef.current;
     if (!el) return;
@@ -187,8 +186,7 @@ export function SessionLog({
   const reset = (next: "history" | "context") => {
     fromBottom.current = 0;
     setView(next);
-    setBefore(undefined);
-    setPinned(null);
+    setPagination(null);
     setPage(null);
     setReload((n) => n + 1);
   };
@@ -238,6 +236,7 @@ export function SessionLog({
             display={current?.display ?? visiblePage?.display ?? null}
             model={visiblePage?.model ?? null}
             compacting={current?.compacting}
+            responseSpeed={current?.display.response_speed}
           />
         </div>
       )}
@@ -266,7 +265,7 @@ export function SessionLog({
           )}
         </p>
       </div>
-      {pinned !== null && (
+      {browsing && (
         <div className="session-history-notice">
           <Clock3 aria-hidden />
           <span>
@@ -295,8 +294,11 @@ export function SessionLog({
                 icon={ArrowUp}
                 disabled={loading}
                 onClick={() => {
-                  setPinned(frame);
-                  setBefore(visiblePage.next_before!);
+                  setPagination({
+                    frame,
+                    cursor: visiblePage.next_before!,
+                    historical,
+                  });
                 }}
               >
                 {loading ? "Loading…" : "Show earlier"}
@@ -335,7 +337,7 @@ export function SessionLog({
               />
             )}
         </div>
-        {showJump && pinned === null && (
+        {showJump && !browsing && (
           <Button
             size="sm"
             className="session-jump"

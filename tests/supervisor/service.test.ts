@@ -1,11 +1,7 @@
-import { resolve } from "node:path";
 import { experimentRelativePath } from "../../src/worker-paths.js";
 import { researchTask } from "../../src/task/index.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
-import {
-  researchSpecFixture,
-  researchSpecDocument,
-} from "../../src/dev/fixture-spec.js";
+import { researchSpecFixture } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
 import { readMetrics } from "../../src/evaluation/metrics.js";
 import { afterEach, describe, it, expect } from "vitest";
@@ -16,14 +12,15 @@ import {
   writeFile,
   readFile,
   readdir,
-  symlink,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../../src/store/index.js";
 import { mergeConfig } from "../../src/config/index.js";
-import type { Research, Worker } from "../../src/protocol/index.js";
-import { hash } from "../../src/util.js";
+import type { Research } from "../../src/protocol/index.js";
+import { deferred } from "../support/supervisor.js";
+import { finishResearchRun } from "../../src/supervisor/recovery.js";
+import { supervisorRunKey } from "../../src/supervisor/run-record.js";
 const roots: string[] = [];
 const stores: Store[] = [];
 async function directory() {
@@ -88,39 +85,6 @@ function research(
     }),
   };
 }
-function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
-  return {
-    worker_id: workerId,
-    research_id: s.research_id,
-    parent_worker_id: null,
-    parent_commit: s.baseline.commit,
-    status: "queued",
-    description: "Explore the assigned research direction",
-    assignment: {
-      file_path: resolve(
-        resolve(join(s.directory, "worktrees", workerId), "evo-" + workerId),
-        "assignment.md",
-      ),
-      content: "# Proposal",
-    },
-    worktree_path: join(s.directory, "worktrees", workerId),
-    branch: "evo-" + workerId,
-    experiment_path: resolve(
-      join(s.directory, "worktrees", workerId),
-      "evo-" + workerId,
-    ),
-    created_at: Date.now(),
-    finished_at: null,
-
-    final_commit: null,
-    candidate_commit: null,
-    report: null,
-    result: null,
-    session: null,
-    researcher_session_snapshot: null,
-    last_error: null,
-  };
-}
 function database(root: string) {
   const store = new Store(join(root, "state.sqlite"));
   stores.push(store);
@@ -128,12 +92,7 @@ function database(root: string) {
 }
 
 import { execFileSync } from "node:child_process";
-import {
-  createWorktree,
-  validateCandidate,
-  safePath,
-  head,
-} from "../../src/git.js";
+import { createWorktree, head } from "../../src/git.js";
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
 async function repository() {
@@ -150,21 +109,6 @@ async function repository() {
   git(repo, "commit", "--quiet", "-m", "seed");
   return { root, repo, commit: git(repo, "rev-parse", "HEAD") };
 }
-async function preparedWorker() {
-  const { root, repo, commit } = await repository();
-  const s = research(repo, "abcdefghijkl", commit),
-    w = worker(s);
-  await createWorktree(researchTask(s), w);
-  await mkdir(join(w.worktree_path, experimentRelativePath(w)));
-  await writeFile(
-    join(w.worktree_path, experimentRelativePath(w), "assignment.md"),
-    w.assignment.content,
-  );
-  git(w.worktree_path, "add", experimentRelativePath(w) + "/assignment.md");
-  git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
-  return { root, repo, s, w };
-}
-
 import { ResearchService, type Actor } from "../../src/supervisor/service.js";
 it.each([null, "user", "budget"] as const)(
   "keeps stopped research read-only with pause reason %s",
@@ -1218,6 +1162,172 @@ describe("research lifecycle", () => {
     );
     expect(finished.result.status).toBe("failed");
     expect(finished.result.metrics).toBeNull();
+  });
+  it("retains the original execution error when process termination cannot be verified", async () => {
+    const f = await serviceFixture();
+    await passReview(f);
+    const { result: e } = await f.service.beginEvaluation(
+      f.w.worker_id,
+      "node src/model.js",
+      "run-1",
+    );
+    f.service.evaluationProcess(e.evaluation_id, 999999999, "fixture");
+    const service = new ResearchService(
+      f.db,
+      f.s.research_id,
+      async () => "unknown",
+    );
+    const unresolved = await service.finishEvaluation(
+      e.evaluation_id,
+      null,
+      "Execution log write failed",
+      "finish-1",
+    );
+    expect(unresolved.result.status).toBe("unknown");
+    expect(unresolved.result.error).toBe(
+      "Execution log write failed\nCannot confirm execution process exit; execution remains unresolved",
+    );
+    const repeated = await service.finishEvaluation(
+      e.evaluation_id,
+      null,
+      null,
+      "finish-2",
+    );
+    expect(repeated.result.error).toBe(unresolved.result.error);
+    await service.reconcileExecutions();
+    expect(f.db.evaluation(f.s.research_id, e.evaluation_id).error).toBe(
+      unresolved.result.error,
+    );
+  });
+  it.each([
+    { state: "exited", exitCode: 0, error: null },
+    { state: "exited", exitCode: 1, error: "Late provider callback" },
+    { state: "unknown", exitCode: null, error: "Late provider callback" },
+  ] as const)(
+    "rejects a delayed $state execution outcome (exit $exitCode) after shutdown without changing closed history",
+    async ({ state, exitCode, error }) => {
+      const f = await serviceFixture();
+      await passReview(f);
+      const { result: evaluation } = await f.service.beginEvaluation(
+        f.w.worker_id,
+        "node src/model.js",
+        "run-1",
+      );
+      f.service.evaluationProcess(
+        evaluation.evaluation_id,
+        999999999,
+        "fixture",
+      );
+      if (exitCode === 0) {
+        await mkdir(evaluation.output_directory, { recursive: true });
+        await writeFile(
+          join(evaluation.output_directory, "metrics.json"),
+          '{"primary":{"loss":0},"auxiliary":{}}',
+        );
+      }
+      f.db.mutate(f.s.research_id, "owner_fixture", (m) => {
+        m.research.supervisor_instance_id = "original";
+      });
+      f.db.setMetadata(supervisorRunKey(f.s.research_id, "original"), {
+        started_at: new Date().toISOString(),
+      });
+      const entered = deferred<void>();
+      const release = deferred<typeof state>();
+      const service = new ResearchService(f.db, f.s.research_id, async () => {
+        entered.resolve();
+        return release.promise;
+      });
+      const finishing = service.finishEvaluation(
+        evaluation.evaluation_id,
+        exitCode,
+        error,
+        "delayed-finish",
+      );
+      await entered.promise;
+      await finishResearchRun(f.db, f.s.research_id, "original", "user_stop");
+      const closed = f.db.snapshot(f.s.research_id);
+      expect(closed.evaluations[0]?.status).toBe("unknown");
+      expect(closed.evaluations[0]?.finished_at).toBeNull();
+      release.resolve(state);
+      await expect(finishing).rejects.toThrow("stopped and is read-only");
+      expect(f.db.snapshot(f.s.research_id)).toEqual(closed);
+      expect(
+        f.db.replay(f.s.research_id, "evaluation_finished", "delayed-finish"),
+      ).toBeUndefined();
+    },
+  );
+  it("rejects an old instance's delayed execution outcome after an explicit reload", async () => {
+    const f = await serviceFixture();
+    await passReview(f);
+    const { result: evaluation } = await f.service.beginEvaluation(
+      f.w.worker_id,
+      "node src/model.js",
+      "run-1",
+    );
+    f.service.evaluationProcess(evaluation.evaluation_id, 999999999, "fixture");
+    f.db.mutate(f.s.research_id, "owner_fixture", (m) => {
+      m.research.supervisor_instance_id = "original";
+    });
+    f.db.setMetadata(supervisorRunKey(f.s.research_id, "original"), {
+      started_at: new Date().toISOString(),
+    });
+    const entered = deferred<void>();
+    const release = deferred<"exited">();
+    const service = new ResearchService(f.db, f.s.research_id, async () => {
+      entered.resolve();
+      return release.promise;
+    });
+    const finishing = service.finishEvaluation(
+      evaluation.evaluation_id,
+      1,
+      "Old callback",
+      "delayed-finish",
+    );
+    await entered.promise;
+    await finishResearchRun(f.db, f.s.research_id, "original", "user_stop");
+    f.db.mutate(f.s.research_id, "reload_fixture", (m) => {
+      m.research.status = "running";
+      m.research.supervisor_instance_id = "replacement";
+      m.research.researcher_status = "starting";
+    });
+    const reloaded = f.db.snapshot(f.s.research_id);
+    release.resolve("exited");
+    await expect(finishing).rejects.toThrow("Research instance changed");
+    expect(f.db.snapshot(f.s.research_id)).toEqual(reloaded);
+  });
+  it("preserves execution diagnostics while reconciling an exited process", async () => {
+    const f = await serviceFixture();
+    await passReview(f);
+    const { result: e } = await f.service.beginEvaluation(
+      f.w.worker_id,
+      "node src/model.js",
+      "run-1",
+    );
+    f.service.evaluationProcess(e.evaluation_id, 999999999, "fixture");
+    f.db.mutate(f.s.research_id, "execution_error", (m) => {
+      const current = f.db.evaluation(f.s.research_id, e.evaluation_id);
+      f.db.saveEvaluation(m, {
+        ...current,
+        error: "Command relay disconnected",
+      });
+    });
+    const service = new ResearchService(
+      f.db,
+      f.s.research_id,
+      async () => "exited",
+    );
+    await service.reconcileExecutions();
+    const reconciled = f.db.evaluation(f.s.research_id, e.evaluation_id);
+    expect(reconciled.status).toBe("unknown");
+    expect(reconciled.error).toBe(
+      "Command relay disconnected\nExecution process has exited; verify durable outcome evidence before accepting a result",
+    );
+    const seq = f.db.getResearch(f.s.research_id).state_version;
+    await service.reconcileExecutions();
+    expect(f.db.evaluation(f.s.research_id, e.evaluation_id)).toEqual(
+      reconciled,
+    );
+    expect(f.db.getResearch(f.s.research_id).state_version).toBe(seq);
   });
   it("pauses admission immediately on the wall deadline while retaining accepted Workers", async () => {
     const f = await serviceFixture();

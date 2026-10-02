@@ -1,34 +1,30 @@
-import { resolve } from "node:path";
-import { experimentRelativePath } from "../../src/worker-paths.js";
-import { researchTask, researchDocuments } from "../../src/task/index.js";
-import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import {
-  researchSpecFixture,
-  researchSpecDocument,
-} from "../../src/dev/fixture-spec.js";
-import { startServer } from "../../src/server/index.js";
-import { baselineFixture } from "../support/baseline.js";
-import { readMetrics } from "../../src/evaluation/metrics.js";
-import { afterEach, describe, it, expect, vi } from "vitest";
-import {
-  mkdtemp,
   mkdir,
-  rm,
-  writeFile,
+  mkdtemp,
   readFile,
+  rm,
   symlink,
+  writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Store } from "../../src/store/index.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   attachmentKey,
   claimAttachment,
   releaseAttachment,
 } from "../../src/attachment.js";
 import { mergeConfig } from "../../src/config/index.js";
-import type { Research, Worker } from "../../src/protocol/index.js";
-import { hash } from "../../src/util.js";
+import {
+  researchFixtureDocuments,
+  researchSpecFixture,
+} from "../../src/dev/fixture-spec.js";
+import type { Research } from "../../src/protocol/index.js";
+import { startServer } from "../../src/server/index.js";
+import { Store } from "../../src/store/index.js";
+import { researchDocuments, researchTask } from "../../src/task/index.js";
+import { experimentRelativePath } from "../../src/worker-paths.js";
+import { baselineFixture } from "../support/baseline.js";
 const roots: string[] = [];
 const stores: Store[] = [];
 const servers: Awaited<ReturnType<typeof startServer>>[] = [];
@@ -95,39 +91,6 @@ function research(
     }),
   };
 }
-function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
-  return {
-    worker_id: workerId,
-    research_id: s.research_id,
-    parent_worker_id: null,
-    parent_commit: s.baseline.commit,
-    status: "queued",
-    description: "Explore the assigned research direction",
-    assignment: {
-      file_path: resolve(
-        resolve(join(s.directory, "worktrees", workerId), "evo-" + workerId),
-        "assignment.md",
-      ),
-      content: "# Proposal",
-    },
-    worktree_path: join(s.directory, "worktrees", workerId),
-    branch: "evo-" + workerId,
-    experiment_path: resolve(
-      join(s.directory, "worktrees", workerId),
-      "evo-" + workerId,
-    ),
-    created_at: Date.now(),
-    finished_at: null,
-
-    final_commit: null,
-    candidate_commit: null,
-    report: null,
-    result: null,
-    session: null,
-    researcher_session_snapshot: null,
-    last_error: null,
-  };
-}
 function database(root: string) {
   const store = new Store(join(root, "agent", "evoresearch", "state.sqlite"));
   stores.push(store);
@@ -135,12 +98,7 @@ function database(root: string) {
 }
 
 import { execFileSync } from "node:child_process";
-import {
-  createWorktree,
-  validateCandidate,
-  safePath,
-  head,
-} from "../../src/git.js";
+import { createWorktree } from "../../src/git.js";
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
 async function repository() {
@@ -156,20 +114,6 @@ async function repository() {
   git(repo, "add", ".");
   git(repo, "commit", "--quiet", "-m", "seed");
   return { root, repo, commit: git(repo, "rev-parse", "HEAD") };
-}
-async function preparedWorker() {
-  const { root, repo, commit } = await repository();
-  const s = research(repo, "abcdefghijkl", commit),
-    w = worker(s);
-  await createWorktree(researchTask(s), w);
-  await mkdir(join(w.worktree_path, experimentRelativePath(w)));
-  await writeFile(
-    join(w.worktree_path, experimentRelativePath(w), "assignment.md"),
-    w.assignment.content,
-  );
-  git(w.worktree_path, "add", experimentRelativePath(w) + "/assignment.md");
-  git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
-  return { root, repo, s, w };
 }
 
 import { ResearchService, type Actor } from "../../src/supervisor/service.js";
@@ -208,59 +152,13 @@ async function serviceFixture(maxProposals: number | null = null) {
   service.updateWorker(w.worker_id, { status: "running" });
   return { root, repo, db, s, service, actor, w, source, assignment };
 }
-async function passReview(
-  f: Awaited<ReturnType<typeof serviceFixture>>,
-  key = "review-1",
-) {
-  f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
-  const candidate = await f.service.candidate(f.w.worker_id);
-  return acceptReview(
-    f,
-    f.w.worker_id,
-    {
-      candidate_commit: candidate.commit,
-
-      decision: "approved",
-
-      feedback: "Faithful",
-      session: null,
-    },
-    key,
-  );
-}
-async function successfulExecution(
-  f: Awaited<ReturnType<typeof serviceFixture>>,
-) {
-  await passReview(f);
-  const result = await f.service.beginEvaluation(
-    f.w.worker_id,
-    "node src/model.js",
-    "run-1",
-  );
-  const e = result.result;
-  f.service.evaluationProcess(
-    e.evaluation_id,
-    999999999,
-    "test-exited-process",
-  );
-  await mkdir(e.output_directory, { recursive: true });
-  await writeFile(
-    join(e.output_directory, "metrics.json"),
-    JSON.stringify({
-      primary: { loss: 0 },
-      auxiliary: { observation: ["stable", true] },
-    }),
-  );
-  await f.service.finishEvaluation(e.evaluation_id, 0, null, "finish-1");
-  return e;
-}
 
 import {
-  resumeResearch,
-  reserveResearchDirectory,
-  stopResearch,
   attachResearch,
   loadResearch,
+  reserveResearchDirectory,
+  resumeResearch,
+  stopResearch,
 } from "../../src/client.js";
 import { parseTaskText } from "../../src/task/index.js";
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -505,18 +403,3 @@ it("resumes changed limits with a repository alias without requiring a clean pre
   ).resolves.toMatchObject({ commit_seq: expect.any(Number) });
   expect(f.db.getResearch(f.s.research_id).limits.max_proposals).toBe(5);
 });
-
-async function acceptReview(
-  f: Awaited<ReturnType<typeof serviceFixture>>,
-  workerId: string,
-  result: Parameters<ResearchService["acceptReview"]>[1],
-  requestId: string,
-) {
-  f.service.startReview(
-    workerId,
-    { commit: result.candidate_commit },
-    requestId,
-    "reviewer-" + requestId,
-  );
-  return f.service.acceptReview(workerId, result, requestId, requestId);
-}

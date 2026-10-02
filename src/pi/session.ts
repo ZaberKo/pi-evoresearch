@@ -30,6 +30,8 @@ import { researchInputGuard } from "./ui.js";
 import { SessionInput } from "./session-input.js";
 import { reviewerInitialMessage, xmlText } from "../roles/prompts.js";
 import { join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { errorMessage } from "../util.js";
 import {
   createAgentSessionFromServices,
   type ResourceLoader,
@@ -81,6 +83,11 @@ export interface ResearchSessionOptions {
   /** Volatile background from the owning Supervisor; never extracted from JSONL. */
   reviewerContext?: ReviewerBackground;
   onReviewerContext?: (context: ReviewerBackground) => void;
+  /** Preserve a failed attempt without replacing its last usable context. */
+  onInitializationFailure?: (
+    manager: SessionManager,
+    error: unknown,
+  ) => void | Promise<void>;
   customTools?: ToolDefinition[];
   providerGate?: (provider: Provider) => Provider;
   factsPrompt?: FactsSource;
@@ -499,6 +506,7 @@ export async function createResearchSession(
         },
       };
     } catch (error) {
+      const diagnostics: string[] = [];
       try {
         if (initialized) {
           try {
@@ -512,12 +520,50 @@ export async function createResearchSession(
             initialized.session.dispose();
           }
         }
-      } catch {
-        // Keep the initialization failure as the actionable error.
+      } catch (cleanupError) {
+        diagnostics.push("Session cleanup: " + errorMessage(cleanupError));
       } finally {
-        disposeSubagentModules?.();
-        await childBridge?.dispose();
+        try {
+          disposeSubagentModules?.();
+        } catch (cleanupError) {
+          diagnostics.push("Subagent cleanup: " + errorMessage(cleanupError));
+        }
+        try {
+          await childBridge?.dispose();
+        } catch (cleanupError) {
+          diagnostics.push(
+            "Helper bridge cleanup: " + errorMessage(cleanupError),
+          );
+        }
       }
+      if (options.onInitializationFailure) {
+        try {
+          // Pi keeps setup-only entries in memory. The accepted task input
+          // creates its native file and flushes any already billed summary usage.
+          // An inherited/resumed file already has a conversation; do not repeat it.
+          const file = manager.getSessionFile();
+          if (!file || !existsSync(file))
+            manager.appendMessage({
+              role: "user",
+              content: options.initialPrompt,
+              timestamp: Date.now(),
+            });
+          manager.appendCustomEntry("evoresearch.initialization_error", {
+            message: errorMessage(error),
+            timestamp: Date.now(),
+          });
+          await options.onInitializationFailure(manager, error);
+        } catch (recordingError) {
+          diagnostics.push(
+            "Failed to preserve the initialization attempt: " +
+              errorMessage(recordingError),
+          );
+        }
+      }
+      if (diagnostics.length)
+        throw new Error(errorMessage(error) + "\n\n" + diagnostics.join("\n"), {
+          cause: error,
+        });
       throw error;
     }
   });

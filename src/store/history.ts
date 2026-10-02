@@ -51,7 +51,7 @@ export class HistoryState {
     this.seq = event.seq;
   }
 
-  snapshot(seq: number): Snapshot {
+  snapshot(seq: number): Omit<Snapshot, "timing"> {
     if (!this.research || this.seq !== seq) fail("History unavailable");
     this.research.state_version = seq;
     return {

@@ -162,7 +162,7 @@ Researcher 调用 `stop_worker({worker_id, reason})` 取消单个 Worker，reaso
 
 返回记录包含 `worker_id`、`status`、`branch`、`worktree_path`、`experiment_path`、`final_commit`、`report_path`、`result_path` 和 `result`；abandoned 的后两项为 null。
 
-工具成功后保存其结果，当前工具批次结束后不再请求模型；runner 保存最终会话，再登记 completed/abandoned 并通知 Researcher。保存失败时不登记成功，Worker 根据错误修复后重试。报告写入或提交后失败可能留下文件或提交，不自动回滚 Git。
+工具成功后保存其结果，当前工具批次结束后不再请求模型；runner 保存最终会话，再登记 completed/abandoned 并通知 Researcher。工具内校验或写入失败会返回错误，Worker 可修复后重试；工具已经成功、但 runner 的最终会话保存或关闭登记失败时，不登记成功，而是记录失败并通知 Researcher，不自动重新执行 Worker。报告写入或提交后失败可能留下文件或提交，不自动回滚 Git。
 
 如果 Worker 在没有待完成任务时直接结束对话、没有记录完成或主动放弃，记为 failed。通知说明它未正常交付，并附最后回复；Researcher 无需了解 Worker 内部工具调用细节。
 
@@ -261,6 +261,7 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 - 四个文件/目录字段均是绝对路径；report 未登记时为 null。Markdown 正文不塞入这个 JSON。
 - `result` 只对 completed Worker 返回，其余为 null；`latest_run` 独立描述最近一次登记运行，可能失败，也不一定在 selected_runs 中。
 - `last_error` 带 source、operation、occurred_at、message，可能描述已经修复的问题，当前状态以 status 为准。
+- Researcher 请求取消后，还返回可选的 `cancellation`，包含 `reason` 和 `requested_at`；取消原因独立于运行错误。
 
 不返回内部会话、凭据、完整 runs/reviews 或历史游标。列表查询只读数据库；此详情查询另外读一次 Git HEAD。Dashboard 的历史页面使用专门的 snapshot、artifact 和 session 接口，不能拿此当前详情当作历史版本。
 

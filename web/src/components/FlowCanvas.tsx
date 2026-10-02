@@ -73,8 +73,9 @@ export function activateFocusedNode(
   onActivate: (id: string) => void,
 ) {
   const target =
-    event.target instanceof Element
-      ? event.target.closest<HTMLElement>(".react-flow__node")
+    event.target instanceof HTMLElement &&
+    event.target.classList.contains("react-flow__node")
+      ? event.target
       : null;
   if (target && (event.key === "Enter" || event.key === " ")) {
     event.preventDefault();

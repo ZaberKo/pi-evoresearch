@@ -2,8 +2,9 @@ import { open } from "node:fs/promises";
 import type { Store } from "../store/index.js";
 import { experimentRelativePath } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
-import { git, readAt } from "../git.js";
+import { readAt } from "../git.js";
 import { fail } from "../util.js";
+import { isResearchStopped } from "../domain/research.js";
 
 async function readLogTail(path: string, limit = 1024 * 1024): Promise<string> {
   const file = await open(path, "r");
@@ -58,17 +59,6 @@ export async function readArtifact(
       experimentRelativePath(worker) +
         (options.kind === "result" ? "/result.json" : "/report.md"),
     );
-  } else if (options.kind === "diff") {
-    const commit = worker.final_commit ?? worker.candidate_commit;
-    if (!commit) fail("No committed candidate at this point", "not_found");
-    text = await git(researchTask(snapshot.research).repo, [
-      "diff",
-      "--no-ext-diff",
-      "--no-textconv",
-      worker.parent_commit,
-      commit,
-      "--",
-    ]);
   } else if (options.kind === "log") {
     const visible = snapshot.evaluations.filter(
       (item) => item.worker_id === options.workerId,
@@ -81,7 +71,8 @@ export async function readArtifact(
       fail("No matching execution for this Worker at this point", "not_found");
     if (
       options.seq !== undefined &&
-      !["succeeded", "failed"].includes(evaluation.status)
+      !["succeeded", "failed"].includes(evaluation.status) &&
+      !(evaluation.status === "unknown" && isResearchStopped(snapshot.research))
     )
       fail(
         "Log output was not saved for this historical point. View the completed run or return to Live.",
@@ -95,5 +86,5 @@ export async function readArtifact(
       throw error;
     }
   } else fail("Unknown artifact kind");
-  return text.slice(0, 1024 * 1024);
+  return text;
 }

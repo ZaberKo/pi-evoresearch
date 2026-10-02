@@ -37,7 +37,7 @@ it("reserves terminal Worker capacity until both Worker and Reviewer cleanup are
 
 it("recovery requires a matching cleanup receipt and can accept a late receipt", async () => {
   const { reconcileRoleCleanup } = await import(
-    "../../src/supervisor/lifecycle.js"
+    "../../src/supervisor/processes.js"
   );
   const { writeGuardReport, roleGuardReport } = await import(
     "../../src/resources/guard-report.js"
@@ -108,7 +108,7 @@ it("keeps the Supervisor running when a Researcher retry is blocked on cleanup",
 
 it("records missing startup ownership as unconfirmed only after the role exits", async () => {
   const { reconcileRoleCleanup } = await import(
-    "../../src/supervisor/lifecycle.js"
+    "../../src/supervisor/processes.js"
   );
   const { processIdentity } = await import("../../src/process/identity.js");
   const f = await supervisorFixture();

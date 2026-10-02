@@ -1,6 +1,6 @@
 import type { Store, Mutation } from "../store/index.js";
 import { fail, id } from "../util.js";
-import { supervisorRunKey, type SupervisorRun } from "./lifecycle.js";
+import { supervisorRunKey, type SupervisorRun } from "./run-record.js";
 import {
   researcherContextKey,
   type ResearcherContext,
@@ -47,8 +47,11 @@ export function prepareResearchReload(
       }));
     const notice = [
       "The user explicitly loaded this stopped research into a new Researcher session.\nPreviously completed results and research limits remain in effect. No interrupted\nWorker, Reviewer, tool call, or experiment has been restarted automatically.",
-      `Previous runtime exit: ${run?.exit?.reason ?? "no completed shutdown record"}.\nRecorded or detected at: ${run?.exit?.recorded_at ?? "unknown"}.`,
-      ...(!run?.exit || run.exit.reason === "unclean_exit"
+      research.supervisor_instance_id === null
+        ? `The previous research did not finish startup.\n${research.last_error?.message ?? "No Agent session was started."}`
+        : `Previous runtime exit: ${run?.exit?.reason ?? "no completed shutdown record"}.\nRecorded or detected at: ${run?.exit?.recorded_at ?? "unknown"}.`,
+      ...(research.supervisor_instance_id !== null &&
+      (!run?.exit || run.exit.reason === "unclean_exit")
         ? [
             "The previous Supervisor process disappeared without completing shutdown. Its exact exit\ncause and time are unknown. The old conversation may describe work as running;\nthe reconciled SQLite state below supersedes those statements. Do not infer a\nsuccessful experiment from partial output or replay unfinished tool calls.",
           ]

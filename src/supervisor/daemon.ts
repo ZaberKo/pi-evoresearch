@@ -1,6 +1,7 @@
 import { Store } from "../store/index.js";
 import { Supervisor } from "./main.js";
 import { prepareResearchReload } from "./reload.js";
+import { finishUnstartedResearch } from "./recovery.js";
 
 export interface SupervisorLaunch {
   dbPath: string;
@@ -18,6 +19,7 @@ export async function runChild(payload: unknown): Promise<void> {
   )
     throw new Error("Invalid Supervisor launch");
   const store = new Store(options.dbPath);
+  const version = store.getResearch(options.researchId).state_version;
   const supervisor = new Supervisor(store, options.researchId, {
     prepare: options.reload
       ? (mutation) => prepareResearchReload(store, options.researchId, mutation)
@@ -34,6 +36,16 @@ export async function runChild(payload: unknown): Promise<void> {
   process.on("SIGINT", shutdown);
   try {
     await supervisor.run();
+  } catch (error) {
+    // run() has already drained its temporary guard. Persist an unclaimed
+    // startup failure even when the launching Pi disconnected before readiness.
+    finishUnstartedResearch(
+      store,
+      options.researchId,
+      version,
+      error instanceof Error ? error.message : String(error),
+    );
+    throw error;
   } finally {
     process.removeListener("SIGTERM", shutdown);
     process.removeListener("SIGINT", shutdown);

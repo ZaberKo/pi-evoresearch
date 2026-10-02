@@ -13,7 +13,7 @@ export type UsageSession = Pick<
 
 export const usageScopeType = "evoresearch.usage_scope";
 export const helperSessionType = "evoresearch.helper_session";
-const helperToolUsageType = "evoresearch.helper_tool_usage";
+export const helperToolUsageType = "evoresearch.helper_tool_usage";
 
 /** Pi folds nested tool usage into the outer result without per-call usage.
  * Retain the exact helper aggregate to subtract when counting helper files.

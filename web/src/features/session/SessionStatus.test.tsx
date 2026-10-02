@@ -16,7 +16,11 @@ it("distinguishes live estimated speed from API-backed context and completed spe
     },
   };
   const html = renderToStaticMarkup(
-    <SessionStatus display={display} model={null} />,
+    <SessionStatus
+      display={display}
+      model={null}
+      responseSpeed={display.response_speed}
+    />,
   );
   expect(html).not.toContain("session-status-state");
   expect(html).not.toContain("≈");
@@ -29,18 +33,19 @@ it("distinguishes live estimated speed from API-backed context and completed spe
     streaming: false,
   };
   expect(
-    renderToStaticMarkup(<SessionStatus display={display} model={null} />),
+    renderToStaticMarkup(
+      <SessionStatus
+        display={display}
+        model={null}
+        responseSpeed={display.response_speed}
+      />,
+    ),
   ).toContain("TPS: 50.0 tok/s");
 });
-it("does not render display metadata or response timings as conversation messages", () => {
+it("does not render model metadata as conversation messages", () => {
   expect(
     conversationItems([
       { type: "custom", customType: "evoresearch.session_display", data: {} },
-      {
-        type: "custom",
-        customType: "evoresearch.response_timing",
-        data: { duration_ms: 2000 },
-      },
     ]),
   ).toEqual([]);
 });

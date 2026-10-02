@@ -3,6 +3,10 @@ import { join, resolve } from "node:path";
 import { spawnRuntimeProcess } from "../process/spawn.js";
 import { Store } from "../store/index.js";
 import type { SupervisorLaunch } from "./daemon.js";
+import {
+  finishUnstartedResearch,
+  reconcileStoppedResearch,
+} from "./recovery.js";
 
 /** Launch independently from the current Pi. Ownership is claimed atomically
  * by Supervisor.run(), so concurrent starts cannot claim the same Git project.
@@ -13,69 +17,107 @@ export async function startSupervisor(
   reload = false,
 ): Promise<void> {
   const store = new Store(dbPath);
-  let directory: string;
+  let version: number | undefined;
+  let launchEnded = true;
   try {
-    directory = store.getResearch(researchId).directory;
-  } finally {
-    store.close();
-  }
-  await mkdir(directory, { recursive: true });
-  const logPath = join(directory, "supervisor.log");
-  const log = await open(logPath, "a", 0o600);
-  try {
-    const { child, start } = spawnRuntimeProcess("supervisor", {
-      detached: true,
-      logFd: log.fd,
-      cwd: directory,
-    });
+    const research = store.getResearch(researchId);
+    version = research.state_version;
+    const directory = research.directory;
+    await mkdir(directory, { recursive: true });
+    const logPath = join(directory, "supervisor.log");
+    const log = await open(logPath, "a", 0o600);
     try {
-      await new Promise<void>((accept, reject) => {
-        const timeout = setTimeout(() => {
-          finish(new Error(`Supervisor startup timed out. Inspect ${logPath}`));
-        }, 60_000);
-        function finish(error?: Error) {
-          clearTimeout(timeout);
-          child.removeListener("message", onMessage);
-          child.removeListener("exit", onExit);
-          child.removeListener("error", onError);
-          if (error) reject(error);
-          else accept();
-        }
-        function onMessage(message: { type?: string; error?: string }) {
-          if (message.type === "supervisor_ready") finish();
-          else if (message.type === "bootstrap_error")
+      const { child, start } = spawnRuntimeProcess("supervisor", {
+        detached: true,
+        logFd: log.fd,
+        cwd: directory,
+      });
+      launchEnded = false;
+      try {
+        await new Promise<void>((accept, reject) => {
+          const timeout = setTimeout(() => {
+            finish(
+              new Error(`Supervisor startup timed out. Inspect ${logPath}`),
+            );
+          }, 60_000);
+          function finish(error?: Error) {
+            clearTimeout(timeout);
+            child.removeListener("message", onMessage);
+            child.removeListener("exit", onExit);
+            child.removeListener("error", onError);
+            if (error) reject(error);
+            else accept();
+          }
+          function onMessage(message: { type?: string; error?: string }) {
+            if (message.type === "supervisor_ready") finish();
+            else if (message.type === "bootstrap_error")
+              finish(
+                new Error(
+                  message.error ?? `Supervisor failed. Inspect ${logPath}`,
+                ),
+              );
+          }
+          const onExit = (code: number | null) =>
             finish(
               new Error(
-                message.error ?? `Supervisor failed. Inspect ${logPath}`,
+                `Supervisor exited during startup (${code}). Inspect ${logPath}`,
               ),
             );
+          const onError = (error: Error) => finish(error);
+          child.on("message", onMessage);
+          child.once("exit", onExit);
+          child.once("error", onError);
+          start({
+            dbPath: resolve(dbPath),
+            researchId,
+            reload,
+          } satisfies SupervisorLaunch);
+        });
+      } catch (error) {
+        // Confirm this launch exited before repairing its records. Receiving a
+        // bootstrap_error alone does not prove all of its code has stopped.
+        if (child.pid && child.exitCode === null && child.signalCode === null) {
+          await new Promise<void>((accept, reject) => {
+            const timeout = setTimeout(() => {
+              child.removeListener("exit", exited);
+              reject(
+                new Error("Failed Supervisor startup is still shutting down", {
+                  cause: error,
+                }),
+              );
+            }, 12_000);
+            const force = setTimeout(() => child.kill("SIGKILL"), 5000);
+            function exited() {
+              clearTimeout(timeout);
+              clearTimeout(force);
+              accept();
+            }
+            child.once("exit", exited);
+            child.kill("SIGTERM");
+          });
         }
-        const onExit = (code: number | null) =>
-          finish(
-            new Error(
-              `Supervisor exited during startup (${code}). Inspect ${logPath}`,
-            ),
-          );
-        const onError = (error: Error) => finish(error);
-        child.on("message", onMessage);
-        child.once("exit", onExit);
-        child.once("error", onError);
-        start({
-          dbPath: resolve(dbPath),
-          researchId,
-          reload,
-        } satisfies SupervisorLaunch);
-      });
-    } catch (error) {
-      child.kill("SIGTERM");
-      throw error;
+        launchEnded = true;
+        throw error;
+      } finally {
+        // No writable session, stream or IPC channel ties the daemon to the UI.
+        child.on("error", () => {});
+        if (child.connected) child.disconnect();
+        child.unref();
+      }
     } finally {
-      // No writable session, stream or IPC channel ties the daemon to the UI.
-      child.on("error", () => {});
-      if (child.connected) child.disconnect();
-      child.unref();
+      await log.close();
     }
+  } catch (error) {
+    if (launchEnded && version !== undefined)
+      finishUnstartedResearch(
+        store,
+        researchId,
+        version,
+        error instanceof Error ? error.message : String(error),
+      );
+    await reconcileStoppedResearch(store, researchId);
+    throw error;
   } finally {
-    await log.close();
+    store.close();
   }
 }

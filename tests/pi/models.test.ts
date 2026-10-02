@@ -1,22 +1,19 @@
-import { afterEach, expect, it } from "vitest";
-import { createServer } from "node:http";
 import { once } from "node:events";
 import {
-  mkdtempSync,
   mkdirSync,
-  writeFileSync,
-  rmSync,
+  mkdtempSync,
   readFileSync,
+  rmSync,
+  writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Type } from "typebox";
+import { afterEach, expect, it } from "vitest";
 import { mergeConfig } from "../../src/config/index.js";
-import {
-  createResearchSession,
-  type ResearchSession,
-} from "../support/research-session.js";
 import type { Role, RoleConfig } from "../../src/protocol/index.js";
+import { createResearchSession } from "../support/research-session.js";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {

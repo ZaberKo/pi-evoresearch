@@ -9,7 +9,12 @@ import {
 import { sessionLog, type Connection } from "../client.js";
 import { isResearchStopped } from "../domain/research.js";
 import { modelContextEntries } from "../pi/context-entries.js";
-import type { SessionDisplay, Snapshot } from "../protocol/index.js";
+import type {
+  SessionContext,
+  SessionDisplay,
+  Snapshot,
+} from "../protocol/index.js";
+import { TERMINAL_WORKERS } from "../protocol/index.js";
 import type { Hint } from "./chrome.js";
 import {
   ConversationView,
@@ -47,7 +52,9 @@ export class ConversationPane {
   private sessionPath = "";
   private systemPrompt: string | null = null;
   private recordedEntries: NativeEntry[] = [];
-  private recordedDisplay: SessionDisplay | null = null;
+  private recordedDisplay:
+    | (SessionContext & Partial<Pick<SessionDisplay, "response_speed">>)
+    | null = null;
   private recordedModel: string | null = null;
   private conversationTarget: string | null = null;
   private live = false;
@@ -137,6 +144,15 @@ export class ConversationPane {
     this.connect(null);
   }
 
+  /** Stop transient updates without discarding the visible session. */
+  disconnect() {
+    this.remote?.dispose();
+    this.remote = undefined;
+    if (this.live) this.logKey = "";
+    this.live = false;
+    this.liveCompacting = false;
+  }
+
   private connect(target: string | null) {
     if (target !== this.conversationTarget) {
       this.remote?.dispose();
@@ -162,12 +178,18 @@ export class ConversationPane {
           this.data?.research.directory ?? process.cwd(),
         );
     }
-    if (!target || this.deps.readOnly()) {
-      this.remote?.dispose();
-      this.remote = undefined;
+    const worker = this.data?.workers.find((w) => w.worker_id === target);
+    const review = this.data?.reviews.find(
+      (r) => "review:" + r.review_id === target,
+    );
+    if (
+      !target ||
+      this.deps.readOnly() ||
+      (worker && TERMINAL_WORKERS.has(worker.status)) ||
+      (review && review.status !== "running")
+    ) {
       // Preserve the visible conversation until its persisted page arrives.
-      if (this.live) this.logKey = "";
-      this.live = false;
+      this.disconnect();
       return;
     }
     if (this.remote) return;
@@ -177,6 +199,7 @@ export class ConversationPane {
       (page) => this.receiveLive(page),
       (error) => {
         this.liveError = error instanceof Error ? error.message : String(error);
+        this.disconnect();
         this.deps.repaint();
       },
     );
@@ -186,6 +209,7 @@ export class ConversationPane {
     if (this.disposed) return;
     this.liveError = "";
     if (!page.live) {
+      this.liveCompacting = false;
       if (this.live) {
         this.logKey = "";
         this.live = false;
@@ -416,7 +440,8 @@ export class ConversationPane {
 
   /** The breadcrumb for Worker and Reviewer sessions; the Researcher's comes from its input. */
   label(): string {
-    if (this.role === "worker") return "Worker " + this.workerId + " · read only";
+    if (this.role === "worker")
+      return "Worker " + this.workerId + " · read only";
     if (this.role === "reviewer")
       return (
         (this.reviewChoices()[this.reviewIndex]?.label ?? "Reviewer") +
@@ -452,10 +477,12 @@ export class ConversationPane {
           ? "stopped"
           : (data?.research.researcher_status ?? "starting")
         : this.role === "worker"
-          ? (data?.workers.find((w) => w.worker_id === this.workerId)
-              ?.status ?? "unknown")
+          ? (data?.workers.find((w) => w.worker_id === this.workerId)?.status ??
+            "unknown")
           : ((
-              data?.reviews.find((r) => "review:" + r.review_id === this.target) ??
+              data?.reviews.find(
+                (r) => "review:" + r.review_id === this.target,
+              ) ??
               data?.reviews.filter((r) => r.worker_id === this.workerId).at(-1)
             )?.status ?? "unknown");
     return sessionStatusLines({
@@ -465,10 +492,11 @@ export class ConversationPane {
       status,
       mode,
       following: this.transcript.scroll.isFollowingEnd,
-      live: this.live,
+      live: this.live && !this.deps.readOnly(),
       isCompacting: this.liveCompacting,
       recordedModel: this.recordedModel,
       recordedDisplay: this.recordedDisplay,
+      responseSpeed: this.recordedDisplay?.response_speed,
     });
   }
 

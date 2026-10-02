@@ -1,40 +1,30 @@
-import { normalizeContext } from "@earendil-works/pi-ai";
-import { resolve } from "node:path";
-import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
-import {
-  researchSpecFixture,
-  researchSpecDocument,
-} from "../../src/dev/fixture-spec.js";
-import { baselineFixture } from "../support/baseline.js";
-import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   createAssistantMessageEventStream,
-  fauxProvider,
   fauxAssistantMessage,
-  type Provider,
-  type Model,
+  fauxProvider,
+  normalizeContext,
   type Api,
+  type Model,
+  type Provider,
 } from "@earendil-works/pi-ai";
-import { LLMScheduler } from "../../src/llm/index.js";
-import { sleep } from "../../src/util.js";
-import { processIdentity } from "../../src/process/identity.js";
-import * as processState from "../../src/process/state.js";
-import { linuxProcessStat } from "../support/process.js";
 import * as fsPromises from "node:fs/promises";
-import {
-  mkdtemp,
-  mkdir,
-  rm,
-  writeFile,
-  readFile,
-  symlink,
-} from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Store } from "../../src/store/index.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergeConfig } from "../../src/config/index.js";
-import type { Research, Worker } from "../../src/protocol/index.js";
-import { hash } from "../../src/util.js";
+import {
+  researchFixtureDocuments,
+  researchSpecFixture,
+} from "../../src/dev/fixture-spec.js";
+import { LLMScheduler } from "../../src/llm/index.js";
+import { processIdentity } from "../../src/process/identity.js";
+import * as processState from "../../src/process/state.js";
+import type { Research } from "../../src/protocol/index.js";
+import { Store } from "../../src/store/index.js";
+import { sleep } from "../../src/util.js";
+import { baselineFixture } from "../support/baseline.js";
+import { linuxProcessStat } from "../support/process.js";
 const roots: string[] = [];
 vi.mock("node:fs/promises", async (load) => {
   const actual = await load<typeof import("node:fs/promises")>();
@@ -104,39 +94,6 @@ function research(
     }),
   };
 }
-function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
-  return {
-    worker_id: workerId,
-    research_id: s.research_id,
-    parent_worker_id: null,
-    parent_commit: s.baseline.commit,
-    status: "queued",
-    description: "Explore the assigned research direction",
-    assignment: {
-      file_path: resolve(
-        resolve(join(s.directory, "worktrees", workerId), "evo-" + workerId),
-        "assignment.md",
-      ),
-      content: "# Proposal",
-    },
-    worktree_path: join(s.directory, "worktrees", workerId),
-    branch: "evo-" + workerId,
-    experiment_path: resolve(
-      join(s.directory, "worktrees", workerId),
-      "evo-" + workerId,
-    ),
-    created_at: Date.now(),
-    finished_at: null,
-
-    final_commit: null,
-    candidate_commit: null,
-    report: null,
-    result: null,
-    session: null,
-    researcher_session_snapshot: null,
-    last_error: null,
-  };
-}
 function database(root: string) {
   const store = new Store(join(root, "state.sqlite"));
   stores.push(store);
@@ -158,8 +115,8 @@ function controlled(name = "controlled") {
   });
   const calls: { finish: () => void; signal: AbortSignal | undefined }[] = [];
   const stream = (
-    model: Model<Api>,
-    context: Parameters<Provider["streamSimple"]>[1],
+    _model: Model<Api>,
+    _context: Parameters<Provider["streamSimple"]>[1],
     options?: Parameters<Provider["streamSimple"]>[2],
   ) => {
     const result = createAssistantMessageEventStream();

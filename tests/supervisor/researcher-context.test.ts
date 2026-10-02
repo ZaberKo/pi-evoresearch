@@ -1,15 +1,14 @@
-import { resolve } from "node:path";
-import { researchTask } from "../../src/task/index.js";
-import { afterEach, expect, it, vi } from "vitest";
 import { mkdir } from "node:fs/promises";
+import { afterEach, expect, it, vi } from "vitest";
 import { processIdentity } from "../../src/process/identity.js";
-import { type Runtime } from "../../src/supervisor/main.js";
 import type { RunnerOptions } from "../../src/runner/main.js";
+import { type Runtime } from "../../src/supervisor/main.js";
 import {
   researcherContextKey,
   type ResearcherContext,
 } from "../../src/supervisor/researcher-context.js";
-import { supervisorFixture, deferred } from "../support/supervisor.js";
+import { researchTask } from "../../src/task/index.js";
+import { deferred, supervisorFixture } from "../support/supervisor.js";
 
 afterEach(() => vi.restoreAllMocks());
 

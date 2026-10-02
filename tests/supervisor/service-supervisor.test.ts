@@ -2,12 +2,8 @@ import { resolve } from "node:path";
 import { experimentRelativePath } from "../../src/worker-paths.js";
 import { researchTask } from "../../src/task/index.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
-import {
-  researchSpecFixture,
-  researchSpecDocument,
-} from "../../src/dev/fixture-spec.js";
+import { researchSpecFixture } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
-import { readMetrics } from "../../src/evaluation/metrics.js";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   CURRENT_SESSION_VERSION,
@@ -20,14 +16,12 @@ import {
   rm,
   writeFile,
   readFile,
-  symlink,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../../src/store/index.js";
 import { mergeConfig } from "../../src/config/index.js";
 import type { Research, Worker } from "../../src/protocol/index.js";
-import { hash } from "../../src/util.js";
 import { readSessionLog } from "../../src/server/session-log.js";
 import { reference } from "../../src/pi/context.js";
 import { request } from "../../src/runner/rpc.js";
@@ -136,12 +130,7 @@ function database(root: string) {
 }
 
 import { execFileSync } from "node:child_process";
-import {
-  createWorktree,
-  validateCandidate,
-  safePath,
-  head,
-} from "../../src/git.js";
+import { createWorktree } from "../../src/git.js";
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
 async function repository() {
@@ -158,21 +147,6 @@ async function repository() {
   git(repo, "commit", "--quiet", "-m", "seed");
   return { root, repo, commit: git(repo, "rev-parse", "HEAD") };
 }
-async function preparedWorker() {
-  const { root, repo, commit } = await repository();
-  const s = research(repo, "abcdefghijkl", commit),
-    w = worker(s);
-  await createWorktree(researchTask(s), w);
-  await mkdir(join(w.worktree_path, experimentRelativePath(w)));
-  await writeFile(
-    join(w.worktree_path, experimentRelativePath(w), "assignment.md"),
-    w.assignment.content,
-  );
-  git(w.worktree_path, "add", experimentRelativePath(w) + "/assignment.md");
-  git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
-  return { root, repo, s, w };
-}
-
 import { ResearchService, type Actor } from "../../src/supervisor/service.js";
 async function serviceFixture(maxProposals: number | null = null) {
   const { root, repo, commit } = await repository();
@@ -516,7 +490,6 @@ describe("Supervisor runner recovery and authorization", () => {
     const f = await serviceFixture(),
       actor = await bindWorker(f),
       supervisor = new Supervisor(f.db, f.s.research_id);
-    f.db.mutate(f.s.research_id, "requirements", (m) => {});
     await passReview(f);
     const args = {
       actor,
@@ -575,9 +548,9 @@ describe("Supervisor runner recovery and authorization", () => {
     expect(f.db.evaluations(f.s.research_id)).toEqual([]);
   });
   it("preserves an interrupted Researcher without automatically rebuilding it or counting a refresh", async () => {
-    const f = await serviceFixture(),
-      workerActor = await bindWorker(f),
-      supervisor = new Supervisor(f.db, f.s.research_id);
+    const f = await serviceFixture();
+    await bindWorker(f);
+    const supervisor = new Supervisor(f.db, f.s.research_id);
     const source = {
       file_path: "/native/unfinished.jsonl",
       session_id: "old",

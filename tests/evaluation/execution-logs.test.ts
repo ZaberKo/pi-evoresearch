@@ -1,20 +1,17 @@
-import { resolve } from "node:path";
-import { experimentRelativePath } from "../../src/worker-paths.js";
-import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
-import {
-  researchSpecFixture,
-  researchSpecDocument,
-} from "../../src/dev/fixture-spec.js";
-import { baselineFixture } from "../support/baseline.js";
-import { readArtifact } from "../../src/server/artifacts.js";
-import { afterEach, describe, it, expect, vi } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Store } from "../../src/store/index.js";
+import { join, resolve } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import { mergeConfig } from "../../src/config/index.js";
+import {
+  researchFixtureDocuments,
+  researchSpecFixture,
+} from "../../src/dev/fixture-spec.js";
 import type { Research, Worker } from "../../src/protocol/index.js";
-import { hash } from "../../src/util.js";
+import { readArtifact } from "../../src/server/artifacts.js";
+import { Store } from "../../src/store/index.js";
+import { experimentRelativePath } from "../../src/worker-paths.js";
+import { baselineFixture } from "../support/baseline.js";
 const roots: string[] = [];
 const stores: Store[] = [];
 async function directory() {

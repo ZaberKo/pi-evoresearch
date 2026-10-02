@@ -1,4 +1,5 @@
 import type { ReviewerBackground } from "../pi/context.js";
+import { withCommandGuard } from "../resources/commands.js";
 import {
   researcherContextKey,
   type ResearcherContext,
@@ -86,7 +87,9 @@ export function runRole(options: RunnerOptions): Promise<void> {
     );
   const scope =
     "role:" + options.researchId + ":" + options.role + ":" + options.nonce;
-  return withRuntimeScope(scope, () => runRoleInScope(options, scope));
+  return withRuntimeScope(scope, () =>
+    withCommandGuard(options.shellGuard, () => runRoleInScope(options, scope)),
+  );
 }
 async function runRoleInScope(
   options: RunnerOptions,
@@ -318,7 +321,7 @@ async function runRoleWithStore(
       role === "researcher"
         ? research.researcher_session
         : role === "worker"
-          ? worker!.session
+          ? null
           : (() => {
               const round = store
                 .reviews(research.research_id, worker!.worker_id)
@@ -334,12 +337,6 @@ async function runRoleWithStore(
                   )?.session ?? null
               );
             })();
-    // A recorded complete result can be closed after recovery without re-running the experiment.
-    if (role === "worker" && worker!.final_commit && worker!.report) {
-      completionRecorded = true;
-      closing = true;
-      firstTurnDone = true;
-    }
     const initialContext =
       role === "researcher"
         ? store.metadata<ResearcherContext>(
@@ -367,6 +364,19 @@ async function runRoleWithStore(
         role === "reviewer" ? worker!.researcher_session_snapshot : undefined,
       reviewerContext: options.reviewerContext,
       onReviewerContext: options.onReviewerContext,
+      onInitializationFailure: async (manager) => {
+        const ref = await durableSessionReference(manager);
+        if (!ref)
+          throw new Error(
+            "The failed initialization session was not persisted.",
+          );
+        await rpc(
+          "session",
+          { session: ref, initialization_failed: true },
+          id(),
+          AbortSignal.timeout(1500),
+        );
+      },
       // The owning role receives its queries explicitly. Helper discovery may
       // load the framework extension, but parent tools must not depend on it.
       customTools: [...queries, ...tools],
@@ -431,7 +441,7 @@ async function runRoleWithStore(
       session: persisted ? handle.sessionRef() : null,
     });
     unsubscribe = handle.session.subscribe((event) => {
-      observeSessionResponse(handle!.session, handle!.manager, event);
+      observeSessionResponse(handle!.session, event);
       if (
         [
           "message_start",
@@ -559,7 +569,7 @@ async function runRoleWithStore(
           // Human input uses native Pi command/template/input-hook dispatch.
           // Pause gates new Worker admission, not Researcher conversations.
           if (message.kind === "user") {
-            // Pi writes a new session only after its first assistant response.
+            // Pi persists a new session at its first user or assistant message.
             // Keep early user input queued until that native file exists.
             if (!(await durableSessionReference(handle.manager))) continue;
             handle.manager.appendCustomEntry("evoresearch.input_delivery", {

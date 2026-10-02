@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Store } from "../../src/store/index.js";
-import { researchOwnerState } from "../../src/supervisor/lifecycle.js";
+import { researchOwnerState } from "../../src/supervisor/processes.js";
 import { sleep } from "../../src/util.js";
 import { processIdentity } from "../../src/process/identity.js";
 import { subagentsPackagePath } from "../support/research-session.js";

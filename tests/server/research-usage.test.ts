@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,11 +21,12 @@ function manager() {
   });
   return manager;
 }
-afterEach(() =>
+afterEach(() => {
+  vi.useRealTimers();
   directories
     .splice(0)
-    .forEach((path) => rmSync(path, { recursive: true, force: true })),
-);
+    .forEach((path) => rmSync(path, { recursive: true, force: true }));
+});
 function usage(input = 10, output = 2, cacheRead = 20, cacheWrite = 5) {
   return {
     input,
@@ -155,3 +156,60 @@ it.each(["{damaged}\n", '{"type":"usage"'])(
     ).toMatchObject({ total_tokens: 37, incomplete: true });
   },
 );
+
+it("bounds refresh, fork, helper and summary usage by native record time without leaking future usage", async () => {
+  const start = Date.now();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(start);
+  const parent = manager();
+  reply(parent);
+  vi.setSystemTime(start + 1000);
+  const helper = manager();
+  reply(helper, usage(1, 2, 0, 0));
+  parent.appendCustomEntry(helperSessionType, {
+    file_path: helper.getSessionFile(),
+  });
+  vi.setSystemTime(start + 2000);
+  parent.appendUsage("summary", "faux", "test", usage(2, 3, 0, 0));
+  parent.appendCompaction(
+    "Native summary",
+    null,
+    100,
+    undefined,
+    false,
+    usage(3, 4, 0, 0),
+  );
+  parent.appendCustomEntry("evoresearch.helper_tool_usage", {
+    tool_call_id: "helper",
+    usage: usage(1, 2, 0, 0),
+  });
+  parent.appendMessage({
+    role: "toolResult",
+    toolCallId: "helper",
+    toolName: "subagent",
+    content: [],
+    isError: false,
+    timestamp: Date.now(),
+    usage: usage(1, 2, 0, 0),
+  });
+  vi.setSystemTime(start + 3000);
+  const child = SessionManager.open(parent.getSessionFile()!);
+  child.createBranchedSession(child.getLeafId()!);
+  child.appendCustomEntry(usageScopeType, { session_id: child.getSessionId() });
+  reply(child, usage(5, 6, 0, 0));
+  reply(helper, usage(7, 8, 0, 0));
+  const reader = new ResearchUsageReader();
+  const paths = [parent.getSessionFile()!, child.getSessionFile()!];
+  expect((await reader.read(paths)).total_tokens).toBe(78);
+  expect(await reader.read(paths, [], start - 1)).toMatchObject({
+    total_tokens: 0,
+    incomplete: false,
+  });
+  expect((await reader.read(paths, [], start)).total_tokens).toBe(37);
+  expect((await reader.read(paths, [], start + 1000)).total_tokens).toBe(40);
+  expect((await reader.read(paths, [], start + 2000)).total_tokens).toBe(52);
+  expect(
+    (await new ResearchUsageReader().read(paths, [], start + 2000))
+      .total_tokens,
+  ).toBe(52);
+});

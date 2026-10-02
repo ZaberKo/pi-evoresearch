@@ -3,7 +3,11 @@ import { gitOutputPath } from "../git.js";
 import { researchTask } from "../task/index.js";
 import { fail } from "../util.js";
 import type { Store } from "../store/index.js";
-import { researchOwnerState, reconcileStoppedResearch } from "./lifecycle.js";
+import {
+  researchOwnerState,
+  requireSupervisorCommandCleanup,
+} from "./processes.js";
+import { reconcileStoppedResearch } from "./recovery.js";
 
 export async function projectIdentity(repo: string): Promise<string> {
   return realpath(
@@ -52,6 +56,7 @@ export async function projectClaim(
       fail(
         "Another research is starting in this Git project; run /evoresearch start again.",
       );
+    if (previous) requireSupervisorCommandCleanup(store, previous);
     store.setMetadata(key, researchId);
   };
 }

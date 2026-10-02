@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Snapshot } from "@evo/protocol";
+import { PROTOCOL_VERSION } from "@evo/protocol";
 import { isResearchStopped } from "@evo/domain/research";
 import {
   api,
@@ -11,9 +12,9 @@ import {
 import { hasSnapshot } from "@/lib/model";
 
 export type Meta = {
-  read_only?: boolean;
+  read_only: boolean;
   research_id: string;
-  supervisor_instance_id: string;
+  supervisor_instance_id: string | null;
   protocol_version: number;
   dashboard: { bind_ip: string; configured_port: number; address: string };
 };
@@ -29,16 +30,17 @@ export function useResearchConnection() {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [historyKey, setHistoryKey] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<Error | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
   const [meta, setMeta] = useState<Meta | null>(null);
+  const [liveStopped, setLiveStopped] = useState(true);
   const liveRef = useRef(true),
     liveSnapshot = useRef<Snapshot | null>(null),
     sending = useRef(false),
     metaRef = useRef<Meta | null>(null),
     seqRef = useRef(0),
+    notifiedSeq = useRef(0),
     mounted = useRef(false),
     knownWorkers = useRef<number | null>(null),
     reloadRef = useRef<() => Promise<void>>(async () => {});
@@ -91,9 +93,14 @@ export function useResearchConnection() {
           )
             throw new Error("Research identity changed; reconnect from Pi.");
           if (cancelled) return;
+          if (next.as_of_seq < notifiedSeq.current) {
+            dirty = true;
+            continue;
+          }
           seqRef.current = next.as_of_seq;
           setLatest(next.as_of_seq);
           liveSnapshot.current = next;
+          setLiveStopped(isResearchStopped(next.research));
           if (liveRef.current) setSnapshot(next);
           const added =
             knownWorkers.current === null
@@ -118,7 +125,7 @@ export function useResearchConnection() {
         if (cancelled) return;
         const meta = await api<Meta>("/api/meta");
         if (cancelled) return;
-        if (meta.protocol_version !== 1)
+        if (meta.protocol_version !== PROTOCOL_VERSION)
           throw new Error("Dashboard and Supervisor protocol versions differ.");
         const expected = new URLSearchParams(location.search).get("research");
         if (expected && expected !== meta.research_id)
@@ -150,6 +157,7 @@ export function useResearchConnection() {
             if (!Number.isSafeInteger(value.seq) || value.seq < 1)
               throw new Error("Invalid research change sequence");
             if (value.seq <= seqRef.current) return;
+            notifiedSeq.current = Math.max(notifiedSeq.current, value.seq);
             void fetchLatest().catch(recover);
           } catch (e) {
             report(e);
@@ -161,19 +169,29 @@ export function useResearchConnection() {
           try {
             const value = JSON.parse(data) as {
               research_id: string;
+              seq: number;
               llm: Snapshot["llm"];
               evaluation_queue: string[];
               usage: Snapshot["usage"];
             };
             if (value.research_id !== meta.research_id)
               throw new Error("Unexpected runtime research");
+            if (!Number.isSafeInteger(value.seq) || value.seq < 1)
+              throw new Error("Invalid runtime sequence");
             const current = liveSnapshot.current;
-            if (current) {
+            if (value.seq > seqRef.current) {
+              notifiedSeq.current = Math.max(notifiedSeq.current, value.seq);
+              void fetchLatest().catch(recover);
+            } else if (current && value.seq === seqRef.current) {
               const next = {
                 ...current,
-                llm: value.llm,
+                llm: isResearchStopped(current.research)
+                  ? { ...value.llm, active: null, queued: null }
+                  : value.llm,
                 usage: value.usage,
-                evaluation_queue: value.evaluation_queue,
+                evaluation_queue: isResearchStopped(current.research)
+                  ? []
+                  : value.evaluation_queue,
               };
               liveSnapshot.current = next;
               if (liveRef.current) setSnapshot(next);
@@ -337,7 +355,6 @@ export function useResearchConnection() {
       if (target === cursor) return;
       liveRef.current = false;
       history.current.wanted = target;
-      if (cursor === null) setHistoryKey((k) => k + 1);
       setHistoryLoading(true);
       setCursor(target);
     },
@@ -359,10 +376,10 @@ export function useResearchConnection() {
     latest,
     cursor,
     historical,
-    historyKey,
     historyLoading,
     historyError,
     connected,
+    liveStopped,
     readonly,
     error: historyError?.message ?? error,
     setError(message: string) {

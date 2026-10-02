@@ -2,7 +2,7 @@ import type { AgentSession, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { badge, statusText, surface } from "./style.js";
 
-import type { SessionDisplay } from "../protocol/index.js";
+import type { SessionContext, SessionDisplay } from "../protocol/index.js";
 import { sessionDisplay } from "../pi/session-display.js";
 import { tokenCount } from "./session-format.js";
 
@@ -18,15 +18,17 @@ export function sessionStatusLines(options: {
   live?: boolean;
   isCompacting?: boolean;
   recordedModel: string | null;
-  recordedDisplay?: SessionDisplay | null;
+  recordedDisplay?: SessionContext | null;
+  responseSpeed?: SessionDisplay["response_speed"];
 }): string[] {
   const { theme, width, role, mode, following, session, recordedModel } =
     options;
   const state =
-    (session?.isCompacting ?? options.isCompacting)
+    (session?.isCompacting ?? (options.live && options.isCompacting))
       ? "compacting"
       : options.status;
-  const display = session ? sessionDisplay(session) : options.recordedDisplay;
+  const liveDisplay = session ? sessionDisplay(session) : undefined;
+  const display = liveDisplay ?? options.recordedDisplay;
   const model = display?.model_name ?? recordedModel ?? "model unavailable";
   const usage = display?.context_usage;
   const context =
@@ -107,7 +109,11 @@ export function sessionStatusLines(options: {
           : `${pendingMessages} queued`,
       )
     : "";
-  const speed = display?.response_speed;
+  const speed = liveDisplay
+    ? liveDisplay.response_speed
+    : options.live
+      ? options.responseSpeed
+      : null;
   const speedLabel = speed
     ? `TPS: ${speed.tokens_per_second.toFixed(1)} tok/s`
     : "TPS: —";

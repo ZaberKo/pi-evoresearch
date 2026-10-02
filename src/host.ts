@@ -159,16 +159,12 @@ export default function evoresearch(pi: ExtensionAPI) {
   if (hasRuntimeBinding()) return;
   createBackgroundExtension().extension(pi);
   let connection: Connection | null = selection.connection;
-  let currentContext: ExtensionCommandContext | undefined;
   let panel: ResearchPanel | undefined;
   const clear = () => {
     panel?.dispose();
     panel = undefined;
-    currentContext?.ui.setWidget("evoresearch", undefined);
-    currentContext?.ui.setStatus("evoresearch", undefined);
-    currentContext = undefined;
   };
-  const attach = async (value: Connection, ctx: ExtensionCommandContext) => {
+  const attach = async (value: Connection) => {
     const previous = connection;
     const sameResearch =
       previous?.research.research_id === value.research.research_id;
@@ -198,11 +194,6 @@ export default function evoresearch(pi: ExtensionAPI) {
     }
     connection = value;
     selection.connection = value;
-    currentContext = ctx;
-    // Clear any widgets left by a previously loaded extension version.
-    ctx.ui.setWidget("evoresearch", undefined);
-    ctx.ui.setStatus("evoresearch", undefined);
-    return true;
   };
   const openPanel = async (ctx: ExtensionCommandContext) => {
     if (!connection) throw new Error("No research selected.");
@@ -325,13 +316,9 @@ export default function evoresearch(pi: ExtensionAPI) {
               if (!choice) return;
               const index = choices.indexOf(choice);
               if (index > 0) {
-                if (
-                  !(await attach(
-                    await loadResearch(previous[index - 1]!.research_id),
-                    ctx,
-                  ))
-                )
-                  return;
+                await attach(
+                  await loadResearch(previous[index - 1]!.research_id),
+                );
                 ctx.ui.notify(
                   "Research loaded with a new Researcher context: " +
                     connection!.research.research_id,
@@ -341,18 +328,14 @@ export default function evoresearch(pi: ExtensionAPI) {
                 return;
               }
             }
-            if (
-              !(await attach(
-                await startResearch(path, {
-                  model: ctx.model
-                    ? ctx.model.provider + "/" + ctx.model.id
-                    : undefined,
-                  thinkingLevel: pi.getThinkingLevel(),
-                }),
-                ctx,
-              ))
-            )
-              return;
+            await attach(
+              await startResearch(path, {
+                model: ctx.model
+                  ? ctx.model.provider + "/" + ctx.model.id
+                  : undefined,
+                thinkingLevel: pi.getThinkingLevel(),
+              }),
+            );
             ctx.ui.notify(
               "Research started: " + connection!.research.research_id,
               "info",
@@ -410,7 +393,7 @@ export default function evoresearch(pi: ExtensionAPI) {
             if (!researchId) return;
           }
           const value = await attachResearch(researchId);
-          await attach(value, ctx);
+          await attach(value);
           ctx.ui.notify(
             "Attached to research: " +
               value.research.research_id +
@@ -425,7 +408,6 @@ export default function evoresearch(pi: ExtensionAPI) {
           throw new Error(
             "No research attached. Use /evoresearch attach [research_id], or /evoresearch start to start a research.",
           );
-        if (!currentContext && !(await attach(connection, ctx))) return;
         if (action === "stop") {
           if (rest.length)
             throw new Error("Use /evoresearch stop without arguments.");
@@ -433,7 +415,7 @@ export default function evoresearch(pi: ExtensionAPI) {
             ctx.ui.notify("This saved research is already stopped.", "info");
             return;
           }
-          await attach(await stopResearch(connection), ctx);
+          await attach(await stopResearch(connection));
           ctx.ui.notify(
             "Research stopped; logs and interruption records saved. Use /evoresearch view or dashboard for read-only inspection.",
             "info",

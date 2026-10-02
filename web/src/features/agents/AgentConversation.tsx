@@ -2,8 +2,15 @@ import { ArrowUpRight, History, MessageSquareText, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { Snapshot } from "@evo/protocol";
 import type { AgentNode } from "@evo/ui/agents";
+import { isResearchStopped } from "@evo/domain/research";
 import { MarkdownDocument } from "@/components/MarkdownDocument";
-import { Badge, Button, IconButton, StatusBadge } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  IconButton,
+  Notice,
+  StatusBadge,
+} from "@/components/ui";
 import { SessionLog } from "@/features/session/SessionLog";
 import { roleIcons } from "./AgentCard";
 import { reviewDecision } from "./delegation";
@@ -43,8 +50,7 @@ export function AgentConversation({
   const reviewer = selected.startsWith("reviewer:") || Boolean(selectedReview);
   const reviews = snapshot.reviews
     .filter((r) => r.worker_id === savedWorker?.worker_id)
-    .slice()
-    .sort((a, b) => b.created_at - a.created_at);
+    .reverse();
   const latestTarget = savedWorker && `reviewer:${savedWorker.worker_id}`;
   const reviewing = savedWorker?.status === "reviewing";
   // The latest round can be interrupted without submitted feedback.
@@ -63,9 +69,14 @@ export function AgentConversation({
         ? `Reviewer · ${review.reviewer_id}`
         : "Reviewer"
       : `Worker · ${savedWorker?.worker_id ?? selected}`;
-  const status = review ? review.status : (chosen?.status ?? "saved");
+  const status = review ? review.status : (chosen?.status ?? "unknown");
   const role = researcher ? "researcher" : reviewer ? "reviewer" : "worker";
   const RoleIcon = roleIcons[role];
+  const error = researcher
+    ? snapshot.research.last_error
+    : reviewer
+      ? null
+      : savedWorker?.last_error;
   return (
     <section
       className="side-drawer agent-context-drawer conversation"
@@ -94,6 +105,7 @@ export function AgentConversation({
       </header>
       <div className="drawer-body">
         <div ref={setPromptHost} className="agent-system-prompt" />
+        {error && <Notice tone="danger">{error.message}</Notice>}
         {reviewer && (
           <section className="review-round-panel" aria-label="Review details">
             <label className="review-session-picker">
@@ -185,12 +197,13 @@ export function AgentConversation({
           </Button>
         )}
         <SessionLog
-          key={`${sessionTarget}:${session?.session_id ?? "pending"}:${historical}`}
+          key={`${sessionTarget}:${session?.session_id ?? "pending"}`}
           target={sessionTarget}
           seq={snapshot.as_of_seq}
           historical={historical}
           live={
-            !readonly &&
+            !historical &&
+            !isResearchStopped(snapshot.research) &&
             (review
               ? review.status === "running"
               : active.some((agent) => agent.target === selected))

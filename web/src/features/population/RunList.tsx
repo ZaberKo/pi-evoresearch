@@ -9,11 +9,13 @@ function RunCard({
   run,
   seq,
   historical,
+  stopped,
   selected,
 }: {
   run: Evaluation;
   seq: number;
   historical: boolean;
+  stopped: boolean;
   selected: boolean;
 }) {
   const [logOpen, setLogOpen] = useState(false);
@@ -62,6 +64,7 @@ function RunCard({
             seq={historical ? seq : undefined}
             refresh={
               !historical &&
+              !stopped &&
               ["starting", "running", "unknown"].includes(run.status)
             }
             evaluationId={run.evaluation_id}
@@ -77,11 +80,13 @@ export function RunList({
   selectedRuns,
   seq,
   historical,
+  stopped,
 }: {
   runs: Evaluation[];
   selectedRuns: number[];
   seq: number;
   historical: boolean;
+  stopped: boolean;
 }) {
   if (!runs.length)
     return <EmptyState compact title="No execution at this point." />;
@@ -95,6 +100,7 @@ export function RunList({
             run={run}
             seq={seq}
             historical={historical}
+            stopped={stopped}
             selected={selectedRuns.includes(run.run_number)}
           />
         ))}

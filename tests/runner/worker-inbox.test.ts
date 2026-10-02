@@ -1,39 +1,33 @@
-import { afterEach, expect, it } from "vitest";
 import {
-  mkdtempSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-  ModelRuntime,
-  SessionManager,
-  initTheme,
-  CustomMessageComponent,
-  UserMessageComponent,
-  AssistantMessageComponent,
-  type ToolDefinition,
-  type ExtensionFactory,
-} from "@earendil-works/pi-coding-agent";
-import {
-  fauxProvider,
   fauxAssistantMessage,
+  fauxProvider,
   fauxToolCall,
   Type,
 } from "@earendil-works/pi-ai";
+import {
+  AssistantMessageComponent,
+  CustomMessageComponent,
+  initTheme,
+  ModelRuntime,
+  SessionManager,
+  UserMessageComponent,
+  type ExtensionFactory,
+  type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
-import { ConversationView } from "../../src/ui/conversation.js";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../../src/config/index.js";
+import type { InboxMessage } from "../../src/protocol/index.js";
+import { durableSessionReference } from "../../src/runner/lifecycle.js";
+import { inboxMessageIds, WorkerInbox } from "../../src/runner/worker-inbox.js";
+import { ConversationView } from "../../src/ui/conversation.js";
 import {
   createResearchSession,
   type ResearchSession,
 } from "../support/research-session.js";
-import type { InboxMessage } from "../../src/protocol/index.js";
-import { inboxMessageIds, WorkerInbox } from "../../src/runner/worker-inbox.js";
-import { durableSessionReference } from "../../src/runner/lifecycle.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -552,7 +546,7 @@ it.each(["error", "aborted"] as const)(
 
 it("does not acknowledge a failed report load or request another model turn", async () => {
   const pending = [result("A")];
-  const { handle, inbox, fake, errors } = await setup({
+  const { handle, fake, errors } = await setup({
     pending,
     render: async () => {
       throw new Error("missing committed report");

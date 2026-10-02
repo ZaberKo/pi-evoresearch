@@ -77,8 +77,13 @@ const connection = {
   address: "http://127.0.0.1:9999",
   token: "test",
 } as client.Connection;
+const dashboardConnection = {
+  ...connection,
+  address: "https://127.0.0.1:10000",
+  token: "dashboard-test",
+};
 beforeEach(() => {
-  vi.mocked(openDashboard).mockResolvedValue(connection);
+  vi.mocked(openDashboard).mockResolvedValue(dashboardConnection);
   vi.mocked(client.attachResearch).mockResolvedValue(connection);
   vi.mocked(client.stopResearch).mockResolvedValue({
     ...connection,
@@ -143,13 +148,8 @@ describe("Pi extension command restrictions", () => {
     await registered.handler("start", ctx);
     await registered.handler("pause", ctx);
     await registered.handler("stop", ctx);
-    expect(ui.setWidget).toHaveBeenCalled();
-    expect(
-      ui.setWidget.mock.calls.every(([, value]) => value === undefined),
-    ).toBe(true);
-    expect(
-      ui.setStatus.mock.calls.every(([, value]) => value === undefined),
-    ).toBe(true);
+    expect(ui.setWidget).not.toHaveBeenCalled();
+    expect(ui.setStatus).not.toHaveBeenCalled();
     expect(client.snapshot).not.toHaveBeenCalled();
     expect(ui.notify).not.toHaveBeenCalledWith(expect.anything(), "error");
   });
@@ -700,7 +700,7 @@ it("attaches by explicit id without a picker and retains the selection after an 
   expect(ctx.ui.notify).toHaveBeenLastCalledWith("Unknown research", "error");
   await registered.handler("dashboard", ctx);
   expect(ctx.ui.notify).toHaveBeenLastCalledWith(
-    client.dashboardUrl(connection),
+    client.dashboardUrl(dashboardConnection),
     "info",
   );
   await registered.handler("attach research extra", ctx);

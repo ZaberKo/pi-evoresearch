@@ -83,14 +83,42 @@ it("keeps model, thinking and context together at normal and compact widths", ()
     context_usage: { tokens: 12000, contextWindow: 1000000, percent: 1.2 },
   };
   for (const width of [60, 80, 120, 180]) {
-    const text = sessionStatusLines({ ...base, width, recordedDisplay }).join(
-      "\n",
-    );
+    const text = sessionStatusLines({
+      ...base,
+      width,
+      recordedDisplay,
+      responseSpeed: recordedDisplay.response_speed,
+      live: true,
+    }).join("\n");
     expect(text).toContain("GLM-5.3");
     expect(text).toContain("think:max");
     if (width >= 60) expect(text).toContain("TPS: 42.3 tok/s");
     expect(text).toContain(width >= 80 ? "12.0k/1.0M" : "1% ctx");
   }
+});
+
+it("clears transient speed and compacting state when showing a saved session", () => {
+  const text = sessionStatusLines({
+    ...base,
+    status: "interrupted",
+    isCompacting: true,
+    recordedDisplay: {
+      model: "saved/model",
+      model_name: "Saved Model",
+      thinking_level: "high",
+      context_usage: { tokens: 12000, contextWindow: 100000, percent: 12 },
+    },
+    responseSpeed: {
+      tokens_per_second: 42,
+      estimated: true,
+      streaming: true,
+    },
+  }).join("\n");
+  expect(text).toContain("Saved Model");
+  expect(text).toContain("12.0k/100.0k");
+  expect(text).toContain("TPS: —");
+  expect(text).toContain("interrupted");
+  expect(text).not.toContain("compacting");
 });
 
 it.each(["dark", "light"])(
