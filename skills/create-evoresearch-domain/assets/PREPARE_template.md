@@ -2,17 +2,23 @@
 
 Write this file as `PREPARE.md` at the root of the domain directory. State the class of problems and the intended outcome in a few sentences; leave repository-specific choices to preparation and mark examples as illustrations. Keep only the sections the domain needs.
 
+## Project adaptation
+
+Which inputs or decisions preparation needs from the repository or user, and where to obtain them. Cover consequential choices such as evaluation conditions or acceptance limits; omit this section when they are already clear elsewhere.
+
 ## Supporting files
 
-One item per linked document, script or template: what it is for, when to read, run or adapt it, and where it ends up (preparation only; copied into the project as fixed or editable code; adapted per project). Scripts state dependencies and a self-check command. Omit when `PREPARE.md` stands alone.
+One item per linked document, script or template: what it is for, when to read, run or adapt it, and where it ends up (preparation only; copied into the project as fixed or editable code; adapted per project). Scripts state dependencies and a self-check command. For files copied or merged into the project, explain how to preserve existing instructions and keep research-time references usable there. Omit when `PREPARE.md` stands alone.
 
 ## Prepare the project for evaluation
 
-How this task class refines the preparation skill's general evaluation interface: what to separate from candidate code, domain measurement methods, output types for the metric schemas, console-output specifics, what to verify. Only what preparation could not infer from the project.
+How this task class refines the preparation skill's evaluation interface: candidate and fixed parts, measurement methods and comparison conditions, output types and useful console milestones. State the evidence each run must preserve and how to read or load it for analysis.
+
+Describe domain-specific checks that establish measurement correctness and show that permitted candidate changes work through the fixed evaluator. Keep these focused on what the general preparation workflow and project code do not already explain.
 
 ## Define objectives and observations
 
-How to pick primary objectives from a project's own measures, their directions, when several are warranted, how requirements such as a limit are judged, and which auxiliary observations help.
+How to pick primary objectives from a project's own measures, their directions and useful auxiliary observations. Separate objectives used for ranking from acceptance limits judged by Agents; exceeding a performance target remains a valid measurement. Explain which statistic a limit applies to and how repeated runs are interpreted under the framework's arithmetic-mean aggregation.
 
 ## Define the modification scope
 
@@ -20,8 +26,8 @@ Permitted changes and fixed boundaries as separate items, with how to locate the
 
 ## Guide proposal development
 
-How the Researcher should develop proposals in this domain: breadth versus depth, the analysis or literature expected first, what a proposal must state, when to refine, compare or drop a direction.
+How the Researcher should develop proposals in this domain: the investigation expected first, what a proposal must state, how to test its hypothesis against recorded evidence, and when to explore, refine or drop a direction. Give research methods rather than predetermined candidate ideas or conclusions. Preparation carries this guidance into the task's proposal strategy.
 
 ## Devices and environment
 
-How experiments find and claim hardware and which environment variables matter. Omit when irrelevant.
+How experiments select and expose hardware, what concurrent Workers must coordinate and which environment settings keep measurements comparable. Explain how preparation determines the actual resources and setup for a fresh worktree; the framework does not reserve devices. Omit when irrelevant.

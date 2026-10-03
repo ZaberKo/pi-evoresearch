@@ -2,9 +2,7 @@
 
 [文档入口](README.md) · [三个角色的调用关系](ARCHITECTURE.md) · [上下文](CONTEXT.md)
 
-本框架复用 Pi 中已安装并启用的 **nicobailon/pi-subagents**，npm 包名为 `pi-subagents`；当前开发依赖为 npm 原版 **0.74.0**，Pi SDK 为 **1.0.0**。Researcher、Worker、Reviewer 由框架直接创建；它们内部的局部调查和实施助手使用上游 `subagent` 工具。两者各自管理生命周期，普通助手不占 proposal 或正式 Worker 名额。
-
-Pi 1.0 删除了 `pi-agent-core/node`，npm 版 pi-subagents 0.74.0 的后台启动器仍要求这个入口，因此后台助手调用会失败。[上游修复](https://github.com/nicobailon/pi-subagents/pull/2634)已合并，尚未发布到 npm。框架不修改或补造第三方入口；当前不能把 npm 组合的后台集成测试视为通过。另在临时目录按上游构建脚本构建官方修复 commit `10694a673cb077b4d3ec6a6cfe68acb6c28b83a5`，用 Pi 1.0 运行的 39 个助手集成测试全部通过，覆盖后台执行、workflow、桥接、通知和关闭；项目锁文件仍使用 npm 版。
+本框架复用 Pi 中已安装并启用的 **nicobailon/pi-subagents**，npm 包名为 `pi-subagents`；当前集成测试使用 npm 原版 **0.75.0**，Pi SDK 为 **1.0.0**。Researcher、Worker、Reviewer 由框架直接创建；它们内部的局部调查和实施助手使用上游 `subagent` 工具。两者各自管理生命周期，普通助手不占 proposal 或正式 Worker 名额。
 
 同一个已安装包在各角色独立进程中加载，插件模块变量、缓存和关闭清理互不影响。Pi SDK 解析到启动方已安装的同一套模块文件，但内存分别属于各进程。框架不复制或改写上游包文件，也不改变上游工具、通知和前后台助手的运行策略。
 
@@ -85,7 +83,7 @@ Pi 加载已安装插件的公开扩展入口后，上游注册 `subagent` 工�
 
 Researcher、Reviewer 的助手桥接可注册 `list_completed_workers`、`get_worker`、`get_result_frontier`；助手定义还需要允许相应工具才能调用。`research-explorer` 显式列出三者。Worker 及其助手没有这三个查询，只处理自身任务和允许的本地材料。查询工具已有说明与 Schema，不再额外把它们的说明注入通用助手提示词。
 
-前台助手是所属角色进程内的新 Pi 会话；后台助手由上游独立 runner 进程运行。这是 pi-subagents 自己的设计，本框架只把 Researcher、Worker、Reviewer 三类正式角色分到不同进程，不强制把角色内部每个助手再拆进程。前台不会自动加载父会话的全部扩展，后台默认按上游发现规则加载，Agent 也可以明确指定扩展列表。本框架通过公开 `required-child-extensions` 接口传递必需的研究桥接，所以 `extensions: []` 不能跳过所属角色的权限和请求调度。无需通过修改全局 cwd 或进程环境变量来临时选择角色。
+前台助手是所属角色进程内的新 Pi 会话；后台助手由上游独立 runner 进程运行。这是 pi-subagents 自己的设计，本框架只把 Researcher、Worker、Reviewer 三类正式角色分到不同进程，不强制把角色内部每个助手再拆进程。前台不会自动加载父会话的全部扩展，后台默认按上游发现规则加载，Agent 也可以明确指定扩展列表。本框架通过公开 `required-child-extensions` 接口传递必需的研究桥接，所以 `extensions: []` 不能跳过所属角色的权限和请求调度。无需通过修改全局 cwd 或进程环境变量来临时选择角色。0.75.0 中，必需扩展的 `session_start` 初始化失败会阻止助手启动，避免模型在研究桥接未就绪时继续执行。
 
 每个所属角色提供自己的经认证本机回环桥接；子会话的研究查询、权限检查和模型请求回到该角色处理，不另开一套可写研究数据库，也不把凭据或 provider 闭包复制进后台进程。一个角色关闭时，只清理自己进程内注册的助手。
 
@@ -120,7 +118,7 @@ subagent({ action: "stop", id: "<run-id>" });
 
 运行 ID 原样来自工具结果；不要把 Agent 名称、display label 或种群 Worker ID 当成运行 ID。
 
-后台结束后，上游投递 `subagent-notify` custom message。0.74.0 默认短暂合并相邻成功结果，失败或需要处理的结果及时投递。通知没有设置 `deliverAs`，在 Pi 1.0.0 中，调用角色正忙时按默认 steer 排入，空闲时触发新一轮。这里保留上游语义，不修改整个角色的 `followUpMode`。
+后台结束后，上游投递 `subagent-notify` custom message。0.75.0 默认短暂合并相邻成功结果，失败或需要处理的结果及时投递。通知没有设置 `deliverAs`，在 Pi 1.0.0 中，调用角色正忙时按默认 steer 排入，空闲时触发新一轮。这里保留上游语义，不修改整个角色的 `followUpMode`。
 
 **这与正式 Worker 通知不同。** 正式 Worker 先写 SQLite inbox，Researcher 在原生 `agent_before_settle` 阶段合并全部待交付报告；已空闲时则由 runner 唤醒。助手通知不写入这个 inbox，不重复投递一份正式报告，也不能据其完成就把种群 Worker 标成完成。正式流程见[上下文设计](CONTEXT.md#通知如何进入上下文)。
 
@@ -189,7 +187,7 @@ ask-user / ask-question 这类插件也可以兼容后台执行，需遵守以�
 - [subagent 工具](https://github.com/nicobailon/pi-subagents/blob/main/docs/tool-reference.md)
 - [后台通知与配置](https://github.com/nicobailon/pi-subagents/blob/main/docs/configuration.md)
 
-这些链接指向上游当前文档；当前开发依赖是 npm 发布包 0.74.0，Pi 1.0 下的后台阻塞见本文开头；测试范围见[集成测试](TESTING.md)。运行时使用用户实际启用的版本，因此需保有本文所用的公开接口。升级时需要重新核对协议、权限、通知、调度和终止语义，不能只更新版本号。
+这些链接指向上游当前文档；当前集成验证使用 npm 发布包 0.75.0 和 Pi 1.0.0；测试范围见[集成测试](TESTING.md)。运行时使用用户实际启用的版本，因此需保有本文所用的公开接口。升级时需要重新核对协议、权限、通知、调度和终止语义，不能只更新版本号。
 
 Pi 1.0.0 的嵌套工具调用 `ctx.executeTool()` 仍经过角色的 `tool_call` 检查；嵌套调用不扩大 Worker 或 Reviewer 的权限。Reviewer 允许 `subagents_enable` 按需启用上游助手工具。跨进程桥只转发框架查询和托管 Bash；其他插件的嵌套调用由所在子会话的原生 Pi 执行。
 

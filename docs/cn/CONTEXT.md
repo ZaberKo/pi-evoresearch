@@ -210,7 +210,7 @@ Reviewer 不读取 Researcher 派发之后的新对话，不继承 Worker 的实
 
 人工输入先由 Supervisor 写入 inbox，再由 Researcher 的原生 Pi 会话处理；queue 消息走 follow-up，steer 按 Pi 的边界进入当前工作，不会强杀 shell。输入派发前，会话写入 `evoresearch.input_delivery` 元数据并确认 inbox，避免 refresh 或进程退出后重复执行命令；这条元数据不会作为第二条用户消息进入模型上下文。该记录代表已开始派发，不证明模型完成处理；中途崩溃后的不确定输入不会自动重放。失败、预算等非 result 通知按其记录的 mode 单独投递，不自动混入完成报告批次。
 
-nicobailon/pi-subagents 0.74.0 把后台结果格式化为 `subagent-notify` custom message，相邻成功结果可由上游短暂合并。它没有指定 `deliverAs`，因此在 Pi 1.0.0 中，父角色忙时使用默认 steer，空闲时触发新一轮；不是正式 Worker 的结束前汇总机制。框架保留这一上游机制，不解析报告文字来猜测运行身份。详见 [SUBAGENTS.md](SUBAGENTS.md)。
+nicobailon/pi-subagents 0.75.0 把后台结果格式化为 `subagent-notify` custom message，相邻成功结果可由上游短暂合并。它没有指定 `deliverAs`，因此在 Pi 1.0.0 中，父角色忙时使用默认 steer，空闲时触发新一轮；不是正式 Worker 的结束前汇总机制。框架保留这一上游机制，不解析报告文字来猜测运行身份。详见 [SUBAGENTS.md](SUBAGENTS.md)。
 
 ## 历史、恢复与查看
 

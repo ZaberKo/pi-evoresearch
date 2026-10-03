@@ -71,11 +71,12 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 [浏览器状态隔离测试](../../tests/browser/state-isolation.spec.ts) 用受控请求顺序验证：旧历史请求失败不阻塞新游标；返回 Live 刷新期间控制禁用；全局回放和原生 session 更换能解除旧分页；回退时隐藏较晚对话和 system prompt；新候选计数不混入历史；同批重复提交只发送一次；Reviewer 新轮次尚无会话时不显示上一轮正文；旧快照响应不能覆盖 stop 通知。测试还检查实际连接标签与历史隔离、历史状态停用实时动画、图表选择在回放前后保留，以及向前加载同一产物时保留已验证内容。停止后的 unknown run 日志允许尽力读取且不再轮询，早期历史不读取后来的日志。浏览器状态的范围与保留规则见 [UI 文档](UI.md#dashboard-浏览器状态边界)。
 
+[助手策略测试](../../tests/delegation/subagents-policy.test.ts) 另行验证必需扩展初始化失败时，原生助手不会发出模型请求；外部 CLI/job 的准入继续遵循上游默认策略。
+
 `check:pack` 另行验证发行包不安装本地 Pi 副本、后台入口完整，并使用实际宿主 SDK 加载扩展与 pi-subagents；开发目录中通过 `setup.ts` 的测试不代替发行安装验证。
 
 ## 已知验证边界
 
-- Pi 1.0 与 npm pi-subagents 0.74.0 的后台助手测试和 `check:pack` 受上游缺失入口问题阻塞；官方修复 commit 的独立构建已通过 39 个助手集成测试，详情见 [Subagent 集成](SUBAGENTS.md)。
 - Linux/WSL 有真实进程、清理与 PTY 测试；macOS 平台分支仍需真机验证。Windows 模拟测试检查 Job 所有权、先登记后执行、退出期限与 best-effort 回退；[windows-job-native](../../tests/resources/windows-job-native.test.ts) 只在 Windows 执行，Linux 会跳过。
 - ProcessGuard 管理其启动且仍在管理范围内的程序；逃离进程组、第三方自行 spawn、看护自身被强杀不在完整保证内。
 - 本地模型、SDK 和 PTY 测试不代表付费模型长期运行，不证明所有第三方 UI 插件兼容，也未覆盖所有崩溃时刻、真实 GPU 续算和文件系统故障。

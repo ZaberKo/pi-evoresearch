@@ -8,18 +8,16 @@ Describe the goal, research method, modification scope and evaluation procedure 
 
 ## Install
 
-Requirements: Node.js **22.19+**, pnpm, Git, and Pi with a working model. Research starts inside the Pi TUI with `/evoresearch start`; the extension uses the host Pi SDK (tested with **1.0.0**) and reuses your enabled [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) Pi plugin (development dependency: **0.74.0**). It does not bundle or patch that plugin.
+Requirements: Node.js **22.19+**, pnpm, Git, and Pi with a working model. Research starts inside the Pi TUI with `/evoresearch start`; the extension uses the host Pi SDK (tested with **1.0.0**) and reuses your enabled [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) Pi plugin (tested with **0.75.0**). It does not bundle or patch that plugin.
 
 Only the current Pi/plugin versions are supported; no compatibility layer is maintained for older releases.
-
-Pi 1.0 removed `pi-agent-core/node`. The npm release of pi-subagents 0.74.0 still requires it for background assistants, so those calls currently fail. The [official fix](https://github.com/nicobailon/pi-subagents/pull/2634) is merged but not yet published to npm; updating through `pi install npm:pi-subagents` alone does not resolve this. The framework does not patch either dependency.
 
 In this checkout:
 
 ```sh
 pnpm install
 pnpm build
-pi install npm:pi-subagents   # Skip if already installed and enabled
+pi install npm:pi-subagents   # Skip if already up to date and enabled
 pi install npm:pi-web-access # Web search and webpage reading for research Agents
 pi install /absolute/path/to/pi-evoresearch
 ```

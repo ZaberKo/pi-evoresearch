@@ -31,7 +31,7 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-async function fixture() {
+async function fixture(options: { bindBridge?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "evo-subagent-policy-"));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const agentDir = join(root, "agent"),
@@ -113,9 +113,10 @@ async function fixture() {
   });
   runtime.registerNativeProvider(fake.provider);
   const scope = "subagents-policy:" + randomUUID();
-  cleanup.push(
-    bindRuntime(scope, { providers: [fake.provider], queryTools: [] }),
-  );
+  if (options.bindBridge !== false)
+    cleanup.push(
+      bindRuntime(scope, { providers: [fake.provider], queryTools: [] }),
+    );
   const config = mergeConfig().effective;
   config.roles.worker = { model: "faux/test", thinkingLevel: "off" };
   let ctx: ExtensionContext | undefined;
@@ -225,5 +226,29 @@ describe("unmodified pi-subagents runner selection", () => {
     });
     expect(JSON.stringify(result)).toContain("native policy probe completed");
     expect(f.fake.state.callCount).toBe(1);
+  });
+  it("rejects a native helper before model requests when a required extension fails at startup", async () => {
+    // The failing extension replaces the healthy bridge for this launch.
+    const f = await fixture({ bindBridge: false });
+    const extension = join(f.root, "failed-required-extension.mjs");
+    writeFileSync(
+      extension,
+      "export default function(pi) { pi.on('session_start', () => { throw new Error('Required bridge startup probe failed'); }); }",
+    );
+    const { registerRequiredChildExtensions } =
+      await import("pi-subagents/required-child-extensions");
+    const registration = registerRequiredChildExtensions({
+      sessionId: f.handle.manager.getSessionId(),
+      extensions: [{ id: "startup-failure-probe", path: extension }],
+    });
+    cleanup.push(() => registration.dispose());
+    await expect(
+      f.run({
+        agent: "policy-native",
+        task: "Do not run with an incomplete required extension.",
+        async: false,
+      }),
+    ).rejects.toThrow("Required bridge startup probe failed");
+    expect(f.fake.state.callCount).toBe(0);
   });
 });
