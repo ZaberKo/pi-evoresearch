@@ -39,11 +39,13 @@ import { request } from "./rpc.js";
 import { readAt } from "../git.js";
 import {
   inboxMessageIds,
+  acknowledgeRecordedMessages,
   isWorkerNotification,
   WorkerInbox,
 } from "./worker-inbox.js";
-import { errorMessage, id, sleep } from "../util.js";
+import { errorMessage, hash, id, sleep } from "../util.js";
 import { processIdentity } from "../process/identity.js";
+import { SessionPublisher } from "./session-publisher.js";
 
 export interface RunnerOptions {
   role: Role;
@@ -242,12 +244,8 @@ async function runRoleWithStore(
   const inFlightCommands = new Set<string>();
   const maintenance = new Set<Promise<unknown>>();
   let activityReports: Promise<unknown> = Promise.resolve();
-  let sessionDirty = true,
-    lastSessionFingerprint = "";
+  let sessionPublisher: SessionPublisher | undefined;
   let promptWork: Promise<unknown> | undefined;
-  let persistFinalSession:
-    | ((force?: boolean, signal?: AbortSignal) => Promise<boolean>)
-    | undefined;
   const runtime =
     options.modelRuntime ??
     (await ModelRuntime.create({
@@ -440,18 +438,31 @@ async function runRoleWithStore(
       process_start_identity: identity,
       session: persisted ? handle.sessionRef() : null,
     });
+    sessionPublisher = new SessionPublisher({
+      capture: () => {
+        recordSessionDisplay(handle!.manager, handle!.session);
+        return durableSessionReference(handle!.manager);
+      },
+      publish: async (ref, signal) => {
+        await rpc("session", { session: ref }, id(), signal);
+      },
+      signal: controller.signal,
+      onError: (error) => {
+        if (!controller.signal.aborted) fatal = error;
+      },
+    });
+    const saveSession = () => sessionPublisher!.flush();
     unsubscribe = handle.session.subscribe((event) => {
       observeSessionResponse(handle!.session, event);
       if (
         [
-          "message_start",
           "message_end",
           "entry_appended",
           "compaction_end",
           "agent_settled",
         ].includes(event.type)
       ) {
-        sessionDirty = true;
+        sessionPublisher!.changed();
       }
       if (event.type === "agent_settled") firstTurnDone = true;
       // agent_end can precede Pi's overflow compaction and retry. Only a fully
@@ -459,23 +470,7 @@ async function runRoleWithStore(
       const settledError = settledRoleError(event, handle!.session);
       if (settledError) fatal = settledError;
     });
-    const saveSession = async (force = false, signal = controller.signal) => {
-      if (!handle) return false;
-      if (!sessionDirty && !force) return lastSessionFingerprint !== "";
-      recordSessionDisplay(handle.manager, handle.session);
-      const ref = await durableSessionReference(handle.manager);
-      if (!ref) return false;
-      const fingerprint = JSON.stringify(ref);
-      if (fingerprint !== lastSessionFingerprint) {
-        await rpc("session", { session: ref }, id(), signal);
-        lastSessionFingerprint = fingerprint;
-      }
-      sessionDirty =
-        handle.manager.getLeafId() !== ref.leaf_id ||
-        (handle.manager.getEntries().at(-1)?.id ?? null) !== ref.last_entry_id;
-      return true;
-    };
-    persistFinalSession = saveSession;
+    sessionPublisher.changed();
     const failPrompt = (error: unknown) => {
       fatal = error;
     };
@@ -486,7 +481,7 @@ async function runRoleWithStore(
         .catch(failPrompt)
         .finally(() => {
           firstTurnDone = true;
-          sessionDirty = true;
+          sessionPublisher!.changed();
         });
     };
     if (!completionRecorded)
@@ -506,7 +501,6 @@ async function runRoleWithStore(
         )?.nonce !== actor.nonce
       )
         break;
-      await saveSession();
       const mailbox = roleMailbox(role, worker?.worker_id);
       for (const item of mailbox
         ? store.pending(research.research_id, mailbox)
@@ -528,8 +522,7 @@ async function runRoleWithStore(
               (JSON.parse(item.args) as { instructions?: string }).instructions,
             )
             .then(async () => {
-              sessionDirty = true;
-              await saveSession(true);
+              await saveSession();
               store.finish(item.id, {});
             });
         } else
@@ -549,18 +542,23 @@ async function runRoleWithStore(
         maintenance.add(tracked);
       }
       if (role === "researcher") {
-        const seen = inboxMessageIds(handle.manager);
-        for (const message of store.messages(research.research_id, true)) {
-          if (seen.has(message.message_id)) {
-            if (!(await saveSession(true))) continue;
+        const pending = store.messages(research.research_id, true);
+        const seen = await acknowledgeRecordedMessages(
+          pending,
+          handle.manager,
+          saveSession,
+          async (messageIds) => {
             await rpc(
               "acknowledge",
-              { message_ids: [message.message_id] },
-              "ack:" + message.message_id,
+              { message_ids: messageIds },
+              "ack:" + hash(JSON.stringify(messageIds)),
             );
-            queuedMessages.delete(message.message_id);
-            continue;
-          }
+            for (const messageId of messageIds)
+              queuedMessages.delete(messageId);
+          },
+        );
+        for (const message of pending) {
+          if (seen.has(message.message_id)) continue;
           // Refresh still acknowledges batches already recorded by this
           // session, but leaves every undelivered message for the successor.
           if (closing) continue;
@@ -577,10 +575,9 @@ async function runRoleWithStore(
               text: message.text,
               mode: message.mode,
             });
-            sessionDirty = true;
             // Persist the delivery attempt before invoking commands. A crash
             // must never silently execute an uncertain command a second time.
-            if (!(await saveSession(true)))
+            if (!(await saveSession()))
               throw new Error(
                 "Cannot dispatch input before its native session is durable",
               );
@@ -609,7 +606,7 @@ async function runRoleWithStore(
               })
               .catch(failPrompt)
               .finally(() => {
-                sessionDirty = true;
+                sessionPublisher!.changed();
                 maintenance.delete(delivery);
               });
             maintenance.add(delivery);
@@ -632,12 +629,12 @@ async function runRoleWithStore(
             },
           );
           void sending.catch(failPrompt);
-          sessionDirty = true;
+          sessionPublisher.changed();
         }
         // Busy roles consume reports at agent_before_settle. A result arriving
         // after settlement needs an explicit native wake-up. Process ordinary
         // inbox messages first so reports cannot jump ahead of queued input.
-        if (firstTurnDone)
+        if (firstTurnDone && pending.some(isWorkerNotification))
           void handle
             .runInScope(() =>
               workerInbox.wakeWhenIdle({
@@ -654,7 +651,7 @@ async function runRoleWithStore(
       const settled = firstTurnDone && roleReady();
       if (role === "reviewer" && settled) {
         await handle.session.waitForIdle();
-        await saveSession(true);
+        await saveSession();
         if (!roleReady()) continue;
         if (!reviewDecision)
           throw new Error(
@@ -678,7 +675,7 @@ async function runRoleWithStore(
       if (role === "worker" && settled) {
         if (completionRecorded) {
           await Promise.all(maintenance);
-          await saveSession(true);
+          await saveSession();
           if (!roleReady()) continue;
           await rpc(
             "close_worker",
@@ -698,7 +695,7 @@ async function runRoleWithStore(
       }
       if (refreshed && !handle.session.isStreaming) {
         await Promise.all(maintenance);
-        await saveSession(true);
+        await saveSession();
         break;
       }
       // Native plugin notifications may start another turn; no unconditional agent_end wake-up.
@@ -706,7 +703,7 @@ async function runRoleWithStore(
     }
     if (controller.signal.aborted) await handle.abort();
     await promptWork;
-    await saveSession(true);
+    await saveSession();
   } catch (error) {
     failed = true;
     if (!controller.signal.aborted) {
@@ -727,6 +724,7 @@ async function runRoleWithStore(
     unsubscribe();
     options.signal?.removeEventListener("abort", abort);
     try {
+      await sessionPublisher?.stop();
       await background.close();
       if (handle) await handle.dispose();
     } finally {
@@ -734,8 +732,8 @@ async function runRoleWithStore(
         // Failure and stop can bypass the loop's last session save. Persist
         // the settled transcript, including error/abort output, even though
         // ordinary RPCs have already been cancelled during cleanup.
-        if ((interrupted || failed) && persistFinalSession)
-          await persistFinalSession(true, AbortSignal.timeout(1500));
+        if ((interrupted || failed) && sessionPublisher)
+          await sessionPublisher.flush(AbortSignal.timeout(1500));
       } finally {
         await Promise.allSettled([...maintenance, activityReports]);
         unbind();

@@ -192,6 +192,8 @@ Research 的 source 为 researcher/supervisor；Worker 为 worker/reviewer/super
 4. `changesBetween()` 递归比较对象，形成更细的事件增量。数组整体替换；新增实体用 `path:[]` 的 set 保存完整初始文档。
 5. 只有实体实际变化才增加 `state_version`，将相同序号的 events、成功请求去重结果和当前状态一起提交。无变化的成功请求仍保存原序号的去重回执。`effects` 不重复保存 state_version，历史重建从事件 seq 得到它。
 
+`session_updated` 由角色进程的会话事件触发上报，保存已有 SessionRef，不复制对话正文。连续的会话变化可合并为一次上报，一条消息不保证对应一个数据库事件。上报串行执行，只有持久化会话位置实际变化才产生历史增量；定时检查 inbox 和实时界面采样不因此生成会话事件。
+
 例如这里只修改 Worker 状态和报告：
 
 ```json

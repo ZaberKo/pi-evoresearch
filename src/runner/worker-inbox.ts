@@ -2,7 +2,9 @@ import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { CompletionInbox } from "../pi/completion-inbox.js";
 import type { InboxMessage } from "../protocol/index.js";
 
-export function inboxMessageIds(manager: SessionManager): Set<string> {
+export function inboxMessageIds(
+  manager: Pick<SessionManager, "getBranch">,
+): Set<string> {
   return new Set(
     manager.getBranch().flatMap((entry) => {
       if (
@@ -25,6 +27,22 @@ export function inboxMessageIds(manager: SessionManager): Set<string> {
         : [];
     }),
   );
+}
+
+/** Acknowledge only native-recorded messages, after publishing their durable position. */
+export async function acknowledgeRecordedMessages(
+  pending: InboxMessage[],
+  manager: Pick<SessionManager, "getBranch">,
+  persist: () => Promise<boolean>,
+  acknowledge: (ids: string[]) => Promise<unknown>,
+): Promise<ReadonlySet<string>> {
+  if (!pending.length) return new Set();
+  const seen = inboxMessageIds(manager);
+  const ids = pending
+    .filter((message) => seen.has(message.message_id))
+    .map((message) => message.message_id);
+  if (ids.length && (await persist())) await acknowledge(ids);
+  return seen;
 }
 
 export function isWorkerNotification(message: InboxMessage): boolean {

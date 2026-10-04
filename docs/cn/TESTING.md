@@ -57,6 +57,10 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 ## 重要集成边界
 
+[session-publisher](../../tests/runner/session-publisher.test.ts) 验证会话事件的延后捕获、连续变化合并、串行上报和重复位置去重，以及取消普通保存后使用独立信号保存最终对话。真实 Pi 会话测试把工具停在运行中，确认其 Assistant 消息已进入可验证的历史，无需等整轮 Agent 结束。[runner-lifecycle](../../tests/runner/runner-lifecycle.test.ts) 检查停止和模型失败后的最终原生会话。
+
+[inbox-acknowledgement](../../tests/runner/inbox-acknowledgement.test.ts) 验证空 inbox 不扫描会话、同批已记录消息共用一次保存及确认请求，以及保存失败或原生文件尚未创建时不确认消息。
+
 上下文测试分别验证完整历史摘要、近期对话原文、父 Worker 继承、Reviewer 背景缓存、角色独立 system prompt 与工具，以及损坏分支的拒绝行为。[session-input](../../tests/pi/session-input.test.ts) 单独验证输入准备、取消和压缩的调度；[session-lifecycle](../../tests/pi/session-lifecycle.test.ts) 保留真实 SDK 的异步 hook 与输入竞态，包括取消后旧钩子仍未返回时的新输入与活动状态。上下文及 Supervisor 测试还覆盖 JSONL 原生记录边界、切回旧分支后 Full History 与 Context 的区别、后续半行及文件换行格式变化不影响历史、只读检查不改写源文件，以及边界内损坏记录的拒绝。
 
 实验测试验证同一获批 commit 多轮运行、run 边界保护、checkpoint/LFS、旧日志留档、统一提交后完成，以及保存产物后的新 commit 必须重新审核才能继续正式运行。Git 测试涵盖 rename、合并、修改后回滚、符号链接和特殊文件名；不靠产物名称推断任务规则。
