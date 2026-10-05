@@ -35,7 +35,7 @@ import { managedBashTool, createEvaluationOperations } from "./shell.js";
 import { createBackgroundExtension } from "../background/extension.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
 import type { ResearchSession } from "../pi/session.js";
-import { request } from "./rpc.js";
+import { request, requestControl } from "./rpc.js";
 import { readAt } from "../git.js";
 import {
   inboxMessageIds,
@@ -146,13 +146,25 @@ async function runRoleWithStore(
     }
   };
   if (options.signal?.aborted) abort();
+  const controlOperations = new Set([
+    "register",
+    "session",
+    "researcher_activity",
+    "acknowledge",
+    "failed",
+    "evaluation_process",
+    "cancel_evaluation_request",
+    "finish_evaluation",
+    "close_worker",
+    "review_result",
+  ]);
   const rpc = <T>(
     method: string,
     args: Record<string, unknown> = {},
     requestId = id(),
     signal = controller.signal,
   ) =>
-    request<T>(
+    (controlOperations.has(method) ? requestControl<T> : request<T>)(
       store,
       research.research_id,
       "supervisor",
@@ -169,6 +181,17 @@ async function runRoleWithStore(
   let completionRecorded = false;
   let refreshed = false;
   let firstTurnDone = false;
+  const reportFailure = (error: unknown, lastResponse?: string) =>
+    rpc(
+      "failed",
+      {
+        error: errorMessage(error),
+        last_response: lastResponse,
+        review_request_id: options.reviewRequestId,
+      },
+      id(),
+      AbortSignal.timeout(1500),
+    );
   const background = createBackgroundExtension({
     root: resolve(agentDir, "background-jobs"),
     ownerSignal: options.signal,
@@ -253,11 +276,23 @@ async function runRoleWithStore(
       modelsPath: resolve(agentDir, "models.json"),
       allowModelNetwork: false,
     }));
+  const failScheduler = (error: Error) => {
+    if (closing || controller.signal.aborted || options.signal?.aborted) return;
+    fatal = error;
+    // The request or initialization can be blocked before the role loop regains
+    // control. Notify its owner independently so it can enforce the exit deadline.
+    void reportFailure(error).catch(() => {});
+    abort();
+  };
   const scheduler = new LLMScheduler(
     store,
     research.research_id,
     role + (worker ? ":" + worker.worker_id : "") + ":" + actor.nonce,
     controller.signal,
+    {
+      onUnresponsiveCancellation: failScheduler,
+      onInfrastructureFailure: failScheduler,
+    },
   );
   try {
     options.signal?.addEventListener("abort", abort, { once: true });
@@ -343,6 +378,7 @@ async function runRoleWithStore(
         : undefined;
     handle = await createResearchSession({
       role,
+      signal: controller.signal,
       cwd,
       configRoot: researchTask(research).repo,
       config: research.config.effective,
@@ -484,14 +520,21 @@ async function runRoleWithStore(
           sessionPublisher!.changed();
         });
     };
-    if (!completionRecorded)
-      startPrompt(
-        role === "reviewer"
+    if (!completionRecorded) {
+      let firstInput =
+        role === "reviewer" || !(sessionRef || initialContext?.source)
           ? handle.initialPrompt
-          : sessionRef || initialContext?.source
-            ? "Continue from your conversation. Check the current task and execution evidence before repeating an action whose outcome is uncertain."
-            : handle.initialPrompt,
-      );
+          : "Continue from the supplied context and current research records. Check existing Worker results and unfinished work before proposing experiments or repeating actions whose outcomes are uncertain.";
+      // Registration can keep a recovered context paused (user decision or
+      // budget expiry). Make that current state explicit before its first turn.
+      if (
+        role === "researcher" &&
+        store.getResearch(research.research_id).status !== "running"
+      )
+        firstInput +=
+          "\nResearch is currently paused. Collect and summarize existing Worker results; do not launch new Workers until the user resumes research.";
+      startPrompt(firstInput);
+    }
     while (!controller.signal.aborted) {
       if (fatal) throw fatal;
       if (
@@ -708,11 +751,10 @@ async function runRoleWithStore(
     failed = true;
     if (!controller.signal.aborted) {
       try {
-        await rpc("failed", {
-          error: errorMessage(error),
-          last_response: (error as { lastResponse?: string })?.lastResponse,
-          review_request_id: options.reviewRequestId,
-        });
+        await reportFailure(
+          error,
+          (error as { lastResponse?: string })?.lastResponse,
+        );
       } catch {}
     }
     throw error;
@@ -723,21 +765,26 @@ async function runRoleWithStore(
     options.onSession?.(undefined);
     unsubscribe();
     options.signal?.removeEventListener("abort", abort);
-    try {
-      await sessionPublisher?.stop();
-      await background.close();
-      if (handle) await handle.dispose();
-    } finally {
+    const cleanupErrors: unknown[] = [];
+    const cleanup = async (operation: () => unknown) => {
       try {
-        // Failure and stop can bypass the loop's last session save. Persist
-        // the settled transcript, including error/abort output, even though
-        // ordinary RPCs have already been cancelled during cleanup.
-        if ((interrupted || failed) && sessionPublisher)
-          await sessionPublisher.flush(AbortSignal.timeout(1500));
-      } finally {
-        await Promise.allSettled([...maintenance, activityReports]);
-        unbind();
+        await operation();
+      } catch (error) {
+        cleanupErrors.push(error);
       }
-    }
+    };
+    // Each owner must close even if a previous cleanup operation fails.
+    await cleanup(() => sessionPublisher?.stop());
+    await cleanup(() => background.close());
+    await cleanup(() => handle?.dispose());
+    // Failure and stop can bypass the loop's last session save. Publish the
+    // settled transcript using a separate, bounded cleanup signal.
+    if ((interrupted || failed) && sessionPublisher)
+      await cleanup(() => sessionPublisher!.flush(AbortSignal.timeout(1500)));
+    await Promise.allSettled([...maintenance, activityReports]);
+    unbind();
+    // Keep the original failure when one exists; cleanup cannot mask it.
+    if (!failed && cleanupErrors.length)
+      throw new AggregateError(cleanupErrors, "Agent cleanup failed");
   }
 }

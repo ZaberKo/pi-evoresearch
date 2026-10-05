@@ -41,6 +41,7 @@ function fixture(
     replyRegistration?: boolean;
     replyBegin?: boolean;
     replyFinish?: boolean;
+    replyCancel?: boolean;
     rejectedMetrics?: string;
     beginErrors?: { message: string; code?: string }[];
   } = {},
@@ -116,6 +117,11 @@ function fixture(
       if (item.method === "begin_evaluation" && options.replyBegin === false)
         continue;
       if (item.method === "finish_evaluation" && options.replyFinish === false)
+        continue;
+      if (
+        item.method === "cancel_evaluation_request" &&
+        options.replyCancel === false
+      )
         continue;
       if (
         item.method === "evaluation_process" &&
@@ -384,6 +390,94 @@ describe("formal-experiment executor", () => {
       operations.exec("printf never", root, { onData() {} }),
     ).rejects.toThrow("filesystem capacity");
     expect(methods).toEqual(["begin_evaluation", "cancel_evaluation_request"]);
+  });
+
+  it("preserves an admission error and its code when cancellation reporting also times out", async () => {
+    const { root, operations, store } = fixture({
+      beginErrors: [
+        { message: "Worker launch nonce is stale", code: "forbidden" },
+      ],
+      replyCancel: false,
+    });
+    const failure = await operations
+      .exec("touch must-not-start", root, { onData() {} })
+      .catch((error) => error);
+    expect(failure).toMatchObject({
+      code: "forbidden",
+      cause: { code: "forbidden", message: "Worker launch nonce is stale" },
+      cleanup_error: { code: "request_timeout" },
+    });
+    expect(failure.message).toMatch(/^Worker launch nonce is stale\n/);
+    expect(failure.message).toContain("Could not confirm experiment cleanup");
+    expect(existsSync(join(root, "must-not-start"))).toBe(false);
+    const rows = store.db
+      .prepare("SELECT id,method,args FROM rpc_calls ORDER BY rowid")
+      .all() as { id: string; method: string; args: string }[];
+    expect(rows.map((row) => row.method)).toEqual([
+      "begin_evaluation",
+      "cancel_evaluation_request",
+    ]);
+    expect(JSON.parse(rows[1]!.args).begin_request_id).toBe(rows[0]!.id);
+    expect(
+      store.pending("research", "supervisor").map((row) => row.id),
+    ).toEqual([rows[1]!.id]);
+  });
+
+  it("preserves a shell timeout while keeping its unconfirmed failure report durable", async () => {
+    const { root, operations, store } = fixture({ replyFinish: false });
+    const failure = await operations
+      .exec("sleep 10", root, { timeout: 0.05, onData() {} })
+      .catch((error) => error);
+    expect(failure).toMatchObject({
+      code: "SHELL_TIMEOUT",
+      cause: { code: "SHELL_TIMEOUT", message: "timeout:0.05" },
+      cleanup_error: { code: "request_timeout" },
+    });
+    expect(failure.message).toMatch(/^timeout:0\.05\n/);
+    const pending = store.pending("research", "supervisor");
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.method).toBe("finish_evaluation");
+    expect(JSON.parse(pending[0]!.args)).toMatchObject({
+      exit_code: null,
+      error: "timeout:0.05",
+    });
+  });
+
+  it("keeps one successful completion intent when confirmation times out and accepts its late reply", async () => {
+    const { root, operations, store, evaluation } = fixture({
+      replyFinish: false,
+    });
+    const failure = await operations
+      .exec("printf measured", root, { env: { LC_ALL: "C" }, onData() {} })
+      .catch((error) => error);
+    const rows = store.db
+      .prepare("SELECT id,args FROM rpc_calls WHERE method='finish_evaluation'")
+      .all() as { id: string; args: string }[];
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0]!.args)).toMatchObject({
+      exit_code: 0,
+      error: null,
+    });
+    expect(failure).toMatchObject({
+      code: "request_timeout",
+      request_id: rows[0]!.id,
+    });
+    expect(readFileSync(evaluation.log_path, "utf8")).toBe("measured");
+    // Supervisor validation may finish after the local wait ended. It still
+    // commits the original outcome, with no competing failure intent to race it.
+    store.finish(rows[0]!.id, {
+      result: { ...evaluation, status: "succeeded" },
+    });
+    expect(JSON.parse(store.response(rows[0]!.id)!.result!).result.status).toBe(
+      "succeeded",
+    );
+    expect(
+      store.db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM rpc_calls WHERE method='finish_evaluation'",
+        )
+        .get(),
+    ).toEqual({ n: 1 });
   });
 
   it("warns about missing and extra directories but starts the SQLite-assigned run in a precreated directory", async () => {

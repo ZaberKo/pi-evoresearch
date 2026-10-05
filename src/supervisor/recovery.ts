@@ -11,7 +11,7 @@ export async function finishResearchRun(
   store: Store,
   researchId: string,
   instance: string,
-  reason: "normal_exit" | "user_stop" | "unclean_exit",
+  reason: NonNullable<SupervisorRun["exit"]>["reason"],
 ): Promise<boolean> {
   const key = supervisorRunKey(researchId, instance);
   // Another check/start may finish this instance while process probes
@@ -109,7 +109,9 @@ function closeRunRecords(
       ? "Supervisor exited normally; unfinished work was stopped."
       : reason === "user_stop"
         ? "The user stopped this research; unfinished work was stopped and recorded."
-        : "The previous Supervisor process is gone without a completed shutdown record. The exact cause and interruption time are unknown.");
+        : reason === "supervisor_error"
+          ? "Supervisor stopped after an internal error; unfinished work was stopped. Inspect the recorded research error before loading saved progress."
+          : "The previous Supervisor process is gone without a completed shutdown record. The exact cause and interruption time are unknown.");
   for (const evaluation of store.evaluations(researchId)) {
     if (!["starting", "running"].includes(evaluation.status)) continue;
     mutate(researchId, "evaluation_interrupted", (m) => {

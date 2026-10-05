@@ -10,10 +10,10 @@ import type { ShellSettings } from "../pi/shell.js";
 import type { Evaluation, Worker } from "../protocol/index.js";
 import type { Actor } from "../supervisor/service.js";
 import { Store } from "../store/index.js";
-import { request } from "./rpc.js";
+import { CONTROL_REQUEST_TIMEOUT_MS, request, requestControl } from "./rpc.js";
 import { safePath } from "../git.js";
 import { executeShell, validateShellOptions } from "./shell-process.js";
-import { errorMessage, id } from "../util.js";
+import { errorCode, errorMessage, id } from "../util.js";
 import { processIdentity } from "../process/identity.js";
 
 export interface EvaluationControlOptions {
@@ -85,34 +85,50 @@ export function createEvaluationOperations(
   actor: Actor,
   control: EvaluationControlOptions = {},
 ): BashOperations {
-  const timeoutMs = control.controlTimeoutMs ?? 30000;
-  const controlSignal = (signal?: AbortSignal) =>
-    signal
-      ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
-      : AbortSignal.timeout(timeoutMs);
-  const recordFailure = async (
+  const timeoutMs = control.controlTimeoutMs ?? CONTROL_REQUEST_TIMEOUT_MS;
+  const executionError = (error: unknown, signal?: AbortSignal) =>
+    signal?.aborted && errorCode(error) === "request_cancelled"
+      ? Object.assign(new Error("aborted", { cause: error }), {
+          code: "SHELL_CANCELLED",
+        })
+      : error;
+  const reportFailure = async (
+    original: unknown,
     method: string,
     args: Record<string, unknown>,
-  ) => {
+  ): Promise<never> => {
     // request enqueues durably before waiting; a timeout leaves reconciliation
-    // work in the mailbox rather than discarding the execution evidence.
-    await request(
-      store,
-      researchId,
-      "supervisor",
-      method,
-      args,
-      id(),
-      controlSignal(),
-    );
+    // work in the mailbox. Reporting trouble must not replace the actual failure.
+    try {
+      await requestControl(
+        store,
+        researchId,
+        "supervisor",
+        method,
+        args,
+        id(),
+        undefined,
+        timeoutMs,
+      );
+    } catch (cleanup) {
+      throw Object.assign(
+        new Error(
+          errorMessage(original) +
+            "\nCould not confirm experiment cleanup: " +
+            errorMessage(cleanup),
+          { cause: original },
+        ),
+        { code: errorCode(original), cleanup_error: cleanup },
+      );
+    }
+    throw original;
   };
   return {
     async exec(command, cwd, options) {
       validateShellOptions(options.signal, options.timeout);
       let executionCwd = cwd;
       let evaluation: Evaluation,
-        startReleased = false,
-        finishRecorded = false;
+        startReleased = false;
       await control.onPhase?.("queued");
       try {
         executionCwd = await safePath(worker.worktree_path, cwd);
@@ -145,18 +161,18 @@ export function createEvaluationOperations(
       } catch (error) {
         // Admission may race cancellation. The Supervisor reconciles an
         // accepted-but-never-started execution using this same request ID.
-        await recordFailure("cancel_evaluation_request", {
-          actor,
-          worker_id: worker.worker_id,
-          begin_request_id: beginId,
-        });
-        if (options.signal?.aborted)
-          throw Object.assign(new Error("aborted"), {
-            code: "SHELL_CANCELLED",
-          });
-        throw error;
+        return reportFailure(
+          executionError(error, options.signal),
+          "cancel_evaluation_request",
+          {
+            actor,
+            worker_id: worker.worker_id,
+            begin_request_id: beginId,
+          },
+        );
       }
       let output: Awaited<ReturnType<typeof open>> | undefined;
+      let result: { exitCode: number | null };
       try {
         if (options.signal?.aborted)
           throw Object.assign(new Error("aborted"), {
@@ -226,7 +242,7 @@ export function createEvaluationOperations(
             const identity = await processIdentity(pid);
             if (!identity)
               throw new Error("Execution exited before process registration");
-            await request(
+            await requestControl(
               store,
               researchId,
               "supervisor",
@@ -238,7 +254,8 @@ export function createEvaluationOperations(
                 process_start_identity: identity,
               },
               id(),
-              controlSignal(options.signal),
+              options.signal,
+              timeoutMs,
             );
             await control.onPhase?.("running");
           },
@@ -247,7 +264,7 @@ export function createEvaluationOperations(
         appliedTimeout = execution.timeout;
         control.onExit?.(execution.exitCode);
         await control.onPhase?.("finishing");
-        const result = { exitCode: execution.exitCode };
+        result = { exitCode: execution.exitCode };
         if (output) {
           await output.sync();
           await output.close();
@@ -261,29 +278,6 @@ export function createEvaluationOperations(
           throw Object.assign(new Error("timeout:" + appliedTimeout), {
             code: "SHELL_TIMEOUT",
           });
-        const completed = await request<{ result: Evaluation }>(
-          store,
-          researchId,
-          "supervisor",
-          "finish_evaluation",
-          {
-            actor,
-            evaluation_id: evaluation.evaluation_id,
-            exit_code: result.exitCode,
-            error: result.exitCode === 0 ? null : "Shell exited unsuccessfully",
-          },
-          id(),
-          controlSignal(),
-        );
-        finishRecorded = true;
-        if (result.exitCode === 0 && completed.result.status !== "succeeded") {
-          const message =
-            "Shell exited with code 0, but the framework rejected the experiment: " +
-            (completed.result.error ?? completed.result.status);
-          options.onData(Buffer.from("\n" + message + "\n"));
-          throw new Error(message);
-        }
-        return result;
       } catch (error) {
         if (output) {
           try {
@@ -293,24 +287,41 @@ export function createEvaluationOperations(
             await output.close();
           } catch {}
         }
-        if (!finishRecorded) {
-          await recordFailure("finish_evaluation", {
-            actor,
-            evaluation_id: evaluation.evaluation_id,
-            exit_code: null,
-            error: errorMessage(error),
-            proof: startReleased ? undefined : { never_started: true },
-          });
-        }
-        if (
-          options.signal?.aborted &&
-          (error as { code?: string })?.code !== "PROCESS_EXIT_UNCONFIRMED"
-        )
-          throw Object.assign(new Error("aborted"), {
-            code: "SHELL_CANCELLED",
-          });
-        throw error;
+        const original = executionError(error, options.signal);
+        return reportFailure(original, "finish_evaluation", {
+          actor,
+          evaluation_id: evaluation.evaluation_id,
+          exit_code: null,
+          error: errorMessage(original),
+          proof: startReleased ? undefined : { never_started: true },
+        });
       }
+
+      // Execution produced its one final outcome. A confirmation/validation
+      // failure cannot replace this durable intent with a conflicting report.
+      const completed = await requestControl<{ result: Evaluation }>(
+        store,
+        researchId,
+        "supervisor",
+        "finish_evaluation",
+        {
+          actor,
+          evaluation_id: evaluation.evaluation_id,
+          exit_code: result.exitCode,
+          error: result.exitCode === 0 ? null : "Shell exited unsuccessfully",
+        },
+        id(),
+        undefined,
+        timeoutMs,
+      );
+      if (result.exitCode === 0 && completed.result.status !== "succeeded") {
+        const message =
+          "Shell exited with code 0, but the framework rejected the experiment: " +
+          (completed.result.error ?? completed.result.status);
+        options.onData(Buffer.from("\n" + message + "\n"));
+        throw new Error(message);
+      }
+      return result;
     },
   };
 }

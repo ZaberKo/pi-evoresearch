@@ -1172,11 +1172,9 @@ describe("research lifecycle", () => {
       "run-1",
     );
     f.service.evaluationProcess(e.evaluation_id, 999999999, "fixture");
-    const service = new ResearchService(
-      f.db,
-      f.s.research_id,
-      async () => "unknown",
-    );
+    const service = new ResearchService(f.db, f.s.research_id, {
+      inspectProcess: async () => "unknown",
+    });
     const unresolved = await service.finishEvaluation(
       e.evaluation_id,
       null,
@@ -1233,9 +1231,11 @@ describe("research lifecycle", () => {
       });
       const entered = deferred<void>();
       const release = deferred<typeof state>();
-      const service = new ResearchService(f.db, f.s.research_id, async () => {
-        entered.resolve();
-        return release.promise;
+      const service = new ResearchService(f.db, f.s.research_id, {
+        inspectProcess: async () => {
+          entered.resolve();
+          return release.promise;
+        },
       });
       const finishing = service.finishEvaluation(
         evaluation.evaluation_id,
@@ -1273,9 +1273,11 @@ describe("research lifecycle", () => {
     });
     const entered = deferred<void>();
     const release = deferred<"exited">();
-    const service = new ResearchService(f.db, f.s.research_id, async () => {
-      entered.resolve();
-      return release.promise;
+    const service = new ResearchService(f.db, f.s.research_id, {
+      inspectProcess: async () => {
+        entered.resolve();
+        return release.promise;
+      },
     });
     const finishing = service.finishEvaluation(
       evaluation.evaluation_id,
@@ -1311,11 +1313,9 @@ describe("research lifecycle", () => {
         error: "Command relay disconnected",
       });
     });
-    const service = new ResearchService(
-      f.db,
-      f.s.research_id,
-      async () => "exited",
-    );
+    const service = new ResearchService(f.db, f.s.research_id, {
+      inspectProcess: async () => "exited",
+    });
     await service.reconcileExecutions();
     const reconciled = f.db.evaluation(f.s.research_id, e.evaluation_id);
     expect(reconciled.status).toBe("unknown");

@@ -80,11 +80,11 @@ Useful commands:
 /evoresearch view                    # Open the attached research's TUI
 /evoresearch dashboard               # Open the attached research's dashboard
 /evoresearch pause                   # Stop new proposals; accepted and queued Workers continue
-/evoresearch resume                  # Resume dispatch or retry a failed Researcher
+/evoresearch resume                  # Resume paused research; rebuild the Researcher if needed
 /evoresearch stop                    # Stop roles and managed processes; keep Pi open
 ```
 
-Changing limits in `research.md` does not reset spent budget or change the task's objectives, evaluation or baseline. `resume` applies those limit changes. If the Researcher fails, fix the reported cause and use `resume` without changing limits to create a fresh Researcher after the old one finishes cleanup. Its prior session stays available; Workers keep running. A failed Researcher can be retried even with exhausted budgets; existing pauses stay in effect. Once it is ready, use `resume` again to resume dispatch, or edit limits in `research.md` and `resume` to apply them and resume. Recovery preserves records and marks interrupted Workers for a Researcher decision; it does not automatically resume training.
+Changing limits in `research.md` does not reset spent budget or change the task's objectives, evaluation or baseline. `resume` applies those limit changes and requires an available budget. Repeated `pause` does not add notifications or overwrite its reason. If the Researcher fails, research pauses while the Supervisor and accepted Workers continue. Fix the cause and use `resume`: it waits for the old Researcher to finish cleanup, creates a fresh session from its saved context, then resumes dispatch after successful initialization and another budget check. A further initialization failure leaves research paused; a user `pause` during rebuilding also keeps it paused. Failed Workers retain their code, sessions and evidence but are not restarted, and unfinished tool calls are not replayed. Supervisor failure ends the runtime; continue through `start` and load the stopped progress.
 
 ## Plugin compatibility
 

@@ -128,7 +128,7 @@ Supervisor 启动时创建新的 `supervisor_instance_id` 并保存运行记录�
 
 数据库收尾集中在 `supervisor/recovery.ts`：正常 stop 先取消角色并等待退出、处理最终登记；强杀后则由 check、attach 或 start 调用同一个恢复入口，不重建退出协议。确认旧角色及守护进程退出后，在一个 SQLite 写事务中登记全部未完成任务的中断、取消未处理命令、清理已退出拥有者的 LLM 请求、关闭 runtime、撤销该研究的管理及角色 token、写入 stopped 状态与实例 exit。各实体仍有独立事件，但整次收尾一起提交；任何写入失败都会整体回滚，下一次核对重新执行业务收尾。取证结果与进程清理回执先保存，供重试复用；它们不将任务提前标记为结束。进程探测与 ProcessGuard 清理回执在事务前处理，不在持锁期间等待进程。异步实验结束或进程核对返回后仍需检查当前实例，旧回调不能在封存或新实例接管后改变结果。
 
-用户 stop 的 exit 原因为 `user_stop`；Supervisor 消失且没有 exit 时记录 `unclean_exit` 和发现时间，不猜测是强杀、崩溃还是断电。恢复先读取最后业务 event 与原生会话（含 subagent）的完整记录时间，将最后可信活动作为估算结束时间保存到 supervisor_run.last_activity_at；缺少会话时退回业务 event。取证在旧进程的收尾等待之前完成，避免把恢复期间的取消消息或修复事件算成原运行时长。界面明确标注估算，不冒充实际退出时刻；重复核对不改变已保存的估算。check 和 attach 都调用恢复入口，start 的 checkTask 同样会检查；没有新增周期扫描。并发核对时，较慢的旧操作不会覆盖已完成的收尾或新实例状态。前台 Pi 退出不写研究退出记录。仍存活的外部助手所持 LLM 请求不被提前释放，但停止后的界面不再展示其占用。
+用户 stop 的 exit 原因为 `user_stop`；Supervisor 自身致命故障后收尾退出记录 `supervisor_error` 和原始错误；Supervisor 消失且没有 exit 时记录 `unclean_exit` 和发现时间，不猜测是强杀、崩溃还是断电。恢复先读取最后业务 event 与原生会话（含 subagent）的完整记录时间，将最后可信活动作为估算结束时间保存到 supervisor_run.last_activity_at；缺少会话时退回业务 event。取证在旧进程的收尾等待之前完成，避免把恢复期间的取消消息或修复事件算成原运行时长。界面明确标注估算，不冒充实际退出时刻；重复核对不改变已保存的估算。check 和 attach 都调用恢复入口，start 的 checkTask 同样会检查；没有新增周期扫描。并发核对时，较慢的旧操作不会覆盖已完成的收尾或新实例状态。前台 Pi 退出不写研究退出记录。仍存活的外部助手所持 LLM 请求不被提前释放，但停止后的界面不再展示其占用。
 
 - 已完成 Worker、结果、会话和未处理 inbox 保留。
 - 未完成 Worker（包括尚未启动的 assignment）转为 `interrupted`，保留工作区和中断原因，不自动重新执行。
@@ -148,7 +148,7 @@ attach 首先在 SQLite 原子占用该研究，运行中和已停止的记录�
 
 `researcher_refresh_count` 仅统计成功的主动 refresh：新上下文构建成功并登记后增加一次，重复登记不重复增加。失败、尚未完成、加载旧研究、失败重试和退出状态核对都不增加。运行身份由已有 nonce/token 校验，refresh 来源按请求关联，不依赖这个统计值。
 
-运行中的 Researcher 异常结束会保存错误，等待显式重试，不再存在自动 `researcher_recovered` 重建。`resume` 对已失败 Researcher 的处理见[命令参考](COMMANDS.md)。
+运行中的 Researcher 最终失败会保存原始错误并暂停新派发，Supervisor 和正常 Worker 保持运行；Worker 失败仍局部结束，不引入 Worker 恢复。`resume` 等旧 Researcher 清理结束后，用最后可用来源建立新会话；登记成功且预算允许时，在同一次恢复中开放派发。重建失败仍保持暂停，不自动再次重建。Supervisor 自身致命失败则结束运行实例，需 `start` 加载旧进度。完整状态限制见[命令参考](COMMANDS.md)。
 
 ## 外部进程与平台
 

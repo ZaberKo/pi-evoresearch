@@ -25,6 +25,7 @@ import type { Research, Worker } from "../../src/protocol/index.js";
 import { readSessionLog } from "../../src/server/session-log.js";
 import { reference } from "../../src/pi/context.js";
 import { request } from "../../src/runner/rpc.js";
+import { supervisorFixture } from "../support/supervisor.js";
 const roots: string[] = [];
 const stores: Store[] = [];
 async function directory() {
@@ -548,9 +549,16 @@ describe("Supervisor runner recovery and authorization", () => {
     expect(f.db.evaluations(f.s.research_id)).toEqual([]);
   });
   it("preserves an interrupted Researcher without automatically rebuilding it or counting a refresh", async () => {
-    const f = await serviceFixture();
-    await bindWorker(f);
-    const supervisor = new Supervisor(f.db, f.s.research_id);
+    const f = await supervisorFixture({
+      runRole: async (options) =>
+        new Promise<void>((resolve) => {
+          options.signal!.addEventListener("abort", () => resolve(), {
+            once: true,
+          });
+        }),
+    });
+    f.supervisor.service.updateWorker(f.w.worker_id, { status: "running" });
+    await f.internal.launch("worker", f.w.worker_id);
     const source = {
       file_path: "/native/unfinished.jsonl",
       session_id: "old",
@@ -558,14 +566,14 @@ describe("Supervisor runner recovery and authorization", () => {
       last_entry_id: "unfinished-tool",
       branch_hash: "0".repeat(64),
     };
-    f.db.mutate(f.s.research_id, "old_context", (m) => {
+    f.store.mutate(f.s.research_id, "old_context", (m) => {
       m.research.researcher_session = source;
       m.research.researcher_status = "idle";
       m.research.status = "pausing";
     });
-    f.db.setMetadata("runtime:" + f.s.research_id + ":researcher", {
+    f.store.setMetadata("runtime:" + f.s.research_id + ":researcher", {
       role: "researcher",
-      token: f.actor.token,
+      token: f.store.issueToken(f.s.research_id, "researcher"),
       nonce: "researcher-old",
 
       pid: 999999999,
@@ -573,27 +581,18 @@ describe("Supervisor runner recovery and authorization", () => {
       launched_at: Date.now(),
       exited_at: null,
     } satisfies Runtime);
-    const internal = supervisor as unknown as {
-      alive(runtime: Runtime): Promise<boolean>;
-      launch(role: string, workerId?: string): Promise<void>;
-      schedule(): Promise<void>;
-    };
-    internal.alive = async (runtime) => runtime.role === "worker";
-    const launches: string[] = [];
-    internal.launch = async (role) => {
-      launches.push(role);
-    };
-    const before = f.db.worker(f.s.research_id, f.w.worker_id);
-    await internal.schedule();
-    const after = f.service.research();
+    const launch = vi.spyOn(f.internal, "launch");
+    const before = f.store.worker(f.s.research_id, f.w.worker_id);
+    await f.internal.schedule();
+    const after = f.supervisor.service.research();
     expect(after.researcher_refresh_count).toBe(0);
     expect(after.researcher_session).toEqual(source);
     expect(after.researcher_status).toBe("failed");
     expect(after.status).toBe("pausing");
-    expect(launches).toEqual([]);
-    expect(f.db.worker(f.s.research_id, f.w.worker_id)).toEqual(before);
+    expect(launch).not.toHaveBeenCalled();
+    expect(f.store.worker(f.s.research_id, f.w.worker_id)).toEqual(before);
     expect(
-      f.db
+      f.store
         .messages(f.s.research_id)
         .some((m) => m.kind === "researcher_recovered"),
     ).toBe(false);

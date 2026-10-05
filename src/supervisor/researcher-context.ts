@@ -7,6 +7,8 @@ export interface ResearcherContext {
   source: SessionRef | null;
   notice?: string;
   applied_session_id?: string;
+  /** Explicit resume intent; registration consumes it, a new user pause cancels it. */
+  resume_dispatch?: boolean;
 }
 
 export const researcherContextKey = (researchId: string) =>

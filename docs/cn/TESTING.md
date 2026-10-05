@@ -61,11 +61,23 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 [inbox-acknowledgement](../../tests/runner/inbox-acknowledgement.test.ts) 验证空 inbox 不扫描会话、同批已记录消息共用一次保存及确认请求，以及保存失败或原生文件尚未创建时不确认消息。
 
+[rpc](../../tests/runner/rpc.test.ts) 验证短控制请求超时保留原 ID、迟到回复和同 ID 查询不会重放、取消与原始错误码不被期限覆盖；实验排队和审查等待不套用短控制期限。[session-initialization](../../tests/pi/session-initialization.test.ts) 使用真实 Pi 会话验证初始化和 Researcher compact 摘要的临时错误重试、额度耗尽、重试关闭与耗尽，以及重试等待的取消；每个实际返回尝试的用量只记录一次。
+
+[scheduler](../../tests/llm/scheduler.test.ts) 区分正常响应取消的传输与取消后仍未结束的传输；后者触发角色关闭但不提前释放请求槽，前者允许后续重试。还检查未启动传输的排队取消不会误触发关闭。
+
+[shutdown](../../tests/llm/shutdown.test.ts) 使用真实 Pi 重试入口和 SQLite 写入故障验证：并发槽释放失败后停止重试和后续准入，取消同一调度器的排队及在途请求，保留已返回的内容、原始 provider 错误和计费用量。正常 API 错误及调用者取消不会触发调度基础设施失败通知。
+
+[research-lifecycle](../../tests/supervisor/research-lifecycle.test.ts) 和 [researcher-context](../../tests/supervisor/researcher-context.test.ts) 核对失败自动暂停、重复 pause 的通知和事件去重、正常恢复与失败重建、初始化中拒绝重复恢复，以及登记成功后才恢复派发。预算在重建期间耗尽或用户再次 pause 时保持暂停；初始化失败不丢失原来源，旧角色最后的会话记录不能被提前冻结的来源遗漏。[role-lifecycle](../../tests/supervisor/role-lifecycle.test.ts) 检查 Worker／Reviewer 失败仍局部处理，失败 Worker 可完成已归属实验的收尾记录，但不能重启或发起新工作。
+
 上下文测试分别验证完整历史摘要、近期对话原文、父 Worker 继承、Reviewer 背景缓存、角色独立 system prompt 与工具，以及损坏分支的拒绝行为。[session-input](../../tests/pi/session-input.test.ts) 单独验证输入准备、取消和压缩的调度；[session-lifecycle](../../tests/pi/session-lifecycle.test.ts) 保留真实 SDK 的异步 hook 与输入竞态，包括取消后旧钩子仍未返回时的新输入与活动状态。上下文及 Supervisor 测试还覆盖 JSONL 原生记录边界、切回旧分支后 Full History 与 Context 的区别、后续半行及文件换行格式变化不影响历史、只读检查不改写源文件，以及边界内损坏记录的拒绝。
 
 实验测试验证同一获批 commit 多轮运行、run 边界保护、checkpoint/LFS、旧日志留档、统一提交后完成，以及保存产物后的新 commit 必须重新审核才能继续正式运行。Git 测试涵盖 rename、合并、修改后回滚、符号链接和特殊文件名；不靠产物名称推断任务规则。
 
 独立进程测试验证前台 Pi 退出后研究继续运行、另一 Pi attach、stop 与强杀后的角色和实验清理、重复恢复不重复写记录，以及 Supervisor 取得实例前的真实启动失败。恢复测试在最终退出记录写入前注入故障，核对实体、事件、请求、runtime 和 token 一起回滚；重试后整轮提交并撤销全部角色凭据，不自动重启遗留 Worker。快照、SSE 与会话状态测试验证停止或历史查看时清空实时占用、等待队列和 TPS；回复速度只保存在进程内存，不写入 JSONL，重新打开会话不会恢复旧速度。通知测试同时检查真实模型输入和会话历史，确保失败、放弃和成功结果都按队列交付。
+
+[lifecycle](../../tests/supervisor/lifecycle.test.ts) 用真实 SQLite trigger 验证角色 RPC 写入失败（含 Drizzle 包装）会保留原始数据库错误并停止 Supervisor，而普通参数错误不会；原生 SessionManager 回归确认角色和 guard 已退出后，仍先提交排队中的最后会话，再执行 stop 留档。
+
+同组测试还验证 stop 后持续拒绝 RPC 确认时不会无限等待、普通退出不覆盖致命退出原因，以及首次错误写入暂时失败后仍能保留原始故障。[admission-lifecycle](../../tests/supervisor/admission-lifecycle.test.ts) 对异步验证期间的关闭竞态检查最终事务准入，同时确认已有会话和实验收尾不会被该检查阻止。
 
 [attachment 测试](../../tests/client/attachment.test.ts) 使用两个真实进程竞争同一 SQLite 占用，验证唯一认领、detach 后交接、被 kill 后接手、PID 复用与 reload 保留身份；Host 测试验证 stop 保留占用、退出释放和切换失败的回滚。
 

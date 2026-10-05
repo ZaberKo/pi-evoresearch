@@ -75,7 +75,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   detach: "Disconnect this Pi from the selected research; leave it running",
   pause: "Pause new proposals; accepted and queued Workers continue",
   resume:
-    "Allow new proposals, or retry a failed Researcher; read research.md limits",
+    "Resume paused research; rebuild the Researcher if needed and read research.md limits",
   stop: "Cancel roles and managed processes; keep records and Pi open",
 };
 const HELP = [

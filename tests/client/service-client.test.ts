@@ -325,7 +325,7 @@ describe("client control boundaries", () => {
       kind: "resume",
     });
     expect(JSON.stringify(f.db.messages(f.s.research_id).at(-1))).toContain(
-      "Task limits updated",
+      "Research limits have changed",
     );
     expect(
       f.db.getResearch(f.s.research_id).research_instructions.content,
@@ -365,10 +365,8 @@ describe("client control boundaries", () => {
     await mkdir(collision);
     await writeFile(join(collision, "research.md"), "old task");
     const ids = ["abcdefghijkl", "bcdefghijklm"];
-    const result = await reserveResearchDirectory(
-      db,
-      parent,
-      () => ids.shift()!,
+    const result = await reserveResearchDirectory(db, parent, () =>
+      ids.shift()!,
     );
     expect(result.research_id).toBe("bcdefghijklm");
     expect(await readFile(join(collision, "research.md"), "utf8")).toBe(

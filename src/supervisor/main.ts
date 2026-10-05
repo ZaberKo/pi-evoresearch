@@ -8,6 +8,7 @@ import { parseReviewResult } from "../roles/review.js";
 import { readFile, mkdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Store, type Mutation } from "../store/index.js";
+import { findDatabaseError } from "../store/errors.js";
 import { ResearchService, type Actor } from "./service.js";
 import { startServer } from "../server/index.js";
 import { createWorktree, safePath } from "../git.js";
@@ -75,6 +76,17 @@ export interface Runtime {
   exited_at: number | null;
 }
 const PENDING = Symbol("pending");
+// Closing an Agent forbids new work, but its current nonce still owns the
+// outcomes and process records of work accepted before closure.
+const FINAL_ROLE_OPERATIONS = new Set([
+  "review_result",
+  "close_worker",
+  "failed",
+  "session",
+  "finish_evaluation",
+  "evaluation_process",
+  "cancel_evaluation_request",
+]);
 export interface SupervisorOptions {
   onReady?: () => void;
   prepare?: (mutation: Mutation) => void;
@@ -99,9 +111,17 @@ export class Supervisor {
   private roles = new Map<string, LiveRole>();
   private retired = false;
   private guard?: ProcessGuard;
-  private workerOperations = new Map<string, number>();
+  private roleOperations = new Map<string, number>();
   private stopDeadline = Infinity;
-  private stopReason: "normal_exit" | "user_stop" = "normal_exit";
+  private stopReason: Exclude<
+    NonNullable<SupervisorRun["exit"]>["reason"],
+    "unclean_exit"
+  > = "normal_exit";
+  private supervisorFailure?: {
+    error: unknown;
+    operation: string;
+    recorded: boolean;
+  };
   private guardClosing?: Promise<void>;
   private guardClosed = false;
   /** Native handles are used only by the injected test runner. */
@@ -125,8 +145,20 @@ export class Supervisor {
       );
     })?.remote;
   }
-  stop(timeoutMs = 5000, reason?: "normal_exit" | "user_stop"): void {
-    if (reason === "normal_exit" || (!this.closing && reason))
+  stop(
+    timeoutMs = 5000,
+    reason?: Exclude<
+      NonNullable<SupervisorRun["exit"]>["reason"],
+      "unclean_exit"
+    >,
+  ): void {
+    // An internal failure upgrades an existing user stop. Host teardown may
+    // shorten its deadline, but must preserve the first fatal stop reason.
+    if (
+      reason === "supervisor_error" ||
+      (this.stopReason !== "supervisor_error" &&
+        (reason === "normal_exit" || (!this.closing && reason)))
+    )
       this.stopReason = reason;
     this.closing = true;
     this.reviewerContexts.clear();
@@ -158,7 +190,9 @@ export class Supervisor {
     readonly researchId: string,
     private readonly options: SupervisorOptions = {},
   ) {
-    this.service = new ResearchService(store, researchId);
+    this.service = new ResearchService(store, researchId, {
+      beforeAdmission: () => this.requireOpen(),
+    });
   }
   private key(target: string) {
     return "runtime:" + this.researchId + ":" + target;
@@ -173,6 +207,53 @@ export class Supervisor {
     if (current?.nonce === value.nonce && current.exited_at != null)
       value = { ...value, exited_at: current.exited_at };
     this.store.setMetadata(this.key(target), value);
+  }
+  private researcherFailed(
+    runtime: Runtime,
+    error: unknown,
+    operation = "run",
+  ) {
+    this.store.mutate(this.researchId, "researcher_failed", (m) => {
+      const current = this.runtime("researcher");
+      if (current?.nonce !== runtime.nonce || m.research.status === "stopped")
+        return {};
+      this.service.lifecycle.researcherFailed(
+        m,
+        researchError("researcher", operation, error),
+      );
+      this.save("researcher", {
+        ...current,
+        done: true,
+        error: current.error ?? errorMessage(error),
+      });
+      return {};
+    });
+  }
+
+  /** Supervisor bookkeeping errors cannot leave a silently broken owner alive. */
+  private supervisorFailed(error: unknown, operation: string): void {
+    // Failed error writes may be retried, always using the first failure. A
+    // durable acknowledgement can remain pending and fail on each drain pass.
+    const failure = (this.supervisorFailure ??= {
+      error,
+      operation,
+      recorded: false,
+    });
+    try {
+      if (!failure.recorded) {
+        this.store.mutate(this.researchId, "supervisor_error", (m) => {
+          m.research.last_error = researchError(
+            "supervisor",
+            failure.operation,
+            failure.error,
+          );
+          return {};
+        });
+        failure.recorded = true;
+      }
+    } finally {
+      this.stop(5000, "supervisor_error");
+    }
   }
   private runtimes(): { target: string; runtime: Runtime }[] {
     return this.store.orm
@@ -222,6 +303,7 @@ export class Supervisor {
     if (previous && (await this.alive(previous))) {
       return;
     }
+    this.requireOpen();
     if (previous?.cleanup && previous.cleanup.status !== "confirmed")
       fail(
         "Previous Agent cleanup is not confirmed. Inspect its process cleanup error before restarting.",
@@ -355,8 +437,8 @@ export class Supervisor {
           return;
         if (role === "reviewer") await this.endReview(target, current, message);
         else {
-          this.save(target, { ...current, done: true, error: message });
           if (role === "worker") {
+            this.save(target, { ...current, done: true, error: message });
             this.service.workerProblem(
               workerId!,
               message,
@@ -366,16 +448,7 @@ export class Supervisor {
             );
 
             this.abortWorkerReviews(workerId!, message);
-          } else
-            this.store.mutate(this.researchId, "researcher_failed", (m) => {
-              m.research.researcher_status = "failed";
-              m.research.last_error = researchError(
-                "researcher",
-                "run",
-                message,
-              );
-              return {};
-            });
+          } else this.researcherFailed(current, message);
         }
       })
       .finally(async () => {
@@ -427,8 +500,15 @@ export class Supervisor {
           if (role === "worker") this.reviewerContexts.delete(workerId!);
         }
       });
-    // Catch storage/reporting failures as well: one role must not crash the host.
-    void live.promise.catch(() => {});
+    // Ordinary role failures are handled above. An error in the Supervisor's
+    // own recording/cleanup path must stop this owner rather than be swallowed.
+    void live.promise.catch((error) => {
+      if (!this.retired && !this.closing) {
+        try {
+          this.supervisorFailed(error, "role_lifecycle");
+        } catch {}
+      }
+    });
   }
   private abortWorkerReviews(workerId: string, reason: string): void {
     for (const { target, runtime } of this.runtimes()) {
@@ -710,21 +790,33 @@ export class Supervisor {
     method: string,
     a: any,
   ): Promise<unknown> {
-    const workerId = a?.actor?.worker_id;
-    if (typeof workerId === "string")
-      this.workerOperations.set(
-        workerId,
-        (this.workerOperations.get(workerId) ?? 0) + 1,
-      );
+    const nonce = a?.actor?.nonce;
+    if (typeof nonce === "string")
+      this.roleOperations.set(nonce, (this.roleOperations.get(nonce) ?? 0) + 1);
     try {
       return await this.dispatchOperation(requestId, method, a);
     } finally {
-      if (typeof workerId === "string") {
-        const remaining = this.workerOperations.get(workerId)! - 1;
-        if (remaining) this.workerOperations.set(workerId, remaining);
-        else this.workerOperations.delete(workerId);
+      if (typeof nonce === "string") {
+        const remaining = this.roleOperations.get(nonce)! - 1;
+        if (remaining) this.roleOperations.set(nonce, remaining);
+        else this.roleOperations.delete(nonce);
       }
     }
+  }
+
+  /** A writer can exit after enqueueing its last RPC, before the next pump.
+   * Keep ownership until both queued and executing operations have drained.
+   */
+  private roleFinishing(runtime: Runtime): boolean {
+    return (
+      this.roles.has(runtime.nonce) ||
+      this.roleOperations.has(runtime.nonce) ||
+      this.store
+        .pending(this.researchId, "supervisor")
+        .some(
+          (request) => JSON.parse(request.args)?.actor?.nonce === runtime.nonce,
+        )
+    );
   }
   private async dispatchOperation(
     requestId: string,
@@ -742,10 +834,7 @@ export class Supervisor {
     if (!actor || !["researcher", "worker", "reviewer"].includes(actor.role))
       fail("Missing role capability", "forbidden");
     this.service.verify(actor, [actor.role]);
-    const binding = this.forActor(
-      actor,
-      ["review_result", "close_worker", "failed", "session"].includes(method),
-    );
+    const binding = this.forActor(actor, FINAL_ROLE_OPERATIONS.has(method));
     const workerId = actor.worker_id;
     if (
       workerId &&
@@ -798,29 +887,12 @@ export class Supervisor {
           (m) => {
             this.service.verify(actor, [actor.role]);
             this.forActor(actor);
-            if (
-              actor.role === "researcher" &&
-              m.research.researcher_status === "starting"
-            )
-              m.research.researcher_status = "idle";
-            if (actor.role === "researcher" && a.context_request_id) {
-              const key = researcherContextKey(this.researchId);
-              const context = this.store.metadata<ResearcherContext>(key);
-              if (
-                !context ||
-                context.request_id !== a.context_request_id ||
-                typeof a.session_id !== "string"
-              )
-                fail("Researcher context transition is no longer current");
-              if (!context.applied_session_id) {
-                if (context.kind === "refresh")
-                  m.research.researcher_refresh_count++;
-                this.store.setMetadata(key, {
-                  ...context,
-                  applied_session_id: a.session_id,
-                });
-              }
-            }
+            if (actor.role === "researcher")
+              this.service.lifecycle.researcherReady(
+                m,
+                a.context_request_id,
+                typeof a.session_id === "string" ? a.session_id : undefined,
+              );
             return {};
           },
           requestId,
@@ -913,7 +985,7 @@ export class Supervisor {
             if (receipt) return receipt;
             fail(existing.error ?? "Review already ended", "review_ended");
           }
-          if (!(await this.alive(existing)))
+          if (!this.roleFinishing(existing))
             await this.endReview(
               target,
               existing,
@@ -956,7 +1028,7 @@ export class Supervisor {
             item.runtime.worker_id === workerId &&
             !item.runtime.done,
         )) {
-          if (await this.alive(item.runtime))
+          if (this.roleFinishing(item.runtime))
             fail(
               "Review already pending for this Worker. Wait for the existing request_review() call to return its feedback before requesting another review.",
             );
@@ -1173,11 +1245,7 @@ export class Supervisor {
         if (binding.runtime.done) return {};
         const error = String(a.error ?? "Agent failed");
         if (actor.role === "researcher")
-          this.store.mutate(this.researchId, "researcher_failed", (m) => {
-            m.research.researcher_status = "failed";
-            m.research.last_error = researchError("researcher", "run", error);
-            return {};
-          });
+          this.researcherFailed(binding.runtime, error);
         else if (actor.role === "worker") {
           this.service.workerProblem(
             workerId!,
@@ -1189,11 +1257,16 @@ export class Supervisor {
           );
           this.abortWorkerReviews(workerId!, error);
         } else await this.endReview(binding.target, binding.runtime, error);
-        this.save(binding.target, {
-          ...this.runtime(binding.target)!,
-          done: true,
-          error,
-        });
+        if (actor.role !== "researcher")
+          this.save(binding.target, {
+            ...this.runtime(binding.target)!,
+            done: true,
+            error,
+          });
+        // Failure closes admission immediately. The process retains its
+        // capability for final evidence/session reports while its existing
+        // shutdown deadline prevents an unresponsive model transport hanging.
+        this.roles.get(binding.runtime.nonce)?.controller.abort();
         return {};
       }
       default:
@@ -1215,13 +1288,19 @@ export class Supervisor {
               this.store.finish(item.id, result);
           },
           (error) => {
-            if (!this.retired)
+            if (!this.retired) {
+              // A failed framework write is an owner failure, even when it
+              // happened inside a role RPC whose validation errors stay local.
+              const databaseError = findDatabaseError(error);
+              if (databaseError)
+                this.supervisorFailed(databaseError, "dispatch");
               this.store.finish(
                 item.id,
                 null,
                 errorMessage(error),
                 errorCode(error),
               );
+            }
           },
         )
         .finally(() => {
@@ -1231,16 +1310,8 @@ export class Supervisor {
         .catch((error) => {
           if (this.retired) return;
           try {
-            this.store.mutate(this.researchId, "supervisor_error", (m) => {
-              m.research.last_error = researchError(
-                "supervisor",
-                "dispatch",
-                error,
-              );
-              return {};
-            });
+            this.supervisorFailed(error, "dispatch");
           } catch {}
-          this.stop();
         });
     }
   }
@@ -1260,7 +1331,7 @@ export class Supervisor {
       );
     // Each role's guard drains its own commands/helpers. Keep the slot until
     // role writers have exited and any formal execution is confirmed gone.
-    if (live.length || this.workerOperations.has(worker.worker_id)) return;
+    if (owned.some(({ runtime }) => this.roleFinishing(runtime))) return;
     for (const { runtime } of owned)
       if (
         runtime.guard_pid &&
@@ -1280,7 +1351,7 @@ export class Supervisor {
     const executions = await this.service.reconcileExecutions(worker.worker_id);
     if (
       this.closing ||
-      this.workerOperations.has(worker.worker_id) ||
+      owned.some(({ runtime }) => this.roleFinishing(runtime)) ||
       executions.some((item) => item.state !== "exited")
     )
       return;
@@ -1329,7 +1400,7 @@ export class Supervisor {
     const research = this.service.research();
     researcher = this.runtime("researcher");
     const live = observedLive && researcher && !researcher.done;
-    const researcherFinishing = researcher && this.roles.has(researcher.nonce);
+    const researcherFinishing = researcher && this.roleFinishing(researcher);
     const cleanupBlocked =
       researcher?.cleanup && researcher.cleanup.status !== "confirmed";
     if (
@@ -1338,15 +1409,12 @@ export class Supervisor {
       cleanupBlocked &&
       research.researcher_status !== "failed"
     ) {
-      this.store.mutate(this.researchId, "researcher_cleanup_blocked", (m) => {
-        m.research.researcher_status = "failed";
-        m.research.last_error = researchError(
-          "researcher",
-          "cleanup",
-          researcher?.cleanup?.error ??
-            "Previous Researcher process cleanup is not confirmed; retry after resolving the cleanup error.",
-        );
-      });
+      this.researcherFailed(
+        researcher!,
+        researcher?.cleanup?.error ??
+          "Previous Researcher process cleanup is not confirmed; retry after resolving the cleanup error.",
+        "cleanup",
+      );
     }
     if (
       !live &&
@@ -1357,14 +1425,16 @@ export class Supervisor {
       this.store.mutate(this.researchId, "researcher_refreshed", (m) => {
         const key = researcherContextKey(this.researchId);
         const context = this.store.metadata<ResearcherContext>(key);
-        if (context?.kind === "refresh") {
-          if (!m.research.researcher_session)
+        if (context?.kind === "refresh" || context?.kind === "retry") {
+          if (context.kind === "refresh" && !m.research.researcher_session)
             throw new Error(
               "Refresh requires the final Researcher session reference.",
             );
           this.store.setMetadata(key, {
             ...context,
-            source: m.research.researcher_session,
+            // A failed role can still append final tool/cancellation records
+            // while cleaning up. Freeze its latest usable source after draining.
+            source: m.research.researcher_session ?? context.source,
           });
         }
         m.research.researcher_session = null;
@@ -1381,15 +1451,10 @@ export class Supervisor {
       research.researcher_status !== "refresh_pending" &&
       research.researcher_status !== "failed"
     ) {
-      this.store.mutate(this.researchId, "researcher_interrupted", (m) => {
-        m.research.researcher_status = "failed";
-        m.research.last_error = researchError(
-          "researcher",
-          "run",
-          "Researcher stopped without completing its lifecycle. Inspect its saved session before retrying.",
-        );
-      });
-      this.save("researcher", { ...researcher, done: true });
+      this.researcherFailed(
+        researcher,
+        "Researcher stopped without completing its lifecycle. Inspect its saved session before retrying.",
+      );
     }
     if (
       !live &&
@@ -1406,7 +1471,7 @@ export class Supervisor {
         this.store.worker(this.researchId, item.runtime.worker_id!).status !==
           "cancelling",
     )) {
-      if (!(await this.alive(item.runtime)))
+      if (!this.roleFinishing(item.runtime))
         await this.endReview(
           item.target,
           item.runtime,
@@ -1417,7 +1482,7 @@ export class Supervisor {
       if (TERMINAL_WORKERS.has(worker.status) || worker.status === "cancelling")
         continue;
       const runtime = this.runtime(worker.worker_id);
-      if (runtime && !runtime.done && (await this.alive(runtime))) {
+      if (runtime && this.roleFinishing(runtime)) {
         continue;
       }
       worker = this.store.worker(this.researchId, worker.worker_id);
@@ -1608,29 +1673,46 @@ export class Supervisor {
     } catch (error) {
       runFailed = true;
       runError = error;
-      if (!this.closing)
-        this.store.mutate(this.researchId, "supervisor_error", (m) => {
-          if (m.research.supervisor_instance_id === instance)
-            m.research.last_error = researchError("supervisor", "run", error);
-          return {};
-        });
+      const databaseError = findDatabaseError(error);
+      if (!this.closing || this.supervisorFailure || databaseError)
+        try {
+          this.supervisorFailed(databaseError ?? error, "run");
+        } catch {
+          // The drain below retries the first failure; reporting cannot replace
+          // the actual exception that interrupted this Supervisor run.
+        }
       throw error;
     } finally {
       this.stop();
       try {
+        const retryFailureRecord = () => {
+          if (this.supervisorFailure && !this.supervisorFailure.recorded)
+            try {
+              this.supervisorFailed(
+                this.supervisorFailure.error,
+                this.supervisorFailure.operation,
+              );
+            } catch {}
+        };
         // Abort roles together, but keep accepting their final records while
         // they drain. No dispatch or evaluation is admitted during this window.
         while (
           (this.roles.size ||
             this.inflight.size ||
+            this.store.pending(this.researchId, "supervisor").length ||
+            (this.supervisorFailure && !this.supervisorFailure.recorded) ||
             (this.guardClosing && !this.guardClosed)) &&
           ((!this.options.runRole && this.roles.size > 0) ||
             this.stopReason === "user_stop" ||
             performance.now() < this.stopDeadline)
         ) {
           this.pump();
+          retryFailureRecord();
           await sleep(10);
         }
+        // A transient error write can fail after the original deadline expires.
+        // Make one final synchronous attempt without extending the drain wait.
+        retryFailureRecord();
         try {
           await finishResearchRun(
             this.store,

@@ -1,9 +1,9 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../../src/store/index.js";
-import { request } from "../../src/runner/rpc.js";
+import { request, requestControl } from "../../src/runner/rpc.js";
 import { errorCode } from "../../src/util.js";
 
 const roots: string[] = [],
@@ -17,10 +17,143 @@ async function fixture() {
   return { store, path };
 }
 afterEach(async () => {
+  vi.useRealTimers();
   for (const store of stores.splice(0)) store.close();
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
   );
+});
+
+it("bounds a stalled control wait without losing or replaying the original request", async () => {
+  const { store } = await fixture();
+  vi.useFakeTimers();
+  const pending = requestControl(
+    store,
+    "research",
+    "supervisor",
+    "failed",
+    { error: "Provider quota exhausted" },
+    "failure-report",
+    undefined,
+    150,
+  );
+  const assertion = expect(pending).rejects.toMatchObject({
+    code: "request_timeout",
+    request_id: "failure-report",
+  });
+  await vi.advanceTimersByTimeAsync(150);
+  await assertion;
+  expect(store.pending("research", "supervisor")).toEqual([
+    {
+      id: "failure-report",
+      method: "failed",
+      args: JSON.stringify({ error: "Provider quota exhausted" }),
+    },
+  ]);
+
+  // Late confirmation is authoritative. Querying with the same ID observes it
+  // and Store.enqueue does not add another mutation to the mailbox.
+  store.finish("failure-report", { recorded: true });
+  await expect(
+    requestControl(
+      store,
+      "research",
+      "supervisor",
+      "failed",
+      { error: "Provider quota exhausted" },
+      "failure-report",
+      undefined,
+      150,
+    ),
+  ).resolves.toEqual({ recorded: true });
+  expect(store.pending("research", "supervisor")).toEqual([]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("preserves owner cancellation and never submits a pre-cancelled control request", async () => {
+  const { store } = await fixture();
+  vi.useFakeTimers();
+  const controller = new AbortController();
+  const pending = requestControl(
+    store,
+    "research",
+    "supervisor",
+    "register",
+    {},
+    "register",
+    controller.signal,
+    1_000,
+  );
+  const assertion = expect(pending).rejects.toMatchObject({
+    code: "request_cancelled",
+  });
+  controller.abort();
+  await vi.advanceTimersByTimeAsync(75);
+  await assertion;
+  expect(vi.getTimerCount()).toBe(0);
+
+  await expect(
+    requestControl(
+      store,
+      "research",
+      "supervisor",
+      "register",
+      {},
+      "pre-cancelled",
+      controller.signal,
+    ),
+  ).rejects.toMatchObject({ code: "request_cancelled" });
+  expect(store.response("pre-cancelled")).toBeUndefined();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("keeps long experiment and review waits governed by their owner signal", async () => {
+  const { store } = await fixture();
+  vi.useFakeTimers();
+  let settled = false;
+  const pending = Promise.all(
+    ["begin_evaluation", "request_review"].map((method) =>
+      request(store, "research", "supervisor", method, {}, method),
+    ),
+  ).finally(() => {
+    settled = true;
+  });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(settled).toBe(false);
+  expect(store.pending("research", "supervisor")).toHaveLength(2);
+  store.finish("begin_evaluation", { admitted: true });
+  store.finish("request_review", { decision: "approved" });
+  await vi.advanceTimersByTimeAsync(75);
+  await expect(pending).resolves.toEqual([
+    { admitted: true },
+    { decision: "approved" },
+  ]);
+});
+
+it("returns control dispatch failures unchanged and clears the deadline", async () => {
+  const { store } = await fixture();
+  vi.useFakeTimers();
+  const pending = requestControl(
+    store,
+    "research",
+    "supervisor",
+    "session",
+    {},
+    "session-save",
+  );
+  const assertion = expect(pending).rejects.toMatchObject({
+    message: "Recorded session position is invalid",
+    code: "invalid_request",
+  });
+  store.finish(
+    "session-save",
+    null,
+    "Recorded session position is invalid",
+    "invalid_request",
+  );
+  await vi.advanceTimersByTimeAsync(75);
+  await assertion;
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it("persists RPC error codes independently of human messages across reopen", async () => {

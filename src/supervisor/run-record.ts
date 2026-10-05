@@ -13,7 +13,7 @@ export interface SupervisorRun {
   /** Written only after every shutdown correction is complete. */
   exit?: {
     recorded_at: string;
-    reason: "normal_exit" | "user_stop" | "unclean_exit";
+    reason: "normal_exit" | "user_stop" | "supervisor_error" | "unclean_exit";
   };
 }
 export const supervisorRunKey = (researchId: string, instance: string) =>

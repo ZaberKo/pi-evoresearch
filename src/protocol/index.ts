@@ -1,12 +1,7 @@
 import type { CompactionSettings } from "@earendil-works/pi-coding-agent";
 
 export type Json =
-  | null
-  | boolean
-  | number
-  | string
-  | Json[]
-  | { [key: string]: Json };
+  null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Role = "researcher" | "worker" | "reviewer";
 export const WORKER_STATUSES = [
   "queued",
@@ -23,12 +18,7 @@ export const WORKER_STATUSES = [
 export type WorkerStatus = (typeof WORKER_STATUSES)[number];
 export type ResearchStatus = "running" | "pausing" | "paused" | "stopped";
 export type ResearcherStatus =
-  | "starting"
-  | "running"
-  | "idle"
-  | "refresh_pending"
-  | "failed"
-  | "stopped";
+  "starting" | "running" | "idle" | "refresh_pending" | "failed" | "stopped";
 export interface Objective {
   key: string;
   direction: "min" | "max";
@@ -121,7 +111,7 @@ export interface Research {
   config: ResolvedConfig;
   status: ResearchStatus;
   /** Retained across stop so explicit reload can preserve paused dispatch. */
-  pause_reason: "user" | "budget" | null;
+  pause_reason: "user" | "budget" | "researcher_failed" | null;
   created_at: number;
   state_version: number;
   worker_launches: number;

@@ -3,6 +3,7 @@ import {
   fauxAssistantMessage,
   fauxProvider,
   normalizeContext,
+  retryAssistantCall,
   type Api,
   type Model,
   type Provider,
@@ -149,6 +150,91 @@ function count(db: Store, state = "active") {
   ).n;
 }
 describe("real LLM stream leases", () => {
+  it("preserves a quota error returned during timeout cancellation without retrying it", async () => {
+    const root = await directory(),
+      db = database(root),
+      s = research(root);
+    s.config.effective.llm.request_timeout_seconds = 0.02;
+    db.createResearch(s);
+    const backend = controlled();
+    const response = fauxAssistantMessage("Provider detail", {
+      stopReason: "error",
+      errorMessage: "429 insufficient_quota",
+    });
+    response.usage.input = 100;
+    response.usage.output = 20;
+    response.usage.totalTokens = 120;
+    const produce = vi.fn((_model, _context, options) => {
+      const stream = createAssistantMessageEventStream();
+      options.signal.addEventListener(
+        "abort",
+        () => {
+          stream.push({ type: "error", reason: "error", error: response });
+          stream.end(response);
+        },
+        { once: true },
+      );
+      return stream;
+    });
+    const gate = new LLMScheduler(db, s.research_id, "researcher").providerGate(
+      {
+        ...backend.provider,
+        streamSimple: produce,
+      },
+    );
+    const result = await retryAssistantCall(
+      () =>
+        gate
+          .streamSimple(backend.model, normalizeContext({ messages: [] }))
+          .result(),
+      { enabled: true, maxRetries: 1, baseDelayMs: 1 },
+      undefined,
+    );
+    expect(produce).toHaveBeenCalledOnce();
+    expect(result.errorMessage).toContain("insufficient_quota");
+    expect(result.errorMessage).toContain("timeout");
+    expect(result.content).toEqual(response.content);
+    expect(result.usage).toEqual(response.usage);
+    expect(count(db)).toBe(0);
+  });
+
+  it("retains an observed terminal response if provider teardown subsequently throws", async () => {
+    const root = await directory(),
+      db = database(root),
+      s = research(root);
+    db.createResearch(s);
+    const backend = controlled();
+    const response = fauxAssistantMessage("Provider detail", {
+      stopReason: "error",
+      errorMessage: "insufficient_quota",
+    });
+    response.usage.input = 100;
+    const source = createAssistantMessageEventStream();
+    const provider: Provider = {
+      ...backend.provider,
+      streamSimple: () =>
+        new Proxy(source, {
+          get(target, key) {
+            if (key === Symbol.asyncIterator)
+              return async function* () {
+                yield { type: "error", reason: "error", error: response };
+                throw new Error("Transport reader failed");
+              };
+            const value = Reflect.get(target, key, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        }),
+    };
+    const result = await new LLMScheduler(db, s.research_id, "worker")
+      .providerGate(provider)
+      .streamSimple(backend.model, normalizeContext({ messages: [] }))
+      .result();
+    expect(result.content).toEqual(response.content);
+    expect(result.usage).toEqual(response.usage);
+    expect(result.errorMessage).toContain("insufficient_quota");
+    expect(result.errorMessage).toContain("Transport reader failed");
+    expect(count(db)).toBe(0);
+  });
   it("holds a slot through streaming and releases it before the next model request", async () => {
     const root = await directory(),
       db = database(root),
@@ -195,10 +281,11 @@ describe("real LLM stream leases", () => {
     const scheduler = new LLMScheduler(db, s.research_id, "worker"),
       release = await scheduler.acquire(),
       abort = new AbortController();
+    const cancellation = new Error("Caller cancelled queued request");
     const waiting = scheduler.acquire(abort.signal);
-    const rejected = expect(waiting).rejects.toThrow("cancelled");
+    const rejected = expect(waiting).rejects.toBe(cancellation);
     await waitFor(() => count(db, "queued") === 1);
-    abort.abort();
+    abort.abort(cancellation);
     await rejected;
     expect(count(db)).toBe(1);
     expect(count(db, "queued")).toBe(0);
@@ -434,6 +521,128 @@ describe("real LLM stream leases", () => {
     expect(result.stopReason).toBe("error");
     expect(result.errorMessage).toContain("timeout");
     await waitFor(() => count(db) === 0);
+  });
+  it.each(["request timeout", "caller cancellation", "owner shutdown"])(
+    "reports an unresponsive transport after %s without pretending it settled",
+    async (cause) => {
+      const root = await directory(),
+        db = database(root),
+        s = research(root);
+      if (cause === "request timeout")
+        s.config.effective.llm.request_timeout_seconds = 0.02;
+      db.createResearch(s);
+      const backend = controlled();
+      const caller = new AbortController();
+      const owner = new AbortController();
+      const notify = vi.fn();
+      const scheduler = new LLMScheduler(
+        db,
+        s.research_id,
+        "worker",
+        owner.signal,
+        { cancellationGraceMs: 10, onUnresponsiveCancellation: notify },
+      );
+      const running = scheduler
+        .providerGate(backend.provider)
+        .streamSimple(backend.model, normalizeContext({ messages: [] }), {
+          signal: caller.signal,
+        });
+      let settled = false;
+      const response = running.result().finally(() => {
+        settled = true;
+      });
+      await waitFor(() => backend.calls.length === 1);
+      if (cause === "caller cancellation")
+        caller.abort(new Error("Caller cancelled"));
+      if (cause === "owner shutdown")
+        owner.abort(new Error("Owner is closing"));
+      await waitFor(() => notify.mock.calls.length === 1);
+      expect(notify.mock.calls[0]![0]).toBeInstanceOf(Error);
+      expect(notify.mock.calls[0]![0].message).toContain(
+        "provider did not finish after cancellation",
+      );
+      expect(backend.calls[0]!.signal!.aborted).toBe(true);
+      expect(settled).toBe(false);
+      expect(count(db)).toBe(1);
+      await sleep(20);
+      expect(notify).toHaveBeenCalledOnce();
+
+      backend.calls[0]!.finish();
+      const result = await response;
+      expect(result.stopReason).toBe(
+        cause === "request timeout" ? "error" : "aborted",
+      );
+      expect(count(db)).toBe(0);
+    },
+  );
+  it("allows a promptly cancelled transport to settle and retry without escalation", async () => {
+    const root = await directory(),
+      db = database(root),
+      s = research(root);
+    s.config.effective.llm.request_timeout_seconds = 0.02;
+    db.createResearch(s);
+    const backend = controlled();
+    const notify = vi.fn();
+    const scheduler = new LLMScheduler(
+      db,
+      s.research_id,
+      "researcher",
+      undefined,
+      { cancellationGraceMs: 30, onUnresponsiveCancellation: notify },
+    );
+    const gate = scheduler.providerGate(backend.provider);
+    const running = gate.streamSimple(
+      backend.model,
+      normalizeContext({ messages: [] }),
+    );
+    await waitFor(() => backend.calls.length === 1);
+    backend.calls[0]!.signal!.addEventListener(
+      "abort",
+      () => backend.calls[0]!.finish(),
+      { once: true },
+    );
+    expect((await running.result()).stopReason).toBe("error");
+    expect(count(db)).toBe(0);
+    // Native Pi can issue its next attempt because no role failure was reported.
+    const retry = gate.streamSimple(
+      backend.model,
+      normalizeContext({ messages: [] }),
+    );
+    await waitFor(() => backend.calls.length === 2);
+    backend.calls[1]!.finish();
+    expect((await retry.result()).stopReason).toBe("stop");
+    await sleep(50);
+    expect(notify).not.toHaveBeenCalled();
+    expect(count(db)).toBe(0);
+  });
+  it("does not escalate cancellation of a queued request that never started a transport", async () => {
+    const root = await directory(),
+      db = database(root),
+      s = research(root);
+    s.config.effective.llm.max_concurrent_requests = 1;
+    db.createResearch(s);
+    const backend = controlled();
+    const notify = vi.fn();
+    const scheduler = new LLMScheduler(db, s.research_id, "worker", undefined, {
+      cancellationGraceMs: 10,
+      onUnresponsiveCancellation: notify,
+    });
+    const release = await scheduler.acquire();
+    const controller = new AbortController();
+    const running = scheduler
+      .providerGate(backend.provider)
+      .streamSimple(backend.model, normalizeContext({ messages: [] }), {
+        signal: controller.signal,
+      });
+    await waitFor(() => count(db, "queued") === 1);
+    controller.abort();
+    expect((await running.result()).stopReason).toBe("aborted");
+    await sleep(20);
+    expect(notify).not.toHaveBeenCalled();
+    expect(backend.calls).toHaveLength(0);
+    expect(count(db, "queued")).toBe(0);
+    expect(count(db)).toBe(1);
+    release();
   });
   it.each([30 * 24 * 3600, Number.MAX_VALUE])(
     "does not prematurely abort a stream with a %s second request timeout",

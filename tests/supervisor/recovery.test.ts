@@ -235,27 +235,47 @@ it("does not let a delayed review request replace an execution already admitted"
   expect(f.internal.launch).not.toHaveBeenCalled();
 });
 
-it("does not resurrect a finished runtime when a liveness probe returns late", async () => {
+it("does not resurrect a failed Researcher when its liveness probe returns late", async () => {
   const f = await fixture(),
     pending = deferred<boolean>(),
     entered = deferred<void>();
+  const runtimeKey = "runtime:" + f.research.research_id + ":researcher";
+  const actor: Actor = {
+    role: "researcher",
+    token: f.store.issueToken(f.research.research_id, "researcher"),
+    nonce: "researcher-nonce",
+  };
+  f.store.setMetadata(runtimeKey, {
+    ...f.store.metadata<Runtime>(f.runtimeKey)!,
+    role: actor.role,
+    worker_id: undefined,
+    token: actor.token,
+    nonce: actor.nonce,
+  });
+  f.store.mutate(f.research.research_id, "live_researcher", (m) => {
+    m.research.researcher_status = "idle";
+  });
+  const launch = vi.spyOn(f.internal, "launch").mockResolvedValue();
   f.internal.alive = async () => {
     entered.resolve();
     return pending.promise;
   };
   const scheduling = f.internal.schedule();
   await entered.promise;
-  f.store.setMetadata(f.runtimeKey, {
-    ...f.store.metadata<Runtime>(f.runtimeKey)!,
-    done: true,
+  await f.internal.dispatch("failed-while-probing", "failed", {
+    actor,
     error: "finished while probing",
   });
   pending.resolve(true);
   await scheduling;
-  expect(f.store.metadata<Runtime>(f.runtimeKey)).toMatchObject({
+  expect(f.store.metadata<Runtime>(runtimeKey)).toMatchObject({
     done: true,
     error: "finished while probing",
   });
+  expect(f.store.getResearch(f.research.research_id).researcher_status).toBe(
+    "failed",
+  );
+  expect(launch).not.toHaveBeenCalled();
 });
 
 it("does not reopen a finished runner while a native session file is being validated", async () => {

@@ -1,4 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+import type { Evaluation } from "../../src/protocol/index.js";
 import type { ResearchSession } from "../../src/pi/session.js";
 import { processIdentity } from "../../src/process/identity.js";
 import type { RunnerOptions } from "../../src/runner/main.js";
@@ -219,6 +222,136 @@ it("does not let a failed role cancel a different running role", async () => {
     )!;
     expect(await f.internal.alive(runtime)).toBe(false);
   });
+});
+
+it("allows a failed Worker's current nonce to finalize its experiment but forbids new work and stale cleanup", async () => {
+  const drain = deferred<void>();
+  const ready = deferred<RunnerOptions>();
+  const f = await supervisorFixture({
+    runRole: async (options) => {
+      ready.resolve(options);
+      await drain.promise;
+    },
+  });
+  f.onCleanup(() => drain.resolve());
+  await f.internal.launch("worker", f.w.worker_id);
+  const options = await ready.promise;
+  const actor = {
+    role: "worker" as const,
+    worker_id: f.w.worker_id,
+    token: options.token,
+    nonce: options.nonce,
+  };
+  const evaluation: Evaluation = {
+    evaluation_id: "cleanup-experiment",
+    research_id: f.s.research_id,
+    worker_id: f.w.worker_id,
+    run_number: 1,
+    output_directory: join(f.w.experiment_path, "run-1"),
+    candidate_commit: f.w.parent_commit,
+    command: "run experiment",
+    status: "starting",
+    created_at: Date.now(),
+    finished_at: null,
+    pid: null,
+    process_start_identity: null,
+    exit_code: null,
+    metrics: null,
+    log_path: join(f.w.experiment_path, "run-1", "execution.log"),
+    error: null,
+  };
+  f.store.mutate(f.s.research_id, "active-experiment", (m) => {
+    f.store.saveEvaluation(m, evaluation);
+    f.store.saveWorker(m, { ...f.w, status: "evaluating" });
+  });
+  f.store.enqueue(
+    f.s.research_id,
+    "supervisor",
+    "begin_evaluation",
+    {
+      actor,
+      worker_id: f.w.worker_id,
+      command: "pending experiment",
+    },
+    "pending-experiment",
+  );
+  await f.internal.dispatch("worker-failed", "failed", {
+    actor,
+    error: "API request failed",
+  });
+  expect(options.signal!.aborted).toBe(true);
+  expect(f.store.worker(f.s.research_id, f.w.worker_id).status).toBe("failed");
+  expect(f.store.getResearch(f.s.research_id).status).toBe("running");
+
+  for (const method of ["begin_evaluation", "request_review", "complete"])
+    await expect(
+      f.internal.dispatch("no-new-" + method, method, {
+        actor,
+        worker_id: f.w.worker_id,
+      }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
+    detached: process.platform !== "win32",
+    stdio: "ignore",
+  });
+  const exited = new Promise<void>((resolve) =>
+    child.once("exit", () => resolve()),
+  );
+  f.onCleanup(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await exited;
+  });
+  const identity = (await processIdentity(child.pid!))!;
+  expect(identity).toBeTruthy();
+  await expect(
+    f.internal.dispatch("late-process-registration", "evaluation_process", {
+      actor,
+      evaluation_id: evaluation.evaluation_id,
+      pid: child.pid,
+      process_start_identity: identity,
+    }),
+  ).resolves.toMatchObject({ result: { status: "running", pid: child.pid } });
+  child.kill();
+  await exited;
+  await expect(
+    f.internal.dispatch("late-experiment-finish", "finish_evaluation", {
+      actor,
+      evaluation_id: evaluation.evaluation_id,
+      exit_code: null,
+      error: "Execution stopped during Worker cleanup",
+    }),
+  ).resolves.toMatchObject({
+    result: { status: "failed", finished_at: expect.any(Number) },
+  });
+  expect(f.store.worker(f.s.research_id, f.w.worker_id).status).toBe("failed");
+  await expect(
+    f.internal.dispatch("late-admission-cancel", "cancel_evaluation_request", {
+      actor,
+      worker_id: f.w.worker_id,
+      begin_request_id: "pending-experiment",
+    }),
+  ).resolves.toEqual({
+    cancelled: true,
+    begin_request_id: "pending-experiment",
+  });
+  expect(f.store.response("pending-experiment")).toMatchObject({
+    error_code: "request_cancelled",
+  });
+
+  for (const method of [
+    "finish_evaluation",
+    "evaluation_process",
+    "cancel_evaluation_request",
+  ])
+    await expect(
+      f.internal.dispatch("stale-" + method, method, {
+        actor: { ...actor, nonce: "retired-runtime" },
+        evaluation_id: evaluation.evaluation_id,
+        worker_id: f.w.worker_id,
+        begin_request_id: "pending-experiment",
+      }),
+    ).rejects.toMatchObject({ code: "forbidden" });
 });
 
 it("records a Worker crash once and aborts only its pending Reviewer", async () => {

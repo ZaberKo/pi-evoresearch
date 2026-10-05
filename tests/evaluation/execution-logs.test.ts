@@ -154,11 +154,9 @@ describe("execution log access", () => {
     });
     e.log_path = join(root, "execution.log");
     db.mutate(s.research_id, "log_path", (m) => db.saveEvaluation(m, e));
-    const service = new ResearchService(
-      db,
-      s.research_id,
-      async () => "exited",
-    );
+    const service = new ResearchService(db, s.research_id, {
+      inspectProcess: async () => "exited",
+    });
     service.evaluationProcess(e.evaluation_id, 12345, "process-start");
     return { root, db, s, e, service };
   }

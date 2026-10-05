@@ -45,7 +45,7 @@ import {
   type ExtensionFactory,
   type AgentSession,
 } from "@earendil-works/pi-coding-agent";
-import type { Provider } from "@earendil-works/pi-ai";
+import { retryAssistantCall, type Provider } from "@earendil-works/pi-ai";
 import type {
   FrameworkConfig,
   Role,
@@ -99,6 +99,8 @@ export interface ResearchSessionOptions {
   extensionFactories?: ExtensionFactory[];
   activity?: AssistantActivity;
   onActivityChange?: (active: boolean) => void;
+  /** Cancels initialization and summary backoff along with the owning role. */
+  signal?: AbortSignal;
 }
 function nativeSessionDir(cwd: string, agentDir: string): string {
   return join(
@@ -182,8 +184,7 @@ export async function createResearchSession(
       };
       let summaryThinking = (roleConfig.thinkingLevel ??
         persistedSettings.getDefaultThinkingLevel()) as
-        | AgentSession["thinkingLevel"]
-        | undefined;
+        AgentSession["thinkingLevel"] | undefined;
       const modelSpec = roleConfig.model;
       if (modelSpec && !/^[^/]+\/.+$/.test(modelSpec))
         throw new Error(
@@ -197,35 +198,54 @@ export async function createResearchSession(
         options.summarize ??
         (async (request) => {
           updateBudgets();
-          const result = await runtime.completeSimple(
-            model!,
-            {
-              systemPrompt: request.instructions,
-              messages: [
+          const signal =
+            request.signal && options.signal
+              ? AbortSignal.any([request.signal, options.signal])
+              : (request.signal ?? options.signal);
+          const result = await retryAssistantCall(
+            async () => {
+              signal?.throwIfAborted();
+              const attempt = await runtime.completeSimple(
+                model!,
                 {
-                  role: "user",
-                  content: summaryInput(request),
-                  timestamp: Date.now(),
+                  systemPrompt: request.instructions,
+                  messages: [
+                    {
+                      role: "user",
+                      content: summaryInput(request),
+                      timestamp: Date.now(),
+                    },
+                  ],
                 },
-              ],
+                {
+                  maxTokens: Math.min(request.maxTokens, summaryTokens),
+                  reasoning:
+                    summaryThinking === "off" ? undefined : summaryThinking,
+                  signal,
+                },
+              );
+              // Every returned attempt can be billed, including failures. Record
+              // it once here; retry cancellation does not add synthetic usage.
+              manager.appendUsage(
+                "research_summary",
+                attempt.provider,
+                attempt.model,
+                attempt.usage,
+              );
+              return attempt;
             },
-            {
-              maxTokens: Math.min(request.maxTokens, summaryTokens),
-              reasoning:
-                summaryThinking === "off" ? undefined : summaryThinking,
-              signal: request.signal,
-            },
+            settings.getRetrySettings(),
+            signal,
           );
-          // Usage is metadata, not a conversation message. Record it even when
-          // the provider reports a billed failure; do not duplicate it on compaction.
-          manager.appendUsage(
-            "research_summary",
-            result.provider,
-            result.model,
-            result.usage,
-          );
-          if (result.stopReason === "error" || result.stopReason === "aborted")
+          if (result.stopReason === "error")
             throw new Error(result.errorMessage ?? "Summary request failed.");
+          if (result.stopReason === "aborted" && result.errorMessage)
+            throw new Error(result.errorMessage, {
+              cause: signal?.aborted ? signal.reason : undefined,
+            });
+          signal?.throwIfAborted();
+          if (result.stopReason === "aborted")
+            throw new Error("Summary request cancelled.");
           return result.content
             .filter((c) => c.type === "text")
             .map((c) => c.text)

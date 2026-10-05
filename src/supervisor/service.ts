@@ -1,3 +1,4 @@
+import { ResearchLifecycle } from "./research-lifecycle.js";
 import { like } from "drizzle-orm";
 import { metadata } from "../store/schema.js";
 import type { GuardCleanup } from "../resources/guard-report.js";
@@ -74,12 +75,28 @@ function executionError(message: string | null, explanation: string): string {
     ? message
     : message + "\n" + explanation;
 }
+export interface ResearchServiceOptions {
+  inspectProcess?: typeof inspectProcessGroup;
+  /** Recheck owner shutdown in the same transaction that admits new work. */
+  beforeAdmission?: () => void;
+}
 export class ResearchService {
+  readonly lifecycle: ResearchLifecycle;
+  readonly inspectProcess: typeof inspectProcessGroup;
   constructor(
     readonly store: Store,
     readonly researchId: string,
-    readonly inspectProcess = inspectProcessGroup,
-  ) {}
+    private readonly options: ResearchServiceOptions = {},
+  ) {
+    this.inspectProcess = options.inspectProcess ?? inspectProcessGroup;
+    this.lifecycle = new ResearchLifecycle(store, researchId, (m, text, kind) =>
+      this.notify(m, text, kind),
+    );
+  }
+  private requireAdmission(research: Research): void {
+    this.options.beforeAdmission?.();
+    this.requireNotStopped(research);
+  }
   /** Terminal status does not release a slot while its commands/reviews drain. */
   reservedWorkerIds(): Set<string> {
     const ids = new Set(
@@ -215,7 +232,7 @@ export class ResearchService {
         "worker_problem",
         workerId,
       );
-      this.settle(m);
+      this.lifecycle.settle(m);
       return {};
     });
   }
@@ -263,18 +280,9 @@ export class ResearchService {
         "worker_cancelled",
         workerId,
       );
-      this.settle(m);
+      this.lifecycle.settle(m);
       return {};
     });
-  }
-  private settle(m: Mutation) {
-    if (
-      m.research.status === "pausing" &&
-      !this.store
-        .workers(this.researchId)
-        .some((w) => !TERMINAL_WORKERS.has(w.status))
-    )
-      m.research.status = "paused";
   }
   verify(actor: Actor, roles: Actor["role"][]): void {
     const cap = this.store.capability(actor.token);
@@ -298,6 +306,21 @@ export class ResearchService {
       )
         fail("Researcher runtime is stale", "forbidden");
     }
+  }
+  /** New Researcher work must recheck closure at its commit boundary. */
+  private requireResearcherWork(actor: Actor, research: Research): void {
+    this.verify(actor, ["researcher"]);
+    const runtime = this.store.metadata<{ done?: boolean }>(
+      "runtime:" + this.researchId + ":researcher",
+    );
+    if (
+      runtime?.done ||
+      !["running", "idle"].includes(research.researcher_status)
+    )
+      fail(
+        "This Researcher is closing or unavailable; no new work is accepted.",
+        "researcher_unavailable",
+      );
   }
   async launch(
     parentId: string | null,
@@ -398,15 +421,13 @@ export class ResearchService {
       this.researchId,
       "proposal_accepted",
       (m) => {
-        this.requireNotStopped(m.research);
-        this.verify(actor, ["researcher"]);
+        this.requireAdmission(m.research);
         if (m.research.status !== "running")
           fail(
             "Research is paused. Wait for the user to resume before launching new Workers; do not repeatedly retry launch_worker.",
             "paused",
           );
-        if (m.research.researcher_status === "refresh_pending")
-          fail("Researcher refresh is pending", "refresh_pending");
+        this.requireResearcherWork(actor, m.research);
         const l = m.research.limits;
         const now = Date.now();
         if (
@@ -458,18 +479,7 @@ export class ResearchService {
         };
         this.store.saveWorker(m, worker);
         m.research.worker_launches++;
-        if (
-          l.max_proposals !== null &&
-          m.research.worker_launches >= l.max_proposals
-        ) {
-          m.research.status = "pausing";
-          m.research.pause_reason = "budget";
-          this.notify(
-            m,
-            "Proposal budget reached. Do not submit new proposals. Accepted Workers continue; collect their results.",
-            "budget",
-          );
-        }
+        this.lifecycle.checkBudget(m);
         return { worker_id: workerId, status: "accepted" };
       },
       requestId,
@@ -477,122 +487,13 @@ export class ResearchService {
     );
   }
   pause(reason: "user" | "budget" = "user", requestId?: string) {
-    return this.store.mutate(
-      this.researchId,
-      "paused",
-      (m) => {
-        this.requireNotStopped(m.research);
-        m.research.status = "pausing";
-        m.research.pause_reason = reason;
-        this.notify(
-          m,
-          `Research paused (${reason}). Do not submit new proposals. Already accepted Workers continue; collect and summarize their results.`,
-          "pause",
-        );
-        this.settle(m);
-        return { status: m.research.status };
-      },
-      requestId,
-      hash(reason),
-    );
+    return this.lifecycle.pause(reason, requestId);
   }
   resume(requestId?: string, task?: import("../protocol/index.js").TaskSpec) {
-    return this.store.mutate(
-      this.researchId,
-      "resumed",
-      (m) => {
-        this.requireNotStopped(m.research);
-        if (!task && m.research.researcher_status === "refresh_pending")
-          fail(
-            "Researcher is already rebuilding. Wait for it to become ready before resuming proposal dispatch.",
-          );
-        const retryResearcher = m.research.researcher_status === "failed";
-        const retryOnly = retryResearcher && task === undefined;
-        if (m.research.status === "running" && !retryResearcher)
-          fail("Research is already running");
-        if (
-          task &&
-          (task.repo !== researchTask(m.research).repo ||
-            task.comparison_hash !== researchTask(m.research).comparison_hash)
-        )
-          fail(
-            "resume task must preserve base_branch, repository, the research spec and the task text apart from limits. Change only limits; use start for a different research.",
-          );
-        const l = task?.limits ?? m.research.limits;
-        if (
-          !retryOnly &&
-          ((l.max_proposals !== null &&
-            m.research.worker_launches >= l.max_proposals) ||
-            (l.max_walltime !== null &&
-              Date.now() - m.research.created_at >= l.max_walltime * 1000))
-        )
-          fail(
-            "Research budget is exhausted. Increase or remove the exhausted max_proposals/max_walltime in research.md, then use /evoresearch resume; used totals are not reset.",
-            "budget_exhausted",
-          );
-        let limitsMessage = "";
-        if (task) {
-          const before = m.research.limits;
-          m.research.limits = task.limits;
-          limitsMessage = `Task limits updated. Before: ${JSON.stringify(before)}; now: ${JSON.stringify(task.limits)}. Used totals and baseline are unchanged.`;
-        }
-        let retryMessage = "";
-        if (retryResearcher) {
-          const context = this.store.metadata<ResearcherContext>(
-            researcherContextKey(this.researchId),
-          );
-          const previous = {
-            old_session:
-              m.research.researcher_session ?? context?.source ?? null,
-            reason: m.research.last_error?.message ?? "Researcher failed",
-          };
-          this.store.setMetadata(researcherContextKey(this.researchId), {
-            request_id: requestId ?? id(),
-            kind: "retry",
-            source: previous.old_session,
-            notice: context?.notice,
-          } satisfies ResearcherContext);
-          m.research.researcher_status = "refresh_pending";
-          m.research.last_error = null;
-          retryMessage = [
-            `Your previous conversation ended with an error: ${previous.reason}`,
-            "Continue from the supplied summary and current Worker states. Check the outcome of earlier actions before repeating them; accepted Workers have not been relaunched.",
-          ].join("\n");
-        }
-        if (!retryOnly) {
-          m.research.status = "running";
-          m.research.pause_reason = null;
-        }
-        this.notify(
-          m,
-          [
-            retryOnly
-              ? `Your conversation is restarting. Research remains ${m.research.status}; accepted Workers and used budgets are unchanged.`
-              : "Research resumed. Continue proposing work when capacity is available.",
-            limitsMessage,
-            retryMessage,
-          ]
-            .filter(Boolean)
-            .join("\n\n"),
-          "resume",
-        );
-        return { status: m.research.status };
-      },
-      requestId,
-      task ? hash(task.raw) : undefined,
-    );
+    return this.lifecycle.resume(requestId, task);
   }
   checkDeadline() {
-    const s = this.research();
-    if (
-      !isResearchStopped(s) &&
-      s.status === "running" &&
-      ((s.limits.max_walltime !== null &&
-        Date.now() - s.created_at >= s.limits.max_walltime * 1000) ||
-        (s.limits.max_proposals !== null &&
-          s.worker_launches >= s.limits.max_proposals))
-    )
-      this.pause("budget");
+    this.lifecycle.checkDeadline();
   }
   message(text: string, mode: "queue" | "steer", requestId: string) {
     if (!text.trim()) fail("Message is empty");
@@ -653,7 +554,7 @@ export class ResearchService {
         fail("Terminal Worker cannot be reopened");
       const updated = { ...worker, ...patch };
       this.store.saveWorker(m, updated);
-      this.settle(m);
+      this.lifecycle.settle(m);
       return updated;
     });
   }
@@ -760,6 +661,7 @@ export class ResearchService {
     reviewerId: string,
   ) {
     return this.store.mutate(this.researchId, "review_started", (m) => {
+      this.requireAdmission(m.research);
       const worker = this.store.worker(this.researchId, workerId);
       if (
         TERMINAL_WORKERS.has(worker.status) ||
@@ -880,7 +782,7 @@ export class ResearchService {
         w.status = "running";
         w.candidate_commit = result.candidate_commit;
         this.store.saveWorker(m, w);
-        this.settle(m);
+        this.lifecycle.settle(m);
         return review;
       },
       requestId,
@@ -945,6 +847,7 @@ export class ResearchService {
       this.researchId,
       "evaluation_started",
       (m) => {
+        this.requireAdmission(m.research);
         beforeAccept?.();
         if (
           this.store.metadata(
@@ -1389,7 +1292,7 @@ ${w.result ? "Result: " + JSON.stringify(w.result) : "No comparable final result
           w.result ? "result" : "worker_abandoned",
           workerId,
         );
-        this.settle(m);
+        this.lifecycle.settle(m);
         return {};
       },
       requestId,
@@ -1414,7 +1317,8 @@ ${w.result ? "Result: " + JSON.stringify(w.result) : "No comparable final result
     if (previous) return previous;
     const text = handoffText.replace(/\r\n/g, "\n").replace(/\n?$/, "\n");
     const research = this.research();
-    this.requireNotStopped(research);
+    this.requireAdmission(research);
+    this.requireResearcherWork(actor, research);
     const relativePath = "researcher_handoff.md";
     await atomicWrite(
       await safePath(research.directory, relativePath, false),
@@ -1424,8 +1328,8 @@ ${w.result ? "Result: " + JSON.stringify(w.result) : "No comparable final result
       this.researchId,
       "researcher_refresh_requested",
       (m) => {
-        this.requireNotStopped(m.research);
-        this.verify(actor, ["researcher"]);
+        this.requireAdmission(m.research);
+        this.requireResearcherWork(actor, m.research);
         m.research.researcher_status = "refresh_pending";
         this.store.setMetadata(researcherContextKey(this.researchId), {
           request_id: requestId,

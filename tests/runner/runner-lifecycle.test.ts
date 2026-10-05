@@ -20,6 +20,7 @@ import {
   runRole,
 } from "../../src/runner/main.js";
 import * as sessions from "../../src/pi/session.js";
+import * as background from "../../src/background/extension.js";
 import { subagentsPackagePath } from "../support/research-session.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
@@ -38,9 +39,20 @@ afterEach(() => {
     rmSync(root, { recursive: true, force: true });
 });
 
-it.each(["stop", "model-error"])(
+it.each([
+  "stop",
+  "paused-stop",
+  "model-error",
+  "model-error-with-cleanup-error",
+  "slot-release-error",
+])(
   "persists the final native session after %s",
   async (mode) => {
+    const interrupted = mode === "stop" || mode === "paused-stop";
+    const infrastructureFailed = mode === "slot-release-error";
+    const modelError = infrastructureFailed
+      ? "Terminal fixture model failure: HTTP 503"
+      : "Terminal fixture model failure";
     const root = mkdtempSync(join(tmpdir(), "evo-final-session-"));
     roots.push(root);
     const agentDir = join(root, "agent");
@@ -57,8 +69,8 @@ it.each(["stop", "model-error"])(
       directory: root,
       created_at: Date.now(),
       state_version: 0,
-      status: "running",
-      pause_reason: null,
+      status: mode === "paused-stop" ? "paused" : "running",
+      pause_reason: mode === "paused-stop" ? "user" : null,
       worker_launches: 0,
       researcher_refresh_count: 0,
       researcher_session: null,
@@ -79,6 +91,10 @@ it.each(["stop", "model-error"])(
       config,
     };
     store.createResearch(research);
+    if (infrastructureFailed)
+      store.db.exec(
+        "CREATE TRIGGER reject_release BEFORE DELETE ON llm_requests WHEN OLD.status='active' BEGIN SELECT RAISE(ABORT, 'release write refused'); END",
+      );
     const token = store.issueToken(research.research_id, "researcher");
     store.setMetadata("runtime:" + research.research_id + ":researcher", {
       nonce: "runner-nonce",
@@ -94,13 +110,13 @@ it.each(["stop", "model-error"])(
       tokensPerSecond: Infinity,
     });
     fake.setResponses([
-      mode === "stop"
+      interrupted
         ? fauxAssistantMessage(fauxToolCall("wait_for_stop", {}), {
             stopReason: "toolUse",
           })
         : fauxAssistantMessage("Final failure evidence", {
             stopReason: "error",
-            errorMessage: "Terminal fixture model failure",
+            errorMessage: modelError,
           }),
     ]);
     runtime.registerNativeProvider(fake.provider);
@@ -109,6 +125,21 @@ it.each(["stop", "model-error"])(
       toolStarted = resolve;
     });
     const originalCreate = sessions.createResearchSession;
+    if (mode === "model-error-with-cleanup-error") {
+      const createBackground = background.createBackgroundExtension;
+      vi.spyOn(background, "createBackgroundExtension").mockImplementation(
+        (options) => {
+          const jobs = createBackground(options);
+          return {
+            ...jobs,
+            close: async () => {
+              await jobs.close();
+              throw new Error("Background cleanup failure");
+            },
+          };
+        },
+      );
+    }
     vi.spyOn(sessions, "createResearchSession").mockImplementation((options) =>
       originalCreate({
         ...options,
@@ -150,15 +181,18 @@ it.each(["stop", "model-error"])(
       }),
     );
     const saved: SessionRef[] = [];
+    const failureReports: string[] = [];
     const pump = setInterval(() => {
       for (const item of store.pending(research.research_id, "supervisor")) {
         const args = JSON.parse(item.args);
         if (item.method === "session") saved.push(args.session);
+        if (item.method === "failed") failureReports.push(args.error);
         store.finish(item.id, {});
       }
     }, 5);
     const controller = new AbortController();
     let handle: sessions.ResearchSession | undefined;
+    let disposed: ReturnType<typeof vi.spyOn> | undefined;
     const role = runRole({
       role: "researcher",
       researchId: research.research_id,
@@ -169,14 +203,17 @@ it.each(["stop", "model-error"])(
       agentDir,
       signal: controller.signal,
       onSession: (value) => {
-        if (value) handle = value;
+        if (value) {
+          handle = value;
+          disposed = vi.spyOn(value, "dispose");
+        }
       },
     });
     // Cancellation can reject an in-flight ordinary RPC; its bounded final save
     // must still reach the Supervisor once the native tool result has settled.
     const outcome = role.catch(() => undefined);
     try {
-      if (mode === "stop") {
+      if (interrupted) {
         await Promise.race([
           started,
           role.then(() => {
@@ -186,9 +223,10 @@ it.each(["stop", "model-error"])(
           }),
         ]);
         controller.abort();
-      } else
-        await expect(role).rejects.toThrow("Terminal fixture model failure");
+      } else if (infrastructureFailed) await outcome;
+      else await expect(role).rejects.toThrow("Terminal fixture model failure");
       await outcome;
+      expect(disposed).toHaveBeenCalledOnce();
       expect(saved.length).toBeGreaterThan(0);
       expect(saved.at(-1)?.leaf_id).toBe(handle!.manager.getLeafId());
       expect(saved.at(-1)?.branch_hash).toBe(
@@ -205,10 +243,23 @@ it.each(["stop", "model-error"])(
         context_usage: { contextWindow: 64000 },
       });
       expect(JSON.stringify(handle!.manager.getBranch())).toContain(
-        mode === "stop"
-          ? "Tool stopped with recorded final output"
-          : "Terminal fixture model failure",
+        interrupted ? "Tool stopped with recorded final output" : modelError,
       );
+      if (infrastructureFailed) {
+        expect(failureReports).toHaveLength(1);
+        expect(failureReports[0]).toContain("release write refused");
+        expect(JSON.stringify(handle!.manager.getBranch())).toContain(
+          "Failed to release LLM concurrency slot",
+        );
+        // The owner has been told to close; a failed delete cannot fake release.
+        expect(
+          store.db.prepare("SELECT status FROM llm_requests").all(),
+        ).toEqual([{ status: "active" }]);
+      }
+      if (mode === "paused-stop")
+        expect(JSON.stringify(handle!.manager.getBranch())).toContain(
+          "Research is currently paused. Collect and summarize existing Worker results; do not launch new Workers until the user resumes research.",
+        );
     } finally {
       controller.abort();
       await outcome;

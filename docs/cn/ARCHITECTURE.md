@@ -85,6 +85,10 @@ sequenceDiagram
 
 ProcessGuard 处理进程及其命令后代的终止；`supervisor/processes.ts` 只核对进程身份和清理回执。`supervisor/recovery.ts` 是整轮数据库收尾的唯一入口，正常退出和异常恢复共用原子记录过程。正常 stop 先走角色退出协议，强杀恢复只登记中断，不自动重启旧角色。界面按最后保存的记录提供尽力展示，实时占用和速度不参与历史恢复。
 
+正常 stop 在退出收尾阶段继续处理角色的最终持久请求；即使角色和 guard 已退出，排队中的最后会话提交也先处理，再关闭研究记录。RPC 中的参数或证据校验错误只返回给调用者；底层 SQLite 故障（包括查询错误的 cause）进入 Supervisor 致命故障收尾，不能在内部记录失败后继续派发。
+
+所有新工作在最终接纳事务内共用关闭检查，异步文件或候选检查期间发生 stop 后，不能再接纳 Worker、审查、实验或 refresh；已有工作的结果与会话收尾继续提交。Supervisor 在内存中保留首次致命错误，只有持久化成功才标记已记录，记录暂时失败时在原退出期限内重试，留档前再做一次尽力记录；不延长退出期限。内部故障可升级正在进行的 stop，但后续普通退出不会覆盖它。
+
 ## Worker 完成后如何通知 Researcher
 
 完成不是“工具返回一个成功 JSON”就结束。程序先登记结果，再保存 Worker 最终会话，最后在同一次状态变更中将 Worker 标为 completed 并写入 `kind=result` 的 inbox 消息。只有这时它才可作为父代。
@@ -118,23 +122,31 @@ inbox 为空时不扫描会话。一次检查中已写入会话的消息共用�
 
 每项研究同时只有一个前台 Pi attachment，由 [attachment.ts](../../src/attachment.ts) 在现有 SQLite metadata 中原子认领。占用记录包含 Pi PID、进程启动身份及进程内 nonce；reload 保留，stop 不释放，detach、退出或成功切换研究时释放。后续 attach 确认原 Pi 已退出后可接手；没有额外锁文件、心跳或后台服务。这与 Supervisor 对 Git 项目的运行占用分开：前台退出释放 attachment，但不停止研究。
 
-Research 的 `status` 直接记录 running/pausing/paused/stopped，是研究状态的唯一判断来源，与 Researcher 会话本身的工作状态分开。`pause` 和预算到限不取消已接受 Worker。stop 完整收尾后写 stopped，并保留 pause_reason；显式加载旧进度时恢复为 paused（有暂停原因）或 running。Worker 容量满只拒绝新增派发，释放容量后可继续。
+Research 的 `status` 直接记录 running/pausing/paused/stopped，是研究状态的唯一判断来源，与 Researcher 会话本身的工作状态分开。[ResearchLifecycle](../../src/supervisor/research-lifecycle.ts) 集中管理人工暂停、预算暂停、Researcher 致命失败和恢复：失败与角色关闭在同一事务中记录，研究进入 pausing/paused，Supervisor 保持运行。已接受 Worker 继续，Worker／Reviewer 失败仍局部处理。Supervisor 自身致命错误走 stop 收尾并退出。
+
+重复 pause 不新增通知或覆盖原因；resume 只接受暂停研究，拒绝正在初始化或重建的 Researcher。失败恢复先记录上下文转换和恢复派发意图，保持暂停，等旧角色、资源清理和该角色已发起的请求全部结束后冻结最后可用来源。排队中或处理中仍有最后一次会话提交时，不启动后继；Worker／Reviewer 的退出检查也使用同一边界，等待最后完成记录。派发和 refresh 在最终提交时再次确认角色仍可工作，拒绝关闭后的迟到操作。新 Researcher 登记成功才提交恢复，复查预算后解除暂停；初始化失败保留来源和错误，用户在重建期间 pause 则撤销恢复派发意图。不恢复失败 Worker 或重放未完成工具。stop 完整收尾后写 stopped，并保留 pause_reason；显式加载旧进度时恢复为 paused（有暂停原因）或 running。Worker 容量满只拒绝新增派发，释放容量后可继续。
 
 首次交互式 start 成功后自动 attach 并打开研究面板，后续命令针对它。同一 Git 项目（含关联 worktree）同时只允许一项运行中的研究。新 Pi 使用 `attach [research_id]` 连接已有研究；`view` 和 `dashboard` 只使用当前连接，不隐式选择。关闭面板、浏览器或前台 Pi 不停止研究；`stop` 才取消角色、托管进程并收尾留档。后台化不意味着系统重启后自动恢复。重新 start 加载旧进度的规则和平台限制见 [STORAGE.md](STORAGE.md)。
 
 Researcher 的人工输入、queue/steer 和研究管理命令统一提交给 Supervisor。它检查研究状态并投递给所属角色，不替 Researcher 做研究决策；研究策略和 proposal 编排仍由 Researcher 承担。完成的对话以 Pi 原生 session 为准，运行中的会话信息从角色进程传回，前台断开不取消已接受的工作。进程意外退出后不自动重放未知结果的工具调用。
 
+runner 的注册、会话发布、活动状态、消息确认和角色结束等短控制请求有 30 秒等待上限，超时不重新提交请求；失败报告与最终会话收尾另用短期限，保证能继续清理资源。实验准入和审查等长业务等待不受此期限限制。模型对话及框架摘要都沿用 Pi 的重试策略；对话最终失败或初始化失败进入对应角色的收尾流程。手动 compact 的摘要 API 失败向调用者报告，保留原会话，不直接结束角色。
+
+LLMScheduler 将正常 API 错误与调度基础设施故障分开处理。基础设施故障只通知所属角色一次，停止后续准入并取消在途请求，随后走相同的角色收尾流程；不会通过匹配错误字符串改变重试策略，也不会将无法释放的活动槽伪记为已结束。
+
+实验执行与最终确认分开：一次执行只提交一个最终结果；确认等待超时不会追加相互冲突的失败结果。收尾请求失败补充诊断，保留原始错误，等待 Supervisor 按持久请求和进程记录完成核对。
+
 ## 实现入口
 
-代码按职责分组。前台通过回环 HTTP 访问 Supervisor，浏览器 Dashboard 始终使用 HTTPS；角色通过 IPC 调用 Supervisor 的业务操作。平台进程探测位于底层模块，不依赖 Supervisor 或数据库。
+代码按职责分组。前台通过回环 HTTP 访问 Supervisor，浏览器 Dashboard 始终使用 HTTPS；角色通过 SQLite 持久请求队列调用 Supervisor 的业务操作，IPC 负责进程控制、实时会话和 Reviewer 背景传递。平台进程探测位于底层模块，不依赖 Supervisor 或数据库。
 
 | 目录 / 入口                                                                                                             | 职责                                                                                                                                                                                                                                                                                                           |
 | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [host.ts](../../src/host.ts)、[client.ts](../../src/client.ts)                                                          | Pi 命令入口，以及 check/start/attach、服务连接和客户端请求                                                                                                                                                                                                                                                     |
 | [protocol/](../../src/protocol/index.ts)、[domain/](../../src/domain/frontier.ts)                                       | 跨进程的数据类型、状态枚举，以及纯领域计算                                                                                                                                                                                                                                                                     |
 | [task/](../../src/task/index.ts)、[config/](../../src/config/index.ts)                                                  | 任务与 spec 校验、配置合并、预算规则                                                                                                                                                                                                                                                                           |
-| [supervisor/](../../src/supervisor/main.ts)                                                                             | 管理活跃角色、派发操作、退出与恢复；[service.ts](../../src/supervisor/service.ts) 负责持久化业务规则，[reload.ts](../../src/supervisor/reload.ts) 准备重新加载时的 Researcher 上下文                                                                                                                           |
-| [runner/](../../src/runner/main.ts)                                                                                     | 单个角色的进程、会话、工具、消息投递和收尾；通过 IPC 请求业务操作                                                                                                                                                                                                                                              |
+| [supervisor/](../../src/supervisor/main.ts)                                                                             | 管理活跃角色、派发操作、退出与恢复；[service.ts](../../src/supervisor/service.ts) 负责持久化业务规则，[research-lifecycle.ts](../../src/supervisor/research-lifecycle.ts) 集中管理暂停和 Researcher 恢复，[reload.ts](../../src/supervisor/reload.ts) 准备重新加载上下文                                       |
+| [runner/](../../src/runner/main.ts)                                                                                     | 单个角色的进程、会话、工具、消息投递和收尾；通过 SQLite 持久请求队列提交业务操作                                                                                                                                                                                                                               |
 | [pi/](../../src/pi/session.ts)                                                                                          | Pi SDK 资源与会话适配、上下文构造和用量；[session-input.ts](../../src/pi/session-input.ts) 单独管理输入准备、压缩、取消和关闭的顺序                                                                                                                                                                            |
 | [roles/](../../src/roles/prompts.ts)                                                                                    | 三类角色的指令、初始消息和专属工具定义                                                                                                                                                                                                                                                                         |
 | [delegation/](../../src/delegation/subagents.ts)                                                                        | pi-subagents 公开接口集成、助手活动和权限桥接                                                                                                                                                                                                                                                                  |

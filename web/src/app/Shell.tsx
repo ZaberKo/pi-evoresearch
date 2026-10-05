@@ -137,6 +137,9 @@ export function Topbar({
   const { research } = snapshot;
   const failed = research.researcher_status === "failed";
   const running = research.status === "running";
+  const rebuilding = ["starting", "refresh_pending"].includes(
+    research.researcher_status,
+  );
   const status = research.status;
   return (
     <header className="topbar">
@@ -158,24 +161,29 @@ export function Topbar({
             <>
               {status}
               {research.pause_reason === "budget" ? " · budget reached" : ""}
+              {research.pause_reason === "researcher_failed"
+                ? " · Researcher failed"
+                : ""}
             </>
           }
         />
         <Button
           disabled={readonly}
-          icon={failed ? RotateCcw : running ? Pause : Play}
+          icon={running || rebuilding ? Pause : failed ? RotateCcw : Play}
           title={
             readonly
               ? "Controls are unavailable in this view"
-              : failed
-                ? "Rebuild the failed Researcher; existing Workers are not restarted"
-                : running
-                  ? "Pause new proposals. Accepted and queued Workers continue; Researcher conversations remain active."
-                  : "Allow new proposals again. Existing Workers are not restarted."
+              : !running && rebuilding
+                ? "Keep research paused after initialization. Researcher rebuilding and accepted Workers continue."
+                : failed
+                  ? "Rebuild the Researcher and resume research after initialization; failed Workers are not restarted"
+                  : running
+                    ? "Pause new proposals. Accepted and queued Workers continue; Researcher conversations remain active."
+                    : "Allow new proposals again. Existing Workers are not restarted."
           }
-          onClick={() => onCommand(failed || !running ? "resume" : "pause")}
+          onClick={() => onCommand(running || rebuilding ? "pause" : "resume")}
         >
-          {failed ? "Retry Researcher" : running ? "Pause" : "Resume"}
+          {running ? "Pause" : rebuilding ? "Keep paused" : "Resume"}
         </Button>
       </div>
     </header>

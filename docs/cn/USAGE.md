@@ -170,7 +170,7 @@ Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要
 ## 5. 暂停、恢复与结果
 
 - `/evoresearch pause`：停止接受新 proposal；已接受的 Worker，包括仍在排队的，继续执行和收尾。
-- `/evoresearch resume`：读取已连接研究原路径的 `research.md`。限制未改时按原限制恢复派发；Researcher 已失败且限制未改时只请求重建，保留当前暂停状态和预算。限制已改时应用新限制并恢复派发。可以修改未提交的限制，但不能顺带更改任务正文、Research spec 或 baseline。
+- `/evoresearch resume`：恢复 pausing/paused 研究，读取已连接研究原路径的 `research.md` 应用限制变更。Researcher 已失败时先重建，登记成功后恢复派发。可以修改未提交的限制，但不能顺带更改任务正文、Research spec 或 baseline。
 - `/evoresearch check`：读取 `research.md`，核对该项目的遗留状态，提醒已有研究和异常退出，不启动 Agent。
 - `/evoresearch start`：读取 `research.md` 并先执行检查；已有运行实例时拒绝重复启动；否则选择全新开始或加载同任务旧进度，成功后后续命令针对这项研究。
 - `/evoresearch attach [research_id]`：连接已有研究。省略 ID 时交互选择；不新建研究，也不重启已停止的角色。
@@ -178,7 +178,7 @@ Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要
 
 暂停不冻结 Researcher 对话：它仍可处理消息和整理结果。已有 Worker 尚未全部结束时显示 `pausing`，全部结束后显示 `paused`；两者都只禁止新增 proposal。恢复时系统通知 Researcher 可以继续派发，不重启已有 Worker。暂停期间仍计入总时间限制，累计 proposal 数也不重置。
 
-Researcher 明确失败后不会无限自动重试。修正报错原因后执行 `resume`（此时不要改 `research.md` 里的限制），或点击网页的 **Retry Researcher**。程序等旧角色收尾后创建新会话，保留旧记录，不重放未完成工具，也不重启其他 Worker。即使预算耗尽也能重建以继续分析；已有暂停保持不变。等 Researcher 就绪后再次 `resume` 才恢复派发；需要增加预算时，先改 `research.md` 的限制再执行 `resume`，它会更新限制、恢复派发并重建失败角色。
+Researcher 最终失败后自动暂停新派发，Supervisor 和已接受 Worker 继续运行。修正原因后执行一次 `resume`：程序等旧角色收尾，再用旧会话摘要创建新 Researcher；登记成功后复查预算并恢复派发。重建中重复恢复会被拒绝；重建失败保持暂停，用户在重建期间执行 `pause` 也会保持暂停。预算耗尽时需先改 `research.md` 的限制，已用预算不会重置。失败 Worker 的工作目录、会话和实验记录保留，但不自动重启；正常等待工具或后台实验的 Worker 继续，未完成调用不重放。详细状态限制见[命令参考](COMMANDS.md)。
 
 关面板、关浏览器或退出前台 Pi 不会停止研究；使用 `stop` 才停止后台角色及托管实验。新的 Pi 通过 `attach` 重新连接。后台 Supervisor 异常退出或电脑重启不等于自动恢复：重新 start 并选择加载旧进度会恢复记录和角色管理，中断训练不会自动续跑，需检查 Worker 状态并与 Researcher 决定下一步。进程与平台边界见[存储与恢复](STORAGE.md)。
 

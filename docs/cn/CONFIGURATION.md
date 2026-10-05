@@ -8,23 +8,23 @@
 
 按“内置默认值 → 用户级配置 → 项目配置”逐层合并：
 
-| 文件                                                                          | 用途                                |
-| ----------------------------------------------------------------------------- | ----------------------------------- |
-| `~/.pi/agent/evoresearch/config.json` 或 `config.jsonc`                       | 为每项研究提供用户级默认值          |
-| `<repo>/.pi/evoresearch/config.json` 或 `.pi/evoresearch/config.jsonc`                      | 目标项目的覆盖项，repo 来自任务文件 |
+| 文件                                                                   | 用途                                |
+| ---------------------------------------------------------------------- | ----------------------------------- |
+| `~/.pi/agent/evoresearch/config.json` 或 `config.jsonc`                | 为每项研究提供用户级默认值          |
+| `<repo>/.pi/evoresearch/config.json` 或 `.pi/evoresearch/config.jsonc` | 目标项目的覆盖项，repo 来自任务文件 |
 
 同一位置只保留一个文件。`.jsonc` 可以写 `//`、`/* */` 注释和尾随逗号；`.json` 不能带注释。设置 `PI_CODING_AGENT_DIR` 后，全局文件位于该目录的 `evoresearch/config.jsonc` 或 `config.json`。未知字段会报错。带字段说明的参考文件见 [example_config.jsonc](../../examples/example_config.jsonc)。准备项目时，技能会把 `roles` 整段注释掉的一份写到 `.pi/evoresearch/config.jsonc`。
 
-| 配置字段                                             | 内置默认 | 含义                                                            |
-| ---------------------------------------------------- | -------- | --------------------------------------------------------------- |
-| `dashboard_ip` | `127.0.0.1` | Dashboard 监听 IPv4 / IPv6 地址；`0.0.0.0` / `::` 监听所有网卡 |
-| `dashboard_port` | `40233` | 监听端口，`0` 表示由系统分配可用端口 |
-| `dashboard_tls` | `null` | 可选的 HTTPS 证书与私钥绝对路径；省略时自动生成进程内自签名证书 |
-| `llm.max_concurrent_requests`                        | `4`      | 每项研究同时进行的模型响应流数量                                |
-| `llm.request_timeout_seconds`                        | `600`    | 每次请求实际开始后的秒数上限，不含排队                          |
-| `roles.<role>.model`、`roles.<role>.thinkingLevel` | 不覆盖 | 分别继承研究启动时捕获的 Pi 模型和 thinking |
-| `roles.<role>.compaction` | 不覆盖 | 沿用 Pi 原生字段，覆盖该角色的压缩设置 |
-| `roles.worker.inheritance_summary_tokens` | `12000` | 子 Worker 首次继承父会话时的摘要输出预算 |
+| 配置字段                                           | 内置默认    | 含义                                                            |
+| -------------------------------------------------- | ----------- | --------------------------------------------------------------- |
+| `dashboard_ip`                                     | `127.0.0.1` | Dashboard 监听 IPv4 / IPv6 地址；`0.0.0.0` / `::` 监听所有网卡  |
+| `dashboard_port`                                   | `40233`     | 监听端口，`0` 表示由系统分配可用端口                            |
+| `dashboard_tls`                                    | `null`      | 可选的 HTTPS 证书与私钥绝对路径；省略时自动生成进程内自签名证书 |
+| `llm.max_concurrent_requests`                      | `4`         | 每项研究同时进行的模型响应流数量                                |
+| `llm.request_timeout_seconds`                      | `600`       | 每次请求实际开始后的秒数上限，不含排队                          |
+| `roles.<role>.model`、`roles.<role>.thinkingLevel` | 不覆盖      | 分别继承研究启动时捕获的 Pi 模型和 thinking                     |
+| `roles.<role>.compaction`                          | 不覆盖      | 沿用 Pi 原生字段，覆盖该角色的压缩设置                          |
+| `roles.worker.inheritance_summary_tokens`          | `12000`     | 子 Worker 首次继承父会话时的摘要输出预算                        |
 
 项目配置可以提高或降低用户级的并发值。合并后的配置保存在数据库 `config.effective`，来源保存在 `config.sources`。
 
@@ -55,15 +55,15 @@ Shell 的 `shellPath`、`shellCommandPrefix` 属于 Pi 自身的 `settings.json`
     "researcher": {
       "compaction": {
         "reserveTokens": 32768,
-        "keepRecentTokens": 20000
-      }
+        "keepRecentTokens": 20000,
+      },
     },
     "worker": {
       "compaction": {},
-      "inheritance_summary_tokens": 12000
+      "inheritance_summary_tokens": 12000,
     },
-    "reviewer": { "compaction": {} }
-  }
+    "reviewer": { "compaction": {} },
+  },
 }
 ```
 
@@ -81,10 +81,10 @@ Researcher 的自动、手动和溢出压缩仍生成研究专用摘要，compac
 
 ## 三种容量限制
 
-| 限制             | 来源                               | 占用与释放                           |
-| ---------------- | ---------------------------------- | ------------------------------------ |
-| 模型请求并发     | 配置 `llm.max_concurrent_requests` | 实际响应流进行时占用，结束后释放     |
-| 在途 Worker 数量 | 任务 `max_concurrent_workers`      | 从 proposal 接受直到 Worker 进入终态；省略时默认 8 |
+| 限制             | 来源                               | 占用与释放                                           |
+| ---------------- | ---------------------------------- | ---------------------------------------------------- |
+| 模型请求并发     | 配置 `llm.max_concurrent_requests` | 实际响应流进行时占用，结束后释放                     |
+| 在途 Worker 数量 | 任务 `max_concurrent_workers`      | 从 proposal 接受直到 Worker 进入终态；省略时默认 8   |
 | 正式实验并行数   | 任务 `max_parallel_evaluations`    | 实际执行期间占用；省略或为 `null` 时沿用 Worker 上限 |
 
 等待 shell、Reviewer 或助手结果不会持续占用模型槽，但 Worker 仍然在途。Reviewer 不另设驻留数量上限，每个 Worker 同时最多一个活动审查。正式实验满额时按接纳顺序等待；`pause` 不阻止已有 Worker 继续排队和运行实验。
@@ -94,6 +94,12 @@ Researcher 的自动、手动和溢出压缩仍生成研究专用摘要，compac
 ## LLM 调度范围
 
 LLMScheduler 覆盖三个角色、摘要请求和 pi-subagents 经受管理 Pi provider 发出的请求。前台助手通过必需桥接接入，后台助手通过跨进程桥接接入，不能因后台另起进程就绕过 Research 限额。空位出现时，在本 Research 内选择较久未获机会的请求来源；来源对应角色实例，其 Subagent 共享该来源。同一来源按入队顺序执行，Reviewer 没有额外优先级。
+
+对话和框架摘要的 API 重试使用 Pi 会话的 retry 设置与原生错误分类；临时网络或服务错误可重试。对话最终失败或初始化失败进入对应角色的收尾流程；手动 compact 的摘要 API 失败保留原会话并向调用者报告。Researcher 失败暂停研究，Worker／Reviewer 失败局部处理，不根据某个错误文本推断所有角色的 provider 都不可用。
+
+调度记录的读写或并发槽释放失败属于框架故障：当前调度器停止接纳请求，取消自己的在途请求，并通知所属角色统一收尾，不继续 API 重试。已返回的内容、原始错误和用量保留；无法确认释放的活动槽仍由角色退出后的清理处理。其他正常角色不因此自动停止。
+
+请求超时会先发出取消信号；provider 若在取消后 5 秒仍未结束，runner 报告角色失败，由 Supervisor 关闭该角色并执行进程退出期限。传输实际结束或拥有者确认退出前保留请求槽，不把“已请求取消”当作“已释放”。已有后台实验是否停止取决于其所属 Worker 是否失败；Researcher 失败不会连带停止正常 Worker。
 
 例如两项 Research 都设置上限 4，它们可以各有 4 个活动请求。即使共用用户级 SQLite，也不存在一个总额度 4。
 
