@@ -204,7 +204,7 @@ function backgroundFixture(options: Parameters<typeof fixture>[0] = {}) {
         onExit: execution.exited,
         onTerminationError: execution.terminationError,
         onEvaluation: (run) =>
-          execution.evidence(
+          execution.allocated(
             {
               evaluation_id: run.evaluation_id,
               run_number: run.run_number,
@@ -532,7 +532,7 @@ describe("formal-experiment executor", () => {
         root,
         { onData() {} },
       ),
-    ).rejects.toThrow("existing evidence was not overwritten");
+    ).rejects.toThrow("existing run files were not overwritten");
     expect(readFileSync(evidence, "utf8")).toBe("original evidence");
     expect(methods).not.toContain("evaluation_process");
   });

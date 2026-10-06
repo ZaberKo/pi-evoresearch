@@ -162,7 +162,7 @@ export interface Worker {
 }
 export type ReviewStatus = "running" | "completed" | "failed" | "interrupted";
 export interface Review {
-  /** Largest allocated run number at review start; older evidence is committed. */
+  /** Largest allocated run number at review start; existing run files are committed. */
   run_boundary: number;
   status: ReviewStatus;
   finished_at: number | null;
@@ -216,6 +216,8 @@ export interface WorkerDetails {
   parent_commit: string;
   /** Git HEAD observed during this query; null if the worktree is unavailable. */
   current_commit: string | null;
+  /** Fixed delivery commit, including the generated result and report. */
+  final_commit: string | null;
   worktree: string;
   experiment: string;
   assignment: string;

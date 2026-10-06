@@ -62,7 +62,7 @@ Record the fixed inputs (paths and how a fresh worktree obtains them), dependenc
 
 ### Outputs
 
-Name the evidence the command writes beside `metrics.json` (logs, checkpoints, raw samples) and anything Workers should inspect after a run.
+Name the other files the command writes beside `metrics.json` (logs, checkpoints, raw samples) and anything Workers should inspect after a run.
 
 ### Resources and coordination
 

@@ -230,7 +230,7 @@ export async function initializeWorkerContext(options: {
       role: "worker",
       conversation,
       instructions:
-        "Summarize the parent Worker's implementation, experiments, debug findings, code/evidence paths and uncertainty needed for a new assignment. Do not continue the parent task or carry its completion instructions forward as pending work. Distinguish measured facts from follow-up ideas. Keep the summary focused on the inherited implementation and local evidence; omit population listings, unrelated Workers and research inbox messages.",
+        "Summarize the parent Worker's implementation, experiments, debug findings, paths to code and run outputs and uncertainty needed for a new assignment. Do not continue the parent task or carry its completion instructions forward as pending work. Distinguish measured facts from follow-up ideas. Keep the summary focused on the inherited implementation and local evidence; omit population listings, unrelated Workers and research inbox messages.",
       maxTokens: options.summaryTokens,
     },
     options.summarize,

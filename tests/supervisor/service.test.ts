@@ -1404,7 +1404,7 @@ describe("research lifecycle", () => {
   });
 });
 
-it("freezes each parent's current branch commit and keeps null dispatch on the imported baseline", async () => {
+it("inherits the parent's fixed delivery commit and keeps null dispatch on the imported baseline", async () => {
   const f = await serviceFixture();
   const completed = git(f.w.worktree_path, "rev-parse", "HEAD");
   f.service.updateWorker(f.w.worker_id, {
@@ -1426,7 +1426,7 @@ it("freezes each parent's current branch commit and keeps null dispatch on the i
     "-m",
     "metadata-only revision",
   );
-  const parentHead = git(f.w.worktree_path, "rev-parse", "HEAD");
+  expect(git(f.w.worktree_path, "rev-parse", "HEAD")).not.toBe(completed);
   const child = await f.service.launch(
     f.w.worker_id,
     f.assignment,
@@ -1437,7 +1437,7 @@ it("freezes each parent's current branch commit and keeps null dispatch on the i
   );
   expect(
     f.db.worker(f.s.research_id, child.result.worker_id).parent_commit,
-  ).toBe(parentHead);
+  ).toBe(completed);
   await writeFile(join(f.w.worktree_path, "src/model.js"), "unmeasured code");
   git(f.w.worktree_path, "add", "src/model.js");
   git(f.w.worktree_path, "commit", "--quiet", "-m", "unmeasured change");
@@ -1820,7 +1820,7 @@ it("uses the review run boundary, rejects invented directories and protects prev
   git(f.w.worktree_path, "add", experimentRelativePath(f.w));
   git(f.w.worktree_path, "commit", "-qm", "tamper with old evidence");
   await expect(f.service.candidate(f.w.worker_id)).rejects.toThrow(
-    "Previously saved run evidence changed",
+    "Previously saved run files changed",
   );
 });
 
@@ -1865,4 +1865,168 @@ it("rejects source edits at experiment finish and lists every unexpected file", 
   expect(finished.result.error).toContain("src/model.js");
   expect(finished.result.error).toContain("unexpected.txt");
   expect(finished.result.error).not.toContain("checkpoint.pt");
+});
+
+const deliverySession = {
+  file_path: "/native/worker.jsonl",
+  session_id: "worker",
+  leaf_id: "last",
+  last_entry_id: "last",
+  branch_hash: "0".repeat(64),
+};
+
+it("reuses an older approval with preserved evidence and aggregates the returned implementation", async () => {
+  const f = await serviceFixture();
+  await passReview(f, "original-approval");
+  const first = await measuredRun(f, "original-run", 1);
+  git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+  git(f.w.worktree_path, "commit", "-qm", "save original evidence");
+  await writeFile(
+    join(f.w.worktree_path, "src/model.js"),
+    "// other version\n",
+  );
+  git(f.w.worktree_path, "add", "src/model.js");
+  git(f.w.worktree_path, "commit", "-qm", "other version");
+  await passReview(f, "other-approval");
+  await measuredRun(f, "other-run", 9);
+  git(f.w.worktree_path, "reset", "--mixed", first.candidate_commit);
+  git(f.w.worktree_path, "restore", "src/model.js");
+  // No new review: run-1 is now untracked, but must match the saved evidence.
+  await writeFile(join(first.output_directory, "checkpoint.pt"), "changed");
+  await expect(
+    f.service.beginEvaluation(f.w.worker_id, "evaluate", "tampered-return"),
+  ).rejects.toThrow("Previously saved run files changed");
+  await writeFile(
+    join(first.output_directory, "checkpoint.pt"),
+    "checkpoint payload\n",
+  );
+  const third = await measuredRun(f, "returned-run", 3);
+  expect(third.candidate_commit).toBe(first.candidate_commit);
+  expect(f.db.reviews(f.s.research_id)).toHaveLength(2);
+  git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+  git(f.w.worktree_path, "commit", "-qm", "preserve all evidence after return");
+  const completed = await f.service.complete(
+    f.w.worker_id,
+    "# Returned version",
+    deliverySession,
+    "returned-complete",
+    "completed",
+  );
+  expect(completed.result.result).toMatchObject({
+    selected_runs: [1, 3],
+    primary: { loss: 2 },
+  });
+  expect(completed.result.final_commit).toBe(await head(f.w.worktree_path));
+});
+
+it("combines runs across approved evidence commits and respects a later rejection", async () => {
+  const f = await serviceFixture();
+  await passReview(f, "initial-approval");
+  await measuredRun(f, "first-evidence-run", 1);
+  git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+  git(f.w.worktree_path, "commit", "-qm", "save first evidence");
+  await passReview(f, "evidence-approval");
+  await measuredRun(f, "second-evidence-run", 3);
+  git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+  git(f.w.worktree_path, "commit", "-qm", "save second evidence");
+  const commit = await head(f.w.worktree_path);
+  await acceptReview(
+    f,
+    f.w.worker_id,
+    {
+      candidate_commit: commit,
+      decision: "changes_requested",
+      feedback: "An evaluation condition needs verification.",
+      session: null,
+    },
+    "delivery-rejected",
+  );
+  await expect(
+    f.service.complete(
+      f.w.worker_id,
+      "# Report",
+      deliverySession,
+      "rejected-completion",
+      "completed",
+    ),
+  ).rejects.toThrow("review of this implementation requests changes");
+  await expect(
+    f.service.beginEvaluation(f.w.worker_id, "evaluate", "rejected-run"),
+  ).rejects.toThrow("Reviewer approval");
+  await passReview(f, "delivery-approved");
+  const completed = await f.service.complete(
+    f.w.worker_id,
+    "# Verified report",
+    deliverySession,
+    "verified-completion",
+    "completed",
+  );
+  expect(completed.result.result).toMatchObject({
+    selected_runs: [1, 2],
+    primary: { loss: 2 },
+  });
+});
+
+it.each(["completed", "abandoned"] as const)(
+  "protects previously reviewed artifacts when closing as %s",
+  async (status) => {
+    const f = await serviceFixture();
+    await passReview(f, "artifact-approval");
+    const run = await measuredRun(f, "artifact-run");
+    git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+    git(f.w.worktree_path, "commit", "-qm", "save evidence");
+    await passReview(f, "saved-artifact-review");
+    await writeFile(join(run.output_directory, "checkpoint.pt"), "replacement");
+    git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+    git(f.w.worktree_path, "commit", "-qm", "replace saved checkpoint");
+    await expect(
+      f.service.complete(
+        f.w.worker_id,
+        "# Report",
+        deliverySession,
+        "tampered-completion",
+        status,
+      ),
+    ).rejects.toThrow("Previously saved run files changed");
+  },
+);
+
+it("retains a prior approval when a later review fails without a decision", async () => {
+  const f = await serviceFixture();
+  await passReview(f, "usable-approval");
+  const candidate = await f.service.candidate(f.w.worker_id);
+  f.service.startReview(
+    f.w.worker_id,
+    candidate,
+    "failed-review",
+    "failed-reviewer",
+  );
+  f.service.finishReviewError(
+    "failed-review",
+    "Provider unavailable",
+    "review",
+  );
+  // The supervisor returns control to the Worker after reporting review failure.
+  f.service.updateWorker(f.w.worker_id, { status: "running" });
+  const run = await measuredRun(f, "after-review-error");
+  expect(run.candidate_commit).toBe(candidate.commit);
+});
+
+it("verifies retained LFS evidence when returning to an approved commit", async () => {
+  const f = await serviceFixture();
+  git(f.w.worktree_path, "lfs", "install", "--local");
+  await writeFile(
+    join(f.w.worktree_path, ".gitattributes"),
+    "*.pt filter=lfs diff=lfs merge=lfs -text\n",
+  );
+  git(f.w.worktree_path, "add", ".gitattributes");
+  git(f.w.worktree_path, "commit", "-qm", "configure LFS");
+  await passReview(f, "lfs-original");
+  const first = await measuredRun(f, "lfs-first");
+  git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+  git(f.w.worktree_path, "commit", "-qm", "save LFS evidence");
+  await passReview(f, "lfs-saved");
+  git(f.w.worktree_path, "reset", "--mixed", first.candidate_commit);
+  const second = await measuredRun(f, "lfs-return");
+  expect(second.candidate_commit).toBe(first.candidate_commit);
 });

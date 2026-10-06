@@ -1,3 +1,4 @@
+import { validateWorktree } from "../../src/evaluation/worktree.js";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,7 +12,7 @@ import {
   aggregateResult,
   buildWorkerResult,
 } from "../../src/evaluation/result.js";
-import { git, head, validateCandidate } from "../../src/git.js";
+import { git, head } from "../../src/git.js";
 import type {
   Evaluation,
   Research,
@@ -61,7 +62,7 @@ async function fixture() {
     experiment_path: resolve(root, "evo-abcdefghijkl"),
     parent_commit: commit,
   } as Worker;
-  const candidate = await validateCandidate(worker);
+  const candidate = await validateWorktree(worker);
   const evaluations: Evaluation[] = [];
   async function run(loss: number, status: Evaluation["status"] = "succeeded") {
     const n = evaluations.length + 1,
@@ -270,15 +271,15 @@ it("excludes old measurements after a committed change and revert", async () => 
   });
 });
 
-it("does not mix distinct commit IDs, even after evidence-only commits", async () => {
+it("combines measurements separated only by evidence commits", async () => {
   const f = await fixture();
   await f.run(-0.2);
   await git(f.root, ["add", experimentRelativePath(f.worker)]);
   await git(f.root, ["commit", "-qm", "evidence"]);
   await f.run(0.2);
   await expect(f.build()).resolves.toMatchObject({
-    primary: { loss: 0.2 },
-    selected_runs: [2],
+    primary: { loss: 0 },
+    selected_runs: [1, 2],
   });
 });
 
@@ -312,7 +313,7 @@ it("rejects implementation edits hidden among output records or index flags", as
     join(f.worker.experiment_path, "evaluate.py"),
     "print('changed')\n",
   );
-  await expect(validateCandidate(f.worker)).rejects.toThrow(
+  await expect(validateWorktree(f.worker)).rejects.toThrow(
     "Commit implementation",
   );
   await git(f.root, ["add", "."]);
@@ -320,7 +321,36 @@ it("rejects implementation edits hidden among output records or index flags", as
   await expect(f.build()).rejects.toThrow("No successful runs");
   await git(f.root, ["update-index", "--assume-unchanged", "model.txt"]);
   await writeFile(join(f.root, "model.txt"), "hidden modification");
-  await expect(validateCandidate(f.worker)).rejects.toThrow(
+  await expect(validateWorktree(f.worker)).rejects.toThrow(
     "assume-unchanged/skip-worktree",
   );
+});
+
+it("keeps earlier successful measurements when an evidence-only successor run fails", async () => {
+  const f = await fixture();
+  await f.run(0.2);
+  await git(f.root, ["add", experimentRelativePath(f.worker)]);
+  await git(f.root, ["commit", "-qm", "save first run"]);
+  await f.run(0, "failed");
+  await expect(f.build()).resolves.toMatchObject({
+    selected_runs: [1],
+    primary: { loss: 0.2 },
+  });
+});
+
+it("selects the delivery's runs after returning to an earlier measured commit", async () => {
+  const f = await fixture();
+  const first = await f.run(0.2);
+  await git(f.root, ["add", experimentRelativePath(f.worker)]);
+  await git(f.root, ["commit", "-qm", "save first run"]);
+  await writeFile(join(f.root, "model.txt"), "different implementation");
+  await git(f.root, ["add", "model.txt"]);
+  await git(f.root, ["commit", "-qm", "different implementation"]);
+  await f.run(0.9);
+  await git(f.root, ["reset", "--mixed", first.candidate_commit]);
+  await git(f.root, ["restore", "model.txt"]);
+  await expect(f.build()).resolves.toMatchObject({
+    selected_runs: [1],
+    primary: { loss: 0.2 },
+  });
 });

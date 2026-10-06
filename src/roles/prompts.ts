@@ -46,7 +46,7 @@ export function roleTaskContext(
   worker?: Worker,
 ): string {
   if (role === "researcher")
-    return `Read the research instructions, research specification and baseline evidence at the paths below, then begin directing the research.\n\n${researchFileReferences(research)}`;
+    return `Read the research instructions, research specification and baseline results at the paths below, then begin directing the research.\n\n${researchFileReferences(research)}`;
   if (!worker) throw new Error("Worker identity is required");
   const identity = `Worker ID: ${worker.worker_id}
 Worktree: ${worker.worktree_path} (branch ${worker.branch})
@@ -79,7 +79,7 @@ Experiment directory: ${experiment}`;
 function researchFileReferences(research: Research): string {
   return `Research instructions: ${research.research_instructions.file_path}
 Research specification: ${research.research_specification.file_path}
-Baseline evidence: ${research.baseline.directory}
+Baseline directory: ${research.baseline.directory}
 Repository root: ${researchTask(research).repo}
 Research directory: ${research.directory}`;
 }

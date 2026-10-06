@@ -30,7 +30,7 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 | 目录                                                                  | 主要职责                                                                                |
 | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | [task](../../tests/task/) / [config](../../tests/config/)             | Markdown/spec 配对、Schema、指标方向、配置覆盖及默认值                                  |
-| [git](../../tests/git/) / [evaluation](../../tests/evaluation/)       | Git 路径与历史、LFS、baseline、run 证据及最终结果完整性                                 |
+| [git](../../tests/git/) / [evaluation](../../tests/evaluation/)       | Git 路径与历史、工作区规则、LFS、baseline、run 文件及最终结果完整性                                 |
 | [domain](../../tests/domain/) / [store](../../tests/store/)           | 前沿、事务、递归增量、筛选游标和历史记录边界                                            |
 | [llm](../../tests/llm/)                                               | 请求并发、排队、超时与关闭                                                              |
 | [pi](../../tests/pi/)                                                 | 角色会话、继承、刷新、压缩、输入串行、用量和 SDK 扩展接口                               |
@@ -71,7 +71,7 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 上下文测试分别验证完整历史摘要、近期对话原文、父 Worker 继承、Reviewer 背景缓存、角色独立 system prompt 与工具，以及损坏分支的拒绝行为。[session-input](../../tests/pi/session-input.test.ts) 单独验证输入准备、取消和压缩的调度；[session-lifecycle](../../tests/pi/session-lifecycle.test.ts) 保留真实 SDK 的异步 hook 与输入竞态，包括取消后旧钩子仍未返回时的新输入与活动状态。上下文及 Supervisor 测试还覆盖 JSONL 原生记录边界、切回旧分支后 Full History 与 Context 的区别、后续半行及文件换行格式变化不影响历史、只读检查不改写源文件，以及边界内损坏记录的拒绝。
 
-实验测试验证同一获批 commit 多轮运行、run 边界保护、checkpoint/LFS、旧日志留档、统一提交后完成，以及保存产物后的新 commit 必须重新审核才能继续正式运行。Git 测试涵盖 rename、合并、修改后回滚、符号链接和特殊文件名；不靠产物名称推断任务规则。
+实验测试验证同一获批 commit 多轮运行、跨实验输出文件提交聚合、保存输出后的失败不排除旧成功、回到旧批准 commit 继续运行并保留证据、最新否决阻止完成、完成与放弃均保护已保存产物，以及固定 final_commit 继承。覆盖 run 边界、checkpoint/LFS、旧日志留档和保存产物后的新 commit 需审核。Git 测试涵盖 rename、合并、修改后回滚、符号链接和特殊文件名；不靠产物名称推断任务规则。
 
 独立进程测试验证前台 Pi 退出后研究继续运行、另一 Pi attach、stop 与强杀后的角色和实验清理、重复恢复不重复写记录，以及 Supervisor 取得实例前的真实启动失败。恢复测试在最终退出记录写入前注入故障，核对实体、事件、请求、runtime 和 token 一起回滚；重试后整轮提交并撤销全部角色凭据，不自动重启遗留 Worker。快照、SSE 与会话状态测试验证停止或历史查看时清空实时占用、等待队列和 TPS；回复速度只保存在进程内存，不写入 JSONL，重新打开会话不会恢复旧速度。通知测试同时检查真实模型输入和会话历史，确保失败、放弃和成功结果都按队列交付。
 

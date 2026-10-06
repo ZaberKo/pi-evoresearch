@@ -42,7 +42,7 @@ Researcher 在研究目录工作，没有自己的候选代码 worktree。Worker
 
 `research_id`、`worker_id`、`evaluation_id` 使用 12 字符随机 ID。`run-<n>/` 是单个 Worker 内的执行序号，失败后不回收。实际路径也存入数据库，无需通过 ID 猜路径。
 
-## baseline 与证据提交
+## baseline 与实验文件提交
 
 baseline 分支和目录的后缀是**准备前** HEAD 的前 7 位小写十六进制字符。准备时先提交待测代码、任务文件和配套配置，同一 commit 下完成重复测量，最后提交 baseline 证据；`start` 固定的是包含代码和证据的最终提交，其 commit ID 不一定与目录后缀相同。
 
@@ -190,7 +190,7 @@ Supervisor 的 Guard 使用同样的 receipt 格式，文件为 `logs/supervisor
 
 ### 多轮实验的提交边界
 
-同一获批 commit 可以连续运行多轮，所有输出（包括 checkpoint、samples、trace）必须在各自分配的 `run-<n>/` 内；无需逐轮提交。准备修改实现时，先将已有 runs 保存为单独的证据 commit，再修改代码。任何新 commit 都需要重新获得审核批准才能继续实验。最终 result.json 只汇总最后一个测量 commit 的全部成功 runs；旧版本和失败 runs 保留为历史。
+同一获批 commit 可以连续运行多轮，所有输出（包括 checkpoint、samples、trace）必须在各自分配的 `run-<n>/` 内；无需逐轮提交。准备修改实现时，先将已有 runs 保存为单独的证据 commit，再修改代码。未获批的新 commit 需要审核才能实验；回到原获批 commit 可复用其最新已完成的批准结论，并须保留已有证据。最终 result.json 汇总完成时 HEAD 对应实现的全部成功 runs，仅新增证据或空提交不会拆分聚合。其他实现和失败 runs 保留为历史。框架提交 result/report 后，将 HEAD 固定为 final_commit；子 Worker 继承这个固定交付 commit。
 
 以 completed 结束时 Worker 提交全部实验产物，大文件使用 Git LFS；background_bash 不自动提交。complete_worker 验证最终提交相对测量 commit 只改变合法的证据，生成数值均值和非数值原值列表的 result.json，再与 report.md 一起提交。Git LFS 属性、指针及本地对象内容交给 Git LFS 原生校验，不自行解析 .gitattributes 或猜测产物文件名。
 

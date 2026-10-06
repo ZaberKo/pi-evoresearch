@@ -218,7 +218,7 @@ async function runRoleWithStore(
                 onExit: execution.exited,
                 onTerminationError: execution.terminationError,
                 onEvaluation: (run) =>
-                  execution.evidence(
+                  execution.allocated(
                     {
                       evaluation_id: run.evaluation_id,
                       run_number: run.run_number,

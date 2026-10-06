@@ -90,7 +90,7 @@ async function setup(
           execution.signal.removeEventListener("abort", abort);
         }
       }
-      await execution.evidence(
+      await execution.allocated(
         {
           evaluation_id: "eval-" + runNumber,
           run_number: runNumber,

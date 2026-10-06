@@ -1,4 +1,4 @@
-import { experimentRelativePath, runEvidencePaths } from "../worker-paths.js";
+import { experimentRelativePath, runDirectories } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,8 +9,9 @@ import type {
   Research,
   Worker,
   TaskSpec,
+  Review,
 } from "../protocol/index.js";
-import { git, onlyEvidenceChanges, readAt, safePath } from "../git.js";
+import { git, onlyRecordChanges, readAt, safePath } from "../git.js";
 import { fail } from "../util.js";
 import { validateMeasurement } from "../task/spec.js";
 import {
@@ -60,6 +61,7 @@ export async function buildWorkerResult(
   worker: Worker,
   candidate: { commit: string },
   evaluations: Evaluation[],
+  reviews: Review[] = [],
 ): Promise<WorkerResult> {
   if (
     evaluations.some((e) =>
@@ -69,36 +71,46 @@ export async function buildWorkerResult(
     fail("Finish or resolve all executions before completing this Worker");
 
   const runs = [...evaluations].sort((a, b) => a.run_number - b.run_number);
-  // The last attempted version is authoritative, even if its run failed.
-  const measuredCommit = runs.at(-1)?.candidate_commit;
-  const boundary = runs.findLastIndex(
-    (e) => e.candidate_commit !== measuredCommit,
-  );
-  const eligible =
-    measuredCommit &&
-    (await onlyEvidenceChanges(
-      worker,
-      measuredCommit,
-      candidate.commit,
-      runEvidencePaths(
-        worker,
-        runs.filter((run) => run.candidate_commit === measuredCommit),
-      ),
-    ))
-      ? runs
-          .slice(boundary + 1)
-          .filter(
-            (e) =>
-              e.candidate_commit === measuredCommit &&
-              e.status === "succeeded" &&
-              e.metrics &&
-              e.exit_code === 0 &&
-              !e.error,
-          )
-      : [];
+  // A measured commit remains usable through descendants that only save records. The
+  // current delivery, rather than the last attempted run, defines the result.
+  const directories = runDirectories(worker, runs);
+  const matchesDelivery = new Map<string, Promise<boolean>>();
+  const matches = (commit: string) => {
+    let match = matchesDelivery.get(commit);
+    if (!match) {
+      match = onlyRecordChanges(worker, commit, candidate.commit, directories);
+      matchesDelivery.set(commit, match);
+    }
+    return match;
+  };
+  // A later explicit decision about this delivery supersedes an older decision.
+  // Operational review failures are not substantive rejection decisions.
+  for (const review of [...reviews].reverse()) {
+    if (
+      review.status !== "completed" ||
+      !(await matches(review.candidate_commit))
+    )
+      continue;
+    if (review.decision === "changes_requested")
+      fail(
+        "The review of this implementation requests changes. Address the findings and obtain approval before completing it.",
+      );
+    break;
+  }
+  const eligible: Evaluation[] = [];
+  for (const run of runs) {
+    if (
+      run.status === "succeeded" &&
+      run.metrics &&
+      run.exit_code === 0 &&
+      !run.error &&
+      (await matches(run.candidate_commit))
+    )
+      eligible.push(run);
+  }
   if (!eligible.length)
     fail(
-      "No successful runs of the final implementation on the current branch history. Run the final code with background_bash({command, evaluation: true}); after success commit the run evidence without rewriting the measured implementation commit.",
+      "No successful runs of the final implementation on the current branch history. Run the final code with background_bash({command, evaluation: true}); after success commit the run output files without rewriting the measured implementation commit.",
     );
   for (const e of eligible) {
     const actual = readMetrics(
@@ -130,7 +142,7 @@ export async function buildWorkerResult(
       fail(
         "Commit " +
           recordPath +
-          " before complete_worker(). The final commit must preserve every selected run's original measured evidence.",
+          " before complete_worker(). The final commit must preserve every selected run's original metrics.json.",
       );
     }
     if (
@@ -153,16 +165,16 @@ export async function buildWorkerResult(
   return result;
 }
 
-/** Keep recorded log evidence when closing with results or abandoning a direction. */
+/** Keep successful run logs when completing or abandoning a Worker. */
 export async function validateCommittedRunLogs(
   worker: Worker,
   commit: string,
   runs: Evaluation[],
 ): Promise<void> {
-  // Logs are framework-owned evidence, including successful older versions.
+  // Logs are framework-owned run files, including successful older versions.
   // Inspect Git object types without loading potentially huge log contents or
   // comparing checkout bytes with LFS pointers / line-ending conversions.
-  const logDirectories = runEvidencePaths(
+  const logDirectories = runDirectories(
     worker,
     runs.filter((run) => run.status === "succeeded"),
   );

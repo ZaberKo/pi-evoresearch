@@ -753,7 +753,7 @@ describe("Completion after implementation review changes", () => {
     };
     return { ...f, reportPath, report, session };
   }
-  it("allows completion from valid evidence regardless of later review wording", async () => {
+  it("rejects completion when a later review requests implementation changes", async () => {
     const f = await reportFixture();
     const candidate = await f.service.candidate(f.w.worker_id);
     f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
@@ -779,10 +779,8 @@ describe("Completion after implementation review changes", () => {
         "complete-after-rejection",
         "completed",
       ),
-    ).resolves.toMatchObject({ result: { worker_id: f.w.worker_id } });
-    expect(
-      f.db.worker(f.s.research_id, f.w.worker_id).final_commit,
-    ).toBeTruthy();
+    ).rejects.toThrow("The review of this implementation requests changes");
+    expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
   });
   it("returns a Reviewer failure without adding a completion approval gate", async () => {
     const f = await reportFixture();
@@ -835,21 +833,23 @@ describe("Completion after implementation review changes", () => {
       supervisor.stop();
     }
   });
-  it("completion validates evidence without querying review approvals", async () => {
+  it("completes after saving run files without requiring approval of that new commit", async () => {
     const f = await reportFixture();
-    const reviewReads = vi.spyOn(f.db, "reviews").mockImplementation(() => {
-      throw new Error("Review history must not gate completion");
-    });
+    const candidate = await f.service.candidate(f.w.worker_id);
+    const reviews = f.db.reviews(f.s.research_id);
+    expect(
+      reviews.some((review) => review.candidate_commit === candidate.commit),
+    ).toBe(false);
     await expect(
       f.service.complete(
         f.w.worker_id,
         f.report,
         f.session,
-        "complete-without-gate",
+        "complete-after-saving-runs",
         "completed",
       ),
     ).resolves.toMatchObject({ result: { worker_id: f.w.worker_id } });
-    expect(reviewReads).not.toHaveBeenCalled();
+    expect(f.db.reviews(f.s.research_id)).toEqual(reviews);
   });
 });
 

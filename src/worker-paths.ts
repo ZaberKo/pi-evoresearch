@@ -1,7 +1,7 @@
 import { isAbsolute, relative, sep } from "node:path";
 import type { Worker, Evaluation } from "./protocol/index.js";
 import { fail, inside } from "./util.js";
-/** Git evidence names are derived from the stored absolute paths, never stored twice. */
+/** Git record paths are derived from the stored absolute paths, never stored twice. */
 export function experimentRelativePath(
   worker: Pick<Worker, "worktree_path" | "experiment_path">,
 ): string {
@@ -23,13 +23,13 @@ export function experimentRelativePath(
   return path;
 }
 
-/** The reserved evidence namespace has one definition for tool and Git guards. */
+/** The reserved record-directory namespace has one definition for tool and Git guards. */
 export function isResearchRecordPath(path: string): boolean {
   return /^evo-(?:[a-z0-9]{12}|baseline-[0-9a-f]{7})\//.test(path);
 }
 
-/** Only directories allocated to this Worker are evidence, never arbitrary run-* names. */
-export function runEvidencePaths(worker: Worker, runs: Evaluation[]): string[] {
+/** Return only recorded run directories for this Worker, never arbitrary run-* names. */
+export function runDirectories(worker: Worker, runs: Evaluation[]): string[] {
   return runs
     .filter((run) => run.worker_id === worker.worker_id)
     .map((run) => {
@@ -46,4 +46,12 @@ export function runEvidencePaths(worker: Worker, runs: Evaluation[]): string[] {
         fail("Invalid recorded run directory: " + run.output_directory);
       return path;
     });
+}
+
+/** Exact allocated directories; callers select the review boundary and phase. */
+export function isRunFile(
+  path: string,
+  directories: readonly string[],
+): boolean {
+  return directories.some((directory) => path.startsWith(directory + "/"));
 }

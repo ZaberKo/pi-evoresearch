@@ -22,7 +22,7 @@
 
 | 会话                                   | 继承的历史                                                                  | 当前任务信息                                                              | 自动附加数据库事实         |
 | -------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------- |
-| 首次 Researcher                        | 无                                                                          | 任务 Markdown/spec 与 baseline 证据路径、仓库根、Research 目录            | 无 Worker 表、无任务全文   |
+| 首次 Researcher                        | 无                                                                          | 任务 Markdown/spec 与 baseline 结果目录、仓库根、Research 目录            | 无 Worker 表、无任务全文   |
 | 从 baseline 创建的 Worker              | 无父会话                                                                    | 工作区内 Markdown/spec 路径、assignment 全文、身份、父提交和工作/记录目录 | 无全研究状态               |
 | 从已完成 Worker 创建的子 Worker        | 父 Worker 当前保留上下文的摘要；不保留父对话尾部                            | 与 baseline Worker 相同                                                   | 无全研究状态               |
 | Reviewer                               | 独立会话；派发时 Researcher 的摘要 + 近期对话文字摘录，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息；通过工具按需读取 diff 和文件     | 不附研究状态总表或 inbox   |
@@ -37,23 +37,23 @@
 首次会话没有历史摘要，也不自动展开 `research.md`、`research_spec.json` 或 baseline 全文。初始化消息形如：
 
 ```text
-Read the research instructions, research specification and baseline evidence at the paths below, then begin directing the research.
+Read the research instructions, research specification and baseline results at the paths below, then begin directing the research.
 
 Research instructions: /project/research.md
 Research specification: /project/research_spec.json
-Baseline evidence: /project/evo-baseline-<commit>
+Baseline directory: /project/evo-baseline-<commit>
 Repository root: /project
 Research directory: /project/.evoresearch/<research-id>
 ```
 
-路径说明与开始指令属于同一条 user 消息，没有嵌入任务 Markdown/spec 正文，因此不额外加 XML 引用层。system prompt 要求 Researcher 先读任务 Markdown、spec 和 baseline 证据，再开始研究。文件名可自定义；消息中的实际路径用于定位文件。已完成 Worker 的证据通过文件或查询工具按需读取。
+路径说明与开始指令属于同一条 user 消息，没有嵌入任务 Markdown/spec 正文，因此不额外加 XML 引用层。system prompt 要求 Researcher 先读任务 Markdown、spec 和 baseline 结果，再开始研究。文件名可自定义；消息中的实际路径用于定位文件。已完成 Worker 的证据通过文件或查询工具按需读取。
 
 ## Researcher 的共享 summary
 
 Researcher 的 compact 与 refresh 使用同一个 `researcherSummary()`。结果包含：
 
 1. **模型生成的研究讨论摘要**：保留假设、决策、实测观察、证据引用和未解决问题；精简重复日志、大量工具 JSON 和过时状态。
-2. **程序附加的文件引用**：任务 Markdown、spec 的路径与用途，以及仓库根、baseline 证据目录和 Research 目录；存在交接文件时附其路径与读取说明，不加载这些文件全文。
+2. **程序附加的文件引用**：任务 Markdown、spec 的路径与用途，以及仓库根、baseline 结果目录和 Research 目录；存在交接文件时附其路径与读取说明，不加载这些文件全文。
 3. **程序根据当前 SQLite 状态生成的在途 Worker 数组**：
 
 ```json

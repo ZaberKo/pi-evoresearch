@@ -26,7 +26,7 @@ export interface EvaluationControlOptions {
   onExit?: (exitCode: number | null) => void;
   onTerminationError?: (error: Error) => void;
 }
-/** Compare existing evidence to SQLite without changing execution state or numbering. */
+/** Compare existing run directories to SQLite without changing execution state or numbering. */
 async function runDirectoryWarning(
   store: Store,
   researchId: string,
@@ -192,7 +192,7 @@ export function createEvaluationOperations(
             throw new Error(
               "Allocated run directory already exists: " +
                 evaluation.output_directory +
-                ". The command was not started and existing evidence was not overwritten. " +
+                ". The command was not started and existing run files were not overwritten. " +
                 "Inspect the directory and this tool result before retrying; " +
                 "This run number remains used; the next formal call allocates a new one.",
               { cause: error },

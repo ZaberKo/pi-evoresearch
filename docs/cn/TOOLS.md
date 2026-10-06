@@ -54,7 +54,7 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 
 它表示已经接受，不表示 Worker 已完成。Supervisor 随后创建独立分支/worktree 并启动 Worker；Researcher 可继续工作。assignment 保存为该 Worker 实验目录中的 `assignment.md`。
 
-父 Worker 必须完成并有最终会话；程序检查其分支当前内容仍与完成结果一致，才固定新 Worker 的 `parent_commit`。暂停、预算或容量限制、无效父代、父代证据变化都会返回具体错误。同一回复可包含多次派发；是否被接受逐项检查。
+父 Worker 必须完成并有最终会话；程序检查其分支当前内容仍与完成结果一致，才将其固定的 `final_commit` 用作新 Worker 的 `parent_commit`。暂停、预算或容量限制、无效父代、父代证据变化都会返回具体错误。同一回复可包含多次派发；是否被接受逐项检查。
 
 同时保存派发会话的引用，供后续 Reviewer 提取摘要及近期对话文字；不会在 launch 时预先运行审查或摘要模型。来源边界见 [CONTEXT.md](CONTEXT.md#reviewer继承派发意图)。
 
@@ -82,7 +82,7 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 
 必须先提交实现和 assignment，再请求审核。工具等待审核结束，返回普通文本：Reviewer ID、commit、decision，随后是 Markdown 反馈。`review_id` 是内部每轮审核 ID，不提供给 Worker；同一个 `reviewer_id` 可以有多轮记录。
 
-Reviewer 调用无参数 `approve_review()` 或 `request_changes()` 表达结论，然后以普通 Markdown 回复。长反馈不放入工具 JSON 参数。运行状态 `completed` 和结论独立：只有 `completed` 且 `decision: approved` 才允许对该 commit 启动正式实验；新 commit 必须重新审核。同一 commit 再次审核时，以最近一轮为准。
+Reviewer 调用无参数 `approve_review()` 或 `request_changes()` 表达结论，然后以普通 Markdown 回复。长反馈不放入工具 JSON 参数。运行状态 `completed` 和结论独立：只有 `completed` 且 `decision: approved` 才允许对该 commit 启动正式实验；未获批的新 commit 必须审核；回到先前获批的 commit 可以复用批准。同一 commit 以最新已完成的审查结论为准，审查进程失败不产生新的否决结论。
 
 启动 Reviewer 前会检查 Worker 根目录的 `.gitignore` 是普通文件，且其规则仍忽略整个 `.evoresearch/` 目录；缺失、删除或否定规则会直接返回错误给 Worker，不启动 Reviewer。修复后可重新调用。
 
@@ -155,7 +155,7 @@ Researcher 调用 `stop_worker({worker_id, reason})` 取消单个 Worker，reaso
 { "status": "completed", "report": "# Report\n实现、测量、运行记录、证据路径和结论……" }
 ```
 
-`status` 必填，为 `completed` 或 `abandoned`。`report` 是非空 Markdown 全文，最多 200000 字符。两种状态都要求结束辅助任务和后台 Shell 工作、提交实现及现有证据；大文件通过 Git LFS 提交。程序写入并提交 `evo-<worker-id>/report.md`。
+`status` 必填，为 `completed` 或 `abandoned`。`report` 是非空 Markdown 全文，最多 200000 字符。两种状态都要求结束辅助任务和后台 Shell 工作、提交实现及已有实验输出文件；大文件通过 Git LFS 提交。程序写入并提交 `evo-<worker-id>/report.md`。
 
 - `completed`：要求已提交正式实验记录，核对 Schema、原始与已提交测量、最终代码和成功运行完整性；程序计算均值、保留其他观测的原值列表，生成 result.json 并与 report.md 一起提交。不新增审查批准门槛，也不重新执行实验；结果比 baseline 差仍可正常完成。
 - `abandoned`：Worker 根据已有证据或具体阻碍决定不再继续，报告说明原因、已做工作及未验证部分。不要求正式实验或 `result.json`，不伪造指标，保留已有实验记录；不进入结果排名或作为父代。
@@ -244,6 +244,7 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
   "ancestor_ids": ["bcdefghijklm"],
   "parent_commit": "父代提交",
   "current_commit": "查询时的 HEAD",
+  "final_commit": "完成时包含结果与报告的固定交付 commit",
   "worktree": "/project/.evoresearch/<research-id>/worktrees/abcdefghijkl",
   "experiment": "/project/.evoresearch/<research-id>/worktrees/abcdefghijkl/evo-abcdefghijkl",
   "assignment": "/project/.evoresearch/<research-id>/worktrees/abcdefghijkl/evo-abcdefghijkl/assignment.md",
@@ -260,6 +261,7 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 
 - `ancestor_ids` 按最早祖先至直接父代排列，不含 baseline 和自身；baseline 子代返回空数组。
 - `current_commit` 实际读取该 worktree 的 Git HEAD，不含未提交改动。目录不存在或无法读取时为 null，不用旧 candidate commit 替代。
+- `final_commit` 是结果/报告提交后的固定交付版本，未登记时为 null。已完成 Worker 的 worktree 正常停留在该 HEAD，Researcher 可直接读取；这些 worktree 只读，不可修改文件、切换 commit 或分支。查看历史用显式 commit 的 git show/diff。
 - 四个文件/目录字段均是绝对路径；report 未登记时为 null。Markdown 正文不塞入这个 JSON。
 - `result` 只对 completed Worker 返回，其余为 null；`latest_run` 独立描述最近一次登记运行，可能失败，也不一定在 selected_runs 中。
 - `last_error` 带 source、operation、occurred_at、message，可能描述已经修复的问题，当前状态以 status 为准。
@@ -289,8 +291,8 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 
 Worker 遵循任务或 assignment 明确指定的重复测量要求；未指定时，自行结合测量波动、结论所需证据和运行成本决定执行一次还是多次，并在报告中说明依据与不确定性。Prepare 为 baseline 选择的运行次数本身不构成所有 Worker 的固定次数要求。
 
-结果只汇总最后测量版本的成功 runs，所有 selected_runs 必须对应同一个 commit；失败和旧版本运行只保留历史。数值标量取均值；其他观测保留按 run 排列的原值列表，单次运行也是列表。重复期间保持 HEAD 不变，最后提交原始 run 证据，complete_worker 生成并提交结果文件。新实现即使改回旧内容，也不能复用旧版本的 runs。
+结果汇总完成时 HEAD 对应实现的全部成功 runs：测量 commit 与交付 HEAD 之间只能有只保存实验输出文件的合法提交或空提交，因此 selected_runs 可以来自多个只差实验输出文件的 commit。失败 run 不清除同一实现已有的成功测量。回到原测量 commit 时可复用其记录；通过新 commit 修改再撤销代码则需要重测。数值标量取均值，其他观测保留按 run 排列的原值列表。complete_worker 生成并提交结果与报告，并固定新的 HEAD 为 final_commit。
 
-Git 直接检查提交与工作区，不保存自定义代码指纹。审核记录 run_boundary；实验期间仅豁免该边界之后、属于当前 Worker 和当前获批 commit 的实际分配 run 目录。目录可包含 metrics、日志、checkpoint 等全部产物，不按文件名白名单猜测。脚本、配置和 assignment 不应放入 run 目录。complete_worker 校验全部证据并生成结果，不新增审核批准门槛。
+Git 直接检查提交与工作区，不保存自定义代码指纹。审核记录 run_boundary；正式实验允许该 commit 审核边界之后实际分配的 run 目录保留未提交产物，包括回到旧获批 commit 时保留下来的后续实验记录。此前审查已保存的证据在运行、审查和完成/放弃时都必须保持不变；执行阶段若回退导致证据变成未跟踪文件，会与已保存 Git blob 核对，包含 LFS/换行转换。脚本和运行配置不得借 run 目录豁免实现检查。完成不要求仅保存实验输出文件的提交再次审核，但不能忽略针对当前交付实现的后续明确否决。原始 metrics 与数据库核对；尚未被审查保存的其他产物并未因此获得运行结束时的内容校验。
 
-正式实验前，程序要求 HEAD 与获批 commit 一致。审核后的多轮实验可以不提交中间产物，但每轮所有输出必须写入框架分配的 run 目录；不允许修改审核边界以前的旧 run。若产生新 commit（即使只保存实验产物），下一次实验前仍须 request_review 并通过。修改实现前先单独提交已有 runs。以 completed 完成前提交全部产物；checkpoint 等大文件用 Git LFS，不放入忽略目录。提交最终结果并完成不需要额外审核。
+正式实验前，程序要求 HEAD 与获批 commit 一致。同一实现的多轮实验应保持 HEAD 不变，最后统一提交实验输出文件；每轮输出写入各自分配的 run 目录。逐轮 commit 会使下一轮实验需要重新审查。若中途误提交的只是实验记录或空提交，可在自己的 Worker 分支执行 `git reset --mixed <approved-commit>`，保留磁盘上的全部 run 文件并回到仍获批的 commit，无需再次 request_review。实际修改了实现则需提交并审查。已有 run 文件始终不得改写。修改实现前先单独提交已有 runs。以 completed 完成前提交全部产物；checkpoint 等大文件用 Git LFS，不放入忽略目录。提交最终结果并完成不需要额外审核。

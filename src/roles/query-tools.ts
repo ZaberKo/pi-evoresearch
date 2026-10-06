@@ -72,7 +72,7 @@ export function queryTools(q: Queries): ToolDefinition[] {
       name: "get_worker",
       label: "Worker details",
       description:
-        "Get current details of one Worker in any status: description, ancestor_ids (Worker IDs only, oldest first, direct parent last), parent_commit/current_commit, absolute worktree/experiment/assignment/report paths, final result, latest_run, last_error and cancellation reason when present. Read Markdown files yourself; contents and full run/review histories are not included. current_commit is observed Git HEAD, null when unavailable; it excludes uncommitted changes. Only completed Workers have a final result. last_error may describe an already repaired problem; status is authoritative.",
+        "Get current details of one Worker in any status: description, ancestor_ids (Worker IDs only, oldest first, direct parent last), parent_commit/current_commit/final_commit, absolute worktree/experiment/assignment/report paths, final result, latest_run, last_error and cancellation reason when present. Read Markdown files yourself; contents and full run/review histories are not included. current_commit is observed Git HEAD, null when unavailable; it excludes uncommitted changes. final_commit identifies the fixed delivery including report and result when recorded. Worker worktrees are read-only for investigation; do not switch commits or branches. Only completed Workers have a final result. last_error may describe an already repaired problem; status is authoritative.",
       parameters: Type.Object(
         { worker_id: Type.String() },
         { additionalProperties: false },

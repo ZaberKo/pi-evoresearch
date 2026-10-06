@@ -101,7 +101,7 @@ export async function checkBaseline(task: TaskSpec): Promise<Baseline> {
         stat = await lstat(file);
       const rel = relative(task.repo, file).split(sep).join("/");
       if (stat.isSymbolicLink())
-        fail("Baseline evidence must not be a symlink: " + rel);
+        fail("Baseline files must not be symlinks: " + rel);
       if (stat.isDirectory()) await inspect(file);
       else if (!stat.isFile() || !tracked.has(rel))
         fail(
@@ -118,7 +118,7 @@ export async function checkBaseline(task: TaskSpec): Promise<Baseline> {
       return await readAt(task.repo, commit, directory + "/" + name);
     } catch {
       fail(
-        "Missing committed baseline evidence: " +
+        "Missing committed baseline file: " +
           directory +
           "/" +
           name +

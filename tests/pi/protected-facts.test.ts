@@ -102,11 +102,11 @@ it("Researcher memory contains only file references and in-progress Worker summa
   const initial = roleTaskContext("researcher", research);
   expect(
     initial.startsWith(
-      "Read the research instructions, research specification and baseline evidence at the paths below, then begin directing the research.\n\nResearch instructions:",
+      "Read the research instructions, research specification and baseline results at the paths below, then begin directing the research.\n\nResearch instructions:",
     ),
   ).toBe(true);
   expect(initial).toContain(research.research_instructions.file_path);
-  expect(initial).toContain("Baseline evidence: /project/evo-baseline-abcdef0");
+  expect(initial).toContain("Baseline directory: /project/evo-baseline-abcdef0");
   expect(initial).not.toContain("SECRET FULL MARKDOWN");
   expect(initial).not.toContain('"worker_id"');
 });

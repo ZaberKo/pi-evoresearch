@@ -73,7 +73,7 @@ sequenceDiagram
 ## 代码继承与会话继承是两条关系
 
 - `parent_worker_id=null` 表示从 start 时固定的 baseline commit 开始。
-- 指定父 Worker 时，它必须已经 completed，且保有最终结果和会话。程序核对其分支当前 HEAD 的内容仍与完成结果一致，再固定新 Worker 的 `parent_commit`。
+- 指定父 Worker 时，它必须已经 completed，且保有最终结果和会话。程序核对其分支当前 HEAD 的内容仍与完成结果一致，再以父 Worker 的固定 `final_commit` 作为新 Worker 的 `parent_commit`。
 - 每个 Worker 创建自己的 `evo-<worker-id>` 分支及 worktree，继承父提交中的代码和已提交历史证据。
 - 子 Worker 的背景来自父 Worker 的会话；Reviewer 的背景来自 Researcher 派发本 proposal 时的会话，但仅以摘要和近期对话文字传入独立的新会话，不复制其 system 或原生对话记录。二者不是同一个来源。
 
@@ -114,7 +114,7 @@ inbox 为空时不扫描会话。一次检查中已写入会话的消息共用�
 | 并发、状态记录、消息交付、受管理进程清理      | Supervisor 与运行时                                  |
 | GPU/CPU 设备及资源分配                        | 任务和 assignment 约定，Worker 在命令中落实          |
 
-正式实验开始前必须存在当前 commit 的最新一轮 completed 且 approved 审核。审核记录 run_boundary（当时已分配的最大 run 编号）；实验期间只允许该边界之后、框架实际分配给当前 Worker 且测量同一 commit 的 run 目录产生未提交产物。审核与完成前要求产物已提交。任何新 commit 都需要重新审核才能继续实验；完成不新增审核门槛。审查期间禁止并发正式实验，结束时核对工作区仍未变化。
+正式实验按当前 commit 的最新已完成审查结论准入：approved 才可运行，changes_requested 须修复或重新获批，运行中的审查阻止实验；审查进程失败不覆盖已有结论。回到旧获批 commit 可复用批准。审核记录 run_boundary；允许实际分配的后续 run 目录保留产物，同时独立校验以前审查已保存的证据，完成和放弃也不跳过该校验。聚合以当前交付 HEAD 为准，识别仅保存证据的提交，不再按最后一次实验 SHA 分组。完成保存 result/report 后固定 final_commit，向 Researcher 提供该版本和只读 worktree 路径。审查期间禁止并发正式实验，结束时核对工作区仍未变化。
 
 正式结果来自最终实现的全部符合条件的成功运行，不能挑 best/last。主指标和完整数值型辅助观测由程序复算均值。单目标比较保留所有并列最佳；多目标按全部 primary 计算 Pareto 前沿，包括 baseline。任务正文中的额外接受条件由 Agent 判断。详见 [TASKS.md](TASKS.md)。
 
@@ -153,13 +153,21 @@ LLMScheduler 将正常 API 错误与调度基础设施故障分开处理。基�
 | [background/](../../src/background/jobs.ts)                                                                             | 后台命令任务、等待与完成通知                                                                                                                                                                                                                                                                                   |
 | [process/](../../src/process/spawn.ts)                                                                                  | Node 子进程启动、Pi SDK bootstrap、PID 身份与存活探测；[windows.ts](../../src/process/windows.ts) 集中 PowerShell 身份查询和 taskkill 实现                                                                                                                                                                     |
 | [resources/](../../src/resources/process-guard.ts)                                                                      | 命令进程的所有权与清理确认、ProcessGuard 和 Windows Job Object；底层进程查询复用 process 模块                                                                                                                                                                                                                  |
-| [evaluation/](../../src/evaluation/result.ts)、[git.ts](../../src/git.ts)、[worker-paths.ts](../../src/worker-paths.ts) | baseline、实验和完成证据校验，以及 Git 操作和统一路径                                                                                                                                                                                                                                                          |
+| [evaluation/](../../src/evaluation/result.ts)、[git.ts](../../src/git.ts)、[worker-paths.ts](../../src/worker-paths.ts) | baseline、候选版本、run 文件与最终结果校验，以及共享 Git 操作和路径规则                                                                                                                                                                                                                                                          |
 | [store/](../../src/store/index.ts)、[llm/](../../src/llm/index.ts)                                                      | SQLite 事务、历史查询，以及模型请求调度                                                                                                                                                                                                                                                                        |
 | [server/](../../src/server/index.ts)                                                                                    | Dashboard HTTPS / Supervisor 回环 HTTP 认证、路由和事件流；[dashboard.ts](../../src/server/dashboard.ts) 管理前台网页生命周期，[proxy.ts](../../src/server/proxy.ts) 转发后台 API 与 SSE，[assets.ts](../../src/server/assets.ts) 提供静态页面，[artifacts.ts](../../src/server/artifacts.ts) 读取历史实验工件 |
 | [ui/](../../src/ui/panel.ts)、[web/](../../web/src/app/App.tsx)                                                         | TUI 与浏览器；TUI 面板管理导航和交互，Agents、Population、Settings 的页面展示各自独立                                                                                                                                                                                                                          |
 | [dev/](../../src/dev/fixtures.ts)                                                                                       | 本地网页演示数据，不进入发行 runtime                                                                                                                                                                                                                                                                           |
 
-`supervisor/main.ts` 管理正在运行的进程，`supervisor/service.ts` 校验并变更持久状态，二者不互相代替。`resources/` 负责“谁拥有和清理进程”，`process/` 负责“怎样启动和探测进程”。通用 `util.ts` 仅保留 ID、文件、路径、定时器和错误等基础工具。
+`supervisor/main.ts` 管理正在运行的进程，`supervisor/service.ts` 校验并变更持久状态，二者不互相代替。候选版本的具体检查由 [evaluation/candidate.ts](../../src/evaluation/candidate.ts) 组合：
+
+- [worktree.ts](../../src/evaluation/worktree.ts) 检查分支、受保护路径与未提交文件；
+- [run-files.ts](../../src/evaluation/run-files.ts) 验证已审查保存的 run 文件，允许回退 commit 后保留内容相同的未跟踪文件；
+- `candidate.ts` 根据审查边界选择允许保留输出的 run 目录，并核对已记录 metrics 与 assignment。
+
+这些模块接收任务、Worker、run 和审查记录，不访问 Store，也不修改数据库。Supervisor 负责读取记录、触发检查，并在接受操作时完成状态校验和事务写入。`runDirectories` 按分配记录生成路径，run 编号只表示分配顺序；`onlyRecordChanges` 检查 Git 历史是否仅新增或修改运行记录（包括 result/report），不依赖 commit 时间。Git 的基础读写仍在 `git.ts`。
+
+`resources/` 负责“谁拥有和清理进程”，`process/` 负责“怎样启动和探测进程”。通用 `util.ts` 仅保留 ID、文件、路径、定时器和错误等基础工具。
 
 TUI 和浏览器共享的 Agent 列表模型位于 [ui/agents.ts](../../src/ui/agents.ts)，不导入 Pi 的渲染组件；原生终端展示位于 [ui/agents-view.ts](../../src/ui/agents-view.ts)。修改交互时在面板中处理，修改页面布局时在对应的展示模块中处理。
 

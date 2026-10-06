@@ -48,7 +48,7 @@ export interface JobExecution {
   signal: AbortSignal;
   env: NodeJS.ProcessEnv;
   phase: (status: "queued" | "running" | "finishing") => Promise<void>;
-  evidence: (
+  allocated: (
     value: NonNullable<JobRecord["evaluation"]>,
     log: string,
   ) => Promise<void>;
@@ -314,7 +314,7 @@ export class BackgroundJobs {
           if (!job.controller.signal.aborted) record.status = phase;
           await this.persist(job);
         },
-        evidence: async (evaluation, log) => {
+        allocated: async (evaluation, log) => {
           record.evaluation = evaluation;
           record.log = log;
           await this.persist(job);

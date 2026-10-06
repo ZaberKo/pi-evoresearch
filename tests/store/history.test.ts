@@ -362,6 +362,7 @@ describe("SQLite historical queries", () => {
       ancestor_ids: ["w001", "w002"],
       parent_commit: "abc",
       current_commit: null,
+      final_commit: worker.final_commit,
       worktree: worker.worktree_path,
       experiment: worker.experiment_path,
       assignment: worker.assignment.file_path,

@@ -1,3 +1,4 @@
+import { validateWorktree } from "../../src/evaluation/worktree.js";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -11,7 +12,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { git, head, createWorktree, validateCandidate } from "../../src/git.js";
+import { git, head, createWorktree } from "../../src/git.js";
 import { checkTask, startResearch, statePath } from "../../src/client.js";
 import * as tooling from "../../src/evaluation/tooling.js";
 import { checkBaseline } from "../../src/evaluation/baseline.js";
@@ -529,7 +530,7 @@ it.each(["result.json", "run-1/metrics.json"])(
     await rm(join(f.directory, file));
     await f.commit();
     await expect(checkBaseline(f.task)).rejects.toThrow(
-      "Missing committed baseline evidence: " + f.branch + "/" + file,
+      "Missing committed baseline file: " + f.branch + "/" + file,
     );
   },
 );
@@ -557,7 +558,7 @@ it("protects inherited baseline files from Worker edits", async () => {
   } as Worker;
   await createWorktree(f.task, w);
   await writeFile(join(w.worktree_path, f.branch, "result.json"), "tampered");
-  await expect(validateCandidate(w)).rejects.toThrow(
+  await expect(validateWorktree(w)).rejects.toThrow(
     "Ancestor records are immutable",
   );
 });

@@ -304,6 +304,7 @@ export class Queries {
         ancestor_ids: ancestors.reverse(),
         parent_commit: worker.parent_commit,
         current_commit: null,
+        final_commit: worker.final_commit,
         worktree: resolve(worker.worktree_path),
         experiment: worker.experiment_path,
         assignment: worker.assignment.file_path,

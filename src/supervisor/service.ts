@@ -8,7 +8,11 @@ import {
   researcherContextKey,
   type ResearcherContext,
 } from "./researcher-context.js";
-import { experimentRelativePath, runEvidencePaths } from "../worker-paths.js";
+import { experimentRelativePath } from "../worker-paths.js";
+import {
+  validateWorkerCandidate,
+  type CandidatePhase,
+} from "../evaluation/candidate.js";
 import { researchTask } from "../task/index.js";
 import { readMetrics } from "../evaluation/metrics.js";
 import {
@@ -33,14 +37,7 @@ import type {
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { Store, type Mutation } from "../store/index.js";
 import { id, hash, fail, errorMessage, atomicWrite } from "../util.js";
-import {
-  safePath,
-  git,
-  head,
-  validateCandidate,
-  committedRecord,
-  onlyEvidenceChanges,
-} from "../git.js";
+import { safePath, git, committedRecord, onlyRecordChanges } from "../git.js";
 import {
   executionProcessState,
   inspectProcessGroup,
@@ -229,7 +226,7 @@ export class ResearchService {
       this.store.saveWorker(m, worker);
       this.notify(
         m,
-        `Worker ${workerId}\nStatus: ${status}\nStage: ${operation}\nReason: ${error.length > 1600 ? error.slice(0, 1600) + "…" : error}\nUse get_worker if you need the full error or evidence paths.${lastResponse ? "\n\nLast response:\n" + lastResponse : ""}`,
+        `Worker ${workerId}\nStatus: ${status}\nStage: ${operation}\nReason: ${error.length > 1600 ? error.slice(0, 1600) + "…" : error}\nUse get_worker if you need the full error or file paths.${lastResponse ? "\n\nLast response:\n" + lastResponse : ""}`,
         "worker_problem",
         workerId,
       );
@@ -398,8 +395,8 @@ export class ResearchService {
             ". Do not modify the repository yourself.",
         );
       }
-      // Read the branch once on acceptance. Additional empty commits are harmless;
-      // changed code or evidence would no longer match the completed result/session.
+      // Check the branch still represents the completed delivery. Additional empty
+      // commits are harmless, but inheritance stays pinned to final_commit.
       const [completedTree, currentTree] = await Promise.all([
         git(researchTask(research).repo, [
           "rev-parse",
@@ -416,6 +413,7 @@ export class ResearchService {
             parent.branch +
             " changed after completion; its current code no longer matches the measured result. Choose another parent or report this to the user; do not restore or modify the branch yourself.",
         );
+      parentCommit = parent.final_commit;
     }
     const workerId = id();
     return this.store.mutate(
@@ -559,105 +557,19 @@ export class ResearchService {
       return updated;
     });
   }
-  async candidate(
+  candidate(
     workerId: string,
-    phase: "review" | "execution" | "completion" = "review",
+    phase: CandidatePhase = "review",
     writableRecords: readonly string[] = [],
   ) {
-    const w = this.store.worker(this.researchId, workerId);
-    const runs = this.store.evaluations(this.researchId, workerId);
-    const commit = await head(w.worktree_path);
-    // Completion validates the measured Git history and results, not review approval.
-    const reviews =
-      phase === "completion"
-        ? []
-        : this.store.reviews(this.researchId, workerId);
-    if (
-      reviews.some(
-        (r) => !Number.isSafeInteger(r.run_boundary) || r.run_boundary < 0,
-      )
-    )
-      fail("Invalid review run boundary in research records");
-    const review = reviews.findLast((r) => r.candidate_commit === commit);
-    const writable =
-      phase === "execution" &&
-      review?.status === "completed" &&
-      review.decision === "approved"
-        ? runEvidencePaths(
-            w,
-            runs.filter(
-              (run) =>
-                run.run_number > review.run_boundary &&
-                run.candidate_commit === commit,
-            ),
-          )
-        : [];
-    // Completion owns these exact files and rewrites them from validated input.
-    // A failed write/commit can leave them dirty; retries must still reject
-    // every other uncommitted implementation or measurement change.
-    const candidate = await validateCandidate(w, writable, writableRecords);
-    if (candidate.commit !== commit)
-      fail(
-        "Worker HEAD changed during validation; finish concurrent Git operations before retrying.",
-      );
-    // Once prior runs were committed for a review, later revisions cannot rewrite them.
-    const boundary = reviews.findLast((r) => r.run_boundary > 0);
-    if (boundary) {
-      const paths = runEvidencePaths(
-        w,
-        runs.filter((run) => run.run_number <= boundary.run_boundary),
-      );
-      if (paths.length) {
-        const changed = (
-          await git(w.worktree_path, [
-            "diff",
-            "--no-renames",
-            "--name-only",
-            "-z",
-            boundary.candidate_commit,
-            commit,
-            "--",
-            ...paths.map((path) => ":(literal)" + path),
-          ])
-        )
-          .split("\0")
-          .filter(Boolean);
-        if (changed.length)
-          fail(
-            "Previously saved run evidence changed. Restore these files; review cannot authorize rewriting past measurements:\n" +
-              changed.map((path) => "- " + JSON.stringify(path)).join("\n"),
-          );
-      }
-    }
-    // Check all recorded measurements, not only the runs selected in result.json.
-    for (const run of runs) {
-      if (!run.metrics) continue;
-      const actual = readMetrics(
-        await readFile(
-          await safePath(
-            w.worktree_path,
-            join(run.output_directory, "metrics.json"),
-          ),
-          "utf8",
-        ),
-        { task: researchTask(this.research()) },
-      );
-      if (!isDeepStrictEqual(actual, run.metrics))
-        fail(
-          "Metrics changed after execution: " +
-            join(run.output_directory, "metrics.json") +
-            ". Restore the original measured file; do not rewrite past measurements.",
-        );
-    }
-    const assignment = (
-      await committedRecord(researchTask(this.research()), w, "assignment.md")
-    ).text;
-    if (
-      assignment.replaceAll("\r\n", "\n") !==
-      w.assignment.content.replaceAll("\r\n", "\n")
-    )
-      fail("Assignment differs from accepted assignment");
-    return candidate;
+    return validateWorkerCandidate(
+      researchTask(this.research()),
+      this.store.worker(this.researchId, workerId),
+      this.store.evaluations(this.researchId, workerId),
+      this.store.reviews(this.researchId, workerId),
+      phase,
+      writableRecords,
+    );
   }
   startReview(
     workerId: string,
@@ -871,7 +783,11 @@ export class ResearchService {
           fail("Wait for the current implementation review to finish");
         const latestReview = this.store
           .reviews(this.researchId, workerId)
-          .findLast((r) => r.candidate_commit === candidate.commit);
+          .findLast(
+            (r) =>
+              r.candidate_commit === candidate.commit &&
+              r.status === "completed",
+          );
         if (
           !latestReview ||
           latestReview.status !== "completed" ||
@@ -976,7 +892,7 @@ export class ResearchService {
     if (previous) return previous;
     const owner = this.research();
     this.requireNotStopped(owner);
-    // Shutdown can complete while process or evidence reads await I/O. A final
+    // Shutdown can complete while process or run-file reads await I/O. A final
     // outcome belongs only to the instance that began this validation.
     const requireOwner = (research: Research) => {
       this.requireNotStopped(research);
@@ -1082,7 +998,7 @@ export class ResearchService {
   }
   /**
    * Generate the Worker's result from committed measurements and record the
-   * supplied report. Both framework-owned files share one evidence commit.
+   * supplied report. Both framework-owned files are saved in one Git commit.
    */
   async complete(
     workerId: string,
@@ -1112,13 +1028,13 @@ export class ResearchService {
       );
     if (typeof reportText !== "string" || !reportText.trim())
       fail(
-        "complete_worker requires nonempty report Markdown: findings and evidence paths; for completed, measured results and selected/excluded runs; for abandoned, the reason to stop and what remains untested.",
+        "complete_worker requires nonempty report Markdown: findings and supporting file paths; for completed, measured results and selected/excluded runs; for abandoned, the reason to stop and what remains untested.",
       );
     if (reportText.length > 200000)
       fail(
         "Report exceeds 200000 characters. Keep detailed evidence as committed files and reference their paths.",
       );
-    // Validate the committed implementation and run evidence before writing
+    // Validate the committed implementation and run files before writing
     // framework-owned records. Agents do not construct an aggregate result.
     const reportPath = experimentRelativePath(w) + "/report.md";
     const resultPath = experimentRelativePath(w) + "/result.json";
@@ -1139,13 +1055,14 @@ export class ResearchService {
         w,
         candidate,
         evaluations,
+        this.store.reviews(this.researchId, workerId),
       );
     }
     if (status === "abandoned")
       await validateCommittedRunLogs(w, candidate.commit, evaluations);
     await validateLfsIntegrity(w.worktree_path, candidate.commit);
-    const evidenceFingerprint = hash(JSON.stringify(evaluations));
-    // Materialize the result and report only after evidence validation. Commit
+    const evaluationsFingerprint = hash(JSON.stringify(evaluations));
+    // Materialize the result and report only after run-file validation. Commit
     // exactly these records, including on retries after partial filesystem/Git failure.
     try {
       // Resolve both paths before materializing either file.
@@ -1190,7 +1107,7 @@ export class ResearchService {
           w.worktree_path +
           ". The Worker is not complete. Check the path, filesystem permissions and Git error below, " +
           "resolve the cause, then retry complete_worker({status, report}). Result/report files may already be written or staged; " +
-          "preserve the measured implementation and run evidence. Details: " +
+          "preserve the measured implementation and run output files. Details: " +
           errorMessage(error),
         { cause: error },
       );
@@ -1218,7 +1135,7 @@ export class ResearchService {
     if (
       report.commit !== final.commit ||
       changed.some((p) => !recordPaths.includes(p)) ||
-      !(await onlyEvidenceChanges(w, candidate.commit, final.commit, []))
+      !(await onlyRecordChanges(w, candidate.commit, final.commit, []))
     )
       fail(
         "Worker HEAD changed while recording the result and report. Finish concurrent edits/commits, then retry complete_worker() against a stable HEAD.",
@@ -1254,7 +1171,7 @@ export class ResearchService {
         if (
           hash(
             JSON.stringify(this.store.evaluations(this.researchId, workerId)),
-          ) !== evidenceFingerprint
+          ) !== evaluationsFingerprint
         )
           fail("Execution changed while validating result.json");
         Object.assign(worker, {
@@ -1318,6 +1235,7 @@ export class ResearchService {
         this.notify(
           m,
           `Worker ${workerId} ${w.status}. Worktree: ${w.worktree_path}
+Final commit: ${w.final_commit}
 Report: ${w.final_commit}:${experimentRelativePath(w)}/report.md (${w.report.file_path})
 ${w.result ? "Result: " + JSON.stringify(w.result) : "No comparable final result was submitted."}`,
           w.result ? "result" : "worker_abandoned",
