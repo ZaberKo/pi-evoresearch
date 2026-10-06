@@ -10,6 +10,15 @@ export function baselineFixture(
   return {
     commit,
     directory: join(repo, branch),
-    result: { ...metrics, selected_runs: [1] },
+    result: {
+      primary: metrics.primary,
+      auxiliary: Object.fromEntries(
+        Object.entries(metrics.auxiliary).map(([key, value]) => [
+          key,
+          typeof value === "number" ? value : [value],
+        ]),
+      ),
+      selected_runs: [1],
+    },
   };
 }

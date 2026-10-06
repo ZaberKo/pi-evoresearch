@@ -90,9 +90,7 @@ export function researcherMemory(snapshot: Snapshot): string {
   return [
     researchFileReferences(snapshot.research),
     ...(existsSync(handoff)
-      ? [
-          `Research handoff: ${handoff} — read this file for the latest Researcher handoff; each refresh replaces it.`,
-        ]
+      ? [`Research handoff: ${handoff}\nRead this file for the latest handoff.`]
       : []),
     "In-progress Workers at context preparation (use get_worker for updates):\n" +
       JSON.stringify(

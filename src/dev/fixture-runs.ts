@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Evaluation, Worker } from "../protocol/index.js";
 import type { Store } from "../store/index.js";
 
-/** Real per-run files and recorded lengths, served through the ordinary artifact API. */
+/** Separate run evidence served through the ordinary artifact API. */
 export async function addFixtureRuns(
   store: Store,
   worker: Worker,
@@ -46,7 +46,15 @@ export async function addFixtureRuns(
         !failed && !running && worker.result
           ? {
               primary: worker.result.primary,
-              auxiliary: worker.result.auxiliary,
+              auxiliary: Object.fromEntries(
+                Object.entries(worker.result.auxiliary).map(([key, value]) => [
+                  key,
+                  Array.isArray(value)
+                    ? (value[worker.result!.selected_runs.indexOf(number)] ??
+                      null)
+                    : value,
+                ]),
+              ),
             }
           : null,
       log_path: path,

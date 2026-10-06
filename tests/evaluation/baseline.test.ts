@@ -65,7 +65,9 @@ async function fixture(repoName?: string) {
     taskPath,
     `---\nrepo: ${JSON.stringify(repo)}\nbase_branch: ${branch}\n---\n# Optimize model\n\n## Research task\n\n### Goal\nMinimize held-out loss using the prepared evaluator.\n\n## Evaluation\nRun the prepared evaluator with fixed data and record real measurements.\n`,
   );
-  const spec = researchSpecDocument({ loss: "min" }, ["memory", "note"]);
+  const spec = researchSpecDocument({ loss: "min" }, ["memory", "note"], {
+    memory: "min",
+  });
   await writeFile(researchSpecPath, JSON.stringify(spec));
   const directory = join(repo, branch),
     result = join(directory, "result.json");
@@ -85,7 +87,11 @@ async function fixture(repoName?: string) {
   }
   await writeFile(
     result,
-    JSON.stringify({ ...metric(3), selected_runs: [1, 2] }),
+    JSON.stringify({
+      primary: { loss: 3 },
+      auxiliary: { memory: 30, note: ["Observed", "Observed"] },
+      selected_runs: [1, 2],
+    }),
   );
   const commit = async () => {
     await git(repo, ["add", "."]);
@@ -130,7 +136,11 @@ it("checks committed Markdown, spec and plain baseline files at the final branch
   expect(checked.baseline).toMatchObject({
     directory: f.directory,
     commit: await head(f.repo),
-    result: { ...f.metric(3), selected_runs: [1, 2] },
+    result: {
+      primary: { loss: 3 },
+      auxiliary: { memory: 30, note: ["Observed", "Observed"] },
+      selected_runs: [1, 2],
+    },
   });
   expect(checked.baseline.commit).not.toBe(f.original);
   expect(checked.baseline).not.toHaveProperty("inputs");
@@ -395,7 +405,7 @@ it.each([
     "wrong mean",
     JSON.stringify({
       primary: { loss: 2 },
-      auxiliary: { memory: 30 },
+      auxiliary: { memory: 30, note: ["Observed", "Observed"] },
       selected_runs: [1, 2],
     }),
     /primary.loss.*mean 3.*received 2/,
@@ -404,7 +414,7 @@ it.each([
     "duplicate runs",
     JSON.stringify({
       primary: { loss: 3 },
-      auxiliary: { memory: 30 },
+      auxiliary: { memory: 30, note: ["Observed", "Observed"] },
       selected_runs: [1, 1],
     }),
     /duplicate|unique/i,
@@ -413,7 +423,7 @@ it.each([
     "empty runs",
     JSON.stringify({
       primary: { loss: 3 },
-      auxiliary: { memory: 30 },
+      auxiliary: { memory: 30, note: ["Observed", "Observed"] },
       selected_runs: [],
     }),
     /fewer than 1|nonempty/,
@@ -422,7 +432,7 @@ it.each([
     "descending runs",
     JSON.stringify({
       primary: { loss: 3 },
-      auxiliary: { memory: 30 },
+      auxiliary: { memory: 30, note: ["Observed", "Observed"] },
       selected_runs: [2, 1],
     }),
     /ascending/,
@@ -431,7 +441,7 @@ it.each([
     "missing evidence",
     JSON.stringify({
       primary: { loss: 3 },
-      auxiliary: { memory: 30 },
+      auxiliary: { memory: 30, note: ["Observed", "Observed"] },
       selected_runs: [10],
     }),
     /run-10\/metrics.json/,
@@ -455,32 +465,21 @@ it("validates run measurements against the supplied JSON schema", async () => {
   );
 });
 
-it("refuses numeric auxiliary aggregation when one selected run lacks the numeric value", async () => {
-  const f = await fixture();
-  await writeFile(
-    join(f.directory, "run-2", "metrics.json"),
-    JSON.stringify({
-      primary: { loss: 2 },
-      auxiliary: { memory: null, note: "Not measured" },
-    }),
-  );
-  await f.commit();
-  await expect(checkBaseline(f.task)).rejects.toThrow(
-    "Cannot report a numeric mean",
-  );
-  await writeFile(
-    f.result,
-    JSON.stringify({
-      primary: { loss: 3 },
-      auxiliary: { memory: null, note: "Memory is unavailable for one run" },
-      selected_runs: [1, 2],
-    }),
-  );
-  await f.commit();
-  await expect(checkBaseline(f.task)).resolves.toMatchObject({
-    result: { primary: { loss: 3 }, auxiliary: { memory: null } },
-  });
-});
+it.each([null, undefined])(
+  "rejects baseline runs with missing or null numeric observations (%s)",
+  async (memory) => {
+    const f = await fixture();
+    await writeFile(
+      join(f.directory, "run-2", "metrics.json"),
+      JSON.stringify({
+        primary: { loss: 2 },
+        auxiliary: { memory, note: "Not measured" },
+      }),
+    );
+    await f.commit();
+    await expect(checkBaseline(f.task)).rejects.toThrow(/metrics.json.*memory/);
+  },
+);
 
 it("reads only selected runs, leaving failed or older run exclusion to preparation", async () => {
   const f = await fixture();
@@ -491,27 +490,35 @@ it("reads only selected runs, leaving failed or older run exclusion to preparati
   );
   await writeFile(
     f.result,
-    JSON.stringify({ ...f.metric(2), selected_runs: [2] }),
+    JSON.stringify({
+      primary: { loss: 2 },
+      auxiliary: { memory: 20, note: ["Observed"] },
+      selected_runs: [2],
+    }),
   );
   await f.commit();
   await expect(checkBaseline(f.task)).resolves.toMatchObject({
-    result: { ...f.metric(2), selected_runs: [2] },
+    result: {
+      primary: { loss: 2 },
+      auxiliary: { memory: 20, note: ["Observed"] },
+      selected_runs: [2],
+    },
   });
 });
 
-it("copies a single run's auxiliary observations unchanged", async () => {
+it("preserves single-run qualitative observations as a list", async () => {
   const f = await fixture();
   await writeFile(
     f.result,
     JSON.stringify({
       primary: { loss: 2 },
-      auxiliary: { memory: 20, note: "Rewritten interpretation" },
+      auxiliary: { memory: 20, note: ["Rewritten interpretation"] },
       selected_runs: [2],
     }),
   );
   await f.commit();
   await expect(checkBaseline(f.task)).rejects.toThrow(
-    "auxiliary must copy the single selected run unchanged",
+    "must preserve the original values",
   );
 });
 

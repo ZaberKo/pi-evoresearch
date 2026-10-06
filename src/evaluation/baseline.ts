@@ -4,7 +4,7 @@ import type { Baseline, TaskSpec } from "../protocol/index.js";
 import { git, head, readAt, safePath } from "../git.js";
 import { fail, hash } from "../util.js";
 import { readMetrics } from "./metrics.js";
-import { aggregateResult, parseResult } from "./result.js";
+import { validateBaselineResult, parseResult } from "./result.js";
 
 async function cleanBaselineBranch(task: TaskSpec): Promise<string> {
   const branch = (await git(task.repo, ["branch", "--show-current"])).trim();
@@ -143,7 +143,7 @@ export async function checkBaseline(task: TaskSpec): Promise<Baseline> {
       }),
     })),
   );
-  const result = aggregateResult(data, task, runs);
+  const result = validateBaselineResult(data, task, runs);
   await assertBaselineUnchanged(task, commit);
   // No synthetic execution status: preparation selects successful runs. File
   // validation can recompute selected measurements, not prove exit codes.

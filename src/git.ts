@@ -179,6 +179,7 @@ export async function onlyEvidenceChanges(
 export async function validateCandidate(
   w: Worker,
   writableRuns: readonly string[] = [],
+  writableRecords: readonly string[] = [],
 ): Promise<{ commit: string }> {
   const branch = (
     await git(w.worktree_path, ["symbolic-ref", "--quiet", "HEAD"]).catch(
@@ -296,7 +297,8 @@ export async function validateCandidate(
     .filter(Boolean);
   const pending = [...new Set([...dirty, ...untracked, ...untrackedEvidence])];
   const forbidden = pending.filter(
-    (path) => !isRunEvidence(path, writableRuns),
+    (path) =>
+      !isRunEvidence(path, writableRuns) && !writableRecords.includes(path),
   );
   for (const p of pending) {
     if (p.startsWith(records)) {

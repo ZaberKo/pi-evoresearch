@@ -170,6 +170,28 @@ const isNumeric = (definition: Schema | undefined) =>
     (type) => type === "number" || type === "integer",
   );
 
+/** Check representation support, leaving detailed value constraints to the validator. */
+function permitsType(schema: Schema, type: string): boolean {
+  const types = declaredTypes(schema);
+  if (types.length && !types.includes(type)) return false;
+  if (
+    schema.anyOf &&
+    !schema.anyOf.some((branch: Schema) => permitsType(branch, type))
+  )
+    return false;
+  if (
+    schema.oneOf &&
+    !schema.oneOf.some((branch: Schema) => permitsType(branch, type))
+  )
+    return false;
+  if (
+    schema.allOf &&
+    !schema.allOf.every((branch: Schema) => permitsType(branch, type))
+  )
+    return false;
+  return true;
+}
+
 /** Fixed envelope, freely authored field schemas. Never read prose. */
 function metricProperties(
   schema: Schema,
@@ -300,6 +322,32 @@ export function parseResearchSpec(raw: string, file: string) {
         throw new Error(
           `directions.${key} requires a numeric auxiliary type (number or integer) in metrics_schema`,
         );
+    }
+    const requiredAuxiliary =
+      data.metrics_schema.properties.auxiliary.required ?? [];
+    for (const [key, definition] of Object.entries(metrics.auxiliary)) {
+      if (isNumeric(definition)) {
+        if (!requiredAuxiliary.includes(key))
+          throw new Error(
+            `metrics_schema must require numeric observation ${key}`,
+          );
+        if (
+          declaredTypes(definition).some(
+            (type) => type !== "number" && type !== "integer",
+          )
+        )
+          throw new Error(
+            `metrics_schema auxiliary.${key} must declare only number or integer, without null`,
+          );
+        if (result.auxiliary[key].type !== "number")
+          throw new Error(
+            `result_schema auxiliary.${key} must declare type number for its mean`,
+          );
+      } else if (!permitsType(result.auxiliary[key], "array")) {
+        throw new Error(
+          `result_schema auxiliary.${key} must allow a list of original run values (missing values use null)`,
+        );
+      }
     }
     const primary: Objective[] = keys.map((key) => ({
       key,

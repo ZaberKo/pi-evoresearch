@@ -1,13 +1,19 @@
 import type { Metrics, TaskSpec } from "../protocol/index.js";
 import { validateMeasurement } from "../task/spec.js";
 import { fail } from "../util.js";
+
+/** JSON persistence writes -0 as 0; compare decoded evidence in that same form. */
+export function parseMeasurementJson(raw: string): unknown {
+  return JSON.parse(raw, (_key, value) => (Object.is(value, -0) ? 0 : value));
+}
+
 export function readMetrics(
   raw: string,
   research: { task: TaskSpec },
 ): Metrics {
   let value: unknown;
   try {
-    value = JSON.parse(raw);
+    value = parseMeasurementJson(raw);
   } catch {
     fail("metrics.json is not complete JSON");
   }

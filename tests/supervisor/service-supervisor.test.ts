@@ -742,14 +742,6 @@ describe("Completion after implementation review changes", () => {
     await successfulExecution(f);
     const reportPath = experimentRelativePath(f.w) + "/report.md";
     const report = "Full experiment completed.";
-    await writeFile(
-      join(f.w.worktree_path, experimentRelativePath(f.w), "result.json"),
-      JSON.stringify({
-        primary: { loss: 0 },
-        auxiliary: { observation: ["stable", true] },
-        selected_runs: [1],
-      }),
-    );
     git(f.w.worktree_path, "add", experimentRelativePath(f.w));
     git(f.w.worktree_path, "commit", "--quiet", "-m", "record results");
     const session = {

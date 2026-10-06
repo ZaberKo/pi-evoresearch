@@ -10,7 +10,7 @@ export function researchSpecDocument(
     properties: Record<string, unknown>,
     required = Object.keys(properties),
   ) => ({ type: "object", properties, required, additionalProperties: false });
-  const groups = () => ({
+  const groups = (result = false) => ({
     primary: object(
       Object.fromEntries(
         Object.keys(objectives).map((key) => [key, { type: "number" }]),
@@ -20,17 +20,23 @@ export function researchSpecDocument(
       Object.fromEntries(
         auxiliary.map((key) => [
           key,
-          key in auxiliaryDirections ? { type: "number" } : {},
+          key in auxiliaryDirections
+            ? { type: "number" }
+            : result
+              ? { type: "array", items: {} }
+              : {},
         ]),
       ),
-      [],
+      result
+        ? auxiliary
+        : auxiliary.filter((key) => key in auxiliaryDirections),
     ),
   });
   return {
     directions: { ...objectives, ...auxiliaryDirections },
     metrics_schema: object(groups()),
     result_schema: object({
-      ...groups(),
+      ...groups(true),
       selected_runs: {
         type: "array",
         minItems: 1,
@@ -47,8 +53,13 @@ export function researchSpecDocument(
 export function researchSpecFixture(
   objectives: Record<string, "min" | "max"> = { loss: "min" },
   auxiliary: string[] = [],
+  auxiliaryDirections: Record<string, "min" | "max"> = {},
 ): TaskSpec["spec"] {
-  const document = researchSpecDocument(objectives, auxiliary);
+  const document = researchSpecDocument(
+    objectives,
+    auxiliary,
+    auxiliaryDirections,
+  );
   return {
     path: "/fixture/research_spec.json",
     raw: JSON.stringify(document),

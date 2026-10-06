@@ -65,7 +65,7 @@ export async function startFixture(options: { devOrigins: string[] }) {
       result: {
         selected_runs: [1],
         primary: { accuracy: 0.7, latency_ms: 50, memory_mb: 500 },
-        auxiliary: { notes: "Prepared baseline" },
+        auxiliary: { notes: ["Prepared baseline"] },
       },
     },
     config,
@@ -135,10 +135,11 @@ export async function startFixture(options: { devOrigins: string[] }) {
                 memory_mb: 900 - i * 12 + (i % 3) * 90,
               },
               auxiliary: {
-                notes:
+                notes: (i === 0 ? [2, 3] : [1]).map(() =>
                   i % 2
                     ? "Stable evaluation"
                     : ["Longer warmup", "No numerical errors"],
+                ),
               },
             }
           : null,

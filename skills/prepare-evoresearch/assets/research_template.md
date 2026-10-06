@@ -2,7 +2,7 @@
 title: "Short research name for display"
 repo: "Absolute path to the target Git repository"
 base_branch: "evo-baseline- followed by the original project HEAD's first seven hexadecimal characters"
-max_concurrent_workers: 8 # Accepted, unfinished Workers at once; change only for an explicit or verified capacity need.
+max_concurrent_workers: 8 # Accepted, unfinished Workers at once; keep unless the user specifies another limit.
 max_proposals: null # Total Workers the Researcher may launch.
 max_walltime: null # Time for launching Workers since the research first started, e.g. 12h or 1h30min.
 max_parallel_evaluations: null # Maximum experiments that can run in parallel; null means the same as max_concurrent_workers.
@@ -27,7 +27,7 @@ State what this research should improve or achieve in the target project.
 Core principle: Describe how the Researcher should develop and evaluate proposals—the meta-level strategy—not what specific changes to try.
 
 - the investigation expected before a proposal: analyze the project and relevant work, use quantitative evidence to form and verify hypotheses;
-- what a proposal must convey: starting point, single change, hypothesis, what could falsify it, and how the experiment tests it;
+- what a proposal must convey: starting point, intended change, hypothesis, what could falsify it, and how the experiment tests it;
 - verify whether a completed Worker's hypothesis actually held before building on its result;
 - when the effect direction of a parameter is uncertain, explore both directions deliberately rather than guessing;
 - the balance between exploring different ideas and deepening promising ones, and when to refine, compare or drop a direction.
@@ -52,7 +52,7 @@ State the research boundaries explicitly required by the user or domain, at the 
 
 ### Method
 
-Name the prepared evaluation API, where it lives and how to call it, the fixed comparison conditions (data, splits, seeds, required repetitions), and how raw measurements within one run become metric values. The Agents can read the code: describe the contract, not the internals.
+Name the prepared evaluation API, where it lives and how to call it, the fixed comparison conditions (data, splits, seed policy), any explicit repetition requirements, and how raw measurements within one run become metric values. Leave the run count to the Worker when no requirement applies; the baseline's run count alone is not a requirement. The Agents can read the code: describe the contract, not the internals.
 
 Give the full-evaluation command with its output-directory argument shown as the Worker's run directory (for example `--output-dir evo-<worker-id>/run-<n>/`), and the cheaper verification command Workers may use to check the interface before a formal run.
 

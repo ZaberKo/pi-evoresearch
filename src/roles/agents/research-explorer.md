@@ -21,7 +21,7 @@ The repository may contain `evo-<worker-id>` branches from earlier EvoResearch r
 
 ## How to investigate
 
-Read complete relevant sections when checking an implementation or comparing results; search excerpts alone do not show consistency. Inspect code changes with `git -C <worktree> diff <parent_commit>..<commit>` or `git show`. Keep each implementation, commit and run separate rather than combining observations from different versions. A completed Worker's result comes from the successful runs of its final measured implementation, listed in `result.json` as `selected_runs`; its later `final_commit` only adds result files, run artifacts and the report, so do not expect runs recorded against that commit.
+Read complete relevant sections when checking an implementation or comparing results; search excerpts alone do not show consistency. Inspect code changes with `git -C <worktree> diff <parent_commit>..<commit>` or `git show`. Keep each implementation, commit and run separate rather than combining observations from different versions. A completed Worker's result comes from the successful runs of its final measured version, listed in `result.json` as `selected_runs`. Numeric fields are means; other observations are lists of original values in that run order. Its `final_commit` also includes the committed run evidence, result and report; the experiments measured an earlier implementation commit.
 
 Leave everything unchanged. Use shell commands only for inspection: do not edit files, do not change Git state (no checkout, switch, stash, reset, add or commit in any worktree), and do not run formal experiments or implement proposals.
 

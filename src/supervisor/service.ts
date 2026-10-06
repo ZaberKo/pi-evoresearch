@@ -12,7 +12,7 @@ import { experimentRelativePath, runEvidencePaths } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
 import { readMetrics } from "../evaluation/metrics.js";
 import {
-  validateResult,
+  buildWorkerResult,
   validateCommittedRunLogs,
 } from "../evaluation/result.js";
 import { parseReviewResult } from "../roles/review.js";
@@ -39,6 +39,7 @@ import {
   head,
   validateCandidate,
   committedRecord,
+  onlyEvidenceChanges,
 } from "../git.js";
 import {
   executionProcessState,
@@ -561,6 +562,7 @@ export class ResearchService {
   async candidate(
     workerId: string,
     phase: "review" | "execution" | "completion" = "review",
+    writableRecords: readonly string[] = [],
   ) {
     const w = this.store.worker(this.researchId, workerId);
     const runs = this.store.evaluations(this.researchId, workerId);
@@ -590,7 +592,10 @@ export class ResearchService {
             ),
           )
         : [];
-    const candidate = await validateCandidate(w, writable);
+    // Completion owns these exact files and rewrites them from validated input.
+    // A failed write/commit can leave them dirty; retries must still reject
+    // every other uncommitted implementation or measurement change.
+    const candidate = await validateCandidate(w, writable, writableRecords);
     if (candidate.commit !== commit)
       fail(
         "Worker HEAD changed during validation; finish concurrent Git operations before retrying.",
@@ -1076,9 +1081,8 @@ export class ResearchService {
     );
   }
   /**
-   * Record the Worker's result. The runtime writes and commits report.md from
-   * the supplied Markdown; result.json and the selected run evidence must
-   * already be committed by the Worker.
+   * Generate the Worker's result from committed measurements and record the
+   * supplied report. Both framework-owned files share one evidence commit.
    */
   async complete(
     workerId: string,
@@ -1114,10 +1118,13 @@ export class ResearchService {
       fail(
         "Report exceeds 200000 characters. Keep detailed evidence as committed files and reference their paths.",
       );
-    // Implementation, result.json and run evidence must already be committed
-    // and valid before anything is written: a rejected result leaves the
-    // branch untouched.
-    const candidate = await this.candidate(workerId, "completion");
+    // Validate the committed implementation and run evidence before writing
+    // framework-owned records. Agents do not construct an aggregate result.
+    const reportPath = experimentRelativePath(w) + "/report.md";
+    const resultPath = experimentRelativePath(w) + "/result.json";
+    const recordPaths =
+      status === "completed" ? [resultPath, reportPath] : [reportPath];
+    const candidate = await this.candidate(workerId, "completion", recordPaths);
     const evaluations = this.store.evaluations(this.researchId, workerId);
     if (
       evaluations.some((run) =>
@@ -1127,17 +1134,7 @@ export class ResearchService {
       fail("Finish or resolve all executions before closing this Worker");
     let result: ExperimentResult | null = null;
     if (status === "completed") {
-      const resultFile = await committedRecord(
-        researchTask(this.research()),
-        w,
-        "result.json",
-      );
-      if (resultFile.commit !== candidate.commit)
-        fail(
-          "Worker HEAD changed while validating completion. Retry against a stable HEAD.",
-        );
-      result = await validateResult(
-        resultFile.text,
+      result = await buildWorkerResult(
         this.research(),
         w,
         candidate,
@@ -1148,22 +1145,28 @@ export class ResearchService {
       await validateCommittedRunLogs(w, candidate.commit, evaluations);
     await validateLfsIntegrity(w.worktree_path, candidate.commit);
     const evidenceFingerprint = hash(JSON.stringify(evaluations));
-    // Only now write the report into the Worker's own record directory and
-    // commit it on top of the validated commit.
-    const reportPath = experimentRelativePath(w) + "/report.md";
+    // Materialize the result and report only after evidence validation. Commit
+    // exactly these records, including on retries after partial filesystem/Git failure.
     try {
+      // Resolve both paths before materializing either file.
+      const reportFile = await safePath(w.worktree_path, reportPath, false);
+      const resultFile = result
+        ? await safePath(w.worktree_path, resultPath, false)
+        : undefined;
       await writeFile(
-        await safePath(w.worktree_path, reportPath, false),
+        reportFile,
         reportText.replace(/\r\n/g, "\n").replace(/\n?$/, "\n"),
       );
-      await git(w.worktree_path, ["add", "--", reportPath]);
+      if (resultFile)
+        await writeFile(resultFile, JSON.stringify(result, null, 2) + "\n");
+      await git(w.worktree_path, ["add", "--", ...recordPaths]);
       if (
         (
           await git(w.worktree_path, [
             "status",
             "--porcelain",
             "--",
-            reportPath,
+            ...recordPaths,
           ])
         ).trim()
       )
@@ -1173,24 +1176,27 @@ export class ResearchService {
           "--quiet",
           "--only",
           "-m",
-          "Record report for Worker " + workerId,
+          (result
+            ? "Record result and report for Worker "
+            : "Record report for Worker ") + workerId,
           "--",
-          reportPath,
+          ...recordPaths,
         ]);
     } catch (error) {
       throw new Error(
         "Could not write or commit " +
-          reportPath +
+          recordPaths.join(" and ") +
           " in " +
           w.worktree_path +
           ". The Worker is not complete. Check the path, filesystem permissions and Git error below, " +
-          "resolve the cause, then retry complete_worker({status, report}). The report may already be written or staged; " +
+          "resolve the cause, then retry complete_worker({status, report}). Result/report files may already be written or staged; " +
           "preserve the measured implementation and run evidence. Details: " +
           errorMessage(error),
         { cause: error },
       );
     }
     const final = await this.candidate(workerId, "completion");
+    await validateLfsIntegrity(w.worktree_path, final.commit);
     const report = await committedRecord(
       researchTask(this.research()),
       w,
@@ -1209,9 +1215,34 @@ export class ResearchService {
     )
       .split("\0")
       .filter(Boolean);
-    if (report.commit !== final.commit || changed.some((p) => p !== reportPath))
+    if (
+      report.commit !== final.commit ||
+      changed.some((p) => !recordPaths.includes(p)) ||
+      !(await onlyEvidenceChanges(w, candidate.commit, final.commit, []))
+    )
       fail(
-        "Worker HEAD changed while recording the report. Finish concurrent edits/commits, then retry complete_worker() against a stable HEAD.",
+        "Worker HEAD changed while recording the result and report. Finish concurrent edits/commits, then retry complete_worker() against a stable HEAD.",
+      );
+    if (result) {
+      const committed = await committedRecord(
+        researchTask(this.research()),
+        w,
+        "result.json",
+      );
+      if (
+        committed.commit !== final.commit ||
+        !isDeepStrictEqual(JSON.parse(committed.text), result)
+      )
+        fail(
+          "Committed result changed while recording completion; retry against a stable HEAD",
+        );
+    }
+    if (
+      report.text.replace(/\r\n/g, "\n") !==
+      reportText.replace(/\r\n/g, "\n").replace(/\n?$/, "\n")
+    )
+      fail(
+        "Committed report changed while recording completion; retry against a stable HEAD",
       );
     return this.store.mutate<CompletionRecord>(
       this.researchId,

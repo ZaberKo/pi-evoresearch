@@ -82,7 +82,7 @@ it.each([
       "node_modules/@earendil-works/pi-ai/dist/index.js",
     );
     const modelScript =
-      "import sys,json,time\nfrom pathlib import Path\ntime.sleep(3)\nout=Path(sys.argv[sys.argv.index('--output-dir')+1])\nout.mkdir(parents=True,exist_ok=True)\n(out/'metrics.json').write_text(json.dumps({'primary':{'loss':0.5},'auxiliary':{'note':'observed'}}))\n" +
+      "import sys,json,time\nfrom pathlib import Path\ntime.sleep(3)\nout=Path(sys.argv[sys.argv.index('--output-dir')+1])\nout.mkdir(parents=True,exist_ok=True)\n(out/'metrics.json').write_text(json.dumps({'primary':{'loss':0.5},'auxiliary':{'note':'observed','sampling_warnings':({'repeated_samples':{'count':2,'sample_ids':[4,9]}} if '--sample-warning' in sys.argv else {})}}))\n" +
       (reuse
         ? "if '--verbose-fixture' in sys.argv: print('Measured output\\n' * 2400000, end='')\n"
         : "");
@@ -138,7 +138,7 @@ export default function(pi){
   }
   const w=rows.find(w=>w.worker_id===workerId);if(!w)throw new Error('Fixture role identity missing: '+JSON.stringify({role,workerId,prompt:getCurrentSystemPrompt(context.messages)}));const record=w.experiment_path;
   if(getCurrentTools(context.messages)?.some(t=>['get_worker','list_completed_workers','get_result_frontier'].includes(t.name)))throw new Error('Worker received population queries');
-  const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError && !(last.toolName==='complete_worker' && JSON.stringify(last).includes('primary.loss must equal the mean 0.5; received 9')))throw new Error('Unexpected worker tool failure '+JSON.stringify(last));
+  const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError)throw new Error('Unexpected worker tool failure '+JSON.stringify(last));
   if(${background} && step===4 && !JSON.stringify(context.messages).includes('Background tasks finished'))return fauxAssistantMessage('Waiting for background evaluation.');
   if(${reuse || cache} && step===3 && !reviewAgain){
    reviewAgain=true;
@@ -161,13 +161,9 @@ export default function(pi){
    case 0:return call('bash',{command:'echo \"# implementation reviewed before commit\" >> model.py'});
    case 1:return call('bash',{command:'git add model.py '+record+'/assignment.md && git commit -m implementation'});
    case 2:return call('request_review',{});
-   case 3:return call('background_bash',{command:'python3 model.py --output-dir '+record+'/run-1'+(${reuse}?' --verbose-fixture':''),evaluation:true,wait:${background}?0:null,description:'Measure proposal'});
-   case 4:return call('write',{path:record+'/result.json',content:JSON.stringify({primary:{loss:9},auxiliary:{note:"observed"},selected_runs:[1]})});
-   case 5:return call('bash',{command:'git add '+record+' && git commit -m results'});
-   case 6:return call('complete_worker',{status:'completed',report:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+'/run-1/metrics.json. A future assignment could test a different model.'});
-   case 7:return call('write',{path:record+'/result.json',content:JSON.stringify({primary:{loss:0.5},auxiliary:{note:"observed"},selected_runs:[1]})});
-   case 8:return call('bash',{command:'git add '+record+' && git commit -m corrected-result'});
-   case 9:return call('complete_worker',{status:'completed',report:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+'/run-1/metrics.json. A future assignment could test a different model.'});
+   case 3:return call('background_bash',{command:'python3 model.py --output-dir '+record+'/run-1 --sample-warning'+(${reuse}?' --verbose-fixture':''),evaluation:true,wait:${background}?0:null,description:'Measure proposal'});
+   case 4:return call('bash',{command:'git add '+record+' && git commit --allow-empty -m run-evidence'});
+   case 5:return call('complete_worker',{status:'completed',report:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+'/run-1/metrics.json. A future assignment could test a different model.'});
    default:throw new Error('Worker requested another model turn after successful completion');
   }
  }
@@ -245,9 +241,32 @@ Write metrics.json into the output directory using primary and auxiliary objects
 `;
     await git("switch", "-c", "evo-baseline-" + commit.slice(0, 7));
     await writeFile(join(repo, "research.md"), task);
+    const specification = researchSpecDocument({ loss: "min" }, [
+      "note",
+      "sampling_warnings",
+    ]);
+    const warningsSchema = { type: "object", additionalProperties: true };
+    specification.metrics_schema.properties.auxiliary = {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        note: { type: "string" },
+        sampling_warnings: warningsSchema,
+      },
+      required: ["note", "sampling_warnings"],
+    };
+    specification.result_schema.properties.auxiliary = {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        note: { type: "array", items: { type: "string" } },
+        sampling_warnings: { type: "array", items: warningsSchema },
+      },
+      required: ["note", "sampling_warnings"],
+    };
     await writeFile(
       join(repo, "research_spec.json"),
-      JSON.stringify(researchSpecDocument({ loss: "min" }, ["note"])),
+      JSON.stringify(specification),
     );
     const baselineDir = join(repo, "evo-baseline-" + commit.slice(0, 7));
     const output = join(baselineDir, "run-1");
@@ -257,7 +276,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
       join(baselineDir, "result.json"),
       JSON.stringify({
         primary: { loss: 0.5 },
-        auxiliary: { note: "observed" },
+        auxiliary: { note: ["observed"], sampling_warnings: [{}] },
         selected_runs: [1],
       }),
     );
@@ -509,6 +528,15 @@ Write metrics.json into the output directory using primary and auxiliary objects
       expect(store.getResearch(researchId).baseline.result.primary.loss).toBe(
         0.5,
       );
+      expect(
+        store.getResearch(researchId).baseline.result.auxiliary
+          .sampling_warnings,
+      ).toEqual([{}]);
+      for (const evaluation of store.evaluations(researchId)) {
+        expect(evaluation.metrics?.auxiliary.sampling_warnings).toEqual({
+          repeated_samples: { count: 2, sample_ids: [4, 9] },
+        });
+      }
       expect(store.getResearch(researchId).worker_launches).toBe(2);
       for (const worker of workers) {
         const snapshot = worker.researcher_session_snapshot!;
@@ -531,9 +559,38 @@ Write metrics.json into the output directory using primary and auxiliary objects
           join(worker.experiment_path, "report.md"),
         );
         expect(worker.report?.content).toContain("loss = 0.5");
-        expect(await readFile(worker.session!.file_path, "utf8")).toContain(
-          "primary.loss must equal the mean 0.5; received 9",
-        );
+        expect(worker.result).toEqual({
+          primary: { loss: 0.5 },
+          auxiliary: {
+            note: ["observed"],
+            sampling_warnings: [
+              { repeated_samples: { count: 2, sample_ids: [4, 9] } },
+            ],
+          },
+          selected_runs: [1],
+        });
+        expect(
+          JSON.parse(
+            await readFile(join(worker.experiment_path, "result.json"), "utf8"),
+          ),
+        ).toEqual(worker.result);
+        const transcript = (await readFile(worker.session!.file_path, "utf8"))
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        const writes = transcript
+          .flatMap((entry) =>
+            entry.message?.role === "assistant"
+              ? (entry.message.content ?? [])
+              : [],
+          )
+          .filter(
+            (block) =>
+              block.type === "toolCall" &&
+              block.name === "write" &&
+              block.arguments?.path?.endsWith("/result.json"),
+          );
+        expect(writes).toEqual([]);
         expect(worker.branch).toBe("evo-" + worker.worker_id);
         const actual = await exec("git", [
           "-C",

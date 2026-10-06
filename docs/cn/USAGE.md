@@ -182,7 +182,7 @@ Researcher 最终失败后自动暂停新派发，Supervisor 和已接受 Worker
 
 关面板、关浏览器或退出前台 Pi 不会停止研究；使用 `stop` 才停止后台角色及托管实验。新的 Pi 通过 `attach` 重新连接。后台 Supervisor 异常退出或电脑重启不等于自动恢复：重新 start 并选择加载旧进度会恢复记录和角色管理，中断训练不会自动续跑，需检查 Worker 状态并与 Researcher 决定下一步。进程与平台边界见[存储与恢复](STORAGE.md)。
 
-baseline 的分支和证据目录同名。每个 Worker 的分支为 `evo-<worker-id>`，其 worktree 中的同名目录保存 `assignment.md`、`report.md`、`result.json` 及 `run-1/`、`run-2/` 等。失败运行保留编号；最终结果只汇总最终实现的成功正式运行，重复测量取均值。父 Worker 和 baseline 的记录保留在各自目录内，不与当前 Worker 混用。界面详情提供实际 worktree 和证据路径。
+baseline 的分支和证据目录同名。每个 Worker 的分支为 `evo-<worker-id>`，其 worktree 中的同名目录保存 `assignment.md`、`report.md`、`result.json` 及 `run-1/`、`run-2/` 等。失败运行保留编号；最终结果只汇总最终实现的成功正式运行，数值标量取均值，其他观测按 run 保留原值列表；result.json 由框架在完成时生成。父 Worker 和 baseline 的记录保留在各自目录内，不与当前 Worker 混用。界面详情提供实际 worktree 和证据路径。
 
 ## 6. 配置与更新
 

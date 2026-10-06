@@ -160,7 +160,7 @@ export function roleTools(context: {
       name: "request_review",
       label: "Review implementation",
       description:
-        "Have the current commit reviewed. First commit the implementation with evo-<worker-id>/assignment.md, leave no uncommitted or untracked files, and finish subagents and background tasks. Blocks until the Reviewer finishes; code is frozen meanwhile. Returns the Reviewer ID, reviewed commit, decision and Markdown findings. Omit reviewer_id (or pass null) for a new Reviewer, or pass a Reviewer ID returned earlier to this Worker to continue that Reviewer's conversation. Only an approved commit can run formal experiments; every new commit needs a new approval.",
+        "Have the current commit reviewed. First commit the implementation with evo-<worker-id>/assignment.md and any run evidence; leave the worktree clean apart from ignored non-evidence files, and finish subagents and background tasks. Blocks until the Reviewer finishes; code is frozen meanwhile. Returns the Reviewer ID, reviewed commit, decision and Markdown findings. Omit reviewer_id (or pass null) for a new Reviewer, or pass a Reviewer ID returned earlier to this Worker to continue that Reviewer's conversation. Only an approved commit can run formal experiments; every new commit needs a new approval before another formal experiment.",
       parameters: Type.Object(
         {
           reviewer_id: Type.Optional(
@@ -198,7 +198,7 @@ export function roleTools(context: {
       exposure: "model-only",
       label: "Complete worker",
       description:
-        "Close this Worker: status completed submits a measured result, status abandoned a reasoned decision not to continue. First finish subagents and background tasks and commit the implementation and evidence, using Git LFS for large files; the worktree must be clean. completed requires a committed result.json matching the successful formal runs of your final implementation; abandoned needs neither result.json nor a formal run. Pass the Markdown report as `report`; the tool writes and commits evo-<worker-id>/report.md and sends your outcome to the Researcher. Make this your final action. If it fails, repair the reported issue and retry; on success your work ends with no further reply or cleanup needed.",
+        "Close this Worker with status completed for measured results or abandoned for a reasoned decision not to continue. First finish subagents and background tasks and commit the implementation and evidence, using Git LFS for large files. completed requires at least one successful formal run of the final implementation; abandoned needs no formal run. Supply your findings and evidence as Markdown in report. The tool saves and commits your report in evo-<worker-id>/, adds the aggregate of all successful final-implementation runs for completed, and sends your outcome to the Researcher. If it fails, follow the returned repair instructions and retry. On success your work ends.",
       parameters: Type.Object(
         {
           status: Type.Union([

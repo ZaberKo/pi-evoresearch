@@ -465,14 +465,7 @@ it("rejects a report commit whose code changed after the evaluated candidate was
     "run-1",
   );
   await writeFile(join(output, "metrics.json"), JSON.stringify(metrics));
-  await writeFile(
-    join(
-      f.worker.worktree_path,
-      experimentRelativePath(f.worker),
-      "result.json",
-    ),
-    JSON.stringify({ ...metrics, selected_runs: [1] }),
-  );
+  await writeFile(join(output, "execution.log"), "measured run\n");
   git("add", ".");
   git("commit", "--quiet", "-m", "measured result");
   f.store.mutate(f.research.research_id, "prepared", (m) => {

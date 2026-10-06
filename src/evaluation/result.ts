@@ -13,14 +13,19 @@ import type {
 import { git, onlyEvidenceChanges, readAt, safePath } from "../git.js";
 import { fail } from "../util.js";
 import { validateMeasurement } from "../task/spec.js";
-import { readMetrics, validateMetricValues } from "./metrics.js";
+import {
+  readMetrics,
+  parseMeasurementJson,
+  validateMetrics,
+  validateMetricValues,
+} from "./metrics.js";
 
 export interface WorkerResult extends Metrics {
   selected_runs: number[];
 }
 
 /** Fixed policy for every Worker: all successful runs of the final implementation,
- * arithmetic mean for primary values and complete numeric auxiliary observations.
+ * arithmetic mean for primary values and numeric auxiliary observations.
  * Normalize before summation to avoid overflow; compensate for cancellation.
  */
 export function mean(values: number[]): number {
@@ -50,14 +55,12 @@ function matches(actual: number, expected: number): boolean {
   );
 }
 
-export async function validateResult(
-  raw: string,
+export async function buildWorkerResult(
   research: Research,
   worker: Worker,
   candidate: { commit: string },
   evaluations: Evaluation[],
 ): Promise<WorkerResult> {
-  const data = parseResult(raw, researchTask(research));
   if (
     evaluations.some((e) =>
       ["starting", "running", "unknown"].includes(e.status),
@@ -95,16 +98,7 @@ export async function validateResult(
       : [];
   if (!eligible.length)
     fail(
-      "No successful runs of the final implementation on the current branch history. Run the final code with background_bash({command, evaluation: true}); after success regenerate result.json and add an evidence commit without rewriting the measured implementation commit.",
-    );
-  const expectedRuns = eligible.map((e) => e.run_number);
-  if (!isDeepStrictEqual(data.selected_runs, expectedRuns))
-    fail(
-      "selected_runs must include every successful run of the final implementation, and no failed or older runs: " +
-        expectedRuns.join(", ") +
-        "; received " +
-        JSON.stringify(data.selected_runs) +
-        ". Rebuild selected_runs from the final implementation and retry.",
+      "No successful runs of the final implementation on the current branch history. Run the final code with background_bash({command, evaluation: true}); after success commit the run evidence without rewriting the measured implementation commit.",
     );
   for (const e of eligible) {
     const actual = readMetrics(
@@ -136,7 +130,7 @@ export async function validateResult(
       fail(
         "Commit " +
           recordPath +
-          " before complete_worker(). The final commit must preserve every selected run's measured evidence, not only result.json.",
+          " before complete_worker(). The final commit must preserve every selected run's original measured evidence.",
       );
     }
     if (
@@ -152,7 +146,6 @@ export async function validateResult(
       );
   }
   const result = aggregateResult(
-    data,
     researchTask(research),
     eligible.map((e) => ({ number: e.run_number, metrics: e.metrics! })),
   );
@@ -197,7 +190,7 @@ export async function validateCommittedRunLogs(
 export function parseResult(raw: string, task: TaskSpec): WorkerResult {
   let data: WorkerResult;
   try {
-    data = JSON.parse(raw);
+    data = parseMeasurementJson(raw) as WorkerResult;
   } catch {
     fail(
       "result.json must be complete JSON. Fix its JSON syntax and save it before retrying.",
@@ -221,81 +214,81 @@ export function parseResult(raw: string, task: TaskSpec): WorkerResult {
   return { ...metrics, selected_runs: data.selected_runs };
 }
 
-/** Same aggregation for baseline files and Worker executions; evidence checks stay with each caller. */
+export interface MeasuredRun {
+  number: number;
+  metrics: Metrics;
+}
+
+/** Build the canonical result from measurements, never from an Agent's summary.
+ * Lists preserve each original value in selected_runs order; missing slots are null.
+ * A nested object/array is a single observation, not a tree of numeric objectives.
+ */
 export function aggregateResult(
-  data: WorkerResult,
   task: TaskSpec,
-  runs: { number: number; metrics: Metrics }[],
+  runs: MeasuredRun[],
 ): WorkerResult {
-  if (!runs.length)
-    fail(
-      "result.json selected_runs is empty. Run the final implementation successfully before completing.",
-    );
-  const expectedRuns = runs.map((r) => r.number);
-  if (!isDeepStrictEqual(data.selected_runs, expectedRuns))
-    fail(
-      "result.json selected_runs: received " +
-        JSON.stringify(data.selected_runs) +
-        "; expected " +
-        JSON.stringify(expectedRuns) +
-        ". Include all eligible runs in ascending order.",
-    );
-  const metrics = validateMetricValues(
-    { primary: data.primary, auxiliary: data.auxiliary },
-    { task },
-  );
-  for (const objective of task.primary) {
-    const expected = mean(runs.map((e) => e.metrics.primary[objective.key]!));
-    if (!matches(metrics.primary[objective.key]!, expected))
-      fail(
-        "result.json primary." +
-          objective.key +
-          " must equal the mean " +
-          expected +
-          "; received " +
-          metrics.primary[objective.key] +
-          ". Recompute from runs " +
-          expectedRuns.join(", ") +
-          ".",
-      );
-    // Rankings use the same recomputed value, not different accepted roundings
-    // supplied by different Workers. The committed file remains the evidence.
-    metrics.primary[objective.key] = expected;
-  }
+  if (!runs.length) fail("No successful runs to aggregate");
+  const selected_runs = runs.map((run) => run.number);
   if (
-    runs.length === 1 &&
-    !isDeepStrictEqual(metrics.auxiliary, runs[0]!.metrics.auxiliary)
+    selected_runs.some(
+      (number, index) =>
+        !Number.isSafeInteger(number) ||
+        number < 1 ||
+        (index > 0 && number <= selected_runs[index - 1]!),
+    )
   )
     fail(
-      "result.json auxiliary must copy the single selected run unchanged; interpretation does not belong in result.json.",
+      "Selected runs must be positive run numbers in ascending order without duplicates",
     );
-  for (const observation of task.auxiliary) {
-    const values = runs.map((e) => e.metrics.auxiliary[observation.key]);
-    const numeric = values.every((v) => typeof v === "number");
-    const actual = metrics.auxiliary[observation.key];
-    if (
-      numeric &&
-      (typeof actual !== "number" || !matches(actual, mean(values as number[])))
-    )
-      fail(
-        "result.json auxiliary." +
-          observation.key +
-          " must equal the numeric mean " +
-          mean(values as number[]) +
-          "; received " +
-          JSON.stringify(actual) +
-          ". Recompute from the selected metrics.json files.",
-      );
-    if (!numeric && typeof actual === "number")
-      fail(
-        "Cannot report a numeric mean for incomplete or nonnumeric observation: " +
-          observation.key,
-      );
-    if (numeric) metrics.auxiliary[observation.key] = mean(values as number[]);
-  }
-  const result = { ...metrics, selected_runs: expectedRuns };
-  // Accepted file rounding must not hide a schema violation in the exact values
-  // that are persisted and used for ranking.
+  for (const run of runs) validateMetrics(run.metrics, { task });
+  const primary = Object.fromEntries(
+    task.primary.map(({ key }) => [
+      key,
+      mean(runs.map((run) => run.metrics.primary[key]!)),
+    ]),
+  );
+  // The parsed spec assigns directions only to declared scalar numeric fields.
+  const auxiliary = Object.fromEntries(
+    task.auxiliary.map(({ key, direction }) => {
+      const values = runs.map((run) => run.metrics.auxiliary[key] ?? null);
+      return [
+        key,
+        direction !== undefined
+          ? mean(values as number[])
+          : structuredClone(values),
+      ];
+    }),
+  );
+  const result = { primary, auxiliary, selected_runs };
   validateMeasurement(result, task, "result");
+  return result;
+}
+
+/** Preparation commits its baseline before the runtime exists. Verify that file
+ * with the same deterministic builder; only numeric round-off is tolerated.
+ */
+export function validateBaselineResult(
+  data: WorkerResult,
+  task: TaskSpec,
+  runs: MeasuredRun[],
+): WorkerResult {
+  const result = aggregateResult(task, runs);
+  if (!isDeepStrictEqual(data.selected_runs, result.selected_runs))
+    fail("result.json selected_runs does not match the measured runs");
+  for (const group of ["primary", "auxiliary"] as const) {
+    for (const [key, expected] of Object.entries(result[group])) {
+      const actual = data[group][key];
+      if (typeof expected === "number") {
+        if (typeof actual !== "number" || !matches(actual, expected))
+          fail(
+            `result.json ${group}.${key} must equal the mean ${expected}; received ${JSON.stringify(actual)}`,
+          );
+      } else if (!isDeepStrictEqual(actual, expected)) {
+        fail(
+          `result.json ${group}.${key} must preserve the original values in selected_runs order: ${JSON.stringify(expected)}`,
+        );
+      }
+    }
+  }
   return result;
 }

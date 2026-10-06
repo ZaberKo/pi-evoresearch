@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { readFile } from "node:fs/promises";
 import { researchSpecDocument } from "../../src/dev/fixture-spec.js";
 import { readMetrics } from "../../src/evaluation/metrics.js";
-import { aggregateResult, parseResult } from "../../src/evaluation/result.js";
+import {
+  aggregateResult,
+  parseResult,
+  validateBaselineResult,
+  type MeasuredRun,
+} from "../../src/evaluation/result.js";
 import { parseTaskText } from "../../src/task/index.js";
 import { parseResearchSpec } from "../../src/task/spec.js";
 const raw =
@@ -258,13 +264,13 @@ describe("spec and measurement schemas", () => {
     const data = researchSpecDocument(
       { score: "max", latency: "min" },
       ["memory", "epochs", "note"],
-      { memory: "min" },
+      { memory: "min", epochs: "min" },
     );
     (data.metrics_schema.properties.auxiliary as any).properties.epochs = {
-      type: ["integer", "null"],
+      type: "integer",
     };
     (data.result_schema.properties.auxiliary as any).properties.epochs = {
-      type: ["number", "null"],
+      type: "number",
     };
     data.directions.epochs = "min";
     const task = spec(data);
@@ -292,36 +298,82 @@ describe("spec and measurement schemas", () => {
     );
     expect(metrics).toEqual({ primary: { loss: 0.5 }, auxiliary: {} });
     expect(
-      aggregateResult(
-        parseResult(
-          '{"primary":{"loss":0.5},"auxiliary":{},"selected_runs":[1,2]}',
-          task,
-        ),
-        task,
-        [
-          { number: 1, metrics: { primary: { loss: 0.4 }, auxiliary: {} } },
-          { number: 2, metrics: { primary: { loss: 0.6 }, auxiliary: {} } },
-        ],
-      ),
+      aggregateResult(task, [
+        { number: 1, metrics: { primary: { loss: 0.4 }, auxiliary: {} } },
+        { number: 2, metrics: { primary: { loss: 0.6 }, auxiliary: {} } },
+      ]),
     ).toEqual({ primary: { loss: 0.5 }, auxiliary: {}, selected_runs: [1, 2] });
     expect(() =>
       readMetrics('{"primary":{"loss":0.5},"auxiliary":{"extra":1}}', research),
     ).toThrow();
   });
-  it("validates a different result representation for qualitative repeated observations", () => {
+  it("keeps negative zero measurements consistent through JSON persistence and aggregation", () => {
+    const task = spec(researchSpecDocument({ loss: "min" }, ["note"]));
+    const metrics = readMetrics(
+      '{"primary":{"loss":-0.0},"auxiliary":{"note":{"value":-0,"samples":[-0,1]}}}',
+      { task },
+    );
+    expect(metrics).toEqual(JSON.parse(JSON.stringify(metrics)));
+    const runs = [{ number: 1, metrics }];
+    const result = aggregateResult(task, runs);
+    expect(parseResult(JSON.stringify(result), task)).toEqual(result);
+    const baseline = parseResult(
+      '{"primary":{"loss":-0},"auxiliary":{"note":[{"value":-0,"samples":[-0,1]}]},"selected_runs":[1]}',
+      task,
+    );
+    expect(validateBaselineResult(baseline, task, runs)).toEqual(result);
+  });
+  it("accepts changing contents and empty objects for a required object observation", () => {
+    const data = researchSpecDocument({ loss: "min" }, ["details"]);
+    const observation = { type: "object", additionalProperties: true };
+    data.metrics_schema.properties.auxiliary = {
+      type: "object",
+      additionalProperties: false,
+      properties: { details: observation },
+      required: ["details"],
+    };
+    data.result_schema.properties.auxiliary = {
+      type: "object",
+      additionalProperties: false,
+      properties: { details: { type: "array", items: observation } },
+      required: ["details"],
+    };
+    const task = spec(data);
+    const values = [
+      { category: "a", count: 2 },
+      { samples: [1, 2], nested: { ok: true } },
+      {},
+    ];
+    const runs = values.map((details, index) => ({
+      number: index + 1,
+      metrics: readMetrics(
+        JSON.stringify({ primary: { loss: 1 }, auxiliary: { details } }),
+        { task },
+      ),
+    }));
+    const result = aggregateResult(task, runs);
+    expect(result.auxiliary.details).toEqual(values);
+    expect(parseResult(JSON.stringify(result), task)).toEqual(result);
+    for (const details of [undefined, null, [], "unavailable"]) {
+      expect(() =>
+        readMetrics(
+          JSON.stringify({ primary: { loss: 1 }, auxiliary: { details } }),
+          { task },
+        ),
+      ).toThrow("details");
+    }
+  });
+  it("preserves original qualitative values instead of accepting summaries", () => {
     const data = researchSpecDocument({ loss: "min" }, ["note"]);
     (data.metrics_schema.properties.auxiliary as any).properties.note = {
       type: "string",
       enum: ["good", "bad"],
     };
     (data.result_schema.properties.auxiliary as any).properties.note = {
-      type: "string",
+      type: "array",
+      items: { type: ["string", "null"] },
     };
     const task = spec(data);
-    const result = parseResult(
-      '{"primary":{"loss":2},"auxiliary":{"note":"One good, one bad"},"selected_runs":[1,2]}',
-      task,
-    );
     const measured = ["good", "bad"].map((note, i) => ({
       number: i + 1,
       metrics: readMetrics(
@@ -329,27 +381,202 @@ describe("spec and measurement schemas", () => {
         { task },
       ),
     }));
-    expect(aggregateResult(result, task, measured).auxiliary.note).toBe(
-      "One good, one bad",
-    );
+    expect(aggregateResult(task, measured).auxiliary.note).toEqual([
+      "good",
+      "bad",
+    ]);
+    expect(aggregateResult(task, [measured[0]!]).auxiliary.note).toEqual([
+      "good",
+    ]);
     expect(() =>
-      aggregateResult(
-        { ...result, selected_runs: [1], primary: { loss: 1 } },
+      parseResult(
+        '{"primary":{"loss":2},"auxiliary":{"note":"One good, one bad"},"selected_runs":[1,2]}',
         task,
-        [measured[0]!],
       ),
-    ).toThrow("single selected run");
+    ).toThrow("array");
+  });
+  it("rejects scalar-only result schemas for per-run observations before research starts", () => {
+    const data = researchSpecDocument({ loss: "min" }, ["note"]);
+    (data.metrics_schema.properties.auxiliary as any).properties.note = {
+      type: "string",
+    };
+    (data.result_schema.properties.auxiliary as any).properties.note = {
+      type: "string",
+    };
+    expect(() => parse(data)).toThrow(
+      "must allow a list of original run values",
+    );
+  });
+  it.each([
+    [
+      "optional numeric",
+      (data: any) => {
+        data.metrics_schema.properties.auxiliary.required = [];
+      },
+      "must require numeric observation",
+    ],
+    [
+      "nullable numeric",
+      (data: any) => {
+        data.metrics_schema.properties.auxiliary.properties.latency.type = [
+          "number",
+          "null",
+        ];
+      },
+      "must declare only number or integer",
+    ],
+    [
+      "mixed numeric",
+      (data: any) => {
+        data.metrics_schema.properties.auxiliary.properties.latency.type = [
+          "number",
+          "string",
+        ];
+      },
+      "must declare only number or integer",
+    ],
+    [
+      "list fallback",
+      (data: any) => {
+        data.result_schema.properties.auxiliary.properties.latency.type = [
+          "number",
+          "array",
+        ];
+      },
+      "must declare type number",
+    ],
+  ])("rejects %s before research starts", (_, edit, error) => {
+    const data = researchSpecDocument({ loss: "min" }, ["latency"], {
+      latency: "min",
+    });
+    edit(data);
+    expect(() => parse(data)).toThrow(error);
+  });
+  it("averages declared integer observations and rejects missing or null numeric measurements", () => {
+    const data = researchSpecDocument({ loss: "min" }, ["epochs"], {
+      epochs: "min",
+    });
+    (data.metrics_schema.properties.auxiliary as any).properties.epochs = {
+      type: "integer",
+    };
+    const task = spec(data);
+    const runs = [1, 2].map((epochs) => ({
+      number: epochs,
+      metrics: { primary: { loss: 1 }, auxiliary: { epochs } },
+    }));
+    expect(aggregateResult(task, runs).auxiliary.epochs).toBe(1.5);
+    for (const value of [undefined, null]) {
+      const metrics = { primary: { loss: 1 }, auxiliary: { epochs: value } };
+      expect(() => readMetrics(JSON.stringify(metrics), { task })).toThrow(
+        "epochs",
+      );
+      expect(() =>
+        aggregateResult(task, [...runs, { number: 3, metrics } as any]),
+      ).toThrow("epochs");
+    }
+  });
+  it("validates the shipped preparation example for numeric, missing and nested run observations", async () => {
+    const document = JSON.parse(
+      await readFile(
+        new URL(
+          "../../skills/prepare-evoresearch/assets/research_spec_example.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    const task = spec(document);
+    const runs: MeasuredRun[] = [
+      {
+        number: 1,
+        metrics: {
+          primary: { accuracy: 0.8, fid: 10 },
+          auxiliary: {
+            latency_ms: 5,
+            weakest_class: "cat",
+            per_class_accuracy: { cat: 0.6, dog: 1 },
+            evaluation_note: "Low recognition for cat samples",
+            sampling_warnings: {
+              repeated_samples: { count: 2, sample_ids: [4, 9] },
+            },
+          },
+        },
+      },
+      {
+        number: 3,
+        metrics: {
+          primary: { accuracy: 0.9, fid: 8 },
+          auxiliary: {
+            latency_ms: 7,
+            weakest_class: "dog",
+            per_class_accuracy: { dog: 0.9 },
+            evaluation_note: null,
+            sampling_warnings: {},
+          },
+        },
+      },
+      {
+        number: 5,
+        metrics: {
+          primary: { accuracy: 0.9, fid: 8 },
+          auxiliary: {
+            latency_ms: 9,
+            weakest_class: "bird",
+            per_class_accuracy: { bird: 0.9 },
+            sampling_warnings: {
+              fallback_sampler: { reason: "preferred kernel unavailable" },
+            },
+          },
+        },
+      },
+    ];
+    const result = aggregateResult(task, runs);
+    expect(result.auxiliary).toEqual({
+      latency_ms: 7,
+      weakest_class: ["cat", "dog", "bird"],
+      per_class_accuracy: [{ cat: 0.6, dog: 1 }, { dog: 0.9 }, { bird: 0.9 }],
+      evaluation_note: ["Low recognition for cat samples", null, null],
+      sampling_warnings: [
+        { repeated_samples: { count: 2, sample_ids: [4, 9] } },
+        {},
+        { fallback_sampler: { reason: "preferred kernel unavailable" } },
+      ],
+    });
+    expect(aggregateResult(task, [runs[0]!]).auxiliary.weakest_class).toEqual([
+      "cat",
+    ]);
+    expect(parseResult(JSON.stringify(result), task)).toEqual(result);
+    expect(
+      validateBaselineResult(
+        parseResult(JSON.stringify(result), task),
+        task,
+        runs,
+      ),
+    ).toEqual(result);
+    expect(
+      aggregateResult(task, [runs[1]!]).auxiliary.sampling_warnings,
+    ).toEqual([{}]);
+    for (const value of [undefined, null, []]) {
+      const invalid = structuredClone(runs[0]!);
+      if (value === undefined)
+        delete invalid.metrics.auxiliary.sampling_warnings;
+      else invalid.metrics.auxiliary.sampling_warnings = value;
+      expect(() => aggregateResult(task, [invalid])).toThrow(
+        "sampling_warnings",
+      );
+    }
+    const missingLatency = structuredClone(runs[0]!);
+    delete missingLatency.metrics.auxiliary.latency_ms;
+    expect(() => aggregateResult(task, [missingLatency])).toThrow();
+    missingLatency.metrics.auxiliary.latency_ms = null;
+    expect(() => aggregateResult(task, [missingLatency])).toThrow();
   });
   it("checks result constraints again after recomputing the authoritative mean", () => {
     const data = researchSpecDocument();
     (data.result_schema.properties.primary as any).properties.loss.maximum = 1;
     const task = spec(data);
-    const result = parseResult(
-      '{"primary":{"loss":1},"auxiliary":{},"selected_runs":[1]}',
-      task,
-    );
     expect(() =>
-      aggregateResult(result, task, [
+      aggregateResult(task, [
         {
           number: 1,
           metrics: { primary: { loss: 1.0000000000005 }, auxiliary: {} },

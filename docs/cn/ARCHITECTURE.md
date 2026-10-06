@@ -50,7 +50,7 @@ sequenceDiagram
     E-->>S: 退出状态、metrics.json、日志
     S-->>W: 完成通知，或等待中的工具返回最终状态
     W->>S: complete_worker(status, report)
-    S->>S: 校验结果，写入并提交 report.md
+    S->>S: 校验原始证据，生成 result.json，与 report.md 一起提交
     S-->>W: 完成记录
     W->>S: 保存最终会话并收尾
     S->>S: 标记 completed，将结果写入 inbox

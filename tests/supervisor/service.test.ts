@@ -4,7 +4,7 @@ import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { researchSpecFixture } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
 import { readMetrics } from "../../src/evaluation/metrics.js";
-import { afterEach, describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   mkdtemp,
   mkdir,
@@ -577,14 +577,6 @@ describe("research lifecycle", () => {
       null,
       "repaired-finish",
     );
-    await writeFile(
-      join(f.w.worktree_path, experimentRelativePath(f.w), "result.json"),
-      JSON.stringify({
-        primary: { loss: 0.4 },
-        auxiliary: { observation: "Recovered after repair" },
-        selected_runs: [2],
-      }),
-    );
     git(f.w.worktree_path, "add", experimentRelativePath(f.w));
     git(
       f.w.worktree_path,
@@ -848,14 +840,6 @@ describe("research lifecycle", () => {
     const e = await successfulExecution(f);
     const report = experimentRelativePath(f.w) + "/report.md";
     const reportText = "Completed full run; consider a follow-up.";
-    await writeFile(
-      join(f.w.worktree_path, experimentRelativePath(f.w), "result.json"),
-      JSON.stringify({
-        primary: { loss: 0 },
-        auxiliary: { observation: ["stable", true] },
-        selected_runs: [1],
-      }),
-    );
     git(f.w.worktree_path, "add", experimentRelativePath(f.w));
     git(f.w.worktree_path, "commit", "--quiet", "-m", "results");
     const session = {
@@ -865,41 +849,6 @@ describe("research lifecycle", () => {
       last_entry_id: "last",
       branch_hash: "0".repeat(64),
     };
-    const resultPath = join(
-      f.w.worktree_path,
-      experimentRelativePath(f.w),
-      "result.json",
-    );
-    const validResult = await readFile(resultPath, "utf8");
-    for (const [text, error] of [
-      ["{", "result.json must be complete JSON"],
-      [
-        validResult.replace('"loss":0', '"typo":0'),
-        "must have required properties loss",
-      ],
-      [
-        validResult.replace('"selected_runs":[1]', '"selected_runs":[2]'),
-        "no failed or older runs: 1; received [2]",
-      ],
-    ]) {
-      await writeFile(resultPath, text!);
-      git(f.w.worktree_path, "add", experimentRelativePath(f.w));
-      git(f.w.worktree_path, "commit", "--quiet", "-m", "invalid evidence");
-      const before = f.service.research().state_version;
-      await expect(
-        f.service.complete(
-          f.w.worker_id,
-          reportText,
-          session,
-          "repairable-result",
-          "completed",
-        ),
-      ).rejects.toThrow(error);
-      expect(f.service.research().state_version).toBe(before);
-      expect(
-        f.db.worker(f.s.research_id, f.w.worker_id).final_commit,
-      ).toBeNull();
-    }
     await expect(
       f.service.complete(
         f.w.worker_id,
@@ -909,29 +858,6 @@ describe("research lifecycle", () => {
         "completed",
       ),
     ).rejects.toThrow("report");
-    await writeFile(resultPath, validResult.replace('"loss":0', '"loss":9'));
-    git(f.w.worktree_path, "add", experimentRelativePath(f.w));
-    git(
-      f.w.worktree_path,
-      "commit",
-      "--quiet",
-      "-m",
-      "invalid result for validation",
-    );
-    await expect(
-      f.service.complete(
-        f.w.worker_id,
-        reportText,
-        session,
-        "complete-1",
-        "completed",
-      ),
-    ).rejects.toThrow("must equal the mean");
-    expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
-    expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
-    await writeFile(resultPath, validResult);
-    git(f.w.worktree_path, "add", experimentRelativePath(f.w));
-    git(f.w.worktree_path, "commit", "--quiet", "-m", "correct final result");
     // Rejected attempts above must not have written or committed a report.
     expect(git(f.w.worktree_path, "status", "--porcelain")).toBe("");
     expect(git(f.w.worktree_path, "log", "--format=%s", "--", report)).toBe("");
@@ -945,8 +871,7 @@ describe("research lifecycle", () => {
         "completed",
       )
     ).result;
-    // The runtime writes and commits the report itself, on top of the
-    // Worker's validated result and run evidence.
+    // The runtime generates and commits result + report atop the committed runs.
     expect(completion.final_commit).not.toBe(measuredCommit);
     expect(
       git(f.w.worktree_path, "rev-parse", completion.final_commit + "^"),
@@ -960,6 +885,14 @@ describe("research lifecycle", () => {
       result_path: experimentRelativePath(f.w) + "/result.json",
       result: { ...{ primary: { loss: 0 } }, selected_runs: [1] },
     });
+    expect(
+      JSON.parse(
+        await readFile(join(f.w.experiment_path, "result.json"), "utf8"),
+      ),
+    ).toEqual(completion.result);
+    expect(completion.result?.auxiliary.observation).toEqual([
+      ["stable", true],
+    ]);
     expect(completion.final_commit).toBe(
       git(f.w.worktree_path, "rev-parse", "HEAD"),
     );
@@ -968,7 +901,7 @@ describe("research lifecycle", () => {
     ).toBe(reportText);
     expect(
       git(f.w.worktree_path, "log", "--format=%s", "--", report).split("\n"),
-    ).toEqual(["Record report for Worker " + f.w.worker_id]);
+    ).toEqual(["Record result and report for Worker " + f.w.worker_id]);
     expect(git(f.w.worktree_path, "status", "--porcelain")).toBe("");
     expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBe(
       completion.final_commit,
@@ -988,16 +921,116 @@ describe("research lifecycle", () => {
     );
     expect(() => f.service.resume()).toThrow("Increase or remove");
   });
+  it("rejects intermediate code changes even if they are reverted while completion records are saved", async () => {
+    const f = await serviceFixture();
+    const session = {
+      file_path: "/native/worker.jsonl",
+      session_id: "worker",
+      leaf_id: "last",
+      last_entry_id: "last",
+      branch_hash: "0".repeat(64),
+    };
+    await successfulExecution(f);
+    git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+    git(f.w.worktree_path, "commit", "-qm", "save run evidence");
+    const source = join(f.w.worktree_path, "src/model.js");
+    const original = await readFile(source, "utf8");
+    const candidate = f.service.candidate.bind(f.service);
+    let checks = 0;
+    const spy = vi
+      .spyOn(f.service, "candidate")
+      .mockImplementation(async (...args) => {
+        if (++checks === 2) {
+          await writeFile(source, "// unmeasured concurrent change\n");
+          git(f.w.worktree_path, "add", "src/model.js");
+          git(f.w.worktree_path, "commit", "-qm", "concurrent change");
+          await writeFile(source, original);
+          git(f.w.worktree_path, "add", "src/model.js");
+          git(f.w.worktree_path, "commit", "-qm", "revert concurrent change");
+        }
+        return candidate(...args);
+      });
+    await expect(
+      f.service.complete(
+        f.w.worker_id,
+        "Measured result",
+        session,
+        "concurrent-revert",
+        "completed",
+      ),
+    ).rejects.toThrow("HEAD changed while recording");
+    spy.mockRestore();
+    expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
+    expect(
+      f.db.messages(f.s.research_id).filter((m) => m.kind === "result"),
+    ).toHaveLength(0);
+  });
+
+  it("reuses committed completion records after a database rollback and delivers one result notice", async () => {
+    const f = await serviceFixture();
+    const session = {
+      file_path: "/native/worker.jsonl",
+      session_id: "worker",
+      leaf_id: "last",
+      last_entry_id: "last",
+      branch_hash: "0".repeat(64),
+    };
+    await successfulExecution(f);
+    git(f.w.worktree_path, "add", experimentRelativePath(f.w));
+    git(f.w.worktree_path, "commit", "-qm", "save run evidence");
+    const saveWorker = f.db.saveWorker.bind(f.db);
+    const spy = vi
+      .spyOn(f.db, "saveWorker")
+      .mockImplementationOnce((m, worker) => {
+        saveWorker(m, worker);
+        throw new Error("simulated database write failure");
+      });
+    const complete = () =>
+      f.service.complete(
+        f.w.worker_id,
+        "Measured result",
+        session,
+        "retry-database",
+        "completed",
+      );
+    await expect(complete()).rejects.toThrow(
+      "simulated database write failure",
+    );
+    spy.mockRestore();
+    const savedCommit = await head(f.w.worktree_path);
+    const generated = JSON.parse(
+      await readFile(join(f.w.experiment_path, "result.json"), "utf8"),
+    );
+    expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
+    expect(
+      f.db
+        .events(f.s.research_id, 0)
+        .filter((event) => event.type === "result_recorded"),
+    ).toHaveLength(0);
+    expect((await complete()).result).toMatchObject({
+      final_commit: savedCommit,
+      result: generated,
+    });
+    expect(await head(f.w.worktree_path)).toBe(savedCommit);
+    expect((await complete()).duplicate).toBe(true);
+    expect(
+      f.db.messages(f.s.research_id).filter((m) => m.kind === "result"),
+    ).toHaveLength(0);
+    f.service.closeWorker(f.w.worker_id, session, "close-retry");
+    f.service.closeWorker(f.w.worker_id, session, "close-retry");
+    expect(
+      f.db.messages(f.s.research_id).filter((m) => m.kind === "result"),
+    ).toHaveLength(1);
+    expect(
+      f.db
+        .events(f.s.research_id, 0)
+        .filter((event) => event.type === "result_recorded"),
+    ).toHaveLength(1);
+  });
+
   it("returns an actionable report-writing error and notifies the Researcher only after repaired completion", async () => {
     const f = await serviceFixture();
-    const e = await successfulExecution(f);
-    await writeFile(
-      join(f.w.worktree_path, experimentRelativePath(f.w), "result.json"),
-      JSON.stringify({
-        ...f.db.evaluation(f.s.research_id, e.evaluation_id).metrics,
-        selected_runs: [1],
-      }),
-    );
+    await successfulExecution(f);
     git(f.w.worktree_path, "add", experimentRelativePath(f.w));
     git(f.w.worktree_path, "commit", "--quiet", "-m", "result evidence");
     const reportPath = join(
@@ -1030,6 +1063,13 @@ describe("research lifecycle", () => {
     expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
     expect(notices()).toHaveLength(0);
     await rm(reportPath, { recursive: true });
+    // Simulate partially staged framework records from a failed commit.
+    await writeFile(reportPath, "partial report");
+    await writeFile(
+      join(f.w.experiment_path, "result.json"),
+      "{broken aggregate",
+    );
+    git(f.w.worktree_path, "add", experimentRelativePath(f.w));
     await f.service.complete(
       f.w.worker_id,
       "# Measured result",
@@ -1504,7 +1544,7 @@ it.each([
 
 it("queues a Worker result during refresh for the next Researcher without waiting for the Worker", async () => {
   const f = await serviceFixture();
-  const e = await successfulExecution(f);
+  await successfulExecution(f);
   const before = f.db.worker(f.s.research_id, f.w.worker_id);
   await f.service.refresh(
     "# Continue the current research",
@@ -1515,13 +1555,6 @@ it("queues a Worker result during refresh for the next Researcher without waitin
   expect(f.db.worker(f.s.research_id, f.w.worker_id)).toEqual(before);
   expect(before.status).toBe("running");
 
-  await writeFile(
-    join(f.w.worktree_path, experimentRelativePath(f.w), "result.json"),
-    JSON.stringify({
-      ...f.db.evaluation(f.s.research_id, e.evaluation_id).metrics,
-      selected_runs: [1],
-    }),
-  );
   git(f.w.worktree_path, "add", experimentRelativePath(f.w));
   git(f.w.worktree_path, "commit", "--quiet", "-m", "result during refresh");
   const session = {
@@ -1698,14 +1731,6 @@ it("runs multiple repetitions at the approved HEAD with LFS artifacts, then comm
   expect(f.db.reviews(f.s.research_id)[0]?.run_boundary).toBe(0);
   await expect(f.service.candidate(f.w.worker_id)).rejects.toThrow(
     "checkpoint.pt",
-  );
-  await writeFile(
-    join(f.w.experiment_path, "result.json"),
-    JSON.stringify({
-      primary: { loss: 2 },
-      auxiliary: { observation: "measured" },
-      selected_runs: [1, 2],
-    }),
   );
   const session = {
     file_path: "/native/worker.jsonl",

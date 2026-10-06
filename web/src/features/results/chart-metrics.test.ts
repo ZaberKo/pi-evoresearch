@@ -261,6 +261,7 @@ describe("baseline reference and display frontiers", () => {
     expect(displayFrontier(points, [axes[0]!, axes[2]!])).toEqual([]);
     expect(displayFrontier(points, [])).toEqual([]);
     const missing = structuredClone(points);
+    // An unavailable observation cannot form a scalar axis.
     missing.find((p) => p.id === "two")!.result.auxiliary.energy = null;
     expect(
       displayFrontier(missing, [axes[0]!, energy]).map((p) => p.id),

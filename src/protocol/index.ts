@@ -132,6 +132,7 @@ export interface Metrics {
   auxiliary: Record<string, Json>;
 }
 export type WorkerAssignment = ResearchDocument;
+/** Canonical aggregate: numeric means, other auxiliaries as per-run value lists. */
 export interface ExperimentResult extends Metrics {
   selected_runs: number[];
 }

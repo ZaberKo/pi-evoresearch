@@ -18,7 +18,7 @@ Describe domain-specific checks that establish measurement correctness and show 
 
 ## Define objectives and observations
 
-How to pick primary objectives from a project's own measures, their directions and useful auxiliary observations. Separate objectives used for ranking from acceptance limits judged by Agents; exceeding a performance target remains a valid measurement. Explain which statistic a limit applies to and how repeated runs are interpreted under the framework's arithmetic-mean aggregation.
+How to pick primary objectives from a project's own measures, their directions and useful auxiliary observations. Separate objectives used for ranking from acceptance limits judged by Agents; exceeding a performance target remains a valid measurement. Explain which statistic a limit applies to: the framework averages primary and numeric auxiliary values (required in every run) across runs; other auxiliary observations retain their original values in lists aligned to selected_runs, with null for missing values and no recursive averaging.
 
 ## Define the modification scope
 
