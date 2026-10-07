@@ -58,6 +58,43 @@ function timeline(page: Page) {
   };
 }
 
+test("returning to Live cancels a delayed history frame before another seek", async ({
+  page,
+}) => {
+  const fixture = await connectionFixture();
+  const delayed = gate();
+  let captured = false;
+  try {
+    for (let number = 0; number < 4; number++)
+      fixture.service.message(
+        "Observation " + number,
+        "queue",
+        "seek-" + number,
+      );
+    await page.goto(fixture.url);
+    await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+    await page.route("**/api/snapshot?as_of=2", async (route) => {
+      const response = await route.fetch();
+      captured = true;
+      await delayed.promise;
+      await route.fulfill({ response }).catch(() => {});
+    });
+    const history = timeline(page);
+    await history.slider.fill("2");
+    await expect.poll(() => captured).toBe(true);
+    await history.live();
+    await history.slider.fill("3");
+    await history.loaded(3);
+    delayed.release();
+    await expect(history.slider).toHaveValue("3");
+    await history.loaded(3);
+  } finally {
+    delayed.release();
+    await page.close();
+    await fixture.close();
+  }
+});
+
 test("Latest review does not show the previous round while the new session is pending", async ({
   page,
 }) => {
@@ -607,7 +644,7 @@ test("an older in-flight snapshot cannot restore running controls after a stop n
   }
 });
 
-test("stopped unknown runs expose their best-effort log without polling or leaking it into earlier history", async ({
+test("interrupted runs expose their best-effort log without polling in live, stopped or historical views", async ({
   page,
 }) => {
   const f = await connectionFixture();
@@ -640,7 +677,6 @@ test("stopped unknown runs expose their best-effort log without polling or leaki
       "evaluation_interrupted",
       (m) => f.store.saveEvaluation(m, run),
     ).seq;
-    f.stop();
     let reads = 0;
     page.on("request", (request) => {
       if (request.url().includes("/api/artifact?")) reads++;
@@ -655,6 +691,10 @@ test("stopped unknown runs expose their best-effort log without polling or leaki
     await card.locator("summary").click();
     await expect(card).toContainText("LAST PARTIAL OUTPUT");
     const finalReads = reads;
+    await page.waitForTimeout(1200);
+    expect(reads).toBe(finalReads);
+    f.stop();
+    await expect(page.locator(".topbar .badge")).toHaveText("stopped");
     await page.waitForTimeout(1200);
     expect(reads).toBe(finalReads);
     const history = timeline(page);

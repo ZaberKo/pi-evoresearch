@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import {
   CURRENT_SESSION_VERSION,
@@ -8,6 +9,15 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { SessionRef } from "../protocol/index.js";
 import { sessionBranch } from "./context-entries.js";
+
+/** Display caches share invalidation for appends, replacements and in-place edits. */
+export async function sessionFileVersion(path: string) {
+  const info = await stat(path, { bigint: true });
+  return {
+    stamp: `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`,
+    size: Number(info.size),
+  };
+}
 
 export function branchHash(entries: SessionEntry[]): string {
   return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
@@ -40,6 +50,24 @@ export function readRecordedSession(
   cwd: string,
   options: { scope?: "recorded" | "available" | "complete" } = {},
 ) {
+  return parseRecordedSession(readFileSync(ref.file_path), ref, cwd, options);
+}
+
+/** Display readers yield during file I/O; recovery retains its synchronous API. */
+export async function readRecordedSessionAsync(
+  ref: SessionRef,
+  cwd: string,
+  options: { scope?: "recorded" | "available" | "complete" } = {},
+) {
+  return parseRecordedSession(await readFile(ref.file_path), ref, cwd, options);
+}
+
+function parseRecordedSession(
+  data: Buffer,
+  ref: SessionRef,
+  cwd: string,
+  options: { scope?: "recorded" | "available" | "complete" },
+) {
   if (
     (ref.last_entry_id !== null &&
       (typeof ref.last_entry_id !== "string" || !ref.last_entry_id)) ||
@@ -51,7 +79,6 @@ export function readRecordedSession(
     throw new Error(
       "Invalid recorded session reference: entry IDs and a valid branch hash are required.",
     );
-  const data = readFileSync(ref.file_path);
   if (!data.length) throw new Error("The recorded session file is empty.");
   const scope = options.scope ?? "recorded";
   const entries: FileEntry[] = [];

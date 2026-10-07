@@ -132,7 +132,7 @@ Supervisor 启动时创建新的 `supervisor_instance_id` 并保存运行记录�
 
 - 已完成 Worker、结果、会话和未处理 inbox 保留。
 - 未完成 Worker（包括尚未启动的 assignment）转为 `interrupted`，保留工作区和中断原因，不自动重新执行。
-- 未确认结束的实验保存为 `unknown`，核对进程身份；不能仅凭输出文件推断成功。可能仍存活的实验继续保留不确定状态及相应容量约束。
+- 未确认结束的实验保存为 `unknown`，核对进程身份；不能仅凭输出文件推断成功。可能仍存活的实验继续保留不确定状态及相应容量约束。实验结果与资源占用分别判断：Worker 已终止且其角色清理均已确认后，unknown 历史记录不再占用新实验额度；仅确认 shell PID 消失不足以释放仍待清理的资源。
 - 不恢复实验进程内存、不重放半截工具调用、不自动启动 Researcher。
 
 这里的补记写入 SQLite 的状态、事件和错误详情，不向原生 Pi JSONL 伪造 Assistant 报错或工具返回。会话查看仍以最后成功登记的会话引用和读取边界为准；Supervisor 消失后角色写入 JSONL、但未能登记的尾部内容不会自动扩大这个边界，内存里尚未落盘的流式内容也无法恢复。实验 `execution.log` 保留在文件系统中，不记录文件长度、不生成日志增长事件，不从残缺输出推断成功。强杀后的展示按最后保存的状态尽力提供已有内容与中断原因，不补造丢失的输出；停止与历史视图清空 LLM 占用、实验等待队列及 TPS 等实时读数。
@@ -180,7 +180,9 @@ Supervisor 的 Guard 使用同样的 receipt 格式，文件为 `logs/supervisor
 
 ## 清理与备份
 
-准备好的项目在已提交的 `.gitignore` 中写入 `/.evoresearch/`。`/evoresearch check` 用 baseline 提交里的这份文件确认该目录被忽略；`request_review()` 再检查 Worker 工作区里的 `.gitignore` 仍忽略它。校验直接用 `ignore` 库解释根目录 `.gitignore` 的内容，检查 `.evoresearch/` 目录本身，不创建临时仓库，也不读取或修改 `.git/info/exclude`、全局忽略规则或 Git 模板。项目递归扫描、测试和构建也应排除它。默认保留所有 worktree，目前没有自动归档或垃圾回收命令。
+准备好的项目在已提交的 `.gitignore` 中写入 `/.evoresearch/`。`/evoresearch check` 用 baseline 提交里的这份文件确认该目录被忽略；`request_review()` 再检查 Worker 工作区里的 `.gitignore` 仍忽略它。校验直接用 `ignore` 库解释根目录 `.gitignore` 的内容，检查 `.evoresearch/` 目录本身，不创建临时仓库，也不读取或修改 `.git/info/exclude`、全局忽略规则或 Git 模板。项目递归扫描、测试和构建也应排除它。默认保留所有 worktree，没有自动删除 worktree 或垃圾回收命令。
+
+每个已保存 run 的输出提交另由 `refs/evoresearch/runs/<research-id>/<worker-id>/<run-number>` 固定引用，Worker 回退后仍可读取。仅删除分支或 `.evoresearch/` 不会删除这些 Git 归档；引用存在时，GC 也不会回收其可达对象。Prepare 在用户确认清理旧研究后，先删除该研究的 worktree、分支及归档引用，再进行 GC/LFS prune；保留其他研究的引用。
 
 清理前确认没有活动进程、保存被引用的非 Git 文件，并用 Git worktree 命令管理检出目录。历史证据仍需要 Git 对象和 LFS 内容；对话仍需要原生会话文件。删除 worktree 后，读取依赖该路径的证据或查询当前 HEAD 也会受影响。
 

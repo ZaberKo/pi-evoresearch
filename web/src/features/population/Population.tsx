@@ -9,16 +9,10 @@ import {
   useMeasuredNodes,
 } from "@/components/FlowCanvas";
 import { Badge, StatusBadge } from "@/components/ui";
-import {
-  ancestors,
-  countDescendants,
-  frontier,
-  resultPoints,
-  terminal,
-  treePositions,
-} from "@/lib/model";
+import { frontier, resultPoints, terminal } from "@/lib/model";
 import { workerState } from "@/lib/status";
 import { candidateNodeTypes, type CandidateGraphNode } from "./CandidateNode";
+import { PopulationGraph } from "./population-graph";
 
 type Filter = "all" | "active" | "frontier";
 
@@ -35,14 +29,13 @@ export function Population({
     [filter, setFilter] = useState<Filter>("all"),
     [collapsed, setCollapsed] = useState(new Set<string>());
   const workers = snapshot.workers;
+  const graph = useMemo(() => new PopulationGraph(workers), [workers]);
   const pf = new Set(
     frontier(resultPoints(snapshot), snapshot.task.primary).map(
       (point) => point.id,
     ),
   );
-  const highlighted = selected
-    ? ancestors(selected, workers)
-    : new Set<string>();
+  const highlighted = selected ? graph.ancestors(selected) : new Set<string>();
   const visible = useMemo(() => {
     const matched = workers.filter(
       (w) =>
@@ -56,23 +49,17 @@ export function Population({
     );
     const ids = new Set<string>(["baseline"]);
     for (const w of matched)
-      for (const id of ancestors(w.worker_id, workers)) ids.add(id);
+      for (const id of graph.ancestors(w.worker_id)) ids.add(id);
     if (!search && filter === "all")
       for (const w of workers) {
-        let parent = w.parent_worker_id ?? "baseline";
-        const seen = new Set<string>();
-        while (parent && !seen.has(parent)) {
-          seen.add(parent);
-          if (collapsed.has(parent)) {
-            ids.delete(w.worker_id);
-            break;
-          }
-          const ancestor = workers.find((p) => p.worker_id === parent);
-          parent = ancestor ? (ancestor.parent_worker_id ?? "baseline") : "";
+        const parents = graph.ancestors(w.worker_id);
+        parents.delete(w.worker_id);
+        if ([...parents].some((parent) => collapsed.has(parent))) {
+          ids.delete(w.worker_id);
         }
       }
     return ids;
-  }, [workers, search, filter, collapsed]);
+  }, [workers, graph, search, filter, collapsed]);
   const toggle = (id: string) => () =>
     setCollapsed((current) => {
       const next = new Set(current);
@@ -81,7 +68,7 @@ export function Population({
       return next;
     });
   const collapseEnabled = !search && filter === "all";
-  const positions = treePositions(workers);
+  const positions = graph.positions();
   const shown = workers.filter((w) => visible.has(w.worker_id));
   const nodes: CandidateGraphNode[] = [
     {
@@ -94,7 +81,7 @@ export function Population({
         selected: selected === "baseline",
         pf: pf.has("baseline"),
         collapsed: collapsed.has("baseline"),
-        descendantCount: workers.length,
+        descendantCount: graph.descendantCount("baseline"),
         collapseEnabled,
         toggle: toggle("baseline"),
       },
@@ -110,13 +97,18 @@ export function Population({
         selected: selected === w.worker_id,
         pf: pf.has(w.worker_id),
         collapsed: collapsed.has(w.worker_id),
-        descendantCount: countDescendants(w.worker_id, workers),
+        descendantCount: graph.descendantCount(w.worker_id),
         collapseEnabled,
         toggle: toggle(w.worker_id),
       },
     })),
   ];
   const flow = useMeasuredNodes(nodes);
+  const measuredPositions = graph.positions(flow.measurements);
+  const measuredNodes = flow.nodes.map((node) => ({
+    ...node,
+    position: measuredPositions.get(node.id)!,
+  }));
   const edges: Edge[] = shown.map((w) => ({
     id: "edge-" + w.worker_id,
     source: w.parent_worker_id ?? "baseline",
@@ -157,7 +149,7 @@ export function Population({
       <FlowCanvas
         className="population-canvas"
         label="Population inheritance canvas"
-        nodes={flow.nodes}
+        nodes={measuredNodes}
         onNodesChange={flow.onNodesChange}
         edges={edges}
         nodeTypes={candidateNodeTypes}

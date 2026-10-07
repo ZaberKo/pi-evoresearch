@@ -11,7 +11,7 @@ import { parseConfig } from "../config/index.js";
 import { isResearchStopped } from "../domain/research.js";
 import { PROTOCOL_VERSION } from "../protocol/index.js";
 import { parseTaskText } from "../task/index.js";
-import { readSessionLog } from "./session-log.js";
+import { SessionLogReader } from "./session-log.js";
 import { dashboardTls } from "./tls.js";
 import {
   createServer as createHttpServer,
@@ -89,6 +89,7 @@ export async function startServer(
   const allowedHosts = new Set<string>();
   const queries = new Queries(store, researchId);
   const usageReader = new ResearchUsageReader();
+  const sessionLogs = new SessionLogReader(store, researchId);
   const readUsage = () =>
     usageReader.read(
       store.researchSessionPaths(researchId),
@@ -189,14 +190,17 @@ export async function startServer(
         : undefined;
       if (req.method === "GET" && url.pathname === "/api/snapshot") {
         const snapshot = store.snapshot(researchId, seq);
+        const history =
+          seq === undefined
+            ? undefined
+            : store.researchSessionReferences(researchId, seq);
         json(res, 200, {
           ...snapshot,
           usage:
             seq === undefined
               ? await readUsage()
-              : await usageReader.read(
-                  store.researchSessionPaths(researchId),
-                  [],
+              : await usageReader.readHistory(
+                  history!,
                   snapshot.timing.recorded_at,
                 ),
           workers: snapshot.workers.map(publicWorker),
@@ -363,7 +367,7 @@ export async function startServer(
         json(
           res,
           200,
-          await readSessionLog(store, researchId, {
+          await sessionLogs.read({
             target: url.searchParams.get("target") ?? "researcher",
             seq,
             view: url.searchParams.get("view") ?? "history",

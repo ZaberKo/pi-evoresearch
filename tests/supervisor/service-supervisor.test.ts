@@ -295,7 +295,9 @@ describe("Supervisor runner recovery and authorization", () => {
         { actor },
         "invalid-ignore",
       );
-      (supervisor as unknown as { pump(): void }).pump();
+      (
+        supervisor as unknown as { operations: { pump(): void } }
+      ).operations.pump();
       await expect(response).rejects.toThrow(/must ignore \/\.evoresearch\//);
       expect(runRole).not.toHaveBeenCalled();
       expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe(
@@ -887,7 +889,10 @@ describe("formal execution admission queue", () => {
     f.db.mutate(f.s.research_id, "queue-limit", (m) => {
       m.research.limits.max_parallel_evaluations = 1;
     });
-    const pump = () => (supervisor as unknown as { pump(): void }).pump();
+    const pump = () =>
+      (
+        supervisor as unknown as { operations: { pump(): void } }
+      ).operations.pump();
     const enqueue = (who: typeof first, requestId: string) =>
       f.db.enqueue(
         f.s.research_id,
@@ -908,7 +913,8 @@ describe("formal execution admission queue", () => {
     const idle = async () =>
       vi.waitFor(() =>
         expect(
-          (supervisor as unknown as { inflight: Set<string> }).inflight.size,
+          (supervisor as unknown as { operations: { size: number } }).operations
+            .size,
         ).toBe(0),
       );
     return { ...f, supervisor, first, second, pump, enqueue, until, idle };
@@ -1027,6 +1033,49 @@ describe("formal execution admission queue", () => {
     await f.idle();
     expect(f.db.evaluations(f.s.research_id)).toHaveLength(1);
     expect(f.db.snapshot(f.s.research_id).evaluation_queue).toEqual([]);
+  });
+
+  it("admits queued experiments only after a terminal Worker's descendant cleanup is confirmed", async () => {
+    const f = await queueFixture();
+    const execution = (
+      await f.service.beginEvaluation(
+        f.first.worker.worker_id,
+        "node src/model.js",
+        "interrupted-first",
+      )
+    ).result;
+    f.service.updateWorker(f.first.worker.worker_id, { status: "interrupted" });
+    f.db.mutate(f.s.research_id, "unknown_outcome", (m) =>
+      f.db.saveEvaluation(m, { ...execution, status: "unknown" }),
+    );
+    const key = "runtime:" + f.s.research_id + ":" + f.first.worker.worker_id;
+    const runtime = f.db.metadata<Runtime>(key)!;
+    for (const status of ["pending", "unconfirmed"] as const) {
+      f.db.setMetadata(key, { ...runtime, cleanup: { status } });
+      expect(f.service.hasEvaluationCapacity()).toBe(false);
+      await expect(
+        f.service.beginEvaluation(
+          f.second.worker.worker_id,
+          "node src/model.js",
+          "blocked-" + status,
+        ),
+      ).rejects.toMatchObject({ code: "capacity_full" });
+    }
+    f.enqueue(f.second, "after-cleanup");
+    f.pump();
+    await f.idle();
+    expect(f.db.response("after-cleanup")?.finished_at).toBeNull();
+    f.db.setMetadata(key, { ...runtime, cleanup: { status: "confirmed" } });
+    expect(f.service.hasEvaluationCapacity()).toBe(true);
+    await f.until(() =>
+      expect(f.db.response("after-cleanup")?.finished_at).not.toBeNull(),
+    );
+    await f.idle();
+    expect(f.db.response("after-cleanup")?.error).toBeNull();
+    expect(f.db.evaluations(f.s.research_id)).toHaveLength(2);
+    expect(
+      f.db.evaluation(f.s.research_id, execution.evaluation_id).status,
+    ).toBe("unknown");
   });
 
   it("rejects uncommitted code on admission without blocking the next request", async () => {

@@ -6,6 +6,7 @@ import type {
   InboxMessage,
   ResearchEvent,
   Snapshot,
+  SessionRef,
 } from "../protocol/index.js";
 import { researchTask } from "../task/index.js";
 import { fail } from "../util.js";
@@ -74,5 +75,55 @@ export class HistoryState {
         limit: this.research.config.effective.llm.max_concurrent_requests,
       },
     };
+  }
+}
+
+/** Native accounting prefixes survive replacement of a role's current session.
+ * Project only reference changes; replaying usage does not need result artifacts,
+ * assignments or the rest of the research state.
+ */
+export class SessionReferenceHistory {
+  private current = new Map<string, SessionRef | null>();
+  private sessions = new Map<string, { seq: number; ref: SessionRef }[]>();
+  sequence = 0;
+
+  apply(event: Pick<ResearchEvent, "seq" | "effects">): void {
+    if (event.seq !== this.sequence + 1)
+      fail("Incomplete research event history");
+    for (const kind of ["research", "worker", "review"] as const) {
+      const effect = event.effects[kind];
+      if (!effect) continue;
+      const field = kind === "research" ? "researcher_session" : "session";
+      const key = `${kind}:${effect.entity_id}`;
+      let ref = this.current.get(key) ?? null;
+      for (const change of effect.changes) {
+        if (!change.path.length) {
+          const value =
+            change.operation === "set"
+              ? (change.value as Record<string, unknown>)[field]
+              : null;
+          ref = value ? structuredClone(value as SessionRef) : null;
+        } else if (change.path[0] === field) {
+          ref =
+            applyChangesInPlace(ref, [
+              { ...change, path: change.path.slice(1) },
+            ]) ?? null;
+        }
+      }
+      this.current.set(key, ref);
+      if (!ref) continue;
+      const revisions = this.sessions.get(ref.session_id) ?? [];
+      if (JSON.stringify(revisions.at(-1)?.ref) !== JSON.stringify(ref))
+        revisions.push({ seq: event.seq, ref: structuredClone(ref) });
+      this.sessions.set(ref.session_id, revisions);
+    }
+    this.sequence = event.seq;
+  }
+
+  references(asOf: number): SessionRef[] {
+    return [...this.sessions.values()].flatMap((revisions) => {
+      const revision = revisions.findLast((item) => item.seq <= asOf);
+      return revision ? [structuredClone(revision.ref)] : [];
+    });
   }
 }

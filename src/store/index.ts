@@ -1,27 +1,13 @@
 import { changesBetween } from "./changes.js";
-import { HistoryState } from "./history.js";
-import {
-  supervisorRunKey,
-  type SupervisorRun,
-} from "../supervisor/run-record.js";
-import { researchTask } from "../task/index.js";
+import { SessionReferenceHistory } from "./history.js";
+import { readRuntimeStatus, readSnapshot } from "./snapshot.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import Database from "better-sqlite3";
 import {
   drizzle,
   type BetterSQLite3Database,
 } from "drizzle-orm/better-sqlite3";
-import {
-  and,
-  count,
-  desc,
-  eq,
-  gt,
-  inArray,
-  isNull,
-  lte,
-  sql,
-} from "drizzle-orm";
+import { and, count, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import * as tables from "./schema.js";
 import { initializeDatabase } from "./bootstrap.js";
 import { mkdirSync, chmodSync } from "node:fs";
@@ -55,6 +41,7 @@ export class Store {
   readonly db: Database.Database;
   readonly orm: BetterSQLite3Database;
   private transactionDepth = 0;
+  private sessionHistories = new Map<string, SessionReferenceHistory>();
   constructor(readonly path: string) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new Database(path);
@@ -656,148 +643,12 @@ export class Store {
       .all();
   }
 
-  evaluationQueue(researchId: string): string[] {
-    const active = new Set(
-      this.workers(researchId)
-        .filter(
-          (w) => !TERMINAL_WORKERS.has(w.status) && w.status !== "evaluating",
-        )
-        .map((w) => w.worker_id),
-    );
-    return [
-      ...new Set(
-        this.pending(researchId, "supervisor")
-          .filter((item) => item.method === "begin_evaluation")
-          .map((item) => JSON.parse(item.args)?.worker_id)
-          .filter(
-            (workerId): workerId is string =>
-              typeof workerId === "string" && active.has(workerId),
-          ),
-      ),
-    ];
-  }
-  /** Transient occupancy is available only while the current research is running. */
-  runtimeStatus(researchId: string): {
-    seq: number;
-    llm: Snapshot["llm"];
-    evaluation_queue: string[];
-  } {
-    if (!this.transactionDepth)
-      return this.transaction("BEGIN", () => this.runtimeStatus(researchId));
-    const research = this.getResearch(researchId);
-    const llm: Snapshot["llm"] = {
-      active: null,
-      queued: null,
-      limit: research.config.effective.llm.max_concurrent_requests,
-    };
-    if (research.status === "stopped")
-      return { seq: research.state_version, llm, evaluation_queue: [] };
-    const rows = this.requestCounts(researchId);
-    llm.active = rows.find((row) => row.status === "active")?.n ?? 0;
-    llm.queued = rows.find((row) => row.status === "queued")?.n ?? 0;
-    return {
-      seq: research.state_version,
-      llm,
-      evaluation_queue: this.evaluationQueue(researchId),
-    };
+  /** Read projections share Store's transaction boundary with entity queries. */
+  runtimeStatus(researchId: string) {
+    return this.read(() => readRuntimeStatus(this, researchId));
   }
   snapshot(researchId: string, asOf?: number): Snapshot {
-    if (!this.transactionDepth)
-      return this.transaction("BEGIN", () => this.snapshot(researchId, asOf));
-    const research = this.getResearch(researchId);
-    if (
-      asOf !== undefined &&
-      (!Number.isSafeInteger(asOf) || asOf < 1 || asOf > research.state_version)
-    )
-      fail("Invalid history sequence");
-    if (asOf === undefined || asOf === research.state_version) {
-      // The equality check and entity reads share this read transaction. A
-      // concurrent commit cannot leak newer rows into a fixed-sequence query.
-      let llm: Snapshot["llm"] = {
-        active: null,
-        queued: null,
-        limit: research.config.effective.llm.max_concurrent_requests,
-      };
-      const runtime =
-        asOf === undefined ? this.runtimeStatus(researchId) : undefined;
-      if (runtime) llm = runtime.llm;
-      return this.withSnapshotTiming({
-        research,
-        task: researchTask(research),
-        workers: this.workers(researchId),
-        reviews: this.reviews(researchId),
-        evaluations: this.evaluations(researchId),
-        messages: this.messages(researchId),
-        as_of_seq: research.state_version,
-        ...(asOf === undefined
-          ? { evaluation_queue: runtime!.evaluation_queue }
-          : {}),
-        llm,
-      });
-    }
-    const history = new HistoryState();
-    const events = this.db
-      .prepare<
-        [string, number],
-        { seq: number; effects: string }
-      >("SELECT seq,effects FROM events WHERE research_id=? AND seq<=? ORDER BY seq")
-      .iterate(researchId, asOf);
-    for (const event of events)
-      history.apply({ seq: event.seq, effects: JSON.parse(event.effects) });
-    return this.withSnapshotTiming(history.snapshot(asOf));
-  }
-  private withSnapshotTiming(snapshot: Omit<Snapshot, "timing">): Snapshot {
-    const { research, as_of_seq } = snapshot;
-    const event = this.orm
-      .select({ created_at: tables.events.created_at })
-      .from(tables.events)
-      .where(
-        and(
-          eq(tables.events.research_id, research.research_id),
-          eq(tables.events.seq, as_of_seq),
-        ),
-      )
-      .get();
-    if (!event) fail("History unavailable");
-    const run =
-      research.status === "stopped" && research.supervisor_instance_id
-        ? this.metadata<SupervisorRun>(
-            supervisorRunKey(
-              research.research_id,
-              research.supervisor_instance_id,
-            ),
-          )
-        : undefined;
-    const stoppedAt =
-      research.status === "stopped" && run?.exit
-        ? Date.parse(
-            run.exit.reason === "unclean_exit"
-              ? run.last_activity_at!
-              : run.exit.recorded_at,
-          )
-        : research.status === "stopped" && !research.supervisor_instance_id
-          ? (this.orm
-              .select({ created_at: tables.events.created_at })
-              .from(tables.events)
-              .where(
-                and(
-                  eq(tables.events.research_id, research.research_id),
-                  eq(tables.events.type, "supervisor_closed"),
-                  lte(tables.events.seq, as_of_seq),
-                ),
-              )
-              .orderBy(desc(tables.events.seq))
-              .get()?.created_at ?? null)
-          : null;
-    return {
-      ...snapshot,
-      timing: {
-        recorded_at: event.created_at,
-        stopped_at:
-          stoppedAt !== null && Number.isFinite(stoppedAt) ? stoppedAt : null,
-        stop_time_estimated: run?.exit?.reason === "unclean_exit",
-      },
-    };
+    return this.read(() => readSnapshot(this, researchId, asOf));
   }
   metadata<T>(key: string): T | undefined {
     return this.orm
@@ -1008,7 +859,7 @@ export class Store {
     this.getResearch(researchId);
     this.indexSessionFile(researchId, ref);
   }
-  /** Includes prior Researcher sessions after refresh; no usage or content copy. */
+  /** Includes prior role attempts after reload/retry; no usage or content copy. */
   researchSessionPaths(researchId: string): string[] {
     return this.orm
       .selectDistinct({ path: tables.sessionFiles.file_path })
@@ -1016,5 +867,37 @@ export class Store {
       .where(eq(tables.sessionFiles.research_id, researchId))
       .all()
       .map((row) => row.path);
+  }
+
+  /** Exact published accounting prefixes, including superseded role sessions. */
+  researchSessionReferences(researchId: string, asOf: number) {
+    // A caller inside a mutation may still roll it back. Cache committed reads
+    // only, so a later event cannot inherit a rolled-back reference at the same seq.
+    const cacheable = this.transactionDepth === 0;
+    return this.read(() => {
+      const research = this.getResearch(researchId);
+      if (
+        !Number.isSafeInteger(asOf) ||
+        asOf < 1 ||
+        asOf > research.state_version
+      )
+        fail("Invalid history sequence");
+      let history = cacheable
+        ? this.sessionHistories.get(researchId)
+        : undefined;
+      if (!history || history.sequence > research.state_version)
+        history = new SessionReferenceHistory();
+      const events = this.db
+        .prepare<[string, number], { seq: number; effects: string }>(
+          "SELECT seq,effects FROM events WHERE research_id=? AND seq>? ORDER BY seq",
+        )
+        .iterate(researchId, history.sequence);
+      for (const event of events)
+        history.apply({ seq: event.seq, effects: JSON.parse(event.effects) });
+      if (cacheable) this.sessionHistories.set(researchId, history);
+      // Current file registrations cannot say which unpublished diagnostic
+      // attempts existed at asOf. Fixed history counts published prefixes only.
+      return history.references(asOf);
+    });
   }
 }

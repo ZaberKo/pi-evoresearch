@@ -2,9 +2,67 @@ import { vi, afterEach, expect, it } from "vitest";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type Runtime } from "../../src/supervisor/main.js";
+import { finishResearchRun } from "../../src/supervisor/recovery.js";
+import { prepareResearchReload } from "../../src/supervisor/reload.js";
+import { supervisorRunKey } from "../../src/supervisor/run-record.js";
 import { supervisorFixture } from "../support/supervisor.js";
 
 afterEach(() => vi.restoreAllMocks());
+
+it.each(["user_stop", "unclean_exit"] as const)(
+  "releases interrupted experiment capacity after %s and reload without rewriting its unknown outcome",
+  async (reason) => {
+    const f = await supervisorFixture();
+    const service = f.supervisor.service;
+    f.store.mutate(f.s.research_id, "old_execution", (m) => {
+      m.research.supervisor_instance_id = "old-owner";
+      m.research.limits.max_parallel_evaluations = 1;
+      f.store.saveWorker(m, { ...f.w, status: "evaluating" });
+      f.store.saveEvaluation(m, {
+        evaluation_id: "interrupted-run",
+        research_id: f.s.research_id,
+        worker_id: f.w.worker_id,
+        run_number: 1,
+        output_directory: join(f.w.experiment_path, "run-1"),
+        code_commit: f.w.parent_commit,
+        output_commit: null,
+        archive_error: null,
+        command: "sleep 10",
+        status: "running",
+        created_at: Date.now(),
+        finished_at: null,
+        pid: 2147483647,
+        process_start_identity: "old-process",
+        exit_code: null,
+        metrics: null,
+        log_path: join(f.w.experiment_path, "run-1", "execution.log"),
+        error: null,
+      });
+    });
+    f.store.setMetadata(supervisorRunKey(f.s.research_id, "old-owner"), {
+      started_at: new Date().toISOString(),
+    });
+    f.store.setMetadata("runtime:" + f.s.research_id + ":" + f.w.worker_id, {
+      worker_id: f.w.worker_id,
+      cleanup: { status: "confirmed" },
+    });
+    expect(service.hasEvaluationCapacity()).toBe(false);
+    await finishResearchRun(f.store, f.s.research_id, "old-owner", reason);
+    const interrupted = f.store.evaluations(f.s.research_id)[0]!;
+    expect(interrupted.status).toBe("unknown");
+    expect(f.store.worker(f.s.research_id, f.w.worker_id).status).toBe(
+      "interrupted",
+    );
+    f.store.mutate(f.s.research_id, "new_owner", (m) => {
+      prepareResearchReload(f.store, f.s.research_id, m);
+      m.research.status = "running";
+      m.research.supervisor_instance_id = "new-owner";
+    });
+    await service.reconcileExecutions();
+    expect(service.hasEvaluationCapacity()).toBe(true);
+    expect(f.store.evaluations(f.s.research_id)).toEqual([interrupted]);
+  },
+);
 
 it("reserves terminal Worker capacity until both Worker and Reviewer cleanup are confirmed", async () => {
   const f = await supervisorFixture();

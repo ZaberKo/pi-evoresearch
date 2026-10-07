@@ -5,7 +5,6 @@ import { like } from "drizzle-orm";
 import { metadata } from "../store/schema.js";
 import type { GuardCleanup } from "../resources/guard-report.js";
 import { validateLfsIntegrity } from "../evaluation/tooling.js";
-import { isDeepStrictEqual } from "node:util";
 import {
   researcherContextKey,
   type ResearcherContext,
@@ -21,12 +20,13 @@ import { readMetrics } from "../evaluation/metrics.js";
 import { aggregateResult } from "../evaluation/result.js";
 import { selectResultRuns } from "../evaluation/run-selection.js";
 import { validateArchivedRunMetrics } from "../evaluation/run-measurements.js";
+import { saveWorkerRecords } from "../evaluation/worker-records.js";
 import {
   retainedRuns,
   validateRetainedRunLogs,
 } from "../evaluation/run-files.js";
 import { parseReviewResult } from "../roles/review.js";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   Research,
@@ -43,14 +43,7 @@ import type {
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { Store, type Mutation } from "../store/index.js";
 import { id, hash, fail, errorMessage, atomicWrite } from "../util.js";
-import {
-  safePath,
-  head,
-  git,
-  committedRecord,
-  onlyCompletionChanges,
-  commitIdentity,
-} from "../git.js";
+import { safePath, head, git } from "../git.js";
 import {
   executionProcessState,
   inspectProcessGroup,
@@ -136,6 +129,17 @@ export class ResearchService {
         ids.add(runtime.worker_id);
     }
     return ids;
+  }
+  /** An uncertain outcome remains history after its Worker and guards stop. */
+  private reservedEvaluationCount(): number {
+    const workerIds = this.reservedWorkerIds();
+    return this.store
+      .evaluations(this.researchId)
+      .filter(
+        (evaluation) =>
+          workerIds.has(evaluation.worker_id) &&
+          ["starting", "running", "unknown"].includes(evaluation.status),
+      ).length;
   }
   async reconcileExecutions(workerId?: string) {
     const owner = this.research();
@@ -713,13 +717,7 @@ export class ResearchService {
   }
   hasEvaluationCapacity(): boolean {
     const limit = evaluationCapacityLimit(this.research().limits);
-    return (
-      limit === null ||
-      this.store
-        .evaluations(this.researchId)
-        .filter((e) => ["starting", "running", "unknown"].includes(e.status))
-        .length < limit
-    );
+    return limit === null || this.reservedEvaluationCount() < limit;
   }
   async beginEvaluation(
     workerId: string,
@@ -801,9 +799,7 @@ export class ResearchService {
         const evaluationLimit = evaluationCapacityLimit(m.research.limits);
         if (
           evaluationLimit !== null &&
-          all.filter((e) =>
-            ["starting", "running", "unknown"].includes(e.status),
-          ).length >= evaluationLimit
+          this.reservedEvaluationCount() >= evaluationLimit
         )
           fail("Execution capacity full", "capacity_full");
         const runNumber =
@@ -1090,10 +1086,6 @@ export class ResearchService {
       );
     // Validate the committed implementation and run files before writing
     // framework-owned records. Agents do not construct an aggregate result.
-    const reportPath = experimentRelativePath(w) + "/report.md";
-    const resultPath = experimentRelativePath(w) + "/result.json";
-    const recordPaths =
-      status === "completed" ? [resultPath, reportPath] : [reportPath];
     const validated = await this.validateWorker(workerId, "completion");
     const evaluations = this.store.evaluations(this.researchId, workerId);
     if (
@@ -1132,83 +1124,16 @@ export class ResearchService {
     // Materialize the result and report only after run-file validation. Commit
     // exactly these records. A failure after writing begins terminates the Worker.
     try {
-      // Resolve both paths before materializing either file.
-      const reportFile = await safePath(w.worktree_path, reportPath, false);
-      const resultFile = result
-        ? await safePath(w.worktree_path, resultPath, false)
-        : undefined;
-      await writeFile(
-        reportFile,
-        reportText.replace(/\r\n/g, "\n").replace(/\n?$/, "\n"),
+      const saved = await saveWorkerRecords(
+        w,
+        validated.commit,
+        reportText,
+        result,
       );
-      if (resultFile)
-        await writeFile(resultFile, JSON.stringify(result, null, 2) + "\n");
-      await git(w.worktree_path, ["add", "--", ...recordPaths]);
-      if (
-        (
-          await git(w.worktree_path, [
-            "status",
-            "--porcelain",
-            "--",
-            ...recordPaths,
-          ])
-        ).trim()
-      )
-        await git(w.worktree_path, [
-          ...(await commitIdentity(w.worktree_path)),
-          "commit",
-          "--quiet",
-          "--only",
-          "-m",
-          (result
-            ? "Record result and report for Worker "
-            : "Record report for Worker ") + workerId,
-          "--",
-          ...recordPaths,
-        ]);
       const final = await this.validateWorker(workerId, "completion");
       await validateLfsIntegrity(w.worktree_path, final.commit);
-      const report = await committedRecord(
-        researchTask(this.research()),
-        w,
-        "report.md",
-      );
-      const changed = (
-        await git(w.worktree_path, [
-          "diff",
-          "--no-renames",
-          "--name-only",
-          "-z",
-          validated.commit,
-          final.commit,
-          "--",
-        ])
-      )
-        .split("\0")
-        .filter(Boolean);
-      if (
-        report.commit !== final.commit ||
-        changed.some((p) => !recordPaths.includes(p)) ||
-        !(await onlyCompletionChanges(w, validated.commit, final.commit))
-      )
+      if (saved.commit !== final.commit)
         fail("Worker HEAD changed while recording the result and report.");
-      if (result) {
-        const committed = await committedRecord(
-          researchTask(this.research()),
-          w,
-          "result.json",
-        );
-        if (
-          committed.commit !== final.commit ||
-          !isDeepStrictEqual(JSON.parse(committed.text), result)
-        )
-          fail("Committed result changed while recording completion");
-      }
-      if (
-        report.text.replace(/\r\n/g, "\n") !==
-        reportText.replace(/\r\n/g, "\n").replace(/\n?$/, "\n")
-      )
-        fail("Committed report changed while recording completion");
       return this.store.mutate<CompletionRecord>(
         this.researchId,
         "result_recorded",
@@ -1223,11 +1148,8 @@ export class ResearchService {
           )
             fail("Execution changed while validating result.json");
           Object.assign(worker, {
-            final_commit: report.commit,
-            report: {
-              file_path: join(worker.experiment_path, "report.md"),
-              content: report.text,
-            },
+            final_commit: saved.commit,
+            report: saved.report,
             result,
             session,
           });
@@ -1237,12 +1159,10 @@ export class ResearchService {
             branch: worker.branch,
             worktree_path: worker.worktree_path,
             experiment_path: worker.experiment_path,
-            final_commit: report.commit,
-            report_path: reportPath,
+            final_commit: saved.commit,
+            report_path: saved.reportPath,
             status,
-            result_path: result
-              ? experimentRelativePath(worker) + "/result.json"
-              : null,
+            result_path: saved.resultPath,
             result,
           };
         },

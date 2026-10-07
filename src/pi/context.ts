@@ -265,7 +265,7 @@ export function researcherSummary(
   );
 }
 
-/** A new session receives only the summary; no original source message is copied. */
+/** Replace model context with a summary while retaining the session's full history. */
 export async function initializeRefreshedContext(options: {
   manager: SessionManager;
   source: SessionRef;

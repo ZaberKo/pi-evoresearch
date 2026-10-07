@@ -159,11 +159,12 @@ LLMScheduler 将正常 API 错误与调度基础设施故障分开处理。基�
 | [ui/](../../src/ui/panel.ts)、[web/](../../web/src/app/App.tsx)                                                         | TUI 与浏览器；TUI 面板管理导航和交互，Agents、Population、Settings 的页面展示各自独立                                                                                                                                                                                                                          |
 | [dev/](../../src/dev/fixtures.ts)                                                                                       | 本地网页演示数据，不进入发行 runtime                                                                                                                                                                                                                                                                           |
 
-`supervisor/main.ts` 管理正在运行的进程，`supervisor/service.ts` 校验并变更持久状态，二者不互相代替。Worker 版本的具体检查由 [evaluation/validation.ts](../../src/evaluation/validation.ts) 组合：
+`supervisor/main.ts` 管理正在运行的进程与角色权限，`supervisor/service.ts` 校验并变更持久状态，二者不互相代替。[operation-queue.ts](../../src/supervisor/operation-queue.ts) 单独管理 SQLite 邮箱的并发派发与实验入场顺序；角色所有权检查仍在 Supervisor。[store/snapshot.ts](../../src/store/snapshot.ts) 负责实时状态与历史快照的读取投影，统一通过 Store 的读事务调用。Worker 版本的具体检查由 [evaluation/validation.ts](../../src/evaluation/validation.ts) 组合：
 
 - [worktree.ts](../../src/evaluation/worktree.ts) 检查分支、受保护路径与未提交文件；
 - [run-files.ts](../../src/evaluation/run-files.ts) 判断 run 是否保留在当前分支，检查文件与自动保存的输出一致，以及完成时日志是否已提交；文件校验返回已确认保留的 runs，供后续检查复用；
 - [run-archive.ts](../../src/evaluation/run-archive.ts) 单独提交本次 run 输出、保存 Git 引用并读取归档文件；
+- [worker-records.ts](../../src/evaluation/worker-records.ts) 写入并限定提交最终报告与结果，验证保存内容和提交范围；Service 保留最终工作区/LFS 校验与数据库登记；
 - [run-selection.ts](../../src/evaluation/run-selection.ts) 按固定 HEAD 筛选结果所用的成功 runs，检查适用的审查是否要求修改；不读取测量文件，也不访问数据库；
 - [run-measurements.ts](../../src/evaluation/run-measurements.ts) 校验工作区或原始输出提交中的测量文件是否与记录一致；不负责选择 runs 或计算结果；
 - [result.ts](../../src/evaluation/result.ts) 只负责测量聚合和结果结构校验，不访问 Git、文件系统或数据库。完成流程在 Supervisor 中依次组织文件校验、run 选择和聚合；
@@ -173,7 +174,7 @@ LLMScheduler 将正常 API 错误与调度基础设施故障分开处理。基�
 
 `resources/` 负责“谁拥有和清理进程”，`process/` 负责“怎样启动和探测进程”。通用 `util.ts` 仅保留 ID、文件、路径、定时器和错误等基础工具。
 
-[pi/session-reader.ts](../../src/pi/session-reader.ts) 只读原生会话中的完整记录，供研究用量统计和异常退出后的最后活动时间查询使用，不修复或改写源文件。[server/research-usage.ts](../../src/server/research-usage.ts) 将会话内容提取为 `SessionUsageRecords` 用量记录并缓存，不把它当作完整对话。
+[pi/session-reader.ts](../../src/pi/session-reader.ts) 只读原生会话中的完整记录，供研究用量统计和异常退出后的最后活动时间查询使用，不修复或改写源文件。[server/research-usage.ts](../../src/server/research-usage.ts) 将会话内容提取为 `SessionUsageRecords` 用量记录并缓存，不把它当作完整对话。历史主角色用量从已有 events 还原各会话最后发布的 SessionRef，按原生记录 ID 读取，保留被替换会话的累计用量；helper 用量仍按时间尽力限定。会话正文由 [SessionLogReader](../../src/server/session-log.ts) 异步读取，缓存已验证的 history/context 投影；缓存按原生引用和文件版本失效，每个网页服务最多保留 8 项、源文件总大小 32 MiB。首次解析仍在当前线程执行，缓存不用于恢复或修改会话。
 
 TUI 和浏览器共享的 Agent 列表模型位于 [ui/agents.ts](../../src/ui/agents.ts)，不导入 Pi 的渲染组件；原生终端展示位于 [ui/agents-view.ts](../../src/ui/agents-view.ts)。修改交互时在面板中处理，修改页面布局时在对应的展示模块中处理。
 

@@ -1,4 +1,8 @@
 import { AgentStorageError } from "./errors.js";
+import {
+  OperationQueue,
+  PENDING_OPERATION as PENDING,
+} from "./operation-queue.js";
 import type { ReviewerBackground } from "../pi/context.js";
 import { projectClaim } from "./project.js";
 import { researchError } from "../research-error.js";
@@ -76,7 +80,6 @@ export interface Runtime {
   /** Observed child process exit; null when the exit time is unknown. */
   exited_at: number | null;
 }
-const PENDING = Symbol("pending");
 // Closing an Agent forbids new work, but its current nonce still owns the
 // outcomes and process records of work accepted before closure.
 const FINAL_ROLE_OPERATIONS = new Set([
@@ -106,9 +109,8 @@ export class Supervisor {
   readonly service: ResearchService;
   private closing = false;
   private reviewerContexts = new Map<string, ReviewerBackground>();
-  private inflight = new Set<string>();
+  private readonly operations: OperationQueue;
   private completedLaunchSnapshots = new Set<string>();
-  private admittingEvaluation = false;
   private roles = new Map<string, LiveRole>();
   private retired = false;
   private guard?: ProcessGuard;
@@ -193,6 +195,12 @@ export class Supervisor {
   ) {
     this.service = new ResearchService(store, researchId, {
       beforeAdmission: () => this.requireOpen(),
+    });
+    this.operations = new OperationQueue(store, researchId, {
+      dispatch: (requestId, method, args) =>
+        this.dispatch(requestId, method, args),
+      retired: () => this.retired,
+      failed: (error) => this.supervisorFailed(error, "dispatch"),
     });
   }
   private key(target: string) {
@@ -797,7 +805,7 @@ export class Supervisor {
     try {
       return await this.dispatchOperation(requestId, method, a);
     } catch (error) {
-      // SQLite failures stop the Supervisor in pump(). Other failed framework
+      // SQLite failures stop the Supervisor in the operation queue. Other failed framework
       // writes close the owning Agent through the normal role-failure lifecycle.
       if (error instanceof AgentStorageError && !findDatabaseError(error)) {
         await this.dispatchOperation(requestId + ":storage-failed", "failed", {
@@ -1165,7 +1173,7 @@ export class Supervisor {
             "request_cancelled",
           );
         // Leave the original mailbox request pending. Admission is serialized
-        // by pump(), so later evaluation requests cannot overtake this queue head.
+        // by the operation queue, so later evaluation requests cannot overtake this queue head.
         if (!this.service.hasEvaluationCapacity()) return PENDING;
         try {
           return await this.service.beginEvaluation(
@@ -1282,48 +1290,6 @@ export class Supervisor {
       }
       default:
         fail("Unknown runner operation");
-    }
-  }
-  private pump() {
-    for (const item of this.store.pending(this.researchId, "supervisor")) {
-      if (this.inflight.has(item.id)) continue;
-      const admission = item.method === "begin_evaluation";
-      if (admission && this.admittingEvaluation) continue;
-      if (admission) this.admittingEvaluation = true;
-      this.inflight.add(item.id);
-      void Promise.resolve()
-        .then(() => this.dispatch(item.id, item.method, JSON.parse(item.args)))
-        .then(
-          (result) => {
-            if (!this.retired && result !== PENDING)
-              this.store.finish(item.id, result);
-          },
-          (error) => {
-            if (!this.retired) {
-              // A failed framework write is an owner failure, even when it
-              // happened inside a role RPC whose validation errors stay local.
-              const databaseError = findDatabaseError(error);
-              if (databaseError)
-                this.supervisorFailed(databaseError, "dispatch");
-              this.store.finish(
-                item.id,
-                null,
-                errorMessage(error),
-                errorCode(error),
-              );
-            }
-          },
-        )
-        .finally(() => {
-          this.inflight.delete(item.id);
-          if (admission) this.admittingEvaluation = false;
-        })
-        .catch((error) => {
-          if (this.retired) return;
-          try {
-            this.supervisorFailed(error, "dispatch");
-          } catch {}
-        });
     }
   }
   private async cancelWorker(worker: Worker): Promise<void> {
@@ -1663,7 +1629,7 @@ export class Supervisor {
       this.options.onReady?.();
       let lastSchedule = 0;
       while (!this.closing) {
-        this.pump();
+        this.operations.pump();
         this.service.checkDeadline();
         if (Date.now() - lastSchedule > 500) {
           lastSchedule = Date.now();
@@ -1710,7 +1676,7 @@ export class Supervisor {
         // they drain. No dispatch or evaluation is admitted during this window.
         while (
           (this.roles.size ||
-            this.inflight.size ||
+            this.operations.size ||
             this.store.pending(this.researchId, "supervisor").length ||
             (this.supervisorFailure && !this.supervisorFailure.recorded) ||
             (this.guardClosing && !this.guardClosed)) &&
@@ -1718,7 +1684,7 @@ export class Supervisor {
             this.stopReason === "user_stop" ||
             performance.now() < this.stopDeadline)
         ) {
-          this.pump();
+          this.operations.pump();
           retryFailureRecord();
           await sleep(10);
         }

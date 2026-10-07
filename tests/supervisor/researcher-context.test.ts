@@ -288,7 +288,7 @@ it.each(["queued", "executing"] as const)(
     const finalSource = reference(manager);
     let finalSaved: Promise<void> | undefined;
     const internal = f.supervisor as unknown as {
-      pump(): void;
+      operations: { pump(): void };
       validateSession(
         capability: typeof actor,
         session: typeof finalSource,
@@ -341,7 +341,7 @@ it.each(["queued", "executing"] as const)(
     );
     releaseValidation.resolve();
     if (delivery === "queued") {
-      internal.pump();
+      internal.operations.pump();
       await vi.waitFor(() =>
         expect(f.store.response("final-session")).toMatchObject({
           result: "{}",

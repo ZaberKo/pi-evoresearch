@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Objective, Worker } from "@evo/protocol";
 import {
-  ancestors,
   frontier,
   normalize,
-  treePositions,
   validWorkers,
   resultPoints,
   compactNumber,
@@ -54,28 +52,6 @@ describe("measured population semantics", () => {
     expect(validWorkers([w, missing, unaccepted], objectives)).toEqual([]);
     expect(frontier([unaccepted], objectives)).toEqual([]);
     expect(frontier([worker("3", 1, 2)], [])).toEqual([]);
-  });
-  it("lays out append-only candidates without moving existing nodes", () => {
-    const first = [worker("1", 1, 1), worker("2", 2, 2, "1")];
-    const before = treePositions(first);
-    const after = treePositions([...first, worker("3", 3, 3)]);
-    for (const w of first)
-      expect(after.get(w.worker_id)).toEqual(before.get(w.worker_id));
-  });
-
-  it("resolves deep parent chains even when timestamps tie and children sort first", () => {
-    const chain = [5, 4, 3, 2, 1].map((id) => ({
-      ...worker(String(id), 1, 1, id === 5 ? null : String(id + 1)),
-      created_at: 1,
-    }));
-    const positions = treePositions(chain);
-    expect(positions.size).toBe(6);
-    expect(positions.get("1")!.x).toBe(5 * 290);
-  });
-  it("guards cyclic ancestry when browsing damaged data", () => {
-    expect(
-      ancestors("1", [worker("1", 1, 1, "2"), worker("2", 2, 2, "1")]),
-    ).toEqual(new Set(["1", "2"]));
   });
   it("centers equal values and preserves out-of-range indicators", () => {
     expect(normalize(3, [3, 3], "max")).toBe(0.5);

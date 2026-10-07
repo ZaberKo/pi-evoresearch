@@ -70,28 +70,35 @@ export function observeSessionResponse(
   }
 }
 
-/** Persist only model metadata missing from native model_change entries. */
+/** Persist metadata for both the selection and a virtual router's actual model.
+ * Native model_change entries name the selection; assistant messages name the
+ * physical model. Keeping descriptors by identity supports either history point.
+ */
 export function recordSessionDisplay(
   manager: SessionManager,
   session: AgentSession,
 ): void {
-  const model = session.model;
-  if (!model) return;
-  const data: ModelDisplay = {
-    model: `${model.provider}/${model.id}`,
-    model_name: model.name || model.id,
-    contextWindow: model.contextWindow,
-  };
-  const previous = manager
-    .getBranch()
-    .findLast(
-      (entry) => entry.type === "custom" && entry.customType === modelEntryType,
-    );
-  if (
-    previous?.type !== "custom" ||
-    JSON.stringify(previous.data) !== JSON.stringify(data)
-  )
-    manager.appendCustomEntry(modelEntryType, data);
+  for (const model of [session.model, session.routedModel?.model]) {
+    if (!model) continue;
+    const data: ModelDisplay = {
+      model: `${model.provider}/${model.id}`,
+      model_name: model.name || model.id,
+      contextWindow: model.contextWindow,
+    };
+    const previous = manager
+      .getBranch()
+      .findLast(
+        (entry) =>
+          entry.type === "custom" &&
+          entry.customType === modelEntryType &&
+          (entry.data as ModelDisplay).model === data.model,
+      );
+    if (
+      previous?.type !== "custom" ||
+      JSON.stringify(previous.data) !== JSON.stringify(data)
+    )
+      manager.appendCustomEntry(modelEntryType, data);
+  }
 }
 
 /** Read only the selected branch and never count messages after the last API usage. */
@@ -106,7 +113,10 @@ export function recordedSessionContext(
     ? `${projection.model.provider}/${projection.model.modelId}`
     : null;
   const metadata = branch.findLast(
-    (item) => item.type === "custom" && item.customType === modelEntryType,
+    (item) =>
+      item.type === "custom" &&
+      item.customType === modelEntryType &&
+      (!model || (item.data as ModelDisplay).model === model),
   );
   const descriptor =
     metadata?.type === "custom" ? (metadata.data as ModelDisplay) : null;
@@ -134,12 +144,31 @@ export function recordedSessionContext(
     last?.type === "message" && last.message.role === "assistant"
       ? last.message
       : null;
-  const tokens = message ? calculateContextTokens(message.usage) : null;
+  const tokens =
+    message && `${message.provider}/${message.model}` === model
+      ? calculateContextTokens(message.usage)
+      : null;
   const window = matched?.contextWindow;
+  // A routed reply reports its actual level, but a later explicit setting or
+  // model selection supersedes it before the next reply arrives.
+  const thinking = branch.findLast(
+    (entry) =>
+      entry.type === "thinking_level_change" ||
+      entry.type === "model_change" ||
+      (entry.type === "message" &&
+        entry.message.role === "assistant" &&
+        entry.message.thinkingLevel !== undefined),
+  );
+  const thinkingLevel =
+    thinking?.type === "thinking_level_change"
+      ? thinking.thinkingLevel
+      : thinking?.type === "message" && thinking.message.role === "assistant"
+        ? thinking.message.thinkingLevel
+        : projection.thinkingLevel;
   return {
     model: model ?? matched?.model ?? null,
     model_name: matched?.model_name ?? null,
-    thinking_level: projection.thinkingLevel,
+    thinking_level: thinkingLevel ?? projection.thinkingLevel,
     context_usage:
       window && window > 0
         ? {
@@ -157,7 +186,11 @@ export function sessionDisplay(
 ): SessionDisplay {
   const branch = session.sessionManager.getBranch();
   const display = recordedSessionContext(branch);
-  const model = session.model;
+  const routed = session.routedModel;
+  // A new model_change invalidates the old routing choice until it responds.
+  const useRouted =
+    routed && display?.model === `${routed.model.provider}/${routed.model.id}`;
+  const model = useRouted ? routed.model : session.model;
   const window = model?.contextWindow;
   const modelId = model ? `${model.provider}/${model.id}` : null;
   const tokens =
@@ -185,7 +218,9 @@ export function sessionDisplay(
   return {
     model: modelId,
     model_name: model?.name || model?.id || null,
-    thinking_level: session.thinkingLevel,
+    thinking_level:
+      (useRouted ? display?.thinking_level : undefined) ??
+      session.thinkingLevel,
     context_usage:
       window && window > 0
         ? {

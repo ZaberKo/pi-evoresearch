@@ -26,7 +26,7 @@ type Size = { width: number; height: number };
 const flowFitOptions = { padding: 0.16, maxZoom: 1 };
 
 /** Fit when the graph or available space changes, preserving pan/zoom during live updates. */
-function FitCanvas({ topology }: { topology: string }) {
+function FitCanvas({ layout }: { layout: string }) {
   const initialized = useNodesInitialized();
   const width = useStore((state) => state.width);
   const height = useStore((state) => state.height);
@@ -37,7 +37,7 @@ function FitCanvas({ topology }: { topology: string }) {
       void fitView(flowFitOptions);
     });
     return () => cancelAnimationFrame(frame);
-  }, [initialized, topology, width, height, fitView]);
+  }, [initialized, layout, width, height, fitView]);
   return null;
 }
 
@@ -62,6 +62,7 @@ export function useMeasuredNodes<N extends Node>(nodes: N[]) {
     });
   }, []);
   return {
+    measurements,
     nodes: nodes.map((node) => ({ ...node, measured: measurements[node.id] })),
     onNodesChange,
   };
@@ -121,7 +122,14 @@ export function FlowCanvas<N extends Node, E extends Edge = Edge>({
           nodeClassName={(node) => (node.selected ? "minimap-selected" : "")}
         />
         <FitCanvas
-          topology={props.nodes?.map((node) => node.id).join(",") ?? ""}
+          layout={
+            props.nodes
+              ?.map(
+                (node) =>
+                  `${node.id}:${node.position.x}:${node.position.y}:${node.measured?.width}:${node.measured?.height}`,
+              )
+              .join(",") ?? ""
+          }
         />
         {children}
       </ReactFlow>

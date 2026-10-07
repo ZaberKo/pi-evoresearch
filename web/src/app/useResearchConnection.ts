@@ -10,6 +10,7 @@ import {
   streamEvents,
 } from "@/lib/api";
 import { hasSnapshot } from "@/lib/model";
+import { useHistorySnapshot } from "./useHistorySnapshot";
 
 export type Meta = {
   read_only: boolean;
@@ -26,14 +27,15 @@ export type Meta = {
 export function useResearchConnection() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [latest, setLatest] = useState(0);
-  const [cursor, setCursor] = useState<number | null>(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyError, setHistoryError] = useState<Error | null>(null);
+  const [returningToLive, setReturningToLive] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [meta, setMeta] = useState<Meta | null>(null);
+  const history = useHistorySnapshot(meta?.research_id ?? null);
+  const cursor = history.cursor;
+  const historyLoading = history.loading || returningToLive;
   const [liveStopped, setLiveStopped] = useState(true);
   const liveRef = useRef(true),
     liveSnapshot = useRef<Snapshot | null>(null),
@@ -234,81 +236,9 @@ export function useResearchConnection() {
     };
   }, []);
 
-  // One history request at a time, always for the newest cursor. Aborting on
-  // every change would starve a continuous scrub until the pointer stops.
-  const history = useRef<{
-    wanted: number | null;
-    loaded: number | null;
-    request: AbortController | null;
-  }>({ wanted: null, loaded: null, request: null });
-
   useEffect(() => {
-    const state = history.current;
-    if (cursor === null) {
-      state.request?.abort();
-      state.request = null;
-      state.loaded = null;
-      setHistoryError(null);
-      if (metaRef.current)
-        void reloadRef
-          .current()
-          .catch((e) => {
-            if (mounted.current) setError(String(e));
-          })
-          .finally(() => {
-            if (mounted.current && liveRef.current) setHistoryLoading(false);
-          });
-      else setHistoryLoading(false);
-      return;
-    }
-    if (state.request) return;
-    const controller = new AbortController();
-    state.request = controller;
-    void (async () => {
-      try {
-        while (state.wanted !== null && state.wanted !== state.loaded) {
-          const target = state.wanted;
-          let next: Snapshot;
-          try {
-            next = await api<Snapshot>("/api/snapshot?as_of=" + target, {
-              signal: controller.signal,
-            });
-          } catch (e) {
-            if (controller.signal.aborted) return;
-            // A failed, superseded frame must not strand the newer cursor.
-            if (state.wanted !== target) continue;
-            throw e;
-          }
-          if (!hasSnapshot(next)) throw new Error("Invalid history snapshot");
-          if (
-            next.as_of_seq !== target ||
-            next.research.research_id !== metaRef.current?.research_id
-          )
-            throw new Error(
-              "History snapshot does not match the requested research and event.",
-            );
-          if (controller.signal.aborted) return;
-          state.loaded = target;
-          setSnapshot(next);
-        }
-        setHistoryError(null);
-        setHistoryLoading(false);
-      } catch (e) {
-        if (!controller.signal.aborted) {
-          const failure = e instanceof Error ? e : new Error(String(e));
-          setHistoryError(failure);
-          setHistoryLoading(false);
-        }
-      } finally {
-        if (state.request === controller) state.request = null;
-      }
-    })();
-  }, [cursor]);
-
-  useEffect(() => {
-    const state = history.current;
-    return () => state.request?.abort();
-  }, []);
+    if (history.snapshot && !liveRef.current) setSnapshot(history.snapshot);
+  }, [history.snapshot]);
 
   const send = useCallback(
     async (name: string, fields: Record<string, unknown> = {}) => {
@@ -354,11 +284,10 @@ export function useResearchConnection() {
       const target = Math.max(1, value);
       if (target === cursor) return;
       liveRef.current = false;
-      history.current.wanted = target;
-      setHistoryLoading(true);
-      setCursor(target);
+      setReturningToLive(false);
+      history.seek(target);
     },
-    [cursor],
+    [cursor, history.seek],
   );
 
   const historical = cursor !== null;
@@ -377,13 +306,13 @@ export function useResearchConnection() {
     cursor,
     historical,
     historyLoading,
-    historyError,
+    historyError: history.error,
     connected,
     liveStopped,
     readonly,
-    error: historyError?.message ?? error,
+    error: history.error?.message ?? error,
     setError(message: string) {
-      setHistoryError(null);
+      history.clearError();
       setError(message);
     },
     pendingCount,
@@ -391,14 +320,19 @@ export function useResearchConnection() {
     send,
     seek,
     returnToLive: () => {
-      history.current.wanted = null;
-      history.current.request?.abort();
       liveRef.current = true;
-      setHistoryError(null);
-      setHistoryLoading(true);
+      history.reset();
+      setReturningToLive(true);
       // Never re-enable controls over a historical picture while reloading.
       setSnapshot(liveSnapshot.current);
-      setCursor(null);
+      void reloadRef
+        .current()
+        .catch((failure) => {
+          if (mounted.current) setError(String(failure));
+        })
+        .finally(() => {
+          if (mounted.current && liveRef.current) setReturningToLive(false);
+        });
     },
   };
 }

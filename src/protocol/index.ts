@@ -283,7 +283,7 @@ export interface Snapshot {
     stopped_at: number | null;
     stop_time_estimated: boolean;
   };
-  /** Native session totals, bounded by event time for fixed-sequence history. */
+  /** Native totals: published role-session prefixes and best-effort helper times in history. */
   usage?: ResearchUsage | null;
   /** Parsed from the frozen documents for consumers; not stored in researches. */
   task: TaskSpec;

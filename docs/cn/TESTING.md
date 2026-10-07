@@ -91,7 +91,7 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 [conversation-lifecycle](../../tests/ui/conversation-lifecycle.test.ts) 验证 TUI 的快照或实时会话请求失败时清空 TPS 和压缩状态，同时保留对话、模型及上下文；重连从新快照开始。已结束 Worker 和固定历史审查不再轮询实时会话，动态 Latest Reviewer 仍可等待下一轮。
 
-[浏览器状态隔离测试](../../tests/browser/state-isolation.spec.ts) 用受控请求顺序验证：旧历史请求失败不阻塞新游标；返回 Live 刷新期间控制禁用；全局回放和原生 session 更换能解除旧分页；回退时隐藏较晚对话和 system prompt；新候选计数不混入历史；同批重复提交只发送一次；Reviewer 新轮次尚无会话时不显示上一轮正文；旧快照响应不能覆盖 stop 通知。测试还检查实际连接标签与历史隔离、历史状态停用实时动画、图表选择在回放前后保留，以及向前加载同一产物时保留已验证内容。停止后的 unknown run 日志允许尽力读取且不再轮询，早期历史不读取后来的日志。浏览器状态的范围与保留规则见 [UI 文档](UI.md#dashboard-浏览器状态边界)。
+[浏览器状态隔离测试](../../tests/browser/state-isolation.spec.ts) 用受控请求顺序验证：旧历史请求失败不阻塞新游标；返回 Live 刷新期间控制禁用；全局回放和原生 session 更换能解除旧分页；回退时隐藏较晚对话和 system prompt；新候选计数不混入历史；同批重复提交只发送一次；Reviewer 新轮次尚无会话时不显示上一轮正文；旧快照响应不能覆盖 stop 通知。测试还检查实际连接标签与历史隔离、历史状态停用实时动画、图表选择在回放前后保留，以及向前加载同一产物时保留已验证内容。unknown run 日志允许尽力读取且不再轮询（包括研究重新运行后遗留的 unknown），早期历史不读取后来的日志。浏览器状态的范围与保留规则见 [UI 文档](UI.md#dashboard-浏览器状态边界)。
 
 [助手策略测试](../../tests/delegation/subagents-policy.test.ts) 另行验证必需扩展初始化失败时，原生助手不会发出模型请求；外部 CLI/job 的准入继续遵循上游默认策略。
 
@@ -108,8 +108,10 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 `pnpm dev:fixtures` 的 Population 中，第一个 Worker 包含三个 runs：一次失败、两次成功，后两次被 selected_runs 采用；每个 run 都有独立日志文件，历史中只读取已结束运行的日志。另有正在运行且尚无结束时间的 run，便于检查 Runs 和 Result 耗时展示。
 
-历史累计用量的回归测试见 [research-usage.test.ts](../../tests/server/research-usage.test.ts) 和 [usage-api.test.ts](../../tests/server/usage-api.test.ts)：覆盖跨 refresh、继承副本、摘要与 subagent 去重，以及后续记录不混入较早历史。强杀时长估算见 [interruption-recovery.test.ts](../../tests/supervisor/interruption-recovery.test.ts) 和 [research-timing.test.ts](../../tests/store/research-timing.test.ts)：覆盖完整原生记录、半行、缺失文件、恢复期间的取消输出、重复核对与重启隔离。
+历史累计用量的回归测试见 [research-usage.test.ts](../../tests/server/research-usage.test.ts) 和 [usage-api.test.ts](../../tests/server/usage-api.test.ts)：覆盖跨 refresh、继承副本、摘要与 subagent 去重，以及后续记录不混入较早历史；主角色消息与 event 同毫秒、时钟回退、会话替换和未发布诊断与固定历史隔离也有覆盖。强杀时长估算见 [interruption-recovery.test.ts](../../tests/supervisor/interruption-recovery.test.ts) 和 [research-timing.test.ts](../../tests/store/research-timing.test.ts)：覆盖完整原生记录、半行、缺失文件、恢复期间的取消输出、重复核对与重启隔离。
 
 结果聚合回归覆盖数值均值（含整数均值为小数）、可选或可空数值声明的拒绝、数值测量缺失的拒绝、单 run 非数值列表、嵌套对象与数组原样保留、可选非数值缺失的 null 占位、prepare spec 示例验证，以及无需 Worker 构造 result.json 的完成提交。失败测试覆盖输出提交、分支和暂存区更新失败时终止 Worker，记录生成期间代码被修改再回退的拒绝，以及 Git 已提交但数据库事务回滚后不恢复完成。中断收尾不补记遗漏的输出提交。
 
 动态对象覆盖同一字段的不同内部结构、空对象以及必填字段缺失/null 的拒绝。真实研究集成测试由评测脚本写出 metrics.json，验证 baseline 的空对象、Worker 的非空对象经过 Schema 校验、SQLite 测量记录和程序生成的已提交 result.json 后仍完整保留。
+
+[session-log-cache.test.ts](../../tests/server/session-log-cache.test.ts) 检查正文与 Context 复用已验证投影、源文件变化后重新校验，以及新旧历史引用的隔离。[operation-queue.test.ts](../../tests/supervisor/operation-queue.test.ts) 检查实验入场 FIFO、待处理请求重试期间的会话发布，以及 Supervisor 退出后的迟到响应。

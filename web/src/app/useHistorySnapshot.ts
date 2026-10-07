@@ -1,0 +1,102 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Snapshot } from "@evo/protocol";
+import { api } from "@/lib/api";
+import { hasSnapshot } from "@/lib/model";
+
+/** Load one history request at a time, coalescing scrubs to the newest cursor.
+ * The connection owns the displayed snapshot; this hook only returns verified
+ * historical frames and never reads or updates its live counterpart.
+ */
+export function useHistorySnapshot(researchId: string | null) {
+  const [cursor, setCursor] = useState<number | null>(null);
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+  const state = useRef<{
+    wanted: number | null;
+    loaded: number | null;
+    request: AbortController | null;
+  }>({ wanted: null, loaded: null, request: null });
+
+  useEffect(() => {
+    const current = state.current;
+    if (cursor === null || current.request) return;
+    const controller = new AbortController();
+    current.request = controller;
+    void (async () => {
+      try {
+        while (current.wanted !== null && current.wanted !== current.loaded) {
+          const target = current.wanted;
+          let next: Snapshot;
+          try {
+            next = await api<Snapshot>("/api/snapshot?as_of=" + target, {
+              signal: controller.signal,
+            });
+          } catch (failure) {
+            if (controller.signal.aborted) return;
+            // A failed, superseded frame must not strand the newer cursor.
+            if (current.wanted !== target) continue;
+            throw failure;
+          }
+          if (!hasSnapshot(next)) throw new Error("Invalid history snapshot");
+          if (
+            next.as_of_seq !== target ||
+            next.research.research_id !== researchId
+          )
+            throw new Error(
+              "History snapshot does not match the requested research and event.",
+            );
+          if (controller.signal.aborted) return;
+          current.loaded = target;
+          setSnapshot(next);
+        }
+        setError(null);
+        setLoading(false);
+      } catch (failure) {
+        if (!controller.signal.aborted) {
+          setError(
+            failure instanceof Error ? failure : new Error(String(failure)),
+          );
+          setLoading(false);
+        }
+      } finally {
+        if (current.request === controller) current.request = null;
+      }
+    })();
+  }, [cursor, researchId]);
+
+  useEffect(() => {
+    const current = state.current;
+    return () => current.request?.abort();
+  }, []);
+
+  const seek = useCallback((target: number) => {
+    const current = state.current;
+    if (current.wanted === target) return;
+    current.wanted = target;
+    setLoading(true);
+    setCursor(target);
+  }, []);
+
+  const reset = useCallback(() => {
+    const current = state.current;
+    current.wanted = null;
+    current.loaded = null;
+    current.request?.abort();
+    current.request = null;
+    setCursor(null);
+    setSnapshot(null);
+    setError(null);
+    setLoading(false);
+  }, []);
+
+  return {
+    cursor,
+    snapshot,
+    loading,
+    error,
+    seek,
+    reset,
+    clearError: () => setError(null),
+  };
+}

@@ -76,7 +76,7 @@ function RunCard({
             refresh={
               !historical &&
               !stopped &&
-              ["starting", "running", "unknown"].includes(run.status)
+              ["starting", "running"].includes(run.status)
             }
             evaluationId={run.evaluation_id}
           />

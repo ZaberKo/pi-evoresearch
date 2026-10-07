@@ -72,3 +72,154 @@ it("restores total tokens across Researcher refresh sessions without counting ex
   });
   expect((await read()).usage.total_tokens).toBe(75);
 });
+
+it("uses event identity rather than clock time across session updates and replacements", async () => {
+  const f = await fixture();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const now = Date.now();
+  vi.setSystemTime(now);
+  const create = () => {
+    const session = SessionManager.create(f.root, join(f.root, "sessions"));
+    session.appendCustomEntry(usageScopeType, {
+      session_id: session.getSessionId(),
+    });
+    return session;
+  };
+  const reply = (session: SessionManager) =>
+    session.appendMessage({
+      ...fauxAssistantMessage("Reply"),
+      usage: {
+        input: 10,
+        output: 5,
+        cacheRead: 20,
+        cacheWrite: 0,
+        totalTokens: 35,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+    });
+  const publish = (session: SessionManager) =>
+    f.store.mutate(f.service.researchId, "session_updated", (m) => {
+      m.research.researcher_session = reference(session);
+    }).seq;
+  const read = async (seq: number) =>
+    (
+      await (
+        await fetch(f.server.address + "/api/snapshot?as_of=" + seq, {
+          headers: f.headers,
+        })
+      ).json()
+    ).usage;
+  const first = create();
+  reply(first);
+  const initial = publish(first);
+  expect(await read(initial)).toMatchObject({
+    total_tokens: 35,
+    incomplete: false,
+  });
+  reply(first);
+  const updated = publish(first);
+  const next = create();
+  reply(next);
+  const replaced = publish(next);
+  // Appends after a role session has been superseded cannot change its published
+  // historical subtotal, even with the same or an earlier timestamp.
+  vi.setSystemTime(now - 1000);
+  reply(first);
+  reply(next);
+  expect(await read(initial)).toMatchObject({
+    total_tokens: 35,
+    incomplete: false,
+  });
+  expect(await read(updated)).toMatchObject({
+    total_tokens: 70,
+    incomplete: false,
+  });
+  expect(await read(replaced)).toMatchObject({
+    total_tokens: 105,
+    incomplete: false,
+  });
+  expect(await read(1)).toMatchObject({ total_tokens: 0, incomplete: false });
+});
+
+it("keeps unpublished diagnostic attempts in Live without changing fixed historical usage", async () => {
+  const f = await fixture();
+  const manager = SessionManager.create(f.root, join(f.root, "sessions"));
+  manager.appendCustomEntry(usageScopeType, {
+    session_id: manager.getSessionId(),
+  });
+  manager.appendMessage({
+    ...fauxAssistantMessage("Initialization failed"),
+    usage: {
+      input: 10,
+      output: 5,
+      cacheRead: 20,
+      cacheWrite: 0,
+      totalTokens: 35,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+  });
+  const seq = f.store.mutate(f.service.researchId, "session_updated", (m) => {
+    f.store.registerSessionFile(f.service.researchId, reference(manager));
+    m.research.researcher_status = "failed";
+  }).seq;
+  const historical = f.store.researchSessionReferences(
+    f.service.researchId,
+    seq,
+  );
+  expect(historical).toEqual([]);
+  const response = await fetch(
+    f.server.address + "/api/snapshot?as_of=" + seq,
+    {
+      headers: f.headers,
+    },
+  );
+  expect((await response.json()).usage).toMatchObject({
+    total_tokens: 0,
+    incomplete: false,
+  });
+  // Before and after later diagnostics, earlier fixed history keeps its scope.
+  const earlier = await fetch(f.server.address + "/api/snapshot?as_of=1", {
+    headers: f.headers,
+  });
+  expect((await earlier.json()).usage).toMatchObject({
+    total_tokens: 0,
+    incomplete: false,
+  });
+  const live = await fetch(f.server.address + "/api/snapshot", {
+    headers: f.headers,
+  });
+  expect((await live.json()).usage.total_tokens).toBe(35);
+});
+
+it("does not cache reference changes from rolled-back mutation batches", async () => {
+  const f = await fixture();
+  const manager = SessionManager.create(f.root, join(f.root, "sessions"));
+  manager.appendCustomEntry(usageScopeType, {
+    session_id: manager.getSessionId(),
+  });
+  manager.appendMessage(fauxAssistantMessage("Reply"));
+  expect(f.store.researchSessionReferences(f.service.researchId, 1)).toEqual(
+    [],
+  );
+  expect(() =>
+    f.store.batch((mutate) => {
+      const { seq } = mutate(f.service.researchId, "session_updated", (m) => {
+        m.research.researcher_session = reference(manager);
+      });
+      expect(
+        f.store.researchSessionReferences(f.service.researchId, seq),
+      ).toHaveLength(1);
+      throw new Error("rollback");
+    }),
+  ).toThrow("rollback");
+  const { seq } = f.store.mutate(
+    f.service.researchId,
+    "research_paused",
+    (m) => {
+      m.research.status = "paused";
+    },
+  );
+  expect(f.store.researchSessionReferences(f.service.researchId, seq)).toEqual(
+    [],
+  );
+});

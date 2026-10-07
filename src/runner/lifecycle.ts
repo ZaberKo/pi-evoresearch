@@ -40,7 +40,8 @@ export async function durableSessionReference(
   const ref = reference(manager);
   let file;
   try {
-    file = await open(ref.file_path, "r");
+    // Windows FlushFileBuffers requires write access, even without writes.
+    file = await open(ref.file_path, "r+");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;

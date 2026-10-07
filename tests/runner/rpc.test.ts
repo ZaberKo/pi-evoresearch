@@ -263,7 +263,7 @@ it("forwards a Supervisor dispatch error code through its mailbox pump", async (
     {},
     "request",
   );
-  (supervisor as unknown as { pump(): void }).pump();
+  (supervisor as unknown as { operations: { pump(): void } }).operations.pump();
   await expect(result).rejects.toMatchObject({
     message: "没有可用名额",
     code: "capacity_full",

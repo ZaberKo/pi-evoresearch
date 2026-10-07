@@ -22,14 +22,15 @@ Read the request, the repository and the domain entry if one was provided. Estab
 
 ### 2. Create the baseline branch
 
-Identify the project branch and commit to use as the preparation starting point. Before creating the new branch, check for existing `evo-baseline-*` or `evo-<worker-id>` branches and a `.evoresearch/` directory. If present, handle the previous research first:
+Identify the project branch and commit to use as the preparation starting point. Before creating the new branch, check for existing `evo-baseline-*` or `evo-<worker-id>` branches, archived run references under `refs/evoresearch/runs/`, and a `.evoresearch/` directory. If present, handle the previous research first:
 
-- List the baseline branches, up to a few worker branches with a total count, and whether `.evoresearch/` is present.
+- List the baseline branches, up to a few worker branches with a total count, archived research IDs, and whether `.evoresearch/` is present. Use `git for-each-ref --format='%(refname)' refs/evoresearch/runs/` to find archived runs, including those whose branches or database have already been removed.
 - Ask whether to delete them and prune the repository's unreachable history and unused LFS data; this pruning also removes recovery data unrelated to research.
 - On confirmation, clean in this order:
   1. Switch to the project branch being prepared, remove the old research worktrees, then delete the confirmed research branches. Unmerged research branches may require `git branch -D` after deletion is authorized.
-  2. Prune unreachable objects and unused LFS data (`git reflog expire --expire=now --all && git gc --prune=now`, `git lfs prune`). Objects still referenced by retained branches or tags remain.
-  3. Delete `.evoresearch/`.
+  2. Delete the archived run references belonging to the confirmed old research IDs with `git update-ref -d <ref>`. These references preserve experiment outputs after a Worker resets; leaving them keeps that history reachable even after its branches are deleted. Retain references for any research the user is keeping.
+  3. Prune unreachable objects and unused LFS data (`git reflog expire --expire=now --all && git gc --prune=now`, `git lfs prune`). Objects still referenced by retained branches, tags or archived runs remain.
+  4. Delete `.evoresearch/` if its contents were included in the confirmed cleanup.
 
 If the user declines, stop and do not proceed with preparation.
 

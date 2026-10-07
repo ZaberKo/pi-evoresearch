@@ -1,5 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, appendFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  appendFileSync,
+  writeFileSync,
+  statSync,
+  utimesSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -12,6 +20,7 @@ import {
   usageFromRecords,
 } from "../../src/pi/usage.js";
 import { ResearchUsageReader } from "../../src/server/research-usage.js";
+import { reference } from "../../src/pi/session-records.js";
 
 const directories: string[] = [];
 function manager() {
@@ -159,18 +168,20 @@ it.each(["{damaged}\n", '{"type":"usage"'])(
   },
 );
 
-it("bounds refresh, fork, helper and summary usage by native record time without leaking future usage", async () => {
+it("bounds primary sessions by published refs and helpers by event time", async () => {
   const start = Date.now();
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(start);
   const parent = manager();
   reply(parent);
+  const initial = reference(parent);
   vi.setSystemTime(start + 1000);
   const helper = manager();
   reply(helper, usage(1, 2, 0, 0));
   parent.appendCustomEntry(helperSessionType, {
     file_path: helper.getSessionFile(),
   });
+  const withHelper = reference(parent);
   vi.setSystemTime(start + 2000);
   parent.appendUsage("summary", "faux", "test", usage(2, 3, 0, 0));
   parent.appendCompaction(
@@ -194,6 +205,7 @@ it("bounds refresh, fork, helper and summary usage by native record time without
     timestamp: Date.now(),
     usage: usage(1, 2, 0, 0),
   });
+  const withSummary = reference(parent);
   vi.setSystemTime(start + 3000);
   const child = SessionManager.open(parent.getSessionFile()!);
   child.createBranchedSession(child.getLeafId()!);
@@ -203,17 +215,83 @@ it("bounds refresh, fork, helper and summary usage by native record time without
   const reader = new ResearchUsageReader();
   const paths = [parent.getSessionFile()!, child.getSessionFile()!];
   expect((await reader.read(paths)).total_tokens).toBe(78);
-  expect(await reader.read(paths, [], start - 1)).toMatchObject({
+  expect(await reader.readHistory([], start - 1)).toMatchObject({
     total_tokens: 0,
     incomplete: false,
   });
-  expect((await reader.read(paths, [], start)).total_tokens).toBe(37);
-  expect((await reader.read(paths, [], start + 1000)).total_tokens).toBe(40);
-  expect((await reader.read(paths, [], start + 2000)).total_tokens).toBe(52);
+  expect((await reader.readHistory([initial], start)).total_tokens).toBe(37);
   expect(
-    (await new ResearchUsageReader().read(paths, [], start + 2000))
+    (await reader.readHistory([withHelper], start + 1000)).total_tokens,
+  ).toBe(40);
+  expect(
+    (await reader.readHistory([withSummary], start + 2000)).total_tokens,
+  ).toBe(52);
+  expect(
+    (await new ResearchUsageReader().readHistory([withSummary], start + 2000))
       .total_tokens,
   ).toBe(52);
+});
+
+it("keeps same-millisecond and backdated future records outside a published usage prefix", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const now = Date.now();
+  vi.setSystemTime(now);
+  const session = manager();
+  reply(session);
+  const ref = reference(session);
+  const reader = new ResearchUsageReader();
+  expect(await reader.readHistory([ref], now)).toMatchObject({
+    total_tokens: 37,
+    incomplete: false,
+  });
+  reply(session, usage(100, 100, 0, 0));
+  vi.setSystemTime(now - 1000);
+  session.appendUsage("summary", "faux", "test", usage(10, 10, 0, 0));
+  expect((await reader.read([ref.file_path])).total_tokens).toBe(257);
+  expect(await reader.readHistory([ref], now)).toMatchObject({
+    total_tokens: 37,
+    incomplete: false,
+  });
+  // An event's published prefix remains authoritative if its clock is earlier
+  // than the native entry clock, too.
+  expect((await reader.readHistory([ref], now - 10000)).total_tokens).toBe(37);
+  appendFileSync(ref.file_path, '{"type":"usage"');
+  expect(await reader.readHistory([ref], now)).toMatchObject({
+    total_tokens: 37,
+    incomplete: false,
+  });
+});
+
+it("marks a missing published usage prefix incomplete without substituting newer records", async () => {
+  const session = manager();
+  reply(session);
+  const ref = { ...reference(session), last_entry_id: "missing" };
+  expect(
+    await new ResearchUsageReader().readHistory([ref], Date.now()),
+  ).toMatchObject({
+    total_tokens: 0,
+    incomplete: true,
+  });
+});
+
+it("invalidates a cached published prefix after a same-size edit with restored mtime", async () => {
+  const session = manager();
+  reply(session);
+  const ref = reference(session);
+  // Keep mtime exactly representable so restoring it cannot itself invalidate
+  // the old mtime-only cache; the in-place edit must be detected through ctime.
+  utimesSync(ref.file_path, 1700000000, 1700000000);
+  const reader = new ResearchUsageReader();
+  expect((await reader.readHistory([ref], Date.now())).total_tokens).toBe(37);
+  const before = statSync(ref.file_path);
+  const source = readFileSync(ref.file_path, "utf8");
+  writeFileSync(ref.file_path, source.replace("Reply", "Other"));
+  utimesSync(ref.file_path, before.atime, before.mtime);
+  expect(statSync(ref.file_path).mtimeMs).toBe(before.mtimeMs);
+  expect(await reader.readHistory([ref], Date.now())).toMatchObject({
+    total_tokens: 0,
+    incomplete: true,
+  });
 });
 
 it("extracts accounting records without replacing native message bodies or summaries", () => {

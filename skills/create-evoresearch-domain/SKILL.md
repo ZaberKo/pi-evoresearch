@@ -7,7 +7,7 @@ description: Interview the user to define or update an EvoResearch domain for a 
 
 An EvoResearch domain captures reusable methods and tools for a class of research tasks. Turn domain expertise and user requirements into a directory that `prepare-evoresearch` can apply to different repositories. Preparing a particular project and generating its research task and baseline belong to that separate skill.
 
-Research itself is run by pi-evoresearch Agents: a Researcher proposes changes, each Worker implements one proposal in its own Git worktree and runs the project's evaluation command, and a Reviewer checks implementations. They see only the prepared repository (`research.md`, its spec and committed code), never this directory. A domain therefore serves two purposes:
+Research itself is run by pi-evoresearch Agents: a Researcher proposes changes, each Worker implements one proposal in its own Git worktree and runs the project's evaluation command, and a Reviewer checks implementations. They work from the prepared repository (`research.md`, its spec and committed code), together with external inputs and environment documented in the task; they do not load this domain directory. A domain therefore serves two purposes:
 
 - guide preparation: how to turn a project of this class into an evaluation interface, what to verify, which helpers to copy in;
 - shape the research task: objectives, modification scope and proposal strategy that preparation writes into `research.md`, where the Researcher reads them.
