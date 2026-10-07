@@ -1,6 +1,6 @@
 # Pi 研究开发镜像
 
-基于 `debian:13-slim`，预装 Pi、[pi-subagents](https://github.com/nicobailon/pi-subagents)、[pi-web-access](https://github.com/nicobailon/pi-web-access)、pi-powerline-footer，以及从当前工作区构建的 pi-evoresearch（runtime、dashboard、扩展和 skills）。默认以非 root 用户 `pi` 在 `/workspace` 打开交互式 Bash。
+基于 `debian:13-slim`，预装 Pi、[pi-subagents](https://github.com/nicobailon/pi-subagents)、[pi-web-access](https://github.com/nicobailon/pi-web-access)、pi-powerline-footer，以及从当前工作区构建的 pi-evoresearch（runtime、dashboard、扩展和 skills）。默认以非 root 用户 `pi` 在 `/workspace` 打开交互式 Bash，支持免密码 `sudo`。
 
 开发环境包括 Node.js LTS/fnm、pnpm、Python/uv、Rust/rustup、GCC/G++、Clang/LLVM、CMake、Ninja、GDB、pkg-config，以及 Git、Git LFS、SSH 客户端、curl、jq、ripgrep。工具路径由官方安装器生成的 Bash 配置加载。Node.js 使用 LTS，pnpm、Pi 和外部插件不固定版本；本项目的依赖遵循 `package.json` 和 `pnpm-lock.yaml`。
 

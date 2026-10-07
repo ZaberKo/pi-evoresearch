@@ -9,6 +9,8 @@ RUN apt-get update \
         bash \
         build-essential \
         ca-certificates \
+        tmux \
+        neovim \
         clang \
         cmake \
         curl \
@@ -24,6 +26,7 @@ RUN apt-get update \
         pkg-config \
         procps \
         ripgrep \
+        sudo \
         unzip \
         xz-utils \
     && rm -rf /var/lib/apt/lists/*
@@ -32,6 +35,9 @@ ARG USER_UID=1000
 ARG USER_GID=1000
 RUN groupadd --gid "${USER_GID}" pi \
     && useradd --uid "${USER_UID}" --gid pi --create-home --shell /bin/bash pi \
+    && printf '%s\n' 'pi ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/pi \
+    && chmod 0440 /etc/sudoers.d/pi \
+    && visudo -cf /etc/sudoers.d/pi \
     && mkdir /workspace \
     && chown pi:pi /workspace
 
