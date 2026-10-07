@@ -1,16 +1,11 @@
-import {
-  assertReviewerInputFits,
-  summarizeWithinWindow,
-  summaryInput,
-  textTokens,
-} from "./context-budget.js";
+import { assertReviewerInputFits, textTokens } from "./context-budget.js";
+import { prepareSessionSummary } from "./summary.js";
 import {
   hasUsageScope,
   usageScopeType,
   helperSessionType,
   researchToolUsage,
 } from "./usage.js";
-import { DEFAULT_CONFIG } from "../config/index.js";
 import {
   captureRuntimeScope,
   currentRuntimeBinding,
@@ -45,7 +40,7 @@ import {
   type ExtensionFactory,
   type AgentSession,
 } from "@earendil-works/pi-coding-agent";
-import { retryAssistantCall, type Provider } from "@earendil-works/pi-ai";
+import type { Provider } from "@earendil-works/pi-ai";
 import type {
   FrameworkConfig,
   Role,
@@ -183,83 +178,24 @@ export async function createResearchSession(
         ...options.modelDefaults,
         ...options.config.roles[options.role],
       };
-      let summaryThinking = (roleConfig.thinkingLevel ??
-        persistedSettings.getDefaultThinkingLevel()) as
-        AgentSession["thinkingLevel"] | undefined;
       const modelSpec = roleConfig.model;
       if (modelSpec && !/^[^/]+\/.+$/.test(modelSpec))
         throw new Error(
           "Role model must use provider/model syntax: " + modelSpec,
         );
-      let model: ReturnType<ModelRuntime["getModel"]>;
-      let summaryTokens = 0;
-      let keepRecentTokens = 0;
-      let maxContextTokens: number | undefined;
-      const summarizeOnce: Summarize =
-        options.summarize ??
-        (async (request) => {
-          updateBudgets();
-          const signal =
-            request.signal && options.signal
-              ? AbortSignal.any([request.signal, options.signal])
-              : (request.signal ?? options.signal);
-          const result = await retryAssistantCall(
-            async () => {
-              signal?.throwIfAborted();
-              const attempt = await runtime.completeSimple(
-                model!,
-                {
-                  systemPrompt: request.instructions,
-                  messages: [
-                    {
-                      role: "user",
-                      content: summaryInput(request),
-                      timestamp: Date.now(),
-                    },
-                  ],
-                },
-                {
-                  maxTokens: Math.min(request.maxTokens, summaryTokens),
-                  reasoning:
-                    summaryThinking === "off" ? undefined : summaryThinking,
-                  signal,
-                },
-              );
-              // Every returned attempt can be billed, including failures. Record
-              // it once here; retry cancellation does not add synthetic usage.
-              manager.appendUsage(
-                "research_summary",
-                attempt.provider,
-                attempt.model,
-                attempt.usage,
-              );
-              return attempt;
-            },
-            settings.getRetrySettings(),
-            signal,
-          );
-          if (result.stopReason === "error")
-            throw new Error(result.errorMessage ?? "Summary request failed.");
-          if (result.stopReason === "aborted" && result.errorMessage)
-            throw new Error(result.errorMessage, {
-              cause: signal?.aborted ? signal.reason : undefined,
-            });
-          signal?.throwIfAborted();
-          if (result.stopReason === "aborted")
-            throw new Error("Summary request cancelled.");
-          return result.content
-            .filter((c) => c.type === "text")
-            .map((c) => c.text)
-            .join("\n");
+      const prepareSummary = (signal?: AbortSignal) =>
+        prepareSessionSummary({
+          session: initialized!.session,
+          runtime,
+          manager,
+          role: options.role,
+          config: options.config,
+          summarize: options.summarize,
+          signal:
+            signal && options.signal
+              ? AbortSignal.any([signal, options.signal])
+              : (signal ?? options.signal),
         });
-      const summarize: Summarize = (request) => {
-        updateBudgets();
-        return summarizeWithinWindow(
-          { ...request, maxTokens: Math.min(request.maxTokens, summaryTokens) },
-          summarizeOnce,
-          model!.contextWindow,
-        );
-      };
       const factories = [
         researchToolUsage,
         activityExtension(activity),
@@ -268,14 +204,7 @@ export async function createResearchSession(
       if (options.role === "researcher")
         factories.push(
           researcherCompaction({
-            summarize,
-            get summaryTokens() {
-              updateBudgets();
-              return summaryTokens;
-            },
-            get maxContextTokens() {
-              return maxContextTokens;
-            },
+            prepareSummary,
             facts: options.factsPrompt,
           }),
         );
@@ -325,28 +254,6 @@ export async function createResearchSession(
       const settings = memorySettings.manager;
       if (roleConfig.compaction !== undefined)
         await memorySettings.setCompaction(roleConfig.compaction);
-      // Native extensions may select a model within this session. Summary requests
-      // use that live selection, without re-reading the host or frozen role config.
-      const updateBudgets = () => {
-        if (initialized?.session.model) {
-          model = initialized.session.model;
-          summaryThinking = initialized.session.thinkingLevel;
-        }
-        const compaction = settings.getCompactionSettings(model!);
-        // Match Pi's ordinary history-summary output budget. Worker inheritance
-        // is the one independent budget; subsequent Worker compact is native Pi.
-        const requested =
-          options.role === "worker"
-            ? (options.config.roles.worker.inheritance_summary_tokens ??
-              DEFAULT_CONFIG.roles.worker.inheritance_summary_tokens!)
-            : Math.floor(compaction.reserveTokens * 0.8);
-        summaryTokens = Math.min(
-          requested,
-          model!.maxTokens > 0 ? model!.maxTokens : Infinity,
-        );
-        keepRecentTokens = compaction.keepRecentTokens;
-        maxContextTokens = model!.contextWindow - compaction.reserveTokens;
-      };
       const thinkingLevel = roleConfig.thinkingLevel;
       if (
         thinkingLevel &&
@@ -366,34 +273,37 @@ export async function createResearchSession(
         customTools: options.customTools,
       });
       initialized = result;
-      model = result.session.model;
-      if (!model) {
+      if (!result.session.model) {
         throw new Error(
           result.modelFallbackMessage ??
             "No available Pi model. Configure Pi credentials and select a Pi model.",
         );
       }
-      summaryThinking = result.session.thinkingLevel;
-      updateBudgets();
       let initialPrompt = options.initialPrompt;
-      if (inherited)
-        await initializeWorkerContext({
-          manager,
-          summarize,
-          summaryTokens,
-          facts: options.factsPrompt,
-        });
-      else if (options.role === "researcher" && options.refreshSource)
-        await initializeRefreshedContext({
-          manager,
-          source: options.refreshSource,
-          cwd: options.cwd,
-          summarize,
-          summaryTokens,
-          facts: options.factsPrompt,
-          allowInterruptedSource: options.allowInterruptedSource,
-          notice: options.reloadNotice,
-        });
+      if (
+        inherited ||
+        (options.role === "researcher" && options.refreshSource)
+      ) {
+        const summary = await prepareSummary();
+        if (inherited)
+          await initializeWorkerContext({
+            manager,
+            summarize: summary.summarize,
+            summaryTokens: summary.summaryTokens,
+            facts: options.factsPrompt,
+          });
+        else
+          await initializeRefreshedContext({
+            manager,
+            source: options.refreshSource!,
+            cwd: options.cwd,
+            summarize: summary.summarize,
+            summaryTokens: summary.summaryTokens,
+            facts: options.factsPrompt,
+            allowInterruptedSource: options.allowInterruptedSource,
+            notice: options.reloadNotice,
+          });
+      }
       if (!options.sessionRef && !options.refreshSource && options.reloadNotice)
         initialPrompt += `\n\n<reload_notice>\n${xmlText(options.reloadNotice)}\n</reload_notice>`;
       // Let native Pi handle context pressure when the session starts a turn.
@@ -406,41 +316,51 @@ export async function createResearchSession(
         !options.sessionRef &&
         options.researcherSessionSnapshot
       ) {
-        updateBudgets();
+        const selected = result.session.model!;
+        // A virtual router can select different models for summaries and turns.
+        // Only native Pi can resolve the eventual intact request; do not reject it
+        // using the direct-summary target's limits or route it a second time here.
         const inputTokens =
-          maxContextTokens! -
-          textTokens(result.session.systemPrompt) -
-          textTokens(
-            JSON.stringify(
-              result.session.agent.state.tools.map(
-                ({ name, description, parameters }) => ({
-                  name,
-                  description,
-                  parameters,
-                }),
-              ),
-            ),
-          );
+          selected.api === "pi-virtual"
+            ? undefined
+            : selected.contextWindow -
+              settings.getCompactionSettings(selected).reserveTokens -
+              textTokens(result.session.systemPrompt) -
+              textTokens(
+                JSON.stringify(
+                  result.session.agent.state.tools.map(
+                    ({ name, description, parameters }) => ({
+                      name,
+                      description,
+                      parameters,
+                    }),
+                  ),
+                ),
+              );
         // Check the intact task before spending tokens preparing any background.
-        assertReviewerInputFits({
-          background: { summary: "", recentConversation: "" },
-          task: initialPrompt,
-          inputTokens,
-        });
-        const background =
-          options.reviewerContext ??
-          (await prepareReviewerBackground({
+        if (inputTokens !== undefined)
+          assertReviewerInputFits({
+            background: { summary: "", recentConversation: "" },
+            task: initialPrompt,
+            inputTokens,
+          });
+        let background = options.reviewerContext;
+        if (!background) {
+          const summary = await prepareSummary();
+          background = await prepareReviewerBackground({
             source: options.researcherSessionSnapshot,
             cwd: options.cwd,
-            summarize,
-            summaryTokens,
-            keepRecentTokens,
-          }));
-        assertReviewerInputFits({
-          background,
-          task: initialPrompt,
-          inputTokens,
-        });
+            summarize: summary.summarize,
+            summaryTokens: summary.summaryTokens,
+            keepRecentTokens: summary.keepRecentTokens,
+          });
+        }
+        if (inputTokens !== undefined)
+          assertReviewerInputFits({
+            background,
+            task: initialPrompt,
+            inputTokens,
+          });
         initialPrompt = reviewerInitialMessage(background, initialPrompt);
         if (!options.reviewerContext) options.onReviewerContext?.(background);
       }

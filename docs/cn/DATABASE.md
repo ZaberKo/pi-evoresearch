@@ -239,7 +239,7 @@ Reviewer 异常退出时若意见已被接纳，通过 Store 读取 `receipts` �
 - UCAST 对 result JSON 执行筛选，嵌入 SQLite 查询后再排序/分页；不是把所有 Worker 正文读入 JavaScript 筛选。
 - `get_worker` 只查当前详情，并在数据库读事务结束后读取 Git HEAD；文件系统和数据库之间不构成一个联合历史快照。
 
-历史 snapshot 与已停止研究的当前 snapshot 清空 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史，研究停止后返回空队列。快照与 SSE 共用实时状态读取规则，后台仍存活的外部请求不因界面清空而提前释放。JSONL 的对话历史读取直接使用实体 SessionRef：`last_entry_id` 限定完整历史，`leaf_id` 与 `branch_hash` 定位并校验选中分支；不另外保存会话字节边界。`session_files` 仅索引曾经使用的会话文件，以便角色重载或重试后仍能汇总旧会话用量。历史主角色用量由已有 events 的 SessionRef 变更还原各会话在所选 seq 的最后记录边界，按原生记录 ID 累计；helper 用量按 event.created_at 尽力限定。不在 events 或 SQLite 中另存用量副本。没有已发布引用的初始化诊断尝试只在 Live 中累计，不改变固定历史。execution.log 不保留中间历史；已归档运行的日志从 output_commit 读取；未归档的中断运行尽力读取现存文件。events 只重建研究实体，不保证还原任意时刻所有文件和进程。
+历史 snapshot 与已停止研究的当前 snapshot 清空 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史，研究停止后返回空队列。快照与 SSE 共用实时状态读取规则，后台仍存活的外部请求不因界面清空而提前释放。JSONL 的对话历史读取直接使用实体 SessionRef：`last_entry_id` 限定完整历史，`leaf_id` 与 `branch_hash` 定位并校验选中分支；不另外保存会话字节边界。`session_files` 仅索引曾经使用的会话文件，以便角色重载或重试后仍能汇总旧会话用量。历史主角色用量由已有 events 的 SessionRef 变更还原各会话在所选 seq 的最后记录边界，按原生记录 ID 累计；helper 用量按 event.created_at 尽力限定。不在 events 或 SQLite 中另存用量副本。没有已发布引用的初始化诊断尝试只在 Live 中累计，不改变固定历史。execution.log 不保留中间历史；已归档运行的日志从 output_commit 读取；失败但未归档的运行在历史中显示日志未保存，不读取之后可能修改的磁盘文件。强杀收尾后 unknown 运行仍尽力读取现存文件。events 只重建研究实体，不保证还原任意时刻所有文件和进程。
 
 ## 请求重试与备份边界
 

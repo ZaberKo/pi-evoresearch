@@ -1,3 +1,4 @@
+import { patchWorker } from "../support/worker-state.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -51,7 +52,7 @@ async function fixture(role: "researcher" | "worker") {
     await writeFile(worker.assignment.file_path, worker.assignment.content);
     await git(worker.worktree_path, ["add", "evo-" + worker.worker_id]);
     await git(worker.worktree_path, ["commit", "--quiet", "-m", "assignment"]);
-    f.supervisor.service.updateWorker(worker.worker_id, { status: "running" });
+    patchWorker(f.supervisor.service, worker.worker_id, { status: "running" });
   }
   await f.internal.launch(
     role,

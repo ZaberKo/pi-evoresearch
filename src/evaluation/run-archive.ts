@@ -1,7 +1,14 @@
-import { lstat, mkdtemp, open, readdir, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { commitIdentity, git, head, readAt, safePath } from "../git.js";
+import {
+  commitIdentity,
+  git,
+  head,
+  readCommittedText,
+  safePath,
+} from "../git.js";
+import { lfsOid, localLfsTail } from "../git-lfs.js";
 import type { Evaluation, Worker } from "../protocol/index.js";
 import { executeCommand, spawnCommand } from "../resources/commands.js";
 import { fail } from "../util.js";
@@ -193,9 +200,7 @@ async function finishArchive(
       ":(literal)" + directory,
     ]))
   )
-    fail(
-      "Staged run files changed while saving outputs",
-    );
+    fail("Staged run files changed while saving outputs");
   const current = await head(cwd);
   if (current !== parent) fail("HEAD moved away from the run being saved");
   await git(cwd, ["update-ref", "refs/heads/" + branch, output, parent]);
@@ -229,19 +234,7 @@ export async function readRunFile(
   filename: string,
 ): Promise<string> {
   const path = archivedPath(worker, run, filename);
-  const text = await readAt(repo, run.output_commit!, path);
-  const oid = lfsOid(text);
-  if (!oid) return text;
-  const content = await localLfsTail(repo, oid, 32 * 1024 * 1024);
-  if (content.size > content.tail.length)
-    fail("Run output is too large to read as structured text");
-  return content.tail.toString("utf8");
-}
-
-function lfsOid(text: string): string | undefined {
-  return /^version https:\/\/git-lfs.github.com\/spec\/v1\r?\noid sha256:([a-f0-9]{64})\r?\nsize \d+\r?\n?$/.exec(
-    text,
-  )?.[1];
+  return readCommittedText(repo, run.output_commit!, path);
 }
 
 /** Read archived logs after a reset, without loading an unbounded log into memory. */
@@ -270,41 +263,6 @@ export async function readRunLog(
     );
   const content = await localLfsTail(repo, oid, limit);
   return tailText(content.tail, content.size, limit);
-}
-
-/** Read only locally archived objects; viewing a log must never download from a remote. */
-async function localLfsTail(
-  repo: string,
-  oid: string,
-  limit: number,
-): Promise<{ tail: Buffer; size: number }> {
-  const environment = await git(repo, ["lfs", "env"]);
-  const media = /^LocalMediaDir=(.*)$/m
-    .exec(environment)?.[1]
-    ?.replace(/\r$/, "");
-  if (!media) fail("Git LFS did not report its local object directory");
-  const file = await open(
-    join(media, oid.slice(0, 2), oid.slice(2, 4), oid),
-    "r",
-  );
-  try {
-    const size = (await file.stat()).size;
-    const tail = Buffer.alloc(Math.min(size, limit));
-    let offset = 0;
-    while (offset < tail.length) {
-      const { bytesRead } = await file.read(
-        tail,
-        offset,
-        tail.length - offset,
-        size - tail.length + offset,
-      );
-      if (!bytesRead) fail("Local archived log is incomplete");
-      offset += bytesRead;
-    }
-    return { tail, size };
-  } finally {
-    await file.close();
-  }
 }
 
 function tailText(buffer: Buffer, size: number, limit: number): string {

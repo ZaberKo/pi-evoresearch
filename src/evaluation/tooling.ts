@@ -1,5 +1,9 @@
 import { executeCommand } from "../resources/commands.js";
-import { git as runGit, readAt, researchStateIgnored } from "../git.js";
+import {
+  git as runGit,
+  readCommittedText,
+  researchStateIgnored,
+} from "../git.js";
 import { fail } from "../util.js";
 
 /** Tools the runtime and every Worker depend on, as reported by `check`. */
@@ -48,7 +52,7 @@ export async function checkTooling(
     const entry = await runGit(repo, ["ls-tree", commit, "--", ".gitignore"]);
     const mode = entry.split(" ")[0];
     if (mode === "100644" || mode === "100755")
-      gitignore = await readAt(repo, commit, ".gitignore");
+      gitignore = await readCommittedText(repo, commit, ".gitignore");
   } catch {
     // No .gitignore at the prepared commit; reported below.
   }

@@ -86,11 +86,11 @@ Pi 保留边界之后的近期原始对话及工具结果
 
 手动 `/compact`、自动阈值触发和溢出压缩都走 Researcher 的 `session_before_compact` 扩展。Pi 决定保留边界；程序总结待压缩消息及跨边界的 turn prefix，并把已有 summary 一起提供给模型。原始 JSONL 历史不删除。
 
-压缩后的容量检查计算新摘要与实际保留的对话。连续压缩时，旧 compaction 即使位于原始记录的保留范围内，其摘要也会被 Pi 替换，不再次计入保留对话，避免错误取消本可放入窗口的压缩。
+直接选择具体模型时，压缩后的容量检查计算新摘要与实际保留的对话。连续压缩时，旧 compaction 即使位于原始记录的保留范围内，其摘要也会被 Pi 替换，不再次计入保留对话，避免错误取消本可放入窗口的压缩。虚拟路由模式只按已解析的摘要模型限制摘要请求；压缩后对话的实际模型和容量由 Pi 在下一次原生请求中处理。
 
-三个角色的压缩参数均继承 Pi 用户/项目设置，再合并各自的 `roles.<role>.compaction` 覆盖；按模型配置遵循 Pi 原生优先级。Researcher 不再强制开启自动压缩或固定 70% 阈值。覆盖只存在于角色内存设置，不写回用户配置。Researcher compact/refresh 的摘要输出预算从该角色解析后的 `reserveTokens` 按 Pi 普通历史摘要规则（80%）计算，并受模型输出上限约束。
+三个角色的压缩参数均继承 Pi 用户/项目设置，再合并各自的 `roles.<role>.compaction` 覆盖；按模型配置遵循 Pi 原生优先级。Researcher 不再强制开启自动压缩或固定 70% 阈值。覆盖只存在于角色内存设置，不写回用户配置。Researcher compact/refresh 的摘要输出预算从该角色解析后的 `reserveTokens` 按 Pi 普通历史摘要规则（80%）计算，并受模型输出上限约束。虚拟模型通过 Pi 公开路由接口为本次摘要确定实际模型，同一次摘要的预算与全部分片使用该目标，不使用虚拟模型可能为零的窗口配置。
 
-TUI 和 Dashboard 的 Researcher 输入框输入 `/compact` 共用压缩入口：先等待会话空闲和辅助任务交付结束，再生成摘要，不用 compact 中断正在运行的工具。摘要为空、生成失败或附加内容与近期对话无法放入实际模型窗口时，本次定制压缩取消并记录诊断，不退回一个遗漏这些内容的通用摘要。
+TUI 和 Dashboard 的 Researcher 输入框输入 `/compact` 共用压缩入口：先等待会话空闲和辅助任务交付结束，再生成摘要，不用 compact 中断正在运行的工具。摘要为空或生成失败时，本次定制压缩取消并记录诊断；直接选择具体模型时，也检查附加内容与近期对话能否放入窗口。取消后不退回一个遗漏这些内容的通用摘要。
 
 ### refresh：保留历史，上下文只保留 summary
 
@@ -183,7 +183,7 @@ Worker 调用 `request_review()` 时创建或复用 Reviewer。新 Reviewer 通�
 
 Worker 结束或 Supervisor 关闭时释放缓存；进程重启后不恢复缓存，需要时从固定的 Researcher 快照重新生成，生成前仍验证来源文件。缓存可直接使用时不再次调用摘要模型，也不复制先前摘要的用量；不依赖 Reviewer 首次对话是否已落盘。
 
-发送前按 Pi 的 `model.contextWindow - compaction.reserveTokens` 检查完整首次输入，计入 system prompt、工具定义、XML 引用文本和 assignment。缓存命中也做同一检查；不额外预留固定 2,048 tokens、不设置 128-token 下限，也不把近期原文再摘要。超限时明确指出需要调整 `keepRecentTokens` / `reserveTokens`、assignment 或接收模型；不会静默截断近期对话和任务。容量使用 Pi 的 token 估算，不能保证覆盖 provider 的精确分词及插件在请求前追加的内容。
+直接选择具体模型时，发送前按 Pi 的 `model.contextWindow - compaction.reserveTokens` 检查完整首次输入，计入 system prompt、工具定义、XML 引用文本和 assignment。缓存命中也做同一检查；不额外预留固定 2,048 tokens、不设置 128-token 下限，也不把近期原文再摘要。超限时明确指出需要调整 `keepRecentTokens` / `reserveTokens`、assignment 或接收模型；不会静默截断近期对话和任务。容量使用 Pi 的 token 估算，不能保证覆盖 provider 的精确分词及插件在请求前追加的内容。虚拟路由可能为摘要和正式对话选择不同模型，因此不以摘要模型窗口预先拒绝 Reviewer 首轮输入；正式请求的模型选择和上下文限制由 Pi 在请求时处理。
 
 传已有 reviewer_id 时直接恢复它的原生审查会话，只追加 `<review_task>`，不重复背景，也不再次生成摘要。Reviewer 后续上下文过长时仍使用 Pi 普通 compact，压缩的是自身的审查对话。
 

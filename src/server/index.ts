@@ -25,6 +25,11 @@ import type { Store } from "../store/index.js";
 import type { ResearchService } from "../supervisor/service.js";
 import { Queries, publicWorker } from "../store/queries.js";
 import { fail, errorMessage, id } from "../util.js";
+const HTTP_ERROR_STATUS = new Map([
+  ["forbidden", 403],
+  ["not_found", 404],
+  ["bad_gateway", 502],
+]);
 async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
   let size = 0;
   const parts: Buffer[] = [];
@@ -111,7 +116,7 @@ export async function startServer(
         return;
       }
       const code = (error as { code?: string }).code;
-      json(res, code === "forbidden" ? 403 : code === "not_found" ? 404 : 400, {
+      json(res, HTTP_ERROR_STATUS.get(code ?? "") ?? 400, {
         error: errorMessage(error),
         code: code ?? "invalid_request",
       });

@@ -12,7 +12,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { git, head, createWorktree } from "../../src/git.js";
+import { git, head, createWorktree, readAt } from "../../src/git.js";
 import { checkTask, startResearch, statePath } from "../../src/client.js";
 import * as tooling from "../../src/evaluation/tooling.js";
 import { checkBaseline } from "../../src/evaluation/baseline.js";
@@ -156,6 +156,49 @@ it("checks committed Markdown, spec and plain baseline files at the final branch
     readFile(join(f.directory, "run-1", "execution.log")),
   ).rejects.toMatchObject({ code: "ENOENT" });
 });
+
+it.each(["metrics.json", "result.json", "*.json", "*.md", ".gitignore"])(
+  "validates baseline sources and measurements under the Git LFS rule %s",
+  async (pattern) => {
+    const f = await fixture();
+    await git(f.repo, ["lfs", "install", "--local"]);
+    await writeFile(
+      join(f.repo, ".gitattributes"),
+      pattern + " filter=lfs diff=lfs merge=lfs -text\n",
+    );
+    await git(f.repo, ["add", "--renormalize", "."]);
+    await f.commit();
+    const measurements = [1, 2].map(
+      (number) => f.branch + "/run-" + number + "/metrics.json",
+    );
+    const result = f.branch + "/result.json";
+    const paths =
+      pattern === "*.json"
+        ? ["research_spec.json", ...measurements, result]
+        : pattern === "*.md"
+          ? ["research.md"]
+          : pattern === ".gitignore"
+            ? [".gitignore"]
+            : pattern === "metrics.json"
+              ? measurements
+              : [result];
+    for (const path of paths)
+      expect(await readAt(f.repo, await head(f.repo), path)).toContain(
+        "version https://git-lfs.github.com/spec/v1",
+      );
+    const checked =
+      pattern === ".gitignore"
+        ? (await checkTask(f.taskPath)).baseline
+        : await checkBaseline(f.task);
+    expect(checked).toMatchObject({
+      result: {
+        primary: { loss: 3 },
+        auxiliary: { memory: 30, note: ["Observed", "Observed"] },
+        selected_runs: [1, 2],
+      },
+    });
+  },
+);
 
 it.each([{}, { packages: [{ source: subagentsPackagePath, extensions: [] }] }])(
   "check/start reject a missing or disabled required plugin (%j)",

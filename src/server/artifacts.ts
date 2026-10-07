@@ -2,7 +2,7 @@ import { open } from "node:fs/promises";
 import type { Store } from "../store/index.js";
 import { experimentRelativePath } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
-import { readAt } from "../git.js";
+import { readCommittedText } from "../git.js";
 import { fail } from "../util.js";
 import { readRunLog } from "../evaluation/run-archive.js";
 import { isResearchStopped } from "../domain/research.js";
@@ -54,7 +54,7 @@ export async function readArtifact(
       fail("This Worker has no submitted measured result", "not_found");
     if (!worker.report || !worker.final_commit)
       fail("No report at this point", "not_found");
-    text = await readAt(
+    text = await readCommittedText(
       researchTask(snapshot.research).repo,
       worker.final_commit,
       experimentRelativePath(worker) +
@@ -72,7 +72,10 @@ export async function readArtifact(
       fail("No matching execution for this Worker at this point", "not_found");
     if (
       options.seq !== undefined &&
-      !["succeeded", "failed"].includes(evaluation.status) &&
+      !(
+        ["succeeded", "failed"].includes(evaluation.status) &&
+        evaluation.output_commit
+      ) &&
       !(evaluation.status === "unknown" && isResearchStopped(snapshot.research))
     )
       fail(

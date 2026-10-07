@@ -95,6 +95,54 @@ test("returning to Live cancels a delayed history frame before another seek", as
   }
 });
 
+test("a superseded history response cannot jump past a backward seek", async ({
+  page,
+}) => {
+  const fixture = await connectionFixture();
+  const later = gate(),
+    earlier = gate();
+  let laterStarted = false,
+    earlierStarted = false;
+  try {
+    for (let number = 0; number < 5; number++)
+      fixture.service.message(
+        "Observation " + number,
+        "queue",
+        "backward-" + number,
+      );
+    await page.goto(fixture.url);
+    await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+    const history = timeline(page);
+    await history.slider.fill("2");
+    await history.loaded(2);
+    await page.route("**/api/snapshot?as_of=6", async (route) => {
+      const response = await route.fetch();
+      laterStarted = true;
+      await later.promise;
+      await route.fulfill({ response }).catch(() => {});
+    });
+    await page.route("**/api/snapshot?as_of=4", async (route) => {
+      earlierStarted = true;
+      await earlier.promise;
+      await route.fulfill({ response: await route.fetch() }).catch(() => {});
+    });
+    await history.slider.fill("6");
+    await expect.poll(() => laterStarted).toBe(true);
+    await history.slider.fill("4");
+    later.release();
+    await expect.poll(() => earlierStarted).toBe(true);
+    await expect(history.slider).toHaveValue("4");
+    await history.loaded(2);
+    earlier.release();
+    await history.loaded(4);
+  } finally {
+    later.release();
+    earlier.release();
+    await page.close();
+    await fixture.close();
+  }
+});
+
 test("Latest review does not show the previous round while the new session is pending", async ({
   page,
 }) => {
@@ -201,6 +249,46 @@ test("two submits before React renders still send only one command", async ({
     accepted.release();
     await page.close();
     await f.close();
+  }
+});
+
+test("pending human input stays literal while Worker notifications render Markdown", async ({
+  page,
+}) => {
+  const fixture = await connectionFixture();
+  const text =
+    "# Task\n\n**literal input**\n<assignment>\nKeep this text\n</assignment>";
+  try {
+    fixture.service.message(text, "queue", "literal-human");
+    fixture.store.mutate(fixture.research.research_id, "message_queued", (m) =>
+      fixture.store.saveMessage(m, {
+        message_id: "worker-notification",
+        research_id: fixture.research.research_id,
+        role: "researcher",
+        worker_id: null,
+        kind: "worker_report",
+        text: "**Worker notification**",
+        mode: "queue",
+        created_at: Date.now(),
+        acknowledged_at: null,
+      }),
+    );
+    await page.goto(fixture.url);
+    await page.locator('.react-flow__node[data-id="researcher"]').click();
+    const human = page
+      .locator(".pending-message")
+      .filter({ hasText: "Pending delivery · user" });
+    await expect(human.locator(".session-user-text")).toHaveText(text);
+    await expect(human.locator("h1, strong, assignment")).toHaveCount(0);
+    const notification = page
+      .locator(".pending-message")
+      .filter({ hasText: "Pending delivery · worker report" });
+    await expect(notification.locator("strong")).toHaveText(
+      "Worker notification",
+    );
+  } finally {
+    await page.close();
+    await fixture.close();
   }
 });
 

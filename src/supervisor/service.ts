@@ -550,29 +550,13 @@ export class ResearchService {
       );
     return {};
   }
-  updateWorker(
-    workerId: string,
-    patch: Partial<Worker>,
-    type = "worker_changed",
-  ) {
-    return this.store.mutate(this.researchId, type, (m) => {
+  markWorkerStarted(workerId: string) {
+    return this.store.mutate(this.researchId, "worker_started", (m) => {
       const worker = this.store.worker(this.researchId, workerId);
-      if (
-        (patch.worker_id !== undefined &&
-          patch.worker_id !== worker.worker_id) ||
-        (patch.research_id !== undefined &&
-          patch.research_id !== worker.research_id)
-      )
-        fail("Worker identity is immutable");
-      if (
-        TERMINAL_WORKERS.has(worker.status) &&
-        patch.status !== undefined &&
-        patch.status !== worker.status
-      )
-        fail("Terminal Worker cannot be reopened");
-      const updated = { ...worker, ...patch };
+      if (worker.status !== "queued")
+        fail("Only a queued Worker can be started");
+      const updated: Worker = { ...worker, status: "running" };
       this.store.saveWorker(m, updated);
-      this.lifecycle.settle(m);
       return updated;
     });
   }

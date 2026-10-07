@@ -47,6 +47,10 @@ export function useHistorySnapshot(researchId: string | null) {
               "History snapshot does not match the requested research and event.",
             );
           if (controller.signal.aborted) return;
+          // Forward playback may display an intermediate verified frame while
+          // coalescing to a newer cursor. A backward seek must never publish
+          // the superseded request's later state under that earlier cursor.
+          if (current.wanted !== null && target > current.wanted) continue;
           current.loaded = target;
           setSnapshot(next);
         }

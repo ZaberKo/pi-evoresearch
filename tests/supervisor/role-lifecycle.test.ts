@@ -1,3 +1,4 @@
+import { patchWorker } from "../support/worker-state.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
@@ -28,7 +29,7 @@ it.each([false, true])(
     });
     await f.internal.launch("researcher");
     if (started) {
-      f.supervisor.service.updateWorker(f.w.worker_id, { status: "running" });
+      patchWorker(f.supervisor.service, f.w.worker_id, { status: "running" });
       await f.internal.launch("worker", f.w.worker_id);
       f.supervisor.service.startReview(
         f.w.worker_id,
@@ -374,7 +375,7 @@ it("records a Worker crash once and aborts only its pending Reviewer", async () 
     },
   });
   await f.internal.launch("researcher");
-  f.supervisor.service.updateWorker(f.w.worker_id, { status: "running" });
+  patchWorker(f.supervisor.service, f.w.worker_id, { status: "running" });
   await f.internal.launch("worker", f.w.worker_id);
   f.supervisor.service.startReview(
     f.w.worker_id,

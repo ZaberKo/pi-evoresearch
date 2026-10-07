@@ -1,3 +1,4 @@
+import { patchWorker } from "../support/worker-state.js";
 import { expect, it, vi } from "vitest";
 import type { SessionRef } from "../../src/protocol/index.js";
 import { researchError } from "../../src/research-error.js";
@@ -12,7 +13,7 @@ type Fixture = Awaited<ReturnType<typeof supervisorFixture>>;
 
 async function fixture(activeWorker = false) {
   const f = await supervisorFixture();
-  f.supervisor.service.updateWorker(f.w.worker_id, {
+  patchWorker(f.supervisor.service, f.w.worker_id, {
     status: activeWorker ? "running" : "failed",
   });
   return f;

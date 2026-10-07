@@ -35,11 +35,8 @@ import {
   type Worker,
 } from "../protocol/index.js";
 import { LLMScheduler } from "../llm/index.js";
-import {
-  readRecordedSession,
-  assertClosedBranch,
-  completeLaunchSnapshot,
-} from "../pi/context.js";
+import { assertClosedBranch, completeLaunchSnapshot } from "../pi/context.js";
+import { readRecordedSessionAsync } from "../pi/session-records.js";
 import type { RunnerOptions } from "../runner/main.js";
 import { launchRoleProcess } from "../runner/process.js";
 import type { RemoteSession } from "../runner/process-session.js";
@@ -577,7 +574,7 @@ export class Supervisor {
       actor.role === "researcher"
         ? this.service.research().directory
         : this.store.worker(this.researchId, actor.worker_id!).worktree_path;
-    const { manager, header } = readRecordedSession(
+    const { manager, header } = await readRecordedSessionAsync(
       { ...session, file_path: file },
       cwd,
     );
@@ -1490,9 +1487,7 @@ export class Supervisor {
             "queued"
           )
             continue;
-          this.service.updateWorker(worker.worker_id, {
-            status: "running",
-          });
+          this.service.markWorkerStarted(worker.worker_id);
           await this.launch("worker", worker.worker_id);
         } catch (error) {
           if (!this.closing)
@@ -1582,6 +1577,11 @@ export class Supervisor {
       if (m.research.status === "stopped")
         m.research.status =
           m.research.pause_reason === null ? "running" : "paused";
+      if (
+        m.research.supervisor_instance_id === null &&
+        m.research.researcher_status === "stopped"
+      )
+        m.research.researcher_status = "starting";
       this.store.setMetadata(supervisorRunKey(this.researchId, instance), {
         started_at: new Date().toISOString(),
         ...(guardPid

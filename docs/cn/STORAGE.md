@@ -50,6 +50,8 @@ Worker 提交实现和 assignment；程序逐轮提交运行输出，complete_wo
 
 完成校验核对 assignment、report/result、选中运行的 metrics，以及它们与运行代码、输出提交的关系。每次实验结束且工作区检查通过后，自动保存本次 run 目录中的全部文件，记录 output_commit 并建立固定 Git 引用；当前分支中的 run 文件必须与归档一致。文件校验读取每个选中 run 真实 output_commit 中的 metrics.json，核对记录的测量值，并检查当前 HEAD 没有修改已保存输出；聚合函数只接收测量值，不读取文件。干净回退可以从工作区移除后续 run，归档文件仍可通过 output_commit 读取，因此最终交付不要求包含所有历史 runs。脚本执行或指标校验失败也保存输出，但不参与聚合。工作区检查失败时不自动提交，output_commit 为 null，文件留给 Worker 处理；手动提交不补登记，也不继承批准。自动保存失败记录 archive_error，运行标为 failed，并终止 Worker；不重试保存。准备检查和 Worker 完成检查使用 Git LFS 原生 `fsck --pointers --objects`，验证引用的指针和本地对象，不访问远程下载。
 
+已提交的任务文件和 .gitignore、baseline 的 metrics/result、Worker 已提交的 assignment/report/result，以及归档 run 文件共用本地文本读取规则：普通 Git 文件直接读取，LFS 指针解析为本地对象内容；查看不会触发远程下载。原始 Git blob 读取仍保留给指针及对象校验。框架生成的 result/report 只对这两个明确路径强制加入 Git，不受项目宽泛忽略规则影响，也不会顺带提交其他文件。
+
 Git worktree 共享对象库，但检出的文件仍各自占磁盘。ignored 数据、虚拟环境和未提交文件不会自动复制给子 Worker；setup 必须能在新 worktree 工作。worktree 也不隔离 GPU、端口或外部输出目录。
 
 ## 用户级文件
@@ -96,7 +98,7 @@ pi-subagents 的助手会话默认放在父 JSONL 旁边的同名目录内，由
 
 记录的位置或祖先缺失、entry ID 重复、父引用成环时拒绝读取该分支；不自动改写或修复 JSONL，也不切到文件最新对话。历史读取到保存的 `last_entry_id` 即停止，基础 system prompt 跟随 `leaf_id` 指定的分支。
 
-Pi compact 会追加摘要，旧历史仍在文件中。界面因此能分别展示完整历史和压缩后保留的上下文。历史查询使用实体快照中的原生记录 ID 限制可见范围，不保存会话字节偏移；报告按 `commit:path` 读取，避免用现在的文件内容冒充过去版本。
+Pi compact 会追加摘要，旧历史仍在文件中。界面因此能分别展示完整历史和压缩后保留的上下文。历史查询使用实体快照中的原生记录 ID 限制可见范围，不保存会话字节偏移；报告和已归档实验日志按 `commit:path` 读取，避免用现在的文件内容冒充过去版本。失败实验没有 output_commit 时，Live 可查看现存日志，历史视图明确显示日志未保存；强杀收尾后的 unknown 实验保留尽力读取现存日志的规则。
 
 `refresh_researcher({handoff})` 覆盖研究目录中的同一份 `researcher_handoff.md`。同一会话追加汇总 summary，summary 引用该文件而不加载全文；完整历史保留，模型上下文不保留旧对话原文。交接文件不另建每代副本。具体顺序见[上下文设计](CONTEXT.md)。
 
@@ -124,7 +126,7 @@ SQLite 当前记录与对应事件在同一事务提交。Git 提交、文件写
 
 Windows 先探测 PID 是否存在，明确已退出时不再启动 PowerShell 查询身份，避免历史角色较多时反复创建查询进程。存在的 PID 仍需比对启动身份，权限或身份无法确认时保持 `unknown`，不据此接管。
 
-Supervisor 启动时创建新的 `supervisor_instance_id` 并保存运行记录。 若启动握手失败，前台先确认所启动的子进程退出，再调用统一收尾入口；尚未取得实例的失败启动直接记录 stopped 和原始失败说明，不伪造 Supervisor 运行记录。并发启动已推进状态时，不以旧失败覆盖新状态。`/evoresearch stop` 请求后台取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态；它只停止已连接的研究，不关闭前台 Pi。完成后保留当前研究的只读查看，允许随后 start。若角色或托管进程未及时结束，stop 返回“仍在停止”的错误，Supervisor 继续收尾并保留项目占用，期间不能启动另一项研究。收尾写入失败明确报错，不宣称日志已完整保存。
+新研究及其 Researcher 在 Supervisor 取得所有权前均记录为 `stopped`。Supervisor 在取得所有权的同一事务中将新研究设为 `running`、Researcher 设为 `starting`，创建新的 `supervisor_instance_id` 并保存运行记录。若启动握手失败，前台先确认所启动的子进程退出，再调用统一收尾入口；尚未取得实例的失败启动保留 stopped 并记录原始失败说明，不伪造 Supervisor 运行记录。并发启动已推进状态时，不以旧失败覆盖新状态。`/evoresearch stop` 请求后台取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态；它只停止已连接的研究，不关闭前台 Pi。完成后保留当前研究的只读查看，允许随后 start。若角色或托管进程未及时结束，stop 返回“仍在停止”的错误，Supervisor 继续收尾并保留项目占用，期间不能启动另一项研究。收尾写入失败明确报错，不宣称日志已完整保存。
 
 数据库收尾集中在 `supervisor/recovery.ts`：正常 stop 先取消角色并等待退出、处理最终登记；强杀后则由 check、attach 或 start 调用同一个恢复入口，不重建退出协议。确认旧角色及守护进程退出后，在一个 SQLite 写事务中登记全部未完成任务的中断、取消未处理命令、清理已退出拥有者的 LLM 请求、关闭 runtime、撤销该研究的管理及角色 token、写入 stopped 状态与实例 exit。各实体仍有独立事件，但整次收尾一起提交；任何写入失败都会整体回滚，下一次核对重新执行业务收尾。恢复不检查 Git 输出引用，不补记未登记的 output_commit，也不修改分支、暂存区或推断测量成功。取证结果与进程清理回执先保存，供重试复用；它们不将任务提前标记为结束。进程探测与 ProcessGuard 清理回执在事务前处理，不在持锁期间等待进程。异步实验结束或进程核对返回后仍需检查当前实例，旧回调不能在封存或新实例接管后改变结果。
 

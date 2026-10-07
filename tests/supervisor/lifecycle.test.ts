@@ -1,3 +1,4 @@
+import { patchWorker } from "../support/worker-state.js";
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -550,7 +551,7 @@ it("retains a user stop after ordinary run cancellation", async () => {
 
 it("pauses after an unexpected Researcher exit without stopping its Supervisor", async () => {
   const f = await supervisorFixture({ runRole: async () => {} });
-  f.supervisor.service.updateWorker(f.w.worker_id, { status: "failed" });
+  patchWorker(f.supervisor.service, f.w.worker_id, { status: "failed" });
   await f.internal.launch("researcher");
   const runtime = f.store.metadata<
     import("../../src/supervisor/main.js").Runtime
@@ -584,6 +585,11 @@ it.each([null, "user", "budget", "researcher_failed"] as const)(
     expect(f.store.getResearch(f.s.research_id).status).toBe(
       reason === null ? "running" : "paused",
     );
+    expect(f.store.getResearch(f.s.research_id)).toMatchObject({
+      researcher_status: "starting",
+      supervisor_instance_id: expect.any(String),
+      supervisor_pid: process.pid,
+    });
     f.supervisor.stop(100, "user_stop");
     await running;
     const research = f.store.getResearch(f.s.research_id);
@@ -775,7 +781,7 @@ it("closes the HTTP server and releases ownership even when interruption recordi
     onReady: () => ready.resolve(),
     shellGuard: { close: async () => {} } as unknown as ProcessGuard,
   });
-  f.supervisor.service.updateWorker(f.w.worker_id, { status: "running" });
+  patchWorker(f.supervisor.service, f.w.worker_id, { status: "running" });
   f.internal.schedule = async () => {};
   vi.spyOn(f.supervisor.service, "reconcileExecutions").mockResolvedValue([]);
   const running = f.run();

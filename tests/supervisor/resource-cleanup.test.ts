@@ -1,3 +1,4 @@
+import { patchWorker } from "../support/worker-state.js";
 import { vi, afterEach, expect, it } from "vitest";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -66,7 +67,7 @@ it.each(["user_stop", "unclean_exit"] as const)(
 
 it("reserves terminal Worker capacity until both Worker and Reviewer cleanup are confirmed", async () => {
   const f = await supervisorFixture();
-  f.supervisor.service.updateWorker(f.w.worker_id, { status: "failed" });
+  patchWorker(f.supervisor.service, f.w.worker_id, { status: "failed" });
   const key = "runtime:" + f.s.research_id + ":";
   f.store.setMetadata(key + f.w.worker_id, {
     worker_id: f.w.worker_id,

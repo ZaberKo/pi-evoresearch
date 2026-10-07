@@ -10,7 +10,7 @@ function artifactWorker(
   f: Awaited<ReturnType<typeof fixture>>,
   overrides: Partial<Worker> = {},
 ): Worker {
-  const experiment = join(f.root, "evo-worker");
+  const experiment = join(f.root, "evo-" + (overrides.worker_id ?? "worker"));
   return {
     worker_id: "worker",
     research_id: f.service.researchId,
@@ -184,16 +184,54 @@ it("does not silently truncate structured or Markdown evidence to a log-sized li
   ).toBe(content);
 });
 
+it.each(["failed", "succeeded"] as const)(
+  "does not read mutable disk logs for an unarchived historical %s run",
+  async (status) => {
+    const f = await fixture();
+    const worker = artifactWorker(f);
+    const path = join(f.root, "execution.log");
+    const run = {
+      evaluation_id: "unarchived",
+      research_id: f.service.researchId,
+      worker_id: worker.worker_id,
+      run_number: 1,
+      status,
+      output_commit: null,
+      log_path: path,
+      created_at: 1,
+    } as Evaluation;
+    const seq = f.store.mutate(f.service.researchId, "execution", (m) => {
+      f.store.saveWorker(m, worker);
+      f.store.saveEvaluation(m, run);
+    }).seq;
+    const read = (seq?: number) =>
+      readArtifact(f.store, f.service.researchId, {
+        workerId: worker.worker_id,
+        kind: "log",
+        evaluationId: run.evaluation_id,
+        seq,
+      });
+    writeFileSync(path, "Original failed output");
+    await expect(read(seq)).rejects.toThrow(
+      "not saved for this historical point",
+    );
+    writeFileSync(path, "Later repair output");
+    await expect(read(seq)).rejects.toThrow(
+      "not saved for this historical point",
+    );
+    expect(await read()).toBe("Later repair output");
+  },
+);
+
 it("selects an old execution log without exposing another Worker or a future run", async () => {
-  const { root, store, service, server, headers } = await fixture();
-  const worker = {
+  const f = await fixture();
+  const { root, store, service, server, headers } = f;
+  const git = repository(root);
+  const worker = artifactWorker(f, {
     worker_id: "worker-a",
-    research_id: service.researchId,
-    parent_worker_id: null,
     status: "evaluating",
-    created_at: 1,
     finished_at: null,
-  } as import("../../src/protocol/index.js").Worker;
+  });
   store.mutate(service.researchId, "worker_changed", (m) =>
     store.saveWorker(m, worker),
   );
@@ -202,25 +240,31 @@ it("selects an old execution log without exposing another Worker or a future run
     worker_id: string,
     run_number: number,
     text: string,
+    status: Evaluation["status"] = "succeeded",
   ) => {
-    const path = join(root, evaluation_id + ".log");
+    const directory = join(root, "evo-" + worker_id, "run-" + run_number);
+    mkdirSync(directory, { recursive: true });
+    const path = join(directory, "execution.log");
     writeFileSync(path, text);
+    git("add", "--", directory);
+    git("commit", "-qm", "Save " + evaluation_id + " output");
     const evaluation = {
       evaluation_id,
       research_id: service.researchId,
       worker_id,
       run_number,
       log_path: path,
-
-      status: "succeeded",
+      output_directory: directory,
+      output_commit: git("rev-parse", "HEAD"),
+      status,
       created_at: run_number,
-    } as import("../../src/protocol/index.js").Evaluation;
+    } as Evaluation;
     store.mutate(service.researchId, "evaluation_changed", (m) => {
       store.saveEvaluation(m, evaluation);
     });
     return service.research().state_version;
   };
-  const first = add("first", "worker-a", 1, "FIRST RUN");
+  const first = add("first", "worker-a", 1, "FIRST RUN", "failed");
   const second = add("second", "worker-a", 2, "SECOND RUN");
   store.mutate(service.researchId, "worker_changed", (m) =>
     store.saveWorker(m, { ...worker, worker_id: "worker-b" }),
@@ -239,7 +283,16 @@ it("selects an old execution log without exposing another Worker or a future run
   expect((await read("evaluation_id=second&as_of=" + first)).status).toBe(404);
   expect((await read("evaluation_id=foreign")).status).toBe(404);
   expect((await read("evaluation_id=missing")).status).toBe(404);
-  // No stored byte watermark: missing evidence is reported, not reconstructed.
-  rmSync(join(root, "first.log"));
-  expect((await read("evaluation_id=first&as_of=" + second)).status).toBe(404);
+  // Archived logs remain stable even when the worktree is repaired or reset.
+  writeFileSync(
+    join(worker.experiment_path, "run-1", "execution.log"),
+    "Future content",
+  );
+  expect(
+    await (await read("evaluation_id=first&as_of=" + second)).json(),
+  ).toEqual({ text: "FIRST RUN" });
+  rmSync(join(worker.experiment_path, "run-1", "execution.log"));
+  expect(
+    await (await read("evaluation_id=first&as_of=" + second)).json(),
+  ).toEqual({ text: "FIRST RUN" });
 });

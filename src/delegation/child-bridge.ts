@@ -32,6 +32,7 @@ import {
   type DeferredHandle,
   type Model,
   type Provider,
+  type ModelThinkingLevel,
 } from "@earendil-works/pi-ai";
 import type {
   ExtensionAPI,
@@ -40,6 +41,8 @@ import type {
   ModelRuntime,
   ToolCallEvent,
   ToolDefinition,
+  ModelRoute,
+  VirtualModelDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { RuntimeBinding } from "./runtime-bridge.js";
 
@@ -64,6 +67,7 @@ interface ProviderDescription {
 }
 interface Manifest {
   providers: ProviderDescription[];
+  virtualModels: Omit<VirtualModelDefinition, "route">[];
   tools: Omit<ToolDefinition, "execute">[];
 }
 type Line =
@@ -269,13 +273,31 @@ export async function createChildBridge(options: {
         const providers = options.binding.providers.map((provider) => ({
           id: provider.id,
           name: provider.name,
-          models: provider.getModels().map(publicModel),
+          // A catalog entry alone cannot route. Register virtual models separately.
+          models: provider
+            .getModels()
+            .filter((model) => model.api !== "pi-virtual")
+            .map(publicModel),
           availableModels: available
             .filter((model) => model.provider === provider.id)
             .map((model) => model.id),
           fetchDeferred: !!provider.fetchDeferred,
           cancelDeferred: !!provider.cancelDeferred,
         }));
+        const virtualModels = options.modelRuntime
+          .getModels()
+          .filter((model) => model.api === "pi-virtual")
+          .map((model) => ({
+            provider: model.provider,
+            id: model.id,
+            name: model.name,
+            contextWindow: model.contextWindow,
+            maxTokens: model.maxTokens,
+            input: model.input,
+            thinkingLevels: Object.entries(model.thinkingLevelMap ?? {})
+              .filter(([, value]) => value !== null && value !== undefined)
+              .map(([level]) => level) as ModelThinkingLevel[],
+          }));
         const tools = options.binding.queryTools.map(
           ({
             name,
@@ -299,7 +321,41 @@ export async function createChildBridge(options: {
         );
         send({
           kind: "result",
-          value: { providers, tools } satisfies Manifest,
+          value: { providers, virtualModels, tools } satisfies Manifest,
+        });
+      } else if (request.url === "/route") {
+        const model = options.modelRuntime.getModel(input.provider, input.id);
+        if (!model || model.api !== "pi-virtual")
+          throw new Error("Unknown research virtual model " + input.id);
+        const route = await options.modelRuntime.resolveModel(
+          model,
+          input.messages,
+          {
+            reason: input.reason,
+            thinkingLevel: input.thinkingLevel,
+            state: input.state,
+            failed: input.failed,
+            signal: controller.signal,
+          },
+        );
+        if (
+          !options.binding.providers.some(
+            ({ id }) => id === route.model.provider,
+          )
+        )
+          throw new Error(
+            "Routed provider is unavailable in the owning research role: " +
+              route.model.provider,
+          );
+        send({
+          kind: "result",
+          value: {
+            ...route,
+            model: publicModel(route.model),
+            // Returning the request's state means "keep it" in Pi. JSON cannot
+            // preserve object identity; undefined has the same public meaning.
+            state: route.state === input.state ? undefined : route.state,
+          },
         });
       } else if (request.url === "/guard") {
         send({
@@ -772,6 +828,28 @@ export async function connectChildBridge(
     proxies.set(provider.id, provider);
     pi.registerProvider(provider);
   }
+  for (const definition of manifest.virtualModels)
+    pi.registerVirtualModel({
+      ...definition,
+      async route(request) {
+        // Pi in the child owns branch state. The owner resolves each request once
+        // and keeps provider credentials and scheduling on its side of the bridge.
+        return (await exchange(
+          connection,
+          "/route",
+          {
+            provider: definition.provider,
+            id: definition.id,
+            messages: request.messages,
+            reason: request.reason,
+            thinkingLevel: request.thinkingLevel,
+            state: request.state,
+            failed: request.failed?.message,
+          },
+          request.signal,
+        )) as ModelRoute;
+      },
+    });
   pi.on("before_agent_start", (_event, ctx) => {
     // Ambient child extensions may register models not present in the owner.
     // Such providers must not accidentally bypass its scheduler and lifecycle.

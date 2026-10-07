@@ -53,8 +53,8 @@ export class ConversationPane {
   private systemPrompt: string | null = null;
   private recordedEntries: NativeEntry[] = [];
   private recordedDisplay:
-    | (SessionContext & Partial<Pick<SessionDisplay, "response_speed">>)
-    | null = null;
+    (SessionContext & Partial<Pick<SessionDisplay, "response_speed">>) | null =
+    null;
   private recordedModel: string | null = null;
   private conversationTarget: string | null = null;
   private live = false;
@@ -63,6 +63,7 @@ export class ConversationPane {
   private liveCompacting = false;
   private conversation: ConversationView | undefined;
   private loadingEarlier = false;
+  private viewGeneration = 0;
   private disposed = false;
 
   constructor(
@@ -90,6 +91,16 @@ export class ConversationPane {
 
   get busy(): boolean {
     return this.loadingEarlier;
+  }
+
+  /** A replacement owns its requests, even when it returns to the same target. */
+  private invalidateLoads(): number {
+    this.loadingEarlier = false;
+    return ++this.viewGeneration;
+  }
+
+  private ownsView(generation: number): boolean {
+    return !this.disposed && this.viewGeneration === generation;
   }
 
   get target(): string | null {
@@ -146,6 +157,7 @@ export class ConversationPane {
 
   /** Stop transient updates without discarding the visible session. */
   disconnect() {
+    this.invalidateLoads();
     this.remote?.dispose();
     this.remote = undefined;
     if (this.live) this.logKey = "";
@@ -154,7 +166,9 @@ export class ConversationPane {
   }
 
   private connect(target: string | null) {
+    if (this.disposed) return;
     if (target !== this.conversationTarget) {
+      this.invalidateLoads();
       this.remote?.dispose();
       this.remote = undefined;
       this.live = false;
@@ -189,7 +203,7 @@ export class ConversationPane {
       (review && review.status !== "running")
     ) {
       // Preserve the visible conversation until its persisted page arrives.
-      this.disconnect();
+      if (this.remote || this.live) this.disconnect();
       return;
     }
     if (this.remote) return;
@@ -211,12 +225,14 @@ export class ConversationPane {
     if (!page.live) {
       this.liveCompacting = false;
       if (this.live) {
+        this.invalidateLoads();
         this.logKey = "";
         this.live = false;
         this.deps.refresh();
       }
       return;
     }
+    if (!this.live || page.reset) this.invalidateLoads();
     this.live = true;
     if (page.display !== undefined) this.recordedDisplay = page.display;
     this.liveCompacting = page.compacting ?? false;
@@ -284,6 +300,7 @@ export class ConversationPane {
 
   /** Apply a new snapshot; loads the persisted log unless the live feed owns the view. */
   async sync(data: Snapshot) {
+    if (this.disposed) return;
     const previousReview = this.role === "reviewer" ? this.target : null;
     this.data = data;
     if (previousReview) {
@@ -302,33 +319,32 @@ export class ConversationPane {
       (!this.transcript.scroll.isFollowingEnd && this.logKey)
     )
       return;
-    const response = await sessionLog(
-      this.deps.connection,
-      target,
-      data.as_of_seq,
-      view ? "context" : "history",
-    );
-    if (
-      this.disposed ||
-      this.target !== target ||
-      this.contextView !== view ||
-      this.live
-    )
-      return;
-    this.recordedEntries = response.entries as NativeEntry[];
-    this.recordedModel = response.model;
-    this.recordedDisplay = response.display;
-    this.nextBefore = response.next_before;
-    this.logSequence = data.as_of_seq;
-    this.sessionPath = response.path ?? "";
-    this.systemPrompt = response.system_prompt;
-    this.replaceConversation(
-      data.workers.find(
-        (w) =>
-          w.worker_id === (this.role === "researcher" ? null : this.workerId),
-      )?.worktree_path ?? data.research.directory,
-    );
-    this.logKey = key;
+    const generation = this.invalidateLoads();
+    try {
+      const response = await sessionLog(
+        this.deps.connection,
+        target,
+        data.as_of_seq,
+        view ? "context" : "history",
+      );
+      if (!this.ownsView(generation)) return;
+      this.recordedEntries = response.entries as NativeEntry[];
+      this.recordedModel = response.model;
+      this.recordedDisplay = response.display;
+      this.nextBefore = response.next_before;
+      this.logSequence = data.as_of_seq;
+      this.sessionPath = response.path ?? "";
+      this.systemPrompt = response.system_prompt;
+      this.replaceConversation(
+        data.workers.find(
+          (w) =>
+            w.worker_id === (this.role === "researcher" ? null : this.workerId),
+        )?.worktree_path ?? data.research.directory,
+      );
+      this.logKey = key;
+    } catch (error) {
+      if (this.ownsView(generation)) throw error;
+    }
   }
 
   private async loadEarlier() {
@@ -351,6 +367,7 @@ export class ConversationPane {
       disableFollow: true,
     });
     const mode = this.contextView;
+    const generation = this.viewGeneration;
     try {
       const page = await sessionLog(
         this.deps.connection,
@@ -359,8 +376,7 @@ export class ConversationPane {
         mode ? "context" : "history",
         this.nextBefore,
       );
-      if (this.disposed || this.target !== target || this.contextView !== mode)
-        return;
+      if (!this.ownsView(generation)) return;
       this.recordedEntries = [
         ...(page.entries as NativeEntry[]),
         ...this.recordedEntries,
@@ -369,10 +385,12 @@ export class ConversationPane {
       this.conversation?.reset(this.recordedEntries);
       this.transcript.scroll.scrollTo(0, { disableFollow: true });
     } catch (error) {
-      this.deps.onError(String(error));
+      if (this.ownsView(generation)) this.deps.onError(String(error));
     } finally {
-      this.loadingEarlier = false;
-      this.deps.repaint();
+      if (this.ownsView(generation)) {
+        this.loadingEarlier = false;
+        this.deps.repaint();
+      }
     }
   }
 
@@ -547,6 +565,7 @@ export class ConversationPane {
   }
 
   dispose() {
+    this.invalidateLoads();
     this.disposed = true;
     this.remote?.dispose();
     this.conversation?.dispose();

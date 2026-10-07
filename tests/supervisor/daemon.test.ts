@@ -21,9 +21,13 @@ import { supervisorFixture } from "../support/supervisor.js";
 
 afterEach(() => vi.restoreAllMocks());
 
-it("records a child startup failure before ownership instead of leaving the research running", async () => {
+it("records a child startup failure before ownership even when the new research is stopped", async () => {
   const { startSupervisor } = await import("../../src/supervisor/detached.js");
   const f = await supervisorFixture();
+  f.store.mutate(f.s.research_id, "new_research", (m) => {
+    m.research.status = "stopped";
+    m.research.researcher_status = "stopped";
+  });
   await rm(join(f.root, ".git"), { recursive: true });
   await expect(
     startSupervisor(f.store.path, f.s.research_id),

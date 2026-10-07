@@ -1,3 +1,4 @@
+import { patchWorker } from "../support/worker-state.js";
 import { experimentRelativePath } from "../../src/worker-paths.js";
 import { researchTask } from "../../src/task/index.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
@@ -93,7 +94,7 @@ function database(root: string) {
 }
 
 import { execFileSync } from "node:child_process";
-import { createWorktree, head } from "../../src/git.js";
+import { createWorktree, head, readCommittedText } from "../../src/git.js";
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
 async function repository() {
@@ -191,9 +192,38 @@ async function serviceFixture(maxProposals: number | null = null) {
   );
   git(w.worktree_path, "add", experimentRelativePath(w) + "/assignment.md");
   git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
-  service.updateWorker(w.worker_id, { status: "running" });
+  service.markWorkerStarted(w.worker_id);
   return { root, repo, db, s, service, actor, w, source, assignment };
 }
+it("starts only queued Workers without exposing arbitrary field updates", async () => {
+  const f = await serviceFixture();
+  const accepted = await f.service.launch(
+    null,
+    "Investigate a second direction",
+    "Second proposal",
+    null,
+    "launch-second",
+    f.actor,
+  );
+  const workerId = accepted.result.worker_id;
+  const before = f.db.worker(f.s.research_id, workerId);
+  const started = f.service.markWorkerStarted(workerId);
+  expect(started.result).toEqual({ ...before, status: "running" });
+  expect(f.db.worker(f.s.research_id, workerId)).toEqual(started.result);
+  for (const status of [
+    "running",
+    "reviewing",
+    "failed",
+    "completed",
+  ] as const) {
+    patchWorker(f.service, workerId, { status });
+    const recorded = f.db.worker(f.s.research_id, workerId);
+    expect(() => f.service.markWorkerStarted(workerId)).toThrow(
+      "Only a queued Worker can be started",
+    );
+    expect(f.db.worker(f.s.research_id, workerId)).toEqual(recorded);
+  }
+});
 it("records an abandonment report without inventing measurements and preserves completion on a late stop", async () => {
   const f = await serviceFixture(1);
   const session = {
@@ -409,7 +439,7 @@ async function passReview(
   f: Awaited<ReturnType<typeof serviceFixture>>,
   key = "review-1",
 ) {
-  f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
+  patchWorker(f.service, f.w.worker_id, { status: "reviewing" });
   const candidate = await f.service.validateWorker(f.w.worker_id);
   return acceptReview(
     f,
@@ -428,7 +458,7 @@ async function passReview(
 it("records repeated feedback verbatim without classifying it or closing the Worker", async () => {
   const f = await serviceFixture();
   for (const feedback of ["Fix the implementation", "needs_decision", "pass"]) {
-    f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
+    patchWorker(f.service, f.w.worker_id, { status: "reviewing" });
     const candidate = await f.service.validateWorker(f.w.worker_id);
     await acceptReview(
       f,
@@ -732,7 +762,7 @@ describe("research lifecycle", () => {
 
   it("rejects empty feedback and prevents experiments while a review is still running", async () => {
     const f = await serviceFixture();
-    f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
+    patchWorker(f.service, f.w.worker_id, { status: "reviewing" });
     const candidate = await f.service.validateWorker(f.w.worker_id);
     await expect(
       acceptReview(
@@ -812,7 +842,7 @@ describe("research lifecycle", () => {
       999999999,
       "exited-test-process",
     );
-    f.service.updateWorker(f.w.worker_id, {
+    patchWorker(f.service, f.w.worker_id, {
       status: "failed",
       last_error: {
         source: "worker",
@@ -1062,7 +1092,7 @@ describe("research lifecycle", () => {
       ),
     ).rejects.toThrow("capacity");
     expect(f.service.research().status).toBe("running");
-    f.service.updateWorker(f.w.worker_id, { status: "failed" });
+    patchWorker(f.service, f.w.worker_id, { status: "failed" });
     const next = await f.service.launch(
       null,
       f.assignment,
@@ -1090,7 +1120,7 @@ describe("research lifecycle", () => {
   it("does not use review feedback as an experiment admission gate", async () => {
     const f = await serviceFixture();
     await passReview(f);
-    f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
+    patchWorker(f.service, f.w.worker_id, { status: "reviewing" });
     const candidate = await f.service.validateWorker(f.w.worker_id);
     await acceptReview(
       f,
@@ -1368,7 +1398,7 @@ describe("research lifecycle", () => {
 it("inherits the parent's fixed delivery commit and keeps null dispatch on the imported baseline", async () => {
   const f = await serviceFixture();
   const completed = git(f.w.worktree_path, "rev-parse", "HEAD");
-  f.service.updateWorker(f.w.worker_id, {
+  patchWorker(f.service, f.w.worker_id, {
     status: "completed",
     final_commit: completed,
     session: {
@@ -1650,6 +1680,110 @@ async function measuredRun(
   expect(finished.result).toMatchObject({ status: "succeeded", error: null });
   return finished.result;
 }
+
+it.each(["*.json", "evo-*/report.md", "evo-*/"])(
+  "records a measured completion when project ignore rules match its documents (%s)",
+  async (pattern) => {
+    const f = await serviceFixture();
+    await writeFile(
+      join(f.w.worktree_path, ".gitignore"),
+      "src/ignored.js\n.evoresearch/\n" + pattern + "\n",
+    );
+    git(f.w.worktree_path, "add", ".gitignore");
+    git(f.w.worktree_path, "commit", "-qm", "declare generated files");
+    await passReview(f, "ignored-documents-approved");
+    const run = await measuredRun(f, "ignored-documents-run");
+
+    const completed = (
+      await f.service.complete(
+        f.w.worker_id,
+        "# Measured implementation\n\nSee the saved run outputs.",
+        deliverySession,
+        "ignored-documents-completed",
+        "completed",
+      )
+    ).result;
+    expect(completed.result).toMatchObject({
+      selected_runs: [run.run_number],
+      primary: { loss: 1 },
+    });
+    const records = experimentRelativePath(f.w);
+    expect(
+      JSON.parse(
+        git(
+          f.w.worktree_path,
+          "show",
+          completed.final_commit + ":" + records + "/result.json",
+        ),
+      ),
+    ).toEqual(completed.result);
+    expect(
+      git(
+        f.w.worktree_path,
+        "show",
+        completed.final_commit + ":" + records + "/report.md",
+      ),
+    ).toContain("# Measured implementation");
+    expect(git(f.w.worktree_path, "status", "--porcelain")).toBe("");
+  },
+);
+
+it("records and displays LFS-backed result and report content after a measured run", async () => {
+  const f = await serviceFixture();
+  git(f.w.worktree_path, "lfs", "install", "--local");
+  await writeFile(
+    join(f.w.worktree_path, ".gitattributes"),
+    "metrics.json filter=lfs diff=lfs merge=lfs -text\n" +
+      "result.json filter=lfs diff=lfs merge=lfs -text\n" +
+      "report.md filter=lfs diff=lfs merge=lfs -text\n",
+  );
+  git(f.w.worktree_path, "add", ".gitattributes");
+  git(
+    f.w.worktree_path,
+    "commit",
+    "-qm",
+    "store measurements and reports with LFS",
+  );
+  await passReview(f, "lfs-documents-approved");
+  const run = await measuredRun(f, "lfs-documents-run");
+  const completed = (
+    await f.service.complete(
+      f.w.worker_id,
+      "# Measured implementation\n\nSee the saved run outputs.",
+      deliverySession,
+      "lfs-documents-completed",
+      "completed",
+    )
+  ).result;
+  expect(completed.result?.selected_runs).toEqual([run.run_number]);
+  const { readArtifact } = await import("../../src/server/artifacts.js");
+  for (const kind of ["report", "result"] as const) {
+    const path =
+      experimentRelativePath(f.w) +
+      "/" +
+      kind +
+      (kind === "report" ? ".md" : ".json");
+    expect(
+      git(f.w.worktree_path, "show", completed.final_commit + ":" + path),
+    ).toContain("version https://git-lfs.github.com/spec/v1");
+    const content = await readCommittedText(
+      f.repo,
+      completed.final_commit,
+      path,
+    );
+    expect(
+      await readArtifact(f.db, f.s.research_id, {
+        workerId: f.w.worker_id,
+        kind,
+        evaluationId: null,
+      }),
+    ).toBe(content);
+    if (kind === "result")
+      expect(JSON.parse(content)).toEqual(completed.result);
+    else expect(content).toContain("# Measured implementation");
+  }
+  expect(git(f.w.worktree_path, "status", "--porcelain")).toBe("");
+});
 
 it("archives every repetition with LFS outputs while retaining implementation approval", async () => {
   const f = await serviceFixture();
@@ -2000,7 +2134,7 @@ it("retains a prior approval when a later review fails without a decision", asyn
     "review",
   );
   // The supervisor returns control to the Worker after reporting review failure.
-  f.service.updateWorker(f.w.worker_id, { status: "running" });
+  patchWorker(f.service, f.w.worker_id, { status: "running" });
   const run = await measuredRun(f, "after-review-error");
   expect(run.code_commit).toBe(candidate.commit);
 });

@@ -16,7 +16,6 @@ import { Queries } from "../store/queries.js";
 import type { Actor } from "../supervisor/service.js";
 import { LLMScheduler } from "../llm/index.js";
 import { createResearchSession } from "../pi/session.js";
-import { submitResearchInput } from "../pi/ui.js";
 import { bindRuntime, withRuntimeScope } from "../delegation/runtime-bridge.js";
 import { AssistantActivity } from "../delegation/activity.js";
 import { roleTools } from "./tools.js";
@@ -36,16 +35,16 @@ import { createBackgroundExtension } from "../background/extension.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
 import type { ResearchSession } from "../pi/session.js";
 import { request, requestControl } from "./rpc.js";
-import { readAt } from "../git.js";
+import { readCommittedText } from "../git.js";
 import {
   inboxMessageIds,
-  acknowledgeRecordedMessages,
   isWorkerNotification,
   WorkerInbox,
 } from "./worker-inbox.js";
 import { errorMessage, hash, id, sleep } from "../util.js";
 import { processIdentity } from "../process/identity.js";
 import { SessionPublisher } from "./session-publisher.js";
+import { ResearcherInbox } from "./researcher-inbox.js";
 
 export interface RunnerOptions {
   role: Role;
@@ -248,7 +247,6 @@ async function runRoleWithStore(
         : undefined,
   });
   const activity = new AssistantActivity(() => handle?.manager);
-  const queuedMessages = new Set<string>();
   const workerInbox = new WorkerInbox({
     pending: () => store.messages(research.research_id, true),
     seen: () => (handle ? inboxMessageIds(handle.manager) : new Set()),
@@ -263,7 +261,7 @@ async function runRoleWithStore(
         throw new Error(
           "Completed Worker has no committed report: " + result.worker_id,
         );
-      const report = await readAt(
+      const report = await readCommittedText(
         result.worktree_path,
         result.final_commit,
         experimentRelativePath(result) + "/report.md",
@@ -276,6 +274,7 @@ async function runRoleWithStore(
   const maintenance = new Set<Promise<unknown>>();
   let activityReports: Promise<unknown> = Promise.resolve();
   let sessionPublisher: SessionPublisher | undefined;
+  let researcherInbox: ResearcherInbox | undefined;
   let promptWork: Promise<unknown> | undefined;
   const runtime =
     options.modelRuntime ??
@@ -524,6 +523,20 @@ async function runRoleWithStore(
     const failPrompt = (error: unknown) => {
       fatal = error;
     };
+    if (role === "researcher")
+      researcherInbox = new ResearcherInbox({
+        handle,
+        publisher: sessionPublisher,
+        acknowledge: (messageIds) =>
+          rpc(
+            "acknowledge",
+            { message_ids: messageIds },
+            "ack:" + hash(JSON.stringify(messageIds)),
+          ),
+        isClosing: () => closing,
+        signal: controller.signal,
+        onError: failPrompt,
+      });
     const startPrompt = (message: string) => {
       firstTurnDone = false;
       promptWork = handle!
@@ -600,94 +613,7 @@ async function runRoleWithStore(
       }
       if (role === "researcher") {
         const pending = store.messages(research.research_id, true);
-        const seen = await acknowledgeRecordedMessages(
-          pending,
-          handle.manager,
-          saveSession,
-          async (messageIds) => {
-            await rpc(
-              "acknowledge",
-              { message_ids: messageIds },
-              "ack:" + hash(JSON.stringify(messageIds)),
-            );
-            for (const messageId of messageIds)
-              queuedMessages.delete(messageId);
-          },
-        );
-        for (const message of pending) {
-          if (seen.has(message.message_id)) continue;
-          // Refresh still acknowledges batches already recorded by this
-          // session, but leaves every undelivered message for the successor.
-          if (closing) continue;
-          if (isWorkerNotification(message)) continue;
-          if (queuedMessages.has(message.message_id)) continue;
-          // Human input uses native Pi command/template/input-hook dispatch.
-          // Pause gates new Worker admission, not Researcher conversations.
-          if (message.kind === "user") {
-            // Pi persists a new session at its first user or assistant message.
-            // Keep early user input queued until that native file exists.
-            if (!(await durableSessionReference(handle.manager))) continue;
-            handle.manager.appendCustomEntry("evoresearch.input_delivery", {
-              message_id: message.message_id,
-              text: message.text,
-              mode: message.mode,
-            });
-            // Persist the delivery attempt before invoking commands. A crash
-            // must never silently execute an uncertain command a second time.
-            if (!(await saveSession()))
-              throw new Error(
-                "Cannot dispatch input before its native session is durable",
-              );
-            // A native command may refresh/close this Researcher immediately.
-            // Acknowledge the durable attempt before invoking it, rather than
-            // depending on a later mailbox pass in the old session.
-            await rpc(
-              "acknowledge",
-              { message_ids: [message.message_id] },
-              "ack:" + message.message_id,
-            );
-            queuedMessages.add(message.message_id);
-            const delivery = submitResearchInput(
-              handle,
-              message.text,
-              message.mode,
-            )
-              .catch(async (error) => {
-                if (controller.signal.aborted) return;
-                await handle!.sendCustomMessage({
-                  customType: "evoresearch-input-error",
-                  content: "Input was not completed: " + errorMessage(error),
-                  display: true,
-                  details: { message_id: message.message_id },
-                });
-              })
-              .catch(failPrompt)
-              .finally(() => {
-                sessionPublisher!.changed();
-                maintenance.delete(delivery);
-              });
-            maintenance.add(delivery);
-            continue;
-          }
-          queuedMessages.add(message.message_id);
-          const sending = handle.sendCustomMessage(
-            {
-              customType: "evoresearch-inbox",
-              content: message.text,
-              display: true,
-              details: {
-                message_ids: [message.message_id],
-                kind: message.kind,
-              },
-            },
-            {
-              triggerTurn: true,
-              deliverAs: message.mode === "steer" ? "steer" : "followUp",
-            },
-          );
-          void sending.catch(failPrompt);
-          sessionPublisher.changed();
-        }
+        await researcherInbox!.deliver(pending);
         // Busy roles consume reports at agent_before_settle. A result arriving
         // after settlement needs an explicit native wake-up. Process ordinary
         // inbox messages first so reports cannot jump ahead of queued input.
@@ -752,6 +678,7 @@ async function runRoleWithStore(
       }
       if (refreshed && !handle.session.isStreaming) {
         await Promise.all(maintenance);
+        await researcherInbox?.drain();
         await saveSession();
         break;
       }
@@ -795,7 +722,11 @@ async function runRoleWithStore(
     // settled transcript using a separate, bounded cleanup signal.
     if ((interrupted || failed) && sessionPublisher)
       await cleanup(() => sessionPublisher!.flush(AbortSignal.timeout(1500)));
-    await Promise.allSettled([...maintenance, activityReports]);
+    await Promise.allSettled([
+      ...maintenance,
+      activityReports,
+      researcherInbox?.drain(),
+    ]);
     unbind();
     // Keep the original failure when one exists; cleanup cannot mask it.
     if (!failed && cleanupErrors.length)

@@ -14,6 +14,7 @@ import {
   claimAttachment,
   releaseAttachment,
 } from "../../src/attachment.js";
+import * as attachment from "../../src/attachment.js";
 import { mergeConfig } from "../../src/config/index.js";
 import {
   researchFixtureDocuments,
@@ -25,6 +26,7 @@ import { Store } from "../../src/store/index.js";
 import { researchDocuments, researchTask } from "../../src/task/index.js";
 import { experimentRelativePath } from "../../src/worker-paths.js";
 import { baselineFixture } from "../support/baseline.js";
+import { subagentsPackagePath } from "../support/research-session.js";
 const roots: string[] = [];
 const stores: Store[] = [];
 const servers: Awaited<ReturnType<typeof startServer>>[] = [];
@@ -149,7 +151,7 @@ async function serviceFixture(maxProposals: number | null = null) {
   );
   git(w.worktree_path, "add", experimentRelativePath(w) + "/assignment.md");
   git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
-  service.updateWorker(w.worker_id, { status: "running" });
+  service.markWorkerStarted(w.worker_id);
   return { root, repo, db, s, service, actor, w, source, assignment };
 }
 
@@ -158,6 +160,7 @@ import {
   loadResearch,
   reserveResearchDirectory,
   resumeResearch,
+  startResearch,
   stopResearch,
 } from "../../src/client.js";
 import { parseTaskText } from "../../src/task/index.js";
@@ -205,6 +208,60 @@ Write metrics.json into the output directory with primary and auxiliary objects.
 `;
 }
 describe("client control boundaries", () => {
+  it("keeps a new research stopped until its Supervisor claims ownership", async () => {
+    const f = await serviceFixture();
+    profile(f);
+    await writeFile(
+      join(f.root, "agent", "settings.json"),
+      JSON.stringify({ packages: [subagentsPackagePath] }),
+    );
+    const task = researchTask(f.s);
+    git(f.repo, "switch", "-c", task.base_branch);
+    await writeFile(task.path, concrete(f));
+    await writeFile(
+      join(f.repo, "research_spec.json"),
+      f.s.research_specification.content,
+    );
+    const baseline = join(f.repo, task.base_branch);
+    await mkdir(join(baseline, "run-1"), { recursive: true });
+    await writeFile(
+      join(baseline, "run-1", "metrics.json"),
+      JSON.stringify({
+        primary: { loss: 100 },
+        auxiliary: { observation: null },
+      }),
+    );
+    await writeFile(
+      join(baseline, "result.json"),
+      JSON.stringify({
+        primary: { loss: 100 },
+        auxiliary: { observation: [null] },
+        selected_runs: [1],
+      }),
+    );
+    git(f.repo, "add", ".");
+    git(f.repo, "commit", "--quiet", "-m", "prepared baseline");
+
+    const claim = vi
+      .spyOn(attachment, "claimAttachment")
+      .mockImplementationOnce(async (store, researchId) => {
+        expect(store.getResearch(researchId)).toMatchObject({
+          status: "stopped",
+          researcher_status: "stopped",
+          supervisor_instance_id: null,
+          supervisor_pid: null,
+        });
+        // Simulate Pi disappearing after publication and before the daemon exists.
+        throw new Error("Frontend exits before launch");
+      });
+    await expect(
+      startResearch(task.path, { model: "test/model" }),
+    ).rejects.toThrow("Frontend exits before launch");
+    expect(claim).toHaveBeenCalledOnce();
+    expect(
+      f.db.researches().find((s) => s.research_id !== f.s.research_id),
+    ).toMatchObject({ status: "stopped", researcher_status: "stopped" });
+  });
   it("rejects loading a saved research held by another Pi before restarting it", async () => {
     const f = await serviceFixture();
     profile(f);

@@ -73,6 +73,8 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 实验测试覆盖自动保存 run 输出与批准复用、普通失败输出保存、工作区违规不提交、干净回退后的 run 选择、归档日志读取、输出保存失败的收尾、已保存文件防篡改，以及固定 final_commit 继承。Git 检查涵盖 LFS、rename、合并、修改后回滚、符号链接和特殊文件名；不靠产物名称推断任务规则。
 
+LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Worker 完成后的 report/result 和 Dashboard 产物读取均返回实际内容；本地对象缺失时报错，不下载远程内容。完成回归覆盖项目忽略规则匹配 JSON、报告或整个实验目录时仍只保存框架拥有的最终文档。
+
 [service](../../tests/supervisor/service.test.ts) 的完成回归验证：新实现 B 只有失败 run 时，报错包含当前 HEAD 和无法生成有效 result.json 的原因，不登记 final_commit；reset 到旧实现 A 的输出提交后可汇总 A 的成功 runs，不受后来对 B 的审查影响；工作区不干净时仍拒绝完成。
 
 同组测试验证 code_commit 固定为获批 SHA、输出提交的父提交等于该次运行实际启动的 HEAD；同一 SHA 再次获批不拆分 runs，批准不同 SHA 后只汇总新版本的测量。回到 run-1 输出提交只选择 run-1，回到 run-2 输出提交可选择两次成功运行。完成记录已提交但数据库事务失败的重试仍保留原测量来源。
@@ -87,7 +89,9 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 [attachment 测试](../../tests/client/attachment.test.ts) 使用两个真实进程竞争同一 SQLite 占用，验证唯一认领、detach 后交接、被 kill 后接手、PID 复用与 reload 保留身份；Host 测试验证 stop 保留占用、退出释放和切换失败的回滚。
 
-网页 API 与 TUI 分别验证角色输入、停止后的只读状态、历史记录边界、分页、用量和错误提示。浏览器回归覆盖历史错误恢复、回退到尚无结果时的详情页签，以及命令已接受但刷新失败时清空草稿。TUI 还覆盖短窗口、草稿、按键优先级、异步提交与刷新、嵌套弹窗、regular 模式不开启鼠标报告，以及 fullscreen 的点击与滚轮分发。PTY 测试使用 TypeScript 和 `node-pty` 启动项目依赖中的 Pi CLI；可通过 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI，不要求全局安装 Pi。安装时编译 `node-pty` 仍可能需要 Python 和 C/C++ 工具，测试脚本自身不调用 Python。
+启动回归验证新研究在 Supervisor 取得所有权前保持 stopped，接管时原子发布 running/starting；确认启动失败后仍保存错误，重复收尾不会覆盖新实例。浏览器状态隔离回归验证向后拖动时较新事件的旧响应不能覆盖画面，以及待投递的人工输入与已保存用户消息一样按纯文本展示。
+
+网页 API 与 TUI 分别验证角色输入、停止后的只读状态、历史记录边界、分页、用量和错误提示。回归还覆盖同批工具的状态限制、虚拟模型摘要与子会话路由、TUI 旧分页失效、未归档日志的历史隔离，以及代理断连后的自动恢复。浏览器回归覆盖历史错误恢复、回退到尚无结果时的详情页签，以及命令已接受但刷新失败时清空草稿。TUI 还覆盖短窗口、草稿、按键优先级、异步提交与刷新、嵌套弹窗、regular 模式不开启鼠标报告，以及 fullscreen 的点击与滚轮分发。PTY 测试使用 TypeScript 和 `node-pty` 启动项目依赖中的 Pi CLI；可通过 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI，不要求全局安装 Pi。安装时编译 `node-pty` 仍可能需要 Python 和 C/C++ 工具，测试脚本自身不调用 Python。
 
 [conversation-lifecycle](../../tests/ui/conversation-lifecycle.test.ts) 验证 TUI 的快照或实时会话请求失败时清空 TPS 和压缩状态，同时保留对话、模型及上下文；重连从新快照开始。已结束 Worker 和固定历史审查不再轮询实时会话，动态 Latest Reviewer 仍可等待下一轮。
 

@@ -1,3 +1,4 @@
+import { patchWorker } from "../support/worker-state.js";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { execFileSync, spawn } from "node:child_process";
@@ -341,7 +342,7 @@ it("requires a forward, fully closed native tool interaction before completing a
   });
   manager.appendMessage(fauxAssistantMessage(call, { stopReason: "toolUse" }));
   const pending = reference(manager);
-  f.supervisor.service.updateWorker(f.worker.worker_id, {
+  patchWorker(f.supervisor.service, f.worker.worker_id, {
     status: "running",
     session: pending,
     final_commit: "b".repeat(40),
@@ -399,7 +400,7 @@ it("requires a forward, fully closed native tool interaction before completing a
 
 it("freezes the first submitted report while its native tool result is still closing", async () => {
   const f = await fixture();
-  f.supervisor.service.updateWorker(f.worker.worker_id, {
+  patchWorker(f.supervisor.service, f.worker.worker_id, {
     status: "running",
     final_commit: "b".repeat(40),
     report: {
@@ -651,7 +652,7 @@ it.each([
     );
     manager.appendMessage(fauxAssistantMessage("Before exit"));
     const before = reference(manager);
-    f.supervisor.service.updateWorker(f.worker.worker_id, {
+    patchWorker(f.supervisor.service, f.worker.worker_id, {
       status,
       session: before,
     });

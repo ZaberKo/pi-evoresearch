@@ -199,6 +199,8 @@ export function createBackgroundExtension(
     });
     pi.registerTool({
       name: "background_bash",
+      // Starting a job changes which actions the owning Agent may perform.
+      executionMode: "sequential",
       label: "Background bash",
       description:
         "Run a non-interactive shell command as a background task; no & or nohup is needed, and PTY/stdin interaction is not supported. wait (default 3 seconds; null until completion) only controls how long this call blocks; timeout separately limits execution time. Returns status, job_id and the log path once allocated, never command output; read or grep the log yourself. If the task is still active when this returns, it keeps running: do not launch it again. To check progress, call bash_job get with a wait interval, then inspect the log and decide whether to continue or stop. Otherwise do other permitted work or end your reply; completion automatically resumes this session unless a tool result already delivered the final status. There are no periodic progress notifications. Closing the session stops its tasks.",

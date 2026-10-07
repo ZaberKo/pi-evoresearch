@@ -1,3 +1,4 @@
+import type { SessionSummary } from "./summary.js";
 import {
   branchHash,
   readRecordedSession,
@@ -313,16 +314,15 @@ export async function initializeRefreshedContext(options: {
 
 /** Only Researcher overrides later compaction. Worker and Reviewer retain Pi's default. */
 export function researcherCompaction(options: {
-  summarize: Summarize;
-  summaryTokens: number;
+  prepareSummary: (signal?: AbortSignal) => Promise<SessionSummary>;
   facts?: FactsSource;
-  maxContextTokens?: number;
 }): ExtensionFactory {
   return (pi) => {
     pi.on(
       "session_before_compact",
       async (event: SessionBeforeCompactEvent) => {
         try {
+          const prepared = await options.prepareSummary(event.signal);
           const p = event.preparation;
           const summary = await researcherSummary(
             {
@@ -334,13 +334,13 @@ export function researcherCompaction(options: {
               ),
               previousSummary: p.previousSummary,
               instructions: event.customInstructions,
-              maxTokens: options.summaryTokens,
+              maxTokens: prepared.summaryTokens,
               signal: event.signal,
             },
-            options.summarize,
+            prepared.summarize,
             options.facts,
           );
-          if (options.maxContextTokens !== undefined) {
+          if (prepared.maxContextTokens !== undefined) {
             const firstKept = event.branchEntries.findIndex(
               (entry) => entry.id === p.firstKeptEntryId,
             );
@@ -363,7 +363,7 @@ export function researcherCompaction(options: {
               content: summary,
               timestamp: Date.now(),
             });
-            if (summaryCost + tailTokens > options.maxContextTokens)
+            if (summaryCost + tailTokens > prepared.maxContextTokens)
               throw new Error(
                 "Protected research facts and recent dialogue exceed the available model context; narrow evidence references before compacting.",
               );

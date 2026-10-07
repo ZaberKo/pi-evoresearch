@@ -117,6 +117,8 @@ import {
   createWorktree,
   head,
   onlyCompletionChanges,
+  readAt,
+  readCommittedText,
   researchStateIgnored,
   safePath,
 } from "../../src/git.js";
@@ -136,6 +138,36 @@ async function repository() {
   git(repo, "commit", "--quiet", "-m", "seed");
   return { root, repo, commit: git(repo, "rev-parse", "HEAD") };
 }
+
+it("resolves committed LFS text locally without changing raw reads or fetching missing objects", async () => {
+  const { repo } = await repository();
+  git(repo, "lfs", "install", "--local");
+  await writeFile(
+    join(repo, ".gitattributes"),
+    "*.json filter=lfs diff=lfs merge=lfs -text\n",
+  );
+  const text = '{"measurement": 1}\n';
+  await writeFile(join(repo, "document.json"), text);
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "save structured text with LFS");
+  const commit = await head(repo);
+  const pointer = await readAt(repo, commit, "document.json");
+  expect(pointer).toContain("version https://git-lfs.github.com/spec/v1");
+  expect(await readCommittedText(repo, commit, "document.json")).toBe(text);
+
+  const oid = /oid sha256:([a-f0-9]{64})/.exec(pointer)![1]!;
+  const media = /^LocalMediaDir=(.*)$/m.exec(git(repo, "lfs", "env"))![1]!;
+  await rm(join(media, oid.slice(0, 2), oid.slice(2, 4), oid));
+  git(repo, "config", "lfs.url", "http://127.0.0.1:1/never-fetch");
+  await expect(
+    readCommittedText(repo, commit, "document.json"),
+  ).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(await readFile(join(repo, "document.json"), "utf8")).toBe(text);
+  expect(await readAt(repo, commit, "document.json")).toBe(pointer);
+});
+
 async function preparedWorker() {
   const { root, repo, commit } = await repository();
   const s = research(repo, "abcdefghijkl", commit),

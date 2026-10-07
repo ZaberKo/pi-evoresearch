@@ -205,45 +205,50 @@ describe("execution log access", () => {
       "finish",
     );
     expect(done.result.finished_at).toEqual(expect.any(Number));
-    expect(await read(done.seq)).toBe("first\nsecond\n");
-    await writeFile(f.e.log_path, "later filesystem contents\n");
     expect(done.result.output_commit).toBeNull();
-    expect(await read()).toBe("later filesystem contents\n");
-    expect(await read(done.seq)).toBe("later filesystem contents\n");
-    await rm(f.e.output_directory, { recursive: true });
     await expect(read(done.seq)).rejects.toThrow(
-      "No execution log is available",
+      "not saved for this historical point",
     );
+    await writeFile(f.e.log_path, "later filesystem contents\n");
+    expect(await read()).toBe("later filesystem contents\n");
+    await expect(read(done.seq)).rejects.toThrow(
+      "not saved for this historical point",
+    );
+    await rm(f.e.output_directory, { recursive: true });
+    await expect(read()).rejects.toThrow("No execution log is available");
     await expect(read(seq)).rejects.toThrow(
       "not saved for this historical point",
     );
     expect(done.result).not.toHaveProperty("log_bytes");
   });
-  it("reads automatically saved successful logs after file changes and clean reset", async () => {
-    const f = await logFixture();
-    await writeFile(f.e.log_path, "saved log\n");
-    const outputCommit = await archiveRunOutputs(f.w, f.e, f.e.code_commit);
-    const done = f.db.mutate(f.s.research_id, "saved-run", (m) => {
-      f.db.saveEvaluation(m, {
-        ...f.e,
-        status: "succeeded",
-        exit_code: 0,
-        finished_at: Date.now(),
-        output_commit: outputCommit,
+  it.each(["succeeded", "failed"] as const)(
+    "reads automatically saved %s logs after file changes and clean reset",
+    async (status) => {
+      const f = await logFixture();
+      await writeFile(f.e.log_path, "saved log\n");
+      const outputCommit = await archiveRunOutputs(f.w, f.e, f.e.code_commit);
+      const done = f.db.mutate(f.s.research_id, "saved-run", (m) => {
+        f.db.saveEvaluation(m, {
+          ...f.e,
+          status,
+          exit_code: status === "succeeded" ? 0 : 1,
+          finished_at: Date.now(),
+          output_commit: outputCommit,
+        });
       });
-    });
-    const read = () =>
-      readArtifact(f.db, f.s.research_id, {
-        workerId: f.e.worker_id,
-        seq: done.seq,
-        kind: "log",
-        evaluationId: f.e.evaluation_id,
-      });
-    await writeFile(f.e.log_path, "later file contents\n");
-    expect(await read()).toBe("saved log\n");
-    await git(f.w.worktree_path, ["reset", "--hard", f.e.code_commit]);
-    expect(await read()).toBe("saved log\n");
-  });
+      const read = () =>
+        readArtifact(f.db, f.s.research_id, {
+          workerId: f.e.worker_id,
+          seq: done.seq,
+          kind: "log",
+          evaluationId: f.e.evaluation_id,
+        });
+      await writeFile(f.e.log_path, "later file contents\n");
+      expect(await read()).toBe("saved log\n");
+      await git(f.w.worktree_path, ["reset", "--hard", f.e.code_commit]);
+      expect(await read()).toBe("saved log\n");
+    },
+  );
   it("records a failed run even when startup produced no log file", async () => {
     const f = await logFixture();
     const done = await f.service.finishEvaluation(
@@ -258,6 +263,13 @@ describe("execution log access", () => {
       readArtifact(f.db, f.s.research_id, {
         workerId: f.e.worker_id,
         seq: done.seq,
+        kind: "log",
+        evaluationId: f.e.evaluation_id,
+      }),
+    ).rejects.toThrow("not saved for this historical point");
+    await expect(
+      readArtifact(f.db, f.s.research_id, {
+        workerId: f.e.worker_id,
         kind: "log",
         evaluationId: f.e.evaluation_id,
       }),

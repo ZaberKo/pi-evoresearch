@@ -6,7 +6,7 @@ import {
   git,
   head,
   onlyCompletionChanges,
-  readAt,
+  readCommittedText,
   safePath,
 } from "../git.js";
 import type { ExperimentResult, Worker } from "../protocol/index.js";
@@ -35,7 +35,9 @@ export async function saveWorkerRecords(
   await writeFile(reportFile, report);
   if (resultFile)
     await writeFile(resultFile, JSON.stringify(result, null, 2) + "\n");
-  await git(cwd, ["add", "--", ...paths]);
+  // These framework-owned documents must be saved even under broad project
+  // ignore rules, just like the run outputs. Never force-add other paths.
+  await git(cwd, ["add", "-f", "--", ...paths]);
   if ((await git(cwd, ["status", "--porcelain", "--", ...paths])).trim())
     await git(cwd, [
       ...(await commitIdentity(cwd)),
@@ -68,13 +70,13 @@ export async function saveWorkerRecords(
     !(await onlyCompletionChanges(worker, expectedHead, commit))
   )
     fail("Worker HEAD changed while recording the result and report.");
-  const savedReport = await readAt(cwd, commit, reportPath);
+  const savedReport = await readCommittedText(cwd, commit, reportPath);
   if (savedReport.replace(/\r\n/g, "\n") !== report)
     fail("Committed report changed while recording completion");
   if (
     resultPath &&
     !isDeepStrictEqual(
-      JSON.parse(await readAt(cwd, commit, resultPath)),
+      JSON.parse(await readCommittedText(cwd, commit, resultPath)),
       result,
     )
   )

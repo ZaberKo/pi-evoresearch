@@ -49,7 +49,18 @@ export function proxyApi(
     req.once("aborted", () => upstream.destroy());
     upstream.once("error", (error) => {
       if (res.headersSent) res.destroy(error);
-      else reject(error);
+      else
+        reject(
+          Object.assign(
+            new Error(
+              "Cannot reach the research Supervisor: " + error.message,
+              {
+                cause: error,
+              },
+            ),
+            { code: "bad_gateway" },
+          ),
+        );
     });
     req.pipe(upstream);
   });

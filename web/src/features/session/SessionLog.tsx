@@ -323,7 +323,11 @@ export function SessionLog({
                   Pending delivery · {message.kind.replaceAll("_", " ")}
                 </p>
                 <p className="muted">Not yet part of the Researcher context.</p>
-                <MarkdownDocument content={message.text} />
+                {message.kind === "user" ? (
+                  <div className="session-user-text">{message.text}</div>
+                ) : (
+                  <MarkdownDocument content={message.text} />
+                )}
               </article>
             ))}
           {!loading &&

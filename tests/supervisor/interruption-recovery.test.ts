@@ -130,6 +130,10 @@ it("keeps the pre-drain crash estimate when repair fails and retries after cance
 
 it("closes a confirmed failed launch without inventing a Supervisor instance, and fences competing starts", async () => {
   const f = await supervisorFixture();
+  f.store.mutate(f.s.research_id, "new_research", (m) => {
+    m.research.status = "stopped";
+    m.research.researcher_status = "stopped";
+  });
   const before = f.store.getResearch(f.s.research_id).state_version;
   const clock = vi.spyOn(Date, "now").mockReturnValue(f.s.created_at + 1000);
   expect(

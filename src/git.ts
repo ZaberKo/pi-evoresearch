@@ -5,6 +5,7 @@ import ignore from "ignore";
 import { dirname, join, resolve, relative, sep } from "node:path";
 import type { Worker, TaskSpec } from "./protocol/index.js";
 import { inside, fail } from "./util.js";
+import { lfsOid, localLfsTail } from "./git-lfs.js";
 export async function git(cwd: string, args: string[]): Promise<string> {
   return (
     await executeCommand("git", args, {
@@ -106,6 +107,21 @@ export async function readAt(
     fail("Invalid Git file reference");
   return git(repo, ["show", commit + ":" + path]);
 }
+
+/** Read committed text, resolving Git LFS from local storage without fetching. */
+export async function readCommittedText(
+  repo: string,
+  commit: string,
+  path: string,
+): Promise<string> {
+  const text = await readAt(repo, commit, path);
+  const oid = lfsOid(text);
+  if (!oid) return text;
+  const content = await localLfsTail(repo, oid, 32 * 1024 * 1024);
+  if (content.size > content.tail.length)
+    fail("Committed file is too large to read as structured text");
+  return content.tail.toString("utf8");
+}
 export async function head(cwd: string): Promise<string> {
   return (await git(cwd, ["rev-parse", "HEAD"])).trim();
 }
@@ -165,7 +181,7 @@ export async function committedRecord(
   let text: string;
   try {
     await safePath(w.worktree_path, path);
-    text = await readAt(task.repo, commit, path);
+    text = await readCommittedText(task.repo, commit, path);
   } catch (error) {
     fail(
       "Cannot read committed " +

@@ -52,9 +52,12 @@ export function roleTools(context: {
     tools.push(
       managedBashTool(cwd, shellGuard, () => handle().session.settingsManager),
     );
+  // Pi prepares parallel calls before executing them. A state transition must
+  // serialize its batch so later calls are guarded against the updated state.
   if (role === "researcher") {
     tools.push({
       name: "launch_worker",
+      executionMode: "sequential",
       label: "Launch worker",
       description:
         "Start a new Worker in its own worktree and branch. parent_worker_id is required: JSON null for the prepared baseline, or the ID of a completed Worker whose final code the new Worker inherits. The assignment is saved as the Worker's assignment.md. Describe the research direction, supporting evidence and necessary constraints; the Worker chooses implementation details. Returns the new worker_id; a paused, budget-exhausted or capacity-full rejection creates no Worker.",
@@ -100,6 +103,7 @@ export function roleTools(context: {
     });
     tools.push({
       name: "stop_worker",
+      executionMode: "sequential",
       label: "Stop Worker",
       description:
         "Cancel one Worker's remaining work when it is no longer worth pursuing. Provide the evidence or coordination reason. This stops its review and managed tasks, preserves its files and history, and sends a notification after shutdown. Already recorded completions are preserved. Cancellation is final; to revisit the direction, launch a new Worker.",
@@ -123,6 +127,7 @@ export function roleTools(context: {
     });
     tools.push({
       name: "refresh_researcher",
+      executionMode: "sequential",
       exposure: "model-only",
       label: "Refresh Researcher",
       description:
@@ -158,6 +163,7 @@ export function roleTools(context: {
   } else if (role === "worker") {
     tools.push({
       name: "request_review",
+      executionMode: "sequential",
       label: "Review implementation",
       description:
         "Review the current committed implementation before formal experiments. Commit the implementation and assignment, leave the worktree clean apart from ignored caches and build output, and finish subagents and background tasks first. Blocks while the Reviewer inspects the frozen code, then returns its ID, commit, decision and Markdown feedback. Omit reviewer_id for a new Reviewer or pass a previous ID to continue that Reviewer. A still-approved commit and its automatic run-output commits need no repeat review.",
@@ -195,6 +201,7 @@ export function roleTools(context: {
     });
     tools.push({
       name: "complete_worker",
+      executionMode: "sequential",
       exposure: "model-only",
       label: "Complete worker",
       description:
@@ -241,6 +248,7 @@ export function roleTools(context: {
     ] as const) {
       tools.push({
         name,
+        executionMode: "sequential",
         exposure: "model-only",
         label:
           decision === "approved"

@@ -247,8 +247,8 @@ function closeRunRecords(
   });
 }
 
-/** A confirmed failed launch never acquired an instance. Do not leave it running
- * or manufacture a Supervisor run. A competing launch/change wins the fence. */
+/** Record a confirmed failed launch without manufacturing a Supervisor run.
+ * A competing launch/change wins the fence. */
 export function finishUnstartedResearch(
   store: Store,
   researchId: string,
@@ -260,7 +260,6 @@ export function finishUnstartedResearch(
     if (
       research.supervisor_instance_id ||
       research.supervisor_pid ||
-      research.status === "stopped" ||
       research.state_version !== version
     )
       return false;

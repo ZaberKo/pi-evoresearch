@@ -1,7 +1,7 @@
 import { readdir, lstat } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
 import type { Baseline, TaskSpec } from "../protocol/index.js";
-import { git, head, readAt, safePath } from "../git.js";
+import { git, head, readCommittedText, safePath } from "../git.js";
 import { fail, hash } from "../util.js";
 import { readMetrics } from "./metrics.js";
 import { validateBaselineResult, parseResult } from "./result.js";
@@ -29,7 +29,11 @@ async function cleanBaselineBranch(task: TaskSpec): Promise<string> {
   for (const source of [task, task.spec]) {
     let committed: string;
     try {
-      committed = await readAt(task.repo, commit, basename(source.path));
+      committed = await readCommittedText(
+        task.repo,
+        commit,
+        basename(source.path),
+      );
     } catch {
       fail(
         "Task source is not committed: " +
@@ -115,7 +119,7 @@ export async function checkBaseline(task: TaskSpec): Promise<Baseline> {
   const read = async (name: string) => {
     try {
       await safePath(task.repo, join(directory, name));
-      return await readAt(task.repo, commit, directory + "/" + name);
+      return await readCommittedText(task.repo, commit, directory + "/" + name);
     } catch {
       fail(
         "Missing committed baseline file: " +

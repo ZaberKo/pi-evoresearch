@@ -2,15 +2,25 @@ import { afterEach, describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import {
+  ModelRuntime,
+  type ExtensionAPI,
+  type ExtensionContext,
+  type ExtensionVirtualModel,
+  type ModelRouteRequest,
+} from "@earendil-works/pi-coding-agent";
 import {
   fauxProvider,
   fauxAssistantMessage,
   Type,
+  type Provider,
 } from "@earendil-works/pi-ai";
-import { createChildBridge } from "../../src/delegation/child-bridge.js";
+import {
+  createChildBridge,
+  connectChildBridge,
+} from "../../src/delegation/child-bridge.js";
 import type { RuntimeBinding } from "../../src/delegation/runtime-bridge.js";
 import { Store } from "../../src/store/index.js";
 import { LLMScheduler } from "../../src/llm/index.js";
@@ -50,6 +60,34 @@ async function bridge(label: string, options: Partial<RuntimeBinding> = {}) {
   });
   cleanups.push(() => handle.dispose());
   return { ...handle, faux, runtime, directory, binding };
+}
+
+async function connectedRuntime(handle: Awaited<ReturnType<typeof bridge>>) {
+  const child = await ModelRuntime.create({
+    modelsPath: null,
+    authPath: join(handle.directory, "child-auth.json"),
+    refreshOnCreate: false,
+  });
+  const connection = JSON.parse(
+    await readFile(join(dirname(handle.entryPath), "connection.json"), "utf8"),
+  );
+  await connectChildBridge(
+    {
+      registerProvider: (value: Provider) =>
+        child.registerNativeProvider(value),
+      registerVirtualModel(value: ExtensionVirtualModel) {
+        child.registerVirtualModel({
+          ...value,
+          route: (request) => value.route(request, {} as ExtensionContext),
+        });
+      },
+      registerTool() {},
+      on() {},
+    } as unknown as ExtensionAPI,
+    connection,
+  );
+  await child.refresh({ allowNetwork: false });
+  return child;
 }
 
 function inChild(entryPath: string, operation: string) {
@@ -99,6 +137,141 @@ function inChild(entryPath: string, operation: string) {
 }
 
 describe("required research helper bridge", () => {
+  it.each(["faux", "router"])(
+    "routes inherited virtual models under %s through the owner and preserves child request state",
+    async (provider) => {
+      const handle = await bridge("routed in the owner");
+      const physical = handle.runtime.getModel("faux", "test")!;
+      const routed: ModelRouteRequest[] = [];
+      handle.runtime.registerVirtualModel({
+        provider,
+        id: "auto",
+        name: "Auto",
+        route(request) {
+          routed.push(request);
+          return {
+            model: physical,
+            thinkingLevel: "off",
+            state: {
+              count:
+                ((request.state as { count?: number } | undefined)?.count ??
+                  0) + 1,
+            },
+          };
+        },
+      });
+      const child = await connectedRuntime(handle);
+      const selected = child.getModel(provider, "auto")!;
+      expect(selected.thinkingLevelMap).toEqual(
+        handle.runtime.getModel(provider, "auto")!.thinkingLevelMap,
+      );
+      const messages = [
+        { role: "user" as const, content: "Child task", timestamp: Date.now() },
+      ];
+      const first = await child.resolveModel(selected, messages, {
+        reason: "user",
+        thinkingLevel: "off",
+      });
+      const second = await child.resolveModel(selected, messages, {
+        reason: "continuation",
+        thinkingLevel: "off",
+        state: first.state,
+      });
+      const failed = {
+        ...fauxAssistantMessage(""),
+        provider: "faux",
+        model: "test",
+        stopReason: "error" as const,
+        errorMessage: "Retry this request",
+      };
+      const third = await child.resolveModel(selected, messages, {
+        reason: "retry",
+        thinkingLevel: "off",
+        state: second.state,
+        failed,
+      });
+      expect(routed.map(({ reason }) => reason)).toEqual([
+        "user",
+        "continuation",
+        "retry",
+      ]);
+      expect(routed[1]!.state).toEqual({ count: 1 });
+      expect(routed[2]!.failed?.message).toEqual(failed);
+      expect(third).toMatchObject({
+        model: { provider: "faux", id: "test" },
+        state: { count: 3 },
+      });
+      expect(routed[0]!.messages).toEqual(messages);
+      handle.runtime.registerVirtualModel({
+        provider,
+        id: "auto",
+        name: "Auto",
+        route(request) {
+          return {
+            model: physical,
+            thinkingLevel: "off",
+            state: request.state,
+          };
+        },
+      });
+      const unchanged = await child.resolveModel(selected, messages, {
+        reason: "continuation",
+        thinkingLevel: "off",
+        state: third.state,
+      });
+      expect(unchanged.state).toBeUndefined();
+      const answer = await child.completeSimple(first.model, { messages });
+      expect(answer.content).toEqual([
+        { type: "text", text: "routed in the owner" },
+      ]);
+      expect(handle.faux.state.callCount).toBe(1);
+    },
+  );
+
+  it("cancels a helper's pending virtual route when its request is aborted", async () => {
+    const handle = await bridge("unused");
+    let started!: () => void;
+    const began = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let cancelled!: () => void;
+    const cancellation = new Promise<void>((resolve) => {
+      cancelled = resolve;
+    });
+    handle.runtime.registerVirtualModel({
+      provider: "router",
+      id: "auto",
+      name: "Auto",
+      async route(request) {
+        started();
+        await new Promise<void>((resolve) =>
+          request.signal!.addEventListener(
+            "abort",
+            () => {
+              cancelled();
+              resolve();
+            },
+            { once: true },
+          ),
+        );
+        throw request.signal!.reason;
+      },
+    });
+    const child = await connectedRuntime(handle);
+    const controller = new AbortController();
+    const route = child.resolveModel(child.getModel("router", "auto")!, [], {
+      reason: "user",
+      thinkingLevel: "off",
+      signal: controller.signal,
+    });
+    const rejected = expect(route).rejects.toThrow();
+    await began;
+    controller.abort(new Error("Child request cancelled"));
+    await rejected;
+    await cancellation;
+    expect(handle.faux.state.callCount).toBe(0);
+  });
+
   it("carries an in-memory provider, tool progress and live role guard into another process", async () => {
     const contexts: unknown[] = [];
     const handle = await bridge("from the owning role", {

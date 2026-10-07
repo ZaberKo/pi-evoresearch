@@ -1,3 +1,4 @@
+import { patchWorker } from "../support/worker-state.js";
 import { resolve } from "node:path";
 import { experimentRelativePath } from "../../src/worker-paths.js";
 import { researchTask } from "../../src/task/index.js";
@@ -181,14 +182,14 @@ async function serviceFixture(maxProposals: number | null = null) {
   );
   git(w.worktree_path, "add", experimentRelativePath(w) + "/assignment.md");
   git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
-  service.updateWorker(w.worker_id, { status: "running" });
+  service.markWorkerStarted(w.worker_id);
   return { root, repo, db, s, service, actor, w, source, assignment };
 }
 async function passReview(
   f: Awaited<ReturnType<typeof serviceFixture>>,
   key = "review-1",
 ) {
-  f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
+  patchWorker(f.service, f.w.worker_id, { status: "reviewing" });
   const candidate = await f.service.validateWorker(f.w.worker_id);
   return acceptReview(
     f,
@@ -407,7 +408,7 @@ describe("Supervisor runner recovery and authorization", () => {
     const f = await serviceFixture();
     await bindWorker(f);
     const supervisor = new Supervisor(f.db, f.s.research_id);
-    f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
+    patchWorker(f.service, f.w.worker_id, { status: "reviewing" });
     const token = f.db.issueToken(f.s.research_id, "reviewer", f.w.worker_id),
       actor: Actor = {
         role: "reviewer",
@@ -468,7 +469,7 @@ describe("Supervisor runner recovery and authorization", () => {
             signal!.addEventListener("abort", () => resolve(), { once: true });
           }),
       });
-    f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
+    patchWorker(f.service, f.w.worker_id, { status: "reviewing" });
     const internal = supervisor as unknown as {
       launch(
         role: "reviewer",
@@ -564,7 +565,7 @@ describe("Supervisor runner recovery and authorization", () => {
           });
         }),
     });
-    f.supervisor.service.updateWorker(f.w.worker_id, { status: "running" });
+    patchWorker(f.supervisor.service, f.w.worker_id, { status: "running" });
     await f.internal.launch("worker", f.w.worker_id);
     const source = {
       file_path: "/native/unfinished.jsonl",
@@ -762,7 +763,7 @@ describe("Completion after implementation review changes", () => {
   it("rejects completion when a later review requests implementation changes", async () => {
     const f = await reportFixture();
     const candidate = await f.service.validateWorker(f.w.worker_id);
-    f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
+    patchWorker(f.service, f.w.worker_id, { status: "reviewing" });
     await acceptReview(
       f,
       f.w.worker_id,
@@ -882,7 +883,7 @@ describe("formal execution admission queue", () => {
     );
     git(w.worktree_path, "add", ".");
     git(w.worktree_path, "commit", "--quiet", "-m", "assignment");
-    f.service.updateWorker(w.worker_id, { status: "running" });
+    patchWorker(f.service, w.worker_id, { status: "running" });
     const secondFixture = { ...f, w };
     await passReview(secondFixture, "queue-review");
     const second = { worker: w, actor: await bindWorker(secondFixture) };
@@ -1044,7 +1045,7 @@ describe("formal execution admission queue", () => {
         "interrupted-first",
       )
     ).result;
-    f.service.updateWorker(f.first.worker.worker_id, { status: "interrupted" });
+    patchWorker(f.service, f.first.worker.worker_id, { status: "interrupted" });
     f.db.mutate(f.s.research_id, "unknown_outcome", (m) =>
       f.db.saveEvaluation(m, { ...execution, status: "unknown" }),
     );
