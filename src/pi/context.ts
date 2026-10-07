@@ -297,7 +297,7 @@ export async function initializeRefreshedContext(options: {
         .join("\n\n"),
   );
   // Keep source provenance as metadata; Pi's retain-none compaction projects
-  // only the summary into the new conversation.
+  // only the summary into context, retaining earlier entries in Full History.
   options.manager.appendCustomEntry(
     "evoresearch-refresh-source",
     options.source,

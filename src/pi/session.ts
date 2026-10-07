@@ -76,6 +76,7 @@ export interface ResearchSessionOptions {
   systemInstructions?: string;
   sessionRef?: SessionRef | null;
   parentRef?: SessionRef | null;
+  /** Pending summary reset. With sessionRef, append it to the same history. */
   refreshSource?: SessionRef | null;
   allowInterruptedSource?: boolean;
   reloadNotice?: string;
@@ -382,11 +383,7 @@ export async function createResearchSession(
           summaryTokens,
           facts: options.factsPrompt,
         });
-      else if (
-        !options.sessionRef &&
-        options.role === "researcher" &&
-        options.refreshSource
-      )
+      else if (options.role === "researcher" && options.refreshSource)
         await initializeRefreshedContext({
           manager,
           source: options.refreshSource,

@@ -39,6 +39,6 @@ pi-evoresearch 通过 Pi 启动种群式研究：Supervisor 在独立后台进�
 | baseline              | 准备阶段已测量、已提交的起点；没有 Worker ID，不占 proposal 预算        |
 | Subagent              | 三个角色内部的辅助 Agent，由 pi-subagents 管理，不是种群中的 Worker     |
 | compact               | 在同一会话中用摘要替代较早上下文；原始历史仍保留                        |
-| refresh               | Researcher 主动结束旧会话并创建新会话；保留总结，不复制旧对话尾部       |
+| refresh               | Researcher 在同一会话保留完整历史；上下文重置为总结，不保留旧对话尾部       |
 
 代码契约集中在 [protocol](../../src/protocol/index.ts)。示例中的路径、ID 和指标仅用于说明，不是框架预设的研究目标。

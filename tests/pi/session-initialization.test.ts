@@ -9,6 +9,7 @@ import {
 } from "@earendil-works/pi-ai";
 import type { Role, SessionRef } from "../../src/protocol/index.js";
 import { reference } from "../../src/pi/context.js";
+import { readRecordedSession } from "../../src/pi/session-records.js";
 import { durableSessionReference } from "../../src/runner/lifecycle.js";
 import { sessionUsage } from "../../src/pi/usage.js";
 import * as bridges from "../../src/delegation/child-bridge.js";
@@ -26,6 +27,114 @@ import {
 
 const directory = useContextDirectories();
 const initialPrompt = "Current assignment accepted before initialization";
+
+it("refreshes the same native session repeatedly without retaining a dialogue tail or duplicating usage", async () => {
+  const { options, source, summaryCall, fake } = await attempt(
+    "researcher",
+    false,
+  );
+  fake.setResponses([summaryResponse(), summaryResponse()]);
+  const original = readRecordedSession(
+    source,
+    options.cwd,
+  ).manager.getEntries();
+  let ref = source;
+  for (let round = 1; round <= 2; round++) {
+    const handle = await createResearchSession({
+      ...options,
+      sessionRef: ref,
+      refreshSource: ref,
+    });
+    try {
+      expect(handle.manager.getSessionFile()).toBe(source.file_path);
+      expect(handle.manager.getSessionId()).toBe(source.session_id);
+      expect(handle.manager.getEntries().slice(0, original.length)).toEqual(
+        original,
+      );
+      const context = handle.session.messages;
+      expect(context).toHaveLength(1);
+      expect(JSON.stringify(context)).toContain("Inherited summary");
+      expect(JSON.stringify(context)).not.toContain(
+        "Recent decision retained verbatim",
+      );
+      expect(
+        sessionUsage(handle.manager.getSessionId(), handle.manager.getEntries())
+          .usage.total_tokens,
+      ).toBe((await summedSummaryUsage(summaryCall)).total_tokens);
+      handle.manager.appendMessage({
+        role: "user",
+        content: `After refresh ${round}`,
+        timestamp: Date.now(),
+      });
+      handle.manager.appendMessage(fauxAssistantMessage(`Decision ${round}`));
+      ref = (await durableSessionReference(handle.manager))!;
+    } finally {
+      await handle.dispose();
+    }
+  }
+  expect(summaryCall).toHaveBeenCalledTimes(2);
+  const saved = readRecordedSession(ref, options.cwd).manager;
+  expect(
+    saved
+      .getEntries()
+      .filter(
+        (entry) =>
+          entry.type === "custom" &&
+          entry.customType === "evoresearch.usage_scope",
+      ),
+  ).toHaveLength(1);
+  expect(JSON.stringify(saved.getEntries())).toContain("After refresh 1");
+  expect(JSON.stringify(saved.buildSessionContext().messages)).not.toContain(
+    "After refresh 1",
+  );
+  expect(JSON.stringify(saved.buildSessionContext().messages)).toContain(
+    "After refresh 2",
+  );
+  // Earlier dashboard frames and Reviewer snapshots remain bounded by their references.
+  expect(readRecordedSession(source, options.cwd).manager.getEntries()).toEqual(
+    original,
+  );
+  const resumed = await createResearchSession({
+    ...options,
+    sessionRef: ref,
+    refreshSource: undefined,
+  });
+  try {
+    expect(summaryCall).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(resumed.session.messages)).toContain(
+      "After refresh 2",
+    );
+  } finally {
+    await resumed.dispose();
+  }
+});
+
+it("preserves the pre-refresh context when summarizing the same session fails", async () => {
+  const { options, source, summaryCall } = await attempt("researcher");
+  retrySettings(options, { enabled: false, maxRetries: 0, baseDelayMs: 1 });
+  const original = readRecordedSession(source, options.cwd).manager;
+  let diagnostic: SessionRef | undefined;
+  await expect(
+    createResearchSession({
+      ...options,
+      sessionRef: source,
+      onInitializationFailure: async (manager) => {
+        diagnostic = (await durableSessionReference(manager))!;
+      },
+    }),
+  ).rejects.toThrow("Billed summary failed");
+  expect(diagnostic?.file_path).toBe(source.file_path);
+  const saved = readRecordedSession(diagnostic!, options.cwd).manager;
+  expect(saved.buildSessionContext().messages).toEqual(
+    original.buildSessionContext().messages,
+  );
+  expect(
+    sessionUsage(saved.getSessionId(), saved.getEntries()).usage.total_tokens,
+  ).toBe((await summedSummaryUsage(summaryCall)).total_tokens);
+  expect(readRecordedSession(source, options.cwd).manager.getEntries()).toEqual(
+    original.getEntries(),
+  );
+});
 
 async function attempt(role: Role, summaryFails = true) {
   const root = directory(),

@@ -1448,7 +1448,8 @@ export class Supervisor {
             source: m.research.researcher_session ?? context.source,
           });
         }
-        m.research.researcher_session = null;
+        // Refresh continues the native history; failed-role retries start anew.
+        if (context?.kind !== "refresh") m.research.researcher_session = null;
         m.research.researcher_status = "starting";
         return {};
       });

@@ -74,7 +74,7 @@ Git worktree 共享对象库，但检出的文件仍各自占磁盘。ignored �
 
 工作目录编码来自绝对路径：去掉开头的路径分隔符，再将路径分隔符和冒号替换为 `-`。Researcher 使用 `<项目>/.evoresearch/<research_id>/`；Worker 与审查它的 Reviewer 都使用该 Worker 的 worktree，因此位于同一个 sessions 子目录，但各有独立 JSONL。这里不按角色名称再分目录，也不把对话 JSONL 存入项目研究目录。界面的 Session file 显示实际文件路径。
 
-Researcher refresh 创建新会话文件；复用 Reviewer 则继续写同一个文件，各轮审查保存各自的历史边界。角色与文件的对应关系以数据库引用为准，不能只靠目录名判断。路径构造见 [session.ts](../../src/pi/session.ts)。
+Researcher refresh 继续写同一个会话文件，以原生 compaction 重置上下文；失败恢复和显式加载已停止研究仍创建新会话。复用 Reviewer 也继续写同一个文件，各轮审查保存各自的历史边界。角色与文件的对应关系以数据库引用为准，不能只靠目录名判断。路径构造见 [session.ts](../../src/pi/session.ts)。
 
 同一 Worker 的 Reviewer 共享背景仅缓存在 Supervisor 内存，通过 IPC 交给角色进程；Worker 结束或 Supervisor 关闭时释放。不会新增缓存文件、数据库字段或 JSONL 缓存元数据，也不从 user 消息提取缓存。完整首次输入由 Pi 正常记录为一条 user 消息。Reviewer 是独立新会话，不复制 Researcher 原生历史或初始化 compaction。详见 [上下文设计](CONTEXT.md#构造本次审查上下文)。
 
@@ -98,7 +98,7 @@ pi-subagents 的助手会话默认放在父 JSONL 旁边的同名目录内，由
 
 Pi compact 会追加摘要，旧历史仍在文件中。界面因此能分别展示完整历史和压缩后保留的上下文。历史查询使用实体快照中的原生记录 ID 限制可见范围，不保存会话字节偏移；报告按 `commit:path` 读取，避免用现在的文件内容冒充过去版本。
 
-`refresh_researcher({handoff})` 覆盖研究目录中的同一份 `researcher_handoff.md`。新会话只继承汇总 summary，summary 引用该文件而不加载全文；旧会话正常留档。交接文件不另建每代副本。具体顺序见[上下文设计](CONTEXT.md)。
+`refresh_researcher({handoff})` 覆盖研究目录中的同一份 `researcher_handoff.md`。同一会话追加汇总 summary，summary 引用该文件而不加载全文；完整历史保留，模型上下文不保留旧对话原文。交接文件不另建每代副本。具体顺序见[上下文设计](CONTEXT.md)。
 
 ## 写入顺序与失败边界
 

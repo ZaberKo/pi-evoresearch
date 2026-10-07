@@ -386,6 +386,10 @@ async function runRoleWithStore(
             researcherContextKey(research.research_id),
           )
         : undefined;
+    // A refresh reuses the session ID; application is tracked per request.
+    const pendingContext = initialContext?.applied_session_id
+      ? undefined
+      : initialContext;
     handle = await createResearchSession({
       role,
       signal: controller.signal,
@@ -396,8 +400,8 @@ async function runRoleWithStore(
       initialPrompt: prompt,
       systemInstructions: roleInstructions(role),
       sessionRef,
-      refreshSource: initialContext?.source,
-      reloadNotice: initialContext?.notice,
+      refreshSource: pendingContext?.source,
+      reloadNotice: pendingContext?.notice,
       allowInterruptedSource:
         role === "researcher" && initialContext?.kind !== "refresh",
       parentRef:
@@ -478,7 +482,7 @@ async function runRoleWithStore(
       persisted = true;
     } catch {}
     await rpc("register", {
-      context_request_id: !sessionRef ? initialContext?.request_id : undefined,
+      context_request_id: pendingContext?.request_id,
       session_id: handle.manager.getSessionId(),
       pid: process.pid,
       process_start_identity: identity,

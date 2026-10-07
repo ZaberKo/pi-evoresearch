@@ -28,7 +28,7 @@
 | Reviewer                               | 独立会话；派发时 Researcher 的摘要 + 近期对话文字摘录，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息；通过工具按需读取 diff 和文件     | 不附研究状态总表或 inbox   |
 | refresh／失败恢复／加载后的 Researcher | 全部旧保留上下文的摘要；不复制旧对话尾部                                    | 路径说明在共享 summary 中；加载时另附退出说明                             | 当前尚未结束的 Worker 简表 |
 
-三个角色都将当前任务和开始工作的说明合并为一条首次 user 消息，通过 Pi 原生 `prompt()` 写入和执行，不预先追加独立的任务消息。子 Worker 的继承摘要仍由 Pi compaction 承载，然后追加这一条当前任务消息。框架不恢复中断 Worker 的执行；Researcher refresh、失败恢复或显式加载已停止研究时，新会话以旧对话摘要初始化，再追加继续工作的短指令，不直接续接旧消息；加载时另附退出说明。
+三个角色都将当前任务和开始工作的说明合并为一条首次 user 消息，通过 Pi 原生 `prompt()` 写入和执行，不预先追加独立的任务消息。子 Worker 的继承摘要仍由 Pi compaction 承载，然后追加这一条当前任务消息。框架不恢复中断 Worker 的执行；Researcher refresh 在同一会话内追加不保留旧对话原文的摘要；失败恢复或显式加载已停止研究则以旧对话摘要初始化新会话。两者都追加继续工作的短指令，不直接续接旧消息；加载时另附退出说明。
 
 三者的首次 user 消息都先说明当前要做什么，再给出 assignment（如有）、身份与文件路径。Reviewer 另外将 Researcher 的历史参考材料放在本轮任务之后，并明确说明它不是待续接的对话或当前指令。
 
@@ -92,7 +92,7 @@ Pi 保留边界之后的近期原始对话及工具结果
 
 TUI 和 Dashboard 的 Researcher 输入框输入 `/compact` 共用压缩入口：先等待会话空闲和辅助任务交付结束，再生成摘要，不用 compact 中断正在运行的工具。摘要为空、生成失败或附加内容与近期对话无法放入实际模型窗口时，本次定制压缩取消并记录诊断，不退回一个遗漏这些内容的通用摘要。
 
-### refresh：新会话只继承 summary
+### refresh：保留历史，上下文只保留 summary
 
 ```text
 角色 system prompt
@@ -104,13 +104,13 @@ TUI 和 Dashboard 的 Researcher 输入框输入 `/compact` 共用压缩入口�
 
 1. Researcher 调用 `refresh_researcher({handoff})`，函数覆盖写入 Research 目录的 `researcher_handoff.md`，只保留这一份文件。
 2. 旧会话在 Pi 的 `finishTurn` 回调中返回 `{ action: "end" }`，在本批全部工具结果返回后停止继续生成；runner 保存最终会话引用。
-3. Supervisor 等旧角色清理完成，按本次 refresh 请求为新会话保留固定摘要来源；此时不增加计数。
+3. Supervisor 等旧角色清理完成，冻结最终会话引用作为摘要来源，保留当前会话路径；此时不增加计数。
 4. 新 Researcher 使用全部旧保留上下文生成共享 summary。已经 compact 的历史以旧摘要参与；未压缩的旧消息全部参与。
-5. 新 JSONL 会话记录摘要，不复制旧 assistant/user/tool 消息。handoff 只作为文件路径和说明附在 summary 中，不再把正文作为另一条 inbox 消息投递。
+5. 新 runner 重新打开同一个 session JSONL，通过 Pi 原生 compaction 追加摘要，保留范围设为零。Full History 保留刷新前后的完整记录；Context 和模型输入只包含该摘要及之后的新消息，不保留旧 assistant/user/tool 消息原文。handoff 只作为文件路径和说明附在 summary 中，不再把正文作为另一条 inbox 消息投递。
 
 新上下文构建成功且运行实例登记后，`researcher_refresh_count` 才增加一次。该字段只用于统计，不用于会话校验；失败或未完成的 refresh 不增加。
 
-refresh 不等待 Worker，也不重启它们。尚未交付的完成结果由新 Researcher 通过正常 inbox 流程接收。创建新会话没有额外的初始长度拒绝门槛；后续上下文压力仍交给 Pi 的压缩流程。
+refresh 不等待 Worker，也不重启它们。尚未交付的完成结果由新 Researcher 通过正常 inbox 流程接收。刷新没有额外的初始长度拒绝门槛；后续上下文压力仍交给 Pi 的压缩流程。
 
 ## Worker：继承实现背景
 
@@ -216,7 +216,7 @@ nicobailon/pi-subagents 0.75.0 把后台结果格式化为 `subagent-notify` cus
 
 Agent 从自己的 Pi SessionManager 捕获会话引用，确认文件已持久化后提交给 Supervisor。只读读取按引用中的 `last_entry_id` 找到完整记录即停止，之后追加的内容不参与该历史快照；使用 Pi 的 `SessionManager.inMemory()` 构建原生上下文投影，避免文件打开 API 修整写入中的源文件。边界缺失、选中分支缺失或其哈希不匹配时明确报错。Researcher 派发工具批次尚未闭合时，专门读取后来已完成的记录以寻找闭合节点，再冻结新的记录 ID；实际恢复或继承父 Worker 会话时，要求源文件完整后才使用原生打开／分支 API。
 
-`SessionRef` 保存原生 JSONL 路径、session ID、leaf ID、last entry ID、branch hash。`leaf_id` 确定当前上下文分支，`last_entry_id` 确定 Full History 的最后一条记录；切回早期分支时两者可以不同。引用随 Research/Worker/Review 的事件历史保存，不另存会话字节边界；它是定位引用，不是完整对话副本。compact 改变后续选取的上下文，refresh 创建新会话，旧文件仍保留。
+`SessionRef` 保存原生 JSONL 路径、session ID、leaf ID、last entry ID、branch hash。`leaf_id` 确定当前上下文分支，`last_entry_id` 确定 Full History 的最后一条记录；切回早期分支时两者可以不同。引用随 Research/Worker/Review 的事件历史保存，不另存会话字节边界；它是定位引用，不是完整对话副本。compact 改变后续选取的上下文；refresh 也在同一文件追加 compaction，但不保留任何旧对话原文。刷新前的历史引用仍按原 leaf/last entry 读取，不会包含后续摘要和消息。
 
 读取记录的分支时，缺失 leaf/祖先、重复 entry ID 或循环父引用会明确报错；不会因位置缺失而回退到最新对话，也不会继续遍历损坏的循环。模型上下文仍由 Pi 原生投影构建。历史页面的基础 system prompt 和模型信息取自选中的分支，不取文件中其他分支的最后一条记录。
 

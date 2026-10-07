@@ -518,7 +518,9 @@ it("refresh freezes the final closed session after cleanup and preserves queued 
     kind: "refresh",
     source: finalSource,
   });
-  expect(f.store.getResearch(f.s.research_id).researcher_session).toBeNull();
+  expect(f.store.getResearch(f.s.research_id).researcher_session).toEqual(
+    finalSource,
+  );
   expect(
     f.store.messages(f.s.research_id, true).map((m) => m.message_id),
   ).toContain("queued-result");

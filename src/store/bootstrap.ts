@@ -64,6 +64,21 @@ function hasBusinessTables(db: Database.Database): boolean {
   );
 }
 
+function incompatibleDatabase(reason: string, path: string): never {
+  return fail(
+    reason +
+      " at " +
+      path +
+      ". This version does not migrate older databases. " +
+      "To continue, stop all running research and close Pi instances using this database, then delete the following files and retry:\n" +
+      [path, path + "-wal", path + "-shm"]
+        .map((file) => "- " + file)
+        .join("\n") +
+      "\nThis clears saved research records for all projects using this database. Project files, Git branches and native Pi sessions remain. Back up the database first if you need to keep its records.",
+    "unsupported_schema",
+  );
+}
+
 /** Only an empty database is initialized; existing schemas are never repaired. */
 export function initializeDatabase(db: Database.Database, path: string): void {
   db.exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON");
@@ -72,12 +87,7 @@ export function initializeDatabase(db: Database.Database, path: string): void {
   const validate = () => {
     validateSchema(db, path);
     if (db.pragma("user_version", { simple: true }) !== DATA_FORMAT_VERSION)
-      fail(
-        "Unsupported SQLite data format at " +
-          path +
-          ". This version does not migrate older databases.",
-        "unsupported_schema",
-      );
+      incompatibleDatabase("Unsupported SQLite data format", path);
   };
   if (hasBusinessTables(db)) {
     db.transaction(validate).deferred();
@@ -95,13 +105,9 @@ function validateSchema(db: Database.Database, path: string): void {
   for (const table of Object.values(tables)) {
     const config = getTableConfig(table);
     const reject = () =>
-      fail(
-        "Unsupported SQLite schema for table " +
-          config.name +
-          " at " +
-          path +
-          ". This version does not migrate older databases. Keep the existing database for its original version; use a separate PI_CODING_AGENT_DIR for a new research.",
-        "unsupported_schema",
+      incompatibleDatabase(
+        "Unsupported SQLite schema for table " + config.name,
+        path,
       );
     const columns = db
       .prepare(

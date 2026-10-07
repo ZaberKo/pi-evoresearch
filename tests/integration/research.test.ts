@@ -18,6 +18,7 @@ import { join, resolve } from "node:path";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 import { Store } from "../../src/store/index.js";
+import { readSessionLog } from "../../src/server/session-log.js";
 import { inspectProcessGroup } from "../../src/resources/process-group.js";
 import { sleep } from "../../src/util.js";
 import { processIdentity } from "../../src/process/identity.js";
@@ -731,6 +732,29 @@ Write metrics.json into the output directory using primary and auxiliary objects
       );
       if (refresh) {
         const current = store.getResearch(researchId).researcher_session!;
+        const beforeRefresh = workers[0]!.researcher_session_snapshot!;
+        expect(current.file_path).toBe(beforeRefresh.file_path);
+        expect(current.session_id).toBe(beforeRefresh.session_id);
+        const history = await readSessionLog(store, researchId, {
+          target: "researcher",
+          view: "history",
+          before: null,
+        });
+        const context = await readSessionLog(store, researchId, {
+          target: "researcher",
+          view: "context",
+          before: null,
+        });
+        expect(
+          history.entries.some(
+            (entry) => (entry as { id: string }).id === beforeRefresh.leaf_id,
+          ),
+        ).toBe(true);
+        expect(
+          context.entries.some(
+            (entry) => (entry as { id: string }).id === beforeRefresh.leaf_id,
+          ),
+        ).toBe(false);
         const manager = openRecordedSession(
           current,
           repo,

@@ -281,6 +281,10 @@ it("reports an incompatible schema without rewriting or migrating its columns", 
   expect(() => new Store(path)).toThrow(
     "Unsupported SQLite schema for table workers",
   );
+  expect(() => new Store(path)).toThrow(
+    "then delete the following files and retry",
+  );
+  expect(() => new Store(path)).toThrow(path + "-wal");
   const { default: Database } = await import("better-sqlite3");
   const raw = new Database(path);
   try {
@@ -299,6 +303,10 @@ it("reports an incompatible schema without rewriting or migrating its columns", 
 it("rejects a different data format without migrating the database", () => {
   const store = database();
   store.db.pragma("user_version=0");
+  expect(() => new Store(store.path)).toThrow(
+    "clears saved research records for all projects",
+  );
+  expect(() => new Store(store.path)).toThrow(store.path + "-shm");
   expect(() => new Store(store.path)).toThrow("Unsupported SQLite data format");
   expect(store.db.pragma("user_version", { simple: true })).toBe(0);
 });

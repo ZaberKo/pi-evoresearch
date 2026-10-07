@@ -126,7 +126,7 @@ export function roleTools(context: {
       exposure: "model-only",
       label: "Refresh Researcher",
       description:
-        "Continue the research in a fresh conversation using a summary, your handoff and current unfinished Workers. Finish or stop your subagents and background tasks and receive their results first; make this your final action. The tool replaces researcher_handoff.md with `handoff`; Workers keep running. On success this conversation ends with no further reply or cleanup needed. The full previous dialogue is not carried over.",
+        "Continue the research from a summary, your handoff and current unfinished Workers. Finish or stop your subagents and background tasks and receive their results first; make this your final action. The tool replaces researcher_handoff.md with `handoff`; Workers keep running. On success this turn ends with no further reply or cleanup needed. The next turn starts from the summary without retaining recent dialogue in context.",
       parameters: Type.Object(
         {
           handoff: Type.String({
