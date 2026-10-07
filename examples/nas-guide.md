@@ -32,7 +32,7 @@ docker run -it --init --name evo-nas \
 
 ## 2. 准备项目
 
-以下只是一个示例，展示如何传入 domain knowledge，以及如何指定可用 GPU。示例领域指南已打包到容器中，路径为 `/opt/pi-evoresearch/examples/domain-preparation-guide/pytorch-training-optimization`。请按项目需求调整目标、领域指南和 GPU 安排。
+以下示例展示如何传入 domain knowledge，以及如何指定可用 GPU。示例领域指南已打包到容器中，路径为 `/opt/pi-evoresearch/examples/domain-preparation-guide/pytorch-training-optimization`。请按项目需求调整目标、领域指南和 GPU 安排。
 
 例如只允许使用 GPU 0、2，在项目根目录的 Pi 普通输入框中输入：
 
@@ -41,6 +41,17 @@ docker run -it --init --name evo-nas \
 
 Prepare this project with domain knowledge from /opt/pi-evoresearch/examples/domain-preparation-guide/pytorch-training-optimization.
 Reduce inference latency while improving the project's task metric.
+Use uv (.venv is already configured with all packages installed); use only GPUs 0 and 2 and set max_concurrent_workers to 2.
+Each run must use exactly one idle GPU from this set. Wait for a GPU to become available if neither is idle; do not share a GPU between concurrent runs.
+```
+
+也可以指定延迟约束，例如要求推理延迟不超过原始 baseline 的 75%，同时改善项目任务指标：
+
+```text
+/skill:prepare-evoresearch
+
+Prepare this project with domain knowledge from /opt/pi-evoresearch/examples/domain-preparation-guide/pytorch-training-optimization.
+Improve the project's task metric subject to inference latency being <= 75% of the original baseline.
 Use uv (.venv is already configured with all packages installed); use only GPUs 0 and 2 and set max_concurrent_workers to 2.
 Each run must use exactly one idle GPU from this set. Wait for a GPU to become available if neither is idle; do not share a GPU between concurrent runs.
 ```
