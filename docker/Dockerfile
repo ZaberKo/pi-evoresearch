@@ -54,6 +54,8 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
 
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 
+RUN git lfs install --skip-repo
+
 # Pi's extension loader needs a hoisted layout for pi-web-access imports.
 RUN pnpm add --global @earendil-works/pi-coding-agent \
     && mkdir -p ~/.pi/agent/npm \
@@ -61,8 +63,7 @@ RUN pnpm add --global @earendil-works/pi-coding-agent \
     && printf '%s\n' '{"npmCommand":["pnpm"]}' > ~/.pi/agent/settings.json \
     && pi install npm:pi-subagents \
     && pi install npm:pi-web-access \
-    && pi install npm:pi-powerline-footer \
-    && git lfs install --skip-repo
+    && pi install npm:pi-powerline-footer
 
 COPY --chown=pi:pi package.json pnpm-lock.yaml pnpm-workspace.yaml /opt/pi-evoresearch/
 COPY --chown=pi:pi web/package.json /opt/pi-evoresearch/web/package.json
@@ -73,4 +74,5 @@ COPY --chown=pi:pi . .
 RUN pnpm build && pi install /opt/pi-evoresearch
 
 WORKDIR /workspace
-CMD ["bash", "-ic", "exec pi"]
+VOLUME ["/home/pi/.pi"]
+CMD ["bash", "-i"]

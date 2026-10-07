@@ -1,37 +1,23 @@
-# This Dockerfile uses the repository root as its build context.
-# Exclude local credentials, research state, references, dependencies and outputs.
-**
+# Build from the repository root; include only project source and documentation.
+*
 !package.json
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
-!tsconfig.json
-!tsconfig.build.json
+!tsconfig*.json
 !README.md
 !LICENSE
 !src/
-!src/**
 !extensions/
-!extensions/**
 !skills/
-!skills/**
 !docs/
-!docs/**
 !examples/
-!examples/**
 !scripts/
-!scripts/copy-role-prompts.ts
 !web/
-!web/package.json
-!web/tsconfig.json
-!web/vite.config.ts
-!web/index.html
-!web/src/
-!web/src/**
-!web/public/
-!web/public/**
+
+# These can also occur inside the included directories.
 **/node_modules
-**/.env
-**/.env.*
-**/.pi
+**/dist
 **/.git
+**/.pi
+**/.env*
 **/__pycache__

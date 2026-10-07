@@ -1,10 +1,14 @@
 # PyTorch 训练与推理优化：快速上手
 
-目标：将推理延迟降到原始 baseline 的 **75% 或以下**，同时改善项目任务指标。
+目标：降低推理延迟，同时改善项目任务指标。
 
 ## 1. 用 Docker 启动
 
-Pi 会直接修改项目文件，建议在 Docker 中运行。以下以 Linux + NVIDIA GPU 为例，宿主机需安装 Docker、NVIDIA 驱动和 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)。
+Pi 没有对 Agent 操作进行权限管理，Agent 拥有运行用户的完整权限，可能误删或修改项目之外的内容。建议在 Docker 中运行，以限制影响范围；也方便通过镜像保留和控制 Pi 及相关插件的版本，它们更新很快。
+
+以下以 Linux + NVIDIA GPU 为例，宿主机需安装 Docker、NVIDIA 驱动和 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)。
+
+如果是华为NPU, 将 [Dockerfile](../docker/Dockerfile) 的base image修改为诸如 `FROM ascendai/torch-npu:2.12.0.post2-cann9.1.0-910b-ubuntu22.04-py3.12` 这类镜像即可.
 
 在本插件仓库根目录，以项目文件所属的非 root 用户构建，匹配容器的文件权限：
 
@@ -14,7 +18,7 @@ docker build --pull --no-cache -f docker/Dockerfile -t pi-evoresearch:dev \
   --build-arg USER_GID="$(id -g)" .
 ```
 
-将路径换成要优化的完整 Git 仓库，启动容器并进入 Pi：
+将路径换成要优化的完整 Git 仓库，启动容器并进入 Bash：
 
 ```sh
 docker run -it --init --name evo-nas \
@@ -24,27 +28,32 @@ docker run -it --init --name evo-nas \
   pi-evoresearch:dev
 ```
 
-首次用 `/login` 登录 Z.ai。项目需配置 Git 用户名/邮箱，并在容器内准备好 uv `.venv` 和依赖；镜像不预装 PyTorch。项目文件保存在宿主机，Pi 登录与研究记录保存在容器中。
+在 Bash 中配置 Git 用户名/邮箱，并准备好 uv `.venv` 和依赖，再运行 `pi`；镜像不预装 PyTorch。首次在 Pi 中用 `/login zai` 登录 Z.ai。项目文件保存在宿主机，Pi 登录与研究数据库保存在 Docker 自动创建的匿名卷中。
 
 ## 2. 准备项目
 
-在项目根目录的 Pi 普通输入框中输入，例如只用 GPU 0、2：
+以下只是一个示例，展示如何传入 domain knowledge，以及如何指定可用 GPU。示例领域指南已打包到容器中，路径为 `/opt/pi-evoresearch/examples/domain-preparation-guide/pytorch-training-optimization`。请按项目需求调整目标、领域指南和 GPU 安排。
+
+例如只允许使用 GPU 0、2，在项目根目录的 Pi 普通输入框中输入：
 
 ```text
 /skill:prepare-evoresearch
 
 Prepare this project with domain knowledge from /opt/pi-evoresearch/examples/domain-preparation-guide/pytorch-training-optimization.
-Cut latency to ≤75% of the original baseline while improving the project's task metric.
+Reduce inference latency while improving the project's task metric.
 Use uv (.venv is already configured with all packages installed); use only GPUs 0 and 2 and set max_concurrent_workers to 2.
+Each run must use exactly one idle GPU from this set. Wait for a GPU to become available if neither is idle; do not share a GPU between concurrent runs.
 ```
 
-领域指南已包含在镜像的上述路径中。使用全部 GPU 时，将设备要求改为 `use all GPUs on this node and set max_concurrent_workers to the GPU count`。
+允许使用全部 GPU 时，可将设备范围改为 `use all GPUs on this node and set max_concurrent_workers to the GPU count`，仍要求每个 run 只使用一张空闲 GPU。
 
 准备阶段会生成任务文件、测量 baseline 并提交准备分支。
 
-## 3. 配置 GLM-5.3 并开始研究
+## 3. 配置 evoresearch 并开始研究
 
-**推荐模型请求并发设为 2，并在约 256K 上下文时自动压缩，以保持长会话性能。** Pi 的 `zai/glm-5.3` 窗口为 1,000,000 tokens；触发点为 `contextWindow - reserveTokens`，因此设置 `reserveTokens: 744000`。
+以下以 GLM-5.3 为例配置角色模型、LLM 请求并发和上下文压缩。GLM-5.3 API 通常提供的并发额度较少，因此示例将 `llm.max_concurrent_requests` 设为 2，以避免触发限流和 HTTP 429 等报错；实际值应按账号的 API 并发额度调整。使用 DeepSeek 时，不需要设置过小的 LLM 并发上限，可根据服务限流和实际需求提高此值。LLM 请求并发与上一节的 GPU/run 并发分别配置。
+
+**建议在约 256K tokens 上下文时触发 compact，以改善长会话中的模型效果；使用 DeepSeek 时也保留这个压缩目标。** 触发点为 `contextWindow - reserveTokens`。下面的 GLM 示例按 1,000,000 tokens 的窗口计算，设置 `reserveTokens: 744000`；更换模型时，按 Pi 中该模型的实际窗口重新计算 `reserveTokens`。
 
 将以下字段合并到项目 `.pi/evoresearch/config.jsonc`，保留其他配置：
 
