@@ -82,12 +82,10 @@ export function useCandidatePreview() {
     },
     onFocus: (event) => show(event.target),
     onBlur: (event) => {
-      if (
-        !(
-          event.relatedTarget instanceof Element &&
-          event.relatedTarget.closest("[data-candidate-id], .candidate-preview")
-        )
-      )
+      if (!(
+        event.relatedTarget instanceof Element &&
+        event.relatedTarget.closest("[data-candidate-id], .candidate-preview")
+      ))
         scheduleClose();
     },
     onPointerUp: (event) => {
@@ -159,7 +157,7 @@ export function CandidatePreview({
       ref={card}
       role="region"
       className="candidate-preview"
-      aria-label="Candidate summary"
+      aria-label="Result summary"
       style={position}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
@@ -173,7 +171,7 @@ export function CandidatePreview({
         <IconButton
           icon={X}
           size="sm"
-          label="Close candidate summary"
+          label="Close result summary"
           onClick={onClose}
         />
       </header>

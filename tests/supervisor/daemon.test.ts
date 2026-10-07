@@ -124,13 +124,13 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
   f.store.mutate(f.s.research_id, "review_started", (m) => {
     f.store.saveReview(m, {
       review_id: "stopped-review",
-      run_boundary: 0,
+
       reviewer_id: "reviewer-test",
       decision: "approved" as const,
       research_id: f.s.research_id,
       worker_id: f.w.worker_id,
       status: "running",
-      candidate_commit: "a".repeat(40),
+      reviewed_commit: "a".repeat(40),
 
       feedback: "",
       session: null,
@@ -165,12 +165,10 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
 it.each(["stop", "kill", "agent"] as const)(
   "drains a detached Supervisor's role, guard and command before recovery (%s)",
   async (ending) => {
-    const { startSupervisor } = await import(
-      "../../src/supervisor/detached.js"
-    );
-    const { subagentsPackagePath } = await import(
-      "../support/research-session.js"
-    );
+    const { startSupervisor } =
+      await import("../../src/supervisor/detached.js");
+    const { subagentsPackagePath } =
+      await import("../support/research-session.js");
     const f = await supervisorFixture();
     const agentDir = join(f.root, "agent");
     const pidFile = join(f.root, "command.pid");

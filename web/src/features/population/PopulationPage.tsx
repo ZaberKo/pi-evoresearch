@@ -36,9 +36,9 @@ export function PopulationPage({
   return (
     <>
       <SectionHeading
-        eyebrow="Candidate ancestry"
+        eyebrow="Code ancestry"
         title="Population"
-        description="Every Worker branches from the baseline or an earlier Worker. Select a candidate to inspect its evidence."
+        description="Every Worker branches from the baseline or an earlier Worker. Select a Worker or the baseline to inspect its results."
         actions={
           pendingCount > 0 && (
             <Button
@@ -47,7 +47,7 @@ export function PopulationPage({
               trailingIcon={X}
               onClick={onDismissPending}
             >
-              {pendingCount} new candidates · dismiss
+              {pendingCount} new workers · dismiss
             </Button>
           )
         }

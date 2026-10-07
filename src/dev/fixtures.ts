@@ -123,7 +123,6 @@ export async function startFixture(options: { devOrigins: string[] }) {
       finished_at: i < 15 ? started + i * 120000 + 95000 : null,
 
       final_commit: i < 15 ? hash(workerId).slice(0, 40) : null,
-      candidate_commit: null,
       report: null,
       result:
         i < 15

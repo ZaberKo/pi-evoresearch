@@ -153,6 +153,7 @@ export function createBackgroundExtension(
       shellPath: () => settings(context!).getShellPath(),
       evaluation: options.evaluation,
       onChange: wake,
+      onError,
     });
     return jobs;
   };

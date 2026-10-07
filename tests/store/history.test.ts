@@ -84,7 +84,6 @@ function fixture() {
       finished_at: number + 100,
 
       final_commit: "abc",
-      candidate_commit: "abc",
       report: { file_path: "report.md", content: "" },
       result: {
         ...{ primary: { loss: number }, auxiliary: {} },
@@ -330,7 +329,9 @@ describe("SQLite historical queries", () => {
             experimentRelativePath(worker),
             "run-" + number,
           ),
-          candidate_commit: "measured-code",
+          code_commit: "measured-code",
+          output_commit: null,
+          archive_error: null,
 
           command: "evaluate",
           status: number === 4 ? "failed" : "succeeded",
@@ -368,6 +369,13 @@ describe("SQLite historical queries", () => {
       assignment: worker.assignment.file_path,
       report: worker.report!.file_path,
       latest_run: { run_number: 4, status: "failed" },
+      runs: [2, 3, 4].map((number) => ({
+        run_number: number,
+        status: number === 4 ? "failed" : "succeeded",
+        code_commit: "measured-code",
+        output_commit: null,
+        archive_error: null,
+      })),
       last_error: null,
     });
     expect((await queries.get("w001")).ancestor_ids).toEqual([]);

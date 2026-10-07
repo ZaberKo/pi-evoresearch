@@ -48,7 +48,7 @@ export function runDirectories(worker: Worker, runs: Evaluation[]): string[] {
     });
 }
 
-/** Exact allocated directories; callers select the review boundary and phase. */
+/** Exact allocated directories; callers select which runs may currently change. */
 export function isRunFile(
   path: string,
   directories: readonly string[],

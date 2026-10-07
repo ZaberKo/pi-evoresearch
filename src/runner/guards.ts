@@ -16,7 +16,7 @@ import { REVIEWER_HELPER_TOOLS } from "../roles/tools.js";
 /**
  * Tools the Reviewer may call. `bash` is included for read-only inspection and
  * inline smoke tests; a worktree left modified is caught when the feedback is
- * accepted ("Candidate changed during review"). Formal experiments
+ * accepted ("Implementation changed during review"). Formal experiments
  * (`evaluation: true`) are rejected separately for every non-Worker role.
  */
 const REVIEWER_TOOLS = new Set([

@@ -135,7 +135,9 @@ it.each(["request_review", "begin_evaluation"] as const)(
   async (method) => {
     const f = await fixture("worker");
     if (method === "begin_evaluation") {
-      const candidate = await f.supervisor.service.candidate(f.w.worker_id);
+      const candidate = await f.supervisor.service.validateWorker(
+        f.w.worker_id,
+      );
       f.supervisor.service.startReview(
         f.w.worker_id,
         candidate,
@@ -155,7 +157,7 @@ it.each(["request_review", "begin_evaluation"] as const)(
       await f.supervisor.service.acceptReview(
         f.w.worker_id,
         {
-          candidate_commit: candidate.commit,
+          reviewed_commit: candidate.commit,
           decision: "approved",
           feedback: "Implementation is approved",
           session: reference(reviewer),

@@ -71,7 +71,13 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 上下文测试分别验证完整历史摘要、近期对话原文、父 Worker 继承、Reviewer 背景缓存、角色独立 system prompt 与工具，以及损坏分支的拒绝行为。[session-input](../../tests/pi/session-input.test.ts) 单独验证输入准备、取消和压缩的调度；[session-lifecycle](../../tests/pi/session-lifecycle.test.ts) 保留真实 SDK 的异步 hook 与输入竞态，包括取消后旧钩子仍未返回时的新输入与活动状态。上下文及 Supervisor 测试还覆盖 JSONL 原生记录边界、切回旧分支后 Full History 与 Context 的区别、后续半行及文件换行格式变化不影响历史、只读检查不改写源文件，以及边界内损坏记录的拒绝。
 
-实验测试验证同一获批 commit 多轮运行、跨实验输出文件提交聚合、保存输出后的失败不排除旧成功、回到旧批准 commit 继续运行并保留证据、最新否决阻止完成、完成与放弃均保护已保存产物，以及固定 final_commit 继承。覆盖 run 边界、checkpoint/LFS、旧日志留档和保存产物后的新 commit 需审核。Git 测试涵盖 rename、合并、修改后回滚、符号链接和特殊文件名；不靠产物名称推断任务规则。
+实验测试覆盖自动保存 run 输出与批准复用、普通失败输出保存、工作区违规不提交、干净回退后的 run 选择、归档日志读取、输出保存失败的收尾、已保存文件防篡改，以及固定 final_commit 继承。Git 检查涵盖 LFS、rename、合并、修改后回滚、符号链接和特殊文件名；不靠产物名称推断任务规则。
+
+[service](../../tests/supervisor/service.test.ts) 的完成回归验证：新实现 B 只有失败 run 时，报错包含当前 HEAD 和无法生成有效 result.json 的原因，不登记 final_commit；reset 到旧实现 A 的输出提交后可汇总 A 的成功 runs，不受后来对 B 的审查影响；工作区不干净时仍拒绝完成。
+
+同组测试验证 code_commit 固定为获批 SHA、输出提交的父提交等于该次运行实际启动的 HEAD；同一 SHA 再次获批不拆分 runs，批准不同 SHA 后只汇总新版本的测量。回到 run-1 输出提交只选择 run-1，回到 run-2 输出提交可选择两次成功运行。完成记录已提交但数据库事务失败的重试仍保留原测量来源。
+
+运行时冻结信息丢失后，不从现存文件补造成功测量或新的输出提交；已持久化输出引用仍由中断恢复流程核对并登记。
 
 独立进程测试验证前台 Pi 退出后研究继续运行、另一 Pi attach、stop 与强杀后的角色和实验清理、重复恢复不重复写记录，以及 Supervisor 取得实例前的真实启动失败。恢复测试在最终退出记录写入前注入故障，核对实体、事件、请求、runtime 和 token 一起回滚；重试后整轮提交并撤销全部角色凭据，不自动重启遗留 Worker。快照、SSE 与会话状态测试验证停止或历史查看时清空实时占用、等待队列和 TPS；回复速度只保存在进程内存，不写入 JSONL，重新打开会话不会恢复旧速度。通知测试同时检查真实模型输入和会话历史，确保失败、放弃和成功结果都按队列交付。
 
@@ -104,6 +110,6 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 历史累计用量的回归测试见 [research-usage.test.ts](../../tests/server/research-usage.test.ts) 和 [usage-api.test.ts](../../tests/server/usage-api.test.ts)：覆盖跨 refresh、继承副本、摘要与 subagent 去重，以及后续记录不混入较早历史。强杀时长估算见 [interruption-recovery.test.ts](../../tests/supervisor/interruption-recovery.test.ts) 和 [research-timing.test.ts](../../tests/store/research-timing.test.ts)：覆盖完整原生记录、半行、缺失文件、恢复期间的取消输出、重复核对与重启隔离。
 
-结果聚合回归覆盖数值均值（含整数均值为小数）、可选或可空数值声明的拒绝、数值测量缺失的拒绝、单 run 非数值列表、嵌套对象与数组原样保留、可选非数值缺失的 null 占位、prepare spec 示例验证，以及无需 Worker 构造 result.json 的完成提交与部分写入后的重试。完成流程还覆盖记录生成期间代码被修改再回退的拒绝，以及 Git 提交成功但数据库事务回滚后的幂等重试和单次通知。
+结果聚合回归覆盖数值均值（含整数均值为小数）、可选或可空数值声明的拒绝、数值测量缺失的拒绝、单 run 非数值列表、嵌套对象与数组原样保留、可选非数值缺失的 null 占位、prepare spec 示例验证，以及无需 Worker 构造 result.json 的完成提交。失败测试覆盖输出提交、分支和暂存区更新失败时终止 Worker，记录生成期间代码被修改再回退的拒绝，以及 Git 已提交但数据库事务回滚后不恢复完成。中断收尾不补记遗漏的输出提交。
 
 动态对象覆盖同一字段的不同内部结构、空对象以及必填字段缺失/null 的拒绝。真实研究集成测试由评测脚本写出 metrics.json，验证 baseline 的空对象、Worker 的非空对象经过 Schema 校验、SQLite 测量记录和程序生成的已提交 result.json 后仍完整保留。

@@ -50,7 +50,7 @@ export function FrontierScatter({
     <>
       <p className="muted chart-note">
         {axes.every((a) => a.direction)
-          ? "Highlighted points mark the displayed frontier. Connecting segments are a visual guide, not additional measured candidates."
+          ? "Highlighted points mark the displayed frontier. Connecting segments are a visual guide, not additional measurements."
           : "No frontier is inferred because a displayed metric has no min/max direction."}{" "}
         {axes.length === 1 &&
           "One selected metric: points are shown on a single axis."}{" "}
@@ -61,9 +61,7 @@ export function FrontierScatter({
           className="plot frontier-plot"
           viewBox={`0 0 ${frame.width} ${frame.height + 15}`}
           role="img"
-          aria-label={
-            x!.key + (y ? " versus " + y.key : " measured candidates")
-          }
+          aria-label={x!.key + (y ? " versus " + y.key : " measured results")}
         >
           <line
             className="gridline"

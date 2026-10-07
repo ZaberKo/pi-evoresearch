@@ -27,7 +27,7 @@ function addWorker(
     created_at: Date.now(),
     finished_at: null,
     final_commit: null,
-    candidate_commit: null,
+
     report: null,
     result: null,
     session: null,
@@ -82,10 +82,10 @@ test("Latest review does not show the previous round while the new session is pe
       reviewer_id: "reused-reviewer",
       worker_id: worker.worker_id,
       research_id: f.research.research_id,
-      run_boundary: 0,
+
       status: "completed",
       decision: "approved",
-      candidate_commit: "a".repeat(40),
+      reviewed_commit: "a".repeat(40),
       feedback: "Approved",
       session,
       created_at: 1,
@@ -107,7 +107,7 @@ test("Latest review does not show the previous round while the new session is pe
         review_id: "round-two",
         status: "running",
         decision: null,
-        candidate_commit: "b".repeat(40),
+        reviewed_commit: "b".repeat(40),
         feedback: "",
         session: null,
         // Snapshot insertion order identifies the latest round even when the
@@ -295,7 +295,7 @@ test("global history and session replacement reset pagination without leaking an
   }
 });
 
-test("new candidate count includes the first Worker and stays separate from replay", async ({
+test("new worker count includes the first Worker and stays separate from replay", async ({
   page,
 }) => {
   const f = await connectionFixture();
@@ -305,9 +305,9 @@ test("new candidate count includes the first Worker and stays separate from repl
     await page.getByRole("link", { name: "Population" }).click();
     addWorker(f, "firstworker");
     const notice = page.getByRole("button", {
-      name: /new candidates · dismiss/,
+      name: /new workers · dismiss/,
     });
-    await expect(notice).toHaveText("1 new candidates · dismiss");
+    await expect(notice).toHaveText("1 new workers · dismiss");
     const history = timeline(page);
     await history.slider.fill("1");
     await history.loaded(1);
@@ -315,7 +315,7 @@ test("new candidate count includes the first Worker and stays separate from repl
     await expect(history.slider).toHaveAttribute("max", "3");
     await expect(notice).toHaveCount(0);
     await history.live();
-    await expect(notice).toHaveText("2 new candidates · dismiss");
+    await expect(notice).toHaveText("2 new workers · dismiss");
     await notice.click();
     await expect(notice).toHaveCount(0);
   } finally {
@@ -478,7 +478,9 @@ test("expanded live logs refresh without events and history never leaks later ou
       worker_id: worker.worker_id,
       run_number: 1,
       output_directory: f.root,
-      candidate_commit: worker.parent_commit,
+      code_commit: worker.parent_commit,
+      output_commit: null,
+      archive_error: null,
       command: "evaluate",
       status: "running",
       created_at: Date.now(),
@@ -619,7 +621,9 @@ test("stopped unknown runs expose their best-effort log without polling or leaki
       worker_id: worker.worker_id,
       run_number: 1,
       output_directory: f.root,
-      candidate_commit: worker.parent_commit,
+      code_commit: worker.parent_commit,
+      output_commit: null,
+      archive_error: null,
       command: "evaluate",
       status: "unknown",
       created_at: Date.now(),

@@ -33,8 +33,9 @@ export async function addFixtureRuns(
       worker_id: worker.worker_id,
       run_number: number,
       output_directory: output,
-      candidate_commit:
-        worker.candidate_commit ?? worker.final_commit ?? worker.parent_commit,
+      output_commit: null,
+      archive_error: null,
+      code_commit: worker.final_commit ?? worker.parent_commit,
       command: `uv run evaluate.py --output evo-${worker.worker_id}/run-${number}`,
       status: running ? "running" : failed ? "failed" : "succeeded",
       created_at: createdAt,

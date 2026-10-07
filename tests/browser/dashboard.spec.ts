@@ -156,7 +156,7 @@ for (const objectiveCount of [2, 3]) {
         finished_at: i === 3 ? null : research.created_at + 5000 + i * 1000,
 
         final_commit: i === 3 ? null : research.baseline.commit,
-        candidate_commit: null,
+
         report: null,
         result:
           i === 3
@@ -349,12 +349,12 @@ for (const objectiveCount of [2, 3]) {
       finished_at: Date.now(),
       last_error: null,
       review_id: "review-first",
-      run_boundary: 0,
+
       reviewer_id: "reviewer-test",
       decision: "approved" as const,
       research_id: research.research_id,
       worker_id: ids[0]!,
-      candidate_commit: research.baseline.commit,
+      reviewed_commit: research.baseline.commit,
 
       feedback: "Proposal implemented correctly",
       session: reviewSession.session,
@@ -367,7 +367,7 @@ for (const objectiveCount of [2, 3]) {
       store.saveReview(m, {
         ...review,
         review_id: "review-second",
-        candidate_commit: "b".repeat(40),
+        reviewed_commit: "b".repeat(40),
         decision: "changes_requested",
         feedback: "Please revise the new implementation",
         created_at: review.created_at + 1,
@@ -401,7 +401,9 @@ for (const objectiveCount of [2, 3]) {
         worker_id: ids[0]!,
         run_number: run,
         output_directory: join(root, "run-" + run),
-        candidate_commit: research.baseline.commit,
+        code_commit: research.baseline.commit,
+        output_commit: null,
+        archive_error: null,
 
         command: "python model.py",
         status: run === 2 ? "failed" : "succeeded",
@@ -733,7 +735,7 @@ for (const objectiveCount of [2, 3]) {
       }
       await expect(scatter.locator(".frontier-tick")).toHaveCount(6);
       await scatter.getByRole("button", { name: ids[0], exact: true }).hover();
-      const preview = page.getByRole("region", { name: "Candidate summary" });
+      const preview = page.getByRole("region", { name: "Result summary" });
       await expect(preview).toContainText("Candidate 0");
       await preview.hover();
       await page.waitForTimeout(300);
@@ -879,7 +881,7 @@ for (const objectiveCount of [2, 3]) {
         .getByRole("button", { name: ids[2], exact: true })
         .press("Enter");
       await expect(
-        page.getByRole("region", { name: "Candidate summary" }),
+        page.getByRole("region", { name: "Result summary" }),
       ).toBeVisible();
       await expect(
         page.getByRole("button", { name: "Open Worker details" }),
@@ -1030,7 +1032,7 @@ for (const objectiveCount of [2, 3]) {
         detail.getByRole("button", { name: "View Reviewer history" }),
       ).toHaveCount(0);
       const sections = detail.getByRole("group", {
-        name: "Candidate sections",
+        name: "Worker sections",
       });
       for (const height of [1000, 720]) {
         await page.setViewportSize({ width: 1440, height });

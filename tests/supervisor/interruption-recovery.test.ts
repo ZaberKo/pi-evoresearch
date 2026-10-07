@@ -1,10 +1,19 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { git, head, readAt } from "../../src/git.js";
+import {
+  archiveRunOutputs,
+  runOutputRef,
+} from "../../src/evaluation/run-archive.js";
+import type { Evaluation } from "../../src/protocol/index.js";
 import { appendFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { reference } from "../../src/pi/session-records.js";
 import { usageScopeType } from "../../src/pi/usage.js";
 import { processIdentity } from "../../src/process/identity.js";
+import { withCommandGuard } from "../../src/resources/commands.js";
 import type { ProcessGuard } from "../../src/resources/process-guard.js";
 import { llmRequests } from "../../src/store/schema.js";
 import * as processes from "../../src/supervisor/processes.js";
@@ -388,13 +397,13 @@ it("rolls back the complete repair on failure, then commits all records and even
   f.store.mutate(f.s.research_id, "review_started", (m) => {
     f.store.saveReview(m, {
       review_id: "partial-review",
-      run_boundary: 0,
+
       reviewer_id: "reviewer-test",
       decision: "approved" as const,
       research_id: f.s.research_id,
       worker_id: "second",
       status: "running",
-      candidate_commit: "a".repeat(40),
+      reviewed_commit: "a".repeat(40),
 
       feedback: "",
       session: null,
@@ -410,7 +419,9 @@ it("rolls back the complete repair on failure, then commits all records and even
       worker_id: f.w.worker_id,
       run_number: 1,
       output_directory: "run-1",
-      candidate_commit: "a".repeat(40),
+      code_commit: "a".repeat(40),
+      output_commit: null,
+      archive_error: null,
       command: "run",
       status: "running",
       created_at: 1,
@@ -601,8 +612,8 @@ it("recovers accepted Reviewer feedback from its completion receipt after later 
         reviewer_id: "reviewer",
         research_id: f.s.research_id,
         worker_id: f.w.worker_id,
-        candidate_commit: candidate,
-        run_boundary: 0,
+        reviewed_commit: candidate,
+
         status: "completed",
         decision: "approved",
         feedback: "Evidence checked",
@@ -632,7 +643,7 @@ it("recovers accepted Reviewer feedback from its completion receipt after later 
     launched_at: 1,
     exited_at: null,
     session: updated,
-    candidate_commit: candidate,
+    reviewed_commit: candidate,
   };
   const target = "review:" + reviewId;
   const internal = f.supervisor as unknown as {
@@ -670,3 +681,100 @@ it("interrupts an orphaned running Worker instead of launching a replacement rol
     { mode: "queue", worker_id: f.w.worker_id },
   ]);
 });
+
+it.each(["saved", "normal-stop", "missing", "invalid"] as const)(
+  "leaves Git archives and missing output records untouched during recovery (%s)",
+  async (archive) => {
+    const f = await supervisorFixture();
+    await git(f.root, [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "code",
+    ]);
+    const code = await head(f.root);
+    const worker = {
+      ...workerFixture(f.s, "zzzzzzzzzzzz"),
+      worktree_path: f.root,
+      experiment_path: join(f.root, "evo-zzzzzzzzzzzz"),
+      branch: (await git(f.root, ["symbolic-ref", "--short", "HEAD"])).trim(),
+    };
+    const directory = join(worker.experiment_path, "run-1");
+    await mkdir(directory, { recursive: true });
+    await writeFile(
+      join(directory, "execution.log"),
+      "Finished output before interruption\n",
+    );
+    const evaluation: Evaluation = {
+      evaluation_id: "recover-run",
+      research_id: f.s.research_id,
+      worker_id: worker.worker_id,
+      run_number: 1,
+      output_directory: directory,
+      log_path: join(directory, "execution.log"),
+      code_commit: code,
+      output_commit: null,
+      archive_error: null,
+      status: "running",
+      command: "example",
+      created_at: Date.now(),
+      finished_at: null,
+      pid: null,
+      process_start_identity: null,
+      exit_code: null,
+      metrics: null,
+      error: null,
+    };
+    let saved: string | null = null;
+    if (archive === "saved" || archive === "normal-stop") {
+      saved = await archiveRunOutputs(
+        worker,
+        evaluation,
+        evaluation.code_commit,
+      );
+      await git(f.root, ["reset", "--hard", code]);
+    } else if (archive === "invalid")
+      await git(f.root, ["update-ref", runOutputRef(evaluation), code]);
+    f.store.mutate(f.s.research_id, "interrupted_fixture", (m) => {
+      m.research.supervisor_instance_id = "archive-interruption";
+      m.research.supervisor_pid = 999999999;
+      f.store.saveWorker(m, worker);
+      f.store.saveEvaluation(m, evaluation);
+    });
+    vi.spyOn(processes, "waitForRoleProcesses").mockResolvedValue(undefined);
+    if (archive === "normal-stop") {
+      const closedGuard = {
+        spawn: () => {
+          throw new Error("Guard already closed");
+        },
+      } as unknown as ProcessGuard;
+      await withCommandGuard(closedGuard, () =>
+        finishResearchRun(
+          f.store,
+          f.s.research_id,
+          "archive-interruption",
+          "user_stop",
+        ),
+      );
+    } else await reconcileStoppedResearch(f.store, f.s.research_id);
+    const recovered = f.store.evaluation(
+      f.s.research_id,
+      evaluation.evaluation_id,
+    );
+    expect(recovered).toMatchObject({
+      status: "unknown",
+      output_commit: null,
+      metrics: null,
+      exit_code: null,
+    });
+    expect(await head(f.root)).toBe(code);
+    if (saved)
+      expect(
+        await readAt(f.root, saved, "evo-zzzzzzzzzzzz/run-1/execution.log"),
+      ).toBe("Finished output before interruption\n");
+  },
+);

@@ -116,7 +116,7 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     finished_at: null,
 
     final_commit: null,
-    candidate_commit: null,
+
     report: null,
     result: null,
     session: null,
@@ -189,12 +189,12 @@ async function passReview(
   key = "review-1",
 ) {
   f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
-  const candidate = await f.service.candidate(f.w.worker_id);
+  const candidate = await f.service.validateWorker(f.w.worker_id);
   return acceptReview(
     f,
     f.w.worker_id,
     {
-      candidate_commit: candidate.commit,
+      reviewed_commit: candidate.commit,
 
       decision: "approved",
 
@@ -228,8 +228,13 @@ async function successfulExecution(
       auxiliary: { observation: ["stable", true] },
     }),
   );
-  await f.service.finishEvaluation(e.evaluation_id, 0, null, "finish-1");
-  return e;
+  const finished = await f.service.finishEvaluation(
+    e.evaluation_id,
+    0,
+    null,
+    "finish-1",
+  );
+  return finished.result;
 }
 
 import { Supervisor, type Runtime } from "../../src/supervisor/main.js";
@@ -310,9 +315,9 @@ describe("Supervisor runner recovery and authorization", () => {
         "-m",
         "restore ignore",
       );
-      await expect(f.service.candidate(f.w.worker_id)).resolves.toHaveProperty(
-        "commit",
-      );
+      await expect(
+        f.service.validateWorker(f.w.worker_id),
+      ).resolves.toHaveProperty("commit");
     },
   );
   it("rejects an old launch nonce and another Worker target before changing state", async () => {
@@ -475,7 +480,7 @@ describe("Supervisor runner recovery and authorization", () => {
         "reviewer",
         f.w.worker_id,
         "old",
-        await f.service.candidate(f.w.worker_id),
+        await f.service.validateWorker(f.w.worker_id),
       );
       await expect(
         dispatch(supervisor, "new", "request_review", {
@@ -742,8 +747,7 @@ describe("Completion after implementation review changes", () => {
     await successfulExecution(f);
     const reportPath = experimentRelativePath(f.w) + "/report.md";
     const report = "Full experiment completed.";
-    git(f.w.worktree_path, "add", experimentRelativePath(f.w));
-    git(f.w.worktree_path, "commit", "--quiet", "-m", "record results");
+
     const session = {
       file_path: "/native/worker.jsonl",
       session_id: "native",
@@ -755,14 +759,14 @@ describe("Completion after implementation review changes", () => {
   }
   it("rejects completion when a later review requests implementation changes", async () => {
     const f = await reportFixture();
-    const candidate = await f.service.candidate(f.w.worker_id);
+    const candidate = await f.service.validateWorker(f.w.worker_id);
     f.service.updateWorker(f.w.worker_id, { status: "reviewing" });
     await acceptReview(
       f,
       f.w.worker_id,
       {
         ...candidate,
-        candidate_commit: candidate.commit,
+        reviewed_commit: candidate.commit,
 
         decision: "changes_requested",
 
@@ -835,10 +839,10 @@ describe("Completion after implementation review changes", () => {
   });
   it("completes after saving run files without requiring approval of that new commit", async () => {
     const f = await reportFixture();
-    const candidate = await f.service.candidate(f.w.worker_id);
+    const candidate = await f.service.validateWorker(f.w.worker_id);
     const reviews = f.db.reviews(f.s.research_id);
     expect(
-      reviews.some((review) => review.candidate_commit === candidate.commit),
+      reviews.some((review) => review.reviewed_commit === candidate.commit),
     ).toBe(false);
     await expect(
       f.service.complete(
@@ -1073,8 +1077,10 @@ describe("formal execution admission queue", () => {
     f.db.mutate(f.s.research_id, "raise-limit", (m) => {
       m.research.limits.max_parallel_evaluations = 2;
     });
-    const candidate = f.supervisor.service.candidate.bind(f.supervisor.service);
-    vi.spyOn(f.supervisor.service, "candidate").mockImplementationOnce(
+    const candidate = f.supervisor.service.validateWorker.bind(
+      f.supervisor.service,
+    );
+    vi.spyOn(f.supervisor.service, "validateWorker").mockImplementationOnce(
       async (...args) => {
         const value = await candidate(...args);
         f.db.mutate(f.s.research_id, "lower-limit", (m) => {
@@ -1103,8 +1109,10 @@ describe("formal execution admission queue", () => {
 
   it("does not admit a request when shutdown races candidate validation", async () => {
     const f = await queueFixture();
-    const original = f.supervisor.service.candidate.bind(f.supervisor.service);
-    vi.spyOn(f.supervisor.service, "candidate").mockImplementation(
+    const original = f.supervisor.service.validateWorker.bind(
+      f.supervisor.service,
+    );
+    vi.spyOn(f.supervisor.service, "validateWorker").mockImplementation(
       async (...args) => {
         const candidate = await original(...args);
         f.supervisor.stop();
@@ -1128,7 +1136,7 @@ async function acceptReview(
 ) {
   f.service.startReview(
     workerId,
-    { commit: result.candidate_commit },
+    { commit: result.reviewed_commit },
     requestId,
     "reviewer-" + requestId,
   );
@@ -1198,10 +1206,192 @@ it("reuses only an own saved Reviewer and waits for its previous session writer 
       reviewer_id: original.reviewer_id,
       status: "running",
       decision: null,
-      candidate_commit: original.candidate_commit,
+      reviewed_commit: original.reviewed_commit,
     });
   } finally {
     internal.roles.delete("disposing");
     supervisor.stop();
   }
+});
+
+it.each(["commit-tree", "update-ref", "reset"])(
+  "terminates the Worker when automatic run saving fails at %s",
+  async (step) => {
+    const f = await serviceFixture();
+    await passReview(f);
+    const actor = await bindWorker(f);
+    const supervisor = new Supervisor(f.db, f.s.research_id);
+    const controller = new AbortController();
+    (supervisor as unknown as { roles: Map<string, unknown> }).roles.set(
+      actor.nonce!,
+      { controller },
+    );
+    const run = (
+      await supervisor.service.beginEvaluation(
+        f.w.worker_id,
+        "evaluate",
+        "admit",
+      )
+    ).result;
+    supervisor.service.evaluationProcess(
+      run.evaluation_id,
+      999999999,
+      "test-exited-process",
+    );
+    await mkdir(run.output_directory);
+    await writeFile(run.log_path, "measured output\n");
+    await writeFile(
+      join(run.output_directory, "metrics.json"),
+      JSON.stringify({
+        primary: { loss: 1 },
+        auxiliary: { observation: "ok" },
+      }),
+    );
+    const commands = await import("../../src/resources/commands.js");
+    const execute = commands.executeCommand;
+    const spy = vi
+      .spyOn(commands, "executeCommand")
+      .mockImplementation((...args) => {
+        if (args[0] === "git" && args[1]?.includes(step))
+          return Promise.reject(new Error("Disk write failed"));
+        return execute(...args);
+      });
+    try {
+      await expect(
+        dispatch(supervisor, "finish", "finish_evaluation", {
+          actor,
+          evaluation_id: run.evaluation_id,
+          exit_code: 0,
+          error: null,
+        }),
+      ).rejects.toThrow("Disk write failed");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(controller.signal.aborted).toBe(true);
+    expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("failed");
+    expect(f.db.evaluation(f.s.research_id, run.evaluation_id)).toMatchObject({
+      status: "failed",
+      output_commit: null,
+      archive_error: "Disk write failed",
+    });
+    expect(
+      f.db
+        .messages(f.s.research_id)
+        .some((message) => message.kind === "worker_problem"),
+    ).toBe(true);
+    await expect(
+      dispatch(supervisor, "again", "begin_evaluation", {
+        actor,
+        worker_id: f.w.worker_id,
+        command: "evaluate",
+      }),
+    ).rejects.toThrow();
+  },
+);
+
+it("terminates the Worker after a completion commit fails", async () => {
+  const f = await serviceFixture();
+  await successfulExecution(f);
+  const actor = await bindWorker(f);
+  const supervisor = new Supervisor(f.db, f.s.research_id);
+  const controller = new AbortController();
+  (supervisor as unknown as { roles: Map<string, unknown> }).roles.set(
+    actor.nonce!,
+    { controller },
+  );
+  const sessions = join(f.root, "agent", "sessions");
+  const manager = SessionManager.create(f.w.worktree_path, sessions);
+  manager.appendMessage({
+    role: "user",
+    content: "Finish",
+    timestamp: Date.now(),
+  });
+  manager.appendMessage({
+    role: "assistant",
+    content: [{ type: "text", text: "Finished" }],
+    api: "openai-completions",
+    provider: "test",
+    model: "test",
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: "stop",
+    timestamp: Date.now(),
+  });
+  const commands = await import("../../src/resources/commands.js");
+  const execute = commands.executeCommand;
+  const spy = vi
+    .spyOn(commands, "executeCommand")
+    .mockImplementation((...args) => {
+      if (args[0] === "git" && args[1]?.includes("commit"))
+        return Promise.reject(new Error("Git commit failed"));
+      return execute(...args);
+    });
+  try {
+    await expect(
+      dispatch(supervisor, "complete-failure", "complete", {
+        actor,
+        session: reference(manager),
+        report: "Measured result",
+        status: "completed",
+      }),
+    ).rejects.toThrow("Git commit failed");
+  } finally {
+    spy.mockRestore();
+  }
+  expect(controller.signal.aborted).toBe(true);
+  expect(f.db.worker(f.s.research_id, f.w.worker_id)).toMatchObject({
+    status: "failed",
+    final_commit: null,
+  });
+  expect(f.db.messages(f.s.research_id).some((m) => m.kind === "result")).toBe(
+    false,
+  );
+});
+
+it("fails the Researcher when its handoff cannot be saved", async () => {
+  const f = await serviceFixture();
+  const actor: Actor = {
+    role: "researcher",
+    token: f.db.issueToken(f.s.research_id, "researcher"),
+    nonce: "researcher-storage",
+  };
+  f.db.setMetadata("runtime:" + f.s.research_id + ":researcher", {
+    role: "researcher",
+    token: actor.token,
+    nonce: actor.nonce!,
+    pid: process.pid,
+    start_identity: await processIdentity(process.pid),
+    launched_at: Date.now(),
+    exited_at: null,
+  } satisfies Runtime);
+  const supervisor = new Supervisor(f.db, f.s.research_id);
+  const controller = new AbortController();
+  (supervisor as unknown as { roles: Map<string, unknown> }).roles.set(
+    actor.nonce!,
+    { controller },
+  );
+  const util = await import("../../src/util.js");
+  const spy = vi
+    .spyOn(util, "atomicWrite")
+    .mockRejectedValue(new Error("Handoff disk error"));
+  try {
+    await expect(
+      dispatch(supervisor, "refresh-failure", "refresh", {
+        actor,
+        handoff: "Continue here",
+      }),
+    ).rejects.toThrow("Handoff disk error");
+  } finally {
+    spy.mockRestore();
+  }
+  expect(controller.signal.aborted).toBe(true);
+  expect(f.db.getResearch(f.s.research_id).researcher_status).toBe("failed");
+  expect(f.db.getResearch(f.s.research_id).researcher_refresh_count).toBe(0);
 });

@@ -31,7 +31,7 @@ it.each([undefined, null, "null", "saved-reviewer"])(
           result: {
             review_id: "internal-round",
             reviewer_id: "saved-reviewer",
-            candidate_commit: "abc",
+            reviewed_commit: "abc",
             decision: "approved",
             feedback: '## Feedback\n\nQuotes " and \\ stay intact.',
           },

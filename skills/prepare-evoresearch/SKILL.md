@@ -37,15 +37,33 @@ If the user declines, stop and do not proceed with preparation.
 
 ### 3. Establish the evaluation interface
 
+#### API and output contract
+
 Reuse what exists; otherwise make the smallest refactor that provides:
 
 - a stable API separating candidate implementation/configuration from fixed scoring, taking an explicit output directory and importable without side effects;
-- a shell CLI over that API with an output-directory argument (`--output-dir` or the project's equivalent) that works from a fresh checkout. Every artifact of a run—`metrics.json`, logs, effective configuration, raw samples, checkpoints—goes inside the given directory, created if missing and accepted if it already exists (the runtime pre-creates Worker run directories); nothing is written to fixed paths elsewhere. The caller chooses the directory: preparation passes `--output-dir evo-baseline-<commit>/run-1`, `run-2`, ...; each Worker later passes its own `evo-<worker-id>/run-<n>/`;
+- a shell CLI over that API with an output-directory argument (`--output-dir` or the project's equivalent) that works from a fresh checkout. The command completes all measurement and post-processing before exiting. Every artifact of a run—`metrics.json`, logs, effective configuration, raw samples, checkpoints—goes inside the given directory, created if missing and accepted if it already exists (the runtime pre-creates Worker run directories); nothing is written to fixed paths elsewhere. The caller chooses the directory: preparation passes `--output-dir evo-baseline-<commit>/run-1`, `run-2`, ...; each Worker later passes its own `evo-<worker-id>/run-<n>/`;
 - `metrics.json` written into that directory on every successful formal run, with exactly `primary` and `auxiliary`. Primary values and declared numeric auxiliary observations are required finite numbers; other observations retain their original objects, arrays, strings or booleans, with null where the contract permits it. The runtime does not average numbers nested inside them. A failure keeps diagnostics and exits nonzero instead of publishing stale or partial metrics.
 
 Design this output contract together with the schemas in step 4: agree on each field's meaning, type and empty or absent representation, then implement the evaluator to write it consistently for baseline and Worker runs.
 
+A Worker repeats complete evaluations as separate formal runs (`run-1`, `run-2`, ...) executed serially. For the same approved implementation, the framework aggregates eligible successful runs using arithmetic means for primary and declared numeric auxiliary values, and lists in run order for other auxiliary observations, with null for missing values. Nested numbers are not averaged. Use this fixed aggregation when it matches the task's intended comparison.
+
+#### Multiple seeds and internal aggregation
+
+When measurements across seeds, folds or samples need custom aggregation, implement it inside the evaluator. Choose the calculation for the metric's meaning, such as weighting, a median, pooled samples or a transformation before averaging. For example, averaging linear quantities before converting to dB differs from averaging dB values. Save the combined measurement in the formal run's top-level `metrics.json`. Internal repetitions may run serially when resources are limited; custom aggregation does not require parallel execution.
+
+Use the evaluator's internal jobs when repetitions should run in parallel: a single Worker cannot execute multiple formal runs concurrently. Set concurrency according to resources and measurement conditions, and wait for all jobs and aggregation before the evaluator exits. The framework's experiment limit counts formal runs, not these internal jobs.
+
+Document the repetitions, aggregation rule and treatment of failed measurements in `research.md`, keeping baseline and Worker measurements comparable. If a complete evaluation with internal repetitions is itself repeated, its top-level results still follow the framework's fixed mean/list aggregation; confirm that this gives the intended comparison.
+
+Keep each internal repetition's inputs, effective seed/configuration and original measurements under the allocated run directory, for example `run-1/seed-1/metrics.json` and `run-1/seed-2/metrics.json`, with raw samples or logs where needed to verify the calculation. These inner files may use a task-specific format; only the top-level `metrics.json` follows `metrics_schema`. Make it possible for the Researcher and Reviewer to trace each reported value to those records. Handle failed repetitions according to the declared evaluation rule, retaining diagnostics rather than silently dropping them.
+
+#### Progress and execution logs
+
 Workers run formal experiments through `background_bash`; the runtime captures stdout/stderr as `execution.log` in the run directory, while tool results and completion notifications provide status and log paths. Workers may inspect the log while the command runs and stop an unproductive experiment. Print unbuffered milestones (stage transitions, periodic progress with key numbers, final metrics); per-step detail belongs in the evaluator's own files inside the output directory, such as a training-curve CSV. The evaluator must still fail fast on non-finite values, divergence or missing inputs.
+
+#### Project layout
 
 The prepared branch ends up shaped like this (names other than the task files and `evo-*` directories are the project's own; the split between candidate code and fixed evaluation is what matters):
 
@@ -70,12 +88,15 @@ Each Worker later gets the same layout in its own worktree, adding `evo-<worker-
 
 Apply the domain's refinements to these interfaces. Copy scripts the domain marks for the project into it as files, run their self-checks there, and list those it declares fixed in the fixed part of the modification scope. Everything Workers need during research must be committed in the project; Worker commands must not reference the domain directory.
 
+#### Git ignore rules and artifact storage
+
 Create or update `.gitignore` and Git LFS for this project:
 
-- Ignore generated content for the project's language: caches, build output, virtual environments, and downloaded datasets.
+- Plan for disposable files created by the evaluator and its dependencies: caches, compilation output, temporary or lock files, scratch logs, virtual environments, and downloaded datasets. Put them in appropriate cache/temp locations or cover their intended paths with precise `.gitignore` rules. Measurement logs and other run artifacts belong in the supplied run directory, not behind ignore rules.
+- During setup and evaluator checks, inspect `git status --short` for unexpected files outside the run directory. Account for files that appear only on first use, repeated runs or failure paths, and commit the needed ignore rules before handing off the prepared branch.
 - Ignore `/.evoresearch/` at the repository root. It is runtime state.
 - Leave out any path a Worker is expected to edit. The runtime treats ignored files as outside the candidate code.
-- Leave `evo-*/` unignored. Commit every file a run writes into `evo-baseline-<commit>/run-<n>/`, and later `evo-<worker-id>/run-<n>/`.
+- Leave `evo-*/` unignored. During preparation, commit every file a baseline run writes into `evo-baseline-<commit>/run-<n>/`. During research, the runtime commits each finished Worker run’s `evo-<worker-id>/run-<n>/` outputs automatically when worktree checks pass, including failed experiments.
 - Store large artifacts such as checkpoints, generated samples, or traces through Git LFS. Install it (`git lfs install`), declare patterns with `git lfs track` in `.gitattributes`, and commit that file with the baseline. `/evoresearch check` verifies that Git and Git LFS are installed, the LFS clean filter is configured, committed files pass native Git LFS pointer validation (including effective attribute macros and overrides), and the committed `.gitignore` ignores `/.evoresearch/`.
 
 Verify how a fresh worktree obtains dependencies and fixed inputs: Git does not copy ignored datasets or virtual environments. Use accessible external input paths or document setup that makes them available in each worktree.
@@ -110,6 +131,8 @@ Create `.pi/evoresearch/` if it does not exist and copy [config.jsonc](assets/co
 
 Exercise the whole path a Worker will follow, on small real inputs into temporary output directories: the setup the task describes from a fresh checkout, the API and CLI with the declared command and conditions, and the integrated helpers. Confirm that `metrics.json` validates against `research_spec.json` and matches the underlying evidence, that separate runs stay isolated, that a representative change inside the modification scope works through the same interface without touching anything declared fixed, that a malformed or failed run exits nonzero without leaving stale metrics, and that one run's console output is a readable list of milestones rather than a stream (read it as the Worker will). Fix code, task files or spec and rerun until they agree. Keep a small rerunnable verification command and record it in the task as the Workers' low-cost check. These runs are not the baseline.
 
+Where the evaluator aggregates internal repetitions, verify its top-level metrics against their saved measurements, including its weighting and failure rules.
+
 Also verify the contract's applicable edge cases: empty and differently shaped objects, and absent or null optional observations. Check that both single-run and multi-run aggregates follow step 7 and validate against `result_schema`; list items retain the original observation's permitted structure. Keep synthetic contract checks separate from measured baseline evidence.
 
 ### 6. Measure the baseline
@@ -123,6 +146,8 @@ Measure the final implementation with the chosen repetitions and any task requir
 ### 7. Summarize and commit
 
 Generate `evo-baseline-<commit>/result.json` with a script reading the actual run files. Include every successful run of the implementation delivered at HEAD, with `selected_runs` in ascending order. Commits that only save run output files do not split these measurements; code changes require new measurements. Preserve the measured commits and all run records. If the delivered implementation has no successful run, preparation remains unfinished.
+
+The framework's cross-run aggregation is a fixed arithmetic summary of complete evaluations, not a replacement for the evaluator's task-specific calculation. Put any required weighting, nonlinear transformation or seed aggregation inside each evaluation; do not rely on cross-run averaging to reconstruct it. Workers may still repeat complete evaluations under the same approved implementation.
 
 Compute each primary's arithmetic mean across the selected runs. Average each declared numeric auxiliary field too. Store other auxiliary observations as lists of original values in the same order, with `null` for missing fields. Include every declared auxiliary field. For example, two `weakest_class` measurements become `["cat", "dog"]`; two `per_class_accuracy` dictionaries become `[{"cat": 0.8}, {"cat": 0.9}]`, preserving each dictionary's numbers. One selected run still produces a one-element list for these fields. These representations match the field schemas described in step 4 and the spec example. Validate the generated result against `result_schema`.
 

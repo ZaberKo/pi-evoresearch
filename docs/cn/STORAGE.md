@@ -46,9 +46,9 @@ Researcher 在研究目录工作，没有自己的候选代码 worktree。Worker
 
 baseline 分支和目录的后缀是**准备前** HEAD 的前 7 位小写十六进制字符。准备时先提交待测代码、任务文件和配套配置，同一 commit 下完成重复测量，最后提交 baseline 证据；`start` 固定的是包含代码和证据的最终提交，其 commit ID 不一定与目录后缀相同。
 
-每个 Worker 应提交 assignment、运行测量和重要产物；complete_worker 生成并提交最终 result 和传入的 report，大文件使用 Git LFS。Git/LFS 必须已安装和配置，`.gitattributes` 中需有已提交的 LFS 模式。正式运行由框架保存 `execution.log`；baseline 不要求这个文件，也没有 `executions.json`。
+Worker 提交实现和 assignment；程序逐轮提交运行输出，complete_worker 生成并提交最终 result 和传入的 report。大文件使用 Git LFS。Git/LFS 必须已安装和配置，`.gitattributes` 中需有已提交的 LFS 模式。正式运行由框架保存 `execution.log`；baseline 不要求这个文件，也没有 `executions.json`。
 
-完成校验强制核对 assignment、report/result 和选中运行的 metrics，以及它们与代码、执行记录的关系；所有成功运行（包括旧版本）的 `execution.log` 必须在最终提交中保存为文件，空日志也允许。日志检查不读取整份正文，也不把 Git 中的 LFS 指针或换行转换后的字节数与运行时日志长度直接比较。其他产物是否完整留档由 Worker 按任务及角色要求执行；代码不会逐项检查所有 checkpoint、样本或自定义日志。因此只有 commit ID，不能证明所有曾经生成的大文件都已保存。准备检查和 Worker 完成检查使用 Git LFS 原生 `fsck --pointers --objects`：验证指针与属性规则，并要求该提交引用的 LFS 对象在本地存在且内容哈希正确；校验时不允许 `lfs.fetchexclude` 跳过文件，不访问远程下载。缺失或损坏时需从原始文件恢复本地对象；Git LFS 原生 fsck 可能将损坏对象移入其 `lfs/bad` 目录。
+完成校验核对 assignment、report/result、选中运行的 metrics，以及它们与运行代码、输出提交的关系。每次实验结束且工作区检查通过后，自动保存本次 run 目录中的全部文件，记录 output_commit 并建立固定 Git 引用；当前分支中的 run 文件必须与归档一致。文件校验读取每个选中 run 真实 output_commit 中的 metrics.json，核对记录的测量值，并检查当前 HEAD 没有修改已保存输出；聚合函数只接收测量值，不读取文件。干净回退可以从工作区移除后续 run，归档文件仍可通过 output_commit 读取，因此最终交付不要求包含所有历史 runs。脚本执行或指标校验失败也保存输出，但不参与聚合。工作区检查失败时不自动提交，output_commit 为 null，文件留给 Worker 处理；手动提交不补登记，也不继承批准。自动保存失败记录 archive_error，运行标为 failed，并终止 Worker；不重试保存。准备检查和 Worker 完成检查使用 Git LFS 原生 `fsck --pointers --objects`，验证引用的指针和本地对象，不访问远程下载。
 
 Git worktree 共享对象库，但检出的文件仍各自占磁盘。ignored 数据、虚拟环境和未提交文件不会自动复制给子 Worker；setup 必须能在新 worktree 工作。worktree 也不隔离 GPU、端口或外部输出目录。
 
@@ -106,13 +106,13 @@ Pi compact 会追加摘要，旧历史仍在文件中。界面因此能分别展
 | ------------ | ----------------------------------------------------------------------------------------- |
 | start        | 保存冻结任务、baseline、配置、研究身份和初始事件                                          |
 | launch       | 保存 Worker、assignment、父代和会话引用，同时增加累计派发数；随后创建 worktree 并启动角色 |
-| review       | 冻结 commit 和 run_boundary，保存显式 decision、Markdown 反馈和 Reviewer 会话             |
-| evaluation   | 排队；取得容量后登记 run、代码及命令；创建目录并执行；记录进程、退出状态和测量            |
-| complete     | 校验已提交结果与证据；写入并提交报告；登记最终结果；保存 Worker 会话后标记完成并写入通知  |
+| review       | 冻结 reviewed_commit，保存显式 decision、Markdown 反馈和 Reviewer 会话             |
+| evaluation   | 排队；取得容量后登记 run、获批 code_commit 及命令；执行并校验，工作区检查通过后提交输出；登记 output_commit、退出状态和测量 |
+| complete     | 校验当前 HEAD 和实验记录；completed 筛选成功 runs 并生成 result.json，与报告一起提交；登记 result 和 final_commit，保存会话后标记完成并通知 |
 | 结果通知交付 | 消息先在 SQLite inbox 排队；完整消息及其 ID 写入 Researcher 会话并落盘后，确认已投递      |
 | 人工输入派发 | 先在 inbox 排队；会话持久保存输入派发元数据并确认 inbox，再调用 Pi 原生输入或命令处理     |
 
-SQLite 当前记录与对应事件在同一事务提交。Git 提交、文件写入和 SQLite 之间没有一个共同事务。工具失败可能留下已创建文件或报告提交，不能把错误理解为所有磁盘操作都已回滚；根据返回的具体错误修复后重试。Worker 完成通知的批量交付和去重见[上下文设计](CONTEXT.md)。
+SQLite 当前记录与对应事件在同一事务提交。Git 提交、文件写入和 SQLite 之间没有一个共同事务。框架保存失败可能留下已创建文件或提交，不自动回滚或修复；该 Agent 报错退出。SQLite 写入失败则停止 Supervisor，由统一收尾关闭未完成记录。Worker 完成通知的批量交付和去重见[上下文设计](CONTEXT.md)。
 
 ## 退出、状态核对和显式加载
 
@@ -126,7 +126,7 @@ Windows 先探测 PID 是否存在，明确已退出时不再启动 PowerShell �
 
 Supervisor 启动时创建新的 `supervisor_instance_id` 并保存运行记录。 若启动握手失败，前台先确认所启动的子进程退出，再调用统一收尾入口；尚未取得实例的失败启动直接记录 stopped 和原始失败说明，不伪造 Supervisor 运行记录。并发启动已推进状态时，不以旧失败覆盖新状态。`/evoresearch stop` 请求后台取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态；它只停止已连接的研究，不关闭前台 Pi。完成后保留当前研究的只读查看，允许随后 start。若角色或托管进程未及时结束，stop 返回“仍在停止”的错误，Supervisor 继续收尾并保留项目占用，期间不能启动另一项研究。收尾写入失败明确报错，不宣称日志已完整保存。
 
-数据库收尾集中在 `supervisor/recovery.ts`：正常 stop 先取消角色并等待退出、处理最终登记；强杀后则由 check、attach 或 start 调用同一个恢复入口，不重建退出协议。确认旧角色及守护进程退出后，在一个 SQLite 写事务中登记全部未完成任务的中断、取消未处理命令、清理已退出拥有者的 LLM 请求、关闭 runtime、撤销该研究的管理及角色 token、写入 stopped 状态与实例 exit。各实体仍有独立事件，但整次收尾一起提交；任何写入失败都会整体回滚，下一次核对重新执行业务收尾。取证结果与进程清理回执先保存，供重试复用；它们不将任务提前标记为结束。进程探测与 ProcessGuard 清理回执在事务前处理，不在持锁期间等待进程。异步实验结束或进程核对返回后仍需检查当前实例，旧回调不能在封存或新实例接管后改变结果。
+数据库收尾集中在 `supervisor/recovery.ts`：正常 stop 先取消角色并等待退出、处理最终登记；强杀后则由 check、attach 或 start 调用同一个恢复入口，不重建退出协议。确认旧角色及守护进程退出后，在一个 SQLite 写事务中登记全部未完成任务的中断、取消未处理命令、清理已退出拥有者的 LLM 请求、关闭 runtime、撤销该研究的管理及角色 token、写入 stopped 状态与实例 exit。各实体仍有独立事件，但整次收尾一起提交；任何写入失败都会整体回滚，下一次核对重新执行业务收尾。恢复不检查 Git 输出引用，不补记未登记的 output_commit，也不修改分支、暂存区或推断测量成功。取证结果与进程清理回执先保存，供重试复用；它们不将任务提前标记为结束。进程探测与 ProcessGuard 清理回执在事务前处理，不在持锁期间等待进程。异步实验结束或进程核对返回后仍需检查当前实例，旧回调不能在封存或新实例接管后改变结果。
 
 用户 stop 的 exit 原因为 `user_stop`；Supervisor 自身致命故障后收尾退出记录 `supervisor_error` 和原始错误；Supervisor 消失且没有 exit 时记录 `unclean_exit` 和发现时间，不猜测是强杀、崩溃还是断电。恢复先读取最后业务 event 与原生会话（含 subagent）的完整记录时间，将最后可信活动作为估算结束时间保存到 supervisor_run.last_activity_at；缺少会话时退回业务 event。取证在旧进程的收尾等待之前完成，避免把恢复期间的取消消息或修复事件算成原运行时长。界面明确标注估算，不冒充实际退出时刻；重复核对不改变已保存的估算。check 和 attach 都调用恢复入口，start 的 checkTask 同样会检查；没有新增周期扫描。并发核对时，较慢的旧操作不会覆盖已完成的收尾或新实例状态。前台 Pi 退出不写研究退出记录。仍存活的外部助手所持 LLM 请求不被提前释放，但停止后的界面不再展示其占用。
 
@@ -190,10 +190,10 @@ Supervisor 的 Guard 使用同样的 receipt 格式，文件为 `logs/supervisor
 
 ### 多轮实验的提交边界
 
-同一获批 commit 可以连续运行多轮，所有输出（包括 checkpoint、samples、trace）必须在各自分配的 `run-<n>/` 内；无需逐轮提交。准备修改实现时，先将已有 runs 保存为单独的证据 commit，再修改代码。未获批的新 commit 需要审核才能实验；回到原获批 commit 可复用其最新已完成的批准结论，并须保留已有证据。最终 result.json 汇总完成时 HEAD 对应实现的全部成功 runs，仅新增证据或空提交不会拆分聚合。其他实现和失败 runs 保留为历史。框架提交 result/report 后，将 HEAD 固定为 final_commit；子 Worker 继承这个固定交付 commit。
+同一获批实现可以连续运行多轮，所有输出（包括 checkpoint、samples、trace）必须在各自分配的 `run-<n>/` 内。程序在每轮结束且工作区检查通过后自动提交输出，保存获批提交 code_commit 和输出提交 output_commit；自动输出提交沿用实现批准，Worker 自行提交的新版本需审核。Worker 回退前须先结束后台任务、提交保存全部未提交工作，并确认工作区与暂存区干净，再自行 reset 到目标提交。回退后工作区只保留该分支历史中的 runs，其他 runs 保留数据库记录，自动保存过的输出由固定 Git 引用留档。最终 result.json 汇总 code_commit 对应当前适用批准、且输出提交保留在当前分支上的全部成功 runs；失败或其他实现的 runs 不计入结果。框架提交 result/report 后固定 final_commit，子 Worker 继承这个交付 commit。
 
-以 completed 结束时 Worker 提交全部实验产物，大文件使用 Git LFS；background_bash 不自动提交。complete_worker 验证最终提交相对测量 commit 只改变合法的证据，生成数值均值和非数值原值列表的 result.json，再与 report.md 一起提交。Git LFS 属性、指针及本地对象内容交给 Git LFS 原生校验，不自行解析 .gitattributes 或猜测产物文件名。
+complete_worker 验证当前分支上的输出提交、对应实现及文件完整性，生成数值均值和非数值原值列表的 result.json，再与 report.md 一起提交。Git LFS 属性、指针及本地对象内容交给 Git LFS 原生校验，不自行解析 .gitattributes 或猜测产物文件名。
 
 Worker 实验产物必须保存实际文件，不能只提交指向其他位置的符号链接；大文件内容通过 Git LFS 保存。普通源码中合法的工作区内部符号链接不受此限制。
 
-主动 abandoned 同样保存并提交 report.md，但不要求 result.json；已有 runs 不被删除或改写。单独取消保存原分支、worktree 和会话，cancellation 记录决策原因，不能确认进程退出时保持 cancelling。
+主动 abandoned 同样保存并提交 report.md，但不要求 result.json；已有 runs 的归档不被删除或改写。单独取消保存原分支、worktree 和会话，cancellation 记录决策原因，不能确认进程退出时保持 cancelling。

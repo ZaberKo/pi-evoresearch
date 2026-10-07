@@ -1,3 +1,5 @@
+import { AgentStorageError } from "./errors.js";
+import { archiveRunOutputs } from "../evaluation/run-archive.js";
 import { ResearchLifecycle } from "./research-lifecycle.js";
 import { like } from "drizzle-orm";
 import { metadata } from "../store/schema.js";
@@ -10,15 +12,19 @@ import {
 } from "./researcher-context.js";
 import { experimentRelativePath } from "../worker-paths.js";
 import {
-  validateWorkerCandidate,
-  type CandidatePhase,
-} from "../evaluation/candidate.js";
+  validateWorkerState,
+  implementationReview,
+  type ValidationPhase,
+} from "../evaluation/validation.js";
 import { researchTask } from "../task/index.js";
 import { readMetrics } from "../evaluation/metrics.js";
+import { aggregateResult } from "../evaluation/result.js";
+import { selectResultRuns } from "../evaluation/run-selection.js";
+import { validateArchivedRunMetrics } from "../evaluation/run-measurements.js";
 import {
-  buildWorkerResult,
-  validateCommittedRunLogs,
-} from "../evaluation/result.js";
+  retainedRuns,
+  validateRetainedRunLogs,
+} from "../evaluation/run-files.js";
 import { parseReviewResult } from "../roles/review.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -37,7 +43,14 @@ import type {
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { Store, type Mutation } from "../store/index.js";
 import { id, hash, fail, errorMessage, atomicWrite } from "../util.js";
-import { safePath, git, committedRecord, onlyRecordChanges } from "../git.js";
+import {
+  safePath,
+  head,
+  git,
+  committedRecord,
+  onlyCompletionChanges,
+  commitIdentity,
+} from "../git.js";
 import {
   executionProcessState,
   inspectProcessGroup,
@@ -81,6 +94,9 @@ export interface ResearchServiceOptions {
 export class ResearchService {
   readonly lifecycle: ResearchLifecycle;
   readonly inspectProcess: typeof inspectProcessGroup;
+  // A live execution freeze, not persisted research history. Recovery only
+  // reconciles existing output commits and never resumes interrupted runs.
+  private readonly evaluationHeads = new Map<string, string>();
   constructor(
     readonly store: Store,
     readonly researchId: string,
@@ -469,7 +485,6 @@ export class ResearchService {
           finished_at: null,
 
           final_commit: null,
-          candidate_commit: null,
           report: null,
           result: null,
           session: null,
@@ -557,23 +572,18 @@ export class ResearchService {
       return updated;
     });
   }
-  candidate(
-    workerId: string,
-    phase: CandidatePhase = "review",
-    writableRecords: readonly string[] = [],
-  ) {
-    return validateWorkerCandidate(
+  async validateWorker(workerId: string, phase: ValidationPhase = "review") {
+    return validateWorkerState(
       researchTask(this.research()),
       this.store.worker(this.researchId, workerId),
       this.store.evaluations(this.researchId, workerId),
-      this.store.reviews(this.researchId, workerId),
       phase,
-      writableRecords,
     );
   }
+
   startReview(
     workerId: string,
-    candidate: { commit: string },
+    validated: { commit: string },
     reviewId: string,
     reviewerId: string,
   ) {
@@ -598,15 +608,12 @@ export class ResearchService {
             " or another review/experiment remains active",
         );
       this.store.saveReview(m, {
-        run_boundary: this.store
-          .evaluations(this.researchId, workerId)
-          .reduce((max, run) => Math.max(max, run.run_number), 0),
         review_id: reviewId,
         reviewer_id: reviewerId,
         decision: null,
         research_id: this.researchId,
         worker_id: workerId,
-        candidate_commit: candidate.commit,
+        reviewed_commit: validated.commit,
         status: "running",
         feedback: "",
         session: null,
@@ -617,7 +624,6 @@ export class ResearchService {
       this.store.saveWorker(m, {
         ...worker,
         status: "reviewing",
-        candidate_commit: candidate.commit,
       });
       return {};
     });
@@ -645,7 +651,7 @@ export class ResearchService {
     workerId: string,
     result: Pick<
       Review,
-      "candidate_commit" | "decision" | "feedback" | "session"
+      "reviewed_commit" | "decision" | "feedback" | "session"
     >,
     requestId: string,
     reviewId: string,
@@ -655,7 +661,7 @@ export class ResearchService {
       JSON.stringify({
         workerId,
         reviewId,
-        candidate_commit: result.candidate_commit,
+        reviewed_commit: result.reviewed_commit,
         feedback: result.feedback,
         decision: result.decision,
       }),
@@ -667,10 +673,10 @@ export class ResearchService {
       fingerprint,
     );
     if (previous) return previous;
-    const current = await this.candidate(workerId);
-    if (current.commit !== result.candidate_commit)
+    const current = await this.validateWorker(workerId);
+    if (current.commit !== result.reviewed_commit)
       fail(
-        "Candidate changed during review: the worktree no longer matches the frozen implementation (files were added, modified or removed while the Reviewer worked). Run `git status`, remove stray files or commit intended changes, then call request_review() again.",
+        "Implementation changed during review: the worktree no longer matches the frozen implementation (files were added, modified or removed while the Reviewer worked). Run `git status`, remove stray files or commit intended changes, then call request_review() again.",
       );
     return this.store.mutate(
       this.researchId,
@@ -685,9 +691,9 @@ export class ResearchService {
         if (
           !pending ||
           pending.status !== "running" ||
-          pending.candidate_commit !== result.candidate_commit
+          pending.reviewed_commit !== result.reviewed_commit
         )
-          fail("Review is not running for this candidate");
+          fail("Review is not running for this commit");
         const review: Review = {
           ...pending,
           ...result,
@@ -697,7 +703,6 @@ export class ResearchService {
         };
         this.store.saveReview(m, review);
         w.status = "running";
-        w.candidate_commit = result.candidate_commit;
         this.store.saveWorker(m, w);
         this.lifecycle.settle(m);
         return review;
@@ -736,31 +741,24 @@ export class ResearchService {
       command.includes("\0")
     )
       fail("Full experiment command is empty or invalid");
-    const candidate = await this.candidate(workerId, "execution");
-    const priorReview = this.store.reviews(this.researchId, workerId).at(-1);
-    let reviewChanges = "";
-    if (priorReview && priorReview.candidate_commit !== candidate.commit) {
-      const paths = (
-        await git(this.store.worker(this.researchId, workerId).worktree_path, [
-          "diff",
-          "--no-renames",
-          "--name-only",
-          "-z",
-          priorReview.candidate_commit,
-          candidate.commit,
-          "--",
-        ])
-      )
-        .split("\0")
-        .filter(Boolean);
-      reviewChanges =
-        "\nHEAD differs from the last reviewed commit. " +
-        (paths.length
-          ? "Changed files:\n" +
-            paths.map((path) => "- " + JSON.stringify(path)).join("\n")
-          : "No file differences, but the new commit still requires approval.");
-    }
-    return this.store.mutate(
+    const validated = await this.validateWorker(workerId, "execution");
+    const reviews = this.store.reviews(this.researchId, workerId);
+    const reviewFingerprint = hash(JSON.stringify(reviews));
+    const approval = await implementationReview(
+      this.store.worker(this.researchId, workerId),
+      validated.commit,
+      this.store.evaluations(this.researchId, workerId),
+      reviews,
+    );
+    if (
+      (await head(
+        this.store.worker(this.researchId, workerId).worktree_path,
+      )) !== validated.commit
+    )
+      fail(
+        "Worker HEAD changed during experiment admission; retry after finishing Git operations",
+      );
+    const accepted = this.store.mutate(
       this.researchId,
       "evaluation_started",
       (m) => {
@@ -781,22 +779,16 @@ export class ResearchService {
           fail("Worker no longer active");
         if (w.status === "reviewing")
           fail("Wait for the current implementation review to finish");
-        const latestReview = this.store
-          .reviews(this.researchId, workerId)
-          .findLast(
-            (r) =>
-              r.candidate_commit === candidate.commit &&
-              r.status === "completed",
+        if (approval?.decision !== "approved")
+          fail(
+            "Formal experiments require approval of this implementation. Commit implementation changes and call request_review() before running them.",
           );
         if (
-          !latestReview ||
-          latestReview.status !== "completed" ||
-          latestReview.decision !== "approved"
+          hash(
+            JSON.stringify(this.store.reviews(this.researchId, workerId)),
+          ) !== reviewFingerprint
         )
-          fail(
-            "Formal experiments require Reviewer approval for the current commit. Commit the implementation and assignment, call request_review(), and obtain approval before background_bash({command, evaluation: true}). A completed review requesting changes is not approval." +
-              reviewChanges,
-          );
+          fail("Review changed during experiment admission; retry the request");
         const all = this.store.evaluations(this.researchId);
         if (
           all.some(
@@ -825,7 +817,9 @@ export class ResearchService {
           worker_id: workerId,
           run_number: runNumber,
           output_directory: output,
-          candidate_commit: candidate.commit,
+          code_commit: approval.reviewed_commit,
+          output_commit: null,
+          archive_error: null,
           command,
           status: "starting",
           created_at: Date.now(),
@@ -839,13 +833,14 @@ export class ResearchService {
         };
         this.store.saveEvaluation(m, evaluation);
         w.status = "evaluating";
-        w.candidate_commit = candidate.commit;
         this.store.saveWorker(m, w);
         return evaluation;
       },
       requestId,
       fingerprint,
     );
+    this.evaluationHeads.set(accepted.result.evaluation_id, validated.commit);
+    return accepted;
   }
   evaluationProcess(evalId: string, pid: number, start: string) {
     return this.store.mutate(this.researchId, "evaluation_process", (m) => {
@@ -875,6 +870,7 @@ export class ResearchService {
     requestId: string,
     proof?: { never_started: true },
   ) {
+    const finishedAt = Date.now();
     const fingerprint = hash(
       JSON.stringify({
         evalId,
@@ -903,6 +899,7 @@ export class ResearchService {
     if (!["starting", "running", "unknown"].includes(evaluation.status))
       fail("Execution is already final");
     const worker = this.store.worker(this.researchId, evaluation.worker_id);
+    const launchHead = this.evaluationHeads.get(evalId);
     let metrics: Metrics | null = null;
     if (proof?.never_started && exitCode === 0)
       fail("An execution that never started cannot succeed");
@@ -931,13 +928,44 @@ export class ResearchService {
         requestId,
         fingerprint,
       );
+    let archiveError: string | null = null;
+    // Saving outputs is independent of whether the measurement succeeded.
+    // A workspace violation leaves all files untouched for the Worker to repair.
+    let workspaceValid = true;
+    const runs = this.store.evaluations(this.researchId, worker.worker_id);
+    try {
+      const c = await validateWorkerState(
+        researchTask(owner),
+        worker,
+        runs,
+        "execution",
+      );
+      if (!launchHead)
+        fail(
+          "The original execution context is no longer available. Preserve the outputs; this interrupted run cannot be accepted as a successful measurement.",
+        );
+      if (c.commit !== launchHead)
+        fail(
+          "Worker HEAD changed during execution. Keep HEAD and the approved implementation unchanged until the final experiment result.",
+        );
+    } catch (validationFailure) {
+      workspaceValid = false;
+      error = executionError(
+        error,
+        [
+          `Run-${evaluation.run_number} failed post-run worktree validation (shell exit: ${exitCode ?? "unavailable"}).`,
+          `Approved code commit: ${evaluation.code_commit}`,
+          `Allowed output directory: ${evaluation.output_directory}`,
+          errorMessage(validationFailure),
+          "No files were committed automatically; the worktree, staging area and run outputs were left in place.",
+          `Execution log, if created: ${evaluation.log_path}`,
+          "This run is failed and its measurements will not be aggregated, even if metrics.json exists or the shell exited with code 0.",
+          "Inspect git status --short and git diff HEAD, including new files. Fix the cause within the task's allowed edit scope so future runs write their artifacts only to the allocated directory. Save the files you intend to keep, commit the repaired implementation, and leave both the worktree and staging area clean. Call request_review() for the new commit before starting another formal run; use the next allocated run number. Repairing these files cannot turn this failed run into a successful measurement.",
+        ].join("\n\n"),
+      );
+    }
     if (exitCode === 0 && !error) {
       try {
-        const c = await this.candidate(worker.worker_id, "execution");
-        if (c.commit !== evaluation.candidate_commit)
-          fail(
-            "Worker HEAD changed during execution. Keep the approved commit unchanged until the experiment has finished validation; commit artifacts only after the final tool result.",
-          );
         let raw: string;
         try {
           raw = await readFile(
@@ -960,12 +988,25 @@ export class ResearchService {
               "; this execution owns that run directory, so pass it to the evaluator's output-directory argument",
           );
         }
-        metrics = readMetrics(raw, { task: researchTask(this.research()) });
+        metrics = readMetrics(raw, { task: researchTask(owner) });
       } catch (e) {
         error = e instanceof Error ? e.message : String(e);
       }
     }
-    return this.store.mutate(
+    let outputCommit: string | null = null;
+    if (workspaceValid && !proof?.never_started) {
+      try {
+        outputCommit = await archiveRunOutputs(worker, evaluation, launchHead!);
+        if (!outputCommit)
+          error = executionError(
+            error,
+            "Run produced no output directory to save",
+          );
+      } catch (archiveFailure) {
+        archiveError = errorMessage(archiveFailure);
+      }
+    }
+    const finished = this.store.mutate(
       this.researchId,
       "evaluation_finished",
       (m) => {
@@ -980,14 +1021,23 @@ export class ResearchService {
           fail("Execution ownership changed while verifying exit");
         Object.assign(e, {
           exit_code: exitCode,
-          finished_at: Date.now(),
+          finished_at: finishedAt,
           metrics,
+          output_commit: outputCommit,
+          archive_error: archiveError,
           error,
-          status: exitCode === 0 && metrics && !error ? "succeeded" : "failed",
+          status:
+            exitCode === 0 && metrics && !error && !archiveError
+              ? "succeeded"
+              : "failed",
         });
         this.store.saveEvaluation(m, e);
         const w = this.store.worker(this.researchId, e.worker_id);
-        if (!TERMINAL_WORKERS.has(w.status) && w.status !== "cancelling")
+        if (
+          !archiveError &&
+          !TERMINAL_WORKERS.has(w.status) &&
+          w.status !== "cancelling"
+        )
           w.status = "running";
         this.store.saveWorker(m, w);
         return e;
@@ -995,6 +1045,10 @@ export class ResearchService {
       requestId,
       fingerprint,
     );
+    this.evaluationHeads.delete(evalId);
+    if (archiveError)
+      throw new AgentStorageError("Saving run outputs", archiveError);
+    return finished;
   }
   /**
    * Generate the Worker's result from committed measurements and record the
@@ -1040,7 +1094,7 @@ export class ResearchService {
     const resultPath = experimentRelativePath(w) + "/result.json";
     const recordPaths =
       status === "completed" ? [resultPath, reportPath] : [reportPath];
-    const candidate = await this.candidate(workerId, "completion", recordPaths);
+    const validated = await this.validateWorker(workerId, "completion");
     const evaluations = this.store.evaluations(this.researchId, workerId);
     if (
       evaluations.some((run) =>
@@ -1050,20 +1104,33 @@ export class ResearchService {
       fail("Finish or resolve all executions before closing this Worker");
     let result: ExperimentResult | null = null;
     if (status === "completed") {
-      result = await buildWorkerResult(
-        this.research(),
+      const { retained, selected } = await selectResultRuns(
         w,
-        candidate,
+        validated.commit,
         evaluations,
         this.store.reviews(this.researchId, workerId),
       );
+      const task = researchTask(this.research());
+      await validateArchivedRunMetrics(task, w, selected);
+      await validateRetainedRunLogs(w, validated.commit, retained);
+      result = aggregateResult(
+        task,
+        selected.map((run) => ({
+          number: run.run_number,
+          metrics: run.metrics!,
+        })),
+      );
     }
     if (status === "abandoned")
-      await validateCommittedRunLogs(w, candidate.commit, evaluations);
-    await validateLfsIntegrity(w.worktree_path, candidate.commit);
+      await validateRetainedRunLogs(
+        w,
+        validated.commit,
+        await retainedRuns(w, validated.commit, evaluations),
+      );
+    await validateLfsIntegrity(w.worktree_path, validated.commit);
     const evaluationsFingerprint = hash(JSON.stringify(evaluations));
     // Materialize the result and report only after run-file validation. Commit
-    // exactly these records, including on retries after partial filesystem/Git failure.
+    // exactly these records. A failure after writing begins terminates the Worker.
     try {
       // Resolve both paths before materializing either file.
       const reportFile = await safePath(w.worktree_path, reportPath, false);
@@ -1088,7 +1155,7 @@ export class ResearchService {
         ).trim()
       )
         await git(w.worktree_path, [
-          ...(await this.commitIdentity(w.worktree_path)),
+          ...(await commitIdentity(w.worktree_path)),
           "commit",
           "--quiet",
           "--only",
@@ -1099,125 +1166,94 @@ export class ResearchService {
           "--",
           ...recordPaths,
         ]);
-    } catch (error) {
-      throw new Error(
-        "Could not write or commit " +
-          recordPaths.join(" and ") +
-          " in " +
-          w.worktree_path +
-          ". The Worker is not complete. Check the path, filesystem permissions and Git error below, " +
-          "resolve the cause, then retry complete_worker({status, report}). Result/report files may already be written or staged; " +
-          "preserve the measured implementation and run output files. Details: " +
-          errorMessage(error),
-        { cause: error },
-      );
-    }
-    const final = await this.candidate(workerId, "completion");
-    await validateLfsIntegrity(w.worktree_path, final.commit);
-    const report = await committedRecord(
-      researchTask(this.research()),
-      w,
-      "report.md",
-    );
-    const changed = (
-      await git(w.worktree_path, [
-        "diff",
-        "--no-renames",
-        "--name-only",
-        "-z",
-        candidate.commit,
-        final.commit,
-        "--",
-      ])
-    )
-      .split("\0")
-      .filter(Boolean);
-    if (
-      report.commit !== final.commit ||
-      changed.some((p) => !recordPaths.includes(p)) ||
-      !(await onlyRecordChanges(w, candidate.commit, final.commit, []))
-    )
-      fail(
-        "Worker HEAD changed while recording the result and report. Finish concurrent edits/commits, then retry complete_worker() against a stable HEAD.",
-      );
-    if (result) {
-      const committed = await committedRecord(
+      const final = await this.validateWorker(workerId, "completion");
+      await validateLfsIntegrity(w.worktree_path, final.commit);
+      const report = await committedRecord(
         researchTask(this.research()),
         w,
-        "result.json",
+        "report.md",
       );
-      if (
-        committed.commit !== final.commit ||
-        !isDeepStrictEqual(JSON.parse(committed.text), result)
+      const changed = (
+        await git(w.worktree_path, [
+          "diff",
+          "--no-renames",
+          "--name-only",
+          "-z",
+          validated.commit,
+          final.commit,
+          "--",
+        ])
       )
-        fail(
-          "Committed result changed while recording completion; retry against a stable HEAD",
+        .split("\0")
+        .filter(Boolean);
+      if (
+        report.commit !== final.commit ||
+        changed.some((p) => !recordPaths.includes(p)) ||
+        !(await onlyCompletionChanges(w, validated.commit, final.commit))
+      )
+        fail("Worker HEAD changed while recording the result and report.");
+      if (result) {
+        const committed = await committedRecord(
+          researchTask(this.research()),
+          w,
+          "result.json",
         );
-    }
-    if (
-      report.text.replace(/\r\n/g, "\n") !==
-      reportText.replace(/\r\n/g, "\n").replace(/\n?$/, "\n")
-    )
-      fail(
-        "Committed report changed while recording completion; retry against a stable HEAD",
-      );
-    return this.store.mutate<CompletionRecord>(
-      this.researchId,
-      "result_recorded",
-      (m) => {
-        const worker = this.store.worker(this.researchId, workerId);
-        if (worker.status !== "running" || worker.final_commit !== null)
-          fail("Worker is no longer active or already submitted a result");
         if (
-          hash(
-            JSON.stringify(this.store.evaluations(this.researchId, workerId)),
-          ) !== evaluationsFingerprint
+          committed.commit !== final.commit ||
+          !isDeepStrictEqual(JSON.parse(committed.text), result)
         )
-          fail("Execution changed while validating result.json");
-        Object.assign(worker, {
-          final_commit: report.commit,
-          report: {
-            file_path: join(worker.experiment_path, "report.md"),
-            content: report.text,
-          },
-          result,
-          session,
-        });
-        this.store.saveWorker(m, worker);
-        return {
-          worker_id: workerId,
-          branch: worker.branch,
-          worktree_path: worker.worktree_path,
-          experiment_path: worker.experiment_path,
-          final_commit: report.commit,
-          report_path: reportPath,
-          status,
-          result_path: result
-            ? experimentRelativePath(worker) + "/result.json"
-            : null,
-          result,
-        };
-      },
-      requestId,
-      fingerprint,
-    );
+          fail("Committed result changed while recording completion");
+      }
+      if (
+        report.text.replace(/\r\n/g, "\n") !==
+        reportText.replace(/\r\n/g, "\n").replace(/\n?$/, "\n")
+      )
+        fail("Committed report changed while recording completion");
+      return this.store.mutate<CompletionRecord>(
+        this.researchId,
+        "result_recorded",
+        (m) => {
+          const worker = this.store.worker(this.researchId, workerId);
+          if (worker.status !== "running" || worker.final_commit !== null)
+            fail("Worker is no longer active or already submitted a result");
+          if (
+            hash(
+              JSON.stringify(this.store.evaluations(this.researchId, workerId)),
+            ) !== evaluationsFingerprint
+          )
+            fail("Execution changed while validating result.json");
+          Object.assign(worker, {
+            final_commit: report.commit,
+            report: {
+              file_path: join(worker.experiment_path, "report.md"),
+              content: report.text,
+            },
+            result,
+            session,
+          });
+          this.store.saveWorker(m, worker);
+          return {
+            worker_id: workerId,
+            branch: worker.branch,
+            worktree_path: worker.worktree_path,
+            experiment_path: worker.experiment_path,
+            final_commit: report.commit,
+            report_path: reportPath,
+            status,
+            result_path: result
+              ? experimentRelativePath(worker) + "/result.json"
+              : null,
+            result,
+          };
+        },
+        requestId,
+        fingerprint,
+      );
+    } catch (error) {
+      throw new AgentStorageError("Saving Worker result and report", error);
+    }
   }
-  /** Fall back to a fixed identity only where the worktree has none configured. */
-  private async commitIdentity(worktree: string): Promise<string[]> {
-    const configured = await Promise.all(
-      ["user.name", "user.email"].map((key) =>
-        git(worktree, ["config", "--get", key]).catch(() => ""),
-      ),
-    );
-    return configured.every((value) => value.trim())
-      ? []
-      : [
-          "-c",
-          "user.name=pi-evoresearch",
-          "-c",
-          "user.email=pi-evoresearch@localhost",
-        ];
-  }
+
   closeWorker(workerId: string, session: SessionRef, requestId: string) {
     return this.store.mutate(
       this.researchId,
@@ -1252,7 +1288,7 @@ ${w.result ? "Result: " + JSON.stringify(w.result) : "No comparable final result
    * The Researcher passes its handoff Markdown; the runtime saves it as
    * researcher_handoff.md in the Research directory, replacing the previous handoff, and
    * references its path in the successor summary. Nothing is committed: the
-   * Researcher owns no worktree and the Research directory is not candidate code.
+   * Researcher owns no worktree and the Research directory is not implementation code.
    */
   async refresh(handoffText: string, requestId: string, actor: Actor) {
     this.verify(actor, ["researcher"]);
@@ -1269,10 +1305,14 @@ ${w.result ? "Result: " + JSON.stringify(w.result) : "No comparable final result
     this.requireAdmission(research);
     this.requireResearcherWork(actor, research);
     const relativePath = "researcher_handoff.md";
-    await atomicWrite(
-      await safePath(research.directory, relativePath, false),
-      text,
-    );
+    try {
+      await atomicWrite(
+        await safePath(research.directory, relativePath, false),
+        text,
+      );
+    } catch (error) {
+      throw new AgentStorageError("Saving Researcher handoff", error);
+    }
     return this.store.mutate(
       this.researchId,
       "researcher_refresh_requested",

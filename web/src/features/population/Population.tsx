@@ -130,7 +130,7 @@ export function Population({
           <Search aria-hidden />
           <input
             type="search"
-            aria-label="Search candidates"
+            aria-label="Search workers"
             placeholder="Search proposals or worker IDs…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -141,7 +141,7 @@ export function Population({
           value={filter}
           onChange={(e) => setFilter(e.target.value as Filter)}
         >
-          <option value="all">All candidates</option>
+          <option value="all">All workers</option>
           <option value="active">Active branches</option>
           <option value="frontier">Frontier branches</option>
         </select>
@@ -164,7 +164,7 @@ export function Population({
         onNodeClick={(_, node) => onSelect(node.id)}
         onKeyDown={(event) => activateFocusedNode(event, onSelect)}
       />
-      <ul className="mobile-worker-list" aria-label="Candidates">
+      <ul className="mobile-worker-list" aria-label="Workers and baseline">
         <li>
           <button type="button" onClick={() => onSelect("baseline")}>
             <strong>Baseline</strong>

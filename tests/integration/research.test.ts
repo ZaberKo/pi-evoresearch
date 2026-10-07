@@ -147,10 +147,14 @@ export default function(pi){
    return call('request_review',${cache} ? {} : {reviewer_id:text.match(/Reviewer: ([a-z0-9]+)/)[1]});
   }
   if(${reuse} && step===4 && evidenceReview<2){
-   if(evidenceReview++===0)return call('bash',{command:'git add '+record+' && git commit -m saved-runs'});
+   if(evidenceReview++===0)return call('bash',{command:'git status --short'});
    const review=context.messages.findLast(m=>m.role==='toolResult'&&m.toolName==='request_review');
    const text=review.content.find(p=>p.type==='text').text;
    return call('request_review',{reviewer_id:text.match(/Reviewer: ([a-z0-9]+)/)[1]});
+  }
+  if(${reuse} && step===4 && evidenceReview===2){
+   evidenceReview++;
+   return call('background_bash',{command:'python3 model.py --output-dir '+record+'/run-2 --sample-warning',evaluation:true,wait:null,description:'Measure newly approved commit'});
   }
   if(${JSON.stringify(closure)}==='abandoned') {
    if(step++===0)return call('bash',{command:'git add '+record+'/assignment.md && git commit -m assignment'});
@@ -162,8 +166,8 @@ export default function(pi){
    case 1:return call('bash',{command:'git add model.py '+record+'/assignment.md && git commit -m implementation'});
    case 2:return call('request_review',{});
    case 3:return call('background_bash',{command:'python3 model.py --output-dir '+record+'/run-1 --sample-warning'+(${reuse}?' --verbose-fixture':''),evaluation:true,wait:${background}?0:null,description:'Measure proposal'});
-   case 4:return call('bash',{command:'git add '+record+' && git commit --allow-empty -m run-evidence'});
-   case 5:return call('complete_worker',{status:'completed',report:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+'/run-1/metrics.json. A future assignment could test a different model.'});
+   case 4:return call('bash',{command:'git status --short'});
+   case 5:return call('complete_worker',{status:'completed',report:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+(${reuse}?'/run-2':'/run-1')+'/metrics.json. A future assignment could test a different model.'});
    default:throw new Error('Worker requested another model turn after successful completion');
   }
  }
@@ -567,7 +571,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
               { repeated_samples: { count: 2, sample_ids: [4, 9] } },
             ],
           },
-          selected_runs: [1],
+          selected_runs: reuse ? [2] : [1],
         });
         expect(
           JSON.parse(
@@ -613,7 +617,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
         }
       }
       expect(workers[1]?.parent_worker_id).toBe(workers[0]?.worker_id);
-      expect(store.evaluations(researchId)).toHaveLength(2);
+      expect(store.evaluations(researchId)).toHaveLength(reuse ? 4 : 2);
       if (cache) {
         for (const worker of workers) {
           const rounds = store.reviews(researchId, worker.worker_id);
@@ -697,7 +701,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
           expect(new Set(rounds.map((round) => round.reviewer_id)).size).toBe(
             1,
           );
-          expect(rounds[2]!.run_boundary).toBe(1);
+          expect(rounds[2]!.reviewed_commit).toBeTruthy();
           expect(rounds[2]!.decision).toBe("approved");
           expect(
             (await stat(join(worker.experiment_path, "run-1/execution.log")))

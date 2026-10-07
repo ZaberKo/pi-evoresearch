@@ -95,6 +95,9 @@ async function setup(
           evaluation_id: "eval-" + runNumber,
           run_number: runNumber,
           directory,
+          code_commit: "code-sha",
+          output_commit: null,
+          archive_error: null,
         },
         log,
       );

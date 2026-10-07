@@ -83,10 +83,18 @@ export function Activity({
                     {new Date(e.created_at).toLocaleString()} · full experiment
                   </p>
                   <code>Execution {e.evaluation_id}</code>
-                  <code>Candidate {e.candidate_commit}</code>
+                  <code>Code commit {e.code_commit}</code>
+                  {e.output_commit && (
+                    <code>Output commit {e.output_commit}</code>
+                  )}
                   <pre>{e.command}</pre>
                   <p className="muted mono">{e.output_directory}</p>
                   {e.error && <p className="timeline-error">{e.error}</p>}
+                  {e.archive_error && (
+                    <p className="timeline-error">
+                      Output saving: {e.archive_error}
+                    </p>
+                  )}
                 </div>
               </details>
             ))}
@@ -114,7 +122,6 @@ export function Activity({
                 <div>
                   <strong>Reviewer · in progress</strong>
                   <code>Worker {w.worker_id}</code>
-                  <code>Candidate {w.candidate_commit ?? "not recorded"}</code>
                 </div>
                 <Button
                   size="sm"
@@ -152,7 +159,7 @@ export function Activity({
                   <code>
                     Reviewer {r.reviewer_id} · {r.decision ?? "pending"}
                   </code>
-                  <code>Candidate {r.candidate_commit}</code>
+                  <code>Reviewed commit {r.reviewed_commit}</code>
                   <Button
                     size="sm"
                     trailingIcon={ArrowUpRight}

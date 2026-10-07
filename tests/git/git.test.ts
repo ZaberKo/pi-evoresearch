@@ -102,7 +102,7 @@ function worker(s: Research, workerId = "a01b89cdefgh"): Worker {
     finished_at: null,
 
     final_commit: null,
-    candidate_commit: null,
+
     report: null,
     result: null,
     session: null,
@@ -116,7 +116,7 @@ import {
   committedRecord,
   createWorktree,
   head,
-  onlyRecordChanges,
+  onlyCompletionChanges,
   researchStateIgnored,
   safePath,
 } from "../../src/git.js";
@@ -211,7 +211,9 @@ describe("Git identity and permission boundaries", () => {
       join(w.worktree_path, "src/model.js"),
       'console.log("improved");\n',
     );
-    await expect(validateWorktree(w)).rejects.toThrow("Commit implementation");
+    await expect(validateWorktree(w)).rejects.toThrow(
+      "Keep the worktree clean",
+    );
     git(w.worktree_path, "add", "src/model.js");
     git(w.worktree_path, "commit", "--quiet", "-m", "implementation");
     expect((await validateWorktree(w)).commit).toBe(
@@ -320,7 +322,9 @@ describe("Git identity and permission boundaries", () => {
       join(w.worktree_path, experimentRelativePath(w), "assignment.md"),
       "changed",
     );
-    await expect(validateWorktree(w)).rejects.toThrow("Commit implementation");
+    await expect(validateWorktree(w)).rejects.toThrow(
+      "Keep the worktree clean",
+    );
     git(
       w.worktree_path,
       "restore",
@@ -334,7 +338,7 @@ describe("Git identity and permission boundaries", () => {
     git(w.worktree_path, "commit", "--quiet", "-m", "report");
     const after = await validateWorktree(w);
     expect(after.commit).not.toBe(before.commit);
-    expect(await onlyRecordChanges(w, before.commit, after.commit, [])).toBe(
+    expect(await onlyCompletionChanges(w, before.commit, after.commit)).toBe(
       true,
     );
   });
@@ -484,19 +488,14 @@ it.each(["src/model.js", "old-evidence"])(
   },
 );
 
-it("checks every intermediate commit in a batch without corrupting unusual filenames", async () => {
+it("allows completion records but rejects implementation edits followed by reverts", async () => {
   const { w } = await preparedWorker();
   const before = await head(w.worktree_path);
-  const run = experimentRelativePath(w) + "/run-1";
-  await mkdir(join(w.worktree_path, run));
-  const names =
-    process.platform === "win32"
-      ? ["samples.json", "checkpoint.pt"]
-      : ["\nleading", "mid\nline\tname", "trailing\n"];
-  for (const name of names) {
-    await writeFile(join(w.worktree_path, run, name), "evidence");
-    git(w.worktree_path, "add", run);
-    git(w.worktree_path, "commit", "-qm", "save artifact");
+  const directory = experimentRelativePath(w);
+  for (const name of ["report.md", "result.json"]) {
+    await writeFile(join(w.worktree_path, directory, name), "record");
+    git(w.worktree_path, "add", directory);
+    git(w.worktree_path, "commit", "-qm", "save completion record");
   }
   git(
     w.worktree_path,
@@ -506,8 +505,8 @@ it("checks every intermediate commit in a batch without corrupting unusual filen
     "empty evidence checkpoint",
   );
   const saved = await head(w.worktree_path);
-  expect(await onlyRecordChanges(w, before, saved, [run])).toBe(true);
-  expect(await onlyRecordChanges(w, saved, saved, [run])).toBe(true);
+  expect(await onlyCompletionChanges(w, before, saved)).toBe(true);
+  expect(await onlyCompletionChanges(w, saved, saved)).toBe(true);
   await writeFile(join(w.worktree_path, "src/model.js"), "changed");
   git(w.worktree_path, "add", "src/model.js");
   git(w.worktree_path, "commit", "-qm", "change implementation");
@@ -521,22 +520,21 @@ it("checks every intermediate commit in a batch without corrupting unusual filen
   );
   git(w.worktree_path, "commit", "-qm", "restore implementation");
   expect(
-    await onlyRecordChanges(w, before, await head(w.worktree_path), [run]),
+    await onlyCompletionChanges(w, before, await head(w.worktree_path)),
   ).toBe(false);
   expect(
-    await onlyRecordChanges(w, await head(w.worktree_path), before, [run]),
+    await onlyCompletionChanges(w, await head(w.worktree_path), before),
   ).toBe(false);
 });
 
-it("rejects merged evidence histories even when the files are all artifacts", async () => {
+it("rejects merged completion histories even when only the report changed", async () => {
   const { w } = await preparedWorker();
   const before = await head(w.worktree_path);
-  const run = experimentRelativePath(w) + "/run-1";
+  const report = experimentRelativePath(w) + "/report.md";
   git(w.worktree_path, "switch", "-c", "evidence-side");
-  await mkdir(join(w.worktree_path, run));
-  await writeFile(join(w.worktree_path, run, "sample.json"), "{}");
-  git(w.worktree_path, "add", run);
-  git(w.worktree_path, "commit", "-qm", "side evidence");
+  await writeFile(join(w.worktree_path, report), "report");
+  git(w.worktree_path, "add", report);
+  git(w.worktree_path, "commit", "-qm", "side report");
   git(w.worktree_path, "switch", w.branch);
   git(
     w.worktree_path,
@@ -547,7 +545,7 @@ it("rejects merged evidence histories even when the files are all artifacts", as
     "evidence-side",
   );
   expect(
-    await onlyRecordChanges(w, before, await head(w.worktree_path), [run]),
+    await onlyCompletionChanges(w, before, await head(w.worktree_path)),
   ).toBe(false);
 });
 
@@ -595,3 +593,14 @@ it.skipIf(process.platform === "win32")(
     );
   },
 );
+
+it("rejects staged changes even when the worktree content was restored to HEAD", async () => {
+  const { w } = await preparedWorker();
+  const path = join(w.worktree_path, "src/model.js");
+  const original = await readFile(path, "utf8");
+  await writeFile(path, "staged unreviewed implementation\n");
+  git(w.worktree_path, "add", "src/model.js");
+  await writeFile(path, original);
+  expect(git(w.worktree_path, "diff", "HEAD", "--", "src/model.js")).toBe("");
+  await expect(validateWorktree(w)).rejects.toThrow("src/model.js");
+});

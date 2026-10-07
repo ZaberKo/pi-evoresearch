@@ -1,6 +1,6 @@
 import type { Evaluation } from "@evo/protocol";
 
-/** Accepted run through final validation; queue time is outside this interval. */
+/** Admission through the execution completion report; excludes queue time and archival. */
 export function runDuration(run: Evaluation): number | null {
   if (run.finished_at === null) return null;
   const elapsed = run.finished_at - run.created_at;

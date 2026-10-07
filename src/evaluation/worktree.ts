@@ -13,7 +13,6 @@ import { fail } from "../util.js";
 export async function validateWorktree(
   w: Worker,
   writableRuns: readonly string[] = [],
-  writableRecords: readonly string[] = [],
 ): Promise<{ commit: string }> {
   const branch = (
     await git(w.worktree_path, ["symbolic-ref", "--quiet", "HEAD"]).catch(
@@ -42,7 +41,7 @@ export async function validateWorktree(
   }
   if (!researchStateIgnored(gitignore))
     fail(
-      ".gitignore must ignore /.evoresearch/. Research state is not candidate code.",
+      ".gitignore must ignore /.evoresearch/. Research state is not implementation code.",
     );
   try {
     await git(w.worktree_path, [
@@ -53,7 +52,7 @@ export async function validateWorktree(
     ]);
   } catch (error) {
     if ((error as { code?: unknown }).code === 1)
-      fail("Candidate must descend from its fixed parent commit");
+      fail("Worker HEAD must descend from its fixed parent commit");
     throw error;
   }
   // Parents were validated under this frozen task; check only this child's changes.
@@ -112,7 +111,22 @@ export async function validateWorktree(
   )
     .split("\0")
     .filter(Boolean);
-  // Ignored files are declared non-candidate content by the project's .gitignore.
+  // A staged edit can be hidden by restoring only the worktree copy to HEAD.
+  // Review/execution require both the index and the worktree to be clean.
+  const staged = (
+    await git(w.worktree_path, [
+      "diff",
+      "--cached",
+      "--no-renames",
+      "--name-only",
+      "-z",
+      "HEAD",
+      "--",
+    ])
+  )
+    .split("\0")
+    .filter(Boolean);
+  // Ignored files are declared generated content by the project's .gitignore.
   const untracked = (
     await git(w.worktree_path, [
       "ls-files",
@@ -129,10 +143,10 @@ export async function validateWorktree(
   )
     .split("\0")
     .filter(Boolean);
-  const pending = [...new Set([...dirty, ...untracked, ...untrackedRecords])];
-  const forbidden = pending.filter(
-    (path) => !isRunFile(path, writableRuns) && !writableRecords.includes(path),
-  );
+  const pending = [
+    ...new Set([...dirty, ...staged, ...untracked, ...untrackedRecords]),
+  ];
+  const forbidden = pending.filter((path) => !isRunFile(path, writableRuns));
   for (const p of pending) {
     if (p.startsWith(records)) {
       try {
@@ -158,9 +172,9 @@ export async function validateWorktree(
   }
   if (forbidden.length)
     fail(
-      "Commit implementation and existing run output files before review/completion; during an experiment only allocated runs after the review boundary may change. Unexpected uncommitted files:\n" +
+      "Keep the worktree clean before review or completion. During an experiment, only its allocated run directory may change. Unexpected uncommitted files:\n" +
         forbidden.map((path) => "- " + JSON.stringify(path)).join("\n") +
-        "\nRestore protected records. Commit intended changes before retrying; any new commit requires request_review() approval before another formal experiment.",
+        "\nRestore saved run files and commit intended implementation changes before retrying. Implementation changes need review before another formal experiment.",
     );
   // Git deliberately hides these paths from ordinary status/diff checks. Reject
   // the flags rather than implement another filesystem/content hashing scheme.

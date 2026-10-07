@@ -107,8 +107,7 @@ export function populationView(options: {
           "Parent: " + (worker.parent_worker_id ?? "baseline"),
           "Branch: " + worker.branch,
           "Worktree: " + worker.worktree_path,
-          "Commit: " +
-            (worker.final_commit ?? worker.candidate_commit ?? "Not committed"),
+          "Final commit: " + (worker.final_commit ?? "Not delivered"),
           "",
           paint("accent", "Assignment:"),
           workerDescription(worker),

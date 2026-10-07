@@ -114,7 +114,7 @@ inbox 为空时不扫描会话。一次检查中已写入会话的消息共用�
 | 并发、状态记录、消息交付、受管理进程清理      | Supervisor 与运行时                                  |
 | GPU/CPU 设备及资源分配                        | 任务和 assignment 约定，Worker 在命令中落实          |
 
-正式实验按当前 commit 的最新已完成审查结论准入：approved 才可运行，changes_requested 须修复或重新获批，运行中的审查阻止实验；审查进程失败不覆盖已有结论。回到旧获批 commit 可复用批准。审核记录 run_boundary；允许实际分配的后续 run 目录保留产物，同时独立校验以前审查已保存的证据，完成和放弃也不跳过该校验。聚合以当前交付 HEAD 为准，识别仅保存证据的提交，不再按最后一次实验 SHA 分组。完成保存 result/report 后固定 final_commit，向 Researcher 提供该版本和只读 worktree 路径。审查期间禁止并发正式实验，结束时核对工作区仍未变化。
+正式实验要求实现已经批准，运行中的审查阻止实验；审查进程失败不覆盖已有结论。程序保存 run 输出产生的提交可以沿用原批准：沿数据库登记的 output_commit 的 Git 父提交链逐步验证单一父提交及对应 run 目录内的改动，再选择链上最新有效审查结论；不跨过 Worker 自行创建的提交。准入写入前再次核对 HEAD 和审查记录未变化。每次实验结束、日志关闭且工作区检查通过后，程序校验并提交该 run 输出，再通知 Worker。干净回退可以移除当前分支上的后续 runs；数据库和固定 Git 引用保留这些运行的历史。聚合只纳入 output_commit 仍为交付 HEAD 祖先、且 code_commit 与当前适用批准一致的成功 runs。完成保存 result/report 后固定 final_commit。审查结束时核对工作区仍未变化。
 
 正式结果来自最终实现的全部符合条件的成功运行，不能挑 best/last。主指标和完整数值型辅助观测由程序复算均值。单目标比较保留所有并列最佳；多目标按全部 primary 计算 Pareto 前沿，包括 baseline。任务正文中的额外接受条件由 Agent 判断。详见 [TASKS.md](TASKS.md)。
 
@@ -130,11 +130,11 @@ Research 的 `status` 直接记录 running/pausing/paused/stopped，是研究状
 
 Researcher 的人工输入、queue/steer 和研究管理命令统一提交给 Supervisor。它检查研究状态并投递给所属角色，不替 Researcher 做研究决策；研究策略和 proposal 编排仍由 Researcher 承担。完成的对话以 Pi 原生 session 为准，运行中的会话信息从角色进程传回，前台断开不取消已接受的工作。进程意外退出后不自动重放未知结果的工具调用。
 
-runner 的注册、会话发布、活动状态、消息确认和角色结束等短控制请求有 30 秒等待上限，超时不重新提交请求；失败报告与最终会话收尾另用短期限，保证能继续清理资源。实验准入和审查等长业务等待不受此期限限制。模型对话及框架摘要都沿用 Pi 的重试策略；对话最终失败或初始化失败进入对应角色的收尾流程。手动 compact 的摘要 API 失败向调用者报告，保留原会话，不直接结束角色。
+runner 的注册、会话发布、活动状态、消息确认和角色结束等短控制请求有 30 秒等待上限，超时不重新提交请求；失败报告与最终会话收尾另用短期限，保证能继续清理资源。实验准入、输出保存和审查等长业务等待不受此期限限制。模型对话及框架摘要都沿用 Pi 的重试策略；对话最终失败或初始化失败进入对应角色的收尾流程。手动 compact 的摘要 API 失败向调用者报告，保留原会话，不直接结束角色。
 
 LLMScheduler 将正常 API 错误与调度基础设施故障分开处理。基础设施故障只通知所属角色一次，停止后续准入并取消在途请求，随后走相同的角色收尾流程；不会通过匹配错误字符串改变重试策略，也不会将无法释放的活动槽伪记为已结束。
 
-实验执行与最终确认分开：一次执行只提交一个最终结果；确认等待超时不会追加相互冲突的失败结果。收尾请求失败补充诊断，保留原始错误，等待 Supervisor 按持久请求和进程记录完成核对。
+实验执行与最终确认分开：一次执行只提交一个最终结果；最终收尾请求先持久化，输出保存不套用短控制请求的等待期限。角色退出可中止等待，不追加相互冲突的失败结果。框架保存文件或 Git 提交失败时终止所属 Agent；数据库错误停止 Supervisor。强杀收尾只关闭未完成记录，不检查 Git 引用、补记提交或修复工作区。
 
 ## 实现入口
 
@@ -159,13 +159,17 @@ LLMScheduler 将正常 API 错误与调度基础设施故障分开处理。基�
 | [ui/](../../src/ui/panel.ts)、[web/](../../web/src/app/App.tsx)                                                         | TUI 与浏览器；TUI 面板管理导航和交互，Agents、Population、Settings 的页面展示各自独立                                                                                                                                                                                                                          |
 | [dev/](../../src/dev/fixtures.ts)                                                                                       | 本地网页演示数据，不进入发行 runtime                                                                                                                                                                                                                                                                           |
 
-`supervisor/main.ts` 管理正在运行的进程，`supervisor/service.ts` 校验并变更持久状态，二者不互相代替。候选版本的具体检查由 [evaluation/candidate.ts](../../src/evaluation/candidate.ts) 组合：
+`supervisor/main.ts` 管理正在运行的进程，`supervisor/service.ts` 校验并变更持久状态，二者不互相代替。Worker 版本的具体检查由 [evaluation/validation.ts](../../src/evaluation/validation.ts) 组合：
 
 - [worktree.ts](../../src/evaluation/worktree.ts) 检查分支、受保护路径与未提交文件；
-- [run-files.ts](../../src/evaluation/run-files.ts) 验证已审查保存的 run 文件，允许回退 commit 后保留内容相同的未跟踪文件；
-- `candidate.ts` 根据审查边界选择允许保留输出的 run 目录，并核对已记录 metrics 与 assignment。
+- [run-files.ts](../../src/evaluation/run-files.ts) 判断 run 是否保留在当前分支，检查文件与自动保存的输出一致，以及完成时日志是否已提交；文件校验返回已确认保留的 runs，供后续检查复用；
+- [run-archive.ts](../../src/evaluation/run-archive.ts) 单独提交本次 run 输出、保存 Git 引用并读取归档文件；
+- [run-selection.ts](../../src/evaluation/run-selection.ts) 按固定 HEAD 筛选结果所用的成功 runs，检查适用的审查是否要求修改；不读取测量文件，也不访问数据库；
+- [run-measurements.ts](../../src/evaluation/run-measurements.ts) 校验工作区或原始输出提交中的测量文件是否与记录一致；不负责选择 runs 或计算结果；
+- [result.ts](../../src/evaluation/result.ts) 只负责测量聚合和结果结构校验，不访问 Git、文件系统或数据库。完成流程在 Supervisor 中依次组织文件校验、run 选择和聚合；
+- `validation.ts` 组合实现、assignment、run 文件与审查准入检查。
 
-这些模块接收任务、Worker、run 和审查记录，不访问 Store，也不修改数据库。Supervisor 负责读取记录、触发检查，并在接受操作时完成状态校验和事务写入。`runDirectories` 按分配记录生成路径，run 编号只表示分配顺序；`onlyRecordChanges` 检查 Git 历史是否仅新增或修改运行记录（包括 result/report），不依赖 commit 时间。Git 的基础读写仍在 `git.ts`。
+这些模块接收任务、Worker、run 和审查记录，不访问 Store，也不修改数据库。Supervisor 负责读取记录、触发检查，并在接受操作时完成状态校验和事务写入。run 编号只表示分配顺序；`code_commit` 记录获批提交，`output_commit` 记录自动保存的输出。正式实验和结果选择共用批准解析；结果按获批 SHA 匹配 runs，并按 output_commit 的祖先关系过滤，不对每个 run 扫描中间提交。Git 的基础读写仍在 `git.ts`。
 
 `resources/` 负责“谁拥有和清理进程”，`process/` 负责“怎样启动和探测进程”。通用 `util.ts` 仅保留 ID、文件、路径、定时器和错误等基础工具。
 

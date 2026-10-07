@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import type { ProcessGuard } from "./process-guard.js";
+import type { CommandProcess, ProcessGuard } from "./process-guard.js";
 
 const owner = new AsyncLocalStorage<ProcessGuard | undefined>();
 const nativeExec = promisify(execFile);
@@ -12,6 +12,23 @@ export function withCommandGuard<T>(
   work: () => T,
 ): T {
   return owner.run(guard, work);
+}
+
+/** Streaming commands use the same owner as buffered commands. */
+export function spawnCommand(
+  command: string,
+  args: string[],
+  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+): CommandProcess {
+  const guard = owner.getStore();
+  const settings = {
+    ...options,
+    env: options.env ?? process.env,
+    stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
+  };
+  return guard
+    ? guard.spawn(command, args, settings)
+    : spawn(command, args, settings);
 }
 
 /** execFile's text result/error contract, with guarded runtime ownership. */

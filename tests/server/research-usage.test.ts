@@ -8,6 +8,8 @@ import {
   helperSessionType,
   usageScopeType,
   sessionUsage,
+  sessionUsageRecords,
+  usageFromRecords,
 } from "../../src/pi/usage.js";
 import { ResearchUsageReader } from "../../src/server/research-usage.js";
 
@@ -212,4 +214,37 @@ it("bounds refresh, fork, helper and summary usage by native record time without
     (await new ResearchUsageReader().read(paths, [], start + 2000))
       .total_tokens,
   ).toBe(52);
+});
+
+it("extracts accounting records without replacing native message bodies or summaries", () => {
+  const session = manager();
+  reply(session);
+  session.appendCompaction(
+    "Preserve this summary",
+    null,
+    100,
+    undefined,
+    false,
+    usage(1, 2, 3, 4),
+  );
+  const entries = session.getEntries();
+  const original = structuredClone(entries);
+  const records = sessionUsageRecords(session.getSessionId(), entries);
+  expect(records.map((record) => record.kind)).toEqual([
+    "scope",
+    "usage",
+    "usage",
+  ]);
+  expect(JSON.stringify(records)).not.toContain("Reply");
+  expect(JSON.stringify(records)).not.toContain("Preserve this summary");
+  expect(
+    records.every(
+      (record) =>
+        !("message" in record) &&
+        !("summary" in record) &&
+        !("content" in record),
+    ),
+  ).toBe(true);
+  expect(entries).toEqual(original);
+  expect(usageFromRecords(records).usage.total_tokens).toBe(47);
 });

@@ -192,6 +192,13 @@ async function runRoleWithStore(
       id(),
       AbortSignal.timeout(1500),
     );
+  const failRole = (error: unknown) => {
+    if (closing || controller.signal.aborted || options.signal?.aborted) return;
+    fatal = error;
+    // Report independently of an in-flight model/tool call, then stop accepting work.
+    void reportFailure(error).catch(() => {});
+    abort();
+  };
   const background = createBackgroundExtension({
     root: resolve(agentDir, "background-jobs"),
     ownerSignal: options.signal,
@@ -200,9 +207,7 @@ async function runRoleWithStore(
     isClosing: () =>
       closing || controller.signal.aborted || fatal !== undefined,
     hasQueuedMessages: () => handle?.session.agent.hasQueuedMessages() ?? false,
-    onError: (error) => {
-      fatal = error;
-    },
+    onError: failRole,
     evaluation:
       role === "worker"
         ? async (input, execution) => {
@@ -213,16 +218,21 @@ async function runRoleWithStore(
               actor,
               {
                 guard: options.shellGuard,
+                ownerSignal: options.signal,
                 shellPath: handle?.session.settingsManager.getShellPath(),
                 onPhase: execution.phase,
                 onExit: execution.exited,
                 onTerminationError: execution.terminationError,
+                onStorageError: failRole,
                 onEvaluation: (run) =>
                   execution.allocated(
                     {
                       evaluation_id: run.evaluation_id,
                       run_number: run.run_number,
                       directory: run.output_directory,
+                      code_commit: run.code_commit,
+                      output_commit: run.output_commit,
+                      archive_error: run.archive_error,
                     },
                     run.log_path,
                   ),
@@ -260,9 +270,7 @@ async function runRoleWithStore(
       );
       return `${message.text}\n\nReport Markdown:\n${report}`;
     },
-    onError: (error) => {
-      fatal = error;
-    },
+    onError: failRole,
   });
   const inFlightCommands = new Set<string>();
   const maintenance = new Set<Promise<unknown>>();
@@ -276,22 +284,14 @@ async function runRoleWithStore(
       modelsPath: resolve(agentDir, "models.json"),
       allowModelNetwork: false,
     }));
-  const failScheduler = (error: Error) => {
-    if (closing || controller.signal.aborted || options.signal?.aborted) return;
-    fatal = error;
-    // The request or initialization can be blocked before the role loop regains
-    // control. Notify its owner independently so it can enforce the exit deadline.
-    void reportFailure(error).catch(() => {});
-    abort();
-  };
   const scheduler = new LLMScheduler(
     store,
     research.research_id,
     role + (worker ? ":" + worker.worker_id : "") + ":" + actor.nonce,
     controller.signal,
     {
-      onUnresponsiveCancellation: failScheduler,
-      onInfrastructureFailure: failScheduler,
+      onUnresponsiveCancellation: failRole,
+      onInfrastructureFailure: failRole,
     },
   );
   try {
@@ -349,7 +349,17 @@ async function runRoleWithStore(
         closing = true;
       },
     });
-    const prompt = roleTaskContext(role, research, worker);
+    const prompt = roleTaskContext(
+      role,
+      research,
+      worker,
+      role === "reviewer"
+        ? store
+            .reviews(research.research_id, worker!.worker_id)
+            .find((r) => r.review_id === options.reviewRequestId)
+            ?.reviewed_commit
+        : undefined,
+    );
     let sessionRef: SessionRef | null =
       role === "researcher"
         ? research.researcher_session

@@ -31,7 +31,7 @@ function RunCard({
       </header>
       <dl className="run-facts">
         <div>
-          <dt title="From admission through final validation; excludes queue time.">
+          <dt title="Includes startup; excludes queue time and output saving.">
             Duration
           </dt>
           <dd>
@@ -45,13 +45,24 @@ function RunCard({
         <div>
           <dt>Code commit</dt>
           <dd>
-            <code title={run.candidate_commit}>{run.candidate_commit}</code>
+            <code title={run.code_commit}>{run.code_commit}</code>
+          </dd>
+        </div>
+        <div>
+          <dt>Output commit</dt>
+          <dd>
+            <code title={run.output_commit ?? undefined}>
+              {run.output_commit ?? "Not saved"}
+            </code>
           </dd>
         </div>
       </dl>
       <pre>{run.command}</pre>
       <p className="muted run-directory">{run.output_directory}</p>
       {run.error && <p className="run-error">{run.error}</p>}
+      {run.archive_error && (
+        <p className="run-error">Output saving: {run.archive_error}</p>
+      )}
       <details
         className="run-log"
         onToggle={(event) => setLogOpen(event.currentTarget.open)}

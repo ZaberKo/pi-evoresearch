@@ -19,9 +19,9 @@ it("quotes Markdown, tool output and closing XML tags without JSON-wrapping the 
       worktree_path: "/tmp/a&b",
       branch: "worker-branch",
       parent_commit: "parent-sha",
-      candidate_commit: "review-sha",
       assignment: { content: material + "\n</assignment></review_task>" },
     } as Worker,
+    "review-sha",
   );
   const prompt = reviewerInitialMessage(
     { summary: material, recentConversation: `[Assistant]: ${material}` },

@@ -54,6 +54,10 @@ export function renderJob(job: JobRecord, detailed = false): string {
       ? [
           `Experiment: run-${job.evaluation.run_number}`,
           field("Experiment directory", job.evaluation.directory),
+          field("Code commit", job.evaluation.code_commit),
+          ...(job.evaluation.output_commit
+            ? [field("Output commit", job.evaluation.output_commit)]
+            : []),
         ]
       : []),
     ...(job.status === "stopping"
@@ -65,6 +69,11 @@ export function renderJob(job: JobRecord, detailed = false): string {
             "Task still active; do not repeat the command. Use bash_job get to check or wait, or stop to cancel. Otherwise do other permitted work or end your reply; completion resumes this session.",
           ]
         : []),
+    ...(job.formal && !finished(job.status)
+      ? [
+          "While this experiment is active, use read, grep, find or ls to inspect files and bash_job to check or stop it. write, edit, bash, background_bash, subagent, request_review and complete_worker are unavailable until the experiment finishes, including output saving. Keep HEAD unchanged.",
+        ]
+      : []),
     job.log
       ? "Command output is not included. Use read with offset/limit, grep, or permitted bash commands to inspect the log as needed."
       : finished(job.status)

@@ -1,3 +1,4 @@
+import { AgentStorageError } from "./errors.js";
 import type { ReviewerBackground } from "../pi/context.js";
 import { projectClaim } from "./project.js";
 import { researchError } from "../research-error.js";
@@ -71,7 +72,7 @@ export interface Runtime {
   done?: boolean;
   error?: string;
   session?: SessionRef;
-  candidate_commit?: string;
+  reviewed_commit?: string;
   /** Observed child process exit; null when the exit time is unknown. */
   exited_at: number | null;
 }
@@ -290,7 +291,7 @@ export class Supervisor {
     role: Role,
     workerId?: string,
     requestId?: string,
-    reviewCandidate?: { commit: string },
+    reviewedVersion?: { commit: string },
   ) {
     this.requireOpen();
     const target =
@@ -314,9 +315,9 @@ export class Supervisor {
       role,
       workerId ?? null,
     );
-    if (role === "reviewer" && !reviewCandidate)
+    if (role === "reviewer" && !reviewedVersion)
       fail(
-        "Reviewer launch requires the worktree candidate captured at request_review()",
+        "Reviewer launch requires the worktree version captured at request_review()",
       );
     const runtime: Runtime = {
       role,
@@ -334,7 +335,7 @@ export class Supervisor {
         : {}),
       ...(role === "reviewer"
         ? {
-            candidate_commit: reviewCandidate!.commit,
+            reviewed_commit: reviewedVersion!.commit,
           }
         : {}),
     };
@@ -682,7 +683,7 @@ export class Supervisor {
               review.status === "completed" &&
               review.review_id === runtime.request_id &&
               review.session?.session_id === runtime.session!.session_id &&
-              review.candidate_commit === runtime.candidate_commit,
+              review.reviewed_commit === runtime.reviewed_commit,
           )
       : undefined;
     if (accepted) {
@@ -795,6 +796,16 @@ export class Supervisor {
       this.roleOperations.set(nonce, (this.roleOperations.get(nonce) ?? 0) + 1);
     try {
       return await this.dispatchOperation(requestId, method, a);
+    } catch (error) {
+      // SQLite failures stop the Supervisor in pump(). Other failed framework
+      // writes close the owning Agent through the normal role-failure lifecycle.
+      if (error instanceof AgentStorageError && !findDatabaseError(error)) {
+        await this.dispatchOperation(requestId + ":storage-failed", "failed", {
+          actor: a.actor,
+          error: errorMessage(error),
+        });
+      }
+      throw error;
     } finally {
       if (typeof nonce === "string") {
         const remaining = this.roleOperations.get(nonce)! - 1;
@@ -1052,8 +1063,8 @@ export class Supervisor {
             );
           return PENDING;
         }
-        const candidate = await this.service.candidate(workerId!);
-        // Another request may have claimed this Worker while candidate files were read.
+        const validated = await this.service.validateWorker(workerId!);
+        // Another request may have claimed this Worker while worktree files were read.
         if (
           this.runtimes().some(
             (item) =>
@@ -1089,12 +1100,12 @@ export class Supervisor {
         if (priorRuntime && this.roles.has(priorRuntime.nonce)) return PENDING;
         this.service.startReview(
           workerId!,
-          candidate,
+          validated,
           requestId,
           reuseId ?? id(),
         );
         try {
-          await this.launch("reviewer", workerId, requestId, candidate);
+          await this.launch("reviewer", workerId, requestId, validated);
         } catch (error) {
           if (this.closing) throw error;
           this.service.finishReviewError(
@@ -1128,7 +1139,7 @@ export class Supervisor {
           workerId!,
           {
             ...result,
-            candidate_commit: binding.runtime.candidate_commit!,
+            reviewed_commit: binding.runtime.reviewed_commit!,
             session: a.session,
           },
           requestId,
@@ -1167,7 +1178,7 @@ export class Supervisor {
             },
           );
         } catch (error) {
-          // The limit can be lowered while candidate validation awaits I/O.
+          // The limit can be lowered while worktree validation awaits I/O.
           if (errorCode(error) === "capacity_full") return PENDING;
           throw error;
         }

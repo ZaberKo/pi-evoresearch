@@ -82,7 +82,7 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 
 必须先提交实现和 assignment，再请求审核。工具等待审核结束，返回普通文本：Reviewer ID、commit、decision，随后是 Markdown 反馈。`review_id` 是内部每轮审核 ID，不提供给 Worker；同一个 `reviewer_id` 可以有多轮记录。
 
-Reviewer 调用无参数 `approve_review()` 或 `request_changes()` 表达结论，然后以普通 Markdown 回复。长反馈不放入工具 JSON 参数。运行状态 `completed` 和结论独立：只有 `completed` 且 `decision: approved` 才允许对该 commit 启动正式实验；未获批的新 commit 必须审核；回到先前获批的 commit 可以复用批准。同一 commit 以最新已完成的审查结论为准，审查进程失败不产生新的否决结论。
+Reviewer 调用无参数 `approve_review()` 或 `request_changes()` 表达结论，然后以普通 Markdown 回复。长反馈不放入工具 JSON 参数。运行状态 `completed` 和结论独立：只有 `completed` 且 `decision: approved` 才允许对该 commit 启动正式实验；程序自动保存输出产生的 commit 沿用批准；Worker 自行提交的新 commit 必须审核，回到先前获批的 commit 可以复用批准。同一 commit 以最新已完成的审查结论为准，审查进程失败不产生新的否决结论。
 
 启动 Reviewer 前会检查 Worker 根目录的 `.gitignore` 是普通文件，且其规则仍忽略整个 `.evoresearch/` 目录；缺失、删除或否定规则会直接返回错误给 Worker，不启动 Reviewer。修复后可重新调用。
 
@@ -160,9 +160,11 @@ Researcher 调用 `stop_worker({worker_id, reason})` 取消单个 Worker，reaso
 - `completed`：要求已提交正式实验记录，核对 Schema、原始与已提交测量、最终代码和成功运行完整性；程序计算均值、保留其他观测的原值列表，生成 result.json 并与 report.md 一起提交。不新增审查批准门槛，也不重新执行实验；结果比 baseline 差仍可正常完成。
 - `abandoned`：Worker 根据已有证据或具体阻碍决定不再继续，报告说明原因、已做工作及未验证部分。不要求正式实验或 `result.json`，不伪造指标，保留已有实验记录；不进入结果排名或作为父代。
 
+当前 HEAD 没有符合条件的成功 run 时，completed 请求在写入报告、结果和提交 Git 之前失败。报错包含 HEAD 的 SHA，说明无法生成有效 result.json，并提示对当前实现取得必要批准、成功运行并保存输出后重试；若交付旧版本，应先回到该版本保存实验输出的提交，不能直接用旧实现成绩完成新实现。
+
 返回记录包含 `worker_id`、`status`、`branch`、`worktree_path`、`experiment_path`、`final_commit`、`report_path`、`result_path` 和 `result`；abandoned 的后两项为 null。
 
-工具成功后保存其结果，当前工具批次结束后不再请求模型；runner 保存最终会话，再登记 completed/abandoned 并通知 Researcher。工具内校验或写入失败会返回错误，Worker 可修复后重试；工具已经成功、但 runner 的最终会话保存或关闭登记失败时，不登记成功，而是记录失败并通知 Researcher，不自动重新执行 Worker。结果／报告写入或提交后失败可能留下文件或提交，不自动回滚 Git；重试会重新生成这两个框架文件，其他实现和 run 证据仍必须已提交且一致。
+工具成功后保存其结果，当前工具批次结束后不再请求模型；runner 保存最终会话，再登记 completed/abandoned 并通知 Researcher。执行前条件校验失败会返回错误，Worker 可处理后重试；开始保存后发生文件、Git 或保存结果核验错误，会终止 Worker，不让模型修复保存流程；工具已经成功、但 runner 的最终会话保存或关闭登记失败时，不登记成功，而是记录失败并通知 Researcher，不自动重新执行 Worker。结果／报告保存失败可能留下文件或提交，不自动回滚 Git，也不跳过这些提交来重试完成。Researcher 交接文件及后台任务记录、日志的保存失败同样通知所属 Agent 退出。
 
 Git 提交和 SQLite 事务分开完成：记录文件提交并复核后，数据库才保存结果。若数据库保存失败，事务回滚，Worker 尚未完成；重试复用内容一致的记录提交。成功通知只在最终关闭登记时投递。
 
@@ -255,12 +257,17 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
     "selected_runs": [1, 2]
   },
   "latest_run": { "run_number": 2, "status": "succeeded" },
+  "runs": [
+    { "run_number": 1, "status": "succeeded", "code_commit": "获批代码提交", "output_commit": "保存输出提交", "archive_error": null },
+    { "run_number": 2, "status": "succeeded", "code_commit": "获批代码提交", "output_commit": "保存输出提交", "archive_error": null }
+  ],
   "last_error": null
 }
 ```
 
+- `runs` 按 run 编号列出全部分配记录，包括干净回退移出当前分支的运行。`code_commit` 查看 Reviewer 批准的实现，`output_commit` 查看保存的输出；null 表示未登记输出提交；手动提交不补登记、不继承批准，`archive_error` 是自动保存失败原因。只读使用 Git 查看，无需切换 worktree。
 - `ancestor_ids` 按最早祖先至直接父代排列，不含 baseline 和自身；baseline 子代返回空数组。
-- `current_commit` 实际读取该 worktree 的 Git HEAD，不含未提交改动。目录不存在或无法读取时为 null，不用旧 candidate commit 替代。
+- `current_commit` 实际读取该 worktree 的 Git HEAD，不含未提交改动。目录不存在或无法读取时为 null，不以旧记录替代。
 - `final_commit` 是结果/报告提交后的固定交付版本，未登记时为 null。已完成 Worker 的 worktree 正常停留在该 HEAD，Researcher 可直接读取；这些 worktree 只读，不可修改文件、切换 commit 或分支。查看历史用显式 commit 的 git show/diff。
 - 四个文件/目录字段均是绝对路径；report 未登记时为 null。Markdown 正文不塞入这个 JSON。
 - `result` 只对 completed Worker 返回，其余为 null；`latest_run` 独立描述最近一次登记运行，可能失败，也不一定在 selected_runs 中。
@@ -291,8 +298,14 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 
 Worker 遵循任务或 assignment 明确指定的重复测量要求；未指定时，自行结合测量波动、结论所需证据和运行成本决定执行一次还是多次，并在报告中说明依据与不确定性。Prepare 为 baseline 选择的运行次数本身不构成所有 Worker 的固定次数要求。
 
-结果汇总完成时 HEAD 对应实现的全部成功 runs：测量 commit 与交付 HEAD 之间只能有只保存实验输出文件的合法提交或空提交，因此 selected_runs 可以来自多个只差实验输出文件的 commit。失败 run 不清除同一实现已有的成功测量。回到原测量 commit 时可复用其记录；通过新 commit 修改再撤销代码则需要重测。数值标量取均值，其他观测保留按 run 排列的原值列表。complete_worker 生成并提交结果与报告，并固定新的 HEAD 为 final_commit。
+Worker 回到已测量的旧实现时，以该实现最后一次自动保存 run 输出的提交作为检查点，同时恢复实现和累计实验文件；先结束后台任务、提交保存全部未提交工作，确认工作区与暂存区干净，再执行 reset。
 
-Git 直接检查提交与工作区，不保存自定义代码指纹。审核记录 run_boundary；正式实验允许该 commit 审核边界之后实际分配的 run 目录保留未提交产物，包括回到旧获批 commit 时保留下来的后续实验记录。此前审查已保存的证据在运行、审查和完成/放弃时都必须保持不变；执行阶段若回退导致证据变成未跟踪文件，会与已保存 Git blob 核对，包含 LFS/换行转换。脚本和运行配置不得借 run 目录豁免实现检查。完成不要求仅保存实验输出文件的提交再次审核，但不能忽略针对当前交付实现的后续明确否决。原始 metrics 与数据库核对；尚未被审查保存的其他产物并未因此获得运行结束时的内容校验。
+结果以 complete_worker 调用时的 HEAD 对应的获批提交为准。程序复用实验准入的批准解析：沿已登记的自动输出提交回到审查记录，确认适用结论为 approved，再选择 code_commit 等于该 reviewed_commit 的成功 runs。每个 run 的 output_commit 必须是 HEAD 本身或其祖先；按 run_number 升序生成 selected_runs，并核对输出和测量完整性。不再逐个扫描各 run 到 HEAD 之间的所有提交。
 
-正式实验前，程序要求 HEAD 与获批 commit 一致。同一实现的多轮实验应保持 HEAD 不变，最后统一提交实验输出文件；每轮输出写入各自分配的 run 目录。逐轮 commit 会使下一轮实验需要重新审查。若中途误提交的只是实验记录或空提交，可在自己的 Worker 分支执行 `git reset --mixed <approved-commit>`，保留磁盘上的全部 run 文件并回到仍获批的 commit，无需再次 request_review。实际修改了实现则需提交并审查。已有 run 文件始终不得改写。修改实现前先单独提交已有 runs。以 completed 完成前提交全部产物；checkpoint 等大文件用 Git LFS，不放入忽略目录。提交最终结果并完成不需要额外审核。
+自动保存输出不改变 code_commit，普通失败 run 不清除同一获批版本已有的成功测量。再次批准同一 SHA 不拆分测量；批准不同 SHA 后，只使用该获批版本的成功 runs。手动提交需要重新审查，不因只保存 run 文件而自动沿用旧测量。若只是 complete_worker 已提交 result/report 后数据库登记失败，重试单独识别只涉及这两个文件的尾部提交，恢复原测量来源。
+
+例如获批 A 的 run-1、run-2 成功，之后获批 B 的 run-3 失败：停在 B 时不能完成；reset 到 A 保存 run-2 输出的提交可选择 [1, 2]，只回到 A 最初的代码提交则没有保留这些输出提交，仍不能完成。数值标量取均值，其他观测保留按 run 排列的原值列表。complete_worker 生成并提交结果与报告，并固定新的 HEAD 为 final_commit。
+
+Git 直接检查提交与工作区，不保存自定义代码指纹。每轮结束且工作区检查通过后，程序只提交该 run 的输出目录并记录 output_commit，再报告最终状态；普通失败运行也保存输出；工作区违规时不自动提交，文件留给 Worker 处理。已保存的 run 文件不得改写，metrics 与数据库记录核对。当前实验只允许写本次输出目录，代码和配置必须在该目录之外。自动保存输出的提交沿用实现批准，不需要 Reviewer 再次审查。
+
+Worker 可以在没有活动任务时干净回退分支和工作区，选择某次自动输出提交即可保留截至该次的 runs。回退到输出提交之前，则对应 run 不再参与当前交付；数据库中的运行编号与历史不撤销，各 output_commit 由 Git 引用保留。Worker 修改实现后仍须提交并审查。完成前工作区须干净，程序负责通过工作区检查的 run 输出及最终结果/报告提交，违规文件由 Worker 处理；checkpoint 等大文件的 LFS 规则须在实验前设置。

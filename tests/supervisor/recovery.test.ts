@@ -134,7 +134,6 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     finished_at: null,
 
     final_commit: null,
-    candidate_commit: "b".repeat(40),
     report: null,
     result: null,
     session: null,
@@ -148,12 +147,12 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
       finished_at: Date.now(),
       last_error: null,
       review_id: "review",
-      run_boundary: 0,
+
       reviewer_id: "reviewer-test",
       decision: "approved" as const,
       research_id: research.research_id,
       worker_id: worker.worker_id,
-      candidate_commit: worker.candidate_commit!,
+      reviewed_commit: "b".repeat(40),
 
       feedback: "Correct",
       session: null,
@@ -200,18 +199,30 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
 }
 
 it("does not let a delayed review request replace an execution already admitted", async () => {
-  const f = await fixture(),
+  const f = await fixture(true),
     pending = deferred<{ commit: string }>(),
     entered = deferred<void>();
-  let first = true;
-  vi.spyOn(f.supervisor.service, "candidate").mockImplementation(async () => {
-    if (first) {
-      first = false;
-      entered.resolve();
-      return pending.promise;
-    }
-    return { commit: f.worker.candidate_commit! };
+  f.store.mutate(f.research.research_id, "approved-head", (m) => {
+    const review = f.store.reviews(
+      f.research.research_id,
+      f.worker.worker_id,
+    )[0]!;
+    f.store.saveReview(m, {
+      ...review,
+      reviewed_commit: f.worker.parent_commit,
+    });
   });
+  let first = true;
+  vi.spyOn(f.supervisor.service, "validateWorker").mockImplementation(
+    async () => {
+      if (first) {
+        first = false;
+        entered.resolve();
+        return pending.promise;
+      }
+      return { commit: f.worker.parent_commit };
+    },
+  );
   f.internal.launch = vi.fn(async () => {});
   const review = f.internal.dispatch("late-review", "request_review", {
     actor: f.actor,
@@ -223,7 +234,7 @@ it("does not let a delayed review request replace an execution already admitted"
     "execution",
   );
   const rejected = expect(review).rejects.toThrow("status is evaluating");
-  pending.resolve({ commit: f.worker.candidate_commit! });
+  pending.resolve({ commit: f.worker.parent_commit });
   await rejected;
   expect(
     f.store.worker(f.research.research_id, f.worker.worker_id).status,
@@ -458,6 +469,9 @@ it("rejects a report commit whose code changed after the evaluated candidate was
     ),
     f.worker.assignment.content,
   );
+  git("add", ".");
+  git("commit", "--quiet", "-m", "measured implementation");
+  const codeCommit = git("rev-parse", "HEAD");
   const metrics = { primary: { loss: 1 }, auxiliary: {} };
   const output = join(
     f.worker.worktree_path,
@@ -478,15 +492,13 @@ it("rejects a report commit whose code changed after the evaluated candidate was
       status: "running",
     });
   });
-  const candidate = await f.supervisor.service.candidate(f.worker.worker_id);
+  const candidate = await f.supervisor.service.validateWorker(
+    f.worker.worker_id,
+  );
   f.store.mutate(f.research.research_id, "measured", (m) => {
     f.store.saveReview(m, {
       ...f.store.reviews(f.research.research_id, f.worker.worker_id).at(-1)!,
-      candidate_commit: candidate.commit,
-    });
-    f.store.saveWorker(m, {
-      ...f.store.worker(f.research.research_id, f.worker.worker_id),
-      candidate_commit: candidate.commit,
+      reviewed_commit: codeCommit,
     });
     f.store.saveEvaluation(m, {
       evaluation_id: "measured",
@@ -494,7 +506,9 @@ it("rejects a report commit whose code changed after the evaluated candidate was
       worker_id: f.worker.worker_id,
       run_number: 1,
       output_directory: output,
-      candidate_commit: candidate.commit,
+      code_commit: codeCommit,
+      output_commit: candidate.commit,
+      archive_error: null,
 
       command: "true",
       status: "succeeded",
@@ -510,16 +524,18 @@ it("rejects a report commit whose code changed after the evaluated candidate was
     });
   });
   let edits = 0;
-  vi.spyOn(f.supervisor.service, "candidate").mockImplementation(async () => {
-    // A helper/user commit lands in the async interval between candidate and report reads.
-    await writeFile(
-      join(f.worker.worktree_path, "model.txt"),
-      "different unmeasured code " + ++edits,
-    );
-    git("add", "model.txt");
-    git("commit", "--quiet", "-m", "concurrent code change");
-    return candidate;
-  });
+  vi.spyOn(f.supervisor.service, "validateWorker").mockImplementation(
+    async () => {
+      // A helper/user commit lands in the async interval between candidate and report reads.
+      await writeFile(
+        join(f.worker.worktree_path, "model.txt"),
+        "different unmeasured code " + ++edits,
+      );
+      git("add", "model.txt");
+      git("commit", "--quiet", "-m", "concurrent code change");
+      return candidate;
+    },
+  );
   await expect(
     f.supervisor.service.complete(
       f.worker.worker_id,

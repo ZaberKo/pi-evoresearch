@@ -106,6 +106,9 @@ function fixture(
     log_path: join(outputDirectory, "execution.log"),
 
     status: "starting",
+    code_commit: "code-commit",
+    output_commit: null,
+    archive_error: null,
   } as Evaluation;
   const methods: string[] = [],
     args: Record<string, unknown>[] = [];
@@ -148,6 +151,7 @@ function fixture(
                   ...evaluation,
                   status: options.rejectedMetrics ? "failed" : "succeeded",
                   error: options.rejectedMetrics ?? null,
+                  output_commit: "output-commit",
                 },
               }
             : {},
@@ -209,6 +213,9 @@ function backgroundFixture(options: Parameters<typeof fixture>[0] = {}) {
               evaluation_id: run.evaluation_id,
               run_number: run.run_number,
               directory: run.output_directory,
+              code_commit: run.code_commit,
+              output_commit: run.output_commit,
+              archive_error: run.archive_error,
             },
             run.log_path,
           ),
@@ -251,10 +258,23 @@ describe("background formal experiments", () => {
         false,
       );
       store.finish(finishId, {
-        result: { ...evaluation, status: "failed", error: "Invalid metrics" },
+        result: {
+          ...evaluation,
+          status: "failed",
+          error: "Invalid metrics",
+          output_commit: null,
+        },
       });
       const result = await jobs.get(task.job_id, 5);
-      expect(result).toMatchObject({ status: "failed", exit_code: 0 });
+      expect(result).toMatchObject({
+        status: "failed",
+        exit_code: 0,
+        evaluation: {
+          code_commit: "code-commit",
+          output_commit: null,
+          archive_error: null,
+        },
+      });
       expect(result.error).toContain("Invalid metrics");
       expect(readFileSync(evaluation.log_path, "utf8")).toContain("measured");
     } finally {
@@ -480,7 +500,7 @@ describe("formal-experiment executor", () => {
     ).toEqual({ n: 1 });
   });
 
-  it("warns about missing and extra directories but starts the SQLite-assigned run in a precreated directory", async () => {
+  it("allocates the next recorded run without warning about directories removed by rollback", async () => {
     const { root, operations, store, evaluation } = fixture();
     evaluation.run_number = 3;
     evaluation.output_directory = join(root, "evo-worker", "run-3");
@@ -496,7 +516,6 @@ describe("formal-experiment executor", () => {
         });
       });
     await fileSystem.mkdir(join(root, "evo-worker", "run-2"));
-    await fileSystem.mkdir(join(root, "evo-worker", "run-99"));
     let text = "";
     await expect(
       operations.exec(
@@ -509,16 +528,14 @@ describe("formal-experiment executor", () => {
         },
       ),
     ).resolves.toEqual({ exitCode: 0 });
-    expect(text).toContain("[warning]");
-    expect(text).toContain("missing: run-1; unexpected: run-99");
-    expect(text).toContain("this execution uses run-3");
+    expect(text).not.toContain("[warning]");
     expect(text).toContain("measured");
     const log = readFileSync(evaluation.log_path, "utf8");
-    expect(log).toContain("[warning]");
+    expect(log).not.toContain("[warning]");
     expect(log).toContain("measured");
     expect(text).toContain(log);
     expect(existsSync(join(root, "evo-worker", "run-1"))).toBe(false);
-    expect(existsSync(join(root, "evo-worker", "run-99"))).toBe(true);
+    expect(existsSync(join(root, "evo-worker", "run-2"))).toBe(true);
   });
 
   it("preserves an occupied target directory and explains how to retry", async () => {
@@ -743,7 +760,9 @@ describe("formal-experiment executor", () => {
       .prepare("SELECT args FROM rpc_calls WHERE method='finish_evaluation'")
       .all() as { args: string }[];
     expect(rows).toHaveLength(1);
-    expect(JSON.parse(rows[0]!.args).proof).toEqual({ never_started: true });
+    expect(JSON.parse(rows[0]!.args).proof).toEqual({
+      never_started: true,
+    });
   });
   it("persists cancellation against a begin request whose acceptance is still unknown", async () => {
     const { root, operations, store } = fixture({ replyBegin: false });
@@ -832,3 +851,27 @@ describe("formal-experiment executor", () => {
     expect(["exited", "Z", "X"]).toContain(state);
   });
 });
+
+it.each([
+  {
+    command: "exit 7",
+    timeout: undefined,
+    original: "Shell exited unsuccessfully",
+  },
+  { command: "sleep 10", timeout: 0.05, original: "timeout:0.05" },
+])(
+  "surfaces outside-run modifications after $original",
+  async ({ command, timeout, original }) => {
+    const reported = [
+      original,
+      "Unexpected uncommitted files: src/model.js, unexpected.txt",
+      "No files were committed automatically; run outputs were left in place.",
+      "This run is failed and its measurements will not be aggregated.",
+      "Commit the repair and call request_review() before a new run.",
+    ].join("\n\n");
+    const { operations, root } = fixture({ rejectedMetrics: reported });
+    await expect(
+      operations.exec(command, root, { timeout, onData() {} }),
+    ).rejects.toThrow(reported);
+  },
+);

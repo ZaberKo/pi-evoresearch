@@ -160,7 +160,7 @@ export function roleTools(context: {
       name: "request_review",
       label: "Review implementation",
       description:
-        "Review the current committed implementation before formal experiments. Commit the assignment and existing run output files, leave the worktree clean apart from ignored caches and build output, and finish subagents and background tasks first. Blocks while the Reviewer inspects the frozen code, then returns its ID, commit, decision and Markdown feedback. Omit reviewer_id for a new Reviewer or pass a previous ID to continue that Reviewer. A still-approved commit needs no repeat review.",
+        "Review the current committed implementation before formal experiments. Commit the implementation and assignment, leave the worktree clean apart from ignored caches and build output, and finish subagents and background tasks first. Blocks while the Reviewer inspects the frozen code, then returns its ID, commit, decision and Markdown feedback. Omit reviewer_id for a new Reviewer or pass a previous ID to continue that Reviewer. A still-approved commit and its automatic run-output commits need no repeat review.",
       parameters: Type.Object(
         {
           reviewer_id: Type.Optional(
@@ -189,7 +189,7 @@ export function roleTools(context: {
         );
         const review = response.result;
         return result(
-          `Reviewer: ${review.reviewer_id}\nCommit: ${review.candidate_commit}\nDecision: ${review.decision}\n\n${review.feedback}`,
+          `Reviewer: ${review.reviewer_id}\nCommit: ${review.reviewed_commit}\nDecision: ${review.decision}\n\n${review.feedback}`,
         );
       },
     });
@@ -198,7 +198,7 @@ export function roleTools(context: {
       exposure: "model-only",
       label: "Complete worker",
       description:
-        "Close this Worker with status completed for measured results or abandoned for a reasoned decision not to continue. First finish subagents and background tasks and commit the implementation and run output files, using Git LFS for large files. completed requires at least one successful formal run of the final implementation; abandoned needs no formal run. Supply your findings and supporting file paths as Markdown in report. The tool saves and commits your report in evo-<worker-id>/, adds the aggregate of all successful final-implementation runs for completed, and sends your outcome to the Researcher. If it fails, follow the returned repair instructions and retry. On success your work ends.",
+        "Close this Worker with status completed for measured results or abandoned for a reasoned decision not to continue. First finish subagents and background tasks and commit any remaining implementation changes and leave the worktree clean. Run outputs are committed automatically when worktree checks pass, including failed experiments; resolve reported worktree changes before continuing. completed requires at least one successful formal run of the final implementation; abandoned needs no formal run. Supply your findings and supporting file paths as Markdown in report. The tool saves and commits your report in evo-<worker-id>/, adds the aggregate of successful final-implementation runs retained on the current branch for completed, and sends your outcome to the Researcher. If a precondition is unmet, address the reported issue before retrying. On success your work ends.",
       parameters: Type.Object(
         {
           status: Type.Union([

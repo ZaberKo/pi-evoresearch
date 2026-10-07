@@ -121,7 +121,7 @@ it("returns file-based current detail while keeping review history in the databa
       created_at: 1,
       finished_at: null,
       final_commit: null,
-      candidate_commit: null,
+
       report: null,
       result: null,
       session: null,
@@ -137,12 +137,12 @@ it("returns file-based current detail while keeping review history in the databa
         finished_at: i + 1,
         last_error: null,
         review_id: "review-" + i,
-        run_boundary: 0,
+
         reviewer_id: "reviewer-test",
         decision: "approved",
         research_id: f.service.researchId,
         worker_id: "worker",
-        candidate_commit: "a".repeat(40),
+        reviewed_commit: "a".repeat(40),
         feedback: "Repair " + i,
         session: null,
         created_at: i,
@@ -155,7 +155,7 @@ it("returns file-based current detail while keeping review history in the databa
   const first = await response.json();
   expect(first.assignment).toBe(resolve(f.root, "evo-worker", "assignment.md"));
   expect(first).not.toHaveProperty("reviews");
-  expect(first).not.toHaveProperty("runs");
+  expect(first.runs).toEqual([]);
   expect(first).not.toHaveProperty("next_cursor");
   expect(JSON.stringify(first)).not.toContain("# Review fixture");
   add(35);
@@ -296,7 +296,6 @@ it("preserves metric and schema fields whose names resemble internal credentials
       finished_at: 2,
 
       final_commit: m.research.baseline.commit,
-      candidate_commit: m.research.baseline.commit,
       report: { file_path: "evo-worker/report.md", content: "" },
       session: null,
       researcher_session_snapshot: null,

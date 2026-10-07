@@ -1,4 +1,4 @@
-import { experimentRelativePath, isRunFile } from "./worker-paths.js";
+import { experimentRelativePath } from "./worker-paths.js";
 import { executeCommand } from "./resources/commands.js";
 import { realpath, lstat, readlink, mkdir, access } from "node:fs/promises";
 import ignore from "ignore";
@@ -110,11 +110,10 @@ export async function head(cwd: string): Promise<string> {
   return (await git(cwd, ["rev-parse", "HEAD"])).trim();
 }
 /** Inspect every intervening commit: an edit followed by a revert is still an edit. */
-export async function onlyRecordChanges(
+export async function onlyCompletionChanges(
   w: Worker,
   from: string,
   to: string,
-  runDirectories: readonly string[],
 ): Promise<boolean> {
   try {
     await git(w.worktree_path, ["merge-base", "--is-ancestor", from, to]);
@@ -130,7 +129,7 @@ export async function onlyRecordChanges(
     return false;
   // Empty pretty format plus -z emits only NUL-terminated paths from each
   // commit. Unlike an endpoint diff, this retains edits followed by reverts.
-  // One history walk avoids launching a diff process for every commit that saves run outputs.
+  // One history walk avoids launching a diff process for every completion record commit.
   const changed = (
     await git(w.worktree_path, [
       "log",
@@ -152,9 +151,7 @@ export async function onlyRecordChanges(
   const records = experimentRelativePath(w);
   return changed.every(
     (path) =>
-      path === records + "/result.json" ||
-      path === records + "/report.md" ||
-      isRunFile(path, runDirectories),
+      path === records + "/result.json" || path === records + "/report.md",
   );
 }
 
@@ -195,4 +192,24 @@ export async function committedRecord(
         " before continuing: its current contents differ from HEAD. Add and commit the repaired file, then retry the requested operation.",
     );
   return { commit, text };
+}
+
+/** Supply only missing identity fields for framework-generated commits. */
+export async function commitIdentity(worktree: string): Promise<string[]> {
+  const defaults = {
+    "user.name": "pi-evoresearch",
+    "user.email": "pi-evoresearch@localhost",
+  };
+  const options: string[] = [];
+  for (const [key, value] of Object.entries(defaults)) {
+    let configured: string;
+    try {
+      configured = await git(worktree, ["config", "--get", key]);
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== 1) throw error;
+      configured = "";
+    }
+    if (!configured.trim()) options.push("-c", key + "=" + value);
+  }
+  return options;
 }

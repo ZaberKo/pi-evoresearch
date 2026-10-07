@@ -42,9 +42,9 @@ Agents 的 Research time 从研究创建时计算墙钟经过时间，暂停及�
 
 点击节点在侧边打开会话，默认查看 **Context**，可切换 **Full History** 并分页。前者是 Pi 压缩后保留的消息，后者包含压缩前的原生会话记录；都不代表逐次 API 请求的完整输入。只有 Researcher 提供输入，通过 `/compact [说明]` 调用压缩；停止、历史查询、断线等只读条件下输入和发送控件置灰，草稿保留。Worker、Reviewer 只读；Reviewer 可按审查轮次切换会话，并展开相应反馈。每次真正开始的 `request_review()` 对应一轮；复用同一 Reviewer 也会新建一轮，轮询结果不增加轮次。侧边栏标题显示真正的 Reviewer ID；审查信息区提供关联 Worker 的会话入口、被审查的 commit，以及完成后的批准或要求修改结论。轮次选择器只列轮次与时间，反馈独立折叠；切换轮次后重新收起，避免误认上一轮反馈。打开默认节点时显示最新一轮。复用 Reviewer 保留之前的上下文，继续使用所有角色共用的最近消息分页，不按审查轮次另作折叠；查看历史轮次时，内容截止到该轮保存的会话位置，不显示后续轮次。
 
-Population 的 Baseline 与 Worker 详情和 Agents 会话使用相同的窗口右侧抽屉，覆盖页面，不挤压画板；窄屏占满窗口。标题、页签及底部操作固定，中间内容独立滚动，Esc 或关闭按钮收起详情。Worker 的 Code parent、Parent commit 和 Final commit（尚未完成时为 Candidate commit）固定在页签上方；最终提交保存提交的报告与结果，run 卡片的 Code commit 则是该次实验使用的代码版本。Worker 详情保留 Metrics、Assignment、Report、Result、Runs；不再放 Diff、Review、Session 页签或 Reviewer history 按钮。**View Worker conversation** 跳到 Agents 打开该 Worker，审查记录从其会话或 Agents、Activity 进入；即使 Worker 已结束，也会把所选历史分支临时加入画板。关闭会话后恢复当前委派显示。代码继承关系只在 Population 的演化树展示。
+Population 的 Baseline 与 Worker 详情和 Agents 会话使用相同的窗口右侧抽屉，覆盖页面，不挤压画板；窄屏占满窗口。标题、页签及底部操作固定，中间内容独立滚动，Esc 或关闭按钮收起详情。Worker 的 Code parent、Parent commit 和 Final commit（尚未交付时显示 Not delivered）固定在页签上方；最终提交保存提交的报告与结果，run 卡片的 Code commit 是该次实验使用的代码版本，Output commit 是程序保存该次输出的提交。Runs 从各 run 的输出提交读取已保存日志，干净回退后仍可查看；没有输出提交的失败 run 只能读取仍在磁盘上的日志，删除后显示不可用。Worker 详情保留 Metrics、Assignment、Report、Result、Runs；不再放 Diff、Review、Session 页签或 Reviewer history 按钮。**View Worker conversation** 跳到 Agents 打开该 Worker，审查记录从其会话或 Agents、Activity 进入；即使 Worker 已结束，也会把所选历史分支临时加入画板。关闭会话后恢复当前委派显示。代码继承关系只在 Population 的演化树展示。
 
-Runs 按 run 编号依次显示独立卡片，包含状态、耗时、代码提交、命令和输出目录；结果采用的 run 标记为 Selected。每张卡片自带默认折叠的 Execution log，展开时才加载对应 evaluation 的日志，多个日志可以同时展开。Result 页签顶部显示该 Worker 的 selected_runs 累计耗时及全部 runs 累计耗时（包括失败 run）。耗时按 finished_at − created_at 计算，包含启动与结束校验、不含排队等待；未结束或缺失记录的耗时明确标注且不计入合计。合计是各 run 时长之和，不是研究经过的墙钟时间。
+Runs 按 run 编号依次显示独立卡片，包含状态、耗时、代码提交、输出提交、命令和输出目录；结果采用的 run 标记为 Selected。每张卡片自带默认折叠的 Execution log，展开时才加载对应 evaluation 的日志，多个日志可以同时展开。Result 页签顶部显示该 Worker 的 selected_runs 累计耗时及全部 runs 累计耗时（包括失败 run）。耗时按 finished_at − created_at 计算，包含启动，不含排队等待和输出归档；未结束或缺失记录的耗时明确标注且不计入合计。合计是各 run 时长之和，不是研究经过的墙钟时间。
 
 Activity 展示当前选中事件的 Worker、实验和审查记录，审查条目链接到 Agents 的对应 Reviewer。Implementation reviews 不是多次 start 的研究列表。
 
@@ -80,7 +80,7 @@ Results 顶部只有一处 **Chart metrics**，控制下面所有趋势图、前
 指标标题、坐标轴标签和悬浮卡片统一用薄荷绿表示 primary、紫色表示 auxiliary，并用 ↑ / ↓ 标明已声明的优化方向；未声明方向不加箭头。趋势线沿用指标类别颜色，前沿散点的颜色仍表示是否属于展示前沿。悬浮卡片每行一个指标，名称与数值左右排列，长数值显示简写、悬停数值可读完整值。鼠标点击数据点不增加动画或固定选中效果；卡片出现时淡入，详情按钮负责进入 Population。
 
 - **Progress**：每个选中指标一张图，宽屏两列、窄屏一列；宽屏只选一个时也保持半宽。显示实际结果点；声明 min/max 的指标还显示历史最好值阶梯线，未声明方向的观测只连接实际测量点。横轴可切换经过时间和有效完成 Worker 数，baseline 位于 0；缺失辅助测量不会改变其他结果的完成序号。
-- **Best measured candidates**：取勾选列表中前两个指标画二维散点。两者均声明方向时，连接这两个指标下的非支配结果；这是“展示指标的前沿”，不是研究的正式 PF。连线只是视觉引导，不代表额外实测方案。只选一个时显示单轴结果；没有方向时不推断优劣；没有配对测量时提示无数据。超过两个指标仍只显示前两个，不提供三维图。各点大小相同，薄荷绿表示展示前沿，灰蓝表示其他候选。坐标轴展示实测范围刻度，等值范围只标中心值。鼠标悬停结果点或 PF 列表、键盘聚焦时显示浮动简介卡片，包含提案、状态和所选指标；移入卡片可点击详情按钮进入 Population，触屏点击也可打开卡片。不使用模态弹窗。
+- **Best measured results**：取勾选列表中前两个指标画二维散点。两者均声明方向时，连接这两个指标下的非支配结果；这是“展示指标的前沿”，不是研究的正式 PF。连线只是视觉引导，不代表额外实测方案。只选一个时显示单轴结果；没有方向时不推断优劣；没有配对测量时提示无数据。超过两个指标仍只显示前两个，不提供三维图。各点大小相同，薄荷绿表示展示前沿，灰蓝表示其他候选。坐标轴展示实测范围刻度，等值范围只标中心值。鼠标悬停结果点或 PF 列表、键盘聚焦时显示浮动简介卡片，包含提案、状态和所选指标；移入卡片可点击详情按钮进入 Population，触屏点击也可打开卡片。不使用模态弹窗。
 - **平行坐标与正式 PF 列表**：成员始终按全部 primary 计算，勾选只改变显示字段，不改变研究排名。
 - **雷达图**：在 baseline / Worker 详情中点击指标行选择至少三个指标，选择由 Population 共用并保留，独立于 Results。图位于指标列表下方，baseline 固定在由内向外第二圈，即半径 50%；相对 baseline 更好向外、更差向内。不显示范围数值标签，悬停点可读实际值。
 
@@ -218,6 +218,7 @@ Agents 首页（TUI 和 Dashboard）显示 `Tokens 2.1M (cache hit 75.0%)`：
 - 总 tokens 累计 API 已报告的 input、output、cacheRead 和 cacheWrite，包含三个正式角色、历次 refresh、摘要请求及研究内的 Pi subagent；这不是当前上下文大小，也不是费用。
 - 缓存命中率为所有请求的 `cacheRead / (input + cacheRead + cacheWrite)`，按输入 token 加权；没有输入记录时显示 `—`。不估算流式过程中的未确认用量。
 - 数据来自原生 session；旧对话的继承副本及 subagent 工具返回里的重复用量不再计数。已停止的研究仍可从这些文件恢复统计，无独立 usage 文件或用量数据库表。历史视图按选中 event.created_at 汇总该时刻已写入的原生用量，包括此前 refresh 的会话及摘要调用；后来的会话、回复和 subagent 消耗不混入旧时点。缓存命中率使用同一范围的记录。
+- 内存缓存只保存明确的用量记录（时间、token 数和 subagent 引用等），不把清空正文或摘要的副本当成原始会话记录。
 - 会话文件缺失、损坏行被原生解析器跳过或末尾记录尚未写完时，已知用量仍显示，但标记为不完整。
 - 文件未生成或已被删除时显示 `partial records`，表示当前只是可读取记录的合计；缺失文件无法核对其时间范围，历史合计也保守标记为不完整。历史统计依赖原生记录的写入时间；同一毫秒内的记录无法按业务 event 的先后再细分。外部 runner 未提供 Pi 原生用量记录的消耗不在统计范围内。
 

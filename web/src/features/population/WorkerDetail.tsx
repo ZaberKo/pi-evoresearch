@@ -50,7 +50,7 @@ export function WorkerDetail({
   const state = workerState(snapshot, worker);
   return (
     <DetailPanel
-      eyebrow="Candidate details"
+      eyebrow="Worker details"
       title={workerDescription(worker)}
       meta={
         <>
@@ -72,27 +72,17 @@ export function WorkerDetail({
             </dd>
           </div>
           <div>
-            <dt>{worker.final_commit ? "Final commit" : "Candidate commit"}</dt>
+            <dt>Final commit</dt>
             <dd>
-              <code
-                title={
-                  worker.final_commit ?? worker.candidate_commit ?? undefined
-                }
-              >
-                {worker.final_commit ??
-                  worker.candidate_commit ??
-                  "Not committed"}
+              <code title={worker.final_commit ?? undefined}>
+                {worker.final_commit ?? "Not delivered"}
               </code>
             </dd>
           </div>
         </dl>
       }
       tabs={
-        <div
-          className="detail-tabs"
-          role="group"
-          aria-label="Candidate sections"
-        >
+        <div className="detail-tabs" role="group" aria-label="Worker sections">
           {(Object.keys(sections) as Section[]).map((tab) => (
             <button
               type="button"

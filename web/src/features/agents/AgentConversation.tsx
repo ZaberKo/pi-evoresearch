@@ -146,8 +146,8 @@ export function AgentConversation({
                 <div>
                   <dt>Commit under review</dt>
                   <dd>
-                    <code title={review.candidate_commit}>
-                      {review.candidate_commit.slice(0, 12)}
+                    <code title={review.reviewed_commit}>
+                      {review.reviewed_commit.slice(0, 12)}
                     </code>
                   </dd>
                 </div>

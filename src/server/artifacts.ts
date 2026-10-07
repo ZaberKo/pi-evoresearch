@@ -4,6 +4,7 @@ import { experimentRelativePath } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
 import { readAt } from "../git.js";
 import { fail } from "../util.js";
+import { readRunLog } from "../evaluation/run-archive.js";
 import { isResearchStopped } from "../domain/research.js";
 
 async function readLogTail(path: string, limit = 1024 * 1024): Promise<string> {
@@ -79,7 +80,13 @@ export async function readArtifact(
         "not_found",
       );
     try {
-      text = await readLogTail(evaluation.log_path);
+      text = evaluation.output_commit
+        ? await readRunLog(
+            researchTask(snapshot.research).repo,
+            worker,
+            evaluation,
+          )
+        : await readLogTail(evaluation.log_path);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT")
         fail("No execution log is available for this run", "not_found");

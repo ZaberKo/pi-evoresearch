@@ -265,6 +265,11 @@ it("reports a cancelled queued experiment without promising it will start or pro
     root,
   );
   await queued;
+  expect(task.formal).toBe(true);
+  expect(task.evaluation).toBeUndefined();
+  expect(renderJob(task)).toContain(
+    "request_review and complete_worker are unavailable",
+  );
   expect(renderJob(task)).toContain(
     "start automatically when capacity is available",
   );
@@ -386,4 +391,26 @@ it("cancelling an unlimited get wait leaves the job running", async () => {
   await expect(pending).rejects.toBeDefined();
   expect(finished((await jobs.get(task.job_id)).status)).toBe(false);
   await jobs.stop(task.job_id);
+});
+
+it("notifies the owner when persisting a background task fails", async () => {
+  const root = await mkdtemp(join(tmpdir(), "evo-background-storage-"));
+  roots.push(root);
+  const onError = vi.fn();
+  const util = await import("../../src/util.js");
+  const spy = vi
+    .spyOn(util, "atomicWrite")
+    .mockRejectedValue(new Error("Disk full"));
+  const jobs = new BackgroundJobs({ root, sessionId: "owner", onError });
+  managers.push(jobs);
+  try {
+    await expect(
+      jobs.start({ command: "echo test", wait: 0 }, root),
+    ).rejects.toThrow("Disk full");
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "Disk full" }),
+    );
+  } finally {
+    spy.mockRestore();
+  }
 });

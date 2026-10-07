@@ -98,7 +98,7 @@ export function workerFixture(s: Research, workerId = "mnopqrstuvwx"): Worker {
     finished_at: null,
 
     final_commit: null,
-    candidate_commit: null,
+
     report: null,
     result: null,
     session: null,

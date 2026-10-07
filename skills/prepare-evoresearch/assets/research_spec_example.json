@@ -135,7 +135,7 @@
       },
       "selected_runs": {
         "type": "array",
-        "description": "All successful runs of the final measured implementation commit, in ascending order; failed runs and runs of earlier commits remain as history",
+        "description": "Successful runs of the delivered implementation retained on the final branch, in ascending order; failed runs and runs of other implementations remain as history",
         "minItems": 1,
         "uniqueItems": true,
         "items": {

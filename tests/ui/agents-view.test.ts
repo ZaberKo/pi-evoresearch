@@ -33,12 +33,12 @@ function snapshot(): Parameters<typeof activeAgents>[0] {
     reviews: [
       {
         review_id: "current-review",
-        run_boundary: 0,
+
         reviewer_id: "reviewer-test",
         decision: "approved" as const,
         research_id: "research",
         worker_id: "review",
-        candidate_commit: "a".repeat(40),
+        reviewed_commit: "a".repeat(40),
 
         status: "running",
         created_at: 2,

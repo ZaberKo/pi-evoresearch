@@ -319,8 +319,7 @@ it.each([false, true])(
         created_at: Date.now(),
         finished_at: null,
         last_error: null,
-        candidate_commit: "a".repeat(40),
-        run_boundary: 0,
+        reviewed_commit: "a".repeat(40),
       });
     });
     expect((await (await get("reviewer:worker")).json()).entries).toEqual([]);

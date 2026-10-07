@@ -44,6 +44,7 @@ export function roleTaskContext(
   role: Role,
   research: Research,
   worker?: Worker,
+  reviewedCommit?: string,
 ): string {
   if (role === "researcher")
     return `Read the research instructions, research specification and baseline results at the paths below, then begin directing the research.\n\n${researchFileReferences(research)}`;
@@ -61,7 +62,7 @@ Research specification in this worktree: ${join(worker.worktree_path, basename(r
 ${xmlText(worker.assignment.content)}
 </assignment>
 
-Commit: ${xmlText(worker.candidate_commit ?? "")}
+Commit: ${xmlText(reviewedCommit ?? "")}
 ${xmlText(identity)}
 </review_task>`;
   const experiment = experimentRelativePath(worker);

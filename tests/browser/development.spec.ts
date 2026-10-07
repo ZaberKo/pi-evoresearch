@@ -75,13 +75,13 @@ test("one-command development handles an occupied port, browser authentication a
           .first()
           .click();
         await expect(
-          page.getByRole("region", { name: "Candidate summary" }),
+          page.getByRole("region", { name: "Result summary" }),
         ).toBeVisible();
         await page
-          .getByRole("button", { name: "Close candidate summary" })
+          .getByRole("button", { name: "Close result summary" })
           .click();
         await expect(
-          page.getByRole("region", { name: "Candidate summary" }),
+          page.getByRole("region", { name: "Result summary" }),
         ).toHaveCount(0);
         await expect.poll(() => hmrConnected).toBe(true);
         const headers = { Authorization: "Bearer " + url.hash.slice(7) };

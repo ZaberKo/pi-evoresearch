@@ -129,8 +129,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `assignment`                                 | `{file_path,content}`，assignment 绝对路径与原文；没有从 Markdown 抽取的 title                  |
 | `worktree_path`、`branch`、`experiment_path` | 工作目录、Git 分支、自身实验记录目录                                                            |
 | `created_at`、`finished_at`                  | 创建和终态时间；未结束为 null                                                                   |
-| `candidate_commit`                           | 最近登记的候选提交，可能尚无记录；不保证等于当前 HEAD                                           |
-| `final_commit`                               | complete 登记的报告提交，未登记为 null                                                          |
+| `final_commit`                               | 程序保存最终报告及结果后的 HEAD；abandoned 只保存报告，未登记为 null                            |
 | `report`                                     | `{file_path,content}` 或 null，已登记报告的绝对路径和原文                                       |
 | `result`                                     | 校验后的 `{primary,auxiliary,selected_runs}` 或 null                                            |
 | `session`                                    | Worker 的原生会话引用或 null                                                                    |
@@ -141,13 +140,15 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 完成分两阶段：先写 result/final_commit/report，后保存最终会话并标记 completed。因此内部行可以暂时具有 result 而 status 仍为 running；Agent 的 `get_worker` 在 completed 前仍返回 `result:null`。
 
+`selected_runs` 在完成时根据实际 HEAD 和 evaluations 记录计算，不维护“当前 HEAD 对应 runs”的数据库字段。筛选规则见[最终版本与重复测量](TOOLS.md#最终版本与重复测量)。生成的编号列表与聚合值同时保存在 `workers.data.result` 和 Git 中的 `result.json`；events 记录相应 Worker 变化。reset 不删除 evaluations 或 reviews，只改变 Git 历史中哪些输出提交仍被保留。
+
 数据库为审计保留 Markdown 原文；`list_completed_workers` 和 `get_worker` 是另外设计的接口，不直接展开这些全文。[工具参考](TOOLS.md)给出了实际返回值。
 
 ## Review、Evaluation 与错误
 
 ### Review
 
-每条含 review_id、reviewer_id、research_id、worker_id、candidate_commit、run_boundary、decision、status、feedback、session、created_at、finished_at、last_error。review_id 标识单轮审核，reviewer_id 标识可复用的 Reviewer。decision 在完成前为 null，完成时为 approved 或 changes_requested。feedback 是最终 Markdown；candidate_commit 是已提交的审核版本；run_boundary 是审核开始时该 Worker 已分配的最大 run 编号（没有时为 0），用于限制实验期间可写的产物目录。
+每条含 review_id、reviewer_id、research_id、worker_id、reviewed_commit、decision、status、feedback、session、created_at、finished_at、last_error。review_id 标识单轮审核，reviewer_id 标识可复用的 Reviewer。decision 在完成前为 null，完成时为 approved 或 changes_requested。feedback 是最终 Markdown；reviewed_commit 是本轮审核的已提交版本。
 
 Review.session 用于展示审查历史和继续同一个 Reviewer 会话。新建独立 Reviewer 的共享背景仅存在 Supervisor 内存，经 IPC 传递，不存入 SQLite 或额外 JSONL 元数据；也不通过 Review.session 查找缓存。详见 [上下文设计](CONTEXT.md#构造本次审查上下文)。
 
@@ -157,13 +158,17 @@ Review.session 用于展示审查历史和继续同一个 Reviewer 会话。新�
 - `failed`：审查启动或运行出错。
 - `interrupted`：研究停止或异常退出导致审查中断。
 
-`created_at` 是请求获准开始的时间，`finished_at` 在结束时填写；`feedback` 在完成前为空字符串，`session` 随会话保存更新。失败和中断原因存入结构化 `last_error`。程序核对审查结束时内容未变，再保存反馈并还给 Worker。指定 reviewer_id 会继续该 Reviewer 的原生会话，每轮保留自己的会话边界。正式实验要求该 commit 最近一轮审核 completed 且 approved。
+`created_at` 是请求获准开始的时间，`finished_at` 在结束时填写；`feedback` 在完成前为空字符串，`session` 随会话保存更新。失败和中断原因存入结构化 `last_error`。程序核对审查结束时内容未变，再保存反馈并还给 Worker。指定 reviewer_id 会继续该 Reviewer 的原生会话，每轮保留自己的会话边界。正式实验要求适用于当前实现的最新已完成审查结论为 approved；程序自动保存输出的提交沿用该批准。
 
 ### Evaluation
 
-每条含 evaluation_id、research_id、worker_id、run_number、output_directory、candidate_commit、command、status、created_at、finished_at、pid、process_start_identity、exit_code、metrics、log_path、error。
+每条含 evaluation_id、research_id、worker_id、run_number、output_directory、code_commit、output_commit、command、status、created_at、finished_at、pid、process_start_identity、exit_code、metrics、log_path、error、archive_error。
 
-实验日志不保存逐时点长度，不定时扫描，也不因日志增长写入事件。Live 下展开日志后独立刷新；历史时点已 succeeded/failed 的运行读取结束日志（最多读取末尾 1 MiB），尚未结束的运行不展示后来追加的日志。研究已停止且状态 unknown 的运行可尽力读取现存日志，但不轮询，也不据此推断成功或结束时间。日志仍读取原文件，不保存中间输出副本。
+Evaluation 不保存 review_id；正式实验开始前，通过当前 HEAD、已登记的自动输出提交链和 reviews 检查批准是否适用。结果按获批提交 SHA 匹配，而不是按 review_id 或审查时间分组；同一个 SHA 再次获批不拆分测量，批准不同 SHA 则需要该版本自己的测量。
+
+`code_commit` 是 Reviewer 批准的提交；沿用同一批准的重复运行共用这个值。运行期间只在 Supervisor 内存中保留启动 HEAD，用于冻结校验与提交输出；不写数据库。输出保存后，父提交直接从 Git 读取。`output_commit` 是保存本次输出的提交，尚未保存时为 null。实验结束且工作区检查通过即自动提交，包括失败实验；output_commit 只表示输出保存位置，聚合仍只接受成功测量。工作区违规时不自动提交，由 Worker 自行处理；手动提交不登记 output_commit，也不继承批准。`archive_error` 单独保存自动输出提交失败原因，区别于执行错误 `error`；保存失败的运行标为 failed，并终止 Worker；不重试保存。输出提交由固定 Git 引用保留，防止干净回退后被回收。若 Git 已提交但 SQLite 尚未登记时中断，收尾只关闭未完成记录，不查找或补记输出提交，不修复分支和暂存区。Worker 不再保存可能过时的“当前代码版本”，最终交付以 final_commit 为准。
+
+实验日志不保存逐时点长度，不定时扫描，也不因日志增长写入事件。Live 下展开日志后独立刷新；历史时点已 succeeded/failed 的运行读取结束日志（最多读取末尾 1 MiB），尚未结束的运行不展示后来追加的日志。研究已停止且状态 unknown 的运行可尽力读取现存日志，但不轮询，也不据此推断成功或结束时间。已保存运行的日志从 output_commit 读取，回退移除工作区目录也不影响查看；未归档运行只能尽力读取现存日志。不保存中间输出副本。
 
 status 为 starting/running/succeeded/failed/unknown。正式接纳才分配 run_number，排队本身仍在 rpc_calls 中。unknown 表示进程状态尚不能确认，不能直接当作已释放实验名额。
 
@@ -234,7 +239,7 @@ Reviewer 异常退出时若意见已被接纳，通过 Store 读取 `receipts` �
 - UCAST 对 result JSON 执行筛选，嵌入 SQLite 查询后再排序/分页；不是把所有 Worker 正文读入 JavaScript 筛选。
 - `get_worker` 只查当前详情，并在数据库读事务结束后读取 Git HEAD；文件系统和数据库之间不构成一个联合历史快照。
 
-历史 snapshot 与已停止研究的当前 snapshot 清空 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史，研究停止后返回空队列。快照与 SSE 共用实时状态读取规则，后台仍存活的外部请求不因界面清空而提前释放。JSONL 的对话历史读取直接使用实体 SessionRef：`last_entry_id` 限定完整历史，`leaf_id` 与 `branch_hash` 定位并校验选中分支；不另外保存会话字节边界。`session_files` 仅索引曾经使用的会话文件，以便 refresh 后仍能汇总旧会话用量。历史累计 tokens 和缓存命中率从原生用量记录按选中 event.created_at 汇总，不在 events 或 SQLite 中另存用量副本。execution.log 不保留中间历史；已结束运行的日志依赖原文件仍完整可读。events 只重建研究实体，不保证还原任意时刻所有文件和进程。
+历史 snapshot 与已停止研究的当前 snapshot 清空 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史，研究停止后返回空队列。快照与 SSE 共用实时状态读取规则，后台仍存活的外部请求不因界面清空而提前释放。JSONL 的对话历史读取直接使用实体 SessionRef：`last_entry_id` 限定完整历史，`leaf_id` 与 `branch_hash` 定位并校验选中分支；不另外保存会话字节边界。`session_files` 仅索引曾经使用的会话文件，以便 refresh 后仍能汇总旧会话用量。历史累计 tokens 和缓存命中率从原生用量记录按选中 event.created_at 汇总，不在 events 或 SQLite 中另存用量副本。execution.log 不保留中间历史；已归档运行的日志从 output_commit 读取；未归档的中断运行尽力读取现存文件。events 只重建研究实体，不保证还原任意时刻所有文件和进程。
 
 ## 请求重试与备份边界
 

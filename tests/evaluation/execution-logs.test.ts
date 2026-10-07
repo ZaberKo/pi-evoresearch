@@ -1,4 +1,6 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { archiveRunOutputs } from "../../src/evaluation/run-archive.js";
+import { git, head } from "../../src/git.js";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -101,7 +103,7 @@ function worker(s: Research, workerId = "mnopqrstuvwx"): Worker {
     finished_at: null,
 
     final_commit: null,
-    candidate_commit: null,
+
     report: null,
     result: null,
     session: null,
@@ -125,7 +127,9 @@ function evaluation(s: Research, w: Worker, evaluationId: string): Evaluation {
     worker_id: w.worker_id,
     run_number: 1,
     output_directory: join(w.worktree_path, experimentRelativePath(w), "run-1"),
-    candidate_commit: s.baseline.commit,
+    code_commit: s.baseline.commit,
+    output_commit: null,
+    archive_error: null,
 
     command: "node src/model.js",
     status: "starting",
@@ -146,19 +150,35 @@ describe("execution log access", () => {
       db = database(root),
       s = research(root);
     db.createResearch(s);
-    const w = worker(s),
-      e = evaluation(s, w, "run");
+    const w = worker(s);
+    w.worktree_path = root;
+    w.experiment_path = join(root, "evo-" + w.worker_id);
+    w.assignment.file_path = join(w.experiment_path, "assignment.md");
+    const e = evaluation(s, w, "run");
+    await mkdir(w.experiment_path, { recursive: true });
+    await git(w.worktree_path, ["init", "--quiet", "-b", w.branch]);
+    await git(w.worktree_path, [
+      "config",
+      "user.email",
+      "test@example.invalid",
+    ]);
+    await git(w.worktree_path, ["config", "user.name", "Test"]);
+    await writeFile(w.assignment.file_path, w.assignment.content);
+    await git(w.worktree_path, ["add", w.assignment.file_path]);
+    await git(w.worktree_path, ["commit", "-qm", "assignment"]);
+    e.code_commit = await head(w.worktree_path);
+    await mkdir(e.output_directory);
     db.mutate(s.research_id, "execution", (m) => {
       db.saveWorker(m, w);
       db.saveEvaluation(m, e);
     });
-    e.log_path = join(root, "execution.log");
+    e.log_path = join(e.output_directory, "execution.log");
     db.mutate(s.research_id, "log_path", (m) => db.saveEvaluation(m, e));
     const service = new ResearchService(db, s.research_id, {
       inspectProcess: async () => "exited",
     });
     service.evaluationProcess(e.evaluation_id, 12345, "process-start");
-    return { root, db, s, e, service };
+    return { root, db, s, w, e, service };
   }
   it("reads growing live logs without writing history and hides unfinished historical output", async () => {
     const f = await logFixture();
@@ -186,10 +206,43 @@ describe("execution log access", () => {
     );
     expect(done.result.finished_at).toEqual(expect.any(Number));
     expect(await read(done.seq)).toBe("first\nsecond\n");
+    await writeFile(f.e.log_path, "later filesystem contents\n");
+    expect(done.result.output_commit).toBeNull();
+    expect(await read()).toBe("later filesystem contents\n");
+    expect(await read(done.seq)).toBe("later filesystem contents\n");
+    await rm(f.e.output_directory, { recursive: true });
+    await expect(read(done.seq)).rejects.toThrow(
+      "No execution log is available",
+    );
     await expect(read(seq)).rejects.toThrow(
       "not saved for this historical point",
     );
     expect(done.result).not.toHaveProperty("log_bytes");
+  });
+  it("reads automatically saved successful logs after file changes and clean reset", async () => {
+    const f = await logFixture();
+    await writeFile(f.e.log_path, "saved log\n");
+    const outputCommit = await archiveRunOutputs(f.w, f.e, f.e.code_commit);
+    const done = f.db.mutate(f.s.research_id, "saved-run", (m) => {
+      f.db.saveEvaluation(m, {
+        ...f.e,
+        status: "succeeded",
+        exit_code: 0,
+        finished_at: Date.now(),
+        output_commit: outputCommit,
+      });
+    });
+    const read = () =>
+      readArtifact(f.db, f.s.research_id, {
+        workerId: f.e.worker_id,
+        seq: done.seq,
+        kind: "log",
+        evaluationId: f.e.evaluation_id,
+      });
+    await writeFile(f.e.log_path, "later file contents\n");
+    expect(await read()).toBe("saved log\n");
+    await git(f.w.worktree_path, ["reset", "--hard", f.e.code_commit]);
+    expect(await read()).toBe("saved log\n");
   });
   it("records a failed run even when startup produced no log file", async () => {
     const f = await logFixture();

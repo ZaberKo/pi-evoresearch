@@ -150,7 +150,6 @@ export interface Worker {
   created_at: number;
   finished_at: number | null;
   final_commit: string | null;
-  candidate_commit: string | null;
   report: ResearchDocument | null;
   /** Validated aggregate and its selected run numbers; null before completion. */
   result: ExperimentResult | null;
@@ -162,8 +161,6 @@ export interface Worker {
 }
 export type ReviewStatus = "running" | "completed" | "failed" | "interrupted";
 export interface Review {
-  /** Largest allocated run number at review start; existing run files are committed. */
-  run_boundary: number;
   status: ReviewStatus;
   finished_at: number | null;
   last_error: WorkerError | null;
@@ -172,7 +169,7 @@ export interface Review {
   decision: "approved" | "changes_requested" | null;
   research_id: string;
   worker_id: string;
-  candidate_commit: string;
+  reviewed_commit: string;
   /** Final Reviewer response, preserved as free-form Markdown. */
   feedback: string;
   session: SessionRef | null;
@@ -184,7 +181,10 @@ export interface Evaluation {
   worker_id: string;
   run_number: number;
   output_directory: string;
-  candidate_commit: string;
+  /** Commit approved by the Reviewer for this measurement. */
+  code_commit: string;
+  output_commit: string | null;
+  archive_error: string | null;
   command: string;
   status: "starting" | "running" | "succeeded" | "failed" | "unknown";
   created_at: number;
@@ -224,6 +224,11 @@ export interface WorkerDetails {
   report: string | null;
   result: ExperimentResult | null;
   latest_run: { run_number: number; status: Evaluation["status"] } | null;
+  /** Archive lookup for every allocated run, including runs discarded by rollback. */
+  runs: Pick<
+    Evaluation,
+    "run_number" | "status" | "code_commit" | "output_commit" | "archive_error"
+  >[];
   cancellation?: Worker["cancellation"];
   /** May describe an already repaired problem; status is authoritative. */
   last_error: WorkerError | null;

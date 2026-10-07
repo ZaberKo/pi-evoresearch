@@ -6,7 +6,6 @@ import { access } from "node:fs/promises";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type {
   Worker,
-  Evaluation,
   ListFilters,
   ListSort,
   Page,
@@ -291,12 +290,10 @@ export class Queries {
         visited.add(parent);
         parent = parents.get(parent)!;
       }
-      const row = this.store.db
-        .prepare(
-          "SELECT data FROM evaluations WHERE research_id=? AND worker_id=? ORDER BY json_extract(data,'$.run_number') DESC LIMIT 1",
-        )
-        .get(this.researchId, workerId) as { data: string } | undefined;
-      const run = row ? (JSON.parse(row.data) as Evaluation) : undefined;
+      const runs = this.store
+        .evaluations(this.researchId, workerId)
+        .sort((a, b) => a.run_number - b.run_number);
+      const run = runs.at(-1);
       return {
         worker_id: worker.worker_id,
         description: worker.description,
@@ -313,6 +310,21 @@ export class Queries {
         latest_run: run
           ? { run_number: run.run_number, status: run.status }
           : null,
+        runs: runs.map(
+          ({
+            run_number,
+            status,
+            code_commit,
+            output_commit,
+            archive_error,
+          }) => ({
+            run_number,
+            status,
+            code_commit,
+            output_commit,
+            archive_error,
+          }),
+        ),
         last_error: worker.last_error,
         ...(worker.cancellation ? { cancellation: worker.cancellation } : {}),
       };

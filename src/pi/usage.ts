@@ -90,64 +90,121 @@ export function addUsage(
   total.cache_hit_rate = prompt ? total.cache_read / prompt : null;
 }
 
-/** Count native usage, including tools, excluding copied history and helper aggregates. */
-export function sessionUsage(
+/** Accounting data only; these records are not native conversation entries. */
+export type UsageRecord = { timestamp: string } & (
+  | { kind: "scope" }
+  | { kind: "usage"; usage: Usage }
+  | { kind: "helper_session"; path: string }
+  | { kind: "helper_usage"; toolCallId: string; usage: Usage }
+  | { kind: "tool_result"; toolCallId: string; usage: Usage | undefined }
+);
+
+/** Extract the fields needed for totals without manufacturing empty message bodies. */
+export function sessionUsageRecords(
   sessionId: string,
   entries: readonly SessionEntry[],
-) {
-  const usage = emptyUsage();
-  const helpers = new Set<string>();
-  const helperUsage = new Map<string, ResearchUsage>();
+): UsageRecord[] {
+  const records: UsageRecord[] = [];
   let own = false;
   for (const entry of entries) {
+    const timestamp = entry.timestamp;
     if (
       entry.type === "custom" &&
       entry.customType === usageScopeType &&
       (entry.data as { session_id?: string } | undefined)?.session_id ===
         sessionId
-    )
+    ) {
       own = true;
+      records.push({ kind: "scope", timestamp });
+    }
     if (!own) continue;
     if (entry.type === "custom" && entry.customType === helperToolUsageType) {
-      const data = entry.data as {
-        tool_call_id: string;
-        usage: Usage;
-      };
-      const subtotal = helperUsage.get(data.tool_call_id) ?? emptyUsage();
-      addUsage(subtotal, data.usage);
-      helperUsage.set(data.tool_call_id, subtotal);
-    }
-    if (entry.type === "custom" && entry.customType === helperSessionType) {
+      const data = entry.data as { tool_call_id: string; usage: Usage };
+      records.push({
+        kind: "helper_usage",
+        timestamp,
+        toolCallId: data.tool_call_id,
+        usage: data.usage,
+      });
+    } else if (
+      entry.type === "custom" &&
+      entry.customType === helperSessionType
+    ) {
       const path = (entry.data as { file_path?: unknown } | undefined)
         ?.file_path;
-      if (typeof path === "string") helpers.add(path);
-    }
-    if (
+      if (typeof path === "string")
+        records.push({ kind: "helper_session", timestamp, path });
+    } else if (
       entry.type === "usage" ||
       entry.type === "compaction" ||
       entry.type === "branch_summary"
     ) {
-      if (entry.usage) addUsage(usage, entry.usage);
+      if (entry.usage)
+        records.push({ kind: "usage", timestamp, usage: entry.usage });
     } else if (entry.type === "message" && entry.message.role === "assistant") {
-      addUsage(usage, entry.message.usage);
+      records.push({ kind: "usage", timestamp, usage: entry.message.usage });
     } else if (
       entry.type === "message" &&
       entry.message.role === "toolResult"
     ) {
-      const recorded = entry.message.usage;
-      const excluded =
-        helperUsage.get(entry.message.toolCallId) ?? emptyUsage();
-      helperUsage.delete(entry.message.toolCallId);
-      if (!recorded) continue;
-      usage.incomplete ||= excluded.incomplete;
-      addUsage(usage, {
-        input: recorded.input - excluded.input,
-        output: recorded.output - excluded.output,
-        cacheRead: recorded.cacheRead - excluded.cache_read,
-        cacheWrite: recorded.cacheWrite - excluded.cache_write,
+      records.push({
+        kind: "tool_result",
+        timestamp,
+        toolCallId: entry.message.toolCallId,
+        usage: entry.message.usage,
       });
+    }
+  }
+  return records;
+}
+
+/** Count usage, excluding helper aggregates also counted from their own sessions. */
+export function usageFromRecords(records: readonly UsageRecord[]) {
+  const usage = emptyUsage();
+  const helpers = new Set<string>();
+  const helperUsage = new Map<string, ResearchUsage>();
+  let own = false;
+  for (const record of records) {
+    switch (record.kind) {
+      case "scope":
+        own = true;
+        break;
+      case "helper_session":
+        helpers.add(record.path);
+        break;
+      case "helper_usage": {
+        const subtotal = helperUsage.get(record.toolCallId) ?? emptyUsage();
+        addUsage(subtotal, record.usage);
+        helperUsage.set(record.toolCallId, subtotal);
+        break;
+      }
+      case "usage":
+        addUsage(usage, record.usage);
+        break;
+      case "tool_result": {
+        const recorded = record.usage;
+        const excluded = helperUsage.get(record.toolCallId) ?? emptyUsage();
+        helperUsage.delete(record.toolCallId);
+        if (!recorded) break;
+        usage.incomplete ||= excluded.incomplete;
+        addUsage(usage, {
+          input: recorded.input - excluded.input,
+          output: recorded.output - excluded.output,
+          cacheRead: recorded.cacheRead - excluded.cache_read,
+          cacheWrite: recorded.cacheWrite - excluded.cache_write,
+        });
+        break;
+      }
     }
   }
   usage.incomplete = !own || usage.incomplete;
   return { usage, helpers: [...helpers] };
+}
+
+/** Count native usage, including tools, excluding copied history and helper aggregates. */
+export function sessionUsage(
+  sessionId: string,
+  entries: readonly SessionEntry[],
+) {
+  return usageFromRecords(sessionUsageRecords(sessionId, entries));
 }

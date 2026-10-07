@@ -131,7 +131,7 @@ export function Results({
         <Card
           className="chart-card"
           icon={Crown}
-          title="Best measured candidates"
+          title="Best measured results"
           description="Plot: first two checked metrics and their frontier. Research PF: all primary objectives, listed alongside and in parallel coordinates below."
           actions={<Badge tone="accent">{pf.length} research PF</Badge>}
         >
@@ -145,7 +145,7 @@ export function Results({
           className="frontier-card"
           icon={SlidersHorizontal}
           title="Research frontier"
-          description="Candidates no other result beats on every primary objective."
+          description="Results no other result beats on every primary objective."
         >
           <ol className="frontier-list">
             {pf.map((w) => (

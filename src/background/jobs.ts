@@ -41,8 +41,16 @@ export interface JobRecord {
   error?: string;
   stop_reason?: string;
   log?: string;
-  evaluation?: { evaluation_id: string; run_number: number; directory: string };
+  evaluation?: {
+    evaluation_id: string;
+    run_number: number;
+    directory: string;
+    code_commit: string;
+    output_commit: string | null;
+    archive_error: string | null;
+  };
   background: boolean;
+  formal: boolean;
 }
 export interface JobExecution {
   signal: AbortSignal;
@@ -64,7 +72,6 @@ interface Job {
   controller: AbortController;
   done: Promise<void>;
   writes: Promise<void>;
-  formal?: boolean;
   settled: boolean;
 }
 
@@ -142,6 +149,7 @@ export class BackgroundJobs {
       shellPath?: () => string | undefined;
       evaluation?: EvaluationExecutor;
       onChange?: () => void;
+      onError?: (error: unknown) => void;
     },
   ) {
     this.directory = resolve(options.root, hash(options.sessionId));
@@ -152,8 +160,10 @@ export class BackgroundJobs {
     const write = job.writes.then(() =>
       atomicWrite(resolve(this.directory, job.record.job_id, "job.json"), text),
     );
-    // Keep subsequent writes possible; callers still observe the actual failure.
-    job.writes = write.catch(() => {});
+    // Notify the owner immediately; allow only its best-effort shutdown writes to drain.
+    job.writes = write.catch((error) => {
+      this.options.onError?.(error);
+    });
     return write;
   }
 
@@ -254,13 +264,13 @@ export class BackgroundJobs {
         ? undefined
         : resolve(this.directory, jobId, "output.log"),
       background: false,
+      formal: input.evaluation === true,
     };
     const job: Job = {
       record,
       controller: new AbortController(),
       done: Promise.resolve(),
       writes: Promise.resolve(),
-      formal: input.evaluation === true,
       settled: false,
     };
     this.jobs.set(jobId, job);
@@ -331,7 +341,12 @@ export class BackgroundJobs {
       if (input.evaluation)
         result = await this.options.evaluation!(input, execution);
       else {
-        output = await open(record.log!, "wx", 0o600);
+        try {
+          output = await open(record.log!, "wx", 0o600);
+        } catch (error) {
+          this.options.onError?.(error);
+          throw error;
+        }
         const guard = this.options.guard ?? (this.guard ??= new ProcessGuard());
         await execution.phase("running");
         result = await executeShell({
@@ -345,7 +360,14 @@ export class BackgroundJobs {
           waitForGroup: true,
           onTerminationError: execution.terminationError,
           onData() {}, // Output goes directly to the log, never into a preview.
-          writeOutput: (chunk) => output!.writeFile(chunk),
+          writeOutput: async (chunk) => {
+            try {
+              await output!.writeFile(chunk);
+            } catch (error) {
+              this.options.onError?.(error);
+              throw error;
+            }
+          },
         });
       }
       record.exit_code = result.exitCode;
@@ -374,8 +396,13 @@ export class BackgroundJobs {
         } catch (error) {
           status = "failed";
           record.error = "Cannot save command log: " + errorMessage(error);
+          this.options.onError?.(error);
         } finally {
-          await output.close().catch(() => {});
+          await output.close().catch((error) => {
+            status = "failed";
+            record.error ??= "Cannot close command log: " + errorMessage(error);
+            this.options.onError?.(error);
+          });
         }
       }
       if (job.controller.signal.aborted)
@@ -397,7 +424,9 @@ export class BackgroundJobs {
     return [...this.jobs.values()].filter((job) => !job.settled).length;
   }
   hasEvaluation(): boolean {
-    return [...this.jobs.values()].some((job) => job.formal && !job.settled);
+    return [...this.jobs.values()].some(
+      (job) => job.record.formal && !job.settled,
+    );
   }
   pending(): string[] {
     return [...this.jobs.values()]

@@ -1,139 +1,121 @@
-import { lstat, readdir } from "node:fs/promises";
-import { resolve } from "node:path";
-import { git, safePath } from "../git.js";
-import type { Evaluation, Review, Worker } from "../protocol/index.js";
-import { fail } from "../util.js";
+import type { Evaluation, Worker } from "../protocol/index.js";
+import { git } from "../git.js";
 import { runDirectories } from "../worker-paths.js";
+import { fail } from "../util.js";
 
-/** A review freezes saved run files independently of approval for candidate code. */
-export async function validateReviewedRunFiles(
+export async function isAncestor(
+  repo: string,
+  from: string,
+  to: string,
+): Promise<boolean> {
+  try {
+    await git(repo, ["merge-base", "--is-ancestor", from, to]);
+    return true;
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1) return false;
+    throw error;
+  }
+}
+
+/** Branch membership follows the saved output commit, never run numbering or timestamps. */
+export async function retainedRuns(
   worker: Worker,
-  review: Review,
-  runs: Evaluation[],
   commit: string,
-  execution: boolean,
-): Promise<void> {
-  const directories = runDirectories(
-    worker,
-    runs.filter((run) => run.run_number <= review.run_boundary),
-  );
-  if (!directories.length) return;
-  const paths = directories.map((path) => ":(literal)" + path);
-  const changed = (
-    await git(worker.worktree_path, [
-      "diff",
-      "--no-renames",
-      "--name-only",
-      "-z",
-      review.candidate_commit,
-      ...(execution ? [] : [commit]),
-      "--",
-      ...paths,
-    ])
-  )
-    .split("\0")
-    .filter(Boolean);
-  const untracked = execution
-    ? (
+  runs: Evaluation[],
+): Promise<Evaluation[]> {
+  const retained: Evaluation[] = [];
+  for (const run of runs)
+    if (
+      run.output_commit &&
+      (await isAncestor(worker.worktree_path, run.output_commit, commit))
+    )
+      retained.push(run);
+  return retained;
+}
+
+/** A clean rollback removes off-branch runs; retained outputs must match their original archive. */
+export async function validateRunFiles(
+  worker: Worker,
+  commit: string,
+  runs: Evaluation[],
+): Promise<Evaluation[]> {
+  const retained: Evaluation[] = [];
+  for (const run of runs) {
+    if (!run.output_commit) continue;
+    const [directory] = runDirectories(worker, [run]);
+    const path = ":(literal)" + directory!;
+    if (await isAncestor(worker.worktree_path, run.output_commit, commit)) {
+      retained.push(run);
+      const changed = (
         await git(worker.worktree_path, [
-          "ls-files",
-          "--others",
+          "diff",
+          "--no-renames",
+          "--name-only",
           "-z",
+          run.output_commit,
+          commit,
           "--",
-          ...paths,
+          path,
         ])
       )
         .split("\0")
-        .filter(Boolean)
-    : [];
-  if (!changed.length && !untracked.length) return;
-
-  // Returning to an approved old commit can leave later run files untracked.
-  // Compare it with the saved Git blobs without requiring another code commit.
-  if (
-    execution &&
-    (await worktreeMatchesRunFiles(
-      worker,
-      review.candidate_commit,
-      directories,
-    ))
-  )
-    return;
-  fail(
-    "Previously saved run files changed. Restore these files; review cannot authorize rewriting past measurements:\n" +
-      [...new Set([...changed, ...untracked])]
-        .map((path) => "- " + JSON.stringify(path))
-        .join("\n"),
-  );
+        .filter(Boolean);
+      if (changed.length)
+        fail(
+          "Saved run files changed: " +
+            changed.join(", ") +
+            ". Restore the archived output or reset to the intended earlier commit.",
+        );
+    } else {
+      const files = await git(worker.worktree_path, [
+        "ls-tree",
+        "-r",
+        "--name-only",
+        commit,
+        "--",
+        path,
+      ]);
+      if (files.trim())
+        fail(
+          "Run files from a discarded history are present at HEAD: " +
+            directory +
+            ". Reset to the intended history; archived runs remain available separately.",
+        );
+    }
+  }
+  return retained;
 }
 
-async function worktreeMatchesRunFiles(
+/** Check logs for runs already selected as belonging to this commit history. */
+export async function validateRetainedRunLogs(
   worker: Worker,
   commit: string,
-  directories: string[],
-): Promise<boolean> {
-  const entries = (
-    await git(worker.worktree_path, [
-      "ls-tree",
-      "-r",
-      "-z",
-      commit,
-      "--",
-      ...directories.map((path) => ":(literal)" + path),
-    ])
-  )
-    .split("\0")
-    .filter(Boolean);
-  const expected = new Map(
-    entries.map((entry) => {
-      const tab = entry.indexOf("\t");
-      const [mode, type, hash] = entry.slice(0, tab).split(" ");
-      return [entry.slice(tab + 1), { mode, type, hash }] as const;
-    }),
+  runs: Evaluation[],
+): Promise<void> {
+  // Logs are framework-owned run files, including successful older versions.
+  // Inspect Git object types without loading potentially huge log contents or
+  // comparing checkout bytes with LFS pointers / line-ending conversions.
+  const logDirectories = runDirectories(
+    worker,
+    runs.filter((run) => run.status === "succeeded"),
   );
-  const checkMode =
-    (
-      await git(worker.worktree_path, [
-        "config",
-        "--bool",
-        "core.filemode",
-      ]).catch(() => "false")
-    ).trim() === "true";
-  const actual = new Set<string>();
-  const walk = async (path: string): Promise<boolean> => {
-    let stat;
+  for (const directory of logDirectories) {
+    const path = directory + "/execution.log";
+    let type = "";
     try {
-      stat = await lstat(await safePath(worker.worktree_path, path));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
-      throw error;
+      type = await git(worker.worktree_path, [
+        "cat-file",
+        "-t",
+        commit + ":" + path,
+      ]);
+    } catch {
+      // The actionable error below also covers a missing committed file.
     }
-    if (stat.isSymbolicLink()) return false;
-    if (stat.isDirectory()) {
-      for (const name of await readdir(resolve(worker.worktree_path, path))) {
-        if (!(await walk(path + "/" + name))) return false;
-      }
-      return true;
-    }
-    if (!stat.isFile()) return false;
-    actual.add(path);
-    const entry = expected.get(path);
-    if (!entry || entry.type !== "blob" || entry.mode === "120000")
-      return false;
-    if (checkMode && (entry.mode === "100755") !== !!(stat.mode & 0o111))
-      return false;
-    // --path applies the same Git clean filters (including LFS and CRLF) as add.
-    const hash = (
-      await git(worker.worktree_path, [
-        "hash-object",
-        "--path=" + path,
-        "--",
-        resolve(worker.worktree_path, path),
-      ])
-    ).trim();
-    return hash === entry.hash;
-  };
-  for (const directory of directories)
-    if (!(await walk(directory))) return false;
-  return actual.size === expected.size;
+    if (type.trim() !== "blob")
+      fail(
+        "Saved execution log is missing: " +
+          path +
+          ". Restore the archived files for runs retained on this branch before completing.",
+      );
+  }
 }

@@ -10,7 +10,7 @@ A new Reviewer's first message presents the review task, followed by `<researche
 
 The task files are `research.md` and `research_spec.json` by default. Use the worktree copies only after confirming they match the parent commit (see the checklist). The spec defines the measurement and result schemas and, in `directions`, which way each primary objective and numeric observation improves. The Markdown defines research intent, modification scope, evaluation command and fixed conditions, setup and resource rules. If the two conflict, report the conflict.
 
-The runtime checks Git cleanliness, the assignment and inherited records, recorded metrics, and previously reviewed run files. Focus on the task constraints, implementation and evaluation integrity. Inspect newly committed logs and artifacts yourself; the runtime does not verify their original contents.
+The runtime checks Git cleanliness, the assignment and inherited records, and saved run files. Focus on the task constraints, implementation and evaluation integrity. Use logs and outputs to assess the implementation when relevant.
 
 ## Tools and constraints
 
@@ -35,11 +35,11 @@ Your working directory is the Worker's worktree. Start with `git diff --no-ext-d
 2. **Protected files.**
    - `research.md` and `research_spec.json` must match the parent commit. Check this first; if they changed, the scope, evaluation and runnability rules below cannot be trusted.
    - `.gitattributes` must keep its existing LFS patterns; new patterns are fine.
-   - `.gitignore` may gain rules for generated files, but must not hide new candidate code or `evo-*/` records.
-   - The Worker's own `evo-<worker-id>/` is new relative to the parent. Outputs of its formal runs must not be rewritten or deleted. For run files first committed in this round, check that they look like the run's own outputs: nothing edited afterwards, added from elsewhere or replaced with placeholders, and `execution.log` consistent with the other outputs.
+   - `.gitignore` may gain rules for generated files, but must not hide implementation code or `evo-*/` records.
+   - The Worker's own `evo-<worker-id>/` is new relative to the parent. Run outputs that pass the worktree checks are saved automatically and must not be edited. A clean rollback may remove later runs from this branch; their saved outputs remain available in recorded history.
 3. **Research boundaries.** Judge the changes against the assignment, the task's explicit research boundaries and its evaluation conditions. Do not demand a file-by-file allowlist or reject a change only because its path is not named in the task; decide whether it serves the proposal and respects the stated constraints, including operational changes needed to run it. Honor explicit restrictions on files or components.
 4. **Evaluation integrity.** The evaluator's metric computation, scoring logic, fixed data and comparison conditions, and declared output format must be preserved. Additional logging or measurement code must stay within the task's allowed scope. Assess its effects on the measurements against the task's evaluation requirements; the presence of extra overhead alone is not grounds for rejection. Any change to how a declared metric is computed or what it measures fails review, even inside the modification scope.
-5. **Runnability.** The candidate must still work with the prepared evaluation API and CLI: output written to the given run directory, `metrics.json` shape, failure reporting, dependencies, and any available test evidence.
+5. **Runnability.** The implementation must still work with the prepared evaluation API and CLI: output written to the given run directory, `metrics.json` shape, failure reporting, dependencies, and any available test evidence.
 
 Report every unauthorized change. A Worker's assertion alone is not evidence; cite the files, lines or commits you inspected.
 
