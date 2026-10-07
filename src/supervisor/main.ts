@@ -619,6 +619,7 @@ export class Supervisor {
       this.store.registerSessionFile(this.researchId, session);
       if (actor.role === "researcher") {
         if (!initializationFailed) m.research.researcher_session = session;
+        else m.usage_session = session;
       } else if (actor.role === "worker") {
         const w = this.store.worker(this.researchId, target);
         if (

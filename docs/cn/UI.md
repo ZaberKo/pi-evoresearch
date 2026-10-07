@@ -215,7 +215,7 @@ React 状态不等于研究历史。研究事实来自当前事件快照；交�
 
 Agents 首页（TUI 和 Dashboard）显示 `Tokens 2.1M (cache hit 75.0%)`：
 
-- 总 tokens 累计 API 已报告的 input、output、cacheRead 和 cacheWrite，包含三个正式角色、历次 refresh、摘要请求及研究内的 Pi subagent；这不是当前上下文大小，也不是费用。回放时三个主角色按该时点已发布的原生记录边界累计，保留已关闭或替换会话的用量；helper 按时间尽力限定。没有已发布引用的初始化诊断尝试只在 Live 中累计，不改变固定历史的统计范围；已发布引用无法读取时标记用量不完整。
+- 总 tokens 累计 API 已报告的 input、output、cacheRead 和 cacheWrite，包含三个正式角色、历次 refresh、摘要请求及研究内的 Pi subagent；这不是当前上下文大小，也不是费用。回放时三个主角色按该时点已发布的原生记录边界累计，保留已关闭或替换会话的用量；helper 按时间尽力限定。初始化失败的诊断尝试也发布原生记录引用，计入对应历史时点的用量；已发布引用无法读取时标记用量不完整。
 - 缓存命中率为所有请求的 `cacheRead / (input + cacheRead + cacheWrite)`，按输入 token 加权；没有输入记录时显示 `—`。不估算流式过程中的未确认用量。
 - 数据来自原生 session；旧对话的继承副本及 subagent 工具返回里的重复用量不再计数。已停止的研究仍可从这些文件恢复统计，无独立 usage 文件或用量数据库表。历史视图按选中事件已发布的 SessionRef 汇总主角色用量，包括此前会话及摘要调用；主角色的后来回复不混入旧时点。helper 用量按 event.created_at 尽力限定。缓存命中率使用同一范围的记录。
 - 内存缓存只保存明确的用量记录（时间、token 数和 subagent 引用等），不把清空正文或摘要的副本当成原始会话记录。

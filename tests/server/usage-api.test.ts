@@ -141,7 +141,7 @@ it("uses event identity rather than clock time across session updates and replac
   expect(await read(1)).toMatchObject({ total_tokens: 0, incomplete: false });
 });
 
-it("keeps unpublished diagnostic attempts in Live without changing fixed historical usage", async () => {
+it("counts diagnostic attempts at their published event without replacing usable context", async () => {
   const f = await fixture();
   const manager = SessionManager.create(f.root, join(f.root, "sessions"));
   manager.appendCustomEntry(usageScopeType, {
@@ -160,13 +160,26 @@ it("keeps unpublished diagnostic attempts in Live without changing fixed histori
   });
   const seq = f.store.mutate(f.service.researchId, "session_updated", (m) => {
     f.store.registerSessionFile(f.service.researchId, reference(manager));
-    m.research.researcher_status = "failed";
+    m.usage_session = reference(manager);
   }).seq;
   const historical = f.store.researchSessionReferences(
     f.service.researchId,
     seq,
   );
-  expect(historical).toEqual([]);
+  expect(seq).toBeGreaterThan(1);
+  expect(historical).toEqual([reference(manager)]);
+  expect(
+    f.store.getResearch(f.service.researchId).researcher_session,
+  ).toBeNull();
+  // Later writes, even with the same timestamp, cannot alter the fixed subtotal.
+  manager.appendUsage("research_summary", "faux", "test", {
+    input: 3,
+    output: 2,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 5,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  });
   const response = await fetch(
     f.server.address + "/api/snapshot?as_of=" + seq,
     {
@@ -174,7 +187,7 @@ it("keeps unpublished diagnostic attempts in Live without changing fixed histori
     },
   );
   expect((await response.json()).usage).toMatchObject({
-    total_tokens: 0,
+    total_tokens: 35,
     incomplete: false,
   });
   // Before and after later diagnostics, earlier fixed history keeps its scope.
@@ -188,7 +201,24 @@ it("keeps unpublished diagnostic attempts in Live without changing fixed histori
   const live = await fetch(f.server.address + "/api/snapshot", {
     headers: f.headers,
   });
-  expect((await live.json()).usage.total_tokens).toBe(35);
+  expect((await live.json()).usage.total_tokens).toBe(40);
+  const failed = f.store.mutate(
+    f.service.researchId,
+    "researcher_failed",
+    (m) => {
+      m.research.researcher_status = "failed";
+    },
+  ).seq;
+  const subsequent = await fetch(
+    f.server.address + "/api/snapshot?as_of=" + failed,
+    {
+      headers: f.headers,
+    },
+  );
+  expect((await subsequent.json()).usage).toMatchObject({
+    total_tokens: 35,
+    incomplete: false,
+  });
 });
 
 it("does not cache reference changes from rolled-back mutation batches", async () => {

@@ -62,7 +62,6 @@ export class ResearcherInbox {
         // Commands may close this Researcher. Acknowledge the durable attempt
         // first so a successor cannot accidentally execute it again.
         await acknowledge([message.message_id]);
-        this.queued.add(message.message_id);
         this.track(
           submitResearchInput(handle, message.text, message.mode).catch(
             async (error) => {

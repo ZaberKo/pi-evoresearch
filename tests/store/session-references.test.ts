@@ -57,3 +57,37 @@ it("retains exact prefixes of every role, including replaced and cleared session
   expect(history.references(1)).toEqual([initial.researcher_session]);
   expect(history.references(4)[0]!.last_entry_id).toBe("r2");
 });
+
+it("keeps accounting progress in a reused session when the usable context stays unchanged", () => {
+  const history = new SessionReferenceHistory();
+  const source = ref("researcher", "usable");
+  const diagnostic = ref("researcher", "failed-initialization");
+  history.apply({
+    seq: 1,
+    effects: {
+      research: {
+        entity_id: "research",
+        changes: changesBetween(undefined, {
+          researcher_session: source,
+          researcher_status: "starting",
+        }),
+      },
+    },
+  });
+  history.apply({ seq: 2, effects: { usage_session: diagnostic } });
+  history.apply({
+    seq: 3,
+    effects: {
+      research: {
+        entity_id: "research",
+        changes: changesBetween(
+          { researcher_status: "starting" },
+          { researcher_status: "failed" },
+        ),
+      },
+    },
+  });
+  expect(history.references(1)).toEqual([source]);
+  expect(history.references(2)).toEqual([diagnostic]);
+  expect(history.references(3)).toEqual([diagnostic]);
+});

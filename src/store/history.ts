@@ -94,9 +94,13 @@ export class SessionReferenceHistory {
       const effect = event.effects[kind];
       if (!effect) continue;
       const field = kind === "research" ? "researcher_session" : "session";
+      const changes = effect.changes.filter(
+        (change) => !change.path.length || change.path[0] === field,
+      );
+      if (!changes.length) continue;
       const key = `${kind}:${effect.entity_id}`;
       let ref = this.current.get(key) ?? null;
-      for (const change of effect.changes) {
+      for (const change of changes) {
         if (!change.path.length) {
           const value =
             change.operation === "set"
@@ -112,12 +116,18 @@ export class SessionReferenceHistory {
       }
       this.current.set(key, ref);
       if (!ref) continue;
-      const revisions = this.sessions.get(ref.session_id) ?? [];
-      if (JSON.stringify(revisions.at(-1)?.ref) !== JSON.stringify(ref))
-        revisions.push({ seq: event.seq, ref: structuredClone(ref) });
-      this.sessions.set(ref.session_id, revisions);
+      this.remember(ref, event.seq);
     }
+    if (event.effects.usage_session)
+      this.remember(event.effects.usage_session, event.seq);
     this.sequence = event.seq;
+  }
+
+  private remember(ref: SessionRef, seq: number): void {
+    const revisions = this.sessions.get(ref.session_id) ?? [];
+    if (JSON.stringify(revisions.at(-1)?.ref) !== JSON.stringify(ref))
+      revisions.push({ seq, ref: structuredClone(ref) });
+    this.sessions.set(ref.session_id, revisions);
   }
 
   references(asOf: number): SessionRef[] {

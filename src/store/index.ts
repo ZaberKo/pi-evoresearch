@@ -25,6 +25,8 @@ import type {
 import { fail, hash, id } from "../util.js";
 export interface Mutation {
   research: Research;
+  /** Accounting-only session publication, separate from the usable role context. */
+  usage_session?: SessionRef;
   effects: {
     research?: Research;
     worker?: Worker;
@@ -257,7 +259,9 @@ export class Store {
     this.indexSessionFile(researchId, m.effects.worker?.session);
     this.indexSessionFile(researchId, m.effects.review?.session);
     m.effects.research = m.research;
-    const effects: ResearchEvent["effects"] = {};
+    const effects: ResearchEvent["effects"] = m.usage_session
+      ? { usage_session: structuredClone(m.usage_session) }
+      : {};
     const identities = {
       research: "research_id",
       worker: "worker_id",
@@ -895,8 +899,8 @@ export class Store {
       for (const event of events)
         history.apply({ seq: event.seq, effects: JSON.parse(event.effects) });
       if (cacheable) this.sessionHistories.set(researchId, history);
-      // Current file registrations cannot say which unpublished diagnostic
-      // attempts existed at asOf. Fixed history counts published prefixes only.
+      // File registrations alone do not fix a history boundary. Diagnostic
+      // attempts publish their accounting reference in the same event stream.
       return history.references(asOf);
     });
   }

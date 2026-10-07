@@ -264,6 +264,8 @@ export interface ResearchEvent {
     review?: EntityChanges;
     evaluation?: EntityChanges;
     message?: EntityChanges;
+    /** Published accounting prefix for an attempt that cannot replace role context. */
+    usage_session?: SessionRef;
   };
 }
 export interface ResearchUsage {

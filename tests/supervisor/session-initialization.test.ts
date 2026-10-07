@@ -102,6 +102,13 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       total_tokens: 120,
       incomplete: false,
     });
+    const snapshot = f.store.snapshot(f.s.research_id);
+    expect(
+      await new ResearchUsageReader().readHistory(
+        f.store.researchSessionReferences(f.s.research_id, snapshot.as_of_seq),
+        snapshot.timing.recorded_at,
+      ),
+    ).toMatchObject({ total_tokens: 120, incomplete: false });
     expect(f.store.getResearch(f.s.research_id)).toMatchObject({
       researcher_session: source,
       researcher_refresh_count: 0,

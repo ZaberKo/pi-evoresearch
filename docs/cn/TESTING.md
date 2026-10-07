@@ -112,7 +112,7 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 `pnpm dev:fixtures` 的 Population 中，第一个 Worker 包含三个 runs：一次失败、两次成功，后两次被 selected_runs 采用；每个 run 都有独立日志文件，历史中只读取已结束运行的日志。另有正在运行且尚无结束时间的 run，便于检查 Runs 和 Result 耗时展示。
 
-历史累计用量的回归测试见 [research-usage.test.ts](../../tests/server/research-usage.test.ts) 和 [usage-api.test.ts](../../tests/server/usage-api.test.ts)：覆盖跨 refresh、继承副本、摘要与 subagent 去重，以及后续记录不混入较早历史；主角色消息与 event 同毫秒、时钟回退、会话替换和未发布诊断与固定历史隔离也有覆盖。强杀时长估算见 [interruption-recovery.test.ts](../../tests/supervisor/interruption-recovery.test.ts) 和 [research-timing.test.ts](../../tests/store/research-timing.test.ts)：覆盖完整原生记录、半行、缺失文件、恢复期间的取消输出、重复核对与重启隔离。
+历史累计用量的回归测试见 [research-usage.test.ts](../../tests/server/research-usage.test.ts) 和 [usage-api.test.ts](../../tests/server/usage-api.test.ts)：覆盖跨 refresh、继承副本、摘要与 subagent 去重，以及后续记录不混入较早历史；主角色消息与 event 同毫秒、时钟回退、会话替换、初始化失败用量的历史归属，以及同一会话保留旧恢复来源时的统计连续性也有覆盖。强杀时长估算见 [interruption-recovery.test.ts](../../tests/supervisor/interruption-recovery.test.ts) 和 [research-timing.test.ts](../../tests/store/research-timing.test.ts)：覆盖完整原生记录、半行、缺失文件、恢复期间的取消输出、重复核对与重启隔离。
 
 结果聚合回归覆盖数值均值（含整数均值为小数）、可选或可空数值声明的拒绝、数值测量缺失的拒绝、单 run 非数值列表、嵌套对象与数组原样保留、可选非数值缺失的 null 占位、prepare spec 示例验证，以及无需 Worker 构造 result.json 的完成提交。失败测试覆盖输出提交、分支和暂存区更新失败时终止 Worker，记录生成期间代码被修改再回退的拒绝，以及 Git 已提交但数据库事务回滚后不恢复完成。中断收尾不补记遗漏的输出提交。
 
