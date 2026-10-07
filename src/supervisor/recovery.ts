@@ -4,7 +4,7 @@ import { Store } from "../store/index.js";
 import { rpcCalls, llmRequests, metadata } from "../store/schema.js";
 import { researchOwnerState, waitForRoleProcesses } from "./processes.js";
 import { supervisorRunKey, type SupervisorRun } from "./run-record.js";
-import { lastSessionActivity } from "../pi/session-evidence.js";
+import { lastSessionActivity } from "../pi/session-reader.js";
 
 /** Drain old writers, then close unfinished records atomically. No work is replayed. */
 export async function finishResearchRun(

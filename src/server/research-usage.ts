@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { readSessionEvidence } from "../pi/session-evidence.js";
+import { readSessionRecords } from "../pi/session-reader.js";
 import {
   addUsage,
   emptyUsage,
@@ -10,7 +10,7 @@ import {
   type UsageSession,
 } from "../pi/usage.js";
 
-interface UsageEvidence {
+interface SessionUsageRecords {
   entries: UsageRecord[];
   incomplete: boolean;
 }
@@ -21,7 +21,7 @@ export class ResearchUsageReader {
     string,
     {
       stamp: string;
-      records: UsageEvidence;
+      records: SessionUsageRecords;
       result?: ReturnType<typeof usageFromRecords>;
     }
   >();
@@ -46,7 +46,7 @@ export class ResearchUsageReader {
       seen.add(path);
       try {
         const manager = managers.get(path);
-        let records: UsageEvidence;
+        let records: SessionUsageRecords;
         if (manager)
           records = {
             entries: sessionUsageRecords(
@@ -61,13 +61,10 @@ export class ResearchUsageReader {
           const cached = this.cache.get(path);
           if (cached?.stamp === stamp) records = cached.records;
           else {
-            const evidence = await readSessionEvidence(path);
+            const session = await readSessionRecords(path);
             records = {
-              entries: sessionUsageRecords(
-                evidence.sessionId,
-                evidence.entries,
-              ),
-              incomplete: evidence.incomplete,
+              entries: sessionUsageRecords(session.sessionId, session.entries),
+              incomplete: session.incomplete,
             };
             this.cache.set(path, { stamp, records });
           }

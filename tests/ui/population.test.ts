@@ -144,7 +144,7 @@ describe("population metric inspector", () => {
       expect(text).toContain("Primary objectives");
       expect(text).toContain("Auxiliary observables");
       expect(text).toContain("Baseline observation");
-      expect(text.replace(/\s+/g, "")).toContain("Evidence:");
+      expect(text.replace(/\s+/g, "")).toContain("Baselinedirectory:");
     },
   );
 

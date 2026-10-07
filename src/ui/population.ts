@@ -134,7 +134,7 @@ export function populationView(options: {
           "",
           "Branch: " + snapshot.task.base_branch,
           "Commit: " + snapshot.research.baseline.commit,
-          "Evidence: " + snapshot.research.baseline.directory,
+          "Baseline directory: " + snapshot.research.baseline.directory,
           "Runs: " +
             snapshot.research.baseline.result.selected_runs
               .map((n) => "run-" + n)

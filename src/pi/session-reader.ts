@@ -5,8 +5,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { helperSessionType, usageScopeType } from "./usage.js";
 
-/** Read complete native records without opening, repairing or rewriting a writer's file. */
-export async function readSessionEvidence(path: string) {
+/** Read complete native records without creating a SessionManager or modifying the writer's file. */
+export async function readSessionRecords(path: string) {
   const text = await readFile(path, "utf8");
   const complete = text.slice(0, text.lastIndexOf("\n") + 1);
   const records = parseSessionEntries(complete);
@@ -53,7 +53,7 @@ export async function lastSessionActivity(
     if (seen.has(path)) continue;
     seen.add(path);
     try {
-      const records = await readSessionEvidence(path);
+      const records = await readSessionRecords(path);
       for (const entry of ownSessionEntries(
         records.sessionId,
         records.entries,
@@ -68,7 +68,7 @@ export async function lastSessionActivity(
         }
       }
     } catch {
-      // Missing or damaged evidence must not prevent database recovery.
+      // Missing or damaged session files must not prevent database recovery.
     }
   }
   return latest;

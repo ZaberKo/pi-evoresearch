@@ -86,7 +86,7 @@ After approval, run experiments on that reviewed version. If you change the impl
 
 ## Formal experiments
 
-Perform the task's required setup with ordinary `bash`. Then run each formal experiment as `background_bash({command: "...", evaluation: true})` using the task's evaluator and fixed comparison conditions.
+Perform the task's required setup with ordinary `bash`. Then run each formal experiment as `background_bash({command: "...", evaluation: true})` using the task's evaluator and fixed comparison conditions. Choose command-line options and environment settings within those conditions; use the evaluator's saved configuration to confirm what actually ran.
 
 - **Run directory:** each formal run gets `evo-<worker-id>/run-<n>/`, where n is one more than your last allocated run number, counting failed runs. Take the allocation from `background_bash` or `bash_job` results; directory listings can be incomplete. Never reuse a run number.
 - **Output argument:** pass exactly that directory to the evaluator's output-directory argument, for example `--output-dir evo-<worker-id>/run-3` (relative to your worktree, or absolute). Every artifact of the run must be written inside it. The runtime reads `metrics.json` from there; a different path fails the run. If the allocated number differs from the one in your command, correct the next attempt.
@@ -104,9 +104,9 @@ Keep the declared `metrics.json` fields and their schemas unchanged; dynamic obj
 
 ## Result and completion
 
-Decide whether one formal run provides enough evidence or several repetitions are needed. Follow any repetition requirements in the task or assignment; otherwise weigh measurement variability, the conclusion you need to support and the cost of additional runs. Explain your choice and any uncertainty in the report.
+Decide whether one formal run provides enough evidence or several repetitions are needed. Follow any repetition requirements in the task or assignment; otherwise weigh measurement variability, the conclusion you need to support and the cost of additional runs. When the evaluator offers internal seed repetitions, choose their count too unless the task or assignment fixes it. Explain your choice and any uncertainty in the report.
 
-Each run keeps its outputs in its own `run-<n>/`; keep implementation and configuration outside those directories. The runtime saves each finished run in a separate commit when its worktree checks pass, so you can repeat an approved implementation without manually committing its outputs.
+Each run keeps its outputs in its own `run-<n>/`; keep implementation and source configuration outside those directories. The runtime saves each finished run in a separate commit when its worktree checks pass, so you can repeat an approved implementation without manually committing its outputs.
 
 When returning to a previously measured implementation, use its last automatically saved run-output commit as the checkpoint. This restores the implementation together with its accumulated run files. Finish all background tasks, commit all outstanding work and confirm that both the worktree and staging area are clean before resetting your Worker branch and worktree to that checkpoint (for example, `git reset --hard <output_commit>`). Runs removed from the branch remain in the recorded history, and numbering continues forward.
 

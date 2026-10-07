@@ -173,6 +173,8 @@ LLMScheduler 将正常 API 错误与调度基础设施故障分开处理。基�
 
 `resources/` 负责“谁拥有和清理进程”，`process/` 负责“怎样启动和探测进程”。通用 `util.ts` 仅保留 ID、文件、路径、定时器和错误等基础工具。
 
+[pi/session-reader.ts](../../src/pi/session-reader.ts) 只读原生会话中的完整记录，供研究用量统计和异常退出后的最后活动时间查询使用，不修复或改写源文件。[server/research-usage.ts](../../src/server/research-usage.ts) 将会话内容提取为 `SessionUsageRecords` 用量记录并缓存，不把它当作完整对话。
+
 TUI 和浏览器共享的 Agent 列表模型位于 [ui/agents.ts](../../src/ui/agents.ts)，不导入 Pi 的渲染组件；原生终端展示位于 [ui/agents-view.ts](../../src/ui/agents-view.ts)。修改交互时在面板中处理，修改页面布局时在对应的展示模块中处理。
 
 后台命令与角色等待、退出的配合见 [后台 Shell 任务](BACKGROUND.md)。任务管理仍在本插件内；进程执行与通知是共享模块，没有新增独立安装包。
