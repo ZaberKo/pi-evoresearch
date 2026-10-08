@@ -72,7 +72,7 @@ export async function openHistoryViewer(
         const service = new ResearchService(store, researchId);
         const options = {
           readOnly: true,
-          ip: "127.0.0.1",
+          host: "127.0.0.1",
           port: 0,
           apiOnly: true,
         };

@@ -53,7 +53,7 @@ export async function httpFixture(
       primary: [{ key: "loss", direction: "min", description: "" }],
       limits,
     }),
-    config: mergeConfig({ dashboard_port: 0 }),
+    config: mergeConfig({ dashboard: { port: 0 } }),
     status: "running",
     pause_reason: null,
     created_at: 1,
@@ -77,6 +77,9 @@ export async function httpFixture(
     ...serverOptions,
   });
   const token = server.browserToken ?? store.issueToken(name, "admin");
+  const headers: Record<string, string> = serverOptions.apiOnly
+    ? { Authorization: "Bearer " + token }
+    : { "X-Evoresearch-Token": token };
   return {
     root,
     web,
@@ -84,6 +87,6 @@ export async function httpFixture(
     service,
     server,
     token,
-    headers: { Authorization: "Bearer " + token },
+    headers,
   };
 }

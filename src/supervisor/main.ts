@@ -1610,7 +1610,7 @@ export class Supervisor {
       await this.service.reconcileExecutions();
       this.requireOpen();
       server = await startServer(this.store, this.service, {
-        ip: "127.0.0.1",
+        host: "127.0.0.1",
         port: 0,
         apiOnly: true,
         onStop: () => this.stop(5000, "user_stop"),

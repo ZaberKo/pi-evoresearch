@@ -6,22 +6,24 @@ import { createHash } from "node:crypto";
 import { parse, printParseErrorCode, type ParseError } from "jsonc-parser";
 import type {
   FrameworkConfig,
+  DashboardConfig,
   ResolvedConfig,
   Role,
   RoleConfig,
 } from "../protocol/index.js";
 
 export type ConfigInput = {
-  dashboard_ip?: string;
-  dashboard_port?: number;
-  dashboard_tls?: { cert_path: string; key_path: string } | null;
+  dashboard?: Partial<DashboardConfig>;
   llm?: Partial<FrameworkConfig["llm"]>;
   roles?: Partial<Record<Role, RoleConfig>>;
 };
-export const DEFAULT_CONFIG: FrameworkConfig = {
-  dashboard_ip: "127.0.0.1",
-  dashboard_port: 40233,
-  dashboard_tls: null,
+export type RuntimeConfig = Omit<ResolvedConfig, "effective"> & {
+  effective: Omit<FrameworkConfig, "dashboard"> & {
+    dashboard: DashboardConfig;
+  };
+};
+export const DEFAULT_CONFIG: RuntimeConfig["effective"] = {
+  dashboard: { host: "127.0.0.1", port: 40233, tls: null, basic_auth: null },
   llm: { max_concurrent_requests: 4, request_timeout_seconds: 600 },
   roles: {
     researcher: {},
@@ -29,6 +31,28 @@ export const DEFAULT_CONFIG: FrameworkConfig = {
     reviewer: {},
   },
 };
+/** Hostnames must resolve to a local interface when the server binds. */
+function validDashboardHost(value: unknown): value is string {
+  if (typeof value !== "string" || !value || value.includes("%")) return false;
+  if (isIP(value)) return true;
+  return (
+    value.length <= 253 &&
+    value
+      .split(".")
+      .every((label) =>
+        /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(label),
+      )
+  );
+}
+/** Project credentials must not enter SQLite, events, role input or API snapshots. */
+export function researchConfig(config: ResolvedConfig): ResolvedConfig {
+  const { host, port, tls } = config.effective.dashboard;
+  return {
+    ...config,
+    effective: { ...config.effective, dashboard: { host, port, tls } },
+  };
+}
+
 function record(value: unknown, where: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error(`${where} must be an object`);
@@ -131,36 +155,48 @@ export function parseConfig(input: string | unknown): ConfigInput {
     typeof input === "string" ? parseJsonc(input) : input,
     "config",
   );
-  keys(
-    root,
-    ["dashboard_ip", "dashboard_port", "dashboard_tls", "llm", "roles"],
-    "config",
-  );
-  if (
-    root.dashboard_ip !== undefined &&
-    (typeof root.dashboard_ip !== "string" ||
-      !isIP(root.dashboard_ip) ||
-      root.dashboard_ip.includes("%"))
-  )
-    throw new Error(
-      "dashboard_ip must be an IPv4 or IPv6 address without a zone suffix",
-    );
-  if (
-    root.dashboard_port !== undefined &&
-    (typeof root.dashboard_port !== "number" ||
-      !Number.isInteger(root.dashboard_port) ||
-      root.dashboard_port < 0 ||
-      root.dashboard_port > 65535)
-  )
-    throw new Error(
-      "dashboard_port must be an integer from 0 to 65535 (0 selects an available port)",
-    );
-  if (root.dashboard_tls !== undefined && root.dashboard_tls !== null) {
-    const tls = record(root.dashboard_tls, "dashboard_tls");
-    keys(tls, ["cert_path", "key_path"], "dashboard_tls");
-    for (const name of ["cert_path", "key_path"])
-      if (typeof tls[name] !== "string" || !isAbsolute(tls[name]))
-        throw new Error(`dashboard_tls.${name} must be an absolute path`);
+  keys(root, ["dashboard", "llm", "roles"], "config");
+  if (root.dashboard !== undefined) {
+    const dashboard = record(root.dashboard, "dashboard");
+    keys(dashboard, ["host", "port", "tls", "basic_auth"], "dashboard");
+    if (dashboard.host !== undefined && !validDashboardHost(dashboard.host))
+      throw new Error(
+        "dashboard.host must be an IP address or hostname, without a scheme, port or path",
+      );
+    if (
+      dashboard.port !== undefined &&
+      (typeof dashboard.port !== "number" ||
+        !Number.isInteger(dashboard.port) ||
+        dashboard.port < 0 ||
+        dashboard.port > 65535)
+    )
+      throw new Error(
+        "dashboard.port must be an integer from 0 to 65535 (0 selects an available port)",
+      );
+    if (dashboard.tls !== undefined && dashboard.tls !== null) {
+      const tls = record(dashboard.tls, "dashboard.tls");
+      keys(tls, ["cert_path", "key_path"], "dashboard.tls");
+      for (const name of ["cert_path", "key_path"])
+        if (typeof tls[name] !== "string" || !isAbsolute(tls[name]))
+          throw new Error(`dashboard.tls.${name} must be an absolute path`);
+    }
+    if (dashboard.basic_auth !== undefined && dashboard.basic_auth !== null) {
+      const auth = record(dashboard.basic_auth, "dashboard.basic_auth");
+      keys(auth, ["username", "password"], "dashboard.basic_auth");
+      for (const name of ["username", "password"])
+        if (
+          typeof auth[name] !== "string" ||
+          !auth[name] ||
+          /[\x00-\x1f\x7f]/.test(auth[name])
+        )
+          throw new Error(
+            `dashboard.basic_auth.${name} must be a non-empty string without control characters`,
+          );
+      if ((auth.username as string).includes(":"))
+        throw new Error(
+          "dashboard.basic_auth.username must not contain a colon",
+        );
+    }
   }
   if (root.llm !== undefined) {
     const llm = record(root.llm, "llm");
@@ -217,7 +253,7 @@ export function parseConfig(input: string | unknown): ConfigInput {
 export function mergeConfig(
   global: ConfigInput = {},
   project: ConfigInput = {},
-): ResolvedConfig {
+): RuntimeConfig {
   // Validate even programmatic callers; never silently drop misspelled policy.
   parseConfig(global);
   parseConfig(project);
@@ -234,18 +270,24 @@ export function mergeConfig(
   }
   return {
     effective: structuredClone({
-      dashboard_ip:
-        project.dashboard_ip ??
-        global.dashboard_ip ??
-        DEFAULT_CONFIG.dashboard_ip,
-      dashboard_port:
-        project.dashboard_port ??
-        global.dashboard_port ??
-        DEFAULT_CONFIG.dashboard_port,
-      dashboard_tls:
-        project.dashboard_tls !== undefined
-          ? project.dashboard_tls
-          : (global.dashboard_tls ?? DEFAULT_CONFIG.dashboard_tls),
+      dashboard: {
+        host:
+          project.dashboard?.host ??
+          global.dashboard?.host ??
+          DEFAULT_CONFIG.dashboard.host,
+        port:
+          project.dashboard?.port ??
+          global.dashboard?.port ??
+          DEFAULT_CONFIG.dashboard.port,
+        tls:
+          project.dashboard?.tls !== undefined
+            ? project.dashboard.tls
+            : (global.dashboard?.tls ?? null),
+        basic_auth:
+          project.dashboard?.basic_auth !== undefined
+            ? project.dashboard.basic_auth
+            : (global.dashboard?.basic_auth ?? null),
+      },
       llm: {
         ...DEFAULT_CONFIG.llm,
         ...global.llm,
@@ -260,7 +302,7 @@ export function mergeConfig(
 export async function resolveConfig(
   repo: string,
   agentDir: string,
-): Promise<ResolvedConfig> {
+): Promise<RuntimeConfig> {
   const sources: ResolvedConfig["sources"] = [];
   const load = async (
     file: string,

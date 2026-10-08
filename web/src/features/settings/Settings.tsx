@@ -71,7 +71,7 @@ export function Settings({
       <SectionHeading
         eyebrow="Task & framework"
         title="Run settings"
-        description="Framework configuration is fixed for this research."
+        description="Research settings were captured at start. Dashboard settings describe the current server."
       />
       <div className="settings-grid">
         <SettingsCard
@@ -206,11 +206,11 @@ export function Settings({
         <SettingsCard
           icon={MonitorCog}
           title="Dashboard"
-          description="Current server binding. Omitted settings use the built-in defaults."
+          description="Settings read when Pi attached. Detach and attach again to apply file changes."
         >
           <Rows
             rows={[
-              ["Bind IP", dashboard?.bind_ip ?? "Unavailable"],
+              ["Bind host", dashboard?.bind_host ?? "Unavailable"],
               [
                 "Configured port",
                 dashboard?.configured_port === 0
@@ -223,9 +223,17 @@ export function Settings({
               ],
               [
                 "TLS certificate",
-                research.config.effective.dashboard_tls
+                dashboard?.tls === "configured"
                   ? "Configured"
-                  : "Automatic self-signed",
+                  : dashboard?.tls === "self-signed"
+                    ? "Automatic self-signed"
+                    : "Unavailable",
+              ],
+              [
+                "Basic authentication",
+                dashboard?.basic_auth
+                  ? "Enabled · token also required"
+                  : "Disabled",
               ],
             ]}
           />
@@ -233,7 +241,7 @@ export function Settings({
         <SettingsCard
           icon={FileCog}
           title="Configuration sources"
-          description="Files used at research start. This research keeps its saved configuration."
+          description="Files and fingerprints captured at research start. Dashboard file changes do not overwrite this snapshot."
         >
           {!research.config.sources.length && (
             <p className="muted">

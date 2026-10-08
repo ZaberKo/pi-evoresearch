@@ -4,18 +4,22 @@ import { readFile } from "node:fs/promises";
 import selfsigned from "selfsigned";
 import type { FrameworkConfig } from "../protocol/index.js";
 
-let generated: Promise<{ cert: string; key: string }> | undefined;
+const generated = new Map<string, Promise<{ cert: string; key: string }>>();
 
 /** The browser dashboard always uses TLS; the Supervisor's loopback API does not. */
 export async function dashboardTls(
-  configured: FrameworkConfig["dashboard_tls"],
+  configured: FrameworkConfig["dashboard"]["tls"],
+  host = "localhost",
 ): Promise<{ cert: string | Buffer; key: string | Buffer }> {
   if (configured)
     return {
       cert: await readFile(configured.cert_path),
       key: await readFile(configured.key_path),
     };
-  generated ??= (async () => {
+  const hostname = isIP(host) ? "localhost" : host;
+  let certificate = generated.get(hostname);
+  if (certificate) return certificate;
+  certificate = (async () => {
     const addresses = new Set(["127.0.0.1", "::1"]);
     for (const records of Object.values(networkInterfaces()))
       for (const record of records ?? [])
@@ -34,6 +38,9 @@ export async function dashboardTls(
             name: "subjectAltName",
             altNames: [
               { type: 2, value: "localhost" },
+              ...(hostname !== "localhost"
+                ? [{ type: 2 as const, value: hostname }]
+                : []),
               ...[...addresses].map((ip) => ({ type: 7 as const, ip })),
             ],
           },
@@ -42,5 +49,9 @@ export async function dashboardTls(
     );
     return { cert: pems.cert, key: pems.private };
   })();
-  return generated;
+  generated.set(hostname, certificate);
+  void certificate.catch(() => {
+    generated.delete(hostname);
+  });
+  return certificate;
 }

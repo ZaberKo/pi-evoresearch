@@ -171,10 +171,10 @@ it("returns file-based current detail while keeping review history in the databa
 it("reports the invalid dashboard field instead of replacing it with a default", async () => {
   const f = await fixture();
   f.store.mutate(f.service.researchId, "test_binding", (m) => {
-    m.research.config.effective.dashboard_port = -1;
+    m.research.config.effective.dashboard.port = -1;
   });
   await expect(startServer(f.store, f.service)).rejects.toThrow(
-    "dashboard_port must be an integer",
+    "dashboard.port must be an integer",
   );
 });
 
@@ -193,12 +193,14 @@ it("uses the configured IP and port, preserves origin checks, and serves page ro
   expect(
     (await (await fetch(f.server.address + "/api/meta")).json()).dashboard,
   ).toEqual({
-    bind_ip: "127.0.0.1",
+    bind_host: "127.0.0.1",
     configured_port: 0,
     address: f.server.address,
+    tls: "self-signed",
+    basic_auth: false,
   });
   f.store.mutate(f.service.researchId, "test_binding", (m) => {
-    m.research.config.effective.dashboard_port = Number(
+    m.research.config.effective.dashboard.port = Number(
       new URL(f.server.address).port,
     );
   });
@@ -206,14 +208,14 @@ it("uses the configured IP and port, preserves origin checks, and serves page ro
     code: "EADDRINUSE",
   });
   f.store.mutate(f.service.researchId, "test_binding", (m) => {
-    m.research.config.effective.dashboard_ip = "0.0.0.0";
-    m.research.config.effective.dashboard_port = 0;
+    m.research.config.effective.dashboard.host = "0.0.0.0";
+    m.research.config.effective.dashboard.port = 0;
   });
   const automatic = await startServer(f.store, f.service);
   expect(automatic.address).toMatch(/^https:\/\//);
   await automatic.close();
   f.store.mutate(f.service.researchId, "test_tls", (m) => {
-    m.research.config.effective.dashboard_tls = tls;
+    m.research.config.effective.dashboard.tls = tls;
   });
   const server = await startServer(f.store, f.service);
   try {
@@ -238,8 +240,8 @@ it.each(["127.0.0.2", "::1", "::"])(
   async (ip) => {
     const f = await fixture();
     f.store.mutate(f.service.researchId, "test_binding", (m) => {
-      m.research.config.effective.dashboard_ip = ip;
-      if (ip === "::") m.research.config.effective.dashboard_tls = tls;
+      m.research.config.effective.dashboard.host = ip;
+      if (ip === "::") m.research.config.effective.dashboard.tls = tls;
     });
     const server = await startServer(f.store, f.service);
     try {
@@ -256,7 +258,7 @@ it.each(["127.0.0.2", "::1", "::"])(
           (
             await (
               await fetch(server.address + "/api/snapshot", {
-                headers: { Authorization: "Bearer " + server.browserToken },
+                headers: { "X-Evoresearch-Token": server.browserToken! },
               })
             ).json()
           ).research.research_id,

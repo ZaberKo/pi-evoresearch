@@ -10,7 +10,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import host from "../../src/host.js";
 import * as client from "../../src/client.js";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -62,7 +62,7 @@ const fixture = {
     },
     status: "running",
     worker_launches: 0,
-    config: mergeConfig({ dashboard_port: 0 }),
+    config: mergeConfig({ dashboard: { port: 0 } }),
   },
   workers: [],
   evaluations: [],
@@ -97,7 +97,11 @@ afterEach(() => {
   const selection = (globalThis as any)[
     Symbol.for("pi-evoresearch:selected-research")
   ];
-  if (selection) selection.connection = null;
+  if (selection) {
+    selection.connection = null;
+    selection.dashboardConfig = undefined;
+  }
+  vi.unstubAllEnvs();
 });
 describe("Pi extension command restrictions", () => {
   it("does not expose compact as a host command", async () => {
@@ -767,6 +771,86 @@ it("resumes an explicitly attached research using its task file when Pi is in an
     expect(ctx.ui.notify).not.toHaveBeenCalledWith(expect.anything(), "error");
   } finally {
     submit.mockRestore();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("captures Dashboard settings at attach, keeps them across reload/stop, and rereads after detach", async () => {
+  const root = mkdtempSync(join(tmpdir(), "evo-attachment-config-"));
+  vi.stubEnv("PI_CODING_AGENT_DIR", join(root, "agent"));
+  const configDir = join(root, ".pi", "evoresearch");
+  mkdirSync(configDir, { recursive: true });
+  const configFile = join(configDir, "config.jsonc");
+  const login = { username: "research", password: "attachment-password" };
+  const write = (port: number) =>
+    writeFileSync(
+      configFile,
+      JSON.stringify({ dashboard: { port, basic_auth: login } }),
+    );
+  const attached = {
+    ...connection,
+    research: {
+      ...fixture.research,
+      ...researchFixtureDocuments({ repo: root }),
+      baseline: baselineFixture(root),
+    },
+  };
+  vi.mocked(client.attachResearch).mockResolvedValue(attached);
+  vi.mocked(client.stopResearch).mockResolvedValue({
+    ...attached,
+    token: "viewer",
+    readOnly: true,
+  });
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  const events = new Map<string, (event: any) => Promise<void>>();
+  const pi = {
+    registerTool() {},
+    on: (name: string, handler: (event: any) => Promise<void>) =>
+      events.set(name, handler),
+    exec: vi.fn(async () => ({ code: 1 })),
+    registerCommand: (_: string, command: typeof registered) => {
+      registered = command;
+    },
+  } as unknown as ExtensionAPI;
+  const ctx = {
+    cwd: "/unrelated-project",
+    hasUI: false,
+    ui: { notify: vi.fn() },
+  } as unknown as ExtensionCommandContext;
+  try {
+    write(0);
+    host(pi);
+    await registered.handler("attach research", ctx);
+    write(41000);
+    await registered.handler("dashboard", ctx);
+    expect(openDashboard).toHaveBeenLastCalledWith(
+      expect.any(String),
+      attached,
+      {
+        dashboardConfig: {
+          host: "127.0.0.1",
+          port: 0,
+          tls: null,
+          basic_auth: login,
+        },
+      },
+    );
+    await events.get("session_shutdown")!({ reason: "reload" });
+    host(pi);
+    await registered.handler("stop", ctx);
+    await registered.handler("dashboard", ctx);
+    expect(
+      vi.mocked(openDashboard).mock.lastCall?.[2].dashboardConfig.port,
+    ).toBe(0);
+    await registered.handler("detach", ctx);
+    await registered.handler("attach research", ctx);
+    await registered.handler("dashboard", ctx);
+    expect(
+      vi.mocked(openDashboard).mock.lastCall?.[2].dashboardConfig.port,
+    ).toBe(41000);
+    expect(attached.research.config.effective.dashboard.port).toBe(0);
+  } finally {
+    await registered.handler("detach", ctx);
     rmSync(root, { recursive: true, force: true });
   }
 });

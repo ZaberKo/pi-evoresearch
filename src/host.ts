@@ -19,7 +19,9 @@ import {
   releaseResearchAttachment,
   type Connection,
 } from "./client.js";
-import type { TaskLimits } from "./protocol/index.js";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { resolveConfig } from "./config/index.js";
+import type { DashboardConfig, TaskLimits } from "./protocol/index.js";
 import { parseTask, researchTask } from "./task/index.js";
 import { openDashboard, closeDashboards } from "./server/dashboard.js";
 import runtimeBridge, {
@@ -150,7 +152,10 @@ export function parseArguments(
 // Preserve the selected research across Pi extension reloads in this process.
 const selectionKey = Symbol.for("pi-evoresearch:selected-research");
 const selectionRoot = globalThis as typeof globalThis & {
-  [selectionKey]?: { connection: Connection | null };
+  [selectionKey]?: {
+    connection: Connection | null;
+    dashboardConfig?: DashboardConfig;
+  };
 };
 const selection = (selectionRoot[selectionKey] ??= { connection: null });
 
@@ -172,7 +177,12 @@ export default function evoresearch(pi: ExtensionAPI) {
       sameResearch &&
       previous?.address === value.address &&
       previous.token === value.token;
+    let dashboardConfig = selection.dashboardConfig;
     try {
+      if (!sameResearch || !dashboardConfig)
+        dashboardConfig = (
+          await resolveConfig(researchTask(value.research).repo, getAgentDir())
+        ).effective.dashboard;
       if (!sameConnection) await closeDashboards();
       if (previous && previous.token !== value.token) {
         if (previous.readOnly && (!sameResearch || !value.readOnly))
@@ -194,6 +204,7 @@ export default function evoresearch(pi: ExtensionAPI) {
     }
     connection = value;
     selection.connection = value;
+    selection.dashboardConfig = dashboardConfig;
   };
   const openPanel = async (ctx: ExtensionCommandContext) => {
     if (!connection) throw new Error("No research selected.");
@@ -208,6 +219,7 @@ export default function evoresearch(pi: ExtensionAPI) {
             done();
           },
           keys,
+          selection.dashboardConfig,
         )),
       {
         overlay: true,
@@ -225,6 +237,7 @@ export default function evoresearch(pi: ExtensionAPI) {
       const previous = connection;
       connection = null;
       selection.connection = null;
+      selection.dashboardConfig = undefined;
       await closeDashboards();
       await closeHistoryViewers();
       if (previous) {
@@ -360,6 +373,7 @@ export default function evoresearch(pi: ExtensionAPI) {
           }
           connection = null;
           selection.connection = null;
+          selection.dashboardConfig = undefined;
           ctx.ui.notify(
             previous
               ? "Detached from research: " + previous.research.research_id
@@ -432,7 +446,9 @@ export default function evoresearch(pi: ExtensionAPI) {
         }
         if (action === "dashboard") {
           const url = dashboardUrl(
-            await openDashboard(statePath(), connection),
+            await openDashboard(statePath(), connection, {
+              dashboardConfig: selection.dashboardConfig!,
+            }),
           );
           const opener =
             process.platform === "darwin"

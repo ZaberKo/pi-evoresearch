@@ -10,27 +10,31 @@
 // becomes $PI_CODING_AGENT_DIR/evoresearch/config.jsonc (or config.json).
 //
 // Merge is built-in defaults → global → project. Unknown fields are errors.
-// Credentials stay in Pi (auth.json, models.json, env, discovered providers);
-// this file never holds secrets.
+// Model credentials stay in Pi (auth.json, models.json, env, discovered providers).
+// Optional Dashboard login credentials stay in this file and are not saved to SQLite.
 //
 // Worker counts, research stop conditions and evaluation timeouts belong in
 // research.md frontmatter (max_concurrent_workers, max_proposals, max_walltime,
 // max_parallel_evaluations, evaluation_timeout_seconds), not here.
 //
-// A research keeps the configuration read when it is created. File edits apply
-// to the next new research. TUI and Dashboard Settings show the applied
-// values and their sources.
+// Roles and LLM settings are captured when research starts. Dashboard settings
+// are read when Pi attaches; detach and attach again to apply changes.
 //
 {
-  // Dashboard bind address and port. Use port 0 to select an available port.
-  "dashboard_ip": "127.0.0.1",
-  "dashboard_port": 40233,
-  // Optional certificate and private key for HTTPS. By default, the
-  // dashboard uses an ephemeral self-signed certificate.
-  // "dashboard_tls": {
-  //   "cert_path": "/absolute/path/to/dashboard.crt",
-  //   "key_path": "/absolute/path/to/dashboard.key"
-  // },
+  "dashboard": {
+    // Listening IP or hostname, e.g. "research.example.com" (must resolve to this machine).
+    // Do not include https://, a port or a path. Use 0.0.0.0 / :: for all interfaces.
+    "host": "127.0.0.1",
+    // Use 0 to select an available port.
+    "port": 40233,
+    // HTTPS is always enabled. Omit tls to inherit; null uses an ephemeral self-signed certificate.
+    // "tls": {
+    //   "cert_path": "/absolute/path/to/dashboard.crt",
+    //   "key_path": "/absolute/path/to/dashboard.key"
+    // },
+    // Optional extra browser login; omit to inherit, null disables it. The URL token remains required.
+    // "basic_auth": { "username": "research", "password": "replace-me" }
+  },
   "llm": {
     // Per-Research cap on in-flight model requests (streaming only). Long shell,
     // waiting for review and idle helpers do not occupy a slot. Default 4.

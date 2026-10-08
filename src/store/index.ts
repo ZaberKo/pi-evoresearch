@@ -1,3 +1,4 @@
+import { researchConfig } from "../config/index.js";
 import { changesBetween } from "./changes.js";
 import { SessionReferenceHistory } from "./history.js";
 import { readRuntimeStatus, readSnapshot } from "./snapshot.js";
@@ -160,6 +161,7 @@ export class Store {
   }
 
   createResearch(research: Research, initialize?: () => void): void {
+    research.config = researchConfig(research.config);
     this.immediate(() => {
       initialize?.();
       research.state_version = 1;

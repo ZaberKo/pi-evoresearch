@@ -9,7 +9,10 @@ import { activeAgents, type AgentNode } from "./agents.js";
 import { agentsView } from "./agents-view.js";
 import type { Hint } from "./chrome.js";
 import type { AgentRole } from "./conversation-pane.js";
-import { settingsView } from "./settings-view.js";
+import {
+  settingsView,
+  type DashboardDisplaySettings,
+} from "./settings-view.js";
 import { PanelViewport } from "./viewport.js";
 
 /** The live delegation tree; opening a node shows its conversation. */
@@ -57,7 +60,10 @@ export class AgentsPage {
   }
 
   /** `y` is relative to the page body. */
-  handleMouse(event: TuiMouseEvent, y: number): TuiMouseEventResult | undefined {
+  handleMouse(
+    event: TuiMouseEvent,
+    y: number,
+  ): TuiMouseEventResult | undefined {
     if (event.type === "wheel") {
       this.move(event.wheelDelta ?? 0);
       return { handled: true };
@@ -103,13 +109,21 @@ export class SettingsPage {
       theme: Theme;
       data: () => Snapshot | null;
       repaint: () => void;
+      dashboard?: DashboardDisplaySettings;
     },
   ) {
     this.viewport = new PanelViewport(
       {
         render: (width) => {
           const data = this.deps.data();
-          return data ? settingsView(data.research, this.deps.theme, width) : [];
+          return data
+            ? settingsView(
+                data.research,
+                this.deps.theme,
+                width,
+                this.deps.dashboard,
+              )
+            : [];
         },
         invalidate() {},
       },

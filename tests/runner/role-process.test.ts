@@ -208,13 +208,11 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
   const { git } = await import("../../src/git.js");
   const { Supervisor } = await import("../../src/supervisor/main.js");
   const { mergeConfig } = await import("../../src/config/index.js");
-  const { researchFixtureDocuments } = await import(
-    "../../src/dev/fixture-spec.js"
-  );
+  const { researchFixtureDocuments } =
+    await import("../../src/dev/fixture-spec.js");
   const { baselineFixture } = await import("../support/baseline.js");
-  const { subagentsPackagePath } = await import(
-    "../support/research-session.js"
-  );
+  const { subagentsPackagePath } =
+    await import("../support/research-session.js");
   const root = await mkdtemp(join(tmpdir(), "evo-headless-researcher-"));
   const agentDir = join(root, "agent");
   const directory = join(root, ".evoresearch", "researcher-process");
@@ -273,7 +271,7 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
     }),
     baseline: baselineFixture(root),
     config: mergeConfig({
-      dashboard_port: 0,
+      dashboard: { port: 0 },
       roles: { researcher: { model: "fixture/test", thinkingLevel: "off" } },
     }),
     status: "running",
@@ -397,19 +395,15 @@ it.each([
     const { spawn } = await import("node:child_process");
     const { git } = await import("../../src/git.js");
     const { mergeConfig } = await import("../../src/config/index.js");
-    const { researchFixtureDocuments } = await import(
-      "../../src/dev/fixture-spec.js"
-    );
+    const { researchFixtureDocuments } =
+      await import("../../src/dev/fixture-spec.js");
     const { baselineFixture } = await import("../support/baseline.js");
-    const { projectClaim, projectIdentity } = await import(
-      "../../src/supervisor/project.js"
-    );
-    const { waitForRoleProcesses } = await import(
-      "../../src/supervisor/processes.js"
-    );
-    const { supervisorRunKey } = await import(
-      "../../src/supervisor/run-record.js"
-    );
+    const { projectClaim, projectIdentity } =
+      await import("../../src/supervisor/project.js");
+    const { waitForRoleProcesses } =
+      await import("../../src/supervisor/processes.js");
+    const { supervisorRunKey } =
+      await import("../../src/supervisor/run-record.js");
     const root = await mkdtemp(join(tmpdir(), "evo-orphan-role-"));
     await git(root, ["init", "--quiet"]);
     const store = new Store(join(root, "state.sqlite"));
@@ -430,7 +424,7 @@ it.each([
           limits,
         }),
         baseline: baselineFixture(root),
-        config: mergeConfig({ dashboard_port: 0 }),
+        config: mergeConfig({ dashboard: { port: 0 } }),
         status: "running",
         pause_reason: null,
         created_at: Date.now(),

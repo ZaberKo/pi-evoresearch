@@ -1,14 +1,21 @@
 // Project configuration: <repo>/.pi/evoresearch/config.jsonc.
-// Changes apply to new research. Worker limits and evaluation budgets go in research.md.
+// Roles/LLM changes apply to new research; Dashboard changes apply on the next attach.
+// Worker limits and evaluation budgets go in research.md.
 {
-  // Dashboard bind address and port. Use port 0 to select an available port.
-  "dashboard_ip": "127.0.0.1",
-  "dashboard_port": 40233,
-  // Optional HTTPS certificate; defaults to an ephemeral self-signed certificate.
-  // "dashboard_tls": {
-  //   "cert_path": "/absolute/path/to/dashboard.crt",
-  //   "key_path": "/absolute/path/to/dashboard.key"
-  // },
+  "dashboard": {
+    // Listening IP or hostname, e.g. "research.example.com" (must resolve to this machine).
+    // Do not include https://, a port or a path. Use 0.0.0.0 / :: for all interfaces.
+    "host": "127.0.0.1",
+    // Use 0 to select an available port.
+    "port": 40233,
+    // HTTPS is always enabled. Omit tls to inherit; null uses an ephemeral self-signed certificate.
+    // "tls": {
+    //   "cert_path": "/absolute/path/to/dashboard.crt",
+    //   "key_path": "/absolute/path/to/dashboard.key"
+    // },
+    // Optional extra browser login; omit to inherit, null disables it. The URL token remains required.
+    // "basic_auth": { "username": "research", "password": "replace-me" }
+  },
   "llm": {
     // Maximum concurrent model requests per research.
     "max_concurrent_requests": 4,

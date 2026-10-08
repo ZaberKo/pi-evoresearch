@@ -69,6 +69,33 @@ describe("Research panel layout", () => {
     expect(rendered).toContain('"inheritance_summary_tokens": 12000');
     expect(rendered).not.toContain('"thinking":');
     expect(rendered).not.toContain("Context settings");
+    panel.handleInput("\x1b[6~");
+    expect(stripTerminalSequences(panel.render(120).join("\n"))).toContain(
+      "Dashboard · current attachment",
+    );
+  });
+
+  it("shows the attachment Dashboard settings without exposing login credentials", async () => {
+    const { panel } = panelFixture({
+      activateInput: false,
+      dashboardConfig: {
+        host: "research.example.com",
+        port: 41000,
+        tls: null,
+        basic_auth: { username: "hidden-user", password: "hidden-password" },
+      },
+    });
+    await panel.refresh();
+    panel.handleInput("\x1b");
+    panel.handleInput("3");
+    panel.render(120);
+    panel.handleInput("\x1b[6~");
+    const rendered = stripTerminalSequences(panel.render(120).join("\n"));
+    expect(rendered).toContain("research.example.com");
+    expect(rendered).toContain('"port": 41000');
+    expect(rendered).toContain('"basic_auth": true');
+    expect(rendered).not.toContain("hidden-user");
+    expect(rendered).not.toContain("hidden-password");
   });
 
   it("uses foreground selection for headers and Agents while preserving Population and Settings surfaces", async () => {

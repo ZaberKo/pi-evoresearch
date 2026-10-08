@@ -169,9 +169,9 @@ TUI 和 Dashboard 将 Pi 的 `nestedCalls` 记录展示在父工具下面；TUI 
 
 历史读取失败的提示在后续成功读取或返回 Live 时清除。Population 的五个选项卡始终存在；Metrics、Result 尚无提交结果时显示空状态，Report 尚未提交时也显示空状态。已有 Result 时显示运行耗时汇总与结果 JSON；Assignment 直接使用所选事件快照中的冻结任务，不额外请求文件。回放前后不自动切换选项卡。对话同样保留用户选择的 Full History／Context，只清除已不属于当前回放位置或模式的局部分页。命令已被服务端接受、仅后续画面刷新失败时，仍清空已发送草稿，并明确提示刷新失败，避免误导用户重复提交。
 
-Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型。修改磁盘上的框架配置或宿主 Pi 的 `/model` 不会更新这些值，没有运行中 reload；任务预算仍可按 `resume` 读取 `research.md` 的规则单独调整。
+Settings 的角色配置、LLM 设置、来源文件 hash 和 Pi 默认模型来自启动快照。TUI 的 Dashboard 配置来自本次 attach 时读取并合并后的当前文件；网页的 Dashboard 一栏显示同一份配置对应的实际绑定、配置端口、地址、证书模式和 Basic Auth 是否启用，不随历史回放变化。配置文件修改后 detach、attach，再打开 Dashboard 可应用，无须停止研究；已有 attachment 和 server 不重读文件。两种界面都不显示登录凭据。任务预算仍可按 `resume` 读取 `research.md` 的规则单独调整。
 
-模型名称与 thinking 分行显示，角色未覆盖的字段标明继承自启动时的 Pi 默认值。Compaction overrides 按角色展示框架覆盖项，空对象表示继承 Pi 配置，不冒充已经解析的实际预算；Worker 另列首次继承摘要预算。Configuration sources 展示启动时实际读取的配置文件路径，SHA-256 指纹默认折叠，不把当前磁盘配置当作历史配置。Dashboard 分组单独显示当前网页服务的监听 IP、配置端口和实际访问地址；只有端口显式为 `0` 时才标为 Automatic。
+模型名称与 thinking 分行显示，角色未覆盖的字段标明继承自启动时的 Pi 默认值。Compaction overrides 按角色展示框架覆盖项，空对象表示继承 Pi 配置，不冒充已经解析的实际预算；Worker 另列首次继承摘要预算。Configuration sources 展示启动时实际读取的配置文件路径，SHA-256 指纹默认折叠，不把当前磁盘配置当作历史配置。网页的 Dashboard 分组单独显示当前服务的监听 IP、配置端口和实际访问地址；只有端口显式为 `0` 时才标为 Automatic。
 
 ## 网页服务与安全
 
@@ -181,7 +181,7 @@ Settings 展示这项 Research 启动时固定的框架配置和 Pi 默认模型
 
 Result、Settings 的配置对象、结构化指标和非对话文档中的 JSON 代码块共用语法高亮，保留原始文本与数值精度。Agent 对话与上下文中的代码块继续按原样展示，不启用这层高亮。
 
-服务默认使用 `https://127.0.0.1:40233`，可通过 `dashboard_ip`、`dashboard_port` 设置；默认自动生成自签名证书，也可通过 `dashboard_tls` 指定证书。检查 Host 和浏览器 Origin，监听所有网卡时也只接受本机 IP 对应的 Host。认证 token 位于打开链接的 URL fragment，前端将它保存在当前标签页的 sessionStorage，清除 fragment，并通过请求头访问 API；不使用 cookie。token 只在当前 Dashboard 服务运行期间有效，stop、detach、切换 attachment 或退出 Pi 后，旧链接不能认证新服务。控制操作检查权限和研究身份，API 不提供任意文件路径读取，Worker 凭证不会随网页状态发送。完整链接是访问凭据，不要公开分享。
+服务默认使用 `https://127.0.0.1:40233`，可通过 `dashboard.host`、`dashboard.port` 设置；默认自动生成自签名证书，也可通过 `dashboard.tls` 指定证书。检查 Host 和浏览器 Origin，接受配置主机名及实际监听地址对应的 Host，监听所有网卡时也接受本机网卡 IP。认证 token 位于打开链接的 URL fragment，前端将它保存在当前标签页的 sessionStorage，清除 fragment，并通过请求头访问 API；不使用 cookie。可选 `dashboard.basic_auth` 增加原生浏览器登录，API 仍校验 token，token 始终使用独立请求头，凭据不会返回给界面。token 只在当前 Dashboard 服务运行期间有效，stop、detach、切换 attachment 或退出 Pi 后，旧链接不能认证新服务。控制操作检查权限和研究身份，API 不提供任意文件路径读取，Worker 凭证不会随网页状态发送。完整链接是访问凭据，不要公开分享。
 
 这面向可信本机使用，不是多用户远程部署方案；同一系统用户本就可以读取本机状态与文件。正常 dashboard 与开发 Vite 的来源处理不同，开发连接方式见[开发指南](DEVELOPMENT.md)。
 

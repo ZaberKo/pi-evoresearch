@@ -462,8 +462,17 @@ export async function command(
   return value;
 }
 export function dashboardUrl(connection: Connection) {
-  localAddress(connection.address, "https:");
-  return connection.address + "/#token=" + encodeURIComponent(connection.token);
+  const url = new URL(connection.address);
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  )
+    fail("Dashboard address must be an HTTPS origin");
+  return url.origin + "/#token=" + encodeURIComponent(connection.token);
 }
 export async function resumeResearch(connection: Connection, path?: string) {
   const task = path ? await parseTask(resolve(path)) : undefined;

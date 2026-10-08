@@ -17,7 +17,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       ...init?.headers,
-      Authorization: "Bearer " + token(),
+      "X-Evoresearch-Token": token(),
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
     },
   });
@@ -54,7 +54,7 @@ export async function streamEvents(
 ): Promise<void> {
   const response = await fetch(path, {
     signal,
-    headers: { Authorization: "Bearer " + token() },
+    headers: { "X-Evoresearch-Token": token() },
   });
   if (!response.ok) throw new ApiFailure(response.statusText, response.status);
   if (!response.body) throw new Error("Event stream has no body");

@@ -40,7 +40,7 @@ function fixture() {
     research_id: researchId,
     state_version: 0,
     config: mergeConfig({ llm: { max_concurrent_requests: 1 } }),
-  } as Research);
+  } as unknown as Research);
   const fake = fauxProvider({
     provider: "faux",
     models: [{ id: "test" }],

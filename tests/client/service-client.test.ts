@@ -76,7 +76,7 @@ function research(
     last_error: null,
     limits,
     baseline: baselineFixture(root, commit),
-    config: mergeConfig({ dashboard_port: 0 }),
+    config: mergeConfig({ dashboard: { port: 0 } }),
     ...researchFixtureDocuments({
       spec: researchSpecFixture({ loss: "min" }, ["observation"]),
       path: join(root, "research.md"),

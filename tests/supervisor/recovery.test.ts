@@ -63,7 +63,7 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     max_parallel_evaluations: null,
     evaluation_timeout_seconds: null,
   };
-  const config = mergeConfig({ dashboard_port: 0 });
+  const config = mergeConfig({ dashboard: { port: 0 } });
   await mkdir(join(root, "worker"));
   let baseCommit = "a".repeat(40);
   if (prepareGit) {

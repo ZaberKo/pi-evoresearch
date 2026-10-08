@@ -64,10 +64,18 @@ export interface RoleConfig {
   /** Worker-only budget for the initial parent-session summary. */
   inheritance_summary_tokens?: number;
 }
+/** Public settings; credentials are never part of a Research or its history. */
+export interface DashboardSettings {
+  host: string;
+  port: number;
+  tls: { cert_path: string; key_path: string } | null;
+}
+/** Attachment-local configuration, retained only in the frontend Pi process. */
+export interface DashboardConfig extends DashboardSettings {
+  basic_auth: { username: string; password: string } | null;
+}
 export interface FrameworkConfig {
-  dashboard_ip: string;
-  dashboard_port: number;
-  dashboard_tls: { cert_path: string; key_path: string } | null;
+  dashboard: DashboardSettings;
   llm: { max_concurrent_requests: number; request_timeout_seconds: number };
   roles: Record<Role, RoleConfig>;
 }
@@ -323,7 +331,7 @@ export const TERMINAL_WORKERS: ReadonlySet<WorkerStatus> = new Set([
   "failed",
   "interrupted",
 ]);
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 export interface SessionDisplay extends SessionContext {
   response_speed: {

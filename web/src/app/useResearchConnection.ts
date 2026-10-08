@@ -17,7 +17,13 @@ export type Meta = {
   research_id: string;
   supervisor_instance_id: string | null;
   protocol_version: number;
-  dashboard: { bind_ip: string; configured_port: number; address: string };
+  dashboard: {
+    bind_host: string;
+    basic_auth: boolean;
+    configured_port: number;
+    address: string;
+    tls: "configured" | "self-signed" | null;
+  };
 };
 
 /**

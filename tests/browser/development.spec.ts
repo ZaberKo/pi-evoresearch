@@ -84,7 +84,7 @@ test("one-command development handles an occupied port, browser authentication a
           page.getByRole("region", { name: "Result summary" }),
         ).toHaveCount(0);
         await expect.poll(() => hmrConnected).toBe(true);
-        const headers = { Authorization: "Bearer " + url.hash.slice(7) };
+        const headers = { "X-Evoresearch-Token": url.hash.slice(7) };
         const snapshot = await (
           await context.request.get(url.origin + "/api/snapshot", { headers })
         ).json();
@@ -99,9 +99,9 @@ test("one-command development handles an occupied port, browser authentication a
                   method: "POST",
                   headers: {
                     "Content-Type": "application/json",
-                    Authorization:
-                      "Bearer " +
-                      sessionStorage.getItem("evoresearch.dashboard-token"),
+                    "X-Evoresearch-Token": sessionStorage.getItem(
+                      "evoresearch.dashboard-token",
+                    )!,
                   },
                   body: JSON.stringify({
                     command: "pause",

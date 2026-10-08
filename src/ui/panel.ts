@@ -15,7 +15,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { snapshot, type Connection } from "../client.js";
 import { isResearchStopped } from "../domain/research.js";
-import type { Snapshot } from "../protocol/index.js";
+import type { DashboardConfig, Snapshot } from "../protocol/index.js";
 import {
   bold,
   hintLines,
@@ -62,6 +62,7 @@ export class ResearchPanel implements Component {
     private readonly connection: Connection,
     private readonly done: () => void,
     private readonly keybindings: KeybindingsManager = getKeybindings() as KeybindingsManager,
+    dashboardConfig?: DashboardConfig,
   ) {
     const repaint = () => this.repaint();
     const data = () => this.data;
@@ -104,7 +105,19 @@ export class ResearchPanel implements Component {
       repaint,
     });
     this.population = new PopulationPage({ theme, data, open, repaint });
-    this.settings = new SettingsPage({ theme, data, repaint });
+    this.settings = new SettingsPage({
+      theme,
+      data,
+      repaint,
+      dashboard: dashboardConfig
+        ? {
+            host: dashboardConfig.host,
+            port: dashboardConfig.port,
+            tls: dashboardConfig.tls,
+            basic_auth: Boolean(dashboardConfig.basic_auth),
+          }
+        : undefined,
+    });
     this.timer = setInterval(() => void this.refresh(), 1000);
     this.timer.unref();
     void this.refresh();

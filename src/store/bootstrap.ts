@@ -4,7 +4,7 @@ import * as tables from "./schema.js";
 import { fail } from "../util.js";
 
 // Covers both SQL structure and JSON/event semantics. No migration is performed.
-const DATA_FORMAT_VERSION = 8;
+const DATA_FORMAT_VERSION = 9;
 
 export const initialSchema = `
 PRAGMA user_version=${DATA_FORMAT_VERSION};

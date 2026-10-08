@@ -201,7 +201,7 @@ export default function(pi){
               },
             },
         llm: { max_concurrent_requests: 1 },
-        dashboard_port: 0,
+        dashboard: { port: 0 },
       }),
     );
     await writeFile(

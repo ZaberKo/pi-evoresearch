@@ -96,7 +96,7 @@ it.each(
     writeFileSync(
       join(project, ".pi", "evoresearch", "config.json"),
       JSON.stringify({
-        dashboard_port: 0,
+        dashboard: { port: 0 },
         roles: {
           researcher: { model: "unavailable/test" },
           worker: { model: "unavailable/test" },

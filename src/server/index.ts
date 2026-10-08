@@ -1,3 +1,4 @@
+import { browserAuthentication } from "./browser-auth.js";
 import { ResearchUsageReader } from "./research-usage.js";
 import { readArtifact } from "./artifacts.js";
 import { serveAsset } from "./assets.js";
@@ -9,7 +10,7 @@ import { networkInterfaces } from "node:os";
 import { isIP } from "node:net";
 import { parseConfig } from "../config/index.js";
 import { isResearchStopped } from "../domain/research.js";
-import { PROTOCOL_VERSION } from "../protocol/index.js";
+import { PROTOCOL_VERSION, type DashboardConfig } from "../protocol/index.js";
 import { parseTaskText } from "../task/index.js";
 import { SessionLogReader } from "./session-log.js";
 import { dashboardTls } from "./tls.js";
@@ -59,8 +60,9 @@ export async function startServer(
   store: Store,
   service: ResearchService,
   options: {
+    dashboardConfig?: DashboardConfig;
     port?: number;
-    ip?: string;
+    host?: string;
     webDirectory?: string;
     devOrigin?: string | string[];
     readOnly?: boolean;
@@ -76,21 +78,30 @@ export async function startServer(
 ) {
   const researchId = service.researchId;
   const instance = service.research().supervisor_instance_id;
-  const config = service.research().config.effective;
-  const bindIp = options.ip ?? config.dashboard_ip;
-  const bindPort = options.port ?? config.dashboard_port;
-  parseConfig({ dashboard_ip: bindIp, dashboard_port: bindPort });
+  const config = structuredClone(
+    options.dashboardConfig ?? {
+      ...service.research().config.effective.dashboard,
+      basic_auth: null,
+    },
+  );
+  const bindHost = options.host ?? config.host;
+  const bindPort = options.port ?? config.port;
+  parseConfig({ dashboard: { ...config, host: bindHost, port: bindPort } });
   if (options.apiProxy && !options.apiProxyToken)
     fail("Dashboard proxy token is required");
   const tlsOptions = options.apiOnly
     ? undefined
-    : await dashboardTls(config.dashboard_tls);
+    : await dashboardTls(config.tls, bindHost);
   const scheme = tlsOptions ? "https" : "http";
+  const browserAuth = browserAuthentication(
+    options.apiOnly ? null : config.basic_auth,
+  );
   const browserToken = options.apiOnly ? undefined : id() + id() + id();
   const viewerToken =
     options.apiOnly && options.readOnly ? id() + id() + id() : undefined;
-  const hostAt = (ip: string, port: number) =>
-    new URL(`${scheme}://${isIP(ip) === 6 ? `[${ip}]` : ip}:${port}`).host;
+  const hostAt = (host: string, port: number) =>
+    new URL(`${scheme}://${isIP(host) === 6 ? `[${host}]` : host}:${port}`)
+      .host;
   const allowedHosts = new Set<string>();
   const queries = new Queries(store, researchId);
   const usageReader = new ResearchUsageReader();
@@ -156,22 +167,37 @@ export async function startServer(
     if (req.method === "OPTIONS") {
       res.writeHead(204, {
         "Access-Control-Allow-Methods": "GET,POST",
-        "Access-Control-Allow-Headers": "Content-Type,Authorization",
+        "Access-Control-Allow-Headers":
+          "Content-Type,Authorization,X-Evoresearch-Token",
       });
       res.end();
       return;
     }
+    if (!options.apiOnly && !browserAuth.requireBasic(req, res)) return;
     if (url.pathname === "/api/meta") {
       json(res, 200, {
         research_id: researchId,
         supervisor_instance_id: instance,
         protocol_version: PROTOCOL_VERSION,
         read_only: readOnly(),
-        dashboard: { bind_ip: bindIp, configured_port: bindPort, address },
+        dashboard: {
+          bind_host: bindHost,
+          configured_port: options.dashboardConfig ? config.port : bindPort,
+          address,
+          basic_auth: !options.apiOnly && browserAuth.enabled,
+          tls: options.apiOnly
+            ? null
+            : config.tls
+              ? "configured"
+              : "self-signed",
+        },
       });
       return;
     }
-    const token = req.headers.authorization?.replace(/^Bearer\s+/, "");
+    const rawToken = options.apiOnly
+      ? req.headers.authorization?.replace(/^Bearer\s+/, "")
+      : req.headers["x-evoresearch-token"];
+    const token = typeof rawToken === "string" ? rawToken : undefined;
     if (url.pathname.startsWith("/api/")) {
       const authorized = options.apiOnly
         ? options.readOnly
@@ -489,22 +515,23 @@ export async function startServer(
   }
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(bindPort, bindIp, () => resolve());
+    server.listen(bindPort, bindHost, () => resolve());
   });
   const bound = server.address();
   if (!bound || typeof bound === "string") throw new Error("No server address");
-  const wildcard = bindIp === "0.0.0.0" || bindIp === "::";
-  const advertisedIp =
-    bindIp === "0.0.0.0" ? "127.0.0.1" : bindIp === "::" ? "::1" : bindIp;
-  allowedHosts.add(hostAt(bindIp, bound.port));
-  allowedHosts.add(hostAt(advertisedIp, bound.port));
+  const wildcard = bindHost === "0.0.0.0" || bindHost === "::";
+  const advertisedHost =
+    bindHost === "0.0.0.0" ? "127.0.0.1" : bindHost === "::" ? "::1" : bindHost;
+  allowedHosts.add(hostAt(bindHost, bound.port));
+  allowedHosts.add(hostAt(advertisedHost, bound.port));
+  allowedHosts.add(hostAt(bound.address, bound.port));
   if (wildcard) {
     for (const records of Object.values(networkInterfaces()))
       for (const iface of records ?? [])
-        if (bindIp === "::" || iface.family === "IPv4")
+        if (bindHost === "::" || iface.family === "IPv4")
           allowedHosts.add(hostAt(iface.address, bound.port));
   }
-  address = scheme + "://" + hostAt(advertisedIp, bound.port);
+  address = scheme + "://" + hostAt(advertisedHost, bound.port);
   let closing: Promise<void> | undefined;
   return {
     address,

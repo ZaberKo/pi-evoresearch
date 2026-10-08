@@ -43,7 +43,7 @@ for (const objectiveCount of [2, 3]) {
       evaluation_timeout_seconds: null,
     };
     const config = mergeConfig({
-      dashboard_port: 0,
+      dashboard: { port: 0 },
       roles: {
         researcher: { compaction: { reserveTokens: 16384 } },
         reviewer: { thinkingLevel: "off" },
@@ -466,6 +466,7 @@ for (const objectiveCount of [2, 3]) {
         "Automatic",
         server.address,
         "Automatic self-signed",
+        "Disabled",
       ]);
       const capturedModel = page.locator(".captured-model");
       await expect(capturedModel.locator("dd")).toHaveText([
@@ -505,7 +506,7 @@ for (const objectiveCount of [2, 3]) {
       );
       await expect(
         page.getByText(
-          "Files used at research start. This research keeps its saved configuration.",
+          "Files and fingerprints captured at research start. Dashboard file changes do not overwrite this snapshot.",
         ),
       ).toBeVisible();
       await page.screenshot({

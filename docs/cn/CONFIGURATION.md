@@ -17,16 +17,17 @@
 
 | 配置字段                                           | 内置默认    | 含义                                                            |
 | -------------------------------------------------- | ----------- | --------------------------------------------------------------- |
-| `dashboard_ip`                                     | `127.0.0.1` | Dashboard 监听 IPv4 / IPv6 地址；`0.0.0.0` / `::` 监听所有网卡  |
-| `dashboard_port`                                   | `40233`     | 监听端口，`0` 表示由系统分配可用端口                            |
-| `dashboard_tls`                                    | `null`      | 可选的 HTTPS 证书与私钥绝对路径；省略时自动生成进程内自签名证书 |
+| `dashboard.host`                                     | `127.0.0.1` | Dashboard 监听 IP 或解析到本机的域名；`0.0.0.0` / `::` 监听所有网卡  |
+| `dashboard.port`                                   | `40233`     | 监听端口，`0` 表示由系统分配可用端口                            |
+| `dashboard.tls`                                    | `null`      | 可选的 HTTPS 证书与私钥绝对路径；省略时自动生成进程内自签名证书 |
+| `dashboard.basic_auth` | `null` | 可选用户名与密码，启用后仍须通过 URL token 验证 |
 | `llm.max_concurrent_requests`                      | `4`         | 每项研究同时进行的模型响应流数量                                |
 | `llm.request_timeout_seconds`                      | `600`       | 每次请求实际开始后的秒数上限，不含排队                          |
 | `roles.<role>.model`、`roles.<role>.thinkingLevel` | 不覆盖      | 分别继承研究启动时捕获的 Pi 模型和 thinking                     |
 | `roles.<role>.compaction`                          | 不覆盖      | 沿用 Pi 原生字段，覆盖该角色的压缩设置                          |
 | `roles.worker.inheritance_summary_tokens`          | `12000`     | 子 Worker 首次继承父会话时的摘要输出预算                        |
 
-项目配置可以提高或降低用户级的并发值。合并后的配置保存在数据库 `config.effective`，来源保存在 `config.sources`。
+项目配置可以提高或降低用户级的并发值。启动时合并后的配置保存在数据库 `config.effective`，来源保存在 `config.sources`；Dashboard 登录凭据不写入数据库。`dashboard` 按字段合并，`tls` 和 `basic_auth` 各自作为完整对象覆盖，`null` 可取消全局设置。
 
 ## 模型和 thinking 在启动时确定
 
@@ -35,7 +36,7 @@
 - `/evoresearch start` 保存当时宿主 Pi 的模型和 thinking。
 - 没有可用默认模型、且有角色未显式指定模型时，启动报错；不可用的显式模型也会报错。
 
-冻结值存入 `config.pi_model_defaults`。整个框架配置也在新建 Research 时保存为固定快照；之后的 `/model`、thinking 切换、pause/resume、refresh 和加载旧进度都不重新读取或修改这份配置。
+冻结值存入 `config.pi_model_defaults`。不含 Dashboard 登录凭据的框架配置与来源文件 hash 也在新建 Research 时保存为固定快照；之后的 `/model`、thinking 切换、pause/resume、refresh 和加载旧进度都不修改这份快照。角色与 LLM 设置继续使用它，Dashboard attachment 配置的读取规则见下文。
 
 研究启动时捕获的模型默认值与角色覆盖只在创建会话时合并，不随宿主后续选择重复同步，也不轮询配置切换模型。角色插件通过 Pi 原生接口改变本会话模型时，仍由原生会话保存模型记录，定制摘要也使用会话当前的模型和 thinking。
 
@@ -105,11 +106,11 @@ LLMScheduler 覆盖三个角色、摘要请求和 pi-subagents 经受管理 Pi p
 
 第三方插件直接使用其他 SDK/HTTP 调模型，不会自动进入该调度器。长 shell 的超时由进程管理负责；正式实验同时受到 `background_bash.timeout` 和任务 `evaluation_timeout_seconds` 限制，取较小值，执行开始后才计时。
 
-## 配置在新建研究时固定
+## 配置快照与生效时机
 
-已连接研究的 TUI 和 Dashboard Settings 页面显示它保存的配置快照。没有运行中重载配置的命令，修改文件也不会影响已有研究。
+新建研究时，数据库保存合并后的有效配置，以及各来源文件的路径、作用域和 hash；不保存 Dashboard 登录凭据、注释和排版。两种 Settings 的角色、LLM 设置和配置来源来自启动快照。TUI 的 Dashboard 一栏显示本次 attach 读取并合并后的配置；网页同时显示当前 server 的实际地址。
 
-所有角色使用同一份研究配置，包括之后启动的 Worker、Reviewer 和 refresh 后的新 Researcher。加载旧进度仍使用旧研究保存的配置。要应用修改后的配置，需要停止当前研究，再 start 并选择新建独立研究。
+所有角色使用同一份研究配置，包括之后启动的 Worker、Reviewer 和 refresh 后的新 Researcher。加载旧进度仍使用旧研究保存的配置。要应用修改后的角色或 LLM 配置，需要停止当前研究，再 start 并选择新建独立研究。`dashboard` 配置不受这条规则限制。
 
 框架配置与任务 YAML 中的预算限制分开。`resume` 读取 `research.md`，限制有变化时更新任务限制，但不重新读取框架配置；`pause` 也不会重新加载配置。
 
@@ -119,14 +120,16 @@ LLMScheduler 覆盖三个角色、摘要请求和 pi-subagents 经受管理 Pi p
 
 ## Dashboard 地址
 
-`dashboard_ip`、`dashboard_port` 和 `dashboard_tls` 都可以省略，默认使用 `https://127.0.0.1:40233`。Dashboard 始终使用 HTTPS；默认自签名证书仅在当前 Pi 进程内保存，浏览器首次访问会显示证书警告。跳过警告能加密流量，但不能防止主动冒充服务器；局域网访问应配置受浏览器信任的证书。
+`dashboard` 可以省略或设为 `{}`，默认使用 `https://127.0.0.1:40233`。Dashboard 始终使用 HTTPS；默认自签名证书仅在当前 Pi 进程内保存，浏览器首次访问会显示证书警告。跳过警告能加密流量，但不能防止主动冒充服务器；局域网访问应配置受浏览器信任的证书。
 
 例如 `.pi/evoresearch/config.json`：
 
 ```json
 {
-  "dashboard_ip": "127.0.0.1",
-  "dashboard_port": 40233
+  "dashboard": {
+    "host": "127.0.0.1",
+    "port": 40233
+  }
 }
 ```
 
@@ -134,16 +137,32 @@ LLMScheduler 覆盖三个角色、摘要请求和 pi-subagents 经受管理 Pi p
 
 ```json
 {
-  "dashboard_tls": {
-    "cert_path": "/absolute/path/to/dashboard.crt",
-    "key_path": "/absolute/path/to/dashboard.key"
+  "dashboard": {
+    "tls": {
+      "cert_path": "/absolute/path/to/dashboard.crt",
+      "key_path": "/absolute/path/to/dashboard.key"
+    }
   }
 }
 ```
 
-证书需覆盖浏览器实际访问的主机名或 IP；私钥文件只应由运行 Pi 的用户读取。设置 `dashboard_tls: null` 可在项目级覆盖全局证书，重新使用自动生成的自签名证书。
+证书需覆盖浏览器实际访问的主机名或 IP；私钥文件只应由运行 Pi 的用户读取。设置 `dashboard.tls: null` 可在项目级覆盖全局证书，重新使用自动生成的自签名证书。
 
-配置随研究创建时保存，运行中不重载。`/evoresearch dashboard` 才由当前 Pi 启动网页服务并使用配置端口；若端口已占用，改用系统分配端口，不关闭另一 Pi 或无关进程的服务。Supervisor 的内部控制 API 始终使用随机回环端口，不占用 Dashboard 配置端口。
+Pi 在 start 自动连接或 attach 时读取全局与目标项目的配置文件，按默认值 → 全局 → 项目合并，保存本次 attachment 的 `dashboard` 设置。TUI 和之后创建的 Dashboard server 共用它，不覆盖数据库启动快照。重复执行 `dashboard` 复用同一个 server 和 URL，不重读文件、不多开服务。修改后 detach，再 attach 并打开 dashboard 即可应用；Pi 的 `/reload` 保留 attachment 与 server，不应用文件变化，无须停止后台研究。stop 后转为只读连接时也保留本次设置。若配置端口已占用，改用系统分配端口。Supervisor 内部 API 始终使用随机回环端口。
+
+`host` 填裸 IP 或主机名，例如 `"research.example.com"`，不带 `https://`、端口或路径。域名必须解析到本机可监听的地址；它不会替你创建 DNS 记录、申请证书或配置反向代理。默认自签名证书包含配置的域名；自备证书也应覆盖该域名。
+
+可选的额外浏览器登录：
+
+```json
+{
+  "dashboard": {
+    "basic_auth": { "username": "research", "password": "your-password" }
+  }
+}
+```
+
+省略或设为 `null` 时关闭。启用后，浏览器通过原生登录框提供用户名与密码，API 仍要求链接中的 token；两者缺一不可。网页 token 始终由 `X-Evoresearch-Token` 请求头发送，Basic Auth 使用浏览器原生的 `Authorization` 请求头，Supervisor 内部认证不变。凭据只保留在配置文件和当前 Pi 的内存中，不复制到 SQLite、历史 events 或页面数据；Settings 仅显示是否启用。配置文件应只允许受信任的本机用户读取。
 
 运行中和已停止研究都使用相同的网页服务生命周期：stop、detach、切换 attachment 或退出 Pi 会关闭服务；stop 后可再次执行 `dashboard` 打开只读网页。应使用命令返回的实际链接。监听所有网卡时，本机链接仍使用回环地址；从其他设备访问时改为该主机的局域网 IP，并保留原始认证 fragment。Host、Origin 和 token 校验仍然生效。
 

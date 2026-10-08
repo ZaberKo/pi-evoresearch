@@ -92,9 +92,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
   },
   "config": {
     "effective": {
-      "dashboard_ip": "127.0.0.1",
-      "dashboard_port": 40233,
-      "dashboard_tls": null,
+      "dashboard": { "host": "127.0.0.1", "port": 40233, "tls": null },
       "llm": { "max_concurrent_requests": 4, "request_timeout_seconds": 600 },
       "roles": {
         "researcher": {},
@@ -223,7 +221,7 @@ Research 的 source 为 researcher/supervisor；Worker 为 worker/reviewer/super
 
 这是读出的事件形状示例。SQLite 的 research_id、seq、type、created_at 各保存在对应列；JSON 列 effects 只保存上述 effects 对象，不再重复保存事件外壳。`Store.events()` 读取列和 effects，直接返回完整事件；历史回放读取 seq 和 effects。删除对象字段使用 `{"operation":"remove","path":[...]}`；path 是字符串数组，字段名中的点号或引号不会被当作分隔符。
 
-`state_version=12` 表示这项 Research 的第 12 个业务状态版本，可能由 Worker、运行、消息确认或任务预算变化引起，不是 Researcher 的第 12 轮对话。框架配置在新建研究时固定。`researcher_refresh_count` 只统计成功的主动 refresh，不包含加载旧研究、失败重试或退出修复。内部模型排队、进程清理回执等纯运行协调写入不产生研究事件；相关角色状态或错误的变化仍记录在实体历史中。
+`state_version=12` 表示这项 Research 的第 12 个业务状态版本，可能由 Worker、运行、消息确认或任务预算变化引起，不是 Researcher 的第 12 轮对话。不含 Dashboard 登录凭据的框架配置及来源文件 hash 在新建研究时保存为固定快照；当前 Pi 在 attach 时读取 `dashboard` 配置，供 TUI 和网页服务使用，不覆盖快照，也不产生研究历史事件。`researcher_refresh_count` 只统计成功的主动 refresh，不包含加载旧研究、失败重试或退出修复。内部模型排队、进程清理回执等纯运行协调写入不产生研究事件；相关角色状态或错误的变化仍记录在实体历史中。
 
 当前表的顶层 JSON 更新和 events 的递归增量是两种粒度。SQLite 仍保存文本 JSON，这不保证磁盘只写变化字段的字节。单个事件目前每种实体最多记录一个身份；批量业务可用多个事件表达。
 

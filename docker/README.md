@@ -45,12 +45,11 @@ Dockerfile 已声明 `VOLUME /home/pi/.pi`，Docker 自动创建匿名卷，并�
 
 ## Dashboard 和 GPU
 
-上面的运行命令已映射 dashboard 端口。Dashboard 默认监听容器内 `127.0.0.1:40233`；需要从宿主机访问时，在启动新研究前将项目 `.pi/evoresearch/config.jsonc` 配置为：
+上面的运行命令已映射 dashboard 端口。Dashboard 默认监听容器内 `127.0.0.1:40233`；需要从宿主机访问时，在 attach 前将项目 `.pi/evoresearch/config.jsonc` 配置为：
 
 ```jsonc
 {
-  "dashboard_ip": "0.0.0.0",
-  "dashboard_port": 40233
+  "dashboard": { "host": "0.0.0.0", "port": 40233 }
 }
 ```
 

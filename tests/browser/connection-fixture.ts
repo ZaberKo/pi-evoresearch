@@ -46,7 +46,7 @@ export async function connectionFixture() {
         auxiliary: [],
         limits,
       }),
-      config: mergeConfig({ dashboard_port: 0 }),
+      config: mergeConfig({ dashboard: { port: 0 } }),
       status: "running",
       pause_reason: null,
       created_at: Date.now(),

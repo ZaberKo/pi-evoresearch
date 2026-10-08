@@ -70,8 +70,7 @@ Each run must use exactly one idle GPU from this set. Wait for a GPU to become a
 
 ```jsonc
 {
-  "dashboard_ip": "0.0.0.0",
-  "dashboard_port": 40233,
+  "dashboard": { "host": "0.0.0.0", "port": 40233 },
   "llm": { "max_concurrent_requests": 2 },
   "roles": {
     "researcher": {
@@ -131,7 +130,7 @@ Each run must use exactly one idle GPU from this set. Wait for a GPU to become a
 | `/evoresearch resume` | 恢复派发，或请求重建失败的 Researcher |
 | `/evoresearch stop` | 停止角色和托管实验，保存记录，Pi 保持运行 |
 
-Docker 中将 `dashboard` 给出的完整 HTTPS 链接复制到宿主机浏览器。默认自签名证书会显示浏览器警告；可在全局配置中用 `dashboard_tls` 指定受信任的证书和私钥。
+Docker 中将 `dashboard` 给出的完整 HTTPS 链接复制到宿主机浏览器。默认自签名证书会显示浏览器警告；可在全局配置中用 `dashboard.tls` 指定受信任的证书和私钥。
 
 TUI 中选中 Researcher，按 Enter 查看对话，再按 Enter 开启输入；Esc 返回。也可通过 Dashboard 发消息。在 Researcher 输入框使用 `/compact` 可附加摘要要求。
 

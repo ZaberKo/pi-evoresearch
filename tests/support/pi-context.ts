@@ -21,9 +21,8 @@ export function useContextDirectories(prefix = "evoresearch-context-") {
 }
 
 export const contextConfig: FrameworkConfig = {
-  dashboard_ip: "127.0.0.1",
-  dashboard_port: 0,
-  dashboard_tls: null,
+  dashboard: { host: "127.0.0.1", port: 0, tls: null },
+
   llm: { max_concurrent_requests: 2, request_timeout_seconds: 30 },
   roles: {
     researcher: {

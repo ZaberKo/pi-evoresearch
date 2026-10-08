@@ -1,3 +1,4 @@
+import type { DashboardConfig } from "../protocol/index.js";
 import { resolve } from "node:path";
 import type { Connection } from "../client.js";
 import { isResearchStopped } from "../domain/research.js";
@@ -20,7 +21,7 @@ const dashboards = (root[key] ??= new Map());
 export async function openDashboard(
   dbPath: string,
   connection: Connection,
-  options: { webDirectory?: string } = {},
+  options: { dashboardConfig: DashboardConfig; webDirectory?: string },
 ): Promise<Connection> {
   const identity = resolve(dbPath) + ":" + connection.research.research_id;
   let opening = dashboards.get(identity);
@@ -45,6 +46,7 @@ export async function openDashboard(
             "This attachment is no longer active. Run /evoresearch attach again before opening the dashboard.",
           );
         const serverOptions = {
+          dashboardConfig: options.dashboardConfig,
           webDirectory: options.webDirectory,
           readOnly: connection.readOnly,
           apiProxy: connection.readOnly ? undefined : connection.address,
@@ -90,7 +92,7 @@ export async function openDashboard(
           connection: {
             ...connection,
             address: server.address,
-            token: server.browserToken!,
+            token: server.browserToken ?? "",
           },
           close,
         };

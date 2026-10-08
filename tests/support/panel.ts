@@ -14,6 +14,7 @@ import * as client from "../../src/client.js";
 import { mergeConfig } from "../../src/config/index.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import type {
+  DashboardConfig,
   Research,
   Snapshot,
   TaskLimits,
@@ -25,6 +26,7 @@ import { baselineFixture } from "./baseline.js";
 /** Real Pi screens/editors with only the remote API mocked by each test suite. */
 export function panelFixture(
   options: {
+    dashboardConfig?: DashboardConfig;
     bindings?: ConstructorParameters<typeof KeybindingsManager>[0];
     fullscreen?: boolean;
     readOnly?: boolean;
@@ -149,7 +151,14 @@ export function panelFixture(
     token: "test",
     readOnly,
   };
-  panel = new ResearchPanel(tui, theme, connection, vi.fn(), keys);
+  panel = new ResearchPanel(
+    tui,
+    theme,
+    connection,
+    vi.fn(),
+    keys,
+    options.dashboardConfig ?? mergeConfig().effective.dashboard,
+  );
   panel.handleInput("\r"); // Open the Researcher from the Agents tree.
   if (activateInput && !readOnly) panel.handleInput("\x0e");
   return {

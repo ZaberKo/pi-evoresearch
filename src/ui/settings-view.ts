@@ -1,12 +1,17 @@
 import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { Markdown } from "@earendil-works/pi-tui";
-import type { Research } from "../protocol/index.js";
+import type { DashboardSettings, Research } from "../protocol/index.js";
 import { surface } from "./style.js";
+
+export type DashboardDisplaySettings = DashboardSettings & {
+  basic_auth: boolean;
+};
 
 export function settingsView(
   research: Research,
   theme: Theme,
   width: number,
+  dashboard?: DashboardDisplaySettings,
 ): string[] {
   const sections: [string, unknown][] = [
     ["Task limits · current", research.limits],
@@ -16,21 +21,20 @@ export function settingsView(
     ],
     ["Role overrides", research.config.effective.roles],
     ["Model request concurrency", research.config.effective.llm],
-    [
-      "Dashboard",
-      {
-        dashboard_ip: research.config.effective.dashboard_ip,
-        dashboard_port: research.config.effective.dashboard_port,
-        dashboard_tls: research.config.effective.dashboard_tls,
-      },
-    ],
-    ["Configuration sources", research.config.sources],
+    ["Dashboard · current attachment", dashboard ?? "Unavailable"],
+    ["Configuration sources · captured at start", research.config.sources],
   ];
   return [
     theme.fg(
       "muted",
-      "Read only · framework settings are fixed when the research starts.",
+      "Read only · roles and LLM settings were captured at start.",
     ),
+    ...new Markdown(
+      "Dashboard settings were read when this Pi attached. Detach and attach again to apply file changes.",
+      0,
+      0,
+      getMarkdownTheme(),
+    ).render(width),
     "",
     ...sections.flatMap(([title, value]) => [
       surface(theme, theme.fg("accent", "◇ " + title), width),

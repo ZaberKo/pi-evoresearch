@@ -208,7 +208,7 @@ it.each(["stop", "kill", "agent"] as const)(
     );
     f.store.mutate(f.s.research_id, "prepare_process_test", (m) => {
       m.research.config = mergeConfig({
-        dashboard_port: 0,
+        dashboard: { port: 0 },
         roles: { researcher: { model: "fixture/test", thinkingLevel: "off" } },
       });
       f.store.saveWorker(m, { ...f.w, status: "interrupted" });
