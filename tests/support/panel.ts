@@ -71,6 +71,7 @@ export function panelFixture(
     clearScreen() {},
     setTitle() {},
     setProgress() {},
+    setProgramStatus() {},
   } as Terminal);
   const limits: TaskLimits = {
     max_concurrent_workers: null,

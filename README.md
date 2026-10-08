@@ -8,7 +8,7 @@ Describe the goal, research method, modification scope and evaluation procedure 
 
 ## Install
 
-Requirements: Node.js **22.19+**, pnpm, Git, and Pi with a working model. Research starts inside the Pi TUI with `/evoresearch start`; the extension uses the host Pi SDK (tested with **1.0.0**) and reuses your enabled [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) Pi plugin (tested with **0.75.0**). It does not bundle or patch that plugin.
+Requirements: Node.js **22.19+**, pnpm, Git, and Pi with a working model. Research starts inside the Pi TUI with `/evoresearch start`; the extension uses the host Pi SDK (tested with **1.1.0**) and reuses your enabled [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) Pi plugin (tested with **0.76.1**). It does not bundle or patch that plugin.
 
 Only the current Pi/plugin versions are supported; no compatibility layer is maintained for older releases.
 
@@ -133,7 +133,7 @@ Coordination records live in `~/.pi/agent/evoresearch/state.sqlite`; conversatio
 
 ## Develop and update
 
-Local installation references this checkout, so source updates do not require another `pi install`.
+Local installation references this checkout, so source updates do not require another `pi install`. Restart Pi after upgrading Pi itself or pi-subagents; `/reload` cannot replace modules already loaded by the running process.
 
 Update runtime code in this order:
 

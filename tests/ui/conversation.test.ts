@@ -32,6 +32,7 @@ function tui() {
     clearScreen() {},
     setTitle() {},
     setProgress() {},
+    setProgramStatus() {},
   } as Terminal);
 }
 function render(view: ConversationView) {

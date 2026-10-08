@@ -57,6 +57,7 @@ function terminal(): Terminal {
     clearScreen() {},
     setTitle() {},
     setProgress() {},
+    setProgramStatus() {},
   };
 }
 const fixture = {
