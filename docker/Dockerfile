@@ -62,11 +62,8 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 
 RUN git lfs install --skip-repo
 
-# Pi's extension loader needs a hoisted layout for pi-web-access imports.
-RUN pnpm add --global @earendil-works/pi-coding-agent \
-    && mkdir -p ~/.pi/agent/npm \
-    && printf '%s\n' 'nodeLinker: hoisted' 'autoInstallPeers: false' 'strictDepBuilds: false' > ~/.pi/agent/npm/pnpm-workspace.yaml \
-    && printf '%s\n' '{"npmCommand":["pnpm"]}' > ~/.pi/agent/settings.json \
+# Install the latest Pi even when it was published within the last 24 hours.
+RUN pnpm --config.minimumReleaseAge=0 add -g --ignore-scripts @earendil-works/pi-coding-agent@latest \
     && pi install npm:pi-subagents \
     && pi install npm:pi-web-access \
     && pi install npm:pi-powerline-footer
