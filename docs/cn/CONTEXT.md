@@ -25,7 +25,8 @@
 | 首次 Researcher                        | 无                                                                          | 任务 Markdown/spec 与 baseline 结果目录、仓库根、Research 目录            | 无 Worker 表、无任务全文   |
 | 从 baseline 创建的 Worker              | 无父会话                                                                    | 工作区内 Markdown/spec 路径、assignment 全文、身份、父提交和工作/记录目录 | 无全研究状态               |
 | 从已完成 Worker 创建的子 Worker        | 父 Worker 当前保留上下文的摘要；不保留父对话尾部                            | 与 baseline Worker 相同                                                   | 无全研究状态               |
-| Reviewer                               | 独立会话；派发时 Researcher 的摘要 + 近期对话文字摘录，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息；通过工具按需读取 diff 和文件     | 不附研究状态总表或 inbox   |
+| 新建 Reviewer                          | 独立会话；派发时 Researcher 的摘要 + 近期对话文字摘录，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息；通过工具按需读取 diff 和文件     | 不附研究状态总表或 inbox   |
+| 复用 Reviewer                          | 自身当前保留的审查上下文                                                     | assignment.md 路径、本轮提交、Worker/工作区及任务文件路径                  | 不附研究状态总表或 inbox   |
 | refresh／失败恢复／加载后的 Researcher | 全部旧保留上下文的摘要；不复制旧对话尾部                                    | 路径说明在共享 summary 中；加载时另附退出说明                             | 当前尚未结束的 Worker 简表 |
 
 三个角色都将当前任务和开始工作的说明合并为一条首次 user 消息，通过 Pi 原生 `prompt()` 写入和执行，不预先追加独立的任务消息。子 Worker 的继承摘要仍由 Pi compaction 承载，然后追加这一条当前任务消息。框架不恢复中断 Worker 的执行；Researcher refresh 在同一会话内追加不保留旧对话原文的摘要；失败恢复或显式加载已停止研究则以旧对话摘要初始化新会话。两者都追加继续工作的短指令，不直接续接旧消息；加载时另附退出说明。
@@ -185,7 +186,7 @@ Worker 结束或 Supervisor 关闭时释放缓存；进程重启后不恢复缓�
 
 直接选择具体模型时，发送前按 Pi 的 `model.contextWindow - compaction.reserveTokens` 检查完整首次输入，计入 system prompt、工具定义、XML 引用文本和 assignment。缓存命中也做同一检查；不额外预留固定 2,048 tokens、不设置 128-token 下限，也不把近期原文再摘要。超限时明确指出需要调整 `keepRecentTokens` / `reserveTokens`、assignment 或接收模型；不会静默截断近期对话和任务。容量使用 Pi 的 token 估算，不能保证覆盖 provider 的精确分词及插件在请求前追加的内容。虚拟路由可能为摘要和正式对话选择不同模型，因此不以摘要模型窗口预先拒绝 Reviewer 首轮输入；正式请求的模型选择和上下文限制由 Pi 在请求时处理。
 
-传已有 reviewer_id 时直接恢复它的原生审查会话，只追加 `<review_task>`，不重复背景，也不再次生成摘要。Reviewer 后续上下文过长时仍使用 Pi 普通 compact，压缩的是自身的审查对话。
+复用同一 Worker 的已有 Reviewer 时，恢复其原生审查会话，并追加一条本轮审查消息。开头要求针对本轮 commit 重新核对先前发现并作出新判断，提示需要回顾 assignment 时可读取文件。`<review_task>` 提供 assignment.md 路径、本轮 commit、Worker 身份、工作区和任务文件路径，不重复 assignment 全文，也不再次附加或重新生成 Researcher 背景。Reviewer 自身的审查上下文仍可由 Pi 普通 compact 压缩；复用会话不保证 assignment 原文仍在模型当前上下文中。
 
 Reviewer 不读取 Researcher 派发之后的新对话，不继承 Worker 的实现对话，也不额外注入研究状态总表、待处理通知或冻结任务全文。当前 assignment 和身份仍从记录中取得，具体任务规则按需读文件。
 

@@ -45,6 +45,7 @@ export function roleTaskContext(
   research: Research,
   worker?: Worker,
   reviewedCommit?: string,
+  reviewerResumed = false,
 ): string {
   if (role === "researcher")
     return `Read the research instructions, research specification and baseline results at the paths below, then begin directing the research.\n\n${researchFileReferences(research)}`;
@@ -54,17 +55,22 @@ Worktree: ${worker.worktree_path} (branch ${worker.branch})
 Parent commit: ${worker.parent_commit}
 Research instructions in this worktree: ${join(worker.worktree_path, basename(research.research_instructions.file_path))}
 Research specification in this worktree: ${join(worker.worktree_path, basename(research.research_specification.file_path))}`;
-  if (role === "reviewer")
-    return `Review the committed implementation against the assignment below. Make a fresh decision based on the current files, even if this commit was reviewed before.
+  if (role === "reviewer") {
+    const instructions = reviewerResumed
+      ? "Review this round's commit against the assignment. Re-check any earlier findings against this commit. Make a fresh decision. If you need to revisit the assignment, read it at the path below."
+      : "Review the committed implementation against the assignment below.";
+    const assignment = reviewerResumed
+      ? `Assignment: ${xmlText(worker.assignment.file_path)}`
+      : `<assignment>\n${xmlText(worker.assignment.content)}\n</assignment>`;
+    return `${instructions}
 
 <review_task>
-<assignment>
-${xmlText(worker.assignment.content)}
-</assignment>
+${assignment}
 
 Commit: ${xmlText(reviewedCommit ?? "")}
 ${xmlText(identity)}
 </review_task>`;
+  }
   const experiment = experimentRelativePath(worker);
   return `Read the research instructions and specification at the paths below, then carry out your assignment within their constraints.
 

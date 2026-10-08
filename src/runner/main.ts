@@ -348,17 +348,6 @@ async function runRoleWithStore(
         closing = true;
       },
     });
-    const prompt = roleTaskContext(
-      role,
-      research,
-      worker,
-      role === "reviewer"
-        ? store
-            .reviews(research.research_id, worker!.worker_id)
-            .find((r) => r.review_id === options.reviewRequestId)
-            ?.reviewed_commit
-        : undefined,
-    );
     let sessionRef: SessionRef | null =
       role === "researcher"
         ? research.researcher_session
@@ -379,6 +368,18 @@ async function runRoleWithStore(
                   )?.session ?? null
               );
             })();
+    const prompt = roleTaskContext(
+      role,
+      research,
+      worker,
+      role === "reviewer"
+        ? store
+            .reviews(research.research_id, worker!.worker_id)
+            .find((r) => r.review_id === options.reviewRequestId)
+            ?.reviewed_commit
+        : undefined,
+      role === "reviewer" && sessionRef !== null,
+    );
     const initialContext =
       role === "researcher"
         ? store.metadata<ResearcherContext>(

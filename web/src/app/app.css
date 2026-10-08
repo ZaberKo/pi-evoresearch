@@ -243,7 +243,9 @@
 }
 
 /* On roomy desktops, the delegation canvas uses the space left below the stats.
-   Expanded instructions or notices may still grow the page; smaller screens scroll. */
+   Expanded content scrolls inside the page so it cannot overflow the fixed-height
+   main column and leave the history bar above the canvas. Smaller screens scroll
+   the document instead. */
 @media (min-width: 1251px) and (min-height: 800px) {
   .agents-workspace {
     height: 100dvh;
@@ -256,6 +258,7 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
+    overflow: auto;
     padding-block: var(--space-4);
   }
   .page-agents > .page-notices,
