@@ -27,6 +27,18 @@ function clockText(data: Snapshot, historical = false) {
 }
 afterEach(() => vi.restoreAllMocks());
 
+it("shows unlimited live LLM concurrency without a capacity meter", () => {
+  const data = snapshot("running", null);
+  data.llm = { active: 6, queued: 0, limit: null };
+  const html = renderToStaticMarkup(
+    <ResearchStats snapshot={data} historical={false} />,
+  );
+  const occupancy = html.slice(0, html.indexOf("ACTIVE WORKERS"));
+  expect(occupancy).toContain("6 / ∞");
+  expect(occupancy).toContain("0 waiting");
+  expect(occupancy).not.toContain("stat-meter");
+});
+
 it("shows the recorded final duration instead of time since stopping", () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(start + 86_400_000);
   const data = snapshot("stopped", start + 3_660_000);

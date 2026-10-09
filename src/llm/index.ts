@@ -158,10 +158,9 @@ export class LLMScheduler {
                   ),
                 )
                 .get()!.n;
-              if (
-                active >= research.config.effective.llm.max_concurrent_requests
-              )
-                return false;
+              const limit =
+                research.config.effective.llm.max_concurrent_requests;
+              if (limit !== null && active >= limit) return false;
               const rows = this.store.orm
                 .select({
                   id: llmRequests.id,

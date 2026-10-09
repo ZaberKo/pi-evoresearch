@@ -349,7 +349,7 @@ export class ResearchPanel implements Component {
               theme.fg("muted", "LLM ") +
               data.llm.active +
               "/" +
-              data.llm.limit +
+              (data.llm.limit ?? "∞") +
               theme.fg("muted", " · " + data.llm.queued + " waiting"))
         : "";
     const tabs = tabBar(theme, TABS, this.tab, width, stats);

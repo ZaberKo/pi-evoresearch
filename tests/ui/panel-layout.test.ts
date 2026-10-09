@@ -25,6 +25,14 @@ beforeEach(() => vi.resetAllMocks());
 afterEach(() => vi.restoreAllMocks());
 
 describe("Research panel layout", () => {
+  it("shows unlimited LLM concurrency in the status bar", async () => {
+    const { panel, data } = panelFixture({ activateInput: false });
+    data.llm = { active: 6, queued: 0, limit: null };
+    await panel.refresh();
+    expect(stripTerminalSequences(panel.render(120).join("\n"))).toContain(
+      "LLM 6/∞",
+    );
+  });
   it("shows total recorded tokens and input-weighted cache hit rate only on the Agents overview", async () => {
     const { panel, data } = panelFixture({ activateInput: false });
     data.usage = {

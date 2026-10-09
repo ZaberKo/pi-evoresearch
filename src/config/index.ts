@@ -201,7 +201,10 @@ export function parseConfig(input: string | unknown): ConfigInput {
   if (root.llm !== undefined) {
     const llm = record(root.llm, "llm");
     keys(llm, ["max_concurrent_requests", "request_timeout_seconds"], "llm");
-    if (llm.max_concurrent_requests !== undefined)
+    if (
+      llm.max_concurrent_requests !== undefined &&
+      llm.max_concurrent_requests !== null
+    )
       positive(llm.max_concurrent_requests, "llm.max_concurrent_requests");
     if (llm.request_timeout_seconds !== undefined)
       positive(

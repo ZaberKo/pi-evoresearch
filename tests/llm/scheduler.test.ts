@@ -150,6 +150,38 @@ function count(db: Store, state = "active") {
   ).n;
 }
 describe("real LLM stream leases", () => {
+  it("admits more than four simultaneous streams with a null limit and still tracks their leases", async () => {
+    const root = await directory(),
+      db = database(root),
+      s = research(root);
+    s.config = mergeConfig({ llm: { max_concurrent_requests: null } });
+    db.createResearch(s);
+    const createdSeq = db.getResearch(s.research_id).state_version;
+    const backend = controlled();
+    const streams = Array.from({ length: 6 }, (_, i) =>
+      new LLMScheduler(db, s.research_id, "worker-" + i)
+        .providerGate(backend.provider)
+        .streamSimple(backend.model, normalizeContext({ messages: [] })),
+    );
+    await waitFor(() => backend.calls.length === 6);
+    expect(count(db)).toBe(6);
+    expect(count(db, "queued")).toBe(0);
+    expect(db.snapshot(s.research_id).llm).toEqual({
+      active: 6,
+      queued: 0,
+      limit: null,
+    });
+    db.mutate(s.research_id, "test_event", () => {});
+    expect(db.snapshot(s.research_id, createdSeq).llm).toEqual({
+      active: null,
+      queued: null,
+      limit: null,
+    });
+    for (const call of backend.calls) call.finish();
+    await Promise.all(streams.map((stream) => stream.result()));
+    await waitFor(() => count(db) === 0);
+    expect(count(db, "queued")).toBe(0);
+  });
   it("preserves a quota error returned during timeout cancellation without retrying it", async () => {
     const root = await directory(),
       db = database(root),

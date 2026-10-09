@@ -146,6 +146,21 @@ describe("framework configuration", () => {
       ).effective.llm.max_concurrent_requests,
     ).toBe(2);
   });
+  it("preserves null as unlimited through global and project overrides", () => {
+    const unlimited = { llm: { max_concurrent_requests: null } };
+    expect(parseConfig(unlimited).llm?.max_concurrent_requests).toBeNull();
+    for (const [global, project] of [
+      [unlimited, {}],
+      [{ llm: { max_concurrent_requests: 2 } }, unlimited],
+    ])
+      expect(
+        mergeConfig(global, project).effective.llm.max_concurrent_requests,
+      ).toBeNull();
+    expect(
+      mergeConfig(unlimited, { llm: { max_concurrent_requests: 2 } }).effective
+        .llm.max_concurrent_requests,
+    ).toBe(2);
+  });
   it("accepts native zero-token overrides without replacing them with defaults", () => {
     const compaction = {
       enabled: false,
@@ -186,6 +201,8 @@ describe("framework configuration", () => {
     { roles: { worker: { thinkingLevel: "unlimited" } } },
     { roles: { worker: { thinkingLevel: ["low"] } } },
     { llm: { max_concurrent_requests: 0 } },
+    { llm: { max_concurrent_requests: -1 } },
+    { llm: { max_concurrent_requests: "null" } },
     { llm: { max_concurrent_requests: 1.5 } },
     { llm: { max_concurrent_requests: Infinity } },
     { context: {} },

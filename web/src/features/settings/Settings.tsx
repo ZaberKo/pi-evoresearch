@@ -120,7 +120,8 @@ export function Settings({
             rows={[
               [
                 "Research request limit",
-                research.config.effective.llm.max_concurrent_requests,
+                research.config.effective.llm.max_concurrent_requests ??
+                  "Unlimited",
               ],
               [
                 "Request timeout",

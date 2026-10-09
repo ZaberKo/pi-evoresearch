@@ -76,7 +76,11 @@ export interface DashboardConfig extends DashboardSettings {
 }
 export interface FrameworkConfig {
   dashboard: DashboardSettings;
-  llm: { max_concurrent_requests: number; request_timeout_seconds: number };
+  llm: {
+    /** null disables the per-Research concurrency limit. */
+    max_concurrent_requests: number | null;
+    request_timeout_seconds: number;
+  };
   roles: Record<Role, RoleConfig>;
 }
 export interface ResolvedConfig {
@@ -305,7 +309,7 @@ export interface Snapshot {
   evaluations: Evaluation[];
   messages: InboxMessage[];
   as_of_seq: number;
-  llm: { active: number | null; queued: number | null; limit: number };
+  llm: { active: number | null; queued: number | null; limit: number | null };
 }
 /** MongoDB-style JSON conditions evaluated against result only. */
 export type ListFilters = Record<string, unknown>;

@@ -109,7 +109,7 @@ export function ResearchStats({
         value={
           historical || llm.active === null
             ? "—"
-            : llm.active + " / " + llm.limit
+            : llm.active + " / " + (llm.limit ?? "∞")
         }
         detail={
           stopped

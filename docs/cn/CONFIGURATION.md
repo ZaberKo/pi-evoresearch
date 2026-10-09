@@ -21,13 +21,23 @@
 | `dashboard.port`                                   | `40233`     | 监听端口，`0` 表示由系统分配可用端口                            |
 | `dashboard.tls`                                    | `null`      | 可选的 HTTPS 证书与私钥绝对路径；省略时自动生成进程内自签名证书 |
 | `dashboard.basic_auth` | `null` | 可选用户名与密码，启用后仍须通过 URL token 验证 |
-| `llm.max_concurrent_requests`                      | `4`         | 每项研究同时进行的模型响应流数量                                |
+| `llm.max_concurrent_requests`                      | `4`         | 每项研究同时进行的模型响应流数量；正安全整数或 `null`（不限并发） |
 | `llm.request_timeout_seconds`                      | `600`       | 每次请求实际开始后的秒数上限，不含排队                          |
 | `roles.<role>.model`、`roles.<role>.thinkingLevel` | 不覆盖      | 分别继承研究启动时捕获的 Pi 模型和 thinking                     |
 | `roles.<role>.compaction`                          | 不覆盖      | 沿用 Pi 原生字段，覆盖该角色的压缩设置                          |
 | `roles.worker.inheritance_summary_tokens`          | `12000`     | 子 Worker 首次继承父会话时的摘要输出预算                        |
 
 项目配置可以提高或降低用户级的并发值。启动时合并后的配置保存在数据库 `config.effective`，来源保存在 `config.sources`；Dashboard 登录凭据不写入数据库。`dashboard` 按字段合并，`tls` 和 `basic_auth` 各自作为完整对象覆盖，`null` 可取消全局设置。
+
+`llm.max_concurrent_requests` 省略时默认 `4`，显式设为 `null` 时不限制模型请求并发；`0`、负数和非整数无效。项目级 `null` 可以取消用户级并发上限，项目级正整数也可以覆盖用户级 `null`。例如：
+
+```json
+{
+  "llm": { "max_concurrent_requests": null }
+}
+```
+
+不限并发时仍记录活动请求，并执行请求超时、取消与故障清理；它不改变 provider 自身的 API 限额，也不取消任务的 Worker 和实验并发限制。
 
 ## 模型和 thinking 在启动时确定
 
