@@ -160,6 +160,7 @@ export function panelFixture(
     keys,
     options.dashboardConfig ?? mergeConfig().effective.dashboard,
   );
+  tui.setFocus(panel);
   panel.handleInput("\r"); // Open the Researcher from the Agents tree.
   if (activateInput && !readOnly) panel.handleInput("\x0e");
   return {

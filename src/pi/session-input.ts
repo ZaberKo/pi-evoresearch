@@ -1,6 +1,7 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { AssistantActivity } from "../delegation/activity.js";
 import { SessionActivity } from "./session-activity.js";
+import { withInputCancellation } from "./input-cancellation.js";
 
 /** Serializes input preparation and compaction without blocking mid-turn steering. */
 export class SessionInput {
@@ -28,8 +29,8 @@ export class SessionInput {
   }
 
   private async readyForInput(check: () => void): Promise<void> {
-    // Auto compaction starts before Pi marks the model request streaming.
-    // Its cancellation can take time to settle; cancelled inputs need not wait.
+    // Pi rejects prompts during compaction, including its cancellation cleanup.
+    // Cancelled inputs need not wait for that cleanup to finish.
     while (this.session.isCompacting) {
       check();
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -86,16 +87,33 @@ export class SessionInput {
 
   readonly promptWhenReady: AgentSession["prompt"] = (text, options) =>
     this.admit((admitted, check) =>
-      this.track(() =>
-        this.session.prompt(text, {
-          ...options,
-          preflightResult(disposition) {
-            check();
-            options?.preflightResult?.(disposition);
-            admitted();
-          },
-        }),
-      ),
+      this.track(async () => {
+        let cancelledStart: Promise<void> | undefined;
+        await withInputCancellation(check, () =>
+          this.session.prompt(text, {
+            ...options,
+            preflightResult: (disposition) => {
+              try {
+                check();
+                options?.preflightResult?.(disposition);
+              } catch (error) {
+                if (disposition !== "started") throw error;
+                // Pi already owns an active run here. Cancel through its API;
+                // throwing from this callback would bypass native settlement.
+                cancelledStart = this.abortNativeWork().then(() => {
+                  throw error;
+                });
+                void cancelledStart.catch(() => undefined);
+                admitted();
+                return;
+              }
+              admitted();
+            },
+          }),
+        );
+        await cancelledStart;
+        check();
+      }),
     );
 
   readonly compactWhenIdle: AgentSession["compact"] = (instructions) => {

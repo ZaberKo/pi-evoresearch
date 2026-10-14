@@ -9,6 +9,7 @@ import {
   matchesKey,
   truncateToWidth,
   type TUI,
+  type Focusable,
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { command, type Connection } from "../client.js";
@@ -20,7 +21,7 @@ type Commands = ConstructorParameters<typeof CombinedAutocompleteProvider>[0];
  * The Researcher's message dock. Pi's native editor owns all editing keys;
  * this class only decides when it is focused and where its text is sent.
  */
-export class ResearcherInput {
+export class ResearcherInput implements Focusable {
   readonly editor: CustomEditor;
   browsing = true;
   notice = "";
@@ -28,6 +29,7 @@ export class ResearcherInput {
   private sending = false;
   private submission = 0;
   private disposed = false;
+  private hasFocus = false;
 
   constructor(
     private readonly deps: {
@@ -78,6 +80,15 @@ export class ResearcherInput {
     return this.deps.isOpen() && !this.browsing && !this.deps.readOnly();
   }
 
+  get focused(): boolean {
+    return this.hasFocus;
+  }
+
+  set focused(value: boolean) {
+    this.hasFocus = value;
+    this.editor.focused = value && this.editing;
+  }
+
   setCommands(commands: Commands, cwd: string) {
     this.editor.setAutocompleteProvider(
       new CombinedAutocompleteProvider(commands, cwd),
@@ -86,7 +97,7 @@ export class ResearcherInput {
 
   browse() {
     this.browsing = true;
-    this.editor.focused = false;
+    this.focused = this.hasFocus;
   }
 
   /** Leaving the conversation keeps the draft for the next visit. */
@@ -106,7 +117,7 @@ export class ResearcherInput {
     else {
       this.notice = "";
       this.browsing = !this.browsing;
-      this.editor.focused = !this.browsing;
+      this.focused = this.hasFocus;
     }
     this.deps.repaint();
   }
@@ -119,15 +130,6 @@ export class ResearcherInput {
         action !== "app.session.toggleNamedFilter" &&
         (Array.isArray(keys) ? keys : keys ? [keys] : []).some((key) =>
           matchesKey("\x0e", key),
-        ),
-    );
-  }
-
-  private boundInPi(input: string): boolean {
-    return Object.values(this.deps.keybindings.getResolvedBindings()).some(
-      (keys) =>
-        (Array.isArray(keys) ? keys : keys ? [keys] : []).some((key) =>
-          matchesKey(input, key),
         ),
     );
   }
@@ -159,8 +161,7 @@ export class ResearcherInput {
       this.toggle();
       return true;
     }
-    if (!this.boundInPi(input) && this.editor.onExtensionShortcut?.(input))
-      return true;
+    // CustomEditor dispatches plugin shortcuts before its own bindings.
     this.editor.handleInput(input);
     this.deps.repaint();
     return true;

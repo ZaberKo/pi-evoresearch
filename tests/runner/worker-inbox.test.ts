@@ -544,6 +544,51 @@ it.each(["error", "aborted"] as const)(
   },
 );
 
+it("does not wake after cancellation during run preparation, before a model request", async () => {
+  const preparing = deferred(),
+    release = deferred();
+  const pending: InboxMessage[] = [];
+  const { handle, inbox, fake } = await setup({
+    pending,
+    extensions: [
+      (pi) => {
+        pi.on("before_agent_start", async (event) => {
+          if (
+            event.messageType === "user" &&
+            event.prompt === "Cancelled preparation"
+          ) {
+            preparing.resolve();
+            await release.promise;
+          }
+        });
+      },
+    ],
+  });
+  fake.setResponses([
+    fauxAssistantMessage("Finished."),
+    fauxAssistantMessage("Unexpected wake."),
+  ]);
+  let prompt: Promise<void> | undefined;
+  try {
+    await handle.promptWhenReady("Finish current work.");
+    prompt = handle.promptWhenReady("Cancelled preparation");
+    const rejected = expect(prompt).rejects.toThrow("aborted");
+    await preparing.promise;
+    const aborting = handle.abort();
+    release.resolve();
+    await aborting;
+    await rejected;
+    pending.push(result("A"));
+    await inbox.wakeWhenIdle(handle.session);
+    expect(fake.state.callCount).toBe(1);
+    expect(inboxMessageIds(handle.manager).size).toBe(0);
+  } finally {
+    release.resolve();
+    await prompt?.catch(() => undefined);
+    await handle.dispose();
+  }
+});
+
 it("does not acknowledge a failed report load or request another model turn", async () => {
   const pending = [result("A")];
   const { handle, fake, errors } = await setup({

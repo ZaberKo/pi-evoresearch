@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  createAgentSession,
+  DefaultResourceLoader,
+  ModelRuntime,
+  SessionManager,
+  SettingsManager,
   initTheme,
   ToolExecutionComponent,
   AssistantMessageComponent,
@@ -11,9 +19,17 @@ import {
   type AgentSessionEvent,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
 import { Text, TuiMainScreen, type Terminal } from "@earendil-works/pi-tui";
-import { ConversationView } from "../../src/ui/conversation.js";
+import { Type } from "typebox";
+import {
+  ConversationView,
+  type NativeEntry,
+} from "../../src/ui/conversation.js";
 
 function tui() {
   return new TuiMainScreen({
@@ -45,6 +61,234 @@ function event(view: ConversationView, value: unknown) {
 }
 
 describe("native incremental research conversation", () => {
+  it.each(["keep", "update", "remove"])(
+    "updates the existing tool block with Pi's final message_end replacement (nested calls: %s)",
+    async (nestedMode) => {
+      initTheme("dark", false);
+      const root = mkdtempSync(join(tmpdir(), "evo-native-tool-result-"));
+      const fake = fauxProvider({
+        provider: "faux",
+        models: [{ id: "test", contextWindow: 32768, maxTokens: 1024 }],
+        tokensPerSecond: Infinity,
+      });
+      fake.setResponses([
+        fauxAssistantMessage(fauxToolCall("read_result", {}, { id: "result" })),
+        fauxAssistantMessage("Done"),
+      ]);
+      const runtime = await ModelRuntime.create({
+        modelsPath: null,
+        authPath: join(root, "auth.json"),
+        refreshOnCreate: false,
+      });
+      runtime.registerNativeProvider(fake.provider);
+      const settings = SettingsManager.inMemory({
+        compaction: { enabled: false },
+        retry: { enabled: false },
+      });
+      const loader = new DefaultResourceLoader({
+        cwd: root,
+        agentDir: root,
+        settingsManager: settings,
+        noExtensions: true,
+        noSkills: true,
+        noPromptTemplates: true,
+        noThemes: true,
+        extensionFactories: [
+          (pi) => {
+            pi.registerTool({
+              name: "read_result",
+              label: "Read result",
+              description: "Read the test result",
+              parameters: Type.Object({}),
+              execute: async (_id, _args, _signal, _update, ctx) => {
+                await ctx.executeTool("child", {});
+                return {
+                  content: [{ type: "text", text: "Original output" }],
+                  details: {},
+                };
+              },
+            });
+            pi.registerTool({
+              name: "child",
+              label: "Child",
+              description: "Read part of the test result",
+              parameters: Type.Object({}),
+              execute: async () => ({ content: [], details: {} }),
+            });
+            pi.on("message_end", (event) => {
+              if (event.message.role === "toolResult") {
+                const { nestedCalls, ...message } = event.message;
+                return {
+                  message: {
+                    ...message,
+                    ...(nestedMode === "remove"
+                      ? {}
+                      : {
+                          nestedCalls:
+                            nestedMode === "update" && nestedCalls
+                              ? {
+                                  ...nestedCalls,
+                                  calls: nestedCalls.calls.map((call) => ({
+                                    ...call,
+                                    name: "redacted_child",
+                                  })),
+                                }
+                              : nestedCalls,
+                        }),
+                    content: [{ type: "text", text: "Canonical output" }],
+                    details: { corrected: true },
+                    isError: true,
+                  },
+                };
+              }
+            });
+          },
+        ],
+      });
+      await loader.reload();
+      const manager = SessionManager.inMemory(root);
+      const { session } = await createAgentSession({
+        cwd: root,
+        agentDir: root,
+        modelRuntime: runtime,
+        model: fake.getModel(),
+        settingsManager: settings,
+        resourceLoader: loader,
+        sessionManager: manager,
+        noTools: "builtin",
+      });
+      const live = new ConversationView(tui(), root);
+      const saved = new ConversationView(tui(), root);
+      const renderedAtEnd: string[] = [];
+      const renderedAtStart: string[] = [];
+      const unsubscribe = session.subscribe((event) => {
+        live.event(event);
+        if (event.type === "tool_execution_end")
+          renderedAtEnd.push(render(live));
+        if (
+          event.type === "message_start" &&
+          event.message.role === "toolResult"
+        )
+          renderedAtStart.push(render(live));
+      });
+      live.setExpanded(true);
+      saved.setExpanded(true);
+      try {
+        await session.bindExtensions({});
+        await session.prompt("Read the result");
+        expect(renderedAtEnd.join("\n")).toContain("Original output");
+        expect(renderedAtStart.join("\n")).toContain("Nested calls · 1");
+        expect(render(live)).toContain("Canonical output");
+        expect(render(live)).not.toContain("Original output");
+        if (nestedMode === "remove")
+          expect(render(live)).not.toContain("Nested calls");
+        else expect(render(live)).toContain("Nested calls · 1");
+        if (nestedMode === "update")
+          expect(render(live)).toContain("redacted_child");
+        expect(
+          live.components.filter((c) => c instanceof ToolExecutionComponent),
+        ).toHaveLength(1);
+        saved.reset(manager.getBranch() as unknown as NativeEntry[]);
+        expect(render(live)).toBe(render(saved));
+      } finally {
+        unsubscribe();
+        await session.abort();
+        session.dispose();
+        live.dispose();
+        saved.dispose();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "updates an orphan tool result without adding duplicate blocks (nested calls: %s)",
+    (withNested) => {
+      initTheme("dark", false);
+      const view = new ConversationView(tui(), "/tmp");
+      const result = {
+        role: "toolResult",
+        toolCallId: "orphan",
+        toolName: "missing_call",
+        content: [{ type: "text", text: "Original output" }],
+      };
+      try {
+        view.setExpanded(true);
+        view.append(result);
+        const nestedCalls = withNested
+          ? {
+              complete: true,
+              calls: [{ id: "child", name: "child", status: "ok" }],
+            }
+          : undefined;
+        event(view, {
+          type: "message_start",
+          message: { ...result, nestedCalls },
+        });
+        event(view, {
+          type: "message_end",
+          message: {
+            ...result,
+            nestedCalls,
+            content: [{ type: "text", text: "Canonical output" }],
+          },
+        });
+        expect(view.components).toHaveLength(withNested ? 2 : 1);
+        expect(render(view)).toContain("Canonical output");
+        expect(render(view)).not.toContain("Original output");
+        expect(render(view).match(/Canonical output/g)).toHaveLength(1);
+      } finally {
+        view.dispose();
+      }
+    },
+  );
+
+  it.each(["live", "saved"])(
+    "passes recorded tool duration to the native renderer (%s)",
+    (mode) => {
+      initTheme("dark", false);
+      const definition: ToolDefinition = {
+        name: "timed",
+        label: "Timed",
+        description: "Show the recorded execution duration.",
+        parameters: Type.Object({}),
+        execute: async () => ({ content: [], details: {} }),
+        renderResult: (_result, _options, _theme, context) =>
+          new Text(`Duration: ${context.durationMs}`, 0, 0),
+      };
+      const view = new ConversationView(tui(), "/tmp", {
+        tool: () => definition,
+      });
+      const assistant = fauxAssistantMessage(
+        fauxToolCall("timed", {}, { id: "timed-call" }),
+      );
+      const result = {
+        role: "toolResult",
+        toolCallId: "timed-call",
+        toolName: "timed",
+        content: [{ type: "text", text: "Done" }],
+        isError: false,
+        durationMs: 1250,
+      };
+      try {
+        view.append(assistant as unknown as Record<string, unknown>);
+        if (mode === "live") {
+          event(view, {
+            type: "tool_execution_end",
+            toolCallId: "timed-call",
+            toolName: "timed",
+            result: { content: result.content },
+            isError: false,
+            durationMs: 1250,
+          });
+        } else view.append(result);
+        expect(render(view)).toContain("Duration: 1250");
+      } finally {
+        view.dispose();
+      }
+    },
+  );
+
   it("keeps nested events inside their parent and renders the same bounded record on replay", () => {
     initTheme("dark", false);
     const view = new ConversationView(tui(), "/tmp");

@@ -89,22 +89,20 @@ export function useResearchConnection() {
     const fetchLatest = (): Promise<void> => {
       dirty = true;
       if (refreshing) return refreshing;
+      dirty = false;
+      let succeeded = false;
       refreshing = (async () => {
-        do {
-          dirty = false;
-          const next = await api<Snapshot>("/api/snapshot");
-          if (!hasSnapshot(next))
-            throw new Error("Invalid snapshot from server");
-          if (
-            metaRef.current &&
-            next.research.research_id !== metaRef.current.research_id
-          )
-            throw new Error("Research identity changed; reconnect from Pi.");
-          if (cancelled) return;
-          if (next.as_of_seq < notifiedSeq.current) {
-            dirty = true;
-            continue;
-          }
+        const next = await api<Snapshot>("/api/snapshot");
+        if (!hasSnapshot(next)) throw new Error("Invalid snapshot from server");
+        if (
+          metaRef.current &&
+          next.research.research_id !== metaRef.current.research_id
+        )
+          throw new Error("Research identity changed; reconnect from Pi.");
+        if (cancelled) return;
+        // Notifications describe a moving target. Publish verified progress
+        // without waiting for event production to stop, and never move backward.
+        if (next.as_of_seq >= seqRef.current) {
           seqRef.current = next.as_of_seq;
           setLatest(next.as_of_seq);
           liveSnapshot.current = next;
@@ -116,9 +114,14 @@ export function useResearchConnection() {
               : Math.max(0, next.workers.length - knownWorkers.current);
           if (added) setPendingCount((n) => n + added);
           knownWorkers.current = next.workers.length;
-        } while (dirty && !cancelled);
+        }
+        dirty ||= next.as_of_seq < notifiedSeq.current;
+        succeeded = true;
       })().finally(() => {
         refreshing = undefined;
+        // Each caller awaits one read. Further changes trigger a separate,
+        // coalesced read rather than keeping commands or Return to live pending.
+        if (succeeded && dirty && !cancelled) void fetchLatest().catch(recover);
       });
       return refreshing;
     };

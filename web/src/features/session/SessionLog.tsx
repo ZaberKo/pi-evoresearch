@@ -14,6 +14,7 @@ import type {
   SessionDisplay,
 } from "@evo/protocol";
 import { api } from "@/lib/api";
+import { useFrameResource } from "@/lib/useFrameResource";
 import { MarkdownDocument } from "@/components/MarkdownDocument";
 import { Button, EmptyState, SegmentedControl } from "@/components/ui";
 import { Conversation } from "./Conversation";
@@ -56,7 +57,6 @@ export function SessionLog({
   const browsing = pagination !== null && !movedFromPage;
   const frame = browsing ? pagination.frame : seq;
   const cursor = browsing ? pagination.cursor : undefined;
-  const [error, setError] = useState("");
   const [liveStatus, setLiveStatus] = useState<{
     target: string;
     display: SessionDisplay;
@@ -92,8 +92,30 @@ export function SessionLog({
   const current =
     live && !browsing && liveStatus?.target === target ? liveStatus : null;
 
-  const [loading, setLoading] = useState(false);
-  const [reload, setReload] = useState(0);
+  const identity = JSON.stringify([target, view, cursor]);
+  const resource = useFrameResource({
+    identity,
+    frame,
+    read: (requestedFrame, signal) =>
+      api<SessionLogPage>(
+        "/api/session-log?target=" +
+          encodeURIComponent(target) +
+          "&as_of=" +
+          requestedFrame +
+          "&view=" +
+          view +
+          (cursor === undefined ? "" : "&before=" + cursor),
+        { signal },
+      ),
+  });
+  const { loading } = resource;
+  const loadingEarlier = loading && (browsing || historical);
+  const error =
+    resource.failure?.identity === identity &&
+    resource.failure.frame !== undefined &&
+    resource.failure.frame <= frame
+      ? resource.failure.message
+      : "";
   // Keep an earlier verified page while loading forward. A rewind must hide
   // the newer page immediately, including its saved prompt and session details.
   const visiblePage =
@@ -104,47 +126,33 @@ export function SessionLog({
     if (movedFromPage) setPagination(null);
   }, [movedFromPage]);
   useEffect(() => {
-    const controller = new AbortController();
-    setError("");
-    setLoading(true);
-    void api<SessionLogPage>(
-      "/api/session-log?target=" +
-        encodeURIComponent(target) +
-        "&as_of=" +
-        frame +
-        "&view=" +
-        view +
-        (cursor === undefined ? "" : "&before=" + cursor),
-      { signal: controller.signal },
+    const loaded = resource.loaded;
+    if (
+      !loaded ||
+      loaded.identity !== identity ||
+      loaded.frame === undefined ||
+      loaded.frame > frame
     )
-      .then((value) => {
-        if (controller.signal.aborted) return;
-        setPage((old) => ({
-          ...value,
-          frame,
-          view,
-          target,
-          entries:
-            cursor === undefined
-              ? value.entries
-              : [
-                  ...value.entries,
-                  ...(old?.frame === frame &&
-                  old.view === view &&
-                  old.target === target
-                    ? old.entries
-                    : []),
-                ],
-        }));
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(e.message);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [target, frame, view, cursor, reload]);
+      return;
+    const loadedFrame = loaded.frame;
+    setPage((old) => ({
+      ...loaded.value,
+      frame: loadedFrame,
+      view,
+      target,
+      entries:
+        cursor === undefined
+          ? loaded.value.entries
+          : [
+              ...loaded.value.entries,
+              ...(old?.frame === loadedFrame &&
+              old.view === view &&
+              old.target === target
+                ? old.entries
+                : []),
+            ],
+    }));
+  }, [resource.loaded, identity]);
   const logRef = useRef<HTMLDivElement>(null);
   // Distance from the bottom of the log; 0 means the view follows new entries.
   const fromBottom = useRef(0);
@@ -188,7 +196,7 @@ export function SessionLog({
     setView(next);
     setPagination(null);
     setPage(null);
-    setReload((n) => n + 1);
+    resource.reload();
   };
   const delivered = new Set(
     (visiblePage?.entries ?? []).flatMap((entry) => {
@@ -292,16 +300,20 @@ export function SessionLog({
                 size="sm"
                 variant="ghost"
                 icon={ArrowUp}
-                disabled={loading}
+                disabled={loadingEarlier}
                 onClick={() => {
+                  if (browsing && cursor === visiblePage.next_before) {
+                    resource.reload();
+                    return;
+                  }
                   setPagination({
-                    frame,
+                    frame: visiblePage.frame,
                     cursor: visiblePage.next_before!,
                     historical,
                   });
                 }}
               >
-                {loading ? "Loading…" : "Show earlier"}
+                {loadingEarlier ? "Loading…" : "Show earlier"}
                 <span className="session-earlier-count">
                   {visiblePage.next_before} more records
                 </span>

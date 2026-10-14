@@ -5,13 +5,14 @@ import {
   truncateToWidth,
   type TuiMouseEvent,
   type TuiMouseEventResult,
+  type Focusable,
 } from "@earendil-works/pi-tui";
 import type { Snapshot, Worker } from "../protocol/index.js";
 import type { Hint } from "./chrome.js";
 import { populationView, type PopulationPage as Page } from "./population.js";
 
 /** Population list, one candidate's details, and the Worker filter. */
-export class PopulationPage {
+export class PopulationPage implements Focusable {
   page: Page = "list";
   filtering = false;
   private filter = "";
@@ -21,6 +22,16 @@ export class PopulationPage {
   private scroll = 0;
   private listScroll: number | undefined;
   private layout: ReturnType<typeof populationView> | undefined;
+  private hasFocus = false;
+
+  get focused(): boolean {
+    return this.hasFocus;
+  }
+
+  set focused(value: boolean) {
+    this.hasFocus = value;
+    this.filterInput.focused = value && this.filtering;
+  }
 
   constructor(
     private readonly deps: {
@@ -33,7 +44,7 @@ export class PopulationPage {
     this.filterInput.onSubmit = (text) => {
       this.setFilter(text);
       this.filtering = false;
-      this.filterInput.focused = false;
+      this.focused = this.hasFocus;
       this.deps.repaint();
     };
   }
@@ -68,13 +79,17 @@ export class PopulationPage {
       (row) => row.worker_id === this.selected,
     );
     this.index =
-      selectedIndex >= 0 ? selectedIndex : Math.min(this.index, rows.length - 1);
+      selectedIndex >= 0
+        ? selectedIndex
+        : Math.min(this.index, rows.length - 1);
     this.selected = rows[this.index]?.worker_id ?? null;
   }
 
   select(workerId: string) {
     this.selected = workerId;
-    this.index = this.rows().findIndex((worker) => worker.worker_id === workerId);
+    this.index = this.rows().findIndex(
+      (worker) => worker.worker_id === workerId,
+    );
   }
 
   reset() {
@@ -86,7 +101,7 @@ export class PopulationPage {
   cancelFilter(clear = true) {
     if (!this.filtering) return;
     this.filtering = false;
-    this.filterInput.focused = false;
+    this.focused = this.hasFocus;
     if (clear) {
       this.filter = "";
       this.filterInput.setValue("");
@@ -136,9 +151,16 @@ export class PopulationPage {
     const rows = this.rows();
     if (matchesKey(input, "pageUp") || matchesKey(input, "pageDown")) {
       const height = this.layout?.contentHeight ?? 10;
-      this.scrollBy((matchesKey(input, "pageDown") ? 1 : -1) * Math.max(1, height));
-    } else if (matchesKey(input, "ctrl+home") || matchesKey(input, "ctrl+end")) {
-      const offset = matchesKey(input, "ctrl+end") ? Number.MAX_SAFE_INTEGER : 0;
+      this.scrollBy(
+        (matchesKey(input, "pageDown") ? 1 : -1) * Math.max(1, height),
+      );
+    } else if (
+      matchesKey(input, "ctrl+home") ||
+      matchesKey(input, "ctrl+end")
+    ) {
+      const offset = matchesKey(input, "ctrl+end")
+        ? Number.MAX_SAFE_INTEGER
+        : 0;
       if (this.page === "list") this.listScroll = offset;
       else this.scroll = offset;
       this.deps.repaint();
@@ -153,7 +175,7 @@ export class PopulationPage {
       else return false;
     } else if (matchesKey(input, "ctrl+f")) {
       this.filtering = true;
-      this.filterInput.focused = true;
+      this.focused = this.hasFocus;
       this.filterInput.setValue(this.filter);
       this.deps.repaint();
     } else if (matchesKey(input, "up") || matchesKey(input, "down"))
@@ -167,14 +189,21 @@ export class PopulationPage {
   }
 
   /** `y` is relative to the page body. */
-  handleMouse(event: TuiMouseEvent, y: number): TuiMouseEventResult | undefined {
+  handleMouse(
+    event: TuiMouseEvent,
+    y: number,
+  ): TuiMouseEventResult | undefined {
     const layout = this.layout;
     if (!layout || y < 2 || y >= 2 + layout.contentHeight) return undefined;
     if (event.type === "wheel") {
       this.scrollBy(event.wheelDelta ?? 0);
       return { handled: true };
     }
-    if (this.page !== "list" || event.type !== "click" || event.button !== "left")
+    if (
+      this.page !== "list" ||
+      event.type !== "click" ||
+      event.button !== "left"
+    )
       return undefined;
     const row = layout.listItems.find((item) => item.y === y);
     if (row) {

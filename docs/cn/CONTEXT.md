@@ -211,7 +211,7 @@ Reviewer 不读取 Researcher 派发之后的新对话，不继承 Worker 的实
 
 人工输入先由 Supervisor 写入 inbox，再由 Researcher 的原生 Pi 会话处理；queue 消息走 follow-up，steer 按 Pi 的边界进入当前工作，不会强杀 shell。输入派发前，会话写入 `evoresearch.input_delivery` 元数据并确认 inbox，避免 refresh 或进程退出后重复执行命令；这条元数据不会作为第二条用户消息进入模型上下文。该记录代表已开始派发，不证明模型完成处理；中途崩溃后的不确定输入不会自动重放。人工暂停、预算和恢复通知按 queue 单独投递，不自动混入完成报告批次。Researcher 自身失败只记录暂停状态，不向已失败会话排入暂停指令；重建成功后提供当前状态和恢复通知，避免新会话收到过期禁令。
 
-nicobailon/pi-subagents 0.76.1 把后台结果格式化为 `subagent-notify` custom message，相邻成功结果可由上游短暂合并。父角色忙时使用 Pi 默认 steer；空闲时先保存通知，再以 `Subagent updates above.` 用户消息启动新一轮，保留完整 system prompt。这不是正式 Worker 的结束前汇总机制。框架保留上游机制，不解析报告文字来猜测运行身份。详见 [SUBAGENTS.md](SUBAGENTS.md)。
+nicobailon/pi-subagents 0.78.0 把后台结果格式化为 `subagent-notify` custom message，相邻成功结果可由上游短暂合并。父角色忙时使用 Pi 默认 steer；空闲时先保存通知，再通过原生用户消息启动新一轮，保留完整 system prompt。用户取消父会话后，通知只保存到会话，等待下一次人工输入，不自动唤醒。这不是正式 Worker 的结束前汇总机制。框架保留上游机制，不解析报告文字来猜测运行身份。详见 [SUBAGENTS.md](SUBAGENTS.md)。
 
 ## 历史、恢复与查看
 
@@ -255,13 +255,13 @@ Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模�
 
 框架自行生成的摘要（Researcher compact/refresh、失败恢复、Worker 继承及 Reviewer 整体背景）先检查摘要请求本身的输入容量：模型窗口减去该次摘要输出预算和摘要指令，无额外固定余量或比例上限。需要摘要的超长历史分块摘要，再归并为最终摘要；Reviewer 的摘要输入包含近期消息，但另附的近期文字摘录不会被摘要替代或缩短。摘要 API 调用通过 Pi 公开的 `retryAssistantCall()` 使用会话的重试设置与错误分类，接受角色取消信号；每个返回的尝试分别记录原生用量，包括失败的尝试。额度耗尽等不可重试错误不会无限重试。摘要未缩短内容或指令与输出预留已占满窗口时明确失败，避免无界重试。不会替换 Pi 的实例方法：prompt、消息投递、手动 compact 和 abort 经框架自己的会话入口保留角色作用域。输入接收使用 Pi 的 `preflightResult` 回调：首条 prompt 仍在执行输入钩子或自动压缩时，后续输入等待准备完成；开始请求后恢复 Pi 原生 steer/follow-up 排队，避免同时启动两个请求。
 
-手动 compact 与输入共用接收队列：等待输入准备及当前轮次结束，再检查助手结果是否已交付，然后开始压缩；排在压缩之后的输入使用压缩后的上下文。abort／dispose 会取消尚未开始的排队输入与 compact。第三方异步输入钩子无法被框架强行结束，但取消后会立即释放该输入的排队和活动状态，后续输入不必等待旧钩子返回；其迟到返回不会启动已取消的模型请求，也不会释放新输入的占用；dispose 仍等待实际开始的压缩取消结束后才释放资源。
+手动 compact 与输入共用接收队列：等待输入准备及当前轮次结束，再检查助手结果是否已交付，然后开始压缩；排在压缩之后的输入使用压缩后的上下文。abort／dispose 会取消尚未开始的排队输入与 compact。第三方异步 `input` 钩子无法被框架强行结束；取消后新输入可以重新提交，旧钩子迟到返回时，最后一道输入检查会阻止它进入新一轮的 steer／follow-up 队列。Pi 1.2 在自动压缩和 `before_agent_start` 阶段已将会话标为忙碌；这一阶段通过原生 abort 等待钩子和运行收尾，不从已启动运行的 `preflightResult` 回调直接抛错。dispose 等实际开始的运行和压缩取消结束后才释放资源。
 
 ## 摘要用量记录
 
 Researcher 定制 compact、refresh，以及 Worker / Reviewer 初始继承所调用的摘要模型，都会通过 Pi 的 `SessionManager.appendUsage()` 将 API 返回用量记录到所属原生会话。Researcher 与子 Worker 的摘要仍写入 compaction；Reviewer 背景缓存在 Supervisor 内存，并作为首次 user 输入的一部分正常写入历史。同一用量不同时写进 usage 和 compaction，避免重复计数。Worker / Reviewer 后续原生 compact 的用量继续由 Pi 记录。
 
-usage 是统计元数据，不是 user/assistant 消息，不进入模型上下文。即使它早于新会话的首条回复，第一行也仍是 Pi 的 session 文件头。Pi 1.1.0 在首条 user 或 assistant 消息写入时创建会话文件，同时写入文件头及已有记录；只有初始化元数据、尚无对话消息时仍保留在内存中。初始化摘要或后续准备失败时，框架完成资源清理后保存该尝试：尚未落盘的会话通过原生 API 写入已接受的首次任务输入，保留已返回的用量和初始化错误元数据，不补造助手回复。随后用独立的有限超时提交诊断会话引用，纳入 SQLite 会话路径索引和研究总用量。失败的 Worker / Reviewer 引用仍可用于查看；失败的 Researcher 尝试不替换最后可用的上下文，其会话引用作为事件的 `usage_session` 保存，使回放也能按当时的原生记录累计已消耗用量。它不将 refresh/reload 标记为已完成，重试仍从原来源整理背景。
+usage 是统计元数据，不是 user/assistant 消息，不进入模型上下文。即使它早于新会话的首条回复，第一行也仍是 Pi 的 session 文件头。Pi 1.2.0 在首条 user 或 assistant 消息写入时创建会话文件，同时写入文件头及已有记录；只有初始化元数据、尚无对话消息时仍保留在内存中。初始化摘要或后续准备失败时，框架完成资源清理后保存该尝试：尚未落盘的会话通过原生 API 写入已接受的首次任务输入，保留已返回的用量和初始化错误元数据，不补造助手回复。随后用独立的有限超时提交诊断会话引用，纳入 SQLite 会话路径索引和研究总用量。失败的 Worker / Reviewer 引用仍可用于查看；失败的 Researcher 尝试不替换最后可用的上下文，其会话引用作为事件的 `usage_session` 保存，使回放也能按当时的原生记录累计已消耗用量。它不将 refresh/reload 标记为已完成，重试仍从原来源整理背景。
 
 当前跨进程研究总用量从持久会话文件汇总。如果进程在首次落盘和失败收尾前被强杀，这部分内存记录无法恢复，框架不为此创建第二份日志。
 

@@ -1,8 +1,14 @@
 import { expect, it, vi } from "vitest";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxToolCall,
+  getCurrentSystemPrompt,
+  Type,
+} from "@earendil-works/pi-ai";
 import { reference } from "../../src/pi/context.js";
 import { createResearchSession } from "../support/research-session.js";
 import { AssistantActivity } from "../../src/delegation/activity.js";
@@ -13,6 +19,154 @@ import {
 } from "../support/pi-context.js";
 
 const directory = useContextDirectories();
+
+it("does not queue cancelled input into a newer running turn", async () => {
+  const root = directory();
+  const agentDir = join(root, "agent");
+  mkdirSync(agentDir);
+  let releaseInput!: () => void, enteredInput!: () => void;
+  let releaseTool!: () => void, enteredTool!: () => void;
+  const blockedInput = new Promise<void>((resolve) => {
+    releaseInput = resolve;
+  });
+  const inputEntered = new Promise<void>((resolve) => {
+    enteredInput = resolve;
+  });
+  const blockedTool = new Promise<void>((resolve) => {
+    releaseTool = resolve;
+  });
+  const toolEntered = new Promise<void>((resolve) => {
+    enteredTool = resolve;
+  });
+  const fake = fauxProvider({
+    provider: "faux",
+    models: [{ id: "test", contextWindow: 200000, maxTokens: 2048 }],
+    tokensPerSecond: Infinity,
+  });
+  fake.setResponses([
+    fauxAssistantMessage(fauxToolCall("hold", {}), { stopReason: "toolUse" }),
+    fauxAssistantMessage("Fresh work complete."),
+  ]);
+  const runtime = await createContextRuntime(agentDir, fake.provider);
+  const handle = await createResearchSession({
+    role: "researcher",
+    cwd: root,
+    configRoot: root,
+    agentDir,
+    config,
+    initialPrompt: "Research",
+    modelRuntime: runtime,
+    customTools: [
+      {
+        name: "hold",
+        label: "hold",
+        description: "Hold the newer turn.",
+        parameters: Type.Object({}),
+        execute: async () => {
+          enteredTool();
+          await blockedTool;
+          return { content: [], details: {} };
+        },
+      },
+    ],
+    extensionFactories: [
+      (pi) => {
+        pi.on("input", async (event) => {
+          if (event.text === "Cancelled input") {
+            enteredInput();
+            await blockedInput;
+          }
+        });
+      },
+    ],
+  });
+  const old = handle.promptWhenReady("Cancelled input", {
+    streamingBehavior: "steer",
+  });
+  const rejected = expect(old).rejects.toThrow("aborted");
+  let fresh: Promise<void> | undefined;
+  try {
+    await inputEntered;
+    await handle.abort();
+    fresh = handle.promptWhenReady("Fresh input");
+    await toolEntered;
+    releaseInput();
+    await rejected;
+    expect(handle.session.getSteeringMessages()).toEqual([]);
+    releaseTool();
+    await fresh;
+    expect(
+      JSON.stringify(handle.manager.buildSessionContext().messages),
+    ).not.toContain("Cancelled input");
+  } finally {
+    releaseInput();
+    releaseTool();
+    await Promise.allSettled([old, ...(fresh ? [fresh] : [])]);
+    await handle.dispose();
+  }
+});
+
+it("prepares custom-message runs and keeps their prompt across tool calls", async () => {
+  const root = directory();
+  const agentDir = join(root, "agent");
+  mkdirSync(agentDir);
+  const file = join(root, "report.txt");
+  writeFileSync(file, "Saved Worker report.");
+  const fake = fauxProvider({
+    provider: "faux",
+    models: [{ id: "test", contextWindow: 200000, maxTokens: 2048 }],
+    tokensPerSecond: Infinity,
+  });
+  const prompts: string[] = [];
+  fake.setResponses(
+    Array.from({ length: 2 }, () => (context) => {
+      prompts.push(getCurrentSystemPrompt(context.messages) ?? "");
+      return prompts.length === 1
+        ? fauxAssistantMessage(fauxToolCall("read", { path: file }), {
+            stopReason: "toolUse",
+          })
+        : fauxAssistantMessage("Worker report inspected.");
+    }),
+  );
+  const runtime = await createContextRuntime(agentDir, fake.provider);
+  const starts: string[] = [];
+  const handle = await createResearchSession({
+    role: "researcher",
+    cwd: root,
+    configRoot: root,
+    agentDir,
+    config,
+    initialPrompt: "Research",
+    modelRuntime: runtime,
+    extensionFactories: [
+      (pi) => {
+        pi.on("before_agent_start", (event, ctx) => {
+          expect(ctx.isIdle()).toBe(false);
+          if (event.messageType !== "custom") return;
+          starts.push(event.message.customType);
+          return { systemPrompt: event.systemPrompt + "\nINBOX_WAKE_CONTEXT" };
+        });
+      },
+    ],
+  });
+  try {
+    await handle.sendCustomMessage(
+      {
+        customType: "evoresearch-inbox",
+        content: "Inspect the saved report.",
+        display: true,
+      },
+      { triggerTurn: true },
+    );
+    expect(starts).toEqual(["evoresearch-inbox"]);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toContain("INBOX_WAKE_CONTEXT");
+    expect(prompts[1]).toBe(prompts[0]);
+    expect(handle.session.isIdle).toBe(true);
+  } finally {
+    await handle.dispose();
+  }
+});
 
 it("runs extension shutdown with a live context when inherited summarization fails", async () => {
   const root = directory(),
@@ -120,7 +274,10 @@ it.each(["compact", "abort", "dispose"])(
       extensionFactories: [
         (pi) => {
           pi.on("before_agent_start", async (event) => {
-            if (event.prompt === "First input") {
+            if (
+              event.messageType === "user" &&
+              event.prompt === "First input"
+            ) {
               enteredInput();
               await inputBlocked;
             }
@@ -140,7 +297,7 @@ it.each(["compact", "abort", "dispose"])(
       work.push(first);
       void first.catch(() => undefined);
       await inputEntered;
-      expect(handle.session.isIdle).toBe(true);
+      expect(handle.session.isIdle).toBe(false);
       expect(activityStates).toEqual([true]);
       if (operation !== "compact") {
         const compact = handle.compactWhenIdle();
@@ -148,24 +305,24 @@ it.each(["compact", "abort", "dispose"])(
         work.push(compact, later);
         void compact.catch(() => undefined);
         void later.catch(() => undefined);
-        if (operation === "abort") await handle.abort();
-        else await handle.dispose();
+        const stopping =
+          operation === "abort" ? handle.abort() : handle.dispose();
         const reason = operation === "abort" ? "aborted" : "disposed";
-        // Neither cancellation nor queued operations wait for the plugin hook.
+        // Queued admission cancels immediately; Pi drains the starting run once
+        // the plugin hook returns, without making a model request.
         await expect(compact).rejects.toThrow(reason);
         await expect(later).rejects.toThrow(reason);
         expect(modelCalls).toBe(0);
+        releaseInput();
+        await stopping;
+        await expect(first).rejects.toThrow(reason);
         if (operation === "abort") {
-          // A fresh input may run before the old plugin hook returns. The
-          // aborted input must still never launch a second model request.
           await handle.promptWhenReady("New input after abort");
           expect(modelCalls).toBe(1);
           expect(activityStates.at(-1)).toBe(false);
         }
-        releaseInput();
-        await expect(first).rejects.toThrow(reason);
         expect(modelCalls).toBe(operation === "abort" ? 1 : 0);
-        expect(JSON.stringify(handle.manager.getBranch())).not.toContain(
+        expect(JSON.stringify(handle.manager.getBranch())).toContain(
           "First input",
         );
         return;
@@ -300,7 +457,7 @@ it.each([
       }
       await summarizing;
       if (mode === "automatic preflight")
-        expect(handle.session.isStreaming).toBe(false);
+        expect(handle.session.isStreaming).toBe(true);
       const delivery =
         mode === "manual user input"
           ? handle.promptWhenReady("New user steer", {

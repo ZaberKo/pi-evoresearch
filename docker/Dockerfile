@@ -62,11 +62,14 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 
 RUN git lfs install --skip-repo
 
-# Install the latest Pi even when it was published within the last 24 hours.
-RUN pnpm --config.minimumReleaseAge=0 add -g --ignore-scripts @earendil-works/pi-coding-agent@latest \
-    && pi install npm:pi-subagents \
-    && pi install npm:pi-web-access \
-    && pi install npm:pi-powerline-footer
+ARG PI_VERSION=1.2.0
+ARG PI_SUBAGENTS_VERSION=0.78.0
+ARG PI_WEB_ACCESS_VERSION=0.40.0
+ARG PI_POWERLINE_FOOTER_VERSION=0.20.1
+RUN pnpm --config.minimumReleaseAge=0 add -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}" \
+    && pi install "npm:pi-subagents@${PI_SUBAGENTS_VERSION}" \
+    && pi install "npm:pi-web-access@${PI_WEB_ACCESS_VERSION}" \
+    && pi install "npm:pi-powerline-footer@${PI_POWERLINE_FOOTER_VERSION}"
 
 COPY --chown=pi:pi package.json pnpm-lock.yaml pnpm-workspace.yaml /opt/pi-evoresearch/
 COPY --chown=pi:pi web/package.json /opt/pi-evoresearch/web/package.json

@@ -17,6 +17,7 @@ import {
   type MessageRenderer,
 } from "@earendil-works/pi-coding-agent";
 import { Text, type Component, type TUI } from "@earendil-works/pi-tui";
+import { isDeepStrictEqual } from "node:util";
 import type { AssistantMessage, NestedToolCalls } from "@earendil-works/pi-ai";
 import { NestedCallsView } from "./nested-calls.js";
 
@@ -29,6 +30,7 @@ export type NativeEntry = {
   [key: string]: unknown;
 };
 type Message = Record<string, unknown>;
+type ToolResult = Parameters<ToolExecutionComponent["updateResult"]>[0];
 type DisposableComponent = Component & {
   dispose?(): void;
   setExpanded?(expanded: boolean): void;
@@ -78,7 +80,10 @@ export class ConversationView {
   private streaming: AssistantMessageComponent | undefined;
   private expanded = false;
   private hideThinking = false;
-  private completedTools = new Set<string>();
+  private completedTools = new Map<
+    string,
+    { result: ToolResult; component: ToolExecutionComponent | Text }
+  >();
   private nested = new Map<string, NestedCallsView>();
   constructor(
     private tui: TUI,
@@ -130,7 +135,15 @@ export class ConversationView {
         this.cwd,
       );
       this.tools.set(id, component);
-      this.add(component);
+      const fallback = this.completedTools.get(id);
+      if (fallback?.component instanceof Text) {
+        const index = this.components.indexOf(fallback.component);
+        this.components.splice(index, 1, component);
+        fallback.component = component;
+        component.setExpanded(this.expanded);
+        component.markExecutionStarted();
+        component.updateResult(fallback.result);
+      } else this.add(component);
     } else component.updateArgs(args);
     return component;
   }
@@ -186,7 +199,11 @@ export class ConversationView {
         ],
       });
   }
-  private result(message: Message, partial = false) {
+  private result(
+    message: Message,
+    options: { partial?: boolean; canonical?: boolean } = {},
+  ) {
+    const { partial = false, canonical = false } = options;
     const id = String(message.toolCallId);
     // Pi attaches the canonical nested record at message_start, after the
     // outer tool_execution_end. Accept it even if that tool was already drawn.
@@ -211,22 +228,44 @@ export class ConversationView {
         );
         this.nested.set(id, component);
       }
+    } else if (canonical) {
+      const existing = this.nested.get(id);
+      if (existing) {
+        this.components.splice(this.components.indexOf(existing), 1);
+        this.nested.delete(id);
+      }
     }
-    if (this.completedTools.has(id)) return;
-    if (!partial) this.completedTools.add(id);
-    const tool = this.tools.get(id);
-    if (tool && Array.isArray(message.content)) {
+    const result: ToolResult = {
+      content: Array.isArray(message.content) ? message.content : [],
+      details: message.details,
+      isError: message.isError === true,
+      durationMs:
+        typeof message.durationMs === "number" ? message.durationMs : undefined,
+    };
+    const completed = this.completedTools.get(id);
+    // message_end can contain an extension's replacement of the tool result.
+    // Refresh the existing block when that final result changed; identical
+    // completion events and late partial updates do not render it again.
+    if (completed && (partial || isDeepStrictEqual(completed.result, result)))
+      return;
+    let component = this.tools.get(id) ?? completed?.component;
+    if (component instanceof ToolExecutionComponent) {
+      const tool = component;
       tool.markExecutionStarted();
-      tool.updateResult(
-        {
-          content: message.content,
-          details: message.details,
-          isError: message.isError === true,
-        },
-        partial,
-      );
-    } else if (!partial)
-      this.add(new Text("Tool result\n" + textContent(message.content), 0, 0));
+      tool.updateResult(result, partial);
+    } else if (!partial) {
+      const text = "Tool result\n" + textContent(message.content);
+      if (component instanceof Text) component.setText(text);
+      else {
+        component = new Text(text, 0, 0);
+        this.add(component);
+      }
+    }
+    if (!partial && component)
+      this.completedTools.set(id, {
+        result: structuredClone(result),
+        component,
+      });
   }
   append(message: Message) {
     switch (message.role) {
@@ -234,7 +273,7 @@ export class ConversationView {
         this.assistant(message, false);
         break;
       case "toolResult":
-        this.result(message);
+        this.result(message, { canonical: true });
         break;
       case "user": {
         const text = textContent(message.content);
@@ -367,13 +406,14 @@ export class ConversationView {
           toolCallId: event.toolCallId,
           isError: false,
         },
-        true,
+        { partial: true },
       );
     } else if (event.type === "tool_execution_end") {
       this.result({
         ...event.result,
         toolCallId: event.toolCallId,
         isError: event.isError,
+        durationMs: event.durationMs,
       });
     }
   }

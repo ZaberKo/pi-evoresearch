@@ -58,7 +58,7 @@ export class CompletionInbox {
         ids,
         remaining.map((item) => item.text),
       );
-      // Input preparation can defer acceptance without making Pi busy yet.
+      // Admission can defer acceptance before Pi starts preparing the run.
       // Reserve only this batch so settlement can still deliver newer results.
       for (const id of ids) this.inFlight.add(id);
       const release = () => {

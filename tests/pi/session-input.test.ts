@@ -94,6 +94,32 @@ it("starts a fresh admission chain after cancelling a lone blocked input hook", 
   ]);
 });
 
+it("cancels a started native run before returning an acceptance callback error", async () => {
+  const { native, input } = fixture();
+  const settled = deferred();
+  native.abort.mockReturnValue(settled.promise);
+  const failure = new Error("Acceptance failed");
+  let rejected = false;
+  const prompt = input
+    .promptWhenReady("First request", {
+      preflightResult: () => {
+        throw failure;
+      },
+    })
+    .catch((error: unknown) => {
+      expect(error).toBe(failure);
+      rejected = true;
+    });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(native.abort).toHaveBeenCalledOnce();
+  expect(rejected).toBe(false);
+  settled.resolve();
+  await prompt;
+  expect(rejected).toBe(true);
+  await input.promptWhenReady("Next request");
+  expect(native.prompt).toHaveBeenCalledTimes(2);
+});
+
 it.each(["prompt", "custom message"])(
   "releases queued input after a native %s throws before acceptance",
   async (mode) => {

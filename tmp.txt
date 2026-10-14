@@ -1,0 +1,15 @@
+docker run -it --init --name pi-research \
+  --gpus all \
+  -v "$PWD:/workspace" \
+  -v /mnt/datapool/huggingface_home/hub:/mnt/hf-hub \
+  -p 127.0.0.1:40233:40233 \
+  pi-evoresearch:dev bash
+
+mkdir -p ~/.cache/huggingface
+ln -s /mnt/hf-hub ~/.cache/huggingface/hub
+
+/skill:prepare-evoresearch
+
+Prepare this project with domain knowledge from /opt/pi-evoresearch/examples/domain-preparation-guide/pytorch-training-optimization.
+Reduce latency while improving the project's task metric.
+Use uv (.venv is already configured with all packages installed);

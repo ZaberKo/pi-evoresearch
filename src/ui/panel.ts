@@ -9,6 +9,7 @@ import {
   matchesKey,
   truncateToWidth,
   type Component,
+  type Focusable,
   type TUI,
   type TuiMouseEvent,
   type TuiMouseEventResult,
@@ -39,7 +40,8 @@ const TABS = ["Agents", "Population", "Settings"] as const;
  * Researcher input are separate components; this class routes input and
  * lays them out between a fixed header and footer.
  */
-export class ResearchPanel implements Component {
+export class ResearchPanel implements Component, Focusable {
+  private hasFocus = false;
   private data: Snapshot | null = null;
   private tab = 0;
   private loadError = "";
@@ -126,6 +128,16 @@ export class ResearchPanel implements Component {
   /** Pi's native editor used for Researcher messages. */
   get editor(): CustomEditor {
     return this.input.editor;
+  }
+
+  get focused(): boolean {
+    return this.hasFocus;
+  }
+
+  set focused(value: boolean) {
+    this.hasFocus = value;
+    this.input.focused = value;
+    this.population.focused = value;
   }
 
   private get researchStopped(): boolean {
@@ -471,6 +483,7 @@ export class ResearchPanel implements Component {
   dispose() {
     if (this.stopped) return;
     this.stopped = true;
+    this.focused = false;
     clearInterval(this.timer);
     this.pane.dispose();
     this.input.dispose();

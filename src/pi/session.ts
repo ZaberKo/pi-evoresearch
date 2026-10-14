@@ -23,6 +23,7 @@ import {
 } from "./resources.js";
 import { researchInputGuard } from "./ui.js";
 import { SessionInput } from "./session-input.js";
+import { cancelledInputGuard } from "./input-cancellation.js";
 import { reviewerInitialMessage, xmlText } from "../roles/prompts.js";
 import { join, resolve } from "node:path";
 import { existsSync } from "node:fs";
@@ -228,7 +229,11 @@ export async function createResearchSession(
         modelRuntime: runtime,
         subagentFactory,
         resources,
-        extensionFactories: [...factories, researchInputGuard],
+        extensionFactories: [
+          ...factories,
+          researchInputGuard,
+          cancelledInputGuard,
+        ],
         systemInstructions: options.systemInstructions,
       });
       const loader = services.resourceLoader;

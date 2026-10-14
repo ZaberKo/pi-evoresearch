@@ -2,7 +2,7 @@
 
 [文档入口](README.md) · [三个角色的调用关系](ARCHITECTURE.md) · [上下文](CONTEXT.md)
 
-本框架复用 Pi 中已安装并启用的 **nicobailon/pi-subagents**，npm 包名为 `pi-subagents`；当前集成测试使用 npm 原版 **0.76.1**，Pi SDK 为 **1.1.0**。Researcher、Worker、Reviewer 由框架直接创建；它们内部的局部调查和实施助手使用上游 `subagent` 工具。两者各自管理生命周期，普通助手不占 proposal 或正式 Worker 名额。
+本框架复用 Pi 中已安装并启用的 **nicobailon/pi-subagents**，npm 包名为 `pi-subagents`；当前集成测试使用 npm 原版 **0.78.0**，Pi SDK 为 **1.2.0**。Researcher、Worker、Reviewer 由框架直接创建；它们内部的局部调查和实施助手使用上游 `subagent` 工具。两者各自管理生命周期，普通助手不占 proposal 或正式 Worker 名额。
 
 同一个已安装包在各角色独立进程中加载，插件模块变量、缓存和关闭清理互不影响。Pi SDK 解析到启动方已安装的同一套模块文件，但内存分别属于各进程。框架不复制或改写上游包文件，也不改变上游工具、通知和前后台助手的运行策略。
 
@@ -83,7 +83,7 @@ Pi 加载已安装插件的公开扩展入口后，上游注册 `subagent` 工�
 
 Researcher、Reviewer 的助手桥接可注册 `list_completed_workers`、`get_worker`、`get_result_frontier`；助手定义还需要允许相应工具才能调用。`research-explorer` 显式列出三者。Worker 及其助手没有这三个查询，只处理自身任务和允许的本地材料。查询工具已有说明与 Schema，不再额外把它们的说明注入通用助手提示词。
 
-前台助手是所属角色进程内的新 Pi 会话；后台助手由上游独立 runner 进程运行。这是 pi-subagents 自己的设计，本框架只把 Researcher、Worker、Reviewer 三类正式角色分到不同进程，不强制把角色内部每个助手再拆进程。前台不会自动加载父会话的全部扩展，后台默认按上游发现规则加载，Agent 也可以明确指定扩展列表。本框架通过公开 `required-child-extensions` 接口传递必需的研究桥接，所以 `extensions: []` 不能跳过所属角色的权限和请求调度。无需通过修改全局 cwd 或进程环境变量来临时选择角色。0.76.1 中，必需扩展的 `session_start` 初始化失败会阻止助手启动，避免模型在研究桥接未就绪时继续执行。
+前台助手是所属角色进程内的新 Pi 会话；后台助手由上游独立 runner 进程运行。这是 pi-subagents 自己的设计，本框架只把 Researcher、Worker、Reviewer 三类正式角色分到不同进程，不强制把角色内部每个助手再拆进程。前台不会自动加载父会话的全部扩展，后台默认按上游发现规则加载，Agent 也可以明确指定扩展列表。本框架通过公开 `required-child-extensions` 接口传递必需的研究桥接，所以 `extensions: []` 不能跳过所属角色的权限和请求调度。无需通过修改全局 cwd 或进程环境变量来临时选择角色。0.78.0 中，必需扩展的 `session_start` 初始化失败会阻止助手启动，避免模型在研究桥接未就绪时继续执行。
 
 每个所属角色提供自己的经认证本机回环桥接；子会话的研究查询、权限检查和模型请求回到该角色处理，不另开一套可写研究数据库，也不把凭据或 provider 闭包复制进后台进程。虚拟模型通过公开 `registerVirtualModel` 注册子侧代理，每次路由回到所属角色解析，子会话由 Pi 保存自己的路由状态；实际请求继续经过所属角色的凭据与并发调度。一个角色关闭时，只清理自己进程内注册的助手。
 
@@ -118,7 +118,7 @@ subagent({ action: "stop", id: "<run-id>" });
 
 运行 ID 原样来自工具结果；不要把 Agent 名称、display label 或种群 Worker ID 当成运行 ID。
 
-后台结束后，上游投递 `subagent-notify` custom message，相邻成功结果可短暂合并，失败或需要处理的结果及时投递。调用角色正忙时，通知按 Pi 默认 steer 排入；空闲时先保存通知，再发送 `Subagent updates above.` 用户消息唤醒角色，使新一轮正常构建完整 system prompt。框架保留上游投递语义，不修改整个角色的 `followUpMode`。
+后台结束后，上游投递 `subagent-notify` custom message，相邻成功结果可短暂合并，失败或需要处理的结果及时投递。调用角色正忙时，通知按 Pi 默认 steer 排入；空闲时先保存通知，再通过原生用户消息唤醒角色，使新一轮正常构建完整 system prompt。用户取消父会话后，后台助手继续运行，但其通知只保存到会话，等待下一次人工输入，不自动唤醒。框架保留上游投递语义，不修改整个角色的 `followUpMode`。
 
 **这与正式 Worker 通知不同。** 正式 Worker 先写 SQLite inbox，Researcher 在原生 `agent_before_settle` 阶段合并全部待交付报告；已空闲时则由 runner 唤醒。助手通知不写入这个 inbox，不重复投递一份正式报告，也不能据其完成就把种群 Worker 标成完成。正式流程见[上下文设计](CONTEXT.md#通知如何进入上下文)。
 
@@ -178,7 +178,7 @@ ask-user / ask-question 这类插件也可以兼容后台执行，需遵守以�
 
 这不等于自动禁用所有交互工具：当前工具定义没有通用的 `requiresUI` 标记，已注册工具仍可能出现在模型可用列表中；正式角色的工具权限检查照常生效。插件若另建一个只由按键回调结束的 Promise、不断重试已取消的弹窗，或自行等待外部输入，仍可能卡住。独立角色进程隔离内存，不保证任意插件都能无人值守运行；`llm.request_timeout_seconds` 也不是插件工具的执行超时。遇到具体不兼容插件，应核对其无界面处理，或用 Pi 的资源配置禁用对应扩展；当前没有单独的按角色扩展排除配置。
 
-原生模式约定见 [Pi 扩展文档](https://github.com/earendil-works/pi/blob/v1.1.0/packages/coding-agent/docs/extensions.md#mode-behavior)。框架不通过工具名称或扫描插件源码猜测它是否需要 UI。
+原生模式约定见 [Pi 扩展文档](https://github.com/earendil-works/pi/blob/v1.2.0/packages/coding-agent/docs/extensions.md#mode-behavior)。框架不通过工具名称或扫描插件源码猜测它是否需要 UI。
 
 ## 上游依据
 
@@ -187,9 +187,9 @@ ask-user / ask-question 这类插件也可以兼容后台执行，需遵守以�
 - [subagent 工具](https://github.com/nicobailon/pi-subagents/blob/main/docs/tool-reference.md)
 - [后台通知与配置](https://github.com/nicobailon/pi-subagents/blob/main/docs/configuration.md)
 
-这些链接指向上游当前文档；当前集成验证使用 npm 发布包 0.76.1 和 Pi 1.1.0；测试范围见[集成测试](TESTING.md)。运行时使用用户实际启用的版本，因此需保有本文所用的公开接口。升级时需要重新核对协议、权限、通知、调度和终止语义，不能只更新版本号。
+这些链接指向上游当前文档；当前集成验证使用 npm 发布包 0.78.0 和 Pi 1.2.0；测试范围见[集成测试](TESTING.md)。运行时使用用户实际启用的版本，因此需保有本文所用的公开接口。升级时需要重新核对协议、权限、通知、调度和终止语义，不能只更新版本号。
 
-Pi 1.1.0 的嵌套工具调用 `ctx.executeTool()` 仍经过角色的 `tool_call` 检查；嵌套调用不扩大 Worker 或 Reviewer 的权限。Reviewer 允许 `subagents_enable` 按需启用上游助手工具。跨进程桥只转发框架查询和托管 Bash；其他插件的嵌套调用由所在子会话的原生 Pi 执行。
+Pi 1.2.0 的嵌套工具调用 `ctx.executeTool()` 仍经过角色的 `tool_call` 检查；嵌套调用不扩大 Worker 或 Reviewer 的权限。Reviewer 允许 `subagents_enable` 按需启用上游助手工具。跨进程桥只转发框架查询和托管 Bash；其他插件的嵌套调用由所在子会话的原生 Pi 执行。
 
 `complete_worker`、`refresh_researcher`、`approve_review` 和 `request_changes` 使用 Pi 原生 `exposure: "model-only"`：模型可以直接调用，其他工具不能通过 `ctx.executeTool()` 间接调用，避免在一个尚未返回的外层工具中结束角色或提交最终决定。原有角色、状态和证据校验继续生效。
 

@@ -6,7 +6,12 @@ import {
   CustomEditor,
   getSelectListTheme,
 } from "@earendil-works/pi-coding-agent";
-import { Input, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import {
+  CURSOR_MARKER,
+  Input,
+  Text,
+  type TuiMouseEvent,
+} from "@earendil-works/pi-tui";
 
 vi.mock("@earendil-works/pi-coding-agent", async (original) => ({
   ...(await original<typeof pi>()),
@@ -23,6 +28,47 @@ beforeEach(() => vi.resetAllMocks());
 afterEach(() => vi.restoreAllMocks());
 
 describe("Research panel input", () => {
+  it.each([false, true])(
+    "propagates native focus changes to the editor and filter (fullscreen=%s)",
+    async (fullscreen) => {
+      const { panel, tui } = panelFixture({ fullscreen });
+      await panel.refresh();
+      const hasCursor = () =>
+        panel.render(120).join("\n").includes(CURSOR_MARKER);
+      const other = new Text("Other dialog", 0, 0);
+      expect(hasCursor()).toBe(true);
+      tui.setFocus(other);
+      expect(panel.focused).toBe(false);
+      expect(panel.editor.focused).toBe(false);
+      expect(hasCursor()).toBe(false);
+      tui.setFocus(panel);
+      expect(panel.editor.focused).toBe(true);
+      expect(hasCursor()).toBe(true);
+
+      panel.handleInput("\x1b"); // Browse, retaining the panel's focus.
+      expect(panel.focused).toBe(true);
+      expect(hasCursor()).toBe(false);
+      panel.handleInput("2");
+      panel.handleInput("\x06"); // Population filter.
+      panel.handleInput("筛选");
+      expect(hasCursor()).toBe(true);
+      tui.setFocus(other);
+      expect(hasCursor()).toBe(false);
+      tui.setFocus(panel);
+      expect(hasCursor()).toBe(true);
+      expect(panel.render(120).join("\n")).toContain("筛选");
+      panel.handleInput("\x1b");
+      expect(hasCursor()).toBe(false);
+      panel.handleInput("1");
+      panel.handleInput("\r");
+      panel.handleInput("\r"); // Write again.
+      expect(hasCursor()).toBe(true);
+      panel.dispose();
+      expect(panel.editor.focused).toBe(false);
+      expect(hasCursor()).toBe(false);
+    },
+  );
+
   it("enables input with Enter without submitting the draft, and leaves with Escape", () => {
     const { panel } = panelFixture({ activateInput: false });
     panel.editor.setText("Existing draft");
@@ -292,6 +338,15 @@ describe("Research panel input", () => {
     expect(shortcut).toHaveBeenCalledOnce();
     expect(panel.editor.focused).toBe(true);
     expect(panel.editor.getText()).toBe("one two");
+  });
+
+  it("dispatches an unclaimed plugin shortcut only once before normal editing", () => {
+    const { panel } = panelFixture();
+    const shortcut = vi.fn(() => false);
+    panel.editor.onExtensionShortcut = shortcut;
+    panel.handleInput("字");
+    expect(shortcut).toHaveBeenCalledExactlyOnceWith("字");
+    expect(panel.editor.getText()).toBe("字");
   });
 
   it("keeps Researcher draft separate from a Worker filter and preserves it across history focus", () => {
