@@ -1,9 +1,8 @@
 # pi-evoresearch
 
+[![Version](https://img.shields.io/github/package-json/v/ZaberKo/pi-evoresearch)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
-[![GitHub stars](https://img.shields.io/github/stars/ZaberKo/pi-evoresearch?style=flat)](https://github.com/ZaberKo/pi-evoresearch/stargazers)
-[![GitHub issues](https://img.shields.io/github/issues/ZaberKo/pi-evoresearch)](https://github.com/ZaberKo/pi-evoresearch/issues)
 
 **English** | [简体中文](README.zh-CN.md)
 
