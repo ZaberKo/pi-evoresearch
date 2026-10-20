@@ -76,7 +76,7 @@ Population 的列表中 ↑/↓ 选择 Worker，Ctrl+F 筛选；Worker 按创建
 
 所有操作都有键盘路径，底部一行列出当前可用按键。鼠标行为跟随 Pi 的 TUI 模式，面板不另行捕获鼠标：
 
-- **fullscreen（Pi 1.0 默认）**：Pi 原生分发鼠标：可点击页签、Agent 行、Population 条目和输入框，滚轮滚动当前页面或会话，不影响宿主会话。点击以外的拖动交给 Pi 原生文字选择，默认松开即复制（Pi 设置 `fullscreenCopyOnSelect`）。
+- **fullscreen（默认）**：Pi 原生分发鼠标：可点击页签、Agent 行、Population 条目和输入框，滚轮滚动当前页面或会话，不影响宿主会话。点击以外的拖动交给 Pi 原生文字选择，默认松开即复制（Pi 设置 `fullscreenCopyOnSelect`）。
 - **regular**：在 Pi 设置中把 `tuiMode` 设为 `regular`，或以 `pi --tui-mode regular` 启动。鼠标完全交给终端，可直接拖选、复制文字，滚轮照常作用于终端；面板用键盘操作。
 
 Population 使用全宽列表，Enter 打开所选条目的全宽详情，Esc 返回列表；Worker 详情按 `c` 查看会话、`r` 查看审查历史。顶层页面按 Esc 返回普通 Pi，研究继续运行。
@@ -98,7 +98,7 @@ set -g mouse on
 set -g extended-keys on
 ```
 
-tmux 3.5 及以上还可加 `set -g extended-keys-format csi-u`；3.2–3.4 不要加这一行，Pi 支持其默认的 xterm 扩展按键格式。普通 Enter、Esc、方向键和数字切页沿用原操作；修改过的 Enter 是否能区分，取决于外层终端和 tmux 的键盘配置。
+如果 tmux 支持 `extended-keys-format`，还可加 `set -g extended-keys-format csi-u`；不支持时省略该项，Pi 也支持默认的 xterm 扩展按键格式。普通 Enter、Esc、方向键和数字切页沿用原操作；修改过的 Enter 是否能区分，取决于外层终端和 tmux 的键盘配置。
 
 面板本身不写剪贴板。regular 模式下用终端原生选择或 tmux copy mode 复制；fullscreen 下由 Pi 原生选择负责复制，行为以 Pi 的 `fullscreenCopyOnSelect` 设置为准。
 

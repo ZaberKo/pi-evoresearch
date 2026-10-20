@@ -1,6 +1,5 @@
 # pi-evoresearch
 
-[![Version](https://img.shields.io/github/package-json/v/ZaberKo/pi-evoresearch)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
 

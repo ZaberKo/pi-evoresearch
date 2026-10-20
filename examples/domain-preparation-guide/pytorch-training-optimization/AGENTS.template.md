@@ -6,7 +6,7 @@ Coding rules for this PyTorch training project. Follow them when editing candida
 
 Ignore purely cosmetic formatting issues (such as indentation) that do not affect code logic or execution.
 
-The target python version >= 3.10, do not use `from __future__ import annotations`.
+Use the project's supported Python environment. Do not use `from __future__ import annotations`.
 
 Docstrings: Use Google-style docstrings. Use single backticks for inline code references (e.g. `block_choices`), not Sphinx-style double backticks (e.g. ``block_choices``). Avoid duplicating type information in docstrings if type hints are present in the signature.
 

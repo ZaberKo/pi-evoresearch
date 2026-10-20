@@ -149,9 +149,9 @@ TUI 实时会话通过 `/api/session-live` 读取角色内存快照及后续事�
 
 面板复用 Pi 的终端与键盘适配，不修改用户的 tmux 配置，也不要求开启 `allow-passthrough`。布局取当前 pane 提供的终端尺寸，不依赖整个显示器或 tmux window 的大小。面板不开启终端鼠标报告：regular 模式下鼠标归终端（及 tmux），fullscreen 使用 Pi 原生鼠标分发。
 
-本机 tmux 3.4 的真实 PTY 测试覆盖两种 Pi 模式下的切页、进入 Population 详情并滚动、窗口缩放、输入开关及退出后恢复宿主；regular 模式还检查打开面板后 tmux 的鼠标标志不变，fullscreen 模式检查点击与滚轮。测试使用独立 tmux server，不读取或修改用户配置；它不等于验证所有终端的桌面剪贴板。
+本机 tmux 的真实 PTY 测试覆盖两种 Pi 模式下的切页、进入 Population 详情并滚动、窗口缩放、输入开关及退出后恢复宿主；regular 模式还检查打开面板后 tmux 的鼠标标志不变，fullscreen 模式检查点击与滚轮。测试使用独立 tmux server，不读取或修改用户配置；它不等于验证所有终端的桌面剪贴板。
 
-使用配置与复制边界见[使用指南](USAGE.md#tmux)。修改过的 Enter 由 Pi 自身解析，面板不另设一套 tmux 按键；Pi 自带 `docs/tmux.md` 说明了 extended keys 的版本要求。
+使用配置与复制边界见[使用指南](USAGE.md#tmux)。修改过的 Enter 由 Pi 自身解析，面板不另设一套 tmux 按键；Pi 自带 `docs/tmux.md` 说明了 extended keys 的配置要求。
 
 ## 会话与历史
 
@@ -163,7 +163,7 @@ Dashboard 按原生消息类型展示：user 正文按原文显示，保留换�
 
 TUI 和 Dashboard 将 Pi 的 `nestedCalls` 记录展示在父工具下面；TUI 不把没有独立历史消息的嵌套执行事件创建成独立工具卡片。父工具结果到达后显示与重开历史一致的调用名称、状态、参数及错误。记录被 Pi 截断、参数省略或调用尚未结束时如实标注，不补造未保存的子调用输出。
 
-鼠标遵循 Pi 的 TUI 模式约定。Pi 1.0 默认 fullscreen，可用 `tuiMode: "regular"` 或 `pi --tui-mode regular` 切回 regular。regular 模式把鼠标留给终端，因为终端拥有滚动历史；每项操作都保留键盘路径。面板不自行开启鼠标报告，因此 regular 下可直接用终端拖选复制，滚轮也照常作用于终端。fullscreen 下 Pi 把规范化的鼠标事件分发给面板的 `handleMouse`：面板只认领页签、Agent 行、Population 条目、输入框的点击以及滚轮；其余拖动交给 Pi 原生文字选择（`fullscreenCopyOnSelect` 默认松开即复制）。滚轮始终由面板处理，不会滚动面板背后的宿主会话。鼠标相关提示（如“click here”）只在 fullscreen 显示。Population 列表与详情均为单栏，按行选择不会混入另一个面板。
+鼠标遵循 Pi 的 TUI 模式约定。Pi 默认 fullscreen，可用 `tuiMode: "regular"` 或 `pi --tui-mode regular` 切回 regular。regular 模式把鼠标留给终端，因为终端拥有滚动历史；每项操作都保留键盘路径。面板不自行开启鼠标报告，因此 regular 下可直接用终端拖选复制，滚轮也照常作用于终端。fullscreen 下 Pi 把规范化的鼠标事件分发给面板的 `handleMouse`：面板只认领页签、Agent 行、Population 条目、输入框的点击以及滚轮；其余拖动交给 Pi 原生文字选择（`fullscreenCopyOnSelect` 默认松开即复制）。滚轮始终由面板处理，不会滚动面板背后的宿主会话。鼠标相关提示（如“click here”）只在 fullscreen 显示。Population 列表与详情均为单栏，按行选择不会混入另一个面板。
 
 对话滚动直接使用 Pi 原生 ScrollView 的状态管理，不另存一套 follow/最大滚动位置。TUI 打开会话时跟随最新输出；手动向上滚动后停止跟随。发送 Researcher 消息（包括 steer/queue）时恢复跟随，Ctrl+End 或手动滚回底部也会恢复。恢复发生在提交时，若用户在等待消息投递期间又手动滚动，稍后完成的投递不会把视图拉回底部。仅编辑草稿不改变滚动位置。实时 Agent 结束后，读取保存记录期间保留原会话画面，避免临时清空内容将浏览位置重置到顶部。
 

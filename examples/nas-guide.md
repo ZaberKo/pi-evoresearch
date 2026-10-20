@@ -4,7 +4,7 @@
 
 ## 1. 用 Docker 启动
 
-Pi 没有对 Agent 操作进行权限管理，Agent 拥有运行用户的完整权限，可能误删或修改项目之外的内容。建议在 Docker 中运行，以限制影响范围；也方便通过镜像保留和控制 Pi 及相关插件的版本，它们更新很快。
+Pi 没有对 Agent 操作进行权限管理，Agent 拥有运行用户的完整权限，可能误删或修改项目之外的内容。建议在 Docker 中运行，以限制影响范围；也方便通过镜像统一管理 Pi 及相关插件的运行环境。
 
 以下以 Linux + NVIDIA GPU 为例，宿主机需安装 Docker、NVIDIA 驱动和 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)。
 
