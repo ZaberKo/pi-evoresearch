@@ -1,14 +1,16 @@
 """Inference-latency measurement for PyTorch modules and callables.
 
-Self-contained: depends only on `torch` (plus `torch_npu` when measuring on
-an Ascend NPU). Copy this file into the prepared project's fixed evaluation
-code; candidate code must not import or modify it.
+Self-contained: depends on `torch`, plus `torch_npu` on Ascend and `torchair`
+for compiled NPU inference. Copy this file into the prepared project's fixed
+evaluation code; candidate code must not import or modify it.
 
-Protocol (see PREPARE.md, "Measure latency correctly"):
+Protocol (see PREPARE.md, "Latency measurement"):
 
 * the target runs in `eval()` mode under `torch.inference_mode()`;
 * inputs are moved to the device once, outside the timed loop;
-* optional `torch.compile` happens before warmup, with one untimed forward;
+* optional `torch.compile` gets three untimed preparation forwards, allowing
+  one-shot state initialization and a spare call under raised recompile limits;
+  warmup and timing restore the previous limits and retain native eager fallback;
 * accelerators are timed with device events recorded back-to-back and a single
   synchronize at the end; the CPU uses `time.perf_counter`;
 * garbage collection is disabled during timing;
@@ -22,15 +24,21 @@ Self-check (CPU only, no accelerator needed)::
 import gc
 import statistics
 import time
-import warnings
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+# Requires torch >= 2.6.0.
 import torch
+import torch._dynamo.config as dynamo_config
 from torch import nn
 
 ACCELERATORS = {"cuda", "npu"}
+# Initial compilation, a possible recompile after one-shot state initialization,
+# and one spare call. Ordinary warmup starts only after these preparation calls.
+_COMPILE_ITERS = 3
+_UNLIMITED_RECOMPILES = 2**31 - 1
 
 
 @dataclass(frozen=True)
@@ -119,17 +127,29 @@ def tree_to_device(obj: Any, device: torch.device) -> Any:
     return obj
 
 
-def _compile_for_device(fn: Callable[..., Any], device: torch.device) -> Callable[..., Any]:
-    """Wrap `fn` with `torch.compile`; fall back to eager if unsupported."""
-    try:
-        return torch.compile(fn, dynamic=False)
-    except Exception as error:  # noqa: BLE001 - compile backends raise many types
-        warnings.warn(
-            f"torch.compile unavailable on {device}; measuring eager mode ({error!r})",
-            RuntimeWarning,
-            stacklevel=2,
-        )
-        return fn
+def _unlimited_recompile_patch() -> AbstractContextManager[None]:
+    """Temporarily raise both limits, accepting their old and new names."""
+    overrides: dict[str, int] = {}
+    for current, legacy in (
+        ("recompile_limit", "cache_size_limit"),
+        ("accumulated_recompile_limit", "accumulated_cache_size_limit"),
+    ):
+        name = current if hasattr(dynamo_config, current) else legacy
+        overrides[name] = _UNLIMITED_RECOMPILES
+    return dynamo_config.patch(overrides)
+
+
+def _compile_for_device(
+    fn: Callable[..., Any], device: torch.device
+) -> Callable[..., Any]:
+    """Wrap the target with the compilation backend required by its device."""
+    if device.type == "npu":
+        try:
+            import torchair
+        except ImportError as error:
+            raise RuntimeError("torch.compile on NPU requires torchair") from error
+        return torch.compile(fn, backend=torchair.get_npu_backend())
+    return torch.compile(fn)
 
 
 @torch.inference_mode()
@@ -147,9 +167,11 @@ def measure_module_latency(
     If `target` is an `nn.Module` it is moved to `device` and set to
     `.eval()`. A plain callable (for example a closure wrapping preprocessing,
     a module and postprocessing) must already handle device placement and eval
-    mode for anything it wraps. With `compile=True` the target is wrapped in
-    `torch.compile` and specialized by one untimed forward on the fixed
-    measurement shapes before warmup and timing.
+    mode for anything it wraps. With `compile=True`, three untimed forwards
+    prepare the target under raised recompile limits. Warmup and timing then
+    restore the previous limits, allowing PyTorch's native eager fallback when
+    those limits are reached. `compile=False` measures eager execution directly.
+    NPU compilation requires `torchair`.
 
     Args:
         target: Module or callable invoked with `input_args`/`input_kwargs`
@@ -158,7 +180,7 @@ def measure_module_latency(
         device: Device to measure on (`cpu`, `cuda:N` or `npu:N`).
         input_kwargs: Keyword inputs.
         repetitions: Number of timed calls.
-        warmup: Untimed calls before timing (allocator and kernel warm-up).
+        warmup: Untimed calls after compilation preparation, before timing.
         compile: Whether to measure with `torch.compile`.
 
     Returns:
@@ -168,6 +190,8 @@ def measure_module_latency(
     """
     if repetitions < 1:
         raise ValueError("repetitions must be >= 1")
+    if warmup < 0:
+        raise ValueError("warmup must be >= 0")
     if input_kwargs is None:
         input_kwargs = {}
 
@@ -182,17 +206,20 @@ def measure_module_latency(
     empty_cache(device)
 
     if compile:
-        forward_fn = _compile_for_device(forward_fn, device)
-        # torch.compile is lazy: one forward on the fixed shapes finishes JIT
-        # before warmup/timing.
-        forward_fn(*input_args, **input_kwargs)
-        synchronize(device)
+        # Limits are checked during execution, not when torch.compile wraps the
+        # target. Raise them only for preparation and restore them before warmup.
+        with _unlimited_recompile_patch():
+            forward_fn = _compile_for_device(forward_fn, device)
+            for _ in range(_COMPILE_ITERS):
+                forward_fn(*input_args, **input_kwargs)
+            synchronize(device)
 
     accelerated = device.type in ACCELERATORS
     # Pre-allocate events to keep allocation out of the timed loop.
     events = [make_events(device) for _ in range(repetitions)] if accelerated else []
 
     gc.collect()
+    gc_was_enabled = gc.isenabled()
     gc.disable()
     try:
         for _ in range(warmup):
@@ -212,7 +239,8 @@ def measure_module_latency(
                 forward_fn(*input_args, **input_kwargs)
                 times.append((time.perf_counter() - t0) * 1000.0)
     finally:
-        gc.enable()
+        if gc_was_enabled:
+            gc.enable()
 
     return LatencyStats.from_samples(times)
 

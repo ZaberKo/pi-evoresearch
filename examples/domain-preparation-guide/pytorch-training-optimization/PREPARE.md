@@ -4,7 +4,7 @@ Prepare an existing Python/PyTorch training project so that research can improve
 
 ## Supporting files
 
-- [`tools/latency.py`](tools/latency.py): the latency protocol as a self-contained module (`torch` only; `torch_npu` on Ascend). Copy it unchanged into the project's fixed evaluation code and adapt the call site. `python latency.py` is a CPU self-check.
+- [`tools/latency.py`](tools/latency.py): the latency protocol as a self-contained module (`torch`; `torch_npu` on Ascend, plus `torchair` for compiled NPU inference). Copy it unchanged into the project's fixed evaluation code and adapt the call site. `python latency.py` is a CPU self-check.
 - [`AGENTS.template.md`](AGENTS.template.md): Python style and Huawei Ascend NPU coding rules. Copy it to the project's root `AGENTS.md` when the project has none. If `AGENTS.md` already exists, merge these sections into it without removing the project's own instructions. Reference the resulting `AGENTS.md` from `research.md`.
 
 ## Prepare the project for evaluation
@@ -30,6 +30,8 @@ Console output: one line per epoch or evaluation interval (step, train loss, val
 Get from the user or the deployment configuration: the limit, the statistic it refers to (median, p95, worst case), the device class, batch size, precision and representative input shapes. Check the device class against the deployment target; when only the training hardware is available, say so in the task and time there. Because candidates may change preprocessing and input shapes, define the timed path from a fixed external input to the task-level output; if the requirement is forward-only, keep that definition and report the pipeline latency as an observation.
 
 [`tools/latency.py`](tools/latency.py) implements the protocol (eval mode, `inference_mode`, optional `torch.compile`, warmup, device events or host timer, synchronize, sorted samples). `measure_module_latency(target, input_args, device, repetitions=20, warmup=20, compile=True)` returns `LatencyStats` with median, mean, std, p90, p99, min, max and `samples_ms`; use `to_dict()` for evidence and `summary()` for the console line. Pass a callable wrapping the full path when the requirement covers preprocessing. Time without competing work on the device.
+
+With compilation enabled, temporarily raise the recompile limits for three untimed preparation calls: initial compilation, a possible recompile after one-shot state initialization, and one spare call. Restore the previous limits before ordinary warmup and timing. PyTorch's native eager fallback at its default limits is an expected execution path, not a failed measurement. `compile=False` measures eager execution directly.
 
 ### Verification
 
