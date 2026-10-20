@@ -89,7 +89,14 @@ export function roleGuard(
         throw new Error(
           "This tool is reserved for the supervising research role. Complete your delegated task and return your findings to it.",
         );
-      if (role === "reviewer" && !REVIEWER_TOOLS.has(event.toolName))
+      // With outputSchema, pi-subagents adds this internal result protocol
+      // independently of the helper's capability ceiling. It grants no edits.
+      const helperResult = helper && event.toolName === "structured_output";
+      if (
+        role === "reviewer" &&
+        !REVIEWER_TOOLS.has(event.toolName) &&
+        !helperResult
+      )
         throw new Error(
           "Reviewer cannot use this tool: it cannot edit files or change research state. Inspect with read, search, shell, query, web or subagent tools and leave the worktree unchanged.",
         );

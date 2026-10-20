@@ -425,19 +425,60 @@ it.each(["list_completed_workers", "get_worker", "get_result_frontier"])(
   },
 );
 
-it("allows the native subagent activation tool for Reviewers", async () => {
-  const guard = roleGuard("reviewer", {} as Research, undefined);
+it.each(["researcher", "worker", "reviewer"] as const)(
+  "%s permits native helper coordination for itself and nested coordinators",
+  async (role) => {
+    const guard = roleGuard(role, {} as Research, undefined, {
+      ownerSessionId: () => "owner",
+    });
+    for (const sessionId of ["owner", "helper"])
+      for (const toolName of [
+        "subagents_enable",
+        "bg_wait",
+        "contact_supervisor",
+        "subagent_supervisor",
+        "web_enable",
+      ])
+        expect(
+          await guard(
+            {
+              type: "tool_call",
+              toolName,
+              toolCallId: toolName,
+              input: {},
+            } as ToolCallEvent,
+            {
+              sessionManager: { getSessionId: () => sessionId },
+            } as unknown as ExtensionContext,
+          ),
+        ).toBeUndefined();
+  },
+);
+
+it("keeps structured helper results separate from the Reviewer's own decision tools", async () => {
+  const guard = roleGuard("reviewer", {} as Research, undefined, {
+    ownerSessionId: () => "owner",
+  });
+  const call = {
+    type: "tool_call",
+    toolName: "structured_output",
+    toolCallId: "result",
+    input: { value: { inspected: true } },
+  } as ToolCallEvent;
+  const context = (sessionId: string) =>
+    ({
+      sessionManager: { getSessionId: () => sessionId },
+    }) as unknown as ExtensionContext;
+  expect(await guard(call, context("helper"))).toBeUndefined();
+  expect(await guard(call, context("owner"))).toMatchObject({ block: true });
   expect(
-    await guard(
-      {
-        type: "tool_call",
-        toolName: "subagents_enable",
-        toolCallId: "enable",
-        input: {},
-      } as ToolCallEvent,
-      {} as ExtensionContext,
+    await guard({ ...call, toolName: "approve_review" }, context("helper")),
+  ).toMatchObject({
+    block: true,
+    reason: expect.stringContaining(
+      "reserved for the supervising research role",
     ),
-  ).toBeUndefined();
+  });
 });
 
 it.each(["worker", "reviewer"] as const)(
