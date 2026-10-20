@@ -4,17 +4,16 @@ Coding rules for this JAX training project. Follow them when editing candidate c
 
 ## Python rules
 
-Use the project's supported Python version and dependency environment. Do not use `from __future__ import annotations`. Use Google-style docstrings and single backticks for inline code references; avoid repeating type information already present in signatures. Use built-in generic types and `X | None` annotations. Do not hide circular imports behind `TYPE_CHECKING`; resolve the dependency instead.
+- **Formatting:** Ignore purely cosmetic formatting issues (such as indentation) that do not affect code logic or execution.
+- **Environment:** Use the project's supported Python version and dependency environment. Do not use `from __future__ import annotations`.
+- **Docstrings:** Use Google-style docstrings. Use single backticks for inline code references (e.g. `block_choices`), not Sphinx-style double backticks. Avoid duplicating type information in docstrings if type hints are present in the signature.
+- **Type hints:** Use PEP 585 built-in generics (`list[int]`, not `List[int]`) and PEP 604 union syntax (`X | None`, not `Optional[X]`).
+- **Imports:** Do not use `TYPE_CHECKING` to hide imports and paper over circular references. Break the cycle (move shared types, invert a dependency, or merge modules) so every import is a real runtime import.
 
 ## JAX on NVIDIA GPU
 
-- Run each formal experiment on exactly one assigned, idle NVIDIA GPU. Set `CUDA_VISIBLE_DEVICES` before importing JAX or initializing any accelerator runtime. Use the single visible GPU, not its original host index inside the process. Do not silently fall back to CPU.
-- Keep transformed functions pure: pass parameters, model state and PRNG keys explicitly; return updated training state. Do not mutate Python objects, consume Python/NumPy randomness, or perform file I/O inside `jit`/`grad`/`vmap` functions.
-- Build and reuse JIT functions outside training and evaluation loops. Keep shapes, dtypes and static configuration stable within each measurement workload. Do not create a fresh JIT wrapper on every step.
-- Inference must use the selected checkpoint with frozen state, disabled dropout and inference-mode normalization. Capture static model configuration in the predictor; pass parameter and state arrays as dynamic arguments so XLA does not treat the checkpoint as embedded constants. Follow the project's existing model library API; JAX itself has no universal `.eval()` method.
-- Use explicit PRNG keys and split them for independent stochastic operations. Preserve the task's seed and data-split policy. Do not reuse training augmentation or dropout behavior for deterministic evaluation unless the task explicitly requires it.
-- Preserve the fixed evaluator's input workload, dtype and matrix-multiplication precision policy. Latency defaults to batch size 1 regardless of the training batch size. Do not change global precision, XLA flags or allocator settings to alter the comparison conditions.
-- JAX dispatch and `device_put` are asynchronous. Use `jax.block_until_ready()` on the complete output pytree when a completed result is required, including timing and stage boundaries. Do not use PyTorch/CuPy events as a substitute for synchronizing JAX execution.
-- Reuse the project's fixed latency helper. Do not modify the timing protocol, include compilation in its samples, or donate buffers that it reuses across iterations. Keep scoring and latency inference consistent.
-
-Use JAX's Python APIs and existing operators. Do not implement custom kernels with Pallas, Triton, CUDA/C++/PTX or FFI, and do not patch dependencies. Standard JAX/XLA compilation is allowed.
+- **Devices:** Set `CUDA_VISIBLE_DEVICES` before importing JAX. Inside the process, use the visible GPU's local index rather than its original host index; do not silently fall back to CPU.
+- **State and randomness:** Follow the model library's state-management API; do not rely on ordinary Python side effects inside JAX transformations. Use typed keys from `jax.random.key(seed)` and `jax.random.split` for independent random operations.
+- **JIT:** Reuse JIT functions rather than recreating them inside loops. Keep model configuration static and pass parameter/state arrays as dynamic inputs; changing shapes, dtypes or static arguments can trigger retracing.
+- **Inference:** Use the model library's inference mode with frozen state, checkpoint normalization statistics and dropout disabled.
+- **Synchronization:** JAX dispatch and `device_put` are asynchronous. Use `jax.block_until_ready()` on the complete output pytree when measuring completed work. Do not donate input buffers that the latency helper reuses.

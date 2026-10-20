@@ -3,10 +3,12 @@
 Depends only on JAX and the Python standard library. Copy this file unchanged
 into the prepared project's fixed evaluation code.
 
-Inputs and parameters are placed on the device once. A `jax.jit` wrapper is
-compiled and executed once before warmup. Each subsequent call waits for all
-output array leaves before stopping its host timer. Compilation and initial
-device transfers are excluded; Python dispatch and synchronization are included.
+Inputs and parameters are placed on the device once. With `jit=True`, a
+`jax.jit` wrapper is compiled and executed once before warmup, and warmup/timing
+disallow new JIT tracing. With `jit=False`, the callable runs without that
+wrapper or tracing restriction. Each call waits for all output array leaves
+before stopping its host timer. Initial compilation and device transfers are
+excluded; Python dispatch and synchronization are included.
 This measures sequential call latency, not device-only time or throughput.
 
 Self-check: `python latency.py` on NVIDIA GPU; `python latency.py --cpu` for a
@@ -19,6 +21,7 @@ import math
 import statistics
 import time
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -84,8 +87,9 @@ def measure_function_latency(
     input_kwargs: dict[str, Any] | None = None,
     repetitions: int = 20,
     warmup: int = 20,
+    jit: bool = True,
 ) -> LatencyStats:
-    """Measure a pure, JIT-compatible inference function at fixed input shapes.
+    """Measure inference at fixed input shapes, optionally using an outer JIT.
 
     Args:
         target: Inference callable returning an array or a pytree of outputs
@@ -101,15 +105,19 @@ def measure_function_latency(
         input_kwargs: Dynamic keyword inputs.
         repetitions: Number of sequential timed calls.
         warmup: Untimed calls after the initial compilation/execution.
+        jit: Wrap the target in `jax.jit` and reject new JIT tracing after its
+            first execution. False calls the target directly and leaves any
+            JIT wrappers inside it unchanged.
 
     Returns:
         Latency statistics and sorted per-call samples in milliseconds.
 
     The evaluator supplies a representative batch of size 1 by default; this
     helper does not infer batch axes or reshape the input. Use deterministic
-    inference mode with frozen parameters and state. Do not donate reusable
-    input buffers or launch independent work that is absent from the outputs.
-    Compilation errors propagate; there is no eager fallback.
+    inference with unchanged parameters/state and no donation of reused inputs.
+    Return arrays representing all measured work so it can be synchronized.
+    Errors propagate without automatic fallback; keep the chosen JIT mode fixed
+    across comparisons.
     """
     if repetitions < 1:
         raise ValueError("repetitions must be >= 1")
@@ -127,7 +135,7 @@ def measure_function_latency(
     )
     # device_put is asynchronous, too. Finish transfers before the first call.
     jax.block_until_ready((args, kwargs))
-    forward = jax.jit(target)
+    forward = jax.jit(target) if jit else target
     output = forward(*args, **kwargs)
     if not any(isinstance(leaf, jax.Array) for leaf in jax.tree.leaves(output)):
         raise ValueError("target must return at least one JAX array to synchronize")
@@ -137,14 +145,15 @@ def measure_function_latency(
     gc_was_enabled = gc.isenabled()
     gc.disable()
     try:
-        for _ in range(warmup):
-            jax.block_until_ready(forward(*args, **kwargs))
-        samples = []
-        for _ in range(repetitions):
-            started = time.perf_counter_ns()
-            output = forward(*args, **kwargs)
-            jax.block_until_ready(output)
-            samples.append((time.perf_counter_ns() - started) / 1_000_000.0)
+        with jax.no_tracing(True) if jit else nullcontext():
+            for _ in range(warmup):
+                jax.block_until_ready(forward(*args, **kwargs))
+            samples = []
+            for _ in range(repetitions):
+                started = time.perf_counter_ns()
+                output = forward(*args, **kwargs)
+                jax.block_until_ready(output)
+                samples.append((time.perf_counter_ns() - started) / 1_000_000.0)
     finally:
         if gc_was_enabled:
             gc.enable()

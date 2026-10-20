@@ -1,19 +1,19 @@
-# Optimize a JAX model under an inference-latency limit
+# Optimize JAX model training
 
-Prepare an existing Python/JAX training project so research can improve its task quality while keeping inference latency within the user's limit. Candidates may change the model architecture, data processing and training hyperparameters. Read the actual metrics, entry points and evaluation conditions from the project; the examples here are illustrations. This domain targets one NVIDIA GPU per run, with inference batch size **1** by default.
+Prepare an existing Python/JAX training project so research can improve its task quality by changing the model architecture, data processing and training hyperparameters. Read the actual metrics, entry points and evaluation conditions from the project; the examples here are illustrations. This domain targets one NVIDIA GPU per run.
 
 ## Supporting files
 
-- [`tools/latency.py`](tools/latency.py): a self-contained JAX latency helper. Copy it unchanged into the project's fixed evaluation code and adapt the call site. It depends only on JAX and the Python standard library. Run `python latency.py` on the assigned NVIDIA GPU, or `python latency.py --cpu` for a functional check without a GPU; CPU results do not establish GPU latency.
-- [`AGENTS.template.md`](AGENTS.template.md): Python and JAX coding rules. Copy it to the root `AGENTS.md` if none exists; otherwise merge the applicable rules without removing the project's instructions. Reference the resulting `AGENTS.md` from `research.md`.
+- [`tools/latency.py`](tools/latency.py): a self-contained JAX latency helper, depending only on JAX and the Python standard library. Copy it unchanged into the project's fixed evaluation code and adapt the call site using its docstring and self-check example. Run `python latency.py` on the assigned NVIDIA GPU, or `python latency.py --cpu` for a functional check; CPU results do not establish GPU latency.
+- [`AGENTS.template.md`](AGENTS.template.md): Python and JAX coding rules. Copy the applicable rules to the root `AGENTS.md` if none exists; otherwise merge them without removing the project's instructions. Reference the resulting `AGENTS.md` from `research.md`.
 
 ## Prepare the project for evaluation
 
 ### Evaluation interface
 
-Separate editable model construction, transforms, training and hyperparameters from fixed dataset splits, scoring, timing and metric writing. Reuse the project's model library, optimizer and checkpoint format rather than introducing a new training stack. The typical stages are build data and model, train, select a checkpoint by the existing validation rule, restore its inference parameters and state, score the fixed evaluation set, measure latency, and write `metrics.json`. Also support evaluating a saved checkpoint without retraining.
+Separate editable model construction, transforms, training and hyperparameters from fixed dataset splits, scoring and metric writing. Reuse the project's model library, optimizer and checkpoint format rather than introducing a new training stack. The typical stages are build data and model, train, select a checkpoint by the existing validation rule, restore its inference parameters and state, score the fixed evaluation set, and write `metrics.json`. Keep the fixed evaluator free of hard-coded model shapes so permitted architecture and representation changes pass through it. Also support evaluating a saved checkpoint without retraining.
 
-Inference must disable dropout and state updates and use the checkpoint's normalization statistics. JAX has no framework-wide eval mode: build a pure predictor using the project's existing API. Pass parameters and state as dynamic array pytrees, with static model configuration captured by the callable. Keep scoring and latency on the same inference path and precision policy. Synchronize outstanding training/evaluation outputs before entering the timing stage; run no competing work on the GPU.
+Build the predictor through the model library's inference API, with dropout disabled and checkpoint state unchanged. For the latency helper, expose a callable taking parameter/state arrays and model inputs; keep model configuration static. Adapt stateful model objects at the call site rather than replacing the project's training stack.
 
 Write and commit a launch script beside the evaluator. The Worker passes one assigned GPU and the allocated run directory without editing the launcher between repetitions. For example:
 
@@ -25,85 +25,76 @@ export CUDA_VISIBLE_DEVICES="$1"
 python evoresearch_eval.py --output-dir "$2"
 ```
 
-At evaluator startup, require `len(jax.devices("gpu")) == 1`; fail if the selected GPU backend is unavailable. Set visibility before importing JAX. Preserve all run outputs under `--output-dir`: metrics, logs, selected checkpoint and model configuration, training curves, and raw latency samples with measurement settings. Log one line per epoch/evaluation interval, one per stage, and a final metrics line. Exit nonzero if the loss becomes non-finite.
+Save the selected checkpoint, model configuration, training curves and raw measurements under `--output-dir`. Print concise epoch/evaluation progress, stage changes and final metrics; save detailed curves to files. Exit nonzero if the loss becomes non-finite.
 
 ### Latency measurement
 
-Confirm the user's limit and statistic (for example median or p95), GPU class, precision and representative external input. Use **bs=1** unless the task explicitly specifies another inference batch size; training and scoring batches may differ. Fix the external input and task-level output across candidates, while allowing internal representations and shapes to change as the task permits. If the requirement is forward-only, keep that boundary and record pipeline latency separately when useful.
+Apply this section only when the user requests latency measurement; otherwise omit latency setup, measurements and rules from the prepared project. Include the measurement in each formal evaluation before writing metrics. Confirm the statistic (for example median or p95), any acceptance limit, GPU class, precision and representative external input. Use inference batch size **1** unless the task explicitly specifies another size; training and scoring batches may differ. Fix the external input and task-level output across candidates, while allowing internal representations and shapes to change as the task permits. If the requirement is forward-only, keep that boundary and record pipeline latency separately when useful.
 
-The helper implements JAX's [benchmarking guidance](https://docs.jax.dev/en/latest/201/profiling.html#benchmarking-jax-code):
+Use the same inference path and precision policy as scoring. Synchronize outstanding training/evaluation outputs before timing and run no competing work on the GPU. The helper implements this measurement sequence:
 
 1. Place all dynamic arguments, including checkpoint parameters, on the selected GPU and wait for their transfers outside timing.
-2. Wrap the predictor once with `jax.jit`; execute once and wait for its output to finish tracing, compilation and the first execution. Compilation failures are errors, with no eager fallback.
-3. Run untimed warmup calls at the exact measurement shapes/dtypes, synchronizing each output.
-4. Time each subsequent call with a host monotonic clock, waiting on **all array leaves** of its output pytree via [`jax.block_until_ready`](https://docs.jax.dev/en/latest/_autosummary/jax.block_until_ready.html) before stopping the timer. Calls are sequential, not an asynchronously queued throughput loop.
+2. With the default `jit=True`, wrap the predictor once with `jax.jit`; execute once and wait for tracing, compilation and the first execution to finish. Errors propagate without automatic fallback.
+3. Run untimed warmup calls at the exact measurement shapes/dtypes, synchronizing each output. With `jit=True`, use `jax.no_tracing(True)` throughout warmup and timing so any need for new JIT tracing is an error.
+4. Time each subsequent call with the host monotonic clock `time.perf_counter_ns()`, waiting on **all array leaves** of its output pytree via `jax.block_until_ready()` before stopping the timer. Calls are sequential, not an asynchronously queued throughput loop.
 5. Return sorted millisecond samples and statistics. Garbage collection is disabled during warmup/timing and its previous setting is restored afterward.
 
-This is host-observed inference-call latency: Python dispatch, GPU execution and synchronization are included; initial host-to-device transfers, compilation, data loading and device-to-host output copies are excluded. GPU preprocessing/postprocessing inside the predictor is included. It is not CUDA-event kernel-only timing and is not directly comparable to the PyTorch helper's device-event samples. If the deployment limit includes host preprocessing or transfers, preparation must establish a fixed end-to-end timer around those stages as well; do not label this helper's samples as that metric.
+This is host-observed inference-call latency: it includes Python dispatch, GPU execution, synchronization and any preprocessing, transfers or postprocessing performed inside the predictor. The helper's initial input placement, first execution and warmup are outside timing; it adds no device-to-host output copy. For an end-to-end requirement, include the required loading, preprocessing and transfers in the measured path.
 
-`measure_function_latency(target, input_args, device=None, input_kwargs=None, repetitions=20, warmup=20)` returns `LatencyStats`, preserving `to_dict()`, `summary()` and `samples_ms` from the PyTorch example. The default device is the first visible GPU; no CPU fallback occurs. Parameters/state and model inputs can be nested pytrees, and output arrays can be nested too. Bind static flags such as `training=False` in the predictor; do not pass strings or model objects as dynamic inputs, embed checkpoint weights as constants, or donate buffers reused by the benchmark.
+`measure_function_latency(..., jit=True)` returns `LatencyStats`; save `to_dict()` with its sorted `samples_ms` and print `summary()`. If the outer JIT is unsuitable, preparation can select `jit=False`: the predictor runs directly without `jax.no_tracing`, while internal JIT wrappers remain active. Keep that choice fixed for baseline and Worker measurements. The helper defaults to the first visible GPU, with no CPU fallback; it reuses its inputs, so the predictor must not donate their buffers.
 
-Illustrative call site, using the project's existing model API:
+Validate the input's batch dimensions at the call site; the helper does not infer or reshape them. Record hardware and dependency identifiers, input shapes/dtypes, batch size, precision, JIT mode, repetitions and warmup beside the samples. Median uses the ordinary sample median; tail percentiles use nearest rank. The default twenty samples are a functional starting point, not a reliable tail estimate; choose a larger fixed sample count for tail-based acceptance. Prepare and measure each required input shape separately, using the task's fixed aggregation rule.
 
-```python
-import json
-from pathlib import Path
-
-import jax
-
-from latency import measure_function_latency
-
-
-def predict(variables, inputs):
-    # Adapt only this model call to the project's inference API.
-    return model.apply(variables, inputs, training=False)
-
-
-# Restore variables from the checkpoint; obtain one representative fixed input.
-# Construct a batch of size 1 in the project's expected layout and dtype.
-assert representative_batch.shape[0] == 1
-stats = measure_function_latency(
-    predict, (variables, representative_batch), jax.devices("gpu")[0]
-)
-Path(output_dir, "latency.json").write_text(
-    json.dumps(stats.to_dict(), indent=2), encoding="utf-8"
-)
-print(stats.summary())
-```
-
-The helper does not infer batch axes or reshape inputs. If the project uses a structured input, validate its batch dimensions in the fixed call site. Record GPU model, JAX/jaxlib versions, input shapes/dtypes, inference batch size, precision policy, repetitions and warmup beside the samples. Median is the ordinary sample median; p90/p95/p99 use nearest rank. Twenty repetitions are the example default; agree on a larger fixed sample count when a tail percentile determines acceptance. Measure each required input shape separately after its own JIT/warmup, using the task's fixed aggregation rule.
+Verify that scoring and timing predictors agree and the timing input uses the agreed inference batch size independently of training batch size. An above-limit result must remain a valid measurement rather than a failed run. Run the helper self-check in the project's environment and a GPU measurement on the intended device class.
 
 ### Verification
 
-Compare the prepared evaluator with the original on one checkpoint and a small input set. Verify that scoring and timing predictors agree, repeated inference leaves checkpoint state unchanged, and the bs=1 timing input is independent of training batch size. Run the training-to-evaluation path once with a small configuration and try a permitted architecture/input-shape change without editing the fixed evaluator. Verify that an above-limit candidate remains a valid measurement rather than a failed run. Run the helper self-check in the project's environment and a GPU measurement on the intended device class.
+Compare the prepared evaluator with the original on one checkpoint and a small input set. Verify that repeated inference leaves checkpoint state unchanged. Run the training-to-evaluation path once with a small configuration and try a permitted architecture/input-shape change without editing the fixed evaluator.
 
 ## Define objectives and observations
 
-Use the project's task-quality metric and direction as the primary objective; use separate quality objectives when requirements are distinct. Measure latency every run and treat it as an acceptance limit when the goal is highest quality within that limit. Make latency a primary objective only when the user wants a quality/latency tradeoff. Exceeding the limit remains valid evidence. Useful observations include latency tail percentiles, parameter count, inference memory and training time; keep compilation time separate from steady-state inference latency.
+Use the project's task-quality metric and direction as the primary objective; use separate quality objectives when requirements are distinct. Useful observations include parameter count, inference memory and training time, according to the task's needs.
+
+Treat a user-specified latency limit as an acceptance requirement when the goal is highest quality within that limit; make latency a primary objective only when the user wants a quality/latency tradeoff. Exceeding the limit remains a valid measurement. Tail percentiles can be useful observations; keep compilation time separate from steady-state inference latency.
 
 ## Define the modification scope
 
-- Editable: model architecture and its JAX forward code; augmentation, preprocessing and representation with required model adaptations; training hyperparameters, batch size, optimizer, schedule, regularization and training budget within the task's runtime constraints.
-- Fixed: raw data, splits, label meaning, scoring and checkpoint-selection rules, external timing workload and inference batch size, precision policy, copied timing module and metric writing. Preparation may refactor these to establish the boundary.
+- Model architecture: construction and JAX forward code, including adapters for changed input or output shapes.
+- Data processing: augmentation, preprocessing and representation (resolution, sequence length, channels) with the model adaptations they require; raw examples, split membership and label meaning stay fixed.
+- Training hyperparameters, including the training budget (epochs or steps), batch size, optimizer, schedule and regularization, within the task's runtime constraints.
+- Fixed: dataset splits, scoring, target and checkpoint-selection rules, evaluation precision policy, metric writing and the timing protocol and workload. Preparation may refactor these to establish the boundary.
 
 Changes use JAX Python APIs, existing operators and the project's model library. Standard `jax.jit`, `grad`, `vmap` and built-in XLA compilation are allowed. Custom low-level kernels or compiled extensions (including Pallas, Triton, CUDA/C++/PTX and FFI) are outside this domain's scope, as are dependency edits or monkey patches. Carry the agreed scope into the task files.
 
 ## Guide proposal development
 
-Carry these methods into the task's proposal strategy, adapting to the project's evidence:
+The following captures this domain's approach to proposal development. Carry it into the task's `Proposal strategy`, adapting to the project. The specific analysis methods and candidate ideas are the Researcher's. Develop a testable hypothesis before committing resources to a training run.
 
-- Study architecture, shapes, training curves, failure cases and latency bottlenecks before proposing changes. Read relevant papers and check that their mechanism applies to this model and budget. Profile the compiled inference path using JAX's profiler or NVIDIA tools separately from scored latency measurements.
-- Probe saved checkpoints: weight/activation statistics, gradient norms, effective ranks or attention/gating patterns can reveal mechanisms and test earlier hypotheses. State where runs save curves, error breakdowns and checkpoints, and how to restore their parameters, model state and configuration.
-- State the completed model to build on, one proposed change, why it should improve quality within the latency limit, what could falsify it, and the confirming/refuting evidence. Combine changes only when they depend on one another.
-- Before building on a result, check that the predicted mechanism held. Distinguish architectural gains from changed precision, schedules, data processing or measurement conditions. Record the actual explanation when it differs from the hypothesis.
-- Explore a few well-founded directions first; deepen those supported by results and drop those contradicted by evidence. Where theory cannot predict a parameter's direction, use controlled experiments in both directions instead of assuming one.
+**Analysis and probing:**
+
+- Start by analyzing the project: architecture, tensor shapes, training curves, failure cases and relevant performance bottlenecks. Read the relevant papers or reference implementations and check that a mechanism applies here before proposing it. Keep profiling separate from scored measurements.
+- Quantitative probing of model internals—weight and activation statistics, gradient norms, effective ranks, activation distributions, loss-landscape curvature, attention or gate patterns—serves both discovery and verification. Use it to form new hypotheses from existing checkpoints as well as to check whether a past hypothesis held.
+
+**Learning from results:**
+
+- Before building on a Worker's result, check whether its hypothesis actually held. Look at the training curve, per-class or per-case errors, and the checkpoint itself.
+  - If the predicted mechanism is visible and plausible alternative explanations have been checked, the result supports the direction.
+  - If the gain has another explanation—such as a longer effective schedule or a changed precision policy—do not build on the original hypothesis. Write down the real explanation and propose from it.
+
+**Proposal discipline:**
+
+- A proposal contains: which completed model it starts from; the single change to make; the hypothesis (why this change should improve the task's objectives within its constraints); what could make the hypothesis fail; and which result would confirm or refute it. Combine several changes only when they depend on each other.
+- Prefer reasoning about mechanisms to sweeps; but when theory does not predict which direction to move a parameter, proposing controlled experiments in both directions builds understanding that reasoning alone cannot supply.
+- Explore broadly at first with a few proposals in different well-founded directions. Once results arrive, invest in directions supported by the measurements and analysis, and drop those the evidence contradicts.
+
+The checks above need project knowledge: state in the task where a run leaves its curves, error breakdowns and checkpoint, and how to load the checkpoint for analysis.
 
 ## Devices and environment
 
-Only NVIDIA GPU is considered. Use the project's dependency environment and the official [JAX installation guide](https://docs.jax.dev/en/latest/installation.html#nvidia-gpu). For a fresh environment, the recommended pip-provided CUDA installation can be expressed as `uv pip install 'jax[cuda13]'`; select the supported CUDA variant for the actual driver/GPU and preserve a consistent environment across runs. Do not mix arbitrary system CUDA libraries into the pip-provided runtime or add speculative XLA flags.
+Use the project's dependency environment. For a fresh NVIDIA environment, choose `uv pip install 'jax[cuda12]'` or `uv pip install 'jax[cuda13]'` according to the driver, GPU and project dependencies. With pip-provided CUDA libraries, check that `LD_LIBRARY_PATH` does not override them. Keep runtime, precision and allocator settings consistent across comparisons.
 
-Before a run, check `nvidia-smi --query-gpu=index,memory.used,utilization.gpu --format=csv` and use **one idle GPU only**, exposed with `CUDA_VISIBLE_DEVICES=<assigned-index-or-UUID>` before Python starts. Coordinate assignments in Researcher instructions so concurrent Workers cannot select the same GPU; visibility alone does not reserve it. Inside the process use the single visible GPU. Compare latency only within the same GPU class and fixed runtime/precision settings.
+Before a run, check `nvidia-smi --query-gpu=index,memory.used,utilization.gpu --format=csv` and expose one idle GPU with `CUDA_VISIBLE_DEVICES=<assigned-index-or-UUID>` before Python starts. Record the inventory and Researcher assignment policy in the task; visibility alone does not reserve a GPU. Compare latency within the same GPU class.
 
-JAX normally [preallocates a GPU memory pool](https://docs.jax.dev/en/latest/gpu_memory_allocation.html). Keep the allocator policy fixed; do not add a per-sample cache-clearing step or interpret reserved memory reported by `nvidia-smi` as the model's peak live memory. If the data pipeline uses TensorFlow only for loading, disable its GPU visibility before its runtime initializes so it does not compete with JAX.
+JAX's default allocator preallocates a GPU memory pool; `nvidia-smi` usage is not the model's peak live memory. If TensorFlow is used only for data loading, disable its GPU access before its runtime initializes so it does not compete with JAX.
 
 Read the CPU core count with `nproc` and divide the available CPU budget among concurrent experiments. Preparation sets appropriate `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and data-loader worker counts before Python starts when those libraries are used. These variables do not constitute a universal JAX/XLA CPU-thread limit. Document the actual device inventory, assignment policy, environment setup and computed CPU limits in the task.
