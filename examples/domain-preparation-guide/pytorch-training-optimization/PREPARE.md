@@ -4,7 +4,7 @@ Prepare an existing Python/PyTorch training project so that research can improve
 
 ## Supporting files
 
-- [`tools/latency.py`](tools/latency.py): the latency protocol as a self-contained module (`torch`; `torch_npu` on Ascend, plus `torchair` for compiled NPU inference). Copy it unchanged into the project's fixed evaluation code and adapt the call site. `python latency.py` is a CPU self-check.
+- [`tools/latency.py`](tools/latency.py): the latency protocol as a self-contained module (`torch`; `torch_npu` and its bundled TorchAir backend on Ascend). Copy it unchanged into the project's fixed evaluation code and adapt the call site. `python latency.py` is a CPU self-check.
 - [`AGENTS.template.md`](AGENTS.template.md): Python style and Huawei Ascend NPU coding rules. Copy it to the project's root `AGENTS.md` when the project has none. If `AGENTS.md` already exists, merge these sections into it without removing the project's own instructions. Reference the resulting `AGENTS.md` from `research.md`.
 
 ## Prepare the project for evaluation
@@ -31,7 +31,7 @@ Get from the user or the deployment configuration: the limit, the statistic it r
 
 [`tools/latency.py`](tools/latency.py) implements the protocol (eval mode, `inference_mode`, optional `torch.compile`, warmup, device events or host timer, synchronize, sorted samples). `measure_module_latency(target, input_args, device, repetitions=20, warmup=20, compile=True)` returns `LatencyStats` with median, mean, std, p90, p99, min, max and `samples_ms`; use `to_dict()` for evidence and `summary()` for the console line. Pass a callable wrapping the full path when the requirement covers preprocessing. Time without competing work on the device.
 
-With compilation enabled, temporarily raise the recompile limits for three untimed preparation calls: initial compilation, a possible recompile after one-shot state initialization, and one spare call. Restore the previous limits before ordinary warmup and timing. PyTorch's native eager fallback at its default limits is an expected execution path, not a failed measurement. `compile=False` measures eager execution directly.
+With compilation enabled, use default Inductor settings on CPU/CUDA and default TorchAir settings on NPU; missing TorchAir raises an error. Temporarily raise the recompile limits for three untimed preparation calls: initial compilation, a possible recompile after one-shot state initialization, and one spare call. Restore the previous limits before ordinary warmup and timing. PyTorch's native eager fallback at its default limits is an expected execution path, not a failed measurement. `compile=False` measures eager execution directly.
 
 ### Verification
 
@@ -85,6 +85,8 @@ One experiment (training, evaluation, timing) per accelerator. Before a formal r
   source /usr/local/Ascend/ascend-toolkit/set_env.sh
   source /usr/local/Ascend/nnal/atb/set_env.sh
   ```
+
+  Verify compiled inference on the assigned NPU during preparation and keep the compilation setting fixed across comparisons.
 
 CPU cores are shared by all concurrent experiments. Read the core count with `nproc` and divide it by the number of experiments that can run at once (`max_parallel_evaluations`, or the device count when that is smaller); the integer quotient is the value for `OMP_NUM_THREADS`, `MKL_NUM_THREADS` and `OPENBLAS_NUM_THREADS`, exported before Python starts because the runtimes read them at import, and the bound for data-loader workers. When latency is timed on the CPU, also pin each experiment to its own core range with `taskset -c`.
 

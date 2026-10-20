@@ -18,7 +18,7 @@ Do not use `TYPE_CHECKING` to hide imports and paper over circular references. B
 
 PyTorch training and evaluation code must also run on Huawei Ascend NPU (`device.type == "npu"`). Apply these patterns when writing or editing device selection, AMP, optimizers, gradient clipping, distributed all-reduce, seeding, cache, sync or timing.
 
-Import `torch_npu` only to register `torch.npu` or to call a `torch_npu.*` API. After that, dispatch on `device.type`. Do not probe `hasattr(torch, "npu")` or `torch.npu.is_available()` without importing `torch_npu` first: those checks are false until the plugin is loaded.
+TorchNPU normally registers `torch.npu` automatically when `torch` is imported. If automatic loading is disabled, import `torch_npu` before checking or using the NPU. Also import it when calling a `torch_npu.*` API. Dispatch runtime operations on `device.type`.
 
 The project's latency helper (copied during preparation) already implements `synchronize`, `empty_cache` and `make_events` for latency measurement. Reuse that module there; use the examples below in training or other evaluation code.
 

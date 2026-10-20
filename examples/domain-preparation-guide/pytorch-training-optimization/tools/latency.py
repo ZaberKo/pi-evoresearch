@@ -1,8 +1,8 @@
 """Inference-latency measurement for PyTorch modules and callables.
 
-Self-contained: depends on `torch`, plus `torch_npu` on Ascend and `torchair`
-for compiled NPU inference. Copy this file into the prepared project's fixed
-evaluation code; candidate code must not import or modify it.
+Self-contained: depends on `torch`, plus `torch_npu` on Ascend and its bundled
+TorchAir backend for compiled NPU inference. Copy this file into the prepared
+project's fixed evaluation code; candidate code must not import or modify it.
 
 Protocol (see PREPARE.md, "Latency measurement"):
 
@@ -142,12 +142,14 @@ def _unlimited_recompile_patch() -> AbstractContextManager[None]:
 def _compile_for_device(
     fn: Callable[..., Any], device: torch.device
 ) -> Callable[..., Any]:
-    """Wrap the target with the compilation backend required by its device."""
+    """Use default TorchAir settings on NPU and Inductor on other devices."""
     if device.type == "npu":
         try:
             import torchair
         except ImportError as error:
-            raise RuntimeError("torch.compile on NPU requires torchair") from error
+            raise RuntimeError(
+                "Compiled NPU measurements require TorchAir bundled with torch_npu"
+            ) from error
         return torch.compile(fn, backend=torchair.get_npu_backend())
     return torch.compile(fn)
 
@@ -171,7 +173,8 @@ def measure_module_latency(
     prepare the target under raised recompile limits. Warmup and timing then
     restore the previous limits, allowing PyTorch's native eager fallback when
     those limits are reached. `compile=False` measures eager execution directly.
-    NPU compilation requires `torchair`.
+    Compilation uses default Inductor settings on CPU/CUDA and default TorchAir
+    settings on NPU. Missing TorchAir raises an error.
 
     Args:
         target: Module or callable invoked with `input_args`/`input_kwargs`
