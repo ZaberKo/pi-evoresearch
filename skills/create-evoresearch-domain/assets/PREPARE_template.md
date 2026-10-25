@@ -1,10 +1,6 @@
 # Name of the domain
 
-Write this file as `PREPARE.md` at the root of the domain directory. State the class of problems and the intended outcome in a few sentences; leave repository-specific choices to preparation and mark examples as illustrations. Keep only the sections the domain needs.
-
-## Project adaptation
-
-Which inputs or decisions preparation needs from the repository or user, and where to obtain them. Cover consequential choices such as evaluation conditions or acceptance limits; omit this section when they are already clear elsewhere.
+Write this file as `PREPARE.md` at the root of the domain directory. State the class of problems and the intended outcome in a few sentences; leave repository-specific choices to preparation and mark examples as illustrations. Where a section depends on a consequential choice, such as evaluation conditions or acceptance limits, say whether preparation reads it from the repository or settles it with the user. Keep only the sections the domain needs.
 
 ## Supporting files
 
@@ -27,6 +23,14 @@ Permitted changes and fixed boundaries as separate items, with how to locate the
 ## Guide proposal development
 
 How the Researcher should develop proposals in this domain: the investigation expected first, what a proposal must state, how to test its hypothesis against recorded evidence, and when to explore, refine or drop a direction. Give research methods rather than predetermined candidate ideas or conclusions. Preparation carries this guidance into the task's proposal strategy.
+
+When the domain can tell whether a metric gain reflects real progress toward the goal (Goodhart's Law), describe:
+
+- the usual sources of run-to-run variation;
+- ways a gain can raise the metric without advancing the goal;
+- legitimate means of improvement that should not be mistaken for gaming the metric.
+
+Preparation carries this into the task's Goodhart's Law guidance; without it, the task keeps the general guidance.
 
 ## Devices and environment
 

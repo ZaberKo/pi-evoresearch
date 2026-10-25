@@ -61,15 +61,21 @@ The following captures this domain's approach to proposal development. Carry it 
 
 **Learning from results:**
 
-- Before building on a Worker's result, check whether its hypothesis actually held. Look at the training curve, per-class or per-case errors, and the checkpoint itself.
-  - If the predicted mechanism is visible, the direction is confirmed.
-  - If the gain has another explanation—such as a longer effective schedule or a regularizer whose weights never changed—do not build on the hypothesis. Write down the real explanation and propose from it.
+- When a Worker's result arrives, check whether its hypothesis held. Look at the training curve, per-class or per-case errors, and the checkpoint itself.
+  - If the predicted mechanism is visible, the hypothesis is supported.
+  - If the outcome has another explanation, such as a longer effective schedule or a regularizer whose weights never changed, write down the real explanation and propose from it rather than from the original hypothesis.
+
+**Guarding against Goodhart's Law:**
+
+- The goal is a better model within the latency limit, not a higher number on the fixed evaluation set. Many Workers are compared on that same set, so a small lead may partly reflect selection on its noise.
+- Seeds, data order and nondeterministic kernels make quality vary between runs of the same code, sometimes by as much as the differences between proposals. Latency measurements vary too, which matters for candidates close to the limit.
+- Spending more of the permitted training budget or model capacity is a legitimate way to improve. What matters is whether the improvement is real, not how it was obtained.
 
 **Proposal discipline:**
 
 - A proposal contains: which completed model it starts from; the single change to make; the hypothesis (why this change should raise quality within the latency limit); what could make the hypothesis fail; and which result would confirm or refute it. Combine several changes only when they depend on each other.
 - Prefer reasoning about mechanisms to sweeps; but when theory does not predict which direction to move a parameter, proposing controlled experiments in both directions builds understanding that reasoning alone cannot supply.
-- Explore broadly at first with a few proposals in different well-founded directions. Once results arrive, invest in directions whose mechanism was confirmed and drop those the evidence contradicts.
+- Explore broadly at first with a few proposals in different well-founded directions. Once results arrive, invest in directions supported by a reliable gain or a confirmed mechanism, and drop those the evidence contradicts.
 
 The checks above need project knowledge: state in the task where a run leaves its curves, error breakdowns and checkpoint, and how to load the checkpoint for analysis.
 

@@ -28,11 +28,14 @@ Core principle: Describe how the Researcher should develop and evaluate proposal
 
 - the investigation expected before a proposal: analyze the project and relevant work, use quantitative evidence to form and verify hypotheses;
 - what a proposal must convey: starting point, intended change, hypothesis, what could falsify it, and how the experiment tests it;
-- verify whether a completed Worker's hypothesis actually held before building on its result;
 - when the effect direction of a parameter is uncertain, explore both directions deliberately rather than guessing;
 - the balance between exploring different ideas and deepening promising ones, and when to refine, compare or drop a direction.
 
 Carry the domain's proposal-development guidance here, adapting it to the current project. Without a domain or a stated preference, default to broad exploration and let results guide whether to invest deeper or try new directions.
+
+### Guarding against Goodhart's Law
+
+Make clear that the metrics serve the goal: a better score does not necessarily mean a better solution, and the research should not chase metric gains for their own sake. When judging completed Workers and deciding what to build on, the Researcher should ask whether a gain is reliable rather than run-to-run variation or chance, and whether it advances the goal rather than only what the metric rewards. Express this in terms of this task's goal and metrics, without adding objectives or constraints.
 
 ## Objectives and observations
 

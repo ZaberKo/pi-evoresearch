@@ -2,11 +2,9 @@
 
 Prepare an EvoX project for research that improves evolutionary search quality by changing its target `Algorithm` classes. Use the project's problems and the user's requirements to define the evaluation; the guidance below leaves project-specific choices to preparation.
 
-## Project adaptation
-
-Establish the target algorithms and problems, objective directions, constraints, resource budgets and repetition policy. Determine which algorithm parameters are adjustable and which comparison conditions are fixed. Resolve consequential gaps with the user rather than supplying universal problem sets, FE limits or repetition counts.
-
 ## Prepare the project for evaluation
+
+Settle with the user the target algorithms and problems, objective directions, constraints, resource budgets and repetition policy, rather than supplying universal problem sets, FE limits or repetition counts.
 
 Keep candidate implementations in the project's own code and integrate them through EvoX's public `Algorithm` interface. Reuse the existing workflow where practical. Do not edit or monkey-patch EvoX or other dependencies. A fresh worktree should evaluate its own candidate implementation.
 
@@ -43,7 +41,7 @@ In a fixed-budget quality comparison, FE counts help verify accounting; fewer ev
 
 ## Define the modification scope
 
-Research changes are limited to the target `Algorithm` classes: initialization, state, search updates, adjustable hyperparameters and class-local helper or recording methods. Existing public operators may be used without changing shared operator implementations.
+Research changes are limited to the target `Algorithm` classes: initialization, state, search updates, hyperparameters the user agrees are adjustable, and class-local helper or recording methods. Existing public operators may be used without changing shared operator implementations.
 
 The problem, evaluation workflow and monitoring, scoring, budget accounting, reference data and comparison conditions stay fixed, as do EvoX's base classes and dependencies. Preparation may establish project-local adapters before research. Candidate algorithms must use the agreed evaluation path and must not obtain answers from scoring-only reference data.
 

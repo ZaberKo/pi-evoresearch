@@ -31,11 +31,12 @@ Keep the two apart in the entry so preparation knows what to do itself and what 
    - how to choose primary objectives, directions and supporting observations, and how acceptance requirements are judged;
    - permitted changes and fixed boundaries;
    - how proposals should be developed and what evidence experiments must preserve so the Researcher can test hypotheses and learn from results;
+   - when the domain can tell, how a metric gain can fail to reflect real progress toward the goal (Goodhart's Law), and which means of improvement are legitimate;
    - resource policy when the domain depends on hardware: how experiments select devices, what concurrent Workers must coordinate and which environment variables matter.
 
    Ranking uses only primary objectives; acceptance limits in the task are judged by Agents, and exceeding a performance target is still a valid measurement. Distinguish statistics within one run from aggregation across runs: the framework averages primary and numeric auxiliary values (required in every run) across all successful runs of the final implementation. Other auxiliary observations become lists in run order, even for one run; missing values occupy null slots, and nested objects are not recursively averaged.
 
-3. **Write the entry.** Create a descriptively named directory at the agreed location with `PREPARE.md`. Use the [PREPARE.md template](assets/PREPARE_template.md) as an outline, retaining only relevant sections. Explain domain decisions and project adaptation; avoid framework tool calls and repeating the preparation skill's general workflow. Tell preparation which essential rules to carry into `research.md` and which supporting documents to copy into the project for details. Leave candidate ideas and project analysis to the research Agents.
+3. **Write the entry.** Create a descriptively named directory at the agreed location with `PREPARE.md`. Use the [PREPARE.md template](assets/PREPARE_template.md) as an outline, retaining only relevant sections. Explain domain decisions, and what preparation must settle with the user or read from the project, in the sections where they apply; avoid framework tool calls and repeating the preparation skill's general workflow. Tell preparation which essential rules to carry into `research.md` and which supporting documents to copy into the project for details. Leave candidate ideas and project analysis to the research Agents.
 
    Keep the user's chosen language. Mark examples as illustrations so preparation does not adopt them as project choices.
 
