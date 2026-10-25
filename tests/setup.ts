@@ -1,6 +1,7 @@
 import * as coding from "@earendil-works/pi-coding-agent";
 import * as core from "@earendil-works/pi-agent-core";
 import * as ai from "@earendil-works/pi-ai/compat";
+import * as models from "@earendil-works/pi-ai/models";
 import * as oauth from "@earendil-works/pi-ai/oauth";
 import * as providers from "@earendil-works/pi-ai/providers/all";
 import * as tui from "@earendil-works/pi-tui";
@@ -21,6 +22,7 @@ const modules: Record<string, unknown> = {
   "@earendil-works/pi-agent-core": core,
   "@earendil-works/pi-ai": ai,
   "@earendil-works/pi-ai/compat": ai,
+  "@earendil-works/pi-ai/models": models,
   "@earendil-works/pi-ai/oauth": oauth,
   "@earendil-works/pi-ai/providers/all": providers,
   "@earendil-works/pi-tui": tui,

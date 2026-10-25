@@ -61,8 +61,6 @@ export interface RoleConfig {
   model?: string;
   thinkingLevel?: string;
   compaction?: CompactionSettings;
-  /** Worker-only budget for the initial parent-session summary. */
-  inheritance_summary_tokens?: number;
 }
 /** Public settings; credentials are never part of a Research or its history. */
 export interface DashboardSettings {

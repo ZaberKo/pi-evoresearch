@@ -33,7 +33,6 @@ export const contextConfig: FrameworkConfig = {
     worker: {
       model: "faux/test",
       thinkingLevel: "off",
-      inheritance_summary_tokens: 512,
     },
     reviewer: { model: "faux/test", thinkingLevel: "off" },
   },

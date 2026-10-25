@@ -9,9 +9,8 @@ import {
   rmSync,
   realpathSync,
 } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
   fauxProvider,
@@ -173,6 +172,9 @@ it.each(["researcher", "worker", "reviewer"] as const)(
         join(extensions, name! + ".js"),
         `
         import { appendFileSync } from "node:fs";
+        import { clampThinkingLevel } from "@earendil-works/pi-ai/models";
+        import { clampThinkingLevel as legacyClamp } from "@mariozechner/pi-ai/models";
+        if (clampThinkingLevel !== legacyClamp) throw new Error("Pi model aliases must share the host module");
         export default function(pi) {
           pi.on("before_agent_start", (_event, ctx) => {
             appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ name: ${JSON.stringify(name)}, cwd: ctx.cwd, hasUI: ctx.hasUI }) + "\\n");
@@ -278,9 +280,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       expect(prompts.map((prompt) => prompt.name)).not.toContain(
         "disabled-probe",
       );
-      const installedRoot = dirname(
-        createRequire(import.meta.url).resolve("pi-subagents"),
-      );
+      const installedRoot = subagentsPackagePath;
       expect(
         skills
           .filter((skill) => skill.name === "pi-subagents")

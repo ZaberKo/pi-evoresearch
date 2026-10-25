@@ -288,6 +288,15 @@ const agentDir = join(process.cwd(), "isolated-pi-agent");
 await mkdir(agentDir, {recursive: true});
 await assert.rejects(discoverResearchResources({configRoot: process.cwd(), agentDir, persistedSettings: SettingsManager.inMemory({})}), /pi install npm:pi-subagents/);
 await writeFile(join(agentDir, "settings.json"), JSON.stringify({packages: [subagentsRoot]}));
+await mkdir(join(agentDir, "extensions"), {recursive: true});
+await writeFile(join(agentDir, "extensions", "model-alias-probe.js"), [
+  'import { clampThinkingLevel } from "@earendil-works/pi-ai/models";',
+  'import { clampThinkingLevel as legacyClamp } from "@mariozechner/pi-ai/models";',
+  'export default function() {',
+  '  if (typeof clampThinkingLevel !== "function" || clampThinkingLevel !== legacyClamp)',
+  '    throw new Error("Model aliases must share the host Pi module");',
+  '}',
+].join("\\n"));
 const { bindRuntime, withRuntimeScope } = await load.import(new URL("./delegation/runtime-bridge.js", entry).href);
 const { AssistantActivity } = await load.import(new URL("./delegation/activity.js", entry).href);
 for (const background of [false, true]) {

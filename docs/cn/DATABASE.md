@@ -96,7 +96,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
       "llm": { "max_concurrent_requests": 4, "request_timeout_seconds": 600 },
       "roles": {
         "researcher": {},
-        "worker": { "inheritance_summary_tokens": 12000 },
+        "worker": {},
         "reviewer": {}
       }
     },

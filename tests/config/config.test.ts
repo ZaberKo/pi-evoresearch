@@ -124,7 +124,6 @@ describe("framework configuration", () => {
     expect(result.effective.roles.worker).toEqual({
       model: "provider/model",
       thinkingLevel: "low",
-      inheritance_summary_tokens: 12000,
     });
     expect(result.effective.roles.researcher.compaction).toEqual({
       reserveTokens: 2000,
@@ -180,9 +179,9 @@ describe("framework configuration", () => {
     const input = parseConfig(
       await readFile(new URL(file, import.meta.url), "utf8"),
     );
-    expect(
-      mergeConfig({}, input).effective.roles.worker.inheritance_summary_tokens,
-    ).toBe(12000);
+    expect(mergeConfig({}, input).effective.roles.worker).toEqual(
+      input.roles?.worker ?? {},
+    );
   });
   it.each([
     { dashboard: { host: "invalid_host" } },
@@ -206,7 +205,7 @@ describe("framework configuration", () => {
     { llm: { max_concurrent_requests: 1.5 } },
     { llm: { max_concurrent_requests: Infinity } },
     { context: {} },
-    { roles: { worker: { inheritance_summary_tokens: 0 } } },
+    { roles: { worker: { inheritance_summary_tokens: 12000 } } },
     { roles: { reviewer: { inheritance_summary_tokens: 100 } } },
     { roles: { researcher: { compaction: { enabled: "yes" } } } },
     { roles: { worker: { compaction: { reserveTokens: -1 } } } },
@@ -334,9 +333,7 @@ describe("framework configuration", () => {
   });
   it("returns independent mutable values without corrupting defaults", () => {
     const first = mergeConfig();
-    first.effective.roles.worker.inheritance_summary_tokens = 1;
-    expect(
-      mergeConfig().effective.roles.worker.inheritance_summary_tokens,
-    ).toBe(12000);
+    first.effective.roles.worker.compaction = { reserveTokens: 1 };
+    expect(mergeConfig().effective.roles.worker).toEqual({});
   });
 });

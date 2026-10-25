@@ -35,8 +35,7 @@
   //   "worker": {
   //     "model": "provider/coding-model",
   //     "thinkingLevel": "max",
-  //     "compaction": {},
-  //     "inheritance_summary_tokens": 12000
+  //     "compaction": {}
   //   },
   //   "reviewer": {
   //     "model": "provider/review-model",
@@ -45,5 +44,5 @@
   //   }
   // }
   // compaction uses Pi's enabled, reserveTokens and keepRecentTokens fields.
-  // inheritance_summary_tokens controls the Worker's initial parent-session summary.
+  // Summary requests use the selected model's output limit.
 }

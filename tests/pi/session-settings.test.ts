@@ -46,7 +46,6 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       reserveTokens: 50, // The inherited/overridden per-model field still wins.
       modelOverrides: { "faux/test": { reserveTokens } },
     };
-    roleConfig.roles.worker.inheritance_summary_tokens = 321;
     const fake = fauxProvider({
       provider: "faux",
       models: [{ id: "test", contextWindow: 32768, maxTokens: 16000 }],
@@ -87,9 +86,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
         }),
       ).toBe(3000);
       expect(requests).toHaveLength(1);
-      expect(requests[0]!.maxTokens).toBe(
-        role === "worker" ? 321 : Math.floor(reserveTokens * 0.8),
-      );
+      expect(requests[0]!.maxTokens).toBe(16000);
       const context =
         role === "reviewer"
           ? handle.initialPrompt

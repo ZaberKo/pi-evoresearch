@@ -5,8 +5,6 @@ import {
   type SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { retryAssistantCall } from "@earendil-works/pi-ai";
-import { DEFAULT_CONFIG } from "../config/index.js";
-import type { FrameworkConfig, Role } from "../protocol/index.js";
 import type { Summarize } from "./context.js";
 import { summarizeWithinWindow, summaryInput } from "./context-budget.js";
 
@@ -23,8 +21,6 @@ export async function prepareSessionSummary(options: {
   session: AgentSession;
   runtime: ModelRuntime;
   manager: SessionManager;
-  role: Role;
-  config: FrameworkConfig;
   summarize?: Summarize;
   signal?: AbortSignal;
 }): Promise<SessionSummary> {
@@ -43,15 +39,7 @@ export async function prepareSessionSummary(options: {
   signal?.throwIfAborted();
   const settings = session.settingsManager;
   const compaction = settings.getCompactionSettings(model);
-  const requested =
-    options.role === "worker"
-      ? (options.config.roles.worker.inheritance_summary_tokens ??
-        DEFAULT_CONFIG.roles.worker.inheritance_summary_tokens!)
-      : Math.floor(compaction.reserveTokens * 0.8);
-  const summaryTokens = Math.min(
-    requested,
-    model.maxTokens > 0 ? model.maxTokens : Infinity,
-  );
+  const summaryTokens = model.maxTokens;
   const summarizeOnce: Summarize =
     options.summarize ??
     (async (request) => {
@@ -72,7 +60,8 @@ export async function prepareSessionSummary(options: {
               ],
             },
             {
-              maxTokens: Math.min(request.maxTokens, summaryTokens),
+              // As in Pi's native summaries, let the provider fit the model's
+              // output limit to this request's remaining context capacity.
               reasoning: thinkingLevel === "off" ? undefined : thinkingLevel,
               signal: requestSignal,
             },

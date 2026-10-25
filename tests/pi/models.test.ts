@@ -130,7 +130,6 @@ async function fixture() {
     reserveTokens: 640,
     keepRecentTokens: 64,
   };
-  config.roles.worker.inheritance_summary_tokens = 512;
   let defaults: RoleConfig | undefined;
   async function session(
     role: Role = "worker",

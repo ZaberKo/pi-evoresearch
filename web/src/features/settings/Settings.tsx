@@ -190,18 +190,12 @@ export function Settings({
               <JsonCode
                 text={JSON.stringify(config.compaction ?? {}, null, 2)}
               />
-              {role === "worker" && (
-                <p className="muted">
-                  Parent-session summary budget:{" "}
-                  {config.inheritance_summary_tokens} tokens
-                </p>
-              )}
             </div>
           ))}
           <p className="muted settings-footnote">
-            Researcher keeps its research-specific summary for compact and
-            refresh. Worker and Reviewer use native Pi compact after
-            initialization.
+            Summaries use the resolved model's output limit. Researcher keeps
+            its research-specific summary for compact and refresh. Worker and
+            Reviewer use native Pi compact after initialization.
           </p>
         </SettingsCard>
         <SettingsCard

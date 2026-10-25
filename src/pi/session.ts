@@ -189,8 +189,6 @@ export async function createResearchSession(
           session: initialized!.session,
           runtime,
           manager,
-          role: options.role,
-          config: options.config,
           summarize: options.summarize,
           signal:
             signal && options.signal

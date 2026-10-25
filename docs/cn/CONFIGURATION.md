@@ -25,7 +25,6 @@
 | `llm.request_timeout_seconds`                      | `600`       | 每次请求实际开始后的秒数上限，不含排队                          |
 | `roles.<role>.model`、`roles.<role>.thinkingLevel` | 不覆盖      | 分别继承研究启动时捕获的 Pi 模型和 thinking                     |
 | `roles.<role>.compaction`                          | 不覆盖      | 沿用 Pi 原生字段，覆盖该角色的压缩设置                          |
-| `roles.worker.inheritance_summary_tokens`          | `12000`     | 子 Worker 首次继承父会话时的摘要输出预算                        |
 
 项目配置可以提高或降低用户级的并发值。启动时合并后的配置保存在数据库 `config.effective`，来源保存在 `config.sources`；Dashboard 登录凭据不写入数据库。`dashboard` 按字段合并，`tls` 和 `basic_auth` 各自作为完整对象覆盖，`null` 可取消全局设置。
 
@@ -71,7 +70,6 @@ Shell 的 `shellPath`、`shellCommandPrefix` 属于 Pi 自身的 `settings.json`
     },
     "worker": {
       "compaction": {},
-      "inheritance_summary_tokens": 12000,
     },
     "reviewer": { "compaction": {} },
   },
@@ -80,11 +78,11 @@ Shell 的 `shellPath`、`shellCommandPrefix` 属于 Pi 自身的 `settings.json`
 
 框架全局和项目配置先按角色、字段合并。创建角色时，再将其覆盖项合并到该角色内存中的 Pi 项目设置，保留未覆盖的字段，不写回磁盘。解析优先级沿用 Pi；如果继承的 Pi 配置已有模型专属预算，它仍优先于普通预算。
 
-`enabled` 必须为布尔值；`reserveTokens`、`keepRecentTokens` 与模型专属的两个 token 字段接受非负安全整数。Worker 的 `inheritance_summary_tokens` 必须为正安全整数，只允许设置在 Worker 上。`enabled: false` 仅关闭自动压缩，不跳过初始化摘要、显式 compact 或 refresh。若需要自定义摘要时 `reserveTokens` 太小而无法分配任何输出 token，则明确报错。
+`enabled` 必须为布尔值；`reserveTokens`、`keepRecentTokens` 与模型专属的两个 token 字段接受非负安全整数。`enabled: false` 仅关闭自动压缩，不跳过初始化摘要、显式 compact 或 refresh。`reserveTokens` 控制自动压缩触发点，不限制摘要请求的输出。
 
-Researcher 的自动、手动和溢出压缩仍生成研究专用摘要，compact 保留近期原文、refresh 不继承尾部。摘要输出预算采用 Pi 普通历史摘要的 `min(floor(reserveTokens × 0.8), 模型输出上限)` 规则。Reviewer 对固定派发快照的全部有效上下文（包含近期对话）生成摘要，采用同一预算；另外附上的近期消息使用 Pi 的 `keepRecentTokens` 切分边界，完整保留会话中记录的文本，包括超过 2,000 字符的工具结果。初始化为独立会话加 XML 参考材料，不创建 compaction，后续压缩才采用原生 Pi compact。Worker 首次继承用可配置的 `inheritance_summary_tokens`，不保留父对话尾部；从 baseline 开始不生成继承摘要。
+Researcher 的自动、手动和溢出压缩仍生成研究专用摘要，compact 保留近期原文、refresh 不继承尾部。摘要请求沿用 Pi 的模型输出上限。Reviewer 对固定派发快照的全部有效上下文（包含近期对话）生成摘要，采用相同规则；另外附上的近期消息使用 Pi 的 `keepRecentTokens` 切分边界，完整保留会话中记录的文本，包括超过 2,000 字符的工具结果。初始化为独立会话加 XML 参考材料，不创建 compaction，后续压缩才采用原生 Pi compact。Worker 首次继承摘要也使用实际模型的输出上限，不保留父对话尾部；从 baseline 开始不生成继承摘要。
 
-`keepRecentTokens` 只控制附带的近期摘录，摘要始终覆盖全部有效上下文。Reviewer 首次输入按 `模型窗口 - reserveTokens` 检查，计入 system/tool 定义、背景与完整 assignment；超限报错，不重新摘要或截断近期对话。没有额外的 ¼ 窗口上限、固定 2,048-token 余量、128-token 下限或三轮摘要策略。自定义摘要请求只预留该次输出预算与指令，过长的待摘要历史才分块处理。已有的三个配置入口——`reserveTokens`、`keepRecentTokens`、Worker 的 `inheritance_summary_tokens`——足以控制这些上下文预算，不新增平行参数。
+`keepRecentTokens` 只控制附带的近期摘录，摘要始终覆盖全部有效上下文。Reviewer 首次输入按 `模型窗口 - reserveTokens` 检查，计入 system/tool 定义、背景与完整 assignment；超限报错，不重新摘要或截断近期对话。没有额外的 ¼ 窗口上限、固定 2,048-token 余量、128-token 下限或三轮摘要策略。待摘要历史过长时才分块处理，每片输入预留模型输出上限与指令所需空间。三个角色统一使用实际摘要模型的输出上限，底层按请求的剩余上下文容量调整，不提供独立的摘要输出预算配置。
 
 专用摘要输出还受实际模型输出上限和可用窗口约束，不能保证写满预算；程序追加的文件引用及在途 Worker 信息不计入模型生成预算。完整工具交互和窗口校验仍保留。具体上下文构成见[上下文设计](CONTEXT.md)。
 

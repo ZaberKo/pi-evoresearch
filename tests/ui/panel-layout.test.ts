@@ -74,7 +74,7 @@ describe("Research panel layout", () => {
     expect(rendered).toContain('"thinkingLevel": "high"');
     expect(rendered).toContain('"thinkingLevel": "max"');
     expect(rendered).toContain('"reserveTokens": 32768');
-    expect(rendered).toContain('"inheritance_summary_tokens": 12000');
+    expect(rendered).toContain('"worker": {}');
     expect(rendered).not.toContain('"thinking":');
     expect(rendered).not.toContain("Context settings");
     panel.handleInput("\x1b[6~");

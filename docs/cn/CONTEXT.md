@@ -89,7 +89,7 @@ Pi 保留边界之后的近期原始对话及工具结果
 
 直接选择具体模型时，压缩后的容量检查计算新摘要与实际保留的对话。连续压缩时，旧 compaction 即使位于原始记录的保留范围内，其摘要也会被 Pi 替换，不再次计入保留对话，避免错误取消本可放入窗口的压缩。虚拟路由模式只按已解析的摘要模型限制摘要请求；压缩后对话的实际模型和容量由 Pi 在下一次原生请求中处理。
 
-三个角色的压缩参数均继承 Pi 用户/项目设置，再合并各自的 `roles.<role>.compaction` 覆盖；按模型配置遵循 Pi 原生优先级。Researcher 不再强制开启自动压缩或固定 70% 阈值。覆盖只存在于角色内存设置，不写回用户配置。Researcher compact/refresh 的摘要输出预算从该角色解析后的 `reserveTokens` 按 Pi 普通历史摘要规则（80%）计算，并受模型输出上限约束。虚拟模型通过 Pi 公开路由接口为本次摘要确定实际模型，同一次摘要的预算与全部分片使用该目标，不使用虚拟模型可能为零的窗口配置。
+三个角色的压缩参数均继承 Pi 用户/项目设置，再合并各自的 `roles.<role>.compaction` 覆盖；按模型配置遵循 Pi 原生优先级。Researcher 不再强制开启自动压缩或固定 70% 阈值。覆盖只存在于角色内存设置，不写回用户配置。Researcher compact/refresh 的摘要请求沿用 Pi 的模型输出上限，不再由 `reserveTokens` 分配固定输出预算；该字段仍控制压缩触发时机和正式上下文的输入余量。虚拟模型通过 Pi 公开路由接口为本次摘要确定实际模型，同一次摘要的预算与全部分片使用该目标，不使用虚拟模型可能为零的窗口配置。
 
 TUI 和 Dashboard 的 Researcher 输入框输入 `/compact` 共用压缩入口：先等待会话空闲和辅助任务交付结束，再生成摘要，不用 compact 中断正在运行的工具。摘要为空或生成失败时，本次定制压缩取消并记录诊断；直接选择具体模型时，也检查附加内容与近期对话能否放入窗口。取消后不退回一个遗漏这些内容的通用摘要。
 
@@ -142,7 +142,7 @@ Experiment directory: evo-<worker-id>
 
 Worker 不再附加种群列表、全研究状态或待处理 inbox。子 Worker 的继承摘要聚焦父实现、实验与本地证据，并要求省略无关 Worker 和研究收件箱内容。Worker 及其助手没有研究查询工具；正式 `background_bash` 结果与完成通知在分配后提供本次 run 编号和目录。
 
-Worker 首次继承使用 `roles.worker.inheritance_summary_tokens`。此后使用 Pi 普通 compact，包括用户插件正常参与的流程；框架没有手动压缩指定 Worker 的命令。
+Worker 首次继承摘要使用本次实际摘要模型的输出上限，不设置独立输出预算。此后使用 Pi 普通 compact，包括用户插件正常参与的流程；框架没有手动压缩指定 Worker 的命令。
 
 ## Reviewer：继承派发意图
 
@@ -190,7 +190,7 @@ Worker 结束或 Supervisor 关闭时释放缓存；进程重启后不恢复缓�
 
 Reviewer 不读取 Researcher 派发之后的新对话，不继承 Worker 的实现对话，也不额外注入研究状态总表、待处理通知或冻结任务全文。当前 assignment 和身份仍从记录中取得，具体任务规则按需读文件。
 
-首次背景整理沿用 Reviewer 解析后的 `compaction` 配置：摘要输出预算为 `min(floor(reserveTokens × 0.8), 模型输出上限)`，近期消息范围由 `keepRecentTokens` 决定。使用这些预算设置不表示创建初始化 compaction。
+首次背景整理的摘要请求沿用 Pi 的模型输出上限，近期消息范围由 Reviewer 解析后的 `compaction.keepRecentTokens` 决定。`reserveTokens` 不限制摘要输出；初始化仍不创建 compaction。
 
 ## 通知如何进入上下文
 
@@ -211,7 +211,7 @@ Reviewer 不读取 Researcher 派发之后的新对话，不继承 Worker 的实
 
 人工输入先由 Supervisor 写入 inbox，再由 Researcher 的原生 Pi 会话处理；queue 消息走 follow-up，steer 按 Pi 的边界进入当前工作，不会强杀 shell。输入派发前，会话写入 `evoresearch.input_delivery` 元数据并确认 inbox，避免 refresh 或进程退出后重复执行命令；这条元数据不会作为第二条用户消息进入模型上下文。该记录代表已开始派发，不证明模型完成处理；中途崩溃后的不确定输入不会自动重放。人工暂停、预算和恢复通知按 queue 单独投递，不自动混入完成报告批次。Researcher 自身失败只记录暂停状态，不向已失败会话排入暂停指令；重建成功后提供当前状态和恢复通知，避免新会话收到过期禁令。
 
-nicobailon/pi-subagents 把后台结果格式化为 `subagent-notify` custom message，相邻成功结果可由上游短暂合并。父角色忙时使用 Pi 默认 steer；空闲时先保存通知，再通过原生用户消息启动新一轮，保留完整 system prompt。用户取消父会话后，通知只保存到会话，等待下一次人工输入，不自动唤醒。这不是正式 Worker 的结束前汇总机制。框架保留上游机制，不解析报告文字来猜测运行身份。详见 [SUBAGENTS.md](SUBAGENTS.md)。
+nicobailon/pi-subagents 把后台结果格式化为 `subagent-notify` custom message，相邻成功结果可由上游短暂合并。父角色忙时使用 Pi 默认 steer；空闲时由通知本身通过 `triggerTurn` 启动新一轮，保留完整 system prompt，不额外追加用户唤醒消息。用户取消父会话后，通知只保存到会话，等待下一次人工输入，不自动唤醒。这不是正式 Worker 的结束前汇总机制。框架保留上游机制，不解析报告文字来猜测运行身份。详见 [SUBAGENTS.md](SUBAGENTS.md)。
 
 ## 历史、恢复与查看
 

@@ -119,6 +119,11 @@ export class AssistantActivity {
 
   wrapPi(pi: ExtensionAPI): ExtensionAPI {
     this.pi = pi;
+    // Register before upstream's startup hooks: restoring our accepted messages
+    // first lets its pending-notice scan observe delivery and skip replaying them.
+    pi.on("session_start", (_event, ctx) =>
+      this.attach(ctx.sessionManager as SessionManager),
+    );
     const events = new Proxy(pi.events, {
       get: (target, key, receiver) => {
         if (key !== "on") return Reflect.get(target, key, receiver);
@@ -653,9 +658,6 @@ export function activityExtension(
   activity: AssistantActivity,
 ): ExtensionFactory {
   return (pi) => {
-    pi.on("session_start", (_event, ctx) =>
-      activity.attach(ctx.sessionManager as SessionManager),
-    );
     const off = [
       pi.events.on("subagent:async-started", (data) =>
         activity.lifecycle("started", data),

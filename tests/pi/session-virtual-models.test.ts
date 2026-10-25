@@ -42,7 +42,8 @@ async function fixture() {
   for (const role of ["researcher", "worker", "reviewer"] as const) {
     config.roles[role].model = "router/auto";
     config.roles[role].compaction = {
-      reserveTokens: 640,
+      // A zero compaction trigger reserve must not erase summary output.
+      reserveTokens: 0,
       keepRecentTokens: 64,
     };
   }
@@ -90,7 +91,7 @@ it.each(["refresh", "inheritance", "reviewer"] as const)(
       expect(fake.state.callCount).toBeGreaterThan(0);
       for (const [model, , request] of complete.mock.calls) {
         expect(model).toMatchObject({ provider: "faux", id: "test" });
-        expect(request?.maxTokens).toBeLessThanOrEqual(1024);
+        expect(request?.maxTokens).toBeUndefined();
       }
       if (mode === "reviewer")
         expect(handle.initialPrompt).toContain("Compact summary");

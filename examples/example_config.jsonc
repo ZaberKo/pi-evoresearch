@@ -57,6 +57,7 @@
       "model": "provider/research-model",
       "thinkingLevel": "max",
       // Native Pi compaction overrides. Omitted fields inherit Pi settings.
+      // reserveTokens controls the trigger; keepRecentTokens controls retained dialogue.
       "compaction": {
         // "enabled": true,
         // "reserveTokens": 16384,
@@ -66,16 +67,14 @@
     "worker": {
       "model": "provider/coding-model",
       "thinkingLevel": "max",
-      "compaction": {},
-      // Output budget only for the initial summary of a parent Worker session.
-      // No inheritance summary is needed when starting from baseline.
-      "inheritance_summary_tokens": 12000
+      // Inheritance summaries use the selected model's output limit.
+      "compaction": {}
     },
     "reviewer": {
       "model": "provider/review-model",
       "thinkingLevel": "max",
-      // Initialization uses this role's resolved reserveTokens/keepRecentTokens;
-      // it always retains the complete final Researcher launch/tool exchange.
+      // keepRecentTokens selects the recent Researcher exchange included at startup.
+      // Summaries use the selected model's output limit.
       "compaction": {}
     }
   }

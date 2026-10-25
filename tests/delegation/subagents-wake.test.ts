@@ -35,7 +35,8 @@ it("retains parent prompt sections and tools when headless helper results contin
     tokensPerSecond: Infinity,
   });
   let dispatched = false;
-  const wokenRequests: { prompt: string; tools: string[] }[] = [];
+  const wokenRequests: { prompt: string; tools: string[]; messages: string }[] =
+    [];
   fake.setResponses(
     Array.from({ length: 20 }, () => (context) => {
       const prompt = getCurrentSystemPrompt(context.messages) ?? "";
@@ -65,6 +66,7 @@ it("retains parent prompt sections and tools when headless helper results contin
       if (JSON.stringify(context.messages).includes("CHILD_WOKE_PARENT")) {
         wokenRequests.push({
           prompt,
+          messages: JSON.stringify(context.messages),
           tools:
             getCurrentTools(context.messages)?.map((tool) => tool.name) ?? [],
         });
@@ -129,8 +131,25 @@ it("retains parent prompt sections and tools when headless helper results contin
       expect(request.prompt).toContain("<name>pi-subagents</name>");
       expect(request.tools).toContain("read");
       expect(request.tools).toContain("subagent");
+      expect(request.messages).toContain("<pi_subagents_notice");
     }
     expect(wokenRequests[1]!.prompt).toBe(wokenRequests[0]!.prompt);
+    const notices = handle.manager
+      .getBranch()
+      .filter(
+        (entry) =>
+          entry.type === "custom_message" &&
+          entry.customType === "subagent-notify",
+      );
+    expect(notices).toHaveLength(1);
+    expect(JSON.stringify(notices)).not.toContain("<pi_subagents_notice");
+    expect(
+      handle.manager
+        .getBranch()
+        .filter(
+          (entry) => entry.type === "message" && entry.message.role === "user",
+        ),
+    ).toHaveLength(1);
   } finally {
     childRelease.resolve();
     await handle.dispose();

@@ -66,6 +66,8 @@ Each run must use exactly one idle GPU from this set. Wait for a GPU to become a
 
 **建议在约 256K tokens 上下文时触发 compact，以改善长会话中的模型效果；使用 DeepSeek 时也保留这个压缩目标。** 触发点为 `contextWindow - reserveTokens`。下面的 GLM 示例按 1,000,000 tokens 的窗口计算，设置 `reserveTokens: 744000`；更换模型时，按 Pi 中该模型的实际窗口重新计算 `reserveTokens`。
 
+`reserveTokens` 不限制摘要输出；三个角色的摘要请求均使用本次实际模型的输出上限，`keepRecentTokens` 设置压缩后保留的近期原始对话范围。
+
 将以下字段合并到项目 `.pi/evoresearch/config.jsonc`，保留其他配置：
 
 ```jsonc
@@ -89,8 +91,7 @@ Each run must use exactly one idle GPU from this set. Wait for a GPU to become a
         "enabled": true,
         "reserveTokens": 744000,
         "keepRecentTokens": 32768
-      },
-      "inheritance_summary_tokens": 16384
+      }
     },
     "reviewer": {
       "model": "zai/glm-5.3",

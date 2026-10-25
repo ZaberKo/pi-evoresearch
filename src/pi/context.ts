@@ -160,7 +160,7 @@ export async function protectedSummary(
 ): Promise<string> {
   if (!Number.isSafeInteger(request.maxTokens) || request.maxTokens < 1)
     throw new Error(
-      "Summary output budget is empty. Increase this role's compaction.reserveTokens (or Worker inheritance_summary_tokens) before retrying.",
+      "Summary output budget is empty. Check the selected model's output limit before retrying.",
     );
   const text = await summarize(request);
   if (!text.trim()) throw new Error("Summary generation returned empty text.");

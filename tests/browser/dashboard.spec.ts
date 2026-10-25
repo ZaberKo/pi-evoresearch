@@ -499,7 +499,7 @@ for (const objectiveCount of [2, 3]) {
         "16384",
       );
       await expect(compactionSettings).toContainText(
-        "Parent-session summary budget: 12000 tokens",
+        "Summaries use the resolved model's output limit.",
       );
       await expect(page.locator(".config-fingerprint")).not.toHaveAttribute(
         "open",

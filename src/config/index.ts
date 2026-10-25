@@ -27,7 +27,7 @@ export const DEFAULT_CONFIG: RuntimeConfig["effective"] = {
   llm: { max_concurrent_requests: 4, request_timeout_seconds: 600 },
   roles: {
     researcher: {},
-    worker: { inheritance_summary_tokens: 12000 },
+    worker: {},
     reviewer: {},
   },
 };
@@ -218,23 +218,9 @@ export function parseConfig(input: string | unknown): ConfigInput {
     keys(roles, ["researcher", "worker", "reviewer"], "roles");
     for (const [name, value] of Object.entries(roles)) {
       const role = record(value, `roles.${name}`);
-      keys(
-        role,
-        [
-          "model",
-          "thinkingLevel",
-          "compaction",
-          ...(name === "worker" ? ["inheritance_summary_tokens"] : []),
-        ],
-        `roles.${name}`,
-      );
+      keys(role, ["model", "thinkingLevel", "compaction"], `roles.${name}`);
       if (role.compaction !== undefined)
         validateCompaction(role.compaction, `roles.${name}.compaction`);
-      if (role.inheritance_summary_tokens !== undefined)
-        positive(
-          role.inheritance_summary_tokens,
-          `roles.${name}.inheritance_summary_tokens`,
-        );
       if (
         role.model !== undefined &&
         (typeof role.model !== "string" ||
