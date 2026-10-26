@@ -6,7 +6,6 @@ allowBuilds:
   better-sqlite3: true
   esbuild: true
   node-pty: true
-  pnpm: true
   "@google/genai": false
   koffi: false
   protobufjs: false
