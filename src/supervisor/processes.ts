@@ -93,9 +93,9 @@ export async function waitForRoleProcesses(
     if (!pending.length) break;
     if (performance.now() >= deadline)
       throw new Error(
-        "Previous Agent processes are still shutting down (" +
+        "Previous Agent process exit could not be confirmed (" +
           pending.map(({ role, pid }) => role + " PID " + pid).join(", ") +
-          "). Wait for them to exit before restarting this research.",
+          "). Wait for shutdown and check access to these processes before restarting this research.",
       );
     runtimes = pending;
     await sleep(50);

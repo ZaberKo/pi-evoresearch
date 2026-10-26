@@ -2,7 +2,7 @@ import { readdir, lstat } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
 import type { Baseline, TaskSpec } from "../protocol/index.js";
 import { git, head, readCommittedText, safePath } from "../git.js";
-import { fail, hash } from "../util.js";
+import { errorMessage, fail, hash } from "../util.js";
 import { readMetrics } from "./metrics.js";
 import { validateBaselineResult, parseResult } from "./result.js";
 
@@ -10,20 +10,23 @@ async function cleanBaselineBranch(task: TaskSpec): Promise<string> {
   const branch = (await git(task.repo, ["branch", "--show-current"])).trim();
   if (branch !== task.base_branch)
     fail(
-      `Expected current branch ${task.base_branch}; found ${branch || "detached HEAD"}. Switch to the prepared branch before start.`,
+      `Expected current branch ${task.base_branch} in ${task.repo}; found ${branch || "detached HEAD"}. Check YAML repo and base_branch, and switch to the prepared branch before starting research.`,
     );
   const status = (
     await git(task.repo, ["status", "--porcelain=v1", "--untracked-files=all"])
   ).trim();
   if (status)
     fail(
-      "Working tree is not clean. Commit the preparation and baseline files before start; leave unrelated work out of that commit:\n" +
+      `Working tree is not clean in ${task.repo}. Commit the preparation and baseline files before start; leave unrelated work out of that commit:\n` +
         status,
     );
   if (dirname(task.path) !== task.repo)
     fail(
-      "The task must be a committed Markdown file at the repository root: " +
-        task.path,
+      `Research task directory does not match the repository root specified by its YAML repo field.
+Task file: ${task.path}
+Task directory: ${dirname(task.path)}
+Resolved repo: ${task.repo}
+Check repo in the task's YAML frontmatter, or move the task file to that repository root.`,
     );
   const commit = await head(task.repo);
   for (const source of [task, task.spec]) {
@@ -34,11 +37,9 @@ async function cleanBaselineBranch(task: TaskSpec): Promise<string> {
         commit,
         basename(source.path),
       );
-    } catch {
+    } catch (error) {
       fail(
-        "Task source is not committed: " +
-          source.path +
-          ". Add and commit it before starting.",
+        `Cannot read committed task source: ${source.path} at HEAD ${commit}. Confirm it is committed and any Git LFS contents are available locally. Details: ${errorMessage(error)}`,
       );
     }
     if (
@@ -46,9 +47,7 @@ async function cleanBaselineBranch(task: TaskSpec): Promise<string> {
       hash(source.raw.replaceAll("\r\n", "\n"))
     )
       fail(
-        "Task source differs from the committed file: " +
-          source.path +
-          ". Commit it before starting.",
+        `Task source differs from the committed file at HEAD ${commit}: ${source.path}. It may have changed during this check. Save and commit the intended contents, then rerun check/start to reload the task files.`,
       );
   }
   // Git status ignores ignored files and assume-unchanged index flags. Check source
@@ -78,11 +77,9 @@ export async function assertBaselineUnchanged(
 export async function checkBaseline(task: TaskSpec): Promise<Baseline> {
   const commit = await cleanBaselineBranch(task);
   const directory = task.base_branch;
-  const root = await safePath(task.repo, directory).catch(() =>
+  const root = await safePath(task.repo, directory).catch((error) =>
     fail(
-      "Baseline directory is missing: " +
-        directory +
-        ". Complete prepare and commit its results before start.",
+      `Cannot access baseline directory: ${join(task.repo, directory)}. Confirm it exists inside the repository and is readable. Details: ${errorMessage(error)}`,
     ),
   );
   // Every baseline file must be tracked, even if ignored by the project.
@@ -107,7 +104,9 @@ export async function checkBaseline(task: TaskSpec): Promise<Baseline> {
       if (stat.isSymbolicLink())
         fail("Baseline files must not be symlinks: " + rel);
       if (stat.isDirectory()) await inspect(file);
-      else if (!stat.isFile() || !tracked.has(rel))
+      else if (!stat.isFile())
+        fail("Unsupported baseline entry; expected a regular file: " + rel);
+      else if (!tracked.has(rel))
         fail(
           "Baseline file is not committed: " +
             rel +
@@ -120,13 +119,9 @@ export async function checkBaseline(task: TaskSpec): Promise<Baseline> {
     try {
       await safePath(task.repo, join(directory, name));
       return await readCommittedText(task.repo, commit, directory + "/" + name);
-    } catch {
+    } catch (error) {
       fail(
-        "Missing committed baseline file: " +
-          directory +
-          "/" +
-          name +
-          ". Generate and commit it before start.",
+        `Cannot read committed baseline file: ${join(task.repo, directory, name)} at HEAD ${commit}. Confirm it exists, is committed and its Git LFS contents are available locally. Details: ${errorMessage(error)}`,
       );
     }
   };
@@ -140,12 +135,17 @@ export async function checkBaseline(task: TaskSpec): Promise<Baseline> {
         "/result.json selected_runs must be a nonempty ascending list without duplicates.",
     );
   const runs = await Promise.all(
-    data.selected_runs.map(async (number) => ({
-      number,
-      metrics: readMetrics(await read("run-" + number + "/metrics.json"), {
-        task,
-      }),
-    })),
+    data.selected_runs.map(async (number) => {
+      const file = "run-" + number + "/metrics.json";
+      const raw = await read(file);
+      try {
+        return { number, metrics: readMetrics(raw, { task }) };
+      } catch (error) {
+        fail(
+          `Invalid baseline measurement ${join(root, file)}: ${errorMessage(error)}`,
+        );
+      }
+    }),
   );
   const result = validateBaselineResult(data, task, runs);
   await assertBaselineUnchanged(task, commit);

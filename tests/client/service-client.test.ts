@@ -322,6 +322,27 @@ describe("client control boundaries", () => {
     expect(f.db.metadata(attachmentKey(f.s.research_id))).toEqual(recorded);
     await releaseAttachment(f.db, f.s.research_id);
   });
+  it("reports the Supervisor address and log when its readiness response is invalid", async () => {
+    const f = await serviceFixture();
+    profile(f);
+    f.db.mutate(f.s.research_id, "owner_ready", (m) => {
+      m.research.supervisor_pid = process.pid;
+      m.research.supervisor_url = "http://127.0.0.1:12345";
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("null"));
+    const error = await attachResearch(f.s.research_id).catch(
+      (error: Error) => error,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain(
+      "Supervisor readiness verification failed",
+    );
+    expect((error as Error).message).toContain("http://127.0.0.1:12345");
+    expect((error as Error).message).toContain(
+      join(f.s.directory, "supervisor.log"),
+    );
+    expect(f.db.metadata(attachmentKey(f.s.research_id))).toBeUndefined();
+  });
   it("does not stop a restarted research through an old attachment", async () => {
     const f = await serviceFixture(),
       connection = profile(f);

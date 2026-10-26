@@ -1,6 +1,6 @@
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -162,6 +162,50 @@ describe("explicit research contract", () => {
     expect((await parseTask(file)).spec.path).toBe(
       path.join(dir, "custom_research_spec.json"),
     );
+  });
+  it("identifies a missing task before looking for its specification", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "evo-task-errors-"));
+    dirs.push(dir);
+    const file = path.join(dir, "research.md");
+    await expect(parseTask(file)).rejects.toThrow(
+      `Cannot read research task ${file}`,
+    );
+  });
+  it.each(["missing", "not-git", "subdirectory"])(
+    "explains the configured repo path when it is %s",
+    async (kind) => {
+      const root = await mkdtemp(path.join(tmpdir(), "evo-task-repo-"));
+      dirs.push(root);
+      const repo = path.join(root, kind);
+      if (kind !== "missing") await mkdir(repo);
+      if (kind === "subdirectory")
+        execFileSync("git", ["init", "--quiet", root]);
+      const file = path.join(root, "research.md");
+      await writeFile(file, task(repo));
+      await writeFile(
+        path.join(root, "research_spec.json"),
+        JSON.stringify(document()),
+      );
+      const message =
+        kind === "missing"
+          ? `Cannot resolve YAML repo ${repo} from ${file}`
+          : kind === "not-git"
+            ? `Cannot determine the Git repository root for YAML repo ${repo} from ${file}`
+            : `Git repository root: ${root}`;
+      await expect(parseTask(file)).rejects.toThrow(message);
+    },
+  );
+  it("reports an unreadable specification without describing it as missing", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "evo-task-spec-"));
+    dirs.push(root);
+    const file = path.join(root, "research.md");
+    const spec = path.join(root, "research_spec.json");
+    await writeFile(file, task(root));
+    await mkdir(spec);
+    await expect(parseTask(file)).rejects.toThrow(
+      `Cannot read research spec ${spec}`,
+    );
+    await expect(parseTask(file)).rejects.toThrow("Details:");
   });
 });
 describe("walltime authoring", () => {

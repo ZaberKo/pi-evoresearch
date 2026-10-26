@@ -4,6 +4,7 @@ import { access, readFile } from "node:fs/promises";
 import path, { isAbsolute } from "node:path";
 import { createHash } from "node:crypto";
 import { parse, printParseErrorCode, type ParseError } from "jsonc-parser";
+import { errorMessage } from "../util.js";
 import type {
   FrameworkConfig,
   DashboardConfig,
@@ -234,7 +235,9 @@ export function parseConfig(input: string | unknown): ConfigInput {
             role.thinkingLevel,
           ))
       )
-        throw new Error(`Invalid roles.${name}.thinkingLevel`);
+        throw new Error(
+          `Invalid roles.${name}.thinkingLevel: expected off, minimal, low, medium, high, xhigh or max`,
+        );
     }
   }
   return structuredClone(root) as ConfigInput;
@@ -302,7 +305,10 @@ export async function resolveConfig(
       raw = await readFile(file, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-      throw error;
+      throw new Error(
+        `Cannot read ${scope} configuration ${file}. Details: ${errorMessage(error)}`,
+        { cause: error },
+      );
     }
     sources.push({
       path: file,

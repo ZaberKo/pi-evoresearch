@@ -2,6 +2,7 @@ import { mkdir, open } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { spawnRuntimeProcess } from "../process/spawn.js";
 import { Store } from "../store/index.js";
+import { errorMessage } from "../util.js";
 import type { SupervisorLaunch } from "./daemon.js";
 import {
   finishUnstartedResearch,
@@ -53,17 +54,23 @@ export async function startSupervisor(
             else if (message.type === "bootstrap_error")
               finish(
                 new Error(
-                  message.error ?? `Supervisor failed. Inspect ${logPath}`,
+                  `Supervisor failed during startup: ${message.error ?? "no error details were reported"}. Inspect ${logPath}`,
                 ),
               );
           }
-          const onExit = (code: number | null) =>
+          const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
             finish(
               new Error(
-                `Supervisor exited during startup (${code}). Inspect ${logPath}`,
+                `Supervisor exited during startup (${signal ? "signal " + signal : "exit code " + code}). Inspect ${logPath}`,
               ),
             );
-          const onError = (error: Error) => finish(error);
+          const onError = (error: Error) =>
+            finish(
+              new Error(
+                `Cannot launch Supervisor. Inspect ${logPath}. Details: ${error.message}`,
+                { cause: error },
+              ),
+            );
           child.on("message", onMessage);
           child.once("exit", onExit);
           child.once("error", onError);
@@ -81,9 +88,12 @@ export async function startSupervisor(
             const timeout = setTimeout(() => {
               child.removeListener("exit", exited);
               reject(
-                new Error("Failed Supervisor startup is still shutting down", {
-                  cause: error,
-                }),
+                new Error(
+                  `Failed Supervisor startup has not confirmed process exit. Inspect ${logPath}. Original failure: ${errorMessage(error)}`,
+                  {
+                    cause: error,
+                  },
+                ),
               );
             }, 12_000);
             const force = setTimeout(() => child.kill("SIGKILL"), 5000);

@@ -3,13 +3,13 @@ import { vi, afterEach, expect, it } from "vitest";
 import { join } from "node:path";
 import { processIdentity } from "../../src/process/identity.js";
 import { supervisorFixture, researchFixture } from "../support/supervisor.js";
+import * as processes from "../../src/supervisor/processes.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 it("claims one research per Git project atomically, including linked worktrees", async () => {
-  const { projectClaim, projectIdentity } = await import(
-    "../../src/supervisor/project.js"
-  );
+  const { projectClaim, projectIdentity } =
+    await import("../../src/supervisor/project.js");
   const { root, store, s } = await supervisorFixture();
   await git(root, [
     "-c",
@@ -103,4 +103,17 @@ it("checks and reconciles only the selected Git project, retaining abnormal-exit
     if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = saved;
   }
+});
+
+it("blocks an unknown previous owner without claiming it is running", async () => {
+  const { projectClaim } = await import("../../src/supervisor/project.js");
+  const { root, store, s } = await supervisorFixture();
+  const other = researchFixture(root, "mnopqrstuvwx");
+  store.createResearch(other);
+  const claim = await projectClaim(store, s.research_id);
+  store.immediate(claim);
+  vi.spyOn(processes, "researchOwnerState").mockResolvedValue("unknown");
+  await expect(projectClaim(store, other.research_id)).rejects.toThrow(
+    `Cannot confirm that research ${s.research_id}`,
+  );
 });

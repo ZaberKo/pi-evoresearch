@@ -478,7 +478,7 @@ it.each([
         done: true,
       });
       await expect(waitForRoleProcesses(store, "previous", 10)).rejects.toThrow(
-        "Previous Agent processes are still shutting down",
+        "Previous Agent process exit could not be confirmed",
       );
       let claimReady = false;
       const preparing = projectClaim(store, "next").then((claim) => {

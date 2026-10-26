@@ -13,6 +13,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git, head, createWorktree, readAt } from "../../src/git.js";
+import * as gitApi from "../../src/git.js";
+import * as commands from "../../src/resources/commands.js";
 import { checkTask, startResearch, statePath } from "../../src/client.js";
 import * as tooling from "../../src/evaluation/tooling.js";
 import { checkBaseline } from "../../src/evaluation/baseline.js";
@@ -156,6 +158,82 @@ it("checks committed Markdown, spec and plain baseline files at the final branch
     readFile(join(f.directory, "run-1", "execution.log")),
   ).rejects.toMatchObject({ code: "ENOENT" });
 });
+
+it("check/start explain a task whose repo field points to a different directory", async () => {
+  const f = await fixture();
+  const directory = await mkdtemp(join(tmpdir(), "evo-copied-task-"));
+  roots.push(directory);
+  const file = join(directory, "research.md");
+  await writeFile(file, f.task.raw);
+  await writeFile(join(directory, "research_spec.json"), f.task.spec.raw);
+  for (const run of [checkTask, startResearch]) {
+    await expect(run(file)).rejects.toThrow(
+      `Task directory: ${directory}\nResolved repo: ${f.repo}\nCheck repo in the task's YAML frontmatter`,
+    );
+  }
+  expect(await readFile(file, "utf8")).toBe(f.task.raw);
+  expect((await git(f.repo, ["status", "--porcelain"])).trim()).toBe("");
+  await expect(readFile(statePath())).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it.each(["research_spec.json", "run-1/metrics.json"])(
+  "preserves the read failure for a committed %s",
+  async (file) => {
+    const f = await fixture();
+    const path = file === "research_spec.json" ? file : f.branch + "/" + file;
+    const original = gitApi.readCommittedText;
+    vi.spyOn(gitApi, "readCommittedText").mockImplementation(
+      (repo, commit, name) => {
+        if (name === path) throw new Error("Local LFS object is damaged");
+        return original(repo, commit, name);
+      },
+    );
+    await expect(checkBaseline(f.task)).rejects.toThrow(
+      /Cannot read committed.*Local LFS object is damaged/,
+    );
+  },
+);
+
+it("identifies the run file containing invalid measurement JSON", async () => {
+  const f = await fixture();
+  const file = join(f.directory, "run-2/metrics.json");
+  await writeFile(file, "{");
+  await f.commit();
+  await expect(checkBaseline(f.task)).rejects.toThrow(
+    `Invalid baseline measurement ${file}: metrics.json is not complete JSON`,
+  );
+});
+
+it.each(["version", "filter"])(
+  "retains the actual reason for a Git LFS %s check failure",
+  async (stage) => {
+    const f = await fixture();
+    const execute = commands.executeCommand;
+    vi.spyOn(commands, "executeCommand").mockImplementation(
+      (command, args, options) => {
+        if (
+          (stage === "version" &&
+            args.includes("lfs") &&
+            args.includes("version")) ||
+          (stage === "filter" && args.includes("filter.lfs.clean"))
+        )
+          return Promise.reject(
+            Object.assign(new Error("Git configuration is unreadable"), {
+              code: 128,
+            }),
+          );
+        return execute(command, args, options);
+      },
+    );
+    await expect(
+      tooling.checkTooling(f.repo, await head(f.repo)),
+    ).rejects.toThrow(
+      stage === "version"
+        ? /Cannot run git lfs version.*Git configuration is unreadable/
+        : /Cannot read the Git LFS filter configuration.*Git configuration is unreadable/,
+    );
+  },
+);
 
 it.each(["metrics.json", "result.json", "*.json", "*.md", ".gitignore"])(
   "validates baseline sources and measurements under the Git LFS rule %s",
@@ -414,7 +492,7 @@ it("requires committed companion spec even if Git ignores it", async () => {
   );
   await f.commit();
   await expect(checkTask(f.taskPath)).rejects.toThrow(
-    /Task source is not committed.*research_spec.json/,
+    /Cannot read committed task source.*research_spec.json/,
   );
 });
 
@@ -622,7 +700,7 @@ it.each(["result.json", "run-1/metrics.json"])(
     await rm(join(f.directory, file));
     await f.commit();
     await expect(checkBaseline(f.task)).rejects.toThrow(
-      "Missing committed baseline file: " + f.branch + "/" + file,
+      "Cannot read committed baseline file: " + join(f.directory, file),
     );
   },
 );
@@ -632,7 +710,7 @@ it("rejects a missing baseline directory", async () => {
   await rm(f.directory, { recursive: true });
   await f.commit();
   await expect(checkBaseline(f.task)).rejects.toThrow(
-    "Baseline directory is missing",
+    "Cannot access baseline directory",
   );
 });
 

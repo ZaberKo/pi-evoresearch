@@ -3,7 +3,7 @@ import path from "node:path";
 import { gitOutputPath } from "../git.js";
 import { parseDocument } from "yaml";
 import type { Research, TaskLimits, TaskSpec } from "../protocol/index.js";
-import { hash as sha } from "../util.js";
+import { errorMessage, hash as sha } from "../util.js";
 import { parseWalltime } from "./walltime.js";
 import { parseResearchSpec, researchSpecPath } from "./spec.js";
 
@@ -117,22 +117,52 @@ export function parseTaskText(
   return spec;
 }
 export async function parseTask(file: string): Promise<TaskSpec> {
-  const resolved = await realpath(file);
+  let resolved: string;
+  let raw: string;
+  try {
+    resolved = await realpath(file);
+    raw = await readFile(resolved, "utf8");
+  } catch (error) {
+    throw new Error(
+      `Cannot read research task ${path.resolve(file)}. Check that the Markdown file exists and is readable. Details: ${errorMessage(error)}`,
+      { cause: error },
+    );
+  }
   const companion = researchSpecPath(resolved);
   let spec: string;
   try {
     spec = await readFile(companion, "utf8");
   } catch (error) {
     throw new Error(
-      `Cannot read research spec ${companion}. Prepare and commit the Research spec file.`,
+      `Cannot read research spec ${companion}. Check that the companion JSON file exists and is readable. Details: ${errorMessage(error)}`,
       { cause: error },
     );
   }
-  const task = parseTaskText(await readFile(resolved, "utf8"), resolved, spec);
-  const repo = await realpath(task.repo);
-  const root = await gitOutputPath(repo, ["rev-parse", "--show-toplevel"]);
-  if ((await realpath(root)) !== repo)
-    fail("repo must point to the Git repository root");
+  const task = parseTaskText(raw, resolved, spec);
+  let repo: string;
+  try {
+    repo = await realpath(task.repo);
+  } catch (error) {
+    throw new Error(
+      `Cannot resolve YAML repo ${task.repo} from ${resolved}. Check the repo path and directory access. Details: ${errorMessage(error)}`,
+      { cause: error },
+    );
+  }
+  let root: string;
+  try {
+    root = await realpath(
+      await gitOutputPath(repo, ["rev-parse", "--show-toplevel"]),
+    );
+  } catch (error) {
+    throw new Error(
+      `Cannot determine the Git repository root for YAML repo ${repo} from ${resolved}. Check that Git is available and repo points to an accessible Git repository. Details: ${errorMessage(error)}`,
+      { cause: error },
+    );
+  }
+  if (root !== repo)
+    fail(
+      `repo in ${resolved} must point to the Git repository root.\nConfigured repo: ${task.repo}\nResolved repo: ${repo}\nGit repository root: ${root}\nUpdate the YAML repo field to the repository root.`,
+    );
   task.repo = repo;
   return task;
 }

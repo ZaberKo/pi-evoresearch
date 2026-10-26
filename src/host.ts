@@ -21,6 +21,7 @@ import {
 } from "./client.js";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { resolveConfig } from "./config/index.js";
+import { projectConflictMessage } from "./supervisor/project.js";
 import type { DashboardConfig, TaskLimits } from "./protocol/index.js";
 import { parseTask, researchTask } from "./task/index.js";
 import { openDashboard, closeDashboards } from "./server/dashboard.js";
@@ -295,11 +296,10 @@ export default function evoresearch(pi: ExtensionAPI) {
             );
             if (active)
               throw new Error(
-                "This Git project already has a running research: " +
-                  active.research.research_id +
-                  ". Use /evoresearch attach " +
-                  active.research.research_id +
-                  " to connect; stop it before starting another.",
+                projectConflictMessage(
+                  active.research.research_id,
+                  active.owner === "unknown",
+                ),
               );
             const previous = checked.project
               .map((record) => record.research)

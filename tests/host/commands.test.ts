@@ -205,6 +205,32 @@ it("does not change a background research's frozen defaults on attach or model s
   }
 });
 
+it("does not describe an unknown Supervisor process state as a running research", async () => {
+  vi.mocked(client.checkTask).mockResolvedValue({
+    project: [{ research: fixture.research, owner: "unknown", unclean: false }],
+  } as Awaited<ReturnType<typeof client.checkTask>>);
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  host({
+    registerTool() {},
+    on: vi.fn(),
+    registerCommand: (_name: string, c: typeof registered) => {
+      registered = c;
+    },
+  } as unknown as ExtensionAPI);
+  const notify = vi.fn();
+  await registered.handler("start", {
+    cwd: "/tmp",
+    ui: { notify },
+  } as unknown as ExtensionCommandContext);
+  expect(client.startResearch).not.toHaveBeenCalled();
+  expect(notify).toHaveBeenLastCalledWith(
+    expect.stringContaining(
+      `Cannot confirm that research ${fixture.research.research_id}`,
+    ),
+    "error",
+  );
+});
+
 it.each(["new", "load", "cancel"])(
   "reconciles before presenting the start choice (%s)",
   async (choice) => {

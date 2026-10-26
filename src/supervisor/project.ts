@@ -19,6 +19,16 @@ export async function projectIdentity(repo: string): Promise<string> {
   );
 }
 
+/** Shared by frontend preflight and the Supervisor's atomic ownership claim. */
+export function projectConflictMessage(
+  researchId: string,
+  ownerUnknown: boolean,
+): string {
+  if (ownerUnknown)
+    return `Cannot confirm that research ${researchId} in this Git project has stopped. Inspect its Supervisor process before starting another research; its process state is unknown.`;
+  return `This Git project already has a running research: ${researchId}. Use /evoresearch attach ${researchId} to connect; stop it before starting another.`;
+}
+
 /** Prepare an ownership check; run the returned claim inside the startup transaction. */
 export async function projectClaim(
   store: Store,
@@ -40,12 +50,13 @@ export async function projectClaim(
   if (previous && previous !== researchId)
     await reconcileStoppedResearch(store, previous);
   const previousOwner = previous ? store.getResearch(previous) : undefined;
-  if (
-    previous !== researchId &&
-    previousOwner &&
-    (await researchOwnerState(previousOwner)) !== "stopped"
-  )
-    fail("This Git project already has a running research: " + previous);
+  if (previous !== researchId && previousOwner) {
+    const owner = await researchOwnerState(previousOwner);
+    if (owner !== "stopped")
+      fail(
+        projectConflictMessage(previousOwner.research_id, owner === "unknown"),
+      );
+  }
   return () => {
     if (
       store.metadata<string>(key) !== previous ||

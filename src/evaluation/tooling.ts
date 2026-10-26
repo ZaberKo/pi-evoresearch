@@ -4,7 +4,7 @@ import {
   readCommittedText,
   researchStateIgnored,
 } from "../git.js";
-import { fail } from "../util.js";
+import { errorMessage, fail } from "../util.js";
 
 /** Tools the runtime and every Worker depend on, as reported by `check`. */
 export interface Tooling {
@@ -12,12 +12,8 @@ export interface Tooling {
   git_lfs: string;
 }
 
-async function output(command: string, args: string[]): Promise<string | null> {
-  try {
-    return (await executeCommand(command, args)).stdout.trim();
-  } catch {
-    return null;
-  }
+async function output(command: string, args: string[]): Promise<string> {
+  return (await executeCommand(command, args)).stdout.trim();
 }
 
 /**
@@ -28,19 +24,42 @@ export async function checkTooling(
   repo: string,
   commit: string,
 ): Promise<Tooling> {
-  const git = await output("git", ["--version"]);
+  const git = await output("git", ["--version"]).catch((error) =>
+    fail(
+      `Cannot run git --version. Check that Git is installed, executable and on Pi's PATH. Details: ${errorMessage(error)}`,
+    ),
+  );
   if (!git)
     fail(
-      "Git is not installed or not on PATH. pi-evoresearch drives every Worker through Git worktrees.",
+      "git --version returned no version information. Check the Git executable on Pi's PATH.",
     );
-  const lfs = await output("git", ["-C", repo, "lfs", "version"]);
+  const lfs = await output("git", ["-C", repo, "lfs", "version"]).catch(
+    (error) =>
+      fail(
+        `Cannot run git lfs version in ${repo}. Check that Git LFS is installed and usable by Pi; installation instructions: https://git-lfs.com. Details: ${errorMessage(error)}`,
+      ),
+  );
   if (!lfs)
     fail(
-      "Git LFS is not installed (`git lfs version` failed). Install it from https://git-lfs.com and run `git lfs install`; experiment artifacts such as checkpoints are committed through LFS.",
+      "git lfs version returned no version information. Check the Git LFS installation used by Pi.",
     );
-  if (
-    !(await output("git", ["-C", repo, "config", "--get", "filter.lfs.clean"]))
-  )
+  let filter = "";
+  try {
+    filter = await output("git", [
+      "-C",
+      repo,
+      "config",
+      "--get",
+      "filter.lfs.clean",
+    ]);
+  } catch (error) {
+    // git config --get exits with 1 when the requested setting is absent.
+    if ((error as { code?: unknown }).code !== 1)
+      fail(
+        `Cannot read the Git LFS filter configuration in ${repo}. Details: ${errorMessage(error)}`,
+      );
+  }
+  if (!filter)
     fail(
       "Git LFS is installed but its filters are not configured for " +
         repo +

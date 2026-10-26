@@ -331,6 +331,24 @@ describe("framework configuration", () => {
     );
     await expect(resolveConfig(repo, agent)).rejects.toThrow(/Keep one/);
   });
+  it.each(["global", "project"])(
+    "identifies an unreadable %s configuration",
+    async (scope) => {
+      const root = await mkdtemp(path.join(tmpdir(), "evo-config-read-"));
+      dirs.push(root);
+      const repo = path.join(root, "repo"),
+        agent = path.join(root, "agent");
+      const file =
+        scope === "global"
+          ? path.join(agent, "evoresearch/config.jsonc")
+          : path.join(repo, ".pi/evoresearch/config.jsonc");
+      await mkdir(file, { recursive: true });
+      await expect(resolveConfig(repo, agent)).rejects.toThrow(
+        `Cannot read ${scope} configuration ${file}`,
+      );
+      await expect(resolveConfig(repo, agent)).rejects.toThrow("Details:");
+    },
+  );
   it("returns independent mutable values without corrupting defaults", () => {
     const first = mergeConfig();
     first.effective.roles.worker.compaction = { reserveTokens: 1 };

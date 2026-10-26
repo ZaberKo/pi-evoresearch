@@ -17,7 +17,7 @@ import { checkTooling } from "./evaluation/tooling.js";
 import { parseTask, researchDocuments } from "./task/index.js";
 import { resolveConfig, parseConfig } from "./config/index.js";
 import { safePath } from "./git.js";
-import { id, fail, sleep } from "./util.js";
+import { errorMessage, id, fail, sleep } from "./util.js";
 import { startSupervisor } from "./supervisor/detached.js";
 import { researchOwnerState } from "./supervisor/processes.js";
 import { reconcileStoppedResearch } from "./supervisor/recovery.js";
@@ -25,7 +25,10 @@ import {
   supervisorRunKey,
   type SupervisorRun,
 } from "./supervisor/run-record.js";
-import { projectIdentity } from "./supervisor/project.js";
+import {
+  projectConflictMessage,
+  projectIdentity,
+} from "./supervisor/project.js";
 import { discoverResearchResources } from "./pi/resources.js";
 import { claimAttachment, releaseAttachment } from "./attachment.js";
 export interface Connection {
@@ -153,27 +156,39 @@ async function connectionFor(
   researchId: string,
 ): Promise<Connection> {
   const research = store.getResearch(researchId);
+  const logPath = join(research.directory, "supervisor.log");
   if (
     !research.supervisor_url ||
     (await researchOwnerState(research)) === "stopped"
   )
-    fail("The research Supervisor is not running");
+    fail(
+      `Supervisor is unavailable for research ${researchId}: ${!research.supervisor_url ? "no API address is published" : "its process has stopped"}. Inspect ${logPath}.`,
+    );
   localAddress(research.supervisor_url);
-  const response = await fetch(research.supervisor_url + "/api/meta", {
-    signal: AbortSignal.timeout(1500),
-    redirect: "error",
-  });
-  const meta = (await response.json()) as {
+  let response: Response;
+  let meta: {
     research_id: string;
     supervisor_instance_id: string;
   };
+  try {
+    response = await fetch(research.supervisor_url + "/api/meta", {
+      signal: AbortSignal.timeout(1500),
+      redirect: "error",
+    });
+    meta = await response.json();
+  } catch (error) {
+    fail(
+      `Cannot verify Supervisor readiness for research ${researchId} at ${research.supervisor_url}. Inspect ${logPath}. Details: ${errorMessage(error)}`,
+    );
+  }
   if (
     !response.ok ||
+    !meta ||
     meta.research_id !== researchId ||
     meta.supervisor_instance_id !== research.supervisor_instance_id
   )
     fail(
-      "Research manager did not become ready; inspect the persisted research error",
+      `Supervisor readiness verification failed for research ${researchId} at ${research.supervisor_url} (HTTP ${response.status}): unexpected response or research instance. It may have stopped or restarted. Inspect ${logPath}.`,
     );
   return {
     research,
@@ -224,9 +239,13 @@ export async function startResearch(
     project,
     ...task
   } = await checkTask(path);
-  if (project.some((record) => record.owner !== "stopped"))
+  const active = project.find((record) => record.owner !== "stopped");
+  if (active)
     fail(
-      "This Git project already has a running research. Attach to it and stop it before starting another.",
+      projectConflictMessage(
+        active.research.research_id,
+        active.owner === "unknown",
+      ),
     );
   await assertBaselineUnchanged(task, baseline.commit);
   // Freeze Pi defaults separately from explicit role choices.
