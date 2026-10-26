@@ -144,31 +144,54 @@ Distinguish editable adapters from fixed measurement helpers brought in from the
 
 #### Measurement and result schemas (`research_spec.json`)
 
-Write `research_spec.json` beside `research.md`, following the [spec example](assets/research_spec_example.json) and replacing every illustrative key, type, description and direction with project facts. It holds only `directions`, `metrics_schema` and `result_schema`; scope, conditions, setup and resources belong in the Markdown. Both schemas declare the same primary and auxiliary keys. Declare `directions` for every primary and numeric auxiliary key, and no others. Schemas use a restricted JSON Schema vocabulary; `$ref`, `format`, `default` and unknown keywords are rejected. Values are validated exactly, without coercion.
+Write `research_spec.json` beside `research.md`, adapting the [spec example](assets/research_spec_example.json) to the project's keys, types, descriptions and directions. It holds only `directions`, `metrics_schema` and `result_schema`; scope, conditions, setup and resources belong in the Markdown. Use JSON, not JSONC. Validation neither coerces values nor inserts defaults.
 
 **Measurement files and aggregate results:**
 
 - Each successful formal run writes `run-<n>/metrics.json` with `primary` and `auxiliary`, validated against `metrics_schema`.
-- The experiment directory's `result.json` contains `primary`, `auxiliary` and `selected_runs`, validated against `result_schema`. `selected_runs` lists run numbers in ascending order; its measurements are computed from those runs' top-level `metrics.json` files.
-- For the prepared baseline, select every run of the implementation delivered at HEAD that remains on the final branch, completed successfully and has valid measurements. Commits that only save run outputs do not split these measurements. Failed runs and runs of earlier implementations remain as history but are excluded from the result. Without a successful run of the delivered implementation, preparation is unfinished.
+- The experiment directory's `result.json` contains `primary`, `auxiliary` and `selected_runs`, validated against `result_schema`. During preparation, write a script that reads the selected baseline runs' top-level `metrics.json` files and generates this result using the rules below. During research, the runtime generates Worker results on completion.
+- For the baseline, select all successful runs with valid measurements of the implementation delivered at HEAD that remain on the final branch. Commits that only save run outputs do not split this group. Keep failed runs and runs of earlier implementations as history, excluded from the result. Preparation requires at least one successful run of the delivered implementation.
 
-**Aggregation and field types:**
+**Schema structure and directions:**
 
-Declare scalar numeric measurements as `number` or `integer`, required and non-null in every run. In `result_schema`, primary and numeric auxiliary values are arithmetic means (`number`). Other auxiliary observations are arrays of original values in `selected_runs` order, even for one run. Original arrays remain nested arrays, and dictionaries retain their contents. Require every declared auxiliary field in the result schema; an omitted optional observation occupies a `null` slot. Original run files distinguish omitted fields from measured nulls. Keep acceptance targets in the task Markdown; schema bounds should describe valid measurements, so a valid result that misses a target remains recordable.
+- Each schema's root is `type: "object"`, with `properties` and `required` containing exactly its fields listed above, and `additionalProperties: false`.
+- Both schemas declare `primary` and `auxiliary` as objects with explicit `properties` and `additionalProperties: false`. Their primary keys must match, as must their auxiliary keys; the groups must not overlap. Require every primary field, with at least one objective. With no auxiliary observations, keep the auxiliary object with `properties: {}` and `required: []`.
+- `directions` maps every primary and scalar numeric auxiliary key to `"min"` or `"max"`, with no entries for other observations, including objects or arrays containing numbers.
+- Declare `result_schema.properties.selected_runs` as `{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"integer","minimum":1}}`: a nonempty list of distinct positive run numbers. Write them in ascending order, which the runtime checks separately.
 
-The fixed cross-run mean/list aggregation summarizes complete evaluations. Implement any task-specific weighting, nonlinear transformation or internal seed aggregation in the evaluator, before it writes each run's `metrics.json`.
+**Field types, nulls and aggregation:**
 
-Design the evaluator's output and both schemas together. Choose fixed object fields, dynamic keys with typed values, or arbitrary object contents to suit the observation. For a dynamic object produced on every run, have the evaluator emit `{}` when there are no entries, require the field, and allow its contents to vary (`{"type":"object","additionalProperties":true}` for arbitrary contents). Use optional or nullable observations when absence has a separate meaning. Reuse the observation schema for result list items, adding `null` when the observation is optional. Interpretation and prose summaries belong in the handoff explanation, alongside the measured result.
+Require every declared primary and auxiliary field in `result_schema`. All measured numbers, including nested numbers, must be finite.
+
+- **Primary fields:** in `metrics_schema`, declare each as `type: "number"` or `type: "integer"`, required and non-null. The result is its arithmetic mean, declared as `type: "number"` even for integer measurements. Neither a run's primary value nor its result may be missing or null.
+- **Scalar numeric auxiliary fields:** use the same required, non-null numeric types and numeric mean as primary fields, with their declared directions. Numeric fields must declare their type directly, not only inside `anyOf` or another combination, and cannot mix numeric and non-numeric types. Missing or null measurements are errors, not values to skip when averaging.
+- **Other auxiliary fields:** objects, arrays, strings, booleans and permitted nulls become `type: "array"` in the result, with one original value per selected run in order, even for one run. Set `items` to the run field's value schema. Preserve objects and nested arrays without flattening, deduplicating or averaging nested numbers. The result field is always an array, never null; one null observation becomes `[null]`.
+- **Optional and nullable observations:** these are allowed for non-numeric auxiliary fields only as their `metrics_schema` permits. `required` controls omission; a type such as `["string","null"]` permits an explicit null. For an optional field, also allow null in result `items`, because omission produces a null slot; `items.anyOf` can combine the original value schema with `{"type":"null"}`. Original run files distinguish omission from measured null. An empty object `{}` is a recorded object, not a substitute for null or omission.
+
+Schema bounds describe valid measurements; acceptance targets belong in the task Markdown so measurements that miss a target remain recordable. Check constraints against aggregation: integer-only enums and `multipleOf` may reject valid means, and result lists must allow repeated observations.
+
+Schema descriptions do not change the fixed mean/list calculation. Implement task-specific weighting, nonlinear transformations or internal seed aggregation in the evaluator before writing each run's `metrics.json`.
+
+Design object observations with the evaluator: use fixed fields (`properties`, `required`, `additionalProperties: false`), dynamic keys with typed values (for example, `additionalProperties: {"type":"number"}`), or arbitrary JSON contents (`additionalProperties: true`). These apply inside the observation; the outer primary and auxiliary objects remain closed. For a dynamic object present on every run, require it and emit `{}` when empty. Keep interpretation and prose summaries in the handoff alongside the measurements.
 
 The [spec example](assets/research_spec_example.json) illustrates the corresponding field schemas:
 
-- `latency_ms`: a required number in each run becomes the arithmetic mean in the result, also a number.
-- `weakest_class`: a required string in each run becomes an array of strings in the result.
-- `per_class_accuracy`: a dictionary in each run becomes an array of dictionaries; the numbers inside each dictionary remain that run's measurements.
-- `evaluation_note`: an optional string that may also be `null`; the result is a list of strings and `null`, with omitted observations occupying `null` slots too.
-- `sampling_warnings`: a required object with condition-dependent contents, such as `{"repeated_samples":{"count":2,"sample_ids":[4,9]}}` or `{"fallback_sampler":{"reason":"preferred kernel unavailable"}}`. The evaluator writes `{}` when there are no warnings; the result preserves these objects as a list.
+- `latency_ms`: required number → numeric mean.
+- `weakest_class`: required string → list of strings.
+- `per_class_accuracy`: dictionary with numeric values → list of unchanged dictionaries.
+- `evaluation_note`: optional string or null → list of strings and nulls, including null slots for omissions.
+- `sampling_warnings`: required object with condition-dependent contents, such as `{"repeated_samples":{"count":2,"sample_ids":[4,9]}}` or `{"fallback_sampler":{"reason":"preferred kernel unavailable"}}`; emit `{}` when there are no warnings. The result is a list of those objects.
 
-Review the Markdown and JSON together: keys, types and directions must agree, and the prose must describe the same measurements.
+**Supported schema keywords:**
+
+- Shape and values: `type`, `properties`, `required`, `additionalProperties`, `items`, `enum`, `const`.
+- Constraints: `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `minItems`, `maxItems`, `uniqueItems`, `minLength`, `maxLength`, `pattern`, `minProperties`, `maxProperties`.
+- Combinations: `anyOf`, `oneOf`, `allOf`, `not`.
+- Documentation: `title`, `description`.
+
+Other keywords, including `$schema`, `$defs`, `$ref`, `format`, `default` and `nullable`, are rejected. Inline definitions. `items` must be a schema object, not an array of positional schemas.
+
+Keep the Markdown and JSON consistent in measurement meaning, keys, types and directions. After committing the baseline, run `/evoresearch check`: it validates the schemas and selected runs' committed `metrics.json` files, recomputes their aggregate and compares it with the saved `result.json`. Numeric means allow floating-point round-off; observation lists must preserve values, order and null slots exactly. A mismatch is an error; check does not rewrite the file. Preparation owns the choice of successful baseline runs. Check neither runs the evaluator nor proves coverage of every permitted output; use step 5's contract checks for those cases.
 
 #### Framework configuration (`.pi/evoresearch/config.jsonc`)
 

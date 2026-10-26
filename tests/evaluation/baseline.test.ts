@@ -497,6 +497,55 @@ it.each([
   await expect(checkBaseline(f.task)).rejects.toThrow(message);
 });
 
+it.each([
+  {
+    name: "wrong numeric auxiliary mean",
+    auxiliary: { memory: 29, note: ["First run", "Second run"] },
+    message: "auxiliary.memory must equal the mean 30",
+  },
+  {
+    name: "reordered observations",
+    auxiliary: { memory: 30, note: ["Second run", "First run"] },
+    message: "auxiliary.note must preserve the original values",
+  },
+  {
+    name: "missing observation slot",
+    auxiliary: { memory: 30, note: ["First run"] },
+    message: "auxiliary.note must preserve the original values",
+  },
+  {
+    name: "invented null observation",
+    auxiliary: { memory: 30, note: [null, "Second run"] },
+    message: "auxiliary.note must preserve the original values",
+  },
+])(
+  "check rejects $name without rewriting result.json",
+  async ({ auxiliary, message }) => {
+    const f = await fixture();
+    for (const [number, loss, note] of [
+      [1, 4, "First run"],
+      [2, 2, "Second run"],
+    ] as const)
+      await writeFile(
+        join(f.directory, `run-${number}/metrics.json`),
+        JSON.stringify({
+          primary: { loss },
+          auxiliary: { memory: loss * 10, note },
+        }),
+      );
+    const saved = JSON.stringify({
+      primary: { loss: 3 },
+      auxiliary,
+      selected_runs: [1, 2],
+    });
+    await writeFile(f.result, saved);
+    await f.commit();
+    await expect(checkTask(f.taskPath)).rejects.toThrow(message);
+    expect(await readFile(f.result, "utf8")).toBe(saved);
+    expect((await git(f.repo, ["status", "--porcelain"])).trim()).toBe("");
+  },
+);
+
 it("validates run measurements against the supplied JSON schema", async () => {
   const f = await fixture();
   await writeFile(

@@ -452,6 +452,114 @@ describe("spec and measurement schemas", () => {
     edit(data);
     expect(() => parse(data)).toThrow(error);
   });
+  it.each([
+    { anyOf: [{ type: "number" }] },
+    { oneOf: [{ type: "integer" }, { type: "null" }] },
+    { allOf: [{ type: "number" }] },
+    { anyOf: [{ allOf: [{ type: "integer" }] }, { type: "null" }] },
+  ])("rejects numeric observations hidden in combinations: %j", (schema) => {
+    const data = researchSpecDocument({ loss: "min" }, ["latency"]);
+    (data.metrics_schema.properties.auxiliary as any).properties.latency =
+      schema;
+    expect(() => parse(data)).toThrow(
+      "metrics_schema auxiliary.latency must declare its numeric type directly",
+    );
+  });
+  it.each([
+    { required: true, nullable: false },
+    { required: true, nullable: true },
+    { required: false, nullable: false },
+    { required: false, nullable: true },
+  ])(
+    "distinguishes omitted and null observations with required=$required, nullable=$nullable",
+    ({ required, nullable }) => {
+      const data = researchSpecDocument({ loss: "min" }, ["note"]);
+      const observation = { type: nullable ? ["string", "null"] : "string" };
+      (data.metrics_schema.properties.auxiliary as any).properties.note =
+        observation;
+      (data.metrics_schema.properties.auxiliary as any).required = required
+        ? ["note"]
+        : [];
+      (data.result_schema.properties.auxiliary as any).properties.note = {
+        type: "array",
+        items:
+          !required && !nullable
+            ? { anyOf: [observation, { type: "null" }] }
+            : observation,
+      };
+      const task = spec(data);
+      for (const note of ["", null, undefined]) {
+        const encoded = JSON.stringify({
+          primary: { loss: 0 },
+          auxiliary: { note },
+        });
+        const accepted =
+          note === undefined ? !required : note !== null || nullable;
+        if (!accepted) {
+          expect(() => readMetrics(encoded, { task })).toThrow("note");
+          continue;
+        }
+        const result = aggregateResult(task, [
+          { number: 1, metrics: readMetrics(encoded, { task }) },
+        ]);
+        expect(result.auxiliary.note).toEqual([note ?? null]);
+        expect(parseResult(JSON.stringify(result), task)).toEqual(result);
+        expect(() =>
+          parseResult(
+            JSON.stringify({ ...result, auxiliary: { note: null } }),
+            task,
+          ),
+        ).toThrow("note");
+      }
+    },
+  );
+  it("keeps nullable object observations with numeric contents as lists", () => {
+    const data = researchSpecDocument({ loss: "min" }, ["details"]);
+    const observation = {
+      anyOf: [
+        {
+          type: "object",
+          additionalProperties: { type: "number" },
+        },
+        { type: "null" },
+      ],
+    };
+    (data.metrics_schema.properties.auxiliary as any).properties.details =
+      observation;
+    (data.metrics_schema.properties.auxiliary as any).required = ["details"];
+    (data.result_schema.properties.auxiliary as any).properties.details = {
+      type: "array",
+      items: observation,
+    };
+    const task = spec(data);
+    const values: Array<Record<string, number> | null> = [
+      { score: 2 },
+      {},
+      null,
+    ];
+    const result = aggregateResult(
+      task,
+      values.map((details, i) => ({
+        number: i + 1,
+        metrics: { primary: { loss: 1 }, auxiliary: { details } },
+      })),
+    );
+    expect(result.auxiliary.details).toEqual([{ score: 2 }, {}, null]);
+    expect(task.auxiliary[0]).not.toHaveProperty("direction");
+  });
+  it.each([undefined, null, "1", [], {}])(
+    "rejects missing, null and non-numeric primary measurements: %j",
+    (loss) => {
+      const task = spec(researchSpecDocument({ loss: "min" }));
+      const metrics = { primary: { loss }, auxiliary: {} };
+      expect(() => readMetrics(JSON.stringify(metrics), { task })).toThrow(
+        "loss",
+      );
+      expect(() =>
+        aggregateResult(task, [{ number: 1, metrics } as MeasuredRun]),
+      ).toThrow("loss");
+    },
+  );
   it("averages declared integer observations and rejects missing or null numeric measurements", () => {
     const data = researchSpecDocument({ loss: "min" }, ["epochs"], {
       epochs: "min",

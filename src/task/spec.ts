@@ -165,10 +165,15 @@ const declaredTypes = (definition: Schema | undefined): string[] =>
       : typeof definition.type === "string"
         ? [definition.type]
         : [];
-const isNumeric = (definition: Schema | undefined) =>
-  declaredTypes(definition).some(
-    (type) => type === "number" || type === "integer",
+function isNumeric(definition: Schema | undefined): boolean {
+  const types = declaredTypes(definition);
+  if (types.length)
+    return types.some((type) => type === "number" || type === "integer");
+  // Inspect only this value's alternatives, not nested properties or items.
+  return ["anyOf", "oneOf", "allOf"].some((keyword) =>
+    definition?.[keyword]?.some((branch: Schema) => isNumeric(branch)),
   );
+}
 
 /** Check representation support, leaving detailed value constraints to the validator. */
 function permitsType(schema: Schema, type: string): boolean {
@@ -307,11 +312,17 @@ export function parseResearchSpec(raw: string, file: string) {
         throw new Error(
           `directions must declare "min" or "max" for primary objective ${key}`,
         );
-    for (const [key, definition] of Object.entries(metrics.auxiliary))
-      if (isNumeric(definition) && !Object.hasOwn(directions, key))
+    for (const [key, definition] of Object.entries(metrics.auxiliary)) {
+      if (!isNumeric(definition)) continue;
+      if (!declaredTypes(definition).length)
+        throw new Error(
+          `metrics_schema auxiliary.${key} must declare its numeric type directly (type: number or integer), not only inside schema combinations`,
+        );
+      if (!Object.hasOwn(directions, key))
         throw new Error(
           `directions must declare "min" or "max" for numeric observation ${key}`,
         );
+    }
     for (const key of Object.keys(directions)) {
       if (Object.hasOwn(metrics.primary, key)) continue;
       if (!Object.hasOwn(metrics.auxiliary, key))
