@@ -13,9 +13,9 @@ import { contentText } from "@earendil-works/pi-ai";
 import {
   SessionManager,
   sessionEntryToContextMessages,
-  estimateTokens,
   convertToLlm,
   findCutPoint,
+  estimateTokens,
   serializeConversation,
   type SessionEntry,
   type SessionBeforeCompactEvent,
@@ -29,7 +29,6 @@ export interface SummaryRequest {
   conversation: string;
   previousSummary?: string;
   instructions: string;
-  maxTokens: number;
   signal?: AbortSignal;
 }
 export type Summarize = (request: SummaryRequest) => Promise<string>;
@@ -138,6 +137,12 @@ function render(entries: SessionEntry[]): string {
     convertToLlm(entries.flatMap(sessionEntryToContextMessages)),
   );
 }
+/** Native per-message estimates also account for images and tool calls. */
+function estimatedContextTokens(entries: SessionEntry[]): number {
+  return entries
+    .flatMap(sessionEntryToContextMessages)
+    .reduce((tokens, message) => tokens + estimateTokens(message), 0);
+}
 /** Pi's summary serializer caps tool results at 2,000 characters. Retained
  * reference text must keep those results intact; other messages use Pi's format.
  * This operates on native message objects, never parses formatted transcripts.
@@ -158,10 +163,6 @@ export async function protectedSummary(
   summarize: Summarize,
   facts?: FactsSource,
 ): Promise<string> {
-  if (!Number.isSafeInteger(request.maxTokens) || request.maxTokens < 1)
-    throw new Error(
-      "Summary output budget is empty. Check the selected model's output limit before retrying.",
-    );
   const text = await summarize(request);
   if (!text.trim()) throw new Error("Summary generation returned empty text.");
   const exact = await factsText(facts);
@@ -174,7 +175,6 @@ export async function prepareReviewerBackground(options: {
   source: SessionRef;
   cwd: string;
   summarize: Summarize;
-  summaryTokens: number;
   keepRecentTokens: number;
 }): Promise<ReviewerBackground> {
   const { source: ref, cwd } = options;
@@ -202,7 +202,6 @@ export async function prepareReviewerBackground(options: {
           role: "reviewer",
           conversation,
           instructions: reviewerSummaryInstructions,
-          maxTokens: options.summaryTokens,
         },
         options.summarize,
       )
@@ -217,7 +216,6 @@ export async function prepareReviewerBackground(options: {
 export async function initializeWorkerContext(options: {
   manager: SessionManager;
   summarize: Summarize;
-  summaryTokens: number;
   facts?: FactsSource;
 }): Promise<void> {
   const { manager } = options;
@@ -232,7 +230,6 @@ export async function initializeWorkerContext(options: {
       conversation,
       instructions:
         "Summarize the parent Worker's implementation, experiments, debug findings, paths to code and run outputs and uncertainty needed for a new assignment. Do not continue the parent task or carry its completion instructions forward as pending work. Distinguish measured facts from follow-up ideas. Keep the summary focused on the inherited implementation and local evidence; omit population listings, unrelated Workers and research inbox messages.",
-      maxTokens: options.summaryTokens,
     },
     options.summarize,
     await factsText(options.facts),
@@ -240,7 +237,7 @@ export async function initializeWorkerContext(options: {
   manager.appendCompaction(
     summary,
     null,
-    Math.ceil(conversation.length / 4),
+    estimatedContextTokens(entries),
     { role: "worker", purpose: "initial-inheritance" },
     true,
   );
@@ -272,7 +269,6 @@ export async function initializeRefreshedContext(options: {
   source: SessionRef;
   cwd: string;
   summarize: Summarize;
-  summaryTokens: number;
   facts?: FactsSource;
   allowInterruptedSource?: boolean;
   notice?: string;
@@ -290,7 +286,7 @@ export async function initializeRefreshedContext(options: {
   );
   const conversation = render(entries);
   const summary = await researcherSummary(
-    { conversation, maxTokens: options.summaryTokens },
+    { conversation },
     options.summarize,
     async () =>
       [await factsText(options.facts), options.notice]
@@ -306,7 +302,7 @@ export async function initializeRefreshedContext(options: {
   options.manager.appendCompaction(
     summary,
     null,
-    Math.ceil(conversation.length / 4),
+    estimatedContextTokens(entries),
     { role: "researcher", purpose: "refresh" },
     true,
   );
@@ -334,40 +330,11 @@ export function researcherCompaction(options: {
               ),
               previousSummary: p.previousSummary,
               instructions: event.customInstructions,
-              maxTokens: prepared.summaryTokens,
               signal: event.signal,
             },
             prepared.summarize,
             options.facts,
           );
-          if (prepared.maxContextTokens !== undefined) {
-            const firstKept = event.branchEntries.findIndex(
-              (entry) => entry.id === p.firstKeptEntryId,
-            );
-            if (firstKept < 0)
-              throw new Error("Pi compaction retained boundary is missing.");
-            const retainedIds = new Set(
-              event.branchEntries.slice(firstKept).map((entry) => entry.id),
-            );
-            const tailTokens = modelContextEntries(event.branchEntries)
-              // An earlier compaction can lie inside the raw retained range.
-              // Pi suppresses its summary after the new compaction is appended.
-              .filter(
-                (entry) =>
-                  entry.type !== "compaction" && retainedIds.has(entry.id),
-              )
-              .flatMap(sessionEntryToContextMessages)
-              .reduce((sum, message) => sum + estimateTokens(message), 0);
-            const summaryCost = estimateTokens({
-              role: "user",
-              content: summary,
-              timestamp: Date.now(),
-            });
-            if (summaryCost + tailTokens > prepared.maxContextTokens)
-              throw new Error(
-                "Protected research facts and recent dialogue exceed the available model context; narrow evidence references before compacting.",
-              );
-          }
           return {
             compaction: {
               summary,

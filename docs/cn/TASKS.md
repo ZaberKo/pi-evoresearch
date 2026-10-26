@@ -10,10 +10,10 @@
 
 | 文件                 | 内容                                                                              | 使用方式                                          |
 | -------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `research.md`        | YAML 中的仓库、baseline 和任务限制；正文中的目标、约束、研究策略、setup、评估方法 | 程序解析 YAML；Agent 阅读正文                     |
+| `research.md`        | YAML 中的 baseline、显示名称和任务限制；正文中的目标、约束、研究策略、setup、评估方法 | 程序解析 YAML；Agent 阅读正文                     |
 | `research_spec.json` | `directions`、`metrics_schema`、`result_schema`                                   | 程序验证 JSON、计算结果和前沿；Agent 据此准备输出 |
 
-`/evoresearch check` 和 `start` 读取当前目录的 `research.md` 与 `research_spec.json`，不接受路径参数。准备和新建研究时，两个文件都须位于目标 Git 仓库根目录并已提交；在该目录执行命令。`resume` 同样不接受路径参数，但读取已连接研究保存的任务原路径，因此从其他目录 attach 后仍可使用；只修改任务限制时不要求先提交，仓库、baseline、任务正文和 spec 必须保持一致。
+`/evoresearch check` 和 `start` 根据 Pi 当前工作目录确定 Git 仓库，再读取仓库根目录的 `research.md` 与 `research_spec.json`，不接受路径参数。两个文件都须位于仓库根目录并已提交；命令也可从该仓库的子目录执行。`resume` 同样不接受路径参数，但读取已连接研究保存的任务原路径，因此从其他目录 attach 后仍可使用；只修改任务限制时不要求先提交，仓库、baseline、任务正文和 spec 必须保持一致。
 
 运行时保存启动时两份文件的原文。修改磁盘文件不会自动改变已运行研究；`resume` 发现 `research.md` 里的限制与当前生效限制不同时更新任务限制，数据库另外记录限制来源，启动原文继续保留。详情见[数据库设计](DATABASE.md)。
 
@@ -23,7 +23,6 @@
 
 ```markdown
 ---
-repo: /absolute/path/to/project
 base_branch: evo-baseline-a1b2c3d
 title: 示例研究
 max_concurrent_workers: 3
@@ -39,7 +38,7 @@ evaluation_timeout_seconds: 3600
 proposal 策略、环境准备、评估命令和重复测量要求。
 ```
 
-`repo` 是目标仓库绝对路径。`base_branch` 必须符合 `evo-baseline-<7 位小写十六进制>`，对应准备阶段创建的分支。`title` 是可选显示名，省略时使用任务文件名。
+仓库位置由 Pi 当前工作目录对应的 Git 根目录确定，无需在 YAML 中填写路径。`base_branch` 必须符合 `evo-baseline-<7 位小写十六进制>`，对应准备阶段创建的分支。`title` 是可选显示名，省略时使用任务文件名。
 
 | 可选限制                     | 类型与含义                                                                                         |
 | ---------------------------- | -------------------------------------------------------------------------------------------------- |

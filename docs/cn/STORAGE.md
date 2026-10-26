@@ -34,7 +34,7 @@
         run-2/…
 ```
 
-`check`、`start` 读取当前目录的 `research.md`；`resume` 使用已连接研究保存的任务文件路径，配对规则见[任务约定](TASKS.md)。研究目录不另存任务 Markdown 或 spec。SQLite 里的启动原文不改，已提交的任务文件也随 Git 继承。Researcher 的工作目录就是这个研究目录。
+`check`、`start` 根据 Pi 当前工作目录确定 Git 仓库，再读取其根目录的 `research.md`；`resume` 使用已连接研究保存的任务文件路径，配对规则见[任务约定](TASKS.md)。研究目录不另存任务 Markdown 或 spec。SQLite 里的启动原文不改，已提交的任务文件也随 Git 继承。Researcher 的工作目录就是这个研究目录。
 
 Researcher 在研究目录工作，没有自己的候选代码 worktree。Worker 的分支为 `evo-<worker-id>`，Reviewer 在该 Worker 的 worktree 审查。子 Worker 从父提交建立新分支，自己的证据写在新 ID 目录；继承来的 baseline 和父代记录保持只读。
 
@@ -120,7 +120,7 @@ SQLite 当前记录与对应事件在同一事务提交。Git 提交、文件写
 
 同一 Git 项目同时只允许一个运行中的 Research，包括暂停状态；所有关联 worktree 通过规范化的 Git 公共目录识别为同一个项目。SQLite 的 `project_owner:<Git 公共目录>` 记录项目持有者，Supervisor 启动事务同时校验和登记所有权，避免并发启动绕过前置检查。停止后保留指针供下次核对，确认原进程停止后才允许接管。一个 Research 同时由一个独立后台 Supervisor 管理，其 PID 和启动身份用于识别实例。前台 Pi 只是客户端：关面板、浏览器、Pi `/reload` 或退出前台 Pi 都不会停止后台研究。
 
-`/evoresearch check` 读取当前目录的 `research.md`，核对该 Git 项目的研究记录，不因此启动 Agent；TUI 提醒已有研究，对未正常收尾的记录显示 warning。`start` 复用这项项目检查；`attach` 同样核对 Supervisor 的进程身份，确认异常退出后补齐中断记录，即使旧数据库状态仍为 running；它不执行 baseline 等完整启动检查。进程 ID 和启动身份仍然对应活进程时保持原状；身份无法确认时也不会假定进程已死。对于确认已停止但缺少完整收尾标记的实例，补齐中断记录后再打开只读查看或执行显式加载。
+`/evoresearch check` 根据 Pi 当前工作目录确定 Git 仓库，再读取其根目录的 `research.md`，核对该 Git 项目的研究记录，不因此启动 Agent；TUI 提醒已有研究，对未正常收尾的记录显示 warning。`start` 复用这项项目检查；`attach` 同样核对 Supervisor 的进程身份，确认异常退出后补齐中断记录，即使旧数据库状态仍为 running；它不执行 baseline 等完整启动检查。进程 ID 和启动身份仍然对应活进程时保持原状；身份无法确认时也不会假定进程已死。对于确认已停止但缺少完整收尾标记的实例，补齐中断记录后再打开只读查看或执行显式加载。
 
 状态核对和重新启动都需确认上一实例的角色进程及其 ProcessGuard 已经退出，避免角色先退出、独立的守护进程仍在终止实验时就封存日志或启动新的执行者。即使已有 exit 收尾记录，也会检查已登记的角色和守护进程 PID 与启动身份；尚存活或身份无法确认时，等待超时会明确报错，不直接接管。Linux 和 macOS 的僵尸进程视为已经退出；PID 被其他新进程复用不会当作旧实例仍存活。
 

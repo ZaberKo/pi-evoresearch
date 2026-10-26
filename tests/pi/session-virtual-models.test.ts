@@ -179,7 +179,7 @@ it("does not reject an intact Reviewer assignment using a smaller direct-summary
   }
 });
 
-it("keeps one routed target across all pieces of an oversized refresh summary", async () => {
+it("routes an intact oversized refresh summary once", async () => {
   const { options, runtime, route } = await fixture();
   const large = createContextSource(options.cwd);
   large.appendMessage({
@@ -197,7 +197,10 @@ it("keeps one routed target across all pieces of an oversized refresh summary", 
     refreshSource: ref,
   });
   try {
-    expect(complete.mock.calls.length).toBeGreaterThan(2);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(JSON.stringify(complete.mock.calls[0]![1])).toContain(
+      "Older research discussion. ".repeat(10000),
+    );
     expect(route).toHaveBeenCalledTimes(1);
     expect(
       complete.mock.calls.every(

@@ -56,7 +56,7 @@ pnpm pi-sync
 
 `pnpm pi-sync` 依次执行 `pnpm install --frozen-lockfile`、`pnpm check` 和 `pnpm build`。依赖与锁文件未变时，安装会很快结束。刚修改 `package.json` 并需要写回锁文件时，改用 `pnpm install`，不要加 `--frozen-lockfile`。
 
-重载前台扩展或重启 Pi 后用 `/evoresearch start`，它读取当前目录的 `research.md`；检查提醒后选择加载旧进度。恢复不会自动续跑已中断训练。只退出或重启前台 Pi 不会停止、更新后台 Supervisor，新的 Pi 可用 `attach` 重新连接。
+重载前台扩展或重启 Pi 后用 `/evoresearch start`，它根据 Pi 当前工作目录确定 Git 仓库，再读取其根目录的 `research.md`；检查提醒后选择加载旧进度。恢复不会自动续跑已中断训练。只退出或重启前台 Pi 不会停止、更新后台 Supervisor，新的 Pi 可用 `attach` 重新连接。
 
 入口 `extensions/evoresearch.ts` 导入编译后的 `dist/host.js`。`/reload` 不会编译，也不能替换已在运行的 Supervisor 或保证清除 ESM 缓存；它不是 runtime 热升级。不要在重要实验运行中替换运行时代码。
 

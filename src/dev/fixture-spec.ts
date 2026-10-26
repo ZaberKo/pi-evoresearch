@@ -117,9 +117,7 @@ export function researchFixtureDocuments(
   }
   const content = task.raw?.startsWith("---\n")
     ? task.raw
-    : "---\nrepo: " +
-      JSON.stringify(repo) +
-      "\ntitle: " +
+    : "---\ntitle: " +
       JSON.stringify(task.title ?? "Fixture") +
       "\nbase_branch: " +
       (task.base_branch ?? "evo-baseline-aaaaaaa") +

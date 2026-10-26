@@ -201,7 +201,6 @@ it("reads live context through a native in-memory snapshot without repairing a p
     source: ref,
     cwd: root,
     summarize: async () => "Research context",
-    summaryTokens: 100,
     keepRecentTokens: 10000,
   });
   expect(background.recentConversation).toContain(

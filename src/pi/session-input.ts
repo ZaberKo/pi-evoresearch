@@ -141,9 +141,7 @@ export class SessionInput {
   };
 
   private abortNativeWork(): Promise<void> {
-    // Native abort does not itself cancel manual compaction or shell commands.
-    this.session.abortCompaction();
-    this.session.abortBranchSummary();
+    // Pi aborts the run, retry and summaries; shell execution has a separate API.
     this.session.abortBash();
     return this.session.abort();
   }

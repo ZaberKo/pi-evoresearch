@@ -5,6 +5,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
   fauxAssistantMessage,
   fauxProvider,
+  fauxToolCall,
   type Usage,
 } from "@earendil-works/pi-ai";
 import type { Role, SessionRef } from "../../src/protocol/index.js";
@@ -27,6 +28,54 @@ import {
 
 const directory = useContextDirectories();
 const initialPrompt = "Current assignment accepted before initialization";
+
+it.each([
+  {
+    stopReason: "length" as const,
+    message: "incomplete summary was not saved",
+  },
+  { stopReason: "toolUse" as const, message: "attempted to call a tool" },
+])(
+  "does not replace refresh context with a $stopReason summary",
+  async ({ stopReason, message }) => {
+    const { options, source, summaryCall, fake } = await attempt(
+      "researcher",
+      false,
+    );
+    const original = readRecordedSession(source, options.cwd).manager;
+    fake.setResponses([
+      fauxAssistantMessage(
+        stopReason === "length"
+          ? "Partial summary"
+          : fauxToolCall("read", { path: "research.md" }),
+        { stopReason },
+      ),
+    ]);
+    let diagnostic: SessionRef | undefined;
+    await expect(
+      createResearchSession({
+        ...options,
+        sessionRef: source,
+        onInitializationFailure: async (manager) => {
+          diagnostic = (await durableSessionReference(manager))!;
+        },
+      }),
+    ).rejects.toThrow(message);
+    expect(summaryCall).toHaveBeenCalledOnce();
+    const saved = readRecordedSession(diagnostic!, options.cwd).manager;
+    expect(saved.buildSessionContext().messages).toEqual(
+      original.buildSessionContext().messages,
+    );
+    expect(
+      saved.getEntries().filter((entry) => entry.type === "compaction"),
+    ).toEqual(
+      original.getEntries().filter((entry) => entry.type === "compaction"),
+    );
+    expect(
+      sessionUsage(saved.getSessionId(), saved.getEntries()).usage.total_tokens,
+    ).toBe((await summedSummaryUsage(summaryCall)).total_tokens);
+  },
+);
 
 it("refreshes the same native session repeatedly without retaining a dialogue tail or duplicating usage", async () => {
   const { options, source, summaryCall, fake } = await attempt(

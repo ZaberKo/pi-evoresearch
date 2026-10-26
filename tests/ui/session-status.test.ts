@@ -43,7 +43,7 @@ it("uses the selected live session's model, context, thinking and queue", () => 
   expect(text).toContain("READ ONLY");
   expect(text).toContain("review-model");
   expect(text).toContain("think:high");
-  expect(text).toContain("context ?/100.0k");
+  expect(text).toContain("context 90.0k/100.0k (90%)");
   expect(text).toContain("TPS: —");
   expect(text).toContain("2 queued messages");
   expect(text).not.toContain("saved session");

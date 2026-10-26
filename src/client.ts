@@ -16,7 +16,7 @@ import {
 import { checkTooling } from "./evaluation/tooling.js";
 import { parseTask, researchDocuments } from "./task/index.js";
 import { resolveConfig, parseConfig } from "./config/index.js";
-import { safePath } from "./git.js";
+import { repositoryRoot, safePath } from "./git.js";
 import { errorMessage, id, fail, sleep } from "./util.js";
 import { startSupervisor } from "./supervisor/detached.js";
 import { researchOwnerState } from "./supervisor/processes.js";
@@ -62,8 +62,9 @@ export async function releaseResearchAttachment(
     store.close();
   }
 }
-export async function checkTask(path: string) {
-  const task = await parseTask(resolve(path));
+export async function checkTask(cwd: string) {
+  const repo = await repositoryRoot(cwd);
+  const task = await parseTask(join(repo, "research.md"), repo);
   await resolveConfig(task.repo, getAgentDir());
   const project = await checkProject(task.repo);
   const baseline = await checkBaseline(task);
@@ -229,7 +230,7 @@ export async function reserveResearchDirectory(
   }
 }
 export async function startResearch(
-  path: string,
+  cwd: string,
   defaults?: RoleConfig,
 ): Promise<Connection> {
   if (defaults) parseConfig({ roles: { researcher: defaults } });
@@ -238,7 +239,7 @@ export async function startResearch(
     tooling: _tooling,
     project,
     ...task
-  } = await checkTask(path);
+  } = await checkTask(cwd);
   const active = project.find((record) => record.owner !== "stopped");
   if (active)
     fail(
@@ -494,7 +495,9 @@ export function dashboardUrl(connection: Connection) {
   return url.origin + "/#token=" + encodeURIComponent(connection.token);
 }
 export async function resumeResearch(connection: Connection, path?: string) {
-  const task = path ? await parseTask(resolve(path)) : undefined;
+  const task = path
+    ? await parseTask(resolve(path), researchTask(connection.research).repo)
+    : undefined;
   return command(
     connection,
     "resume",

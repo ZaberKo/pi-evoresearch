@@ -8,23 +8,23 @@
 
 按“内置默认值 → 用户级配置 → 项目配置”逐层合并：
 
-| 文件                                                                   | 用途                                |
-| ---------------------------------------------------------------------- | ----------------------------------- |
-| `~/.pi/agent/evoresearch/config.json` 或 `config.jsonc`                | 为每项研究提供用户级默认值          |
-| `<repo>/.pi/evoresearch/config.json` 或 `.pi/evoresearch/config.jsonc` | 目标项目的覆盖项，repo 来自任务文件 |
+| 文件                                                                   | 用途                                                         |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `~/.pi/agent/evoresearch/config.json` 或 `config.jsonc`                | 为每项研究提供用户级默认值                                   |
+| `<repo>/.pi/evoresearch/config.json` 或 `.pi/evoresearch/config.jsonc` | 目标项目的覆盖项，仓库根目录在启动时根据 Pi 当前工作目录确定 |
 
 同一位置只保留一个文件。`.jsonc` 可以写 `//`、`/* */` 注释和尾随逗号；`.json` 不能带注释。设置 `PI_CODING_AGENT_DIR` 后，全局文件位于该目录的 `evoresearch/config.jsonc` 或 `config.json`。未知字段会报错。带字段说明的参考文件见 [example_config.jsonc](../../examples/example_config.jsonc)。准备项目时，技能会把 `roles` 整段注释掉的一份写到 `.pi/evoresearch/config.jsonc`。
 
-| 配置字段                                           | 内置默认    | 含义                                                            |
-| -------------------------------------------------- | ----------- | --------------------------------------------------------------- |
-| `dashboard.host`                                     | `127.0.0.1` | Dashboard 监听 IP 或解析到本机的域名；`0.0.0.0` / `::` 监听所有网卡  |
-| `dashboard.port`                                   | `40233`     | 监听端口，`0` 表示由系统分配可用端口                            |
-| `dashboard.tls`                                    | `null`      | 可选的 HTTPS 证书与私钥绝对路径；省略时自动生成进程内自签名证书 |
-| `dashboard.basic_auth` | `null` | 可选用户名与密码，启用后仍须通过 URL token 验证 |
-| `llm.max_concurrent_requests`                      | `4`         | 每项研究同时进行的模型响应流数量；正安全整数或 `null`（不限并发） |
-| `llm.request_timeout_seconds`                      | `600`       | 每次请求实际开始后的秒数上限，不含排队                          |
-| `roles.<role>.model`、`roles.<role>.thinkingLevel` | 不覆盖      | 分别继承研究启动时捕获的 Pi 模型和 thinking                     |
-| `roles.<role>.compaction`                          | 不覆盖      | 沿用 Pi 原生字段，覆盖该角色的压缩设置                          |
+| 配置字段                                           | 内置默认    | 含义                                                                |
+| -------------------------------------------------- | ----------- | ------------------------------------------------------------------- |
+| `dashboard.host`                                   | `127.0.0.1` | Dashboard 监听 IP 或解析到本机的域名；`0.0.0.0` / `::` 监听所有网卡 |
+| `dashboard.port`                                   | `40233`     | 监听端口，`0` 表示由系统分配可用端口                                |
+| `dashboard.tls`                                    | `null`      | 可选的 HTTPS 证书与私钥绝对路径；省略时自动生成进程内自签名证书     |
+| `dashboard.basic_auth`                             | `null`      | 可选用户名与密码，启用后仍须通过 URL token 验证                     |
+| `llm.max_concurrent_requests`                      | `4`         | 每项研究同时进行的模型响应流数量；正安全整数或 `null`（不限并发）   |
+| `llm.request_timeout_seconds`                      | `600`       | 每次请求实际开始后的秒数上限，不含排队                              |
+| `roles.<role>.model`、`roles.<role>.thinkingLevel` | 不覆盖      | 分别继承研究启动时捕获的 Pi 模型和 thinking                         |
+| `roles.<role>.compaction`                          | 不覆盖      | 沿用 Pi 原生字段，覆盖该角色的压缩设置                              |
 
 项目配置可以提高或降低用户级的并发值。启动时合并后的配置保存在数据库 `config.effective`，来源保存在 `config.sources`；Dashboard 登录凭据不写入数据库。`dashboard` 按字段合并，`tls` 和 `basic_auth` 各自作为完整对象覆盖，`null` 可取消全局设置。
 
@@ -82,9 +82,9 @@ Shell 的 `shellPath`、`shellCommandPrefix` 属于 Pi 自身的 `settings.json`
 
 Researcher 的自动、手动和溢出压缩仍生成研究专用摘要，compact 保留近期原文、refresh 不继承尾部。摘要请求沿用 Pi 的模型输出上限。Reviewer 对固定派发快照的全部有效上下文（包含近期对话）生成摘要，采用相同规则；另外附上的近期消息使用 Pi 的 `keepRecentTokens` 切分边界，完整保留会话中记录的文本，包括超过 2,000 字符的工具结果。初始化为独立会话加 XML 参考材料，不创建 compaction，后续压缩才采用原生 Pi compact。Worker 首次继承摘要也使用实际模型的输出上限，不保留父对话尾部；从 baseline 开始不生成继承摘要。
 
-`keepRecentTokens` 只控制附带的近期摘录，摘要始终覆盖全部有效上下文。Reviewer 首次输入按 `模型窗口 - reserveTokens` 检查，计入 system/tool 定义、背景与完整 assignment；超限报错，不重新摘要或截断近期对话。没有额外的 ¼ 窗口上限、固定 2,048-token 余量、128-token 下限或三轮摘要策略。待摘要历史过长时才分块处理，每片输入预留模型输出上限与指令所需空间。三个角色统一使用实际摘要模型的输出上限，底层按请求的剩余上下文容量调整，不提供独立的摘要输出预算配置。
+Reviewer 的 `keepRecentTokens` 只控制附带的近期摘录，摘要覆盖全部有效上下文。三个角色直接向 Pi 发送待摘要内容，沿用实际摘要模型的输出上限，由 Pi 按请求的剩余上下文容量调整。框架不另设输入预算、递归分片或摘要输出预算；Reviewer 首次输入也交给 Pi 处理容量，不提前估算拒绝或截断。
 
-专用摘要输出还受实际模型输出上限和可用窗口约束，不能保证写满预算；程序追加的文件引用及在途 Worker 信息不计入模型生成预算。完整工具交互和窗口校验仍保留。具体上下文构成见[上下文设计](CONTEXT.md)。
+专用摘要输出还受实际模型输出上限和可用窗口约束，不能保证写满预算；程序追加的文件引用及在途 Worker 信息不计入模型生成预算。完整工具交互校验仍保留，请求的窗口限制由 Pi 处理。具体上下文构成见[上下文设计](CONTEXT.md)。
 
 框架只冻结角色覆盖项；未覆盖的 Pi 设置在各角色会话创建时读取，当前会话使用自己的内存副本。这与启动时冻结的模型/thinking 默认值不同。
 

@@ -46,7 +46,7 @@ pi
 /evoresearch start
 ```
 
-`start` 读取当前目录的 `research.md`，在启动研究前检查 baseline、工作区是否干净、已提交证据、测量 Schema 和必需插件。也可使用 `/evoresearch check` 单独验证准备结果，不调用模型或执行实验。本次研究的起始提交和 baseline 结果在启动时固定。
+`check` 和 `start` 根据 Pi 当前工作目录确定 Git 仓库，读取其根目录的 `research.md`。`start` 在启动研究前检查 baseline、工作区是否干净、已提交证据、测量 Schema 和必需插件。也可使用 `/evoresearch check` 单独验证准备结果，不调用模型或执行实验。本次研究的起始提交和 baseline 结果在启动时固定。
 
 每项被接受的 proposal 创建一个 Worker。Worker 提交实现与 assignment，然后请求审查。正式实验必须基于已获批准的实现；每轮结束且工作区检查通过后，框架自动提交实验输出，重复测量沿用实现的批准。Worker 自行创建的提交需要重新审查。完成时，框架验证测量数据、生成 `result.json`，并与 `report.md` 一起提交。Researcher 可在其他 Worker 仍运行时，以已完成的 Worker 为父代继续研究；Worker 也可提交报告，放弃不值得继续的方向。详见[角色协作](docs/cn/ARCHITECTURE.md)与[证据规则](docs/cn/TASKS.md)。
 

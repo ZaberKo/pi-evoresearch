@@ -1,6 +1,5 @@
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
-import { gitOutputPath } from "../git.js";
 import { parseDocument } from "yaml";
 import type { Research, TaskLimits, TaskSpec } from "../protocol/index.js";
 import { errorMessage, hash as sha } from "../util.js";
@@ -24,6 +23,7 @@ export function parseTaskText(
   raw: string,
   file: string,
   specRaw: string,
+  repo: string,
 ): TaskSpec {
   const source = raw.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
   const front = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(source);
@@ -45,14 +45,8 @@ export function parseTaskText(
     fail("frontmatter must be a mapping");
   const data = meta as Record<string, unknown>;
   for (const key of Object.keys(data))
-    if (!["repo", "base_branch", "title", ...limitNames].includes(key))
+    if (!["base_branch", "title", ...limitNames].includes(key))
       fail(`unknown frontmatter field: ${key}`);
-  if (
-    typeof data.repo !== "string" ||
-    !path.isAbsolute(data.repo) ||
-    !data.repo.trim()
-  )
-    fail("repo must be an absolute repository path");
   if (
     typeof data.base_branch !== "string" ||
     !/^evo-baseline-[0-9a-f]{7}$/.test(data.base_branch)
@@ -107,7 +101,7 @@ export function parseTaskText(
     comparison_hash: sha(
       JSON.stringify({ base_branch: data.base_branch, markdown, contract }),
     ),
-    repo: path.resolve(data.repo),
+    repo: path.resolve(repo),
     base_branch: data.base_branch,
     title: typeof data.title === "string" ? data.title : path.basename(file),
     primary: contract.primary,
@@ -116,7 +110,7 @@ export function parseTaskText(
   };
   return spec;
 }
-export async function parseTask(file: string): Promise<TaskSpec> {
+export async function parseTask(file: string, repo: string): Promise<TaskSpec> {
   let resolved: string;
   let raw: string;
   try {
@@ -138,36 +132,10 @@ export async function parseTask(file: string): Promise<TaskSpec> {
       { cause: error },
     );
   }
-  const task = parseTaskText(raw, resolved, spec);
-  let repo: string;
-  try {
-    repo = await realpath(task.repo);
-  } catch (error) {
-    throw new Error(
-      `Cannot resolve YAML repo ${task.repo} from ${resolved}. Check the repo path and directory access. Details: ${errorMessage(error)}`,
-      { cause: error },
-    );
-  }
-  let root: string;
-  try {
-    root = await realpath(
-      await gitOutputPath(repo, ["rev-parse", "--show-toplevel"]),
-    );
-  } catch (error) {
-    throw new Error(
-      `Cannot determine the Git repository root for YAML repo ${repo} from ${resolved}. Check that Git is available and repo points to an accessible Git repository. Details: ${errorMessage(error)}`,
-      { cause: error },
-    );
-  }
-  if (root !== repo)
-    fail(
-      `repo in ${resolved} must point to the Git repository root.\nConfigured repo: ${task.repo}\nResolved repo: ${repo}\nGit repository root: ${root}\nUpdate the YAML repo field to the repository root.`,
-    );
-  task.repo = repo;
-  return task;
+  return parseTaskText(raw, resolved, spec, repo);
 }
 
-/** The documents are the stored authority; this parsed view exists only in memory. */
+/** Parse frozen documents using the repository captured by the baseline location. */
 const parsedResearchTasks = new WeakMap<Research, TaskSpec>();
 export function researchTask(research: Research): TaskSpec {
   let task = parsedResearchTasks.get(research);
@@ -182,12 +150,9 @@ export function researchTask(research: Research): TaskSpec {
       research.research_instructions.content,
       research.research_instructions.file_path,
       research.research_specification.content,
+      path.dirname(research.baseline.directory),
     );
     task.spec.path = research.research_specification.file_path;
-    // Baseline's absolute directory was validated at start, after resolving repository aliases.
-    // Reuse that frozen location without depending on a still-existing source-file symlink.
-    if (research.baseline)
-      task.repo = path.dirname(research.baseline.directory);
     parsedResearchTasks.set(research, task);
   }
   return task;

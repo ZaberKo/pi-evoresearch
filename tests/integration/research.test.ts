@@ -217,7 +217,6 @@ export default function(pi){
     await git("commit", "--quiet", "-m", "prepared");
     const commit = (await git("rev-parse", "HEAD")).stdout.trim();
     const task = `---
-repo: ${JSON.stringify(repo)}
 base_branch: "${"evo-baseline-" + commit.slice(0, 7)}"
 max_concurrent_workers: 1
 max_proposals: 2

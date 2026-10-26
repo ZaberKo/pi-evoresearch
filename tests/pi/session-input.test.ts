@@ -28,6 +28,11 @@ function fixture() {
     abortBash: vi.fn(),
     abort: vi.fn<AgentSession["abort"]>(async () => {}),
   };
+  // Native abort owns summary cancellation; the wrapper only adds bash shutdown.
+  native.abort.mockImplementation(async () => {
+    native.abortCompaction();
+    native.abortBranchSummary();
+  });
   const activity = { ready: vi.fn((idle: boolean) => idle) };
   const input = new SessionInput(
     native as unknown as AgentSession,

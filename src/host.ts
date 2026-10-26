@@ -36,7 +36,6 @@ import {
 } from "./server/history-viewer.js";
 export { ResearchPanel } from "./ui/panel.js";
 
-const RESEARCH_FILE = "research.md";
 const LIMIT_KEYS = [
   "max_concurrent_workers",
   "max_proposals",
@@ -44,9 +43,6 @@ const LIMIT_KEYS = [
   "max_parallel_evaluations",
   "evaluation_timeout_seconds",
 ] as const satisfies readonly (keyof TaskLimits)[];
-function researchFile(cwd: string) {
-  return resolve(cwd, RESEARCH_FILE);
-}
 function sameLimits(left: TaskLimits, right: TaskLimits) {
   return LIMIT_KEYS.every((key) => left[key] === right[key]);
 }
@@ -58,7 +54,11 @@ function requireNoArguments(action: string, rest: string[]) {
     "/evoresearch " +
       action +
       " takes no arguments." +
-      (readsFile ? " It reads research.md in the current directory." : ""),
+      (readsFile
+        ? action === "resume"
+          ? " It reads the attached research task."
+          : " It reads research.md at the current Git repository root."
+        : ""),
   );
 }
 const COMMANDS = [
@@ -83,7 +83,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
 };
 const HELP = [
   "/evoresearch check · validate research.md and required Pi plugins",
-  "/evoresearch start · start from research.md in the current directory",
+  "/evoresearch start · start from research.md at the current Git repository root",
   "/evoresearch attach [research_id] · connect to a running or saved research",
   "/evoresearch detach · disconnect this Pi; leave background research running",
   "/evoresearch view · agent tree, population and settings",
@@ -270,8 +270,7 @@ export default function evoresearch(pi: ExtensionAPI) {
         }
         if (action === "check" || action === "start") {
           requireNoArguments(action, rest);
-          const path = researchFile(ctx.cwd);
-          const checked = await checkTask(path);
+          const checked = await checkTask(ctx.cwd);
           for (const record of checked.project) {
             ctx.ui.notify(
               "Existing research: " +
@@ -287,7 +286,7 @@ export default function evoresearch(pi: ExtensionAPI) {
           if (action === "check") {
             ctx.ui.notify(
               "Task checks passed (pi-subagents installed and enabled): " +
-                path,
+                checked.path,
               "info",
             );
           } else {
@@ -342,7 +341,7 @@ export default function evoresearch(pi: ExtensionAPI) {
               }
             }
             await attach(
-              await startResearch(path, {
+              await startResearch(ctx.cwd, {
                 model: ctx.model
                   ? ctx.model.provider + "/" + ctx.model.id
                   : undefined,
@@ -473,7 +472,7 @@ export default function evoresearch(pi: ExtensionAPI) {
             const current = (await snapshot(connection)).research;
             const frozen = researchTask(current);
             const path = frozen.path;
-            const task = await parseTask(path);
+            const task = await parseTask(path, frozen.repo);
             if (
               task.repo !== frozen.repo ||
               task.comparison_hash !== frozen.comparison_hash

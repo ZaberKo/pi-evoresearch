@@ -30,7 +30,6 @@ it("Reviewer initializes shared background before the runner submits its review 
     source: reference(parent),
     cwd: root,
     summarize: async () => "Earlier research summary",
-    summaryTokens: 512,
     keepRecentTokens: 64,
   });
   expect(background.recentConversation).toContain(
@@ -159,7 +158,7 @@ it("sends fresh, cached and resumed Reviewers only their own system and tool sta
 });
 
 it.each([false, true])(
-  "checks a fresh Reviewer's receiving model capacity (oversized task: %s)",
+  "lets Pi handle the receiving capacity without truncating Reviewer input (oversized task: %s)",
   async (oversizedTask) => {
     const root = directory(),
       agentDir = join(root, "agent");
@@ -178,7 +177,7 @@ it.each([false, true])(
     const cache = vi.fn();
     const roleConfig = structuredClone(config);
     roleConfig.roles.reviewer.compaction = { reserveTokens: 640 };
-    const creating = createResearchSession({
+    const handle = await createResearchSession({
       role: "reviewer",
       cwd: root,
       configRoot: root,
@@ -194,13 +193,16 @@ it.each([false, true])(
       onReviewerContext: cache,
       summarize,
     });
-    await expect(creating).rejects.toThrow(
-      oversizedTask
-        ? "Shorten the assignment"
-        : "retained conversation and assignment were not truncated",
-    );
-    expect(summarize).not.toHaveBeenCalled();
-    expect(cache).not.toHaveBeenCalled();
+    try {
+      expect(handle.initialPrompt).toContain(task);
+      expect(handle.initialPrompt).toContain(
+        "quoted researcher reasoning ".repeat(20000),
+      );
+      expect(summarize).not.toHaveBeenCalled();
+      expect(cache).not.toHaveBeenCalled();
+    } finally {
+      await handle.dispose();
+    }
   },
 );
 
@@ -232,7 +234,6 @@ it("Reviewer summarizes the full effective snapshot even when all dialogue is re
       expect(request.conversation).not.toContain("Initial research discussion");
       return "Merged inherited summary";
     },
-    summaryTokens: 512,
     keepRecentTokens: 1000,
   });
   expect(calls).toBe(1);
@@ -258,7 +259,6 @@ it("Reviewer summarizes the full effective snapshot even when all dialogue is re
       expect(request.conversation).toContain("Recent reply");
       return "Summary of the entire short discussion";
     },
-    summaryTokens: 512,
     keepRecentTokens: 1000,
   });
   expect(recent.recentConversation).toContain("Only recent task");

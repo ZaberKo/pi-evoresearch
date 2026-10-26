@@ -328,7 +328,6 @@ describe("native role lifecycle boundaries", () => {
       source: snapshot,
       cwd: root,
       summarize: async () => "Older research summary",
-      summaryTokens: 100,
       keepRecentTokens: 1,
     });
     const context = JSON.stringify(background);

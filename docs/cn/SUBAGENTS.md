@@ -156,7 +156,7 @@ Researcher 不修改候选代码；Worker 与助手在自己的 worktree 和任�
 
 发行包不携带 pi-subagents，不修改上游源码；package.json 的开发依赖用于编译检查公开接口类型和运行测试。各正式角色从同一磁盘安装加载自己的插件实例，隔离角色关闭和助手生命周期。加载时如 Pi 自身一样提供宿主 SDK 模块，独立插件无需在自己的目录安装这些可选 peer dependency。required-child-extensions、capability-ceiling 通过该安装的公开导出调用；`research-explorer` 使用公开 `registerAgentViaEvents`，由上游将定义注册到其实际持有的 Pi 实例。
 
-正式角色通过 Pi ResourceLoader 加载用户实际启用的 extensions、skills、prompt 模板、themes 和 provider，不强制恢复被禁用的 pi-subagents skill 或模板。上游 skill 可按需读取，不把其全文额外注入 system prompt。资源发现根是任务 repo；执行 cwd 则是 Research 目录或对应 worktree。宿主临时 `-e`、`--skill` 参数不自动变成这些角色的资源配置。
+正式角色通过 Pi ResourceLoader 加载用户实际启用的 extensions、skills、prompt 模板、themes 和 provider，不强制恢复被禁用的 pi-subagents skill 或模板。上游 skill 可按需读取，不把其全文额外注入 system prompt。资源发现根是启动时确定的项目 Git 根目录；执行 cwd 则是 Research 目录或对应 worktree。宿主临时 `-e`、`--skill` 参数不自动变成这些角色的资源配置。
 
 用户插件能加载，不代表 Reviewer 或助手可以调用其所有工具。上游 Agent 定义和框架权限共同决定可用工具；第三方直接文件写入不受操作系统沙箱保护。
 

@@ -139,6 +139,49 @@ it("a failing Researcher summary cancels compact without falling back to generic
   }
 });
 
+it("rejects a truncated Researcher summary without recording a compaction", async () => {
+  const root = directory(),
+    agentDir = join(root, "agent");
+  mkdirSync(agentDir);
+  const fake = fauxProvider({
+    provider: "faux",
+    models: [{ id: "test", contextWindow: 8192, maxTokens: 8192 }],
+    tokensPerSecond: Infinity,
+  });
+  fake.setResponses([
+    fauxAssistantMessage("An incomplete summary", { stopReason: "length" }),
+  ]);
+  const runtime = await createContextRuntime(agentDir, fake.provider);
+  const handle = await createResearchSession({
+    role: "researcher",
+    cwd: root,
+    configRoot: root,
+    agentDir,
+    config,
+    initialPrompt: "",
+    sessionRef: reference(source(root)),
+    modelRuntime: runtime,
+  });
+  const original = structuredClone(
+    handle.manager.buildSessionContext().messages,
+  );
+  try {
+    await expect(handle.compactWhenIdle()).rejects.toThrow();
+    expect(fake.state.callCount).toBe(1);
+    expect(handle.manager.buildSessionContext().messages).toEqual(original);
+    expect(
+      handle.manager
+        .getEntries()
+        .filter((entry) => entry.type === "compaction"),
+    ).toHaveLength(0);
+    expect(JSON.stringify(handle.manager.getEntries())).toContain(
+      "incomplete summary was not saved",
+    );
+  } finally {
+    await handle.dispose();
+  }
+});
+
 it("lets native automatic compact handle oversized recorded context", async () => {
   const root = directory(),
     agentDir = join(root, "agent");
@@ -199,7 +242,7 @@ it("lets native automatic compact handle oversized recorded context", async () =
     await handle.session.prompt(
       "Continue the current research using the saved evidence. ".repeat(10),
     );
-    expect(summaries.length).toBeGreaterThan(1);
+    expect(summaries).toHaveLength(1);
     expect(
       summaries
         .filter((text) => text.includes("Earlier research evidence"))
@@ -226,7 +269,7 @@ it("lets native automatic compact handle oversized recorded context", async () =
   }
 });
 
-it("does not count the replaced summary as retained dialogue during repeated compaction", async () => {
+it("replaces the previous summary while retaining the native dialogue boundary", async () => {
   const root = directory(),
     agentDir = join(root, "agent");
   mkdirSync(agentDir);
@@ -253,7 +296,7 @@ it("does not count the replaced summary as retained dialogue during repeated com
     sessionRef: reference(original),
     modelRuntime: runtime,
     summarize: async (request) => {
-      summaries.push(request.conversation);
+      summaries.push(request.previousSummary ?? "", request.conversation);
       return "SMALL REPLACEMENT SUMMARY";
     },
   });
@@ -272,7 +315,7 @@ it("does not count the replaced summary as retained dialogue during repeated com
   }
 });
 
-it("preserves the original session when protected facts cannot fit instead of truncating or using default compact", async () => {
+it("preserves exact facts without an extra post-compaction input limit", async () => {
   const root = directory(),
     agentDir = join(root, "agent");
   mkdirSync(agentDir);
@@ -297,21 +340,14 @@ it("preserves the original session when protected facts cannot fit instead of tr
     summarize: async () => "Short discussion summary",
   });
   try {
-    await expect(handle.compactWhenIdle()).rejects.toThrow("cancelled");
+    await handle.compactWhenIdle();
     expect(fake.state.callCount).toBe(0);
-    expect(
-      handle.manager.getEntries().some((e) => e.type === "compaction"),
-    ).toBe(false);
-    const failure = handle.manager
+    const summary = handle.manager
       .getEntries()
-      .find(
-        (e) =>
-          e.type === "custom" &&
-          e.customType === "evoresearch-compaction-error",
-      );
-    expect(JSON.stringify(failure)).toContain(
-      "exceed the available model context",
-    );
+      .findLast((entry) => entry.type === "compaction");
+    expect(summary?.type).toBe("compaction");
+    if (summary?.type !== "compaction") throw new Error("Missing compaction");
+    expect(summary.summary).toContain("Exact evidence ".repeat(10000));
     expect(
       JSON.stringify(handle.manager.buildSessionContext().messages),
     ).toContain("Recent decision retained verbatim");

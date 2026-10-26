@@ -316,6 +316,7 @@ export function useResearchConnection() {
     historical,
     historyLoading,
     historyError: history.error,
+    historyRetryable: history.retryable,
     connected,
     liveStopped,
     readonly,
@@ -328,6 +329,7 @@ export function useResearchConnection() {
     clearPending: () => setPendingCount(0),
     send,
     seek,
+    retryHistory: history.retry,
     returnToLive: () => {
       liveRef.current = true;
       history.reset();

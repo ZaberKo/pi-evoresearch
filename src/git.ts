@@ -4,7 +4,7 @@ import { realpath, lstat, readlink, mkdir, access } from "node:fs/promises";
 import ignore from "ignore";
 import { dirname, join, resolve, relative, sep } from "node:path";
 import type { Worker, TaskSpec } from "./protocol/index.js";
-import { inside, fail } from "./util.js";
+import { errorMessage, inside, fail } from "./util.js";
 import { lfsOid, localLfsTail } from "./git-lfs.js";
 export async function git(cwd: string, args: string[]): Promise<string> {
   return (
@@ -22,6 +22,19 @@ export async function gitOutputPath(
   const output = await git(cwd, args);
   if (!output.endsWith("\n")) fail("Git did not return a terminated path");
   return output.slice(0, -1);
+}
+/** Resolve the project independently of its research task files. */
+export async function repositoryRoot(cwd: string): Promise<string> {
+  try {
+    return await realpath(
+      await gitOutputPath(cwd, ["rev-parse", "--show-toplevel"]),
+    );
+  } catch (error) {
+    throw new Error(
+      `Cannot determine the Git repository root from ${resolve(cwd)}. Check that the current directory is inside an accessible Git working tree and Git is available. Details: ${errorMessage(error)}`,
+      { cause: error },
+    );
+  }
 }
 /** Check only the supplied root .gitignore, independently of local Git settings. */
 export function researchStateIgnored(gitignore: string): boolean {

@@ -40,9 +40,8 @@ function fixture() {
       contextWindow: 1000000,
     },
     thinkingLevel: "max",
-    getContextUsage: () => {
-      throw new Error("UI must not use estimated context");
-    },
+    getContextUsage: () =>
+      recordedSessionContext(manager.getEntries())?.context_usage,
   } as unknown as AgentSession;
   recordSessionDisplay(manager, session);
   return { manager, session };
@@ -64,7 +63,7 @@ const assistant = (tokens = 12000) => ({
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   },
 });
-it("uses native API usage, holds it across new messages, and respects branches", () => {
+it("keeps recorded API usage stable across later messages and branches", () => {
   const { manager, session } = fixture();
   manager.appendMessage(assistant());
   const leaf = manager.getLeafId();
@@ -73,7 +72,9 @@ it("uses native API usage, holds it across new messages, and respects branches",
     content: "x".repeat(100000),
     timestamp: 2,
   });
-  expect(sessionDisplay(session).context_usage?.tokens).toBe(12000);
+  expect(
+    recordedSessionContext(manager.getEntries())?.context_usage?.tokens,
+  ).toBe(12000);
   recordSessionDisplay(manager, session);
   expect(manager.getBranch().filter((e) => e.type === "custom")).toHaveLength(
     1,
@@ -85,7 +86,9 @@ it("uses native API usage, holds it across new messages, and respects branches",
   expect(
     recordedSessionContext(manager.getEntries(), leaf)?.context_usage?.tokens,
   ).toBe(12000);
-  expect(sessionDisplay(session).context_usage?.tokens).toBe(14000);
+  expect(
+    recordedSessionContext(manager.getEntries())?.context_usage?.tokens,
+  ).toBe(14000);
   expect(recordedSessionContext(manager.getEntries(), null)).toBeNull();
   expect(recordedSessionContext(manager.getEntries())?.thinking_level).toBe(
     "max",
@@ -172,6 +175,8 @@ it("uses a virtual router's physical model for context limits and completed resp
     sessionManager: manager,
     model: virtual,
     thinkingLevel: "max",
+    getContextUsage: () =>
+      recordedSessionContext(manager.getEntries())?.context_usage,
   } as unknown as AgentSession;
   recordSessionDisplay(manager, session);
   expect(recordedSessionContext(manager.getEntries())).toMatchObject({
@@ -323,6 +328,19 @@ it("displays a real AgentSession routed through the public virtual-model API", a
     expect(
       sessionDisplay(handle.session).response_speed?.tokens_per_second,
     ).toBeGreaterThan(0);
+    handle.manager.appendMessage({
+      role: "user",
+      content: "Pending input ".repeat(1000),
+      timestamp: Date.now(),
+    });
+    handle.session.refreshContext();
+    const nativeUsage = handle.session.getContextUsage();
+    expect(sessionDisplay(handle.session).context_usage).toEqual(nativeUsage);
+    expect(nativeUsage!.tokens).toBeGreaterThan(expected.context_usage.tokens);
+    expect(
+      recordedSessionContext(handle.manager.getEntries())?.context_usage
+        ?.tokens,
+    ).toBe(expected.context_usage.tokens);
   } finally {
     unsubscribe();
     await handle.dispose();

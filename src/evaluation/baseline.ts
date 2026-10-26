@@ -10,7 +10,7 @@ async function cleanBaselineBranch(task: TaskSpec): Promise<string> {
   const branch = (await git(task.repo, ["branch", "--show-current"])).trim();
   if (branch !== task.base_branch)
     fail(
-      `Expected current branch ${task.base_branch} in ${task.repo}; found ${branch || "detached HEAD"}. Check YAML repo and base_branch, and switch to the prepared branch before starting research.`,
+      `Expected current branch ${task.base_branch} in ${task.repo}; found ${branch || "detached HEAD"}. Check YAML base_branch and switch to the prepared branch before starting research.`,
     );
   const status = (
     await git(task.repo, ["status", "--porcelain=v1", "--untracked-files=all"])
@@ -22,11 +22,11 @@ async function cleanBaselineBranch(task: TaskSpec): Promise<string> {
     );
   if (dirname(task.path) !== task.repo)
     fail(
-      `Research task directory does not match the repository root specified by its YAML repo field.
+      `Research task must be located at the Git repository root.
 Task file: ${task.path}
 Task directory: ${dirname(task.path)}
-Resolved repo: ${task.repo}
-Check repo in the task's YAML frontmatter, or move the task file to that repository root.`,
+Git repository root: ${task.repo}
+Move the task file to this repository root.`,
     );
   const commit = await head(task.repo);
   for (const source of [task, task.spec]) {

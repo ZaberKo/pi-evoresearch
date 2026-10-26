@@ -39,7 +39,7 @@ Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段�
 /evoresearch start
 ```
 
-`start` 读取当前目录的 `research.md` 和 `research_spec.json`，自动检查两个任务文件、配置、当前 baseline 分支、干净工作区、已提交文件及结果算术，并确认 pi-subagents 已安装、启用且无副本冲突；检查通过后固定当前 HEAD 和 baseline，再启动 Researcher。只想检查、不启动时使用 `/evoresearch check`。
+`start` 根据 Pi 当前工作目录确定 Git 仓库，再读取其根目录的 `research.md` 和 `research_spec.json`，自动检查两个任务文件、配置、当前 baseline 分支、干净工作区、已提交文件及结果算术，并确认 pi-subagents 已安装、启用且无副本冲突；检查通过后固定当前 HEAD 和 baseline，再启动 Researcher。只想检查、不启动时使用 `/evoresearch check`。
 
 `check` 不调用模型、不运行 setup 或实验，也不创建研究记录。baseline 必须已经完成；它能核对测量文件及均值，不能证明准备阶段每条命令成功、没有遗漏成功重复、结果来自最终代码。这些由准备 Agent 实际执行，并在交付说明中告知用户。后续 Worker 的正式实验另有运行时记录核验。
 

@@ -46,7 +46,7 @@ Review the generated files, then run:
 /evoresearch start
 ```
 
-`start` reads `research.md` in the current directory and checks the baseline, clean worktree, committed evidence, measurement schemas and required plugins before starting research. Use `/evoresearch check` to validate preparation separately without model calls or experiments. The starting commit and baseline results are frozen for this research.
+`check` and `start` locate the Git repository from Pi’s current working directory and read `research.md` at its root. `start` checks the baseline, clean worktree, committed evidence, measurement schemas and required plugins before starting research. Use `/evoresearch check` to validate preparation separately without model calls or experiments. The starting commit and baseline results are frozen for this research.
 
 Each accepted proposal creates a Worker. It commits its implementation and assignment, then requests review. Formal experiments require approval of the implementation; the framework automatically commits each run's outputs when worktree checks pass, preserving that approval for repeated measurements. Worker-created commits require fresh review. On completion, the framework validates measurements, generates `result.json` and commits it with `report.md`. The Researcher can build on completed Workers while others continue working; Workers may abandon unpromising directions with a report. See [role collaboration](docs/cn/ARCHITECTURE.md) and [evidence rules](docs/cn/TASKS.md).
 

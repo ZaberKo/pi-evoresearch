@@ -1,6 +1,5 @@
 ---
 title: "Short research name for display"
-repo: "Absolute path to the target Git repository"
 base_branch: "evo-baseline- followed by the original project HEAD's first seven hexadecimal characters"
 max_concurrent_workers: 8 # Accepted, unfinished Workers at once; keep unless the user specifies another limit.
 max_proposals: null # Total Workers the Researcher may launch.

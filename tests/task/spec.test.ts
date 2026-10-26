@@ -11,12 +11,13 @@ import {
 import { parseTaskText } from "../../src/task/index.js";
 import { parseResearchSpec } from "../../src/task/spec.js";
 const raw =
-  "---\nrepo: /project\nbase_branch: evo-baseline-aaaaaaa\n---\n# Research\nAny language is allowed.\n";
+  "---\nbase_branch: evo-baseline-aaaaaaa\n---\n# Research\nAny language is allowed.\n";
 const parse = (data: unknown) =>
   parseResearchSpec(JSON.stringify(data), "/project/research_spec.json");
 const spec = (
   data = researchSpecDocument({ score: "max", latency: "min" }, ["note"]),
-) => parseTaskText(raw, "/project/research.md", JSON.stringify(data));
+) =>
+  parseTaskText(raw, "/project/research.md", JSON.stringify(data), "/project");
 describe("spec and measurement schemas", () => {
   it.each([
     [

@@ -6,17 +6,13 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { retryAssistantCall } from "@earendil-works/pi-ai";
 import type { Summarize } from "./context.js";
-import { summarizeWithinWindow, summaryInput } from "./context-budget.js";
 
 export interface SessionSummary {
   summarize: Summarize;
-  summaryTokens: number;
   keepRecentTokens: number;
-  /** Only fixed selections can constrain a later turn without routing it twice. */
-  maxContextTokens?: number;
 }
 
-/** Resolve once per preparation: input limits and every summary piece use the same model. */
+/** Resolve the same model and compaction settings used by native Pi summaries. */
 export async function prepareSessionSummary(options: {
   session: AgentSession;
   runtime: ModelRuntime;
@@ -39,8 +35,7 @@ export async function prepareSessionSummary(options: {
   signal?.throwIfAborted();
   const settings = session.settingsManager;
   const compaction = settings.getCompactionSettings(model);
-  const summaryTokens = model.maxTokens;
-  const summarizeOnce: Summarize =
+  const summarize: Summarize =
     options.summarize ??
     (async (request) => {
       const requestSignal = request.signal ?? signal;
@@ -54,7 +49,10 @@ export async function prepareSessionSummary(options: {
               messages: [
                 {
                   role: "user",
-                  content: summaryInput(request),
+                  content:
+                    (request.previousSummary
+                      ? `Previous summary:\n${request.previousSummary}\n\n`
+                      : "") + request.conversation,
                   timestamp: Date.now(),
                 },
               ],
@@ -62,7 +60,12 @@ export async function prepareSessionSummary(options: {
             {
               // As in Pi's native summaries, let the provider fit the model's
               // output limit to this request's remaining context capacity.
-              reasoning: thinkingLevel === "off" ? undefined : thinkingLevel,
+              reasoning:
+                model.reasoning && thinkingLevel !== "off"
+                  ? thinkingLevel
+                  : undefined,
+              cacheRetention: "none",
+              sessionId: manager.getSessionId(),
               signal: requestSignal,
             },
           );
@@ -80,6 +83,12 @@ export async function prepareSessionSummary(options: {
       );
       if (result.stopReason === "error")
         throw new Error(result.errorMessage ?? "Summary request failed.");
+      if (result.stopReason === "length")
+        throw new Error(
+          "Summary generation reached its token limit; the incomplete summary was not saved.",
+        );
+      if (result.content.some((content) => content.type === "toolCall"))
+        throw new Error("Summary generation attempted to call a tool.");
       if (result.stopReason === "aborted" && result.errorMessage)
         throw new Error(result.errorMessage, {
           cause: requestSignal?.aborted ? requestSignal.reason : undefined,
@@ -93,24 +102,18 @@ export async function prepareSessionSummary(options: {
         .join("\n");
     });
   return {
-    summaryTokens,
     keepRecentTokens: compaction.keepRecentTokens,
-    maxContextTokens:
-      selected.api === "pi-virtual"
-        ? undefined
-        : model.contextWindow - compaction.reserveTokens,
-    summarize: (request) =>
-      summarizeWithinWindow(
-        {
-          ...request,
-          maxTokens: Math.min(request.maxTokens, summaryTokens),
-          signal:
-            request.signal && signal
-              ? AbortSignal.any([request.signal, signal])
-              : (request.signal ?? signal),
-        },
-        summarizeOnce,
-        model.contextWindow,
-      ),
+    summarize: async (request) => {
+      const requestSignal =
+        request.signal && signal
+          ? AbortSignal.any([request.signal, signal])
+          : (request.signal ?? signal);
+      requestSignal?.throwIfAborted();
+      const text = await summarize({ ...request, signal: requestSignal });
+      requestSignal?.throwIfAborted();
+      if (!text.trim())
+        throw new Error("Summary generation returned empty text.");
+      return text;
+    },
   };
 }

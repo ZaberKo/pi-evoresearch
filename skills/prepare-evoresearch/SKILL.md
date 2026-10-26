@@ -58,7 +58,7 @@ The prepared branch ends up shaped like this (names other than the task files an
 
 ```text
 <repo>/                          branch evo-baseline-3f9c2ab
-├── research.md                  task (frontmatter: repo, base_branch, limits)
+├── research.md                  task (frontmatter: base_branch, title, limits)
 ├── research_spec.json           directions, metrics_schema, result_schema
 ├── .pi/evoresearch/config.jsonc  project config; role overrides stay commented
 ├── src/…                        candidate code Workers may change (Modification scope)
@@ -136,7 +136,7 @@ run-1/
 
 #### Research instructions (`research.md`)
 
-Write `research.md` at the repository root, following the structure of the [research template](assets/research_template.md) and replacing each section's guidance with content for this task; omit sections the template marks optional when they do not apply. Keep every YAML field and fill in the absolute `repo`, prepared `base_branch` and a short `title`. Keep the template's limit values unless the user specifies others.
+Write `research.md` at the repository root, following the structure of the [research template](assets/research_template.md) and replacing each section's guidance with content for this task; omit sections the template marks optional when they do not apply. Keep every YAML field and fill in the prepared `base_branch` and a short `title`. Keep the template's limit values unless the user specifies others.
 
 The task file states the problem and its rules; the research is the Researcher's. Write what the Agents cannot obtain by reading the repository or their role instructions: the goal and its acceptance limits, explicit user or domain boundaries, how to run, verify and interpret an evaluation, where inputs and run outputs are stored, the hardware and what concurrent Workers must coordinate. Describe boundaries in terms of allowed research and required behavior; name specific files only when an explicit requirement makes them relevant. Let the Researcher develop proposals and the Reviewer judge their implementations against these rules and the evaluation conditions. Leave analysis, candidate ideas and conclusions to the Researcher: where your own investigation produced a finding, name the file that supports it rather than the finding. The Agents already know run numbering, artifact placement and record directories from their role instructions, and they can read the fixed code, so describe the evaluator's contract, not its internals. A section that runs past a few paragraphs is usually doing the Agents' work.
 

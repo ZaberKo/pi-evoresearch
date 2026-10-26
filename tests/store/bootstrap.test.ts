@@ -300,13 +300,18 @@ it("reports an incompatible schema without rewriting or migrating its columns", 
   }
 });
 
-it("rejects a different data format without migrating the database", () => {
-  const store = database();
-  store.db.pragma("user_version=0");
-  expect(() => new Store(store.path)).toThrow(
-    "clears saved research records for all projects",
-  );
-  expect(() => new Store(store.path)).toThrow(store.path + "-shm");
-  expect(() => new Store(store.path)).toThrow("Unsupported SQLite data format");
-  expect(store.db.pragma("user_version", { simple: true })).toBe(0);
-});
+it.each([0, 9])(
+  "rejects unsupported data format %i without migrating the database",
+  (version) => {
+    const store = database();
+    store.db.pragma(`user_version=${version}`);
+    expect(() => new Store(store.path)).toThrow(
+      "clears saved research records for all projects",
+    );
+    expect(() => new Store(store.path)).toThrow(store.path + "-shm");
+    expect(() => new Store(store.path)).toThrow(
+      "Unsupported SQLite data format",
+    );
+    expect(store.db.pragma("user_version", { simple: true })).toBe(version);
+  },
+);

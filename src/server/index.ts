@@ -11,7 +11,7 @@ import { isIP } from "node:net";
 import { parseConfig } from "../config/index.js";
 import { isResearchStopped } from "../domain/research.js";
 import { PROTOCOL_VERSION, type DashboardConfig } from "../protocol/index.js";
-import { parseTaskText } from "../task/index.js";
+import { parseTaskText, researchTask } from "../task/index.js";
 import { SessionLogReader } from "./session-log.js";
 import { dashboardTls } from "./tls.js";
 import {
@@ -21,7 +21,6 @@ import {
 } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { Socket } from "node:net";
-import { realpath } from "node:fs/promises";
 import type { Store } from "../store/index.js";
 import type { ResearchService } from "../supervisor/service.js";
 import { Queries, publicWorker } from "../store/queries.js";
@@ -458,8 +457,12 @@ export async function startServer(
               fail(
                 "resume task requires Markdown raw, its path and Research spec JSON.",
               );
-            task = parseTaskText(t.raw, t.path, t.spec);
-            task.repo = await realpath(task.repo);
+            task = parseTaskText(
+              t.raw,
+              t.path,
+              t.spec,
+              researchTask(service.research()).repo,
+            );
             if (readOnly())
               fail(
                 "This research stopped while validating the task. Start a new research to continue.",

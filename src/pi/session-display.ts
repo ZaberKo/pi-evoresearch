@@ -191,10 +191,7 @@ export function sessionDisplay(
   const useRouted =
     routed && display?.model === `${routed.model.provider}/${routed.model.id}`;
   const model = useRouted ? routed.model : session.model;
-  const window = model?.contextWindow;
   const modelId = model ? `${model.provider}/${model.id}` : null;
-  const tokens =
-    display?.model === modelId ? (display.context_usage?.tokens ?? null) : null;
   const response = responses.get(session);
   const elapsed = response ? (now - response.started) / 1000 : 0;
   const finished = completed.get(session);
@@ -221,14 +218,7 @@ export function sessionDisplay(
     thinking_level:
       (useRouted ? display?.thinking_level : undefined) ??
       session.thinkingLevel,
-    context_usage:
-      window && window > 0
-        ? {
-            tokens,
-            contextWindow: window,
-            percent: tokens === null ? null : (tokens / window) * 100,
-          }
-        : null,
+    context_usage: session.getContextUsage() ?? null,
     response_speed: response
       ? elapsed > 0 && response.tokens > 0
         ? {

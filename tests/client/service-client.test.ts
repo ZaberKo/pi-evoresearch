@@ -180,7 +180,6 @@ function profile(f: Awaited<ReturnType<typeof serviceFixture>>) {
 }
 function concrete(f: Awaited<ReturnType<typeof serviceFixture>>, front = "") {
   return `---
-repo: "${f.repo}"
 base_branch: "${researchTask(f.s).base_branch}"
 ${front}---
 # Fixture
@@ -255,7 +254,7 @@ describe("client control boundaries", () => {
         throw new Error("Frontend exits before launch");
       });
     await expect(
-      startResearch(task.path, { model: "test/model" }),
+      startResearch(f.repo, { model: "test/model" }),
     ).rejects.toThrow("Frontend exits before launch");
     expect(claim).toHaveBeenCalledOnce();
     expect(
@@ -361,7 +360,7 @@ describe("client control boundaries", () => {
       Object.assign(
         m.research,
         researchDocuments(
-          parseTaskText(initial, file, researchSpecFixture().raw),
+          parseTaskText(initial, file, researchSpecFixture().raw, f.repo),
         ),
       );
       m.research.status = "paused";
@@ -418,7 +417,7 @@ describe("client control boundaries", () => {
       Object.assign(
         m.research,
         researchDocuments(
-          parseTaskText(initial, file, researchSpecFixture().raw),
+          parseTaskText(initial, file, researchSpecFixture().raw, f.repo),
         ),
       );
     });
@@ -459,11 +458,13 @@ it("resumes changed limits with a repository alias without requiring a clean pre
   const alias = join(f.root, "repository-alias");
   await symlink(f.repo, alias, "dir");
   const file = join(f.repo, "research.md"),
-    raw = concrete(f).replace(f.repo, alias);
+    raw = concrete(f);
   f.db.mutate(f.s.research_id, "concrete_task", (m) => {
     Object.assign(
       m.research,
-      researchDocuments(parseTaskText(raw, file, researchSpecFixture().raw)),
+      researchDocuments(
+        parseTaskText(raw, file, researchSpecFixture().raw, f.repo),
+      ),
     );
     m.research.status = "paused";
   });
@@ -471,11 +472,17 @@ it("resumes changed limits with a repository alias without requiring a clean pre
     join(f.repo, "research_spec.json"),
     researchSpecFixture().raw,
   );
-  await writeFile(file, raw.replace("repo:", "max_proposals: 5\nrepo:"));
+  await writeFile(
+    file,
+    raw.replace("base_branch:", "max_proposals: 5\nbase_branch:"),
+  );
   const server = await startServer(f.db, f.service, { apiOnly: true });
   servers.push(server);
   await expect(
-    resumeResearch({ ...connection, address: server.address }, file),
+    resumeResearch(
+      { ...connection, address: server.address },
+      join(alias, "research.md"),
+    ),
   ).resolves.toMatchObject({ commit_seq: expect.any(Number) });
   expect(f.db.getResearch(f.s.research_id).limits.max_proposals).toBe(5);
 });

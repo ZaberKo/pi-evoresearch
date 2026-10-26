@@ -181,7 +181,7 @@ it("does not change a background research's frozen defaults on attach or model s
   } as unknown as ExtensionCommandContext;
   try {
     await registered.handler("start", ctx);
-    expect(client.startResearch).toHaveBeenLastCalledWith("/tmp/research.md", {
+    expect(client.startResearch).toHaveBeenLastCalledWith("/tmp", {
       model: "configured/a",
       thinkingLevel: "high",
     });
@@ -326,7 +326,7 @@ it("runs check maintenance only for check/start and reports interrupted research
     "error",
   );
   await registered.handler("check", ctx);
-  expect(client.checkTask).toHaveBeenCalledWith("/tmp/research.md");
+  expect(client.checkTask).toHaveBeenCalledWith("/tmp");
   expect(ctx.ui.notify).toHaveBeenCalledWith(
     expect.stringContaining("previous exit was incomplete"),
     "warning",

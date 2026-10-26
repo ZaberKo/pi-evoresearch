@@ -30,7 +30,6 @@ it("extracts only the fixed branch and gives a Worker one initial compaction", a
   await initializeWorkerContext({
     manager: child,
     summarize: async () => "Parent code findings",
-    summaryTokens: 512,
     facts: "worker=abc metric=0.123456789",
   });
   const disk = readFileSync(child.getSessionFile()!, "utf8");
@@ -86,7 +85,6 @@ it("Worker inheritance includes the previous compact summary and all retained ta
       input = request.conversation;
       return "Combined inheritance memory";
     },
-    summaryTokens: 512,
   });
   expect(input).toContain("ESSENTIAL PREVIOUS IMPLEMENTATION KNOWLEDGE");
   expect(input).toContain("Recent important discussion");

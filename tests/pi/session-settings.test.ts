@@ -13,9 +13,13 @@ import {
 
 const directory = useContextDirectories();
 
-it.each(["researcher", "worker", "reviewer"] as const)(
-  "%s uses its own merged Pi settings for initialization, even with automatic compact disabled",
-  async (role) => {
+it.each(
+  (["researcher", "worker", "reviewer"] as const).flatMap((role) =>
+    [16000, 32768].map((maxTokens) => ({ role, maxTokens })),
+  ),
+)(
+  "$role uses its merged Pi settings and model output limit $maxTokens for initialization",
+  async ({ role, maxTokens }) => {
     const root = directory(),
       agentDir = join(root, "agent");
     mkdirSync(agentDir);
@@ -48,7 +52,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
     };
     const fake = fauxProvider({
       provider: "faux",
-      models: [{ id: "test", contextWindow: 32768, maxTokens: 16000 }],
+      models: [{ id: "test", contextWindow: 32768, maxTokens }],
       tokensPerSecond: Infinity,
     });
     const runtime = await createContextRuntime(agentDir, fake.provider);
@@ -86,7 +90,6 @@ it.each(["researcher", "worker", "reviewer"] as const)(
         }),
       ).toBe(3000);
       expect(requests).toHaveLength(1);
-      expect(requests[0]!.maxTokens).toBe(16000);
       const context =
         role === "reviewer"
           ? handle.initialPrompt

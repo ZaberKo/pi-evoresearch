@@ -52,7 +52,6 @@ it("uses Pi context edits for inheritance, refresh and launch snapshots without 
   const child = openFixedBranch(fixed, root, join(root, "worker"));
   await initializeWorkerContext({
     manager: child,
-    summaryTokens: 100,
     summarize,
   });
   const refreshed = SessionManager.create(root, join(root, "refreshed"));
@@ -60,7 +59,6 @@ it("uses Pi context edits for inheritance, refresh and launch snapshots without 
     manager: refreshed,
     source: fixed,
     cwd: root,
-    summaryTokens: 100,
     summarize,
   });
   expect(conversations).toHaveLength(2);
@@ -117,7 +115,6 @@ it("summarizes all retained history including an earlier summary, and copies no 
     manager: fresh,
     source: fixed,
     cwd: root,
-    summaryTokens: 512,
     summarize: async (request) => {
       requests.push(request);
       return "Research conclusions";
@@ -176,7 +173,6 @@ it("summarizes an explicitly reloaded interrupted conversation without replaying
     manager: fresh,
     source,
     cwd: root,
-    summaryTokens: 512,
     allowInterruptedSource: true,
     notice:
       "Previous Pi exited without a shutdown record. Worker A is interrupted.",

@@ -65,6 +65,11 @@ it("serves volatile selected-session status without writing state or leaking int
     sessionManager: manager,
     model: { provider: "zai", id: "glm", name: "GLM", contextWindow: 100000 },
     thinkingLevel: "max",
+    getContextUsage: () => ({
+      tokens: 2000,
+      contextWindow: 100000,
+      percent: 2,
+    }),
     isCompacting: true,
   } as unknown as AgentSession;
   const f = await fixture("livestatus", (target) =>
@@ -80,6 +85,7 @@ it("serves volatile selected-session status without writing state or leaking int
     display: {
       model_name: "GLM",
       thinking_level: "max",
+      context_usage: { tokens: 2000, contextWindow: 100000, percent: 2 },
       response_speed: null,
     },
   });

@@ -75,7 +75,7 @@ it.each(
     await git(project, ["switch", "-c", branch]);
     writeFileSync(
       join(project, "research.md"),
-      `---\nrepo: ${JSON.stringify(project)}\nbase_branch: ${branch}\n---\n# Native TUI fixture\nExplore the prepared task.\n`,
+      `---\nbase_branch: ${branch}\n---\n# Native TUI fixture\nExplore the prepared task.\n`,
     );
     writeFileSync(
       join(project, "research_spec.json"),

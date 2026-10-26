@@ -1,4 +1,3 @@
-import { assertReviewerInputFits, textTokens } from "./context-budget.js";
 import { prepareSessionSummary } from "./summary.js";
 import {
   hasUsageScope,
@@ -292,7 +291,6 @@ export async function createResearchSession(
           await initializeWorkerContext({
             manager,
             summarize: summary.summarize,
-            summaryTokens: summary.summaryTokens,
             facts: options.factsPrompt,
           });
         else
@@ -301,7 +299,6 @@ export async function createResearchSession(
             source: options.refreshSource!,
             cwd: options.cwd,
             summarize: summary.summarize,
-            summaryTokens: summary.summaryTokens,
             facts: options.factsPrompt,
             allowInterruptedSource: options.allowInterruptedSource,
             notice: options.reloadNotice,
@@ -319,34 +316,6 @@ export async function createResearchSession(
         !options.sessionRef &&
         options.researcherSessionSnapshot
       ) {
-        const selected = result.session.model!;
-        // A virtual router can select different models for summaries and turns.
-        // Only native Pi can resolve the eventual intact request; do not reject it
-        // using the direct-summary target's limits or route it a second time here.
-        const inputTokens =
-          selected.api === "pi-virtual"
-            ? undefined
-            : selected.contextWindow -
-              settings.getCompactionSettings(selected).reserveTokens -
-              textTokens(result.session.systemPrompt) -
-              textTokens(
-                JSON.stringify(
-                  result.session.agent.state.tools.map(
-                    ({ name, description, parameters }) => ({
-                      name,
-                      description,
-                      parameters,
-                    }),
-                  ),
-                ),
-              );
-        // Check the intact task before spending tokens preparing any background.
-        if (inputTokens !== undefined)
-          assertReviewerInputFits({
-            background: { summary: "", recentConversation: "" },
-            task: initialPrompt,
-            inputTokens,
-          });
         let background = options.reviewerContext;
         if (!background) {
           const summary = await prepareSummary();
@@ -354,16 +323,9 @@ export async function createResearchSession(
             source: options.researcherSessionSnapshot,
             cwd: options.cwd,
             summarize: summary.summarize,
-            summaryTokens: summary.summaryTokens,
             keepRecentTokens: summary.keepRecentTokens,
           });
         }
-        if (inputTokens !== undefined)
-          assertReviewerInputFits({
-            background,
-            task: initialPrompt,
-            inputTokens,
-          });
         initialPrompt = reviewerInitialMessage(background, initialPrompt);
         if (!options.reviewerContext) options.onReviewerContext?.(background);
       }

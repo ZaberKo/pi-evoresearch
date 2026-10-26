@@ -164,7 +164,9 @@ export function App() {
           latest={connection.latest}
           loading={historyLoading}
           historyError={connection.historyError}
+          retryable={connection.historyRetryable}
           onSeek={connection.seek}
+          onRetry={connection.retryHistory}
           onLive={connection.returnToLive}
         />
       </main>

@@ -12,6 +12,7 @@ export function useHistorySnapshot(researchId: string | null) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const state = useRef<{
     wanted: number | null;
     loaded: number | null;
@@ -67,7 +68,7 @@ export function useHistorySnapshot(researchId: string | null) {
         if (current.request === controller) current.request = null;
       }
     })();
-  }, [cursor, researchId]);
+  }, [cursor, researchId, attempt]);
 
   useEffect(() => {
     const current = state.current;
@@ -94,12 +95,23 @@ export function useHistorySnapshot(researchId: string | null) {
     setLoading(false);
   }, []);
 
+  const retry = useCallback(() => {
+    const current = state.current;
+    if (current.wanted === null || current.request) return;
+    setError(null);
+    setLoading(true);
+    setAttempt((value) => value + 1);
+  }, []);
+
   return {
     cursor,
     snapshot,
     loading,
     error,
+    // Dismissing the error message does not resolve the failed read.
+    retryable: cursor !== null && !loading && snapshot?.as_of_seq !== cursor,
     seek,
+    retry,
     reset,
     clearError: () => setError(null),
   };

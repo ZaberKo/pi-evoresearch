@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Gauge, Pause, Play, Undo2 } from "lucide-react";
+import { Gauge, Pause, Play, RotateCw, Undo2 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { IconButton } from "@/components/ui";
 import "./history-bar.css";
@@ -15,7 +15,9 @@ export function HistoryBar({
   latest,
   loading,
   historyError,
+  retryable,
   onSeek,
+  onRetry,
   onLive,
 }: {
   shownSeq: number;
@@ -23,7 +25,9 @@ export function HistoryBar({
   latest: number;
   loading: boolean;
   historyError: Error | null;
+  retryable: boolean;
   onSeek: (seq: number) => void;
+  onRetry: () => void;
   onLive: () => void;
 }) {
   const playback = useHistoryPlayback({
@@ -106,11 +110,29 @@ export function HistoryBar({
         >
           <IconButton
             variant="ghost"
-            icon={playing ? Pause : Play}
+            icon={retryable ? RotateCw : playing ? Pause : Play}
             size="sm"
-            label={playing ? "Pause replay" : "Play recorded history"}
-            disabled={!historical || (!playing && position >= latest)}
-            onClick={playing ? playback.stop : playback.start}
+            label={
+              retryable
+                ? "Retry loading this event"
+                : playing
+                  ? "Pause replay"
+                  : "Play recorded history"
+            }
+            disabled={
+              !historical ||
+              (retryable ? loading : !playing && position >= latest)
+            }
+            onClick={
+              retryable
+                ? () => {
+                    playback.stop();
+                    onRetry();
+                  }
+                : playing
+                  ? playback.stop
+                  : playback.start
+            }
           />
           <div className="history-bar-speed" ref={speedControl}>
             <IconButton

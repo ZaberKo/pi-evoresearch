@@ -51,6 +51,7 @@ async function fixture() {
   await git(root, ["commit", "--quiet", "-m", "initial"]);
   const commit = await head(root);
   const research = {
+    baseline: { directory: join(root, "evo-baseline-" + commit.slice(0, 7)) },
     ...researchFixtureDocuments({
       spec: researchSpecFixture({ loss: "min" }, ["memory", "note"], {
         memory: "min",
