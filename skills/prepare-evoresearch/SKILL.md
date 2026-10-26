@@ -189,9 +189,9 @@ The [spec example](assets/research_spec_example.json) illustrates the correspond
 - Combinations: `anyOf`, `oneOf`, `allOf`, `not`.
 - Documentation: `title`, `description`.
 
-Other keywords, including `$schema`, `$defs`, `$ref`, `format`, `default` and `nullable`, are rejected. Inline definitions. `items` must be a schema object, not an array of positional schemas.
+The framework rejects schema keywords not listed above, including `$schema`, `$defs`, `$ref`, `format`, `default` and `nullable`. Inline definitions. `items` must be a schema object, not an array of positional schemas.
 
-Keep the Markdown and JSON consistent in measurement meaning, keys, types and directions. After committing the baseline, run `/evoresearch check`: it validates the schemas and selected runs' committed `metrics.json` files, recomputes their aggregate and compares it with the saved `result.json`. Numeric means allow floating-point round-off; observation lists must preserve values, order and null slots exactly. A mismatch is an error; check does not rewrite the file. Preparation owns the choice of successful baseline runs. Check neither runs the evaluator nor proves coverage of every permitted output; use step 5's contract checks for those cases.
+Keep the Markdown and JSON consistent in measurement meaning, keys, types and directions. When the user starts research, the framework additionally validates the committed schemas and selected baseline runs' `metrics.json` files, recomputes their aggregate and compares it with the saved `result.json`. Invalid records or mismatched results produce an error and prevent startup; files are not rewritten. Numeric means allow floating-point round-off; observation lists must match exactly, including order and null slots. These checks use the runs chosen during preparation; they do not run the evaluator or cover every permitted output, so complete step 5's contract checks during preparation.
 
 #### Framework configuration (`.pi/evoresearch/config.jsonc`)
 
