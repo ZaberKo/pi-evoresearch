@@ -22,4 +22,4 @@ minimumReleaseAgeExclude:
   - "ignore@7.0.12"
   - "lucide-react@1.50.0"
   - "node-gyp@13.1.0"
-  - "pi-subagents@0.82.1"
+  - "pi-subagents@0.83.0"

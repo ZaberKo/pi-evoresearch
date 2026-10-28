@@ -1,0 +1,23 @@
+# Pass this file with podman build --ignorefile; Docker also detects it by filename.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig*.json
+!README.md
+!LICENSE
+!src/
+!extensions/
+!skills/
+!docs/
+!examples/
+!scripts/
+!web/
+
+# These can also occur inside the included directories.
+**/node_modules
+**/dist
+**/.git
+**/.pi
+**/.env*
+**/__pycache__
