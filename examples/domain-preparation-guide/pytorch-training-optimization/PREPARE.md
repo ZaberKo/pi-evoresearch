@@ -5,6 +5,7 @@ Prepare an existing Python/PyTorch training project so that research can improve
 ## Supporting files
 
 - [`tools/latency.py`](tools/latency.py): the latency protocol as a self-contained module (`torch`; `torch_npu` and its bundled TorchAir backend on Ascend). Copy it unchanged into the project's fixed evaluation code and adapt the call site. `python latency.py` is a CPU self-check.
+- [`tools/model_complexity.py`](tools/model_complexity.py): self-contained parameter, MAC and FLOP counting (`torch`, CPU/CUDA), including operator coverage diagnostics. Copy it into the fixed evaluation code when recording these observations. `python model_complexity.py` is a CPU self-check.
 - [`AGENTS.template.md`](AGENTS.template.md): Python style and Huawei Ascend NPU coding rules. Copy it to the project's root `AGENTS.md` when the project has none. If `AGENTS.md` already exists, merge these sections into it without removing the project's own instructions. Reference the resulting `AGENTS.md` from `research.md`.
 
 ## Prepare the project for evaluation
@@ -33,20 +34,30 @@ Get from the user or the deployment configuration: the limit, the statistic it r
 
 With compilation enabled, use default Inductor settings on CPU/CUDA and default TorchAir settings on NPU; missing TorchAir raises an error. Temporarily raise the recompile limits for three untimed preparation calls: initial compilation, a possible recompile after one-shot state initialization, and one spare call. Restore the previous limits before ordinary warmup and timing. PyTorch's native eager fallback at its default limits is an expected execution path, not a failed measurement. `compile=False` measures eager execution directly.
 
+### Model complexity
+
+Use `calculate_model_complexity(model, input_args, device, input_kwargs=None)` from [`tools/model_complexity.py`](tools/model_complexity.py) on the evaluated checkpoint's eager model, separately from timing. Place the model and representative tensor inputs on the same CPU/CUDA device. The helper counts an eval-mode copy of the model and inputs, so allow memory for that copy. For an NPU project, use a CPU-compatible instance of the same model for counting when it executes the same computation; latency still uses the assigned NPU.
+
+Record `params`, `macs` and `flops` as auxiliary observations, and save `to_dict()` with the input shapes and batch size in the run directory. Parameters include frozen weights and count shared Parameter objects once; buffers are excluded. MACs and FLOPs are the known subtotals for the supplied batch and executed path. One real floating-point dense MAC contributes two FLOPs; supported bias, elementwise and normalization arithmetic adds FLOPs without adding MACs. Complex matrix products retain logical MAC counts but are excluded from the known real FLOP subtotal and listed in `uncovered_ops["flops"]`. These are nominal eager counts, not hardware instructions or a substitute for measured latency. Keep the counting workload and convention consistent across models.
+
+Save `uncovered_ops["macs"]` and `uncovered_ops["flops"]` with the measurements. For each convention, they list observed operators for which the counter cannot establish a complete count. Intentional implementation limits can produce entries without implying a bug. Work excluded by the convention, such as elementwise arithmetic from dense MACs or comparisons from FLOPs, does not appear solely because of that exclusion. Missing arithmetic is not an estimate of zero cost. Describe the applicable counting scope when comparing models. Attention counting uses the math backend to expose its operations; this does not change the backend used for latency.
+
+The complexity helper preserves supported lazy conjugate views and checks shared storage before executing its copy. It rejects copies that lose lazy conjugate/negative flags or alias relationships. Use `resolve_conj()` or `resolve_neg()` beforehand only when the model's forward does not depend on those flags or relationships.
+
 ### Verification
 
-Check the refactored evaluator against the original on one checkpoint and a small input set, run the training-to-evaluation path once with a small configuration, try one permitted architecture or shape change, and confirm that an above-limit candidate is reported as a valid measurement rather than a failure. Run the copied `latency.py` self-check in the project's environment.
+Check the refactored evaluator against the original on one checkpoint and a small input set, run the training-to-evaluation path once with a small configuration, try one permitted architecture or shape change, and confirm that an above-limit candidate is reported as a valid measurement rather than a failure. Run the copied tools' self-checks in the project's environment and inspect counting coverage on the actual model when recording complexity.
 
 ## Define objectives and observations
 
-The project's own quality metric with its direction is the primary objective; several quality metrics are separate objectives when they express distinct requirements. Latency is measured every run and treated as an acceptance limit: the best candidate is the highest-quality one within the limit. Make latency a primary objective only if the user wants it traded off against quality. Useful auxiliary observations: latency p90/p99, parameter count, peak inference memory, training time.
+The project's own quality metric with its direction is the primary objective; several quality metrics are separate objectives when they express distinct requirements. Latency is measured every run and treated as an acceptance limit: the best candidate is the highest-quality one within the limit. Make latency a primary objective only if the user wants it traded off against quality. Useful auxiliary observations: latency p90/p99, parameter count, MACs, FLOPs, peak inference memory, training time.
 
 ## Define the modification scope
 
 - Model architecture: construction and forward code, including adapters for changed input or output shapes.
 - Data processing: augmentation, preprocessing and representation (resolution, sequence length, channels) with the model adaptations they require; raw examples, split membership and label meaning stay fixed.
 - Training hyperparameters, including the training budget (epochs or steps), optimizer, schedule, batch size and regularization. The task caps the run time through `evaluation_timeout_seconds` or a stated limit.
-- Fixed: dataset splits, scoring and target rules, the copied timing protocol, metric writing. Preparation may refactor these to establish the boundary.
+- Fixed: dataset splits, scoring and target rules, the copied timing and complexity protocols, metric writing. Preparation may refactor these to establish the boundary.
 
 All changes stay at the PyTorch level, expressed through the framework's Python API and its existing operators. Do not pursue gains by writing custom low-level kernels or compiled extensions—Triton, raw CUDA/C++/HIP, inline PTX, or similar—even inside the model or training code. `torch.compile` and standard built-in backends are allowed because they are driven from the same PyTorch API.
 
