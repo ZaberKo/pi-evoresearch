@@ -42,7 +42,7 @@ export class ConversationPane {
   readonly transcript: PanelViewport;
   liveError = "";
   private data: Snapshot | null = null;
-  private reviewIndex = 0;
+  private reviewTarget: string | null = null;
   private contextView = false;
   private expanded = false;
   private hideThinking = false;
@@ -57,7 +57,7 @@ export class ConversationPane {
     (SessionContext & Partial<Pick<SessionDisplay, "response_speed">>) | null =
     null;
   private recordedModel: string | null = null;
-  private conversationTarget: string | null = null;
+  private conversationKey: string | null = null;
   private live = false;
   private remote: RemoteConversationFeed | undefined;
   private liveEntryLimit = 100;
@@ -108,7 +108,10 @@ export class ConversationPane {
     if (this.role === "researcher") return "researcher";
     if (this.role === "worker") return this.workerId;
     if (this.role === "reviewer")
-      return this.reviewChoices()[this.reviewIndex]?.target ?? null;
+      return (
+        this.reviewTarget ??
+        (this.workerId ? "reviewer:" + this.workerId : null)
+      );
     return null;
   }
 
@@ -145,7 +148,7 @@ export class ConversationPane {
   open(role: AgentRole, workerId?: string) {
     if (workerId) this.workerId = workerId;
     this.role = role;
-    this.reviewIndex = 0;
+    this.reviewTarget = null;
     this.transcript.scroll.scrollToEnd();
     this.connect(this.target);
   }
@@ -168,14 +171,25 @@ export class ConversationPane {
 
   private connect(target: string | null) {
     if (this.disposed) return;
-    if (target !== this.conversationTarget) {
+    const review =
+      this.role === "reviewer"
+        ? target?.startsWith("review:")
+          ? this.data?.reviews.find((r) => "review:" + r.review_id === target)
+          : this.data?.reviews.findLast((r) => r.worker_id === this.workerId)
+        : undefined;
+    // The Latest alias changes conversations when a new review starts, even
+    // before that review has a live or persisted session to display.
+    const key = target?.startsWith("reviewer:")
+      ? target + ":" + (review?.review_id ?? "pending")
+      : target;
+    if (key !== this.conversationKey) {
       this.invalidateLoads();
       this.remote?.dispose();
       this.remote = undefined;
       this.live = false;
       this.liveCompacting = false;
       this.liveError = "";
-      this.conversationTarget = target;
+      this.conversationKey = key;
       this.logKey = "";
       this.logs = [];
       this.recordedEntries = [];
@@ -194,14 +208,11 @@ export class ConversationPane {
         );
     }
     const worker = this.data?.workers.find((w) => w.worker_id === target);
-    const review = this.data?.reviews.find(
-      (r) => "review:" + r.review_id === target,
-    );
     if (
       !target ||
       this.deps.readOnly() ||
       (worker && TERMINAL_WORKERS.has(worker.status)) ||
-      (review && !isReviewActive(review))
+      (this.role === "reviewer" && (!review || !isReviewActive(review)))
     ) {
       // Preserve the visible conversation until its persisted page arrives.
       if (this.remote || this.live) this.disconnect();
@@ -302,14 +313,7 @@ export class ConversationPane {
   /** Apply a new snapshot; loads the persisted log unless the live feed owns the view. */
   async sync(data: Snapshot) {
     if (this.disposed) return;
-    const previousReview = this.role === "reviewer" ? this.target : null;
     this.data = data;
-    if (previousReview) {
-      const reviewIndex = this.reviewChoices().findIndex(
-        (choice) => choice.target === previousReview,
-      );
-      if (reviewIndex >= 0) this.reviewIndex = reviewIndex;
-    }
     const target = this.target;
     this.connect(target);
     if (!target || this.live) return;
@@ -426,19 +430,24 @@ export class ConversationPane {
     if (input === "p") void this.loadEarlier();
     else if (input === "c") {
       this.contextView = !this.contextView;
-      this.conversationTarget = null;
+      this.conversationKey = null;
       this.reconnect();
     } else if (
       this.role === "reviewer" &&
       (matchesKey(input, "up") || matchesKey(input, "down"))
     ) {
-      this.reviewIndex = Math.max(
+      const choices = this.reviewChoices();
+      const index = choices.findIndex(
+        (choice) => choice.target === this.target,
+      );
+      const next = Math.max(
         0,
         Math.min(
-          this.reviewChoices().length - 1,
-          this.reviewIndex + (matchesKey(input, "down") ? 1 : -1),
+          choices.length - 1,
+          index + (matchesKey(input, "down") ? 1 : -1),
         ),
       );
+      this.reviewTarget = choices[next]?.target ?? null;
       this.reconnect();
     } else if (matchesKey(input, "pageUp") || matchesKey(input, "pageDown"))
       this.scrollBy(
@@ -463,8 +472,8 @@ export class ConversationPane {
       return "Worker " + this.workerId + " · read only";
     if (this.role === "reviewer")
       return (
-        (this.reviewChoices()[this.reviewIndex]?.label ?? "Reviewer") +
-        " · read only"
+        (this.reviewChoices().find((choice) => choice.target === this.target)
+          ?.label ?? "Reviewer") + " · read only"
       );
     return "";
   }

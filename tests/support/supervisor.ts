@@ -162,7 +162,7 @@ export async function supervisorFixture(options: SupervisorOptions = {}) {
       candidate?: { commit: string },
     ): Promise<void>;
     cancelWorker(worker: Worker): Promise<void>;
-    alive(runtime: Runtime): Promise<boolean>;
+    hasRoleTask(runtime: Runtime): boolean;
     dispatch(id: string, method: string, args: unknown): Promise<unknown>;
     schedule(): Promise<void>;
   };

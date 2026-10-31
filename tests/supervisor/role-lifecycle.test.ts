@@ -141,9 +141,9 @@ it("supports injected role runners with independent nonces and cancels all toget
   expect(researcher).toMatchObject({ pid: process.pid });
   expect(child).toMatchObject({ pid: process.pid });
   expect(
-    await f.internal.alive({ ...researcher, nonce: "retired-session" }),
+    f.internal.hasRoleTask({ ...researcher, nonce: "retired-session" }),
   ).toBe(false);
-  expect(await f.internal.alive(researcher)).toBe(true);
+  expect(f.internal.hasRoleTask(researcher)).toBe(true);
   f.supervisor.stop();
   expect(started.every((o) => o.signal!.aborted)).toBe(true);
   await Promise.all(settled);
@@ -221,7 +221,7 @@ it("does not let a failed role cancel a different running role", async () => {
     const runtime = f.store.metadata<Runtime>(
       "runtime:" + f.s.research_id + ":" + f.w.worker_id,
     )!;
-    expect(await f.internal.alive(runtime)).toBe(false);
+    expect(f.internal.hasRoleTask(runtime)).toBe(false);
   });
 });
 

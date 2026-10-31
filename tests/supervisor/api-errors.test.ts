@@ -76,7 +76,7 @@ it("API errors retain the Reviewer, pending review call and Worker slot until gl
     "runtime:" + f.s.research_id + ":review:review-1",
   )!;
   expect(runtime.done).not.toBe(true);
-  expect(await f.internal.alive(runtime)).toBe(true);
+  expect(f.internal.hasRoleTask(runtime)).toBe(true);
   const failedVersion = f.supervisor.service.research().state_version;
   await f.internal.dispatch("review-api-error-again", "api_error", {
     actor,
@@ -140,7 +140,7 @@ it("a waiting Reviewer is interrupted and its request is completed when its Work
     const runtime = f.store.metadata<Runtime>(
       "runtime:" + f.s.research_id + ":review:review-cancel",
     )!;
-    expect(await f.internal.alive(runtime)).toBe(false);
+    expect(f.internal.hasRoleTask(runtime)).toBe(false);
   });
   await f.internal.cancelWorker(f.store.worker(f.s.research_id, f.w.worker_id));
   expect(f.store.reviews(f.s.research_id)[0]).toMatchObject({
@@ -175,7 +175,7 @@ it("Researcher API errors pause immediately without closing any role and resume 
     "runtime:" + f.s.research_id + ":researcher",
   )!;
   expect(runtime.done).not.toBe(true);
-  expect(await f.internal.alive(runtime)).toBe(true);
+  expect(f.internal.hasRoleTask(runtime)).toBe(true);
   await f.internal.schedule();
   expect(f.started).toHaveLength(1);
   f.supervisor.service.resume("resume");

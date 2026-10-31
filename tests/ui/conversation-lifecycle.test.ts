@@ -2,7 +2,11 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../src/client.js";
-import type { Review, Worker } from "../../src/protocol/index.js";
+import type {
+  Review,
+  SessionLogPage,
+  Worker,
+} from "../../src/protocol/index.js";
 import { ConversationPane } from "../../src/ui/conversation-pane.js";
 import type { LiveConversationPage } from "../../src/ui/remote-session.js";
 import { panelFixture } from "../support/panel.js";
@@ -201,7 +205,7 @@ describe("persisted conversation ownership", () => {
   });
 
   it.each(["completed", "failed", "interrupted"] as const)(
-    "keeps the latest Reviewer target live but does not poll a fixed %s review",
+    "does not poll either the latest or fixed %s review",
     async (status) => {
       const { pane, data } = paneFixture();
       data.reviews = [
@@ -216,16 +220,19 @@ describe("persisted conversation ownership", () => {
       try {
         await pane.sync(data);
         pane.open("reviewer", "worker");
+        await pane.sync(data);
         await vi.advanceTimersByTimeAsync(250);
-        expect(client.get).toHaveBeenCalledWith(
+        expect(client.get).not.toHaveBeenCalled();
+        expect(client.sessionLog).toHaveBeenLastCalledWith(
           expect.anything(),
-          "/api/session-live?target=reviewer%3Aworker",
+          "reviewer:worker",
+          data.as_of_seq,
+          "history",
         );
-        const dynamicPolls = vi.mocked(client.get).mock.calls.length;
         pane.handleKey("\x1b[B");
         await pane.sync(data);
         await vi.advanceTimersByTimeAsync(1000);
-        expect(client.get).toHaveBeenCalledTimes(dynamicPolls);
+        expect(client.get).not.toHaveBeenCalled();
         expect(client.sessionLog).toHaveBeenLastCalledWith(
           expect.anything(),
           "review:review-one",
@@ -237,4 +244,141 @@ describe("persisted conversation ownership", () => {
       }
     },
   );
+
+  it.each([false, true])(
+    "follows a new review only when Latest is selected (fixed older round: %s)",
+    async (fixed) => {
+      const { pane, data } = paneFixture();
+      const earlier = {
+        worker_id: "worker",
+        review_id: "review-one",
+        reviewer_id: "reviewer-one",
+        status: "completed",
+        decision: "approved",
+      } as Review;
+      const before = { ...data, reviews: [earlier] };
+      try {
+        await pane.sync(before);
+        pane.open("reviewer", "worker");
+        if (fixed) pane.handleKey("\x1b[B");
+        await pane.sync(before);
+        expect(pane.target).toBe(
+          fixed ? "review:review-one" : "reviewer:worker",
+        );
+        expect(client.get).not.toHaveBeenCalled();
+
+        const current = {
+          ...earlier,
+          review_id: "review-two",
+          reviewer_id: "reviewer-two",
+          status: "running",
+          decision: null,
+        } as Review;
+        await pane.sync({ ...before, reviews: [earlier, current] });
+        await vi.advanceTimersByTimeAsync(500);
+        if (fixed) {
+          expect(pane.target).toBe("review:review-one");
+          expect(pane.label()).toContain("reviewer-one");
+          expect(client.get).not.toHaveBeenCalled();
+        } else {
+          expect(pane.target).toBe("reviewer:worker");
+          expect(client.get).toHaveBeenCalledWith(
+            expect.anything(),
+            "/api/session-live?target=reviewer%3Aworker",
+          );
+        }
+
+        await pane.sync({
+          ...before,
+          reviews: [earlier, { ...current, status: "completed" }],
+        });
+        const polls = vi.mocked(client.get).mock.calls.length;
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(client.get).toHaveBeenCalledTimes(polls);
+      } finally {
+        pane.dispose();
+      }
+    },
+  );
+
+  it("clears an earlier Latest conversation when a new review has no session yet, even while scrolled up", async () => {
+    const { pane, data } = paneFixture();
+    const earlier = {
+      worker_id: "worker",
+      review_id: "review-one",
+      reviewer_id: "reviewer-one",
+      status: "completed",
+      decision: "approved",
+    } as Review;
+    const before = { ...data, reviews: [earlier] };
+    const empty: SessionLogPage = {
+      model: null,
+      display: null,
+      entries: [],
+      total: 0,
+      next_before: null,
+      path: null,
+      system_prompt: null,
+    };
+    vi.mocked(client.sessionLog).mockResolvedValue({
+      ...empty,
+      entries: [
+        {
+          type: "message",
+          id: "old-review-message",
+          message: fauxAssistantMessage("Only the previous review knows this"),
+        },
+      ],
+      total: 1,
+    });
+    let release: ((page: SessionLogPage) => void) | undefined;
+    let updating: Promise<void> | undefined;
+    try {
+      await pane.sync(before);
+      pane.open("reviewer", "worker");
+      await pane.sync(before);
+      expect(pane.render(120, 20).join("\n")).toContain(
+        "Only the previous review knows this",
+      );
+      pane.transcript.scroll.scrollTo(0, { disableFollow: true });
+      vi.mocked(client.sessionLog).mockReturnValueOnce(
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+      );
+      updating = pane.sync({
+        ...before,
+        as_of_seq: before.as_of_seq + 1,
+        reviews: [
+          earlier,
+          {
+            ...earlier,
+            review_id: "review-two",
+            reviewer_id: "reviewer-two",
+            status: "api_error",
+            decision: null,
+            session: null,
+          },
+        ],
+      });
+      expect(pane.render(120, 20).join("\n")).not.toContain(
+        "Only the previous review knows this",
+      );
+      expect(client.sessionLog).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "reviewer:worker",
+        before.as_of_seq + 1,
+        "history",
+      );
+      release!(empty);
+      await updating;
+      expect(pane.render(120, 20).join("\n")).toContain(
+        "No conversation recorded at this point.",
+      );
+    } finally {
+      release?.(empty);
+      await updating;
+      pane.dispose();
+    }
+  });
 });

@@ -301,8 +301,8 @@ export class Supervisor {
       fail("Runner capability or launch nonce is stale", "forbidden");
     return match;
   }
-  /** A persisted nonce is live only while this manager owns its role task. */
-  private async alive(runtime: Runtime): Promise<boolean> {
+  /** Check current task ownership by launch nonce. */
+  private hasRoleTask(runtime: Runtime): boolean {
     return this.roles.has(runtime.nonce);
   }
   private async launch(
@@ -319,10 +319,9 @@ export class Supervisor {
           ? workerId!
           : "review:" + requestId;
     const previous = this.runtime(target);
-    if (previous && (await this.alive(previous))) {
+    if (previous && this.hasRoleTask(previous)) {
       return;
     }
-    this.requireOpen();
     if (previous?.cleanup && previous.cleanup.status !== "confirmed")
       fail(
         "Previous Agent cleanup is not confirmed. Inspect its process cleanup error before restarting.",
@@ -1392,13 +1391,9 @@ export class Supervisor {
   }
   private async schedule() {
     if (this.closing) return;
-    let researcher = this.runtime("researcher");
-    const observedLive =
-      researcher && !researcher.done && (await this.alive(researcher));
-    // The probe yields to RPCs: a failure, refresh or final session may have committed.
+    const researcher = this.runtime("researcher");
     const research = this.service.research();
-    researcher = this.runtime("researcher");
-    const live = observedLive && researcher && !researcher.done;
+    const live = researcher && !researcher.done && this.hasRoleTask(researcher);
     const researcherFinishing = researcher && this.roleFinishing(researcher);
     const cleanupBlocked =
       researcher?.cleanup && researcher.cleanup.status !== "confirmed";

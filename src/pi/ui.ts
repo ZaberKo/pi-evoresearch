@@ -59,11 +59,9 @@ export async function submitResearchInput(
   handle: ResearchSession,
   text: string,
   mode: "queue" | "steer",
-  accepted?: () => void,
 ): Promise<void> {
   const input = text.trimStart();
   if (/^\/compact(?:\s|$)/.test(input)) {
-    accepted?.();
     await handle.compactWhenIdle(
       input.slice("/compact".length).trim() || undefined,
     );
@@ -73,9 +71,6 @@ export async function submitResearchInput(
   await inputs.run(state, () =>
     handle.promptWhenReady(input, {
       streamingBehavior: mode === "steer" ? "steer" : "followUp",
-      preflightResult: (success) => {
-        if (success && !state.error) accepted?.();
-      },
     }),
   );
   if (state.error) throw state.error;

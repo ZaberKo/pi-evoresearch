@@ -187,17 +187,12 @@ export class Queries {
     const sourceArg = historical
       ? JSON.stringify(historical.workers)
       : this.researchId;
-    const args: (string | number | null)[] = [sourceArg],
-      where: string[] = [
-        "status='completed'",
-        "evoresearch_result_matches(json_extract(data,'$.result'))=1",
-      ];
     const from =
-      " FROM workers" + (where.length ? " WHERE " + where.join(" AND ") : "");
+      " FROM workers WHERE status='completed' AND evoresearch_result_matches(json_extract(data,'$.result'))=1";
     const total = (
       this.store.db
         .prepare(cte + " SELECT COUNT(*) AS n" + from)
-        .get(...args) as { n: number }
+        .get(sourceArg) as { n: number }
     ).n;
     const value =
       sort.field === "primary"
@@ -216,17 +211,9 @@ export class Queries {
       " ORDER BY sort_value IS NULL,sort_value " +
       (sort.direction === "asc" ? "ASC" : "DESC") +
       ",id ASC LIMIT ? OFFSET ?";
-    // SELECT placeholders occur after CTE placeholders and before WHERE placeholders.
-    const cteArgCount = 1;
     const rows = this.store.db
       .prepare(sql)
-      .all(
-        ...args.slice(0, cteArgCount),
-        ...sortArgs,
-        ...args.slice(cteArgCount),
-        limit,
-        pos.offset,
-      );
+      .all(sourceArg, ...sortArgs, limit, pos.offset);
     const workers = rows.map(
       (row) => JSON.parse((row as { data: string }).data) as Worker,
     );

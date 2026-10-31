@@ -95,7 +95,7 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 网页 API 与 TUI 分别验证角色输入、停止后的只读状态、历史记录边界、分页、用量和错误提示。回归还覆盖同批工具的状态限制、虚拟模型摘要与子会话路由、TUI 旧分页失效、未归档日志的历史隔离，以及代理断连后的自动恢复。浏览器回归覆盖历史错误恢复、回退到尚无结果时的详情页签，以及命令已接受但刷新失败时清空草稿。TUI 还覆盖短窗口、草稿、按键优先级、异步提交与刷新、嵌套弹窗、regular 模式不开启鼠标报告，以及 fullscreen 的点击与滚轮分发。PTY 测试使用 TypeScript 和 `node-pty` 启动项目依赖中的 Pi CLI；可通过 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI，不要求全局安装 Pi。安装时编译 `node-pty` 仍可能需要 Python 和 C/C++ 工具，测试脚本自身不调用 Python。
 
-[conversation-lifecycle](../../tests/ui/conversation-lifecycle.test.ts) 验证 TUI 的快照或实时会话请求失败时清空 TPS 和压缩状态，同时保留对话、模型及上下文；重连从新快照开始。已结束 Worker 和固定历史审查不再轮询实时会话，动态 Latest Reviewer 仍可等待下一轮。
+[conversation-lifecycle](../../tests/ui/conversation-lifecycle.test.ts) 验证 TUI 的快照或实时会话请求失败时清空 TPS 和压缩状态，同时保留对话、模型及上下文；重连从新快照开始。已结束 Worker 和审查不轮询实时会话；新审查出现时 Latest Reviewer 自动连接且不沿用上一轮正文，固定历史选择保持原轮次。
 
 [浏览器状态隔离测试](../../tests/browser/state-isolation.spec.ts) 用受控请求顺序验证：旧历史请求失败不阻塞新游标；返回 Live 刷新期间控制禁用；全局回放和原生 session 更换能解除旧分页；回退时隐藏较晚对话和 system prompt；新候选计数不混入历史；同批重复提交只发送一次；Reviewer 新轮次尚无会话时不显示上一轮正文；旧快照响应不能覆盖 stop 通知。测试还检查实际连接标签与历史隔离、历史状态停用实时动画、图表选择在回放前后保留，以及向前加载同一产物时保留已验证内容。unknown run 日志允许尽力读取且不再轮询（包括研究重新运行后遗留的 unknown），早期历史不读取后来的日志。浏览器状态的范围与保留规则见 [UI 文档](UI.md#dashboard-浏览器状态边界)。
 

@@ -2,7 +2,10 @@ import { GitBranchPlus, MessagesSquare } from "lucide-react";
 import { useState } from "react";
 import type { Snapshot, Worker } from "@evo/protocol";
 import { workerDescription } from "@evo/domain/worker";
-import { isResearchStopped } from "@evo/domain/research";
+import {
+  canAcceptResearcherInput,
+  isResearchStopped,
+} from "@evo/domain/research";
 import { Button, EmptyState, Notice, StatusBadge } from "@/components/ui";
 import { MarkdownDocument } from "@/components/MarkdownDocument";
 import { workerState } from "@/lib/status";
@@ -109,7 +112,7 @@ export function WorkerDetail({
             variant="primary"
             block
             icon={GitBranchPlus}
-            disabled={readonly}
+            disabled={readonly || !canAcceptResearcherInput(snapshot.research)}
             onClick={onContinue}
           >
             Suggest continuing from here

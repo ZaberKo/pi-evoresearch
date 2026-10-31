@@ -16,7 +16,7 @@ function handleFixture() {
     session: {
       extensionRunner: runner,
       promptTemplates: [{ name: "plan", description: "Plan" }],
-      prompt: vi.fn(async (_text, options) => options.preflightResult(true)),
+      prompt: vi.fn(async (_text, _options) => {}),
       bindExtensions: vi.fn(),
       abort: vi.fn(),
     },
@@ -45,12 +45,10 @@ function handleFixture() {
 }
 
 describe("live research session input", () => {
-  it("uses native prompt and allows queued input before the model finishes", async () => {
+  it("uses native prompt and waits for its completion", async () => {
     const { handle, actual } = handleFixture();
     let finish!: () => void;
-    const accepted = vi.fn();
-    actual.session.prompt.mockImplementation(async (_text, options) => {
-      options.preflightResult(true);
+    actual.session.prompt.mockImplementation(async () => {
       await new Promise<void>((resolve) => {
         finish = resolve;
       });
@@ -59,15 +57,20 @@ describe("live research session input", () => {
       handle,
       "@src/code.ts investigate",
       "steer",
-      accepted,
     );
-    await vi.waitFor(() => expect(accepted).toHaveBeenCalledOnce());
+    let completed = false;
+    void operation.then(() => {
+      completed = true;
+    });
     expect(actual.session.prompt).toHaveBeenCalledWith(
       "@src/code.ts investigate",
       expect.objectContaining({ streamingBehavior: "steer" }),
     );
+    await Promise.resolve();
+    expect(completed).toBe(false);
     finish();
     await operation;
+    expect(completed).toBe(true);
   });
   it("passes installed commands, skills and templates through the session", async () => {
     const { handle, actual } = handleFixture();
@@ -101,14 +104,12 @@ describe("live research session input", () => {
       expect(actual.session.prompt).not.toHaveBeenCalled();
     },
   );
-  it("propagates input failures without claiming the input was accepted", async () => {
+  it("propagates native input failures", async () => {
     const { handle, actual } = handleFixture();
     actual.session.prompt.mockRejectedValue(new Error("Model missing"));
-    const accepted = vi.fn();
-    await expect(
-      submitResearchInput(handle, "hello", "queue", accepted),
-    ).rejects.toThrow("Model missing");
-    expect(accepted).not.toHaveBeenCalled();
+    await expect(submitResearchInput(handle, "hello", "queue")).rejects.toThrow(
+      "Model missing",
+    );
     expect(actual.session.prompt).toHaveBeenCalledOnce();
   });
 });

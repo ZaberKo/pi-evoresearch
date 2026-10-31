@@ -406,9 +406,7 @@ it("drains a queued final session after its role and command guard have exited",
   const runtime = f.store.metadata<
     import("../../src/supervisor/main.js").Runtime
   >("runtime:" + f.s.research_id + ":researcher")!;
-  await vi.waitFor(async () =>
-    expect(await f.internal.alive(runtime)).toBe(false),
-  );
+  await vi.waitFor(() => expect(f.internal.hasRoleTask(runtime)).toBe(false));
   releaseSchedule.resolve();
   await running;
   expect(f.store.response("final-session-before-exit")).toMatchObject({
@@ -556,9 +554,7 @@ it("pauses after an unexpected Researcher exit without stopping its Supervisor",
   const runtime = f.store.metadata<
     import("../../src/supervisor/main.js").Runtime
   >("runtime:" + f.s.research_id + ":researcher")!;
-  await vi.waitFor(async () =>
-    expect(await f.internal.alive(runtime)).toBe(false),
-  );
+  await vi.waitFor(() => expect(f.internal.hasRoleTask(runtime)).toBe(false));
   await f.internal.schedule();
   expect(f.store.getResearch(f.s.research_id)).toMatchObject({
     status: "paused",
@@ -985,36 +981,6 @@ it("blocks new research operations immediately once shutdown starts", async () =
     await expect(f.internal.dispatch(method, method, {})).rejects.toThrow(
       "shutting down",
     );
-});
-
-it("rejects a role launch when shutdown starts during its previous-owner probe", async () => {
-  const f = await supervisorFixture({ runRole: async () => {} });
-  await f.internal.launch("researcher");
-  const key = "runtime:" + f.s.research_id + ":researcher";
-  const previous =
-    f.store.metadata<import("../../src/supervisor/main.js").Runtime>(key)!;
-  await vi.waitFor(async () =>
-    expect(await f.internal.alive(previous)).toBe(false),
-  );
-  const entered = deferred<void>();
-  const release = deferred<void>();
-  vi.spyOn(f.internal, "alive").mockImplementationOnce(async () => {
-    entered.resolve();
-    await release.promise;
-    return false;
-  });
-  f.onCleanup(() => release.resolve());
-  const issueToken = vi.spyOn(f.store, "issueToken");
-  const launching = f.internal.launch("researcher");
-  await entered.promise;
-  f.supervisor.stop(0);
-  release.resolve();
-  await expect(launching).rejects.toThrow("shutting down");
-  expect(issueToken).not.toHaveBeenCalled();
-  expect(
-    f.store.metadata<import("../../src/supervisor/main.js").Runtime>(key)
-      ?.nonce,
-  ).toBe(previous.nonce);
 });
 
 it("preserves read-only recovery but blocks repository handover without a command guard receipt", async () => {

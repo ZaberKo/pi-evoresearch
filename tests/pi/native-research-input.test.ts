@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -89,9 +89,8 @@ it("native Pi runs input hooks once before rejecting unhandled slash commands, w
     compactWhenIdle: session.compact.bind(session),
   } as unknown as ResearchSession;
   try {
-    const accepted = vi.fn();
-    await submitResearchInput(handle, "/handled", "queue", accepted);
-    expect(accepted).toHaveBeenCalledOnce();
+    await submitResearchInput(handle, "/handled", "queue");
+    expect(hooked.filter((text) => text === "/handled")).toHaveLength(1);
     expect(fake.state.callCount).toBe(0);
     await submitResearchInput(handle, "/registered", "queue");
     expect(registered).toBe(1);
@@ -101,14 +100,12 @@ it("native Pi runs input hooks once before rejecting unhandled slash commands, w
     expect(hooked).not.toContain("TRANSFORMED REQUEST");
     expect(received[0]).toContain("TRANSFORMED REQUEST");
     expect(received[0]).not.toContain("/rewrite");
-    const rejected = vi.fn();
     await expect(
-      submitResearchInput(handle, "/model", "queue", rejected),
+      submitResearchInput(handle, "/model", "queue"),
     ).rejects.toThrow("Unsupported command");
     await expect(
       submitResearchInput(handle, "/unknown", "queue"),
     ).rejects.toThrow("Unsupported command");
-    expect(rejected).not.toHaveBeenCalled();
     expect(fake.state.callCount).toBe(1);
     // Guard is scoped to panel submissions, not other native session callers.
     await session.prompt("/ordinary-text");

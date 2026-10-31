@@ -27,7 +27,6 @@ export class ResearcherInput implements Focusable {
   notice = "";
   error = "";
   private sending = false;
-  private submission = 0;
   private disposed = false;
   private hasFocus = false;
 
@@ -239,7 +238,6 @@ export class ResearcherInput implements Focusable {
     this.deps.beforeSend();
     this.error = "";
     this.sending = true;
-    const submission = ++this.submission;
     this.editor.disableSubmit = true;
     // Pi clears the editor before onSubmit; retain history even if delivery fails.
     this.editor.addToHistory(text);
@@ -251,10 +249,8 @@ export class ResearcherInput implements Focusable {
       if (!this.disposed && !this.unavailable && !this.editor.getText())
         this.editor.setText(text);
     } finally {
-      if (submission === this.submission) {
-        this.sending = false;
-        this.editor.disableSubmit = false;
-      }
+      this.sending = false;
+      this.editor.disableSubmit = false;
       this.deps.repaint();
     }
   }

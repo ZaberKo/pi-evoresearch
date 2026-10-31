@@ -116,7 +116,7 @@ it.each(["running", "paused"] as const)(
       const runtime = f.store.metadata<Runtime>(
         "runtime:" + f.s.research_id + ":researcher",
       )!;
-      expect(await f.internal.alive(runtime)).toBe(false);
+      expect(f.internal.hasRoleTask(runtime)).toBe(false);
     });
     await f.internal.schedule();
     await vi.waitFor(() => expect(started).toHaveLength(3));
@@ -275,9 +275,9 @@ it.each(["queued", "executing"] as const)(
     await f.internal.schedule();
     expect(started).toHaveLength(1);
     drain.resolve();
-    await vi.waitFor(async () =>
+    await vi.waitFor(() =>
       expect(
-        await f.internal.alive(
+        f.internal.hasRoleTask(
           f.store.metadata<Runtime>(
             "runtime:" + f.s.research_id + ":researcher",
           )!,
@@ -374,9 +374,9 @@ it("rejects a refresh whose handoff finishes writing after the Researcher has fa
     f.store.metadata(researcherContextKey(f.s.research_id)),
   ).toBeUndefined();
   drain.resolve();
-  await vi.waitFor(async () =>
+  await vi.waitFor(() =>
     expect(
-      await f.internal.alive(
+      f.internal.hasRoleTask(
         f.store.metadata<Runtime>(
           "runtime:" + f.s.research_id + ":researcher",
         )!,
