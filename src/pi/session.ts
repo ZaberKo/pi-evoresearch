@@ -118,6 +118,10 @@ export interface ResearchSession extends CreateAgentSessionResult {
   sessionRef(): SessionRef;
   sendCustomMessage: AgentSession["sendCustomMessage"];
   compactWhenIdle: AgentSession["compact"];
+  refreshWhenIdle(): Promise<void>;
+  sendNotificationBatch(
+    messages: Parameters<AgentSession["sendCustomMessage"]>[0][],
+  ): Promise<void>;
   promptWhenReady: AgentSession["prompt"];
   abort(): Promise<void>;
   runInScope<T>(callback: () => T): T;
@@ -367,6 +371,25 @@ export async function createResearchSession(
         abort: () => input.abort(),
         runInScope: inScope,
         compactWhenIdle: input.compactWhenIdle,
+        sendNotificationBatch: input.sendNotificationBatch,
+        refreshWhenIdle: () =>
+          input.changeContextWhenIdle(async (signal) => {
+            if (options.role !== "researcher")
+              throw new Error(
+                "Only the Researcher can refresh its research context.",
+              );
+            const source = reference(manager);
+            const summary = await prepareSummary(signal);
+            await initializeRefreshedContext({
+              manager,
+              source,
+              cwd: options.cwd,
+              summarize: summary.summarize,
+              facts: options.factsPrompt,
+              signal,
+            });
+            result.session.refreshContext();
+          }),
         dispose() {
           return inScope(() => {
             if (disposeWork) return disposeWork;

@@ -1249,6 +1249,11 @@ export class Supervisor {
       case "refresh":
         this.authorized(actor, "researcher");
         return this.service.refresh(a.handoff as string, requestId, actor);
+      case "refresh_completed":
+        this.authorized(actor, "researcher");
+        if (typeof a.refresh_request_id !== "string")
+          fail("Missing refresh request ID");
+        return this.service.completeRefresh(a.refresh_request_id);
       case "acknowledge":
         this.authorized(actor, "researcher");
         return this.service.acknowledge(a.message_ids, actor, requestId);
@@ -1400,11 +1405,7 @@ export class Supervisor {
       this.store.mutate(this.researchId, "researcher_refreshed", (m) => {
         const key = researcherContextKey(this.researchId);
         const context = this.store.metadata<ResearcherContext>(key);
-        if (context?.kind === "refresh" || context?.kind === "retry") {
-          if (context.kind === "refresh" && !m.research.researcher_session)
-            throw new Error(
-              "Refresh requires the final Researcher session reference.",
-            );
+        if (context?.kind === "retry") {
           this.store.setMetadata(key, {
             ...context,
             // A failed role can still append final tool/cancellation records
@@ -1412,8 +1413,7 @@ export class Supervisor {
             source: m.research.researcher_session ?? context.source,
           });
         }
-        // Refresh continues the native history; failed-role retries start anew.
-        if (context?.kind !== "refresh") m.research.researcher_session = null;
+        m.research.researcher_session = null;
         m.research.researcher_status = "starting";
         return {};
       });

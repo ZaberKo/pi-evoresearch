@@ -85,12 +85,21 @@ export function createBackgroundExtension(
     pending: () => jobs?.pending() ?? [],
     seen,
     render: async (id) => renderJob(await jobs!.get(id)),
-    message: (ids, texts) => ({
-      customType: CUSTOM_TYPE,
-      content: `Background tasks finished (${ids.length}). Review each task status below and inspect its log as needed.\n\n${texts.join("\n\n---\n\n")}`,
-      display: true,
-      details: { background_receipts: ids },
-    }),
+    messages: (ids, texts) => [
+      {
+        customType: CUSTOM_TYPE,
+        content: `Background tasks finished (${ids.length}). Review each task status below and inspect its log as needed.\n\n${texts.join("\n\n---\n\n")}`,
+        display: true,
+        details: { background_receipts: ids },
+      },
+    ],
+    send: async (messages) => {
+      for (const [index, message] of messages.entries())
+        piApi!.sendMessage(message, {
+          triggerTurn: index === messages.length - 1,
+          deliverAs: "followUp",
+        });
+    },
     isClosing: closing,
     hasQueuedMessages: () =>
       options.hasQueuedMessages?.() ?? context?.hasPendingMessages() ?? false,
@@ -123,10 +132,6 @@ export function createBackgroundExtension(
         .wakeWhenIdle({
           get isIdle() {
             return context === ctx && ctx.isIdle() && !ctx.signal?.aborted;
-          },
-          sendCustomMessage: (message, settings) => {
-            piApi!.sendMessage(message, settings);
-            return Promise.resolve();
           },
         })
         .catch(onError)

@@ -1,4 +1,7 @@
-import type { SessionManager } from "@earendil-works/pi-coding-agent";
+import type {
+  AgentSession,
+  SessionManager,
+} from "@earendil-works/pi-coding-agent";
 import { CompletionInbox } from "../pi/completion-inbox.js";
 import type { InboxMessage } from "../protocol/index.js";
 
@@ -56,12 +59,15 @@ export function isWorkerNotification(message: InboxMessage): boolean {
   );
 }
 
-/** Research-specific selection and rendering; delivery is shared with shell jobs. */
-export class WorkerInbox extends CompletionInbox {
+/** Framework notifications form one model input batch, independently of Pi's queue mode. */
+export class NotificationInbox extends CompletionInbox {
   constructor(options: {
     pending: () => InboxMessage[];
     seen: () => ReadonlySet<string>;
     render: (message: InboxMessage) => Promise<string>;
+    send: (
+      messages: Parameters<AgentSession["sendCustomMessage"]>[0][],
+    ) => Promise<void>;
     isClosing: () => boolean;
     hasQueuedMessages: () => boolean;
     onError: (error: unknown) => void;
@@ -71,19 +77,51 @@ export class WorkerInbox extends CompletionInbox {
       pending: () =>
         options
           .pending()
-          .filter(isWorkerNotification)
+          .filter((message) => message.kind !== "user")
           .map((m) => m.message_id),
       render: async (id) => {
         const message = options.pending().find((m) => m.message_id === id);
-        if (!message) throw new Error("Worker notification disappeared: " + id);
+        if (!message) throw new Error("Notification disappeared: " + id);
         return options.render(message);
       },
-      message: (ids, reports) => ({
-        customType: "evoresearch-inbox",
-        content: `Worker updates (${ids.length}). Consider these outcomes together.\n\n${reports.join("\n\n---\n\n")}`,
-        display: true,
-        details: { kind: "worker_updates", message_ids: ids },
-      }),
+      messages: (ids, texts) => {
+        const records = new Map(
+          options.pending().map((m) => [m.message_id, m]),
+        );
+        const batch = ids.map((id, index) => ({
+          message: records.get(id)!,
+          text: texts[index]!,
+        }));
+        const workers = batch.filter(({ message }) =>
+          isWorkerNotification(message),
+        );
+        const others = batch.filter(
+          ({ message }) => !isWorkerNotification(message),
+        );
+        return [
+          ...(workers.length
+            ? [
+                {
+                  customType: "evoresearch-inbox",
+                  content: `Worker updates (${workers.length}). Consider these outcomes together.\n\n${workers.map(({ text }) => text).join("\n\n---\n\n")}`,
+                  display: true,
+                  details: {
+                    kind: "worker_updates",
+                    message_ids: workers.map(
+                      ({ message }) => message.message_id,
+                    ),
+                  },
+                },
+              ]
+            : []),
+          ...others.map(({ message, text }) => ({
+            customType: "evoresearch-inbox",
+            content: text,
+            display: true,
+            details: { kind: message.kind, message_ids: [message.message_id] },
+          })),
+        ];
+      },
     });
   }
 }

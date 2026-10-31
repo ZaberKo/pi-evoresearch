@@ -66,7 +66,7 @@ sequenceDiagram
 | `background_bash`                    | 短等待到期或任务已结束                   | 返回任务标识后继续执行，完成结果通过通知交付；正式实验包含数据库收尾            |
 | `background_bash({evaluation:true})` | 返回当前状态；最终完成包含实验校验和记录 | 未完成时后台继续，完成通知唤醒 Worker；也可设置 wait:null 等待最终结果          |
 | `complete_worker`                    | 结果已登记，报告已写入并提交             | 等待校验和提交；当前工具批次结束后停止模型生成，由 runner 保存会话、关闭 Worker |
-| `refresh_researcher`                 | handoff 文件已写入、刷新请求已接受       | 不等 Worker；旧 Researcher 在当前工具批次结束后收尾                             |
+| `refresh_researcher`                 | handoff 文件已写入、刷新请求已接受       | 不等 Worker；原 Researcher 在当前工具批次结束后压缩上下文并继续                             |
 
 一轮 Researcher 回复可以包含多次 `launch_worker` 调用；每个接受成功的 proposal 对应独立 Worker。实际同时运行多少个 Worker、模型请求和实验，分别受不同限制控制，不保证这些工具调用本身以某种 SDK 执行顺序并行。
 
@@ -93,15 +93,15 @@ ProcessGuard 处理进程及其命令后代的终止；`supervisor/processes.ts`
 
 完成不是“工具返回一个成功 JSON”就结束。程序先登记结果，再保存 Worker 最终会话，最后在同一次状态变更中将 Worker 标为 completed 并写入 `kind=result` 的 inbox 消息。只有这时它才可作为父代。
 
-Researcher 忙碌时，完成报告保留在 SQLite inbox。当前工作、已有消息队列和自动恢复处理完后，Pi 的 `agent_before_settle` 统一领取当时所有尚未交付的完成结果，合并为一条消息并继续研究。若报告在 Researcher 已经空闲后才到达，runner 轮询通过原生消息接口唤醒它。两处共用批次读取与消息构造逻辑，不再提前排入占位通知。每项包含 Worker 身份、路径、result，以及从其最终提交读取的报告全文。批次确定后新完成的 Worker 留给下一批。
+Researcher 忙碌时，完成报告保留在 SQLite inbox。当前工作、已有消息队列和自动恢复处理完后，Pi 的 `agent_before_settle` 领取当时全部未交付的系统通知：Worker 更新合并在第一条，其他通知按原顺序各保留一条；整批进入上下文后再请求一次模型。若报告在 Researcher 已经空闲后才到达，runner 轮询通过原生消息接口唤醒它。两处共用批次读取与消息构造逻辑，不再提前排入占位通知。每项包含 Worker 身份、路径、result，以及从其最终提交读取的报告全文。批次确定后新完成的 Worker 留给下一批。
 
-消息写入原生会话并持久化后才确认 inbox。刷新期间尚未交付的消息留给新 Researcher。框架不把整个 Researcher 的 `followUpMode` 改为 `all`，人工 queue/steer 和其他插件继续使用各自的正常机制。完整的消息构成见[上下文的通知章节](CONTEXT.md#通知如何进入上下文)。
+消息写入原生会话并持久化后才确认 inbox。refresh 在原进程、原 Agent 中替换上下文；刷新期间未交付消息保留，完成后继续投递。框架不把整个 Researcher 的 `followUpMode` 改为 `all`，人工 queue/steer 和其他插件继续使用各自的正常机制。完整的消息构成见[上下文的通知章节](CONTEXT.md#通知如何进入上下文)。
 
-人工输入和普通通知的投递由 [ResearcherInbox](../../src/runner/researcher-inbox.ts) 管理，负责投递去重、保存后确认和输入错误反馈；Worker 完成报告仍由 WorkerInbox 在原生结束检查时批量交付。人工命令先保存并确认投递尝试，再通过 Pi 原生输入接口执行，避免角色重启后重复执行不确定的命令。
+[ResearcherInbox](../../src/runner/researcher-inbox.ts) 管理人工输入、消息确认和输入错误反馈；[NotificationInbox](../../src/runner/notification-inbox.ts) 统一构造系统通知批次，在本轮收尾或空闲时投递。人工命令先保存并确认投递尝试，再通过 Pi 原生输入接口执行，避免角色重启后重复执行不确定的命令。
 
 inbox 为空时不扫描会话。一次检查中已写入会话的消息共用一次持久化保存和一个确认请求，Supervisor 仍分别记录每条消息的确认事件；未写入会话的消息不提前确认。
 
-会话位置由 [SessionPublisher](../../src/runner/session-publisher.ts) 在消息结束、原生 entry 追加、压缩完成和 Agent 完全结束等事件后上报，150ms 的 runner 主循环只检查跨进程命令、inbox 和角色收尾条件。上报延后到事件回调结束，发送端捕获原生记录引用并刷盘，Supervisor 异步读取文件、校验身份与分支内容后再登记；发送端不重复解析整份 JSONL。会话上报串行提交；连续变化合并，保存期间的新变化在当前上报结束后继续处理，相同位置不重复上报。逐 token 的文本更新不触发历史保存。消息确认和角色完成前明确等待会话保存；失败或停止时取消普通上报，待原生会话收尾后使用独立超时保存最终对话。
+会话位置由 [SessionPublisher](../../src/runner/session-publisher.ts) 在消息结束、原生 entry 追加、压缩完成和 Agent 完全结束等事件后上报，150ms 的 runner 主循环只检查跨进程命令、inbox 和角色收尾条件。上报延后到事件回调结束，发送端捕获原生记录引用并刷盘，Supervisor 异步读取文件、校验身份与分支内容后再登记；发送端不重复解析整份 JSONL。会话上报串行提交；连续变化合并，保存期间的新变化在当前上报结束后继续处理，相同位置不重复上报。逐 token 的文本更新不触发历史保存。消息确认和角色完成前明确等待会话保存；失败或停止时取消普通上报，待原生会话收尾后使用独立于普通工作取消的信号保存最终对话。
 
 ## 程序校验与研究判断的边界
 

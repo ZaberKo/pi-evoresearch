@@ -35,8 +35,7 @@ export async function runChild(payload: unknown): Promise<void> {
   let unsubscribe: (() => void) | undefined;
   let sequence = 0;
   let partial:
-    | Extract<AgentSessionEvent, { type: "message_update" }>
-    | undefined;
+    Extract<AgentSessionEvent, { type: "message_update" }> | undefined;
   let partialTimer: ReturnType<typeof setTimeout> | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   const send = (message: RoleProcessEvent) => {
@@ -123,6 +122,11 @@ export async function runChild(payload: unknown): Promise<void> {
   try {
     await runRole({
       ...options,
+      onContextReset() {
+        flushPartial();
+        send({ type: "session_reset", sequence: ++sequence });
+        reportStatus();
+      },
       signal: controller.signal,
       shellGuard: guard,
       onReviewerContext(context) {

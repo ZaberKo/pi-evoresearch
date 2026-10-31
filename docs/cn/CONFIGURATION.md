@@ -118,7 +118,7 @@ LLMScheduler 覆盖三个角色、摘要请求和 pi-subagents 经受管理 Pi p
 
 新建研究时，数据库保存合并后的有效配置，以及各来源文件的路径、作用域和 hash；不保存 Dashboard 登录凭据、注释和排版。两种 Settings 的角色、LLM 设置和配置来源来自启动快照。TUI 的 Dashboard 一栏显示本次 attach 读取并合并后的配置；网页同时显示当前 server 的实际地址。
 
-所有角色使用同一份研究配置，包括之后启动的 Worker、Reviewer 和 refresh 后的新 Researcher。加载旧进度仍使用旧研究保存的配置。要应用修改后的角色或 LLM 配置，需要停止当前研究，再 start 并选择新建独立研究。`dashboard` 配置不受这条规则限制。
+所有角色使用同一份研究配置，包括之后启动的 Worker、Reviewer；Researcher refresh 保留原运行实例及其配置。加载旧进度仍使用旧研究保存的配置。要应用修改后的角色或 LLM 配置，需要停止当前研究，再 start 并选择新建独立研究。`dashboard` 配置不受这条规则限制。
 
 框架配置与任务 YAML 中的预算限制分开。`resume` 读取 `research.md`，限制有变化时更新任务限制，但不重新读取框架配置；`pause` 也不会重新加载配置。
 

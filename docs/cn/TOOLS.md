@@ -70,7 +70,7 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 { "handoff_path": "researcher_handoff.md" }
 ```
 
-路径相对于 Research 目录。调用前需结束本 Researcher 的辅助任务并完成结果交付，并结束或停止其后台 Shell 任务。旧 Researcher 在当前完整工具批次后停止，新 runner 续写同一个会话文件，总结全部旧保留上下文。Full History 保留完整记录，Context 不保留旧对话尾部；summary 包含研究讨论摘要，并附文件引用和 SQLite 的在途 Worker 简表。其中 handoff 只保留路径和读取说明，不注入正文。Worker 和 Reviewer 继续运行，未交付通知留在 inbox。详见 [refresh](CONTEXT.md#refresh保留历史上下文只保留-summary)。
+路径相对于 Research 目录。调用前需结束本 Researcher 的辅助任务并完成结果交付，并结束或停止其后台 Shell 任务。当前完整工具批次结束后，原 Researcher 在同一进程、同一 Agent、同一会话文件中总结全部旧保留上下文，并用 Pi 的公开压缩记录和上下文重载接口继续。Full History 保留完整记录，Context 不保留旧对话尾部；summary 包含研究讨论摘要，并附文件引用和 SQLite 的在途 Worker 简表。其中 handoff 只保留路径和读取说明，不注入正文。Worker 和 Reviewer 继续运行，未交付通知留在 inbox。详见 [refresh](CONTEXT.md#refresh保留历史上下文只保留-summary)。
 
 ## request_review
 

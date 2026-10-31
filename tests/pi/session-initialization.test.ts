@@ -77,7 +77,7 @@ it.each([
   },
 );
 
-it("refreshes the same native session repeatedly without retaining a dialogue tail or duplicating usage", async () => {
+it("refreshes the same Agent repeatedly without retaining a dialogue tail or duplicating usage", async () => {
   const { options, source, summaryCall, fake } = await attempt(
     "researcher",
     false,
@@ -88,13 +88,16 @@ it("refreshes the same native session repeatedly without retaining a dialogue ta
     options.cwd,
   ).manager.getEntries();
   let ref = source;
-  for (let round = 1; round <= 2; round++) {
-    const handle = await createResearchSession({
-      ...options,
-      sessionRef: ref,
-      refreshSource: ref,
-    });
-    try {
+  const handle = await createResearchSession({
+    ...options,
+    sessionRef: ref,
+    refreshSource: undefined,
+  });
+  const agent = handle.session.agent;
+  try {
+    for (let round = 1; round <= 2; round++) {
+      await handle.refreshWhenIdle();
+      expect(handle.session.agent).toBe(agent);
       expect(handle.manager.getSessionFile()).toBe(source.file_path);
       expect(handle.manager.getSessionId()).toBe(source.session_id);
       expect(handle.manager.getEntries().slice(0, original.length)).toEqual(
@@ -117,9 +120,9 @@ it("refreshes the same native session repeatedly without retaining a dialogue ta
       });
       handle.manager.appendMessage(fauxAssistantMessage(`Decision ${round}`));
       ref = (await durableSessionReference(handle.manager))!;
-    } finally {
-      await handle.dispose();
     }
+  } finally {
+    await handle.dispose();
   }
   expect(summaryCall).toHaveBeenCalledTimes(2);
   const saved = readRecordedSession(ref, options.cwd).manager;
@@ -155,6 +158,116 @@ it("refreshes the same native session repeatedly without retaining a dialogue ta
     );
   } finally {
     await resumed.dispose();
+  }
+});
+
+it("keeps input submitted during an in-place refresh out of the summary and delivers it afterwards", async () => {
+  const { options, source, fake } = await attempt("researcher", false);
+  let markStarted!: () => void;
+  let releaseSummary!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const release = new Promise<void>((resolve) => {
+    releaseSummary = resolve;
+  });
+  const handle = await createResearchSession({
+    ...options,
+    sessionRef: source,
+    refreshSource: undefined,
+    summarize: async (request) => {
+      expect(request.conversation).not.toContain(
+        "Input submitted during refresh",
+      );
+      markStarted();
+      await release;
+      return "New summary without dialogue tail";
+    },
+  });
+  fake.setResponses([
+    (context) => {
+      const text = JSON.stringify(context.messages);
+      expect(text).toContain("New summary without dialogue tail");
+      expect(text).toContain("Input submitted during refresh");
+      expect(text).not.toContain("Recent decision retained verbatim");
+      return fauxAssistantMessage("Input processed after refresh.");
+    },
+  ]);
+  try {
+    const refresh = handle.refreshWhenIdle();
+    await started;
+    const input = handle.promptWhenReady("Input submitted during refresh");
+    expect(fake.state.callCount).toBe(0);
+    releaseSummary();
+    await Promise.all([refresh, input]);
+    expect(fake.state.callCount).toBe(1);
+    expect(handle.sessionRef()).toMatchObject({
+      file_path: source.file_path,
+      session_id: source.session_id,
+    });
+  } finally {
+    releaseSummary();
+    await handle.dispose();
+  }
+});
+
+it("does not replace context when refresh is cancelled while appending current research facts", async () => {
+  const { options, source } = await attempt("researcher", false);
+  let factsStarted!: () => void;
+  let releaseFacts!: () => void;
+  const started = new Promise<void>((resolve) => {
+    factsStarted = resolve;
+  });
+  const release = new Promise<void>((resolve) => {
+    releaseFacts = resolve;
+  });
+  const handle = await createResearchSession({
+    ...options,
+    sessionRef: source,
+    refreshSource: undefined,
+    summarize: async () => "Summary prepared",
+    factsPrompt: async () => {
+      factsStarted();
+      await release;
+      return "Current facts";
+    },
+  });
+  try {
+    const before = structuredClone(handle.session.messages);
+    const refresh = handle.refreshWhenIdle();
+    const rejected = expect(refresh).rejects.toThrow(
+      "Research input was aborted",
+    );
+    await started;
+    await handle.abort();
+    releaseFacts();
+    await rejected;
+    expect(handle.session.messages).toEqual(before);
+  } finally {
+    releaseFacts();
+    await handle.dispose();
+  }
+});
+
+it("preserves the active Agent context if an in-place refresh summary fails", async () => {
+  const { options, source } = await attempt("researcher");
+  const handle = await createResearchSession({
+    ...options,
+    sessionRef: source,
+    refreshSource: undefined,
+  });
+  try {
+    const before = structuredClone(handle.session.messages);
+    await expect(handle.refreshWhenIdle()).rejects.toThrow(
+      "Billed summary failed",
+    );
+    expect(handle.session.messages).toEqual(before);
+    expect(handle.sessionRef()).toMatchObject({
+      file_path: source.file_path,
+      session_id: source.session_id,
+    });
+  } finally {
+    await handle.dispose();
   }
 });
 

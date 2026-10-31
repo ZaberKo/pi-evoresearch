@@ -64,10 +64,8 @@ export class HistoryState {
       ),
       reviews: [...this.reviews.values()],
       evaluations: [...this.evaluations.values()],
-      messages: [...this.messages.values()].sort(
-        (a, b) =>
-          a.created_at - b.created_at || compareIds(a.message_id, b.message_id),
-      ),
+      // Map updates retain each message's first event position, matching inbox rowid order.
+      messages: [...this.messages.values()],
       as_of_seq: seq,
       llm: {
         active: null,

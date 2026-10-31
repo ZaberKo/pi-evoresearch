@@ -76,7 +76,7 @@ Git worktree 共享对象库，但检出的文件仍各自占磁盘。ignored �
 
 工作目录编码来自绝对路径：去掉开头的路径分隔符，再将路径分隔符和冒号替换为 `-`。Researcher 使用 `<项目>/.evoresearch/<research_id>/`；Worker 与审查它的 Reviewer 都使用该 Worker 的 worktree，因此位于同一个 sessions 子目录，但各有独立 JSONL。这里不按角色名称再分目录，也不把对话 JSONL 存入项目研究目录。界面的 Session file 显示实际文件路径。
 
-Researcher refresh 继续写同一个会话文件，以原生 compaction 重置上下文；失败恢复和显式加载已停止研究仍创建新会话。复用 Reviewer 也继续写同一个文件，各轮审查保存各自的历史边界。角色与文件的对应关系以数据库引用为准，不能只靠目录名判断。路径构造见 [session.ts](../../src/pi/session.ts)。
+Researcher refresh 保留原进程和 Agent，继续写同一个会话文件，以原生 compaction 重置上下文；失败恢复和显式加载已停止研究仍创建新会话。复用 Reviewer 也继续写同一个文件，各轮审查保存各自的历史边界。角色与文件的对应关系以数据库引用为准，不能只靠目录名判断。路径构造见 [session.ts](../../src/pi/session.ts)。
 
 同一 Worker 的 Reviewer 共享背景仅缓存在 Supervisor 内存，通过 IPC 交给角色进程；Worker 结束或 Supervisor 关闭时释放。不会新增缓存文件、数据库字段或 JSONL 缓存元数据，也不从 user 消息提取缓存。完整首次输入由 Pi 正常记录为一条 user 消息。Reviewer 是独立新会话，不复制 Researcher 原生历史或初始化 compaction。详见 [上下文设计](CONTEXT.md#构造本次审查上下文)。
 
@@ -148,7 +148,7 @@ Windows 先探测 PID 是否存在，明确已退出时不再启动 PowerShell �
 
 attach 首先在 SQLite 原子占用该研究，运行中和已停止的记录均只允许一个 Pi attach；原 Pi detach、退出或被确认已退出后，另一 Pi 才可接手。运行中连接已发布的 Supervisor 内部 API，并核对研究 ID 和实例 ID。已停止记录由当前 Pi 创建随机回环端口的只读 API，供 TUI 获取保存状态；两者均不提供网页。`dashboard` 按需在当前 Pi 启动独立网页服务，运行中将已认证 API 请求转发到 Supervisor，停止后直接读取保存记录。网页服务优先使用研究配置端口，占用时改用系统分配端口。stop、detach、切换 attachment 或退出 Pi 都关闭网页服务；stop 保留只读 attachment 及其占用，不自动重开网页。只读服务不轮询其他 Pi；实时网页仅保留 Supervisor 进程退出检测。
 
-`researcher_refresh_count` 仅统计成功的主动 refresh：新上下文构建成功并登记后增加一次，重复登记不重复增加。失败、尚未完成、加载旧研究、失败重试和退出状态核对都不增加。运行身份由已有 nonce/token 校验，refresh 来源按请求关联，不依赖这个统计值。
+`researcher_refresh_count` 仅统计成功的主动 refresh：摘要和新会话位置保存成功后增加一次，重复登记不重复增加。失败、尚未完成、加载旧研究、失败重试和退出状态核对都不增加。运行身份由已有 nonce/token 校验，refresh 来源按请求关联，不依赖这个统计值。
 
 运行中的 Researcher 最终失败会保存原始错误并暂停新派发，Supervisor 和正常 Worker 保持运行；Worker 失败仍局部结束，不引入 Worker 恢复。`resume` 等旧 Researcher 清理结束后，用最后可用来源建立新会话；登记成功且预算允许时，在同一次恢复中开放派发。重建失败仍保持暂停，不自动再次重建。Supervisor 自身致命失败则结束运行实例，需 `start` 加载旧进度。完整状态限制见[命令参考](COMMANDS.md)。
 

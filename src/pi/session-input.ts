@@ -7,7 +7,7 @@ import { withInputCancellation } from "./input-cancellation.js";
 export class SessionInput {
   private admission: Promise<void> = Promise.resolve();
   private cancellation = new AbortController();
-  private readonly compactions = new Set<Promise<unknown>>();
+  private readonly contextChanges = new Set<Promise<unknown>>();
   private disposed = false;
   private closing?: Promise<void>;
   private readonly observer?: SessionActivity;
@@ -116,10 +116,43 @@ export class SessionInput {
       }),
     );
 
+  /** Append the entire notification batch before starting one model run. */
+  readonly sendNotificationBatch = (
+    messages: Parameters<AgentSession["sendCustomMessage"]>[0][],
+  ): Promise<void> =>
+    this.admit(async (admitted, check) => {
+      if (
+        !messages.length ||
+        !this.session.isIdle ||
+        this.session.agent.hasQueuedMessages()
+      )
+        return;
+      for (const message of messages.slice(0, -1)) {
+        check();
+        await this.session.sendCustomMessage(message, { triggerTurn: false });
+      }
+      check();
+      const sending = this.track(() =>
+        this.session.sendCustomMessage(messages.at(-1)!, {
+          triggerTurn: true,
+          deliverAs: "followUp",
+        }),
+      );
+      admitted();
+      await sending;
+    });
+
   readonly compactWhenIdle: AgentSession["compact"] = (instructions) => {
+    return this.changeContextWhenIdle(() => this.session.compact(instructions));
+  };
+
+  /** Serialize a context reset with native input preparation and compaction. */
+  changeContextWhenIdle<T>(
+    work: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
     // Idle alone does not cover asynchronous input preparation or helpers
     // which still owe the role a result. Hold admission through compaction.
-    const compact = this.admit(async (_admitted, check) => {
+    const change = this.admit(async (_admitted, check) => {
       await this.session.waitForIdle();
       while (
         !this.disposed &&
@@ -129,16 +162,16 @@ export class SessionInput {
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
       check();
-      return this.track(() => this.session.compact(instructions));
+      return this.track(() => work(this.cancellation.signal));
     });
-    const tracked = compact
+    const tracked = change
       .catch(() => undefined)
       .finally(() => {
-        this.compactions.delete(tracked);
+        this.contextChanges.delete(tracked);
       });
-    this.compactions.add(tracked);
-    return compact;
-  };
+    this.contextChanges.add(tracked);
+    return change;
+  }
 
   private abortNativeWork(): Promise<void> {
     // Pi aborts the run, retry and summaries; shell execution has a separate API.
@@ -170,7 +203,7 @@ export class SessionInput {
       this.closing = (async () => {
         const outcomes = await Promise.allSettled([
           aborting,
-          ...this.compactions,
+          ...this.contextChanges,
         ]);
         const failed = outcomes.find(
           (outcome) => outcome.status === "rejected",

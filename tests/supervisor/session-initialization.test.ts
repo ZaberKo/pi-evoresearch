@@ -53,8 +53,8 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       m.research.researcher_session = source;
     });
     const transition: ResearcherContext = {
-      request_id: "refresh-source",
-      kind: "refresh",
+      request_id: "reload-source",
+      kind: "reload",
       source,
       notice: "Continue the research from its saved context",
     };

@@ -272,6 +272,7 @@ export async function initializeRefreshedContext(options: {
   facts?: FactsSource;
   allowInterruptedSource?: boolean;
   notice?: string;
+  signal?: AbortSignal;
 }): Promise<void> {
   if (!options.source.leaf_id)
     throw new Error("Refresh source session has no conversation.");
@@ -286,13 +287,14 @@ export async function initializeRefreshedContext(options: {
   );
   const conversation = render(entries);
   const summary = await researcherSummary(
-    { conversation },
+    { conversation, signal: options.signal },
     options.summarize,
     async () =>
       [await factsText(options.facts), options.notice]
         .filter(Boolean)
         .join("\n\n"),
   );
+  options.signal?.throwIfAborted();
   // Keep source provenance as metadata; Pi's retain-none compaction projects
   // only the summary into context, retaining earlier entries in Full History.
   options.manager.appendCustomEntry(

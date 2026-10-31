@@ -18,7 +18,8 @@ export class CompletionInbox {
       pending: () => string[];
       seen: () => ReadonlySet<string>;
       render: (id: string) => Promise<string>;
-      message: (ids: string[], texts: string[]) => Message;
+      messages: (ids: string[], texts: string[]) => Message[];
+      send: (messages: Message[]) => Promise<void>;
       isClosing: () => boolean;
       hasQueuedMessages: () => boolean;
       onError: (error: unknown) => void;
@@ -32,7 +33,7 @@ export class CompletionInbox {
 
   private async deliver(
     allowed: () => boolean,
-    accept: (message: Message) => void | Promise<void>,
+    accept: (messages: Message[]) => void | Promise<void>,
   ): Promise<void> {
     if (this.preparing || this.options.isClosing() || !allowed()) return;
     this.preparing = true;
@@ -54,7 +55,7 @@ export class CompletionInbox {
       );
       if (!remaining.length) return;
       const ids = remaining.map((item) => item.id);
-      const message = this.options.message(
+      const messages = this.options.messages(
         ids,
         remaining.map((item) => item.text),
       );
@@ -65,7 +66,7 @@ export class CompletionInbox {
         for (const id of ids) this.inFlight.delete(id);
       };
       try {
-        continuation = Promise.resolve(accept(message)).finally(release);
+        continuation = Promise.resolve(accept(messages)).finally(release);
       } catch (error) {
         release();
         throw error;
@@ -78,19 +79,13 @@ export class CompletionInbox {
     await continuation;
   }
 
-  wakeWhenIdle(
-    session: Pick<AgentSession, "isIdle" | "sendCustomMessage">,
-  ): Promise<void> {
+  wakeWhenIdle(session: Pick<AgentSession, "isIdle">): Promise<void> {
     return this.deliver(
       () =>
         session.isIdle &&
         this.canWakeAutomatically &&
         !this.options.hasQueuedMessages(),
-      (message) =>
-        session.sendCustomMessage(message, {
-          triggerTurn: true,
-          deliverAs: "followUp",
-        }),
+      this.options.send,
     );
   }
 
@@ -104,15 +99,18 @@ export class CompletionInbox {
         event.outcome === "completed" &&
         !signal?.aborted &&
         !this.options.hasQueuedMessages();
-      let message: Message | undefined;
+      let messages: Message[] | undefined;
       await this.deliver(allowed, (prepared) => {
-        message = prepared;
+        messages = prepared;
       });
-      if (!message || this.options.isClosing() || !allowed()) return;
+      if (!messages?.length || this.options.isClosing() || !allowed()) return;
       return {
         entries: [
           ...event.entries,
-          { type: "custom_message" as const, ...message },
+          ...messages.map((message) => ({
+            type: "custom_message" as const,
+            ...message,
+          })),
         ],
         continue: true,
       };

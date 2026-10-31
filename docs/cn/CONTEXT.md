@@ -103,15 +103,14 @@ TUI 和 Dashboard 的 Researcher 输入框输入 `/compact` 共用压缩入口�
 
 具体顺序：
 
-1. Researcher 调用 `refresh_researcher({handoff})`，函数覆盖写入 Research 目录的 `researcher_handoff.md`，只保留这一份文件。
-2. 旧会话在 Pi 的 `finishTurn` 回调中返回 `{ action: "end" }`，在本批全部工具结果返回后停止继续生成；runner 保存最终会话引用。
-3. Supervisor 等旧角色清理完成，冻结最终会话引用作为摘要来源，保留当前会话路径；此时不增加计数。
-4. 新 Researcher 使用全部旧保留上下文生成共享 summary。已经 compact 的历史以旧摘要参与；未压缩的旧消息全部参与。
-5. 新 runner 重新打开同一个 session JSONL，通过 Pi 原生 compaction 追加摘要，保留范围设为零。Full History 保留刷新前后的完整记录；Context 和模型输入只包含该摘要及之后的新消息，不保留旧 assistant/user/tool 消息原文。handoff 只作为文件路径和说明附在 summary 中，不再把正文作为另一条 inbox 消息投递。
+1. Researcher 调用 `refresh_researcher({handoff})`，覆盖保存一份 `researcher_handoff.md`。当前完整工具批次结束后停止本轮生成。
+2. 原 runner 等待输入处理和工具结果落盘，在同一个 Agent、同一个 session JSONL 中总结全部旧保留上下文。已经 compact 的历史以旧摘要参与；尚未压缩的消息全部参与。
+3. 通过 Pi 公开的 `SessionManager.appendCompaction()` 追加摘要，保留范围设为零，再用 `AgentSession.refreshContext()` 重建模型上下文。这里不调用默认 compact 的保留近期对话策略，也不受普通 compact 的最小可压缩历史限制。
+4. 原 Researcher 从新摘要继续。Full History 保留完整记录，Context 不保留任何旧对话原文；handoff 只作为路径和读取说明附在 summary 中。刷新完成且新会话位置已保存后，才增加 `researcher_refresh_count`。
 
-新上下文构建成功且运行实例登记后，`researcher_refresh_count` 才增加一次。该字段只用于统计，不用于会话校验；失败或未完成的 refresh 不增加。
+refresh 完成后通过内部 IPC 的 `session_reset` 通知实时查看端重新读取快照，保留原运行身份，及时更新 Context 和 Full History。
 
-refresh 不等待 Worker，也不重启它们。尚未交付的完成结果由新 Researcher 通过正常 inbox 流程接收。刷新没有额外的初始长度拒绝门槛；后续上下文压力仍交给 Pi 的压缩流程。
+refresh 不退出进程、不重建 Agent，也不等待或重启 Worker。刷新与普通输入、手动 compact 共用串行入口；期间新输入等待，系统通知保留在 SQLite inbox，刷新后正常交付。摘要失败不替换原模型上下文；错误仍按角色失败流程处理。
 
 ## Worker：继承实现背景
 
@@ -194,22 +193,21 @@ Reviewer 不读取 Researcher 派发之后的新对话，不继承 Worker 的实
 
 ## 通知如何进入上下文
 
-### Worker 结果与状态通知
+### 框架通知批次
 
-`WorkerInbox` 使用 Pi 原生 `agent_before_settle`：Researcher 处理完当前工作、已有排队消息和自动恢复流程，准备进入空闲时，统一检查 Worker 通知。
+`NotificationInbox` 使用 Pi 原生 `agent_before_settle`，统一投递 Worker 更新、暂停和恢复等框架通知：
 
-1. Worker 完成、主动放弃、取消或出错后，Supervisor 将 `result`、`worker_abandoned`、`worker_cancelled` 或 `worker_problem` 消息写入 SQLite inbox，统一使用 queue 模式。Researcher 忙碌时不提前排入占位通知。
-2. 正常结束前，`agent_before_settle` 读取所有尚未交付的 Worker 通知，固定本批 ID；不会等待其他 Worker 完成。
-3. 对 completed/abandoned 从 `final_commit` 读取报告；失败通知包含简短原始错误及详细记录入口，未正常交付时附最后回复；取消通知包含 Researcher 的原因。合并为一条 `evoresearch-inbox` custom message。通过事件返回的 `entries` 交给 Pi 保存，并请求继续运行。模型看到一条 user 消息，包含批次说明及本批 Worker 的结果、报告或状态说明。
-4. 如果报告在 Researcher 已经空闲后才到达，runner 的 inbox 轮询使用同一套批次构造逻辑，通过原生消息接口唤醒 Researcher。
-5. 两个入口共用读取锁；读取结束后再次检查会话状态。异步投递尚未结束的本批 ID 另在内存中标为正在投递，防止输入准备期间的空闲轮询重复排入同一报告；投递失败后释放标记以便重试。新完成的其他 Worker 仍可在下一次结束边界交付。读取期间发生 refresh、停止或空闲会话开始新工作时，不强行交付。
-6. 完整消息及其 ID 写入原生会话并持久化后，才逐条确认 inbox。仅构造或返回消息不算交付；其他插件撤销的事件提案仍可重试。未恢复的模型错误或取消不因待交付报告自动继续。
+1. Supervisor 将通知写入 SQLite inbox；按 SQLite rowid 的实际入库顺序读取，不依赖时间戳或随机 ID 排序。Researcher 忙碌时不提前排入占位通知。
+2. 本轮收尾时固定当时尚未交付的通知批次。所有 Worker 完成、放弃、取消及故障通知合并成第一条 `evoresearch-inbox` 消息；其他通知保持相互顺序，每条单独作为一条消息，放在 Worker 汇总之后。completed/abandoned 的报告从 `final_commit` 读取。
+3. 通过同一次事件返回的多个 `entries` 交给 Pi 保存，再请求模型继续。模型一次收到整批连续 user 消息；不会为了每条通知分别请求 API。
+4. 空闲时采用相同批次构造逻辑，在串行输入入口中先追加前面的消息，最后一条才触发模型。批次确定后新到的通知留给下一批。
+5. 消息及其 ID 持久写入原生会话后才确认 inbox。加载失败、取消或其他插件撤销的事件提案不算已交付。未恢复的模型错误或取消不会因为通知到达自动继续。
 
-普通 follow-up 队列先处理，之后才执行结束前的报告检查；其他消息持续到来可能推迟报告处理。不会全局设置 `followUpMode: all`，人工 queue/steer 和其他插件保持 Pi 的正常行为。这里的确认表示“消息已持久写入会话”，不是证明模型已正确理解报告；不承诺模型层面的 exactly-once 执行。
+这里明确采用“本批 Worker 汇总在前，其他通知在后”的规则，不是所有消息之间的严格 FIFO。批次内部的 Worker 和其他通知分别保持入队顺序。框架不更改会话的 `followUpMode`；即使 Pi 使用 one-at-a-time，整批框架通知也在同一次模型请求前进入上下文。人工输入及其他插件的队列仍遵循 Pi 设置，已有人工排队消息先处理。
 
 ### 其他消息与 Subagent
 
-人工输入先由 Supervisor 写入 inbox，再由 Researcher 的原生 Pi 会话处理；queue 消息走 follow-up，steer 按 Pi 的边界进入当前工作，不会强杀 shell。输入派发前，会话写入 `evoresearch.input_delivery` 元数据并确认 inbox，避免 refresh 或进程退出后重复执行命令；这条元数据不会作为第二条用户消息进入模型上下文。该记录代表已开始派发，不证明模型完成处理；中途崩溃后的不确定输入不会自动重放。人工暂停、预算和恢复通知按 queue 单独投递，不自动混入完成报告批次。Researcher 自身失败只记录暂停状态，不向已失败会话排入暂停指令；重建成功后提供当前状态和恢复通知，避免新会话收到过期禁令。
+人工输入先由 Supervisor 写入 inbox，再由 Researcher 的原生 Pi 会话处理；queue 消息走 follow-up，steer 按 Pi 的边界进入当前工作，不会强杀 shell。输入派发前，会话写入 `evoresearch.input_delivery` 元数据并确认 inbox，避免 refresh 或进程退出后重复执行命令；这条元数据不会作为第二条用户消息进入模型上下文。该记录代表已开始派发，不证明模型完成处理；中途崩溃后的不确定输入不会自动重放。人工暂停、预算和恢复通知与 Worker 更新共用通知批次，但各自保留独立消息，不混入 Worker 汇总正文。Researcher 自身失败只记录暂停状态，不向已失败会话排入暂停指令；重建成功后提供当前状态和恢复通知，避免新会话收到过期禁令。
 
 nicobailon/pi-subagents 把后台结果格式化为 `subagent-notify` custom message，相邻成功结果可由上游短暂合并。父角色忙时使用 Pi 默认 steer；空闲时由通知本身通过 `triggerTurn` 启动新一轮，保留完整 system prompt，不额外追加用户唤醒消息。用户取消父会话后，通知只保存到会话，等待下一次人工输入，不自动唤醒。这不是正式 Worker 的结束前汇总机制。框架保留上游机制，不解析报告文字来猜测运行身份。详见 [SUBAGENTS.md](SUBAGENTS.md)。
 
@@ -231,7 +229,7 @@ refresh 是主动的正常交接。Researcher 失败后的 `resume` 也使用全
 
 正常 stop 或后台 Supervisor 收到退出信号时，角色先中断会话和辅助任务，等待当前工具与压缩请求收尾，再用独立的短超时提交最终会话引用。这样最后产生的工具结果也能进入已记录历史；收尾提交不会因为普通任务的取消信号而被立即拒绝。强制结束进程仍可能缺少这一最后提交。退出前台 Pi 不停止后台 Supervisor 或角色；新 Pi 可通过 `/evoresearch attach` 重新连接。
 
-实现：[prompts.ts](../../src/roles/prompts.ts)、[context.ts](../../src/pi/context.ts)、[session.ts](../../src/pi/session.ts)、[runner](../../src/runner/main.ts)、[worker-inbox.ts](../../src/runner/worker-inbox.ts)。
+实现：[prompts.ts](../../src/roles/prompts.ts)、[context.ts](../../src/pi/context.ts)、[session.ts](../../src/pi/session.ts)、[runner](../../src/runner/main.ts)、[notification-inbox.ts](../../src/runner/notification-inbox.ts)。
 
 ## 程序构造的消息
 

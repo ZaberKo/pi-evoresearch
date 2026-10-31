@@ -18,11 +18,14 @@ import type { TUI } from "@earendil-works/pi-tui";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_CONFIG } from "../../src/config/index.js";
 import type { InboxMessage } from "../../src/protocol/index.js";
 import { durableSessionReference } from "../../src/runner/lifecycle.js";
-import { inboxMessageIds, WorkerInbox } from "../../src/runner/worker-inbox.js";
+import {
+  inboxMessageIds,
+  NotificationInbox,
+} from "../../src/runner/notification-inbox.js";
 import { ConversationView } from "../../src/ui/conversation.js";
 import {
   createResearchSession,
@@ -86,9 +89,10 @@ async function setup(options: {
   runtime.registerNativeProvider(fake.provider);
   const errors: unknown[] = [];
   let handle!: ResearchSession;
-  const inbox = new WorkerInbox({
+  const inbox = new NotificationInbox({
     pending: () => options.pending.filter((m) => !m.acknowledged_at),
     seen: () => (handle ? inboxMessageIds(handle.manager) : new Set()),
+    send: (messages) => handle.sendNotificationBatch(messages),
     render:
       options.render ??
       (async (m) => m.text + "\nFull report for " + m.worker_id),
@@ -172,14 +176,13 @@ it("retries a report after asynchronous acceptance fails before recording it", a
   fake.setResponses([fauxAssistantMessage("Report considered.")]);
   pending.push(result("A"));
   try {
-    await expect(
-      inbox.wakeWhenIdle({
-        isIdle: true,
-        sendCustomMessage: async () => {
-          throw new Error("Input preparation failed");
-        },
-      }),
-    ).rejects.toThrow("Input preparation failed");
+    const send = vi
+      .spyOn(handle, "sendNotificationBatch")
+      .mockRejectedValueOnce(new Error("Input preparation failed"));
+    await expect(inbox.wakeWhenIdle(handle.session)).rejects.toThrow(
+      "Input preparation failed",
+    );
+    send.mockRestore();
     expect(inboxMessageIds(handle.manager).size).toBe(0);
 
     await inbox.wakeWhenIdle(handle.session);
@@ -414,9 +417,10 @@ it.each([undefined, "all"] as const)(
         "result-C",
       ]);
       // Recovery before SQLite acknowledgement still excludes recorded batches.
-      const recovered = new WorkerInbox({
+      const recovered = new NotificationInbox({
         pending: () => pending,
         seen: () => inboxMessageIds(saved),
+        send: (messages) => handle.sendNotificationBatch(messages),
         render: async () => {
           throw new Error("already delivered");
         },
@@ -473,6 +477,107 @@ it("wakes an idle Researcher once and merges all available results", async () =>
     expect(fake.state.callCount).toBe(2);
   } finally {
     release.resolve();
+    await handle.dispose();
+  }
+});
+
+it.each([undefined, "all"] as const)(
+  "delivers mixed notifications as one model request with Pi mode %s",
+  async (followUpMode) => {
+    const pause = {
+      ...result("pause"),
+      worker_id: null,
+      kind: "pause",
+      text: "New proposals paused.",
+    };
+    const resume = {
+      ...result("resume"),
+      worker_id: null,
+      kind: "resume",
+      text: "New proposals resumed.",
+    };
+    const pending = [pause, result("A"), resume, result("B")];
+    const { handle, inbox, fake, errors } = await setup({
+      pending,
+      followUpMode,
+      render: async (message) => message.text,
+    });
+    fake.setResponses([
+      (context) => {
+        const inputs = context.messages.filter(
+          (message) => message.role === "user",
+        );
+        expect(inputs).toHaveLength(3);
+        expect(JSON.stringify(inputs[0])).toContain("Worker A completed.");
+        expect(JSON.stringify(inputs[0])).toContain("Worker B completed.");
+        expect(JSON.stringify(inputs[1])).toContain("New proposals paused.");
+        expect(JSON.stringify(inputs[2])).toContain("New proposals resumed.");
+        return fauxAssistantMessage("Batch received.");
+      },
+    ]);
+    try {
+      await inbox.wakeWhenIdle(handle.session);
+      expect(fake.state.callCount).toBe(1);
+      const messages = handle.manager
+        .getBranch()
+        .filter(
+          (entry) =>
+            entry.type === "custom_message" &&
+            entry.customType === "evoresearch-inbox",
+        );
+      expect(messages).toHaveLength(3);
+      expect(
+        messages.map((entry) =>
+          entry.type === "custom_message" ? entry.details : undefined,
+        ),
+      ).toEqual([
+        { kind: "worker_updates", message_ids: ["result-A", "result-B"] },
+        { kind: "pause", message_ids: ["result-pause"] },
+        { kind: "resume", message_ids: ["result-resume"] },
+      ]);
+      expect(handle.session.followUpMode).toBe(followUpMode ?? "one-at-a-time");
+      expect(errors).toEqual([]);
+    } finally {
+      await handle.dispose();
+    }
+  },
+);
+
+it("includes every mixed notification before the next model request at settlement", async () => {
+  const pending = [
+    result("A"),
+    {
+      ...result("pause"),
+      worker_id: null,
+      kind: "pause",
+      text: "Pause notification",
+    },
+    result("B"),
+  ];
+  const { handle, fake, errors } = await setup({
+    pending,
+    render: async (message) => message.text,
+  });
+  fake.setResponses([
+    fauxAssistantMessage("Initial work finished."),
+    (context) => {
+      const text = JSON.stringify(context.messages);
+      expect(text).toContain("Worker A completed.");
+      expect(text).toContain("Worker B completed.");
+      expect(text).toContain("Pause notification");
+      return fauxAssistantMessage("Batch considered.");
+    },
+  ]);
+  try {
+    await handle.promptWhenReady("Finish this work.");
+    expect(fake.state.callCount).toBe(2);
+    expect([...inboxMessageIds(handle.manager)]).toEqual([
+      "result-A",
+      "result-B",
+      "result-pause",
+    ]);
+    expect(errors).toEqual([]);
+  } finally {
     await handle.dispose();
   }
 });

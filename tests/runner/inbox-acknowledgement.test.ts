@@ -1,7 +1,7 @@
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { expect, it, vi } from "vitest";
 import type { InboxMessage } from "../../src/protocol/index.js";
-import { acknowledgeRecordedMessages } from "../../src/runner/worker-inbox.js";
+import { acknowledgeRecordedMessages } from "../../src/runner/notification-inbox.js";
 
 function message(messageId: string): InboxMessage {
   return {

@@ -188,7 +188,6 @@ export class ResearchLifecycle {
     if (!context || context.request_id !== requestId || !sessionId)
       fail("Researcher context transition is no longer current");
     if (context.applied_session_id) return;
-    if (context.kind === "refresh") m.research.researcher_refresh_count++;
     this.store.setMetadata(key, {
       ...context,
       applied_session_id: sessionId,

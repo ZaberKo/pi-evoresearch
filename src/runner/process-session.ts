@@ -39,6 +39,7 @@ export type RoleProcessEvent =
     }
   | { type: "session_ready" }
   | { type: "session_closed" }
+  | { type: "session_reset"; sequence: number }
   | { type: "session_event"; sequence: number; event: AgentSessionEvent }
   | { type: "session_status"; display: SessionDisplay; compacting: boolean }
   | {
@@ -84,7 +85,12 @@ export class RemoteSession {
     if (this.closed) return;
     if (message.type === "session_ready") this.ready = true;
     else if (message.type === "session_closed") this.close();
-    else if (message.type === "session_status") {
+    else if (message.type === "session_reset") {
+      if (message.sequence <= this.sequence) return;
+      this.sequence = message.sequence;
+      this.events = [];
+      this.bufferedBytes = 0;
+    } else if (message.type === "session_status") {
       this.display = message.display;
       this.compacting = message.compacting;
     } else if (message.type === "session_event") {

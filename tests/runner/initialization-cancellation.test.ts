@@ -28,7 +28,7 @@ it("publishes initialization diagnostics after the owning role was cancelled", a
   });
   f.store.setMetadata(researcherContextKey(f.s.research_id), {
     request_id: "refresh",
-    kind: "refresh",
+    kind: "retry",
     source,
   });
   const token = f.store.issueToken(f.s.research_id, "researcher");

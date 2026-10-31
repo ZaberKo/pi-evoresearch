@@ -4,14 +4,10 @@ import { submitResearchInput } from "../pi/ui.js";
 import { errorMessage } from "../util.js";
 import { durableSessionReference } from "./lifecycle.js";
 import type { SessionPublisher } from "./session-publisher.js";
-import {
-  acknowledgeRecordedMessages,
-  isWorkerNotification,
-} from "./worker-inbox.js";
+import { acknowledgeRecordedMessages } from "./notification-inbox.js";
 
-/** Owns ordinary Researcher input delivery; Worker reports use WorkerInbox. */
+/** User input keeps Pi's native commands and queue/steer behavior. */
 export class ResearcherInbox {
-  private readonly queued = new Set<string>();
   private readonly deliveries = new Set<Promise<unknown>>();
 
   constructor(
@@ -33,17 +29,13 @@ export class ResearcherInbox {
       () => publisher.flush(),
       async (ids) => {
         await acknowledge(ids);
-        for (const id of ids) this.queued.delete(id);
       },
     );
     for (const message of pending) {
-      // Refresh acknowledges recorded input but leaves undelivered input for
-      // the successor. Worker reports have their own settle-time delivery.
       if (
         seen.has(message.message_id) ||
         this.options.isClosing() ||
-        isWorkerNotification(message) ||
-        this.queued.has(message.message_id)
+        message.kind !== "user"
       )
         continue;
       if (message.kind === "user") {
@@ -75,26 +67,6 @@ export class ResearcherInbox {
             },
           ),
         );
-      } else {
-        this.queued.add(message.message_id);
-        this.track(
-          handle.sendCustomMessage(
-            {
-              customType: "evoresearch-inbox",
-              content: message.text,
-              display: true,
-              details: {
-                message_ids: [message.message_id],
-                kind: message.kind,
-              },
-            },
-            {
-              triggerTurn: true,
-              deliverAs: message.mode === "steer" ? "steer" : "followUp",
-            },
-          ),
-        );
-        publisher.changed();
       }
     }
   }

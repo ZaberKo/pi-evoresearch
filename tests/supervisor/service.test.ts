@@ -1475,21 +1475,14 @@ it("replaces the latest refresh handoff and returns only its path", async () => 
     "utf8",
   );
   expect(saved).toBe("# Handoff\n\nWorker " + f.w.worker_id + " is running.\n");
-  expect(f.db.getResearch(f.s.research_id).researcher_status).toBe(
-    "refresh_pending",
-  );
+  expect(f.db.getResearch(f.s.research_id).researcher_status).toBe("idle");
   expect(f.db.messages(f.s.research_id, true)).toHaveLength(0);
-  expect(f.db.metadata("researcher_context:" + f.s.research_id)).toEqual({
-    request_id: "refresh-1",
-    kind: "refresh",
-    source: null,
-  });
+  expect(
+    f.db.metadata("researcher_context:" + f.s.research_id),
+  ).toBeUndefined();
   const replay = await f.service.refresh(handoff, "refresh-1", f.actor);
   expect(replay.result).toEqual(first.result);
-  f.db.mutate(f.s.research_id, "next_researcher", (m) => {
-    m.research.researcher_refresh_count++;
-    m.research.researcher_status = "running";
-  });
+  f.service.completeRefresh("refresh-1");
   const successor = { ...f.actor };
   const second = await f.service.refresh(
     "# Latest conclusions",
@@ -1533,7 +1526,7 @@ it.each([
   },
 );
 
-it("queues a Worker result during refresh for the next Researcher without waiting for the Worker", async () => {
+it("queues a Worker result during refresh for the same Researcher without waiting for the Worker", async () => {
   const f = await serviceFixture();
   await successfulExecution(f);
   const before = f.db.worker(f.s.research_id, f.w.worker_id);
@@ -1542,7 +1535,7 @@ it("queues a Worker result during refresh for the next Researcher without waitin
     "refresh-while-running",
     f.actor,
   );
-  expect(f.service.research().researcher_status).toBe("refresh_pending");
+  expect(f.service.research().researcher_status).toBe("idle");
   expect(f.db.worker(f.s.research_id, f.w.worker_id)).toEqual(before);
   expect(before.status).toBe("running");
 
@@ -1561,7 +1554,7 @@ it("queues a Worker result during refresh for the next Researcher without waitin
     "completed",
   );
   f.service.closeWorker(f.w.worker_id, session, "close-during-refresh");
-  expect(f.service.research().researcher_status).toBe("refresh_pending");
+  expect(f.service.research().researcher_status).toBe("idle");
   const notice = f.db
     .messages(f.s.research_id, true)
     .find((m) => m.kind === "result")!;
@@ -1571,10 +1564,7 @@ it("queues a Worker result during refresh for the next Researcher without waitin
     acknowledged_at: null,
   });
 
-  f.db.mutate(f.s.research_id, "next_researcher", (m) => {
-    m.research.researcher_refresh_count++;
-    m.research.researcher_status = "running";
-  });
+  f.service.completeRefresh("refresh-while-running");
   expect(f.db.messages(f.s.research_id, true)).toContainEqual(notice);
   const successor = { ...f.actor };
   f.service.acknowledge(

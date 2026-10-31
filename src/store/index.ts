@@ -116,6 +116,21 @@ export class Store {
       duplicate: true,
     };
   }
+  hasReceipt(researchId: string, kind: string, requestId: string): boolean {
+    return (
+      this.orm
+        .select({ id: tables.receipts.request_id })
+        .from(tables.receipts)
+        .where(
+          and(
+            eq(tables.receipts.research_id, researchId),
+            eq(tables.receipts.kind, kind),
+            eq(tables.receipts.request_id, requestId),
+          ),
+        )
+        .get() !== undefined
+    );
+  }
   /** The exact accepted tool result, even if later events updated the review session. */
   reviewCompletionReceipt(researchId: string, reviewId: string) {
     const row = this.orm
@@ -614,10 +629,7 @@ export class Store {
           pendingOnly ? isNull(tables.inbox.acknowledged_at) : undefined,
         ),
       )
-      .orderBy(
-        sql`json_extract(${tables.inbox.data}, '$.created_at')`,
-        tables.inbox.id,
-      )
+      .orderBy(sql`rowid`)
       .all()
       .map((row) => row.data);
   }

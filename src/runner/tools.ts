@@ -31,7 +31,7 @@ export function roleTools(context: {
   shellGuard?: ProcessGuard;
   cwd: string;
   isClosing: () => boolean;
-  onRefresh: () => void;
+  onRefresh: (requestId: string) => void;
   onComplete: () => void;
   onReviewDecision?: (decision: "approved" | "changes_requested") => void;
 }): ToolDefinition[] {
@@ -136,7 +136,7 @@ export function roleTools(context: {
         {
           handoff: Type.String({
             description:
-              "Handoff Markdown for your successor: conclusions with Worker IDs and supporting file paths, active Workers, open questions and next proposals.",
+              "Research handoff Markdown: conclusions with Worker IDs and supporting file paths, active Workers, open questions and next proposals.",
           }),
         },
         { additionalProperties: false },
@@ -151,12 +151,14 @@ export function roleTools(context: {
             "Finish or stop this Researcher's subagents before refreshing.",
           );
         const { handoff } = input as { handoff: string };
+        const requestId =
+          "refresh:" + handle().manager.getSessionId() + ":" + callId;
         const response = await rpc<{ result: unknown }>(
           "refresh",
           { handoff },
-          "refresh:" + handle().manager.getSessionId() + ":" + callId,
+          requestId,
         );
-        onRefresh();
+        onRefresh(requestId);
         return result(response.result);
       },
     });

@@ -36,11 +36,7 @@ import type { ProcessGuard } from "../resources/process-guard.js";
 import type { ResearchSession } from "../pi/session.js";
 import { request } from "./rpc.js";
 import { readCommittedText } from "../git.js";
-import {
-  inboxMessageIds,
-  isWorkerNotification,
-  WorkerInbox,
-} from "./worker-inbox.js";
+import { inboxMessageIds, NotificationInbox } from "./notification-inbox.js";
 import { errorMessage, hash, id, sleep } from "../util.js";
 import { processIdentity } from "../process/identity.js";
 import { SessionPublisher } from "./session-publisher.js";
@@ -61,6 +57,7 @@ export interface RunnerOptions {
   reviewerContext?: ReviewerBackground;
   onReviewerContext?: (context: ReviewerBackground) => void;
   onSession?: (handle: ResearchSession | undefined) => void;
+  onContextReset?: () => void;
 }
 import {
   durableSessionReference,
@@ -166,7 +163,7 @@ async function runRoleWithStore(
   let failed = false;
   let closing = false;
   let completionRecorded = false;
-  let refreshed = false;
+  let refreshRequestId: string | undefined;
   let firstTurnDone = false;
   // Final records may outlive ordinary work cancellation. Process shutdown
   // owns the exit deadline; individual publications have no separate timeout.
@@ -238,12 +235,16 @@ async function runRoleWithStore(
         : undefined,
   });
   const activity = new AssistantActivity(() => handle?.manager);
-  const workerInbox = new WorkerInbox({
+  const notifications = new NotificationInbox({
     pending: () => store.messages(research.research_id, true),
     seen: () => (handle ? inboxMessageIds(handle.manager) : new Set()),
     isClosing: () =>
-      closing || controller.signal.aborted || fatal !== undefined,
+      closing ||
+      refreshRequestId !== undefined ||
+      controller.signal.aborted ||
+      fatal !== undefined,
     hasQueuedMessages: () => handle?.session.agent.hasQueuedMessages() ?? false,
+    send: (messages) => handle!.sendNotificationBatch(messages),
     render: async (message) => {
       if (!["result", "worker_abandoned"].includes(message.kind))
         return message.text;
@@ -296,7 +297,7 @@ async function runRoleWithStore(
       activeBackgroundJobs: background.activeCount,
       pendingBackgroundResults: background.hasWork,
       pendingEvaluation: background.hasEvaluation,
-      closing: () => closing,
+      closing: () => closing || refreshRequestId !== undefined,
     });
     const queries =
       role === "worker"
@@ -326,13 +327,12 @@ async function runRoleWithStore(
       rpc,
       shellGuard: options.shellGuard,
       cwd,
-      isClosing: () => closing,
+      isClosing: () => closing || refreshRequestId !== undefined,
       onReviewDecision: (decision) => {
         reviewDecision = decision;
       },
-      onRefresh: () => {
-        refreshed = true;
-        closing = true;
+      onRefresh: (requestId) => {
+        refreshRequestId = requestId;
       },
       onComplete: () => {
         completionRecorded = true;
@@ -393,8 +393,7 @@ async function runRoleWithStore(
       sessionRef,
       refreshSource: pendingContext?.source,
       reloadNotice: pendingContext?.notice,
-      allowInterruptedSource:
-        role === "researcher" && initialContext?.kind !== "refresh",
+      allowInterruptedSource: role === "researcher",
       parentRef:
         role === "worker" && worker!.parent_worker_id
           ? store.worker(research.research_id, worker!.parent_worker_id).session
@@ -446,7 +445,7 @@ async function runRoleWithStore(
       extensionFactories: [
         guardExtension(guard),
         background.extension,
-        ...(role === "researcher" ? [workerInbox.extension] : []),
+        ...(role === "researcher" ? [notifications.extension] : []),
       ],
     });
     if (role === "researcher" || role === "worker") {
@@ -454,7 +453,7 @@ async function runRoleWithStore(
       // Native stop boundary runs after every result in the tool batch is saved,
       // before another model request or queued follow-up is consumed.
       handle.session.agent.finishTurn = (turn, signal) =>
-        refreshed || completionRecorded
+        refreshRequestId !== undefined || completionRecorded
           ? { action: "end" }
           : previousFinish?.(turn, signal);
     }
@@ -525,14 +524,14 @@ async function runRoleWithStore(
             { message_ids: messageIds },
             "ack:" + hash(JSON.stringify(messageIds)),
           ),
-        isClosing: () => closing,
+        isClosing: () => closing || refreshRequestId !== undefined,
         signal: controller.signal,
         onError: failPrompt,
       });
     const startPrompt = (message: string) => {
       firstTurnDone = false;
       promptWork = handle!
-        .promptWhenReady(message)
+        .promptWhenReady(message, { streamingBehavior: "followUp" })
         .catch(failPrompt)
         .finally(() => {
           firstTurnDone = true;
@@ -603,20 +602,38 @@ async function runRoleWithStore(
           });
         maintenance.add(tracked);
       }
+      if (refreshRequestId && firstTurnDone && handle.session.isIdle) {
+        await promptWork;
+        await Promise.all(maintenance);
+        await researcherInbox!.drain();
+        await handle.refreshWhenIdle();
+        options.onContextReset?.();
+        await saveSession();
+        await rpc(
+          "refresh_completed",
+          { refresh_request_id: refreshRequestId },
+          refreshRequestId + ":complete",
+        );
+        refreshRequestId = undefined;
+        let continuation =
+          "Continue the research from the refreshed summary and current records.";
+        if (store.getResearch(research.research_id).status !== "running")
+          continuation +=
+            " Research is paused; collect existing results without launching new Workers.";
+        startPrompt(continuation);
+      }
       if (role === "researcher") {
         const pending = store.messages(research.research_id, true);
         await researcherInbox!.deliver(pending);
-        // Busy roles consume reports at agent_before_settle. A result arriving
-        // after settlement needs an explicit native wake-up. Process ordinary
-        // inbox messages first so reports cannot jump ahead of queued input.
-        if (firstTurnDone && pending.some(isWorkerNotification))
+        // Native inputs keep their queue/steer behavior. Framework notifications
+        // deliver one complete batch at settlement or on an idle wake-up.
+        if (firstTurnDone && pending.some((message) => message.kind !== "user"))
           void handle
             .runInScope(() =>
-              workerInbox.wakeWhenIdle({
+              notifications.wakeWhenIdle({
                 get isIdle() {
                   return handle!.session.isIdle;
                 },
-                sendCustomMessage: handle!.sendCustomMessage,
               }),
             )
             .catch(failPrompt);
@@ -667,12 +684,6 @@ async function runRoleWithStore(
           ),
           { lastResponse: lastAssistant(handle.session) },
         );
-      }
-      if (refreshed && !handle.session.isStreaming) {
-        await Promise.all(maintenance);
-        await researcherInbox?.drain();
-        await saveSession();
-        break;
       }
       // Native plugin notifications may start another turn; no unconditional agent_end wake-up.
       await sleep(150);

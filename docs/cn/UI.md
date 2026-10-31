@@ -38,7 +38,7 @@ Dashboard 侧栏依次为 **Agents → Population → Results → Activity → S
 
 Agents 使用与 Population 相同的 React Flow 画板，支持缩放、平移和缩略图。默认显示当前委派：Researcher → 未结束的 Worker → 正在审查的 Reviewer；Worker 同层排列，不按代码继承关系嵌套。勾选 **Show saved Agents** 可加入已结束的 Worker 和审查节点。两种画板都支持聚焦节点后按 Enter／Space 打开会话或详情，节点内的后代折叠按钮保持独立键盘操作。节点结构变化时重新适配画板视野，普通状态或消息更新不重置视野。
 
-Researcher 节点直接显示其状态：`starting` 初始化，`running` 处理输入（包括输入准备、模型推理、工具执行和压缩），`idle` 等待输入或通知，`refresh_pending` 等待刷新／重试，`failed` 运行失败，`stopped` 已停止。通知仅进入 inbox 不改变状态；正式处理才进入 `running`。研究暂停只限制新 Worker 派发，不意味着 Researcher 空闲。Worker 保留任务阶段状态；Reviewer 的 `completed` 表示审查结束，通过与否由独立的审查结论表示。
+Researcher 节点直接显示其状态：`starting` 初始化，`running` 处理输入（包括输入准备、模型推理、工具执行和压缩），`idle` 等待输入或通知，`refresh_pending` 等待失败重建，`failed` 运行失败，`stopped` 已停止。主动 refresh 在原实例中执行，期间为 `running`。通知仅进入 inbox 不改变状态；正式处理才进入 `running`。研究暂停只限制新 Worker 派发，不意味着 Researcher 空闲。Worker 保留任务阶段状态；Reviewer 的 `completed` 表示审查结束，通过与否由独立的审查结论表示。
 
 Agents 的 Research time 从研究创建时计算墙钟经过时间，暂停及同一研究重新加载前的间隔仍计入 walltime 预算。运行中使用浏览器时钟；正常 stop 或正常收尾后，复用 SQLite 的 `supervisor_run.exit.recorded_at`，显示结束时间减去研究创建时间，不再继续增长。结束时间包含资源收尾，不能与实验净运行时间混淆。强杀恢复先比较最后一个业务 event 和原生会话（包括 subagent）的完整记录时间，以最后可信活动估算结束时间，保存到该实例的 supervisor_run.last_activity_at，并显示 Estimated from last activity。取证在等待旧进程收尾前完成，不将后来检测、取消或修复记录的时间算进估算。会话不可读时使用最后的业务 event；没有输出的运行间隔无法精确推算。回放尚未停止的历史时，使用选中 event 的 created_at 计算当时经过时间；停止后的历史保留该实例的结束时间。每次实验的实际耗时仍可在 Runs 查看。
 

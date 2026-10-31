@@ -442,22 +442,18 @@ it("rejects a refresh whose handoff finishes writing after the Researcher has fa
   expect(f.supervisor.service.research().researcher_status).toBe("failed");
 });
 
-it("refresh freezes the final closed session after cleanup and preserves queued Worker messages", async () => {
-  const drain = deferred<void>();
+it("refresh keeps the running Researcher and counts only completed refreshes", async () => {
   const started: RunnerOptions[] = [];
   const f = await supervisorFixture({
     runRole: async (options) => {
       started.push(options);
-      if (started.length === 1) await drain.promise;
-      else
-        await new Promise<void>((resolve) =>
-          options.signal!.addEventListener("abort", () => resolve(), {
-            once: true,
-          }),
-        );
+      await new Promise<void>((resolve) =>
+        options.signal!.addEventListener("abort", () => resolve(), {
+          once: true,
+        }),
+      );
     },
   });
-  f.onCleanup(() => drain.resolve());
   await f.internal.launch("researcher");
   const first = started[0]!;
   const actor = {
@@ -465,72 +461,38 @@ it("refresh freezes the final closed session after cleanup and preserves queued 
     token: first.token,
     nonce: first.nonce,
   };
-  const source = {
-    file_path: "/native/researcher.jsonl",
-    session_id: "old",
-    leaf_id: "before-tool-result",
-    last_entry_id: "before-tool-result",
-    branch_hash: "a".repeat(64),
-  };
-  f.store.mutate(f.s.research_id, "session", (m) => {
-    m.research.researcher_session = source;
-  });
   await mkdir(f.s.directory, { recursive: true });
+  const before = f.store.getResearch(f.s.research_id).researcher_status;
   await f.supervisor.service.refresh("# Latest handoff", "refresh", actor);
   await f.internal.schedule();
   expect(started).toHaveLength(1);
-  const finalSource = {
-    ...source,
-    leaf_id: "after-tool-result",
-    last_entry_id: "after-tool-result",
-    branch_hash: "b".repeat(64),
-  };
-  f.store.mutate(f.s.research_id, "final_session_and_worker_result", (m) => {
-    m.research.researcher_session = finalSource;
-    f.store.saveMessage(m, {
-      message_id: "queued-result",
-      research_id: f.s.research_id,
-      worker_id: f.w.worker_id,
-      role: "researcher",
-      kind: "result",
-      text: "Worker finished during refresh",
-      mode: "queue",
-      created_at: Date.now(),
-      acknowledged_at: null,
-    });
+  expect(f.store.getResearch(f.s.research_id)).toMatchObject({
+    researcher_status: before,
+    researcher_refresh_count: 0,
   });
-  drain.resolve();
-  await vi.waitFor(async () =>
-    expect(
-      await f.internal.alive(
-        f.store.metadata<Runtime>(
-          "runtime:" + f.s.research_id + ":researcher",
-        )!,
-      ),
-    ).toBe(false),
-  );
-  await f.internal.schedule();
-  expect(started).toHaveLength(2);
   expect(
-    f.store.metadata("researcher_context:" + f.s.research_id),
-  ).toMatchObject({
-    request_id: "refresh",
-    kind: "refresh",
-    source: finalSource,
+    f.store.metadata(researcherContextKey(f.s.research_id)),
+  ).toBeUndefined();
+  await f.internal.dispatch("refresh:complete", "refresh_completed", {
+    actor,
+    refresh_request_id: "refresh",
   });
-  expect(f.store.getResearch(f.s.research_id).researcher_session).toEqual(
-    finalSource,
-  );
-  expect(
-    f.store.messages(f.s.research_id, true).map((m) => m.message_id),
-  ).toContain("queued-result");
-  expect(
-    f.store.messages(f.s.research_id, true).some((m) => m.kind === "handoff"),
-  ).toBe(false);
+  await f.internal.dispatch("refresh:complete-again", "refresh_completed", {
+    actor,
+    refresh_request_id: "refresh",
+  });
+  expect(f.store.getResearch(f.s.research_id).researcher_refresh_count).toBe(1);
+  await expect(
+    f.internal.dispatch("missing-refresh", "refresh_completed", {
+      actor,
+      refresh_request_id: "missing",
+    }),
+  ).rejects.toThrow("No accepted refresh");
+  expect(started).toHaveLength(1);
 });
 
-it.each(["refresh", "reload", "retry"] as const)(
-  "counts only successfully registered refresh contexts (%s)",
+it.each(["reload", "retry"] as const)(
+  "does not count a registered %s context as an explicit refresh",
   async (kind) => {
     const started = deferred<RunnerOptions>();
     const f = await supervisorFixture({
@@ -568,7 +530,7 @@ it.each(["refresh", "reload", "retry"] as const)(
         .all(),
     ).toEqual([]);
     expect(f.store.getResearch(f.s.research_id).researcher_refresh_count).toBe(
-      kind === "refresh" ? 1 : 0,
+      0,
     );
     f.supervisor.stop();
   },

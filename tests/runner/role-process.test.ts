@@ -101,6 +101,34 @@ it("bounded stream gaps request a fresh snapshot instead of replaying incomplete
   f.remote.close();
 });
 
+it("reloads both context and full history after an in-place reset without changing the role epoch", async () => {
+  const f = fixture();
+  f.remote.receive({ type: "session_event", sequence: 1, event });
+  f.remote.receive({ type: "session_reset", sequence: 2 });
+  const update = f.remote.read(1, "role-nonce");
+  const request = f.sent.at(-1)!;
+  if (request.type !== "session_snapshot") throw new Error("Wrong request");
+  f.remote.receive({
+    type: "session_snapshot",
+    id: request.id,
+    sequence: 2,
+    snapshot,
+  });
+  expect(await update).toMatchObject({
+    live: true,
+    epoch: "role-nonce",
+    sequence: 2,
+    reset: snapshot,
+    events: [],
+  });
+  f.remote.receive({ type: "session_event", sequence: 3, event });
+  expect(await f.remote.read(2, "role-nonce")).toMatchObject({
+    sequence: 3,
+    events: [{ sequence: 3, event }],
+  });
+  f.remote.close();
+});
+
 it("closing a role rejects in-flight snapshot requests and reports no live session", async () => {
   const f = fixture();
   const read = f.remote.read();
@@ -229,7 +257,7 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
     import { writeFile, access } from 'node:fs/promises';
     export default function(pi) {
       const provider = fauxProvider({provider:'fixture',models:[{id:'test',contextWindow:32768,maxTokens:4096}],tokensPerSecond:Infinity});
-      provider.setResponses([fauxAssistantMessage('Ready'), fauxAssistantMessage('Handled human input')]);
+      provider.setResponses([fauxAssistantMessage('Ready'), fauxAssistantMessage('Handled human input'), fauxAssistantMessage('Handled pause notification')]);
       pi.registerProvider(provider.provider);
       console.warn('role-log:load');
       pi.on('session_start', async () => {
@@ -343,9 +371,13 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
     supervisor.service.message("Continue", "queue", "native-user-request");
     await vi.waitFor(
       async () => {
+        expect(store.getResearch(researchId).last_error).toBeNull();
         const state = await remote.read();
         expect(JSON.stringify(state.reset?.entries)).toContain(
           "Handled human input",
+        );
+        expect(JSON.stringify(state.reset?.entries)).toContain(
+          "Handled pause notification",
         );
         expect(store.getResearch(researchId).researcher_status).toBe("idle");
         expect(

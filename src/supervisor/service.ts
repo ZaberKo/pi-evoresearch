@@ -5,10 +5,6 @@ import { like } from "drizzle-orm";
 import { metadata } from "../store/schema.js";
 import type { GuardCleanup } from "../resources/guard-report.js";
 import { validateLfsIntegrity } from "../evaluation/tooling.js";
-import {
-  researcherContextKey,
-  type ResearcherContext,
-} from "./researcher-context.js";
 import { experimentRelativePath } from "../worker-paths.js";
 import {
   validateWorkerState,
@@ -1228,16 +1224,30 @@ ${w.result ? "Result: " + JSON.stringify(w.result) : "No comparable final result
       (m) => {
         this.requireAdmission(m.research);
         this.requireResearcherWork(actor, m.research);
-        m.research.researcher_status = "refresh_pending";
-        this.store.setMetadata(researcherContextKey(this.researchId), {
-          request_id: requestId,
-          kind: "refresh",
-          source: null,
-        } satisfies ResearcherContext);
         return { handoff_path: relativePath };
       },
       requestId,
       fingerprint,
+    );
+  }
+  completeRefresh(refreshRequestId: string) {
+    if (
+      !this.store.hasReceipt(
+        this.researchId,
+        "researcher_refresh_requested",
+        refreshRequestId,
+      )
+    )
+      fail("No accepted refresh matches this completion");
+    return this.store.mutate(
+      this.researchId,
+      "researcher_refreshed",
+      (m) => {
+        this.requireNotStopped(m.research);
+        m.research.researcher_refresh_count++;
+        return {};
+      },
+      refreshRequestId + ":complete",
     );
   }
   frontier(asOf?: number) {
