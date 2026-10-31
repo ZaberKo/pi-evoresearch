@@ -10,14 +10,13 @@ import {
   researcherContextKey,
   type ResearcherContext,
 } from "../../src/supervisor/researcher-context.js";
-import { researchTask } from "../../src/task/index.js";
 import * as util from "../../src/util.js";
 import { deferred, supervisorFixture } from "../support/supervisor.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 it.each(["running", "paused"] as const)(
-  "keeps dispatch paused after a Researcher failure in %s until its successor registers",
+  "reopens the original Researcher session after failure in %s without delaying global resume",
   async (status) => {
     const drain = deferred<void>();
     const started: RunnerOptions[] = [];
@@ -70,8 +69,8 @@ it.each(["running", "paused"] as const)(
     });
     await f.internal.schedule();
     expect(started).toHaveLength(2);
-    const pausedStatus = status === "running" ? "pausing" : "paused";
-    const reason = status === "running" ? "researcher_failed" : "user";
+    const pausedStatus = "paused";
+    const reason = status === "running" ? "researcher_error" : "user";
     expect(f.supervisor.service.research()).toMatchObject({
       status: pausedStatus,
       pause_reason: reason,
@@ -83,17 +82,19 @@ it.each(["running", "paused"] as const)(
     });
     const noticesBeforeRetry = f.store.messages(f.s.research_id);
     const retry = f.supervisor.service.resume("retry-explicitly");
-    expect(f.store.messages(f.s.research_id)).toEqual(noticesBeforeRetry);
+    expect(f.store.messages(f.s.research_id)).toHaveLength(
+      noticesBeforeRetry.length + 1,
+    );
     expect(f.supervisor.service.resume("retry-explicitly").duplicate).toBe(
       true,
     );
     expect(() => f.supervisor.service.resume("another-retry-click")).toThrow(
-      "already rebuilding",
+      "already running",
     );
     expect(f.supervisor.service.research()).toMatchObject({
-      status: pausedStatus,
-      pause_reason: reason,
-      researcher_status: "refresh_pending",
+      status: "running",
+      pause_reason: null,
+      researcher_status: "starting",
       researcher_refresh_count: 0,
       researcher_session: source,
       worker_launches: 3,
@@ -108,9 +109,7 @@ it.each(["running", "paused"] as const)(
       actor,
       error: "late cleanup failure",
     });
-    expect(f.supervisor.service.research().researcher_status).toBe(
-      "refresh_pending",
-    );
+    expect(f.supervisor.service.research().researcher_status).toBe("starting");
     expect(f.supervisor.service.research().state_version).toBe(retry.seq);
     drain.resolve();
     await vi.waitFor(async () => {
@@ -125,12 +124,12 @@ it.each(["running", "paused"] as const)(
     expect(f.supervisor.service.research()).toMatchObject({
       researcher_status: "starting",
       researcher_refresh_count: 0,
-      researcher_session: null,
+      researcher_session: source,
       worker_launches: 3,
     });
     expect(
-      f.store.metadata("researcher_context:" + f.s.research_id),
-    ).toMatchObject({ kind: "retry", source });
+      f.store.metadata(researcherContextKey(f.s.research_id)),
+    ).toBeUndefined();
     expect(f.store.worker(f.s.research_id, f.w.worker_id)).toEqual(
       beforeWorker,
     );
@@ -149,13 +148,12 @@ it.each(["running", "paused"] as const)(
         "must-wait-for-registration",
         freshActor,
       ),
-    ).rejects.toMatchObject({ code: "paused" });
+    ).rejects.toMatchObject({ code: "researcher_unavailable" });
     await f.internal.dispatch("successor-ready", "register", {
       actor: freshActor,
       pid: process.pid,
       process_start_identity: await processIdentity(process.pid),
       session_id: "recovered-researcher",
-      context_request_id: "retry-explicitly",
     });
     expect(f.supervisor.service.research()).toMatchObject({
       status: "running",
@@ -166,7 +164,7 @@ it.each(["running", "paused"] as const)(
       researcher_refresh_count: 0,
     });
     const notice = f.store.messages(f.s.research_id).at(-1)!.text;
-    expect(notice).toContain("Continue the research from the supplied summary");
+    expect(notice).toContain("saved conversation");
     expect(notice).not.toContain("provider exhausted retries");
     expect(notice).not.toContain("Your conversation is restarting");
     await expect(
@@ -176,50 +174,6 @@ it.each(["running", "paused"] as const)(
       }),
     ).rejects.toThrow("stale");
     f.supervisor.stop();
-  },
-);
-
-it.each(["pausing", "paused"] as const)(
-  "keeps failed Researcher retries within the existing budget when Research is %s",
-  async (status) => {
-    const f = await supervisorFixture();
-    f.store.mutate(f.s.research_id, "failed_with_budget", (m) => {
-      m.research.status = status;
-      m.research.pause_reason = "budget";
-      m.research.researcher_status = "failed";
-      m.research.last_error = {
-        source: "researcher",
-        operation: "run",
-        occurred_at: new Date().toISOString(),
-        message: "provider exhausted retries",
-      };
-      m.research.worker_launches = 2;
-      m.research.limits.max_proposals = 2;
-    });
-    const task = structuredClone(researchTask(f.s));
-    task.limits.max_proposals = 2;
-    expect(() => f.supervisor.service.resume("retry-budget")).toThrow(
-      "Increase or remove",
-    );
-    expect(() => f.supervisor.service.resume("retry-budget", task)).toThrow(
-      "Increase or remove",
-    );
-    expect(f.supervisor.service.research().researcher_status).toBe("failed");
-    task.limits.max_proposals = 3;
-    const notices = f.store.messages(f.s.research_id);
-    f.supervisor.service.resume("retry-budget", task);
-    expect(f.store.messages(f.s.research_id)).toEqual(notices);
-    expect(f.supervisor.service.research()).toMatchObject({
-      status,
-      researcher_status: "refresh_pending",
-      researcher_refresh_count: 0,
-      worker_launches: 2,
-      limits: { max_proposals: 3 },
-      last_error: {
-        source: "researcher",
-        message: "provider exhausted retries",
-      },
-    });
   },
 );
 
@@ -273,11 +227,7 @@ it.each(["queued", "executing"] as const)(
       error: "Model request failed",
     });
     f.supervisor.service.resume("recover-researcher");
-    expect(
-      f.store.metadata<ResearcherContext>(
-        researcherContextKey(f.s.research_id),
-      )!.source,
-    ).toEqual(source);
+    expect(f.supervisor.service.research().researcher_session).toEqual(source);
 
     // Cleanup can append native cancellation/tool records after failure was reported.
     manager.appendMessage({
@@ -357,23 +307,19 @@ it.each(["queued", "executing"] as const)(
     expect(started).toHaveLength(2);
     expect(
       f.store.metadata(researcherContextKey(f.s.research_id)),
-    ).toMatchObject({
-      request_id: "recover-researcher",
-      kind: "retry",
-      source: finalSource,
-      resume_dispatch: true,
-    });
+    ).toBeUndefined();
+    expect(f.supervisor.service.research().researcher_session).toEqual(
+      finalSource,
+    );
     await expect(
       f.internal.dispatch("retired-final-session", "session", {
         actor,
         session: source,
       }),
     ).rejects.toMatchObject({ code: "forbidden" });
-    expect(
-      f.store.metadata<ResearcherContext>(
-        researcherContextKey(f.s.research_id),
-      )!.source,
-    ).toEqual(finalSource);
+    expect(f.supervisor.service.research().researcher_session).toEqual(
+      finalSource,
+    );
   },
 );
 
@@ -419,8 +365,8 @@ it("rejects a refresh whose handoff finishes writing after the Researcher has fa
   releaseWrite.resolve();
   await rejected;
   expect(f.supervisor.service.research()).toMatchObject({
-    status: "pausing",
-    pause_reason: "researcher_failed",
+    status: "paused",
+    pause_reason: "researcher_error",
     researcher_status: "failed",
     last_error: { message: "Provider exhausted retries" },
   });
@@ -491,7 +437,7 @@ it("refresh keeps the running Researcher and counts only completed refreshes", a
   expect(started).toHaveLength(1);
 });
 
-it.each(["reload", "retry"] as const)(
+it.each(["reload"] as const)(
   "does not count a registered %s context as an explicit refresh",
   async (kind) => {
     const started = deferred<RunnerOptions>();
@@ -553,14 +499,14 @@ it("retains the source and interruption notice when rebuilding a failed context 
   } satisfies ResearcherContext);
   f.store.mutate(f.s.research_id, "summary_failed", (m) => {
     m.research.status = "paused";
-    m.research.pause_reason = "researcher_failed";
+    m.research.pause_reason = "researcher_error";
     m.research.researcher_status = "failed";
     m.research.researcher_session = null;
   });
   f.supervisor.service.resume("retry-summary");
   expect(f.store.metadata(researcherContextKey(f.s.research_id))).toMatchObject(
     {
-      kind: "retry",
+      kind: "reload",
       source,
       notice: "Previous Pi was interrupted",
     },

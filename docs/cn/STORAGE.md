@@ -76,7 +76,7 @@ Git worktree 共享对象库，但检出的文件仍各自占磁盘。ignored �
 
 工作目录编码来自绝对路径：去掉开头的路径分隔符，再将路径分隔符和冒号替换为 `-`。Researcher 使用 `<项目>/.evoresearch/<research_id>/`；Worker 与审查它的 Reviewer 都使用该 Worker 的 worktree，因此位于同一个 sessions 子目录，但各有独立 JSONL。这里不按角色名称再分目录，也不把对话 JSONL 存入项目研究目录。界面的 Session file 显示实际文件路径。
 
-Researcher refresh 保留原进程和 Agent，继续写同一个会话文件，以原生 compaction 重置上下文；失败恢复和显式加载已停止研究仍创建新会话。复用 Reviewer 也继续写同一个文件，各轮审查保存各自的历史边界。角色与文件的对应关系以数据库引用为准，不能只靠目录名判断。路径构造见 [session.ts](../../src/pi/session.ts)。
+Researcher refresh 保留原进程和 Agent，继续写同一个会话文件，以原生 compaction 重置上下文。API 错误恢复继续原进程和原会话；内部故障 Researcher 收尾后重新打开原会话，不能安全继续时明确报错。显式加载已停止研究仍创建新会话。复用 Reviewer 也继续写同一个文件，各轮审查保存各自的历史边界。角色与文件的对应关系以数据库引用为准，不能只靠目录名判断。路径构造见 [session.ts](../../src/pi/session.ts)。
 
 同一 Worker 的 Reviewer 共享背景仅缓存在 Supervisor 内存，通过 IPC 交给角色进程；Worker 结束或 Supervisor 关闭时释放。不会新增缓存文件、数据库字段或 JSONL 缓存元数据，也不从 user 消息提取缓存。完整首次输入由 Pi 正常记录为一条 user 消息。Reviewer 是独立新会话，不复制 Researcher 原生历史或初始化 compaction。详见 [上下文设计](CONTEXT.md#构造本次审查上下文)。
 
@@ -148,9 +148,9 @@ Windows 先探测 PID 是否存在，明确已退出时不再启动 PowerShell �
 
 attach 首先在 SQLite 原子占用该研究，运行中和已停止的记录均只允许一个 Pi attach；原 Pi detach、退出或被确认已退出后，另一 Pi 才可接手。运行中连接已发布的 Supervisor 内部 API，并核对研究 ID 和实例 ID。已停止记录由当前 Pi 创建随机回环端口的只读 API，供 TUI 获取保存状态；两者均不提供网页。`dashboard` 按需在当前 Pi 启动独立网页服务，运行中将已认证 API 请求转发到 Supervisor，停止后直接读取保存记录。网页服务优先使用研究配置端口，占用时改用系统分配端口。stop、detach、切换 attachment 或退出 Pi 都关闭网页服务；stop 保留只读 attachment 及其占用，不自动重开网页。只读服务不轮询其他 Pi；实时网页仅保留 Supervisor 进程退出检测。
 
-`researcher_refresh_count` 仅统计成功的主动 refresh：摘要和新会话位置保存成功后增加一次，重复登记不重复增加。失败、尚未完成、加载旧研究、失败重试和退出状态核对都不增加。运行身份由已有 nonce/token 校验，refresh 来源按请求关联，不依赖这个统计值。
+`researcher_refresh_count` 仅统计成功的主动 refresh：摘要和新会话位置保存成功后增加一次，重复登记不重复增加。失败、尚未完成、加载旧研究、API 恢复、内部故障恢复和退出状态核对都不增加。运行身份由已有 nonce/token 校验，refresh 来源按请求关联，不依赖这个统计值。
 
-运行中的 Researcher 最终失败会保存原始错误并暂停新派发，Supervisor 和正常 Worker 保持运行；Worker 失败仍局部结束，不引入 Worker 恢复。`resume` 等旧 Researcher 清理结束后，用最后可用来源建立新会话；登记成功且预算允许时，在同一次恢复中开放派发。重建失败仍保持暂停，不自动再次重建。Supervisor 自身致命失败则结束运行实例，需 `start` 加载旧进度。完整状态限制见[命令参考](COMMANDS.md)。
+Researcher 的 API 错误和内部故障都会暂停所有新 LLM 请求；当前请求、工具和后台实验仍可完成。API 错误记录 `api_error` 并保留角色，`resume` 只恢复当前 Supervisor 持有、未结束的对应 Agent，继续原生模型流程，不追加 Continue 或摘要。内部故障记录 `failed` 并收尾；确认旧角色清理后，resume 重新打开 Researcher 原会话，同时恢复其他当前 API 等待角色并将研究设为 running。会话不可安全继续时再次报错并暂停。内部故障的 Worker／Reviewer 不自动恢复。Supervisor 自身致命失败结束整个实例，需 `start` 加载旧进度。完整边界见[命令参考](COMMANDS.md)。
 
 ## 外部进程与平台
 
@@ -168,11 +168,11 @@ Supervisor 会分别记录 Agent 退出和资源清理。每次角色启动在 `
 
 Supervisor 的 Guard 使用同样的 receipt 格式，文件为 `logs/supervisor-<research-id>-<instance-id>.cleanup.json`，登记及清理结果保存在该实例已有的 `supervisor_run` metadata 中；不新增 events 或日志内容副本。Windows 沿用同一 Job Object／best-effort 路径及其限制。
 
-单独强杀未完成的 Worker 时，Supervisor 立即记录 `failed`，用 queue inbox 通知 Researcher，并取消这个 Worker 尚在执行的 Reviewer；相关审查记为 `interrupted`。Worker 的失败或完成状态不立即释放并发名额：其自身及 Reviewer 的 Guard 仍在收尾或结果未确认时继续占用，晚到的成功清理结果可以解除占用。Reviewer 单独失败时，等待它的 Worker 收到审查错误；旧 Reviewer 未完成清理前不启动下一轮。Researcher 单独失败不会自动重启，也不会连带停止其他 Worker。
+单独强杀未完成的 Worker 时，Supervisor 立即记录 `failed`，用 queue inbox 通知 Researcher，并取消这个 Worker 尚在执行的 Reviewer；相关审查记为 `interrupted`。Worker 的失败或完成状态不立即释放并发名额：其自身及 Reviewer 的 Guard 仍在收尾或结果未确认时继续占用，晚到的成功清理结果可以解除占用。Reviewer 内部故障时，等待它的 Worker 收到审查错误；旧 Reviewer 未完成清理前不启动下一轮。Reviewer 的 API 等待仍保留原审查，Worker 继续等待结果。Researcher 故障不会连带终止正常 Worker 的工具或实验，但会阻止它们发起新模型请求，直到用户恢复。
 
 可执行收尾的角色在失败或停止时，仍会保存最终原生会话引用，包括模型报错和工具取消后产生的记录。失败、中断或取消的 Worker，以及未完成审查的 Reviewer，允许补齐这些会话记录；已接纳的完成/放弃结果及完成审查的会话边界保持不变。SIGKILL 无法执行这一步，保留最后一次已确认的引用，不把未知内容补进历史。
 
-角色退出时取消其未完成的控制命令（如 `/compact`），避免在后续会话中重放；人类输入和 Worker 通知所在的 inbox 继续保留。Researcher 不处于 running/idle 时不接收新的手动压缩请求。LLM 名额按进程身份和退出状态回收，僵尸进程视为已退出，身份无法确认时继续保留占用。
+角色退出时取消其未完成的控制命令（如 `/compact`），避免在后续会话中重放；人类输入和 Worker 通知所在的 inbox 继续保留。研究暂停或 Researcher 不处于 running/idle 时，不接收新的人工输入或手动压缩请求。LLM 名额按进程身份和退出状态回收，僵尸进程视为已退出，身份无法确认时继续保留占用。
 
 清理结果未确认时保留错误和容量约束，需要排查残留进程，不能仅修改 Agent 状态来假定资源已释放。正常管道收尾会继续读取已写入输出；强制终止 Windows 命令 Job 会同时终止启动助手，因此仍在助手内存或尚未转发的管道输出不能保证保存。
 

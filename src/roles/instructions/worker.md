@@ -31,7 +31,7 @@ Before `request_review`, before each formal experiment and before `complete_work
 Background tool results and completion notifications report status and log paths, not command output; read or grep the log yourself. Rely on the completion notification by default, and check progress only when it helps you decide whether to continue:
 
 - To monitor, call `bash_job({action: "get", job_id, wait: seconds})` with a positive interval. It returns on completion or when the interval expires. Then read the log and continue, adjust the interval or stop the task.
-- Otherwise do other permitted work or end your reply. Completion resumes this conversation unless a tool result already delivered the final status. There are no periodic notifications.
+- Otherwise do other permitted work or end your reply. Finished tasks notify this conversation when model requests are allowed, unless a tool result already delivered the final status. There are no periodic notifications.
 
 Ending a reply while a background task or subagent is still active, or before its result has been delivered, only waits for it. Ending a reply when nothing is pending and `complete_worker` has not succeeded ends this Worker as **failed**. A final chat message does not close the assignment.
 

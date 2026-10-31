@@ -38,13 +38,13 @@ Dashboard 侧栏依次为 **Agents → Population → Results → Activity → S
 
 Agents 使用与 Population 相同的 React Flow 画板，支持缩放、平移和缩略图。默认显示当前委派：Researcher → 未结束的 Worker → 正在审查的 Reviewer；Worker 同层排列，不按代码继承关系嵌套。勾选 **Show saved Agents** 可加入已结束的 Worker 和审查节点。两种画板都支持聚焦节点后按 Enter／Space 打开会话或详情，节点内的后代折叠按钮保持独立键盘操作。节点结构变化时重新适配画板视野，普通状态或消息更新不重置视野。
 
-Researcher 节点直接显示其状态：`starting` 初始化，`running` 处理输入（包括输入准备、模型推理、工具执行和压缩），`idle` 等待输入或通知，`refresh_pending` 等待失败重建，`failed` 运行失败，`stopped` 已停止。主动 refresh 在原实例中执行，期间为 `running`。通知仅进入 inbox 不改变状态；正式处理才进入 `running`。研究暂停只限制新 Worker 派发，不意味着 Researcher 空闲。Worker 保留任务阶段状态；Reviewer 的 `completed` 表示审查结束，通过与否由独立的审查结论表示。
+Researcher 节点直接显示其状态：`starting` 初始化，`running` 处理输入（包括输入准备、模型推理、工具执行和压缩），`idle` 等待输入或通知，`api_error` 因模型请求错误等待恢复，`failed` 内部故障，`stopped` 已停止。主动 refresh 在原实例中执行。全局 pause 不覆盖角色原阶段，只阻止新模型请求；通知进入 inbox 也不会唤醒暂停或 API 等待的角色。Worker 的 API 错误优先于实验排队标签，实验当前状态由 Evaluation 单独显示。Reviewer 的 `api_error` 仍是未结束审查，`completed` 才表示审查结束，通过与否由独立结论表示。
 
 Agents 的 Research time 从研究创建时计算墙钟经过时间，暂停及同一研究重新加载前的间隔仍计入 walltime 预算。运行中使用浏览器时钟；正常 stop 或正常收尾后，复用 SQLite 的 `supervisor_run.exit.recorded_at`，显示结束时间减去研究创建时间，不再继续增长。结束时间包含资源收尾，不能与实验净运行时间混淆。强杀恢复先比较最后一个业务 event 和原生会话（包括 subagent）的完整记录时间，以最后可信活动估算结束时间，保存到该实例的 supervisor_run.last_activity_at，并显示 Estimated from last activity。取证在等待旧进程收尾前完成，不将后来检测、取消或修复记录的时间算进估算。会话不可读时使用最后的业务 event；没有输出的运行间隔无法精确推算。回放尚未停止的历史时，使用选中 event 的 created_at 计算当时经过时间；停止后的历史保留该实例的结束时间。每次实验的实际耗时仍可在 Runs 查看。
 
 宽且足够高的桌面窗口中，Agents 的统计卡片采用紧凑排版，画板使用剩余高度，默认收起研究说明时无需滚动即可看到整个画板；较小窗口或展开研究说明时允许页面滚动。Agents 与 Population 的节点宽度一致，首次适配及“适配全部”均不超过 1 倍缩放，用户仍可手动放大。Population 图例中的普通线表示代码继承，强调线表示选中节点的祖先路径。
 
-点击节点在侧边打开会话，默认查看 **Context**，可切换 **Full History** 并分页。前者是 Pi 压缩后保留的消息，后者包含压缩前的原生会话记录；都不代表逐次 API 请求的完整输入。只有 Researcher 提供输入，通过 `/compact [说明]` 调用压缩；停止、历史查询、断线等只读条件下输入和发送控件置灰，草稿保留。Worker、Reviewer 只读；Reviewer 可按审查轮次切换会话，并展开相应反馈。每次真正开始的 `request_review()` 对应一轮；复用同一 Reviewer 也会新建一轮，轮询结果不增加轮次。侧边栏标题显示真正的 Reviewer ID；审查信息区提供关联 Worker 的会话入口、被审查的 commit，以及完成后的批准或要求修改结论。轮次选择器只列轮次与时间，反馈独立折叠；切换轮次后重新收起，避免误认上一轮反馈。打开默认节点时显示最新一轮。复用 Reviewer 保留之前的上下文，继续使用所有角色共用的最近消息分页，不按审查轮次另作折叠；查看历史轮次时，内容截止到该轮保存的会话位置，不显示后续轮次。
+点击节点在侧边打开会话，默认查看 **Context**，可切换 **Full History** 并分页。前者是 Pi 压缩后保留的消息，后者包含压缩前的原生会话记录；都不代表逐次 API 请求的完整输入。只有 Researcher 提供输入，通过 `/compact [说明]` 调用压缩；停止、历史查询、断线等只读条件下输入和发送控件置灰。研究暂停或 Researcher 不可用时清空未发送文本。Worker、Reviewer 只读；Reviewer 可按审查轮次切换会话，并展开相应反馈。每次真正开始的 `request_review()` 对应一轮；复用同一 Reviewer 也会新建一轮，轮询结果不增加轮次。侧边栏标题显示真正的 Reviewer ID；审查信息区提供关联 Worker 的会话入口、被审查的 commit，以及完成后的批准或要求修改结论。轮次选择器只列轮次与时间，反馈独立折叠；切换轮次后重新收起，避免误认上一轮反馈。打开默认节点时显示最新一轮。复用 Reviewer 保留之前的上下文，继续使用所有角色共用的最近消息分页，不按审查轮次另作折叠；查看历史轮次时，内容截止到该轮保存的会话位置，不显示后续轮次。
 
 Population 的 Baseline 与 Worker 详情和 Agents 会话使用相同的窗口右侧抽屉，覆盖页面，不挤压画板；窄屏占满窗口。标题、页签及底部操作固定，中间内容独立滚动，Esc 或关闭按钮收起详情。Worker 的 Code parent、Parent commit 和 Final commit（尚未交付时显示 Not delivered）固定在页签上方；最终提交保存提交的报告与结果，run 卡片的 Code commit 是该次实验使用的代码版本，Output commit 是程序保存该次输出的提交。Runs 从各 run 的输出提交读取已保存日志，干净回退后仍可查看；没有输出提交的失败 run 只能读取仍在磁盘上的日志，删除后显示不可用。Worker 详情保留 Metrics、Assignment、Report、Result、Runs；不再放 Diff、Review、Session 页签或 Reviewer history 按钮。**View Worker conversation** 跳到 Agents 打开该 Worker，审查记录从其会话或 Agents、Activity 进入；即使 Worker 已结束，也会把所选历史分支临时加入画板。关闭会话后恢复当前委派显示。代码继承关系只在 Population 的演化树展示。
 
@@ -108,15 +108,15 @@ Agent 查询工具另有目的：列表只返回 ID、description 和 result；�
 
 Researcher 会话默认浏览，输入框置灰；按 Enter、Ctrl+N（fullscreen 下也可点击输入框）启用编辑。输入统一经 Supervisor 投递到 Researcher 进程，由原生 `AgentSession.prompt()` 处理，保留 input hook、skill/模板展开、无需交互 UI 的已加载插件命令及 queue/steer；命令补全信息从角色进程读取。编辑状态下 Enter 在忙时使用 steer，空闲时正常开始对话；follow-up 快捷键在忙时排队。面板实现多角色页面、Population 列表和导航；`/evoresearch pause`、`resume`、`stop` 等管理命令在宿主 Pi 输入框执行，未适配的 Pi 内置命令同样回宿主执行。
 
-宿主 Pi 的 `/evoresearch` 命令补全与 help 分别说明 pause、resume、stop。面板暂停状态旁显示 `new proposals paused`：仅关闭新增 proposal，已接受（含排队）的 Worker 继续，正常 Researcher 仍可处理输入和结果。Researcher 失败也会暂停派发，保留原始错误。`resume` 必要时重建 Researcher，登记成功且预算允许才重新开放派发，不重启失败 Worker；初始化期间禁止重复恢复。`stop` 才取消角色和托管进程。完整边界见[命令参考](COMMANDS.md)。
+宿主 Pi 的 `/evoresearch` 命令补全与 help 分别说明 pause、resume、stop。pause 立即阻止所有新模型请求，已发出的请求、工具和后台实验可以完成；消息输入禁用并清空草稿，不另外保留未发送文本。Researcher 的 API 错误和内部故障都暂停研究，保留错误原因。resume 恢复当前 API 等待角色并将研究设为 running；内部故障 Researcher 确认收尾后重新打开原会话，暂停中的初始化则继续。预算和 Worker 并发只限制新 Worker，不阻止已有角色恢复。stop 才取消角色和托管进程。完整边界见[命令参考](COMMANDS.md)。
 
-Dashboard 的研究控制在运行时显示 Pause，暂停后显示 Resume；失败恢复仍使用同一入口。暂停研究的 Researcher 正在 starting/refresh_pending 时显示 Keep paused，点击后取消自动恢复派发的意图，重建及已有 Worker 继续，初始化成功后仍保持暂停。它不重复提交恢复请求；历史和只读条件下控制仍禁用。
+Dashboard 的研究控制在运行时显示 Pause，暂停后显示 Resume；错误恢复仍使用同一入口。研究 paused 时可 Resume，包括 Researcher 正在 starting 的情况；恢复开始后显示 Pause，可再次暂停后续模型请求。历史和只读条件下控制仍禁用。`api_error` 显示错误原因和等待恢复提示，但它仍是当前角色，不归入已结束 Agent；Reviewer 会话继续连接，等待实验的标签不能盖住 API 错误。实验是否仍在执行由 Evaluation 记录决定。
 
 输入时使用前台 Pi 的编辑按键；只读页和浏览状态由面板导航。关闭面板恢复宿主，不改写全局快捷键。后台插件的快捷键、临时 UI 叠层、widget、header/footer/editor 不跨进程转发。角色本身始终以无交互 UI 模式运行，不因用户打开会话而切换执行方式。
 
 角色页使用固定两行状态栏：第一行显示角色、INPUT/BROWSE/READ ONLY 和跟随状态；第二行依次显示模型、`think:<等级>`、上下文占用、当前回复的 TPS，运行状态放在最后。宽窗口带上下文用量条，70% 起用 warning、90% 起用 error 色；窄窗口优先保留模型、thinking 和上下文，省略用量条、TPS 和排队消息数。使用 Pi 当前主题的前景和底色，不要求 Nerd Font。
 
-TUI 的现有快照轮询检测到连接失败时，保留已加载内容和输入草稿，显示 disconnected、清空 TPS 和压缩状态并禁用 Researcher 输入。临时断线恢复后可重新输入；后台退出或实例改变导致断线时，应返回 Pi 重新 `attach`，不会自动切换到另一种查看服务。
+TUI 的现有快照轮询检测到连接失败时，保留已加载内容，显示 disconnected、清空 TPS、压缩状态及未发送文本，并禁用 Researcher 输入。临时断线恢复后可重新输入；后台退出或实例改变导致断线时，应返回 Pi 重新 `attach`，不会自动切换到另一种查看服务。
 
 已结束 Worker 和固定历史审查只读取保存记录，不轮询实时会话；Latest Reviewer 目标仍可等待后续审查。
 
@@ -215,7 +215,7 @@ React 状态不等于研究历史。研究事实来自当前事件快照；交�
 
 实现入口：[panel.ts](../../src/ui/panel.ts)（布局与按键路由）、[conversation-pane.ts](../../src/ui/conversation-pane.ts)（会话）、[researcher-input.ts](../../src/ui/researcher-input.ts)（输入）、[population-page.ts](../../src/ui/population-page.ts)、[pages.ts](../../src/ui/pages.ts)（Agents 与 Settings）、[chrome.ts](../../src/ui/chrome.ts)（页头与按键提示）、[population.ts](../../src/ui/population.ts)、[App.tsx](../../web/src/app/App.tsx)、[features/](../../web/src/features/)、[theme/tokens.css](../../web/src/theme/tokens.css)、[MarkdownDocument.tsx](../../web/src/components/MarkdownDocument.tsx)、[session-log.ts](../../src/server/session-log.ts)。
 
-面板只有 Agents、Population、Settings 三页，1–3 和 ←/→ 用于切页。Researcher 会话默认浏览。按 Enter、Ctrl+N（fullscreen 下也可点击输入框）启用输入后，这些键才作为普通文本与光标移动；Ctrl+N 或 Esc 回到浏览模式。已打开的面板和网页也会在收到停止状态后立即变为只读，草稿保留；停止后的面板保留置灰输入框，按 Enter 或 Ctrl+N 会说明输入不可用；网页也禁用修改操作，HTTPS 服务拒绝所有研究控制命令。
+面板只有 Agents、Population、Settings 三页，1–3 和 ←/→ 用于切页。Researcher 会话默认浏览。按 Enter、Ctrl+N（fullscreen 下也可点击输入框）启用输入后，这些键才作为普通文本与光标移动；Ctrl+N 或 Esc 回到浏览模式。已打开的面板和网页也会在收到停止状态后立即变为只读，并清空未发送文本；停止后的面板保留置灰输入框，按 Enter 或 Ctrl+N 会说明输入不可用；网页也禁用修改操作，HTTPS 服务拒绝所有研究控制命令。
 
 ## 研究总用量
 

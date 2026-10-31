@@ -47,7 +47,7 @@ it("records activity while research is paused, without duplicate events", async 
   expect(f.store.getResearch(f.s.research_id).researcher_status).toBe("idle");
 });
 
-it.each(["starting", "refresh_pending", "failed", "stopped"] as const)(
+it.each(["starting", "api_error", "failed", "stopped"] as const)(
   "does not let late activity overwrite %s",
   async (status) => {
     const f = await fixture();
@@ -71,7 +71,7 @@ it("rejects stale processes and invalid activity values", async () => {
   expect(f.store.getResearch(f.s.research_id).researcher_status).toBe("idle");
 });
 
-it.each(["running", "idle", "failed", "refresh_pending", "stopped"] as const)(
+it.each(["running", "idle", "failed", "api_error", "stopped"] as const)(
   "saving a native session preserves %s",
   async (status) => {
     const f = await fixture();

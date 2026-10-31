@@ -19,44 +19,38 @@
 | `/evoresearch view`                 | 打开已选定研究的 TUI                                                                                                                                                                               |
 | `/evoresearch dashboard`            | 启动或复用 Dashboard 服务，并打印完整访问链接                                                                                                                                                      |
 | `/evoresearch stop`                 | 停止当前研究的角色和托管进程，保存日志、中断状态；Pi 保持运行                                                                                                                                      |
-| `/evoresearch pause`                | 停止接受新 proposal，已有 Worker 继续执行                                                                                                                                                          |
-| `/evoresearch resume`               | 恢复 pausing/paused 研究；读取原路径的 `research.md` 应用限制变更，必要时重建 Researcher，成功后恢复派发                                                                                           |
+| `/evoresearch pause`                | 阻止所有研究 Agent 发起新的 LLM 请求；已发出的请求、工具和后台实验可以完成                                                                                                                                                          |
+| `/evoresearch resume`               | 恢复 paused 研究；继续当前 Agent，必要时恢复故障 Researcher，并读取原路径 `research.md` 的限制变更                                                                                           |
 
 `check` 不调用 LLM、setup 或 evaluator，也不创建研究记录。它验证 baseline 文件、JSON Schema、汇总关系、运行时依赖的 Git/LFS 配置，以及 baseline 提交的 `.gitignore` 忽略 `/.evoresearch/`；任务特有的软件、数据和硬件由准备流程验证。`start` 还会确认检查期间分支、HEAD 和工作区没有改变。
 
 ## 暂停与恢复的准确含义
 
-`pause` 只关闭新 proposal 的入口，不冻结对话或进程：
+`pause` 立即将研究标为 `paused`，统一阻止三类 Agent 的新 LLM 请求，不等待 Worker 全部结束。已发出的请求、当前工具调用和后台实验可以完成，结果与通知照常保存。暂停期间通知不会自动触发新请求；TUI 和 Dashboard 清空并禁用 Researcher 输入，手动 compact 也不可用。需要终止角色和实验时使用 `stop`。
 
-- 已接受的 Worker，包括仍在排队的，继续启动、审查、运行实验和收尾。
-- Researcher 仍可继续当前对话、处理用户消息和 Worker 通知、整理结果，但不能派发新 Worker。
-- `pausing` 表示已有 Worker 尚未全部结束；`paused` 表示它们都已结束，不表示 Researcher 停止对话或不再请求模型。
+研究已暂停时，重复 `pause` 直接跳过，不重复通知、记录事件或覆盖原因。`resume` 在一次事务中恢复当前 API 等待角色并将研究设为 `running`；再次执行会因已经运行而拒绝。恢复后可重新 pause，继续阻止后续模型请求。正常 `resume` 不追加通用的 Continue 消息，原本空闲的 Agent 不会被强行唤醒。
 
-重复 `pause` 不重复发送通知或覆盖暂停原因。用户在 Researcher 重建期间执行 `pause`，会撤销本次恢复派发的请求；重建完成后仍保持暂停。
+proposal 总数、研究时间和 Worker 并发上限只限制是否接收新 Worker，不自动暂停整个研究。最后一个 proposal 名额用完时工具返回提醒，之后提交明确报错；已有任务继续，Researcher 收集结果后自然进入 `idle`。恢复已有 Agent 不增加 proposal 数或占用新的 Worker 名额，也不要求还有剩余预算。
 
-需要立即终止角色和托管实验时使用 `stop`。
+模型请求先使用 Pi 原生重试。Pi 不再重试后，角色记录 `api_error`，保留进程、原会话和后台任务，等待用户恢复。Researcher 的 API 错误或内部故障都会触发全局 pause；Worker／Reviewer 单独出错只报告，不暂停整个研究。Reviewer 的 API 错误不结束原 `request_review`，审查仍保持等待。框架不提供局部恢复工具；上游可取消对应 Worker，或等待用户下一次全局暂停和恢复。
 
-时间或 proposal 总预算耗尽也会阻止新派发；Worker 并行容量满时，新的派发调用会返回容量错误；Researcher 需等空位再派发。
+`resume` 只恢复当前 Supervisor 仍管理、尚未结束的 `api_error` Agent；历史审查和已经取消、完成的角色不会重新启动。API 恢复从失败前的有效上下文继续 Pi 原生请求和重试，不重新执行成功工具，不额外压缩原对话，也不为 Worker／Reviewer 添加恢复指令。已经开始的摘要或自动压缩继续原操作。Researcher 在本次恢复了 API 出错角色时会收到一条状态通知，放在积压 Worker 更新之后、同一批交给模型；它描述正在重试，不保证 API 已正常。
 
-Researcher 的对话最终失败、初始化失败或进程异常退出，会统一记录 `failed` 并暂停新派发；Supervisor 保持运行，已接受的 Worker 继续。手动 compact 的摘要 API 失败只报告本次操作错误并保留会话。Worker／Reviewer 的失败仍局部处理，不自动暂停整个研究；正在正常等待工具或后台实验的 Worker 不受 Researcher 失败连带影响。Supervisor 自身致命失败则收尾退出，之后通过 `start` 加载旧进度。
+内部故障记录为 `failed`，走原有角色收尾。确认旧进程及资源已收尾后，`resume` 将故障 Researcher 设为 `starting`、重新打开原会话，同时恢复其他当前 API 等待角色并将研究设为 `running`。会话不可安全继续或问题仍未解决时，Researcher 再次报错并暂停研究，不用摘要替代，也不重放未完成工具。内部故障的下游 Worker／Reviewer 不自动恢复。Supervisor 自身致命失败则完整收尾退出，之后使用 `start` 加载保存进度。
 
-LLM 限流或额度不足等错误先遵循 Pi 的重试设置；Researcher 重试耗尽后才进入上述失败流程。Researcher 失败时，TUI 和 Dashboard 清空并禁用消息输入，显示失败原因并提示先处理原因、再执行 `resume`。后端也拒绝发往失败 Researcher 的新消息，防止界面尚未更新时误提交。健康 Researcher 在普通暂停期间仍可对话。暂停和 Researcher 失败都不关闭 Dashboard，查看和恢复入口继续可用；`dashboard` 每次都显示完整 URL，由用户在浏览器中打开，不自动启动浏览器。
+`resume` 不重置累计 proposal 数或开始时间；暂停期间仍计入研究总时间。其状态判断如下：
 
-`resume` 不清零累计 proposal 数或开始时间；暂停期间仍计入研究总时间。其状态判断如下：
+| 当前情况 | 行为 |
+| --- | --- |
+| running | 拒绝：研究已经运行 |
+| paused，Researcher 正常或 api_error | 恢复当前 API 等待角色并解除全局暂停 |
+| paused，Researcher failed | 确认旧角色收尾后重新打开原会话，同时恢复其余 API 等待角色并解除暂停 |
+| paused，Researcher starting | 解除暂停，让原初始化继续，不另建角色 |
+| stopped | 拒绝：使用 `start` 加载旧进度 |
 
-| 当前情况                            | 行为                                                                               |
-| ----------------------------------- | ---------------------------------------------------------------------------------- |
-| running                             | 拒绝：研究已经运行                                                                 |
-| pausing/paused，Researcher 正常     | 检查预算，恢复派发并通知 Researcher                                                |
-| pausing/paused，Researcher failed   | 检查预算及已知清理阻碍，请求重建；初始化期间保持暂停，登记成功后复查预算并恢复派发 |
-| Researcher starting/refresh_pending | 拒绝重复恢复，等待初始化完成                                                       |
-| stopped                             | 拒绝：使用 `start` 加载旧进度                                                      |
+暂停和 Researcher 错误都不关闭 Dashboard，查看和恢复入口继续可用；`dashboard` 每次显示完整 URL，由用户打开，不自动启动浏览器。
 
-预算耗尽时需先增加或移除对应限制，不能绕过预算单独重建。摘要期间若时间预算到限，Researcher 可以初始化成功，但研究仍保持暂停。重建再次失败会保留原来的可用会话来源和新错误，供下一次显式恢复。
-
-重建等待旧角色和资源清理完成后，使用最后可用的会话作为摘要来源建立新会话；失败重试不增加 `researcher_refresh_count`。一次成功的 `resume` 包含重建和恢复派发，不需要再次执行。正常暂停恢复发送简短的恢复通知；失败恢复提示新 Researcher 从摘要和当前记录继续、先检查已有工作。原始错误保留在记录中，不整段加入恢复指令。未完成工具不重放；失败 Worker 不重启，正常 Worker 继续执行，暂停期间的结果仍经持久化 inbox 交付。
-
-`resume` 用来对照已连接研究原路径的 `research.md` 更新 YAML 任务限制；仓库、baseline、任务正文和 spec 必须与原任务一致。它不重新运行完整启动检查，不要求限制修改已提交，也不要求重新测量 baseline。完整格式见[任务约定](TASKS.md)，框架配置的固定规则见[配置说明](CONFIGURATION.md)。
+`resume` 用来对照已连接研究原路径的 `research.md` 更新 YAML 任务限制；仓库、baseline、任务正文和 spec 必须与原任务一致。限制实际变化时，会通知 Researcher 新的限制；限制未变且没有故障恢复时，不额外唤醒空闲 Researcher。它不重新运行完整启动检查，不要求限制修改已提交，也不要求重新测量 baseline。完整格式见[任务约定](TASKS.md)，框架配置的固定规则见[配置说明](CONFIGURATION.md)。
 
 ## Researcher 面板中的输入
 
@@ -66,7 +60,7 @@ LLM 限流或额度不足等错误先遵循 Pi 的重试设置；Researcher 重�
 - Pi follow-up 快捷键：按 `queue` 等当前工作结束后交付。
 - `/compact`：定制压缩，可附加压缩要求；Dashboard 的 Researcher 输入框也支持。
 
-面板与 Dashboard 都把输入交给后台 Supervisor，再投递给 Researcher，由原生会话处理插件命令、skill、prompt template 和 input hook；要求交互 UI 的命令不可用。Researcher 正在重建或没有可用会话时，输入保留在 inbox，待会话就绪后处理。所有 `/evoresearch ...` 管理命令都应按 Esc 返回普通 Pi 后输入。
+面板与 Dashboard 都把输入交给后台 Supervisor，再投递给 Researcher，由原生会话处理插件命令、skill、prompt template 和 input hook；要求交互 UI 的命令不可用。研究暂停、Researcher 处于 API 错误、故障或没有可用会话时，输入不可用；后端也拒绝这些输入，避免在恢复后意外执行。暂停前已经接受的输入和通知继续保留。所有 `/evoresearch ...` 管理命令都应按 Esc 返回普通 Pi 后输入。
 
 `/model`、`/reload`、`/quit` 等未适配的 Pi 内置命令在普通 Pi 输入框执行。`/model` 不改变已经冻结的研究默认模型。没有 Worker/Reviewer 手动压缩命令；`refresh_researcher` 是 Researcher 工具，不是人工 slash 命令。两种上下文操作见[上下文设计](CONTEXT.md)。
 

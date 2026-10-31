@@ -562,14 +562,14 @@ it("pauses after an unexpected Researcher exit without stopping its Supervisor",
   await f.internal.schedule();
   expect(f.store.getResearch(f.s.research_id)).toMatchObject({
     status: "paused",
-    pause_reason: "researcher_failed",
+    pause_reason: "researcher_error",
     researcher_status: "failed",
     last_error: { source: "researcher", operation: "run" },
   });
   expect(() => f.supervisor.service.resume("explicit-recovery")).not.toThrow();
 });
 
-it.each([null, "user", "budget", "researcher_failed"] as const)(
+it.each([null, "user", "researcher_error"] as const)(
   "records stopped directly and restores dispatch from pause reason %s on explicit startup",
   async (reason) => {
     const ready = deferred<void>();

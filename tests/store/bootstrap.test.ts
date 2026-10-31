@@ -300,7 +300,7 @@ it("reports an incompatible schema without rewriting or migrating its columns", 
   }
 });
 
-it.each([0, 9])(
+it.each([0, 9, 10])(
   "rejects unsupported data format %i without migrating the database",
   (version) => {
     const store = database();

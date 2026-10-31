@@ -1,3 +1,4 @@
+import { isReviewActive } from "../domain/review.js";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
   CombinedAutocompleteProvider,
@@ -200,7 +201,7 @@ export class ConversationPane {
       !target ||
       this.deps.readOnly() ||
       (worker && TERMINAL_WORKERS.has(worker.status)) ||
-      (review && review.status !== "running")
+      (review && !isReviewActive(review))
     ) {
       // Preserve the visible conversation until its persisted page arrives.
       if (this.remote || this.live) this.disconnect();

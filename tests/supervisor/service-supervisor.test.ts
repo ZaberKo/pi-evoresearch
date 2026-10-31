@@ -355,13 +355,13 @@ describe("Supervisor runner recovery and authorization", () => {
     ).rejects.toThrow("not launched");
   });
   it.each([false, true])(
-    "settles a failed Worker during pause only when no other Worker remains (other=%s)",
+    "records a failed Worker without clearing manual pause (other=%s)",
     async (otherActive) => {
       const f = await serviceFixture();
       const actor = await bindWorker(f);
       const supervisor = new Supervisor(f.db, f.s.research_id);
       f.db.mutate(f.s.research_id, "pause_fixture", (m) => {
-        m.research.status = "pausing";
+        m.research.status = "paused";
         if (otherActive) f.db.saveWorker(m, worker(f.s, "other-worker"));
       });
       await dispatch(supervisor, "failed", "failed", {
@@ -381,9 +381,7 @@ describe("Supervisor runner recovery and authorization", () => {
       expect(new Date(recordedError!.occurred_at).toISOString()).toBe(
         recordedError!.occurred_at,
       );
-      expect(f.db.getResearch(f.s.research_id).status).toBe(
-        otherActive ? "pausing" : "paused",
-      );
+      expect(f.db.getResearch(f.s.research_id).status).toBe("paused");
       const messages = () =>
         f.db
           .messages(f.s.research_id)
@@ -577,7 +575,7 @@ describe("Supervisor runner recovery and authorization", () => {
     f.store.mutate(f.s.research_id, "old_context", (m) => {
       m.research.researcher_session = source;
       m.research.researcher_status = "idle";
-      m.research.status = "pausing";
+      m.research.status = "paused";
     });
     f.store.setMetadata("runtime:" + f.s.research_id + ":researcher", {
       role: "researcher",
@@ -596,7 +594,7 @@ describe("Supervisor runner recovery and authorization", () => {
     expect(after.researcher_refresh_count).toBe(0);
     expect(after.researcher_session).toEqual(source);
     expect(after.researcher_status).toBe("failed");
-    expect(after.status).toBe("pausing");
+    expect(after.status).toBe("paused");
     expect(launch).not.toHaveBeenCalled();
     expect(f.store.worker(f.s.research_id, f.w.worker_id)).toEqual(before);
     expect(
@@ -987,7 +985,7 @@ describe("formal execution admission queue", () => {
     );
     // Pausing dispatch must not pause already accepted Workers' experiments.
     f.db.mutate(f.s.research_id, "pause", (m) => {
-      m.research.status = "pausing";
+      m.research.status = "paused";
     });
     await f.until(() =>
       expect(f.db.response("a-second")?.finished_at).not.toBeNull(),

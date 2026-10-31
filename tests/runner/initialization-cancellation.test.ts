@@ -27,8 +27,8 @@ it("publishes initialization diagnostics after the owning role was cancelled", a
     };
   });
   f.store.setMetadata(researcherContextKey(f.s.research_id), {
-    request_id: "refresh",
-    kind: "retry",
+    request_id: "reload",
+    kind: "reload",
     source,
   });
   const token = f.store.issueToken(f.s.research_id, "researcher");
@@ -59,8 +59,10 @@ it("publishes initialization diagnostics after the owning role was cancelled", a
     create({ ...options, additionalExtensionPaths: [subagentsPackagePath] }),
   );
   const recorded: SessionRef[] = [];
+  const methods: string[] = [];
   const pump = setInterval(() => {
     for (const call of f.store.pending(f.s.research_id, "supervisor")) {
+      methods.push(call.method);
       const args = JSON.parse(call.args);
       if (call.method === "session" && args.initialization_failed) {
         expect(controller.signal.aborted).toBe(true);
@@ -81,7 +83,8 @@ it("publishes initialization diagnostics after the owning role was cancelled", a
         agentDir,
         signal: controller.signal,
       }),
-    ).rejects.toThrow("Billed initialization failure");
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(methods).not.toContain("api_error");
     expect(recorded).toHaveLength(1);
     const { manager } = readRecordedSession(recorded[0]!, f.s.directory);
     const usage = manager.getEntries().find((entry) => entry.type === "usage");

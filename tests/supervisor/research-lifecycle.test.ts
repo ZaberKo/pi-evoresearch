@@ -1,422 +1,377 @@
-import { patchWorker } from "../support/worker-state.js";
-import { expect, it, vi } from "vitest";
-import type { SessionRef } from "../../src/protocol/index.js";
+import { expect, it } from "vitest";
+import type { Review, SessionRef } from "../../src/protocol/index.js";
 import { researchError } from "../../src/research-error.js";
-import {
-  researcherContextKey,
-  type ResearcherContext,
-} from "../../src/supervisor/researcher-context.js";
+import { ResearchService } from "../../src/supervisor/service.js";
+import type { LiveAgent } from "../../src/supervisor/research-lifecycle.js";
 import { researchTask } from "../../src/task/index.js";
-import { supervisorFixture } from "../support/supervisor.js";
+import { supervisorFixture, workerFixture } from "../support/supervisor.js";
+import { patchWorker } from "../support/worker-state.js";
 
-type Fixture = Awaited<ReturnType<typeof supervisorFixture>>;
-
-async function fixture(activeWorker = false) {
+async function fixture() {
   const f = await supervisorFixture();
-  patchWorker(f.supervisor.service, f.w.worker_id, {
-    status: activeWorker ? "running" : "failed",
+  const live: LiveAgent[] = [];
+  const service = new ResearchService(f.store, f.s.research_id, {
+    liveAgents: () => live,
   });
-  return f;
+  return { ...f, service, live };
 }
-
-function failResearcher(f: Fixture, message = "Researcher request failed") {
-  const error = researchError("researcher", "run", new Error(message));
-  f.store.mutate(f.s.research_id, "researcher_failed", (m) => {
-    f.supervisor.service.lifecycle.researcherFailed(m, error);
-  });
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+function failResearcher(f: Fixture) {
+  const error = researchError(
+    "researcher",
+    "run",
+    new Error("Internal Agent failure"),
+  );
+  f.store.mutate(f.s.research_id, "researcher_failed", (m) =>
+    f.service.lifecycle.researcherFailed(m, error),
+  );
   return error;
 }
-
-function context(f: Fixture) {
-  return f.store.metadata<ResearcherContext>(
-    researcherContextKey(f.s.research_id),
+function ready(f: Fixture) {
+  f.store.mutate(f.s.research_id, "role_registered", (m) =>
+    f.service.lifecycle.researcherReady(m),
   );
 }
-
-function registerRecoveredResearcher(f: Fixture, requestId: string) {
-  // Scheduling moves the accepted retry to starting before the new role registers.
-  f.store.mutate(f.s.research_id, "researcher_initializing", (m) => {
-    m.research.researcher_status = "starting";
-  });
-  f.store.mutate(f.s.research_id, "role_registered", (m) => {
-    f.supervisor.service.lifecycle.researcherReady(
-      m,
-      requestId,
-      "recovered-session",
-    );
-  });
+function review(
+  f: Fixture,
+  workerId: string,
+  reviewId: string,
+  status: Review["status"],
+): Review {
+  return {
+    review_id: reviewId,
+    reviewer_id: "reviewer-" + reviewId,
+    research_id: f.s.research_id,
+    worker_id: workerId,
+    reviewed_commit: f.s.baseline.commit,
+    status,
+    decision: null,
+    feedback: "",
+    session: null,
+    created_at: Date.now(),
+    finished_at: null,
+    last_error: null,
+  };
 }
 
 it.each([false, true])(
-  "Researcher failure pauses dispatch while preserving accepted work (active Worker: %s)",
-  async (activeWorker) => {
-    const f = await fixture(activeWorker);
+  "Researcher failure immediately pauses all model requests while retaining work (active Worker: %s)",
+  async (active) => {
+    const f = await fixture();
+    patchWorker(f.service, f.w.worker_id, {
+      status: active ? "running" : "failed",
+    });
     const worker = f.store.worker(f.s.research_id, f.w.worker_id);
     const error = failResearcher(f);
-    expect(f.supervisor.service.research()).toMatchObject({
-      status: activeWorker ? "pausing" : "paused",
-      pause_reason: "researcher_failed",
+    expect(f.service.research()).toMatchObject({
+      status: "paused",
+      pause_reason: "researcher_error",
       researcher_status: "failed",
       last_error: error,
     });
     expect(f.store.worker(f.s.research_id, f.w.worker_id)).toEqual(worker);
     expect(f.store.messages(f.s.research_id)).toEqual([]);
-    if (activeWorker) {
-      f.supervisor.service.workerProblem(
-        f.w.worker_id,
-        "Worker request failed",
-        "failed",
-        "worker",
-        "run",
-      );
-      expect(f.supervisor.service.research()).toMatchObject({
-        status: "paused",
-        pause_reason: "researcher_failed",
-        researcher_status: "failed",
-        last_error: error,
-      });
-    }
   },
 );
 
-it.each(["queue", "steer"] as const)(
-  "rejects %s input to a failed Researcher without queueing an unconsumable message",
-  async (mode) => {
-    const f = await fixture();
-    f.supervisor.service.message("Already accepted", "queue", "before-failure");
-    failResearcher(f, "HTTP 429: API quota exhausted after retries");
-    const research = f.supervisor.service.research();
-    const messages = f.store.messages(f.s.research_id);
-    expect(() =>
-      f.supervisor.service.message("Continue", mode, "failed-input"),
-    ).toThrow(/Researcher.*failed.*\/evoresearch resume/);
-    expect(f.supervisor.service.research()).toEqual(research);
-    expect(f.store.messages(f.s.research_id)).toEqual(messages);
-
-    f.supervisor.service.resume("recover-input");
-    registerRecoveredResearcher(f, "recover-input");
-    f.supervisor.service.message("Continue", mode, "recovered-input");
-    expect(f.store.messages(f.s.research_id)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ text: "Continue", mode }),
-      ]),
-    );
-  },
-);
-
-it("accepts input to a healthy paused Researcher without resuming Worker admission", async () => {
+it("manual pause and resume do not wake an idle Researcher or overwrite Agent states", async () => {
   const f = await fixture();
-  f.supervisor.service.pause("user", "pause-input");
-  f.supervisor.service.message(
-    "Summarize current results",
-    "queue",
-    "paused-input",
-  );
-  expect(f.supervisor.service.research()).toMatchObject({
-    status: "paused",
-    pause_reason: "user",
+  patchWorker(f.service, f.w.worker_id, { status: "running" });
+  const worker = f.store.worker(f.s.research_id, f.w.worker_id);
+  f.service.pause("pause");
+  const paused = f.service.research();
+  const events = f.store.events(f.s.research_id, 0);
+  f.service.pause("pause-again");
+  expect(f.service.research()).toEqual(paused);
+  expect(f.store.events(f.s.research_id, 0)).toEqual(events);
+  expect(f.service.pause("pause").duplicate).toBe(true);
+  f.service.resume("resume");
+  expect(f.service.research()).toMatchObject({
+    status: "running",
+    pause_reason: null,
     researcher_status: "idle",
   });
-  expect(f.store.messages(f.s.research_id)).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        kind: "user",
-        text: "Summarize current results",
-      }),
-    ]),
-  );
+  expect(f.store.worker(f.s.research_id, f.w.worker_id)).toEqual(worker);
+  expect(f.store.messages(f.s.research_id)).toEqual([]);
+  expect(f.service.resume("resume").duplicate).toBe(true);
+  expect(() => f.service.resume("new-resume")).toThrow("already running");
 });
 
-it.each([false, true])(
-  "repeated user pauses produce no duplicate event or inbox message (active Worker: %s)",
-  async (activeWorker) => {
-    const f = await fixture(activeWorker);
+it.each(["queue", "steer"] as const)(
+  "rejects %s input while paused and while the Researcher is unavailable",
+  async (mode) => {
+    const f = await fixture();
+    f.service.pause();
+    expect(() => f.service.message("Continue", mode, "paused-input")).toThrow(
+      "input is unavailable",
+    );
     failResearcher(f);
-    const before = f.supervisor.service.research();
-    const events = f.store.events(f.s.research_id, 0);
-    const inbox = f.store.messages(f.s.research_id);
-    const result = f.supervisor.service.pause("user", "first-pause");
-    f.supervisor.service.pause("user", "second-pause");
-    expect(result.seq).toBe(before.state_version);
-    expect(f.supervisor.service.pause("user", "first-pause").duplicate).toBe(
-      true,
+    expect(() => f.service.message("Continue", mode, "failed-input")).toThrow(
+      "input is unavailable",
     );
-    expect(f.supervisor.service.research()).toEqual(before);
-    expect(f.store.events(f.s.research_id, 0)).toEqual(events);
-    expect(f.store.messages(f.s.research_id)).toEqual(inbox);
+    f.service.resume("recover");
+    expect(() => f.service.message("Continue", mode, "starting-input")).toThrow(
+      "input is unavailable",
+    );
+    ready(f);
+    f.service.message("Continue", mode, "accepted-input");
+    expect(
+      f.store
+        .messages(f.s.research_id)
+        .some((m) => m.kind === "user" && m.text === "Continue"),
+    ).toBe(true);
   },
 );
 
-it.each([false, true])(
-  "a healthy Researcher resumes its existing conversation and accepted Workers (active Worker: %s)",
-  async (activeWorker) => {
-    const f = await fixture(activeWorker);
-    f.supervisor.service.pause("user", "pause-before-resume");
-    const worker = f.store.worker(f.s.research_id, f.w.worker_id);
-    f.supervisor.service.resume("healthy-resume");
-    expect(f.supervisor.service.research()).toMatchObject({
-      status: "running",
-      pause_reason: null,
-      researcher_status: "idle",
-    });
-    expect(context(f)).toBeUndefined();
-    expect(f.store.worker(f.s.research_id, f.w.worker_id)).toEqual(worker);
-    const inbox = f.store.messages(f.s.research_id);
-    expect(inbox.filter((message) => message.kind === "resume")).toMatchObject([
-      { text: expect.stringContaining("Research has resumed"), mode: "queue" },
-    ]);
-    expect(f.supervisor.service.resume("healthy-resume").duplicate).toBe(true);
-    expect(f.store.messages(f.s.research_id)).toEqual(inbox);
-    expect(() => f.supervisor.service.resume("another-resume")).toThrow(
-      "already running",
-    );
-  },
-);
-
-it("failed Researcher recovery retains the pause, error and source until registration commits", async () => {
+it("internal recovery releases all requests at resume, retains the original session and respects a later user pause", async () => {
   const f = await fixture();
   const source: SessionRef = {
-    file_path: "/native/failed-researcher.jsonl",
-    session_id: "failed-session",
-    leaf_id: "last-response",
-    last_entry_id: "last-response",
+    file_path: "/original/session.jsonl",
+    session_id: "same-session",
+    leaf_id: "leaf",
+    last_entry_id: "leaf",
     branch_hash: "a".repeat(64),
   };
   f.store.mutate(f.s.research_id, "source_fixture", (m) => {
     m.research.researcher_session = source;
-    m.research.worker_launches = 3;
   });
   const error = failResearcher(f);
-  const worker = f.store.worker(f.s.research_id, f.w.worker_id);
-  const inbox = f.store.messages(f.s.research_id);
-  f.supervisor.service.resume("recover-researcher");
-  expect(f.supervisor.service.research()).toMatchObject({
-    status: "paused",
-    pause_reason: "researcher_failed",
-    researcher_status: "refresh_pending",
+  f.service.resume("recover");
+  expect(f.service.research()).toMatchObject({
+    status: "running",
+    researcher_status: "starting",
     researcher_session: source,
     last_error: error,
-    worker_launches: 3,
   });
-  expect(context(f)).toMatchObject({
-    request_id: "recover-researcher",
-    kind: "retry",
-    source,
-    resume_dispatch: true,
-  });
-  expect(f.store.messages(f.s.research_id)).toEqual(inbox);
-  expect(() => f.supervisor.service.resume("retry-while-pending")).toThrow(
-    "already rebuilding",
-  );
-  registerRecoveredResearcher(f, "recover-researcher");
-  expect(f.supervisor.service.research()).toMatchObject({
-    status: "running",
-    pause_reason: null,
-    researcher_status: "idle",
-    researcher_refresh_count: 0,
-    worker_launches: 3,
-    last_error: null,
-  });
-  expect(context(f)).toMatchObject({
-    source,
-    applied_session_id: "recovered-session",
-    resume_dispatch: false,
-  });
-  expect(f.store.worker(f.s.research_id, f.w.worker_id)).toEqual(worker);
-  const resume = f.store
-    .messages(f.s.research_id)
-    .find((m) => m.kind === "resume")!;
-  expect(resume.mode).toBe("queue");
-  expect(resume.text).toContain("supplied summary and current records");
-  expect(resume.text).not.toContain(error.message);
-  const registered = f.supervisor.service.research();
-  f.store.mutate(f.s.research_id, "role_registered_again", (m) => {
-    f.supervisor.service.lifecycle.researcherReady(
-      m,
-      "recover-researcher",
-      "recovered-session",
-    );
-  });
-  expect(f.supervisor.service.research()).toEqual(registered);
   expect(
-    f.store.messages(f.s.research_id).filter((m) => m.kind === "resume"),
-  ).toHaveLength(1);
+    f.store.metadata("researcher_context:" + f.s.research_id),
+  ).toBeUndefined();
+  expect(f.service.resume("recover").duplicate).toBe(true);
+  expect(() => f.service.resume("repeat-recover")).toThrow("already running");
+  f.service.pause("pause-during-recovery");
+  const paused = f.service.research();
+  f.service.pause("duplicate-pause");
+  expect(f.service.research()).toEqual(paused);
+  ready(f);
+  expect(f.service.research()).toMatchObject({
+    status: "paused",
+    researcher_status: "idle",
+    last_error: null,
+    researcher_session: source,
+  });
+  f.service.resume("resume-after-user-pause");
+  expect(f.service.research().status).toBe("running");
+  expect(f.store.messages(f.s.research_id)).toHaveLength(1);
+  expect(f.store.messages(f.s.research_id)[0]!.text).toContain(
+    "Researcher process is restarting",
+  );
 });
 
-it.each(["starting", "refresh_pending"] as const)(
-  "resume rejects a Researcher that is already %s without changing state",
-  async (researcherStatus) => {
+it.each(["api_error", "failed"] as const)(
+  "resume with Researcher %s restores multiple live API-suspended Workers and Reviewers without waiting for root readiness or reviving history",
+  async (rootStatus) => {
     const f = await fixture();
-    f.supervisor.service.pause("user");
-    f.store.mutate(f.s.research_id, "initialization_fixture", (m) => {
-      m.research.researcher_status = researcherStatus;
+    for (const workerId of [f.w.worker_id, "worker-two", "historical-worker"]) {
+      const worker =
+        workerId === f.w.worker_id ? f.w : workerFixture(f.s, workerId);
+      f.store.mutate(f.s.research_id, "worker_api_fixture", (m) =>
+        f.store.saveWorker(m, { ...worker, status: "api_error" }),
+      );
+      const pending = review(f, workerId, "review-" + workerId, "api_error");
+      f.store.mutate(f.s.research_id, "review_api_fixture", (m) =>
+        f.store.saveReview(m, pending),
+      );
+      if (workerId !== "historical-worker") {
+        f.live.push({ role: "worker", worker_id: workerId });
+        f.live.push({
+          role: "reviewer",
+          worker_id: workerId,
+          review_id: pending.review_id,
+        });
+      }
+    }
+    if (rootStatus === "api_error") {
+      f.live.push({ role: "researcher" });
+      f.store.mutate(f.s.research_id, "researcher_api_fixture", (m) => {
+        f.service.lifecycle.researcherApiError(
+          m,
+          researchError("researcher", "request", new Error("429")),
+        );
+      });
+    } else failResearcher(f);
+    const startSeq = f.service.research().state_version;
+    f.service.resume("restore-live-roles");
+    expect(f.service.research()).toMatchObject({
+      status: "running",
+      researcher_status: rootStatus === "failed" ? "starting" : "running",
+      ...(rootStatus === "api_error" ? { last_error: null } : {}),
     });
-    const before = f.supervisor.service.research();
-    const inbox = f.store.messages(f.s.research_id);
-    expect(() =>
-      f.supervisor.service.resume("duplicate-initialization"),
-    ).toThrow("already rebuilding");
-    expect(f.supervisor.service.research()).toEqual(before);
-    expect(f.store.messages(f.s.research_id)).toEqual(inbox);
-    expect(context(f)).toBeUndefined();
+    for (const workerId of [f.w.worker_id, "worker-two"]) {
+      expect(f.store.worker(f.s.research_id, workerId)).toMatchObject({
+        status: "reviewing",
+        finished_at: null,
+      });
+      expect(f.store.reviews(f.s.research_id, workerId)[0]).toMatchObject({
+        status: "running",
+        finished_at: null,
+      });
+    }
+    expect(f.store.worker(f.s.research_id, "historical-worker").status).toBe(
+      "api_error",
+    );
+    expect(
+      f.store.reviews(f.s.research_id, "historical-worker")[0]!.status,
+    ).toBe("api_error");
+    const notice = f.store.messages(f.s.research_id)[0]!;
+    expect(notice.kind).toBe("resume");
+    expect(notice.text).toContain("Researcher");
+    expect(notice.text).toContain("worker-two");
+    expect(notice.text).not.toContain("historical-worker");
+    // Intermediate history remains paused; the final event releases all requests.
+    for (
+      let seq = startSeq + 1;
+      seq < f.service.research().state_version;
+      seq++
+    )
+      expect(f.store.snapshot(f.s.research_id, seq).research.status).toBe(
+        "paused",
+      );
+    const after = f.service.research();
+    expect(f.service.resume("restore-live-roles").duplicate).toBe(true);
+    expect(f.service.research()).toEqual(after);
   },
 );
 
-it("a new user pause during recovery cancels dispatch resume without cancelling context recovery", async () => {
+it("an unavailable API-error Researcher cannot be resurrected from its database status", async () => {
   const f = await fixture();
-  failResearcher(f);
-  f.supervisor.service.resume("recovery-to-pause");
-  const inbox = f.store.messages(f.s.research_id);
-  f.supervisor.service.pause("user", "pause-during-recovery");
-  expect(context(f)).toMatchObject({
-    request_id: "recovery-to-pause",
-    resume_dispatch: false,
-  });
-  expect(f.supervisor.service.research()).toMatchObject({
+  f.store.mutate(f.s.research_id, "api_fixture", (m) =>
+    f.service.lifecycle.researcherApiError(
+      m,
+      researchError("researcher", "request", new Error("429")),
+    ),
+  );
+  expect(() => f.service.resume("stale-runtime")).toThrow(
+    "process is no longer available",
+  );
+  expect(f.service.research()).toMatchObject({
     status: "paused",
-    pause_reason: "user",
-    researcher_status: "refresh_pending",
-  });
-  const paused = f.supervisor.service.research();
-  f.supervisor.service.pause("user", "pause-again-during-recovery");
-  expect(f.supervisor.service.research()).toEqual(paused);
-  expect(f.store.messages(f.s.research_id)).toEqual(inbox);
-  registerRecoveredResearcher(f, "recovery-to-pause");
-  expect(f.supervisor.service.research()).toMatchObject({
-    status: "paused",
-    pause_reason: "user",
-    researcher_status: "idle",
-    last_error: null,
-  });
-  expect(f.store.messages(f.s.research_id)).toEqual(inbox);
-});
-
-it("a failed recovery remains paused and can retry from the same usable source", async () => {
-  const f = await fixture();
-  const source: SessionRef = {
-    file_path: "/native/usable-researcher.jsonl",
-    session_id: "usable-session",
-    leaf_id: "last-source-entry",
-    last_entry_id: "last-source-entry",
-    branch_hash: "b".repeat(64),
-  };
-  f.store.setMetadata(researcherContextKey(f.s.research_id), {
-    request_id: "old-transition",
-    kind: "retry",
-    source,
-  } satisfies ResearcherContext);
-  failResearcher(f);
-  f.supervisor.service.resume("first-recovery");
-  const retryError = failResearcher(f, "Summary initialization failed");
-  expect(f.supervisor.service.research()).toMatchObject({
-    status: "paused",
-    researcher_status: "failed",
-    last_error: retryError,
-  });
-  expect(context(f)).toMatchObject({ source, resume_dispatch: false });
-  f.supervisor.service.resume("second-recovery");
-  expect(context(f)).toMatchObject({
-    request_id: "second-recovery",
-    source,
-    resume_dispatch: true,
-  });
-  expect(f.supervisor.service.research().last_error).toEqual(retryError);
-  expect(
-    f.store.messages(f.s.research_id).filter((m) => m.kind === "resume"),
-  ).toHaveLength(0);
-});
-
-it("walltime expiring during recovery keeps the initialized Researcher paused", async () => {
-  const f = await fixture();
-  const clock = vi.spyOn(Date, "now").mockReturnValue(f.s.created_at);
-  f.store.mutate(f.s.research_id, "walltime_fixture", (m) => {
-    m.research.limits.max_walltime = 1;
-  });
-  failResearcher(f);
-  f.supervisor.service.resume("recovery-near-deadline");
-  clock.mockReturnValue(f.s.created_at + 1001);
-  registerRecoveredResearcher(f, "recovery-near-deadline");
-  expect(f.supervisor.service.research()).toMatchObject({
-    status: "paused",
-    pause_reason: "budget",
-    researcher_status: "idle",
-    last_error: null,
-  });
-  expect(
-    f.store.messages(f.s.research_id).filter((m) => m.kind === "resume"),
-  ).toHaveLength(0);
-  expect(f.store.messages(f.s.research_id).at(-1)).toMatchObject({
-    kind: "pause",
-    mode: "queue",
-    text: expect.stringContaining("budget is exhausted"),
+    researcher_status: "api_error",
   });
 });
 
 it.each([false, true])(
-  "exhausted budgets block resume without clearing errors or altering limits (failed Researcher: %s)",
-  async (failedResearcher) => {
+  "exhausted launch budgets do not prevent existing Agents resuming (Researcher failed: %s)",
+  async (failed) => {
     const f = await fixture();
-    if (failedResearcher) failResearcher(f);
-    else f.supervisor.service.pause("budget");
     f.store.mutate(f.s.research_id, "budget_fixture", (m) => {
-      m.research.limits.max_proposals = 2;
       m.research.worker_launches = 2;
+      m.research.limits.max_proposals = 2;
+      m.research.limits.max_walltime = 1;
+      m.research.created_at = Date.now() - 5000;
     });
-    const before = f.supervisor.service.research();
-    const inbox = f.store.messages(f.s.research_id);
-    const task = structuredClone(researchTask(before));
-    task.limits.max_proposals = 2;
-    task.limits.max_concurrent_workers = 5;
-    expect(() =>
-      f.supervisor.service.resume("unchanged-exhausted-budget"),
-    ).toThrow("budget is exhausted");
-    expect(() => f.supervisor.service.resume("still-exhausted", task)).toThrow(
-      "budget is exhausted",
-    );
-    expect(f.supervisor.service.research()).toEqual(before);
-    expect(f.store.messages(f.s.research_id)).toEqual(inbox);
-    expect(context(f)).toBeUndefined();
-    task.limits.max_proposals = 3;
-    f.supervisor.service.resume("increased-budget", task);
-    expect(f.supervisor.service.research()).toMatchObject({
-      status: failedResearcher ? "paused" : "running",
-      researcher_status: failedResearcher ? "refresh_pending" : "idle",
+    if (failed) failResearcher(f);
+    else f.service.pause();
+    f.service.resume("resume-with-exhausted-admission");
+    if (failed) ready(f);
+    expect(f.service.research()).toMatchObject({
+      status: "running",
+      limits: { max_proposals: 2, max_walltime: 1 },
       worker_launches: 2,
-      limits: { max_proposals: 3, max_concurrent_workers: 5 },
     });
   },
 );
 
-it("unconfirmed Researcher cleanup blocks recovery before altering state", async () => {
+it("resume accepts limit changes but rejects a different research task", async () => {
+  const f = await fixture();
+  f.service.pause();
+  const task = structuredClone(researchTask(f.s));
+  task.limits.max_proposals = 4;
+  task.comparison_hash = "different-task";
+  expect(() => f.service.resume("different-task", task)).toThrow("preserve");
+  task.comparison_hash = researchTask(f.s).comparison_hash;
+  f.service.resume("new-limits", task);
+  expect(f.service.research().limits.max_proposals).toBe(4);
+});
+
+it("an unconfirmed cleanup blocks internal Researcher recovery", async () => {
   const f = await fixture();
   failResearcher(f);
   f.store.setMetadata("runtime:" + f.s.research_id + ":researcher", {
-    cleanup: { status: "unconfirmed", error: "Old child may still be alive" },
+    cleanup: {
+      status: "unconfirmed",
+      error: "Cannot confirm process termination",
+    },
   });
-  const before = f.supervisor.service.research();
-  const inbox = f.store.messages(f.s.research_id);
-  expect(() => f.supervisor.service.resume("cleanup-not-confirmed")).toThrow(
-    "Old child may still be alive",
-  );
-  expect(f.supervisor.service.research()).toEqual(before);
-  expect(f.store.messages(f.s.research_id)).toEqual(inbox);
-  expect(context(f)).toBeUndefined();
+  expect(() => f.service.resume("unconfirmed")).toThrow("Cannot confirm");
+  expect(f.service.research().researcher_status).toBe("failed");
 });
 
-it("stopped research rejects both pause and resume and ignores late Researcher failures", async () => {
+it("stopped research rejects both pause and resume", async () => {
   const f = await fixture();
   f.store.mutate(f.s.research_id, "stopped_fixture", (m) => {
     m.research.status = "stopped";
-    m.research.researcher_status = "stopped";
   });
-  const before = f.supervisor.service.research();
-  expect(() => f.supervisor.service.pause("user", "pause-stopped")).toThrow(
-    "read-only",
-  );
-  expect(() => f.supervisor.service.resume("resume-stopped")).toThrow(
-    "read-only",
-  );
-  failResearcher(f, "Late disconnected role failure");
-  expect(f.supervisor.service.research()).toEqual(before);
+  expect(() => f.service.pause()).toThrow("stopped and is read-only");
+  expect(() => f.service.resume()).toThrow("stopped and is read-only");
+});
+
+it("resume releases a paused initial Researcher without restarting its unfinished initialization", async () => {
+  const f = await fixture();
+  f.store.mutate(f.s.research_id, "initializing_fixture", (m) => {
+    m.research.researcher_status = "starting";
+    m.research.last_error = null;
+  });
+  f.service.pause("pause-startup");
+  f.service.resume("resume-startup");
+  expect(f.service.research()).toMatchObject({
+    status: "running",
+    researcher_status: "starting",
+    last_error: null,
+  });
   expect(f.store.messages(f.s.research_id)).toEqual([]);
+  ready(f);
+  expect(f.service.research()).toMatchObject({
+    status: "running",
+    researcher_status: "idle",
+  });
+});
+
+it("failure recovery still releases after a Supervisor cleanup diagnostic replaces the original error", async () => {
+  const f = await fixture();
+  failResearcher(f);
+  f.store.mutate(f.s.research_id, "cleanup_diagnostic", (m) => {
+    m.research.last_error = researchError(
+      "supervisor",
+      "cleanup",
+      new Error("The previous process is now closed"),
+    );
+  });
+  f.service.resume("recover-with-diagnostic");
+  expect(() => f.service.resume("repeat-recovery")).toThrow("already running");
+  ready(f);
+  expect(f.service.research()).toMatchObject({
+    status: "running",
+    researcher_status: "idle",
+    last_error: null,
+  });
+});
+
+it("notifies an idle Researcher only when resume actually changes its limits", async () => {
+  const f = await fixture();
+  const task = structuredClone(researchTask(f.service.research()));
+  const originalTask = f.service.research().research_instructions;
+  f.service.pause("pause-same-limits");
+  f.service.resume("resume-same-limits", task);
+  expect(f.store.messages(f.s.research_id)).toEqual([]);
+  task.limits.max_proposals = 8;
+  f.service.pause("pause-new-limits");
+  f.service.resume("resume-new-limits", task);
+  expect(f.store.messages(f.s.research_id)).toHaveLength(1);
+  expect(f.store.messages(f.s.research_id)[0]).toMatchObject({
+    kind: "resume",
+  });
+  expect(f.store.messages(f.s.research_id)[0]!.text).toContain(
+    '"max_proposals": 8',
+  );
+  expect(f.service.research().research_instructions).toEqual(originalTask);
 });

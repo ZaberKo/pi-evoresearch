@@ -12,7 +12,7 @@ vi.mock("../../src/client.js", async (original) => ({
 beforeEach(() => vi.resetAllMocks());
 
 describe("Researcher input during HTTP submission", () => {
-  it("disables input after losing the Supervisor and preserves the draft until reconnect", async () => {
+  it("clears and disables input after losing the Supervisor", async () => {
     const { panel, data } = panelFixture();
     await panel.refresh();
     await vi.waitFor(() =>
@@ -30,10 +30,11 @@ describe("Researcher input during HTTP submission", () => {
     });
     panel.handleInput("\r");
     expect(client.command).not.toHaveBeenCalled();
-    expect(panel.editor.getText()).toBe("Keep this draft");
+    expect(panel.editor.getText()).toBe("");
     vi.mocked(client.snapshot).mockResolvedValue(data);
     await panel.refresh();
     panel.handleInput("\x0e");
+    panel.editor.setText("New instruction after reconnect");
     panel.handleInput("\r");
     await vi.waitFor(() => expect(client.command).toHaveBeenCalledOnce());
   });
@@ -75,7 +76,7 @@ describe("Researcher input during HTTP submission", () => {
     );
     panel.editor.setText("Continue after quota recovery");
     data.research.status = "paused";
-    data.research.pause_reason = "researcher_failed";
+    data.research.pause_reason = "researcher_error";
     data.research.researcher_status = "failed";
     data.research.last_error = {
       source: "researcher",
@@ -96,13 +97,23 @@ describe("Researcher input during HTTP submission", () => {
     expect(rendered).toContain("HTTP 429: quota exhausted");
     expect(rendered).toContain("/evoresearch resume");
 
-    // Ordinary user pauses still allow a healthy Researcher conversation.
+    // A healthy Researcher is also blocked during a global pause.
     data.research.researcher_status = "idle";
     data.research.pause_reason = "user";
     data.research.last_error = null;
     await panel.refresh();
     panel.handleInput("\x0e");
     expect(panel.editor.getText()).toBe("");
+    panel.editor.setText("Cannot submit during pause");
+    panel.handleInput("\r");
+    expect(client.command).not.toHaveBeenCalled();
+    expect(panel.render(160).join("\n")).toContain(
+      "Research paused · message input unavailable",
+    );
+    data.research.status = "running";
+    data.research.pause_reason = null;
+    await panel.refresh();
+    panel.handleInput("\x0e");
     panel.editor.setText("Continue after quota recovery");
     panel.handleInput("\r");
     await vi.waitFor(() => expect(client.command).toHaveBeenCalledOnce());
@@ -110,5 +121,22 @@ describe("Researcher input during HTTP submission", () => {
       text: "Continue after quota recovery",
       mode: "steer",
     });
+  });
+  it("clears the editor when a running Researcher enters API error", async () => {
+    const { panel, data } = panelFixture();
+    await vi.waitFor(() =>
+      expect(panel.render(160).join("\n")).toContain("History 99"),
+    );
+    panel.editor.setText("unfinished instruction");
+    data.research.researcher_status = "api_error";
+    data.research.status = "paused";
+    data.research.pause_reason = "researcher_error";
+    await panel.refresh();
+    expect(panel.editor.getText()).toBe("");
+    panel.editor.onSubmit?.("Cannot bypass API error");
+    expect(client.command).not.toHaveBeenCalled();
+    expect(panel.render(160).join("\n")).toContain(
+      "Researcher API error · message input unavailable",
+    );
   });
 });

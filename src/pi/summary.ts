@@ -1,15 +1,60 @@
+import type { ModelControl } from "./model-control.js";
 import {
   convertToLlm,
   type AgentSession,
   type ModelRuntime,
   type SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { retryAssistantCall } from "@earendil-works/pi-ai";
+import {
+  retryAssistantCall,
+  type AssistantMessage,
+  type RetryPolicy,
+} from "@earendil-works/pi-ai";
 import type { Summarize } from "./context.js";
 
 export interface SessionSummary {
   summarize: Summarize;
   keepRecentTokens: number;
+}
+
+/** Retry one summary request in place after the user restores its API access. */
+export async function completeSummaryRequest(options: {
+  produce: () => Promise<AssistantMessage>;
+  retry: RetryPolicy;
+  signal?: AbortSignal;
+  modelControl?: ModelControl;
+}): Promise<AssistantMessage> {
+  while (true) {
+    options.signal?.throwIfAborted();
+    const result = await retryAssistantCall(
+      options.produce,
+      options.retry,
+      options.signal,
+    );
+    if (!options.modelControl?.isRequestFailure(result)) return result;
+    await options.modelControl.recoverSummary(result, options.signal);
+  }
+}
+
+/** Resolve native virtual selections before sizing a standalone summary. */
+export async function resolveSummaryModel(
+  session: AgentSession,
+  runtime: ModelRuntime,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  const selected = session.model;
+  if (!selected) throw new Error("No Pi model is selected for summarization.");
+  const resolved =
+    selected.api === "pi-virtual"
+      ? await runtime.resolveModel(selected, convertToLlm(session.messages), {
+          reason: "direct",
+          thinkingLevel: session.thinkingLevel,
+          signal,
+        })
+      : { model: selected, thinkingLevel: session.thinkingLevel };
+  signal?.throwIfAborted();
+  return resolved;
 }
 
 /** Resolve the same model and compaction settings used by native Pi summaries. */
@@ -19,28 +64,22 @@ export async function prepareSessionSummary(options: {
   manager: SessionManager;
   summarize?: Summarize;
   signal?: AbortSignal;
+  modelControl?: ModelControl;
 }): Promise<SessionSummary> {
   const { session, runtime, manager, signal } = options;
-  signal?.throwIfAborted();
-  const selected = session.model;
-  if (!selected) throw new Error("No Pi model is selected for summarization.");
-  const { model, thinkingLevel } =
-    selected.api === "pi-virtual"
-      ? await runtime.resolveModel(selected, convertToLlm(session.messages), {
-          reason: "direct",
-          thinkingLevel: session.thinkingLevel,
-          signal,
-        })
-      : { model: selected, thinkingLevel: session.thinkingLevel };
-  signal?.throwIfAborted();
+  const { model, thinkingLevel } = await resolveSummaryModel(
+    session,
+    runtime,
+    signal,
+  );
   const settings = session.settingsManager;
   const compaction = settings.getCompactionSettings(model);
   const summarize: Summarize =
     options.summarize ??
     (async (request) => {
       const requestSignal = request.signal ?? signal;
-      const result = await retryAssistantCall(
-        async () => {
+      const result = await completeSummaryRequest({
+        produce: async () => {
           requestSignal?.throwIfAborted();
           const attempt = await runtime.completeSimple(
             model,
@@ -78,11 +117,13 @@ export async function prepareSessionSummary(options: {
           );
           return attempt;
         },
-        settings.getRetrySettings(),
-        requestSignal,
-      );
-      if (result.stopReason === "error")
+        retry: settings.getRetrySettings(),
+        signal: requestSignal,
+        modelControl: options.modelControl,
+      });
+      if (result.stopReason === "error") {
         throw new Error(result.errorMessage ?? "Summary request failed.");
+      }
       if (result.stopReason === "length")
         throw new Error(
           "Summary generation reached its token limit; the incomplete summary was not saved.",

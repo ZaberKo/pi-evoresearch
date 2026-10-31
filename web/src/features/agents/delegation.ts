@@ -1,3 +1,4 @@
+import { isReviewActive } from "@evo/domain/review";
 import type { Edge, Node } from "@xyflow/react";
 import type { Review, Snapshot, Worker } from "@evo/protocol";
 import { activeAgents, type AgentNode } from "@evo/ui/agents";
@@ -124,7 +125,8 @@ function workerNode(worker: Worker, active: AgentNode[]): AgentNode {
 }
 
 export function reviewDecision(review: Review): string {
-  if (review.status === "running") return "Awaiting decision";
+  if (review.status === "api_error") return "API error · awaiting recovery";
+  if (isReviewActive(review)) return "Awaiting decision";
   if (review.status !== "completed") return "No completed decision";
   if (review.decision === "approved") return "Approved";
   if (review.decision === "changes_requested") return "Changes requested";

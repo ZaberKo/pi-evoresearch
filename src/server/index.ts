@@ -9,7 +9,10 @@ import type { RemoteSession } from "../runner/process-session.js";
 import { networkInterfaces } from "node:os";
 import { isIP } from "node:net";
 import { parseConfig } from "../config/index.js";
-import { isResearchStopped } from "../domain/research.js";
+import {
+  canAcceptResearcherInput,
+  isResearchStopped,
+} from "../domain/research.js";
 import { PROTOCOL_VERSION, type DashboardConfig } from "../protocol/index.js";
 import { parseTaskText, researchTask } from "../task/index.js";
 import { SessionLogReader } from "./session-log.js";
@@ -439,7 +442,7 @@ export async function startServer(
           json(res, 200, { commit_seq: service.research().state_version });
           return;
         } else if (input.command === "pause")
-          result = service.pause("user", input.request_id);
+          result = service.pause(input.request_id);
         else if (input.command === "resume") {
           let task;
           if (input.task !== undefined) {
@@ -491,11 +494,9 @@ export async function startServer(
             typeof input.target === "string" ? input.target : "researcher";
           if (target !== "researcher")
             fail("Only Researcher can be compacted manually");
-          if (
-            !["idle", "running"].includes(service.research().researcher_status)
-          )
+          if (!canAcceptResearcherInput(service.research()))
             fail(
-              "Researcher must be running or idle before compacting",
+              "Resume the research before compacting; Researcher must be running or idle",
               "conflict",
             );
           store.enqueue(

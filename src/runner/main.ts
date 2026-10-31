@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { ModelControl } from "../pi/model-control.js";
 import type { ReviewerBackground } from "../pi/context.js";
 import { withCommandGuard } from "../resources/commands.js";
 import {
@@ -186,9 +188,46 @@ async function runRoleWithStore(
     void reportFailure(error).catch(() => {});
     abort();
   };
+  const ownStatus = (): string =>
+    role === "researcher"
+      ? store.getResearch(research.research_id).researcher_status
+      : role === "worker"
+        ? store.worker(research.research_id, worker!.worker_id).status
+        : (store
+            .reviews(research.research_id, worker!.worker_id)
+            .find((r) => r.review_id === options.reviewRequestId)?.status ??
+          "interrupted");
+  const isClosed = (status: string) =>
+    [
+      "failed",
+      "interrupted",
+      "cancelled",
+      "cancelling",
+      "stopped",
+      "completed",
+      "abandoned",
+    ].includes(status);
+  const mayRequest = () =>
+    store.getResearch(research.research_id).status === "running" &&
+    ownStatus() !== "api_error" &&
+    !isClosed(ownStatus());
+  const waitBeforeRequest = async (signal = controller.signal) => {
+    signal = AbortSignal.any([signal, controller.signal]);
+    while (true) {
+      signal.throwIfAborted();
+      if (
+        store.getResearch(research.research_id).status === "stopped" ||
+        isClosed(ownStatus())
+      )
+        throw new Error("Agent is no longer available for model requests.");
+      if (mayRequest()) return;
+      await delay(40, undefined, { signal });
+    }
+  };
   const background = createBackgroundExtension({
     root: resolve(agentDir, "background-jobs"),
     ownerSignal: options.signal,
+    canDeliver: mayRequest,
     guard: options.shellGuard,
     settings: () => handle!.session.settingsManager,
     isClosing: () =>
@@ -237,6 +276,7 @@ async function runRoleWithStore(
   const activity = new AssistantActivity(() => handle?.manager);
   const notifications = new NotificationInbox({
     pending: () => store.messages(research.research_id, true),
+    canDeliver: mayRequest,
     seen: () => (handle ? inboxMessageIds(handle.manager) : new Set()),
     isClosing: () =>
       closing ||
@@ -283,8 +323,42 @@ async function runRoleWithStore(
     {
       onUnresponsiveCancellation: failRole,
       onInfrastructureFailure: failRole,
+      waitBeforeRequest,
+      canRequest: mayRequest,
     },
   );
+  const modelControl = new ModelControl({
+    signal: controller.signal,
+    waitBeforeRequest,
+    isRequestFailure: scheduler.isRequestFailure,
+    recover: async (message, operation, signal = controller.signal) => {
+      await rpc(
+        "api_error",
+        {
+          error: message.errorMessage ?? "Model request failed",
+          operation,
+        },
+        id(),
+        signal,
+      );
+      await waitBeforeRequest(signal);
+    },
+    beforeRequest: async () => {
+      if (!handle || closing || refreshRequestId) return;
+      const leaf = handle.manager.getLeafId();
+      await background.recordBeforeRequest(handle.manager);
+      if (role === "researcher")
+        await notifications.recordBeforeRequest(handle.manager);
+      handle.session.refreshContext();
+      if (handle.manager.getLeafId() !== leaf) options.onContextReset?.();
+      sessionPublisher?.changed();
+    },
+    changed: () => {
+      options.onContextReset?.();
+      sessionPublisher?.changed();
+    },
+    onError: failRole,
+  });
   try {
     options.signal?.addEventListener("abort", abort, { once: true });
     if (options.signal?.aborted) abort();
@@ -383,6 +457,8 @@ async function runRoleWithStore(
       : initialContext;
     handle = await createResearchSession({
       role,
+      modelControl,
+      validateResumedContext: role === "researcher" && !!sessionRef,
       signal: controller.signal,
       cwd,
       configRoot: researchTask(research).repo,
@@ -512,7 +588,7 @@ async function runRoleWithStore(
     });
     sessionPublisher.changed();
     const failPrompt = (error: unknown) => {
-      fatal = error;
+      if (!controller.signal.aborted) fatal = error;
     };
     if (role === "researcher")
       researcherInbox = new ResearcherInbox({
@@ -539,18 +615,12 @@ async function runRoleWithStore(
         });
     };
     if (!completionRecorded) {
-      let firstInput =
-        role === "reviewer" || !(sessionRef || initialContext?.source)
+      const firstInput =
+        role === "reviewer" || !(sessionRef || pendingContext?.source)
           ? handle.initialPrompt
-          : "Continue from the supplied context and current research records. Check existing Worker results and unfinished work before proposing experiments or repeating actions whose outcomes are uncertain.";
-      // Registration can keep a recovered context paused (user decision or
-      // budget expiry). Make that current state explicit before its first turn.
-      if (
-        role === "researcher" &&
-        store.getResearch(research.research_id).status !== "running"
-      )
-        firstInput +=
-          "\nResearch is currently paused. Collect and summarize existing Worker results; do not launch new Workers until the user resumes research.";
+          : pendingContext?.source
+            ? "The user loaded this research. Continue from the supplied research context and current records."
+            : "The Researcher process restarted after a failure. Use the original conversation and current research records, checking interrupted operations before repeating them.";
       startPrompt(firstInput);
     }
     while (!controller.signal.aborted) {
@@ -567,6 +637,15 @@ async function runRoleWithStore(
         ? store.pending(research.research_id, mailbox)
         : []) {
         if (inFlightCommands.has(item.id)) continue;
+        if (item.method === "compact" && !mayRequest()) {
+          store.finish(
+            item.id,
+            null,
+            "Resume research before compacting",
+            "research_paused",
+          );
+          continue;
+        }
         // Helpers can deliver native continuation messages without going through
         // our inbox adapter. Begin compact only after their notifications settle.
         if (
@@ -615,16 +694,13 @@ async function runRoleWithStore(
           refreshRequestId + ":complete",
         );
         refreshRequestId = undefined;
-        let continuation =
+        const continuation =
           "Continue the research from the refreshed summary and current records.";
-        if (store.getResearch(research.research_id).status !== "running")
-          continuation +=
-            " Research is paused; collect existing results without launching new Workers.";
         startPrompt(continuation);
       }
       if (role === "researcher") {
         const pending = store.messages(research.research_id, true);
-        await researcherInbox!.deliver(pending);
+        if (mayRequest()) await researcherInbox!.deliver(pending);
         // Native inputs keep their queue/steer behavior. Framework notifications
         // deliver one complete batch at settlement or on an idle wake-up.
         if (firstTurnDone && pending.some((message) => message.kind !== "user"))
@@ -708,6 +784,7 @@ async function runRoleWithStore(
     abort();
     options.onSession?.(undefined);
     unsubscribe();
+    modelControl.dispose();
     options.signal?.removeEventListener("abort", abort);
     const cleanupErrors: unknown[] = [];
     const cleanup = async (operation: () => unknown) => {

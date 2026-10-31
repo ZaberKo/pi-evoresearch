@@ -1,4 +1,6 @@
+import type { ModelControl } from "./model-control.js";
 import { prepareSessionSummary } from "./summary.js";
+import { nativeCompaction } from "./native-compaction.js";
 import {
   hasUsageScope,
   usageScopeType,
@@ -49,6 +51,7 @@ import type {
 } from "../protocol/index.js";
 import {
   reference,
+  assertClosedBranch,
   openFixedBranch,
   openRecordedSession,
   initializeWorkerContext,
@@ -62,6 +65,8 @@ import {
 
 export interface ResearchSessionOptions {
   role: Role;
+  modelControl?: ModelControl;
+  validateResumedContext?: boolean;
   /** Defaults frozen at Research start, separate from explicit role overrides. */
   modelDefaults?: RoleConfig;
   cwd: string;
@@ -148,6 +153,8 @@ export async function createResearchSession(
   let inherited = false;
   if (options.sessionRef) {
     manager = openRecordedSession(options.sessionRef, options.cwd, sessionDir);
+    if (options.validateResumedContext && manager.getLeafId())
+      assertClosedBranch(manager, manager.getLeafId()!);
   } else {
     const source = options.role === "worker" ? options.parentRef : null;
     if (source) {
@@ -193,6 +200,7 @@ export async function createResearchSession(
           runtime,
           manager,
           summarize: options.summarize,
+          modelControl: options.modelControl,
           signal:
             signal && options.signal
               ? AbortSignal.any([signal, options.signal])
@@ -201,6 +209,7 @@ export async function createResearchSession(
       const factories = [
         researchToolUsage,
         activityExtension(activity),
+        ...(options.modelControl ? [options.modelControl.extension] : []),
         ...(options.extensionFactories ?? []),
       ];
       if (options.role === "researcher")
@@ -208,6 +217,16 @@ export async function createResearchSession(
           researcherCompaction({
             prepareSummary,
             facts: options.factsPrompt,
+          }),
+        );
+      else if (options.modelControl)
+        factories.push(
+          nativeCompaction({
+            session: () => initialized!.session,
+            runtime,
+            manager,
+            modelControl: options.modelControl,
+            signal: options.signal,
           }),
         );
       const resources = await discoverResearchResources({
@@ -279,6 +298,7 @@ export async function createResearchSession(
         customTools: options.customTools,
       });
       initialized = result;
+      options.modelControl?.attach(result.session, manager);
       if (!result.session.model) {
         throw new Error(
           result.modelFallbackMessage ??
@@ -418,6 +438,7 @@ export async function createResearchSession(
                   );
                 } finally {
                   try {
+                    options.modelControl?.dispose();
                     result.session.dispose();
                   } finally {
                     disposeSubagentModules?.();
@@ -431,6 +452,7 @@ export async function createResearchSession(
         },
       };
     } catch (error) {
+      options.modelControl?.dispose();
       const diagnostics: string[] = [];
       try {
         if (initialized) {

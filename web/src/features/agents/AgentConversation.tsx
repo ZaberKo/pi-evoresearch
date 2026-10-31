@@ -1,8 +1,12 @@
+import { isReviewActive } from "@evo/domain/review";
 import { ArrowUpRight, History, MessageSquareText, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { Snapshot } from "@evo/protocol";
 import type { AgentNode } from "@evo/ui/agents";
-import { isResearchStopped } from "@evo/domain/research";
+import {
+  canAcceptResearcherInput,
+  isResearchStopped,
+} from "@evo/domain/research";
 import { MarkdownDocument } from "@/components/MarkdownDocument";
 import {
   Badge,
@@ -52,7 +56,7 @@ export function AgentConversation({
     .filter((r) => r.worker_id === savedWorker?.worker_id)
     .reverse();
   const latestTarget = savedWorker && `reviewer:${savedWorker.worker_id}`;
-  const reviewing = savedWorker?.status === "reviewing";
+  const reviewing = reviews.some(isReviewActive);
   // The latest round can be interrupted without submitted feedback.
   const review = selectedReview ?? (reviewer ? reviews[0] : undefined);
   const sessionTarget = review ? `review:${review.review_id}` : selected;
@@ -96,7 +100,7 @@ export function AgentConversation({
             <StatusBadge status={status} />
             {(!researcher ||
               readonly ||
-              snapshot.research.researcher_status === "failed") && (
+              !canAcceptResearcherInput(snapshot.research)) && (
               <Badge>read only</Badge>
             )}
           </div>
@@ -209,7 +213,7 @@ export function AgentConversation({
             !historical &&
             !isResearchStopped(snapshot.research) &&
             (review
-              ? review.status === "running"
+              ? isReviewActive(review)
               : active.some((agent) => agent.target === selected))
           }
           promptHost={promptHost}

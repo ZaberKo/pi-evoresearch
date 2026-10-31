@@ -1,5 +1,6 @@
 import type { Snapshot } from "../protocol/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
+import { isReviewActive } from "../domain/review.js";
 import { workerDescription } from "../domain/worker.js";
 
 export interface AgentNode {
@@ -51,17 +52,20 @@ export function activeAgents(
       status: workerStatus(snapshot, worker),
       description: workerDescription(worker),
     });
-    if (worker.status === "reviewing")
+    const currentReview = snapshot.reviews
+      .filter(
+        (review) =>
+          review.worker_id === worker.worker_id && isReviewActive(review),
+      )
+      .at(-1);
+    if (currentReview || worker.status === "reviewing")
       nodes.push({
         target: "reviewer:" + worker.worker_id,
         role: "reviewer",
         workerId: worker.worker_id,
         label: "Reviewer",
         prefix: (last ? "   " : "│  ") + "└─ ",
-        status:
-          snapshot.reviews
-            .filter((r) => r.worker_id === worker.worker_id)
-            .at(-1)?.status ?? "unknown",
+        status: currentReview?.status ?? "starting",
         description: "Reviewing " + worker.worker_id + " · read only",
       });
   }
@@ -73,7 +77,8 @@ export function workerStatus(
   snapshot: Pick<Snapshot, "evaluation_queue">,
   worker: Pick<Snapshot["workers"][number], "worker_id" | "status">,
 ): string {
-  return snapshot.evaluation_queue?.includes(worker.worker_id)
+  return worker.status !== "api_error" &&
+    snapshot.evaluation_queue?.includes(worker.worker_id)
     ? "waiting for experiment"
     : worker.status;
 }

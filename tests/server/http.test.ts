@@ -433,7 +433,7 @@ it("uses per-listener bearer tokens and never authenticates a cookie", async () 
   ).toBe(200);
 });
 
-it.each(["failed", "stopped", "starting", "refresh_pending"] as const)(
+it.each(["failed", "stopped", "starting", "api_error"] as const)(
   "does not leave a compact command waiting for an unavailable Researcher (%s)",
   async (status) => {
     const f = await fixture();

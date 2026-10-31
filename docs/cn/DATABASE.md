@@ -59,13 +59,13 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `research_specification`                      | `{file_path,content}`，启动时冻结的 spec 路径和 JSON 文本                                                                                                                                                       |
 | `baseline`                                    | 起点提交、证据目录、导入的 result；证据目录的父目录是启动时确定的仓库根目录，结构见下方                                                                                                                                                                   |
 | `config`                                      | 新建研究时冻结的合并配置、Pi 默认模型与来源记录，结构见下方                                                                                                                                                     |
-| `status`、`pause_reason`                      | running/pausing/paused/stopped；研究状态直接读取 status。暂停原因 user/budget/researcher_failed/null 在 stop 后保留，显式重新加载时据此恢复暂停 |
+| `status`、`pause_reason`                      | running/paused/stopped；研究状态直接读取 status。暂停原因 user/researcher_error/null 在 stop 后保留；预算只参与新 Worker 准入，不写暂停状态 |
 | `created_at`                                  | 开始时间，毫秒时间戳，也是 walltime 预算起点                                                                                                                                                                    |
 | `state_version`                               | 本 Research 最近一次已提交业务状态变更的序号                                                                                                                                                                    |
 | `worker_launches`                             | 已接受的 proposal 总数，失败 Worker 也占已用次数                                                                                                                                                                |
 | `researcher_refresh_count`                    | 当前 Research 成功完成的主动 refresh 次数，从 0 开始；只用于统计，不参与身份校验                                                                                                                                |
 | `researcher_session`                          | 当前 Researcher 的 SessionRef，尚未保存时为 null                                                                                                                                                                |
-| `researcher_status`                           | Researcher 状态：starting/running/idle/refresh_pending/failed/stopped。running 覆盖输入准备、推理、工具执行和压缩；idle 表示本轮结束，等待输入或通知。不能用它替代研究 status，例如 paused 研究仍可处理已有结果 |
+| `researcher_status`                           | Researcher 状态：starting/running/idle/api_error/failed/stopped。running 覆盖输入准备、推理、工具执行和压缩；idle 表示本轮结束，api_error 表示原角色等待 API 恢复。全局 pause 不覆盖 Agent 原阶段，只阻止新模型请求 |
 | `limits`                                      | 当前生效的任务数量、时间和实验限制                                                                                                                                                                              |
 | `supervisor_url`、`supervisor_instance_id`    | 本地管理服务地址与拥有者实例身份                                                                                                                                                                                |
 | `supervisor_pid`、`supervisor_start_identity` | 后台 Supervisor 的进程及其启动身份；不使用前台 Pi 的 PID，避免只凭可能复用的 PID 认领                                                                                                                           |
@@ -73,7 +73,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 两个文件分开保存，Markdown 不被拆成 Goal/章节字段。`Snapshot.task` 是从冻结文本解析出的消费视图，不是 researches 中重复保存的 `task` 对象。
 
-研究暂停与恢复集中在 `supervisor/research-lifecycle.ts`。Researcher 的失败、原始错误、角色 done 和研究暂停在同一事务记录；已经暂停时不覆盖原暂停原因。失败恢复等待新会话登记成功才解除暂停，初始化失败保留错误和可用来源。主动 refresh 保留原角色运行实例，只有摘要和会话位置保存成功后才登记 `researcher_refreshed` 并增加计数；重复完成登记由 receipt 去重。重复 pause 没有实体变化时只保存请求 receipt，不增加 event 或 inbox 通知。Worker 失败不改变研究派发状态；当前角色 nonce 仍可提交已归属实验的结束记录及最终会话，但不能发起新工作。
+研究暂停与恢复集中在 `supervisor/research-lifecycle.ts`。API 错误记录 api_error 和原始错误，但不结束角色或设置 runtime done；内部故障才记录 failed 并收尾。Researcher 的两类错误都暂停新模型请求，Worker／Reviewer 单独错误不全局暂停。重复 pause 直接跳过，不覆盖原因或新增事件；resume 只恢复当前 Supervisor 管理且未结束的 API 等待角色，不按历史 Reviewer ID 复活旧审查。确认内部故障 Researcher 已收尾后，resume 在同一事务将其设为 starting、恢复其他当前 API 等待角色并将研究设为 running，随后重新打开原会话；无需等待初始化登记才解除暂停。主动 refresh 仍保留原角色实例，摘要和会话位置保存成功后才登记 `researcher_refreshed` 并增加计数；重复登记由 receipt 去重。
 
 整轮收尾由 `supervisor/recovery.ts` 统一写入：未完成实体、各自的事件、待处理命令、已退出拥有者的请求、runtime、该研究全部能力 token、研究状态与 Supervisor exit 在同一个写事务提交。恢复不重放命令或自动启动旧角色；已完成记录保持原样。ProcessGuard 负责进程终止，数据库收尾只登记已确认的中断事实。实验结束回调在异步核对后，还会在写事务内核对研究未停止、Supervisor 实例未改变；迟到的旧回调不能改写已经封存或重新加载的记录。
 
@@ -122,7 +122,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | -------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `worker_id`、`research_id`                   | Worker 及所属研究                                                                               |
 | `parent_worker_id`、`parent_commit`          | 直接父 Worker 或 null、创建时固定的父代码提交                                                   |
-| `status`                                     | queued/running/reviewing/evaluating/cancelling/completed/abandoned/cancelled/failed/interrupted |
+| `status`                                     | queued/running/reviewing/evaluating/api_error/cancelling/completed/abandoned/cancelled/failed/interrupted |
 | `description`                                | launch 单独传入的简短 proposal 说明                                                             |
 | `assignment`                                 | `{file_path,content}`，assignment 绝对路径与原文；没有从 Markdown 抽取的 title                  |
 | `worktree_path`、`branch`、`experiment_path` | 工作目录、Git 分支、自身实验记录目录                                                            |
@@ -133,6 +133,8 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `session`                                    | Worker 的原生会话引用或 null                                                                    |
 | `researcher_session_snapshot`                | 包含派发消息及完整真实工具批次的固定 Researcher 会话引用或 null                                 |
 | `last_error`                                 | 带来源、操作、时间和原因的最近错误或 null                                                       |
+
+`api_error` 不是 Worker 终态，finished_at 保持空，并继续占用原 Worker 名额。实验结束可以保存结果和输出提交，但不将该错误状态覆盖为 running；恢复时根据现有未结束 Review／Evaluation 判断阶段，不保存暂停前状态。
 
 只有直接父代入库；`ancestor_ids` 在查询时沿父代关系构建。Worker 不保存配置副本、assignment_hash、派发状态版本或完成状态版本，也不保存重复的审核状态。Review 和 Evaluation 直接记录审核/测量的 Git commit，不保存自定义代码指纹。
 
@@ -150,10 +152,12 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 Review.session 用于展示审查历史和继续同一个 Reviewer 会话。新建独立 Reviewer 的共享背景仅存在 Supervisor 内存，经 IPC 传递，不存入 SQLite 或额外 JSONL 元数据；也不通过 Review.session 查找缓存。详见 [上下文设计](CONTEXT.md#构造本次审查上下文)。
 
-每次审查在启动时创建一条 `running` 记录，之后更新同一条记录：
+每次审查在启动时创建一条 `running` 记录，之后更新同一条记录。`running` 和 `api_error` 都表示审查尚未结束：
+
+- `api_error`：原 Reviewer 等待 API 恢复，原审查请求保持等待，finished_at 为空。
 
 - `completed`：正常返回意见；不表示代码通过审查。
-- `failed`：审查启动或运行出错。
+- `failed`：审查启动或运行发生内部故障，结束本轮。
 - `interrupted`：研究停止或异常退出导致审查中断。
 
 `created_at` 是请求获准开始的时间，`finished_at` 在结束时填写；`feedback` 在完成前为空字符串，`session` 随会话保存更新。失败和中断原因存入结构化 `last_error`。程序核对审查结束时内容未变，再保存反馈并还给 Worker。指定 reviewer_id 会继续该 Reviewer 的原生会话，每轮保留自己的会话边界。正式实验要求适用于当前实现的最新已完成审查结论为 approved；程序自动保存输出的提交沿用该批准。
@@ -260,7 +264,7 @@ receipts 使用 `(research_id,request_id)` 去重，核对操作类型/请求指
 
 inbox 保留未确认消息。系统通知先固定当前批次，Worker 更新合并在前、其他通知逐条在后；整批进入上下文后才触发一次模型请求，完整消息持久写入原生会话后确认；人工输入则先保存 `evoresearch.input_delivery` 派发元数据并确认，再交给 Pi 的原生命令/输入处理。后者表示已经开始派发，不保证模型或命令执行完成；崩溃后的不确定输入不会自动重放。具体顺序见[上下文与通知](CONTEXT.md#其他消息与-subagent)。
 
-metadata 中的 `researcher_context:<research_id>` 记录当前上下文转换请求、类型、旧会话引用及应用后的会话 ID；它支持显式加载/失败重试；主动 refresh 不再创建进程交接元数据，不以刷新计数作为索引。失败恢复额外使用 `resume_dispatch` 表示初始化成功后是否恢复派发；登记成功、重建失败或重建中的人工 pause 都会清除此意图，不新增表或复制研究状态。
+metadata 中的 `researcher_context:<research_id>` 保存显式加载已停止研究所需的上下文请求、来源和退出说明；API 恢复不创建上下文转换记录、请求副本或恢复名单，内部故障恢复也不生成摘要来源。主动 refresh 不创建进程交接元数据，也不以刷新计数作为索引。角色是否仍受管理使用现有 runtime 的 nonce、done、退出和清理记录，不新增 active 字段。
 
 `supervisor_run:<research_id>:<supervisor_instance_id>` 保存 started_at、Supervisor 自身命令 Guard 的登记和清理结果，以及完整收尾后才追加的 exit。guard 包含 PID、启动身份（查询不可用时为 null）和 cleanup 状态；receipt 路径由研究目录及该实例 ID 推导；它用于等待旧 Git/LFS 命令退出，不能由研究 stopped 状态替代。进程已退出但清理不确定时仍可保存 exit、打开只读记录；新的 Supervisor 不能接管该 Research 或同一 Git 项目，直至清理得到确认。实例 ID 已在 key 中，不再重复存储；是否完成收尾直接看 exit 是否存在，不额外保存 running/closed 字段。退出原因与记录时间保存在 exit 中：`normal_exit` 表示 Supervisor 正常收尾退出，`user_stop` 表示用户停止研究，`supervisor_error` 表示 Supervisor 自身致命故障后收尾退出，`unclean_exit` 表示后来发现未完整收尾。退出前台 Pi 不产生研究退出记录。metadata 中的 `project_owner:<Git 公共目录>` 保存项目持有者，启动时在 SQLite 事务内校验并更新。runtime 登记依靠 nonce/token 校验当前实例，并保存实际角色子进程的 PID 与启动身份，供关闭和恢复时检查。runtime 保留 launched_at，并在 Supervisor 实际观察到 Agent 子进程 exit 时记录 exited_at（毫秒时间戳）；启动失败或 Supervisor 已先退出而无法观察时为 null。done 是角色协议完成标记，不能代替进程退出。Supervisor 的 exit.recorded_at 是完整收尾的记录时间，异常恢复时不冒充实际退出时刻；异常恢复前先保存估算的 last_activity_at，完整收尾后再写 exit。这些记录不是额外的全文会话镜像。
 

@@ -66,13 +66,8 @@ it("refreshes in place and receives notifications saved during the summary", asy
       const text = JSON.stringify(context.messages);
       expect(text).toContain("Refreshed summary sentinel");
       expect(text).not.toContain('"toolName":"refresh_researcher"');
-      expect(text).toContain("Research is paused");
-      return fauxAssistantMessage("Continuing in the same session.");
-    },
-    (context) => {
-      const text = JSON.stringify(context.messages);
       expect(text).toContain("Worker result arrived during refresh");
-      expect(text).toContain("New Worker admission was paused");
+      expect(text).not.toContain("New Worker admission was paused");
       return fauxAssistantMessage("All pending notifications handled.");
     },
   ]);
@@ -139,13 +134,22 @@ it("refreshes in place and receives notifications saved during the summary", asy
     );
     f.supervisor.service.pause();
     release.resolve();
-    await vi.waitFor(() => expect(fake.state.callCount).toBe(3));
+    await vi.waitFor(() => expect(reset).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(fake.state.callCount).toBe(1);
+    expect(
+      f.store
+        .messages(f.s.research_id, true)
+        .map((message) => message.message_id),
+    ).toEqual(["during-refresh"]);
+    f.supervisor.service.resume("resume-after-refresh");
+    await vi.waitFor(() => expect(fake.state.callCount).toBe(2));
     await handles[0]!.session.waitForIdle();
     await vi.waitFor(() =>
       expect(f.store.messages(f.s.research_id, true)).toEqual([]),
     );
     expect(handles).toHaveLength(1);
-    expect(reset).toHaveBeenCalledOnce();
+    expect(reset).toHaveBeenCalled();
     expect(launches).toHaveLength(1);
     expect(handles[0]!.sessionRef()).toMatchObject({
       file_path: original.file_path,
@@ -153,7 +157,7 @@ it("refreshes in place and receives notifications saved during the summary", asy
     });
     expect(f.store.getResearch(f.s.research_id)).toMatchObject({
       researcher_refresh_count: 1,
-      status: "paused",
+      status: "running",
       researcher_status: "idle",
       last_error: null,
     });

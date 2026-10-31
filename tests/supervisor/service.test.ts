@@ -112,7 +112,7 @@ async function repository() {
   return { root, repo, commit: git(repo, "rev-parse", "HEAD") };
 }
 import { ResearchService, type Actor } from "../../src/supervisor/service.js";
-it.each([null, "user", "budget"] as const)(
+it.each([null, "user", "researcher_error"] as const)(
   "keeps stopped research read-only with pause reason %s",
   async (reason) => {
     const root = await directory();
@@ -148,7 +148,6 @@ it.each([null, "user", "budget"] as const)(
     await expect(
       service.refresh("Continue researching", "late-refresh", actor),
     ).rejects.toThrow("stopped and is read-only");
-    service.checkDeadline();
     expect(db.getResearch(s.research_id)).toEqual(before);
     expect(db.messages(s.research_id)).toEqual([]);
     expect(db.workers(s.research_id)).toEqual([]);
@@ -829,47 +828,67 @@ describe("research lifecycle", () => {
     expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
   });
 
-  it("records late execution evidence without reopening a terminal Worker", async () => {
+  it.each(["failed", "api_error"] as const)(
+    "records late execution evidence without overriding Worker state %s",
+    async (status) => {
+      const f = await serviceFixture();
+      await passReview(f);
+      const { result: e } = await f.service.beginEvaluation(
+        f.w.worker_id,
+        "node src/model.js",
+        "late-run",
+      );
+      f.service.evaluationProcess(
+        e.evaluation_id,
+        999999999,
+        "exited-test-process",
+      );
+      patchWorker(f.service, f.w.worker_id, {
+        status,
+        last_error: {
+          source: "worker",
+          operation: "run",
+          occurred_at: new Date().toISOString(),
+          message: "Runner failed",
+        },
+      });
+      await f.service.finishEvaluation(
+        e.evaluation_id,
+        1,
+        "experiment ended",
+        "late-finish",
+      );
+      expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe(status);
+      expect(f.db.evaluation(f.s.research_id, e.evaluation_id).status).toBe(
+        "failed",
+      );
+    },
+  );
+
+  it("allows an already-issued launch tool to finish during a global pause", async () => {
     const f = await serviceFixture();
-    await passReview(f);
-    const { result: e } = await f.service.beginEvaluation(
-      f.w.worker_id,
-      "node src/model.js",
-      "late-run",
+    f.service.pause("pause-before-launch-finished");
+    const accepted = await f.service.launch(
+      null,
+      f.assignment,
+      "Previously requested Worker",
+      f.source,
+      "launch-during-pause",
+      f.actor,
     );
-    f.service.evaluationProcess(
-      e.evaluation_id,
-      999999999,
-      "exited-test-process",
-    );
-    patchWorker(f.service, f.w.worker_id, {
-      status: "failed",
-      last_error: {
-        source: "worker",
-        operation: "run",
-        occurred_at: new Date().toISOString(),
-        message: "Runner failed",
-      },
-    });
-    await f.service.finishEvaluation(
-      e.evaluation_id,
-      1,
-      "experiment ended",
-      "late-finish",
-    );
-    expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("failed");
-    expect(f.db.evaluation(f.s.research_id, e.evaluation_id).status).toBe(
-      "failed",
+    expect(f.service.research().status).toBe("paused");
+    expect(f.db.worker(f.s.research_id, accepted.result.worker_id).status).toBe(
+      "queued",
     );
   });
 
-  it("lets the final accepted Worker finish after the assignment budget pauses admission", async () => {
+  it("lets the final accepted Worker finish after the proposal budget is reached", async () => {
     const f = await serviceFixture(1);
     expect(f.w.branch).toBe("evo-" + f.w.worker_id);
     expect(git(f.w.worktree_path, "symbolic-ref", "--short", "HEAD")).toBe(
       f.w.branch,
     );
-    expect(f.service.research().status).toBe("pausing");
+    expect(f.service.research().status).toBe("running");
     const e = await successfulExecution(f);
     const report = experimentRelativePath(f.w) + "/report.md";
     const reportText = "Completed full run; consider a follow-up.";
@@ -944,14 +963,14 @@ describe("research lifecycle", () => {
     expect(f.db.events(f.s.research_id, closed.seq - 1)[0]?.type).toBe(
       "worker_completed",
     );
-    expect(f.service.research().status).toBe("paused");
+    expect(f.service.research().status).toBe("running");
     expect(f.service.frontier().map((w) => w.worker_id)).toEqual([
       f.w.worker_id,
     ]);
     expect(f.db.evaluation(f.s.research_id, e.evaluation_id).status).toBe(
       "succeeded",
     );
-    expect(() => f.service.resume()).toThrow("Increase or remove");
+    expect(() => f.service.resume()).toThrow("already running");
   });
   it("rejects intermediate code changes even if they are reverted while completion records are saved", async () => {
     const f = await serviceFixture();
@@ -1360,7 +1379,7 @@ describe("research lifecycle", () => {
     );
     expect(f.db.getResearch(f.s.research_id).state_version).toBe(seq);
   });
-  it("pauses admission immediately on the wall deadline while retaining accepted Workers", async () => {
+  it("rejects new proposals after the wall deadline without pausing accepted work", async () => {
     const f = await serviceFixture();
     f.db.mutate(f.s.research_id, "deadline", (m) => {
       m.research.limits.max_walltime = 0.001;
@@ -1375,14 +1394,14 @@ describe("research lifecycle", () => {
         "new",
         f.actor,
       ),
-    ).rejects.toThrow("paused");
-    expect(f.service.research().pause_reason).toBe("budget");
+    ).rejects.toThrow("budget exhausted");
+    expect(f.service.research().pause_reason).toBeNull();
     expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
     expect(
       f.db
         .messages(f.s.research_id)
         .some((m) => m.kind === "pause" && m.role === "researcher"),
-    ).toBe(true);
+    ).toBe(false);
   });
   it("rejects non-finite auxiliary JSON numbers", async () => {
     const f = await serviceFixture();

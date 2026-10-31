@@ -12,13 +12,14 @@ export const WORKER_STATUSES = [
   "abandoned",
   "cancelled",
   "cancelling",
+  "api_error",
   "failed",
   "interrupted",
 ] as const;
 export type WorkerStatus = (typeof WORKER_STATUSES)[number];
-export type ResearchStatus = "running" | "pausing" | "paused" | "stopped";
+export type ResearchStatus = "running" | "paused" | "stopped";
 export type ResearcherStatus =
-  "starting" | "running" | "idle" | "refresh_pending" | "failed" | "stopped";
+  "starting" | "running" | "idle" | "api_error" | "failed" | "stopped";
 export interface Objective {
   key: string;
   direction: "min" | "max";
@@ -121,7 +122,7 @@ export interface Research {
   config: ResolvedConfig;
   status: ResearchStatus;
   /** Retained across stop so explicit reload can preserve paused dispatch. */
-  pause_reason: "user" | "budget" | "researcher_failed" | null;
+  pause_reason: "user" | "researcher_error" | null;
   created_at: number;
   state_version: number;
   worker_launches: number;
@@ -169,7 +170,8 @@ export interface Worker {
   /** Present only after the Researcher requests cancellation. */
   cancellation?: { reason: string; requested_at: number };
 }
-export type ReviewStatus = "running" | "completed" | "failed" | "interrupted";
+export type ReviewStatus =
+  "running" | "api_error" | "completed" | "failed" | "interrupted";
 export interface Review {
   status: ReviewStatus;
   finished_at: number | null;

@@ -6,6 +6,7 @@ import {
 import type { ReviewerBackground } from "../pi/context.js";
 import { projectClaim } from "./project.js";
 import { researchError } from "../research-error.js";
+import { isReviewActive } from "../domain/review.js";
 import { researchTask } from "../task/index.js";
 import { like } from "drizzle-orm";
 import { metadata } from "../store/schema.js";
@@ -48,10 +49,6 @@ import {
 } from "./processes.js";
 import { finishResearchRun, reconcileStoppedResearch } from "./recovery.js";
 import { supervisorRunKey, type SupervisorRun } from "./run-record.js";
-import {
-  researcherContextKey,
-  type ResearcherContext,
-} from "./researcher-context.js";
 import type { GuardCleanup } from "../resources/guard-report.js";
 import { ProcessGuard } from "../resources/process-guard.js";
 import { withCommandGuard } from "../resources/commands.js";
@@ -192,6 +189,22 @@ export class Supervisor {
   ) {
     this.service = new ResearchService(store, researchId, {
       beforeAdmission: () => this.requireOpen(),
+      liveAgents: () =>
+        this.runtimes().flatMap(({ runtime }) => {
+          const live = this.roles.get(runtime.nonce);
+          return live &&
+            !live.controller.signal.aborted &&
+            !runtime.done &&
+            runtime.exited_at === null
+            ? [
+                {
+                  role: runtime.role,
+                  worker_id: runtime.worker_id,
+                  review_id: runtime.request_id,
+                },
+              ]
+            : [];
+        }),
     });
     this.operations = new OperationQueue(store, researchId, {
       dispatch: (requestId, method, args) =>
@@ -530,7 +543,7 @@ export class Supervisor {
         const review = this.store
           .reviews(this.researchId, workerId)
           .find((entry) => entry.review_id === runtime.request_id);
-        if (review?.status === "running")
+        if (review && isReviewActive(review))
           this.store.saveReview(m, {
             ...review,
             status: "interrupted",
@@ -914,7 +927,6 @@ export class Supervisor {
           },
           requestId,
         );
-
         return {};
       }
       case "session":
@@ -1094,7 +1106,7 @@ export class Supervisor {
                 .findLast((r) => r.reviewer_id === reuseId);
         if (
           reuseId != null &&
-          (!earlier || earlier.status === "running" || !earlier.session)
+          (!earlier || isReviewActive(earlier) || !earlier.session)
         )
           fail(
             "reviewer_id must identify an idle saved Reviewer belonging to this Worker",
@@ -1257,6 +1269,13 @@ export class Supervisor {
       case "acknowledge":
         this.authorized(actor, "researcher");
         return this.service.acknowledge(a.message_ids, actor, requestId);
+      case "api_error":
+        return this.service.apiError(
+          actor,
+          String(a.error ?? "Model request failed after retries"),
+          String(a.operation ?? "request"),
+          binding.runtime.request_id,
+        );
       case "failed": {
         if (
           workerId &&
@@ -1344,7 +1363,7 @@ export class Supervisor {
       this.researchId,
       worker.worker_id,
     )) {
-      if (review.status !== "running") continue;
+      if (!isReviewActive(review)) continue;
       this.store.mutate(this.researchId, "review_interrupted", (m) => {
         this.store.saveReview(m, {
           ...review,
@@ -1399,32 +1418,8 @@ export class Supervisor {
     if (
       !live &&
       !researcherFinishing &&
-      !cleanupBlocked &&
-      research.researcher_status === "refresh_pending"
-    ) {
-      this.store.mutate(this.researchId, "researcher_refreshed", (m) => {
-        const key = researcherContextKey(this.researchId);
-        const context = this.store.metadata<ResearcherContext>(key);
-        if (context?.kind === "retry") {
-          this.store.setMetadata(key, {
-            ...context,
-            // A failed role can still append final tool/cancellation records
-            // while cleaning up. Freeze its latest usable source after draining.
-            source: m.research.researcher_session ?? context.source,
-          });
-        }
-        m.research.researcher_session = null;
-        m.research.researcher_status = "starting";
-        return {};
-      });
-      if (researcher) this.save("researcher", { ...researcher, done: true });
-    }
-    if (
-      !live &&
-      !researcherFinishing &&
       researcher &&
       !researcher.done &&
-      research.researcher_status !== "refresh_pending" &&
       research.researcher_status !== "failed"
     ) {
       this.researcherFailed(
@@ -1631,7 +1626,6 @@ export class Supervisor {
       let lastSchedule = 0;
       while (!this.closing) {
         this.operations.pump();
-        this.service.checkDeadline();
         if (Date.now() - lastSchedule > 500) {
           lastSchedule = Date.now();
           await reconcileRoleCleanup(

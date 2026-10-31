@@ -1,5 +1,6 @@
 import type {
   AgentSession,
+  SessionManager,
   ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
 
@@ -21,6 +22,7 @@ export class CompletionInbox {
       messages: (ids: string[], texts: string[]) => Message[];
       send: (messages: Message[]) => Promise<void>;
       isClosing: () => boolean;
+      canDeliver?: () => boolean;
       hasQueuedMessages: () => boolean;
       onError: (error: unknown) => void;
     },
@@ -35,7 +37,8 @@ export class CompletionInbox {
     allowed: () => boolean,
     accept: (messages: Message[]) => void | Promise<void>,
   ): Promise<void> {
-    if (this.preparing || this.options.isClosing() || !allowed()) return;
+    const permitted = () => (this.options.canDeliver?.() ?? true) && allowed();
+    if (this.preparing || this.options.isClosing() || !permitted()) return;
     this.preparing = true;
     let continuation: void | Promise<void> = undefined;
     try {
@@ -47,7 +50,7 @@ export class CompletionInbox {
       );
       if (!batch.length) return;
       const texts = await Promise.all(batch.map(this.options.render));
-      if (this.options.isClosing() || !allowed()) return;
+      if (this.options.isClosing() || !permitted()) return;
       // A tool may have returned the final result while the logs were read.
       const nowSeen = this.options.seen();
       const remaining = batch.flatMap((id, index) =>
@@ -86,6 +89,24 @@ export class CompletionInbox {
         this.canWakeAutomatically &&
         !this.options.hasQueuedMessages(),
       this.options.send,
+    );
+  }
+
+  /** Called only at Pi's request boundary, never between a tool call and its result. */
+  recordBeforeRequest(
+    manager: Pick<SessionManager, "appendCustomMessageEntry">,
+  ): Promise<void> {
+    return this.deliver(
+      () => true,
+      (messages) => {
+        for (const message of messages)
+          manager.appendCustomMessageEntry(
+            message.customType,
+            message.content,
+            message.display,
+            message.details,
+          );
+      },
     );
   }
 

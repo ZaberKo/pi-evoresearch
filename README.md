@@ -68,12 +68,12 @@ The Supervisor runs independently in the background. Closing the panel, browser 
 /evoresearch detach                 # Disconnect; background research continues
 /evoresearch view                   # Open the attached research's TUI
 /evoresearch dashboard              # Open the attached research's dashboard
-/evoresearch pause                  # Stop new proposals; existing Workers continue
+/evoresearch pause                  # Pause new model requests across all research Agents
 /evoresearch resume                 # Resume and apply task limit changes
 /evoresearch stop                   # Stop roles and managed processes; keep Pi open
 ```
 
-`resume` can apply changed limits in `research.md` without resetting spent budget or changing the task, evaluation or baseline. If the Researcher fails, research pauses while accepted Workers continue; fix the cause and use `resume`. To continue stopped research, use `start` and choose its saved progress. Interrupted experiments are not automatically rerun.
+`pause` blocks new model requests; requests already sent, tools and background experiments can finish. `resume` continues the current sessions, including active Agents waiting after an API error, and can apply changed limits in `research.md` without resetting spent budget. Researcher errors pause the research; fix the cause before resuming. Proposal and time budgets only limit new Workers. To continue stopped research, use `start` and choose its saved progress. Interrupted experiments are not automatically rerun.
 
 See [TUI controls and usage](docs/cn/USAGE.md), [command behavior](docs/cn/COMMANDS.md) and [dashboard views](docs/cn/UI.md).
 

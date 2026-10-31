@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
-import { isResearchStopped } from "@evo/domain/research";
+import {
+  canAcceptResearcherInput,
+  isResearchStopped,
+} from "@evo/domain/research";
 import { workerDescription } from "@evo/domain/worker";
 import { Notice } from "@/components/ui";
 import { Activity } from "@/features/activity/Activity";
@@ -40,11 +43,9 @@ export function App() {
     setError,
     send,
   } = connection;
-  const researcherUnavailable = Boolean(
-    snapshot &&
-    (isResearchStopped(snapshot.research) ||
-      snapshot.research.researcher_status === "failed"),
-  );
+  const researcherUnavailable =
+    readonly ||
+    Boolean(snapshot && !canAcceptResearcherInput(snapshot.research));
   useEffect(() => {
     if (researcherUnavailable && draft) setDraft("");
   }, [researcherUnavailable, draft]);
@@ -115,8 +116,7 @@ export function App() {
                   mode={mode}
                   onModeChange={setMode}
                   readonly={readonly}
-                  stopped={stopped}
-                  failed={research.researcher_status === "failed"}
+                  research={research}
                   viewerOnly={viewerOnly}
                   onSend={send}
                   onError={setError}

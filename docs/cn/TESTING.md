@@ -69,7 +69,7 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 [shutdown](../../tests/llm/shutdown.test.ts) 使用真实 Pi 重试入口和 SQLite 写入故障验证：并发槽释放失败后停止重试和后续准入，取消同一调度器的排队及在途请求，保留已返回的内容、原始 provider 错误和计费用量。正常 API 错误及调用者取消不会触发调度基础设施失败通知。
 
-[research-lifecycle](../../tests/supervisor/research-lifecycle.test.ts) 和 [researcher-context](../../tests/supervisor/researcher-context.test.ts) 核对失败自动暂停、重复 pause 的通知和事件去重、正常恢复与失败重建、初始化中拒绝重复恢复，以及登记成功后才恢复派发；主动 refresh 在原运行实例完成且只增加一次计数。预算在重建期间耗尽或用户再次 pause 时保持暂停；初始化失败不丢失原来源，旧角色最后的会话记录不能被提前冻结的来源遗漏。[role-lifecycle](../../tests/supervisor/role-lifecycle.test.ts) 检查 Worker／Reviewer 失败仍局部处理，失败 Worker 可完成已归属实验的收尾记录，但不能重启或发起新工作。
+暂停／恢复回归应核对：正常 pause 阻止所有新模型请求而保留工具和实验收尾，重复 pause 不产生新事件；API 等待继续原会话，排队输入不能绕过暂停，恢复不重复执行成功工具或追加 Continue；原生重试预算在恢复后重新使用，三个角色已开始的自动压缩也能在 API 错误后继续原操作。状态回归还需覆盖当前运行角色筛选、旧审查不复活、实验结束不覆盖 api_error、API 审查取消和强杀收尾，以及输入禁用与清空。Researcher 内部故障恢复确认旧角色收尾并验证原会话；resume 原子放行全部当前可恢复角色，暂停中的初始化也能继续，running 时拒绝重复 resume，恢复后可再次 pause。预算只限制新增 Worker，不触发 pause；主动 refresh 仍在原实例完成且只增加一次计数。相关测试集中在 [research-lifecycle](../../tests/supervisor/research-lifecycle.test.ts)、[researcher-context](../../tests/supervisor/researcher-context.test.ts) 和 [role-lifecycle](../../tests/supervisor/role-lifecycle.test.ts)。
 
 上下文测试分别验证完整历史摘要、近期对话原文、父 Worker 继承、Reviewer 背景缓存、角色独立 system prompt 与工具，以及损坏分支的拒绝行为。[session-input](../../tests/pi/session-input.test.ts) 单独验证输入准备、取消和压缩的调度；[session-lifecycle](../../tests/pi/session-lifecycle.test.ts) 保留真实 SDK 的异步 hook 与输入竞态，包括取消后旧钩子仍未返回时的新输入与活动状态。上下文及 Supervisor 测试还覆盖 JSONL 原生记录边界、切回旧分支后 Full History 与 Context 的区别、后续半行及文件换行格式变化不影响历史、只读检查不改写源文件，以及边界内损坏记录的拒绝。
 

@@ -1,3 +1,4 @@
+import { isReviewActive } from "@evo/domain/review";
 import { ArrowUpRight, FlaskConical, ShieldCheck, Users } from "lucide-react";
 import type { Snapshot } from "@evo/protocol";
 import { workerDescription } from "@evo/domain/worker";
@@ -26,7 +27,7 @@ export function Activity({
   const reviewsInProgress = reviewing.filter(
     (w) =>
       !snapshot.reviews.some(
-        (r) => r.worker_id === w.worker_id && r.status === "running",
+        (r) => r.worker_id === w.worker_id && isReviewActive(r),
       ),
   );
   return (

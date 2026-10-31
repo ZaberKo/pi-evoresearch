@@ -40,7 +40,7 @@ export class ResearcherInput implements Focusable {
       isOpen: () => boolean;
       readOnly: () => boolean;
       stopped: () => boolean;
-      failed: () => boolean;
+      unavailableReason: () => string | null;
       disconnected: () => boolean;
       escape: () => void;
       /** Return to the latest output before a message is delivered. */
@@ -83,7 +83,7 @@ export class ResearcherInput implements Focusable {
   }
 
   private get unavailable(): boolean {
-    return this.deps.readOnly() || this.deps.failed();
+    return this.deps.readOnly() || this.deps.unavailableReason() !== null;
   }
 
   get focused(): boolean {
@@ -119,20 +119,24 @@ export class ResearcherInput implements Focusable {
 
   toggle() {
     if (!this.deps.isOpen()) return;
-    if (this.unavailable)
-      this.notice = this.deps.disconnected()
-        ? "Connection unavailable; if the research has stopped or restarted, return to Pi and run /evoresearch attach again."
-        : this.deps.stopped()
-          ? "This research is stopped; message input is unavailable."
-          : this.deps.failed()
-            ? "Researcher failed; fix the reported cause and run /evoresearch resume."
-            : "This is a saved research viewer; attach to a running research to send messages.";
+    if (this.unavailable) this.notice = this.unavailableMessage();
     else {
       this.notice = "";
       this.browsing = !this.browsing;
       this.focused = this.hasFocus;
     }
     this.deps.repaint();
+  }
+
+  private unavailableMessage(): string {
+    if (this.deps.disconnected())
+      return "Disconnected · message input unavailable · /evoresearch attach to reconnect";
+    if (this.deps.stopped())
+      return "Stopped research · read only · message input unavailable";
+    return (
+      this.deps.unavailableReason() ??
+      "Read-only viewer · attach to a running research to send messages"
+    );
   }
 
   /** Pi's named-session filter only exists in its session picker, not here. */
@@ -213,13 +217,7 @@ export class ResearcherInput implements Focusable {
     const pointer = this.deps.tui.mode === "fullscreen";
     const key = this.toggleKeyAvailable() ? "Enter or Ctrl+N" : "Enter";
     const message = this.unavailable
-      ? this.deps.disconnected()
-        ? "Disconnected · message input unavailable · /evoresearch attach to reconnect"
-        : this.deps.stopped()
-          ? "Stopped research · read only · message input unavailable"
-          : this.deps.failed()
-            ? "Researcher failed · message input unavailable · /evoresearch resume after fixing the cause"
-            : "Read-only viewer · attach to a running research to send messages"
+      ? this.unavailableMessage()
       : (pointer ? key.replace(" or ", ", ") + " or click here" : key) +
         " to write to Researcher" +
         (this.toggleKeyAvailable() ? "" : " (Ctrl+N is assigned in Pi)");

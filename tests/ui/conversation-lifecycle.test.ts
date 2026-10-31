@@ -172,6 +172,34 @@ describe("persisted conversation ownership", () => {
     }
   });
 
+  it("keeps an API-error review connected to its original live session", async () => {
+    const { pane, data } = paneFixture();
+    data.workers = [{ worker_id: "worker", status: "reviewing" } as Worker];
+    data.reviews = [
+      {
+        worker_id: "worker",
+        review_id: "review-one",
+        reviewer_id: "reviewer-one",
+        status: "api_error",
+        decision: null,
+      } as Review,
+    ];
+    try {
+      await pane.sync(data);
+      pane.open("reviewer", "worker");
+      await vi.advanceTimersByTimeAsync(250);
+      pane.handleKey("\x1b[B");
+      await pane.sync(data);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(client.get).toHaveBeenCalledWith(
+        expect.anything(),
+        "/api/session-live?target=review%3Areview-one",
+      );
+    } finally {
+      pane.dispose();
+    }
+  });
+
   it.each(["completed", "failed", "interrupted"] as const)(
     "keeps the latest Reviewer target live but does not poll a fixed %s review",
     async (status) => {

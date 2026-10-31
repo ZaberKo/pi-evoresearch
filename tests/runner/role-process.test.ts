@@ -257,7 +257,7 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
     import { writeFile, access } from 'node:fs/promises';
     export default function(pi) {
       const provider = fauxProvider({provider:'fixture',models:[{id:'test',contextWindow:32768,maxTokens:4096}],tokensPerSecond:Infinity});
-      provider.setResponses([fauxAssistantMessage('Ready'), fauxAssistantMessage('Handled human input'), fauxAssistantMessage('Handled pause notification')]);
+      provider.setResponses([fauxAssistantMessage('Ready'), fauxAssistantMessage('Handled human input')]);
       pi.registerProvider(provider.provider);
       console.warn('role-log:load');
       pi.on('session_start', async () => {
@@ -367,7 +367,27 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
       },
       { timeout: 10_000 },
     );
-    supervisor.service.pause("user");
+    supervisor.service.pause();
+    expect(() =>
+      supervisor.service.message(
+        "Blocked while paused",
+        "queue",
+        "paused-input",
+      ),
+    ).toThrow("/evoresearch resume");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const paused = await remote.read();
+    expect(JSON.stringify(paused.reset?.entries)).not.toContain(
+      "Handled human input",
+    );
+    expect(
+      store
+        .messages(researchId)
+        .filter(
+          (message) => message.kind === "pause" || message.kind === "resume",
+        ),
+    ).toEqual([]);
+    supervisor.service.resume("resume-native-input");
     supervisor.service.message("Continue", "queue", "native-user-request");
     await vi.waitFor(
       async () => {
@@ -376,7 +396,7 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
         expect(JSON.stringify(state.reset?.entries)).toContain(
           "Handled human input",
         );
-        expect(JSON.stringify(state.reset?.entries)).toContain(
+        expect(JSON.stringify(state.reset?.entries)).not.toContain(
           "Handled pause notification",
         );
         expect(store.getResearch(researchId).researcher_status).toBe("idle");

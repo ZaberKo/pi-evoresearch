@@ -60,7 +60,7 @@ export function roleTools(context: {
       executionMode: "sequential",
       label: "Launch worker",
       description:
-        "Start a new Worker in its own worktree and branch. parent_worker_id is required: JSON null for the prepared baseline, or the ID of a completed Worker whose final code the new Worker inherits. The assignment is saved as the Worker's assignment.md. Describe the research direction, supporting evidence and necessary constraints; the Worker chooses implementation details. Returns the new worker_id; a paused, budget-exhausted or capacity-full rejection creates no Worker.",
+        "Start a new Worker in its own worktree and branch. parent_worker_id is required: JSON null for the prepared baseline, or the ID of a completed Worker whose final code the new Worker inherits. The assignment is saved as the Worker's assignment.md. Describe the research direction, supporting evidence and necessary constraints; the Worker chooses implementation details. Returns the new worker_id; a budget-exhausted or capacity-full rejection creates no Worker.",
       parameters: Type.Object({
         // Preserve the provider's input through validation; normalize only the
         // exact baseline sentinel when sending the launch request below.

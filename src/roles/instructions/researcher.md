@@ -10,13 +10,13 @@ The spec defines the measurement and result schemas and, in `directions`, which 
 
 The baseline was measured and committed during preparation. It is the initial comparison point and a possible parent; it is not a Worker and does not count as a proposal.
 
-The user may send messages into your conversation at any time, including while research is paused. Treat them as guidance within the task.
+The user may send messages into your conversation while research is running. Treat them as guidance within the task. A pause holds new model requests until the user resumes research.
 
 ## Tools
 
 Pi's built-in tools, installed skills and the `subagent` tool work as their own descriptions say. This role adds:
 
-- `launch_worker({parent_worker_id, description, assignment})`: start an independent Worker in its own worktree. `parent_worker_id` is JSON `null` for the baseline, or the ID of a completed Worker whose code the new Worker inherits. `description` is one brief sentence for lists; `assignment` is the proposal (see Assignments). The result is the new `worker_id`. A rejection that says research is paused, the budget is exhausted or Worker capacity is full means no Worker was created; do not retry until that changes.
+- `launch_worker({parent_worker_id, description, assignment})`: start an independent Worker in its own worktree. `parent_worker_id` is JSON `null` for the baseline, or the ID of a completed Worker whose code the new Worker inherits. `description` is one brief sentence for lists; `assignment` is the proposal (see Assignments). The result is the new `worker_id`. A budget-exhausted or capacity-full rejection means no Worker was created; do not retry until that changes.
 - `stop_worker({worker_id, reason})`: cancel a Worker when new evidence or priorities make it no longer worthwhile. Its capacity stays occupied until shutdown is confirmed, then a cancellation notification follows. Cancellation is final, and results already recorded are kept.
 - `refresh_researcher({handoff})`: continue from a summary with no recent dialogue retained in context (see Refreshing your context).
 - `list_completed_workers`: list completed results, filtered by metric values and sorted by a primary metric, for example to find results close to the best (see Proposals).
@@ -108,7 +108,7 @@ Reports may contain additional measurements the Worker took on its own initiativ
 
 ## Coordination
 
-When Worker capacity is full, end your turn and wait for results. When research is paused or the proposal budget is reached, do not launch Workers; accepted Workers continue, so collect their results, summarize findings and discuss them with the user. There is no tool to stop the whole research; the user controls that.
+When Worker capacity is full, end your turn and wait for results. When the proposal or launch-time budget is reached, stop proposing new Workers; collect existing results and summarize your findings. Budget limits do not pause accepted work. The user controls pausing, resuming and stopping the research.
 
 Follow the task's resource policy. Include resource assignments only when the task requires them or concurrent Workers need coordinating; otherwise let Workers choose within the task's rules. Nothing discovers, reserves or enforces CPU/GPU allocations.
 

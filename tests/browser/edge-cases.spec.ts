@@ -245,7 +245,7 @@ test("Researcher failure clears and disables message input until recovery", asyn
       exact: true,
     });
     const mode = page.getByRole("combobox", { name: "Message delivery" });
-    await input.fill("Keep this draft through recovery");
+    await input.fill("Clear this draft if input becomes unavailable");
     f.store.mutate(f.research.research_id, "researcher_failed", (m) => {
       f.service.lifecycle.researcherFailed(m, {
         source: "researcher",
@@ -272,7 +272,8 @@ test("Researcher failure clears and disables message input until recovery", asyn
     await expect(page.locator(".run-controls button")).toBeEnabled();
     f.store.mutate(f.research.research_id, "researcher_recovered", (m) => {
       m.research.researcher_status = "idle";
-      m.research.pause_reason = "user";
+      m.research.status = "running";
+      m.research.pause_reason = null;
       m.research.last_error = null;
     });
     await expect(input).toBeEnabled();
@@ -364,6 +365,60 @@ test("page and Agent URLs survive refresh and browser history; notifications app
     await expect(page.getByLabel("Message Researcher")).toBeVisible();
     await page.goForward();
     await expect(page.getByLabel("Message Researcher")).toHaveCount(0);
+  } finally {
+    await page.close();
+    await f.close();
+  }
+});
+
+test("manual pause clears Researcher input and API errors remain visible during recovery", async ({
+  page,
+}) => {
+  const f = await fixture();
+  try {
+    await page.goto(f.url);
+    await page
+      .locator('.agents-canvas .react-flow__node[data-id="researcher"]')
+      .click();
+    const input = page.getByLabel("Message Researcher", { exact: true });
+    await input.fill("Unsent instruction");
+    f.service.pause("manual-pause-ui");
+    await expect(input).toBeDisabled();
+    await expect(input).toHaveValue("");
+    await expect(input).toHaveAttribute(
+      "placeholder",
+      "Research paused · message input unavailable",
+    );
+    f.service.resume("manual-resume-ui");
+    await expect(input).toBeEnabled();
+    await expect(input).toHaveValue("");
+    await input.fill("Another unsent instruction");
+    f.store.mutate(f.research.research_id, "researcher_api_error", (m) => {
+      m.research.status = "paused";
+      m.research.pause_reason = "researcher_error";
+      m.research.researcher_status = "api_error";
+      m.research.last_error = {
+        source: "researcher",
+        operation: "model_request",
+        occurred_at: new Date().toISOString(),
+        message: "Provider unavailable after retries",
+      };
+    });
+    await expect(input).toBeDisabled();
+    await expect(input).toHaveValue("");
+    await expect(input).toHaveAttribute(
+      "placeholder",
+      "Researcher API error · message input unavailable",
+    );
+    await expect(page.locator(".agent-context-drawer")).toContainText(
+      "Provider unavailable after retries",
+    );
+    await expect(
+      page.getByRole("button", { name: "Resume", exact: true }),
+    ).toBeEnabled();
+    await page.screenshot({
+      path: "/tmp/evoresearch-api-error-researcher.png",
+    });
   } finally {
     await page.close();
     await f.close();

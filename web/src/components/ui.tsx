@@ -57,7 +57,10 @@ export function IconButton({
   size = "md",
   variant = "ghost",
   ...props
-}: Omit<ButtonProps, "children" | "icon"> & { icon: LucideIcon; label: string }) {
+}: Omit<ButtonProps, "children" | "icon"> & {
+  icon: LucideIcon;
+  label: string;
+}) {
   return (
     <Button
       aria-label={label}
@@ -85,7 +88,7 @@ export function StatusDot({ status }: { status: string }) {
 
 export function StatusBadge({
   status,
-  label = status,
+  label = status === "api_error" ? "API error" : status,
   large,
   className,
 }: {
@@ -192,7 +195,11 @@ export function Card({
   );
 }
 
-const noticeIcons = { warning: AlertTriangle, danger: OctagonAlert, info: Info };
+const noticeIcons = {
+  warning: AlertTriangle,
+  danger: OctagonAlert,
+  info: Info,
+};
 
 export function Notice({
   tone = "warning",

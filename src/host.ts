@@ -76,9 +76,8 @@ const COMMANDS = [
 const COMMAND_DESCRIPTIONS: Record<string, string> = {
   attach: "Connect to an existing research; choose one or provide its ID",
   detach: "Disconnect this Pi from the selected research; leave it running",
-  pause: "Pause new proposals; accepted and queued Workers continue",
-  resume:
-    "Resume paused research; rebuild the Researcher if needed and read research.md limits",
+  pause: "Pause new model requests for all Agents; current work can finish",
+  resume: "Resume current Agents and retry API errors; read research.md limits",
   stop: "Cancel roles and managed processes; keep records and Pi open",
 };
 const HELP = [
@@ -88,10 +87,10 @@ const HELP = [
   "/evoresearch detach · disconnect this Pi; leave background research running",
   "/evoresearch view · agent tree, population and settings",
   "/evoresearch dashboard · start or reuse the dashboard and print its URL",
-  "/evoresearch pause · stop new proposals; accepted/queued Workers continue",
-  "/evoresearch resume · allow new proposals; read attached research.md for limit changes",
+  "/evoresearch pause · pause new model requests for all Agents",
+  "/evoresearch resume · continue current Agents; read attached research.md for limit changes",
   "/evoresearch stop · cancel roles and managed processes; save records, keep Pi open",
-  "Pause does not freeze Researcher conversations. Resume does not restart Workers.",
+  "API recovery retains the original conversations and completed experiments.",
   "Outside the panel, input goes to your ordinary Pi session. Esc returns there.",
   "Research runs in the background after Pi exits. Reconnect with attach; stop ends it.",
   "Each research allows one attached Pi. Detach or quit before connecting from another Pi.",

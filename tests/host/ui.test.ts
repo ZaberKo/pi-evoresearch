@@ -85,6 +85,7 @@ const fixture = {
       max_walltime: null,
     },
     status: "running",
+    researcher_status: "idle",
     worker_launches: 0,
     config: mergeConfig(),
   },

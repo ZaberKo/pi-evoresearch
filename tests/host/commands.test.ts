@@ -112,7 +112,7 @@ it.each([true, false])(
       research: {
         ...connection.research,
         status: "paused",
-        pause_reason: "researcher_failed",
+        pause_reason: "researcher_error",
         researcher_status: "failed",
       },
     } as client.Connection);

@@ -96,7 +96,7 @@ Reviewer 的 `keepRecentTokens` 只控制附带的近期摘录，摘要覆盖全
 | 在途 Worker 数量 | 任务 `max_concurrent_workers`      | 从 proposal 接受直到 Worker 进入终态；省略时默认 8   |
 | 正式实验并行数   | 任务 `max_parallel_evaluations`    | 实际执行期间占用；省略或为 `null` 时沿用 Worker 上限 |
 
-等待 shell、Reviewer 或助手结果不会持续占用模型槽，但 Worker 仍然在途。Reviewer 不另设驻留数量上限，每个 Worker 同时最多一个活动审查。正式实验满额时按接纳顺序等待；`pause` 不阻止已有 Worker 继续排队和运行实验。
+等待 shell、Reviewer 或助手结果不会持续占用模型槽，但 Worker 仍然在途。Reviewer 不另设驻留数量上限，每个 Worker 同时最多一个活动审查。正式实验满额时按接纳顺序等待；pause 只阻止新模型请求，已接纳的实验工具和后台任务仍可运行或完成。`api_error` Worker 仍占原 Worker 名额，Reviewer 不另占一个 Worker 名额。
 
 `max_proposals` 和 `max_walltime` 控制是否还能接受新 proposal，不负责取消已有 Worker。任务所有限制见[任务约定](TASKS.md)。硬件安排写在任务和 assignment，由 Worker 在命令中执行；框架不自动发现或预约 GPU，也不设置设备环境变量。
 
@@ -104,11 +104,11 @@ Reviewer 的 `keepRecentTokens` 只控制附带的近期摘录，摘要覆盖全
 
 LLMScheduler 覆盖三个角色、摘要请求和 pi-subagents 经受管理 Pi provider 发出的请求。前台助手通过必需桥接接入，后台助手通过跨进程桥接接入，不能因后台另起进程就绕过 Research 限额。空位出现时，在本 Research 内选择较久未获机会的请求来源；来源对应角色实例，其 Subagent 共享该来源。同一来源按入队顺序执行，Reviewer 没有额外优先级。
 
-对话和框架摘要的 API 重试使用 Pi 会话的 retry 设置与原生错误分类；临时网络或服务错误可重试。对话最终失败或初始化失败进入对应角色的收尾流程；手动 compact 的摘要 API 失败保留原会话并向调用者报告。Researcher 失败暂停研究，Worker／Reviewer 失败局部处理，不根据某个错误文本推断所有角色的 provider 都不可用。
+对话、初始化摘要和三个角色的压缩摘要都使用 Pi 会话的 retry 设置与原生错误分类。Pi 不再重试的模型请求错误进入 api_error，保留原会话和后台任务；用户 resume 后继续原模型操作，重新使用 Pi 原生重试预算，不增加一套框架重试次数或退避策略。已经开始的摘要和压缩继续原操作。Researcher 的 API 错误或内部故障全局暂停，Worker／Reviewer 单独错误只报告，不根据 429 等错误文字推断所有 provider 的状态。上下文溢出仍由 Pi 原生处理；取消、存储和调度基础设施故障不归入 API 等待。
 
 调度记录的读写或并发槽释放失败属于框架故障：当前调度器停止接纳请求，取消自己的在途请求，并通知所属角色统一收尾，不继续 API 重试。已返回的内容、原始错误和用量保留；无法确认释放的活动槽仍由角色退出后的清理处理。其他正常角色不因此自动停止。
 
-请求超时会先发出取消信号；provider 若在取消后 5 秒仍未结束，runner 报告角色失败，由 Supervisor 关闭该角色并执行进程退出期限。传输实际结束或拥有者确认退出前保留请求槽，不把“已请求取消”当作“已释放”。已有后台实验是否停止取决于其所属 Worker 是否失败；Researcher 失败不会连带停止正常 Worker。
+请求超时会先发出取消信号；provider 若在取消后 5 秒仍未结束，runner 报告角色失败，由 Supervisor 关闭该角色并执行进程退出期限。传输实际结束或拥有者确认退出前保留请求槽，不把“已请求取消”当作“已释放”。已有后台实验是否停止取决于其所属 Worker 是否发生内部故障；API 等待不终止实验。Researcher 出错阻止所有新模型请求，但不连带终止正常 Worker 的当前工具或实验。
 
 例如两项 Research 都设置上限 4，它们可以各有 4 个活动请求。即使共用用户级 SQLite，也不存在一个总额度 4。
 

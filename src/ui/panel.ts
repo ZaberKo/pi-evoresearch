@@ -15,7 +15,10 @@ import {
   type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
 import { snapshot, type Connection } from "../client.js";
-import { isResearchStopped } from "../domain/research.js";
+import {
+  canAcceptResearcherInput,
+  isResearchStopped,
+} from "../domain/research.js";
 import type { DashboardConfig, Snapshot } from "../protocol/index.js";
 import {
   bold,
@@ -91,7 +94,7 @@ export class ResearchPanel implements Component, Focusable {
       isOpen: () => this.pane.role === "researcher",
       readOnly: () => this.readOnly,
       stopped: () => this.researchStopped,
-      failed: () => this.data?.research.researcher_status === "failed",
+      unavailableReason: () => this.researcherInputNotice,
       disconnected: () => !this.connected,
       escape: () => this.back(),
       beforeSend: () => this.pane.transcript.scroll.scrollToEnd(),
@@ -208,14 +211,14 @@ export class ResearchPanel implements Component, Focusable {
       } catch (error) {
         this.connected = false;
         this.pane.disconnect();
-        this.input.browse();
+        this.input.disable();
         throw error;
       }
       if (this.stopped) return;
       this.connected = true;
       this.data = data;
       this.loadError = "";
-      if (this.readOnly || data.research.researcher_status === "failed")
+      if (this.readOnly || !canAcceptResearcherInput(data.research))
         this.input.disable();
       this.population.sync();
       await this.pane.sync(data);
@@ -337,6 +340,19 @@ export class ResearchPanel implements Component, Focusable {
     );
   }
 
+  private get researcherInputNotice(): string | null {
+    const research = this.data?.research ?? this.connection.research;
+    if (research.researcher_status === "api_error")
+      return "Researcher API error · message input unavailable · /evoresearch resume after fixing the cause";
+    if (research.researcher_status === "failed")
+      return "Researcher failed · message input unavailable · /evoresearch resume after fixing the cause";
+    if (research.status === "paused")
+      return "Research paused · message input unavailable · /evoresearch resume to continue";
+    return canAcceptResearcherInput(research)
+      ? null
+      : "Researcher starting · message input unavailable";
+  }
+
   private header(width: number): string[] {
     const { theme, data } = this;
     const title =
@@ -347,10 +363,8 @@ export class ResearchPanel implements Component, Focusable {
       ? theme.fg("warning", "disconnected")
       : data
         ? statusLabel(theme, data.research.status) +
-          (!this.researchStopped &&
-          (data.research.status === "pausing" ||
-            data.research.status === "paused")
-            ? theme.fg("muted", " · new proposals paused")
+          (!this.researchStopped && data.research.status === "paused"
+            ? theme.fg("muted", " · new LLM requests paused")
             : "")
         : "";
     const stats =
@@ -389,7 +403,9 @@ export class ResearchPanel implements Component, Focusable {
             theme.fg(
               "error",
               lastError.message +
-                (data?.research.researcher_status === "failed"
+                (["failed", "api_error"].includes(
+                  data?.research.researcher_status ?? "",
+                )
                   ? " · Return to Pi and run /evoresearch resume after fixing the cause."
                   : ""),
             ),
@@ -445,7 +461,8 @@ export class ResearchPanel implements Component, Focusable {
               ? "input"
               : this.pane.role === "researcher" &&
                   !this.readOnly &&
-                  this.data?.research.researcher_status !== "failed"
+                  this.data &&
+                  canAcceptResearcherInput(this.data.research)
                 ? "browse"
                 : "read only",
           ),

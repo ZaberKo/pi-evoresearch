@@ -725,7 +725,26 @@ Write metrics.json into the output directory using primary and auxiliary objects
         for (const review of store.reviews(researchId))
           expect(review.feedback).toContain("Background inspection finished");
       }
-      expect(store.getResearch(researchId).status).toBe("paused");
+      // Exhausting proposals closes admission, without pausing accepted work
+      // or requiring resume to deliver the final Worker outcome.
+      await wait(
+        () =>
+          store!.getResearch(researchId).researcher_status === "idle" &&
+          store!
+            .messages(researchId)
+            .some(
+              (message) =>
+                message.kind === "result" &&
+                message.worker_id === workers[1]!.worker_id &&
+                message.acknowledged_at !== null,
+            ),
+      );
+      expect(store.getResearch(researchId)).toMatchObject({
+        status: "running",
+        pause_reason: null,
+        researcher_status: "idle",
+        last_error: null,
+      });
       expect(store.getResearch(researchId).researcher_refresh_count).toBe(
         supervisor.researcher_refresh_count + (refresh ? 1 : 0),
       );

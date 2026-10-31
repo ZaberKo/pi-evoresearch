@@ -8,10 +8,12 @@ export async function checkAcceptedCommandRefreshFailure(page: Page) {
   const commands = "**/api/commands";
   let accepted = 0;
   await page.route(snapshot, (route) =>
-    route.fulfill({
-      status: 503,
-      json: { error: "Snapshot temporarily unavailable" },
-    }),
+    accepted
+      ? route.fulfill({
+          status: 503,
+          json: { error: "Snapshot temporarily unavailable" },
+        })
+      : route.continue(),
   );
   await page.route(commands, (route) => {
     accepted++;

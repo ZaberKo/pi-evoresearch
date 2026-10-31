@@ -69,6 +69,7 @@ export class NotificationInbox extends CompletionInbox {
       messages: Parameters<AgentSession["sendCustomMessage"]>[0][],
     ) => Promise<void>;
     isClosing: () => boolean;
+    canDeliver?: () => boolean;
     hasQueuedMessages: () => boolean;
     onError: (error: unknown) => void;
   }) {

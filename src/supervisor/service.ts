@@ -1,6 +1,6 @@
 import { AgentStorageError } from "./errors.js";
 import { archiveRunOutputs } from "../evaluation/run-archive.js";
-import { ResearchLifecycle } from "./research-lifecycle.js";
+import { ResearchLifecycle, type LiveAgent } from "./research-lifecycle.js";
 import { like } from "drizzle-orm";
 import { metadata } from "../store/schema.js";
 import type { GuardCleanup } from "../resources/guard-report.js";
@@ -45,7 +45,12 @@ import {
   inspectProcessGroup,
 } from "../resources/process-group.js";
 import { paretoFront, resultPoints } from "../domain/frontier.js";
-import { isResearchStopped } from "../domain/research.js";
+import {
+  canAcceptResearcherInput,
+  isResearchStopped,
+} from "../domain/research.js";
+import { isReviewActive } from "../domain/review.js";
+import { researchError } from "../research-error.js";
 /** Returned by complete_worker once the result is recorded. */
 export interface CompletionRecord {
   worker_id: string;
@@ -79,6 +84,7 @@ export interface ResearchServiceOptions {
   inspectProcess?: typeof inspectProcessGroup;
   /** Recheck owner shutdown in the same transaction that admits new work. */
   beforeAdmission?: () => void;
+  liveAgents?: () => readonly LiveAgent[];
 }
 export class ResearchService {
   readonly lifecycle: ResearchLifecycle;
@@ -92,8 +98,11 @@ export class ResearchService {
     private readonly options: ResearchServiceOptions = {},
   ) {
     this.inspectProcess = options.inspectProcess ?? inspectProcessGroup;
-    this.lifecycle = new ResearchLifecycle(store, researchId, (m, text, kind) =>
-      this.notify(m, text, kind),
+    this.lifecycle = new ResearchLifecycle(
+      store,
+      researchId,
+      (m, text, kind) => this.notify(m, text, kind),
+      options.liveAgents,
     );
   }
   private requireAdmission(research: Research): void {
@@ -246,7 +255,63 @@ export class ResearchService {
         "worker_problem",
         workerId,
       );
-      this.lifecycle.settle(m);
+      return {};
+    });
+  }
+  /** A model failure keeps the role and its accepted work alive for resume. */
+  apiError(actor: Actor, error: string, operation: string, reviewId?: string) {
+    this.verify(actor, [actor.role]);
+    return this.store.mutate(this.researchId, "agent_api_error", (m) => {
+      this.requireNotStopped(m.research);
+      if (actor.role === "researcher") {
+        if (m.research.researcher_status === "api_error") return {};
+        if (["failed", "stopped"].includes(m.research.researcher_status))
+          fail("The Researcher has already ended", "researcher_unavailable");
+        this.lifecycle.researcherApiError(
+          m,
+          researchError("researcher", operation, new Error(error)),
+        );
+        return {};
+      }
+      const worker = this.store.worker(this.researchId, actor.worker_id!);
+      if (TERMINAL_WORKERS.has(worker.status) || worker.status === "cancelling")
+        return {};
+      const lastError: WorkerError = {
+        source: actor.role,
+        operation,
+        message: error,
+        occurred_at: new Date().toISOString(),
+      };
+      let label: string;
+      if (actor.role === "reviewer") {
+        const review = this.store
+          .reviews(this.researchId, worker.worker_id)
+          .find((review) => review.review_id === reviewId);
+        if (!review || !isReviewActive(review))
+          fail("This review has already ended", "review_ended");
+        if (review.status === "api_error") return {};
+        this.store.saveReview(m, {
+          ...review,
+          status: "api_error",
+          last_error: lastError,
+          finished_at: null,
+        });
+        // The Worker is still waiting for this same request_review result.
+        if (worker.status !== "api_error") worker.last_error = lastError;
+        label = `Reviewer ${review.reviewer_id} for Worker ${worker.worker_id}`;
+      } else {
+        if (worker.status === "api_error") return {};
+        worker.status = "api_error";
+        worker.last_error = lastError;
+        label = "Worker " + worker.worker_id;
+      }
+      this.store.saveWorker(m, worker);
+      this.notify(
+        m,
+        `${label} is waiting after a model request failed.\nReason: ${error.slice(0, 1600)}\nIts original conversation and accepted background work are retained. The user can restore API-suspended Agents with research pause/resume. This is not a completed or failed Worker result.`,
+        "worker_problem",
+        worker.worker_id,
+      );
       return {};
     });
   }
@@ -294,7 +359,6 @@ export class ResearchService {
         "worker_cancelled",
         workerId,
       );
-      this.lifecycle.settle(m);
       return {};
     });
   }
@@ -363,7 +427,6 @@ export class ResearchService {
       fingerprint,
     );
     if (previous) return previous;
-    this.checkDeadline();
     const research = this.research();
     if (
       typeof assignment !== "string" ||
@@ -437,11 +500,6 @@ export class ResearchService {
       "proposal_accepted",
       (m) => {
         this.requireAdmission(m.research);
-        if (m.research.status !== "running")
-          fail(
-            "Research is paused. Wait for the user to resume before launching new Workers; do not repeatedly retry launch_worker.",
-            "paused",
-          );
         this.requireResearcherWork(actor, m.research);
         const l = m.research.limits;
         const now = Date.now();
@@ -493,21 +551,29 @@ export class ResearchService {
         };
         this.store.saveWorker(m, worker);
         m.research.worker_launches++;
-        this.lifecycle.checkBudget(m);
-        return { worker_id: workerId, status: "accepted" };
+        const budgetReached =
+          l.max_proposals !== null &&
+          m.research.worker_launches >= l.max_proposals;
+        return {
+          worker_id: workerId,
+          status: "accepted",
+          ...(budgetReached
+            ? {
+                notice:
+                  "This Worker uses the last available proposal. No further Workers can be launched under the current max_proposals limit; existing Workers continue normally.",
+              }
+            : {}),
+        };
       },
       requestId,
       fingerprint,
     );
   }
-  pause(reason: "user" | "budget" = "user", requestId?: string) {
-    return this.lifecycle.pause(reason, requestId);
+  pause(requestId?: string) {
+    return this.lifecycle.pause(requestId);
   }
   resume(requestId?: string, task?: import("../protocol/index.js").TaskSpec) {
     return this.lifecycle.resume(requestId, task);
-  }
-  checkDeadline() {
-    this.lifecycle.checkDeadline();
   }
   message(text: string, mode: "queue" | "steer", requestId: string) {
     if (!text.trim()) fail("Message is empty");
@@ -516,9 +582,9 @@ export class ResearchService {
       "user_message",
       (m) => {
         this.requireNotStopped(m.research);
-        if (m.research.researcher_status === "failed")
+        if (!canAcceptResearcherInput(m.research))
           fail(
-            "Researcher has failed. Fix the reported cause and run /evoresearch resume before sending another message.",
+            "Researcher input is unavailable while research is paused or the Researcher cannot continue. Resolve any reported error and run /evoresearch resume before sending another message.",
             "researcher_unavailable",
           );
         return {
@@ -587,9 +653,7 @@ export class ResearchService {
         this.store
           .evaluations(this.researchId, workerId)
           .some((e) => ["starting", "running", "unknown"].includes(e.status)) ||
-        this.store
-          .reviews(this.researchId, workerId)
-          .some((r) => r.status === "running")
+        this.store.reviews(this.researchId, workerId).some(isReviewActive)
       )
         fail(
           "request_review cannot start while Worker status is " +
@@ -612,7 +676,7 @@ export class ResearchService {
       });
       this.store.saveWorker(m, {
         ...worker,
-        status: "reviewing",
+        status: worker.status === "api_error" ? "api_error" : "reviewing",
       });
       return {};
     });
@@ -622,7 +686,7 @@ export class ResearchService {
       const review = this.store
         .reviews(this.researchId)
         .find((r) => r.review_id === reviewId);
-      if (!review || review.status !== "running") return;
+      if (!review || !isReviewActive(review)) return;
       this.store.saveReview(m, {
         ...review,
         status: "failed",
@@ -672,14 +736,17 @@ export class ResearchService {
       "implementation_reviewed",
       (m) => {
         const w = this.store.worker(this.researchId, workerId);
-        if (w.status !== "reviewing" || w.final_commit !== null)
+        if (
+          !["reviewing", "api_error"].includes(w.status) ||
+          w.final_commit !== null
+        )
           fail("Worker is not awaiting implementation review");
         const pending = this.store
           .reviews(this.researchId, workerId)
           .find((r) => r.review_id === reviewId);
         if (
           !pending ||
-          pending.status !== "running" ||
+          !isReviewActive(pending) ||
           pending.reviewed_commit !== result.reviewed_commit
         )
           fail("Review is not running for this commit");
@@ -691,9 +758,8 @@ export class ResearchService {
           last_error: null,
         };
         this.store.saveReview(m, review);
-        w.status = "running";
+        if (w.status !== "api_error") w.status = "running";
         this.store.saveWorker(m, w);
-        this.lifecycle.settle(m);
         return review;
       },
       requestId,
@@ -760,7 +826,10 @@ export class ResearchService {
           w.final_commit !== null
         )
           fail("Worker no longer active");
-        if (w.status === "reviewing")
+        if (
+          w.status === "reviewing" ||
+          this.store.reviews(this.researchId, workerId).some(isReviewActive)
+        )
           fail("Wait for the current implementation review to finish");
         if (approval?.decision !== "approved")
           fail(
@@ -813,7 +882,7 @@ export class ResearchService {
           error: null,
         };
         this.store.saveEvaluation(m, evaluation);
-        w.status = "evaluating";
+        if (w.status !== "api_error") w.status = "evaluating";
         this.store.saveWorker(m, w);
         return evaluation;
       },
@@ -1017,7 +1086,8 @@ export class ResearchService {
         if (
           !archiveError &&
           !TERMINAL_WORKERS.has(w.status) &&
-          w.status !== "cancelling"
+          w.status !== "cancelling" &&
+          w.status !== "api_error"
         )
           w.status = "running";
         this.store.saveWorker(m, w);
@@ -1182,7 +1252,6 @@ ${w.result ? "Result: " + JSON.stringify(w.result) : "No comparable final result
           w.result ? "result" : "worker_abandoned",
           workerId,
         );
-        this.lifecycle.settle(m);
         return {};
       },
       requestId,

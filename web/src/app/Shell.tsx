@@ -137,9 +137,6 @@ export function Topbar({
   const { research } = snapshot;
   const failed = research.researcher_status === "failed";
   const running = research.status === "running";
-  const rebuilding = ["starting", "refresh_pending"].includes(
-    research.researcher_status,
-  );
   const status = research.status;
   return (
     <header className="topbar">
@@ -160,30 +157,27 @@ export function Topbar({
           label={
             <>
               {status}
-              {research.pause_reason === "budget" ? " · budget reached" : ""}
-              {research.pause_reason === "researcher_failed"
-                ? " · Researcher failed"
+              {research.pause_reason === "researcher_error"
+                ? " · Researcher error"
                 : ""}
             </>
           }
         />
         <Button
           disabled={readonly}
-          icon={running || rebuilding ? Pause : failed ? RotateCcw : Play}
+          icon={running ? Pause : failed ? RotateCcw : Play}
           title={
             readonly
               ? "Controls are unavailable in this view"
-              : !running && rebuilding
-                ? "Keep research paused after initialization. Researcher rebuilding and accepted Workers continue."
-                : failed
-                  ? "Rebuild the Researcher and resume research after initialization; failed Workers are not restarted"
-                  : running
-                    ? "Pause new proposals. Accepted and queued Workers continue; Researcher conversations remain active."
-                    : "Allow new proposals again. Existing Workers are not restarted."
+              : failed
+                ? "Restart the Researcher from its saved conversation and resume current Agents"
+                : running
+                  ? "Pause new model requests for all Agents. Current requests, tools and experiments can finish."
+                  : "Resume paused Agents and retry current API errors in their original conversations."
           }
-          onClick={() => onCommand(running || rebuilding ? "pause" : "resume")}
+          onClick={() => onCommand(running ? "pause" : "resume")}
         >
-          {running ? "Pause" : rebuilding ? "Keep paused" : "Resume"}
+          {running ? "Pause" : "Resume"}
         </Button>
       </div>
     </header>

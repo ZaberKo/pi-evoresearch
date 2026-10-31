@@ -91,6 +91,7 @@ describe("active Agent tree", () => {
     const data = snapshot();
     const worker = data.workers.find((w) => w.worker_id === "review")!;
     worker.status = "running";
+    data.reviews[0]!.status = "completed";
     expect(activeAgents(data).some((node) => node.role === "reviewer")).toBe(
       false,
     );

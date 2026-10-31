@@ -1,6 +1,8 @@
 import { SendHorizontal } from "lucide-react";
 import type { Dispatch, FormEvent, KeyboardEvent, SetStateAction } from "react";
 import { Button } from "@/components/ui";
+import type { Research } from "@evo/protocol";
+import { canAcceptResearcherInput } from "@evo/domain/research";
 import { researcherSubmission } from "./researcher-submission";
 
 export type DeliveryMode = "queue" | "steer";
@@ -11,8 +13,7 @@ export function ResearcherComposer({
   mode,
   onModeChange,
   readonly,
-  stopped,
-  failed,
+  research,
   viewerOnly,
   onSend,
   onError,
@@ -22,13 +23,16 @@ export function ResearcherComposer({
   mode: DeliveryMode;
   onModeChange: (mode: DeliveryMode) => void;
   readonly: boolean;
-  stopped: boolean;
-  failed: boolean;
+  research: Pick<Research, "status" | "researcher_status">;
   viewerOnly: boolean;
   onSend: (command: string, args: Record<string, unknown>) => Promise<boolean>;
   onError: (message: string) => void;
 }) {
-  const disabled = readonly || failed;
+  const stopped = research.status === "stopped";
+  const failed = research.researcher_status === "failed";
+  const apiError = research.researcher_status === "api_error";
+  const paused = research.status === "paused";
+  const disabled = readonly || !canAcceptResearcherInput(research);
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     if (!text.trim() || disabled) return;
@@ -51,9 +55,15 @@ export function ResearcherComposer({
       ? "Saved research is open for read-only inspection."
       : failed
         ? "Researcher failed. Fix the reported cause and run /evoresearch resume."
-        : mode === "queue"
-          ? "Delivered after current work."
-          : "Delivered at the next supported tool boundary.";
+        : apiError
+          ? "API error. Fix the API issue and run /evoresearch resume."
+          : paused
+            ? "Research is paused. Resume to continue the conversation."
+            : research.researcher_status === "starting"
+              ? "Researcher is starting."
+              : mode === "queue"
+                ? "Delivered after current work."
+                : "Delivered at the next supported tool boundary.";
   return (
     <form className="composer" onSubmit={submit}>
       <label htmlFor="research-message" className="visually-hidden">
@@ -71,7 +81,13 @@ export function ResearcherComposer({
               ? "Read-only viewer · message input unavailable"
               : failed
                 ? "Researcher failed · message input unavailable"
-                : "Message Researcher, or /compact [instructions]…"
+                : apiError
+                  ? "Researcher API error · message input unavailable"
+                  : paused
+                    ? "Research paused · message input unavailable"
+                    : research.researcher_status === "starting"
+                      ? "Researcher starting · message input unavailable"
+                      : "Message Researcher, or /compact [instructions]…"
         }
         disabled={disabled}
         rows={3}

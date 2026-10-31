@@ -126,15 +126,17 @@ inbox 为空时不扫描会话。一次检查中已写入会话的消息共用�
 
 每项研究同时只有一个前台 Pi attachment，由 [attachment.ts](../../src/attachment.ts) 在现有 SQLite metadata 中原子认领。占用记录包含 Pi PID、进程启动身份及进程内 nonce；reload 保留，stop 不释放，detach、退出或成功切换研究时释放。后续 attach 确认原 Pi 已退出后可接手；没有额外锁文件、心跳或后台服务。这与 Supervisor 对 Git 项目的运行占用分开：前台退出释放 attachment，但不停止研究。
 
-Research 的 `status` 直接记录 running/pausing/paused/stopped，是研究状态的唯一判断来源，与 Researcher 会话本身的工作状态分开。[ResearchLifecycle](../../src/supervisor/research-lifecycle.ts) 集中管理人工暂停、预算暂停、Researcher 致命失败和恢复：失败与角色关闭在同一事务中记录，研究进入 pausing/paused，Supervisor 保持运行。已接受 Worker 继续，Worker／Reviewer 失败仍局部处理。Supervisor 自身致命错误走 stop 收尾并退出。
+Research 的 `status` 记录 running/paused/stopped，与 Agent 当前阶段分开。[ResearchLifecycle](../../src/supervisor/research-lifecycle.ts) 管理人工暂停、Researcher 错误和恢复。暂停立即阻止所有新模型请求，已发出的请求、工具和后台实验可以完成，不等待 Worker 结束。预算和 Worker 并发上限只参与新 Worker 的准入判断，不触发全局暂停，也不新增研究完成状态。
 
-重复 pause 不新增通知或覆盖原因；resume 只接受暂停研究，拒绝正在初始化或重建的 Researcher。失败恢复先记录上下文转换和恢复派发意图，保持暂停，等旧角色、资源清理和该角色已发起的请求全部结束后冻结最后可用来源。排队中或处理中仍有最后一次会话提交时，不启动后继；Worker／Reviewer 的退出检查也使用同一边界，等待最后完成记录。派发和 refresh 在最终提交时再次确认角色仍可工作，拒绝关闭后的迟到操作。新 Researcher 登记成功才提交恢复，复查预算后解除暂停；初始化失败保留来源和错误，用户在重建期间 pause 则撤销恢复派发意图。不恢复失败 Worker 或重放未完成工具。stop 完整收尾后写 stopped，并保留 pause_reason；显式加载旧进度时恢复为 paused（有暂停原因）或 running。Worker 容量满只拒绝新增派发，释放容量后可继续。
+Pi 原生重试结束后，模型请求失败进入 `api_error`，保留原角色和会话；内部故障进入 `failed` 并收尾。Researcher 的两类错误都会暂停研究，下游错误只报告。API 等待不属于终态，Worker 继续占位，Review 仍算未结束。实验结束正常归档，但不能覆盖 Agent 的 API 错误状态。
+
+已暂停时重复 pause 跳过；resume 只接受暂停研究，在同一事务中恢复当前 API 等待角色并将研究设为 running，不等待 Researcher 初始化完成。恢复只选择当前 Supervisor 持有、尚未结束且处于 `api_error` 的角色，不扫描历史 Reviewer 重启旧审查。API 恢复继续原生模型流程，不新增 Continue、摘要或请求副本；故障 Researcher 确认旧角色收尾后设为 starting，重新打开原会话。会话不可安全继续时再次失败并暂停，不自动修补工具交互或回退到摘要。原本 starting 的初始化随解除暂停继续，不另建角色；原本 idle 的角色不被额外唤醒。running 状态拒绝重复 resume，恢复后可再次 pause。stop 完整收尾后记录 stopped；显式加载旧进度仍是独立的上下文初始化流程。
 
 首次交互式 start 成功后自动 attach 并打开研究面板，后续命令针对它。同一 Git 项目（含关联 worktree）同时只允许一项运行中的研究。新 Pi 使用 `attach [research_id]` 连接已有研究；`view` 和 `dashboard` 只使用当前连接，不隐式选择。关闭面板、浏览器或前台 Pi 不停止研究；`stop` 才取消角色、托管进程并收尾留档。后台化不意味着系统重启后自动恢复。重新 start 加载旧进度的规则和平台限制见 [STORAGE.md](STORAGE.md)。
 
 Researcher 的人工输入、queue/steer 和研究管理命令统一提交给 Supervisor。它检查研究状态并投递给所属角色，不替 Researcher 做研究决策；研究策略和 proposal 编排仍由 Researcher 承担。完成的对话以 Pi 原生 session 为准，运行中的会话信息从角色进程传回，前台断开不取消已接受的工作。进程意外退出后不自动重放未知结果的工具调用。
 
-runner 的注册、会话发布、活动状态、消息确认和角色结束等请求统一等待原请求的结果，不设置固定等待期限，也不因等待较久重新提交。实验准入排队、等待审查和输出保存同样遵循所属角色的取消信号；退出阶段的失败报告和最终会话登记不另设短期限，由进程关闭流程统一约束。前台连接检查、查询和命令也不设置固定超时；Supervisor 启动等待就绪、实际错误、进程退出或 IPC 断开，不因启动较慢自动终止。模型对话及框架摘要都沿用 Pi 的重试策略；对话最终失败或初始化失败进入对应角色的收尾流程。手动 compact 的摘要 API 失败向调用者报告，保留原会话，不直接结束角色。
+runner 的注册、会话发布、活动状态、消息确认和角色结束等请求统一等待原请求的结果，不设置固定等待期限，也不因等待较久重新提交。实验准入排队、等待审查和输出保存同样遵循所属角色的取消信号；退出阶段的失败报告和最终会话登记不另设短期限，由进程关闭流程统一约束。前台连接检查、查询和命令也不设置固定超时；Supervisor 启动等待就绪、实际错误、进程退出或 IPC 断开，不因启动较慢自动终止。模型对话及三类角色的摘要都沿用 Pi 的重试策略；最终模型请求错误进入同一 API 等待／恢复控制，不因初始化尚未返回会话而销毁角色。内部故障仍走角色收尾。初始化、继承背景和已经开始的 compact/refresh 摘要，恢复时只继续原模型操作，不重做其此前已完成的副作用。
 
 LLMScheduler 将正常 API 错误与调度基础设施故障分开处理。基础设施故障只通知所属角色一次，停止后续准入并取消在途请求，随后走相同的角色收尾流程；不会通过匹配错误字符串改变重试策略，也不会将无法释放的活动槽伪记为已结束。
 

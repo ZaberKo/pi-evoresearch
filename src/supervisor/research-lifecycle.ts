@@ -1,26 +1,36 @@
-import type { Research, ResearchError, TaskSpec } from "../protocol/index.js";
+import type {
+  Research,
+  ResearchError,
+  Role,
+  TaskSpec,
+} from "../protocol/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { isResearchStopped } from "../domain/research.js";
+import { isReviewActive } from "../domain/review.js";
 import { researchTask } from "../task/index.js";
 import { Store, type Mutation } from "../store/index.js";
-import { fail, hash, id } from "../util.js";
+import { fail, hash } from "../util.js";
 import {
   researcherContextKey,
   type ResearcherContext,
 } from "./researcher-context.js";
 import type { GuardCleanup } from "../resources/guard-report.js";
 
-type Notify = (m: Mutation, text: string, kind: "pause" | "resume") => unknown;
-type PauseReason = NonNullable<Research["pause_reason"]>;
+/** Only the current Supervisor's live role registry grants recovery authority. */
+export interface LiveAgent {
+  role: Role;
+  worker_id?: string;
+  review_id?: string;
+}
+type Notify = (m: Mutation, text: string, kind: "resume") => unknown;
 
-/** Research dispatch and Researcher recovery share one transactional state machine.
- * Worker failures remain local; stopping the owning Supervisor is a separate lifecycle.
- */
+/** Pause controls model requests; Worker budgets only control new proposals. */
 export class ResearchLifecycle {
   constructor(
     private readonly store: Store,
     private readonly researchId: string,
     private readonly notify: Notify,
+    private readonly liveAgents: () => readonly LiveAgent[] = () => [],
   ) {}
 
   private requireActive(research: Research): void {
@@ -31,195 +41,240 @@ export class ResearchLifecycle {
       );
   }
 
-  private budgetExhausted(research: Research): boolean {
-    return (
-      (research.limits.max_proposals !== null &&
-        research.worker_launches >= research.limits.max_proposals) ||
-      (research.limits.max_walltime !== null &&
-        Date.now() - research.created_at >= research.limits.max_walltime * 1000)
-    );
-  }
-
-  settle(m: Mutation): void {
-    if (
-      m.research.status === "pausing" &&
-      !this.store
-        .workers(this.researchId)
-        .some((w) => !TERMINAL_WORKERS.has(w.status))
-    )
-      m.research.status = "paused";
-  }
-
-  /** Admission consumes budget in this transaction; reuse the same pause rule. */
-  checkBudget(m: Mutation): void {
-    if (this.budgetExhausted(m.research)) this.pauseDispatch(m, "budget");
-  }
-
-  private pauseDispatch(m: Mutation, reason: PauseReason): void {
-    if (m.research.status !== "running") return;
-    m.research.status = "pausing";
-    m.research.pause_reason = reason;
-    // A failed Researcher cannot consume its own pause notification. Recovery
-    // supplies the current state instead of delivering an obsolete instruction.
-    if (reason !== "researcher_failed")
-      this.notify(
-        m,
-        `New Worker admission was paused (${reason}). Already accepted Workers continue. While research is paused, do not launch new Workers; collect and summarize their results.`,
-        "pause",
-      );
-    this.settle(m);
-  }
-
-  pause(reason: "user" | "budget" = "user", requestId?: string) {
+  pause(requestId?: string) {
     return this.store.mutate(
       this.researchId,
       "paused",
       (m) => {
         this.requireActive(m.research);
-        // A new user pause during rebuilding cancels the pending dispatch resume.
-        // Otherwise repeated pause is a no-op, including its notification and reason.
-        const key = researcherContextKey(this.researchId);
-        const context = this.store.metadata<ResearcherContext>(key);
-        if (reason === "user" && context?.resume_dispatch) {
-          this.store.setMetadata(key, { ...context, resume_dispatch: false });
+        if (m.research.status === "running") {
+          m.research.status = "paused";
           m.research.pause_reason = "user";
         }
-        this.pauseDispatch(m, reason);
         return { status: m.research.status };
       },
       requestId,
-      hash(reason),
+      hash("user"),
     );
   }
 
-  /** Called in the same transaction which closes the failed role runtime. */
   researcherFailed(m: Mutation, error: ResearchError): void {
     if (isResearchStopped(m.research)) return;
     m.research.researcher_status = "failed";
     m.research.last_error = error;
-    const key = researcherContextKey(this.researchId);
-    const context = this.store.metadata<ResearcherContext>(key);
-    if (context?.resume_dispatch)
-      this.store.setMetadata(key, { ...context, resume_dispatch: false });
-    this.pauseDispatch(m, "researcher_failed");
-    this.settle(m);
+    this.pauseForResearcher(m);
+  }
+
+  researcherApiError(m: Mutation, error: ResearchError): void {
+    if (isResearchStopped(m.research)) return;
+    m.research.researcher_status = "api_error";
+    m.research.last_error = error;
+    this.pauseForResearcher(m);
+  }
+
+  private pauseForResearcher(m: Mutation): void {
+    if (m.research.status === "running") {
+      m.research.status = "paused";
+      m.research.pause_reason = "researcher_error";
+    }
   }
 
   resume(requestId?: string, task?: TaskSpec) {
-    return this.store.mutate(
-      this.researchId,
-      "resumed",
-      (m) => {
-        const research = m.research;
-        this.requireActive(research);
-        if (
-          ["refresh_pending", "starting"].includes(research.researcher_status)
-        )
-          fail(
-            "Researcher is already rebuilding. Wait for initialization to finish before resuming.",
-            "researcher_rebuilding",
-          );
-        if (research.status === "running") fail("Research is already running");
-        if (
-          task &&
-          (task.repo !== researchTask(research).repo ||
-            task.comparison_hash !== researchTask(research).comparison_hash)
-        )
-          fail(
-            "resume task must preserve base_branch, repository, the research spec and the task text apart from limits. Change only limits; use start for a different research.",
-          );
-        const limitsChanged = task !== undefined;
-        if (task) research.limits = task.limits;
-        if (this.budgetExhausted(research))
-          fail(
-            "Research budget is exhausted. Increase or remove the exhausted max_proposals/max_walltime in research.md, then use /evoresearch resume; used totals are not reset.",
-            "budget_exhausted",
-          );
-
-        if (research.researcher_status === "failed") {
-          const runtime = this.store.metadata<{ cleanup?: GuardCleanup }>(
-            "runtime:" + this.researchId + ":researcher",
-          );
-          if (runtime?.cleanup?.status === "unconfirmed")
-            fail(
-              "Previous Researcher cleanup is unconfirmed. " +
-                (runtime.cleanup.error ??
-                  "Resolve its process cleanup error before resuming."),
-              "cleanup_unconfirmed",
-            );
-          const key = researcherContextKey(this.researchId);
-          const context = this.store.metadata<ResearcherContext>(key);
-          this.store.setMetadata(key, {
-            request_id: requestId ?? id(),
-            kind: "retry",
-            source: research.researcher_session ?? context?.source ?? null,
-            notice: context?.notice,
-            resume_dispatch: true,
-          } satisfies ResearcherContext);
-          research.researcher_status = "refresh_pending";
-          // Registration commits recovery. Until then dispatch remains paused,
-          // with its previous error and usable context still available.
-          return { status: research.status };
-        }
-        research.status = "running";
-        research.pause_reason = null;
-        this.notify(
-          m,
-          "Research has resumed. Continue planning experiments using the current Worker results and available capacity." +
-            (limitsChanged
-              ? " Research limits have changed; used budgets and baseline are unchanged."
-              : ""),
-          "resume",
+    const fingerprint = task ? hash(task.raw) : undefined;
+    return this.store.batch((mutate) => {
+      const replay = this.store.replay<{ status: Research["status"] }>(
+        this.researchId,
+        "resumed",
+        requestId,
+        fingerprint,
+      );
+      if (replay) return replay;
+      const research = this.store.getResearch(this.researchId);
+      this.requireActive(research);
+      if (research.status === "running") fail("Research is already running");
+      if (
+        task &&
+        (task.repo !== researchTask(research).repo ||
+          task.comparison_hash !== researchTask(research).comparison_hash)
+      )
+        fail(
+          "resume task must preserve base_branch, repository, the research spec and the task text apart from limits. Change only limits; use start for a different research.",
         );
-        return { status: research.status };
-      },
-      requestId,
-      task ? hash(task.raw) : undefined,
-    );
+      const limitsChanged =
+        task !== undefined &&
+        Object.entries(research.limits).some(
+          ([key, value]) =>
+            task.limits[key as keyof typeof task.limits] !== value,
+        );
+      if (research.researcher_status === "failed") {
+        const runtime = this.store.metadata<{ cleanup?: GuardCleanup }>(
+          "runtime:" + this.researchId + ":researcher",
+        );
+        if (runtime?.cleanup?.status === "unconfirmed")
+          fail(
+            "Previous Researcher cleanup is unconfirmed. " +
+              (runtime.cleanup.error ??
+                "Resolve its process cleanup error before resuming."),
+            "cleanup_unconfirmed",
+          );
+      }
+      if (
+        research.researcher_status === "api_error" &&
+        !this.liveAgents().some((agent) => agent.role === "researcher")
+      )
+        fail(
+          "Researcher process is no longer available. Wait for its exit to be recorded before retrying resume.",
+          "researcher_unavailable",
+        );
+      const restored = this.restoreApiAgents(mutate);
+      return mutate(
+        this.researchId,
+        "resumed",
+        (m) => {
+          if (task) m.research.limits = task.limits;
+          const restarting = m.research.researcher_status === "failed";
+          if (restarting) m.research.researcher_status = "starting";
+          this.finishResume(m, restored, restarting, limitsChanged);
+          return { status: m.research.status };
+        },
+        requestId,
+        fingerprint,
+      );
+    });
   }
 
-  /** A new Researcher has initialized and registered under the current nonce. */
+  /** Restore only API-suspended roles that this owner still actually manages. */
+  private restoreApiAgents(mutate: Store["mutate"]): string[] {
+    const agents = this.liveAgents();
+    const restored: string[] = [];
+    // Restore pending reviews first so a Worker's phase observes the same round.
+    for (const agent of agents) {
+      if (agent.role !== "reviewer" || !agent.review_id) continue;
+      const worker = agent.worker_id
+        ? this.store.worker(this.researchId, agent.worker_id)
+        : undefined;
+      if (
+        !worker ||
+        TERMINAL_WORKERS.has(worker.status) ||
+        worker.status === "cancelling"
+      )
+        continue;
+      const review = this.store
+        .reviews(this.researchId, worker.worker_id)
+        .find((review) => review.review_id === agent.review_id);
+      if (review?.status !== "api_error") continue;
+      mutate(this.researchId, "review_api_resumed", (m) => {
+        this.store.saveReview(m, {
+          ...review,
+          status: "running",
+          finished_at: null,
+          last_error: null,
+        });
+        if (
+          worker.last_error?.source === "reviewer" &&
+          worker.last_error.occurred_at === review.last_error?.occurred_at
+        ) {
+          worker.last_error = null;
+          this.store.saveWorker(m, worker);
+        }
+      });
+      restored.push(
+        "Reviewer " + review.reviewer_id + " for Worker " + worker.worker_id,
+      );
+    }
+    for (const agent of agents) {
+      if (agent.role !== "worker" || !agent.worker_id) continue;
+      const worker = this.store.worker(this.researchId, agent.worker_id);
+      if (worker.status !== "api_error") continue;
+      const reviewing = this.store
+        .reviews(this.researchId, worker.worker_id)
+        .some(isReviewActive);
+      const evaluating = this.store
+        .evaluations(this.researchId, worker.worker_id)
+        .some((run) => ["starting", "running", "unknown"].includes(run.status));
+      mutate(this.researchId, "worker_api_resumed", (m) => {
+        this.store.saveWorker(m, {
+          ...worker,
+          status: reviewing
+            ? "reviewing"
+            : evaluating
+              ? "evaluating"
+              : "running",
+          last_error: null,
+        });
+      });
+      restored.push("Worker " + worker.worker_id);
+    }
+    if (
+      this.store.getResearch(this.researchId).researcher_status ===
+        "api_error" &&
+      agents.some((agent) => agent.role === "researcher")
+    ) {
+      restored.unshift("Researcher");
+    }
+    return restored;
+  }
+
+  private finishResume(
+    m: Mutation,
+    restored: string[],
+    reopened: boolean,
+    limitsChanged: boolean,
+  ): void {
+    if (m.research.researcher_status === "api_error") {
+      m.research.researcher_status = "running";
+      m.research.last_error = null;
+    }
+    if (reopened || restored.length || limitsChanged) {
+      this.notify(
+        m,
+        [
+          "Research has resumed.",
+          ...(limitsChanged
+            ? [
+                "Research limits have changed. Current limits:\n" +
+                  JSON.stringify(m.research.limits, null, 2) +
+                  "\nUsed budgets and completed results are unchanged.",
+              ]
+            : []),
+          ...(reopened
+            ? [
+                "The Researcher process is restarting after its previous process failed. Its saved conversation is retained. Inspect current records before repeating unfinished tools whose outcomes are uncertain.",
+              ]
+            : []),
+          ...(restored.length
+            ? [
+                "Agents released by this resume request after model errors:\n" +
+                  restored.join("\n") +
+                  "\nUse current Agent records for their latest status.",
+              ]
+            : []),
+          "Completed experiments are preserved. Workers and Reviewers that failed for other reasons have not been restarted.",
+        ].join("\n\n"),
+        "resume",
+      );
+    }
+    // This transaction releases every model gate only after all role records
+    // and the one necessary Researcher notification have been saved.
+    m.research.status = "running";
+    m.research.pause_reason = null;
+  }
+
+  /** Registration records a ready writer; resume already released the model gates. */
   researcherReady(m: Mutation, requestId?: string, sessionId?: string): void {
     if (m.research.researcher_status === "starting")
       m.research.researcher_status = "idle";
-    if (!requestId) return;
-    const key = researcherContextKey(this.researchId);
-    const context = this.store.metadata<ResearcherContext>(key);
-    if (!context || context.request_id !== requestId || !sessionId)
-      fail("Researcher context transition is no longer current");
-    if (context.applied_session_id) return;
-    this.store.setMetadata(key, {
-      ...context,
-      applied_session_id: sessionId,
-      resume_dispatch: false,
-    });
-    if (context.kind !== "retry") return;
-    if (m.research.last_error?.source === "researcher")
-      m.research.last_error = null;
-    if (!context.resume_dispatch) return;
-    // Walltime can expire while summarizing. Successful recovery must not
-    // authorize proposals outside the budget checked by the initial command.
-    if (this.budgetExhausted(m.research)) {
-      m.research.pause_reason = "budget";
-      this.notify(
-        m,
-        "Research remains paused because its budget is exhausted. Collect and summarize existing results; do not launch new Workers.",
-        "pause",
-      );
-      return;
+    if (requestId) {
+      const key = researcherContextKey(this.researchId);
+      const context = this.store.metadata<ResearcherContext>(key);
+      if (!context || context.request_id !== requestId || !sessionId)
+        fail("Researcher context transition is no longer current");
+      if (!context.applied_session_id)
+        this.store.setMetadata(key, {
+          ...context,
+          applied_session_id: sessionId,
+        });
     }
-    m.research.status = "running";
-    m.research.pause_reason = null;
-    this.notify(
-      m,
-      "Continue the research from the supplied summary and current records. Check existing Worker results and unfinished work before proposing further experiments. Research has resumed; failed Workers have not been restarted.",
-      "resume",
-    );
-  }
-
-  checkDeadline(): void {
-    const research = this.store.getResearch(this.researchId);
-    if (research.status === "running" && this.budgetExhausted(research))
-      this.pause("budget");
+    if (m.research.last_error !== null) m.research.last_error = null;
   }
 }

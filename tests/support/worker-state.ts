@@ -14,7 +14,6 @@ export function patchWorker(
       const worker = service.store.worker(service.researchId, workerId);
       const updated = { ...worker, ...patch };
       service.store.saveWorker(mutation, updated);
-      service.lifecycle.settle(mutation);
       return updated;
     },
   ).result;

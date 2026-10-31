@@ -1,5 +1,6 @@
 import { and, eq, inArray, isNull, like } from "drizzle-orm";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
+import { isReviewActive } from "../domain/review.js";
 import { Store } from "../store/index.js";
 import { rpcCalls, llmRequests, metadata } from "../store/schema.js";
 import { researchOwnerState, waitForRoleProcesses } from "./processes.js";
@@ -128,7 +129,7 @@ function closeRunRecords(
     });
   }
   for (const review of store.reviews(researchId)) {
-    if (review.status !== "running") continue;
+    if (!isReviewActive(review)) continue;
     mutate(researchId, "review_interrupted", (m) => {
       store.saveReview(m, {
         ...review,

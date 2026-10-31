@@ -25,6 +25,8 @@ const MARK = Symbol.for("evoresearch.gated-provider");
 export const LLM_CANCELLATION_GRACE_MS = 5_000;
 export interface LLMSchedulerOptions {
   cancellationGraceMs?: number;
+  waitBeforeRequest?: (signal?: AbortSignal) => Promise<void>;
+  canRequest?: () => boolean;
   /** Escalate a stuck transport through its owning role's shutdown path. */
   onUnresponsiveCancellation?: (error: Error) => void;
   /** Close the owner when scheduling infrastructure can no longer be trusted. */
@@ -33,6 +35,10 @@ export interface LLMSchedulerOptions {
 
 export class LLMScheduler {
   private readonly health = new AbortController();
+  private readonly requestFailures = new WeakSet<AssistantMessage>();
+
+  isRequestFailure = (message: AssistantMessage): boolean =>
+    this.requestFailures.has(message);
 
   constructor(
     readonly store: Store,
@@ -109,6 +115,7 @@ export class LLMScheduler {
       throw this.infrastructureFailure(
         new Error("Research scheduler store is closed."),
       );
+    await this.options.waitBeforeRequest?.(signal);
     await this.reconcile(signal);
     const requestId = id();
     let start: string | null;
@@ -124,30 +131,67 @@ export class LLMScheduler {
         new Error("Cannot verify request owner"),
       );
     const ownerStart = start;
-    this.infrastructure(
-      () =>
-        this.store.orm
-          .insert(llmRequests)
-          .values({
-            id: requestId,
-            research_id: this.researchId,
-            owner_pid: process.pid,
-            owner_start_identity: ownerStart,
-            source: this.source,
-            status: "queued",
-            created_at: Date.now(),
-          })
-          .run(),
-      signal,
-    );
+    let queued = false;
+    const permitted = () =>
+      this.store.getResearch(this.researchId).status !== "paused" &&
+      this.options.canRequest?.() !== false;
+    const dequeue = () => {
+      if (!queued) return;
+      this.infrastructure(
+        () =>
+          this.store.orm
+            .delete(llmRequests)
+            .where(
+              and(
+                eq(llmRequests.id, requestId),
+                eq(llmRequests.status, "queued"),
+              ),
+            )
+            .run(),
+        signal,
+      );
+      queued = false;
+    };
     let acquired = false;
     try {
       while (!acquired) {
         signal.throwIfAborted();
+        // A suspended source must not remain first in the shared admission queue.
+        // Never await a model gate while holding an ungranted queue position.
+        if (!permitted()) {
+          dequeue();
+          await this.options.waitBeforeRequest?.(signal);
+          if (!permitted()) await sleep(40);
+          continue;
+        }
+        if (!queued) {
+          this.infrastructure(
+            () =>
+              this.store.orm
+                .insert(llmRequests)
+                .values({
+                  id: requestId,
+                  research_id: this.researchId,
+                  owner_pid: process.pid,
+                  owner_start_identity: ownerStart,
+                  source: this.source,
+                  status: "queued",
+                  created_at: Date.now(),
+                })
+                .run(),
+            signal,
+          );
+          queued = true;
+        }
         acquired = this.infrastructure(
           () =>
             this.store.immediate(() => {
               const research = this.store.getResearch(this.researchId);
+              if (
+                research.status === "paused" ||
+                this.options.canRequest?.() === false
+              )
+                return false;
               const active = this.store.orm
                 .select({ n: count() })
                 .from(llmRequests)
@@ -303,6 +347,7 @@ export class LLMScheduler {
           options,
         );
       const stream = createAssistantMessageEventStream();
+      let releaseStarted = false;
       const emitFailure = (
         errors: readonly unknown[],
         outcome?: AssistantMessage,
@@ -345,6 +390,8 @@ export class LLMScheduler {
           ].join("\n"),
           timestamp: Date.now(),
         };
+        if (message.stopReason === "error" && releaseStarted)
+          scheduler.requestFailures.add(message);
         stream.push({
           type: "error",
           reason: message.stopReason as "error" | "aborted",
@@ -363,6 +410,7 @@ export class LLMScheduler {
         const failures: unknown[] = [];
         try {
           release = await scheduler.acquire(options?.signal);
+          releaseStarted = true;
           const controller = new AbortController();
           const signal = AbortSignal.any([
             controller.signal,
@@ -435,6 +483,11 @@ export class LLMScheduler {
             failures.push(new Error("Provider returned no response"));
           emitFailure(failures, outcome);
         } else {
+          if (outcome.stopReason === "error") {
+            scheduler.requestFailures.add(outcome);
+            if (terminal?.type === "error")
+              scheduler.requestFailures.add(terminal.error);
+          }
           if (terminal) stream.push(terminal);
           stream.end(outcome);
         }

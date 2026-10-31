@@ -65,7 +65,7 @@ async function fixture() {
 }
 
 it.each([false, true])(
-  "keeps dashboard inspection and recovery available after Researcher quota failure (alreadyOpen=%s)",
+  "keeps dashboard inspection and recovery available after Researcher process failure (alreadyOpen=%s)",
   async (alreadyOpen) => {
     const f = await fixture();
     const open = () =>
@@ -77,11 +77,7 @@ it.each([false, true])(
     f.store.mutate(f.service.researchId, "researcher_failed", (m) => {
       f.service.lifecycle.researcherFailed(
         m,
-        researchError(
-          "researcher",
-          "run",
-          "HTTP 429: API quota exhausted after retries",
-        ),
+        researchError("researcher", "run", "Researcher process failed"),
       );
     });
     const dashboard = await open();
@@ -96,7 +92,7 @@ it.each([false, true])(
     ).json();
     expect(snapshot.research).toMatchObject({
       status: "paused",
-      pause_reason: "researcher_failed",
+      pause_reason: "researcher_error",
       researcher_status: "failed",
     });
     const post = (command: string, args = {}) =>
@@ -114,8 +110,8 @@ it.each([false, true])(
     expect(f.store.messages(f.service.researchId)).toEqual([]);
     expect((await post("resume")).status).toBe(200);
     expect(f.service.research()).toMatchObject({
-      status: "paused",
-      researcher_status: "refresh_pending",
+      status: "running",
+      researcher_status: "starting",
     });
     await closeDashboards();
   },

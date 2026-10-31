@@ -168,7 +168,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
         f.store.metadata<ResearcherContext>(
           researcherContextKey(f.s.research_id),
         ),
-      ).toMatchObject({ kind: "retry", source, notice: transition.notice });
+      ).toMatchObject({ kind: "reload", source, notice: transition.notice });
       expect(f.store.getResearch(f.s.research_id).researcher_session).toEqual(
         source,
       );
@@ -213,6 +213,6 @@ it("keeps an unapplied reload's source when its failed Researcher attempt is pub
   f.supervisor.service.resume("retry-reload");
   expect(
     f.store.metadata<ResearcherContext>(researcherContextKey(f.s.research_id)),
-  ).toMatchObject({ kind: "retry", source });
+  ).toMatchObject({ kind: "reload", source });
   expect(f.store.getResearch(f.s.research_id).researcher_refresh_count).toBe(0);
 });

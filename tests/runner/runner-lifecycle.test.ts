@@ -201,11 +201,20 @@ it.each([
     );
     const saved: SessionRef[] = [];
     const failureReports: string[] = [];
+    const apiReports: string[] = [];
     const pump = setInterval(() => {
       for (const item of store.pending(research.research_id, "supervisor")) {
         const args = JSON.parse(item.args);
         if (item.method === "session") saved.push(args.session);
         if (item.method === "failed") failureReports.push(args.error);
+        if (item.method === "api_error") {
+          apiReports.push(args.error);
+          store.mutate(research.research_id, "api_fixture", (m) => {
+            m.research.researcher_status = "api_error";
+            m.research.status = "paused";
+            m.research.pause_reason = "researcher_error";
+          });
+        }
         store.finish(item.id, {});
       }
     }, 5);
@@ -232,7 +241,17 @@ it.each([
     // must still reach the Supervisor once the native tool result has settled.
     const outcome = role.catch(() => undefined);
     try {
-      if (interrupted) {
+      if (mode === "paused-stop") {
+        await vi.waitFor(() =>
+          expect(
+            handle?.manager
+              .getBranch()
+              .some((e) => e.type === "message" && e.message.role === "user"),
+          ).toBe(true),
+        );
+        expect(fake.state.callCount).toBe(0);
+        controller.abort();
+      } else if (interrupted) {
         await Promise.race([
           started,
           role.then(() => {
@@ -243,7 +262,11 @@ it.each([
         ]);
         controller.abort();
       } else if (infrastructureFailed) await outcome;
-      else await expect(role).rejects.toThrow("Terminal fixture model failure");
+      else {
+        await vi.waitFor(() => expect(apiReports).toHaveLength(1));
+        expect(failureReports).toEqual([]);
+        controller.abort();
+      }
       await outcome;
       if (quotaFailure) expect(fake.state.callCount).toBe(2);
       expect(disposed).toHaveBeenCalledOnce();
@@ -262,9 +285,10 @@ it.each([
         thinking_level: "off",
         context_usage: { contextWindow: 64000 },
       });
-      expect(JSON.stringify(handle!.manager.getBranch())).toContain(
-        interrupted ? "Tool stopped with recorded final output" : modelError,
-      );
+      if (mode !== "paused-stop")
+        expect(JSON.stringify(handle!.manager.getBranch())).toContain(
+          interrupted ? "Tool stopped with recorded final output" : modelError,
+        );
       if (infrastructureFailed) {
         expect(failureReports).toHaveLength(1);
         expect(failureReports[0]).toContain("release write refused");
@@ -276,10 +300,6 @@ it.each([
           store.db.prepare("SELECT status FROM llm_requests").all(),
         ).toEqual([{ status: "active" }]);
       }
-      if (mode === "paused-stop")
-        expect(JSON.stringify(handle!.manager.getBranch())).toContain(
-          "Research is currently paused. Collect and summarize existing Worker results; do not launch new Workers until the user resumes research.",
-        );
     } finally {
       controller.abort();
       await outcome;

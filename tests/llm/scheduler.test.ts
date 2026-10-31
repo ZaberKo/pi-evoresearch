@@ -426,7 +426,7 @@ describe("real LLM stream leases", () => {
     expect(count(db)).toBe(0);
   });
   it.each([1, 40])(
-    "reads scheduling data once per research/source with %i queued requests",
+    "keeps state reads constant and reads fairness once per source with %i queued requests",
     async (queuedCount) => {
       const root = await directory(),
         db = database(root),
@@ -457,7 +457,10 @@ describe("real LLM stream leases", () => {
         s.research_id,
         "worker",
       ).acquire();
-      expect(readResearch.mock.calls).toEqual([[s.research_id]]);
+      expect(readResearch.mock.calls).toEqual([
+        [s.research_id],
+        [s.research_id],
+      ]);
       expect(
         readSetting.mock.calls.filter(([key]) => key.startsWith("llm_last_")),
       ).toEqual([["llm_last_source/" + s.research_id + "/worker"]]);
@@ -792,16 +795,25 @@ it.skipIf(process.platform !== "linux")(
         "INSERT INTO llm_requests(id,research_id,owner_pid,owner_start_identity,source,status,created_at) VALUES(?,?,?,?,?,?,?)",
       )
       .run("zombie", s.research_id, pid, "100", "worker", "active", Date.now());
-    const originalRead = fsPromises.readFile;
-    vi.spyOn(fsPromises, "readFile").mockImplementation(((
+    const originalRead = (
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      )
+    ).readFile;
+    const readFile = vi.mocked(fsPromises.readFile);
+    readFile.mockImplementation(((
       path: Parameters<typeof fsPromises.readFile>[0],
       ...args: [options?: Parameters<typeof fsPromises.readFile>[1]]
     ) =>
       path === `/proc/${pid}/stat`
         ? Promise.resolve(linuxProcessStat(pid, { state: "Z" }))
         : originalRead(path, args[0] ?? null)) as typeof fsPromises.readFile);
-    await new LLMScheduler(db, s.research_id, "supervisor").reconcile();
-    expect(count(db)).toBe(0);
+    try {
+      await new LLMScheduler(db, s.research_id, "supervisor").reconcile();
+      expect(count(db)).toBe(0);
+    } finally {
+      readFile.mockImplementation(originalRead);
+    }
   },
 );
 
@@ -827,3 +839,137 @@ it("retains request slots when process ownership cannot be established", async (
   await new LLMScheduler(db, s.research_id, "supervisor").reconcile();
   expect(count(db)).toBe(1);
 });
+
+it.each(["global", "owner"])(
+  "rechecks %s pause atomically when granting a request slot",
+  async (kind) => {
+    const root = await directory(),
+      db = database(root),
+      s = research(root);
+    db.createResearch(s);
+    const backend = controlled();
+    let checks = 0,
+      ownerAllowed = true;
+    const scheduler = new LLMScheduler(db, s.research_id, "worker", undefined, {
+      waitBeforeRequest: async () => {
+        if (++checks === 1)
+          queueMicrotask(() => {
+            if (kind === "owner") ownerAllowed = false;
+            else
+              db.mutate(s.research_id, "pause", (m) => {
+                m.research.status = "paused";
+                m.research.pause_reason = "user";
+              });
+          });
+      },
+      canRequest: () => ownerAllowed,
+    });
+    const response = scheduler
+      .providerGate(backend.provider)
+      .streamSimple(backend.model, normalizeContext({ messages: [] }));
+    await waitFor(() => checks >= 1);
+    await sleep(60);
+    expect(backend.calls).toHaveLength(0);
+    expect(count(db)).toBe(0);
+    ownerAllowed = true;
+    db.mutate(s.research_id, "resume", (m) => {
+      m.research.status = "running";
+      m.research.pause_reason = null;
+    });
+    await waitFor(() => backend.calls.length === 1);
+    backend.calls[0]!.finish();
+    await response.result();
+    expect(count(db)).toBe(0);
+  },
+);
+
+it.each(["resume", "cancel"])(
+  "removes a suspended owner's queue position while healthy requests continue (%s)",
+  async (action) => {
+    const root = await directory(),
+      db = database(root),
+      s = research(root);
+    s.config = mergeConfig({ llm: { max_concurrent_requests: 1 } });
+    db.createResearch(s);
+    const suspendedOwner = new AbortController();
+    const healthyOwner = new AbortController();
+    let suspended = false;
+    const waitingScheduler = new LLMScheduler(
+      db,
+      s.research_id,
+      "suspended-worker",
+      suspendedOwner.signal,
+      {
+        canRequest: () => !suspended,
+        waitBeforeRequest: async (signal) => {
+          while (suspended) {
+            signal?.throwIfAborted();
+            await sleep(5);
+          }
+          signal?.throwIfAborted();
+        },
+      },
+    );
+    let releaseHolder: (() => void) | undefined = await new LLMScheduler(
+      db,
+      s.research_id,
+      "holder",
+    ).acquire();
+    let releaseWaiting: (() => void) | undefined;
+    let releaseHealthy: (() => void) | undefined;
+    let waitingError: unknown;
+    const waiting = waitingScheduler.acquire().then(
+      (release) => {
+        releaseWaiting = release;
+      },
+      (error: unknown) => {
+        waitingError = error;
+      },
+    );
+    let healthy: Promise<void> | undefined;
+    try {
+      await waitFor(() => count(db, "queued") === 1);
+      suspended = true;
+      await waitFor(() => count(db, "queued") === 0);
+      healthy = new LLMScheduler(
+        db,
+        s.research_id,
+        "healthy-worker",
+        healthyOwner.signal,
+      )
+        .acquire()
+        .then((release) => {
+          releaseHealthy = release;
+        });
+      await waitFor(() => count(db, "queued") === 1);
+      releaseHolder();
+      releaseHolder = undefined;
+      await waitFor(() => releaseHealthy !== undefined);
+      expect(db.getResearch(s.research_id).status).toBe("running");
+      expect(releaseWaiting).toBeUndefined();
+      releaseHealthy!();
+      releaseHealthy = undefined;
+      if (action === "resume") {
+        suspended = false;
+        await waitFor(() => releaseWaiting !== undefined);
+        expect(waitingError).toBeUndefined();
+        releaseWaiting!();
+        releaseWaiting = undefined;
+      } else {
+        const reason = new Error("Suspended owner stopped");
+        suspendedOwner.abort(reason);
+        await waiting;
+        expect(waitingError).toBe(reason);
+      }
+      expect(count(db)).toBe(0);
+      expect(count(db, "queued")).toBe(0);
+    } finally {
+      suspendedOwner.abort();
+      healthyOwner.abort();
+      releaseHolder?.();
+      releaseWaiting?.();
+      releaseHealthy?.();
+      await Promise.allSettled([waiting, healthy]);
+    }
+  },
+);

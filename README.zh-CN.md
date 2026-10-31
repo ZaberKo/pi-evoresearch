@@ -68,12 +68,12 @@ Supervisor 在后台独立运行。关闭面板、浏览器或前台 Pi 不会�
 /evoresearch detach                 # 断开连接，后台研究继续运行
 /evoresearch view                   # 打开已连接研究的 TUI
 /evoresearch dashboard              # 打开已连接研究的 Dashboard
-/evoresearch pause                  # 停止新增 proposal，已有 Worker 继续运行
+/evoresearch pause                  # 暂停所有研究 Agent 的新模型请求
 /evoresearch resume                 # 恢复研究并应用任务限制变更
 /evoresearch stop                   # 停止角色与托管进程，保留 Pi
 ```
 
-`resume` 可应用 `research.md` 中的限制变更，不重置已用预算，也不改变任务、评估或 baseline。Researcher 失败时，研究暂停，已接受的 Worker 继续运行；排除原因后使用 `resume`。继续已停止的研究时，用 `start` 选择保存的进度。中断的实验不会自动重跑。
+`pause` 阻止新的模型请求；已发出的请求、工具和后台实验可以完成。`resume` 继续原会话，包括因 API 错误等待恢复的当前 Agent，并可应用 `research.md` 的限制变更，不重置已用预算。Researcher 出错会暂停研究，排除原因后再恢复。proposal 和时间预算只限制新 Worker。继续已停止的研究时，用 `start` 选择保存的进度；中断的实验不会自动重跑。
 
 详见 [TUI 操作与使用指南](docs/cn/USAGE.md)、[命令行为](docs/cn/COMMANDS.md)和 [Dashboard 界面](docs/cn/UI.md)。
 

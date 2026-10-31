@@ -37,17 +37,15 @@ export function badge(
 
 export function statusIcon(status: string): string {
   if (["interrupted", "abandoned", "cancelled"].includes(status)) return "○";
-  if (["failed", "unknown"].includes(status)) return "!";
+  if (["failed", "api_error", "unknown"].includes(status)) return "!";
   if (["completed", "succeeded"].includes(status)) return "✓";
   if (["stopped", "idle"].includes(status)) return "○";
   if (
     [
       "paused",
-      "pausing",
       "cancelling",
       "queued",
       "starting",
-      "refresh_pending",
       "waiting for experiment",
     ].includes(status)
   )
@@ -56,7 +54,8 @@ export function statusIcon(status: string): string {
 }
 
 export function statusLabel(theme: Theme, status: string): string {
-  return statusText(theme, statusIcon(status) + " " + status, status);
+  const label = status === "api_error" ? "API error" : status;
+  return statusText(theme, statusIcon(status) + " " + label, status);
 }
 
 export function statusText(
@@ -69,7 +68,7 @@ export function statusText(
   const color =
     kind === "interrupted"
       ? "warning"
-      : ["failed", "unknown"].includes(kind)
+      : ["failed", "api_error", "unknown"].includes(kind)
         ? "error"
         : ["completed", "succeeded"].includes(kind)
           ? "success"
@@ -77,9 +76,7 @@ export function statusText(
                 "queued",
                 "cancelling",
                 "starting",
-                "refresh_pending",
                 "paused",
-                "pausing",
                 "waiting for experiment",
               ].includes(kind)
             ? "warning"

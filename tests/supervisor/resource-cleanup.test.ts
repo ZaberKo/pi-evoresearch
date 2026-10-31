@@ -155,7 +155,7 @@ it("keeps the Supervisor running when a Researcher retry is blocked on cleanup",
   await expect(f.internal.schedule()).resolves.toBeUndefined();
   expect(f.store.getResearch(f.s.research_id)).toMatchObject({
     status: "paused",
-    pause_reason: "researcher_failed",
+    pause_reason: "researcher_error",
     researcher_status: "failed",
     last_error: {
       operation: "cleanup",

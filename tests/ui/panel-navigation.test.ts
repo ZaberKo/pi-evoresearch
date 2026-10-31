@@ -368,7 +368,9 @@ describe("Research panel navigation", () => {
       "Stopped research · read only",
     );
     panel.handleInput("\x0e");
-    expect(panel.render(120).join("\n")).toContain("This research is stopped");
+    expect(panel.render(120).join("\n")).toContain(
+      "Stopped research · read only",
+    );
     panel.handleInput("Cannot send this");
     expect(panel.editor.focused).toBe(false);
     expect(panel.editor.getText()).toBe("");

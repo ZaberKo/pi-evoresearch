@@ -52,9 +52,9 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 { "worker_id": "abcdefghijkl", "status": "accepted" }
 ```
 
-它表示已经接受，不表示 Worker 已完成。Supervisor 随后创建独立分支/worktree 并启动 Worker；Researcher 可继续工作。assignment 保存为该 Worker 实验目录中的 `assignment.md`。
+它表示已经接受，不表示 Worker 已完成。Supervisor 随后创建独立分支/worktree 并启动 Worker；Researcher 可继续工作。最后一个 proposal 名额被接受时，工具同时提醒已达上限，之后调用返回预算错误；不会自动暂停研究。assignment 保存为该 Worker 实验目录中的 `assignment.md`。
 
-父 Worker 必须完成并有最终会话；程序检查其分支当前内容仍与完成结果一致，才将其固定的 `final_commit` 用作新 Worker 的 `parent_commit`。暂停、预算或容量限制、无效父代、父代证据变化都会返回具体错误。同一回复可包含多次派发；是否被接受逐项检查。
+父 Worker 必须完成并有最终会话；程序检查其分支当前内容仍与完成结果一致，才将其固定的 `final_commit` 用作新 Worker 的 `parent_commit`。预算或容量限制、无效父代、父代证据变化都会返回具体错误。同一回复可包含多次派发；是否被接受逐项检查。暂停阻止后续模型请求；暂停前已发出请求产生的派发工具仍可完成登记，新 Worker 在首次模型请求前等待恢复。
 
 同时保存派发会话的引用，供后续 Reviewer 提取摘要及近期对话文字；不会在 launch 时预先运行审查或摘要模型。来源边界见 [CONTEXT.md](CONTEXT.md#reviewer继承派发意图)。
 
@@ -86,7 +86,7 @@ Reviewer 调用无参数 `approve_review()` 或 `request_changes()` 表达结论
 
 启动 Reviewer 前会检查 Worker 根目录的 `.gitignore` 是普通文件，且其规则仍忽略整个 `.evoresearch/` 目录；缺失、删除或否定规则会直接返回错误给 Worker，不启动 Reviewer。修复后可重新调用。
 
-以下仍会返回错误：辅助任务未交付、后台 Shell 任务未结束、已有审查/实验在进行、派发会话无法形成完整边界、Reviewer 运行失败、反馈为空、工作区在审查期间变化。最后一项用于确保反馈绑定的是实际检查的代码。修正问题后可重新调用。
+Reviewer 处于 api_error 时，原调用仍等待，不能另起审查或把它当成已结束的 Reviewer 复用；用户全局恢复后继续原审查。内部故障才结束调用并返回错误。以下仍会返回错误：辅助任务未交付、后台 Shell 任务未结束、已有审查/实验在进行、派发会话无法形成完整边界、Reviewer 内部故障、反馈为空、工作区在审查期间变化。最后一项用于确保反馈绑定的是实际检查的代码。修正问题后可重新调用。
 
 ## 正式实验：background_bash 的 evaluation 参数
 

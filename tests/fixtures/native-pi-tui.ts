@@ -195,7 +195,11 @@ try {
   );
   mark = output.length;
   send("\r");
-  await wait(() => screenOutput(mark).includes("Researcher failed;"));
+  await wait(() =>
+    screenOutput(mark).includes(
+      "Researcher failed · message input unavailable",
+    ),
+  );
   assert(!screenOutput(mark).includes("Researcher · input"));
   mark = output.length;
   send("\x0e");
@@ -221,7 +225,11 @@ try {
   send("\r");
   await wait(() => screenOutput(mark).includes("Stopped research · read only"));
   send("\x0e");
-  await wait(() => screenOutput(mark).includes("This research is stopped"));
+  await wait(() =>
+    screenOutput(mark).includes(
+      "Stopped research · read only · message input unavailable",
+    ),
+  );
   send("\x1b");
   await settleEscape();
   send("\x1b");

@@ -9,10 +9,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Store } from "../../src/store/index.js";
 import { ResearchService } from "../../src/supervisor/service.js";
-import {
-  researcherContextKey,
-  type ResearcherContext,
-} from "../../src/supervisor/researcher-context.js";
 import { startServer } from "../../src/server/index.js";
 import { mergeConfig } from "../../src/config/index.js";
 import type {
@@ -1741,8 +1737,8 @@ for (const objectiveCount of [2, 3]) {
         .getByRole("button", { name: "Close Agent conversation" })
         .click();
       store.mutate(research.research_id, "researcher_failed", (m) => {
-        m.research.status = "pausing";
-        m.research.pause_reason = "researcher_failed";
+        m.research.status = "paused";
+        m.research.pause_reason = "researcher_error";
         m.research.researcher_status = "failed";
         m.research.last_error = {
           source: "researcher",
@@ -1754,31 +1750,28 @@ for (const objectiveCount of [2, 3]) {
       await page.getByRole("button", { name: "Resume", exact: true }).click();
       await expect
         .poll(() => store.getResearch(research.research_id).researcher_status)
-        .toBe("refresh_pending");
+        .toBe("starting");
+      await expect(
+        page.getByRole("button", { name: "Pause", exact: true }),
+      ).toBeEnabled();
+      expect(store.getResearch(research.research_id).status).toBe("running");
+      expect(() => service.resume("repeat-resume-during-restart")).toThrow(
+        "Research is already running",
+      );
       await expect(
         page.getByRole("button", { name: "Keep paused", exact: true }),
+      ).toHaveCount(0);
+      // Resume releases all roles together; users can pause again during startup.
+      await page.getByRole("button", { name: "Pause", exact: true }).click();
+      await expect(
+        page.getByRole("button", { name: "Resume", exact: true }),
       ).toBeEnabled();
-      expect(
-        store.metadata<ResearcherContext>(
-          researcherContextKey(research.research_id),
-        )?.resume_dispatch,
-      ).toBe(true);
-      await page
-        .getByRole("button", { name: "Keep paused", exact: true })
-        .click();
-      await expect
-        .poll(
-          () =>
-            store.metadata<ResearcherContext>(
-              researcherContextKey(research.research_id),
-            )?.resume_dispatch,
-        )
-        .toBe(false);
+      service.pause("repeat-pause-during-restart");
       expect(store.getResearch(research.research_id).researcher_status).toBe(
-        "refresh_pending",
+        "starting",
       );
       expect(store.getResearch(research.research_id).pause_reason).toBe("user");
-      expect(store.getResearch(research.research_id).status).toBe("pausing");
+      expect(store.getResearch(research.research_id).status).toBe("paused");
       expect(store.getResearch(research.research_id).worker_launches).toBe(4);
       expect(store.worker(research.research_id, ids[3]!).status).toBe(
         "running",
