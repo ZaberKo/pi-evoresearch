@@ -12,11 +12,9 @@ interface Bootstrap {
 
 // No SDK imports here: use the exact installed Pi modules supplied by the host.
 // IPC is private to the spawning process, not a public command listener.
-const startupTimeout = setTimeout(() => process.exit(1), 30_000);
 const abandoned = () => process.exit(1);
 process.once("disconnect", abandoned);
 process.once("message", (message: Bootstrap) => {
-  clearTimeout(startupTimeout);
   void boot(message).catch((error) => {
     const text =
       error instanceof Error ? (error.stack ?? error.message) : String(error);

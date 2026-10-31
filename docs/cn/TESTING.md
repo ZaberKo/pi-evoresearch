@@ -61,7 +61,7 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 [inbox-acknowledgement](../../tests/runner/inbox-acknowledgement.test.ts) 验证空 inbox 不扫描会话、同批已记录消息共用一次保存及确认请求，以及保存失败或原生文件尚未创建时不确认消息。
 
-[rpc](../../tests/runner/rpc.test.ts) 验证短控制请求超时保留原 ID、迟到回复和同 ID 查询不会重放、取消与原始错误码不被期限覆盖；实验排队和审查等待不套用短控制期限。[session-initialization](../../tests/pi/session-initialization.test.ts) 使用真实 Pi 会话验证初始化和 Researcher compact 摘要的临时错误重试、额度耗尽、重试关闭与耗尽，以及重试等待的取消；每个实际返回尝试的用量只记录一次。
+[rpc](../../tests/runner/rpc.test.ts) 验证注册、会话发布和角色结束等请求可等待较慢的确认，同 ID 查询不重放请求，取消与原始错误码正确保留；实验排队和审查等待同样不设置固定时限。[session-initialization](../../tests/pi/session-initialization.test.ts) 使用真实 Pi 会话验证初始化和 Researcher compact 摘要的临时错误重试、额度耗尽、重试关闭与耗尽，以及重试等待的取消；每个实际返回尝试的用量只记录一次。
 
 [scheduler](../../tests/llm/scheduler.test.ts) 区分正常响应取消的传输与取消后仍未结束的传输；后者触发角色关闭但不提前释放请求槽，前者允许后续重试。还检查未启动传输的排队取消不会误触发关闭。
 

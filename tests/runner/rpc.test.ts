@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../../src/store/index.js";
-import { request, requestControl } from "../../src/runner/rpc.js";
+import { request } from "../../src/runner/rpc.js";
 import { errorCode } from "../../src/util.js";
 
 const roots: string[] = [],
@@ -24,57 +24,43 @@ afterEach(async () => {
   );
 });
 
-it("bounds a stalled control wait without losing or replaying the original request", async () => {
-  const { store } = await fixture();
-  vi.useFakeTimers();
-  const pending = requestControl(
-    store,
-    "research",
-    "supervisor",
-    "failed",
-    { error: "Provider quota exhausted" },
-    "failure-report",
-    undefined,
-    150,
-  );
-  const assertion = expect(pending).rejects.toMatchObject({
-    code: "request_timeout",
-    request_id: "failure-report",
-  });
-  await vi.advanceTimersByTimeAsync(150);
-  await assertion;
-  expect(store.pending("research", "supervisor")).toEqual([
-    {
-      id: "failure-report",
-      method: "failed",
-      args: JSON.stringify({ error: "Provider quota exhausted" }),
-    },
-  ]);
-
-  // Late confirmation is authoritative. Querying with the same ID observes it
-  // and Store.enqueue does not add another mutation to the mailbox.
-  store.finish("failure-report", { recorded: true });
-  await expect(
-    requestControl(
+it.each(["register", "session", "failed", "close_worker", "review_result"])(
+  "waits for delayed %s confirmation without timing out or replaying the request",
+  async (method) => {
+    const { store } = await fixture();
+    vi.useFakeTimers();
+    let settled = false;
+    const pending = request(
       store,
       "research",
       "supervisor",
-      "failed",
-      { error: "Provider quota exhausted" },
-      "failure-report",
-      undefined,
-      150,
-    ),
-  ).resolves.toEqual({ recorded: true });
-  expect(store.pending("research", "supervisor")).toEqual([]);
-  expect(vi.getTimerCount()).toBe(0);
-});
+      method,
+      {},
+      "slow-request",
+    ).finally(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(65_000);
+    expect(settled).toBe(false);
+    expect(store.pending("research", "supervisor")).toHaveLength(1);
+    store.finish("slow-request", { recorded: true });
+    await vi.advanceTimersByTimeAsync(75);
+    await expect(pending).resolves.toEqual({ recorded: true });
+    await expect(
+      request(store, "research", "supervisor", method, {}, "slow-request"),
+    ).resolves.toEqual({ recorded: true });
+    expect(
+      store.db.prepare("SELECT count(*) AS n FROM rpc_calls").get(),
+    ).toEqual({ n: 1 });
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
 
 it("preserves owner cancellation and never submits a pre-cancelled control request", async () => {
   const { store } = await fixture();
   vi.useFakeTimers();
   const controller = new AbortController();
-  const pending = requestControl(
+  const pending = request(
     store,
     "research",
     "supervisor",
@@ -82,7 +68,6 @@ it("preserves owner cancellation and never submits a pre-cancelled control reque
     {},
     "register",
     controller.signal,
-    1_000,
   );
   const assertion = expect(pending).rejects.toMatchObject({
     code: "request_cancelled",
@@ -93,7 +78,7 @@ it("preserves owner cancellation and never submits a pre-cancelled control reque
   expect(vi.getTimerCount()).toBe(0);
 
   await expect(
-    requestControl(
+    request(
       store,
       "research",
       "supervisor",
@@ -130,10 +115,10 @@ it("keeps long experiment and review waits governed by their owner signal", asyn
   ]);
 });
 
-it("returns control dispatch failures unchanged and clears the deadline", async () => {
+it("returns dispatch failures unchanged", async () => {
   const { store } = await fixture();
   vi.useFakeTimers();
-  const pending = requestControl(
+  const pending = request(
     store,
     "research",
     "supervisor",

@@ -34,7 +34,7 @@ import { managedBashTool, createEvaluationOperations } from "./shell.js";
 import { createBackgroundExtension } from "../background/extension.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
 import type { ResearchSession } from "../pi/session.js";
-import { request, requestControl } from "./rpc.js";
+import { request } from "./rpc.js";
 import { readCommittedText } from "../git.js";
 import {
   inboxMessageIds,
@@ -145,25 +145,13 @@ async function runRoleWithStore(
     }
   };
   if (options.signal?.aborted) abort();
-  const controlOperations = new Set([
-    "register",
-    "session",
-    "researcher_activity",
-    "acknowledge",
-    "failed",
-    "evaluation_process",
-    "cancel_evaluation_request",
-    "finish_evaluation",
-    "close_worker",
-    "review_result",
-  ]);
   const rpc = <T>(
     method: string,
     args: Record<string, unknown> = {},
     requestId = id(),
     signal = controller.signal,
   ) =>
-    (controlOperations.has(method) ? requestControl<T> : request<T>)(
+    request<T>(
       store,
       research.research_id,
       "supervisor",
@@ -180,6 +168,9 @@ async function runRoleWithStore(
   let completionRecorded = false;
   let refreshed = false;
   let firstTurnDone = false;
+  // Final records may outlive ordinary work cancellation. Process shutdown
+  // owns the exit deadline; individual publications have no separate timeout.
+  const finalRecordsSignal = new AbortController().signal;
   const reportFailure = (error: unknown, lastResponse?: string) =>
     rpc(
       "failed",
@@ -189,7 +180,7 @@ async function runRoleWithStore(
         review_request_id: options.reviewRequestId,
       },
       id(),
-      AbortSignal.timeout(1500),
+      finalRecordsSignal,
     );
   const failRole = (error: unknown) => {
     if (closing || controller.signal.aborted || options.signal?.aborted) return;
@@ -422,7 +413,7 @@ async function runRoleWithStore(
           "session",
           { session: ref, initialization_failed: true },
           id(),
-          AbortSignal.timeout(1500),
+          finalRecordsSignal,
         );
       },
       // The owning role receives its queries explicitly. Helper discovery may
@@ -720,9 +711,9 @@ async function runRoleWithStore(
     await cleanup(() => background.close());
     await cleanup(() => handle?.dispose());
     // Failure and stop can bypass the loop's last session save. Publish the
-    // settled transcript using a separate, bounded cleanup signal.
+    // settled transcript independently of ordinary work cancellation.
     if ((interrupted || failed) && sessionPublisher)
-      await cleanup(() => sessionPublisher!.flush(AbortSignal.timeout(1500)));
+      await cleanup(() => sessionPublisher!.flush(finalRecordsSignal));
     await Promise.allSettled([
       ...maintenance,
       activityReports,

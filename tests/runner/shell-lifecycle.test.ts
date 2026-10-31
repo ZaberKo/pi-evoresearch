@@ -169,7 +169,8 @@ function fixture(
 
     token: "token",
   };
-  const control = { controlTimeoutMs: 200, killGraceMs: 30 };
+  const owner = new AbortController();
+  const control = { ownerSignal: owner.signal, killGraceMs: 30 };
   const operations = createEvaluationOperations(
     store,
     "research",
@@ -193,6 +194,7 @@ function fixture(
     worker,
     actor,
     control,
+    owner,
   };
 }
 
@@ -369,7 +371,7 @@ describe("formal-experiment executor", () => {
     },
   );
 
-  it("waits on one admission beyond control and execution timeouts without starting the shell", async () => {
+  it("waits on one admission without starting the execution timeout or shell", async () => {
     const { root, operations, store, evaluation, methods } = fixture({
       replyBegin: false,
     });
@@ -382,8 +384,7 @@ describe("formal-experiment executor", () => {
       expect(store.pending("research", "supervisor")).toHaveLength(1),
     );
     const begin = store.pending("research", "supervisor")[0]!;
-    // The fixture's control timeout is 200ms; neither it nor timeout:0.15
-    // may expire while waiting for admission.
+    // The execution timeout must not run while waiting for admission.
     await new Promise((resolve) => setTimeout(resolve, 450));
     expect(
       store.pending("research", "supervisor").map((row) => row.id),
@@ -412,20 +413,27 @@ describe("formal-experiment executor", () => {
     expect(methods).toEqual(["begin_evaluation", "cancel_evaluation_request"]);
   });
 
-  it("preserves an admission error and its code when cancellation reporting also times out", async () => {
-    const { root, operations, store } = fixture({
+  it("preserves an admission error when the owner cancels its cleanup wait", async () => {
+    const { root, operations, store, owner } = fixture({
       beginErrors: [
         { message: "Worker launch nonce is stale", code: "forbidden" },
       ],
       replyCancel: false,
     });
-    const failure = await operations
+    const outcome = operations
       .exec("touch must-not-start", root, { onData() {} })
       .catch((error) => error);
+    await vi.waitFor(() =>
+      expect(store.pending("research", "supervisor")[0]?.method).toBe(
+        "cancel_evaluation_request",
+      ),
+    );
+    owner.abort();
+    const failure = await outcome;
     expect(failure).toMatchObject({
       code: "forbidden",
       cause: { code: "forbidden", message: "Worker launch nonce is stale" },
-      cleanup_error: { code: "request_timeout" },
+      cleanup_error: { code: "request_cancelled" },
     });
     expect(failure.message).toMatch(/^Worker launch nonce is stale\n/);
     expect(failure.message).toContain("Could not confirm experiment cleanup");
@@ -444,14 +452,21 @@ describe("formal-experiment executor", () => {
   });
 
   it("preserves a shell timeout while keeping its unconfirmed failure report durable", async () => {
-    const { root, operations, store } = fixture({ replyFinish: false });
-    const failure = await operations
+    const { root, operations, store, owner } = fixture({ replyFinish: false });
+    const outcome = operations
       .exec("sleep 10", root, { timeout: 0.05, onData() {} })
       .catch((error) => error);
+    await vi.waitFor(() =>
+      expect(store.pending("research", "supervisor")[0]?.method).toBe(
+        "finish_evaluation",
+      ),
+    );
+    owner.abort();
+    const failure = await outcome;
     expect(failure).toMatchObject({
       code: "SHELL_TIMEOUT",
       cause: { code: "SHELL_TIMEOUT", message: "timeout:0.05" },
-      cleanup_error: { code: "request_timeout" },
+      cleanup_error: { code: "request_cancelled" },
     });
     expect(failure.message).toMatch(/^timeout:0\.05\n/);
     const pending = store.pending("research", "supervisor");
@@ -463,13 +478,23 @@ describe("formal-experiment executor", () => {
     });
   });
 
-  it("keeps one successful completion intent when confirmation times out and accepts its late reply", async () => {
+  it("waits for delayed successful completion without submitting a second outcome", async () => {
     const { root, operations, store, evaluation } = fixture({
       replyFinish: false,
     });
-    const failure = await operations
+    let settled = false;
+    const outcome = operations
       .exec("printf measured", root, { env: { LC_ALL: "C" }, onData() {} })
-      .catch((error) => error);
+      .finally(() => {
+        settled = true;
+      });
+    await vi.waitFor(() =>
+      expect(store.pending("research", "supervisor")[0]?.method).toBe(
+        "finish_evaluation",
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(settled).toBe(false);
     const rows = store.db
       .prepare("SELECT id,args FROM rpc_calls WHERE method='finish_evaluation'")
       .all() as { id: string; args: string }[];
@@ -478,23 +503,15 @@ describe("formal-experiment executor", () => {
       exit_code: 0,
       error: null,
     });
-    expect(failure).toMatchObject({
-      code: "request_timeout",
-      request_id: rows[0]!.id,
-    });
     expect(readFileSync(evaluation.log_path, "utf8")).toBe("measured");
-    // Supervisor validation may finish after the local wait ended. It still
-    // commits the original outcome, with no competing failure intent to race it.
     store.finish(rows[0]!.id, {
       result: { ...evaluation, status: "succeeded" },
     });
-    expect(JSON.parse(store.response(rows[0]!.id)!.result!).result.status).toBe(
-      "succeeded",
-    );
+    await expect(outcome).resolves.toEqual({ exitCode: 0 });
     expect(
       store.db
         .prepare(
-          "SELECT COUNT(*) AS n FROM rpc_calls WHERE method='finish_evaluation'",
+          "SELECT count(*) AS n FROM rpc_calls WHERE method='finish_evaluation'",
         )
         .get(),
     ).toEqual({ n: 1 });
@@ -750,11 +767,19 @@ describe("formal-experiment executor", () => {
   });
   it("does not execute the experiment when Supervisor registration is unavailable", async () => {
     const { root, operations, store } = fixture({ replyRegistration: false });
-    await expect(
-      operations.exec("touch forbidden-start", root, {
-        onData() {},
-      }),
-    ).rejects.toThrow();
+    const controller = new AbortController();
+    const outcome = operations.exec("touch forbidden-start", root, {
+      signal: controller.signal,
+      onData() {},
+    });
+    const assertion = expect(outcome).rejects.toThrow("aborted");
+    await vi.waitFor(() =>
+      expect(store.pending("research", "supervisor")[0]?.method).toBe(
+        "evaluation_process",
+      ),
+    );
+    controller.abort();
+    await assertion;
     expect(existsSync(join(root, "forbidden-start"))).toBe(false);
     const rows = store.db
       .prepare("SELECT args FROM rpc_calls WHERE method='finish_evaluation'")
@@ -782,6 +807,24 @@ describe("formal-experiment executor", () => {
       "cancel_evaluation_request",
     ]);
     expect(JSON.parse(rows[1]!.args).begin_request_id).toBeTruthy();
+  });
+  it("records admission cancellation even when the owning Agent has already stopped", async () => {
+    const { root, operations, store, owner } = fixture({ replyBegin: false });
+    const outcome = operations.exec("printf never", root, {
+      signal: owner.signal,
+      onData() {},
+    });
+    const assertion = expect(outcome).rejects.toThrow("aborted");
+    await vi.waitFor(() =>
+      expect(store.pending("research", "supervisor")[0]?.method).toBe(
+        "begin_evaluation",
+      ),
+    );
+    owner.abort();
+    await assertion;
+    expect(
+      store.pending("research", "supervisor").map((row) => row.method),
+    ).toContain("cancel_evaluation_request");
   });
   it("bounds a long ordinary shell call without allocating experiment or LLM resources", async () => {
     const { root, ordinaryOperations: operations, methods, store } = fixture();

@@ -61,7 +61,7 @@ export class SessionPublisher {
         this.active = false;
       }
     });
-    // A failed ordinary save must not block the bounded final cleanup save.
+    // A failed ordinary save must not block the final cleanup save.
     this.tail = work.catch(() => false);
     return work;
   }

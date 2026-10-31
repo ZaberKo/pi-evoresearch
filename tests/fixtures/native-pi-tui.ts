@@ -188,20 +188,21 @@ try {
   await wait(() => screenOutput(mark).includes("[1 Agents]"));
   send("\r"); // Open Researcher from the Agents tree in browse mode.
   await wait(() => screenOutput().includes("Researcher · browse history"));
-  send("\r"); // Enter enables input without submitting.
-  await wait(() => screenOutput().includes("Researcher · input"));
-  send("TUI_INPUT_1234567");
-  await wait(() => screenOutput().includes("TUI_INPUT_1234567"));
+  // The fixture deliberately uses an unavailable model. Failed Researchers
+  // remain browsable, but neither Enter nor Ctrl+N may enable message input.
+  await wait(() =>
+    screenOutput().includes("Researcher failed · message input unavailable"),
+  );
   mark = output.length;
-  send("\x0e"); // Toggle back to browsing without losing the draft.
-  await wait(() => screenOutput(mark).includes("Researcher · browse history"));
+  send("\r");
+  await wait(() => screenOutput(mark).includes("Researcher failed;"));
+  assert(!screenOutput(mark).includes("Researcher · input"));
   mark = output.length;
-  send("\x0e"); // Return to native editing.
-  await wait(() => screenOutput(mark).includes("Researcher · input"));
-  mark = output.length;
-  send("\x1b"); // Return to browsing, then the Agents tree, then ordinary Pi.
-  await wait(() => screenOutput(mark).includes("Researcher · browse history"));
-  await settleEscape();
+  send("\x0e");
+  // Pi can omit unchanged terminal rows when the notice stays the same.
+  await sleep(200, undefined, { signal: abort.signal });
+  assert(!screenOutput(mark).includes("Researcher · input"));
+  // Return to the Agents tree, then ordinary Pi.
   send("\x1b");
   await settleEscape();
   send("\x1b");

@@ -173,7 +173,6 @@ async function connectionFor(
   };
   try {
     response = await fetch(research.supervisor_url + "/api/meta", {
-      signal: AbortSignal.timeout(1500),
       redirect: "error",
     });
     meta = await response.json();
@@ -422,7 +421,6 @@ export async function get<T>(connection: Connection, path: string): Promise<T> {
   if (!path.startsWith("/api/")) fail("Only local API paths are supported");
   const response = await fetch(connection.address + path, {
     headers: { Authorization: "Bearer " + connection.token },
-    signal: AbortSignal.timeout(15000),
     redirect: "error",
   });
   const value = await response.json();
@@ -470,7 +468,6 @@ export async function command(
       command: name,
       request_id: args.request_id ?? id(),
     }),
-    signal: AbortSignal.timeout(15000),
     redirect: "error",
   });
   const value = await response.json();

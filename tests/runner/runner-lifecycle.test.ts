@@ -228,7 +228,7 @@ it.each([
         }
       },
     });
-    // Cancellation can reject an in-flight ordinary RPC; its bounded final save
+    // Cancellation can reject an in-flight ordinary RPC; its final save
     // must still reach the Supervisor once the native tool result has settled.
     const outcome = role.catch(() => undefined);
     try {

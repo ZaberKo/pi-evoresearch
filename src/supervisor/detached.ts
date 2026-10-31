@@ -36,16 +36,11 @@ export async function startSupervisor(
       launchEnded = false;
       try {
         await new Promise<void>((accept, reject) => {
-          const timeout = setTimeout(() => {
-            finish(
-              new Error(`Supervisor startup timed out. Inspect ${logPath}`),
-            );
-          }, 60_000);
           function finish(error?: Error) {
-            clearTimeout(timeout);
             child.removeListener("message", onMessage);
             child.removeListener("exit", onExit);
             child.removeListener("error", onError);
+            child.removeListener("disconnect", onDisconnect);
             if (error) reject(error);
             else accept();
           }
@@ -71,9 +66,16 @@ export async function startSupervisor(
                 { cause: error },
               ),
             );
+          const onDisconnect = () =>
+            finish(
+              new Error(
+                `Supervisor disconnected before readiness. Inspect ${logPath}`,
+              ),
+            );
           child.on("message", onMessage);
           child.once("exit", onExit);
           child.once("error", onError);
+          child.once("disconnect", onDisconnect);
           start({
             dbPath: resolve(dbPath),
             researchId,

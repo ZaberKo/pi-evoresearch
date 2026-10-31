@@ -9,14 +9,13 @@ import type { ShellSettings } from "../pi/shell.js";
 import type { Evaluation, Worker } from "../protocol/index.js";
 import type { Actor } from "../supervisor/service.js";
 import { Store } from "../store/index.js";
-import { CONTROL_REQUEST_TIMEOUT_MS, request, requestControl } from "./rpc.js";
+import { request } from "./rpc.js";
 import { safePath } from "../git.js";
 import { executeShell, validateShellOptions } from "./shell-process.js";
 import { errorCode, errorMessage, id } from "../util.js";
 import { processIdentity } from "../process/identity.js";
 
 export interface EvaluationControlOptions {
-  controlTimeoutMs?: number;
   ownerSignal?: AbortSignal;
   killGraceMs?: number;
   guard?: ProcessGuard;
@@ -35,7 +34,6 @@ export function createEvaluationOperations(
   actor: Actor,
   control: EvaluationControlOptions = {},
 ): BashOperations {
-  const timeoutMs = control.controlTimeoutMs ?? CONTROL_REQUEST_TIMEOUT_MS;
   const storage = async <T>(work: () => Promise<T>): Promise<T> => {
     try {
       return await work();
@@ -50,7 +48,6 @@ export function createEvaluationOperations(
           code: "SHELL_CANCELLED",
         })
       : error;
-  // Saving outputs can take longer than a control acknowledgement (e.g. LFS).
   // Enqueue first so shutdown cancels only our wait, not the durable outcome.
   const finishRequest = (args: Record<string, unknown>) => {
     const requestId = id();
@@ -61,34 +58,23 @@ export function createEvaluationOperations(
       args,
       requestId,
     );
-    return control.controlTimeoutMs !== undefined
-      ? requestControl<{ result: Evaluation }>(
-          store,
-          researchId,
-          "supervisor",
-          "finish_evaluation",
-          args,
-          requestId,
-          control.ownerSignal,
-          timeoutMs,
-        )
-      : request<{ result: Evaluation }>(
-          store,
-          researchId,
-          "supervisor",
-          "finish_evaluation",
-          args,
-          requestId,
-          control.ownerSignal,
-        );
+    return request<{ result: Evaluation }>(
+      store,
+      researchId,
+      "supervisor",
+      "finish_evaluation",
+      args,
+      requestId,
+      control.ownerSignal,
+    );
   };
   const reportFailure = async (
     original: unknown,
     method: string,
     args: Record<string, unknown>,
   ): Promise<never> => {
-    // request enqueues durably before waiting; a timeout leaves reconciliation
-    // work in the mailbox. Reporting trouble must not replace the actual failure.
+    // Record cleanup even when the owner has stopped waiting. Reporting trouble
+    // must not replace the actual failure.
     try {
       if (method === "finish_evaluation") {
         const completed = await finishRequest(args);
@@ -108,15 +94,16 @@ export function createEvaluationOperations(
             },
           );
       } else {
-        await requestControl(
+        const requestId = id();
+        store.enqueue(researchId, "supervisor", method, args, requestId);
+        await request(
           store,
           researchId,
           "supervisor",
           method,
           args,
-          id(),
-          undefined,
-          timeoutMs,
+          requestId,
+          control.ownerSignal,
         );
       }
     } catch (cleanup) {
@@ -244,7 +231,7 @@ export function createEvaluationOperations(
             const identity = await processIdentity(pid);
             if (!identity)
               throw new Error("Execution exited before process registration");
-            await requestControl(
+            await request(
               store,
               researchId,
               "supervisor",
@@ -257,7 +244,6 @@ export function createEvaluationOperations(
               },
               id(),
               options.signal,
-              timeoutMs,
             );
             await control.onPhase?.("running");
           },
