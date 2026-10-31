@@ -229,6 +229,67 @@ test("refreshes a burst of research changes from one latest-sequence notificatio
   }
 });
 
+test("Researcher failure clears and disables message input until recovery", async ({
+  page,
+}) => {
+  const f = await fixture();
+  try {
+    await page.goto(f.url);
+    await page.getByRole("link", { name: "Agents", exact: false }).click();
+    await page
+      .locator('.agents-canvas .react-flow__node[data-id="researcher"]')
+      .click();
+    const input = page.getByLabel("Message Researcher", { exact: true });
+    const send = page.getByRole("button", {
+      name: "Send message",
+      exact: true,
+    });
+    const mode = page.getByRole("combobox", { name: "Message delivery" });
+    await input.fill("Keep this draft through recovery");
+    f.store.mutate(f.research.research_id, "researcher_failed", (m) => {
+      f.service.lifecycle.researcherFailed(m, {
+        source: "researcher",
+        operation: "run",
+        occurred_at: new Date().toISOString(),
+        message: "HTTP 429: quota exhausted",
+      });
+    });
+    await expect(input).toBeDisabled();
+    await expect(send).toBeDisabled();
+    await expect(mode).toBeDisabled();
+    await expect(input).toHaveValue("");
+    await expect(input).toHaveAttribute(
+      "placeholder",
+      "Researcher failed · message input unavailable",
+    );
+    await expect(page.locator(".composer-hint")).toContainText(
+      "/evoresearch resume",
+    );
+    await expect(page.locator(".agent-context-drawer")).toContainText(
+      "HTTP 429: quota exhausted",
+    );
+    // Message input is unavailable, but recovery controls remain usable.
+    await expect(page.locator(".run-controls button")).toBeEnabled();
+    f.store.mutate(f.research.research_id, "researcher_recovered", (m) => {
+      m.research.researcher_status = "idle";
+      m.research.pause_reason = "user";
+      m.research.last_error = null;
+    });
+    await expect(input).toBeEnabled();
+    await expect(send).toBeDisabled();
+    await expect(mode).toBeEnabled();
+    await expect(input).toHaveValue("");
+    await input.fill("Continue after recovery");
+    await expect(send).toBeEnabled();
+    await expect(page.locator(".composer-hint")).not.toContainText(
+      "Researcher failed",
+    );
+  } finally {
+    await page.close();
+    await f.close();
+  }
+});
+
 test("an open dashboard becomes read-only when the research stops", async ({
   page,
 }) => {
@@ -244,7 +305,7 @@ test("an open dashboard becomes read-only when the research stops", async ({
     await input.fill("An unsent observation");
     f.stop();
     await expect(input).toBeDisabled();
-    await expect(input).toHaveValue("An unsent observation");
+    await expect(input).toHaveValue("");
     await expect(
       page.getByRole("button", { name: "Compact context" }),
     ).toHaveCount(0);

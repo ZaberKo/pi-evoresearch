@@ -40,6 +40,7 @@ export class ResearcherInput implements Focusable {
       isOpen: () => boolean;
       readOnly: () => boolean;
       stopped: () => boolean;
+      failed: () => boolean;
       disconnected: () => boolean;
       escape: () => void;
       /** Return to the latest output before a message is delivered. */
@@ -66,7 +67,8 @@ export class ResearcherInput implements Focusable {
       if (deps.isOpen()) void this.submit(text, "steer");
     };
     this.editor.onAction("app.message.followUp", () => {
-      if (!deps.isOpen() || this.browsing || this.sending) return;
+      if (!deps.isOpen() || this.browsing || this.sending || this.unavailable)
+        return;
       const text = this.editor.getExpandedText();
       if (!text.trim()) return;
       this.editor.setText("");
@@ -77,7 +79,11 @@ export class ResearcherInput implements Focusable {
   }
 
   get editing(): boolean {
-    return this.deps.isOpen() && !this.browsing && !this.deps.readOnly();
+    return this.deps.isOpen() && !this.browsing && !this.unavailable;
+  }
+
+  private get unavailable(): boolean {
+    return this.deps.readOnly() || this.deps.failed();
   }
 
   get focused(): boolean {
@@ -100,6 +106,11 @@ export class ResearcherInput implements Focusable {
     this.focused = this.hasFocus;
   }
 
+  disable() {
+    this.editor.setText("");
+    this.browse();
+  }
+
   /** Leaving the conversation keeps the draft for the next visit. */
   close() {
     this.browse();
@@ -108,12 +119,14 @@ export class ResearcherInput implements Focusable {
 
   toggle() {
     if (!this.deps.isOpen()) return;
-    if (this.deps.readOnly())
+    if (this.unavailable)
       this.notice = this.deps.disconnected()
         ? "Connection unavailable; if the research has stopped or restarted, return to Pi and run /evoresearch attach again."
         : this.deps.stopped()
           ? "This research is stopped; message input is unavailable."
-          : "This is a saved research viewer; attach to a running research to send messages.";
+          : this.deps.failed()
+            ? "Researcher failed; fix the reported cause and run /evoresearch resume."
+            : "This is a saved research viewer; attach to a running research to send messages.";
     else {
       this.notice = "";
       this.browsing = !this.browsing;
@@ -139,7 +152,7 @@ export class ResearcherInput implements Focusable {
     if (!this.deps.isOpen()) return false;
     const editing = this.editing;
     if (matchesKey(input, "ctrl+n")) {
-      if (this.deps.readOnly()) this.toggle();
+      if (this.unavailable) this.toggle();
       else if (this.toggleKeyAvailable()) {
         // A Researcher extension may also bind this key. Do not override it.
         if (this.editor.onExtensionShortcut?.(input)) {
@@ -189,7 +202,7 @@ export class ResearcherInput implements Focusable {
         [keys.getKeys("app.message.followUp").join("/"), "queue"],
         [["Esc", this.toggleKey()].filter(Boolean).join("/"), "browse"],
       ];
-    if (this.deps.readOnly()) return [];
+    if (this.unavailable) return [];
     return [[["Enter", this.toggleKey()].filter(Boolean).join("/"), "write"]];
   }
 
@@ -199,12 +212,14 @@ export class ResearcherInput implements Focusable {
     const { theme } = this.deps;
     const pointer = this.deps.tui.mode === "fullscreen";
     const key = this.toggleKeyAvailable() ? "Enter or Ctrl+N" : "Enter";
-    const message = this.deps.readOnly()
+    const message = this.unavailable
       ? this.deps.disconnected()
         ? "Disconnected · message input unavailable · /evoresearch attach to reconnect"
         : this.deps.stopped()
           ? "Stopped research · read only · message input unavailable"
-          : "Read-only viewer · attach to a running research to send messages"
+          : this.deps.failed()
+            ? "Researcher failed · message input unavailable · /evoresearch resume after fixing the cause"
+            : "Read-only viewer · attach to a running research to send messages"
       : (pointer ? key.replace(" or ", ", ") + " or click here" : key) +
         " to write to Researcher" +
         (this.toggleKeyAvailable() ? "" : " (Ctrl+N is assigned in Pi)");
@@ -220,7 +235,7 @@ export class ResearcherInput implements Focusable {
   }
 
   private async submit(text: string, mode: "queue" | "steer") {
-    if (!text.trim() || this.sending || this.deps.readOnly()) return;
+    if (!text.trim() || this.sending || this.unavailable) return;
     // A new message returns to the live conversation. Do this before awaiting
     // delivery, so a later manual scroll is not undone by an async callback.
     this.deps.beforeSend();
@@ -235,7 +250,8 @@ export class ResearcherInput implements Focusable {
       await this.deps.afterSend();
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
-      if (!this.disposed && !this.editor.getText()) this.editor.setText(text);
+      if (!this.disposed && !this.unavailable && !this.editor.getText())
+        this.editor.setText(text);
     } finally {
       if (submission === this.submission) {
         this.sending = false;

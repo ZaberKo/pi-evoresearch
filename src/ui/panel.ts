@@ -91,6 +91,7 @@ export class ResearchPanel implements Component, Focusable {
       isOpen: () => this.pane.role === "researcher",
       readOnly: () => this.readOnly,
       stopped: () => this.researchStopped,
+      failed: () => this.data?.research.researcher_status === "failed",
       disconnected: () => !this.connected,
       escape: () => this.back(),
       beforeSend: () => this.pane.transcript.scroll.scrollToEnd(),
@@ -214,7 +215,8 @@ export class ResearchPanel implements Component, Focusable {
       this.connected = true;
       this.data = data;
       this.loadError = "";
-      if (this.readOnly) this.input.browse();
+      if (this.readOnly || data.research.researcher_status === "failed")
+        this.input.disable();
       this.population.sync();
       await this.pane.sync(data);
     } catch (error) {
@@ -441,7 +443,9 @@ export class ResearchPanel implements Component, Focusable {
             width,
             this.input.editing
               ? "input"
-              : this.pane.role === "researcher" && !this.readOnly
+              : this.pane.role === "researcher" &&
+                  !this.readOnly &&
+                  this.data?.research.researcher_status !== "failed"
                 ? "browse"
                 : "read only",
           ),

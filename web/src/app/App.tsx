@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { isResearchStopped } from "@evo/domain/research";
 import { workerDescription } from "@evo/domain/worker";
 import { Notice } from "@/components/ui";
@@ -40,6 +40,14 @@ export function App() {
     setError,
     send,
   } = connection;
+  const researcherUnavailable = Boolean(
+    snapshot &&
+    (isResearchStopped(snapshot.research) ||
+      snapshot.research.researcher_status === "failed"),
+  );
+  useEffect(() => {
+    if (researcherUnavailable && draft) setDraft("");
+  }, [researcherUnavailable, draft]);
   if (!snapshot) return <BootScreen error={error} />;
   const { research } = snapshot;
   const stopped = isResearchStopped(research);
@@ -108,6 +116,7 @@ export function App() {
                   onModeChange={setMode}
                   readonly={readonly}
                   stopped={stopped}
+                  failed={research.researcher_status === "failed"}
                   viewerOnly={viewerOnly}
                   onSend={send}
                   onError={setError}

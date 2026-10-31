@@ -94,7 +94,11 @@ export function AgentConversation({
           <h3>{label}</h3>
           <div className="drawer-meta">
             <StatusBadge status={status} />
-            {(!researcher || readonly) && <Badge>read only</Badge>}
+            {(!researcher ||
+              readonly ||
+              snapshot.research.researcher_status === "failed") && (
+              <Badge>read only</Badge>
+            )}
           </div>
         </div>
         <IconButton

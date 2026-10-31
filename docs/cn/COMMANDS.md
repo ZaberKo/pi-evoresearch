@@ -40,7 +40,7 @@
 
 Researcher 的对话最终失败、初始化失败或进程异常退出，会统一记录 `failed` 并暂停新派发；Supervisor 保持运行，已接受的 Worker 继续。手动 compact 的摘要 API 失败只报告本次操作错误并保留会话。Worker／Reviewer 的失败仍局部处理，不自动暂停整个研究；正在正常等待工具或后台实验的 Worker 不受 Researcher 失败连带影响。Supervisor 自身致命失败则收尾退出，之后通过 `start` 加载旧进度。
 
-LLM 限流或额度不足等错误先遵循 Pi 的重试设置；Researcher 重试耗尽后才进入上述失败流程。失败的 Researcher 不再接受新消息，接口会提示先处理原因并执行 `resume`；TUI 保留被拒绝的输入为草稿。健康 Researcher 在普通暂停期间仍可对话。暂停和 Researcher 失败都不关闭 Dashboard，查看和恢复入口继续可用；`dashboard` 每次都显示完整 URL，由用户在浏览器中打开，不自动启动浏览器。
+LLM 限流或额度不足等错误先遵循 Pi 的重试设置；Researcher 重试耗尽后才进入上述失败流程。Researcher 失败时，TUI 和 Dashboard 清空并禁用消息输入，显示失败原因并提示先处理原因、再执行 `resume`。后端也拒绝发往失败 Researcher 的新消息，防止界面尚未更新时误提交。健康 Researcher 在普通暂停期间仍可对话。暂停和 Researcher 失败都不关闭 Dashboard，查看和恢复入口继续可用；`dashboard` 每次都显示完整 URL，由用户在浏览器中打开，不自动启动浏览器。
 
 `resume` 不清零累计 proposal 数或开始时间；暂停期间仍计入研究总时间。其状态判断如下：
 

@@ -195,7 +195,7 @@ describe("Research panel navigation", () => {
     expect(panel.editor.focused).toBe(false);
     panel.editor.onSubmit?.("Do not send this");
     expect(client.command).not.toHaveBeenCalled();
-    expect(panel.editor.getText()).toBe("Keep this draft");
+    expect(panel.editor.getText()).toBe("");
   });
 
   it("keeps Population selection stable when a new child is inserted in an earlier branch", async () => {

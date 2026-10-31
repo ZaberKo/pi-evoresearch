@@ -68,25 +68,47 @@ describe("Researcher input during HTTP submission", () => {
     expect(panel.render(120).join("\n")).toContain("Connection lost");
   });
 
-  it("shows failed-Researcher recovery guidance and restores the rejected draft", async () => {
+  it("clears and disables failed Researcher input and shows the cause", async () => {
     const { panel, data } = panelFixture();
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("History 99"),
+    );
+    panel.editor.setText("Continue after quota recovery");
     data.research.status = "paused";
     data.research.pause_reason = "researcher_failed";
     data.research.researcher_status = "failed";
-    vi.mocked(client.command).mockRejectedValue(
-      Object.assign(
-        new Error(
-          "Researcher has failed. Fix the reported cause and run /evoresearch resume before sending another message.",
-        ),
-        { code: "researcher_unavailable" },
-      ),
-    );
+    data.research.last_error = {
+      source: "researcher",
+      operation: "run",
+      occurred_at: new Date().toISOString(),
+      message: "HTTP 429: quota exhausted",
+    };
     await panel.refresh();
+    expect(panel.editor.focused).toBe(false);
+    panel.handleInput("\r");
+    panel.handleInput("\x0e");
+    panel.handleInput("Do not edit the draft");
+    panel.editor.onSubmit?.("Cannot bypass disabled input");
+    expect(client.command).not.toHaveBeenCalled();
+    expect(panel.editor.getText()).toBe("");
+    const rendered = panel.render(160).join("\n");
+    expect(rendered).toContain("Researcher failed · message input unavailable");
+    expect(rendered).toContain("HTTP 429: quota exhausted");
+    expect(rendered).toContain("/evoresearch resume");
+
+    // Ordinary user pauses still allow a healthy Researcher conversation.
+    data.research.researcher_status = "idle";
+    data.research.pause_reason = "user";
+    data.research.last_error = null;
+    await panel.refresh();
+    panel.handleInput("\x0e");
+    expect(panel.editor.getText()).toBe("");
     panel.editor.setText("Continue after quota recovery");
     panel.handleInput("\r");
-    await vi.waitFor(() => expect(panel.editor.disableSubmit).toBe(false));
-    expect(client.command).toHaveBeenCalledOnce();
-    expect(panel.editor.getText()).toBe("Continue after quota recovery");
-    expect(panel.render(160).join("\n")).toContain("/evoresearch resume");
+    await vi.waitFor(() => expect(client.command).toHaveBeenCalledOnce());
+    expect(client.command).toHaveBeenCalledWith(expect.anything(), "message", {
+      text: "Continue after quota recovery",
+      mode: "steer",
+    });
   });
 });
