@@ -67,4 +67,26 @@ describe("Researcher input during HTTP submission", () => {
     await panel.refresh();
     expect(panel.render(120).join("\n")).toContain("Connection lost");
   });
+
+  it("shows failed-Researcher recovery guidance and restores the rejected draft", async () => {
+    const { panel, data } = panelFixture();
+    data.research.status = "paused";
+    data.research.pause_reason = "researcher_failed";
+    data.research.researcher_status = "failed";
+    vi.mocked(client.command).mockRejectedValue(
+      Object.assign(
+        new Error(
+          "Researcher has failed. Fix the reported cause and run /evoresearch resume before sending another message.",
+        ),
+        { code: "researcher_unavailable" },
+      ),
+    );
+    await panel.refresh();
+    panel.editor.setText("Continue after quota recovery");
+    panel.handleInput("\r");
+    await vi.waitFor(() => expect(panel.editor.disableSubmit).toBe(false));
+    expect(client.command).toHaveBeenCalledOnce();
+    expect(panel.editor.getText()).toBe("Continue after quota recovery");
+    expect(panel.render(160).join("\n")).toContain("/evoresearch resume");
+  });
 });

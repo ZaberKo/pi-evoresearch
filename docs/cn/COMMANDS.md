@@ -17,7 +17,7 @@
 | `/evoresearch attach [research_id]` | 无参数时列出当前 Git 项目的研究供选择；传 ID 时直接连接。运行中可管理，已停止时只读，不启动或恢复角色                                                                                              |
 | `/evoresearch detach`               | 无参数；清除当前 Pi 的连接和本地 Dashboard／只读服务，释放 attachment，不停止后台研究                                                                                                              |
 | `/evoresearch view`                 | 打开已选定研究的 TUI                                                                                                                                                                               |
-| `/evoresearch dashboard`            | 打开本地网页，或打印完整访问链接                                                                                                                                                                   |
+| `/evoresearch dashboard`            | 启动或复用 Dashboard 服务，并打印完整访问链接                                                                                                                                                      |
 | `/evoresearch stop`                 | 停止当前研究的角色和托管进程，保存日志、中断状态；Pi 保持运行                                                                                                                                      |
 | `/evoresearch pause`                | 停止接受新 proposal，已有 Worker 继续执行                                                                                                                                                          |
 | `/evoresearch resume`               | 恢复 pausing/paused 研究；读取原路径的 `research.md` 应用限制变更，必要时重建 Researcher，成功后恢复派发                                                                                           |
@@ -39,6 +39,8 @@
 时间或 proposal 总预算耗尽也会阻止新派发；Worker 并行容量满时，新的派发调用会返回容量错误；Researcher 需等空位再派发。
 
 Researcher 的对话最终失败、初始化失败或进程异常退出，会统一记录 `failed` 并暂停新派发；Supervisor 保持运行，已接受的 Worker 继续。手动 compact 的摘要 API 失败只报告本次操作错误并保留会话。Worker／Reviewer 的失败仍局部处理，不自动暂停整个研究；正在正常等待工具或后台实验的 Worker 不受 Researcher 失败连带影响。Supervisor 自身致命失败则收尾退出，之后通过 `start` 加载旧进度。
+
+LLM 限流或额度不足等错误先遵循 Pi 的重试设置；Researcher 重试耗尽后才进入上述失败流程。失败的 Researcher 不再接受新消息，接口会提示先处理原因并执行 `resume`；TUI 保留被拒绝的输入为草稿。健康 Researcher 在普通暂停期间仍可对话。暂停和 Researcher 失败都不关闭 Dashboard，查看和恢复入口继续可用；`dashboard` 每次都显示完整 URL，由用户在浏览器中打开，不自动启动浏览器。
 
 `resume` 不清零累计 proposal 数或开始时间；暂停期间仍计入研究总时间。其状态判断如下：
 

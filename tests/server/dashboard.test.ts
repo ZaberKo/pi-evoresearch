@@ -10,6 +10,7 @@ import { httpFixture } from "../support/http-server.js";
 import { processIdentity } from "../../src/process/identity.js";
 import type { Connection } from "../../src/client.js";
 import { startServer } from "../../src/server/index.js";
+import { researchError } from "../../src/research-error.js";
 
 afterEach(closeDashboards);
 
@@ -62,6 +63,63 @@ async function fixture() {
       .dashboard,
   };
 }
+
+it.each([false, true])(
+  "keeps dashboard inspection and recovery available after Researcher quota failure (alreadyOpen=%s)",
+  async (alreadyOpen) => {
+    const f = await fixture();
+    const open = () =>
+      openDashboard(f.store.path, f.connection, {
+        webDirectory: f.web,
+        dashboardConfig: f.dashboardConfig,
+      });
+    const previous = alreadyOpen ? await open() : undefined;
+    f.store.mutate(f.service.researchId, "researcher_failed", (m) => {
+      f.service.lifecycle.researcherFailed(
+        m,
+        researchError(
+          "researcher",
+          "run",
+          "HTTP 429: API quota exhausted after retries",
+        ),
+      );
+    });
+    const dashboard = await open();
+    if (previous) expect(dashboard).toEqual(previous);
+    const headers = {
+      "X-Evoresearch-Token": dashboard.token,
+      "Content-Type": "application/json",
+    };
+    expect((await fetch(dashboard.address + "/agents")).status).toBe(200);
+    const snapshot = await (
+      await fetch(dashboard.address + "/api/snapshot", { headers })
+    ).json();
+    expect(snapshot.research).toMatchObject({
+      status: "paused",
+      pause_reason: "researcher_failed",
+      researcher_status: "failed",
+    });
+    const post = (command: string, args = {}) =>
+      fetch(dashboard.address + "/api/commands", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ command, request_id: command, ...args }),
+      });
+    const message = await post("message", { text: "Continue", mode: "steer" });
+    expect(message.status).toBe(400);
+    expect(await message.json()).toMatchObject({
+      code: "researcher_unavailable",
+      error: expect.stringContaining("/evoresearch resume"),
+    });
+    expect(f.store.messages(f.service.researchId)).toEqual([]);
+    expect((await post("resume")).status).toBe(200);
+    expect(f.service.research()).toMatchObject({
+      status: "paused",
+      researcher_status: "refresh_pending",
+    });
+    await closeDashboards();
+  },
+);
 
 it.each([false, true])(
   "uses attachment Dashboard settings without changing the research snapshot (readOnly=%s)",

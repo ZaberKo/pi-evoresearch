@@ -52,7 +52,7 @@ Each accepted proposal creates a Worker. It commits its implementation and assig
 
 ## Watch and guide research
 
-Interactive `start` attaches to the research and opens its TUI. Use `/evoresearch view` to reopen it or `/evoresearch dashboard` to open the browser interface.
+Interactive `start` attaches to the research and opens its TUI. Use `/evoresearch view` to reopen it or `/evoresearch dashboard` to print the dashboard URL, then open that link in your browser.
 
 - **TUI:** Agents shows role activity and conversations; Population shows the baseline and Workers; Settings shows configuration. Switch pages with ←/→ or 1–3. Enter opens the selection; Esc returns to ordinary Pi.
 - **Researcher chat:** Open the Researcher conversation, then press Enter or Ctrl+N to enable input. Send guidance while research runs. Worker and Reviewer conversations are read-only.

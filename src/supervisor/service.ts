@@ -520,6 +520,11 @@ export class ResearchService {
       "user_message",
       (m) => {
         this.requireNotStopped(m.research);
+        if (m.research.researcher_status === "failed")
+          fail(
+            "Researcher has failed. Fix the reported cause and run /evoresearch resume before sending another message.",
+            "researcher_unavailable",
+          );
         return {
           message_id: this.notify(m, text, "user", null, mode).message_id,
         };

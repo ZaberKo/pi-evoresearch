@@ -11,7 +11,13 @@ import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -43,6 +49,7 @@ it.each([
   "stop",
   "paused-stop",
   "model-error",
+  "quota-error",
   "model-error-with-cleanup-error",
   "slot-release-error",
 ])(
@@ -50,13 +57,23 @@ it.each([
   async (mode) => {
     const interrupted = mode === "stop" || mode === "paused-stop";
     const infrastructureFailed = mode === "slot-release-error";
+    const quotaFailure = mode === "quota-error";
     const modelError = infrastructureFailed
       ? "Terminal fixture model failure: HTTP 503"
-      : "Terminal fixture model failure";
+      : quotaFailure
+        ? "Terminal fixture model failure: HTTP 429 quota exhausted"
+        : "Terminal fixture model failure";
     const root = mkdtempSync(join(tmpdir(), "evo-final-session-"));
     roots.push(root);
     const agentDir = join(root, "agent");
     mkdirSync(agentDir);
+    if (quotaFailure)
+      writeFileSync(
+        join(agentDir, "settings.json"),
+        JSON.stringify({
+          retry: { enabled: true, maxRetries: 1, baseDelayMs: 1 },
+        }),
+      );
     const store = new Store(join(agentDir, "evoresearch", "state.sqlite"));
     const config = mergeConfig();
     config.effective.roles.researcher = {
@@ -109,16 +126,18 @@ it.each([
       models: [{ id: "test", contextWindow: 64000, maxTokens: 2048 }],
       tokensPerSecond: Infinity,
     });
-    fake.setResponses([
-      interrupted
-        ? fauxAssistantMessage(fauxToolCall("wait_for_stop", {}), {
-            stopReason: "toolUse",
-          })
-        : fauxAssistantMessage("Final failure evidence", {
-            stopReason: "error",
-            errorMessage: modelError,
-          }),
-    ]);
+    fake.setResponses(
+      Array.from({ length: quotaFailure ? 2 : 1 }, () =>
+        interrupted
+          ? fauxAssistantMessage(fauxToolCall("wait_for_stop", {}), {
+              stopReason: "toolUse",
+            })
+          : fauxAssistantMessage("Final failure evidence", {
+              stopReason: "error",
+              errorMessage: modelError,
+            }),
+      ),
+    );
     runtime.registerNativeProvider(fake.provider);
     let toolStarted!: () => void;
     const started = new Promise<void>((resolve) => {
@@ -226,6 +245,7 @@ it.each([
       } else if (infrastructureFailed) await outcome;
       else await expect(role).rejects.toThrow("Terminal fixture model failure");
       await outcome;
+      if (quotaFailure) expect(fake.state.callCount).toBe(2);
       expect(disposed).toHaveBeenCalledOnce();
       expect(saved.length).toBeGreaterThan(0);
       expect(saved.at(-1)?.leaf_id).toBe(handle!.manager.getLeafId());

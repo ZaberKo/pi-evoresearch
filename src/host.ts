@@ -87,7 +87,7 @@ const HELP = [
   "/evoresearch attach [research_id] · connect to a running or saved research",
   "/evoresearch detach · disconnect this Pi; leave background research running",
   "/evoresearch view · agent tree, population and settings",
-  "/evoresearch dashboard · open the local browser",
+  "/evoresearch dashboard · start or reuse the dashboard and print its URL",
   "/evoresearch pause · stop new proposals; accepted/queued Workers continue",
   "/evoresearch resume · allow new proposals; read attached research.md for limit changes",
   "/evoresearch stop · cancel roles and managed processes; save records, keep Pi open",
@@ -449,16 +449,6 @@ export default function evoresearch(pi: ExtensionAPI) {
               dashboardConfig: selection.dashboardConfig!,
             }),
           );
-          const opener =
-            process.platform === "darwin"
-              ? "open"
-              : process.platform === "win32"
-                ? null
-                : "xdg-open";
-          if (opener) {
-            const result = await pi.exec(opener, [url]);
-            if (result.code === 0) return;
-          }
           ctx.ui.notify(url, "info");
           return;
         }

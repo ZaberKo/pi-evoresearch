@@ -60,7 +60,7 @@ pnpm pi-sync
 
 入口 `extensions/evoresearch.ts` 导入编译后的 `dist/host.js`。`/reload` 不会编译，也不能替换已在运行的 Supervisor 或保证清除 ESM 缓存；它不是 runtime 热升级。不要在重要实验运行中替换运行时代码。
 
-仅改网页时，运行 `pnpm build:web`，刷新已由 `/evoresearch dashboard` 打开的浏览器即可；不用重新安装或启动 Vite。开发网页的自动更新则用下节命令。
+仅改网页时，运行 `pnpm build:web`，刷新已打开的 Dashboard 页面即可；不用重新安装或启动 Vite。开发网页的自动更新则用下节命令。
 
 连续编译 TypeScript 可用 `pnpm exec tsc -p tsconfig.build.json --watch`；它不清理已删除源码的旧产物，也不复制 Markdown 角色 prompt 和 Agent 定义，删文件或改这些资源后仍需 `pnpm build:runtime`。完整构建按当前源码核对 `dist/` 中的运行时文件，保留独立的 `dist/web/`；打包检查再次核对，不维护旧模块名列表。单入口排错可用 `pi -e /absolute/path/to/pi-evoresearch/extensions/evoresearch.ts`，但完整 skill 资源发现应以包安装验证。
 

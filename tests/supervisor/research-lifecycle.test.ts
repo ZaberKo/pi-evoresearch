@@ -79,6 +79,54 @@ it.each([false, true])(
   },
 );
 
+it.each(["queue", "steer"] as const)(
+  "rejects %s input to a failed Researcher without queueing an unconsumable message",
+  async (mode) => {
+    const f = await fixture();
+    f.supervisor.service.message("Already accepted", "queue", "before-failure");
+    failResearcher(f, "HTTP 429: API quota exhausted after retries");
+    const research = f.supervisor.service.research();
+    const messages = f.store.messages(f.s.research_id);
+    expect(() =>
+      f.supervisor.service.message("Continue", mode, "failed-input"),
+    ).toThrow(/Researcher.*failed.*\/evoresearch resume/);
+    expect(f.supervisor.service.research()).toEqual(research);
+    expect(f.store.messages(f.s.research_id)).toEqual(messages);
+
+    f.supervisor.service.resume("recover-input");
+    registerRecoveredResearcher(f, "recover-input");
+    f.supervisor.service.message("Continue", mode, "recovered-input");
+    expect(f.store.messages(f.s.research_id)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ text: "Continue", mode }),
+      ]),
+    );
+  },
+);
+
+it("accepts input to a healthy paused Researcher without resuming Worker admission", async () => {
+  const f = await fixture();
+  f.supervisor.service.pause("user", "pause-input");
+  f.supervisor.service.message(
+    "Summarize current results",
+    "queue",
+    "paused-input",
+  );
+  expect(f.supervisor.service.research()).toMatchObject({
+    status: "paused",
+    pause_reason: "user",
+    researcher_status: "idle",
+  });
+  expect(f.store.messages(f.s.research_id)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        kind: "user",
+        text: "Summarize current results",
+      }),
+    ]),
+  );
+});
+
 it.each([false, true])(
   "repeated user pauses produce no duplicate event or inbox message (active Worker: %s)",
   async (activeWorker) => {

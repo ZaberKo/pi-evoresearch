@@ -103,6 +103,62 @@ afterEach(() => {
   }
   vi.unstubAllEnvs();
 });
+
+it.each([true, false])(
+  "prints the URL on first open, repeated open and reattach without launching a browser (hasUI=%s)",
+  async (hasUI) => {
+    vi.mocked(client.attachResearch).mockResolvedValue({
+      ...connection,
+      research: {
+        ...connection.research,
+        status: "paused",
+        pause_reason: "researcher_failed",
+        researcher_status: "failed",
+      },
+    } as client.Connection);
+    let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+    const exec = vi.fn();
+    host({
+      registerTool() {},
+      on: vi.fn(),
+      exec,
+      registerCommand: (_name: string, command: typeof registered) => {
+        registered = command;
+      },
+    } as unknown as ExtensionAPI);
+    const ctx = {
+      cwd: "/project",
+      hasUI,
+      ui: { notify: vi.fn() },
+    } as unknown as ExtensionCommandContext;
+    await registered.handler("attach research", ctx);
+    for (let count = 0; count < 2; count++) {
+      vi.mocked(ctx.ui.notify).mockClear();
+      await registered.handler("dashboard", ctx);
+      expect(ctx.ui.notify).toHaveBeenCalledWith(
+        client.dashboardUrl(dashboardConnection),
+        "info",
+      );
+    }
+    await registered.handler("detach", ctx);
+    expect(closeDashboards).toHaveBeenCalled();
+    const next = { ...dashboardConnection, token: "new-dashboard-token" };
+    vi.mocked(openDashboard).mockResolvedValue(next);
+    await registered.handler("attach research", ctx);
+    vi.mocked(ctx.ui.notify).mockClear();
+    await registered.handler("dashboard", ctx);
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      client.dashboardUrl(next),
+      "info",
+    );
+    expect(ctx.ui.notify).not.toHaveBeenCalledWith(
+      client.dashboardUrl(dashboardConnection),
+      "info",
+    );
+    expect(exec).not.toHaveBeenCalled();
+  },
+);
+
 describe("Pi extension command restrictions", () => {
   it("does not expose compact as a host command", async () => {
     vi.mocked(client.loadResearch).mockResolvedValue(connection);
