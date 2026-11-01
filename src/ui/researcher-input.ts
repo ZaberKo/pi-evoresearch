@@ -14,6 +14,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { command, type Connection } from "../client.js";
 import type { Hint } from "./chrome.js";
+import type { PanelPreferences } from "./preferences.js";
 
 type Commands = ConstructorParameters<typeof CombinedAutocompleteProvider>[0];
 
@@ -35,6 +36,7 @@ export class ResearcherInput implements Focusable {
       tui: TUI;
       theme: Theme;
       keybindings: KeybindingsManager;
+      preferences?: PanelPreferences;
       connection: Connection;
       isOpen: () => boolean;
       readOnly: () => boolean;
@@ -58,6 +60,7 @@ export class ResearcherInput implements Focusable {
         selectList: getSelectListTheme(),
       },
       deps.keybindings,
+      deps.preferences?.editor,
     );
     this.editor.focused = false;
     this.editor.onEscape = deps.escape;

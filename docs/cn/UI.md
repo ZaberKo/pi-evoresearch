@@ -104,6 +104,8 @@ Agent 查询工具另有目的：列表只返回 ID、description 和 result；�
 
 ## TUI 与 Pi 的关系
 
+宿主管理命令使用 Pi 原生通知和选择窗口。`dashboard` 每次都显示完整 HTTPS 链接，重复执行复用当前服务；不自动打开浏览器。`check` 将已有研究信息、收尾警告和检查结果合为一条通知，避免 Pi 合并连续普通提示时覆盖前面的信息。`pause` 成功后提示已暂停新模型请求；`resume` 成功后提示恢复请求已接受，Agent 的后续状态可在 `view` 查看。命令报错使用原生错误提示，不显示成功通知。
+
 交互式 `/evoresearch start` 根据 Pi 当前工作目录确定 Git 仓库，再读取其根目录的 `research.md`，成功后选定这项 Research，并直接打开 Agents 页面。面板通过 Pi 的 `ctx.ui.custom` 全终端覆盖层打开，各页占满终端，复用 Pi 的 CustomEditor、消息与工具输出组件、ScrollView 和 VStack，没有嵌套一套 InteractiveMode。ScrollView 负责滚动边界和跟随状态；VStack 负责固定区域的拼装与补齐。普通模式的 custom overlay 只接收宽度，因此保留一层显式高度适配，让两种宿主模式使用相同逻辑。窗口缩小时优先保留输入、状态栏及至少一行正文。Esc 依次关闭补全、退出输入或筛选、退出会话，最后从顶层页面返回宿主 Pi；研究继续运行。之后用 `/evoresearch view` 或 `/evoresearch` 再次进入。
 
 Researcher 会话默认浏览，输入框置灰；按 Enter、Ctrl+N（fullscreen 下也可点击输入框）启用编辑。输入统一经 Supervisor 投递到 Researcher 进程，由原生 `AgentSession.prompt()` 处理，保留 input hook、skill/模板展开、无需交互 UI 的已加载插件命令及 queue/steer；命令补全信息从角色进程读取。编辑状态下 Enter 在忙时使用 steer，空闲时正常开始对话；follow-up 快捷键在忙时排队。面板实现多角色页面、Population 列表和导航；`/evoresearch pause`、`resume`、`stop` 等管理命令在宿主 Pi 输入框执行，未适配的 Pi 内置命令同样回宿主执行。
@@ -112,7 +114,7 @@ Researcher 会话默认浏览，输入框置灰；按 Enter、Ctrl+N（fullscree
 
 Dashboard 的研究控制在运行时显示 Pause，暂停后显示 Resume；错误恢复仍使用同一入口。研究 paused 时可 Resume，包括 Researcher 正在 starting 的情况；恢复开始后显示 Pause，可再次暂停后续模型请求。历史和只读条件下控制仍禁用。`api_error` 显示错误原因和等待恢复提示，但它仍是当前角色，不归入已结束 Agent；Reviewer 会话继续连接，等待实验的标签不能盖住 API 错误。实验是否仍在执行由 Evaluation 记录决定。
 
-输入时使用前台 Pi 的编辑按键；只读页和浏览状态由面板导航。关闭面板恢复宿主，不改写全局快捷键。后台插件的快捷键、临时 UI 叠层、widget、header/footer/editor 不跨进程转发。角色本身始终以无交互 UI 模式运行，不因用户打开会话而切换执行方式。
+输入时使用前台 Pi 的编辑按键；只读页和浏览状态由面板导航。面板显式使用 Pi 传入的按键表，让原生组件的提示与实际按键一致，关闭后恢复原按键表，不修改用户配置。`app.tools.expand` 默认 `Ctrl+O`，统一展开或折叠工具输出、压缩摘要、分支摘要和 skill 内容，底栏显示 expand／collapse；`app.thinking.toggle` 默认 `Ctrl+T`，切换思考块。对话正文目前通过键盘展开，鼠标只处理滚动。后台插件的快捷键、临时 UI 叠层、widget、header/footer/editor 不跨进程转发。角色本身始终以无交互 UI 模式运行，不因用户打开会话而切换执行方式。
 
 角色页使用固定两行状态栏：第一行显示角色、INPUT/BROWSE/READ ONLY 和跟随状态；第二行依次显示模型、`think:<等级>`、上下文占用、当前回复的 TPS，运行状态放在最后。宽窗口带上下文用量条，70% 起用 warning、90% 起用 error 色；窄窗口优先保留模型、thinking 和上下文，省略用量条、TPS 和排队消息数。使用 Pi 当前主题的前景和底色，不要求 Nerd Font。
 
@@ -140,6 +142,8 @@ TUI 与 Dashboard 对话状态栏采用相同数据口径：
 Supervisor 在后台独立运行，正式角色分别运行在独立进程。`start` 成功后自动 attach；新的 Pi 用 `/evoresearch attach [research_id]` 连接。未 attach 时 `view` 和 `dashboard` 会报错，不隐式选择。`detach` 清除当前 Pi 的连接，不停止后台研究；对已停止研究还会关闭本 Pi 创建的对应只读查看服务。关闭面板或退出前台 Pi 不释放研究，`/evoresearch stop` 才停止角色、托管进程并收尾留档；同一 Git 项目不允许同时运行另一项 Research。
 
 会话页保留固定顶部、中央滚动区域和底部输入框/状态栏，复用 Pi 的消息、Markdown、工具、编辑器和滚动组件。它读取保存的原生历史并订阅后台运行信息，不对同一文件另开一个 `pi --resume` 执行者。插件生成的消息、工具参数和结果照常可读；插件的 JavaScript `renderCall`、`renderResult`、message renderer 不序列化到前台，使用 Pi 标准组件回退显示。前台不会仅为查看记录而重新初始化角色插件。
+
+每次打开面板时，通过 Pi 的公开接口读取宿主当前已生效的显示设置：思考隐藏、输出边距、代码块缩进、图片开关及宽度、编辑器边距和补全列表高度。默认值与规范化复用 Pi 的设置管理器；只在内存中读取，不修改设置文件或后台角色配置。面板内切换会话或 Full History / Context 时保留当前思考显示选择。已保存的 shell 输出若被截断，仍显示完整输出文件的位置。
 
 TUI 实时会话通过 `/api/session-live` 读取角色内存快照及后续事件。事件携带角色实例标识与递增序号；断线、实例变化或事件缺口时重新读取快照，避免把不同会话的流式输出拼接起来。Supervisor 只保留有上限的临时事件缓冲；持久历史仍是原生 JSONL，这不是会话文件的解析缓存，也不用于恢复执行。
 

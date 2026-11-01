@@ -1,10 +1,12 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
+import {
+  initTheme,
+  type Theme,
+  type ExtensionAPI,
+} from "@earendil-works/pi-coding-agent";
 import {
   TuiAltScreen,
   TuiMainScreen,
-  getKeybindings,
-  setKeybindings,
   type Terminal,
 } from "@earendil-works/pi-tui";
 import { onTestFinished, vi } from "vitest";
@@ -21,6 +23,7 @@ import type {
 } from "../../src/protocol/index.js";
 import { researchTask } from "../../src/task/index.js";
 import { ResearchPanel } from "../../src/ui/panel.js";
+import { panelPreferences } from "../../src/ui/preferences.js";
 import { baselineFixture } from "./baseline.js";
 
 /** Real Pi screens/editors with only the remote API mocked by each test suite. */
@@ -31,6 +34,7 @@ export function panelFixture(
     fullscreen?: boolean;
     readOnly?: boolean;
     activateInput?: boolean;
+    settings?: ReturnType<ExtensionAPI["getSettings"]>;
   } = {},
 ) {
   const {
@@ -39,18 +43,12 @@ export function panelFixture(
     readOnly = false,
     activateInput = true,
   } = options;
-  const originalKeys = getKeybindings();
   let panel: ResearchPanel | undefined;
   onTestFinished(() => {
-    try {
-      panel?.dispose();
-    } finally {
-      setKeybindings(originalKeys);
-    }
+    panel?.dispose();
   });
   initTheme("dark", false);
   const keys = new KeybindingsManager(bindings);
-  setKeybindings(keys);
   let terminalInput: ((input: string) => void) | undefined;
   const Screen = fullscreen ? TuiAltScreen : TuiMainScreen;
   const tui = new Screen({
@@ -159,6 +157,7 @@ export function panelFixture(
     vi.fn(),
     keys,
     options.dashboardConfig ?? mergeConfig().effective.dashboard,
+    panelPreferences(options.settings),
   );
   tui.setFocus(panel);
   panel.handleInput("\r"); // Open the Researcher from the Agents tree.

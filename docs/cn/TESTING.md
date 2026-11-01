@@ -93,7 +93,9 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 启动回归验证新研究在 Supervisor 取得所有权前保持 stopped，接管时原子发布 running/starting；确认启动失败后仍保存错误，重复收尾不会覆盖新实例。浏览器状态隔离回归验证向后拖动时较新事件的旧响应不能覆盖画面，以及待投递的人工输入与已保存用户消息一样按纯文本展示。
 
-网页 API 与 TUI 分别验证角色输入、停止后的只读状态、历史记录边界、分页、用量和错误提示。回归还覆盖同批工具的状态限制、虚拟模型摘要与子会话路由、TUI 旧分页失效、未归档日志的历史隔离，以及代理断连后的自动恢复。浏览器回归覆盖历史错误恢复、回退到尚无结果时的详情页签，以及命令已接受但刷新失败时清空草稿。TUI 还覆盖短窗口、草稿、按键优先级、异步提交与刷新、嵌套弹窗、regular 模式不开启鼠标报告，以及 fullscreen 的点击与滚轮分发。PTY 测试使用 TypeScript 和 `node-pty` 启动项目依赖中的 Pi CLI；可通过 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI，不要求全局安装 Pi。安装时编译 `node-pty` 仍可能需要 Python 和 C/C++ 工具，测试脚本自身不调用 Python。
+网页 API 与 TUI 分别验证角色输入、停止后的只读状态、历史记录边界、分页、用量和错误提示。回归还覆盖同批工具的状态限制、虚拟模型摘要与子会话路由、TUI 旧分页失效、未归档日志的历史隔离，以及代理断连后的自动恢复。浏览器回归覆盖历史错误恢复、回退到尚无结果时的详情页签，以及命令已接受但刷新失败时清空草稿。TUI 还覆盖短窗口、草稿、按键优先级、异步提交与刷新、嵌套弹窗、regular 模式不开启鼠标报告，以及 fullscreen 的点击与滚轮分发。快捷键回归验证原生摘要提示与实际展开动作共用按键表，包括自定义键和退出后的恢复。显示设置回归验证思考隐藏、输出边距、代码块缩进、工具渲染参数和编辑器配置，并检查保存的 shell 截断提示。PTY 测试使用 TypeScript 和 `node-pty`，默认启动依赖包 `bin.pi` 声明的实际命令入口；可通过 `EVORESEARCH_TEST_PI_CLI` 指定另一 CLI，不要求全局安装 Pi。安装时编译 `node-pty` 仍可能需要 Python 和 C/C++ 工具，测试脚本自身不调用 Python。
+
+真实 Pi PTY 回归还检查宿主命令的 help、check、pause、resume、stop、detach、start/attach 选择窗口与错误提示，以及 Dashboard 首次打开、重复打开和重新 attach 后的完整链接及 HTTPS 页面访问。tmux 下另读取当前画面，确认 check 的已有研究与检查通过信息同时可见，而不只检查终端曾经输出过哪些字节。
 
 [conversation-lifecycle](../../tests/ui/conversation-lifecycle.test.ts) 验证 TUI 的快照或实时会话请求失败时清空 TPS 和压缩状态，同时保留对话、模型及上下文；重连从新快照开始。已结束 Worker 和审查不轮询实时会话；新审查出现时 Latest Reviewer 自动连接且不沿用上一轮正文，固定历史选择保持原轮次。
 

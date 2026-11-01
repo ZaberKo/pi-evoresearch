@@ -4,7 +4,13 @@ import { expect, it } from "vitest";
 import { VERSION } from "@earendil-works/pi-coding-agent";
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  rmSync,
+  readFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Store } from "../../src/store/index.js";
@@ -13,8 +19,11 @@ import { sleep } from "../../src/util.js";
 import { processIdentity } from "../../src/process/identity.js";
 import { subagentsPackagePath } from "../support/research-session.js";
 
+const piPackage = resolve("node_modules/@earendil-works/pi-coding-agent");
+const piBin = JSON.parse(readFileSync(join(piPackage, "package.json"), "utf8"))
+  .bin.pi as string;
 const cliPaths = [
-  resolve("node_modules/@earendil-works/pi-coding-agent/dist/cli.js"),
+  resolve(piPackage, piBin),
   ...(process.env.EVORESEARCH_TEST_PI_CLI
     ? [process.env.EVORESEARCH_TEST_PI_CLI]
     : []),
@@ -137,6 +146,13 @@ it.each(
       const result = JSON.parse(stdout);
       expect(result.population).toBe(true);
       expect(result.researcher).toBe(true);
+      expect(result.commands).toEqual({
+        help_check_errors: true,
+        pause_resume: true,
+        dashboard: true,
+        start_picker: true,
+        picker_reattach: true,
+      });
       if (host === "tmux") {
         expect(result.tmux).toMatchObject({
           resized: true,
@@ -154,6 +170,7 @@ it.each(
           (e: { hasUI: boolean; cwd: string }) => e.hasUI && e.cwd === project,
         ),
       ).toBe(true);
+      expect(store.researches()).toHaveLength(1);
       const research = store.researches()[0]!;
       expect(research.supervisor_pid).toBeNull();
       expect(

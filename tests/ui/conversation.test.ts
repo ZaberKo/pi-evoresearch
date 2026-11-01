@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -30,6 +31,7 @@ import {
   ConversationView,
   type NativeEntry,
 } from "../../src/ui/conversation.js";
+import { panelPreferences } from "../../src/ui/preferences.js";
 
 function tui() {
   return new TuiMainScreen({
@@ -61,6 +63,111 @@ function event(view: ConversationView, value: unknown) {
 }
 
 describe("native incremental research conversation", () => {
+  it.each([
+    { truncated: true, output: "Saved tail", warnings: 1 },
+    { truncated: false, output: "Complete output", warnings: 0 },
+    {
+      truncated: true,
+      output: "\x1b[31m".repeat(11000) + "Short saved tail",
+      warnings: 1,
+    },
+    {
+      truncated: true,
+      output: Array.from({ length: 2100 }, () => "A line").join("\n"),
+      warnings: 1,
+    },
+  ])(
+    "preserves saved shell truncation warnings ($warnings)",
+    ({ truncated, output, warnings }) => {
+      initTheme("dark", false);
+      const view = new ConversationView(tui(), "/tmp");
+      try {
+        view.reset([
+          {
+            message: {
+              role: "bashExecution",
+              command: "echo test",
+              output,
+              exitCode: 0,
+              cancelled: false,
+              truncated,
+              fullOutputPath: "/tmp/full-output.log",
+            },
+          },
+        ]);
+        const lines = stripVTControlCharacters(render(view));
+        expect(
+          lines.match(/Output truncated\. Full output:/g) ?? [],
+        ).toHaveLength(warnings);
+        if (warnings) expect(lines).toContain("/tmp/full-output.log");
+      } finally {
+        view.dispose();
+      }
+    },
+  );
+
+  it("applies viewing preferences to native messages and tool render contexts", () => {
+    initTheme("dark", false);
+    const renderCall = vi.fn(() => new Text("CALL", 0, 0));
+    const renderResult = vi.fn(() => new Text("RESULT", 0, 0));
+    const view = new ConversationView(
+      tui(),
+      "/tmp",
+      {
+        tool: () => ({ renderCall, renderResult }) as unknown as ToolDefinition,
+      },
+      false,
+      panelPreferences({
+        hideThinkingBlock: true,
+        outputPad: 0,
+        markdown: { codeBlockIndent: ">>> " },
+        terminal: { showImages: false, imageWidthCells: 32 },
+      }),
+    );
+    try {
+      view.append({ role: "user", content: "HELLO" });
+      view.append({
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "PRIVATE THOUGHT" },
+          { type: "text", text: "```text\nCODE BODY\n```" },
+          { type: "toolCall", id: "call", name: "test", arguments: {} },
+        ],
+        stopReason: "toolUse",
+      });
+      event(view, {
+        type: "tool_execution_end",
+        toolCallId: "call",
+        isError: false,
+        durationMs: 321,
+        result: { content: [] },
+      });
+      const lines = stripVTControlCharacters(render(view)).split("\n");
+      expect(lines.find((line) => line.includes("HELLO"))).toMatch(/^HELLO/);
+      expect(lines.join("\n")).not.toContain("PRIVATE THOUGHT");
+      expect(lines.join("\n")).toContain(">>> CODE BODY");
+      expect(renderCall).toHaveBeenLastCalledWith(
+        {},
+        expect.anything(),
+        expect.objectContaining({ outputPad: 0, showImages: false }),
+      );
+      expect(renderResult).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({
+          outputPad: 0,
+          showImages: false,
+          durationMs: 321,
+        }),
+      );
+      view.setHideThinking(false);
+      expect(render(view)).toContain("PRIVATE THOUGHT");
+    } finally {
+      view.dispose();
+    }
+  });
+
   it.each(["keep", "update", "remove"])(
     "updates the existing tool block with Pi's final message_end replacement (nested calls: %s)",
     async (nestedMode) => {

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { get } from "node:https";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { spawn } from "node-pty";
@@ -12,6 +13,7 @@ const [node, cli, extension, project, trace, mode, host] =
 assert(node && cli && extension && project && trace && mode && host);
 const tmuxSocket = `evo-ui-${randomUUID().replaceAll("-", "").slice(0, 16)}`;
 const tmuxResult: Record<string, boolean> = {};
+const commandResult: Record<string, boolean> = {};
 let executable = node;
 let args = [cli, "--offline", "--tui-mode", mode, "-e", extension];
 const env = { ...process.env };
@@ -109,6 +111,30 @@ async function wait(predicate: () => boolean): Promise<void> {
     await sleep(50, undefined, { signal: abort.signal });
   }
 }
+async function commandOutput(args: string, expected: RegExp): Promise<string> {
+  const mark = output.length;
+  send(`/evoresearch ${args}\r`);
+  await wait(() => expected.test(screenOutput(mark)));
+  return screenOutput(mark);
+}
+const dashboardPattern = /https:\/\/127\.0\.0\.1:\d+\/#token=[a-z0-9]+/;
+async function dashboardPage(url: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    // The fixture uses the framework's local self-signed certificate.
+    get(new URL(url).origin, { rejectUnauthorized: false }, (response) => {
+      response.resume();
+      response.on("error", reject);
+      response.on("end", () => {
+        try {
+          assert.equal(response.statusCode, 200);
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
+      });
+    }).on("error", reject);
+  });
+}
 // Keep receiving output while Pi disambiguates consecutive Escape keys.
 const settleEscape = () => sleep(200, undefined, { signal: abort.signal });
 function signalChild(signal: NodeJS.Signals): void {
@@ -126,6 +152,11 @@ try {
   await wait(() => screenOutput().includes("USER-PLUGIN-WIDGET"));
   send("/outside\r");
   await wait(() => events().length === 1);
+  await commandOutput("dashboard", /No research attached/);
+  await commandOutput("invalid", /Unknown command\./);
+  await commandOutput("help", /\/evoresearch check · validate/);
+  await commandOutput("check", /Task checks passed/);
+  commandResult.help_check_errors = true;
   const originalMouse = host === "tmux" ? mouseFlags() : undefined;
   send("/evoresearch start\r");
   await wait(() => screenOutput().includes("[1 Agents]"));
@@ -217,6 +248,21 @@ try {
     assert.equal(mouseFlags(), originalMouse);
     tmuxResult.mouse_restored = true;
   }
+  await commandOutput("pause", /Research paused\./);
+  await commandOutput("resume", /Resume accepted\./);
+  commandResult.pause_resume = true;
+  const firstDashboard = (
+    await commandOutput("dashboard", dashboardPattern)
+  ).match(dashboardPattern)![0];
+  await dashboardPage(firstDashboard);
+  // Change the native status row before opening again: Pi need not redraw an
+  // identical notification, so absence of new terminal bytes proves nothing.
+  await commandOutput("help", /\/evoresearch check · validate/);
+  const repeatedDashboard = (
+    await commandOutput("dashboard", dashboardPattern)
+  ).match(dashboardPattern)![0];
+  assert.equal(repeatedDashboard, firstDashboard);
+  commandResult.dashboard = true;
   send("/evoresearch stop\r");
   await wait(() => screenOutput().includes("Research stopped;"));
   mark = output.length;
@@ -236,12 +282,37 @@ try {
   await settleEscape();
   send("/outside\r");
   await wait(() => events().length === 3);
+  await commandOutput("check", /Task checks passed/);
+  // In tmux inspect the current screen as well as emitted bytes. Both lines
+  // must coexist after native notification coalescing has finished.
+  if (host === "tmux") {
+    const screen = tmux("capture-pane", "-p");
+    assert(screen.includes("Existing research:"));
+    assert(screen.includes("Task checks passed"));
+  }
+  await commandOutput("start", /Stopped research exists for this task\./);
+  send("\x1b"); // Keep the stopped research selected; cancel the native picker.
+  await settleEscape();
+  commandResult.start_picker = true;
+  await commandOutput("detach", /Detached from research:/);
+  await commandOutput("dashboard", /No research attached/);
+  await commandOutput("attach", /Attach to research from this Git project/);
+  send("\r");
+  await wait(() => screenOutput().includes("· saved research, read only"));
+  const savedDashboard = (
+    await commandOutput("dashboard", dashboardPattern)
+  ).match(dashboardPattern)![0];
+  assert.notEqual(savedDashboard, firstDashboard);
+  await dashboardPage(savedDashboard);
+  await commandOutput("detach", /Detached from research:/);
+  commandResult.picker_reattach = true;
   process.stdout.write(
     JSON.stringify({
       events: events(),
       population: true,
       researcher: true,
       tmux: tmuxResult,
+      commands: commandResult,
     }) + "\n",
   );
 } catch (error) {

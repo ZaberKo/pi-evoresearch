@@ -28,6 +28,7 @@ import {
 } from "./remote-session.js";
 import { sessionStatusLines } from "./session-status.js";
 import { PanelViewport } from "./viewport.js";
+import type { PanelPreferences } from "./preferences.js";
 
 export type AgentRole = "researcher" | "worker" | "reviewer";
 type Commands = ConstructorParameters<typeof CombinedAutocompleteProvider>[0];
@@ -72,6 +73,7 @@ export class ConversationPane {
       tui: TUI;
       theme: Theme;
       connection: Connection;
+      preferences?: PanelPreferences;
       readOnly: () => boolean;
       refresh: () => void;
       refreshing: () => boolean;
@@ -81,6 +83,7 @@ export class ConversationPane {
       onCommands: (commands: Commands, cwd: string) => void;
     },
   ) {
+    this.hideThinking = deps.preferences?.hideThinking ?? false;
     this.transcript = new PanelViewport(
       {
         render: (width) => this.content(width),
@@ -302,6 +305,7 @@ export class ConversationPane {
       cwd,
       {},
       this.contextView,
+      this.deps.preferences,
     );
     this.conversation.reset(this.recordedEntries);
     restore?.(this.conversation);
@@ -485,7 +489,7 @@ export class ConversationPane {
       ["Ctrl+End", "latest"],
       ["c", this.contextView ? "history" : "context"],
       ...(this.nextBefore ? [["p", "older"] as const] : []),
-      [keys.tools, "tools"],
+      [keys.tools, this.expanded ? "collapse" : "expand"],
       [keys.thinking, "thinking"],
     ];
   }

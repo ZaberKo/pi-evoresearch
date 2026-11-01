@@ -6,6 +6,7 @@ import type {
 import {
   Text,
   getKeybindings,
+  setKeybindings,
   matchesKey,
   truncateToWidth,
   type Component,
@@ -33,6 +34,7 @@ import { ConversationPane, type AgentRole } from "./conversation-pane.js";
 import { AgentsPage, SettingsPage } from "./pages.js";
 import { PopulationPage } from "./population-page.js";
 import { ResearcherInput } from "./researcher-input.js";
+import { panelPreferences, type PanelPreferences } from "./preferences.js";
 import { statusLabel } from "./style.js";
 import { panelRegions, panelStack } from "./viewport.js";
 
@@ -60,6 +62,7 @@ export class ResearchPanel implements Component, Focusable {
   private readonly population: PopulationPage;
   private readonly settings: SettingsPage;
   private readonly timer: ReturnType<typeof setInterval>;
+  private readonly previousKeybindings = getKeybindings();
 
   constructor(
     private readonly tui: TUI,
@@ -68,7 +71,11 @@ export class ResearchPanel implements Component, Focusable {
     private readonly done: () => void,
     private readonly keybindings: KeybindingsManager = getKeybindings() as KeybindingsManager,
     dashboardConfig?: DashboardConfig,
+    preferences: PanelPreferences = panelPreferences(),
   ) {
+    // Native message components read this public global for their key hints.
+    // Use the same manager that handles input in this panel.
+    setKeybindings(keybindings);
     const repaint = () => this.repaint();
     const data = () => this.data;
     const open = (role: AgentRole, workerId?: string) =>
@@ -77,6 +84,7 @@ export class ResearchPanel implements Component, Focusable {
       tui,
       theme,
       connection,
+      preferences,
       readOnly: () => this.readOnly,
       refresh: () => void this.refresh(),
       refreshing: () => this.loading,
@@ -90,6 +98,7 @@ export class ResearchPanel implements Component, Focusable {
       tui,
       theme,
       keybindings,
+      preferences,
       connection,
       isOpen: () => this.pane.role === "researcher",
       readOnly: () => this.readOnly,
@@ -506,7 +515,11 @@ export class ResearchPanel implements Component, Focusable {
     this.stopped = true;
     this.focused = false;
     clearInterval(this.timer);
-    this.pane.dispose();
-    this.input.dispose();
+    try {
+      this.pane.dispose();
+      this.input.dispose();
+    } finally {
+      setKeybindings(this.previousKeybindings);
+    }
   }
 }

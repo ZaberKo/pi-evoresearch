@@ -10,6 +10,7 @@ import {
   getMarkdownTheme,
   parseSkillBlock,
   sessionEntryToContextMessages,
+  truncateTail,
   type AgentSessionEvent,
   type ToolDefinition,
   type SessionEntry,
@@ -20,6 +21,7 @@ import { Text, type Component, type TUI } from "@earendil-works/pi-tui";
 import { isDeepStrictEqual } from "node:util";
 import type { AssistantMessage, NestedToolCalls } from "@earendil-works/pi-ai";
 import { NestedCallsView } from "./nested-calls.js";
+import { panelPreferences, type PanelPreferences } from "./preferences.js";
 
 export type NativeEntry = {
   id?: string;
@@ -90,7 +92,17 @@ export class ConversationView {
     private cwd: string,
     private sources: ConversationSources = {},
     private showHidden = false,
-  ) {}
+    private preferences: PanelPreferences = panelPreferences(),
+  ) {
+    this.hideThinking = preferences.hideThinking;
+  }
+
+  private markdownTheme() {
+    return {
+      ...getMarkdownTheme(),
+      codeBlockIndent: this.preferences.codeBlockIndent,
+    };
+  }
 
   reset(entries: NativeEntry[]) {
     this.dispose();
@@ -129,7 +141,7 @@ export class ConversationView {
         name,
         id,
         args,
-        {},
+        this.preferences.tools,
         definition ?? {},
         this.tui,
         this.cwd,
@@ -153,9 +165,9 @@ export class ConversationView {
       component = new AssistantMessageComponent(
         undefined,
         false,
-        getMarkdownTheme(),
+        this.markdownTheme(),
         undefined,
-        undefined,
+        this.preferences.outputPad,
         this.sources.markdown?.(),
       );
       this.add(component);
@@ -280,14 +292,18 @@ export class ConversationView {
         const skill = parseSkillBlock(text);
         if (skill) {
           this.add(
-            new SkillInvocationMessageComponent(skill, getMarkdownTheme()),
+            new SkillInvocationMessageComponent(
+              skill,
+              this.markdownTheme(),
+              this.preferences.outputPad,
+            ),
           );
           if (skill.userMessage)
             this.add(
               new UserMessageComponent(
                 skill.userMessage,
-                getMarkdownTheme(),
-                undefined,
+                this.markdownTheme(),
+                this.preferences.outputPad,
                 this.sources.markdown?.(),
               ),
             );
@@ -295,8 +311,8 @@ export class ConversationView {
           this.add(
             new UserMessageComponent(
               text,
-              getMarkdownTheme(),
-              undefined,
+              this.markdownTheme(),
+              this.preferences.outputPad,
               this.sources.markdown?.(),
             ),
           );
@@ -310,7 +326,8 @@ export class ConversationView {
                 typeof CustomMessageComponent
               >[0],
               this.sources.message?.(String(message.customType)),
-              getMarkdownTheme(),
+              this.markdownTheme(),
+              this.preferences.outputPad,
             ),
           );
         break;
@@ -320,7 +337,8 @@ export class ConversationView {
             message as unknown as ConstructorParameters<
               typeof CompactionSummaryMessageComponent
             >[0],
-            getMarkdownTheme(),
+            this.markdownTheme(),
+            this.preferences.outputPad,
           ),
         );
         break;
@@ -330,7 +348,8 @@ export class ConversationView {
             message as unknown as ConstructorParameters<
               typeof BranchSummaryMessageComponent
             >[0],
-            getMarkdownTheme(),
+            this.markdownTheme(),
+            this.preferences.outputPad,
           ),
         );
         break;
@@ -339,8 +358,10 @@ export class ConversationView {
           String(message.command ?? ""),
           this.tui,
           message.excludeFromContext === true,
+          this.preferences.outputPad,
         );
-        if (message.output) component.appendOutput(String(message.output));
+        const output = String(message.output ?? "");
+        if (output) component.appendOutput(output);
         component.setComplete(
           typeof message.exitCode === "number" ? message.exitCode : undefined,
           message.cancelled === true,
@@ -349,6 +370,20 @@ export class ConversationView {
             ? message.fullOutputPath
             : undefined,
         );
+        // JSONL keeps only a truncation flag. Add the saved warning when the
+        // native component did not truncate its normalized output itself.
+        if (
+          message.truncated === true &&
+          typeof message.fullOutputPath === "string" &&
+          !truncateTail(component.getOutput()).truncated
+        )
+          component.addChild(
+            new Text(
+              `Output truncated. Full output: ${message.fullOutputPath}`,
+              this.preferences.outputPad,
+              0,
+            ),
+          );
         this.add(component);
         break;
       }

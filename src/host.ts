@@ -29,6 +29,7 @@ import runtimeBridge, {
   hasRuntimeBinding,
 } from "./delegation/runtime-bridge.js";
 import { ResearchPanel } from "./ui/panel.js";
+import { panelPreferences } from "./ui/preferences.js";
 import {
   closeHistoryViewer,
   closeHistoryViewers,
@@ -220,6 +221,7 @@ export default function evoresearch(pi: ExtensionAPI) {
           },
           keys,
           selection.dashboardConfig,
+          panelPreferences(pi.getSettings()),
         )),
       {
         overlay: true,
@@ -263,6 +265,8 @@ export default function evoresearch(pi: ExtensionAPI) {
       try {
         const [name, ...rest] = parseArguments(args);
         const action = name ?? (connection ? "view" : "help");
+        if (!COMMANDS.includes(action))
+          throw new Error("Unknown command.\n" + HELP);
         if (action === "help") {
           ctx.ui.notify(HELP, "info");
           return;
@@ -270,25 +274,30 @@ export default function evoresearch(pi: ExtensionAPI) {
         if (action === "check" || action === "start") {
           requireNoArguments(action, rest);
           const checked = await checkTask(ctx.cwd);
-          for (const record of checked.project) {
-            ctx.ui.notify(
+          const existing = checked.project.map(
+            (record) =>
               "Existing research: " +
-                record.research.research_id +
-                " · " +
-                record.owner +
-                (record.unclean
-                  ? " · previous exit was incomplete; interruption records reconciled (actual exit time/cause unknown)."
-                  : ""),
-              record.unclean ? "warning" : "info",
-            );
-          }
+              record.research.research_id +
+              " · " +
+              record.owner +
+              (record.unclean
+                ? " · previous exit was incomplete; interruption records reconciled (actual exit time/cause unknown)."
+                : ""),
+          );
+          const checkLevel = checked.project.some((record) => record.unclean)
+            ? "warning"
+            : "info";
           if (action === "check") {
             ctx.ui.notify(
-              "Task checks passed (pi-subagents installed and enabled): " +
-                checked.path,
-              "info",
+              [
+                ...existing,
+                "Task checks passed (pi-subagents installed and enabled): " +
+                  checked.path,
+              ].join("\n"),
+              checkLevel,
             );
           } else {
+            if (existing.length) ctx.ui.notify(existing.join("\n"), checkLevel);
             const active = checked.project.find(
               (record) => record.owner !== "stopped",
             );
@@ -473,10 +482,19 @@ export default function evoresearch(pi: ExtensionAPI) {
               connection,
               sameLimits(task.limits, current.limits) ? undefined : path,
             );
-          } else await command(connection, action);
+            ctx.ui.notify(
+              "Resume accepted. Use /evoresearch view to inspect Agent status.",
+              "info",
+            );
+          } else {
+            await command(connection, action);
+            ctx.ui.notify(
+              "Research paused. Running requests, tools and experiments can finish.",
+              "info",
+            );
+          }
           return;
         }
-        throw new Error("Unknown command.\n" + HELP);
       } catch (error) {
         ctx.ui.notify(
           error instanceof Error ? error.message : String(error),

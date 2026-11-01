@@ -391,6 +391,71 @@ it("runs check maintenance only for check/start and reports interrupted research
   expect(client.loadResearch).not.toHaveBeenCalled();
 });
 
+it.each([false, true])(
+  "reports all check results in one native notification (unclean=%s)",
+  async (unclean) => {
+    vi.mocked(client.checkTask).mockResolvedValue({
+      path: "/tmp/research.md",
+      project: [
+        { research: fixture.research, owner: "stopped", unclean },
+        {
+          research: { ...fixture.research, research_id: "another" },
+          owner: "stopped",
+          unclean: false,
+        },
+      ],
+    } as Awaited<ReturnType<typeof client.checkTask>>);
+    let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+    host({
+      registerTool() {},
+      on: vi.fn(),
+      registerCommand: (_name: string, command: typeof registered) => {
+        registered = command;
+      },
+    } as unknown as ExtensionAPI);
+    const notify = vi.fn();
+    await registered.handler("check", {
+      cwd: "/tmp",
+      hasUI: true,
+      ui: { notify },
+    } as unknown as ExtensionCommandContext);
+    expect(notify).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(
+        /Existing research: research[\s\S]*Existing research: another[\s\S]*Task checks passed/,
+      ),
+      unclean ? "warning" : "info",
+    );
+  },
+);
+
+it("acknowledges pause only after the command succeeds", async () => {
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  host({
+    registerTool() {},
+    on: vi.fn(),
+    registerCommand: (_name: string, command: typeof registered) => {
+      registered = command;
+    },
+  } as unknown as ExtensionAPI);
+  const notify = vi.fn();
+  const ctx = {
+    cwd: "/tmp",
+    hasUI: true,
+    ui: { notify },
+  } as unknown as ExtensionCommandContext;
+  await registered.handler("attach research", ctx);
+  notify.mockClear();
+  await registered.handler("pause", ctx);
+  expect(notify).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("Research paused."),
+    "info",
+  );
+  vi.mocked(client.command).mockRejectedValueOnce(new Error("Pause failed"));
+  notify.mockClear();
+  await registered.handler("pause", ctx);
+  expect(notify).toHaveBeenCalledExactlyOnceWith("Pause failed", "error");
+});
+
 it("keeps the started research selected across reload, then selects its read-only history after stop", async () => {
   vi.mocked(client.startResearch).mockResolvedValue(connection);
   vi.mocked(client.snapshot).mockResolvedValue(fixture);
@@ -850,7 +915,18 @@ it("resumes an explicitly attached research using its task file when Pi is in an
     await registered.handler("attach research", ctx);
     await registered.handler("resume", ctx);
     expect(submit).toHaveBeenCalledWith(attached, undefined);
+    expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+      "Resume accepted. Use /evoresearch view to inspect Agent status.",
+      "info",
+    );
     expect(ctx.ui.notify).not.toHaveBeenCalledWith(expect.anything(), "error");
+    submit.mockRejectedValueOnce(new Error("Resume failed"));
+    vi.mocked(ctx.ui.notify).mockClear();
+    await registered.handler("resume", ctx);
+    expect(ctx.ui.notify).toHaveBeenCalledExactlyOnceWith(
+      "Resume failed",
+      "error",
+    );
   } finally {
     submit.mockRestore();
     rmSync(root, { recursive: true, force: true });

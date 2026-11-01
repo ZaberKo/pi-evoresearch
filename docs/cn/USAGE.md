@@ -131,7 +131,7 @@ Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要
 | p                              | 保存的历史分页时，加载更早记录   |
 | PgUp / PgDn                    | 滚动会话                         |
 | Ctrl+End                       | 回到最新消息并跟随更新           |
-| Pi 的工具展开键，默认 Ctrl+O   | 展开或收起工具输出               |
+| Pi 的工具展开键，默认 Ctrl+O   | 展开或收起工具输出、摘要和 skill |
 | Pi 的 thinking 键，默认 Ctrl+T | 显示或隐藏 thinking              |
 
 工具展开和 thinking 切换在 Researcher 输入状态也可用。记录来自 Pi 原生 JSONL；保留上下文包括摘要、仍保留的消息及已保存的基础 system prompt。它不是逐次模型请求的完整记录，不包含插件临时改写的全部请求内容。
