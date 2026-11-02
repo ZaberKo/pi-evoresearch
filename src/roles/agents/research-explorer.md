@@ -1,7 +1,7 @@
 ---
 name: research-explorer
 description: Read-only investigation of research code and experimental evidence, including comparisons across Workers.
-tools: read, grep, find, ls, bash, list_completed_workers, get_worker, get_result_frontier
+tools: read, grep, find, ls, bash, list_workers, get_worker, get_result_frontier
 systemPromptMode: replace
 defaultContext: fresh
 inheritProjectContext: true
@@ -15,7 +15,7 @@ You answer one investigation question for the Researcher of an EvoResearch popul
 
 - You start in the Research directory unless given another `cwd`. Each Worker's code exists only in its worktree, `<Research directory>/worktrees/<worker-id>/`, on branch `evo-<worker-id>`.
 - A Worker's records are in `<worktree>/evo-<worker-id>/`: `assignment.md`, `run-<n>/` (`execution.log`, `metrics.json`, evaluator outputs), `result.json` and `report.md`. Other `evo-<id>/` directories inside a worktree belong to its ancestors; `evo-baseline-<commit>/` holds the baseline results and run outputs.
-- `get_worker` returns a Worker's status, parent, current and final delivery commits, `ancestor_ids` and absolute paths. `list_completed_workers` and `get_result_frontier` list completed results.
+- `get_worker` returns a Worker's status, parent, current and final delivery commits, `ancestor_ids` and absolute paths. `list_workers` finds Workers in any status, with identity, time and result filters; `get_result_frontier` compares completed results.
 
 The repository may contain `evo-<worker-id>` branches from earlier EvoResearch runs. Consider only Workers named in your task or returned by the research query tools, and ignore every other `evo-<worker-id>` branch.
 

@@ -131,6 +131,15 @@ export class Store {
         .get() !== undefined
     );
   }
+  proposalRequest(researchId: string, workerId: string): string {
+    const row = this.db
+      .prepare(
+        "SELECT request_id FROM receipts WHERE research_id=? AND kind='proposal_accepted' AND json_extract(response,'$.result.worker_id')=?",
+      )
+      .get(researchId, workerId) as { request_id: string } | undefined;
+    if (!row) fail("Worker has no accepted launch request: " + workerId);
+    return row.request_id;
+  }
   /** The exact accepted tool result, even if later events updated the review session. */
   reviewCompletionReceipt(researchId: string, reviewId: string) {
     const row = this.orm
@@ -463,7 +472,7 @@ export class Store {
       fail(
         "Unknown worker: " +
           workerId +
-          ". Use list_completed_workers to find an ID in this Research.",
+          ". Use list_workers to find an ID in this Research.",
         "not_found",
       );
     return row.data;

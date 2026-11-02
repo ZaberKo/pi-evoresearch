@@ -92,7 +92,7 @@ it.each([false, true])(
     const unbind = bindRuntime("subagent-probe", {
       providers: [fake.provider],
       queryTools: [
-        "list_completed_workers",
+        "list_workers",
         "get_worker",
         "get_result_frontier",
       ].map((name) => ({

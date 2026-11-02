@@ -1,6 +1,6 @@
 import { experimentRelativePath } from "./worker-paths.js";
 import { executeCommand } from "./resources/commands.js";
-import { realpath, lstat, readlink, mkdir, access } from "node:fs/promises";
+import { realpath, lstat, readlink, mkdir, access, rm } from "node:fs/promises";
 import ignore from "ignore";
 import { dirname, join, resolve, relative, sep } from "node:path";
 import type { Worker, TaskSpec } from "./protocol/index.js";
@@ -106,6 +106,43 @@ export async function safePath(
   }
   if (mustExist) await lstat(target);
   return target;
+}
+/** Remove only the worktree/branch allocated to an undelivered Worker launch. */
+export async function removeWorkerWorktree(
+  task: TaskSpec,
+  worker: Worker,
+): Promise<void> {
+  const path = resolve(worker.worktree_path);
+  let canonical = path;
+  try {
+    canonical = await realpath(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  const registered = (
+    await git(task.repo, ["worktree", "list", "--porcelain", "-z"])
+  )
+    .split("\0")
+    .some(
+      (field) =>
+        field.startsWith("worktree ") &&
+        [path, canonical].includes(resolve(field.slice(9))),
+    );
+  if (registered)
+    await git(task.repo, [
+      "worktree",
+      "remove",
+      "--force",
+      worker.worktree_path,
+    ]);
+  else await rm(worker.worktree_path, { recursive: true, force: true });
+  const ref = "refs/heads/" + worker.branch;
+  if (
+    (
+      await git(task.repo, ["for-each-ref", "--format=%(refname)", ref])
+    ).trim() === ref
+  )
+    await git(task.repo, ["branch", "-D", "--", worker.branch]);
 }
 export async function readAt(
   repo: string,

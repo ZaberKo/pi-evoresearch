@@ -148,9 +148,9 @@ Worker 首次继承摘要使用本次实际摘要模型的输出上限，不设�
 
 ### 固定派发会话
 
-`launch_worker` 记录 `researcher_session_snapshot`。它指向发起本次派发的 assistant 消息；待这条消息的全部 tool call 都有真实返回后，程序将引用固定到该完整批次的结束位置。
+`launch_worker` 记录 `researcher_session_snapshot`。它指向发起本次派发的 assistant 消息；程序只等待这次派发批次的返回，再将引用固定到该批次结束位置；历史中缺失返回的旧调用不参与这次等待。
 
-因此 Reviewer 能看到“Researcher 为什么这样派发”和实际返回的 Worker ID，不会只继承到派发前。若同一回复派发多个 Worker，它们可以共享同一个完整工具批次边界。未形成完整边界时，创建 Reviewer 会等待；来源已经失败且缺少结果时明确报错，不伪造 tool result。
+因此 Reviewer 能看到“Researcher 为什么这样派发”和实际返回的 Worker ID，不会只继承到派发前。若同一回复派发多个 Worker，它们可以共享同一个完整工具批次边界。本次批次仍执行时，创建 Reviewer 会等待；来源已退出或进入下一轮时，使用已经保存的本批参考文字，不等待永远缺失的结果，也不伪造 tool result。
 
 ### 构造本次审查上下文
 
@@ -226,7 +226,9 @@ TUI 浏览状态的 c 键和 Dashboard 的 Full History / Context 可分别查�
 
 refresh 是主动的上下文整理，与错误恢复分开。API 重试耗尽后，原 Pi 执行流程等待恢复；resume 后从原有效上下文重新请求模型。失败回复仍完整保存在原始 JSONL，Pi 的原生上下文编辑排除本次失败尝试，既有成功对话和工具结果不变。这里依据原生错误状态和来源，不判断正文是不是“半截”，也不复制原 HTTP 请求。恢复重新使用 Pi 的重试预算；再次失败则继续等待，不自行无限重试。
 
-Researcher 内部故障后先结束旧角色和资源。resume 将研究设为 running 并恢复其他当前 API 等待角色，同时重新打开 Researcher 原会话的实际当前分支。会话或工具交互无法安全继续时再次失败并暂停研究，不补造工具结果，不用摘要兜底。此时故障恢复说明用于交代已中断操作，不将故障伪装为一次正常 API 重试。内部故障的 Worker／Reviewer 不自动恢复，Supervisor 仍保存其错误、会话和实验记录。错误恢复不增加刷新计数。
+Researcher 内部故障后先结束旧角色和资源。resume 将研究设为 running 并恢复其他当前 API 等待角色，同时重新打开 Researcher 原会话的实际当前分支。runner 先将当前积压的框架通知写入原会话：Worker 更新合并在前，其他通知逐条在后；最后直接追加唯一一条 `Research has resumed. Continue the research.` user 消息，再发出第一次模型请求。这条继续消息不经过 SQLite inbox，也不要求模型处理框架内部恢复；准备期间新到的通知留给后续请求。限制变更或其他 Agent 的 API 恢复信息仍作为普通状态更新保存在 inbox。
+
+JSONL 损坏、会话身份或分支内容不符时仍明确失败。仅缺少工具返回不再阻止恢复：Pi 在构造请求时为正常调用补入 `No result provided` 错误结果，error/aborted 回复沿用 Pi 的省略规则；占位不写回 JSONL。框架不恢复原请求或逐工具回滚副作用。内部故障的 Worker／Reviewer 不自动恢复，Supervisor 仍保存其错误、会话和实验记录。错误恢复不增加刷新计数。
 
 显式加载已停止研究复用这套 summary 机制，并追加退出原因、待决策 Worker 和不确定实验信息；旧对话中的未完成调用只作为摘要素材，不作为工具调用重放。加载不增加刷新计数。命令入口的状态核对不创建 Agent，详见 [STORAGE.md](STORAGE.md)。
 

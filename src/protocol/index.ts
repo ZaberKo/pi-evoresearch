@@ -211,8 +211,12 @@ export interface Evaluation {
 /** Explicit agent-facing contracts; never spread an internal Worker into a tool response. */
 export interface WorkerSummary {
   worker_id: string;
+  parent_worker_id: string | null;
   description: string;
-  result: ExperimentResult;
+  status: WorkerStatus;
+  created_at: number;
+  finished_at: number | null;
+  result: ExperimentResult | null;
 }
 export interface WorkerList {
   workers: WorkerSummary[];
@@ -311,7 +315,7 @@ export interface Snapshot {
   as_of_seq: number;
   llm: { active: number | null; queued: number | null; limit: number | null };
 }
-/** MongoDB-style JSON conditions evaluated against result only. */
+/** MongoDB-style JSON conditions against the public Worker fields. */
 export type ListFilters = Record<string, unknown>;
 export interface ListSort {
   field: "created_at" | "finished_at" | "primary";

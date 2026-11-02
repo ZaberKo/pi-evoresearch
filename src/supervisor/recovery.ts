@@ -6,6 +6,11 @@ import { rpcCalls, llmRequests, metadata } from "../store/schema.js";
 import { researchOwnerState, waitForRoleProcesses } from "./processes.js";
 import { supervisorRunKey, type SupervisorRun } from "./run-record.js";
 import { lastSessionActivity } from "../pi/session-reader.js";
+import { recordedLaunchResult } from "../pi/launch-context.js";
+import {
+  rollbackWorkerLaunch,
+  mayHaveUndeliveredLaunch,
+} from "./worker-launches.js";
 
 /** Drain old writers, then close unfinished records atomically. No work is replayed. */
 export async function finishResearchRun(
@@ -146,6 +151,26 @@ function closeRunRecords(
     });
   }
   for (const worker of store.workers(researchId)) {
+    // The launch gate prevents creating worktrees/processes before this return.
+    // Once all role writers have exited, an unconfirmed queued proposal can be
+    // withdrawn in the same transaction as the rest of shutdown/recovery.
+    if (
+      mayHaveUndeliveredLaunch(worker) &&
+      worker.researcher_session_snapshot &&
+      recordedLaunchResult(
+        worker.researcher_session_snapshot,
+        store.getResearch(researchId).directory,
+        store.proposalRequest(researchId, worker.worker_id),
+      ) !== "succeeded"
+    ) {
+      mutate(
+        researchId,
+        "worker_launch_failed",
+        (m) => rollbackWorkerLaunch(store, m, worker),
+        "launch-failed:" + worker.worker_id,
+      );
+      continue;
+    }
     if (TERMINAL_WORKERS.has(worker.status)) continue;
     mutate(researchId, "worker_interrupted", (m) => {
       store.saveWorker(m, {

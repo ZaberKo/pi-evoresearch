@@ -1,9 +1,5 @@
 import type { SessionSummary } from "./summary.js";
-import {
-  branchHash,
-  readRecordedSession,
-  openRecordedSession,
-} from "./session-records.js";
+import { readRecordedSession, openRecordedSession } from "./session-records.js";
 export {
   reference,
   readRecordedSession,
@@ -88,50 +84,10 @@ export function openFixedBranch(
   source.createBranchedSession(ref.leaf_id);
   return source;
 }
-/** Freeze at the first complete tool batch containing the launch message, never at later dialogue. */
-export function completeLaunchSnapshot(
-  ref: SessionRef,
-  cwd: string,
-): SessionRef | null {
-  if (!ref.leaf_id)
-    throw new Error("The launch snapshot has no conversation entry");
-  const { manager } = readRecordedSession(ref, cwd, { scope: "available" });
-  const initial = modelContextEntries(manager.getEntries(), ref.leaf_id);
-  const pending = new Set<string>();
-  const consume = (entry: SessionEntry) => {
-    if (entry.type !== "message") return;
-    if (entry.message.role === "assistant")
-      for (const part of entry.message.content) {
-        if (part.type === "toolCall") pending.add(part.id);
-      }
-    if (entry.message.role === "toolResult")
-      pending.delete(entry.message.toolCallId);
-  };
-  initial.forEach(consume);
-  if (!pending.size) {
-    assertClosedBranch(manager, ref.leaf_id);
-    return ref;
-  }
-  let leaf = ref.leaf_id;
-  for (const entry of manager.getEntries()) {
-    if (entry.parentId !== leaf) continue;
-    leaf = entry.id;
-    if (entry.type === "context_edit" || entry.type === "compaction") {
-      pending.clear();
-      modelContextEntries(manager.getEntries(), leaf).forEach(consume);
-    } else consume(entry);
-    if (!pending.size) {
-      assertClosedBranch(manager, leaf);
-      return {
-        ...ref,
-        leaf_id: leaf,
-        last_entry_id: leaf,
-        branch_hash: branchHash(manager.getBranch(leaf)),
-      };
-    }
-  }
-  return null;
-}
+export {
+  completeLaunchSnapshot,
+  recordedLaunchResult,
+} from "./launch-context.js";
 function render(entries: SessionEntry[]): string {
   return serializeConversation(
     convertToLlm(entries.flatMap(sessionEntryToContextMessages)),
@@ -181,7 +137,6 @@ export async function prepareReviewerBackground(options: {
   if (!ref.leaf_id)
     throw new Error("The fixed source session leaf is missing.");
   const { manager: source } = readRecordedSession(ref, cwd);
-  assertClosedBranch(source, ref.leaf_id);
   const entries = modelContextEntries(source.getEntries(), ref.leaf_id);
   const lastCompact = entries.findLastIndex(
     (entry) => entry.type === "compaction",

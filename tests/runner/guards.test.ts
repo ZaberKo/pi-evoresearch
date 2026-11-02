@@ -402,7 +402,7 @@ describe("explicit background evaluation authority", () => {
   });
 });
 
-it.each(["list_completed_workers", "get_worker", "get_result_frontier"])(
+it.each(["list_workers", "get_worker", "get_result_frontier"])(
   "Worker and its helpers cannot call %s",
   async (toolName) => {
     const guard = roleGuard("worker", {} as Research, undefined, {

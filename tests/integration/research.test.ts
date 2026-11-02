@@ -138,7 +138,7 @@ export default function(pi){
    return fauxAssistantMessage('# Findings\\n\\nThe committed model faithfully implements this fixed baseline assignment; evidence: model.py.');
   }
   const w=rows.find(w=>w.worker_id===workerId);if(!w)throw new Error('Fixture role identity missing: '+JSON.stringify({role,workerId,prompt:getCurrentSystemPrompt(context.messages)}));const record=w.experiment_path;
-  if(getCurrentTools(context.messages)?.some(t=>['get_worker','list_completed_workers','get_result_frontier'].includes(t.name)))throw new Error('Worker received population queries');
+  if(getCurrentTools(context.messages)?.some(t=>['get_worker','list_workers','get_result_frontier'].includes(t.name)))throw new Error('Worker received population queries');
   const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError)throw new Error('Unexpected worker tool failure '+JSON.stringify(last));
   if(${background} && step===4 && !JSON.stringify(context.messages).includes('Background tasks finished'))return fauxAssistantMessage('Waiting for background evaluation.');
   if(${reuse || cache} && step===3 && !reviewAgain){

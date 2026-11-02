@@ -150,7 +150,7 @@ attach 首先在 SQLite 原子占用该研究，运行中和已停止的记录�
 
 `researcher_refresh_count` 仅统计成功的主动 refresh：摘要和新会话位置保存成功后增加一次，重复登记不重复增加。失败、尚未完成、加载旧研究、API 恢复、内部故障恢复和退出状态核对都不增加。运行身份由已有 nonce/token 校验，refresh 来源按请求关联，不依赖这个统计值。
 
-Researcher 的 API 错误和内部故障都会暂停所有新 LLM 请求；当前请求、工具和后台实验仍可完成。API 错误记录 `api_error` 并保留角色，`resume` 只恢复当前 Supervisor 持有、未结束的对应 Agent，继续原生模型流程，不追加 Continue 或摘要。内部故障记录 `failed` 并收尾；确认旧角色清理后，resume 重新打开 Researcher 原会话，同时恢复其他当前 API 等待角色并将研究设为 running。会话不可安全继续时再次报错并暂停。内部故障的 Worker／Reviewer 不自动恢复。Supervisor 自身致命失败结束整个实例，需 `start` 加载旧进度。完整边界见[命令参考](COMMANDS.md)。
+Researcher 的 API 错误和内部故障都会暂停所有新 LLM 请求；当前请求、工具和后台实验仍可完成。API 错误记录 `api_error` 并保留角色，`resume` 只恢复当前 Supervisor 持有、未结束的对应 Agent，继续原生模型流程，不追加 Continue 或摘要。内部故障记录 `failed` 并收尾；确认旧角色清理后，resume 重新打开 Researcher 原会话，同时恢复其他当前 API 等待角色并将研究设为 running。文件或会话身份校验失败时再次报错并暂停；单纯缺少工具返回交给 Pi 处理。内部故障的 Worker／Reviewer 不自动恢复。Supervisor 自身致命失败结束整个实例，需 `start` 加载旧进度。完整边界见[命令参考](COMMANDS.md)。
 
 ## 外部进程与平台
 

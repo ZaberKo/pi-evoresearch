@@ -85,7 +85,7 @@ it("retains parent prompt sections and tools when headless helper results contin
   const unbind = bindRuntime("parent-wake-probe", {
     providers: [fake.provider],
     queryTools: [
-      "list_completed_workers",
+      "list_workers",
       "get_worker",
       "get_result_frontier",
     ].map((name) => ({

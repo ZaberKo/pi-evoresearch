@@ -106,7 +106,7 @@ function fixture() {
   };
 }
 describe("SQLite historical queries", () => {
-  it("lists only completed results without loading run/review records", async () => {
+  it("lists every Worker status and exposes a result only after completion", async () => {
     const { store, add, queries, research } = fixture();
     const completed = add(1);
     for (const [number, status] of [
@@ -121,17 +121,74 @@ describe("SQLite historical queries", () => {
       );
     }
     const page = queries.list();
-    expect(page.workers).toEqual([
-      {
-        worker_id: completed.worker_id,
-        description: completed.description,
-        result: completed.result,
-      },
+    expect(page.workers.map((worker) => worker.status)).toEqual([
+      "interrupted",
+      "queued",
+      "failed",
+      "running",
+      "completed",
     ]);
-    expect(page.total_workers).toBe(1);
+    expect(page.workers.at(-1)).toMatchObject({
+      worker_id: completed.worker_id,
+      description: completed.description,
+      result: completed.result,
+    });
+    expect(
+      page.workers.slice(0, -1).every((worker) => worker.result === null),
+    ).toBe(true);
+    expect(page.total_workers).toBe(5);
     expect((await queries.get("w002")).result).toBeNull();
     expect(() => queries.list({}, undefined, undefined, 0)).toThrow("limit");
     expect(() => queries.list({ wrong: true } as never)).toThrow("filter");
+  });
+  it("filters identity, status and precise timestamp ranges without treating null as an earlier end time", () => {
+    const { store, add, queries, research } = fixture();
+    add(1);
+    const failed = add(2, "w001"),
+      running = add(3);
+    store.mutate(research.research_id, "failed", (m) =>
+      store.saveWorker(m, { ...failed, status: "failed" }),
+    );
+    store.mutate(research.research_id, "running", (m) =>
+      store.saveWorker(m, { ...running, status: "running" }),
+    );
+    expect(
+      queries
+        .list({
+          status: "failed",
+          created_at: { $gte: 2, $lt: 3 },
+          parent_worker_id: "w001",
+        })
+        .workers.map((worker) => worker.worker_id),
+    ).toEqual(["w002"]);
+    expect(
+      queries
+        .list({ finished_at: { $lt: 200 } })
+        .workers.map((worker) => worker.worker_id),
+    ).toEqual(["w002", "w001"]);
+    expect(
+      queries
+        .list({ finished_at: null })
+        .workers.map((worker) => worker.worker_id),
+    ).toEqual(["w003"]);
+    expect(
+      queries
+        .list({ "result.primary.loss": { $gt: 0 } })
+        .workers.map((worker) => worker.worker_id),
+    ).toEqual(["w001"]);
+    expect(
+      queries
+        .list({ "result.primary.loss": { $lt: 2 } })
+        .workers.map((worker) => worker.worker_id),
+    ).toEqual(["w001"]);
+    expect(
+      queries.list({
+        $or: [{ status: "running" }, { description: { $eq: "missing" } }],
+      }).total_workers,
+    ).toBe(1);
+    expect(() => queries.list({ finished_at: { $lt: "2026-11-02" } })).toThrow(
+      "Unix milliseconds",
+    );
   });
   it("keeps cursor pages fixed despite new or modified current rows", async () => {
     const { store, add, queries, research } = fixture();
@@ -266,41 +323,49 @@ describe("SQLite historical queries", () => {
       queries
         .list({
           $and: [
-            { "primary.loss": { $gte: 2 } },
-            { "primary.loss": { $lt: 4 } },
+            { "result.primary.loss": { $gte: 2 } },
+            { "result.primary.loss": { $lt: 4 } },
           ],
         })
         .workers.map((w) => w.worker_id),
     ).toEqual(["w003", "w002"]);
     expect(
       queries.list({
-        $or: [{ "auxiliary.nested.note": "steady" }, { "primary.loss": 4 }],
+        $or: [
+          { "result.auxiliary.nested.note": "steady" },
+          { "result.primary.loss": 4 },
+        ],
       }).total_workers,
     ).toBe(2);
     expect(
-      queries.list({ selected_runs: { $all: [1, 2], $size: 2 } }).workers[0]
-        ?.worker_id,
+      queries.list({ "result.selected_runs": { $all: [1, 2], $size: 2 } })
+        .workers[0]?.worker_id,
     ).toBe("w001");
     expect(
-      queries.list({ "auxiliary.nullable": { $exists: true } }).total_workers,
+      queries.list({ "result.auxiliary.nullable": { $exists: true } })
+        .total_workers,
     ).toBe(1);
-    expect(queries.list({ "auxiliary.nullable": null }).total_workers).toBe(4);
     expect(
-      queries.list({ "primary.loss": { $not: { $gte: 3 } } }).total_workers,
+      queries.list({ "result.auxiliary.nullable": null }).total_workers,
+    ).toBe(4);
+    expect(
+      queries.list({ "result.primary.loss": { $not: { $gte: 3 } } })
+        .total_workers,
     ).toBe(2);
     expect(
-      queries.list({ "primary.loss": { $in: [1, 4] } }).total_workers,
+      queries.list({ "result.primary.loss": { $in: [1, 4] } }).total_workers,
     ).toBe(2);
     expect(
-      queries.list({ "auxiliary.nested.note": "' OR 1=1 --" }).total_workers,
+      queries.list({ "result.auxiliary.nested.note": "' OR 1=1 --" })
+        .total_workers,
     ).toBe(0);
-    expect(() => queries.list({ $or: [{ status: "completed" }] })).toThrow(
-      "result filters",
+    expect(queries.list({ $or: [{ status: "completed" }] }).total_workers).toBe(
+      4,
     );
-    expect(() => queries.list({ $where: "true" })).toThrow("result filters");
-    expect(() => queries.list({ "primary.loss": { $regex: ".*" } })).toThrow(
-      "result filters",
-    );
+    expect(() => queries.list({ $where: "true" })).toThrow("Worker filters");
+    expect(() =>
+      queries.list({ "result.primary.loss": { $regex: ".*" } }),
+    ).toThrow("Worker filters");
   });
   it("separates compact results from file-based detail and latest-run state", async () => {
     const { add, store, queries, research } = fixture();
@@ -350,15 +415,17 @@ describe("SQLite historical queries", () => {
         }),
       );
     }
-    const summary = queries.list({ "primary.loss": 0.4 }).workers[0]!;
-    expect(summary).toEqual({
+    const summary = queries.list({ "result.primary.loss": 0.4 }).workers[0]!;
+    expect(summary).toMatchObject({
       worker_id: "w003",
       description: worker.description,
       result: { ...metrics, selected_runs: [2, 3] },
     });
     const detail = await queries.get("w003");
     expect(detail).toEqual({
-      ...summary,
+      worker_id: summary.worker_id,
+      description: summary.description,
+      result: summary.result,
       status: "completed",
       ancestor_ids: ["w001", "w002"],
       parent_commit: "abc",
@@ -388,7 +455,7 @@ describe("SQLite historical queries", () => {
       }),
     );
     expect((await queries.get("w003")).result).toBeNull();
-    expect(queries.list({ "primary.loss": 0.4 }).workers).toEqual([]);
+    expect(queries.list({ "result.primary.loss": 0.4 }).workers).toEqual([]);
   });
   it("rejects missing or cyclic ancestry instead of returning a partial chain", async () => {
     const { add, queries } = fixture();
@@ -403,13 +470,19 @@ describe("SQLite historical queries", () => {
     const { add, queries } = fixture();
     for (let n = 1; n <= 3; n++) add(n);
     const page = queries.list(
-      { "primary.loss": { $gt: 0, $lt: 4 }, selected_runs: { $size: 1 } },
+      {
+        "result.primary.loss": { $gt: 0, $lt: 4 },
+        "result.selected_runs": { $size: 1 },
+      },
       { field: "created_at" },
       undefined,
       1,
     );
     const second = queries.list(
-      { selected_runs: { $size: 1 }, "primary.loss": { $lt: 4, $gt: 0 } },
+      {
+        "result.selected_runs": { $size: 1 },
+        "result.primary.loss": { $lt: 4, $gt: 0 },
+      },
       { direction: "desc", field: "created_at" },
       page.next_cursor!,
       1,
@@ -429,11 +502,13 @@ describe("SQLite historical queries", () => {
       queries.list({}, undefined, cursor.slice(0, -1) + "X"),
     ).toThrow();
     expect(() =>
-      queries.list({ "primary.loss": 100 }, undefined, cursor),
+      queries.list({ "result.primary.loss": 100 }, undefined, cursor),
     ).toThrow();
-    expect(() => queries.list({ status: "completed" } as never)).toThrow();
     expect(() =>
-      queries.list({ "primary.loss": { $bad: 1 } } as never),
+      queries.list({ unknown_field: "completed" } as never),
+    ).toThrow();
+    expect(() =>
+      queries.list({ "result.primary.loss": { $bad: 1 } } as never),
     ).toThrow();
   });
 });
@@ -453,7 +528,7 @@ it("query tools return actionable errors and accept corrected calls", async () =
         {} as Parameters<ToolDefinition["execute"]>[4],
       );
   await expect(
-    call("list_completed_workers", { sort: { field: "primary", key: "typo" } }),
+    call("list_workers", { sort: { field: "primary", key: "typo" } }),
   ).rejects.toThrow("Use one of: loss");
   await expect(call("get_worker", { worker_id: "missing" })).rejects.toThrow(
     "Unknown worker",
@@ -462,11 +537,11 @@ it("query tools return actionable errors and accept corrected calls", async () =
     call("get_result_frontier", { cursor: "broken" }),
   ).rejects.toThrow("omit cursor to start a fresh query");
   await expect(
-    call("list_completed_workers", {
-      filters: { "primary.loss": { $bad: 1 } },
+    call("list_workers", {
+      filters: { "result.primary.loss": { $bad: 1 } },
     }),
-  ).rejects.toThrow("Invalid result filters");
-  const listed = await call("list_completed_workers", {
+  ).rejects.toThrow("Invalid Worker filters");
+  const listed = await call("list_workers", {
     sort: { field: "primary", key: "loss" },
   });
   expect(JSON.stringify(listed)).toContain("w001");

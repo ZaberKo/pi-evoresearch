@@ -10,6 +10,7 @@ import {
   readRecordedSession,
   completeLaunchSnapshot,
   prepareReviewerBackground,
+  recordedLaunchResult,
 } from "../../src/pi/context.js";
 import type { SessionRef } from "../../src/protocol/index.js";
 import {
@@ -18,6 +19,80 @@ import {
 } from "../support/pi-context.js";
 
 const directory = useContextDirectories();
+
+it("does not let an old missing return block a newer completed launch or its Reviewer reference", async () => {
+  const root = directory(),
+    parent = source(root);
+  parent.appendMessage(
+    fauxAssistantMessage(fauxToolCall("launch_worker", {}, { id: "old" }), {
+      stopReason: "toolUse",
+    }),
+  );
+  parent.appendMessage({
+    role: "user",
+    content: "Research has resumed",
+    timestamp: Date.now(),
+  });
+  parent.appendMessage(
+    fauxAssistantMessage(fauxToolCall("launch_worker", {}, { id: "new" }), {
+      stopReason: "toolUse",
+    }),
+  );
+  const ref = reference(parent);
+  const resultId = parent.appendMessage({
+    role: "toolResult",
+    toolCallId: "new",
+    toolName: "launch_worker",
+    content: [{ type: "text", text: "NEW_WORKER_ACCEPTED" }],
+    isError: false,
+    timestamp: Date.now(),
+  });
+  parent.appendMessage(fauxAssistantMessage("LATER_DISCUSSION"));
+  const snapshot = completeLaunchSnapshot(ref, root)!;
+  expect(snapshot.leaf_id).toBe(resultId);
+  const background = await prepareReviewerBackground({
+    source: snapshot,
+    cwd: root,
+    summarize: async () => "Reference",
+    keepRecentTokens: 20000,
+  });
+  expect(background.recentConversation).toContain("NEW_WORKER_ACCEPTED");
+  expect(background.recentConversation).not.toContain("LATER_DISCUSSION");
+});
+
+it("never treats a previous call's result as acknowledgement of a reused native ID", () => {
+  const root = directory(),
+    parent = source(root);
+  const call = () =>
+    parent.appendMessage(
+      fauxAssistantMessage(
+        fauxToolCall("launch_worker", {}, { id: "reused" }),
+        { stopReason: "toolUse" },
+      ),
+    );
+  const result = () =>
+    parent.appendMessage({
+      role: "toolResult",
+      toolCallId: "reused",
+      toolName: "launch_worker",
+      content: [{ type: "text", text: "Accepted" }],
+      isError: false,
+      timestamp: Date.now(),
+    });
+  call();
+  result();
+  parent.appendMessage({
+    role: "user",
+    content: "Another proposal",
+    timestamp: Date.now(),
+  });
+  call();
+  const ref = reference(parent),
+    requestId = "launch:" + ref.session_id + ":reused";
+  expect(recordedLaunchResult(ref, root, requestId)).toBe("pending");
+  result();
+  expect(recordedLaunchResult(ref, root, requestId)).toBe("succeeded");
+});
 
 it("rejects unfinished tool-call source boundaries but accepts the matching tool result", () => {
   const root = directory(),

@@ -115,6 +115,7 @@ import { execFileSync } from "node:child_process";
 import {
   committedRecord,
   createWorktree,
+  removeWorkerWorktree,
   head,
   onlyCompletionChanges,
   readAt,
@@ -138,6 +139,34 @@ async function repository() {
   git(repo, "commit", "--quiet", "-m", "seed");
   return { root, repo, commit: git(repo, "rev-parse", "HEAD") };
 }
+
+it("removes both Git registration and branch when a Worker path goes through a directory link", async () => {
+  const { root, repo, commit } = await repository();
+  const actual = join(root, "actual"),
+    alias = join(root, "alias");
+  await mkdir(actual);
+  await symlink(
+    actual,
+    alias,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const task = researchTask(research(repo, "abcdefghijkl", commit));
+  const w = {
+    ...worker(research(repo, "abcdefghijkl", commit)),
+    worktree_path: join(alias, "worker"),
+  };
+  await createWorktree(task, w);
+  await removeWorkerWorktree(task, w);
+  expect(
+    git(repo, "for-each-ref", "--format=%(refname)", "refs/heads/" + w.branch),
+  ).toBe("");
+  expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(
+    "actual/worker",
+  );
+  await expect(readFile(join(actual, "worker", ".git"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
 
 it("resolves committed LFS text locally without changing raw reads or fetching missing objects", async () => {
   const { repo } = await repository();

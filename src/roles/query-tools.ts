@@ -2,6 +2,10 @@ import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Queries } from "../store/queries.js";
 import type { ListFilters, ListSort } from "../protocol/index.js";
+import { workerFilterFields } from "../store/worker-filter.js";
+const filterDescription = Object.entries(workerFilterFields)
+  .map(([field, meaning]) => `${field}: ${meaning}`)
+  .join("; ");
 const output = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value) }],
   details: value,
@@ -9,12 +13,20 @@ const output = (value: unknown) => ({
 export function queryTools(q: Queries): ToolDefinition[] {
   return [
     {
-      name: "list_completed_workers",
-      label: "List completed workers",
+      name: "list_workers",
+      label: "List workers",
       description:
-        'List only successfully completed Workers with final results in this Research, excluding baseline, running and failed Workers. Returns compact worker_id, description, result plus total_workers and next_cursor. Filters are MongoDB-style JSON conditions against result only. Fields: primary.*, auxiliary.* (dot paths), selected_runs. Operators: $eq/$ne/$lt/$lte/$gt/$gte/$in/$nin/$exists/$all/$size and $and/$or/$nor/$not; multiple fields imply AND. Example: {"primary.loss":{"$lt":0.2}}. Use scalar comparisons or array operators; whole-object equality is not supported. Read assignment/report files via get_worker before choosing a parent; description is only a brief proposal label. Copy next_cursor unchanged into cursor with the same filters and sort for the next page of the original snapshot; null means finished. Omit cursor to query current results.',
+        "List Workers in every status in this Research, excluding baseline. Returns worker_id, parent_worker_id, description, status, created_at, finished_at and result, plus total_workers and next_cursor. result is null until completed. Use filters to inspect current work or find measured results. Fields: " +
+        filterDescription +
+        '. Operators: $eq/$ne/$lt/$lte/$gt/$gte/$in/$nin/$exists/$all/$size and $and/$or/$nor/$not; multiple fields imply AND. Examples: {"status":"failed"}; {"created_at":{"$gte":1793462400000,"$lt":1793548800000}}; {"status":"completed","result.primary.loss":{"$lt":0.2}}. Compare scalar values or use array operators; whole-object equality and substring/regex search are not supported. Read assignment/report files via get_worker. Copy next_cursor unchanged with the same filters and sort to continue the original snapshot; null means finished. Omit cursor to query current state.',
       parameters: Type.Object({
-        filters: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+        filters: Type.Optional(
+          Type.Record(Type.String(), Type.Unknown(), {
+            description:
+              filterDescription +
+              ". Timestamp bounds use Unix milliseconds, for example $gte/$lt for a time interval. Use $eq:null for a null value or $exists for a missing nested result field.",
+          }),
+        ),
         sort: Type.Optional(
           Type.Object(
             {
@@ -90,7 +102,7 @@ export function queryTools(q: Queries): ToolDefinition[] {
         cursor: Type.Optional(
           Type.String({
             description:
-              "Opaque next_cursor from this tool's previous result. Do not construct it or use a list_completed_workers cursor.",
+              "Opaque next_cursor from this tool's previous result. Do not construct it or use a list_workers cursor.",
           }),
         ),
       }),

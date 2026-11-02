@@ -161,10 +161,7 @@ it("internal recovery releases all requests at resume, retains the original sess
   });
   f.service.resume("resume-after-user-pause");
   expect(f.service.research().status).toBe("running");
-  expect(f.store.messages(f.s.research_id)).toHaveLength(1);
-  expect(f.store.messages(f.s.research_id)[0]!.text).toContain(
-    "Researcher process is restarting",
-  );
+  expect(f.store.messages(f.s.research_id)).toHaveLength(0);
 });
 
 it.each(["api_error", "failed"] as const)(
@@ -224,7 +221,11 @@ it.each(["api_error", "failed"] as const)(
     ).toBe("api_error");
     const notice = f.store.messages(f.s.research_id)[0]!;
     expect(notice.kind).toBe("resume");
-    expect(notice.text).toContain("Researcher");
+    if (rootStatus === "api_error") expect(notice.text).toContain("Researcher");
+    else {
+      expect(notice.text).not.toContain("Research has resumed");
+      expect(notice.text).not.toContain("Researcher process");
+    }
     expect(notice.text).toContain("worker-two");
     expect(notice.text).not.toContain("historical-worker");
     // Intermediate history remains paused; the final event releases all requests.

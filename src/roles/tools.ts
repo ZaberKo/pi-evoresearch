@@ -8,7 +8,7 @@ export const REVIEWER_HELPER_TOOLS = [
   "background_bash",
   "bash_job",
   "watchdog_diff",
-  "list_completed_workers",
+  "list_workers",
   "get_worker",
   "get_result_frontier",
   "subagent",

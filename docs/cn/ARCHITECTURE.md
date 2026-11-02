@@ -61,7 +61,7 @@ sequenceDiagram
 
 | 调用                                 | 返回时已经完成什么                       | 调用者是否等整个任务                                                            |
 | ------------------------------------ | ---------------------------------------- | ------------------------------------------------------------------------------- |
-| `launch_worker`                      | proposal 已接受并登记                    | 不等 Worker 完成；Researcher 可以继续派发和研究                                 |
+| `launch_worker`                      | proposal 已接受并登记，成功返回保存后才启动 | 不等 Worker 完成；Researcher 可以继续派发和研究                                 |
 | `request_review`                     | Reviewer 已结束，反馈已经可用            | Worker 在该工具调用中等待                                                       |
 | `background_bash`                    | 短等待到期或任务已结束                   | 返回任务标识后继续执行，完成结果通过通知交付；正式实验包含数据库收尾            |
 | `background_bash({evaluation:true})` | 返回当前状态；最终完成包含实验校验和记录 | 未完成时后台继续，完成通知唤醒 Worker；也可设置 wait:null 等待最终结果          |
@@ -101,7 +101,7 @@ Researcher 忙碌时，完成报告保留在 SQLite inbox。当前工作、已�
 
 inbox 为空时不扫描会话。一次检查中已写入会话的消息共用一次持久化保存和一个确认请求，Supervisor 仍分别记录每条消息的确认事件；未写入会话的消息不提前确认。
 
-会话位置由 [SessionPublisher](../../src/runner/session-publisher.ts) 在消息结束、原生 entry 追加、压缩完成和 Agent 完全结束等事件后上报，150ms 的 runner 主循环只检查跨进程命令、inbox 和角色收尾条件。上报延后到事件回调结束，发送端捕获原生记录引用并刷盘，Supervisor 异步读取文件、校验身份与分支内容后再登记；发送端不重复解析整份 JSONL。会话上报串行提交；连续变化合并，保存期间的新变化在当前上报结束后继续处理，相同位置不重复上报。逐 token 的文本更新不触发历史保存。消息确认和角色完成前明确等待会话保存；失败或停止时取消普通上报，待原生会话收尾后使用独立于普通工作取消的信号保存最终对话。
+会话位置由 [SessionPublisher](../../src/runner/session-publisher.ts) 在消息结束、原生 entry 追加、压缩完成和 Agent 完全结束等事件后上报，150ms 的 runner 主循环只检查跨进程命令、inbox 和角色收尾条件。上报延后到事件回调结束，发送端捕获原生记录引用并刷盘，Supervisor 异步读取文件、校验身份与分支内容后再登记；发送端不重复解析整份 JSONL。会话上报串行提交；连续变化合并，保存期间的新变化在当前上报结束后继续处理，相同位置不重复上报。逐 token 的文本更新不触发历史保存。Researcher 首次请求模型前先保存新会话引用，确保首轮中断后也能找到原会话。消息确认和角色完成前明确等待会话保存；失败或停止时取消普通上报，待原生会话收尾后使用独立于普通工作取消的信号保存最终对话。
 
 ## 程序校验与研究判断的边界
 
@@ -130,7 +130,7 @@ Research 的 `status` 记录 running/paused/stopped，与 Agent 当前阶段分�
 
 Pi 原生重试结束后，模型请求失败进入 `api_error`，保留原角色和会话；内部故障进入 `failed` 并收尾。Researcher 的两类错误都会暂停研究，下游错误只报告。API 等待不属于终态，Worker 继续占位，Review 仍算未结束。实验结束正常归档，但不能覆盖 Agent 的 API 错误状态。
 
-已暂停时重复 pause 跳过；resume 只接受暂停研究，在同一事务中恢复当前 API 等待角色并将研究设为 running，不等待 Researcher 初始化完成。恢复只选择当前 Supervisor 持有、尚未结束且处于 `api_error` 的角色，不扫描历史 Reviewer 重启旧审查。API 恢复继续原生模型流程，不新增 Continue、摘要或请求副本；故障 Researcher 确认旧角色收尾后设为 starting，重新打开原会话。会话不可安全继续时再次失败并暂停，不自动修补工具交互或回退到摘要。原本 starting 的初始化随解除暂停继续，不另建角色；原本 idle 的角色不被额外唤醒。running 状态拒绝重复 resume，恢复后可再次 pause。stop 完整收尾后记录 stopped；显式加载旧进度仍是独立的上下文初始化流程。
+已暂停时重复 pause 跳过；resume 只接受暂停研究，在同一事务中恢复当前 API 等待角色并将研究设为 running，不等待 Researcher 初始化完成。恢复只选择当前 Supervisor 持有、尚未结束且处于 `api_error` 的角色，不扫描历史 Reviewer 重启旧审查。API 恢复继续原生模型流程，不新增 Continue、摘要或请求副本；故障 Researcher 确认旧角色收尾后设为 starting，重新打开原会话。文件完整性或身份校验失败时再次失败并暂停；缺失工具返回沿用 Pi 原生请求转换，不补写结果或回退到摘要。原本 starting 的初始化随解除暂停继续，不另建角色；原本 idle 的角色不被额外唤醒。running 状态拒绝重复 resume，恢复后可再次 pause。stop 完整收尾后记录 stopped；显式加载旧进度仍是独立的上下文初始化流程。
 
 首次交互式 start 成功后自动 attach 并打开研究面板，后续命令针对它。同一 Git 项目（含关联 worktree）同时只允许一项运行中的研究。新 Pi 使用 `attach [research_id]` 连接已有研究；`view` 和 `dashboard` 只使用当前连接，不隐式选择。关闭面板、浏览器或前台 Pi 不停止研究；`stop` 才取消角色、托管进程并收尾留档。后台化不意味着系统重启后自动恢复。重新 start 加载旧进度的规则和平台限制见 [STORAGE.md](STORAGE.md)。
 

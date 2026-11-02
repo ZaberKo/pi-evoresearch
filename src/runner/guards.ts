@@ -77,7 +77,7 @@ export function roleGuard(
       if (
         role === "worker" &&
         [
-          "list_completed_workers",
+          "list_workers",
           "get_worker",
           "get_result_frontier",
         ].includes(event.toolName)

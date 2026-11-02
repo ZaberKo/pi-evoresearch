@@ -8,6 +8,7 @@ import * as sessions from "../../src/pi/session.js";
 import runtimeBridge from "../../src/delegation/runtime-bridge.js";
 import { supervisorFixture } from "../support/supervisor.js";
 import { subagentsPackagePath } from "../support/research-session.js";
+import type { SessionRef } from "../../src/protocol/index.js";
 
 it.each([false, true])(
   "resumes a real runner in its original session with recovery notices before the request (queued: %s)",
@@ -58,8 +59,14 @@ it.each([false, true])(
         stopReason: "error",
         errorMessage: "429 rate limit exceeded",
       });
+    let firstRequestSession: SessionRef | null | undefined;
     fake.setResponses([
-      error(),
+      () => {
+        firstRequestSession = f.store.getResearch(
+          f.s.research_id,
+        ).researcher_session;
+        return error();
+      },
       () => {
         if (queued)
           void handles[0]!.session.followUp("Earlier accepted user input");
@@ -124,6 +131,9 @@ it.each([false, true])(
       );
       expect(f.store.getResearch(f.s.research_id).status).toBe("paused");
       expect(fake.state.callCount).toBe(2);
+      expect(firstRequestSession?.session_id).toBe(
+        handles[0]!.manager.getSessionId(),
+      );
       const original = handles[0]!.sessionRef();
       f.store.mutate(f.s.research_id, "notification", (m) =>
         f.store.saveMessage(m, {

@@ -61,6 +61,12 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 [notification-inbox](../../tests/runner/notification-inbox.test.ts) 验证 Worker 汇总在前、其他通知逐条在后的完整模型输入批次，独立于 Pi 的 follow-up 模式，并覆盖投递期间的新通知和取消。
 
+[internal-recovery](../../tests/runner/internal-recovery.test.ts) 验证 Researcher 故障重启沿用原会话，积压通知先写入、唯一恢复输入最后追加，同一次模型请求接收全部内容；输入准备期间新到的 Worker 通知留到后续请求，不重复提醒重启或触发摘要。
+
+[api-recovery](../../tests/runner/api-recovery.test.ts) 还验证首次模型请求前已保存 Researcher 会话引用，避免首次回复完成前进程退出后丢失原会话；API 恢复保留同一进程、会话和排队输入。
+
+[launch-delivery](../../tests/supervisor/launch-delivery.test.ts) 验证派发成功返回保存前不创建 Worker 进程/worktree；返回丢失或工具失败后，清理新建资源并以事务退还一次 proposal，保留失败原因、拒绝重放旧成功。同一批中已确认的派发不受其他失败调用影响；暂停/API 等待不会撤销进行中的调用。取消先完成、返回后丢失的派发仍正确退还次数；清理中的并发取消不打断事务收尾，已经确认成功的取消不退次数。返回已写入原生 JSONL、但尚未发布会话位置就退出时，仍按实际保存的成功或错误返回处理。
+
 [inbox-acknowledgement](../../tests/runner/inbox-acknowledgement.test.ts) 验证空 inbox 不扫描会话、同批已记录消息共用一次保存及确认请求，以及保存失败或原生文件尚未创建时不确认消息。
 
 [rpc](../../tests/runner/rpc.test.ts) 验证注册、会话发布和角色结束等请求可等待较慢的确认，同 ID 查询不重放请求，取消与原始错误码正确保留；实验排队和审查等待同样不设置固定时限。[session-initialization](../../tests/pi/session-initialization.test.ts) 使用真实 Pi 会话验证初始化和 Researcher compact 摘要的临时错误重试、额度耗尽、重试关闭与耗尽，以及重试等待的取消；每个实际返回尝试的用量只记录一次。

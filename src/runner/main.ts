@@ -167,6 +167,7 @@ async function runRoleWithStore(
   let completionRecorded = false;
   let refreshRequestId: string | undefined;
   let firstTurnDone = false;
+  let initialNotificationsRecorded = false;
   // Final records may outlive ordinary work cancellation. Process shutdown
   // owns the exit deadline; individual publications have no separate timeout.
   const finalRecordsSignal = new AbortController().signal;
@@ -347,11 +348,24 @@ async function runRoleWithStore(
       if (!handle || closing || refreshRequestId) return;
       const leaf = handle.manager.getLeafId();
       await background.recordBeforeRequest(handle.manager);
-      if (role === "researcher")
-        await notifications.recordBeforeRequest(handle.manager);
+      if (role === "researcher") {
+        // Restart preparation already recorded one batch before the resume input.
+        // New arrivals belong to the next request, after this continuation.
+        if (!initialNotificationsRecorded)
+          await notifications.recordBeforeRequest(handle.manager);
+        initialNotificationsRecorded = false;
+      }
       handle.session.refreshContext();
       if (handle.manager.getLeafId() !== leaf) options.onContextReset?.();
       sessionPublisher?.changed();
+      if (
+        role === "researcher" &&
+        store.getResearch(research.research_id).researcher_session
+          ?.session_id !== handle.manager.getSessionId()
+      ) {
+        // Pin the first saved input before model/tool execution can be interrupted.
+        await sessionPublisher!.flush();
+      }
     },
     changed: () => {
       options.onContextReset?.();
@@ -458,7 +472,6 @@ async function runRoleWithStore(
     handle = await createResearchSession({
       role,
       modelControl,
-      validateResumedContext: role === "researcher" && !!sessionRef,
       signal: controller.signal,
       cwd,
       configRoot: researchTask(research).repo,
@@ -615,12 +628,24 @@ async function runRoleWithStore(
         });
     };
     if (!completionRecorded) {
+      const restarting =
+        role === "researcher" && !!sessionRef && !pendingContext?.source;
+      if (restarting) {
+        // Record the pending batch before the one continuation input. If the
+        // user pauses during report preparation, wait before completing startup.
+        do {
+          await waitBeforeRequest();
+          await notifications.recordBeforeRequest(handle.manager);
+          if (fatal) throw fatal;
+        } while (!mayRequest());
+        initialNotificationsRecorded = true;
+      }
       const firstInput =
         role === "reviewer" || !(sessionRef || pendingContext?.source)
           ? handle.initialPrompt
           : pendingContext?.source
             ? "The user loaded this research. Continue from the supplied research context and current records."
-            : "The Researcher process restarted after a failure. Use the original conversation and current research records, checking interrupted operations before repeating them.";
+            : "Research has resumed. Continue the research.";
       startPrompt(firstInput);
     }
     while (!controller.signal.aborted) {

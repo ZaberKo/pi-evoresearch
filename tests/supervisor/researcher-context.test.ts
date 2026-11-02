@@ -82,9 +82,7 @@ it.each(["running", "paused"] as const)(
     });
     const noticesBeforeRetry = f.store.messages(f.s.research_id);
     const retry = f.supervisor.service.resume("retry-explicitly");
-    expect(f.store.messages(f.s.research_id)).toHaveLength(
-      noticesBeforeRetry.length + 1,
-    );
+    expect(f.store.messages(f.s.research_id)).toEqual(noticesBeforeRetry);
     expect(f.supervisor.service.resume("retry-explicitly").duplicate).toBe(
       true,
     );
@@ -163,10 +161,7 @@ it.each(["running", "paused"] as const)(
       worker_launches: 3,
       researcher_refresh_count: 0,
     });
-    const notice = f.store.messages(f.s.research_id).at(-1)!.text;
-    expect(notice).toContain("saved conversation");
-    expect(notice).not.toContain("provider exhausted retries");
-    expect(notice).not.toContain("Your conversation is restarting");
+    expect(f.store.messages(f.s.research_id)).toEqual(noticesBeforeRetry);
     await expect(
       f.internal.dispatch("stale-failure", "failed", {
         actor,

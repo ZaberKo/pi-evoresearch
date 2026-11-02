@@ -225,21 +225,18 @@ export class ResearchLifecycle {
       m.research.researcher_status = "running";
       m.research.last_error = null;
     }
-    if (reopened || restored.length || limitsChanged) {
+    // A restarted runner adds its own continuation after the pending inbox.
+    // Only changed limits and restored API roles need a persisted update here.
+    if (restored.length || limitsChanged) {
       this.notify(
         m,
         [
-          "Research has resumed.",
+          ...(!reopened ? ["Research has resumed."] : []),
           ...(limitsChanged
             ? [
                 "Research limits have changed. Current limits:\n" +
                   JSON.stringify(m.research.limits, null, 2) +
                   "\nUsed budgets and completed results are unchanged.",
-              ]
-            : []),
-          ...(reopened
-            ? [
-                "The Researcher process is restarting after its previous process failed. Its saved conversation is retained. Inspect current records before repeating unfinished tools whose outcomes are uncertain.",
               ]
             : []),
           ...(restored.length

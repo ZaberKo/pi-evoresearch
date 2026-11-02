@@ -51,6 +51,7 @@ import {
 } from "../domain/research.js";
 import { isReviewActive } from "../domain/review.js";
 import { researchError } from "../research-error.js";
+import { rollbackWorkerLaunch } from "./worker-launches.js";
 /** Returned by complete_worker once the result is recorded. */
 export interface CompletionRecord {
   worker_id: string;
@@ -426,7 +427,20 @@ export class ResearchService {
       requestId,
       fingerprint,
     );
-    if (previous) return previous;
+    if (previous) {
+      if (
+        this.store.hasReceipt(
+          this.researchId,
+          "worker_launch_failed",
+          "launch-failed:" + previous.result.worker_id,
+        )
+      )
+        fail(
+          "This launch was withdrawn because its successful return was not saved. Submit a new proposal if it is still needed.",
+          "launch_failed",
+        );
+      return previous;
+    }
     const research = this.research();
     if (
       typeof assignment !== "string" ||
@@ -571,6 +585,20 @@ export class ResearchService {
   }
   pause(requestId?: string) {
     return this.lifecycle.pause(requestId);
+  }
+  failUndeliveredLaunch(workerId: string) {
+    return this.store.mutate(
+      this.researchId,
+      "worker_launch_failed",
+      (m) => {
+        return rollbackWorkerLaunch(
+          this.store,
+          m,
+          this.store.worker(this.researchId, workerId),
+        );
+      },
+      "launch-failed:" + workerId,
+    );
   }
   resume(requestId?: string, task?: import("../protocol/index.js").TaskSpec) {
     return this.lifecycle.resume(requestId, task);

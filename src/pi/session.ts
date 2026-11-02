@@ -51,7 +51,6 @@ import type {
 } from "../protocol/index.js";
 import {
   reference,
-  assertClosedBranch,
   openFixedBranch,
   openRecordedSession,
   initializeWorkerContext,
@@ -66,7 +65,6 @@ import {
 export interface ResearchSessionOptions {
   role: Role;
   modelControl?: ModelControl;
-  validateResumedContext?: boolean;
   /** Defaults frozen at Research start, separate from explicit role overrides. */
   modelDefaults?: RoleConfig;
   cwd: string;
@@ -153,8 +151,6 @@ export async function createResearchSession(
   let inherited = false;
   if (options.sessionRef) {
     manager = openRecordedSession(options.sessionRef, options.cwd, sessionDir);
-    if (options.validateResumedContext && manager.getLeafId())
-      assertClosedBranch(manager, manager.getLeafId()!);
   } else {
     const source = options.role === "worker" ? options.parentRef : null;
     if (source) {

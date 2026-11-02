@@ -16,7 +16,7 @@
 | `complete_worker`                | —          | 可用   | —        | —                             |
 | `background_bash` / `bash_job` | 可用 | 可用 | 只读检查 | 不额外注入 |
 | `background_bash` 的 `evaluation:true` | — | 可用 | — | — |
-| `list_completed_workers`         | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
+| `list_workers`         | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
 | `get_worker`                     | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
 | `get_result_frontier`            | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
 
@@ -52,9 +52,11 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 { "worker_id": "abcdefghijkl", "status": "accepted" }
 ```
 
-它表示已经接受，不表示 Worker 已完成。Supervisor 随后创建独立分支/worktree 并启动 Worker；Researcher 可继续工作。最后一个 proposal 名额被接受时，工具同时提醒已达上限，之后调用返回预算错误；不会自动暂停研究。assignment 保存为该 Worker 实验目录中的 `assignment.md`。
+它表示已经接受，不表示 Worker 已完成。成功工具返回写入原生 JSONL 后，Supervisor 才创建独立分支/worktree 并启动 Worker；此前保留 queued。Researcher 可继续工作。最后一个 proposal 名额被接受时，工具同时提醒已达上限，之后调用返回预算错误；不会自动暂停研究。assignment 保存为该 Worker 实验目录中的 `assignment.md`。
 
 父 Worker 必须完成并有最终会话；程序检查其分支当前内容仍与完成结果一致，才将其固定的 `final_commit` 用作新 Worker 的 `parent_commit`。预算或容量限制、无效父代、父代证据变化都会返回具体错误。同一回复可包含多次派发；是否被接受逐项检查。暂停阻止后续模型请求；暂停前已发出请求产生的派发工具仍可完成登记，新 Worker 在首次模型请求前等待恢复。
+
+若工具报错，或 Researcher 已退出并完成收尾而仍未保存本次成功返回，则撤销这次未生效派发：确认所属进程退出，删除本次 worktree/分支；在一个事务中标记 failed、保留原因、退回 proposal 次数并使原请求返回失败。历史事件和接受回执保留用于审计，同一请求不能再次返回成功。暂停或 API 等待不触发撤销；正常启动后失败的 Worker 不退次数。其他工具沿用事务、去重和所属进程退出清理，不因返回缺失额外回滚文件或停止效果。
 
 同时保存派发会话的引用，供后续 Reviewer 提取摘要及近期对话文字；不会在 launch 时预先运行审查或摘要模型。来源边界见 [CONTEXT.md](CONTEXT.md#reviewer继承派发意图)。
 
@@ -170,15 +172,15 @@ Git 提交和 SQLite 事务分开完成：记录文件提交并复核后，数�
 
 如果 Worker 在没有待完成任务时直接结束对话、没有记录完成或主动放弃，记为 failed。通知说明它未正常交付，并附最后回复；Researcher 无需了解 Worker 内部工具调用细节。
 
-## list_completed_workers
+## list_workers
 
-用途是快速比较大量**已完成**方案，默认 30 项，`limit` 为 1–100。不列 baseline、在途或失败 Worker。
+列出本研究所有状态的 Worker，默认按创建时间从新到旧返回 30 项，`limit` 为 1–100。不列 baseline；运行、失败、中断和已完成记录都可查询。
 
 默认按 `created_at` 降序排列。按主指标排序使用 `field: "primary"` 和 spec 声明的 `key`（不带 `primary.` 前缀）；`direction` 省略时也是降序，不会根据指标优化方向自动改变。
 
 ```json
 {
-  "filters": { "primary.loss": { "$lt": 0.2 } },
+  "filters": { "status": "completed", "result.primary.loss": { "$lt": 0.2 } },
   "sort": { "field": "primary", "key": "loss", "direction": "asc" },
   "limit": 20
 }
@@ -191,6 +193,10 @@ Git 提交和 SQLite 事务分开完成：记录文件提交并复核后，数�
   "workers": [
     {
       "worker_id": "abcdefghijkl",
+      "parent_worker_id": null,
+      "status": "completed",
+      "created_at": 1793462400000,
+      "finished_at": 1793462460000,
       "description": "探索重复计算的复用",
       "result": {
         "primary": { "loss": 0.15 },
@@ -208,19 +214,19 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 
 ### filters
 
-查询对象是 `result`，使用 UCAST 的 MongoDB 风格 JSON 条件，不是手写字符串表达式：
+查询对象是 Worker，使用 UCAST 的 MongoDB 风格 JSON 条件。允许字段为 `worker_id`、`parent_worker_id`、`description`、`status`、`created_at`、`finished_at`、`result.primary.*`、`result.auxiliary.*`、`result.selected_runs`。字段清单及含义也直接提供在工具说明和 filters 参数说明中，并与程序校验共用同一份定义。
 
 | 支持项    | 说明                                                          |
 | --------- | ------------------------------------------------------------- |
-| 字段      | `primary.*`、`auxiliary.*`、`selected_runs`；点号表示嵌套访问 |
+| 字段      | 上述 Worker 字段；点号表示 result 内的嵌套访问 |
 | 比较      | `$eq`、`$ne`、`$lt`、`$lte`、`$gt`、`$gte`                    |
 | 集合/数组 | `$in`、`$nin`、`$all`、`$size`                                |
 | 存在性    | `$exists`                                                     |
 | 组合      | `$and`、`$or`、`$nor`、`$not`；多个字段默认 AND               |
 
-比较值须是 JSON 标量，数组条件元素也须是标量；不支持整对象相等、正则或执行代码。`{}` 表示所有完成结果。不支持按 parent、description、assignment 或 status 筛选。
+比较值须是 JSON 标量，数组条件元素也须是标量；不支持整对象相等、正则或执行代码。`{}` 表示所有 Worker。时间字段为 Unix 毫秒，使用 `$gte`/`$lt` 等条件查询区间；`finished_at: null` 表示尚未记录结束时间。description 仅支持精确比较，不支持子串或正则搜索。未完成 Worker 的 result 返回 null；不能读取 latest run 的临时指标。缺失值和 null 不参与大小比较，数字与字符串也不隐式转换。
 
-例如 `{"$or":[{"primary.loss":{"$lt":0.2}},{"auxiliary.seconds":{"$lte":10}}]}`。条件只针对已确认 result，不能用它查询 latest run 的临时指标。
+例如 `{"status":"failed","created_at":{"$gte":1793462400000,"$lt":1793548800000}}` 查询指定创建时间区间内当前失败的 Worker。比较成绩时使用 `{"status":"completed","result.primary.loss":{"$lt":0.2}}`。
 
 ### sort 与 cursor
 
@@ -292,7 +298,7 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 
 方向来自 spec，计算只用 primary。被支配的 baseline 会离开前沿，但仍保存在 Research 记录中。cursor 固定同一历史版本；省略后重新查询当前前沿。
 
-实现：[role tools](../../src/runner/tools.ts)、[query tools](../../src/roles/query-tools.ts)、[queries](../../src/store/queries.ts)、[result-filter](../../src/store/result-filter.ts)、[service](../../src/supervisor/service.ts)。
+实现：[role tools](../../src/runner/tools.ts)、[query tools](../../src/roles/query-tools.ts)、[queries](../../src/store/queries.ts)、[worker-filter](../../src/store/worker-filter.ts)、[service](../../src/supervisor/service.ts)。
 
 ### 最终版本与重复测量
 

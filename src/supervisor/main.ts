@@ -1,5 +1,9 @@
 import { AgentStorageError } from "./errors.js";
 import {
+  undeliveredLaunchReason,
+  mayHaveUndeliveredLaunch,
+} from "./worker-launches.js";
+import {
   OperationQueue,
   PENDING_OPERATION as PENDING,
 } from "./operation-queue.js";
@@ -17,7 +21,7 @@ import { Store, type Mutation } from "../store/index.js";
 import { findDatabaseError } from "../store/errors.js";
 import { ResearchService, type Actor } from "./service.js";
 import { startServer } from "../server/index.js";
-import { createWorktree, safePath } from "../git.js";
+import { createWorktree, removeWorkerWorktree, safePath } from "../git.js";
 import {
   atomicWrite,
   id,
@@ -36,7 +40,11 @@ import {
   type Worker,
 } from "../protocol/index.js";
 import { LLMScheduler } from "../llm/index.js";
-import { assertClosedBranch, completeLaunchSnapshot } from "../pi/context.js";
+import {
+  assertClosedBranch,
+  completeLaunchSnapshot,
+  recordedLaunchResult,
+} from "../pi/context.js";
 import { readRecordedSessionAsync } from "../pi/session-records.js";
 import type { RunnerOptions } from "../runner/main.js";
 import { launchRoleProcess } from "../runner/process.js";
@@ -105,6 +113,8 @@ export class Supervisor {
   private reviewerContexts = new Map<string, ReviewerBackground>();
   private readonly operations: OperationQueue;
   private completedLaunchSnapshots = new Set<string>();
+  /** Updated by session publications; queued launches do not poll their JSONL. */
+  private launchResults = new Map<string, "pending" | "succeeded" | "failed">();
   private roles = new Map<string, LiveRole>();
   private retired = false;
   private guard?: ProcessGuard;
@@ -658,9 +668,56 @@ export class Supervisor {
     });
     if (actor.role === "researcher" && !initializationFailed)
       for (const worker of this.store.workers(this.researchId)) {
-        if (worker.researcher_session_snapshot?.file_path === session.file_path)
+        if (
+          worker.researcher_session_snapshot?.file_path === session.file_path
+        ) {
+          if (mayHaveUndeliveredLaunch(worker))
+            this.observeLaunchResult(worker);
           this.finalizeResearcherSnapshot(worker.worker_id);
+        }
       }
+  }
+  private observeLaunchResult(worker: Worker) {
+    const recorded = this.launchResults.get(worker.worker_id);
+    // Saved returns are immutable; publications only need to recheck pending calls.
+    if (recorded && recorded !== "pending") return recorded;
+    const source = worker.researcher_session_snapshot;
+    if (!source) return "succeeded" as const;
+    const state = recordedLaunchResult(
+      source,
+      this.service.research().directory,
+      this.store.proposalRequest(this.researchId, worker.worker_id),
+    );
+    this.launchResults.set(worker.worker_id, state);
+    return state;
+  }
+  private async withdrawLaunch(worker: Worker): Promise<void> {
+    if (!(await this.closeWorkerProcesses(worker, undeliveredLaunchReason)))
+      return;
+    await removeWorkerWorktree(researchTask(this.service.research()), worker);
+    this.service.failUndeliveredLaunch(worker.worker_id);
+    this.launchResults.delete(worker.worker_id);
+  }
+  private async settleWorkerLaunches(sourceEnded: boolean): Promise<boolean> {
+    let settled = true;
+    for (const worker of this.store.workers(this.researchId)) {
+      if (!mayHaveUndeliveredLaunch(worker)) continue;
+      const previous = this.launchResults.get(worker.worker_id);
+      const result =
+        previous === undefined || (sourceEnded && previous === "pending")
+          ? this.observeLaunchResult(worker)
+          : previous;
+      if (result === "failed" || (sourceEnded && result === "pending")) {
+        await this.withdrawLaunch(worker);
+        if (
+          mayHaveUndeliveredLaunch(
+            this.store.worker(this.researchId, worker.worker_id),
+          )
+        )
+          settled = false;
+      }
+    }
+    return settled;
   }
   private finalizeResearcherSnapshot(workerId: string): boolean {
     const worker = this.store.worker(this.researchId, workerId);
@@ -670,6 +727,8 @@ export class Supervisor {
     const complete = completeLaunchSnapshot(
       initial,
       this.service.research().directory,
+      !!this.runtime("researcher")?.done &&
+        !this.roleFinishing(this.runtime("researcher")!),
     );
     if (!complete) return false;
     this.completedLaunchSnapshots.add(complete.branch_hash);
@@ -1066,20 +1125,7 @@ export class Supervisor {
             "Previous Reviewer exited before feedback",
           );
         }
-        if (!this.finalizeResearcherSnapshot(workerId!)) {
-          const researcher = this.runtime("researcher");
-          if (
-            researcher?.done ||
-            ["failed", "stopped"].includes(
-              this.service.research().researcher_status,
-            )
-          )
-            fail(
-              "Review cannot start because the assignment's launch context was not saved completely. Repeating this request cannot repair it; preserve your work and report this blocker when abandoning the assignment.",
-              "incomplete_launch_snapshot",
-            );
-          return PENDING;
-        }
+        if (!this.finalizeResearcherSnapshot(workerId!)) return PENDING;
         const validated = await this.service.validateWorker(workerId!);
         // Another request may have claimed this Worker while worktree files were read.
         if (
@@ -1314,6 +1360,18 @@ export class Supervisor {
     }
   }
   private async cancelWorker(worker: Worker): Promise<void> {
+    if (!(await this.closeWorkerProcesses(worker, worker.cancellation!.reason)))
+      return;
+    if (
+      this.store.worker(this.researchId, worker.worker_id).status ===
+      "cancelling"
+    )
+      this.service.finishWorkerStop(worker.worker_id);
+  }
+  private async closeWorkerProcesses(
+    worker: Worker,
+    reason: string,
+  ): Promise<boolean> {
     const owned = this.runtimes().filter(
       ({ runtime }) => runtime.worker_id === worker.worker_id,
     );
@@ -1322,14 +1380,10 @@ export class Supervisor {
       return role ? [role] : [];
     });
     for (const role of live)
-      role.controller.abort(
-        new Error(
-          "Worker cancelled by the Researcher: " + worker.cancellation!.reason,
-        ),
-      );
+      role.controller.abort(new Error("Worker is closing: " + reason));
     // Each role's guard drains its own commands/helpers. Keep the slot until
     // role writers have exited and any formal execution is confirmed gone.
-    if (owned.some(({ runtime }) => this.roleFinishing(runtime))) return;
+    if (owned.some(({ runtime }) => this.roleFinishing(runtime))) return false;
     for (const { runtime } of owned)
       if (
         runtime.guard_pid &&
@@ -1338,26 +1392,21 @@ export class Supervisor {
           supervisor_start_identity: runtime.guard_start_identity ?? null,
         })) !== "stopped"
       )
-        return;
+        return false;
     if (
       owned.some(
         ({ runtime }) =>
           runtime.cleanup && runtime.cleanup.status !== "confirmed",
       )
     )
-      return;
+      return false;
     const executions = await this.service.reconcileExecutions(worker.worker_id);
     if (
       this.closing ||
       owned.some(({ runtime }) => this.roleFinishing(runtime)) ||
       executions.some((item) => item.state !== "exited")
     )
-      return;
-    if (
-      this.store.worker(this.researchId, worker.worker_id).status !==
-      "cancelling"
-    )
-      return;
+      return false;
     for (const review of this.store.reviews(
       this.researchId,
       worker.worker_id,
@@ -1372,7 +1421,7 @@ export class Supervisor {
             source: "supervisor",
             operation: "cancel_worker",
             occurred_at: new Date().toISOString(),
-            message: worker.cancellation!.reason,
+            message: reason,
           },
         });
       });
@@ -1387,7 +1436,7 @@ export class Supervisor {
           "request_cancelled",
         );
     }
-    this.service.finishWorkerStop(worker.worker_id);
+    return true;
   }
   private async schedule() {
     if (this.closing) return;
@@ -1397,6 +1446,11 @@ export class Supervisor {
     const researcherFinishing = researcher && this.roleFinishing(researcher);
     const cleanupBlocked =
       researcher?.cleanup && researcher.cleanup.status !== "confirmed";
+    // No successor may resume the conversation before undelivered launches
+    // from the departed writer have been settled.
+    const launchesSettled = await this.settleWorkerLaunches(
+      !live && !researcherFinishing && !cleanupBlocked,
+    );
     if (
       !live &&
       !researcherFinishing &&
@@ -1425,6 +1479,7 @@ export class Supervisor {
     if (
       !live &&
       !researcherFinishing &&
+      launchesSettled &&
       !["failed", "stopped"].includes(this.service.research().researcher_status)
     )
       await this.launch("researcher");
@@ -1455,6 +1510,10 @@ export class Supervisor {
       if (TERMINAL_WORKERS.has(worker.status) || worker.status === "cancelling")
         continue;
       if (worker.status === "queued") {
+        const launch =
+          this.launchResults.get(worker.worker_id) ??
+          this.observeLaunchResult(worker);
+        if (launch !== "succeeded") continue;
         try {
           await createWorktree(researchTask(research), worker);
           await mkdir(worker.experiment_path, {

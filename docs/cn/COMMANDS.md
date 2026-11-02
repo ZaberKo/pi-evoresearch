@@ -36,7 +36,7 @@ proposal 总数、研究时间和 Worker 并发上限只限制是否接收新 Wo
 
 `resume` 只恢复当前 Supervisor 仍管理、尚未结束的 `api_error` Agent；历史审查和已经取消、完成的角色不会重新启动。API 恢复从失败前的有效上下文继续 Pi 原生请求和重试，不重新执行成功工具，不额外压缩原对话，也不为 Worker／Reviewer 添加恢复指令。已经开始的摘要或自动压缩继续原操作。Researcher 在本次恢复了 API 出错角色时会收到一条状态通知，放在积压 Worker 更新之后、同一批交给模型；它描述正在重试，不保证 API 已正常。
 
-内部故障记录为 `failed`，走原有角色收尾。确认旧进程及资源已收尾后，`resume` 将故障 Researcher 设为 `starting`、重新打开原会话，同时恢复其他当前 API 等待角色并将研究设为 `running`。会话不可安全继续或问题仍未解决时，Researcher 再次报错并暂停研究，不用摘要替代，也不重放未完成工具。内部故障的下游 Worker／Reviewer 不自动恢复。Supervisor 自身致命失败则完整收尾退出，之后使用 `start` 加载保存进度。
+内部故障记录为 `failed`，走原有角色收尾。确认旧进程及资源已收尾后，`resume` 将故障 Researcher 设为 `starting`、重新打开原会话，同时恢复其他当前 API 等待角色并将研究设为 `running`。文件完整性或会话身份校验失败、或问题仍未解决时，Researcher 再次报错并暂停研究。单纯缺少工具返回交给 Pi 原生处理，不用摘要替代，也不重放未完成工具。内部故障的下游 Worker／Reviewer 不自动恢复。Supervisor 自身致命失败则完整收尾退出，之后使用 `start` 加载保存进度。
 
 `resume` 不重置累计 proposal 数或开始时间；暂停期间仍计入研究总时间。其状态判断如下：
 

@@ -39,7 +39,7 @@ it.each(["worker", "reviewer"] as const)(
     expect(context).toContain("/worktree");
     expect(context).not.toContain("/research-secret");
     expect(context).not.toContain("unrelated error");
-    expect(context).not.toContain("list_completed_workers");
+    expect(context).not.toContain("list_workers");
   },
 );
 

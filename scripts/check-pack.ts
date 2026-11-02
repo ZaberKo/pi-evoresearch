@@ -318,7 +318,7 @@ for (const background of [false, true]) {
   const config = mergeConfig().effective;
   config.roles.researcher = {model: "pack-probe/test", thinkingLevel: "off"};
   const scope = "pack-probe-" + background;
-  const unbind = bindRuntime(scope, {providers: [fake.provider], queryTools: ["get_worker", "list_completed_workers", "get_result_frontier"].map(name => ({
+  const unbind = bindRuntime(scope, {providers: [fake.provider], queryTools: ["get_worker", "list_workers", "get_result_frontier"].map(name => ({
     name, label: name, description: "Package probe query", parameters: {type: "object", properties: {}},
     async execute() {queryCalls++; return {content: [{type: "text", text: "package evidence"}], details: {}};}
   }))});

@@ -1,4 +1,4 @@
-import { resultFilter, canonicalFilter } from "./result-filter.js";
+import { workerFilter, canonicalFilter } from "./worker-filter.js";
 import { git } from "../git.js";
 import { researchTask } from "../task/index.js";
 import { resolve, join } from "node:path";
@@ -135,12 +135,12 @@ export class Queries {
           Object.keys(sort).join(", "),
       );
     const research = this.store.getResearch(this.researchId);
-    const matches = resultFilter(filters);
+    const matches = workerFilter(filters);
     // The read transaction is synchronous: the predicate cannot change mid-query.
-    // Match only the small result JSON inside SQLite, before sorting/pagination;
-    // no full Worker rows are materialized in JS for filtering.
+    // Filter in SQLite before sorting and pagination; no temporary Worker shape
+    // is substituted for the stored record.
     this.store.db.function(
-      "evoresearch_result_matches",
+      "evoresearch_worker_matches",
       { deterministic: true },
       (json) => (json === null ? 0 : Number(matches(JSON.parse(String(json))))),
     );
@@ -172,7 +172,7 @@ export class Queries {
           key: sort.field === "primary" ? sort.key : undefined,
           direction: sort.direction ?? "desc",
         },
-        kind: "list",
+        kind: "list_workers",
       }),
     );
     const pos = this.position(cursor, query);
@@ -187,8 +187,9 @@ export class Queries {
     const sourceArg = historical
       ? JSON.stringify(historical.workers)
       : this.researchId;
+    // Results become public only on completion, matching the returned summary.
     const from =
-      " FROM workers WHERE status='completed' AND evoresearch_result_matches(json_extract(data,'$.result'))=1";
+      " FROM workers WHERE evoresearch_worker_matches(CASE WHEN status='completed' THEN data ELSE json_set(data,'$.result',NULL) END)=1";
     const total = (
       this.store.db
         .prepare(cte + " SELECT COUNT(*) AS n" + from)
@@ -220,8 +221,12 @@ export class Queries {
     return {
       workers: workers.map((worker) => ({
         worker_id: worker.worker_id,
+        parent_worker_id: worker.parent_worker_id,
         description: worker.description,
-        result: completedResult(worker),
+        status: worker.status,
+        created_at: worker.created_at,
+        finished_at: worker.finished_at,
+        result: worker.status === "completed" ? completedResult(worker) : null,
       })),
       total_workers: total,
       next_cursor:

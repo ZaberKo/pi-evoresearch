@@ -62,7 +62,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `status`、`pause_reason`                      | running/paused/stopped；研究状态直接读取 status。暂停原因 user/researcher_error/null 在 stop 后保留；预算只参与新 Worker 准入，不写暂停状态 |
 | `created_at`                                  | 开始时间，毫秒时间戳，也是 walltime 预算起点                                                                                                                                                                    |
 | `state_version`                               | 本 Research 最近一次已提交业务状态变更的序号                                                                                                                                                                    |
-| `worker_launches`                             | 已接受的 proposal 总数，失败 Worker 也占已用次数                                                                                                                                                                |
+| `worker_launches`                             | 已生效或仍等待返回确认的 proposal 数；启动后失败仍占次数，未保存成功返回而撤销的派发退回次数                                                                                                                                                                |
 | `researcher_refresh_count`                    | 当前 Research 成功完成的主动 refresh 次数，从 0 开始；只用于统计，不参与身份校验                                                                                                                                |
 | `researcher_session`                          | 当前 Researcher 的 SessionRef，尚未保存时为 null                                                                                                                                                                |
 | `researcher_status`                           | Researcher 状态：starting/running/idle/api_error/failed/stopped。running 覆盖输入准备、推理、工具执行和压缩；idle 表示本轮结束，api_error 表示原角色等待 API 恢复。全局 pause 不覆盖 Agent 原阶段，只阻止新模型请求 |
@@ -142,7 +142,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 `selected_runs` 在完成时根据实际 HEAD 和 evaluations 记录计算，不维护“当前 HEAD 对应 runs”的数据库字段。筛选规则见[最终版本与重复测量](TOOLS.md#最终版本与重复测量)。生成的编号列表与聚合值同时保存在 `workers.data.result` 和 Git 中的 `result.json`；events 记录相应 Worker 变化。reset 不删除 evaluations 或 reviews，只改变 Git 历史中哪些输出提交仍被保留。
 
-数据库为审计保留 Markdown 原文；`list_completed_workers` 和 `get_worker` 是另外设计的接口，不直接展开这些全文。[工具参考](TOOLS.md)给出了实际返回值。
+数据库为审计保留 Markdown 原文；`list_workers` 和 `get_worker` 是另外设计的接口，不直接展开这些全文。[工具参考](TOOLS.md)给出了实际返回值。
 
 ## Review、Evaluation 与错误
 
@@ -237,8 +237,8 @@ Reviewer 异常退出时若意见已被接纳，通过 Store 读取 `receipts` �
 
 - 当前 snapshot/list/get 直接读取当前表，在一个读事务内保持一致；不需要回放 events。
 - 请求旧版本时，从初始创建事件开始，用 SQLite 迭代器按 seq 读取，在单次重建独占的对象上依次应用 changes，还原到指定时点。不会先将全部事件加载到数组，也不会每应用一个变化就复制整个实体。序号缺失时明确报错；各次请求不共享可变快照或跨请求缓存。例如最后事件可能只含 status，必须叠加此前的 assignment/result，不能把最后一个事件当完整 Worker。
-- `list_completed_workers` 的 cursor 固定首次 seq。后续若数据库已前进，读取那个历史快照继续过滤、排序和分页；普通无 cursor 查询走当前表。
-- UCAST 对 result JSON 执行筛选，嵌入 SQLite 查询后再排序/分页；不是把所有 Worker 正文读入 JavaScript 筛选。
+- `list_workers` 的 cursor 固定首次 seq，覆盖所有 Worker 状态及允许的身份、状态、时间和 result 字段。后续若数据库已前进，读取那个历史快照继续过滤、排序和分页；普通无 cursor 查询走当前表。
+- UCAST 对允许查询的 Worker 字段执行筛选，嵌入 SQLite 查询后再排序/分页；未完成的 result 在查询中视为 null，不对外暴露暂存成绩。
 - `get_worker` 只查当前详情，并在数据库读事务结束后读取 Git HEAD；文件系统和数据库之间不构成一个联合历史快照。
 
 历史 snapshot 与已停止研究的当前 snapshot 清空 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史，研究停止后返回空队列。快照与 SSE 共用实时状态读取规则，后台仍存活的外部请求不因界面清空而提前释放。JSONL 的对话历史读取直接使用实体 SessionRef：`last_entry_id` 限定完整历史，`leaf_id` 与 `branch_hash` 定位并校验选中分支；不另外保存会话字节边界。`session_files` 仅索引曾经使用的会话文件，以便角色重载或重试后仍能汇总旧会话用量。历史主角色用量由已有 events 的 SessionRef 变更还原各会话在所选 seq 的最后记录边界，按原生记录 ID 累计；helper 用量按 event.created_at 尽力限定。不在 events 或 SQLite 中另存用量副本。Researcher 初始化失败的诊断引用通过事件的 `usage_session` 发布，参与历史用量累计，但不替换实体的上下文来源；只保存引用，不复制用量或对话。execution.log 不保留中间历史；已归档运行的日志从 output_commit 读取；失败但未归档的运行在历史中显示日志未保存，不读取之后可能修改的磁盘文件。强杀收尾后 unknown 运行仍尽力读取现存文件。events 只重建研究实体，不保证还原任意时刻所有文件和进程。
