@@ -50,6 +50,18 @@ Research directory: /project/.evoresearch/<research-id>
 
 路径说明与开始指令属于同一条 user 消息，没有嵌入任务 Markdown/spec 正文，因此不额外加 XML 引用层。system prompt 要求 Researcher 先读任务 Markdown、spec 和 baseline 结果，再开始研究。文件名可自定义；消息中的实际路径用于定位文件。已完成 Worker 的证据通过文件或查询工具按需读取。
 
+`/evoresearch start <user_prompt>` 可为本次启动补充任意用户输入。在上述开场说明与文件路径之间插入：
+
+```text
+The user provided the following message when starting this research:
+
+<user_message>
+{用户输入}
+</user_message>
+```
+
+用户输入与路径属于同一条首轮 user 消息，不预设为探索方向或仅适用于首批 proposal。不输入或只输入空白时，说明和标签块整体省略。命令后的正文保留引号、反斜杠和换行；标签内的 `&`、`<`、`>` 进行 XML 转义。选择加载旧研究时使用本次输入，不传则不额外插入旧输入；原会话中的历史内容仍按原有摘要流程保留。API 恢复和内部故障 resume 不重复追加启动输入。
+
 ## Researcher 的共享 summary
 
 Researcher 的 compact 与 refresh 使用同一个 `researcherSummary()`。结果包含：
@@ -238,7 +250,7 @@ JSONL 损坏、会话身份或分支内容不符时仍明确失败。仅缺少�
 
 ## 程序构造的消息
 
-初始化任务、审查材料、完成通知、摘要说明和控制通知由相应 TypeScript 代码直接组合。短消息与调用逻辑放在一起，条件由代码判断；不使用额外模板库，也不为每句话建立 Markdown 文件。Worker 首次消息只为 assignment 使用 XML 引用边界；Reviewer 首次消息及后续任务也使用 XML 引用边界。插入 XML 边界内的文本中，`&`、`<`、`>` 进行 XML 转义。Researcher 首次消息只有文件引用和开始指令，不嵌入任务正文。报告、审查反馈等其他普通通知仍按各自用途构造。程序不解释正文中的 `$1`、`{{...}}` 等字符；原生 `prompt()` 是否展开模板遵循该调用的 Pi 设置。
+初始化任务、审查材料、完成通知、摘要说明和控制通知由相应 TypeScript 代码直接组合。短消息与调用逻辑放在一起，条件由代码判断；不使用额外模板库，也不为每句话建立 Markdown 文件。Worker 首次消息只为 assignment 使用 XML 引用边界；Reviewer 首次消息及后续任务也使用 XML 引用边界。插入 XML 边界内的文本中，`&`、`<`、`>` 进行 XML 转义。Researcher 首次消息包含文件引用、开始指令和可选的启动用户输入，不嵌入任务文件正文。报告、审查反馈等其他普通通知仍按各自用途构造。程序不解释正文中的 `$1`、`{{...}}` 等字符；原生 `prompt()` 是否展开模板遵循该调用的 Pi 设置。
 
 完整角色规则仍保存在 `src/roles/instructions/*.md`，`research-explorer` 定义仍保存在 `src/roles/agents/research-explorer.md`。它们承担独立的角色说明，和程序生成的短通知用途不同。
 

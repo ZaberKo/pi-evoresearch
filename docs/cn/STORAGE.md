@@ -144,6 +144,8 @@ Windows 先探测 PID 是否存在，明确已退出时不再启动 PowerShell �
 - **全新开始**：创建独立 `research_id`，冻结当前任务、baseline 和配置，使用干净的上下文；刷新计数从 0 开始，旧研究保持独立。
 - **加载旧研究**：保留原研究身份、已用预算、开始时间和成果，创建新的 Researcher 原生会话。加载来源的准备与管理权认领在同一事务完成，争抢失败不会改写旧研究的上下文引用。复用 refresh 的共享 summary 构建机制，附上正常退出或未正常收尾的说明，以及需要决策的 Worker 和不确定实验。旧对话仅用于摘要，不复制最近消息、不重放工具交互。原任务和配置不会被当前文件悄悄替换。
 
+`start [user_prompt]` 的可选输入在取得 Supervisor 管理权的同一事务中保存到 Research 的 `startup_input`，随后加入新 Researcher 的首轮消息；认领失败不覆盖它。不传或只传空白时清除该字段，历史事件及会话保留原内容。resume 沿用原会话，不重复追加该输入。
+
 首次 `start` 成功后自动 attach 到该 Research，后续操作针对它；Pi `/reload` 保留当前进程中的选择。`attach` 无参数时列出当前 Git 项目的研究，传 `research_id` 时直接连接。`view` 和 `dashboard` 未 attach 时会报错，不自动选择研究。`start` 发现已有活实例时拒绝重复启动，提示先 attach，必要时停止它。加载不自动重新启动旧 Worker，也不解除既有暂停或预算限制。无交互界面的 `start` 在没有活实例时直接创建新研究。
 
 attach 首先在 SQLite 原子占用该研究，运行中和已停止的记录均只允许一个 Pi attach；原 Pi detach、退出或被确认已退出后，另一 Pi 才可接手。运行中连接已发布的 Supervisor 内部 API，并核对研究 ID 和实例 ID。已停止记录由当前 Pi 创建随机回环端口的只读 API，供 TUI 获取保存状态；两者均不提供网页。`dashboard` 按需在当前 Pi 启动独立网页服务，运行中将已认证 API 请求转发到 Supervisor，停止后直接读取保存记录。网页服务优先使用研究配置端口，占用时改用系统分配端口。stop、detach、切换 attachment 或退出 Pi 都关闭网页服务；stop 保留只读 attachment 及其占用，不自动重开网页。只读服务不轮询其他 Pi；实时网页仅保留 Supervisor 进程退出检测。

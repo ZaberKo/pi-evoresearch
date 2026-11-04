@@ -641,11 +641,9 @@ async function runRoleWithStore(
         initialNotificationsRecorded = true;
       }
       const firstInput =
-        role === "reviewer" || !(sessionRef || pendingContext?.source)
-          ? handle.initialPrompt
-          : pendingContext?.source
-            ? "The user loaded this research. Continue from the supplied research context and current records."
-            : "Research has resumed. Continue the research.";
+        role !== "reviewer" && sessionRef && !pendingContext?.source
+          ? "Research has resumed. Continue the research."
+          : handle.initialPrompt;
       startPrompt(firstInput);
     }
     while (!controller.signal.aborted) {

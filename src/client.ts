@@ -231,6 +231,7 @@ export async function reserveResearchDirectory(
 export async function startResearch(
   cwd: string,
   defaults?: RoleConfig,
+  startupInput?: string,
 ): Promise<Connection> {
   if (defaults) parseConfig({ roles: { researcher: defaults } });
   const {
@@ -322,7 +323,7 @@ export async function startResearch(
       throw error;
     }
     claimed = await claimAttachment(store, researchId);
-    await startSupervisor(store.path, researchId);
+    await startSupervisor(store.path, researchId, false, startupInput);
     return await connectionFor(store, researchId);
   } catch (error) {
     if (claimed && researchId) await releaseAttachment(store, researchId);
@@ -332,7 +333,10 @@ export async function startResearch(
   }
 }
 /** Load a saved research after the user selects it in start. Never attach to a live owner. */
-export async function loadResearch(researchId: string): Promise<Connection> {
+export async function loadResearch(
+  researchId: string,
+  startupInput?: string,
+): Promise<Connection> {
   const store = new Store(statePath());
   let claimed = false;
   try {
@@ -342,7 +346,7 @@ export async function loadResearch(researchId: string): Promise<Connection> {
       fail(
         "This research already has a running owner; stop it there before loading saved progress.",
       );
-    await startSupervisor(store.path, researchId, true);
+    await startSupervisor(store.path, researchId, true, startupInput);
     return await connectionFor(store, researchId);
   } catch (error) {
     if (claimed) await releaseAttachment(store, researchId);

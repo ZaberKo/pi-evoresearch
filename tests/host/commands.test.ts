@@ -237,10 +237,14 @@ it("does not change a background research's frozen defaults on attach or model s
   } as unknown as ExtensionCommandContext;
   try {
     await registered.handler("start", ctx);
-    expect(client.startResearch).toHaveBeenLastCalledWith("/tmp", {
-      model: "configured/a",
-      thinkingLevel: "high",
-    });
+    expect(client.startResearch).toHaveBeenLastCalledWith(
+      "/tmp",
+      {
+        model: "configured/a",
+        thinkingLevel: "high",
+      },
+      undefined,
+    );
     vi.mocked(client.checkTask).mockResolvedValue({
       project: [{ research: fixture.research, owner: "alive", unclean: false }],
     } as Awaited<ReturnType<typeof client.checkTask>>);
@@ -333,7 +337,9 @@ it.each(["new", "load", "cancel"])(
       },
     } as unknown as ExtensionCommandContext;
     try {
-      await registered.handler("start", ctx);
+      const startupInput =
+        '先看 "A" 和 worker\'s 结果。\n路径 C:\\data\\test；表达式 <x> & {{value}}';
+      await registered.handler("start " + startupInput, ctx);
       expect(ctx.ui.custom).toHaveBeenCalledTimes(choice === "cancel" ? 0 : 1);
       expect(client.checkTask).toHaveBeenCalledOnce();
       expect(ctx.ui.notify).toHaveBeenCalledWith(
@@ -349,6 +355,13 @@ it.each(["new", "load", "cancel"])(
       if (choice === "load")
         expect(client.loadResearch).toHaveBeenCalledWith(
           fixture.research.research_id,
+          startupInput,
+        );
+      if (choice === "new")
+        expect(client.startResearch).toHaveBeenCalledWith(
+          "/tmp",
+          expect.anything(),
+          startupInput,
         );
     } finally {
       await registered.handler("stop", ctx);

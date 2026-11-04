@@ -128,6 +128,8 @@ export interface Research {
   worker_launches: number;
   /** Successfully initialized explicit refreshes within this Research; starts at zero. */
   researcher_refresh_count: number;
+  /** User input supplied for the latest explicit start/load, when present. */
+  startup_input?: string;
   researcher_session: SessionRef | null;
   researcher_status: ResearcherStatus;
   limits: TaskLimits;

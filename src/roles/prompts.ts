@@ -47,8 +47,12 @@ export function roleTaskContext(
   reviewedCommit?: string,
   reviewerResumed = false,
 ): string {
-  if (role === "researcher")
-    return `Read the research instructions, research specification and baseline results at the paths below, then begin directing the research.\n\n${researchFileReferences(research)}`;
+  if (role === "researcher") {
+    const input = research.startup_input?.trim()
+      ? `The user provided the following message when starting this research:\n\n<user_message>\n${xmlText(research.startup_input)}\n</user_message>\n\n`
+      : "";
+    return `Read the research instructions, research specification and baseline results at the paths below, then begin directing the research.\n\n${input}${researchFileReferences(research)}`;
+  }
   if (!worker) throw new Error("Worker identity is required");
   const identity = `Worker ID: ${worker.worker_id}
 Worktree: ${worker.worktree_path} (branch ${worker.branch})

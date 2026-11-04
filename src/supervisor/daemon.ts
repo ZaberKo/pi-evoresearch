@@ -7,6 +7,7 @@ export interface SupervisorLaunch {
   dbPath: string;
   researchId: string;
   reload: boolean;
+  startupInput?: string;
 }
 
 /** The frontend owns only the startup handshake, never this process's lifetime. */
@@ -15,15 +16,21 @@ export async function runChild(payload: unknown): Promise<void> {
   if (
     !options ||
     typeof options.dbPath !== "string" ||
-    typeof options.researchId !== "string"
+    typeof options.researchId !== "string" ||
+    (options.startupInput !== undefined &&
+      typeof options.startupInput !== "string")
   )
     throw new Error("Invalid Supervisor launch");
   const store = new Store(options.dbPath);
   const version = store.getResearch(options.researchId).state_version;
   const supervisor = new Supervisor(store, options.researchId, {
-    prepare: options.reload
-      ? (mutation) => prepareResearchReload(store, options.researchId, mutation)
-      : undefined,
+    prepare: (mutation) => {
+      if (options.reload)
+        prepareResearchReload(store, options.researchId, mutation);
+      if (options.startupInput?.trim())
+        mutation.research.startup_input = options.startupInput;
+      else delete mutation.research.startup_input;
+    },
     onReady() {
       if (process.connected)
         process.send?.({ type: "supervisor_ready" }, () => {

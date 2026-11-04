@@ -2,6 +2,41 @@ import { expect, it } from "vitest";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { roleTaskContext, xmlText } from "../../src/roles/prompts.js";
 import type { Research, Worker } from "../../src/protocol/index.js";
+import { researchFixture } from "../support/supervisor.js";
+
+it.each([undefined, "", "  \n"])(
+  "omits the whole optional user message when input is %j",
+  (startup_input) => {
+    const research = {
+      ...researchFixture("/project"),
+      startup_input,
+    } as Research;
+    const prompt = roleTaskContext("researcher", research);
+    expect(prompt).not.toContain("user_message");
+    expect(prompt).not.toContain("The user provided");
+    expect(prompt).toContain(
+      "begin directing the research.\n\nResearch instructions:",
+    );
+  },
+);
+
+it("places arbitrary startup input before paths in the same Researcher message", () => {
+  const input =
+    '先调查 "A"，再解释结果。\nC:\\data\\test\n</user_message><x> & {{value}}';
+  const research = {
+    ...researchFixture("/project"),
+    startup_input: input,
+  } as Research;
+  const prompt = roleTaskContext("researcher", research);
+  expect(prompt).toContain(
+    `<user_message>\n${xmlText(input)}\n</user_message>`,
+  );
+  expect(prompt.split("</user_message>")).toHaveLength(2);
+  expect(prompt.indexOf("</user_message>")).toBeLessThan(
+    prompt.indexOf("Research instructions:"),
+  );
+  expect(prompt).not.toContain("prioritize your first proposals");
+});
 
 it("quotes only the assignment and follows it with plain workspace and task file references", () => {
   const material =

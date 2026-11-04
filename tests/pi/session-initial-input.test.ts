@@ -5,6 +5,8 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { reference } from "../../src/pi/context.js";
 import { usageScopeType } from "../../src/pi/usage.js";
+import { roleTaskContext, xmlText } from "../../src/roles/prompts.js";
+import { researchFixture } from "../support/supervisor.js";
 import { createResearchSession } from "../support/research-session.js";
 import {
   contextConfig as config,
@@ -16,6 +18,7 @@ const directory = useContextDirectories();
 
 it.each([
   ["researcher", false],
+  ["researcher", true],
   ["worker", false],
   ["worker", true],
 ] as const)(
@@ -36,9 +39,22 @@ it.each([
       models: [{ id: "test", contextWindow: 32768, maxTokens: 2048 }],
       tokensPerSecond: Infinity,
     });
-    fake.setResponses([fauxAssistantMessage("Ready")]);
+    const startupInput = '先调查 "A"。\n<x> & C:\\data';
+    let receivedMessages: unknown;
+    fake.setResponses([
+      (context) => {
+        receivedMessages = context.messages;
+        return fauxAssistantMessage("Ready");
+      },
+    ]);
     const runtime = await createContextRuntime(agentDir, fake.provider);
-    const initialPrompt = "CURRENT TASK\n\nBegin working on this task.";
+    const initialPrompt =
+      role === "researcher"
+        ? roleTaskContext(role, {
+            ...researchFixture(root),
+            startup_input: startupInput,
+          })
+        : "CURRENT TASK\n\nBegin working on this task.";
     const handle = await createResearchSession({
       role,
       cwd: root,
@@ -46,7 +62,9 @@ it.each([
       agentDir,
       config,
       initialPrompt,
-      parentRef: inherited ? reference(parent) : undefined,
+      parentRef: inherited && role === "worker" ? reference(parent) : undefined,
+      refreshSource:
+        inherited && role === "researcher" ? reference(parent) : undefined,
       reloadNotice: "Startup note <x> & details",
       summarize: async () => "Parent implementation summary",
       modelRuntime: runtime,
@@ -56,11 +74,16 @@ it.each([
         "CURRENT TASK",
       );
       expect(handle.initialPrompt).toContain(initialPrompt);
-      expect(handle.initialPrompt).toContain(
-        "<reload_notice>\nStartup note &lt;x&gt; &amp; details\n</reload_notice>",
-      );
+      if (role !== "researcher" || !inherited)
+        expect(handle.initialPrompt).toContain(
+          "<reload_notice>\nStartup note &lt;x&gt; &amp; details\n</reload_notice>",
+        );
       await handle.promptWhenReady(handle.initialPrompt);
       expect(fake.state.callCount).toBe(1);
+      if (role === "researcher")
+        expect(JSON.stringify(receivedMessages)).toContain(
+          JSON.stringify(xmlText(startupInput)).slice(1, -1),
+        );
       const branch = handle.manager.getBranch();
       const scope = branch.findIndex(
         (entry) =>
@@ -88,9 +111,10 @@ it.each([
         );
         expect(context).toContain("Parent implementation summary");
         expect(context).not.toContain("Parent implementation discussion");
-        expect(readFileSync(handle.sessionRef().file_path, "utf8")).toContain(
-          "Parent implementation discussion",
-        );
+        if (role === "worker")
+          expect(readFileSync(handle.sessionRef().file_path, "utf8")).toContain(
+            "Parent implementation discussion",
+          );
       } else expect(compact).toBeUndefined();
     } finally {
       await handle.dispose();

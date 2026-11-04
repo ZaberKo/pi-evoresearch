@@ -64,6 +64,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `state_version`                               | 本 Research 最近一次已提交业务状态变更的序号                                                                                                                                                                    |
 | `worker_launches`                             | 已生效或仍等待返回确认的 proposal 数；启动后失败仍占次数，未保存成功返回而撤销的派发退回次数                                                                                                                                                                |
 | `researcher_refresh_count`                    | 当前 Research 成功完成的主动 refresh 次数，从 0 开始；只用于统计，不参与身份校验                                                                                                                                |
+| `startup_input` | 本次显式 start/load 传入的用户原文；可选，在 Supervisor 启动事务中保存或清除，用于首轮消息，不在 resume 时重发 |
 | `researcher_session`                          | 当前 Researcher 的 SessionRef，尚未保存时为 null                                                                                                                                                                |
 | `researcher_status`                           | Researcher 状态：starting/running/idle/api_error/failed/stopped。running 覆盖输入准备、推理、工具执行和压缩；idle 表示本轮结束，api_error 表示原角色等待 API 恢复。全局 pause 不覆盖 Agent 原阶段，只阻止新模型请求 |
 | `limits`                                      | 当前生效的任务数量、时间和实验限制                                                                                                                                                                              |

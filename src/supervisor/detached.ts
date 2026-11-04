@@ -16,6 +16,7 @@ export async function startSupervisor(
   dbPath: string,
   researchId: string,
   reload = false,
+  startupInput?: string,
 ): Promise<void> {
   const store = new Store(dbPath);
   let version: number | undefined;
@@ -80,6 +81,7 @@ export async function startSupervisor(
             dbPath: resolve(dbPath),
             researchId,
             reload,
+            startupInput,
           } satisfies SupervisorLaunch);
         });
       } catch (error) {

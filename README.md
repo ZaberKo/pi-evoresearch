@@ -63,7 +63,7 @@ The Supervisor runs independently in the background. Closing the panel, browser 
 ```text
 /evoresearch help                   # Show command help
 /evoresearch check                  # Validate preparation and required plugins
-/evoresearch start                  # Start new research or load stopped progress
+/evoresearch start [user_prompt]    # Start new research or load stopped progress
 /evoresearch attach [research_id]   # Choose a research, or connect by ID
 /evoresearch detach                 # Disconnect; background research continues
 /evoresearch view                   # Open the attached research's TUI
@@ -74,6 +74,8 @@ The Supervisor runs independently in the background. Closing the panel, browser 
 ```
 
 `pause` blocks new model requests; requests already sent, tools and background experiments can finish. `resume` continues the current sessions, including active Agents waiting after an API error, and can apply changed limits in `research.md` without resetting spent budget. Researcher errors pause the research; fix the cause before resuming. Proposal and time budgets only limit new Workers. To continue stopped research, use `start` and choose its saved progress. Interrupted experiments are not automatically rerun.
+
+Append optional text after `start`, for example `/evoresearch start First investigate caching, then compare iteration depths.` It becomes part of the Researcher's first user message for a new or loaded research. Quotes, backslashes and line breaks are preserved; extra quoting is unnecessary. Omit it to start without an additional message.
 
 See [TUI controls and usage](docs/cn/USAGE.md), [command behavior](docs/cn/COMMANDS.md) and [dashboard views](docs/cn/UI.md).
 

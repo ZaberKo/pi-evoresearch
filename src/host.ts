@@ -83,7 +83,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
 };
 const HELP = [
   "/evoresearch check · validate research.md and required Pi plugins",
-  "/evoresearch start · start from research.md at the current Git repository root",
+  "/evoresearch start [user_prompt] · start from research.md with optional user input",
   "/evoresearch attach [research_id] · connect to a running or saved research",
   "/evoresearch detach · disconnect this Pi; leave background research running",
   "/evoresearch view · agent tree, population and settings",
@@ -263,7 +263,10 @@ export default function evoresearch(pi: ExtensionAPI) {
     },
     handler: async (args, ctx) => {
       try {
-        const [name, ...rest] = parseArguments(args);
+        // Startup input is prose, not shell arguments: retain quotes, backslashes and newlines.
+        const startup = /^\s*start(?:\s([\s\S]*))?$/.exec(args);
+        const startupInput = startup?.[1]?.trim() ? startup[1] : undefined;
+        const [name, ...rest] = startup ? ["start"] : parseArguments(args);
         const action = name ?? (connection ? "view" : "help");
         if (!COMMANDS.includes(action))
           throw new Error("Unknown command.\n" + HELP);
@@ -337,7 +340,10 @@ export default function evoresearch(pi: ExtensionAPI) {
               const index = choices.indexOf(choice);
               if (index > 0) {
                 await attach(
-                  await loadResearch(previous[index - 1]!.research_id),
+                  await loadResearch(
+                    previous[index - 1]!.research_id,
+                    startupInput,
+                  ),
                 );
                 ctx.ui.notify(
                   "Research loaded with a new Researcher context: " +
@@ -349,12 +355,16 @@ export default function evoresearch(pi: ExtensionAPI) {
               }
             }
             await attach(
-              await startResearch(ctx.cwd, {
-                model: ctx.model
-                  ? ctx.model.provider + "/" + ctx.model.id
-                  : undefined,
-                thinkingLevel: pi.getThinkingLevel(),
-              }),
+              await startResearch(
+                ctx.cwd,
+                {
+                  model: ctx.model
+                    ? ctx.model.provider + "/" + ctx.model.id
+                    : undefined,
+                  thinkingLevel: pi.getThinkingLevel(),
+                },
+                startupInput,
+              ),
             );
             ctx.ui.notify(
               "Research started: " + connection!.research.research_id,

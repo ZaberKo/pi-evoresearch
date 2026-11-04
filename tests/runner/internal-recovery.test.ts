@@ -71,6 +71,8 @@ it.each(["empty", "pending", "limits", "dangling"] as const)(
         thinkingLevel: "off",
       };
       m.research.researcher_session = source;
+      m.research.startup_input =
+        "Previous startup input must not be appended again";
       m.research.researcher_status = "failed";
       m.research.status = "paused";
       m.research.pause_reason = "researcher_error";
@@ -138,6 +140,9 @@ it.each(["empty", "pending", "limits", "dangling"] as const)(
         ]);
         expect(JSON.stringify(context.messages)).not.toContain(
           "Late Worker update",
+        );
+        expect(JSON.stringify(context.messages)).not.toContain(
+          "Previous startup input must not be appended again",
         );
         return fauxAssistantMessage("Resumed research response.");
       },

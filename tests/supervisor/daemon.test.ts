@@ -98,6 +98,8 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
   // Simulate a frontend Pi that launches research and exits completely. The
   // detached child must outlive both that process and its startup IPC channel.
   const aliases = getHostModules().aliases;
+  const startupInput =
+    'First inspect "A".\nThen compare C:\\data\\test and <x> & y.';
   const launchScript = `
     import { createJiti } from ${JSON.stringify(pathToFileURL(createRequire(import.meta.url).resolve("jiti")).href)};
     import { pathToFileURL } from "node:url";
@@ -108,7 +110,7 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
     const { setHostModules } = await loader.import(${JSON.stringify(pathToFileURL(resolve("dist/pi/host-modules.js")).href)});
     setHostModules({ modules, aliases });
     const { startSupervisor } = await loader.import(${JSON.stringify(pathToFileURL(resolve("dist/supervisor/detached.js")).href)});
-    await startSupervisor(${JSON.stringify(f.store.path)}, ${JSON.stringify(f.s.research_id)});
+    await startSupervisor(${JSON.stringify(f.store.path)}, ${JSON.stringify(f.s.research_id)}, false, ${JSON.stringify(startupInput)});
   `;
   await promisify(execFile)(
     process.execPath,
@@ -121,9 +123,16 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
   expect(f.store.getResearch(f.s.research_id).supervisor_pid).toBeGreaterThan(
     0,
   );
+  expect(f.store.getResearch(f.s.research_id).startup_input).toBe(startupInput);
   await expect(
-    startSupervisor(f.store.path, f.s.research_id),
+    startSupervisor(
+      f.store.path,
+      f.s.research_id,
+      false,
+      "Rejected duplicate start",
+    ),
   ).rejects.toThrow();
+  expect(f.store.getResearch(f.s.research_id).startup_input).toBe(startupInput);
   const instance = f.store.getResearch(f.s.research_id).supervisor_instance_id!;
   f.store.mutate(f.s.research_id, "review_started", (m) => {
     f.store.saveReview(m, {
@@ -160,6 +169,9 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
     return {};
   });
   await startSupervisor(f.store.path, f.s.research_id);
+  expect(f.store.getResearch(f.s.research_id)).not.toHaveProperty(
+    "startup_input",
+  );
   expect(f.store.getResearch(f.s.research_id).supervisor_pid).not.toBe(
     process.pid,
   );

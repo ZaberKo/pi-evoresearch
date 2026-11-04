@@ -122,13 +122,13 @@ Each run must use exactly one idle GPU from this set. Wait for a GPU to become a
 | --- | --- |
 | `/evoresearch` / `/evoresearch help` | 打开已连接研究的面板／显示帮助 |
 | `/evoresearch check` | 检查准备结果 |
-| `/evoresearch start` | 启动研究，或选择加载已停止的进度 |
+| `/evoresearch start [user_prompt]` | 启动研究或加载已停止的进度，可附本次启动的用户输入 |
 | `/evoresearch attach [research_id]` | 无参数时选择当前项目的研究；传 ID 时直接连接 |
 | `/evoresearch detach` | 断开当前 Pi 的连接，后台研究继续运行 |
 | `/evoresearch view` | 打开已连接研究的 TUI |
-| `/evoresearch dashboard` | 打开已连接研究的网页或输出完整访问链接 |
-| `/evoresearch pause` | 暂停新 proposal；已接受及排队中的 Worker 继续执行 |
-| `/evoresearch resume` | 恢复派发，或请求重建失败的 Researcher |
+| `/evoresearch dashboard` | 启动或复用已连接研究的网页服务，输出完整访问链接 |
+| `/evoresearch pause` | 暂停所有 Agent 的新模型请求；当前请求、工具和实验可完成 |
+| `/evoresearch resume` | 恢复暂停的研究和当前 API 等待角色；故障 Researcher 重新打开原会话 |
 | `/evoresearch stop` | 停止角色和托管实验，保存记录，Pi 保持运行 |
 
 Docker 中将 `dashboard` 给出的完整 HTTPS 链接复制到宿主机浏览器。默认自签名证书会显示浏览器警告；可在全局配置中用 `dashboard.tls` 指定受信任的证书和私钥。

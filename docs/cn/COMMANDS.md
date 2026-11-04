@@ -13,7 +13,7 @@
 | `/evoresearch`                      | 已连接时打开研究面板，否则显示帮助                                                                                                                                                                 |
 | `/evoresearch help`                 | 显示帮助                                                                                                                                                                                           |
 | `/evoresearch check`                | 读取 `research.md`，检查任务/spec、配置、Git/Git LFS、`.gitignore` 对 `/.evoresearch/` 的忽略、baseline 和证据，以及 pi-subagents 已安装、启用且无副本冲突；核对当前项目的旧状态并提醒，不启动研究 |
-| `/evoresearch start`                | 复用 check；拒绝项目已有活实例，选择新建或加载同任务旧进度，成功后选定该研究并打开面板                                                                                                             |
+| `/evoresearch start [user_prompt]`  | 复用 check；拒绝项目已有活实例，选择新建或加载旧进度，可附本次启动的用户输入，成功后选定研究并打开面板 |
 | `/evoresearch attach [research_id]` | 无参数时列出当前 Git 项目的研究供选择；传 ID 时直接连接。运行中可管理，已停止时只读，不启动或恢复角色                                                                                              |
 | `/evoresearch detach`               | 无参数；清除当前 Pi 的连接和本地 Dashboard／只读服务，释放 attachment，不停止后台研究                                                                                                              |
 | `/evoresearch view`                 | 打开已选定研究的 TUI                                                                                                                                                                               |
@@ -23,6 +23,8 @@
 | `/evoresearch resume`               | 恢复 paused 研究；继续当前 Agent，必要时恢复故障 Researcher，并读取原路径 `research.md` 的限制变更                                                                                           |
 
 `check` 不调用 LLM、setup 或 evaluator，也不创建研究记录。它验证 baseline 文件、JSON Schema、汇总关系、运行时依赖的 Git/LFS 配置，以及 baseline 提交的 `.gitignore` 忽略 `/.evoresearch/`；任务特有的软件、数据和硬件由准备流程验证。`start` 还会确认检查期间分支、HEAD 和工作区没有改变。
+
+`start` 后的整段正文作为可选用户输入，保留引号、反斜杠和换行，无须额外加引号。它与框架说明、文件路径合为 Researcher 的一条首轮 user 消息，适用于新建和加载旧研究。不传或仅有空白时省略；下次显式 start 不传时不重复插入上次输入，resume 不重新追加。
 
 ## 暂停与恢复的准确含义
 
