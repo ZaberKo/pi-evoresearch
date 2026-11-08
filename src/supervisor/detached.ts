@@ -15,8 +15,7 @@ import {
 export async function startSupervisor(
   dbPath: string,
   researchId: string,
-  reload = false,
-  startupInput?: string,
+  options: Omit<SupervisorLaunch, "dbPath" | "researchId"> = {},
 ): Promise<void> {
   const store = new Store(dbPath);
   let version: number | undefined;
@@ -78,10 +77,9 @@ export async function startSupervisor(
           child.once("error", onError);
           child.once("disconnect", onDisconnect);
           start({
+            ...options,
             dbPath: resolve(dbPath),
             researchId,
-            reload,
-            startupInput,
           } satisfies SupervisorLaunch);
         });
       } catch (error) {

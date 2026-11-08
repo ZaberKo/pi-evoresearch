@@ -11,9 +11,9 @@ import {
   access,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createJiti } from "jiti";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+import { VERSION } from "@earendil-works/pi-coding-agent";
 const exec = promisify(execFile);
 const directory = await mkdtemp(join(tmpdir(), "evoresearch-pack-"));
 try {
@@ -189,35 +189,12 @@ try {
   const installedSubagents = join(plugin, "node_modules", "pi-subagents");
   const host = join(directory, "pi-host");
   await mkdir(host);
-  const resolver = createJiti(import.meta.url);
-  const hostDependencies: Record<string, string> = {};
-  // Test the versions resolved by this checkout's pnpm lock, without hard-coded pins.
-  for (const name of core) {
-    let root = dirname(fileURLToPath(resolver.esmResolve(name)));
-    while (true) {
-      try {
-        const pkg = JSON.parse(
-          await readFile(join(root, "package.json"), "utf8"),
-        );
-        if (pkg.name === name) {
-          hostDependencies[name] = pkg.version;
-          break;
-        }
-      } catch {
-        /* Find this installed package's manifest. */
-      }
-      const parent = dirname(root);
-      if (parent === root)
-        throw new Error("Cannot find installed core manifest: " + name);
-      root = parent;
-    }
-  }
   await writeFile(
     join(host, "package.json"),
     JSON.stringify({
       private: true,
       type: "module",
-      dependencies: hostDependencies,
+      dependencies: { "@earendil-works/pi-coding-agent": VERSION },
     }),
   );
   await exec("pnpm", ["install", "--ignore-scripts", "--prefer-offline"], {
@@ -241,14 +218,16 @@ try {
     `
 import assert from "node:assert/strict";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { runtimeLoader } from ${JSON.stringify(join(packageRoot, "extensions/runtime.ts"))};
 import { AgentSession, ModelRuntime, SettingsManager, DefaultResourceLoader } from "@earendil-works/pi-coding-agent";
 import { fauxProvider, fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 export default function(pi) {
+  pi.registerProvider(fauxProvider({provider: "pack-host", models: [{id: "test"}]}).provider);
   pi.registerCommand("package-probe", {description: "Verify installed package", handler: async () => {
+assert.ok(pi.getCommands().some(command => command.name === "evoresearch"), "Installed Pi command must load");
 const load = await runtimeLoader();
 const packageRoot = ${JSON.stringify(packageRoot)};
 const entry = pathToFileURL(join(packageRoot, "dist/index.js"));
@@ -290,11 +269,15 @@ await assert.rejects(discoverResearchResources({configRoot: process.cwd(), agent
 await writeFile(join(agentDir, "settings.json"), JSON.stringify({packages: [subagentsRoot]}));
 await mkdir(join(agentDir, "extensions"), {recursive: true});
 await writeFile(join(agentDir, "extensions", "model-alias-probe.js"), [
+  'import { StringEnum, Type } from "@earendil-works/pi-ai";',
   'import { clampThinkingLevel } from "@earendil-works/pi-ai/models";',
   'import { clampThinkingLevel as legacyClamp } from "@mariozechner/pi-ai/models";',
+  'import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";',
   'export default function() {',
   '  if (typeof clampThinkingLevel !== "function" || clampThinkingLevel !== legacyClamp)',
   '    throw new Error("Model aliases must share the host Pi module");',
+  '  if (typeof getCurrentTools !== "function" || !Type.Object({ kind: StringEnum(["probe"]) }).properties.kind)',
+  '    throw new Error("Pi extension schema and public subpath imports must work");',
   '}',
 ].join("\\n"));
 const { bindRuntime, withRuntimeScope } = await load.import(new URL("./delegation/runtime-bridge.js", entry).href);
@@ -365,39 +348,50 @@ await writeFile(join(process.cwd(), "probe-completed"), "ok");
 }
 `,
   );
-  const hostProbe = join(host, "probe.mjs");
+  const agentDir = join(host, "host-agent");
+  await mkdir(agentDir);
   await writeFile(
-    hostProbe,
-    `
-import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { createAgentSession, DefaultResourceLoader, ModelRuntime, SettingsManager, SessionManager } from "@earendil-works/pi-coding-agent";
-import { fauxProvider } from "@earendil-works/pi-ai";
-const cwd = process.cwd(), agentDir = join(cwd, "host-agent");
-const settings = SettingsManager.inMemory({packages: [${JSON.stringify(packageRoot)}, ${JSON.stringify(installedSubagents)}]});
-const loader = new DefaultResourceLoader({cwd, agentDir, settingsManager: settings, additionalExtensionPaths: [${JSON.stringify(probe)}]});
-await loader.reload();
-assert.deepEqual(loader.getExtensions().errors, []);
-const fake = fauxProvider({provider: "host", models: [{id: "test"}]});
-const runtime = await ModelRuntime.create({modelsPath: null, authPath: join(agentDir, "auth.json"), refreshOnCreate: false});
-runtime.registerNativeProvider(fake.provider);
-const {session} = await createAgentSession({cwd, agentDir, resourceLoader: loader, settingsManager: settings, modelRuntime: runtime, model: fake.getModel(), sessionManager: SessionManager.inMemory(cwd)});
-try {
-  const extensionErrors = [];
-  await session.bindExtensions({onError: error => extensionErrors.push(error)});
-  assert.ok(session.extensionRunner.getRegisteredCommands().some(c => c.name === "evoresearch"), "Installed Pi command must load");
-  await session.prompt("/package-probe");
-  assert.deepEqual(extensionErrors, []);
-  assert.equal(await readFile(join(cwd, "probe-completed"), "utf8"), "ok");
-} finally {await session.extensionRunner?.emit({type: "session_shutdown", reason: "quit"}); session.dispose();}
-`,
+    join(agentDir, "settings.json"),
+    JSON.stringify({
+      packages: [packageRoot, installedSubagents],
+      defaultProvider: "pack-host",
+      defaultModel: "test",
+    }),
   );
-  await exec(process.execPath, [hostProbe], {
-    cwd: host,
-    maxBuffer: 4 * 1024 * 1024,
-    timeout: 90000,
-  });
+  const piPackage = join(
+    host,
+    "node_modules",
+    "@earendil-works",
+    "pi-coding-agent",
+  );
+  const { bin } = JSON.parse(
+    await readFile(join(piPackage, "package.json"), "utf8"),
+  );
+  const probeRun = exec(
+    process.execPath,
+    [
+      join(piPackage, bin.pi),
+      "--offline",
+      "--no-approve",
+      "-e",
+      probe,
+      "-p",
+      "/package-probe",
+    ],
+    {
+      cwd: host,
+      env: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
+      maxBuffer: 4 * 1024 * 1024,
+      timeout: 90000,
+    },
+  );
+  probeRun.child.stdin?.end();
+  const result = await probeRun;
+  assert.equal(
+    await readFile(join(host, "probe-completed"), "utf8").catch(() => ""),
+    "ok",
+    result.stdout + result.stderr,
+  );
   process.stdout.write(
     "Packed extension has no local Pi SDK or standalone CLI. A separate Pi host loads it and runs foreground/background research helpers using host modules, queries and notifications. Skills, role instructions, SQLite and UI assets are present.\n",
   );

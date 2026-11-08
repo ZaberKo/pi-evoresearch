@@ -5,6 +5,7 @@ import { getHostModules } from "../pi/host-modules.js";
 import type { SubagentsInstallation } from "../pi/resources.js";
 import { createPackageLoader } from "./package-loader.js";
 import {
+  getAgentDir,
   parseFrontmatter,
   type ExtensionAPI,
   type ExtensionFactory,
@@ -18,11 +19,27 @@ type RequiredApi = typeof import("pi-subagents/required-child-extensions");
 type CeilingApi = typeof import("pi-subagents/capability-ceiling");
 type AgentsApi = typeof import("pi-subagents/agents");
 
+const defaultWaitToolName = "bg_wait";
+
+function configuredWaitToolName(): string {
+  // pi-subagents documents this setting and owns validation of the file.
+  const path = join(getAgentDir(), "extensions", "subagent", "config.json");
+  try {
+    const config = JSON.parse(readFileSync(path, "utf8"));
+    const name: unknown = config?.waitTool?.name;
+    if (typeof name === "string") return name;
+  } catch {
+    // The actual registration below also covers upstream's default fallback.
+  }
+  return defaultWaitToolName;
+}
+
 export async function subagentsExtension(options: {
   role: Role;
   installation: SubagentsInstallation;
   childExtensionPath?: string;
   wrapPi?: (pi: ExtensionAPI) => ExtensionAPI;
+  setWaitToolName: (name: string | null) => void;
 }): Promise<ExtensionFactory & { assertReady(): void; dispose(): void }> {
   // Upstream owns a module-local foreground child factory. Each role needs a
   // separate instance, otherwise shutting down one role aborts another's work.
@@ -70,6 +87,21 @@ export async function subagentsExtension(options: {
   let ready = false;
   let activationError: unknown;
   const factory: ExtensionFactory = async (pi) => {
+    const configuredName = configuredWaitToolName();
+    let waitToolName: string | null = null;
+    // Resolve ownership before activity.wrapPi restores the session history.
+    pi.on("session_start", () => {
+      const tools = pi.getAllTools();
+      const source = tools.find((tool) => tool.name === "subagent")?.sourceInfo
+        .path;
+      waitToolName =
+        tools.find(
+          ({ name, sourceInfo }) =>
+            sourceInfo.path === source &&
+            (name === configuredName || name === defaultWaitToolName),
+        )?.name ?? null;
+      options.setWaitToolName(waitToolName);
+    });
     await upstream(options.wrapPi?.(pi) ?? pi);
     const registrations: RuntimeAgentRegistration[] = [];
     const cleanup = () => {
@@ -97,7 +129,11 @@ export async function subagentsExtension(options: {
             ceilings.registerSubagentCapabilityCeiling({
               sessionId: ctx.sessionManager.getSessionId(),
               source: "evoresearch-reviewer",
-              ceiling: { allowedTools: REVIEWER_HELPER_TOOLS },
+              ceiling: {
+                allowedTools: waitToolName
+                  ? [...REVIEWER_HELPER_TOOLS, waitToolName]
+                  : REVIEWER_HELPER_TOOLS,
+              },
             }),
           );
         if (options.role === "researcher") {

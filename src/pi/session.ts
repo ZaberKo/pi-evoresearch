@@ -69,6 +69,7 @@ export interface ResearchSessionOptions {
   modelDefaults?: RoleConfig;
   cwd: string;
   configRoot: string;
+  projectTrusted?: boolean;
   config: FrameworkConfig;
   initialPrompt: string;
   systemInstructions?: string;
@@ -138,6 +139,7 @@ export async function createResearchSession(
   const persistedSettings = SettingsManager.create(
     options.configRoot,
     agentDir,
+    { projectTrusted: options.projectTrusted },
   );
   const runtime =
     options.modelRuntime ??
@@ -164,10 +166,12 @@ export async function createResearchSession(
     });
   return inScope(async () => {
     const helperPaths = new Set<string>();
+    const activity = options.activity ?? new AssistantActivity(() => manager);
     const binding = currentRuntimeBinding();
     const childBridge = binding
       ? await createChildBridge({
           binding,
+          waitToolName: () => activity.waitToolName,
           onSession: (path) => {
             if (helperPaths.has(path)) return;
             helperPaths.add(path);
@@ -177,7 +181,6 @@ export async function createResearchSession(
           entryPath: manager.getSessionFile()! + ".evoresearch-bridge.mjs",
         })
       : undefined;
-    const activity = options.activity ?? new AssistantActivity(() => manager);
     let initialized: CreateAgentSessionResult | undefined;
     let disposeSubagentModules: (() => void) | undefined;
     try {
@@ -202,8 +205,8 @@ export async function createResearchSession(
               ? AbortSignal.any([signal, options.signal])
               : (signal ?? options.signal),
         });
-      const factories = [
-        researchToolUsage,
+      const factories: ExtensionFactory[] = [
+        (pi) => researchToolUsage(pi, () => activity.waitToolName),
         activityExtension(activity),
         ...(options.modelControl ? [options.modelControl.extension] : []),
         ...(options.extensionFactories ?? []),
@@ -236,6 +239,9 @@ export async function createResearchSession(
         role: options.role,
         childExtensionPath: childBridge?.entryPath,
         wrapPi: (pi) => activity.wrapPi(pi),
+        setWaitToolName: (name) => {
+          activity.waitToolName = name;
+        },
       });
       disposeSubagentModules = () => subagentFactory.dispose();
       const services = await researchServices({
@@ -271,10 +277,7 @@ export async function createResearchSession(
         throw new Error(
           "Configured model is not in the Pi model catalog: " + modelSpec,
         );
-      const memorySettings = sessionSettings(persistedSettings);
-      const settings = memorySettings.manager;
-      if (roleConfig.compaction !== undefined)
-        await memorySettings.setCompaction(roleConfig.compaction);
+      const settings = sessionSettings(persistedSettings, roleConfig.compaction);
       const thinkingLevel = roleConfig.thinkingLevel;
       if (
         thinkingLevel &&

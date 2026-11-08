@@ -15,7 +15,7 @@
 | 插件入口与发现 | Pi 包资源发现、pi-subagents 公开扩展入口 | 加载用户实际启用的安装，提供 `subagent` 等工具 |
 | `research-explorer` | `pi-subagents/agents` 的 `registerAgentViaEvents` | 仅向 Researcher 的插件实例注册调查助手；注册协议由上游公开 helper 处理 |
 | 子会话约束 | `required-child-extensions`、`capability-ceiling` | 传递请求调度、查询工具和角色权限；Reviewer 助手不能扩权 |
-| 活动与关闭 | 生命周期事件、版本化 RPC、`subagent` / `bg_wait` 的结构化结果 | 等待助手结果进入上下文，关闭时请求停止并等待退出证明 |
+| 活动与关闭 | 生命周期事件、版本化 RPC、`subagent` 和等待工具的结构化结果 | 等待助手结果进入上下文，关闭时请求停止并等待退出证明 |
 | 用量 | 原生会话引用、Pi 工具执行事件中的 usage | 汇总助手实际用量，扣除父工具结果中的重复统计 |
 
 加载与注册集中在 [subagents.ts](../../src/delegation/subagents.ts)，生命周期协议集中在 [activity.ts](../../src/delegation/activity.ts)。公开接口类型来自上游导出；框架自身的 Reviewer 工具权限放在 [roles/tools.ts](../../src/roles/tools.ts)，不依赖插件加载器。会话桥接、数据库和正式角色进程均不导入上游私有实现。
@@ -128,7 +128,9 @@ subagent({ action: "stop", id: "<run-id>" });
 
 workflow 的结构化 `workflowChildren` 终态清单用于确认由父 workflow 汇总交付、没有单独完成通知的子任务；仍需等父通知进入会话。已接受但尚未录入会话的通知，在同一会话恢复时按原文补交。框架在上游的会话启动处理之前补入原通知，沿用原交付标识，不另外启动模型轮次；上游随后扫描历史时能识别通知已交付，不再重发。角色关闭通过公开 RPC 停止后台任务或中断分离的前台任务，并等待退出证明；停止助手与中断父会话同时开始，避免 Pi 的非交互等待流程相互阻塞。
 
-历史中因 `aborted`、`error` 或 `deferred` 而未执行的 assistant 工具调用，不计为正在运行的助手。已经实际启动的任务仍依据生命周期记录等待收尾；失败的 `bg_wait` 结果若包含已交付的终态结果，仍会解除对应等待。
+历史中因 `aborted`、`error` 或 `deferred` 而未执行的 assistant 工具调用，不计为正在运行的助手。已经实际启动的任务仍依据生命周期记录等待收尾。等待工具即使返回错误，只要其中包含已交付的终态结果，框架就会解除对应等待。
+
+pi-subagents 的等待工具默认叫 `bg_wait`。如果用户在 Pi Agent 目录的 `extensions/subagent/config.json` 中通过 `waitTool.name` 改名，研究角色启动时会使用该插件实际注册的名称进行权限检查、结果跟踪和用量统计。等待 `background_bash` 任务请用 `bash_job`。
 
 关闭时，即使助手停止流程报错，角色也会等待自己的模型请求和压缩取消结束后再释放会话资源。重复关闭同一会话共享同一次收尾，不会重复触发插件退出事件。
 
@@ -139,6 +141,8 @@ workflow 的结构化 `workflowChildren` 终态清单用于确认由父 workflow
 Researcher 不修改候选代码；Worker 与助手在自己的 worktree 和任务明确许可范围工作；Reviewer 及其助手只读，可以作不改变 worktree 的低成本检查。Reviewer 完成时还会验证候选工作区没有变化，变化会导致此次反馈被拒绝，由 Worker 修复后重新请求审查。
 
 框架不额外拦截上游的外部 CLI/job runner，也不扫描 workflow 脚本或按助手名称推断运行方式。`subagent` 的 workflow、远程和管理参数遵循上游支持范围；本地 required child extensions 与远程执行是否兼容，也由上游判断。Reviewer 的工具集合通过上游 capability ceiling 传给原生子任务。Worker 助手的工具调用仍检查执行目录位于所属 worktree。
+
+Reviewer 可以通过 workflow 派发只读助手。pi-subagents 在启动子任务前用内部工具 `subagent_launch` 检查派发参数。Reviewer 的 workflow 只允许派发不带验证命令和输出文件的子任务，子任务的工具权限由同一套只读规则约束。
 
 外部 CLI/job runner 不运行 Pi 子会话，上游明确不向它们注入 required child extensions；因此研究查询、Pi provider 调度和角色工具检查不自动适用于这些外部程序。正式 Worker worktree 仍由 `launch_worker` 创建，外部程序或普通助手不会成为种群 Worker。提示词要求助手遵循分配的任务范围。
 
@@ -153,6 +157,8 @@ Researcher 不修改候选代码；Worker 与助手在自己的 worktree 和任�
 先通过 `pi install npm:pi-subagents` 安装插件；已有安装无需再装。研究角色通过 Pi 的 `DefaultPackageManager` 读取目标项目和用户配置，找到已启用安装的公开扩展入口。项目覆盖、资源过滤和禁用状态遵循 Pi；未安装或扩展被禁用时明确报错，不退回本包的开发依赖，也不自动修改用户配置。若显式启用了两个不同副本，启动会列出冲突入口，要求配置只保留一个。
 
 `/evoresearch check` 与 `start` 复用上述发现逻辑，提前检查已安装、已启用且只有一个扩展入口。检查阶段不执行插件代码、不启动 Agent；这项检查不代替角色启动时的插件加载和公开接口校验。
+
+以 `--no-approve` 启动 Pi 时，检查和后台角色都跳过 Pi 项目级扩展和设置。从 Git 根目录发出命令时，框架沿用该 Pi 会话的信任决定。从子目录发出命令时，Git 根目录的 Pi 资源按该目录的已保存决定和全局信任策略处理。Supervisor 会把启动时的决定用于本次运行中启动的角色。
 
 发行包不携带 pi-subagents，不修改上游源码；package.json 的开发依赖用于编译检查公开接口类型和运行测试。各正式角色从同一磁盘安装加载自己的插件实例，隔离角色关闭和助手生命周期。加载时如 Pi 自身一样提供宿主 SDK 模块，独立插件无需在自己的目录安装这些可选 peer dependency。required-child-extensions、capability-ceiling 通过该安装的公开导出调用；`research-explorer` 使用公开 `registerAgentViaEvents`，由上游将定义注册到其实际持有的 Pi 实例。
 

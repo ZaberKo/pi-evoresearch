@@ -7,8 +7,8 @@ import {
   fauxProvider,
   fauxToolCall,
   getCurrentSystemPrompt,
-  Type,
 } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { reference } from "../../src/pi/context.js";
 import { createResearchSession } from "../support/research-session.js";
 import { AssistantActivity } from "../../src/delegation/activity.js";

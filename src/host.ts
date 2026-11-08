@@ -276,7 +276,8 @@ export default function evoresearch(pi: ExtensionAPI) {
         }
         if (action === "check" || action === "start") {
           requireNoArguments(action, rest);
-          const checked = await checkTask(ctx.cwd);
+          const projectTrusted = ctx.isProjectTrusted();
+          const checked = await checkTask(ctx.cwd, projectTrusted);
           const existing = checked.project.map(
             (record) =>
               "Existing research: " +
@@ -340,10 +341,10 @@ export default function evoresearch(pi: ExtensionAPI) {
               const index = choices.indexOf(choice);
               if (index > 0) {
                 await attach(
-                  await loadResearch(
-                    previous[index - 1]!.research_id,
+                  await loadResearch(previous[index - 1]!.research_id, {
                     startupInput,
-                  ),
+                    projectTrusted: checked.projectTrusted,
+                  }),
                 );
                 ctx.ui.notify(
                   "Research loaded with a new Researcher context: " +
@@ -355,16 +356,16 @@ export default function evoresearch(pi: ExtensionAPI) {
               }
             }
             await attach(
-              await startResearch(
-                ctx.cwd,
-                {
+              await startResearch(ctx.cwd, {
+                defaults: {
                   model: ctx.model
                     ? ctx.model.provider + "/" + ctx.model.id
                     : undefined,
                   thinkingLevel: pi.getThinkingLevel(),
                 },
                 startupInput,
-              ),
+                projectTrusted,
+              }),
             );
             ctx.ui.notify(
               "Research started: " + connection!.research.research_id,

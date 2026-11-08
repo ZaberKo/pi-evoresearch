@@ -254,7 +254,7 @@ describe("client control boundaries", () => {
         throw new Error("Frontend exits before launch");
       });
     await expect(
-      startResearch(f.repo, { model: "test/model" }),
+      startResearch(f.repo, { defaults: { model: "test/model" } }),
     ).rejects.toThrow("Frontend exits before launch");
     expect(claim).toHaveBeenCalledOnce();
     expect(

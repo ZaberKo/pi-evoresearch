@@ -9,6 +9,8 @@ import * as typebox from "typebox";
 import * as compile from "typebox/compile";
 import * as value from "typebox/value";
 import { createJiti } from "jiti";
+import { realpath } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { HostModules } from "../src/pi/host-modules.js";
 
@@ -30,14 +32,15 @@ export async function runtimeLoader() {
     "typebox/compile": compile,
     "typebox/value": value,
   };
+  // Node children need file paths from the Pi installation that loaded us.
+  // The extension package itself can be installed without any SDK peers.
+  const piDirectory = await realpath(coding.getPackageDir());
+  const resolve = createJiti(join(piDirectory, "package.json")).esmResolve;
   const aliases: Record<string, string> = {};
   for (const name of Object.keys(modules)) {
-    try {
-      const url = import.meta.resolve(name);
-      if (url.startsWith("file:")) aliases[name] = fileURLToPath(url);
-    } catch {
-      /* A standalone Pi binary supplies virtual modules, not SDK files. */
-    }
+    const id = name === "@earendil-works/pi-ai" ? name + "/compat" : name;
+    const url = resolve(id, { try: true });
+    if (url?.startsWith("file:")) aliases[name] = fileURLToPath(url);
   }
   const loader = createJiti(import.meta.url, {
     moduleCache: false,

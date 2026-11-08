@@ -6,7 +6,8 @@ import { finishUnstartedResearch } from "./recovery.js";
 export interface SupervisorLaunch {
   dbPath: string;
   researchId: string;
-  reload: boolean;
+  reload?: boolean;
+  projectTrusted?: boolean;
   startupInput?: string;
 }
 
@@ -24,6 +25,7 @@ export async function runChild(payload: unknown): Promise<void> {
   const store = new Store(options.dbPath);
   const version = store.getResearch(options.researchId).state_version;
   const supervisor = new Supervisor(store, options.researchId, {
+    projectTrusted: options.projectTrusted,
     prepare: (mutation) => {
       if (options.reload)
         prepareResearchReload(store, options.researchId, mutation);

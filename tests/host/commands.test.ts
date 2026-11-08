@@ -175,6 +175,7 @@ describe("Pi extension command restrictions", () => {
     } as unknown as ExtensionAPI);
     const ctx = {
       cwd: "/tmp",
+      isProjectTrusted: () => true,
       ui: { setWidget: vi.fn(), setStatus: vi.fn(), notify: vi.fn() },
     } as unknown as ExtensionCommandContext;
     try {
@@ -203,7 +204,11 @@ describe("Pi extension command restrictions", () => {
       },
     } as unknown as ExtensionAPI);
     const ui = { setWidget: vi.fn(), setStatus: vi.fn(), notify: vi.fn() };
-    const ctx = { cwd: "/tmp", ui } as unknown as ExtensionCommandContext;
+    const ctx = {
+      cwd: "/tmp",
+      isProjectTrusted: () => true,
+      ui,
+    } as unknown as ExtensionCommandContext;
     vi.mocked(client.snapshot).mockClear();
     await registered.handler("start", ctx);
     await registered.handler("pause", ctx);
@@ -232,6 +237,7 @@ it("does not change a background research's frozen defaults on attach or model s
   vi.mocked(client.snapshot).mockResolvedValue(fixture);
   const ctx = {
     cwd: "/tmp",
+    isProjectTrusted: () => true,
     model: { provider: "configured", id: "a" },
     ui: { setWidget: vi.fn(), setStatus: vi.fn(), notify: vi.fn() },
   } as unknown as ExtensionCommandContext;
@@ -240,10 +246,10 @@ it("does not change a background research's frozen defaults on attach or model s
     expect(client.startResearch).toHaveBeenLastCalledWith(
       "/tmp",
       {
-        model: "configured/a",
-        thinkingLevel: "high",
+        defaults: { model: "configured/a", thinkingLevel: "high" },
+        projectTrusted: true,
+        startupInput: undefined,
       },
-      undefined,
     );
     vi.mocked(client.checkTask).mockResolvedValue({
       project: [{ research: fixture.research, owner: "alive", unclean: false }],
@@ -280,6 +286,7 @@ it("does not describe an unknown Supervisor process state as a running research"
   const notify = vi.fn();
   await registered.handler("start", {
     cwd: "/tmp",
+    isProjectTrusted: () => true,
     ui: { notify },
   } as unknown as ExtensionCommandContext);
   expect(client.startResearch).not.toHaveBeenCalled();
@@ -296,6 +303,7 @@ it.each(["new", "load", "cancel"])(
   async (choice) => {
     vi.mocked(client.checkTask).mockResolvedValue({
       path: "/tmp/research.md",
+      projectTrusted: false,
       project: [
         {
           research: {
@@ -325,6 +333,7 @@ it.each(["new", "load", "cancel"])(
     } as unknown as ExtensionAPI);
     const ctx = {
       cwd: "/tmp",
+      isProjectTrusted: () => false,
       hasUI: true,
       ui: {
         setWidget: vi.fn(),
@@ -341,7 +350,7 @@ it.each(["new", "load", "cancel"])(
         '先看 "A" 和 worker\'s 结果。\n路径 C:\\data\\test；表达式 <x> & {{value}}';
       await registered.handler("start " + startupInput, ctx);
       expect(ctx.ui.custom).toHaveBeenCalledTimes(choice === "cancel" ? 0 : 1);
-      expect(client.checkTask).toHaveBeenCalledOnce();
+      expect(client.checkTask).toHaveBeenCalledExactlyOnceWith("/tmp", false);
       expect(ctx.ui.notify).toHaveBeenCalledWith(
         expect.stringContaining("previous exit was incomplete"),
         "warning",
@@ -355,13 +364,12 @@ it.each(["new", "load", "cancel"])(
       if (choice === "load")
         expect(client.loadResearch).toHaveBeenCalledWith(
           fixture.research.research_id,
-          startupInput,
+          { startupInput, projectTrusted: false },
         );
       if (choice === "new")
         expect(client.startResearch).toHaveBeenCalledWith(
           "/tmp",
-          expect.anything(),
-          startupInput,
+          { defaults: expect.anything(), startupInput, projectTrusted: false },
         );
     } finally {
       await registered.handler("stop", ctx);
@@ -383,6 +391,7 @@ it("runs check maintenance only for check/start and reports interrupted research
   } as unknown as ExtensionAPI);
   const ctx = {
     cwd: "/tmp",
+    isProjectTrusted: () => false,
     ui: { notify: vi.fn(), setWidget: vi.fn(), setStatus: vi.fn() },
   } as unknown as ExtensionCommandContext;
   await registered.handler("help", ctx);
@@ -395,7 +404,7 @@ it("runs check maintenance only for check/start and reports interrupted research
     "error",
   );
   await registered.handler("check", ctx);
-  expect(client.checkTask).toHaveBeenCalledWith("/tmp");
+  expect(client.checkTask).toHaveBeenCalledWith("/tmp", false);
   expect(ctx.ui.notify).toHaveBeenCalledWith(
     expect.stringContaining("previous exit was incomplete"),
     "warning",
@@ -429,6 +438,7 @@ it.each([false, true])(
     const notify = vi.fn();
     await registered.handler("check", {
       cwd: "/tmp",
+      isProjectTrusted: () => true,
       hasUI: true,
       ui: { notify },
     } as unknown as ExtensionCommandContext);
@@ -485,6 +495,7 @@ it("keeps the started research selected across reload, then selects its read-onl
   } as unknown as ExtensionAPI;
   const ctx = {
     cwd: "/tmp",
+    isProjectTrusted: () => true,
     ui: { notify: vi.fn(), setWidget: vi.fn(), setStatus: vi.fn() },
   } as unknown as ExtensionCommandContext;
   host(pi);
@@ -529,6 +540,7 @@ it("keeps the dashboard open when stopping fails before the attachment changes",
   } as unknown as ExtensionAPI);
   const ctx = {
     cwd: "/tmp",
+    isProjectTrusted: () => true,
     ui: { notify: vi.fn(), setWidget: vi.fn(), setStatus: vi.fn() },
   } as unknown as ExtensionCommandContext;
   await registered.handler("start", ctx);

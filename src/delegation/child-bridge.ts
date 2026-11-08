@@ -66,6 +66,7 @@ interface ProviderDescription {
   cancelDeferred: boolean;
 }
 interface Manifest {
+  waitToolName: string | null;
   providers: ProviderDescription[];
   virtualModels: Omit<VirtualModelDefinition, "route">[];
   tools: Omit<ToolDefinition, "execute">[];
@@ -184,6 +185,7 @@ function terminal(
 export async function createChildBridge(options: {
   binding: RuntimeBinding;
   modelRuntime: ModelRuntime;
+  waitToolName?: () => string | null;
   directory?: string;
   onSession?: (path: string) => void;
   /** Stable native-session resource retained by upstream resume contracts. */
@@ -321,7 +323,12 @@ export async function createChildBridge(options: {
         );
         send({
           kind: "result",
-          value: { providers, virtualModels, tools } satisfies Manifest,
+          value: {
+            waitToolName: options.waitToolName?.() ?? null,
+            providers,
+            virtualModels,
+            tools,
+          } satisfies Manifest,
         });
       } else if (request.url === "/route") {
         const model = options.modelRuntime.getModel(input.provider, input.id);
@@ -676,7 +683,6 @@ export async function connectChildBridge(
   pi: ExtensionAPI,
   connection: Connection,
 ): Promise<void> {
-  researchToolUsage(pi);
   const lifetime = new AbortController();
   const manifest = (await exchange(
     connection,
@@ -684,6 +690,7 @@ export async function connectChildBridge(
     {},
     lifetime.signal,
   )) as Manifest;
+  researchToolUsage(pi, () => manifest.waitToolName);
   pi.on("session_start", async (_event, ctx) => {
     if (!hasUsageScope(ctx.sessionManager))
       pi.appendEntry(usageScopeType, {

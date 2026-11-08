@@ -40,7 +40,11 @@ const tokens = (input: number) => ({
   totalTokens: input,
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 });
-async function setup(tools: ToolDefinition[], responses: AssistantMessage[]) {
+async function setup(
+  tools: ToolDefinition[],
+  responses: AssistantMessage[],
+  waitToolName: string | null = null,
+) {
   const root = mkdtempSync(join(tmpdir(), "evo-tool-orchestration-"));
   roots.push(root);
   const fake = fauxProvider({
@@ -68,7 +72,7 @@ async function setup(tools: ToolDefinition[], responses: AssistantMessage[]) {
     noPromptTemplates: true,
     noThemes: true,
     extensionFactories: [
-      researchToolUsage,
+      (pi) => researchToolUsage(pi, () => waitToolName),
       (pi) => {
         for (const tool of tools) pi.registerTool(tool);
       },
@@ -155,14 +159,16 @@ it("counts tool-owned usage while excluding direct and deeply nested helper aggr
     parameters: Type.Object({}),
     execute,
   });
+  const helperResult = async () => ({
+    content: [],
+    details: {},
+    usage: tokens(110),
+  });
   const { session, manager, root } = await setup(
     [
-      tool("subagent", async () => ({
-        content: [],
-        details: {},
-        usage: tokens(110),
-      })),
-      tool("classifier", async () => ({
+      tool("subagent", helperResult),
+      tool("subagent_wait", helperResult),
+      tool("bg_wait", async () => ({
         content: [],
         details: {},
         usage: tokens(7),
@@ -175,16 +181,17 @@ it("counts tool-owned usage while excluding direct and deeply nested helper aggr
       tool("wrapper", async (_id, _args, _signal, _update, ctx) => {
         await Promise.all([
           ctx.executeTool("middle", {}),
-          ctx.executeTool("classifier", {}),
+          ctx.executeTool("bg_wait", {}),
         ]);
         return { content: [], details: {}, usage: tokens(3) };
       }),
     ],
     [
       fauxAssistantMessage([fauxToolCall("wrapper", {})]),
-      fauxAssistantMessage([fauxToolCall("subagent", {})]),
+      fauxAssistantMessage([fauxToolCall("subagent_wait", {})]),
       fauxAssistantMessage("Done"),
     ],
+    "subagent_wait",
   );
   const helper = SessionManager.create(root, root);
   helper.appendCustomEntry(usageScopeType, {

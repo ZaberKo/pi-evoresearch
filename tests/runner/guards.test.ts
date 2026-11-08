@@ -430,6 +430,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
   async (role) => {
     const guard = roleGuard(role, {} as Research, undefined, {
       ownerSessionId: () => "owner",
+      waitToolName: () => "bg_wait",
     });
     for (const sessionId of ["owner", "helper"])
       for (const toolName of [
@@ -479,6 +480,28 @@ it("keeps structured helper results separate from the Reviewer's own decision to
       "reserved for the supervising research role",
     ),
   });
+});
+
+it("allows only read-only nested workflow launch checks for Reviewer", async () => {
+  const guard = roleGuard("reviewer", {} as Research, undefined);
+  const ctx = {} as ExtensionContext;
+  const input = { workflowRunId: "workflow", key: "inspect" };
+  const launch: ToolCallEvent = {
+    type: "tool_call",
+    toolName: "subagent_launch",
+    toolCallId: "launch",
+    input,
+  };
+  expect(await guard(launch, ctx)).toMatchObject({ block: true });
+  const nested = { ...launch, parentToolCallId: "subagent" };
+  expect(await guard(nested, ctx)).toBeUndefined();
+  for (const write of [
+    { commands: [{ command: "touch forbidden" }] },
+    { output: "/tmp/forbidden.txt" },
+  ])
+    expect(
+      await guard({ ...nested, input: { ...input, ...write } }, ctx),
+    ).toMatchObject({ block: true, reason: expect.stringContaining("read-only") });
 });
 
 it.each(["worker", "reviewer"] as const)(

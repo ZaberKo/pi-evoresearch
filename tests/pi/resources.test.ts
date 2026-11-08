@@ -9,7 +9,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
-import { discoverResearchResources } from "../../src/pi/resources.js";
+import {
+  discoverResearchResources,
+  sessionSettings,
+} from "../../src/pi/resources.js";
 import { subagentsPackagePath } from "../support/research-session.js";
 
 const roots: string[] = [];
@@ -58,6 +61,29 @@ it("uses project package filters over global filters without re-enabling skills 
   expect(resources.skills).toEqual([]);
   expect(resources.prompts).toEqual([]);
 });
+it("ignores project Pi resources when untrusted and retains explicit role settings", async () => {
+  const f = fixture(
+    { packages: [subagentsPackagePath], compaction: { enabled: false } },
+    { compaction: { enabled: true, keepRecentTokens: 1000 } },
+  );
+  const extensions = join(f.configRoot, ".pi", "extensions");
+  mkdirSync(extensions);
+  writeFileSync(join(extensions, "project.js"), "export default () => {};");
+  const persistedSettings = SettingsManager.create(f.configRoot, f.agentDir, {
+    projectTrusted: false,
+  });
+  const resources = await discoverResearchResources({ ...f, persistedSettings });
+  expect(resources.extensions).toEqual([]);
+  expect(resources.subagents.root).toBe(realpathSync(subagentsPackagePath));
+  const settings = sessionSettings(persistedSettings, { keepRecentTokens: 32 });
+  await settings.reload();
+  expect(settings.isProjectTrusted()).toBe(false);
+  expect(settings.getCompactionSettings()).toMatchObject({
+    enabled: false,
+    keepRecentTokens: 32,
+  });
+});
+
 it("deduplicates a package also supplied as a temporary extension", async () => {
   const f = fixture({ packages: [subagentsPackagePath] });
   const resources = await discoverResearchResources({

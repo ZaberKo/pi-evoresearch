@@ -7,8 +7,8 @@ import {
   fauxToolCall,
   getCurrentSystemPrompt,
   getCurrentTools,
-  Type,
 } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import {
   bindRuntime,
   withRuntimeScope,

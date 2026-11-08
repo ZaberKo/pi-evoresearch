@@ -16,7 +16,11 @@ import {
   ModelRuntime,
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { fauxProvider, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import {
+  fauxProvider,
+  fauxAssistantMessage,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
 import { createResearchSession } from "../support/research-session.js";
 import {
   bindRuntime,
@@ -203,10 +207,16 @@ describe("unmodified pi-subagents runner selection", () => {
       join(f.root, "workflow.js"),
       "return await runs.run('cli', {agent:'policy-cli',task:'Run the fixture.',async:true,mission:false});",
     );
-    await f.run({
-      workflow: "./workflow.js",
-      async: true,
-    });
+    // Workflow child authorization is tied to the original assistant tool call.
+    f.fake.setResponses([
+      fauxAssistantMessage(
+        fauxToolCall("subagent", { workflow: "./workflow.js", async: true }),
+      ),
+      ...Array.from({ length: 4 }, () =>
+        fauxAssistantMessage("The workflow result was received."),
+      ),
+    ]);
+    await f.handle.session.prompt("Run the external CLI workflow.");
     await expect
       .poll(() => existsSync(f.marker), { timeout: 15000 })
       .toBe(true);

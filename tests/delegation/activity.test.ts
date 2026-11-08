@@ -14,9 +14,10 @@ import {
   activityExtension,
 } from "../../src/delegation/activity.js";
 
-function fixture() {
+function fixture(waitToolName = "bg_wait") {
   const manager = SessionManager.inMemory();
   const activity = new AssistantActivity(() => manager);
+  activity.waitToolName = waitToolName;
   const bus = new EventEmitter();
   const notices: Parameters<ExtensionAPI["sendMessage"]>[0][] = [];
   const hooks = new Map<string, (...args: any[]) => unknown>();
@@ -173,23 +174,27 @@ it.each([false, true])(
   },
 );
 
-it("an error bg_wait still delivers its structured failed completion", () => {
-  const f = fixture();
-  f.started("failed");
-  f.activity.toolCall("wait", "bg_wait", { id: "failed" });
-  f.activity.toolResult(
-    "wait",
-    "bg_wait",
-    {
-      mode: "management",
-      results: [],
-      completions: [{ runId: "failed", success: false }],
-    },
-    [],
-    true,
-  );
-  expect(f.activity.count()).toBe(0);
-});
+it.each(["bg_wait", "subagent_wait"])(
+  "an error from %s still delivers its structured failed completion",
+  (waitToolName) => {
+    const f = fixture(waitToolName);
+    f.started("failed");
+    f.activity.toolCall("wait", waitToolName, { id: "failed" });
+    f.activity.toolResult(
+      "wait",
+      waitToolName,
+      {
+        mode: "management",
+        results: [],
+        completions: [{ runId: "failed", success: false }],
+      },
+      [],
+      true,
+    );
+    expect(f.activity.count()).toBe(0);
+    expect(new AssistantActivity(() => f.manager).count()).toBe(0);
+  },
+);
 
 it("a timed out wait, status or accepted stop request is not a terminal result", () => {
   const f = fixture();
@@ -302,6 +307,7 @@ it.each(["aborted", "error", "deferred"] as const)(
       ),
     );
     const recovered = new AssistantActivity(() => f.manager);
+    recovered.waitToolName = f.activity.waitToolName;
     expect(recovered.ready(true)).toBe(true);
 
     // An earlier helper may still be active despite the parent's failed reply.
@@ -318,7 +324,9 @@ it.each(["aborted", "error", "deferred"] as const)(
       timestamp: Date.now(),
     });
     expect(recovered.ready(true)).toBe(true);
-    expect(new AssistantActivity(() => f.manager).ready(true)).toBe(true);
+    const reopened = new AssistantActivity(() => f.manager);
+    reopened.waitToolName = f.activity.waitToolName;
+    expect(reopened.ready(true)).toBe(true);
   },
 );
 

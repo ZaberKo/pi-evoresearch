@@ -110,7 +110,7 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
     const { setHostModules } = await loader.import(${JSON.stringify(pathToFileURL(resolve("dist/pi/host-modules.js")).href)});
     setHostModules({ modules, aliases });
     const { startSupervisor } = await loader.import(${JSON.stringify(pathToFileURL(resolve("dist/supervisor/detached.js")).href)});
-    await startSupervisor(${JSON.stringify(f.store.path)}, ${JSON.stringify(f.s.research_id)}, false, ${JSON.stringify(startupInput)});
+    await startSupervisor(${JSON.stringify(f.store.path)}, ${JSON.stringify(f.s.research_id)}, {startupInput: ${JSON.stringify(startupInput)}});
   `;
   await promisify(execFile)(
     process.execPath,
@@ -125,12 +125,9 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
   );
   expect(f.store.getResearch(f.s.research_id).startup_input).toBe(startupInput);
   await expect(
-    startSupervisor(
-      f.store.path,
-      f.s.research_id,
-      false,
-      "Rejected duplicate start",
-    ),
+    startSupervisor(f.store.path, f.s.research_id, {
+      startupInput: "Rejected duplicate start",
+    }),
   ).rejects.toThrow();
   expect(f.store.getResearch(f.s.research_id).startup_input).toBe(startupInput);
   const instance = f.store.getResearch(f.s.research_id).supervisor_instance_id!;

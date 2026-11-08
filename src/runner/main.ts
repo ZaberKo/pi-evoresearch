@@ -53,6 +53,7 @@ export interface RunnerOptions {
   token: string;
   nonce: string;
   agentDir?: string;
+  projectTrusted?: boolean;
   modelRuntime?: ModelRuntime;
   signal?: AbortSignal;
   shellGuard?: ProcessGuard;
@@ -382,6 +383,7 @@ async function runRoleWithStore(
       ownerSessionId: () => handle?.manager.getSessionId() ?? null,
       workerNow: dynamicWorker,
       activeHelpers: () => activity.count(),
+      waitToolName: () => activity.waitToolName,
       activeBackgroundJobs: background.activeCount,
       pendingBackgroundResults: background.hasWork,
       pendingEvaluation: background.hasEvaluation,
@@ -475,6 +477,7 @@ async function runRoleWithStore(
       signal: controller.signal,
       cwd,
       configRoot: researchTask(research).repo,
+      projectTrusted: options.projectTrusted,
       config: research.config.effective,
       modelDefaults: research.config.pi_model_defaults,
       initialPrompt: prompt,

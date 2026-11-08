@@ -14,14 +14,16 @@ import {
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
-  Type,
 } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { createResearchSession } from "../support/research-session.js";
 import {
   bindRuntime,
   withRuntimeScope,
 } from "../../src/delegation/runtime-bridge.js";
 import { AssistantActivity } from "../../src/delegation/activity.js";
+import { guardExtension, roleGuard } from "../../src/runner/guards.js";
+import type { Research } from "../../src/protocol/index.js";
 import { fileURLToPath } from "node:url";
 import {
   contextConfig as config,
@@ -245,101 +247,120 @@ it("passes a fail-closed role guard to a separately discovered child extension",
   }
 });
 
-it("runs a native background Worker workflow and receives its durable notification", async () => {
-  const root = directory(),
-    agentDir = join(root, "agent");
-  mkdirSync(agentDir);
-  const fake = fauxProvider({
-    provider: "faux",
-    models: [{ id: "test", contextWindow: 64000, maxTokens: 2048 }],
-    tokensPerSecond: Infinity,
-  });
-  let childCalls = 0,
-    dispatched = false;
-  fake.setResponses(
-    Array.from({ length: 20 }, () => (context) => {
-      if (
-        (getCurrentSystemPrompt(context.messages) ?? "").includes(
-          "You are a delegated agent.",
-        )
-      ) {
-        childCalls++;
-        return fauxAssistantMessage("Workflow evidence inspected.");
-      }
-      if (!dispatched) {
-        dispatched = true;
-        return fauxAssistantMessage(
-          [
-            {
-              type: "text",
-              text: '```js workflow\nreturn await runs.run("inspect", {agent:"delegate",task:"READ_WORKFLOW_EVIDENCE",model:"faux/test"});\n```',
-            },
-            fauxToolCall("subagent", {
-              workflow: true,
-              async: true,
-              mission: false,
-            }),
-          ],
-          { stopReason: "toolUse" },
-        );
-      }
-      return fauxAssistantMessage("Workflow completion acknowledged.");
-    }),
-  );
-  const unbind = bindRuntime("workflow-probe", {
-    providers: [fake.provider],
-    queryTools: [],
-  });
-  const runtime = await createContextRuntime(agentDir, fake.provider);
-  let manager: SessionManager | undefined;
-  const activity = new AssistantActivity(() => manager);
-  const handle = await withRuntimeScope("workflow-probe", () =>
-    createResearchSession({
-      role: "worker",
-      cwd: root,
-      configRoot: root,
-      agentDir,
-      config,
-      initialPrompt: "START_WORKFLOW_TEST",
-      modelRuntime: runtime,
-      activity,
-    }),
-  );
-  manager = handle.manager;
-  try {
-    expect(
-      handle.session.getAllTools().some((tool) => tool.name === "subagent"),
-    ).toBe(true);
-    await handle.session.prompt("START_WORKFLOW_TEST");
-    await expect.poll(() => childCalls, { timeout: 20000 }).toBe(1);
-    await expect
-      .poll(() => activity.ready(handle.session.isIdle), { timeout: 20000 })
-      .toBe(true);
-    await handle.session.waitForIdle();
-    const entries = handle.manager.getBranch();
-    const started = entries.find(
-      (entry) =>
-        entry.type === "message" &&
-        entry.message.role === "toolResult" &&
-        entry.message.toolName === "subagent",
+it.each(["worker", "reviewer"] as const)(
+  "runs a native background %s workflow and receives its durable notification",
+  async (role) => {
+    const root = directory(),
+      agentDir = join(root, "agent");
+    mkdirSync(agentDir);
+    const fake = fauxProvider({
+      provider: "faux",
+      models: [{ id: "test", contextWindow: 64000, maxTokens: 2048 }],
+      tokensPerSecond: Infinity,
+    });
+    let childCalls = 0,
+      childTools: string[] = [],
+      dispatched = false;
+    fake.setResponses(
+      Array.from({ length: 20 }, () => (context) => {
+        if (
+          (getCurrentSystemPrompt(context.messages) ?? "").includes(
+            "You are a delegated agent.",
+          )
+        ) {
+          childCalls++;
+          childTools =
+            getCurrentTools(context.messages)?.map(({ name }) => name) ?? [];
+          return fauxAssistantMessage("Workflow evidence inspected.");
+        }
+        if (!dispatched) {
+          dispatched = true;
+          return fauxAssistantMessage(
+            [
+              {
+                type: "text",
+                text: '```js workflow\nreturn await runs.run("inspect", {agent:"delegate",task:"READ_WORKFLOW_EVIDENCE",model:"faux/test"});\n```',
+              },
+              fauxToolCall("subagent", {
+                workflow: true,
+                async: true,
+                mission: false,
+              }),
+            ],
+            { stopReason: "toolUse" },
+          );
+        }
+        return fauxAssistantMessage("Workflow completion acknowledged.");
+      }),
     );
-    expect(JSON.stringify(started)).toContain("asyncId");
-    expect(
-      entries.some(
+    const scope = role + "-workflow-probe";
+    let manager: SessionManager | undefined;
+    const activity = new AssistantActivity(() => manager);
+    const guard = roleGuard(role, {} as Research, undefined, {
+      ownerSessionId: () => manager?.getSessionId() ?? null,
+      waitToolName: () => activity.waitToolName,
+    });
+    const unbind = bindRuntime(scope, {
+      providers: [fake.provider],
+      queryTools: [],
+      guard,
+    });
+    const runtime = await createContextRuntime(agentDir, fake.provider);
+    const handle = await withRuntimeScope(scope, () =>
+      createResearchSession({
+        role,
+        cwd: root,
+        configRoot: root,
+        agentDir,
+        config,
+        initialPrompt: "START_WORKFLOW_TEST",
+        modelRuntime: runtime,
+        activity,
+        extensionFactories: [guardExtension(guard)],
+      }),
+    );
+    manager = handle.manager;
+    try {
+      expect(
+        handle.session.getAllTools().some((tool) => tool.name === "subagent"),
+      ).toBe(true);
+      await handle.session.prompt("START_WORKFLOW_TEST");
+      await expect.poll(() => childCalls, { timeout: 20000 }).toBe(1);
+      expect(childTools).toContain("read");
+      if (role === "reviewer") {
+        expect(childTools).not.toContain("edit");
+        expect(childTools).not.toContain("write");
+      }
+      await expect
+        .poll(() => activity.ready(handle.session.isIdle), { timeout: 20000 })
+        .toBe(true);
+      await handle.session.waitForIdle();
+      const entries = handle.manager.getBranch();
+      const started = entries.find(
         (entry) =>
-          entry.type === "custom_message" &&
-          entry.customType === "subagent-notify",
-      ),
-    ).toBe(true);
-    expect(
-      entries.some(
-        (entry) =>
-          entry.type === "custom" &&
-          entry.customType === "evoresearch-helper-receipt",
-      ),
-    ).toBe(true);
-  } finally {
-    await handle.dispose();
-    unbind();
-  }
-}, 30000);
+          entry.type === "message" &&
+          entry.message.role === "toolResult" &&
+          entry.message.toolName === "subagent",
+      );
+      expect(JSON.stringify(started)).toContain("asyncId");
+      expect(
+        entries.some(
+          (entry) =>
+            entry.type === "custom_message" &&
+            entry.customType === "subagent-notify",
+        ),
+      ).toBe(true);
+      expect(
+        entries.some(
+          (entry) =>
+            entry.type === "custom" &&
+            entry.customType === "evoresearch-helper-receipt",
+        ),
+      ).toBe(true);
+    } finally {
+      await handle.dispose();
+      unbind();
+    }
+  },
+  30000,
+);

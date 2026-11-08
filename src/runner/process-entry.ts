@@ -23,6 +23,7 @@ export type RoleProcessOptions = Pick<
   | "token"
   | "nonce"
   | "agentDir"
+  | "projectTrusted"
   | "reviewerContext"
 > & { guardReport?: GuardReportTarget };
 

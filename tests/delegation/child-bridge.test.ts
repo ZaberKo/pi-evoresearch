@@ -14,9 +14,9 @@ import {
 import {
   fauxProvider,
   fauxAssistantMessage,
-  Type,
   type Provider,
 } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import {
   createChildBridge,
   connectChildBridge,

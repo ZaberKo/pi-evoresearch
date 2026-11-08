@@ -36,6 +36,19 @@ async function boot(message: Bootstrap): Promise<void> {
   const modules: Record<string, unknown> = {};
   for (const [name, path] of Object.entries(message.aliases))
     modules[name] = await import(pathToFileURL(path).href);
+  // Reproduce Pi's extension-facing exports from the installed public modules.
+  const compat = modules[
+    "@earendil-works/pi-ai/compat"
+  ] as typeof import("@earendil-works/pi-ai/compat");
+  const { Type } = modules.typebox as typeof import("typebox");
+  const extensionAi = {
+    ...compat,
+    Type,
+    StringEnum: (...args: Parameters<typeof compat.StringEnum>) =>
+      Type.Unsafe(compat.StringEnum(...args)),
+  };
+  modules["@earendil-works/pi-ai"] = extensionAi;
+  modules["@earendil-works/pi-ai/compat"] = extensionAi;
   const loader = createJiti(import.meta.url, {
     moduleCache: false,
     tryNative: false,

@@ -1,7 +1,8 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DefaultResourceLoader } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 import {
   fauxAssistantMessage,
   fauxProvider,
@@ -22,6 +23,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Research } from "../../src/protocol/index.js";
 import { guardExtension, roleGuard } from "../../src/runner/guards.js";
+import { AssistantActivity } from "../../src/delegation/activity.js";
 import { git } from "../../src/git.js";
 import {
   contextConfig as config,
@@ -30,6 +32,79 @@ import {
 } from "../support/pi-context.js";
 
 const directory = useContextDirectories();
+
+it("lets Reviewer use the configured pi-subagents wait tool when another plugin owns bg_wait", async () => {
+  const root = directory();
+  const agentDir = join(root, "agent");
+  const subagentConfig = join(agentDir, "extensions", "subagent");
+  mkdirSync(subagentConfig, { recursive: true });
+  writeFileSync(
+    join(subagentConfig, "config.json"),
+    JSON.stringify({ waitTool: { name: "subagent_wait" } }),
+  );
+  vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+  try {
+    const fake = fauxProvider({
+      provider: "faux",
+      models: [{ id: "test", contextWindow: 8192, maxTokens: 2048 }],
+      tokensPerSecond: Infinity,
+    });
+    fake.setResponses([
+      fauxAssistantMessage(fauxToolCall("subagent_wait", {})),
+      fauxAssistantMessage(fauxToolCall("bg_wait", {})),
+      fauxAssistantMessage("Wait tool check finished."),
+    ]);
+    const activity = new AssistantActivity(() => undefined);
+    const guard = roleGuard("reviewer", {} as Research, undefined, {
+      waitToolName: () => activity.waitToolName,
+    });
+    let unrelatedCalls = 0;
+    const handle = await createResearchSession({
+      role: "reviewer",
+      cwd: root,
+      configRoot: root,
+      agentDir,
+      config,
+      initialPrompt: "",
+      modelRuntime: await createContextRuntime(agentDir, fake.provider),
+      activity,
+      extensionFactories: [
+        (pi) =>
+          pi.registerTool({
+            name: "bg_wait",
+            label: "Another plugin's wait tool",
+            description: "Wait for unrelated work.",
+            parameters: Type.Object({}),
+            async execute() {
+              unrelatedCalls++;
+              return { content: [], details: {} };
+            },
+          }),
+        guardExtension(guard),
+      ],
+    });
+    try {
+      await handle.session.prompt("Check the available wait tools.");
+      const results = handle.manager
+        .getBranch()
+        .flatMap((entry) =>
+          entry.type === "message" && entry.message.role === "toolResult"
+            ? [{ name: entry.message.toolName, error: entry.message.isError }]
+            : [],
+        );
+      expect(activity.waitToolName).toBe("subagent_wait");
+      expect(results).toEqual([
+        { name: "subagent_wait", error: false },
+        { name: "bg_wait", error: true },
+      ]);
+      expect(unrelatedCalls).toBe(0);
+    } finally {
+      await handle.dispose();
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 it.each([
   { machine: "remote-host" },

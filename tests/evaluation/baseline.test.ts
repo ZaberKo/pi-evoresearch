@@ -2,6 +2,7 @@ import { validateWorktree } from "../../src/evaluation/worktree.js";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import {
   mkdtemp,
   mkdir,
@@ -188,6 +189,21 @@ it("checks root task files from a subdirectory and ignores a nested task file", 
   expect(checked.repo).toBe(f.repo);
   expect(checked.path).toBe(f.taskPath);
   expect(checked.baseline.directory).toBe(f.directory);
+});
+
+it("requires the Git root's own project resource trust when invoked from a subdirectory", async () => {
+  const f = await fixture();
+  const nested = join(f.repo, "cache");
+  const extensions = join(f.repo, ".pi", "extensions");
+  await mkdir(nested);
+  await mkdir(extensions, { recursive: true });
+  await writeFile(join(extensions, "project.js"), "export default () => {};");
+  await f.commit();
+  expect((await checkTask(nested, true)).projectTrusted).toBe(false);
+  const trust = new ProjectTrustStore(f.agentDir);
+  trust.set(f.repo, true);
+  expect((await checkTask(nested, true)).projectTrusted).toBe(true);
+  expect((await checkTask(nested, false)).projectTrusted).toBe(false);
 });
 
 it.skipIf(process.platform === "win32")(

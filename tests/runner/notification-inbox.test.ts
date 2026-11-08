@@ -2,8 +2,8 @@ import {
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
-  Type,
 } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import {
   AssistantMessageComponent,
   CustomMessageComponent,

@@ -3,11 +3,8 @@ import { expect, it, vi } from "vitest";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import {
-  fauxAssistantMessage,
-  fauxProvider,
-  Type,
-} from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { prepareReviewerBackground, reference } from "../../src/pi/context.js";
 import { createResearchSession } from "../support/research-session.js";
 import { roleInstructions } from "../../src/roles/prompts.js";

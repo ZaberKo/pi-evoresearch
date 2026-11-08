@@ -37,6 +37,7 @@ export interface GuardOptions {
   ownerSessionId?: () => string | null;
   workerNow?: () => Worker | undefined;
   activeHelpers?: () => number;
+  waitToolName?: () => string | null;
   activeBackgroundJobs?: () => number;
   pendingBackgroundResults?: () => boolean;
   pendingEvaluation?: () => boolean;
@@ -89,17 +90,27 @@ export function roleGuard(
         throw new Error(
           "This tool is reserved for the supervising research role. Complete your delegated task and return your findings to it.",
         );
-      // With outputSchema, pi-subagents adds this internal result protocol
-      // independently of the helper's capability ceiling. It grants no edits.
-      const helperResult = helper && event.toolName === "structured_output";
-      if (
-        role === "reviewer" &&
-        !REVIEWER_TOOLS.has(event.toolName) &&
-        !helperResult
-      )
-        throw new Error(
-          "Reviewer cannot use this tool: it cannot edit files or change research state. Inspect with read, search, shell, query, web or subagent tools and leave the worktree unchanged.",
-        );
+      if (role === "reviewer") {
+        // pi-subagents calls this check before launching a workflow child.
+        if (event.toolName === "subagent_launch" && event.parentToolCallId) {
+          const { commands, output } = event.input as {
+            commands?: unknown[];
+            output?: string;
+          };
+          if (commands?.length || output !== undefined)
+            throw new Error(
+              "Reviewer workflow children must be read-only. Omit verification commands and output files from the child launch.",
+            );
+        } else if (
+          !REVIEWER_TOOLS.has(event.toolName) &&
+          event.toolName !== options.waitToolName?.() &&
+          // This internal result protocol is added for helpers with outputSchema.
+          !(helper && event.toolName === "structured_output")
+        )
+          throw new Error(
+            "Reviewer cannot use this tool: it cannot edit files or change research state. Inspect with read, search, shell, query, web or subagent tools and leave the worktree unchanged.",
+          );
+      }
       if (
         role === "worker" &&
         current &&

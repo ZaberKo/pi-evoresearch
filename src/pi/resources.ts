@@ -101,38 +101,31 @@ export async function discoverResearchResources(options: {
   };
 }
 
-/** Keep Pi's native global/project merge and save behavior, but write only to memory.
- * Role overrides live in the project layer without changing persisted Pi settings.
- */
-export function sessionSettings(persisted: SettingsManager) {
+/** Preserve Pi's settings merge and trust while keeping role changes in memory. */
+export function sessionSettings(
+  persisted: SettingsManager,
+  compaction?: CompactionSettings,
+): SettingsManager {
+  const projectTrusted = persisted.isProjectTrusted();
+  const global = persisted.getGlobalSettings();
   const project = persisted.getProjectSettings();
+  if (compaction) {
+    const layer = projectTrusted ? project : global;
+    layer.compaction = mergeCompaction(layer.compaction, compaction);
+  }
   const storage = new Map<string, string>([
-    ["global", JSON.stringify(persisted.getGlobalSettings())],
+    ["global", JSON.stringify(global)],
     ["project", JSON.stringify(project)],
   ]);
-  const manager = SettingsManager.fromStorage({
-    withLock(scope, update) {
-      const next = update(storage.get(scope));
-      if (next !== undefined) storage.set(scope, next);
+  return SettingsManager.fromStorage(
+    {
+      withLock(scope, update) {
+        const next = update(storage.get(scope));
+        if (next !== undefined) storage.set(scope, next);
+      },
     },
-  });
-  return {
-    manager,
-    async setCompaction(compaction: CompactionSettings) {
-      await manager.flush();
-      storage.set(
-        "project",
-        JSON.stringify({
-          ...manager.getProjectSettings(),
-          compaction: mergeCompaction(
-            manager.getProjectSettings().compaction,
-            compaction,
-          ),
-        }),
-      );
-      await manager.reload();
-    },
-  };
+    { projectTrusted },
+  );
 }
 
 /** Discovery uses the user's project root, even for roles executing in worktrees. */
@@ -152,16 +145,6 @@ export async function researchServices(options: {
   // Each framework role owns a process. The loader keeps Pi SDK imports and
   // public extension aliases consistent; process boundaries isolate globals.
   const aliases = { ...host.aliases };
-  const ai = aliases["@earendil-works/pi-ai/compat"];
-  if (ai) {
-    // Pi-ai publishes these subpaths. A root-to-file alias alone incorrectly
-    // rewrites e.g. utils/transcript to compat.js/utils/transcript.
-    for (const directory of ["utils", "api", "providers"])
-      aliases["@earendil-works/pi-ai/" + directory] = join(
-        dirname(ai),
-        directory,
-      );
-  }
   const modules = { ...host.modules };
   // These are Pi's current public extension aliases, including its bundled SDK.
   for (const [name, module] of Object.entries(host.modules)) {
@@ -174,9 +157,13 @@ export async function researchServices(options: {
     modules[alias] = module;
     if (host.aliases[name]) aliases[alias] = host.aliases[name]!;
   }
-  for (const directory of ["utils", "api", "providers"]) {
-    const path = aliases["@earendil-works/pi-ai/" + directory];
-    if (path) aliases["@mariozechner/pi-ai/" + directory] = path;
+  const aiModels = aliases["@earendil-works/pi-ai/models"];
+  if (aiModels) {
+    // Exact imports use the virtual modules. Resolve other public subpaths
+    // from pi-ai itself, since the compatibility view can live in coding-agent.
+    const aiDirectory = dirname(aiModels);
+    aliases["@earendil-works/pi-ai"] = aiDirectory;
+    aliases["@mariozechner/pi-ai"] = aiDirectory;
   }
   const loader = createJiti(import.meta.url, {
     moduleCache: false,

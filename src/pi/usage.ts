@@ -19,7 +19,10 @@ export const helperToolUsageType = "evoresearch.helper_tool_usage";
  * Retain the exact helper aggregate to subtract when counting helper files.
  * Observe final execution events; do not alter upstream results or Pi totals.
  */
-export function researchToolUsage(pi: ExtensionAPI): void {
+export function researchToolUsage(
+  pi: ExtensionAPI,
+  waitToolName: () => string | null,
+): void {
   const roots = new Map<string, string>();
   pi.on("tool_execution_start", (event) => {
     roots.set(
@@ -30,7 +33,7 @@ export function researchToolUsage(pi: ExtensionAPI): void {
     );
   });
   pi.on("tool_execution_end", (event) => {
-    if (event.toolName === "subagent" || event.toolName === "bg_wait") {
+    if (event.toolName === "subagent" || event.toolName === waitToolName()) {
       const usage = (event.result as { usage?: Usage } | undefined)?.usage;
       if (usage)
         pi.appendEntry(helperToolUsageType, {

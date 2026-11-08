@@ -17,8 +17,8 @@ import {
   fauxProvider,
   fauxAssistantMessage,
   fauxToolCall,
-  Type,
 } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { createResearchSession } from "../support/research-session.js";
 import {
   createBackgroundExtension,

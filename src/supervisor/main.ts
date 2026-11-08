@@ -96,6 +96,7 @@ const FINAL_ROLE_OPERATIONS = new Set([
 export interface SupervisorOptions {
   onReady?: () => void;
   prepare?: (mutation: Mutation) => void;
+  projectTrusted?: boolean;
   shellGuard?: ProcessGuard;
   runRole?: (options: RunnerOptions) => Promise<void>;
 }
@@ -387,6 +388,7 @@ export class Supervisor {
           nonce: runtime.nonce,
           token,
           agentDir: dirname(dirname(this.store.path)),
+          projectTrusted: this.options.projectTrusted,
           reviewerContext:
             role === "reviewer"
               ? this.reviewerContexts.get(workerId!)

@@ -7,8 +7,8 @@ import {
   fauxProvider,
   fauxAssistantMessage,
   fauxToolCall,
-  Type,
 } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
 import {
   createResearchSession,

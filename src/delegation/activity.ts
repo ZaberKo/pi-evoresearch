@@ -15,7 +15,6 @@ const string = (value: unknown): string | undefined =>
   typeof value === "string" && value.length ? value : undefined;
 const records = (value: unknown): RecordValue[] =>
   Array.isArray(value) ? value.map(object) : [];
-const tools = new Set(["subagent", "bg_wait"]);
 const terminalChildStates = new Set([
   "completed",
   "complete",
@@ -54,6 +53,7 @@ type Run = {
  * batch flushes interleave; no run is matched by parsing natural-language text.
  */
 export class AssistantActivity {
+  waitToolName: string | null = null;
   private readonly runs = new Map<string, Run>();
   private readonly calls = new Map<string, RecordValue>();
   private readonly results = new Set<string>();
@@ -440,7 +440,7 @@ export class AssistantActivity {
     )
       return;
     // Foreground detach notifications are emitted before delivery acceptance.
-    // Their native bg_wait/tool-result evidence supplies consumption instead.
+    // Their native wait tool result confirms consumption instead.
     if (kind === "foreground_complete") return;
     if (!this.pi)
       throw new Error(
@@ -470,9 +470,13 @@ export class AssistantActivity {
     }
   }
 
+  private tracksTool(name: string): boolean {
+    return name === "subagent" || name === this.waitToolName;
+  }
+
   toolCall(id: string, name: string, input: unknown) {
     this.synchronize();
-    if (tools.has(name) && !this.results.has(id))
+    if (this.tracksTool(name) && !this.results.has(id))
       this.calls.set(id, object(input));
   }
 
@@ -501,13 +505,12 @@ export class AssistantActivity {
     isError: boolean,
   ) {
     this.synchronize();
-    if (!tools.has(name) || this.results.has(id)) return;
+    if (!this.tracksTool(name) || this.results.has(id)) return;
     this.results.add(id);
     const input = this.calls.get(id);
     this.calls.delete(id);
     const value = object(details);
-    // bg_wait can return an error because a child failed, while still carrying
-    // exact terminal results that have now been delivered to the parent.
+    // A wait tool error can still deliver terminal results for failed helpers.
     this.consumeCompletions(value);
     if (name !== "subagent" || isError) return;
     const asyncId = string(value.asyncId);

@@ -13,7 +13,6 @@ export const REVIEWER_HELPER_TOOLS = [
   "get_result_frontier",
   "subagent",
   "subagents_enable",
-  "bg_wait",
   "contact_supervisor",
   "subagent_supervisor",
   "web_enable",
