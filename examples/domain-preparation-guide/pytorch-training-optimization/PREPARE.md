@@ -4,17 +4,19 @@ Prepare an existing Python/PyTorch training project so that research can improve
 
 ## Supporting files
 
-- [`tools/latency.py`](tools/latency.py): the latency protocol as a self-contained module (`torch`; `torch_npu` and its bundled TorchAir backend on Ascend). Copy it unchanged into the project's fixed evaluation code and adapt the call site. `python latency.py` is a CPU self-check.
-- [`tools/model_complexity.py`](tools/model_complexity.py): self-contained parameter, MAC and FLOP counting (`torch`, CPU/CUDA), including operator coverage diagnostics. Copy it into the fixed evaluation code when recording these observations. `python model_complexity.py` is a CPU self-check.
 - [`AGENTS.template.md`](AGENTS.template.md): Python style and Huawei Ascend NPU coding rules. Copy it to the project's root `AGENTS.md` when the project has none. If `AGENTS.md` already exists, merge these sections into it without removing the project's own instructions. Reference the resulting `AGENTS.md` from `research.md`.
 
 ## Prepare the project for evaluation
+
+### Measurement dependency
+
+Install [torch-prisma](https://github.com/ZaberKo/torch-prisma) in the project's Python environment for latency and model-complexity measurement, for example with `uv pip install torch-prisma`. Record it in the project's dependency configuration.
 
 ### Evaluation interface
 
 Separate what candidates change (model construction, data transforms, training code and hyperparameters) from what stays fixed (dataset splits, scoring, the timing workload, metric writing) so that a candidate cannot alter its own scorer. Reuse the project's components; the typical stages are build data, build model, train and return the checkpoint selected by the existing validation rule, build a predictor from that checkpoint, score it on the fixed evaluation set, time it, write `metrics.json`. Keep the fixed side free of hard-coded shapes so architecture and input changes pass through it, and support evaluating a saved checkpoint without retraining.
 
-Write and commit a launch script beside the evaluator that preserves fixed settings and accepts device and output directory as arguments. The Worker passes the assigned device and allocated run directory in each recorded formal command, without editing or committing the launcher between repetitions:
+Write and commit a launch script beside the evaluator that preserves fixed settings and accepts device and output directory as arguments. The Worker passes the assigned device and allocated run directory in each recorded formal command, without editing or committing the launcher between repetitions. For example, adapt the following to the project's hardware and thread allocation:
 
 ```sh
 export CUDA_VISIBLE_DEVICES="$1"
@@ -26,27 +28,40 @@ The output directory `--output-dir` receives everything the run produces: `metri
 
 Console output: one line per epoch or evaluation interval (step, train loss, validation metric, learning rate, elapsed time), one line per stage, a final line with the metrics; curves go to a file in the output directory. Stop early with a nonzero exit when the loss becomes non-finite.
 
-### Latency measurement
+### Latency and model complexity
 
 Get from the user or the deployment configuration: the limit, the statistic it refers to (median, p95, worst case), the device class, batch size, precision and representative input shapes. Check the device class against the deployment target; when only the training hardware is available, say so in the task and time there. Because candidates may change preprocessing and input shapes, define the timed path from a fixed external input to the task-level output; if the requirement is forward-only, keep that definition and report the pipeline latency as an observation.
 
-[`tools/latency.py`](tools/latency.py) implements the protocol (eval mode, `inference_mode`, optional `torch.compile`, warmup, device events or host timer, synchronize, sorted samples). `measure_module_latency(target, input_args, device, repetitions=20, warmup=20, compile=True)` returns `LatencyStats` with median, mean, std, p90, p99, min, max and `samples_ms`; use `to_dict()` for evidence and `summary()` for the console line. Pass a callable wrapping the full path when the requirement covers preprocessing. Time without competing work on the device.
+Use torch-prisma in the fixed evaluator. For example:
 
-With compilation enabled, use default Inductor settings on CPU/CUDA and default TorchAir settings on NPU; missing TorchAir raises an error. Temporarily raise the recompile limits for three untimed preparation calls: initial compilation, a possible recompile after one-shot state initialization, and one spare call. Restore the previous limits before ordinary warmup and timing. PyTorch's native eager fallback at its default limits is an expected execution path, not a failed measurement. `compile=False` measures eager execution directly.
+```python
+from torch_prisma import (
+    LatencyStats,
+    ModelComplexity,
+    calculate_model_complexity,
+    measure_module_latency,
+)
 
-### Model complexity
+# Load the selected checkpoint and prepare the model and inputs on the device.
+model = model.to(device).eval()
+inputs = inputs.to(device)
+# Measurement runs the supplied model directly; changes made by forward persist.
+# If those changes matter, pass a deepcopy or a separate model instance instead.
+latency: LatencyStats = measure_module_latency(
+    model, inputs, device, repetitions=20, warmup=20, compile=True
+)
+complexity: ModelComplexity = calculate_model_complexity(model, inputs)
+```
 
-Use `calculate_model_complexity(model, input_args, device, input_kwargs=None)` from [`tools/model_complexity.py`](tools/model_complexity.py) on the evaluated checkpoint's eager model, separately from timing. Place the model and representative tensor inputs on the same CPU/CUDA device. The helper counts an eval-mode copy of the model and inputs, so allow memory for that copy. For an NPU project, use a CPU-compatible instance of the same model for counting when it executes the same computation; latency still uses the assigned NPU.
+`latency` is a `LatencyStats` object containing timing statistics and raw `samples_ms`. Its `median_ms` is generally a useful representative latency; use the statistic required by the task. If the task requires a statistic the library does not provide, such as p95, calculate it from the samples using a fixed convention. Pass a callable wrapping the full path when the requirement covers preprocessing. CPU timing uses a wall clock; CUDA and NPU timing uses device events and does not include CPU preprocessing. Choose a timing method that covers the required workload, and time without competing work on the device.
 
-Record `params`, `macs` and `flops` as auxiliary observations, and save `to_dict()` with the input shapes and batch size in the run directory. Parameters include frozen weights and count shared Parameter objects once; buffers are excluded. MACs and FLOPs are the known subtotals for the supplied batch and executed path. One real floating-point dense MAC contributes two FLOPs; supported bias, elementwise and normalization arithmetic adds FLOPs without adding MACs. Complex matrix products retain logical MAC counts but are excluded from the known real FLOP subtotal and listed in `uncovered_ops["flops"]`. These are nominal eager counts, not hardware instructions or a substitute for measured latency. Keep the counting workload and convention consistent across models.
+`measure_module_latency` handles inference mode, compilation preparation, warmup and synchronization. Compilation defaults to Inductor on CPU/CUDA and TorchAir on NPU; `compile=False` measures eager execution. Choose the compilation mode, number of repetitions and warmup calls during preparation, and use the same settings across experiments so their latency measurements are comparable. See the [measurement API](https://torch-prisma.readthedocs.io/en/latest/measurement/) for input arguments and details.
 
-Save `uncovered_ops["macs"]` and `uncovered_ops["flops"]` with the measurements. For each convention, they list observed operators for which the counter cannot establish a complete count. Intentional implementation limits can produce entries without implying a bug. Work excluded by the convention, such as elementwise arithmetic from dense MACs or comparisons from FLOPs, does not appear solely because of that exclusion. Missing arithmetic is not an estimate of zero cost. Describe the applicable counting scope when comparing models. Attention counting uses the math backend to expose its operations; this does not change the backend used for latency.
-
-The complexity helper preserves supported lazy conjugate views and checks shared storage before executing its copy. It rejects copies that lose lazy conjugate/negative flags or alias relationships. Use `resolve_conj()` or `resolve_neg()` beforehand only when the model's forward does not depend on those flags or relationships.
+`complexity` is a `ModelComplexity` object: `params` counts parameters, `macs` and `flops` are known operation subtotals, and `uncovered_ops` lists operators with incomplete counts. Record the counts as auxiliary observations and save the full result along with input shapes and batch size. Keep the workload and counting convention consistent across models, and consult the measurement API when interpreting the counts.
 
 ### Verification
 
-Check the refactored evaluator against the original on one checkpoint and a small input set, run the training-to-evaluation path once with a small configuration, try one permitted architecture or shape change, and confirm that an above-limit candidate is reported as a valid measurement rather than a failure. Run the copied tools' self-checks in the project's environment and inspect counting coverage on the actual model when recording complexity.
+Check the refactored evaluator against the original on one checkpoint and a small input set, run the training-to-evaluation path once with a small configuration, try one permitted architecture or shape change, and confirm that an above-limit candidate is reported as a valid measurement rather than a failure. Exercise the torch-prisma calls on the assigned device in the project's environment, inspect the saved timing samples, and inspect counting coverage on the actual model when recording complexity.
 
 ## Define objectives and observations
 
@@ -57,13 +72,13 @@ The project's own quality metric with its direction is the primary objective; se
 - Model architecture: construction and forward code, including adapters for changed input or output shapes.
 - Data processing: augmentation, preprocessing and representation (resolution, sequence length, channels) with the model adaptations they require; raw examples, split membership and label meaning stay fixed.
 - Training hyperparameters, including the training budget (epochs or steps), optimizer, schedule, batch size and regularization. The task caps the run time through `evaluation_timeout_seconds` or a stated limit.
-- Fixed: dataset splits, scoring and target rules, the copied timing and complexity protocols, metric writing. Preparation may refactor these to establish the boundary.
+- Fixed: dataset splits, scoring and target rules, the torch-prisma measurement settings and integration, metric writing. Preparation may refactor these to establish the boundary.
 
 All changes stay at the PyTorch level, expressed through the framework's Python API and its existing operators. Do not pursue gains by writing custom low-level kernels or compiled extensions—Triton, raw CUDA/C++/HIP, inline PTX, or similar—even inside the model or training code. `torch.compile` and standard built-in backends are allowed because they are driven from the same PyTorch API.
 
 ## Guide proposal development
 
-The following captures this domain's approach to proposal development. Carry it into the task's `Proposal strategy`, adapting to the project. The specific analysis methods and candidate ideas are the Researcher's. A training run takes hours, so a proposal deserves more thought than the run takes.
+Carry the following guidance into the task's `Proposal strategy` and `Goodhart's Law` sections, adapting it to the project. Training runs can take hours, so proposals should be carefully investigated before committing to an experiment. During the research, the Researcher develops specific hypotheses and proposals based on the project and experimental results.
 
 **Analysis and probing:**
 

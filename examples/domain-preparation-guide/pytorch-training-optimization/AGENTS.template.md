@@ -20,7 +20,7 @@ PyTorch training and evaluation code must also run on Huawei Ascend NPU (`device
 
 TorchNPU normally registers `torch.npu` automatically when `torch` is imported. If automatic loading is disabled, import `torch_npu` before checking or using the NPU. Also import it when calling a `torch_npu.*` API. Dispatch runtime operations on `device.type`.
 
-The project's latency helper (copied during preparation) already implements `synchronize`, `empty_cache` and `make_events` for latency measurement. Reuse that module there; use the examples below in training or other evaluation code.
+The fixed evaluator uses `torch_prisma.measure_module_latency`, which handles synchronization and timing events. Use the examples below in training or other evaluation code.
 
 ### Device and distributed
 
