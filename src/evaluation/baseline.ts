@@ -17,7 +17,7 @@ async function cleanBaselineBranch(task: TaskSpec): Promise<string> {
   ).trim();
   if (status)
     fail(
-      `Working tree is not clean in ${task.repo}. Commit the preparation and baseline files before start; leave unrelated work out of that commit:\n` +
+      `Working tree is not clean in ${task.repo}. Commit the prepared code, task files, configuration and all outputs under ${task.base_branch}/. Commit or stash unrelated changes separately, then rerun check/start from a clean working tree:\n` +
         status,
     );
   if (dirname(task.path) !== task.repo)
@@ -110,7 +110,7 @@ export async function checkBaseline(task: TaskSpec): Promise<Baseline> {
         fail(
           "Baseline file is not committed: " +
             rel +
-            ". Commit it or move non-Git artifacts outside the baseline directory.",
+            `. Commit the prepared code, task files, configuration and all outputs under ${directory}/, then rerun check/start. If .gitignore excludes experiment outputs, add exceptions before staging them.`,
         );
     }
   }

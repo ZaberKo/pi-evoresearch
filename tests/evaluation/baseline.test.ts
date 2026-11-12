@@ -464,9 +464,49 @@ it("rejects untracked files, including ignored evidence, while permitting ignore
   );
   await rm(join(f.repo, "unrelated.txt"));
   await writeFile(join(f.directory, "weights.bin"), "weights");
-  await expect(checkBaseline(f.task)).rejects.toThrow(/weights.bin.*Commit it/);
+  await expect(checkBaseline(f.task)).rejects.toThrow(
+    /weights.bin.*Commit the prepared code, task files, configuration and all outputs under evo-baseline-/,
+  );
   await git(f.repo, ["add", "-f", f.branch + "/weights.bin"]);
   await git(f.repo, ["commit", "--quiet", "-m", "track baseline artifact"]);
+  await expect(checkBaseline(f.task)).resolves.toBeTruthy();
+});
+
+it("requires ignored baseline logs to be committed and accepts run-directory exceptions", async () => {
+  const f = await fixture();
+  const ignorePath = join(f.repo, ".gitignore");
+  await writeFile(
+    ignorePath,
+    (await readFile(ignorePath, "utf8")) + "*.log\nlogs/\n",
+  );
+  await f.commit();
+  const run = join(f.directory, "run-1");
+  await mkdir(join(run, "0", "logs"), { recursive: true });
+  const logs = [
+    "execution.log",
+    "0/evoresearch_train.log",
+    "0/logs/progress.txt",
+  ];
+  for (const log of logs) await writeFile(join(run, log), "measurement log\n");
+  expect((await git(f.repo, ["status", "--porcelain"])).trim()).toBe("");
+  await expect(checkBaseline(f.task)).rejects.toThrow(
+    /Baseline file is not committed:.*If .gitignore excludes experiment outputs, add exceptions/,
+  );
+  await writeFile(
+    ignorePath,
+    (await readFile(ignorePath, "utf8")) + "!/evo-*/\n!/evo-*/**\n",
+  );
+  await f.commit();
+  const committed = await git(f.repo, [
+    "ls-tree",
+    "-r",
+    "--name-only",
+    "HEAD",
+    "--",
+    f.branch,
+  ]);
+  for (const log of logs)
+    expect(committed).toContain(f.branch + "/run-1/" + log);
   await expect(checkBaseline(f.task)).resolves.toBeTruthy();
 });
 

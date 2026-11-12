@@ -83,10 +83,18 @@ After a Worker experiment finishes, the runtime checks Git for changes outside i
 
 - Plan for disposable files created by the evaluator and its dependencies: caches, compilation output, temporary or lock files, scratch logs, virtual environments, and downloaded datasets. Use appropriate cache/temp locations; for temporary files generated elsewhere in the project, add precise `.gitignore` rules. Measurement logs and other experiment outputs belong in the supplied run directory and must remain tracked.
 - During setup and evaluator checks, inspect `git status --short` for unexpected files outside the run directory. Account for files that appear only on first use, repeated runs or failure paths, and commit the needed ignore rules before handing off the prepared branch.
-- Ignore `/.evoresearch/` at the repository root. It is runtime state.
+- Leave `evo-*/` and all its contents unignored. Check all applicable ignore rules, including nested `.gitignore` files, and resolve conflicts so every file at every depth can be added to Git and committed.
+  - During preparation, commit every file a baseline run writes into `evo-baseline-<commit>/run-<n>/`. During research, the runtime commits each finished Worker's `evo-<worker-id>/run-<n>/` outputs automatically when worktree checks pass, including failed experiments.
 - Leave out any path a Worker is expected to edit. Ignoring a tracked file does not hide its modifications from Git; do not use ignore rules to conceal implementation changes.
-- Leave `evo-*/` unignored. During preparation, commit every file a baseline run writes into `evo-baseline-<commit>/run-<n>/`. During research, the runtime commits each finished Worker run’s `evo-<worker-id>/run-<n>/` outputs automatically when worktree checks pass, including failed experiments.
 - Store large artifacts such as checkpoints, generated samples, or traces through Git LFS. Install it (`git lfs install`), declare patterns with `git lfs track` in `.gitattributes`, and commit that file with the baseline. Ensure the LFS files are available from a fresh worktree, not just as unresolved pointers.
+
+Include these rules at the end of the root `.gitignore` to ignore runtime state and keep all experiment outputs available for committing:
+
+```gitignore
+/.evoresearch/
+!/evo-*/
+!/evo-*/**
+```
 
 Verify how a fresh worktree obtains dependencies and fixed inputs: Git does not copy ignored datasets or virtual environments. Use accessible external input paths or document setup that makes them available in each worktree.
 
