@@ -23,7 +23,7 @@ import {
   createResearchSession,
   type ResearchSession,
 } from "../support/research-session.js";
-import { researchFixture, workerFixture } from "../support/supervisor.js";
+import { researchFixture, workerFixture } from "../support/research.js";
 import { DEFAULT_CONFIG } from "../../src/config/index.js";
 import { createBackgroundExtension } from "../../src/background/extension.js";
 import type { EvaluationExecutor } from "../../src/background/jobs.js";

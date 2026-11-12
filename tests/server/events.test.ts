@@ -1,7 +1,10 @@
+import { useTestHttps } from "../support/https.js";
 import { expect, it, vi } from "vitest";
 import { httpFixture as fixture } from "../support/http-server.js";
 import { ResearchUsageReader } from "../../src/server/research-usage.js";
 import { emptyUsage } from "../../src/pi/usage.js";
+
+useTestHttps();
 
 it("streams lightweight research changes and independent LLM occupancy", async () => {
   const { store, service, server, headers } = await fixture();
@@ -129,7 +132,7 @@ it("rejects malformed and future notification cursors", async () => {
 
 it("streams queue cancellation without creating a research history event", async () => {
   const { store, service, server, headers } = await fixture();
-  const { workerFixture } = await import("../support/supervisor.js");
+  const { workerFixture } = await import("../support/research.js");
   const worker = workerFixture(service.research());
   store.mutate(service.researchId, "worker_created", (m) =>
     store.saveWorker(m, worker),

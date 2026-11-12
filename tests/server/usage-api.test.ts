@@ -1,3 +1,4 @@
+import { useTestHttps } from "../support/https.js";
 import { reference } from "../../src/pi/session-records.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { join } from "node:path";
@@ -5,6 +6,8 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { usageScopeType } from "../../src/pi/usage.js";
 import { httpFixture as fixture } from "../support/http-server.js";
+
+useTestHttps();
 
 afterEach(() => vi.useRealTimers());
 

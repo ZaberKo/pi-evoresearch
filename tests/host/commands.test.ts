@@ -243,14 +243,11 @@ it("does not change a background research's frozen defaults on attach or model s
   } as unknown as ExtensionCommandContext;
   try {
     await registered.handler("start", ctx);
-    expect(client.startResearch).toHaveBeenLastCalledWith(
-      "/tmp",
-      {
-        defaults: { model: "configured/a", thinkingLevel: "high" },
-        projectTrusted: true,
-        startupInput: undefined,
-      },
-    );
+    expect(client.startResearch).toHaveBeenLastCalledWith("/tmp", {
+      defaults: { model: "configured/a", thinkingLevel: "high" },
+      projectTrusted: true,
+      startupInput: undefined,
+    });
     vi.mocked(client.checkTask).mockResolvedValue({
       project: [{ research: fixture.research, owner: "alive", unclean: false }],
     } as Awaited<ReturnType<typeof client.checkTask>>);
@@ -367,10 +364,11 @@ it.each(["new", "load", "cancel"])(
           { startupInput, projectTrusted: false },
         );
       if (choice === "new")
-        expect(client.startResearch).toHaveBeenCalledWith(
-          "/tmp",
-          { defaults: expect.anything(), startupInput, projectTrusted: false },
-        );
+        expect(client.startResearch).toHaveBeenCalledWith("/tmp", {
+          defaults: expect.anything(),
+          startupInput,
+          projectTrusted: false,
+        });
     } finally {
       await registered.handler("stop", ctx);
     }

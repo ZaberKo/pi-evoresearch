@@ -501,7 +501,10 @@ it("allows only read-only nested workflow launch checks for Reviewer", async () 
   ])
     expect(
       await guard({ ...nested, input: { ...input, ...write } }, ctx),
-    ).toMatchObject({ block: true, reason: expect.stringContaining("read-only") });
+    ).toMatchObject({
+      block: true,
+      reason: expect.stringContaining("read-only"),
+    });
 });
 
 it.each(["worker", "reviewer"] as const)(

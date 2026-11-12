@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { Store } from "../../src/store/index.js";
-import { researchFixture } from "../support/supervisor.js";
+import { researchFixture } from "../support/research.js";
 
 const spawn = vi.hoisted(() => vi.fn());
 vi.mock("../../src/process/spawn.js", () => ({ spawnRuntimeProcess: spawn }));

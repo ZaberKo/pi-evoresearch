@@ -72,7 +72,10 @@ it("ignores project Pi resources when untrusted and retains explicit role settin
   const persistedSettings = SettingsManager.create(f.configRoot, f.agentDir, {
     projectTrusted: false,
   });
-  const resources = await discoverResearchResources({ ...f, persistedSettings });
+  const resources = await discoverResearchResources({
+    ...f,
+    persistedSettings,
+  });
   expect(resources.extensions).toEqual([]);
   expect(resources.subagents.root).toBe(realpathSync(subagentsPackagePath));
   const settings = sessionSettings(persistedSettings, { keepRecentTokens: 32 });

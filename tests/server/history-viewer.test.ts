@@ -1,3 +1,4 @@
+import { useTestHttps } from "../support/https.js";
 import { writeSessionFile } from "../support/session-file.js";
 import { expect, it } from "vitest";
 import { join } from "node:path";
@@ -10,6 +11,8 @@ import {
 } from "../../src/server/history-viewer.js";
 import { git } from "../../src/git.js";
 import { httpFixture as fixture } from "../support/http-server.js";
+
+useTestHttps();
 
 it("keeps the saved view API on a random loopback port without serving web pages", async () => {
   const f = await fixture();

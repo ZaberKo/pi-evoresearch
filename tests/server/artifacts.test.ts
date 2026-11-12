@@ -1,3 +1,4 @@
+import { useTestHttps } from "../support/https.js";
 import { expect, it } from "vitest";
 import { writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -5,6 +6,8 @@ import { join } from "node:path";
 import { httpFixture as fixture } from "../support/http-server.js";
 import { readArtifact } from "../../src/server/artifacts.js";
 import type { Worker, Evaluation } from "../../src/protocol/index.js";
+
+useTestHttps();
 
 function artifactWorker(
   f: Awaited<ReturnType<typeof fixture>>,

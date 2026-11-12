@@ -1,3 +1,4 @@
+import { useTestHttps } from "../support/https.js";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -7,6 +8,8 @@ import * as records from "../../src/pi/session-records.js";
 import { SessionLogReader } from "../../src/server/session-log.js";
 import { httpFixture } from "../support/http-server.js";
 import { useContextDirectories } from "../support/pi-context.js";
+
+useTestHttps();
 
 const directory = useContextDirectories();
 afterEach(() => vi.restoreAllMocks());

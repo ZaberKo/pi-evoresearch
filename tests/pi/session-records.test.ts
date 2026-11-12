@@ -1,3 +1,4 @@
+import { useTestHttps } from "../support/https.js";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -10,6 +11,8 @@ import {
 import { readSessionLog } from "../../src/server/session-log.js";
 import { httpFixture } from "../support/http-server.js";
 import { useContextDirectories } from "../support/pi-context.js";
+
+useTestHttps();
 
 const directory = useContextDirectories();
 function source() {

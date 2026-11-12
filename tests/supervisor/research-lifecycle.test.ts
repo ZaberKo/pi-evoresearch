@@ -4,7 +4,8 @@ import { researchError } from "../../src/research-error.js";
 import { ResearchService } from "../../src/supervisor/service.js";
 import type { LiveAgent } from "../../src/supervisor/research-lifecycle.js";
 import { researchTask } from "../../src/task/index.js";
-import { supervisorFixture, workerFixture } from "../support/supervisor.js";
+import { supervisorFixture } from "../support/supervisor.js";
+import { workerFixture } from "../support/research.js";
 import { patchWorker } from "../support/worker-state.js";
 
 async function fixture() {

@@ -93,25 +93,23 @@ it.each([false, true])(
     );
     const unbind = bindRuntime("subagent-probe", {
       providers: [fake.provider],
-      queryTools: [
-        "list_workers",
-        "get_worker",
-        "get_result_frontier",
-      ].map((name) => ({
-        name,
-        label: name,
-        description: "Read-only research evidence",
-        parameters: Type.Object({}),
-        execute: async () => {
-          queryCalls++;
-          return {
-            content: [
-              { type: "text" as const, text: "research-owned-evidence" },
-            ],
-            details: {},
-          };
-        },
-      })),
+      queryTools: ["list_workers", "get_worker", "get_result_frontier"].map(
+        (name) => ({
+          name,
+          label: name,
+          description: "Read-only research evidence",
+          parameters: Type.Object({}),
+          execute: async () => {
+            queryCalls++;
+            return {
+              content: [
+                { type: "text" as const, text: "research-owned-evidence" },
+              ],
+              details: {},
+            };
+          },
+        }),
+      ),
     });
     const runtime = await createContextRuntime(agentDir, fake.provider);
     let manager: SessionManager | undefined;

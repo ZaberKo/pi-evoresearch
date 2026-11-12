@@ -4,6 +4,8 @@
 
 测试按源码模块放在 `tests/<模块>/`，网页组件单元测试保留在 `web/src/`。使用临时 Git 仓库、独立 Pi 目录、本地 HTTPS Dashboard、回环 HTTP 控制 API 和确定性模型 provider，不需要付费 API。纯单元测试与真实 SDK、进程集成测试各自保留。
 
+Vitest 保留模块目录，通过两个 project 区分测试环境：`core` 运行配置、任务、存储、领域及通用工具等不创建 Pi 宿主的测试；`runtime` 运行其余测试，并加载 Pi SDK。`core` 也可以使用临时文件和 SQLite，并不要求所有测试都只操作内存。分组规则在 [vitest.config.ts](../../vitest.config.ts)。
+
 ## 运行入口
 
 | 命令                | 范围                                                        |
@@ -19,6 +21,8 @@
 ```sh
 pnpm exec vitest run tests/process tests/resources
 pnpm exec vitest run tests/pi/session-input.test.ts
+pnpm exec vitest run --project core
+pnpm exec vitest run --project runtime tests/supervisor
 ```
 
 真实角色进程和 TUI 测试读取 `dist/`，修改源码后先运行 `pnpm build`。首次运行浏览器测试需要 `pnpm exec playwright install chromium`；配置见 [playwright.config.ts](../../web/playwright.config.ts)。
@@ -47,13 +51,25 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 ## Fixture 与新增测试约定
 
-[support](../../tests/support/) 存放共享的 baseline、Pi 会话、HTTPS / HTTP 服务和进程样本；[fixtures](../../tests/fixtures/) 存放需要独立进程执行的测试宿主。[setup.ts](../../tests/setup.ts) 提供开发依赖中的宿主 SDK，并仅在测试进程内允许连接临时自签名 HTTPS 服务；它不启动研究，也不共享可变业务状态。
+[support](../../tests/support/) 存放共享的 baseline、Pi 会话、HTTPS / HTTP 服务和进程样本；[fixtures](../../tests/fixtures/) 存放需要独立进程执行的测试宿主。[setup-pi.ts](../../tests/setup-pi.ts) 仅为 `runtime` project 提供开发依赖中的宿主 SDK，不启动研究，也不共享可变业务状态。连接自签名 HTTPS 服务的测试显式调用 [useTestHttps](../../tests/support/https.ts)，在该文件的测试结束后恢复原 dispatcher 并关闭测试连接池。
+
+[research.ts](../../tests/support/research.ts) 构造研究和 Worker 样本；[service.ts](../../tests/support/service.ts)、[baseline-project.ts](../../tests/support/baseline-project.ts) 和 [worker-project.ts](../../tests/support/worker-project.ts) 分别准备 service、已测量 baseline 和 Worker Git 工作区。每个测试拥有独立资源和清理；共享代码负责环境准备，具体的模型响应、异常注入和断言保留在对应测试中。
 
 - 测试文件按一个模块或明确契约命名，不使用不断追加不同职责的 `audit-*` 文件。跨模块流程放在集成测试，或保留在负责该契约的模块中。
 - Fixture 只共享重复的环境准备和清理；模型响应、配置覆盖、触发动作与预期结果应在测试中可见。
 - 每个测试拥有自己的目录、服务和子进程。注册清理后再进行可能失败的初始化；mock、时钟和 TUI 按键设置必须恢复。
 - 竞态测试用可控制的 promise 或事件建立先后顺序；退出等待用存活探测和有期限的轮询，避免依赖系统墙钟或固定长睡眠。
 - 断言对外行为、持久化结果和权限边界。失败场景还需检查必要的清理、重试和去重行为。
+
+## 按契约划分大文件
+
+Supervisor 的 `*-service.test.ts` 直接验证 ResearchService：Worker 派发、审查批准、正式实验、完成提交和刷新各自成文件。`*-dispatch.test.ts` 验证角色通过 Supervisor 调度时的身份、反馈和失败处理；`evaluation-queue.test.ts` 专门检查实验准入 FIFO 和并发容量。两个层级验证不同入口，同一业务场景可能在两层各有断言。
+
+进程生命周期分为 `failure-persistence.test.ts`（数据库错误与最终记录）、`ownership.test.ts`（进程身份、占用与启动回滚）和 `shutdown.test.ts`（停止、退出和清理）。已有的研究、角色及准入生命周期文件仍按各自契约保留。
+
+准备阶段的仓库定位、项目授权和插件发现位于 [client/preflight.test.ts](../../tests/client/preflight.test.ts)；baseline 提交与测量完整性位于 [evaluation/baseline.test.ts](../../tests/evaluation/baseline.test.ts)，Git/LFS 环境要求位于 [evaluation/tooling.test.ts](../../tests/evaluation/tooling.test.ts)。Worker 工作区校验和继承 baseline 的保护位于 [evaluation/worktree.test.ts](../../tests/evaluation/worktree.test.ts)；[git/git.test.ts](../../tests/git/git.test.ts) 保留底层 Git 路径、历史和提交操作。
+
+新增测试应进入负责该行为的文件；当一个文件开始混合多个契约时再按职责拆开。不要按修复轮次新增文件，也不要为了缩短文件而把不同测试的动作封装成统一流程。
 
 ## 重要集成边界
 
@@ -85,7 +101,7 @@ pnpm exec vitest run tests/pi/session-input.test.ts
 
 LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Worker 完成后的 report/result 和 Dashboard 产物读取均返回实际内容；本地对象缺失时报错，不下载远程内容。完成回归覆盖项目忽略规则匹配 JSON、报告或整个实验目录时仍只保存框架拥有的最终文档。
 
-[service](../../tests/supervisor/service.test.ts) 的完成回归验证：新实现 B 只有失败 run 时，报错包含当前 HEAD 和无法生成有效 result.json 的原因，不登记 final_commit；reset 到旧实现 A 的输出提交后可汇总 A 的成功 runs，不受后来对 B 的审查影响；工作区不干净时仍拒绝完成。
+[completion-service](../../tests/supervisor/completion-service.test.ts) 的完成回归验证：新实现 B 只有失败 run 时，报错包含当前 HEAD 和无法生成有效 result.json 的原因，不登记 final_commit；reset 到旧实现 A 的输出提交后可汇总 A 的成功 runs，不受后来对 B 的审查影响；工作区不干净时仍拒绝完成。
 
 同组测试验证 code_commit 固定为获批 SHA、输出提交的父提交等于该次运行实际启动的 HEAD；同一 SHA 再次获批不拆分 runs，批准不同 SHA 后只汇总新版本的测量。回到 run-1 输出提交只选择 run-1，回到 run-2 输出提交可选择两次成功运行。完成记录已提交但数据库事务失败的重试仍保留原测量来源。
 
@@ -93,9 +109,9 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 独立进程测试验证前台 Pi 退出后研究继续运行、另一 Pi attach、stop 与强杀后的角色和实验清理、重复恢复不重复写记录，以及 Supervisor 取得实例前的真实启动失败。恢复测试在最终退出记录写入前注入故障，核对实体、事件、请求、runtime 和 token 一起回滚；重试后整轮提交并撤销全部角色凭据，不自动重启遗留 Worker。快照、SSE 与会话状态测试验证停止或历史查看时清空实时占用、等待队列和 TPS；回复速度只保存在进程内存，不写入 JSONL，重新打开会话不会恢复旧速度。通知测试同时检查真实模型输入和会话历史，确保失败、放弃和成功结果都按队列交付。
 
-[lifecycle](../../tests/supervisor/lifecycle.test.ts) 用真实 SQLite trigger 验证角色 RPC 写入失败（含 Drizzle 包装）会保留原始数据库错误并停止 Supervisor，而普通参数错误不会；原生 SessionManager 回归确认角色和 guard 已退出后，仍先提交排队中的最后会话，再执行 stop 留档。
+[failure-persistence](../../tests/supervisor/failure-persistence.test.ts) 用真实 SQLite trigger 验证角色 RPC 写入失败（含 Drizzle 包装）会保留原始数据库错误并停止 Supervisor，而普通参数错误不会；原生 SessionManager 回归确认角色和 guard 已退出后，仍先提交排队中的最后会话，再执行 stop 留档。
 
-同组测试还验证 stop 后持续拒绝 RPC 确认时不会无限等待、普通退出不覆盖致命退出原因，以及首次错误写入暂时失败后仍能保留原始故障。[admission-lifecycle](../../tests/supervisor/admission-lifecycle.test.ts) 对异步验证期间的关闭竞态检查最终事务准入，同时确认已有会话和实验收尾不会被该检查阻止。
+[shutdown](../../tests/supervisor/shutdown.test.ts) 验证 stop 后持续拒绝 RPC 确认时不会无限等待、普通退出不覆盖致命退出原因；首次错误写入暂时失败后保留原始故障的回归位于 failure-persistence。[admission-lifecycle](../../tests/supervisor/admission-lifecycle.test.ts) 对异步验证期间的关闭竞态检查最终事务准入，同时确认已有会话和实验收尾不会被该检查阻止。
 
 [attachment 测试](../../tests/client/attachment.test.ts) 使用两个真实进程竞争同一 SQLite 占用，验证唯一认领、detach 后交接、被 kill 后接手、PID 复用与 reload 保留身份；Host 测试验证 stop 保留占用、退出释放和切换失败的回滚。
 
@@ -113,7 +129,7 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 [助手策略测试](../../tests/delegation/subagents-policy.test.ts) 另行验证必需扩展初始化失败时，原生助手不会发出模型请求；外部 CLI/job 的准入继续遵循上游默认策略。
 
-`check:pack` 另行验证发行包不安装本地 Pi 副本、后台入口完整，并使用实际宿主 SDK 加载扩展与 pi-subagents；开发目录中通过 `setup.ts` 的测试不代替发行安装验证。
+`check:pack` 另行验证发行包不安装本地 Pi 副本、后台入口完整，并使用实际宿主 SDK 加载扩展与 pi-subagents；开发目录中通过 `setup-pi.ts` 的测试不代替发行安装验证。
 
 ## 已知验证边界
 

@@ -538,15 +538,12 @@ it.each(["foreground", "background", "shutdown"] as const)(
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
     const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
-    const { fauxProvider, fauxAssistantMessage, fauxToolCall } = await import(
-      "@earendil-works/pi-ai"
-    );
-    const { createResearchSession } = await import(
-      "../support/research-session.js"
-    );
-    const { bindRuntime, withRuntimeScope } = await import(
-      "../../src/delegation/runtime-bridge.js"
-    );
+    const { fauxProvider, fauxAssistantMessage, fauxToolCall } =
+      await import("@earendil-works/pi-ai");
+    const { createResearchSession } =
+      await import("../support/research-session.js");
+    const { bindRuntime, withRuntimeScope } =
+      await import("../../src/delegation/runtime-bridge.js");
     const { mergeConfig } = await import("../../src/config/index.js");
     const root = await mkdtemp(join(tmpdir(), "evo-native-activity-"));
     const agentDir = join(root, "agent");
@@ -685,15 +682,12 @@ it("closing one role does not terminate another role's foreground helper", async
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
-  const { fauxProvider, fauxAssistantMessage, fauxToolCall } = await import(
-    "@earendil-works/pi-ai"
-  );
-  const { createResearchSession } = await import(
-    "../support/research-session.js"
-  );
-  const { bindRuntime, withRuntimeScope } = await import(
-    "../../src/delegation/runtime-bridge.js"
-  );
+  const { fauxProvider, fauxAssistantMessage, fauxToolCall } =
+    await import("@earendil-works/pi-ai");
+  const { createResearchSession } =
+    await import("../support/research-session.js");
+  const { bindRuntime, withRuntimeScope } =
+    await import("../../src/delegation/runtime-bridge.js");
   const { mergeConfig } = await import("../../src/config/index.js");
   const root = await mkdtemp(join(tmpdir(), "evo-role-child-isolation-"));
   const agentDir = join(root, "agent");

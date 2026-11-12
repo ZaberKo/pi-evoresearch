@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { attachResearch, command, get } from "../../src/client.js";
 import { processIdentity } from "../../src/process/identity.js";
 import { Store } from "../../src/store/index.js";
-import { researchFixture } from "../support/supervisor.js";
+import { researchFixture } from "../support/research.js";
 
 afterEach(() => {
   vi.useRealTimers();

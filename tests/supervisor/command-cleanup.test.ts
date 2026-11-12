@@ -10,7 +10,8 @@ import {
   supervisorRunKey,
   type SupervisorRun,
 } from "../../src/supervisor/run-record.js";
-import { supervisorFixture, workerFixture } from "../support/supervisor.js";
+import { supervisorFixture } from "../support/supervisor.js";
+import { workerFixture } from "../support/research.js";
 
 it.skipIf(process.platform === "win32").each(["stop", "kill"] as const)(
   "cleans a Supervisor-owned Git hook on %s before recording or recovering shutdown",

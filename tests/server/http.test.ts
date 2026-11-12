@@ -1,3 +1,4 @@
+import { useTestHttps } from "../support/https.js";
 import { expect, it, vi } from "vitest";
 import { get as httpsGet } from "node:https";
 import { connect as connectTcp } from "node:net";
@@ -7,6 +8,8 @@ import { startServer } from "../../src/server/index.js";
 import { resolve } from "node:path";
 import { researchSpecDocument } from "../../src/dev/fixture-spec.js";
 import { httpFixture as fixture } from "../support/http-server.js";
+useTestHttps();
+
 const tls = {
   cert_path: resolve("tests/fixtures/dashboard-test-cert.pem"),
   key_path: resolve("tests/fixtures/dashboard-test-key.pem"),

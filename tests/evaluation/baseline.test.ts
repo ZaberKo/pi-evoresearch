@@ -1,124 +1,16 @@
-import { validateWorktree } from "../../src/evaluation/worktree.js";
+import { useBaselineProject } from "../support/baseline-project.js";
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
-import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
-import {
-  mkdtemp,
-  mkdir,
-  readFile,
-  writeFile,
-  rm,
-  symlink,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { expect, it, vi } from "vitest";
+import { mkdir, readFile, writeFile, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
-import { git, head, createWorktree, readAt } from "../../src/git.js";
+import { git, head, readAt } from "../../src/git.js";
 import * as gitApi from "../../src/git.js";
-import * as commands from "../../src/resources/commands.js";
-import { checkTask, startResearch, statePath } from "../../src/client.js";
+import { checkTask, startResearch } from "../../src/client.js";
 import * as tooling from "../../src/evaluation/tooling.js";
 import { checkBaseline } from "../../src/evaluation/baseline.js";
 import { parseTask } from "../../src/task/index.js";
-import { researchSpecDocument } from "../../src/dev/fixture-spec.js";
-import type { Worker } from "../../src/protocol/index.js";
-import { subagentsPackagePath } from "../support/research-session.js";
 
-const roots: string[] = [];
-const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
-afterEach(async () => {
-  vi.restoreAllMocks();
-  if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-  else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
-  for (const root of roots.splice(0))
-    await rm(root, { recursive: true, force: true });
-});
-async function fixture(repoName?: string) {
-  const root = await mkdtemp(join(tmpdir(), "evo-baseline-"));
-  roots.push(root);
-  const agentDir = await mkdtemp(join(tmpdir(), "evo-baseline-agent-"));
-  roots.push(agentDir);
-  process.env.PI_CODING_AGENT_DIR = agentDir;
-  await writeFile(
-    join(agentDir, "settings.json"),
-    JSON.stringify({ packages: [subagentsPackagePath] }),
-  );
-  const repo = repoName ? join(root, repoName) : root;
-  await mkdir(repo, { recursive: true });
-  await git(repo, ["init", "--quiet"]);
-  await git(repo, ["config", "user.name", "Test"]);
-  await git(repo, ["config", "user.email", "test@example.invalid"]);
-  await writeFile(join(repo, "model.py"), 'print("model")\n');
-  await writeFile(
-    join(repo, ".gitignore"),
-    "data.txt\ncache/\n*.bin\n.evoresearch/\n",
-  );
-  await writeFile(
-    join(repo, ".gitattributes"),
-    "*.ckpt filter=lfs diff=lfs merge=lfs -text\n",
-  );
-  await git(repo, ["add", "."]);
-  await git(repo, ["commit", "--quiet", "-m", "original"]);
-  const original = await head(repo),
-    branch = "evo-baseline-" + original.slice(0, 7);
-  await git(repo, ["switch", "-c", branch]);
-  const taskPath = join(repo, "research.md"),
-    researchSpecPath = join(repo, "research_spec.json");
-  await writeFile(join(repo, "data.txt"), "fixed input");
-  await writeFile(
-    taskPath,
-    `---\nbase_branch: ${branch}\n---\n# Optimize model\n\n## Research task\n\n### Goal\nMinimize held-out loss using the prepared evaluator.\n\n## Evaluation\nRun the prepared evaluator with fixed data and record real measurements.\n`,
-  );
-  const spec = researchSpecDocument({ loss: "min" }, ["memory", "note"], {
-    memory: "min",
-  });
-  await writeFile(researchSpecPath, JSON.stringify(spec));
-  const directory = join(repo, branch),
-    result = join(directory, "result.json");
-  const metric = (loss: number) => ({
-    primary: { loss },
-    auxiliary: { memory: loss * 10, note: "Observed" },
-  });
-  for (const [number, loss] of [
-    [1, 4],
-    [2, 2],
-  ]) {
-    await mkdir(join(directory, "run-" + number), { recursive: true });
-    await writeFile(
-      join(directory, "run-" + number, "metrics.json"),
-      JSON.stringify(metric(loss!)),
-    );
-  }
-  await writeFile(
-    result,
-    JSON.stringify({
-      primary: { loss: 3 },
-      auxiliary: { memory: 30, note: ["Observed", "Observed"] },
-      selected_runs: [1, 2],
-    }),
-  );
-  const commit = async () => {
-    await git(repo, ["add", "."]);
-    await git(repo, ["commit", "--quiet", "-m", "prepared baseline"]);
-  };
-  await commit();
-  const task = await parseTask(taskPath, repo);
-  return {
-    agentDir,
-    repo,
-    original,
-    branch,
-    directory,
-    taskPath,
-    researchSpecPath,
-    spec,
-    task,
-    result,
-    metric,
-    commit,
-  };
-}
-
+const { fixture } = useBaselineProject();
 it.skipIf(process.platform === "win32")(
   "preserves whitespace in repository paths and literal backslashes in evidence names",
   async () => {
@@ -160,89 +52,6 @@ it("checks committed Markdown, spec and plain baseline files at the final branch
   ).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it("check/start identify the current Git repository before reading task files", async () => {
-  const f = await fixture();
-  const directory = await mkdtemp(join(tmpdir(), "evo-copied-task-"));
-  roots.push(directory);
-  const file = join(directory, "research.md");
-  await writeFile(file, f.task.raw);
-  await writeFile(join(directory, "research_spec.json"), f.task.spec.raw);
-  for (const run of [checkTask, startResearch]) {
-    await expect(run(directory)).rejects.toThrow(
-      `Cannot determine the Git repository root from ${directory}`,
-    );
-  }
-  expect(await readFile(file, "utf8")).toBe(f.task.raw);
-  expect((await git(f.repo, ["status", "--porcelain"])).trim()).toBe("");
-  await expect(readFile(statePath())).rejects.toMatchObject({ code: "ENOENT" });
-});
-
-it("checks root task files from a subdirectory and ignores a nested task file", async () => {
-  const f = await fixture();
-  const nested = join(f.repo, "cache", "nested");
-  await mkdir(nested, { recursive: true });
-  await writeFile(
-    join(nested, "research.md"),
-    "This is not the project's task.",
-  );
-  const checked = await checkTask(nested);
-  expect(checked.repo).toBe(f.repo);
-  expect(checked.path).toBe(f.taskPath);
-  expect(checked.baseline.directory).toBe(f.directory);
-});
-
-it("requires the Git root's own project resource trust when invoked from a subdirectory", async () => {
-  const f = await fixture();
-  const nested = join(f.repo, "cache");
-  const extensions = join(f.repo, ".pi", "extensions");
-  await mkdir(nested);
-  await mkdir(extensions, { recursive: true });
-  await writeFile(join(extensions, "project.js"), "export default () => {};");
-  await f.commit();
-  expect((await checkTask(nested, true)).projectTrusted).toBe(false);
-  const trust = new ProjectTrustStore(f.agentDir);
-  trust.set(f.repo, true);
-  expect((await checkTask(nested, true)).projectTrusted).toBe(true);
-  expect((await checkTask(nested, false)).projectTrusted).toBe(false);
-});
-
-it.skipIf(process.platform === "win32")(
-  "resolves a symlinked Pi working directory to the same project root",
-  async () => {
-    const f = await fixture();
-    const aliases = await mkdtemp(join(tmpdir(), "evo-project-alias-"));
-    roots.push(aliases);
-    const alias = join(aliases, "project");
-    await symlink(f.repo, alias, "dir");
-    const checked = await checkTask(alias);
-    expect(checked.repo).toBe(f.repo);
-    expect(checked.path).toBe(f.taskPath);
-  },
-);
-
-it("uses a nested Git repository rather than its parent project's task", async () => {
-  const f = await fixture();
-  const nested = join(f.repo, "cache", "separate-project");
-  await mkdir(nested, { recursive: true });
-  await git(nested, ["init", "--quiet"]);
-  await expect(checkTask(nested)).rejects.toThrow(
-    `Cannot read research task ${join(nested, "research.md")}`,
-  );
-});
-
-it("check/start report the root task path when the repository has no task", async () => {
-  const root = await mkdtemp(join(tmpdir(), "evo-no-task-"));
-  roots.push(root);
-  await git(root, ["init", "--quiet"]);
-  const nested = join(root, "nested");
-  await mkdir(nested);
-  for (const run of [checkTask, startResearch]) {
-    await expect(run(nested)).rejects.toThrow(
-      `Cannot read research task ${join(root, "research.md")}`,
-    );
-  }
-});
-
 it.each(["research_spec.json", "run-1/metrics.json"])(
   "preserves the read failure for a committed %s",
   async (file) => {
@@ -270,37 +79,6 @@ it("identifies the run file containing invalid measurement JSON", async () => {
     `Invalid baseline measurement ${file}: metrics.json is not complete JSON`,
   );
 });
-
-it.each(["version", "filter"])(
-  "retains the actual reason for a Git LFS %s check failure",
-  async (stage) => {
-    const f = await fixture();
-    const execute = commands.executeCommand;
-    vi.spyOn(commands, "executeCommand").mockImplementation(
-      (command, args, options) => {
-        if (
-          (stage === "version" &&
-            args.includes("lfs") &&
-            args.includes("version")) ||
-          (stage === "filter" && args.includes("filter.lfs.clean"))
-        )
-          return Promise.reject(
-            Object.assign(new Error("Git configuration is unreadable"), {
-              code: 128,
-            }),
-          );
-        return execute(command, args, options);
-      },
-    );
-    await expect(
-      tooling.checkTooling(f.repo, await head(f.repo)),
-    ).rejects.toThrow(
-      stage === "version"
-        ? /Cannot run git lfs version.*Git configuration is unreadable/
-        : /Cannot read the Git LFS filter configuration.*Git configuration is unreadable/,
-    );
-  },
-);
 
 it.each(["metrics.json", "result.json", "*.json", "*.md", ".gitignore"])(
   "validates baseline sources and measurements under the Git LFS rule %s",
@@ -345,26 +123,6 @@ it.each(["metrics.json", "result.json", "*.json", "*.md", ".gitignore"])(
   },
 );
 
-it.each([{}, { packages: [{ source: subagentsPackagePath, extensions: [] }] }])(
-  "check/start reject a missing or disabled required plugin (%j)",
-  async (settings) => {
-    const f = await fixture();
-    await writeFile(
-      join(f.agentDir, "settings.json"),
-      JSON.stringify(settings),
-    );
-    await expect(checkTask(f.repo)).rejects.toThrow(
-      "pi install npm:pi-subagents",
-    );
-    await expect(startResearch(f.repo)).rejects.toThrow(
-      "pi install npm:pi-subagents",
-    );
-    await expect(readFile(statePath())).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-  },
-);
-
 it.each(["model.py", "research.md", "research_spec.json"])(
   "check/start reject dirty %s without editing the worktree",
   async (file) => {
@@ -402,44 +160,6 @@ it("checks the named branch and permits other committed baseline archives", asyn
   await git(f.repo, ["checkout", "--detach"]);
   await expect(checkBaseline(f.task)).rejects.toThrow("detached HEAD");
 });
-
-it.each(["commit", "branch", "dirty"])(
-  "start rejects a %s change during tooling preflight before creating research state",
-  async (change) => {
-    const f = await fixture();
-    const checkTooling = tooling.checkTooling;
-    vi.spyOn(tooling, "checkTooling").mockImplementationOnce(
-      async (...args) => {
-        const result = await checkTooling(...args);
-        if (change === "commit")
-          await git(f.repo, [
-            "commit",
-            "--quiet",
-            "--allow-empty",
-            "-m",
-            "concurrent change",
-          ]);
-        else if (change === "branch")
-          await git(f.repo, ["switch", "-c", "concurrent-branch"]);
-        else await writeFile(join(f.repo, "model.py"), "uncommitted change\n");
-        return result;
-      },
-    );
-    await expect(startResearch(f.repo)).rejects.toThrow(
-      change === "commit"
-        ? "HEAD changed during preflight"
-        : change === "branch"
-          ? "Expected current branch"
-          : "Working tree is not clean",
-    );
-    await expect(readFile(statePath())).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-    await expect(readFile(join(f.repo, ".evoresearch"))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-  },
-);
 
 it("freezes the final commit without treating the branch suffix as measurement provenance", async () => {
   const f = await fixture();
@@ -509,43 +229,6 @@ it("requires ignored baseline logs to be committed and accepts run-directory exc
     expect(committed).toContain(f.branch + "/run-1/" + log);
   await expect(checkBaseline(f.task)).resolves.toBeTruthy();
 });
-
-it("requires the committed gitignore to hide research state", async () => {
-  const f = await fixture();
-  await writeFile(join(f.repo, ".gitignore"), "data.txt\ncache/\n*.bin\n");
-  await f.commit();
-  await expect(checkTask(f.repo)).rejects.toThrow(
-    /does not ignore \/\.evoresearch\//,
-  );
-  await writeFile(
-    join(f.repo, ".gitignore"),
-    "data.txt\ncache/\n*.bin\n/.evoresearch/\n!/.evoresearch/\n",
-  );
-  await f.commit();
-  await expect(checkTask(f.repo)).rejects.toThrow(
-    /does not ignore \/\.evoresearch\//,
-  );
-  await writeFile(
-    join(f.repo, ".gitignore"),
-    "data.txt\ncache/\n*.bin\n/.evoresearch/\n",
-  );
-  await f.commit();
-  await expect(checkTask(f.repo)).resolves.toBeTruthy();
-});
-
-it.skipIf(process.platform === "win32")(
-  "rejects a committed symlink even when its target text looks like an ignore rule",
-  async () => {
-    const f = await fixture();
-    await rm(join(f.repo, ".gitignore"));
-    await symlink("/.evoresearch/", join(f.repo, ".gitignore"));
-    await git(f.repo, ["add", "--", ".gitignore"]);
-    await git(f.repo, ["commit", "-qm", "symlinked ignore"]);
-    await expect(
-      tooling.checkTooling(f.repo, await head(f.repo)),
-    ).rejects.toThrow(/does not ignore/);
-  },
-);
 
 it("validates real LFS pointers through Git, including attribute macros and overrides", async () => {
   const f = await fixture();
@@ -818,25 +501,6 @@ it("rejects a missing baseline directory", async () => {
   await f.commit();
   await expect(checkBaseline(f.task)).rejects.toThrow(
     "Cannot access baseline directory",
-  );
-});
-
-it("protects inherited baseline files from Worker edits", async () => {
-  const f = await fixture();
-  const w = {
-    worker_id: "abcdefghijkl",
-    worktree_path: join(f.repo, ".evoresearch", "worker"),
-    branch: "evo-abcdefghijkl",
-    experiment_path: resolve(
-      join(f.repo, ".evoresearch", "worker"),
-      "evo-abcdefghijkl",
-    ),
-    parent_commit: await head(f.repo),
-  } as Worker;
-  await createWorktree(f.task, w);
-  await writeFile(join(w.worktree_path, f.branch, "result.json"), "tampered");
-  await expect(validateWorktree(w)).rejects.toThrow(
-    "Ancestor records are immutable",
   );
 });
 

@@ -31,11 +31,8 @@ import {
   supervisorRunKey,
   type SupervisorRun,
 } from "../../src/supervisor/run-record.js";
-import {
-  deferred,
-  supervisorFixture,
-  workerFixture,
-} from "../support/supervisor.js";
+import { deferred, supervisorFixture } from "../support/supervisor.js";
+import { workerFixture } from "../support/research.js";
 
 afterEach(() => {
   vi.restoreAllMocks();

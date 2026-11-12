@@ -9,11 +9,8 @@ import { reference } from "../../src/pi/context.js";
 import { researchTask } from "../../src/task/index.js";
 import type { RunnerOptions } from "../../src/runner/main.js";
 import { researcherContextKey } from "../../src/supervisor/researcher-context.js";
-import {
-  deferred,
-  supervisorFixture,
-  workerFixture,
-} from "../support/supervisor.js";
+import { deferred, supervisorFixture } from "../support/supervisor.js";
+import { workerFixture } from "../support/research.js";
 
 async function fixture(role: "researcher" | "worker") {
   const drain = deferred<void>();

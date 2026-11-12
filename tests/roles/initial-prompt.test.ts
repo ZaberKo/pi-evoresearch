@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { roleTaskContext, xmlText } from "../../src/roles/prompts.js";
 import type { Research, Worker } from "../../src/protocol/index.js";
-import { researchFixture } from "../support/supervisor.js";
+import { researchFixture } from "../support/research.js";
 
 it.each([undefined, "", "  \n"])(
   "omits the whole optional user message when input is %j",

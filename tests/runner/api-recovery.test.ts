@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import { runRole } from "../../src/runner/main.js";
 import * as sessions from "../../src/pi/session.js";
 import runtimeBridge from "../../src/delegation/runtime-bridge.js";
-import { supervisorFixture } from "../support/supervisor.js";
+import { deferred, supervisorFixture } from "../support/supervisor.js";
 import { subagentsPackagePath } from "../support/research-session.js";
 import type { SessionRef } from "../../src/protocol/index.js";
 
@@ -60,6 +60,8 @@ it.each([false, true])(
         errorMessage: "429 rate limit exceeded",
       });
     let firstRequestSession: SessionRef | null | undefined;
+    const apiErrorReported = deferred<void>();
+    const resumedRequest = deferred<void>();
     fake.setResponses([
       () => {
         firstRequestSession = f.store.getResearch(
@@ -79,6 +81,7 @@ it.each([false, true])(
         expect(text.indexOf("Worker outage notification")).toBeLessThan(
           text.indexOf("Research has resumed"),
         );
+        resumedRequest.resolve();
         return fauxAssistantMessage(
           "Continuing from the original conversation.",
         );
@@ -108,6 +111,7 @@ it.each([false, true])(
                 JSON.parse(item.args),
               ),
             );
+            if (item.method === "api_error") apiErrorReported.resolve();
           } catch (error) {
             f.store.finish(
               item.id,
@@ -124,10 +128,9 @@ it.each([false, true])(
     });
     await f.internal.launch("researcher");
     try {
-      await vi.waitFor(() =>
-        expect(f.store.getResearch(f.s.research_id).researcher_status).toBe(
-          "api_error",
-        ),
+      await apiErrorReported.promise;
+      expect(f.store.getResearch(f.s.research_id).researcher_status).toBe(
+        "api_error",
       );
       expect(f.store.getResearch(f.s.research_id).status).toBe("paused");
       expect(fake.state.callCount).toBe(2);
@@ -149,7 +152,8 @@ it.each([false, true])(
         }),
       );
       f.supervisor.service.resume("resume-outage");
-      await vi.waitFor(() => expect(fake.state.callCount).toBe(3));
+      await resumedRequest.promise;
+      expect(fake.state.callCount).toBe(3);
       await handles[0]!.session.waitForIdle();
       expect(handles).toHaveLength(1);
       expect(handles[0]!.sessionRef()).toMatchObject({

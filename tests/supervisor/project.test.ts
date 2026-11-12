@@ -2,7 +2,8 @@ import { git } from "../../src/git.js";
 import { vi, afterEach, expect, it } from "vitest";
 import { join } from "node:path";
 import { processIdentity } from "../../src/process/identity.js";
-import { supervisorFixture, researchFixture } from "../support/supervisor.js";
+import { supervisorFixture } from "../support/supervisor.js";
+import { researchFixture } from "../support/research.js";
 import * as processes from "../../src/supervisor/processes.js";
 
 afterEach(() => vi.restoreAllMocks());

@@ -1,3 +1,4 @@
+import { researchFixture } from "../support/research.js";
 import {
   createAssistantMessageEventStream,
   fauxAssistantMessage,
@@ -14,17 +15,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergeConfig } from "../../src/config/index.js";
-import {
-  researchFixtureDocuments,
-  researchSpecFixture,
-} from "../../src/dev/fixture-spec.js";
+
 import { LLMScheduler } from "../../src/llm/index.js";
 import { processIdentity } from "../../src/process/identity.js";
 import * as processState from "../../src/process/state.js";
 import type { Research } from "../../src/protocol/index.js";
 import { Store } from "../../src/store/index.js";
 import { sleep } from "../../src/util.js";
-import { baselineFixture } from "../support/baseline.js";
+
 import { linuxProcessStat } from "../support/process.js";
 const roots: string[] = [];
 vi.mock("node:fs/promises", async (load) => {
@@ -53,47 +51,7 @@ function research(
   researchId = "abcdefghijkl",
   commit = "a".repeat(40),
 ): Research {
-  const limits = {
-    max_concurrent_workers: null,
-    max_proposals: null,
-    max_walltime: null,
-    max_parallel_evaluations: null,
-    evaluation_timeout_seconds: null,
-  };
-  return {
-    research_id: researchId,
-    directory: join(root, ".evoresearch", researchId),
-    created_at: Date.now(),
-    state_version: 0,
-    status: "running",
-    pause_reason: null,
-    worker_launches: 0,
-    researcher_refresh_count: 0,
-    researcher_session: null,
-    researcher_status: "idle",
-    supervisor_url: null,
-    supervisor_instance_id: null,
-    supervisor_pid: null,
-    supervisor_start_identity: null,
-    last_error: null,
-    limits,
-    baseline: baselineFixture(root, commit),
-    config: mergeConfig(),
-    ...researchFixtureDocuments({
-      spec: researchSpecFixture({ loss: "min" }, ["observation"]),
-      path: join(root, "research.md"),
-      raw: "fixture",
-      hash: "fixture",
-      comparison_hash: "fixed",
-      repo: root,
-      base_branch: "evo-baseline-" + commit.slice(0, 7),
-      title: "Fixture",
-
-      primary: [{ key: "loss", direction: "min", description: "Loss" }],
-      auxiliary: [{ key: "observation", description: "Observation" }],
-      limits,
-    }),
-  };
+  return researchFixture(root, researchId, commit, mergeConfig());
 }
 function database(root: string) {
   const store = new Store(join(root, "state.sqlite"));

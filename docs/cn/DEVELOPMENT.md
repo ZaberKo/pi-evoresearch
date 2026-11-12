@@ -105,7 +105,7 @@ Pi 核心包和 TypeBox 声明为可选 peer dependencies，运行时使用启�
 
 `web/` 是内部 pnpm 子项目，共用根锁文件；`tmp/` 中的参考仓库不进入 workspace 或发行包。
 
-`tests/` 与源码按模块对应分组，共享测试环境放在 `tests/support/`，独立测试宿主放在 `tests/fixtures/`。修改模块时可先运行对应目录的 Vitest 测试，再按实际影响验证 SDK、后台进程或浏览器集成；目录与清理约定见[测试](TESTING.md)。
+`tests/` 与源码按模块对应分组，共享测试环境放在 `tests/support/`，独立测试宿主放在 `tests/fixtures/`。Vitest 的 `core` project 不加载完整 Pi SDK，`runtime` project 提供宿主 SDK；需要自签名 HTTPS 的测试单独启用测试连接池。修改模块时可先运行对应目录或 project，再按实际影响验证 SDK、后台进程或浏览器集成；目录、契约划分与清理约定见[测试](TESTING.md)。
 
 ## 命令执行和文本解析
 

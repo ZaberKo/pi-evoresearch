@@ -202,6 +202,10 @@ it.each([
     const saved: SessionRef[] = [];
     const failureReports: string[] = [];
     const apiReports: string[] = [];
+    let reportApiError!: () => void;
+    const apiErrorReported = new Promise<void>((resolve) => {
+      reportApiError = resolve;
+    });
     const pump = setInterval(() => {
       for (const item of store.pending(research.research_id, "supervisor")) {
         const args = JSON.parse(item.args);
@@ -214,6 +218,7 @@ it.each([
             m.research.status = "paused";
             m.research.pause_reason = "researcher_error";
           });
+          reportApiError();
         }
         store.finish(item.id, {});
       }
@@ -263,7 +268,13 @@ it.each([
         controller.abort();
       } else if (infrastructureFailed) await outcome;
       else {
-        await vi.waitFor(() => expect(apiReports).toHaveLength(1));
+        await Promise.race([
+          apiErrorReported,
+          role.then(() => {
+            throw new Error("Runner exited before reporting its API error.");
+          }),
+        ]);
+        expect(apiReports).toHaveLength(1);
         expect(failureReports).toEqual([]);
         controller.abort();
       }

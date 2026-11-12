@@ -1,7 +1,10 @@
+import { useTestHttps } from "../support/https.js";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { expect, it, onTestFinished } from "vitest";
 import { httpFixture } from "../support/http-server.js";
+
+useTestHttps();
 
 it("reports transient upstream transport failures as retryable gateway errors", async () => {
   let requests = 0;

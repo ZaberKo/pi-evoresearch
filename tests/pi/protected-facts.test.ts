@@ -106,7 +106,9 @@ it("Researcher memory contains only file references and in-progress Worker summa
     ),
   ).toBe(true);
   expect(initial).toContain(research.research_instructions.file_path);
-  expect(initial).toContain("Baseline directory: /project/evo-baseline-abcdef0");
+  expect(initial).toContain(
+    "Baseline directory: /project/evo-baseline-abcdef0",
+  );
   expect(initial).not.toContain("SECRET FULL MARKDOWN");
   expect(initial).not.toContain('"worker_id"');
 });

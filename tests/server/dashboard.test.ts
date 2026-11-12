@@ -1,3 +1,4 @@
+import { useTestHttps } from "../support/https.js";
 import { mergeConfig } from "../../src/config/index.js";
 import { afterEach, expect, it, vi, onTestFinished } from "vitest";
 import { spawn } from "node:child_process";
@@ -11,6 +12,8 @@ import { processIdentity } from "../../src/process/identity.js";
 import type { Connection } from "../../src/client.js";
 import { startServer } from "../../src/server/index.js";
 import { researchError } from "../../src/research-error.js";
+
+useTestHttps();
 
 afterEach(closeDashboards);
 

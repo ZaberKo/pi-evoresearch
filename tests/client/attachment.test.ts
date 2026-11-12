@@ -11,7 +11,7 @@ import {
   attachmentKey,
 } from "../../src/attachment.js";
 import { processIdentity } from "../../src/process/identity.js";
-import { researchFixture } from "../support/supervisor.js";
+import { researchFixture } from "../support/research.js";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "evo-attachment-"));

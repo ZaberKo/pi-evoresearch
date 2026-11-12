@@ -1,3 +1,4 @@
+import { researchFixture as research } from "../support/research.js";
 import {
   mkdir,
   mkdtemp,
@@ -15,17 +16,14 @@ import {
   releaseAttachment,
 } from "../../src/attachment.js";
 import * as attachment from "../../src/attachment.js";
-import { mergeConfig } from "../../src/config/index.js";
-import {
-  researchFixtureDocuments,
-  researchSpecFixture,
-} from "../../src/dev/fixture-spec.js";
-import type { Research } from "../../src/protocol/index.js";
+
+import { researchSpecFixture } from "../../src/dev/fixture-spec.js";
+
 import { startServer } from "../../src/server/index.js";
 import { Store } from "../../src/store/index.js";
 import { researchDocuments, researchTask } from "../../src/task/index.js";
 import { experimentRelativePath } from "../../src/worker-paths.js";
-import { baselineFixture } from "../support/baseline.js";
+
 import { subagentsPackagePath } from "../support/research-session.js";
 const roots: string[] = [];
 const stores: Store[] = [];
@@ -46,53 +44,7 @@ afterEach(async () => {
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
   );
 });
-function research(
-  root: string,
-  researchId = "abcdefghijkl",
-  commit = "a".repeat(40),
-): Research {
-  const limits = {
-    max_concurrent_workers: null,
-    max_proposals: null,
-    max_walltime: null,
-    max_parallel_evaluations: null,
-    evaluation_timeout_seconds: null,
-  };
-  return {
-    research_id: researchId,
-    directory: join(root, ".evoresearch", researchId),
-    created_at: Date.now(),
-    state_version: 0,
-    status: "running",
-    pause_reason: null,
-    worker_launches: 0,
-    researcher_refresh_count: 0,
-    researcher_session: null,
-    researcher_status: "idle",
-    supervisor_url: null,
-    supervisor_instance_id: null,
-    supervisor_pid: null,
-    supervisor_start_identity: null,
-    last_error: null,
-    limits,
-    baseline: baselineFixture(root, commit),
-    config: mergeConfig({ dashboard: { port: 0 } }),
-    ...researchFixtureDocuments({
-      spec: researchSpecFixture({ loss: "min" }, ["observation"]),
-      path: join(root, "research.md"),
-      raw: "fixture",
-      hash: "fixture",
-      comparison_hash: "fixed",
-      repo: root,
-      base_branch: "evo-baseline-" + commit.slice(0, 7),
-      title: "Fixture",
 
-      primary: [{ key: "loss", direction: "min", description: "Loss" }],
-      auxiliary: [{ key: "observation", description: "Observation" }],
-      limits,
-    }),
-  };
-}
 function database(root: string) {
   const store = new Store(join(root, "agent", "evoresearch", "state.sqlite"));
   stores.push(store);

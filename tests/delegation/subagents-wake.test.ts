@@ -84,23 +84,21 @@ it("retains parent prompt sections and tools when headless helper results contin
   );
   const unbind = bindRuntime("parent-wake-probe", {
     providers: [fake.provider],
-    queryTools: [
-      "list_workers",
-      "get_worker",
-      "get_result_frontier",
-    ].map((name) => ({
-      name,
-      label: name,
-      description: "Read-only research query",
-      parameters: Type.Object({}),
-      execute: async () => {
-        if (name === "get_worker") await childRelease.promise;
-        return {
-          content: [{ type: "text" as const, text: "Query complete." }],
-          details: {},
-        };
-      },
-    })),
+    queryTools: ["list_workers", "get_worker", "get_result_frontier"].map(
+      (name) => ({
+        name,
+        label: name,
+        description: "Read-only research query",
+        parameters: Type.Object({}),
+        execute: async () => {
+          if (name === "get_worker") await childRelease.promise;
+          return {
+            content: [{ type: "text" as const, text: "Query complete." }],
+            details: {},
+          };
+        },
+      }),
+    ),
   });
   const runtime = await createContextRuntime(agentDir, fake.provider);
   const handle = await withRuntimeScope("parent-wake-probe", () =>

@@ -1,6 +1,9 @@
+import { useTestHttps } from "../support/https.js";
 import { expect, it } from "vitest";
 import { mergeConfig } from "../../src/config/index.js";
 import { httpFixture } from "../support/http-server.js";
+
+useTestHttps();
 
 const credentials = { username: "研究员", password: "secret:password" };
 const basic = {

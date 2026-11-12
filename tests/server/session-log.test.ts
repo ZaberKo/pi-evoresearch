@@ -1,3 +1,4 @@
+import { useTestHttps } from "../support/https.js";
 import { writeSessionFile } from "../support/session-file.js";
 import { expect, it } from "vitest";
 import { join } from "node:path";
@@ -11,6 +12,8 @@ import { reference } from "../../src/pi/context.js";
 import { RemoteSession } from "../../src/runner/process-session.js";
 import type { Worker, Review } from "../../src/protocol/index.js";
 import { httpFixture as fixture } from "../support/http-server.js";
+
+useTestHttps();
 
 it("serves the selected live session's deltas, validates cursors, and stops exposing live updates after stop", async () => {
   const remote = new RemoteSession("worker-epoch", {

@@ -1,7 +1,10 @@
+import { useTestHttps } from "../support/https.js";
 import { expect, it } from "vitest";
 import { mkdirSync, writeFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { httpFixture as fixture } from "../support/http-server.js";
+
+useTestHttps();
 
 it("serves page navigation with uncached HTML and the dashboard security policy", async () => {
   const { server } = await fixture();

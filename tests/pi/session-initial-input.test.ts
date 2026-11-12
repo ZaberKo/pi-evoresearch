@@ -6,7 +6,7 @@ import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { reference } from "../../src/pi/context.js";
 import { usageScopeType } from "../../src/pi/usage.js";
 import { roleTaskContext, xmlText } from "../../src/roles/prompts.js";
-import { researchFixture } from "../support/supervisor.js";
+import { researchFixture } from "../support/research.js";
 import { createResearchSession } from "../support/research-session.js";
 import {
   contextConfig as config,
