@@ -13,7 +13,20 @@ Describe the goal, research method, modification scope and evaluation procedure 
 
 ## Install
 
-You need Node.js, pnpm, Git with Git LFS, and Pi with a working model. The extension uses your enabled [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) plugin.
+Install Node.js, pnpm, Git with Git LFS, and [Pi](https://pi.dev/) with a working model before installing this extension.
+
+Install the system prerequisites and recommended command-line tools to help Agents work effectively. For example, on Debian/Ubuntu:
+
+```sh
+sudo apt update
+sudo apt install git git-lfs build-essential python3 curl ca-certificates \
+    ripgrep jq fd-find less tmux
+git lfs install
+```
+
+`ripgrep`, `jq`, `fd-find` and `less` help Agents search files, process JSON and inspect logs; `tmux` is useful for persistent SSH sessions. Debian/Ubuntu names the `fd` executable `fdfind`.
+
+The extension uses your enabled [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) plugin.
 
 In this checkout:
 

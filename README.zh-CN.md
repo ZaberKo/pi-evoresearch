@@ -13,7 +13,20 @@
 
 ## 安装
 
-需要 Node.js、pnpm、Git 与 Git LFS，以及已配置可用模型的 Pi。扩展使用你已启用的 [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) 插件。
+安装扩展前，先安装 Node.js、pnpm、Git 与 Git LFS，以及已配置可用模型的 [Pi](https://pi.dev/)。
+
+安装系统依赖和推荐的命令行工具，让 Agent 充分发挥能力。例如，在 Debian/Ubuntu 上：
+
+```sh
+sudo apt update
+sudo apt install git git-lfs build-essential python3 curl ca-certificates \
+    ripgrep jq fd-find less tmux
+git lfs install
+```
+
+`ripgrep`、`jq`、`fd-find` 和 `less` 方便 Agent 搜索文件、处理 JSON 和查看日志；`tmux` 适合保持 SSH 终端会话。Debian/Ubuntu 中 `fd` 的可执行文件名为 `fdfind`。
+
+扩展使用你已启用的 [nicobailon/pi-subagents](https://github.com/nicobailon/pi-subagents) 插件。
 
 在本仓库中执行：
 
