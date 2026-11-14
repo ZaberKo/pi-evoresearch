@@ -1,3 +1,6 @@
+import { workerSession } from "../support/worker-session.js";
+import { useContextDirectories } from "../support/pi-context.js";
+import { modelContextEntries } from "../../src/pi/context-entries.js";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +21,8 @@ vi.mock("../../src/client.js", async (original) => ({
   sessionLog: vi.fn(),
   get: vi.fn(),
 }));
+const directory = useContextDirectories();
+
 beforeEach(() => {
   vi.resetAllMocks();
   vi.useFakeTimers();
@@ -171,6 +176,65 @@ describe("persisted conversation ownership", () => {
         data.as_of_seq,
         "history",
       );
+    } finally {
+      pane.dispose();
+    }
+  });
+
+  it("renders a compaction-first Worker and switches between its own full history and latest context", async () => {
+    const { pane, data } = paneFixture();
+    const { child } = await workerSession(directory());
+    child.appendCompaction("LATEST_WORKER_SUMMARY", null, 200);
+    child.appendMessage({
+      role: "user",
+      content: "AFTER_WORKER_COMPACT",
+      timestamp: Date.now(),
+    });
+    data.workers = [
+      {
+        worker_id: "child",
+        status: "completed",
+        worktree_path: "/tmp",
+      } as Worker,
+    ];
+    vi.mocked(client.sessionLog).mockImplementation(
+      async (_connection, target, _seq, view) => {
+        expect(target).toBe("child");
+        const entries =
+          view === "context"
+            ? modelContextEntries(child.getEntries())
+            : child.getEntries();
+        return {
+          entries,
+          total: entries.length,
+          next_before: null,
+          path: child.getSessionFile()!,
+          system_prompt: "Worker system",
+          model: null,
+          display: null,
+        };
+      },
+    );
+    const text = () => pane.render(160, 70).join("\n");
+    try {
+      pane.open("worker", "child");
+      await pane.sync(data);
+      pane.toggleTools();
+      expect(text()).toContain("INITIAL_WORKER_SUMMARY");
+      expect(text()).toContain("FIRST_WORKER_TASK");
+      expect(text()).toContain("LATEST_WORKER_SUMMARY");
+      expect(text()).not.toContain("PARENT_RAW");
+      pane.handleKey("c");
+      await pane.sync(data);
+      expect(text()).toContain("LATEST_WORKER_SUMMARY");
+      expect(text()).toContain("AFTER_WORKER_COMPACT");
+      expect(text()).not.toContain("INITIAL_WORKER_SUMMARY");
+      expect(text()).not.toContain("FIRST_WORKER_TASK");
+      expect(text()).not.toContain("PARENT_RAW");
+      pane.handleKey("c");
+      await pane.sync(data);
+      expect(text()).toContain("INITIAL_WORKER_SUMMARY");
+      expect(text()).toContain("FIRST_WORKER_TASK");
     } finally {
       pane.dispose();
     }

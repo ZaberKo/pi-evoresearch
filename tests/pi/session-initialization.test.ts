@@ -404,12 +404,7 @@ async function summedSummaryUsage(
   );
 }
 
-function expectPersistedUsage(
-  ref: SessionRef,
-  role: Role,
-  message: string,
-  usage: Usage,
-) {
+function expectPersistedUsage(ref: SessionRef, message: string, usage: Usage) {
   const restored = SessionManager.open(ref.file_path);
   const records = restored.getEntries();
   const recordedUsage = records.filter((entry) => entry.type === "usage");
@@ -440,7 +435,7 @@ function expectPersistedUsage(
         entry.message.role === "user" &&
         entry.message.content === initialPrompt,
     ),
-  ).toHaveLength(role === "worker" ? 0 : 1);
+  ).toHaveLength(1);
   expect(
     records.filter(
       (entry) =>
@@ -470,7 +465,6 @@ it.each(["researcher", "worker", "reviewer"] as const)(
     expect(onInitializationFailure).toHaveBeenCalledOnce();
     expectPersistedUsage(
       recorded[0]!,
-      role,
       "Billed summary failed",
       (await summaryCall.mock.results[0]!.value).usage,
     );
@@ -493,7 +487,6 @@ it("preserves successful Reviewer summary usage when later initialization fails"
   ).rejects.toThrow("Reviewer context publication failed");
   expectPersistedUsage(
     recorded!,
-    "reviewer",
     "Reviewer context publication failed",
     (await summaryCall.mock.results[0]!.value).usage,
   );
@@ -537,7 +530,6 @@ it("still preserves the attempt after cleanup fails and retains both errors if p
     expect(String(error)).toContain("Diagnostic publication failed");
     expectPersistedUsage(
       recorded!,
-      "researcher",
       "Billed summary failed",
       (await summaryCall.mock.results[0]!.value).usage,
     );
@@ -648,7 +640,7 @@ it("preserves a returned API failure and usage when summary cancellation also oc
     }),
   ).rejects.toThrow(message);
   expect(summaryCall).toHaveBeenCalledOnce();
-  expectPersistedUsage(failedSession!, "researcher", message, response.usage);
+  expectPersistedUsage(failedSession!, message, response.usage);
   expect(reference(SessionManager.open(source.file_path))).toEqual(source);
 });
 

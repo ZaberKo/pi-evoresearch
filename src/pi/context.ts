@@ -1,6 +1,6 @@
 import type { SessionSummary } from "./summary.js";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { readRecordedSession, openRecordedSession } from "./session-records.js";
+import { readRecordedSession } from "./session-records.js";
 export {
   reference,
   readRecordedSession,
@@ -72,18 +72,6 @@ export function assertClosedBranch(
     throw new Error(
       "The fixed source leaf ends inside an unfinished tool interaction.",
     );
-}
-export function openFixedBranch(
-  ref: SessionRef,
-  cwd: string,
-  sessionDir: string,
-): SessionManager {
-  if (!ref.leaf_id)
-    throw new Error("The fixed source session leaf is missing.");
-  const source = openRecordedSession(ref, cwd, sessionDir, false);
-  assertClosedBranch(source, ref.leaf_id);
-  source.createBranchedSession(ref.leaf_id);
-  return source;
 }
 export {
   completeLaunchSnapshot,
@@ -163,17 +151,20 @@ export async function prepareReviewerBackground(options: {
   };
 }
 
-/** A child Worker retains its parent history on disk, with only summary and task in context. */
+/** Read the parent's fixed context, then seed only its summary in the new Worker. */
 export async function initializeWorkerContext(options: {
   manager: SessionManager;
+  source: SessionRef;
+  cwd: string;
   summarize: Summarize;
   facts?: FactsSource;
 }): Promise<void> {
-  const { manager } = options;
-  const entries = modelContextEntries(
-    manager.getEntries(),
-    manager.getLeafId(),
-  );
+  const { manager, source: ref } = options;
+  if (!ref.leaf_id)
+    throw new Error("The fixed source session leaf is missing.");
+  const { manager: parent } = readRecordedSession(ref, options.cwd);
+  assertClosedBranch(parent, ref.leaf_id);
+  const entries = modelContextEntries(parent.getEntries(), ref.leaf_id);
   const summary = await protectedSummary(
     {
       role: "worker",

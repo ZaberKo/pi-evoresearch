@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
@@ -112,10 +112,41 @@ it.each([
         expect(context).toContain("Parent implementation summary");
         expect(context).not.toContain("Parent implementation discussion");
         if (role === "worker")
-          expect(readFileSync(handle.sessionRef().file_path, "utf8")).toContain(
-            "Parent implementation discussion",
-          );
+          expect(
+            readFileSync(handle.sessionRef().file_path, "utf8"),
+          ).not.toContain("Parent implementation discussion");
       } else expect(compact).toBeUndefined();
+      if (role === "worker" && inherited) {
+        const saved = handle.sessionRef();
+        await handle.dispose();
+        unlinkSync(parent.getSessionFile()!);
+        const reopened = await createResearchSession({
+          role: "worker",
+          cwd: root,
+          configRoot: root,
+          agentDir,
+          config,
+          initialPrompt,
+          sessionRef: saved,
+          parentRef: reference(parent),
+          modelRuntime: runtime,
+          summarize: async () => {
+            throw new Error("Resume must not summarize the parent again");
+          },
+        });
+        try {
+          expect(reopened.manager.getSessionId()).toBe(saved.session_id);
+          expect(JSON.stringify(reopened.session.messages)).toContain(
+            "Parent implementation summary",
+          );
+          expect(JSON.stringify(reopened.session.messages)).toContain(
+            "CURRENT TASK",
+          );
+          expect(fake.state.callCount).toBe(1);
+        } finally {
+          await reopened.dispose();
+        }
+      }
     } finally {
       await handle.dispose();
     }

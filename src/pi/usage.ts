@@ -51,7 +51,7 @@ export function researchToolUsage(
   });
 }
 
-/** Branches copy earlier entries. The session identity marks where new work begins. */
+/** Mark this session's accounting scope, independently of context compactions. */
 export function hasUsageScope(manager: UsageSession): boolean {
   return manager
     .getEntries()
@@ -204,7 +204,7 @@ export function usageFromRecords(records: readonly UsageRecord[]) {
   return { usage, helpers: [...helpers] };
 }
 
-/** Count native usage, including tools, excluding copied history and helper aggregates. */
+/** Count scoped native usage, including tools, without duplicating helper aggregates. */
 export function sessionUsage(
   sessionId: string,
   entries: readonly SessionEntry[],

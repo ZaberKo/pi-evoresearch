@@ -44,6 +44,7 @@ import {
   type AgentSession,
 } from "@earendil-works/pi-coding-agent";
 import type { Provider } from "@earendil-works/pi-ai";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type {
   FrameworkConfig,
   Role,
@@ -52,7 +53,6 @@ import type {
 } from "../protocol/index.js";
 import {
   reference,
-  openFixedBranch,
   openRecordedSession,
   initializeWorkerContext,
   prepareReviewerBackground,
@@ -75,6 +75,7 @@ export interface ResearchSessionOptions {
   initialPrompt: string;
   systemInstructions?: string;
   sessionRef?: SessionRef | null;
+  /** Fixed source for a new Worker's summary, never copied into its history. */
   parentRef?: SessionRef | null;
   /** Pending summary reset. With sessionRef, append it to the same history. */
   refreshSource?: SessionRef | null;
@@ -152,17 +153,13 @@ export async function createResearchSession(
       allowModelNetwork: false,
     }));
   const sessionDir = nativeSessionDir(options.cwd, agentDir);
-  let manager: SessionManager;
-  let inherited = false;
-  if (options.sessionRef) {
-    manager = openRecordedSession(options.sessionRef, options.cwd, sessionDir);
-  } else {
-    const source = options.role === "worker" ? options.parentRef : null;
-    if (source) {
-      manager = openFixedBranch(source, options.cwd, sessionDir);
-      inherited = true;
-    } else manager = SessionManager.create(options.cwd, sessionDir);
-  }
+  const manager = options.sessionRef
+    ? openRecordedSession(options.sessionRef, options.cwd, sessionDir)
+    : SessionManager.create(options.cwd, sessionDir);
+  const inheritanceSource =
+    !options.sessionRef && options.role === "worker"
+      ? options.parentRef
+      : undefined;
   if (!hasUsageScope(manager))
     manager.appendCustomEntry(usageScopeType, {
       session_id: manager.getSessionId(),
@@ -198,12 +195,16 @@ export async function createResearchSession(
         throw new Error(
           "Role model must use provider/model syntax: " + modelSpec,
         );
-      const prepareSummary = (signal?: AbortSignal) =>
+      const prepareSummary = (
+        signal?: AbortSignal,
+        messages?: AgentMessage[],
+      ) =>
         prepareSessionSummary({
           session: initialized!.session,
           runtime,
           manager,
           summarize: options.summarize,
+          messages,
           modelControl: options.modelControl,
           signal:
             signal && options.signal
@@ -297,7 +298,7 @@ export async function createResearchSession(
       )
         throw new Error("Unsupported thinking level: " + thinkingLevel);
       // Construct without starting extensions or an LLM turn. This lets native Pi
-      // select the actual model before inherited context is compacted for its window.
+      // select the role model before generating any inherited background.
       const result = await createAgentSessionFromServices({
         services: { ...services, cwd: options.cwd, settingsManager: settings },
         model: explicitModel,
@@ -318,27 +319,30 @@ export async function createResearchSession(
         );
       }
       let initialPrompt = options.initialPrompt;
-      if (
-        inherited ||
-        (options.role === "researcher" && options.refreshSource)
-      ) {
+      if (inheritanceSource) {
+        await initializeWorkerContext({
+          manager,
+          source: inheritanceSource,
+          cwd: options.cwd,
+          // Route the summary using the parent material, without installing
+          // that material in the child's session or model context.
+          summarize: async (request) =>
+            (await prepareSummary(request.signal, request.messages)).summarize(
+              request,
+            ),
+          facts: options.factsPrompt,
+        });
+      } else if (options.role === "researcher" && options.refreshSource) {
         const summary = await prepareSummary();
-        if (inherited)
-          await initializeWorkerContext({
-            manager,
-            summarize: summary.summarize,
-            facts: options.factsPrompt,
-          });
-        else
-          await initializeRefreshedContext({
-            manager,
-            source: options.refreshSource!,
-            cwd: options.cwd,
-            summarize: summary.summarize,
-            facts: options.factsPrompt,
-            allowInterruptedSource: options.allowInterruptedSource,
-            notice: options.reloadNotice,
-          });
+        await initializeRefreshedContext({
+          manager,
+          source: options.refreshSource!,
+          cwd: options.cwd,
+          summarize: summary.summarize,
+          facts: options.factsPrompt,
+          allowInterruptedSource: options.allowInterruptedSource,
+          notice: options.reloadNotice,
+        });
       }
       if (!options.sessionRef && !options.refreshSource && options.reloadNotice)
         initialPrompt += `\n\n<reload_notice>\n${xmlText(options.reloadNotice)}\n</reload_notice>`;
@@ -506,7 +510,7 @@ export async function createResearchSession(
         try {
           // Pi keeps setup-only entries in memory. The accepted task input
           // creates its native file and flushes any already billed summary usage.
-          // An inherited/resumed file already has a conversation; do not repeat it.
+          // A resumed file may already have a conversation; do not repeat it.
           const file = manager.getSessionFile();
           if (!file || !existsSync(file))
             manager.appendMessage({

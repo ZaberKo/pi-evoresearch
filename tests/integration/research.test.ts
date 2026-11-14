@@ -1,6 +1,7 @@
 import { subagentsPackagePath } from "../support/research-session.js";
 import {
   openRecordedSession,
+  readRecordedSession,
   assertClosedBranch,
 } from "../../src/pi/context.js";
 import { researchSpecDocument } from "../../src/dev/fixture-spec.js";
@@ -545,11 +546,9 @@ Write metrics.json into the output directory using primary and auxiliary objects
       for (const worker of workers) {
         const snapshot = worker.researcher_session_snapshot!;
         expect(snapshot).not.toBeNull();
-        const launchSession = openRecordedSession(
+        const { manager: launchSession } = readRecordedSession(
           snapshot,
           store.getResearch(researchId).directory,
-          join(root, "snapshot-inspection"),
-          false,
         );
         assertClosedBranch(launchSession, snapshot.leaf_id!);
         const launchEntries = launchSession.getBranch(snapshot.leaf_id!);
@@ -815,8 +814,31 @@ Write metrics.json into the output directory using primary and auxiliary objects
           "utf8",
         ),
       ).toContain("loss = 0.5");
-      expect(await readFile(workers[1]!.session!.file_path, "utf8")).toContain(
-        "initial-inheritance",
+      const childRecords = (
+        await readFile(workers[1]!.session!.file_path, "utf8")
+      )
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(childRecords[0].parentSession).toBeUndefined();
+      const dialogue = childRecords.filter(
+        (entry) =>
+          entry.type === "compaction" ||
+          entry.type === "message" ||
+          entry.type === "custom_message",
+      );
+      expect(dialogue[0]).toMatchObject({
+        type: "compaction",
+        details: { purpose: "initial-inheritance" },
+      });
+      const parentIds = new Set(
+        (await readFile(workers[0]!.session!.file_path, "utf8"))
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line).id),
+      );
+      expect(childRecords.every((entry) => !parentIds.has(entry.id))).toBe(
+        true,
       );
       const token = store.issueToken(researchId, "admin");
       const status = await fetch(

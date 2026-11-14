@@ -121,7 +121,7 @@ export class ResearchUsageReader {
         let incomplete = records.incomplete;
         if (history && !ref) {
           // Helpers may finish after the selected event. Their records begin at
-          // their own scope marker, excluding copied parent-session history.
+          // their own scope marker, counting only the owning session's work.
           if (
             entries.length &&
             Date.parse(entries[0]!.timestamp) > history.asOf

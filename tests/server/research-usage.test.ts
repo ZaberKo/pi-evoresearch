@@ -79,15 +79,20 @@ it("keeps pre-reply usage out of context and retains a single native header afte
   ).toBe(44);
   expect((await new ResearchUsageReader().read([path])).total_tokens).toBe(44);
 });
-it("counts compacted history and summary calls once, excludes inherited copies and helper tool-result aggregates", async () => {
+it("counts parent and child summaries once and excludes helper tool-result aggregates", async () => {
   const parent = manager();
   reply(parent);
   parent.appendUsage("research_summary", "faux", "test", usage());
   parent.appendCompaction("Summary", null, 200, {}, true);
   const parentPath = parent.getSessionFile()!;
-  const child = SessionManager.open(parentPath);
-  child.createBranchedSession(child.getLeafId()!);
-  child.appendCustomEntry(usageScopeType, { session_id: child.getSessionId() });
+  const child = manager();
+  child.appendCompaction(
+    "Inherited findings",
+    null,
+    200,
+    { purpose: "initial-inheritance" },
+    true,
+  );
   reply(child, usage(100, 10, 0, 0));
   const helper = manager();
   reply(helper, usage(0, 3, 30, 0));
@@ -207,9 +212,14 @@ it("bounds primary sessions by published refs and helpers by event time", async 
   });
   const withSummary = reference(parent);
   vi.setSystemTime(start + 3000);
-  const child = SessionManager.open(parent.getSessionFile()!);
-  child.createBranchedSession(child.getLeafId()!);
-  child.appendCustomEntry(usageScopeType, { session_id: child.getSessionId() });
+  const child = manager();
+  child.appendCompaction(
+    "Inherited findings",
+    null,
+    200,
+    { purpose: "initial-inheritance" },
+    true,
+  );
   reply(child, usage(5, 6, 0, 0));
   reply(helper, usage(7, 8, 0, 0));
   const reader = new ResearchUsageReader();

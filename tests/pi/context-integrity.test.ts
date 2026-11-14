@@ -5,7 +5,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import {
   assertClosedBranch,
-  openFixedBranch,
+  initializeWorkerContext,
   reference,
   readRecordedSession,
   completeLaunchSnapshot,
@@ -94,16 +94,23 @@ it("never treats a previous call's result as acknowledgement of a reused native 
   expect(recordedLaunchResult(ref, root, requestId)).toBe("succeeded");
 });
 
-it("rejects unfinished tool-call source boundaries but accepts the matching tool result", () => {
+it("rejects unfinished tool-call source boundaries but accepts the matching tool result", async () => {
   const root = directory(),
     parent = source(root),
     out = join(root, "child");
   mkdirSync(out);
   const call = fauxToolCall("read", { path: "assignment.md" });
   parent.appendMessage(fauxAssistantMessage(call, { stopReason: "toolUse" }));
-  expect(() => openFixedBranch(reference(parent), root, out)).toThrow(
-    "unfinished tool interaction",
-  );
+  const child = SessionManager.create(root, out);
+  const inherit = () =>
+    initializeWorkerContext({
+      manager: child,
+      source: reference(parent),
+      cwd: root,
+      summarize: async () => "Parent findings",
+    });
+  await expect(inherit()).rejects.toThrow("unfinished tool interaction");
+  expect(child.getEntries()).toHaveLength(0);
   parent.appendMessage({
     role: "toolResult",
     toolCallId: call.id,
@@ -112,9 +119,8 @@ it("rejects unfinished tool-call source boundaries but accepts the matching tool
     isError: false,
     timestamp: Date.now(),
   });
-  expect(openFixedBranch(reference(parent), root, out).getSessionId()).not.toBe(
-    parent.getSessionId(),
-  );
+  await expect(inherit()).resolves.toBeUndefined();
+  expect(child.getSessionId()).not.toBe(parent.getSessionId());
 });
 
 it("does not rewrite empty or unsupported source files while validating a reference", () => {
@@ -122,7 +128,7 @@ it("does not rewrite empty or unsupported source files while validating a refere
     empty = join(root, "empty.jsonl");
   writeFileSync(empty, "");
   expect(() =>
-    openFixedBranch(
+    readRecordedSession(
       {
         file_path: empty,
         session_id: "original",
@@ -130,7 +136,6 @@ it("does not rewrite empty or unsupported source files while validating a refere
         last_entry_id: "leaf",
         branch_hash: "0".repeat(64),
       },
-      root,
       root,
     ),
   ).toThrow("empty");
@@ -146,7 +151,7 @@ it("does not rewrite empty or unsupported source files while validating a refere
     }) + "\n";
   writeFileSync(unsupported, original);
   expect(() =>
-    openFixedBranch(
+    readRecordedSession(
       {
         file_path: unsupported,
         session_id: "original",
@@ -155,13 +160,12 @@ it("does not rewrite empty or unsupported source files while validating a refere
         branch_hash: "0".repeat(64),
       },
       root,
-      root,
     ),
   ).toThrow("Unsupported native session format");
   expect(readFileSync(unsupported, "utf8")).toBe(original);
 });
 
-it("fixed history remains available after the Researcher moves to a different branch", () => {
+it("Worker inheritance reads the fixed history after the parent moves to a different branch", async () => {
   const root = directory(),
     parent = source(root),
     fixed = reference(parent),
@@ -170,10 +174,22 @@ it("fixed history remains available after the Researcher moves to a different br
   parent.appendMessage(fauxAssistantMessage("A different future branch"));
   const out = join(root, "child");
   mkdirSync(out);
-  const child = openFixedBranch(fixed, root, out);
-  const disk = readFileSync(child.getSessionFile()!, "utf8");
-  expect(disk).toContain("Recent decision retained verbatim");
-  expect(disk).not.toContain("A different future branch");
+  const child = SessionManager.create(root, out);
+  let input = "";
+  await initializeWorkerContext({
+    manager: child,
+    source: fixed,
+    cwd: root,
+    summarize: async (request) => {
+      input = JSON.stringify(request.messages);
+      return "Fixed parent findings";
+    },
+  });
+  expect(input).toContain("Recent decision retained verbatim");
+  expect(input).not.toContain("A different future branch");
+  expect(JSON.stringify(child.getEntries())).not.toContain(
+    "Recent decision retained verbatim",
+  );
 });
 
 it("rejects incomplete or malformed recorded hashes without rewriting the source", () => {
@@ -183,7 +199,7 @@ it("rejects incomplete or malformed recorded hashes without rewriting the source
   const before = readFileSync(fixed.file_path, "utf8");
   for (const branch_hash of [undefined, "", "not-a-hash"]) {
     const invalid = { ...fixed, branch_hash } as unknown as SessionRef;
-    expect(() => openFixedBranch(invalid, root, root)).toThrow(
+    expect(() => readRecordedSession(invalid, root)).toThrow(
       "valid branch hash",
     );
     expect(readFileSync(fixed.file_path, "utf8")).toBe(before);
@@ -203,9 +219,7 @@ it("detects same-ID transcript edits without creating a replacement branch", () 
       "Changed research decision",
     ),
   );
-  expect(() => openFixedBranch(fixed, root, root)).toThrow(
-    "content has changed",
-  );
+  expect(() => readRecordedSession(fixed, root)).toThrow("content has changed");
 });
 
 it("rejects unclosed source interactions and orphan results using native session entries", () => {
@@ -282,13 +296,18 @@ it("reads live context through a native in-memory snapshot without repairing a p
     "Recent decision retained verbatim",
   );
   expect(readFileSync(ref.file_path)).toEqual(partial);
-  expect(() => openFixedBranch(ref, root, root)).toThrow(
-    "incomplete JSONL record",
-  );
+  const child = SessionManager.create(root, join(root, "child"));
+  await initializeWorkerContext({
+    manager: child,
+    source: ref,
+    cwd: root,
+    summarize: async () => "Fixed parent findings",
+  });
+  expect(child.getEntries()).toHaveLength(1);
   expect(readFileSync(ref.file_path)).toEqual(partial);
 });
 
-it("rejects a source leaf outside the complete byte boundary and complete malformed records", () => {
+it("rejects an incomplete recorded entry and malformed records before the boundary", () => {
   const root = directory(),
     parent = source(root),
     ref = reference(parent);

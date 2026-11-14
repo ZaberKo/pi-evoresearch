@@ -550,7 +550,7 @@ export class ConversationPane {
               "\n\n" +
               theme.fg(
                 "accent",
-                "Retained messages (before per-request plugin transformations):",
+                "Latest summary and retained conversation (before per-request plugin transformations):",
               ),
             0,
             0,

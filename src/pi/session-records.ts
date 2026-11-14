@@ -43,7 +43,7 @@ export function reference(
 /** Read a named native history prefix, without opening or repairing the writer's
  * file. Later records, including unfinished writes, are irrelevant to that prefix.
  * `available` is only for finding the completion of a pending launch tool batch;
- * `complete` is required before taking ownership of a file for resume/fork.
+ * `complete` is required before taking ownership of a file for resume.
  */
 export function readRecordedSession(
   ref: SessionRef,
@@ -150,16 +150,14 @@ function parseRecordedSession(
   return { manager, header };
 }
 
-/** Only resume or fork a complete source file; validation itself never writes it. */
+/** Only resume a complete source file; validation itself never writes it. */
 export function openRecordedSession(
   ref: SessionRef,
   cwd: string,
   sessionDir: string,
-  requireCurrentBranch = true,
 ): SessionManager {
   const { manager } = readRecordedSession(ref, cwd, { scope: "complete" });
   if (
-    requireCurrentBranch &&
     ref.leaf_id &&
     !sessionBranch(manager.getEntries()).some(
       (entry) => entry.id === ref.leaf_id,

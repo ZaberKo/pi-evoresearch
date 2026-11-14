@@ -227,14 +227,14 @@ Agents 首页（TUI 和 Dashboard）显示 `Tokens 2.1M (cache hit 75.0%)`：
 
 - 总 tokens 累计 API 已报告的 input、output、cacheRead 和 cacheWrite，包含三个正式角色、历次 refresh、摘要请求及研究内的 Pi subagent；这不是当前上下文大小，也不是费用。回放时三个主角色按该时点已发布的原生记录边界累计，保留已关闭或替换会话的用量；helper 按时间尽力限定。初始化失败的诊断尝试也发布原生记录引用，计入对应历史时点的用量；已发布引用无法读取时标记用量不完整。
 - 缓存命中率为所有请求的 `cacheRead / (input + cacheRead + cacheWrite)`，按输入 token 加权；没有输入记录时显示 `—`。不估算流式过程中的未确认用量。
-- 数据来自原生 session；旧对话的继承副本及 subagent 工具返回里的重复用量不再计数。已停止的研究仍可从这些文件恢复统计，无独立 usage 文件或用量数据库表。历史视图按选中事件已发布的 SessionRef 汇总主角色用量，包括此前会话及摘要调用；主角色的后来回复不混入旧时点。helper 用量按 event.created_at 尽力限定。缓存命中率使用同一范围的记录。
+- 数据来自原生 session；旧对话的独立父子会话及 subagent 工具返回里的重复用量不再计数。已停止的研究仍可从这些文件恢复统计，无独立 usage 文件或用量数据库表。历史视图按选中事件已发布的 SessionRef 汇总主角色用量，包括此前会话及摘要调用；主角色的后来回复不混入旧时点。helper 用量按 event.created_at 尽力限定。缓存命中率使用同一范围的记录。
 - 内存缓存只保存明确的用量记录（时间、token 数和 subagent 引用等），不把清空正文或摘要的副本当成原始会话记录。
 - 会话文件缺失、损坏行被原生解析器跳过或末尾记录尚未写完时，已知用量仍显示，但标记为不完整。
 - 文件未生成或已被删除时显示 `partial records`，表示当前只是可读取记录的合计；缺失文件无法核对其时间范围，历史合计也保守标记为不完整。主角色的历史统计依赖原生记录 ID，不依赖时钟或同毫秒排序；helper 尚无已发布的原生边界，因此仍可能受同毫秒时间精度影响。外部 runner 未提供 Pi 原生用量记录的消耗不在统计范围内。
 
 ### 会话记录与中断状态
 
-Dashboard 的 System prompt 卡片位于会话标题与状态下方、消息滚动区外，只展示该 Agent 会话保存的基础系统指令。Session file 与模型、thinking、上下文和 TPS 同属会话信息区，文件行在状态行上方；展开文件名可查看和复制完整路径。Full History 查看保存的历史（含压缩前记录）；Context 查看 Pi 压缩后保留的摘要与消息，并非最终发送给模型的完整 API 请求。Show earlier 仅加载更早的记录，不执行 Agent，也不恢复任务。两种查看模式使用紧凑分段切换；浏览更早记录时，独立提示条说明实时更新暂停，并提供 Resume live updates（实时会话）或 Back to latest（保存的会话）入口。
+Dashboard 的 System prompt 卡片位于会话标题与状态下方、消息滚动区外，只展示该 Agent 会话保存的基础系统指令。Session file 与模型、thinking、上下文和 TPS 同属会话信息区，文件行在状态行上方；展开文件名可查看和复制完整路径。Full History 查看该 Agent 自己的完整历史（含初始继承摘要和压缩前记录）；Context 查看最近一次 compaction 摘要、保留的近期消息和后续对话，并非最终发送给模型的完整 API 请求。子 Worker 的两种视图都不拼接父 Worker 的原始对话。Show earlier 仅加载更早的记录，不执行 Agent，也不恢复任务。两种查看模式使用紧凑分段切换；浏览更早记录时，独立提示条说明实时更新暂停，并提供 Resume live updates（实时会话）或 Back to latest（保存的会话）入口。
 
 Worker 因研究停止、异常退出或未正常收尾而中断时，持久化状态为 `interrupted`。TUI 和 Dashboard 直接使用该状态，具体原因保留在错误详情中，不再根据错误内容推断显示状态。
 

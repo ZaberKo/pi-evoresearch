@@ -1,4 +1,5 @@
 import type { ModelControl } from "./model-control.js";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import {
   convertToLlm,
   generateSummary,
@@ -15,18 +16,19 @@ export interface SessionSummary {
   keepRecentTokens: number;
 }
 
-/** Resolve native virtual selections before sizing a standalone summary. */
+/** Resolve Pi's virtual model against the material that will be summarized. */
 export async function resolveSummaryModel(
   session: AgentSession,
   runtime: ModelRuntime,
   signal?: AbortSignal,
+  messages: AgentMessage[] = session.messages,
 ): Promise<{ model: Model<Api>; thinkingLevel: ModelThinkingLevel }> {
   signal?.throwIfAborted();
   const selected = session.model;
   if (!selected) throw new Error("No Pi model is selected for summarization.");
   const resolved =
     selected.api === "pi-virtual"
-      ? await runtime.resolveModel(selected, convertToLlm(session.messages), {
+      ? await runtime.resolveModel(selected, convertToLlm(messages), {
           reason: "direct",
           thinkingLevel: session.thinkingLevel,
           signal,
@@ -42,6 +44,8 @@ export async function prepareSessionSummary(options: {
   runtime: ModelRuntime;
   manager: SessionManager;
   summarize?: Summarize;
+  /** Summary material may come from a different, read-only session. */
+  messages?: AgentMessage[];
   signal?: AbortSignal;
   modelControl?: ModelControl;
 }): Promise<SessionSummary> {
@@ -50,6 +54,7 @@ export async function prepareSessionSummary(options: {
     session,
     runtime,
     signal,
+    options.messages,
   );
   const settings = session.settingsManager;
   const compaction = settings.getCompactionSettings(model);

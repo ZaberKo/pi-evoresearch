@@ -30,7 +30,7 @@ Researcher compact/refresh、显式加载旧研究、子 Worker 的继承摘要�
 | -------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------- |
 | 首次 Researcher                        | 无                                                                          | 任务 Markdown/spec 与 baseline 结果目录、仓库根、Research 目录            | 无 Worker 表、无任务全文   |
 | 从 baseline 创建的 Worker              | 无父会话                                                                    | 工作区内 Markdown/spec 路径、assignment 全文、身份、父提交和工作/记录目录 | 无全研究状态               |
-| 从已完成 Worker 创建的子 Worker        | 父 Worker 当前保留上下文的摘要；不保留父对话尾部                            | 与 baseline Worker 相同                                                   | 无全研究状态               |
+| 从已完成 Worker 创建的子 Worker        | 独立会话仅存父 Worker 当前有效上下文的摘要，不复制父原文                            | 与 baseline Worker 相同                                                   | 无全研究状态               |
 | 新建 Reviewer                          | 独立会话；派发时 Researcher 的摘要 + 近期对话文字摘录，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息；通过工具按需读取 diff 和文件     | 不附研究状态总表或 inbox   |
 | 复用 Reviewer                          | 自身当前保留的审查上下文                                                    | assignment.md 路径、本轮提交、Worker/工作区及任务文件路径                 | 不附研究状态总表或 inbox   |
 | refresh／加载后的 Researcher | 全部旧保留上下文的摘要；不复制旧对话尾部 | 路径说明在共享 summary 中；加载时另附退出说明 | 当前尚未结束的 Worker 简表 |
@@ -158,7 +158,9 @@ Experiment directory: evo-<worker-id>
 
 ### 从已完成父 Worker 开始
 
-以父 Worker 的固定 `SessionRef` 建立原生子会话，验证来源身份、分支内容和工具交互闭合。首次运行前执行一次专用继承 compact：总结父实现、实验、调试发现、证据路径和不确定性，明确当前是新 assignment；调用 `appendCompaction` 时传入空的保留边界，Pi 将边界记录为摘要自身的 ID，不保留父对话尾部。随后通过 Pi 原生输入接口追加当前任务消息，没有另一条独立启动指令。历史仍保留在 JSONL；助手活动和用量都按当前 session 的 `evoresearch.usage_scope` 元数据划分，避免将父 Worker 的助手当作自己的未完成任务。
+通过 Pi 的 `SessionManager.create()` 新建独立 Worker 会话；父 Worker 的固定 `SessionRef` 只用于只读检查来源身份、分支内容和工具交互闭合，并读取当时有效的上下文。首次运行前生成继承摘要，总结父实现、实验、调试发现、结果路径和不确定性，明确当前是新 assignment。摘要的模型路由使用这些父材料，不把父材料安装到子 Worker 的工作上下文中。
+
+使用 `appendCompaction(summary, null, ...)` 将摘要写入新会话，Pi 将保留边界记录为该摘要自身的 ID。它是第一条对话内容；文件头、模型选择和本会话用量等元数据仍正常记录。Pi 在首次任务消息写入时将已有记录一并落盘；随后运行该任务，不补造其他启动消息。子会话不 fork、不复制父消息、旧 compaction、system prompt、助手引用或用量。父 Worker 的原始历史留在父文件中；子会话成功初始化后，打开、恢复和查看它都不再读取父文件。没有父 Worker 的首代直接从任务消息开始。
 
 Worker 不再附加种群列表、全研究状态或待处理 inbox。子 Worker 的继承摘要聚焦父实现、实验与本地证据，并要求省略无关 Worker 和研究收件箱内容。Worker 及其助手没有研究查询工具；正式 `background_bash` 结果与完成通知在分配后提供本次 run 编号和目录。
 
@@ -234,7 +236,7 @@ nicobailon/pi-subagents 把后台结果格式化为 `subagent-notify` custom mes
 
 ## 历史、恢复与查看
 
-Agent 从自己的 Pi SessionManager 捕获会话引用，确认文件已持久化后提交给 Supervisor。只读读取按引用中的 `last_entry_id` 找到完整记录即停止，之后追加的内容不参与该历史快照；使用 Pi 的 `SessionManager.inMemory()` 构建原生上下文投影，避免文件打开 API 修整写入中的源文件。边界缺失、选中分支缺失或其哈希不匹配时明确报错。Researcher 派发工具批次尚未闭合时，专门读取后来已完成的记录以寻找闭合节点，再冻结新的记录 ID；实际恢复或继承父 Worker 会话时，要求源文件完整后才使用原生打开／分支 API。
+Agent 从自己的 Pi SessionManager 捕获会话引用，确认文件已持久化后提交给 Supervisor。只读读取按引用中的 `last_entry_id` 找到完整记录即停止，之后追加的内容不参与该历史快照；使用 Pi 的 `SessionManager.inMemory()` 构建原生上下文投影，避免文件打开 API 修整写入中的源文件。边界缺失、选中分支缺失或其哈希不匹配时明确报错。Researcher 派发工具批次尚未闭合时，专门读取后来已完成的记录以寻找闭合节点，再冻结新的记录 ID；实际恢复自己的会话时，要求源文件完整且当前分支仍包含已记录位置，再使用原生打开 API；继承父 Worker 只读取固定记录范围，不打开父文件写入，也不要求其后追加的尾部完整。
 
 `SessionRef` 保存原生 JSONL 路径、session ID、leaf ID、last entry ID、branch hash。`leaf_id` 确定当前上下文分支，`last_entry_id` 确定 Full History 的最后一条记录；切回早期分支时两者可以不同。引用随 Research/Worker/Review 的事件历史保存，不另存会话字节边界；它是定位引用，不是完整对话副本。compact 改变后续选取的上下文；refresh 也在同一文件追加 compaction，但不保留任何旧对话原文。刷新前的历史引用仍按原 leaf/last entry 读取，不会包含后续摘要和消息。
 
@@ -242,7 +244,7 @@ Agent 从自己的 Pi SessionManager 捕获会话引用，确认文件已持久�
 
 Pi 的 `context_edit` 可以排除或替换模型看到的消息，例如排除重试中废弃的回复。继承、refresh 摘要及“当前上下文”视图通过 Pi 原生投影读取这些调整后的内容；“历史”视图和分支 hash 仍使用原始记录。
 
-TUI 浏览状态的 c 键和 Dashboard 的 Full History / Context 可分别查看原始历史和按 Pi 规则重建的保留上下文。基础 system prompt 另存为原生 custom entry；界面不是每次 API 请求的完整抓包，用户插件临时改写的最终 payload 没有全部记录。
+TUI 浏览状态的 c 键和 Dashboard 的 Full History / Context 均只查看选中 Agent 自己的会话。Full History 包含其初始继承摘要、压缩前后的自身消息和后续摘要，不拼接父 Worker 历史；Context 按 Pi 规则显示最近一次 compaction 摘要、保留的近期消息及后续对话。尚未再次压缩的子 Worker 显示初始继承摘要加自身对话，两种模式不需要额外按祖先或启动时点过滤。基础 system prompt 另存为原生 custom entry；界面不是每次 API 请求的完整抓包，用户插件临时改写的最终 payload 没有全部记录。
 
 refresh 是主动的上下文整理，与错误恢复分开。API 重试耗尽后，原 Pi 执行流程等待恢复；resume 后从原有效上下文重新请求模型。失败回复仍完整保存在原始 JSONL，Pi 的原生上下文编辑排除本次失败尝试，既有成功对话和工具结果不变。这里依据原生错误状态和来源，不判断正文是不是“半截”，也不复制原 HTTP 请求。恢复重新使用 Pi 的重试预算；再次失败则继续等待，不自行无限重试。
 
@@ -294,7 +296,7 @@ usage 是统计元数据，不是 user/assistant 消息，不进入模型上下�
 
 当前跨进程研究总用量从持久会话文件汇总。如果进程在首次落盘和失败收尾前被强杀，这部分内存记录无法恢复，框架不为此创建第二份日志。
 
-会话中的 `evoresearch.usage_scope` 元数据以当前 session ID 标明本会话新增工作的起点，排除继承的历史消耗；`evoresearch.helper_session` 只记录助手原生 session 路径，供汇总时读取原始用量，不复制用量或对话。统计复用 Pi 原生 JSONL 解析，在服务内存中缓存未变动文件的用量记录；当前视图可复用合计，历史视图按事件时间筛选。缓存不保留完整提示、工具输出或摘要正文；SQLite 仅复用已有会话路径索引。
+会话中的 `evoresearch.usage_scope` 元数据以当前 session ID 标明本会话计费范围；子 Worker 只记录自身的继承摘要请求与后续消耗，不复制父用量。`evoresearch.helper_session` 只记录助手原生 session 路径，供汇总时读取原始用量，不复制用量或对话。统计复用 Pi 原生 JSONL 解析，在服务内存中缓存未变动文件的用量记录；当前视图可复用合计，历史视图按事件时间筛选。缓存不保留完整提示、工具输出或摘要正文；SQLite 仅复用已有会话路径索引。
 
 工具自身返回的原生 `usage` 也计入研究总量。Pi 会把嵌套工具用量合并到最外层工具结果，且不保存逐个嵌套调用的用量。`subagent` 或其等待工具（默认 `bg_wait`）返回用量时，框架通过公开事件在同一 JSONL 追加 `evoresearch.helper_tool_usage` 元数据，标明对应外层调用及应排除的助手汇总。统计先扣除这部分重复量，再读取助手会话；其余工具自身的模型用量保留。此记录不进入模型上下文，不改写原生工具结果，也不新增文件或数据库字段。
 

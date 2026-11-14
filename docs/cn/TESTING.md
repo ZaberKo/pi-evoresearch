@@ -95,7 +95,11 @@ Supervisor 的 `*-service.test.ts` 直接验证 ResearchService：Worker 派发�
 
 暂停／恢复回归应核对：正常 pause 阻止所有新模型请求而保留工具和实验收尾，重复 pause 不产生新事件；API 等待继续原会话，排队输入不能绕过暂停，恢复不重复执行成功工具或追加 Continue；原生重试预算在恢复后重新使用，三个角色已开始的自动压缩也能在 API 错误后继续原操作。状态回归还需覆盖当前运行角色筛选、旧审查不复活、实验结束不覆盖 api_error、API 审查取消和强杀收尾，以及输入禁用与清空。Researcher 内部故障恢复确认旧角色收尾并验证原会话；resume 原子放行全部当前可恢复角色，暂停中的初始化也能继续，running 时拒绝重复 resume，恢复后可再次 pause。预算只限制新增 Worker，不触发 pause；主动 refresh 仍在原实例完成且只增加一次计数。相关测试集中在 [research-lifecycle](../../tests/supervisor/research-lifecycle.test.ts)、[researcher-context](../../tests/supervisor/researcher-context.test.ts) 和 [role-lifecycle](../../tests/supervisor/role-lifecycle.test.ts)。
 
-上下文测试分别验证完整历史摘要、近期对话原文、父 Worker 继承、Reviewer 背景缓存、角色独立 system prompt 与工具，以及损坏分支的拒绝行为。[session-input](../../tests/pi/session-input.test.ts) 单独验证输入准备、取消和压缩的调度；[session-lifecycle](../../tests/pi/session-lifecycle.test.ts) 保留真实 SDK 的异步 hook 与输入竞态，包括取消后旧钩子仍未返回时的新输入与活动状态。上下文及 Supervisor 测试还覆盖 JSONL 原生记录边界、切回旧分支后 Full History 与 Context 的区别、后续半行及文件换行格式变化不影响历史、只读检查不改写源文件，以及边界内损坏记录的拒绝。
+上下文测试分别验证完整历史摘要、近期对话原文、父 Worker 的只读摘要继承、Reviewer 背景缓存、角色独立 system prompt 与工具，以及损坏分支的拒绝行为。[session-input](../../tests/pi/session-input.test.ts) 单独验证输入准备、取消和压缩的调度；[session-lifecycle](../../tests/pi/session-lifecycle.test.ts) 保留真实 SDK 的异步 hook 与输入竞态，包括取消后旧钩子仍未返回时的新输入与活动状态。上下文及 Supervisor 测试还覆盖 JSONL 原生记录边界、切回旧分支后 Full History 与 Context 的区别、后续半行及文件换行格式变化不影响历史、只读检查不改写源文件，以及边界内损坏记录的拒绝。
+
+[context-inheritance](../../tests/pi/context-inheritance.test.ts) 验证新 Worker 以原生 compaction 开始，首次任务使记录落盘，不复制父消息、祖先 compaction 或父会话引用；连续二十代各自只保留摘要和自身对话。父文件在初始化后移除也不影响子文件读取。来源分支固定、context edit、损坏与未闭合工具检查仍分别由 context-refresh / context-integrity 覆盖；session-virtual-models 确认摘要路由看到父材料，而子工作会话不包含父原文。
+
+[session-log](../../tests/server/session-log.test.ts)、[conversation-lifecycle](../../tests/ui/conversation-lifecycle.test.ts) 和浏览器 [worker-history](../../tests/browser/worker-history.spec.ts) 贯通保存记录、TUI 和 Dashboard：Full History 显示子 Worker 自身的初始摘要与旧消息；后续 compact 后 Context 只显示最新摘要和保留消息；回放较早时点不包含后来摘要，两种模式均不访问父文件。
 
 [summary](../../tests/pi/summary.test.ts) 核对真实 Pi 摘要请求：原生摘要 system、对话与旧摘要边界、原生输出格式、末尾的用途说明，以及 thinking 省略和工具输出截短。配合 [session-usage](../../tests/pi/session-usage.test.ts)、[model-control](../../tests/pi/model-control.test.ts) 和 [native-compaction](../../tests/pi/native-compaction.test.ts)，验证各角色实际入口、API 重试耗尽后的原地恢复、取消、无效输出不替换上下文，以及成功和失败尝试的用量不遗漏、不重复。
 
@@ -150,7 +154,7 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 `pnpm dev:fixtures` 的 Population 中，第一个 Worker 包含三个 runs：一次失败、两次成功，后两次被 selected_runs 采用；每个 run 都有独立日志文件，历史中只读取已结束运行的日志。另有正在运行且尚无结束时间的 run，便于检查 Runs 和 Result 耗时展示。
 
-历史累计用量的回归测试见 [research-usage.test.ts](../../tests/server/research-usage.test.ts) 和 [usage-api.test.ts](../../tests/server/usage-api.test.ts)：覆盖跨 refresh、继承副本、摘要与 subagent 去重，以及后续记录不混入较早历史；主角色消息与 event 同毫秒、时钟回退、会话替换、初始化失败用量的历史归属，以及同一会话保留旧恢复来源时的统计连续性也有覆盖。强杀时长估算见 [interruption-recovery.test.ts](../../tests/supervisor/interruption-recovery.test.ts) 和 [research-timing.test.ts](../../tests/store/research-timing.test.ts)：覆盖完整原生记录、半行、缺失文件、恢复期间的取消输出、重复核对与重启隔离。
+历史累计用量的回归测试见 [research-usage.test.ts](../../tests/server/research-usage.test.ts) 和 [usage-api.test.ts](../../tests/server/usage-api.test.ts)：覆盖跨 refresh、独立父子会话、摘要与 subagent 去重，以及后续记录不混入较早历史；主角色消息与 event 同毫秒、时钟回退、会话替换、初始化失败用量的历史归属，以及同一会话保留旧恢复来源时的统计连续性也有覆盖。强杀时长估算见 [interruption-recovery.test.ts](../../tests/supervisor/interruption-recovery.test.ts) 和 [research-timing.test.ts](../../tests/store/research-timing.test.ts)：覆盖完整原生记录、半行、缺失文件、恢复期间的取消输出、重复核对与重启隔离。
 
 结果聚合回归覆盖数值均值（含整数均值为小数）、可选或可空数值声明的拒绝、数值测量缺失的拒绝、单 run 非数值列表、嵌套对象与数组原样保留、可选非数值缺失的 null 占位、prepare spec 示例验证，以及无需 Worker 构造 result.json 的完成提交。失败测试覆盖输出提交、分支和暂存区更新失败时终止 Worker，记录生成期间代码被修改再回退的拒绝，以及 Git 已提交但数据库事务回滚后不恢复完成。中断收尾不补记遗漏的输出提交。
 

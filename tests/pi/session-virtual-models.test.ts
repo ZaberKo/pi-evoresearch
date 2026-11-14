@@ -88,6 +88,14 @@ it.each(["refresh", "inheritance", "reviewer"] as const)(
       expect(handle.session.routedModel).toBeUndefined();
       expect(route).toHaveBeenCalledTimes(1);
       expect(route.mock.calls[0]![0]).toMatchObject({ reason: "direct" });
+      if (mode === "inheritance") {
+        expect(JSON.stringify(route.mock.calls[0]![0].messages)).toContain(
+          "Recent important discussion",
+        );
+        expect(JSON.stringify(handle.manager.getEntries())).not.toContain(
+          "Recent important discussion",
+        );
+      }
       expect(fake.state.callCount).toBeGreaterThan(0);
       for (const [model, , request] of complete.mock.calls) {
         expect(model).toMatchObject({ provider: "faux", id: "test" });

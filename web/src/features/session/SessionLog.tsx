@@ -260,8 +260,8 @@ export function SessionLog({
         />
         <p className="muted session-view-description">
           {view === "history"
-            ? "Saved history, including messages before compaction."
-            : "Summaries and messages retained after compaction."}
+            ? "This Agent's full conversation, including earlier compactions."
+            : "Latest compaction summary and retained conversation."}
           {view === "context" && (
             <span
               className="session-context-note"

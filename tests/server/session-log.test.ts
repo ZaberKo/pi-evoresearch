@@ -1,8 +1,14 @@
 import { useTestHttps } from "../support/https.js";
+import { workerSession } from "../support/worker-session.js";
 import { writeSessionFile } from "../support/session-file.js";
 import { expect, it } from "vitest";
 import { join } from "node:path";
-import { writeFileSync, readFileSync, appendFileSync } from "node:fs";
+import {
+  writeFileSync,
+  readFileSync,
+  appendFileSync,
+  unlinkSync,
+} from "node:fs";
 import {
   SessionManager,
   type AgentSession,
@@ -432,4 +438,88 @@ it("keeps saved context metadata but clears response speed in replay and stopped
     await fetch(f.server.address + "/api/session-log", { headers: f.headers })
   ).json();
   expect(stopped.display).not.toHaveProperty("response_speed");
+});
+
+it("serves only a Worker's own file, before and after its later compact, without needing the parent's file", async () => {
+  const f = await fixture();
+  const { parent, child } = await workerSession(f.root);
+  unlinkSync(parent.getSessionFile()!);
+  const worker: Worker = {
+    worker_id: "child",
+    research_id: f.service.researchId,
+    parent_worker_id: "parent",
+    parent_commit: f.service.research().baseline.commit,
+    description: "Child Worker",
+    assignment: {
+      file_path: join(f.root, "assignment.md"),
+      content: "Worker assignment",
+    },
+    worktree_path: f.root,
+    branch: "evo-child",
+    experiment_path: join(f.root, "evo-child"),
+    status: "running",
+    session: reference(child),
+    created_at: Date.now(),
+    finished_at: null,
+    final_commit: null,
+    report: null,
+    result: null,
+    researcher_session_snapshot: null,
+    last_error: null,
+  };
+  const { seq } = f.store.mutate(
+    f.service.researchId,
+    "worker_session",
+    (m) => {
+      f.store.saveWorker(m, worker);
+    },
+  );
+  const read = async (view: string, at?: number) => {
+    const response = await fetch(
+      f.server.address +
+        `/api/session-log?target=child&view=${view}` +
+        (at ? `&as_of=${at}` : ""),
+      { headers: f.headers },
+    );
+    expect(response.ok).toBe(true);
+    return response.json();
+  };
+  for (const view of ["history", "context"]) {
+    const page = await read(view);
+    expect(page.entries[0]).toMatchObject({
+      type: "compaction",
+      summary: "INITIAL_WORKER_SUMMARY",
+    });
+    expect(JSON.stringify(page)).toContain("FIRST_WORKER_TASK");
+    expect(JSON.stringify(page)).not.toContain("PARENT_RAW");
+  }
+  child.appendCompaction("LATEST_WORKER_SUMMARY", null, 200);
+  child.appendMessage({
+    role: "user",
+    content: "AFTER_WORKER_COMPACT",
+    timestamp: Date.now(),
+  });
+  f.store.mutate(f.service.researchId, "worker_session", (m) => {
+    f.store.saveWorker(m, { ...worker, session: reference(child) });
+  });
+  const history = await read("history");
+  expect(JSON.stringify(history)).toContain("INITIAL_WORKER_SUMMARY");
+  expect(JSON.stringify(history)).toContain("FIRST_WORKER_TASK");
+  expect(JSON.stringify(history)).toContain("LATEST_WORKER_SUMMARY");
+  expect(JSON.stringify(history)).not.toContain("PARENT_RAW");
+  const context = await read("context");
+  expect(context.entries.map((entry: { type: string }) => entry.type)).toEqual([
+    "compaction",
+    "message",
+  ]);
+  expect(JSON.stringify(context)).toContain("LATEST_WORKER_SUMMARY");
+  expect(JSON.stringify(context)).toContain("AFTER_WORKER_COMPACT");
+  expect(JSON.stringify(context)).not.toContain("INITIAL_WORKER_SUMMARY");
+  expect(JSON.stringify(context)).not.toContain("FIRST_WORKER_TASK");
+  expect(JSON.stringify(await read("context", seq))).toContain(
+    "INITIAL_WORKER_SUMMARY",
+  );
+  expect(JSON.stringify(await read("context", seq))).not.toContain(
+    "LATEST_WORKER_SUMMARY",
+  );
 });

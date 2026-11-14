@@ -8,7 +8,6 @@ import {
   completeLaunchSnapshot,
   initializeRefreshedContext,
   initializeWorkerContext,
-  openFixedBranch,
   reference,
   type SummaryRequest,
 } from "../../src/pi/context.js";
@@ -49,9 +48,11 @@ it("uses Pi context edits for inheritance, refresh and launch snapshots without 
     conversations.push(JSON.stringify(request.messages));
     return "Summary of corrected evidence";
   };
-  const child = openFixedBranch(fixed, root, join(root, "worker"));
+  const child = SessionManager.create(root, join(root, "worker"));
   await initializeWorkerContext({
     manager: child,
+    source: fixed,
+    cwd: root,
     summarize,
   });
   const refreshed = SessionManager.create(root, join(root, "refreshed"));
