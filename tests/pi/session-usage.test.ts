@@ -2,7 +2,11 @@ import { expect, it, vi } from "vitest";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
+import {
+  contentText,
+  fauxAssistantMessage,
+  fauxProvider,
+} from "@earendil-works/pi-ai";
 import { reference } from "../../src/pi/context.js";
 import { createResearchSession } from "../support/research-session.js";
 import {
@@ -66,6 +70,26 @@ it.each(["researcher", "worker", "reviewer"] as const)(
     });
     const path = handle.manager.getSessionFile()!;
     try {
+      const request = summaryCall.mock.calls[0]![1];
+      expect(request.messages.map((message) => message.role)).toEqual([
+        "system",
+        "user",
+      ]);
+      expect(contentText(request.messages[0]!.content)).toContain(
+        "You are a context summarization assistant.",
+      );
+      const prompt = contentText(request.messages[1]!.content);
+      expect(prompt).toContain("<conversation>");
+      expect(prompt).toContain("## Goal");
+      expect(prompt).toContain("Additional focus:");
+      expect(prompt).toContain(
+        {
+          researcher:
+            "This summary lets the Researcher continue directing the research.",
+          worker: "child Worker that will receive a separate assignment",
+          reviewer: "Reviewer that will receive a separate review task",
+        }[role],
+      );
       const records = () =>
         handle.manager.getEntries().filter((entry) => entry.type === "usage");
       expect(records()).toHaveLength(1);
@@ -79,7 +103,17 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       await handle.session.prompt("Continue " + "evidence ".repeat(200));
       if (role === "researcher") {
         await handle.session.prompt("Another turn before compact");
-        await handle.session.compact();
+        await handle.session.compact("Preserve LATENCY_DECISION");
+        const compactRequest = summaryCall.mock.calls.at(-1)![1];
+        const compactPrompt = contentText(
+          compactRequest.messages.find((message) => message.role === "user")!
+            .content,
+        );
+        expect(compactPrompt).toContain("<previous-summary>");
+        expect(compactPrompt).toContain(
+          "Additional focus: This summary lets the Researcher",
+        );
+        expect(compactPrompt.endsWith("Preserve LATENCY_DECISION")).toBe(true);
         expect(records()).toHaveLength(2);
         // The same cost is not also attached to the compaction record.
         expect(

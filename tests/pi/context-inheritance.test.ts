@@ -82,7 +82,7 @@ it("Worker inheritance includes the previous compact summary and all retained ta
   await initializeWorkerContext({
     manager: child,
     summarize: async (request) => {
-      input = request.conversation;
+      input = JSON.stringify(request.messages);
       return "Combined inheritance memory";
     },
   });

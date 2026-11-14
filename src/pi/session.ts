@@ -1,6 +1,7 @@
 import type { ModelControl } from "./model-control.js";
 import { prepareSessionSummary } from "./summary.js";
 import { nativeCompaction } from "./native-compaction.js";
+import { CompactionErrors } from "./compaction-errors.js";
 import {
   hasUsageScope,
   usageScopeType,
@@ -122,6 +123,8 @@ export interface ResearchSession extends CreateAgentSessionResult {
   sessionRef(): SessionRef;
   sendCustomMessage: AgentSession["sendCustomMessage"];
   compactWhenIdle: AgentSession["compact"];
+  /** Framework events preserve detailed hook failures without changing Pi's native stream. */
+  subscribe: AgentSession["subscribe"];
   refreshWhenIdle(): Promise<void>;
   sendNotificationBatch(
     messages: Parameters<AgentSession["sendCustomMessage"]>[0][],
@@ -165,6 +168,8 @@ export async function createResearchSession(
       session_id: manager.getSessionId(),
     });
   return inScope(async () => {
+    const compactionErrors = new CompactionErrors(manager, options.signal);
+    let unsubscribeCompaction: () => void = () => {};
     const helperPaths = new Set<string>();
     const activity = options.activity ?? new AssistantActivity(() => manager);
     const binding = currentRuntimeBinding();
@@ -216,9 +221,10 @@ export async function createResearchSession(
           researcherCompaction({
             prepareSummary,
             facts: options.factsPrompt,
+            onError: compactionErrors.record,
           }),
         );
-      else if (options.modelControl)
+      else
         factories.push(
           nativeCompaction({
             session: () => initialized!.session,
@@ -226,6 +232,7 @@ export async function createResearchSession(
             manager,
             modelControl: options.modelControl,
             signal: options.signal,
+            onError: compactionErrors.record,
           }),
         );
       const resources = await discoverResearchResources({
@@ -277,7 +284,10 @@ export async function createResearchSession(
         throw new Error(
           "Configured model is not in the Pi model catalog: " + modelSpec,
         );
-      const settings = sessionSettings(persistedSettings, roleConfig.compaction);
+      const settings = sessionSettings(
+        persistedSettings,
+        roleConfig.compaction,
+      );
       const thinkingLevel = roleConfig.thinkingLevel;
       if (
         thinkingLevel &&
@@ -297,6 +307,9 @@ export async function createResearchSession(
         customTools: options.customTools,
       });
       initialized = result;
+      unsubscribeCompaction = result.session.subscribe(
+        compactionErrors.observe,
+      );
       options.modelControl?.attach(result.session, manager);
       if (!result.session.model) {
         throw new Error(
@@ -389,7 +402,12 @@ export async function createResearchSession(
         promptWhenReady: input.promptWhenReady,
         abort: () => input.abort(),
         runInScope: inScope,
-        compactWhenIdle: input.compactWhenIdle,
+        compactWhenIdle: (instructions) =>
+          input.changeContextWhenIdle(() =>
+            compactionErrors.run(() => result.session.compact(instructions)),
+          ),
+        subscribe: (listener) =>
+          compactionErrors.subscribe(result.session, listener),
         sendNotificationBatch: input.sendNotificationBatch,
         refreshWhenIdle: () =>
           input.changeContextWhenIdle(async (signal) => {
@@ -438,6 +456,7 @@ export async function createResearchSession(
                 } finally {
                   try {
                     options.modelControl?.dispose();
+                    unsubscribeCompaction();
                     result.session.dispose();
                   } finally {
                     disposeSubagentModules?.();
@@ -451,6 +470,7 @@ export async function createResearchSession(
         },
       };
     } catch (error) {
+      unsubscribeCompaction();
       options.modelControl?.dispose();
       const diagnostics: string[] = [];
       try {

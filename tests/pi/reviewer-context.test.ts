@@ -223,12 +223,18 @@ it("Reviewer summarizes the full effective snapshot even when all dialogue is re
     cwd: root,
     summarize: async (request) => {
       calls++;
-      expect(request.conversation).toContain("PREVIOUS COMPACTED KNOWLEDGE");
-      expect(request.conversation).toContain("Recent important discussion");
-      expect(request.conversation).toContain(
+      expect(JSON.stringify(request.messages)).toContain(
+        "PREVIOUS COMPACTED KNOWLEDGE",
+      );
+      expect(JSON.stringify(request.messages)).toContain(
+        "Recent important discussion",
+      );
+      expect(JSON.stringify(request.messages)).toContain(
         "Recent decision retained verbatim",
       );
-      expect(request.conversation).not.toContain("Initial research discussion");
+      expect(JSON.stringify(request.messages)).not.toContain(
+        "Initial research discussion",
+      );
       return "Merged inherited summary";
     },
     keepRecentTokens: 1000,
@@ -252,8 +258,8 @@ it("Reviewer summarizes the full effective snapshot even when all dialogue is re
     source: reference(short),
     cwd: root,
     summarize: async (request) => {
-      expect(request.conversation).toContain("Only recent task");
-      expect(request.conversation).toContain("Recent reply");
+      expect(JSON.stringify(request.messages)).toContain("Only recent task");
+      expect(JSON.stringify(request.messages)).toContain("Recent reply");
       return "Summary of the entire short discussion";
     },
     keepRecentTokens: 1000,

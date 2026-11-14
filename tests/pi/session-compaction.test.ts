@@ -129,7 +129,9 @@ it("a failing Researcher summary cancels compact without falling back to generic
     },
   });
   try {
-    await expect(handle.compactWhenIdle()).rejects.toThrow();
+    await expect(handle.compactWhenIdle()).rejects.toThrow(
+      "Summary API failed",
+    );
     expect(fake.state.callCount).toBe(0);
     expect(
       handle.manager.getEntries().filter((e) => e.type === "compaction"),
@@ -148,9 +150,11 @@ it("rejects a truncated Researcher summary without recording a compaction", asyn
     models: [{ id: "test", contextWindow: 8192, maxTokens: 8192 }],
     tokensPerSecond: Infinity,
   });
-  fake.setResponses([
-    fauxAssistantMessage("An incomplete summary", { stopReason: "length" }),
-  ]);
+  fake.setResponses(
+    Array.from({ length: 4 }, () =>
+      fauxAssistantMessage("An incomplete summary", { stopReason: "length" }),
+    ),
+  );
   const runtime = await createContextRuntime(agentDir, fake.provider);
   const handle = await createResearchSession({
     role: "researcher",
@@ -167,7 +171,7 @@ it("rejects a truncated Researcher summary without recording a compaction", asyn
   );
   try {
     await expect(handle.compactWhenIdle()).rejects.toThrow();
-    expect(fake.state.callCount).toBe(1);
+    expect(fake.state.callCount).toBe(4);
     expect(handle.manager.buildSessionContext().messages).toEqual(original);
     expect(
       handle.manager
@@ -175,7 +179,7 @@ it("rejects a truncated Researcher summary without recording a compaction", asyn
         .filter((entry) => entry.type === "compaction"),
     ).toHaveLength(0);
     expect(JSON.stringify(handle.manager.getEntries())).toContain(
-      "incomplete summary was not saved",
+      "generation hit the token cap and the summary is incomplete",
     );
   } finally {
     await handle.dispose();
@@ -221,7 +225,7 @@ it("lets native automatic compact handle oversized recorded context", async () =
     modelRuntime: runtime,
     factsPrompt: "Frozen task and current experiment facts",
     summarize: async (request) => {
-      summaries.push(request.conversation);
+      summaries.push(JSON.stringify(request.messages));
       return "Earlier conclusions and evidence references";
     },
   });
@@ -296,7 +300,10 @@ it("replaces the previous summary while retaining the native dialogue boundary",
     sessionRef: reference(original),
     modelRuntime: runtime,
     summarize: async (request) => {
-      summaries.push(request.previousSummary ?? "", request.conversation);
+      summaries.push(
+        request.previousSummary ?? "",
+        JSON.stringify(request.messages),
+      );
       return "SMALL REPLACEMENT SUMMARY";
     },
   });

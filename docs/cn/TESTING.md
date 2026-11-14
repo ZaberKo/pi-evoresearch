@@ -97,6 +97,14 @@ Supervisor 的 `*-service.test.ts` 直接验证 ResearchService：Worker 派发�
 
 上下文测试分别验证完整历史摘要、近期对话原文、父 Worker 继承、Reviewer 背景缓存、角色独立 system prompt 与工具，以及损坏分支的拒绝行为。[session-input](../../tests/pi/session-input.test.ts) 单独验证输入准备、取消和压缩的调度；[session-lifecycle](../../tests/pi/session-lifecycle.test.ts) 保留真实 SDK 的异步 hook 与输入竞态，包括取消后旧钩子仍未返回时的新输入与活动状态。上下文及 Supervisor 测试还覆盖 JSONL 原生记录边界、切回旧分支后 Full History 与 Context 的区别、后续半行及文件换行格式变化不影响历史、只读检查不改写源文件，以及边界内损坏记录的拒绝。
 
+[summary](../../tests/pi/summary.test.ts) 核对真实 Pi 摘要请求：原生摘要 system、对话与旧摘要边界、原生输出格式、末尾的用途说明，以及 thinking 省略和工具输出截短。配合 [session-usage](../../tests/pi/session-usage.test.ts)、[model-control](../../tests/pi/model-control.test.ts) 和 [native-compaction](../../tests/pi/native-compaction.test.ts)，验证各角色实际入口、API 重试耗尽后的原地恢复、取消、无效输出不替换上下文，以及成功和失败尝试的用量不遗漏、不重复。
+
+[summary-request](../../tests/pi/summary-request.test.ts) 验证独立摘要纠错模块：截断、空白及 thinking-only 输出追加第二轮反馈；多个工具调用逐个返回错误但不执行工具；不同无效输出共用三次纠错上限；输入溢出直接返回模型、窗口、服务原因和建议，完整成功摘要不因本地窗口设置被拒绝；API 重试及暂停／恢复保留当前纠错请求，stop 不再请求。临时对话不写入 JSONL 或正式上下文，每个尝试的用量正常记录，后续摘要不会带入上次纠错内容。普通文本中的 DSML 不作特殊处理。
+
+[summary-recovery](../../tests/runner/summary-recovery.test.ts) 贯通真实 runner、LLM 调度器和 Supervisor，分别验证 Researcher 手动 compact 与 refresh：重试耗尽后等待且不占请求名额；两次 resume 均重新获得原生重试预算；原 Agent 和会话保持不变，首轮请求或追加反馈后的纠错请求在恢复时保持不变，不重复执行 refresh 工具，最终只保存一份摘要并记录全部尝试用量。
+
+[compaction-errors](../../tests/pi/compaction-errors.test.ts) 验证三个角色的手动及自动压缩，以及有无 API 恢复控制器时的首轮及第三次纠错成功：摘要失败原因能通过框架调用和事件返回，不再泛化为主动取消；不触发默认摘要回退请求，不替换原上下文，后续压缩不携带旧错误。原生事件保持不变，真正取消的行为由 [native-compaction](../../tests/pi/native-compaction.test.ts) 同时覆盖。
+
 实验测试覆盖自动保存 run 输出与批准复用、普通失败输出保存、工作区违规不提交、干净回退后的 run 选择、归档日志读取、输出保存失败的收尾、已保存文件防篡改，以及固定 final_commit 继承。Git 检查涵盖 LFS、rename、合并、修改后回滚、符号链接和特殊文件名；不靠产物名称推断任务规则。
 
 LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Worker 完成后的 report/result 和 Dashboard 产物读取均返回实际内容；本地对象缺失时报错，不下载远程内容。完成回归覆盖项目忽略规则匹配 JSON、报告或整个实验目录时仍只保存框架拥有的最终文档。

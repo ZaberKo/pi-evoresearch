@@ -584,7 +584,7 @@ async function runRoleWithStore(
       },
     });
     const saveSession = () => sessionPublisher!.flush();
-    unsubscribe = handle.session.subscribe((event) => {
+    unsubscribe = handle.subscribe((event) => {
       observeSessionResponse(handle!.session, event);
       if (
         [

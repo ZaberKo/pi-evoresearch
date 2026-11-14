@@ -81,7 +81,9 @@ it("refreshes in place and receives notifications saved during the summary", asy
         runtimeBridge,
       ],
       summarize: async (request) => {
-        expect(request.conversation).toContain("refresh_researcher");
+        expect(JSON.stringify(request.messages)).toContain(
+          "refresh_researcher",
+        );
         summarizing.resolve();
         await release.promise;
         return "Refreshed summary sentinel";

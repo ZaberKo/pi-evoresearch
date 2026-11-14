@@ -169,7 +169,9 @@ it("waits for outstanding helpers and holds new input until manual compaction fi
   const summary = deferred<Awaited<ReturnType<AgentSession["compact"]>>>();
   activity.ready.mockReturnValue(false);
   native.compact.mockReturnValue(summary.promise);
-  const compact = input.compactWhenIdle("Keep current findings");
+  const compact = input.changeContextWhenIdle(() =>
+    native.compact("Keep current findings"),
+  );
   const prompt = input.promptWhenReady("Continue");
   await vi.advanceTimersByTimeAsync(40);
   expect(native.compact).not.toHaveBeenCalled();

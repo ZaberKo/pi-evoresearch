@@ -142,7 +142,7 @@ export async function runChild(payload: unknown): Promise<void> {
           send({ type: "session_closed" });
           return;
         }
-        unsubscribe = value.session.subscribe((event) => {
+        unsubscribe = value.subscribe((event) => {
           // Native update events contain the complete partial message. Keep
           // the latest one per frame instead of copying the growing response
           // across IPC for every token; lifecycle/tool events remain ordered.

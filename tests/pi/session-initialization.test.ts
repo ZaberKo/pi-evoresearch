@@ -32,7 +32,7 @@ const initialPrompt = "Current assignment accepted before initialization";
 it.each([
   {
     stopReason: "length" as const,
-    message: "incomplete summary was not saved",
+    message: "generation hit the token cap and the summary is incomplete",
   },
   { stopReason: "toolUse" as const, message: "attempted to call a tool" },
 ])(
@@ -43,14 +43,16 @@ it.each([
       false,
     );
     const original = readRecordedSession(source, options.cwd).manager;
-    fake.setResponses([
-      fauxAssistantMessage(
-        stopReason === "length"
-          ? "Partial summary"
-          : fauxToolCall("read", { path: "research.md" }),
-        { stopReason },
+    fake.setResponses(
+      Array.from({ length: 4 }, () =>
+        fauxAssistantMessage(
+          stopReason === "length"
+            ? "Partial summary"
+            : fauxToolCall("read", { path: "research.md" }),
+          { stopReason },
+        ),
       ),
-    ]);
+    );
     let diagnostic: SessionRef | undefined;
     await expect(
       createResearchSession({
@@ -61,7 +63,7 @@ it.each([
         },
       }),
     ).rejects.toThrow(message);
-    expect(summaryCall).toHaveBeenCalledOnce();
+    expect(summaryCall).toHaveBeenCalledTimes(4);
     const saved = readRecordedSession(diagnostic!, options.cwd).manager;
     expect(saved.buildSessionContext().messages).toEqual(
       original.buildSessionContext().messages,
@@ -176,7 +178,7 @@ it("keeps input submitted during an in-place refresh out of the summary and deli
     sessionRef: source,
     refreshSource: undefined,
     summarize: async (request) => {
-      expect(request.conversation).not.toContain(
+      expect(JSON.stringify(request.messages)).not.toContain(
         "Input submitted during refresh",
       );
       markStarted();
@@ -428,7 +430,7 @@ function expectPersistedUsage(
         entry.customType === "evoresearch.initialization_error",
     ),
   ).toMatchObject({
-    data: { message },
+    data: { message: expect.stringContaining(message) },
   });
   // Only fresh attempts need the accepted task to create Pi's native file.
   expect(
@@ -528,7 +530,7 @@ it("still preserves the attempt after cleanup fails and retains both errors if p
       }).catch((error: unknown) => error),
     );
     expect(error).toMatchObject({
-      cause: { message: "Billed summary failed" },
+      cause: { message: expect.stringContaining("Billed summary failed") },
     });
     expect(String(error)).toContain("Billed summary failed");
     expect(String(error)).toContain("Bridge cleanup failed");

@@ -142,10 +142,6 @@ export class SessionInput {
       await sending;
     });
 
-  readonly compactWhenIdle: AgentSession["compact"] = (instructions) => {
-    return this.changeContextWhenIdle(() => this.session.compact(instructions));
-  };
-
   /** Serialize a context reset with native input preparation and compaction. */
   changeContextWhenIdle<T>(
     work: (signal: AbortSignal) => Promise<T>,

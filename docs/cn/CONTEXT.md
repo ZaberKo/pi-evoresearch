@@ -16,6 +16,12 @@
 
 原生会话中可见的 custom message 在发送给模型时转换为 user 消息；这并不是来自真人的新指令。其框架来源、Worker 身份和消息内容会明确说明。工具结果仍是与 tool call 对应的原生 tool result。
 
+### 摘要生成
+
+Researcher compact/refresh、显式加载旧研究、子 Worker 的继承摘要，以及 Reviewer 初始背景摘要，统一调用 Pi 公开的 `generateSummary()`。输入为当前有效上下文的原生消息；Pi 负责序列化历史、使用摘要专用 system、将材料放进 `<conversation>`，并附加原生摘要格式和已有摘要的更新要求。各用途的说明通过 `customInstructions` 追加到同一条 user 消息末尾的 `Additional focus`，不替换原生摘要 system。Worker 的说明将父任务定位为新 assignment 的历史背景；Reviewer 的说明将 Researcher 讨论定位为独立审查任务的参考。
+
+摘要请求独立于 Agent 的工作请求，不改变角色日常使用的 system prompt。Worker / Reviewer 后续普通压缩继续使用 Pi 原生 `compact()`，包括其跨轮次切分处理。两条路径共用独立的 [summary-request](../../src/pi/summary-request.ts) 模块：沿用 ModelRuntime 的凭据和调度，保留 API 错误恢复、取消和逐次用量记录，并对无效摘要追加反馈。只有完整摘要成功后才更新上下文；请求失败、取消或纠错耗尽都不保存不完整摘要。普通文本中的工具协议标记不属于结构化工具调用，原生摘要函数并不保证识别这类异常内容。
+
 ## 初始化一览
 
 下表描述框架主动放入的上下文；Agent 后续自行读文件产生的工具结果不在此表内。
@@ -104,7 +110,9 @@ Pi 保留边界之后的近期原始对话及工具结果
 
 三个角色的压缩参数均继承 Pi 用户/项目设置，再合并各自的 `roles.<role>.compaction` 覆盖；按模型配置遵循 Pi 原生优先级。Researcher 不强制开启自动压缩或固定阈值。覆盖只存在于角色内存设置，不写回用户配置。摘要沿用 Pi 的模型输出上限及按实际输入调整的机制；`reserveTokens` 控制原生压缩触发，不作为摘要输出预算。虚拟模型通过 Pi 公开路由接口确定本次摘要的实际模型。三个角色的自动压缩摘要遇到 API 错误时，也保留原会话和压缩操作，等待恢复后继续。
 
-TUI 和 Dashboard 的 Researcher 输入框输入 `/compact` 共用压缩入口：先等待会话空闲和辅助任务交付结束，再生成摘要，不用 compact 中断正在运行的工具。研究暂停或角色处于错误状态时拒绝新的手动压缩，提示先恢复。已经开始的摘要遇到 API 错误时等待恢复后重试原模型操作；摘要为空、被截断或含工具调用等无效结果仍报告错误，不退回通用摘要。
+TUI 和 Dashboard 的 Researcher 输入框输入 `/compact` 共用压缩入口：先等待会话空闲和辅助任务交付结束，再生成摘要，不用 compact 中断正在运行的工具。研究暂停或角色处于错误状态时拒绝新的手动压缩，提示先恢复。已经开始的摘要遇到 API 错误时等待恢复后重试原模型操作；摘要为空、被截断或含工具调用时，先在独立的临时摘要会话中纠错；三次纠错后仍失败才报告具体原因，不退回通用摘要。
+
+自定义压缩 hook 的 `cancel` 只用于阻止 Pi 再请求默认摘要。框架通过 `CompactionErrors` 保留实际异常：手动 `compactWhenIdle()` 向调用方抛出摘要操作的详细错误；`ResearchSession.subscribe()` 为自动和手动压缩的失败事件补上详细 `errorMessage`，按失败而非主动取消报告。runner 和跨进程事件转发使用这一框架入口。Pi 原生事件不被修改；用户实际取消或角色停止仍报告取消，后续压缩不会复用上一次的错误。这层错误转发不改变 Agent 的失败处理策略；摘要纠错由共用请求模块负责。
 
 ### refresh：保留历史，上下文只保留 summary
 
@@ -118,7 +126,7 @@ TUI 和 Dashboard 的 Researcher 输入框输入 `/compact` 共用压缩入口�
 
 1. Researcher 调用 `refresh_researcher({handoff})`，覆盖保存一份 `researcher_handoff.md`。当前完整工具批次结束后停止本轮生成。
 2. 原 runner 等待输入处理和工具结果落盘，在同一个 Agent、同一个 session JSONL 中总结全部旧保留上下文。已经 compact 的历史以旧摘要参与；尚未压缩的消息全部参与。
-3. 通过 Pi 公开的 `SessionManager.appendCompaction()` 追加摘要，保留范围设为零，再用 `AgentSession.refreshContext()` 重建模型上下文。这里不调用默认 compact 的保留近期对话策略，也不受普通 compact 的最小可压缩历史限制。
+3. 通过 Pi 公开的 `SessionManager.appendCompaction(summary, null, ...)` 追加摘要，`null` 指定不保留旧对话原文，再用 `AgentSession.refreshContext()` 重建模型上下文。这里不调用默认 compact 的保留近期对话策略，也不受普通 compact 的最小可压缩历史限制；不是将 `keepRecentTokens` 设为 0。
 4. 原 Researcher 从新摘要继续。Full History 保留完整记录，Context 不保留任何旧对话原文；handoff 只作为路径和读取说明附在 summary 中。刷新完成且新会话位置已保存后，才增加 `researcher_refresh_count`。
 
 refresh 完成后通过内部 IPC 的 `session_reset` 通知实时查看端重新读取快照，保留原运行身份，及时更新 Context 和 Full History。
@@ -268,7 +276,11 @@ Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模�
 
 ## 输入容量与调用入口
 
-框架自行生成的摘要（Researcher compact/refresh、显式加载旧研究、Worker 继承及 Reviewer 整体背景）通过 Pi 公开的模型接口直接发送完整待摘要内容，不再自行预留输入容量或递归分片。输出容量由 Pi 根据实际模型和输入调整；超长输入由原生请求返回错误，原上下文保留。Reviewer 另附的近期文字摘录也不被摘要替代或缩短。摘要调用沿用 Pi 的无缓存策略、会话标识，以及公开 `retryAssistantCall()` 的会话重试设置与错误分类，并接受角色取消信号。每个返回的尝试分别记录原生用量，包括失败的尝试；Pi 不再重试的模型请求错误进入 API 等待；用户恢复后重新尝试原模型操作，未获恢复授权时不继续请求。
+框架的摘要通过 Pi 公开的 `generateSummary()` 发送全部待摘要消息，序列化遵循 Pi 原生规则，包括省略 thinking、截短过长的工具返回；框架不另行裁切输入、预留输入容量或递归分片。输出容量由 Pi 根据实际模型和输入调整；输入超过上下文窗口或请求大小限制时不追加纠错对话，直接报告实际摘要模型、配置的上下文窗口及服务返回的原因，建议使用更大窗口的模型或修正偏低的模型／服务配置；仅增加输出 token 上限不能解决输入过大。原上下文保留。服务成功返回完整摘要时，不凭本地窗口设置拒绝结果。Reviewer 另附的近期文字摘录仍保留完整工具结果。摘要调用沿用 Pi 的无缓存策略、会话标识，以及公开 `retryAssistantCall()` 的会话重试设置与错误分类，并接受角色取消信号。重试由框架的共用请求适配执行，不再向外层原生摘要函数另配一轮重试。每个返回的尝试分别记录原生用量，包括失败的尝试；Pi 不再重试的模型请求错误进入 API 等待；用户恢复后重新尝试原模型操作，未获恢复授权时不继续请求。
+
+摘要纠错保留 Pi 生成的第一轮 system 与 user 消息，然后追加实际 assistant 返回和一条 user 反馈。输出被截断时要求重新生成更精简的完整摘要，不续写残片；结构化工具调用逐个收到匹配调用 ID 的错误 tool result，说明压缩期间不能执行工具，再请求完整摘要；空白或只有 thinking 的返回要求补上摘要正文。工具不会执行，普通正文里的 DSML 等标记不另行处理。每个原生摘要请求最多纠错三次，合计四份摘要返回；普通 compact 的历史摘要与跨轮次前缀摘要分别使用自己的临时会话与次数限制。
+
+临时摘要对话只保存在调用栈内存中，不写入 Agent JSONL、SQLite 或额外文件。纠错期间遇到 API 错误，沿用原重试及暂停／恢复流程：保留已成功的临时对话，恢复后重试当前失败请求，不重做前一轮摘要，也不把 API 错误回复追加进纠错对话；API 失败不消耗纠错次数。成功或操作结束后释放临时对话，所有已返回尝试的用量仍照常记录。模型配置、历史读取或保存等非输出问题不由纠错对话处理；stop 或角色取消终止当前操作，不继续纠错。TUI／Dashboard 没有新增取消压缩或回滚对话操作。
 
 不会替换 Pi 的实例方法：prompt、消息投递、手动 compact 和 abort 经框架自己的会话入口保留角色作用域；取消运行、重试和摘要由原生 `abort()` 完成，Shell 另行取消。输入接收使用 Pi 的 `preflightResult` 回调：首条 prompt 仍在执行输入钩子或自动压缩时，后续输入等待准备完成；开始请求后恢复 Pi 原生 steer/follow-up 排队，避免同时启动两个请求。
 
@@ -276,7 +288,7 @@ Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模�
 
 ## 摘要用量记录
 
-Researcher 定制 compact、refresh，以及 Worker / Reviewer 初始继承所调用的摘要模型，都会通过 Pi 的 `SessionManager.appendUsage()` 将 API 返回用量记录到所属原生会话。Researcher 与子 Worker 的摘要仍写入 compaction；Reviewer 背景缓存在 Supervisor 内存，并作为首次 user 输入的一部分正常写入历史。同一用量不同时写进 usage 和 compaction，避免重复计数。Worker / Reviewer 后续原生 compact 的用量继续由 Pi 记录。
+Researcher 定制 compact、refresh、Worker 继承、Reviewer 初始背景及 Worker / Reviewer 后续普通 compact 的摘要模型请求，均由共用请求适配通过 Pi 的 `SessionManager.appendUsage()` 将每次 API 返回用量记录到所属原生会话。Researcher 与子 Worker 的摘要仍写入 compaction；Reviewer 背景缓存在 Supervisor 内存，并作为首次 user 输入的一部分正常写入历史。同一用量不同时写进 usage 和 compaction，避免重复计数；普通 compact 跨轮次产生的多次摘要请求也分别只计一次。
 
 usage 是统计元数据，不是 user/assistant 消息，不进入模型上下文。即使它早于新会话的首条回复，第一行也仍是 Pi 的 session 文件头。Pi 在首条 user 或 assistant 消息写入时创建会话文件，同时写入文件头及已有记录；只有初始化元数据、尚无对话消息时仍保留在内存中。初始化摘要或后续准备失败时，框架完成资源清理后保存该尝试：尚未落盘的会话通过原生 API 写入已接受的首次任务输入，保留已返回的用量和初始化错误元数据，不补造助手回复。随后提交诊断会话引用，纳入 SQLite 会话路径索引和研究总用量；等待受所属进程的统一退出流程约束，不另设确认超时。失败的 Worker / Reviewer 引用仍可用于查看；失败的 Researcher 尝试不替换最后可用的上下文，其会话引用作为事件的 `usage_session` 保存，使回放也能按当时的原生记录累计已消耗用量。它不将 refresh/reload 标记为已完成，重试仍从原来源整理背景。
 

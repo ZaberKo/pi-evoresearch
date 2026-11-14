@@ -218,6 +218,9 @@ it.each(["operation", "owner"] as const)(
   "cancels an API-suspended native summary through its %s signal",
   async (cancel) => {
     const f = await setup("worker");
+    const events: import("@earendil-works/pi-coding-agent").AgentSessionEvent[] =
+      [];
+    f.handle.subscribe((event) => events.push(event));
     const running = f.handle.promptWhenReady("Continue the original task");
     try {
       await expect.poll(() => f.state.failures).toBe(1);
@@ -227,6 +230,9 @@ it.each(["operation", "owner"] as const)(
       expect(f.owner.signal.aborted).toBe(cancel === "owner");
       expect(f.fake.state.callCount).toBe(4);
       expect(f.handle.session.isCompacting).toBe(false);
+      expect(
+        events.findLast((event) => event.type === "compaction_end"),
+      ).toMatchObject({ aborted: true, errorMessage: undefined });
       expect(
         f.handle.manager
           .getEntries()

@@ -46,7 +46,7 @@ it("uses Pi context edits for inheritance, refresh and launch snapshots without 
   expect(projected).not.toContain("ABANDONED_ATTEMPT");
   const conversations: string[] = [];
   const summarize = async (request: SummaryRequest) => {
-    conversations.push(request.conversation);
+    conversations.push(JSON.stringify(request.messages));
     return "Summary of corrected evidence";
   };
   const child = openFixedBranch(fixed, root, join(root, "worker"));
@@ -123,12 +123,14 @@ it("summarizes all retained history including an earlier summary, and copies no 
       "Research handoff: /fixed/researcher_handoff.md — read latest handoff.\nIn-progress Workers: []",
   });
   expect(requests).toHaveLength(1);
-  expect(requests[0]!.conversation).toContain("Previous research summary");
-  expect(requests[0]!.conversation).toContain(
+  expect(JSON.stringify(requests[0]!.messages)).toContain(
+    "Previous research summary",
+  );
+  expect(JSON.stringify(requests[0]!.messages)).toContain(
     "Recent decision retained verbatim",
   );
-  expect(requests[0]!.conversation).toContain("refresh_researcher");
-  expect(requests[0]!.conversation).not.toContain(
+  expect(JSON.stringify(requests[0]!.messages)).toContain("refresh_researcher");
+  expect(JSON.stringify(requests[0]!.messages)).not.toContain(
     "Future content outside frozen source",
   );
   const messages = fresh.buildSessionContext().messages;
@@ -178,7 +180,7 @@ it("summarizes an explicitly reloaded interrupted conversation without replaying
       "Previous Pi exited without a shutdown record. Worker A is interrupted.",
     facts: "Current SQLite workers: []",
     summarize: async (request) => {
-      input = request.conversation;
+      input = JSON.stringify(request.messages);
       return "Previous research decisions";
     },
   });

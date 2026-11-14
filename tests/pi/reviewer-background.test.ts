@@ -89,7 +89,9 @@ it("prepares reference text without copying native history or writing cache meta
   expect(input).not.toContain("RESEARCHER_ROLE");
   expect(readFileSync(f.source.file_path, "utf8")).toBe(before);
   expect(f.options.summarize).toHaveBeenCalledTimes(1);
-  const summaryInput = f.options.summarize.mock.calls[0]![0].conversation;
+  const summaryInput = JSON.stringify(
+    f.options.summarize.mock.calls[0]![0].messages,
+  );
   for (const marker of [
     "EARLIER_GOALS",
     "EARLIER_REASONING",
@@ -98,6 +100,28 @@ it("prepares reference text without copying native history or writing cache meta
     "WORKER_ACCEPTED",
   ])
     expect(summaryInput).toContain(marker);
+});
+
+it("does not request a summary when the source has no conversation to summarize", async () => {
+  const f = fixture();
+  const empty = SessionManager.create(
+    f.options.cwd,
+    join(f.options.cwd, "empty"),
+  );
+  empty.appendMessage({
+    role: "system",
+    content: "RESEARCHER_SYSTEM_ONLY",
+    timestamp: 0,
+  });
+  empty.appendMessage({ role: "user", content: "", timestamp: 0 });
+  const background = await prepareReviewerBackground({
+    ...f.options,
+    source: reference(empty),
+  });
+  expect(background.summary).toBe(
+    "No Researcher discussion is available to summarize.",
+  );
+  expect(f.options.summarize).not.toHaveBeenCalled();
 });
 
 it("regenerates from the fixed launch boundary when there is no in-memory background", async () => {
@@ -109,7 +133,9 @@ it("regenerates from the fixed launch boundary when there is no in-memory backgr
   expect(JSON.stringify(second)).not.toContain("LATER_RESEARCH_DISCUSSION");
   expect(f.options.summarize).toHaveBeenCalledTimes(2);
   for (const [request] of f.options.summarize.mock.calls)
-    expect(request.conversation).not.toContain("LATER_RESEARCH_DISCUSSION");
+    expect(JSON.stringify(request.messages)).not.toContain(
+      "LATER_RESEARCH_DISCUSSION",
+    );
 });
 
 it("rejects a changed source when generating background", async () => {
@@ -155,7 +181,7 @@ it("uses keepRecentTokens to retain more recent messages instead of shortening i
   expect(small.recentConversation).toContain(result);
   expect(large.recentConversation).toContain(result);
   expect(f.options.summarize).toHaveBeenCalledTimes(2);
-  expect(f.options.summarize.mock.calls[1]![0].conversation).toBe(
-    f.options.summarize.mock.calls[0]![0].conversation,
+  expect(JSON.stringify(f.options.summarize.mock.calls[1]![0].messages)).toBe(
+    JSON.stringify(f.options.summarize.mock.calls[0]![0].messages),
   );
 });

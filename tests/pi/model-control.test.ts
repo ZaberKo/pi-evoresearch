@@ -185,42 +185,68 @@ it("allows stop to cancel a suspended native run even without a boundary signal"
   }
 });
 
-it("keeps initialization in place when an inheritance summary needs API recovery", async () => {
-  const f = await setup();
-  const parent = SessionManager.create(f.root, join(f.root, "parent"));
-  parent.appendMessage({
-    role: "user",
-    content: "Parent task",
-    timestamp: Date.now(),
-  });
-  parent.appendMessage(fauxAssistantMessage("Parent findings"));
-  f.fake.setResponses([
-    apiError(),
-    apiError(),
-    fauxAssistantMessage("Inherited findings"),
-  ]);
-  const initializing = createResearchSession({
-    ...f.options,
-    parentRef: reference(parent),
-  });
-  let handle: ResearchSession | undefined;
-  try {
-    await expect.poll(() => f.state.failures).toBe(1);
-    expect(f.state.operation).toBe("summary");
-    expect(f.fake.state.callCount).toBe(2);
-    f.state.paused = false;
-    handle = await initializing;
-    expect(f.fake.state.callCount).toBe(3);
-    expect(JSON.stringify(handle.session.messages)).toContain(
-      "Inherited findings",
-    );
-    expect(f.errors).toEqual([]);
-  } finally {
-    f.state.paused = false;
-    f.owner.abort();
-    await handle?.dispose();
-  }
-});
+it.each(["researcher", "worker", "reviewer"] as const)(
+  "%s keeps initialization in place when its summary needs API recovery",
+  async (role) => {
+    const f = await setup();
+    const parent = SessionManager.create(f.root, join(f.root, "parent"));
+    parent.appendMessage({
+      role: "user",
+      content: "Parent task",
+      timestamp: Date.now(),
+    });
+    parent.appendMessage(fauxAssistantMessage("Parent findings"));
+    f.fake.setResponses([
+      apiError(),
+      apiError(),
+      fauxAssistantMessage("Inherited findings"),
+    ]);
+    const initializing = createResearchSession({
+      ...f.options,
+      role,
+      config: {
+        ...f.options.config,
+        roles: {
+          ...f.options.config.roles,
+          [role]: { model: "faux/test", thinkingLevel: "off" },
+        },
+      },
+      ...(role === "worker"
+        ? { parentRef: reference(parent) }
+        : role === "reviewer"
+          ? { researcherSessionSnapshot: reference(parent) }
+          : { refreshSource: reference(parent) }),
+    });
+    let handle: ResearchSession | undefined;
+    try {
+      await expect.poll(() => f.state.failures).toBe(1);
+      expect(f.state.operation).toBe("summary");
+      expect(f.fake.state.callCount).toBe(2);
+      f.state.paused = false;
+      handle = await initializing;
+      expect(f.fake.state.callCount).toBe(3);
+      expect(
+        JSON.stringify(
+          role === "reviewer" ? handle.initialPrompt : handle.session.messages,
+        ),
+      ).toContain("Inherited findings");
+      expect(
+        handle.manager.getEntries().filter((entry) => entry.type === "usage"),
+      ).toHaveLength(3);
+      expect(
+        handle.manager
+          .getEntries()
+          .filter((entry) => entry.type === "compaction")
+          .every((entry) => !entry.usage),
+      ).toBe(true);
+      expect(f.errors).toEqual([]);
+    } finally {
+      f.state.paused = false;
+      f.owner.abort();
+      await handle?.dispose();
+    }
+  },
+);
 
 it("does not add an input when a healthy run pauses before its next request", async () => {
   const f = await setup();

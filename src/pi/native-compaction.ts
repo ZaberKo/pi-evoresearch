@@ -5,11 +5,9 @@ import {
   type ModelRuntime,
   type SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
-import type { StreamFn } from "@earendil-works/pi-agent-core";
 import type { ModelControl } from "./model-control.js";
-import { completeSummaryRequest, resolveSummaryModel } from "./summary.js";
-import { errorMessage } from "../util.js";
+import { resolveSummaryModel } from "./summary.js";
+import { createSummaryStream } from "./summary-request.js";
 
 const purpose = "evoresearch-native-compaction";
 interface NativeCompactionDetails {
@@ -23,8 +21,9 @@ export function nativeCompaction(options: {
   session: () => AgentSession;
   runtime: ModelRuntime;
   manager: SessionManager;
-  modelControl: ModelControl;
+  modelControl?: ModelControl;
   signal?: AbortSignal;
+  onError: (error: unknown, signal: AbortSignal) => void;
 }): ExtensionFactory {
   return (pi) => {
     pi.on("session_before_compact", async (event) => {
@@ -56,34 +55,6 @@ export function nativeCompaction(options: {
           options.runtime,
           signal,
         );
-        const stream: StreamFn = async (requested, context, requestOptions) => {
-          const result = await completeSummaryRequest({
-            produce: async () => {
-              signal.throwIfAborted();
-              // ModelRuntime supplies the same credentials and gated providers
-              // as ordinary requests, without copying Pi's private auth logic.
-              const attempt = await options.runtime.completeSimple(
-                requested,
-                context,
-                { ...requestOptions, signal },
-              );
-              options.manager.appendUsage(
-                "research_summary",
-                attempt.provider,
-                attempt.model,
-                attempt.usage,
-              );
-              return attempt;
-            },
-            retry: session.settingsManager.getRetrySettings(),
-            signal,
-            modelControl: options.modelControl,
-          });
-          // compact() only consumes result(); no model deltas belong in chat.
-          const response = createAssistantMessageEventStream();
-          response.end(result);
-          return response;
-        };
         const result = await compact(
           event.preparation,
           model,
@@ -92,7 +63,13 @@ export function nativeCompaction(options: {
           event.customInstructions,
           signal,
           thinkingLevel,
-          stream,
+          createSummaryStream({
+            runtime: options.runtime,
+            manager: options.manager,
+            retry: session.settingsManager.getRetrySettings(),
+            signal,
+            modelControl: options.modelControl,
+          }),
           undefined,
           undefined,
           undefined,
@@ -113,16 +90,7 @@ export function nativeCompaction(options: {
           },
         };
       } catch (error) {
-        if (!signal.aborted) {
-          try {
-            pi.appendEntry("evoresearch-compaction-error", {
-              message: errorMessage(error),
-              timestamp: Date.now(),
-            });
-          } catch {
-            // Diagnostic persistence must not enable the native fallback.
-          }
-        }
+        options.onError(error, signal);
         // Throwing an extension hook would let Pi fall back to a second,
         // unprotected summary request. Keep the failed context unchanged.
         return { cancel: true };
