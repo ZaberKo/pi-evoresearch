@@ -93,7 +93,7 @@ describe("population metric inspector", () => {
           expect(view.contentHeight).toBe(48);
           expect(view.lines[1]).toBe("─".repeat(width));
           expect(view.lines[0]).toMatch(
-            page === "list" ? /List \d+–\d+\/\d+$/ : /Details \d+–\d+\/\d+$/,
+            page === "list" ? /Items 1–1\/1$/ : /Details \d+–\d+\/\d+$/,
           );
           expect(view.lines.join("\n")).not.toContain(" │ ");
           expect(view.lines.every((line) => visibleWidth(line) <= width)).toBe(
@@ -126,6 +126,36 @@ describe("population metric inspector", () => {
     );
     const selected = populationView({ ...options, index: 1 });
     expect(selected.listItems.some((item) => item.index === 1)).toBe(true);
+  });
+
+  it("counts visible entries once, including partially visible entries and the baseline", () => {
+    const options = fixture(13);
+    const rows = options.rows.slice(0, 2);
+    rows[0]!.description = "Long description ".repeat(20);
+    const filtered = { ...options, rows, filter: "Implementation", width: 80 };
+    const wholeList = populationView({
+      ...filtered,
+      height: 70,
+      listScroll: 0,
+    });
+    expect(wholeList.lines[0]).toContain("Items 1–3/3");
+
+    const firstWorker = wholeList.lines.findIndex((line) =>
+      line.includes("Worker · worker-0"),
+    );
+    const partial = populationView({
+      ...filtered,
+      height: 5,
+      listScroll: firstWorker - 1,
+    });
+    expect(partial.lines[0]).toContain("Items 2–2/3");
+    expect(partial.lines.slice(2).join("\n")).toContain("Long description");
+    expect(partial.lines.slice(2).join("\n")).not.toContain(
+      "Worker · worker-0",
+    );
+
+    const end = populationView({ ...filtered, height: 5, listScroll: 1000 });
+    expect(end.lines[0]).toContain("Items 3–3/3");
   });
   it.each([44, 120])(
     "shows the baseline with all measurements before any Workers at width %i",

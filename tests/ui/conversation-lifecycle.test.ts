@@ -174,7 +174,7 @@ describe("persisted conversation ownership", () => {
         expect.anything(),
         "worker",
         data.as_of_seq,
-        "history",
+        "context",
       );
     } finally {
       pane.dispose();
@@ -220,12 +220,6 @@ describe("persisted conversation ownership", () => {
       pane.open("worker", "child");
       await pane.sync(data);
       pane.toggleTools();
-      expect(text()).toContain("INITIAL_WORKER_SUMMARY");
-      expect(text()).toContain("FIRST_WORKER_TASK");
-      expect(text()).toContain("LATEST_WORKER_SUMMARY");
-      expect(text()).not.toContain("PARENT_RAW");
-      pane.handleKey("c");
-      await pane.sync(data);
       expect(text()).toContain("LATEST_WORKER_SUMMARY");
       expect(text()).toContain("AFTER_WORKER_COMPACT");
       expect(text()).not.toContain("INITIAL_WORKER_SUMMARY");
@@ -235,6 +229,12 @@ describe("persisted conversation ownership", () => {
       await pane.sync(data);
       expect(text()).toContain("INITIAL_WORKER_SUMMARY");
       expect(text()).toContain("FIRST_WORKER_TASK");
+      expect(text()).toContain("LATEST_WORKER_SUMMARY");
+      expect(text()).not.toContain("PARENT_RAW");
+      pane.handleKey("c");
+      await pane.sync(data);
+      expect(text()).toContain("LATEST_WORKER_SUMMARY");
+      expect(text()).not.toContain("INITIAL_WORKER_SUMMARY");
     } finally {
       pane.dispose();
     }
@@ -291,7 +291,7 @@ describe("persisted conversation ownership", () => {
           expect.anything(),
           "reviewer:worker",
           data.as_of_seq,
-          "history",
+          "context",
         );
         pane.handleKey("\x1b[B");
         await pane.sync(data);
@@ -301,7 +301,7 @@ describe("persisted conversation ownership", () => {
           expect.anything(),
           "review:review-one",
           data.as_of_seq,
-          "history",
+          "context",
         );
       } finally {
         pane.dispose();
@@ -432,7 +432,7 @@ describe("persisted conversation ownership", () => {
         expect.anything(),
         "reviewer:worker",
         before.as_of_seq + 1,
-        "history",
+        "context",
       );
       release!(empty);
       await updating;

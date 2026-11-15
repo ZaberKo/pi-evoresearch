@@ -89,7 +89,7 @@ describe("Research panel navigation", () => {
           expect.anything(),
           "worker-14",
           1,
-          "history",
+          "context",
         ),
       );
     },
@@ -149,7 +149,8 @@ describe("Research panel navigation", () => {
       const output = () => panel.render(width).join("\n");
       const range = (name: string) =>
         output().match(new RegExp(`${name} \\d+–\\d+/\\d+`))?.[0];
-      const initialList = range("List");
+      const initialList = range("Items");
+      expect(initialList).toMatch(/^Items 1–\d+\/41$/);
       expect(output()).not.toContain("Primary objectives");
       panel.handleInput("\r");
       expect(output()).toContain("Baseline · Details");
@@ -167,7 +168,7 @@ describe("Research panel navigation", () => {
       panel.handleInput("\x1b[1;5F");
       expect(output()).toContain("Evidence 79");
       panel.handleInput("\x1b");
-      expect(range("List")).toBe(initialList);
+      expect(range("Items")).toBe(initialList);
       panel.handleInput("\x1b[B");
       panel.handleInput("\r");
       expect(output()).toContain("Worker · worker-0 · Details");
@@ -233,7 +234,7 @@ describe("Research panel navigation", () => {
         expect.anything(),
         "selected",
         1,
-        "history",
+        "context",
       ),
     );
   });
@@ -282,12 +283,27 @@ describe("Research panel navigation", () => {
         expect.anything(),
         "worker-a",
         1,
+        "context",
+      ),
+    );
+    expect(panel.render(120).join("\n")).toContain(
+      "Worker worker-a · read only · Context",
+    );
+    expect(panel.render(120).join("\n")).toContain("c toggle full history");
+    panel.handleInput("c");
+    await vi.waitFor(() =>
+      expect(client.sessionLog).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "worker-a",
+        1,
         "history",
       ),
     );
     expect(panel.render(120).join("\n")).toContain(
-      "Worker worker-a · read only",
+      "Worker worker-a · read only · Full History",
     );
+    expect(panel.render(120).join("\n")).toContain("c toggle full history");
+    panel.handleInput("c");
     panel.handleInput("\r");
     expect(panel.editor.focused).toBe(false);
     panel.handleInput("\x1b");
@@ -298,7 +314,7 @@ describe("Research panel navigation", () => {
         expect.anything(),
         "reviewer:worker-a",
         1,
-        "history",
+        "context",
       ),
     );
     data.workers[0]!.status = "completed";
@@ -351,9 +367,7 @@ describe("Research panel navigation", () => {
     expect(panel.editor.getText()).toBe("123456x7");
     panel.handleInput("\x1b"); // browse
     panel.handleInput("\x1b"); // tree
-    expect(panel.render(120).join("\n")).not.toContain(
-      "Researcher · browse history",
-    );
+    expect(panel.render(120).join("\n")).not.toContain("Researcher · browse");
     panel.handleInput("\r");
     expect(panel.editor.focused).toBe(false);
     expect(panel.editor.getText()).toBe("123456x7");
@@ -415,7 +429,7 @@ describe("Research panel navigation", () => {
         expect.anything(),
         "worker-a",
         1,
-        "history",
+        "context",
       ),
     );
     expect(panel.render(120).join("\n")).toContain(

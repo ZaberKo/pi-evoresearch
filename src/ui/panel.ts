@@ -344,7 +344,7 @@ export class ResearchPanel implements Component, Focusable {
           ? "read only · saved session"
           : "read only"
         : this.input.browsing
-          ? "browse history"
+          ? "browse"
           : "input")
     );
   }
@@ -405,7 +405,12 @@ export class ResearchPanel implements Component, Focusable {
       spread(title, state, width, 16),
       ...tabs.lines,
       ...(label
-        ? text(theme.fg("accent", TABS[this.tab] + " › ") + label)
+        ? text(
+            theme.fg("accent", TABS[this.tab] + " › ") +
+              label +
+              theme.fg("muted", " · ") +
+              theme.fg("accent", this.pane.viewLabel),
+          )
         : []),
       ...(lastError && (this.tab === 0 || this.pane.role === "researcher")
         ? text(

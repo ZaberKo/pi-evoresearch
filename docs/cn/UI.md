@@ -116,6 +116,8 @@ Dashboard 的研究控制在运行时显示 Pause，暂停后显示 Resume；错
 
 输入时使用前台 Pi 的编辑按键；只读页和浏览状态由面板导航。面板显式使用 Pi 传入的按键表，让原生组件的提示与实际按键一致，关闭后恢复原按键表，不修改用户配置。`app.tools.expand` 默认 `Ctrl+O`，统一展开或折叠工具输出、压缩摘要、分支摘要和 skill 内容，底栏显示 expand／collapse；`app.thinking.toggle` 默认 `Ctrl+T`，切换思考块。对话正文目前通过键盘展开，鼠标只处理滚动。后台插件的快捷键、临时 UI 叠层、widget、header/footer/editor 不跨进程转发。角色本身始终以无交互 UI 模式运行，不因用户打开会话而切换执行方式。
 
+TUI 对话默认显示 Context。标题显示当前视图，底栏用 `c toggle full history` 提示在浏览状态下切换 Context 和 Full History。
+
 角色页使用固定两行状态栏：第一行显示角色、INPUT/BROWSE/READ ONLY 和跟随状态；第二行依次显示模型、`think:<等级>`、上下文占用、当前回复的 TPS，运行状态放在最后。宽窗口带上下文用量条，70% 起用 warning、90% 起用 error 色；窄窗口优先保留模型、thinking 和上下文，省略用量条、TPS 和排队消息数。使用 Pi 当前主题的前景和底色，不要求 Nerd Font。
 
 TUI 的现有快照轮询检测到连接失败时，保留已加载内容，显示 disconnected、清空 TPS、压缩状态及未发送文本，并禁用 Researcher 输入。临时断线恢复后可重新输入；后台退出或实例改变导致断线时，应返回 Pi 重新 `attach`，不会自动切换到另一种查看服务。

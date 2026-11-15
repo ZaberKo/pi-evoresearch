@@ -164,11 +164,24 @@ export function populationView(options: {
           "accent",
           `${worker ? workerLabel(worker.worker_id) : "Baseline"} · Details`,
         );
+  const body = content.slice(offset, offset + contentHeight);
+  const listItems =
+    page === "list"
+      ? listOwners
+          .slice(listScroll, listScroll + body.length)
+          .map((index, y) => ({ index, y: y + 2 }))
+      : [];
+  const first = listItems.at(0);
+  const last = listItems.at(-1);
+  // Baseline has index -1. All wrapped lines of an entry share its index.
   const range = paint(
     "dim",
-    `${page === "list" ? "List" : "Details"} ${contentHeight && content.length ? offset + 1 : 0}–${Math.min(content.length, offset + contentHeight)}/${content.length}`,
+    page === "list"
+      ? first && last
+        ? `Items ${first.index + 2}–${last.index + 2}/${blocks.length}`
+        : ""
+      : `Details ${body.length ? offset + 1 : 0}–${offset + body.length}/${content.length}`,
   );
-  const body = content.slice(offset, offset + contentHeight);
   const lines =
     height <= 0
       ? []
@@ -180,11 +193,5 @@ export function populationView(options: {
           ...body,
           ...Array(Math.max(0, contentHeight - body.length)).fill(""),
         ];
-  const listItems =
-    page === "list"
-      ? listOwners
-          .slice(listScroll, listScroll + contentHeight)
-          .map((index, y) => ({ index, y: y + 2 }))
-      : [];
   return { lines, scroll, listScroll, contentHeight, listItems };
 }

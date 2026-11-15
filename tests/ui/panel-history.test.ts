@@ -82,18 +82,18 @@ describe("Research panel history", () => {
   });
 
   it("keeps the scrolled conversation visible while a closing live session switches to saved history", async () => {
-    const entries = [
-      {
-        message: fauxAssistantMessage([
-          {
-            type: "text",
-            text: Array.from({ length: 100 }, (_, i) => `History ${i}`).join(
-              "\n\n",
-            ),
-          },
-        ]),
-      },
-    ];
+    const manager = pi.SessionManager.inMemory();
+    manager.appendMessage(
+      fauxAssistantMessage([
+        {
+          type: "text",
+          text: Array.from({ length: 100 }, (_, i) => `History ${i}`).join(
+            "\n\n",
+          ),
+        },
+      ]),
+    );
+    const entries = manager.getBranch();
     const { panel } = panelFixture({ activateInput: false });
     vi.mocked(client.get).mockResolvedValue({
       live: true,

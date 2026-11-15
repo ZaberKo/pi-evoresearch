@@ -75,7 +75,7 @@ describe("Research panel mouse", () => {
     const researcher = lines.findIndex((line) => line.includes("› Researcher"));
     click(4, researcher);
     expect(panel.render(120).join("\n")).toContain(
-      "Researcher · browse history",
+      "Researcher · browse · Context",
     );
     expect(panel.editor.focused).toBe(false);
     panel.handleInput("\x0e");

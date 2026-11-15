@@ -44,7 +44,7 @@ export class ConversationPane {
   liveError = "";
   private data: Snapshot | null = null;
   private reviewTarget: string | null = null;
-  private contextView = false;
+  private contextView = true;
   private expanded = false;
   private hideThinking = false;
   private logs: Component[] = [];
@@ -95,6 +95,10 @@ export class ConversationPane {
 
   get busy(): boolean {
     return this.loadingEarlier;
+  }
+
+  get viewLabel(): string {
+    return this.contextView ? "Context" : "Full History";
   }
 
   /** A replacement owns its requests, even when it returns to the same target. */
@@ -485,9 +489,9 @@ export class ConversationPane {
   hints(keys: { tools: string; thinking: string }): Hint[] {
     return [
       ...(this.role === "reviewer" ? [["↑↓", "review"] as const] : []),
+      ["c", "toggle full history"],
       ["PgUp/PgDn", "scroll"],
       ["Ctrl+End", "latest"],
-      ["c", this.contextView ? "history" : "context"],
       ...(this.nextBefore ? [["p", "older"] as const] : []),
       [keys.tools, this.expanded ? "collapse" : "expand"],
       [keys.thinking, "thinking"],
