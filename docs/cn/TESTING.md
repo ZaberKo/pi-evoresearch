@@ -34,7 +34,7 @@ pnpm exec vitest run --project runtime tests/supervisor
 | 目录                                                                  | 主要职责                                                                                |
 | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | [task](../../tests/task/) / [config](../../tests/config/)             | Markdown/spec 配对、Schema、指标方向、配置覆盖及默认值                                  |
-| [git](../../tests/git/) / [evaluation](../../tests/evaluation/)       | Git 路径与历史、工作区规则、LFS、baseline、run 文件及最终结果完整性                                 |
+| [git](../../tests/git/) / [evaluation](../../tests/evaluation/)       | Git 路径与历史、工作区规则、LFS、baseline、run 文件及最终结果完整性                     |
 | [domain](../../tests/domain/) / [store](../../tests/store/)           | 前沿、事务、递归增量、筛选游标和历史记录边界                                            |
 | [llm](../../tests/llm/)                                               | 请求并发、排队、超时与关闭                                                              |
 | [pi](../../tests/pi/)                                                 | 角色会话、继承、刷新、压缩、输入串行、用量和 SDK 扩展接口                               |
@@ -100,6 +100,8 @@ Supervisor 的 `*-service.test.ts` 直接验证 ResearchService：Worker 派发�
 [context-inheritance](../../tests/pi/context-inheritance.test.ts) 验证新 Worker 以原生 compaction 开始，首次任务使记录落盘，不复制父消息、祖先 compaction 或父会话引用；连续二十代各自只保留摘要和自身对话。父文件在初始化后移除也不影响子文件读取。来源分支固定、context edit、损坏与未闭合工具检查仍分别由 context-refresh / context-integrity 覆盖；session-virtual-models 确认摘要路由看到父材料，而子工作会话不包含父原文。
 
 [session-log](../../tests/server/session-log.test.ts)、[conversation-lifecycle](../../tests/ui/conversation-lifecycle.test.ts) 和浏览器 [worker-history](../../tests/browser/worker-history.spec.ts) 贯通保存记录、TUI 和 Dashboard：Full History 显示子 Worker 自身的初始摘要与旧消息；后续 compact 后 Context 只显示最新摘要和保留消息；回放较早时点不包含后来摘要，两种模式均不访问父文件。
+
+[session-initial-input](../../tests/pi/session-initial-input.test.ts) 对首次启动、旧研究加载和 refresh 分别检查真实模型收到的消息：摘要只含历史，文件路径和 handoff 在独立输入中，start 输入只在启动时发送，加载说明只出现在加载消息中。session-compaction 验证普通压缩将程序信息另存为 user 消息、不混入摘要，且不额外触发模型请求；准备继续消息时取消仍保留旧上下文。
 
 [summary](../../tests/pi/summary.test.ts) 核对真实 Pi 摘要请求：原生摘要 system、对话与旧摘要边界、原生输出格式、末尾的用途说明，以及 thinking 省略和工具输出截短。配合 [session-usage](../../tests/pi/session-usage.test.ts)、[model-control](../../tests/pi/model-control.test.ts) 和 [native-compaction](../../tests/pi/native-compaction.test.ts)，验证各角色实际入口、API 重试耗尽后的原地恢复、取消、无效输出不替换上下文，以及成功和失败尝试的用量不遗漏、不重复。
 

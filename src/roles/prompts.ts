@@ -47,12 +47,7 @@ export function roleTaskContext(
   reviewedCommit?: string,
   reviewerResumed = false,
 ): string {
-  if (role === "researcher") {
-    const input = research.startup_input?.trim()
-      ? `The user provided the following message when starting this research:\n\n<user_message>\n${xmlText(research.startup_input)}\n</user_message>\n\n`
-      : "";
-    return `Read the research instructions, research specification and baseline results at the paths below, then begin directing the research.\n\n${input}${researchFileReferences(research)}`;
-  }
+  if (role === "researcher") return researcherStartMessage(research);
   if (!worker) throw new Error("Worker identity is required");
   const identity = `Worker ID: ${worker.worker_id}
 Worktree: ${worker.worktree_path} (branch ${worker.branch})
@@ -95,23 +90,64 @@ Repository root: ${researchTask(research).repo}
 Research directory: ${research.directory}`;
 }
 
-/** Shared deterministic part of compact/refresh; the inbox is delivered independently. */
-export function researcherMemory(snapshot: Snapshot): string {
+function researcherStartMessage(
+  research: Research,
+  opening = "Read the research instructions, research specification and baseline results at the paths below, then begin directing the research.",
+): string {
+  const input = research.startup_input?.trim()
+    ? `The user provided the following message when starting this research:\n\n<user_message>\n${xmlText(research.startup_input)}\n</user_message>`
+    : "";
+  return [opening, input, researchFileReferences(research)]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** Current runtime information is separate from the historical summary. */
+function researcherStatusContext(
+  snapshot: Pick<Snapshot, "research" | "workers">,
+): string {
   const handoff = join(snapshot.research.directory, "researcher_handoff.md");
+  const workers = snapshot.workers
+    .filter((worker) => !TERMINAL_WORKERS.has(worker.status))
+    .map(({ worker_id, description, status }) => ({
+      worker_id,
+      description,
+      status,
+    }));
   return [
-    researchFileReferences(snapshot.research),
     ...(existsSync(handoff)
       ? [`Research handoff: ${handoff}\nRead this file for the latest handoff.`]
       : []),
-    "In-progress Workers at context preparation (use get_worker for updates):\n" +
-      JSON.stringify(
-        snapshot.workers
-          .filter((worker) => !TERMINAL_WORKERS.has(worker.status))
-          .map(({ worker_id, description, status }) => ({
-            worker_id,
-            description,
-            status,
-          })),
-      ),
+    ...(workers.length
+      ? [
+          "In-progress Workers at context preparation (use get_worker for updates):\n" +
+            JSON.stringify(workers),
+        ]
+      : []),
   ].join("\n\n");
+}
+
+export function researcherInitialMessage(
+  snapshot: Pick<Snapshot, "research" | "workers">,
+  opening?: string,
+): string {
+  return [
+    researcherStartMessage(snapshot.research, opening),
+    researcherStatusContext(snapshot),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** Used after refresh or compact; never repeat the start-only user input. */
+export function researcherContinuationMessage(
+  snapshot: Pick<Snapshot, "research" | "workers">,
+): string {
+  return [
+    "Continue the research from the summary and current records.",
+    researchFileReferences(snapshot.research),
+    researcherStatusContext(snapshot),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }

@@ -431,7 +431,7 @@ it.each([
         await released;
         return "Earlier research findings";
       },
-      factsPrompt: "worker=abc metric=0.123456789",
+      continuationPrompt: () => "worker=abc metric=0.123456789",
     });
     try {
       if (mode === "manual with background helper")

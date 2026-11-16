@@ -27,7 +27,8 @@ import {
   observeSessionResponse,
 } from "../pi/session-display.js";
 import {
-  researcherMemory,
+  researcherInitialMessage,
+  researcherContinuationMessage,
   roleInstructions,
   roleTaskContext,
 } from "../roles/prompts.js";
@@ -449,28 +450,33 @@ async function runRoleWithStore(
                   )?.session ?? null
               );
             })();
-    const prompt = roleTaskContext(
-      role,
-      research,
-      worker,
-      role === "reviewer"
-        ? store
-            .reviews(research.research_id, worker!.worker_id)
-            .find((r) => r.review_id === options.reviewRequestId)
-            ?.reviewed_commit
-        : undefined,
-      role === "reviewer" && sessionRef !== null,
-    );
     const initialContext =
       role === "researcher"
         ? store.metadata<ResearcherContext>(
             researcherContextKey(research.research_id),
           )
         : undefined;
-    // A refresh reuses the session ID; application is tracked per request.
     const pendingContext = initialContext?.applied_session_id
       ? undefined
       : initialContext;
+    const prompt =
+      role === "researcher"
+        ? researcherInitialMessage(
+            store.snapshot(research.research_id),
+            pendingContext?.notice,
+          )
+        : roleTaskContext(
+            role,
+            research,
+            worker,
+            role === "reviewer"
+              ? store
+                  .reviews(research.research_id, worker!.worker_id)
+                  .find((r) => r.review_id === options.reviewRequestId)
+                  ?.reviewed_commit
+              : undefined,
+            role === "reviewer" && sessionRef !== null,
+          );
     handle = await createResearchSession({
       role,
       modelControl,
@@ -484,7 +490,6 @@ async function runRoleWithStore(
       systemInstructions: roleInstructions(role),
       sessionRef,
       refreshSource: pendingContext?.source,
-      reloadNotice: pendingContext?.notice,
       allowInterruptedSource: role === "researcher",
       parentRef:
         role === "worker" && worker!.parent_worker_id
@@ -511,9 +516,12 @@ async function runRoleWithStore(
       // load the framework extension, but parent tools must not depend on it.
       customTools: [...queries, ...tools],
       providerGate: scheduler.providerGate,
-      factsPrompt:
+      continuationPrompt:
         role === "researcher"
-          ? () => researcherMemory(store.snapshot(research.research_id))
+          ? () =>
+              researcherContinuationMessage(
+                store.snapshot(research.research_id),
+              )
           : undefined,
       modelRuntime: runtime,
       activity,
@@ -711,7 +719,7 @@ async function runRoleWithStore(
         await promptWork;
         await Promise.all(maintenance);
         await researcherInbox!.drain();
-        await handle.refreshWhenIdle();
+        const continuation = await handle.refreshWhenIdle();
         options.onContextReset?.();
         await saveSession();
         await rpc(
@@ -720,8 +728,6 @@ async function runRoleWithStore(
           refreshRequestId + ":complete",
         );
         refreshRequestId = undefined;
-        const continuation =
-          "Continue the research from the refreshed summary and current records.";
         startPrompt(continuation);
       }
       if (role === "researcher") {

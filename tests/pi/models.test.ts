@@ -146,7 +146,7 @@ async function fixture() {
       config: chosen,
       initialPrompt: "Current research task",
       modelDefaults: defaults,
-      factsPrompt: "worker=abc loss=0.123456789",
+      continuationPrompt: () => "worker=abc loss=0.123456789",
       customTools: tools
         ? [
             {

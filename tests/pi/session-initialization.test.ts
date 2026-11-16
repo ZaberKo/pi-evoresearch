@@ -213,7 +213,7 @@ it("keeps input submitted during an in-place refresh out of the summary and deli
   }
 });
 
-it("does not replace context when refresh is cancelled while appending current research facts", async () => {
+it("does not replace context when refresh is cancelled while preparing its continuation message", async () => {
   const { options, source } = await attempt("researcher", false);
   let factsStarted!: () => void;
   let releaseFacts!: () => void;
@@ -228,7 +228,7 @@ it("does not replace context when refresh is cancelled while appending current r
     sessionRef: source,
     refreshSource: undefined,
     summarize: async () => "Summary prepared",
-    factsPrompt: async () => {
+    continuationPrompt: async () => {
       factsStarted();
       await release;
       return "Current facts";
@@ -688,7 +688,8 @@ it.each([
       ...options,
       sessionRef: source,
       refreshSource: undefined,
-      factsPrompt: "Current evidence remains exact: loss=0.123456789",
+      continuationPrompt: () =>
+        "Current evidence remains exact: loss=0.123456789",
     });
     try {
       const compact = handle.compactWhenIdle();
@@ -699,8 +700,12 @@ it.each([
         .getEntries()
         .filter((entry) => entry.type === "compaction");
       expect(compactions).toHaveLength(test.succeeds ? 1 : 0);
-      if (test.succeeds)
-        expect(compactions[0]!.summary).toContain("loss=0.123456789");
+      if (test.succeeds) {
+        expect(compactions[0]!.summary).not.toContain("loss=0.123456789");
+        expect(
+          JSON.stringify(handle.manager.buildSessionContext().messages),
+        ).toContain("loss=0.123456789");
+      }
       expect(
         sessionUsage(handle.manager.getSessionId(), handle.manager.getEntries())
           .usage,

@@ -112,7 +112,7 @@ it("summarizes all retained history including an earlier summary, and copies no 
   const before = readFileSync(original.getSessionFile()!, "utf8");
   const fresh = SessionManager.create(root, join(root, "refreshed"));
   const requests: SummaryRequest[] = [];
-  await initializeRefreshedContext({
+  const continuation = await initializeRefreshedContext({
     manager: fresh,
     source: fixed,
     cwd: root,
@@ -120,7 +120,7 @@ it("summarizes all retained history including an earlier summary, and copies no 
       requests.push(request);
       return "Research conclusions";
     },
-    facts: () =>
+    prepareContinuation: () =>
       "Research handoff: /fixed/researcher_handoff.md — read latest handoff.\nIn-progress Workers: []",
   });
   expect(requests).toHaveLength(1);
@@ -137,7 +137,10 @@ it("summarizes all retained history including an earlier summary, and copies no 
   const messages = fresh.buildSessionContext().messages;
   expect(messages).toHaveLength(1);
   expect(JSON.stringify(messages)).toContain("Research conclusions");
-  expect(JSON.stringify(messages)).toContain("/fixed/researcher_handoff.md");
+  expect(continuation).toContain("/fixed/researcher_handoff.md");
+  expect(JSON.stringify(messages)).not.toContain(
+    "/fixed/researcher_handoff.md",
+  );
   expect(JSON.stringify(messages)).not.toContain(
     "Recent decision retained verbatim",
   );
@@ -172,14 +175,13 @@ it("summarizes an explicitly reloaded interrupted conversation without replaying
   const fresh = SessionManager.create(root, join(root, "new"));
   const originalBytes = readFileSync(original.getSessionFile()!, "utf8");
   let input = "";
-  await initializeRefreshedContext({
+  const continuation = await initializeRefreshedContext({
     manager: fresh,
     source,
     cwd: root,
     allowInterruptedSource: true,
-    notice:
-      "Previous Pi exited without a shutdown record. Worker A is interrupted.",
-    facts: "Current SQLite workers: []",
+    prepareContinuation: () =>
+      "Worker A is interrupted. Current SQLite workers: []",
     summarize: async (request) => {
       input = JSON.stringify(request.messages);
       return "Previous research decisions";
@@ -188,7 +190,8 @@ it("summarizes an explicitly reloaded interrupted conversation without replaying
   expect(input).toContain("launch_worker");
   const messages = fresh.buildSessionContext().messages;
   expect(messages).toHaveLength(1);
-  expect(JSON.stringify(messages)).toContain("Worker A is interrupted");
+  expect(continuation).toContain("Worker A is interrupted");
+  expect(JSON.stringify(messages)).not.toContain("Worker A is interrupted");
   expect(JSON.stringify(messages)).toContain("Previous research decisions");
   expect(fresh.getEntries().some((e) => e.type === "message")).toBe(false);
   expect(readFileSync(original.getSessionFile()!, "utf8")).toBe(originalBytes);

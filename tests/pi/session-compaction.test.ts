@@ -1,6 +1,6 @@
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { researchSpecFixture } from "../../src/dev/fixture-spec.js";
-import { researcherMemory } from "../../src/roles/prompts.js";
+import { researcherContinuationMessage } from "../../src/roles/prompts.js";
 import { expect, it } from "vitest";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ import {
 
 const directory = useContextDirectories();
 
-it("Researcher compact always uses protected custom memory; Reviewer later compact uses Pi default", async () => {
+it("Researcher compact keeps framework context separate from its summary; Reviewer uses Pi default", async () => {
   for (const role of ["researcher", "reviewer"] as const) {
     const root = directory(),
       agentDir = join(root, "agent");
@@ -50,8 +50,8 @@ it("Researcher compact always uses protected custom memory; Reviewer later compa
       initialPrompt: "",
       sessionRef: reference(original),
       modelRuntime: runtime,
-      factsPrompt:
-        researcherMemory({
+      continuationPrompt: () =>
+        researcherContinuationMessage({
           task: {
             raw: "# Frozen instructions",
             spec: researchSpecFixture(),
@@ -84,9 +84,14 @@ it("Researcher compact always uses protected custom memory; Reviewer later compa
       if (latest.type !== "compaction") throw new Error("missing compact");
       if (role === "researcher") {
         expect(customCalls).toBe(1);
-        expect(latest.summary).toContain("loss=0.123456789");
+        expect(latest.summary).toBe("Custom research memory");
+        const current = handle.manager
+          .getEntries()
+          .findLast((e) => e.type === "message" && e.message.role === "user");
+        expect(JSON.stringify(current)).toContain("loss=0.123456789");
+        expect(JSON.stringify(current)).toContain("Research instructions:");
         expect(latest.summary).not.toContain("# Frozen instructions");
-        expect(latest.summary).toContain("Research instructions:");
+        expect(latest.summary).not.toContain("Research instructions:");
         expect(latest.summary).not.toContain(researchSpecFixture().raw);
         expect(fake.state.callCount).toBe(0);
       } else {
@@ -223,7 +228,7 @@ it("lets native automatic compact handle oversized recorded context", async () =
     initialPrompt,
     sessionRef: reference(recorded),
     modelRuntime: runtime,
-    factsPrompt: "Frozen task and current experiment facts",
+    continuationPrompt: () => "Frozen task and current experiment facts",
     summarize: async (request) => {
       summaries.push(JSON.stringify(request.messages));
       return "Earlier conclusions and evidence references";
@@ -322,7 +327,7 @@ it("replaces the previous summary while retaining the native dialogue boundary",
   }
 });
 
-it("preserves exact facts without an extra post-compaction input limit", async () => {
+it("keeps a large context message outside the summary without an extra input limit", async () => {
   const root = directory(),
     agentDir = join(root, "agent");
   mkdirSync(agentDir);
@@ -343,7 +348,7 @@ it("preserves exact facts without an extra post-compaction input limit", async (
     initialPrompt: "",
     sessionRef: reference(original),
     modelRuntime: runtime,
-    factsPrompt: "Exact evidence ".repeat(10000),
+    continuationPrompt: () => "Exact evidence ".repeat(10000),
     summarize: async () => "Short discussion summary",
   });
   try {
@@ -354,7 +359,10 @@ it("preserves exact facts without an extra post-compaction input limit", async (
       .findLast((entry) => entry.type === "compaction");
     expect(summary?.type).toBe("compaction");
     if (summary?.type !== "compaction") throw new Error("Missing compaction");
-    expect(summary.summary).toContain("Exact evidence ".repeat(10000));
+    expect(summary.summary).toBe("Short discussion summary");
+    expect(
+      JSON.stringify(handle.manager.buildSessionContext().messages),
+    ).toContain("Exact evidence ".repeat(10000));
     expect(
       JSON.stringify(handle.manager.buildSessionContext().messages),
     ).toContain("Recent decision retained verbatim");

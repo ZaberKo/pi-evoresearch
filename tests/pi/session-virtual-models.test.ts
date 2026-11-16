@@ -252,7 +252,7 @@ it("does not constrain retained Researcher facts and dialogue to the direct-summ
     ...options,
     role: "researcher",
     sessionRef: source,
-    factsPrompt: facts,
+    continuationPrompt: () => facts,
   });
   try {
     await handle.compactWhenIdle();
@@ -262,7 +262,10 @@ it("does not constrain retained Researcher facts and dialogue to the direct-summ
     expect(compact).toMatchObject({ type: "compaction" });
     expect(
       compact?.type === "compaction" && compact.summary.includes(facts),
-    ).toBe(true);
+    ).toBe(false);
+    expect(
+      JSON.stringify(handle.manager.buildSessionContext().messages),
+    ).toContain(facts);
     expect(route.mock.calls.map(([request]) => request.reason)).toEqual([
       "direct",
     ]);

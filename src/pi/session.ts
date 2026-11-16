@@ -26,7 +26,7 @@ import {
 import { researchInputGuard } from "./ui.js";
 import { SessionInput } from "./session-input.js";
 import { cancelledInputGuard } from "./input-cancellation.js";
-import { reviewerInitialMessage, xmlText } from "../roles/prompts.js";
+import { reviewerInitialMessage } from "../roles/prompts.js";
 import { join, resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { errorMessage } from "../util.js";
@@ -59,7 +59,6 @@ import {
   initializeRefreshedContext,
   researcherCompaction,
   type ReviewerBackground,
-  type FactsSource,
   type Summarize,
 } from "./context.js";
 
@@ -80,7 +79,6 @@ export interface ResearchSessionOptions {
   /** Pending summary reset. With sessionRef, append it to the same history. */
   refreshSource?: SessionRef | null;
   allowInterruptedSource?: boolean;
-  reloadNotice?: string;
   researcherSessionSnapshot?: SessionRef | null;
   /** Volatile background from the owning Supervisor; never extracted from JSONL. */
   reviewerContext?: ReviewerBackground;
@@ -92,7 +90,8 @@ export interface ResearchSessionOptions {
   ) => void | Promise<void>;
   customTools?: ToolDefinition[];
   providerGate?: (provider: Provider) => Provider;
-  factsPrompt?: FactsSource;
+  /** Framework context for the next input after refresh or ordinary compact. */
+  continuationPrompt?: () => string | Promise<string>;
   summarize?: Summarize;
   modelRuntime?: ModelRuntime;
   agentDir?: string;
@@ -126,7 +125,8 @@ export interface ResearchSession extends CreateAgentSessionResult {
   compactWhenIdle: AgentSession["compact"];
   /** Framework events preserve detailed hook failures without changing Pi's native stream. */
   subscribe: AgentSession["subscribe"];
-  refreshWhenIdle(): Promise<void>;
+  /** Reset history context and return the next input for the runner to submit. */
+  refreshWhenIdle(): Promise<string>;
   sendNotificationBatch(
     messages: Parameters<AgentSession["sendCustomMessage"]>[0][],
   ): Promise<void>;
@@ -221,7 +221,15 @@ export async function createResearchSession(
         factories.push(
           researcherCompaction({
             prepareSummary,
-            facts: options.factsPrompt,
+            prepareContinuation: options.continuationPrompt,
+            appendContext: (content) => {
+              manager.appendMessage({
+                role: "user",
+                content,
+                timestamp: Date.now(),
+              });
+              initialized!.session.refreshContext();
+            },
             onError: compactionErrors.record,
           }),
         );
@@ -330,7 +338,6 @@ export async function createResearchSession(
             (await prepareSummary(request.signal, request.messages)).summarize(
               request,
             ),
-          facts: options.factsPrompt,
         });
       } else if (options.role === "researcher" && options.refreshSource) {
         const summary = await prepareSummary();
@@ -339,13 +346,9 @@ export async function createResearchSession(
           source: options.refreshSource!,
           cwd: options.cwd,
           summarize: summary.summarize,
-          facts: options.factsPrompt,
           allowInterruptedSource: options.allowInterruptedSource,
-          notice: options.reloadNotice,
         });
       }
-      if (!options.sessionRef && !options.refreshSource && options.reloadNotice)
-        initialPrompt += `\n\n<reload_notice>\n${xmlText(options.reloadNotice)}\n</reload_notice>`;
       // Let native Pi handle context pressure when the session starts a turn.
       result.session.refreshContext();
       await result.session.bindExtensions({});
@@ -421,15 +424,19 @@ export async function createResearchSession(
               );
             const source = reference(manager);
             const summary = await prepareSummary(signal);
-            await initializeRefreshedContext({
+            const continuation = await initializeRefreshedContext({
               manager,
               source,
               cwd: options.cwd,
               summarize: summary.summarize,
-              facts: options.factsPrompt,
+              prepareContinuation: options.continuationPrompt,
               signal,
             });
             result.session.refreshContext();
+            return (
+              continuation ||
+              "Continue the research from the summary and current records."
+            );
           }),
         dispose() {
           return inScope(() => {

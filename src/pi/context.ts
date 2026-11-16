@@ -39,10 +39,6 @@ export interface ReviewerBackground {
   summary: string;
   recentConversation: string;
 }
-export type FactsSource = string | (() => string | Promise<string>);
-export async function factsText(source?: FactsSource): Promise<string> {
-  return typeof source === "function" ? await source() : (source ?? "");
-}
 export function assertClosedBranch(
   manager: SessionManager,
   leaf: string,
@@ -98,18 +94,6 @@ function renderRecentConversation(entries: SessionEntry[]): string {
     .filter(Boolean)
     .join("\n\n");
 }
-export async function protectedSummary(
-  request: SummaryRequest,
-  summarize: Summarize,
-  facts?: FactsSource,
-): Promise<string> {
-  const text = await summarize(request);
-  if (!text.trim()) throw new Error("Summary generation returned empty text.");
-  const exact = await factsText(facts);
-  return exact
-    ? `${text}\n\n## Research context when this summary was written\n\n${exact}`
-    : text;
-}
 /** A fresh Reviewer receives quoted reference material, not the Researcher's messages. */
 export async function prepareReviewerBackground(options: {
   source: SessionRef;
@@ -136,14 +120,11 @@ export async function prepareReviewerBackground(options: {
   // Role handoff summarizes the whole snapshot; the recent excerpt supplements it.
   const messages = entries.flatMap(sessionEntryToContextMessages);
   const summary = serializeConversation(convertToLlm(messages)).trim()
-    ? await protectedSummary(
-        {
-          role: "reviewer",
-          messages,
-          instructions: reviewerSummaryInstructions,
-        },
-        options.summarize,
-      )
+    ? await options.summarize({
+        role: "reviewer",
+        messages,
+        instructions: reviewerSummaryInstructions,
+      })
     : "No Researcher discussion is available to summarize.";
   return {
     summary,
@@ -157,7 +138,6 @@ export async function initializeWorkerContext(options: {
   source: SessionRef;
   cwd: string;
   summarize: Summarize;
-  facts?: FactsSource;
 }): Promise<void> {
   const { manager, source: ref } = options;
   if (!ref.leaf_id)
@@ -165,16 +145,12 @@ export async function initializeWorkerContext(options: {
   const { manager: parent } = readRecordedSession(ref, options.cwd);
   assertClosedBranch(parent, ref.leaf_id);
   const entries = modelContextEntries(parent.getEntries(), ref.leaf_id);
-  const summary = await protectedSummary(
-    {
-      role: "worker",
-      messages: entries.flatMap(sessionEntryToContextMessages),
-      instructions:
-        "This summary provides implementation and experiment background for a child Worker that will receive a separate assignment. Treat the parent Worker's goals, progress and next steps as historical context. Preserve measured results, relevant commits, code and run output paths, debug findings and uncertainty; distinguish measured facts from follow-up ideas. Omit population listings, unrelated Workers and research inbox messages.",
-    },
-    options.summarize,
-    await factsText(options.facts),
-  );
+  const summary = await options.summarize({
+    role: "worker",
+    messages: entries.flatMap(sessionEntryToContextMessages),
+    instructions:
+      "This summary provides implementation and experiment background for a child Worker that will receive a separate assignment. Treat the parent Worker's goals, progress and next steps as historical context. Preserve measured results, relevant commits, code and run output paths, debug findings and uncertainty; distinguish measured facts from follow-up ideas. Omit population listings, unrelated Workers and research inbox messages.",
+  });
   manager.appendCompaction(
     summary,
     null,
@@ -183,25 +159,20 @@ export async function initializeWorkerContext(options: {
     true,
   );
 }
-/** Both refresh and native compact use the same narrative instructions and appended facts. */
+/** Summarize historical discussion; runtime context belongs in separate messages. */
 export function researcherSummary(
   request: Omit<SummaryRequest, "role" | "instructions"> & {
     instructions?: string;
   },
   summarize: Summarize,
-  facts?: FactsSource,
 ): Promise<string> {
-  return protectedSummary(
-    {
-      ...request,
-      role: "researcher",
-      instructions:
-        researchSummaryInstructions +
-        (request.instructions ? "\n" + request.instructions : ""),
-    },
-    summarize,
-    facts,
-  );
+  return summarize({
+    ...request,
+    role: "researcher",
+    instructions:
+      researchSummaryInstructions +
+      (request.instructions ? "\n" + request.instructions : ""),
+  });
 }
 
 /** Replace model context with a summary while retaining the session's full history. */
@@ -210,11 +181,10 @@ export async function initializeRefreshedContext(options: {
   source: SessionRef;
   cwd: string;
   summarize: Summarize;
-  facts?: FactsSource;
   allowInterruptedSource?: boolean;
-  notice?: string;
+  prepareContinuation?: () => string | Promise<string>;
   signal?: AbortSignal;
-}): Promise<void> {
+}): Promise<string> {
   if (!options.source.leaf_id)
     throw new Error("Refresh source session has no conversation.");
   const { manager: source } = readRecordedSession(options.source, options.cwd);
@@ -232,11 +202,10 @@ export async function initializeRefreshedContext(options: {
       signal: options.signal,
     },
     options.summarize,
-    async () =>
-      [await factsText(options.facts), options.notice]
-        .filter(Boolean)
-        .join("\n\n"),
   );
+  // Compose the next input before committing the reset, so a cancelled or
+  // failed preparation leaves the original context available.
+  const continuation = (await options.prepareContinuation?.()) ?? "";
   options.signal?.throwIfAborted();
   // Keep source provenance as metadata; Pi's retain-none compaction projects
   // only the summary into context, retaining earlier entries in Full History.
@@ -251,19 +220,23 @@ export async function initializeRefreshedContext(options: {
     { role: "researcher", purpose: "refresh" },
     true,
   );
+  return continuation;
 }
 
 /** Only Researcher overrides later compaction. Worker and Reviewer retain Pi's default. */
 export function researcherCompaction(options: {
   prepareSummary: (signal?: AbortSignal) => Promise<SessionSummary>;
-  facts?: FactsSource;
+  prepareContinuation?: () => string | Promise<string>;
+  appendContext: (content: string) => void;
   onError: (error: unknown, signal: AbortSignal) => void;
 }): ExtensionFactory {
   return (pi) => {
+    let continuation = "";
     pi.on(
       "session_before_compact",
       async (event: SessionBeforeCompactEvent) => {
         try {
+          continuation = "";
           const prepared = await options.prepareSummary(event.signal);
           const p = event.preparation;
           const summary = await researcherSummary(
@@ -274,8 +247,10 @@ export function researcherCompaction(options: {
               signal: event.signal,
             },
             prepared.summarize,
-            options.facts,
           );
+          const context = (await options.prepareContinuation?.()) ?? "";
+          event.signal.throwIfAborted();
+          continuation = context;
           return {
             compaction: {
               summary,
@@ -287,10 +262,20 @@ export function researcherCompaction(options: {
         } catch (error) {
           options.onError(error, event.signal);
           // Pi reports thrown hook errors and then falls back to its generic summary.
-          // Explicit cancellation prevents unprotected research memory from replacing facts.
+          // Explicit cancellation prevents a second, unprotected summary request.
           return { cancel: true };
         }
       },
     );
+    pi.on("session_compact", (event) => {
+      const details = event.compactionEntry.details as
+        { purpose?: string } | undefined;
+      if (continuation && details?.purpose === "research-memory")
+        options.appendContext(continuation);
+      continuation = "";
+    });
+    pi.on("session_compact_failed", () => {
+      continuation = "";
+    });
   };
 }

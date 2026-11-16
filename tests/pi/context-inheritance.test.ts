@@ -38,7 +38,6 @@ it("starts a new Worker with a compaction and its own task, without copying the 
       input = JSON.stringify(request.messages);
       return "Parent code findings";
     },
-    facts: "worker=abc metric=0.123456789",
   });
   expect(input).toContain("Recent important discussion");
   expect(input).not.toContain("SECRET FUTURE RESULT");
@@ -56,7 +55,7 @@ it("starts a new Worker with a compaction and its own task, without copying the 
   expect(existsSync(child.getSessionFile()!)).toBe(false);
   const prompt = JSON.stringify(child.buildSessionContext().messages);
   expect(prompt).toContain("Parent code findings");
-  expect(prompt).toContain("metric=0.123456789");
+  expect(compact).toMatchObject({ summary: "Parent code findings" });
   expect(child.buildSessionContext().messages).toHaveLength(1);
   child.appendMessage({
     role: "user",

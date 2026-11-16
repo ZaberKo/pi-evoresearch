@@ -293,8 +293,15 @@ it("repairs a dead owner without launching roles, and explicit reload preserves 
     researcherContextKey(f.s.research_id),
   )!;
   expect(context).toMatchObject({ kind: "reload", source });
-  expect(context.notice).toContain("unclean_exit");
-  expect(context.notice).toContain(f.w.worker_id);
+  expect(context.notice).toContain(
+    "Continue from the summary and current records.",
+  );
+  expect(context.notice).not.toContain(f.w.worker_id);
+  expect(
+    f.store.metadata<SupervisorRun>(
+      supervisorRunKey(f.s.research_id, "dead-owner"),
+    )?.exit?.reason,
+  ).toBe("unclean_exit");
   expect(runRole).not.toHaveBeenCalled();
 });
 
@@ -544,7 +551,13 @@ it("preserves normal shutdown information on subsequent reconciliation and reloa
   const context = f.store.metadata<ResearcherContext>(
     researcherContextKey(f.s.research_id),
   )!;
-  expect(context.notice).toContain("normal_exit");
+  expect(context.notice).toContain(
+    "The user has started this previously stopped research again.",
+  );
+  expect(
+    f.store.metadata<SupervisorRun>(supervisorRunKey(f.s.research_id, "normal"))
+      ?.exit?.reason,
+  ).toBe("normal_exit");
   expect(context.notice).not.toContain(
     "disappeared without completing shutdown",
   );

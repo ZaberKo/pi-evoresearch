@@ -2,7 +2,8 @@ import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
-  researcherMemory,
+  researcherContinuationMessage,
+  researcherInitialMessage,
   roleTaskContext,
   xmlText,
 } from "../../src/roles/prompts.js";
@@ -43,7 +44,7 @@ it.each(["worker", "reviewer"] as const)(
   },
 );
 
-it("Researcher memory contains only file references and in-progress Worker summaries", () => {
+it("Researcher messages share file references and current Worker summaries without copying task bodies", () => {
   const research = {
     directory: "/research",
     baseline: { directory: "/project/evo-baseline-abcdef0" },
@@ -88,9 +89,12 @@ it("Researcher memory contains only file references and in-progress Worker summa
       raw: "SECRET FULL MARKDOWN",
     }),
   );
-  const memory = researcherMemory(snapshot);
+  const memory = researcherContinuationMessage(snapshot);
+  const startup = researcherInitialMessage(snapshot);
   expect(memory).toContain('"worker_id":"active"');
   expect(memory).toContain('"worker_id":"queued"');
+  expect(startup).toContain('"worker_id":"active"');
+  expect(startup).toContain('"worker_id":"queued"');
   for (const text of [
     "SECRET FULL MARKDOWN",
     "FULL ASSIGNMENT",

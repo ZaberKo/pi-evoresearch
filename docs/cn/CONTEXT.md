@@ -20,21 +20,21 @@
 
 Researcher compact/refresh、显式加载旧研究、子 Worker 的继承摘要，以及 Reviewer 初始背景摘要，统一调用 Pi 公开的 `generateSummary()`。输入为当前有效上下文的原生消息；Pi 负责序列化历史、使用摘要专用 system、将材料放进 `<conversation>`，并附加原生摘要格式和已有摘要的更新要求。各用途的说明通过 `customInstructions` 追加到同一条 user 消息末尾的 `Additional focus`，不替换原生摘要 system。Worker 的说明将父任务定位为新 assignment 的历史背景；Reviewer 的说明将 Researcher 讨论定位为独立审查任务的参考。
 
-摘要请求独立于 Agent 的工作请求，不改变角色日常使用的 system prompt。Worker / Reviewer 后续普通压缩继续使用 Pi 原生 `compact()`，包括其跨轮次切分处理。两条路径共用独立的 [summary-request](../../src/pi/summary-request.ts) 模块：沿用 ModelRuntime 的凭据和调度，保留 API 错误恢复、取消和逐次用量记录，并对无效摘要追加反馈。只有完整摘要成功后才更新上下文；请求失败、取消或纠错耗尽都不保存不完整摘要。普通文本中的工具协议标记不属于结构化工具调用，原生摘要函数并不保证识别这类异常内容。
+摘要请求独立于 Agent 的工作请求，不改变角色日常使用的 system prompt。Worker / Reviewer 后续普通压缩继续使用 Pi 原生 `compact()`，包括其跨轮次切分处理。两条路径共用独立的 [summary-request](../../src/pi/summary-request.ts) 模块：沿用 ModelRuntime 的凭据和调度，保留 API 错误恢复、取消和逐次用量记录，并对无效摘要追加反馈。只有完整摘要及后续消息准备成功后才更新上下文；请求失败、取消或纠错耗尽都不保存不完整摘要。普通文本中的工具协议标记不属于结构化工具调用，原生摘要函数并不保证识别这类异常内容。
 
 ## 初始化一览
 
 下表描述框架主动放入的上下文；Agent 后续自行读文件产生的工具结果不在此表内。
 
-| 会话                                   | 继承的历史                                                                  | 当前任务信息                                                              | 自动附加数据库事实         |
-| -------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------- |
-| 首次 Researcher                        | 无                                                                          | 任务 Markdown/spec 与 baseline 结果目录、仓库根、Research 目录            | 无 Worker 表、无任务全文   |
-| 从 baseline 创建的 Worker              | 无父会话                                                                    | 工作区内 Markdown/spec 路径、assignment 全文、身份、父提交和工作/记录目录 | 无全研究状态               |
-| 从已完成 Worker 创建的子 Worker        | 独立会话仅存父 Worker 当前有效上下文的摘要，不复制父原文                            | 与 baseline Worker 相同                                                   | 无全研究状态               |
-| 新建 Reviewer                          | 独立会话；派发时 Researcher 的摘要 + 近期对话文字摘录，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息；通过工具按需读取 diff 和文件     | 不附研究状态总表或 inbox   |
-| 复用 Reviewer                          | 自身当前保留的审查上下文                                                    | assignment.md 路径、本轮提交、Worker/工作区及任务文件路径                 | 不附研究状态总表或 inbox   |
-| refresh／加载后的 Researcher | 全部旧保留上下文的摘要；不复制旧对话尾部 | 路径说明在共享 summary 中；加载时另附退出说明 | 当前尚未结束的 Worker 简表 |
-| API 恢复的角色 | 原进程、原会话的有效上下文 | 不新增 Continue 或初始化任务；Researcher 可接收本次恢复状态通知 | 未交付通知按既有队列保存 |
+| 会话                            | 继承的历史                                                                  | 当前任务信息                                                              | 自动附加数据库事实         |
+| ------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------- |
+| 首次 Researcher                 | 无                                                                          | 任务 Markdown/spec 与 baseline 结果目录、仓库根、Research 目录            | 无 Worker 表、无任务全文   |
+| 从 baseline 创建的 Worker       | 无父会话                                                                    | 工作区内 Markdown/spec 路径、assignment 全文、身份、父提交和工作/记录目录 | 无全研究状态               |
+| 从已完成 Worker 创建的子 Worker | 独立会话仅存父 Worker 当前有效上下文的摘要，不复制父原文                    | 与 baseline Worker 相同                                                   | 无全研究状态               |
+| 新建 Reviewer                   | 独立会话；派发时 Researcher 的摘要 + 近期对话文字摘录，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息；通过工具按需读取 diff 和文件     | 不附研究状态总表或 inbox   |
+| 复用 Reviewer                   | 自身当前保留的审查上下文                                                    | assignment.md 路径、本轮提交、Worker/工作区及任务文件路径                 | 不附研究状态总表或 inbox   |
+| refresh／加载后的 Researcher    | 全部旧保留上下文的摘要；不复制旧对话尾部                                    | 路径、handoff、在途 Worker 放在后续消息中；加载时另附简短说明             | 当前尚未结束的 Worker 简表 |
+| API 恢复的角色                  | 原进程、原会话的有效上下文                                                  | 不新增 Continue 或初始化任务；Researcher 可接收本次恢复状态通知           | 未交付通知按既有队列保存   |
 
 三个角色都将当前任务和开始工作的说明合并为一条首次 user 消息，通过 Pi 原生 `prompt()` 写入和执行，不预先追加独立的任务消息。子 Worker 的继承摘要仍由 Pi compaction 承载，然后追加这一条当前任务消息。框架不自动恢复因内部故障退出的 Worker。API 错误保留原角色和会话，恢复时继续 Pi 原生请求，不追加启动输入。Researcher refresh 在同一会话内追加不保留旧对话原文的摘要；显式加载已停止研究则以旧对话摘要初始化新会话并追加启动说明。Researcher 内部故障后的 resume 重新打开原会话，不用摘要替代旧对话。
 
@@ -68,43 +68,36 @@ The user provided the following message when starting this research:
 
 用户输入与路径属于同一条首轮 user 消息，不预设为探索方向或仅适用于首批 proposal。不输入或只输入空白时，说明和标签块整体省略。命令后的正文保留引号、反斜杠和换行；标签内的 `&`、`<`、`>` 进行 XML 转义。选择加载旧研究时使用本次输入，不传则不额外插入旧输入；原会话中的历史内容仍按原有摘要流程保留。API 恢复和内部故障 resume 不重复追加启动输入。
 
-## Researcher 的共享 summary
+## Researcher 的摘要与程序消息
 
-Researcher 的 compact 与 refresh 使用同一个 `researcherSummary()`。结果包含：
+Researcher 的普通 compact、refresh 和旧研究加载共用 `researcherSummary()`，只生成历史讨论摘要：保留假设、决策、实测观察、相关 Worker/run/commit、文件引用和未解决问题，精简重复日志及过时状态。通过 Pi 原生 compaction 保存，发送给模型时由 Pi 包在 `<summary>...</summary>` 中。程序不再往摘要正文拼接文件路径、数据库快照或启动说明。
 
-1. **模型生成的研究讨论摘要**：保留假设、决策、实测观察、证据引用和未解决问题；精简重复日志、大量工具 JSON 和过时状态。
-2. **程序附加的文件引用**：任务 Markdown、spec 的路径与用途，以及仓库根、baseline 结果目录和 Research 目录；存在交接文件时附其路径与读取说明，不加载这些文件全文。
-3. **程序根据当前 SQLite 状态生成的在途 Worker 数组**：
+程序消息由角色消息模板构造，与摘要分开：
 
-```json
-[
-  {
-    "worker_id": "worker-a",
-    "description": "探索重复计算的复用",
-    "status": "running"
-  },
-  {
-    "worker_id": "worker-b",
-    "description": "比较另一种批处理策略",
-    "status": "queued"
-  }
-]
-```
+- 首次启动和加载旧研究，共用初始消息结构：对应场景的开场说明、可选的本次 start 用户输入、任务/spec/baseline/仓库/研究目录路径。
+- refresh 后使用继续消息：从摘要继续研究的说明，以及相同的文件路径；不重新发送 start 的用户输入。
+- 存在 `researcher_handoff.md` 时，这些消息附上路径与读取说明，不展开正文。存在尚未结束的 Worker 时附上 ID、描述、状态简表，提示用 `get_worker` 查询更新；没有则省略。包括 queued/running/reviewing/evaluating/api_error/cancelling，排除 completed/abandoned/cancelled/failed/interrupted。不附完整 assignment、全部历史结果或 inbox。
+- 加载旧研究时，用下面这段固定文字替换默认启动说明，放在同一条 user 消息开头、用户本次追加内容之前，不包额外标签，也不重复默认启动说明：
 
-包括 queued/running/reviewing/evaluating/api_error/cancelling；排除 completed/abandoned/cancelled/failed/interrupted。这里不附完整 assignment、结果、全部历史 Worker 或 inbox。数组在摘要生成后读取当前快照构造，不要求摘要模型重写 Worker 状态。
+  ```text
+  The user has started this previously stopped research again. Continue from the summary and current records. Interrupted Workers and Reviewers have not been restarted.
+  ```
 
-摘要可以保留历史实验中有意义的结论和证据引用；“不附结果总表”并不等于删除研究已经获得的知识。
+  不单列实验进程、退出时间、详细错误或中断任务 JSON；这些记录仍保存在数据库中。
+
+首次启动没有摘要。加载旧研究在新的 JSONL 中保存旧有效上下文的摘要，再发送上述初始任务消息；refresh 在原 JSONL 中保存摘要，再发送继续消息。因此两种含摘要的路径都不保留旧对话尾部原文，但 refresh 的 Full History 仍保留原历史。
 
 ### compact：同一会话保留近期对话
 
 ```text
 角色 system prompt
-共享 summary：较早讨论摘要 + 文件引用 + 在途 Worker
+Pi compaction：仅较早讨论摘要
 Pi 保留边界之后的近期原始对话及工具结果
+程序上下文消息：文件路径、handoff 路径、在途 Worker（如有）
 后续新消息
 ```
 
-手动 `/compact`、自动阈值触发和溢出压缩都走 Researcher 的 `session_before_compact` 扩展。Pi 决定保留边界；程序总结待压缩消息及跨边界的 turn prefix，并把已有 summary 一起提供给模型。原始 JSONL 历史不删除。
+手动 `/compact`、自动阈值触发和溢出压缩都走 Researcher 的 `session_before_compact` 扩展。Pi 决定保留边界；程序总结待压缩消息及跨边界的 turn prefix，并把已有 summary 一起提供给模型。原始 JSONL 历史不删除。成功压缩后，程序通过独立的普通 user 消息记录文件路径和当前工作信息，再重建上下文；这条消息不会自行触发模型请求，失败或取消的压缩不会追加它。
 
 压缩后继续使用 Pi 决定的近期对话保留边界，不额外估算摘要与保留消息的总容量。正式请求的模型选择、上下文容量和溢出处理由 Pi 负责。
 
@@ -118,7 +111,8 @@ TUI 和 Dashboard 的 Researcher 输入框输入 `/compact` 共用压缩入口�
 
 ```text
 角色 system prompt
-共享 summary：全部旧保留上下文摘要 + 文件引用 + 在途 Worker
+Pi compaction：仅全部旧有效上下文的摘要
+程序继续消息：继续说明、文件路径、handoff 路径、在途 Worker（如有）
 后续正常消息
 ```
 
@@ -127,7 +121,7 @@ TUI 和 Dashboard 的 Researcher 输入框输入 `/compact` 共用压缩入口�
 1. Researcher 调用 `refresh_researcher({handoff})`，覆盖保存一份 `researcher_handoff.md`。当前完整工具批次结束后停止本轮生成。
 2. 原 runner 等待输入处理和工具结果落盘，在同一个 Agent、同一个 session JSONL 中总结全部旧保留上下文。已经 compact 的历史以旧摘要参与；尚未压缩的消息全部参与。
 3. 通过 Pi 公开的 `SessionManager.appendCompaction(summary, null, ...)` 追加摘要，`null` 指定不保留旧对话原文，再用 `AgentSession.refreshContext()` 重建模型上下文。这里不调用默认 compact 的保留近期对话策略，也不受普通 compact 的最小可压缩历史限制；不是将 `keepRecentTokens` 设为 0。
-4. 原 Researcher 从新摘要继续。Full History 保留完整记录，Context 不保留任何旧对话原文；handoff 只作为路径和读取说明附在 summary 中。刷新完成且新会话位置已保存后，才增加 `researcher_refresh_count`。
+4. 原 Researcher 从新摘要继续。Full History 保留完整记录，Context 不保留任何旧对话原文；handoff 只作为路径和读取说明放在继续消息中。刷新完成且新会话位置已保存后，才增加 `researcher_refresh_count`。
 
 refresh 完成后通过内部 IPC 的 `session_reset` 通知实时查看端重新读取快照，保留原运行身份，及时更新 Context 和 Full History。
 
