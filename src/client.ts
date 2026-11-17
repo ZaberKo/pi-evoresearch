@@ -481,6 +481,7 @@ export function sessionLog(
   asOf?: number,
   view: "history" | "context" = "history",
   before?: number,
+  options: { terminal?: boolean } = {},
 ) {
   return get<SessionLogPage>(
     connection,
@@ -489,6 +490,7 @@ export function sessionLog(
       (asOf === undefined ? "" : "&as_of=" + asOf) +
       "&view=" +
       view +
+      (options.terminal ? "&terminal=1" : "") +
       (before === undefined ? "" : "&before=" + before),
   );
 }

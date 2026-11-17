@@ -8,7 +8,10 @@ import {
   getKeybindings,
   setKeybindings,
   matchesKey,
+  replaceControlCharacters,
+  sliceByColumn,
   truncateToWidth,
+  visibleWidth,
   type Component,
   type Focusable,
   type TUI,
@@ -53,6 +56,7 @@ export class ResearchPanel implements Component, Focusable {
   private stopped = false;
   private loading = false;
   private connected = true;
+  private reviewFromWorker: string | null = null;
   private tabRegions: TabRegion[] = [];
   private bodyTop = 0;
   private dockRegion = { y: 0, height: 0, start: 0 };
@@ -168,6 +172,7 @@ export class ResearchPanel implements Component, Focusable {
   }
 
   private openConversation(role: AgentRole, workerId?: string) {
+    this.reviewFromWorker = null;
     if (workerId) this.population.select(workerId);
     this.population.cancelFilter(false);
     this.input.close();
@@ -177,6 +182,7 @@ export class ResearchPanel implements Component, Focusable {
   }
 
   private closeConversation() {
+    this.reviewFromWorker = null;
     this.input.close();
     this.pane.close();
   }
@@ -186,6 +192,8 @@ export class ResearchPanel implements Component, Focusable {
     if (this.population.filtering) this.population.cancelFilter();
     else if (this.pane.role === "researcher" && !this.input.browsing)
       this.input.browse();
+    else if (this.reviewFromWorker)
+      this.openConversation("worker", this.reviewFromWorker);
     else if (this.pane.role) this.closeConversation();
     else if (this.tab !== 1 || !this.population.closeDetails()) {
       this.dispose();
@@ -277,7 +285,11 @@ export class ResearchPanel implements Component, Focusable {
       );
       return;
     }
-    if (this.pane.role) this.pane.handleKey(input);
+    const reviewWorkerId = input === "r" ? this.pane.reviewWorkerId : null;
+    if (reviewWorkerId) {
+      this.openConversation("reviewer", reviewWorkerId);
+      this.reviewFromWorker = reviewWorkerId;
+    } else if (this.pane.role) this.pane.handleKey(input);
     else this.page().handleKey(input);
   }
 
@@ -336,44 +348,43 @@ export class ResearchPanel implements Component, Focusable {
         : this.settings;
   }
 
-  private researcherLabel(): string {
-    return (
-      "Researcher · " +
-      (this.readOnly
-        ? this.researchStopped
-          ? "read only · saved session"
-          : "read only"
-        : this.input.browsing
-          ? "browse"
-          : "input")
-    );
-  }
-
   private get researcherInputNotice(): string | null {
     const research = this.data?.research ?? this.connection.research;
     if (research.researcher_status === "api_error")
-      return "Researcher API error · message input unavailable · /evoresearch resume after fixing the cause";
+      return "Researcher API error. Message input unavailable. Fix the cause, then run /evoresearch resume.";
     if (research.researcher_status === "failed")
-      return "Researcher failed · message input unavailable · /evoresearch resume after fixing the cause";
+      return "Researcher failed. Message input unavailable. Fix the cause, then run /evoresearch resume.";
     if (research.status === "paused")
-      return "Research paused · message input unavailable · /evoresearch resume to continue";
+      return "Research paused. Message input unavailable. Run /evoresearch resume to continue.";
     return canAcceptResearcherInput(research)
       ? null
-      : "Researcher starting · message input unavailable";
+      : "Researcher starting. Message input unavailable.";
+  }
+
+  private sessionPathLine(width: number): string {
+    const prefix = "Session: ";
+    const path = replaceControlCharacters(this.pane.sessionPath ?? "—");
+    const pathWidth = visibleWidth(path);
+    const room = width - prefix.length;
+    const label =
+      pathWidth > room && room > 1
+        ? "…" + sliceByColumn(path, pathWidth - room + 1, room - 1)
+        : path;
+    return this.theme.fg("dim", truncateToWidth(prefix + label, width, "…"));
   }
 
   private header(width: number): string[] {
     const { theme, data } = this;
     const title =
       theme.fg("accent", "◆ evoresearch") +
-      theme.fg("dim", " · ") +
+      "  " +
       bold(theme, data?.task.title ?? this.connection.research.research_id);
     const state = !this.connected
       ? theme.fg("warning", "disconnected")
       : data
         ? statusLabel(theme, data.research.status) +
           (!this.researchStopped && data.research.status === "paused"
-            ? theme.fg("muted", " · new LLM requests paused")
+            ? theme.fg("muted", "  New LLM requests paused")
             : "")
         : "";
     const stats =
@@ -382,22 +393,23 @@ export class ResearchPanel implements Component, Focusable {
           statusLabel(theme, data.research.researcher_status) +
           (data.llm.active === null
             ? ""
-            : theme.fg("dim", " · ") +
+            : "  " +
               theme.fg("muted", "LLM ") +
               data.llm.active +
               "/" +
               (data.llm.limit ?? "∞") +
-              theme.fg("muted", " · " + data.llm.queued + " waiting"))
+              theme.fg("muted", " (" + data.llm.queued + " waiting)"))
         : "";
     const tabs = tabBar(theme, TABS, this.tab, width, stats);
     this.tabRegions = tabs.regions.map((region) => ({
       ...region,
       y: region.y + 1,
     }));
-    const label =
-      this.pane.role === "researcher"
-        ? this.researcherLabel()
-        : this.pane.label();
+    const label = this.pane.label();
+    const pagePrefix = theme.fg("accent", TABS[this.tab] + " › ");
+    const viewBadge = theme.fg("accent", "[" + this.pane.viewLabel + "]");
+    const showPagePrefix =
+      visibleWidth(pagePrefix + label + viewBadge) + 2 <= width;
     const lastError = data?.research.last_error;
     const problem = this.input.error || this.loadError || this.pane.liveError;
     const text = (line: string) => new Text(line, 0, 0).render(width);
@@ -405,12 +417,15 @@ export class ResearchPanel implements Component, Focusable {
       spread(title, state, width, 16),
       ...tabs.lines,
       ...(label
-        ? text(
-            theme.fg("accent", TABS[this.tab] + " › ") +
-              label +
-              theme.fg("muted", " · ") +
-              theme.fg("accent", this.pane.viewLabel),
-          )
+        ? [
+            spread(
+              (showPagePrefix ? pagePrefix : "") + label,
+              viewBadge,
+              width,
+              16,
+            ),
+            this.sessionPathLine(width),
+          ]
         : []),
       ...(lastError && (this.tab === 0 || this.pane.role === "researcher")
         ? text(
@@ -420,7 +435,7 @@ export class ResearchPanel implements Component, Focusable {
                 (["failed", "api_error"].includes(
                   data?.research.researcher_status ?? "",
                 )
-                  ? " · Return to Pi and run /evoresearch resume after fixing the cause."
+                  ? "\nReturn to Pi and run /evoresearch resume after fixing the cause."
                   : ""),
             ),
           )
@@ -439,11 +454,10 @@ export class ResearchPanel implements Component, Focusable {
 
   private hints(): Hint[] {
     if (this.population.filtering) return this.population.hints();
-    if (this.input.editing) return this.input.hints();
+    if (this.input.editing) return this.input.editingHints();
     const pages: Hint = ["←→/1–3", "pages"];
     if (this.pane.role)
       return [
-        ...(this.pane.role === "researcher" ? this.input.hints() : []),
         ["Esc", "back"],
         ...this.pane.hints({
           tools: this.keybindings.getKeys("app.tools.expand").join("/"),

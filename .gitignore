@@ -66,4 +66,5 @@ Temporary Items
 /test-results/
 /playwright-report/
 /.evoresearch/
+/.evoresearch-fixtures/
 *.tgz

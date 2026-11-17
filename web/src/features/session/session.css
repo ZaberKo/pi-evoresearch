@@ -220,6 +220,8 @@
   align-items: center;
   gap: var(--space-3);
   margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-text-subtle);
 }
 .session-earlier::before,
 .session-earlier::after {
@@ -228,12 +230,6 @@
   height: 1px;
   background: var(--color-border);
 }
-.session-earlier-count {
-  margin-left: 4px;
-  font-weight: var(--weight-regular);
-  color: var(--color-text-subtle);
-}
-
 .session-entry {
   min-width: 0;
   padding: var(--space-3) var(--space-4) var(--space-4);

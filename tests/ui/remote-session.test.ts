@@ -1,13 +1,11 @@
+import { recentSessionPage } from "../../src/pi/session-pages.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Connection } from "../../src/client.js";
 import {
   RemoteConversationFeed,
   type LiveConversationPage,
 } from "../../src/ui/remote-session.js";
-import {
-  recentConversationEntries,
-  type NativeEntry,
-} from "../../src/ui/conversation.js";
+import { type NativeEntry } from "../../src/ui/conversation.js";
 
 const feeds: RemoteConversationFeed[] = [];
 afterEach(() => {
@@ -141,7 +139,7 @@ describe("remote conversation continuity", () => {
       { message: { role: "toolResult", toolCallId: "one", content: [] } },
       { message: { role: "assistant", content: [] } },
     ];
-    expect(recentConversationEntries(entries, 2)).toEqual({
+    expect(recentSessionPage(entries, 2)).toEqual({
       entries: entries.slice(1),
       earlier: 1,
     });

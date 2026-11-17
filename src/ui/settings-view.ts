@@ -14,20 +14,17 @@ export function settingsView(
   dashboard?: DashboardDisplaySettings,
 ): string[] {
   const sections: [string, unknown][] = [
-    ["Task limits · current", research.limits],
-    [
-      "Pi model defaults · captured at start",
-      research.config.pi_model_defaults,
-    ],
+    ["Task limits", research.limits],
+    ["Pi model defaults (at start)", research.config.pi_model_defaults],
     ["Role overrides", research.config.effective.roles],
     ["Model request concurrency", research.config.effective.llm],
-    ["Dashboard · current attachment", dashboard ?? "Unavailable"],
-    ["Configuration sources · captured at start", research.config.sources],
+    ["Dashboard (current attachment)", dashboard ?? "Unavailable"],
+    ["Configuration sources (at start)", research.config.sources],
   ];
   return [
     theme.fg(
       "muted",
-      "Read only · roles and LLM settings were captured at start.",
+      "Role and LLM settings are read only and reflect the start of the research.",
     ),
     ...new Markdown(
       "Dashboard settings were read when this Pi attached. Detach and attach again to apply file changes.",

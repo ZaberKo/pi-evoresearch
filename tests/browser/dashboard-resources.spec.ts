@@ -1,5 +1,30 @@
 import { expect, test } from "@playwright/test";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { join } from "node:path";
+import { reference } from "../../src/pi/session-records.js";
 import { connectionFixture } from "./connection-fixture.js";
+
+function publishConversation(
+  fixture: Awaited<ReturnType<typeof connectionFixture>>,
+) {
+  const manager = SessionManager.create(
+    fixture.root,
+    join(fixture.root, "sessions"),
+  );
+  let messages = 0;
+  return () => {
+    manager.appendMessage(fauxAssistantMessage(`Recorded reply ${++messages}`));
+    const session = reference(manager);
+    return fixture.store.mutate(
+      fixture.research.research_id,
+      "session_updated",
+      (m) => {
+        m.research.researcher_session = session;
+      },
+    ).seq;
+  };
+}
 
 // Unrelated Agent events can arrive faster than a remote session file is read.
 // They must not keep aborting the already requested conversation.
@@ -8,10 +33,12 @@ test("loads conversation while newer research events keep arriving", async ({
 }) => {
   const fixture = await connectionFixture();
   let updates: ReturnType<typeof setInterval> | undefined;
+  let reads = 0;
   try {
     fixture.service.message("Recorded conversation", "queue", "first-message");
     fixture.deliverPending();
     await page.route("**/api/session-log?*", async (route) => {
+      reads++;
       const response = await route.fetch();
       await new Promise((resolve) => setTimeout(resolve, 700));
       await route.fulfill({ response }).catch(() => undefined);
@@ -32,6 +59,7 @@ test("loads conversation while newer research events keep arriving", async ({
         .locator(".session-entry")
         .getByText("Recorded conversation", { exact: true }),
     ).toBeVisible({ timeout: 4000 });
+    expect(reads).toBe(1);
   } finally {
     clearInterval(updates);
     await page.close();
@@ -48,15 +76,9 @@ test("a blocked newer conversation cannot overwrite a rewind or a view change", 
     release = resolve;
   });
   try {
-    const earlier = fixture.service.research().state_version;
-    fixture.store.mutate(
-      fixture.research.research_id,
-      "research_changed",
-      (m) => {
-        m.research.researcher_refresh_count += 1;
-      },
-    );
-    const latest = fixture.service.research().state_version;
+    const publish = publishConversation(fixture);
+    const earlier = publish();
+    const latest = publish();
     let blocked = false;
     await page.route("**/api/session-log?*", async (route) => {
       const query = new URL(route.request().url()).searchParams;
@@ -219,6 +241,8 @@ test("conversation read errors remain visible during continuous updates and clea
   let failing = true;
   let reads = 0;
   try {
+    const publish = publishConversation(fixture);
+    publish();
     await page.route("**/api/session-log?*", async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 500));
       reads++;
@@ -251,15 +275,7 @@ test("conversation read errors remain visible during continuous updates and clea
         )
         .catch(() => undefined);
     });
-    updates = setInterval(() => {
-      fixture.store.mutate(
-        fixture.research.research_id,
-        "research_changed",
-        (m) => {
-          m.research.researcher_refresh_count += 1;
-        },
-      );
-    }, 80);
+    updates = setInterval(publish, 80);
     await page.goto(fixture.url.replace("/?", "/agents?agent=researcher&"));
     await expect(
       page.getByText("Session read unavailable", { exact: true }),
@@ -292,14 +308,9 @@ test("rewinding hides a later conversation error while the earlier page is still
   });
   let earlierStarted = false;
   try {
-    const earlier = fixture.service.research().state_version;
-    fixture.store.mutate(
-      fixture.research.research_id,
-      "research_changed",
-      (m) => {
-        m.research.researcher_refresh_count += 1;
-      },
-    );
+    const publish = publishConversation(fixture);
+    const earlier = publish();
+    publish();
     await page.route("**/api/session-log?*", async (route) => {
       const frame = Number(
         new URL(route.request().url()).searchParams.get("as_of"),
@@ -349,78 +360,6 @@ test("rewinding hides a later conversation error while the earlier page is still
     ).toBeVisible();
   } finally {
     release();
-    await page.close();
-    await fixture.close();
-  }
-});
-
-test("Show earlier works during continuous updates and retries without duplicating entries", async ({
-  page,
-}) => {
-  const fixture = await connectionFixture();
-  let olderRequests = 0;
-  let updates: ReturnType<typeof setInterval> | undefined;
-  try {
-    await page.route("**/api/session-log?*", async (route) => {
-      const before = new URL(route.request().url()).searchParams.get("before");
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      if (before && ++olderRequests === 1) {
-        await route.fulfill({
-          status: 503,
-          json: { error: "Older page unavailable" },
-        });
-        return;
-      }
-      await route.fulfill({
-        json: {
-          model: null,
-          display: null,
-          path: null,
-          system_prompt: null,
-          entries: [
-            {
-              id: before ? "older" : "recent",
-              message: {
-                role: "user",
-                content: before ? "Older record" : "Recent record",
-              },
-            },
-          ],
-          total: 101,
-          next_before: before ? null : 1,
-        },
-      });
-    });
-    updates = setInterval(() => {
-      fixture.store.mutate(
-        fixture.research.research_id,
-        "research_changed",
-        (m) => {
-          m.research.researcher_refresh_count += 1;
-        },
-      );
-    }, 80);
-    await page.goto(fixture.url.replace("/?", "/agents?agent=researcher&"));
-    await expect(
-      page.getByText("Recent record", { exact: true }),
-    ).toBeVisible();
-    const earlier = page.locator(".session-earlier button");
-    await expect(earlier).toBeEnabled({ timeout: 1500 });
-    await earlier.click();
-    await expect(
-      page.getByText("Older page unavailable", { exact: true }),
-    ).toBeVisible();
-    await earlier.click();
-    await expect(page.getByText("Older record", { exact: true })).toBeVisible();
-    await expect(page.getByText("Recent record", { exact: true })).toHaveCount(
-      1,
-    );
-    expect(olderRequests).toBe(2);
-    await expect(
-      page.getByText("Older page unavailable", { exact: true }),
-    ).toHaveCount(0);
-  } finally {
-    clearInterval(updates);
     await page.close();
     await fixture.close();
   }

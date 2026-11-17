@@ -6,57 +6,59 @@ import {
   Info,
   ScrollText,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type {
-  InboxMessage,
-  SessionLogPage,
-  SessionDisplay,
-} from "@evo/protocol";
+import type { InboxMessage, SessionRef, SessionDisplay } from "@evo/protocol";
 import { api } from "@/lib/api";
-import { useFrameResource } from "@/lib/useFrameResource";
 import { MarkdownDocument } from "@/components/MarkdownDocument";
 import { Button, EmptyState, SegmentedControl } from "@/components/ui";
 import { Conversation } from "./Conversation";
 import { SessionStatus } from "./SessionStatus";
+import { type SessionView, useSessionPages } from "./useSessionPages";
 import "./session.css";
 
 export function SessionLog({
   target,
+  session,
   seq,
   live = false,
   historical = false,
-  initialView = "history",
+  navigating = false,
+  view,
+  onViewChange,
   pendingMessages = [],
   promptHost,
 }: {
   target: string;
+  session: SessionRef | null | undefined;
   seq: number;
   live?: boolean;
   historical?: boolean;
-  initialView?: "history" | "context";
+  navigating?: boolean;
+  view: SessionView;
+  onViewChange: (view: SessionView) => void;
   pendingMessages?: InboxMessage[];
   promptHost?: HTMLElement | null;
 }) {
-  const [view, setView] = useState<"history" | "context">(initialView);
-  const [page, setPage] = useState<
-    (SessionLogPage & { frame: number; view: string; target: string }) | null
-  >(null);
-  const [pagination, setPagination] = useState<{
-    frame: number;
-    cursor: number;
-    historical: boolean;
-  } | null>(null);
-  // Older pages stay pinned during live updates. Moving the global history
-  // cursor or changing mode releases pagination without changing the view.
-  const movedFromPage =
-    pagination !== null &&
-    (historical !== pagination.historical ||
-      seq < pagination.frame ||
-      (historical && seq !== pagination.frame));
-  const browsing = pagination !== null && !movedFromPage;
-  const frame = browsing ? pagination.frame : seq;
-  const cursor = browsing ? pagination.cursor : undefined;
+  const pages = useSessionPages({
+    target,
+    session,
+    seq,
+    view,
+    historical,
+    navigating,
+    onPrepend: captureReaderPosition,
+  });
+  const {
+    firstPage,
+    entries,
+    browsing,
+    loading,
+    error,
+    before,
+    loadingEarlier,
+    earlierError,
+  } = pages;
   const [liveStatus, setLiveStatus] = useState<{
     target: string;
     display: SessionDisplay;
@@ -92,72 +94,13 @@ export function SessionLog({
   const current =
     live && !browsing && liveStatus?.target === target ? liveStatus : null;
 
-  const identity = JSON.stringify([target, view, cursor]);
-  const resource = useFrameResource({
-    identity,
-    frame,
-    read: (requestedFrame, signal) =>
-      api<SessionLogPage>(
-        "/api/session-log?target=" +
-          encodeURIComponent(target) +
-          "&as_of=" +
-          requestedFrame +
-          "&view=" +
-          view +
-          (cursor === undefined ? "" : "&before=" + cursor),
-        { signal },
-      ),
-  });
-  const { loading } = resource;
-  const loadingEarlier = loading && (browsing || historical);
-  const error =
-    resource.failure?.identity === identity &&
-    resource.failure.frame !== undefined &&
-    resource.failure.frame <= frame
-      ? resource.failure.message
-      : "";
-  // Keep an earlier verified page while loading forward. A rewind must hide
-  // the newer page immediately, including its saved prompt and session details.
-  const visiblePage =
-    page && page.frame <= frame && page.view === view && page.target === target
-      ? page
-      : null;
-  useEffect(() => {
-    if (movedFromPage) setPagination(null);
-  }, [movedFromPage]);
-  useEffect(() => {
-    const loaded = resource.loaded;
-    if (
-      !loaded ||
-      loaded.identity !== identity ||
-      loaded.frame === undefined ||
-      loaded.frame > frame
-    )
-      return;
-    const loadedFrame = loaded.frame;
-    setPage((old) => ({
-      ...loaded.value,
-      frame: loadedFrame,
-      view,
-      target,
-      entries:
-        cursor === undefined
-          ? loaded.value.entries
-          : [
-              ...loaded.value.entries,
-              ...(old?.frame === loadedFrame &&
-              old.view === view &&
-              old.target === target
-                ? old.entries
-                : []),
-            ],
-    }));
-  }, [resource.loaded, identity]);
   const logRef = useRef<HTMLDivElement>(null);
-  // Distance from the bottom of the log; 0 means the view follows new entries.
   const fromBottom = useRef(0);
+  const readerPosition = useRef<{ row: Element; offset: number } | null>(null);
+  const touchY = useRef<number | null>(null);
   const [showJump, setShowJump] = useState(false);
-  const measure = () => {
+
+  function measure() {
     const el = logRef.current;
     if (!el) return;
     fromBottom.current = Math.max(
@@ -165,53 +108,81 @@ export function SessionLog({
       el.scrollHeight - el.scrollTop - el.clientHeight,
     );
     setShowJump(fromBottom.current > 240);
-  };
-  const scrollToBottom = () => {
+  }
+
+  function scrollToBottom() {
     const el = logRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
     measure();
-  };
-  const pendingCount = pendingMessages.length;
+  }
+
+  function captureReaderPosition() {
+    const el = logRef.current;
+    if (!el) return;
+    const top = el.getBoundingClientRect().top;
+    for (const row of el.children) {
+      if (!row.matches(".session-entry, .session-tool")) continue;
+      const bounds = row.getBoundingClientRect();
+      if (bounds.bottom > top) {
+        readerPosition.current = { row, offset: bounds.top - top };
+        return;
+      }
+    }
+  }
+
+  const historicalFrame = historical ? pages.frame : null;
+  useLayoutEffect(() => {
+    readerPosition.current = null;
+    scrollToBottom();
+  }, [historicalFrame, view]);
   useLayoutEffect(() => {
     const el = logRef.current;
     if (!el) return;
-    if (fromBottom.current < 32 && !browsing) el.scrollTop = el.scrollHeight;
-    // Earlier pages are prepended, so keep the reader's position relative to the end.
-    else if (browsing)
-      el.scrollTop = el.scrollHeight - el.clientHeight - fromBottom.current;
+    const anchor = readerPosition.current;
+    readerPosition.current = null;
+    if (anchor && el.contains(anchor.row)) {
+      const offset =
+        anchor.row.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      el.scrollTop += offset - anchor.offset;
+    } else if (fromBottom.current < 32 && !browsing)
+      el.scrollTop = el.scrollHeight;
     measure();
-  }, [visiblePage?.entries, pendingCount, browsing, loading]);
+  }, [entries, pendingMessages.length]);
   useEffect(() => {
     const el = logRef.current;
     if (!el) return;
     const observer = new ResizeObserver(() => {
-      if (fromBottom.current < 32) el.scrollTop = el.scrollHeight;
+      if (fromBottom.current < 32) scrollToBottom();
+      else measure();
     });
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const reset = (next: "history" | "context") => {
-    fromBottom.current = 0;
-    setView(next);
-    setPagination(null);
-    setPage(null);
-    resource.reload();
-  };
-  const delivered = new Set(
-    (visiblePage?.entries ?? []).flatMap((entry) => {
-      if (!entry || typeof entry !== "object") return [];
-      const data = entry as {
-        details?: { message_ids?: unknown };
-        message?: { details?: { message_ids?: unknown } };
-      };
-      const ids = (data.message ?? data).details?.message_ids;
-      return Array.isArray(ids)
-        ? ids.filter((id): id is string => typeof id === "string")
-        : [];
-    }),
+
+  function reset(next: SessionView) {
+    pages.resetEarlier();
+    onViewChange(next);
+    scrollToBottom();
+  }
+  const delivered = useMemo(
+    () =>
+      new Set(
+        (entries ?? []).flatMap((entry) => {
+          if (!entry || typeof entry !== "object") return [];
+          const data = entry as {
+            details?: { message_ids?: unknown };
+            message?: { details?: { message_ids?: unknown } };
+          };
+          const ids = (data.message ?? data).details?.message_ids;
+          return Array.isArray(ids)
+            ? ids.filter((id): id is string => typeof id === "string")
+            : [];
+        }),
+      ),
+    [entries],
   );
-  const systemPrompt = visiblePage?.path ? (
+  const systemPrompt = firstPage?.path ? (
     <details className="session-info disclosure">
       <summary>
         <ScrollText aria-hidden />
@@ -221,28 +192,28 @@ export function SessionLog({
         Base instructions saved for this Agent. Per-request plugin changes are
         not included.
       </p>
-      <pre>{visiblePage.system_prompt ?? "No system prompt recorded."}</pre>
+      <pre>{firstPage.system_prompt ?? "No system prompt recorded."}</pre>
     </details>
   ) : null;
   return (
-    <div className="session-view" aria-busy={loading}>
-      {(visiblePage || current) && (
+    <div className="session-view" aria-busy={loading || loadingEarlier}>
+      {(firstPage || current) && (
         <div className="session-metadata" aria-label="Session information">
-          {visiblePage?.path && (
+          {firstPage?.path && (
             <details className="session-file-path disclosure">
               <summary>
                 <FileCode2 aria-hidden />
                 <span>Session file</span>
-                <code title={visiblePage.path}>
-                  {visiblePage.path.split(/[\\/]/).at(-1)}
+                <code title={firstPage.path}>
+                  {firstPage.path.split(/[\\/]/).at(-1)}
                 </code>
               </summary>
-              <code className="session-file-full-path">{visiblePage.path}</code>
+              <code className="session-file-full-path">{firstPage.path}</code>
             </details>
           )}
           <SessionStatus
-            display={current?.display ?? visiblePage?.display ?? null}
-            model={visiblePage?.model ?? null}
+            display={current?.display ?? firstPage?.display ?? null}
+            model={firstPage?.model ?? null}
             compacting={current?.compacting}
             responseSpeed={current?.display.response_speed}
           />
@@ -293,36 +264,77 @@ export function SessionLog({
       )}
       {promptHost ? createPortal(systemPrompt, promptHost) : systemPrompt}
       <div className="session-log-frame">
-        <div className="session-log" ref={logRef} onScroll={measure}>
-          {visiblePage?.next_before != null && (
+        <div
+          className="session-log"
+          ref={logRef}
+          role="region"
+          aria-label="Conversation messages"
+          tabIndex={0}
+          onScroll={measure}
+          onWheel={(event) => {
+            if (
+              !event.ctrlKey &&
+              event.deltaY < 0 &&
+              event.currentTarget.scrollTop <= 1
+            )
+              void pages.loadEarlier();
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.target === event.currentTarget &&
+              ["ArrowUp", "PageUp", "Home"].includes(event.key) &&
+              event.currentTarget.scrollTop <= 1
+            )
+              void pages.loadEarlier();
+          }}
+          onTouchStart={(event) => {
+            touchY.current = event.touches[0]?.clientY ?? null;
+          }}
+          onTouchMove={(event) => {
+            const y = event.touches[0]?.clientY;
+            if (
+              y !== undefined &&
+              touchY.current !== null &&
+              y > touchY.current &&
+              event.currentTarget.scrollTop <= 1
+            )
+              void pages.loadEarlier();
+            touchY.current = y ?? null;
+          }}
+        >
+          {before != null && (
             <div className="session-earlier">
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={ArrowUp}
-                disabled={loadingEarlier}
-                onClick={() => {
-                  if (browsing && cursor === visiblePage.next_before) {
-                    resource.reload();
-                    return;
-                  }
-                  setPagination({
-                    frame: visiblePage.frame,
-                    cursor: visiblePage.next_before!,
-                    historical,
-                  });
-                }}
-              >
-                {loadingEarlier ? "Loading…" : "Show earlier"}
-                <span className="session-earlier-count">
-                  {visiblePage.next_before} more records
+              {earlierError ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={ArrowUp}
+                  onClick={() => void pages.loadEarlier()}
+                >
+                  Retry earlier messages
+                </Button>
+              ) : (
+                <span role="status">
+                  {loadingEarlier
+                    ? "Loading earlier messages…"
+                    : "Scroll up for earlier messages"}
                 </span>
+              )}
+              {earlierError && <p className="muted">{earlierError}</p>}
+            </div>
+          )}
+          {error && (
+            <div className="session-earlier">
+              <p className="muted">{error}</p>
+              <Button size="sm" variant="ghost" onClick={pages.retry}>
+                Retry loading session
               </Button>
             </div>
           )}
-          {error && <p className="muted">{error}</p>}
-          {loading && <p className="muted session-loading">Loading session…</p>}
-          {visiblePage && <Conversation entries={visiblePage.entries} />}
+          {loading && !entries && (
+            <p className="muted session-loading">Loading session…</p>
+          )}
+          {entries && <Conversation entries={entries} />}
           {pendingMessages
             .filter((message) => !delivered.has(message.message_id))
             .map((message) => (
@@ -344,7 +356,7 @@ export function SessionLog({
             ))}
           {!loading &&
             !error &&
-            !visiblePage?.entries.length &&
+            !entries?.length &&
             !pendingMessages.length && (
               <EmptyState
                 compact

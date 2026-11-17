@@ -1,3 +1,4 @@
+import type { Theme } from "@earendil-works/pi-coding-agent";
 import { workerLabel, workerStatus } from "./agents.js";
 import { workerDescription } from "../domain/worker.js";
 import { Text } from "@earendil-works/pi-tui";
@@ -5,7 +6,6 @@ import { spread } from "./chrome.js";
 import type { Snapshot, Worker } from "../protocol/index.js";
 import { paretoFront, resultPoints } from "../domain/frontier.js";
 import { workerMetrics, workerMetricSummary } from "./metrics.js";
-import type { Theme } from "@earendil-works/pi-coding-agent";
 import { statusLabel, surface } from "./style.js";
 
 export type PopulationPage = "list" | "details";
@@ -35,10 +35,15 @@ export function populationView(options: {
   const heading = (title: string) => paint("accent", title);
   const worker = rows[index];
   const task = snapshot.task;
-  const status = (w: Worker) => workerStatus(snapshot, w);
+  const status = (w: Worker) => {
+    const state = workerStatus(snapshot, w);
+    return options.theme ? statusLabel(options.theme, state) : state;
+  };
   const pf = new Set(
     paretoFront(resultPoints(snapshot), task.primary).map((point) => point.id),
   );
+  const frontier = (id: string) =>
+    pf.has(id) ? "  " + paint("success", "PF") : "";
   const page = options.page ?? "list";
   const listWidth = Math.max(1, width);
   const detailWidth = listWidth;
@@ -47,9 +52,11 @@ export function populationView(options: {
     [
       (worker ? "  " : "› ") +
         paint("accent", "Baseline") +
-        " · commit " +
-        snapshot.research.baseline.commit.slice(0, 12) +
-        (pf.has("baseline") ? paint("success", " · PF") : ""),
+        paint(
+          "muted",
+          "  commit " + snapshot.research.baseline.commit.slice(0, 12),
+        ) +
+        frontier("baseline"),
       ...workerMetricSummary(
         { result: snapshot.research.baseline.result },
         task,
@@ -59,9 +66,9 @@ export function populationView(options: {
       return [
         (i === index ? "› " : "  ") +
           paint(i === index ? "accent" : "text", workerLabel(w.worker_id)) +
-          " · " +
-          (options.theme ? statusLabel(options.theme, status(w)) : status(w)) +
-          (pf.has(w.worker_id) ? paint("success", " · PF") : ""),
+          "  " +
+          status(w) +
+          frontier(w.worker_id),
         "    " + workerDescription(w),
         ...workerMetricSummary(w, task).map((line) => "    " + line),
       ];
@@ -95,12 +102,9 @@ export function populationView(options: {
   const details = new Text(
     (worker
       ? [
-          paint("accent", workerLabel(worker.worker_id)) +
-            " · " +
-            (options.theme
-              ? statusLabel(options.theme, status(worker))
-              : status(worker)) +
-            (pf.has(worker.worker_id) ? paint("success", " · PF") : ""),
+          ...(worker.last_error?.message
+            ? [paint("error", "Error: " + worker.last_error.message), ""]
+            : []),
           ...workerMetrics(worker, task, detailWidth, heading),
           "",
           paint("accent", "Code"),
@@ -110,21 +114,15 @@ export function populationView(options: {
           "Final commit: " + (worker.final_commit ?? "Not delivered"),
           "",
           paint("accent", "Assignment:"),
-          workerDescription(worker),
-          worker.assignment.content,
+          worker.assignment.content || workerDescription(worker),
           ...(worker.cancellation
             ? [
                 "Cancellation requested by Researcher: " +
                   worker.cancellation.reason,
               ]
             : []),
-          ...(worker.last_error?.message
-            ? ["Error: " + worker.last_error?.message]
-            : []),
         ]
       : [
-          paint("accent", "Baseline · prepared before research") +
-            (pf.has("baseline") ? paint("success", " · PF") : ""),
           ...workerMetrics(
             { result: snapshot.research.baseline.result },
             task,
@@ -157,13 +155,15 @@ export function populationView(options: {
       ? paint("accent", "Population") +
         paint(
           "muted",
-          ` · Baseline + ${rows.length} Workers` +
-            (options.filter ? ` · filter “${options.filter}”` : ""),
+          `  Baseline + ${rows.length} Workers` +
+            (options.filter ? `  filter “${options.filter}”` : ""),
         )
-      : paint(
-          "accent",
-          `${worker ? workerLabel(worker.worker_id) : "Baseline"} · Details`,
-        );
+      : worker
+        ? paint("text", workerLabel(worker.worker_id)) +
+          "  " +
+          status(worker) +
+          frontier(worker.worker_id)
+        : paint("text", "Baseline") + frontier("baseline");
   const body = content.slice(offset, offset + contentHeight);
   const listItems =
     page === "list"
@@ -180,15 +180,21 @@ export function populationView(options: {
       ? first && last
         ? `Items ${first.index + 2}–${last.index + 2}/${blocks.length}`
         : ""
-      : `Details ${body.length ? offset + 1 : 0}–${offset + body.length}/${content.length}`,
+      : content.length > contentHeight && body.length
+        ? `Lines ${offset + 1}–${offset + body.length}/${content.length}`
+        : "",
   );
   const lines =
     height <= 0
       ? []
       : [
-          spread(title, range, width, 12),
+          spread(title, range, width, page === "list" ? 12 : undefined),
           ...(height >= 2
-            ? [paint("borderMuted", "─".repeat(Math.max(0, width)))]
+            ? [
+                page === "list"
+                  ? paint("borderMuted", "─".repeat(Math.max(0, width)))
+                  : "",
+              ]
             : []),
           ...body,
           ...Array(Math.max(0, contentHeight - body.length)).fill(""),

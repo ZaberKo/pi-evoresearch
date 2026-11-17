@@ -156,6 +156,8 @@ Local installation references this checkout; source updates do not require anoth
 
 Restarting or reloading only the frontend Pi leaves an active background Supervisor unchanged. For dashboard-only changes, run `pnpm build:web` and refresh the browser. For dashboard development with demo data, use `pnpm dev:fixtures` and open its printed URL.
 
+Use `pnpm dev:fixtures tui` for the terminal preview. Append `running`, `paused`, or `stopped` after `tui` or `dashboard` to choose a scene. Ctrl+C exits the preview.
+
 See [development](docs/cn/DEVELOPMENT.md) and [tests](docs/cn/TESTING.md) for debugging, dependencies and platform coverage. Windows runs with best-effort cleanup when Job Objects are unavailable; forced termination may leave descendant processes running. See [process cleanup limits](docs/cn/STORAGE.md).
 
 ### Delete old SQLite data

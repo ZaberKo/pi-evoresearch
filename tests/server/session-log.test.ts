@@ -1,7 +1,7 @@
 import { useTestHttps } from "../support/https.js";
 import { workerSession } from "../support/worker-session.js";
 import { writeSessionFile } from "../support/session-file.js";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { join } from "node:path";
 import {
   writeFileSync,
@@ -20,6 +20,75 @@ import type { Worker, Review } from "../../src/protocol/index.js";
 import { httpFixture as fixture } from "../support/http-server.js";
 
 useTestHttps();
+
+it("serves all retained context on request and reuses the displayed event snapshot for its pages", async () => {
+  const f = await fixture();
+  const entries = Array.from({ length: 125 }, (_, index) => ({
+    type: "message",
+    id: String(index),
+    parentId: index ? String(index - 1) : null,
+    message: { role: "user", content: "Context " + index },
+  }));
+  const ref = writeSessionFile(join(f.root, "context.jsonl"), entries);
+  const { seq } = f.store.mutate(
+    f.service.researchId,
+    "session_updated",
+    (m) => {
+      m.research.researcher_session = ref;
+    },
+  );
+  const get = (path: string) =>
+    fetch(f.server.address + path, { headers: f.headers });
+  const snapshot = vi.spyOn(f.store, "snapshot");
+  try {
+    expect((await get("/api/snapshot?as_of=" + seq)).ok).toBe(true);
+    f.store.mutate(f.service.researchId, "unrelated", (m) => {
+      m.research.researcher_refresh_count++;
+    });
+    expect((await get("/api/snapshot")).ok).toBe(true);
+    const context = "/api/session-log?view=context&as_of=" + seq;
+    const page = await (await get(context)).json();
+    expect(page.entries).toHaveLength(100);
+    expect(page.next_before).toBe(25);
+    const full = await (await get(context + "&terminal=1")).json();
+    expect(full.entries).toEqual(entries);
+    expect(full.next_before).toBeNull();
+    expect(snapshot).toHaveBeenCalledTimes(2);
+    expect((await get(context + "&terminal=1&before=25")).status).toBe(400);
+  } finally {
+    snapshot.mockRestore();
+  }
+});
+
+it("keeps a tool call and its results together across a history page boundary", async () => {
+  const f = await fixture();
+  const entries = Array.from({ length: 105 }, (_, index) => ({
+    type: "message",
+    id: String(index),
+    parentId: index ? String(index - 1) : null,
+    message:
+      index === 4
+        ? fauxAssistantMessage([
+            { type: "toolCall", id: "tool", name: "bash", arguments: {} },
+          ])
+        : index === 5
+          ? { role: "toolResult", toolCallId: "tool", content: [] }
+          : { role: "user", content: "Entry " + index },
+  }));
+  const ref = writeSessionFile(join(f.root, "tools.jsonl"), entries);
+  f.store.mutate(f.service.researchId, "session_updated", (m) => {
+    m.research.researcher_session = ref;
+  });
+  const url = f.server.address + "/api/session-log?view=history";
+  const page = await (await fetch(url, { headers: f.headers })).json();
+  expect(page.entries.slice(0, 2)).toEqual(entries.slice(4, 6));
+  expect(page.next_before).toBe(4);
+  const earlier = await (
+    await fetch(url + "&before=4", { headers: f.headers })
+  ).json();
+  expect(earlier.entries).toEqual(entries.slice(0, 4));
+  expect(earlier.next_before).toBeNull();
+});
 
 it("serves the selected live session's deltas, validates cursors, and stops exposing live updates after stop", async () => {
   const remote = new RemoteSession("worker-epoch", {

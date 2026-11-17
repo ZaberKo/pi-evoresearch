@@ -18,6 +18,7 @@ export function Agents({
   onSelect,
   readonly,
   historical,
+  navigating,
   children,
 }: {
   snapshot: Snapshot;
@@ -25,6 +26,7 @@ export function Agents({
   onSelect: (target: string | null) => void;
   readonly: boolean;
   historical: boolean;
+  navigating: boolean;
   children: ReactNode;
 }) {
   const [includeSaved, setIncludeSaved] = useState(false);
@@ -97,12 +99,14 @@ export function Agents({
       </ul>
       {selected && (
         <AgentConversation
+          key={selected}
           snapshot={snapshot}
           selected={selected}
           roster={graph.roster}
           active={graph.active}
           readonly={readonly}
           historical={historical}
+          navigating={navigating}
           onSelect={onSelect}
         >
           {children}

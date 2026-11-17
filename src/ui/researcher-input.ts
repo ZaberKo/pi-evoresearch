@@ -120,24 +120,21 @@ export class ResearcherInput implements Focusable {
   }
 
   toggle() {
-    if (!this.deps.isOpen()) return;
-    if (this.unavailable) this.notice = this.unavailableMessage();
-    else {
-      this.notice = "";
-      this.browsing = !this.browsing;
-      this.focused = this.hasFocus;
-    }
+    if (!this.deps.isOpen() || this.unavailable) return;
+    this.notice = "";
+    this.browsing = !this.browsing;
+    this.focused = this.hasFocus;
     this.deps.repaint();
   }
 
   private unavailableMessage(): string {
     if (this.deps.disconnected())
-      return "Disconnected · message input unavailable · /evoresearch attach to reconnect";
+      return "Disconnected. Message input unavailable. Run /evoresearch attach to reconnect.";
     if (this.deps.stopped())
-      return "Stopped research · read only · message input unavailable";
+      return "Stopped research. Message input unavailable.";
     return (
       this.deps.unavailableReason() ??
-      "Read-only viewer · attach to a running research to send messages"
+      "Attach to the running research to send messages"
     );
   }
 
@@ -158,8 +155,8 @@ export class ResearcherInput implements Focusable {
     if (!this.deps.isOpen()) return false;
     const editing = this.editing;
     if (matchesKey(input, "ctrl+n")) {
-      if (this.unavailable) this.toggle();
-      else if (this.toggleKeyAvailable()) {
+      if (this.unavailable) return true;
+      if (this.toggleKeyAvailable()) {
         // A Researcher extension may also bind this key. Do not override it.
         if (this.editor.onExtensionShortcut?.(input)) {
           this.notice =
@@ -200,16 +197,13 @@ export class ResearcherInput implements Focusable {
     return this.toggleKeyAvailable() ? "Ctrl+N" : "";
   }
 
-  hints(): Hint[] {
+  editingHints(): Hint[] {
     const keys = this.deps.keybindings;
-    if (this.editing)
-      return [
-        [keys.getKeys("tui.input.submit").join("/"), "send (steer when busy)"],
-        [keys.getKeys("app.message.followUp").join("/"), "queue"],
-        [["Esc", this.toggleKey()].filter(Boolean).join("/"), "browse"],
-      ];
-    if (this.unavailable) return [];
-    return [[["Enter", this.toggleKey()].filter(Boolean).join("/"), "write"]];
+    return [
+      [keys.getKeys("tui.input.submit").join("/"), "send (steer when busy)"],
+      [keys.getKeys("app.message.followUp").join("/"), "queue"],
+      [["Esc", this.toggleKey()].filter(Boolean).join("/"), "browse"],
+    ];
   }
 
   /** The native editor while writing; otherwise a quiet dock in the editor's shape. */

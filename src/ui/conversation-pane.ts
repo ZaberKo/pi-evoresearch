@@ -1,27 +1,25 @@
-import { isReviewActive } from "../domain/review.js";
 import type { Theme } from "@earendil-works/pi-coding-agent";
+import { isReviewActive } from "../domain/review.js";
+import { isDeepStrictEqual } from "node:util";
 import {
   CombinedAutocompleteProvider,
   Text,
   matchesKey,
-  type Component,
   type TUI,
 } from "@earendil-works/pi-tui";
 import { sessionLog, type Connection } from "../client.js";
 import { isResearchStopped } from "../domain/research.js";
 import { modelContextEntries } from "../pi/context-entries.js";
+import { recentSessionPage } from "../pi/session-pages.js";
 import type {
   SessionContext,
   SessionDisplay,
   Snapshot,
 } from "../protocol/index.js";
-import { TERMINAL_WORKERS } from "../protocol/index.js";
+import { sessionRevision, TERMINAL_WORKERS } from "../protocol/index.js";
+import { workerLabel } from "./agents.js";
 import type { Hint } from "./chrome.js";
-import {
-  ConversationView,
-  recentConversationEntries,
-  type NativeEntry,
-} from "./conversation.js";
+import { ConversationView, type NativeEntry } from "./conversation.js";
 import {
   RemoteConversationFeed,
   type LiveConversationPage,
@@ -32,6 +30,7 @@ import type { PanelPreferences } from "./preferences.js";
 
 export type AgentRole = "researcher" | "worker" | "reviewer";
 type Commands = ConstructorParameters<typeof CombinedAutocompleteProvider>[0];
+const historyPageSize = 100;
 
 /**
  * One opened Agent session: a live feed while its owner runs, otherwise the
@@ -43,15 +42,14 @@ export class ConversationPane {
   readonly transcript: PanelViewport;
   liveError = "";
   private data: Snapshot | null = null;
-  private reviewTarget: string | null = null;
+  private reviewId: string | null = null;
   private contextView = true;
   private expanded = false;
   private hideThinking = false;
-  private logs: Component[] = [];
   private logKey = "";
   private nextBefore: number | null = null;
   private logSequence = 0;
-  private sessionPath = "";
+  private filePath: string | null = null;
   private systemPrompt: string | null = null;
   private recordedEntries: NativeEntry[] = [];
   private recordedDisplay:
@@ -61,7 +59,9 @@ export class ConversationPane {
   private conversationKey: string | null = null;
   private live = false;
   private remote: RemoteConversationFeed | undefined;
-  private liveEntryLimit = 100;
+  private liveHistory: NativeEntry[] | undefined;
+  private contextCheckpoint: NativeEntry[] | undefined;
+  private liveEntryLimit = historyPageSize;
   private liveCompacting = false;
   private conversation: ConversationView | undefined;
   private loadingEarlier = false;
@@ -101,6 +101,16 @@ export class ConversationPane {
     return this.contextView ? "Context" : "Full History";
   }
 
+  get sessionPath(): string | null {
+    return this.filePath;
+  }
+
+  get reviewWorkerId(): string | null {
+    return this.role === "worker" && this.workerReviews.length
+      ? this.workerId
+      : null;
+  }
+
   /** A replacement owns its requests, even when it returns to the same target. */
   private invalidateLoads(): number {
     this.loadingEarlier = false;
@@ -114,48 +124,29 @@ export class ConversationPane {
   get target(): string | null {
     if (this.role === "researcher") return "researcher";
     if (this.role === "worker") return this.workerId;
-    if (this.role === "reviewer")
-      return (
-        this.reviewTarget ??
-        (this.workerId ? "reviewer:" + this.workerId : null)
-      );
+    if (this.role === "reviewer" && this.reviewId)
+      return "review:" + this.reviewId;
     return null;
   }
 
-  private reviewChoices() {
-    if (!this.data) return [];
-    const workerId = this.workerId;
-    return [
-      ...(workerId
-        ? [
-            {
-              target: "reviewer:" + workerId,
-              label: "Latest Reviewer session · " + workerId,
-            },
-          ]
-        : []),
-      ...this.data.reviews
-        .filter((r) => r.worker_id === workerId)
-        .map((r, index) => ({
-          target: "review:" + r.review_id,
-          label:
-            "Review " +
-            (index + 1) +
-            " · Reviewer " +
-            r.reviewer_id +
-            " · " +
-            r.status +
-            " · " +
-            (r.decision ?? "pending"),
-        }))
-        .reverse(),
-    ];
+  private get workerReviews() {
+    return (
+      this.data?.reviews.filter((r) => r.worker_id === this.workerId) ?? []
+    );
+  }
+
+  private get selectedReview() {
+    if (this.role !== "reviewer" || !this.reviewId) return undefined;
+    return this.data?.reviews.find((r) => r.review_id === this.reviewId);
   }
 
   open(role: AgentRole, workerId?: string) {
-    if (workerId) this.workerId = workerId;
+    this.workerId = workerId ?? null;
     this.role = role;
-    this.reviewTarget = null;
+    this.reviewId =
+      role === "reviewer"
+        ? (this.workerReviews.at(-1)?.review_id ?? null)
+        : null;
     this.transcript.scroll.scrollToEnd();
     this.connect(this.target);
   }
@@ -173,38 +164,32 @@ export class ConversationPane {
     this.remote = undefined;
     if (this.live) this.logKey = "";
     this.live = false;
+    this.liveHistory = undefined;
     this.liveCompacting = false;
   }
 
-  private connect(target: string | null) {
+  private connect(target: string | null, resetView = false) {
     if (this.disposed) return;
-    const review =
-      this.role === "reviewer"
-        ? target?.startsWith("review:")
-          ? this.data?.reviews.find((r) => "review:" + r.review_id === target)
-          : this.data?.reviews.findLast((r) => r.worker_id === this.workerId)
-        : undefined;
-    // The Latest alias changes conversations when a new review starts, even
-    // before that review has a live or persisted session to display.
-    const key = target?.startsWith("reviewer:")
-      ? target + ":" + (review?.review_id ?? "pending")
-      : target;
-    if (key !== this.conversationKey) {
+    const review = this.selectedReview;
+    const sessionChanged = target !== this.conversationKey;
+    if (sessionChanged || resetView) {
       this.invalidateLoads();
       this.remote?.dispose();
       this.remote = undefined;
       this.live = false;
+      this.liveHistory = undefined;
       this.liveCompacting = false;
       this.liveError = "";
-      this.conversationKey = key;
+      this.conversationKey = target;
+      this.contextCheckpoint = undefined;
       this.logKey = "";
-      this.logs = [];
       this.recordedEntries = [];
       this.recordedModel = null;
       this.recordedDisplay = null;
       this.nextBefore = null;
-      this.liveEntryLimit = 100;
-      this.sessionPath = "";
+      this.liveEntryLimit = historyPageSize;
+      this.transcript.clearPrepend();
+      if (sessionChanged) this.filePath = null;
       this.systemPrompt = null;
       this.conversation?.dispose();
       this.conversation = undefined;
@@ -247,6 +232,7 @@ export class ConversationPane {
         this.invalidateLoads();
         this.logKey = "";
         this.live = false;
+        this.liveHistory = undefined;
         this.deps.refresh();
       }
       return;
@@ -257,34 +243,69 @@ export class ConversationPane {
     this.liveCompacting = page.compacting ?? false;
     if (page.reset) {
       const current = page.reset;
-      const entries = this.contextView
-        ? modelContextEntries(current.entries)
-        : current.entries;
-      const anchor = this.recordedEntries[0]?.id;
-      const anchorIndex =
-        !this.transcript.scroll.isFollowingEnd && anchor
-          ? entries.findIndex((entry) => entry.id === anchor)
-          : -1;
-      const pageEntries = recentConversationEntries(
-        entries as unknown as NativeEntry[],
-        Math.max(
-          this.liveEntryLimit,
-          anchorIndex < 0 ? 0 : entries.length - anchorIndex,
-        ),
-      );
-      this.nextBefore = pageEntries.earlier || null;
-      this.recordedEntries = pageEntries.entries;
-      this.sessionPath = current.path ?? "";
+      const path = current.path ?? null;
+      if (this.contextView) {
+        this.recordedEntries = modelContextEntries(
+          current.entries,
+        ) as unknown as NativeEntry[];
+        this.nextBefore = null;
+      } else {
+        const entries = current.entries as unknown as NativeEntry[];
+        this.liveHistory = entries;
+        const anchor = this.recordedEntries[0]?.id;
+        const anchorIndex =
+          !this.transcript.scroll.isFollowingEnd && anchor
+            ? entries.findIndex((entry) => entry.id === anchor)
+            : -1;
+        const page = recentSessionPage(
+          entries,
+          Math.max(
+            this.liveEntryLimit,
+            entries.length - (anchorIndex < 0 ? entries.length : anchorIndex),
+          ),
+        );
+        if (
+          this.transcript.prependPending &&
+          (anchor !== page.entries[0]?.id || this.filePath !== path)
+        )
+          this.transcript.clearPrepend();
+        this.nextBefore = page.earlier || null;
+        this.recordedEntries = page.entries;
+      }
+      const checkpoint = this.contextCheckpoint;
+      let conversation = this.conversation;
+      if (
+        this.contextView &&
+        conversation &&
+        this.filePath === path &&
+        checkpoint &&
+        checkpoint.length <= this.recordedEntries.length &&
+        checkpoint.every((entry, index) =>
+          isDeepStrictEqual(entry, this.recordedEntries[index]),
+        )
+      ) {
+        conversation.replaceAfterCheckpoint(
+          this.recordedEntries.slice(checkpoint.length),
+        );
+      } else {
+        conversation = this.replaceConversation(current.cwd);
+      }
+      this.filePath = path;
       this.systemPrompt = current.system_prompt;
       this.recordedDisplay = current.display;
       this.recordedModel = current.display?.model ?? null;
       this.liveCompacting = current.compacting ?? this.liveCompacting;
-      this.replaceConversation(current.cwd, (view) =>
-        view.restoreStreaming(
-          current.streaming_message ?? undefined,
-          new Set(current.pending_tool_calls),
-        ),
+      conversation.restoreStreaming(
+        current.streaming_message,
+        new Set(current.pending_tool_calls),
       );
+      if (
+        this.contextView &&
+        !current.streaming_message &&
+        !current.pending_tool_calls.length &&
+        conversation.markCheckpoint()
+      )
+        this.contextCheckpoint = this.recordedEntries;
       if (this.target === "researcher")
         this.deps.onCommands(current.commands, current.cwd);
     }
@@ -299,10 +320,8 @@ export class ConversationPane {
     this.deps.repaint();
   }
 
-  private replaceConversation(
-    cwd: string,
-    restore?: (view: ConversationView) => void,
-  ) {
+  private replaceConversation(cwd: string) {
+    this.contextCheckpoint = undefined;
     this.conversation?.dispose();
     this.conversation = new ConversationView(
       this.deps.tui,
@@ -312,21 +331,28 @@ export class ConversationPane {
       this.deps.preferences,
     );
     this.conversation.reset(this.recordedEntries);
-    restore?.(this.conversation);
     this.conversation.setExpanded(this.expanded);
     this.conversation.setHideThinking(this.hideThinking);
-    this.logs = this.conversation.components;
+    return this.conversation;
   }
 
   /** Apply a new snapshot; loads the persisted log unless the live feed owns the view. */
   async sync(data: Snapshot) {
     if (this.disposed) return;
     this.data = data;
+    if (this.role === "reviewer" && !this.reviewId)
+      this.reviewId = this.workerReviews.at(-1)?.review_id ?? null;
     const target = this.target;
     this.connect(target);
     if (!target || this.live) return;
     const view = this.contextView;
-    const key = target + ":" + data.as_of_seq + ":" + view;
+    const ref =
+      this.role === "researcher"
+        ? data.research.researcher_session
+        : this.role === "worker"
+          ? data.workers.find((worker) => worker.worker_id === target)?.session
+          : this.selectedReview?.session;
+    const key = JSON.stringify([target, sessionRevision(ref), view]);
     if (
       this.logKey === key ||
       (!this.transcript.scroll.isFollowingEnd && this.logKey)
@@ -339,14 +365,16 @@ export class ConversationPane {
         target,
         data.as_of_seq,
         view ? "context" : "history",
+        undefined,
+        { terminal: true },
       );
       if (!this.ownsView(generation)) return;
       this.recordedEntries = response.entries as NativeEntry[];
       this.recordedModel = response.model;
       this.recordedDisplay = response.display;
-      this.nextBefore = response.next_before;
+      this.nextBefore = view ? null : response.next_before;
       this.logSequence = data.as_of_seq;
-      this.sessionPath = response.path ?? "";
+      this.filePath = response.path ?? null;
       this.systemPrompt = response.system_prompt;
       this.replaceConversation(
         data.workers.find(
@@ -362,32 +390,38 @@ export class ConversationPane {
 
   private async loadEarlier() {
     const target = this.target;
+    const before = this.nextBefore;
     if (
       !target ||
-      this.nextBefore == null ||
+      before == null ||
       this.loadingEarlier ||
-      this.deps.refreshing()
+      this.transcript.prependPending
     )
       return;
+    const scroll = this.transcript.scroll;
     if (this.live) {
-      this.liveEntryLimit += 100;
-      this.remote?.resync();
-      this.transcript.scroll.scrollTo(0, { disableFollow: true });
+      if (!this.liveHistory || !this.conversation) return;
+      const page = recentSessionPage(this.liveHistory, historyPageSize, before);
+      this.liveEntryLimit += page.entries.length;
+      this.recordedEntries = [...page.entries, ...this.recordedEntries];
+      this.nextBefore = page.earlier || null;
+      scroll.scrollTo(scroll.scrollTop, { disableFollow: true });
+      this.transcript.preserveAfterPrepend(
+        this.conversation.prependCompleted(page.entries),
+      );
       return;
     }
+    if (!this.logKey || this.deps.refreshing()) return;
     this.loadingEarlier = true;
-    this.transcript.scroll.scrollTo(this.transcript.scroll.scrollTop, {
-      disableFollow: true,
-    });
-    const mode = this.contextView;
+    scroll.scrollTo(scroll.scrollTop, { disableFollow: true });
     const generation = this.viewGeneration;
     try {
       const page = await sessionLog(
         this.deps.connection,
         target,
         this.logSequence,
-        mode ? "context" : "history",
-        this.nextBefore,
+        "history",
+        before,
       );
       if (!this.ownsView(generation)) return;
       this.recordedEntries = [
@@ -395,8 +429,10 @@ export class ConversationPane {
         ...this.recordedEntries,
       ];
       this.nextBefore = page.next_before;
-      this.conversation?.reset(this.recordedEntries);
-      this.transcript.scroll.scrollTo(0, { disableFollow: true });
+      const added = this.conversation?.prependCompleted(
+        page.entries as NativeEntry[],
+      );
+      if (added) this.transcript.preserveAfterPrepend(added);
     } catch (error) {
       if (this.ownsView(generation)) this.deps.onError(String(error));
     } finally {
@@ -407,9 +443,9 @@ export class ConversationPane {
     }
   }
 
-  private reconnect() {
+  private reconnect(resetView = false) {
     this.transcript.scroll.scrollToEnd();
-    this.connect(this.target);
+    this.connect(this.target, resetView);
     this.deps.refresh();
     this.deps.repaint();
   }
@@ -428,35 +464,30 @@ export class ConversationPane {
 
   scrollBy(delta: number) {
     if (!delta) return;
-    this.transcript.scroll.scrollBy(delta);
+    const remaining = this.transcript.scroll.scrollBy(delta);
+    if (remaining < 0) void this.loadEarlier();
     this.deps.repaint();
   }
 
   /** Browsing keys for an opened session; returns false for keys it does not own. */
   handleKey(input: string): boolean {
     const scroll = this.transcript.scroll;
-    if (input === "p") void this.loadEarlier();
-    else if (input === "c") {
+    if (input === "c") {
       this.contextView = !this.contextView;
-      this.conversationKey = null;
-      this.reconnect();
+      this.reconnect(true);
     } else if (
       this.role === "reviewer" &&
-      (matchesKey(input, "up") || matchesKey(input, "down"))
+      (matchesKey(input, "[") || matchesKey(input, "]"))
     ) {
-      const choices = this.reviewChoices();
-      const index = choices.findIndex(
-        (choice) => choice.target === this.target,
+      const reviews = this.workerReviews;
+      const index = reviews.findIndex(
+        (review) => review.review_id === this.reviewId,
       );
-      const next = Math.max(
-        0,
-        Math.min(
-          choices.length - 1,
-          index + (matchesKey(input, "down") ? 1 : -1),
-        ),
-      );
-      this.reviewTarget = choices[next]?.target ?? null;
-      this.reconnect();
+      const next = reviews[index + (matchesKey(input, "[") ? -1 : 1)];
+      if (index >= 0 && next) {
+        this.reviewId = next.review_id;
+        this.reconnect();
+      }
     } else if (matchesKey(input, "pageUp") || matchesKey(input, "pageDown"))
       this.scrollBy(
         (matchesKey(input, "pageDown") ? 1 : -1) *
@@ -474,25 +505,35 @@ export class ConversationPane {
     return true;
   }
 
-  /** The breadcrumb for Worker and Reviewer sessions; the Researcher's comes from its input. */
+  /** Identifies the session in the header. Input mode belongs in the footer. */
   label(): string {
-    if (this.role === "worker")
-      return "Worker " + this.workerId + " · read only";
-    if (this.role === "reviewer")
-      return (
-        (this.reviewChoices().find((choice) => choice.target === this.target)
-          ?.label ?? "Reviewer") + " · read only"
+    if (this.role === "researcher") return "Researcher";
+    if (this.role === "worker" && this.workerId)
+      return workerLabel(this.workerId);
+    if (this.role === "reviewer" && this.workerId) {
+      const worker = `${workerLabel(this.workerId)} › `;
+      const index = this.workerReviews.findIndex(
+        (review) => review.review_id === this.reviewId,
       );
+      return worker + (index >= 0 ? `Review ${index + 1}` : "Reviews");
+    }
     return "";
   }
 
   hints(keys: { tools: string; thinking: string }): Hint[] {
+    const hasReviewNavigation =
+      this.role === "reviewer" && this.workerReviews.length > 1;
     return [
-      ...(this.role === "reviewer" ? [["↑↓", "review"] as const] : []),
-      ["c", "toggle full history"],
-      ["PgUp/PgDn", "scroll"],
+      [hasReviewNavigation ? "↑↓" : "↑↓/PgUp/PgDn", "scroll"],
+      ["c", this.contextView ? "full history" : "context"],
+      ...(this.reviewWorkerId ? ([["r", "reviews"]] as const) : []),
+      ...(hasReviewNavigation
+        ? ([
+            ['"["', "earlier review"],
+            ['"]"', "later review"],
+          ] as const)
+        : []),
       ["Ctrl+End", "latest"],
-      ...(this.nextBefore ? [["p", "older"] as const] : []),
       [keys.tools, this.expanded ? "collapse" : "expand"],
       [keys.thinking, "thinking"],
     ];
@@ -500,13 +541,16 @@ export class ConversationPane {
 
   statusLines(width: number, mode: "input" | "browse" | "read only") {
     const data = this.data;
+    const review = this.selectedReview;
     const stopped = !!(data && isResearchStopped(data.research));
     const role =
       this.role === "researcher"
         ? "Researcher"
         : this.role === "worker"
           ? "Worker " + this.workerId
-          : "Reviewer · " + this.workerId;
+          : review
+            ? "Reviewer " + review.reviewer_id
+            : "Reviewer";
     const status =
       this.role === "researcher"
         ? stopped
@@ -515,17 +559,13 @@ export class ConversationPane {
         : this.role === "worker"
           ? (data?.workers.find((w) => w.worker_id === this.workerId)?.status ??
             "unknown")
-          : ((
-              data?.reviews.find(
-                (r) => "review:" + r.review_id === this.target,
-              ) ??
-              data?.reviews.filter((r) => r.worker_id === this.workerId).at(-1)
-            )?.status ?? "unknown");
+          : (review?.status ?? "unknown");
     return sessionStatusLines({
       theme: this.deps.theme,
       width,
       role,
       status,
+      reviewDecision: review?.decision,
       mode,
       following: this.transcript.scroll.isFollowingEnd,
       live: this.live && !this.deps.readOnly(),
@@ -538,14 +578,10 @@ export class ConversationPane {
 
   private content(width: number): string[] {
     const { theme } = this.deps;
+    if (this.role === "reviewer" && !this.reviewId)
+      return [theme.fg("muted", "No reviews recorded yet.")];
+    const logs = this.conversation?.components;
     return [
-      ...(this.sessionPath
-        ? new Text(
-            theme.fg("dim", "Session: " + this.sessionPath),
-            0,
-            0,
-          ).render(width)
-        : []),
       ...(this.contextView
         ? new Text(
             theme.fg("accent", "Base system prompt:") +
@@ -560,16 +596,8 @@ export class ConversationPane {
             0,
           ).render(width)
         : []),
-      ...(this.nextBefore
-        ? [
-            theme.fg(
-              "muted",
-              String(this.nextBefore) + " earlier entries · p load earlier",
-            ),
-          ]
-        : []),
-      ...(this.logs.length
-        ? this.logs.flatMap((component) => component.render(width))
+      ...(logs?.length
+        ? logs.flatMap((component) => component.render(width))
         : [theme.fg("muted", "No conversation recorded at this point.")]),
     ];
   }
@@ -579,14 +607,20 @@ export class ConversationPane {
   }
 
   invalidate() {
-    for (const component of this.logs) component.invalidate();
+    this.conversation?.invalidate();
   }
 
   dispose() {
     this.invalidateLoads();
     this.disposed = true;
     this.remote?.dispose();
+    this.remote = undefined;
     this.conversation?.dispose();
+    this.conversation = undefined;
+    this.transcript.clearPrepend();
+    this.contextCheckpoint = undefined;
+    this.recordedEntries = [];
+    this.liveHistory = undefined;
     this.live = false;
   }
 }

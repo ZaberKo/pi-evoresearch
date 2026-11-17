@@ -79,7 +79,7 @@ describe("Research panel layout", () => {
     expect(rendered).not.toContain("Context settings");
     panel.handleInput("\x1b[6~");
     expect(stripTerminalSequences(panel.render(120).join("\n"))).toContain(
-      "Dashboard · current attachment",
+      "Dashboard (current attachment)",
     );
   });
 
@@ -149,14 +149,20 @@ describe("Research panel layout", () => {
       expect(lines.join("\n")).toContain("History 99");
       expect(lines.join("\n")).toContain("Draft, not submitted");
       expect(lines.join("\n")).toContain("INPUT");
+      const headerRow = lines.findIndex((line) => line.includes("[Context]"));
+      const sessionRow = headerRow + 1;
+      expect(headerRow).toBeGreaterThanOrEqual(0);
+      expect(lines[sessionRow]).toBe("Session: /tmp/session.jsonl");
       panel.handleMouse({ type: "wheel", wheelDelta: -20 } as TuiMouseEvent);
-      expect(panel.render(64).join("\n")).not.toContain("History 99");
+      lines = panel.render(64);
+      expect(lines.join("\n")).not.toContain("History 99");
+      expect(lines[sessionRow]).toBe("Session: /tmp/session.jsonl");
       panel.handleInput("\x1b");
       Object.assign(tui.terminal, { rows: 24, columns: 80 });
       lines = panel.render(80);
       expect(lines).toHaveLength(24);
       expect(lines.join("\n")).not.toContain("History 99");
-      expect(lines.join("\n")).toContain("history · Ctrl+End latest");
+      expect(lines.join("\n")).toContain("↑ scrolled up");
       panel.handleInput("\x1b[1;5F");
       expect(panel.render(80).join("\n")).toContain("History 99");
       expect(client.command).not.toHaveBeenCalled();

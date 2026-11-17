@@ -52,3 +52,29 @@ it("preserves colors, links, images and the input cursor while removing BEL/ST m
   expect(frame[0]).toContain(visible);
   expect(frame[1]).toContain(image);
 });
+
+it("keeps the visible row after prepending even if new output arrives or the width changes before drawing", () => {
+  let prepended = false;
+  const earlier = {
+    render: (width: number) => Array(width < 80 ? 4 : 3).fill("Earlier"),
+    invalidate() {},
+  };
+  const current = Array.from({ length: 16 }, (_, index) => "Current " + index);
+  const viewport = new PanelViewport(
+    {
+      render: (width) =>
+        prepended
+          ? [...earlier.render(width), ...current, "New output"]
+          : current,
+      invalidate() {},
+    },
+    () => {},
+  );
+  viewport.render(80, 5);
+  viewport.scroll.scrollTo(0, { disableFollow: true });
+  const before = viewport.render(80, 5);
+
+  prepended = true;
+  viewport.preserveAfterPrepend([earlier]);
+  expect(viewport.render(60, 5)).toEqual(before);
+});

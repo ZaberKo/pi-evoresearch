@@ -17,7 +17,7 @@ const theme = { fg: (_: string, value: string) => value } as Theme;
 const base = {
   theme,
   width: 160,
-  role: "Reviewer · abc123",
+  role: "Reviewer abc123",
   status: "reviewing",
   mode: "read only" as const,
   following: true,
@@ -38,7 +38,7 @@ it("uses the selected live session's model, context, thinking and queue", () => 
   } as unknown as AgentSession;
   recordSessionDisplay(session.sessionManager, session);
   const text = sessionStatusLines({ ...base, session }).join("\n");
-  expect(text).toContain("Reviewer · abc123");
+  expect(text).toContain("Reviewer abc123");
   expect(text).toContain("compacting");
   expect(text).toContain("READ ONLY");
   expect(text).toContain("review-model");
@@ -57,7 +57,7 @@ it("uses saved model changes and marks unavailable live context instead of guess
   expect(text).toContain("saved/new-model");
   expect(text).toContain("saved session");
   expect(text).toContain("context unavailable");
-  expect(text).toContain("history · Ctrl+End latest");
+  expect(text).toContain("↑ scrolled up");
   expect(sessionStatusLines(base).join("\n")).toContain("model unavailable");
 });
 it("keeps ANSI themed status rows within the available terminal width", () => {
@@ -83,17 +83,18 @@ it("keeps model, thinking and context together at normal and compact widths", ()
     context_usage: { tokens: 12000, contextWindow: 1000000, percent: 1.2 },
   };
   for (const width of [60, 80, 120, 180]) {
-    const text = sessionStatusLines({
+    const [identity, metrics] = sessionStatusLines({
       ...base,
       width,
       recordedDisplay,
       responseSpeed: recordedDisplay.response_speed,
       live: true,
-    }).join("\n");
-    expect(text).toContain("GLM-5.3");
-    expect(text).toContain("think:max");
-    if (width >= 60) expect(text).toContain("TPS: 42.3 tok/s");
-    expect(text).toContain(width >= 80 ? "12.0k/1.0M" : "1% ctx");
+    });
+    expect(identity).toMatch(/^ READ ONLY {3}◆ Reviewer abc123/);
+    expect(identity).toContain("reviewing");
+    expect(metrics).toMatch(/^ GLM-5\.3 {3}think:max/);
+    expect(metrics).toContain(width >= 80 ? "12.0k/1.0M" : "1% ctx");
+    expect(metrics).toMatch(/TPS: 42\.3 tok\/s $/);
   }
 });
 
@@ -130,7 +131,7 @@ it.each(["dark", "light"])(
         ...base,
         theme: nativeTheme,
         width,
-        role: "Reviewer · 很长的研究名称 abc123456789",
+        role: "Reviewer 很长的研究名称 abc123456789",
         status: "waiting for experiment",
       });
       expect(rows.every((row) => visibleWidth(row) === width)).toBe(true);

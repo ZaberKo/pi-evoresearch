@@ -1,3 +1,4 @@
+import { scrollForEarlierMessages } from "./session-scroll.js";
 import { test, expect, type Page } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -384,7 +385,7 @@ test("global history and session replacement reset pagination without leaking an
       exact: true,
     });
     await fullHistory.click();
-    await page.getByRole("button", { name: /Show earlier/ }).click();
+    await scrollForEarlierMessages(page);
     await expect(log).toContainText("original message 0");
     // Moving away and back enters replay at the current sequence. Filling a
     // range with its existing value would not dispatch a change event.
@@ -398,22 +399,23 @@ test("global history and session replacement reset pagination without leaking an
     await history.loaded(earlier);
     await expect(fullHistory).toHaveAttribute("aria-pressed", "true");
     await expect(log).toContainText("original message 149");
-    await page.getByRole("button", { name: /Show earlier/ }).click();
+    await scrollForEarlierMessages(page);
     await expect(log).toContainText("original message 0");
     await history.slider.fill(String(later));
     await history.loaded(later);
     await expect(log).toContainText("original message 159");
     await expect(page.locator(".session-history-notice")).toHaveCount(0);
-    await page.getByRole("button", { name: /Show earlier/ }).click();
+    await scrollForEarlierMessages(page);
     await expect(page.locator(".session-history-notice")).toBeVisible();
     await history.live();
     await expect(fullHistory).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".session-history-notice")).toHaveCount(0);
-    await page.getByRole("button", { name: /Show earlier/ }).click();
+    await scrollForEarlierMessages(page);
     publish("replacement", 1);
     await expect(log).toContainText("replacement message 0");
     await expect(log).not.toContainText("original message");
     await expect(page.locator(".session-history-notice")).toHaveCount(0);
+    await expect(fullHistory).toHaveAttribute("aria-pressed", "true");
   } finally {
     await page.close();
     await f.close();

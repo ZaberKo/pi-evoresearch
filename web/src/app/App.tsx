@@ -29,6 +29,7 @@ export function App() {
   const route = useDashboardRoute();
   const [draft, setDraft] = useState("");
   const [mode, setMode] = useState<DeliveryMode>("queue");
+  const [movingTimeline, setMovingTimeline] = useState(false);
   const [populationMetrics, setPopulationMetrics] =
     useState<Set<string> | null>(null);
   const {
@@ -109,6 +110,7 @@ export function App() {
                 onSelect={(target) => route.openPage("agents", target)}
                 readonly={readonly}
                 historical={historical}
+                navigating={historyLoading || movingTimeline}
               >
                 <ResearcherComposer
                   text={draft}
@@ -168,6 +170,7 @@ export function App() {
           </div>
         </div>
         <HistoryBar
+          onNavigationChange={setMovingTimeline}
           shownSeq={snapshot.as_of_seq}
           cursor={connection.cursor}
           latest={connection.latest}

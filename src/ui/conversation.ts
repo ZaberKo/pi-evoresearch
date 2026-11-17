@@ -39,24 +39,6 @@ type DisposableComponent = Component & {
   setHideThinkingBlock?(hide: boolean): void;
 };
 
-/** Keep a tool result with the assistant call that owns it at the page boundary. */
-export function recentConversationEntries(
-  entries: NativeEntry[],
-  limit: number,
-) {
-  let start = Math.max(0, entries.length - limit);
-  const first = entries.slice(start).find((entry) => entry.message)?.message;
-  if (first?.role === "toolResult") {
-    for (let index = start - 1; index >= 0; index--) {
-      if (entries[index]?.message?.role === "assistant") {
-        start = index;
-        break;
-      }
-    }
-  }
-  return { entries: entries.slice(start), earlier: start };
-}
-
 export interface ConversationSources {
   tool?(name: string): ToolDefinition | undefined;
   message?(customType: string): MessageRenderer | undefined;
@@ -87,6 +69,7 @@ export class ConversationView {
     { result: ToolResult; component: ToolExecutionComponent | Text }
   >();
   private nested = new Map<string, NestedCallsView>();
+  private checkpoint: number | undefined;
   constructor(
     private tui: TUI,
     private cwd: string,
@@ -106,6 +89,10 @@ export class ConversationView {
 
   reset(entries: NativeEntry[]) {
     this.dispose();
+    this.appendEntries(entries);
+  }
+
+  private appendEntries(entries: NativeEntry[]) {
     for (const entry of entries) {
       if (entry.message) this.append(entry.message);
       else if (entry.type) {
@@ -115,6 +102,42 @@ export class ConversationView {
           this.append(message as unknown as Message);
       }
     }
+  }
+
+  /** The durable prefix can be reused after all of its tool calls have returned. */
+  markCheckpoint(): boolean {
+    if (
+      this.streaming ||
+      [...this.tools.keys()].some((id) => !this.completedTools.has(id))
+    )
+      return false;
+    this.checkpoint = this.components.length;
+    this.clearToolState();
+    return true;
+  }
+
+  replaceAfterCheckpoint(entries: NativeEntry[]) {
+    if (this.checkpoint === undefined) return;
+    for (const component of this.components.splice(this.checkpoint))
+      component.dispose?.();
+    this.clearToolState();
+    this.appendEntries(entries);
+  }
+
+  /** A live history page contains finished turns before the current components. */
+  prependCompleted(entries: NativeEntry[]): Component[] {
+    const page = new ConversationView(
+      this.tui,
+      this.cwd,
+      this.sources,
+      this.showHidden,
+      this.preferences,
+    );
+    page.setExpanded(this.expanded);
+    page.setHideThinking(this.hideThinking);
+    page.reset(entries);
+    this.components.unshift(...page.components);
+    return page.components;
   }
   restoreStreaming(
     message: AssistantMessage | undefined,
@@ -467,6 +490,10 @@ export class ConversationView {
   dispose() {
     for (const component of this.components) component.dispose?.();
     this.components.length = 0;
+    this.checkpoint = undefined;
+    this.clearToolState();
+  }
+  private clearToolState() {
     this.tools.clear();
     this.completedTools.clear();
     this.nested.clear();

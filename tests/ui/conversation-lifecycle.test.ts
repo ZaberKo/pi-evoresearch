@@ -86,6 +86,7 @@ async function livePanel() {
 
 function expectRetainedSession(text: string) {
   expect(text).toContain("Retained research evidence");
+  expect(text).toContain("Session: /tmp/live-researcher.jsonl");
   expect(text).toContain("Research Model");
   expect(text).toContain("12.0k/100.0k");
   expect(text).toContain("think:high");
@@ -102,7 +103,7 @@ describe("conversation disconnects", () => {
     expectRetainedSession(disconnected);
     expect(disconnected).toContain("TPS: —");
     expect(disconnected).not.toContain("compacting");
-    expect(disconnected).toContain("Disconnected · message input unavailable");
+    expect(disconnected).toContain("Disconnected. Message input unavailable");
     const polls = vi.mocked(client.get).mock.calls.length;
     await vi.advanceTimersByTimeAsync(500);
     expect(client.get).toHaveBeenCalledTimes(polls);
@@ -175,6 +176,8 @@ describe("persisted conversation ownership", () => {
         "worker",
         data.as_of_seq,
         "context",
+        undefined,
+        { terminal: true },
       );
     } finally {
       pane.dispose();
@@ -255,8 +258,6 @@ describe("persisted conversation ownership", () => {
     try {
       await pane.sync(data);
       pane.open("reviewer", "worker");
-      await vi.advanceTimersByTimeAsync(250);
-      pane.handleKey("\x1b[B");
       await pane.sync(data);
       await vi.advanceTimersByTimeAsync(250);
       expect(client.get).toHaveBeenCalledWith(
@@ -269,7 +270,7 @@ describe("persisted conversation ownership", () => {
   });
 
   it.each(["completed", "failed", "interrupted"] as const)(
-    "does not poll either the latest or fixed %s review",
+    "reads the saved log and does not poll a %s review",
     async (status) => {
       const { pane, data } = paneFixture();
       data.reviews = [
@@ -289,83 +290,97 @@ describe("persisted conversation ownership", () => {
         expect(client.get).not.toHaveBeenCalled();
         expect(client.sessionLog).toHaveBeenLastCalledWith(
           expect.anything(),
-          "reviewer:worker",
-          data.as_of_seq,
-          "context",
-        );
-        pane.handleKey("\x1b[B");
-        await pane.sync(data);
-        await vi.advanceTimersByTimeAsync(1000);
-        expect(client.get).not.toHaveBeenCalled();
-        expect(client.sessionLog).toHaveBeenLastCalledWith(
-          expect.anything(),
           "review:review-one",
           data.as_of_seq,
           "context",
+          undefined,
+          { terminal: true },
         );
-      } finally {
-        pane.dispose();
-      }
-    },
-  );
-
-  it.each([false, true])(
-    "follows a new review only when Latest is selected (fixed older round: %s)",
-    async (fixed) => {
-      const { pane, data } = paneFixture();
-      const earlier = {
-        worker_id: "worker",
-        review_id: "review-one",
-        reviewer_id: "reviewer-one",
-        status: "completed",
-        decision: "approved",
-      } as Review;
-      const before = { ...data, reviews: [earlier] };
-      try {
-        await pane.sync(before);
-        pane.open("reviewer", "worker");
-        if (fixed) pane.handleKey("\x1b[B");
-        await pane.sync(before);
-        expect(pane.target).toBe(
-          fixed ? "review:review-one" : "reviewer:worker",
-        );
-        expect(client.get).not.toHaveBeenCalled();
-
-        const current = {
-          ...earlier,
-          review_id: "review-two",
-          reviewer_id: "reviewer-two",
-          status: "running",
-          decision: null,
-        } as Review;
-        await pane.sync({ ...before, reviews: [earlier, current] });
-        await vi.advanceTimersByTimeAsync(500);
-        if (fixed) {
-          expect(pane.target).toBe("review:review-one");
-          expect(pane.label()).toContain("reviewer-one");
-          expect(client.get).not.toHaveBeenCalled();
-        } else {
-          expect(pane.target).toBe("reviewer:worker");
-          expect(client.get).toHaveBeenCalledWith(
-            expect.anything(),
-            "/api/session-live?target=reviewer%3Aworker",
-          );
-        }
-
-        await pane.sync({
-          ...before,
-          reviews: [earlier, { ...current, status: "completed" }],
-        });
-        const polls = vi.mocked(client.get).mock.calls.length;
+        pane.handleKey("[");
+        pane.handleKey("]");
+        await pane.sync(data);
         await vi.advanceTimersByTimeAsync(1000);
-        expect(client.get).toHaveBeenCalledTimes(polls);
+        expect(client.get).not.toHaveBeenCalled();
+        expect(client.sessionLog).toHaveBeenCalledOnce();
       } finally {
         pane.dispose();
       }
     },
   );
 
-  it("clears an earlier Latest conversation when a new review has no session yet, even while scrolled up", async () => {
+  it("opens the newest numbered review, then keeps the selected round while new reviews appear", async () => {
+    const { pane, data } = paneFixture();
+    const first = {
+      worker_id: "worker",
+      review_id: "review-one",
+      reviewer_id: "reviewer-one",
+      status: "completed",
+      decision: "approved",
+    } as Review;
+    const second = {
+      ...first,
+      review_id: "review-two",
+      reviewer_id: "reviewer-two",
+    } as Review;
+    const third = {
+      ...second,
+      review_id: "review-three",
+      reviewer_id: "reviewer-three",
+      status: "running",
+      decision: null,
+    } as Review;
+    const before = { ...data, reviews: [first, second] };
+    const after = { ...data, reviews: [first, second, third] };
+    try {
+      await pane.sync(before);
+      pane.open("reviewer", "worker");
+      await pane.sync(before);
+      expect(pane.label()).toBe("Worker worker › Review 2");
+      expect(pane.target).toBe("review:review-two");
+
+      pane.handleKey("[");
+      expect(pane.label()).toBe("Worker worker › Review 1");
+      expect(pane.target).toBe("review:review-one");
+      pane.handleKey("[");
+      expect(pane.target).toBe("review:review-one");
+
+      pane.handleKey("]");
+      expect(pane.target).toBe("review:review-two");
+      pane.handleKey("]");
+      expect(pane.target).toBe("review:review-two");
+      await pane.sync(after);
+      expect(pane.target).toBe("review:review-two");
+      expect(client.get).not.toHaveBeenCalled();
+
+      pane.handleKey("]");
+      await pane.sync(after);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(pane.label()).toBe("Worker worker › Review 3");
+      const [identity] = pane.statusLines(80, "read only");
+      expect(identity).toContain("Reviewer reviewer-three");
+      expect(identity).toContain("running");
+      expect(client.get).toHaveBeenCalledWith(
+        expect.anything(),
+        "/api/session-live?target=review%3Areview-three",
+      );
+
+      await pane.sync({
+        ...after,
+        reviews: [first, second, { ...third, status: "completed" }],
+      });
+      const polls = vi.mocked(client.get).mock.calls.length;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(client.get).toHaveBeenCalledTimes(polls);
+
+      pane.close();
+      pane.open("reviewer", "worker");
+      expect(pane.label()).toBe("Worker worker › Review 3");
+    } finally {
+      pane.dispose();
+    }
+  });
+
+  it("clears a previous conversation when switching to a review whose session is pending", async () => {
     const { pane, data } = paneFixture();
     const earlier = {
       worker_id: "worker",
@@ -386,6 +401,7 @@ describe("persisted conversation ownership", () => {
     };
     vi.mocked(client.sessionLog).mockResolvedValue({
       ...empty,
+      path: "/tmp/review-one.jsonl",
       entries: [
         {
           type: "message",
@@ -401,16 +417,12 @@ describe("persisted conversation ownership", () => {
       await pane.sync(before);
       pane.open("reviewer", "worker");
       await pane.sync(before);
+      expect(pane.sessionPath).toBe("/tmp/review-one.jsonl");
       expect(pane.render(120, 20).join("\n")).toContain(
         "Only the previous review knows this",
       );
       pane.transcript.scroll.scrollTo(0, { disableFollow: true });
-      vi.mocked(client.sessionLog).mockReturnValueOnce(
-        new Promise((resolve) => {
-          release = resolve;
-        }),
-      );
-      updating = pane.sync({
+      const after: typeof before = {
         ...before,
         as_of_seq: before.as_of_seq + 1,
         reviews: [
@@ -424,15 +436,27 @@ describe("persisted conversation ownership", () => {
             session: null,
           },
         ],
-      });
+      };
+      await pane.sync(after);
+      expect(pane.sessionPath).toBe("/tmp/review-one.jsonl");
+      vi.mocked(client.sessionLog).mockReturnValueOnce(
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+      );
+      pane.handleKey("]");
+      updating = pane.sync(after);
+      expect(pane.sessionPath).toBeNull();
       expect(pane.render(120, 20).join("\n")).not.toContain(
         "Only the previous review knows this",
       );
       expect(client.sessionLog).toHaveBeenLastCalledWith(
         expect.anything(),
-        "reviewer:worker",
-        before.as_of_seq + 1,
+        "review:review-two",
+        after.as_of_seq,
         "context",
+        undefined,
+        { terminal: true },
       );
       release!(empty);
       await updating;

@@ -10,10 +10,10 @@ export class NestedCallsView implements Component {
   }
   invalidate() {}
   render(width: number): string[] {
-    const lines = [`  Nested calls · ${this.record.calls.length}`];
+    const lines = [`  Nested calls (${this.record.calls.length})`];
     if (this.expanded)
       for (const call of this.record.calls) {
-        lines.push(`  ${call.name} · ${call.status}`);
+        lines.push(`  ${call.name}  ${call.status}`);
         if (call.arguments !== undefined)
           lines.push(`    ${JSON.stringify(call.arguments)}`);
         else if (call.argumentsBytes !== undefined)

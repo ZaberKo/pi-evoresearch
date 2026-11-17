@@ -172,7 +172,7 @@ try {
   await wait(() => screenOutput(mark).includes("[2 Population]"));
   await wait(() => screenOutput(mark).includes("Baseline"));
   send("\r");
-  await wait(() => screenOutput(mark).includes("Baseline · Details"));
+  await wait(() => screenOutput(mark).includes("Baseline directory:"));
   if (host === "tmux") {
     tmuxResult.details = true;
     // Short enough that the baseline details overflow and must scroll.
@@ -184,15 +184,15 @@ try {
     );
     await wait(() => {
       const screen = tmux("capture-pane", "-p");
-      return screen.includes("· Details") && !screen.includes("│");
+      return /Lines \d+–\d+\/\d+/.test(screen) && !screen.includes("│");
     });
     tmuxResult.resized = true;
     const screen = tmux("capture-pane", "-p");
-    const oldRange = screen.match(/Details \d+–\d+\/\d+/)?.[0];
+    const oldRange = screen.match(/Lines \d+–\d+\/\d+/)?.[0];
     assert(oldRange, "Missing details scroll range");
     const detailRow = screen
       .split("\n")
-      .findIndex((line) => line.includes("· Details"));
+      .findIndex((line) => line.includes(oldRange));
     assert(detailRow >= 0);
     send(fullscreen ? `\x1b[<65;5;${detailRow + 3}M` : "\x1b[6~");
     await wait(() => !tmux("capture-pane", "-p").includes(oldRange));
@@ -217,26 +217,22 @@ try {
   mark = output.length;
   send("1");
   await wait(() => screenOutput(mark).includes("[1 Agents]"));
-  send("\r"); // Open Researcher from the Agents tree in browse mode.
-  await wait(() => screenOutput().includes("Researcher · browse history"));
+  mark = output.length;
+  send("\r");
+  await wait(() => screenOutput(mark).includes("Agents › Researcher"));
+  await wait(() => screenOutput(mark).includes("[Context]"));
+  await wait(() => /READ ONLY +◆ Researcher/.test(screenOutput(mark)));
   // The fixture deliberately uses an unavailable model. Failed Researchers
   // remain browsable, but neither Enter nor Ctrl+N may enable message input.
   await wait(() =>
-    screenOutput().includes("Researcher failed · message input unavailable"),
+    screenOutput().includes("Researcher failed. Message input unavailable"),
   );
   mark = output.length;
   send("\r");
-  await wait(() =>
-    screenOutput(mark).includes(
-      "Researcher failed · message input unavailable",
-    ),
-  );
-  assert(!screenOutput(mark).includes("Researcher · input"));
-  mark = output.length;
   send("\x0e");
-  // Pi can omit unchanged terminal rows when the notice stays the same.
+  // Disabled inputs leave the rendered status unchanged.
   await sleep(200, undefined, { signal: abort.signal });
-  assert(!screenOutput(mark).includes("Researcher · input"));
+  assert(!/\bINPUT +◆ Researcher/.test(screenOutput(mark)));
   // Return to the Agents tree, then ordinary Pi.
   send("\x1b");
   await settleEscape();
@@ -268,14 +264,16 @@ try {
   mark = output.length;
   send("/evoresearch view\r");
   await wait(() => screenOutput(mark).includes("[1 Agents]"));
+  mark = output.length;
   send("\r");
-  await wait(() => screenOutput(mark).includes("Stopped research · read only"));
-  send("\x0e");
+  await wait(() => /READ ONLY +◆ Researcher/.test(screenOutput(mark)));
   await wait(() =>
-    screenOutput(mark).includes(
-      "Stopped research · read only · message input unavailable",
-    ),
+    screenOutput(mark).includes("Stopped research. Message input unavailable"),
   );
+  mark = output.length;
+  send("\x0e");
+  await sleep(200, undefined, { signal: abort.signal });
+  assert(!/\bINPUT +◆ Researcher/.test(screenOutput(mark)));
   send("\x1b");
   await settleEscape();
   send("\x1b");

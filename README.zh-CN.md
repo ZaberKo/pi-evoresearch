@@ -154,6 +154,8 @@ run-2/…             后续运行，包括失败尝试
 
 只重启或重载前台 Pi 不会更新仍在运行的后台 Supervisor。仅修改 Dashboard 时，执行 `pnpm build:web` 并刷新浏览器。使用演示数据开发 Dashboard 时，运行 `pnpm dev:fixtures`，打开它打印的链接。
 
+运行 `pnpm dev:fixtures tui` 可在终端预览。`pnpm dev:fixtures dashboard` 和 `pnpm dev:fixtures tui` 都可以在末尾指定 `running`、`paused` 或 `stopped`，按 Ctrl+C 退出。
+
 调试、依赖和平台覆盖见[开发指南](docs/cn/DEVELOPMENT.md)与[测试说明](docs/cn/TESTING.md)。Windows 在 Job Objects 不可用时继续以 best-effort 模式清理进程；强制终止可能遗留后代进程。详见[进程清理限制](docs/cn/STORAGE.md)。
 
 ### 删除旧 SQLite 数据

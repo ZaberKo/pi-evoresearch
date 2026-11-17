@@ -65,18 +65,20 @@ Agents 是默认入口。它展示当前委派关系，Reviewer 放在对应 Wor
 
 ```text
 Researcher                         running
-├─ Worker abcdefghijkl             evaluating · 方案简述
-└─ Worker mnopqrstuvwx             reviewing  · 方案简述
+├─ Worker abcdefghijkl             evaluating
+│  方案简述
+└─ Worker mnopqrstuvwx             reviewing
+   方案简述
    └─ Reviewer                     reviewing
 ```
 
 ↑/↓ 选择 Agent，Enter 打开会话；会话里 Esc 返回原页面。Researcher 会话可显式启用输入，Worker 与 Reviewer 只读。已经打开的会话在 Agent 结束后仍可阅读。首页只读查看停止的研究时保留 Researcher 入口，历史 Worker 从 Population 打开。
 
-Population 的列表中 ↑/↓ 选择 Worker，Ctrl+F 筛选；Worker 按创建时间排列，不按继承关系缩进。Enter 打开选中 Worker 详情，**c** 打开它的会话，**r** 打开它的审查会话；审查会话中 ↑/↓ 切换最新会话和已保存的历次审查。baseline 展示证据和指标，没有 Agent 会话。
+Population 的列表中 ↑/↓ 选择 Worker，Ctrl+F 筛选。Worker 按创建时间排列。Enter 打开选中 Worker 详情，**c** 打开它的会话，**r** 打开它的审查会话。Baseline 详情展示证据和指标。
 
 三页均占满终端，标题、选中项和运行状态使用当前 Pi 主题配色：运行中用强调色，等待/暂停用警示色，成功用绿色，失败用红色，次要信息与停止状态置灰；同时保留状态文字。
 
-所有操作都有键盘路径，底部一行列出当前可用按键。鼠标行为跟随 Pi 的 TUI 模式，面板不另行捕获鼠标：
+所有操作都有键盘路径，底部列出常用按键。鼠标行为跟随 Pi 的 TUI 模式，面板不另行捕获鼠标：
 
 - **fullscreen（默认）**：Pi 原生分发鼠标：可点击页签、Agent 行、Population 条目和输入框，滚轮滚动当前页面或会话，不影响宿主会话。点击以外的拖动交给 Pi 原生文字选择，默认松开即复制（Pi 设置 `fullscreenCopyOnSelect`）。
 - **regular**：在 Pi 设置中把 `tuiMode` 设为 `regular`，或以 `pi --tui-mode regular` 启动。鼠标完全交给终端，可直接拖选、复制文字，滚轮照常作用于终端；面板用键盘操作。
@@ -89,7 +91,7 @@ Population 使用全宽列表，Enter 打开所选条目的全宽详情，Esc �
 
 Population 第一项是已测量的 baseline，它不计为 Worker；其后的 `commit` 表示基线代码的 Git 提交哈希缩写。列表显示主指标和数值辅助观测摘要；选中项的详情分别列出 **Primary objectives** 和 **Auxiliary observables**，包括文本、布尔值及结构化观察。
 
-列表和详情分别使用全宽页面，标题行右侧显示当前行范围；Enter 打开详情，Esc 返回列表。长摘要会换行，可用 **PgUp/PgDn**（fullscreen 下也可用滚轮）滚动。列表中的 ↑/↓ 用于选择，详情中的 ↑/↓ 用于逐行滚动。摘要中的 `≈` 表示舍入，详情显示完整数值；`—` 表示没有结果。正式完成前的运行测量不会冒充 Worker 最终分数。
+列表右侧的 `Items` 按条目计数，Baseline 算一项。详情只有在正文超出屏幕时才显示 `Lines`，用于标明当前可见的行。长摘要会换行，可用 **PgUp/PgDn**（fullscreen 下也可用滚轮）滚动。列表中的 ↑/↓ 用于选择，详情中的 ↑/↓ 用于逐行滚动。摘要中的 `≈` 表示舍入，详情显示完整数值。Worker 正式完成并提交结果后才显示最终指标。
 
 ### tmux
 
@@ -115,7 +117,7 @@ set -g extended-keys on
 
 发送消息后会跟随新输出；再次手动向上滚动时暂停跟随，手动滚回底部或浏览状态按 Ctrl+End 可恢复。仅编辑草稿不会跳转历史位置。
 
-输入时，Ctrl+←/→、Ctrl+End、PgUp/PgDn 保留 Pi 编辑行为。**Ctrl+N** 在输入和浏览之间切换；Esc 也可退出输入，fullscreen 下点击输入框上边框同样回到浏览状态。浏览状态的 Enter 只启用输入，不发送草稿；切换模式或页面均保留草稿。Population 的 Ctrl+F 筛选使用 Pi 原生单行输入框，与 Researcher 草稿互不影响。停止后的只读面板仍显示置灰输入框，按 Enter 或 Ctrl+N 会提示研究已停止，不能输入。
+输入时，Ctrl+←/→、Ctrl+End、PgUp/PgDn 保留 Pi 编辑行为。**Ctrl+N** 在输入和浏览之间切换。Esc 或 fullscreen 下点击输入框上边框也可回到浏览状态。浏览状态的 Enter 进入输入，草稿要在编辑时发送。切换模式或页面会保留草稿。Population 的 Ctrl+F 筛选使用独立的 Pi 原生单行输入框。研究停止后，置灰的输入区会显示输入不可用的原因。
 
 Ctrl+N 仅在 Researcher 会话页面生效，不注册全局快捷键，也不影响 Pi 会话选择器中的同名快捷键。若前台 Pi 的其他按键操作占用此键，保留原绑定，使用 Enter 启用输入、Esc 退出；后台 Researcher 插件的快捷键不转发到面板。macOS 使用 Control 键，不是 Command 键。
 
@@ -127,16 +129,18 @@ Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要
 
 在 Researcher 浏览状态、Worker 或 Reviewer 会话中：
 
-| 按键                           | 作用                             |
-| ------------------------------ | -------------------------------- |
-| c                              | 切换完整历史与压缩后保留的上下文 |
-| p                              | 保存的历史分页时，加载更早记录   |
-| PgUp / PgDn                    | 滚动会话                         |
-| Ctrl+End                       | 回到最新消息并跟随更新           |
+| 按键                           | 作用 |
+| ------------------------------ | ---- |
+| `c`                            | `full history` 打开完整历史，`context` 返回保留上下文 |
+| `r`                            | 在有审查记录的 Worker 对话中打开最新一轮，Esc 返回该 Worker |
+| ↑ / ↓、PgUp / PgDn             | 滚动会话。Full History 到顶后继续上滚可加载更早记录 |
+| `[`                            | Reviewer 中查看上一轮审查 |
+| `]`                            | Reviewer 中查看下一轮审查 |
+| Ctrl+End                       | 回到最新消息并跟随更新 |
 | Pi 的工具展开键，默认 Ctrl+O   | 展开或收起工具输出、摘要和 skill |
-| Pi 的 thinking 键，默认 Ctrl+T | 显示或隐藏 thinking              |
+| Pi 的 thinking 键，默认 Ctrl+T | 显示或隐藏 thinking |
 
-工具展开和 thinking 切换在 Researcher 输入状态也可用。记录来自 Pi 原生 JSONL；保留上下文包括摘要、仍保留的消息及已保存的基础 system prompt。它不是逐次模型请求的完整记录，不包含插件临时改写的全部请求内容。
+有多轮审查时，Reviewer 底栏显示切换按键。工具展开和 thinking 切换在 Researcher 输入状态也可用。保留上下文从 Pi 的 JSONL 读取，包括基础 system prompt、最近的摘要和保留消息。插件仅在模型请求前做的临时修改不会显示在这里。
 
 会话默认存放在用户级 Pi sessions 目录，按角色的工作目录分组，不按角色名称分目录。正式角色和 pi-subagents 助手的具体位置见[会话存储](STORAGE.md#原生会话引用)。
 

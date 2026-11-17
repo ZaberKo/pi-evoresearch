@@ -16,7 +16,7 @@ describe("Researcher input during HTTP submission", () => {
     const { panel, data } = panelFixture();
     await panel.refresh();
     await vi.waitFor(() =>
-      expect(panel.render(120).join("\n")).toContain("input"),
+      expect(panel.render(120).join("\n")).toContain("INPUT"),
     );
     panel.editor.setText("Keep this draft");
     vi.mocked(client.snapshot).mockRejectedValue(
@@ -25,7 +25,7 @@ describe("Researcher input during HTTP submission", () => {
     await vi.waitFor(async () => {
       await panel.refresh();
       expect(panel.render(120).join("\n")).toContain(
-        "Disconnected · message input unavailable",
+        "Disconnected. Message input unavailable",
       );
     });
     panel.handleInput("\r");
@@ -93,7 +93,7 @@ describe("Researcher input during HTTP submission", () => {
     expect(client.command).not.toHaveBeenCalled();
     expect(panel.editor.getText()).toBe("");
     const rendered = panel.render(160).join("\n");
-    expect(rendered).toContain("Researcher failed · message input unavailable");
+    expect(rendered).toContain("Researcher failed. Message input unavailable");
     expect(rendered).toContain("HTTP 429: quota exhausted");
     expect(rendered).toContain("/evoresearch resume");
 
@@ -108,7 +108,7 @@ describe("Researcher input during HTTP submission", () => {
     panel.handleInput("\r");
     expect(client.command).not.toHaveBeenCalled();
     expect(panel.render(160).join("\n")).toContain(
-      "Research paused · message input unavailable",
+      "Research paused. Message input unavailable",
     );
     data.research.status = "running";
     data.research.pause_reason = null;
@@ -136,7 +136,7 @@ describe("Researcher input during HTTP submission", () => {
     panel.editor.onSubmit?.("Cannot bypass API error");
     expect(client.command).not.toHaveBeenCalled();
     expect(panel.render(160).join("\n")).toContain(
-      "Researcher API error · message input unavailable",
+      "Researcher API error. Message input unavailable",
     );
   });
 });

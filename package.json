@@ -34,7 +34,7 @@
     "pi-sync": "pnpm install --frozen-lockfile && pnpm check && pnpm build",
     "test": "pnpm build && vitest run",
     "test:ui": "pnpm --filter @pi-evoresearch/dashboard test",
-    "dev:fixtures": "pnpm --filter @pi-evoresearch/dashboard dev:fixtures",
+    "dev:fixtures": "node --import tsx src/dev/main.ts",
     "dev:web": "pnpm --filter @pi-evoresearch/dashboard dev",
     "prepack": "pnpm build",
     "check:pack": "tsx scripts/check-pack.ts",

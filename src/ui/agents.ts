@@ -27,8 +27,7 @@ export function activeAgents(
       label: "Researcher",
       prefix: "",
       status: readOnly ? "stopped" : snapshot.research.researcher_status,
-      description:
-        "Research decisions and proposals · Enter to open conversation",
+      description: "Enter to read the Researcher’s conversation",
     },
   ];
   const workers = readOnly
@@ -66,7 +65,7 @@ export function activeAgents(
         label: "Reviewer",
         prefix: (last ? "   " : "│  ") + "└─ ",
         status: currentReview?.status ?? "starting",
-        description: "Reviewing " + worker.worker_id + " · read only",
+        description: "Enter to read the Reviewer’s conversation (read only)",
       });
   }
   return nodes;
@@ -85,5 +84,5 @@ export function workerStatus(
 
 /** Stable identity shared by the delegation tree and population list. */
 export function workerLabel(id: string): string {
-  return "Worker · " + id;
+  return "Worker " + id;
 }

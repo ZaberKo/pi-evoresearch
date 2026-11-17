@@ -66,10 +66,12 @@ describe("population metric inspector", () => {
     options.rows[2]!.parent_worker_id = options.rows[1]!.worker_id;
     const view = populationView(options);
     const left = view.lines;
-    const headers = left.filter((line) => line.includes("Worker ·"));
-    expect(headers.map((line) => line.indexOf("Worker ·"))).toEqual([2, 2, 2]);
+    const headers = left.filter((line) => line.includes("Worker worker-"));
+    expect(headers.map((line) => line.indexOf("Worker worker-"))).toEqual([
+      2, 2, 2,
+    ]);
     expect(left.join("\n")).not.toMatch(/[├└⊞]/);
-    expect(left.join("\n")).toContain("Baseline · commit aaaaaaaaaaaa");
+    expect(left.join("\n")).toContain("Baseline  commit aaaaaaaaaaaa");
     const right = populationView({ ...options, page: "details" }).lines.map(
       (line) => line.trimEnd(),
     );
@@ -80,8 +82,8 @@ describe("population metric inspector", () => {
   it.each([44, 120])(
     "keeps list and detail pages full height at width %i",
     (width) => {
-      const options = { ...fixture(0), width, height: 50, index: -1 };
       for (const page of ["list", "details"] as const) {
+        const options = { ...fixture(0), width, height: 50, index: -1 };
         const short = populationView({ ...options, page });
         options.snapshot.research.baseline.result.auxiliary.notes = Array.from(
           { length: 100 },
@@ -91,14 +93,16 @@ describe("population metric inspector", () => {
         for (const view of [short, long]) {
           expect(view.lines).toHaveLength(50);
           expect(view.contentHeight).toBe(48);
-          expect(view.lines[1]).toBe("─".repeat(width));
-          expect(view.lines[0]).toMatch(
-            page === "list" ? /Items 1–1\/1$/ : /Details \d+–\d+\/\d+$/,
-          );
+          expect(view.lines[1]).toBe(page === "list" ? "─".repeat(width) : "");
+          if (page === "list") expect(view.lines[0]).toMatch(/Items 1–1\/1$/);
           expect(view.lines.join("\n")).not.toContain(" │ ");
           expect(view.lines.every((line) => visibleWidth(line) <= width)).toBe(
             true,
           );
+        }
+        if (page === "details") {
+          expect(short.lines[0]).toMatch(/^Baseline(?:  PF)?$/);
+          expect(long.lines[0]).toMatch(/^Baseline.*Lines \d+–\d+\/\d+$/);
         }
       }
     },
@@ -117,7 +121,7 @@ describe("population metric inspector", () => {
     for (let listScroll = 0; listScroll < 70; listScroll += 8) {
       const view = populationView({ ...options, listScroll });
       expect(view.scroll).toBe(first.scroll);
-      expect(view.lines[0]).toContain("Population · Baseline + 2 Workers");
+      expect(view.lines[0]).toContain("Population  Baseline + 2 Workers");
       listText += view.lines.join("\n");
     }
     expect(listText).toContain("LAST_DESCRIPTION_WORD");
@@ -141,7 +145,7 @@ describe("population metric inspector", () => {
     expect(wholeList.lines[0]).toContain("Items 1–3/3");
 
     const firstWorker = wholeList.lines.findIndex((line) =>
-      line.includes("Worker · worker-0"),
+      line.includes("Worker worker-0"),
     );
     const partial = populationView({
       ...filtered,
@@ -150,9 +154,7 @@ describe("population metric inspector", () => {
     });
     expect(partial.lines[0]).toContain("Items 2–2/3");
     expect(partial.lines.slice(2).join("\n")).toContain("Long description");
-    expect(partial.lines.slice(2).join("\n")).not.toContain(
-      "Worker · worker-0",
-    );
+    expect(partial.lines.slice(2).join("\n")).not.toContain("Worker worker-0");
 
     const end = populationView({ ...filtered, height: 5, listScroll: 1000 });
     expect(end.lines[0]).toContain("Items 3–3/3");
@@ -213,7 +215,7 @@ describe("population metric inspector", () => {
     let text = "";
     for (let scroll = 0; scroll < 260; scroll += 10) {
       const view = populationView({ ...options, page: "details", scroll });
-      expect(view.lines[0]).toContain("Worker · worker-70");
+      expect(view.lines[0]).toContain("Worker worker-70");
       expect(view.lines.length).toBeLessThanOrEqual(options.height);
       text += view.lines.join("\n");
     }
@@ -266,7 +268,7 @@ describe("population metric inspector", () => {
     const text = workerMetrics(worker, snapshot.task).join("\n");
     expect(text).toContain("Auxiliary observables\n  None defined");
     expect(workerMetricSummary(worker, snapshot.task)[1]).toBe(
-      "Aux · No numeric values",
+      "Aux: No numeric values",
     );
     for (const index of [-1, 0])
       expect(

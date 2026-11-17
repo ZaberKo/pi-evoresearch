@@ -11,7 +11,7 @@ export function surface(
   const line = truncateToWidth(text, width);
   const padded = line + " ".repeat(Math.max(0, width - visibleWidth(line)));
   const background = selected ? "selectedBg" : "userMessageBg";
-  // Restore the surface after badge resets and Pi's truncation resets. Keep
+  // Restore the surface after nested styles and Pi's truncation resets. Keep
   // the latter's foreground/style reset; only the enclosing background resumes.
   const ansi = theme.getBgAnsi?.(background);
   return (
@@ -24,15 +24,6 @@ export function surface(
         : padded,
     ) ?? padded
   );
-}
-
-export function badge(
-  theme: Theme,
-  text: string,
-  color: Parameters<Theme["fg"]>[0] = "accent",
-): string {
-  const value = theme.fg(color, " " + text + " ");
-  return theme.bg?.("selectedBg", value) ?? value;
 }
 
 export function statusIcon(status: string): string {

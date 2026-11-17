@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Conversation } from "./Conversation";
-import { conversationItems, contentBlocks } from "./session-content";
+import { Conversation, ToolDetails } from "./Conversation";
+import {
+  conversationItems,
+  contentBlocks,
+  type ToolItem,
+} from "./session-content";
 
 const message = (id: string, role: string, fields: object) => ({
   id,
@@ -67,8 +71,11 @@ describe("structured session presentation", () => {
         },
       }),
     ];
-    expect(conversationItems(entries)).toHaveLength(1);
-    const html = renderToStaticMarkup(<Conversation entries={entries} />);
+    const items = conversationItems(entries);
+    expect(items).toHaveLength(1);
+    const html = renderToStaticMarkup(
+      <ToolDetails tool={items[0] as ToolItem} />,
+    );
     expect(html).toContain("Nested tool calls");
     expect(html).toContain("write");
     expect(html).toContain("Blocked");
@@ -108,7 +115,10 @@ describe("structured session presentation", () => {
     expect(html).toContain("<strong>Checking</strong>");
     expect(html).toMatch(/<details class="session-thinking[ "]/);
     expect(html.match(/class="session-tool /g)).toHaveLength(2);
-    expect(html.match(/A is running/g)).toHaveLength(1);
+    expect(html).not.toContain("A is running");
+    expect(
+      renderToStaticMarkup(<ToolDetails tool={items[1] as ToolItem} />),
+    ).toContain("A is running");
     expect(html).toContain("Returned");
     expect(html).toContain("Error");
     expect(html).not.toContain("Completed");
@@ -139,51 +149,53 @@ describe("structured session presentation", () => {
   });
 
   it("shows full typed arguments and structured results for arbitrary plugin tools without HTML execution", () => {
-    const html = renderToStaticMarkup(
-      <Conversation
-        entries={[
-          message("call", "assistant", {
-            content: [
-              {
-                type: "toolCall",
-                id: "plugin",
-                name: "external_tool",
-                arguments: {
-                  markdown: "line 1\nline 2",
-                  actualNull: null,
-                  stringNull: "null",
-                  nested: { enabled: false },
-                },
-              },
-            ],
-          }),
-          message("output", "toolResult", {
-            toolCallId: "plugin",
-            isError: false,
-            content: [
-              {
-                type: "text",
-                text: "<script>alert(1)</script>\n**literal log**",
-              },
-            ],
-            details: { job_id: "123", status: "running" },
-          }),
-          message("response", "assistant", {
-            content: [
-              {
-                type: "text",
-                text: "<script>alert(2)</script>\n\n[unsafe](javascript:alert(1))",
-              },
-            ],
-          }),
-        ]}
-      />,
-    );
+    const entries = [
+      message("call", "assistant", {
+        content: [
+          {
+            type: "toolCall",
+            id: "plugin",
+            name: "external_tool",
+            arguments: {
+              markdown: "line 1\nline 2",
+              actualNull: null,
+              stringNull: "null",
+              nested: { enabled: false },
+            },
+          },
+        ],
+      }),
+      message("output", "toolResult", {
+        toolCallId: "plugin",
+        isError: false,
+        content: [
+          {
+            type: "text",
+            text: "<script>alert(1)</script>\n**literal log**",
+          },
+        ],
+        details: { job_id: "123", status: "running" },
+      }),
+      message("response", "assistant", {
+        content: [
+          {
+            type: "text",
+            text: "<script>alert(2)</script>\n\n[unsafe](javascript:alert(1))",
+          },
+        ],
+      }),
+    ];
+    const html = renderToStaticMarkup(<Conversation entries={entries} />);
+    const tool = conversationItems(entries).find(
+      (item) => item.kind === "tool",
+    )!;
+    const details = renderToStaticMarkup(<ToolDetails tool={tool} />);
     expect(html).toContain("external_tool");
-    expect(html).toContain("actualNull&quot;: null");
-    expect(html).toContain("stringNull&quot;: &quot;null&quot;");
-    expect(html).toContain("Structured result details");
-    expect(html).toContain("**literal log**");
+    expect(details).toContain("actualNull&quot;: null");
+    expect(details).toContain("stringNull&quot;: &quot;null&quot;");
+    expect(details).toContain("Structured result details");
+    expect(details).toContain("**literal log**");
+    expect(details).not.toContain("<script>");
     expect(html).not.toContain("<script>");
     expect(html).not.toContain('href="javascript:');
   });

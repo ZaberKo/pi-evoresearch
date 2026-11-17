@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../src/client.js";
 import type { Worker } from "../../src/protocol/index.js";
 import { ConversationPane } from "../../src/ui/conversation-pane.js";
+import { ConversationView } from "../../src/ui/conversation.js";
 import type { LiveConversationPage } from "../../src/ui/remote-session.js";
 import { panelFixture } from "../support/panel.js";
 
@@ -79,16 +80,191 @@ function fixture(readOnly = true) {
   };
 }
 
+function advanceSession(data: ReturnType<typeof fixture>["data"]) {
+  const seq = data.as_of_seq + 1;
+  return {
+    ...data,
+    as_of_seq: seq,
+    research: {
+      ...data.research,
+      researcher_session: {
+        file_path: "/tmp/session.jsonl",
+        session_id: "researcher-session",
+        last_entry_id: String(seq),
+        leaf_id: String(seq),
+        branch_hash: String(seq),
+      },
+    },
+  };
+}
+
+function loadEarlier(pane: ConversationPane) {
+  pane.render(140, 60);
+  pane.handleKey("\x1b[1;5H");
+  pane.handleKey("\x1b[5~");
+}
+
+it("shows all live Context and prepends Full History from the received branch without losing live output", async () => {
+  const { pane } = fixture(false);
+  const manager = SessionManager.inMemory();
+  for (let index = 0; index < 240; index++)
+    manager.appendMessage({
+      role: "user",
+      content: "Saved message " + index,
+      timestamp: index,
+    });
+  const updates = vi.mocked(client.get);
+  updates.mockResolvedValue({
+    live: true,
+    epoch: "long-session",
+    sequence: 0,
+    events: [],
+    reset: {
+      entries: manager.getBranch(),
+      cwd: "/tmp",
+      path: "/tmp/live.jsonl",
+      system_prompt: "",
+      display: {
+        model: null,
+        model_name: null,
+        thinking_level: null,
+        context_usage: null,
+        response_speed: null,
+      },
+      compacting: false,
+      commands: [],
+      pending_tool_calls: [],
+    },
+  } satisfies LiveConversationPage);
+  const render = () => pane.render(140, 12);
+  const home = () => pane.handleKey("\x1b[1;5H");
+  try {
+    await vi.advanceTimersByTimeAsync(250);
+    render();
+    home();
+    expect(render().join("\n")).toContain("Saved message 0");
+    pane.handleKey("c");
+    await vi.advanceTimersByTimeAsync(0);
+    render();
+    home();
+    const before = render();
+    const first = before.findIndex((line) =>
+      line.includes("Saved message 140"),
+    );
+    expect(first).toBeGreaterThanOrEqual(0);
+
+    updates.mockResolvedValue({
+      live: true,
+      epoch: "long-session",
+      sequence: 1,
+      events: [
+        {
+          sequence: 1,
+          event: {
+            type: "message_end",
+            message: fauxAssistantMessage("Newest live reply"),
+          },
+        },
+      ],
+    } satisfies LiveConversationPage);
+    await vi.advanceTimersByTimeAsync(250);
+    const reads = updates.mock.calls.length;
+    pane.scrollBy(-1);
+    expect(render()[first]).toContain("Saved message 140");
+    home();
+    expect(render().join("\n")).toContain("Saved message 40");
+    pane.handleKey("\x1b[1;5F");
+    expect(render().join("\n")).toContain("Newest live reply");
+    expect(client.sessionLog).not.toHaveBeenCalled();
+    expect(updates).toHaveBeenCalledTimes(reads);
+  } finally {
+    pane.dispose();
+  }
+});
+
+it("reuses finalized Context components across live resets and replaces them after a context edit", async () => {
+  const { pane } = fixture(false);
+  const manager = SessionManager.inMemory();
+  const entry = manager.appendMessage({
+    role: "user",
+    content: "Original context",
+    timestamp: 0,
+  });
+  const publish = () =>
+    vi.mocked(client.get).mockResolvedValue({
+      live: true,
+      epoch: "canonical",
+      sequence: 0,
+      events: [],
+      reset: {
+        entries: manager.getBranch(),
+        cwd: "/tmp",
+        path: "/tmp/live.jsonl",
+        system_prompt: "",
+        display: {
+          model: null,
+          model_name: null,
+          thinking_level: null,
+          context_usage: null,
+          response_speed: null,
+        },
+        compacting: false,
+        commands: [],
+        pending_tool_calls: [],
+      },
+    } satisfies LiveConversationPage);
+  const reset = vi.spyOn(ConversationView.prototype, "reset");
+  try {
+    publish();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(reset).toHaveBeenCalledTimes(1);
+    manager.appendMessage(fauxAssistantMessage("Canonical reply"));
+    publish();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(pane.render(140, 40).join("\n")).toContain("Canonical reply");
+    expect(reset).toHaveBeenCalledTimes(1);
+
+    manager.appendContextEdit(entry, { content: "Updated context" });
+    publish();
+    await vi.advanceTimersByTimeAsync(250);
+    const output = pane.render(140, 40).join("\n");
+    expect(output).toContain("Updated context");
+    expect(output).not.toContain("Original context");
+    expect(reset).toHaveBeenCalledTimes(2);
+  } finally {
+    reset.mockRestore();
+    pane.dispose();
+  }
+});
+
+it("does not reload saved Context when unrelated research events arrive", async () => {
+  const { pane, data, text } = fixture();
+  const selected = advanceSession(data);
+  const read = vi
+    .mocked(client.sessionLog)
+    .mockResolvedValue(page("Saved Context", null));
+  try {
+    await pane.sync(selected);
+    for (let index = 1; index <= 10; index++)
+      await pane.sync({ ...selected, as_of_seq: selected.as_of_seq + index });
+    expect(text()).toContain("Saved Context");
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally {
+    pane.dispose();
+  }
+});
+
 describe("conversation request ownership", () => {
   it("does not prepend an older persisted page after a live reset replaces the session", async () => {
     const { pane, data, text, repaint, onError } = fixture(false);
+    pane.handleKey("c");
     const older = pending<Page>();
     vi.mocked(client.sessionLog)
       .mockResolvedValueOnce(page("Previous recent"))
       .mockReturnValueOnce(older.promise);
     try {
       await pane.sync(data);
-      pane.handleKey("p");
+      loadEarlier(pane);
       expect(pane.busy).toBe(true);
       const replacement = page("Replacement live");
       vi.mocked(client.get).mockResolvedValue({
@@ -161,6 +337,7 @@ describe("conversation request ownership", () => {
     "keeps the new pagination busy when an old A → B → A request finishes with %s",
     async (outcome) => {
       const { pane, data, text, onError, repaint } = fixture();
+      pane.handleKey("c");
       data.workers = ["A", "B"].map(
         (worker_id) => ({ worker_id, status: "completed" }) as Worker,
       );
@@ -175,12 +352,12 @@ describe("conversation request ownership", () => {
       try {
         pane.open("worker", "A");
         await pane.sync(data);
-        pane.handleKey("p");
+        loadEarlier(pane);
         pane.open("worker", "B");
         await pane.sync(data);
         pane.open("worker", "A");
         await pane.sync(data);
-        pane.handleKey("p");
+        loadEarlier(pane);
         expect(pane.busy).toBe(true);
         const paints = repaint.mock.calls.length;
         if (outcome === "success") oldPage.resolve(page("Stale older", null));
@@ -201,8 +378,9 @@ describe("conversation request ownership", () => {
     },
   );
 
-  it("invalidates pending pagination across context → history switches", async () => {
+  it("invalidates pending pagination across history → context → history switches", async () => {
     const { pane, data, text } = fixture();
+    pane.handleKey("c");
     const older = pending<Page>();
     vi.mocked(client.sessionLog)
       .mockResolvedValueOnce(page("Original history"))
@@ -211,7 +389,7 @@ describe("conversation request ownership", () => {
       .mockResolvedValueOnce(page("Current history"));
     try {
       await pane.sync(data);
-      pane.handleKey("p");
+      loadEarlier(pane);
       pane.handleKey("c");
       await pane.sync(data);
       pane.handleKey("c");
@@ -233,7 +411,7 @@ describe("conversation request ownership", () => {
       .mockResolvedValueOnce(page("New snapshot"));
     try {
       const loading = pane.sync(data);
-      await pane.sync({ ...data, as_of_seq: data.as_of_seq + 1 });
+      await pane.sync(advanceSession(data));
       earlier.resolve(page("Old snapshot"));
       await loading;
       expect(text()).toContain("New snapshot");
@@ -245,6 +423,7 @@ describe("conversation request ownership", () => {
 
   it("invalidates an older page when following the latest snapshot again", async () => {
     const { pane, data, text } = fixture();
+    pane.handleKey("c");
     const older = pending<Page>();
     vi.mocked(client.sessionLog)
       .mockResolvedValueOnce(page("Original snapshot"))
@@ -252,9 +431,9 @@ describe("conversation request ownership", () => {
       .mockResolvedValueOnce(page("Replacement snapshot"));
     try {
       await pane.sync(data);
-      pane.handleKey("p");
+      loadEarlier(pane);
       pane.handleKey("\x1b[1;5F");
-      await pane.sync({ ...data, as_of_seq: data.as_of_seq + 1 });
+      await pane.sync(advanceSession(data));
       older.resolve(page("Old earlier snapshot", null));
       await vi.advanceTimersByTimeAsync(0);
       expect(text()).toContain("Replacement snapshot");
@@ -274,7 +453,7 @@ describe("conversation request ownership", () => {
         .mockReturnValueOnce(initial.promise);
       try {
         await pane.sync(data);
-        const loading = pane.sync({ ...data, as_of_seq: data.as_of_seq + 1 });
+        const loading = pane.sync(advanceSession(data));
         pane[action]();
         const visible = text();
         const paints = repaint.mock.calls.length;
@@ -298,13 +477,14 @@ describe("conversation request ownership", () => {
     ["dispose", "error"],
   ] as const)("%s ignores a stale pagination %s", async (action, outcome) => {
     const { pane, data, text, onError, repaint } = fixture();
+    pane.handleKey("c");
     const older = pending<Page>();
     vi.mocked(client.sessionLog)
       .mockResolvedValueOnce(page("Visible evidence"))
       .mockReturnValueOnce(older.promise);
     try {
       await pane.sync(data);
-      pane.handleKey("p");
+      loadEarlier(pane);
       expect(pane.busy).toBe(true);
       pane[action]();
       const visible = text();
@@ -323,13 +503,14 @@ describe("conversation request ownership", () => {
 
   it("preserves valid pagination and scroll position across read-only snapshot refreshes", async () => {
     const { pane, data, text } = fixture();
+    pane.handleKey("c");
     const older = pending<Page>();
     vi.mocked(client.sessionLog)
       .mockResolvedValueOnce(page("Recent evidence"))
       .mockReturnValueOnce(older.promise);
     try {
       await pane.sync(data);
-      pane.handleKey("p");
+      loadEarlier(pane);
       await pane.sync(data);
       await pane.sync({ ...data, as_of_seq: data.as_of_seq + 1 });
       expect(pane.busy).toBe(true);
@@ -349,12 +530,13 @@ describe("conversation request ownership", () => {
 
   it("still reports a current pagination error and releases its busy state", async () => {
     const { pane, data, onError } = fixture();
+    pane.handleKey("c");
     vi.mocked(client.sessionLog)
       .mockResolvedValueOnce(page("Recent evidence"))
       .mockRejectedValueOnce(new Error("Current pagination failure"));
     try {
       await pane.sync(data);
-      pane.handleKey("p");
+      loadEarlier(pane);
       await vi.advanceTimersByTimeAsync(0);
       expect(onError).toHaveBeenCalledWith("Error: Current pagination failure");
       expect(pane.busy).toBe(false);

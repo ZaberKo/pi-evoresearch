@@ -77,6 +77,13 @@ describe("Research panel history", () => {
       system_prompt: "System",
     });
     data.as_of_seq++;
+    data.research.researcher_session = {
+      session_id: "researcher-session",
+      file_path: "/tmp/session.jsonl",
+      last_entry_id: "new-entry",
+      leaf_id: "new-entry",
+      branch_hash: "a".repeat(64),
+    };
     await panel.refresh();
     expect(panel.render(120).join("\n")).toContain("History 119");
   });

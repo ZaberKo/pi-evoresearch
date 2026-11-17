@@ -16,6 +16,7 @@ import {
   StatusBadge,
 } from "@/components/ui";
 import { SessionLog } from "@/features/session/SessionLog";
+import type { SessionView } from "@/features/session/useSessionPages";
 import { roleIcons } from "./AgentCard";
 import { reviewDecision } from "./delegation";
 
@@ -27,6 +28,7 @@ export function AgentConversation({
   active,
   readonly,
   historical,
+  navigating,
   onSelect,
   children,
 }: {
@@ -36,10 +38,12 @@ export function AgentConversation({
   active: AgentNode[];
   readonly: boolean;
   historical: boolean;
+  navigating: boolean;
   onSelect: (target: string | null) => void;
   children: ReactNode;
 }) {
   const [promptHost, setPromptHost] = useState<HTMLDivElement | null>(null);
+  const [view, setView] = useState<SessionView>("context");
   const selectedReview = snapshot.reviews.find(
     (r) => `review:${r.review_id}` === selected,
   );
@@ -207,8 +211,10 @@ export function AgentConversation({
         <SessionLog
           key={`${sessionTarget}:${session?.session_id ?? "pending"}`}
           target={sessionTarget}
+          session={session}
           seq={snapshot.as_of_seq}
           historical={historical}
+          navigating={navigating}
           live={
             !historical &&
             !isResearchStopped(snapshot.research) &&
@@ -217,7 +223,8 @@ export function AgentConversation({
               : active.some((agent) => agent.target === selected))
           }
           promptHost={promptHost}
-          initialView="context"
+          view={view}
+          onViewChange={setView}
           pendingMessages={
             researcher
               ? snapshot.messages.filter((message) => !message.acknowledged_at)

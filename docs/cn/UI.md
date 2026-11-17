@@ -6,7 +6,7 @@
 
 ## TUI 页面结构
 
-默认的 Agents 页呈现当前角色委派树：Researcher 为根，未结束的 Worker 为子节点；Worker 状态为 reviewing 时，在其下显示 Reviewer。所有 Worker 同层显示，不按代码继承关系嵌套；完成或失败的 Worker 只保留在 Population 中。树选中项按稳定的 Agent 标识保持，节点结束时移出树；已经打开的会话继续保留供阅读。 Population 和 Agents 均以 `Worker · ID` 标明角色身份，状态与身份同一行，提案说明独立换行；fullscreen 下描述行也属于该 Worker 的点击区域。
+Agents 页显示当前角色委派，Researcher 下方列出未结束的 Worker。Worker 正在请求审查或有活跃的审查时，其下方显示 Reviewer。所有 Worker 同层显示，结束后移出树，已打开的会话可以继续阅读。Population 和 Agents 均在同一行显示 Worker ID 与状态，提案说明另起一行。fullscreen 下也可点击描述行打开会话。
 
 Enter（fullscreen 下也可点击）打开 Agent 的全屏会话，Esc 返回原页面。Population 也可打开历史 Worker 和审查会话，因此不再设置独立 Worker、Reviewer、Activity 或 Inbox 页。会话复用 Pi 的消息和工具输出组件，pi-subagents 的信息在所属会话中显示。面板直接复用 Pi 原生工具名、参数显示、结果预览与折叠，不改写发送给模型的工具结果，也不在前台加载插件的自定义 renderer 或 widget。
 
@@ -14,11 +14,11 @@ Enter（fullscreen 下也可点击）打开 Agent 的全屏会话，Esc 返回�
 
 面板通过 Pi 的 `Focusable` 接口将焦点传给当前输入组件；只有正在编辑的 Researcher 输入框或 Population 筛选框显示输入光标。失去焦点、进入浏览或关闭面板时取消输入光标，恢复焦点时保留草稿和筛选内容。编辑按键与插件快捷键由原生 `CustomEditor` 分发。
 
-Settings 按当前任务限制、启动时 Pi 默认模型、角色覆盖、模型并发、上下文设置和配置来源分组，只读展示。颜色来自当前 Pi 主题，选中项和运行状态用强调色，等待用 warning，完成用 success，失败用 error；状态文字同时保留。
+Settings 只读展示任务限制、启动时的 Pi 模型默认值、角色覆盖、模型请求并发、当前 attachment 的 Dashboard 设置以及启动时的配置来源。
 
 ## Population 与代码继承
 
-TUI Population 将 baseline 和全部 Worker 平铺显示，Worker 按创建时间排序，不提供后代折叠。Baseline 后的 `commit` 是基线代码的 Git 提交哈希缩写，详情显示完整值。
+TUI Population 将 baseline 和全部 Worker 平铺显示，Worker 按创建时间排序。列表右侧按条目显示可见范围，Baseline 计为一个条目。Baseline 后的 `commit` 是基线代码的 Git 提交哈希缩写，详情显示完整值。Worker 详情顶部固定显示 ID 和状态。正文超出可见区域时，右侧显示当前行范围。
 
 代码继承树只在 Dashboard 展示：根节点是已测 baseline；其他节点各对应一个 Worker。连线按 `parent_worker_id` 表示代码继承，null 连向 baseline。Researcher 的派发、Reviewer 和 Subagent 调用不形成代码父代。
 
@@ -116,13 +116,13 @@ Dashboard 的研究控制在运行时显示 Pause，暂停后显示 Resume；错
 
 输入时使用前台 Pi 的编辑按键；只读页和浏览状态由面板导航。面板显式使用 Pi 传入的按键表，让原生组件的提示与实际按键一致，关闭后恢复原按键表，不修改用户配置。`app.tools.expand` 默认 `Ctrl+O`，统一展开或折叠工具输出、压缩摘要、分支摘要和 skill 内容，底栏显示 expand／collapse；`app.thinking.toggle` 默认 `Ctrl+T`，切换思考块。对话正文目前通过键盘展开，鼠标只处理滚动。后台插件的快捷键、临时 UI 叠层、widget、header/footer/editor 不跨进程转发。角色本身始终以无交互 UI 模式运行，不因用户打开会话而切换执行方式。
 
-TUI 对话默认显示 Context。标题显示当前视图，底栏用 `c toggle full history` 提示在浏览状态下切换 Context 和 Full History。
+TUI 对话默认显示 Context，一次加载最新摘要和全部保留消息。标题行右侧单独显示 `[Context]` 或 `[Full History]`，在浏览时按 `c` 切换。Researcher、Worker 和 Reviewer 的标题下方固定一行 `Session:`，显示 Pi 会话文件路径。路径尚不可用时显示 `—`，宽度不足时优先保留文件名一端。Full History 先显示最近一页，滚到顶部后继续往上翻会加载更早的记录，并保持阅读位置。
 
-角色页使用固定两行状态栏：第一行显示角色、INPUT/BROWSE/READ ONLY 和跟随状态；第二行依次显示模型、`think:<等级>`、上下文占用、当前回复的 TPS，运行状态放在最后。宽窗口带上下文用量条，70% 起用 warning、90% 起用 error 色；窄窗口优先保留模型、thinking 和上下文，省略用量条、TPS 和排队消息数。使用 Pi 当前主题的前景和底色，不要求 Nerd Font。
+角色页使用两行状态栏，两行共用左右边距。第一行左侧显示输入模式和角色，右侧显示运行状态或审查结论，以及消息跟随状态。第二行左侧显示模型、`think:<等级>` 和上下文占用，右侧显示当前回复的 TPS。宽窗口带上下文用量条，70% 起用 warning、90% 起用 error 色。窄窗口按空间省略跟随状态、用量条、TPS 或排队消息数。状态栏使用 Pi 当前主题。
 
 TUI 的现有快照轮询检测到连接失败时，保留已加载内容，显示 disconnected、清空 TPS、压缩状态及未发送文本，并禁用 Researcher 输入。临时断线恢复后可重新输入；后台退出或实例改变导致断线时，应返回 Pi 重新 `attach`，不会自动切换到另一种查看服务。
 
-已结束 Worker 和审查只读取保存记录，不轮询实时会话。Latest Reviewer 在研究快照出现新活动审查时自动连接，新一轮尚无会话时清空上一轮正文；固定历史审查始终保留所选轮次。
+已结束 Worker 和审查读取保存记录。打开审查时，TUI 选中当前最新一轮；后续新建审查时保留正在查看的轮次。
 
 TUI 与 Dashboard 对话状态栏采用相同数据口径：
 
@@ -133,7 +133,7 @@ TUI 与 Dashboard 对话状态栏采用相同数据口径：
 
 状态行始终限制在终端宽度内。返回宿主 Pi 后不显示 evoresearch 常驻 widget 或 footer 状态，也不为这些展示轮询研究；宿主已有 footer 插件保持原样。
 
-页头固定两行：第一行是研究标题，右侧为研究状态；第二行是页签，右侧为 Researcher 状态与模型并发。打开会话时再加一行位置（如 `Agents › Researcher · browse history`）。页脚按 Pi 的提示样式列出当前可用按键（按键 dim、动作 muted），宽度不足时在提示之间换行；打开会话时页脚上方是会话状态栏。Token 用量只显示在 Agents 页标题行右侧。顶部标题、页签和 Agents 使用主题前景色强调，选中页签保留括号、选中 Agent 保留箭头，不铺背景色。Population 选中条目和 Settings 分组继续使用主题底色；Population 标题与正文之间有独立分隔线，避免相邻高亮连成一片。运行、完成、等待和停止分别辅以 `●`、`✓`、`◷`、`○` 标记，失败用 `!`，状态文字仍然保留。图标均为常见 Unicode 字符，不依赖 emoji 或 Powerline 私用字体字形。
+页头显示研究标题和状态，下一行显示页签、Researcher 状态与模型并发。打开会话后，还显示会话位置和视图，例如 `Agents › Researcher` 和 `[Context]`，下方是会话文件路径。页脚以 Pi 的按键提示样式显示常用操作，宽度不足时在提示之间换行。Token 用量显示在 Agents 列表页标题右侧。选中的页签带括号，选中的 Agent 带箭头。Population 列表用分隔线隔开标题和条目，选中条目与 Settings 分组使用主题底色。运行、完成、等待和停止分别辅以 `●`、`✓`、`◷`、`○`，失败用 `!`，并显示状态文字。这些是普通 Unicode 字符。
 
 角色页不加载宿主的自定义 header/footer/editor，不依赖 `pi-powerline-footer`。后台角色启动时没有交互 UI，依赖 `session_start` 中 `hasUI` 判断的界面插件不会初始化其编辑器或页脚；打开面板不会重发启动事件。宿主 Pi 已安装的美化插件仍在宿主界面正常使用。其他边界见[插件集成](SUBAGENTS.md)。
 
@@ -209,7 +209,7 @@ React 状态不等于研究历史。研究事实来自当前事件快照；交�
 | `App`                                     | Researcher 草稿、投递模式、Population 指标选择在页面与候选切换间保留；发送回执只清除本次提交的草稿。新候选提示只在 Live 显示。                                                                                                                                                                                                                                                                    |
 | `useDashboardRoute`                       | 页面和所选 Agent/Worker 存在 URL，由路由管理；历史位置不改写 URL 选择。所选实体尚未出现的历史帧不展示其详情。                                                                                                                                                                                                                                                                                     |
 | `HistoryBar` / `useHistoryPlayback`       | 速度、播放时钟、速度弹窗属于浏览器操作。播放以时间推进目标序号；手动定位或返回 Live 停止播放。加载失败停止播放，不自动执行研究控制命令。                                                                                                                                                                                                                                                          |
-| `SessionLog`                              | 查看模式、局部分页（固定帧、游标与模式）、已加载记录、加载/错误状态、实时状态、重载计数、滚动距离与跳转按钮。切换目标、审查轮次或原生 session 时重建；Live/History 切换保留查看模式，全局回放改变帧或模式时清除局部分页。异步响应必须仍属于当前请求；回退期间不显示未来正文及 System prompt。Latest review 的请求明确绑定最新 review ID，新轮次尚无会话时不借用上一轮内容。                       |
+| `SessionLog` / `useSessionPages` | 选中的视图、记录版本、已加载页与滚动位置属于当前对话。Live 上翻补页时固定所读记录，回放的相同记录版本可跨 Event 复用。切换记录边界时取消旧的补页请求，回退时立即隐藏较新正文和 System prompt。Latest Reviewer 尚无会话时清空上一轮内容。 |
 | `AgentConversation` / `Agents`            | System prompt 的 portal 容器只用于布局；显示已保存 Agent 的开关是浏览偏好。实时状态不会写回研究快照。                                                                                                                                                                                                                                                                                             |
 | `Population` / `WorkerDetail` / `RunList` | 搜索、筛选、分支折叠保留在当前页面。Worker 详情按 Worker ID 重建，Result 在尚无结果的帧显示空状态，保留当前选项卡；每个 run 的日志展开状态按 evaluation ID 隔离。                                                                                                                                                                                                                                 |
 | `Artifact`                                | 产物正文与错误按 Worker、产物种类、run 和事件序号加载。向前加载时可暂留较早的已验证正文；回退时不显示晚于目标事件的内容，取消后的响应不能覆盖当前内容。                                                                                                                                                                                                                                           |
@@ -221,7 +221,7 @@ React 状态不等于研究历史。研究事实来自当前事件快照；交�
 
 实现入口：[panel.ts](../../src/ui/panel.ts)（布局与按键路由）、[conversation-pane.ts](../../src/ui/conversation-pane.ts)（会话）、[researcher-input.ts](../../src/ui/researcher-input.ts)（输入）、[population-page.ts](../../src/ui/population-page.ts)、[pages.ts](../../src/ui/pages.ts)（Agents 与 Settings）、[chrome.ts](../../src/ui/chrome.ts)（页头与按键提示）、[population.ts](../../src/ui/population.ts)、[App.tsx](../../web/src/app/App.tsx)、[features/](../../web/src/features/)、[theme/tokens.css](../../web/src/theme/tokens.css)、[MarkdownDocument.tsx](../../web/src/components/MarkdownDocument.tsx)、[session-log.ts](../../src/server/session-log.ts)。
 
-面板只有 Agents、Population、Settings 三页，1–3 和 ←/→ 用于切页。Researcher 会话默认浏览。按 Enter、Ctrl+N（fullscreen 下也可点击输入框）启用输入后，这些键才作为普通文本与光标移动；Ctrl+N 或 Esc 回到浏览模式。已打开的面板和网页也会在收到停止状态后立即变为只读，并清空未发送文本；停止后的面板保留置灰输入框，按 Enter 或 Ctrl+N 会说明输入不可用；网页也禁用修改操作，HTTPS 服务拒绝所有研究控制命令。
+面板只有 Agents、Population、Settings 三页，1–3 和 ←/→ 用于切页。Researcher 会话默认浏览。按 Enter、Ctrl+N（fullscreen 下也可点击输入框）启用输入后，这些键才作为普通文本与光标移动；Ctrl+N 或 Esc 回到浏览模式。已打开的面板和网页也会在收到停止状态后立即变为只读，并清空未发送文本；停止后的面板保留置灰输入框并说明输入不可用；网页也禁用修改操作，HTTPS 服务拒绝所有研究控制命令。
 
 ## 研究总用量
 
@@ -236,11 +236,11 @@ Agents 首页（TUI 和 Dashboard）显示 `Tokens 2.1M (cache hit 75.0%)`：
 
 ### 会话记录与中断状态
 
-Dashboard 的 System prompt 卡片位于会话标题与状态下方、消息滚动区外，只展示该 Agent 会话保存的基础系统指令。Session file 与模型、thinking、上下文和 TPS 同属会话信息区，文件行在状态行上方；展开文件名可查看和复制完整路径。Full History 查看该 Agent 自己的完整历史（含初始继承摘要和压缩前记录）；Context 查看最近一次 compaction 摘要、保留的近期消息和后续对话，并非最终发送给模型的完整 API 请求。子 Worker 的两种视图都不拼接父 Worker 的原始对话。Show earlier 仅加载更早的记录，不执行 Agent，也不恢复任务。两种查看模式使用紧凑分段切换；浏览更早记录时，独立提示条说明实时更新暂停，并提供 Resume live updates（实时会话）或 Back to latest（保存的会话）入口。
+Dashboard 的 System prompt 卡片位于会话标题与状态下方、消息滚动区外，只展示该 Agent 会话保存的基础系统指令。Session file 与模型、thinking、上下文和 TPS 同属会话信息区，文件行在状态行上方；展开文件名可查看和复制完整路径。Full History 查看该 Agent 自己的完整历史（含初始继承摘要和压缩前记录）；Context 查看最近一次 compaction 摘要、保留的近期消息和后续对话，并非最终发送给模型的完整 API 请求。子 Worker 的两种视图都不拼接父 Worker 的原始对话。两种视图都从当前时点的最近一页开始，滚到顶部后继续往上翻会自动补载，并保持阅读位置。拖动进度条和播放期间暂停补页。连续 Event 指向同一份会话记录时复用已加载的对话。记录边界变化时，从新时点的最后一条开始，丢弃旧请求。Live 中浏览更早记录时固定会话位置，可用 Resume live updates 回到最新。查看保存的会话时用 Back to latest 回到该时点的最后一条。
 
 Worker 因研究停止、异常退出或未正常收尾而中断时，持久化状态为 `interrupted`。TUI 和 Dashboard 直接使用该状态，具体原因保留在错误详情中，不再根据错误内容推断显示状态。
 
-Reviewer 的状态直接来自每次审查记录：`running / completed / failed / interrupted`，不再以 `saved` 代替结果。历史审查界面显示每轮审查的状态、Reviewer ID 和批准/要求修改结论；Dashboard 将轮次与时间放在选择器中，身份与结论放在标题和审查信息区。同一 Reviewer 可对应多轮记录，TUI 选择器同时显示轮次编号，避免复用后的同结论记录无法区分。失败和中断记录同样可以查看已有会话与错误原因；`completed` 仅表示正常返回意见，是否通过由 `decision` 单独表示。
+Reviewer 会话按审查轮次查看。TUI 页头显示所属 Worker 和轮次，例如 `Worker x3yw1kk25vgj › Review 2`。`[` 查看上一轮，`]` 查看下一轮。↑↓ 和 PgUp/PgDn 在所有会话中滚动正文。底栏显示实际 Reviewer 的 ID，并在审查完成后显示 `approved` 或 `changes requested`。Dashboard 将轮次与时间放在选择器中，身份与结论放在标题和审查信息区。失败和中断的审查同样可查看已有会话与错误原因。
 
 只读权限不等于研究已停止。Worker、Reviewer 会话及历史时间点始终只读；已停止研究的 Researcher 输入也禁用。每项研究只有一个 attached Pi，运行中和只读查看都占用 attachment；detach 或退出后另一 Pi 才可接手。前台断线不会改变后台角色状态，也不会自动重发已经提交的输入。
 

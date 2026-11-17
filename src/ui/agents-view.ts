@@ -20,7 +20,7 @@ export function agentsView(options: {
   const selected = nodes.find((node) => node.target === target) ?? nodes[0]!;
   const description = new Text(
     selected.role === "worker"
-      ? "Enter to read this Worker’s conversation · read only"
+      ? "Enter to read the Worker’s conversation (read only)"
       : selected.description,
     0,
     0,
@@ -58,7 +58,7 @@ export function agentsView(options: {
     theme.fg("accent", saved ? "Saved research" : "Current agents") +
     theme.fg(
       "muted",
-      " · " +
+      "  " +
         nodes.filter((node) => node.role === "worker").length +
         " active Workers",
     );
@@ -68,7 +68,7 @@ export function agentsView(options: {
       theme.fg("text", tokenCount(usage.total_tokens)) +
       theme.fg(
         "dim",
-        ` (cache hit ${usage.cache_hit_rate === null ? "—" : (usage.cache_hit_rate * 100).toFixed(1) + "%"})${usage.incomplete ? " · partial records" : ""}`,
+        ` (cache hit ${usage.cache_hit_rate === null ? "—" : (usage.cache_hit_rate * 100).toFixed(1) + "%"}${usage.incomplete ? ", partial records" : ""})`,
       )
     : "";
   const heading = spread(title, tokens, width);

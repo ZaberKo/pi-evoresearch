@@ -15,32 +15,47 @@ import {
   sessionBranch,
 } from "../pi/context-entries.js";
 import { recordedSessionContext } from "../pi/session-display.js";
+import { recentSessionPage } from "../pi/session-pages.js";
 
 export interface SessionLogOptions {
   target: string;
   seq?: number;
   view: string;
   before: string | null;
+  terminal?: boolean;
 }
 
-function sessionReference(snapshot: Snapshot, target: string) {
-  let ref = snapshot.research.researcher_session;
+function sessionScope(snapshot: Snapshot) {
+  return {
+    cwd: snapshot.research.directory,
+    researcher: snapshot.research.researcher_session,
+    workers: new Map(
+      snapshot.workers.map((worker) => [worker.worker_id, worker.session]),
+    ),
+    reviews: new Map(
+      snapshot.reviews.map((review) => [review.review_id, review.session]),
+    ),
+    latestReviews: new Map(
+      snapshot.reviews.map((review) => [review.worker_id, review.session]),
+    ),
+  };
+}
+
+function sessionReference(
+  scope: ReturnType<typeof sessionScope>,
+  target: string,
+) {
+  if (target === "researcher") return scope.researcher;
   if (target.startsWith("review:")) {
-    const review = snapshot.reviews.find(
-      (r) => r.review_id === target.slice(7),
-    );
-    if (!review) fail("Unknown review at this point", "not_found");
-    ref = review.session;
-  } else if (target !== "researcher") {
-    const workerId = target.startsWith("reviewer:") ? target.slice(9) : target;
-    const worker = snapshot.workers.find((w) => w.worker_id === workerId);
-    if (!worker) fail("Unknown session target", "not_found");
-    ref = target.startsWith("reviewer:")
-      ? (snapshot.reviews.findLast((review) => review.worker_id === workerId)
-          ?.session ?? null)
-      : worker.session;
+    const ref = scope.reviews.get(target.slice(7));
+    if (ref === undefined) fail("Unknown review at this point", "not_found");
+    return ref;
   }
-  return ref;
+  const reviewer = target.startsWith("reviewer:");
+  const workerId = reviewer ? target.slice(9) : target;
+  const worker = scope.workers.get(workerId);
+  if (worker === undefined) fail("Unknown session target", "not_found");
+  return reviewer ? (scope.latestReviews.get(workerId) ?? null) : worker;
 }
 
 type PreparedLog = Omit<SessionLogPage, "entries" | "total" | "next_before"> & {
@@ -55,16 +70,34 @@ export class SessionLogReader {
     { stamp: string; size: number; log: PreparedLog }
   >();
   private readonly maxBytes = 32 * 1024 * 1024;
+  private scopes = new Map<number, ReturnType<typeof sessionScope>>();
   constructor(
     private store: Store,
     private researchId: string,
   ) {}
 
+  rememberSnapshot(snapshot: Snapshot) {
+    const seq = snapshot.as_of_seq;
+    const scope = this.scopes.get(seq) ?? sessionScope(snapshot);
+    this.scopes.delete(seq);
+    this.scopes.set(seq, scope);
+    if (this.scopes.size > 8)
+      this.scopes.delete(this.scopes.keys().next().value!);
+    return scope;
+  }
+
   async read(options: SessionLogOptions): Promise<SessionLogPage> {
     if (!["history", "context"].includes(options.view))
       fail("Unknown session view");
-    const snapshot = this.store.snapshot(this.researchId, options.seq);
-    const ref = sessionReference(snapshot, options.target);
+    const fullContext = options.terminal && options.view === "context";
+    if (fullContext && options.before !== null)
+      fail("Full context is available only without a page cursor");
+    const stored =
+      options.seq === undefined ? undefined : this.scopes.get(options.seq);
+    const scope =
+      stored ??
+      this.rememberSnapshot(this.store.snapshot(this.researchId, options.seq));
+    const ref = sessionReference(scope, options.target);
     if (!ref)
       return {
         model: null,
@@ -75,21 +108,23 @@ export class SessionLogReader {
         path: null,
         system_prompt: null,
       };
-    const log = await this.load(ref, snapshot.research.directory);
+    const log = await this.load(ref, scope.cwd);
     const visible = options.view === "context" ? log.context : log.history;
     const before =
       options.before === null ? visible.length : Number(options.before);
     if (!Number.isSafeInteger(before) || before < 0 || before > visible.length)
       fail("Invalid session page cursor");
-    const start = Math.max(0, before - 100);
+    const page = fullContext
+      ? { entries: visible, earlier: 0 }
+      : recentSessionPage(visible, 100, before);
     return {
       model: log.model,
       display: log.display,
       path: log.path,
       system_prompt: log.system_prompt,
-      entries: visible.slice(start, before),
+      entries: page.entries,
       total: visible.length,
-      next_before: start || null,
+      next_before: page.earlier || null,
     };
   }
 

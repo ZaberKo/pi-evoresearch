@@ -135,9 +135,11 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 真实 Pi PTY 回归还检查宿主命令的 help、check、pause、resume、stop、detach、start/attach 选择窗口与错误提示，以及 Dashboard 首次打开、重复打开和重新 attach 后的完整链接及 HTTPS 页面访问。tmux 下另读取当前画面，确认 check 的已有研究与检查通过信息同时可见，而不只检查终端曾经输出过哪些字节。
 
-[conversation-lifecycle](../../tests/ui/conversation-lifecycle.test.ts) 验证 TUI 的快照或实时会话请求失败时清空 TPS 和压缩状态，同时保留对话、模型及上下文；重连从新快照开始。已结束 Worker 和审查不轮询实时会话；新审查出现时 Latest Reviewer 自动连接且不沿用上一轮正文，固定历史选择保持原轮次。
+[conversation-lifecycle](../../tests/ui/conversation-lifecycle.test.ts) 验证 TUI 的快照或实时会话请求失败时清空 TPS 和压缩状态，同时保留对话、模型及上下文。重连从新快照开始。已结束 Worker 和审查读取保存记录。打开审查时选中最新轮次，新增审查时保留正在阅读的轮次，切换到尚无会话的轮次会清空上一轮正文。
 
 [浏览器状态隔离测试](../../tests/browser/state-isolation.spec.ts) 用受控请求顺序验证：旧历史请求失败不阻塞新游标；返回 Live 刷新期间控制禁用；全局回放和原生 session 更换能解除旧分页；回退时隐藏较晚对话和 system prompt；新候选计数不混入历史；同批重复提交只发送一次；Reviewer 新轮次尚无会话时不显示上一轮正文；旧快照响应不能覆盖 stop 通知。测试还检查实际连接标签与历史隔离、历史状态停用实时动画、图表选择在回放前后保留，以及向前加载同一产物时保留已验证内容。unknown run 日志允许尽力读取且不再轮询（包括研究重新运行后遗留的 unknown），早期历史不读取后来的日志。浏览器状态的范围与保留规则见 [UI 文档](UI.md#dashboard-浏览器状态边界)。
+
+[会话分页浏览器测试](../../tests/browser/session-pagination.spec.ts) 验证上滚补页与重试、新消息到达时保持阅读位置，以及回放期间复用已加载对话、暂停补页。
 
 [助手权限测试](../../tests/delegation/subagents-guards.test.ts) 覆盖 Reviewer 与前台、后台助手的原生提问和回复、内置 reviewer 的只读差异检查、结构化结果提交，并确认助手仍不能写文件。
 
@@ -154,7 +156,11 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 平台与恢复边界见[存储与恢复](STORAGE.md)，插件边界见[Subagent 集成](SUBAGENTS.md)。
 
-`pnpm dev:fixtures` 的 Population 中，第一个 Worker 包含三个 runs：一次失败、两次成功，后两次被 selected_runs 采用；每个 run 都有独立日志文件，历史中只读取已结束运行的日志。另有正在运行且尚无结束时间的 run，便于检查 Runs 和 Result 耗时展示。
+`pnpm dev:fixtures` 的 Population 中，第一个 Worker 有一次失败和两次成功的实验。成功的两次都在 Worker 提交结果前写入记录，供回放和结果展示使用。每次实验的日志文件可在当前视图查看。运行中的场景还包含一个尚未结束的实验。
+
+[TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 核对三种场景的消息权限、会话文件、历史分页和审查轮次，并检查退出后临时目录已清理。
+
+[Dashboard 演示测试](../../tests/browser/development.spec.ts) 通过统一开发命令启动三种场景，检查端口占用时的启动、浏览器认证、暂停与停止时的输入权限，以及退出清理。
 
 历史累计用量的回归测试见 [research-usage.test.ts](../../tests/server/research-usage.test.ts) 和 [usage-api.test.ts](../../tests/server/usage-api.test.ts)：覆盖跨 refresh、独立父子会话、摘要与 subagent 去重，以及后续记录不混入较早历史；主角色消息与 event 同毫秒、时钟回退、会话替换、初始化失败用量的历史归属，以及同一会话保留旧恢复来源时的统计连续性也有覆盖。强杀时长估算见 [interruption-recovery.test.ts](../../tests/supervisor/interruption-recovery.test.ts) 和 [research-timing.test.ts](../../tests/store/research-timing.test.ts)：覆盖完整原生记录、半行、缺失文件、恢复期间的取消输出、重复核对与重启隔离。
 

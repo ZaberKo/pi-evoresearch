@@ -284,12 +284,12 @@ describe("native incremental research conversation", () => {
         await session.bindExtensions({});
         await session.prompt("Read the result");
         expect(renderedAtEnd.join("\n")).toContain("Original output");
-        expect(renderedAtStart.join("\n")).toContain("Nested calls · 1");
+        expect(renderedAtStart.join("\n")).toContain("Nested calls (1)");
         expect(render(live)).toContain("Canonical output");
         expect(render(live)).not.toContain("Original output");
         if (nestedMode === "remove")
           expect(render(live)).not.toContain("Nested calls");
-        else expect(render(live)).toContain("Nested calls · 1");
+        else expect(render(live)).toContain("Nested calls (1)");
         if (nestedMode === "update")
           expect(render(live)).toContain("redacted_child");
         expect(
@@ -467,8 +467,8 @@ describe("native incremental research conversation", () => {
       event(view, { type: "message_end", message });
       view.setExpanded(true);
       const live = render(view);
-      expect(live).toContain("Nested calls · 3");
-      expect(live).toContain("read · ok");
+      expect(live).toContain("Nested calls (3)");
+      expect(live).toContain("read  ok");
       expect(live).toContain("Arguments omitted (9000 bytes)");
       expect(live).toContain("record is incomplete");
       expect(live).not.toContain("unrecorded child output");
@@ -480,7 +480,7 @@ describe("native incremental research conversation", () => {
       // A context edit/page boundary may leave only the parent result.
       view.reset([{ message }]);
       expect(render(view)).toContain("Parent output");
-      expect(render(view)).toContain("Nested calls · 3");
+      expect(render(view)).toContain("Nested calls (3)");
     } finally {
       view.dispose();
     }

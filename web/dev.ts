@@ -2,95 +2,102 @@ import { fileURLToPath } from "node:url";
 import { createServer as createHttpsServer } from "node:https";
 import type { Duplex } from "node:stream";
 import { createServer, type ViteDevServer } from "vite";
+import type { ResearchStatus } from "../src/protocol/index.js";
 import { startFixture } from "../src/dev/fixtures.js";
 import { dashboardTls } from "../src/server/tls.js";
 
-// Keep the disposable data and Vite in one process, with one shutdown path.
-const options = { devOrigins: [] as string[] };
-const fixture = await startFixture(options);
-const httpsServer = createHttpsServer(await dashboardTls(null));
-const connections = new Set<Duplex>();
-httpsServer.on("connection", (socket) => {
-  connections.add(socket);
-  socket.once("close", () => connections.delete(socket));
-});
-let vite: ViteDevServer | undefined;
-let closing: Promise<void> | undefined;
-function close() {
-  return (closing ??= (async () => {
-    try {
-      await vite?.close();
-    } finally {
+export async function previewDashboard(status: ResearchStatus) {
+  // Keep the disposable data and Vite in one process, with one shutdown path.
+  const devOrigins: string[] = [];
+  const httpsServer = createHttpsServer(await dashboardTls(null));
+  const fixture = await startFixture({ ui: "dashboard", status, devOrigins });
+  const connections = new Set<Duplex>();
+  httpsServer.on("connection", (socket) => {
+    connections.add(socket);
+    socket.once("close", () => connections.delete(socket));
+  });
+  let vite: ViteDevServer | undefined;
+  let closing: Promise<void> | undefined;
+  function close() {
+    return (closing ??= (async () => {
       try {
-        const closed = httpsServer.listening
-          ? new Promise<void>((done) => httpsServer.close(() => done()))
-          : Promise.resolve();
-        httpsServer.closeAllConnections();
-        for (const socket of connections) socket.destroy();
-        await closed;
+        await vite?.close();
       } finally {
-        await fixture.close();
+        try {
+          const closed = httpsServer.listening
+            ? new Promise<void>((done) => httpsServer.close(() => done()))
+            : Promise.resolve();
+          httpsServer.closeAllConnections();
+          for (const socket of connections) socket.destroy();
+          await closed;
+        } finally {
+          await fixture.close();
+        }
       }
-    }
-  })());
-}
-
-function listen(port: number) {
-  return new Promise<void>((done, reject) => {
-    const ready = () => {
-      httpsServer.off("error", failed);
-      done();
-    };
-    const failed = (error: Error) => {
-      httpsServer.off("listening", ready);
-      reject(error);
-    };
-    httpsServer.once("listening", ready);
-    httpsServer.once("error", failed);
-    httpsServer.listen(port, "127.0.0.1");
-  });
-}
-
-try {
-  vite = await createServer({
-    root: fileURLToPath(new URL("./", import.meta.url)),
-    server: {
-      // Middleware mode leaves process signals and both HTTPS servers under our ownership.
-      middlewareMode: true,
-      hmr: { server: httpsServer },
-      proxy: {
-        "/api": { target: fixture.address, changeOrigin: true, secure: false },
-      },
-    },
-  });
-  httpsServer.on("request", vite.middlewares);
-  try {
-    await listen(5173);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
-    await listen(0);
+    })());
   }
-  const bound = httpsServer.address();
-  if (!bound || typeof bound === "string") throw new Error("No Vite address");
-  const origin = "https://127.0.0.1:" + bound.port;
-  options.devOrigins.push(origin, "https://localhost:" + bound.port);
-  process.stdout.write(
-    "\nDashboard ready (demo data; no Pi, models or experiments).\n" +
-      origin +
-      "/#token=" +
-      encodeURIComponent(fixture.token) +
-      "\nOpen the complete link above. Frontend changes update automatically.\n" +
-      "Ctrl+C stops both the webpage server and demo data server.\n",
-  );
-  const stop = () =>
-    void close().catch((error) => {
-      console.error(error);
-      process.exitCode = 1;
+
+  function listen(port: number) {
+    return new Promise<void>((done, reject) => {
+      const ready = () => {
+        httpsServer.off("error", failed);
+        done();
+      };
+      const failed = (error: Error) => {
+        httpsServer.off("listening", ready);
+        reject(error);
+      };
+      httpsServer.once("listening", ready);
+      httpsServer.once("error", failed);
+      httpsServer.listen(port, "127.0.0.1");
     });
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
-  if (process.platform === "win32") process.once("SIGBREAK", stop);
-} catch (error) {
-  await close();
-  throw error;
+  }
+
+  try {
+    vite = await createServer({
+      root: fileURLToPath(new URL("./", import.meta.url)),
+      server: {
+        // Middleware mode leaves process signals and both HTTPS servers under our ownership.
+        middlewareMode: true,
+        hmr: { server: httpsServer },
+        proxy: {
+          "/api": {
+            target: fixture.connection.address,
+            changeOrigin: true,
+            secure: false,
+          },
+        },
+      },
+    });
+    httpsServer.on("request", vite.middlewares);
+    try {
+      await listen(5173);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+      await listen(0);
+    }
+    const bound = httpsServer.address();
+    if (!bound || typeof bound === "string") throw new Error("No Vite address");
+    const origin = "https://127.0.0.1:" + bound.port;
+    devOrigins.push(origin, "https://localhost:" + bound.port);
+    process.stdout.write(
+      `\nDashboard ready (${status} demo).\n` +
+        origin +
+        "/#token=" +
+        encodeURIComponent(fixture.connection.token) +
+        "\nOpen the complete link above. Frontend changes update automatically.\n" +
+        "Ctrl+C stops both the webpage server and demo data server.\n",
+    );
+    const stop = () =>
+      void close().catch((error) => {
+        console.error(error);
+        process.exitCode = 1;
+      });
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+    if (process.platform === "win32") process.once("SIGBREAK", stop);
+  } catch (error) {
+    await close();
+    throw error;
+  }
 }

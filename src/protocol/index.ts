@@ -96,6 +96,21 @@ export interface SessionRef {
   last_entry_id: string | null;
   branch_hash: string;
 }
+
+export function sessionRevision(ref: SessionRef | null | undefined): string {
+  return JSON.stringify(
+    ref
+      ? [
+          ref.session_id,
+          ref.file_path,
+          ref.leaf_id,
+          ref.last_entry_id,
+          ref.branch_hash,
+        ]
+      : null,
+  );
+}
+
 export interface ResearchDocument {
   file_path: string;
   content: string;

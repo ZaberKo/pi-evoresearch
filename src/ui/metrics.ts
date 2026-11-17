@@ -93,7 +93,7 @@ export function workerMetricSummary(
       : [];
   });
   return [
-    "Primary · " + (primary.join(" · ") || "None defined"),
-    "Aux · " + (auxiliary.join(" · ") || "No numeric values"),
+    "Primary: " + (primary.join("  ") || "None defined"),
+    "Aux: " + (auxiliary.join("  ") || "No numeric values"),
   ];
 }

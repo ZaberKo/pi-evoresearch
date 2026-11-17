@@ -179,6 +179,8 @@ describe("Pi host integration", () => {
     },
   );
   it("shows exact primary and auxiliary values in a narrow population view and opens Reviewer context", async () => {
+    const reviewerPath =
+      "/home/test/.pi/agent/sessions/--example-experiment-in-a-long-worktree--/review.jsonl";
     initTheme("dark", false);
     const data = {
       ...fixture,
@@ -229,11 +231,18 @@ describe("Pi host integration", () => {
       reviews: [
         {
           status: "completed",
+          review_id: "earlier-review",
+          reviewer_id: "reviewer-test",
+          decision: "changes_requested" as const,
+          worker_id: "worker",
+        },
+        {
+          status: "completed",
           finished_at: Date.now(),
           last_error: null,
           review_id: "review",
           reviewer_id: "reviewer-test",
-          decision: "approved" as const,
+          decision: "changes_requested" as const,
           worker_id: "worker",
           feedback: "Checked implementation",
         },
@@ -253,7 +262,7 @@ describe("Pi host integration", () => {
             ],
             next_before: null,
             total: 1,
-            path: "/tmp/review.jsonl",
+            path: reviewerPath,
             system_prompt: "REVIEWER SYSTEM",
           });
         return Response.json(data);
@@ -297,13 +306,23 @@ describe("Pi host integration", () => {
       expect(metrics).toContain("Auxiliary observables");
       expect(metrics).toContain("Branch: evo-worker");
       panel.handleInput("r"); // Selected Worker reviews
-      panel.handleInput("\x1b[B"); // Select the recorded review below Latest
       await vi.waitFor(() =>
         expect(panel.render(70).join("\n")).toContain("REVIEWER CONTEXT"),
       );
-      panel.handleInput("c"); // Retained context
-      await vi.waitFor(() =>
-        expect(panel.render(70).join("\n")).toContain("REVIEWER SYSTEM"),
+      expect(panel.render(70).join("\n")).toContain("REVIEWER SYSTEM");
+      expect(panel.render(120)).toContain("Session: " + reviewerPath);
+      const narrow = panel.render(44).join("\n");
+      expect(narrow).toContain("↑↓ scroll   c full history");
+      expect(narrow).toContain('"[" earlier review   "]" later review');
+      expect(panel.render(60)).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(
+            /^Population › Worker worker › Review 2 {2,}\[Context\]$/,
+          ),
+          expect.stringMatching(/^ *READ ONLY .*◆ Reviewer reviewer-test/),
+          expect.stringMatching(/changes requested\s*$/),
+          expect.stringMatching(/^Session: ….*\/review\.jsonl$/),
+        ]),
       );
       expect(
         vi
@@ -314,6 +333,21 @@ describe("Pi host integration", () => {
               String(url).includes("view=context"),
           ),
       ).toBe(true);
+      panel.handleInput("c"); // Full History
+      await vi.waitFor(() => {
+        const output = panel.render(70).join("\n");
+        expect(output).toContain("[Full History]");
+        expect(output).toContain("c context");
+        expect(output).toContain("REVIEWER CONTEXT");
+        expect(output).not.toContain("REVIEWER SYSTEM");
+      });
+      expect(panel.render(44)).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(
+            /^Worker worker › Review 2 {2,}\[Full History\]$/,
+          ),
+        ]),
+      );
       panel.handleInput("\x05"); // User-configured tool expansion, Reviewer
       expect(expand).toHaveBeenLastCalledWith(true);
       panel.handleInput("\x1b"); // Back to Population
@@ -479,6 +513,7 @@ describe("Pi host integration", () => {
         if (url.includes("target=a"))
           return Response.json({
             entries: [{ message: { role: "user", content: "ONLY WORKER A" } }],
+            path: "/tmp/worker-a.jsonl",
           });
         if (url.includes("target=b"))
           throw new Error("Worker B log unavailable");
@@ -506,12 +541,15 @@ describe("Pi host integration", () => {
       await vi.waitFor(() =>
         expect(panel.render(100).join("\n")).toContain("ONLY WORKER A"),
       );
+      expect(panel.render(100)).toContain("Session: /tmp/worker-a.jsonl");
       panel.handleInput("\x1b"); // Back to Worker details.
       panel.handleInput("\x1b"); // Back to the population list.
       panel.handleInput("\x1b[B");
       panel.handleInput("\r");
       panel.handleInput("c");
-      expect(panel.render(100).join("\n")).not.toContain("ONLY WORKER A");
+      const switching = panel.render(100);
+      expect(switching.join("\n")).not.toContain("ONLY WORKER A");
+      expect(switching).toContain("Session: —");
       await vi.waitFor(() =>
         expect(panel.render(100).join("\n")).toContain(
           "Worker B log unavailable",
@@ -609,9 +647,9 @@ describe("Pi host integration", () => {
       expect(panel.render(120).join("\n")).toContain("Population");
       panel.handleInput("\r"); // Open Researcher from Agents
       panel.handleInput("\x0e"); // Enter Researcher input
-      expect(panel.render(120).join("\n")).toContain("Researcher · input");
+      expect(panel.render(120).join("\n")).toMatch(/\bINPUT +◆ Researcher/);
       panel.handleInput("\x14"); // Ctrl+T
-      expect(panel.render(120).join("\n")).toContain("Researcher · input");
+      expect(panel.render(120).join("\n")).toMatch(/\bINPUT +◆ Researcher/);
       panel.handleInput("\x1b");
       expect(done).not.toHaveBeenCalled();
       panel.handleInput("\x1b"); // Back to Agents.

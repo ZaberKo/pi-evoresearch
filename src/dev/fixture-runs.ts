@@ -1,21 +1,25 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Evaluation, Worker } from "../protocol/index.js";
+import type {
+  Evaluation,
+  ExperimentResult,
+  Worker,
+} from "../protocol/index.js";
 import type { Store } from "../store/index.js";
-
 /** Separate run evidence served through the ordinary artifact API. */
 export async function addFixtureRuns(
   store: Store,
   worker: Worker,
-  multiple: boolean,
+  codeCommit: string,
+  measurements: ExperimentResult | null,
 ) {
-  if (!worker.result && worker.status !== "evaluating") return;
+  const multiple = measurements?.selected_runs.length === 2;
   const count = multiple ? 3 : 1;
+  const running = measurements === null;
   let createdAt = worker.created_at + 15_000;
   for (let number = 1; number <= count; number++) {
     const output = join(worker.experiment_path, `run-${number}`);
     const failed = multiple && number === 1;
-    const running = worker.status === "evaluating";
     const elapsed = failed ? 10_000 : 30_000;
     const log =
       `Worker ${worker.worker_id} · run-${number}\n` +
@@ -35,7 +39,7 @@ export async function addFixtureRuns(
       output_directory: output,
       output_commit: null,
       archive_error: null,
-      code_commit: worker.final_commit ?? worker.parent_commit,
+      code_commit: codeCommit,
       command: `uv run evaluate.py --output evo-${worker.worker_id}/run-${number}`,
       status: running ? "running" : failed ? "failed" : "succeeded",
       created_at: createdAt,
@@ -44,14 +48,14 @@ export async function addFixtureRuns(
       process_start_identity: null,
       exit_code: running ? null : failed ? 1 : 0,
       metrics:
-        !failed && !running && worker.result
+        !failed && measurements
           ? {
-              primary: worker.result.primary,
+              primary: measurements.primary,
               auxiliary: Object.fromEntries(
-                Object.entries(worker.result.auxiliary).map(([key, value]) => [
+                Object.entries(measurements.auxiliary).map(([key, value]) => [
                   key,
                   Array.isArray(value)
-                    ? (value[worker.result!.selected_runs.indexOf(number)] ??
+                    ? (value[measurements.selected_runs.indexOf(number)] ??
                       null)
                     : value,
                 ]),

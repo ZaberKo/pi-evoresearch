@@ -20,11 +20,13 @@ export function useFrameResource<T>({
   frame,
   read,
   refreshMs = 0,
+  enabled = true,
 }: {
   identity: string;
   frame: number | undefined;
   read: (frame: number | undefined, signal: AbortSignal) => Promise<T>;
   refreshMs?: number;
+  enabled?: boolean;
 }) {
   const [loaded, setLoaded] = useState<FrameValue<T> | null>(null);
   const [failure, setFailure] = useState<
@@ -40,6 +42,13 @@ export function useFrameResource<T>({
 
   useEffect(() => {
     let current = state.current;
+    if (!enabled) {
+      current?.controller.abort();
+      clearTimeout(current?.timer);
+      state.current = null;
+      setLoading(false);
+      return;
+    }
     if (
       !current ||
       current.controller.signal.aborted ||
@@ -105,7 +114,7 @@ export function useFrameResource<T>({
     };
     readLatest();
     // Forward updates must not abort a read. Reset and unmount own cancellation.
-  }, [identity, frame, reload, refreshMs]);
+  }, [identity, frame, reload, refreshMs, enabled]);
 
   useEffect(
     () => () => {

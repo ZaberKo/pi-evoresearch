@@ -37,7 +37,8 @@ Pi 不需要单独开启开发者模式，本地安装直接引用该目录，�
 | `pnpm build:runtime`                     | 编译扩展后端 TypeScript，清理失去源码的旧产物，并复制英文角色 system prompt 和 Agent 定义；不监控文件 |
 | `pnpm build:web`                         | 构建浏览器页面到 `dist/web`；执行一次后结束                                                     |
 | `pnpm build`                             | 顺序构建 runtime 和 web                                                                         |
-| `pnpm dev:fixtures`                      | 同时启动临时演示 API 和 Vite，脱离 Pi 开发网页，不调用模型                                      |
+| `pnpm dev:fixtures`                      | 启动临时演示 API 和 Vite，打印运行中的 Dashboard 示例链接                                      |
+| `pnpm dev:fixtures <dashboard\|tui> [状态]` | 预览所选界面，状态可选 `running`、`paused` 或 `stopped`                                          |
 | `pnpm dev:web`                           | 仅启动 Vite，用于连接已有研究 API                                                               |
 | `pnpm check`                             | 检查运行时与网页 TypeScript，包括未使用的局部声明和参数                                         |
 | `pnpm test` / `test:ui` / `test:browser` | 运行层、Dashboard 单元及浏览器测试；范围见[测试](TESTING.md)                                  |
@@ -66,13 +67,15 @@ pnpm pi-sync
 
 ## 网页调试
 
-最简单的方式是在插件仓库执行：
+在仓库运行以下任一命令。默认启动 `running` 场景并打印访问链接。
 
 ```sh
 pnpm dev:fixtures
+pnpm dev:fixtures dashboard paused
+pnpm dev:fixtures dashboard stopped
 ```
 
-一个命令启动演示数据 API 和 Vite，打印带认证 fragment 的完整链接。按这个链接打开，前端改动自动更新，Ctrl+C 关闭两个服务。数据位于临时目录，不连接真实研究，也不执行训练。
+一个命令启动演示数据 API 和 Vite，打印带认证 fragment 的完整链接。按这个链接打开，前端改动自动更新，Ctrl+C 关闭两个服务并清理本次演示数据。文件位于仓库中 Git 忽略的 `.evoresearch-fixtures/run-*`。
 
 默认尝试 5173 端口，占用时换端口；不要自行猜地址。首次只打开不带 token 的根地址会缺少认证，重启服务后需使用新链接。
 
@@ -84,6 +87,28 @@ pnpm dev:fixtures
 4. 打开 Vite 的地址，并在其后附上同一个 `/#token=…`。若 Vite 换了端口，允许的 Origin 也必须一致。
 
 Vite 代理 `/api` 到 Dashboard 服务；生产使用时 HTTPS 服务直接提供预构建页面、API 和 SSE，不需要这套开发代理。开发服务器也使用自动生成的自签名证书。
+
+## TUI 调试
+
+在仓库的交互式终端运行以下任一命令。默认场景是 `running`。
+
+```sh
+pnpm dev:fixtures tui
+pnpm dev:fixtures tui paused
+pnpm dev:fixtures tui stopped
+```
+
+Dashboard 和 TUI 先生成相同的基线、实验、审查与会话记录，再套用所选研究状态。每次启动使用 `.evoresearch-fixtures/` 下独立的运行目录。
+
+- `running` 展示正在实现、审查和评测的 Worker。Researcher 可编辑并提交消息，提交内容进入临时收件箱。Agent 对话使用预生成的记录。
+- `paused` 展示 API 配额错误和禁用的 Researcher 输入框。
+- `stopped` 展示只读 Researcher，以及 Population 中已完成、失败和中断的 Worker 与保存的审查。
+
+Agents 页按 Enter 打开选中角色。评测中的 Worker 已有审查记录，在它的对话内按 `r` 即可查看。Population 中选择 Worker 并按 Enter 打开详情，再按 `c` 查看 Worker 对话或 `r` 查看审查。第一位 Worker 有两轮保存的审查，可用 `[` 和 `]` 切换。Researcher 有压缩摘要和足够的旧消息，打开 Full History 后可向上翻页。
+
+预览以离线 Pi 的全屏模式运行，使用 Pi 的原生主题和默认按键。配置、SQLite 和示例会话文件都放在本次预览的独立目录。预览打开后，按 Ctrl+C 或在顶层按 Esc 可回到终端并清理临时数据，Pi 的界面不会写入 shell 滚屏。
+
+预览直接复用正式 TUI 面板。共享演示场景由 [fixture-data.ts](../../src/dev/fixture-data.ts) 按事件顺序生成，[fixtures.ts](../../src/dev/fixtures.ts) 负责临时目录、API 和清理。
 
 ## 断点与依赖
 

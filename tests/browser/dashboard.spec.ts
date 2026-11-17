@@ -1,3 +1,4 @@
+import { scrollForEarlierMessages } from "./session-scroll.js";
 import { writeSessionFile } from "../support/session-file.js";
 import { checkHistoryPlayback } from "./history-playback.js";
 import { checkAcceptedCommandRefreshFailure } from "./command-feedback.js";
@@ -1256,19 +1257,26 @@ for (const objectiveCount of [2, 3]) {
           .locator(".session-entry.assistant")
           .filter({ hasText: "background_bash" }),
       ).toHaveCount(0);
-      const previousVersion = service.research().state_version;
-      const refreshed = page.waitForResponse((response) => {
-        const url = new URL(response.url());
-        return (
+      let repeatedSessionReads = 0;
+      page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (
           url.pathname === "/api/session-log" &&
-          url.searchParams.get("target") === ids[0] &&
-          Number(url.searchParams.get("as_of")) > previousVersion
-        );
+          url.searchParams.get("target") === ids[0]
+        )
+          repeatedSessionReads++;
       });
-      store.mutate(research.research_id, "research_changed", (m) => {
-        m.research.researcher_refresh_count += 1;
-      });
-      await refreshed;
+      const { seq } = store.mutate(
+        research.research_id,
+        "research_changed",
+        (m) => {
+          m.research.researcher_refresh_count += 1;
+        },
+      );
+      await expect(
+        page.getByRole("slider", { name: "History event sequence" }),
+      ).toHaveAttribute("max", String(seq));
+      expect(repeatedSessionReads).toBe(0);
       await expect(page.locator(".session-view")).toHaveAttribute(
         "aria-busy",
         "false",
@@ -1708,7 +1716,7 @@ for (const objectiveCount of [2, 3]) {
       await page
         .getByRole("button", { name: "Full History", exact: true })
         .click();
-      await page.getByRole("button", { name: /Show earlier/ }).click();
+      await scrollForEarlierMessages(page);
       await expect(
         page.getByText("RESEARCHER EARLIER 0", { exact: true }),
       ).toBeVisible();

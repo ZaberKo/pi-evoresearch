@@ -5,8 +5,12 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 export type Hint = readonly [keys: string, action: string];
 
 /** Pi's hint style: dim keys, muted actions, wrapped only between hints. */
-export function hintLines(theme: Theme, hints: Hint[], width: number): string[] {
-  const separator = theme.fg("dim", " · ");
+export function hintLines(
+  theme: Theme,
+  hints: Hint[],
+  width: number,
+): string[] {
+  const separator = "   ";
   const lines: string[] = [];
   let line = "";
   for (const [keys, action] of hints) {
@@ -36,7 +40,9 @@ export function spread(
     return truncateToWidth(left, width);
   const fitted = truncateToWidth(left, room);
   return (
-    fitted + " ".repeat(width - visibleWidth(fitted) - visibleWidth(right)) + right
+    fitted +
+    " ".repeat(width - visibleWidth(fitted) - visibleWidth(right)) +
+    right
   );
 }
 

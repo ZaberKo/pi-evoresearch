@@ -1,6 +1,13 @@
 import clsx from "clsx";
 import { Gauge, Pause, Play, RotateCw, Undo2 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { IconButton } from "@/components/ui";
 import "./history-bar.css";
 import { useHistoryPlayback } from "./useHistoryPlayback";
@@ -19,6 +26,7 @@ export function HistoryBar({
   onSeek,
   onRetry,
   onLive,
+  onNavigationChange,
 }: {
   shownSeq: number;
   cursor: number | null;
@@ -29,6 +37,7 @@ export function HistoryBar({
   onSeek: (seq: number) => void;
   onRetry: () => void;
   onLive: () => void;
+  onNavigationChange: (moving: boolean) => void;
 }) {
   const playback = useHistoryPlayback({
     cursor,
@@ -39,6 +48,12 @@ export function HistoryBar({
     onSeek,
   });
   const { speed, setSpeed, playing } = playback;
+  const [scrubbing, setScrubbing] = useState(false);
+  const moving = scrubbing || playing;
+  useLayoutEffect(
+    () => onNavigationChange(moving),
+    [moving, onNavigationChange],
+  );
   const [speedOpen, setSpeedOpen] = useState(false);
   const speedControl = useRef<HTMLDivElement>(null);
   const speedId = useId();
@@ -177,6 +192,13 @@ export function HistoryBar({
           value={position}
           disabled={latest < 1}
           style={{ "--progress": progress + "%" } as CSSProperties}
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            playback.stop();
+            setScrubbing(true);
+          }}
+          onLostPointerCapture={() => setScrubbing(false)}
+          onBlur={() => setScrubbing(false)}
           onChange={(e) => seek(Number(e.target.value))}
         />
 

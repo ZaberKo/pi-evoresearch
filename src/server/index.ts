@@ -223,6 +223,7 @@ export async function startServer(
         : undefined;
       if (req.method === "GET" && url.pathname === "/api/snapshot") {
         const snapshot = store.snapshot(researchId, seq);
+        sessionLogs.rememberSnapshot(snapshot);
         const history =
           seq === undefined
             ? undefined
@@ -405,6 +406,7 @@ export async function startServer(
             seq,
             view: url.searchParams.get("view") ?? "history",
             before: url.searchParams.get("before"),
+            terminal: url.searchParams.get("terminal") === "1",
           }),
         );
         return;
