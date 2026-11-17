@@ -1,11 +1,22 @@
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { command, sessionLog, snapshot } from "../../src/client.js";
+import { command, get, sessionLog, snapshot } from "../../src/client.js";
 import { startFixture } from "../../src/dev/fixtures.js";
 import { Store } from "../../src/store/index.js";
 import { liveConversation } from "../../src/ui/remote-session.js";
+import { aggregateResult } from "../../src/evaluation/result.js";
+import { checkBaseline } from "../../src/evaluation/baseline.js";
+import { validateWorkerState } from "../../src/evaluation/validation.js";
+import { selectResultRuns } from "../../src/evaluation/run-selection.js";
+import {
+  runOutputRef,
+  validateRunOutputCommit,
+} from "../../src/evaluation/run-archive.js";
+import { git } from "../../src/git.js";
+import { TERMINAL_WORKERS } from "../../src/protocol/index.js";
 
 it.each(["running", "paused", "stopped"] as const)(
   "serves %s demo data through the TUI's session and input APIs",
@@ -14,6 +25,89 @@ it.each(["running", "paused", "stopped"] as const)(
     try {
       const data = await snapshot(connection);
       expect(data.research.status).toBe(status);
+      expect(await checkBaseline(data.task)).toEqual(data.research.baseline);
+      expect(
+        new Set(data.workers.map((worker) => worker.description)).size,
+      ).toBe(data.workers.length);
+      for (const worker of data.workers) {
+        if (worker.parent_worker_id) {
+          const parent = data.workers.find(
+            (candidate) => candidate.worker_id === worker.parent_worker_id,
+          )!;
+          expect(parent.status).toBe("completed");
+          expect(parent.created_at).toBeLessThan(worker.created_at);
+          expect(worker.parent_commit).toBe(parent.final_commit);
+        }
+        expect(worker.finished_at === null).toBe(
+          !TERMINAL_WORKERS.has(worker.status),
+        );
+        if (worker.status === "abandoned") {
+          expect(worker.report?.content).toContain(
+            "No formal evaluation was run",
+          );
+          expect(worker.final_commit).toMatch(/^[a-f0-9]{40}$/);
+        }
+        if (worker.status !== "completed") {
+          expect(worker.result).toBeNull();
+          continue;
+        }
+        const evaluations = data.evaluations.filter(
+          (run) => run.worker_id === worker.worker_id,
+        );
+        const runs = evaluations.filter((run) => run.status === "succeeded");
+        expect(worker.result).toEqual(
+          aggregateResult(
+            data.task,
+            runs.map((run) => ({
+              number: run.run_number,
+              metrics: run.metrics!,
+            })),
+          ),
+        );
+        for (const run of runs)
+          expect(
+            JSON.parse(
+              await readFile(
+                join(run.output_directory, "metrics.json"),
+                "utf8",
+              ),
+            ),
+          ).toEqual(run.metrics);
+        if (status === "running") {
+          await validateWorkerState(
+            data.task,
+            worker,
+            evaluations,
+            "completion",
+          );
+          const beforeCompletion = (
+            await git(worker.worktree_path, [
+              "rev-parse",
+              worker.final_commit + "^",
+            ])
+          ).trim();
+          const selected = await selectResultRuns(
+            worker,
+            beforeCompletion,
+            evaluations,
+            data.reviews,
+          );
+          expect(selected.selected.map((run) => run.run_number)).toEqual(
+            worker.result!.selected_runs,
+          );
+          for (const run of runs) {
+            await validateRunOutputCommit(worker, run, run.output_commit!);
+            expect(
+              (
+                await git(worker.worktree_path, [
+                  "rev-parse",
+                  runOutputRef(run),
+                ])
+              ).trim(),
+            ).toBe(run.output_commit);
+          }
+        }
+      }
       expect(dirname(data.research.directory)).toBe(
         fileURLToPath(new URL("../../.evoresearch-fixtures", import.meta.url)),
       );
@@ -75,6 +169,90 @@ it.each(["running", "paused", "stopped"] as const)(
       );
       expect(latest.path).toBe(later!.session?.file_path);
       expect(latest.path).not.toBe(earlier!.session?.file_path);
+      const completedWorker = data.workers.find(
+        (worker) => worker.worker_id === later!.worker_id,
+      )!;
+      const artifact = (kind: string, evaluation?: string, seq?: number) =>
+        get<{ text: string }>(
+          connection,
+          "/api/artifact?worker=" +
+            completedWorker.worker_id +
+            "&kind=" +
+            kind +
+            (evaluation ? "&evaluation_id=" + evaluation : "") +
+            (seq ? "&as_of=" + seq : ""),
+        );
+      const resultArtifact = await artifact("result");
+      expect(JSON.parse(resultArtifact.text)).toEqual(completedWorker.result);
+      expect((await artifact("report")).text).toContain(
+        completedWorker.description,
+      );
+      const abandoned = data.workers.find(
+        (worker) => worker.status === "abandoned",
+      )!;
+      expect(
+        (
+          await get<{ text: string }>(
+            connection,
+            "/api/artifact?worker=" + abandoned.worker_id + "&kind=report",
+          )
+        ).text,
+      ).toContain("No formal evaluation was run");
+      const reviewing = data.workers.find(
+        (worker) =>
+          worker.description === "Review padding-aware attention masks",
+      )!;
+      const rounds = data.reviews.filter(
+        (review) => review.worker_id === reviewing.worker_id,
+      );
+      expect(rounds).toHaveLength(2);
+      expect(rounds[0]?.decision).toBe("changes_requested");
+      expect(rounds[0]?.reviewed_commit).not.toBe(reviewing.parent_commit);
+      expect(rounds[1]?.reviewed_commit).not.toBe(rounds[0]?.reviewed_commit);
+      expect(
+        JSON.parse(
+          await git(reviewing.worktree_path, [
+            "show",
+            rounds[1]!.reviewed_commit + ":model.json",
+          ]),
+        ),
+      ).toMatchObject({ review_fix: true });
+      expect(rounds[1]?.status).toBe(
+        status === "stopped" ? "interrupted" : "running",
+      );
+      const [firstRound, secondRound] = await Promise.all(
+        rounds.map((review) =>
+          sessionLog(connection, "review:" + review.review_id),
+        ),
+      );
+      expect(firstRound!.path).not.toBe(secondRound!.path);
+      expect(JSON.stringify(firstRound!.entries)).toContain(
+        "Padding tokens must be excluded",
+      );
+      expect(JSON.stringify(secondRound!.entries)).toContain(
+        "checking the revised padding mask",
+      );
+      if (status !== "stopped") {
+        expect(
+          data.workers.filter((worker) => !TERMINAL_WORKERS.has(worker.status)),
+        ).toHaveLength(4);
+        const apiError = data.workers.find(
+          (worker) => worker.status === "api_error",
+        )!;
+        expect(apiError.last_error?.message).toContain("429");
+        expect(data.evaluations).toContainEqual(
+          expect.objectContaining({
+            worker_id: apiError.worker_id,
+            status: "succeeded",
+          }),
+        );
+        const errorSession = await liveConversation(
+          connection,
+          apiError.worker_id,
+        );
+        expect(errorSession.reset?.cwd).toBe(apiError.worktree_path);
+        expect(errorSession.reset?.display.response_speed).toBeNull();
+      }
 
       if (status === "running") {
         const failed = data.workers.find(
@@ -97,7 +275,7 @@ it.each(["running", "paused", "stopped"] as const)(
                   )?.status,
             );
           expect(new Set(failedHistory)).toEqual(
-            new Set(["reviewing", "evaluating", "failed"]),
+            new Set(["running", "reviewing", "evaluating", "failed"]),
           );
           expect(failed.result).toBeNull();
           expect(data.evaluations).toContainEqual(
@@ -125,6 +303,33 @@ it.each(["running", "paused", "stopped"] as const)(
             (event) =>
               event.effects.evaluation?.entity_id === runs[0]?.evaluation_id,
           )!;
+          const starting = store.snapshot(researchId, firstRunEvent.seq);
+          expect(
+            starting.evaluations.find(
+              (run) => run.evaluation_id === runs[0]!.evaluation_id,
+            ),
+          ).toMatchObject({
+            status: "starting",
+            metrics: null,
+            output_commit: null,
+            finished_at: null,
+          });
+          expect(
+            starting.workers.find(
+              (worker) => worker.worker_id === reviewedWorker,
+            )?.status,
+          ).toBe("evaluating");
+          const ended = events.find(
+            (event) =>
+              event.type === "evaluation_finished" &&
+              event.effects.evaluation?.entity_id === runs[0]!.evaluation_id,
+          )!;
+          expect(
+            store
+              .snapshot(researchId, ended.seq)
+              .workers.find((worker) => worker.worker_id === reviewedWorker)
+              ?.status,
+          ).toBe("running");
           expect(
             store.snapshot(researchId, firstRunEvent.seq).reviews,
           ).toContainEqual(later);
@@ -133,6 +338,12 @@ it.each(["running", "paused", "stopped"] as const)(
             "succeeded",
             "succeeded",
           ]);
+          for (const run of runs) {
+            expect(run.output_commit).toMatch(/^[a-f0-9]{40}$/);
+            expect(
+              (await artifact("log", run.evaluation_id, completion.seq)).text,
+            ).toContain("run-" + run.run_number);
+          }
           expect(
             runs.every((run) => run.code_commit === later!.reviewed_commit),
           ).toBe(true);

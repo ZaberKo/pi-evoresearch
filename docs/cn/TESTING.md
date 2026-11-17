@@ -158,7 +158,7 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 `pnpm dev:fixtures` 的 Population 中，第一个 Worker 有一次失败和两次成功的实验。成功的两次都在 Worker 提交结果前写入记录，供回放和结果展示使用。每次实验的日志文件可在当前视图查看。运行中的场景还包含一个尚未结束的实验。
 
-[TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 核对三种场景的消息权限、会话文件、历史分页和审查轮次，并检查退出后临时目录已清理。
+[TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 核对三种场景的消息权限、会话文件、历史分页和审查轮次。示例数据还通过正式的 baseline、工作区、run 归档和结果选择校验，并验证名称唯一、父代已完成、放弃报告可读、实验开始时尚无结果，以及局部 API 故障保留已完成测量。退出后检查临时目录已清理。
 
 [Dashboard 演示测试](../../tests/browser/development.spec.ts) 通过统一开发命令启动三种场景，检查端口占用时的启动、浏览器认证、暂停与停止时的输入权限，以及退出清理。
 

@@ -100,11 +100,20 @@ pnpm dev:fixtures tui stopped
 
 Dashboard 和 TUI 先生成相同的基线、实验、审查与会话记录，再套用所选研究状态。每次启动使用 `.evoresearch-fixtures/` 下独立的运行目录。
 
-- `running` 展示正在实现、审查和评测的 Worker。Researcher 可编辑并提交消息，提交内容进入临时收件箱。Agent 对话使用预生成的记录。
+- `running` 展示实现、审查、评测和局部 API 故障四种活跃 Worker。Researcher 可编辑并提交消息，提交内容进入临时收件箱。Agent 对话使用预生成的记录。
 - `paused` 展示 API 配额错误和禁用的 Researcher 输入框。
 - `stopped` 展示只读 Researcher，以及 Population 中已完成、失败和中断的 Worker 与保存的审查。
 
-Agents 页按 Enter 打开选中角色。评测中的 Worker 已有审查记录，在它的对话内按 `r` 即可查看。Population 中选择 Worker 并按 Enter 打开详情，再按 `c` 查看 Worker 对话或 `r` 查看审查。第一位 Worker 有两轮保存的审查，可用 `[` 和 `]` 切换。Researcher 有压缩摘要和足够的旧消息，打开 Full History 后可向上翻页。
+每个 Worker 的任务名称唯一。Agents 中的四个例子分别是：
+
+- `Implement grouped projection kernels for variable sequence lengths` 正在实现，尚无审查，也可用于查看长任务名换行。
+- `Review padding-aware attention masks` 正在第二轮审查，第一轮要求修改。打开 Reviewer 后可用 `[` 和 `]` 切换。
+- `Evaluate adaptive activation clipping` 已获批准，实验正在运行。
+- `Tune the compiled graph workspace` 已保存一次成功测量，后续回复遇到 API 错误。
+
+Population 的第一位 Worker `Reduce attention heads` 有两轮已完成审查、一次失败实验和两次成功重复测量。其他条目涵盖不同指标取舍、效果退步、Worker 失败、主动放弃、取消和中断。Enter 打开详情，`c` 查看 Worker 对话，`r` 查看审查。Researcher 有压缩摘要和足够的旧消息，打开 Full History 后可向上翻页。
+
+示例的实验日志、测量、Report 和 Result 保存在临时 Git 仓库与各 Worker worktree 中，使用普通产物接口读取。实验输出和完成报告使用正式保存函数，结果也经过正式的 run 选择与聚合。主动放弃的 Worker 有报告，其他异常记录保留各自的错误原因。
 
 预览以离线 Pi 的全屏模式运行，使用 Pi 的原生主题和默认按键。配置、SQLite 和示例会话文件都放在本次预览的独立目录。预览打开后，按 Ctrl+C 或在顶层按 Esc 可回到终端并清理临时数据，Pi 的界面不会写入 shell 滚屏。
 
