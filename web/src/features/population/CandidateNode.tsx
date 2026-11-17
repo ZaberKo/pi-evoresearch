@@ -77,7 +77,7 @@ function Candidate({ data }: NodeProps<CandidateGraphNode>) {
       <div className="candidate-bottom">
         {result ? (
           Object.entries(result.primary)
-            .slice(0, 2)
+            .slice(0, 5)
             .map(([key, value]) => (
               <span
                 className="candidate-metric"
