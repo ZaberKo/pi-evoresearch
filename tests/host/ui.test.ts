@@ -313,7 +313,7 @@ describe("Pi host integration", () => {
       expect(panel.render(120)).toContain("Session: " + reviewerPath);
       const narrow = panel.render(44).join("\n");
       expect(narrow).toContain("↑↓ scroll   c full history");
-      expect(narrow).toContain('"[" earlier review   "]" later review');
+      expect(narrow).toContain("[ earlier review   ] later review");
       expect(panel.render(60)).toEqual(
         expect.arrayContaining([
           expect.stringMatching(

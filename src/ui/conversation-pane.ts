@@ -529,8 +529,8 @@ export class ConversationPane {
       ...(this.reviewWorkerId ? ([["r", "reviews"]] as const) : []),
       ...(hasReviewNavigation
         ? ([
-            ['"["', "earlier review"],
-            ['"]"', "later review"],
+            ["[", "earlier review"],
+            ["]", "later review"],
           ] as const)
         : []),
       ["Ctrl+End", "latest"],
