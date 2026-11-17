@@ -777,18 +777,31 @@ Write metrics.json into the output directory using primary and auxiliary objects
           repo,
           join(root, "inspection"),
         );
-        const compaction = manager
-          .getEntries()
-          .find((entry) => entry.type === "compaction");
+        const recorded = manager.getEntries();
+        const refreshIndex = recorded.findIndex(
+          (entry) => entry.type === "compaction",
+        );
+        expect(refreshIndex).toBeGreaterThanOrEqual(0);
+        const compaction = recorded[refreshIndex];
         expect(
           compaction?.type === "compaction" && compaction.details,
         ).toMatchObject({ purpose: "refresh" });
         expect(
           compaction?.type === "compaction" && compaction.summary,
-        ).toContain("researcher_handoff.md");
+        ).not.toContain("researcher_handoff.md");
         expect(
           compaction?.type === "compaction" && compaction.summary,
         ).not.toContain("# Saved handoff only in file");
+        const continuation = recorded
+          .slice(refreshIndex + 1)
+          .find(
+            (entry) =>
+              entry.type === "message" && entry.message.role === "user",
+          );
+        expect(JSON.stringify(continuation)).toContain("researcher_handoff.md");
+        expect(JSON.stringify(continuation)).not.toContain(
+          "# Saved handoff only in file",
+        );
         expect(
           store
             .messages(researchId)

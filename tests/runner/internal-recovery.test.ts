@@ -5,6 +5,7 @@ import {
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
+  type Message,
 } from "@earendil-works/pi-ai";
 import { expect, it, vi } from "vitest";
 import { reference } from "../../src/pi/context.js";
@@ -12,7 +13,7 @@ import * as sessions from "../../src/pi/session.js";
 import runtimeBridge from "../../src/delegation/runtime-bridge.js";
 import { runRole } from "../../src/runner/main.js";
 import { researchTask } from "../../src/task/index.js";
-import { supervisorFixture } from "../support/supervisor.js";
+import { deferred, supervisorFixture } from "../support/supervisor.js";
 import { subagentsPackagePath } from "../support/research-session.js";
 
 it.each(["empty", "pending", "limits", "dangling"] as const)(
@@ -108,49 +109,15 @@ it.each(["empty", "pending", "limits", "dangling"] as const)(
       tokensPerSecond: Infinity,
     });
     runtime.registerNativeProvider(fake.provider);
+    const resumedRequest = deferred<Message[]>();
+    const lateNoticeRequest = deferred<Message[]>();
     fake.setResponses([
       (context) => {
-        const inputs = context.messages.filter(
-          (message) => message.role === "user",
-        );
-        expect(inputs).toHaveLength(limitsChanged ? 5 : hasPending ? 4 : 2);
-        expect(JSON.stringify(inputs[0])).toContain(
-          "Previous research discussion.",
-        );
-        if (hasPending) {
-          expect(JSON.stringify(inputs[1])).toContain(
-            "Earlier Worker A update",
-          );
-          expect(JSON.stringify(inputs[1])).toContain(
-            "Earlier Worker B update",
-          );
-          expect(JSON.stringify(inputs[2])).toContain(
-            "Earlier research notice",
-          );
-        }
-        if (limitsChanged)
-          expect(JSON.stringify(inputs[3])).toContain(
-            "Research limits have changed",
-          );
-        expect(inputs.at(-1)!.content).toEqual([
-          {
-            type: "text",
-            text: "Research has resumed. Continue the research.",
-          },
-        ]);
-        expect(JSON.stringify(context.messages)).not.toContain(
-          "Late Worker update",
-        );
-        expect(JSON.stringify(context.messages)).not.toContain(
-          "Previous startup input must not be appended again",
-        );
+        resumedRequest.resolve(structuredClone(context.messages));
         return fauxAssistantMessage("Resumed research response.");
       },
       (context) => {
-        const text = JSON.stringify(context.messages);
-        expect(text.indexOf("Late Worker update")).toBeGreaterThan(
-          text.indexOf("Resumed research response."),
-        );
+        lateNoticeRequest.resolve(structuredClone(context.messages));
         return fauxAssistantMessage("Late update received.");
       },
     ]);
@@ -210,13 +177,37 @@ it.each(["empty", "pending", "limits", "dangling"] as const)(
     );
     await f.internal.launch("researcher");
     try {
-      await vi.waitFor(() =>
-        expect({
-          calls: fake.state.callCount,
-          error: f.store.getResearch(f.s.research_id).last_error,
-        }).toMatchObject({ calls: 2, error: null }),
+      const messages = await resumedRequest.promise;
+      const inputs = messages.filter((message) => message.role === "user");
+      expect(inputs).toHaveLength(limitsChanged ? 5 : hasPending ? 4 : 2);
+      expect(JSON.stringify(inputs[0])).toContain(
+        "Previous research discussion.",
+      );
+      if (hasPending) {
+        expect(JSON.stringify(inputs[1])).toContain("Earlier Worker A update");
+        expect(JSON.stringify(inputs[1])).toContain("Earlier Worker B update");
+        expect(JSON.stringify(inputs[2])).toContain("Earlier research notice");
+      }
+      if (limitsChanged)
+        expect(JSON.stringify(inputs[3])).toContain(
+          "Research limits have changed",
+        );
+      expect(inputs.at(-1)!.content).toEqual([
+        { type: "text", text: "Research has resumed. Continue the research." },
+      ]);
+      const firstRequest = JSON.stringify(messages);
+      expect(firstRequest).not.toContain("Late Worker update");
+      expect(firstRequest).not.toContain(
+        "Previous startup input must not be appended again",
+      );
+      const secondRequest = JSON.stringify(await lateNoticeRequest.promise);
+      expect(secondRequest).toContain("Resumed research response.");
+      expect(secondRequest.indexOf("Late Worker update")).toBeGreaterThan(
+        secondRequest.indexOf("Resumed research response."),
       );
       await handle!.session.waitForIdle();
+      expect(fake.state.callCount).toBe(2);
+      expect(f.store.getResearch(f.s.research_id).last_error).toBeNull();
       expect(handle!.sessionRef()).toMatchObject({
         session_id: source.session_id,
         file_path: source.file_path,
