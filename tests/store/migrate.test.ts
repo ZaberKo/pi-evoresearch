@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import * as processState from "../../src/process/state.js";
 import type { Evaluation } from "../../src/protocol/index.js";
@@ -139,6 +139,10 @@ it("migrates format 11 and lets a fork read source results without changing sour
   if (result.status !== "migrated")
     throw new Error("Expected a migrated database");
   expect(result).toMatchObject({ from: 11, to: 12 });
+  expect(basename(dirname(result.backupPath))).toMatch(
+    /^state-backup-\d{8}-\d{6}-[a-z\d]{6}$/i,
+  );
+  expect(basename(result.backupPath)).toBe("state.sqlite");
   const backup = new Database(result.backupPath, { readonly: true });
   const updated = new Store(path);
   try {
@@ -165,7 +169,9 @@ it("migrates format 11 and lets a fork read source results without changing sour
       version: 12,
     });
     expect(
-      readdirSync(dirname(path)).filter((name) => name.includes(".backup-")),
+      readdirSync(dirname(path)).filter((name) =>
+        name.startsWith("state-backup-"),
+      ),
     ).toHaveLength(1);
 
     const fork = researchFixture(dirname(path), "zyxwvutsrqpo");
@@ -239,17 +245,66 @@ it.each([10, 13])(
   },
 );
 
-it("leaves the old schema and format intact if final validation fails", async () => {
+it("includes committed WAL data in a standalone database backup", async () => {
+  const path = tempDatabasePath();
+  const source = legacyDatabase(path);
+  try {
+    source.pragma("journal_mode=WAL");
+    source.pragma("wal_autocheckpoint=0");
+    source.pragma("wal_checkpoint(TRUNCATE)");
+    source
+      .prepare("INSERT INTO metadata (key, value) VALUES (?, ?)")
+      .run("backup-test", JSON.stringify("committed in WAL"));
+    expect(existsSync(path + "-wal")).toBe(true);
+    expect(existsSync(path + "-shm")).toBe(true);
+
+    const result = await migrateDatabase(path);
+    if (result.status !== "migrated") throw new Error("Expected a migration");
+    expect(readdirSync(dirname(result.backupPath))).toEqual(["state.sqlite"]);
+    expect(existsSync(path + "-wal")).toBe(true);
+    expect(existsSync(path + "-shm")).toBe(true);
+
+    const backup = new Database(result.backupPath, { readonly: true });
+    try {
+      expect(databaseFormat(backup)).toBe(11);
+      expect(
+        backup
+          .prepare("SELECT value FROM metadata WHERE key=?")
+          .pluck()
+          .get("backup-test"),
+      ).toBe(JSON.stringify("committed in WAL"));
+    } finally {
+      backup.close();
+    }
+  } finally {
+    source.close();
+  }
+});
+
+it("rolls back failed migrations and saves separate backups within one second", async () => {
   const path = tempDatabasePath();
   const db = legacyDatabase(path);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-20T14:30:52Z"));
   try {
     db.exec("DROP INDEX workers_research_status");
-    await expect(migrateDatabase(path)).rejects.toThrow(
-      /validate the migrated database[\s\S]*Unsupported SQLite schema for table workers[\s\S]*rolled back[\s\S]*Backup:/,
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(migrateDatabase(path)).rejects.toThrow(
+        /validate the migrated database[\s\S]*Unsupported SQLite schema for table workers[\s\S]*rolled back[\s\S]*Backup:/,
+      );
+    }
+    const backups = readdirSync(dirname(path)).filter((name) =>
+      name.startsWith("state-backup-20261120-143052-"),
     );
+    expect(backups).toHaveLength(2);
+    for (const backup of backups)
+      expect(readdirSync(join(dirname(path), backup))).toEqual([
+        "state.sqlite",
+      ]);
     expect(databaseFormat(db)).toBe(11);
     expect(parentColumn(db)).toBeUndefined();
   } finally {
+    vi.useRealTimers();
     db.close();
   }
 });
@@ -281,7 +336,7 @@ it("preserves the failed migration step and backup path when rollback also fails
       /apply migration 11 → 12[\s\S]*duplicate column name[\s\S]*Rollback failed[\s\S]*simulated rollback I\/O error[\s\S]*Backup:/,
     );
     const directory = readdirSync(dirname(path)).find((entry) =>
-      entry.startsWith("state.sqlite.backup-"),
+      entry.startsWith("state-backup-"),
     );
     expect(readdirSync(join(dirname(path), directory!))).toEqual([
       "state.sqlite",

@@ -6,7 +6,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { basename, join } from "node:path";
+import { join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
 import { attachmentKey } from "../attachment.js";
 import { inspectProcess } from "../process/state.js";
@@ -90,11 +90,17 @@ async function requireOfflineDatabase(db: Database.Database): Promise<void> {
 }
 
 async function backupDatabase(path: string): Promise<string> {
-  const prefix = path + ".backup-";
+  const { dir, name, base } = parse(path);
+  const timestamp = new Date()
+    .toISOString()
+    .slice(0, 19)
+    .replaceAll(/[-:]/g, "")
+    .replace("T", "-");
+  const prefix = join(dir, `${name}-backup-${timestamp}-`);
   let directory: string | undefined;
   try {
     directory = mkdtempSync(prefix);
-    const backupPath = join(directory, basename(path));
+    const backupPath = join(directory, base);
     const partialPath = backupPath + ".partial";
     // A separate reader can include committed WAL data while the migration
     // connection holds the write reservation.
