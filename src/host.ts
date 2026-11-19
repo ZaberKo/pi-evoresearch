@@ -320,6 +320,12 @@ export default function evoresearch(pi: ExtensionAPI) {
                   resolve(research.research_instructions.file_path) ===
                     checked.path,
               );
+            const defaults = {
+              model: ctx.model
+                ? ctx.model.provider + "/" + ctx.model.id
+                : undefined,
+              thinkingLevel: pi.getThinkingLevel(),
+            };
             if (ctx.hasUI && previous.length) {
               const choices = [
                 "Start a new independent research",
@@ -342,6 +348,7 @@ export default function evoresearch(pi: ExtensionAPI) {
               if (index > 0) {
                 await attach(
                   await loadResearch(previous[index - 1]!.research_id, {
+                    defaults,
                     startupInput,
                     projectTrusted: checked.projectTrusted,
                   }),
@@ -357,12 +364,7 @@ export default function evoresearch(pi: ExtensionAPI) {
             }
             await attach(
               await startResearch(ctx.cwd, {
-                defaults: {
-                  model: ctx.model
-                    ? ctx.model.provider + "/" + ctx.model.id
-                    : undefined,
-                  thinkingLevel: pi.getThinkingLevel(),
-                },
+                defaults,
                 startupInput,
                 projectTrusted,
               }),

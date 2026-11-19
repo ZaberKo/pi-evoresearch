@@ -45,7 +45,7 @@
 - `/evoresearch start` 保存当时宿主 Pi 的模型和 thinking。
 - 没有可用默认模型、且有角色未显式指定模型时，启动报错；不可用的显式模型也会报错。
 
-冻结值存入 `config.pi_model_defaults`。不含 Dashboard 登录凭据的框架配置与来源文件 hash 也在新建 Research 时保存为固定快照；之后的 `/model`、thinking 切换、pause/resume、refresh 和加载旧进度都不修改这份快照。角色与 LLM 设置继续使用它，Dashboard attachment 配置的读取规则见下文。
+冻结值存入 `config.pi_model_defaults`。每次 `start` 都重新保存框架配置、来源文件 hash 和 Pi 默认模型，包括加载旧进度。运行期间的 `/model`、thinking 切换、pause/resume 和 refresh 沿用本次启动的快照。Dashboard 登录凭据只用于前台 Pi，读取规则见下文。
 
 研究启动时捕获的模型默认值与角色覆盖只在创建会话时合并，不随宿主后续选择重复同步，也不轮询配置切换模型。角色插件通过 Pi 原生接口改变本会话模型时，仍由原生会话保存模型记录，定制摘要也使用会话当前的模型和 thinking。
 
@@ -116,9 +116,9 @@ LLMScheduler 覆盖三个角色、摘要请求和 pi-subagents 经受管理 Pi p
 
 ## 配置快照与生效时机
 
-新建研究时，数据库保存合并后的有效配置，以及各来源文件的路径、作用域和 hash；不保存 Dashboard 登录凭据、注释和排版。两种 Settings 的角色、LLM 设置和配置来源来自启动快照。TUI 的 Dashboard 一栏显示本次 attach 读取并合并后的配置；网页同时显示当前 server 的实际地址。
+每次 `start` 时，数据库保存合并后的有效配置，以及各来源文件的路径、作用域和 hash。两种 Settings 的角色、LLM 设置和配置来源来自启动快照。TUI 的 Dashboard 一栏显示本次 attach 读取并合并后的配置；网页同时显示当前 server 的实际地址。
 
-所有角色使用同一份研究配置，包括之后启动的 Worker、Reviewer；Researcher refresh 保留原运行实例及其配置。加载旧进度仍使用旧研究保存的配置。要应用修改后的角色或 LLM 配置，需要停止当前研究，再 start 并选择新建独立研究。`dashboard` 配置不受这条规则限制。
+所有角色使用本次启动的研究配置，包括之后启动的 Worker、Reviewer。要应用修改后的角色或 LLM 配置，先停止当前研究，再用 `start` 加载旧进度或新建研究。加载旧进度时，历史回放依然能看到上一次运行的配置。
 
 框架配置与任务 YAML 中的预算限制分开。`resume` 读取 `research.md`，限制有变化时更新任务限制，但不重新读取框架配置；`pause` 也不会重新加载配置。
 
@@ -156,7 +156,7 @@ LLMScheduler 覆盖三个角色、摘要请求和 pi-subagents 经受管理 Pi p
 
 证书需覆盖浏览器实际访问的主机名或 IP；私钥文件只应由运行 Pi 的用户读取。设置 `dashboard.tls: null` 可在项目级覆盖全局证书，重新使用自动生成的自签名证书。
 
-Pi 在 start 自动连接或 attach 时读取全局与目标项目的配置文件，按默认值 → 全局 → 项目合并，保存本次 attachment 的 `dashboard` 设置。TUI 和之后创建的 Dashboard server 共用它，不覆盖数据库启动快照。重复执行 `dashboard` 复用同一个 server 和 URL，不重读文件、不多开服务。修改后 detach，再 attach 并打开 dashboard 即可应用；Pi 的 `/reload` 保留 attachment 与 server，不应用文件变化，无须停止后台研究。stop 后转为只读连接时也保留本次设置。若配置端口已占用，改用系统分配端口。Supervisor 内部 API 始终使用随机回环端口。
+Pi 在建立新连接时读取全局与目标项目的配置文件，按默认值 → 全局 → 项目合并，保存本次 attachment 的 `dashboard` 设置。新启动的 Pi 在 attach 时读取当前设置，适用于运行中、暂停中和已停止的研究。TUI 和之后创建的 Dashboard server 共用这份设置。重复执行 `dashboard` 复用同一个 server 和 URL。也可以在当前 Pi 里先 detach，再 attach 并打开 dashboard 来应用修改。Pi 的 `/reload`、pause/resume 以及同一连接转为只读时都保留这份设置。若配置端口已占用，改用系统分配端口。Supervisor 内部 API 始终使用随机回环端口。
 
 `host` 填裸 IP 或主机名，例如 `"research.example.com"`，不带 `https://`、端口或路径。域名必须解析到本机可监听的地址；它不会替你创建 DNS 记录、申请证书或配置反向代理。默认自签名证书包含配置的域名；自备证书也应覆盖该域名。
 

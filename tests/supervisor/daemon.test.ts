@@ -5,9 +5,10 @@ import { createRequire } from "node:module";
 import { getHostModules } from "../../src/pi/host-modules.js";
 import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { mergeConfig } from "../../src/config/index.js";
+import { loadResearch } from "../../src/client.js";
 import type { Research } from "../../src/protocol/index.js";
 import { processIdentity } from "../../src/process/identity.js";
 import { type Runtime } from "../../src/supervisor/main.js";
@@ -19,7 +20,10 @@ import {
 } from "../../src/supervisor/run-record.js";
 import { supervisorFixture } from "../support/supervisor.js";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 it("records a child startup failure before ownership even when the new research is stopped", async () => {
   const { startSupervisor } = await import("../../src/supervisor/detached.js");
@@ -45,7 +49,7 @@ it("records a child startup failure before ownership even when the new research 
   expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(false);
 });
 
-it("detaches Supervisor ownership from Pi and supports authenticated stop and restart", async () => {
+it("detaches Supervisor ownership from Pi and reads current configuration on restart", async () => {
   const { startSupervisor } = await import("../../src/supervisor/detached.js");
   const stop = async () => {
     const state = f.store.getResearch(f.s.research_id);
@@ -161,16 +165,46 @@ it("detaches Supervisor ownership from Pi and supports authenticated stop and re
       ?.exit?.reason,
   ).toBe("user_stop");
   expect(f.store.workers(f.s.research_id)[0]?.status).toBe("interrupted");
-  f.store.mutate(f.s.research_id, "retry_fixture", (m) => {
-    m.research.researcher_status = "failed";
-    return {};
-  });
-  await startSupervisor(f.store.path, f.s.research_id);
-  expect(f.store.getResearch(f.s.research_id)).not.toHaveProperty(
-    "startup_input",
+  const stopped = f.store.getResearch(f.s.research_id);
+  const configDir = join(f.root, ".pi", "evoresearch");
+  await mkdir(configDir, { recursive: true });
+  const file = join(configDir, "config.jsonc");
+  await writeFile(
+    file,
+    `{
+      // Settings edited after stop.
+      "llm": { "max_concurrent_requests": 2 },
+      "roles": { "worker": { "model": "fixture/worker" } },
+      "dashboard": { "basic_auth": { "username": "test", "password": "reload-secret" } },
+    }`,
   );
-  expect(f.store.getResearch(f.s.research_id).supervisor_pid).not.toBe(
-    process.pid,
+  vi.stubEnv("PI_CODING_AGENT_DIR", join(f.root, "agent"));
+  const reloaded = await loadResearch(f.s.research_id, {
+    defaults: { model: "fixture/default", thinkingLevel: "low" },
+  });
+  expect(reloaded.research).toMatchObject({
+    research_id: stopped.research_id,
+    directory: stopped.directory,
+    created_at: stopped.created_at,
+    config: {
+      effective: {
+        llm: { max_concurrent_requests: 2 },
+        roles: { worker: { model: "fixture/worker" } },
+      },
+      pi_model_defaults: { model: "fixture/default", thinkingLevel: "low" },
+      sources: [{ scope: "project", path: file }],
+    },
+  });
+  expect(reloaded.research).not.toHaveProperty("startup_input");
+  expect(reloaded.research.supervisor_instance_id).not.toBe(instance);
+  expect(reloaded.research.config.effective.dashboard).not.toHaveProperty(
+    "basic_auth",
+  );
+  expect(
+    f.store.snapshot(f.s.research_id, stopped.state_version).research.config,
+  ).toEqual(stopped.config);
+  expect(JSON.stringify(f.store.events(f.s.research_id, 0))).not.toContain(
+    "reload-secret",
   );
   await stop();
 });

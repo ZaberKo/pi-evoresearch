@@ -71,7 +71,7 @@ export function Settings({
       <SectionHeading
         eyebrow="Task & framework"
         title="Run settings"
-        description="Research settings were captured at start. Dashboard settings describe the current server."
+        description="Role and LLM settings are captured each time the research starts. Dashboard settings describe the current server."
       />
       <div className="settings-grid">
         <SettingsCard

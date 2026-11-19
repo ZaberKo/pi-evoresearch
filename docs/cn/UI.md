@@ -181,7 +181,7 @@ TUI 和 Dashboard 将 Pi 的 `nestedCalls` 记录展示在父工具下面；TUI 
 
 全局状态、对话与文件读取各自合并向前更新：已有请求完成后再读取最新事件，避免持续更新不断取消请求。全局状态逐步发布已经验证的快照，不要求追上持续增长的通知序号才显示；发送命令和返回 Live 只等待一轮读取，后续刷新独立进行。倒退历史、切换 Agent、文件或对话视图时取消旧请求，并立即隐藏不属于当前目标或晚于当前时点的内容。当前资源最近一次读取失败在连续更新时仍显示，后续成功读取或切换读取目标时清除；不将真实失败一直显示为 Loading。
 
-Settings 的角色配置、LLM 设置、来源文件 hash 和 Pi 默认模型来自启动快照。TUI 的 Dashboard 配置来自本次 attach 时读取并合并后的当前文件；网页的 Dashboard 一栏显示同一份配置对应的实际绑定、配置端口、地址、证书模式和 Basic Auth 是否启用，不随历史回放变化。配置文件修改后 detach、attach，再打开 Dashboard 可应用，无须停止研究；已有 attachment 和 server 不重读文件。两种界面都不显示登录凭据。任务预算仍可按 `resume` 读取 `research.md` 的规则单独调整。
+每次 `start` 都记录角色配置、LLM 设置、来源文件 hash 和 Pi 默认模型。TUI 显示最近一次启动的快照，网页历史回放显示对应时点的快照。TUI 的 Dashboard 一栏来自本次 attach 读取的配置；网页的同名一栏显示当前服务的实际地址、监听设置、证书模式和 Basic Auth 状态，不随回放变化。新 Pi attach，或在当前 Pi detach 后再 attach，即可应用新的 Dashboard 设置。任务预算仍可按 `resume` 读取 `research.md` 的规则单独调整。
 
 模型名称与 thinking 分行显示，角色未覆盖的字段标明继承自启动时的 Pi 默认值。Compaction overrides 按角色展示框架覆盖项，空对象表示继承 Pi 配置，不冒充已经解析的实际预算；Worker 另列首次继承摘要预算。Configuration sources 展示启动时实际读取的配置文件路径，SHA-256 指纹默认折叠，不把当前磁盘配置当作历史配置。网页的 Dashboard 分组单独显示当前服务的监听 IP、配置端口和实际访问地址；只有端口显式为 `0` 时才标为 Automatic。
 

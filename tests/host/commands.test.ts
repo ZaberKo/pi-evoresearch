@@ -361,7 +361,11 @@ it.each(["new", "load", "cancel"])(
       if (choice === "load")
         expect(client.loadResearch).toHaveBeenCalledWith(
           fixture.research.research_id,
-          { startupInput, projectTrusted: false },
+          {
+            defaults: { model: undefined, thinkingLevel: "low" },
+            startupInput,
+            projectTrusted: false,
+          },
         );
       if (choice === "new")
         expect(client.startResearch).toHaveBeenCalledWith("/tmp", {
@@ -956,7 +960,7 @@ it("resumes an explicitly attached research using its task file when Pi is in an
   }
 });
 
-it("captures Dashboard settings at attach, keeps them across reload/stop, and rereads after detach", async () => {
+it("captures Dashboard settings at attach, keeps them across reload/stop, and rereads on a new attachment", async () => {
   const root = mkdtempSync(join(tmpdir(), "evo-attachment-config-"));
   vi.stubEnv("PI_CODING_AGENT_DIR", join(root, "agent"));
   const configDir = join(root, ".pi", "evoresearch");
@@ -1029,6 +1033,14 @@ it("captures Dashboard settings at attach, keeps them across reload/stop, and re
     expect(
       vi.mocked(openDashboard).mock.lastCall?.[2].dashboardConfig.port,
     ).toBe(41000);
+    await events.get("session_shutdown")!({ reason: "quit" });
+    write(42000);
+    host(pi);
+    await registered.handler("attach research", ctx);
+    await registered.handler("dashboard", ctx);
+    expect(
+      vi.mocked(openDashboard).mock.lastCall?.[2].dashboardConfig.port,
+    ).toBe(42000);
     expect(attached.research.config.effective.dashboard.port).toBe(0);
   } finally {
     await registered.handler("detach", ctx);

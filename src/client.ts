@@ -20,7 +20,7 @@ import {
 } from "./evaluation/baseline.js";
 import { checkTooling } from "./evaluation/tooling.js";
 import { parseTask, researchDocuments } from "./task/index.js";
-import { resolveConfig, parseConfig } from "./config/index.js";
+import { resolveConfig, parseConfig, researchConfig } from "./config/index.js";
 import { repositoryRoot, safePath } from "./git.js";
 import { errorMessage, id, fail, sleep } from "./util.js";
 import { startSupervisor } from "./supervisor/detached.js";
@@ -255,16 +255,54 @@ export async function reserveResearchDirectory(
 interface ResearchStartupOptions {
   projectTrusted?: boolean;
   startupInput?: string;
+  defaults?: RoleConfig;
+}
+
+async function readStartupConfig(
+  repo: string,
+  { defaults, projectTrusted }: ResearchStartupOptions,
+) {
+  if (defaults) parseConfig({ roles: { researcher: defaults } });
+  // Freeze Pi defaults separately from explicit role choices.
+  const config = await resolveConfig(repo, getAgentDir());
+  const settings = SettingsManager.create(repo, getAgentDir(), {
+    projectTrusted,
+  });
+  const provider = settings.getDefaultProvider(),
+    model = settings.getDefaultModel();
+  const selectedModel =
+    defaults?.model ?? (provider && model ? provider + "/" + model : undefined);
+  const modelSeparator = selectedModel?.indexOf("/") ?? -1;
+  const modelThinking =
+    selectedModel && modelSeparator > 0
+      ? settings.getModelThinkingLevel(
+          selectedModel.slice(0, modelSeparator),
+          selectedModel.slice(modelSeparator + 1),
+        )
+      : undefined;
+  const piModelDefaults = {
+    ...(selectedModel ? { model: selectedModel } : {}),
+    // Pi resolves thinking as per-model → saved default → medium.
+    thinkingLevel:
+      defaults?.thinkingLevel ??
+      modelThinking ??
+      settings.getDefaultThinkingLevel() ??
+      "medium",
+  };
+  if (
+    !piModelDefaults.model &&
+    Object.values(config.effective.roles).some((role) => !role.model)
+  )
+    fail(
+      "No Pi default model is selected. Select a model in Pi before /evoresearch start, or configure each role's model.",
+    );
+  return researchConfig({ ...config, pi_model_defaults: piModelDefaults });
 }
 
 export async function startResearch(
   cwd: string,
-  {
-    defaults,
-    ...options
-  }: ResearchStartupOptions & { defaults?: RoleConfig } = {},
+  options: ResearchStartupOptions = {},
 ): Promise<Connection> {
-  if (defaults) parseConfig({ roles: { researcher: defaults } });
   const {
     baseline,
     tooling: _tooling,
@@ -281,39 +319,10 @@ export async function startResearch(
       ),
     );
   await assertBaselineUnchanged(task, baseline.commit);
-  // Freeze Pi defaults separately from explicit role choices.
-  const readConfig = await resolveConfig(task.repo, getAgentDir());
-  const settings = SettingsManager.create(task.repo, getAgentDir(), {
+  const config = await readStartupConfig(task.repo, {
+    ...options,
     projectTrusted,
   });
-  const provider = settings.getDefaultProvider(),
-    model = settings.getDefaultModel();
-  const selectedModel =
-    defaults?.model ?? (provider && model ? provider + "/" + model : undefined);
-  const modelSeparator = selectedModel?.indexOf("/") ?? -1;
-  const modelThinking =
-    selectedModel && modelSeparator > 0
-      ? settings.getModelThinkingLevel(
-          selectedModel.slice(0, modelSeparator),
-          selectedModel.slice(modelSeparator + 1),
-        )
-      : undefined;
-  const piModelDefaults: RoleConfig = {
-    ...(selectedModel ? { model: selectedModel } : {}),
-    // Pi resolves thinking as per-model → saved default → medium.
-    thinkingLevel:
-      defaults?.thinkingLevel ??
-      modelThinking ??
-      settings.getDefaultThinkingLevel() ??
-      "medium",
-  };
-  if (
-    !piModelDefaults.model &&
-    Object.values(readConfig.effective.roles).some((role) => !role.model)
-  )
-    fail(
-      "No Pi default model is selected. Select a model in Pi before /evoresearch start, or configure each role's model.",
-    );
   const store = new Store(statePath());
   let directory: string | undefined;
   let claimed = false;
@@ -330,10 +339,7 @@ export async function startResearch(
       directory,
       ...researchDocuments(task),
       baseline,
-      config: {
-        ...readConfig,
-        pi_model_defaults: structuredClone(piModelDefaults),
-      },
+      config,
       // Supervisor publishes running/starting atomically when it claims ownership.
       status: "stopped",
       pause_reason: null,
@@ -379,11 +385,20 @@ export async function loadResearch(
   try {
     claimed = await claimAttachment(store, researchId);
     await reconcileStoppedResearch(store, researchId);
-    if ((await researchOwnerState(store.getResearch(researchId))) !== "stopped")
+    const research = store.getResearch(researchId);
+    if ((await researchOwnerState(research)) !== "stopped")
       fail(
         "This research already has a running owner; stop it there before loading saved progress.",
       );
-    await startSupervisor(store.path, researchId, { ...options, reload: true });
+    const reloadConfig = await readStartupConfig(
+      researchTask(research).repo,
+      options,
+    );
+    await startSupervisor(store.path, researchId, {
+      projectTrusted: options.projectTrusted,
+      startupInput: options.startupInput,
+      reloadConfig,
+    });
     return await connectionFor(store, researchId);
   } catch (error) {
     if (claimed) await releaseAttachment(store, researchId);

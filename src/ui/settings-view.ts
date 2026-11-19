@@ -24,7 +24,7 @@ export function settingsView(
   return [
     theme.fg(
       "muted",
-      "Role and LLM settings are read only and reflect the start of the research.",
+      "Role and LLM settings are captured each time the research starts.",
     ),
     ...new Markdown(
       "Dashboard settings were read when this Pi attached. Detach and attach again to apply file changes.",
