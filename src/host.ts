@@ -295,9 +295,7 @@ export default function evoresearch(pi: ExtensionAPI) {
         const startup = /^\s*start(?:\s([\s\S]*))?$/.exec(args);
         const startupInput = startup?.[1]?.trim() ? startup[1] : undefined;
         const [name, ...rest] = startup ? ["start"] : parseArguments(args);
-        const action =
-          (name === "migrate" ? "migrate-db" : name) ??
-          (connection ? "view" : "help");
+        const action = name ?? (connection ? "view" : "help");
         if (!COMMANDS.includes(action))
           throw new Error("Unknown command.\n" + HELP);
         if (action === "help") {

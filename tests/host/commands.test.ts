@@ -120,6 +120,11 @@ it("asks for explicit confirmation before migrating the Pi profile database", as
     hasUI: true,
     ui: { notify: vi.fn(), select },
   } as unknown as ExtensionCommandContext;
+  await registered.handler("migrate", ctx);
+  expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+    expect.stringContaining("Unknown command."),
+    "error",
+  );
   await registered.handler("migrate-db other.sqlite", ctx);
   expect(migrateDatabase).not.toHaveBeenCalled();
   vi.mocked(migrateDatabase).mockImplementation(async (_path, confirm) => {
@@ -147,7 +152,7 @@ it("asks for explicit confirmation before migrating the Pi profile database", as
   );
 
   select.mockResolvedValueOnce("Back up and migrate");
-  await registered.handler("migrate", ctx);
+  await registered.handler("migrate-db", ctx);
   expect(select).toHaveBeenCalledTimes(2);
   expect(client.checkTask).not.toHaveBeenCalled();
   expect(client.attachResearch).not.toHaveBeenCalled();
