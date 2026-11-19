@@ -1,3 +1,4 @@
+import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { patchWorker } from "../support/worker-state.js";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -32,9 +33,9 @@ it.each([false, true])(
     const running = f.run();
     await ready.promise;
     await f.internal.launch("researcher");
-    const runtime = f.store.metadata<
-      import("../../src/supervisor/main.js").Runtime
-    >("runtime:" + f.s.research_id + ":researcher")!;
+    const runtime = f.store.metadata<RoleRuntime>(
+      "runtime:" + f.s.research_id + ":researcher",
+    )!;
     f.store.db.exec(
       "CREATE TRIGGER reject_failure BEFORE UPDATE ON researches WHEN json_extract(NEW.data, '$.researcher_status')='failed' BEGIN SELECT RAISE(ABORT, 'Cannot persist role outcome'); END",
     );
@@ -200,9 +201,9 @@ it("pauses after an unexpected Researcher exit without stopping its Supervisor",
   const f = await supervisorFixture({ runRole: async () => {} });
   patchWorker(f.supervisor.service, f.w.worker_id, { status: "failed" });
   await f.internal.launch("researcher");
-  const runtime = f.store.metadata<
-    import("../../src/supervisor/main.js").Runtime
-  >("runtime:" + f.s.research_id + ":researcher")!;
+  const runtime = f.store.metadata<RoleRuntime>(
+    "runtime:" + f.s.research_id + ":researcher",
+  )!;
   await vi.waitFor(() => expect(f.internal.hasRoleTask(runtime)).toBe(false));
   await f.internal.schedule();
   expect(f.store.getResearch(f.s.research_id)).toMatchObject({

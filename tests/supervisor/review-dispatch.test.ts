@@ -5,7 +5,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { request } from "../../src/runner/rpc.js";
 import { type Actor } from "../../src/supervisor/service.js";
-import { Supervisor, type Runtime } from "../../src/supervisor/main.js";
+import { Supervisor } from "../../src/supervisor/main.js";
+import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { processIdentity } from "../../src/process/identity.js";
 import { git } from "../support/git.js";
 import {
@@ -86,7 +87,7 @@ it("unblocks implementation and notifies Researcher if the Reviewer fails", asyn
     start_identity: await processIdentity(process.pid),
     launched_at: Date.now(),
     exited_at: null,
-  } satisfies Runtime);
+  } satisfies RoleRuntime);
   f.db.enqueue(
     f.s.research_id,
     "supervisor",

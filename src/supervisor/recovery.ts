@@ -1,12 +1,13 @@
-import { and, eq, inArray, isNull, like } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { isReviewActive } from "../domain/review.js";
 import { Store } from "../store/index.js";
-import { rpcCalls, llmRequests, metadata } from "../store/schema.js";
+import { rpcCalls, llmRequests } from "../store/schema.js";
 import { researchOwnerState, waitForRoleProcesses } from "./processes.js";
 import { supervisorRunKey, type SupervisorRun } from "./run-record.js";
+import { listRoleRuntimes, writeRoleRuntime } from "./role-runtime.js";
 import { lastSessionActivity } from "../pi/session-reader.js";
 import { recordedLaunchResult } from "../pi/launch-context.js";
 import {
@@ -218,14 +219,9 @@ function closeRunRecords(
         and(eq(rpcCalls.research_id, researchId), isNull(rpcCalls.finished_at)),
       )
       .run();
-    for (const row of store.orm
-      .select()
-      .from(metadata)
-      .where(like(metadata.key, "runtime:" + researchId + ":%"))
-      .all()) {
-      const runtime = row.value as Record<string, unknown>;
+    for (const { target, runtime } of listRoleRuntimes(store, researchId)) {
       if (!runtime.done)
-        store.setMetadata(row.key, {
+        writeRoleRuntime(store, researchId, target, {
           ...runtime,
           done: true,
           error: [runtime.error, message].filter(Boolean).join("\n"),

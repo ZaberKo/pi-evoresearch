@@ -2,12 +2,12 @@ import { useTestHttps } from "../support/https.js";
 import { writeSessionFile } from "../support/session-file.js";
 import { expect, it } from "vitest";
 import { join } from "node:path";
+import { checkProject } from "../../src/client.js";
 import { startServer } from "../../src/server/index.js";
 import {
   openHistoryViewer,
   closeHistoryViewers,
   closeHistoryViewer,
-  projectResearches,
 } from "../../src/server/history-viewer.js";
 import { git } from "../../src/git.js";
 import { httpFixture as fixture } from "../support/http-server.js";
@@ -46,8 +46,8 @@ it("serves saved conversations after stopping without starting a Supervisor or a
   const f = await fixture();
   await git(f.root, ["init", "--quiet"]);
   expect(
-    (await projectResearches(join(f.root, "state.db"), f.root)).map(
-      (r) => r.research_id,
+    (await checkProject(f.root, join(f.root, "state.db"))).map(
+      ({ research }) => research.research_id,
     ),
   ).toEqual([f.service.researchId]);
   const path = join(f.root, "saved-session.jsonl");

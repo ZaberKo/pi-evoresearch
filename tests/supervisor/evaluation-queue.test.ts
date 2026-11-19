@@ -7,7 +7,8 @@ import { join } from "node:path";
 
 import { createWorktree } from "../../src/git.js";
 
-import { Supervisor, type Runtime } from "../../src/supervisor/main.js";
+import { Supervisor } from "../../src/supervisor/main.js";
+import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 
 import { git } from "../support/git.js";
 import {
@@ -207,7 +208,7 @@ it("admits queued experiments only after a terminal Worker's descendant cleanup 
     f.db.saveEvaluation(m, { ...execution, status: "unknown" }),
   );
   const key = "runtime:" + f.s.research_id + ":" + f.first.worker.worker_id;
-  const runtime = f.db.metadata<Runtime>(key)!;
+  const runtime = f.db.metadata<RoleRuntime>(key)!;
   for (const status of ["pending", "unconfirmed"] as const) {
     f.db.setMetadata(key, { ...runtime, cleanup: { status } });
     expect(f.service.hasEvaluationCapacity()).toBe(false);

@@ -26,7 +26,11 @@ import {
 } from "./evaluation/baseline.js";
 import { checkTooling } from "./evaluation/tooling.js";
 import { parseTask, researchDocuments } from "./task/index.js";
-import { resolveConfig, parseConfig } from "./config/index.js";
+import {
+  resolveConfig,
+  parseConfig,
+  type RuntimeConfig,
+} from "./config/index.js";
 import { git, repositoryRoot, safePath } from "./git.js";
 import { errorMessage, id, fail, sleep } from "./util.js";
 import { startSupervisor } from "./supervisor/detached.js";
@@ -77,14 +81,14 @@ export async function releaseResearchAttachment(
     store.close();
   }
 }
-export async function checkTask(cwd: string, projectTrusted?: boolean) {
+async function validateResearchSetup(cwd: string, projectTrusted?: boolean) {
   const repo = await repositoryRoot(cwd);
   const task = await parseTask(join(repo, "research.md"), repo);
-  await resolveConfig(task.repo, getAgentDir());
+  const agentDir = getAgentDir();
   const project = await checkProject(task.repo);
   const baseline = await checkBaseline(task);
+  const config = await resolveConfig(task.repo, agentDir);
   const tooling = await checkTooling(task.repo, baseline.commit);
-  const agentDir = getAgentDir();
   // A Pi session in a subdirectory can be trusted without seeing the Git
   // root's settings and extensions, which research discovers from the root.
   const needsRootTrust =
@@ -104,18 +108,31 @@ export async function checkTask(cwd: string, projectTrusted?: boolean) {
     persistedSettings,
   });
   return {
+    task,
+    baseline,
+    tooling,
+    project,
+    config,
+    settings: persistedSettings,
+  };
+}
+
+export async function checkTask(cwd: string, projectTrusted?: boolean) {
+  const { task, baseline, tooling, project, settings } =
+    await validateResearchSetup(cwd, projectTrusted);
+  return {
     ...task,
     baseline,
     tooling,
     project,
-    projectTrusted: persistedSettings.isProjectTrusted(),
+    projectTrusted: settings.isProjectTrusted(),
   };
 }
-/** Check only this Git project; never start a Supervisor or Agent. */
-export async function checkProject(repo: string) {
-  const common = await projectIdentity(repo);
-  if (!existsSync(statePath())) return [];
-  const store = new Store(statePath());
+/** List the current Git project's researches after reconciling interrupted runs. */
+export async function checkProject(cwd: string, dbPath = statePath()) {
+  if (!existsSync(dbPath)) return [];
+  const common = await projectIdentity(cwd);
+  const store = new Store(dbPath);
   const records: {
     research: Research;
     owner: "alive" | "stopped" | "unknown";
@@ -268,16 +285,13 @@ interface ResearchStartupOptions {
   defaults?: RoleConfig;
 }
 
-async function readStartupConfig(
-  repo: string,
-  { defaults, projectTrusted }: ResearchStartupOptions,
+function withPiModelDefaults(
+  config: RuntimeConfig,
+  settings: SettingsManager,
+  defaults?: RoleConfig,
 ) {
   if (defaults) parseConfig({ roles: { researcher: defaults } });
   // Freeze Pi defaults separately from explicit role choices.
-  const config = await resolveConfig(repo, getAgentDir());
-  const settings = SettingsManager.create(repo, getAgentDir(), {
-    projectTrusted,
-  });
   const provider = settings.getDefaultProvider(),
     model = settings.getDefaultModel();
   const selectedModel =
@@ -313,13 +327,8 @@ export async function startResearch(
   cwd: string,
   options: ResearchStartupOptions & { parentResearchId?: string } = {},
 ): Promise<Connection> {
-  const {
-    baseline,
-    tooling: _tooling,
-    project,
-    projectTrusted,
-    ...task
-  } = await checkTask(cwd, options.projectTrusted);
+  const { task, baseline, project, config, settings } =
+    await validateResearchSetup(cwd, options.projectTrusted);
   const active = project.find((record) => record.owner !== "stopped");
   if (active)
     fail(
@@ -360,10 +369,7 @@ export async function startResearch(
         "The task or baseline has changed since the source research. Start an independent research for the new evaluation setup.",
       );
   }
-  const config = await readStartupConfig(task.repo, {
-    ...options,
-    projectTrusted,
-  });
+  const startupConfig = withPiModelDefaults(config, settings, options.defaults);
   const store = new Store(statePath());
   let directory: string | undefined;
   let claimed = false;
@@ -380,7 +386,7 @@ export async function startResearch(
       directory,
       ...researchDocuments(task),
       baseline: parent?.baseline ?? baseline,
-      config,
+      config: startupConfig,
       // Supervisor publishes running/starting atomically when it claims ownership.
       status: "stopped",
       pause_reason: null,
@@ -412,7 +418,7 @@ export async function startResearch(
     }
     claimed = await claimAttachment(store, researchId);
     await startSupervisor(store.path, researchId, {
-      projectTrusted,
+      projectTrusted: settings.isProjectTrusted(),
       startupInput: options.startupInput,
     });
     return await connectionFor(store, researchId);

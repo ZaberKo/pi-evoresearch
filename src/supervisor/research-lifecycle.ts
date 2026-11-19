@@ -14,7 +14,7 @@ import {
   researcherContextKey,
   type ResearcherContext,
 } from "./researcher-context.js";
-import type { GuardCleanup } from "../resources/guard-report.js";
+import { readRoleRuntime } from "./role-runtime.js";
 
 /** Only the current Supervisor's live role registry grants recovery authority. */
 export interface LiveAgent {
@@ -107,8 +107,10 @@ export class ResearchLifecycle {
             task.limits[key as keyof typeof task.limits] !== value,
         );
       if (research.researcher_status === "failed") {
-        const runtime = this.store.metadata<{ cleanup?: GuardCleanup }>(
-          "runtime:" + this.researchId + ":researcher",
+        const runtime = readRoleRuntime(
+          this.store,
+          this.researchId,
+          "researcher",
         );
         if (runtime?.cleanup?.status === "unconfirmed")
           fail(

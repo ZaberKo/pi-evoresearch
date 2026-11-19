@@ -1,3 +1,4 @@
+import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -5,7 +6,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { reference } from "../../src/pi/context.js";
 import { processIdentity } from "../../src/process/identity.js";
 import type { RunnerOptions } from "../../src/runner/main.js";
-import { type Runtime } from "../../src/supervisor/main.js";
 import {
   researcherContextKey,
   type ResearcherContext,
@@ -111,7 +111,7 @@ it.each(["running", "paused"] as const)(
     expect(f.supervisor.service.research().state_version).toBe(retry.seq);
     drain.resolve();
     await vi.waitFor(async () => {
-      const runtime = f.store.metadata<Runtime>(
+      const runtime = f.store.metadata<RoleRuntime>(
         "runtime:" + f.s.research_id + ":researcher",
       )!;
       expect(f.internal.hasRoleTask(runtime)).toBe(false);
@@ -273,7 +273,7 @@ it.each(["queued", "executing"] as const)(
     await vi.waitFor(() =>
       expect(
         f.internal.hasRoleTask(
-          f.store.metadata<Runtime>(
+          f.store.metadata<RoleRuntime>(
             "runtime:" + f.s.research_id + ":researcher",
           )!,
         ),
@@ -372,7 +372,7 @@ it("rejects a refresh whose handoff finishes writing after the Researcher has fa
   await vi.waitFor(() =>
     expect(
       f.internal.hasRoleTask(
-        f.store.metadata<Runtime>(
+        f.store.metadata<RoleRuntime>(
           "runtime:" + f.s.research_id + ":researcher",
         )!,
       ),

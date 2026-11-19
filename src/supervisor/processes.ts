@@ -3,13 +3,16 @@ import {
   roleGuardReport,
   type GuardCleanup,
 } from "../resources/guard-report.js";
-import { like } from "drizzle-orm";
 import type { Research } from "../protocol/index.js";
 import { Store } from "../store/index.js";
-import { metadata } from "../store/schema.js";
 import { sleep } from "../util.js";
 import { inspectProcess } from "../process/state.js";
 import { supervisorRunKey, type SupervisorRun } from "./run-record.js";
+import {
+  listRoleRuntimes,
+  readRoleRuntime,
+  writeRoleRuntime,
+} from "./role-runtime.js";
 
 export async function researchOwnerState(
   research: Pick<Research, "supervisor_pid" | "supervisor_start_identity">,
@@ -32,42 +35,30 @@ export async function waitForRoleProcesses(
   timeoutMs = 12_000,
 ): Promise<void> {
   const owner = store.getResearch(researchId);
-  let runtimes = store.orm
-    .select()
-    .from(metadata)
-    .where(like(metadata.key, "runtime:" + researchId + ":%"))
-    .all()
-    .flatMap((row) => {
-      const runtime = row.value as {
-        pid?: number | null;
-        start_identity?: string | null;
-        role?: string;
-        guard_pid?: number;
-        guard_start_identity?: string | null;
-      };
-      // Injected test runners share their Supervisor's process and have no
-      // independent writer to drain. Production roles always have another PID.
-      return [
-        ...(runtime.pid && runtime.pid !== owner.supervisor_pid
-          ? [
-              {
-                pid: runtime.pid,
-                start_identity: runtime.start_identity ?? null,
-                role: runtime.role ?? "Agent",
-              },
-            ]
-          : []),
-        ...(runtime.guard_pid
-          ? [
-              {
-                pid: runtime.guard_pid,
-                start_identity: runtime.guard_start_identity ?? null,
-                role: (runtime.role ?? "Agent") + " ProcessGuard",
-              },
-            ]
-          : []),
-      ];
-    });
+  let runtimes = listRoleRuntimes(store, researchId).flatMap(({ runtime }) => {
+    // Injected test runners share their Supervisor's process and have no
+    // independent writer to drain. Production roles always have another PID.
+    return [
+      ...(runtime.pid && runtime.pid !== owner.supervisor_pid
+        ? [
+            {
+              pid: runtime.pid,
+              start_identity: runtime.start_identity ?? null,
+              role: runtime.role ?? "Agent",
+            },
+          ]
+        : []),
+      ...(runtime.guard_pid
+        ? [
+            {
+              pid: runtime.guard_pid,
+              start_identity: runtime.guard_start_identity ?? null,
+              role: (runtime.role ?? "Agent") + " ProcessGuard",
+            },
+          ]
+        : []),
+    ];
+  });
   const instance = owner.supervisor_instance_id;
   const runKey = instance ? supervisorRunKey(researchId, instance) : null;
   const supervisorGuard = runKey
@@ -154,21 +145,7 @@ export async function reconcileRoleCleanup(
   liveNonces: ReadonlySet<string> = new Set(),
 ): Promise<void> {
   const research = store.getResearch(researchId);
-  for (const row of store.orm
-    .select()
-    .from(metadata)
-    .where(like(metadata.key, "runtime:" + researchId + ":%"))
-    .all()) {
-    const runtime = row.value as {
-      nonce: string;
-      role: string;
-      worker_id?: string;
-      pid?: number | null;
-      start_identity?: string | null;
-      guard_pid?: number;
-      guard_start_identity?: string | null;
-      cleanup?: GuardCleanup;
-    };
+  for (const { target, runtime } of listRoleRuntimes(store, researchId)) {
     if (
       liveNonces.has(runtime.nonce) ||
       !runtime.cleanup ||
@@ -211,19 +188,19 @@ export async function reconcileRoleCleanup(
       })) !== "stopped"
     )
       continue;
-    const current = store.metadata<typeof runtime>(row.key);
+    const current = readRoleRuntime(store, researchId, target);
     if (
       current?.nonce !== runtime.nonce ||
       current.cleanup?.status === cleanup.status
     )
       continue;
     store.immediate(() => {
-      const latest = store.metadata<typeof runtime>(row.key);
+      const latest = readRoleRuntime(store, researchId, target);
       if (
         latest?.nonce === runtime.nonce &&
         latest.cleanup?.status !== cleanup.status
       )
-        store.setMetadata(row.key, { ...latest, cleanup });
+        writeRoleRuntime(store, researchId, target, { ...latest, cleanup });
     });
   }
 }

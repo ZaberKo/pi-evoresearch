@@ -1,10 +1,8 @@
 import { AgentStorageError } from "./errors.js";
 import { archiveRunOutputs } from "../evaluation/run-archive.js";
 import { ResearchLifecycle, type LiveAgent } from "./research-lifecycle.js";
-import { like } from "drizzle-orm";
-import { metadata } from "../store/schema.js";
 import { PopulationReader } from "../store/population.js";
-import type { GuardCleanup } from "../resources/guard-report.js";
+import { listRoleRuntimes, readRoleRuntime } from "./role-runtime.js";
 import { validateLfsIntegrity } from "../evaluation/tooling.js";
 import { experimentRelativePath } from "../worker-paths.js";
 import {
@@ -119,15 +117,7 @@ export class ResearchService {
         .filter((worker) => !TERMINAL_WORKERS.has(worker.status))
         .map((worker) => worker.worker_id),
     );
-    for (const row of this.store.orm
-      .select()
-      .from(metadata)
-      .where(like(metadata.key, "runtime:" + this.researchId + ":%"))
-      .all()) {
-      const runtime = row.value as {
-        worker_id?: string;
-        cleanup?: GuardCleanup;
-      };
+    for (const { runtime } of listRoleRuntimes(this.store, this.researchId)) {
       if (
         runtime.worker_id &&
         runtime.cleanup &&
@@ -375,11 +365,11 @@ export class ResearchService {
     )
       fail("Unauthorized role", "forbidden");
     if (actor.role === "researcher") {
-      const runtime = this.store.metadata<{
-        token: string;
-        nonce: string;
-        done?: boolean;
-      }>("runtime:" + this.researchId + ":researcher");
+      const runtime = readRoleRuntime(
+        this.store,
+        this.researchId,
+        "researcher",
+      );
       if (
         runtime &&
         (runtime.token !== actor.token || runtime.nonce !== actor.nonce)
@@ -390,9 +380,7 @@ export class ResearchService {
   /** New Researcher work must recheck closure at its commit boundary. */
   private requireResearcherWork(actor: Actor, research: Research): void {
     this.verify(actor, ["researcher"]);
-    const runtime = this.store.metadata<{ done?: boolean }>(
-      "runtime:" + this.researchId + ":researcher",
-    );
+    const runtime = readRoleRuntime(this.store, this.researchId, "researcher");
     if (
       runtime?.done ||
       !["running", "idle"].includes(research.researcher_status)

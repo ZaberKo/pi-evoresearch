@@ -1,8 +1,8 @@
+import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { patchWorker } from "../support/worker-state.js";
 import { vi, afterEach, expect, it } from "vitest";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { type Runtime } from "../../src/supervisor/main.js";
 import { finishResearchRun } from "../../src/supervisor/recovery.js";
 import { ResearchService } from "../../src/supervisor/service.js";
 import { researchFixture } from "../support/research.js";
@@ -111,7 +111,9 @@ it("recovery requires a matching cleanup receipt and can accept a late receipt",
   };
   f.store.setMetadata(key, runtime);
   await reconcileRoleCleanup(f.store, f.s.research_id);
-  expect(f.store.metadata<Runtime>(key)?.cleanup?.status).toBe("unconfirmed");
+  expect(f.store.metadata<RoleRuntime>(key)?.cleanup?.status).toBe(
+    "unconfirmed",
+  );
   await mkdir(join(f.s.directory, "logs"), { recursive: true });
   const target = roleGuardReport(
     f.s.directory,
@@ -124,14 +126,16 @@ it("recovery requires a matching cleanup receipt and can accept a late receipt",
     { pid: runtime.guard_pid, confirmed: true, errors: [] },
   );
   await reconcileRoleCleanup(f.store, f.s.research_id);
-  expect(f.store.metadata<Runtime>(key)?.cleanup?.status).toBe("unconfirmed");
+  expect(f.store.metadata<RoleRuntime>(key)?.cleanup?.status).toBe(
+    "unconfirmed",
+  );
   writeGuardReport(target, {
     pid: runtime.guard_pid,
     confirmed: true,
     errors: [],
   });
   await reconcileRoleCleanup(f.store, f.s.research_id);
-  expect(f.store.metadata<Runtime>(key)?.cleanup?.status).toBe("confirmed");
+  expect(f.store.metadata<RoleRuntime>(key)?.cleanup?.status).toBe("confirmed");
 });
 
 it("keeps the Supervisor running when a Researcher retry is blocked on cleanup", async () => {
@@ -180,17 +184,17 @@ it("records missing startup ownership as unconfirmed only after the role exits",
   };
   f.store.setMetadata(key, runtime);
   await reconcileRoleCleanup(f.store, f.s.research_id);
-  expect(f.store.metadata<Runtime>(key)?.cleanup?.status).toBe("pending");
+  expect(f.store.metadata<RoleRuntime>(key)?.cleanup?.status).toBe("pending");
   f.store.setMetadata(key, { ...runtime, pid: 2147483647 });
   await reconcileRoleCleanup(
     f.store,
     f.s.research_id,
     new Set([runtime.nonce]),
   );
-  expect(f.store.metadata<Runtime>(key)?.cleanup?.status).toBe("pending");
+  expect(f.store.metadata<RoleRuntime>(key)?.cleanup?.status).toBe("pending");
   const seq = f.store.getResearch(f.s.research_id).state_version;
   await reconcileRoleCleanup(f.store, f.s.research_id);
-  expect(f.store.metadata<Runtime>(key)?.cleanup).toMatchObject({
+  expect(f.store.metadata<RoleRuntime>(key)?.cleanup).toMatchObject({
     status: "unconfirmed",
     error: expect.stringContaining("before ProcessGuard registration"),
   });

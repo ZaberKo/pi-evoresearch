@@ -15,7 +15,8 @@ import { reference } from "../../src/pi/context.js";
 
 import { supervisorFixture } from "../support/supervisor.js";
 
-import { Supervisor, type Runtime } from "../../src/supervisor/main.js";
+import { Supervisor } from "../../src/supervisor/main.js";
+import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { processIdentity } from "../../src/process/identity.js";
 import {
   useServiceFixture,
@@ -201,7 +202,7 @@ it("preserves an interrupted Researcher without automatically rebuilding it or c
     start_identity: "gone",
     launched_at: Date.now(),
     exited_at: null,
-  } satisfies Runtime);
+  } satisfies RoleRuntime);
   const launch = vi.spyOn(f.internal, "launch");
   const before = f.store.worker(f.s.research_id, f.w.worker_id);
   await f.internal.schedule();
@@ -243,7 +244,7 @@ it("does not restart a missing Researcher even when its recorded PID is still al
     start_identity: await processIdentity(process.pid),
     launched_at: Date.now(),
     exited_at: null,
-  } satisfies Runtime);
+  } satisfies RoleRuntime);
   const internal = supervisor as unknown as {
     launch(role: string): Promise<void>;
     schedule(): Promise<void>;
@@ -447,7 +448,7 @@ it("fails the Researcher when its handoff cannot be saved", async () => {
     start_identity: await processIdentity(process.pid),
     launched_at: Date.now(),
     exited_at: null,
-  } satisfies Runtime);
+  } satisfies RoleRuntime);
   const supervisor = new Supervisor(f.db, f.s.research_id);
   const controller = new AbortController();
   (supervisor as unknown as { roles: Map<string, unknown> }).roles.set(

@@ -10,9 +10,9 @@ import { Store } from "../../src/store/index.js";
 import type { Worker } from "../../src/protocol/index.js";
 import {
   Supervisor,
-  type Runtime,
   type SupervisorOptions,
 } from "../../src/supervisor/main.js";
+import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 
 export function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -77,7 +77,7 @@ export async function supervisorFixture(options: SupervisorOptions = {}) {
       candidate?: { commit: string },
     ): Promise<void>;
     cancelWorker(worker: Worker): Promise<void>;
-    hasRoleTask(runtime: Runtime): boolean;
+    hasRoleTask(runtime: RoleRuntime): boolean;
     dispatch(id: string, method: string, args: unknown): Promise<unknown>;
     schedule(): Promise<void>;
   };

@@ -1,3 +1,4 @@
+import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { access, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -7,7 +8,6 @@ import { git, createWorktree } from "../../src/git.js";
 import * as worktrees from "../../src/git.js";
 import { reference, prepareReviewerBackground } from "../../src/pi/context.js";
 import { researchTask } from "../../src/task/index.js";
-import type { Runtime } from "../../src/supervisor/main.js";
 import type { RunnerOptions } from "../../src/runner/main.js";
 import { finishResearchRun } from "../../src/supervisor/recovery.js";
 import { supervisorRunKey } from "../../src/supervisor/run-record.js";
@@ -56,7 +56,7 @@ async function fixture() {
   });
   await f.internal.launch("researcher");
   await vi.waitFor(() => expect(started).toHaveLength(1));
-  const runtime = f.store.metadata<Runtime>(
+  const runtime = f.store.metadata<RoleRuntime>(
     "runtime:" + f.s.research_id + ":researcher",
   )!;
   const actor = {

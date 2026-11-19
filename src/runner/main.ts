@@ -17,6 +17,7 @@ import { Store } from "../store/index.js";
 import { Queries } from "../store/queries.js";
 import { PopulationReader } from "../store/population.js";
 import type { Actor } from "../supervisor/service.js";
+import { readRoleRuntime } from "../supervisor/role-runtime.js";
 import { LLMScheduler } from "../llm/index.js";
 import { createResearchSession } from "../pi/session.js";
 import { bindRuntime, withRuntimeScope } from "../delegation/runtime-bridge.js";
@@ -664,9 +665,8 @@ async function runRoleWithStore(
       if (fatal) throw fatal;
       if (
         role === "researcher" &&
-        store.metadata<{ nonce: string }>(
-          "runtime:" + research.research_id + ":researcher",
-        )?.nonce !== actor.nonce
+        readRoleRuntime(store, research.research_id, "researcher")?.nonce !==
+          actor.nonce
       )
         break;
       const mailbox = roleMailbox(role, worker?.worker_id);

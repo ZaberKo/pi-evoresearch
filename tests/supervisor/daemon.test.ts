@@ -1,3 +1,4 @@
+import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
@@ -15,7 +16,6 @@ import { subagentsPackagePath } from "../support/research-session.js";
 import { writeSessionFile } from "../support/session-file.js";
 import type { Research } from "../../src/protocol/index.js";
 import { processIdentity } from "../../src/process/identity.js";
-import { type Runtime } from "../../src/supervisor/main.js";
 import { researchOwnerState } from "../../src/supervisor/processes.js";
 import { reconcileStoppedResearch } from "../../src/supervisor/recovery.js";
 import {
@@ -364,7 +364,7 @@ it.each(["stop", "kill", "agent"] as const)(
       f.store.saveWorker(m, { ...f.w, status: "interrupted" });
     });
     let owner: Research | undefined;
-    let runtime: Runtime | undefined;
+    let runtime: RoleRuntime | undefined;
     let commandPid: number | undefined;
     try {
       await startSupervisor(f.store.path, f.s.research_id);
@@ -373,7 +373,7 @@ it.each(["stop", "kill", "agent"] as const)(
         async () => {
           commandPid = Number(await readFile(pidFile, "utf8"));
           expect(commandPid).toBeGreaterThan(0);
-          runtime = f.store.metadata<Runtime>(
+          runtime = f.store.metadata<RoleRuntime>(
             "runtime:" + f.s.research_id + ":researcher",
           );
           expect(runtime?.guard_pid).toBeGreaterThan(0);
@@ -397,7 +397,7 @@ it.each(["stop", "kill", "agent"] as const)(
         await vi.waitFor(
           () =>
             expect(
-              f.store.metadata<Runtime>(
+              f.store.metadata<RoleRuntime>(
                 "runtime:" + f.s.research_id + ":researcher",
               )?.cleanup?.status,
             ).toBe("confirmed"),
@@ -434,7 +434,7 @@ it.each(["stop", "kill", "agent"] as const)(
       // The same recovery path is used by attach. It must not finish while
       // the disconnected role or its independent command guard is still alive.
       await reconcileStoppedResearch(f.store, f.s.research_id);
-      const endedRuntime = f.store.metadata<Runtime>(
+      const endedRuntime = f.store.metadata<RoleRuntime>(
         "runtime:" + f.s.research_id + ":researcher",
       )!;
       expect(endedRuntime.launched_at).toBeGreaterThan(0);
@@ -455,8 +455,9 @@ it.each(["stop", "kill", "agent"] as const)(
           }),
         ).toBe("stopped");
       expect(
-        f.store.metadata<Runtime>("runtime:" + f.s.research_id + ":researcher")
-          ?.cleanup?.status,
+        f.store.metadata<RoleRuntime>(
+          "runtime:" + f.s.research_id + ":researcher",
+        )?.cleanup?.status,
       ).toBe("confirmed");
       expect(f.store.getResearch(f.s.research_id)).toMatchObject({
         supervisor_pid: null,

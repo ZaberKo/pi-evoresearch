@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { realpath } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { createBackgroundExtension } from "./background/extension.js";
 import type {
   ExtensionAPI,
@@ -6,9 +7,9 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import {
   checkTask,
+  checkProject,
   attachResearch,
   startResearch,
-  forkResearch,
   stopResearch,
   command,
   snapshot,
@@ -21,6 +22,7 @@ import {
 } from "./client.js";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { resolveConfig } from "./config/index.js";
+import { repositoryRoot } from "./git.js";
 import { projectConflictMessage } from "./supervisor/project.js";
 import { reconcileInterruptedResearches } from "./supervisor/recovery.js";
 import { errorMessage } from "./util.js";
@@ -36,7 +38,6 @@ import { migrateDatabase } from "./store/migrate.js";
 import {
   closeHistoryViewer,
   closeHistoryViewers,
-  projectResearches,
 } from "./server/history-viewer.js";
 export { ResearchPanel } from "./ui/panel.js";
 
@@ -341,8 +342,12 @@ export default function evoresearch(pi: ExtensionAPI) {
         if (action === "check" || action === "start") {
           requireNoArguments(action, rest);
           const projectTrusted = ctx.isProjectTrusted();
-          const checked = await checkTask(ctx.cwd, projectTrusted);
-          const existing = checked.project.map(
+          const checked =
+            action === "check"
+              ? await checkTask(ctx.cwd, projectTrusted)
+              : null;
+          const project = checked?.project ?? (await checkProject(ctx.cwd));
+          const existing = project.map(
             (record) =>
               "Existing research: " +
               record.research.research_id +
@@ -352,10 +357,10 @@ export default function evoresearch(pi: ExtensionAPI) {
                 ? " · previous exit was incomplete; interruption records reconciled (actual exit time/cause unknown)."
                 : ""),
           );
-          const checkLevel = checked.project.some((record) => record.unclean)
+          const checkLevel = project.some((record) => record.unclean)
             ? "warning"
             : "info";
-          if (action === "check") {
+          if (checked) {
             ctx.ui.notify(
               [
                 ...existing,
@@ -364,33 +369,32 @@ export default function evoresearch(pi: ExtensionAPI) {
               ].join("\n"),
               checkLevel,
             );
-          } else {
-            if (existing.length) ctx.ui.notify(existing.join("\n"), checkLevel);
-            const active = checked.project.find(
-              (record) => record.owner !== "stopped",
+            return;
+          }
+          if (existing.length) ctx.ui.notify(existing.join("\n"), checkLevel);
+          const active = project.find((record) => record.owner !== "stopped");
+          if (active)
+            throw new Error(
+              projectConflictMessage(
+                active.research.research_id,
+                active.owner === "unknown",
+              ),
             );
-            if (active)
-              throw new Error(
-                projectConflictMessage(
-                  active.research.research_id,
-                  active.owner === "unknown",
-                ),
-              );
-            const previous = checked.project
-              .map((record) => record.research)
-              .filter(
-                (research) =>
-                  research.supervisor_instance_id &&
-                  resolve(research.research_instructions.file_path) ===
-                    checked.path,
-              );
-            const defaults = {
-              model: ctx.model
-                ? ctx.model.provider + "/" + ctx.model.id
-                : undefined,
-              thinkingLevel: pi.getThinkingLevel(),
-            };
-            if (ctx.hasUI && previous.length) {
+          const saved = project
+            .map(({ research }) => research)
+            .filter((research) => research.supervisor_instance_id);
+          let parentResearchId: string | undefined;
+          if (ctx.hasUI && saved.length) {
+            const repo = await repositoryRoot(ctx.cwd);
+            // Locate the task for the picker. Startup handles reading and validation.
+            const taskPath = await realpath(join(repo, "research.md")).catch(
+              () => undefined,
+            );
+            const previous = saved.filter(
+              ({ research_instructions }) =>
+                resolve(research_instructions.file_path) === taskPath,
+            );
+            if (previous.length) {
               const choices = [
                 "Start a new independent research",
                 ...previous.map(
@@ -408,39 +412,30 @@ export default function evoresearch(pi: ExtensionAPI) {
                 choices,
               );
               if (!choice) return;
-              const index = choices.indexOf(choice);
-              if (index > 0) {
-                await attach(
-                  await forkResearch(previous[index - 1]!.research_id, {
-                    defaults,
-                    startupInput,
-                    projectTrusted: checked.projectTrusted,
-                  }),
-                );
-                ctx.ui.notify(
-                  "Research forked from " +
-                    previous[index - 1]!.research_id +
-                    ": " +
-                    connection!.research.research_id,
-                  "info",
-                );
-                if (ctx.hasUI) await openPanel(ctx);
-                return;
-              }
+              parentResearchId =
+                previous[choices.indexOf(choice) - 1]?.research_id;
             }
-            await attach(
-              await startResearch(ctx.cwd, {
-                defaults,
-                startupInput,
-                projectTrusted,
-              }),
-            );
-            ctx.ui.notify(
-              "Research started: " + connection!.research.research_id,
-              "info",
-            );
-            if (ctx.hasUI) await openPanel(ctx);
           }
+          await attach(
+            await startResearch(ctx.cwd, {
+              defaults: {
+                model: ctx.model
+                  ? ctx.model.provider + "/" + ctx.model.id
+                  : undefined,
+                thinkingLevel: pi.getThinkingLevel(),
+              },
+              startupInput,
+              projectTrusted,
+              ...(parentResearchId ? { parentResearchId } : {}),
+            }),
+          );
+          ctx.ui.notify(
+            (parentResearchId
+              ? `Research forked from ${parentResearchId}: `
+              : "Research started: ") + connection!.research.research_id,
+            "info",
+          );
+          if (ctx.hasUI) await openPanel(ctx);
           return;
         }
         if (action === "detach") {
@@ -477,7 +472,9 @@ export default function evoresearch(pi: ExtensionAPI) {
               throw new Error(
                 "Research selection requires interactive Pi. Use /evoresearch attach <research_id>.",
               );
-            const saved = await projectResearches(statePath(), ctx.cwd);
+            const saved = (await checkProject(ctx.cwd)).map(
+              ({ research }) => research,
+            );
             if (!saved.length)
               throw new Error("No saved research exists for this Git project.");
             const choices = saved.map(

@@ -1,5 +1,6 @@
 import { patchWorker } from "./worker-state.js";
-import { Supervisor, type Runtime } from "../../src/supervisor/main.js";
+import { Supervisor } from "../../src/supervisor/main.js";
+import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { processIdentity } from "../../src/process/identity.js";
 import type { Research, Worker } from "../../src/protocol/index.js";
 import { git } from "./git.js";
@@ -201,7 +202,7 @@ export async function bindWorker(f: ServiceContext) {
     start_identity: await processIdentity(process.pid),
     launched_at: Date.now(),
     exited_at: null,
-  } satisfies Runtime);
+  } satisfies RoleRuntime);
   return actor;
 }
 

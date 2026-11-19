@@ -1,3 +1,4 @@
+import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { expect, it } from "vitest";
 import { copyFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,7 +7,6 @@ import type { RunnerOptions } from "../../src/runner/main.js";
 import { reference } from "../../src/pi/context.js";
 import { usageScopeType } from "../../src/pi/usage.js";
 import { ResearchUsageReader } from "../../src/server/research-usage.js";
-import type { Runtime } from "../../src/supervisor/main.js";
 import {
   researcherContextKey,
   type ResearcherContext,
@@ -123,7 +123,9 @@ it.each(["researcher", "worker", "reviewer"] as const)(
           ? f.w.worker_id
           : "review:review-round";
     expect(
-      f.store.metadata<Runtime>("runtime:" + f.s.research_id + ":" + target),
+      f.store.metadata<RoleRuntime>(
+        "runtime:" + f.s.research_id + ":" + target,
+      ),
     ).toMatchObject({ session: diagnostic });
     if (role === "worker")
       expect(f.store.worker(f.s.research_id, f.w.worker_id).session).toEqual(
@@ -157,7 +159,9 @@ it.each(["researcher", "worker", "reviewer"] as const)(
         alias.file_path,
       );
       expect(
-        f.store.metadata<Runtime>("runtime:" + f.s.research_id + ":researcher"),
+        f.store.metadata<RoleRuntime>(
+          "runtime:" + f.s.research_id + ":researcher",
+        ),
       ).toMatchObject({ session: diagnostic });
       await f.internal.dispatch("failed-attempt", "failed", {
         actor,

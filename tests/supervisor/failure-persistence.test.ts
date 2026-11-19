@@ -1,3 +1,4 @@
+import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -67,9 +68,9 @@ it("keeps validation errors in the RPC without stopping its owner", async () => 
   const running = f.run();
   await ready.promise;
   await f.internal.launch("researcher");
-  const runtime = f.store.metadata<
-    import("../../src/supervisor/main.js").Runtime
-  >("runtime:" + f.s.research_id + ":researcher")!;
+  const runtime = f.store.metadata<RoleRuntime>(
+    "runtime:" + f.s.research_id + ":researcher",
+  )!;
   f.store.enqueue(
     f.s.research_id,
     "supervisor",
@@ -200,9 +201,9 @@ it("drains a queued final session after its role and command guard have exited",
   manager.appendMessage(fauxAssistantMessage("Final cancellation evidence"));
   finalSession = reference(manager);
   f.supervisor.stop(100, "user_stop");
-  const runtime = f.store.metadata<
-    import("../../src/supervisor/main.js").Runtime
-  >("runtime:" + f.s.research_id + ":researcher")!;
+  const runtime = f.store.metadata<RoleRuntime>(
+    "runtime:" + f.s.research_id + ":researcher",
+  )!;
   await vi.waitFor(() => expect(f.internal.hasRoleTask(runtime)).toBe(false));
   releaseSchedule.resolve();
   await running;

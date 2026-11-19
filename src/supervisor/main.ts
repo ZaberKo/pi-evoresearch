@@ -12,8 +12,6 @@ import { projectClaim } from "./project.js";
 import { researchError } from "../research-error.js";
 import { isReviewActive } from "../domain/review.js";
 import { researchTask } from "../task/index.js";
-import { like } from "drizzle-orm";
-import { metadata } from "../store/schema.js";
 import { parseReviewResult } from "../roles/review.js";
 import { readFile, mkdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -57,31 +55,18 @@ import {
 } from "./processes.js";
 import { finishResearchRun, reconcileStoppedResearch } from "./recovery.js";
 import { supervisorRunKey, type SupervisorRun } from "./run-record.js";
+import {
+  listRoleRuntimes,
+  readRoleRuntime,
+  writeRoleRuntime,
+  type RoleRuntime,
+  type RoleRuntimeEntry,
+} from "./role-runtime.js";
 import type { GuardCleanup } from "../resources/guard-report.js";
 import { ProcessGuard } from "../resources/process-guard.js";
 import { withCommandGuard } from "../resources/commands.js";
 import { roleGuardReport } from "../resources/guard-report.js";
 
-export interface Runtime {
-  role: Role;
-  worker_id?: string;
-  request_id?: string;
-  nonce: string;
-  token: string;
-
-  pid: number | null;
-  start_identity: string | null;
-  launched_at: number;
-  guard_pid?: number;
-  guard_start_identity?: string | null;
-  cleanup?: GuardCleanup;
-  done?: boolean;
-  error?: string;
-  session?: SessionRef;
-  reviewed_commit?: string;
-  /** Observed child process exit; null when the exit time is unknown. */
-  exited_at: number | null;
-}
 // Closing an Agent forbids new work, but its current nonce still owns the
 // outcomes and process records of work accepted before closure.
 const FINAL_ROLE_OPERATIONS = new Set([
@@ -224,22 +209,19 @@ export class Supervisor {
       failed: (error) => this.supervisorFailed(error, "dispatch"),
     });
   }
-  private key(target: string) {
-    return "runtime:" + this.researchId + ":" + target;
-  }
   private runtime(target: string) {
-    return this.store.metadata<Runtime>(this.key(target));
+    return readRoleRuntime(this.store, this.researchId, target);
   }
-  private save(target: string, value: Runtime) {
+  private save(target: string, value: RoleRuntime) {
     // An awaited role operation can finish after the child's exit event.
     // Preserve the observed timestamp when saving that operation's older copy.
     const current = this.runtime(target);
     if (current?.nonce === value.nonce && current.exited_at != null)
       value = { ...value, exited_at: current.exited_at };
-    this.store.setMetadata(this.key(target), value);
+    writeRoleRuntime(this.store, this.researchId, target, value);
   }
   private researcherFailed(
-    runtime: Runtime,
+    runtime: RoleRuntime,
     error: unknown,
     operation = "run",
   ) {
@@ -285,22 +267,11 @@ export class Supervisor {
       this.stop(5000, "supervisor_error");
     }
   }
-  private runtimes(): { target: string; runtime: Runtime }[] {
-    return this.store.orm
-      .select()
-      .from(metadata)
-      .where(like(metadata.key, this.key("%")))
-      .all()
-      .map((row) => ({
-        target: row.key.slice(this.key("").length),
-        runtime: row.value as Runtime,
-      }));
+  private runtimes() {
+    return listRoleRuntimes(this.store, this.researchId);
   }
 
-  private forActor(
-    actor: Actor,
-    allowDone = false,
-  ): { target: string; runtime: Runtime } {
+  private forActor(actor: Actor, allowDone = false): RoleRuntimeEntry {
     const match = this.runtimes().find(
       ({ runtime }) =>
         runtime.role === actor.role &&
@@ -313,7 +284,7 @@ export class Supervisor {
     return match;
   }
   /** Check current task ownership by launch nonce. */
-  private hasRoleTask(runtime: Runtime): boolean {
+  private hasRoleTask(runtime: RoleRuntime): boolean {
     return this.roles.has(runtime.nonce);
   }
   private async launch(
@@ -347,7 +318,7 @@ export class Supervisor {
       fail(
         "Reviewer launch requires the worktree version captured at request_review()",
       );
-    const runtime: Runtime = {
+    const runtime: RoleRuntime = {
       role,
       worker_id: workerId,
       request_id: requestId,
@@ -753,7 +724,162 @@ export class Supervisor {
       );
     return true;
   }
-  private async endReview(target: string, runtime: Runtime, error: string) {
+  private async requestReview(
+    actor: Actor,
+    requestId: string,
+    reviewerId: unknown,
+  ) {
+    const workerId = actor.worker_id!;
+    const target = "review:" + requestId;
+    const existing = this.runtime(target);
+    if (existing) {
+      if (existing.worker_id !== workerId)
+        fail("Review request belongs to another Worker", "forbidden");
+      if (existing.done) {
+        const receipt = this.store.reviewCompletionReceipt(
+          this.researchId,
+          requestId,
+        );
+        if (receipt) return receipt;
+        fail(existing.error ?? "Review already ended", "review_ended");
+      }
+      if (!this.roleFinishing(existing))
+        await this.endReview(
+          target,
+          existing,
+          "Reviewer exited before returning feedback; request a fresh review",
+        );
+      return PENDING;
+    }
+    const workerReviewers = () =>
+      this.runtimes().filter(
+        ({ runtime }) =>
+          runtime.role === "reviewer" && runtime.worker_id === workerId,
+      );
+    const previousReviewers = workerReviewers();
+    const previousCleanups = previousReviewers.filter(
+      ({ runtime }) =>
+        runtime.done &&
+        runtime.cleanup &&
+        runtime.cleanup.status !== "confirmed",
+    );
+    if (
+      previousCleanups.some(
+        ({ runtime }) => runtime.cleanup?.status === "unconfirmed",
+      )
+    )
+      fail(
+        "Previous Reviewer process cleanup is unconfirmed; inspect the research cleanup error before starting another review.",
+        "cleanup_unconfirmed",
+      );
+    if (previousCleanups.length) return PENDING;
+    const worker = this.store.worker(this.researchId, workerId);
+    if (
+      TERMINAL_WORKERS.has(worker.status) ||
+      worker.final_commit !== null ||
+      worker.status === "evaluating"
+    )
+      fail(
+        "request_review cannot run while Worker status is " +
+          worker.status +
+          " or after a final result has been recorded. If an experiment is in progress, receive its final status through a completion notification or bash_job get before requesting review. Closed Workers cannot request another review.",
+      );
+    const pendingMessage =
+      "Review already pending for this Worker. Wait for the existing request_review() call to return its feedback before requesting another review.";
+    for (const { target, runtime } of previousReviewers.filter(
+      ({ runtime }) => !runtime.done,
+    )) {
+      if (this.roleFinishing(runtime)) fail(pendingMessage);
+      await this.endReview(
+        target,
+        runtime,
+        "Previous Reviewer exited before feedback",
+      );
+    }
+    if (!this.finalizeResearcherSnapshot(workerId)) return PENDING;
+    const validated = await this.service.validateWorker(workerId);
+    // Another request may have claimed this Worker while worktree files were read.
+    if (workerReviewers().some(({ runtime }) => !runtime.done))
+      fail(pendingMessage);
+    this.forActor(actor);
+    const reuseId = reviewerId === "null" ? null : reviewerId;
+    if (reuseId != null && (typeof reuseId !== "string" || !reuseId.trim()))
+      fail("reviewer_id must be a Reviewer ID or null");
+    const earlier =
+      reuseId == null
+        ? undefined
+        : this.store
+            .reviews(this.researchId, workerId)
+            .findLast((r) => r.reviewer_id === reuseId);
+    if (
+      reuseId != null &&
+      (!earlier || isReviewActive(earlier) || !earlier.session)
+    )
+      fail(
+        "reviewer_id must identify an idle saved Reviewer belonging to this Worker",
+      );
+    // The prior round may already have returned its result while its native
+    // session is still disposing. Never open the same JSONL with two writers.
+    const priorRuntime = earlier && this.runtime("review:" + earlier.review_id);
+    if (priorRuntime && this.roles.has(priorRuntime.nonce)) return PENDING;
+    this.service.startReview(workerId, validated, requestId, reuseId ?? id());
+    try {
+      await this.launch("reviewer", workerId, requestId, validated);
+    } catch (error) {
+      if (this.closing) throw error;
+      this.service.finishReviewError(requestId, errorMessage(error), "start");
+      this.service.workerProblem(
+        workerId,
+        errorMessage(error),
+        "running",
+        "supervisor",
+        "start_reviewer",
+      );
+      throw error;
+    }
+    return PENDING;
+  }
+
+  private async recordReviewResult(
+    actor: Actor,
+    requestId: string,
+    binding: RoleRuntimeEntry,
+    input: {
+      review_request_id?: unknown;
+      result?: unknown;
+      session?: SessionRef;
+    },
+  ) {
+    const reviewRequestId = input.review_request_id;
+    if (
+      typeof reviewRequestId !== "string" ||
+      binding.runtime.request_id !== reviewRequestId
+    )
+      fail("Review capability does not match request", "forbidden");
+    const result = parseReviewResult(input.result);
+    const { session } = input;
+    if (!session) fail("Reviewer final native session is required");
+    await this.validateSession(actor, session);
+    const accepted = await this.service.acceptReview(
+      actor.worker_id!,
+      {
+        ...result,
+        reviewed_commit: binding.runtime.reviewed_commit!,
+        session,
+      },
+      requestId,
+      reviewRequestId,
+    );
+    this.save(binding.target, {
+      ...binding.runtime,
+      session,
+      done: true,
+    });
+    this.store.finish(reviewRequestId, accepted);
+    return {};
+  }
+
+  private async endReview(target: string, runtime: RoleRuntime, error: string) {
     const accepted = runtime.session
       ? this.store
           .reviews(this.researchId, runtime.worker_id)
@@ -897,7 +1023,7 @@ export class Supervisor {
   /** A writer can exit after enqueueing its last RPC, before the next pump.
    * Keep ownership until both queued and executing operations have drained.
    */
-  private roleFinishing(runtime: Runtime): boolean {
+  private roleFinishing(runtime: RoleRuntime): boolean {
     return (
       this.roles.has(runtime.nonce) ||
       this.roleOperations.has(runtime.nonce) ||
@@ -1059,165 +1185,12 @@ export class Supervisor {
           requestId,
           actor,
         );
-      case "request_review": {
+      case "request_review":
         this.authorized(actor, "worker", a.worker_id ?? workerId);
-        const target = "review:" + requestId,
-          existing = this.runtime(target);
-        if (existing) {
-          if (existing.worker_id !== workerId)
-            fail("Review request belongs to another Worker", "forbidden");
-          if (existing.done) {
-            const receipt = this.store.reviewCompletionReceipt(
-              this.researchId,
-              requestId,
-            );
-            if (receipt) return receipt;
-            fail(existing.error ?? "Review already ended", "review_ended");
-          }
-          if (!this.roleFinishing(existing))
-            await this.endReview(
-              target,
-              existing,
-              "Reviewer exited before returning feedback; request a fresh review",
-            );
-          return PENDING;
-        }
-        const previousCleanups = this.runtimes().filter(
-          ({ runtime }) =>
-            runtime.role === "reviewer" &&
-            runtime.worker_id === workerId &&
-            runtime.done &&
-            runtime.cleanup &&
-            runtime.cleanup.status !== "confirmed",
-        );
-        if (
-          previousCleanups.some(
-            ({ runtime }) => runtime.cleanup?.status === "unconfirmed",
-          )
-        )
-          fail(
-            "Previous Reviewer process cleanup is unconfirmed; inspect the research cleanup error before starting another review.",
-            "cleanup_unconfirmed",
-          );
-        if (previousCleanups.length) return PENDING;
-        const w = this.store.worker(this.researchId, workerId!);
-        if (
-          TERMINAL_WORKERS.has(w.status) ||
-          w.final_commit !== null ||
-          w.status === "evaluating"
-        )
-          fail(
-            "request_review cannot run while Worker status is " +
-              w.status +
-              " or after a final result has been recorded. If an experiment is in progress, receive its final status through a completion notification or bash_job get before requesting review. Closed Workers cannot request another review.",
-          );
-        for (const item of this.runtimes().filter(
-          (item) =>
-            item.runtime.role === "reviewer" &&
-            item.runtime.worker_id === workerId &&
-            !item.runtime.done,
-        )) {
-          if (this.roleFinishing(item.runtime))
-            fail(
-              "Review already pending for this Worker. Wait for the existing request_review() call to return its feedback before requesting another review.",
-            );
-          await this.endReview(
-            item.target,
-            item.runtime,
-            "Previous Reviewer exited before feedback",
-          );
-        }
-        if (!this.finalizeResearcherSnapshot(workerId!)) return PENDING;
-        const validated = await this.service.validateWorker(workerId!);
-        // Another request may have claimed this Worker while worktree files were read.
-        if (
-          this.runtimes().some(
-            (item) =>
-              item.runtime.role === "reviewer" &&
-              item.runtime.worker_id === workerId &&
-              !item.runtime.done,
-          )
-        )
-          fail(
-            "Review already pending for this Worker. Wait for the existing request_review() call to return its feedback before requesting another review.",
-          );
-        this.forActor(actor);
-        const reuseId = a.reviewer_id === "null" ? null : a.reviewer_id;
-        if (reuseId != null && (typeof reuseId !== "string" || !reuseId.trim()))
-          fail("reviewer_id must be a Reviewer ID or null");
-        const earlier =
-          reuseId == null
-            ? undefined
-            : this.store
-                .reviews(this.researchId, workerId)
-                .findLast((r) => r.reviewer_id === reuseId);
-        if (
-          reuseId != null &&
-          (!earlier || isReviewActive(earlier) || !earlier.session)
-        )
-          fail(
-            "reviewer_id must identify an idle saved Reviewer belonging to this Worker",
-          );
-        // The prior round may already have returned its result while its native
-        // session is still disposing. Never open the same JSONL with two writers.
-        const priorRuntime =
-          earlier && this.runtime("review:" + earlier.review_id);
-        if (priorRuntime && this.roles.has(priorRuntime.nonce)) return PENDING;
-        this.service.startReview(
-          workerId!,
-          validated,
-          requestId,
-          reuseId ?? id(),
-        );
-        try {
-          await this.launch("reviewer", workerId, requestId, validated);
-        } catch (error) {
-          if (this.closing) throw error;
-          this.service.finishReviewError(
-            requestId,
-            errorMessage(error),
-            "start",
-          );
-          this.service.workerProblem(
-            workerId!,
-            errorMessage(error),
-            "running",
-            "supervisor",
-            "start_reviewer",
-          );
-          throw error;
-        }
-        return PENDING;
-      }
-      case "review_result": {
+        return this.requestReview(actor, requestId, a.reviewer_id);
+      case "review_result":
         this.authorized(actor, "reviewer", workerId);
-        const original = a.review_request_id;
-        if (
-          typeof original !== "string" ||
-          binding.runtime.request_id !== original
-        )
-          fail("Review capability does not match request", "forbidden");
-        const result = parseReviewResult(a.result);
-        if (!a.session) fail("Reviewer final native session is required");
-        await this.validateSession(actor, a.session);
-        const accepted = await this.service.acceptReview(
-          workerId!,
-          {
-            ...result,
-            reviewed_commit: binding.runtime.reviewed_commit!,
-            session: a.session,
-          },
-          requestId,
-          original,
-        );
-        this.save(binding.target, {
-          ...binding.runtime,
-          session: a.session,
-          done: true,
-        });
-        this.store.finish(original, accepted);
-        return {};
-      }
+        return this.recordReviewResult(actor, requestId, binding, a);
       case "begin_evaluation":
         this.authorized(actor, "worker", a.worker_id);
         if (

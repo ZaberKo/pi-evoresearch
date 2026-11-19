@@ -1,4 +1,3 @@
-import { projectResearches } from "../../src/server/history-viewer.js";
 import { openDashboard, closeDashboards } from "../../src/server/dashboard.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
@@ -10,7 +9,13 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import host from "../../src/host.js";
 import * as client from "../../src/client.js";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,10 +23,6 @@ import { mergeConfig } from "../../src/config/index.js";
 import type { Snapshot } from "../../src/protocol/index.js";
 import { migrateDatabase } from "../../src/store/migrate.js";
 vi.mock("../../src/store/migrate.js", () => ({ migrateDatabase: vi.fn() }));
-vi.mock("../../src/server/history-viewer.js", async (original) => ({
-  ...(await original<typeof import("../../src/server/history-viewer.js")>()),
-  projectResearches: vi.fn(),
-}));
 vi.mock("../../src/server/dashboard.js", () => ({
   openDashboard: vi.fn(),
   closeDashboards: vi.fn(),
@@ -32,11 +33,11 @@ vi.mock("../../src/client.js", async (original) => ({
   command: vi.fn(),
   attachResearch: vi.fn(),
   stopResearch: vi.fn(),
-  forkResearch: vi.fn(),
   startResearch: vi.fn(),
   revokeConnectionToken: vi.fn(),
   releaseResearchAttachment: vi.fn(),
   checkTask: vi.fn(async () => ({ project: [] })),
+  checkProject: vi.fn(async () => []),
 }));
 const fixture = {
   task: {
@@ -219,7 +220,6 @@ it.each([true, false])(
 
 describe("Pi extension command restrictions", () => {
   it("does not expose compact as a host command", async () => {
-    vi.mocked(client.forkResearch).mockResolvedValue(connection);
     vi.mocked(client.startResearch).mockResolvedValue(connection);
     vi.mocked(client.snapshot).mockResolvedValue(fixture);
     let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
@@ -290,7 +290,6 @@ it("does not change a background research's frozen defaults on attach or model s
       registered = value;
     },
   } as unknown as ExtensionAPI);
-  vi.mocked(client.forkResearch).mockResolvedValue(connection);
   vi.mocked(client.startResearch).mockResolvedValue(connection);
   vi.mocked(client.snapshot).mockResolvedValue(fixture);
   const ctx = {
@@ -306,15 +305,14 @@ it("does not change a background research's frozen defaults on attach or model s
       projectTrusted: true,
       startupInput: undefined,
     });
-    vi.mocked(client.checkTask).mockResolvedValue({
-      project: [{ research: fixture.research, owner: "alive", unclean: false }],
-    } as Awaited<ReturnType<typeof client.checkTask>>);
+    vi.mocked(client.checkProject).mockResolvedValue([
+      { research: fixture.research, owner: "alive", unclean: false },
+    ]);
     await registered.handler("start", {
       ...ctx,
       model: { provider: "configured", id: "b" },
     } as ExtensionCommandContext);
     expect(client.startResearch).toHaveBeenCalledOnce();
-    expect(client.forkResearch).not.toHaveBeenCalled();
     expect(ctx.ui.notify).toHaveBeenLastCalledWith(
       expect.stringContaining("already has a running research"),
       "error",
@@ -327,9 +325,9 @@ it("does not change a background research's frozen defaults on attach or model s
 });
 
 it("does not describe an unknown Supervisor process state as a running research", async () => {
-  vi.mocked(client.checkTask).mockResolvedValue({
-    project: [{ research: fixture.research, owner: "unknown", unclean: false }],
-  } as Awaited<ReturnType<typeof client.checkTask>>);
+  vi.mocked(client.checkProject).mockResolvedValue([
+    { research: fixture.research, owner: "unknown", unclean: false },
+  ]);
   let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
   host({
     registerTool() {},
@@ -353,29 +351,28 @@ it("does not describe an unknown Supervisor process state as a running research"
   );
 });
 
-it.each(["new", "load", "cancel"])(
-  "reconciles before presenting the start choice (%s)",
+it.each(["new", "fork", "cancel"])(
+  "lists saved research before startup validation (%s)",
   async (choice) => {
-    vi.mocked(client.checkTask).mockResolvedValue({
-      path: "/tmp/research.md",
-      projectTrusted: false,
-      project: [
-        {
-          research: {
-            ...fixture.research,
-            supervisor_instance_id: "old",
-            research_instructions: {
-              ...fixture.research.research_instructions,
-              file_path: "/tmp/research.md",
-            },
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), "evo-start-picker-")));
+    const taskPath = join(repo, "research.md");
+    execFileSync("git", ["init", "--quiet"], { cwd: repo });
+    writeFileSync(taskPath, "A task that has not been prepared yet.");
+    vi.mocked(client.checkProject).mockResolvedValue([
+      {
+        research: {
+          ...fixture.research,
+          supervisor_instance_id: "old",
+          research_instructions: {
+            ...fixture.research.research_instructions,
+            file_path: taskPath,
           },
-          owner: "stopped",
-          unclean: true,
         },
-      ],
-    } as Awaited<ReturnType<typeof client.checkTask>>);
+        owner: "stopped",
+        unclean: true,
+      },
+    ]);
     vi.mocked(client.startResearch).mockResolvedValue(connection);
-    vi.mocked(client.forkResearch).mockResolvedValue(connection);
     vi.mocked(client.snapshot).mockResolvedValue(fixture);
     let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
     host({
@@ -387,7 +384,7 @@ it.each(["new", "load", "cancel"])(
       },
     } as unknown as ExtensionAPI);
     const ctx = {
-      cwd: "/tmp",
+      cwd: repo,
       isProjectTrusted: () => false,
       hasUI: true,
       ui: {
@@ -395,9 +392,12 @@ it.each(["new", "load", "cancel"])(
         setStatus: vi.fn(),
         notify: vi.fn(),
         custom: vi.fn(async () => {}),
-        select: vi.fn(async (_title: string, choices: string[]) =>
-          choice === "cancel" ? undefined : choices[choice === "new" ? 0 : 1],
-        ),
+        select: vi.fn(async (_title: string, choices: string[]) => {
+          expect(client.startResearch).not.toHaveBeenCalled();
+          return choice === "cancel"
+            ? undefined
+            : choices[choice === "new" ? 0 : 1];
+        }),
       },
     } as unknown as ExtensionCommandContext;
     try {
@@ -405,34 +405,27 @@ it.each(["new", "load", "cancel"])(
         '先看 "A" 和 worker\'s 结果。\n路径 C:\\data\\test；表达式 <x> & {{value}}';
       await registered.handler("start " + startupInput, ctx);
       expect(ctx.ui.custom).toHaveBeenCalledTimes(choice === "cancel" ? 0 : 1);
-      expect(client.checkTask).toHaveBeenCalledExactlyOnceWith("/tmp", false);
+      expect(client.checkProject).toHaveBeenCalledExactlyOnceWith(repo);
+      expect(client.checkTask).not.toHaveBeenCalled();
       expect(ctx.ui.notify).toHaveBeenCalledWith(
         expect.stringContaining("previous exit was incomplete"),
         "warning",
       );
       expect(client.startResearch).toHaveBeenCalledTimes(
-        choice === "new" ? 1 : 0,
+        choice === "cancel" ? 0 : 1,
       );
-      expect(client.forkResearch).toHaveBeenCalledTimes(
-        choice === "load" ? 1 : 0,
-      );
-      if (choice === "load")
-        expect(client.forkResearch).toHaveBeenCalledWith(
-          fixture.research.research_id,
-          {
-            defaults: { model: undefined, thinkingLevel: "low" },
-            startupInput,
-            projectTrusted: false,
-          },
-        );
-      if (choice === "new")
-        expect(client.startResearch).toHaveBeenCalledWith("/tmp", {
-          defaults: expect.anything(),
+      if (choice !== "cancel")
+        expect(client.startResearch).toHaveBeenCalledWith(repo, {
+          defaults: { model: undefined, thinkingLevel: "low" },
           startupInput,
           projectTrusted: false,
+          ...(choice === "fork"
+            ? { parentResearchId: fixture.research.research_id }
+            : {}),
         });
     } finally {
       await registered.handler("stop", ctx);
+      rmSync(repo, { recursive: true, force: true });
     }
   },
 );
@@ -470,7 +463,6 @@ it("runs check maintenance only for check/start and reports interrupted research
     "warning",
   );
   expect(client.startResearch).not.toHaveBeenCalled();
-  expect(client.forkResearch).not.toHaveBeenCalled();
 });
 
 it.each([false, true])(
@@ -572,7 +564,6 @@ it("keeps the started research selected across reload, then selects its read-onl
     expect.stringContaining("Research stopped;"),
     "info",
   );
-  expect(client.forkResearch).not.toHaveBeenCalled();
   vi.mocked(closeDashboards).mockClear();
   await registered.handler("stop", ctx);
   expect(closeDashboards).not.toHaveBeenCalled();
@@ -793,7 +784,10 @@ it.each(["view", "dashboard"])(
       status: "stopped" as const,
       researcher_status: "stopped" as const,
     };
-    vi.mocked(projectResearches).mockResolvedValue([fixture.research, older]);
+    vi.mocked(client.checkProject).mockResolvedValue([
+      { research: fixture.research, owner: "alive", unclean: false },
+      { research: older, owner: "stopped", unclean: false },
+    ]);
     vi.mocked(client.snapshot).mockResolvedValue(fixture);
     let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
     const exec = vi.fn(async () => ({ code: 0 }));
@@ -822,7 +816,7 @@ it.each(["view", "dashboard"])(
       "error",
     );
     expect(ctx.ui.select).not.toHaveBeenCalled();
-    expect(projectResearches).not.toHaveBeenCalled();
+    expect(client.checkProject).not.toHaveBeenCalled();
     expect(client.attachResearch).not.toHaveBeenCalled();
     expect(ctx.ui.custom).not.toHaveBeenCalled();
     expect(exec).not.toHaveBeenCalled();
@@ -834,13 +828,9 @@ it.each(["view", "dashboard"])(
         expect.stringContaining("older · Research · stopped"),
       ]),
     );
-    expect(projectResearches).toHaveBeenCalledWith(
-      client.statePath(),
-      "/project",
-    );
+    expect(client.checkProject).toHaveBeenCalledWith("/project");
     expect(client.attachResearch).toHaveBeenCalledWith("older");
     expect(client.startResearch).not.toHaveBeenCalled();
-    expect(client.forkResearch).not.toHaveBeenCalled();
     await registered.handler(action, ctx);
     if (action === "view") expect(ctx.ui.custom).toHaveBeenCalled();
     // Attaching to a running background Supervisor allows management from any Pi.
@@ -850,9 +840,13 @@ it.each(["view", "dashboard"])(
 );
 
 it("cancels the research picker without opening a viewer", async () => {
-  vi.mocked(projectResearches).mockResolvedValue([
-    fixture.research,
-    { ...fixture.research, research_id: "other" },
+  vi.mocked(client.checkProject).mockResolvedValue([
+    { research: fixture.research, owner: "alive", unclean: false },
+    {
+      research: { ...fixture.research, research_id: "other" },
+      owner: "stopped",
+      unclean: false,
+    },
   ]);
   let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
   host({
@@ -873,7 +867,9 @@ it("cancels the research picker without opening a viewer", async () => {
 });
 
 it("always offers the attach picker, including a project with one research", async () => {
-  vi.mocked(projectResearches).mockResolvedValue([fixture.research]);
+  vi.mocked(client.checkProject).mockResolvedValue([
+    { research: fixture.research, owner: "alive", unclean: false },
+  ]);
   let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
   host({
     registerTool() {},
@@ -927,7 +923,7 @@ it("attaches by explicit id without a picker and retains the selection after an 
   );
   await registered.handler("attach research", ctx);
   expect(client.attachResearch).toHaveBeenCalledWith("research");
-  expect(projectResearches).not.toHaveBeenCalled();
+  expect(client.checkProject).not.toHaveBeenCalled();
   expect(ctx.ui.select).not.toHaveBeenCalled();
   vi.mocked(client.attachResearch).mockRejectedValueOnce(
     new Error("Unknown research"),

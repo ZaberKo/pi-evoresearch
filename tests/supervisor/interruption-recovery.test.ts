@@ -1,3 +1,4 @@
+import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -641,7 +642,7 @@ it("recovers accepted Reviewer feedback from its completion receipt after later 
     f.store.saveReview(m, { ...receipt.result, session: updated });
   });
   const seq = f.store.getResearch(f.s.research_id).state_version;
-  const runtime: import("../../src/supervisor/main.js").Runtime = {
+  const runtime: RoleRuntime = {
     role: "reviewer",
     worker_id: f.w.worker_id,
     request_id: reviewId,
@@ -658,7 +659,7 @@ it("recovers accepted Reviewer feedback from its completion receipt after later 
   const internal = f.supervisor as unknown as {
     endReview(
       target: string,
-      runtime: import("../../src/supervisor/main.js").Runtime,
+      runtime: RoleRuntime,
       error: string,
     ): Promise<void>;
   };

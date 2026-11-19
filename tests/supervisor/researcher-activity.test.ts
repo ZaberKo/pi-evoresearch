@@ -1,6 +1,6 @@
+import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { expect, it } from "vitest";
 import { supervisorFixture } from "../support/supervisor.js";
-import type { Runtime } from "../../src/supervisor/main.js";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -20,7 +20,7 @@ async function fixture() {
     start_identity: null,
     launched_at: Date.now(),
     exited_at: null,
-  } satisfies Runtime);
+  } satisfies RoleRuntime);
   let sequence = 0;
   const report = (status: string, nonce = actor.nonce) =>
     f.internal.dispatch(`activity-${++sequence}`, "researcher_activity", {

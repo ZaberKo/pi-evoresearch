@@ -2,40 +2,7 @@ import { resolve } from "node:path";
 import { Store } from "../store/index.js";
 import { ResearchService } from "../supervisor/service.js";
 import { startServer } from "./index.js";
-import type { Research } from "../protocol/index.js";
 import type { Connection } from "../client.js";
-import { existsSync } from "node:fs";
-import { projectIdentity } from "../supervisor/project.js";
-import { researchTask } from "../task/index.js";
-import { reconcileStoppedResearch } from "../supervisor/recovery.js";
-
-export async function projectResearches(
-  dbPath: string,
-  cwd: string,
-): Promise<Research[]> {
-  if (!existsSync(dbPath)) return [];
-  const project = await projectIdentity(cwd);
-  const store = new Store(dbPath);
-  try {
-    const matches: Research[] = [];
-    for (const research of store
-      .researches()
-      .sort((a, b) => b.created_at - a.created_at)) {
-      try {
-        if ((await projectIdentity(researchTask(research).repo)) !== project)
-          continue;
-      } catch {
-        /* An unrelated project's repository may no longer exist. */
-        continue;
-      }
-      await reconcileStoppedResearch(store, research.research_id);
-      matches.push(store.getResearch(research.research_id));
-    }
-    return matches;
-  } finally {
-    store.close();
-  }
-}
 
 interface Viewer {
   connection: Connection;
