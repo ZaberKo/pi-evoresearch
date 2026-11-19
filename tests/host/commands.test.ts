@@ -106,7 +106,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it("runs migration for the Pi profile without checking a task or attaching research", async () => {
+it("asks for explicit confirmation before migrating the Pi profile database", async () => {
   let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
   host({
     registerTool() {},
@@ -115,19 +115,40 @@ it("runs migration for the Pi profile without checking a task or attaching resea
       registered = command;
     },
   } as unknown as ExtensionAPI);
+  const select = vi.fn();
   const ctx = {
-    ui: { notify: vi.fn() },
+    hasUI: true,
+    ui: { notify: vi.fn(), select },
   } as unknown as ExtensionCommandContext;
-  await registered.handler("migrate other.sqlite", ctx);
+  await registered.handler("migrate-db other.sqlite", ctx);
   expect(migrateDatabase).not.toHaveBeenCalled();
-  vi.mocked(migrateDatabase).mockResolvedValue({
-    status: "migrated",
-    from: 11,
-    to: 12,
-    backupPath: "/backup/state.sqlite",
+  vi.mocked(migrateDatabase).mockImplementation(async (_path, confirm) => {
+    if (!(await confirm!(11, 12))) return { status: "cancelled" };
+    return {
+      status: "migrated",
+      from: 11,
+      to: 12,
+      backupPath: "/backup/state.sqlite",
+    };
   });
+  select.mockResolvedValueOnce("Cancel");
+  await registered.handler("migrate-db", ctx);
+  expect(migrateDatabase).toHaveBeenCalledExactlyOnceWith(
+    client.statePath(),
+    expect.any(Function),
+  );
+  expect(select).toHaveBeenCalledWith(
+    expect.stringContaining(`Database: ${client.statePath()}\nFormat: 11 → 12`),
+    ["Cancel", "Back up and migrate"],
+  );
+  expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+    "Database migration cancelled.",
+    "info",
+  );
+
+  select.mockResolvedValueOnce("Back up and migrate");
   await registered.handler("migrate", ctx);
-  expect(migrateDatabase).toHaveBeenCalledExactlyOnceWith(client.statePath());
+  expect(select).toHaveBeenCalledTimes(2);
   expect(client.checkTask).not.toHaveBeenCalled();
   expect(client.attachResearch).not.toHaveBeenCalled();
   expect(ctx.ui.notify).toHaveBeenLastCalledWith(

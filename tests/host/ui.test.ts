@@ -5,10 +5,13 @@ import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
 import {
   DefaultResourceLoader,
   initTheme,
+  SessionManager,
   type ExtensionAPI,
   type ExtensionCommandContext,
+  type ExtensionContext,
   type KeybindingsManager,
   type RegisteredCommand,
+  type SessionStartEvent,
   type Theme,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
@@ -32,6 +35,9 @@ import type { Snapshot } from "../../src/protocol/index.js";
 import * as viewers from "../../src/server/history-viewer.js";
 import * as dashboards from "../../src/server/dashboard.js";
 import * as client from "../../src/client.js";
+import { processIdentity } from "../../src/process/identity.js";
+import { Store } from "../../src/store/index.js";
+import { researchFixture, workerFixture } from "../support/research.js";
 beforeEach(() => {
   vi.spyOn(client, "releaseResearchAttachment").mockResolvedValue();
   vi.spyOn(client, "revokeConnectionToken").mockImplementation(() => {});
@@ -97,6 +103,101 @@ const fixture = {
   llm: { active: 1, queued: 2, limit: 4 },
 } as unknown as Snapshot;
 describe("Pi host integration", () => {
+  it("recovers interrupted research across projects on Pi startup and reports each result once", async () => {
+    const root = mkdtempSync(join(tmpdir(), "evo-startup-recovery-"));
+    vi.stubEnv("PI_CODING_AGENT_DIR", join(root, "agent"));
+    const store = new Store(client.statePath());
+    try {
+      const runningIdentity = await processIdentity(process.pid);
+      const ids = {
+        blocked: "aaaaaaaaaaaa",
+        first: "bbbbbbbbbbbb",
+        second: "cccccccccccc",
+        live: "dddddddddddd",
+      };
+      for (const [project, id] of Object.entries(ids)) {
+        const research = researchFixture(join(root, project), id);
+        research.supervisor_instance_id = "previous-supervisor";
+        research.supervisor_pid = project === "live" ? process.pid : 999999999;
+        research.supervisor_start_identity =
+          project === "live" ? runningIdentity : "gone";
+        if (project === "live") research.status = "paused";
+        store.createResearch(research);
+        store.mutate(id, "worker_started", (m) =>
+          store.saveWorker(m, {
+            ...workerFixture(research, id + "-worker"),
+            status: "running",
+          }),
+        );
+      }
+      store.db.exec(`CREATE TRIGGER block_recovery BEFORE INSERT ON events
+        WHEN NEW.research_id = '${ids.blocked}' AND NEW.type = 'supervisor_closed'
+        BEGIN SELECT RAISE(ABORT, 'Test failure writing recovery'); END`);
+      const starts: ((
+        event: SessionStartEvent,
+        ctx: ExtensionContext,
+      ) => void | Promise<void>)[] = [];
+      host({
+        registerTool() {},
+        registerCommand() {},
+        on(name: string, handler: (typeof starts)[number]) {
+          if (name === "session_start") starts.push(handler);
+        },
+      } as unknown as ExtensionAPI);
+      const notify = vi.fn();
+      const cwd = join(root, "unrelated");
+      const sessionManager = SessionManager.inMemory(cwd);
+      const start = async (reason: SessionStartEvent["reason"]) => {
+        for (const handler of starts) {
+          await handler({ type: "session_start", reason }, {
+            cwd,
+            mode: "tui",
+            hasUI: true,
+            sessionManager,
+            ui: { notify },
+          } as unknown as ExtensionContext);
+        }
+      };
+
+      await start("reload");
+      expect(store.getResearch(ids.first).status).toBe("running");
+      expect(notify).not.toHaveBeenCalled();
+
+      await start("startup");
+      expect(notify).toHaveBeenCalledExactlyOnceWith(
+        [
+          `EvoResearch could not recover research ${ids.blocked} (${join(root, "blocked")}): Test failure writing recovery`,
+          `EvoResearch recovered interrupted research ${ids.first} (${join(root, "first")}).`,
+          `EvoResearch recovered interrupted research ${ids.second} (${join(root, "second")}).`,
+        ].join("\n"),
+        "warning",
+      );
+      expect(store.getResearch(ids.blocked).status).toBe("running");
+      for (const id of [ids.first, ids.second]) {
+        expect(store.getResearch(id)).toMatchObject({
+          status: "stopped",
+          supervisor_pid: null,
+        });
+        expect(store.workers(id)[0]?.status).toBe("interrupted");
+      }
+      expect(store.getResearch(ids.live).status).toBe("paused");
+      expect(store.workers(ids.live)[0]?.status).toBe("running");
+
+      store.db.exec("DROP TRIGGER block_recovery");
+      notify.mockClear();
+      await start("startup");
+      await start("startup");
+      expect(notify).toHaveBeenCalledExactlyOnceWith(
+        `EvoResearch recovered interrupted research ${ids.blocked} (${join(root, "blocked")}).`,
+        "warning",
+      );
+    } finally {
+      store.close();
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it.each([false, true])(
     "detaches locally, preserves stop's read-only attachment and clears reload selection (stopped=%s)",
     async (stopped) => {

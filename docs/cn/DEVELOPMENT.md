@@ -57,7 +57,7 @@ pnpm pi-sync
 
 `pnpm pi-sync` 依次执行 `pnpm install --frozen-lockfile`、`pnpm check` 和 `pnpm build`。依赖与锁文件未变时，安装会很快结束。刚修改 `package.json` 并需要写回锁文件时，改用 `pnpm install`，不要加 `--frozen-lockfile`。
 
-重启更新后的 Pi。若提示升级数据库，先执行 `/evoresearch migrate`，再用 `attach` 连接已有研究，或用 `start` 新建研究或从旧研究派生。只退出或重启前台 Pi 不会停止后台 Supervisor。[数据库迁移](DATABASE.md#数据库迁移)
+重启更新后的 Pi。若提示升级数据库，先执行 `/evoresearch migrate-db`，再用 `attach` 连接已有研究，或用 `start` 新建研究或从旧研究派生。只退出或重启前台 Pi 不会停止后台 Supervisor。[数据库迁移](DATABASE.md#数据库迁移)
 
 入口 `extensions/evoresearch.ts` 导入编译后的 `dist/host.js`。`/reload` 不会编译，也不能替换已在运行的 Supervisor 或保证清除 ESM 缓存；它不是 runtime 热升级。不要在重要实验运行中替换运行时代码。
 

@@ -19,7 +19,7 @@ import {
 } from "./format.js";
 
 type MigrationResult =
-  | { status: "missing" | "empty" }
+  | { status: "missing" | "empty" | "cancelled" }
   | { status: "current"; version: number }
   | { status: "migrated"; from: number; to: number; backupPath: string };
 
@@ -27,7 +27,7 @@ function migrationError(error: unknown): string {
   const message = errorMessage(error);
   const code = errorCode(error);
   if (/^SQLITE_(BUSY|LOCKED)(_|$)/.test(code))
-    return `SQLite database is busy (${message}). Wait for the other operation to finish or close the other Pi using the database, then retry /evoresearch migrate.`;
+    return `SQLite database is busy (${message}). Wait for the other operation to finish or close the other Pi using the database, then retry /evoresearch migrate-db.`;
   if (/^(SQLITE_(CANTOPEN|READONLY|PERM)(_|$)|EACCES$|EPERM$)/.test(code))
     return `${message}. Check the file path and write permissions for the database and its directory.`;
   if (["SQLITE_FULL", "ENOSPC", "EDQUOT"].includes(code))
@@ -119,7 +119,10 @@ async function backupDatabase(path: string): Promise<string> {
   }
 }
 
-export async function migrateDatabase(path: string): Promise<MigrationResult> {
+export async function migrateDatabase(
+  path: string,
+  confirm?: (from: number, to: number) => Promise<boolean>,
+): Promise<MigrationResult> {
   let db: Database.Database | undefined;
   let activity = "open the database";
   let backupPath: string | undefined;
@@ -159,6 +162,13 @@ export async function migrateDatabase(path: string): Promise<MigrationResult> {
         }
       },
     );
+    if (confirm) {
+      activity = "check the old database";
+      await requireOfflineDatabase(connection);
+      activity = "confirm database migration";
+      if (!(await confirm(from, DATA_FORMAT_VERSION)))
+        return { status: "cancelled" };
+    }
     activity = "acquire the SQLite write lock";
     connection.exec(
       "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; BEGIN IMMEDIATE",
@@ -166,7 +176,7 @@ export async function migrateDatabase(path: string): Promise<MigrationResult> {
     activity = "check the old database";
     if (databaseFormat(connection) !== from)
       fail(
-        "Database format changed while preparing migration. Retry /evoresearch migrate.",
+        "Database format changed while preparing migration. Retry /evoresearch migrate-db.",
       );
     await requireOfflineDatabase(connection);
     activity = "create the pre-migration backup";

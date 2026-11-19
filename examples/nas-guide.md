@@ -122,7 +122,7 @@ Each run must use exactly one idle GPU from this set. Wait for a GPU to become a
 | --- | --- |
 | `/evoresearch` / `/evoresearch help` | 打开已连接研究的面板／显示帮助 |
 | `/evoresearch check` | 检查准备结果 |
-| `/evoresearch migrate` | 备份并升级研究数据库 |
+| `/evoresearch migrate-db` | 备份并升级研究数据库 |
 | `/evoresearch start [user_prompt]` | 新建研究或从已停止的研究派生，可附本次启动的用户输入 |
 | `/evoresearch attach [research_id]` | 无参数时选择当前项目的研究；传 ID 时直接连接 |
 | `/evoresearch detach` | 断开当前 Pi 的连接，后台研究继续运行 |
@@ -140,4 +140,4 @@ TUI 中选中 Researcher，按 Enter 查看对话，再按 Enter 开启输入；
 
 更新前，用旧版 EvoResearch 停止共用数据库的所有研究，并退出其他使用该库的 Pi。更换容器时，沿用原来的 Pi 状态卷和项目挂载路径。
 
-启动更新后的 Pi 后，若提示升级数据库，运行 `/evoresearch migrate`，再连接或开始研究。如果提示没有迁移路径，又想从空库开始，可以退出 Pi 并备份后移走或删除旧库。[数据库迁移](../docs/cn/DATABASE.md#数据库迁移)
+启动更新后的 Pi 后，若提示升级数据库，运行 `/evoresearch migrate-db`，再连接或开始研究。如果提示没有迁移路径，又想从空库开始，可以退出 Pi 并备份后移走或删除旧库。[数据库迁移](../docs/cn/DATABASE.md#数据库迁移)

@@ -76,7 +76,7 @@ Supervisor 在后台独立运行。关闭面板、浏览器或前台 Pi 不会�
 ```text
 /evoresearch help                   # 显示命令帮助
 /evoresearch check                  # 验证准备结果与必需插件
-/evoresearch migrate                # 备份并升级研究数据库
+/evoresearch migrate-db                # 备份并升级研究数据库
 /evoresearch start [user_prompt]    # 新建研究或从已停止的研究派生
 /evoresearch attach [research_id]   # 选择研究，或按 ID 连接
 /evoresearch detach                 # 断开连接，后台研究继续运行
@@ -153,7 +153,7 @@ run-2/…             后续运行，包括失败尝试
 
 1. 用 `/evoresearch stop` 停止研究。如果需要升级数据库，先用旧版停止共用该库的所有研究，并退出其他使用该库的 Pi。
 2. 在本仓库执行 `pnpm pi-sync`，按锁文件安装依赖、检查类型并构建。
-3. 重启 Pi。若提示升级数据库，先执行 `/evoresearch migrate`，再连接或开始研究。升级成功后会显示备份路径。[数据库迁移](docs/cn/DATABASE.md#数据库迁移)
+3. 重启 Pi。若提示升级数据库，先执行 `/evoresearch migrate-db`，再连接或开始研究。升级成功后会显示备份路径。[数据库迁移](docs/cn/DATABASE.md#数据库迁移)
 
 只重启或重载前台 Pi 不会更新仍在运行的后台 Supervisor。仅修改 Dashboard 时，执行 `pnpm build:web` 并刷新浏览器。使用演示数据开发 Dashboard 时，运行 `pnpm dev:fixtures`，打开它打印的链接。
 

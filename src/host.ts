@@ -22,6 +22,8 @@ import {
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { resolveConfig } from "./config/index.js";
 import { projectConflictMessage } from "./supervisor/project.js";
+import { reconcileInterruptedResearches } from "./supervisor/recovery.js";
+import { errorMessage } from "./util.js";
 import type { DashboardConfig, TaskLimits } from "./protocol/index.js";
 import { parseTask, researchTask } from "./task/index.js";
 import { openDashboard, closeDashboards } from "./server/dashboard.js";
@@ -66,7 +68,7 @@ function requireNoArguments(action: string, rest: string[]) {
 const COMMANDS = [
   "help",
   "check",
-  "migrate",
+  "migrate-db",
   "start",
   "attach",
   "detach",
@@ -77,7 +79,7 @@ const COMMANDS = [
   "resume",
 ];
 const COMMAND_DESCRIPTIONS: Record<string, string> = {
-  migrate: "Back up and upgrade the saved research database",
+  "migrate-db": "Back up and upgrade the saved research database",
   attach: "Connect to an existing research; choose one or provide its ID",
   detach: "Disconnect this Pi from the selected research; leave it running",
   pause: "Pause new model requests for all Agents; current work can finish",
@@ -86,7 +88,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
 };
 const HELP = [
   "/evoresearch check · validate research.md and required Pi plugins",
-  "/evoresearch migrate · back up and upgrade the saved research database",
+  "/evoresearch migrate-db · back up and upgrade the saved research database",
   "/evoresearch start [user_prompt] · start from research.md with optional user input",
   "/evoresearch attach [research_id] · connect to a running or saved research",
   "/evoresearch detach · disconnect this Pi; leave background research running",
@@ -237,6 +239,28 @@ export default function evoresearch(pi: ExtensionAPI) {
       },
     );
   };
+  pi.on("session_start", async (event, ctx) => {
+    if (event.reason !== "startup" || ctx.mode !== "tui") return;
+    try {
+      const reports = await reconcileInterruptedResearches(statePath());
+      if (reports.length)
+        ctx.ui.notify(
+          reports
+            .map(({ researchId, project, error }) =>
+              error === undefined
+                ? `EvoResearch recovered interrupted research ${researchId} (${project}).`
+                : `EvoResearch could not recover research ${researchId} (${project}): ${error}`,
+            )
+            .join("\n"),
+          "warning",
+        );
+    } catch (error) {
+      ctx.ui.notify(
+        `EvoResearch could not check interrupted research: ${errorMessage(error)}`,
+        "warning",
+      );
+    }
+  });
   pi.on("session_shutdown", async (event) => {
     clear();
     if (event.reason === "quit") {
@@ -271,16 +295,35 @@ export default function evoresearch(pi: ExtensionAPI) {
         const startup = /^\s*start(?:\s([\s\S]*))?$/.exec(args);
         const startupInput = startup?.[1]?.trim() ? startup[1] : undefined;
         const [name, ...rest] = startup ? ["start"] : parseArguments(args);
-        const action = name ?? (connection ? "view" : "help");
+        const action =
+          (name === "migrate" ? "migrate-db" : name) ??
+          (connection ? "view" : "help");
         if (!COMMANDS.includes(action))
           throw new Error("Unknown command.\n" + HELP);
         if (action === "help") {
           ctx.ui.notify(HELP, "info");
           return;
         }
-        if (action === "migrate") {
+        if (action === "migrate-db") {
           requireNoArguments(action, rest);
-          const result = await migrateDatabase(statePath());
+          const path = statePath();
+          const result = await migrateDatabase(path, async (from, to) => {
+            if (!ctx.hasUI)
+              throw new Error(
+                "Open interactive Pi to confirm /evoresearch migrate-db.",
+              );
+            const migrate = "Back up and migrate";
+            return (
+              (await ctx.ui.select(
+                `Migrate EvoResearch database?\nDatabase: ${path}\nFormat: ${from} → ${to}\nThis upgrades all projects in this database.`,
+                ["Cancel", migrate],
+              )) === migrate
+            );
+          });
+          if (result.status === "cancelled") {
+            ctx.ui.notify("Database migration cancelled.", "info");
+            return;
+          }
           if (result.status === "migrated")
             ctx.ui.notify(
               `Database upgraded from format ${result.from} to ${result.to}.\nBackup: ${result.backupPath}`,

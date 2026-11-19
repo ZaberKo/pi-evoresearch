@@ -1,4 +1,6 @@
 import { and, eq, inArray, isNull, like } from "drizzle-orm";
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { isReviewActive } from "../domain/review.js";
 import { Store } from "../store/index.js";
@@ -11,6 +13,7 @@ import {
   rollbackWorkerLaunch,
   mayHaveUndeliveredLaunch,
 } from "./worker-launches.js";
+import { errorMessage } from "../util.js";
 
 /** Drain old writers, then close unfinished records atomically. No work is replayed. */
 export async function finishResearchRun(
@@ -326,4 +329,37 @@ export async function reconcileStoppedResearch(
     research.supervisor_instance_id,
     "unclean_exit",
   );
+}
+
+interface RecoveryReport {
+  researchId: string;
+  project: string;
+  error?: string;
+}
+
+/** Scan the Pi profile's saved research without requiring a project checkout. */
+export async function reconcileInterruptedResearches(path: string) {
+  if (!existsSync(path)) return [];
+  const store = new Store(path);
+  try {
+    const results: RecoveryReport[] = [];
+    for (const research of store.researches()) {
+      const instance = research.supervisor_instance_id;
+      if (!instance) continue;
+      const researchId = research.research_id;
+      const project = dirname(research.research_instructions.file_path);
+      try {
+        const run = store.metadata<SupervisorRun>(
+          supervisorRunKey(researchId, instance),
+        );
+        if (!run?.exit && (await reconcileStoppedResearch(store, researchId)))
+          results.push({ researchId, project });
+      } catch (error) {
+        results.push({ researchId, project, error: errorMessage(error) });
+      }
+    }
+    return results;
+  } finally {
+    store.close();
+  }
 }

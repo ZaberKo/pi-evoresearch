@@ -6,13 +6,13 @@
 
 ## Pi 中的命令
 
-在普通 Pi 输入框使用。`check`、`start` 和 `resume` 都不接受路径。`check`、`start` 根据 Pi 当前工作目录确定 Git 仓库，再读取其根目录的 `research.md` 及其配套 `research_spec.json`；`resume` 读取已连接研究原路径的任务文件，不受当前 Pi 工作目录影响。`check` 核对当前 Git 项目的遗留状态并提醒已有研究和异常退出，不启动 Agent；`start` 复用同一检查。`attach` 也核对 Supervisor 的进程身份，确认其异常退出时补齐中断记录，不依赖旧行是否仍写着 running；它不执行完整启动检查或恢复角色。`start` 成功后自动 attach 到该研究；也可用 `attach` 连接已有研究。`migrate` 针对当前 Pi 配置目录使用的整个数据库。
+在普通 Pi 输入框使用。`check`、`start` 和 `resume` 都不接受路径。`check`、`start` 根据 Pi 当前工作目录确定 Git 仓库，再读取其根目录的 `research.md` 及其配套 `research_spec.json`；`resume` 读取已连接研究原路径的任务文件，不受当前 Pi 工作目录影响。`check` 核对当前 Git 项目的遗留状态并提醒已有研究和异常退出，不启动 Agent；`start` 复用同一检查。`attach` 也核对 Supervisor 的进程身份，确认其异常退出时补齐中断记录，不依赖旧行是否仍写着 running；它不执行完整启动检查或恢复角色。`start` 成功后自动 attach 到该研究；也可用 `attach` 连接已有研究。`migrate-db` 针对当前 Pi 配置目录使用的整个数据库。
 
 | 命令                                | 行为                                                                                                                                                                                               |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/evoresearch`                      | 已连接时打开研究面板，否则显示帮助                                                                                                                                                                 |
 | `/evoresearch help`                 | 显示帮助                                                                                                                                                                                           |
-| `/evoresearch migrate`              | 备份并升级当前 Pi 配置目录的数据库；无参数，须先停止使用该库的研究并退出其他使用该库的 Pi |
+| `/evoresearch migrate-db`           | 经确认后备份并升级当前 Pi 配置目录的数据库；无参数，须先停止使用该库的研究并退出其他使用该库的 Pi |
 | `/evoresearch check`                | 读取 `research.md`，检查任务/spec、配置、Git/Git LFS、`.gitignore` 对 `/.evoresearch/` 的忽略、baseline 和证据，以及 pi-subagents 已安装、启用且无副本冲突；核对当前项目的旧状态并提醒，不启动研究 |
 | `/evoresearch start [user_prompt]`  | 复用 check；拒绝项目已有活实例，选择新建或从旧研究派生，可附本次启动的用户输入，成功后选定研究并打开面板 |
 | `/evoresearch attach [research_id]` | 无参数时列出当前 Git 项目的研究供选择；传 ID 时直接连接。运行中可管理，已停止时只读，不启动或恢复角色                                                                                              |
@@ -27,7 +27,7 @@
 
 `start` 后的整段正文作为可选用户输入，保留引号、反斜杠和换行，无须额外加引号。它与框架说明、文件路径合为 Researcher 的一条首轮 user 消息，适用于新建和从旧研究派生。不传或仅有空白时省略；下次显式 start 不传时不重复插入上次输入，resume 不重新追加。
 
-`migrate` 可以在任意目录的普通 Pi 输入框执行。升级成功后会打印备份路径。[支持范围与升级步骤](DATABASE.md#数据库迁移)
+`migrate-db` 可以在任意目录的普通 Pi 输入框执行。升级成功后会打印备份路径。[支持范围与升级步骤](DATABASE.md#数据库迁移)
 
 ## 暂停与恢复的准确含义
 

@@ -61,7 +61,7 @@ export function requireCurrentDatabaseFormat(
   if (version === DATA_FORMAT_VERSION) return;
   databaseMigrationPath(version, DATA_FORMAT_VERSION, path);
   fail(
-    `SQLite data format ${version} at ${path} requires an upgrade to format ${DATA_FORMAT_VERSION}. Stop all research using this database, close other Pi instances using it, then run /evoresearch migrate in the updated Pi.`,
+    `SQLite data format ${version} at ${path} requires an upgrade to format ${DATA_FORMAT_VERSION}. Stop all research using this database, close other Pi instances using it, then run /evoresearch migrate-db in the updated Pi.`,
     "migration_required",
   );
 }

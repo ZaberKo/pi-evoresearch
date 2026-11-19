@@ -132,7 +132,7 @@ it("migrates format 11 and lets a fork read source results without changing sour
   } finally {
     store.close();
   }
-  expect(() => new Store(path)).toThrow("/evoresearch migrate");
+  expect(() => new Store(path)).toThrow("/evoresearch migrate-db");
 
   const result = await migrateDatabase(path);
   expect(result.status).toBe("migrated");
@@ -188,6 +188,35 @@ it("finds a missing later step before returning any scripts to execute", () => {
     "No migration from format 12 to 13 is available",
   );
 });
+
+it.each([false, true])(
+  "allows another writer during confirmation and rechecks before migrating (confirmed=%s)",
+  async (confirmed) => {
+    const path = tempDatabasePath();
+    const db = legacyDatabase(path);
+    try {
+      const confirm = vi.fn(async () => {
+        db.transaction(() => {
+          db.prepare("INSERT INTO researches (id, data) VALUES (?, ?)").run(
+            "abcdefghijkl",
+            JSON.stringify({ status: "running", supervisor_pid: null }),
+          );
+        }).immediate();
+        return confirmed;
+      });
+      const result = migrateDatabase(path, confirm);
+      if (confirmed)
+        await expect(result).rejects.toThrow("still needs shutdown recovery");
+      else await expect(result).resolves.toEqual({ status: "cancelled" });
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(11, 12);
+      expect(databaseFormat(db)).toBe(11);
+      expect(parentColumn(db)).toBeUndefined();
+      expect(readdirSync(dirname(path))).toEqual(["state.sqlite"]);
+    } finally {
+      db.close();
+    }
+  },
+);
 
 it.each([10, 13])(
   "rejects format %i without creating a backup or changing the database",

@@ -76,7 +76,7 @@ The Supervisor runs independently in the background. Closing the panel, browser 
 ```text
 /evoresearch help                   # Show command help
 /evoresearch check                  # Validate preparation and required plugins
-/evoresearch migrate                # Back up and upgrade the saved SQLite database
+/evoresearch migrate-db                # Back up and upgrade the saved SQLite database
 /evoresearch start [user_prompt]    # Start fresh or fork a stopped research
 /evoresearch attach [research_id]   # Choose a research, or connect by ID
 /evoresearch detach                 # Disconnect; background research continues
@@ -153,7 +153,7 @@ Local installation references this checkout; source updates do not require anoth
 
 1. Stop the research with `/evoresearch stop`. For a database upgrade, use the previous EvoResearch release to stop all research sharing that database and close the other Pi instances using it.
 2. Run `pnpm pi-sync` in this checkout to install locked dependencies, check types and build.
-3. Restart Pi. If prompted to upgrade the database, run `/evoresearch migrate` before attaching or starting research. The command prints the backup path on success. [Database upgrades](docs/cn/DATABASE.md#数据库迁移)
+3. Restart Pi. If prompted to upgrade the database, run `/evoresearch migrate-db` before attaching or starting research. The command prints the backup path on success. [Database upgrades](docs/cn/DATABASE.md#数据库迁移)
 
 Restarting or reloading only the frontend Pi leaves an active background Supervisor unchanged. For dashboard-only changes, run `pnpm build:web` and refresh the browser. For dashboard development with demo data, use `pnpm dev:fixtures` and open its printed URL.
 
