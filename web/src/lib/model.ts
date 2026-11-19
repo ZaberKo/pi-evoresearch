@@ -4,7 +4,7 @@ export {
   type ResultPoint,
   paretoFront as frontier,
 } from "@evo/domain/frontier";
-import { TERMINAL_WORKERS, type Snapshot } from "@evo/protocol";
+import { TERMINAL_WORKERS } from "@evo/protocol";
 export const terminal = TERMINAL_WORKERS;
 export function normalize(
   value: number,
@@ -37,16 +37,6 @@ export function duration(ms: number): string {
       ? Math.floor(s / 60) + "m " + (s % 60) + "s"
       : Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m";
 }
-export function hasSnapshot(value: unknown): value is Snapshot {
-  return (
-    !!value &&
-    typeof value === "object" &&
-    "research" in value &&
-    "as_of_seq" in value &&
-    Array.isArray((value as Snapshot).workers)
-  );
-}
-
 export function compactNumber(value: number, precision = 6): string {
   return Number.isFinite(value)
     ? String(Number(value.toPrecision(precision)))

@@ -3,12 +3,14 @@ import {
   sessionFileVersion,
 } from "../pi/session-records.js";
 import type {
+  PopulationRecords,
   SessionLogPage,
   SessionRef,
   Snapshot,
 } from "../protocol/index.js";
 import { buildSessionProjection } from "@earendil-works/pi-coding-agent";
 import type { Store } from "../store/index.js";
+import { PopulationReader } from "../store/population.js";
 import { fail } from "../util.js";
 import {
   projectionContextEntries,
@@ -25,10 +27,8 @@ export interface SessionLogOptions {
   terminal?: boolean;
 }
 
-function sessionScope(snapshot: Snapshot) {
+function sessionScope(snapshot: PopulationRecords) {
   return {
-    cwd: snapshot.research.directory,
-    researcher: snapshot.research.researcher_session,
     workers: new Map(
       snapshot.workers.map((worker) => [worker.worker_id, worker.session]),
     ),
@@ -44,18 +44,22 @@ function sessionScope(snapshot: Snapshot) {
 function sessionReference(
   scope: ReturnType<typeof sessionScope>,
   target: string,
+  inherited: () => ReturnType<typeof sessionScope>,
 ) {
-  if (target === "researcher") return scope.researcher;
   if (target.startsWith("review:")) {
-    const ref = scope.reviews.get(target.slice(7));
+    const id = target.slice(7);
+    const ref = scope.reviews.has(id)
+      ? scope.reviews.get(id)
+      : inherited().reviews.get(id);
     if (ref === undefined) fail("Unknown review at this point", "not_found");
     return ref;
   }
   const reviewer = target.startsWith("reviewer:");
   const workerId = reviewer ? target.slice(9) : target;
-  const worker = scope.workers.get(workerId);
+  const owner = scope.workers.has(workerId) ? scope : inherited();
+  const worker = owner.workers.get(workerId);
   if (worker === undefined) fail("Unknown session target", "not_found");
-  return reviewer ? (scope.latestReviews.get(workerId) ?? null) : worker;
+  return reviewer ? (owner.latestReviews.get(workerId) ?? null) : worker;
 }
 
 type PreparedLog = Omit<SessionLogPage, "entries" | "total" | "next_before"> & {
@@ -70,15 +74,25 @@ export class SessionLogReader {
     { stamp: string; size: number; log: PreparedLog }
   >();
   private readonly maxBytes = 32 * 1024 * 1024;
-  private scopes = new Map<number, ReturnType<typeof sessionScope>>();
+  private scopes = new Map<number, ReturnType<SessionLogReader["makeScope"]>>();
+  private inheritedScope?: ReturnType<typeof sessionScope>;
   constructor(
     private store: Store,
     private researchId: string,
+    private population = new PopulationReader(store, researchId),
   ) {}
+
+  private makeScope(snapshot: Snapshot) {
+    return {
+      ...sessionScope(snapshot),
+      cwd: snapshot.research.directory,
+      researcher: snapshot.research.researcher_session,
+    };
+  }
 
   rememberSnapshot(snapshot: Snapshot) {
     const seq = snapshot.as_of_seq;
-    const scope = this.scopes.get(seq) ?? sessionScope(snapshot);
+    const scope = this.scopes.get(seq) ?? this.makeScope(snapshot);
     this.scopes.delete(seq);
     this.scopes.set(seq, scope);
     if (this.scopes.size > 8)
@@ -97,7 +111,17 @@ export class SessionLogReader {
     const scope =
       stored ??
       this.rememberSnapshot(this.store.snapshot(this.researchId, options.seq));
-    const ref = sessionReference(scope, options.target);
+    const ref =
+      options.target === "researcher"
+        ? scope.researcher
+        : sessionReference(
+            scope,
+            options.target,
+            () =>
+              (this.inheritedScope ??= sessionScope(
+                this.population.inherited(),
+              )),
+          );
     if (!ref)
       return {
         model: null,

@@ -1,13 +1,10 @@
 import { Store } from "../store/index.js";
-import type { ResolvedConfig } from "../protocol/index.js";
 import { Supervisor } from "./main.js";
-import { prepareResearchReload } from "./reload.js";
 import { finishUnstartedResearch } from "./recovery.js";
 
 export interface SupervisorLaunch {
   dbPath: string;
   researchId: string;
-  reloadConfig?: ResolvedConfig;
   projectTrusted?: boolean;
   startupInput?: string;
 }
@@ -28,10 +25,6 @@ export async function runChild(payload: unknown): Promise<void> {
   const supervisor = new Supervisor(store, options.researchId, {
     projectTrusted: options.projectTrusted,
     prepare: (mutation) => {
-      if (options.reloadConfig) {
-        prepareResearchReload(store, options.researchId, mutation);
-        mutation.research.config = options.reloadConfig;
-      }
       if (options.startupInput?.trim())
         mutation.research.startup_input = options.startupInput;
       else delete mutation.research.startup_input;

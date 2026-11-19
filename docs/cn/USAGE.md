@@ -41,11 +41,11 @@ Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段�
 
 `start` 根据 Pi 当前工作目录确定 Git 仓库，再读取其根目录的 `research.md` 和 `research_spec.json`，自动检查两个任务文件、配置、当前 baseline 分支、干净工作区、已提交文件及结果算术，并确认 pi-subagents 已安装、启用且无副本冲突；检查通过后固定当前 HEAD 和 baseline，再启动 Researcher。只想检查、不启动时使用 `/evoresearch check`。
 
-可在命令后附本次启动的用户输入，例如 `/evoresearch start 先调查缓存方案，再比较迭代深度。`。这段文字会加入 Researcher 的首条 user 消息，新建和加载旧研究都支持；不传时省略，resume 不重复追加。引号、反斜杠和换行按原文保留。
+可在命令后附本次启动的用户输入，例如 `/evoresearch start 先调查缓存方案，再比较迭代深度。`。这段文字会加入 Researcher 的首条 user 消息，新建和从旧研究派生都支持；不传时省略，resume 不重复追加。引号、反斜杠和换行按原文保留。
 
 `check` 不调用模型、不运行 setup 或实验，也不创建研究记录。baseline 必须已经完成；它能核对测量文件及均值，不能证明准备阶段每条命令成功、没有遗漏成功重复、结果来自最终代码。这些由准备 Agent 实际执行，并在交付说明中告知用户。后续 Worker 的正式实验另有运行时记录核验。
 
-交互式 Pi 中，start 新建或加载研究成功后直接进入研究面板，默认显示 Agents。按 Esc 返回普通 Pi，研究继续运行；用 `/evoresearch view` 或 `/evoresearch` 再次进入。普通 Pi 输入框的聊天不会发给 Researcher；面板 Researcher 会话的输入才发给 Researcher。所有 `/evoresearch ...` 管理命令在普通 Pi 输入框执行。
+交互式 Pi 中，start 新建或派生研究成功后直接进入研究面板，默认显示 Agents。按 Esc 返回普通 Pi，研究继续运行；用 `/evoresearch view` 或 `/evoresearch` 再次进入。普通 Pi 输入框的聊天不会发给 Researcher；面板 Researcher 会话的输入才发给 Researcher。所有 `/evoresearch ...` 管理命令在普通 Pi 输入框执行。
 
 Supervisor 和三类 Agent 使用独立后台进程；退出前台 Pi 不停止研究。新开 Pi 后先运行 `/evoresearch attach`，从当前 Git 项目的研究列表选择，或 `/evoresearch attach <research_id>` 直接连接。`view` 和 `dashboard` 不再自动选择研究，未连接时会提醒先 attach。连接运行中的研究可以继续管理和向 Researcher 输入；连接已停止的研究只读，不会自动恢复。
 
@@ -178,9 +178,10 @@ Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要
 - `/evoresearch pause`：暂停所有新 LLM 请求；已发出的请求、工具和后台实验可以完成。
 - `/evoresearch resume`：恢复 paused 研究及当前 API 等待的 Agent，读取已连接研究原路径的 `research.md` 应用限制变更。Researcher 内部故障时确认旧角色收尾后重新打开原会话，同时解除全局暂停；原本暂停的初始化也会继续。可以修改未提交的限制，但不能顺带更改任务正文、Research spec 或 baseline。
 - `/evoresearch check`：读取 `research.md`，核对该项目的遗留状态，提醒已有研究和异常退出，不启动 Agent。
-- `/evoresearch start [user_prompt]`：可附本次启动的用户输入，读取 `research.md` 并先执行检查；已有运行实例时拒绝重复启动；否则选择全新开始或加载同任务旧进度，成功后后续命令针对这项研究。
+- `/evoresearch migrate`：升级当前 Pi 配置目录的数据库并保存备份。先停止共用该库的研究，再按[数据库迁移](DATABASE.md#数据库迁移)的步骤执行。
+- `/evoresearch start [user_prompt]`：可附本次启动的用户输入，读取 `research.md` 并先执行检查；已有运行实例时拒绝重复启动；否则选择全新开始或从同任务的已停止研究派生，成功后后续命令针对这项研究。
 - `/evoresearch attach [research_id]`：连接已有研究。省略 ID 时交互选择；不新建研究，也不重启已停止的角色。
-- `/evoresearch stop`：停止角色和托管进程，记录日志和中断状态，保留 Pi 运行；仍可使用 `view`/`dashboard` 只读查看，继续研究可再次 start 并选择加载旧进度。
+- `/evoresearch stop`：停止角色和托管进程，记录日志和中断状态，保留 Pi 运行；仍可使用 `view`/`dashboard` 只读查看，继续研究可再次 start 并选择从旧研究派生。
 
 暂停期间，消息输入禁用并清空草稿，通知保留但不会唤醒模型。重复 pause 直接跳过；正常 resume 只解除请求等待，不新增 Continue，原本 idle 的角色保持 idle。暂停期间仍计入研究总时间，累计 proposal 数不重置。
 
@@ -188,7 +189,7 @@ Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要
 
 达到 proposal 或时间预算时，不再接收新 Worker，但已有工作仍可完成。最后一个 proposal 名额被接受时工具提示已达上限，之后提交报错；Researcher 正常处理结果，结束对话后进入 idle，不自动进入 pause 或新增 complete 状态。Worker 并发名额满只拒绝新增，API 等待中的 Worker 仍占原名额。
 
-关面板、关浏览器或退出前台 Pi 不会停止研究；使用 `stop` 才停止后台角色及托管实验。新的 Pi 通过 `attach` 重新连接。后台 Supervisor 异常退出或电脑重启不等于自动恢复：重新 start 并选择加载旧进度会恢复记录和角色管理，中断训练不会自动续跑，需检查 Worker 状态并与 Researcher 决定下一步。进程与平台边界见[存储与恢复](STORAGE.md)。
+关面板、关浏览器或退出前台 Pi 不会停止研究；使用 `stop` 才停止后台角色及托管实验。新的 Pi 通过 `attach` 重新连接。后台 Supervisor 异常退出或电脑重启后，可以用 `start` 从已收尾的旧研究派生。新 Researcher 可以查看源研究的成果和中断记录，旧实验不会自动续跑。进程与平台边界见[存储与恢复](STORAGE.md)。
 
 baseline 的分支和证据目录同名。每个 Worker 的分支为 `evo-<worker-id>`，其 worktree 中的同名目录保存 `assignment.md`、`report.md`、`result.json` 及 `run-1/`、`run-2/` 等。失败运行保留编号；最终结果只汇总最终实现的成功正式运行，数值标量取均值，其他观测按 run 保留原值列表；result.json 由框架在完成时生成。父 Worker 和 baseline 的记录保留在各自目录内，不与当前 Worker 混用。界面详情提供实际 worktree 和证据路径。
 

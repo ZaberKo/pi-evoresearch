@@ -63,6 +63,8 @@ pnpm exec vitest run --project runtime tests/supervisor
 
 ## 按契约划分大文件
 
+[migrate.test.ts](../../tests/store/migrate.test.ts) 使用临时数据库验证升级后的格式号、实验成绩、历史回放和旧格式备份，并检查派生研究能读取升级前的 Worker 成绩与运行记录。还覆盖缺少中间迁移、仍有研究或 Pi 连接、校验失败回滚等场景。
+
 Supervisor 的 `*-service.test.ts` 直接验证 ResearchService：Worker 派发、审查批准、正式实验、完成提交和刷新各自成文件。`*-dispatch.test.ts` 验证角色通过 Supervisor 调度时的身份、反馈和失败处理；`evaluation-queue.test.ts` 专门检查实验准入 FIFO 和并发容量。两个层级验证不同入口，同一业务场景可能在两层各有断言。
 
 进程生命周期分为 `failure-persistence.test.ts`（数据库错误与最终记录）、`ownership.test.ts`（进程身份、占用与启动回滚）和 `shutdown.test.ts`（停止、退出和清理）。已有的研究、角色及准入生命周期文件仍按各自契约保留。
@@ -101,7 +103,7 @@ Supervisor 的 `*-service.test.ts` 直接验证 ResearchService：Worker 派发�
 
 [session-log](../../tests/server/session-log.test.ts)、[conversation-lifecycle](../../tests/ui/conversation-lifecycle.test.ts) 和浏览器 [worker-history](../../tests/browser/worker-history.spec.ts) 贯通保存记录、TUI 和 Dashboard：Full History 显示子 Worker 自身的初始摘要与旧消息；后续 compact 后 Context 只显示最新摘要和保留消息；回放较早时点不包含后来摘要，两种模式均不访问父文件。
 
-[session-initial-input](../../tests/pi/session-initial-input.test.ts) 对首次启动、旧研究加载和 refresh 分别检查真实模型收到的消息：摘要只含历史，文件路径和 handoff 在独立输入中，start 输入只在启动时发送，加载说明只出现在加载消息中。session-compaction 验证普通压缩将程序信息另存为 user 消息、不混入摘要，且不额外触发模型请求；准备继续消息时取消仍保留旧上下文。
+[session-initial-input](../../tests/pi/session-initial-input.test.ts) 检查首次启动、派生初始化和 refresh 时模型收到的消息。摘要只含历史，文件路径和 handoff 在摘要之外，start 输入只在启动时发送，派生说明只出现在派生后的首次任务消息里。session-compaction 验证普通压缩将程序信息另存为 user 消息、不混入摘要，且不额外触发模型请求；准备继续消息时取消仍保留旧上下文。
 
 [summary](../../tests/pi/summary.test.ts) 核对真实 Pi 摘要请求：原生摘要 system、对话与旧摘要边界、原生输出格式、末尾的用途说明，以及 thinking 省略和工具输出截短。配合 [session-usage](../../tests/pi/session-usage.test.ts)、[model-control](../../tests/pi/model-control.test.ts) 和 [native-compaction](../../tests/pi/native-compaction.test.ts)，验证各角色实际入口、API 重试耗尽后的原地恢复、取消、无效输出不替换上下文，以及成功和失败尝试的用量不遗漏、不重复。
 
@@ -145,7 +147,7 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 [助手策略测试](../../tests/delegation/subagents-policy.test.ts) 另行验证必需扩展初始化失败时，原生助手不会发出模型请求；外部 CLI/job 的准入继续遵循上游默认策略。
 
-`check:pack` 另行验证发行包不安装本地 Pi 副本、后台入口完整，并使用实际宿主 SDK 加载扩展与 pi-subagents；开发目录中通过 `setup-pi.ts` 的测试不代替发行安装验证。
+`check:pack` 另行验证发行包不安装本地 Pi 副本、后台入口完整，并使用实际宿主 SDK 加载扩展与 pi-subagents。它也会用已安装插件里的迁移 SQL 升级临时旧库。
 
 ## 已知验证边界
 

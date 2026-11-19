@@ -1,7 +1,7 @@
 import { openHistoryViewer } from "./server/history-viewer.js";
 import { existsSync } from "node:fs";
 import { researchTask } from "./task/index.js";
-import type { SessionLogPage } from "./protocol/index.js";
+import type { PopulationSnapshots } from "./domain/population.js";
 import { mkdir, realpath, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { networkInterfaces } from "node:os";
@@ -12,7 +12,13 @@ import {
   ProjectTrustStore,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import type { Research, Snapshot, RoleConfig } from "./protocol/index.js";
+import type {
+  Research,
+  RoleConfig,
+  SessionLogPage,
+  Snapshot,
+  SnapshotResponse,
+} from "./protocol/index.js";
 import { Store } from "./store/index.js";
 import {
   assertBaselineUnchanged,
@@ -20,12 +26,16 @@ import {
 } from "./evaluation/baseline.js";
 import { checkTooling } from "./evaluation/tooling.js";
 import { parseTask, researchDocuments } from "./task/index.js";
-import { resolveConfig, parseConfig, researchConfig } from "./config/index.js";
-import { repositoryRoot, safePath } from "./git.js";
+import { resolveConfig, parseConfig } from "./config/index.js";
+import { git, repositoryRoot, safePath } from "./git.js";
 import { errorMessage, id, fail, sleep } from "./util.js";
 import { startSupervisor } from "./supervisor/detached.js";
-import { researchOwnerState } from "./supervisor/processes.js";
+import {
+  researchOwnerState,
+  requireSupervisorCommandCleanup,
+} from "./supervisor/processes.js";
 import { reconcileStoppedResearch } from "./supervisor/recovery.js";
+import { setForkResearcherContext } from "./supervisor/fork-context.js";
 import {
   supervisorRunKey,
   type SupervisorRun,
@@ -296,12 +306,12 @@ async function readStartupConfig(
     fail(
       "No Pi default model is selected. Select a model in Pi before /evoresearch start, or configure each role's model.",
     );
-  return researchConfig({ ...config, pi_model_defaults: piModelDefaults });
+  return { ...config, pi_model_defaults: piModelDefaults };
 }
 
 export async function startResearch(
   cwd: string,
-  options: ResearchStartupOptions = {},
+  options: ResearchStartupOptions & { parentResearchId?: string } = {},
 ): Promise<Connection> {
   const {
     baseline,
@@ -319,6 +329,37 @@ export async function startResearch(
       ),
     );
   await assertBaselineUnchanged(task, baseline.commit);
+  const parent = options.parentResearchId
+    ? project.find(
+        ({ research }) => research.research_id === options.parentResearchId,
+      )?.research
+    : undefined;
+  if (options.parentResearchId && !parent)
+    fail("The source research does not belong to this project.");
+  if (parent) {
+    const sourceTask = researchTask(parent);
+    if (
+      sourceTask.repo !== task.repo ||
+      sourceTask.comparison_hash !== task.comparison_hash ||
+      (
+        await git(task.repo, [
+          "diff",
+          "--name-only",
+          parent.baseline.commit,
+          baseline.commit,
+          "--",
+          ".",
+          ":(exclude,top)research.md",
+          ":(exclude,top)research_spec.json",
+          ":(exclude,top).pi/evoresearch/config.json",
+          ":(exclude,top).pi/evoresearch/config.jsonc",
+        ])
+      ).trim()
+    )
+      fail(
+        "The task or baseline has changed since the source research. Start an independent research for the new evaluation setup.",
+      );
+  }
   const config = await readStartupConfig(task.repo, {
     ...options,
     projectTrusted,
@@ -338,7 +379,7 @@ export async function startResearch(
       research_id: researchId,
       directory,
       ...researchDocuments(task),
-      baseline,
+      baseline: parent?.baseline ?? baseline,
       config,
       // Supervisor publishes running/starting atomically when it claims ownership.
       status: "stopped",
@@ -357,7 +398,14 @@ export async function startResearch(
       last_error: null,
     };
     try {
-      store.createResearch(research);
+      store.createResearch(research, {
+        parentResearchId: parent?.research_id,
+        initialize(source) {
+          if (!source) return;
+          requireSupervisorCommandCleanup(store, source.research_id);
+          setForkResearcherContext(store, research.research_id, source);
+        },
+      });
     } catch (error) {
       await rm(directory, { recursive: true, force: true });
       throw error;
@@ -375,37 +423,19 @@ export async function startResearch(
     store.close();
   }
 }
-/** Load a saved research after the user selects it in start. Never attach to a live owner. */
-export async function loadResearch(
+/** Start an independent run using a stopped research as its source. */
+export async function forkResearch(
   researchId: string,
   options: ResearchStartupOptions = {},
 ): Promise<Connection> {
   const store = new Store(statePath());
-  let claimed = false;
+  let repo: string;
   try {
-    claimed = await claimAttachment(store, researchId);
-    await reconcileStoppedResearch(store, researchId);
-    const research = store.getResearch(researchId);
-    if ((await researchOwnerState(research)) !== "stopped")
-      fail(
-        "This research already has a running owner; stop it there before loading saved progress.",
-      );
-    const reloadConfig = await readStartupConfig(
-      researchTask(research).repo,
-      options,
-    );
-    await startSupervisor(store.path, researchId, {
-      projectTrusted: options.projectTrusted,
-      startupInput: options.startupInput,
-      reloadConfig,
-    });
-    return await connectionFor(store, researchId);
-  } catch (error) {
-    if (claimed) await releaseAttachment(store, researchId);
-    throw error;
+    repo = researchTask(store.getResearch(researchId)).repo;
   } finally {
     store.close();
   }
+  return startResearch(repo, { ...options, parentResearchId: researchId });
 }
 /** A research has one attached frontend Pi, including saved read-only viewing.
  * Attach never starts a Supervisor or role.
@@ -487,8 +517,15 @@ export async function get<T>(connection: Connection, path: string): Promise<T> {
     );
   return value as T;
 }
-export function snapshot(connection: Connection) {
-  return get<Snapshot>(connection, "/api/snapshot");
+export function snapshot(
+  connection: Connection,
+  population?: PopulationSnapshots,
+) {
+  if (population)
+    return population.read(connection.research.research_id, (path) =>
+      get<SnapshotResponse>(connection, path),
+    );
+  return get<Snapshot>(connection, "/api/snapshot?include_inherited=0");
 }
 export function sessionLog(
   connection: Connection,

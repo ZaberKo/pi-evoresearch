@@ -36,7 +36,7 @@ export class ResearchLifecycle {
   private requireActive(research: Research): void {
     if (isResearchStopped(research))
       fail(
-        "This research has stopped and is read-only. Use /evoresearch start to load saved progress.",
+        "This research has stopped and is read-only. Use /evoresearch start to fork it.",
         "research_stopped",
       );
   }

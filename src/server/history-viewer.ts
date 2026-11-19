@@ -94,8 +94,8 @@ export async function openHistoryViewer(
             token,
             readOnly: true,
           },
-          // A local load can replace the instance before connecting its UI.
-          // Check only on explicit reopen; there is no saved-view polling.
+          // A viewer can open before the Supervisor claims a new research.
+          // Recheck the instance on explicit reopen.
           isCurrent: () =>
             !store.closed &&
             service.research().supervisor_instance_id ===

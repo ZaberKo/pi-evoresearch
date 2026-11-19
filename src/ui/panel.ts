@@ -19,6 +19,7 @@ import {
   type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
 import { snapshot, type Connection } from "../client.js";
+import { PopulationSnapshots } from "../domain/population.js";
 import {
   canAcceptResearcherInput,
   isResearchStopped,
@@ -51,6 +52,7 @@ const TABS = ["Agents", "Population", "Settings"] as const;
 export class ResearchPanel implements Component, Focusable {
   private hasFocus = false;
   private data: Snapshot | null = null;
+  private readonly snapshots = new PopulationSnapshots();
   private tab = 0;
   private loadError = "";
   private stopped = false;
@@ -224,7 +226,7 @@ export class ResearchPanel implements Component, Focusable {
     try {
       let data: Snapshot;
       try {
-        data = await snapshot(this.connection);
+        data = await snapshot(this.connection, this.snapshots);
       } catch (error) {
         this.connected = false;
         this.pane.disconnect();

@@ -49,7 +49,7 @@ Pi 不需要单独开启开发者模式，本地安装直接引用该目录，�
 
 ## 修改与更新
 
-本地目录不变就不需重新 `pi install`。运行时代码变更前，先用 `/evoresearch stop` 正常停止需要更新的研究，再执行：
+本地目录不变就不需重新 `pi install`。更新运行时代码前，先用 `/evoresearch stop` 正常停止相关研究。涉及数据库升级时，须用旧版停止共用该库的所有研究，并退出其他使用该库的 Pi。然后执行：
 
 ```sh
 pnpm pi-sync
@@ -57,13 +57,21 @@ pnpm pi-sync
 
 `pnpm pi-sync` 依次执行 `pnpm install --frozen-lockfile`、`pnpm check` 和 `pnpm build`。依赖与锁文件未变时，安装会很快结束。刚修改 `package.json` 并需要写回锁文件时，改用 `pnpm install`，不要加 `--frozen-lockfile`。
 
-重载前台扩展或重启 Pi 后用 `/evoresearch start`，它根据 Pi 当前工作目录确定 Git 仓库，再读取其根目录的 `research.md`；检查提醒后选择加载旧进度。恢复不会自动续跑已中断训练。只退出或重启前台 Pi 不会停止、更新后台 Supervisor，新的 Pi 可用 `attach` 重新连接。
+重启更新后的 Pi。若提示升级数据库，先执行 `/evoresearch migrate`，再用 `attach` 连接已有研究，或用 `start` 新建研究或从旧研究派生。只退出或重启前台 Pi 不会停止后台 Supervisor。[数据库迁移](DATABASE.md#数据库迁移)
 
 入口 `extensions/evoresearch.ts` 导入编译后的 `dist/host.js`。`/reload` 不会编译，也不能替换已在运行的 Supervisor 或保证清除 ESM 缓存；它不是 runtime 热升级。不要在重要实验运行中替换运行时代码。
 
 仅改网页时，运行 `pnpm build:web`，刷新已打开的 Dashboard 页面即可；不用重新安装或启动 Vite。开发网页的自动更新则用下节命令。
 
 连续编译 TypeScript 可用 `pnpm exec tsc -p tsconfig.build.json --watch`；它不清理已删除源码的旧产物，也不复制 Markdown 角色 prompt 和 Agent 定义，删文件或改这些资源后仍需 `pnpm build:runtime`。完整构建按当前源码核对 `dist/` 中的运行时文件，保留独立的 `dist/web/`；打包检查再次核对，不维护旧模块名列表。单入口排错可用 `pi -e /absolute/path/to/pi-evoresearch/extensions/evoresearch.ts`，但完整 skill 资源发现应以包安装验证。
+
+## 修改数据库格式
+
+更新 Drizzle 表定义后，用 `pnpm exec drizzle-kit generate --name=<迁移名>` 生成 SQL，并将 SQL 与 `drizzle/meta/` 一起提交。检查生成的 SQL 如何保留旧数据，并同步空库初始化 SQL。事务边界由迁移入口管理。JSON 数据或事件语义变化时，迁移需要自行定义相应的转换。
+
+在 `src/store/format.ts` 更新数据格式号，并登记从上一格式升级到下一格式的 SQL。没有登记的步骤会使整条迁移路径在执行前报错。格式 11 的建表脚本用于建立 Drizzle Kit 的结构基线，现有 11 版库从 `11 → 12` 的 SQL 开始执行。
+
+用 `pnpm exec drizzle-kit check` 校验迁移文件历史，再将迁移应用到临时旧库，核对当前结果和历史回放。用 `pnpm check:pack` 验证安装后的插件能找到并执行随包发布的 SQL。[测试与验证](TESTING.md)
 
 ## 网页调试
 

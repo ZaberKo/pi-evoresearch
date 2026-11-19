@@ -122,7 +122,8 @@ Each run must use exactly one idle GPU from this set. Wait for a GPU to become a
 | --- | --- |
 | `/evoresearch` / `/evoresearch help` | 打开已连接研究的面板／显示帮助 |
 | `/evoresearch check` | 检查准备结果 |
-| `/evoresearch start [user_prompt]` | 启动研究或加载已停止的进度，可附本次启动的用户输入 |
+| `/evoresearch migrate` | 备份并升级研究数据库 |
+| `/evoresearch start [user_prompt]` | 新建研究或从已停止的研究派生，可附本次启动的用户输入 |
 | `/evoresearch attach [research_id]` | 无参数时选择当前项目的研究；传 ID 时直接连接 |
 | `/evoresearch detach` | 断开当前 Pi 的连接，后台研究继续运行 |
 | `/evoresearch view` | 打开已连接研究的 TUI |
@@ -135,15 +136,8 @@ Docker 中将 `dashboard` 给出的完整 HTTPS 链接复制到宿主机浏览�
 
 TUI 中选中 Researcher，按 Enter 查看对话，再按 Enter 开启输入；Esc 返回。也可通过 Dashboard 发消息。在 Researcher 输入框使用 `/compact` 可附加摘要要求。
 
-## 非 Docker 安装：清理旧 SQLite
+## 5. 更新与数据库
 
-仅升级后需要丢弃旧数据时使用。先停止所有研究并退出 Pi，再执行：
+更新前，用旧版 EvoResearch 停止共用数据库的所有研究，并退出其他使用该库的 Pi。更换容器时，沿用原来的 Pi 状态卷和项目挂载路径。
 
-```sh
-evo_agent_dir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
-rm -f -- "$evo_agent_dir/evoresearch/state.sqlite" \
-  "$evo_agent_dir/evoresearch/state.sqlite-wal" \
-  "$evo_agent_dir/evoresearch/state.sqlite-shm"
-```
-
-这会清空该 Pi 目录下所有项目的研究数据库，保留项目文件、Git 分支和原生会话。
+启动更新后的 Pi 后，若提示升级数据库，运行 `/evoresearch migrate`，再连接或开始研究。如果提示没有迁移路径，又想从空库开始，可以退出 Pi 并备份后移走或删除旧库。[数据库迁移](../docs/cn/DATABASE.md#数据库迁移)

@@ -76,7 +76,8 @@ Supervisor 在后台独立运行。关闭面板、浏览器或前台 Pi 不会�
 ```text
 /evoresearch help                   # 显示命令帮助
 /evoresearch check                  # 验证准备结果与必需插件
-/evoresearch start                  # 新建研究或加载已停止的进度
+/evoresearch migrate                # 备份并升级研究数据库
+/evoresearch start [user_prompt]    # 新建研究或从已停止的研究派生
 /evoresearch attach [research_id]   # 选择研究，或按 ID 连接
 /evoresearch detach                 # 断开连接，后台研究继续运行
 /evoresearch view                   # 打开已连接研究的 TUI
@@ -86,7 +87,9 @@ Supervisor 在后台独立运行。关闭面板、浏览器或前台 Pi 不会�
 /evoresearch stop                   # 停止角色与托管进程，保留 Pi
 ```
 
-`pause` 阻止新的模型请求；已发出的请求、工具和后台实验可以完成。`resume` 继续原会话，包括因 API 错误等待恢复的当前 Agent，并可应用 `research.md` 的限制变更，不重置已用预算。Researcher 出错会暂停研究，排除原因后再恢复。proposal 和时间预算只限制新 Worker。继续已停止的研究时，用 `start` 选择保存的进度；中断的实验不会自动重跑。
+`pause` 阻止新的模型请求；已发出的请求、工具和后台实验可以完成。`resume` 继续原会话，包括因 API 错误等待恢复的当前 Agent，并可应用 `research.md` 的限制变更，不重置已用预算。Researcher 出错会暂停研究，排除原因后再恢复。proposal 和时间预算只限制新 Worker。继续已停止的研究时，用 `start` 并选择它作为派生来源。派生研究有独立的预算和事件历史，仍可查看来源研究的 Worker 与实验记录。
+
+可在 `start` 后附一段用户输入，作为新建或派生研究中 Researcher 的首条消息的一部分。
 
 详见 [TUI 操作与使用指南](docs/cn/USAGE.md)、[命令行为](docs/cn/COMMANDS.md)和 [Dashboard 界面](docs/cn/UI.md)。
 
@@ -118,7 +121,7 @@ Supervisor 在后台独立运行。关闭面板、浏览器或前台 Pi 不会�
 }
 ```
 
-角色与 LLM 配置在本次研究中保持固定，加载保存的进度时也不改变。修改后的配置用于新建研究。
+每次 `start` 都读取当前角色与 LLM 配置，包括从旧研究派生时。暂停和恢复沿用本次启动时保存的配置。
 
 Worker 和实验限制写在 `research.md` 的 YAML 中，与模型配置分开：
 
@@ -148,9 +151,9 @@ run-2/…             后续运行，包括失败尝试
 
 本地安装直接引用当前仓库，更新源码不需要再次 `pi install`。应用运行时代码更新时：
 
-1. 用 `/evoresearch stop` 停止研究。
+1. 用 `/evoresearch stop` 停止研究。如果需要升级数据库，先用旧版停止共用该库的所有研究，并退出其他使用该库的 Pi。
 2. 在本仓库执行 `pnpm pi-sync`，按锁文件安装依赖、检查类型并构建。
-3. 在研究项目中重新启动 Pi，再用 `/evoresearch start` 加载已停止的进度。
+3. 重启 Pi。若提示升级数据库，先执行 `/evoresearch migrate`，再连接或开始研究。升级成功后会显示备份路径。[数据库迁移](docs/cn/DATABASE.md#数据库迁移)
 
 只重启或重载前台 Pi 不会更新仍在运行的后台 Supervisor。仅修改 Dashboard 时，执行 `pnpm build:web` 并刷新浏览器。使用演示数据开发 Dashboard 时，运行 `pnpm dev:fixtures`，打开它打印的链接。
 
@@ -160,7 +163,7 @@ run-2/…             后续运行，包括失败尝试
 
 ### 删除旧 SQLite 数据
 
-开发期间，数据库升级可能需要丢弃旧 SQLite 数据。非 Docker 安装应先停止所有研究并退出 Pi，再执行删除：
+如果程序提示没有迁移路径，并且决定从空库开始，非 Docker 安装可以在停止共用该库的研究、退出 Pi 并备份后删除这些文件：
 
 ```sh
 pi_agent_dir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"

@@ -4,14 +4,15 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type Runtime } from "../../src/supervisor/main.js";
 import { finishResearchRun } from "../../src/supervisor/recovery.js";
-import { prepareResearchReload } from "../../src/supervisor/reload.js";
+import { ResearchService } from "../../src/supervisor/service.js";
+import { researchFixture } from "../support/research.js";
 import { supervisorRunKey } from "../../src/supervisor/run-record.js";
 import { supervisorFixture } from "../support/supervisor.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 it.each(["user_stop", "unclean_exit"] as const)(
-  "releases interrupted experiment capacity after %s and reload without rewriting its unknown outcome",
+  "uses a fresh experiment capacity when forking after %s without rewriting the interrupted run",
   async (reason) => {
     const f = await supervisorFixture();
     const service = f.supervisor.service;
@@ -54,13 +55,12 @@ it.each(["user_stop", "unclean_exit"] as const)(
     expect(f.store.worker(f.s.research_id, f.w.worker_id).status).toBe(
       "interrupted",
     );
-    f.store.mutate(f.s.research_id, "new_owner", (m) => {
-      prepareResearchReload(f.store, f.s.research_id, m);
-      m.research.status = "running";
-      m.research.supervisor_instance_id = "new-owner";
-    });
-    await service.reconcileExecutions();
-    expect(service.hasEvaluationCapacity()).toBe(true);
+    const fork = researchFixture(f.root, "fork");
+    fork.limits.max_parallel_evaluations = 1;
+    f.store.createResearch(fork, { parentResearchId: f.s.research_id });
+    const forkService = new ResearchService(f.store, fork.research_id);
+    await forkService.reconcileExecutions();
+    expect(forkService.hasEvaluationCapacity()).toBe(true);
     expect(f.store.evaluations(f.s.research_id)).toEqual([interrupted]);
   },
 );

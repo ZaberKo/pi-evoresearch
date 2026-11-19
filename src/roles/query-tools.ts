@@ -16,7 +16,7 @@ export function queryTools(q: Queries): ToolDefinition[] {
       name: "list_workers",
       label: "List workers",
       description:
-        "List Workers in every status in this Research, excluding baseline. Returns worker_id, parent_worker_id, description, status, created_at, finished_at and result, plus total_workers and next_cursor. result is null until completed. Use filters to inspect current work or find measured results. Fields: " +
+        "List Workers in every status, including Workers inherited from earlier research. Excludes baseline. Returns worker_id, parent_worker_id, description, status, created_at, finished_at and result, plus total_workers and next_cursor. result is null until completed. Use filters to inspect current work or find measured results. Fields: " +
         filterDescription +
         '. Operators: $eq/$ne/$lt/$lte/$gt/$gte/$in/$nin/$exists/$all/$size and $and/$or/$nor/$not; multiple fields imply AND. Examples: {"status":"failed"}; {"created_at":{"$gte":1793462400000,"$lt":1793548800000}}; {"status":"completed","result.primary.loss":{"$lt":0.2}}. Compare scalar values or use array operators; whole-object equality and substring/regex search are not supported. Read assignment/report files via get_worker. Copy next_cursor unchanged with the same filters and sort to continue the original snapshot; null means finished. Omit cursor to query current state.',
       parameters: Type.Object({
@@ -97,7 +97,7 @@ export function queryTools(q: Queries): ToolDefinition[] {
       name: "get_result_frontier",
       label: "Result frontier",
       description:
-        "Compare the prepared baseline and completed Workers using the spec's primary objective directions. Return all tied best results or the Pareto front in pages of up to 30, without choosing parents or checking task constraints written in prose. Each item has source baseline/worker; baseline has worker_id null. Copy next_cursor unchanged to continue the original snapshot; null means finished. Omit cursor to query current results.",
+        "Compare the prepared baseline and completed Workers, including inherited Workers, using the spec's primary objective directions. Return all tied best results or the Pareto front in pages of up to 30, without choosing parents or checking task constraints written in prose. Each item has source baseline/worker; baseline has worker_id null. Copy next_cursor unchanged to continue the original snapshot; null means finished. Omit cursor to query current results.",
       parameters: Type.Object({
         cursor: Type.Optional(
           Type.String({

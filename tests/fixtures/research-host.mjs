@@ -37,13 +37,13 @@ const { session } = await createAgentSessionFromServices({
 });
 const extensionErrors = [];
 await session.bindExtensions({
-  ...(process.env.EVORESEARCH_TEST_LOAD_SAVED
+  ...(process.env.EVORESEARCH_TEST_FORK_FROM
     ? {
         uiContext: {
           select: async (_title, choices) =>
             choices.find((choice) =>
               choice.startsWith(
-                "Load " + process.env.EVORESEARCH_TEST_LOAD_SAVED + " ·",
+                "Fork " + process.env.EVORESEARCH_TEST_FORK_FROM + " ·",
               ),
             ),
           notify: (message, kind) => {

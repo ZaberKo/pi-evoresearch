@@ -40,7 +40,7 @@ Agents 使用与 Population 相同的 React Flow 画板，支持缩放、平移�
 
 Researcher 节点直接显示其状态：`starting` 初始化，`running` 处理输入（包括输入准备、模型推理、工具执行和压缩），`idle` 等待输入或通知，`api_error` 因模型请求错误等待恢复，`failed` 内部故障，`stopped` 已停止。主动 refresh 在原实例中执行。全局 pause 不覆盖角色原阶段，只阻止新模型请求；通知进入 inbox 也不会唤醒暂停或 API 等待的角色。Worker 的 API 错误优先于实验排队标签，实验当前状态由 Evaluation 单独显示。Reviewer 的 `api_error` 仍是未结束审查，`completed` 才表示审查结束，通过与否由独立结论表示。
 
-Agents 的 Research time 从研究创建时计算墙钟经过时间，暂停及同一研究重新加载前的间隔仍计入 walltime 预算。运行中使用浏览器时钟；正常 stop 或正常收尾后，复用 SQLite 的 `supervisor_run.exit.recorded_at`，显示结束时间减去研究创建时间，不再继续增长。结束时间包含资源收尾，不能与实验净运行时间混淆。强杀恢复先比较最后一个业务 event 和原生会话（包括 subagent）的完整记录时间，以最后可信活动估算结束时间，保存到该实例的 supervisor_run.last_activity_at，并显示 Estimated from last activity。取证在等待旧进程收尾前完成，不将后来检测、取消或修复记录的时间算进估算。会话不可读时使用最后的业务 event；没有输出的运行间隔无法精确推算。回放尚未停止的历史时，使用选中 event 的 created_at 计算当时经过时间；停止后的历史保留该实例的结束时间。每次实验的实际耗时仍可在 Runs 查看。
+Agents 的 Research time 从当前研究创建时开始计算，暂停时间计入 walltime 预算。从已停止的研究派生时，从派生研究的创建时刻重新计时。运行中使用浏览器时钟；正常 stop 或正常收尾后，复用 SQLite 的 `supervisor_run.exit.recorded_at`，显示结束时间减去研究创建时间，不再继续增长。结束时间包含资源收尾，不能与实验净运行时间混淆。强杀恢复先比较最后一个业务 event 和原生会话（包括 subagent）的完整记录时间，以最后可信活动估算结束时间，保存到该实例的 supervisor_run.last_activity_at，并显示 Estimated from last activity。取证在等待旧进程收尾前完成，不将后来检测、取消或修复记录的时间算进估算。会话不可读时使用最后的业务 event；没有输出的运行间隔无法精确推算。回放尚未停止的历史时，使用选中 event 的 created_at 计算当时经过时间；停止后的历史保留该实例的结束时间。每次实验的实际耗时仍可在 Runs 查看。
 
 宽且足够高的桌面窗口中，Agents 的统计卡片采用紧凑排版，画板使用剩余高度，默认收起研究说明时无需滚动即可看到整个画板；较小窗口或展开研究说明时允许页面滚动。Agents 与 Population 的节点宽度一致，首次适配及“适配全部”均不超过 1 倍缩放，用户仍可手动放大。Population 图例中的普通线表示代码继承，强调线表示选中节点的祖先路径。
 
@@ -149,7 +149,7 @@ Supervisor 在后台独立运行，正式角色分别运行在独立进程。`st
 
 TUI 实时会话通过 `/api/session-live` 读取角色内存快照及后续事件。事件携带角色实例标识与递增序号；断线、实例变化或事件缺口时重新读取快照，避免把不同会话的流式输出拼接起来。Supervisor 只保留有上限的临时事件缓冲；持久历史仍是原生 JSONL，这不是会话文件的解析缓存，也不用于恢复执行。
 
-`check` 和 `start` 会检查当前项目的历史记录。已有研究时给出提醒；确认旧进程异常退出后，补记中断状态并警告。用户选择加载旧进度时创建新的 Researcher 上下文，但不会自动重跑不明结果的实验。完整退出与恢复边界见[文件与恢复](STORAGE.md)。
+`check` 和 `start` 会检查当前项目的历史记录。已有研究时给出提醒；确认旧进程异常退出后，补记中断状态并警告。从旧研究派生时创建新条目和 Researcher 会话。TUI 和 Dashboard 从首次快照取得继承的 Worker、审查与 run，之后刷新和回放只传当前研究的状态。继承部分一直可见，原始日志和会话在打开时读取。完整退出与恢复边界见[文件与恢复](STORAGE.md)。
 
 ## tmux
 

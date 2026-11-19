@@ -136,14 +136,14 @@ export interface Research {
   baseline: Baseline;
   config: ResolvedConfig;
   status: ResearchStatus;
-  /** Retained across stop so explicit reload can preserve paused dispatch. */
+  /** Retained after stop as part of this research's saved state. */
   pause_reason: "user" | "researcher_error" | null;
   created_at: number;
   state_version: number;
   worker_launches: number;
   /** Successfully initialized explicit refreshes within this Research; starts at zero. */
   researcher_refresh_count: number;
-  /** User input supplied for the latest explicit start/load, when present. */
+  /** User input supplied at start, when present. */
   startup_input?: string;
   researcher_session: SessionRef | null;
   researcher_status: ResearcherStatus;
@@ -311,7 +311,13 @@ export interface ResearchUsage {
   cache_hit_rate: number | null;
   incomplete: boolean;
 }
-export interface Snapshot {
+export interface PopulationRecords {
+  workers: Worker[];
+  reviews: Review[];
+  evaluations: Evaluation[];
+}
+
+export interface Snapshot extends PopulationRecords {
   /** Derived from existing event/run records, not a second persisted clock. */
   timing: {
     recorded_at: number;
@@ -325,12 +331,12 @@ export interface Snapshot {
   /** Live-only admission order; omitted from fixed-sequence history. */
   evaluation_queue?: string[];
   research: Research;
-  workers: Worker[];
-  reviews: Review[];
-  evaluations: Evaluation[];
   messages: InboxMessage[];
   as_of_seq: number;
   llm: { active: number | null; queued: number | null; limit: number | null };
+}
+export interface SnapshotResponse extends Snapshot {
+  inherited?: PopulationRecords;
 }
 /** MongoDB-style JSON conditions against the public Worker fields. */
 export type ListFilters = Record<string, unknown>;

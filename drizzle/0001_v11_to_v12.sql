@@ -1,0 +1,1 @@
+ALTER TABLE `researches` ADD `parent_research_id` text REFERENCES researches(id);

@@ -3,6 +3,7 @@ import { archiveRunOutputs } from "../evaluation/run-archive.js";
 import { ResearchLifecycle, type LiveAgent } from "./research-lifecycle.js";
 import { like } from "drizzle-orm";
 import { metadata } from "../store/schema.js";
+import { PopulationReader } from "../store/population.js";
 import type { GuardCleanup } from "../resources/guard-report.js";
 import { validateLfsIntegrity } from "../evaluation/tooling.js";
 import { experimentRelativePath } from "../worker-paths.js";
@@ -458,7 +459,9 @@ export class ResearchService {
       );
     let parentCommit = research.baseline.commit;
     if (parentId !== null) {
-      const parent = this.store.worker(this.researchId, parentId);
+      const parent = new PopulationReader(this.store, this.researchId).worker(
+        parentId,
+      );
       if (
         parent.status !== "completed" ||
         !parent.final_commit ||
@@ -1348,7 +1351,9 @@ ${w.result ? "Result: " + JSON.stringify(w.result) : "No comparable final result
     );
   }
   frontier(asOf?: number) {
-    const snap = this.store.snapshot(this.researchId, asOf);
+    const snap = new PopulationReader(this.store, this.researchId).snapshot(
+      asOf,
+    );
     return paretoFront(resultPoints(snap), researchTask(snap.research).primary);
   }
 }

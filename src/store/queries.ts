@@ -13,6 +13,7 @@ import type {
   WorkerDetails,
 } from "../protocol/index.js";
 import { Store } from "./index.js";
+import { PopulationReader } from "./population.js";
 import { fail, hash, id } from "../util.js";
 import { paretoFront, resultPoints } from "../domain/frontier.js";
 
@@ -34,10 +35,13 @@ function completedResult(worker: Worker) {
 }
 export class Queries {
   readonly key: string;
+  private readonly population: PopulationReader;
   constructor(
     readonly store: Store,
     readonly researchId: string,
+    population = new PopulationReader(store, researchId),
   ) {
+    this.population = population;
     store.initializeMetadata("cursor_key", id() + id());
     this.key = store.metadata<string>("cursor_key")!;
   }
@@ -181,19 +185,21 @@ export class Queries {
         ? undefined
         : this.store.snapshot(this.researchId, pos.seq);
     // Current queries read complete rows. Only a cursor pinned to an older version replays events.
+    const owners = this.population.ancestorIds();
+    const storedWorkers = `SELECT data,id,status FROM main.workers WHERE research_id IN (SELECT value FROM json_each(?))`;
     const cte = historical
-      ? `WITH workers AS (SELECT value AS data,json_extract(value,'$.worker_id') AS id,json_extract(value,'$.parent_worker_id') AS parent_worker_id,json_extract(value,'$.status') AS status FROM json_each(?))`
-      : `WITH workers AS (SELECT data,id,parent_worker_id,status FROM main.workers WHERE research_id=?)`;
-    const sourceArg = historical
-      ? JSON.stringify(historical.workers)
-      : this.researchId;
+      ? `WITH workers AS (${storedWorkers} UNION ALL SELECT value,json_extract(value,'$.worker_id'),json_extract(value,'$.status') FROM json_each(?))`
+      : `WITH workers AS (${storedWorkers})`;
+    const sourceArgs = historical
+      ? [JSON.stringify(owners), JSON.stringify(historical.workers)]
+      : [JSON.stringify([this.researchId, ...owners])];
     // Results become public only on completion, matching the returned summary.
     const from =
       " FROM workers WHERE evoresearch_worker_matches(CASE WHEN status='completed' THEN data ELSE json_set(data,'$.result',NULL) END)=1";
     const total = (
       this.store.db
         .prepare(cte + " SELECT COUNT(*) AS n" + from)
-        .get(sourceArg) as { n: number }
+        .get(...sourceArgs) as { n: number }
     ).n;
     const value =
       sort.field === "primary"
@@ -214,7 +220,7 @@ export class Queries {
       ",id ASC LIMIT ? OFFSET ?";
     const rows = this.store.db
       .prepare(sql)
-      .all(sourceArg, ...sortArgs, limit, pos.offset);
+      .all(...sourceArgs, ...sortArgs, limit, pos.offset);
     const workers = rows.map(
       (row) => JSON.parse((row as { data: string }).data) as Worker,
     );
@@ -257,14 +263,19 @@ export class Queries {
     const detail = this.store.read((): WorkerDetails => {
       if (typeof workerId !== "string" || !workerId || workerId.length > 200)
         fail("Invalid worker ID");
-      const worker = this.store.worker(this.researchId, workerId);
+      const worker = this.population.worker(workerId);
       const parents = new Map(
         (
           this.store.db
             .prepare(
-              "SELECT id,parent_worker_id FROM workers WHERE research_id=?",
+              "SELECT id,parent_worker_id FROM workers WHERE research_id IN (SELECT value FROM json_each(?))",
             )
-            .all(this.researchId) as {
+            .all(
+              JSON.stringify([
+                this.researchId,
+                ...this.population.ancestorIds(),
+              ]),
+            ) as {
             id: string;
             parent_worker_id: string | null;
           }[]
@@ -283,7 +294,7 @@ export class Queries {
         parent = parents.get(parent)!;
       }
       const runs = this.store
-        .evaluations(this.researchId, workerId)
+        .evaluations(worker.research_id, workerId)
         .sort((a, b) => a.run_number - b.run_number);
       const run = runs.at(-1);
       return {
@@ -335,7 +346,7 @@ export class Queries {
   frontier(cursor?: string) {
     const query = hash(this.researchId + ":frontier");
     const pos = this.position(cursor, query);
-    const snap = this.store.snapshot(this.researchId, pos.seq);
+    const snap = this.population.snapshot(pos.seq);
     const workers = paretoFront(
       resultPoints(snap),
       researchTask(snap.research).primary,

@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Snapshot } from "@evo/protocol";
+import type { Snapshot, SnapshotResponse } from "@evo/protocol";
+import type { PopulationSnapshots } from "@evo/domain/population";
 import { api } from "@/lib/api";
-import { hasSnapshot } from "@/lib/model";
 
 /** Load one history request at a time, coalescing scrubs to the newest cursor.
  * The connection owns the displayed snapshot; this hook only returns verified
  * historical frames and never reads or updates its live counterpart.
  */
-export function useHistorySnapshot(researchId: string | null) {
+export function useHistorySnapshot(
+  researchId: string | null,
+  snapshots: PopulationSnapshots,
+) {
   const [cursor, setCursor] = useState<number | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loading, setLoading] = useState(false);
@@ -21,7 +24,7 @@ export function useHistorySnapshot(researchId: string | null) {
 
   useEffect(() => {
     const current = state.current;
-    if (cursor === null || current.request) return;
+    if (researchId === null || cursor === null || current.request) return;
     const controller = new AbortController();
     current.request = controller;
     void (async () => {
@@ -30,23 +33,18 @@ export function useHistorySnapshot(researchId: string | null) {
           const target = current.wanted;
           let next: Snapshot;
           try {
-            next = await api<Snapshot>("/api/snapshot?as_of=" + target, {
-              signal: controller.signal,
-            });
+            next = await snapshots.read(
+              researchId,
+              (path) =>
+                api<SnapshotResponse>(path, { signal: controller.signal }),
+              target,
+            );
           } catch (failure) {
             if (controller.signal.aborted) return;
             // A failed, superseded frame must not strand the newer cursor.
             if (current.wanted !== target) continue;
             throw failure;
           }
-          if (!hasSnapshot(next)) throw new Error("Invalid history snapshot");
-          if (
-            next.as_of_seq !== target ||
-            next.research.research_id !== researchId
-          )
-            throw new Error(
-              "History snapshot does not match the requested research and event.",
-            );
           if (controller.signal.aborted) return;
           // Forward playback may display an intermediate verified frame while
           // coalescing to a newer cursor. A backward seek must never publish
@@ -68,7 +66,7 @@ export function useHistorySnapshot(researchId: string | null) {
         if (current.request === controller) current.request = null;
       }
     })();
-  }, [cursor, researchId, attempt]);
+  }, [cursor, researchId, snapshots, attempt]);
 
   useEffect(() => {
     const current = state.current;

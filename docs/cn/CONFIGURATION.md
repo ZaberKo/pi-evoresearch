@@ -45,7 +45,7 @@
 - `/evoresearch start` 保存当时宿主 Pi 的模型和 thinking。
 - 没有可用默认模型、且有角色未显式指定模型时，启动报错；不可用的显式模型也会报错。
 
-冻结值存入 `config.pi_model_defaults`。每次 `start` 都重新保存框架配置、来源文件 hash 和 Pi 默认模型，包括加载旧进度。运行期间的 `/model`、thinking 切换、pause/resume 和 refresh 沿用本次启动的快照。Dashboard 登录凭据只用于前台 Pi，读取规则见下文。
+冻结值存入 `config.pi_model_defaults`。每次 `start` 都重新保存框架配置、来源文件 hash 和 Pi 默认模型，包括从旧研究派生。运行期间的 `/model`、thinking 切换、pause/resume 和 refresh 沿用本次启动的快照。Dashboard 登录凭据只用于前台 Pi，读取规则见下文。
 
 研究启动时捕获的模型默认值与角色覆盖只在创建会话时合并，不随宿主后续选择重复同步，也不轮询配置切换模型。角色插件通过 Pi 原生接口改变本会话模型时，仍由原生会话保存模型记录，定制摘要也使用会话当前的模型和 thinking。
 
@@ -118,7 +118,7 @@ LLMScheduler 覆盖三个角色、摘要请求和 pi-subagents 经受管理 Pi p
 
 每次 `start` 时，数据库保存合并后的有效配置，以及各来源文件的路径、作用域和 hash。两种 Settings 的角色、LLM 设置和配置来源来自启动快照。TUI 的 Dashboard 一栏显示本次 attach 读取并合并后的配置；网页同时显示当前 server 的实际地址。
 
-所有角色使用本次启动的研究配置，包括之后启动的 Worker、Reviewer。要应用修改后的角色或 LLM 配置，先停止当前研究，再用 `start` 加载旧进度或新建研究。加载旧进度时，历史回放依然能看到上一次运行的配置。
+所有角色使用本次启动的研究配置，包括之后启动的 Worker、Reviewer。要应用修改后的角色或 LLM 配置，先停止当前研究，再用 `start` 从旧研究派生或新建独立研究。旧研究仍可用原配置查看和回放。
 
 框架配置与任务 YAML 中的预算限制分开。`resume` 读取 `research.md`，限制有变化时更新任务限制，但不重新读取框架配置；`pause` 也不会重新加载配置。
 

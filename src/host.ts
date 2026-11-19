@@ -8,7 +8,7 @@ import {
   checkTask,
   attachResearch,
   startResearch,
-  loadResearch,
+  forkResearch,
   stopResearch,
   command,
   snapshot,
@@ -30,6 +30,7 @@ import runtimeBridge, {
 } from "./delegation/runtime-bridge.js";
 import { ResearchPanel } from "./ui/panel.js";
 import { panelPreferences } from "./ui/preferences.js";
+import { migrateDatabase } from "./store/migrate.js";
 import {
   closeHistoryViewer,
   closeHistoryViewers,
@@ -65,6 +66,7 @@ function requireNoArguments(action: string, rest: string[]) {
 const COMMANDS = [
   "help",
   "check",
+  "migrate",
   "start",
   "attach",
   "detach",
@@ -75,6 +77,7 @@ const COMMANDS = [
   "resume",
 ];
 const COMMAND_DESCRIPTIONS: Record<string, string> = {
+  migrate: "Back up and upgrade the saved research database",
   attach: "Connect to an existing research; choose one or provide its ID",
   detach: "Disconnect this Pi from the selected research; leave it running",
   pause: "Pause new model requests for all Agents; current work can finish",
@@ -83,6 +86,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
 };
 const HELP = [
   "/evoresearch check · validate research.md and required Pi plugins",
+  "/evoresearch migrate · back up and upgrade the saved research database",
   "/evoresearch start [user_prompt] · start from research.md with optional user input",
   "/evoresearch attach [research_id] · connect to a running or saved research",
   "/evoresearch detach · disconnect this Pi; leave background research running",
@@ -274,6 +278,23 @@ export default function evoresearch(pi: ExtensionAPI) {
           ctx.ui.notify(HELP, "info");
           return;
         }
+        if (action === "migrate") {
+          requireNoArguments(action, rest);
+          const result = await migrateDatabase(statePath());
+          if (result.status === "migrated")
+            ctx.ui.notify(
+              `Database upgraded from format ${result.from} to ${result.to}.\nBackup: ${result.backupPath}`,
+              "info",
+            );
+          else
+            ctx.ui.notify(
+              result.status === "current"
+                ? `Database is already at format ${result.version}.`
+                : "No saved research database to migrate.",
+              "info",
+            );
+          return;
+        }
         if (action === "check" || action === "start") {
           requireNoArguments(action, rest);
           const projectTrusted = ctx.isProjectTrusted();
@@ -331,7 +352,7 @@ export default function evoresearch(pi: ExtensionAPI) {
                 "Start a new independent research",
                 ...previous.map(
                   (research) =>
-                    "Load " +
+                    "Fork " +
                     research.research_id +
                     " · " +
                     new Date(research.created_at).toLocaleString() +
@@ -340,21 +361,23 @@ export default function evoresearch(pi: ExtensionAPI) {
                 ),
               ];
               const choice = await ctx.ui.select(
-                "Stopped research exists for this task. Start fresh or load its saved progress?",
+                "Start fresh or fork a stopped research?",
                 choices,
               );
               if (!choice) return;
               const index = choices.indexOf(choice);
               if (index > 0) {
                 await attach(
-                  await loadResearch(previous[index - 1]!.research_id, {
+                  await forkResearch(previous[index - 1]!.research_id, {
                     defaults,
                     startupInput,
                     projectTrusted: checked.projectTrusted,
                   }),
                 );
                 ctx.ui.notify(
-                  "Research loaded with a new Researcher context: " +
+                  "Research forked from " +
+                    previous[index - 1]!.research_id +
+                    ": " +
                     connection!.research.research_id,
                   "info",
                 );
@@ -476,7 +499,7 @@ export default function evoresearch(pi: ExtensionAPI) {
         if (action === "pause" || action === "resume") {
           if (connection.readOnly)
             throw new Error(
-              "This saved research is read only. Use /evoresearch start to load stopped research.",
+              "This saved research is read only. Use /evoresearch start to fork it.",
             );
           requireNoArguments(action, rest);
           if (action === "resume") {

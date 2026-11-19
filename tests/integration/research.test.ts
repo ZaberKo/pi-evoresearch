@@ -462,20 +462,28 @@ Write metrics.json into the output directory using primary and auxiliary objects
             throw new Error("Guard did not terminate interrupted experiment");
           await sleep(25);
         }
-        Object.assign(env, { EVORESEARCH_TEST_LOAD_SAVED: researchId });
-        await launchHost("start");
-        const recoveredDeadline = Date.now() + 10000;
-        while (store.workers(researchId)[0]?.status !== "interrupted") {
-          if (Date.now() > recoveredDeadline)
-            throw new Error("Interrupted worker not reconciled");
-          await sleep(50);
-        }
-        expect(store.getResearch(researchId).supervisor_instance_id).not.toBe(
-          supervisor.supervisor_instance_id,
-        );
+        Object.assign(env, { EVORESEARCH_TEST_FORK_FROM: researchId });
+        const fork = await launchHost("start");
+        expect(fork.research_id).not.toBe(researchId);
+        expect(store.getResearch(researchId)).toMatchObject({
+          status: "stopped",
+          supervisor_instance_id: supervisor.supervisor_instance_id,
+        });
+        expect(
+          store.getResearch(fork.research_id).supervisor_instance_id,
+        ).not.toBe(supervisor.supervisor_instance_id);
+        expect(
+          store.db
+            .prepare("SELECT parent_research_id FROM researches WHERE id=?")
+            .pluck()
+            .get(fork.research_id),
+        ).toBe(researchId);
         expect(store.evaluations(researchId)).toHaveLength(1);
         expect(store.workers(researchId)).toHaveLength(1);
-        expect(store.workers(researchId)[0]!.result).toBeNull();
+        expect(store.workers(researchId)[0]).toMatchObject({
+          status: "interrupted",
+          result: null,
+        });
         expect(store.workers(researchId)[0]!.session?.file_path).toBeTruthy();
         expect(
           store.db
@@ -911,10 +919,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
       // fixture announces its ID. Still clean this fixture's recorded process.
       const dbPath = join(agentDir, "evoresearch/state.sqlite");
       if (!store && existsSync(dbPath)) store = new Store(dbPath);
-      if (store && !researchId)
-        researchId = store.researches()[0]?.research_id ?? "";
-      if (store && researchId) {
-        const s = store.getResearch(researchId);
+      for (const s of store?.researches() ?? []) {
         if (
           s.supervisor_pid &&
           (await processIdentity(s.supervisor_pid)) ===
@@ -941,8 +946,8 @@ Write metrics.json into the output directory using primary and auxiliary objects
           } catch {}
           await sleep(500);
         }
-        store.close();
       }
+      store?.close();
       if (owner && owner.exitCode === null && owner.signalCode === null) {
         owner.kill("SIGTERM");
         await Promise.race([

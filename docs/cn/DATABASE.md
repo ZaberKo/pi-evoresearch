@@ -13,11 +13,21 @@ Research、Worker 等内部 ID 由程序随机生成，长度为 12，字符集�
 - `better-sqlite3` 提供 SQLite 连接，Drizzle 声明 schema 并执行常规类型化读写。
 - 查询中的 JSON 函数、历史分页、PRAGMA、初始化 DDL 等仍有参数化 SQL。不是完全禁止 SQL，也不是所有业务都裸拼 SQL。
 - 启用 foreign_keys、WAL、synchronous=FULL、busy_timeout=5000ms。
-- 状态写入使用同步 `BEGIN IMMEDIATE` 事务；事务回调禁止 async，Git/文件/模型操作不放进 SQLite 事务长期等待。
+- 研究状态写入使用同步 `BEGIN IMMEDIATE` 事务，Git、文件和模型操作在这些事务之外执行。
 - 初始化与结构检查集中在 `store/bootstrap.ts`。首次设置 WAL 时如遇其他进程正在切换模式，会有限重试。空库在写事务里再次确认后建表，中途失败完整回滚；已有库在读事务里校验，不占用写锁，也不会自动补表或重建索引。
-- 检查字段名称、类型、非空约束、主键及索引列顺序，并校验 SQLite `user_version` 数据格式号；格式不符明确报错，当前版本不迁移旧数据库。格式号同时覆盖 JSON 字段与事件语义的变化。
+- 普通读取校验 SQLite 文件头里的 `user_version`，并检查字段、非空约束、主键和索引。这个数据格式号同时覆盖表结构、JSON 字段和事件语义。每个数据库文件只有一个 `user_version`，各项研究的事件序号各自计算。
 
 Git 提交和数据库事务不是一个跨系统原子事务。完成过程必须先核查文件与提交，再登记状态；失败时可能留下已写文件或 Git 提交，重试会重新验证证据。
+
+## 数据库迁移
+
+`/evoresearch migrate` 升级当前 Pi 配置目录下的整个数据库，与当前 Git 项目无关。先用原版本停止共用该库的所有研究，包括处于暂停状态的研究，并退出其他使用该库的 Pi。异常退出留下未收尾记录时，先用原版本执行 `check` 或 `attach` 完成收尾。随后在更新后的 Pi 执行迁移。
+
+迁移支持从数据格式 11 开始。命令先检查从旧格式到当前格式的每一步，并读取全部 SQL，再取得 SQLite 写锁，核对研究和前台连接状态。通过后使用 SQLite 备份接口，在旧库旁创建 `state.sqlite.backup-*/state.sqlite`。随后按顺序执行脚本，校验表结构和外键引用，再更新 `user_version`。表结构与格式号在同一事务提交，失败会一起回滚。成功时会打印备份路径，备份保留升级前的格式。
+
+11 → 12 给 `researches` 增加可空的父研究 ID，并将 `user_version` 从 11 更新为 12。已有研究的父 ID 为 NULL，已有成绩、事件、会话引用和 Git 路径保留。
+
+低于 11 的库或缺少中间步骤的升级会在执行前报错。要从空库开始，按提示备份并手动移走或删除旧库。库已是当前格式时，命令只校验结构。库比程序支持的格式更新时，改用能读取该库的 EvoResearch 版本。普通 `check`、`start`、`attach` 遇到可迁移的旧库时会提示运行迁移命令。
 
 ## 表的分工
 
@@ -50,7 +60,11 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 ## researches：完整当前 Research
 
-下表是 `data` 内的字段，SQL 表本身只有 `id` 和 `data`。
+SQL 表包含 `id`、`data` 和可空的 `parent_research_id`。独立研究的父 ID 为 NULL。派生研究仅保存直接父 ID，外键指向 `researches.id`。父研究完成收尾后才可作为来源，派生不会写入父研究，所以无须保存父事件编号或复制完整祖先链。
+
+Population 的只读查询沿父链读取 Worker、审查和实验。各条记录保留原来的归属和文件引用。调度、写入和历史事件仍按当前 `research_id` 处理。
+
+下表是 `data` 内的字段。
 
 | 字段                                          | 含义                                                                                                                                                                                                            |
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -64,7 +78,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `state_version`                               | 本 Research 最近一次已提交业务状态变更的序号                                                                                                                                                                    |
 | `worker_launches`                             | 已生效或仍等待返回确认的 proposal 数；启动后失败仍占次数，未保存成功返回而撤销的派发退回次数                                                                                                                                                                |
 | `researcher_refresh_count`                    | 当前 Research 成功完成的主动 refresh 次数，从 0 开始；只用于统计，不参与身份校验                                                                                                                                |
-| `startup_input` | 本次显式 start/load 传入的用户原文；可选，在 Supervisor 启动事务中保存或清除，用于首轮消息，不在 resume 时重发 |
+| `startup_input` | 本次 start 传入的用户原文；可选，在 Supervisor 启动事务中保存，用于首轮消息，不在 resume 时重发 |
 | `researcher_session`                          | 当前 Researcher 的 SessionRef，尚未保存时为 null                                                                                                                                                                |
 | `researcher_status`                           | Researcher 状态：starting/running/idle/api_error/failed/stopped。running 覆盖输入准备、推理、工具执行和压缩；idle 表示本轮结束，api_error 表示原角色等待 API 恢复。全局 pause 不覆盖 Agent 原阶段，只阻止新模型请求 |
 | `limits`                                      | 当前生效的任务数量、时间和实验限制                                                                                                                                                                              |
@@ -76,7 +90,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 研究暂停与恢复集中在 `supervisor/research-lifecycle.ts`。API 错误记录 api_error 和原始错误，但不结束角色或设置 runtime done；内部故障才记录 failed 并收尾。Researcher 的两类错误都暂停新模型请求，Worker／Reviewer 单独错误不全局暂停。重复 pause 直接跳过，不覆盖原因或新增事件；resume 只恢复当前 Supervisor 管理且未结束的 API 等待角色，不按历史 Reviewer ID 复活旧审查。确认内部故障 Researcher 已收尾后，resume 在同一事务将其设为 starting、恢复其他当前 API 等待角色并将研究设为 running，随后重新打开原会话；无需等待初始化登记才解除暂停。主动 refresh 仍保留原角色实例，摘要和会话位置保存成功后才登记 `researcher_refreshed` 并增加计数；重复登记由 receipt 去重。
 
-整轮收尾由 `supervisor/recovery.ts` 统一写入：未完成实体、各自的事件、待处理命令、已退出拥有者的请求、runtime、该研究全部能力 token、研究状态与 Supervisor exit 在同一个写事务提交。恢复不重放命令或自动启动旧角色；已完成记录保持原样。ProcessGuard 负责进程终止，数据库收尾只登记已确认的中断事实。实验结束回调在异步核对后，还会在写事务内核对研究未停止、Supervisor 实例未改变；迟到的旧回调不能改写已经封存或重新加载的记录。
+整轮收尾由 `supervisor/recovery.ts` 统一写入：未完成实体、各自的事件、待处理命令、已退出拥有者的请求、runtime、该研究全部能力 token、研究状态与 Supervisor exit 在同一个写事务提交。恢复不重放命令或自动启动旧角色；已完成记录保持原样。ProcessGuard 负责进程终止，数据库收尾只登记已确认的中断事实。实验结束回调在异步核对后，还会在写事务内核对研究未停止、Supervisor 实例未改变，避免迟到的回调改写已封存的记录。
 
 `Snapshot.timing` 是只读派生视图：recorded_at 来自所选 seq 的 event.created_at；stopped_at 在研究停止后取对应实例的结束时间。正常结束取 exit.recorded_at；尚未取得 Supervisor 实例的启动失败取 supervisor_closed 事件时间；异常恢复取 supervisor_run.last_activity_at，并以 stop_time_estimated 标明估算。last_activity_at 取收尾前最后业务 event 与原生会话完整记录的最大时间，在等待旧进程前单独固定保存，重试收尾也不重新取证；exit.recorded_at 仍是检测后完成收尾的时间，两者含义不同。读取历史按当时的实例 ID 查询退出记录，不会混入重启后的实例。
 
@@ -226,7 +240,7 @@ Research 的 source 为 researcher/supervisor；Worker 为 worker/reviewer/super
 
 这是读出的事件形状示例。SQLite 的 research_id、seq、type、created_at 各保存在对应列；JSON 列 effects 只保存上述 effects 对象，不再重复保存事件外壳。`Store.events()` 读取列和 effects，直接返回完整事件；历史回放读取 seq 和 effects。删除对象字段使用 `{"operation":"remove","path":[...]}`；path 是字符串数组，字段名中的点号或引号不会被当作分隔符。
 
-`state_version=12` 表示这项 Research 的第 12 个业务状态版本，可能由 Worker、运行、消息确认或任务预算变化引起，不是 Researcher 的第 12 轮对话。框架配置及来源文件 hash 每次 `start` 时保存为快照，加载旧研究时也会记录配置变化；Dashboard 登录凭据只存在于前台 Pi。当前 Pi 在 attach 时读取 `dashboard` 配置，供 TUI 和网页服务使用，不覆盖快照，也不产生研究历史事件。`researcher_refresh_count` 只统计成功的主动 refresh，不包含加载旧研究、失败重试或退出修复。内部模型排队、进程清理回执等纯运行协调写入不产生研究事件；相关角色状态或错误的变化仍记录在实体历史中。
+`state_version=12` 表示这项 Research 的第 12 个业务状态版本，可能由 Worker、运行、消息确认或任务预算变化引起，不是 Researcher 的第 12 轮对话。框架配置及来源文件 hash 每次 `start` 时保存为快照，派生研究将当前配置保存在新条目；Dashboard 登录凭据只存在于前台 Pi。当前 Pi 在 attach 时读取 `dashboard` 配置，供 TUI 和网页服务使用，不覆盖快照，也不产生研究历史事件。`researcher_refresh_count` 只统计当前研究中成功的主动 refresh。内部模型排队、进程清理回执等纯运行协调写入不产生研究事件；相关角色状态或错误的变化仍记录在实体历史中。
 
 当前表的顶层 JSON 更新和 events 的递归增量是两种粒度。SQLite 仍保存文本 JSON，这不保证磁盘只写变化字段的字节。单个事件目前每种实体最多记录一个身份；批量业务可用多个事件表达。
 
@@ -265,7 +279,7 @@ receipts 使用 `(research_id,request_id)` 去重，核对操作类型/请求指
 
 inbox 保留未确认消息。系统通知先固定当前批次，Worker 更新合并在前、其他通知逐条在后；整批进入上下文后才触发一次模型请求，完整消息持久写入原生会话后确认；人工输入则先保存 `evoresearch.input_delivery` 派发元数据并确认，再交给 Pi 的原生命令/输入处理。后者表示已经开始派发，不保证模型或命令执行完成；崩溃后的不确定输入不会自动重放。具体顺序见[上下文与通知](CONTEXT.md#其他消息与-subagent)。
 
-metadata 中的 `researcher_context:<research_id>` 保存显式加载已停止研究所需的上下文请求、来源和退出说明；API 恢复不创建上下文转换记录、请求副本或恢复名单，内部故障恢复也不生成摘要来源。主动 refresh 不创建进程交接元数据，也不以刷新计数作为索引。角色是否仍受管理使用现有 runtime 的 nonce、done、退出和清理记录，不新增 active 字段。
+metadata 中的 `researcher_context:<research_id>` 保存从已停止研究派生时的上下文请求、来源会话和启动说明；API 恢复不创建上下文转换记录、请求副本或恢复名单，内部故障恢复也不生成摘要来源。主动 refresh 不创建进程交接元数据，也不以刷新计数作为索引。角色是否仍受管理使用现有 runtime 的 nonce、done、退出和清理记录，不新增 active 字段。
 
 `supervisor_run:<research_id>:<supervisor_instance_id>` 保存 started_at、Supervisor 自身命令 Guard 的登记和清理结果，以及完整收尾后才追加的 exit。guard 包含 PID、启动身份（查询不可用时为 null）和 cleanup 状态；receipt 路径由研究目录及该实例 ID 推导；它用于等待旧 Git/LFS 命令退出，不能由研究 stopped 状态替代。进程已退出但清理不确定时仍可保存 exit、打开只读记录；新的 Supervisor 不能接管该 Research 或同一 Git 项目，直至清理得到确认。实例 ID 已在 key 中，不再重复存储；是否完成收尾直接看 exit 是否存在，不额外保存 running/closed 字段。退出原因与记录时间保存在 exit 中：`normal_exit` 表示 Supervisor 正常收尾退出，`user_stop` 表示用户停止研究，`supervisor_error` 表示 Supervisor 自身致命故障后收尾退出，`unclean_exit` 表示后来发现未完整收尾。退出前台 Pi 不产生研究退出记录。metadata 中的 `project_owner:<Git 公共目录>` 保存项目持有者，启动时在 SQLite 事务内校验并更新。runtime 登记依靠 nonce/token 校验当前实例，并保存实际角色子进程的 PID 与启动身份，供关闭和恢复时检查。runtime 保留 launched_at，并在 Supervisor 实际观察到 Agent 子进程 exit 时记录 exited_at（毫秒时间戳）；启动失败或 Supervisor 已先退出而无法观察时为 null。done 是角色协议完成标记，不能代替进程退出。Supervisor 的 exit.recorded_at 是完整收尾的记录时间，异常恢复时不冒充实际退出时刻；异常恢复前先保存估算的 last_activity_at，完整收尾后再写 exit。这些记录不是额外的全文会话镜像。
 
@@ -279,6 +293,6 @@ metadata 中的 `researcher_context:<research_id>` 保存显式加载已停止�
 
 实现：[schema.ts](../../src/store/schema.ts)、[bootstrap.ts](../../src/store/bootstrap.ts)、[Store](../../src/store/index.ts)、[changes.ts](../../src/store/changes.ts)、[历史重建](../../src/store/history.ts)、[协议类型](../../src/protocol/index.ts)。
 
-Worker 的可选 `cancellation` 记录 Researcher 提供的 `reason` 和 `requested_at`；cancelling 仍占并发容量。abandoned 有已提交 report 和 final_commit，但 result 为 null，不计入已完成结果集合。不新增表或旧数据迁移。
+Worker 的可选 `cancellation` 记录 Researcher 提供的 `reason` 和 `requested_at`；cancelling 仍占并发容量。abandoned 有已提交 report 和 final_commit，但 result 为 null，不计入已完成结果集合。
 
-Reviewer 重试及恢复统一从 receipts 读取已接受的业务返回值；runtime 不再另存 result 副本。数据库结构与 JSON 协议版本一起校验，不迁移旧数据。
+Reviewer 重试及恢复统一从 receipts 读取已接受的业务返回值；runtime 不再另存 result 副本。

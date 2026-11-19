@@ -288,7 +288,7 @@ try {
     assert(screen.includes("Existing research:"));
     assert(screen.includes("Task checks passed"));
   }
-  await commandOutput("start", /Stopped research exists for this task\./);
+  await commandOutput("start", /Start fresh or fork a stopped research\?/);
   send("\x1b"); // Keep the stopped research selected; cancel the native picker.
   await settleEscape();
   commandResult.start_picker = true;

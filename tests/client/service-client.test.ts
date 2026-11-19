@@ -109,7 +109,6 @@ async function serviceFixture(maxProposals: number | null = null) {
 
 import {
   attachResearch,
-  loadResearch,
   reserveResearchDirectory,
   resumeResearch,
   startResearch,
@@ -213,7 +212,7 @@ describe("client control boundaries", () => {
       f.db.researches().find((s) => s.research_id !== f.s.research_id),
     ).toMatchObject({ status: "stopped", researcher_status: "stopped" });
   });
-  it("rejects loading a saved research held by another Pi before restarting it", async () => {
+  it("rejects attaching to a saved research held by another Pi", async () => {
     const f = await serviceFixture();
     profile(f);
     f.db.mutate(f.s.research_id, "saved", (m) => {
@@ -224,7 +223,7 @@ describe("client control boundaries", () => {
       start: null,
       nonce: "other-pi",
     });
-    await expect(loadResearch(f.s.research_id)).rejects.toThrow("another Pi");
+    await expect(attachResearch(f.s.research_id)).rejects.toThrow("another Pi");
     expect(f.db.getResearch(f.s.research_id).status).toBe("stopped");
     expect(f.db.getResearch(f.s.research_id).supervisor_instance_id).toBeNull();
   });

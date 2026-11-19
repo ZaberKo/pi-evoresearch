@@ -18,6 +18,7 @@ pi-evoresearch 通过 Pi 启动种群式研究：Supervisor 在独立后台进�
 | `/evoresearch` 与 Researcher `/compact` 怎么用             | [人工命令参考](COMMANDS.md)         |
 | research.md、spec、metrics、result 各自写什么              | [任务与测量约定](TASKS.md)          |
 | SQLite 有哪些表，Research/Worker 存什么，如何记录历史      | [数据库设计](DATABASE.md)           |
+| 更新后如何升级数据库                                      | [数据库迁移](DATABASE.md#数据库迁移) |
 | Git、实验文件、会话放在哪里，退出后如何恢复                | [文件存储与恢复](STORAGE.md)        |
 | 模型、并发、研究预算与上下文预算如何配置                   | [配置与调度](CONFIGURATION.md)      |
 | pi-subagents 和用户插件如何接入                            | [Subagent 与插件集成](SUBAGENTS.md) |

@@ -76,7 +76,7 @@ Git worktree 共享对象库，但检出的文件仍各自占磁盘。ignored �
 
 工作目录编码来自绝对路径：去掉开头的路径分隔符，再将路径分隔符和冒号替换为 `-`。Researcher 使用 `<项目>/.evoresearch/<research_id>/`；Worker 与审查它的 Reviewer 都使用该 Worker 的 worktree，因此位于同一个 sessions 子目录，但各有独立 JSONL。这里不按角色名称再分目录，也不把对话 JSONL 存入项目研究目录。界面的 Session file 显示实际文件路径。
 
-Researcher refresh 保留原进程和 Agent，继续写同一个会话文件，以原生 compaction 重置上下文。API 错误恢复继续原进程和原会话；内部故障 Researcher 收尾后重新打开原会话，不能安全继续时明确报错。显式加载已停止研究仍创建新会话。复用 Reviewer 也继续写同一个文件，各轮审查保存各自的历史边界。角色与文件的对应关系以数据库引用为准，不能只靠目录名判断。路径构造见 [session.ts](../../src/pi/session.ts)。
+Researcher refresh 保留原进程和 Agent，继续写同一个会话文件，以原生 compaction 重置上下文。API 错误恢复继续原进程和原会话；内部故障 Researcher 收尾后重新打开原会话，不能安全继续时明确报错。从已停止研究派生时创建新会话。复用 Reviewer 也继续写同一个文件，各轮审查保存各自的历史边界。角色与文件的对应关系以数据库引用为准，不能只靠目录名判断。路径构造见 [session.ts](../../src/pi/session.ts)。
 
 同一 Worker 的 Reviewer 共享背景仅缓存在 Supervisor 内存，通过 IPC 交给角色进程；Worker 结束或 Supervisor 关闭时释放。不会新增缓存文件、数据库字段或 JSONL 缓存元数据，也不从 user 消息提取缓存。完整首次输入由 Pi 正常记录为一条 user 消息。Reviewer 是独立新会话，不复制 Researcher 原生历史或初始化 compaction。详见 [上下文设计](CONTEXT.md#构造本次审查上下文)。
 
@@ -116,11 +116,11 @@ Pi compact 会追加摘要，旧历史仍在文件中。界面因此能分别展
 
 SQLite 当前记录与对应事件在同一事务提交。Git 提交、文件写入和 SQLite 之间没有一个共同事务。框架保存失败可能留下已创建文件或提交，不自动回滚或修复；该 Agent 报错退出。SQLite 写入失败则停止 Supervisor，由统一收尾关闭未完成记录。Worker 完成通知的批量交付和去重见[上下文设计](CONTEXT.md)。
 
-## 退出、状态核对和显式加载
+## 退出、状态核对和派生
 
 同一 Git 项目同时只允许一个运行中的 Research，包括暂停状态；所有关联 worktree 通过规范化的 Git 公共目录识别为同一个项目。SQLite 的 `project_owner:<Git 公共目录>` 记录项目持有者，Supervisor 启动事务同时校验和登记所有权，避免并发启动绕过前置检查。停止后保留指针供下次核对，确认原进程停止后才允许接管。一个 Research 同时由一个独立后台 Supervisor 管理，其 PID 和启动身份用于识别实例。前台 Pi 只是客户端：关面板、浏览器、Pi `/reload` 或退出前台 Pi 都不会停止后台研究。
 
-`/evoresearch check` 根据 Pi 当前工作目录确定 Git 仓库，再读取其根目录的 `research.md`，核对该 Git 项目的研究记录，不因此启动 Agent；TUI 提醒已有研究，对未正常收尾的记录显示 warning。`start` 复用这项项目检查；`attach` 同样核对 Supervisor 的进程身份，确认异常退出后补齐中断记录，即使旧数据库状态仍为 running；它不执行 baseline 等完整启动检查。进程 ID 和启动身份仍然对应活进程时保持原状；身份无法确认时也不会假定进程已死。对于确认已停止但缺少完整收尾标记的实例，补齐中断记录后再打开只读查看或执行显式加载。
+`/evoresearch check` 根据 Pi 当前工作目录确定 Git 仓库，再读取其根目录的 `research.md`，核对该 Git 项目的研究记录，不因此启动 Agent；TUI 提醒已有研究，对未正常收尾的记录显示 warning。`start` 复用这项项目检查；`attach` 同样核对 Supervisor 的进程身份，确认异常退出后补齐中断记录，即使旧数据库状态仍为 running；它不执行 baseline 等完整启动检查。进程 ID 和启动身份仍然对应活进程时保持原状；身份无法确认时也不会假定进程已死。对于确认已停止但缺少完整收尾标记的实例，补齐中断记录后再打开只读查看或从旧研究派生。
 
 状态核对和重新启动都需确认上一实例的角色进程及其 ProcessGuard 已经退出，避免角色先退出、独立的守护进程仍在终止实验时就封存日志或启动新的执行者。即使已有 exit 收尾记录，也会检查已登记的角色和守护进程 PID 与启动身份；尚存活或身份无法确认时，等待超时会明确报错，不直接接管。Linux 和 macOS 的僵尸进程视为已经退出；PID 被其他新进程复用不会当作旧实例仍存活。
 
@@ -139,20 +139,21 @@ Windows 先探测 PID 是否存在，明确已退出时不再启动 PowerShell �
 
 这里的补记写入 SQLite 的状态、事件和错误详情，不向原生 Pi JSONL 伪造 Assistant 报错或工具返回。会话查看仍以最后成功登记的会话引用和读取边界为准；Supervisor 消失后角色写入 JSONL、但未能登记的尾部内容不会自动扩大这个边界，内存里尚未落盘的流式内容也无法恢复。实验 `execution.log` 保留在文件系统中，不记录文件长度、不生成日志增长事件，不从残缺输出推断成功。强杀后的展示按最后保存的状态尽力提供已有内容与中断原因，不补造丢失的输出；停止与历史视图清空 LLM 占用、实验等待队列及 TPS 等实时读数。
 
-新的 Pi 通过 `/evoresearch attach` 连接仍在运行的 Supervisor，继续查看和输入；连接已停止记录时仅查看，不启动角色。`/evoresearch start` 在交互界面发现同项目、同一份 `research.md` 的已停止研究时，提供全新开始或加载某项旧研究的选择：
+新的 Pi 通过 `/evoresearch attach` 连接仍在运行的 Supervisor，继续查看和输入；连接已停止记录时仅查看，不启动角色。`/evoresearch start` 在交互界面发现同项目、同一份 `research.md` 的已停止研究时，提供全新开始或从已停止研究派生的选择：
 
 - **全新开始**：创建独立 `research_id`，冻结当前任务、baseline 和配置，使用干净的上下文；刷新计数从 0 开始，旧研究保持独立。
-- **加载旧研究**：沿用原研究身份、任务、baseline、已用预算、开始时间和成果，重新读取框架配置并创建新的 Researcher 原生会话。新的配置快照和上下文来源随 Supervisor 管理权一起写入历史。复用 refresh 的历史摘要生成机制；文件路径、handoff 路径及本次启动输入由初始消息单独提供，消息以用户重新启动已停止研究的说明开头，要求根据摘要和当前记录继续，并告知中断角色未自动恢复。旧对话仅用于摘要，不复制最近消息、不重放工具交互。
+- **从旧研究派生**：创建新的 `research_id`、研究目录、配置快照和 Researcher 会话。新一轮使用当前任务限制，研究时长、proposal 计数和用量从零开始。只有任务与评测 baseline 保持一致时才能派生。原研究保持已停止，仍可从同一项记录再次派生。
+- **继承的数据**：新研究可以查询祖先 Worker 的结果、审查、运行日志及原生会话。已完成 Worker 可以用作新 Worker 的代码父代。原记录留在原处，旧 Agent 和实验进程不会重启。新 Researcher 从来源会话的摘要开始，新的事件历史从派生时开始。要回放更早的过程，连接对应的祖先研究。
 
 `start [user_prompt]` 的可选输入在取得 Supervisor 管理权的同一事务中保存到 Research 的 `startup_input`，随后加入新 Researcher 的首轮消息；认领失败不覆盖它。不传或只传空白时清除该字段，历史事件及会话保留原内容。resume 沿用原会话，不重复追加该输入。
 
-首次 `start` 成功后自动 attach 到该 Research，后续操作针对它；Pi `/reload` 保留当前进程中的选择。`attach` 无参数时列出当前 Git 项目的研究，传 `research_id` 时直接连接。`view` 和 `dashboard` 未 attach 时会报错，不自动选择研究。`start` 发现已有活实例时拒绝重复启动，提示先 attach，必要时停止它。加载不自动重新启动旧 Worker，也不解除既有暂停或预算限制。无交互界面的 `start` 在没有活实例时直接创建新研究。
+首次 `start` 成功后自动 attach 到该 Research，后续操作针对它；Pi `/reload` 保留当前进程中的选择。`attach` 无参数时列出当前 Git 项目的研究，传 `research_id` 时直接连接。`view` 和 `dashboard` 未 attach 时会报错，不自动选择研究。`start` 发现已有活实例时拒绝重复启动，提示先 attach，必要时停止它。派生启动独立实例，原研究的暂停和预算不参与新实例。无交互界面的 `start` 在没有活实例时直接创建新研究。
 
 attach 首先在 SQLite 原子占用该研究，运行中和已停止的记录均只允许一个 Pi attach；原 Pi detach、退出或被确认已退出后，另一 Pi 才可接手。运行中连接已发布的 Supervisor 内部 API，并核对研究 ID 和实例 ID。已停止记录由当前 Pi 创建随机回环端口的只读 API，供 TUI 获取保存状态；两者均不提供网页。`dashboard` 按需在当前 Pi 启动独立网页服务，运行中将已认证 API 请求转发到 Supervisor，停止后直接读取保存记录。网页服务优先使用研究配置端口，占用时改用系统分配端口。stop、detach、切换 attachment 或退出 Pi 都关闭网页服务；stop 保留只读 attachment 及其占用，不自动重开网页。只读服务不轮询其他 Pi；实时网页仅保留 Supervisor 进程退出检测。
 
-`researcher_refresh_count` 仅统计成功的主动 refresh：摘要和新会话位置保存成功后增加一次，重复登记不重复增加。失败、尚未完成、加载旧研究、API 恢复、内部故障恢复和退出状态核对都不增加。运行身份由已有 nonce/token 校验，refresh 来源按请求关联，不依赖这个统计值。
+`researcher_refresh_count` 仅统计成功的主动 refresh：摘要和新会话位置保存成功后增加一次，重复登记不重复增加。失败、尚未完成、从旧研究派生、API 恢复、内部故障恢复和退出状态核对都不增加。运行身份由已有 nonce/token 校验，refresh 来源按请求关联，不依赖这个统计值。
 
-Researcher 的 API 错误和内部故障都会暂停所有新 LLM 请求；当前请求、工具和后台实验仍可完成。API 错误记录 `api_error` 并保留角色，`resume` 只恢复当前 Supervisor 持有、未结束的对应 Agent，继续原生模型流程，不追加 Continue 或摘要。内部故障记录 `failed` 并收尾；确认旧角色清理后，resume 重新打开 Researcher 原会话，同时恢复其他当前 API 等待角色并将研究设为 running。文件或会话身份校验失败时再次报错并暂停；单纯缺少工具返回交给 Pi 处理。内部故障的 Worker／Reviewer 不自动恢复。Supervisor 自身致命失败结束整个实例，需 `start` 加载旧进度。完整边界见[命令参考](COMMANDS.md)。
+Researcher 的 API 错误和内部故障都会暂停所有新 LLM 请求；当前请求、工具和后台实验仍可完成。API 错误记录 `api_error` 并保留角色，`resume` 只恢复当前 Supervisor 持有、未结束的对应 Agent，继续原生模型流程，不追加 Continue 或摘要。内部故障记录 `failed` 并收尾；确认旧角色清理后，resume 重新打开 Researcher 原会话，同时恢复其他当前 API 等待角色并将研究设为 running。文件或会话身份校验失败时再次报错并暂停；单纯缺少工具返回交给 Pi 处理。内部故障的 Worker／Reviewer 不自动恢复。Supervisor 自身致命失败结束整个实例，需 `start` 从旧研究派生。完整边界见[命令参考](COMMANDS.md)。
 
 ## 外部进程与平台
 
@@ -192,7 +193,7 @@ Supervisor 的 Guard 使用同样的 receipt 格式，文件为 `logs/supervisor
 
 完整备份应包含目标项目及 Git/LFS 对象、需要保留的外部输出、SQLite 的一致备份和所有被引用的 Pi 会话。可先用 `stop` 正常停止研究再备份；只退出前台 Pi 不会停止写入。不要只复制正在写入的 `state.sqlite` 而遗漏 WAL。仅复制项目无法恢复所有协调状态与对话。
 
-当前不提供旧框架版本的数据迁移或兼容层。使用不兼容存储格式时应使用独立状态目录开始新研究，不把修改旧库结构当作常规恢复步骤。
+当新版提示需要升级数据库时，先停止共用该库的所有研究，再运行 `/evoresearch migrate`。命令会备份整个 SQLite 数据库并打印路径。没有迁移路径时，也可保留旧库，在独立状态目录开始新研究。详见[数据库迁移](DATABASE.md#数据库迁移)。
 
 ### 多轮实验的提交边界
 

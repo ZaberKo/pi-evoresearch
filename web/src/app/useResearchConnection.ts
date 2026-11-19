@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Snapshot } from "@evo/protocol";
+import type { Snapshot, SnapshotResponse } from "@evo/protocol";
 import { PROTOCOL_VERSION } from "@evo/protocol";
 import { isResearchStopped } from "@evo/domain/research";
+import { PopulationSnapshots } from "@evo/domain/population";
 import {
   api,
   authenticate,
@@ -9,7 +10,6 @@ import {
   ApiFailure,
   streamEvents,
 } from "@/lib/api";
-import { hasSnapshot } from "@/lib/model";
 import { useHistorySnapshot } from "./useHistorySnapshot";
 
 export type Meta = {
@@ -39,7 +39,8 @@ export function useResearchConnection() {
   const [returningToLive, setReturningToLive] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [meta, setMeta] = useState<Meta | null>(null);
-  const history = useHistorySnapshot(meta?.research_id ?? null);
+  const [snapshots] = useState(() => new PopulationSnapshots());
+  const history = useHistorySnapshot(meta?.research_id ?? null, snapshots);
   const cursor = history.cursor;
   const historyLoading = history.loading || returningToLive;
   const [liveStopped, setLiveStopped] = useState(true);
@@ -92,13 +93,10 @@ export function useResearchConnection() {
       dirty = false;
       let succeeded = false;
       refreshing = (async () => {
-        const next = await api<Snapshot>("/api/snapshot");
-        if (!hasSnapshot(next)) throw new Error("Invalid snapshot from server");
-        if (
-          metaRef.current &&
-          next.research.research_id !== metaRef.current.research_id
-        )
-          throw new Error("Research identity changed; reconnect from Pi.");
+        const next = await snapshots.read(
+          metaRef.current!.research_id,
+          (path) => api<SnapshotResponse>(path),
+        );
         if (cancelled) return;
         // Notifications describe a moving target. Publish verified progress
         // without waiting for event production to stop, and never move backward.
@@ -243,7 +241,7 @@ export function useResearchConnection() {
       stream?.abort();
       clearTimeout(reconnect);
     };
-  }, []);
+  }, [snapshots]);
 
   useEffect(() => {
     if (history.snapshot && !liveRef.current) setSnapshot(history.snapshot);

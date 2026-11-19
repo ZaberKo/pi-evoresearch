@@ -27,6 +27,7 @@ import type { Socket } from "node:net";
 import type { Store } from "../store/index.js";
 import type { ResearchService } from "../supervisor/service.js";
 import { Queries, publicWorker } from "../store/queries.js";
+import { PopulationReader } from "../store/population.js";
 import { fail, errorMessage, id } from "../util.js";
 const HTTP_ERROR_STATUS = new Map([
   ["forbidden", 403],
@@ -105,9 +106,10 @@ export async function startServer(
     new URL(`${scheme}://${isIP(host) === 6 ? `[${host}]` : host}:${port}`)
       .host;
   const allowedHosts = new Set<string>();
-  const queries = new Queries(store, researchId);
+  const population = new PopulationReader(store, researchId);
+  const queries = new Queries(store, researchId, population);
   const usageReader = new ResearchUsageReader();
-  const sessionLogs = new SessionLogReader(store, researchId);
+  const sessionLogs = new SessionLogReader(store, researchId, population);
   const readUsage = () =>
     usageReader.read(
       store.researchSessionPaths(researchId),
@@ -224,6 +226,11 @@ export async function startServer(
       if (req.method === "GET" && url.pathname === "/api/snapshot") {
         const snapshot = store.snapshot(researchId, seq);
         sessionLogs.rememberSnapshot(snapshot);
+        const inherited =
+          url.searchParams.get("include_inherited") !== "0" &&
+          population.ancestorIds().length
+            ? population.inherited()
+            : undefined;
         const history =
           seq === undefined
             ? undefined
@@ -238,6 +245,12 @@ export async function startServer(
                   snapshot.timing.recorded_at,
                 ),
           workers: snapshot.workers.map(publicWorker),
+          ...(inherited && {
+            inherited: {
+              ...inherited,
+              workers: inherited.workers.map(publicWorker),
+            },
+          }),
         });
         return;
       }
@@ -412,12 +425,17 @@ export async function startServer(
         return;
       }
       if (req.method === "GET" && url.pathname === "/api/artifact") {
-        const text = await readArtifact(store, researchId, {
-          workerId: url.searchParams.get("worker") ?? "",
-          seq,
-          kind: url.searchParams.get("kind"),
-          evaluationId: url.searchParams.get("evaluation_id"),
-        });
+        const text = await readArtifact(
+          store,
+          researchId,
+          {
+            workerId: url.searchParams.get("worker") ?? "",
+            seq,
+            kind: url.searchParams.get("kind"),
+            evaluationId: url.searchParams.get("evaluation_id"),
+          },
+          population,
+        );
         json(res, 200, { text });
         return;
       }
@@ -431,7 +449,7 @@ export async function startServer(
           fail("request_id is required");
         if (readOnly())
           fail(
-            "This research is open for read-only inspection. Use /evoresearch start to load saved progress.",
+            "This research is open for read-only inspection. Use /evoresearch start to fork it.",
             "forbidden",
           );
         let result: { seq: number } | undefined;

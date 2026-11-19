@@ -38,6 +38,8 @@ try {
     "package/dist/host.js",
     "package/dist/store/schema.js",
     "package/dist/store/bootstrap.js",
+    "package/dist/store/migrate.js",
+    "package/drizzle/0001_v11_to_v12.sql",
     "package/dist/runner/main.js",
     ...["researcher", "worker", "reviewer"].map(
       (role) => "package/dist/roles/instructions/" + role + ".md",
@@ -235,7 +237,10 @@ const { Store } = await load.import(new URL("./store/index.js", entry).href);
 const store = new Store(join(process.cwd(), "probe.sqlite"));
 store.setMetadata("package_probe", { ok: true });
 assert.deepEqual(store.metadata("package_probe"), { ok: true });
+store.db.exec("ALTER TABLE researches DROP COLUMN parent_research_id; PRAGMA user_version=11");
 store.close();
+const { migrateDatabase } = await load.import(new URL("./store/migrate.js", entry).href);
+assert.equal((await migrateDatabase(store.path)).status, "migrated");
 // The installed extension has no local Pi peers. Its child bootstrap must still
 // load the host's exact SDK, then report a normal role-level validation error.
 const { launchRoleProcess } = await load.import(new URL("./runner/process.js", entry).href);

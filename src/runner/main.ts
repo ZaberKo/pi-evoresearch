@@ -15,6 +15,7 @@ import type { Role, SessionRef } from "../protocol/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { Store } from "../store/index.js";
 import { Queries } from "../store/queries.js";
+import { PopulationReader } from "../store/population.js";
 import type { Actor } from "../supervisor/service.js";
 import { LLMScheduler } from "../llm/index.js";
 import { createResearchSession } from "../pi/session.js";
@@ -493,7 +494,9 @@ async function runRoleWithStore(
       allowInterruptedSource: role === "researcher",
       parentRef:
         role === "worker" && worker!.parent_worker_id
-          ? store.worker(research.research_id, worker!.parent_worker_id).session
+          ? new PopulationReader(store, research.research_id).worker(
+              worker!.parent_worker_id,
+            ).session
           : undefined,
       researcherSessionSnapshot:
         role === "reviewer" ? worker!.researcher_session_snapshot : undefined,

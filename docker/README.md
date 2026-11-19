@@ -72,6 +72,10 @@ pi
 
 Podman 和普通 Docker 版本已声明 Pi 状态的 `VOLUME`：分别为 `/root/.pi` 和 `/home/pi/.pi`。上述 Podman/Docker 运行命令会自动创建匿名卷，并填入镜像中的 Pi 配置和插件。配置、登录、会话和研究数据库保存在这个卷中；每次 `run` 创建新的匿名卷，重启同一容器则继续使用原卷。如果添加 `--rm`，容器退出时匿名卷也会被删除。更新 Pi 和插件时调整相应 ARG 并重建镜像；已有卷中的插件不会被新镜像自动替换。
 
+## 保留已有研究
+
+更换镜像前，在原容器里用旧版 EvoResearch 停止共用数据库的所有研究，再退出 Pi。新容器沿用原来的 Pi 状态卷和项目挂载路径，以便数据库中的工作目录和会话路径仍然可用。如果更新后的扩展提示升级数据库，在该容器里执行 `/evoresearch migrate`，命令会把备份保存在同一个状态卷里并打印路径。[数据库迁移](../docs/cn/DATABASE.md#数据库迁移)
+
 ## Dashboard 和 GPU
 
 Docker/Podman 的运行命令已映射 dashboard 端口。Dashboard 默认监听容器内 `127.0.0.1:40233`；这两种方式需要从宿主机访问时，在 attach 前将项目 `.pi/evoresearch/config.jsonc` 配置为：

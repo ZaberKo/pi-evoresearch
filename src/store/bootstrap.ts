@@ -1,14 +1,16 @@
 import type Database from "better-sqlite3";
 import { getTableConfig } from "drizzle-orm/sqlite-core";
 import * as tables from "./schema.js";
+import {
+  databaseFormat,
+  DATA_FORMAT_VERSION,
+  requireCurrentDatabaseFormat,
+} from "./format.js";
 import { fail } from "../util.js";
-
-// Covers both SQL structure and JSON/event semantics. No migration is performed.
-const DATA_FORMAT_VERSION = 11;
 
 export const initialSchema = `
 PRAGMA user_version=${DATA_FORMAT_VERSION};
-CREATE TABLE researches(id TEXT PRIMARY KEY NOT NULL,data TEXT NOT NULL);
+CREATE TABLE researches(id TEXT PRIMARY KEY NOT NULL,data TEXT NOT NULL,parent_research_id TEXT REFERENCES researches(id));
 CREATE TABLE workers(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL REFERENCES researches(id),parent_worker_id TEXT,status TEXT NOT NULL,created_at REAL NOT NULL,data TEXT NOT NULL);
 CREATE INDEX workers_research_status ON workers(research_id,status,created_at);
 CREATE TABLE events(research_id TEXT NOT NULL REFERENCES researches(id),seq INTEGER NOT NULL,type TEXT NOT NULL,created_at REAL NOT NULL,effects TEXT NOT NULL,PRIMARY KEY(research_id,seq));
@@ -64,50 +66,39 @@ function hasBusinessTables(db: Database.Database): boolean {
   );
 }
 
-function incompatibleDatabase(reason: string, path: string): never {
-  return fail(
-    reason +
-      " at " +
-      path +
-      ". This version does not migrate older databases. " +
-      "To continue, stop all running research and close Pi instances using this database, then delete the following files and retry:\n" +
-      [path, path + "-wal", path + "-shm"]
-        .map((file) => "- " + file)
-        .join("\n") +
-      "\nThis clears saved research records for all projects using this database. Project files, Git branches and native Pi sessions remain. Back up the database first if you need to keep its records.",
-    "unsupported_schema",
-  );
-}
-
 /** Only an empty database is initialized; existing schemas are never repaired. */
 export function initializeDatabase(db: Database.Database, path: string): void {
   db.exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON");
+  const validate = () => {
+    requireCurrentDatabaseFormat(db, path);
+    validateSchema(db, path);
+  };
+  const empty = () => !hasBusinessTables(db) && databaseFormat(db) === 0;
+  const needsInitialization = db
+    .transaction(() => {
+      if (empty()) return true;
+      validate();
+      return false;
+    })
+    .deferred();
   enableWal(db);
   db.exec("PRAGMA synchronous=FULL");
-  const validate = () => {
-    validateSchema(db, path);
-    if (db.pragma("user_version", { simple: true }) !== DATA_FORMAT_VERSION)
-      incompatibleDatabase("Unsupported SQLite data format", path);
-  };
-  if (hasBusinessTables(db)) {
-    db.transaction(validate).deferred();
-    return;
-  }
+  if (!needsInitialization) return;
   // Recheck under the write lock: another process may have initialized the
   // empty database after our first observation.
   db.transaction(() => {
-    if (!hasBusinessTables(db)) db.exec(initialSchema);
+    if (empty()) db.exec(initialSchema);
     validate();
   }).immediate();
 }
 
-function validateSchema(db: Database.Database, path: string): void {
+export function validateSchema(db: Database.Database, path: string): void {
   for (const table of Object.values(tables)) {
     const config = getTableConfig(table);
     const reject = () =>
-      incompatibleDatabase(
-        "Unsupported SQLite schema for table " + config.name,
-        path,
+      fail(
+        `Unsupported SQLite schema for table ${config.name} at ${path}. Check the database or restore a backup with the expected schema.`,
+        "unsupported_schema",
       );
     const columns = db
       .prepare(

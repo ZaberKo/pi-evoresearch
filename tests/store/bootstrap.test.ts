@@ -282,9 +282,8 @@ it("reports an incompatible schema without rewriting or migrating its columns", 
     "Unsupported SQLite schema for table workers",
   );
   expect(() => new Store(path)).toThrow(
-    "then delete the following files and retry",
+    "restore a backup with the expected schema",
   );
-  expect(() => new Store(path)).toThrow(path + "-wal");
   const { default: Database } = await import("better-sqlite3");
   const raw = new Database(path);
   try {

@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeConfig } from "../../src/config/index.js";
 import type { Snapshot } from "../../src/protocol/index.js";
+import { migrateDatabase } from "../../src/store/migrate.js";
+vi.mock("../../src/store/migrate.js", () => ({ migrateDatabase: vi.fn() }));
 vi.mock("../../src/server/history-viewer.js", async (original) => ({
   ...(await original<typeof import("../../src/server/history-viewer.js")>()),
   projectResearches: vi.fn(),
@@ -30,7 +32,7 @@ vi.mock("../../src/client.js", async (original) => ({
   command: vi.fn(),
   attachResearch: vi.fn(),
   stopResearch: vi.fn(),
-  loadResearch: vi.fn(),
+  forkResearch: vi.fn(),
   startResearch: vi.fn(),
   revokeConnectionToken: vi.fn(),
   releaseResearchAttachment: vi.fn(),
@@ -104,6 +106,36 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+it("runs migration for the Pi profile without checking a task or attaching research", async () => {
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  host({
+    registerTool() {},
+    on: vi.fn(),
+    registerCommand: (_name: string, command: typeof registered) => {
+      registered = command;
+    },
+  } as unknown as ExtensionAPI);
+  const ctx = {
+    ui: { notify: vi.fn() },
+  } as unknown as ExtensionCommandContext;
+  await registered.handler("migrate other.sqlite", ctx);
+  expect(migrateDatabase).not.toHaveBeenCalled();
+  vi.mocked(migrateDatabase).mockResolvedValue({
+    status: "migrated",
+    from: 11,
+    to: 12,
+    backupPath: "/backup/state.sqlite",
+  });
+  await registered.handler("migrate", ctx);
+  expect(migrateDatabase).toHaveBeenCalledExactlyOnceWith(client.statePath());
+  expect(client.checkTask).not.toHaveBeenCalled();
+  expect(client.attachResearch).not.toHaveBeenCalled();
+  expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+    "Database upgraded from format 11 to 12.\nBackup: /backup/state.sqlite",
+    "info",
+  );
+});
+
 it.each([true, false])(
   "prints the URL on first open, repeated open and reattach without launching a browser (hasUI=%s)",
   async (hasUI) => {
@@ -161,7 +193,7 @@ it.each([true, false])(
 
 describe("Pi extension command restrictions", () => {
   it("does not expose compact as a host command", async () => {
-    vi.mocked(client.loadResearch).mockResolvedValue(connection);
+    vi.mocked(client.forkResearch).mockResolvedValue(connection);
     vi.mocked(client.startResearch).mockResolvedValue(connection);
     vi.mocked(client.snapshot).mockResolvedValue(fixture);
     let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
@@ -232,7 +264,7 @@ it("does not change a background research's frozen defaults on attach or model s
       registered = value;
     },
   } as unknown as ExtensionAPI);
-  vi.mocked(client.loadResearch).mockResolvedValue(connection);
+  vi.mocked(client.forkResearch).mockResolvedValue(connection);
   vi.mocked(client.startResearch).mockResolvedValue(connection);
   vi.mocked(client.snapshot).mockResolvedValue(fixture);
   const ctx = {
@@ -256,7 +288,7 @@ it("does not change a background research's frozen defaults on attach or model s
       model: { provider: "configured", id: "b" },
     } as ExtensionCommandContext);
     expect(client.startResearch).toHaveBeenCalledOnce();
-    expect(client.loadResearch).not.toHaveBeenCalled();
+    expect(client.forkResearch).not.toHaveBeenCalled();
     expect(ctx.ui.notify).toHaveBeenLastCalledWith(
       expect.stringContaining("already has a running research"),
       "error",
@@ -317,7 +349,7 @@ it.each(["new", "load", "cancel"])(
       ],
     } as Awaited<ReturnType<typeof client.checkTask>>);
     vi.mocked(client.startResearch).mockResolvedValue(connection);
-    vi.mocked(client.loadResearch).mockResolvedValue(connection);
+    vi.mocked(client.forkResearch).mockResolvedValue(connection);
     vi.mocked(client.snapshot).mockResolvedValue(fixture);
     let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
     host({
@@ -355,11 +387,11 @@ it.each(["new", "load", "cancel"])(
       expect(client.startResearch).toHaveBeenCalledTimes(
         choice === "new" ? 1 : 0,
       );
-      expect(client.loadResearch).toHaveBeenCalledTimes(
+      expect(client.forkResearch).toHaveBeenCalledTimes(
         choice === "load" ? 1 : 0,
       );
       if (choice === "load")
-        expect(client.loadResearch).toHaveBeenCalledWith(
+        expect(client.forkResearch).toHaveBeenCalledWith(
           fixture.research.research_id,
           {
             defaults: { model: undefined, thinkingLevel: "low" },
@@ -412,7 +444,7 @@ it("runs check maintenance only for check/start and reports interrupted research
     "warning",
   );
   expect(client.startResearch).not.toHaveBeenCalled();
-  expect(client.loadResearch).not.toHaveBeenCalled();
+  expect(client.forkResearch).not.toHaveBeenCalled();
 });
 
 it.each([false, true])(
@@ -514,7 +546,7 @@ it("keeps the started research selected across reload, then selects its read-onl
     expect.stringContaining("Research stopped;"),
     "info",
   );
-  expect(client.loadResearch).not.toHaveBeenCalled();
+  expect(client.forkResearch).not.toHaveBeenCalled();
   vi.mocked(closeDashboards).mockClear();
   await registered.handler("stop", ctx);
   expect(closeDashboards).not.toHaveBeenCalled();
@@ -782,7 +814,7 @@ it.each(["view", "dashboard"])(
     );
     expect(client.attachResearch).toHaveBeenCalledWith("older");
     expect(client.startResearch).not.toHaveBeenCalled();
-    expect(client.loadResearch).not.toHaveBeenCalled();
+    expect(client.forkResearch).not.toHaveBeenCalled();
     await registered.handler(action, ctx);
     if (action === "view") expect(ctx.ui.custom).toHaveBeenCalled();
     // Attaching to a running background Supervisor allows management from any Pi.

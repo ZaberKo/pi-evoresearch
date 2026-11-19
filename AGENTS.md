@@ -6,5 +6,5 @@
 - Design pi-evoresearch as a generic framework driven by a search-task Markdown file. Follow explicit user-defined edit scope and task rules; do not invent research objectives or constraints.
 - The repository now contains the extension, runtime, dashboard, preparation skill and their design documents. Keep implementation claims tied to actual code and tests; remaining plan criteria are not proof of completed support.
 
-- Do not add compatibility layers or data migrations for older framework versions. Keep validation of current data and evidence integrity.
+- Support explicit forward database migrations starting at data format 11. Keep legacy handling in migration scripts and validate the current data format and evidence on normal runtime paths.
 - Windows must remain runnable in best-effort mode; lack of Job Objects must not block startup. Document forced-termination limitations without promising POSIX process-group guarantees.

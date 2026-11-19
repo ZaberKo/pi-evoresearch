@@ -76,7 +76,8 @@ The Supervisor runs independently in the background. Closing the panel, browser 
 ```text
 /evoresearch help                   # Show command help
 /evoresearch check                  # Validate preparation and required plugins
-/evoresearch start [user_prompt]    # Start new research or load stopped progress
+/evoresearch migrate                # Back up and upgrade the saved SQLite database
+/evoresearch start [user_prompt]    # Start fresh or fork a stopped research
 /evoresearch attach [research_id]   # Choose a research, or connect by ID
 /evoresearch detach                 # Disconnect; background research continues
 /evoresearch view                   # Open the attached research's TUI
@@ -86,9 +87,9 @@ The Supervisor runs independently in the background. Closing the panel, browser 
 /evoresearch stop                   # Stop roles and managed processes; keep Pi open
 ```
 
-`pause` blocks new model requests; requests already sent, tools and background experiments can finish. `resume` continues the current sessions, including active Agents waiting after an API error, and can apply changed limits in `research.md` without resetting spent budget. Researcher errors pause the research; fix the cause before resuming. Proposal and time budgets only limit new Workers. To continue stopped research, use `start` and choose its saved progress. Interrupted experiments are not automatically rerun.
+`pause` blocks new model requests; requests already sent, tools and background experiments can finish. `resume` continues the current sessions, including active Agents waiting after an API error, and can apply changed limits in `research.md` without resetting spent budget. Researcher errors pause the research; fix the cause before resuming. Proposal and time budgets only limit new Workers. To continue a stopped research, use `start` and choose it as the source of a fork. The fork has its own budget and event history and can inspect the source's saved Workers and runs. The source stays stopped.
 
-Append optional text after `start`, for example `/evoresearch start First investigate caching, then compare iteration depths.` It becomes part of the Researcher's first user message for a new or loaded research. Quotes, backslashes and line breaks are preserved; extra quoting is unnecessary. Omit it to start without an additional message.
+Append optional text after `start`, for example `/evoresearch start First investigate caching, then compare iteration depths.` It becomes part of the Researcher's first user message for a new research or fork. Quotes, backslashes and line breaks are preserved; extra quoting is unnecessary. Omit it to start without an additional message.
 
 See [TUI controls and usage](docs/cn/USAGE.md), [command behavior](docs/cn/COMMANDS.md) and [dashboard views](docs/cn/UI.md).
 
@@ -120,7 +121,7 @@ A minimal configuration with optional role overrides (replace model placeholders
 }
 ```
 
-Role and LLM settings stay fixed for that research, including when loading saved progress. Changed settings apply to a newly created research.
+Each `start` reads the current role and LLM settings, including when starting a fork. Pause and resume use the settings captured at start.
 
 Worker and experiment limits belong in `research.md` YAML, separately from model settings:
 
@@ -150,9 +151,9 @@ Coordination records live in `~/.pi/agent/evoresearch/state.sqlite`; conversatio
 
 Local installation references this checkout; source updates do not require another `pi install`. To apply runtime updates:
 
-1. Stop the research with `/evoresearch stop`.
+1. Stop the research with `/evoresearch stop`. For a database upgrade, use the previous EvoResearch release to stop all research sharing that database and close the other Pi instances using it.
 2. Run `pnpm pi-sync` in this checkout to install locked dependencies, check types and build.
-3. Restart Pi in the research project, then use `/evoresearch start` to load stopped progress.
+3. Restart Pi. If prompted to upgrade the database, run `/evoresearch migrate` before attaching or starting research. The command prints the backup path on success. [Database upgrades](docs/cn/DATABASE.md#数据库迁移)
 
 Restarting or reloading only the frontend Pi leaves an active background Supervisor unchanged. For dashboard-only changes, run `pnpm build:web` and refresh the browser. For dashboard development with demo data, use `pnpm dev:fixtures` and open its printed URL.
 
@@ -162,7 +163,7 @@ See [development](docs/cn/DEVELOPMENT.md) and [tests](docs/cn/TESTING.md) for de
 
 ### Delete old SQLite data
 
-During development, a database upgrade may require discarding old SQLite data. For a non-Docker installation, stop all research and exit Pi before deleting it:
+If EvoResearch reports that the database has no migration path, you can create a fresh database. Stop all research using it, exit Pi, and back up the database before deleting these files on a non-Docker installation:
 
 ```sh
 pi_agent_dir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"

@@ -184,15 +184,35 @@ export class Store {
       .map((row) => row.data);
   }
 
-  createResearch(research: Research, initialize?: () => void): void {
+  createResearch(
+    research: Research,
+    options: {
+      parentResearchId?: string;
+      initialize?: (parent?: Research) => void;
+    } = {},
+  ): void {
     research.config = researchConfig(research.config);
     this.immediate(() => {
-      initialize?.();
+      const parent = options.parentResearchId
+        ? this.getResearch(options.parentResearchId)
+        : undefined;
+      if (
+        parent &&
+        (parent.status !== "stopped" || parent.supervisor_pid !== null)
+      )
+        fail(
+          "The source research must finish stopping before it can be forked.",
+        );
+      options.initialize?.(parent);
       research.state_version = 1;
       this.indexSessionFile(research.research_id, research.researcher_session);
       this.orm
         .insert(tables.researches)
-        .values({ id: research.research_id, data: research })
+        .values({
+          id: research.research_id,
+          data: research,
+          parent_research_id: options.parentResearchId ?? null,
+        })
         .run();
       const event: ResearchEvent = {
         research_id: research.research_id,

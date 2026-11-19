@@ -22,7 +22,7 @@ import {
   finishUnstartedResearch,
   reconcileStoppedResearch,
 } from "../../src/supervisor/recovery.js";
-import { prepareResearchReload } from "../../src/supervisor/reload.js";
+import { setForkResearcherContext } from "../../src/supervisor/fork-context.js";
 import {
   researcherContextKey,
   type ResearcherContext,
@@ -237,7 +237,7 @@ it("settles an old owner's queued experiments on recovery without replaying thei
   }
 });
 
-it("repairs a dead owner without launching roles, and explicit reload preserves the refresh count", async () => {
+it("repairs a dead owner without launching roles and retains its stopped state for a fork", async () => {
   const runRole = vi.fn(async () => {});
   const f = await supervisorFixture({ runRole });
   const source = {
@@ -283,18 +283,14 @@ it("repairs a dead owner without launching roles, and explicit reload preserves 
   expect(f.store.getResearch(f.s.research_id).state_version).toBe(
     repaired.state_version,
   );
-  prepareResearchReload(f.store, f.s.research_id);
-  expect(f.store.getResearch(f.s.research_id)).toMatchObject({
-    researcher_status: "starting",
-    researcher_session: null,
-    researcher_refresh_count: 4,
-  });
+  setForkResearcherContext(f.store, "fork", repaired);
+  expect(f.store.getResearch(f.s.research_id)).toEqual(repaired);
   const context = f.store.metadata<ResearcherContext>(
-    researcherContextKey(f.s.research_id),
+    researcherContextKey("fork"),
   )!;
   expect(context).toMatchObject({ kind: "reload", source });
   expect(context.notice).toContain(
-    "Continue from the summary and current records.",
+    "Continue from the summary and saved results.",
   );
   expect(context.notice).not.toContain(f.w.worker_id);
   expect(
@@ -364,7 +360,6 @@ it.each(["closed", "replaced"] as const)(
     await inspecting.promise;
     if (transition === "closed") {
       await finishResearchRun(f.store, f.s.research_id, "old", "unclean_exit");
-      prepareResearchReload(f.store, f.s.research_id);
     } else
       f.store.mutate(f.s.research_id, "replacement_owner", (m) => {
         m.research.supervisor_instance_id = "replacement";
@@ -536,7 +531,7 @@ it("rolls back the complete repair on failure, then commits all records and even
   expect(f.store.snapshot(f.s.research_id)).toEqual(repaired);
 });
 
-it("preserves normal shutdown information on subsequent reconciliation and reload", async () => {
+it("preserves normal shutdown information on subsequent reconciliation and fork", async () => {
   const f = await supervisorFixture();
   const admin = f.store.issueToken(f.s.research_id, "admin");
   f.store.mutate(f.s.research_id, "owner", (m) => {
@@ -547,12 +542,12 @@ it("preserves normal shutdown information on subsequent reconciliation and reloa
   const state = f.store.getResearch(f.s.research_id);
   expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(false);
   expect(f.store.getResearch(f.s.research_id)).toEqual(state);
-  prepareResearchReload(f.store, f.s.research_id);
+  setForkResearcherContext(f.store, "fork", state);
   const context = f.store.metadata<ResearcherContext>(
-    researcherContextKey(f.s.research_id),
+    researcherContextKey("fork"),
   )!;
   expect(context.notice).toContain(
-    "The user has started this previously stopped research again.",
+    "The user started a new branch of research from a stopped research.",
   );
   expect(
     f.store.metadata<SupervisorRun>(supervisorRunKey(f.s.research_id, "normal"))

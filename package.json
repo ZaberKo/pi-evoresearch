@@ -13,6 +13,8 @@
   },
   "files": [
     "dist",
+    "drizzle/*.sql",
+    "!drizzle/0000_baseline_v11.sql",
     "extensions",
     "skills",
     "docs",
@@ -62,6 +64,7 @@
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.4",
     "@types/picomatch": "^4.0.3",
+    "drizzle-kit": "0.31.11",
     "node-gyp": "^13.1.0",
     "node-pty": "^1.1.0",
     "pi-subagents": "^0.88.1",

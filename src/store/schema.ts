@@ -1,4 +1,5 @@
 import {
+  type AnySQLiteColumn,
   index,
   integer,
   primaryKey,
@@ -20,6 +21,7 @@ import type {
 export const researches = sqliteTable("researches", {
   id: text().primaryKey(),
   data: text({ mode: "json" }).$type<Research>().notNull(),
+  parent_research_id: text().references((): AnySQLiteColumn => researches.id),
 });
 export const workers = sqliteTable(
   "workers",

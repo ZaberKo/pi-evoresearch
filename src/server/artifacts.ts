@@ -6,6 +6,7 @@ import { readCommittedText } from "../git.js";
 import { fail } from "../util.js";
 import { readRunLog } from "../evaluation/run-archive.js";
 import { isResearchStopped } from "../domain/research.js";
+import { PopulationReader } from "../store/population.js";
 
 async function readLogTail(path: string, limit = 1024 * 1024): Promise<string> {
   const file = await open(path, "r");
@@ -41,8 +42,9 @@ export async function readArtifact(
     kind: string | null;
     evaluationId: string | null;
   },
+  population = new PopulationReader(store, researchId),
 ): Promise<string> {
-  const snapshot = store.snapshot(researchId, options.seq);
+  const snapshot = population.snapshot(options.seq);
   const worker = snapshot.workers.find(
     (item) => item.worker_id === options.workerId,
   );
@@ -76,7 +78,11 @@ export async function readArtifact(
         ["succeeded", "failed"].includes(evaluation.status) &&
         evaluation.output_commit
       ) &&
-      !(evaluation.status === "unknown" && isResearchStopped(snapshot.research))
+      !(
+        evaluation.status === "unknown" &&
+        (worker.research_id !== researchId ||
+          isResearchStopped(snapshot.research))
+      )
     )
       fail(
         "Log output was not saved for this historical point. View the completed run or return to Live.",
