@@ -28,10 +28,11 @@ For a block whose structural semantics are missing, add an `OperatorRule` in the
 If a built-in rule is unsuitable, a project-owned block can provide the boundary for a more specific rule. To replace a rule for an already registered target, build a fresh `OperatorRegistry()` from the existing registry's public `modules`, `functions` and `methods` mappings, selecting the custom rule for that target as you register each entry. Preserve the `opaque_modules` and `opaque_functions` settings for the retained registrations. Repeated registration of the same target raises `ValueError`.
 
 - Return an `OperatorSpec` from `build_spec(operation)` describing which input, output, parameter and buffer coordinates move together. Keep this declaration read-only. Declare the applicable structural constraints and use `CandidateAxis` for axes to discover. Use `AttributeBinding` and `ShapeExpr` for stored dimensions that follow compact shapes. For example, a fused projection can tie output features to weight rows and bias positions and bind its stored output width to the compact weight.
+- Declare every captured use of a shared size attribute. Planning rejects conflicting values for the same attribute, including when a call on an untouched branch still requires the original value.
 - Declare writes and storage behavior through `tensor_effects` when the forward requires it. An output-storage guarantee must follow from the actual operation and layout. Raise `UnsupportedOperation` from `build_spec` for configurations with unknown structural semantics so the graph retains the relevant barrier. Add a `build_recipe` only for edits that the standard declarations cannot express.
 - Check the expected joint dependencies and then run plan, apply, forward, and save/load on the project block. Exercise its actual mask and shape variants and a backward pass if it trains. Test unsupported requests as well. When the compact forward needs code changes, adapt the project model within the task's scope before exposing the removal.
 
-In a Kirigami source checkout, `docs/operator-support.md` describes the rule contract and `examples/fused_attention.py` shows a complete rule for a packed attention layout.
+In a Kirigami source checkout, `docs/reference/operator-support.md` describes the rule contract and `examples/fused_attention.py` shows a complete rule for a packed attention layout.
 
 ## Sparse parameter groups
 
@@ -45,7 +46,7 @@ groups = unique_groups(pruner.parameter_groups(space.candidates))
 regularizer = GroupLasso(groups)
 ```
 
-`GroupLasso` sums the norms of the groups. `GroupSquaredL2` is the squared alternative. Evaluate the penalty outside autocast, add the weighted term to the task loss, then apply the project's usual scaling and gradient accumulation to the combined loss.
+`GroupLasso` sums the groups' L2 norms. `GroupSquaredL2` sums half the squared L2 norm of each group. Each group adds its own term, so partially overlapping groups can penalize some coordinates more than once. Assign any per-group coefficients after deduplication to keep them aligned. Evaluate the penalty outside autocast, add the weighted term to the task loss, then apply the project's usual scaling and gradient accumulation to the combined loss.
 
 ## Plan and apply
 
