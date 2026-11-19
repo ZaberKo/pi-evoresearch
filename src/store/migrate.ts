@@ -1,10 +1,17 @@
 import Database from "better-sqlite3";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { attachmentKey } from "../attachment.js";
 import { inspectProcess } from "../process/state.js";
-import { errorMessage, fail } from "../util.js";
-import { validateSchema } from "./bootstrap.js";
+import { errorCode, errorMessage, fail } from "../util.js";
+import { hasBusinessTables, validateSchema } from "./bootstrap.js";
 import {
   databaseFormat,
   databaseMigrationPath,
@@ -12,109 +19,189 @@ import {
 } from "./format.js";
 
 type MigrationResult =
-  | { status: "missing" }
+  | { status: "missing" | "empty" }
   | { status: "current"; version: number }
   | { status: "migrated"; from: number; to: number; backupPath: string };
+
+function migrationError(error: unknown): string {
+  const message = errorMessage(error);
+  const code = errorCode(error);
+  if (/^SQLITE_(BUSY|LOCKED)(_|$)/.test(code))
+    return `SQLite database is busy (${message}). Wait for the other operation to finish or close the other Pi using the database, then retry /evoresearch migrate.`;
+  if (/^(SQLITE_(CANTOPEN|READONLY|PERM)(_|$)|EACCES$|EPERM$)/.test(code))
+    return `${message}. Check the file path and write permissions for the database and its directory.`;
+  if (["SQLITE_FULL", "ENOSPC", "EDQUOT"].includes(code))
+    return `${message}. Free space or check the storage quota on the filesystem containing the database, then retry.`;
+  if (/^SQLITE_(NOTADB|CORRUPT)(_|$)/.test(code))
+    return `${message}. Verify the database path and keep the original file while checking for a known-good backup.`;
+  if (code === "EIO" || /^SQLITE_IOERR(_|$)/.test(code))
+    return `${message}. Check the filesystem hosting the database before retrying.`;
+  return message;
+}
 
 async function requireOfflineDatabase(db: Database.Database): Promise<void> {
   const research = db
     .prepare(
-      `SELECT id FROM researches
+      `SELECT id, data FROM researches
        WHERE json_extract(data, '$.status') IS NOT 'stopped'
           OR json_extract(data, '$.supervisor_pid') IS NOT NULL
        LIMIT 1`,
     )
-    .pluck()
-    .get() as string | undefined;
-  if (research)
-    fail(
-      `Research ${research} has not been stopped. Use the previous EvoResearch version to stop all research using this database or reconcile an interrupted exit, then retry migration.`,
+    .get() as { id: string; data: string } | undefined;
+  if (research) {
+    const { id } = research;
+    const state = JSON.parse(research.data) as {
+      status: string;
+      supervisor_pid: number | null;
+      supervisor_start_identity: string | null;
+    };
+    const pid = state.supervisor_pid ?? null;
+    const owner = await inspectProcess(
+      pid,
+      state.supervisor_start_identity ?? null,
     );
+    if (owner === "alive")
+      fail(
+        `The Supervisor for research ${id} is still running (PID ${pid}; research status: ${state.status}). In the previous EvoResearch version, connect with /evoresearch attach ${id} and run /evoresearch stop. Close that Pi before retrying migration.`,
+      );
+    if (owner === "unknown")
+      fail(
+        `Cannot confirm that the Supervisor for research ${id} (PID ${pid}) has exited. Check the process on the host that started it. Use the previous EvoResearch version to stop the research or finish shutdown recovery before retrying migration.`,
+      );
+    fail(
+      `Research ${id} still needs shutdown recovery. In the previous EvoResearch version, run /evoresearch attach ${id} to finish saving the interrupted state, then close that Pi and retry migration.`,
+    );
+  }
 
+  const attachmentPrefix = attachmentKey("");
   const owners = db
-    .prepare("SELECT value FROM metadata WHERE key GLOB ?")
-    .pluck()
-    .all(attachmentKey("") + "*") as string[];
-  for (const value of owners) {
+    .prepare("SELECT key, value FROM metadata WHERE key GLOB ?")
+    .all(attachmentPrefix + "*") as { key: string; value: string }[];
+  for (const { key, value } of owners) {
     const owner = JSON.parse(value) as {
       pid: number;
       start_identity: string | null;
     };
     if ((await inspectProcess(owner.pid, owner.start_identity)) !== "exited")
       fail(
-        `A Pi attachment (PID ${owner.pid}) is still using this database or its exit cannot be confirmed. Detach there or close that Pi, then retry migration.`,
+        `A Pi attachment for research ${key.slice(attachmentPrefix.length)} (PID ${owner.pid}) may still be using this database. Run /evoresearch detach there or close that Pi, then retry migration.`,
       );
   }
 }
 
 async function backupDatabase(path: string): Promise<string> {
-  const directory = mkdtempSync(path + ".backup-");
-  const backupPath = join(directory, basename(path));
+  const prefix = path + ".backup-";
+  let directory: string | undefined;
   try {
+    directory = mkdtempSync(prefix);
+    const backupPath = join(directory, basename(path));
+    const partialPath = backupPath + ".partial";
     // A separate reader can include committed WAL data while the migration
     // connection holds the write reservation.
     const source = new Database(path, { readonly: true, fileMustExist: true });
     try {
-      await source.backup(backupPath);
+      await source.backup(partialPath);
     } finally {
       source.close();
     }
+    renameSync(partialPath, backupPath);
     return backupPath;
   } catch (error) {
-    rmSync(directory, { recursive: true, force: true });
-    throw error;
+    let message = `Backup location: ${directory ?? prefix + "*"}\n${migrationError(error)}`;
+    if (directory) {
+      try {
+        rmSync(directory, { recursive: true, force: true });
+      } catch (cleanupError) {
+        message += `\nCould not remove the incomplete backup at ${directory}. ${migrationError(cleanupError)}`;
+      }
+    }
+    throw new Error(message, { cause: error });
   }
 }
 
 export async function migrateDatabase(path: string): Promise<MigrationResult> {
-  if (!existsSync(path)) return { status: "missing" };
-  const db = new Database(path, { fileMustExist: true, timeout: 0 });
+  let db: Database.Database | undefined;
+  let activity = "open the database";
   let backupPath: string | undefined;
   try {
-    const from = databaseFormat(db);
-    if (from === DATA_FORMAT_VERSION) {
-      db.transaction(() => validateSchema(db, path)).deferred();
+    const file = statSync(path, { throwIfNoEntry: false });
+    if (!file) return { status: "missing" };
+    if (!file.isFile()) fail("Expected a regular SQLite database file.");
+    const connection = new Database(path, { fileMustExist: true, timeout: 0 });
+    db = connection;
+    activity = "read the database format";
+    const from = connection
+      .transaction(() => {
+        const version = databaseFormat(connection);
+        if (version === 0 && !hasBusinessTables(connection)) return null;
+        if (version === DATA_FORMAT_VERSION) {
+          activity = "validate the current database";
+          validateSchema(connection, path);
+        }
+        return version;
+      })
+      .deferred();
+    if (from === null) return { status: "empty" };
+    if (from === DATA_FORMAT_VERSION)
       return { status: "current", version: from };
-    }
+    activity = "find a supported migration path";
     const scripts = databaseMigrationPath(from, DATA_FORMAT_VERSION, path).map(
-      (file) => {
+      (file, index) => {
+        const step = `${from + index} → ${from + index + 1}`;
+        activity = `read the packaged migration ${step}`;
         try {
-          return readFileSync(file, "utf8");
+          return { step, sql: readFileSync(file, "utf8") };
         } catch (error) {
           throw new Error(
-            `Could not read a packaged database migration (${errorMessage(error)}). Reinstall EvoResearch and retry.`,
+            `Migration file: ${fileURLToPath(file)}\n${errorMessage(error)}. Check the installation or reinstall EvoResearch, then retry.`,
             { cause: error },
           );
         }
       },
     );
-    db.exec("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; BEGIN IMMEDIATE");
-    if (databaseFormat(db) !== from)
+    activity = "acquire the SQLite write lock";
+    connection.exec(
+      "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; BEGIN IMMEDIATE",
+    );
+    activity = "check the old database";
+    if (databaseFormat(connection) !== from)
       fail(
-        "Database format changed while preparing migration. Retry the command.",
+        "Database format changed while preparing migration. Retry /evoresearch migrate.",
       );
-    await requireOfflineDatabase(db);
+    await requireOfflineDatabase(connection);
+    activity = "create the pre-migration backup";
     backupPath = await backupDatabase(path);
-    for (const sql of scripts) db.exec(sql);
-    validateSchema(db, path);
-    const violation = db.prepare("PRAGMA foreign_key_check").get() as
+    for (const { step, sql } of scripts) {
+      activity = `apply migration ${step}`;
+      connection.exec(sql);
+    }
+    activity = "validate the migrated database";
+    validateSchema(connection, path);
+    const violation = connection.prepare("PRAGMA foreign_key_check").get() as
       { table: string; parent: string } | undefined;
     if (violation)
       fail(
         `Foreign key check failed in ${violation.table} (references ${violation.parent}).`,
       );
-    db.pragma(`user_version=${DATA_FORMAT_VERSION}`);
-    db.exec("COMMIT");
+    activity = `commit database format ${DATA_FORMAT_VERSION}`;
+    connection.pragma(`user_version=${DATA_FORMAT_VERSION}`);
+    connection.exec("COMMIT");
     return { status: "migrated", from, to: DATA_FORMAT_VERSION, backupPath };
   } catch (error) {
-    if (db.inTransaction) db.exec("ROLLBACK");
-    if (backupPath)
-      throw new Error(
-        `Database migration failed: ${errorMessage(error)}\nBackup: ${backupPath}`,
-        { cause: error },
-      );
-    throw error;
+    const lines = [`Could not ${activity} at ${path}.`, migrationError(error)];
+    if (db?.inTransaction) {
+      try {
+        db.exec("ROLLBACK");
+        if (backupPath) lines.push("Migration changes were rolled back.");
+      } catch (rollbackError) {
+        lines.push(
+          `Rollback failed. ${migrationError(rollbackError)} Verify the database before using it or retrying migration.`,
+        );
+      }
+    }
+    if (backupPath) lines.push(`Backup: ${backupPath}`);
+    throw new Error(lines.join("\n"), { cause: error });
   } finally {
-    db.close();
+    db?.close();
   }
 }

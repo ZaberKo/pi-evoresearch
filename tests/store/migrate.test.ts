@@ -1,14 +1,17 @@
 import Database from "better-sqlite3";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import * as processState from "../../src/process/state.js";
 import type { Evaluation } from "../../src/protocol/index.js";
 import { Store } from "../../src/store/index.js";
 import {
@@ -19,19 +22,47 @@ import { migrateDatabase } from "../../src/store/migrate.js";
 import { Queries } from "../../src/store/queries.js";
 import { researchFixture, workerFixture } from "../support/research.js";
 
+const failures = vi.hoisted(() => ({
+  backup: null as Error | null,
+  rollback: null as Error | null,
+}));
+vi.mock("better-sqlite3", async (importOriginal) => {
+  const { default: RealDatabase } = await importOriginal<{
+    default: typeof Database;
+  }>();
+  class TestDatabase extends RealDatabase {
+    override backup(path: string) {
+      if (failures.backup) return Promise.reject(failures.backup);
+      return super.backup(path);
+    }
+
+    override exec(sql: string) {
+      if (sql === "ROLLBACK" && failures.rollback) throw failures.rollback;
+      return super.exec(sql);
+    }
+  }
+  return { default: TestDatabase };
+});
+
 const directories: string[] = [];
 function tempDatabasePath() {
   const root = mkdtempSync(join(tmpdir(), "evo-migration-"));
   directories.push(root);
   return join(root, "state.sqlite");
 }
-function legacyDatabase(path: string) {
+function legacyDatabase(path: string, foreignKeys = true) {
   const db = new Database(path);
+  const sql = readFileSync(
+    new URL("../../drizzle/0000_baseline_v11.sql", import.meta.url),
+    "utf8",
+  );
   db.exec(
-    readFileSync(
-      new URL("../../drizzle/0000_baseline_v11.sql", import.meta.url),
-      "utf8",
-    ),
+    foreignKeys
+      ? sql
+      : sql.replaceAll(
+          /,\n\s+FOREIGN KEY \(`research_id`\) REFERENCES `researches`\(`id`\) ON UPDATE no action ON DELETE no action/g,
+          "",
+        ),
   );
   db.pragma("user_version=11");
   return db;
@@ -44,6 +75,7 @@ const parentColumn = (db: Database.Database) =>
     .get();
 
 afterEach(() => {
+  failures.backup = failures.rollback = null;
   for (const root of directories.splice(0))
     rmSync(root, { recursive: true, force: true });
 });
@@ -184,7 +216,7 @@ it("leaves the old schema and format intact if final validation fails", async ()
   try {
     db.exec("DROP INDEX workers_research_status");
     await expect(migrateDatabase(path)).rejects.toThrow(
-      /Unsupported SQLite schema for table workers[\s\S]*Backup:/,
+      /validate the migrated database[\s\S]*Unsupported SQLite schema for table workers[\s\S]*rolled back[\s\S]*Backup:/,
     );
     expect(databaseFormat(db)).toBe(11);
     expect(parentColumn(db)).toBeUndefined();
@@ -193,27 +225,55 @@ it("leaves the old schema and format intact if final validation fails", async ()
   }
 });
 
-it("requires stopped research and a released Pi attachment before migration", async () => {
+it("rolls back when a required foreign key is missing even without orphaned rows", async () => {
+  const path = tempDatabasePath();
+  const db = legacyDatabase(path, false);
+  try {
+    await expect(migrateDatabase(path)).rejects.toThrow(
+      /Foreign key definitions do not match[\s\S]*rolled back[\s\S]*Backup:/,
+    );
+    expect(databaseFormat(db)).toBe(11);
+    expect(parentColumn(db)).toBeUndefined();
+  } finally {
+    db.close();
+  }
+});
+
+it("preserves the failed migration step and backup path when rollback also fails", async () => {
   const path = tempDatabasePath();
   const db = legacyDatabase(path);
-  const id = "abcdefghijkl";
   try {
-    db.prepare("INSERT INTO researches (id, data) VALUES (?, ?)").run(
-      id,
-      JSON.stringify({ status: "paused", supervisor_pid: process.pid }),
+    db.exec("ALTER TABLE researches ADD COLUMN parent_research_id TEXT");
+    failures.rollback = new Database.SqliteError(
+      "simulated rollback I/O error",
+      "SQLITE_IOERR",
     );
     await expect(migrateDatabase(path)).rejects.toThrow(
-      `Research ${id} has not been stopped`,
+      /apply migration 11 → 12[\s\S]*duplicate column name[\s\S]*Rollback failed[\s\S]*simulated rollback I\/O error[\s\S]*Backup:/,
     );
-    db.prepare("UPDATE researches SET data=? WHERE id=?").run(
-      JSON.stringify({ status: "stopped", supervisor_pid: null }),
-      id,
+    const directory = readdirSync(dirname(path)).find((entry) =>
+      entry.startsWith("state.sqlite.backup-"),
     );
-    db.prepare("INSERT INTO metadata (key, value) VALUES (?, ?)").run(
-      "attachment_owner:" + id,
-      JSON.stringify({ pid: process.pid, start_identity: null }),
+    expect(readdirSync(join(dirname(path), directory!))).toEqual([
+      "state.sqlite",
+    ]);
+    expect(databaseFormat(db)).toBe(11);
+  } finally {
+    db.close();
+  }
+});
+
+it("preserves the database when the backup runs out of disk space", async () => {
+  const path = tempDatabasePath();
+  const db = legacyDatabase(path);
+  try {
+    failures.backup = new Database.SqliteError(
+      "database or disk is full",
+      "SQLITE_FULL",
     );
-    await expect(migrateDatabase(path)).rejects.toThrow("A Pi attachment");
+    await expect(migrateDatabase(path)).rejects.toThrow(
+      /create the pre-migration backup[\s\S]*Backup location:[\s\S]*disk is full[\s\S]*Free space/,
+    );
     expect(databaseFormat(db)).toBe(11);
     expect(parentColumn(db)).toBeUndefined();
     expect(readdirSync(dirname(path))).toEqual(["state.sqlite"]);
@@ -222,8 +282,146 @@ it("requires stopped research and a released Pi attachment before migration", as
   }
 });
 
+it.each([
+  { status: "running", owner: "alive", hint: "/evoresearch stop" },
+  { status: "paused", owner: "alive", hint: "/evoresearch stop" },
+  { status: "stopped", owner: "unknown", hint: "Check the process" },
+  { status: "running", owner: "exited", hint: "still needs shutdown recovery" },
+] as const)(
+  "rejects migration for $status research when its Supervisor is $owner",
+  async ({ status, owner, hint }) => {
+    const path = tempDatabasePath();
+    const db = legacyDatabase(path);
+    const id = "abcdefghijkl";
+    const pid = 1234;
+    const identity = "supervisor-identity";
+    const inspect = vi
+      .spyOn(processState, "inspectProcess")
+      .mockResolvedValue(owner);
+    try {
+      db.prepare("INSERT INTO researches (id, data) VALUES (?, ?)").run(
+        id,
+        JSON.stringify({
+          status,
+          supervisor_pid: pid,
+          supervisor_start_identity: identity,
+        }),
+      );
+      await expect(migrateDatabase(path)).rejects.toMatchObject({
+        message: expect.stringContaining(hint),
+      });
+      expect(inspect).toHaveBeenCalledWith(pid, identity);
+      expect(databaseFormat(db)).toBe(11);
+      expect(parentColumn(db)).toBeUndefined();
+      expect(readdirSync(dirname(path))).toEqual(["state.sqlite"]);
+    } finally {
+      inspect.mockRestore();
+      db.close();
+    }
+  },
+);
+
+it("requires a released Pi attachment even after research is stopped", async () => {
+  const path = tempDatabasePath();
+  const db = legacyDatabase(path);
+  const id = "abcdefghijkl";
+  try {
+    db.prepare("INSERT INTO researches (id, data) VALUES (?, ?)").run(
+      id,
+      JSON.stringify({ status: "stopped", supervisor_pid: null }),
+    );
+    db.prepare("INSERT INTO metadata (key, value) VALUES (?, ?)").run(
+      "attachment_owner:" + id,
+      JSON.stringify({ pid: process.pid, start_identity: null }),
+    );
+    await expect(migrateDatabase(path)).rejects.toThrow(
+      `A Pi attachment for research ${id} (PID ${process.pid})`,
+    );
+    expect(databaseFormat(db)).toBe(11);
+    expect(parentColumn(db)).toBeUndefined();
+    expect(readdirSync(dirname(path))).toEqual(["state.sqlite"]);
+  } finally {
+    db.close();
+  }
+});
+
+it("reports a busy database and migrates once the write lock is released", async () => {
+  const path = tempDatabasePath();
+  const db = legacyDatabase(path);
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    await expect(migrateDatabase(path)).rejects.toThrow(
+      /acquire the SQLite write lock[\s\S]*SQLite database is busy/,
+    );
+    expect(databaseFormat(db)).toBe(11);
+    expect(parentColumn(db)).toBeUndefined();
+    expect(readdirSync(dirname(path))).toEqual(["state.sqlite"]);
+    db.exec("ROLLBACK");
+    await expect(migrateDatabase(path)).resolves.toMatchObject({
+      status: "migrated",
+      from: 11,
+      to: 12,
+    });
+  } finally {
+    db.close();
+  }
+});
+
+it("rolls back the schema and version if SQLite cannot commit past a reader", async () => {
+  const path = tempDatabasePath();
+  const reader = legacyDatabase(path);
+  try {
+    reader.exec("BEGIN");
+    reader.prepare("SELECT id FROM researches").all();
+    await expect(migrateDatabase(path)).rejects.toThrow(
+      /commit database format 12[\s\S]*SQLite database is busy[\s\S]*rolled back[\s\S]*Backup:/,
+    );
+    reader.exec("ROLLBACK");
+    expect(databaseFormat(reader)).toBe(11);
+    expect(parentColumn(reader)).toBeUndefined();
+  } finally {
+    reader.close();
+  }
+});
+
 it("reports a missing database without creating it", async () => {
   const path = tempDatabasePath();
   expect(await migrateDatabase(path)).toEqual({ status: "missing" });
   expect(existsSync(path)).toBe(false);
+});
+
+it("reports an empty database without forcing users to delete it", async () => {
+  const path = tempDatabasePath();
+  writeFileSync(path, "");
+  await expect(migrateDatabase(path)).resolves.toEqual({ status: "empty" });
+  expect(readFileSync(path)).toHaveLength(0);
+  expect(readdirSync(dirname(path))).toEqual(["state.sqlite"]);
+});
+
+it("reports the path when it points to a directory or an invalid SQLite file", async () => {
+  const path = tempDatabasePath();
+  mkdirSync(path);
+  await expect(migrateDatabase(path)).rejects.toThrow(
+    /open the database at .*state\.sqlite[\s\S]*regular SQLite database file/,
+  );
+  rmSync(path, { recursive: true });
+  writeFileSync(path, "not a SQLite database");
+  await expect(migrateDatabase(path)).rejects.toThrow(
+    /read the database format at .*state\.sqlite[\s\S]*file is not a database[\s\S]*known-good backup/,
+  );
+});
+
+it("reports a missing old table before creating a backup", async () => {
+  const path = tempDatabasePath();
+  const db = legacyDatabase(path);
+  try {
+    db.exec("DROP TABLE researches");
+    await expect(migrateDatabase(path)).rejects.toThrow(
+      /check the old database[\s\S]*no such table: researches/,
+    );
+    expect(databaseFormat(db)).toBe(11);
+    expect(readdirSync(dirname(path))).toEqual(["state.sqlite"]);
+  } finally {
+    db.close();
+  }
 });

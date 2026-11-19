@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { getTableName } from "drizzle-orm";
 import { getTableConfig } from "drizzle-orm/sqlite-core";
 import * as tables from "./schema.js";
 import {
@@ -56,7 +57,7 @@ function enableWal(db: Database.Database): void {
   }
 }
 
-function hasBusinessTables(db: Database.Database): boolean {
+export function hasBusinessTables(db: Database.Database): boolean {
   return Boolean(
     db
       .prepare(
@@ -92,12 +93,58 @@ export function initializeDatabase(db: Database.Database, path: string): void {
   }).immediate();
 }
 
+function foreignKeysMatch(
+  db: Database.Database,
+  config: ReturnType<typeof getTableConfig>,
+): boolean {
+  const rows = db
+    .prepare(
+      `SELECT id, "table", "from", "to", on_update, on_delete
+       FROM pragma_foreign_key_list(?) ORDER BY id, seq`,
+    )
+    .all(config.name) as {
+    id: number;
+    table: string;
+    from: string;
+    to: string;
+    on_update: string;
+    on_delete: string;
+  }[];
+  const groups = new Map<number, string[][]>();
+  for (const row of rows) {
+    const columns = groups.get(row.id) ?? [];
+    columns.push([row.table, row.from, row.to, row.on_update, row.on_delete]);
+    groups.set(row.id, columns);
+  }
+  const actual = Array.from(groups.values(), (columns) =>
+    JSON.stringify(columns),
+  ).sort();
+  const expected = config.foreignKeys
+    .map((key) => {
+      const { columns, foreignColumns, foreignTable } = key.reference();
+      return JSON.stringify(
+        columns.map((column, index) => [
+          getTableName(foreignTable),
+          column.name,
+          foreignColumns[index]!.name,
+          (key.onUpdate ?? "no action").toUpperCase(),
+          (key.onDelete ?? "no action").toUpperCase(),
+        ]),
+      );
+    })
+    .sort();
+  return (
+    actual.length === expected.length &&
+    actual.every((key, index) => key === expected[index])
+  );
+}
+
 export function validateSchema(db: Database.Database, path: string): void {
   for (const table of Object.values(tables)) {
     const config = getTableConfig(table);
-    const reject = () =>
+    const reject = (detail = "") =>
       fail(
-        `Unsupported SQLite schema for table ${config.name} at ${path}. Check the database or restore a backup with the expected schema.`,
+        `Unsupported SQLite schema for table ${config.name} at ${path}.${detail} Check the database or restore a backup with the expected schema.`,
         "unsupported_schema",
       );
     const columns = db
@@ -159,5 +206,7 @@ export function validateSchema(db: Database.Database, path: string): void {
       )
         reject();
     }
+    if (!foreignKeysMatch(db, config))
+      reject(" Foreign key definitions do not match the expected schema.");
   }
 }

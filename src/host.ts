@@ -290,7 +290,9 @@ export default function evoresearch(pi: ExtensionAPI) {
             ctx.ui.notify(
               result.status === "current"
                 ? `Database is already at format ${result.version}.`
-                : "No saved research database to migrate.",
+                : result.status === "empty"
+                  ? "The database is empty. There is no saved research to migrate."
+                  : "No saved research database to migrate.",
               "info",
             );
           return;
