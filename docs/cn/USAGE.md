@@ -43,6 +43,8 @@ Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段�
 
 可在命令后附本次启动的用户输入，例如 `/evoresearch start 先调查缓存方案，再比较迭代深度。`。这段文字会加入 Researcher 的首条 user 消息，新建和从旧研究派生都支持；不传时省略，resume 不重复追加。引号、反斜杠和换行按原文保留。
 
+从有已保存对话的研究派生时，可以选择从摘要继续，也可以沿用原对话。遇到断电等中断时，沿用原对话可以直接接上最后一次保存的上下文。界面选项见[命令说明](COMMANDS.md#pi-中的命令)。
+
 `check` 不调用模型、不运行 setup 或实验，也不创建研究记录。baseline 必须已经完成；它能核对测量文件及均值，不能证明准备阶段每条命令成功、没有遗漏成功重复、结果来自最终代码。这些由准备 Agent 实际执行，并在交付说明中告知用户。后续 Worker 的正式实验另有运行时记录核验。
 
 交互式 Pi 中，start 新建或派生研究成功后直接进入研究面板，默认显示 Agents。按 Esc 返回普通 Pi，研究继续运行；用 `/evoresearch view` 或 `/evoresearch` 再次进入。普通 Pi 输入框的聊天不会发给 Researcher；面板 Researcher 会话的输入才发给 Researcher。所有 `/evoresearch ...` 管理命令在普通 Pi 输入框执行。

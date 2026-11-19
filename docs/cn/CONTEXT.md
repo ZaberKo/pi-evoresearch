@@ -18,7 +18,7 @@
 
 ### 摘要生成
 
-Researcher compact/refresh、从旧研究派生、子 Worker 的继承摘要，以及 Reviewer 初始背景摘要，统一调用 Pi 公开的 `generateSummary()`。输入为当前有效上下文的原生消息；Pi 负责序列化历史、使用摘要专用 system、将材料放进 `<conversation>`，并附加原生摘要格式和已有摘要的更新要求。各用途的说明通过 `customInstructions` 追加到同一条 user 消息末尾的 `Additional focus`，不替换原生摘要 system。Worker 的说明将父任务定位为新 assignment 的历史背景；Reviewer 的说明将 Researcher 讨论定位为独立审查任务的参考。
+Researcher compact/refresh、派生时选择从摘要继续、子 Worker 的继承摘要，以及 Reviewer 初始背景摘要，统一调用 Pi 公开的 `generateSummary()`。输入为当前有效上下文的原生消息；Pi 负责序列化历史、使用摘要专用 system、将材料放进 `<conversation>`，并附加原生摘要格式和已有摘要的更新要求。各用途的说明通过 `customInstructions` 追加到同一条 user 消息末尾的 `Additional focus`，不替换原生摘要 system。Worker 的说明将父任务定位为新 assignment 的历史背景；Reviewer 的说明将 Researcher 讨论定位为独立审查任务的参考。
 
 摘要请求独立于 Agent 的工作请求，不改变角色日常使用的 system prompt。Worker / Reviewer 后续普通压缩继续使用 Pi 原生 `compact()`，包括其跨轮次切分处理。两条路径共用独立的 [summary-request](../../src/pi/summary-request.ts) 模块：沿用 ModelRuntime 的凭据和调度，保留 API 错误恢复、取消和逐次用量记录，并对无效摘要追加反馈。只有完整摘要及后续消息准备成功后才更新上下文；请求失败、取消或纠错耗尽都不保存不完整摘要。普通文本中的工具协议标记不属于结构化工具调用，原生摘要函数并不保证识别这类异常内容。
 
@@ -34,10 +34,10 @@ Researcher compact/refresh、从旧研究派生、子 Worker 的继承摘要，�
 | 新建 Reviewer                   | 独立会话；派发时 Researcher 的摘要 + 近期对话文字摘录，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息；通过工具按需读取 diff 和文件     | 不附研究状态总表或 inbox   |
 | 复用 Reviewer                   | 自身当前保留的审查上下文                                                    | assignment.md 路径、本轮提交、Worker/工作区及任务文件路径                 | 不附研究状态总表或 inbox   |
 | refresh 后的 Researcher         | 原会话追加旧有效上下文的摘要                                                | 继续说明、任务与项目路径，可附 handoff                                     | 当前尚未结束的 Worker 简表 |
-| 从已停止研究派生的 Researcher   | 有来源对话时，以摘要初始化新会话                                            | 派生说明、本次可选输入、任务与项目路径，可附来源 handoff                   | 可查询来源研究的历史记录   |
+| 从已停止研究派生的 Researcher   | 有来源对话时，新会话可从摘要或保存的原对话继续                                | 派生说明、本次可选输入、任务与项目路径，可附来源 handoff                   | 可查询来源研究的历史记录   |
 | API 恢复的角色                  | 原进程、原会话的有效上下文                                                  | 不新增 Continue 或初始化任务；Researcher 可接收本次恢复状态通知           | 未交付通知按既有队列保存   |
 
-三个角色都将当前任务和开始工作的说明合并为一条首次 user 消息，通过 Pi 原生 `prompt()` 写入和执行，不预先追加独立的任务消息。子 Worker 的继承摘要仍由 Pi compaction 承载，然后追加这一条当前任务消息。框架不自动恢复因内部故障退出的 Worker。API 错误保留原角色和会话，恢复时继续 Pi 原生请求，不追加启动输入。Researcher refresh 在同一会话内追加不保留旧对话原文的摘要；从已停止研究派生则以旧对话摘要初始化新会话并追加启动说明。Researcher 内部故障后的 resume 重新打开原会话，不用摘要替代旧对话。
+三个角色都将当前任务和开始工作的说明合并为一条首次 user 消息，通过 Pi 原生 `prompt()` 写入和执行，不预先追加独立的任务消息。子 Worker 的继承摘要仍由 Pi compaction 承载，然后追加这一条当前任务消息。框架不自动恢复因内部故障退出的 Worker。API 错误保留原角色和会话，恢复时继续 Pi 原生请求，不追加启动输入。Researcher refresh 在同一会话内追加不保留旧对话原文的摘要。从已停止研究派生时，启动说明写入新的会话。Researcher 内部故障后的 resume 重新打开原会话，不用摘要替代旧对话。
 
 三者的首次 user 消息都先说明当前要做什么，再给出 assignment（如有）、身份与文件路径。Reviewer 另外将 Researcher 的历史参考材料放在本轮任务之后，并明确说明它不是待续接的对话或当前指令。
 
@@ -67,26 +67,30 @@ The user provided the following message when starting this research:
 </user_message>
 ```
 
-用户输入与路径属于同一条首轮 user 消息，不预设为探索方向或仅适用于首批 proposal。不输入或只输入空白时，说明和标签块整体省略。命令后的正文保留引号、反斜杠和换行；标签内的 `&`、`<`、`>` 进行 XML 转义。选择从旧研究派生时使用本次输入，不传则不额外插入旧输入；原会话中的历史内容仍按原有摘要流程保留。API 恢复和内部故障 resume 不重复追加启动输入。
+用户输入与路径属于同一条首轮 user 消息，不预设为探索方向或仅适用于首批 proposal。不输入或只输入空白时，说明和标签块整体省略。命令后的正文保留引号、反斜杠和换行；标签内的 `&`、`<`、`>` 进行 XML 转义。派生时按所选方式继承历史，首条新消息使用本次输入。API 恢复和内部故障 resume 不重复追加启动输入。
 
 ## Researcher 的摘要与程序消息
 
-Researcher 的普通 compact、refresh 和从旧研究派生共用 `researcherSummary()`，只生成历史讨论摘要：保留假设、决策、实测观察、相关 Worker/run/commit、文件引用和未解决问题，精简重复日志及过时状态。通过 Pi 原生 compaction 保存，发送给模型时由 Pi 包在 `<summary>...</summary>` 中。程序不再往摘要正文拼接文件路径、数据库快照或启动说明。
+Researcher 的普通 compact、refresh 和派生时的摘要共用 `researcherSummary()`，保留历史讨论中的假设、决策、实测观察、相关 Worker/run/commit、文件引用和未解决问题，精简重复日志及过时状态。摘要保存为 Pi 原生 compaction，由 Pi 包在 `<summary>...</summary>` 中发送。文件路径、数据库状态和启动说明通过程序消息提供。
 
 程序消息由角色消息模板构造，与摘要分开：
 
 - 首次启动和从旧研究派生，共用初始消息结构：对应场景的开场说明、可选的本次 start 用户输入、任务/spec/baseline/仓库/研究目录路径。
 - refresh 后使用继续消息：从摘要继续研究的说明，以及相同的文件路径；不重新发送 start 的用户输入。
 - 存在 `researcher_handoff.md` 时，这些消息附上路径与读取说明，不展开正文。存在尚未结束的 Worker 时附上 ID、描述、状态简表，提示用 `get_worker` 查询更新；没有则省略。包括 queued/running/reviewing/evaluating/api_error/cancelling，排除 completed/abandoned/cancelled/failed/interrupted。不附完整 assignment、全部历史结果或 inbox。
-- 从旧研究派生时，用下面这段固定文字替换默认启动说明，放在同一条 user 消息开头、用户本次追加内容之前，不包额外标签，也不重复默认启动说明：
+- 从摘要继续时，首条 user 消息以这段派生说明开头，后接本次追加内容：
 
   ```text
   The user started a new branch of research from a stopped research. Continue from the summary and saved results. The previous Workers and Reviewers remain available as historical records.
   ```
 
-  源研究如果有 `researcher_handoff.md`，启动消息附上原文件路径。退出时间、详细错误和中断任务仍可从原研究查看。
+  沿用原对话时，说明改为继续继承的对话和已保存的结果。源研究如果有 `researcher_handoff.md`，两种方式都会在启动消息附上原文件路径。退出时间、详细错误和中断任务仍可从原研究查看。
 
-首次启动没有摘要。派生时，有来源对话则在新的 JSONL 中保存旧有效上下文的摘要，再发送初始任务消息。refresh 在原 JSONL 中保存摘要，再发送继续消息。两种含摘要的路径都不保留旧对话尾部原文，refresh 的 Full History 仍可查看原历史。
+### 派生时继承原对话
+
+**从摘要继续**是默认选项。框架总结旧会话的有效上下文，再在新会话发送启动消息。**沿用原对话**使用源研究保存的 `SessionRef`，将对话、工具结果、压缩摘要和分支关系复制到带新 ID 和工作目录的 Pi JSONL。旧扩展的内部记录与系统消息作为历史元数据保存。新系统提示和工具由本次配置初始化，继承的压缩摘要只提供历史上下文。Pi 打开新文件、按记录的 leaf 恢复对话，框架随即提交本次启动消息。
+
+沿用原对话时，**Full History** 包含复制的原文，**Context** 由 Pi 根据最后登记的对话位置及已有摘要重建。强杀后也使用这一位置，未登记的文件尾部留在源 JSONL。派生阶段跳过摘要请求，普通压缩仍按 Pi 的上下文规则触发。源 JSONL 保持只读，新会话用自己的标记统计用量。没有来源对话时，Researcher 根据已有研究记录启动。
 
 ### compact：同一会话保留近期对话
 
@@ -247,7 +251,7 @@ Researcher 内部故障后先结束旧角色和资源。resume 将研究设为 r
 
 JSONL 损坏、会话身份或分支内容不符时仍明确失败。仅缺少工具返回不再阻止恢复：Pi 在构造请求时为正常调用补入 `No result provided` 错误结果，error/aborted 回复沿用 Pi 的省略规则；占位不写回 JSONL。框架不恢复原请求或逐工具回滚副作用。内部故障的 Worker／Reviewer 不自动恢复，Supervisor 仍保存其错误、会话和实验记录。错误恢复不增加刷新计数。
 
-从已停止研究派生复用这套 summary 机制，源研究的退出原因和实验记录仍可查询；旧对话中的未完成调用只作为摘要素材，不作为工具调用重放。派生研究的刷新计数从零开始。命令入口的状态核对不创建 Agent，详见 [STORAGE.md](STORAGE.md)。
+从已停止研究派生时，源研究的退出原因和实验记录仍可查询。旧工具调用只作为历史消息处理，缺少返回时沿用 Pi 的原生上下文处理。派生研究的刷新计数从零开始。命令入口的状态核对不创建 Agent，详见 [STORAGE.md](STORAGE.md)。
 
 正常 stop 或后台 Supervisor 收到退出信号时，角色先中断会话和辅助任务，等待当前工具与压缩请求收尾，再提交最终会话引用，等待所属进程的统一退出流程收尾，不另设短超时。这样最后产生的工具结果也能进入已记录历史；收尾提交不会因为普通任务的取消信号而被立即拒绝。强制结束进程仍可能缺少这一最后提交。退出前台 Pi 不停止后台 Supervisor 或角色；新 Pi 可通过 `/evoresearch attach` 重新连接。
 

@@ -8,6 +8,7 @@ import {
   type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import type { SessionRef } from "../protocol/index.js";
+import { atomicWrite } from "../util.js";
 import { sessionBranch } from "./context-entries.js";
 
 /** Display caches share invalidation for appends, replacements and in-place edits. */
@@ -167,4 +168,55 @@ export function openRecordedSession(
       "The current session branch no longer descends from the recorded leaf.",
     );
   return SessionManager.open(ref.file_path, sessionDir, cwd);
+}
+
+/** Install verified history under a new Pi identity and continue at the saved leaf. */
+export async function forkRecordedSession(
+  ref: SessionRef,
+  cwd: string,
+  sessionDir: string,
+): Promise<SessionManager> {
+  if (!ref.leaf_id) throw new Error("The source session has no conversation.");
+  const { manager: source } = await readRecordedSessionAsync(ref, cwd);
+  const fresh = SessionManager.create(cwd, sessionDir, {
+    parentSession: ref.file_path,
+  });
+  const file = fresh.getSessionFile();
+  const header = fresh.getHeader();
+  if (!file || !header)
+    throw new Error("Could not prepare the forked Pi session.");
+
+  // The new session owns its plugin state, system prompt and tool loadout.
+  // Preserve old setup records and their IDs as inert history so branch and
+  // compaction boundaries still resolve.
+  const archivedType = "evoresearch.inherited_metadata";
+  const entries = source.getEntries().map((entry): SessionEntry => {
+    if (
+      (entry.type === "custom" && entry.customType !== archivedType) ||
+      (entry.type === "message" && entry.message.role === "system")
+    ) {
+      const { id, parentId, timestamp } = entry;
+      return {
+        type: "custom",
+        id,
+        parentId,
+        timestamp,
+        customType: archivedType,
+        data: entry,
+      };
+    }
+    if (entry.type === "compaction" && entry.systemMessage) {
+      const { systemMessage, ...summary } = entry;
+      return summary;
+    }
+    return entry;
+  });
+  await atomicWrite(
+    file,
+    [header, ...entries].map((entry) => JSON.stringify(entry)).join("\n") +
+      "\n",
+  );
+  const fork = SessionManager.open(file, sessionDir, cwd);
+  fork.branch(ref.leaf_id);
+  return fork;
 }

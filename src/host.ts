@@ -25,6 +25,7 @@ import { resolveConfig } from "./config/index.js";
 import { repositoryRoot } from "./git.js";
 import { projectConflictMessage } from "./supervisor/project.js";
 import { reconcileInterruptedResearches } from "./supervisor/recovery.js";
+import type { ResearcherForkMode } from "./supervisor/researcher-context.js";
 import { errorMessage } from "./util.js";
 import type { DashboardConfig, TaskLimits } from "./protocol/index.js";
 import { parseTask, researchTask } from "./task/index.js";
@@ -384,6 +385,7 @@ export default function evoresearch(pi: ExtensionAPI) {
             .map(({ research }) => research)
             .filter((research) => research.supervisor_instance_id);
           let parentResearchId: string | undefined;
+          let researcherForkMode: ResearcherForkMode | undefined;
           if (ctx.hasUI && saved.length) {
             const repo = await repositoryRoot(ctx.cwd);
             // Locate the task for the picker. Startup handles reading and validation.
@@ -412,8 +414,19 @@ export default function evoresearch(pi: ExtensionAPI) {
                 choices,
               );
               if (!choice) return;
-              parentResearchId =
-                previous[choices.indexOf(choice) - 1]?.research_id;
+              const parent = previous[choices.indexOf(choice) - 1];
+              parentResearchId = parent?.research_id;
+              if (parent?.researcher_session?.leaf_id) {
+                const summary = "Continue from summary";
+                const history = "Continue with original conversation";
+                const context = await ctx.ui.select(
+                  "How should the Researcher continue?",
+                  [summary, history],
+                );
+                if (!context) return;
+                researcherForkMode =
+                  context === history ? "history" : "summary";
+              }
             }
           }
           await attach(
@@ -427,6 +440,7 @@ export default function evoresearch(pi: ExtensionAPI) {
               startupInput,
               projectTrusted,
               ...(parentResearchId ? { parentResearchId } : {}),
+              ...(researcherForkMode ? { researcherForkMode } : {}),
             }),
           );
           ctx.ui.notify(

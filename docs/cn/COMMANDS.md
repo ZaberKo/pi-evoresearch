@@ -29,6 +29,8 @@
 
 `start` 后的整段正文作为可选用户输入，保留引号、反斜杠和换行，无须额外加引号。它与框架说明、文件路径合为 Researcher 的一条首轮 user 消息，适用于新建和从旧研究派生。不传或仅有空白时省略；下次显式 start 不传时不重复插入上次输入，resume 不重新追加。
 
+选择有 Researcher 对话的旧研究后，默认的 **Continue from summary** 会用旧对话的摘要初始化新会话。选 **Continue with original conversation** 则从最后保存的对话位置接着做，跳过派生时的摘要。两项都会用新会话发送本次的启动说明和可选输入。
+
 在任意目录的普通 Pi 输入框执行 `/evoresearch migrate-db`。确认框默认选中 **Cancel**，选择 **Back up and migrate** 才会开始备份与升级。升级成功后会显示备份路径。[支持范围与升级步骤](DATABASE.md#数据库迁移)
 
 ## 暂停与恢复的准确含义

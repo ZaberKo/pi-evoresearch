@@ -7,14 +7,20 @@ import { getHostModules } from "../../src/pi/host-modules.js";
 import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { parseSessionEntries } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
 import { mergeConfig } from "../../src/config/index.js";
 import { forkResearch } from "../../src/client.js";
 import { git } from "../../src/git.js";
 import { researchTask } from "../../src/task/index.js";
 import { subagentsPackagePath } from "../support/research-session.js";
-import { writeSessionFile } from "../support/session-file.js";
-import type { Research } from "../../src/protocol/index.js";
+import {
+  branchHash,
+  readRecordedSession,
+} from "../../src/pi/session-records.js";
+import { sessionBranch } from "../../src/pi/context-entries.js";
+import { ResearchUsageReader } from "../../src/server/research-usage.js";
+import type { Research, SessionRef } from "../../src/protocol/index.js";
 import { processIdentity } from "../../src/process/identity.js";
 import { researchOwnerState } from "../../src/supervisor/processes.js";
 import { reconcileStoppedResearch } from "../../src/supervisor/recovery.js";
@@ -53,7 +59,12 @@ it("records a child startup failure before ownership even when the new research 
   expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(false);
 });
 
-it("detaches Supervisor ownership from Pi and forks a stopped research with current configuration", async () => {
+it.each(["summary", "history"] as const)(
+  "forks with %s and current configuration after the detached Supervisor exits",
+  verifyDetachedFork,
+);
+
+async function verifyDetachedFork(mode: "summary" | "history") {
   const { startSupervisor } = await import("../../src/supervisor/detached.js");
   const stop = async (researchId = f.s.research_id) => {
     const state = f.store.getResearch(researchId);
@@ -105,20 +116,38 @@ it("detaches Supervisor ownership from Pi and forks a stopped research with curr
   await git(f.root, ["add", "."]);
   await git(f.root, ["commit", "-m", "Prepare baseline"]);
   const commit = (await git(f.root, ["rev-parse", "HEAD"])).trim();
-  const source = writeSessionFile(join(agentDir, "previous-researcher.jsonl"), [
-    {
-      id: "previous-message",
-      parentId: null,
-      type: "message",
-      timestamp: new Date().toISOString(),
-      message: {
-        role: "user",
-        content: "Original research conversation",
-        timestamp: Date.now(),
-      },
+  // Keep a saved native file fixture so a Pi format change exercises old history.
+  const transcript = await readFile(
+    new URL("../fixtures/researcher-fork-source.jsonl", import.meta.url),
+    "utf8",
+  );
+  const [sourceHeader, ...records] = parseSessionEntries(transcript);
+  if (sourceHeader?.type !== "session")
+    throw new Error("Missing Researcher fixture header");
+  const entries = records.filter((entry) => entry.type !== "session");
+  const source: SessionRef = {
+    file_path: join(agentDir, "previous-researcher.jsonl"),
+    session_id: sourceHeader.id,
+    leaf_id: "saved-answer",
+    last_entry_id: entries.at(-1)!.id,
+    branch_hash: branchHash(sessionBranch(entries, "saved-answer")),
+  };
+  const lateRecord = {
+    type: "message",
+    id: "unrecorded-reply",
+    parentId: source.last_entry_id,
+    timestamp: sourceHeader.timestamp,
+    message: {
+      role: "user",
+      content: "Complete record beyond the saved boundary",
+      timestamp: Date.parse(sourceHeader.timestamp),
     },
-  ]);
-  const originalSession = await readFile(source.file_path, "utf8");
+  };
+  const originalSession =
+    transcript +
+    JSON.stringify(lateRecord) +
+    '\n{"type":"message","content":"Unfinished tail';
+  await writeFile(source.file_path, originalSession);
   const handoff = join(f.s.directory, "researcher_handoff.md");
   await mkdir(f.s.directory, { recursive: true });
   await writeFile(handoff, "Source handoff");
@@ -208,19 +237,24 @@ it("detaches Supervisor ownership from Pi and forks a stopped research with curr
       last_error: null,
     });
   });
-  await stop();
-  expect(f.store.reviews(f.s.research_id)[0]).toMatchObject({
-    status: "interrupted",
-    last_error: { operation: "shutdown" },
-    finished_at: expect.any(Number),
-  });
-  expect(f.store.getResearch(f.s.research_id).supervisor_pid).toBeNull();
-  expect(
-    f.store.metadata<SupervisorRun>(supervisorRunKey(f.s.research_id, instance))
-      ?.exit?.reason,
-  ).toBe("user_stop");
-  expect(f.store.workers(f.s.research_id)[0]?.status).toBe("interrupted");
-  const stopped = f.store.getResearch(f.s.research_id);
+  if (mode === "history") {
+    const owner = f.store.getResearch(f.s.research_id);
+    process.kill(owner.supervisor_pid!, "SIGKILL");
+    await vi.waitFor(
+      async () => expect(await researchOwnerState(owner)).toBe("stopped"),
+      { timeout: 10_000 },
+    );
+  } else {
+    await stop();
+  }
+  const beforeFork = f.store.getResearch(f.s.research_id);
+  expect(beforeFork.researcher_session).toEqual(source);
+  if (mode === "history")
+    expect(
+      f.store.metadata<SupervisorRun>(
+        supervisorRunKey(f.s.research_id, instance),
+      )?.exit,
+    ).toBeUndefined();
   const configDir = join(f.root, ".pi", "evoresearch");
   await mkdir(configDir, { recursive: true });
   const file = join(configDir, "config.jsonc");
@@ -243,9 +277,11 @@ it("detaches Supervisor ownership from Pi and forks a stopped research with curr
   await git(f.root, ["commit", "-m", "Update run configuration"]);
   vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
   const provider = join(agentDir, "provider.ts");
+  const firstRequest = join(agentDir, "first-request.json");
   await writeFile(
     provider,
     `
+      import { writeFileSync } from "node:fs";
       import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
       export default function(pi) {
         const fixture = fauxProvider({
@@ -254,8 +290,11 @@ it("detaches Supervisor ownership from Pi and forks a stopped research with curr
           tokensPerSecond: Infinity,
         });
         fixture.setResponses([
-          fauxAssistantMessage("Summary for the fork"),
-          fauxAssistantMessage("Ready to continue"),
+          ${mode === "summary" ? 'fauxAssistantMessage("Summary for the fork"),' : ""}
+          (context) => {
+            writeFileSync(${JSON.stringify(firstRequest)}, JSON.stringify(context.messages));
+            return fauxAssistantMessage("Ready to continue");
+          },
         ]);
         pi.registerProvider(fixture.provider);
       }
@@ -270,7 +309,32 @@ it("detaches Supervisor ownership from Pi and forks a stopped research with curr
   );
   const fork = await forkResearch(f.s.research_id, {
     defaults: { model: "fixture/default", thinkingLevel: "low" },
+    ...(mode === "history"
+      ? {
+          researcherForkMode: mode,
+          startupInput: "New fork startup guidance",
+        }
+      : {}),
   });
+  const stopped = f.store.getResearch(f.s.research_id);
+  expect(stopped).toMatchObject({
+    status: "stopped",
+    supervisor_pid: null,
+    researcher_session: source,
+  });
+  expect(f.store.reviews(f.s.research_id)[0]).toMatchObject({
+    status: "interrupted",
+    last_error: {
+      operation: mode === "history" ? "reconcile_interruption" : "shutdown",
+    },
+    finished_at: expect.any(Number),
+  });
+  expect(
+    f.store.metadata<SupervisorRun>(supervisorRunKey(f.s.research_id, instance))
+      ?.exit?.reason,
+  ).toBe(mode === "history" ? "unclean_exit" : "user_stop");
+  expect(f.store.workers(f.s.research_id)[0]?.status).toBe("interrupted");
+  if (mode === "summary") expect(stopped).toEqual(beforeFork);
   expect(fork.research).toMatchObject({
     baseline: { commit },
     limits: { max_proposals: 5 },
@@ -288,14 +352,15 @@ it("detaches Supervisor ownership from Pi and forks a stopped research with curr
   expect(forkId).not.toBe(stopped.research_id);
   expect(fork.research.directory).not.toBe(stopped.directory);
   expect(fork.research.created_at).toBeGreaterThan(stopped.created_at);
-  expect(f.store.getResearch(stopped.research_id)).toEqual(stopped);
-  expect(fork.research).not.toHaveProperty("startup_input");
+  expect(fork.research.startup_input).toBe(
+    mode === "history" ? "New fork startup guidance" : undefined,
+  );
   expect(fork.research.supervisor_instance_id).not.toBe(instance);
   expect(fork.research.config.effective.dashboard).not.toHaveProperty(
     "basic_auth",
   );
   expect(
-    f.store.snapshot(f.s.research_id, stopped.state_version).research.config,
+    f.store.snapshot(f.s.research_id, beforeFork.state_version).research.config,
   ).toEqual(stopped.config);
   expect(JSON.stringify(f.store.events(forkId, 0))).not.toContain(
     "reload-secret",
@@ -305,16 +370,95 @@ it("detaches Supervisor ownership from Pi and forks a stopped research with curr
       const session = f.store.getResearch(forkId).researcher_session;
       expect(session?.file_path).toBeTruthy();
       expect(session?.file_path).not.toBe(source.file_path);
-      const history = await readFile(session!.file_path, "utf8");
-      expect(history).toContain("Summary for the fork");
-      expect(history).toContain("Previous research handoff:");
-      expect(history).not.toContain("Original research conversation");
+      expect(session?.session_id).not.toBe(source.session_id);
+      const { manager, header } = readRecordedSession(
+        session!,
+        fork.research.directory,
+      );
+      const entries = manager.getEntries();
+      const history = JSON.stringify(entries);
+      expect(history).toContain("Ready to continue");
+      expect(history).not.toContain("Unfinished tail");
+      expect(history).not.toContain(
+        "Complete record beyond the saved boundary",
+      );
+      const messages = await readFile(firstRequest, "utf8");
+      expect(messages).toContain("Previous research handoff:");
+      expect(messages).not.toContain("Original research conversation");
+      if (mode === "summary") {
+        expect(messages).toContain("Summary for the fork");
+        expect(history).not.toContain("Original research conversation");
+      } else {
+        expect(header).toMatchObject({
+          cwd: fork.research.directory,
+          parentSession: source.file_path,
+        });
+        expect(history).toContain("Original research conversation");
+        expect(history).toContain("Another branch within the saved history");
+        expect(entries).toContainEqual(
+          expect.objectContaining({
+            type: "custom",
+            customType: "evoresearch.usage_scope",
+            parentId: source.leaf_id,
+            data: { session_id: session!.session_id },
+          }),
+        );
+        expect(
+          entries.filter((entry) => entry.type === "compaction"),
+        ).toMatchObject([
+          {
+            id: "old-compaction",
+            summary: "Previous compaction summary",
+            firstKeptEntryId: "retained",
+          },
+        ]);
+        expect(entries).toContainEqual(
+          expect.objectContaining({
+            type: "custom",
+            customType: "evoresearch.inherited_metadata",
+            data: expect.objectContaining({
+              customType: "subagent-notify-pending",
+            }),
+          }),
+        );
+        expect(
+          entries.filter((entry) => entry.type === "custom_message"),
+        ).toHaveLength(0);
+        expect(
+          entries.findLast((entry) => entry.type === "model_change"),
+        ).toMatchObject({
+          provider: "fixture",
+          modelId: "default",
+        });
+        expect(messages).toContain("Previous compaction summary");
+        expect(messages).toContain("Retained before compaction");
+        expect(messages).toContain("Archived tool result");
+        expect(messages).toContain(
+          "You direct asynchronous population research",
+        );
+        expect(messages).not.toContain("Old Researcher system prompt");
+        expect(messages).not.toContain("Old compaction system checkpoint");
+        expect(messages).not.toContain("old_lookup");
+        expect(messages).toContain("Saved branch result");
+        expect(messages).toContain("Continue from the inherited conversation");
+        expect(messages).toContain("New fork startup guidance");
+        expect(messages).not.toContain(
+          "Another branch within the saved history",
+        );
+        expect(messages).not.toContain("Undelivered notice from old research");
+        const usage = await new ResearchUsageReader().read([
+          session!.file_path,
+        ]);
+        expect(usage.total_tokens).toBeLessThan(20_000);
+        expect(usage.incomplete).toBe(false);
+      }
     },
     { timeout: 12_000 },
   );
   await stop(forkId);
+  expect(f.store.getResearch(stopped.research_id)).toEqual(stopped);
   expect(await readFile(source.file_path, "utf8")).toBe(originalSession);
-});
+}
 
 it.each(["stop", "kill", "agent"] as const)(
   "drains a detached Supervisor's role, guard and command before recovery (%s)",

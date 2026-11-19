@@ -40,6 +40,7 @@ import {
 } from "./supervisor/processes.js";
 import { reconcileStoppedResearch } from "./supervisor/recovery.js";
 import { setForkResearcherContext } from "./supervisor/fork-context.js";
+import type { ResearcherForkMode } from "./supervisor/researcher-context.js";
 import {
   supervisorRunKey,
   type SupervisorRun,
@@ -283,6 +284,7 @@ interface ResearchStartupOptions {
   projectTrusted?: boolean;
   startupInput?: string;
   defaults?: RoleConfig;
+  researcherForkMode?: ResearcherForkMode;
 }
 
 function withPiModelDefaults(
@@ -409,7 +411,12 @@ export async function startResearch(
         initialize(source) {
           if (!source) return;
           requireSupervisorCommandCleanup(store, source.research_id);
-          setForkResearcherContext(store, research.research_id, source);
+          setForkResearcherContext(
+            store,
+            research.research_id,
+            source,
+            options.researcherForkMode,
+          );
         },
       });
     } catch (error) {

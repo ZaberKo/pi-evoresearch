@@ -89,6 +89,8 @@ The Supervisor runs independently in the background. Closing the panel, browser 
 
 `pause` blocks new model requests; requests already sent, tools and background experiments can finish. `resume` continues the current sessions, including active Agents waiting after an API error, and can apply changed limits in `research.md` without resetting spent budget. Researcher errors pause the research; fix the cause before resuming. Proposal and time budgets only limit new Workers. To continue a stopped research, use `start` and choose it as the source of a fork. The fork has its own budget and event history and can inspect the source's saved Workers and runs. The source stays stopped.
 
+When the source has a saved Researcher conversation, choose **Continue from summary** (the default) or **Continue with original conversation**. The latter copies the saved history into the new session and continues at the recorded conversation position without a startup summary.
+
 Append optional text after `start`, for example `/evoresearch start First investigate caching, then compare iteration depths.` It becomes part of the Researcher's first user message for a new research or fork. Quotes, backslashes and line breaks are preserved; extra quoting is unnecessary. Omit it to start without an additional message.
 
 See [TUI controls and usage](docs/cn/USAGE.md), [command behavior](docs/cn/COMMANDS.md) and [dashboard views](docs/cn/UI.md).

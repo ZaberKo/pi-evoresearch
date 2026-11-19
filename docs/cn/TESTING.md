@@ -105,6 +105,8 @@ Supervisor 的 `*-service.test.ts` 直接验证 ResearchService：Worker 派发�
 
 [session-initial-input](../../tests/pi/session-initial-input.test.ts) 检查首次启动、派生初始化和 refresh 时模型收到的消息。摘要只含历史，文件路径和 handoff 在摘要之外，start 输入只在启动时发送，派生说明只出现在派生后的首次任务消息里。session-compaction 验证普通压缩将程序信息另存为 user 消息、不混入摘要，且不额外触发模型请求；准备继续消息时取消仍保留旧上下文。
 
+[daemon.test.ts](../../tests/supervisor/daemon.test.ts) 用固定的 Pi JSONL 样本验证两种派生方式。沿用原对话的用例实际强杀 Supervisor，再从启动流程收尾并派生，验证模型接收已保存分支的摘要、工具结果和本次启动消息。新会话使用自己的 ID、目录、系统提示、工具和用量范围。测试还检查源文件保留原样，以及未登记的尾部和旧扩展待发通知的隔离。
+
 [summary](../../tests/pi/summary.test.ts) 核对真实 Pi 摘要请求：原生摘要 system、对话与旧摘要边界、原生输出格式、末尾的用途说明，以及 thinking 省略和工具输出截短。配合 [session-usage](../../tests/pi/session-usage.test.ts)、[model-control](../../tests/pi/model-control.test.ts) 和 [native-compaction](../../tests/pi/native-compaction.test.ts)，验证各角色实际入口、API 重试耗尽后的原地恢复、取消、无效输出不替换上下文，以及成功和失败尝试的用量不遗漏、不重复。
 
 [summary-request](../../tests/pi/summary-request.test.ts) 验证独立摘要纠错模块：截断、空白及 thinking-only 输出追加第二轮反馈；多个工具调用逐个返回错误但不执行工具；不同无效输出共用三次纠错上限；输入溢出直接返回模型、窗口、服务原因和建议，完整成功摘要不因本地窗口设置被拒绝；API 重试及暂停／恢复保留当前纠错请求，stop 不再请求。临时对话不写入 JSONL 或正式上下文，每个尝试的用量正常记录，后续摘要不会带入上次纠错内容。普通文本中的 DSML 不作特殊处理。

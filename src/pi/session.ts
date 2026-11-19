@@ -51,6 +51,7 @@ import type {
   RoleConfig,
   SessionRef,
 } from "../protocol/index.js";
+import { forkRecordedSession } from "./session-records.js";
 import {
   reference,
   openRecordedSession,
@@ -78,6 +79,8 @@ export interface ResearchSessionOptions {
   parentRef?: SessionRef | null;
   /** Pending summary reset. With sessionRef, append it to the same history. */
   refreshSource?: SessionRef | null;
+  /** Verified history to copy when starting the Researcher in a new research. */
+  forkSource?: SessionRef | null;
   allowInterruptedSource?: boolean;
   researcherSessionSnapshot?: SessionRef | null;
   /** Volatile background from the owning Supervisor; never extracted from JSONL. */
@@ -153,9 +156,12 @@ export async function createResearchSession(
       allowModelNetwork: false,
     }));
   const sessionDir = nativeSessionDir(options.cwd, agentDir);
+  const forkSource = options.sessionRef ? null : options.forkSource;
   const manager = options.sessionRef
     ? openRecordedSession(options.sessionRef, options.cwd, sessionDir)
-    : SessionManager.create(options.cwd, sessionDir);
+    : forkSource
+      ? await forkRecordedSession(forkSource, options.cwd, sessionDir)
+      : SessionManager.create(options.cwd, sessionDir);
   const inheritanceSource =
     !options.sessionRef && options.role === "worker"
       ? options.parentRef
@@ -325,6 +331,11 @@ export async function createResearchSession(
           result.modelFallbackMessage ??
             "No available Pi model. Configure Pi credentials and select a Pi model.",
         );
+      }
+      if (forkSource) {
+        const { model, thinkingLevel } = result.session;
+        manager.appendModelChange(model.provider, model.id);
+        manager.appendThinkingLevelChange(thinkingLevel);
       }
       let initialPrompt = options.initialPrompt;
       if (inheritanceSource) {
@@ -517,9 +528,9 @@ export async function createResearchSession(
         try {
           // Pi keeps setup-only entries in memory. The accepted task input
           // creates its native file and flushes any already billed summary usage.
-          // A resumed file may already have a conversation; do not repeat it.
+          // A history fork already has a file, but still has a new task input.
           const file = manager.getSessionFile();
-          if (!file || !existsSync(file))
+          if (forkSource || !file || !existsSync(file))
             manager.appendMessage({
               role: "user",
               content: options.initialPrompt,

@@ -351,9 +351,13 @@ it("does not describe an unknown Supervisor process state as a running research"
   );
 });
 
-it.each(["new", "fork", "cancel"])(
+it.each(["new", "fork", "summary", "history", "cancel", "cancel-mode"])(
   "lists saved research before startup validation (%s)",
   async (choice) => {
+    const hasConversation = ["summary", "history", "cancel-mode"].includes(
+      choice,
+    );
+    const cancelled = choice === "cancel" || choice === "cancel-mode";
     const repo = realpathSync(mkdtempSync(join(tmpdir(), "evo-start-picker-")));
     const taskPath = join(repo, "research.md");
     execFileSync("git", ["init", "--quiet"], { cwd: repo });
@@ -363,6 +367,15 @@ it.each(["new", "fork", "cancel"])(
         research: {
           ...fixture.research,
           supervisor_instance_id: "old",
+          researcher_session: hasConversation
+            ? {
+                file_path: join(repo, "source.jsonl"),
+                session_id: "source-session",
+                leaf_id: "recorded-leaf",
+                last_entry_id: "recorded-leaf",
+                branch_hash: "0".repeat(64),
+              }
+            : null,
           research_instructions: {
             ...fixture.research.research_instructions,
             file_path: taskPath,
@@ -392,36 +405,49 @@ it.each(["new", "fork", "cancel"])(
         setStatus: vi.fn(),
         notify: vi.fn(),
         custom: vi.fn(async () => {}),
-        select: vi.fn(async (_title: string, choices: string[]) => {
-          expect(client.startResearch).not.toHaveBeenCalled();
-          return choice === "cancel"
-            ? undefined
-            : choices[choice === "new" ? 0 : 1];
-        }),
+        select: vi
+          .fn(async (_title: string, choices: string[]) => {
+            expect(client.startResearch).not.toHaveBeenCalled();
+            return choice === "cancel-mode"
+              ? undefined
+              : choices[choice === "history" ? 1 : 0];
+          })
+          .mockImplementationOnce(async (_title, choices) => {
+            expect(client.startResearch).not.toHaveBeenCalled();
+            return choice === "cancel"
+              ? undefined
+              : choices[choice === "new" ? 0 : 1];
+          }),
       },
     } as unknown as ExtensionCommandContext;
     try {
       const startupInput =
         '先看 "A" 和 worker\'s 结果。\n路径 C:\\data\\test；表达式 <x> & {{value}}';
       await registered.handler("start " + startupInput, ctx);
-      expect(ctx.ui.custom).toHaveBeenCalledTimes(choice === "cancel" ? 0 : 1);
+      expect(ctx.ui.select).toHaveBeenCalledTimes(hasConversation ? 2 : 1);
+      if (hasConversation)
+        expect(ctx.ui.select).toHaveBeenNthCalledWith(
+          2,
+          "How should the Researcher continue?",
+          ["Continue from summary", "Continue with original conversation"],
+        );
+      expect(ctx.ui.custom).toHaveBeenCalledTimes(cancelled ? 0 : 1);
       expect(client.checkProject).toHaveBeenCalledExactlyOnceWith(repo);
       expect(client.checkTask).not.toHaveBeenCalled();
       expect(ctx.ui.notify).toHaveBeenCalledWith(
         expect.stringContaining("previous exit was incomplete"),
         "warning",
       );
-      expect(client.startResearch).toHaveBeenCalledTimes(
-        choice === "cancel" ? 0 : 1,
-      );
-      if (choice !== "cancel")
+      expect(client.startResearch).toHaveBeenCalledTimes(cancelled ? 0 : 1);
+      if (!cancelled)
         expect(client.startResearch).toHaveBeenCalledWith(repo, {
           defaults: { model: undefined, thinkingLevel: "low" },
           startupInput,
           projectTrusted: false,
-          ...(choice === "fork"
+          ...(choice !== "new"
             ? { parentResearchId: fixture.research.research_id }
             : {}),
+          ...(hasConversation ? { researcherForkMode: choice } : {}),
         });
     } finally {
       await registered.handler("stop", ctx);

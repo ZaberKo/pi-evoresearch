@@ -8,7 +8,6 @@ import {
 } from "../supervisor/researcher-context.js";
 import { experimentRelativePath } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
-import { stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { Role, SessionRef } from "../protocol/index.js";
@@ -461,6 +460,7 @@ async function runRoleWithStore(
     const pendingContext = initialContext?.applied_session_id
       ? undefined
       : initialContext;
+    const copyHistory = pendingContext?.kind === "fork_history";
     const prompt =
       role === "researcher"
         ? researcherInitialMessage(
@@ -491,7 +491,8 @@ async function runRoleWithStore(
       initialPrompt: prompt,
       systemInstructions: roleInstructions(role),
       sessionRef,
-      refreshSource: pendingContext?.source,
+      refreshSource: copyHistory ? undefined : pendingContext?.source,
+      forkSource: copyHistory ? pendingContext.source : undefined,
       allowInterruptedSource: role === "researcher",
       parentRef:
         role === "worker" && worker!.parent_worker_id
@@ -570,17 +571,12 @@ async function runRoleWithStore(
     const identity = await processIdentity(process.pid);
     if (!identity) throw new Error("Cannot verify runner process identity.");
     recordSessionDisplay(handle.manager, handle.session);
-    let persisted = false;
-    try {
-      await stat(handle.sessionRef().file_path);
-      persisted = true;
-    } catch {}
     await rpc("register", {
       context_request_id: pendingContext?.request_id,
       session_id: handle.manager.getSessionId(),
       pid: process.pid,
       process_start_identity: identity,
-      session: persisted ? handle.sessionRef() : null,
+      session: await durableSessionReference(handle.manager),
     });
     sessionPublisher = new SessionPublisher({
       capture: () => {
