@@ -83,6 +83,32 @@ describe("Research panel input", () => {
     expect(client.command).not.toHaveBeenCalled();
   });
 
+  it.each(["\x03", "\x1b[99;5u"])(
+    "clears a multiline draft with the native clear binding (%j) only while writing",
+    (input) => {
+      const { panel } = panelFixture({ activateInput: false });
+      panel.editor.setText("First line\nSecond line");
+      panel.handleInput(input);
+      expect(panel.editor.getText()).toBe("First line\nSecond line");
+      panel.handleInput("\r");
+      expect(panel.render(120).join("\n")).toContain("clear draft");
+      panel.handleInput(input);
+      panel.handleInput(input);
+      expect(panel.editor.getText()).toBe("");
+      expect(panel.editor.focused).toBe(true);
+      expect(client.command).not.toHaveBeenCalled();
+    },
+  );
+
+  it("honors a remapped Pi clear binding", () => {
+    const { panel } = panelFixture({ bindings: { "app.clear": "f4" } });
+    panel.editor.setText("A draft");
+    panel.handleInput("\x03");
+    expect(panel.editor.getText()).toBe("A draft");
+    panel.handleInput("\x1bOS");
+    expect(panel.editor.getText()).toBe("");
+  });
+
   it.each(["\x0e", "\x1b[110;5u", "\x1b[27;5;110~"])(
     "toggles input with Ctrl+N (%j), without sending or discarding the draft",
     (input) => {

@@ -19,8 +19,7 @@ import type { PanelPreferences } from "./preferences.js";
 type Commands = ConstructorParameters<typeof CombinedAutocompleteProvider>[0];
 
 /**
- * The Researcher's message dock. Pi's native editor owns all editing keys;
- * this class only decides when it is focused and where its text is sent.
+ * The Researcher's message dock uses Pi's native editor and keybindings.
  */
 export class ResearcherInput implements Focusable {
   readonly editor: CustomEditor;
@@ -78,6 +77,7 @@ export class ResearcherInput implements Focusable {
     });
     this.editor.onAction("app.tools.expand", deps.toggleTools);
     this.editor.onAction("app.thinking.toggle", deps.toggleThinking);
+    this.editor.onAction("app.clear", () => this.editor.setText(""));
   }
 
   get editing(): boolean {
@@ -202,6 +202,7 @@ export class ResearcherInput implements Focusable {
     return [
       [keys.getKeys("tui.input.submit").join("/"), "send (steer when busy)"],
       [keys.getKeys("app.message.followUp").join("/"), "queue"],
+      [keys.getKeys("app.clear").join("/"), "clear draft"],
       [["Esc", this.toggleKey()].filter(Boolean).join("/"), "browse"],
     ];
   }

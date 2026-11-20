@@ -123,7 +123,7 @@ Population 的第一位 Worker `Reduce attention heads` 有两轮已完成审查
 
 示例的实验日志、测量、Report 和 Result 保存在临时 Git 仓库与各 Worker worktree 中，使用普通产物接口读取。实验输出和完成报告使用正式保存函数，结果也经过正式的 run 选择与聚合。主动放弃的 Worker 有报告，其他异常记录保留各自的错误原因。
 
-预览以离线 Pi 的全屏模式运行，使用 Pi 的原生主题和默认按键。配置、SQLite 和示例会话文件都放在本次预览的独立目录。预览打开后，按 Ctrl+C 或在顶层按 Esc 可回到终端并清理临时数据，Pi 的界面不会写入 shell 滚屏。
+预览以离线 Pi 的全屏模式运行，使用 Pi 的原生主题和默认按键。配置、SQLite 和示例会话文件都放在本次预览的独立目录。编辑 Researcher 草稿时，Ctrl+C 清空输入框。退出编辑后按 Ctrl+C，或在顶层按 Esc，可回到终端并清理临时数据。Pi 的界面不会写入 shell 滚屏。
 
 预览直接复用正式 TUI 面板。共享演示场景由 [fixture-data.ts](../../src/dev/fixture-data.ts) 按事件顺序生成，[fixtures.ts](../../src/dev/fixtures.ts) 负责临时目录、API 和清理。
 

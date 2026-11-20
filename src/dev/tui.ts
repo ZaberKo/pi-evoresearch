@@ -61,7 +61,8 @@ export async function previewTui(status: ResearchStatus) {
                       panelPreferences(pi.getSettings()),
                     );
                     removeInterrupt = ctx.ui.onTerminalInput((input) => {
-                      if (!matchesKey(input, "ctrl+c")) return;
+                      if (panel.editor.focused || !matchesKey(input, "ctrl+c"))
+                        return;
                       done();
                       return { consume: true };
                     });

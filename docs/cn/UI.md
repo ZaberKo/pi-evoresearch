@@ -221,7 +221,7 @@ React 状态不等于研究历史。研究事实来自当前事件快照；交�
 
 实现入口：[panel.ts](../../src/ui/panel.ts)（布局与按键路由）、[conversation-pane.ts](../../src/ui/conversation-pane.ts)（会话）、[researcher-input.ts](../../src/ui/researcher-input.ts)（输入）、[population-page.ts](../../src/ui/population-page.ts)、[pages.ts](../../src/ui/pages.ts)（Agents 与 Settings）、[chrome.ts](../../src/ui/chrome.ts)（页头与按键提示）、[population.ts](../../src/ui/population.ts)、[App.tsx](../../web/src/app/App.tsx)、[features/](../../web/src/features/)、[theme/tokens.css](../../web/src/theme/tokens.css)、[MarkdownDocument.tsx](../../web/src/components/MarkdownDocument.tsx)、[session-log.ts](../../src/server/session-log.ts)。
 
-面板只有 Agents、Population、Settings 三页，1–3 和 ←/→ 用于切页。Researcher 会话默认浏览。按 Enter、Ctrl+N（fullscreen 下也可点击输入框）启用输入后，这些键才作为普通文本与光标移动；Ctrl+N 或 Esc 回到浏览模式。已打开的面板和网页也会在收到停止状态后立即变为只读，并清空未发送文本；停止后的面板保留置灰输入框并说明输入不可用；网页也禁用修改操作，HTTPS 服务拒绝所有研究控制命令。
+面板只有 Agents、Population、Settings 三页，1–3 和 ←/→ 用于切页。Researcher 会话默认浏览。按 Enter、Ctrl+N（fullscreen 下也可点击输入框）启用输入后，这些键才作为普通文本与光标移动；Ctrl+N 或 Esc 回到浏览模式。编辑时，Pi 的清空键（默认 Ctrl+C）清空草稿并留在编辑模式。草稿只保存在当前面板内存中。Supervisor 接收发送的消息后将其写入 SQLite inbox，再交给 Researcher。已打开的面板和网页也会在收到停止状态后立即变为只读，并清空未发送文本；停止后的面板保留置灰输入框并说明输入不可用；网页也禁用修改操作，HTTPS 服务拒绝所有研究控制命令。
 
 ## 研究总用量
 
