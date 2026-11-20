@@ -79,7 +79,11 @@ export async function validateWorktree(
     try {
       await safePath(w.worktree_path, p);
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      // A deleted child of a directory replaced by a file is also absent.
+      if (
+        !["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")
+      )
+        throw e;
     }
   }
   const tree = (await git(w.worktree_path, ["ls-tree", "-r", "-z", commit]))

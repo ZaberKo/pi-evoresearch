@@ -44,6 +44,7 @@ async function setup(
   tools: ToolDefinition[] = [],
   ownership: { guard?: ProcessGuard; ownerSignal?: AbortSignal } = {},
   extensions: ExtensionFactory[] = [],
+  backgroundFirst = true,
 ) {
   const root = mkdtempSync(join(tmpdir(), "evo-bg-notification-"));
   roots.push(root);
@@ -126,7 +127,9 @@ async function setup(
     initialPrompt: "Research.",
     modelRuntime: runtime,
     customTools: tools,
-    extensionFactories: [background.extension, ...extensions],
+    extensionFactories: backgroundFirst
+      ? [background.extension, ...extensions]
+      : [...extensions, background.extension],
   });
   return { background, handle, fake, gates, errors, delivery };
 }
@@ -569,6 +572,142 @@ it("delivers a completion arriving after the inbox settlement check", async () =
     expect(errors).toEqual([]);
   } finally {
     await background.close();
+    await handle.dispose();
+  }
+});
+
+it("does not submit the same wake again while Pi is settling the previous run", async () => {
+  const settling = deferred(),
+    settled = deferred();
+  const { handle, fake, gates, background, errors } = await setup([], {}, [
+    (pi) => {
+      pi.on("agent_settled", async () => {
+        settling.resolve();
+        await settled.promise;
+      });
+    },
+  ]);
+  fake.setResponses([
+    start("during settlement"),
+    fauxAssistantMessage("Waiting."),
+    fauxAssistantMessage("Handled."),
+  ]);
+  const work = handle.session.prompt("Start work.");
+  try {
+    await settling.promise;
+    gates[0]!.resolve();
+    await vi.waitFor(() => expect(background.activeCount()).toBe(0));
+    // This spans two retry ticks while Pi defers the first wake.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    settled.resolve();
+    await work;
+    await vi.waitFor(() => expect(background.hasWork()).toBe(false));
+    await handle.session.waitForIdle();
+    expect(fake.state.callCount).toBe(3);
+    expect(
+      handle.manager
+        .getBranch()
+        .filter(
+          (entry) =>
+            entry.type === "custom_message" &&
+            entry.customType === "evoresearch-background-jobs",
+        ),
+    ).toHaveLength(1);
+    expect(errors).toEqual([]);
+  } finally {
+    settled.resolve();
+    await work.catch(() => {});
+    await handle.dispose();
+  }
+});
+
+it("holds completion notices after a user aborts during Pi's settlement hook", async () => {
+  const settling = deferred(),
+    settled = deferred();
+  const { handle, fake, gates, background } = await setup([], {}, [
+    (pi) => {
+      pi.on("agent_before_settle", async () => {
+        settling.resolve();
+        await settled.promise;
+      });
+    },
+  ]);
+  fake.setResponses([
+    start("after abort"),
+    fauxAssistantMessage("Waiting."),
+    fauxAssistantMessage("Unexpected wake."),
+  ]);
+  const work = handle.session.prompt("Start work.");
+  try {
+    await settling.promise;
+    const interrupted = handle.session.abort();
+    settled.resolve();
+    await interrupted;
+    await work;
+    gates[0]!.resolve();
+    await vi.waitFor(() => expect(background.activeCount()).toBe(0));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(fake.state.callCount).toBe(2);
+    expect(backgroundReceipts(handle.manager).size).toBe(0);
+  } finally {
+    settled.resolve();
+    await work.catch(() => {});
+    await handle.dispose();
+  }
+});
+
+it("holds notices while an earlier extension is handling an aborted settlement", async () => {
+  const beforeSettlement = deferred(),
+    finishTurn = deferred(),
+    abortedSettlement = deferred(),
+    finishSettlement = deferred();
+  const { handle, fake, gates, background } = await setup(
+    [],
+    {},
+    [
+      (pi) => {
+        pi.on("agent_before_settle", async () => {
+          beforeSettlement.resolve();
+          await finishTurn.promise;
+        });
+        pi.on("agent_settled", async (event) => {
+          if (!event.aborted) return;
+          abortedSettlement.resolve();
+          await finishSettlement.promise;
+        });
+      },
+    ],
+    false,
+  );
+  fake.setResponses([
+    start("during aborted settlement"),
+    fauxAssistantMessage("Waiting."),
+    fauxAssistantMessage("Reading the new request."),
+    fauxAssistantMessage("Received pending completion."),
+  ]);
+  const work = handle.session.prompt("Start work.");
+  try {
+    await beforeSettlement.promise;
+    const interrupted = handle.session.abort();
+    finishTurn.resolve();
+    await abortedSettlement.promise;
+    gates[0]!.resolve();
+    await vi.waitFor(() => expect(background.activeCount()).toBe(0));
+    // Pi reports idle while dispatching this hook. A queued wake would run
+    // after the hook returns, even though the preceding run was aborted.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    finishSettlement.resolve();
+    await interrupted;
+    await work;
+    expect(fake.state.callCount).toBe(2);
+    expect(backgroundReceipts(handle.manager).size).toBe(0);
+    await handle.session.prompt("Continue the experiment.");
+    expect(fake.state.callCount).toBe(4);
+    expect(backgroundReceipts(handle.manager).size).toBe(1);
+  } finally {
+    finishTurn.resolve();
+    finishSettlement.resolve();
+    await work.catch(() => {});
     await handle.dispose();
   }
 });

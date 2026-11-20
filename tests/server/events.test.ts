@@ -130,6 +130,46 @@ it("rejects malformed and future notification cursors", async () => {
   }
 });
 
+it("keeps the SSE stream connected after writing a large runtime event", async () => {
+  const { store, service, server, headers } = await fixture();
+  const queue = Array.from({ length: 6000 }, (_, i) =>
+    String(i).padStart(12, "0"),
+  );
+  const runtimeStatus = store.runtimeStatus.bind(store);
+  const mock = vi.spyOn(store, "runtimeStatus").mockImplementation((id) => ({
+    ...runtimeStatus(id),
+    evaluation_queue: queue,
+  }));
+  const controller = new AbortController();
+  const response = await fetch(server.address + "/api/events", {
+    headers,
+    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+  });
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  const readUntil = async (value: string) => {
+    while (!text.includes(value)) {
+      const part = await reader.read();
+      if (part.done) throw new Error("SSE stream closed early");
+      text += decoder.decode(part.value, { stream: true });
+    }
+  };
+  try {
+    await readUntil(JSON.stringify(queue));
+    service.message(
+      "Update after the large event",
+      "queue",
+      "after-large-event",
+    );
+    await readUntil("id: " + service.research().state_version + "\n");
+  } finally {
+    controller.abort();
+    await reader.cancel().catch(() => {});
+    mock.mockRestore();
+  }
+});
+
 it("streams queue cancellation without creating a research history event", async () => {
   const { store, service, server, headers } = await fixture();
   const { workerFixture } = await import("../support/research.js");

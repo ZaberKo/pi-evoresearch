@@ -90,6 +90,12 @@ export async function streamEvents(
     reader.releaseLock();
   }
 }
+export function newRequestId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 export function command(
   command: string,
   fields: Record<string, unknown> = {},
@@ -97,11 +103,9 @@ export function command(
   return api("/api/commands", {
     method: "POST",
     body: JSON.stringify({
-      request_id: Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
-        b.toString(16).padStart(2, "0"),
-      ).join(""),
-      command,
       ...fields,
+      command,
+      request_id: fields.request_id ?? newRequestId(),
     }),
   });
 }

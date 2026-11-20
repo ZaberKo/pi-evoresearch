@@ -32,6 +32,8 @@ it("computes finite means without overflow or avoidable cancellation", () => {
     Number.MAX_VALUE,
   );
   expect(mean([1e16, 1, -1e16])).toBeCloseTo(1 / 3, 12);
+  expect(mean([1e308, 1e-20, -1e308])).toBe(1e-20 / 3);
+  expect(mean([-Number.MIN_VALUE, 0, 0])).toBe(0);
   expect(mean([0, 0])).toBe(0);
 });
 afterEach(async () => {

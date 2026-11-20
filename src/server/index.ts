@@ -291,6 +291,7 @@ export async function startServer(
         )
           fail("Invalid event cursor");
         let closed = false;
+        let blocked = false;
         const timers: ReturnType<typeof setInterval>[] = [];
         const cleanup = () => {
           closed = true;
@@ -302,11 +303,15 @@ export async function startServer(
           if (!res.writableEnded && !res.destroyed) res.end();
         };
         const write = (chunk: string) => {
-          if (closed || res.writableEnded || res.destroyed) return false;
-          const ready = res.write(chunk);
-          if (!ready) finish();
-          return ready;
+          if (closed || blocked || res.writableEnded || res.destroyed)
+            return false;
+          // A false return still accepts this chunk. Coalesce updates until drain.
+          blocked = !res.write(chunk);
+          return true;
         };
+        res.on("drain", () => {
+          blocked = false;
+        });
         res.on("close", cleanup);
         res.on("error", () => {
           cleanup();
@@ -320,7 +325,7 @@ export async function startServer(
         sockets.add(res);
         write(": connected\n\n");
         const push = () => {
-          if (closed) return;
+          if (closed || blocked) return;
           // The dashboard fetches a snapshot, so a batch needs only its latest
           // sequence. Full events stay in SQLite for historical queries.
           const seq = service.research().state_version;
@@ -338,7 +343,7 @@ export async function startServer(
         };
         let readingRuntime = false;
         const runtime = async () => {
-          if (closed || readingRuntime) return;
+          if (closed || blocked || readingRuntime) return;
           readingRuntime = true;
           try {
             const seq = after;
@@ -352,9 +357,11 @@ export async function startServer(
               ...status,
               usage,
             });
-            if (data !== lastRuntime) {
+            if (
+              data !== lastRuntime &&
+              write("event: runtime\ndata: " + data + "\n\n")
+            ) {
               lastRuntime = data;
-              write("event: runtime\ndata: " + data + "\n\n");
             }
           } catch {
             finish();
@@ -435,6 +442,7 @@ export async function startServer(
             ? await session.read(
                 after,
                 url.searchParams.get("epoch") ?? undefined,
+                url.searchParams.get("view") === "full",
               )
             : { live: false, epoch: "", sequence: 0, events: [] },
         );

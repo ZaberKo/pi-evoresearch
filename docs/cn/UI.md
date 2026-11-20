@@ -116,7 +116,7 @@ Dashboard 的研究控制在运行时显示 Pause，暂停后显示 Resume；错
 
 输入时使用前台 Pi 的编辑按键；只读页和浏览状态由面板导航。面板显式使用 Pi 传入的按键表，让原生组件的提示与实际按键一致，关闭后恢复原按键表，不修改用户配置。`app.tools.expand` 默认 `Ctrl+O`，统一展开或折叠工具输出、压缩摘要、分支摘要和 skill 内容，底栏显示 expand／collapse；`app.thinking.toggle` 默认 `Ctrl+T`，切换思考块。对话正文目前通过键盘展开，鼠标只处理滚动。后台插件的快捷键、临时 UI 叠层、widget、header/footer/editor 不跨进程转发。角色本身始终以无交互 UI 模式运行，不因用户打开会话而切换执行方式。
 
-TUI 对话默认显示 Context，一次加载最新摘要和全部保留消息。标题行右侧单独显示 `[Context]` 或 `[Full History]`，在浏览时按 `c` 切换。Researcher、Worker 和 Reviewer 的标题下方固定一行 `Session:`，显示 Pi 会话文件路径。路径尚不可用时显示 `—`，宽度不足时优先保留文件名一端。Full History 先显示最近一页，滚到顶部后继续往上翻会加载更早的记录，并保持阅读位置。
+TUI 对话默认显示当前分支的 Context，一次加载最新摘要和全部保留消息。标题行右侧单独显示 `[Context]` 或 `[Full History]`，在浏览时按 `c` 切换。Researcher、Worker 和 Reviewer 的标题下方固定一行 `Session:`，显示 Pi 会话文件路径。路径尚不可用时显示 `—`，宽度不足时优先保留文件名一端。Full History 包含该会话所有分支的记录，先显示最近一页，滚到顶部后继续往上翻会加载更早的记录，并保持阅读位置。
 
 角色页使用两行状态栏，两行共用左右边距。第一行左侧显示输入模式和角色，右侧显示运行状态或审查结论，以及消息跟随状态。第二行左侧显示模型、`think:<等级>` 和上下文占用，右侧显示当前回复的 TPS。宽窗口带上下文用量条，70% 起用 warning、90% 起用 error 色。窄窗口按空间省略跟随状态、用量条、TPS 或排队消息数。状态栏使用 Pi 当前主题。
 
@@ -242,7 +242,7 @@ Worker 因研究停止、异常退出或未正常收尾而中断时，持久化�
 
 Reviewer 会话按审查轮次查看。TUI 页头显示所属 Worker 和轮次，例如 `Worker x3yw1kk25vgj › Review 2`。`[` 查看上一轮，`]` 查看下一轮。↑↓ 和 PgUp/PgDn 在所有会话中滚动正文。底栏显示实际 Reviewer 的 ID，并在审查完成后显示 `approved` 或 `changes requested`。Dashboard 将轮次与时间放在选择器中，身份与结论放在标题和审查信息区。失败和中断的审查同样可查看已有会话与错误原因。
 
-只读权限不等于研究已停止。Worker、Reviewer 会话及历史时间点始终只读；已停止研究的 Researcher 输入也禁用。每项研究只有一个 attached Pi，运行中和只读查看都占用 attachment；detach 或退出后另一 Pi 才可接手。前台断线不会改变后台角色状态，也不会自动重发已经提交的输入。
+只读权限不等于研究已停止。Worker、Reviewer 会话及历史时间点始终只读；已停止研究的 Researcher 输入也禁用。每项研究只有一个 attached Pi，运行中和只读查看都占用 attachment；detach 或退出后另一 Pi 才可接手。前台断线不会改变后台角色状态。发送消息未收到确认时，如果在同一个前台界面下一次提交了相同文本和投递方式，会复用提交 ID，避免给 Researcher 发两次。
 
 TUI 和 Dashboard 的 Researcher 输入统一交给后台处理，支持 `/compact` 和 `/compact 补充要求`，调用同一套定制压缩流程；没有独立的 Compact 按钮。两者也支持该角色已加载且不要求交互 UI 的插件命令、prompt template 和 `/skill:名称`；TUI 从角色读取补全列表。`/model`、`/reload` 等 Pi 内置命令需回到普通 Pi 输入框使用。每个 Worker 在画板上只有一个 Reviewer 节点，节点标注审查次数，在会话内选择每次审查，不为每次调用另画节点。
 

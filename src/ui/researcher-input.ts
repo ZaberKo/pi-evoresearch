@@ -15,6 +15,7 @@ import {
 import { command, type Connection } from "../client.js";
 import type { Hint } from "./chrome.js";
 import type { PanelPreferences } from "./preferences.js";
+import { id } from "../util.js";
 
 type Commands = ConstructorParameters<typeof CombinedAutocompleteProvider>[0];
 
@@ -29,6 +30,11 @@ export class ResearcherInput implements Focusable {
   private sending = false;
   private disposed = false;
   private hasFocus = false;
+  private unconfirmed?: {
+    text: string;
+    mode: "queue" | "steer";
+    requestId: string;
+  };
 
   constructor(
     private readonly deps: {
@@ -239,12 +245,24 @@ export class ResearcherInput implements Focusable {
     this.editor.disableSubmit = true;
     // Pi clears the editor before onSubmit; retain history even if delivery fails.
     this.editor.addToHistory(text);
+    if (this.unconfirmed?.text !== text || this.unconfirmed.mode !== mode)
+      this.unconfirmed = { text, mode, requestId: id() };
     try {
-      await command(this.deps.connection, "message", { text, mode });
+      await command(this.deps.connection, "message", {
+        text,
+        mode,
+        request_id: this.unconfirmed.requestId,
+      });
+      this.unconfirmed = undefined;
       await this.deps.afterSend();
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
-      if (!this.disposed && !this.unavailable && !this.editor.getText())
+      if (
+        this.unconfirmed &&
+        !this.disposed &&
+        !this.unavailable &&
+        !this.editor.getText()
+      )
         this.editor.setText(text);
     } finally {
       this.sending = false;

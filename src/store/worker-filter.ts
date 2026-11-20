@@ -16,7 +16,13 @@ import {
   $nor,
   $not,
 } from "@ucast/mongo";
-import { createJsInterpreter, allInterpreters, lt } from "@ucast/js";
+import {
+  createJsInterpreter,
+  allInterpreters,
+  getObjectField,
+  lt,
+  type JsInterpreter,
+} from "@ucast/js";
 import type { ListFilters } from "../protocol/index.js";
 import { WORKER_STATUSES } from "../protocol/index.js";
 
@@ -49,12 +55,39 @@ function orderedComparison(matches: (order: number) => boolean): typeof lt {
     return Array.isArray(actual) ? actual.some(test) : test(actual);
   };
 }
+function literalMetric<C extends Parameters<typeof allInterpreters.eq>[0]>(
+  apply: JsInterpreter<C>,
+): JsInterpreter<C> {
+  return (condition, value, context) => {
+    const [, section, key] =
+      /^result\.(primary|auxiliary)\.(.*)$/s.exec(condition.field) ?? [];
+    if (!key?.includes(".")) return apply(condition, value, context);
+    const fields = getObjectField(value, "result." + section) as
+      Record<string, unknown> | undefined;
+    const field =
+      fields && Object.hasOwn(fields, key)
+        ? { metric: fields[key] }
+        : undefined;
+    if (!field && section === "auxiliary")
+      return apply(condition, value, context);
+    // Run the same operator on the resolved field so existence, null and list
+    // comparisons behave just as they do for metric names without dots.
+    return apply({ ...condition, field: "metric" }, field ?? {}, context);
+  };
+}
 const interpret = createJsInterpreter({
   ...allInterpreters,
-  lt: orderedComparison((order) => order < 0),
-  lte: orderedComparison((order) => order <= 0),
-  gt: orderedComparison((order) => order > 0),
-  gte: orderedComparison((order) => order >= 0),
+  eq: literalMetric(allInterpreters.eq),
+  ne: literalMetric(allInterpreters.ne),
+  exists: literalMetric(allInterpreters.exists),
+  within: literalMetric(allInterpreters.within),
+  nin: literalMetric(allInterpreters.nin),
+  all: literalMetric(allInterpreters.all),
+  size: literalMetric(allInterpreters.size),
+  lt: literalMetric(orderedComparison((order) => order < 0)),
+  lte: literalMetric(orderedComparison((order) => order <= 0)),
+  gt: literalMetric(orderedComparison((order) => order > 0)),
+  gte: literalMetric(orderedComparison((order) => order >= 0)),
 });
 /** These fields are shared by validation and the model-facing tool description. */
 export const workerFilterFields = {
@@ -67,7 +100,7 @@ export const workerFilterFields = {
     "end time, Unix milliseconds; null until an end time is recorded",
   "result.primary.*": "declared primary metric keys from research_spec.json",
   "result.auxiliary.*":
-    "declared auxiliary keys from research_spec.json; dot paths may address nested values",
+    "declared auxiliary keys from research_spec.json; dot paths may also address nested values, with exact keys taking precedence",
   "result.selected_runs": "selected run numbers",
 } as const;
 function allowedField(field: string): boolean {

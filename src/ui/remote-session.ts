@@ -8,8 +8,10 @@ export function liveConversation(
   connection: Connection,
   target: string,
   cursor?: Cursor,
+  fullHistory = false,
 ): Promise<LiveConversationPage> {
   const query = new URLSearchParams({ target });
+  if (fullHistory) query.set("view", "full");
   if (cursor) {
     query.set("epoch", cursor.epoch);
     query.set("after", String(cursor.sequence));
@@ -28,6 +30,7 @@ export class RemoteConversationFeed {
     private target: string,
     private receive: (page: LiveConversationPage) => void,
     private failure: (error: unknown) => void,
+    private fullHistory = false,
     private request = liveConversation,
   ) {
     void this.poll();
@@ -44,6 +47,7 @@ export class RemoteConversationFeed {
         this.connection,
         this.target,
         this.cursor,
+        this.fullHistory,
       );
       if (this.disposed) return;
       if (this.resyncRequested) return;

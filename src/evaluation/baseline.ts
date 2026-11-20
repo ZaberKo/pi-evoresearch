@@ -134,19 +134,18 @@ export async function checkBaseline(task: TaskSpec): Promise<Baseline> {
       directory +
         "/result.json selected_runs must be a nonempty ascending list without duplicates.",
     );
-  const runs = await Promise.all(
-    data.selected_runs.map(async (number) => {
-      const file = "run-" + number + "/metrics.json";
-      const raw = await read(file);
-      try {
-        return { number, metrics: readMetrics(raw, { task }) };
-      } catch (error) {
-        fail(
-          `Invalid baseline measurement ${join(root, file)}: ${errorMessage(error)}`,
-        );
-      }
-    }),
-  );
+  const runs = [];
+  for (const number of data.selected_runs) {
+    const file = "run-" + number + "/metrics.json";
+    const raw = await read(file);
+    try {
+      runs.push({ number, metrics: readMetrics(raw, { task }) });
+    } catch (error) {
+      fail(
+        `Invalid baseline measurement ${join(root, file)}: ${errorMessage(error)}`,
+      );
+    }
+  }
   const result = validateBaselineResult(data, task, runs);
   await assertBaselineUnchanged(task, commit);
   // No synthetic execution status: preparation selects successful runs. File

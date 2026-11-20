@@ -253,6 +253,44 @@ test("two submits before React renders still send only one command", async ({
   }
 });
 
+test("retrying after a lost message response uses the same request ID", async ({
+  page,
+}) => {
+  const f = await connectionFixture();
+  const requestIds: string[] = [];
+  try {
+    await page.route("**/api/commands", async (route) => {
+      requestIds.push(route.request().postDataJSON().request_id);
+      const response = await route.fetch();
+      if (requestIds.length === 1) await route.abort();
+      else await route.fulfill({ response });
+    });
+    await page.goto(f.url);
+    await page.locator('.react-flow__node[data-id="researcher"]').click();
+    const input = page.getByLabel("Message Researcher");
+    const send = page.getByRole("button", { name: "Send message" });
+    const message = "Tell the Researcher once";
+    await input.fill(message);
+    await send.click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(input).toBeEnabled();
+    await expect(input).toHaveValue(message);
+    await send.click();
+    await expect(input).toHaveValue("");
+    expect(requestIds).toEqual([expect.any(String), requestIds[0]]);
+    expect(f.store.messages(f.research.research_id, true)).toHaveLength(1);
+
+    await input.fill(message);
+    await send.click();
+    await expect(input).toHaveValue("");
+    expect(requestIds[2]).not.toBe(requestIds[0]);
+    expect(f.store.messages(f.research.research_id, true)).toHaveLength(2);
+  } finally {
+    await page.close();
+    await f.close();
+  }
+});
+
 test("pending human input stays literal while Worker notifications render Markdown", async ({
   page,
 }) => {

@@ -236,6 +236,8 @@ async function runRoleWithStore(
     isClosing: () =>
       closing || controller.signal.aborted || fatal !== undefined,
     hasQueuedMessages: () => handle?.session.agent.hasQueuedMessages() ?? false,
+    sendNotificationBatch: (messages) =>
+      handle!.sendNotificationBatch(messages),
     onError: failRole,
     evaluation:
       role === "worker"
@@ -743,7 +745,7 @@ async function runRoleWithStore(
       }
       const roleReady = () =>
         !background.hasWork() && activity.ready(handle!.session.isIdle);
-      const settled = firstTurnDone && roleReady();
+      const settled = role !== "researcher" && firstTurnDone && roleReady();
       if (role === "reviewer" && settled) {
         await handle.session.waitForIdle();
         await saveSession();

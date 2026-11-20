@@ -12,6 +12,7 @@ import {
   api,
   authenticate,
   command,
+  newRequestId,
   ApiFailure,
   streamEvents,
 } from "@/lib/api";
@@ -274,6 +275,9 @@ export function useResearchConnection() {
     if (history.snapshot && !liveRef.current) setSnapshot(history.snapshot);
   }, [history.snapshot]);
 
+  const unconfirmed = useRef<{ key: string; id: string } | undefined>(
+    undefined,
+  );
   const send = useCallback(
     async (name: string, fields: Record<string, unknown> = {}) => {
       if (
@@ -288,8 +292,20 @@ export function useResearchConnection() {
         return false;
       sending.current = true;
       setBusy(true);
+      if (name === "message" || name === "compact") {
+        const key = JSON.stringify([
+          metaRef.current?.research_id,
+          name,
+          fields,
+        ]);
+        if (unconfirmed.current?.key !== key)
+          unconfirmed.current = { key, id: newRequestId() };
+        fields = { ...fields, request_id: unconfirmed.current.id };
+      }
       try {
         await command(name, fields);
+        if (fields.request_id === unconfirmed.current?.id)
+          unconfirmed.current = undefined;
         setError("");
         // Acceptance is durable. A failed refresh must not invite the user to
         // resend an already accepted command with a different request ID.
@@ -325,11 +341,10 @@ export function useResearchConnection() {
   );
 
   const historical = cursor !== null;
-  const readonly =
+  const controlsUnavailable =
     historical ||
     historyLoading ||
     !connected ||
-    busy ||
     !!meta?.read_only ||
     (snapshot ? isResearchStopped(snapshot.research) : true);
 
@@ -344,7 +359,8 @@ export function useResearchConnection() {
     historyRetryable: history.retryable,
     connected,
     liveStopped,
-    readonly,
+    controlsUnavailable,
+    readonly: busy || controlsUnavailable,
     error: history.error?.message ?? error,
     setError(message: string) {
       history.clearError();

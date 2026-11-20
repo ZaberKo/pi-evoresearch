@@ -15,9 +15,25 @@ import type {
 import { queryTools } from "../../src/roles/query-tools.js";
 import { Store } from "../../src/store/index.js";
 import { Queries } from "../../src/store/queries.js";
+import { workerFilter } from "../../src/store/worker-filter.js";
 import { experimentRelativePath } from "../../src/worker-paths.js";
 import { baselineFixture } from "../support/baseline.js";
 const cleanups: (() => void)[] = [];
+
+it("filters literal dotted metric keys and nested auxiliary fields", () => {
+  const result = {
+    primary: { "mAP@0.5": 0.9, "slope.": 1 },
+    auxiliary: { "median.ms": 3, timings: [{ max: 6 }] },
+  };
+  expect(
+    workerFilter({
+      "result.primary.mAP@0.5": { $gte: 0.8 },
+      "result.primary.slope.": { $exists: true },
+      "result.auxiliary.median.ms": 3,
+      "result.auxiliary.timings.max": { $lt: 7 },
+    })({ result }),
+  ).toBe(true);
+});
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });

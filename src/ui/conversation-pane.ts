@@ -220,6 +220,7 @@ export class ConversationPane {
         this.disconnect();
         this.deps.repaint();
       },
+      !this.contextView,
     );
   }
 
@@ -247,6 +248,7 @@ export class ConversationPane {
       if (this.contextView) {
         this.recordedEntries = modelContextEntries(
           current.entries,
+          current.leaf_id,
         ) as unknown as NativeEntry[];
         this.nextBefore = null;
       } else {

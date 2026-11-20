@@ -120,6 +120,7 @@ describe("Researcher input during HTTP submission", () => {
     expect(client.command).toHaveBeenCalledWith(expect.anything(), "message", {
       text: "Continue after quota recovery",
       mode: "steer",
+      request_id: expect.any(String),
     });
   });
   it("clears the editor when a running Researcher enters API error", async () => {

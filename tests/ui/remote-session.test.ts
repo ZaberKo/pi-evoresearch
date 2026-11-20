@@ -35,7 +35,7 @@ const snapshot = (): LiveConversationPage => ({
   events: [],
 });
 function create(
-  request: ConstructorParameters<typeof RemoteConversationFeed>[4],
+  request: ConstructorParameters<typeof RemoteConversationFeed>[5],
 ) {
   const receive = vi.fn();
   const failure = vi.fn();
@@ -44,6 +44,7 @@ function create(
     "researcher",
     receive,
     failure,
+    false,
     request,
   );
   feeds.push(feed);

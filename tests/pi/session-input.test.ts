@@ -17,6 +17,7 @@ function fixture() {
   const native = {
     isCompacting: false,
     isIdle: true,
+    agent: { hasQueuedMessages: () => false },
     prompt: vi.fn<AgentSession["prompt"]>(async (_text, options) => {
       options?.preflightResult?.("started");
     }),
@@ -65,6 +66,29 @@ it("waits for input preparation but admits steering while the model turn is stil
   await first;
 });
 
+it("gives pending input and its settlement priority over an idle wake", async () => {
+  const { native, input } = fixture();
+  const prepared = deferred();
+  const finished = deferred();
+  native.prompt.mockImplementationOnce(async (_text, options) => {
+    await prepared.promise;
+    options?.preflightResult?.("started");
+    await finished.promise;
+  });
+  const messages = [{ customType: "test", content: "Result", display: true }];
+  const prompt = input.promptWhenReady("User request");
+  const wake = input.sendNotificationBatch(messages);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(native.sendCustomMessage).not.toHaveBeenCalled();
+  prepared.resolve();
+  await wake;
+  expect(native.sendCustomMessage).not.toHaveBeenCalled();
+  finished.resolve();
+  await prompt;
+  await input.sendNotificationBatch(messages);
+  expect(native.sendCustomMessage).toHaveBeenCalledOnce();
+});
+
 it("starts a fresh admission chain after cancelling a lone blocked input hook", async () => {
   const { native, input } = fixture();
   const oldHook = deferred(),
@@ -97,6 +121,26 @@ it("starts a fresh admission chain after cancelling a lone blocked input hook", 
     "Fresh",
     "After fresh",
   ]);
+});
+
+it("does not let a cancelled input hook block a later notification", async () => {
+  const { native, input } = fixture();
+  const oldHook = deferred();
+  native.prompt.mockImplementationOnce(async (_text, options) => {
+    await oldHook.promise;
+    options?.preflightResult?.("started");
+  });
+  const old = input.promptWhenReady("Old");
+  const rejected = expect(old).rejects.toThrow("aborted");
+  await vi.advanceTimersByTimeAsync(0);
+  await input.abort();
+  await input.promptWhenReady("Fresh");
+  await input.sendNotificationBatch([
+    { customType: "test", content: "After fresh", display: true },
+  ]);
+  oldHook.resolve();
+  await rejected;
+  expect(native.sendCustomMessage).toHaveBeenCalledOnce();
 });
 
 it("cancels a started native run before returning an acceptance callback error", async () => {

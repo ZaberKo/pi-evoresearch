@@ -5,12 +5,13 @@ export class SessionActivity {
   private inputs = 0;
   private active = false;
   private closed = false;
-  private readonly unsubscribe: () => void;
+  private readonly unsubscribe?: () => void;
 
   constructor(
     private readonly session: Pick<AgentSession, "isIdle" | "subscribe">,
-    private readonly changed: (active: boolean) => void,
+    private readonly changed?: (active: boolean) => void,
   ) {
+    if (!changed) return;
     this.unsubscribe = session.subscribe((event) => {
       if (
         event.type === "agent_start" ||
@@ -22,12 +23,16 @@ export class SessionActivity {
     });
   }
 
+  get hasInputs(): boolean {
+    return this.inputs > 0;
+  }
+
   private update(): void {
     if (this.closed) return;
-    const active = this.inputs > 0 || !this.session.isIdle;
+    const active = this.hasInputs || !this.session.isIdle;
     if (active === this.active) return;
     this.active = active;
-    this.changed(active);
+    this.changed?.(active);
   }
 
   async run<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -54,6 +59,6 @@ export class SessionActivity {
 
   close(): void {
     this.closed = true;
-    this.unsubscribe();
+    this.unsubscribe?.();
   }
 }

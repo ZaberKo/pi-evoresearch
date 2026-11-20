@@ -64,9 +64,8 @@ function livePage(): LiveConversationPage {
   };
 }
 
-async function livePanel() {
+async function livePanel(page = livePage()) {
   const fixture = panelFixture({ activateInput: false });
-  const page = livePage();
   vi.mocked(client.get).mockResolvedValue(page);
   vi.mocked(client.sessionLog).mockResolvedValue({
     model: page.reset!.display.model,
@@ -141,6 +140,35 @@ describe("conversation disconnects", () => {
       "/api/session-live?target=researcher",
     );
   });
+});
+
+it("shows off-branch entries only in live Full History", async () => {
+  const page = livePage();
+  const manager = SessionManager.inMemory();
+  const selected = manager.appendMessage({
+    role: "user",
+    content: "Selected researcher branch",
+    timestamp: Date.now(),
+  });
+  manager.appendMessage(
+    fauxAssistantMessage([
+      { type: "text", text: "Off-branch assistant reply" },
+    ]),
+  );
+  manager.branch(selected);
+  page.reset!.entries = manager.getEntries();
+  page.reset!.leaf_id = manager.getLeafId();
+  const { panel, rendered } = await livePanel(page);
+  expect(rendered()).toContain("Selected researcher branch");
+  expect(rendered()).not.toContain("Off-branch assistant reply");
+  panel.handleInput("c");
+  await vi.advanceTimersByTimeAsync(250);
+  expect(rendered()).toContain("Selected researcher branch");
+  expect(rendered()).toContain("Off-branch assistant reply");
+  expect(client.get).toHaveBeenCalledWith(
+    expect.anything(),
+    "/api/session-live?target=researcher&view=full",
+  );
 });
 
 describe("persisted conversation ownership", () => {

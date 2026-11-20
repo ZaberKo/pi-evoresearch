@@ -59,6 +59,16 @@ it("leaves candidate path permissions to the Reviewer, including renames", async
   await expect(validateWorktree(w)).resolves.toHaveProperty("commit");
 });
 
+it("accepts a tracked directory replaced by a regular file", async () => {
+  const { w } = await preparedWorker();
+  const source = join(w.worktree_path, "src");
+  await rm(source, { recursive: true });
+  await writeFile(source, "new implementation\n");
+  git(w.worktree_path, "add", "-A", "--", "src");
+  git(w.worktree_path, "commit", "--quiet", "-m", "replace source directory");
+  await expect(validateWorktree(w)).resolves.toHaveProperty("commit");
+});
+
 it("rejects a worktree whose gitignore no longer hides research state", async () => {
   const { w } = await preparedWorker();
   await writeFile(join(w.worktree_path, ".gitignore"), "src/ignored.js\n");

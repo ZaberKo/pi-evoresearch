@@ -12,6 +12,7 @@ type Message = Parameters<AgentSession["sendCustomMessage"]>[0];
 export class CompletionInbox {
   private preparing = false;
   private readonly inFlight = new Set<string>();
+  private settled = true;
   private outcome: "completed" | "aborted" | "error" | undefined;
 
   constructor(
@@ -30,7 +31,9 @@ export class CompletionInbox {
 
   /** Normal turn completion permits automatic continuation; cancellation does not. */
   get canWakeAutomatically(): boolean {
-    return this.outcome !== "error" && this.outcome !== "aborted";
+    return (
+      this.settled && this.outcome !== "error" && this.outcome !== "aborted"
+    );
   }
 
   private async deliver(
@@ -111,8 +114,17 @@ export class CompletionInbox {
   }
 
   readonly extension: ExtensionFactory = (pi) => {
+    // Pi reports idle before dispatching agent_settled. Wait for our hook to
+    // learn the final abort outcome even if an earlier extension is still busy.
+    pi.on("agent_start", () => {
+      this.settled = false;
+    });
     pi.on("turn_end", (event) => {
       this.outcome = event.outcome;
+    });
+    pi.on("agent_settled", (event) => {
+      if (event.aborted) this.outcome = "aborted";
+      this.settled = true;
     });
     pi.on("agent_before_settle", async (event, ctx) => {
       const signal = ctx.signal;

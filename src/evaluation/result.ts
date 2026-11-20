@@ -14,26 +14,32 @@ export interface WorkerResult extends Metrics {
 
 /** Fixed policy for every Worker: all successful runs of the final implementation,
  * arithmetic mean for primary values and numeric auxiliary observations.
- * Normalize before summation to avoid overflow; compensate for cancellation.
+ * Compensate for cancellation and scale down only if the sum overflows.
  */
 export function mean(values: number[]): number {
-  const scale = values.reduce(
-    (largest, value) => Math.max(largest, Math.abs(value)),
-    0,
+  if (!values.length) return 0;
+  const compensatedSum = (scale: number) => {
+    let sum = 0,
+      correction = 0;
+    for (const value of values) {
+      const term = value / scale;
+      const next = sum + term;
+      correction +=
+        Math.abs(sum) >= Math.abs(term) ? sum - next + term : term - next + sum;
+      sum = next;
+    }
+    return sum + correction;
+  };
+  const sum = compensatedSum(1);
+  const scale = 2 ** (Math.ceil(Math.log2(values.length)) + 1);
+  const average = Number.isFinite(sum)
+    ? sum / values.length
+    : compensatedSum(scale) / (values.length / scale);
+  // Normalize signed zero for JSON and clamp rounding at the finite extremes.
+  return Math.max(
+    -Number.MAX_VALUE,
+    Math.min(Number.MAX_VALUE, average === 0 ? 0 : average),
   );
-  if (scale === 0) return 0;
-  let sum = 0,
-    correction = 0;
-  for (const value of values) {
-    const normalized = value / scale,
-      next = sum + normalized;
-    correction +=
-      Math.abs(sum) >= Math.abs(normalized)
-        ? sum - next + normalized
-        : normalized - next + sum;
-    sum = next;
-  }
-  return Math.max(-1, Math.min(1, (sum + correction) / values.length)) * scale;
 }
 function matches(actual: number, expected: number): boolean {
   return (

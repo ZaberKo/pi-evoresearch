@@ -41,12 +41,13 @@ export function App() {
     historical,
     historyLoading,
     readonly,
+    controlsUnavailable,
     error,
     setError,
     send,
   } = connection;
   const researcherUnavailable =
-    readonly ||
+    controlsUnavailable ||
     Boolean(snapshot && !canAcceptResearcherInput(snapshot.research));
   useEffect(() => {
     if (researcherUnavailable && draft) setDraft("");

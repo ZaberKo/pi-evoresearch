@@ -216,9 +216,10 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 
 查询对象是 Worker，使用 UCAST 的 MongoDB 风格 JSON 条件。允许字段为 `worker_id`、`parent_worker_id`、`description`、`status`、`created_at`、`finished_at`、`result.primary.*`、`result.auxiliary.*`、`result.selected_runs`。字段清单及含义也直接提供在工具说明和 filters 参数说明中，并与程序校验共用同一份定义。
 
+指标名带点时可直接使用原名，例如 `result.primary.mAP@0.5`。辅助指标还支持访问嵌套字段。路径同时匹配完整指标名和嵌套字段时，优先使用完整指标名。
+
 | 支持项    | 说明                                                          |
 | --------- | ------------------------------------------------------------- |
-| 字段      | 上述 Worker 字段；点号表示 result 内的嵌套访问 |
 | 比较      | `$eq`、`$ne`、`$lt`、`$lte`、`$gt`、`$gte`                    |
 | 集合/数组 | `$in`、`$nin`、`$all`、`$size`                                |
 | 存在性    | `$exists`                                                     |

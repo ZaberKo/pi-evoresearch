@@ -1,6 +1,7 @@
 import {
   getAgentDir,
   SettingsManager,
+  type AgentSession,
   type ExtensionAPI,
   type ExtensionContext,
   type ExtensionFactory,
@@ -50,6 +51,9 @@ export function createBackgroundExtension(
     evaluation?: EvaluationExecutor;
     isClosing?: () => boolean;
     hasQueuedMessages?: () => boolean;
+    sendNotificationBatch?: (
+      messages: Parameters<AgentSession["sendCustomMessage"]>[0][],
+    ) => Promise<void>;
     onError?: (error: unknown) => void;
   } = {},
 ) {
@@ -61,6 +65,7 @@ export function createBackgroundExtension(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let waking = false;
   let piApi: ExtensionAPI | undefined;
+  let finishNativeWake: (() => void) | undefined;
   const closing = () => closed || (options.isClosing?.() ?? false);
   const settings = (ctx: ExtensionContext): ShellSettings =>
     options.settings?.() ??
@@ -93,13 +98,27 @@ export function createBackgroundExtension(
         details: { background_receipts: ids },
       },
     ],
-    send: async (messages) => {
-      for (const [index, message] of messages.entries())
-        piApi!.sendMessage(message, {
-          triggerTurn: index === messages.length - 1,
-          deliverAs: "followUp",
-        });
-    },
+    send:
+      options.sendNotificationBatch ??
+      (([message]) =>
+        new Promise<void>((resolve, reject) => {
+          if (!message) return resolve();
+          // Pi can accept a wake while still dispatching settlement hooks and
+          // start it later. Keep the reservation until Pi starts this run.
+          finishNativeWake = () => {
+            finishNativeWake = undefined;
+            resolve();
+          };
+          try {
+            piApi!.sendMessage(message, {
+              triggerTurn: true,
+              deliverAs: "followUp",
+            });
+          } catch (error) {
+            finishNativeWake = undefined;
+            reject(error);
+          }
+        })),
     isClosing: closing,
     hasQueuedMessages: () =>
       options.hasQueuedMessages?.() ?? context?.hasPendingMessages() ?? false,
@@ -188,13 +207,22 @@ export function createBackgroundExtension(
   const extension: ExtensionFactory = (pi) => {
     piApi = pi;
     inbox.extension(pi);
+    if (!options.sendNotificationBatch) {
+      pi.on("before_agent_start", (event) => {
+        if (
+          event.messageType === "custom" &&
+          event.message.customType === CUSTOM_TYPE
+        )
+          finishNativeWake?.();
+      });
+    }
     pi.on("session_start", (_event, ctx) => {
       bind(ctx);
     });
     pi.on("agent_start", (_event, ctx) => {
       bind(ctx);
     });
-    pi.on("agent_end", (_event, ctx) => {
+    pi.on("agent_settled", (_event, ctx) => {
       if (closing()) return;
       bind(ctx);
       wake();
@@ -352,6 +380,7 @@ export function createBackgroundExtension(
   const close = (reason?: string): Promise<void> => {
     if (closePromise) return closePromise;
     closed = true;
+    finishNativeWake?.();
     options.ownerSignal?.removeEventListener("abort", ownerStopped);
     if (timer) clearTimeout(timer);
     timer = undefined;
@@ -375,8 +404,6 @@ export function createBackgroundExtension(
     close,
     activeCount: () => jobs?.activeCount() ?? 0,
     hasEvaluation: () => jobs?.hasEvaluation() ?? false,
-    hasWork: () =>
-      (jobs?.activeCount() ?? 0) > 0 ||
-      (jobs?.pending().some((id) => !seen().has(id)) ?? false),
+    hasWork: () => (jobs?.activeCount() ?? 0) > 0 || hasUndeliveredResults(),
   };
 }

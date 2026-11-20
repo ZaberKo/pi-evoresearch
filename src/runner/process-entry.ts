@@ -73,11 +73,14 @@ export async function runChild(payload: unknown): Promise<void> {
         });
         return;
       }
-      // No await between the branch, transient state and sequence reads. IPC
+      // No await between the history, transient state and sequence reads. IPC
       // serializes this snapshot before another native event can mutate it.
       const streaming = handle.session.agent.state.streamingMessage;
       const snapshot: RemoteSessionSnapshot = {
-        entries: handle.manager.getBranch(),
+        entries: message.full_history
+          ? handle.manager.getEntries()
+          : handle.manager.getBranch(),
+        leaf_id: handle.manager.getLeafId(),
         cwd: handle.manager.getCwd(),
         path: handle.manager.getSessionFile() ?? null,
         system_prompt: handle.session.systemPrompt,

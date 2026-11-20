@@ -261,7 +261,7 @@ describe("Research panel input", () => {
       expect(client.command).toHaveBeenCalledWith(
         expect.anything(),
         "message",
-        { text: "Steer request", mode: "steer" },
+        expect.objectContaining({ text: "Steer request", mode: "steer" }),
       ),
     );
     await vi.waitFor(() => expect(panel.editor.disableSubmit).toBe(false));
@@ -271,7 +271,7 @@ describe("Research panel input", () => {
       expect(client.command).toHaveBeenCalledWith(
         expect.anything(),
         "message",
-        { text: "Queued request", mode: "queue" },
+        expect.objectContaining({ text: "Queued request", mode: "queue" }),
       ),
     );
     await vi.waitFor(() => expect(panel.editor.disableSubmit).toBe(false));
@@ -301,7 +301,7 @@ describe("Research panel input", () => {
         expect(client.command).toHaveBeenCalledWith(
           expect.anything(),
           "message",
-          { text: "Platform queue", mode: "queue" },
+          expect.objectContaining({ text: "Platform queue", mode: "queue" }),
         ),
       );
       expect(panel.editor.getText()).toBe("");
@@ -332,6 +332,24 @@ describe("Research panel input", () => {
     expect(panel.editor.getText()).toBe("Undelivered message");
   });
 
+  it("reuses an unconfirmed request ID for a retry of the same message", async () => {
+    const { panel } = panelFixture();
+    const command = vi.mocked(client.command);
+    command.mockRejectedValueOnce(new Error("Response lost"));
+    panel.editor.setText("Send once");
+    panel.handleInput("\r");
+    await vi.waitFor(() => expect(panel.editor.getText()).toBe("Send once"));
+    panel.handleInput("\r");
+    await vi.waitFor(() => expect(panel.editor.disableSubmit).toBe(false));
+    panel.editor.setText("Send once");
+    panel.handleInput("\r");
+    expect(command).toHaveBeenCalledTimes(3);
+    const firstId = command.mock.calls[0]?.[2]?.request_id;
+    expect(firstId).toEqual(expect.any(String));
+    expect(command.mock.calls[1]?.[2]?.request_id).toBe(firstId);
+    expect(command.mock.calls[2]?.[2]?.request_id).not.toBe(firstId);
+  });
+
   it("shows the platform's configured follow-up key and honors a remapped submit key", async () => {
     const { panel, keys } = panelFixture({
       bindings: { "tui.input.submit": "f4" },
@@ -345,7 +363,7 @@ describe("Research panel input", () => {
       expect(client.command).toHaveBeenCalledWith(
         expect.anything(),
         "message",
-        { text: "Remapped submit", mode: "steer" },
+        expect.objectContaining({ text: "Remapped submit", mode: "steer" }),
       ),
     );
     expect(panel.editor.focused).toBe(true);

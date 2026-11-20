@@ -9,6 +9,7 @@ import type { SessionDisplay } from "../protocol/index.js";
 
 export interface RemoteSessionSnapshot {
   entries: SessionEntry[];
+  leaf_id?: string | null;
   cwd: string;
   path: string | null;
   system_prompt: string;
@@ -28,7 +29,7 @@ export interface RemoteSessionUpdate {
   compacting?: boolean;
 }
 export type RoleProcessRequest =
-  | { type: "session_snapshot"; id: number }
+  | { type: "session_snapshot"; id: number; full_history?: boolean }
   | { type: "role_abort"; reason: string };
 export type RoleProcessEvent =
   | { type: "reviewer_context"; context: ReviewerBackground }
@@ -129,7 +130,11 @@ export class RemoteSession {
       ? { display: this.display, compacting: this.compacting }
       : null;
   }
-  async read(after?: number, epoch?: string): Promise<RemoteSessionUpdate> {
+  async read(
+    after?: number,
+    epoch?: string,
+    fullHistory = false,
+  ): Promise<RemoteSessionUpdate> {
     if (!this.ready || this.closed)
       return {
         live: false,
@@ -144,7 +149,7 @@ export class RemoteSession {
       after < oldest - 1 ||
       after > this.sequence
     ) {
-      const response = await this.snapshot();
+      const response = await this.snapshot(fullHistory);
       return {
         live: true,
         epoch: this.epoch,
@@ -166,7 +171,7 @@ export class RemoteSession {
       compacting: this.compacting,
     };
   }
-  private snapshot(): Promise<{
+  private snapshot(fullHistory: boolean): Promise<{
     sequence: number;
     snapshot: RemoteSessionSnapshot;
   }> {
@@ -180,7 +185,11 @@ export class RemoteSession {
       }, 10_000);
       this.requests.set(id, { resolve, reject, timeout });
       this.child.send(
-        { type: "session_snapshot", id } satisfies RoleProcessRequest,
+        {
+          type: "session_snapshot",
+          id,
+          full_history: fullHistory,
+        } satisfies RoleProcessRequest,
         (error: Error | null) => {
           if (!error) return;
           const request = this.requests.get(id);

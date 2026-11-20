@@ -10,7 +10,7 @@ export class SessionInput {
   private readonly contextChanges = new Set<Promise<unknown>>();
   private disposed = false;
   private closing?: Promise<void>;
-  private readonly observer?: SessionActivity;
+  private readonly observer: SessionActivity;
 
   constructor(
     private readonly session: AgentSession,
@@ -18,14 +18,11 @@ export class SessionInput {
     private readonly runInScope: <T>(callback: () => T) => T,
     onActivityChange?: (active: boolean) => void,
   ) {
-    if (onActivityChange)
-      this.observer = new SessionActivity(session, onActivityChange);
+    this.observer = new SessionActivity(session, onActivityChange);
   }
 
   private track<T>(work: () => Promise<T>): Promise<T> {
-    return this.observer
-      ? this.observer.run(work, this.cancellation.signal)
-      : work();
+    return this.observer.run(work, this.cancellation.signal);
   }
 
   private async readyForInput(check: () => void): Promise<void> {
@@ -123,6 +120,7 @@ export class SessionInput {
     this.admit(async (admitted, check) => {
       if (
         !messages.length ||
+        this.observer.hasInputs ||
         !this.session.isIdle ||
         this.session.agent.hasQueuedMessages()
       )
@@ -193,7 +191,7 @@ export class SessionInput {
     return this.runInScope(() => {
       if (this.closing) return this.closing;
       this.disposed = true;
-      this.observer?.close();
+      this.observer.close();
       this.cancellation.abort(new Error("Research session is disposed."));
       const aborting = this.abortNativeWork();
       this.closing = (async () => {
