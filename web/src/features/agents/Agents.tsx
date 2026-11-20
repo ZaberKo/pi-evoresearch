@@ -10,7 +10,11 @@ import {
 import { SectionHeading, StatusBadge, Switch } from "@/components/ui";
 import { AgentConversation } from "./AgentConversation";
 import { AgentIdentity, agentNodeTypes } from "./AgentCard";
-import { delegationGraph, savedWorkerLimit } from "./delegation";
+import {
+  delegationGraph,
+  fitRecentAgents,
+  savedWorkerLimit,
+} from "./delegation";
 import "./agents.css";
 
 export function Agents({
@@ -78,6 +82,7 @@ export function Agents({
         onNodesChange={flow.onNodesChange}
         edges={graph.edges}
         minZoom={includeSaved ? 0.02 : 0.2}
+        fitNodes={graph.focusRecent ? fitRecentAgents : undefined}
         nodeTypes={agentNodeTypes}
         onNodeClick={(_, node) => onSelect(node.id)}
         onKeyDown={(event) => activateFocusedNode(event, onSelect)}

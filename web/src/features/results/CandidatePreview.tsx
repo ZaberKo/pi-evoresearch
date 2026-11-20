@@ -186,9 +186,11 @@ export function CandidatePreview({
         ) : (
           <StatusBadge status="idle" label="Prepared" />
         )}
-        <span className="muted">
-          {new Date(point.accepted_at).toLocaleString()}
-        </span>
+        {worker && (
+          <span className="muted">
+            {new Date(point.accepted_at).toLocaleString()}
+          </span>
+        )}
       </p>
       <dl>
         {axes.map((axis) => (

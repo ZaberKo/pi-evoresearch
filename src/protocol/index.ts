@@ -342,6 +342,8 @@ export interface Snapshot extends PopulationRecords {
   /** Derived from existing event/run records, not a second persisted clock. */
   timing: {
     recorded_at: number;
+    /** For recorded frames written during crash recovery after the last activity. */
+    last_activity_at?: number;
     stopped_at: number | null;
     stop_time_estimated: boolean;
   };

@@ -3,7 +3,12 @@ import type { Store } from "./index.js";
 import * as tables from "./schema.js";
 import { HistoryState } from "./history.js";
 import { researchTask } from "../task/index.js";
-import { TERMINAL_WORKERS, type Snapshot } from "../protocol/index.js";
+import {
+  TERMINAL_WORKERS,
+  type Research,
+  type Snapshot,
+  type Worker,
+} from "../protocol/index.js";
 import {
   supervisorRunKey,
   type SupervisorRun,
@@ -11,10 +16,18 @@ import {
 import { fail } from "../util.js";
 
 // Callers enter through Store.read so all queries observe the same transaction.
-function evaluationQueue(store: Store, researchId: string): string[] {
+function evaluationQueue(
+  store: Store,
+  researchId: string,
+  workers?: Worker[],
+): string[] {
+  const waiting = store
+    .pending(researchId, "supervisor")
+    .filter((item) => item.method === "begin_evaluation");
+  if (!waiting.length) return [];
+
   const active = new Set(
-    store
-      .workers(researchId)
+    (workers ?? store.workers(researchId))
       .filter(
         (w) => !TERMINAL_WORKERS.has(w.status) && w.status !== "evaluating",
       )
@@ -22,9 +35,7 @@ function evaluationQueue(store: Store, researchId: string): string[] {
   );
   return [
     ...new Set(
-      store
-        .pending(researchId, "supervisor")
-        .filter((item) => item.method === "begin_evaluation")
+      waiting
         .map((item) => JSON.parse(item.args)?.worker_id)
         .filter(
           (workerId): workerId is string =>
@@ -33,15 +44,12 @@ function evaluationQueue(store: Store, researchId: string): string[] {
     ),
   ];
 }
-export function readRuntimeStatus(
-  store: Store,
-  researchId: string,
-): {
-  seq: number;
-  llm: Snapshot["llm"];
-  evaluation_queue: string[];
-} {
-  const research = store.getResearch(researchId);
+export function readRuntimeStatus(store: Store, researchId: string) {
+  return runtimeStatus(store, store.getResearch(researchId));
+}
+
+function runtimeStatus(store: Store, research: Research, workers?: Worker[]) {
+  const researchId = research.research_id;
   const llm: Snapshot["llm"] = {
     active: null,
     queued: null,
@@ -55,7 +63,7 @@ export function readRuntimeStatus(
   return {
     seq: research.state_version,
     llm,
-    evaluation_queue: evaluationQueue(store, researchId),
+    evaluation_queue: evaluationQueue(store, researchId, workers),
   };
 }
 export function readSnapshot(
@@ -72,40 +80,44 @@ export function readSnapshot(
   if (asOf === undefined || asOf === research.state_version) {
     // The equality check and entity reads share this read transaction. A
     // concurrent commit cannot leak newer rows into a fixed-sequence query.
-    let llm: Snapshot["llm"] = {
-      active: null,
-      queued: null,
-      limit: research.config.effective.llm.max_concurrent_requests,
-    };
+    const workers = store.workers(researchId);
     const runtime =
-      asOf === undefined ? readRuntimeStatus(store, researchId) : undefined;
-    if (runtime) llm = runtime.llm;
-    return withSnapshotTiming(store, {
+      asOf === undefined ? runtimeStatus(store, research, workers) : undefined;
+    const snapshot = {
       research,
       task: researchTask(research),
-      workers: store.workers(researchId),
+      workers,
       reviews: store.reviews(researchId),
       evaluations: store.evaluations(researchId),
       messages: store.messages(researchId),
       as_of_seq: research.state_version,
-      ...(asOf === undefined
-        ? { evaluation_queue: runtime!.evaluation_queue }
-        : {}),
-      llm,
-    });
+      ...(runtime && { evaluation_queue: runtime.evaluation_queue }),
+      llm: runtime?.llm ?? {
+        active: null,
+        queued: null,
+        limit: research.config.effective.llm.max_concurrent_requests,
+      },
+    };
+    return withSnapshotTiming(store, snapshot, asOf !== undefined);
   }
   const history = new HistoryState();
   for (const event of store.eventEffects(researchId, { through: asOf }))
     history.apply(event);
-  return withSnapshotTiming(store, history.snapshot(asOf));
+  return withSnapshotTiming(store, history.snapshot(asOf), true);
 }
 function withSnapshotTiming(
   store: Store,
   snapshot: Omit<Snapshot, "timing">,
+  historical: boolean,
 ): Snapshot {
   return {
     ...snapshot,
-    timing: snapshotTiming(store, snapshot.research, snapshot.as_of_seq),
+    timing: snapshotTiming(
+      store,
+      snapshot.research,
+      snapshot.as_of_seq,
+      historical,
+    ),
   };
 }
 
@@ -113,6 +125,7 @@ export function snapshotTiming(
   store: Store,
   research: Snapshot["research"],
   seq: number,
+  historical = false,
 ): Snapshot["timing"] {
   const event = store.orm
     .select({ created_at: tables.events.created_at })
@@ -125,8 +138,9 @@ export function snapshotTiming(
     )
     .get();
   if (!event) fail("History unavailable");
+  const stopped = research.status === "stopped";
   const run =
-    research.status === "stopped" && research.supervisor_instance_id
+    (stopped || historical) && research.supervisor_instance_id
       ? store.metadata<SupervisorRun>(
           supervisorRunKey(
             research.research_id,
@@ -134,14 +148,14 @@ export function snapshotTiming(
           ),
         )
       : undefined;
+  const unclean = run?.exit?.reason === "unclean_exit";
+  const lastActivity = unclean ? Date.parse(run.last_activity_at ?? "") : NaN;
   const stoppedAt =
-    research.status === "stopped" && run?.exit
-      ? Date.parse(
-          run.exit.reason === "unclean_exit"
-            ? run.last_activity_at!
-            : run.exit.recorded_at,
-        )
-      : research.status === "stopped" && !research.supervisor_instance_id
+    stopped && run?.exit
+      ? unclean
+        ? lastActivity
+        : Date.parse(run.exit.recorded_at)
+      : stopped && !research.supervisor_instance_id
         ? (store.orm
             .select({ created_at: tables.events.created_at })
             .from(tables.events)
@@ -157,8 +171,11 @@ export function snapshotTiming(
         : null;
   return {
     recorded_at: event.created_at,
+    ...(historical &&
+      !stopped &&
+      lastActivity < event.created_at && { last_activity_at: lastActivity }),
     stopped_at:
       stoppedAt !== null && Number.isFinite(stoppedAt) ? stoppedAt : null,
-    stop_time_estimated: run?.exit?.reason === "unclean_exit",
+    stop_time_estimated: stopped && unclean,
   };
 }

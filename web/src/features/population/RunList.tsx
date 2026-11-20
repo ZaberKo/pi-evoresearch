@@ -3,20 +3,17 @@ import type { Evaluation } from "@evo/protocol";
 import { Badge, EmptyState, StatusBadge } from "@/components/ui";
 import { duration } from "@/lib/model";
 import { runDuration } from "@/lib/run-time";
+import type { RecordedFrame } from "@/lib/recorded-frame";
 import { Artifact } from "./Artifact";
 
 function RunCard({
   run,
-  seq,
-  timeline,
-  historical,
+  logFrame,
   stopped,
   selected,
 }: {
   run: Evaluation;
-  seq: number;
-  timeline: boolean;
-  historical: boolean;
+  logFrame?: RecordedFrame;
   stopped: boolean;
   selected: boolean;
 }) {
@@ -74,10 +71,9 @@ function RunCard({
           <Artifact
             workerId={run.worker_id}
             kind="log"
-            seq={historical ? seq : undefined}
-            timeline={timeline}
+            frame={logFrame}
             refresh={
-              !historical &&
+              !logFrame &&
               !stopped &&
               ["starting", "running"].includes(run.status)
             }
@@ -92,16 +88,12 @@ function RunCard({
 export function RunList({
   runs,
   selectedRuns,
-  seq,
-  timeline,
-  historical,
+  logFrame,
   stopped,
 }: {
   runs: Evaluation[];
   selectedRuns: number[];
-  seq: number;
-  timeline: boolean;
-  historical: boolean;
+  logFrame?: RecordedFrame;
   stopped: boolean;
 }) {
   if (!runs.length)
@@ -114,9 +106,7 @@ export function RunList({
           <RunCard
             key={run.evaluation_id}
             run={run}
-            seq={seq}
-            timeline={timeline}
-            historical={historical}
+            logFrame={logFrame}
             stopped={stopped}
             selected={selectedRuns.includes(run.run_number)}
           />

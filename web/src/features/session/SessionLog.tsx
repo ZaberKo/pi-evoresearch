@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { InboxMessage, SessionRef, SessionDisplay } from "@evo/protocol";
 import { api } from "@/lib/api";
+import type { RecordedFrame } from "@/lib/recorded-frame";
 import { MarkdownDocument } from "@/components/MarkdownDocument";
 import { Button, EmptyState, SegmentedControl } from "@/components/ui";
 import { Conversation } from "./Conversation";
@@ -20,8 +21,7 @@ import "./session.css";
 export function SessionLog({
   target,
   session,
-  seq,
-  timeline = false,
+  frame,
   live = false,
   historical = false,
   navigating = false,
@@ -32,8 +32,7 @@ export function SessionLog({
 }: {
   target: string;
   session: SessionRef | null | undefined;
-  seq: number;
-  timeline?: boolean;
+  frame: RecordedFrame;
   live?: boolean;
   historical?: boolean;
   navigating?: boolean;
@@ -45,8 +44,7 @@ export function SessionLog({
   const pages = useSessionPages({
     target,
     session,
-    seq,
-    timeline,
+    frame,
     view,
     historical,
     navigating,

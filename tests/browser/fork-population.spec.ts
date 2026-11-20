@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { appendFile, writeFile } from "node:fs/promises";
+import { appendFile, rename, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { usageScopeType } from "../../src/pi/usage.js";
 import { startServer } from "../../src/server/index.js";
@@ -232,6 +232,15 @@ test("two forks replay from the original baseline and accumulate time and usage 
       ignoreHTTPSErrors: true,
     });
     expect(await publicMeta.json()).not.toHaveProperty("timeline");
+    const sourceSession = inherited.session.file_path;
+    await rename(sourceSession, sourceSession + ".saved");
+    const partialMeta = await page.request.get(server.address + "/api/meta", {
+      headers: { "X-Evoresearch-Token": server.browserToken! },
+    });
+    expect(await partialMeta.json()).toMatchObject({
+      prior: { usage: { total_tokens: 450, incomplete: true } },
+    });
+    await rename(sourceSession + ".saved", sourceSession);
     const metadata = page.waitForResponse(
       (response) => new URL(response.url()).pathname === "/api/meta",
     );
@@ -240,7 +249,11 @@ test("two forks replay from the original baseline and accumulate time and usage 
     );
     await page.goto(server.address + "/#token=" + server.browserToken);
     const loaded = await (await initial).json();
-    const { timeline } = await (await metadata).json();
+    const { timeline, prior } = await (await metadata).json();
+    expect(prior.usage).toMatchObject({
+      total_tokens: 3550,
+      incomplete: false,
+    });
     expect(loaded.inherited.workers).toHaveLength(3);
     expect(loaded.prior).toMatchObject({
       elapsed: 8_400_000,
@@ -267,6 +280,17 @@ test("two forks replay from the original baseline and accumulate time and usage 
     const chart = page.locator(".progress-chart").first();
     const points = chart.locator(".data-point");
     await expect(points).toHaveCount(3);
+    await points.first().focus();
+    const baselinePreview = page.getByRole("region", {
+      name: "Result summary",
+    });
+    await expect(baselinePreview).toContainText("Prepared baseline");
+    await expect(baselinePreview.locator(".preview-meta .muted")).toHaveCount(
+      0,
+    );
+    await baselinePreview
+      .getByRole("button", { name: "Close result summary" })
+      .click();
     const positions = await points.evaluateAll((elements) =>
       elements.map((element) => Number(element.getAttribute("cx"))),
     );
@@ -361,8 +385,46 @@ test("two forks replay from the original baseline and accumulate time and usage 
     await expect(clock).toContainText("2h 0m");
     await expect(clock).toContainText("At research start");
     await expect(total).toContainText("3.1k");
+    await page.getByRole("link", { name: "Population" }).click();
+    await canvas.locator('[data-id="oldworker123"]').click();
+    await page.getByRole("button", { name: "Runs", exact: true }).click();
+    const artifactAt = (seq: number | null) =>
+      page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === "/api/artifact" &&
+          url.searchParams.get("evaluation_id") === "old-run" &&
+          url.searchParams.get("timeline") === (seq === null ? null : "1") &&
+          url.searchParams.get("as_of") === (seq === null ? null : String(seq))
+        );
+      });
+    const archivedLog = artifactAt(sourceEnd + 1);
+    const card = page.getByRole("article", { name: "run-1", exact: true });
+    await card.locator("summary").click();
+    expect((await archivedLog).ok()).toBe(true);
+    await expect(card).toContainText(
+      "Preserved output from an interrupted experiment",
+    );
+    const liveLog = artifactAt(null);
+    await page.getByRole("button", { name: "Return to current state" }).click();
+    expect((await liveLog).ok()).toBe(true);
+    await expect(card).toContainText(
+      "Preserved output from an interrupted experiment",
+    );
+
+    const rewind = historyAt(sourceEnd + 1);
+    await slider.fill(String(sourceEnd + 1));
+    expect((await rewind).ok()).toBe(true);
+    await page.getByRole("link", { name: "Agents" }).click();
+    const repaired = historyAt(sourceEnd + 2);
+    await slider.press("ArrowRight");
+    expect(await (await repaired).json()).toMatchObject({
+      timing: { last_activity_at: middleEnded },
+    });
+    await expect(clock).toContainText("≈ 2h 20m");
+    await expect(clock).toContainText("Estimated from last activity");
     const startFork = historyAt(forkOffset + 1);
-    for (let event = sourceEnd + 1; event < forkOffset + 1; event++)
+    for (let event = sourceEnd + 2; event < forkOffset + 1; event++)
       await slider.press("ArrowRight");
     expect((await startFork).ok()).toBe(true);
     await expect(clock).toContainText("≈ 2h 20m");

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { connectionFixture } from "./connection-fixture.js";
+import { llmRequests } from "../../src/store/schema.js";
 
 test("slow live snapshots keep advancing and do not strand send or Return to live", async ({
   page,
@@ -50,6 +51,77 @@ test("slow live snapshots keep advancing and do not strand send or Return to liv
     expect(fixture.service.research().state_version).toBeGreaterThan(initial);
   } finally {
     clearInterval(updates);
+    await page.close();
+    await fixture.close();
+  }
+});
+
+test("returning to Live keeps runtime updates received during a same-event snapshot", async ({
+  page,
+}) => {
+  const fixture = await connectionFixture();
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  try {
+    fixture.store.mutate(
+      fixture.research.research_id,
+      "research_changed",
+      (m) => {
+        m.research.researcher_refresh_count++;
+      },
+    );
+    await page.goto(fixture.url);
+    await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+    const requests = page
+      .locator(".stat")
+      .filter({ hasText: "LLM REQUESTS" })
+      .locator("strong");
+    await expect(requests).toContainText("0 /");
+    await page
+      .getByRole("slider", { name: "History event sequence" })
+      .press("Home");
+    await expect(requests).toHaveText("—");
+
+    let sampled!: () => void;
+    const captured = new Promise<void>((resolve) => {
+      sampled = resolve;
+    });
+    await page.route(
+      (url) =>
+        url.pathname === "/api/snapshot" && !url.searchParams.has("as_of"),
+      async (route) => {
+        const response = await route.fetch();
+        sampled();
+        await delayed;
+        await route.fulfill({ response });
+      },
+    );
+    await page.getByRole("button", { name: "Return to current state" }).click();
+    await captured;
+    fixture.store.orm
+      .insert(llmRequests)
+      .values({
+        id: "same-event-request",
+        research_id: fixture.research.research_id,
+        owner_pid: process.pid,
+        owner_start_identity: "fixture",
+        source: "researcher",
+        status: "active",
+        created_at: Date.now(),
+      })
+      .run();
+    await expect(requests).toContainText("1 /");
+
+    // Wait for Return to Live to finish applying the older HTTP response.
+    const refresh = page.locator(".workspace-content");
+    await expect(refresh).toHaveAttribute("aria-busy", "true");
+    release();
+    await expect(refresh).toHaveAttribute("aria-busy", "false");
+    await expect(requests).toContainText("1 /");
+  } finally {
+    release();
     await page.close();
     await fixture.close();
   }

@@ -399,18 +399,20 @@ export class Store {
   read<T>(fn: () => T): T {
     return this.transactionDepth ? fn() : this.transaction("BEGIN", fn);
   }
-  private entity(
-    m: Mutation,
-    kind: "worker" | "review" | "evaluation" | "message",
-    table:
+  private readEntityForMutation<
+    Table extends
       | typeof tables.workers
       | typeof tables.reviews
       | typeof tables.evaluations
       | typeof tables.inbox,
+  >(
+    m: Mutation,
+    kind: "worker" | "review" | "evaluation" | "message",
+    table: Table,
     entityId: string,
     researchId: string,
     workerId?: string,
-  ): void {
+  ): Table["$inferSelect"]["data"] | undefined {
     if (researchId !== m.research.research_id) fail("Entity research mismatch");
     const existing = this.orm
       .select({ research_id: table.research_id, data: table.data })
@@ -436,16 +438,18 @@ export class Store {
               : (prior as InboxMessage).message_id;
       if (priorId !== entityId) fail("Each event may change only one " + kind);
     }
+    // Drizzle infers a union for the shared selection; its data belongs to the supplied table.
+    return existing?.data as Table["$inferSelect"]["data"] | undefined;
   }
   saveWorker(m: Mutation, w: Worker): void {
-    this.entity(m, "worker", tables.workers, w.worker_id, w.research_id);
-    const old = this.orm
-      .select({ data: tables.workers.data })
-      .from(tables.workers)
-      .where(eq(tables.workers.id, w.worker_id))
-      .get();
-    if (old) {
-      const prior = old.data;
+    const prior = this.readEntityForMutation(
+      m,
+      "worker",
+      tables.workers,
+      w.worker_id,
+      w.research_id,
+    );
+    if (prior) {
       for (const key of [
         "description",
         "parent_worker_id",
@@ -465,12 +469,12 @@ export class Store {
     w.finished_at = TERMINAL_WORKERS.has(w.status)
       ? (w.finished_at ?? Date.now())
       : null;
-    if (old)
+    if (prior)
       this.orm
         .update(tables.workers)
         .set({
           status: w.status,
-          data: this.updatedData(tables.workers.data, old.data, w),
+          data: this.updatedData(tables.workers.data, prior, w),
         })
         .where(eq(tables.workers.id, w.worker_id))
         .run();
@@ -519,7 +523,7 @@ export class Store {
   }
 
   saveReview(m: Mutation, r: Review): void {
-    this.entity(
+    const before = this.readEntityForMutation(
       m,
       "review",
       tables.reviews,
@@ -527,7 +531,6 @@ export class Store {
       r.research_id,
       r.worker_id,
     );
-    const before = m.effects.review ?? m.originals.get("review");
     if (before)
       this.orm
         .update(tables.reviews)
@@ -562,7 +565,7 @@ export class Store {
   }
 
   saveEvaluation(m: Mutation, e: Evaluation): void {
-    this.entity(
+    const before = this.readEntityForMutation(
       m,
       "evaluation",
       tables.evaluations,
@@ -570,7 +573,6 @@ export class Store {
       e.research_id,
       e.worker_id,
     );
-    const before = m.effects.evaluation ?? m.originals.get("evaluation");
     if (before)
       this.orm
         .update(tables.evaluations)
@@ -629,7 +631,7 @@ export class Store {
   }
 
   saveMessage(m: Mutation, message: InboxMessage): void {
-    this.entity(
+    const before = this.readEntityForMutation(
       m,
       "message",
       tables.inbox,
@@ -637,7 +639,6 @@ export class Store {
       message.research_id,
       message.worker_id ?? undefined,
     );
-    const before = m.effects.message ?? m.originals.get("message");
     if (before)
       this.orm
         .update(tables.inbox)
@@ -919,15 +920,6 @@ export class Store {
     ref: SessionRef | null | undefined,
   ): void {
     if (!ref) return;
-    this.orm
-      .insert(tables.sessionFiles)
-      .values({
-        research_id: researchId,
-        session_id: ref.session_id,
-        file_path: ref.file_path,
-      })
-      .onConflictDoNothing()
-      .run();
     const saved = this.orm
       .select({ path: tables.sessionFiles.file_path })
       .from(tables.sessionFiles)
@@ -938,8 +930,19 @@ export class Store {
         ),
       )
       .get();
-    if (saved?.path !== ref.file_path)
-      fail("A recorded session file identity is immutable");
+    if (saved) {
+      if (saved.path !== ref.file_path)
+        fail("A recorded session file identity is immutable");
+      return;
+    }
+    this.orm
+      .insert(tables.sessionFiles)
+      .values({
+        research_id: researchId,
+        session_id: ref.session_id,
+        file_path: ref.file_path,
+      })
+      .run();
   }
   /** Called inside the owner's mutation for diagnostic attempts as well. */
   registerSessionFile(researchId: string, ref: SessionRef): void {

@@ -69,15 +69,15 @@ test("limits saved Agent branches and paginates execution and review history ind
     await expect(canvas.locator('[data-id="saved-0"]')).toHaveCount(0);
     await expect(canvas.locator('[data-id="saved-102"]')).toHaveCount(1);
     await expect(canvas.locator('[data-id="current"]')).toHaveCount(1);
+    const recent = canvas.locator('[data-id="saved-102"] .agent-worker');
+    await expect(recent).toBeInViewport({ ratio: 1 });
     await expect
-      .poll(() =>
-        canvas
-          .locator(".react-flow__viewport")
-          .evaluate(
-            (node) => new DOMMatrixReadOnly(getComputedStyle(node).transform).a,
-          ),
-      )
-      .toBeLessThan(0.2);
+      .poll(async () => (await recent.boundingBox())?.width)
+      .toBeGreaterThan(100);
+    await canvas.locator(".react-flow__controls-fitview").click();
+    await expect
+      .poll(async () => (await recent.boundingBox())?.width)
+      .toBeLessThan(53);
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.locator(".agents-cutoff-mobile")).toHaveText(
       "3 older Workers hidden",

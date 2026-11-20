@@ -1,4 +1,5 @@
 import type { Snapshot, Metrics } from "@evo/protocol";
+import { nonDominated } from "@evo/domain/frontier";
 import { normalize, resultPoints, type ResultPoint } from "@/lib/model";
 import { timelinePosition } from "@evo/domain/population";
 
@@ -159,21 +160,5 @@ export function displayFrontier(
   points: ResultPoint[],
   axes: MetricAxis[],
 ): ResultPoint[] {
-  if (!axes.length || axes.some((axis) => !axis.direction)) return [];
-  const measured = points.filter((p) =>
-    axes.every((a) => metricValue(p, a) !== undefined),
-  );
-  return measured.filter(
-    (candidate) =>
-      !measured.some((other) => {
-        let better = false;
-        for (const axis of axes) {
-          const a = metricValue(other, axis)!,
-            b = metricValue(candidate, axis)!;
-          if (axis.direction === "min" ? a > b : a < b) return false;
-          if (a !== b) better = true;
-        }
-        return better;
-      }),
-  );
+  return nonDominated(points, axes, metricValue);
 }

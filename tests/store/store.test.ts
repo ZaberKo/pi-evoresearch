@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergeConfig } from "../../src/config/index.js";
 
-import type { Research } from "../../src/protocol/index.js";
+import type { Research, SessionRef } from "../../src/protocol/index.js";
 import { Store } from "../../src/store/index.js";
 
 const roots: string[] = [];
@@ -665,6 +665,53 @@ it("derives historical versions from event sequences without copying version pat
   expect(db.worker(s.research_id, w.worker_id).assignment.content).toBe(
     w.assignment.content,
   );
+});
+
+it("keeps the registered session path when a conflicting publication rolls back", async () => {
+  const root = await directory();
+  const db = database(root);
+  const s = research(root);
+  db.createResearch(s);
+  const ref: SessionRef = {
+    file_path: join(root, "researcher.jsonl"),
+    session_id: "original-session",
+    leaf_id: "first",
+    last_entry_id: "first",
+    branch_hash: "first-branch",
+  };
+  db.mutate(s.research_id, "session_updated", (m) => {
+    db.registerSessionFile(s.research_id, ref);
+    m.research.researcher_session = ref;
+  });
+  const next = {
+    ...ref,
+    leaf_id: "second",
+    last_entry_id: "second",
+    branch_hash: "second-branch",
+  };
+  const { seq } = db.mutate(s.research_id, "session_updated", (m) => {
+    m.research.researcher_session = next;
+  });
+  expect(() =>
+    db.batch((mutate) => {
+      mutate(s.research_id, "would_commit", (m) => {
+        m.research.worker_launches++;
+      });
+      mutate(s.research_id, "session_updated", (m) => {
+        m.research.researcher_session = {
+          ...next,
+          file_path: join(root, "other.jsonl"),
+        };
+      });
+    }),
+  ).toThrow("A recorded session file identity is immutable");
+  expect(db.researchSessionPaths(s.research_id)).toEqual([ref.file_path]);
+  expect(db.getResearch(s.research_id)).toMatchObject({
+    state_version: seq,
+    worker_launches: s.worker_launches,
+    researcher_session: next,
+  });
+  expect(db.researchSessionReferences(s.research_id, seq)).toEqual([next]);
 });
 
 it("rejects incomplete event history instead of showing a partially rebuilt snapshot", async () => {

@@ -1342,6 +1342,6 @@ ${w.result ? "Result: " + JSON.stringify(w.result) : "No comparable final result
     const snap = new PopulationReader(this.store, this.researchId).snapshot(
       asOf,
     );
-    return paretoFront(resultPoints(snap), researchTask(snap.research).primary);
+    return paretoFront(resultPoints(snap), snap.task.primary);
   }
 }

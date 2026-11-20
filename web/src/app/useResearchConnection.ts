@@ -104,6 +104,7 @@ export function useResearchConnection() {
       dirty = false;
       let succeeded = false;
       refreshing = (async () => {
+        const before = liveSnapshot.current;
         const next = await snapshots.read(
           metaRef.current!.research_id,
           (path) => api<SnapshotResponse>(path),
@@ -112,6 +113,18 @@ export function useResearchConnection() {
         );
         if (cancelled) return;
         next.prior ??= metaRef.current?.prior;
+        const current = liveSnapshot.current;
+        // Runtime samples can arrive while an HTTP snapshot of the same event
+        // is in flight. Keep the telemetry already received for that event.
+        if (
+          current &&
+          current !== before &&
+          current.as_of_seq === next.as_of_seq
+        ) {
+          next.llm = current.llm;
+          next.usage = current.usage;
+          next.evaluation_queue = current.evaluation_queue;
+        }
         // Notifications describe a moving target. Publish verified progress
         // without waiting for event production to stop, and never move backward.
         if (next.as_of_seq >= seqRef.current) {

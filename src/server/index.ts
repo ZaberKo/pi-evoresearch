@@ -252,19 +252,18 @@ export async function startServer(
           frame.seq !== undefined &&
           isResearchStopped(snapshot.research) &&
           frame.seq === store.getResearch(source.researchId).state_version;
-        const prior = await timeline.prior(source.researchId);
         // The final stopped frame and later forks carry the same saved usage.
-        const usage =
+        const [prior, usage] = await Promise.all([
+          timeline.prior(source.researchId),
           frame.seq === undefined
-            ? await readUsage()
+            ? readUsage()
             : finalStoppedFrame
-              ? await usageReader.read(
-                  store.researchSessionPaths(source.researchId),
-                )
-              : await usageReader.readHistory(
+              ? usageReader.read(store.researchSessionPaths(source.researchId))
+              : usageReader.readHistory(
                   store.researchSessionReferences(source.researchId, frame.seq),
                   snapshot.timing.recorded_at,
-                );
+                ),
+        ]);
         json(res, 200, {
           ...snapshot,
           prior,
@@ -342,10 +341,15 @@ export async function startServer(
           if (closed || readingRuntime) return;
           readingRuntime = true;
           try {
+            const seq = after;
             const usage = await readUsage();
+            const status = store.runtimeStatus(researchId);
+            // A usage read may span a session publication or stop. Let the
+            // next tick sample both the usage and event version again.
+            if (status.seq !== seq) return;
             const data = JSON.stringify({
               research_id: researchId,
-              ...store.runtimeStatus(researchId),
+              ...status,
               usage,
             });
             if (data !== lastRuntime) {

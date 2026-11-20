@@ -1,5 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { Snapshot } from "../protocol/index.js";
 import { activeAgents } from "./agents.js";
 import { spread } from "./chrome.js";
@@ -31,35 +31,6 @@ export function agentsView(options: {
     0,
     0,
   ).render(width);
-  const treeHeight = Math.max(1, height - Math.min(description.length, 3) - 4);
-  const rows = nodes.flatMap((node) => {
-    const chosen = node.target === selected.target;
-    const title =
-      (chosen ? theme.fg("accent", "› ") : "  ") +
-      theme.fg("border", node.prefix) +
-      theme.fg(chosen ? "accent" : "text", node.label) +
-      "  " +
-      statusLabel(theme, node.status);
-    const lines = new Text(title, 0, 0).render(width);
-    if (node.role === "worker") {
-      const indent = " ".repeat(2 + node.prefix.length);
-      lines.push(
-        ...new Text(node.description, 0, 0)
-          .render(Math.max(1, width - indent.length))
-          .map((line) => indent + theme.fg("muted", line)),
-      );
-    }
-    return lines.map((line) => ({ node, line }));
-  });
-  const selectedRow = rows.findIndex((row) => row.node === selected);
-  const start = Math.max(
-    0,
-    Math.min(
-      rows.length - treeHeight,
-      selectedRow - Math.floor(treeHeight / 2),
-    ),
-  );
-  const visible = rows.slice(start, start + treeHeight);
   const title =
     theme.fg("accent", saved ? "Saved research" : "Current agents") +
     theme.fg(
@@ -93,17 +64,56 @@ export function agentsView(options: {
     : "";
   const stats = tokens ? `${clock}    ${tokens}` : clock;
   const heading = spread(title, stats, width);
-  // Narrow terminals keep the usage on the spacer row instead of dropping it.
-  const second = heading.endsWith(stats) ? "" : stats;
+  let header = [heading, ""];
+  if (!heading.endsWith(stats)) {
+    if (!tokens || visibleWidth(stats) <= width) header[1] = stats;
+    else {
+      const titleWithClock = spread(title, clock, width);
+      header = titleWithClock.endsWith(clock)
+        ? [titleWithClock, tokens]
+        : [heading, clock, tokens];
+    }
+  }
+  const treeHeight = Math.max(
+    1,
+    height - Math.min(description.length, 3) - header.length - 2,
+  );
+  const rows = nodes.flatMap((node) => {
+    const chosen = node.target === selected.target;
+    const title =
+      (chosen ? theme.fg("accent", "› ") : "  ") +
+      theme.fg("border", node.prefix) +
+      theme.fg(chosen ? "accent" : "text", node.label) +
+      "  " +
+      statusLabel(theme, node.status);
+    const lines = new Text(title, 0, 0).render(width);
+    if (node.role === "worker") {
+      const indent = " ".repeat(2 + node.prefix.length);
+      lines.push(
+        ...new Text(node.description, 0, 0)
+          .render(Math.max(1, width - indent.length))
+          .map((line) => indent + theme.fg("muted", line)),
+      );
+    }
+    return lines.map((line) => ({ node, line }));
+  });
+  const selectedRow = rows.findIndex((row) => row.node === selected);
+  const start = Math.max(
+    0,
+    Math.min(
+      rows.length - treeHeight,
+      selectedRow - Math.floor(treeHeight / 2),
+    ),
+  );
+  const visible = rows.slice(start, start + treeHeight);
   return {
     target: selected.target,
     // Hit regions use body-relative coordinates and never extend into the dock.
     regions: visible
-      .map(({ node }, offset) => ({ node, y: 2 + offset }))
+      .map(({ node }, offset) => ({ node, y: header.length + offset }))
       .filter(({ y }) => y < height),
     lines: [
-      heading,
-      truncateToWidth(second, width),
+      ...header.map((line) => truncateToWidth(line, width)),
       ...visible.map(({ line }) => line),
       "",
       theme.fg("borderMuted", "─".repeat(width)),

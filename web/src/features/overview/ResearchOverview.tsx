@@ -98,12 +98,15 @@ export function ResearchStats({
   const capacity = research.limits.max_concurrent_workers;
   const walltime = research.limits.max_walltime;
   const atStart = historical && snapshot.as_of_seq === 1;
+  const lastActivity = historical
+    ? snapshot.timing.last_activity_at
+    : undefined;
   const endpoint = atStart
     ? research.created_at
     : stopped
       ? snapshot.timing.stopped_at
       : historical
-        ? snapshot.timing.recorded_at
+        ? (lastActivity ?? snapshot.timing.recorded_at)
         : now;
   const elapsed = researchElapsed(snapshot, endpoint);
   const usage = combinedResearchUsage(snapshot.usage, snapshot.prior?.usage);
@@ -168,7 +171,9 @@ export function ResearchStats({
         value={
           elapsed === null
             ? "—"
-            : (snapshot.prior?.estimated ? "≈ " : "") + duration(elapsed)
+            : (snapshot.prior?.estimated || lastActivity !== undefined
+                ? "≈ "
+                : "") + duration(elapsed)
         }
         detail={
           atStart
@@ -180,7 +185,9 @@ export function ResearchStats({
                   ? "Estimated from last activity"
                   : "Stopped"
               : historical
-                ? "At this event"
+                ? lastActivity !== undefined
+                  ? "Estimated from last activity"
+                  : "At this event"
                 : walltime
                   ? duration(walltime * 1000) +
                     (snapshot.prior ? " current-stage budget" : " budget")

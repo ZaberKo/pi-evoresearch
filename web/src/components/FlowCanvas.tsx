@@ -26,18 +26,28 @@ type Size = { width: number; height: number };
 const flowFitOptions = { padding: 0.16, maxZoom: 1 };
 
 /** Fit when the graph or available space changes, preserving pan/zoom during live updates. */
-function FitCanvas({ layout }: { layout: string }) {
+function FitCanvas({
+  layout,
+  fitNodes,
+}: {
+  layout: string;
+  fitNodes?: (node: Node) => boolean;
+}) {
   const initialized = useNodesInitialized();
   const width = useStore((state) => state.width);
   const height = useStore((state) => state.height);
-  const { fitView } = useReactFlow();
+  const { fitView, getNodes } = useReactFlow();
   useEffect(() => {
     if (!initialized || !width || !height) return;
     const frame = requestAnimationFrame(() => {
-      void fitView(flowFitOptions);
+      void fitView(
+        fitNodes
+          ? { ...flowFitOptions, nodes: getNodes().filter(fitNodes) }
+          : flowFitOptions,
+      );
     });
     return () => cancelAnimationFrame(frame);
-  }, [initialized, layout, width, height, fitView]);
+  }, [initialized, layout, width, height, fitView, getNodes, fitNodes]);
   return null;
 }
 
@@ -89,11 +99,13 @@ export function FlowCanvas<N extends Node, E extends Edge = Edge>({
   className,
   label,
   children,
+  fitNodes,
   ...props
 }: ReactFlowProps<N, E> & {
   className?: string;
   label?: string;
   children?: ReactNode;
+  fitNodes?: (node: Node) => boolean;
 }) {
   const [theme] = useTheme();
   return (
@@ -102,7 +114,7 @@ export function FlowCanvas<N extends Node, E extends Edge = Edge>({
       aria-label={label}
     >
       <ReactFlow<N, E>
-        fitView
+        fitView={!fitNodes}
         fitViewOptions={flowFitOptions}
         minZoom={0.2}
         maxZoom={1.6}
@@ -122,6 +134,7 @@ export function FlowCanvas<N extends Node, E extends Edge = Edge>({
           nodeClassName={(node) => (node.selected ? "minimap-selected" : "")}
         />
         <FitCanvas
+          fitNodes={fitNodes}
           layout={
             props.nodes
               ?.map(

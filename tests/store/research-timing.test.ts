@@ -63,7 +63,15 @@ it("keeps stop time after reopening and isolates historical time from a later re
 it("does not mistake a detected crash's recovery timestamp for its stop time", async () => {
   const f = await supervisorFixture();
   const detected = f.s.created_at + 86_400_000;
-  vi.spyOn(Date, "now").mockReturnValue(detected);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(f.s.created_at + 30_000);
+  const running = f.store.mutate(f.s.research_id, "running", (m) => {
+    m.research.supervisor_instance_id = "crashed";
+    m.research.status = "running";
+  }).seq;
+  clock.mockReturnValue(detected);
+  const repair = f.store.mutate(f.s.research_id, "worker_interrupted", (m) => {
+    m.research.researcher_status = "failed";
+  }).seq;
   f.store.mutate(f.s.research_id, "recovered", (m) => {
     m.research.status = "stopped";
     m.research.supervisor_instance_id = "crashed";
@@ -75,6 +83,14 @@ it("does not mistake a detected crash's recovery timestamp for its stop time", a
         recorded_at: new Date(detected).toISOString(),
       },
     } satisfies SupervisorRun);
+  });
+  expect(f.store.snapshot(f.s.research_id, running).timing).not.toHaveProperty(
+    "last_activity_at",
+  );
+  expect(f.store.snapshot(f.s.research_id, repair).timing).toMatchObject({
+    recorded_at: detected,
+    last_activity_at: f.s.created_at + 60_000,
+    stopped_at: null,
   });
   expect(f.store.snapshot(f.s.research_id).timing).toEqual({
     recorded_at: detected,

@@ -86,7 +86,12 @@ export class ResearchTimeline {
       };
     })();
     this.totals.set(researchId, total);
-    void total.catch(() => this.totals.delete(researchId));
+    void total.then(
+      ({ usage }) => {
+        if (usage.incomplete) this.totals.delete(researchId);
+      },
+      () => this.totals.delete(researchId),
+    );
     return total;
   }
 

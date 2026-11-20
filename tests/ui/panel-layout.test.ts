@@ -67,9 +67,11 @@ describe("Research panel layout", () => {
       .mockReturnValue(data.research.created_at + 60_000);
     try {
       await panel.refresh();
-      const summary = stripTerminalSequences(panel.render(120).join("\n"));
-      expect(summary).toContain("Research time 1h 1m");
-      expect(summary).toContain("Tokens 4.2k (cache hit 37.5%)");
+      for (const width of [120, 40]) {
+        const summary = stripTerminalSequences(panel.render(width).join("\n"));
+        expect(summary).toContain("Research time 1h 1m");
+        expect(summary).toContain("Tokens 4.2k (cache hit 37.5%)");
+      }
     } finally {
       clock.mockRestore();
     }

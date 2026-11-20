@@ -49,8 +49,11 @@ export class Queries {
     population = new PopulationReader(store, researchId),
   ) {
     this.population = population;
-    store.initializeMetadata("cursor_key", id() + id());
-    this.key = store.metadata<string>("cursor_key")!;
+    const key = store.metadata<string>("cursor_key");
+    if (key === undefined) {
+      store.initializeMetadata("cursor_key", id() + id());
+      this.key = store.metadata<string>("cursor_key")!;
+    } else this.key = key;
   }
   private workersOwnedBy(researchIds: readonly string[]) {
     // One parameter covers the full ancestry, even for long chains of forks.
@@ -69,8 +72,7 @@ export class Queries {
       createHmac("sha256", this.key).update(body).digest("base64url")
     );
   }
-  private position(cursor: string | undefined, query: string) {
-    const latest = this.store.getResearch(this.researchId).state_version;
+  private position(cursor: string | undefined, query: string, latest: number) {
     let value = { seq: latest, offset: 0, query };
     if (cursor !== undefined) {
       if (typeof cursor !== "string" || cursor.length > 4096)
@@ -130,10 +132,10 @@ export class Queries {
     );
   }
   private listInTransaction(
-    filters: ListFilters = {},
-    sort: ListSort = { field: "created_at", direction: "desc" },
-    cursor?: string,
-    limit = 30,
+    filters: ListFilters,
+    sort: ListSort,
+    cursor: string | undefined,
+    limit: number,
   ): WorkerList {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       fail("limit must be an integer from 1 to 100");
@@ -169,18 +171,16 @@ export class Queries {
       fail(
         "Invalid sort. Use field created_at/finished_at/primary and direction asc/desc; primary sorting also requires a declared key.",
       );
-    if (
-      sort.field === "primary" &&
-      !researchTask(research).primary.some((o) => o.key === sort.key)
-    )
-      fail(
-        "Unknown primary sort key: " +
-          JSON.stringify(sort.key) +
-          ". Use one of: " +
-          researchTask(research)
-            .primary.map((o) => o.key)
-            .join(", "),
-      );
+    if (sort.field === "primary") {
+      const objectives = researchTask(research).primary;
+      if (!objectives.some((o) => o.key === sort.key))
+        fail(
+          "Unknown primary sort key: " +
+            JSON.stringify(sort.key) +
+            ". Use one of: " +
+            objectives.map((o) => o.key).join(", "),
+        );
+    }
     const query = hash(
       JSON.stringify({
         research: this.researchId,
@@ -193,7 +193,7 @@ export class Queries {
         kind: "list_workers",
       }),
     );
-    const pos = this.position(cursor, query);
+    const pos = this.position(cursor, query, research.state_version);
     const historical =
       pos.seq === research.state_version
         ? undefined
@@ -364,17 +364,19 @@ export class Queries {
 
   frontier(cursor?: string) {
     const query = hash(this.researchId + ":frontier");
-    const pos = this.position(cursor, query);
+    const pos = this.position(
+      cursor,
+      query,
+      this.store.getResearch(this.researchId).state_version,
+    );
     const snap = this.population.snapshot(pos.seq);
-    const workers = paretoFront(
-      resultPoints(snap),
-      researchTask(snap.research).primary,
-    ).sort((a, b) =>
-      a.source === b.source
-        ? a.id.localeCompare(b.id)
-        : a.source === "baseline"
-          ? -1
-          : 1,
+    const workers = paretoFront(resultPoints(snap), snap.task.primary).sort(
+      (a, b) =>
+        a.source === b.source
+          ? a.id.localeCompare(b.id)
+          : a.source === "baseline"
+            ? -1
+            : 1,
     );
     return this.page(workers, pos.seq, pos.offset, query);
   }

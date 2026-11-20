@@ -243,6 +243,8 @@ it("clears SSE occupancy when stop occurs during a usage read, even when an exte
     release!({ ...emptyUsage(), output: 1, total_tokens: 1 });
     const text = await until('"active":null');
     expect(text).not.toContain('"active":1');
+    expect(text).toContain('"total_tokens":0');
+    expect(text).not.toContain('"total_tokens":1');
     expect(text).toContain('"queued":null');
     expect(text).toContain('"evaluation_queue":[]');
     expect(store.requestCounts(service.researchId)).toEqual([

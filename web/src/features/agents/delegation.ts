@@ -9,7 +9,12 @@ export type AgentGraphNode = Node<AgentNode & Record<string, unknown>, "agent">;
 
 const column = 360;
 const row = 150;
+const initialRows = 3;
 export const savedWorkerLimit = 100;
+
+export function fitRecentAgents(node: Node) {
+  return node.position.y < initialRows * row;
+}
 
 /**
  * Researcher → Worker → Reviewer delegation graph. Saved Workers join the graph
@@ -65,11 +70,14 @@ export function delegationGraph(
     description: "Research decisions and proposals",
   };
   const roster: AgentNode[] = [root];
+  // Keep short rosters visible in full. Long lists open at a readable scale.
+  const focusRecent = includeSaved && workers.length > 2 * initialRows;
+  const rowsToFit = focusRecent ? initialRows : workers.length;
   const nodes: AgentGraphNode[] = [
     {
       id: root.target,
       type: "agent",
-      position: { x: 0, y: (Math.max(0, workers.length - 1) * row) / 2 },
+      position: { x: 0, y: (Math.max(0, rowsToFit - 1) * row) / 2 },
       data: { ...root },
       selected: selected === root.target,
     },
@@ -129,7 +137,7 @@ export function delegationGraph(
       });
     }
   }
-  return { active, roster, nodes, edges, openedOlder, hidden };
+  return { active, roster, nodes, edges, openedOlder, hidden, focusRecent };
 }
 
 function workerNode(worker: Worker): AgentNode {

@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SessionLogPage, SessionRef } from "@evo/protocol";
 import { sessionRevision } from "@evo/protocol";
 import { api } from "@/lib/api";
+import { recordedParams, type RecordedFrame } from "@/lib/recorded-frame";
 import { useFrameResource } from "@/lib/useFrameResource";
 
 export type SessionView = "history" | "context";
@@ -20,13 +21,11 @@ interface EarlierPages {
 function readPage(
   target: string,
   view: SessionView,
-  frame: number,
+  frame: RecordedFrame,
   signal: AbortSignal,
-  timeline: boolean,
   before?: number,
 ) {
-  const query = new URLSearchParams({ target, view, as_of: String(frame) });
-  if (timeline) query.set("timeline", "1");
+  const query = new URLSearchParams({ target, view, ...recordedParams(frame) });
   if (before !== undefined) query.set("before", String(before));
   return api<SessionLogPage>("/api/session-log?" + query, { signal });
 }
@@ -34,8 +33,7 @@ function readPage(
 export function useSessionPages({
   target,
   session,
-  seq,
-  timeline,
+  frame: { seq, timeline },
   view,
   historical,
   navigating,
@@ -43,8 +41,7 @@ export function useSessionPages({
 }: {
   target: string;
   session: SessionRef | null | undefined;
-  seq: number;
-  timeline: boolean;
+  frame: RecordedFrame;
   view: SessionView;
   historical: boolean;
   navigating: boolean;
@@ -74,7 +71,7 @@ export function useSessionPages({
     frame,
     enabled: !earlier,
     read: (requested, signal) =>
-      readPage(target, view, requested!, signal, timeline),
+      readPage(target, view, { seq: requested!, timeline }, signal),
   });
   const loaded = resource.loaded;
   // While moving forward, the latest confirmed page can stay visible.
@@ -151,9 +148,8 @@ export function useSessionPages({
       const page = await readPage(
         target,
         view,
-        pageFrame,
+        { seq: pageFrame, timeline },
         controller.signal,
-        timeline,
         before,
       );
       if (controller.signal.aborted) return;

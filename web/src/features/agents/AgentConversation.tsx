@@ -17,6 +17,7 @@ import {
 } from "@/components/ui";
 import { SessionLog } from "@/features/session/SessionLog";
 import type { SessionView } from "@/features/session/useSessionPages";
+import { recordedFrame } from "@/lib/recorded-frame";
 import { roleIcons } from "./AgentCard";
 import { reviewDecision } from "./delegation";
 
@@ -212,8 +213,7 @@ export function AgentConversation({
           key={`${sessionTarget}:${session?.session_id ?? "pending"}`}
           target={sessionTarget}
           session={session}
-          seq={snapshot.timeline_event ?? snapshot.as_of_seq}
-          timeline={snapshot.timeline_event !== undefined}
+          frame={recordedFrame(snapshot)}
           historical={historical}
           navigating={navigating}
           live={

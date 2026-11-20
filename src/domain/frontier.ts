@@ -5,6 +5,16 @@ import type {
   ExperimentResult,
 } from "../protocol/index.js";
 
+function hasCompletedResult(
+  worker: Worker,
+): worker is Worker & { result: ExperimentResult } {
+  return (
+    worker.status === "completed" &&
+    Number.isFinite(worker.finished_at) &&
+    Boolean(worker.result)
+  );
+}
+
 export function validWorkers(
   workers: Worker[],
   objectives: Objective[],
@@ -12,11 +22,8 @@ export function validWorkers(
   if (!objectives.length) return [];
   return workers.filter(
     (worker) =>
-      worker.status === "completed" &&
-      typeof worker.finished_at === "number" &&
-      Number.isFinite(worker.finished_at) &&
-      worker.result &&
-      objectives.every((o) => Number.isFinite(worker.result!.primary[o.key])),
+      hasCompletedResult(worker) &&
+      objectives.every((o) => Number.isFinite(worker.result.primary[o.key])),
   );
 }
 
@@ -68,24 +75,41 @@ export function paretoFront<T extends Worker | ResultPoint>(
   points: T[],
   objectives: Objective[],
 ): T[] {
-  if (!objectives.length) return [];
-  const eligible = points.filter((point) =>
-    "status" in point
-      ? validWorkers([point], objectives).length > 0
-      : objectives.every((o) => Number.isFinite(point.result.primary[o.key])),
+  return nonDominated(
+    points.filter((point) => !("status" in point) || hasCompletedResult(point)),
+    objectives,
+    (point, objective) => point.result?.primary[objective.key],
   );
-  return eligible.filter(
-    (candidate) =>
-      !eligible.some((other) => {
-        if (other === candidate) return false;
-        let better = false;
-        for (const objective of objectives) {
-          const a = other.result!.primary[objective.key]!;
-          const b = candidate.result!.primary[objective.key]!;
-          if (objective.direction === "min" ? a > b : a < b) return false;
-          if (a !== b) better = true;
-        }
-        return better;
-      }),
-  );
+}
+
+/** Compare complete measurements once the caller has chosen the points and metrics. */
+export function nonDominated<T, M extends { direction?: "min" | "max" }>(
+  points: T[],
+  metrics: M[],
+  measure: (point: T, metric: M) => number | undefined,
+): T[] {
+  if (!metrics.length || metrics.some((metric) => !metric.direction)) return [];
+  const measured = points.flatMap((point) => {
+    const values = metrics.map((metric) => measure(point, metric));
+    return values.every((value): value is number => Number.isFinite(value))
+      ? [{ point, values }]
+      : [];
+  });
+  return measured
+    .filter(
+      (candidate) =>
+        !measured.some((other) => {
+          if (other === candidate) return false;
+          let better = false;
+          for (let index = 0; index < metrics.length; index++) {
+            const a = other.values[index]!;
+            const b = candidate.values[index]!;
+            if (metrics[index]!.direction === "min" ? a > b : a < b)
+              return false;
+            if (a !== b) better = true;
+          }
+          return better;
+        }),
+    )
+    .map(({ point }) => point);
 }

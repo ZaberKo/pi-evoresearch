@@ -1,6 +1,7 @@
 import { MarkdownDocument } from "@/components/MarkdownDocument";
 import { JsonCode } from "@/components/JsonCode";
 import { api } from "@/lib/api";
+import { recordedParams, type RecordedFrame } from "@/lib/recorded-frame";
 import { useFrameResource } from "@/lib/useFrameResource";
 
 export type ArtifactKind = "report" | "result" | "log";
@@ -8,27 +9,31 @@ export type ArtifactKind = "report" | "result" | "log";
 export function Artifact({
   workerId,
   kind,
-  seq,
-  timeline = false,
+  frame,
   evaluationId,
   refresh = false,
 }: {
   workerId: string;
   kind: ArtifactKind;
-  seq?: number;
-  timeline?: boolean;
+  frame?: RecordedFrame;
   refresh?: boolean;
   evaluationId?: string;
 }) {
+  const seq = frame?.seq;
+  const timeline = frame?.timeline ?? false;
   const identity = JSON.stringify([workerId, kind, evaluationId, timeline]);
   const resource = useFrameResource({
     identity,
     frame: seq,
     refreshMs: refresh && kind === "log" ? 1000 : 0,
-    read: (frame, signal) => {
-      const query = new URLSearchParams({ worker: workerId, kind });
-      if (frame !== undefined) query.set("as_of", String(frame));
-      if (timeline) query.set("timeline", "1");
+    read: (requested, signal) => {
+      const query = new URLSearchParams({
+        worker: workerId,
+        kind,
+        ...recordedParams(
+          requested === undefined ? undefined : { seq: requested, timeline },
+        ),
+      });
       if (evaluationId) query.set("evaluation_id", evaluationId);
       return api<{ text: string }>("/api/artifact?" + query, { signal });
     },

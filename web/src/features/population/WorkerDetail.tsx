@@ -9,6 +9,7 @@ import {
 import { Button, EmptyState, Notice, StatusBadge } from "@/components/ui";
 import { MarkdownDocument } from "@/components/MarkdownDocument";
 import { workerState } from "@/lib/status";
+import { recordedFrame } from "@/lib/recorded-frame";
 import { Artifact } from "./Artifact";
 import { DetailPanel } from "./DetailPanel";
 import { RunTimeSummary } from "./RunTimeSummary";
@@ -51,6 +52,7 @@ export function WorkerDetail({
     (e) => e.worker_id === worker.worker_id,
   );
   const state = workerState(snapshot, worker);
+  const frame = recordedFrame(snapshot);
   return (
     <DetailPanel
       eyebrow="Worker details"
@@ -146,12 +148,7 @@ export function WorkerDetail({
               runs={evaluations}
               selectedRuns={worker.result.selected_runs}
             />
-            <Artifact
-              workerId={worker.worker_id}
-              kind="result"
-              seq={snapshot.timeline_event ?? snapshot.as_of_seq}
-              timeline={snapshot.timeline_event !== undefined}
-            />
+            <Artifact workerId={worker.worker_id} kind="result" frame={frame} />
           </>
         ) : (
           <EmptyState compact title="No result at this point." />
@@ -161,23 +158,16 @@ export function WorkerDetail({
       )}
       {section === "report" &&
         (worker.report ? (
-          <Artifact
-            workerId={worker.worker_id}
-            kind="report"
-            seq={snapshot.timeline_event ?? snapshot.as_of_seq}
-            timeline={snapshot.timeline_event !== undefined}
-          />
+          <Artifact workerId={worker.worker_id} kind="report" frame={frame} />
         ) : (
           <EmptyState compact title="No report at this point." />
         ))}
       {section === "runs" && (
         <RunList
           runs={evaluations}
-          historical={historical}
+          logFrame={historical ? frame : undefined}
           stopped={isResearchStopped(snapshot.research)}
           selectedRuns={worker.result?.selected_runs ?? []}
-          seq={snapshot.timeline_event ?? snapshot.as_of_seq}
-          timeline={snapshot.timeline_event !== undefined}
         />
       )}
     </DetailPanel>
