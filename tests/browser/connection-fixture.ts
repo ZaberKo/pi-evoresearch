@@ -9,7 +9,7 @@ import { ResearchService } from "../../src/supervisor/service.js";
 import { startServer } from "../../src/server/index.js";
 import { mergeConfig } from "../../src/config/index.js";
 import type { Research, TaskLimits } from "../../src/protocol/index.js";
-export async function connectionFixture() {
+export async function connectionFixture(createdAt = Date.now()) {
   const root = mkdtempSync(join(tmpdir(), "evo-browser-connection-"));
   let ownedStore: Store | undefined;
   let ownedServer: Awaited<ReturnType<typeof startServer>> | undefined;
@@ -49,7 +49,7 @@ export async function connectionFixture() {
       config: mergeConfig({ dashboard: { port: 0 } }),
       status: "running",
       pause_reason: null,
-      created_at: Date.now(),
+      created_at: createdAt,
       state_version: 0,
       worker_launches: 0,
       researcher_refresh_count: 1,

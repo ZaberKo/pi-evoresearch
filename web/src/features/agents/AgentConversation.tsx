@@ -212,7 +212,8 @@ export function AgentConversation({
           key={`${sessionTarget}:${session?.session_id ?? "pending"}`}
           target={sessionTarget}
           session={session}
-          seq={snapshot.as_of_seq}
+          seq={snapshot.timeline_event ?? snapshot.as_of_seq}
+          timeline={snapshot.timeline_event !== undefined}
           historical={historical}
           navigating={navigating}
           live={

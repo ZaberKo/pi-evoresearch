@@ -8,12 +8,14 @@ import { Artifact } from "./Artifact";
 function RunCard({
   run,
   seq,
+  timeline,
   historical,
   stopped,
   selected,
 }: {
   run: Evaluation;
   seq: number;
+  timeline: boolean;
   historical: boolean;
   stopped: boolean;
   selected: boolean;
@@ -73,6 +75,7 @@ function RunCard({
             workerId={run.worker_id}
             kind="log"
             seq={historical ? seq : undefined}
+            timeline={timeline}
             refresh={
               !historical &&
               !stopped &&
@@ -90,12 +93,14 @@ export function RunList({
   runs,
   selectedRuns,
   seq,
+  timeline,
   historical,
   stopped,
 }: {
   runs: Evaluation[];
   selectedRuns: number[];
   seq: number;
+  timeline: boolean;
   historical: boolean;
   stopped: boolean;
 }) {
@@ -110,6 +115,7 @@ export function RunList({
             key={run.evaluation_id}
             run={run}
             seq={seq}
+            timeline={timeline}
             historical={historical}
             stopped={stopped}
             selected={selectedRuns.includes(run.run_number)}

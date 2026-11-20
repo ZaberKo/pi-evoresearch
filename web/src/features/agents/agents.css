@@ -1,6 +1,25 @@
 .agents-canvas {
   height: clamp(420px, 58vh, 640px);
 }
+.agents-cutoff {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}
+.agents-cutoff svg {
+  width: 15px;
+  height: 15px;
+}
+.agents-cutoff-mobile {
+  display: none;
+}
 
 /* Identity --------------------------------------------------------------- */
 .agent-identity {
@@ -381,6 +400,10 @@
   }
   .mobile-agent-list {
     display: block;
+  }
+  .agents-cutoff-mobile {
+    display: block;
+    font-size: var(--text-xs);
   }
   .drawer-header,
   .drawer-footer {

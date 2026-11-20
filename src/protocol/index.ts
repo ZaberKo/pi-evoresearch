@@ -317,14 +317,35 @@ export interface PopulationRecords {
   evaluations: Evaluation[];
 }
 
+export interface ResearchTimelineSegment {
+  research_id: string;
+  /** Number of recorded events in the preceding segments. */
+  after_seq: number;
+  started_at: number;
+  elapsed_before: number;
+  estimated_before?: boolean;
+}
+
+export interface PriorResearchTotals {
+  elapsed: number;
+  estimated: boolean;
+  usage: ResearchUsage;
+}
+
 export interface Snapshot extends PopulationRecords {
+  /** Final totals of preceding research segments. */
+  prior?: PriorResearchTotals;
+  /** Shared Dashboard history across the stopped ancestors and current research. */
+  timeline?: readonly ResearchTimelineSegment[];
+  /** Dashboard replay position across the timeline; as_of_seq is always local. */
+  timeline_event?: number;
   /** Derived from existing event/run records, not a second persisted clock. */
   timing: {
     recorded_at: number;
     stopped_at: number | null;
     stop_time_estimated: boolean;
   };
-  /** Native totals: published role-session prefixes and best-effort helper times in history. */
+  /** This segment's usage, excluding prior. Before stop, recorded frames use published session prefixes. */
   usage?: ResearchUsage | null;
   /** Parsed from the frozen documents for consumers; not stored in researches. */
   task: TaskSpec;

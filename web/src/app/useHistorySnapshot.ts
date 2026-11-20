@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Snapshot, SnapshotResponse } from "@evo/protocol";
-import type { PopulationSnapshots } from "@evo/domain/population";
+import type {
+  ResearchTimelineSegment,
+  Snapshot,
+  SnapshotResponse,
+} from "@evo/protocol";
+import {
+  timelinePosition,
+  type PopulationSnapshots,
+} from "@evo/domain/population";
 import { api } from "@/lib/api";
 
 /** Load one history request at a time, coalescing scrubs to the newest cursor.
@@ -10,6 +17,7 @@ import { api } from "@/lib/api";
 export function useHistorySnapshot(
   researchId: string | null,
   snapshots: PopulationSnapshots,
+  timeline?: ResearchTimelineSegment[],
 ) {
   const [cursor, setCursor] = useState<number | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -38,6 +46,7 @@ export function useHistorySnapshot(
               (path) =>
                 api<SnapshotResponse>(path, { signal: controller.signal }),
               target,
+              timeline,
             );
           } catch (failure) {
             if (controller.signal.aborted) return;
@@ -66,7 +75,7 @@ export function useHistorySnapshot(
         if (current.request === controller) current.request = null;
       }
     })();
-  }, [cursor, researchId, snapshots, attempt]);
+  }, [cursor, researchId, snapshots, timeline, attempt]);
 
   useEffect(() => {
     const current = state.current;
@@ -107,7 +116,10 @@ export function useHistorySnapshot(
     loading,
     error,
     // Dismissing the error message does not resolve the failed read.
-    retryable: cursor !== null && !loading && snapshot?.as_of_seq !== cursor,
+    retryable:
+      cursor !== null &&
+      !loading &&
+      (!snapshot || timelinePosition(snapshot) !== cursor),
     seek,
     retry,
     reset,

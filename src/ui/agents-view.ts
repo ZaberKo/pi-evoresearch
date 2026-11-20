@@ -5,6 +5,12 @@ import { activeAgents } from "./agents.js";
 import { spread } from "./chrome.js";
 import { tokenCount } from "./session-format.js";
 import { statusLabel } from "./style.js";
+import {
+  combinedResearchUsage,
+  duration,
+  isResearchStopped,
+  researchElapsed,
+} from "../domain/research.js";
 
 /** Native rendering stays separate from the Agent model shared with the browser. */
 export function agentsView(options: {
@@ -62,7 +68,21 @@ export function agentsView(options: {
         nodes.filter((node) => node.role === "worker").length +
         " active Workers",
     );
-  const usage = snapshot.usage;
+  const usage = combinedResearchUsage(snapshot.usage, snapshot.prior?.usage);
+  const elapsed = researchElapsed(
+    snapshot,
+    isResearchStopped(snapshot.research)
+      ? snapshot.timing.stopped_at
+      : Date.now(),
+  );
+  const estimated =
+    snapshot.prior?.estimated || snapshot.timing.stop_time_estimated;
+  const clock =
+    theme.fg("muted", "Research time ") +
+    theme.fg(
+      "text",
+      elapsed === null ? "—" : (estimated ? "≈ " : "") + duration(elapsed),
+    );
   const tokens = usage
     ? theme.fg("muted", "Tokens ") +
       theme.fg("text", tokenCount(usage.total_tokens)) +
@@ -71,9 +91,10 @@ export function agentsView(options: {
         ` (cache hit ${usage.cache_hit_rate === null ? "—" : (usage.cache_hit_rate * 100).toFixed(1) + "%"}${usage.incomplete ? ", partial records" : ""})`,
       )
     : "";
-  const heading = spread(title, tokens, width);
+  const stats = tokens ? `${clock}    ${tokens}` : clock;
+  const heading = spread(title, stats, width);
   // Narrow terminals keep the usage on the spacer row instead of dropping it.
-  const second = tokens && !heading.endsWith(tokens) ? tokens : "";
+  const second = heading.endsWith(stats) ? "" : stats;
   return {
     target: selected.target,
     // Hit regions use body-relative coordinates and never extend into the dock.

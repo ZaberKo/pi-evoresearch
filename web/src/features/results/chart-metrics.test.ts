@@ -8,6 +8,7 @@ import {
   metricPath,
   metricRangesAt,
   metricValue,
+  progressPoints,
 } from "./chart-metrics";
 import { frontier, normalize, resultPoints } from "@/lib/model";
 
@@ -143,6 +144,40 @@ describe("display metric axes", () => {
     expect(
       frontier(data.workers, data.task.primary).map((w) => w.worker_id),
     ).toEqual(["one"]);
+  });
+
+  it("uses each Worker's research clock and skips the gap between research segments", () => {
+    const data = snapshot();
+    data.research.created_at = 10_000;
+    data.timeline = [
+      {
+        research_id: "source",
+        after_seq: 0,
+        started_at: 1000,
+        elapsed_before: 0,
+      },
+      {
+        research_id: "fork",
+        after_seq: 9,
+        started_at: 10_000,
+        elapsed_before: 2000,
+      },
+    ];
+    Object.assign(data.workers[0]!, {
+      research_id: "source",
+      finished_at: 1500,
+    });
+    Object.assign(data.workers[1]!, {
+      research_id: "fork",
+      finished_at: 10_300,
+    });
+    expect(
+      progressPoints(data).map(({ id, elapsed }) => [id, elapsed]),
+    ).toEqual([
+      ["baseline", 0],
+      ["one", 500],
+      ["two", 2300],
+    ]);
   });
 
   it("keeps ranges fixed, adds newly measured axes, and discards future ranges on replay", () => {

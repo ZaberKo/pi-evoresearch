@@ -61,8 +61,7 @@ export function MetricChart(props: Props) {
       aria-label={mode === "radar" ? "Worker radar" : "Frontier coordinates"}
     >
       <p className="muted chart-note">
-        PF membership uses all primary objectives. Axes follow the declared
-        min/max direction, with preferred values{" "}
+        Axes follow the declared min/max direction, with preferred values{" "}
         {mode === "radar" ? "outward" : "at the top"}. An auxiliary axis without
         a declared direction shows larger values there.
       </p>

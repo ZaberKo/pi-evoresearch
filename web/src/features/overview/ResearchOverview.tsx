@@ -10,7 +10,11 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Snapshot } from "@evo/protocol";
-import { isResearchStopped } from "@evo/domain/research";
+import {
+  combinedResearchUsage,
+  isResearchStopped,
+  researchElapsed,
+} from "@evo/domain/research";
 import { tokenCount } from "@evo/ui/session-format.js";
 import { MarkdownDocument } from "@/components/MarkdownDocument";
 import { duration, terminal, validWorkers } from "@/lib/model";
@@ -93,13 +97,16 @@ export function ResearchStats({
   const failed = workers.filter((w) => w.status === "failed").length;
   const capacity = research.limits.max_concurrent_workers;
   const walltime = research.limits.max_walltime;
-  const endpoint = stopped
-    ? snapshot.timing.stopped_at
-    : historical
-      ? snapshot.timing.recorded_at
-      : now;
-  const elapsed =
-    endpoint === null ? null : Math.max(0, endpoint - research.created_at);
+  const atStart = historical && snapshot.as_of_seq === 1;
+  const endpoint = atStart
+    ? research.created_at
+    : stopped
+      ? snapshot.timing.stopped_at
+      : historical
+        ? snapshot.timing.recorded_at
+        : now;
+  const elapsed = researchElapsed(snapshot, endpoint);
+  const usage = combinedResearchUsage(snapshot.usage, snapshot.prior?.usage);
   const llm = snapshot.llm;
   return (
     <div className="stats">
@@ -148,33 +155,41 @@ export function ResearchStats({
       <Stat
         icon={Coins}
         label="TOTAL TOKENS"
-        value={snapshot.usage ? tokenCount(snapshot.usage.total_tokens) : "—"}
+        value={usage ? tokenCount(usage.total_tokens) : "—"}
         detail={
-          snapshot.usage
-            ? `(cache hit ${snapshot.usage.cache_hit_rate === null ? "—" : (snapshot.usage.cache_hit_rate * 100).toFixed(1) + "%"})${snapshot.usage.incomplete ? " · partial records" : ""}`
+          usage
+            ? `(cache hit ${usage.cache_hit_rate === null ? "—" : (usage.cache_hit_rate * 100).toFixed(1) + "%"})${usage.incomplete ? " · partial records" : ""}`
             : "Usage unavailable"
         }
       />
       <Stat
         icon={Clock}
         label="RESEARCH TIME"
-        value={elapsed === null ? "—" : duration(elapsed)}
+        value={
+          elapsed === null
+            ? "—"
+            : (snapshot.prior?.estimated ? "≈ " : "") + duration(elapsed)
+        }
         detail={
-          stopped
-            ? elapsed === null
-              ? "Stop time unknown"
-              : snapshot.timing.stop_time_estimated
-                ? "Estimated from last activity"
-                : "Stopped"
-            : historical
-              ? "At this event"
-              : walltime
-                ? duration(walltime * 1000) + " budget"
-                : "No time limit"
+          atStart
+            ? "At research start"
+            : stopped
+              ? elapsed === null
+                ? "Stop time unknown"
+                : snapshot.timing.stop_time_estimated
+                  ? "Estimated from last activity"
+                  : "Stopped"
+              : historical
+                ? "At this event"
+                : walltime
+                  ? duration(walltime * 1000) +
+                    (snapshot.prior ? " current-stage budget" : " budget")
+                  : "No time limit"
         }
         progress={
           elapsed !== null && !stopped && walltime
-            ? (elapsed / (walltime * 1000)) * 100
+            ? ((elapsed - (snapshot.prior?.elapsed ?? 0)) / (walltime * 1000)) *
+              100
             : undefined
         }
       />

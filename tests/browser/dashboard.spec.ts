@@ -708,7 +708,9 @@ for (const objectiveCount of [2, 3]) {
         '.metric-chart[aria-label="Frontier coordinates"]',
       );
       await expect(coordinates.getByRole("group")).toHaveCount(0);
-      await expect(page.locator(".frontier-curve")).toHaveCount(1);
+      await expect(page.locator(".frontier-curve")).toHaveCount(
+        objectiveCount === 2 ? 1 : 0,
+      );
       const scatter = page.locator(".frontier-plot");
       expect(
         new Set(
@@ -791,13 +793,23 @@ for (const objectiveCount of [2, 3]) {
       for (const checkbox of await primaryAxes.getByRole("checkbox").all())
         await checkbox.uncheck();
       await expect(
-        coordinates.getByText("Select at least one metric to display."),
-      ).toBeVisible();
+        page.getByText(
+          "Select a metric with a min/max direction to rank results.",
+          { exact: true },
+        ),
+      ).toHaveCount(2);
       await primaryAxes
         .getByRole("checkbox", { name: "accuracy", exact: true })
         .check();
       await expect(coordinates.locator('svg[role="img"] circle')).toHaveCount(
-        3,
+        1,
+      );
+      await expect(page.locator(".frontier-card")).toContainText(
+        "1 on frontier",
+      );
+      await expect(scatter.locator(".frontier-point")).toHaveAttribute(
+        "data-candidate-id",
+        ids[2]!,
       );
       const grid = page.locator(".chart-grid");
       const gridWidth = (await grid.boundingBox())!.width;
@@ -846,15 +858,18 @@ for (const objectiveCount of [2, 3]) {
         page.getByRole("img", { name: "accuracy versus energy", exact: true }),
       ).toBeVisible();
       await expect(coordinates.locator('svg[role="img"] circle')).toHaveCount(
-        5,
+        1,
       );
       await expect(
         coordinates.getByText(/Missing or nonnumeric observations leave gaps/),
       ).toBeVisible();
-      // Choosing observations must not alter which Workers belong to the frontier.
+      // A descriptive observation adds an axis without changing the ranking.
       await expect(
-        coordinates.getByRole("button", { name: /^[abcd]{12}$/ }),
-      ).toHaveCount(3);
+        coordinates.getByRole("button", { name: ids[2], exact: true }),
+      ).toHaveCount(1);
+      await expect(page.locator(".frontier-card")).toContainText(
+        "1 on frontier",
+      );
       // All result charts share the controls and remain usable on a narrow display.
       await page.setViewportSize({ width: 390, height: 844 });
       expect(

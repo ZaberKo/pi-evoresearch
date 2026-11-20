@@ -1,8 +1,26 @@
 import type {
   PopulationRecords,
+  ResearchTimelineSegment,
   Snapshot,
   SnapshotResponse,
 } from "../protocol/index.js";
+
+export function timelineSegmentAt(
+  segments: readonly ResearchTimelineSegment[],
+  event: number,
+) {
+  for (let index = segments.length - 1; index >= 0; index--) {
+    const segment = segments[index]!;
+    if (event > segment.after_seq) return segment;
+  }
+}
+
+export function timelinePosition(snapshot: Snapshot): number {
+  return (
+    snapshot.timeline_event ??
+    snapshot.as_of_seq + (snapshot.timeline?.at(-1)?.after_seq ?? 0)
+  );
+}
 
 export function mergePopulation(
   snapshot: Snapshot,
@@ -20,15 +38,29 @@ export function mergePopulation(
 /** Shared by the terminal and browser. The transport belongs to the caller. */
 export class PopulationSnapshots {
   private inherited = new Map<string, PopulationRecords>();
+  private historical?: { researchId: string; records: PopulationRecords };
 
   async read(
     researchId: string,
     fetchSnapshot: (path: string) => Promise<SnapshotResponse>,
     asOf?: number,
+    timeline?: readonly ResearchTimelineSegment[],
   ): Promise<Snapshot> {
     const query = new URLSearchParams();
     if (asOf !== undefined) query.set("as_of", String(asOf));
-    if (this.inherited.has(researchId)) query.set("include_inherited", "0");
+    const segment =
+      timeline && asOf !== undefined
+        ? timelineSegmentAt(timeline, asOf)
+        : undefined;
+    const sourceId = segment?.research_id ?? researchId;
+    const isAncestor = sourceId !== researchId;
+    const cached = isAncestor
+      ? this.historical?.researchId === sourceId
+        ? this.historical.records
+        : undefined
+      : this.inherited.get(sourceId);
+    if (segment) query.set("timeline", "1");
+    if (cached) query.set("include_inherited", "0");
     const url = query.size ? "/api/snapshot?" + query : "/api/snapshot";
     const response = await fetchSnapshot(url);
     if (
@@ -41,8 +73,10 @@ export class PopulationSnapshots {
       throw new Error("Invalid research snapshot.");
     const { inherited, ...snapshot } = response;
     if (
-      snapshot.research.research_id !== researchId ||
-      (asOf !== undefined && snapshot.as_of_seq !== asOf)
+      snapshot.research.research_id !== sourceId ||
+      (asOf !== undefined &&
+        snapshot.as_of_seq !== asOf - (segment?.after_seq ?? 0)) ||
+      (segment && snapshot.timeline_event !== asOf)
     )
       throw new Error(
         "Snapshot does not match the requested research and event.",
@@ -54,9 +88,12 @@ export class PopulationSnapshots {
         !Array.isArray(inherited.evaluations)
       )
         throw new Error("Invalid inherited population.");
-      this.inherited.set(researchId, inherited);
+      if (isAncestor)
+        this.historical = { researchId: sourceId, records: inherited };
+      else this.inherited.set(sourceId, inherited);
     }
-    const saved = this.inherited.get(researchId);
-    return saved ? mergePopulation(snapshot, saved) : snapshot;
+    const saved = inherited ?? cached;
+    const frame = timeline ? { ...snapshot, timeline } : snapshot;
+    return saved ? mergePopulation(frame, saved) : frame;
   }
 }

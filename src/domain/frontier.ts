@@ -31,7 +31,9 @@ export interface ResultPoint {
   accepted_at: number;
 }
 
-export function resultPoints(snapshot: Snapshot): ResultPoint[] {
+export function resultPoints(
+  snapshot: Pick<Snapshot, "research" | "workers" | "task">,
+): ResultPoint[] {
   const { research, workers } = snapshot;
   const baseline = research.baseline;
   return [
@@ -50,17 +52,15 @@ export function resultPoints(snapshot: Snapshot): ResultPoint[] {
           a.finished_at! - b.finished_at! ||
           a.worker_id.localeCompare(b.worker_id),
       )
-      .map(
-        (worker): ResultPoint => ({
-          id: worker.worker_id,
-          source: "worker",
-          worker_id: worker.worker_id,
-          result: worker.result!,
-          commit: worker.final_commit,
-          report_path: worker.report?.file_path ?? null,
-          accepted_at: worker.finished_at ?? worker.created_at,
-        }),
-      ),
+      .map((worker): ResultPoint => ({
+        id: worker.worker_id,
+        source: "worker",
+        worker_id: worker.worker_id,
+        result: worker.result!,
+        commit: worker.final_commit,
+        report_path: worker.report?.file_path ?? null,
+        accepted_at: worker.finished_at ?? worker.created_at,
+      })),
   ];
 }
 

@@ -21,6 +21,7 @@ export function SessionLog({
   target,
   session,
   seq,
+  timeline = false,
   live = false,
   historical = false,
   navigating = false,
@@ -32,6 +33,7 @@ export function SessionLog({
   target: string;
   session: SessionRef | null | undefined;
   seq: number;
+  timeline?: boolean;
   live?: boolean;
   historical?: boolean;
   navigating?: boolean;
@@ -44,6 +46,7 @@ export function SessionLog({
     target,
     session,
     seq,
+    timeline,
     view,
     historical,
     navigating,

@@ -108,9 +108,22 @@ describe("active Agent tree", () => {
 
   it("keeps Agent click regions inside the visible body when the terminal shrinks", () => {
     const theme = { fg: (_: string, text: string) => text } as Theme;
+    const data = snapshot();
     for (const height of [0, 1, 2, 3, 10, 30]) {
       const view = agentsView({
-        snapshot: snapshot() as Snapshot,
+        snapshot: {
+          ...data,
+          research: {
+            ...data.research,
+            created_at: 0,
+            status: "running",
+          },
+          timing: {
+            recorded_at: 0,
+            stopped_at: null,
+            stop_time_estimated: false,
+          },
+        } as Snapshot,
         saved: false,
         target: "review",
         theme,

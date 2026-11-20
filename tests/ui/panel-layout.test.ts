@@ -49,6 +49,30 @@ describe("Research panel layout", () => {
     expect(panel.render(120).join("\n")).toContain(
       "Tokens 2.1k (cache hit 75.0%)",
     );
+    data.prior = {
+      elapsed: 3_600_000,
+      estimated: false,
+      usage: {
+        input: 2000,
+        output: 100,
+        cache_read: 0,
+        cache_write: 0,
+        total_tokens: 2100,
+        cache_hit_rate: 0,
+        incomplete: false,
+      },
+    };
+    const clock = vi
+      .spyOn(Date, "now")
+      .mockReturnValue(data.research.created_at + 60_000);
+    try {
+      await panel.refresh();
+      const summary = stripTerminalSequences(panel.render(120).join("\n"));
+      expect(summary).toContain("Research time 1h 1m");
+      expect(summary).toContain("Tokens 4.2k (cache hit 37.5%)");
+    } finally {
+      clock.mockRestore();
+    }
     panel.handleInput("2");
     expect(panel.render(120).join("\n")).not.toContain("cache hit");
   });

@@ -4,6 +4,7 @@ import {
   isResearchStopped,
 } from "@evo/domain/research";
 import { workerDescription } from "@evo/domain/worker";
+import { timelinePosition } from "@evo/domain/population";
 import { Notice } from "@/components/ui";
 import { Activity } from "@/features/activity/Activity";
 import { Agents } from "@/features/agents/Agents";
@@ -72,7 +73,7 @@ export function App() {
         unread={snapshot.messages.some((m) => !m.acknowledged_at)}
         connectionLabel={connectionLabel}
         connected={connected}
-        researchId={research.research_id}
+        researchId={meta?.research_id ?? research.research_id}
         historical={historical}
       />
       <main className={page === "agents" ? "main agents-workspace" : "main"}>
@@ -171,7 +172,7 @@ export function App() {
         </div>
         <HistoryBar
           onNavigationChange={setMovingTimeline}
-          shownSeq={snapshot.as_of_seq}
+          shownSeq={timelinePosition(snapshot)}
           cursor={connection.cursor}
           latest={connection.latest}
           loading={historyLoading}

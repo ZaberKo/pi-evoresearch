@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Snapshot, SnapshotResponse } from "@evo/protocol";
+import type {
+  PriorResearchTotals,
+  ResearchTimelineSegment,
+  Snapshot,
+  SnapshotResponse,
+} from "@evo/protocol";
 import { PROTOCOL_VERSION } from "@evo/protocol";
 import { isResearchStopped } from "@evo/domain/research";
-import { PopulationSnapshots } from "@evo/domain/population";
+import { PopulationSnapshots, timelinePosition } from "@evo/domain/population";
 import {
   api,
   authenticate,
@@ -17,6 +22,8 @@ export type Meta = {
   research_id: string;
   supervisor_instance_id: string | null;
   protocol_version: number;
+  timeline?: ResearchTimelineSegment[];
+  prior?: PriorResearchTotals;
   dashboard: {
     bind_host: string;
     basic_auth: boolean;
@@ -40,7 +47,11 @@ export function useResearchConnection() {
   const [pendingCount, setPendingCount] = useState(0);
   const [meta, setMeta] = useState<Meta | null>(null);
   const [snapshots] = useState(() => new PopulationSnapshots());
-  const history = useHistorySnapshot(meta?.research_id ?? null, snapshots);
+  const history = useHistorySnapshot(
+    meta?.research_id ?? null,
+    snapshots,
+    meta?.timeline,
+  );
   const cursor = history.cursor;
   const historyLoading = history.loading || returningToLive;
   const [liveStopped, setLiveStopped] = useState(true);
@@ -96,13 +107,16 @@ export function useResearchConnection() {
         const next = await snapshots.read(
           metaRef.current!.research_id,
           (path) => api<SnapshotResponse>(path),
+          undefined,
+          metaRef.current!.timeline,
         );
         if (cancelled) return;
+        next.prior ??= metaRef.current?.prior;
         // Notifications describe a moving target. Publish verified progress
         // without waiting for event production to stop, and never move backward.
         if (next.as_of_seq >= seqRef.current) {
           seqRef.current = next.as_of_seq;
-          setLatest(next.as_of_seq);
+          setLatest(timelinePosition(next));
           liveSnapshot.current = next;
           setLiveStopped(isResearchStopped(next.research));
           if (liveRef.current) setSnapshot(next);

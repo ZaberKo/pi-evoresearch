@@ -16,6 +16,7 @@ import {
 import { PROTOCOL_VERSION, type DashboardConfig } from "../protocol/index.js";
 import { parseTaskText, researchTask } from "../task/index.js";
 import { SessionLogReader } from "./session-log.js";
+import { ResearchTimeline } from "./timeline.js";
 import { dashboardTls } from "./tls.js";
 import {
   createServer as createHttpServer,
@@ -110,6 +111,7 @@ export async function startServer(
   const queries = new Queries(store, researchId, population);
   const usageReader = new ResearchUsageReader();
   const sessionLogs = new SessionLogReader(store, researchId, population);
+  const timeline = new ResearchTimeline(store, population, usageReader);
   const readUsage = () =>
     usageReader.read(
       store.researchSessionPaths(researchId),
@@ -179,11 +181,15 @@ export async function startServer(
     }
     if (!options.apiOnly && !browserAuth.requireBasic(req, res)) return;
     if (url.pathname === "/api/meta") {
+      const authorized =
+        browserToken && req.headers["x-evoresearch-token"] === browserToken;
       json(res, 200, {
         research_id: researchId,
         supervisor_instance_id: instance,
         protocol_version: PROTOCOL_VERSION,
         read_only: readOnly(),
+        timeline: authorized ? timeline.segments() : undefined,
+        prior: authorized ? await timeline.prior(researchId) : undefined,
         dashboard: {
           bind_host: bindHost,
           configured_port: options.dashboardConfig ? config.port : bindPort,
@@ -212,7 +218,15 @@ export async function startServer(
             })()
         : Boolean(token && token === browserToken);
       if (!authorized) fail("Authentication required", "forbidden");
-      if (options.apiProxy) {
+      const replayTimeline =
+        req.method === "GET" &&
+        url.searchParams.get("timeline") === "1" &&
+        ["/api/snapshot", "/api/session-log", "/api/artifact"].includes(
+          url.pathname,
+        );
+      // Recorded frames can be read here even when the running Supervisor uses
+      // an older API. Live snapshots, events and commands keep their proxy path.
+      if (options.apiProxy && !replayTimeline) {
         if (req.method === "POST" && readOnly())
           fail("This research is open for read-only inspection.", "forbidden");
         sockets.add(res);
@@ -223,27 +237,39 @@ export async function startServer(
       const seq = url.searchParams.has("as_of")
         ? Number(url.searchParams.get("as_of"))
         : undefined;
+      const historyFrame = () => timeline.frame(seq, replayTimeline);
       if (req.method === "GET" && url.pathname === "/api/snapshot") {
-        const snapshot = store.snapshot(researchId, seq);
+        const frame = historyFrame();
+        const source = frame.population;
+        const snapshot = store.snapshot(source.researchId, frame.seq);
         sessionLogs.rememberSnapshot(snapshot);
         const inherited =
           url.searchParams.get("include_inherited") !== "0" &&
-          population.ancestorIds().length
-            ? population.inherited()
+          source.ancestorIds().length
+            ? source.inherited()
             : undefined;
-        const history =
-          seq === undefined
-            ? undefined
-            : store.researchSessionReferences(researchId, seq);
+        const finalStoppedFrame =
+          frame.seq !== undefined &&
+          isResearchStopped(snapshot.research) &&
+          frame.seq === store.getResearch(source.researchId).state_version;
+        const prior = await timeline.prior(source.researchId);
+        // The final stopped frame and later forks carry the same saved usage.
+        const usage =
+          frame.seq === undefined
+            ? await readUsage()
+            : finalStoppedFrame
+              ? await usageReader.read(
+                  store.researchSessionPaths(source.researchId),
+                )
+              : await usageReader.readHistory(
+                  store.researchSessionReferences(source.researchId, frame.seq),
+                  snapshot.timing.recorded_at,
+                );
         json(res, 200, {
           ...snapshot,
-          usage:
-            seq === undefined
-              ? await readUsage()
-              : await usageReader.readHistory(
-                  history!,
-                  snapshot.timing.recorded_at,
-                ),
+          prior,
+          timeline_event: frame.event,
+          usage,
           workers: snapshot.workers.map(publicWorker),
           ...(inherited && {
             inherited: {
@@ -411,30 +437,35 @@ export async function startServer(
         return;
       }
       if (req.method === "GET" && url.pathname === "/api/session-log") {
+        const frame = historyFrame();
         json(
           res,
           200,
-          await sessionLogs.read({
-            target: url.searchParams.get("target") ?? "researcher",
-            seq,
-            view: url.searchParams.get("view") ?? "history",
-            before: url.searchParams.get("before"),
-            terminal: url.searchParams.get("terminal") === "1",
-          }),
+          await sessionLogs.read(
+            {
+              target: url.searchParams.get("target") ?? "researcher",
+              seq: frame.seq,
+              view: url.searchParams.get("view") ?? "history",
+              before: url.searchParams.get("before"),
+              terminal: url.searchParams.get("terminal") === "1",
+            },
+            frame.population,
+          ),
         );
         return;
       }
       if (req.method === "GET" && url.pathname === "/api/artifact") {
+        const frame = historyFrame();
         const text = await readArtifact(
           store,
-          researchId,
+          frame.population.researchId,
           {
             workerId: url.searchParams.get("worker") ?? "",
-            seq,
+            seq: frame.seq,
             kind: url.searchParams.get("kind"),
             evaluationId: url.searchParams.get("evaluation_id"),
           },
-          population,
+          frame.population,
         );
         json(res, 200, { text });
         return;

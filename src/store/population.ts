@@ -16,18 +16,34 @@ export class PopulationReader {
   ) {}
 
   ancestorIds(): readonly string[] {
-    // Walk the entire ancestor chain in one recursive query.
-    return (this.ancestors ??= this.store.db
+    if (this.ancestors) return this.ancestors;
+    // Fetch the links together, then follow them in parent order.
+    const links = this.store.db
       .prepare(
         `WITH RECURSIVE ancestors(id) AS (
-        SELECT parent_research_id FROM researches WHERE id=? AND parent_research_id IS NOT NULL
+        SELECT id FROM researches WHERE id=?
         UNION
         SELECT r.parent_research_id FROM researches r JOIN ancestors a ON r.id=a.id
         WHERE r.parent_research_id IS NOT NULL
-      ) SELECT id FROM ancestors`,
+      ) SELECT r.id, r.parent_research_id FROM researches r JOIN ancestors a ON r.id=a.id`,
       )
-      .pluck()
-      .all(this.researchId) as string[]);
+      .all(this.researchId) as {
+      id: string;
+      parent_research_id: string | null;
+    }[];
+    const parents = new Map(
+      links.map((row) => [row.id, row.parent_research_id]),
+    );
+    const ancestors: string[] = [];
+    for (let current = this.researchId; ;) {
+      const parent = parents.get(current);
+      if (!parent) break;
+      parents.delete(current);
+      if (!parents.has(parent)) fail("Invalid research ancestry");
+      ancestors.push(parent);
+      current = parent;
+    }
+    return (this.ancestors = ancestors);
   }
 
   inherited(): PopulationRecords {

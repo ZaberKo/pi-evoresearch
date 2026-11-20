@@ -144,8 +144,8 @@ Windows 先探测 PID 是否存在，明确已退出时不再启动 PowerShell �
 新的 Pi 通过 `/evoresearch attach` 连接仍在运行的 Supervisor，继续查看和输入；连接已停止记录时仅查看，不启动角色。`/evoresearch start` 在交互界面发现同项目、同一份 `research.md` 的已停止研究时，提供全新开始或从已停止研究派生的选择：
 
 - **全新开始**：创建独立 `research_id`，冻结当前任务、baseline 和配置，使用干净的上下文；刷新计数从 0 开始，旧研究保持独立。
-- **从旧研究派生**：创建新的 `research_id`、研究目录、配置快照和 Researcher 会话。新一轮使用当前任务限制，研究时长、proposal 计数和用量从零开始。只有任务与评测 baseline 保持一致时才能派生。原研究保持已停止，仍可从同一项记录再次派生。
-- **继承的数据**：新研究可以查询祖先 Worker 的结果、审查、运行日志及原生会话。已完成 Worker 可以用作新 Worker 的代码父代。Researcher 按启动时的选择，从摘要或原对话继续。原研究的记录、Agent 和实验进程仍归原研究。新研究的事件历史从派生时开始，要回放更早的过程可连接对应的祖先研究。
+- **从旧研究派生**：创建新的 `research_id`、研究目录、配置快照和 Researcher 会话。新一轮使用当前任务限制，时长预算和 proposal 计数从零开始。TUI 和 Dashboard 展示沿派生路径累计的研究时长和 token 用量。只有任务与评测 baseline 保持一致时才能派生。原研究保持已停止，仍可从同一项记录再次派生。
+- **继承的数据**：新研究可以查询祖先 Worker 的结果、审查、运行日志及原生会话。已完成 Worker 可以用作新 Worker 的代码父代。Researcher 按启动时的选择，从摘要或原对话继续。原研究的记录、Agent 和实验进程仍归原研究。每段研究独立保存事件，Dashboard 在回放时沿父子关系依次读取。
 
 `start [user_prompt]` 的可选输入在取得 Supervisor 管理权的同一事务中保存到 Research 的 `startup_input`，随后加入新 Researcher 的首轮消息；认领失败不覆盖它。不传或只传空白时清除该字段，历史事件及会话保留原内容。resume 沿用原会话，不重复追加该输入。
 

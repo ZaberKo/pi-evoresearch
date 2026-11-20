@@ -103,14 +103,24 @@ function withSnapshotTiming(
   store: Store,
   snapshot: Omit<Snapshot, "timing">,
 ): Snapshot {
-  const { research, as_of_seq } = snapshot;
+  return {
+    ...snapshot,
+    timing: snapshotTiming(store, snapshot.research, snapshot.as_of_seq),
+  };
+}
+
+export function snapshotTiming(
+  store: Store,
+  research: Snapshot["research"],
+  seq: number,
+): Snapshot["timing"] {
   const event = store.orm
     .select({ created_at: tables.events.created_at })
     .from(tables.events)
     .where(
       and(
         eq(tables.events.research_id, research.research_id),
-        eq(tables.events.seq, as_of_seq),
+        eq(tables.events.seq, seq),
       ),
     )
     .get();
@@ -139,19 +149,16 @@ function withSnapshotTiming(
               and(
                 eq(tables.events.research_id, research.research_id),
                 eq(tables.events.type, "supervisor_closed"),
-                lte(tables.events.seq, as_of_seq),
+                lte(tables.events.seq, seq),
               ),
             )
             .orderBy(desc(tables.events.seq))
             .get()?.created_at ?? null)
         : null;
   return {
-    ...snapshot,
-    timing: {
-      recorded_at: event.created_at,
-      stopped_at:
-        stoppedAt !== null && Number.isFinite(stoppedAt) ? stoppedAt : null,
-      stop_time_estimated: run?.exit?.reason === "unclean_exit",
-    },
+    recorded_at: event.created_at,
+    stopped_at:
+      stoppedAt !== null && Number.isFinite(stoppedAt) ? stoppedAt : null,
+    stop_time_estimated: run?.exit?.reason === "unclean_exit",
   };
 }

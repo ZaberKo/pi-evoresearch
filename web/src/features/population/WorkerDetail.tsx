@@ -149,7 +149,8 @@ export function WorkerDetail({
             <Artifact
               workerId={worker.worker_id}
               kind="result"
-              seq={snapshot.as_of_seq}
+              seq={snapshot.timeline_event ?? snapshot.as_of_seq}
+              timeline={snapshot.timeline_event !== undefined}
             />
           </>
         ) : (
@@ -163,7 +164,8 @@ export function WorkerDetail({
           <Artifact
             workerId={worker.worker_id}
             kind="report"
-            seq={snapshot.as_of_seq}
+            seq={snapshot.timeline_event ?? snapshot.as_of_seq}
+            timeline={snapshot.timeline_event !== undefined}
           />
         ) : (
           <EmptyState compact title="No report at this point." />
@@ -174,7 +176,8 @@ export function WorkerDetail({
           historical={historical}
           stopped={isResearchStopped(snapshot.research)}
           selectedRuns={worker.result?.selected_runs ?? []}
-          seq={snapshot.as_of_seq}
+          seq={snapshot.timeline_event ?? snapshot.as_of_seq}
+          timeline={snapshot.timeline_event !== undefined}
         />
       )}
     </DetailPanel>

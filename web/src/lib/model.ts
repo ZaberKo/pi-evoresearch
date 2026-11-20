@@ -29,14 +29,7 @@ export function display(value: unknown): string {
   if (typeof value === "number") return String(value);
   return typeof value === "string" ? value : JSON.stringify(value, null, 2);
 }
-export function duration(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return s < 60
-    ? s + "s"
-    : s < 3600
-      ? Math.floor(s / 60) + "m " + (s % 60) + "s"
-      : Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m";
-}
+export { duration } from "@evo/domain/research";
 export function compactNumber(value: number, precision = 6): string {
   return Number.isFinite(value)
     ? String(Number(value.toPrecision(precision)))

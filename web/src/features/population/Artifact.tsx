@@ -9,16 +9,18 @@ export function Artifact({
   workerId,
   kind,
   seq,
+  timeline = false,
   evaluationId,
   refresh = false,
 }: {
   workerId: string;
   kind: ArtifactKind;
   seq?: number;
+  timeline?: boolean;
   refresh?: boolean;
   evaluationId?: string;
 }) {
-  const identity = JSON.stringify([workerId, kind, evaluationId]);
+  const identity = JSON.stringify([workerId, kind, evaluationId, timeline]);
   const resource = useFrameResource({
     identity,
     frame: seq,
@@ -26,6 +28,7 @@ export function Artifact({
     read: (frame, signal) => {
       const query = new URLSearchParams({ worker: workerId, kind });
       if (frame !== undefined) query.set("as_of", String(frame));
+      if (timeline) query.set("timeline", "1");
       if (evaluationId) query.set("evaluation_id", evaluationId);
       return api<{ text: string }>("/api/artifact?" + query, { signal });
     },

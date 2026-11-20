@@ -74,11 +74,14 @@ export class SessionLogReader {
     { stamp: string; size: number; log: PreparedLog }
   >();
   private readonly maxBytes = 32 * 1024 * 1024;
-  private scopes = new Map<number, ReturnType<SessionLogReader["makeScope"]>>();
-  private inheritedScope?: ReturnType<typeof sessionScope>;
+  private scopes = new Map<string, ReturnType<SessionLogReader["makeScope"]>>();
+  private inheritedScopes = new WeakMap<
+    PopulationReader,
+    ReturnType<typeof sessionScope>
+  >();
   constructor(
     private store: Store,
-    private researchId: string,
+    researchId: string,
     private population = new PopulationReader(store, researchId),
   ) {}
 
@@ -91,36 +94,54 @@ export class SessionLogReader {
   }
 
   rememberSnapshot(snapshot: Snapshot) {
-    const seq = snapshot.as_of_seq;
-    const scope = this.scopes.get(seq) ?? this.makeScope(snapshot);
-    this.scopes.delete(seq);
-    this.scopes.set(seq, scope);
+    const key = this.scopeKey(
+      snapshot.research.research_id,
+      snapshot.as_of_seq,
+    );
+    const scope = this.scopes.get(key) ?? this.makeScope(snapshot);
+    this.scopes.delete(key);
+    this.scopes.set(key, scope);
     if (this.scopes.size > 8)
       this.scopes.delete(this.scopes.keys().next().value!);
     return scope;
   }
 
-  async read(options: SessionLogOptions): Promise<SessionLogPage> {
+  private scopeKey(researchId: string, seq: number): string {
+    return JSON.stringify([researchId, seq]);
+  }
+
+  private inheritedScope(population: PopulationReader) {
+    let scope = this.inheritedScopes.get(population);
+    if (!scope) {
+      scope = sessionScope(population.inherited());
+      this.inheritedScopes.set(population, scope);
+    }
+    return scope;
+  }
+
+  async read(
+    options: SessionLogOptions,
+    population = this.population,
+  ): Promise<SessionLogPage> {
     if (!["history", "context"].includes(options.view))
       fail("Unknown session view");
     const fullContext = options.terminal && options.view === "context";
     if (fullContext && options.before !== null)
       fail("Full context is available only without a page cursor");
     const stored =
-      options.seq === undefined ? undefined : this.scopes.get(options.seq);
+      options.seq === undefined
+        ? undefined
+        : this.scopes.get(this.scopeKey(population.researchId, options.seq));
     const scope =
       stored ??
-      this.rememberSnapshot(this.store.snapshot(this.researchId, options.seq));
+      this.rememberSnapshot(
+        this.store.snapshot(population.researchId, options.seq),
+      );
     const ref =
       options.target === "researcher"
         ? scope.researcher
-        : sessionReference(
-            scope,
-            options.target,
-            () =>
-              (this.inheritedScope ??= sessionScope(
-                this.population.inherited(),
-              )),
+        : sessionReference(scope, options.target, () =>
+            this.inheritedScope(population),
           );
     if (!ref)
       return {

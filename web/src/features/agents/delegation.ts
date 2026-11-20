@@ -9,6 +9,7 @@ export type AgentGraphNode = Node<AgentNode & Record<string, unknown>, "agent">;
 
 const column = 360;
 const row = 150;
+export const savedWorkerLimit = 100;
 
 /**
  * Researcher → Worker → Reviewer delegation graph. Saved Workers join the graph
@@ -29,12 +30,36 @@ export function delegationGraph(
       `reviewer:${w.worker_id}` === selected ||
       w.worker_id === selectedReview?.worker_id,
   );
-  const workers = snapshot.workers.filter(
-    (w) =>
-      includeSaved ||
-      w === savedWorker ||
-      active.some((a) => a.target === w.worker_id),
+  const activeByTarget = new Map(active.map((agent) => [agent.target, agent]));
+  const workers = snapshot.workers.filter((worker) =>
+    activeByTarget.has(worker.worker_id),
   );
+  let hidden = 0;
+  if (includeSaved) {
+    const saved = snapshot.workers
+      .filter((worker) => !activeByTarget.has(worker.worker_id))
+      .sort(
+        (a, b) =>
+          (b.finished_at ?? b.created_at) - (a.finished_at ?? a.created_at) ||
+          b.created_at - a.created_at ||
+          b.worker_id.localeCompare(a.worker_id),
+      );
+    workers.push(...saved.slice(0, savedWorkerLimit));
+    hidden = saved.length - Math.min(saved.length, savedWorkerLimit);
+  }
+  const openedOlder = Boolean(savedWorker && !workers.includes(savedWorker));
+  if (savedWorker && openedOlder) {
+    workers.push(savedWorker);
+    if (includeSaved) hidden--;
+  }
+  const visibleIds = new Set(workers.map(({ worker_id }) => worker_id));
+  const reviewsByWorker = new Map<string, Review[]>();
+  for (const review of snapshot.reviews) {
+    if (!visibleIds.has(review.worker_id)) continue;
+    const rounds = reviewsByWorker.get(review.worker_id);
+    if (rounds) rounds.push(review);
+    else reviewsByWorker.set(review.worker_id, [review]);
+  }
   const root: AgentNode = {
     ...active[0]!,
     description: "Research decisions and proposals",
@@ -51,7 +76,8 @@ export function delegationGraph(
   ];
   const edges: Edge[] = [];
   for (const [index, worker] of workers.entries()) {
-    const data = workerNode(worker, active);
+    const activeWorker = activeByTarget.get(worker.worker_id);
+    const data = activeWorker ?? workerNode(worker);
     roster.push(data);
     nodes.push({
       id: data.target,
@@ -64,14 +90,10 @@ export function delegationGraph(
       id: `worker:${data.target}`,
       source: "researcher",
       target: data.target,
-      animated: active.some((a) => a.target === data.target),
+      animated: Boolean(activeWorker),
     });
-    const activeReview = active.find(
-      (a) => a.target === `reviewer:${worker.worker_id}`,
-    );
-    const rounds = snapshot.reviews.filter(
-      (r) => r.worker_id === worker.worker_id,
-    );
+    const activeReview = activeByTarget.get(`reviewer:${worker.worker_id}`);
+    const rounds = reviewsByWorker.get(worker.worker_id) ?? [];
     if (
       activeReview ||
       ((includeSaved || worker === savedWorker) &&
@@ -107,21 +129,19 @@ export function delegationGraph(
       });
     }
   }
-  return { active, roster, nodes, edges, savedWorker, selectedReview };
+  return { active, roster, nodes, edges, openedOlder, hidden };
 }
 
-function workerNode(worker: Worker, active: AgentNode[]): AgentNode {
-  return (
-    active.find((a) => a.target === worker.worker_id) ?? {
-      target: worker.worker_id,
-      role: "worker",
-      workerId: worker.worker_id,
-      label: `Worker · ${worker.worker_id}`,
-      status: worker.status,
-      description: workerDescription(worker),
-      prefix: "",
-    }
-  );
+function workerNode(worker: Worker): AgentNode {
+  return {
+    target: worker.worker_id,
+    role: "worker",
+    workerId: worker.worker_id,
+    label: `Worker · ${worker.worker_id}`,
+    status: worker.status,
+    description: workerDescription(worker),
+    prefix: "",
+  };
 }
 
 export function reviewDecision(review: Review): string {

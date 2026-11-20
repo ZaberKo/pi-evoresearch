@@ -85,6 +85,7 @@ const fixture = {
       repo: "/tmp",
     }),
     directory: "/tmp",
+    created_at: 0,
     limits: {
       max_concurrent_workers: null,
       max_proposals: null,
@@ -100,6 +101,7 @@ const fixture = {
   reviews: [],
   messages: [],
   as_of_seq: 1,
+  timing: { recorded_at: 0, stopped_at: null, stop_time_estimated: false },
   llm: { active: 1, queued: 2, limit: 4 },
 } as unknown as Snapshot;
 describe("Pi host integration", () => {

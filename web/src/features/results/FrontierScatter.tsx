@@ -1,21 +1,20 @@
 import clsx from "clsx";
 import { compactNumber, normalize, type ResultPoint } from "@/lib/model";
 import { chartFrame, ChartEmpty } from "./chart-common";
-import {
-  displayFrontier,
-  metricLabel,
-  metricValue,
-  type MetricAxis,
-} from "./chart-metrics";
+import { metricLabel, metricValue, type MetricAxis } from "./chart-metrics";
 import { useChartWidth } from "./useChartWidth";
 
-/** First one or two selected metrics, with their displayed frontier. */
+/** Projection of measured points with the selected frontier highlighted. */
 export function FrontierScatter({
   points,
   axes,
+  frontierIds,
+  showCurve,
 }: {
   points: ResultPoint[];
   axes: MetricAxis[];
+  frontierIds: ReadonlySet<string>;
+  showCurve: boolean;
 }) {
   const { ref, width } = useChartWidth();
   const frame = { ...chartFrame, width };
@@ -23,6 +22,7 @@ export function FrontierScatter({
     axes.every((a) => metricValue(w, a) !== undefined),
   );
   if (!measured.length) return <ChartEmpty />;
+  const visibleFrontier = measured.filter((point) => frontierIds.has(point.id));
   const [x, y] = axes;
   const ranges = axes.map((a) => {
     const values = measured.map((w) => metricValue(w, a)!);
@@ -40,21 +40,24 @@ export function FrontierScatter({
         frame.bottom -
         position(w, 1) * (frame.height - frame.top - frame.bottom)
       : (frame.top + frame.height - frame.bottom) / 2;
-  const pf = displayFrontier(measured, axes).sort((a, b) => {
-    const av = metricValue(a, x!)!,
-      bv = metricValue(b, x!)!;
-    return av < bv ? -1 : av > bv ? 1 : 0;
-  });
-  const ids = new Set(pf.map((w) => w.id));
+  const pf = showCurve
+    ? visibleFrontier.sort((a, b) => {
+        const av = metricValue(a, x!)!,
+          bv = metricValue(b, x!)!;
+        return av < bv ? -1 : av > bv ? 1 : 0;
+      })
+    : [];
   return (
     <>
       <p className="muted chart-note">
-        {axes.every((a) => a.direction)
-          ? "Highlighted points mark the displayed frontier. Connecting segments are a visual guide, not additional measurements."
-          : "No frontier is inferred because a displayed metric has no min/max direction."}{" "}
-        {axes.length === 1 &&
-          "One selected metric: points are shown on a single axis."}{" "}
-        Axes fit the results at this history position.
+        {axes.length === 1 && "One selected metric is shown on a single axis. "}
+        {showCurve &&
+          y &&
+          pf.length > 1 &&
+          "Connecting segments guide the eye. "}
+        {visibleFrontier.length < frontierIds.size &&
+          "Frontier results with missing plot values appear in the list. "}
+        Axes fit the results at this event.
       </p>
       <div ref={ref}>
         <svg
@@ -150,7 +153,7 @@ export function FrontierScatter({
               data-candidate-id={w.id}
               className={clsx(
                 "data-point",
-                ids.has(w.id) ? "frontier-point" : "dominated-point",
+                frontierIds.has(w.id) ? "frontier-point" : "dominated-point",
               )}
               tabIndex={0}
               role="button"

@@ -2,10 +2,16 @@ import { Crown, GitCompareArrows, SlidersHorizontal } from "lucide-react";
 import { useLayoutEffect, useMemo, useState } from "react";
 import type { Snapshot } from "@evo/protocol";
 import { Badge, Card, SectionHeading, SegmentedControl } from "@/components/ui";
-import { compactNumber, display, frontier, resultPoints } from "@/lib/model";
+import { compactNumber, display } from "@/lib/model";
 import { CandidatePreview, useCandidatePreview } from "./CandidatePreview";
 import { directionLabel } from "./chart-common";
-import { metricAxes, metricLabel, metricValue } from "./chart-metrics";
+import {
+  metricAxes,
+  metricLabel,
+  metricValue,
+  progressPoints,
+  displayFrontier,
+} from "./chart-metrics";
 import { FrontierScatter } from "./FrontierScatter";
 import { MetricChart, MetricSelection } from "./MetricChart";
 import { ProgressChart, type ProgressAxis } from "./ProgressChart";
@@ -18,13 +24,34 @@ export function Results({
   snapshot: Snapshot;
   onSelect: (id: string) => void;
 }) {
-  const axes = useMemo(() => metricAxes(snapshot), [snapshot]);
+  const { research, workers, task, timeline } = snapshot;
+  const axes = useMemo(
+    () => metricAxes({ research, workers, task }),
+    [research, workers, task],
+  );
   const [selected, setSelected] = useState(
     () => new Set(axes.filter((a) => a.source === "primary").map((a) => a.id)),
   );
-  const visible = axes.filter((a) => selected.has(a.id));
-  const measured = resultPoints(snapshot);
-  const pf = frontier(measured, snapshot.task.primary);
+  const visible = useMemo(
+    () => axes.filter((a) => selected.has(a.id)),
+    [axes, selected],
+  );
+  const measured = useMemo(
+    () => progressPoints({ research, workers, task, timeline }),
+    [research, workers, task, timeline],
+  );
+  const rankingAxes = useMemo(
+    () => visible.filter((metric) => metric.direction),
+    [visible],
+  );
+  const pf = useMemo(
+    () => displayFrontier(measured, rankingAxes),
+    [measured, rankingAxes],
+  );
+  const frontierIds = useMemo(() => new Set(pf.map((point) => point.id)), [pf]);
+  const frontierEmpty = rankingAxes.length
+    ? "No result has measurements for every selected ranking metric."
+    : "Select a metric with a min/max direction to rank results.";
   const [axis, setAxis] = useState<ProgressAxis>("elapsed");
   const projection = visible.slice(0, 2);
   const { preview, containerProps, close, keepOpen, scheduleClose } =
@@ -118,12 +145,7 @@ export function Results({
                   ?.description
               }
             </p>
-            <ProgressChart
-              objective={o}
-              points={measured}
-              createdAt={snapshot.research.created_at}
-              axis={axis}
-            />
+            <ProgressChart objective={o} points={measured} axis={axis} />
           </section>
         ))}
       </div>
@@ -132,11 +154,18 @@ export function Results({
           className="chart-card"
           icon={Crown}
           title="Best measured results"
-          description="Plot: first two checked metrics and their frontier. Research PF: all primary objectives, listed alongside and in parallel coordinates below."
-          actions={<Badge tone="accent">{pf.length} research PF</Badge>}
+          description="Plots the first two selected metrics. Highlighted points belong to the Research Frontier."
         >
           {projection.length ? (
-            <FrontierScatter points={measured} axes={projection} />
+            <FrontierScatter
+              points={measured}
+              axes={projection}
+              frontierIds={frontierIds}
+              showCurve={
+                rankingAxes.length === projection.length &&
+                projection.every((metric) => metric.direction)
+              }
+            />
           ) : (
             <p className="muted">Select at least one metric above.</p>
           )}
@@ -144,35 +173,48 @@ export function Results({
         <Card
           className="frontier-card"
           icon={SlidersHorizontal}
-          title="Research frontier"
-          description="Results no other result beats on every primary objective."
+          title="Research Frontier"
+          description={
+            rankingAxes.length
+              ? `Ranked by ${rankingAxes.map(metricLabel).join(", ")}.`
+              : undefined
+          }
+          actions={
+            rankingAxes.length > 0 && (
+              <Badge tone="accent">{pf.length} on frontier</Badge>
+            )
+          }
         >
-          <ol className="frontier-list">
-            {pf.map((w) => (
-              <li key={w.id}>
-                <button type="button" data-candidate-id={w.id}>
-                  <code>{w.id}</code>
-                  <span className="frontier-values">
-                    {visible.map((a) => {
-                      const value = metricValue(w, a);
-                      return (
-                        <span
-                          key={a.id}
-                          className={`metric-${a.source}`}
-                          title={`${a.key}: ${display(value)}`}
-                        >
-                          <small>{a.key}</small>
-                          <b>
-                            {value === undefined ? "—" : compactNumber(value)}
-                          </b>
-                        </span>
-                      );
-                    })}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ol>
+          {pf.length ? (
+            <ol className="frontier-list">
+              {pf.map((w) => (
+                <li key={w.id}>
+                  <button type="button" data-candidate-id={w.id}>
+                    <code>{w.id}</code>
+                    <span className="frontier-values">
+                      {visible.map((a) => {
+                        const value = metricValue(w, a);
+                        return (
+                          <span
+                            key={a.id}
+                            className={`metric-${a.source}`}
+                            title={`${a.key}: ${display(value)}`}
+                          >
+                            <small>{a.key}</small>
+                            <b>
+                              {value === undefined ? "—" : compactNumber(value)}
+                            </b>
+                          </span>
+                        );
+                      })}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="muted">{frontierEmpty}</p>
+          )}
         </Card>
       </div>
       <Card
@@ -180,13 +222,17 @@ export function Results({
         icon={GitCompareArrows}
         title="Parallel coordinates"
       >
-        <MetricChart
-          snapshot={snapshot}
-          mode="parallel"
-          points={pf}
-          interactive
-          visibleAxes={visible}
-        />
+        {pf.length ? (
+          <MetricChart
+            snapshot={snapshot}
+            mode="parallel"
+            points={pf}
+            interactive
+            visibleAxes={visible}
+          />
+        ) : (
+          <p className="muted">{frontierEmpty}</p>
+        )}
       </Card>
     </div>
   );

@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Panel } from "@xyflow/react";
+import { ChevronRight, Layers3 } from "lucide-react";
 import type { Snapshot } from "@evo/protocol";
 import {
   FlowCanvas,
@@ -9,7 +10,7 @@ import {
 import { SectionHeading, StatusBadge, Switch } from "@/components/ui";
 import { AgentConversation } from "./AgentConversation";
 import { AgentIdentity, agentNodeTypes } from "./AgentCard";
-import { delegationGraph } from "./delegation";
+import { delegationGraph, savedWorkerLimit } from "./delegation";
 import "./agents.css";
 
 export function Agents({
@@ -38,13 +39,15 @@ export function Agents({
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
   }, [selected, onSelect]);
-  const graph = delegationGraph(snapshot, selected, includeSaved);
+  const graph = useMemo(
+    () => delegationGraph(snapshot, selected, includeSaved),
+    [snapshot, selected, includeSaved],
+  );
   const flow = useMeasuredNodes(graph.nodes);
-  const historicalBranch =
-    graph.savedWorker &&
-    !graph.active.some(
-      (node) => node.workerId === graph.savedWorker!.worker_id,
-    );
+  const cutoff =
+    graph.hidden > 0
+      ? `${graph.hidden} older ${graph.hidden === 1 ? "Worker" : "Workers"} hidden`
+      : null;
   return (
     <section className="agents-page">
       <SectionHeading
@@ -56,8 +59,10 @@ export function Agents({
             conversation; code ancestry lives in Population.
             {!includeSaved &&
               " Saved Agents include completed, abandoned, cancelled, failed and interrupted Workers and their reviews."}
-            {historicalBranch &&
+            {graph.openedOlder &&
               " The opened historical branch is also included."}
+            {graph.hidden > 0 &&
+              ` Showing the latest ${savedWorkerLimit} saved Workers. Older Workers are available in Population.`}
           </>
         }
         actions={
@@ -72,10 +77,18 @@ export function Agents({
         nodes={flow.nodes}
         onNodesChange={flow.onNodesChange}
         edges={graph.edges}
+        minZoom={includeSaved ? 0.02 : 0.2}
         nodeTypes={agentNodeTypes}
         onNodeClick={(_, node) => onSelect(node.id)}
         onKeyDown={(event) => activateFocusedNode(event, onSelect)}
-      />
+      >
+        {cutoff && (
+          <Panel position="top-right" className="agents-cutoff">
+            <Layers3 aria-hidden /> {cutoff}
+          </Panel>
+        )}
+      </FlowCanvas>
+      {cutoff && <p className="agents-cutoff-mobile muted">{cutoff}</p>}
       <ul className="mobile-agent-list" aria-label="Agents">
         {graph.roster.map((agent) => (
           <li key={agent.target}>

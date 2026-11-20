@@ -1,11 +1,10 @@
-import {
-  duration,
-  compactNumber,
-  normalize,
-  type ResultPoint,
-} from "@/lib/model";
+import { duration, compactNumber, normalize } from "@/lib/model";
 import { chartFrame, ChartEmpty } from "./chart-common";
-import { metricValue, type MetricAxis } from "./chart-metrics";
+import {
+  metricValue,
+  type MetricAxis,
+  type ProgressPoint,
+} from "./chart-metrics";
 import { useChartWidth } from "./useChartWidth";
 
 export type ProgressAxis = "elapsed" | "count";
@@ -14,12 +13,10 @@ export type ProgressAxis = "elapsed" | "count";
 export function ProgressChart({
   objective: o,
   points,
-  createdAt,
   axis,
 }: {
   objective: MetricAxis;
-  points: ResultPoint[];
-  createdAt: number;
+  points: ProgressPoint[];
   axis: ProgressAxis;
 }) {
   const { ref, width } = useChartWidth();
@@ -39,13 +36,11 @@ export function ProgressChart({
   low = Math.max(-Number.MAX_VALUE, low - padding);
   high = Math.min(Number.MAX_VALUE, high + padding);
   const xs = samples.map(({ w, index }) =>
-    axis === "count" ? index : Math.max(0, w.accepted_at - createdAt),
+    axis === "count" ? index : w.elapsed,
   );
   const maxX = Math.max(
     1,
-    axis === "count"
-      ? points.length - 1
-      : Math.max(...points.map((w) => Math.max(0, w.accepted_at - createdAt))),
+    axis === "count" ? points.length - 1 : (points.at(-1)?.elapsed ?? 0),
   );
   const px = (x: number) =>
     frame.left + (x / maxX) * (frame.width - frame.left - frame.right);

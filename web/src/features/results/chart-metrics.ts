@@ -1,5 +1,35 @@
 import type { Snapshot, Metrics } from "@evo/protocol";
 import { normalize, resultPoints, type ResultPoint } from "@/lib/model";
+import { timelinePosition } from "@evo/domain/population";
+
+export type ProgressPoint = ResultPoint & { elapsed: number };
+
+export function progressPoints(
+  snapshot: Pick<Snapshot, "research" | "workers" | "task" | "timeline">,
+): ProgressPoint[] {
+  const segments = new Map(
+    snapshot.timeline?.map((segment) => [segment.research_id, segment]),
+  );
+  const owners = new Map(
+    snapshot.workers.map((worker) => [worker.worker_id, worker.research_id]),
+  );
+  return resultPoints(snapshot)
+    .map((point) => {
+      const segment = point.worker_id
+        ? segments.get(owners.get(point.worker_id) ?? "")
+        : undefined;
+      const start = segment?.started_at ?? snapshot.research.created_at;
+      return {
+        ...point,
+        elapsed:
+          point.source === "baseline"
+            ? 0
+            : (segment?.elapsed_before ?? 0) +
+              Math.max(0, point.accepted_at - start),
+      };
+    })
+    .sort((a, b) => a.elapsed - b.elapsed);
+}
 
 /** Numeric display ranges captured at one event sequence. */
 export interface RangeFrame {
@@ -32,27 +62,25 @@ export function metricValue(
     : undefined;
 }
 
-export function metricAxes(snapshot: Snapshot): MetricAxis[] {
+export function metricAxes(
+  snapshot: Pick<Snapshot, "research" | "workers" | "task">,
+): MetricAxis[] {
   const task = snapshot.task;
   const accepted = resultPoints(snapshot);
   return [
-    ...task.primary.map(
-      (o): MetricAxis => ({
-        id: "primary:" + o.key,
-        key: o.key,
-        source: "primary",
-        direction: o.direction,
-      }),
-    ),
+    ...task.primary.map((o): MetricAxis => ({
+      id: "primary:" + o.key,
+      key: o.key,
+      source: "primary",
+      direction: o.direction,
+    })),
     ...task.auxiliary
-      .map(
-        (o): MetricAxis => ({
-          id: "auxiliary:" + o.key,
-          key: o.key,
-          source: "auxiliary",
-          direction: o.direction,
-        }),
-      )
+      .map((o): MetricAxis => ({
+        id: "auxiliary:" + o.key,
+        key: o.key,
+        source: "auxiliary",
+        direction: o.direction,
+      }))
       .filter((axis) =>
         accepted.some((w) => metricValue(w, axis) !== undefined),
       ),
@@ -66,7 +94,8 @@ export function metricRangesAt(
 ): RangeFrame {
   // Rewinding must discard ranges learned from later results. New numeric
   // observations receive ranges when first available, without rescaling old axes.
-  const previous = frozen && snapshot.as_of_seq >= frozen.seq ? frozen : null;
+  const seq = timelinePosition(snapshot);
+  const previous = frozen && seq >= frozen.seq ? frozen : null;
   if (previous && axes.every((axis) => axis.id in previous.ranges))
     return previous;
   const accepted = resultPoints(snapshot);
@@ -81,7 +110,7 @@ export function metricRangesAt(
     if (values.length)
       ranges[axis.id] = [Math.min(...values), Math.max(...values)];
   }
-  return { seq: snapshot.as_of_seq, ranges };
+  return { seq, ranges };
 }
 
 // Missing observations break the line instead of connecting across a missing axis.

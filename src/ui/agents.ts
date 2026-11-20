@@ -40,6 +40,11 @@ export function activeAgents(
             a.created_at - b.created_at ||
             a.worker_id.localeCompare(b.worker_id),
         );
+  const activeReviews = new Map(
+    snapshot.reviews
+      .filter(isReviewActive)
+      .map((review) => [review.worker_id, review]),
+  );
   for (const [index, worker] of workers.entries()) {
     const last = index === workers.length - 1;
     nodes.push({
@@ -51,12 +56,7 @@ export function activeAgents(
       status: workerStatus(snapshot, worker),
       description: workerDescription(worker),
     });
-    const currentReview = snapshot.reviews
-      .filter(
-        (review) =>
-          review.worker_id === worker.worker_id && isReviewActive(review),
-      )
-      .at(-1);
+    const currentReview = activeReviews.get(worker.worker_id);
     if (currentReview || worker.status === "reviewing")
       nodes.push({
         target: "reviewer:" + worker.worker_id,
