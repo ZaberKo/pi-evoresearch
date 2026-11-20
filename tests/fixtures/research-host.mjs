@@ -40,12 +40,23 @@ await session.bindExtensions({
   ...(process.env.EVORESEARCH_TEST_FORK_FROM
     ? {
         uiContext: {
-          select: async (_title, choices) =>
-            choices.find((choice) =>
+          select: async (title, choices) => {
+            if (title === "How should the Researcher continue?") {
+              assert.equal(choices[0], "Continue from summary");
+              return choices[0];
+            }
+            assert.equal(title, "Start fresh or fork a stopped research?");
+            const source = choices.find((choice) =>
               choice.startsWith(
                 "Fork " + process.env.EVORESEARCH_TEST_FORK_FROM + " ·",
               ),
-            ),
+            );
+            assert.ok(
+              source,
+              "The requested source research is missing from the fork picker",
+            );
+            return source;
+          },
           notify: (message, kind) => {
             if (kind === "error") throw new Error(message);
           },
