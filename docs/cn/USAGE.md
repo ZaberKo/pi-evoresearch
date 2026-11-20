@@ -185,7 +185,7 @@ Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要
 - `/evoresearch attach [research_id]`：连接已有研究。省略 ID 时交互选择；不新建研究，也不重启已停止的角色。
 - `/evoresearch stop`：停止角色和托管进程，记录日志和中断状态，保留 Pi 运行；仍可使用 `view`/`dashboard` 只读查看，继续研究可再次 start 并选择从旧研究派生。
 
-暂停期间，消息输入禁用并清空草稿，通知保留但不会唤醒模型。重复 pause 直接跳过；正常 resume 只解除请求等待，不新增 Continue，原本 idle 的角色保持 idle。暂停期间仍计入研究总时间，累计 proposal 数不重置。
+暂停期间，消息输入禁用并清空草稿。已经写入 Pi 会话的工具结果和后台通知可以在实时对话中查看。重复 pause 直接跳过。正常 resume 只解除请求等待，已有通知随原会话继续处理。暂停期间仍计入研究总时间，累计 proposal 数不重置。
 
 模型请求先由 Pi 原生重试，最终 API 错误进入 `api_error` 并保留角色、会话和后台实验。Researcher 出错会全局暂停；Worker／Reviewer 单独出错只报告。用户恢复时，只恢复当前 Supervisor 仍管理的 API 等待角色，旧历史审查不会被复活；正在等待 Reviewer 的原 `request_review` 在审查完成后正常返回。内部故障的下游不自动恢复，Researcher 故障恢复也不重放未完成工具或用摘要替代原会话。详细限制见[命令参考](COMMANDS.md)。
 

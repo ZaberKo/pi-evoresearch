@@ -1,4 +1,5 @@
 import { subagentsPackagePath } from "../support/research-session.js";
+import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import {
   openRecordedSession,
   readRecordedSession,
@@ -83,8 +84,13 @@ it.each([
       rootPath,
       "node_modules/@earendil-works/pi-ai/dist/index.js",
     );
+    const releaseEvaluation = join(root, "finish-evaluation");
     const modelScript =
-      "import sys,json,time\nfrom pathlib import Path\ntime.sleep(3)\nout=Path(sys.argv[sys.argv.index('--output-dir')+1])\nout.mkdir(parents=True,exist_ok=True)\n(out/'metrics.json').write_text(json.dumps({'primary':{'loss':0.5},'auxiliary':{'note':'observed','sampling_warnings':({'repeated_samples':{'count':2,'sample_ids':[4,9]}} if '--sample-warning' in sys.argv else {})}}))\n" +
+      "import sys,json,time\nfrom pathlib import Path\ntime.sleep(3)\n" +
+      (background
+        ? `if '--wait-for-pause-fixture' in sys.argv:\n    while not Path(${JSON.stringify(releaseEvaluation)}).exists():\n        time.sleep(0.05)\n`
+        : "") +
+      "out=Path(sys.argv[sys.argv.index('--output-dir')+1])\nout.mkdir(parents=True,exist_ok=True)\n(out/'metrics.json').write_text(json.dumps({'primary':{'loss':0.5},'auxiliary':{'note':'observed','sampling_warnings':({'repeated_samples':{'count':2,'sample_ids':[4,9]}} if '--sample-warning' in sys.argv else {})}}))\n" +
       (reuse
         ? "if '--verbose-fixture' in sys.argv: print('Measured output\\n' * 2400000, end='')\n"
         : "");
@@ -167,7 +173,7 @@ export default function(pi){
    case 0:return call('bash',{command:'echo \"# implementation reviewed before commit\" >> model.py'});
    case 1:return call('bash',{command:'git add model.py '+record+'/assignment.md && git commit -m implementation'});
    case 2:return call('request_review',{});
-   case 3:return call('background_bash',{command:'python3 model.py --output-dir '+record+'/run-1 --sample-warning'+(${reuse}?' --verbose-fixture':''),evaluation:true,wait:${background}?0:null,description:'Measure proposal'});
+   case 3:return call('background_bash',{command:'python3 model.py --output-dir '+record+'/run-1 --sample-warning'+(${reuse}?' --verbose-fixture':'')+(${background}?' --wait-for-pause-fixture':''),evaluation:true,wait:${background}?0:null,description:'Measure proposal'});
    case 4:return call('bash',{command:'git status --short'});
    case 5:return call('complete_worker',{status:'completed',report:'# Result\\nFull run succeeded; loss = 0.5. Evidence: '+record+(${reuse}?'/run-2':'/run-1')+'/metrics.json. A future assignment could test a different model.'});
    default:throw new Error('Worker requested another model turn after successful completion');
@@ -331,9 +337,12 @@ Write metrics.json into the output directory using primary and auxiliary objects
       const launched = await launchHost("start");
       researchId = launched.research_id;
       store = new Store(join(agentDir, "evoresearch/state.sqlite"));
-      const wait = async (predicate: () => boolean, timeout = 45000) => {
+      const wait = async (
+        predicate: () => boolean | Promise<boolean>,
+        timeout = 45000,
+      ) => {
         const deadline = Date.now() + timeout;
-        while (!predicate()) {
+        while (!(await predicate())) {
           const s = store!.getResearch(researchId);
           if (s.last_error) throw new Error(s.last_error.message);
           const failed = store!
@@ -531,6 +540,65 @@ Write metrics.json into the output directory using primary and auxiliary objects
       expect(workerRuntime.pid).not.toBe(supervisor.supervisor_pid);
       expect(workerRuntime.pid).not.toBe(researcher.pid);
       expect(running.pid).not.toBe(supervisor.supervisor_pid);
+      if (background) {
+        const token = store.issueToken(researchId, "admin");
+        const control = async (command: "pause" | "resume") => {
+          const response = await fetch(
+            supervisor.supervisor_url + "/api/commands",
+            {
+              method: "POST",
+              headers: {
+                Authorization: "Bearer " + token,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                command,
+                request_id: "background-" + command,
+              }),
+            },
+          );
+          expect(response.ok).toBe(true);
+        };
+        const workerContext = async () => {
+          const log = await readSessionLog(store!, researchId, {
+            target: running.worker_id,
+            view: "context",
+            before: null,
+          });
+          return log.entries as SessionEntry[];
+        };
+        const assistantEntries = (entries: SessionEntry[]) =>
+          entries
+            .filter(
+              (entry) =>
+                entry.type === "message" && entry.message.role === "assistant",
+            )
+            .map((entry) => entry.id);
+        await wait(async () =>
+          JSON.stringify(await workerContext()).includes(
+            "Waiting for background evaluation.",
+          ),
+        );
+        await control("pause");
+        const beforeCompletion = assistantEntries(await workerContext());
+        await writeFile(releaseEvaluation, "");
+        await wait(
+          async () =>
+            (await workerContext()).some(
+              (entry) =>
+                entry.type === "custom_message" &&
+                entry.customType === "evoresearch-background-jobs",
+            ),
+          10000,
+        );
+        expect(store.getResearch(researchId).status).toBe("paused");
+        expect(store.evaluations(researchId)[0]!.status).toBe("succeeded");
+        expect(store.snapshot(researchId).llm.active).toBe(0);
+        expect(assistantEntries(await workerContext())).toEqual(
+          beforeCompletion,
+        );
+        await control("resume");
+      }
       await wait(
         () =>
           store!.workers(researchId).filter((w) => w.status === "completed")

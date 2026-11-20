@@ -231,7 +231,6 @@ async function runRoleWithStore(
   const background = createBackgroundExtension({
     root: resolve(agentDir, "background-jobs"),
     ownerSignal: options.signal,
-    canDeliver: mayRequest,
     guard: options.shellGuard,
     settings: () => handle!.session.settingsManager,
     isClosing: () =>

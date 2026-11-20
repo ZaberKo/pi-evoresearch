@@ -49,7 +49,6 @@ export function createBackgroundExtension(
     settings?: () => ShellSettings;
     evaluation?: EvaluationExecutor;
     isClosing?: () => boolean;
-    canDeliver?: () => boolean;
     hasQueuedMessages?: () => boolean;
     onError?: (error: unknown) => void;
   } = {},
@@ -102,7 +101,6 @@ export function createBackgroundExtension(
         });
     },
     isClosing: closing,
-    canDeliver: options.canDeliver,
     hasQueuedMessages: () =>
       options.hasQueuedMessages?.() ?? context?.hasPendingMessages() ?? false,
     onError,
@@ -210,7 +208,7 @@ export function createBackgroundExtension(
       executionMode: "sequential",
       label: "Background bash",
       description:
-        "Run a non-interactive shell command in the background; no & or nohup is needed. PTY and interactive stdin are not supported. wait controls how long this call blocks (default 3 seconds; null waits until completion); timeout independently limits execution time. Once a task is allocated, returns its status, job_id and log path, not command output; read or grep the log as needed. If the task is still active when this call returns, it keeps running; do not launch it again. To check progress or wait, call bash_job get with the returned job_id and a wait interval, then inspect the log and decide whether to continue waiting or stop the task. Otherwise do other permitted work or end your reply. Completion notifies this session when model requests are allowed, unless a tool result has already delivered the final status. There are no periodic progress notifications. Closing the session stops its tasks. Note: The pi-subagents wait tool (bg_wait by default) is unrelated to background_bash. Use bash_job for these shell tasks.",
+        "Run a non-interactive shell command in the background; no & or nohup is needed. PTY and interactive stdin are not supported. wait controls how long this call blocks (default 3 seconds; null waits until completion); timeout independently limits execution time. Once a task is allocated, returns its status, job_id and log path, not command output; read or grep the log as needed. If the task is still active when this call returns, it keeps running; do not launch it again. To check progress or wait, call bash_job get with the returned job_id and a wait interval, then inspect the log and decide whether to continue waiting or stop the task. Otherwise do other permitted work or end your reply. This session receives a completion notice unless a tool result has already delivered the final status. There are no periodic progress notifications. Closing the session stops its tasks. Note: The pi-subagents wait tool (bg_wait by default) is unrelated to background_bash. Use bash_job for these shell tasks.",
       parameters: Type.Object(
         {
           command: Type.String({ minLength: 1 }),
@@ -271,7 +269,7 @@ export function createBackgroundExtension(
       name: "bash_job",
       label: "Bash task",
       description:
-        "Manage this session's background_bash tasks. list shows active tasks; include_finished adds the latest 20 finished tasks. get also returns the command, timestamps and outcome details, never log contents; querying a failed task is still a successful call. get wait defaults to 0; a positive interval returns on completion or expiry, and null waits until completion. For progress checks, choose and adjust that interval, then read the log with read (offset/limit), grep or permitted bash commands before deciding to continue or stop. Otherwise do other permitted work or end your reply; completion notifies this session when model requests are allowed, unless a tool result already delivered the final status. Expiry or cancellation of a get wait does not stop the task. stop cancels queued work or stops the process tree; a stopping status means exit is not yet confirmed. Finished logs remain readable.",
+        "Manage this session's background_bash tasks. list shows active tasks; include_finished adds the latest 20 finished tasks. get also returns the command, timestamps and outcome details, never log contents; querying a failed task is still a successful call. get wait defaults to 0; a positive interval returns on completion or expiry, and null waits until completion. For progress checks, choose and adjust that interval, then read the log with read (offset/limit), grep or permitted bash commands before deciding to continue or stop. Otherwise do other permitted work or end your reply. This session receives a completion notice unless a tool result has already delivered the final status. Expiry or cancellation of a get wait does not stop the task. stop cancels queued work or stops the process tree; a stopping status means exit is not yet confirmed. Finished logs remain readable.",
       parameters: Type.Object(
         {
           action: Type.Union([

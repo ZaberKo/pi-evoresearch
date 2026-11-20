@@ -79,7 +79,7 @@ Supervisor 的 `*-service.test.ts` 直接验证 ResearchService：Worker 派发�
 
 [session-publisher](../../tests/runner/session-publisher.test.ts) 验证会话事件的延后捕获、连续变化合并、串行上报和重复位置去重，以及取消普通保存后使用独立信号保存最终对话。真实 Pi 会话测试把工具停在运行中，确认其 Assistant 消息已进入可验证的历史，无需等整轮 Agent 结束。[runner-lifecycle](../../tests/runner/runner-lifecycle.test.ts) 检查停止和模型失败后的最终原生会话。
 
-[notification-inbox](../../tests/runner/notification-inbox.test.ts) 验证 Worker 汇总在前、其他通知逐条在后的完整模型输入批次，独立于 Pi 的 follow-up 模式，并覆盖投递期间的新通知和取消。
+[notification-inbox](../../tests/runner/notification-inbox.test.ts) 验证 Worker 汇总在前、其他通知逐条在后的完整模型输入批次，独立于 Pi 的 follow-up 模式，并覆盖投递期间的新通知和取消。[真实研究流程](../../tests/integration/research.test.ts) 验证异步实验在暂停期间结束后，完成通知可从 Worker 会话读取，后续模型请求等到 resume。
 
 [internal-recovery](../../tests/runner/internal-recovery.test.ts) 验证 Researcher 故障重启沿用原会话，积压通知先写入、唯一恢复输入最后追加，同一次模型请求接收全部内容；输入准备期间新到的 Worker 通知留到后续请求，不重复提醒重启或触发摘要。
 
