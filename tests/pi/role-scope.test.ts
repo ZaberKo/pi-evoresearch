@@ -130,7 +130,6 @@ it.each(["prompt", "continuation"] as const)(
           const bindingName = "scope-test:" + name;
           unbinds.push(
             bindRuntime(bindingName, {
-              providers: [fake.provider],
               queryTools: [
                 {
                   name: "scope_" + name,
@@ -246,7 +245,6 @@ it.each(["prompt", "continuation"] as const)(
 it("an unscoped capture clears an incoming role identity across async work", async () => {
   const outside = captureRuntimeScope();
   const unbind = bindRuntime("incoming-role", {
-    providers: [],
     queryTools: [],
   });
   try {
@@ -285,7 +283,6 @@ it("external model sync and disposal run plugin lifecycle hooks in the owning ro
   runtime.registerNativeProvider(fake.provider);
   const observations: [string, boolean][] = [];
   const unbind = bindRuntime("lifecycle-owner", {
-    providers: [],
     queryTools: [],
   });
   const model = "faux/a";

@@ -1,3 +1,4 @@
+import { installChildModel } from "../support/child-model.js";
 import {
   fauxAssistantMessage,
   fauxToolCall,
@@ -607,9 +608,9 @@ it.each(["foreground", "background", "shutdown"] as const)(
       refreshOnCreate: false,
     });
     runtime.registerNativeProvider(fake.provider);
+    if (background) await installChildModel(agentDir, fake.provider);
     const scope = "native-activity-" + root;
     const unbind = bindRuntime(scope, {
-      providers: [fake.provider],
       queryTools: [],
     });
     let handle: Awaited<ReturnType<typeof createResearchSession>> | undefined;
@@ -751,7 +752,7 @@ it("closing one role does not terminate another role's foreground helper", async
   config.roles.worker = { model: "faux/test", thinkingLevel: "off" };
   const scopes = [root + "-one", root + "-two"];
   const cleanups = scopes.map((scope) =>
-    bindRuntime(scope, { providers: [fake.provider], queryTools: [] }),
+    bindRuntime(scope, { queryTools: [] }),
   );
   const sessions: Awaited<ReturnType<typeof createResearchSession>>[] = [];
   let prompting: Promise<unknown> | undefined;

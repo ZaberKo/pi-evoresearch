@@ -1,3 +1,4 @@
+import { installChildModel } from "../support/child-model.js";
 import { ResearchUsageReader } from "../../src/server/research-usage.js";
 import { sessionUsage } from "../../src/pi/usage.js";
 import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
@@ -16,6 +17,7 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
+import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { createResearchSession } from "../support/research-session.js";
 import {
   bindRuntime,
@@ -34,17 +36,32 @@ import {
 const directory = useContextDirectories();
 
 it.each([false, true])(
-  "the native research-explorer receives queries through the required bridge (async=%s)",
+  "the native research-explorer uses OAuth and receives research queries (async=%s)",
   async (background) => {
     const root = directory(),
       agentDir = join(root, "agent");
     mkdirSync(agentDir);
-    // There is deliberately no project/global extension installation here.
     const fake = fauxProvider({
-      provider: "faux",
+      provider: "fixture-oauth",
       models: [{ id: "test", contextWindow: 200000, maxTokens: 2048 }],
       tokensPerSecond: Infinity,
     });
+    const provider = { ...fake.provider, auth: openaiProvider().auth };
+    const access = "fixture-chatgpt-oauth";
+    writeFileSync(
+      join(agentDir, "auth.json"),
+      JSON.stringify({
+        "fixture-oauth": {
+          type: "oauth",
+          access,
+          refresh: "fixture-refresh-token",
+          expires: Date.now() + 60 * 60 * 1000,
+        },
+      }),
+    );
+    await installChildModel(agentDir, provider, true);
+    let scheduled = 0,
+      authenticatedChildCalls = 0;
     let dispatched = false,
       queryCalls = 0,
       childSawQuery = false,
@@ -52,12 +69,13 @@ it.each([false, true])(
     const childPrompts: string[] = [];
     const childContexts: string[] = [];
     fake.setResponses(
-      Array.from({ length: 20 }, () => (context) => {
+      Array.from({ length: 20 }, () => (context, options) => {
         if (
           (getCurrentSystemPrompt(context.messages) ?? "").includes(
             "You answer one investigation question for the Researcher",
           )
         ) {
+          if (options?.apiKey === access) authenticatedChildCalls++;
           childPrompts.push(getCurrentSystemPrompt(context.messages) ?? "");
           childContexts.push(JSON.stringify(context.messages));
           childSawQuery ||= !!getCurrentTools(context.messages)?.some(
@@ -82,7 +100,7 @@ it.each([false, true])(
             fauxToolCall("subagent", {
               agent: "research-explorer",
               task: "Read earlier experiment evidence with get_worker.",
-              model: "faux/test",
+              model: "fixture-oauth/test",
               async: background,
             }),
             { stopReason: "toolUse" },
@@ -92,7 +110,6 @@ it.each([false, true])(
       }),
     );
     const unbind = bindRuntime("subagent-probe", {
-      providers: [fake.provider],
       queryTools: ["list_workers", "get_worker", "get_result_frontier"].map(
         (name) => ({
           name,
@@ -111,7 +128,7 @@ it.each([false, true])(
         }),
       ),
     });
-    const runtime = await createContextRuntime(agentDir, fake.provider);
+    const runtime = await createContextRuntime(agentDir, provider);
     let manager: SessionManager | undefined;
     const activity = new AssistantActivity(() => manager);
     const handle = await withRuntimeScope("subagent-probe", () =>
@@ -120,7 +137,22 @@ it.each([false, true])(
         cwd: root,
         configRoot: root,
         agentDir,
-        config,
+        config: {
+          ...config,
+          roles: {
+            ...config.roles,
+            researcher: { model: "fixture-oauth/test" },
+          },
+        },
+        wrapModelStream:
+          (native) =>
+          (...args) => {
+            expect(getCurrentSystemPrompt(args[1].messages)).not.toContain(
+              "You answer one investigation question for the Researcher",
+            );
+            scheduled++;
+            return native(...args);
+          },
         initialPrompt: "PRIVATE_OWNER_HISTORY",
         modelRuntime: runtime,
         activity,
@@ -142,6 +174,8 @@ it.each([false, true])(
       const total = await new ResearchUsageReader().read([], [handle.manager]);
       expect(total.incomplete).toBe(false);
       expect(total.total_tokens).toBeGreaterThan(ownUsage.usage.total_tokens);
+      expect(scheduled).toBeGreaterThan(0);
+      expect(authenticatedChildCalls).toBe(2);
       expect(childSawQuery).toBe(true);
       expect(childSawBash).toBe(true);
       expect(
@@ -204,7 +238,6 @@ it("passes a fail-closed role guard to a separately discovered child extension",
   ]);
   let guardCalls = 0;
   const unbind = bindRuntime("guard-probe", {
-    providers: [fake.provider],
     queryTools: [],
     guard: async () => {
       guardCalls++;
@@ -216,6 +249,7 @@ it("passes a fail-closed role guard to a separately discovered child extension",
     authPath: join(agentDir, "auth.json"),
     refreshOnCreate: false,
   });
+  runtime.registerNativeProvider(fake.provider);
   const loader = new DefaultResourceLoader({ cwd: root, agentDir });
   await withRuntimeScope("guard-probe", () => loader.reload());
   const { session } = await createAgentSession({
@@ -291,6 +325,7 @@ it.each(["worker", "reviewer"] as const)(
         return fauxAssistantMessage("Workflow completion acknowledged.");
       }),
     );
+    await installChildModel(agentDir, fake.provider);
     const scope = role + "-workflow-probe";
     let manager: SessionManager | undefined;
     const activity = new AssistantActivity(() => manager);
@@ -299,7 +334,6 @@ it.each(["worker", "reviewer"] as const)(
       waitToolName: () => activity.waitToolName,
     });
     const unbind = bindRuntime(scope, {
-      providers: [fake.provider],
       queryTools: [],
       guard,
     });

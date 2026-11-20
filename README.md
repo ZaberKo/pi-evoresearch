@@ -82,12 +82,12 @@ The Supervisor runs independently in the background. Closing the panel, browser 
 /evoresearch detach                 # Disconnect; background research continues
 /evoresearch view                   # Open the attached research's TUI
 /evoresearch dashboard              # Open the attached research's dashboard
-/evoresearch pause                  # Pause new model requests across all research Agents
+/evoresearch pause                  # Pause new role dialogue and summary requests
 /evoresearch resume                 # Resume and apply task limit changes
 /evoresearch stop                   # Stop roles and managed processes; keep Pi open
 ```
 
-`pause` blocks new model requests; requests already sent, tools and background experiments can finish. `resume` continues the current sessions, including active Agents waiting after an API error, and can apply changed limits in `research.md` without resetting spent budget. Researcher errors pause the research; fix the cause before resuming. Proposal and time budgets only limit new Workers. To continue a stopped research, use `start` and choose it as the source of a fork. The fork has its own budget and event history and can inspect the source's saved Workers and runs. The source stays stopped.
+`pause` blocks new dialogue and summary requests from Researcher, Worker and Reviewer. Requests already sent, tools and background experiments can finish. Plugins handle their own model requests. `resume` continues the current sessions, including active Agents waiting after an API error, and can apply changed limits in `research.md` without resetting spent budget. Researcher errors pause the research; fix the cause before resuming. Proposal and time budgets only limit new Workers. To continue a stopped research, use `start` and choose it as the source of a fork. The fork has its own budget and event history and can inspect the source's saved Workers and runs. The source stays stopped.
 
 When the source has a saved Researcher conversation, choose **Continue from summary** (the default) or **Continue with original conversation**. The latter copies the saved history into the new session and continues at the recorded conversation position without a startup summary.
 
@@ -123,7 +123,7 @@ A minimal configuration with optional role overrides (replace model placeholders
 }
 ```
 
-Each `start` reads the current role and LLM settings, including when starting a fork. Pause and resume use the settings captured at start.
+The LLM concurrency limit covers dialogue and summaries from Researcher, Worker and Reviewer. Each `start` reads the current role and LLM settings, including when starting a fork. Pause and resume use the settings captured at start.
 
 Worker and experiment limits belong in `research.md` YAML, separately from model settings:
 

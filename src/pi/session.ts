@@ -43,8 +43,7 @@ import {
   type ExtensionFactory,
   type AgentSession,
 } from "@earendil-works/pi-coding-agent";
-import type { Provider } from "@earendil-works/pi-ai";
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { AgentMessage, StreamFn } from "@earendil-works/pi-agent-core";
 import type {
   FrameworkConfig,
   Role,
@@ -92,7 +91,8 @@ export interface ResearchSessionOptions {
     error: unknown,
   ) => void | Promise<void>;
   customTools?: ToolDefinition[];
-  providerGate?: (provider: Provider) => Provider;
+  /** Wrap the conversation and summary requests explicitly owned by this role. */
+  wrapModelStream?: (request: StreamFn) => StreamFn;
   /** Framework context for the next input after refresh or ordinary compact. */
   continuationPrompt?: () => string | Promise<string>;
   summarize?: Summarize;
@@ -185,7 +185,6 @@ export async function createResearchSession(
             helperPaths.add(path);
             manager.appendCustomEntry(helperSessionType, { file_path: path });
           },
-          modelRuntime: runtime,
           entryPath: manager.getSessionFile()! + ".evoresearch-bridge.mjs",
         })
       : undefined;
@@ -212,6 +211,7 @@ export async function createResearchSession(
           summarize: options.summarize,
           messages,
           modelControl: options.modelControl,
+          wrapModelStream: options.wrapModelStream,
           signal:
             signal && options.signal
               ? AbortSignal.any([signal, options.signal])
@@ -246,6 +246,7 @@ export async function createResearchSession(
             runtime,
             manager,
             modelControl: options.modelControl,
+            wrapModelStream: options.wrapModelStream,
             signal: options.signal,
             onError: compactionErrors.record,
           }),
@@ -281,12 +282,6 @@ export async function createResearchSession(
         systemInstructions: options.systemInstructions,
       });
       const loader = services.resourceLoader;
-      const gate = () => {
-        if (options.providerGate)
-          for (const provider of runtime.getProviders())
-            runtime.registerNativeProvider(options.providerGate(provider));
-      };
-      gate();
       // Only role/host choices are explicit. Pi resolves saved/default/provider model
       // selection and clamps thinking itself when no choice has been made.
       const explicitModel = modelSpec
@@ -322,6 +317,14 @@ export async function createResearchSession(
         customTools: options.customTools,
       });
       initialized = result;
+      if (options.wrapModelStream) {
+        // Configure this Agent's StreamFn. The runtime and its model registry
+        // remain shared with extensions exactly as Pi constructed them.
+        const agent = result.session.agent;
+        agent.streamFunction = options.wrapModelStream(
+          agent.streamFunction.bind(agent),
+        );
+      }
       unsubscribeCompaction = result.session.subscribe(
         compactionErrors.observe,
       );
@@ -364,7 +367,6 @@ export async function createResearchSession(
       result.session.refreshContext();
       await result.session.bindExtensions({});
       subagentFactory.assertReady();
-      gate();
       if (
         options.role === "reviewer" &&
         !options.sessionRef &&

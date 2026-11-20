@@ -22,7 +22,7 @@
 | `/evoresearch view`                 | 打开已选定研究的 TUI                                                                                                                                                                               |
 | `/evoresearch dashboard`            | 启动或复用 Dashboard 服务，并打印完整访问链接                                                                                                                                                      |
 | `/evoresearch stop`                 | 停止当前研究的角色和托管进程，保存日志、中断状态；Pi 保持运行                                                                                                                                      |
-| `/evoresearch pause`                | 阻止所有研究 Agent 发起新的 LLM 请求；已发出的请求、工具和后台实验可以完成                                                                                                                                                          |
+| `/evoresearch pause`                | 阻止三个正式角色发起新的对话和摘要请求，已发出的请求、工具和后台实验可以完成                                                                                                                                                          |
 | `/evoresearch resume`               | 恢复 paused 研究；继续当前 Agent，必要时恢复故障 Researcher，并读取原路径 `research.md` 的限制变更                                                                                           |
 
 `check` 不调用 LLM、setup 或 evaluator，也不创建研究记录。它验证 baseline 文件、JSON Schema、汇总关系、运行时依赖的 Git/LFS 配置，以及 baseline 提交的 `.gitignore` 忽略 `/.evoresearch/`；任务特有的软件、数据和硬件由准备流程验证。`start` 还会确认检查期间分支、HEAD 和工作区没有改变。
@@ -35,7 +35,7 @@
 
 ## 暂停与恢复的准确含义
 
-`pause` 立即将研究标为 `paused`，统一阻止三类 Agent 的新 LLM 请求，不等待 Worker 全部结束。已发出的请求、当前工具调用和后台实验可以完成，结果与通知照常保存。暂停期间通知不会自动触发新请求；TUI 和 Dashboard 清空并禁用 Researcher 输入，手动 compact 也不可用。需要终止角色和实验时使用 `stop`。
+`pause` 立即将研究标为 `paused`，阻止三个角色的新对话和摘要请求。插件自行发起的请求照常处理。已发出的请求、当前工具调用和后台实验可以完成，结果与通知照常保存。暂停期间通知不会自动触发新请求；TUI 和 Dashboard 清空并禁用 Researcher 输入，手动 compact 也不可用。需要终止角色和实验时使用 `stop`。
 
 研究已暂停时，重复 `pause` 直接跳过，不重复通知、记录事件或覆盖原因。`resume` 在一次事务中恢复当前 API 等待角色并将研究设为 `running`；再次执行会因已经运行而拒绝。恢复后可重新 pause，继续阻止后续模型请求。正常 `resume` 不追加通用的 Continue 消息，原本空闲的 Agent 不会被强行唤醒。
 

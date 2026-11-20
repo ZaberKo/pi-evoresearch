@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
   contentText,
+  createAssistantMessageEventStream,
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
@@ -34,7 +35,7 @@ async function fixture() {
     timestamp: 0,
   });
   const before = structuredClone(manager.buildSessionContext().messages);
-  const request = vi.spyOn(runtime, "completeSimple");
+  const request = vi.spyOn(runtime, "streamSimple");
   const context = normalizeContext({
     systemPrompt: "Summary-only system",
     messages: [
@@ -75,7 +76,7 @@ it.each(["truncated", "empty", "thinking"] as const)(
       "user",
     ]);
     expect(corrected.messages[2]).toEqual(
-      await f.request.mock.results[0]!.value,
+      await f.request.mock.results[0]!.value.result(),
     );
     const feedback = contentText(corrected.messages[3]!.content);
     expect(feedback).toContain("Return only a complete summary");
@@ -196,7 +197,9 @@ it.each([false, true])(
       overflow.usage = { ...overflow.usage, input: 32768, output: 0 };
       // Faux computes its own usage; supply this provider-specific response
       // at the runtime boundary to preserve its reported token counts.
-      f.request.mockResolvedValueOnce(overflow);
+      const output = createAssistantMessageEventStream();
+      output.end(overflow);
+      f.request.mockReturnValueOnce(output);
     } else f.fake.setResponses([overflow]);
     const stream = createSummaryStream({
       ...f,
@@ -312,7 +315,9 @@ it("accepts a complete summary even when reported input exceeds the configured m
   const f = await fixture();
   const response = fauxAssistantMessage("Complete summary from the provider");
   response.usage = { ...response.usage, input: 64000 };
-  f.request.mockResolvedValueOnce(response);
+  const output = createAssistantMessageEventStream();
+  output.end(response);
+  f.request.mockReturnValueOnce(output);
   const stream = createSummaryStream({
     ...f,
     retry: { enabled: false, maxRetries: 0, baseDelayMs: 1 },

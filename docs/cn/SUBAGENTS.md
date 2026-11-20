@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | 插件入口与发现 | Pi 包资源发现、pi-subagents 公开扩展入口 | 加载用户实际启用的安装，提供 `subagent` 等工具 |
 | `research-explorer` | `pi-subagents/agents` 的 `registerAgentViaEvents` | 仅向 Researcher 的插件实例注册调查助手；注册协议由上游公开 helper 处理 |
-| 子会话约束 | `required-child-extensions`、`capability-ceiling` | 传递请求调度、查询工具和角色权限；Reviewer 助手不能扩权 |
+| 子会话约束 | `required-child-extensions`、`capability-ceiling` | 提供研究查询并执行角色工具权限检查；Reviewer 助手不能扩权 |
 | 活动与关闭 | 生命周期事件、版本化 RPC、`subagent` 和等待工具的结构化结果 | 等待助手结果进入上下文，关闭时请求停止并等待退出证明 |
 | 用量 | 原生会话引用、Pi 工具执行事件中的 usage | 汇总助手实际用量，扣除父工具结果中的重复统计 |
 
@@ -83,9 +83,9 @@ Pi 加载已安装插件的公开扩展入口后，上游注册 `subagent` 工�
 
 Researcher、Reviewer 的助手桥接可注册 `list_workers`、`get_worker`、`get_result_frontier`；助手定义还需要允许相应工具才能调用。`research-explorer` 显式列出三者。Worker 及其助手没有这三个查询，只处理自身任务和允许的本地材料。查询工具已有说明与 Schema，不再额外把它们的说明注入通用助手提示词。
 
-前台助手是所属角色进程内的新 Pi 会话；后台助手由上游独立 runner 进程运行。这是 pi-subagents 自己的设计，本框架只把 Researcher、Worker、Reviewer 三类正式角色分到不同进程，不强制把角色内部每个助手再拆进程。前台不会自动加载父会话的全部扩展，后台默认按上游发现规则加载，Agent 也可以明确指定扩展列表。本框架通过公开 `required-child-extensions` 接口传递必需的研究桥接，所以 `extensions: []` 不能跳过所属角色的权限和请求调度。无需通过修改全局 cwd 或进程环境变量来临时选择角色。必需扩展的 `session_start` 初始化失败会阻止助手启动，避免模型在研究桥接未就绪时继续执行。
+前台助手是所属角色进程内的新 Pi 会话；后台助手由上游独立 runner 进程运行。这是 pi-subagents 自己的设计，本框架只把 Researcher、Worker、Reviewer 三类正式角色分到不同进程，不强制把角色内部每个助手再拆进程。前台不会自动加载父会话的全部扩展，后台默认按上游发现规则加载，Agent 也可以明确指定扩展列表。本框架通过公开 `required-child-extensions` 接口传递必需的研究桥接，即使配置了 `extensions: []`，也会执行所属角色的工具权限检查。必需扩展的 `session_start` 初始化失败会阻止助手启动，避免模型在研究桥接未就绪时继续执行。
 
-每个所属角色提供自己的经认证本机回环桥接；子会话的研究查询、权限检查和模型请求回到该角色处理，不另开一套可写研究数据库，也不把凭据或 provider 闭包复制进后台进程。虚拟模型通过公开 `registerVirtualModel` 注册子侧代理，每次路由回到所属角色解析，子会话由 Pi 保存自己的路由状态；实际请求继续经过所属角色的凭据与并发调度。一个角色关闭时，只清理自己进程内注册的助手。
+每个正式角色通过本机回环桥接为自己的助手提供研究查询、托管 Bash 和工具权限检查。助手按 pi-subagents 的原生规则选择模型和读取 Pi 凭据，包括 OAuth。后台助手使用其自身可发现的 Pi 配置和扩展。一个角色关闭时，只清理自己负责的助手。
 
 持久会话旁保留固定的 `.evoresearch-bridge.mjs` 入口，使同一会话恢复后，上游保存的助手 resume 仍能找到原来的扩展路径。入口本身不含令牌；实际连接地址和令牌在旁边以 `0600` 权限保存为 `.connection.json`，角色结束时删除连接文件、关闭服务。重新打开同一会话会原子更新连接文件，旧入口无需改变。仅用于临时非持久运行的桥接目录则整体删除。这些文件不是安装到用户 Agent 目录的永久助手定义。
 
@@ -144,9 +144,9 @@ Researcher 不修改候选代码；Worker 与助手在自己的 worktree 和任�
 
 Reviewer 可以通过 workflow 派发只读助手。pi-subagents 在启动子任务前用内部工具 `subagent_launch` 检查派发参数。Reviewer 的 workflow 只允许派发不带验证命令和输出文件的子任务，子任务的工具权限由同一套只读规则约束。
 
-外部 CLI/job runner 不运行 Pi 子会话，上游明确不向它们注入 required child extensions；因此研究查询、Pi provider 调度和角色工具检查不自动适用于这些外部程序。正式 Worker worktree 仍由 `launch_worker` 创建，外部程序或普通助手不会成为种群 Worker。提示词要求助手遵循分配的任务范围。
+外部 CLI/job runner 不运行 Pi 子会话，上游明确不向它们注入 required child extensions；因此研究查询和角色工具检查不自动适用于这些外部程序。正式 Worker worktree 仍由 `launch_worker` 创建，外部程序或普通助手不会成为种群 Worker。提示词要求助手遵循分配的任务范围。
 
-角色和助手经受管理 Pi provider 发出的模型请求，共享所属 Research 的 LLM 限额，不额外占正式 Worker 名额。插件直接使用其他 SDK/HTTP 调模型，以及自行启动的外部程序，不会自动进入这一管理范围。
+LLM 限额适用于正式角色自己的对话和摘要。助手的请求由插件管理，助手也不占正式 Worker 名额。
 
 这些是工具和运行时边界，不是操作系统沙箱。Bash、第三方扩展或项目脚本是否遵循任务约束仍需要 Agent 和审查承担；不能据此承诺任意代码的文件或进程隔离。Windows 保持 best-effort 运行，进程强制清理边界见[存储与恢复](STORAGE.md)。
 

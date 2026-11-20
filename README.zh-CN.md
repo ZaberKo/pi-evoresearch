@@ -82,12 +82,12 @@ Supervisor 在后台独立运行。关闭面板、浏览器或前台 Pi 不会�
 /evoresearch detach                 # 断开连接，后台研究继续运行
 /evoresearch view                   # 打开已连接研究的 TUI
 /evoresearch dashboard              # 打开已连接研究的 Dashboard
-/evoresearch pause                  # 暂停所有研究 Agent 的新模型请求
+/evoresearch pause                  # 暂停三个角色的新对话和摘要请求
 /evoresearch resume                 # 恢复研究并应用任务限制变更
 /evoresearch stop                   # 停止角色与托管进程，保留 Pi
 ```
 
-`pause` 阻止新的模型请求；已发出的请求、工具和后台实验可以完成。`resume` 继续原会话，包括因 API 错误等待恢复的当前 Agent，并可应用 `research.md` 的限制变更，不重置已用预算。Researcher 出错会暂停研究，排除原因后再恢复。proposal 和时间预算只限制新 Worker。继续已停止的研究时，用 `start` 并选择它作为派生来源。派生研究有独立的预算和事件历史，仍可查看来源研究的 Worker 与实验记录。
+`pause` 阻止 Researcher、Worker 和 Reviewer 发起新的对话和摘要请求。已发出的请求、工具和后台实验可以完成。插件自行发起的请求由插件管理。`resume` 继续原会话，包括因 API 错误等待恢复的当前 Agent，并可应用 `research.md` 的限制变更，不重置已用预算。Researcher 出错会暂停研究，排除原因后再恢复。proposal 和时间预算只限制新 Worker。继续已停止的研究时，用 `start` 并选择它作为派生来源。派生研究有独立的预算和事件历史，仍可查看来源研究的 Worker 与实验记录。
 
 可在 `start` 后附一段用户输入，作为新建或派生研究中 Researcher 的首条消息的一部分。
 
@@ -110,7 +110,7 @@ Supervisor 在后台独立运行。关闭面板、浏览器或前台 Pi 不会�
 ```jsonc
 {
   "llm": {
-    "max_concurrent_requests": 4, // 每项研究独立计数；null 表示不限并发
+    "max_concurrent_requests": 4, // 三个正式角色的对话和摘要共享此限额，null 表示不限
     "request_timeout_seconds": 600, // 不含排队时间
   },
   "roles": {

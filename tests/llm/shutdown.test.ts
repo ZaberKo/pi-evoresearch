@@ -110,11 +110,13 @@ it.each(["owner", "caller"] as const)(
       stop.signal,
       { onInfrastructureFailure },
     );
-    const stream = scheduler
-      .providerGate(f.backend)
-      .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }), {
+    const stream = scheduler.wrapStream(f.backend.streamSimple.bind(f.backend))(
+      f.fake.getModel(),
+      normalizeContext({ messages: [] }),
+      {
         signal: caller.signal,
-      });
+      },
+    );
     await until(() => !!f.finish);
     const reason = kind === "owner" ? "Owner closed" : "Caller cancelled";
     (kind === "owner" ? stop : caller).abort(new Error(reason));
@@ -143,11 +145,8 @@ it("an unexpected store close while a provider is active reports infrastructure 
     undefined,
     { onInfrastructureFailure },
   );
-  const gate = scheduler.providerGate(f.backend);
-  const stream = gate.streamSimple(
-    f.fake.getModel(),
-    normalizeContext({ messages: [] }),
-  );
+  const gate = scheduler.wrapStream(f.backend.streamSimple.bind(f.backend));
+  const stream = gate(f.fake.getModel(), normalizeContext({ messages: [] }));
   const events: string[] = [];
   const collecting = (async () => {
     for await (const event of stream) events.push(event.type);
@@ -174,11 +173,8 @@ it("an unexpected store close while a provider is active reports infrastructure 
     "store closed before slot release",
   );
   expect(
-    (
-      await gate
-        .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }))
-        .result()
-    ).stopReason,
+    (await gate(f.fake.getModel(), normalizeContext({ messages: [] })).result())
+      .stopReason,
   ).toBe("aborted");
   expect(onInfrastructureFailure).toHaveBeenCalledOnce();
   expect(f.calls).toHaveLength(1);
@@ -203,9 +199,10 @@ it("queued requests cancelled after database closure settle without writing thro
     stop.signal,
   );
   const release = await scheduler.acquire();
-  const waiting = scheduler
-    .providerGate(f.backend)
-    .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }));
+  const waiting = scheduler.wrapStream(f.backend.streamSimple.bind(f.backend))(
+    f.fake.getModel(),
+    normalizeContext({ messages: [] }),
+  );
   await until(
     () =>
       Number(
@@ -227,9 +224,9 @@ it("queued requests cancelled after database closure settle without writing thro
 
 it("a live SQLite slot-release failure aborts before any success event", async () => {
   const f = fixture();
-  const stream = new LLMScheduler(f.store, f.researchId, "worker")
-    .providerGate(f.backend)
-    .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }));
+  const stream = new LLMScheduler(f.store, f.researchId, "worker").wrapStream(
+    f.backend.streamSimple.bind(f.backend),
+  )(f.fake.getModel(), normalizeContext({ messages: [] }));
   await until(() => !!f.finish);
   f.store.db.exec(
     "CREATE TRIGGER reject_release BEFORE DELETE ON llm_requests BEGIN SELECT RAISE(ABORT, 'release write refused'); END",
@@ -270,13 +267,14 @@ it("a request-registration SQL failure notifies once and refuses later work afte
     undefined,
     { onInfrastructureFailure },
   );
-  const gate = scheduler.providerGate(f.backend);
+  const gate = scheduler.wrapStream(f.backend.streamSimple.bind(f.backend));
   f.store.db.exec(
     "CREATE TRIGGER reject_request BEFORE INSERT ON llm_requests BEGIN SELECT RAISE(ABORT, 'request write refused'); END",
   );
-  const response = await gate
-    .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }))
-    .result();
+  const response = await gate(
+    f.fake.getModel(),
+    normalizeContext({ messages: [] }),
+  ).result();
   expect(response.stopReason).toBe("aborted");
   expect(response.errorMessage).toContain("request write refused");
   expect(onInfrastructureFailure).toHaveBeenCalledOnce();
@@ -286,9 +284,10 @@ it("a request-registration SQL failure notifies once and refuses later work afte
   );
   f.store.db.exec("DROP TRIGGER reject_request");
   await expect(scheduler.acquire()).rejects.toThrow("request write refused");
-  const refused = await gate
-    .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }))
-    .result();
+  const refused = await gate(
+    f.fake.getModel(),
+    normalizeContext({ messages: [] }),
+  ).result();
   expect(refused.stopReason).toBe("aborted");
   expect(refused.errorMessage).toContain("request write refused");
   expect(onInfrastructureFailure).toHaveBeenCalledOnce();
@@ -306,11 +305,9 @@ it("stops Pi retries and queued work on release failure while preserving the pro
     undefined,
     { onInfrastructureFailure },
   );
-  const gate = scheduler.providerGate(f.backend);
+  const gate = scheduler.wrapStream(f.backend.streamSimple.bind(f.backend));
   const produce = vi.fn(() =>
-    gate
-      .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }))
-      .result(),
+    gate(f.fake.getModel(), normalizeContext({ messages: [] })).result(),
   );
   let settled = false;
   const retrying = retryAssistantCall(
@@ -322,10 +319,7 @@ it("stops Pi retries and queued work on release failure while preserving the pro
     return response;
   });
   await until(() => !!f.finish);
-  const waiting = gate.streamSimple(
-    f.fake.getModel(),
-    normalizeContext({ messages: [] }),
-  );
+  const waiting = gate(f.fake.getModel(), normalizeContext({ messages: [] }));
   await until(
     () =>
       (
@@ -365,9 +359,10 @@ it("stops Pi retries and queued work on release failure while preserving the pro
   // A recovered database cannot admit new work for this unhealthy scheduler.
   f.store.db.exec("DROP TRIGGER reject_release");
   await expect(scheduler.acquire()).rejects.toThrow("release write refused");
-  const refused = await gate
-    .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }))
-    .result();
+  const refused = await gate(
+    f.fake.getModel(),
+    normalizeContext({ messages: [] }),
+  ).result();
   expect(refused.stopReason).toBe("aborted");
   expect(refused.errorMessage).toContain("release write refused");
   expect(onInfrastructureFailure).toHaveBeenCalledOnce();
@@ -385,16 +380,10 @@ it("a release failure cancels parallel transports without releasing their leases
   const onInfrastructureFailure = vi.fn();
   const gate = new LLMScheduler(f.store, f.researchId, "worker", undefined, {
     onInfrastructureFailure,
-  }).providerGate(f.backend);
-  const first = gate.streamSimple(
-    f.fake.getModel(),
-    normalizeContext({ messages: [] }),
-  );
+  }).wrapStream(f.backend.streamSimple.bind(f.backend));
+  const first = gate(f.fake.getModel(), normalizeContext({ messages: [] }));
   await until(() => f.calls.length === 1);
-  const second = gate.streamSimple(
-    f.fake.getModel(),
-    normalizeContext({ messages: [] }),
-  );
+  const second = gate(f.fake.getModel(), normalizeContext({ messages: [] }));
   let secondSettled = false;
   const pending = second.result().then((response) => {
     secondSettled = true;
@@ -453,11 +442,13 @@ it.each(["provider", "transport", "owner", "caller"] as const)(
             },
           }
         : f.backend;
-    const stream = scheduler
-      .providerGate(backend)
-      .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }), {
+    const stream = scheduler.wrapStream(backend.streamSimple.bind(backend))(
+      f.fake.getModel(),
+      normalizeContext({ messages: [] }),
+      {
         signal: caller.signal,
-      });
+      },
+    );
     if (kind !== "transport") {
       await until(() => !!f.finish);
       if (kind === "owner") owner.abort(new Error("Owner closed"));
@@ -485,9 +476,9 @@ it("preserves provider usage when a timeout settles with a billed response", asy
   f.store.mutate(f.researchId, "timeout", (m) => {
     m.research.config.effective.llm.request_timeout_seconds = 0.01;
   });
-  const stream = new LLMScheduler(f.store, f.researchId, "worker")
-    .providerGate(f.backend)
-    .streamSimple(f.fake.getModel(), normalizeContext({ messages: [] }));
+  const stream = new LLMScheduler(f.store, f.researchId, "worker").wrapStream(
+    f.backend.streamSimple.bind(f.backend),
+  )(f.fake.getModel(), normalizeContext({ messages: [] }));
   await until(() => !!f.finish);
   await delay(30);
   f.finish!();

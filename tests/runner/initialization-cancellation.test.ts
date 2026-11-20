@@ -48,10 +48,10 @@ it("publishes initialization diagnostics after the owning role was cancelled", a
   ]);
   const runtime = await createContextRuntime(agentDir, fake.provider);
   const controller = new AbortController();
-  const complete = runtime.completeSimple.bind(runtime);
-  vi.spyOn(runtime, "completeSimple").mockImplementation(async (...args) => {
-    const response = await complete(...args);
-    controller.abort();
+  const stream = runtime.streamSimple.bind(runtime);
+  vi.spyOn(runtime, "streamSimple").mockImplementation((...args) => {
+    const response = stream(...args);
+    void response.result().then(() => controller.abort());
     return response;
   });
   const create = sessions.createResearchSession;
@@ -83,7 +83,10 @@ it("publishes initialization diagnostics after the owning role was cancelled", a
         agentDir,
         signal: controller.signal,
       }),
-    ).rejects.toMatchObject({ name: "AbortError" });
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Billed initialization failure"),
+      cause: { name: "AbortError" },
+    });
     expect(methods).not.toContain("api_error");
     expect(recorded).toHaveLength(1);
     const { manager } = readRecordedSession(recorded[0]!, f.s.directory);

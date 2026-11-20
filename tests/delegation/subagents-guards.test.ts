@@ -1,3 +1,4 @@
+import { installChildModel } from "../support/child-model.js";
 import { expect, it, vi } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -232,7 +233,6 @@ it.each([
     ]);
     let owner: string | null = null;
     const unbind = bindRuntime("audit-review-helper", {
-      providers: [fake.provider],
       queryTools: [],
       guard: roleGuard("reviewer", {} as Research, undefined, {
         ownerSessionId: () => owner,
@@ -409,9 +409,9 @@ it.each([false, true])(
     const guard = roleGuard("reviewer", {} as Research, undefined, {
       ownerSessionId: () => owner,
     });
+    if (background) await installChildModel(agentDir, fake.provider);
     const scope = "reviewer-question-" + background;
     const unbind = bindRuntime(scope, {
-      providers: [fake.provider],
       queryTools: [],
       guard,
     });

@@ -269,6 +269,7 @@ const { discoverResearchResources } = await load.import(new URL("./pi/resources.
 const { createResearchSession } = await load.import(new URL("./pi/session.js", entry).href);
 const { mergeConfig } = await load.import(new URL("./config/index.js", entry).href);
 const agentDir = join(process.cwd(), "isolated-pi-agent");
+process.env.PI_CODING_AGENT_DIR = agentDir;
 await mkdir(agentDir, {recursive: true});
 await assert.rejects(discoverResearchResources({configRoot: process.cwd(), agentDir, persistedSettings: SettingsManager.inMemory({})}), /pi install npm:pi-subagents/);
 await writeFile(join(agentDir, "settings.json"), JSON.stringify({packages: [subagentsRoot]}));
@@ -285,19 +286,29 @@ await writeFile(join(agentDir, "extensions", "model-alias-probe.js"), [
   '    throw new Error("Pi extension schema and public subpath imports must work");',
   '}',
 ].join("\\n"));
+await writeFile(join(agentDir, "extensions", "child-probe.js"), [
+  'import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";',
+  'export default function(pi) {',
+  '  const fake = fauxProvider({provider: "pack-child", models: [{id: "test"}], tokensPerSecond: Infinity});',
+  '  fake.setResponses([',
+  '    fauxAssistantMessage([fauxToolCall("get_worker", {})]),',
+  '    fauxAssistantMessage("independently installed child completed"),',
+  '  ]);',
+  '  pi.registerProvider(fake.provider);',
+  '}',
+].join("\\n"));
 const { bindRuntime, withRuntimeScope } = await load.import(new URL("./delegation/runtime-bridge.js", entry).href);
 const { AssistantActivity } = await load.import(new URL("./delegation/activity.js", entry).href);
 for (const background of [false, true]) {
-  let childCalled = false, queryCalls = 0, launched = false;
+  let queryCalls = 0, launched = false;
   const fake = fauxProvider({provider: "pack-probe", models: [{id: "test"}], tokensPerSecond: Infinity});
   fake.setResponses(Array.from({length: 12}, () => context => {
     if (getCurrentSystemPrompt(context.messages).includes("You answer one investigation question for the Researcher")) {
-      childCalled = true;
       return fauxAssistantMessage(queryCalls ? "independently installed child completed" : [fauxToolCall("get_worker", {})]);
     }
     if (!launched) {
       launched = true;
-      return fauxAssistantMessage([fauxToolCall("subagent", {agent: "research-explorer", task: "Inspect the assigned files.", async: background, mission: false})]);
+      return fauxAssistantMessage([fauxToolCall("subagent", {agent: "research-explorer", task: "Inspect the assigned files.", model: background ? "pack-child/test" : "pack-probe/test", async: background, mission: false})]);
     }
     return fauxAssistantMessage("parent completed");
   }));
@@ -306,7 +317,7 @@ for (const background of [false, true]) {
   const config = mergeConfig().effective;
   config.roles.researcher = {model: "pack-probe/test", thinkingLevel: "off"};
   const scope = "pack-probe-" + background;
-  const unbind = bindRuntime(scope, {providers: [fake.provider], queryTools: ["get_worker", "list_workers", "get_result_frontier"].map(name => ({
+  const unbind = bindRuntime(scope, {queryTools: ["get_worker", "list_workers", "get_result_frontier"].map(name => ({
     name, label: name, description: "Package probe query", parameters: {type: "object", properties: {}},
     async execute() {queryCalls++; return {content: [{type: "text", text: "package evidence"}], details: {}};}
   }))});
@@ -321,7 +332,7 @@ for (const background of [false, true]) {
     await handle.session.prompt("Delegate an inspection.");
     const deadline = performance.now() + 20000;
     while ((!queryCalls || !activity.ready(handle.session.isIdle)) && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
-    assert.ok(childCalled && queryCalls > 0, "Installed child must use the owner bridge (background=" + background + "): " + output);
+    assert.ok(queryCalls > 0, "Installed child must use the owner bridge (background=" + background + "): " + output);
     assert.ok(activity.ready(handle.session.isIdle), "Child completion must reach the owner");
     if (background) assert.ok(manager.getBranch().some(e => e.type === "custom_message" && e.customType === "subagent-notify"));
   } finally {await handle.dispose(); unbind();}

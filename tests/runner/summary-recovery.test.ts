@@ -97,7 +97,7 @@ it.each(
       }),
     );
     runtime.registerNativeProvider(fake.provider);
-    const request = vi.spyOn(runtime, "completeSimple");
+    const request = vi.spyOn(runtime, "streamSimple");
     const create = sessions.createResearchSession;
     vi.spyOn(sessions, "createResearchSession").mockImplementation((options) =>
       create({
@@ -183,8 +183,13 @@ it.each(
       ).toHaveLength(6 + correctionOffset);
       // Native retries and user-authorized recovery resend the same summary,
       // rather than adding Continue or replaying the refresh tool.
-      expect(request.mock.calls).toHaveLength(6 + correctionOffset);
-      const payloads = request.mock.calls.map(([, context]) =>
+      const summaryCalls = request.mock.calls.filter(([, context]) =>
+        getCurrentSystemPrompt(context.messages)?.startsWith(
+          "You are a context summarization assistant.",
+        ),
+      );
+      expect(summaryCalls).toHaveLength(6 + correctionOffset);
+      const payloads = summaryCalls.map(([, context]) =>
         context.messages.map(
           ({ timestamp: _timestamp, ...message }) => message,
         ),

@@ -1,27 +1,15 @@
 import { and, count, eq, inArray } from "drizzle-orm";
 import { llmRequests } from "../store/schema.js";
-import { AsyncLocalStorage } from "node:async_hooks";
+import type { StreamFn } from "@earendil-works/pi-agent-core";
 import {
   createAssistantMessageEventStream,
-  type Provider,
   type AssistantMessage,
   type AssistantMessageEvent,
-  type Model,
-  type Api,
-  type DeferredHandle,
-  type DeferredFetchOptions,
 } from "@earendil-works/pi-ai";
 import { Store } from "../store/index.js";
 import { id, sleep, errorMessage, scheduleTimeout } from "../util.js";
 import { processIdentity } from "../process/identity.js";
 import { inspectProcess } from "../process/state.js";
-type StreamMethod = "stream" | "streamSimple" | "fetchDeferred";
-const nested = new AsyncLocalStorage<{
-  provider: Provider;
-  method: StreamMethod;
-}>();
-const MARK = Symbol.for("evoresearch.gated-provider");
-
 export const LLM_CANCELLATION_GRACE_MS = 5_000;
 export interface LLMSchedulerOptions {
   cancellationGraceMs?: number;
@@ -311,41 +299,10 @@ export class LLMScheduler {
       );
     };
   }
-  providerGate = (provider: Provider): Provider => {
-    const existing = (provider as unknown as Record<symbol, unknown>)[MARK] as
-      { scheduler: LLMScheduler; provider: Provider } | undefined;
-    if (existing?.scheduler === this) return provider;
-    if (existing) provider = existing.provider;
+  /** Apply research admission only to an explicitly owned model stream. */
+  wrapStream = (request: StreamFn) => {
     const scheduler = this;
-    const overrides = {
-      stream: (
-        model: Model<Api>,
-        context: Parameters<Provider["streamSimple"]>[1],
-        options?: Parameters<Provider["streamSimple"]>[2],
-      ) => wrap("stream", model, context, options),
-      streamSimple: (
-        model: Model<Api>,
-        context: Parameters<Provider["streamSimple"]>[1],
-        options?: Parameters<Provider["streamSimple"]>[2],
-      ) => wrap("streamSimple", model, context, options),
-    };
-    function wrap(
-      method: StreamMethod,
-      model: Model<Api>,
-      context: Parameters<Provider["streamSimple"]>[1] | DeferredHandle,
-      options?: Parameters<Provider["streamSimple"]>[2] | DeferredFetchOptions,
-    ) {
-      const outer = nested.getStore();
-      if (
-        outer?.provider === provider &&
-        outer.method === "streamSimple" &&
-        method === "stream"
-      )
-        return provider.stream(
-          model,
-          context as Parameters<Provider["streamSimple"]>[1],
-          options,
-        );
+    return (...[model, context, options]: Parameters<StreamFn>) => {
       const stream = createAssistantMessageEventStream();
       let releaseStarted = false;
       const emitFailure = (
@@ -428,39 +385,18 @@ export class LLMScheduler {
             () => controller.abort(new Error("LLM request timeout")),
           );
           signal.throwIfAborted();
-          await nested.run({ provider, method }, async () => {
-            const source =
-              method === "fetchDeferred"
-                ? provider.fetchDeferred!(model, context as DeferredHandle, {
-                    ...options,
-                    signal,
-                  })
-                : provider[method](
-                    model,
-                    context as Parameters<Provider["streamSimple"]>[1],
-                    { ...options, signal },
-                  );
-            // Notify the role independently of agent settlement: initialization
-            // summaries use this same gate and may not yet have an agent loop.
-            // This watcher never completes the stream or releases its lease.
-            stopWatching = scheduler.watchCancellation(signal);
-            for await (const event of source) {
-              // A terminal event also resolves AssistantMessageEventStream.result().
-              // Keep it until the slot release succeeds so database failures reach
-              // this role as errors instead of unhandled rejections after success.
-              if (event.type === "done" || event.type === "error") {
-                terminal = event;
-                // Preserve an observed response even if a provider wrapper's
-                // iterator/result subsequently throws during transport teardown.
-                outcome = event.type === "done" ? event.message : event.error;
-              } else if (!signal.aborted) stream.push(event);
-            }
-            outcome = await source.result();
-            stopWatching();
-            stopWatching = undefined;
-            if (signal.aborted)
-              throw signal.reason ?? new Error("LLM request cancelled");
-          });
+          stopWatching = scheduler.watchCancellation(signal);
+          const source = await request(model, context, { ...options, signal });
+          for await (const event of source) {
+            // Keep the final result until the lease has been released.
+            if (event.type === "done" || event.type === "error") {
+              terminal = event;
+              outcome = event.type === "done" ? event.message : event.error;
+            } else if (!signal.aborted) stream.push(event);
+          }
+          outcome = await source.result();
+          if (signal.aborted)
+            throw signal.reason ?? new Error("LLM request cancelled");
         } catch (error) {
           failures.push(error);
         } finally {
@@ -493,21 +429,7 @@ export class LLMScheduler {
         }
       })().catch((error) => emitFailure([error]));
       return stream;
-    }
-    return new Proxy(provider, {
-      get(target, key) {
-        if (key === MARK) return { scheduler, provider };
-        if (key === "stream" || key === "streamSimple") return overrides[key];
-        if (key === "fetchDeferred" && target.fetchDeferred)
-          return (
-            model: Model<Api>,
-            handle: DeferredHandle,
-            options?: DeferredFetchOptions,
-          ) => wrap("fetchDeferred", model, handle, options);
-        const value = Reflect.get(target, key, target);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    });
+    };
   };
   async reconcile(signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();

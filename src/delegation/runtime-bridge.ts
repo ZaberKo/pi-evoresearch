@@ -5,9 +5,7 @@ import type {
   ToolCallEvent,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import type { Provider } from "@earendil-works/pi-ai";
 export interface RuntimeBinding {
-  providers: Provider[];
   queryTools: ToolDefinition[];
   guard?: (
     event: ToolCallEvent,
@@ -58,7 +56,6 @@ export default function runtimeBridge(pi: ExtensionAPI): void {
   const key = scope().getStore();
   const binding = key === undefined ? undefined : registry().get(key);
   if (!binding) return;
-  for (const provider of binding.providers) pi.registerProvider(provider);
   for (const tool of binding.queryTools) pi.registerTool(tool);
   const guard = binding.guard;
   if (guard)

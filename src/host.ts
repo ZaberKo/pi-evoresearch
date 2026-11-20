@@ -84,7 +84,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   "migrate-db": "Back up and upgrade the saved research database",
   attach: "Connect to an existing research; choose one or provide its ID",
   detach: "Disconnect this Pi from the selected research; leave it running",
-  pause: "Pause new model requests for all Agents; current work can finish",
+  pause: "Pause new role dialogue and summary requests",
   resume: "Resume current Agents and retry API errors; read research.md limits",
   stop: "Cancel roles and managed processes; keep records and Pi open",
 };
@@ -96,7 +96,7 @@ const HELP = [
   "/evoresearch detach · disconnect this Pi; leave background research running",
   "/evoresearch view · agent tree, population and settings",
   "/evoresearch dashboard · start or reuse the dashboard and print its URL",
-  "/evoresearch pause · pause new model requests for all Agents",
+  "/evoresearch pause · pause new role dialogue and summary requests",
   "/evoresearch resume · continue current Agents; read attached research.md for limit changes",
   "/evoresearch stop · cancel roles and managed processes; save records, keep Pi open",
   "API recovery retains the original conversations and completed experiments.",

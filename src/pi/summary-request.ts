@@ -27,7 +27,10 @@ export function createSummaryStream(options: {
   retry: RetryPolicy;
   signal?: AbortSignal;
   modelControl?: ModelControl;
+  wrapModelStream?: (request: StreamFn) => StreamFn;
 }): StreamFn {
+  const nativeStream = options.runtime.streamSimple.bind(options.runtime);
+  const stream = options.wrapModelStream?.(nativeStream) ?? nativeStream;
   return async (model, context, requestOptions) => {
     const signal =
       options.signal && requestOptions?.signal
@@ -41,12 +44,10 @@ export function createSummaryStream(options: {
       const result = await retryAssistantCall(
         async () => {
           signal?.throwIfAborted();
-          // ModelRuntime owns credentials, routing and request admission.
-          const attempt = await options.runtime.completeSimple(
-            model,
-            conversation,
-            { ...requestOptions, signal },
-          );
+          // Each attempt uses the native Pi runtime and its configured auth.
+          const attempt = await (
+            await stream(model, conversation, { ...requestOptions, signal })
+          ).result();
           // Failed attempts can be billed too. The compaction itself must not
           // count this usage a second time.
           options.manager.appendUsage(

@@ -110,7 +110,7 @@ Agent 查询工具另有目的：列表只返回 ID、description 和 result；�
 
 Researcher 会话默认浏览，输入框置灰；按 Enter、Ctrl+N（fullscreen 下也可点击输入框）启用编辑。输入统一经 Supervisor 投递到 Researcher 进程，由原生 `AgentSession.prompt()` 处理，保留 input hook、skill/模板展开、无需交互 UI 的已加载插件命令及 queue/steer；命令补全信息从角色进程读取。编辑状态下 Enter 在忙时使用 steer，空闲时正常开始对话；follow-up 快捷键在忙时排队。面板实现多角色页面、Population 列表和导航；`/evoresearch pause`、`resume`、`stop` 等管理命令在宿主 Pi 输入框执行，未适配的 Pi 内置命令同样回宿主执行。
 
-宿主 Pi 的 `/evoresearch` 命令补全与 help 分别说明 pause、resume、stop。pause 立即阻止所有新模型请求，已发出的请求、工具和后台实验可以完成；消息输入禁用并清空草稿，不另外保留未发送文本。Researcher 的 API 错误和内部故障都暂停研究，保留错误原因。resume 恢复当前 API 等待角色并将研究设为 running；内部故障 Researcher 确认收尾后重新打开原会话，暂停中的初始化则继续。预算和 Worker 并发只限制新 Worker，不阻止已有角色恢复。stop 才取消角色和托管进程。完整边界见[命令参考](COMMANDS.md)。
+宿主 Pi 的 `/evoresearch` 命令补全与 help 分别说明 pause、resume、stop。pause 立即阻止三个正式角色的新对话和摘要请求，已发出的请求、工具和后台实验可以完成；消息输入禁用并清空草稿，不另外保留未发送文本。Researcher 的 API 错误和内部故障都暂停研究，保留错误原因。resume 恢复当前 API 等待角色并将研究设为 running；内部故障 Researcher 确认收尾后重新打开原会话，暂停中的初始化则继续。预算和 Worker 并发只限制新 Worker，不阻止已有角色恢复。stop 才取消角色和托管进程。完整边界见[命令参考](COMMANDS.md)。
 
 Dashboard 的研究控制在运行时显示 Pause，暂停后显示 Resume；错误恢复仍使用同一入口。研究 paused 时可 Resume，包括 Researcher 正在 starting 的情况；恢复开始后显示 Pause，可再次暂停后续模型请求。历史和只读条件下控制仍禁用。`api_error` 显示错误原因和等待恢复提示，但它仍是当前角色，不归入已结束 Agent；Reviewer 会话继续连接，等待实验的标签不能盖住 API 错误。实验是否仍在执行由 Evaluation 记录决定。
 

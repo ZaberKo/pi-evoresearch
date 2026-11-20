@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
+  createAssistantMessageEventStream,
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
@@ -329,7 +330,7 @@ async function attempt(role: Role, summaryFails = true) {
     },
   ]);
   const runtime = await createContextRuntime(agentDir, fake.provider);
-  const summaryCall = vi.spyOn(runtime, "completeSimple");
+  const summaryCall = vi.spyOn(runtime, "streamSimple");
   const config = structuredClone(contextConfig);
   config.roles.reviewer.compaction = {
     reserveTokens: 640,
@@ -387,7 +388,7 @@ async function summedSummaryUsage(
   call: Awaited<ReturnType<typeof attempt>>["summaryCall"],
 ) {
   const attempts = await Promise.all(
-    call.mock.results.map((result) => result.value),
+    call.mock.results.map((result) => result.value.result()),
   );
   return attempts.reduce(
     (sum, response) => ({
@@ -466,7 +467,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
     expectPersistedUsage(
       recorded[0]!,
       "Billed summary failed",
-      (await summaryCall.mock.results[0]!.value).usage,
+      (await summaryCall.mock.results[0]!.value.result()).usage,
     );
   },
 );
@@ -488,7 +489,7 @@ it("preserves successful Reviewer summary usage when later initialization fails"
   expectPersistedUsage(
     recorded!,
     "Reviewer context publication failed",
-    (await summaryCall.mock.results[0]!.value).usage,
+    (await summaryCall.mock.results[0]!.value.result()).usage,
   );
 });
 
@@ -508,7 +509,6 @@ it("still preserves the attempt after cleanup fails and retains both errors if p
       };
     });
   const release = bindRuntime("failed-initialization", {
-    providers: [],
     queryTools: [],
   });
   let recorded: SessionRef | undefined;
@@ -531,7 +531,7 @@ it("still preserves the attempt after cleanup fails and retains both errors if p
     expectPersistedUsage(
       recorded!,
       "Billed summary failed",
-      (await summaryCall.mock.results[0]!.value).usage,
+      (await summaryCall.mock.results[0]!.value.result()).usage,
     );
   } finally {
     release();
@@ -625,9 +625,11 @@ it("preserves a returned API failure and usage when summary cancellation also oc
     ...summaryResponse(message),
     stopReason: "aborted" as const,
   };
-  summaryCall.mockImplementationOnce(async () => {
+  summaryCall.mockImplementationOnce(() => {
+    const stream = createAssistantMessageEventStream();
+    stream.end(response);
     controller.abort(new Error("Research stopped"));
-    return response;
+    return stream;
   });
   let failedSession: SessionRef | undefined;
   await expect(
@@ -652,10 +654,12 @@ it("cancels initialization retry backoff without another request or duplicate us
     summaryResponse(),
   ]);
   const controller = new AbortController();
-  summaryCall.mockImplementationOnce(async () => {
+  summaryCall.mockImplementationOnce(() => {
+    const stream = createAssistantMessageEventStream();
+    stream.end(summaryResponse("503 service unavailable"));
     // Complete and bill the first request before aborting its retry delay.
     setTimeout(() => controller.abort(new Error("Research stopped")), 0);
-    return summaryResponse("503 service unavailable");
+    return stream;
   });
   let failedSession: SessionRef | undefined;
   await expect(

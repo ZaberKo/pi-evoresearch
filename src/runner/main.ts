@@ -403,9 +403,6 @@ async function runRoleWithStore(
         )
       : undefined;
     unbind = bindRuntime(scope, {
-      get providers() {
-        return runtime.getProviders().map(scheduler.providerGate);
-      },
       queryTools: helperBash ? [...queries, helperBash] : queries,
       guard,
     });
@@ -520,7 +517,7 @@ async function runRoleWithStore(
       // The owning role receives its queries explicitly. Helper discovery may
       // load the framework extension, but parent tools must not depend on it.
       customTools: [...queries, ...tools],
-      providerGate: scheduler.providerGate,
+      wrapModelStream: scheduler.wrapStream,
       continuationPrompt:
         role === "researcher"
           ? () =>

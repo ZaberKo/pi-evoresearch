@@ -1,3 +1,4 @@
+import { installChildModel } from "../support/child-model.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -82,8 +83,8 @@ it("retains parent prompt sections and tools when headless helper results contin
       return fauxAssistantMessage("Parent turn complete.");
     }),
   );
+  await installChildModel(agentDir, fake.provider);
   const unbind = bindRuntime("parent-wake-probe", {
-    providers: [fake.provider],
     queryTools: ["list_workers", "get_worker", "get_result_frontier"].map(
       (name) => ({
         name,

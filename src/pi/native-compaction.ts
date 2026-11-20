@@ -1,3 +1,4 @@
+import type { StreamFn } from "@earendil-works/pi-agent-core";
 import {
   compact,
   type AgentSession,
@@ -22,6 +23,7 @@ export function nativeCompaction(options: {
   runtime: ModelRuntime;
   manager: SessionManager;
   modelControl?: ModelControl;
+  wrapModelStream?: (request: StreamFn) => StreamFn;
   signal?: AbortSignal;
   onError: (error: unknown, signal: AbortSignal) => void;
 }): ExtensionFactory {
@@ -69,6 +71,7 @@ export function nativeCompaction(options: {
             retry: session.settingsManager.getRetrySettings(),
             signal,
             modelControl: options.modelControl,
+            wrapModelStream: options.wrapModelStream,
           }),
           undefined,
           undefined,

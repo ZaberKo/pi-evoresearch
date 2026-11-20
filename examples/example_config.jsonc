@@ -36,8 +36,8 @@
     // "basic_auth": { "username": "research", "password": "replace-me" }
   },
   "llm": {
-    // Per-Research cap on in-flight model requests (streaming only). Long shell,
-    // waiting for review and idle helpers do not occupy a slot. Default 4.
+    // Per-research cap on in-flight dialogue and summary requests from
+    // Researcher, Worker, and Reviewer. Default 4.
     // User-level values are defaults for each Research. Project values override
     // them. Different Researches have independent request capacity.
     "max_concurrent_requests": 4,

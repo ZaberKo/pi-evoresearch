@@ -67,7 +67,7 @@ it.each(["refresh", "inheritance", "reviewer"] as const)(
   "uses a resolved physical model for %s before the first routed turn",
   async (mode) => {
     const { options, source, runtime, route, fake } = await fixture();
-    const complete = vi.spyOn(runtime, "completeSimple");
+    const complete = vi.spyOn(runtime, "streamSimple");
     const handle = await createResearchSession({
       ...options,
       ...(mode === "refresh"
@@ -115,7 +115,7 @@ it.each(["refresh", "inheritance", "reviewer"] as const)(
 
 it("resolves the live selection for each Researcher compact without routing ordinary initialization", async () => {
   const { options, source, runtime, route } = await fixture();
-  const complete = vi.spyOn(runtime, "completeSimple");
+  const complete = vi.spyOn(runtime, "streamSimple");
   const handle = await createResearchSession({
     ...options,
     role: "researcher",
@@ -197,7 +197,7 @@ it("routes an intact oversized refresh summary once", async () => {
   });
   large.appendMessage(fauxAssistantMessage("Latest conclusions"));
   const ref = reference(large);
-  const complete = vi.spyOn(runtime, "completeSimple");
+  const complete = vi.spyOn(runtime, "streamSimple");
   const handle = await createResearchSession({
     ...options,
     role: "researcher",

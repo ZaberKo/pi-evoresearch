@@ -1,5 +1,5 @@
 import type { ModelControl } from "./model-control.js";
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { AgentMessage, StreamFn } from "@earendil-works/pi-agent-core";
 import {
   convertToLlm,
   generateSummary,
@@ -48,6 +48,7 @@ export async function prepareSessionSummary(options: {
   messages?: AgentMessage[];
   signal?: AbortSignal;
   modelControl?: ModelControl;
+  wrapModelStream?: (request: StreamFn) => StreamFn;
 }): Promise<SessionSummary> {
   const { session, runtime, manager, signal } = options;
   const { model, thinkingLevel } = await resolveSummaryModel(
@@ -78,6 +79,7 @@ export async function prepareSessionSummary(options: {
           retry: settings.getRetrySettings(),
           signal: requestSignal,
           modelControl: options.modelControl,
+          wrapModelStream: options.wrapModelStream,
         }),
         undefined,
         undefined,

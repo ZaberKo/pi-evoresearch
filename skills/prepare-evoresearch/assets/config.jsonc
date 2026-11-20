@@ -17,7 +17,7 @@
     // "basic_auth": { "username": "research", "password": "replace-me" }
   },
   "llm": {
-    // Maximum concurrent model requests per research.
+    // Maximum concurrent dialogue and summary requests from the three research roles.
     "max_concurrent_requests": 4,
 
     // Request timeout in seconds, excluding queue time.

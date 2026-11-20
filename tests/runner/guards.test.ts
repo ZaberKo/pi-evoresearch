@@ -354,7 +354,6 @@ describe("explicit background evaluation authority", () => {
       fauxAssistantMessage("Helper finished."),
     ]);
     const unbind = bindRuntime("worker-bash-helper", {
-      providers: [fake.provider],
       queryTools: [ordinaryBash as unknown as ToolDefinition],
       guard: roleGuard("worker", research, worker, {
         ownerSessionId: () => owner,

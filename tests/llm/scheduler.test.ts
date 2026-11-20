@@ -117,9 +117,9 @@ describe("real LLM stream leases", () => {
     const createdSeq = db.getResearch(s.research_id).state_version;
     const backend = controlled();
     const streams = Array.from({ length: 6 }, (_, i) =>
-      new LLMScheduler(db, s.research_id, "worker-" + i)
-        .providerGate(backend.provider)
-        .streamSimple(backend.model, normalizeContext({ messages: [] })),
+      new LLMScheduler(db, s.research_id, "worker-" + i).wrapStream(
+        backend.provider.streamSimple.bind(backend.provider),
+      )(backend.model, normalizeContext({ messages: [] })),
     );
     await waitFor(() => backend.calls.length === 6);
     expect(count(db)).toBe(6);
@@ -166,17 +166,11 @@ describe("real LLM stream leases", () => {
       );
       return stream;
     });
-    const gate = new LLMScheduler(db, s.research_id, "researcher").providerGate(
-      {
-        ...backend.provider,
-        streamSimple: produce,
-      },
+    const gate = new LLMScheduler(db, s.research_id, "researcher").wrapStream(
+      produce,
     );
     const result = await retryAssistantCall(
-      () =>
-        gate
-          .streamSimple(backend.model, normalizeContext({ messages: [] }))
-          .result(),
+      () => gate(backend.model, normalizeContext({ messages: [] })).result(),
       { enabled: true, maxRetries: 1, baseDelayMs: 1 },
       undefined,
     );
@@ -216,8 +210,10 @@ describe("real LLM stream leases", () => {
         }),
     };
     const result = await new LLMScheduler(db, s.research_id, "worker")
-      .providerGate(provider)
-      .streamSimple(backend.model, normalizeContext({ messages: [] }))
+      .wrapStream(provider.streamSimple.bind(provider))(
+        backend.model,
+        normalizeContext({ messages: [] }),
+      )
       .result();
     expect(result.content).toEqual(response.content);
     expect(result.usage).toEqual(response.usage);
@@ -234,18 +230,12 @@ describe("real LLM stream leases", () => {
       m.research.config.effective.llm.max_concurrent_requests = 1;
     });
     const backend = controlled(),
-      gate = new LLMScheduler(db, s.research_id, "worker").providerGate(
-        backend.provider,
+      gate = new LLMScheduler(db, s.research_id, "worker").wrapStream(
+        backend.provider.streamSimple.bind(backend.provider),
       );
-    const first = gate.streamSimple(
-      backend.model,
-      normalizeContext({ messages: [] }),
-    );
+    const first = gate(backend.model, normalizeContext({ messages: [] }));
     await waitFor(() => backend.calls.length === 1);
-    const second = gate.streamSimple(
-      backend.model,
-      normalizeContext({ messages: [] }),
-    );
+    const second = gate(backend.model, normalizeContext({ messages: [] }));
     await waitFor(
       () => backend.calls.length === 1 && count(db, "queued") === 1,
     );
@@ -431,68 +421,6 @@ describe("real LLM stream leases", () => {
       expect(count(db, "queued")).toBe(queuedCount);
     },
   );
-  it("does not bypass a different provider called inside another provider stream", async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    db.createResearch(s);
-
-    const backend = controlled("inner"),
-      scheduler = new LLMScheduler(db, s.research_id, "researcher"),
-      inner = scheduler.providerGate(backend.provider);
-    const fake = fauxProvider({ provider: "outer", models: [{ id: "test" }] });
-    const outer = {
-      ...fake.provider,
-      streamSimple: () => {
-        const result = createAssistantMessageEventStream();
-        void (async () => {
-          const message = await inner
-            .streamSimple(backend.model, normalizeContext({ messages: [] }))
-            .result();
-          result.push({ type: "done", reason: "stop", message });
-          result.end(message);
-        })();
-        return result;
-      },
-    } as Provider;
-    const running = scheduler
-      .providerGate(outer)
-      .streamSimple(fake.getModel(), normalizeContext({ messages: [] }));
-    await waitFor(() => backend.calls.length === 1);
-    expect(count(db)).toBe(2);
-    backend.calls[0]!.finish();
-    await running.result();
-    await waitFor(() => count(db) === 0);
-  });
-  it("rewraps a provider with the receiving research scheduler instead of charging the original research", async () => {
-    const root = await directory(),
-      db = database(root),
-      a = research(root),
-      b = research(root, "bcdefghijklm");
-    db.createResearch(a);
-    db.createResearch(b);
-    const backend = controlled(),
-      first = new LLMScheduler(db, a.research_id, "researcher").providerGate(
-        backend.provider,
-      ),
-      second = new LLMScheduler(db, b.research_id, "reviewer").providerGate(
-        first,
-      );
-    const running = second.streamSimple(
-      backend.model,
-      normalizeContext({ messages: [] }),
-    );
-    await waitFor(() => backend.calls.length === 1);
-    const rows = db.db
-      .prepare(
-        "SELECT research_id,source FROM llm_requests WHERE status='active'",
-      )
-      .all();
-    expect(rows).toEqual([{ research_id: b.research_id, source: "reviewer" }]);
-    backend.calls[0]!.finish();
-    await running.result();
-    await waitFor(() => count(db) === 0);
-  });
   it("keeps occupancy until transport settles after request timeout", async () => {
     const root = await directory(),
       db = database(root),
@@ -500,13 +428,10 @@ describe("real LLM stream leases", () => {
     s.config.effective.llm.request_timeout_seconds = 0.02;
     db.createResearch(s);
     const backend = controlled(),
-      gate = new LLMScheduler(db, s.research_id, "worker").providerGate(
-        backend.provider,
+      gate = new LLMScheduler(db, s.research_id, "worker").wrapStream(
+        backend.provider.streamSimple.bind(backend.provider),
       );
-    const running = gate.streamSimple(
-      backend.model,
-      normalizeContext({ messages: [] }),
-    );
+    const running = gate(backend.model, normalizeContext({ messages: [] }));
     await waitFor(() => backend.calls[0]?.signal?.aborted === true);
     expect(count(db)).toBe(1);
     backend.calls[0]!.finish();
@@ -535,11 +460,11 @@ describe("real LLM stream leases", () => {
         owner.signal,
         { cancellationGraceMs: 10, onUnresponsiveCancellation: notify },
       );
-      const running = scheduler
-        .providerGate(backend.provider)
-        .streamSimple(backend.model, normalizeContext({ messages: [] }), {
-          signal: caller.signal,
-        });
+      const running = scheduler.wrapStream(
+        backend.provider.streamSimple.bind(backend.provider),
+      )(backend.model, normalizeContext({ messages: [] }), {
+        signal: caller.signal,
+      });
       let settled = false;
       const response = running.result().finally(() => {
         settled = true;
@@ -583,11 +508,10 @@ describe("real LLM stream leases", () => {
       undefined,
       { cancellationGraceMs: 30, onUnresponsiveCancellation: notify },
     );
-    const gate = scheduler.providerGate(backend.provider);
-    const running = gate.streamSimple(
-      backend.model,
-      normalizeContext({ messages: [] }),
+    const gate = scheduler.wrapStream(
+      backend.provider.streamSimple.bind(backend.provider),
     );
+    const running = gate(backend.model, normalizeContext({ messages: [] }));
     await waitFor(() => backend.calls.length === 1);
     backend.calls[0]!.signal!.addEventListener(
       "abort",
@@ -597,10 +521,7 @@ describe("real LLM stream leases", () => {
     expect((await running.result()).stopReason).toBe("error");
     expect(count(db)).toBe(0);
     // Native Pi can issue its next attempt because no role failure was reported.
-    const retry = gate.streamSimple(
-      backend.model,
-      normalizeContext({ messages: [] }),
-    );
+    const retry = gate(backend.model, normalizeContext({ messages: [] }));
     await waitFor(() => backend.calls.length === 2);
     backend.calls[1]!.finish();
     expect((await retry.result()).stopReason).toBe("stop");
@@ -622,11 +543,11 @@ describe("real LLM stream leases", () => {
     });
     const release = await scheduler.acquire();
     const controller = new AbortController();
-    const running = scheduler
-      .providerGate(backend.provider)
-      .streamSimple(backend.model, normalizeContext({ messages: [] }), {
-        signal: controller.signal,
-      });
+    const running = scheduler.wrapStream(
+      backend.provider.streamSimple.bind(backend.provider),
+    )(backend.model, normalizeContext({ messages: [] }), {
+      signal: controller.signal,
+    });
     await waitFor(() => count(db, "queued") === 1);
     controller.abort();
     expect((await running.result()).stopReason).toBe("aborted");
@@ -646,9 +567,9 @@ describe("real LLM stream leases", () => {
       s.config.effective.llm.request_timeout_seconds = seconds;
       db.createResearch(s);
       const backend = controlled();
-      const running = new LLMScheduler(db, s.research_id, "worker")
-        .providerGate(backend.provider)
-        .streamSimple(backend.model, normalizeContext({ messages: [] }));
+      const running = new LLMScheduler(db, s.research_id, "worker").wrapStream(
+        backend.provider.streamSimple.bind(backend.provider),
+      )(backend.model, normalizeContext({ messages: [] }));
       await waitFor(() => backend.calls.length === 1);
       await sleep(20);
       expect(backend.calls[0]!.signal!.aborted).toBe(false);
@@ -670,39 +591,13 @@ describe("real LLM stream leases", () => {
         },
       } as Provider;
     const result = await new LLMScheduler(db, s.research_id, "worker")
-      .providerGate(bad)
-      .streamSimple(fake.model, normalizeContext({ messages: [] }))
+      .wrapStream(bad.streamSimple.bind(bad))(
+        fake.model,
+        normalizeContext({ messages: [] }),
+      )
       .result();
     expect(result.stopReason).toBe("error");
     expect(result.errorMessage).toContain("provider failed");
-    await waitFor(() => count(db) === 0);
-  });
-  it("gates native deferred-response polling instead of bypassing API capacity", async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    db.createResearch(s);
-    db.mutate(s.research_id, "test_limit", (m) => {
-      m.research.config.effective.llm.max_concurrent_requests = 1;
-    });
-    const backend = controlled();
-    const provider = {
-      ...backend.provider,
-      fetchDeferred: backend.provider.streamSimple,
-    } as unknown as Provider;
-    const scheduler = new LLMScheduler(db, s.research_id, "worker"),
-      release = await scheduler.acquire();
-    const running = scheduler.providerGate(provider).fetchDeferred!(
-      backend.model,
-      { id: "deferred-fixture" } as never,
-    );
-    await waitFor(() => count(db, "queued") === 1);
-    expect(backend.calls).toHaveLength(0);
-    release();
-    await waitFor(() => backend.calls.length === 1);
-    expect(count(db)).toBe(1);
-    backend.calls[0]!.finish();
-    await running.result();
     await waitFor(() => count(db) === 0);
   });
   it("reconciles confirmed dead owners while preserving the actual live owner", async () => {
@@ -822,9 +717,9 @@ it.each(["global", "owner"])(
       },
       canRequest: () => ownerAllowed,
     });
-    const response = scheduler
-      .providerGate(backend.provider)
-      .streamSimple(backend.model, normalizeContext({ messages: [] }));
+    const response = scheduler.wrapStream(
+      backend.provider.streamSimple.bind(backend.provider),
+    )(backend.model, normalizeContext({ messages: [] }));
     await waitFor(() => checks >= 1);
     await sleep(60);
     expect(backend.calls).toHaveLength(0);

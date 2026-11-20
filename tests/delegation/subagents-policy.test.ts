@@ -118,9 +118,7 @@ async function fixture(options: { bindBridge?: boolean } = {}) {
   runtime.registerNativeProvider(fake.provider);
   const scope = "subagents-policy:" + randomUUID();
   if (options.bindBridge !== false)
-    cleanup.push(
-      bindRuntime(scope, { providers: [fake.provider], queryTools: [] }),
-    );
+    cleanup.push(bindRuntime(scope, { queryTools: [] }));
   const config = mergeConfig().effective;
   config.roles.worker = { model: "faux/test", thinkingLevel: "off" };
   let ctx: ExtensionContext | undefined;

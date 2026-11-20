@@ -47,7 +47,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       summary,
     ]);
     const runtime = await createContextRuntime(agentDir, fake.provider);
-    const summaryCall = vi.spyOn(runtime, "completeSimple");
+    const summaryCall = vi.spyOn(runtime, "streamSimple");
     const roleConfig = structuredClone(config);
     roleConfig.roles.reviewer.compaction = {
       reserveTokens: 640,
@@ -95,7 +95,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       expect(records()).toHaveLength(1);
       expect(records()[0]).toMatchObject({
         kind: "research_summary",
-        usage: (await summaryCall.mock.results[0]!.value).usage,
+        usage: (await summaryCall.mock.results[0]!.value.result()).usage,
       });
       expect(
         JSON.stringify(handle.manager.buildSessionContext().messages),

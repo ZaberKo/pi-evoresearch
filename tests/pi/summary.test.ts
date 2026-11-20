@@ -33,7 +33,7 @@ async function fixture(maxTokens: number) {
     tokensPerSecond: Infinity,
   });
   const runtime = await createContextRuntime(agentDir, fake.provider);
-  const call = vi.spyOn(runtime, "completeSimple");
+  const call = vi.spyOn(runtime, "streamSimple");
   const handle = await createResearchSession({
     role: "researcher",
     cwd: root,
@@ -223,7 +223,7 @@ it.each([
           call.mock.results.map(async (attempt) =>
             expect.objectContaining({
               kind: "research_summary",
-              usage: (await attempt.value).usage,
+              usage: (await attempt.value.result()).usage,
             }),
           ),
         ),
