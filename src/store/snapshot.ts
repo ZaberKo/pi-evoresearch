@@ -95,13 +95,8 @@ export function readSnapshot(
     });
   }
   const history = new HistoryState();
-  const events = store.db
-    .prepare<[string, number], { seq: number; effects: string }>(
-      "SELECT seq,effects FROM events WHERE research_id=? AND seq<=? ORDER BY seq",
-    )
-    .iterate(researchId, asOf);
-  for (const event of events)
-    history.apply({ seq: event.seq, effects: JSON.parse(event.effects) });
+  for (const event of store.eventEffects(researchId, { through: asOf }))
+    history.apply(event);
   return withSnapshotTiming(store, history.snapshot(asOf));
 }
 function withSnapshotTiming(

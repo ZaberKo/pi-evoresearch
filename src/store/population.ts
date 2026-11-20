@@ -16,6 +16,7 @@ export class PopulationReader {
   ) {}
 
   ancestorIds(): readonly string[] {
+    // Walk the entire ancestor chain in one recursive query.
     return (this.ancestors ??= this.store.db
       .prepare(
         `WITH RECURSIVE ancestors(id) AS (

@@ -4,6 +4,7 @@ import { researchTask } from "../task/index.js";
 import { resolve, join } from "node:path";
 import { access } from "node:fs/promises";
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type {
   Worker,
   ListFilters,
@@ -14,6 +15,7 @@ import type {
 } from "../protocol/index.js";
 import { Store } from "./index.js";
 import { PopulationReader } from "./population.js";
+import { workers } from "./schema.js";
 import { fail, hash, id } from "../util.js";
 import { paretoFront, resultPoints } from "../domain/frontier.js";
 
@@ -33,6 +35,11 @@ function completedResult(worker: Worker) {
     );
   return worker.result;
 }
+
+function jsonRows(values: readonly unknown[]) {
+  return sql`json_each(${JSON.stringify(values)})`;
+}
+
 export class Queries {
   readonly key: string;
   private readonly population: PopulationReader;
@@ -44,6 +51,13 @@ export class Queries {
     this.population = population;
     store.initializeMetadata("cursor_key", id() + id());
     this.key = store.metadata<string>("cursor_key")!;
+  }
+  private workersOwnedBy(researchIds: readonly string[]) {
+    // One parameter covers the full ancestry, even for long chains of forks.
+    const ids = this.store.orm
+      .select({ id: sql<string>`value` })
+      .from(jsonRows(researchIds));
+    return inArray(workers.research_id, ids);
   }
   private cursor(seq: number, offset: number, query: string) {
     const body = Buffer.from(JSON.stringify({ seq, offset, query })).toString(
@@ -186,46 +200,55 @@ export class Queries {
         : this.store.snapshot(this.researchId, pos.seq);
     // Current queries read complete rows. Only a cursor pinned to an older version replays events.
     const owners = this.population.ancestorIds();
-    const storedWorkers = `SELECT data,id,status FROM main.workers WHERE research_id IN (SELECT value FROM json_each(?))`;
-    const cte = historical
-      ? `WITH workers AS (${storedWorkers} UNION ALL SELECT value,json_extract(value,'$.worker_id'),json_extract(value,'$.status') FROM json_each(?))`
-      : `WITH workers AS (${storedWorkers})`;
-    const sourceArgs = historical
-      ? [JSON.stringify(owners), JSON.stringify(historical.workers)]
-      : [JSON.stringify([this.researchId, ...owners])];
+    const orm = this.store.orm;
+    const stored = orm
+      .select({ data: workers.data, id: workers.id, status: workers.status })
+      .from(workers)
+      .where(
+        this.workersOwnedBy(historical ? owners : [this.researchId, ...owners]),
+      );
+    const population = (
+      historical
+        ? stored.unionAll(
+            orm
+              .select({
+                data: sql<Worker>`value`,
+                id: sql<string>`json_extract(value, '$.worker_id')`,
+                status: sql<Worker["status"]>`json_extract(value, '$.status')`,
+              })
+              .from(jsonRows(historical.workers)),
+          )
+        : stored
+    ).as("population");
+    const completed = eq(population.status, "completed");
     // Results become public only on completion, matching the returned summary.
-    const from =
-      " FROM workers WHERE evoresearch_worker_matches(CASE WHEN status='completed' THEN data ELSE json_set(data,'$.result',NULL) END)=1";
-    const total = (
-      this.store.db
-        .prepare(cte + " SELECT COUNT(*) AS n" + from)
-        .get(...sourceArgs) as { n: number }
-    ).n;
+    const filtered = eq(
+      sql<number>`evoresearch_worker_matches(
+      case when ${completed} then ${population.data}
+        else json_set(${population.data}, '$.result', null) end
+    )`,
+      1,
+    );
+    const total = orm
+      .select({ total: count() })
+      .from(population)
+      .where(filtered)
+      .get()!.total;
     const value =
       sort.field === "primary"
-        ? "CASE WHEN status='completed' THEN json_extract(data,?) END"
-        : "json_extract(data,'$." + sort.field + "')";
-    const sortArgs =
-      sort.field === "primary"
-        ? ["$.result.primary." + JSON.stringify(sort.key)]
-        : [];
-    const sql =
-      cte +
-      " SELECT data," +
-      value +
-      " AS sort_value" +
-      from +
-      " ORDER BY sort_value IS NULL,sort_value " +
-      (sort.direction === "asc" ? "ASC" : "DESC") +
-      ",id ASC LIMIT ? OFFSET ?";
-    const rows = this.store.db
-      .prepare(sql)
-      .all(...sourceArgs, ...sortArgs, limit, pos.offset);
-    const workers = rows.map(
-      (row) => JSON.parse((row as { data: string }).data) as Worker,
-    );
+        ? sql`case when ${completed} then json_extract(${population.data}, ${"$.result.primary." + JSON.stringify(sort.key)}) end`
+        : sql`json_extract(${population.data}, ${"$." + sort.field})`;
+    const order = sort.direction === "asc" ? asc : desc;
+    const rows = orm
+      .select({ data: population.data })
+      .from(population)
+      .where(filtered)
+      .orderBy(sql`${order(value)} nulls last`, asc(population.id))
+      .limit(limit)
+      .offset(pos.offset)
+      .all();
     return {
-      workers: workers.map((worker) => ({
+      workers: rows.map(({ data: worker }) => ({
         worker_id: worker.worker_id,
         parent_worker_id: worker.parent_worker_id,
         description: worker.description,
@@ -265,21 +288,17 @@ export class Queries {
         fail("Invalid worker ID");
       const worker = this.population.worker(workerId);
       const parents = new Map(
-        (
-          this.store.db
-            .prepare(
-              "SELECT id,parent_worker_id FROM workers WHERE research_id IN (SELECT value FROM json_each(?))",
-            )
-            .all(
-              JSON.stringify([
-                this.researchId,
-                ...this.population.ancestorIds(),
-              ]),
-            ) as {
-            id: string;
-            parent_worker_id: string | null;
-          }[]
-        ).map((row) => [row.id, row.parent_worker_id]),
+        this.store.orm
+          .select({ id: workers.id, parent: workers.parent_worker_id })
+          .from(workers)
+          .where(
+            this.workersOwnedBy([
+              this.researchId,
+              ...this.population.ancestorIds(),
+            ]),
+          )
+          .all()
+          .map(({ id, parent }) => [id, parent]),
       );
       const ancestors: string[] = [];
       const visited = new Set([workerId]);

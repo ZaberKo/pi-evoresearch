@@ -137,6 +137,19 @@ describe("SQLite historical queries", () => {
       page.workers.slice(0, -1).every((worker) => worker.result === null),
     ).toBe(true);
     expect(page.total_workers).toBe(5);
+    for (const direction of ["asc", "desc"] as const) {
+      const sorted = queries.list(
+        {},
+        { field: "primary", key: "loss", direction },
+      );
+      expect(sorted.workers.map((worker) => worker.worker_id)).toEqual([
+        "w001",
+        "w002",
+        "w003",
+        "w004",
+        "w005",
+      ]);
+    }
     expect((await queries.get("w002")).result).toBeNull();
     expect(() => queries.list({}, undefined, undefined, 0)).toThrow("limit");
     expect(() => queries.list({ wrong: true } as never)).toThrow("filter");

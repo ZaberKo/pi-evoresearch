@@ -437,12 +437,9 @@ describe("SQLite transactions and history", () => {
       });
     }
     const seq = db.getResearch(s.research_id).state_version;
-    const prepare = vi.spyOn(db.db, "prepare");
+    const replay = vi.spyOn(db, "eventEffects");
     const current = db.snapshot(s.research_id, seq);
-    expect(
-      prepare.mock.calls.some(([sql]) => sql.includes("FROM events")),
-    ).toBe(false);
-    prepare.mockRestore();
+    expect(replay).not.toHaveBeenCalled();
     expect(current.workers.map((w) => w.worker_id)).toEqual(["a", "b", "z"]);
     expect(current.llm.active).toBeNull();
     db.mutate(s.research_id, "later", (m) => {
@@ -454,6 +451,8 @@ describe("SQLite transactions and history", () => {
       };
     });
     expect(db.snapshot(s.research_id, seq)).toEqual(current);
+    expect(replay).toHaveBeenCalledWith(s.research_id, { through: seq });
+    replay.mockRestore();
   });
   it("does not silently discard a second worker from one event", async () => {
     const root = await directory(),

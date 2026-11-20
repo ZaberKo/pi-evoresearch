@@ -1,4 +1,6 @@
 import Database from "better-sqlite3";
+import { isNotNull, or, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/better-sqlite3";
 import {
   mkdtempSync,
   readFileSync,
@@ -12,6 +14,7 @@ import { attachmentKey } from "../attachment.js";
 import { inspectProcess } from "../process/state.js";
 import { errorCode, errorMessage, fail } from "../util.js";
 import { hasBusinessTables, validateSchema } from "./bootstrap.js";
+import { metadata, researches } from "./schema.js";
 import {
   databaseFormat,
   databaseMigrationPath,
@@ -40,21 +43,21 @@ function migrationError(error: unknown): string {
 }
 
 async function requireOfflineDatabase(db: Database.Database): Promise<void> {
-  const research = db
-    .prepare(
-      `SELECT id, data FROM researches
-       WHERE json_extract(data, '$.status') IS NOT 'stopped'
-          OR json_extract(data, '$.supervisor_pid') IS NOT NULL
-       LIMIT 1`,
+  const orm = drizzle(db);
+  // Read only the ownership fields available before and after migration.
+  const research = orm
+    .select({ id: researches.id, data: researches.data })
+    .from(researches)
+    .where(
+      or(
+        sql`json_extract(${researches.data}, '$.status') is not ${"stopped"}`,
+        isNotNull(sql`json_extract(${researches.data}, '$.supervisor_pid')`),
+      ),
     )
-    .get() as { id: string; data: string } | undefined;
+    .limit(1)
+    .get();
   if (research) {
-    const { id } = research;
-    const state = JSON.parse(research.data) as {
-      status: string;
-      supervisor_pid: number | null;
-      supervisor_start_identity: string | null;
-    };
+    const { id, data: state } = research;
     const pid = state.supervisor_pid ?? null;
     const owner = await inspectProcess(
       pid,
@@ -74,9 +77,12 @@ async function requireOfflineDatabase(db: Database.Database): Promise<void> {
   }
 
   const attachmentPrefix = attachmentKey("");
-  const owners = db
-    .prepare("SELECT key, value FROM metadata WHERE key GLOB ?")
-    .all(attachmentPrefix + "*") as { key: string; value: string }[];
+  // Decode each owner in the loop so a later malformed value cannot mask a blocker.
+  const owners = orm
+    .select({ key: metadata.key, value: sql<string>`${metadata.value}` })
+    .from(metadata)
+    .where(sql`${metadata.key} glob ${attachmentPrefix + "*"}`)
+    .all();
   for (const { key, value } of owners) {
     const owner = JSON.parse(value) as {
       pid: number;
@@ -176,6 +182,7 @@ export async function migrateDatabase(
         return { status: "cancelled" };
     }
     activity = "acquire the SQLite write lock";
+    // Keep the reservation across the asynchronous ownership check and backup.
     connection.exec(
       "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; BEGIN IMMEDIATE",
     );

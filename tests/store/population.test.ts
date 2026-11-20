@@ -76,11 +76,16 @@ it("keeps fork ancestry read-only and scopes Worker queries to one branch", asyn
       c.worker_id,
     ]);
     expect(first.total_workers).toBe(3);
-    // Advance the local sequence after taking the first page.
-    store.mutate("c", "updated_limits", (m) => {
-      m.research.limits.max_proposals = 4;
-    });
+    // A new local Worker would appear on page two if the cursor used live rows.
+    store.mutate("c", "worker_queued", (m) =>
+      store.saveWorker(m, {
+        ...workerFixture(m.research, "c-later"),
+        created_at: c.created_at - 1,
+      }),
+    );
+    expect(queries.list().total_workers).toBe(4);
     const rest = queries.list({}, undefined, first.next_cursor!, 5);
+    expect(rest.total_workers).toBe(3);
     expect(rest.workers.map((worker) => worker.worker_id)).toEqual([
       b.worker_id,
       a.worker_id,

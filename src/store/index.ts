@@ -8,7 +8,7 @@ import {
   drizzle,
   type BetterSQLite3Database,
 } from "drizzle-orm/better-sqlite3";
-import { and, count, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, count, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import * as tables from "./schema.js";
 import { initializeDatabase } from "./bootstrap.js";
 import { mkdirSync, chmodSync } from "node:fs";
@@ -72,6 +72,8 @@ export class Store {
     return this.transaction("BEGIN IMMEDIATE", fn);
   }
   private transaction<T>(begin: string, fn: () => T): T {
+    // Start a top-level transaction explicitly. The driver callback API can
+    // silently use a savepoint when the connection is already in a transaction.
     this.db.exec(begin);
     this.transactionDepth++;
     try {
@@ -132,11 +134,20 @@ export class Store {
     );
   }
   proposalRequest(researchId: string, workerId: string): string {
-    const row = this.db
-      .prepare(
-        "SELECT request_id FROM receipts WHERE research_id=? AND kind='proposal_accepted' AND json_extract(response,'$.result.worker_id')=?",
+    const row = this.orm
+      .select({ request_id: tables.receipts.request_id })
+      .from(tables.receipts)
+      .where(
+        and(
+          eq(tables.receipts.research_id, researchId),
+          eq(tables.receipts.kind, "proposal_accepted"),
+          eq(
+            sql<string>`json_extract(${tables.receipts.response}, '$.result.worker_id')`,
+            workerId,
+          ),
+        ),
       )
-      .get(researchId, workerId) as { request_id: string } | undefined;
+      .get();
     if (!row) fail("Worker has no accepted launch request: " + workerId);
     return row.request_id;
   }
@@ -676,6 +687,37 @@ export class Store {
       .limit(limit)
       .all();
   }
+  *eventEffects(
+    researchId: string,
+    range: { after: number } | { through: number },
+  ): IterableIterator<Pick<ResearchEvent, "seq" | "effects">> {
+    const { events } = tables;
+    const query = this.orm
+      .select({ seq: events.seq, effects: events.effects })
+      .from(events)
+      .where(
+        and(
+          eq(events.research_id, researchId),
+          "after" in range
+            ? gt(events.seq, range.after)
+            : lte(events.seq, range.through),
+        ),
+      )
+      .orderBy(events.seq)
+      .toSQL();
+    // Drizzle's better-sqlite3 select API has no iterator. Stream its query
+    // through the driver so replay does not buffer the entire event log.
+    const rows = this.db
+      .prepare<unknown[], { seq: number; effects: string }>(query.sql)
+      .iterate(...query.params);
+    for (const { seq, effects } of rows)
+      yield {
+        seq,
+        effects: events.effects.mapFromDriverValue(
+          effects,
+        ) as ResearchEvent["effects"],
+      };
+  }
   requestCounts(researchId: string) {
     return this.orm
       .select({ status: tables.llmRequests.status, n: count() })
@@ -934,13 +976,10 @@ export class Store {
         : undefined;
       if (!history || history.sequence > research.state_version)
         history = new SessionReferenceHistory();
-      const events = this.db
-        .prepare<[string, number], { seq: number; effects: string }>(
-          "SELECT seq,effects FROM events WHERE research_id=? AND seq>? ORDER BY seq",
-        )
-        .iterate(researchId, history.sequence);
-      for (const event of events)
-        history.apply({ seq: event.seq, effects: JSON.parse(event.effects) });
+      for (const event of this.eventEffects(researchId, {
+        after: history.sequence,
+      }))
+        history.apply(event);
       if (cacheable) this.sessionHistories.set(researchId, history);
       // File registrations alone do not fix a history boundary. Diagnostic
       // attempts publish their accounting reference in the same event stream.

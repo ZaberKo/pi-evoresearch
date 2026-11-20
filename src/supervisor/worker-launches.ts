@@ -1,5 +1,7 @@
 import type { Worker } from "../protocol/index.js";
 import type { Store, Mutation } from "../store/index.js";
+import { eq } from "drizzle-orm";
+import { rpcCalls } from "../store/schema.js";
 import { fail } from "../util.js";
 
 export const undeliveredLaunchReason =
@@ -37,10 +39,15 @@ export function rollbackWorkerLaunch(
   store.saveWorker(m, worker);
   m.research.worker_launches--;
   // Retain the acceptance receipt as history, but never redeliver its success.
-  store.db
-    .prepare(
-      "UPDATE rpc_calls SET result='null',error_message=?,error_code='launch_failed',finished_at=? WHERE id=?",
-    )
-    .run(undeliveredLaunchReason, Date.now(), requestId);
+  store.orm
+    .update(rpcCalls)
+    .set({
+      result: "null",
+      error_message: undeliveredLaunchReason,
+      error_code: "launch_failed",
+      finished_at: Date.now(),
+    })
+    .where(eq(rpcCalls.id, requestId))
+    .run();
   return { worker_id: worker.worker_id, status: worker.status };
 }
