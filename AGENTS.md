@@ -8,3 +8,18 @@
 
 - Support explicit forward database migrations starting at data format 11. Keep legacy handling in migration scripts and validate the current data format and evidence on normal runtime paths.
 - Windows must remain runnable in best-effort mode; lack of Job Objects must not block startup. Document forced-termination limitations without promising POSIX process-group guarantees.
+
+## Pi and plugin upgrades
+
+Upgrade Pi or its plugins only when the user explicitly requests an upgrade. A request to check versions, release notes, or compatibility authorizes investigation only.
+
+1. Whenever upgrading Pi, `pi-subagents`, or `pi-web-access`, check the current and latest versions of all three and review the upstream changes.
+2. Verify both plugins against the target Pi release before upgrading.
+   - Read the GitHub release notes for Pi and both plugins, then check the plugins' GitHub issues for compatibility reports.
+   - Download the candidate releases in an isolated environment, review the relevant source code, and test both plugins with the target Pi version. Base the compatibility decision on this verification as well as upstream reports.
+   - If either plugin is incompatible or compatibility remains unclear, keep Pi at its current version, report the blocker to the user, and wait for direction.
+3. Once compatibility is confirmed, upgrade all three to their latest releases and synchronize the repository's version settings.
+   - Development dependencies, lockfile, and version-specific package manager settings.
+   - Version pins in both Docker and Podman build definitions.
+   - Peer dependency ranges if the minimum supported version changes.
+4. Review the APIs and behavior EvoResearch relies on, adapt the integration where needed, and run the relevant regression checks. Summarize the upstream changes, what changed in EvoResearch, and what was verified.
