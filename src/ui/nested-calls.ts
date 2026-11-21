@@ -9,7 +9,7 @@ export class NestedCallsView implements Component {
     this.expanded = expanded;
   }
   invalidate() {}
-  render(width: number): string[] {
+  render(width: number) {
     const lines = [`  Nested calls (${this.record.calls.length})`];
     if (this.expanded)
       for (const call of this.record.calls) {

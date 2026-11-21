@@ -86,7 +86,7 @@ export function agentsView(options: {
       theme.fg(chosen ? "accent" : "text", node.label) +
       "  " +
       statusLabel(theme, node.status);
-    const lines = new Text(title, 0, 0).render(width);
+    const lines = [...new Text(title, 0, 0).render(width)];
     if (node.role === "worker") {
       const indent = " ".repeat(2 + node.prefix.length);
       lines.push(
