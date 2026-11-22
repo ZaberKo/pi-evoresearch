@@ -30,7 +30,7 @@ Worker 状态与结果优劣分开：审查反馈供 Worker 判断和修复，co
 
 ## 指标展示
 
-TUI Population 使用全宽列表，↑/↓（fullscreen 下也可单击）选择 baseline / Worker，Enter 打开全宽详情，Esc 返回并保留列表位置。列表与详情都占满页面可用高度，标题（右侧为行数范围）与分隔线固定，内容不足时补空白；长内容换行并可滚动。PgUp/PgDn、Ctrl+Home/End（fullscreen 下还有滚轮）滚动当前页面，详情中 ↑/↓ 逐行滚动。Ctrl+F 打开 Pi 原生单行输入框筛选，Enter 应用、Esc 清除，筛选条件显示在标题中。Worker 详情按 `c` 打开其会话，按 `r` 打开审查历史；退出会话返回详情。详情先列 Primary objectives 及 ↑ maximize / ↓ minimize，再列 Auxiliary observables（声明了方向的数值观测同样标注）。文本换行、JSON 缩进；零、false 和 null 保留实际含义，缺失值表示未测量。列表摘要可能舍入并标 `≈`，详情使用完整值。
+TUI Population 使用全宽列表，↑/↓（fullscreen 下也可单击）选择 Baseline 或 Worker，Enter 打开详情，Esc 返回并保留列表位置。列表与详情都占满页面可用高度，标题和分隔线固定，长内容可换行滚动。Ctrl+Home 跳到并选中 Baseline，Ctrl+End 跳到并选中筛选后的最后一个条目。列表按完整条目排版，选中项会完整显示在屏幕里。PgUp/PgDn 翻到相邻一屏并选中第一项。fullscreen 下也可用滚轮逐项选择。放不进一屏的条目在列表中显示简要信息，按 Enter 查看完整详情。详情中 ↑/↓ 逐行滚动，PgUp/PgDn 翻屏，Ctrl+Home 和 Ctrl+End 跳到正文开头和结尾。Ctrl+F 打开 Pi 原生单行输入框筛选，Enter 应用、Esc 清除，筛选条件显示在标题中。Worker 详情按 `c` 打开其会话，按 `r` 打开审查历史；退出会话返回详情。详情先列 Primary objectives 及 ↑ maximize / ↓ minimize，再列 Auxiliary observables（声明了方向的数值观测同样标注）。文本换行、JSON 缩进；零、false 和 null 保留实际含义，缺失值表示未测量。列表摘要可能舍入并标 `≈`，详情使用完整值。
 
 Dashboard 的 Baseline 与 Worker 详情共用指标列表：每行一个指标，名称在左、完整值在右；主目标和辅助指标使用各自的主题颜色，均用 `↑ maximize / ↓ minimize` 表示已声明方向，未声明方向时不推断。点击数值指标整行或用键盘切换选择，选中背景覆盖整行，雷达图显示在列表下方。选择在当前 Dashboard 中保留，切换候选、关闭详情或切换页面后继续使用；不影响 Results 页的独立选择。当前候选缺少某项数值时，仍可保留该轴，图中留空，不当作零。对象和数组默认折叠，可展开查看完整数据；缺失值、null、false 和零保持各自含义。
 

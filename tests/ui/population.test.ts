@@ -61,7 +61,7 @@ function fixture(count = 80) {
 
 describe("population metric inspector", () => {
   it("labels the baseline commit, keeps inherited Workers flat, and starts assignments on a new line", () => {
-    const options = { ...fixture(3), width: 160, height: 70, listScroll: 0 };
+    const options = { ...fixture(3), width: 160, height: 70, listStart: 0 };
     options.rows[1]!.parent_worker_id = options.rows[0]!.worker_id;
     options.rows[2]!.parent_worker_id = options.rows[1]!.worker_id;
     const view = populationView(options);
@@ -107,8 +107,8 @@ describe("population metric inspector", () => {
       }
     },
   );
-  it("wraps long list descriptions and summaries, and scrolls them without losing selection or detail position", () => {
-    const options = { ...fixture(2), height: 12, index: 0, scroll: 4 };
+  it("wraps list descriptions and metrics when the whole item fits", () => {
+    const options = { ...fixture(2), height: 28 };
     options.rows[0]!.description =
       "Long description ".repeat(60) + "LAST_DESCRIPTION_WORD";
     options.snapshot.task.primary.push({
@@ -116,48 +116,46 @@ describe("population metric inspector", () => {
       direction: "min",
       description: "",
     });
-    const first = populationView({ ...options, listScroll: 0 });
-    let listText = "";
-    for (let listScroll = 0; listScroll < 70; listScroll += 8) {
-      const view = populationView({ ...options, listScroll });
-      expect(view.scroll).toBe(first.scroll);
-      expect(view.lines[0]).toContain("Population  Baseline + 2 Workers");
-      listText += view.lines.join("\n");
-    }
-    expect(listText).toContain("LAST_DESCRIPTION_WORD");
-    expect(listText.replace(/\s+/g, "")).toContain(
+    const text = populationView(options).lines.join("\n");
+    expect(text).toContain("LAST_DESCRIPTION_WORD");
+    expect(text.replace(/\s+/g, "")).toContain(
       "last_primary_metric_with_long_name",
     );
-    const selected = populationView({ ...options, index: 1 });
-    expect(selected.listItems.some((item) => item.index === 1)).toBe(true);
   });
 
-  it("counts visible entries once, including partially visible entries and the baseline", () => {
-    const options = fixture(13);
-    const rows = options.rows.slice(0, 2);
-    rows[0]!.description = "Long description ".repeat(20);
-    const filtered = { ...options, rows, filter: "Implementation", width: 80 };
-    const wholeList = populationView({
-      ...filtered,
-      height: 70,
-      listScroll: 0,
-    });
-    expect(wholeList.lines[0]).toContain("Items 1–3/3");
+  it("keeps complete items at both edges of the list", () => {
+    const options = { ...fixture(6), width: 80, index: 2 };
+    options.rows[2]!.description = "A wrapped description ".repeat(10);
+    const full = populationView({ ...options, height: 100 });
+    const item =
+      "list" in full
+        ? full.list.items.find(({ index }) => index === options.index)!
+        : expect.unreachable("Expected a list view");
+    const height = item.height + 4; // Two spare content rows cannot fit another item.
 
-    const firstWorker = wholeList.lines.findIndex((line) =>
-      line.includes("Worker worker-0"),
-    );
-    const partial = populationView({
-      ...filtered,
-      height: 5,
-      listScroll: firstWorker - 1,
-    });
-    expect(partial.lines[0]).toContain("Items 2–2/3");
-    expect(partial.lines.slice(2).join("\n")).toContain("Long description");
-    expect(partial.lines.slice(2).join("\n")).not.toContain("Worker worker-0");
+    for (const listStart of [options.index, options.index + 2]) {
+      const view = populationView({ ...options, height, listStart });
+      expect(view.lines[0]).toContain("Items 4–4/7");
+      expect(view.lines.slice(2, 2 + item.height)).toEqual(
+        full.lines.slice(item.y, item.y + item.height),
+      );
+      expect(view.lines.slice(2 + item.height)).toEqual(["", ""]);
+    }
+  });
 
-    const end = populationView({ ...filtered, height: 5, listScroll: 1000 });
-    expect(end.lines[0]).toContain("Items 3–3/3");
+  it("shows an oversized item as a single list entry and keeps its content in details", () => {
+    const options = { ...fixture(2), width: 80, height: 6 };
+    options.rows[0]!.description = "Long description ".repeat(40) + "LAST_WORD";
+    const view = populationView({ ...options, listStart: 1 });
+    expect(view.lines[0]).toContain("Items 2–2/3");
+    expect(view.lines[2]).toContain("› Worker worker-0");
+    expect(view.lines[2]).toContain("↵ details");
+    expect(view.lines.slice(3)).toEqual(["", "", ""]);
+    expect(
+      populationView({ ...options, page: "details", scroll: 1000 }).lines.join(
+        "\n",
+      ),
+    ).toContain("LAST_WORD");
   });
   it.each([44, 120])(
     "shows the baseline with all measurements before any Workers at width %i",
@@ -194,7 +192,7 @@ describe("population metric inspector", () => {
           String(index + 0.123456789123),
         );
         expect(text).toMatch(new RegExp("energy:\\s+" + index + "(?:\\s|$)"));
-        expect(view.scroll).toBe(0);
+        expect("scroll" in view && view.scroll).toBe(0);
         expect(view.lines.length).toBeLessThanOrEqual(options.height);
         expect(view.lines.every((line) => visibleWidth(line) <= width)).toBe(
           true,

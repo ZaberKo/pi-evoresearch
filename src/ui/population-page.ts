@@ -2,14 +2,19 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
   Input,
   matchesKey,
-  truncateToWidth,
   type TuiMouseEvent,
   type TuiMouseEventResult,
   type Focusable,
 } from "@earendil-works/pi-tui";
 import type { Snapshot, Worker } from "../protocol/index.js";
 import type { Hint } from "./chrome.js";
-import { populationView, type PopulationPage as Page } from "./population.js";
+import {
+  populationListBoundary,
+  populationListRange,
+  populationView,
+  type PopulationListLayout,
+  type PopulationPage as Page,
+} from "./population.js";
 
 /** Population list, one candidate's details, and the Worker filter. */
 export class PopulationPage implements Focusable {
@@ -20,8 +25,11 @@ export class PopulationPage implements Focusable {
   private selected: string | null = null;
   private index = -1;
   private scroll = 0;
-  private listScroll: number | undefined;
-  private layout: ReturnType<typeof populationView> | undefined;
+  private listStart: number | undefined;
+  private listLayout:
+    | (PopulationListLayout & { contentHeight: number; rows: Worker[] })
+    | undefined;
+  private detailsHeight?: number;
   private hasFocus = false;
 
   get focused(): boolean {
@@ -42,20 +50,21 @@ export class PopulationPage implements Focusable {
     },
   ) {
     this.filterInput.onSubmit = (text) => {
-      this.setFilter(text);
       this.filtering = false;
       this.focused = this.hasFocus;
-      this.deps.repaint();
+      this.setFilter(text);
     };
   }
 
-  rows(): Worker[] {
+  private rows(): Worker[] {
     const query = this.filter.toLowerCase();
     return (this.deps.data()?.workers ?? [])
-      .filter((worker) =>
-        `${worker.worker_id} ${worker.description} ${worker.assignment.content}`
-          .toLowerCase()
-          .includes(query),
+      .filter(
+        (worker) =>
+          !query ||
+          `${worker.worker_id} ${worker.description} ${worker.assignment.content}`
+            .toLowerCase()
+            .includes(query),
       )
       .sort(
         (a, b) =>
@@ -64,11 +73,9 @@ export class PopulationPage implements Focusable {
   }
 
   private setFilter(text: string) {
+    if (this.filter !== text) this.listLayout = undefined;
     this.filter = text;
-    this.index = 0;
-    this.selected = this.rows()[0]?.worker_id ?? null;
-    this.listScroll = undefined;
-    this.scroll = 0;
+    this.selectIndex(this.rows(), 0);
   }
 
   /** Inserts into an earlier branch must not move the selected Worker. */
@@ -103,12 +110,13 @@ export class PopulationPage implements Focusable {
     this.filtering = false;
     this.focused = this.hasFocus;
     if (clear) {
+      if (this.filter) this.listLayout = undefined;
       this.filter = "";
       this.filterInput.setValue("");
       // Keep the same candidate in the unfiltered list before Enter or a repaint.
       if (!this.selected) this.index = -1;
       this.sync();
-      this.listScroll = undefined;
+      this.listStart = undefined;
       this.scroll = 0;
     }
   }
@@ -125,64 +133,100 @@ export class PopulationPage implements Focusable {
     if (!this.filtering) return;
     const text = this.filterInput.getValue();
     if (text !== this.filter) this.setFilter(text);
+    else this.deps.repaint();
+  }
+
+  private scrollDetails(delta: number) {
+    this.scroll = Math.max(0, this.scroll + delta);
     this.deps.repaint();
   }
 
-  private scrollBy(delta: number) {
-    if (this.page === "list")
-      this.listScroll = Math.max(
-        0,
-        (this.listScroll ?? this.layout?.listScroll ?? 0) + delta,
-      );
-    else this.scroll = Math.max(0, this.scroll + delta);
-    this.deps.repaint();
-  }
-
-  private move(delta: number) {
-    const rows = this.rows();
-    this.index = Math.max(-1, Math.min(rows.length - 1, this.index + delta));
+  private selectIndex(rows: Worker[], index: number, listStart?: number) {
+    this.index = Math.max(-1, Math.min(rows.length - 1, index));
     this.selected = rows[this.index]?.worker_id ?? null;
-    this.listScroll = undefined;
+    this.listStart = listStart;
     this.scroll = 0;
     this.deps.repaint();
   }
 
+  private selectRenderedItem(
+    rows: Worker[],
+    index: number,
+    position: "page" | "visible",
+  ) {
+    if (index >= 0) {
+      // The Worker order can change between paint and input.
+      const workerId = this.listLayout?.rows[index]?.worker_id;
+      index = rows.findIndex((row) => row.worker_id === workerId);
+      if (index < 0) return;
+    }
+    this.selectIndex(
+      rows,
+      index,
+      position === "page" ? index + 1 : this.listStart,
+    );
+  }
+
+  private pageList(rows: Worker[], direction: -1 | 1) {
+    const layout = this.listLayout;
+    if (!layout?.contentHeight) return;
+    const { heights, contentHeight: height } = layout;
+    const selected =
+      layout.rows.findIndex((row) => row.worker_id === this.selected) + 1;
+    const { start, end } = populationListRange(
+      heights,
+      height,
+      selected,
+      this.listStart,
+    );
+    const target =
+      direction === 1
+        ? end
+        : populationListBoundary(heights, start, height, -1);
+    if (target !== start && target < heights.length)
+      this.selectRenderedItem(rows, target - 1, "page");
+  }
+
   handleKey(input: string): boolean {
-    const rows = this.rows();
     if (matchesKey(input, "pageUp") || matchesKey(input, "pageDown")) {
-      const height = this.layout?.contentHeight ?? 10;
-      this.scrollBy(
-        (matchesKey(input, "pageDown") ? 1 : -1) * Math.max(1, height),
-      );
+      const direction = matchesKey(input, "pageDown") ? 1 : -1;
+      if (this.page === "list") this.pageList(this.rows(), direction);
+      else if (this.detailsHeight)
+        this.scrollDetails(direction * this.detailsHeight);
     } else if (
       matchesKey(input, "ctrl+home") ||
       matchesKey(input, "ctrl+end")
     ) {
-      const offset = matchesKey(input, "ctrl+end")
-        ? Number.MAX_SAFE_INTEGER
-        : 0;
-      if (this.page === "list") this.listScroll = offset;
-      else this.scroll = offset;
-      this.deps.repaint();
+      const end = matchesKey(input, "ctrl+end");
+      if (this.page === "list") {
+        const rows = this.rows();
+        this.selectIndex(rows, end ? rows.length - 1 : -1);
+      } else {
+        this.scroll = end ? Number.MAX_SAFE_INTEGER : 0;
+        this.deps.repaint();
+      }
     } else if (this.page === "details") {
       if (matchesKey(input, "up") || matchesKey(input, "down"))
-        this.scrollBy(matchesKey(input, "down") ? 1 : -1);
-      else if ((input === "c" || input === "r") && this.index >= 0)
-        this.deps.open(
-          input === "c" ? "worker" : "reviewer",
-          rows[this.index]!.worker_id,
-        );
+        this.scrollDetails(matchesKey(input, "down") ? 1 : -1);
+      else if (
+        (input === "c" || input === "r") &&
+        this.index >= 0 &&
+        this.selected
+      )
+        this.deps.open(input === "c" ? "worker" : "reviewer", this.selected);
       else return false;
     } else if (matchesKey(input, "ctrl+f")) {
       this.filtering = true;
       this.focused = this.hasFocus;
       this.filterInput.setValue(this.filter);
       this.deps.repaint();
-    } else if (matchesKey(input, "up") || matchesKey(input, "down"))
-      this.move(matchesKey(input, "down") ? 1 : -1);
-    else if (matchesKey(input, "enter")) {
+    } else if (matchesKey(input, "up") || matchesKey(input, "down")) {
+      const direction = matchesKey(input, "down") ? 1 : -1;
+      this.selectIndex(this.rows(), this.index + direction, this.listStart);
+    } else if (matchesKey(input, "enter")) {
       this.page = "details";
       this.scroll = 0;
+      this.detailsHeight = undefined;
       this.deps.repaint();
     } else return false;
     return true;
@@ -193,10 +237,20 @@ export class PopulationPage implements Focusable {
     event: TuiMouseEvent,
     y: number,
   ): TuiMouseEventResult | undefined {
-    const layout = this.layout;
-    if (!layout || y < 2 || y >= 2 + layout.contentHeight) return undefined;
+    const height =
+      this.page === "details"
+        ? this.detailsHeight
+        : this.listLayout?.contentHeight;
+    if (!height || y < 2 || y >= 2 + height) return undefined;
     if (event.type === "wheel") {
-      this.scrollBy(event.wheelDelta ?? 0);
+      const delta = event.wheelDelta ?? 0;
+      if (this.page === "details") this.scrollDetails(delta);
+      else if (delta)
+        this.selectIndex(
+          this.rows(),
+          this.index + Math.sign(delta),
+          this.listStart,
+        );
       return { handled: true };
     }
     if (
@@ -205,13 +259,10 @@ export class PopulationPage implements Focusable {
       event.button !== "left"
     )
       return undefined;
-    const row = layout.listItems.find((item) => item.y === y);
-    if (row) {
-      this.index = row.index;
-      this.selected = this.rows()[row.index]?.worker_id ?? null;
-      this.scroll = 0;
-      this.deps.repaint();
-    }
+    const row = this.listLayout?.items.find(
+      (item) => y >= item.y && y < item.y + item.height,
+    );
+    if (row) this.selectRenderedItem(this.rows(), row.index, "visible");
     return { handled: true };
   }
 
@@ -233,9 +284,10 @@ export class PopulationPage implements Focusable {
       ];
     return [
       ["↑↓", "select"],
+      ["PgUp/PgDn", "page"],
+      ["Ctrl+Home/End", "first/last"],
       ["Enter", "details"],
       ["Ctrl+F", "filter"],
-      ["PgUp/PgDn", "scroll"],
     ];
   }
 
@@ -261,15 +313,23 @@ export class PopulationPage implements Focusable {
       width,
       height,
       scroll: this.scroll,
-      listScroll: this.listScroll,
+      listStart: this.listStart,
       page: this.page,
       theme: this.deps.theme,
       filter: this.filter,
     });
-    this.scroll = view.scroll;
-    this.listScroll = view.listScroll;
-    this.layout = view;
-    return view.lines.map((line) => truncateToWidth(line, width));
+    if ("list" in view) {
+      if (view.contentHeight) this.listStart = view.listStart;
+      this.listLayout = {
+        ...view.list,
+        contentHeight: view.contentHeight,
+        rows,
+      };
+    } else {
+      this.scroll = view.scroll;
+      this.detailsHeight = view.contentHeight;
+    }
+    return view.lines;
   }
 
   invalidate() {

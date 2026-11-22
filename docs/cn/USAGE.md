@@ -76,7 +76,7 @@ Researcher                         running
 
 ↑/↓ 选择 Agent，Enter 打开会话；会话里 Esc 返回原页面。Researcher 会话可显式启用输入，Worker 与 Reviewer 只读。已经打开的会话在 Agent 结束后仍可阅读。首页只读查看停止的研究时保留 Researcher 入口，历史 Worker 从 Population 打开。
 
-Population 的列表中 ↑/↓ 选择 Worker，Ctrl+F 筛选。Worker 按创建时间排列。Enter 打开选中 Worker 详情，**c** 打开它的会话，**r** 打开它的审查会话。Baseline 详情展示证据和指标。
+Population 的列表中 ↑/↓ 逐项选择，**PgUp/PgDn** 翻页并选中新一屏第一项，Ctrl+F 筛选。**Ctrl+Home** 跳到并选中 Baseline，**Ctrl+End** 跳到并选中当前列表的最后一项。Worker 按创建时间排列。Baseline 详情展示证据和指标。
 
 三页均占满终端，标题、选中项和运行状态使用当前 Pi 主题配色：运行中用强调色，等待/暂停用警示色，成功用绿色，失败用红色，次要信息与停止状态置灰；同时保留状态文字。
 
@@ -93,7 +93,7 @@ Population 使用全宽列表，Enter 打开所选条目的全宽详情，Esc �
 
 Population 第一项是已测量的 baseline，它不计为 Worker；其后的 `commit` 表示基线代码的 Git 提交哈希缩写。列表显示主指标和数值辅助观测摘要；选中项的详情分别列出 **Primary objectives** 和 **Auxiliary observables**，包括文本、布尔值及结构化观察。
 
-列表右侧的 `Items` 按条目计数，Baseline 算一项。详情只有在正文超出屏幕时才显示 `Lines`，用于标明当前可见的行。长摘要会换行，可用 **PgUp/PgDn**（fullscreen 下也可用滚轮）滚动。列表中的 ↑/↓ 用于选择，详情中的 ↑/↓ 用于逐行滚动。摘要中的 `≈` 表示舍入，详情显示完整数值。Worker 正式完成并提交结果后才显示最终指标。
+列表按完整条目排版。放不进一屏的条目显示简要信息，按 Enter 查看完整详情。右侧的 `Items` 按条目计数，Baseline 算一项。详情只有在正文超出屏幕时才显示 `Lines`，用于标明当前可见的行。长摘要会换行。详情中的 ↑/↓ 逐行滚动，**PgUp/PgDn** 翻屏，fullscreen 下也可用滚轮。摘要中的 `≈` 表示舍入，详情显示完整数值。Worker 正式完成并提交结果后才显示最终指标。
 
 ### tmux
 

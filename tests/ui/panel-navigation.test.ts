@@ -51,6 +51,116 @@ describe("Research panel navigation", () => {
     expect(filtered).not.toContain("Worker second");
   });
 
+  it("keeps selection and viewport together when paging or jumping in Population", async () => {
+    const { panel, data } = panelFixture({ activateInput: false });
+    data.workers = Array.from({ length: 20 }, (_, i) => ({
+      worker_id: `worker-${i}`,
+      status: "completed",
+      created_at: i,
+      description: i === 19 ? "Long proposal ".repeat(500) : `Proposal ${i}`,
+      assignment: { content: i === 19 ? "Other group" : "Group A" },
+      result: null,
+    })).reverse() as Snapshot["workers"];
+    const output = () => panel.render(120).join("\n");
+    await vi.waitFor(() => expect(output()).toContain("History 99"));
+    panel.handleInput("2");
+    expect(output()).toContain(
+      "↑↓ select   PgUp/PgDn page   Ctrl+Home/End first/last",
+    );
+
+    panel.handleInput("\x1b[1;5F"); // Ctrl+End
+    expect(output()).toContain("› Worker worker-19");
+    expect(output()).toContain("↵ details");
+    panel.handleInput("\x1b[6~");
+    expect(output()).toContain("› Worker worker-19");
+    panel.handleInput("\r");
+    expect(output()).toMatch(/^Worker worker-19  ✓ completed/m);
+    panel.handleInput("\x1b[1;5F");
+    expect(output()).toContain("Long proposal");
+    panel.handleInput("\x1b");
+
+    panel.handleInput("\x1b[1;5F");
+    panel.handleInput("\x1b[5~"); // PgUp reaches an earlier Worker.
+    const paged = Number(output().match(/^› Worker worker-(\d+) /m)?.[1]);
+    expect(paged).toBeLessThan(18);
+    const items = output().match(/Items \d+–\d+\/21/)?.[0];
+    panel.handleInput("\x1b[B"); // Down continues from that Worker.
+    expect(output()).toContain(`› Worker worker-${paged + 1} `);
+    expect(output()).toContain(items!);
+    panel.handleInput("\r");
+    expect(output()).toContain(`Worker worker-${paged + 1}  ✓ completed`);
+    panel.handleInput("\x1b");
+
+    panel.handleInput("\x1b[1;5H"); // Ctrl+Home
+    expect(output()).toContain("› Baseline");
+    const body = panel
+      .render(120)
+      .findIndex((line) => line.startsWith("› Baseline"));
+    panel.handleMouse({
+      type: "wheel",
+      x: 5,
+      y: body,
+      wheelDelta: 3,
+    } as TuiMouseEvent);
+    panel.handleInput("\r");
+    expect(output()).toMatch(/^Worker worker-0  ✓ completed/m);
+    panel.handleInput("\x1b");
+
+    panel.handleInput("\x06"); // Ctrl+F
+    panel.handleInput("Group A");
+    panel.handleInput("\r");
+    panel.handleInput("\x1b[1;5F");
+    expect(output()).toContain("› Worker worker-18");
+
+    panel.handleInput("\x06");
+    panel.handleInput("No matches");
+    panel.handleInput("\r");
+    panel.handleInput("\x1b[1;5F");
+    expect(output()).toContain("› Baseline");
+  });
+
+  it("pages by complete Population items and selects the first item on the new screen", async () => {
+    const { panel, data, tui } = panelFixture({ activateInput: false });
+    data.workers = Array.from({ length: 4 }, (_, i) => ({
+      worker_id: `worker-${i}`,
+      status: "completed",
+      created_at: i,
+      description: i === 1 ? "A\nfive\nline\nlong\nproposal" : `Proposal ${i}`,
+      assignment: { content: `Assignment ${i}` },
+      result: null,
+    })) as Snapshot["workers"];
+    const output = () => panel.render(120).join("\n");
+    await vi.waitFor(() => expect(output()).toContain("History 99"));
+    Object.assign(tui.terminal, { rows: 18 });
+    panel.handleInput("2");
+    panel.handleInput("\x1b[B");
+    expect(output()).toContain("Items 1–2/5");
+    expect(output()).toContain("› Worker worker-0");
+    panel.handleInput("\x1b[5~");
+    expect(output()).toContain("Items 1–2/5");
+    expect(output()).toContain("› Worker worker-0");
+
+    panel.handleInput("\x1b[6~");
+    expect(output()).toContain("Items 3–4/5");
+    expect(output()).toContain("› Worker worker-1");
+    panel.handleInput("\x1b[B");
+    expect(output()).toContain("› Worker worker-2");
+    panel.handleInput("\x1b[5~");
+    expect(output()).toContain("Items 1–2/5");
+    expect(output()).toContain("› Baseline");
+
+    panel.handleInput("\x1b[6~");
+    panel.handleInput("\x1b[6~");
+    expect(output()).toContain("Items 5–5/5");
+    expect(output()).toContain("› Worker worker-3");
+    panel.handleInput("\x1b[6~");
+    expect(output()).toContain("Items 5–5/5");
+    expect(output()).toContain("› Worker worker-3");
+    panel.handleInput("\x1b[5~");
+    expect(output()).toContain("Items 3–4/5");
+    expect(output()).toContain("› Worker worker-1");
+  });
+
   it.each([false, true])(
     "keeps the filtered Worker selected after clearing the filter and refreshing details (fullscreen=%s)",
     async (fullscreen) => {
