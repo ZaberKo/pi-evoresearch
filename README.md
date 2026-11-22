@@ -161,6 +161,10 @@ Restarting or reloading only the frontend Pi leaves an active background Supervi
 
 Use `pnpm dev:fixtures tui` for the terminal preview. Append `running`, `paused`, or `stopped` after `tui` or `dashboard` to choose a scene. Press Ctrl+C outside Researcher input to exit the preview.
 
+Use `pnpm dev:fixtures-10k dashboard` or `pnpm dev:fixtures-10k tui` to preview the same scenes with 10,000 Workers. Each preview gets its own disposable database.
+
+Standard and 10k previews reuse generated data from the Git-ignored `.evoresearch-fixtures/cache/` directory. Changes to fixture inputs rebuild the cache automatically. Append `--refresh-cache` to rebuild it on demand.
+
 See [development](docs/cn/DEVELOPMENT.md) and [tests](docs/cn/TESTING.md) for debugging, dependencies and platform coverage. Windows runs with best-effort cleanup when Job Objects are unavailable; forced termination may leave descendant processes running. See [process cleanup limits](docs/cn/STORAGE.md).
 
 ### Delete old SQLite data

@@ -178,6 +178,16 @@
   min-height: 100vh;
   margin-left: var(--sidebar-width);
 }
+.main:is(
+  [data-page="agents"],
+  [data-page="population"],
+  [data-page="results"]
+) {
+  --content-max-width: none;
+}
+.main[data-page="population"] {
+  min-height: 100dvh;
+}
 .topbar {
   position: sticky;
   top: 0;
@@ -240,6 +250,12 @@
 }
 .workspace-content > section + section {
   margin-top: var(--space-6);
+}
+.main[data-page="population"] .page,
+.main[data-page="population"] .workspace-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
 }
 
 /* On roomy desktops, the delegation canvas uses the space left below the stats.

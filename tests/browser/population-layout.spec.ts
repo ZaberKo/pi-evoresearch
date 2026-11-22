@@ -3,6 +3,47 @@ import { join } from "node:path";
 import type { Worker } from "../../src/protocol/index.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { connectionFixture } from "./connection-fixture.js";
+import { workerFixture } from "../support/research.js";
+
+test("fits a deep Population in overview and restores cards when zoomed in", async ({
+  page,
+}) => {
+  const fixture = await connectionFixture();
+  try {
+    const { store, research } = fixture;
+    store.batch((mutate) => {
+      for (let i = 0; i < 520; i++) {
+        const worker = workerFixture(research, `branch-${i}`);
+        worker.parent_worker_id = i >= 4 ? `branch-${i - 4}` : null;
+        worker.created_at = research.created_at + i;
+        mutate(research.research_id, "worker_changed", (m) =>
+          store.saveWorker(m, worker),
+        );
+      }
+    });
+    await page.goto(fixture.url);
+    await page.getByRole("link", { name: "Population" }).click();
+    const canvas = page.getByLabel("Population inheritance canvas");
+    const fit = canvas.locator(".react-flow__controls-fitview");
+    await expect(canvas.locator(".candidate.compact")).toHaveCount(521);
+    await expect(canvas.locator(".react-flow__edge")).toHaveCount(520);
+    const bounds = (await canvas.boundingBox())!;
+    await page.mouse.move(
+      bounds.x + bounds.width / 2,
+      bounds.y + bounds.height / 2,
+    );
+    await page.mouse.wheel(0, -1400);
+    await expect(
+      canvas.locator(".candidate.fixed-size strong").first(),
+    ).toBeVisible();
+    await expect(canvas.locator(".candidate.compact")).toHaveCount(0);
+    await fit.click();
+    await expect(canvas.locator(".candidate.compact")).toHaveCount(521);
+  } finally {
+    await page.close();
+    await fixture.close();
+  }
+});
 
 for (const objectiveCount of [1, 3, 5, 6]) {
   test(`Population lays out cards with ${objectiveCount} primary objectives`, async ({

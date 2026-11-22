@@ -65,9 +65,15 @@ export function metricValue(
 
 export function metricAxes(
   snapshot: Pick<Snapshot, "research" | "workers" | "task">,
+  {
+    points = resultPoints(snapshot),
+    keep,
+  }: {
+    points?: ResultPoint[];
+    keep?: ReadonlySet<string>;
+  } = {},
 ): MetricAxis[] {
   const task = snapshot.task;
-  const accepted = resultPoints(snapshot);
   return [
     ...task.primary.map((o): MetricAxis => ({
       id: "primary:" + o.key,
@@ -82,8 +88,10 @@ export function metricAxes(
         source: "auxiliary",
         direction: o.direction,
       }))
-      .filter((axis) =>
-        accepted.some((w) => metricValue(w, axis) !== undefined),
+      .filter(
+        (axis) =>
+          keep?.has(axis.id) ||
+          points.some((w) => metricValue(w, axis) !== undefined),
       ),
   ];
 }

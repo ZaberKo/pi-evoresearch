@@ -107,13 +107,11 @@ export function MetricChart(props: Props) {
       <div className="chart-toolbar">
         <span className="muted">
           {mode === "radar"
-            ? "Fixed scale · baseline at 50% radius."
-            : "Fixed ranges · equal bounds centered."}{" "}
-          Out-of-range values are marked amber.
+            ? "Amber dots at the edge fall outside the chart’s current scale."
+            : "Axis ranges stay fixed as results arrive. Amber dots at the ends mark values beyond those ranges."}
         </span>
         <Button
           size="sm"
-          variant="ghost"
           icon={RotateCcw}
           onClick={() => setFrozen(metricRangesAt(snapshot, axes, null))}
         >

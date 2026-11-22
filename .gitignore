@@ -66,5 +66,6 @@ Temporary Items
 /test-results/
 /playwright-report/
 /.evoresearch/
+# Local preview runs and their generated cache.
 /.evoresearch-fixtures/
 *.tgz

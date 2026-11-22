@@ -1,20 +1,29 @@
-import { Crown, GitCompareArrows, SlidersHorizontal } from "lucide-react";
-import { useLayoutEffect, useMemo, useState } from "react";
+import {
+  ArrowUpRight,
+  Crown,
+  Download,
+  GitCompareArrows,
+  SlidersHorizontal,
+} from "lucide-react";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import type { Snapshot } from "@evo/protocol";
-import { Badge, Card, SectionHeading, SegmentedControl } from "@/components/ui";
+import { workerDescription } from "@evo/domain/worker";
+import {
+  Badge,
+  Button,
+  Card,
+  SectionHeading,
+  SegmentedControl,
+} from "@/components/ui";
 import { compactNumber, display } from "@/lib/model";
 import { CandidatePreview, useCandidatePreview } from "./CandidatePreview";
 import { directionLabel } from "./chart-common";
-import {
-  metricAxes,
-  metricLabel,
-  metricValue,
-  progressPoints,
-  displayFrontier,
-} from "./chart-metrics";
+import { metricLabel, metricValue, displayFrontier } from "./chart-metrics";
 import { FrontierScatter } from "./FrontierScatter";
 import { MetricChart, MetricSelection } from "./MetricChart";
 import { ProgressChart, type ProgressAxis } from "./ProgressChart";
+import { downloadResultsCsv } from "./results-csv";
+import { useResultMeasurements } from "./useResultMeasurements";
 import "./results.css";
 
 export function Results({
@@ -24,21 +33,14 @@ export function Results({
   snapshot: Snapshot;
   onSelect: (id: string) => void;
 }) {
-  const { research, workers, task, timeline } = snapshot;
-  const axes = useMemo(
-    () => metricAxes({ research, workers, task }),
-    [research, workers, task],
-  );
+  const { task } = snapshot;
   const [selected, setSelected] = useState(
-    () => new Set(axes.filter((a) => a.source === "primary").map((a) => a.id)),
+    () => new Set(task.primary.map((metric) => "primary:" + metric.key)),
   );
+  const { points: measured, axes } = useResultMeasurements(snapshot, selected);
   const visible = useMemo(
     () => axes.filter((a) => selected.has(a.id)),
     [axes, selected],
-  );
-  const measured = useMemo(
-    () => progressPoints({ research, workers, task, timeline }),
-    [research, workers, task, timeline],
   );
   const rankingAxes = useMemo(
     () => visible.filter((metric) => metric.direction),
@@ -49,11 +51,24 @@ export function Results({
     [measured, rankingAxes],
   );
   const frontierIds = useMemo(() => new Set(pf.map((point) => point.id)), [pf]);
+  const workers = useMemo(
+    () => new Map(snapshot.workers.map((worker) => [worker.worker_id, worker])),
+    [snapshot.workers],
+  );
   const frontierEmpty = rankingAxes.length
     ? "No result has measurements for every selected ranking metric."
     : "Select a metric with a min/max direction to rank results.";
   const [axis, setAxis] = useState<ProgressAxis>("elapsed");
-  const projection = visible.slice(0, 2);
+  const projection = useMemo(() => visible.slice(0, 2), [visible]);
+  const exportSelected = useCallback(
+    (ids: ReadonlySet<string>) =>
+      downloadResultsCsv(
+        measured.filter((point) => ids.has(point.id)),
+        visible,
+        "evoresearch-selected-results.csv",
+      ),
+    [measured, visible],
+  );
   const { preview, containerProps, close, keepOpen, scheduleClose } =
     useCandidatePreview();
   const candidate = measured.find((point) => point.id === preview?.id);
@@ -83,19 +98,36 @@ export function Results({
             selected={selected}
             onChange={setSelected}
           />
-          <div className="metric-legend">
-            <span className="metric-label metric-primary">
-              <i aria-hidden /> Primary objective
-            </span>
-            <span className="metric-label metric-auxiliary">
-              <i aria-hidden /> Auxiliary observation
-            </span>
+          <div className="results-header-actions">
+            <div className="metric-legend">
+              <span className="metric-label metric-primary">
+                <i aria-hidden /> Primary objective
+              </span>
+              <span className="metric-label metric-auxiliary">
+                <i aria-hidden /> Auxiliary observation
+              </span>
+            </div>
+            <Button
+              size="sm"
+              icon={Download}
+              title="Export all measured results at this event"
+              onClick={() => downloadResultsCsv(measured, visible)}
+            >
+              Export CSV
+            </Button>
           </div>
         </div>
         <p className="muted">
           Applies to all charts below, in the order shown: primary objectives,
           then numeric auxiliary observations. Missing values are omitted.
         </p>
+        {visible.length > 0 && (
+          <p className="muted results-chart-help">
+            Scroll to zoom, drag to pan, or hold <kbd>Shift</kbd> and drag to
+            draw a box. In Select points, click a point to select it or hold{" "}
+            <kbd>Shift</kbd> and click to add or remove it.
+          </p>
+        )}
       </section>
       <SectionHeading
         eyebrow="Measured results"
@@ -145,7 +177,13 @@ export function Results({
                   ?.description
               }
             </p>
-            <ProgressChart objective={o} points={measured} axis={axis} />
+            <ProgressChart
+              objective={o}
+              points={measured}
+              axis={axis}
+              onInteract={close}
+              onExport={exportSelected}
+            />
           </section>
         ))}
       </div>
@@ -161,10 +199,8 @@ export function Results({
               points={measured}
               axes={projection}
               frontierIds={frontierIds}
-              showCurve={
-                rankingAxes.length === projection.length &&
-                projection.every((metric) => metric.direction)
-              }
+              onInteract={close}
+              onExport={exportSelected}
             />
           ) : (
             <p className="muted">Select at least one metric above.</p>
@@ -187,30 +223,48 @@ export function Results({
         >
           {pf.length ? (
             <ol className="frontier-list">
-              {pf.map((w) => (
-                <li key={w.id}>
-                  <button type="button" data-candidate-id={w.id}>
-                    <code>{w.id}</code>
-                    <span className="frontier-values">
-                      {visible.map((a) => {
-                        const value = metricValue(w, a);
-                        return (
-                          <span
-                            key={a.id}
-                            className={`metric-${a.source}`}
-                            title={`${a.key}: ${display(value)}`}
-                          >
-                            <small>{a.key}</small>
-                            <b>
-                              {value === undefined ? "—" : compactNumber(value)}
-                            </b>
-                          </span>
-                        );
-                      })}
-                    </span>
-                  </button>
-                </li>
-              ))}
+              {pf.map((point) => {
+                const worker = workers.get(point.id);
+                const name = worker ? workerDescription(worker) : "Baseline";
+                return (
+                  <li key={point.id}>
+                    <button
+                      type="button"
+                      aria-label={`Open details for ${name}${worker ? ` (${point.id})` : ""}`}
+                      aria-describedby={`frontier-values-${point.id}`}
+                      onClick={() => onSelect(point.id)}
+                    >
+                      <span className="frontier-item-heading">
+                        <span className="frontier-item-name">{name}</span>
+                        <ArrowUpRight size={14} aria-hidden />
+                      </span>
+                      {worker && <code>{point.id}</code>}
+                      <span
+                        id={`frontier-values-${point.id}`}
+                        className="frontier-values"
+                      >
+                        {visible.map((axis) => {
+                          const value = metricValue(point, axis);
+                          return (
+                            <span
+                              key={axis.id}
+                              className={`metric-${axis.source}`}
+                              title={`${axis.key}: ${display(value)}`}
+                            >
+                              <small>{axis.key}</small>
+                              <b>
+                                {value === undefined
+                                  ? "—"
+                                  : compactNumber(value)}
+                              </b>
+                            </span>
+                          );
+                        })}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ol>
           ) : (
             <p className="muted">{frontierEmpty}</p>

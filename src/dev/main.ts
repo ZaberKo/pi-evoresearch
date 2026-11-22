@@ -1,8 +1,13 @@
-const usage =
-  "Usage: pnpm dev:fixtures [dashboard|tui] [running|paused|stopped]";
-const [ui = "dashboard", status = "running", ...extra] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const size = args[0] === "--10k" ? "10k" : "standard";
+if (size === "10k") args.shift();
+const refreshCache = args.at(-1) === "--refresh-cache";
+if (refreshCache) args.pop();
+const script = size === "10k" ? "dev:fixtures-10k" : "dev:fixtures";
+const usage = `Usage: pnpm ${script} [dashboard|tui] [running|paused|stopped] [--refresh-cache]`;
+const [ui = "dashboard", status = "running", ...extra] = args;
 
-if (ui === "--help" && process.argv.length === 3) console.log(usage);
+if (ui === "--help" && args.length === 1) console.log(usage);
 else if (
   extra.length ||
   (ui !== "dashboard" && ui !== "tui") ||
@@ -10,13 +15,15 @@ else if (
 ) {
   console.error(usage);
   process.exitCode = 2;
-} else if (ui === "dashboard") {
-  const { previewDashboard } = await import("../../web/dev.js");
-  await previewDashboard(status);
-} else if (!process.stdin.isTTY || !process.stdout.isTTY) {
+} else if (ui === "tui" && (!process.stdin.isTTY || !process.stdout.isTTY)) {
   console.error("Open the TUI preview in an interactive terminal.");
   process.exitCode = 1;
 } else {
-  const { previewTui } = await import("./tui.js");
-  await previewTui(status);
+  if (ui === "dashboard") {
+    const { previewDashboard } = await import("../../web/dev.js");
+    await previewDashboard(status, size, refreshCache);
+  } else {
+    const { previewTui } = await import("./tui.js");
+    await previewTui(status, size, refreshCache);
+  }
 }

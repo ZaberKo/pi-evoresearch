@@ -5,11 +5,22 @@ import { matchesKey } from "@earendil-works/pi-tui";
 import type { ResearchStatus } from "../protocol/index.js";
 import { ResearchPanel } from "../ui/panel.js";
 import { panelPreferences } from "../ui/preferences.js";
+import type { FixtureSize } from "./fixture-data.js";
 import { startFixture } from "./fixtures.js";
 
-export async function previewTui(status: ResearchStatus) {
+export async function previewTui(
+  status: ResearchStatus,
+  size: FixtureSize,
+  refreshCache: boolean,
+) {
   const cwd = process.cwd();
-  const fixture = await startFixture({ ui: "tui", status });
+  const fixture = await startFixture({
+    ui: "tui",
+    status,
+    size,
+    refreshCache,
+    report: console.log,
+  });
   const directory = fixture.connection.research.directory;
   let closing: Promise<void> | undefined;
   const close = () =>

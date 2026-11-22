@@ -37,6 +37,7 @@
     "test": "pnpm build && vitest run",
     "test:ui": "pnpm --filter @pi-evoresearch/dashboard test",
     "dev:fixtures": "node --import tsx src/dev/main.ts",
+    "dev:fixtures-10k": "node --import tsx src/dev/main.ts --10k",
     "dev:web": "pnpm --filter @pi-evoresearch/dashboard dev",
     "prepack": "pnpm build",
     "check:pack": "tsx scripts/check-pack.ts",

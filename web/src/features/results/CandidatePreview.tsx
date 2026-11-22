@@ -1,6 +1,7 @@
 import { ArrowUpRight, X } from "lucide-react";
 import {
   useEffect,
+  useCallback,
   useLayoutEffect,
   useRef,
   useState,
@@ -22,10 +23,10 @@ export function useCandidatePreview() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const closing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const cancelClose = () => clearTimeout(closing.current);
-  const close = () => {
-    cancelClose();
+  const close = useCallback(() => {
+    clearTimeout(closing.current);
     setPreview(null);
-  };
+  }, []);
   const scheduleClose = () => {
     cancelClose();
     closing.current = setTimeout(() => {

@@ -80,6 +80,71 @@ for (const status of ["running", "paused", "stopped"] as const)
           ).toBeVisible();
           expect(new URL(page.url()).hash).toBe("");
           await page.getByRole("link", { name: /Results/ }).click();
+          await expect(page.locator(".frontier-curve")).toBeVisible();
+          const p95 = page.getByRole("checkbox", { name: "p95_latency_ms" });
+          await expect(p95).not.toBeChecked();
+          await p95.check();
+          await expect(
+            page.getByRole("img", {
+              name: "p95_latency_ms measured results and historical best",
+            }),
+          ).toBeVisible();
+          await expect(page.locator(".frontier-curve")).toBeVisible();
+          if (status === "running" && hostname === "127.0.0.1") {
+            const cards = page.locator(".chart-grid > .chart-card");
+            await expect(cards).toHaveCount(4);
+            for (const [width, columns] of [
+              [390, 1],
+              [1280, 2],
+              [2880, 4],
+            ] as const) {
+              await page.setViewportSize({ width, height: 1000 });
+              await expect
+                .poll(() =>
+                  cards.evaluateAll((items) => {
+                    const top = items[0]!.getBoundingClientRect().top;
+                    return items.filter(
+                      (item) => item.getBoundingClientRect().top === top,
+                    ).length;
+                  }),
+                )
+                .toBe(columns);
+            }
+            await expect(page.locator(".results-chart-help")).toHaveCount(1);
+            const tools = cards.first().locator(".result-plot-tools");
+            expect(await tools.getByRole("button").allTextContents()).toEqual([
+              "Box zoom",
+              "Select points",
+              "",
+            ]);
+            const reset = tools.getByRole("button", { name: "Reset zoom" });
+            await expect(reset).toBeDisabled();
+            await expect(reset).toHaveCSS("border-top-style", "solid");
+            await expect(reset).not.toHaveCSS(
+              "border-top-color",
+              "rgba(0, 0, 0, 0)",
+            );
+            const scatter = page.locator(".frontier-plot");
+            const height = () =>
+              scatter.evaluate(
+                (svg: SVGSVGElement) => svg.viewBox.baseVal.height,
+              );
+            await expect.poll(height).toBeGreaterThan(400);
+            await page.setViewportSize({ width: 1440, height: 1000 });
+            await expect.poll(height).toBeLessThan(400);
+            const scatterCard = page
+              .locator(".chart-card")
+              .filter({ has: scatter });
+            const frontierCard = page.locator(".frontier-card");
+            await expect
+              .poll(async () =>
+                Math.abs(
+                  (await scatterCard.boundingBox())!.height -
+                    (await frontierCard.boundingBox())!.height,
+                ),
+              )
+              .toBeLessThan(1);
+          }
           await page
             .locator(".frontier-plot")
             .getByRole("button")
@@ -87,7 +152,7 @@ for (const status of ["running", "paused", "stopped"] as const)
             .click();
           await expect(
             page.getByRole("region", { name: "Result summary" }),
-          ).toBeVisible();
+          ).toContainText("p95_latency_ms");
           await page
             .getByRole("button", { name: "Close result summary" })
             .click();

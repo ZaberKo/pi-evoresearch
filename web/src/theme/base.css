@@ -224,6 +224,13 @@ input[type="range"] {
 [data-theme="light"] .react-flow {
   --xy-minimap-mask-background-color: rgb(16 40 42 / 0.08);
 }
+.static-grid .react-flow {
+  background-image: radial-gradient(
+    var(--color-canvas-dots) 0.65px,
+    transparent 0.9px
+  );
+  background-size: 20px 20px;
+}
 .react-flow__node {
   outline-offset: 4px;
   border-radius: var(--radius-lg);

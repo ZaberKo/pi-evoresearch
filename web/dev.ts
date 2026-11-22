@@ -3,14 +3,26 @@ import { createServer as createHttpsServer } from "node:https";
 import type { Duplex } from "node:stream";
 import { createServer, type ViteDevServer } from "vite";
 import type { ResearchStatus } from "../src/protocol/index.js";
+import type { FixtureSize } from "../src/dev/fixture-data.js";
 import { startFixture } from "../src/dev/fixtures.js";
 import { dashboardTls } from "../src/server/tls.js";
 
-export async function previewDashboard(status: ResearchStatus) {
+export async function previewDashboard(
+  status: ResearchStatus,
+  size: FixtureSize,
+  refreshCache: boolean,
+) {
   // Keep the disposable data and Vite in one process, with one shutdown path.
   const devOrigins: string[] = [];
   const httpsServer = createHttpsServer(await dashboardTls(null));
-  const fixture = await startFixture({ ui: "dashboard", status, devOrigins });
+  const fixture = await startFixture({
+    ui: "dashboard",
+    status,
+    size,
+    refreshCache,
+    report: console.log,
+    devOrigins,
+  });
   const connections = new Set<Duplex>();
   httpsServer.on("connection", (socket) => {
     connections.add(socket);
@@ -81,7 +93,7 @@ export async function previewDashboard(status: ResearchStatus) {
     const origin = "https://127.0.0.1:" + bound.port;
     devOrigins.push(origin, "https://localhost:" + bound.port);
     process.stdout.write(
-      `\nDashboard ready (${status} demo).\n` +
+      `\nDashboard ready (${status} demo${size === "10k" ? ", 10,000 Workers" : ""}).\n` +
         origin +
         "/#token=" +
         encodeURIComponent(fixture.connection.token) +

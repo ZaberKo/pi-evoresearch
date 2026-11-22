@@ -85,6 +85,26 @@ test("limits saved Agent branches and paginates execution and review history ind
     await expect(page.locator(".agents-cutoff-mobile")).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 1000 });
 
+    await page.getByRole("link", { name: "Population" }).click();
+    const population = page.getByLabel("Population inheritance canvas");
+    const first = population.locator('[data-id="baseline"]');
+    const last = population.locator('[data-id="current"]');
+    await expect(first).toBeInViewport();
+    await expect(last).toBeInViewport();
+    const zoom = () =>
+      population
+        .locator(".react-flow__viewport")
+        .evaluate(
+          (node) => new DOMMatrixReadOnly(getComputedStyle(node).transform).a,
+        );
+    const fitted = await zoom();
+    expect(fitted).toBeLessThan(0.2);
+    await population.locator(".react-flow__controls-zoomout").click();
+    await expect.poll(zoom).toBeLessThan(fitted);
+    await population.locator(".react-flow__controls-fitview").click();
+    await expect.poll(zoom).toBeCloseTo(fitted, 3);
+    await expect(last).toBeInViewport();
+
     await page.getByRole("link", { name: "Activity" }).click();
     const executions = page.locator(".card").filter({
       has: page.getByRole("heading", { name: "Experiment executions" }),
@@ -92,21 +112,22 @@ test("limits saved Agent branches and paginates execution and review history ind
     const reviews = page.locator(".card").filter({
       has: page.getByRole("heading", { name: "Implementation reviews" }),
     });
-    await expect(executions.locator("details")).toHaveCount(50);
-    await expect(reviews.locator("details")).toHaveCount(50);
+    await expect(executions.locator("details")).toHaveCount(15);
+    await expect(reviews.locator("details")).toHaveCount(15);
     await executions
       .getByRole("button", { name: "Next experiment executions page" })
       .click();
     await expect(executions.getByRole("navigation")).toContainText(
-      "51–100 of 103",
+      "16–30 of 103",
     );
-    await expect(reviews.getByRole("navigation")).toContainText("1–50 of 103");
-    await executions
-      .getByRole("button", { name: "Next experiment executions page" })
-      .click();
-    await expect(executions.locator("details")).toHaveCount(3);
+    await expect(reviews.getByRole("navigation")).toContainText("1–15 of 103");
+    for (let pageNumber = 3; pageNumber <= 7; pageNumber++)
+      await executions
+        .getByRole("button", { name: "Next experiment executions page" })
+        .click();
+    await expect(executions.locator("details")).toHaveCount(13);
     await expect(executions.getByRole("navigation")).toContainText(
-      "101–103 of 103",
+      "91–103 of 103",
     );
     await expect(reviews.locator("details").first()).toContainText("saved-102");
     await expect(
@@ -117,9 +138,7 @@ test("limits saved Agent branches and paginates execution and review history ind
     await reviews
       .getByRole("button", { name: "Next implementation reviews page" })
       .click();
-    await expect(reviews.getByRole("navigation")).toContainText(
-      "51–100 of 103",
-    );
+    await expect(reviews.getByRole("navigation")).toContainText("16–30 of 103");
     await page
       .getByRole("slider", { name: "History event sequence" })
       .press("Home");

@@ -77,7 +77,10 @@ export function App() {
         researchId={meta?.research_id ?? research.research_id}
         historical={historical}
       />
-      <main className={page === "agents" ? "main agents-workspace" : "main"}>
+      <main
+        className={page === "agents" ? "main agents-workspace" : "main"}
+        data-page={page}
+      >
         <Topbar
           snapshot={snapshot}
           pageTitle={pages.find((p) => p.id === page)!.title}

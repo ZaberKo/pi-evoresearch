@@ -100,17 +100,23 @@ export function FlowCanvas<N extends Node, E extends Edge = Edge>({
   label,
   children,
   fitNodes,
+  staticGrid = false,
   ...props
 }: ReactFlowProps<N, E> & {
   className?: string;
   label?: string;
   children?: ReactNode;
   fitNodes?: (node: Node) => boolean;
+  staticGrid?: boolean;
 }) {
   const [theme] = useTheme();
   return (
     <div
-      className={clsx("flow-frame tree-canvas", className)}
+      className={clsx(
+        "flow-frame tree-canvas",
+        { "static-grid": staticGrid },
+        className,
+      )}
       aria-label={label}
     >
       <ReactFlow<N, E>
@@ -124,7 +130,9 @@ export function FlowCanvas<N extends Node, E extends Edge = Edge>({
         colorMode={theme}
         {...props}
       >
-        <Background variant={BackgroundVariant.Dots} gap={20} size={1.3} />
+        {!staticGrid && (
+          <Background variant={BackgroundVariant.Dots} gap={20} size={1.3} />
+        )}
         <Controls showInteractive={false} fitViewOptions={flowFitOptions} />
         <MiniMap
           pannable

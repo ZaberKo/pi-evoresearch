@@ -9,6 +9,29 @@ interface FixtureWorker {
   note: string;
 }
 
+export function fixtureRandom(seed: number) {
+  let state = seed;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
+}
+
+/** Return reproducible proposal intervals in milliseconds. */
+export function fixtureWorkerIntervals(
+  count: number,
+  minSeconds: number,
+  maxSeconds: number,
+): number[] {
+  const random = fixtureRandom(0x4d595df4);
+  return Array.from(
+    { length: count },
+    () =>
+      1000 *
+      (minSeconds + Math.floor(random() * (maxSeconds - minSeconds + 1))),
+  );
+}
+
 /** Explicit proposals make each row recognisable across Agents and Population. */
 export const fixtureWorkers: readonly FixtureWorker[] = [
   {

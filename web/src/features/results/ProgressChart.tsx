@@ -1,136 +1,91 @@
-import { duration, compactNumber, normalize } from "@/lib/model";
-import { chartFrame, ChartEmpty } from "./chart-common";
+import { memo, useMemo } from "react";
+import { compactNumber, duration } from "@/lib/model";
 import {
   metricValue,
   type MetricAxis,
   type ProgressPoint,
 } from "./chart-metrics";
-import { useChartWidth } from "./useChartWidth";
+import { pointRange, ResultPlot, type ChartPoint } from "./ResultPlot";
+import { paddedRange } from "./plot-viewport";
 
 export type ProgressAxis = "elapsed" | "count";
 
-/** Measured values over time; with a direction, a step line tracks the best so far. */
-export function ProgressChart({
+/** Measured values over time, with a step at each improvement. */
+export const ProgressChart = memo(function ProgressChart({
   objective: o,
   points,
   axis,
+  onInteract,
+  onExport,
 }: {
   objective: MetricAxis;
   points: ProgressPoint[];
   axis: ProgressAxis;
+  onInteract: () => void;
+  onExport: (ids: ReadonlySet<string>) => void;
 }) {
-  const { ref, width } = useChartWidth();
-  const frame = { ...chartFrame, width };
-  const samples = points.flatMap((w, index) => {
-    const value = metricValue(w, o);
-    return value === undefined ? [] : [{ w, index, value }];
-  });
-  if (!samples.length) return <ChartEmpty />;
-  const values = samples.map((s) => s.value);
-  let low = Math.min(...values),
-    high = Math.max(...values);
-  const span = high - low || Math.abs(high) * 0.1 || 1;
-  const padding =
-    (Number.isFinite(span) ? span : Math.max(Math.abs(low), Math.abs(high))) *
-    0.12;
-  low = Math.max(-Number.MAX_VALUE, low - padding);
-  high = Math.min(Number.MAX_VALUE, high + padding);
-  const xs = samples.map(({ w, index }) =>
-    axis === "count" ? index : w.elapsed,
-  );
+  const { samples, best } = useMemo(() => {
+    const samples: ChartPoint[] = [];
+    const best: ChartPoint[] = [];
+    points.forEach((point, index) => {
+      const y = metricValue(point, o);
+      if (y === undefined) return;
+      const sample = {
+        id: point.id,
+        label: point.id + " " + o.key + " " + y,
+        x: axis === "count" ? index : point.elapsed,
+        y,
+      };
+      samples.push(sample);
+      const previous = best.at(-1);
+      if (
+        !previous ||
+        (o.direction === "min" ? y < previous.y : y > previous.y)
+      ) {
+        best.push(sample);
+      }
+    });
+    const last = samples.at(-1);
+    if (last && best.at(-1) !== last) best.push({ ...last, y: best.at(-1)!.y });
+    return { samples, best };
+  }, [points, o, axis]);
+  const count = Math.max(0, points.length - 1);
   const maxX = Math.max(
     1,
-    axis === "count" ? points.length - 1 : (points.at(-1)?.elapsed ?? 0),
+    axis === "count" ? count : (points.at(-1)?.elapsed ?? 0),
   );
-  const px = (x: number) =>
-    frame.left + (x / maxX) * (frame.width - frame.left - frame.right);
-  const py = (y: number) =>
-    frame.height -
-    frame.bottom -
-    normalize(y, [low, high], "max") *
-      (frame.height - frame.top - frame.bottom);
-  // Convex interpolation avoids overflowing high - low for finite extremes.
-  const tick = (fraction: number) => low * (1 - fraction) + high * fraction;
-  let best = o.direction === "max" ? -Infinity : Infinity;
-  let path = "";
-  samples.forEach((_, i) => {
-    const value = values[i]!;
-    if (!o.direction || (o.direction === "max" ? value > best : value < best)) {
-      best = value;
-    }
-    path +=
-      i === 0
-        ? "M" + px(xs[i]!) + "," + py(best)
-        : !o.direction
-          ? " L" + px(xs[i]!) + "," + py(best)
-          : " H" + px(xs[i]!) + " V" + py(best);
-  });
-  const floor = frame.height - frame.bottom;
-  const area =
-    o.direction && samples.length > 1
-      ? `${path} V${floor} H${px(xs[0]!)} Z`
-      : null;
+
   return (
-    <div ref={ref} className={`progress-chart series-${o.source}`}>
-      <svg
-        className="plot"
-        viewBox={"0 0 " + frame.width + " " + frame.height}
-        role="img"
-        aria-label={
-          o.key +
-          (o.direction
-            ? " measured results and historical best"
-            : " measured results")
-        }
-      >
-        {[0, 0.5, 1].map((t) => (
-          <g key={t}>
-            <line
-              className="gridline"
-              x1={frame.left}
-              x2={frame.width - frame.right}
-              y1={py(tick(t))}
-              y2={py(tick(t))}
-            />
-            <text
-              className="axis-label"
-              x={frame.left - 10}
-              y={py(tick(t)) + 4}
-              textAnchor="end"
-            >
-              {compactNumber(tick(t))}
-            </text>
-          </g>
-        ))}
-        {area && <path className="progress-area" d={area} />}
-        <path className="progress-line" d={path} />
-        {samples.map(({ w }, i) => (
-          <circle
-            data-candidate-id={w.id}
-            className="data-point"
-            tabIndex={0}
-            role="button"
-            aria-label={w.id + " " + o.key + " " + values[i]}
-            key={w.id}
-            cx={px(xs[i]!)}
-            cy={py(values[i]!)}
-            r={5}
-          />
-        ))}
-        <text className="axis-label" x={frame.left} y={frame.height - 10}>
-          0
-        </text>
-        <text
-          className="axis-label"
-          x={frame.width - frame.right}
-          y={frame.height - 10}
-          textAnchor="end"
-        >
-          {axis === "count"
-            ? points.length - 1 + " measured workers"
-            : duration(maxX)}
-        </text>
-      </svg>
-    </div>
+    <ResultPlot
+      key={axis}
+      label={
+        o.key +
+        (o.direction
+          ? " measured results and historical best"
+          : " measured results")
+      }
+      className={`progress-chart series-${o.source}`}
+      points={samples}
+      fit={{ x: [0, maxX], y: paddedRange(pointRange(samples, "y"), 0.12) }}
+      line={
+        o.direction
+          ? { kind: "step", points: best }
+          : { kind: "progress", points: samples }
+      }
+      progress
+      formatX={(x, span, end) => {
+        if (x === 0) return "0";
+        if (axis === "count")
+          return (
+            (count === 0 && x === maxX ? "0" : compactNumber(x)) +
+            (end ? " measured workers" : "")
+          );
+        if (Math.abs(x) < 1000 || span < 120_000)
+          return compactNumber(x / 1000, 10) + "s";
+        return (x < 0 ? "−" : "") + duration(Math.abs(x));
+      }}
+      onInteract={onInteract}
+      onExport={onExport}
+    />
   );
-}
+});

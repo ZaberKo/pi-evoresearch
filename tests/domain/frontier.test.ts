@@ -83,6 +83,20 @@ describe("Pareto population", () => {
       ),
     ).toEqual(["valid"]);
   });
+  it("rejects second-objective ties with a worse first objective and handles extreme values", () => {
+    const large = Number.MAX_VALUE;
+    const population = [
+      worker("only-ties-y", -large, 1),
+      worker("best-x", large, 4),
+      worker("better-y", 0, 1),
+      worker("ties-both", 0, 1),
+      worker("only-ties-x", 0, 4),
+      worker("best-y", -large, -large),
+    ];
+    expect(paretoFront(population, objectives).map((w) => w.worker_id)).toEqual(
+      ["best-x", "better-y", "ties-both", "best-y"],
+    );
+  });
   it("returns tied single-objective best values without counting missing metrics", () => {
     expect(
       paretoFront(

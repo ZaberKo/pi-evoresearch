@@ -708,9 +708,7 @@ for (const objectiveCount of [2, 3]) {
         '.metric-chart[aria-label="Frontier coordinates"]',
       );
       await expect(coordinates.getByRole("group")).toHaveCount(0);
-      await expect(page.locator(".frontier-curve")).toHaveCount(
-        objectiveCount === 2 ? 1 : 0,
-      );
+      await expect(page.locator(".frontier-curve")).toHaveCount(1);
       const scatter = page.locator(".frontier-plot");
       expect(
         new Set(
@@ -812,10 +810,11 @@ for (const objectiveCount of [2, 3]) {
         ids[2]!,
       );
       const grid = page.locator(".chart-grid");
-      const gridWidth = (await grid.boundingBox())!.width;
-      expect(
-        (await grid.locator(".chart-card").boundingBox())!.width,
-      ).toBeLessThan(gridWidth * 0.55);
+      const charts = grid.locator(".chart-card");
+      await expect(charts).toHaveCount(1);
+      expect((await charts.boundingBox())!.width).toBeCloseTo(
+        (await grid.boundingBox())!.width,
+      );
       expect(
         await coordinates.locator('svg[role="img"]').innerHTML(),
       ).not.toMatch(/NaN|Infinity/);
@@ -823,7 +822,7 @@ for (const objectiveCount of [2, 3]) {
         .getByRole("checkbox", { name: "energy", exact: true })
         .check();
       await expect(coordinates.locator(".metric-axis")).toHaveCount(2);
-      await expect(page.locator(".chart-grid .chart-card")).toHaveCount(2);
+      await expect(charts).toHaveCount(2);
       for (const selector of [
         ".chart-heading .metric-auxiliary",
         ".frontier-plot .metric-auxiliary",

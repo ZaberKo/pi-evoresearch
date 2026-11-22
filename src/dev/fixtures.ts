@@ -3,10 +3,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ResearchStatus } from "../protocol/index.js";
 import { startServer } from "../server/index.js";
-import { Store } from "../store/index.js";
+import type { Store } from "../store/index.js";
 import { finishResearchRun } from "../supervisor/recovery.js";
 import { ResearchService } from "../supervisor/service.js";
-import { seedFixtureData } from "./fixture-data.js";
+import { prepareFixture } from "./fixture-cache.js";
+import type { FixtureSize } from "./fixture-data.js";
 import { fixtureLiveSessions } from "./fixture-sessions.js";
 
 async function applyFixtureState(
@@ -36,15 +37,21 @@ async function applyFixtureState(
 
 /** Shared experiment data, isolated from both Pi and the real research store. */
 export async function startFixture(
-  options: { status: ResearchStatus } & (
-    { ui: "tui" } | { ui: "dashboard"; devOrigins: string[] }
-  ),
+  options: {
+    status: ResearchStatus;
+    size?: FixtureSize;
+    refreshCache?: boolean;
+    cacheDirectory?: string;
+    report?: (message: string) => void;
+  } & ({ ui: "tui" } | { ui: "dashboard"; devOrigins: string[] }),
 ) {
   const root = fileURLToPath(
     new URL("../../.evoresearch-fixtures/", import.meta.url),
   );
   await mkdir(root, { recursive: true });
-  const directory = await mkdtemp(join(root, "run-"));
+  const directory = await mkdtemp(
+    join(root, options.size === "10k" ? "run-10k-" : "run-"),
+  );
   let store: Store | undefined;
   let server: Awaited<ReturnType<typeof startServer>> | undefined;
   let closing: Promise<void> | undefined;
@@ -61,12 +68,15 @@ export async function startFixture(
       }
     })());
   try {
-    store = new Store(join(directory, "state.sqlite"));
-    const { status } = options;
-    const { researchId, conversations, dashboard } = await seedFixtureData(
-      store,
+    const { status, size = "standard" } = options;
+    const fixture = await prepareFixture(
+      options.cacheDirectory ?? join(root, "cache"),
       directory,
+      size,
+      { refresh: options.refreshCache, report: options.report },
     );
+    store = fixture.store;
+    const { researchId, conversations, dashboard } = fixture;
     const service = new ResearchService(store, researchId);
     await applyFixtureState(store, service, status);
     const live = fixtureLiveSessions(conversations, status);

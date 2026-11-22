@@ -1,12 +1,14 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { command, get, sessionLog, snapshot } from "../../src/client.js";
 import { startFixture } from "../../src/dev/fixtures.js";
 import { Store } from "../../src/store/index.js";
 import { liveConversation } from "../../src/ui/remote-session.js";
+import { populationView } from "../../src/ui/population.js";
 import { aggregateResult } from "../../src/evaluation/result.js";
 import { checkBaseline } from "../../src/evaluation/baseline.js";
 import { validateWorkerState } from "../../src/evaluation/validation.js";
@@ -18,14 +20,48 @@ import {
 import { git } from "../../src/git.js";
 import { TERMINAL_WORKERS } from "../../src/protocol/index.js";
 
+let cacheDirectory: string;
+beforeAll(async () => {
+  cacheDirectory = await mkdtemp(join(tmpdir(), "evo-fixture-cache-"));
+});
+afterAll(async () => {
+  await rm(cacheDirectory, { recursive: true, force: true });
+});
+
+function hasUnevenGaps(times: number[]) {
+  return new Set(times.slice(1).map((time, i) => time - times[i]!)).size > 1;
+}
+
 it.each(["running", "paused", "stopped"] as const)(
   "serves %s demo data through the TUI's session and input APIs",
   async (status) => {
-    const { connection, close } = await startFixture({ ui: "tui", status });
+    const { connection, close } = await startFixture({
+      ui: "tui",
+      status,
+      cacheDirectory,
+    });
     try {
       const data = await snapshot(connection);
       expect(data.research.status).toBe(status);
+      expect(
+        hasUnevenGaps(data.workers.map((worker) => worker.created_at)),
+      ).toBe(true);
       expect(await checkBaseline(data.task)).toEqual(data.research.baseline);
+      const view = (index: number, page: "list" | "details") =>
+        populationView({
+          snapshot: data,
+          rows: data.workers,
+          index,
+          page,
+          width: 120,
+          height: 35,
+          scroll: 0,
+        }).lines.join("\n");
+      expect(view(-1, "list")).toContain("Aux: p95_latency_ms 62");
+      expect(view(-1, "details")).toMatch(
+        /p95_latency_ms ↓ lower is better:\s+62/,
+      );
+      expect(view(-1, "details")).toContain("Prepared baseline");
       expect(
         new Set(data.workers.map((worker) => worker.description)).size,
       ).toBe(data.workers.length);
@@ -172,6 +208,14 @@ it.each(["running", "paused", "stopped"] as const)(
       const completedWorker = data.workers.find(
         (worker) => worker.worker_id === later!.worker_id,
       )!;
+      const completedIndex = data.workers.indexOf(completedWorker);
+      expect(view(completedIndex, "list")).toContain(
+        "Aux: p95_latency_ms 37.6",
+      );
+      expect(view(completedIndex, "details")).toMatch(
+        /p95_latency_ms ↓ lower is better:\s+37\.6/,
+      );
+      expect(view(completedIndex, "details")).toContain('"repeat": 2');
       const artifact = (kind: string, evaluation?: string, seq?: number) =>
         get<{ text: string }>(
           connection,
@@ -376,3 +420,136 @@ it.each(["running", "paused", "stopped"] as const)(
     expect(existsSync(connection.research.directory)).toBe(false);
   },
 );
+
+it("reuses fixture evidence with isolated run state and invalidates an older cache key", async () => {
+  const log: string[] = [];
+  const options = {
+    ui: "tui",
+    status: "running",
+    cacheDirectory,
+    report: (message: string) => log.push(message),
+  } as const;
+  const first = await startFixture(options);
+  try {
+    await command(first.connection, "message", {
+      text: "Only this preview receives the message",
+      mode: "queue",
+    });
+    const repeated = await startFixture({ ...options, status: "paused" });
+    try {
+      expect(log.at(-1)).toMatch(/Using cached fixture/);
+      const [original, paused] = await Promise.all([
+        snapshot(first.connection),
+        snapshot(repeated.connection),
+      ]);
+      expect(paused.research.directory).not.toBe(original.research.directory);
+      expect(repeated.connection.token).not.toBe(first.connection.token);
+      expect(original.research.status).toBe("running");
+      expect(paused.research.status).toBe("paused");
+      expect(original.messages).toHaveLength(1);
+      expect(paused.messages).toHaveLength(0);
+      expect(paused.research.researcher_session).toEqual(
+        original.research.researcher_session,
+      );
+      const originalAge =
+        original.workers[0]!.created_at - original.research.created_at;
+      expect(paused.research.created_at).toBeGreaterThan(
+        original.research.created_at,
+      );
+      expect(paused.workers[0]!.created_at - paused.research.created_at).toBe(
+        originalAge,
+      );
+      const before = await get<typeof paused>(
+        repeated.connection,
+        "/api/snapshot?as_of=1",
+      );
+      expect(before.research.directory).toBe(paused.research.directory);
+      expect(before.research.created_at).toBe(paused.research.created_at);
+      expect(before.workers).toHaveLength(0);
+    } finally {
+      await repeated.close();
+    }
+
+    const pointer = join(cacheDirectory, "standard", "current.json");
+    const older = JSON.parse(await readFile(pointer, "utf8"));
+    await writeFile(pointer, JSON.stringify({ ...older, key: "stale" }));
+    const regenerated = await startFixture(options);
+    try {
+      expect(log.at(-1)).toMatch(/Preparing the fixture/);
+      expect(
+        regenerated.connection.research.researcher_session?.file_path,
+      ).not.toBe(first.connection.research.researcher_session?.file_path);
+      // An open preview can still read the seed it was started from.
+      const history = await sessionLog(first.connection, "researcher");
+      expect(history.total).toBeGreaterThan(0);
+    } finally {
+      await regenerated.close();
+    }
+  } finally {
+    await first.close();
+  }
+});
+
+it("serves the 10k population and measured history from the shared fixture", async () => {
+  const { connection, close } = await startFixture({
+    ui: "tui",
+    status: "running",
+    size: "10k",
+    cacheDirectory,
+  });
+  try {
+    const data = await snapshot(connection);
+    expect(data.workers).toHaveLength(10_000);
+    expect(data.research.worker_launches).toBe(10_000);
+    const firstWorkers = data.workers.slice(0, 12);
+    expect(hasUnevenGaps(firstWorkers.map((worker) => worker.created_at))).toBe(
+      true,
+    );
+    expect(
+      hasUnevenGaps(firstWorkers.map((worker) => worker.finished_at!)),
+    ).toBe(true);
+    expect(data.reviews.length).toBeGreaterThan(9_500);
+    expect(data.evaluations.length).toBeGreaterThan(9_500);
+    const depths = new Map<string, number>();
+    const layers = new Map<number, number>();
+    for (const worker of data.workers) {
+      const parent = worker.parent_worker_id;
+      if (parent) expect(depths.has(parent)).toBe(true);
+      const depth = (parent ? depths.get(parent)! : 0) + 1;
+      depths.set(worker.worker_id, depth);
+      layers.set(depth, (layers.get(depth) ?? 0) + 1);
+    }
+    expect(layers.size).toBeGreaterThan(100);
+    expect(Math.max(...layers.values())).toBeLessThan(200);
+    expect(data.workers.some((worker) => worker.session && worker.report)).toBe(
+      true,
+    );
+    const before = await get<typeof data>(connection, "/api/snapshot?as_of=1");
+    expect(before.workers).toHaveLength(0);
+
+    const benchmark = data.workers.find((worker) => worker.parent_worker_id)!;
+    const parent = data.workers.find(
+      (worker) => worker.worker_id === benchmark.parent_worker_id,
+    )!;
+    expect(parent.status).toBe("completed");
+    expect(parent.finished_at).toBeLessThan(benchmark.created_at);
+    expect(parent.result?.auxiliary.p95_latency_ms).toEqual(expect.any(Number));
+    expect(data.timing.recorded_at - before.timing.recorded_at).toBeGreaterThan(
+      2 * 24 * 60 * 60 * 1000,
+    );
+
+    const tail = populationView({
+      snapshot: data,
+      rows: data.workers,
+      index: data.workers.length - 1,
+      width: 120,
+      height: 35,
+      scroll: 0,
+    });
+    expect(tail.lines[0]).toContain("10001/10001");
+    expect(tail.lines.join("\n")).toContain(data.workers.at(-1)!.description);
+  } finally {
+    await close();
+  }
+  expect(existsSync(connection.research.directory)).toBe(false);
+}, 60_000);

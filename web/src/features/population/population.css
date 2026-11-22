@@ -1,5 +1,8 @@
 /* Panel + toolbar -------------------------------------------------------- */
 .population-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   padding: 0;
   overflow: hidden;
 }
@@ -44,7 +47,10 @@
   font-variant-numeric: tabular-nums;
 }
 .population-canvas {
-  height: clamp(460px, calc(100vh - 304px - var(--history-bar-height)), 760px);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-height: 240px;
 }
 
 .tree-legend {
@@ -101,6 +107,20 @@
 }
 .react-flow__node:hover .candidate {
   border-color: var(--color-accent-border);
+}
+.candidate.fixed-size {
+  width: 100%;
+  min-height: 100%;
+}
+.candidate.compact {
+  background: var(--color-border-strong);
+  border: 0;
+  box-shadow: none;
+}
+.candidate.compact.frontier,
+.candidate.compact.baseline,
+.candidate.compact.selected {
+  background: var(--color-accent);
 }
 .candidate.frontier {
   border-color: color-mix(
@@ -229,7 +249,6 @@
 
 /* Mobile list ------------------------------------------------------------ */
 .mobile-worker-list {
-  display: none;
   margin: 0;
   padding: var(--space-3);
   list-style: none;
@@ -536,9 +555,6 @@
   .population-canvas,
   .tree-legend {
     display: none;
-  }
-  .mobile-worker-list {
-    display: block;
   }
   .population-count {
     flex-basis: 100%;

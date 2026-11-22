@@ -24,7 +24,7 @@ import { terminal } from "@/lib/model";
 import { workerState } from "@/lib/status";
 import "./activity.css";
 
-const pageSize = 50;
+const pageSize = 15;
 
 function ActivityList<T>({
   label,

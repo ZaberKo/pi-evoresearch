@@ -26,20 +26,42 @@ import {
   workerConversation,
 } from "./fixture-sessions.js";
 import { researchFixtureDocuments } from "./fixture-spec.js";
-import { fixtureWorkers } from "./fixture-workers.js";
+import { fixtureWorkers, fixtureWorkerIntervals } from "./fixture-workers.js";
 import { saveWorkerArtifact, seedBaseline } from "./fixture-artifacts.js";
+import {
+  seedWorkerHistory,
+  stressWorkerTotal,
+} from "./fixture-worker-history.js";
+
+export type FixtureSize = "standard" | "10k";
 
 /** Write one scenario in the order its records become visible in history. */
-export async function seedFixtureData(store: Store, directory: string) {
+export async function seedFixtureData(
+  store: Store,
+  directory: string,
+  size: FixtureSize = "standard",
+) {
   const researchId = id();
+  const historicalIntervals =
+    size === "10k"
+      ? fixtureWorkerIntervals(stressWorkerTotal - fixtureWorkers.length, 9, 33)
+      : [];
+  // Allow enough time for the complete Git-backed examples to finish before
+  // the next proposal starts, even when the gaps and number of examples change.
+  const demoIntervals = fixtureWorkerIntervals(fixtureWorkers.length, 105, 195);
   const limits: TaskLimits = {
     max_concurrent_workers: 4,
-    max_proposals: 30,
+    max_proposals: size === "10k" ? null : 30,
     max_walltime: null,
     max_parallel_evaluations: null,
     evaluation_timeout_seconds: null,
   };
-  const started = Date.now() - 3600000;
+  const started =
+    Date.now() -
+    Math.max(
+      3_600_000,
+      demoIntervals.reduce((sum, gap) => sum + gap, 0),
+    );
   const config = mergeConfig();
   const { repo, branch, baseline } = await seedBaseline(directory);
   const research: Research = {
@@ -52,7 +74,10 @@ export async function seedFixtureData(store: Store, directory: string) {
       comparison_hash: "demo",
       repo,
       base_branch: branch,
-      title: "Model architecture search (demo)",
+      title:
+        size === "10k"
+          ? "Model architecture search (10k demo)"
+          : "Model architecture search (demo)",
 
       primary: [
         {
@@ -63,18 +88,26 @@ export async function seedFixtureData(store: Store, directory: string) {
         {
           key: "latency_ms",
           direction: "min",
-          description: "Inference latency",
+          description: "Median inference latency",
         },
         { key: "memory_mb", direction: "min", description: "Peak memory" },
       ],
-      auxiliary: [{ key: "notes", description: "Observed behavior" }],
+      auxiliary: [
+        {
+          key: "p95_latency_ms",
+          direction: "min",
+          description: "95th percentile inference latency",
+        },
+        { key: "notes", description: "Observed behavior" },
+      ],
       limits,
     }),
     baseline,
     config,
     status: "running",
     pause_reason: null,
-    created_at: started,
+    created_at:
+      started - historicalIntervals.reduce((sum, gap) => sum + gap, 0),
     state_version: 1,
     worker_launches: 0,
     researcher_refresh_count: 1,
@@ -96,8 +129,11 @@ export async function seedFixtureData(store: Store, directory: string) {
   await git(repo, ["commit", "--quiet", "-m", "Record demo research task"]);
   baseline.commit = await head(repo);
   store.createResearch(research);
+  if (historicalIntervals.length)
+    seedWorkerHistory(store, research, historicalIntervals);
   const conversations = [seedResearcherSession(store, research)];
   const workers: Worker[] = [];
+  let nextCreatedAt = started;
   for (const [i, scenario] of fixtureWorkers.entries()) {
     const { status, description, note } = scenario;
     const workerId = id();
@@ -105,7 +141,8 @@ export async function seedFixtureData(store: Store, directory: string) {
       scenario.parent === undefined ? undefined : workers[scenario.parent];
     const worktree = join(directory, workerId);
     const experiment = join(worktree, "evo-" + workerId);
-    const createdAt = started + i * 120_000;
+    const createdAt = nextCreatedAt;
+    nextCreatedAt += demoIntervals[i]!;
     const finished = TERMINAL_WORKERS.has(status);
     const evaluates = [
       "completed",
@@ -157,16 +194,20 @@ export async function seedFixtureData(store: Store, directory: string) {
       m.research.worker_launches++;
       store.saveWorker(m, worker);
     });
+    const primary = scenario.primary ?? {
+      accuracy: 0.83,
+      latency_ms: 24,
+      memory_mb: 430,
+    };
     const measurements =
       evaluates && status !== "evaluating"
         ? {
             selected_runs: i === 0 ? [2, 3] : [1],
-            primary: scenario.primary ?? {
-              accuracy: 0.83,
-              latency_ms: 24,
-              memory_mb: 430,
-            },
+            primary,
             auxiliary: {
+              p95_latency_ms: Number(
+                (primary.latency_ms! * 1.18 + 1 + (i % 4)).toFixed(1),
+              ),
               notes: (i === 0 ? [2, 3] : [1]).map((number) =>
                 i === 0 ? { repeat: number, observation: note } : note,
               ),

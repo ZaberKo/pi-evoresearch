@@ -95,6 +95,42 @@ export function nonDominated<T, M extends { direction?: "min" | "max" }>(
       ? [{ point, values }]
       : [];
   });
+  if (metrics.length === 1) {
+    const direction = metrics[0]!.direction === "min" ? 1 : -1;
+    let best = Infinity;
+    for (const { values } of measured)
+      best = Math.min(best, direction * values[0]!);
+    return measured
+      .filter(({ values }) => direction * values[0]! === best)
+      .map(({ point }) => point);
+  }
+  if (metrics.length === 2) {
+    const first = metrics[0]!.direction === "min" ? 1 : -1;
+    const second = metrics[1]!.direction === "min" ? 1 : -1;
+    const sorted = [...measured].sort(
+      (a, b) =>
+        first * (a.values[0]! - b.values[0]!) ||
+        second * (a.values[1]! - b.values[1]!),
+    );
+    // With the first objective in preference order, a new point survives
+    // only if it improves the second objective or ties both objectives.
+    let bestSecond = Infinity;
+    let bestFirst: number | undefined;
+    const frontier = new Set<(typeof measured)[number]>();
+    for (const entry of sorted) {
+      const a = entry.values[0]!;
+      const b = second * entry.values[1]!;
+      if (b < bestSecond) {
+        bestSecond = b;
+        bestFirst = a;
+      }
+      if (a === bestFirst && b === bestSecond) frontier.add(entry);
+    }
+    return measured
+      .filter((entry) => frontier.has(entry))
+      .map(({ point }) => point);
+  }
+
   return measured
     .filter(
       (candidate) =>

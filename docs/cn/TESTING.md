@@ -145,6 +145,8 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 [会话分页浏览器测试](../../tests/browser/session-pagination.spec.ts) 验证上滚补页与重试、新消息到达时保持阅读位置，以及回放期间复用已加载对话、暂停补页。
 
+[Results 浏览器测试](../../tests/browser/results-interactions.spec.ts) 验证图表缩放、平移、框选、Worker 悬停及 CSV 导出范围。万级用例通过 SQLite 和实际 Dashboard 接口回放，记录框选、缩放、平移、跳转及拖动进度条的耗时，并验证坐标范围不变。
+
 [模型并发回归](../../tests/pi/session-extensions.test.ts) 覆盖三个角色共享限额、扩展注册的凭据与请求头，以及插件直接通过同一会话的 Pi 模型运行时请求时的独立行为。[助手运行回归](../../tests/delegation/subagents-runtime.test.ts) 用模拟 OAuth 凭据验证前台和独立后台助手通过 Pi 原生认证执行。
 
 [助手权限测试](../../tests/delegation/subagents-guards.test.ts) 覆盖 Reviewer 与前台、后台助手的原生提问和回复、内置 reviewer 的只读差异检查、结构化结果提交，并确认助手仍不能写文件。
@@ -166,7 +168,11 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 [TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 核对三种场景的消息权限、会话文件、历史分页和审查轮次。示例数据还通过正式的 baseline、工作区、run 归档和结果选择校验，并验证名称唯一、父代已完成、放弃报告可读、实验开始时尚无结果，以及局部 API 故障保留已完成测量。退出后检查临时目录已清理。
 
+同一组测试在独立缓存目录检查重复启动、状态和收件箱隔离、时间线平移及缓存指纹失效。重建后仍在运行的预览可以读取原有会话。
+
 [Dashboard 演示测试](../../tests/browser/development.spec.ts) 通过统一开发命令启动三种场景，检查端口占用时的启动、浏览器认证、暂停与停止时的输入权限，以及退出清理。
+
+`pnpm dev:fixtures-10k` 用于手动测试两个界面在大量历史下的表现。[TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 也核对该数据集的 Worker 总数、祖先关系、回放起点和列表尾部。启动方式和可测试的界面见[开发指南](DEVELOPMENT.md#10000-个-worker-的界面预览)。
 
 历史累计用量的回归测试见 [research-usage.test.ts](../../tests/server/research-usage.test.ts) 和 [usage-api.test.ts](../../tests/server/usage-api.test.ts)：覆盖跨 refresh、独立父子会话、摘要与 subagent 去重，以及后续记录不混入较早历史；主角色消息与 event 同毫秒、时钟回退、会话替换、初始化失败用量的历史归属，以及同一会话保留旧恢复来源时的统计连续性也有覆盖。强杀时长估算见 [interruption-recovery.test.ts](../../tests/supervisor/interruption-recovery.test.ts) 和 [research-timing.test.ts](../../tests/store/research-timing.test.ts)：覆盖完整原生记录、半行、缺失文件、恢复期间的取消输出、重复核对与重启隔离。
 

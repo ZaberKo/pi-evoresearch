@@ -9,6 +9,12 @@
 .results .axis-label {
   font-size: 12px;
 }
+.results-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
 
 /* Metric selection ------------------------------------------------------- */
 .results-metrics {
@@ -27,6 +33,12 @@
 .results-metrics > p.muted {
   margin: 0;
   font-size: var(--text-xs);
+}
+.results-chart-help kbd {
+  padding: 1px 4px;
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
 }
 .metric-legend {
   display: flex;
@@ -49,7 +61,7 @@
 /* Chart cards ------------------------------------------------------------ */
 .chart-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
   gap: var(--space-4);
 }
 .chart-card {
@@ -70,7 +82,7 @@
   overflow-wrap: anywhere;
 }
 .chart-description {
-  margin: 0 0 var(--space-4);
+  margin: 0 0 var(--space-2);
   font-size: var(--text-sm);
 }
 .chart-description:empty {
@@ -81,10 +93,74 @@
   background: var(--color-surface-sunken);
   border-radius: var(--radius-md);
 }
+.result-plot-tools,
+.result-plot-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.result-plot-tools {
+  justify-content: space-between;
+  padding-block: var(--space-1);
+}
+.result-plot-selection {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+  font-size: var(--text-xs);
+}
+.result-plot-selection [role="status"] {
+  color: var(--color-text-muted);
+  margin-right: auto;
+}
+.result-plot-surface {
+  cursor: grab;
+}
+.result-plot-surface:active {
+  cursor: grabbing;
+}
+.results .plot {
+  touch-action: pan-y;
+}
+.result-plot-empty {
+  pointer-events: none;
+}
+.result-plot-box {
+  pointer-events: none;
+  fill: var(--chart-primary);
+  fill-opacity: 0.15;
+  stroke: var(--chart-primary);
+  stroke-dasharray: 4 3;
+}
+.results .plot .data-point {
+  stroke: none;
+}
+.results .plot .data-point:is(:hover, :focus-visible) {
+  fill-opacity: 1;
+  stroke: var(--color-text-strong);
+  stroke-width: 1.5;
+}
+.results .result-plot-dense .data-point {
+  fill-opacity: 0.5;
+}
+.results .result-plot-dense .dominated-point {
+  fill-opacity: 0.3;
+}
+.results .result-plot-dense .frontier-point {
+  fill-opacity: 0.85;
+}
+.results .plot .result-point-selected {
+  opacity: 1;
+  fill-opacity: 1;
+  stroke: var(--color-text-strong);
+  stroke-width: 2.6;
+}
+.result-plot-surface ~ .data-point {
+  transition: none;
+}
 
 .progress-chart {
   --series: var(--chart-primary);
-  margin-top: auto;
 }
 .progress-chart.series-auxiliary {
   --series: var(--chart-auxiliary);
@@ -132,14 +208,15 @@
 }
 .frontier-list {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 6px;
-  max-height: 420px;
+  min-height: 0;
+  contain: size;
   margin: 0;
   padding: 0;
   overflow: auto;
   list-style: none;
-  counter-reset: frontier;
 }
 .frontier-list button {
   display: flex;
@@ -164,9 +241,29 @@
   background: var(--color-surface-hover);
   border-color: var(--color-accent-border);
 }
-.frontier-list code {
-  font-size: var(--text-xs);
+.frontier-item-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.frontier-item-heading svg {
+  flex: none;
+  color: var(--color-text-muted);
+}
+.frontier-item-name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
   color: var(--color-text-strong);
+  overflow-wrap: anywhere;
+}
+.frontier-list code {
+  font-size: var(--text-2xs);
+  color: var(--color-text-muted);
   overflow-wrap: anywhere;
 }
 .frontier-values {
@@ -282,11 +379,12 @@
   .results-frontier {
     grid-template-columns: minmax(0, 1fr);
   }
+  .frontier-list {
+    contain: none;
+    max-height: 420px;
+  }
 }
 @media (max-width: 700px) {
-  .chart-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .results-metrics {
     padding: var(--space-4);
   }

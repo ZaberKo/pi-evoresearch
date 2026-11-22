@@ -24,12 +24,12 @@ export async function seedBaseline(directory: string) {
   await mkdir(output, { recursive: true });
   const metrics = {
     primary: { accuracy: 0.7, latency_ms: 50, memory_mb: 500 },
-    auxiliary: { notes: "Prepared baseline" },
+    auxiliary: { p95_latency_ms: 62, notes: "Prepared baseline" },
   };
   const result = {
     selected_runs: [1],
     primary: metrics.primary,
-    auxiliary: { notes: [metrics.auxiliary.notes] },
+    auxiliary: { ...metrics.auxiliary, notes: [metrics.auxiliary.notes] },
   };
   await writeFile(
     join(output, "metrics.json"),
