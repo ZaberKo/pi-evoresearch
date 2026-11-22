@@ -315,9 +315,12 @@ export class ConversationPane {
       if (
         (event.type === "compaction_end" && event.result) ||
         (this.contextView && event.type === "agent_settled")
-      )
+      ) {
+        // Fetch the updated session before displaying any later messages.
         this.remote?.resync();
-      else this.conversation?.event(event);
+        break;
+      }
+      this.conversation?.event(event);
     }
     this.deps.repaint();
   }

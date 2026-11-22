@@ -237,6 +237,94 @@ it("reuses finalized Context components across live resets and replaces them aft
   }
 });
 
+it.each(["Context", "Full History"] as const)(
+  "updates %s before showing replies that arrive in the same poll as compaction",
+  async (view) => {
+    const { pane, text } = fixture(false);
+    if (view === "Full History") pane.handleKey("c");
+    pane.toggleTools();
+    const manager = SessionManager.inMemory();
+    manager.appendMessage(fauxAssistantMessage("Conversation before the cut"));
+    const kept = manager.appendMessage(
+      fauxAssistantMessage("Conversation retained by Pi"),
+    );
+    const updates = vi.mocked(client.get);
+    const publish = (sequence: number) =>
+      updates.mockResolvedValue({
+        live: true,
+        epoch: "compact-session",
+        sequence,
+        events: [],
+        reset: {
+          entries:
+            view === "Context" ? manager.getBranch() : manager.getEntries(),
+          leaf_id: manager.getLeafId(),
+          cwd: "/tmp",
+          path: "/tmp/live.jsonl",
+          system_prompt: "",
+          display: {
+            model: null,
+            model_name: null,
+            thinking_level: null,
+            context_usage: null,
+            response_speed: null,
+          },
+          commands: [],
+          compacting: false,
+          pending_tool_calls: [],
+        },
+      } satisfies LiveConversationPage);
+    try {
+      publish(0);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(text()).toContain("Conversation before the cut");
+
+      const result = {
+        summary: "New saved summary",
+        firstKeptEntryId: kept,
+        tokensBefore: 300,
+        estimatedTokensAfter: 30,
+      };
+      manager.appendCompaction(result.summary, kept, result.tokensBefore);
+      const reply = fauxAssistantMessage("Reply after compaction");
+      manager.appendMessage(reply);
+      publish(2);
+      updates.mockResolvedValueOnce({
+        live: true,
+        epoch: "compact-session",
+        sequence: 2,
+        events: [
+          {
+            sequence: 1,
+            event: {
+              type: "compaction_end",
+              reason: "threshold",
+              result,
+              aborted: false,
+              willRetry: false,
+            },
+          },
+          { sequence: 2, event: { type: "message_end", message: reply } },
+        ],
+      } satisfies LiveConversationPage);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(text()).toContain("Conversation before the cut");
+      expect(text()).not.toContain("Reply after compaction");
+
+      await vi.advanceTimersByTimeAsync(250);
+      const updated = text();
+      expect(updated).toContain("New saved summary");
+      expect(updated).toContain("Conversation retained by Pi");
+      expect(updated).toContain("Reply after compaction");
+      expect(updated.includes("Conversation before the cut")).toBe(
+        view === "Full History",
+      );
+    } finally {
+      pane.dispose();
+    }
+  },
+);
+
 it("does not reload saved Context when unrelated research events arrive", async () => {
   const { pane, data, text } = fixture();
   const selected = advanceSession(data);

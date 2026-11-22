@@ -56,7 +56,7 @@ test("Worker Full History and Context contain only its own compactions and messa
     ).toBeVisible();
     await expect(conversation).not.toContainText("PARENT_RAW");
     child.appendCompaction("LATEST_WORKER_SUMMARY", null, 200);
-    child.appendMessage({
+    const retained = child.appendMessage({
       role: "user",
       content: "AFTER_WORKER_COMPACT",
       timestamp: Date.now(),
@@ -86,6 +86,20 @@ test("Worker Full History and Context contain only its own compactions and messa
       conversation.getByText("FIRST_WORKER_TASK", { exact: true }),
     ).toHaveCount(0);
     await expect(conversation).not.toContainText("PARENT_RAW");
+
+    child.appendCompaction("SECOND_WORKER_SUMMARY", retained, 300);
+    f.store.mutate(f.research.research_id, "worker_session", (m) =>
+      f.store.saveWorker(m, { ...worker, session: reference(child) }),
+    );
+    await expect(
+      conversation.getByText("SECOND_WORKER_SUMMARY", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      conversation.getByText("LATEST_WORKER_SUMMARY", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      conversation.getByText("AFTER_WORKER_COMPACT", { exact: true }),
+    ).toBeVisible();
   } finally {
     await page.close();
     await f.close();
