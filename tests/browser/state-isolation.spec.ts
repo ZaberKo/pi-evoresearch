@@ -5,7 +5,10 @@ import { join } from "node:path";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { Evaluation, Review, Worker } from "../../src/protocol/index.js";
 import { writeSessionFile } from "../support/session-file.js";
-import { connectionFixture } from "./connection-fixture.js";
+import {
+  connectionFixture,
+  isLiveSnapshotRequest,
+} from "./connection-fixture.js";
 
 function addWorker(
   f: Awaited<ReturnType<typeof connectionFixture>>,
@@ -362,7 +365,7 @@ test("superseded history failures do not block the next cursor; Live waits for a
     f.service.message("Latest live observation", "queue", "latest");
     await expect(history.slider).toHaveAttribute("max", "4");
     await history.loaded(2); // SSE must not replace the historical picture.
-    await page.route("**/api/snapshot", async (route) => {
+    await page.route(isLiveSnapshotRequest, async (route) => {
       await refresh.promise;
       await route.fulfill({ response: await route.fetch() });
     });
@@ -744,7 +747,7 @@ test("an older in-flight snapshot cannot restore running controls after a stop n
   try {
     await page.goto(f.url);
     await expect(page.getByText("Connected", { exact: true })).toBeVisible();
-    await page.route("**/api/snapshot", async (route) => {
+    await page.route(isLiveSnapshotRequest, async (route) => {
       const response = await route.fetch();
       if (!captured) {
         captured = true;

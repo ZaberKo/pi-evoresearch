@@ -44,6 +44,7 @@ async function fixtureKey(cache: string) {
   const digest = createHash("sha256").update(cache);
   for (const file of [
     ...sources,
+    join(src, "domain", "frontier.ts"),
     join(src, "git.ts"),
     join(src, "worker-paths.ts"),
     join(src, "..", "pnpm-lock.yaml"),

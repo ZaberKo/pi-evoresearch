@@ -7,6 +7,7 @@ import type {
   ResearchEvent,
   Snapshot,
   SessionRef,
+  JsonChange,
 } from "../protocol/index.js";
 import { researchTask } from "../task/index.js";
 import { fail } from "../util.js";
@@ -15,7 +16,6 @@ import { applyChangesInPlace } from "./changes.js";
 // SQLite uses binary ID ordering, not locale-dependent ordering.
 const compareIds = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** One reconstruction owns its entire state. It is never reused after publication. */
 export class HistoryState {
   private research: Research | undefined;
   private workers = new Map<string, Worker>();
@@ -24,10 +24,31 @@ export class HistoryState {
   private messages = new Map<string, InboxMessage>();
   private seq = 0;
 
+  constructor(private readonly shared = false) {}
+
+  /** Continue from a checkpoint. Its entries are shared read-only. */
+  fork(): HistoryState {
+    const next = new HistoryState(true);
+    next.research = this.research;
+    next.workers = new Map(this.workers);
+    next.reviews = new Map(this.reviews);
+    next.evaluations = new Map(this.evaluations);
+    next.messages = new Map(this.messages);
+    next.seq = this.seq;
+    return next;
+  }
+
+  private update<T>(before: T | undefined, changes: JsonChange[]): T {
+    return applyChangesInPlace(
+      this.shared && changes[0]?.path.length ? structuredClone(before) : before,
+      changes,
+    );
+  }
+
   apply(event: Pick<ResearchEvent, "seq" | "effects">): void {
     if (event.seq !== this.seq + 1) fail("Incomplete research event history");
     if (event.effects.research)
-      this.research = applyChangesInPlace(
+      this.research = this.update(
         this.research,
         event.effects.research.changes,
       );
@@ -45,7 +66,7 @@ export class HistoryState {
         > = records;
         entities.set(
           effect.entity_id,
-          applyChangesInPlace(entities.get(effect.entity_id), effect.changes),
+          this.update(entities.get(effect.entity_id), effect.changes),
         );
       }
     }
@@ -54,9 +75,8 @@ export class HistoryState {
 
   snapshot(seq: number): Omit<Snapshot, "timing"> {
     if (!this.research || this.seq !== seq) fail("History unavailable");
-    this.research.state_version = seq;
     return {
-      research: this.research,
+      research: { ...this.research, state_version: seq },
       task: researchTask(this.research),
       workers: [...this.workers.values()].sort(
         (a, b) =>

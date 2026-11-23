@@ -1,42 +1,51 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type {
   Evaluation,
   ExperimentResult,
   Worker,
 } from "../protocol/index.js";
-import type { Store } from "../store/index.js";
 import { head } from "../git.js";
 import { archiveRunOutputs } from "../evaluation/run-archive.js";
+import { finishWorkerRun, startWorkerRun } from "./fixture-sessions.js";
+import type {
+  FixtureInterval,
+  RecordFixtureEvent,
+} from "./fixture-timeline.js";
 
 /** Separate run evidence served through the ordinary artifact API. */
 export async function addFixtureRuns(
-  store: Store,
   worker: Worker,
-  codeCommit: string,
-  measurements: ExperimentResult | null,
+  options: {
+    codeCommit: string;
+    session: SessionManager;
+    measurements: ExperimentResult | null;
+    timings: readonly FixtureInterval[];
+    firstRunError?: string;
+    record: RecordFixtureEvent;
+  },
 ) {
+  const { codeCommit, session, measurements, timings, firstRunError, record } =
+    options;
   const multiple = measurements?.selected_runs.length === 2;
-  const count = multiple ? 3 : 1;
-  const running = measurements === null;
   const runs: Evaluation[] = [];
-  let createdAt = worker.created_at + 15_000;
-  for (let number = 1; number <= count; number++) {
+  for (const [index, { start, end }] of timings.entries()) {
+    const number = index + 1;
     const output = join(worker.experiment_path, `run-${number}`);
-    const failed = multiple && number === 1;
-    const elapsed = failed ? 10_000 : 30_000;
+    const error = number === 1 ? firstRunError : undefined;
     const log =
       `Worker ${worker.worker_id} · run-${number}\n` +
-      (failed
-        ? "Evaluation failed: checkpoint could not be loaded.\n"
-        : running
+      (error
+        ? `Evaluation failed. ${error}\n`
+        : end === null
           ? "Evaluation in progress…\n"
-          : `Evaluation completed in ${elapsed / 1000}s.\n`);
+          : `Evaluation completed in ${((end - start) / 1000).toFixed(1)}s.\n`);
     const launchHead = await head(worker.worktree_path);
     const path = join(output, "execution.log");
     const repeatOffset = multiple ? (number === 2 ? -1 : 1) : 0;
     const metrics =
-      !failed && measurements
+      !error && measurements
         ? {
             primary: {
               ...measurements.primary,
@@ -64,7 +73,7 @@ export async function addFixtureRuns(
       code_commit: codeCommit,
       command: `uv run evaluate.py --output evo-${worker.worker_id}/run-${number}`,
       status: "starting",
-      created_at: createdAt,
+      created_at: start,
       finished_at: null,
       pid: null,
       process_start_identity: null,
@@ -74,43 +83,36 @@ export async function addFixtureRuns(
 
       error: null,
     };
-    store.mutate(worker.research_id, "evaluation_started", (m) => {
-      worker.status = "evaluating";
-      store.saveWorker(m, worker);
-      store.saveEvaluation(m, evaluation);
-    });
+    worker.status = "evaluating";
+    const call = startWorkerRun(session, worker, evaluation);
+    record({ at: start, type: "evaluation_started", worker, evaluation });
     evaluation.status = "running";
-    store.mutate(worker.research_id, "evaluation_process", (m) =>
-      store.saveEvaluation(m, evaluation),
-    );
+    record({ at: start + 1200, type: "evaluation_process", evaluation });
     await mkdir(output, { recursive: true });
     await writeFile(path, log);
-    if (!running) {
+    if (end !== null) {
       evaluation.metrics = metrics;
-      evaluation.status = failed ? "failed" : "succeeded";
-      evaluation.finished_at = createdAt + elapsed;
-      evaluation.exit_code = failed ? 1 : 0;
-      evaluation.error = failed ? "Checkpoint could not be loaded." : null;
+      evaluation.status = error ? "failed" : "succeeded";
+      evaluation.finished_at = end;
+      evaluation.exit_code = error ? 1 : 0;
+      evaluation.error = error ?? null;
     }
     if (evaluation.metrics)
       await writeFile(
         join(output, "metrics.json"),
         JSON.stringify(evaluation.metrics, null, 2),
       );
-    if (!running)
+    if (end !== null) {
       evaluation.output_commit = await archiveRunOutputs(
         worker,
         evaluation,
         launchHead,
       );
-    if (!running)
-      store.mutate(worker.research_id, "evaluation_finished", (m) => {
-        worker.status = "running";
-        store.saveWorker(m, worker);
-        store.saveEvaluation(m, evaluation);
-      });
+      worker.status = "running";
+      finishWorkerRun(session, worker, call, evaluation);
+      record({ at: end, type: "evaluation_finished", worker, evaluation });
+    }
     runs.push(evaluation);
-    createdAt += elapsed;
   }
   return runs;
 }

@@ -1,6 +1,8 @@
 import clsx from "clsx";
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronRight,
   Info,
   OctagonAlert,
   X,
@@ -72,6 +74,27 @@ export function IconButton({
     >
       <Icon aria-hidden />
     </Button>
+  );
+}
+
+export function Select(props: ComponentProps<"select">) {
+  return (
+    <span className="select-control">
+      <select {...props} />
+      <ChevronDown className="select-chevron" aria-hidden />
+    </span>
+  );
+}
+
+export function DisclosureSummary({
+  children,
+  ...props
+}: ComponentProps<"summary">) {
+  return (
+    <summary {...props}>
+      <ChevronRight className="disclosure-chevron" aria-hidden />
+      {children}
+    </summary>
   );
 }
 

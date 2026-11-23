@@ -506,6 +506,32 @@
   font-size: var(--text-xs);
 }
 
+/* Select ----------------------------------------------------------------- */
+.select-control {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.select-control > select {
+  width: 100%;
+  appearance: none;
+  padding-inline-end: 30px;
+}
+.select-chevron {
+  position: absolute;
+  inset-inline-end: 10px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  color: var(--color-text-muted);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.select-control > select:disabled + .select-chevron {
+  opacity: 0.55;
+}
+
 /* Disclosure (details) --------------------------------------------------- */
 .disclosure > summary {
   display: flex;
@@ -519,19 +545,15 @@
 .disclosure > summary::-webkit-details-marker {
   display: none;
 }
-.disclosure > summary::before {
-  content: "";
+.disclosure > summary > .disclosure-chevron {
   flex-shrink: 0;
-  width: 6px;
-  height: 6px;
-  margin: 0 3px 0 1px;
-  border-right: 1.5px solid var(--color-text-muted);
-  border-bottom: 1.5px solid var(--color-text-muted);
-  transform: rotate(-45deg);
+  width: 12px;
+  height: 12px;
+  color: var(--color-text-muted);
   transition: transform var(--duration-fast) var(--ease-out);
 }
-.disclosure[open] > summary::before {
-  transform: rotate(45deg);
+.disclosure[open] > summary > .disclosure-chevron {
+  transform: rotate(90deg);
 }
 
 /* Code chip -------------------------------------------------------------- */

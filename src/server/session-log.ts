@@ -80,7 +80,7 @@ export class SessionLogReader {
     ReturnType<typeof sessionScope>
   >();
   constructor(
-    private store: Store,
+    private readonly store: Store,
     researchId: string,
     private population = new PopulationReader(store, researchId),
   ) {}
@@ -128,15 +128,12 @@ export class SessionLogReader {
     const fullContext = options.terminal && options.view === "context";
     if (fullContext && options.before !== null)
       fail("Full context is available only without a page cursor");
-    const stored =
-      options.seq === undefined
-        ? undefined
-        : this.scopes.get(this.scopeKey(population.researchId, options.seq));
+    const seq =
+      options.seq ??
+      this.store.getResearch(population.researchId).state_version;
+    const stored = this.scopes.get(this.scopeKey(population.researchId, seq));
     const scope =
-      stored ??
-      this.rememberSnapshot(
-        this.store.snapshot(population.researchId, options.seq),
-      );
+      stored ?? this.rememberSnapshot(population.localSnapshot(options.seq));
     const ref =
       options.target === "researcher"
         ? scope.researcher

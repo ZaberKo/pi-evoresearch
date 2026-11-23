@@ -1,130 +1,323 @@
 import { join } from "node:path";
-import { and, eq, sql } from "drizzle-orm";
+import { nonDominated } from "../domain/frontier.js";
 import { aggregateResult } from "../evaluation/result.js";
 import type {
   Evaluation,
+  ExperimentResult,
   Metrics,
   Research,
   Review,
   Worker,
 } from "../protocol/index.js";
-import type { Mutation, Store } from "../store/index.js";
-import { events } from "../store/schema.js";
 import { researchTask } from "../task/index.js";
-import { fixtureRandom } from "./fixture-workers.js";
+import {
+  fixtureDuration,
+  fixtureRandom,
+  type FixtureEvent,
+} from "./fixture-timeline.js";
+import { demoConcurrency } from "./fixture-workers.js";
 
 export const stressWorkerTotal = 10_000;
+export const stressConcurrency = 12;
 
-const interventions = [
-  "Prune residual channels",
-  "Calibrate attention projections",
-  "Distill the student model",
-  "Share embedding weights",
-  "Fuse normalization operations",
-  "Reuse inference buffers",
-  "Adjust feed-forward width",
-  "Clip activation outliers",
+type Model = { accuracy: number; latency_ms: number; memory_mb: number };
+type Intervention = { name: string; effect: Model };
+
+const interventions: readonly Intervention[] = [
+  {
+    name: "Prune residual channels",
+    effect: { accuracy: -0.08, latency_ms: -0.15, memory_mb: -0.11 },
+  },
+  {
+    name: "Calibrate attention projections",
+    effect: { accuracy: 0.075, latency_ms: 0.014, memory_mb: 0.006 },
+  },
+  {
+    name: "Distill the student model",
+    effect: { accuracy: 0.103, latency_ms: 0.006, memory_mb: 0.028 },
+  },
+  {
+    name: "Share embedding weights",
+    effect: { accuracy: -0.014, latency_ms: -0.005, memory_mb: -0.15 },
+  },
+  {
+    name: "Fuse normalization operations",
+    effect: { accuracy: -0.003, latency_ms: -0.14, memory_mb: 0.022 },
+  },
+  {
+    name: "Reuse inference buffers",
+    effect: { accuracy: 0, latency_ms: -0.055, memory_mb: -0.075 },
+  },
+  {
+    name: "Adjust feed-forward width",
+    effect: { accuracy: 0.073, latency_ms: 0.12, memory_mb: 0.11 },
+  },
+  {
+    name: "Clip activation outliers",
+    effect: { accuracy: 0.033, latency_ms: -0.04, memory_mb: -0.028 },
+  },
 ];
 
-/** A reproducible progression with noisy accuracy, latency and memory trade-offs. */
-function measurements(index: number, count: number): Metrics {
-  const progress = index / count;
-  const capacity = ((index * 2053) % 4093) / 4093;
-  const noise = ((index * 337) % 997) / 997;
+/** Effects get smaller as a branch approaches a practical limit. */
+function moveTowardLimit(
+  value: number,
+  effect: number,
+  low: number,
+  high: number,
+) {
+  return value + (effect > 0 ? high - value : value - low) * effect;
+}
+
+function propose(
+  parent: Model,
+  intervention: Intervention,
+  random: () => number,
+): Model {
+  const strength = 0.35 + random() * 1.1;
+  const capacity = (random() - random()) * 0.058;
+  const setback = random() < 0.2 ? 0.025 + random() * 0.1 : 0;
+  const effect = intervention.effect;
+  return {
+    accuracy: moveTowardLimit(
+      parent.accuracy,
+      effect.accuracy * strength +
+        0.45 * capacity +
+        (random() - random()) * 0.045 -
+        setback,
+      0.55,
+      0.89,
+    ),
+    latency_ms: moveTowardLimit(
+      parent.latency_ms,
+      effect.latency_ms * strength +
+        capacity +
+        (random() - random()) * 0.076 +
+        0.26 * setback,
+      9,
+      83,
+    ),
+    memory_mb: moveTowardLimit(
+      parent.memory_mb,
+      effect.memory_mb * strength +
+        capacity +
+        (random() - random()) * 0.06 +
+        0.21 * setback,
+      152,
+      780,
+    ),
+  };
+}
+
+function measure(model: Model, random: () => number): Metrics {
   const latency = Number(
-    (26 + capacity * 23 + noise * 5 - progress * 9).toFixed(2),
+    (model.latency_ms * (1 + (random() - random()) * 0.035)).toFixed(2),
   );
+  const coldWarmup = random() < 0.1;
   return {
     primary: {
       accuracy: Number(
-        (0.68 + capacity * 0.14 + noise * 0.03 + progress * 0.04).toFixed(5),
+        (model.accuracy + (random() - random()) * 0.0038).toFixed(5),
       ),
       latency_ms: latency,
-      memory_mb: Math.round(
-        250 + capacity * 250 + (1 - noise) * 40 - progress * 45,
-      ),
+      memory_mb: Math.round(model.memory_mb + (random() - random()) * 8),
     },
     auxiliary: {
-      p95_latency_ms: Number((1.16 * latency + 4 * noise).toFixed(2)),
-      notes:
-        noise > 0.8
-          ? { warmup: "variable", sample: "fixed validation split" }
-          : "Stable inference after warmup.",
+      p95_latency_ms: Number(
+        (latency * (1.08 + random() * 0.2 + (coldWarmup ? 0.2 : 0))).toFixed(2),
+      ),
+      notes: coldWarmup
+        ? { warmup: "variable", sample: "fixed validation split" }
+        : "Stable inference after warmup.",
     },
   };
 }
 
-/** Seed replayable records in the isolated fixture DB without building thousands of worktrees. */
-export function seedWorkerHistory(
-  store: Store,
-  research: Research,
-  intervals: readonly number[],
-) {
-  const researchId = research.research_id;
-  const task = researchTask(research);
+type PlannedWorker = {
+  index: number;
+  created: number;
+  review?: { start: number; end: number };
+  evaluation?: { start: number; end: number };
+  finished: number;
+  outcome: "completed" | "failed" | "abandoned";
+};
+
+/** A Researcher turn fills the slots freed so far while the other Workers continue. */
+export function planWorkerHistory(
+  count: number,
+  demoHistoryEnd: number,
+): PlannedWorker[] {
   const random = fixtureRandom(0x51ac14e3);
-  let waveEnd = 10;
-  let completed: string[] = [];
-  const parentWaves: string[][] = [];
-  const stamp = store.orm
-    .update(events)
-    .set({ created_at: sql`${sql.placeholder("time")}` })
-    .where(
-      and(
-        eq(events.research_id, researchId),
-        eq(events.seq, sql.placeholder("seq")),
-      ),
-    )
-    .prepare();
-  store.batch((mutate) => {
-    // Before launch the server has no readers. Place the initial event and
-    // synthetic transitions on the same clock as their entity timestamps.
-    store.orm
-      .update(events)
-      .set({ created_at: research.created_at })
-      .where(and(eq(events.research_id, researchId), eq(events.seq, 1)))
-      .run();
-    const record = (type: string, time: number, apply: (m: Mutation) => void) =>
-      stamp.run({ seq: mutate(researchId, type, apply).seq, time });
-    let nextCreatedAt = research.created_at + 1000;
-    for (const [offset, interval] of intervals.entries()) {
-      const index = offset + 1;
-      if (index > waveEnd) {
-        // Carry a few completed candidates forward. Most proposals build on the
-        // latest wave, with occasional returns to earlier branches or baseline.
-        const anchors: string[] = [];
-        const count = 4 + Math.floor(random() * 6);
-        while (completed.length && anchors.length < count)
-          anchors.push(
-            completed.splice(Math.floor(random() * completed.length), 1)[0]!,
-          );
-        if (anchors.length) parentWaves.push(anchors);
-        completed = [];
-        waveEnd += 26 + Math.floor(random() * 35);
+  const duration = (min: number, max: number) =>
+    fixtureDuration(random, min, max);
+  const plan: PlannedWorker[] = [];
+  let active: number[] = [];
+  let turn = duration(3, 9);
+  while (plan.length < count) {
+    active = active.filter((end) => end >= turn);
+    // Keep the first few slots available for the Git-backed examples until
+    // their measured history is complete.
+    const withDemo = turn <= demoHistoryEnd;
+    const capacity = stressConcurrency - (withDemo ? demoConcurrency : 0);
+    const launches = Math.min(capacity - active.length, count - plan.length);
+    let created = turn;
+    for (let i = 0; i < launches; i++) {
+      const roll = random();
+      const outcome =
+        roll < 0.023 ? "abandoned" : roll < 0.065 ? "failed" : "completed";
+      const job: PlannedWorker = {
+        index: plan.length + 1,
+        created,
+        finished: created + duration(36, 169),
+        outcome,
+      };
+      if (outcome !== "abandoned") {
+        const reviewStart =
+          created + (random() < 0.08 ? duration(230, 460) : duration(42, 159));
+        const reviewEnd = reviewStart + duration(6, 35);
+        const evalStart = reviewEnd + duration(1, 21);
+        const evalEnd =
+          evalStart +
+          (random() < 0.09 ? duration(160, 315) : duration(38, 149));
+        job.review = { start: reviewStart, end: reviewEnd };
+        job.evaluation = { start: evalStart, end: evalEnd };
+        job.finished = evalEnd + duration(4, 29);
       }
-      const earlierWaves = Math.min(4, parentWaves.length - 1);
-      const wavesBack =
-        earlierWaves > 0 && random() < 0.14
-          ? 1 + Math.floor(random() * earlierWaves)
-          : 0;
-      const parents = parentWaves.at(-1 - wavesBack);
+      plan.push(job);
+      active.push(job.finished);
+      created += duration(0.65, 3.8);
+    }
+    turn = Math.max(
+      created,
+      Math.min(...active, withDemo ? demoHistoryEnd : Infinity) +
+        (random() < 0.14 ? duration(22, 76) : duration(2, 18)),
+    );
+  }
+  return plan;
+}
+
+type Stage =
+  "launch" | "review" | "reviewed" | "evaluate" | "measured" | "finish";
+
+type Candidate = {
+  workerId: string | null;
+  result: ExperimentResult;
+  model: Model;
+  sourceCommit: string;
+};
+
+type ActiveWorker = {
+  worker: Worker;
+  model: Model;
+  review?: Review;
+  evaluation?: Evaluation;
+};
+
+function pick<T>(items: readonly T[], random: () => number): T {
+  return items[Math.floor(random() * items.length)]!;
+}
+
+function modelFrom({ primary }: ExperimentResult): Model {
+  return {
+    accuracy: primary.accuracy!,
+    latency_ms: primary.latency_ms!,
+    memory_mb: primary.memory_mb!,
+  };
+}
+
+/** Materialize the simulated events in time order, using the frontier at each launch. */
+export function* workerHistory(
+  research: Research,
+  plan: readonly PlannedWorker[],
+  demoEvents: readonly FixtureEvent[],
+): Generator<FixtureEvent> {
+  const random = fixtureRandom(0xd47e013a);
+  const timing = plan
+    .flatMap((job) => {
+      const steps: { at: number; stage: Stage; job: PlannedWorker }[] = [
+        { at: job.created, stage: "launch", job },
+        { at: job.finished, stage: "finish", job },
+      ];
+      if (job.review && job.evaluation)
+        steps.push(
+          { at: job.review.start, stage: "review", job },
+          { at: job.review.end, stage: "reviewed", job },
+          { at: job.evaluation.start, stage: "evaluate", job },
+          { at: job.evaluation.end, stage: "measured", job },
+        );
+      return steps;
+    })
+    .sort(
+      (a, b) =>
+        a.at - b.at ||
+        Number(b.stage === "launch") - Number(a.stage === "launch"),
+    );
+  const task = researchTask(research);
+  const baseline: Candidate = {
+    workerId: null,
+    result: research.baseline.result,
+    model: modelFrom(research.baseline.result),
+    sourceCommit: research.baseline.commit,
+  };
+  let frontier = [baseline];
+  const dominated: Candidate[] = [];
+  const addResult = (candidate: Candidate) => {
+    const candidates = [...frontier, candidate];
+    frontier = nonDominated(
+      candidates,
+      task.primary,
+      (item, metric) => item.result.primary[metric.key],
+    );
+    // A dominated result stays dominated as new measurements arrive.
+    const surviving = new Set(frontier);
+    for (const item of candidates)
+      if (item.workerId && !surviving.has(item)) dominated.push(item);
+  };
+  const active = new Map<number, ActiveWorker>();
+  const researchId = research.research_id;
+  let demoCursor = 0;
+
+  for (const { at: offset, stage, job } of timing) {
+    const at = research.created_at + offset;
+    while (demoCursor < demoEvents.length && demoEvents[demoCursor]!.at < at) {
+      const event = demoEvents[demoCursor++]!;
+      const worker = event.worker;
+      if (
+        worker?.status === "completed" &&
+        worker.result &&
+        worker.final_commit
+      )
+        addResult({
+          workerId: worker.worker_id,
+          result: worker.result,
+          model: modelFrom(worker.result),
+          sourceCommit: worker.final_commit,
+        });
+      yield event;
+    }
+    if (stage === "launch") {
+      const branch = random();
+      // Bias the frontier choice toward recent results while retaining older ones.
       const parent =
-        parents && random() >= 0.002
-          ? parents[Math.floor(random() * parents.length)]!
-          : null;
-      const serial = String(index).padStart(5, "0");
+        branch < 0.01
+          ? baseline
+          : branch < 0.2 && dominated.length
+            ? pick(dominated, random)
+            : frontier[
+                Math.floor(
+                  Math.max(random(), random(), random()) * frontier.length,
+                )
+              ]!;
+      const intervention = pick(interventions, random);
+      const serial = String(job.index).padStart(5, "0");
       const workerId = "load" + serial.padStart(8, "0");
       const worktree = join(research.directory, workerId);
       const experiment = join(worktree, "evo-" + workerId);
-      const description = `Stress proposal ${serial}: ${interventions[(index - 1) % interventions.length]}`;
-      const createdAt = nextCreatedAt;
-      nextCreatedAt += interval;
-      const finishedAt = nextCreatedAt - 2000;
+      const description = `Stress proposal ${serial}: ${intervention.name}`;
       const worker: Worker = {
         worker_id: workerId,
         research_id: researchId,
-        parent_worker_id: parent,
-        parent_commit: research.baseline.commit,
+        parent_worker_id: parent.workerId,
+        parent_commit: parent.sourceCommit,
         status: "running",
         description,
         assignment: {
@@ -134,7 +327,7 @@ export function seedWorkerHistory(
         worktree_path: worktree,
         branch: "demo/" + workerId,
         experiment_path: experiment,
-        created_at: createdAt,
+        created_at: at,
         finished_at: null,
         final_commit: null,
         report: null,
@@ -143,40 +336,61 @@ export function seedWorkerHistory(
         researcher_session_snapshot: null,
         last_error: null,
       };
-      record("worker_changed", createdAt, (mutation) => {
-        mutation.research.worker_launches++;
-        store.saveWorker(mutation, worker);
+      active.set(job.index, {
+        worker,
+        model: propose(parent.model, intervention, random),
       });
-      const abandoned = index % 53 === 0;
-      const failed = index % 37 === 0;
-      if (!abandoned) {
+      yield { at, type: "worker_changed", worker, launched: true };
+      continue;
+    }
+
+    const state = active.get(job.index)!;
+    const { worker } = state;
+    switch (stage) {
+      case "review": {
         const review: Review = {
-          review_id: workerId + "-review",
-          reviewer_id: workerId + "-reviewer",
+          review_id: worker.worker_id + "-review",
+          reviewer_id: worker.worker_id + "-reviewer",
           research_id: researchId,
-          worker_id: workerId,
-          reviewed_commit: research.baseline.commit,
-          status: "completed",
-          decision: "approved",
-          feedback: "The proposal preserves the fixed validation split.",
+          worker_id: worker.worker_id,
+          reviewed_commit: worker.parent_commit,
+          status: "running",
+          decision: null,
+          feedback: "",
           session: null,
-          created_at: createdAt + 2000,
-          finished_at: createdAt + 4000,
+          created_at: at,
+          finished_at: null,
           last_error: null,
         };
-        const output = join(experiment, "run-1");
+        state.review = review;
+        worker.status = "reviewing";
+        yield { at, type: "review_started", worker, review };
+        break;
+      }
+      case "reviewed": {
+        const review = state.review!;
+        review.status = "completed";
+        review.decision = "approved";
+        review.feedback = "The proposal preserves the fixed validation split.";
+        review.finished_at = at;
+        worker.status = "running";
+        yield { at, type: "implementation_reviewed", worker, review };
+        break;
+      }
+      case "evaluate": {
+        const output = join(worker.experiment_path, "run-1");
         const evaluation: Evaluation = {
-          evaluation_id: workerId + "-1",
+          evaluation_id: worker.worker_id + "-1",
           research_id: researchId,
-          worker_id: workerId,
+          worker_id: worker.worker_id,
           run_number: 1,
           output_directory: output,
           output_commit: null,
           archive_error: null,
-          code_commit: review.reviewed_commit,
-          command: `uv run evaluate.py --output evo-${workerId}/run-1`,
+          code_commit: state.review!.reviewed_commit,
+          command: `uv run evaluate.py --output evo-${worker.worker_id}/run-1`,
           status: "running",
-          created_at: createdAt + 5000,
+          created_at: at,
           finished_at: null,
           pid: null,
           process_start_identity: null,
@@ -185,47 +399,55 @@ export function seedWorkerHistory(
           log_path: join(output, "execution.log"),
           error: null,
         };
-        record("evaluation_started", evaluation.created_at, (mutation) => {
-          worker.status = "evaluating";
-          store.saveWorker(mutation, worker);
-          store.saveReview(mutation, review);
-          store.saveEvaluation(mutation, evaluation);
-        });
+        state.evaluation = evaluation;
+        worker.status = "evaluating";
+        yield { at, type: "evaluation_started", worker, evaluation };
+        break;
+      }
+      case "measured": {
+        const evaluation = state.evaluation!;
+        const failed = job.outcome === "failed";
         evaluation.status = failed ? "failed" : "succeeded";
-        evaluation.finished_at = finishedAt;
+        evaluation.finished_at = at;
         evaluation.exit_code = failed ? 1 : 0;
+        evaluation.metrics = failed ? null : measure(state.model, random);
         evaluation.error = failed
-          ? "The benchmark exceeded its memory allowance."
+          ? random() < 0.55
+            ? "The benchmark timed out during warmup."
+            : "The checkpoint could not be loaded."
           : null;
-        evaluation.metrics = failed
-          ? null
-          : measurements(index, intervals.length);
-        if (evaluation.metrics) {
-          worker.result = aggregateResult(task, [
+        worker.status = "running";
+        yield { at, type: "evaluation_finished", worker, evaluation };
+        break;
+      }
+      case "finish": {
+        const evaluation = state.evaluation;
+        worker.status = job.outcome;
+        worker.finished_at = at;
+        if (evaluation?.metrics) {
+          const result = aggregateResult(task, [
             { number: 1, metrics: evaluation.metrics },
           ]);
-          completed.push(workerId);
-        } else {
+          worker.result = result;
+          addResult({
+            workerId: worker.worker_id,
+            result,
+            model: state.model,
+            sourceCommit: worker.parent_commit,
+          });
+        } else if (evaluation?.error) {
           worker.last_error = {
             source: "worker",
             operation: "run",
-            message: evaluation.error!,
-            occurred_at: new Date(evaluation.finished_at).toISOString(),
+            message: evaluation.error,
+            occurred_at: new Date(at).toISOString(),
           };
         }
-        worker.status = failed ? "failed" : "completed";
-        worker.finished_at = finishedAt;
-        record("evaluation_finished", finishedAt, (mutation) => {
-          store.saveEvaluation(mutation, evaluation);
-          store.saveWorker(mutation, worker);
-        });
-      } else {
-        worker.status = "abandoned";
-        worker.finished_at = finishedAt;
-        record("worker_changed", finishedAt, (mutation) =>
-          store.saveWorker(mutation, worker),
-        );
+        yield { at, type: "worker_changed", worker };
+        active.delete(job.index);
+        break;
       }
     }
-  });
+  }
+  yield* demoEvents.slice(demoCursor);
 }

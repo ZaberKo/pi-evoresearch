@@ -6,6 +6,8 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { usageScopeType } from "../../src/pi/usage.js";
 import { httpFixture as fixture } from "../support/http-server.js";
+import { PopulationSnapshots } from "../../src/domain/population.js";
+import type { SnapshotReadResponse } from "../../src/protocol/index.js";
 
 useTestHttps();
 
@@ -58,6 +60,15 @@ it("restores total tokens across Researcher refresh sessions without counting ex
   });
   expect((await read("?as_of=" + positions[0])).usage.total_tokens).toBe(35);
   expect((await read("?as_of=" + positions[1])).usage.total_tokens).toBe(70);
+  const snapshots = new PopulationSnapshots();
+  const fetchSnapshot = async (path: string): Promise<SnapshotReadResponse> => {
+    const response = await fetch(f.server.address + path, {
+      headers: f.headers,
+    });
+    return response.json();
+  };
+  const researchId = f.service.researchId;
+  const previous = await snapshots.read(researchId, fetchSnapshot);
   vi.setSystemTime(start + 3000);
   sessions[1]!.appendUsage("summary", "faux", "test", {
     input: 3,
@@ -68,12 +79,26 @@ it("restores total tokens across Researcher refresh sessions without counting ex
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   });
   expect((await read()).usage.total_tokens).toBe(75);
+  expect(await read("?if_seq=" + previous.as_of_seq)).toMatchObject({
+    unchanged: true,
+    as_of_seq: previous.as_of_seq,
+    usage: { total_tokens: 75 },
+  });
+  const current = await snapshots.read(researchId, fetchSnapshot, { previous });
+  expect(current.workers).toBe(previous.workers);
+  expect(current.usage?.total_tokens).toBe(75);
   expect((await read("?as_of=" + positions[1])).usage.total_tokens).toBe(70);
   f.store.mutate(f.service.researchId, "research_stopped", (m) => {
     m.research.status = "stopped";
     m.research.researcher_status = "stopped";
   });
   expect((await read()).usage.total_tokens).toBe(75);
+  const stopped = await snapshots.read(researchId, fetchSnapshot, {
+    previous: current,
+  });
+  expect(stopped.research.status).toBe("stopped");
+  expect(stopped.as_of_seq).toBeGreaterThan(current.as_of_seq);
+  expect(await read("?as_of=1&if_seq=1")).toHaveProperty("research");
 });
 
 it("uses event identity rather than clock time across session updates and replacements", async () => {

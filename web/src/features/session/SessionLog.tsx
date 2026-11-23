@@ -12,7 +12,12 @@ import type { InboxMessage, SessionRef, SessionDisplay } from "@evo/protocol";
 import { api } from "@/lib/api";
 import type { RecordedFrame } from "@/lib/recorded-frame";
 import { MarkdownDocument } from "@/components/MarkdownDocument";
-import { Button, EmptyState, SegmentedControl } from "@/components/ui";
+import {
+  Button,
+  DisclosureSummary,
+  EmptyState,
+  SegmentedControl,
+} from "@/components/ui";
 import { Conversation } from "./Conversation";
 import { SessionStatus } from "./SessionStatus";
 import { type SessionView, useSessionPages } from "./useSessionPages";
@@ -185,10 +190,10 @@ export function SessionLog({
   );
   const systemPrompt = firstPage?.path ? (
     <details className="session-info disclosure">
-      <summary>
+      <DisclosureSummary>
         <ScrollText aria-hidden />
         System prompt
-      </summary>
+      </DisclosureSummary>
       <p className="muted">
         Base instructions saved for this Agent. Per-request plugin changes are
         not included.
@@ -202,13 +207,13 @@ export function SessionLog({
         <div className="session-metadata" aria-label="Session information">
           {firstPage?.path && (
             <details className="session-file-path disclosure">
-              <summary>
+              <DisclosureSummary>
                 <FileCode2 aria-hidden />
                 <span>Session file</span>
                 <code title={firstPage.path}>
                   {firstPage.path.split(/[\\/]/).at(-1)}
                 </code>
-              </summary>
+              </DisclosureSummary>
               <code className="session-file-full-path">{firstPage.path}</code>
             </details>
           )}

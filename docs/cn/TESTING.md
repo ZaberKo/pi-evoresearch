@@ -145,7 +145,7 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 [会话分页浏览器测试](../../tests/browser/session-pagination.spec.ts) 验证上滚补页与重试、新消息到达时保持阅读位置，以及回放期间复用已加载对话、暂停补页。
 
-[Results 浏览器测试](../../tests/browser/results-interactions.spec.ts) 验证图表缩放、平移、框选、Worker 悬停及 CSV 导出范围。万级用例通过 SQLite 和实际 Dashboard 接口回放，记录框选、缩放、平移、跳转及拖动进度条的耗时，并验证坐标范围不变。
+[Results 浏览器测试](../../tests/browser/results-interactions.spec.ts) 验证图表缩放、平移、框选、Worker 悬停及 CSV 导出范围，也覆盖平行坐标折线穿过框选区域、逐条增减选择和回放保留缩放。万级用例通过 SQLite 和实际 Dashboard 接口回放，记录框选、缩放、平移、跳转及拖动进度条的耗时，并验证坐标范围不变。
 
 [模型并发回归](../../tests/pi/session-extensions.test.ts) 覆盖三个角色共享限额、扩展注册的凭据与请求头，以及插件直接通过同一会话的 Pi 模型运行时请求时的独立行为。[助手运行回归](../../tests/delegation/subagents-runtime.test.ts) 用模拟 OAuth 凭据验证前台和独立后台助手通过 Pi 原生认证执行。
 
@@ -166,13 +166,13 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 `pnpm dev:fixtures` 的 Population 中，第一个 Worker 有一次失败和两次成功的实验。成功的两次都在 Worker 提交结果前写入记录，供回放和结果展示使用。每次实验的日志文件可在当前视图查看。运行中的场景还包含一个尚未结束的实验。
 
-[TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 核对三种场景的消息权限、会话文件、历史分页和审查轮次。示例数据还通过正式的 baseline、工作区、run 归档和结果选择校验，并验证名称唯一、父代已完成、放弃报告可读、实验开始时尚无结果，以及局部 API 故障保留已完成测量。退出后检查临时目录已清理。
+[TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 核对三种场景的消息权限、会话文件、历史分页和审查轮次。普通样本还覆盖各 Worker 和 Reviewer 的对话、压缩前后的上下文，以及历史帧中的待返回工具和已记录结果。示例数据通过正式的 baseline、工作区、run 归档和结果选择校验，并验证名称唯一、父代已完成、放弃报告可读、实验开始时尚无结果，以及局部 API 故障保留已完成测量。退出后检查临时目录已清理。
 
 同一组测试在独立缓存目录检查重复启动、状态和收件箱隔离、时间线平移及缓存指纹失效。重建后仍在运行的预览可以读取原有会话。
 
 [Dashboard 演示测试](../../tests/browser/development.spec.ts) 通过统一开发命令启动三种场景，检查端口占用时的启动、浏览器认证、暂停与停止时的输入权限，以及退出清理。
 
-`pnpm dev:fixtures-10k` 用于手动测试两个界面在大量历史下的表现。[TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 也核对该数据集的 Worker 总数、祖先关系、回放起点和列表尾部。启动方式和可测试的界面见[开发指南](DEVELOPMENT.md#10000-个-worker-的界面预览)。
+`pnpm dev:fixtures-10k` 用于手动测试两个界面在大量历史下的表现。[TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 还核对两种规模的并发上限和时间间隔，以及 10k 的回放起点、异步补位、父节点在提案时的前沿归属、指标变化和列表尾部。启动方式和可测试的界面见[开发指南](DEVELOPMENT.md#10000-个-worker-的界面预览)。
 
 历史累计用量的回归测试见 [research-usage.test.ts](../../tests/server/research-usage.test.ts) 和 [usage-api.test.ts](../../tests/server/usage-api.test.ts)：覆盖跨 refresh、独立父子会话、摘要与 subagent 去重，以及后续记录不混入较早历史；主角色消息与 event 同毫秒、时钟回退、会话替换、初始化失败用量的历史归属，以及同一会话保留旧恢复来源时的统计连续性也有覆盖。强杀时长估算见 [interruption-recovery.test.ts](../../tests/supervisor/interruption-recovery.test.ts) 和 [research-timing.test.ts](../../tests/store/research-timing.test.ts)：覆盖完整原生记录、半行、缺失文件、恢复期间的取消输出、重复核对与重启隔离。
 

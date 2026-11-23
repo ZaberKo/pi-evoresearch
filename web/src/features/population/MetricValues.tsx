@@ -1,6 +1,6 @@
 import type { Metrics, TaskSpec } from "@evo/protocol";
 import { JsonCode } from "@/components/JsonCode";
-import { MetricDirection } from "@/components/ui";
+import { DisclosureSummary, MetricDirection } from "@/components/ui";
 import { display } from "@/lib/model";
 import type { MetricAxis } from "@/features/results/chart-metrics";
 import { DetailSection } from "./DetailPanel";
@@ -107,7 +107,9 @@ function MetricRow({
             className="disclosure structured-value"
             onClick={(event) => event.stopPropagation()}
           >
-            <summary aria-label={`View ${name} data`}>View data</summary>
+            <DisclosureSummary aria-label={`View ${name} data`}>
+              View data
+            </DisclosureSummary>
             <JsonCode text={display(value)} />
           </details>
         ) : (

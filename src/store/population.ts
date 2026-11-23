@@ -4,16 +4,20 @@ import { mergePopulation } from "../domain/population.js";
 import { fail } from "../util.js";
 import type { Store } from "./index.js";
 import { evaluations, reviews, workers } from "./schema.js";
+import { SnapshotReplay } from "./snapshot.js";
 
 /** Read-only access to the population of a fork. Runtime queries use Store directly. */
 export class PopulationReader {
   private ancestors?: string[];
   private records?: PopulationRecords;
+  private readonly replay: SnapshotReplay;
 
   constructor(
     private readonly store: Store,
     readonly researchId: string,
-  ) {}
+  ) {
+    this.replay = new SnapshotReplay(researchId);
+  }
 
   ancestorIds(): readonly string[] {
     if (this.ancestors) return this.ancestors;
@@ -97,10 +101,11 @@ export class PopulationReader {
     return row.data;
   }
 
+  localSnapshot(asOf?: number): Snapshot {
+    return this.store.snapshot(this.researchId, asOf, this.replay);
+  }
+
   snapshot(asOf?: number): Snapshot {
-    return mergePopulation(
-      this.store.snapshot(this.researchId, asOf),
-      this.inherited(),
-    );
+    return mergePopulation(this.localSnapshot(asOf), this.inherited());
   }
 }

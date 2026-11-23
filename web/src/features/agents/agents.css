@@ -306,9 +306,8 @@
   font-weight: var(--weight-medium);
   color: var(--color-text-muted);
 }
-.review-session-picker select {
+.review-session-picker .select-control {
   flex: 1;
-  min-width: 0;
   max-width: 360px;
 }
 .review-round-details {
@@ -369,7 +368,6 @@
   padding: 8px 8px 8px 10px;
 }
 .composer-mode {
-  width: auto;
   min-height: 30px;
   padding-block: 4px;
   font-size: var(--text-xs);

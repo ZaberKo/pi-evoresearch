@@ -689,27 +689,45 @@ for (const objectiveCount of [2, 3]) {
         name: "accuracy measured results and historical best",
         exact: true,
       });
-      await expect(
-        progress.locator('circle[aria-label="baseline accuracy 0"]'),
-      ).toHaveAttribute("cx", "56");
+      const baselineMark = progress.locator(
+        'circle[aria-label="baseline accuracy 0"]',
+      );
+      const plotLeft = (await progress
+        .locator(".result-plot-surface")
+        .getAttribute("x"))!;
+      await expect(baselineMark).toHaveAttribute("cx", plotLeft);
       await expect(progress.locator("circle")).toHaveCount(4);
       await page
         .getByRole("button", { name: "Measured workers", exact: true })
         .click();
-      await expect(progress).toContainText("3 measured workers");
-      await expect(
-        progress.locator('circle[aria-label="baseline accuracy 0"]'),
-      ).toHaveAttribute("cx", "56");
+      await expect(progress.locator(".axis-label title").last()).toHaveText(
+        "3",
+      );
+      await expect(baselineMark).toHaveAttribute("cx", plotLeft);
 
-      await expect(
-        page.getByRole("img", { name: "Pareto frontier parallel coordinates" }),
-      ).toBeVisible();
       const coordinates = page.locator(
         '.metric-chart[aria-label="Frontier coordinates"]',
       );
-      await expect(coordinates.getByRole("group")).toHaveCount(0);
-      await expect(page.locator(".frontier-curve")).toHaveCount(1);
       const scatter = page.locator(".frontier-plot");
+      const memory = page.getByRole("checkbox", {
+        name: "memory",
+        exact: true,
+      });
+      if (objectiveCount === 3) {
+        await expect(scatter).toHaveCount(0);
+        await expect(coordinates.getByRole("img")).toBeVisible();
+        await expect(
+          coordinates.getByRole("button", { name: "Navigate" }),
+        ).toHaveAttribute("aria-pressed", "true");
+        await expect(coordinates.locator(".metric-axis")).toHaveCount(3);
+        await expect(coordinates.locator(".axis-label").first()).toHaveCSS(
+          "font-size",
+          "12px",
+        );
+        await memory.uncheck();
+      }
+      await expect(coordinates).toHaveCount(0);
+      await expect(scatter.locator(".frontier-curve")).toHaveCount(1);
       expect(
         new Set(
           await scatter
@@ -717,20 +735,18 @@ for (const objectiveCount of [2, 3]) {
             .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("r"))),
         ).size,
       ).toBe(1);
-      for (const plot of [scatter, coordinates.locator('svg[role="img"]')]) {
-        await expect
-          .poll(() =>
-            plot.evaluate(
-              (svg: SVGSVGElement) =>
-                svg.getBoundingClientRect().width / svg.viewBox.baseVal.width,
-            ),
-          )
-          .toBeCloseTo(1, 1);
-        await expect(plot.locator(".axis-label").first()).toHaveCSS(
-          "font-size",
-          "12px",
-        );
-      }
+      await expect
+        .poll(() =>
+          scatter.evaluate(
+            (svg: SVGSVGElement) =>
+              svg.getBoundingClientRect().width / svg.viewBox.baseVal.width,
+          ),
+        )
+        .toBeCloseTo(1, 1);
+      await expect(scatter.locator(".axis-label").first()).toHaveCSS(
+        "font-size",
+        "12px",
+      );
       await expect(scatter.locator(".frontier-tick")).toHaveCount(6);
       await scatter.getByRole("button", { name: ids[0], exact: true }).hover();
       const preview = page.getByRole("region", { name: "Result summary" });
@@ -771,6 +787,7 @@ for (const objectiveCount of [2, 3]) {
       ).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(preview).not.toBeVisible();
+      if (objectiveCount === 3) await memory.check();
       await page.screenshot({
         path: `/tmp/evoresearch-results-${objectiveCount}.png`,
         fullPage: true,
@@ -791,17 +808,19 @@ for (const objectiveCount of [2, 3]) {
       for (const checkbox of await primaryAxes.getByRole("checkbox").all())
         await checkbox.uncheck();
       await expect(
+        page.getByText("Select at least one metric above.", { exact: true }),
+      ).toBeVisible();
+      await expect(scatter).toHaveCount(0);
+      await expect(
         page.getByText(
           "Select a metric with a min/max direction to rank results.",
           { exact: true },
         ),
-      ).toHaveCount(2);
+      ).toHaveCount(1);
       await primaryAxes
         .getByRole("checkbox", { name: "accuracy", exact: true })
         .check();
-      await expect(coordinates.locator('svg[role="img"] circle')).toHaveCount(
-        1,
-      );
+      await expect(coordinates).toHaveCount(0);
       await expect(page.locator(".frontier-card")).toContainText(
         "1 on frontier",
       );
@@ -815,18 +834,15 @@ for (const objectiveCount of [2, 3]) {
       expect((await charts.boundingBox())!.width).toBeCloseTo(
         (await grid.boundingBox())!.width,
       );
-      expect(
-        await coordinates.locator('svg[role="img"]').innerHTML(),
-      ).not.toMatch(/NaN|Infinity/);
+      expect(await scatter.innerHTML()).not.toMatch(/NaN|Infinity/);
       await auxiliaryAxes
         .getByRole("checkbox", { name: "energy", exact: true })
         .check();
-      await expect(coordinates.locator(".metric-axis")).toHaveCount(2);
+      await expect(coordinates).toHaveCount(0);
       await expect(charts).toHaveCount(2);
       for (const selector of [
         ".chart-heading .metric-auxiliary",
         ".frontier-plot .metric-auxiliary",
-        ".metric-axis.metric-auxiliary .axis-label",
       ]) {
         const label = page.locator(selector).first();
         await expect(label).toHaveCSS("color", "rgb(196, 163, 255)");
@@ -834,7 +850,6 @@ for (const objectiveCount of [2, 3]) {
       for (const selector of [
         ".chart-heading .metric-primary",
         ".frontier-plot .metric-primary",
-        ".metric-axis.metric-primary .axis-label",
       ]) {
         await expect(page.locator(selector).first()).toHaveCSS(
           "color",
@@ -856,16 +871,7 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         page.getByRole("img", { name: "accuracy versus energy", exact: true }),
       ).toBeVisible();
-      await expect(coordinates.locator('svg[role="img"] circle')).toHaveCount(
-        1,
-      );
-      await expect(
-        coordinates.getByText(/Missing or nonnumeric observations leave gaps/),
-      ).toBeVisible();
-      // A descriptive observation adds an axis without changing the ranking.
-      await expect(
-        coordinates.getByRole("button", { name: ids[2], exact: true }),
-      ).toHaveCount(1);
+      await expect(scatter.locator(".frontier-curve")).toHaveCount(0);
       await expect(page.locator(".frontier-card")).toContainText(
         "1 on frontier",
       );
@@ -889,6 +895,17 @@ for (const objectiveCount of [2, 3]) {
       await page.setViewportSize({ width: 1440, height: 1000 });
       for (const checkbox of await primaryAxes.getByRole("checkbox").all())
         await checkbox.check();
+      await expect(coordinates.locator(".metric-axis")).toHaveCount(
+        objectiveCount + 1,
+      );
+      await expect(
+        coordinates
+          .locator(".metric-axis.metric-auxiliary .axis-label")
+          .first(),
+      ).toHaveCSS("color", "rgb(196, 163, 255)");
+      await expect(
+        coordinates.getByText(/Missing or nonnumeric observations leave gaps/),
+      ).toBeVisible();
       await coordinates
         .getByRole("button", { name: ids[2], exact: true })
         .press("Enter");
@@ -919,7 +936,7 @@ for (const objectiveCount of [2, 3]) {
       ).toHaveCount(objectiveCount);
       await expect(
         incompleteRadar.locator('svg[role="img"] path'),
-      ).toHaveAttribute("fill", "none");
+      ).toHaveCSS("fill", "none");
       expect(
         await incompleteRadar.locator('svg[role="img"] path').getAttribute("d"),
       ).not.toContain("Z");

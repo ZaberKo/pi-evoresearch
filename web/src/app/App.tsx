@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   canAcceptResearcherInput,
   isResearchStopped,
@@ -28,6 +28,15 @@ import "./app.css";
 export function App() {
   const connection = useResearchConnection();
   const route = useDashboardRoute();
+  const { openPage } = route;
+  const openPopulation = useCallback(
+    (id: string | null) => openPage("population", id),
+    [openPage],
+  );
+  const openAgent = useCallback(
+    (target: string | null) => openPage("agents", target),
+    [openPage],
+  );
   const [draft, setDraft] = useState("");
   const [mode, setMode] = useState<DeliveryMode>("queue");
   const [movingTimeline, setMovingTimeline] = useState(false);
@@ -112,7 +121,7 @@ export function App() {
               <Agents
                 snapshot={snapshot}
                 selected={route.agentTarget}
-                onSelect={(target) => route.openPage("agents", target)}
+                onSelect={openAgent}
                 readonly={readonly}
                 historical={historical}
                 navigating={historyLoading || movingTimeline}
@@ -140,7 +149,7 @@ export function App() {
                 readonly={readonly}
                 pendingCount={historical ? 0 : connection.pendingCount}
                 onDismissPending={connection.clearPending}
-                onSelect={(id) => route.openPage("population", id)}
+                onSelect={openPopulation}
                 onContinue={(workerId) => {
                   const worker = snapshot.workers.find(
                     (w) => w.worker_id === workerId,
@@ -154,20 +163,14 @@ export function App() {
                   );
                   route.openPage("agents", "researcher");
                 }}
-                onOpenAgent={(target) => route.openPage("agents", target)}
+                onOpenAgent={openAgent}
               />
             )}
             {page === "results" && (
-              <Results
-                snapshot={snapshot}
-                onSelect={(id) => route.openPage("population", id)}
-              />
+              <Results snapshot={snapshot} onSelect={openPopulation} />
             )}
             {page === "activity" && (
-              <Activity
-                snapshot={snapshot}
-                onOpenAgent={(target) => route.openPage("agents", target)}
-              />
+              <Activity snapshot={snapshot} onOpenAgent={openAgent} />
             )}
             {page === "settings" && (
               <Settings snapshot={snapshot} dashboard={meta?.dashboard} />

@@ -5,7 +5,7 @@ import {
   GitCompareArrows,
   SlidersHorizontal,
 } from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useState } from "react";
 import type { Snapshot } from "@evo/protocol";
 import { workerDescription } from "@evo/domain/worker";
 import {
@@ -20,13 +20,15 @@ import { CandidatePreview, useCandidatePreview } from "./CandidatePreview";
 import { directionLabel } from "./chart-common";
 import { metricLabel, metricValue, displayFrontier } from "./chart-metrics";
 import { FrontierScatter } from "./FrontierScatter";
-import { MetricChart, MetricSelection } from "./MetricChart";
+import { MetricSelection } from "./MetricChart";
+import { ParallelCoordinates } from "./ParallelCoordinates";
 import { ProgressChart, type ProgressAxis } from "./ProgressChart";
+import { PlotShortcuts } from "./plot-interaction";
 import { downloadResultsCsv } from "./results-csv";
 import { useResultMeasurements } from "./useResultMeasurements";
 import "./results.css";
 
-export function Results({
+export const Results = memo(function Results({
   snapshot,
   onSelect,
 }: {
@@ -51,6 +53,7 @@ export function Results({
     [measured, rankingAxes],
   );
   const frontierIds = useMemo(() => new Set(pf.map((point) => point.id)), [pf]);
+  const parallel = visible.length > 2;
   const workers = useMemo(
     () => new Map(snapshot.workers.map((worker) => [worker.worker_id, worker])),
     [snapshot.workers],
@@ -59,7 +62,6 @@ export function Results({
     ? "No result has measurements for every selected ranking metric."
     : "Select a metric with a min/max direction to rank results.";
   const [axis, setAxis] = useState<ProgressAxis>("elapsed");
-  const projection = useMemo(() => visible.slice(0, 2), [visible]);
   const exportSelected = useCallback(
     (ids: ReadonlySet<string>) =>
       downloadResultsCsv(
@@ -69,23 +71,41 @@ export function Results({
       ),
     [measured, visible],
   );
-  const { preview, containerProps, close, keepOpen, scheduleClose } =
-    useCandidatePreview();
-  const candidate = measured.find((point) => point.id === preview?.id);
+  const {
+    preview,
+    stepResult,
+    containerProps,
+    close,
+    keepOpen,
+    scheduleClose,
+  } = useCandidatePreview();
+  const candidate =
+    preview &&
+    measured.find((point) => point.id === preview.resultIds[preview.index]);
   useLayoutEffect(() => {
-    if (preview && (!candidate || !preview.anchor.isConnected)) close();
+    if (
+      preview &&
+      (!candidate ||
+        !preview.anchor.isConnected ||
+        preview.group !== preview.anchor.getAttribute("data-candidate-group"))
+    )
+      close();
   });
   return (
     <div className="results" {...containerProps}>
-      {candidate && (
+      {candidate && preview && (
         <CandidatePreview
-          key={candidate.id}
+          key={preview.resultIds[0]}
           point={candidate}
-          snapshot={snapshot}
+          worker={workers.get(candidate.id)}
           axes={visible}
           onClose={close}
-          anchor={preview!.anchor}
-          focusAction={preview!.focusAction}
+          anchor={preview.anchor}
+          anchorOffset={preview.anchorOffset}
+          focusAction={preview.focusAction}
+          resultIndex={preview.index}
+          resultCount={preview.resultIds.length}
+          onStepResult={stepResult}
           onPointerEnter={keepOpen}
           onPointerLeave={scheduleClose}
           onOpen={() => onSelect(candidate.id)}
@@ -99,14 +119,7 @@ export function Results({
             onChange={setSelected}
           />
           <div className="results-header-actions">
-            <div className="metric-legend">
-              <span className="metric-label metric-primary">
-                <i aria-hidden /> Primary objective
-              </span>
-              <span className="metric-label metric-auxiliary">
-                <i aria-hidden /> Auxiliary observation
-              </span>
-            </div>
+            {visible.length > 0 && <PlotShortcuts />}
             <Button
               size="sm"
               icon={Download}
@@ -117,93 +130,48 @@ export function Results({
             </Button>
           </div>
         </div>
-        <p className="muted">
-          Applies to all charts below, in the order shown: primary objectives,
-          then numeric auxiliary observations. Missing values are omitted.
-        </p>
-        {visible.length > 0 && (
-          <p className="muted results-chart-help">
-            Scroll to zoom, drag to pan, or hold <kbd>Shift</kbd> and drag to
-            draw a box. In Select points, click a point to select it or hold{" "}
-            <kbd>Shift</kbd> and click to add or remove it.
+        <div className="results-metrics-info">
+          <p className="muted">
+            The Research Frontier compares all selected metrics with a min/max
+            direction.
           </p>
-        )}
+          <div className="metric-legend">
+            <span className="metric-label metric-primary">
+              <i aria-hidden /> Primary objective
+            </span>
+            <span className="metric-label metric-auxiliary">
+              <i aria-hidden /> Auxiliary observation
+            </span>
+          </div>
+        </div>
       </section>
-      <SectionHeading
-        eyebrow="Measured results"
-        title="Metric progress"
-        description={
-          visible.length ? (
-            <>
-              Points show measured results; step lines show the best value so
-              far.
-              {visible.some((metric) => !metric.direction) &&
-                " Metrics without an optimization direction use lines connecting measurements."}
-            </>
-          ) : undefined
-        }
-        actions={
-          <SegmentedControl
-            label="Progress axis"
-            value={axis}
-            onChange={setAxis}
-            options={[
-              { value: "elapsed", label: "Elapsed time" },
-              { value: "count", label: "Measured workers" },
-            ]}
-          />
-        }
-      />
-      {!visible.length && (
-        <p className="muted">
-          Select metrics above to show progress and trade-offs.
-        </p>
-      )}
-      <div className="chart-grid">
-        {visible.map((o) => (
-          <section className="chart-card card" key={o.id}>
-            <div className="chart-heading">
-              <h3 className={`metric-label metric-${o.source}`}>
-                {o.source === "auxiliary" && "Aux · "}
-                {metricLabel(o)}
-              </h3>
-              <Badge tone={o.direction ? "neutral" : "info"}>
-                {directionLabel(o)}
-              </Badge>
-            </div>
-            <p className="muted chart-description">
-              {
-                snapshot.task[o.source].find((a) => a.key === o.key)
-                  ?.description
-              }
-            </p>
-            <ProgressChart
-              objective={o}
-              points={measured}
-              axis={axis}
+      <div className="results-frontier">
+        <Card
+          className="chart-card results-analysis-card"
+          icon={parallel ? GitCompareArrows : Crown}
+          title={parallel ? "Parallel coordinates" : "Best measured results"}
+        >
+          {parallel ? (
+            <ParallelCoordinates
+              key={JSON.stringify(visible.map((axis) => axis.id))}
+              snapshot={snapshot}
+              axes={visible}
+              points={pf}
+              measured={measured}
+              empty={frontierEmpty}
               onInteract={close}
               onExport={exportSelected}
             />
-          </section>
-        ))}
-      </div>
-      <div className="results-frontier">
-        <Card
-          className="chart-card"
-          icon={Crown}
-          title="Best measured results"
-          description="Plots the first two selected metrics. Highlighted points belong to the Research Frontier."
-        >
-          {projection.length ? (
+          ) : !visible.length ? (
+            <p className="muted">Select at least one metric above.</p>
+          ) : (
             <FrontierScatter
               points={measured}
-              axes={projection}
+              axes={visible}
               frontierIds={frontierIds}
               onInteract={close}
               onExport={exportSelected}
             />
-          ) : (
-            <p className="muted">Select at least one metric above.</p>
           )}
         </Card>
         <Card
@@ -271,23 +239,63 @@ export function Results({
           )}
         </Card>
       </div>
-      <Card
-        className="chart-card"
-        icon={GitCompareArrows}
-        title="Parallel coordinates"
-      >
-        {pf.length ? (
-          <MetricChart
-            snapshot={snapshot}
-            mode="parallel"
-            points={pf}
-            interactive
-            visibleAxes={visible}
+      <SectionHeading
+        title="Metric progress"
+        description={
+          visible.length ? (
+            <>
+              Points show measured results. Step lines track the best value so
+              far.
+              {visible.some((metric) => !metric.direction) &&
+                " Metrics without an optimization direction use lines connecting measurements."}
+            </>
+          ) : undefined
+        }
+        actions={
+          <SegmentedControl
+            label="Progress axis"
+            value={axis}
+            onChange={setAxis}
+            options={[
+              { value: "elapsed", label: "Elapsed time" },
+              { value: "count", label: "Measured workers" },
+            ]}
           />
-        ) : (
-          <p className="muted">{frontierEmpty}</p>
-        )}
-      </Card>
+        }
+      />
+      {!visible.length && (
+        <p className="muted">
+          Select metrics above to show progress and trade-offs.
+        </p>
+      )}
+      <div className="chart-grid">
+        {visible.map((o) => (
+          <section className="chart-card card" key={o.id}>
+            <div className="chart-heading">
+              <h3 className={`metric-label metric-${o.source}`}>
+                {o.source === "auxiliary" && "Aux · "}
+                {metricLabel(o)}
+              </h3>
+              <Badge tone={o.direction ? "neutral" : "info"}>
+                {directionLabel(o)}
+              </Badge>
+            </div>
+            <p className="muted chart-description">
+              {
+                snapshot.task[o.source].find((a) => a.key === o.key)
+                  ?.description
+              }
+            </p>
+            <ProgressChart
+              objective={o}
+              points={measured}
+              axis={axis}
+              onInteract={close}
+              onExport={exportSelected}
+            />
+          </section>
+        ))}
+      </div>
     </div>
   );
-}
+});

@@ -4,7 +4,7 @@ import { metricLabel, metricValue, type MetricAxis } from "./chart-metrics";
 import { pointRange, ResultPlot, type ChartPoint } from "./ResultPlot";
 import { paddedRange } from "./plot-viewport";
 
-/** Projection of measured points with the selected frontier highlighted. */
+/** Plot the selected metrics and highlight their shared Research Frontier. */
 export const FrontierScatter = memo(function FrontierScatter({
   points,
   axes,
@@ -19,7 +19,7 @@ export const FrontierScatter = memo(function FrontierScatter({
   onExport: (ids: ReadonlySet<string>) => void;
 }) {
   const [x, y] = axes;
-  const measured = useMemo(() => {
+  const { measured, missingFrontierValues, linePoints } = useMemo(() => {
     const samples: ChartPoint[] = [];
     const frontier: ChartPoint[] = [];
     for (const point of points) {
@@ -35,15 +35,19 @@ export const FrontierScatter = memo(function FrontierScatter({
         className: onFrontier ? "frontier-point" : "dominated-point",
       });
     }
-    return samples.concat(frontier);
+    return {
+      measured: samples.concat(frontier),
+      missingFrontierValues: frontier.length < frontierIds.size,
+      linePoints:
+        x?.direction && y?.direction
+          ? [...frontier]
+              .sort((a, b) => a.x - b.x)
+              .filter(
+                (point, index, sorted) => point.x !== sorted[index - 1]?.x,
+              )
+          : [],
+    };
   }, [points, x, y, frontierIds]);
-  const projection = useMemo(
-    () =>
-      measured
-        .filter((point) => frontierIds.has(point.id))
-        .sort((a, b) => a.x - b.x || a.y - b.y),
-    [measured, frontierIds],
-  );
   const label = (axis: MetricAxis) => (
     <tspan className={`metric-label metric-${axis.source}`}>
       {metricLabel(axis)}
@@ -52,13 +56,6 @@ export const FrontierScatter = memo(function FrontierScatter({
 
   return (
     <>
-      {(!y || projection.length < frontierIds.size) && (
-        <p className="muted chart-note">
-          {!y && "One selected metric is shown on a single axis. "}
-          {projection.length < frontierIds.size &&
-            "Frontier results with missing plot values appear in the list."}
-        </p>
-      )}
       <ResultPlot
         key={JSON.stringify(axes.map((axis) => axis.id))}
         points={measured}
@@ -70,13 +67,22 @@ export const FrontierScatter = memo(function FrontierScatter({
         xLabel={label(x!)}
         yLabel={y && label(y)}
         line={
-          x?.direction && y?.direction && projection.length > 1
-            ? { points: projection, kind: "frontier" }
+          linePoints.length > 1
+            ? { points: linePoints, kind: "frontier" }
             : undefined
         }
         onInteract={onInteract}
         onExport={onExport}
       />
+      {frontierIds.size > 0 && (
+        <p className="muted chart-note">
+          {linePoints.length > 1
+            ? "Green points and the dashed line show the Research Frontier."
+            : "Green points belong to the Research Frontier."}
+          {missingFrontierValues &&
+            " Frontier results with missing plot values appear in the list."}
+        </p>
+      )}
     </>
   );
 });

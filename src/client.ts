@@ -17,7 +17,7 @@ import type {
   RoleConfig,
   SessionLogPage,
   Snapshot,
-  SnapshotResponse,
+  SnapshotReadResponse,
 } from "./protocol/index.js";
 import { Store } from "./store/index.js";
 import {
@@ -533,10 +533,13 @@ export async function get<T>(connection: Connection, path: string): Promise<T> {
 export function snapshot(
   connection: Connection,
   population?: PopulationSnapshots,
+  previous?: Snapshot,
 ) {
   if (population)
-    return population.read(connection.research.research_id, (path) =>
-      get<SnapshotResponse>(connection, path),
+    return population.read(
+      connection.research.research_id,
+      (path) => get<SnapshotReadResponse>(connection, path),
+      { previous },
     );
   return get<Snapshot>(connection, "/api/snapshot?include_inherited=0");
 }

@@ -1,6 +1,7 @@
 import { pointer, select } from "d3-selection";
 import { zoom, zoomIdentity, type D3ZoomEvent } from "d3-zoom";
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useRef,
@@ -10,8 +11,13 @@ import {
 
 export type Range = [number, number];
 export type PlotViewport = { x: Range; y?: Range };
-export type PlotMode = "zoom" | "select";
-type PixelBox = { left: number; right: number; top: number; bottom: number };
+export type PlotMode = "navigate" | "select";
+export type PlotBounds = {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+};
 type Transform = D3ZoomEvent<SVGGElement, unknown>["transform"];
 const clickDistance = 4;
 
@@ -53,29 +59,118 @@ export function paddedRange([low, high]: Range, padding: number): Range {
 }
 
 export function usePlotViewport(
-  { left, right, top, bottom }: PixelBox,
+  { left, right, top, bottom }: PlotBounds,
   fit: PlotViewport,
   hasPoints: boolean,
-  onSelect: (box: PlotViewport) => void,
-  onShiftClick: (target: EventTarget) => void,
+  onSelect: (box: PlotViewport, append: boolean) => void,
+  onPointClick: (target: EventTarget, toggle: boolean) => void,
   onInteract: () => void,
 ) {
   const surfaceRef = useRef<SVGGElement>(null);
   const boxRef = useRef<SVGRectElement>(null);
+  const resetGesture = useRef<((fit: PlotViewport) => void) | undefined>(
+    undefined,
+  );
   const drag = useRef<{
     pointerId: number;
     start: [number, number];
     clientX: number;
     clientY: number;
     target: EventTarget;
+    append: boolean;
     moved: boolean;
   } | null>(null);
-  const [mode, setMode] = useState<PlotMode>("zoom");
+  const space = useRef<{
+    target: Element | null;
+    toggle: boolean;
+    used: boolean;
+    activatesButton: boolean;
+  } | null>(null);
+  const [mode, setMode] = useState<PlotMode>("navigate");
   const [custom, setCustom] = useState<PlotViewport | null>(null);
   const view = custom ?? fit;
   const startView = useEffectEvent(() => view);
   const interact = useEffectEvent(onInteract);
+  const activatePoint = useEffectEvent(onPointClick);
   const hasSurface = hasPoints || custom !== null;
+
+  const cancelBox = useCallback(() => {
+    const active = drag.current;
+    if (!active) return false;
+    drag.current = null;
+    boxRef.current?.setAttribute("visibility", "hidden");
+    const surface = surfaceRef.current;
+    surface?.removeAttribute("data-plot-box-active");
+    if (surface?.hasPointerCapture(active.pointerId))
+      surface.releasePointerCapture(active.pointerId);
+    return true;
+  }, []);
+
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface || mode !== "select" || !hasSurface) return;
+    const release = () => {
+      space.current = null;
+      surface.removeAttribute("data-space-pan");
+    };
+    const keyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== " " ||
+        event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        !(event.target instanceof Element)
+      )
+        return;
+      const focused = surface.contains(event.target);
+      if (
+        !focused &&
+        (!surface.matches(":hover") ||
+          event.target.closest(
+            "[data-plot-mode], input, textarea, select, [contenteditable]",
+          ))
+      )
+        return;
+      // A toolbar button may still have focus after choosing Select points.
+      // Let Space activate it normally unless the key is used for a drag.
+      const activatesButton =
+        !focused && event.target.closest("button") !== null;
+      if (!activatesButton) event.preventDefault();
+      if (focused) event.stopPropagation();
+      if (event.repeat) return;
+      space.current = {
+        target: focused ? event.target : null,
+        toggle: event.shiftKey,
+        used: false,
+        activatesButton,
+      };
+      surface.setAttribute("data-space-pan", "");
+    };
+    const keyUp = (event: KeyboardEvent) => {
+      const pressed = space.current;
+      if (event.key !== " " || !pressed) return;
+      if (pressed.used || !pressed.activatesButton) event.preventDefault();
+      release();
+      // Space alone still activates the focused point. A mouse gesture
+      // consumes the press even if the pointer did not move.
+      if (
+        !pressed.used &&
+        pressed.target &&
+        pressed.target === document.activeElement
+      )
+        activatePoint(pressed.target, pressed.toggle);
+    };
+    document.addEventListener("keydown", keyDown, true);
+    document.addEventListener("keyup", keyUp, true);
+    window.addEventListener("blur", release);
+    return () => {
+      release();
+      document.removeEventListener("keydown", keyDown, true);
+      document.removeEventListener("keyup", keyUp, true);
+      window.removeEventListener("blur", release);
+    };
+  }, [hasSurface, mode]);
 
   useEffect(() => {
     if (!hasSurface || !surfaceRef.current) return;
@@ -84,6 +179,10 @@ export function usePlotViewport(
     let frame = 0;
     let pending: PlotViewport | undefined;
     let origin: { view: PlotViewport; transform: Transform } | undefined;
+    const cancelFrame = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    };
     const behavior = zoom<SVGGElement, unknown>()
       .extent([
         [left, top],
@@ -94,7 +193,11 @@ export function usePlotViewport(
       .filter((event: MouseEvent | TouchEvent) => {
         if (event.type === "wheel") return !drag.current;
         if ("touches" in event) return event.touches.length > 1;
-        return event.button === 0 && !event.ctrlKey && !event.shiftKey;
+        return (
+          event.button === 0 &&
+          !event.ctrlKey &&
+          (mode === "select" ? space.current !== null : !event.shiftKey)
+        );
       })
       .wheelDelta(
         (event) =>
@@ -104,7 +207,10 @@ export function usePlotViewport(
       .on(
         "start",
         ({ sourceEvent, transform }: D3ZoomEvent<SVGGElement, unknown>) => {
-          if (active && sourceEvent) origin = { view: startView(), transform };
+          if (!active || !sourceEvent) return;
+          if (sourceEvent.type === "mousedown" && space.current)
+            space.current.used = true;
+          origin = { view: startView(), transform };
         },
       )
       .on("zoom", ({ transform }: D3ZoomEvent<SVGGElement, unknown>) => {
@@ -136,20 +242,31 @@ export function usePlotViewport(
       .on("end", ({ sourceEvent }: D3ZoomEvent<SVGGElement, unknown>) => {
         if (!active || !sourceEvent) return;
         origin = undefined;
-        cancelAnimationFrame(frame);
-        frame = 0;
+        cancelFrame();
         if (pending) setCustom(pending);
         pending = undefined;
         layer.call(behavior.transform, zoomIdentity);
       });
     layer.call(behavior).on("dblclick.zoom", null);
     layer.call(behavior.transform, zoomIdentity);
+    resetGesture.current = (fit) => {
+      // A wheel gesture can still be open after the Reset button is pressed.
+      // Discard its queued view and rebase any further input on the fitted view.
+      const continuing = origin !== undefined;
+      origin = undefined;
+      pending = undefined;
+      cancelFrame();
+      layer.call(behavior.transform, zoomIdentity);
+      if (continuing) origin = { view: fit, transform: zoomIdentity };
+    };
     return () => {
       active = false;
-      cancelAnimationFrame(frame);
+      cancelBox();
+      cancelFrame();
+      resetGesture.current = undefined;
       layer.on(".zoom", null);
     };
-  }, [hasSurface, left, right, top, bottom]);
+  }, [hasSurface, left, right, top, bottom, mode, cancelBox]);
 
   function position(event: PointerEvent<SVGGElement>): [number, number] {
     const [x, y] = pointer(event.nativeEvent, event.currentTarget);
@@ -168,14 +285,8 @@ export function usePlotViewport(
     };
   }
 
-  function cancelBox() {
-    const active = drag.current;
-    if (!active) return;
-    drag.current = null;
-    boxRef.current?.setAttribute("visibility", "hidden");
-    const surface = surfaceRef.current;
-    if (surface?.hasPointerCapture(active.pointerId))
-      surface.releasePointerCapture(active.pointerId);
+  function cancelPointer(event: PointerEvent<SVGGElement>) {
+    if (drag.current?.pointerId === event.pointerId) cancelBox();
   }
 
   return {
@@ -192,7 +303,15 @@ export function usePlotViewport(
     },
     boxHandlers: {
       onPointerDown(event: PointerEvent<SVGGElement>) {
-        if (!hasPoints || !event.shiftKey || event.button !== 0 || drag.current)
+        if (
+          !hasPoints ||
+          event.button !== 0 ||
+          event.ctrlKey ||
+          event.pointerType === "touch" ||
+          space.current ||
+          drag.current ||
+          (mode === "navigate" && !event.shiftKey)
+        )
           return;
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -202,8 +321,10 @@ export function usePlotViewport(
           clientX: event.clientX,
           clientY: event.clientY,
           target: event.target,
+          append: event.shiftKey,
           moved: false,
         };
+        event.currentTarget.setAttribute("data-plot-box-active", "");
         onInteract();
       },
       onPointerMove(event: PointerEvent<SVGGElement>) {
@@ -225,14 +346,14 @@ export function usePlotViewport(
         const active = drag.current;
         if (active?.pointerId !== event.pointerId) return;
         cancelBox();
-        // Pointer capture sends the release to the plot, so use the pressed
-        // element for a Shift-click. A narrow or long drag is still a drag.
+        // Captured releases target the plot. A click uses the element under
+        // the original press, and a narrow drag stays a drag.
         if (
           mode === "select" &&
           !active.moved &&
           !movedPastClick(active, event)
         ) {
-          onShiftClick(active.target);
+          onPointClick(active.target, active.append);
           return;
         }
         const { x1, x2, y1, y2 } = boxBounds(active.start, position(event));
@@ -247,16 +368,16 @@ export function usePlotViewport(
             rangeValue(view.y, (bottom - y1) / (bottom - top)),
           ],
         };
-        if (mode === "select") onSelect(box);
+        if (mode === "select") onSelect(box, active.append);
         else if (box.x[0] < box.x[1] && (!box.y || box.y[0] < box.y[1]))
           setCustom(box);
       },
-      onLostPointerCapture(event: PointerEvent<SVGGElement>) {
-        if (drag.current?.pointerId === event.pointerId) cancelBox();
-      },
+      onPointerCancel: cancelPointer,
+      onLostPointerCapture: cancelPointer,
     },
     reset() {
       cancelBox();
+      resetGesture.current?.(fit);
       onInteract();
       setCustom(null);
     },

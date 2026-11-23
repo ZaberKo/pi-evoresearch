@@ -11,6 +11,7 @@ import type { Hint } from "./chrome.js";
 import {
   populationListBoundary,
   populationListRange,
+  populationFrontier,
   populationView,
   type PopulationListLayout,
   type PopulationPage as Page,
@@ -30,6 +31,18 @@ export class PopulationPage implements Focusable {
     | (PopulationListLayout & { contentHeight: number; rows: Worker[] })
     | undefined;
   private detailsHeight?: number;
+  private filtered?: {
+    source: Worker[];
+    count: number;
+    query: string;
+    rows: Worker[];
+  };
+  private frontier?: {
+    workers: Snapshot["workers"];
+    baseline: Snapshot["research"]["baseline"];
+    primary: Snapshot["task"]["primary"];
+    ids: ReadonlySet<string>;
+  };
   private hasFocus = false;
 
   get focused(): boolean {
@@ -58,7 +71,15 @@ export class PopulationPage implements Focusable {
 
   private rows(): Worker[] {
     const query = this.filter.toLowerCase();
-    return (this.deps.data()?.workers ?? [])
+    const source = this.deps.data()?.workers;
+    if (!source) return [];
+    if (
+      this.filtered?.source === source &&
+      this.filtered.count === source.length &&
+      this.filtered.query === query
+    )
+      return this.filtered.rows;
+    const rows = source
       .filter(
         (worker) =>
           !query ||
@@ -70,6 +91,28 @@ export class PopulationPage implements Focusable {
         (a, b) =>
           a.created_at - b.created_at || a.worker_id.localeCompare(b.worker_id),
       );
+    this.filtered = { source, count: source.length, query, rows };
+    return rows;
+  }
+
+  private frontierIds(data: Snapshot) {
+    const {
+      workers,
+      research: { baseline },
+      task: { primary },
+    } = data;
+    if (
+      this.frontier?.workers !== workers ||
+      this.frontier.baseline !== baseline ||
+      this.frontier.primary !== primary
+    )
+      this.frontier = {
+        workers,
+        baseline,
+        primary,
+        ids: populationFrontier(data),
+      };
+    return this.frontier.ids;
   }
 
   private setFilter(text: string) {
@@ -82,6 +125,7 @@ export class PopulationPage implements Focusable {
   sync() {
     if (this.index < 0 || !this.selected) return;
     const rows = this.rows();
+    if (rows[this.index]?.worker_id === this.selected) return;
     const selectedIndex = rows.findIndex(
       (row) => row.worker_id === this.selected,
     );
@@ -154,9 +198,10 @@ export class PopulationPage implements Focusable {
     index: number,
     position: "page" | "visible",
   ) {
-    if (index >= 0) {
+    const rendered = this.listLayout?.rows;
+    if (index >= 0 && rendered !== rows) {
       // The Worker order can change between paint and input.
-      const workerId = this.listLayout?.rows[index]?.worker_id;
+      const workerId = rendered?.[index]?.worker_id;
       index = rows.findIndex((row) => row.worker_id === workerId);
       if (index < 0) return;
     }
@@ -170,20 +215,20 @@ export class PopulationPage implements Focusable {
   private pageList(rows: Worker[], direction: -1 | 1) {
     const layout = this.listLayout;
     if (!layout?.contentHeight) return;
-    const { heights, contentHeight: height } = layout;
+    const height = layout.contentHeight;
     const selected =
-      layout.rows.findIndex((row) => row.worker_id === this.selected) + 1;
+      (layout.rows === rows
+        ? this.index
+        : layout.rows.findIndex((row) => row.worker_id === this.selected)) + 1;
     const { start, end } = populationListRange(
-      heights,
+      layout,
       height,
       selected,
       this.listStart,
     );
     const target =
-      direction === 1
-        ? end
-        : populationListBoundary(heights, start, height, -1);
-    if (target !== start && target < heights.length)
+      direction === 1 ? end : populationListBoundary(layout, start, height, -1);
+    if (target !== start && target < layout.count)
       this.selectRenderedItem(rows, target - 1, "page");
   }
 
@@ -317,6 +362,7 @@ export class PopulationPage implements Focusable {
       page: this.page,
       theme: this.deps.theme,
       filter: this.filter,
+      frontierIds: this.frontierIds(data),
     });
     if ("list" in view) {
       if (view.contentHeight) this.listStart = view.listStart;

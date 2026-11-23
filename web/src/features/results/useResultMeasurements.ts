@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { Snapshot } from "@evo/protocol";
 import { metricAxes, metricValue, progressPoints } from "./chart-metrics";
 
@@ -7,18 +7,21 @@ export function useResultMeasurements(
   snapshot: Snapshot,
   selected: ReadonlySet<string>,
 ) {
+  const { research, workers, task, timeline } = snapshot;
+  const points = useMemo(
+    () => progressPoints({ research, workers, task, timeline }),
+    [research, workers, task, timeline],
+  );
   const read = () => {
-    const points = progressPoints(snapshot);
     return {
-      snapshot,
+      input: points,
       selected,
       points,
       axes: metricAxes(snapshot, { points, keep: selected }),
     };
   };
   const [cached, setCached] = useState(read);
-  if (cached.snapshot === snapshot && cached.selected === selected)
-    return cached;
+  if (cached.input === points && cached.selected === selected) return cached;
   const next = read();
   const sameAxes =
     next.axes.length === cached.axes.length &&

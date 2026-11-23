@@ -1,20 +1,15 @@
 import clsx from "clsx";
+import { useId, useMemo } from "react";
+import { PlotToolbar, usePlotInteraction } from "./plot-interaction";
 import {
-  Download,
-  RotateCcw,
-  Scan,
-  SquareDashedMousePointer,
-} from "lucide-react";
-import { useId, useMemo, useState } from "react";
-import { Button, IconButton, SegmentedControl } from "@/components/ui";
-import { compactNumber, normalize } from "@/lib/model";
-import { chartFrame, ChartEmpty } from "./chart-common";
-import {
-  rangeValue,
-  usePlotViewport,
-  type PlotViewport,
-  type Range,
-} from "./plot-viewport";
+  axisLabelBudget,
+  chartFrame,
+  ChartEmpty,
+  formatAxisNumber,
+  plotFraction,
+  resultChartHeight,
+} from "./chart-common";
+import { rangeValue, type PlotViewport, type Range } from "./plot-viewport";
 import { useChartWidth } from "./useChartWidth";
 
 export type ChartPoint = {
@@ -29,8 +24,44 @@ type ChartLine = {
   kind: "step" | "progress" | "frontier";
 };
 const ticks = [0, 0.5, 1];
+const endpoints = [0, 1];
 const between = (value: number, [min, max]: Range) =>
   value >= min && value <= max;
+const markCell = 4;
+
+function positionedMarks(
+  points: ChartPoint[],
+  px: (value: number) => number,
+  py: (value: number) => number,
+  selected: ReadonlySet<string>,
+) {
+  const dense = points.length > 2_000;
+  // Group coincident values at every scale. Dense plots also group points
+  // within the same screen-space cell.
+  const cells = new Map<
+    string,
+    { point: ChartPoint; x: number; y: number; index: number; group?: string[] }
+  >();
+  for (let index = 0; index < points.length; index++) {
+    const point = points[index]!;
+    const x = px(point.x);
+    const y = py(point.y);
+    const cell = dense
+      ? `${Math.floor(x / markCell)},${Math.floor(y / markCell)}`
+      : `${point.x},${point.y}`;
+    const previous = cells.get(cell);
+    if (!previous) {
+      cells.set(cell, { point, x, y, index });
+      continue;
+    }
+    const group = (previous.group ??= [previous.point.id]);
+    group.push(point.id);
+    // The scatter supplies frontier points last. Selected points take priority.
+    if (selected.has(point.id) || !selected.has(previous.point.id))
+      cells.set(cell, { point, x, y, index, group });
+  }
+  return [...cells.values()].sort((a, b) => a.index - b.index);
+}
 
 export function pointRange(points: ChartPoint[], axis: "x" | "y"): Range {
   let low = Infinity;
@@ -51,7 +82,7 @@ export function ResultPlot({
   progress,
   xLabel,
   yLabel,
-  formatX = (value) => compactNumber(value),
+  formatX = (value, _span, _end, budget) => formatAxisNumber(value, budget),
   onInteract,
   onExport,
 }: {
@@ -63,76 +94,43 @@ export function ResultPlot({
   progress?: boolean;
   xLabel?: React.ReactNode;
   yLabel?: React.ReactNode;
-  formatX?: (value: number, span: number, end: boolean) => string;
+  formatX?: (
+    value: number,
+    span: number,
+    end: boolean,
+    budget: number,
+  ) => string;
   onInteract: () => void;
   onExport: (ids: ReadonlySet<string>) => void;
 }) {
-  const { ref, width } = useChartWidth();
-  const height =
-    xLabel && fit.y
-      ? Math.round(Math.max(chartFrame.height, Math.min(450, width * 0.46)))
-      : chartFrame.height;
+  const { element, ref, width } = useChartWidth();
+  const height = xLabel ? resultChartHeight(width) : chartFrame.height;
+  const frameHeight = height - (xLabel ? chartFrame.xLabelHeight : 0);
   const bounds = {
     left: chartFrame.left,
     right: width - chartFrame.right,
     top: chartFrame.top,
-    bottom: height - chartFrame.bottom,
+    bottom: frameHeight - chartFrame.bottom,
   };
   const { left, right, top, bottom } = bounds;
+  const xTicks = progress || right - left < 220 ? endpoints : ticks;
+  const xBudget = axisLabelBudget(
+    (right - left - 8 * (xTicks.length - 1)) / xTicks.length,
+  );
+  const yBudget = axisLabelBudget(left - 9 - 4);
   const clip = useId();
-  const [selection, setSelection] = useState<ReadonlySet<string> | null>(null);
-  function selectPoint(target: EventTarget, additive: boolean) {
-    const id =
-      target instanceof Element
-        ? target.getAttribute("data-candidate-id")
-        : null;
-    if (!id) return false;
-    if (additive) {
-      setSelection((current) => {
-        const next = new Set(current);
-        if (!next.delete(id)) next.add(id);
-        return next;
-      });
-    } else {
-      setSelection(new Set([id]));
-    }
-    onInteract();
-    return true;
-  }
-  const {
-    boxRef,
-    boxHandlers,
-    cancelBox,
-    surfaceRef,
-    view,
-    mode,
-    zoomed,
-    setMode,
-    reset,
-  } = usePlotViewport(
+  const plot = usePlotInteraction(
+    element,
     bounds,
     fit,
-    points.length > 0,
-    (box) => {
-      setSelection(
-        new Set(
-          points
-            .filter(
-              (p) => between(p.x, box.x) && (!box.y || between(p.y, box.y)),
-            )
-            .map((p) => p.id),
-        ),
-      );
-    },
-    (target) => selectPoint(target, true),
+    points,
+    (box) =>
+      points
+        .filter((p) => between(p.x, box.x) && (!box.y || between(p.y, box.y)))
+        .map((p) => p.id),
     onInteract,
   );
-  const selected = useMemo(
-    () =>
-      selection &&
-      new Set(points.filter((p) => selection.has(p.id)).map((p) => p.id)),
-    [points, selection],
-  );
+  const { boxRef, view, mode, zoomed, selected } = plot;
   const visible = useMemo(
     () =>
       zoomed && view.y
@@ -151,13 +149,12 @@ export function ResultPlot({
       ) / 4,
     ),
   );
-  // Clipping handles segments crossing the zoom window. Bound the off-screen coordinates
-  // so extreme observations cannot produce invalid SVG paths.
-  const fraction = (value: number, range: Range) =>
-    Math.max(-10_000, Math.min(10_000, normalize(value, range, "max")));
-  const px = (x: number) => left + fraction(x, view.x) * (right - left);
+  const px = (x: number) => left + plotFraction(x, view.x) * (right - left);
   const py = (y: number) =>
-    view.y ? bottom - fraction(y, view.y) * (bottom - top) : (top + bottom) / 2;
+    view.y
+      ? bottom - plotFraction(y, view.y) * (bottom - top)
+      : (top + bottom) / 2;
+  const marks = positionedMarks(visible, px, py, selected);
   let path = "";
   let area: string | undefined;
   if (line?.points.length) {
@@ -183,42 +180,19 @@ export function ResultPlot({
   }
 
   return (
-    <div
-      className={className}
-      ref={ref}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") cancelBox();
-      }}
-    >
-      {(points.length > 0 || zoomed) && (
-        <div
-          className="result-plot-tools"
-          role="group"
-          aria-label={`${label} controls`}
-        >
-          <SegmentedControl
-            label="Plot tool"
-            value={mode}
-            onChange={setMode}
-            options={[
-              { value: "zoom", label: "Box zoom", icon: Scan },
-              {
-                value: "select",
-                label: "Select points",
-                icon: SquareDashedMousePointer,
-              },
-            ]}
-          />
-          <IconButton
-            variant="default"
-            size="sm"
-            icon={RotateCcw}
-            label="Reset zoom"
-            onClick={reset}
-            disabled={!zoomed}
-          />
-        </div>
-      )}
+    <div className={className} ref={ref} data-result-plot="">
+      <PlotToolbar
+        label={label}
+        hasControls={points.length > 0 || zoomed}
+        mode={mode}
+        setMode={plot.setMode}
+        canReset={zoomed}
+        reset={plot.reset}
+        hasSelection={plot.hasSelection}
+        selected={selected}
+        onExport={onExport}
+        clear={plot.clear}
+      />
       {points.length || zoomed ? (
         <svg
           className={clsx(
@@ -226,7 +200,7 @@ export function ResultPlot({
             xLabel && "frontier-plot",
             pointRadius < 4 && "result-plot-dense",
           )}
-          viewBox={`0 0 ${width} ${height + (xLabel ? 15 : 0)}`}
+          viewBox={`0 0 ${width} ${height}`}
           role="img"
           aria-label={label}
         >
@@ -261,7 +235,7 @@ export function ResultPlot({
                     y={sy + 4}
                     textAnchor="end"
                   >
-                    {compactNumber(y)}
+                    {formatAxisNumber(y, yBudget)}
                     <title>{String(y)}</title>
                   </text>
                 </g>
@@ -287,7 +261,7 @@ export function ResultPlot({
               )}
             </>
           )}
-          {(progress ? [0, 1] : ticks).map((t) => {
+          {xTicks.map((t) => {
             const x = rangeValue(view.x, t);
             const sx = left + (right - left) * t;
             return (
@@ -305,9 +279,9 @@ export function ResultPlot({
                   className="axis-label"
                   x={sx}
                   y={bottom + (progress ? 30 : 20)}
-                  textAnchor={progress ? (t === 0 ? "start" : "end") : "middle"}
+                  textAnchor={t === 0 ? "start" : t === 1 ? "end" : "middle"}
                 >
-                  {formatX(x, view.x[1] - view.x[0], t === 1)}
+                  {formatX(x, view.x[1] - view.x[0], t === 1, xBudget)}
                   <title>{String(x)}</title>
                 </text>
               </g>
@@ -317,7 +291,7 @@ export function ResultPlot({
             <text
               className="axis-label"
               x={width / 2}
-              y={height + 8}
+              y={frameHeight + 8}
               textAnchor="middle"
             >
               {xLabel}
@@ -328,25 +302,7 @@ export function ResultPlot({
               {yLabel}
             </text>
           )}
-          <g
-            ref={surfaceRef}
-            {...boxHandlers}
-            onClick={(event) => {
-              // The captured Shift gesture handles its own release.
-              if (mode === "select" && !event.shiftKey)
-                selectPoint(event.target, false);
-            }}
-            onKeyDown={(event) => {
-              if (
-                mode === "select" &&
-                (event.key === "Enter" || event.key === " ") &&
-                selectPoint(event.target, event.shiftKey)
-              ) {
-                event.preventDefault();
-                event.stopPropagation();
-              }
-            }}
-          >
+          <g {...plot.surface}>
             <rect
               className="result-plot-surface"
               x={left}
@@ -368,25 +324,28 @@ export function ResultPlot({
                 />
               )}
             </g>
-            {visible.map((point) => (
+            {marks.map(({ point, x, y, group }) => (
               <circle
                 key={point.id}
                 data-candidate-id={point.id}
+                data-candidate-group={group && JSON.stringify(group)}
                 className={clsx(
                   "data-point",
                   point.className,
-                  selected?.has(point.id) && "result-point-selected",
+                  selected.has(point.id) && "result-point-selected",
                 )}
                 tabIndex={0}
                 role="button"
-                aria-label={point.label}
-                aria-pressed={
-                  mode === "select"
-                    ? Boolean(selected?.has(point.id))
-                    : undefined
+                aria-label={
+                  group
+                    ? `${point.label}, ${group.length} results here`
+                    : point.label
                 }
-                cx={px(point.x)}
-                cy={py(point.y)}
+                aria-pressed={
+                  mode === "select" ? selected.has(point.id) : undefined
+                }
+                cx={x}
+                cy={y}
                 r={pointRadius}
               />
             ))}
@@ -410,23 +369,6 @@ export function ResultPlot({
         </svg>
       ) : (
         <ChartEmpty />
-      )}
-      {selected && (
-        <div className="result-plot-selection">
-          <span role="status">{selected.size.toLocaleString()} selected</span>
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={Download}
-            disabled={!selected.size}
-            onClick={() => onExport(selected)}
-          >
-            Export selected CSV
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => setSelection(null)}>
-            Clear selection
-          </Button>
-        </div>
       )}
     </div>
   );

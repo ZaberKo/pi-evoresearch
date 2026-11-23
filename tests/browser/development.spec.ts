@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { existsSync } from "node:fs";
+import type { Snapshot } from "../../src/protocol/index.js";
 
 for (const status of ["running", "paused", "stopped"] as const)
   test(`Dashboard ${status} demo starts on an available port and cleans up on shutdown`, async ({
@@ -80,7 +81,98 @@ for (const status of ["running", "paused", "stopped"] as const)
           ).toBeVisible();
           expect(new URL(page.url()).hash).toBe("");
           await page.getByRole("link", { name: /Results/ }).click();
-          await expect(page.locator(".frontier-curve")).toBeVisible();
+          const scatter = page.locator(".frontier-plot");
+          const line = scatter.locator(".frontier-curve");
+          const parallel = page.getByRole("img", {
+            name: "Pareto frontier parallel coordinates",
+          });
+          const analysisCard = page.locator(".results-analysis-card");
+          const frontierCard = page.locator(".frontier-card");
+          const memory = page.getByRole("checkbox", {
+            name: "memory_mb",
+            exact: true,
+          });
+          const latency = page.getByRole("checkbox", {
+            name: "latency_ms",
+            exact: true,
+          });
+          await expect(parallel).toBeVisible();
+          await expect(scatter).toHaveCount(0);
+          await expect(frontierCard).toContainText("7 on frontier");
+          await expect(
+            page.locator(".results-frontier + .section-heading"),
+          ).toContainText("Metric progress");
+          if (status === "running" && hostname === "127.0.0.1") {
+            await expect
+              .poll(() =>
+                parallel.evaluate((svg: SVGSVGElement) =>
+                  Math.abs(
+                    svg.getBoundingClientRect().width -
+                      svg.viewBox.baseVal.width,
+                  ),
+                ),
+              )
+              .toBeLessThan(1);
+            const parallelHeight = (await parallel.boundingBox())!.height;
+            const cardHeight = (await analysisCard.boundingBox())!.height;
+            await expect(
+              analysisCard
+                .getByRole("button", { name: "Reset zoom" })
+                .locator("svg"),
+            ).toHaveClass(/lucide-scan/);
+            await memory.uncheck();
+            await expect(line).toBeVisible();
+            await expect(parallel).toHaveCount(0);
+            await expect(scatter.locator(".frontier-point")).toHaveCount(4);
+            await expect(frontierCard).toContainText("4 on frontier");
+            const vertices = (await line.getAttribute("d"))!
+              .slice(1)
+              .split("L");
+            expect(vertices).toHaveLength(4);
+            expect(new Set(vertices)).toEqual(
+              new Set(
+                await scatter
+                  .locator(".frontier-point")
+                  .evaluateAll((points) =>
+                    points.map(
+                      (point) =>
+                        point.getAttribute("cx") +
+                        "," +
+                        point.getAttribute("cy"),
+                    ),
+                  ),
+              ),
+            );
+            await expect
+              .poll(async () =>
+                Math.abs(
+                  (await scatter.boundingBox())!.height - parallelHeight,
+                ),
+              )
+              .toBeLessThan(2);
+            await expect
+              .poll(async () =>
+                Math.abs(
+                  (await analysisCard.boundingBox())!.height - cardHeight,
+                ),
+              )
+              .toBeLessThan(2);
+            await latency.uncheck();
+            await expect(scatter).toHaveAttribute(
+              "aria-label",
+              "accuracy measured results",
+            );
+            await expect
+              .poll(async () =>
+                Math.abs(
+                  (await scatter.boundingBox())!.height - parallelHeight,
+                ),
+              )
+              .toBeLessThan(2);
+            await latency.check();
+            await memory.check();
+            await expect(frontierCard).toContainText("7 on frontier");
+          }
           const p95 = page.getByRole("checkbox", { name: "p95_latency_ms" });
           await expect(p95).not.toBeChecked();
           await p95.check();
@@ -89,7 +181,8 @@ for (const status of ["running", "paused", "stopped"] as const)
               name: "p95_latency_ms measured results and historical best",
             }),
           ).toBeVisible();
-          await expect(page.locator(".frontier-curve")).toBeVisible();
+          await expect(parallel.locator(".metric-axis")).toHaveCount(4);
+          await expect(scatter).toHaveCount(0);
           if (status === "running" && hostname === "127.0.0.1") {
             const cards = page.locator(".chart-grid > .chart-card");
             await expect(cards).toHaveCount(4);
@@ -110,21 +203,36 @@ for (const status of ["running", "paused", "stopped"] as const)
                 )
                 .toBe(columns);
             }
-            await expect(page.locator(".results-chart-help")).toHaveCount(1);
+            await expect(
+              page.getByRole("button", { name: "Shortcuts" }),
+            ).toBeVisible();
+            await expect(
+              page.getByRole("region", { name: "Chart shortcuts" }),
+            ).toBeHidden();
             const tools = cards.first().locator(".result-plot-tools");
             expect(await tools.getByRole("button").allTextContents()).toEqual([
-              "Box zoom",
+              "Navigate",
               "Select points",
               "",
             ]);
             const reset = tools.getByRole("button", { name: "Reset zoom" });
             await expect(reset).toBeDisabled();
-            await expect(reset).toHaveCSS("border-top-style", "solid");
-            await expect(reset).not.toHaveCSS(
-              "border-top-color",
-              "rgba(0, 0, 0, 0)",
+            await expect(reset.locator("svg")).toHaveClass(/lucide-scan/);
+            await expect(tools).toHaveCSS("border-top-style", "solid");
+            await expect(tools.locator(".result-plot-fit")).toHaveCSS(
+              "border-left-style",
+              "solid",
             );
-            const scatter = page.locator(".frontier-plot");
+          }
+          await memory.uncheck();
+          await latency.uncheck();
+          await expect(
+            page.getByRole("img", {
+              name: "accuracy versus p95_latency_ms",
+              exact: true,
+            }),
+          ).toBeVisible();
+          if (status === "running" && hostname === "127.0.0.1") {
             const height = () =>
               scatter.evaluate(
                 (svg: SVGSVGElement) => svg.viewBox.baseVal.height,
@@ -135,7 +243,6 @@ for (const status of ["running", "paused", "stopped"] as const)
             const scatterCard = page
               .locator(".chart-card")
               .filter({ has: scatter });
-            const frontierCard = page.locator(".frontier-card");
             await expect
               .poll(async () =>
                 Math.abs(
@@ -161,7 +268,7 @@ for (const status of ["running", "paused", "stopped"] as const)
           ).toHaveCount(0);
           await expect.poll(() => hmrConnected).toBe(true);
           const headers = { "X-Evoresearch-Token": url.hash.slice(7) };
-          const snapshot = await (
+          const snapshot: Snapshot = await (
             await context.request.get(url.origin + "/api/snapshot", { headers })
           ).json();
           fixtureDirectory = snapshot.research.directory;
@@ -173,6 +280,53 @@ for (const status of ["running", "paused", "stopped"] as const)
           if (hostname === "127.0.0.1")
             expect(snapshot.research.status).toBe(status);
           expect(existsSync(fixtureDirectory)).toBe(true);
+          if (status === "running" && hostname === "127.0.0.1") {
+            await page.getByRole("link", { name: "Agents" }).click();
+            const worker = snapshot.workers.find(
+              ({ description }) =>
+                description === "Review padding-aware attention masks",
+            )!;
+            await page
+              .locator(
+                `.agents-canvas .react-flow__node[data-id="${worker.worker_id}"]`,
+              )
+              .click();
+            const drawer = page.locator(".agent-context-drawer");
+            const reviewCalls = drawer.locator(".session-tool").filter({
+              has: page.locator(".session-tool-name", {
+                hasText: /^request_review$/,
+              }),
+            });
+            await expect(reviewCalls).toHaveCount(2);
+            await expect(reviewCalls.last()).toHaveClass(/unrecorded/);
+            await reviewCalls.first().locator("summary").click();
+            await expect(
+              reviewCalls.first().getByLabel("Tool output", { exact: true }),
+            ).toContainText("Padding tokens must be excluded");
+
+            await drawer
+              .getByRole("button", { name: "View Reviewer history" })
+              .click();
+            await expect(drawer).toContainText(
+              "checking the revised padding mask",
+            );
+            const earlier = snapshot.reviews.find(
+              ({ worker_id, decision }) =>
+                worker_id === worker.worker_id &&
+                decision === "changes_requested",
+            )!;
+            await drawer
+              .getByLabel("Review round", { exact: true })
+              .selectOption("review:" + earlier.review_id);
+            await expect(
+              drawer.locator(".session-tool-name", {
+                hasText: /^request_changes$/,
+              }),
+            ).toBeVisible();
+            await drawer
+              .getByRole("button", { name: "Close Agent conversation" })
+              .click();
+          }
           if (status === "running") {
             expect(
               await page.evaluate(

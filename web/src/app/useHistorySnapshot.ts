@@ -45,8 +45,7 @@ export function useHistorySnapshot(
               researchId,
               (path) =>
                 api<SnapshotResponse>(path, { signal: controller.signal }),
-              target,
-              timeline,
+              { asOf: target, timeline },
             );
           } catch (failure) {
             if (controller.signal.aborted) return;

@@ -1,4 +1,4 @@
-import { ArrowUpRight, X } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, X } from "lucide-react";
 import {
   useEffect,
   useCallback,
@@ -7,13 +7,21 @@ import {
   useState,
   type HTMLAttributes,
 } from "react";
-import type { Snapshot } from "@evo/protocol";
+import type { Worker } from "@evo/protocol";
 import { workerDescription } from "@evo/domain/worker";
 import { Button, IconButton, StatusBadge } from "@/components/ui";
 import { compactNumber, display, type ResultPoint } from "@/lib/model";
 import { metricLabel, metricValue, type MetricAxis } from "./chart-metrics";
 
-type Preview = { id: string; anchor: Element; focusAction: boolean };
+type Preview = {
+  anchor: Element;
+  group: string | null;
+  resultIds: string[];
+  index: number;
+  focusAction: boolean;
+  anchorOffset?: { x: number; y: number };
+};
+type Step = -1 | 1;
 
 /**
  * Hover, focus and tap on any `[data-candidate-id]` element inside the returned
@@ -21,11 +29,20 @@ type Preview = { id: string; anchor: Element; focusAction: boolean };
  */
 export function useCandidatePreview() {
   const [preview, setPreview] = useState<Preview | null>(null);
+  const touchTarget = useRef<Node | null>(null);
   const closing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const cancelClose = () => clearTimeout(closing.current);
   const close = useCallback(() => {
     clearTimeout(closing.current);
     setPreview(null);
+  }, []);
+  const stepResult = useCallback((step: Step) => {
+    clearTimeout(closing.current);
+    setPreview((current) => {
+      if (!current || current.resultIds.length < 2) return current;
+      const size = current.resultIds.length;
+      return { ...current, index: (current.index + step + size) % size };
+    });
   }, []);
   const scheduleClose = () => {
     cancelClose();
@@ -34,20 +51,43 @@ export function useCandidatePreview() {
         setPreview(null);
     }, 220);
   };
-  const show = (target: EventTarget | null, focusAction = false) => {
+  const show = (
+    target: EventTarget | null,
+    focusAction = false,
+    pointer?: { clientX: number; clientY: number },
+  ) => {
     const anchor =
       target instanceof Element
         ? target.closest<HTMLElement>("[data-candidate-id]")
         : null;
-    if (anchor) {
-      cancelClose();
-      setPreview((current) =>
-        current?.anchor === anchor && current.focusAction === focusAction
+    if (!anchor) return false;
+    cancelClose();
+    const id = anchor.dataset.candidateId!;
+    const group = anchor.getAttribute("data-candidate-group");
+    setPreview((current) => {
+      if (current?.anchor === anchor && current.group === group)
+        return current.focusAction === focusAction
           ? current
-          : { id: anchor.dataset.candidateId!, anchor, focusAction },
-      );
-    }
-    return Boolean(anchor);
+          : { ...current, focusAction };
+      const others: string[] = group ? JSON.parse(group) : [];
+      // A zoomed line can extend beyond the visible plot on both sides.
+      const rect =
+        pointer && anchor.hasAttribute("data-preview-at-pointer")
+          ? anchor.getBoundingClientRect()
+          : undefined;
+      return {
+        anchor,
+        anchorOffset:
+          rect && pointer
+            ? { x: pointer.clientX - rect.left, y: pointer.clientY - rect.top }
+            : undefined,
+        group,
+        resultIds: [id, ...others.reverse().filter((other) => other !== id)],
+        index: 0,
+        focusAction,
+      };
+    });
+    return true;
   };
   useEffect(() => {
     const dismiss = (event: Event) => {
@@ -73,7 +113,18 @@ export function useCandidatePreview() {
     };
   }, []);
   const containerProps: HTMLAttributes<HTMLElement> = {
-    onPointerOver: (event) => show(event.target),
+    onPointerOver: (event) => {
+      if (event.pointerType !== "touch") show(event.target, false, event);
+    },
+    onPointerDown: (event) => {
+      touchTarget.current =
+        event.pointerType === "touch" && event.target instanceof Node
+          ? event.target
+          : null;
+    },
+    onPointerCancel: () => {
+      touchTarget.current = null;
+    },
     onPointerOut: (event) => {
       if (
         event.target instanceof Element &&
@@ -81,7 +132,9 @@ export function useCandidatePreview() {
       )
         scheduleClose();
     },
-    onFocus: (event) => show(event.target),
+    onFocus: (event) => {
+      if (!event.target.contains(touchTarget.current)) show(event.target);
+    },
     onBlur: (event) => {
       if (!(
         event.relatedTarget instanceof Element &&
@@ -89,8 +142,14 @@ export function useCandidatePreview() {
       ))
         scheduleClose();
     },
-    onPointerUp: (event) => {
-      if (event.pointerType !== "mouse") show(event.target);
+    onClick: (event) => {
+      const source = event.nativeEvent;
+      // Let the chart handle the tap before positioning the preview over it.
+      const tapped =
+        event.target === touchTarget.current ||
+        ("pointerType" in source && source.pointerType === "touch");
+      touchTarget.current = null;
+      if (tapped) show(event.target, false, event);
     },
     onKeyDown: (event) => {
       if (
@@ -102,6 +161,7 @@ export function useCandidatePreview() {
   };
   return {
     preview,
+    stepResult,
     containerProps,
     close,
     keepOpen: cancelClose,
@@ -111,48 +171,64 @@ export function useCandidatePreview() {
 
 export function CandidatePreview({
   point,
-  snapshot,
+  worker,
   axes,
   onClose,
   onOpen,
   anchor,
+  anchorOffset,
   focusAction,
+  resultIndex,
+  resultCount,
+  onStepResult,
   onPointerEnter,
   onPointerLeave,
 }: {
   point: ResultPoint;
-  snapshot: Snapshot;
+  worker?: Worker;
   axes: MetricAxis[];
   onClose: () => void;
   onOpen: () => void;
   anchor: Element;
+  anchorOffset: Preview["anchorOffset"];
   focusAction: boolean;
+  resultIndex: number;
+  resultCount: number;
+  onStepResult: (step: Step) => void;
   onPointerEnter: () => void;
   onPointerLeave: () => void;
 }) {
   const card = useRef<HTMLElement>(null);
   const openButton = useRef<HTMLButtonElement>(null);
+  const nextButton = useRef<HTMLButtonElement>(null);
+  const grouped = resultCount > 1;
   useEffect(() => {
-    if (focusAction) openButton.current?.focus({ preventScroll: true });
-  }, [focusAction]);
+    if (focusAction)
+      (grouped ? nextButton : openButton).current?.focus({
+        preventScroll: true,
+      });
+  }, [focusAction, grouped]);
   const [position, setPosition] = useState({ left: 8, top: 8 });
-  const worker = snapshot.workers.find((w) => w.worker_id === point.id);
   useLayoutEffect(() => {
     const place = () => {
       const rect = anchor.getBoundingClientRect();
       const { width, height } = card.current!.getBoundingClientRect();
+      const start = rect.left + (anchorOffset?.x ?? 0);
+      const end = anchorOffset ? start : rect.right;
+      const top = rect.top + (anchorOffset?.y ?? 0);
+      const left =
+        end + 12 + width <= window.innerWidth - 8
+          ? end + 12
+          : start - width - 12;
       setPosition({
-        left: Math.max(
-          8,
-          Math.min(window.innerWidth - width - 8, rect.right + 12),
-        ),
-        top: Math.max(8, Math.min(window.innerHeight - height - 8, rect.top)),
+        left: Math.max(8, Math.min(window.innerWidth - width - 8, left)),
+        top: Math.max(8, Math.min(window.innerHeight - height - 8, top)),
       });
     };
     place();
     window.addEventListener("scroll", place, true);
     return () => window.removeEventListener("scroll", place, true);
-  }, [anchor, point, axes.length]);
+  }, [anchor, anchorOffset, point, axes.length]);
   return (
     <aside
       ref={card}
@@ -163,6 +239,15 @@ export function CandidatePreview({
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
       onFocus={onPointerEnter}
+      onKeyDown={(event) => {
+        if (
+          !grouped ||
+          (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+        )
+          return;
+        event.preventDefault();
+        onStepResult(event.key === "ArrowLeft" ? -1 : 1);
+      }}
     >
       <header>
         <div>
@@ -176,6 +261,33 @@ export function CandidatePreview({
           onClick={onClose}
         />
       </header>
+      {grouped && (
+        <div
+          className="preview-results"
+          role="group"
+          aria-label="Results at this mark"
+        >
+          <span role="status">
+            {(resultIndex + 1).toLocaleString()} of{" "}
+            {resultCount.toLocaleString()} results
+          </span>
+          <div>
+            <IconButton
+              icon={ChevronLeft}
+              size="sm"
+              label="Previous result"
+              onClick={() => onStepResult(-1)}
+            />
+            <IconButton
+              ref={nextButton}
+              icon={ChevronRight}
+              size="sm"
+              label="Next result"
+              onClick={() => onStepResult(1)}
+            />
+          </div>
+        </div>
+      )}
       <p className="preview-description">
         {worker
           ? workerDescription(worker)

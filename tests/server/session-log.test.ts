@@ -53,6 +53,10 @@ it("serves all retained context on request and reuses the displayed event snapsh
     const full = await (await get(context + "&terminal=1")).json();
     expect(full.entries).toEqual(entries);
     expect(full.next_before).toBeNull();
+    const live = await (
+      await get("/api/session-log?view=context&terminal=1")
+    ).json();
+    expect(live.entries).toEqual(entries);
     expect(snapshot).toHaveBeenCalledTimes(2);
     expect((await get(context + "&terminal=1&before=25")).status).toBe(400);
   } finally {

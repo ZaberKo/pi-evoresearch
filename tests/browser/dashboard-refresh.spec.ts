@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { connectionFixture } from "./connection-fixture.js";
+import {
+  connectionFixture,
+  isLiveSnapshotRequest,
+} from "./connection-fixture.js";
 import { llmRequests } from "../../src/store/schema.js";
 
 test("slow live snapshots keep advancing and do not strand send or Return to live", async ({
@@ -16,7 +19,7 @@ test("slow live snapshots keep advancing and do not strand send or Return to liv
     const initial = Number(await slider.getAttribute("max"));
     // The server captures the frame before the delayed response arrives. New
     // events continually overtake it, so no read can reach the latest notice.
-    await page.route("**/api/snapshot", async (route) => {
+    await page.route(isLiveSnapshotRequest, async (route) => {
       const response = await route.fetch();
       await new Promise((resolve) => setTimeout(resolve, 350));
       await route.fulfill({ response }).catch(() => undefined);
@@ -88,16 +91,12 @@ test("returning to Live keeps runtime updates received during a same-event snaps
     const captured = new Promise<void>((resolve) => {
       sampled = resolve;
     });
-    await page.route(
-      (url) =>
-        url.pathname === "/api/snapshot" && !url.searchParams.has("as_of"),
-      async (route) => {
-        const response = await route.fetch();
-        sampled();
-        await delayed;
-        await route.fulfill({ response });
-      },
-    );
+    await page.route(isLiveSnapshotRequest, async (route) => {
+      const response = await route.fetch();
+      sampled();
+      await delayed;
+      await route.fulfill({ response });
+    });
     await page.getByRole("button", { name: "Return to current state" }).click();
     await captured;
     fixture.store.orm

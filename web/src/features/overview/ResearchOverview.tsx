@@ -17,19 +17,20 @@ import {
 } from "@evo/domain/research";
 import { tokenCount } from "@evo/ui/session-format.js";
 import { MarkdownDocument } from "@/components/MarkdownDocument";
+import { DisclosureSummary } from "@/components/ui";
 import { duration, terminal, validWorkers } from "@/lib/model";
 import "./overview.css";
 
 export function ResearchInstructions({ snapshot }: { snapshot: Snapshot }) {
   return (
     <details className="research-instructions disclosure">
-      <summary>
+      <DisclosureSummary>
         <FileText aria-hidden className="summary-icon" />
         <span>Research instructions</span>
         <code className="id-chip" title={snapshot.task.path}>
           {snapshot.task.path}
         </code>
-      </summary>
+      </DisclosureSummary>
       <MarkdownDocument
         content={snapshot.research.research_instructions.content}
         highlightJson

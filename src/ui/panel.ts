@@ -226,7 +226,11 @@ export class ResearchPanel implements Component, Focusable {
     try {
       let data: Snapshot;
       try {
-        data = await snapshot(this.connection, this.snapshots);
+        data = await snapshot(
+          this.connection,
+          this.snapshots,
+          this.data ?? undefined,
+        );
       } catch (error) {
         this.connected = false;
         this.pane.disconnect();

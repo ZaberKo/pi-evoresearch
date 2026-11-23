@@ -99,27 +99,13 @@
 }
 
 .parallel-candidate {
-  --series: var(--chart-series-1);
   cursor: pointer;
-}
-.parallel-candidate.series-2 {
-  --series: var(--chart-series-2);
-}
-.parallel-candidate.series-3 {
-  --series: var(--chart-series-3);
-}
-.parallel-candidate.series-4 {
-  --series: var(--chart-series-4);
-}
-.parallel-candidate.series-5 {
-  --series: var(--chart-series-5);
 }
 .series-line {
   fill: none;
   stroke: var(--series);
   stroke-width: 2.5;
   stroke-linejoin: round;
-  opacity: 0.85;
   transition:
     stroke-width var(--duration-fast),
     opacity var(--duration-fast);
@@ -133,10 +119,29 @@
 .series-point.out-of-range {
   fill: var(--chart-out-of-range);
 }
-.parallel-candidate:hover .series-line,
-.parallel-candidate:focus-visible .series-line {
-  stroke-width: 4.5;
+.radar-series {
+  --series: var(--chart-primary);
+}
+.radar-series .series-line {
+  opacity: 0.85;
+}
+.radar-series:hover .series-line {
   opacity: 1;
+  stroke-width: 4.5;
+}
+.parallel-plot .parallel-candidate {
+  opacity: 0.5;
+  transition: opacity var(--duration-fast);
+}
+.parallel-plot .parallel-candidate:is(:hover, :focus-visible) {
+  opacity: 0.72;
+}
+.parallel-plot .parallel-candidate.parallel-selected {
+  opacity: 0.88;
+}
+.parallel-candidate:is(.parallel-selected, :hover, :focus-visible)
+  .series-line {
+  stroke-width: 4.5;
 }
 
 .chart-toolbar {
@@ -237,4 +242,14 @@
   font-size: var(--text-2xs);
   font-weight: var(--weight-regular);
   color: var(--color-text-subtle);
+}
+
+.parallel-plot {
+  touch-action: pan-y;
+}
+.series-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
 }

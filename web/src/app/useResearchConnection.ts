@@ -3,7 +3,7 @@ import type {
   PriorResearchTotals,
   ResearchTimelineSegment,
   Snapshot,
-  SnapshotResponse,
+  SnapshotReadResponse,
 } from "@evo/protocol";
 import { PROTOCOL_VERSION } from "@evo/protocol";
 import { isResearchStopped } from "@evo/domain/research";
@@ -108,9 +108,11 @@ export function useResearchConnection() {
         const before = liveSnapshot.current;
         const next = await snapshots.read(
           metaRef.current!.research_id,
-          (path) => api<SnapshotResponse>(path),
-          undefined,
-          metaRef.current!.timeline,
+          (path) => api<SnapshotReadResponse>(path),
+          {
+            timeline: metaRef.current!.timeline,
+            previous: before ?? undefined,
+          },
         );
         if (cancelled) return;
         next.prior ??= metaRef.current?.prior;

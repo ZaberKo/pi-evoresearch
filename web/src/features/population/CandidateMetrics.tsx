@@ -21,13 +21,21 @@ export function CandidateMetrics({
   worker?: Worker;
   selection: CandidateMetricSelection;
 }) {
-  const axes = useMemo(() => metricAxes(snapshot), [snapshot]);
+  const { research, workers, task } = snapshot;
+  const { measured, axes } = useMemo(() => {
+    const population = { research, workers, task };
+    const measured = resultPoints(population);
+    return { measured, axes: metricAxes(population, { points: measured }) };
+  }, [research, workers, task]);
   const selected =
     selection.selected ??
     new Set(
       axes.filter((axis) => axis.source === "primary").map((axis) => axis.id),
     );
   const result = worker ? worker.result! : snapshot.research.baseline.result;
+  const point = worker
+    ? measured.find((point) => point.worker_id === worker.worker_id)
+    : measured[0];
   const toggle = (id: string) => {
     const next = new Set(selected);
     if (next.has(id)) next.delete(id);
@@ -50,8 +58,9 @@ export function CandidateMetrics({
         <MetricChart
           key={worker?.worker_id ?? "baseline"}
           snapshot={snapshot}
-          mode="radar"
-          {...(worker ? { worker } : { point: resultPoints(snapshot)[0]! })}
+          axes={axes}
+          measured={measured}
+          point={point}
           visibleAxes={axes.filter((axis) => selected.has(axis.id))}
         />
       </DetailSection>

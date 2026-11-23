@@ -16,7 +16,6 @@ export type CandidateData = {
   descendantCount: number;
   collapseEnabled: boolean;
   toggle: () => void;
-  compact?: boolean;
   fixedSize?: boolean;
 };
 export type CandidateGraphNode = Node<CandidateData, "candidate">;
@@ -26,19 +25,10 @@ function Candidate({ data }: NodeProps<CandidateGraphNode>) {
   const className = clsx(
     "candidate",
     data.fixedSize && "fixed-size",
-    data.compact && "compact",
     data.selected && "selected",
     w?.status ?? "baseline",
     data.pf && "frontier",
   );
-  if (data.compact)
-    return (
-      <div className={className}>
-        <Handle type="target" position={Position.Left} />
-        <Handle type="source" position={Position.Right} />
-      </div>
-    );
-
   const result = w?.result ?? data.baseline?.result;
   const branchAction = `${data.collapsed ? "Show" : "Hide"} ${data.descendantCount} descendant ${data.descendantCount === 1 ? "Worker" : "Workers"}`;
   const Chevron = data.collapsed ? ChevronRight : ChevronDown;

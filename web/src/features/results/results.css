@@ -23,22 +23,77 @@
   gap: var(--space-3);
   padding: var(--space-4) var(--space-5);
 }
-.results-metrics-row {
+.results-metrics-row,
+.results-metrics-info {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3) var(--space-5);
 }
-.results-metrics > p.muted {
+.results-metrics-info {
+  row-gap: var(--space-2);
+}
+.results-metrics-info > p {
   margin: 0;
   font-size: var(--text-xs);
 }
-.results-chart-help kbd {
-  padding: 1px 4px;
+.results-shortcuts {
+  position: fixed;
+  inset: var(--space-4) var(--space-4) auto auto;
+  inline-size: min(20rem, calc(100vw - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-4);
   color: var(--color-text);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  font-size: var(--text-xs);
+}
+@media (min-width: 48rem) {
+  @supports (position-area: bottom span-left) {
+    .results-shortcuts {
+      inset: auto;
+      position-area: bottom span-left;
+      justify-self: end;
+      margin-block: var(--space-2);
+      position-try-fallbacks:
+        flip-inline,
+        flip-block,
+        flip-inline flip-block;
+    }
+  }
+}
+.results-shortcuts > strong {
+  display: block;
+  color: var(--color-text-strong);
+}
+.results-shortcuts > .results-shortcuts-title {
+  font-size: var(--text-sm);
+}
+.results-shortcuts dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px var(--space-4);
+  margin: var(--space-2) 0 var(--space-3);
+}
+.results-shortcuts dl:last-child {
+  margin-bottom: 0;
+}
+.results-shortcuts dd {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+.results-shortcuts kbd {
+  padding: 0 4px;
+  background: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-xs);
+  white-space: nowrap;
 }
 .metric-legend {
   display: flex;
@@ -93,30 +148,66 @@
   background: var(--color-surface-sunken);
   border-radius: var(--radius-md);
 }
-.result-plot-tools,
-.result-plot-selection {
+.result-plot-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
 }
 .result-plot-tools {
-  justify-content: space-between;
-  padding-block: var(--space-1);
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px;
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
 }
-.result-plot-selection {
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--color-border);
-  font-size: var(--text-xs);
+.result-plot-tools .segmented {
+  padding: 0;
+  background: transparent;
+  border: 0;
 }
-.result-plot-selection [role="status"] {
+.result-plot-tools .segmented button {
+  padding-inline: var(--space-2);
+}
+.result-plot-fit {
+  margin-inline-start: var(--space-1);
+  padding-inline-start: var(--space-1);
+  border-inline-start: 1px solid var(--color-border);
+}
+.result-plot-tools .btn-icon {
+  width: 26px;
+  min-height: 26px;
+}
+.result-plot-selection-count {
   color: var(--color-text-muted);
-  margin-right: auto;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.result-plot-selection-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
 }
 .result-plot-surface {
   cursor: grab;
 }
 .result-plot-surface:active {
+  cursor: grabbing;
+}
+[data-plot-mode="select"]:not([data-space-pan]) .result-plot-surface {
+  cursor: crosshair;
+}
+[data-space-pan] :is(.result-plot-surface, .data-point, .parallel-candidate) {
+  cursor: grab;
+}
+[data-space-pan]
+  :is(.result-plot-surface, .data-point, .parallel-candidate):active {
   cursor: grabbing;
 }
 .results .plot {
@@ -135,7 +226,9 @@
 .results .plot .data-point {
   stroke: none;
 }
-.results .plot .data-point:is(:hover, :focus-visible) {
+.results
+  .plot
+  .data-point:not(.result-point-selected):is(:hover, :focus-visible) {
   fill-opacity: 1;
   stroke: var(--color-text-strong);
   stroke-width: 1.5;
@@ -151,9 +244,14 @@
 }
 .results .plot .result-point-selected {
   opacity: 1;
+  fill: var(--chart-selection);
   fill-opacity: 1;
-  stroke: var(--color-text-strong);
-  stroke-width: 2.6;
+  stroke: none;
+}
+.results .plot .result-point-selected:focus-visible {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(1.35);
 }
 .result-plot-surface ~ .data-point {
   transition: none;
@@ -200,6 +298,13 @@
   grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
   gap: var(--space-4);
   align-items: stretch;
+}
+.results-analysis-card .metric-chart {
+  gap: 0;
+}
+.results-analysis-card p.chart-note {
+  min-height: 3em;
+  margin: var(--space-2) 0 0;
 }
 .frontier-card {
   display: flex;
@@ -319,6 +424,23 @@
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
+}
+.preview-results {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-text-muted);
+  background: var(--color-surface-active);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.preview-results > div {
+  display: flex;
+  gap: var(--space-1);
 }
 .candidate-preview .preview-description {
   margin: var(--space-2) 0;

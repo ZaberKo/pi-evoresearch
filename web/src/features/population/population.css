@@ -33,9 +33,6 @@
   width: 100%;
   padding-left: 32px;
 }
-.population-toolbar select {
-  width: auto;
-}
 .population-count {
   display: flex;
   flex-wrap: wrap;
@@ -51,6 +48,26 @@
   grid-template-rows: minmax(0, 1fr);
   flex: 1;
   min-height: 240px;
+}
+.population-links,
+.population-overview {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+}
+.population-overview-card {
+  fill: var(--color-border-strong);
+  cursor: pointer;
+  pointer-events: all;
+}
+.population-overview-card.accent,
+.population-overview-card:is(:hover, :focus-visible) {
+  fill: var(--color-accent);
+}
+.population-selected-links {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 2;
 }
 
 .tree-legend {
@@ -111,16 +128,6 @@
 .candidate.fixed-size {
   width: 100%;
   min-height: 100%;
-}
-.candidate.compact {
-  background: var(--color-border-strong);
-  border: 0;
-  box-shadow: none;
-}
-.candidate.compact.frontier,
-.candidate.compact.baseline,
-.candidate.compact.selected {
-  background: var(--color-accent);
 }
 .candidate.frontier {
   border-color: color-mix(
@@ -613,9 +620,10 @@
   border-top: 1px solid var(--color-border);
   font-size: var(--text-xs);
 }
-.run-log summary {
+.run-log.disclosure > summary {
   color: var(--color-text-muted);
-  cursor: pointer;
+  font-size: inherit;
+  font-weight: inherit;
 }
 .run-log[open] summary {
   margin-bottom: var(--space-2);

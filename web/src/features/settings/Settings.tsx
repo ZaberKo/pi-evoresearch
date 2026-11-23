@@ -9,7 +9,7 @@ import {
 import type { ReactNode } from "react";
 import type { Snapshot } from "@evo/protocol";
 import { JsonCode } from "@/components/JsonCode";
-import { Card, SectionHeading } from "@/components/ui";
+import { Card, DisclosureSummary, SectionHeading } from "@/components/ui";
 import { duration } from "@/lib/model";
 import type { Meta } from "@/app/useResearchConnection";
 import "./settings.css";
@@ -248,7 +248,9 @@ export function Settings({
               <strong>{s.scope}</strong>
               <code className="source-path">{s.path}</code>
               <details className="config-fingerprint disclosure">
-                <summary>Recorded file fingerprint · SHA-256</summary>
+                <DisclosureSummary>
+                  Recorded file fingerprint · SHA-256
+                </DisclosureSummary>
                 <code>{s.hash}</code>
               </details>
             </div>

@@ -5,7 +5,7 @@ import type { Snapshot } from "@evo/protocol";
 import {
   FlowCanvas,
   activateFocusedNode,
-  useMeasuredNodes,
+  useNodeMeasurements,
 } from "@/components/FlowCanvas";
 import { SectionHeading, StatusBadge, Switch } from "@/components/ui";
 import { AgentConversation } from "./AgentConversation";
@@ -14,6 +14,7 @@ import {
   delegationGraph,
   fitRecentAgents,
   savedWorkerLimit,
+  type AgentGraphNode,
 } from "./delegation";
 import "./agents.css";
 
@@ -47,7 +48,12 @@ export function Agents({
     () => delegationGraph(snapshot, selected, includeSaved),
     [snapshot, selected, includeSaved],
   );
-  const flow = useMeasuredNodes(graph.nodes);
+  const { measurements, onNodesChange } = useNodeMeasurements<AgentGraphNode>();
+  const nodes = useMemo(
+    () =>
+      graph.nodes.map((node) => ({ ...node, measured: measurements[node.id] })),
+    [graph.nodes, measurements],
+  );
   const cutoff =
     graph.hidden > 0
       ? `${graph.hidden} older ${graph.hidden === 1 ? "Worker" : "Workers"} hidden`
@@ -78,8 +84,8 @@ export function Agents({
       <FlowCanvas
         className="agents-canvas"
         label="Agent delegation canvas"
-        nodes={flow.nodes}
-        onNodesChange={flow.onNodesChange}
+        nodes={nodes}
+        onNodesChange={onNodesChange}
         edges={graph.edges}
         minZoom={includeSaved ? 0.02 : 0.2}
         fitNodes={graph.focusRecent ? fitRecentAgents : undefined}

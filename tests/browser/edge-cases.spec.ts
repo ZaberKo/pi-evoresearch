@@ -1,5 +1,8 @@
 import { test, expect } from "@playwright/test";
-import { connectionFixture as fixture } from "./connection-fixture.js";
+import {
+  connectionFixture as fixture,
+  isLiveSnapshotRequest,
+} from "./connection-fixture.js";
 test("fits the Agents canvas on wide desktops and uses consistent node scale and visible legends", async ({
   page,
 }, testInfo) => {
@@ -66,7 +69,7 @@ test("fits the Agents canvas on wide desktops and uses consistent node scale and
     }
     await page.getByRole("link", { name: "Results", exact: false }).click();
     const explanation = page.getByText(
-      "Points show measured results; step lines show the best value so far.",
+      "Points show measured results. Step lines track the best value so far.",
       { exact: true },
     );
     await expect(explanation).toHaveCount(1);
@@ -144,7 +147,7 @@ test("retries the initial snapshot after a temporary transport failure", async (
   const f = await fixture();
   let snapshotRequests = 0;
   try {
-    await page.route("**/api/snapshot", (route) =>
+    await page.route(isLiveSnapshotRequest, (route) =>
       ++snapshotRequests === 1
         ? route.abort("connectionfailed")
         : route.continue(),
@@ -166,7 +169,7 @@ test("recovers live updates when an event-triggered snapshot returns a temporary
   const f = await fixture();
   let snapshotRequests = 0;
   try {
-    await page.route("**/api/snapshot", (route) =>
+    await page.route(isLiveSnapshotRequest, (route) =>
       ++snapshotRequests === 2
         ? route.fulfill({
             status: 503,
@@ -204,7 +207,7 @@ test("refreshes a burst of research changes from one latest-sequence notificatio
   const f = await fixture();
   let snapshotRequests = 0;
   try {
-    await page.route("**/api/snapshot", (route) => {
+    await page.route(isLiveSnapshotRequest, (route) => {
       snapshotRequests++;
       return route.continue();
     });

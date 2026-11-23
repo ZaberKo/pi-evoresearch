@@ -9,6 +9,11 @@ import { ResearchService } from "../../src/supervisor/service.js";
 import { startServer } from "../../src/server/index.js";
 import { mergeConfig } from "../../src/config/index.js";
 import type { Research, TaskLimits } from "../../src/protocol/index.js";
+
+export function isLiveSnapshotRequest(url: URL): boolean {
+  return url.pathname === "/api/snapshot" && !url.searchParams.has("as_of");
+}
+
 export async function connectionFixture(createdAt = Date.now()) {
   const root = mkdtempSync(join(tmpdir(), "evo-browser-connection-"));
   let ownedStore: Store | undefined;

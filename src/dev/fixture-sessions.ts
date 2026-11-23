@@ -1,9 +1,10 @@
 import { join } from "node:path";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, type ToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { recordedSessionContext } from "../pi/session-display.js";
 import { reference } from "../pi/session-records.js";
 import type {
+  Evaluation,
   Research,
   ResearchStatus,
   Review,
@@ -14,8 +15,11 @@ import {
   type RemoteSessionSnapshot,
   type RoleProcessRequest,
 } from "../runner/process-session.js";
-import type { Store } from "../store/index.js";
 import { id } from "../util.js";
+import type {
+  FixtureInterval,
+  RecordFixtureEvent,
+} from "./fixture-timeline.js";
 
 function transcript(
   directory: string,
@@ -46,9 +50,10 @@ function user(manager: SessionManager, content: string) {
 function reply(
   manager: SessionManager,
   content: Parameters<typeof fauxAssistantMessage>[0],
+  options?: Parameters<typeof fauxAssistantMessage>[1],
 ) {
-  const message = fauxAssistantMessage(content);
-  manager.appendMessage({
+  const message = fauxAssistantMessage(content, options);
+  return manager.appendMessage({
     ...message,
     provider: "demo",
     model: "research-model",
@@ -62,12 +67,54 @@ function reply(
   });
 }
 
+function callTool(
+  manager: SessionManager,
+  name: string,
+  arguments_: ToolCall["arguments"],
+) {
+  const call: ToolCall = {
+    type: "toolCall",
+    id: id(),
+    name,
+    arguments: arguments_,
+  };
+  reply(manager, [call], { stopReason: "toolUse" });
+  return call;
+}
+
+function finishTool(
+  manager: SessionManager,
+  call: ToolCall,
+  text: string,
+  isError = false,
+) {
+  manager.appendMessage({
+    role: "toolResult",
+    toolCallId: call.id,
+    toolName: call.name,
+    content: [{ type: "text", text }],
+    isError,
+    timestamp: Date.now(),
+  });
+}
+
+function readWithTool(manager: SessionManager, path: string, content: string) {
+  finishTool(manager, callTool(manager, "read", { path }), content);
+}
+
 function conversationSnapshot(
   manager: SessionManager,
   systemPrompt: string,
   responds = true,
 ): RemoteSessionSnapshot {
   const entries = manager.getBranch();
+  const last = entries.at(-1);
+  const pending =
+    last?.type === "message" && last.message.role === "assistant"
+      ? last.message.content.flatMap((part) =>
+          part.type === "toolCall" ? [part.id] : [],
+        )
+      : [];
   return {
     entries,
     cwd: manager.getCwd(),
@@ -81,7 +128,7 @@ function conversationSnapshot(
     },
     compacting: false,
     commands: [],
-    pending_tool_calls: [],
+    pending_tool_calls: pending,
   };
 }
 
@@ -135,18 +182,56 @@ export function fixtureLiveSessions(
 }
 
 export function seedFixtureReview(
-  store: Store,
   worker: Worker,
   options: {
     directory: string;
+    workerSession: SessionManager;
     codeCommit: string;
+    implementation: string;
+    check: string;
     decision: Review["decision"];
     feedback: string;
-    createdAt: number;
+    previousFeedback?: string;
+    compact?: boolean;
+    time: FixtureInterval;
+    record: RecordFixtureEvent;
   },
-): Conversation | undefined {
+) {
   const researchId = worker.research_id;
-  const { directory, codeCommit, decision, feedback, createdAt } = options;
+  const {
+    directory,
+    workerSession,
+    codeCommit,
+    implementation,
+    check,
+    decision,
+    feedback,
+    time,
+    record,
+  } = options;
+  if (options.previousFeedback)
+    reply(
+      workerSession,
+      "I’m addressing the Reviewer’s finding before committing the next revision.\n\n> " +
+        options.previousFeedback,
+    );
+  const write = callTool(workerSession, "write", {
+    path: "model.json",
+    content: implementation,
+  });
+  finishTool(workerSession, write, "Successfully wrote model.json.");
+  const ready = reply(
+    workerSession,
+    `The implementation is committed as \`${codeCommit.slice(0, 12)}\`. I’ll ask the Reviewer to check the change before running the formal benchmark.`,
+  );
+  if (options.compact)
+    workerSession.appendCompaction(
+      `The Worker inspected the parent model and prepared the implementation for “${worker.description}”. The review should verify this check. ${check}`,
+      ready,
+      3_815,
+    );
+  const request = callTool(workerSession, "request_review", {});
+  worker.session = reference(workerSession);
   const reviewerPrompt =
     "Check the proposed implementation against the fixed evaluation rules.";
   const reviewId = id();
@@ -156,11 +241,27 @@ export function seedFixtureReview(
     reviewerPrompt,
     worker.worktree_path,
   );
-  user(manager, `Review the implementation for ${worker.description}.`);
+  user(
+    manager,
+    `Review the implementation for ${worker.description}.\n\nImplementation commit \`${codeCommit}\`\n\n${check}`,
+  );
+  reply(manager, [
+    {
+      type: "thinking",
+      thinking:
+        "I’ll compare the frozen implementation and assignment, then check whether the proposed measurements still use the fixed validation inputs.",
+    },
+    {
+      type: "text",
+      text: "I’ll inspect the model configuration and the assignment before deciding.",
+    },
+  ]);
+  readWithTool(manager, "model.json", implementation);
+  readWithTool(manager, worker.assignment.file_path, worker.assignment.content);
   reply(
     manager,
     decision
-      ? "I am checking the proposed implementation and its evaluation rules."
+      ? `I’ll review the proposal against this check.\n\n> ${check}`
       : feedback,
   );
   const review: Review = {
@@ -173,35 +274,47 @@ export function seedFixtureReview(
     decision: null,
     feedback: "",
     session: reference(manager),
-    created_at: createdAt,
+    created_at: time.start,
     finished_at: null,
     last_error: null,
   };
-  store.mutate(researchId, "review_started", (m) =>
-    store.saveReview(m, review),
-  );
-  if (decision) {
+  worker.status = "reviewing";
+  record({ at: time.start, type: "review_started", worker, review });
+  if (time.end !== null && decision) {
+    const decisionTool =
+      decision === "approved" ? "approve_review" : "request_changes";
+    finishTool(
+      manager,
+      callTool(manager, decisionTool, {}),
+      `Decision recorded: ${decision}. Now provide your final Markdown feedback.`,
+    );
     reply(manager, feedback);
     review.status = "completed";
     review.decision = decision;
     review.feedback = feedback;
-    review.finished_at = createdAt + 2_000;
+    review.finished_at = time.end;
     review.session = reference(manager);
-    store.mutate(researchId, "implementation_reviewed", (m) => {
-      store.saveReview(m, review);
-      worker.status = "running";
-      store.saveWorker(m, worker);
-    });
+    finishTool(
+      workerSession,
+      request,
+      `Reviewer: ${review.reviewer_id}\nCommit: ${codeCommit}\nDecision: ${decision}\n\n${feedback}`,
+    );
+    worker.session = reference(workerSession);
+    worker.status = "running";
+    record({ at: time.end, type: "implementation_reviewed", worker, review });
+    return { review };
   }
-  if (!decision)
-    return {
+  return {
+    review,
+    conversation: {
       targets: ["review:" + reviewId, "reviewer:" + worker.worker_id],
       snapshot: conversationSnapshot(manager, reviewerPrompt),
-    };
+    } satisfies Conversation,
+  };
 }
 
-export function seedResearcherSession(store: Store, research: Research) {
-  const { directory, research_id: researchId } = research;
+export function seedResearcherSession(research: Research) {
+  const { directory } = research;
   const researcherPrompt =
     "Plan experiments against the prepared baseline and compare accuracy, latency and memory.";
   const researcher = transcript(directory, "researcher", researcherPrompt);
@@ -235,20 +348,24 @@ export function seedResearcherSession(store: Store, research: Research) {
       text: "I will compare the Workers' measurements with the baseline once evaluation completes.",
     },
   ]);
-  store.mutate(researchId, "session_updated", (m) => {
-    m.research.researcher_session = reference(researcher);
-    m.research.researcher_status = "running";
-  });
   return {
-    targets: ["researcher"],
-    snapshot: conversationSnapshot(researcher, researcherPrompt),
+    session: reference(researcher),
+    conversation: {
+      targets: ["researcher"],
+      snapshot: conversationSnapshot(researcher, researcherPrompt),
+    } satisfies Conversation,
   };
 }
 
 const workerPrompt =
   "Implement the assigned change and use the prepared evaluation.";
 
-export function seedWorkerSession(directory: string, worker: Worker) {
+export function seedWorkerSession(
+  directory: string,
+  worker: Worker,
+  parentModel: string,
+  check: string,
+) {
   const manager = transcript(
     directory,
     worker.worker_id,
@@ -256,53 +373,105 @@ export function seedWorkerSession(directory: string, worker: Worker) {
     worker.worktree_path,
   );
   user(manager, worker.assignment.content);
-  const callId = id();
   reply(manager, [
     {
       type: "thinking",
       thinking:
         "Read the assignment and keep the parent's evaluation interface fixed.",
     },
-    {
-      type: "toolCall",
-      id: callId,
-      name: "read",
-      arguments: { path: worker.assignment.file_path },
-    },
   ]);
-  manager.appendMessage({
-    role: "toolResult",
-    toolCallId: callId,
-    toolName: "read",
-    content: [{ type: "text", text: worker.assignment.content }],
-    isError: false,
-    timestamp: Date.now(),
-  });
+  readWithTool(manager, worker.assignment.file_path, worker.assignment.content);
+  readWithTool(manager, "model.json", parentModel);
   reply(
     manager,
-    "I prepared the implementation plan and am continuing the assigned work.",
+    `I prepared the implementation plan.\n\n- Keep the parent model available for comparison.\n- ${check}`,
   );
   return manager;
 }
 
-export function finishWorkerSession(manager: SessionManager, worker: Worker) {
+export function startWorkerRun(
+  manager: SessionManager,
+  worker: Worker,
+  evaluation: Evaluation,
+) {
   reply(
     manager,
-    worker.status === "completed"
-      ? "I recorded the final comparison against the baseline."
-      : (worker.last_error?.message ??
-          worker.cancellation?.reason ??
-          "This direction is unsuitable for the prepared evaluation, so I am abandoning the proposal."),
+    evaluation.run_number === 1
+      ? "The Reviewer approved this commit. I’ll run the fixed validation benchmark and save the execution log."
+      : `I’ll run the same benchmark for repeat ${evaluation.run_number} on the approved commit.`,
   );
-  return reference(manager);
+  const call = callTool(manager, "background_bash", {
+    command: evaluation.command,
+    description: `Evaluate ${worker.description}`,
+    evaluation: true,
+    wait: null,
+  });
+  worker.session = reference(manager);
+  return call;
 }
 
-export function recordWorkerActivity(manager: SessionManager, worker: Worker) {
-  if (worker.status === "api_error") {
+export function finishWorkerRun(
+  manager: SessionManager,
+  worker: Worker,
+  call: ToolCall,
+  evaluation: Evaluation,
+) {
+  const lines = [
+    `Run ${evaluation.run_number} ${evaluation.status}.`,
+    `Log: ${evaluation.log_path}`,
+  ];
+  if (evaluation.error) lines.push(evaluation.error);
+  if (evaluation.metrics)
+    lines.push(
+      `Measurements saved in ${join(evaluation.output_directory, "metrics.json")}.`,
+    );
+  finishTool(manager, call, lines.join("\n"), evaluation.status === "failed");
+  if (evaluation.metrics)
+    readWithTool(
+      manager,
+      join(evaluation.output_directory, "metrics.json"),
+      JSON.stringify(evaluation.metrics, null, 2),
+    );
+  worker.session = reference(manager);
+}
+
+export function finishWorkerSession(
+  manager: SessionManager,
+  worker: Worker,
+  note: string,
+) {
+  if (worker.report && worker.final_commit) {
     reply(
       manager,
-      "The formal experiment succeeded and its metrics are saved in run-1. I will inspect the measurements before submitting the final report.",
+      worker.status === "completed"
+        ? `I recorded the final comparison against the baseline.\n\n${note}`
+        : note,
     );
+    const completion = callTool(manager, "complete_worker", {
+      status: worker.status,
+      report: worker.report.content,
+    });
+    finishTool(
+      manager,
+      completion,
+      JSON.stringify(
+        {
+          worker_id: worker.worker_id,
+          status: worker.status,
+          final_commit: worker.final_commit,
+          report_path: worker.report.file_path,
+          result: worker.result,
+        },
+        null,
+        2,
+      ),
+    );
+  } else if (worker.status === "api_error" || worker.status === "failed") {
+    if (worker.status === "api_error")
+      reply(
+        manager,
+        "The formal experiment succeeded. I’ll compare the saved metrics before submitting the report.",
+      );
     manager.appendMessage({
       ...fauxAssistantMessage(""),
       provider: "demo",
@@ -310,16 +479,18 @@ export function recordWorkerActivity(manager: SessionManager, worker: Worker) {
       stopReason: "error",
       errorMessage: worker.last_error!.message,
     });
-  } else {
+  } else if (worker.status === "interrupted" || worker.status === "cancelled") {
     reply(
       manager,
-      worker.status === "reviewing"
-        ? "I fixed the padding-mask issue from the first review and requested a second review."
-        : worker.status === "evaluating"
-          ? "The Reviewer approved this implementation. The formal experiment is running."
-          : "I am implementing grouped projection kernels and have not requested a review yet.",
+      "The exploratory check is still in progress. I have no formal measurement to submit yet.",
     );
-  }
+    manager.appendMessage({
+      ...fauxAssistantMessage(""),
+      provider: "demo",
+      model: "research-model",
+      stopReason: "aborted",
+    });
+  } else if (worker.status === "running") reply(manager, note);
   return reference(manager);
 }
 

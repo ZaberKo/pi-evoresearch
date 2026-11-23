@@ -100,6 +100,7 @@ export function metricRangesAt(
   snapshot: Snapshot,
   axes: MetricAxis[],
   frozen: RangeFrame | null,
+  points?: ResultPoint[],
 ): RangeFrame {
   // Rewinding must discard ranges learned from later results. New numeric
   // observations receive ranges when first available, without rescaling old axes.
@@ -107,19 +108,27 @@ export function metricRangesAt(
   const previous = frozen && seq >= frozen.seq ? frozen : null;
   if (previous && axes.every((axis) => axis.id in previous.ranges))
     return previous;
-  const accepted = resultPoints(snapshot);
+  const accepted = points ?? resultPoints(snapshot);
   const ranges = { ...previous?.ranges };
+  let learned = false;
   for (const axis of axes) {
     if (axis.id in ranges) continue;
-    const values = accepted.flatMap((w) => {
-      const value = metricValue(w, axis);
-      return value === undefined ? [] : [value];
-    });
-    // An absent measurement has no range; it is never represented by zero.
-    if (values.length)
-      ranges[axis.id] = [Math.min(...values), Math.max(...values)];
+    let min = Infinity;
+    let max = -Infinity;
+    for (const point of accepted) {
+      const value = metricValue(point, axis);
+      if (value === undefined) continue;
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+    if (min !== Infinity) {
+      ranges[axis.id] = [min, max];
+      learned = true;
+    }
   }
-  return { seq, ranges };
+  // Some selected auxiliary axes may have no numeric values at this event.
+  // Reuse the frame until another value actually adds a range.
+  return previous && !learned ? previous : { seq, ranges };
 }
 
 // Missing observations break the line instead of connecting across a missing axis.

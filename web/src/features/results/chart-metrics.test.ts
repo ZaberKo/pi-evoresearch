@@ -201,7 +201,11 @@ describe("display metric axes", () => {
     expect(extended.ranges["auxiliary:energy"]).toEqual([0, 100]);
     expect(extended.ranges["auxiliary:later"]).toEqual([30, 30]);
     expect(metricRangesAt(future, metricAxes(future), extended)).toBe(extended);
-    const replay = metricRangesAt(past, metricAxes(past), extended);
+    const retainedAxes = metricAxes(past, {
+      keep: new Set(["auxiliary:later"]),
+    });
+    const replay = metricRangesAt(past, retainedAxes, extended);
+    expect(metricRangesAt(past, retainedAxes, replay)).toBe(replay);
     expect(replay.ranges).toEqual(original.ranges);
     expect(replay.ranges).not.toHaveProperty("auxiliary:later");
     const reset = metricRangesAt(future, metricAxes(future), null);

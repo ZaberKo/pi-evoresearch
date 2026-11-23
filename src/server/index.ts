@@ -13,7 +13,11 @@ import {
   canAcceptResearcherInput,
   isResearchStopped,
 } from "../domain/research.js";
-import { PROTOCOL_VERSION, type DashboardConfig } from "../protocol/index.js";
+import {
+  PROTOCOL_VERSION,
+  type DashboardConfig,
+  type SnapshotUnchanged,
+} from "../protocol/index.js";
 import { parseTaskText, researchTask } from "../task/index.js";
 import { SessionLogReader } from "./session-log.js";
 import { ResearchTimeline } from "./timeline.js";
@@ -241,7 +245,31 @@ export async function startServer(
       if (req.method === "GET" && url.pathname === "/api/snapshot") {
         const frame = historyFrame();
         const source = frame.population;
-        const snapshot = store.snapshot(source.researchId, frame.seq);
+        const ifSeq = Number(url.searchParams.get("if_seq"));
+        if (
+          frame.seq === undefined &&
+          ifSeq > 0 &&
+          ifSeq === service.research().state_version
+        ) {
+          const [prior, usage] = await Promise.all([
+            timeline.prior(researchId),
+            readUsage(),
+          ]);
+          // Usage may span a commit. Sample the live counters at the version we return.
+          const { seq, ...runtime } = store.runtimeStatus(researchId);
+          if (seq === ifSeq) {
+            json(res, 200, {
+              unchanged: true,
+              research_id: researchId,
+              as_of_seq: seq,
+              ...runtime,
+              prior,
+              usage,
+            } satisfies SnapshotUnchanged);
+            return;
+          }
+        }
+        const snapshot = source.localSnapshot(frame.seq);
         sessionLogs.rememberSnapshot(snapshot);
         const inherited =
           url.searchParams.get("include_inherited") !== "0" &&

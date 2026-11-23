@@ -5,6 +5,89 @@ import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { connectionFixture } from "./connection-fixture.js";
 import { workerFixture } from "../support/research.js";
 
+test("packs filtered branches without moving them to different generations", async ({
+  page,
+}) => {
+  const fixture = await connectionFixture();
+  try {
+    const { research, store } = fixture;
+    const branches = [
+      { id: "old-parent", parent: null, loss: 200 },
+      { id: "kept-parent", parent: null, loss: 150 },
+      { id: "old-child", parent: "old-parent", loss: 175 },
+      { id: "active-child", parent: "kept-parent", loss: null },
+      { id: "frontier-child", parent: "kept-parent", loss: 10 },
+    ];
+    store.batch((mutate) => {
+      branches.forEach(({ id, parent, loss }, index) => {
+        const createdAt = research.created_at + index;
+        mutate(research.research_id, "worker_changed", (mutation) =>
+          store.saveWorker(mutation, {
+            ...workerFixture(research, id),
+            parent_worker_id: parent,
+            created_at: createdAt,
+            ...(loss !== null && {
+              status: "completed",
+              finished_at: createdAt + 1,
+              final_commit: research.baseline.commit,
+              result: { primary: { loss }, auxiliary: {}, selected_runs: [1] },
+            }),
+          }),
+        );
+      });
+    });
+    await page.goto(fixture.url);
+    await page.getByRole("link", { name: "Population" }).click();
+    const canvas = page.getByLabel("Population inheritance canvas");
+    const cards = canvas.locator(".react-flow__node-candidate");
+    const node = (id: string) => cards.and(canvas.locator(`[data-id="${id}"]`));
+    const position = (id: string) =>
+      node(id).evaluate((element) => {
+        const { e, f } = new DOMMatrixReadOnly(
+          getComputedStyle(element).transform,
+        );
+        return { x: e, y: f };
+      });
+    const filter = page.getByRole("combobox", { name: "Filter population" });
+    await expect(cards).toHaveCount(6);
+    const baseline = await position("baseline");
+    const parent = await position("kept-parent");
+    const active = await position("active-child");
+    const frontier = await position("frontier-child");
+    expect(parent.x - baseline.x).toBe(frontier.x - parent.x);
+    expect(parent.x).toBeGreaterThan(baseline.x);
+    expect(parent.y).toBeGreaterThan(0);
+    expect(frontier.y).toBeGreaterThan(active.y);
+
+    for (const [value, match, original] of [
+      ["active", "active-child", active],
+      ["frontier", "frontier-child", frontier],
+    ] as const) {
+      await filter.selectOption(value);
+      await expect(cards).toHaveCount(3);
+      await expect
+        .poll(() => position("kept-parent"))
+        .toEqual({ x: parent.x, y: 0 });
+      await expect.poll(() => position(match)).toEqual({ x: original.x, y: 0 });
+      await expect(canvas.locator(".react-flow__edge")).toHaveCount(2);
+    }
+
+    await filter.selectOption("all");
+    await expect(cards).toHaveCount(6);
+    await expect.poll(() => position("frontier-child")).toEqual(frontier);
+    await page
+      .getByRole("searchbox", { name: "Search workers" })
+      .fill("frontier-child");
+    await expect(cards).toHaveCount(3);
+    await expect
+      .poll(() => position("frontier-child"))
+      .toEqual({ x: frontier.x, y: 0 });
+  } finally {
+    await page.close();
+    await fixture.close();
+  }
+});
+
 test("fits a deep Population in overview and restores cards when zoomed in", async ({
   page,
 }) => {
@@ -25,8 +108,18 @@ test("fits a deep Population in overview and restores cards when zoomed in", asy
     await page.getByRole("link", { name: "Population" }).click();
     const canvas = page.getByLabel("Population inheritance canvas");
     const fit = canvas.locator(".react-flow__controls-fitview");
-    await expect(canvas.locator(".candidate.compact")).toHaveCount(521);
-    await expect(canvas.locator(".react-flow__edge")).toHaveCount(520);
+    const overview = canvas.locator(".population-overview-card");
+    const links = canvas.locator(".population-links .react-flow__edge-path");
+    const boundsNode = canvas.locator('[data-id="overview-bounds"]');
+    await expect(overview).toHaveCount(521);
+    await expect(boundsNode).toHaveCSS("visibility", "hidden");
+    expect((await links.getAttribute("d"))?.match(/M/g)).toHaveLength(520);
+    await canvas
+      .locator('.population-overview-card[data-id="baseline"]')
+      .click();
+    const closeDetails = page.getByRole("button", { name: "Close details" });
+    await expect(closeDetails).toBeVisible();
+    await closeDetails.click();
     const bounds = (await canvas.boundingBox())!;
     await page.mouse.move(
       bounds.x + bounds.width / 2,
@@ -36,9 +129,46 @@ test("fits a deep Population in overview and restores cards when zoomed in", asy
     await expect(
       canvas.locator(".candidate.fixed-size strong").first(),
     ).toBeVisible();
-    await expect(canvas.locator(".candidate.compact")).toHaveCount(0);
+    await expect(overview).toHaveCount(0);
+    await expect(boundsNode).toHaveCSS("visibility", "hidden");
+    const miniMapTree = canvas.locator(
+      ".react-flow__minimap path.react-flow__minimap-node",
+    );
+    expect((await miniMapTree.getAttribute("d"))?.match(/M/g)).toHaveLength(
+      521,
+    );
+    const zoom = () =>
+      canvas
+        .locator(".react-flow__viewport")
+        .evaluate(
+          (node) => new DOMMatrixReadOnly(getComputedStyle(node).transform).a,
+        );
+    const before = await zoom();
+    const { seq } = store.mutate(
+      research.research_id,
+      "research_changed",
+      (m) => {
+        m.research.researcher_refresh_count++;
+      },
+    );
+    await expect(
+      page.getByRole("slider", { name: "History event sequence" }),
+    ).toHaveAttribute("max", String(seq));
+    await expect.poll(zoom).toBeCloseTo(before, 3);
     await fit.click();
-    await expect(canvas.locator(".candidate.compact")).toHaveCount(521);
+    await expect(overview).toHaveCount(521);
+    const fitted = await zoom();
+    await canvas.getByRole("button", { name: "Zoom In" }).click();
+    await expect.poll(zoom).toBeGreaterThan(fitted);
+    await canvas.getByRole("button", { name: "Zoom Out" }).click();
+    await expect.poll(zoom).toBeCloseTo(fitted, 3);
+    await canvas
+      .locator('.population-overview-card[data-id="branch-0"]')
+      .press("Enter");
+    await expect(canvas.locator(".population-selected-links")).toHaveAttribute(
+      "d",
+      /^M/,
+    );
   } finally {
     await page.close();
     await fixture.close();

@@ -1,4 +1,4 @@
-import { and, desc, eq, lte } from "drizzle-orm";
+import { and, desc, eq, lte, notInArray } from "drizzle-orm";
 import type { Store } from "./index.js";
 import * as tables from "./schema.js";
 import { HistoryState } from "./history.js";
@@ -15,6 +15,50 @@ import {
 } from "../supervisor/run-record.js";
 import { fail } from "../util.js";
 
+const checkpointInterval = 8192;
+const checkpointLimit = 4;
+
+/** Bounded, read-only checkpoints for an actively viewed research. */
+export class SnapshotReplay {
+  private readonly checkpoints = new Map<number, HistoryState>();
+  private recent?: { seq: number; state: HistoryState };
+
+  constructor(readonly researchId: string) {}
+
+  read(store: Store, seq: number) {
+    let after = 0;
+    let checkpoint: HistoryState | undefined;
+    for (const [at, state] of this.checkpoints) {
+      if (at <= seq && at > after) {
+        after = at;
+        checkpoint = state;
+      }
+    }
+    if (this.recent && this.recent.seq <= seq && this.recent.seq > after) {
+      after = this.recent.seq;
+      checkpoint = this.recent.state;
+    }
+    if (checkpoint && after === seq) return checkpoint.snapshot(seq);
+
+    let history = checkpoint?.fork() ?? new HistoryState();
+    for (const event of store.eventEffects(this.researchId, {
+      after,
+      through: seq,
+    })) {
+      history.apply(event);
+      if (event.seq % checkpointInterval === 0) {
+        this.checkpoints.set(event.seq, history);
+        if (this.checkpoints.size > checkpointLimit)
+          this.checkpoints.delete(this.checkpoints.keys().next().value!);
+        if (event.seq !== seq) history = history.fork();
+      }
+    }
+    const snapshot = history.snapshot(seq);
+    this.recent = { seq, state: history };
+    return snapshot;
+  }
+}
+
 // Callers enter through Store.read so all queries observe the same transaction.
 function evaluationQueue(
   store: Store,
@@ -27,11 +71,26 @@ function evaluationQueue(
   if (!waiting.length) return [];
 
   const active = new Set(
-    (workers ?? store.workers(researchId))
-      .filter(
-        (w) => !TERMINAL_WORKERS.has(w.status) && w.status !== "evaluating",
-      )
-      .map((w) => w.worker_id),
+    workers
+      ? workers
+          .filter(
+            (w) => !TERMINAL_WORKERS.has(w.status) && w.status !== "evaluating",
+          )
+          .map((w) => w.worker_id)
+      : store.orm
+          .select({ id: tables.workers.id })
+          .from(tables.workers)
+          .where(
+            and(
+              eq(tables.workers.research_id, researchId),
+              notInArray(tables.workers.status, [
+                ...TERMINAL_WORKERS,
+                "evaluating",
+              ]),
+            ),
+          )
+          .all()
+          .map((row) => row.id),
   );
   return [
     ...new Set(
@@ -70,6 +129,7 @@ export function readSnapshot(
   store: Store,
   researchId: string,
   asOf?: number,
+  replay?: SnapshotReplay,
 ): Snapshot {
   const research = store.getResearch(researchId);
   if (
@@ -100,6 +160,7 @@ export function readSnapshot(
     };
     return withSnapshotTiming(store, snapshot, asOf !== undefined);
   }
+  if (replay) return withSnapshotTiming(store, replay.read(store, asOf), true);
   const history = new HistoryState();
   for (const event of store.eventEffects(researchId, { through: asOf }))
     history.apply(event);

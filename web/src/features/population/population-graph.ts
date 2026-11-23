@@ -65,11 +65,15 @@ export class PopulationGraph {
     return this.descendants.get(id) ?? 0;
   }
 
-  positions(measurements: Record<string, { height: number }> = {}) {
+  positions(
+    measurements: Record<string, { height: number }> = {},
+    visibleIds?: ReadonlySet<string>,
+  ) {
     const positions = new Map<string, { x: number; y: number }>();
     for (const [depth, column] of this.columns) {
       let y = 0;
       for (const id of column) {
+        if (visibleIds && !visibleIds.has(id)) continue;
         positions.set(id, { x: depth * columnWidth, y });
         y += (measurements[id]?.height ?? defaultHeight) + rowGap;
       }

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 import { MarkdownDocument } from "@/components/MarkdownDocument";
+import { DisclosureSummary } from "@/components/ui";
 import {
   conversationItems,
   toolInputPreview,
@@ -53,20 +54,20 @@ function Blocks({
         if (block.type === "thinking")
           return (
             <details className="session-thinking disclosure" key={index}>
-              <summary>
+              <DisclosureSummary>
                 <Sparkles aria-hidden />
                 Thinking
-              </summary>
+              </DisclosureSummary>
               <ConversationMarkdown content={block.text} />
             </details>
           );
         if (block.type === "image")
           return (
             <details className="session-attachment disclosure" key={index}>
-              <summary>
+              <DisclosureSummary>
                 <ImageIcon aria-hidden />
                 Image attachment · {block.mimeType}
-              </summary>
+              </DisclosureSummary>
               {block.source ? (
                 <img
                   src={block.source}
@@ -82,7 +83,7 @@ function Blocks({
           );
         return (
           <details className="disclosure" key={index}>
-            <summary>Recorded content</summary>
+            <DisclosureSummary>Recorded content</DisclosureSummary>
             <pre>{JSON.stringify(block.value, null, 2)}</pre>
           </details>
         );
@@ -160,7 +161,7 @@ export function ToolDetails({ tool }: { tool: ToolItem }) {
       </section>
       {tool.result?.details != null && (
         <details className="disclosure">
-          <summary>Structured result details</summary>
+          <DisclosureSummary>Structured result details</DisclosureSummary>
           <pre>{JSON.stringify(tool.result.details, null, 2)}</pre>
         </details>
       )}
@@ -172,9 +173,9 @@ export function ToolDetails({ tool }: { tool: ToolItem }) {
           <h4>Nested calls · {tool.result.nestedCalls.calls.length}</h4>
           {tool.result.nestedCalls.calls.map((call) => (
             <details className="disclosure" key={call.id}>
-              <summary>
+              <DisclosureSummary>
                 {call.name} · {call.status}
-              </summary>
+              </DisclosureSummary>
               {call.arguments !== undefined && (
                 <pre>{JSON.stringify(call.arguments, null, 2)}</pre>
               )}

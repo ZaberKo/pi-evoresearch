@@ -130,6 +130,13 @@ Population 的第一位 Worker `Reduce attention heads` 有两轮已完成审查
 
 预览直接复用正式 TUI 面板。共享演示场景由 [fixture-data.ts](../../src/dev/fixture-data.ts) 按事件顺序生成，[fixtures.ts](../../src/dev/fixtures.ts) 负责临时目录、API 和清理。
 
+普通 fixture 有 32 个 Worker。每个 Worker 和已创建的 Reviewer 都有自己的 Pi 对话，包含提案、检查过程和对应的工具记录。在 Dashboard 打开 **Show saved Agents** 可以看已结束的会话，TUI 可在 **Population** 中找到这些 Worker。可搜索以下提案检查对应的交互。
+
+- **Reduce attention heads** 有一次失败、两次成功的评测，可拖回放核对每次工具调用和返回出现的时点。
+- **Pack projection weights into contiguous tiles** 有三轮审查。切换 **Context** 和 **Full History** 可查看压缩前后的对话。
+- **Review padding-aware attention masks** 的第二轮仍在进行，可查看等待返回的 `request_review`。
+- **Benchmark a speculative fused attention kernel** 的评测失败并留下日志。**Try validation-time token remapping** 在审查后放弃，保留意见和报告。
+
 ## Fixture 缓存
 
 普通和 10k 数据分别缓存在 Git 忽略的 `.evoresearch-fixtures/cache/standard/` 和 `.evoresearch-fixtures/cache/10k/`。TUI、Dashboard 和三种研究状态共用对应规模的缓存。启动时复制 SQLite，并把时间线平移到本次启动时间，原来的时间间隔保持不变。Git worktree、日志和示例会话作为共享样本读取。退出只清理本次运行的目录，收件箱和状态修改也只写入本次的 SQLite。
@@ -144,9 +151,11 @@ pnpm dev:fixtures-10k tui
 pnpm dev:fixtures-10k dashboard stopped
 ```
 
-两个界面共用同一套生成逻辑，每次启动各建一个 `.evoresearch-fixtures/run-10k-*` 目录。普通 fixture 里的完整场景仍可查看，额外生成的历史把总数补到 10,000 个 Worker。历史覆盖分支、成功与失败的评测、审查、三个主目标和辅助观测。普通和 10k fixture 都用固定种子生成不等间隔的提案时间，10k 的评测时长也会变化，回放维持事件顺序。10k 的事件和测量时间分布在约两天内。把 Dashboard 回放条拉到最左端只看到 Baseline，再向右拖就能逐步看到历史结果累积。
+两个界面共用同一套生成逻辑，每次预览各建一个 `.evoresearch-fixtures/run-10k-*` 目录。普通 fixture 最多并行 4 个 Worker，10k 历史最多并行 12 个。两套数据都按固定种子生成不同的提案间隔、审查时间和评测时长。实现、审查、评测及结果提交按模拟时间交错写入历史，先发出的提案可能后提交结果。10k 回放从 Baseline 开始，首批提案同时包含带 Git 产物的示例和负载样本，历史覆盖约三天，最后停在四个有会话的活跃场景。
 
-10k 的继承树用固定种子生成多轮小批次提案。大部分提案从最近一轮的已完成 Worker 继续，少量回访之前的分支或从 Baseline 开始。用 Dashboard 的 **Show saved Agents** 查看截断，在 **Activity** 翻实验和审查列表，在 **Population** 用适配全部查看整棵树，或搜 `Stress proposal 05000`。**Results** 可测试缩放、框选和拖回放条。TUI 的 **Population** 可以测试长列表翻页、首尾跳转和搜索。生成的历史包含 SQLite 中的结果与审查反馈。要查看可读的 Git 产物、日志和 Pi 对话，可以搜索普通 fixture 的命名示例，如 `Reduce attention heads`。预览使用隔离的数据和 Pi 配置，退出时清理本次目录。
+10k 历史开始时批量占满空位。有 Worker 结束后，Researcher 下一轮决策会补上已经释放的空位，其他 Worker 继续运行。负载样本每次提案按当时已提交的结果选父节点，约八成沿用 Pareto 前沿、偏向较新结果，余下会回访整个历史中的非前沿分支，偶尔从 Baseline 重开。测量继承父方案的特征。缩减通道、蒸馏、量化类校准和推理优化带来不同的精度、时延和内存变化，还会出现回退、收益递减及测量波动。
+
+用 Dashboard 的 **Show saved Agents** 查看截断，在 **Activity** 翻实验和审查列表，在 **Population** 用适配全部查看整棵树，或搜 `Stress proposal 05000`。**Results** 可测试缩放、框选和拖回放条。TUI 的 **Population** 可以测试长列表翻页、首尾跳转和搜索。生成的历史包含 SQLite 中的结果与审查反馈。要查看可读的 Git 产物、日志和 Pi 对话，可以搜索普通 fixture 的命名示例，如 `Reduce attention heads`。预览使用隔离的数据和 Pi 配置，退出时清理本次目录。
 
 ## 断点与依赖
 

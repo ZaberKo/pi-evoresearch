@@ -1,7 +1,11 @@
 import { researchConfig } from "../config/index.js";
 import { changesBetween } from "./changes.js";
 import { SessionReferenceHistory } from "./history.js";
-import { readRuntimeStatus, readSnapshot } from "./snapshot.js";
+import {
+  readRuntimeStatus,
+  readSnapshot,
+  type SnapshotReplay,
+} from "./snapshot.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import Database from "better-sqlite3";
 import {
@@ -690,7 +694,8 @@ export class Store {
   }
   *eventEffects(
     researchId: string,
-    range: { after: number } | { through: number },
+    range:
+      { after: number; through?: number } | { after?: number; through: number },
   ): IterableIterator<Pick<ResearchEvent, "seq" | "effects">> {
     const { events } = tables;
     const query = this.orm
@@ -699,8 +704,9 @@ export class Store {
       .where(
         and(
           eq(events.research_id, researchId),
-          "after" in range
-            ? gt(events.seq, range.after)
+          range.after === undefined ? undefined : gt(events.seq, range.after),
+          range.through === undefined
+            ? undefined
             : lte(events.seq, range.through),
         ),
       )
@@ -737,8 +743,18 @@ export class Store {
   runtimeStatus(researchId: string) {
     return this.read(() => readRuntimeStatus(this, researchId));
   }
-  snapshot(researchId: string, asOf?: number): Snapshot {
-    return this.read(() => readSnapshot(this, researchId, asOf));
+  snapshot(
+    researchId: string,
+    asOf?: number,
+    replay?: SnapshotReplay,
+  ): Snapshot {
+    const committedReplay =
+      this.transactionDepth === 0 && replay?.researchId === researchId
+        ? replay
+        : undefined;
+    return this.read(() =>
+      readSnapshot(this, researchId, asOf, committedReplay),
+    );
   }
   metadata<T>(key: string): T | undefined {
     return this.orm

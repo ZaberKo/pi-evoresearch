@@ -2,7 +2,7 @@ import type {
   PopulationRecords,
   ResearchTimelineSegment,
   Snapshot,
-  SnapshotResponse,
+  SnapshotReadResponse,
 } from "../protocol/index.js";
 
 export function timelineSegmentAt(
@@ -42,9 +42,16 @@ export class PopulationSnapshots {
 
   async read(
     researchId: string,
-    fetchSnapshot: (path: string) => Promise<SnapshotResponse>,
-    asOf?: number,
-    timeline?: readonly ResearchTimelineSegment[],
+    fetchSnapshot: (path: string) => Promise<SnapshotReadResponse>,
+    {
+      asOf,
+      timeline,
+      previous,
+    }: {
+      asOf?: number;
+      timeline?: readonly ResearchTimelineSegment[];
+      previous?: Snapshot;
+    } = {},
   ): Promise<Snapshot> {
     const query = new URLSearchParams();
     if (asOf !== undefined) query.set("as_of", String(asOf));
@@ -61,8 +68,35 @@ export class PopulationSnapshots {
       : this.inherited.get(sourceId);
     if (segment) query.set("timeline", "1");
     if (cached) query.set("include_inherited", "0");
+    const known =
+      asOf === undefined &&
+      previous?.timeline_event === undefined &&
+      previous?.research.research_id === researchId
+        ? previous
+        : undefined;
+    if (known) query.set("if_seq", String(known.as_of_seq));
     const url = query.size ? "/api/snapshot?" + query : "/api/snapshot";
     const response = await fetchSnapshot(url);
+    if (response && "unchanged" in response) {
+      if (
+        !known ||
+        response.unchanged !== true ||
+        response.research_id !== researchId ||
+        response.as_of_seq !== known.as_of_seq ||
+        !response.llm
+      )
+        throw new Error(
+          "Snapshot does not match the requested research and event.",
+        );
+      return {
+        ...known,
+        timeline: timeline ?? known.timeline,
+        prior: response.prior,
+        llm: response.llm,
+        usage: response.usage,
+        evaluation_queue: response.evaluation_queue,
+      };
+    }
     if (
       !response?.research ||
       !Number.isSafeInteger(response.as_of_seq) ||

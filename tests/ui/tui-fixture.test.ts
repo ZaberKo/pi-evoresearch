@@ -3,10 +3,13 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { command, get, sessionLog, snapshot } from "../../src/client.js";
 import { startFixture } from "../../src/dev/fixtures.js";
 import { Store } from "../../src/store/index.js";
+import { events as researchEvents } from "../../src/store/schema.js";
+import { paretoFront, resultPoints } from "../../src/domain/frontier.js";
 import { liveConversation } from "../../src/ui/remote-session.js";
 import { populationView } from "../../src/ui/population.js";
 import { aggregateResult } from "../../src/evaluation/result.js";
@@ -18,7 +21,11 @@ import {
   validateRunOutputCommit,
 } from "../../src/evaluation/run-archive.js";
 import { git } from "../../src/git.js";
-import { TERMINAL_WORKERS } from "../../src/protocol/index.js";
+import {
+  TERMINAL_WORKERS,
+  type SessionLogPage,
+  type Worker,
+} from "../../src/protocol/index.js";
 
 let cacheDirectory: string;
 beforeAll(async () => {
@@ -32,6 +39,38 @@ function hasUnevenGaps(times: number[]) {
   return new Set(times.slice(1).map((time, i) => time - times[i]!)).size > 1;
 }
 
+function recordedMessages(log: SessionLogPage) {
+  return (log.entries as SessionEntry[]).flatMap((entry) =>
+    entry.type === "message" ? [entry.message] : [],
+  );
+}
+
+function recordedToolCalls(log: SessionLogPage) {
+  return recordedMessages(log).flatMap((message) =>
+    message.role === "assistant"
+      ? message.content.filter((part) => part.type === "toolCall")
+      : [],
+  );
+}
+
+function peakConcurrentWorkers(workers: readonly Worker[]) {
+  const changes = workers
+    .flatMap((worker) => [
+      { time: worker.created_at, change: 1 },
+      ...(worker.finished_at === null
+        ? []
+        : [{ time: worker.finished_at, change: -1 }]),
+    ])
+    .sort((a, b) => a.time - b.time || a.change - b.change);
+  let active = 0;
+  let peak = 0;
+  for (const { change } of changes) {
+    active += change;
+    peak = Math.max(peak, active);
+  }
+  return peak;
+}
+
 it.each(["running", "paused", "stopped"] as const)(
   "serves %s demo data through the TUI's session and input APIs",
   async (status) => {
@@ -43,9 +82,18 @@ it.each(["running", "paused", "stopped"] as const)(
     try {
       const data = await snapshot(connection);
       expect(data.research.status).toBe(status);
+      expect(data.workers).toHaveLength(32);
       expect(
         hasUnevenGaps(data.workers.map((worker) => worker.created_at)),
       ).toBe(true);
+      expect(peakConcurrentWorkers(data.workers)).toBe(4);
+      const completedRuns = data.evaluations.filter(
+        (run) => run.finished_at !== null,
+      );
+      expect(
+        new Set(completedRuns.map((run) => run.finished_at! - run.created_at))
+          .size,
+      ).toBeGreaterThan(4);
       expect(await checkBaseline(data.task)).toEqual(data.research.baseline);
       const view = (index: number, page: "list" | "details") =>
         populationView({
@@ -71,7 +119,7 @@ it.each(["running", "paused", "stopped"] as const)(
             (candidate) => candidate.worker_id === worker.parent_worker_id,
           )!;
           expect(parent.status).toBe("completed");
-          expect(parent.created_at).toBeLessThan(worker.created_at);
+          expect(parent.finished_at).toBeLessThan(worker.created_at);
           expect(worker.parent_commit).toBe(parent.final_commit);
         }
         expect(worker.finished_at === null).toBe(
@@ -195,7 +243,12 @@ it.each(["running", "paused", "stopped"] as const)(
         await expect(message()).rejects.toThrow(/read-only inspection/);
       }
 
-      const [earlier, later] = data.reviews;
+      const completedWorker = data.workers.find(
+        (worker) => worker.description === "Reduce attention heads",
+      )!;
+      const [earlier, later] = data.reviews.filter(
+        (review) => review.worker_id === completedWorker.worker_id,
+      );
       expect(earlier?.decision).toBe("changes_requested");
       expect(later?.decision).toBe("approved");
       expect(earlier?.worker_id).toBe(later?.worker_id);
@@ -205,9 +258,6 @@ it.each(["running", "paused", "stopped"] as const)(
       );
       expect(latest.path).toBe(later!.session?.file_path);
       expect(latest.path).not.toBe(earlier!.session?.file_path);
-      const completedWorker = data.workers.find(
-        (worker) => worker.worker_id === later!.worker_id,
-      )!;
       const completedIndex = data.workers.indexOf(completedWorker);
       expect(view(completedIndex, "list")).toContain(
         "Aux: p95_latency_ms 37.6",
@@ -299,8 +349,116 @@ it.each(["running", "paused", "stopped"] as const)(
       }
 
       if (status === "running") {
+        const targets = [
+          ...data.workers.map((worker) => worker.worker_id),
+          ...data.reviews.map((review) => "review:" + review.review_id),
+        ];
+        for (const target of targets) {
+          const log = await sessionLog(connection, target);
+          const messages = recordedMessages(log);
+          expect(messages.length, target).toBeGreaterThanOrEqual(7);
+          expect(
+            recordedToolCalls(log).map(({ name }) => name),
+            target,
+          ).toContain("read");
+        }
+
+        const reviewingLog = await sessionLog(connection, reviewing.worker_id);
+        const requests = recordedToolCalls(reviewingLog).filter(
+          ({ name }) => name === "request_review",
+        );
+        expect(requests).toHaveLength(2);
+        expect(
+          (await liveConversation(connection, reviewing.worker_id)).reset
+            ?.pending_tool_calls,
+        ).toEqual([requests[1]!.id]);
+        expect(recordedMessages(reviewingLog)).toContainEqual(
+          expect.objectContaining({
+            role: "toolResult",
+            toolCallId: requests[0]!.id,
+            isError: false,
+          }),
+        );
+        expect(recordedMessages(reviewingLog)).not.toContainEqual(
+          expect.objectContaining({ toolCallId: requests[1]!.id }),
+        );
+
+        const tiled = data.workers.find(
+          (worker) =>
+            worker.description ===
+            "Pack projection weights into contiguous tiles",
+        )!;
+        const tiledReviews = data.reviews.filter(
+          (review) => review.worker_id === tiled.worker_id,
+        );
+        expect(tiledReviews.map(({ decision }) => decision)).toEqual([
+          "changes_requested",
+          "changes_requested",
+          "approved",
+        ]);
+        expect(
+          new Set(tiledReviews.map(({ reviewed_commit }) => reviewed_commit))
+            .size,
+        ).toBe(3);
+        const tiledHistory = await sessionLog(connection, tiled.worker_id);
+        const tiledContext = await sessionLog(
+          connection,
+          tiled.worker_id,
+          undefined,
+          "context",
+        );
+        expect(JSON.stringify(tiledHistory.entries)).toContain(
+          "I prepared the implementation plan.",
+        );
+        expect(JSON.stringify(tiledContext.entries)).not.toContain(
+          "I prepared the implementation plan.",
+        );
+        expect(tiledContext.entries).toContainEqual(
+          expect.objectContaining({ type: "compaction" }),
+        );
+
+        const failedRun = data.workers.find(
+          (worker) =>
+            worker.description ===
+            "Benchmark a speculative fused attention kernel",
+        )!;
+        const runErrorLog = await sessionLog(connection, failedRun.worker_id);
+        const runErrorCall = recordedToolCalls(runErrorLog).find(
+          ({ name }) => name === "background_bash",
+        );
+        expect(runErrorCall?.arguments).toMatchObject({
+          evaluation: true,
+          wait: null,
+          command: expect.stringContaining("run-1"),
+        });
+        expect(recordedMessages(runErrorLog)).toContainEqual(
+          expect.objectContaining({
+            role: "toolResult",
+            toolCallId: runErrorCall!.id,
+            isError: true,
+          }),
+        );
+        expect(data.evaluations).toContainEqual(
+          expect.objectContaining({
+            worker_id: failedRun.worker_id,
+            status: "failed",
+            metrics: null,
+          }),
+        );
+        const remapped = data.workers.find(
+          (worker) =>
+            worker.description === "Try validation-time token remapping",
+        )!;
+        expect(remapped.status).toBe("abandoned");
+        expect(
+          data.evaluations.some(
+            ({ worker_id }) => worker_id === remapped.worker_id,
+          ),
+        ).toBe(false);
+
         const failed = data.workers.find(
-          (worker) => worker.status === "failed",
+          (worker) =>
+            worker.description === "Benchmark the low-memory attention kernel",
         )!;
         const store = new Store(join(data.research.directory, "state.sqlite"));
         try {
@@ -404,6 +562,24 @@ it.each(["running", "paused", "stopped"] as const)(
           expect(JSON.stringify(duringEvaluation.entries)).not.toContain(
             "I recorded the final comparison",
           );
+          const queuedRun = recordedToolCalls(duringEvaluation).find(
+            ({ name }) => name === "background_bash",
+          );
+          expect(queuedRun?.arguments).toMatchObject({ evaluation: true });
+          expect(recordedMessages(duringEvaluation)).not.toContainEqual(
+            expect.objectContaining({ toolCallId: queuedRun!.id }),
+          );
+          const afterEvaluation = await sessionLog(
+            connection,
+            reviewedWorker,
+            ended.seq,
+          );
+          expect(recordedMessages(afterEvaluation)).toContainEqual(
+            expect.objectContaining({
+              toolCallId: queuedRun!.id,
+              isError: true,
+            }),
+          );
           expect(
             JSON.stringify(
               (await sessionLog(connection, reviewedWorker, completion.seq))
@@ -501,7 +677,34 @@ it("serves the 10k population and measured history from the shared fixture", asy
     const data = await snapshot(connection);
     expect(data.workers).toHaveLength(10_000);
     expect(data.research.worker_launches).toBe(10_000);
+    const stress = data.workers.filter((worker) =>
+      worker.worker_id.startsWith("load"),
+    );
     const firstWorkers = data.workers.slice(0, 12);
+    const firstCompletion = Math.min(
+      ...data.workers.flatMap((worker) =>
+        worker.finished_at === null ? [] : [worker.finished_at],
+      ),
+    );
+    expect(
+      data.workers.filter((worker) => worker.created_at < firstCompletion),
+    ).toHaveLength(12);
+    expect(
+      firstWorkers.every((worker) => worker.parent_worker_id === null),
+    ).toBe(true);
+    expect(peakConcurrentWorkers(data.workers)).toBe(12);
+    expect(
+      firstWorkers.some(
+        (worker) => worker.finished_at! > data.workers[12]!.created_at,
+      ),
+    ).toBe(true);
+    expect(
+      firstWorkers.some(
+        (worker, index) =>
+          index > 0 &&
+          worker.finished_at! < firstWorkers[index - 1]!.finished_at!,
+      ),
+    ).toBe(true);
     expect(hasUnevenGaps(firstWorkers.map((worker) => worker.created_at))).toBe(
       true,
     );
@@ -512,20 +715,89 @@ it("serves the 10k population and measured history from the shared fixture", asy
     expect(data.evaluations.length).toBeGreaterThan(9_500);
     const depths = new Map<string, number>();
     const layers = new Map<number, number>();
+    const workers = new Map(
+      data.workers.map((worker) => [worker.worker_id, worker]),
+    );
     for (const worker of data.workers) {
       const parent = worker.parent_worker_id;
-      if (parent) expect(depths.has(parent)).toBe(true);
+      if (parent) {
+        expect(depths.has(parent)).toBe(true);
+        expect(workers.get(parent)?.status).toBe("completed");
+        expect(workers.get(parent)?.finished_at).toBeLessThan(
+          worker.created_at,
+        );
+      }
       const depth = (parent ? depths.get(parent)! : 0) + 1;
       depths.set(worker.worker_id, depth);
       layers.set(depth, (layers.get(depth) ?? 0) + 1);
     }
-    expect(layers.size).toBeGreaterThan(100);
-    expect(Math.max(...layers.values())).toBeLessThan(200);
+    expect(layers.size).toBeGreaterThan(60);
+    expect(Math.max(...layers.values())).toBeLessThan(300);
     expect(data.workers.some((worker) => worker.session && worker.report)).toBe(
       true,
     );
     const before = await get<typeof data>(connection, "/api/snapshot?as_of=1");
     expect(before.workers).toHaveLength(0);
+    const store = new Store(join(data.research.directory, "state.sqlite"));
+    try {
+      const { research_id } = data.research;
+      const launchFrame = store
+        .events(research_id, 0, 300)
+        .findLast((event) => event.created_at < firstCompletion)!;
+      expect(
+        store
+          .snapshot(research_id, launchFrame.seq)
+          .workers.filter((worker) => !TERMINAL_WORKERS.has(worker.status)),
+      ).toHaveLength(12);
+      const times = store.orm
+        .select({ at: researchEvents.created_at })
+        .from(researchEvents)
+        .orderBy(researchEvents.seq)
+        .all();
+      expect(
+        times.every(({ at }, index) => !index || at >= times[index - 1]!.at),
+      ).toBe(true);
+    } finally {
+      store.close();
+    }
+
+    const points = resultPoints(data);
+    const launches = stress.filter((_, index) => index % 137 === 0);
+    const frontierParents =
+      launches.filter((worker) =>
+        paretoFront(
+          points.filter((point) => point.accepted_at < worker.created_at),
+          data.task.primary,
+        ).some((point) => point.id === (worker.parent_worker_id ?? "baseline")),
+      ).length / launches.length;
+    expect(frontierParents).toBeGreaterThan(0.68);
+    expect(frontierParents).toBeLessThan(0.94);
+    expect(
+      stress.some((worker) => {
+        const parent = workers.get(worker.parent_worker_id ?? "");
+        return (
+          parent && worker.created_at - parent.finished_at! > 6 * 60 * 60 * 1000
+        );
+      }),
+    ).toBe(true);
+    expect(
+      points.every(
+        ({ result }) =>
+          Number(result.auxiliary.p95_latency_ms) >= result.primary.latency_ms!,
+      ),
+    ).toBe(true);
+    for (const { key } of data.task.primary) {
+      const changes = stress.flatMap((worker) => {
+        const parent = workers.get(worker.parent_worker_id ?? "");
+        return worker.result && parent?.result
+          ? [worker.result.primary[key]! - parent.result.primary[key]!]
+          : [];
+      });
+      expect(
+        changes.some((change) => change > 0) &&
+          changes.some((change) => change < 0),
+      ).toBe(true);
+    }
 
     const benchmark = data.workers.find((worker) => worker.parent_worker_id)!;
     const parent = data.workers.find(

@@ -11,8 +11,10 @@ import { MarkdownDocument } from "@/components/MarkdownDocument";
 import {
   Badge,
   Button,
+  DisclosureSummary,
   IconButton,
   Notice,
+  Select,
   StatusBadge,
 } from "@/components/ui";
 import { SessionLog } from "@/features/session/SessionLog";
@@ -123,7 +125,7 @@ export function AgentConversation({
           <section className="review-round-panel" aria-label="Review details">
             <label className="review-session-picker">
               <span>Review round</span>
-              <select
+              <Select
                 aria-label="Review round"
                 value={selected}
                 onChange={(e) => onSelect(e.target.value)}
@@ -138,7 +140,7 @@ export function AgentConversation({
                     {new Date(r.created_at).toLocaleString()}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             {review && (
               <dl className="review-round-details kv">
@@ -192,7 +194,7 @@ export function AgentConversation({
             )}
             {review?.feedback && (
               <details className="review disclosure" key={review.review_id}>
-                <summary>Review feedback</summary>
+                <DisclosureSummary>Review feedback</DisclosureSummary>
                 <MarkdownDocument content={review.feedback} />
               </details>
             )}

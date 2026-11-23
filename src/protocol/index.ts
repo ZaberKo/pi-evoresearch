@@ -361,6 +361,15 @@ export interface Snapshot extends PopulationRecords {
 export interface SnapshotResponse extends Snapshot {
   inherited?: PopulationRecords;
 }
+/** Telemetry for a live snapshot the client already holds at this sequence. */
+export interface SnapshotUnchanged extends Pick<
+  Snapshot,
+  "as_of_seq" | "llm" | "usage" | "evaluation_queue" | "prior"
+> {
+  unchanged: true;
+  research_id: string;
+}
+export type SnapshotReadResponse = SnapshotResponse | SnapshotUnchanged;
 /** MongoDB-style JSON conditions against the public Worker fields. */
 export type ListFilters = Record<string, unknown>;
 export interface ListSort {

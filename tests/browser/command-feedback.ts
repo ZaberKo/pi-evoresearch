@@ -1,13 +1,13 @@
 import { expect, type Page } from "@playwright/test";
+import { isLiveSnapshotRequest } from "./connection-fixture.js";
 
 /** An accepted command must not become a resendable draft after a read failure. */
 export async function checkAcceptedCommandRefreshFailure(page: Page) {
   const input = page.getByLabel("Message Researcher");
   const send = page.getByRole("button", { name: "Send message" });
-  const snapshot = "**/api/snapshot";
   const commands = "**/api/commands";
   let accepted = 0;
-  await page.route(snapshot, (route) =>
+  await page.route(isLiveSnapshotRequest, (route) =>
     accepted
       ? route.fulfill({
           status: 503,
@@ -32,7 +32,7 @@ export async function checkAcceptedCommandRefreshFailure(page: Page) {
     await expect(send).toBeDisabled();
     expect(accepted).toBe(1);
   } finally {
-    await page.unroute(snapshot);
+    await page.unroute(isLiveSnapshotRequest);
     await page.unroute(commands);
   }
 }

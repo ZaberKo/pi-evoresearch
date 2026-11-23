@@ -45,9 +45,6 @@
   --palette-red-400: #f29389;
   --palette-red-600: #c8382e;
 
-  --palette-rose-400: #ef969e;
-  --palette-rose-600: #c24558;
-
   /* Theme-independent scales. */
   --font-sans:
     "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system,
@@ -158,15 +155,11 @@
   --chart-primary: var(--palette-mint-400);
   --chart-auxiliary: var(--palette-violet-400);
   --chart-neutral: #8a9caa;
+  --chart-selection: var(--palette-blue-400);
   --chart-out-of-range: var(--palette-amber-400);
   --chart-grid: rgb(210 235 235 / 0.1);
   --chart-axis: var(--palette-ink-400);
   --chart-point-stroke: var(--palette-ink-900);
-  --chart-series-1: var(--palette-mint-400);
-  --chart-series-2: var(--palette-violet-400);
-  --chart-series-3: var(--palette-amber-400);
-  --chart-series-4: var(--palette-blue-400);
-  --chart-series-5: var(--palette-rose-400);
 
   --color-code-bg: #0b1112;
   --color-code-text: #d6e2e0;
@@ -245,15 +238,11 @@
   --chart-primary: var(--palette-mint-600);
   --chart-auxiliary: var(--palette-violet-600);
   --chart-neutral: #8796a2;
+  --chart-selection: var(--palette-blue-600);
   --chart-out-of-range: var(--palette-amber-600);
   --chart-grid: rgb(16 40 42 / 0.1);
   --chart-axis: #5a696b;
   --chart-point-stroke: var(--palette-white);
-  --chart-series-1: var(--palette-mint-600);
-  --chart-series-2: var(--palette-violet-600);
-  --chart-series-3: var(--palette-amber-600);
-  --chart-series-4: var(--palette-blue-600);
-  --chart-series-5: var(--palette-rose-600);
 
   --color-code-bg: #f3f6f6;
   --color-code-text: #1c2728;

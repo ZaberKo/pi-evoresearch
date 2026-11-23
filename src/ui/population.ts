@@ -10,35 +10,50 @@ import { statusLabel, surface } from "./style.js";
 
 export type PopulationPage = "list" | "details";
 
-export interface PopulationListLayout {
-  heights: number[];
+interface PopulationListGeometry {
+  count: number;
+  heightAt(index: number): number;
+}
+
+export interface PopulationListLayout extends PopulationListGeometry {
   items: { y: number; height: number; index: number }[];
 }
 
 /** Walk whole items from a boundary until the available height is used. */
 export function populationListBoundary(
-  heights: readonly number[],
+  list: PopulationListGeometry,
   boundary: number,
   height: number,
   direction: -1 | 1,
 ): number {
-  while (true) {
-    const itemHeight = heights[direction === 1 ? boundary : boundary - 1];
-    if (itemHeight === undefined || itemHeight > height) return boundary;
+  while (height > 0) {
+    const index = direction === 1 ? boundary : boundary - 1;
+    if (index < 0 || index >= list.count) break;
+    const itemHeight = list.heightAt(index);
+    if (itemHeight > height) break;
     height -= itemHeight;
     boundary += direction;
   }
+  return boundary;
 }
 
 export function populationListRange(
-  heights: readonly number[],
+  list: PopulationListGeometry,
   height: number,
   selected: number,
   requested = 0,
 ) {
-  const earliest = populationListBoundary(heights, selected + 1, height, -1);
+  const earliest = populationListBoundary(list, selected + 1, height, -1);
   const start = Math.max(earliest, Math.min(requested, selected));
-  return { start, end: populationListBoundary(heights, start, height, 1) };
+  return { start, end: populationListBoundary(list, start, height, 1) };
+}
+
+export function populationFrontier(snapshot: Snapshot): ReadonlySet<string> {
+  return new Set(
+    paretoFront(resultPoints(snapshot), snapshot.task.primary).map(
+      (point) => point.id,
+    ),
+  );
 }
 
 /** A single full-height page: either the population list or one candidate's details. */
@@ -53,6 +68,7 @@ export function populationView(options: {
   listStart?: number;
   page?: PopulationPage;
   filter?: string;
+  frontierIds?: ReadonlySet<string>;
 }): { lines: string[]; contentHeight: number } & (
   { list: PopulationListLayout; listStart: number } | { scroll: number }
 ) {
@@ -66,9 +82,7 @@ export function populationView(options: {
     const state = workerStatus(snapshot, w);
     return options.theme ? statusLabel(options.theme, state) : state;
   };
-  const pf = new Set(
-    paretoFront(resultPoints(snapshot), task.primary).map((point) => point.id),
-  );
+  const pf = options.frontierIds ?? populationFrontier(snapshot);
   const frontier = (id: string) =>
     pf.has(id) ? "  " + paint("success", "PF") : "";
   const page = options.page ?? "list";
@@ -163,33 +177,39 @@ export function populationView(options: {
     return { lines: frame(title, range, body), contentHeight, scroll };
   }
 
-  const blocks = [
-    [
-      (worker ? "  " : "› ") +
-        paint("accent", "Baseline") +
-        paint(
-          "muted",
-          "  commit " + snapshot.research.baseline.commit.slice(0, 12),
-        ) +
-        frontier("baseline"),
-      ...workerMetricSummary(
-        { result: snapshot.research.baseline.result },
-        task,
-      ).map((line) => "    " + line),
-    ],
-    ...rows.map((w, i) => {
-      return [
-        (i === index ? "› " : "  ") +
-          paint(i === index ? "accent" : "text", workerLabel(w.worker_id)) +
-          "  " +
-          status(w) +
-          frontier(w.worker_id),
-        "    " + workerDescription(w),
-        ...workerMetricSummary(w, task).map((line) => "    " + line),
-      ];
-    }),
-  ];
-  const list = blocks.map((block) => {
+  // Measuring a boundary needs only the rows it crosses and the first one
+  // that no longer fits. A jump to the last Worker never wraps earlier pages.
+  const renderedItems = new Map<number, string[]>();
+  const itemAt = (entry: number) => {
+    const existing = renderedItems.get(entry);
+    if (existing) return existing;
+    const row = rows[entry - 1];
+    const block = row
+      ? [
+          (entry - 1 === index ? "› " : "  ") +
+            paint(
+              entry - 1 === index ? "accent" : "text",
+              workerLabel(row.worker_id),
+            ) +
+            "  " +
+            status(row) +
+            frontier(row.worker_id),
+          "    " + workerDescription(row),
+          ...workerMetricSummary(row, task).map((line) => "    " + line),
+        ]
+      : [
+          (worker ? "  " : "› ") +
+            paint("accent", "Baseline") +
+            paint(
+              "muted",
+              "  commit " + snapshot.research.baseline.commit.slice(0, 12),
+            ) +
+            frontier("baseline"),
+          ...workerMetricSummary(
+            { result: snapshot.research.baseline.result },
+            task,
+          ).map((line) => "    " + line),
+        ];
     const rendered = block.flatMap((line, row) => {
       const indent =
         row === 0 ? "" : " ".repeat(Math.min(4, Math.max(0, textWidth - 1)));
@@ -197,13 +217,19 @@ export function populationView(options: {
         .render(Math.max(1, textWidth - indent.length))
         .map((part) => indent + part);
     });
-    return rendered.length <= contentHeight
-      ? rendered
-      : [truncateToWidth(block[0]! + paint("dim", "  ↵ details"), textWidth)];
-  });
-  const listHeights = list.map((item) => item.length);
+    const lines =
+      rendered.length <= contentHeight
+        ? rendered
+        : [truncateToWidth(block[0]! + paint("dim", "  ↵ details"), textWidth)];
+    renderedItems.set(entry, lines);
+    return lines;
+  };
+  const list = {
+    count: rows.length + 1,
+    heightAt: (entry: number) => itemAt(entry).length,
+  };
   const { start: listStart, end: listEnd } = populationListRange(
-    listHeights,
+    list,
     contentHeight,
     index + 1,
     options.listStart,
@@ -211,7 +237,7 @@ export function populationView(options: {
   const body: string[] = [];
   const items: PopulationListLayout["items"] = [];
   for (let entry = listStart; entry < listEnd; entry++) {
-    const item = list[entry]!;
+    const item = itemAt(entry);
     const itemIndex = entry - 1; // Baseline comes before the first Worker.
     items.push({ y: 2 + body.length, height: item.length, index: itemIndex });
     for (const line of item)
@@ -229,12 +255,12 @@ export function populationView(options: {
         (options.filter ? `  filter “${options.filter}”` : ""),
     );
   const range = items.length
-    ? `Items ${listStart + 1}–${listEnd}/${list.length}`
+    ? `Items ${listStart + 1}–${listEnd}/${list.count}`
     : "";
   return {
     lines: frame(title, range, body),
     contentHeight,
     listStart,
-    list: { heights: listHeights, items },
+    list: { ...list, items },
   };
 }

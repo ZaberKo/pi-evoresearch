@@ -1,6 +1,11 @@
 import { useState } from "react";
 import type { Evaluation } from "@evo/protocol";
-import { Badge, EmptyState, StatusBadge } from "@/components/ui";
+import {
+  Badge,
+  DisclosureSummary,
+  EmptyState,
+  StatusBadge,
+} from "@/components/ui";
 import { duration } from "@/lib/model";
 import { runDuration } from "@/lib/run-time";
 import type { RecordedFrame } from "@/lib/recorded-frame";
@@ -63,10 +68,10 @@ function RunCard({
         <p className="run-error">Output saving: {run.archive_error}</p>
       )}
       <details
-        className="run-log"
+        className="run-log disclosure"
         onToggle={(event) => setLogOpen(event.currentTarget.open)}
       >
-        <summary>Execution log</summary>
+        <DisclosureSummary>Execution log</DisclosureSummary>
         {logOpen && (
           <Artifact
             workerId={run.worker_id}

@@ -1,6 +1,6 @@
 import { SendHorizontal } from "lucide-react";
 import type { Dispatch, FormEvent, KeyboardEvent, SetStateAction } from "react";
-import { Button } from "@/components/ui";
+import { Button, Select } from "@/components/ui";
 import type { Research } from "@evo/protocol";
 import { canAcceptResearcherInput } from "@evo/domain/research";
 import { researcherSubmission } from "./researcher-submission";
@@ -93,7 +93,7 @@ export function ResearcherComposer({
         rows={3}
       />
       <div className="composer-footer">
-        <select
+        <Select
           className="composer-mode"
           aria-label="Message delivery"
           disabled={disabled}
@@ -102,7 +102,7 @@ export function ResearcherComposer({
         >
           <option value="queue">Queue</option>
           <option value="steer">Steer</option>
-        </select>
+        </Select>
         <span className="muted composer-hint">
           {hint}
           {!disabled && <kbd>Ctrl ↵</kbd>}

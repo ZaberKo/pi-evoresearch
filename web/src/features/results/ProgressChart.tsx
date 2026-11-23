@@ -1,5 +1,6 @@
 import { memo, useMemo } from "react";
-import { compactNumber, duration } from "@/lib/model";
+import { duration } from "@/lib/model";
+import { formatAxisNumber } from "./chart-common";
 import {
   metricValue,
   type MetricAxis,
@@ -73,16 +74,19 @@ export const ProgressChart = memo(function ProgressChart({
           : { kind: "progress", points: samples }
       }
       progress
-      formatX={(x, span, end) => {
+      formatX={(x, span, end, budget) => {
         if (x === 0) return "0";
-        if (axis === "count")
-          return (
-            (count === 0 && x === maxX ? "0" : compactNumber(x)) +
-            (end ? " measured workers" : "")
-          );
+        if (axis === "count") {
+          const value =
+            count === 0 && x === maxX ? "0" : formatAxisNumber(x, budget);
+          const full = value + " measured workers";
+          return end && full.length <= budget ? full : value;
+        }
         if (Math.abs(x) < 1000 || span < 120_000)
-          return compactNumber(x / 1000, 10) + "s";
-        return (x < 0 ? "−" : "") + duration(Math.abs(x));
+          return formatAxisNumber(x / 1000, budget - 1, 10) + "s";
+        const full = (x < 0 ? "−" : "") + duration(Math.abs(x));
+        if (full.length <= budget) return full;
+        return formatAxisNumber(x / 3_600_000, budget - 1) + "h";
       }}
       onInteract={onInteract}
       onExport={onExport}

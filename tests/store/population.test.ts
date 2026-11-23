@@ -100,3 +100,47 @@ it("keeps fork ancestry read-only and scopes Worker queries to one branch", asyn
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("replays from cached frames without changing earlier Worker or research records", () => {
+  const root = mkdtempSync(join(tmpdir(), "evo-replay-"));
+  const store = new Store(join(root, "state.sqlite"));
+  try {
+    const research = researchFixture(root, "replay");
+    const id = research.research_id;
+    store.createResearch(research);
+    const worker = {
+      ...workerFixture(research, "worker"),
+      status: "completed" as const,
+      result: {
+        primary: { loss: 1 },
+        auxiliary: { observation: { count: 1 } },
+        selected_runs: [1],
+      },
+    };
+    const first = store.mutate(id, "worker_changed", (m) => {
+      store.saveWorker(m, worker);
+    }).seq;
+    const second = store.mutate(id, "worker_changed", (m) => {
+      m.research.researcher_refresh_count += 1;
+      store.saveWorker(m, {
+        ...worker,
+        result: { ...worker.result, auxiliary: { observation: { count: 2 } } },
+      });
+    }).seq;
+    const third = store.mutate(id, "worker_changed", (m) => {
+      store.saveWorker(m, workerFixture(research, "another"));
+    }).seq;
+    store.mutate(id, "worker_changed", (m) => {
+      store.saveWorker(m, workerFixture(research, "latest"));
+    });
+    const reader = new PopulationReader(store, id);
+    const preserved = reader.localSnapshot(first);
+    for (const seq of [second, third, second, 1, third]) {
+      expect(reader.localSnapshot(seq)).toEqual(store.snapshot(id, seq));
+      expect(preserved).toEqual(store.snapshot(id, first));
+    }
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
