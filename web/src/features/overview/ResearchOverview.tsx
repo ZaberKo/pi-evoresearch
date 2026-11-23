@@ -48,7 +48,7 @@ function Stat({
 }: {
   label: string;
   value: string;
-  detail: string;
+  detail?: string;
   icon: LucideIcon;
   progress?: number;
 }) {
@@ -161,9 +161,9 @@ export function ResearchStats({
         label="Total tokens"
         value={usage ? tokenCount(usage.total_tokens) : "—"}
         detail={
-          usage
-            ? `Cache hit ${usage.cache_hit_rate === null ? "—" : (usage.cache_hit_rate * 100).toFixed(1) + "%"}${usage.incomplete ? " · incomplete" : ""}`
-            : "Usage unavailable"
+          usage?.cache_hit_rate != null
+            ? `Cache hit ${(usage.cache_hit_rate * 100).toFixed(1)}%`
+            : undefined
         }
       />
       <Stat

@@ -103,6 +103,5 @@ it("renders historical cumulative tokens and cache hit rate without enabling liv
   );
   expect(tokens).toContain("5.0k");
   expect(tokens).toContain("Cache hit 75.0%");
-  expect(tokens).not.toContain("Usage unavailable");
   expect(html.slice(0, html.indexOf("Active Workers"))).toContain("Live only");
 });

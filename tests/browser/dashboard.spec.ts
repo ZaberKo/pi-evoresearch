@@ -545,7 +545,7 @@ for (const objectiveCount of [2, 3]) {
       await expect(page.locator(".stats")).toBeVisible();
       await expect(
         page.locator(".stat").filter({ hasText: "TOTAL TOKENS" }),
-      ).toContainText("Cache hit");
+      ).not.toContainText("Cache hit");
       await page.getByRole("link", { name: /Population/ }).click();
       await expect(page.locator(".research-instructions")).toHaveCount(0);
       await expect(page.locator(".stats")).toHaveCount(0);
