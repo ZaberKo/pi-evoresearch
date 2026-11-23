@@ -63,7 +63,7 @@
 }
 .timeline-item > summary {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   padding: 10px 4px;
   font-size: var(--text-sm);
@@ -78,13 +78,31 @@
   background: var(--color-surface-hover);
 }
 .timeline-title {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 3px;
   min-width: 0;
-  color: var(--color-text);
+}
+.timeline-title strong {
+  overflow: hidden;
+  font-weight: var(--weight-medium);
+  color: var(--color-text-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.timeline-meta {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--color-text-muted);
   overflow-wrap: anywhere;
+}
+.timeline-item > summary .status-dot {
+  margin-top: 6px;
 }
 .timeline-item > summary time {
   flex-shrink: 0;
+  margin-top: 2px;
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
 }

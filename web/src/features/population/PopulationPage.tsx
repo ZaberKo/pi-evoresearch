@@ -38,7 +38,7 @@ export function PopulationPage({
       <SectionHeading
         eyebrow="Code ancestry"
         title="Population"
-        description="Each Worker builds on the baseline or an earlier Worker’s code. Select a node to see its results."
+        description="Each Worker builds on the baseline or an earlier Worker’s code. Select a Worker or the baseline for details."
         actions={
           pendingCount > 0 && (
             <Button

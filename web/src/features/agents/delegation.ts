@@ -107,24 +107,25 @@ export function delegationGraph(
       ((includeSaved || worker === savedWorker) &&
         (rounds.length > 0 || selected === `reviewer:${worker.worker_id}`))
     ) {
-      const review: AgentNode = activeReview ?? {
-        target: `reviewer:${worker.worker_id}`,
-        role: "reviewer",
-        workerId: worker.worker_id,
-        label: "Reviewer",
-        status: rounds.at(-1)?.status ?? "unknown",
-        description: "Past review rounds",
-        prefix: "",
+      const review: AgentNode = {
+        ...(activeReview ?? {
+          target: `reviewer:${worker.worker_id}`,
+          role: "reviewer",
+          workerId: worker.worker_id,
+          label: "Reviewer",
+          status: rounds.at(-1)?.status ?? "unknown",
+          prefix: "",
+        }),
+        description: rounds.length
+          ? `${rounds.length} review ${rounds.length === 1 ? "round" : "rounds"}`
+          : "Review starting",
       };
       roster.push(review);
       nodes.push({
         id: review.target,
         type: "agent",
         position: { x: column * 2, y: index * row },
-        data: {
-          ...review,
-          description: `${rounds.length} review rounds`,
-        },
+        data: { ...review },
         selected:
           selected === review.target ||
           selectedReview?.worker_id === worker.worker_id,

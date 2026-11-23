@@ -42,19 +42,14 @@ export function MetricChart({
     setFrozen(metricRangesAt(snapshot, axes, null, measured));
   return (
     <div className="metric-chart" aria-label="Worker radar">
-      <p className="muted chart-note">
-        Axes follow the declared min/max direction, with preferred values
-        outward. An auxiliary axis without a declared direction shows larger
-        values there.
-      </p>
       {!point ? (
-        <p className="chart-empty">No accepted results at this frame.</p>
+        <p className="chart-empty">No result yet.</p>
       ) : !visible.length ? (
         <p className="chart-empty">Select at least one metric to display.</p>
       ) : visible.length < 3 ? (
         <p className="chart-empty">
-          A radar chart needs at least three selected metrics. Select more
-          metrics, or compare one or two metrics in Results.
+          Select at least three metrics for the radar chart, or compare fewer in
+          Results.
         </p>
       ) : (
         <RadarPlot
@@ -64,26 +59,20 @@ export function MetricChart({
           baseline={snapshot.research.baseline.result}
         />
       )}
-      {missing && (
-        <p className="muted chart-note">
-          Missing or nonnumeric observations leave gaps; they are never plotted
-          as zero.
-        </p>
-      )}
       <p className="muted chart-note">
-        Baseline = second ring. Better values extend outward; worse values move
-        inward. Area is not a score.
+        The baseline is the second ring and better values point outward. Area
+        isn’t a score.
+        {visible.some((axis) => !axis.direction) &&
+          " Axes without a direction put larger values outward."}
+        {missing && " Gaps mark missing values."}
         {visible.some(
           (axis) =>
             metricValue({ result: snapshot.research.baseline.result }, axis) ===
             undefined,
-        ) &&
-          " Axes missing a baseline measurement use the measured range instead."}
+        ) && " Axes without a baseline value use the measured range."}
       </p>
       <div className="chart-toolbar">
-        <span className="muted">
-          Amber dots at the edge fall outside the chart’s current scale.
-        </span>
+        <span className="muted">Amber dots are off the current scale.</span>
         <Button size="sm" icon={RotateCcw} onClick={resetRanges}>
           Reset ranges to this frame
         </Button>

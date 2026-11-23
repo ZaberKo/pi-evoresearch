@@ -20,11 +20,43 @@ import {
   StatusBadge,
   StatusDot,
 } from "@/components/ui";
+import { reviewDecision } from "@/features/agents/delegation";
 import { terminal } from "@/lib/model";
 import { workerState } from "@/lib/status";
 import "./activity.css";
 
 const pageSize = 15;
+
+/** Time of day for today's records; otherwise the date as well. */
+function When({ at }: { at: number }) {
+  const date = new Date(at);
+  const today = date.toDateString() === new Date().toDateString();
+  return (
+    <time
+      className="muted"
+      dateTime={date.toISOString()}
+      title={date.toLocaleString()}
+    >
+      {today
+        ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        : date.toLocaleString([], {
+            month: "short",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
+    </time>
+  );
+}
+
+function TimelineTitle({ title, meta }: { title: ReactNode; meta: ReactNode }) {
+  return (
+    <span className="timeline-title">
+      <strong>{title}</strong>
+      <span className="timeline-meta">{meta}</span>
+    </span>
+  );
+}
 
 function ActivityList<T>({
   label,
@@ -135,18 +167,13 @@ export function Activity({
               <details className="review timeline-item" key={e.evaluation_id}>
                 <summary>
                   <StatusDot status={e.status} />
-                  <span className="timeline-title">
-                    Worker {e.worker_id} · run-{String(e.run_number)} ·{" "}
-                    {e.status}
-                  </span>
-                  <time className="muted">
-                    {new Date(e.created_at).toLocaleTimeString()}
-                  </time>
+                  <TimelineTitle
+                    title={workers.get(e.worker_id)?.description || e.worker_id}
+                    meta={`${e.worker_id} · run-${e.run_number} · ${e.status}`}
+                  />
+                  <When at={e.created_at} />
                 </summary>
                 <div className="timeline-body">
-                  <p className="muted">
-                    Started {new Date(e.created_at).toLocaleString()}
-                  </p>
                   <code>Run ID {e.evaluation_id}</code>
                   <code>Code commit {e.code_commit}</code>
                   {e.output_commit && (
@@ -187,8 +214,8 @@ export function Activity({
                 return (
                   <div className="activity-row" key={"active:" + w.worker_id}>
                     <div>
-                      <strong>Review in progress</strong>
-                      <code>Worker {w.worker_id}</code>
+                      <strong>{workerDescription(w)}</strong>
+                      <code>{w.worker_id} · review in progress</code>
                     </div>
                     <Button
                       size="sm"
@@ -211,18 +238,16 @@ export function Activity({
                           : r.status
                       }
                     />
-                    <span className="timeline-title">
-                      Worker {r.worker_id} · {r.status}
-                    </span>
-                    <time className="muted">
-                      {new Date(r.created_at).toLocaleString()}
-                    </time>
+                    <TimelineTitle
+                      title={
+                        workers.get(r.worker_id)?.description || r.worker_id
+                      }
+                      meta={`${r.worker_id} · ${reviewDecision(r)}`}
+                    />
+                    <When at={r.created_at} />
                   </summary>
                   <div className="timeline-body">
-                    <p>{workers.get(r.worker_id)?.description}</p>
-                    <code>
-                      Reviewer {r.reviewer_id} · {r.decision ?? "pending"}
-                    </code>
+                    <code>Reviewer {r.reviewer_id}</code>
                     <code>Reviewed commit {r.reviewed_commit}</code>
                     <Button
                       size="sm"

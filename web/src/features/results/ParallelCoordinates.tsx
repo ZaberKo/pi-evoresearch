@@ -311,11 +311,10 @@ export const ParallelCoordinates = memo(function ParallelCoordinates({
       )}
       {points.length > 0 && (
         <p className="muted chart-note">
-          Higher on a ranked axis is better. Larger amber dots mark values
-          outside the current range.
+          Higher is better on ranked axes. Amber dots are off the current scale.
           {axes.some((axis) => !axis.direction) &&
-            " Observation axes show larger values at the top."}
-          {missing && " Missing or nonnumeric observations leave gaps."}
+            " Axes without a direction put larger values on top."}
+          {missing && " Gaps mark missing values."}
         </p>
       )}
     </div>

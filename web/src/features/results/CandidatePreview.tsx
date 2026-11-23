@@ -291,7 +291,7 @@ export function CandidatePreview({
       <p className="preview-description">
         {worker
           ? workerDescription(worker)
-          : "Prepared baseline for this research."}
+          : "The starting code, measured during preparation."}
       </p>
       <p className="preview-meta">
         {worker ? (

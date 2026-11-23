@@ -902,7 +902,7 @@ for (const objectiveCount of [2, 3]) {
           .first(),
       ).toHaveCSS("color", "rgb(196, 163, 255)");
       await expect(
-        coordinates.getByText(/Missing or nonnumeric observations leave gaps/),
+        coordinates.getByText(/Gaps mark missing values/),
       ).toBeVisible();
       await coordinates
         .getByRole("button", { name: ids[2], exact: true })
@@ -925,9 +925,7 @@ for (const objectiveCount of [2, 3]) {
         }),
       ).toBeChecked();
       await expect(
-        incompleteRadar.getByText(
-          /Missing or nonnumeric observations leave gaps/,
-        ),
+        incompleteRadar.getByText(/Gaps mark missing values/),
       ).toBeVisible();
       await expect(
         incompleteRadar.locator('svg[role="img"] circle'),
@@ -973,7 +971,7 @@ for (const objectiveCount of [2, 3]) {
       if (objectiveCount === 2) {
         await expect(radarImage).toHaveCount(0);
         await expect(
-          radar.getByText(/A radar chart needs at least three/),
+          radar.getByText(/at least three metrics for the radar chart/),
         ).toBeVisible();
       } else await expect(radarImage).toBeVisible();
       await setMetricChecked(
@@ -1001,7 +999,7 @@ for (const objectiveCount of [2, 3]) {
       );
       await expect(radarImage).toHaveCount(0);
       await expect(
-        radar.getByText(/A radar chart needs at least three/),
+        radar.getByText(/at least three metrics for the radar chart/),
       ).toBeVisible();
       for (const checkbox of await page
         .locator(".detail .metric-values")
@@ -1454,7 +1452,8 @@ for (const objectiveCount of [2, 3]) {
       ).toBeVisible();
       await page
         .locator("details.review")
-        .filter({ hasText: "Reviewer reviewer-test · approved" })
+        .filter({ hasText: "Reviewer reviewer-test" })
+        .filter({ hasText: "Approved" })
         .locator("summary")
         .click();
       await page
@@ -1474,7 +1473,7 @@ for (const objectiveCount of [2, 3]) {
         .first()
         .click();
       await page
-        .getByText("Worker " + ids[0] + " · run-1 · succeeded", { exact: true })
+        .getByText(ids[0] + " · run-1 · succeeded", { exact: true })
         .click();
       await expect(
         page

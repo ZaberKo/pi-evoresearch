@@ -54,9 +54,8 @@ export function Artifact({
     (seq === undefined || (loaded.frame !== undefined && loaded.frame <= seq))
       ? loaded.value.text
       : null;
-  if (value === null)
-    return <p className="muted artifact-loading">Loading recorded artifact…</p>;
-  const content = value || "No content recorded at this point.";
+  if (value === null) return <p className="muted artifact-loading">Loading…</p>;
+  const content = value || "No content yet.";
   return kind === "report" ? (
     <MarkdownDocument content={content} highlightJson />
   ) : kind === "result" && value ? (

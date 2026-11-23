@@ -45,7 +45,7 @@ export function CandidateMetrics({
   return (
     <>
       <p className="muted metric-selection-hint">
-        Select metric rows to include them in the radar chart.
+        Select rows to plot them on the radar chart.
       </p>
       <MetricValues
         task={snapshot.task}
