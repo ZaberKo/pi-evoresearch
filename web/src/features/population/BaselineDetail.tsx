@@ -20,7 +20,7 @@ export function BaselineDetail({
       eyebrow="Baseline details"
       title="Baseline"
       meta={<code className="id-chip">{snapshot.task.base_branch}</code>}
-      description="Measured during preparation. Does not consume a Worker or proposal."
+      description="The starting code, measured during preparation. Every Worker is compared against it."
       onClose={onClose}
     >
       <dl className="identity kv">

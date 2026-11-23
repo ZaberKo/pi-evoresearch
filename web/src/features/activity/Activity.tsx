@@ -97,7 +97,7 @@ export function Activity({
       <SectionHeading
         eyebrow="Execution"
         title="Activity"
-        description="Workers, experiments and reviews at the displayed event. Subagents appear in their owning role’s conversation."
+        description="Active Workers, plus every experiment run and review, newest first."
       />
       <div className="activity-grid">
         <Card
@@ -119,17 +119,17 @@ export function Activity({
             );
           })}
           {!active.length && (
-            <EmptyState compact icon={Users} title="No active workers." />
+            <EmptyState compact icon={Users} title="No active Workers" />
           )}
         </Card>
         <Card
           className="chart-card"
           icon={FlaskConical}
-          title="Experiment executions"
+          title="Experiment runs"
           actions={<Badge>{snapshot.evaluations.length}</Badge>}
         >
           <ActivityList
-            label="Experiment executions"
+            label="Experiment runs"
             items={[...snapshot.evaluations].reverse()}
             render={(e) => (
               <details className="review timeline-item" key={e.evaluation_id}>
@@ -145,9 +145,9 @@ export function Activity({
                 </summary>
                 <div className="timeline-body">
                   <p className="muted">
-                    {new Date(e.created_at).toLocaleString()} · full experiment
+                    Started {new Date(e.created_at).toLocaleString()}
                   </p>
-                  <code>Execution {e.evaluation_id}</code>
+                  <code>Run ID {e.evaluation_id}</code>
                   <code>Code commit {e.code_commit}</code>
                   {e.output_commit && (
                     <code>Output commit {e.output_commit}</code>
@@ -157,7 +157,7 @@ export function Activity({
                   {e.error && <p className="timeline-error">{e.error}</p>}
                   {e.archive_error && (
                     <p className="timeline-error">
-                      Output saving: {e.archive_error}
+                      Saving output failed: {e.archive_error}
                     </p>
                   )}
                 </div>
@@ -168,18 +168,18 @@ export function Activity({
             <EmptyState
               compact
               icon={FlaskConical}
-              title="No experiments started."
+              title="No experiment runs yet"
             />
           )}
         </Card>
         <Card
           className="chart-card"
           icon={ShieldCheck}
-          title="Implementation reviews"
+          title="Reviews"
           actions={<Badge>{reviewRows.length}</Badge>}
         >
           <ActivityList
-            label="Implementation reviews"
+            label="Reviews"
             items={reviewRows}
             render={(item) => {
               if ("worker" in item) {
@@ -187,7 +187,7 @@ export function Activity({
                 return (
                   <div className="activity-row" key={"active:" + w.worker_id}>
                     <div>
-                      <strong>Reviewer · in progress</strong>
+                      <strong>Review in progress</strong>
                       <code>Worker {w.worker_id}</code>
                     </div>
                     <Button
@@ -195,7 +195,7 @@ export function Activity({
                       trailingIcon={ArrowUpRight}
                       onClick={() => onOpenAgent(`reviewer:${w.worker_id}`)}
                     >
-                      View Reviewer
+                      Open Reviewer
                     </Button>
                   </div>
                 );
@@ -229,7 +229,7 @@ export function Activity({
                       trailingIcon={ArrowUpRight}
                       onClick={() => onOpenAgent(`review:${r.review_id}`)}
                     >
-                      View Reviewer conversation and feedback
+                      Open review
                     </Button>
                   </div>
                 </details>
@@ -237,11 +237,7 @@ export function Activity({
             }}
           />
           {!reviewRows.length && (
-            <EmptyState
-              compact
-              icon={ShieldCheck}
-              title="No implementation reviews recorded."
-            />
+            <EmptyState compact icon={ShieldCheck} title="No reviews yet" />
           )}
         </Card>
       </div>

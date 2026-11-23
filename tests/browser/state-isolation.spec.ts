@@ -208,7 +208,7 @@ test("Latest review does not show the previous round while the new session is pe
     await expect(page.getByLabel("Review details")).toContainText(
       "b".repeat(12),
     );
-    await expect(log).toContainText("No conversation recorded at this point.");
+    await expect(log).toContainText("No conversation yet");
     await expect(log).not.toContainText("Previous review conversation");
     await page
       .getByLabel("Review round", { exact: true })
@@ -473,9 +473,9 @@ test("new worker count includes the first Worker and stays separate from replay"
     await page.getByRole("link", { name: "Population" }).click();
     addWorker(f, "firstworker");
     const notice = page.getByRole("button", {
-      name: /new workers · dismiss/,
+      name: /new Workers?$/,
     });
-    await expect(notice).toHaveText("1 new workers · dismiss");
+    await expect(notice).toHaveText("1 new Worker");
     const history = timeline(page);
     await history.slider.fill("1");
     await history.loaded(1);
@@ -483,7 +483,7 @@ test("new worker count includes the first Worker and stays separate from replay"
     await expect(history.slider).toHaveAttribute("max", "3");
     await expect(notice).toHaveCount(0);
     await history.live();
-    await expect(notice).toHaveText("2 new workers · dismiss");
+    await expect(notice).toHaveText("2 new Workers");
     await notice.click();
     await expect(notice).toHaveCount(0);
   } finally {
@@ -928,9 +928,7 @@ test("Worker details use the recorded assignment and keep empty tabs without art
       const tab = page.getByRole("button", { name: section, exact: true });
       await tab.click();
       await expect(body).toHaveText(
-        section === "Report"
-          ? "No report at this point."
-          : "No result at this point.",
+        section === "Report" ? "No report yet" : "No result yet",
       );
       await history.slider.fill(String(earlier));
       await history.loaded(earlier);

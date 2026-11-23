@@ -38,16 +38,17 @@ export function PopulationPage({
       <SectionHeading
         eyebrow="Code ancestry"
         title="Population"
-        description="Every Worker branches from the baseline or an earlier Worker. Select a Worker or the baseline to inspect its results."
+        description="Each Worker builds on the baseline or an earlier Worker’s code. Select a node to see its results."
         actions={
           pendingCount > 0 && (
             <Button
               size="sm"
               icon={Sparkles}
               trailingIcon={X}
+              title="Dismiss"
               onClick={onDismissPending}
             >
-              {pendingCount} new workers · dismiss
+              {pendingCount} new {pendingCount === 1 ? "Worker" : "Workers"}
             </Button>
           )
         }

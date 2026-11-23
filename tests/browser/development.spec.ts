@@ -305,7 +305,7 @@ for (const status of ["running", "paused", "stopped"] as const)
             ).toContainText("Padding tokens must be excluded");
 
             await drawer
-              .getByRole("button", { name: "View Reviewer history" })
+              .getByRole("button", { name: "Review history" })
               .click();
             await expect(drawer).toContainText(
               "checking the revised padding mask",

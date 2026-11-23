@@ -53,6 +53,7 @@
 }
 /* Labels may wrap; growing them keeps values aligned across the row. */
 .stat p {
+  text-transform: uppercase;
   display: flex;
   flex: 1;
   align-items: flex-start;

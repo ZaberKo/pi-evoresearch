@@ -117,15 +117,15 @@ export function WorkerDetail({
             disabled={readonly || !canAcceptResearcherInput(snapshot.research)}
             onClick={onContinue}
           >
-            Suggest continuing from here
+            Suggest building on this
           </Button>
-          <span className="muted">Researcher decides the next assignment.</span>
+          <span className="muted">Drafts a message to the Researcher.</span>
         </>
       }
     >
       {worker.cancellation && (
         <Notice>
-          Cancellation requested by Researcher: {worker.cancellation.reason}
+          Researcher cancelled this Worker: {worker.cancellation.reason}
         </Notice>
       )}
       {worker.last_error?.message && (
@@ -139,7 +139,7 @@ export function WorkerDetail({
             selection={metrics}
           />
         ) : (
-          <EmptyState compact title="No result at this point." />
+          <EmptyState compact title="No result yet" />
         ))}
       {section === "result" &&
         (worker.result ? (
@@ -151,7 +151,7 @@ export function WorkerDetail({
             <Artifact workerId={worker.worker_id} kind="result" frame={frame} />
           </>
         ) : (
-          <EmptyState compact title="No result at this point." />
+          <EmptyState compact title="No result yet" />
         ))}
       {section === "assignment" && (
         <MarkdownDocument content={worker.assignment.content} highlightJson />
@@ -160,7 +160,7 @@ export function WorkerDetail({
         (worker.report ? (
           <Artifact workerId={worker.worker_id} kind="report" frame={frame} />
         ) : (
-          <EmptyState compact title="No report at this point." />
+          <EmptyState compact title="No report yet" />
         ))}
       {section === "runs" && (
         <RunList

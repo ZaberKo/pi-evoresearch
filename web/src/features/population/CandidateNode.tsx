@@ -90,9 +90,7 @@ function Candidate({ data }: NodeProps<CandidateGraphNode>) {
               </span>
             ))
         ) : (
-          <span className="muted">
-            {w ? "Not measured" : "Starting point for independent branches"}
-          </span>
+          <span className="muted">Not measured</span>
         )}
       </div>
       <Handle type="source" position={Position.Right} />

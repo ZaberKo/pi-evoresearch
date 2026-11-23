@@ -108,7 +108,7 @@ export function AgentConversation({
             {(!researcher ||
               readonly ||
               !canAcceptResearcherInput(snapshot.research)) && (
-              <Badge>read only</Badge>
+              <Badge>Read-only</Badge>
             )}
           </div>
         </div>
@@ -159,7 +159,7 @@ export function AgentConversation({
                   </dd>
                 </div>
                 <div>
-                  <dt>Commit under review</dt>
+                  <dt>Reviewed commit</dt>
                   <dd>
                     <code title={review.reviewed_commit}>
                       {review.reviewed_commit.slice(0, 12)}
@@ -208,7 +208,7 @@ export function AgentConversation({
             trailingIcon={ArrowUpRight}
             onClick={() => onSelect(latestTarget!)}
           >
-            View Reviewer history
+            Review history
           </Button>
         )}
         <SessionLog

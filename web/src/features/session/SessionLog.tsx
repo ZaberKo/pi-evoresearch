@@ -195,8 +195,7 @@ export function SessionLog({
         System prompt
       </DisclosureSummary>
       <p className="muted">
-        Base instructions saved for this Agent. Per-request plugin changes are
-        not included.
+        As saved for this Agent. Plugins may still adjust it per request.
       </p>
       <pre>{firstPage.system_prompt ?? "No system prompt recorded."}</pre>
     </details>
@@ -237,13 +236,13 @@ export function SessionLog({
         />
         <p className="muted session-view-description">
           {view === "history"
-            ? "This Agent's full conversation, including earlier compactions."
-            : "Latest compaction summary and retained conversation."}
+            ? "Every message, including those compacted away."
+            : "The latest summary and the messages kept after it."}
           {view === "context" && (
             <span
               className="session-context-note"
-              title="Pi and plugins may transform these messages before sending them. This view is not an exact API request."
-              aria-label="Pi and plugins may transform these messages before sending them; this is not an exact API request."
+              title="Close to what the model sees. Pi and plugins may still transform messages before each request."
+              aria-label="Close to what the model sees. Pi and plugins may still transform messages before each request."
             >
               <Info aria-hidden />
             </span>
@@ -352,7 +351,6 @@ export function SessionLog({
                   <Clock3 aria-hidden />
                   Pending delivery · {message.kind.replaceAll("_", " ")}
                 </p>
-                <p className="muted">Not yet part of the Researcher context.</p>
                 {message.kind === "user" ? (
                   <div className="session-user-text">{message.text}</div>
                 ) : (
@@ -367,7 +365,7 @@ export function SessionLog({
               <EmptyState
                 compact
                 icon={ScrollText}
-                title="No conversation recorded at this point."
+                title="No conversation yet"
               />
             )}
         </div>

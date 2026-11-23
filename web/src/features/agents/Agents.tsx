@@ -65,19 +65,15 @@ export function Agents({
         title="Agents"
         description={
           <>
-            Researcher → Worker → Reviewer. Select an Agent to open its
-            conversation; code ancestry lives in Population.
-            {!includeSaved &&
-              " Saved Agents include completed, abandoned, cancelled, failed and interrupted Workers and their reviews."}
-            {graph.openedOlder &&
-              " The opened historical branch is also included."}
+            The Researcher assigns proposals to Workers, and Reviewers check
+            their code. Select an Agent to read its conversation.
             {graph.hidden > 0 &&
-              ` Showing the latest ${savedWorkerLimit} saved Workers. Older Workers are available in Population.`}
+              ` Showing the latest ${savedWorkerLimit} finished Workers; older ones are in Population.`}
           </>
         }
         actions={
           <Switch checked={includeSaved} onChange={setIncludeSaved}>
-            Show saved Agents
+            Show finished Workers
           </Switch>
         }
       />

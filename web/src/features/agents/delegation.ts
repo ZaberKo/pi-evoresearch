@@ -67,7 +67,7 @@ export function delegationGraph(
   }
   const root: AgentNode = {
     ...active[0]!,
-    description: "Research decisions and proposals",
+    description: "Plans the research and proposes changes",
   };
   const roster: AgentNode[] = [root];
   // Keep short rosters visible in full. Long lists open at a readable scale.
@@ -113,7 +113,7 @@ export function delegationGraph(
         workerId: worker.worker_id,
         label: "Reviewer",
         status: rounds.at(-1)?.status ?? "unknown",
-        description: "Saved review rounds",
+        description: "Past review rounds",
         prefix: "",
       };
       roster.push(review);
@@ -123,7 +123,7 @@ export function delegationGraph(
         position: { x: column * 2, y: index * row },
         data: {
           ...review,
-          description: `${rounds.length} review rounds · open to choose`,
+          description: `${rounds.length} review rounds`,
         },
         selected:
           selected === review.target ||

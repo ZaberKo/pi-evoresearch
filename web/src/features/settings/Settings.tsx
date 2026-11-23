@@ -69,30 +69,30 @@ export function Settings({
   return (
     <section>
       <SectionHeading
-        eyebrow="Task & framework"
-        title="Run settings"
-        description="Role and LLM settings are captured each time the research starts. Dashboard settings describe the current server."
+        eyebrow="Configuration"
+        title="Settings"
+        description="Captured when this research started. Dashboard shows the current server."
       />
       <div className="settings-grid">
         <SettingsCard
           icon={Gauge}
           title="Task limits"
-          description="Worker capacity, proposal budgets and time budgets limit new Worker launches."
+          description="From the task file. Limits apply when launching new Workers."
         >
           <Rows
             rows={[
               [
-                "Active workers",
+                "Concurrent Workers",
                 research.limits.max_concurrent_workers ?? "Unlimited",
               ],
               [
-                "Parallel evaluations",
+                "Parallel experiments",
                 <>
                   {research.limits.max_parallel_evaluations ??
                     research.limits.max_concurrent_workers ??
                     "Unlimited"}
                   {research.limits.max_parallel_evaluations === null && (
-                    <small> (from Worker limit)</small>
+                    <small>Same as Worker limit</small>
                   )}
                 </>,
               ],
@@ -119,7 +119,7 @@ export function Settings({
           <Rows
             rows={[
               [
-                "Research request limit",
+                "Concurrent requests",
                 research.config.effective.llm.max_concurrent_requests ??
                   "Unlimited",
               ],
@@ -129,23 +129,18 @@ export function Settings({
               ],
             ]}
           />
-          <h4 className="settings-subheading">
-            Pi defaults captured at research start
-          </h4>
+          <h4 className="settings-subheading">Pi defaults</h4>
           <Rows
             className="model-settings captured-model"
             rows={[
               [
                 "Model",
-                <code>{defaults.model ?? "No default model recorded"}</code>,
+                defaults.model ? <code>{defaults.model}</code> : "Not set",
               ],
-              [
-                "Thinking level",
-                defaults.thinkingLevel ?? "No preference recorded",
-              ],
+              ["Thinking level", defaults.thinkingLevel ?? "Not set"],
             ]}
           />
-          <h4 className="settings-subheading">Configured model preferences</h4>
+          <h4 className="settings-subheading">Per role</h4>
           {roles.map(([role, config]) => (
             <div className="model-row" key={role}>
               <strong>{role}</strong>
@@ -155,12 +150,12 @@ export function Settings({
                   [
                     "Model",
                     <>
-                      <code>
-                        {config.model ?? defaults.model ?? "No model recorded"}
-                      </code>
-                      {!config.model && (
-                        <small>Inherited from captured Pi defaults</small>
+                      {config.model || defaults.model ? (
+                        <code>{config.model ?? defaults.model}</code>
+                      ) : (
+                        "Not set"
                       )}
+                      {!config.model && <small>From Pi defaults</small>}
                     </>,
                   ],
                   [
@@ -168,10 +163,8 @@ export function Settings({
                     <>
                       {config.thinkingLevel ??
                         defaults.thinkingLevel ??
-                        "No preference recorded"}
-                      {!config.thinkingLevel && (
-                        <small>Inherited from captured Pi defaults</small>
-                      )}
+                        "Not set"}
+                      {!config.thinkingLevel && <small>From Pi defaults</small>}
                     </>,
                   ],
                 ]}
@@ -182,7 +175,7 @@ export function Settings({
         <SettingsCard
           icon={Layers}
           title="Compaction overrides"
-          description="Each role inherits Pi settings. Empty overrides keep Pi's configuration, including per-model settings."
+          description="Empty means the role uses Pi’s own compaction settings."
         >
           {roles.map(([role, config]) => (
             <div className="model-row" key={role}>
@@ -193,15 +186,15 @@ export function Settings({
             </div>
           ))}
           <p className="muted settings-footnote">
-            Summaries use the resolved model's output limit. Researcher keeps
-            its research-specific summary for compact and refresh. Worker and
-            Reviewer use native Pi compact after initialization.
+            The Researcher compacts and refreshes with a research-specific
+            summary. Workers and Reviewers use Pi’s standard compaction. Summary
+            length is capped by each model’s output limit.
           </p>
         </SettingsCard>
         <SettingsCard
           icon={MonitorCog}
           title="Dashboard"
-          description="Settings read when Pi attached. Detach and attach again to apply file changes."
+          description="Read when Pi attached. Reattach to apply config changes."
         >
           <Rows
             rows={[
@@ -226,9 +219,7 @@ export function Settings({
               ],
               [
                 "Basic authentication",
-                dashboard?.basic_auth
-                  ? "Enabled · token also required"
-                  : "Disabled",
+                dashboard?.basic_auth ? "Enabled, with token" : "Disabled",
               ],
             ]}
           />
@@ -236,21 +227,17 @@ export function Settings({
         <SettingsCard
           icon={FileCog}
           title="Configuration sources"
-          description="Files and fingerprints captured at research start. Dashboard file changes do not overwrite this snapshot."
+          description="Config files read when the research started."
         >
           {!research.config.sources.length && (
-            <p className="muted">
-              No configuration files recorded. Built-in defaults were used.
-            </p>
+            <p className="muted">No config files. Built-in defaults apply.</p>
           )}
           {research.config.sources.map((s) => (
             <div className="model-row" key={s.path}>
               <strong>{s.scope}</strong>
               <code className="source-path">{s.path}</code>
               <details className="config-fingerprint disclosure">
-                <DisclosureSummary>
-                  Recorded file fingerprint · SHA-256
-                </DisclosureSummary>
+                <DisclosureSummary>SHA-256</DisclosureSummary>
                 <code>{s.hash}</code>
               </details>
             </div>

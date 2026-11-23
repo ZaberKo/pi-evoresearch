@@ -36,7 +36,7 @@ for (const basic_auth of [null, credentials])
         "Automatic",
         server.address,
         "Configured",
-        basic_auth ? "Enabled · token also required" : "Disabled",
+        basic_auth ? "Enabled, with token" : "Disabled",
       ]);
       if (basic_auth) {
         expect(

@@ -262,7 +262,7 @@ test("two forks replay from the original baseline and accumulate time and usage 
     });
     const total = page.locator(".stat").filter({ hasText: "TOTAL TOKENS" });
     await expect(total).toContainText("3.7k");
-    await expect(total).toContainText("cache hit 31.4%");
+    await expect(total).toContainText("Cache hit 31.4%");
     expect(
       timeline.map(({ research_id }: { research_id: string }) => research_id),
     ).toEqual([parent.research_id, middle.research_id, fork.research_id]);

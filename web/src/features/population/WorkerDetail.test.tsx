@@ -43,7 +43,7 @@ it.each([
     );
     const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
     const suggestion = buttons.find((button) =>
-      button.includes("Suggest continuing from here"),
+      button.includes("Suggest building on this"),
     );
     expect(suggestion).toBeDefined();
     expect(suggestion!.includes('disabled=""')).toBe(disabled);

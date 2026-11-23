@@ -116,7 +116,7 @@ export function ResearchStats({
     <div className="stats">
       <Stat
         icon={Cpu}
-        label="LLM REQUESTS"
+        label="LLM requests"
         value={
           historical || llm.active === null
             ? "—"
@@ -128,7 +128,7 @@ export function ResearchStats({
             : historical
               ? "Live only"
               : llm.queued === null
-                ? "Queue occupancy unknown"
+                ? "Queue unknown"
                 : llm.queued + " waiting"
         }
         progress={
@@ -139,36 +139,36 @@ export function ResearchStats({
       />
       <Stat
         icon={Users}
-        label="ACTIVE WORKERS"
+        label="Active Workers"
         value={String(active) + (capacity ? " / " + capacity : "")}
-        detail={capacity ? "Concurrent capacity" : "No worker limit"}
+        detail={capacity ? "Running at once" : "No Worker limit"}
         progress={capacity ? (active / capacity) * 100 : undefined}
       />
       <Stat
         icon={FlaskConical}
-        label="EXPERIMENTS"
+        label="Experiments"
         value={String(running)}
-        detail={historical ? "At this event" : "Currently executing"}
+        detail={historical ? "At this event" : "Running now"}
       />
       <Stat
         icon={CheckCircle2}
-        label="COMPLETED WORKERS"
+        label="Completed Workers"
         value={String(finished)}
         detail={failed + " failed"}
       />
       <Stat
         icon={Coins}
-        label="TOTAL TOKENS"
+        label="Total tokens"
         value={usage ? tokenCount(usage.total_tokens) : "—"}
         detail={
           usage
-            ? `(cache hit ${usage.cache_hit_rate === null ? "—" : (usage.cache_hit_rate * 100).toFixed(1) + "%"})${usage.incomplete ? " · partial records" : ""}`
+            ? `Cache hit ${usage.cache_hit_rate === null ? "—" : (usage.cache_hit_rate * 100).toFixed(1) + "%"}${usage.incomplete ? " · incomplete" : ""}`
             : "Usage unavailable"
         }
       />
       <Stat
         icon={Clock}
-        label="RESEARCH TIME"
+        label="Research time"
         value={
           elapsed === null
             ? "—"

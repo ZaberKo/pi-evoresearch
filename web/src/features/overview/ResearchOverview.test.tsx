@@ -23,7 +23,7 @@ function clockText(data: Snapshot, historical = false) {
   const html = renderToStaticMarkup(
     <ResearchStats snapshot={data} historical={historical} />,
   );
-  return html.slice(html.indexOf("RESEARCH TIME"));
+  return html.slice(html.indexOf("Research time"));
 }
 afterEach(() => vi.restoreAllMocks());
 
@@ -33,7 +33,7 @@ it("shows unlimited live LLM concurrency without a capacity meter", () => {
   const html = renderToStaticMarkup(
     <ResearchStats snapshot={data} historical={false} />,
   );
-  const occupancy = html.slice(0, html.indexOf("ACTIVE WORKERS"));
+  const occupancy = html.slice(0, html.indexOf("Active Workers"));
   expect(occupancy).toContain("6 / ∞");
   expect(occupancy).toContain("0 waiting");
   expect(occupancy).not.toContain("stat-meter");
@@ -68,7 +68,7 @@ it("leaves historical and stopped occupancy empty while preserving recorded fact
   const historical = renderToStaticMarkup(
     <ResearchStats snapshot={replay} historical />,
   );
-  expect(historical.slice(0, historical.indexOf("ACTIVE WORKERS"))).toContain(
+  expect(historical.slice(0, historical.indexOf("Active Workers"))).toContain(
     "Live only",
   );
   const stopped = snapshot("stopped", start + 1000);
@@ -76,7 +76,7 @@ it("leaves historical and stopped occupancy empty while preserving recorded fact
   const html = renderToStaticMarkup(
     <ResearchStats snapshot={stopped} historical={false} />,
   );
-  const occupancy = html.slice(0, html.indexOf("ACTIVE WORKERS"));
+  const occupancy = html.slice(0, html.indexOf("Active Workers"));
   expect(occupancy).toContain("—");
   expect(occupancy).toContain("Stopped");
   expect(occupancy).not.toContain("waiting");
@@ -98,11 +98,11 @@ it("renders historical cumulative tokens and cache hit rate without enabling liv
     <ResearchStats snapshot={data} historical />,
   );
   const tokens = html.slice(
-    html.indexOf("TOTAL TOKENS"),
-    html.indexOf("RESEARCH TIME"),
+    html.indexOf("Total tokens"),
+    html.indexOf("Research time"),
   );
   expect(tokens).toContain("5.0k");
-  expect(tokens).toContain("cache hit 75.0%");
+  expect(tokens).toContain("Cache hit 75.0%");
   expect(tokens).not.toContain("Usage unavailable");
-  expect(html.slice(0, html.indexOf("ACTIVE WORKERS"))).toContain("Live only");
+  expect(html.slice(0, html.indexOf("Active Workers"))).toContain("Live only");
 });

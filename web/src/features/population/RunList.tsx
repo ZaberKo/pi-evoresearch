@@ -65,7 +65,7 @@ function RunCard({
       <p className="muted run-directory">{run.output_directory}</p>
       {run.error && <p className="run-error">{run.error}</p>}
       {run.archive_error && (
-        <p className="run-error">Output saving: {run.archive_error}</p>
+        <p className="run-error">Saving output failed: {run.archive_error}</p>
       )}
       <details
         className="run-log disclosure"
@@ -101,8 +101,7 @@ export function RunList({
   logFrame?: RecordedFrame;
   stopped: boolean;
 }) {
-  if (!runs.length)
-    return <EmptyState compact title="No execution at this point." />;
+  if (!runs.length) return <EmptyState compact title="No runs yet" />;
   return (
     <div className="run-list">
       {[...runs]

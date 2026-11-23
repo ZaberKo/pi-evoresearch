@@ -38,8 +38,7 @@ export function RunTimeSummary({
         ))}
       </dl>
       <p className="muted">
-        Cumulative run time, including failed runs. Runs without a recorded end
-        time are excluded.
+        Total time across runs. Unfinished runs aren’t counted.
       </p>
     </section>
   );

@@ -50,20 +50,20 @@ export function ResearcherComposer({
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) submit();
   };
   const hint = stopped
-    ? "This research is stopped."
+    ? "Research stopped."
     : viewerOnly
-      ? "Saved research is open for read-only inspection."
+      ? "Read-only viewer."
       : failed
-        ? "Researcher failed. Fix the reported cause and run /evoresearch resume."
+        ? "Researcher failed. Fix the cause, then Resume."
         : apiError
-          ? "API error. Fix the API issue and run /evoresearch resume."
+          ? "API error. Fix the cause, then Resume."
           : paused
-            ? "Research is paused. Resume to continue the conversation."
+            ? "Research paused. Resume to send messages."
             : research.researcher_status === "starting"
-              ? "Researcher is starting."
+              ? "Researcher starting…"
               : mode === "queue"
-                ? "Delivered after current work."
-                : "Delivered at the next supported tool boundary.";
+                ? "Delivered when the current work finishes."
+                : "Delivered at the next tool boundary.";
   return (
     <form className="composer" onSubmit={submit}>
       <label htmlFor="research-message" className="visually-hidden">
@@ -87,7 +87,7 @@ export function ResearcherComposer({
                     ? "Research paused · message input unavailable"
                     : research.researcher_status === "starting"
                       ? "Researcher starting · message input unavailable"
-                      : "Message Researcher, or /compact [instructions]…"
+                      : "Message the Researcher, or /compact [instructions]"
         }
         disabled={disabled}
         rows={3}

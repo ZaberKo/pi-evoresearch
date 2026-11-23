@@ -496,15 +496,13 @@ for (const objectiveCount of [2, 3]) {
         "16384",
       );
       await expect(compactionSettings).toContainText(
-        "Summaries use the resolved model's output limit.",
+        "Summary length is capped by each model’s output limit.",
       );
       await expect(page.locator(".config-fingerprint")).not.toHaveAttribute(
         "open",
       );
       await expect(
-        page.getByText(
-          "Files and fingerprints captured at research start. Dashboard file changes do not overwrite this snapshot.",
-        ),
+        page.getByText("Config files read when the research started."),
       ).toBeVisible();
       await page.screenshot({
         path: `/tmp/evoresearch-settings-${objectiveCount}.png`,
@@ -547,7 +545,7 @@ for (const objectiveCount of [2, 3]) {
       await expect(page.locator(".stats")).toBeVisible();
       await expect(
         page.locator(".stat").filter({ hasText: "TOTAL TOKENS" }),
-      ).toContainText("cache hit");
+      ).toContainText("Cache hit");
       await page.getByRole("link", { name: /Population/ }).click();
       await expect(page.locator(".research-instructions")).toHaveCount(0);
       await expect(page.locator(".stats")).toHaveCount(0);
@@ -934,9 +932,10 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         incompleteRadar.locator('svg[role="img"] circle'),
       ).toHaveCount(objectiveCount);
-      await expect(
-        incompleteRadar.locator('svg[role="img"] path'),
-      ).toHaveCSS("fill", "none");
+      await expect(incompleteRadar.locator('svg[role="img"] path')).toHaveCSS(
+        "fill",
+        "none",
+      );
       expect(
         await incompleteRadar.locator('svg[role="img"] path').getAttribute("d"),
       ).not.toContain("Z");
@@ -1058,7 +1057,7 @@ for (const objectiveCount of [2, 3]) {
       // Long assignments must scroll inside the body without shrinking the tabs.
       const detail = page.locator(".detail");
       await expect(
-        detail.getByRole("button", { name: "View Reviewer history" }),
+        detail.getByRole("button", { name: "Review history" }),
       ).toHaveCount(0);
       const sections = detail.getByRole("group", {
         name: "Worker sections",
@@ -1199,7 +1198,7 @@ for (const objectiveCount of [2, 3]) {
         sections.getByRole("button", { name: "Metrics", exact: true }),
       ).toHaveAttribute("aria-pressed", "false");
       await expect(
-        detail.getByText("No result at this point.", { exact: true }),
+        detail.getByText("No result yet", { exact: true }),
       ).toBeVisible();
       await expect(detail.locator(".artifact")).toHaveCount(0);
       await expect(times).toHaveCount(0);
@@ -1341,7 +1340,7 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         page.getByText("WORKER EARLIER 0", { exact: true }),
       ).toBeVisible();
-      await page.getByRole("button", { name: "View Reviewer history" }).click();
+      await page.getByRole("button", { name: "Review history" }).click();
       await expect(
         page.getByText("REVIEWER RETAINED MESSAGE", { exact: true }),
       ).toBeVisible();
@@ -1451,7 +1450,7 @@ for (const objectiveCount of [2, 3]) {
         .first()
         .click();
       await expect(
-        page.getByRole("heading", { name: "Implementation reviews" }),
+        page.getByRole("heading", { name: "Reviews", exact: true }),
       ).toBeVisible();
       await page
         .locator("details.review")
@@ -1460,7 +1459,7 @@ for (const objectiveCount of [2, 3]) {
         .click();
       await page
         .getByRole("button", {
-          name: "View Reviewer conversation and feedback",
+          name: "Open review",
         })
         .click();
       await page.locator(".agent-context-drawer .review > summary").click();
@@ -1480,7 +1479,7 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         page
           .locator("details[open]")
-          .getByText("Execution evaluation-1", { exact: true }),
+          .getByText("Run ID evaluation-1", { exact: true }),
       ).toBeVisible();
       await page
         .getByRole("link", { name: /Population/, exact: false })
@@ -1716,7 +1715,9 @@ for (const objectiveCount of [2, 3]) {
       await expect(
         roster.locator(`.react-flow__node[data-id="reviewer:${ids[3]}"]`),
       ).toHaveCount(0);
-      await page.getByRole("checkbox", { name: "Show saved Agents" }).check();
+      await page
+        .getByRole("checkbox", { name: "Show finished Workers" })
+        .check();
       await expect(
         roster.locator(`.react-flow__node[data-id="${ids[0]}"]`),
       ).toHaveCount(1);

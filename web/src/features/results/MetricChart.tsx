@@ -238,7 +238,7 @@ export function MetricSelection({
           title={
             axis.source === "primary"
               ? "Primary objective"
-              : "Numeric auxiliary observable"
+              : "Auxiliary observable"
           }
         >
           <input

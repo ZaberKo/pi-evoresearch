@@ -130,7 +130,7 @@ Population 的第一位 Worker `Reduce attention heads` 有两轮已完成审查
 
 预览直接复用正式 TUI 面板。共享演示场景由 [fixture-data.ts](../../src/dev/fixture-data.ts) 按事件顺序生成，[fixtures.ts](../../src/dev/fixtures.ts) 负责临时目录、API 和清理。
 
-普通 fixture 有 32 个 Worker。每个 Worker 和已创建的 Reviewer 都有自己的 Pi 对话，包含提案、检查过程和对应的工具记录。在 Dashboard 打开 **Show saved Agents** 可以看已结束的会话，TUI 可在 **Population** 中找到这些 Worker。可搜索以下提案检查对应的交互。
+普通 fixture 有 32 个 Worker。每个 Worker 和已创建的 Reviewer 都有自己的 Pi 对话，包含提案、检查过程和对应的工具记录。在 Dashboard 打开 **Show finished Workers** 可以看已结束的会话，TUI 可在 **Population** 中找到这些 Worker。可搜索以下提案检查对应的交互。
 
 - **Reduce attention heads** 有一次失败、两次成功的评测，可拖回放核对每次工具调用和返回出现的时点。
 - **Pack projection weights into contiguous tiles** 有三轮审查。切换 **Context** 和 **Full History** 可查看压缩前后的对话。
@@ -155,7 +155,7 @@ pnpm dev:fixtures-10k dashboard stopped
 
 10k 历史开始时批量占满空位。有 Worker 结束后，Researcher 下一轮决策会补上已经释放的空位，其他 Worker 继续运行。负载样本每次提案按当时已提交的结果选父节点，约八成沿用 Pareto 前沿、偏向较新结果，余下会回访整个历史中的非前沿分支，偶尔从 Baseline 重开。测量继承父方案的特征。缩减通道、蒸馏、量化类校准和推理优化带来不同的精度、时延和内存变化，还会出现回退、收益递减及测量波动。
 
-用 Dashboard 的 **Show saved Agents** 查看截断，在 **Activity** 翻实验和审查列表，在 **Population** 用适配全部查看整棵树，或搜 `Stress proposal 05000`。**Results** 可测试缩放、框选和拖回放条。TUI 的 **Population** 可以测试长列表翻页、首尾跳转和搜索。生成的历史包含 SQLite 中的结果与审查反馈。要查看可读的 Git 产物、日志和 Pi 对话，可以搜索普通 fixture 的命名示例，如 `Reduce attention heads`。预览使用隔离的数据和 Pi 配置，退出时清理本次目录。
+用 Dashboard 的 **Show finished Workers** 查看截断，在 **Activity** 翻实验和审查列表，在 **Population** 用适配全部查看整棵树，或搜 `Stress proposal 05000`。**Results** 可测试缩放、框选和拖回放条。TUI 的 **Population** 可以测试长列表翻页、首尾跳转和搜索。生成的历史包含 SQLite 中的结果与审查反馈。要查看可读的 Git 产物、日志和 Pi 对话，可以搜索普通 fixture 的命名示例，如 `Reduce attention heads`。预览使用隔离的数据和 Pi 配置，退出时清理本次目录。
 
 ## 断点与依赖
 

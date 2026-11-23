@@ -36,7 +36,7 @@ Dashboard 的 Baseline 与 Worker 详情共用指标列表：每行一个指标�
 
 Dashboard 侧栏依次为 **Agents → Population → Results → Activity → Settings**，默认进入 Agents。完整研究 Markdown 和运行统计只放在 Agents，其他页直接显示各自内容。已送达的通知直接显示在 Researcher 原生会话中，不再另列 Notification history。尚未送达的消息显示在对话末尾，以 Pending delivery 标明它们尚未进入上下文；查看网页不会确认或消费通知。压缩掉的原文可切换 Full History 查看。
 
-Agents 使用与 Population 相同的 React Flow 画板，支持缩放、平移和缩略图。默认显示当前委派：Researcher → 未结束的 Worker → 正在审查的 Reviewer；Worker 同层排列，不按代码继承关系嵌套。勾选 **Show saved Agents** 可加入最近保存的 100 个已结束 Worker 及其审查节点。画板右上角显示省略的 Worker 数，窄屏在列表上方显示同一数字；从其他页面打开更早的会话时，临时加入对应分支。两种画板都支持聚焦节点后按 Enter／Space 打开会话或详情，节点内的后代折叠按钮保持独立键盘操作。节点结构变化时重新适配画板视野，普通状态或消息更新不重置视野。
+Agents 使用与 Population 相同的 React Flow 画板，支持缩放、平移和缩略图。默认显示当前委派：Researcher → 未结束的 Worker → 正在审查的 Reviewer；Worker 同层排列，不按代码继承关系嵌套。勾选 **Show finished Workers** 可加入最近保存的 100 个已结束 Worker 及其审查节点。画板右上角显示省略的 Worker 数，窄屏在列表上方显示同一数字；从其他页面打开更早的会话时，临时加入对应分支。两种画板都支持聚焦节点后按 Enter／Space 打开会话或详情，节点内的后代折叠按钮保持独立键盘操作。节点结构变化时重新适配画板视野，普通状态或消息更新不重置视野。
 
 Researcher 节点直接显示其状态：`starting` 初始化，`running` 处理输入（包括输入准备、模型推理、工具执行和压缩），`idle` 等待输入或通知，`api_error` 因模型请求错误等待恢复，`failed` 内部故障，`stopped` 已停止。主动 refresh 在原实例中执行。全局 pause 不覆盖角色原阶段，只阻止新模型请求；通知进入 inbox 也不会唤醒暂停或 API 等待的角色。Worker 的 API 错误优先于实验排队标签，实验当前状态由 Evaluation 单独显示。Reviewer 的 `api_error` 仍是未结束审查，`completed` 才表示审查结束，通过与否由独立结论表示。
 
@@ -50,7 +50,7 @@ Population 的 Baseline 与 Worker 详情和 Agents 会话使用相同的窗口�
 
 Runs 按 run 编号依次显示独立卡片，包含状态、耗时、代码提交、输出提交、命令和输出目录；结果采用的 run 标记为 Selected。每张卡片自带默认折叠的 Execution log，展开时才加载对应 evaluation 的日志，多个日志可以同时展开。Result 页签顶部显示该 Worker 的 selected_runs 累计耗时及全部 runs 累计耗时（包括失败 run）。耗时按 finished_at − created_at 计算，包含启动，不含排队等待和输出归档；未结束或缺失记录的耗时明确标注且不计入合计。合计是各 run 时长之和，不是研究经过的墙钟时间。
 
-Activity 展示当前选中事件已有的 Worker、实验和审查记录。**Experiment executions** 和 **Implementation reviews** 各自从最新记录开始，每页 15 条。审查条目链接到 Agents 的对应 Reviewer。
+Activity 展示当前选中事件已有的 Worker、实验和审查记录。**Experiment runs** 和 **Reviews** 各自从最新记录开始，每页 15 条。审查条目链接到 Agents 的对应 Reviewer。
 
 ### 页面地址
 

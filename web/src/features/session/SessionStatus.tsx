@@ -58,7 +58,7 @@ export function SessionStatus({
       </span>
       <span
         className="session-status-speed"
-        title="Output tokens per second for this response, including request wait time. Live values are estimated. When idle, shows the latest completed response."
+        title="Output tokens per second for the current or last response, including wait time. Live values are estimates."
       >
         <Gauge aria-hidden />
         {speed ? `TPS: ${speed.tokens_per_second.toFixed(1)} tok/s` : "TPS: —"}

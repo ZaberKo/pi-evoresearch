@@ -59,7 +59,7 @@ export const Results = memo(function Results({
     [snapshot.workers],
   );
   const frontierEmpty = rankingAxes.length
-    ? "No result has measurements for every selected ranking metric."
+    ? "No result has values for every ranked metric."
     : "Select a metric with a min/max direction to rank results.";
   const [axis, setAxis] = useState<ProgressAxis>("elapsed");
   const exportSelected = useCallback(
@@ -132,7 +132,7 @@ export const Results = memo(function Results({
         </div>
         <div className="results-metrics-info">
           <p className="muted">
-            The Research Frontier compares all selected metrics with a min/max
+            The Research Frontier uses every selected metric that has a min/max
             direction.
           </p>
           <div className="metric-legend">
@@ -140,7 +140,7 @@ export const Results = memo(function Results({
               <i aria-hidden /> Primary objective
             </span>
             <span className="metric-label metric-auxiliary">
-              <i aria-hidden /> Auxiliary observation
+              <i aria-hidden /> Auxiliary observable
             </span>
           </div>
         </div>
@@ -244,10 +244,10 @@ export const Results = memo(function Results({
         description={
           visible.length ? (
             <>
-              Points show measured results. Step lines track the best value so
-              far.
+              Each point is a measured result; the step line traces the best
+              value so far.
               {visible.some((metric) => !metric.direction) &&
-                " Metrics without an optimization direction use lines connecting measurements."}
+                " Metrics without a direction connect measurements in order."}
             </>
           ) : undefined
         }

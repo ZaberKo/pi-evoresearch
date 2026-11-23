@@ -69,7 +69,7 @@ test("fits the Agents canvas on wide desktops and uses consistent node scale and
     }
     await page.getByRole("link", { name: "Results", exact: false }).click();
     const explanation = page.getByText(
-      "Points show measured results. Step lines track the best value so far.",
+      "Each point is a measured result; the step line traces the best value so far.",
       { exact: true },
     );
     await expect(explanation).toHaveCount(1);
@@ -266,7 +266,7 @@ test("Researcher failure clears and disables message input until recovery", asyn
       "Researcher failed · message input unavailable",
     );
     await expect(page.locator(".composer-hint")).toContainText(
-      "/evoresearch resume",
+      "Fix the cause, then Resume.",
     );
     await expect(page.locator(".agent-context-drawer")).toContainText(
       "HTTP 429: quota exhausted",

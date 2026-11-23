@@ -13,7 +13,7 @@ import "./history-bar.css";
 import { useHistoryPlayback } from "./useHistoryPlayback";
 
 const replayNote =
-  "Recorded history: saved database states and recorded evidence. Live request occupancy, evaluation queues and in-flight output are not replayed.";
+  "Replays saved research state. Live request counts, experiment queues and unsaved output aren’t recorded.";
 
 /** Global scrubber over saved database states; it drives every page. */
 export function HistoryBar({

@@ -168,12 +168,12 @@ export function Topbar({
           icon={running ? Pause : failed ? RotateCcw : Play}
           title={
             readonly
-              ? "Controls are unavailable in this view"
+              ? "Unavailable in this view"
               : failed
-                ? "Restart the Researcher from its saved conversation and resume current Agents"
+                ? "Restart the Researcher from its saved conversation and resume all Agents"
                 : running
-                  ? "Pause new model requests for all Agents. Current requests, tools and experiments can finish."
-                  : "Resume paused Agents and retry current API errors in their original conversations."
+                  ? "Stop new model requests. Running requests, tools and experiments still finish."
+                  : "Resume all Agents and retry failed API requests."
           }
           onClick={() => onCommand(running ? "pause" : "resume")}
         >
@@ -190,11 +190,9 @@ export function BootScreen({ error }: { error: string }) {
       <BrandMark />
       <p className="eyebrow">EvoResearch</p>
       <h1>
-        {error
-          ? "Connection needs attention"
-          : "Opening your research workspace"}
+        {error ? "Can’t reach the research" : "Opening your research workspace"}
       </h1>
-      <p>{error || "Reading the persisted research state…"}</p>
+      <p>{error || "Loading research state…"}</p>
       {error ? (
         <Button
           variant="primary"
