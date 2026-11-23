@@ -1,3 +1,5 @@
+![evoresearch — Population research inside Pi](docs/assets/evoresearch-banner.svg)
+
 # pi-evoresearch
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)

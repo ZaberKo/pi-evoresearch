@@ -32,23 +32,22 @@ export const pages: readonly {
   { id: "settings", title: "Settings", icon: Settings2 },
 ];
 
+/**
+ * Pythagoras tree on the Kepler triangle: the green lineage and the grey
+ * branches grown from it. Construction and usage: docs/cn/BRAND.md.
+ */
 export function BrandMark() {
   return (
-    <span className="brand-mark" aria-hidden>
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-      >
-        <path d="M6 18 12 12l6-6M12 12l6 5" />
-        <circle cx="6" cy="18" r="2.2" fill="currentColor" stroke="none" />
-        <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
-        <circle cx="18" cy="6" r="2.2" fill="currentColor" stroke="none" />
-        <circle cx="18" cy="17" r="2.2" fill="currentColor" stroke="none" />
-      </svg>
-    </span>
+    <svg className="brand-mark" viewBox="0 0 48 48" aria-hidden>
+      <path
+        className="brand-mark-branches"
+        d="M15.8 32.61L21.3 25.62L14.31 20.12L8.81 27.11ZM8.81 27.11L7.51 21.77L2.17 23.07L3.47 28.41ZM7.51 21.77L14.31 20.12L12.66 13.33L5.86 14.98ZM28.29 16.73L35.09 15.08L33.43 8.28L26.64 9.93ZM26.64 9.93L28.43 6L24.5 4.21L22.71 8.14ZM28.43 6L33.43 8.28L35.72 3.28L30.71 1Z"
+      />
+      <path
+        className="brand-mark-lineage"
+        d="M15.8 47L30.19 47L30.19 32.61L15.8 32.61ZM21.3 25.62L30.19 32.61L37.18 23.72L28.29 16.73ZM35.09 15.08L37.18 23.72L45.83 21.62L43.73 12.98Z"
+      />
+    </svg>
   );
 }
 

@@ -124,6 +124,7 @@
   --color-accent-contrast: var(--palette-mint-950);
   --color-accent-soft: rgb(112 229 187 / 0.1);
   --color-accent-border: rgb(112 229 187 / 0.32);
+  --color-brand-branch: #465456;
 
   --color-control: var(--palette-ink-850);
   --color-control-hover: var(--palette-ink-800);
@@ -209,6 +210,7 @@
   --color-accent-contrast: var(--palette-white);
   --color-accent-soft: rgb(22 168 120 / 0.09);
   --color-accent-border: rgb(22 168 120 / 0.34);
+  --color-brand-branch: #c3cdcd;
 
   --color-control: var(--palette-white);
   --color-control-hover: #f2f5f5;
