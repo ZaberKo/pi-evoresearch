@@ -42,6 +42,9 @@
   --palette-amber-400: #f5c876;
   --palette-amber-600: #a86d00;
 
+  --palette-rose-400: #ff6f91;
+  --palette-rose-600: #be2a6e;
+
   --palette-red-400: #f29389;
   --palette-red-600: #c8382e;
 
@@ -156,7 +159,8 @@
   --chart-primary: var(--palette-mint-400);
   --chart-auxiliary: var(--palette-violet-400);
   --chart-neutral: #8a9caa;
-  --chart-selection: var(--palette-blue-400);
+  --chart-selection: var(--color-text-strong);
+  --chart-baseline: var(--palette-rose-400);
   --chart-out-of-range: var(--palette-amber-400);
   --chart-grid: rgb(210 235 235 / 0.1);
   --chart-axis: var(--palette-ink-400);
@@ -240,7 +244,7 @@
   --chart-primary: var(--palette-mint-600);
   --chart-auxiliary: var(--palette-violet-600);
   --chart-neutral: #8796a2;
-  --chart-selection: var(--palette-blue-600);
+  --chart-baseline: var(--palette-rose-600);
   --chart-out-of-range: var(--palette-amber-600);
   --chart-grid: rgb(16 40 42 / 0.1);
   --chart-axis: #5a696b;

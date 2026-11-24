@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { Snapshot } from "@evo/protocol";
 import { normalize, type ResultPoint } from "@/lib/model";
+import { Switch } from "@/components/ui";
 import { useTheme } from "@/theme/theme";
 import {
   axisLabelBudget,
@@ -35,7 +36,8 @@ type Coordinate = { x: number; y: number; outside: boolean };
 type Series = {
   id: string;
   coordinates: (Coordinate | undefined)[];
-  color: number;
+  /** Palette index; the baseline uses its reserved color instead. */
+  color: number | "baseline";
 };
 
 function intersectsBox(
@@ -64,6 +66,8 @@ export const ParallelCoordinates = memo(function ParallelCoordinates({
   points,
   measured,
   empty,
+  showBaseline,
+  onShowBaseline,
   onInteract,
   onExport,
 }: {
@@ -72,6 +76,8 @@ export const ParallelCoordinates = memo(function ParallelCoordinates({
   points: ResultPoint[];
   measured: ResultPoint[];
   empty: string;
+  showBaseline: boolean;
+  onShowBaseline: (show: boolean) => void;
   onInteract: () => void;
   onExport: (ids: ReadonlySet<string>) => void;
 }) {
@@ -92,11 +98,23 @@ export const ParallelCoordinates = memo(function ParallelCoordinates({
     [snapshot, axes, frozen, measured],
   );
   const ranges = zoomRanges ?? frame.ranges;
+  const baseline = measured.find((point) => point.source === "baseline");
   const series = useMemo<Series[]>(() => {
-    const indices = parallelColorIndices(points.length);
-    return points.map((point, index) => ({
+    const candidates = points.filter((point) => point.source !== "baseline");
+    const indices = parallelColorIndices(candidates.length);
+    const drawn: (ResultPoint & { color: Series["color"] })[] = candidates.map(
+      (point, index) => ({ ...point, color: indices[index]! }),
+    );
+    // Draw the baseline last so it stays on top of the frontier lines.
+    if (
+      showBaseline &&
+      baseline &&
+      axes.some((axis) => metricValue(baseline, axis) !== undefined)
+    )
+      drawn.push({ ...baseline, color: "baseline" });
+    return drawn.map((point) => ({
       id: point.id,
-      color: indices[index]!,
+      color: point.color,
       coordinates: axes.map((axis, x) => {
         const value = metricValue(point, axis);
         const range = ranges[axis.id];
@@ -109,7 +127,7 @@ export const ParallelCoordinates = memo(function ParallelCoordinates({
         };
       }),
     }));
-  }, [axes, points, ranges]);
+  }, [axes, points, ranges, baseline, showBaseline]);
   const plot = usePlotInteraction(
     element,
     bounds,
@@ -155,7 +173,7 @@ export const ParallelCoordinates = memo(function ParallelCoordinates({
     >
       <PlotToolbar
         label={label}
-        hasControls={points.length > 0 || zoomed}
+        hasControls={series.length > 0 || zoomed}
         mode={mode}
         setMode={plot.setMode}
         canReset={zoomed || outside}
@@ -168,8 +186,15 @@ export const ParallelCoordinates = memo(function ParallelCoordinates({
         selected={selected}
         onExport={onExport}
         clear={plot.clear}
-      />
-      {points.length || zoomed ? (
+      >
+        {baseline && (
+          <Switch checked={showBaseline} onChange={onShowBaseline}>
+            <i className="parallel-baseline-key" aria-hidden />
+            Baseline
+          </Switch>
+        )}
+      </PlotToolbar>
+      {series.length || zoomed ? (
         <div className="wide-chart">
           <svg
             className="parallel-plot"
@@ -254,14 +279,19 @@ export const ParallelCoordinates = memo(function ParallelCoordinates({
                       key={id}
                       className={clsx(
                         "parallel-candidate",
+                        color === "baseline" && "parallel-baseline",
                         selected.has(id) && "parallel-selected",
                       )}
-                      style={{ "--series": colors[color] } as CSSProperties}
+                      style={
+                        color === "baseline"
+                          ? undefined
+                          : ({ "--series": colors[color] } as CSSProperties)
+                      }
                       data-candidate-id={id}
                       data-preview-at-pointer
                       tabIndex={0}
                       role="button"
-                      aria-label={id}
+                      aria-label={color === "baseline" ? "Baseline" : id}
                       aria-pressed={
                         mode === "select" ? selected.has(id) : undefined
                       }
@@ -309,9 +339,11 @@ export const ParallelCoordinates = memo(function ParallelCoordinates({
       ) : (
         <p className="muted">{empty}</p>
       )}
-      {points.length > 0 && (
+      {series.length > 0 && (
         <p className="muted chart-note">
           Higher is better on ranked axes. Amber dots are off the current scale.
+          {series.at(-1)?.color === "baseline" &&
+            " The dashed rose line is the baseline."}
           {axes.some((axis) => !axis.direction) &&
             " Axes without a direction put larger values on top."}
           {missing && " Gaps mark missing values."}

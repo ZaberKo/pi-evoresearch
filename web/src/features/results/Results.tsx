@@ -62,6 +62,7 @@ export const Results = memo(function Results({
     ? "No result has values for every ranked metric."
     : "Select a metric with a min/max direction to rank results.";
   const [axis, setAxis] = useState<ProgressAxis>("elapsed");
+  const [showBaseline, setShowBaseline] = useState(true);
   const exportSelected = useCallback(
     (ids: ReadonlySet<string>) =>
       downloadResultsCsv(
@@ -159,6 +160,8 @@ export const Results = memo(function Results({
               points={pf}
               measured={measured}
               empty={frontierEmpty}
+              showBaseline={showBaseline}
+              onShowBaseline={setShowBaseline}
               onInteract={close}
               onExport={exportSelected}
             />
@@ -246,6 +249,8 @@ export const Results = memo(function Results({
             <>
               Each point is a measured result; the step line traces the best
               value so far.
+              {measured.some((point) => point.source === "baseline") &&
+                " The rose point at the start is the baseline."}
               {visible.some((metric) => !metric.direction) &&
                 " Metrics without a direction connect measurements in order."}
             </>

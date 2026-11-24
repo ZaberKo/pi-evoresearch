@@ -69,7 +69,7 @@ test("fits the Agents canvas on wide desktops and uses consistent node scale and
     }
     await page.getByRole("link", { name: "Results", exact: false }).click();
     const explanation = page.getByText(
-      "Each point is a measured result; the step line traces the best value so far.",
+      "Each point is a measured result; the step line traces the best value so far. The rose point at the start is the baseline.",
       { exact: true },
     );
     await expect(explanation).toHaveCount(1);

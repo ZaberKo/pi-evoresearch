@@ -242,16 +242,23 @@
 .results .result-plot-dense .frontier-point {
   fill-opacity: 0.85;
 }
+.results .plot .baseline-point {
+  opacity: 1;
+  fill: var(--chart-baseline);
+  fill-opacity: 1;
+}
 .results .plot .result-point-selected {
   opacity: 1;
   fill: var(--chart-selection);
   fill-opacity: 1;
-  stroke: none;
-}
-.results .plot .result-point-selected:focus-visible {
+  stroke: var(--chart-point-stroke);
+  stroke-width: 1.5;
   transform-box: fill-box;
   transform-origin: center;
-  transform: scale(1.35);
+  transform: scale(1.3);
+}
+.results .plot .result-point-selected:focus-visible {
+  transform: scale(1.6);
 }
 .result-plot-surface ~ .data-point {
   transition: none;

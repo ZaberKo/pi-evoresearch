@@ -14,6 +14,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
+  type ReactNode,
 } from "react";
 import { Button, IconButton, SegmentedControl } from "@/components/ui";
 import {
@@ -223,7 +224,9 @@ export function PlotToolbar({
   selected,
   onExport,
   clear,
+  children,
 }: {
+  children?: ReactNode;
   label: string;
   hasControls: boolean;
   mode: PlotMode;
@@ -268,6 +271,7 @@ export function PlotToolbar({
           </div>
         </div>
       )}
+      {children}
       <div
         className="result-plot-selection-actions"
         role="group"

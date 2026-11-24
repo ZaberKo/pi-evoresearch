@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
+import { parallelPalette } from "../../web/src/features/results/parallel-colors.js";
 import { workerFixture } from "../support/research.js";
 import { connectionFixture } from "./connection-fixture.js";
 
@@ -357,18 +358,20 @@ test("parallel coordinates share zoom, line selection and replay behavior", asyn
 test("parallel coordinates reuse a shuffled palette consistently during replay", async ({
   page,
 }) => {
-  const count = 96;
+  const count = parallelPalette.light.length;
   const fixture = await measuredResearch(count * 2, { parallel: true });
   try {
     await page.emulateMedia({ colorScheme: "light" });
     const { slider } = await openResults(page, fixture.url);
-    const lines = page
-      .getByRole("img", { name: "Pareto frontier parallel coordinates" })
-      .locator(".series-line");
+    const chart = page.getByRole("img", {
+      name: "Pareto frontier parallel coordinates",
+    });
+    const lines = chart.locator(".series-line");
     const strokes = () =>
       lines.evaluateAll((elements) =>
         elements.map((element) => getComputedStyle(element).stroke),
       );
+    // The baseline is drawn last in a color the cycle never uses.
     const cycles = (colors: string[]) => {
       const first = colors.slice(0, count);
       const second = colors.slice(count, count * 2);
@@ -376,17 +379,27 @@ test("parallel coordinates reuse a shuffled palette consistently during replay",
       expect([...second].sort()).toEqual([...first].sort());
       expect(second).not.toEqual(first);
       expect(second[0]).not.toBe(first.at(-1));
+      expect(first).not.toContain(colors.at(-1));
     };
     await expect(lines).toHaveCount(count * 2 + 1);
+    await expect(chart.locator(".parallel-baseline")).toHaveCount(1);
     const light = await strokes();
     cycles(light);
 
     await slider.fill(String(fixture.first + count));
     await expect(lines).toHaveCount(count + 1);
-    expect(await strokes()).toEqual(light.slice(0, count + 1));
+    expect(await strokes()).toEqual([...light.slice(0, count), light.at(-1)]);
     await page.getByRole("button", { name: "Return to current state" }).click();
     await expect(lines).toHaveCount(count * 2 + 1);
     expect(await strokes()).toEqual(light);
+
+    const toggle = page.getByRole("checkbox", { name: "Baseline" });
+    await toggle.uncheck();
+    await expect(lines).toHaveCount(count * 2);
+    await expect(chart.locator(".parallel-baseline")).toHaveCount(0);
+    expect(await strokes()).toEqual(light.slice(0, count * 2));
+    await toggle.check();
+    await expect(lines).toHaveCount(count * 2 + 1);
 
     await page.emulateMedia({ colorScheme: "dark" });
     await expect.poll(strokes).not.toEqual(light);
@@ -397,7 +410,7 @@ test("parallel coordinates reuse a shuffled palette consistently during replay",
   }
 });
 
-test("selected scatter and progress marks use a distinct fill in both themes", async ({
+test("selected and baseline scatter and progress marks use distinct fills in both themes", async ({
   page,
 }) => {
   const fixture = await measuredResearch(8);
@@ -420,11 +433,16 @@ test("selected scatter and progress marks use a distinct fill in both themes", a
         "aria-pressed",
         "true",
       );
-      await expect(plot.locator(chosen)).toHaveCSS("stroke", "none");
+      await expect(plot.locator(chosen)).not.toHaveCSS("stroke", "none");
       await expect(plot.locator(chosen)).not.toHaveCSS(
         "fill",
         await fill(plot.locator(other)),
       );
+      const baseline = await fill(
+        plot.locator('[data-candidate-id="baseline"]'),
+      );
+      expect(baseline).not.toBe(await fill(plot.locator(other)));
+      expect(baseline).not.toBe(await fill(plot.locator(chosen)));
     }
     const lightFill = await fill(plot.locator(chosen));
 
@@ -436,7 +454,7 @@ test("selected scatter and progress marks use a distinct fill in both themes", a
         "fill",
         await fill(plot.locator(other)),
       );
-      await expect(plot.locator(chosen)).toHaveCSS("stroke", "none");
+      await expect(plot.locator(chosen)).not.toHaveCSS("stroke", "none");
     }
   } finally {
     await page.close();

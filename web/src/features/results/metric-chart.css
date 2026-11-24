@@ -143,6 +143,17 @@
   .series-line {
   stroke-width: 4.5;
 }
+.parallel-plot .parallel-candidate.parallel-baseline {
+  --series: var(--chart-baseline);
+  opacity: 1;
+}
+.parallel-baseline .series-line {
+  stroke-dasharray: 8 5;
+}
+.parallel-baseline-key {
+  width: 16px;
+  border-top: 2.5px dashed var(--chart-baseline);
+}
 
 .chart-toolbar {
   display: flex;

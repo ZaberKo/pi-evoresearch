@@ -36,6 +36,7 @@ export const ProgressChart = memo(function ProgressChart({
         label: point.id + " " + o.key + " " + y,
         x: axis === "count" ? index : point.elapsed,
         y,
+        className: point.source === "baseline" ? "baseline-point" : undefined,
       };
       samples.push(sample);
       const previous = best.at(-1);
