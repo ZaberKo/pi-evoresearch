@@ -125,7 +125,7 @@ export class ResearchPanel implements Component, Focusable {
       open,
       repaint,
     });
-    this.population = new PopulationPage({ theme, data, open, repaint });
+    this.population = new PopulationPage({ tui, theme, data, open, repaint });
     this.settings = new SettingsPage({
       theme,
       data,
@@ -189,10 +189,9 @@ export class ResearchPanel implements Component, Focusable {
     this.pane.close();
   }
 
-  /** Escape unwinds one level: filter, input, conversation, details, then the panel. */
+  /** Escape unwinds one level: input, conversation, details, then the panel. */
   private back() {
-    if (this.population.filtering) this.population.cancelFilter();
-    else if (this.pane.role === "researcher" && !this.input.browsing)
+    if (this.pane.role === "researcher" && !this.input.browsing)
       this.input.browse();
     else if (this.reviewFromWorker)
       this.openConversation("worker", this.reviewFromWorker);
@@ -255,15 +254,15 @@ export class ResearchPanel implements Component, Focusable {
   }
 
   handleInput(input: string) {
+    if (this.population.filtering) {
+      this.population.handleFilterInput(input);
+      return;
+    }
     if (matchesKey(input, "escape")) {
       if (this.input.editing && this.editor.isShowingAutocomplete())
         this.editor.handleInput(input);
       else this.back();
       this.repaint();
-      return;
-    }
-    if (this.population.filtering) {
-      this.population.handleFilterInput(input);
       return;
     }
     if (this.input.handleKey(input)) return;

@@ -17,20 +17,28 @@ import {
 } from "@xyflow/react";
 import { ChevronRight, Search } from "lucide-react";
 import type { Snapshot } from "@evo/protocol";
+import {
+  matchesWorkerText,
+  metricFilterExample,
+  populationFilterMetrics,
+  type MetricFilter,
+} from "@evo/domain/population-filter";
 import { workerDescription } from "@evo/domain/worker";
 import {
   FlowCanvas,
   activateFocusedNode,
   useNodeMeasurements,
 } from "@/components/FlowCanvas";
-import { Badge, Select, StatusBadge } from "@/components/ui";
+import { Badge, SegmentedControl, Select, StatusBadge } from "@/components/ui";
 import { frontier, resultPoints, terminal } from "@/lib/model";
 import { workerState } from "@/lib/status";
 import { candidateNodeTypes, type CandidateGraphNode } from "./CandidateNode";
+import { MetricFilterField } from "./MetricFilterField";
 import { PopulationGraph } from "./population-graph";
 import { PopulationOverview, type OverviewCard } from "./PopulationOverview";
 
 type Filter = "all" | "active" | "frontier";
+type FilterMode = "text" | "metrics";
 type PopulationNode = CandidateGraphNode | Node<Record<string, never>, "group">;
 const mobileCanvasQuery = "(max-width: 650px)";
 const compactZoom = 0.12;
@@ -55,7 +63,12 @@ export const Population = memo(function Population({
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState<Filter>("all"),
     [collapsed, setCollapsed] = useState(new Set<string>());
-  const query = useDeferredValue(search.toLowerCase());
+  const [filterMode, setFilterMode] = useState<FilterMode>("text");
+  const [metricFilter, setMetricFilter] = useState<MetricFilter | null>(null);
+  const deferredSearch = useDeferredValue(search.toLowerCase());
+  const query = filterMode === "text" ? deferredSearch : "";
+  const branchFilter = filterMode === "text" ? filter : "all";
+  const appliedMetrics = filterMode === "metrics" ? metricFilter : null;
   const [mobile, setMobile] = useState(
     () => window.matchMedia(mobileCanvasQuery).matches,
   );
@@ -72,6 +85,10 @@ export const Population = memo(function Population({
     return () => media.removeEventListener("change", update);
   }, []);
   const { workers, research, task } = snapshot;
+  const metrics = useMemo(
+    () => populationFilterMetrics(task),
+    [task.primary, task.auxiliary],
+  );
   const graph = useMemo(() => new PopulationGraph(workers), [workers]);
   const pf = useMemo(
     () =>
@@ -86,8 +103,9 @@ export const Population = memo(function Population({
     () => (selected ? graph.ancestors(selected) : new Set<string>()),
     [graph, selected],
   );
-  const collapseEnabled = !query && filter === "all";
+  const collapseEnabled = !appliedMetrics && !query && branchFilter === "all";
   const shown = useMemo(() => {
+    if (appliedMetrics) return workers.filter(appliedMetrics.matches);
     if (collapseEnabled) {
       if (!collapsed.size) return workers;
       return workers.filter(
@@ -100,19 +118,25 @@ export const Population = memo(function Population({
     }
     const matched = workers.filter(
       (w) =>
-        (!query ||
-          [w.worker_id, workerDescription(w), w.assignment.content].some((v) =>
-            v.toLowerCase().includes(query),
-          )) &&
-        (filter === "all" ||
-          (filter === "active" && !terminal.has(w.status)) ||
-          (filter === "frontier" && pf.has(w.worker_id))),
+        (!query || matchesWorkerText(w, query)) &&
+        (branchFilter === "all" ||
+          (branchFilter === "active" && !terminal.has(w.status)) ||
+          (branchFilter === "frontier" && pf.has(w.worker_id))),
     );
     const ids = new Set<string>(["baseline"]);
     for (const w of matched)
       for (const id of graph.ancestors(w.worker_id)) ids.add(id);
     return workers.filter((worker) => ids.has(worker.worker_id));
-  }, [workers, graph, query, filter, collapseEnabled, collapsed, pf]);
+  }, [
+    workers,
+    appliedMetrics,
+    graph,
+    query,
+    branchFilter,
+    collapseEnabled,
+    collapsed,
+    pf,
+  ]);
   const toggle = useCallback(
     (id: string) =>
       setCollapsed((current) => {
@@ -138,6 +162,13 @@ export const Population = memo(function Population({
     return () => observer.disconnect();
   }, [large, mobile]);
   const candidates = useMemo(() => [undefined, ...shown], [shown]);
+  const visibleIds = useMemo(
+    () =>
+      collapseEnabled
+        ? undefined
+        : new Set(candidates.map((worker) => worker?.worker_id ?? "baseline")),
+    [candidates, collapseEnabled],
+  );
   const { measurements, onNodesChange } = useNodeMeasurements<PopulationNode>();
   const sizes = useMemo(() => {
     if (!large) return measurements;
@@ -158,16 +189,8 @@ export const Population = memo(function Population({
     );
   }, [large, measurements, research.baseline, candidates]);
   const positions = useMemo(
-    () =>
-      graph.positions(
-        sizes,
-        collapseEnabled
-          ? undefined
-          : new Set(
-              candidates.map((worker) => worker?.worker_id ?? "baseline"),
-            ),
-      ),
-    [graph, sizes, collapseEnabled, candidates],
+    () => graph.positions(sizes, visibleIds),
+    [graph, sizes, visibleIds],
   );
   const layoutKey = useMemo(() => {
     if (!large || mobile) return undefined;
@@ -305,15 +328,21 @@ export const Population = memo(function Population({
     () =>
       large || mobile
         ? noEdges
-        : shown.map((worker) => ({
-            id: "edge-" + worker.worker_id,
-            source: worker.parent_worker_id ?? "baseline",
-            target: worker.worker_id,
-            className: highlighted.has(worker.worker_id)
-              ? "edge-highlighted"
-              : undefined,
-          })),
-    [large, mobile, shown, highlighted],
+        : shown.flatMap((worker) => {
+            const parent = worker.parent_worker_id ?? "baseline";
+            if (visibleIds && !visibleIds.has(parent)) return [];
+            return [
+              {
+                id: "edge-" + worker.worker_id,
+                source: parent,
+                target: worker.worker_id,
+                className: highlighted.has(worker.worker_id)
+                  ? "edge-highlighted"
+                  : undefined,
+              },
+            ];
+          }),
+    [large, mobile, shown, visibleIds, highlighted],
   );
   // These links have no hit targets. Draw the large forest in one SVG path
   // inside React Flow's viewport rather than mounting a component per edge.
@@ -350,33 +379,66 @@ export const Population = memo(function Population({
   return (
     <section className="population-panel card">
       <div className="population-toolbar">
-        <label className="search">
-          <Search aria-hidden />
-          <input
-            type="search"
-            aria-label="Search workers"
-            placeholder="Search proposals or worker IDs…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+        <div className="population-query">
+          <SegmentedControl
+            value={filterMode}
+            label="Worker search mode"
+            options={[
+              { value: "text", label: "Text" },
+              { value: "metrics", label: "Metrics" },
+            ]}
+            onChange={setFilterMode}
           />
-        </label>
-        <Select
-          aria-label="Filter population"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value as Filter)}
-        >
-          <option value="all">All workers</option>
-          <option value="active">Active branches</option>
-          <option value="frontier">Frontier branches</option>
-        </Select>
-        <div className="population-count" aria-label="Population summary">
-          <Badge tone="neutral">
-            <b>{workers.length}</b> workers
-          </Badge>
-          <Badge tone="accent">
-            <b>{pf.size}</b> on frontier
-          </Badge>
+          {filterMode === "text" ? (
+            <label className="search">
+              <Search aria-hidden />
+              <input
+                type="search"
+                aria-label="Search workers"
+                placeholder="Search proposals or worker IDs…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+          ) : (
+            <MetricFilterField
+              metrics={metrics}
+              example={metricFilterExample(
+                metrics[0],
+                research.baseline.result,
+              )}
+              applied={metricFilter}
+              onApply={setMetricFilter}
+            />
+          )}
         </div>
+        {filterMode === "text" && (
+          <Select
+            aria-label="Filter population"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value as Filter)}
+          >
+            <option value="all">All workers</option>
+            <option value="active">Active branches</option>
+            <option value="frontier">Frontier branches</option>
+          </Select>
+        )}
+        {appliedMetrics ? (
+          <div className="population-count" role="status">
+            <Badge tone={shown.length ? "accent" : "neutral"}>
+              <b>{shown.length}</b> {shown.length === 1 ? "match" : "matches"}
+            </Badge>
+          </div>
+        ) : (
+          <div className="population-count" aria-label="Population summary">
+            <Badge tone="neutral">
+              <b>{workers.length}</b> workers
+            </Badge>
+            <Badge tone="accent">
+              <b>{pf.size}</b> on frontier
+            </Badge>
+          </div>
+        )}
       </div>
       {!mobile && (
         <FlowCanvas

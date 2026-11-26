@@ -1,7 +1,11 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { workerLabel, workerStatus } from "./agents.js";
 import { workerDescription } from "../domain/worker.js";
-import { Text, truncateToWidth } from "@earendil-works/pi-tui";
+import {
+  Text,
+  replaceControlCharacters,
+  truncateToWidth,
+} from "@earendil-works/pi-tui";
 import { spread } from "./chrome.js";
 import type { Snapshot, Worker } from "../protocol/index.js";
 import { paretoFront, resultPoints } from "../domain/frontier.js";
@@ -68,6 +72,7 @@ export function populationView(options: {
   listStart?: number;
   page?: PopulationPage;
   filter?: string;
+  metricFilter?: string;
   frontierIds?: ReadonlySet<string>;
 }): { lines: string[]; contentHeight: number } & (
   { list: PopulationListLayout; listStart: number } | { scroll: number }
@@ -251,8 +256,12 @@ export function populationView(options: {
     paint("accent", "Population") +
     paint(
       "muted",
-      `  Baseline + ${rows.length} Workers` +
-        (options.filter ? `  filter “${options.filter}”` : ""),
+      `  Baseline + ${rows.length} ${options.metricFilter ? "matching " : ""}${rows.length === 1 ? "Worker" : "Workers"}` +
+        (options.metricFilter
+          ? `  metrics “${replaceControlCharacters(options.metricFilter.replace(/\s*\n\s*/g, " "))}”`
+          : options.filter
+            ? `  filter “${options.filter}”`
+            : ""),
     );
   const range = items.length
     ? `Items ${listStart + 1}–${listEnd}/${list.count}`

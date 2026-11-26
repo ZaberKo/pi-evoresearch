@@ -51,6 +51,7 @@
     "drizzle-orm": "^0.45.3",
     "ignore": "^7.0.12",
     "jiti": "^2.7.0",
+    "jsep": "1.6.0",
     "jsonc-parser": "^3.3.1",
     "picomatch": "^4.0.7",
     "selfsigned": "^5.5.0",

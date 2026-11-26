@@ -924,8 +924,9 @@ test("Worker details use the recorded assignment and keep empty tabs without art
     await expect(body).toHaveText("secondassignment");
     await page.locator('.react-flow__node[data-id="firstassignment"]').click();
     const history = timeline(page);
+    const sections = page.getByRole("group", { name: "Worker sections" });
     for (const section of ["Metrics", "Report", "Result"]) {
-      const tab = page.getByRole("button", { name: section, exact: true });
+      const tab = sections.getByRole("button", { name: section, exact: true });
       await tab.click();
       await expect(body).toHaveText(
         section === "Report" ? "No report yet" : "No result yet",

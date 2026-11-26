@@ -22,7 +22,11 @@ TUI Population 将 baseline 和全部 Worker 平铺显示，Worker 按创建时�
 
 代码继承树只在 Dashboard 展示：根节点是已测 baseline；其他节点各对应一个 Worker。连线按 `parent_worker_id` 表示代码继承，null 连向 baseline。Researcher 的派发、Reviewer 和 Subagent 调用不形成代码父代。
 
-Dashboard 树从左到右按代码继承代数排列。Baseline 是第 0 代，直接继承它的 Worker 是第 1 代。同代 Worker 可以在不同时间运行和完成。搜索、**Active branches** 和 **Frontier branches** 保留匹配 Worker 及其祖先，各列按创建顺序向上排紧。**All workers** 下手动折叠会保留各节点的布局位置，方便展开后继续浏览。Worker 修复或增加 run 不新增节点。选择一个节点不会改变 Researcher 的派发策略。
+Dashboard 树从左到右按代码继承代数排列。Baseline 是第 0 代，直接继承它的 Worker 是第 1 代。同代 Worker 可以在不同时间运行和完成。文本搜索、**Active branches** 和 **Frontier branches** 保留匹配 Worker 及其祖先，各列按创建顺序向上排紧。**All workers** 下手动折叠会保留各节点的布局位置，方便展开后继续浏览。Worker 修复或增加 run 不新增节点。选择一个节点不会改变 Researcher 的派发策略。
+
+- **Text** 实时匹配 Worker ID、提案描述或任务内容中的文本，忽略大小写。TUI 用 `Ctrl+F` 打开筛选，按 `Enter` 关闭输入并保留筛选，按 `Esc` 清除文本筛选。
+- **Metrics** 支持 `loss <= 0.2 && (latency_ms <= 30 || !(memory_mb > 500))` 这样的条件。用 `==` 判断相等，含标点的指标名加双引号，例如 `"mAP@0.5" >= 0.8`。只读取已完成 Worker 的正式结果，支持数值主目标和数值辅助观测。Dashboard 按当前回放时点计算，只展示匹配的 Worker 并保留它们的代数。Baseline 始终作为参照显示。
+- Dashboard 点击 **Metrics**，输入指标名时可从提示中选择，也可用 `↓` 浏览、`Tab` 补全。TUI 按 `Ctrl+F` 后用 `Shift+Tab` 切换到 **Metrics**，按 `Tab` 补全。按 `Enter` 应用条件，语法有误时保留上一次已应用的筛选。`Esc` 先关闭补全，再放弃草稿。清空条件后按 `Enter` 即可移除筛选，Dashboard 也可用输入框中的清除按钮。
 
 Worker 状态与结果优劣分开：审查反馈供 Worker 判断和修复，completed 表示结果已正式接受。未完成结果不参加排名；baseline 参与比较但不增加已完成 Worker 数。分数变差仍可完成并作为父代。
 
@@ -30,7 +34,7 @@ Worker 状态与结果优劣分开：审查反馈供 Worker 判断和修复，co
 
 ## 指标展示
 
-TUI Population 使用全宽列表，↑/↓（fullscreen 下也可单击）选择 Baseline 或 Worker，Enter 打开详情，Esc 返回并保留列表位置。列表与详情都占满页面可用高度，标题和分隔线固定，长内容可换行滚动。Ctrl+Home 跳到并选中 Baseline，Ctrl+End 跳到并选中筛选后的最后一个条目。列表按完整条目排版，选中项会完整显示在屏幕里。PgUp/PgDn 翻到相邻一屏并选中第一项。fullscreen 下也可用滚轮逐项选择。放不进一屏的条目在列表中显示简要信息，按 Enter 查看完整详情。详情中 ↑/↓ 逐行滚动，PgUp/PgDn 翻屏，Ctrl+Home 和 Ctrl+End 跳到正文开头和结尾。Ctrl+F 打开 Pi 原生单行输入框筛选，Enter 应用、Esc 清除，筛选条件显示在标题中。Worker 详情按 `c` 打开其会话，按 `r` 打开审查历史；退出会话返回详情。详情先列 Primary objectives 及 ↑ maximize / ↓ minimize，再列 Auxiliary observables（声明了方向的数值观测同样标注）。文本换行、JSON 缩进；零、false 和 null 保留实际含义，缺失值表示未测量。列表摘要可能舍入并标 `≈`，详情使用完整值。
+TUI Population 使用全宽列表，↑/↓（fullscreen 下也可单击）选择 Baseline 或 Worker，Enter 打开详情，Esc 返回并保留列表位置。列表与详情都占满页面可用高度，标题和分隔线固定，长内容可换行滚动。Ctrl+Home 跳到并选中 Baseline，Ctrl+End 跳到并选中筛选后的最后一个条目。列表按完整条目排版，选中项会完整显示在屏幕里。PgUp/PgDn 翻到相邻一屏并选中第一项。fullscreen 下也可用滚轮逐项选择。放不进一屏的条目在列表中显示简要信息，按 Enter 查看完整详情。详情中 ↑/↓ 逐行滚动，PgUp/PgDn 翻屏，Ctrl+Home 和 Ctrl+End 跳到正文开头和结尾。当前应用的筛选条件显示在标题中。Worker 详情按 `c` 打开其会话，按 `r` 打开审查历史；退出会话返回详情。详情先列 Primary objectives 及 ↑ maximize / ↓ minimize，再列 Auxiliary observables（声明了方向的数值观测同样标注）。文本换行、JSON 缩进；零、false 和 null 保留实际含义，缺失值表示未测量。列表摘要可能舍入并标 `≈`，详情使用完整值。
 
 Dashboard 的 Baseline 与 Worker 详情共用指标列表：每行一个指标，名称在左、完整值在右；主目标和辅助指标使用各自的主题颜色，均用 `↑ maximize / ↓ minimize` 表示已声明方向，未声明方向时不推断。点击数值指标整行或用键盘切换选择，选中背景覆盖整行，雷达图显示在列表下方。选择在当前 Dashboard 中保留，切换候选、关闭详情或切换页面后继续使用；不影响 Results 页的独立选择。当前候选缺少某项数值时，仍可保留该轴，图中留空，不当作零。对象和数组默认折叠，可展开查看完整数据；缺失值、null、false 和零保持各自含义。
 

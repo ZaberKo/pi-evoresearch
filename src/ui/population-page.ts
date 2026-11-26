@@ -1,13 +1,18 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
-  Input,
   matchesKey,
+  type TUI,
   type TuiMouseEvent,
   type TuiMouseEventResult,
   type Focusable,
 } from "@earendil-works/pi-tui";
+import {
+  matchesWorkerText,
+  type MetricFilter,
+} from "../domain/population-filter.js";
 import type { Snapshot, Worker } from "../protocol/index.js";
 import type { Hint } from "./chrome.js";
+import { PopulationFilterDock } from "./population-filter.js";
 import {
   populationListBoundary,
   populationListRange,
@@ -20,9 +25,7 @@ import {
 /** Population list, one candidate's details, and the Worker filter. */
 export class PopulationPage implements Focusable {
   page: Page = "list";
-  filtering = false;
-  private filter = "";
-  private readonly filterInput = new Input({ prompt: "Filter › " });
+  private readonly filter: PopulationFilterDock;
   private selected: string | null = null;
   private index = -1;
   private scroll = 0;
@@ -34,7 +37,7 @@ export class PopulationPage implements Focusable {
   private filtered?: {
     source: Worker[];
     count: number;
-    query: string;
+    query: string | MetricFilter;
     rows: Worker[];
   };
   private frontier?: {
@@ -43,34 +46,44 @@ export class PopulationPage implements Focusable {
     primary: Snapshot["task"]["primary"];
     ids: ReadonlySet<string>;
   };
-  private hasFocus = false;
-
   get focused(): boolean {
-    return this.hasFocus;
+    return this.filter.focused;
   }
 
   set focused(value: boolean) {
-    this.hasFocus = value;
-    this.filterInput.focused = value && this.filtering;
+    this.filter.focused = value;
+  }
+
+  get filtering(): boolean {
+    return this.filter.editing;
   }
 
   constructor(
     private readonly deps: {
+      tui: TUI;
       theme: Theme;
       data: () => Snapshot | null;
       open: (role: "worker" | "reviewer", workerId: string) => void;
       repaint: () => void;
     },
   ) {
-    this.filterInput.onSubmit = (text) => {
-      this.filtering = false;
-      this.focused = this.hasFocus;
-      this.setFilter(text);
-    };
+    this.filter = new PopulationFilterDock({
+      tui: deps.tui,
+      theme: deps.theme,
+      data: deps.data,
+      repaint: deps.repaint,
+      onChange: () => {
+        this.listLayout = undefined;
+        this.selectIndex(this.rows(), 0);
+      },
+    });
   }
 
   private rows(): Worker[] {
-    const query = this.filter.toLowerCase();
+    const query =
+      this.filter.mode === "text"
+        ? this.filter.text.toLowerCase()
+        : (this.filter.metrics ?? "");
     const source = this.deps.data()?.workers;
     if (!source) return [];
     if (
@@ -81,11 +94,9 @@ export class PopulationPage implements Focusable {
       return this.filtered.rows;
     const rows = source
       .filter(
-        (worker) =>
-          !query ||
-          `${worker.worker_id} ${worker.description} ${worker.assignment.content}`
-            .toLowerCase()
-            .includes(query),
+        typeof query === "string"
+          ? (worker) => !query || matchesWorkerText(worker, query)
+          : query.matches,
       )
       .sort(
         (a, b) =>
@@ -115,12 +126,6 @@ export class PopulationPage implements Focusable {
     return this.frontier.ids;
   }
 
-  private setFilter(text: string) {
-    if (this.filter !== text) this.listLayout = undefined;
-    this.filter = text;
-    this.selectIndex(this.rows(), 0);
-  }
-
   /** Inserts into an earlier branch must not move the selected Worker. */
   sync() {
     if (this.index < 0 || !this.selected) return;
@@ -148,15 +153,12 @@ export class PopulationPage implements Focusable {
     this.cancelFilter(false);
   }
 
-  /** Escape while typing a filter discards it. */
-  cancelFilter(clear = true) {
+  cancelFilter(clearText = true) {
     if (!this.filtering) return;
-    this.filtering = false;
-    this.focused = this.hasFocus;
-    if (clear) {
-      if (this.filter) this.listLayout = undefined;
-      this.filter = "";
-      this.filterInput.setValue("");
+    this.filter.close();
+    if (clearText && this.filter.mode === "text") {
+      if (this.filter.text) this.listLayout = undefined;
+      this.filter.text = "";
       // Keep the same candidate in the unfiltered list before Enter or a repaint.
       if (!this.selected) this.index = -1;
       this.sync();
@@ -173,11 +175,10 @@ export class PopulationPage implements Focusable {
   }
 
   handleFilterInput(input: string) {
-    this.filterInput.handleInput(input);
-    if (!this.filtering) return;
-    const text = this.filterInput.getValue();
-    if (text !== this.filter) this.setFilter(text);
-    else this.deps.repaint();
+    if (matchesKey(input, "escape") && !this.filter.hasMenu) {
+      this.cancelFilter();
+      this.deps.repaint();
+    } else this.filter.handleInput(input);
   }
 
   private scrollDetails(delta: number) {
@@ -261,9 +262,7 @@ export class PopulationPage implements Focusable {
         this.deps.open(input === "c" ? "worker" : "reviewer", this.selected);
       else return false;
     } else if (matchesKey(input, "ctrl+f")) {
-      this.filtering = true;
-      this.focused = this.hasFocus;
-      this.filterInput.setValue(this.filter);
+      this.filter.open();
       this.deps.repaint();
     } else if (matchesKey(input, "up") || matchesKey(input, "down")) {
       const direction = matchesKey(input, "down") ? 1 : -1;
@@ -312,11 +311,7 @@ export class PopulationPage implements Focusable {
   }
 
   hints(): Hint[] {
-    if (this.filtering)
-      return [
-        ["Enter", "apply"],
-        ["Esc", "clear"],
-      ];
+    if (this.filtering) return this.filter.hints();
     if (this.page === "details")
       return [
         ["↑↓/PgUp/PgDn", "scroll"],
@@ -338,12 +333,7 @@ export class PopulationPage implements Focusable {
 
   /** The filter replaces the input dock while it is being typed. */
   dock(width: number): string[] {
-    if (!this.filtering) return [];
-    const { theme } = this.deps;
-    return [
-      theme.fg("borderMuted", "─".repeat(Math.max(0, width))),
-      ...this.filterInput.render(width),
-    ];
+    return this.filter.render(width);
   }
 
   render(width: number, height: number): string[] {
@@ -361,7 +351,11 @@ export class PopulationPage implements Focusable {
       listStart: this.listStart,
       page: this.page,
       theme: this.deps.theme,
-      filter: this.filter,
+      filter: this.filter.mode === "text" ? this.filter.text : undefined,
+      metricFilter:
+        this.filter.mode === "metrics"
+          ? this.filter.metrics?.expression
+          : undefined,
       frontierIds: this.frontierIds(data),
     });
     if ("list" in view) {
@@ -379,6 +373,6 @@ export class PopulationPage implements Focusable {
   }
 
   invalidate() {
-    this.filterInput.invalidate();
+    this.filter.invalidate();
   }
 }

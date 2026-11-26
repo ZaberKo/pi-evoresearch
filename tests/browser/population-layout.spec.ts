@@ -88,6 +88,167 @@ test("packs filtered branches without moving them to different generations", asy
   }
 });
 
+test("filters completed Workers by metrics in live and recorded Population views", async ({
+  page,
+}) => {
+  const fixture = await connectionFixture();
+  try {
+    const { research, store } = fixture;
+    store.mutate(
+      research.research_id,
+      "configure_metrics",
+      ({ research: current }) => {
+        Object.assign(
+          current,
+          researchFixtureDocuments({
+            repo: research.directory,
+            auxiliary: [
+              { key: "latency_ms", direction: "min" },
+              { key: "notes" },
+            ],
+          }),
+        );
+        current.baseline.result.auxiliary.latency_ms = 50;
+      },
+    );
+    const workers = [
+      {
+        id: "slow-parent",
+        parent: null,
+        status: "completed",
+        loss: 0.4,
+        latency: 50,
+      },
+      {
+        id: "unfinished",
+        parent: "slow-parent",
+        status: "running",
+        loss: 0.1,
+        latency: 15,
+      },
+      {
+        id: "fast-child",
+        parent: "slow-parent",
+        status: "completed",
+        loss: 0.19,
+        latency: 19,
+      },
+    ] as const;
+    let early = 0;
+    workers.forEach(({ id, parent, status, loss, latency }, index) => {
+      const created = research.created_at + index;
+      const { seq } = store.mutate(
+        research.research_id,
+        "worker_changed",
+        (mutation) =>
+          store.saveWorker(mutation, {
+            ...workerFixture(research, id),
+            parent_worker_id: parent,
+            created_at: created,
+            description: id,
+            status,
+            ...(status === "completed" && {
+              finished_at: created + 1,
+              final_commit: research.baseline.commit,
+              result: {
+                primary: { loss },
+                auxiliary: { latency_ms: latency },
+                selected_runs: [1],
+              },
+            }),
+          }),
+      );
+      if (id === "unfinished") early = seq;
+    });
+
+    await page.goto(fixture.url);
+    await page.getByRole("link", { name: "Population" }).click();
+    const text = page.getByRole("searchbox", { name: "Search workers" });
+    const canvas = page.getByLabel("Population inheritance canvas");
+    const cards = canvas.locator(".react-flow__node-candidate");
+    const matches = page.locator(".population-count[role=status]");
+    const toggle = page.getByRole("group", { name: "Worker search mode" });
+    const metrics = toggle.getByRole("button", { name: "Metrics" });
+    const expression = page.getByRole("combobox", {
+      name: "Metric expression",
+    });
+
+    // Text keeps its existing branch context and restores its query on return.
+    await text.fill("UNFINISHED");
+    await expect(cards).toHaveCount(3);
+    await metrics.click();
+    await expect(expression).toBeFocused();
+    await expect(expression).toHaveAttribute("placeholder", /^e.g. loss <= /);
+    await expect(cards).toHaveCount(4);
+    await expression.fill("l");
+    const suggestions = page.getByRole("listbox", { name: "Numeric metrics" });
+    await expect(suggestions.getByRole("option")).toHaveCount(2);
+    const hint = await page
+      .getByText("insert metric", { exact: false })
+      .boundingBox();
+    expect((await suggestions.boundingBox())!.y).toBeGreaterThan(
+      hint!.y + hint!.height,
+    );
+    await expression.press("ArrowDown");
+    await expect(
+      suggestions.getByRole("option", { name: "latency_ms Auxiliary" }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expression.press("Tab");
+    await expect(expression).toHaveValue("latency_ms ");
+    await expect(expression).toBeFocused();
+    await expect(suggestions).toHaveCount(0);
+
+    const filter = "loss <= 0.2 && (latency_ms < 20 || !(latency_ms > 30))";
+    await expression.fill(filter);
+    await expect(cards).toHaveCount(4);
+    await expression.press("Enter");
+    await expect(matches).toHaveText("1 match");
+    await expect(cards).toHaveCount(2); // A matching Worker and the baseline reference.
+    await expect(canvas.locator('[data-id="fast-child"]')).toBeVisible();
+    await expect(canvas.locator('[data-id="slow-parent"]')).toHaveCount(0);
+    await expect(canvas.locator(".react-flow__edge")).toHaveCount(0);
+
+    await expression.fill("notes >= 1");
+    await page.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(page.getByRole("alert")).toHaveText(
+      'Unknown numeric metric "notes".',
+    );
+    await expect(matches).toHaveText("1 match");
+    await expect(page.locator(".population-metric-applied")).toHaveText(
+      "Applied " + filter,
+    );
+    await expression.press("Escape");
+    await expect(expression).toHaveValue(filter);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await toggle.getByRole("button", { name: "Text", exact: true }).click();
+    await expect(text).toHaveValue("UNFINISHED");
+    await expect(canvas.locator('[data-id="slow-parent"]')).toBeVisible();
+    await metrics.click();
+    await expect(expression).toHaveValue(filter);
+
+    await page
+      .getByRole("slider", { name: "History event sequence" })
+      .fill(String(early));
+    await expect(matches).toHaveText("0 matches");
+    await expect(expression).toHaveValue(filter);
+    await page.getByRole("button", { name: "Return to current state" }).click();
+    await expect(matches).toHaveText("1 match");
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileList = page.getByRole("list", { name: "Workers and baseline" });
+    await expect(mobileList.getByRole("button")).toHaveCount(2);
+    await expression.fill("lo");
+    await suggestions.getByRole("option", { name: "loss Primary" }).click();
+    await expect(expression).toHaveValue("loss ");
+    await page.getByRole("button", { name: "Clear metric filter" }).click();
+    await expect(expression).toBeEmpty();
+    await expect(mobileList.getByRole("button")).toHaveCount(4);
+  } finally {
+    await page.close();
+    await fixture.close();
+  }
+});
+
 test("fits a deep Population in overview and restores cards when zoomed in", async ({
   page,
 }) => {

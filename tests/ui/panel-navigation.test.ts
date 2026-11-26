@@ -3,7 +3,12 @@ import * as pi from "@earendil-works/pi-coding-agent";
 import * as client from "../../src/client.js";
 import { panelFixture } from "../support/panel.js";
 import type { Snapshot } from "../../src/protocol/index.js";
-import type { TuiMouseEvent } from "@earendil-works/pi-tui";
+import {
+  CURSOR_MARKER,
+  renderFakeCursor,
+  type TuiMouseEvent,
+} from "@earendil-works/pi-tui";
+import { workerFixture } from "../support/research.js";
 
 vi.mock("@earendil-works/pi-coding-agent", async (original) => ({
   ...(await original<typeof pi>()),
@@ -49,6 +54,65 @@ describe("Research panel navigation", () => {
     expect(filtered).toContain("Worker child");
     expect(filtered).not.toContain("Worker first");
     expect(filtered).not.toContain("Worker second");
+  });
+
+  it("completes and applies a numeric expression, preserving the previous filter on error", async () => {
+    const { panel, data } = panelFixture({ activateInput: false });
+    data.task.auxiliary = [
+      { key: "latency_ms", direction: "min", description: "Latency" },
+    ];
+    data.workers = [
+      { id: "fast", status: "completed", loss: 0.15, latency: 20 },
+      { id: "slow", status: "completed", loss: 0.25, latency: 60 },
+      { id: "running", status: "running", loss: 0.1, latency: 1 },
+    ].map(({ id, status, loss, latency }, i) => ({
+      ...workerFixture(data.research, id),
+      created_at: i,
+      finished_at: i + 1,
+      status: status as "completed" | "running",
+      result: {
+        primary: { loss },
+        auxiliary: { latency_ms: latency },
+        selected_runs: [1],
+      },
+    }));
+    await panel.refresh();
+    panel.handleInput("\x1b");
+    panel.handleInput("2");
+    const output = () => panel.render(120).join("\n");
+
+    panel.handleInput("\x06");
+    expect(output()).toContain("[Text]  Metrics");
+    panel.handleInput("\x1b[Z"); // Shift+Tab
+    expect(output()).toContain("Text  [Metrics]");
+    expect(output()).toContain("e.g. loss <=");
+    panel.handleInput("lo");
+    expect(output()).toContain(
+      "lo" + CURSOR_MARKER + renderFakeCursor("s") + "s",
+    );
+    panel.handleInput("\t");
+    await vi.waitFor(() => expect(output()).toContain("loss " + CURSOR_MARKER));
+    panel.handleInput("<= 0.2 && !(latency_ms >= 30)");
+    expect(output()).toContain("Worker slow");
+    panel.handleInput("\r");
+    expect(output()).toContain("1 matching Worker");
+    expect(output()).toContain("Worker fast");
+    expect(output()).not.toContain("Worker slow");
+    expect(output()).not.toContain("Worker running");
+
+    panel.handleInput("\x06");
+    panel.handleInput("\x15"); // Ctrl+U
+    panel.handleInput("typo >= 0");
+    panel.handleInput("\r");
+    expect(output()).toContain('Unknown numeric metric "typo"');
+    expect(output()).toContain("Worker fast");
+    expect(output()).not.toContain("Worker slow");
+    panel.handleInput("\x1b");
+    panel.handleInput("\x06");
+    expect(output()).toContain("loss <= 0.2 && !(latency_ms >= 30)");
+    panel.handleInput("\x15");
+    panel.handleInput("\r");
+    expect(output()).toContain("Baseline + 3 Workers");
   });
 
   it("keeps selection and viewport together when paging or jumping in Population", async () => {
