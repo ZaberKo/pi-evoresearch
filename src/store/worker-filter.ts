@@ -25,7 +25,7 @@ import {
   lt,
   type JsInterpreter,
 } from "@ucast/js";
-import type { ListFilters } from "../protocol/index.js";
+import type { ListFilters, Worker } from "../protocol/index.js";
 import { WORKER_STATUSES } from "../protocol/index.js";
 
 const regexOptions: typeof $options = {
@@ -185,6 +185,33 @@ export function workerFilter(
     );
   }
 }
+
+export function workerListFilter(filters: ListFilters): {
+  status?: string;
+  matches?: (worker: Worker) => boolean;
+} {
+  const { status, ...otherFilters } = filters;
+  // A plain status equality can use the indexed column in current queries.
+  const exactStatus =
+    typeof status === "string" && Object.hasOwn(filters, "status")
+      ? status
+      : undefined;
+  const remaining = exactStatus === undefined ? filters : otherFilters;
+  if (!Object.keys(remaining).length) return { status: exactStatus };
+  const matches = workerFilter(remaining);
+  return {
+    status: exactStatus,
+    matches(worker) {
+      // Match the same result visibility as the summary returned to callers.
+      return matches(
+        worker.status !== "completed" && worker.result !== null
+          ? { ...worker, result: null }
+          : worker,
+      );
+    },
+  };
+}
+
 /** JSON object key order is immaterial; array order is preserved. */
 export function canonicalFilter(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalFilter);

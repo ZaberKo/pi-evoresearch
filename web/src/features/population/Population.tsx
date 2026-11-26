@@ -100,7 +100,7 @@ export const Population = memo(function Population({
     [research, workers, task],
   );
   const highlighted = useMemo(
-    () => (selected ? graph.ancestors(selected) : new Set<string>()),
+    () => graph.ancestorIds(selected ? [selected] : []),
     [graph, selected],
   );
   const collapseEnabled = !appliedMetrics && !query && branchFilter === "all";
@@ -108,13 +108,8 @@ export const Population = memo(function Population({
     if (appliedMetrics) return workers.filter(appliedMetrics.matches);
     if (collapseEnabled) {
       if (!collapsed.size) return workers;
-      return workers.filter(
-        (worker) =>
-          ![...graph.ancestors(worker.worker_id)].some(
-            (ancestor) =>
-              ancestor !== worker.worker_id && collapsed.has(ancestor),
-          ),
-      );
+      const hidden = graph.descendantIds(collapsed);
+      return workers.filter((worker) => !hidden.has(worker.worker_id));
     }
     const matched = workers.filter(
       (w) =>
@@ -123,9 +118,8 @@ export const Population = memo(function Population({
           (branchFilter === "active" && !terminal.has(w.status)) ||
           (branchFilter === "frontier" && pf.has(w.worker_id))),
     );
-    const ids = new Set<string>(["baseline"]);
-    for (const w of matched)
-      for (const id of graph.ancestors(w.worker_id)) ids.add(id);
+    if (matched.length === workers.length) return workers;
+    const ids = graph.ancestorIds(matched.map((w) => w.worker_id));
     return workers.filter((worker) => ids.has(worker.worker_id));
   }, [
     workers,

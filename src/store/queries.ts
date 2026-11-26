@@ -1,10 +1,10 @@
-import { workerFilter, canonicalFilter } from "./worker-filter.js";
+import { workerListFilter, canonicalFilter } from "./worker-filter.js";
+import { workerOrder } from "./worker-order.js";
 import { git } from "../git.js";
-import { researchTask } from "../task/index.js";
 import { resolve, join } from "node:path";
 import { access } from "node:fs/promises";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { asc, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, count, eq, inArray, sql } from "drizzle-orm";
 import type {
   Worker,
   ListFilters,
@@ -36,13 +36,17 @@ function completedResult(worker: Worker) {
   return worker.result;
 }
 
-function jsonRows(values: readonly unknown[]) {
-  return sql`json_each(${JSON.stringify(values)})`;
-}
+type WorkerPageRequest = {
+  filter: ReturnType<typeof workerListFilter>;
+  order: ReturnType<typeof workerOrder>;
+  offset: number;
+  limit: number;
+};
 
 export class Queries {
   readonly key: string;
   private readonly population: PopulationReader;
+  private historyFrame?: { seq: number; workers: readonly Worker[] };
   constructor(
     readonly store: Store,
     readonly researchId: string,
@@ -56,10 +60,12 @@ export class Queries {
     } else this.key = key;
   }
   private workersOwnedBy(researchIds: readonly string[]) {
+    if (researchIds.length === 1)
+      return eq(workers.research_id, researchIds[0]!);
     // One parameter covers the full ancestry, even for long chains of forks.
     const ids = this.store.orm
       .select({ id: sql<string>`value` })
-      .from(jsonRows(researchIds));
+      .from(sql`json_each(${JSON.stringify(researchIds)})`);
     return inArray(workers.research_id, ids);
   }
   private cursor(seq: number, offset: number, query: string) {
@@ -127,142 +133,153 @@ export class Queries {
     cursor?: string,
     limit = 30,
   ): WorkerList {
+    // A nested read might see uncommitted events from the caller's transaction.
+    const cacheHistory = !this.store.db.inTransaction;
     return this.store.read(() =>
-      this.listInTransaction(filters, sort, cursor, limit),
+      this.listInTransaction(filters, sort, cursor, limit, cacheHistory),
     );
   }
+
   private listInTransaction(
     filters: ListFilters,
     sort: ListSort,
     cursor: string | undefined,
     limit: number,
+    cacheHistory: boolean,
   ): WorkerList {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       fail("limit must be an integer from 1 to 100");
     if (!filters || typeof filters !== "object" || Array.isArray(filters))
       fail("Invalid filters");
-    if (!sort || typeof sort !== "object" || Array.isArray(sort))
-      fail(
-        "Invalid sort. Use field created_at/finished_at/primary and direction asc/desc; primary sorting also requires a declared key.",
-      );
-    if (
-      Object.keys(sort).some(
-        (key) => !["field", "key", "direction"].includes(key),
-      )
-    )
-      fail(
-        "Unknown sort field. sort accepts field, key, direction. Received: " +
-          Object.keys(sort).join(", "),
-      );
     const research = this.store.getResearch(this.researchId);
-    const matches = workerFilter(filters);
-    // The read transaction is synchronous: the predicate cannot change mid-query.
-    // Filter in SQLite before sorting and pagination; no temporary Worker shape
-    // is substituted for the stored record.
-    this.store.db.function(
-      "evoresearch_worker_matches",
-      { deterministic: true },
-      (json) => (json === null ? 0 : Number(matches(JSON.parse(String(json))))),
-    );
-    if (
-      !["created_at", "finished_at", "primary"].includes(sort.field) ||
-      !["asc", "desc"].includes(sort.direction ?? "desc")
-    )
-      fail(
-        "Invalid sort. Use field created_at/finished_at/primary and direction asc/desc; primary sorting also requires a declared key.",
-      );
-    if (sort.field === "primary") {
-      const objectives = researchTask(research).primary;
-      if (!objectives.some((o) => o.key === sort.key))
-        fail(
-          "Unknown primary sort key: " +
-            JSON.stringify(sort.key) +
-            ". Use one of: " +
-            objectives.map((o) => o.key).join(", "),
-        );
-    }
+    const filter = workerListFilter(filters);
+    const order = workerOrder(sort, research);
     const query = hash(
       JSON.stringify({
         research: this.researchId,
         filters: canonicalFilter(filters),
-        sort: {
-          field: sort.field,
-          key: sort.field === "primary" ? sort.key : undefined,
-          direction: sort.direction ?? "desc",
-        },
+        sort: order.sort,
         kind: "list_workers",
       }),
     );
     const pos = this.position(cursor, query, research.state_version);
-    const historical =
-      pos.seq === research.state_version
-        ? undefined
-        : this.store.snapshot(this.researchId, pos.seq);
-    // Current queries read complete rows. Only a cursor pinned to an older version replays events.
-    const owners = this.population.ancestorIds();
-    const orm = this.store.orm;
-    const stored = orm
-      .select({ data: workers.data, id: workers.id, status: workers.status })
-      .from(workers)
-      .where(
-        this.workersOwnedBy(historical ? owners : [this.researchId, ...owners]),
-      );
-    const population = (
-      historical
-        ? stored.unionAll(
-            orm
-              .select({
-                data: sql<Worker>`value`,
-                id: sql<string>`json_extract(value, '$.worker_id')`,
-                status: sql<Worker["status"]>`json_extract(value, '$.status')`,
-              })
-              .from(jsonRows(historical.workers)),
-          )
-        : stored
-    ).as("population");
-    const completed = eq(population.status, "completed");
-    // Results become public only on completion, matching the returned summary.
-    const filtered = eq(
-      sql<number>`evoresearch_worker_matches(
-      case when ${completed} then ${population.data}
-        else json_set(${population.data}, '$.result', null) end
-    )`,
-      1,
-    );
-    const total = orm
-      .select({ total: count() })
-      .from(population)
-      .where(filtered)
-      .get()!.total;
-    const value =
-      sort.field === "primary"
-        ? sql`case when ${completed} then json_extract(${population.data}, ${"$.result.primary." + JSON.stringify(sort.key)}) end`
-        : sql`json_extract(${population.data}, ${"$." + sort.field})`;
-    const order = sort.direction === "asc" ? asc : desc;
-    const rows = orm
-      .select({ data: population.data })
-      .from(population)
-      .where(filtered)
-      .orderBy(sql`${order(value)} nulls last`, asc(population.id))
-      .limit(limit)
-      .offset(pos.offset)
-      .all();
+    const request = { filter, order, offset: pos.offset, limit };
+    const historical = pos.seq !== research.state_version;
+    const { page, total } = historical
+      ? this.historicalPage(request, pos.seq, cacheHistory)
+      : this.currentPage(request);
     return {
-      workers: rows.map(({ data: worker }) => ({
-        worker_id: worker.worker_id,
-        parent_worker_id: worker.parent_worker_id,
-        description: worker.description,
-        status: worker.status,
-        created_at: worker.created_at,
-        finished_at: worker.finished_at,
-        result: worker.status === "completed" ? completedResult(worker) : null,
-      })),
+      workers: page.map((worker) => {
+        const result =
+          worker.status === "completed" ? completedResult(worker) : null;
+        return {
+          worker_id: worker.worker_id,
+          parent_worker_id: worker.parent_worker_id,
+          description: worker.description,
+          status: worker.status,
+          created_at: worker.created_at,
+          finished_at: worker.finished_at,
+          result: historical ? structuredClone(result) : result,
+        };
+      }),
       total_workers: total,
       next_cursor:
         pos.offset + limit < total
           ? this.cursor(pos.seq, pos.offset + limit, query)
           : null,
     };
+  }
+
+  private currentPage({
+    filter: { status, matches },
+    order,
+    offset,
+    limit,
+  }: WorkerPageRequest) {
+    const orm = this.store.orm;
+    const scoped = and(
+      this.workersOwnedBy([this.researchId, ...this.population.ancestorIds()]),
+      status === undefined ? undefined : sql`${workers.status} = ${status}`,
+    );
+    if (!matches)
+      return {
+        total: orm.select({ total: count() }).from(workers).where(scoped).get()!
+          .total,
+        page: orm
+          .select({ data: workers.data })
+          .from(workers)
+          .where(scoped)
+          .orderBy(order.orderBy(order.valueSql, workers.id))
+          .limit(limit)
+          .offset(offset)
+          .all()
+          .map(({ data }) => data),
+      };
+
+    this.store.db.function(
+      "evoresearch_worker_matches",
+      { deterministic: true },
+      (json) => Number(matches(JSON.parse(String(json)))),
+    );
+    const matched = orm
+      .select({
+        id: workers.id,
+        sort_value: sql`${order.valueSql}`.as("sort_value"),
+      })
+      .from(workers)
+      .where(and(scoped, sql`evoresearch_worker_matches(${workers.data}) = 1`));
+    // Count and paginate the same matches. Buffer just IDs and sort keys,
+    // then fetch the full records required for the requested page.
+    const rows = orm.all<{ data: string | null; total: number }>(sql`
+      with matched as materialized (${matched.getSQL()}),
+      page as (
+        select id, sort_value from matched
+        order by ${order.orderBy(sql`sort_value`, sql`id`)}
+        limit ${limit} offset ${offset}
+      )
+      select ${workers.data}, totals.total
+      from (select count(*) as total from matched) totals
+      left join page on true
+      left join ${workers} on ${workers.id} = page.id
+      order by ${order.orderBy(sql`page.sort_value`, sql`page.id`)}
+    `);
+    return {
+      total: rows[0]!.total,
+      page: rows.flatMap(({ data }) =>
+        data === null ? [] : [JSON.parse(data) as Worker],
+      ),
+    };
+  }
+
+  private historicalPage(
+    { filter: { status, matches }, order, offset, limit }: WorkerPageRequest,
+    seq: number,
+    cache: boolean,
+  ) {
+    const rows = this.historicalWorkers(seq, cache).filter(
+      (worker) =>
+        (status === undefined || worker.status === status) &&
+        (!matches || matches(worker)),
+    );
+    rows.sort(order.compare);
+    return { total: rows.length, page: rows.slice(offset, offset + limit) };
+  }
+
+  private historicalWorkers(seq: number, cache: boolean): readonly Worker[] {
+    if (cache && this.historyFrame?.seq === seq)
+      return this.historyFrame.workers;
+    const rows = this.store.snapshot(this.researchId, seq).workers;
+    const owners = this.population.ancestorIds();
+    if (owners.length) {
+      const inherited = this.store.orm
+        .select({ data: workers.data })
+        .from(workers)
+        .where(this.workersOwnedBy(owners))
+        .all();
+      for (const { data } of inherited) rows.push(data);
+    }
+    if (cache) this.historyFrame = { seq, workers: rows };
+    return rows;
   }
 
   private page<T>(

@@ -262,10 +262,9 @@ Reviewer 异常退出时若意见已被接纳，通过 Store 读取 `receipts` �
 
 ## 当前查询、历史和游标
 
-- 当前 snapshot/list/get 直接读取当前表，在一个读事务内保持一致；不需要回放 events。
-- 请求旧版本时，从初始创建事件开始，用 SQLite 迭代器按 seq 读取，在单次重建独占的对象上依次应用 changes，还原到指定时点。不会先将全部事件加载到数组，也不会每应用一个变化就复制整个实体。序号缺失时明确报错；各次请求不共享可变快照或跨请求缓存。例如最后事件可能只含 status，必须叠加此前的 assignment/result，不能把最后一个事件当完整 Worker。
-- `list_workers` 的 cursor 固定首次 seq，覆盖所有 Worker 状态及允许的身份、状态、时间和 result 字段。后续若数据库已前进，读取那个历史快照继续过滤、排序和分页；普通无 cursor 查询走当前表。
-- UCAST 对允许查询的 Worker 字段执行筛选，嵌入 SQLite 查询后再排序/分页；未完成的 result 在查询中视为 null，不对外暴露暂存成绩。
+- 当前 snapshot、list 和 get 各自在一个读事务内读取当前表。历史回放按 seq 从 SQLite 流式读取事件，把增量依次应用到重建的记录上。浏览历史时可从已缓存的检查点继续回放。缺失事件会报错。
+- `list_workers` 的 cursor 固定首次 seq。查询当前表时，状态等值条件可用索引。其他条件由 SQLite 调用 UCAST 匹配一次，计数和分页共用筛出的 ID 和排序值。
+- 研究推进后，后续页在 cursor 指定的历史 Worker 记录上匹配和排序。分页只缓存最近读取的一个已提交历史帧。当前与历史查询使用相同的筛选规则和排序约定，未完成 Worker 的 `result` 视为 `null`。
 - `get_worker` 只查当前详情，并在数据库读事务结束后读取 Git HEAD；文件系统和数据库之间不构成一个联合历史快照。
 
 历史 snapshot 与已停止研究的当前 snapshot 清空 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史，研究停止后返回空队列。快照与 SSE 共用实时状态读取规则，后台仍存活的外部请求不因界面清空而提前释放。JSONL 的对话历史读取直接使用实体 SessionRef：`last_entry_id` 限定完整历史，`leaf_id` 与 `branch_hash` 定位并校验选中分支；不另外保存会话字节边界。`session_files` 仅索引曾经使用的会话文件，以便角色重载或重试后仍能汇总旧会话用量。历史主角色用量由已有 events 的 SessionRef 变更还原各会话在所选 seq 的最后记录边界，按原生记录 ID 累计；helper 用量按 event.created_at 尽力限定。不在 events 或 SQLite 中另存用量副本。Researcher 初始化失败的诊断引用通过事件的 `usage_session` 发布，参与历史用量累计，但不替换实体的上下文来源；只保存引用，不复制用量或对话。execution.log 不保留中间历史；已归档运行的日志从 output_commit 读取；失败但未归档的运行在历史中显示日志未保存，不读取之后可能修改的磁盘文件。强杀收尾后 unknown 运行仍尽力读取现存文件。events 只重建研究实体，不保证还原任意时刻所有文件和进程。

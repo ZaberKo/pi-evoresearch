@@ -7,7 +7,8 @@ const rowGap = 24;
 /** Shared ancestry, branch counts and layout for one recorded Population. */
 export class PopulationGraph {
   private readonly parents = new Map<string, string>();
-  private readonly descendants = new Map<string, number>();
+  private readonly children = new Map<string, string[]>();
+  private readonly descendantCounts = new Map<string, number>();
   private readonly columns = new Map<number, string[]>([[0, ["baseline"]]]);
 
   constructor(workers: readonly Worker[]) {
@@ -15,7 +16,7 @@ export class PopulationGraph {
       (a, b) =>
         a.created_at - b.created_at || a.worker_id.localeCompare(b.worker_id),
     );
-    const children = new Map<string, string[]>();
+    const { children } = this;
     for (const worker of ordered) {
       const parent = worker.parent_worker_id ?? "baseline";
       this.parents.set(worker.worker_id, parent);
@@ -41,28 +42,45 @@ export class PopulationGraph {
       this.columns.set(depth, column);
     }
     for (const id of visited.reverse()) {
-      this.descendants.set(
+      this.descendantCounts.set(
         id,
         (children.get(id) ?? []).reduce(
-          (count, child) => count + 1 + (this.descendants.get(child) ?? 0),
+          (count, child) => count + 1 + (this.descendantCounts.get(child) ?? 0),
           0,
         ),
       );
     }
   }
 
-  ancestors(id: string): Set<string> {
+  ancestorIds(ids: Iterable<string>): Set<string> {
     const result = new Set<string>();
-    let current: string | undefined = id;
-    while (current && !result.has(current)) {
-      result.add(current);
-      current = this.parents.get(current);
+    for (const id of ids) {
+      let current: string | undefined = id;
+      while (current && !result.has(current)) {
+        result.add(current);
+        current = this.parents.get(current);
+      }
     }
     return result;
   }
 
+  descendantIds(roots: ReadonlySet<string>): Set<string> {
+    const descendants = new Set(roots);
+    for (const id of descendants)
+      for (const child of this.children.get(id) ?? []) descendants.add(child);
+    // A collapsed root stays visible unless another collapsed root hides it.
+    for (const root of roots)
+      if (
+        ![...this.ancestorIds([root])].some(
+          (id) => id !== root && roots.has(id),
+        )
+      )
+        descendants.delete(root);
+    return descendants;
+  }
+
   descendantCount(id: string): number {
-    return this.descendants.get(id) ?? 0;
+    return this.descendantCounts.get(id) ?? 0;
   }
 
   positions(

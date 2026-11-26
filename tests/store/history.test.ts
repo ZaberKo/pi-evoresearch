@@ -276,6 +276,37 @@ describe("SQLite historical queries", () => {
         .workers[0]!.worker_id,
     ).toBe("w035");
   });
+  it("keeps tie and missing-value ordering when a cursor crosses into history", () => {
+    const { add, queries, store, research } = fixture();
+    const first = add(1);
+    const running = add(2);
+    add(3);
+    store.mutate(research.research_id, "running", (m) =>
+      store.saveWorker(m, { ...running, status: "running" }),
+    );
+    store.mutate(research.research_id, "another_worker", (m) =>
+      store.saveWorker(m, { ...first, worker_id: "w001-a" }),
+    );
+    const filters = { description: { $regex: "Explore" } };
+    const pages = (["created_at", "finished_at", "primary"] as const).flatMap(
+      (field) =>
+        (["asc", "desc"] as const).map((direction) => {
+          const sort = { field, key: "loss", direction };
+          return {
+            sort,
+            all: queries.list(filters, sort),
+            first: queries.list(filters, sort, undefined, 1),
+          };
+        }),
+    );
+    add(4);
+    for (const { all, first, sort } of pages) {
+      expect(queries.list(filters, sort, first.next_cursor!, 10)).toEqual({
+        ...all,
+        workers: all.workers.slice(1),
+      });
+    }
+  });
   it("filters recorded assignments by regex across cursor pages", () => {
     const { add, queries, store, research } = fixture();
     add(1);
@@ -298,6 +329,7 @@ describe("SQLite historical queries", () => {
     add(12);
     expect(queries.list(filters).total_workers).toBe(3);
 
+    const replay = vi.spyOn(store, "snapshot");
     const next = queries.list(
       {
         status: "completed",
@@ -312,6 +344,48 @@ describe("SQLite historical queries", () => {
       workers: [{ worker_id: "w001" }],
       next_cursor: null,
     });
+    next.workers[0]!.result!.primary.loss = -1;
+    add(13);
+    expect(
+      queries.list(filters, undefined, first.next_cursor!, 1),
+    ).toMatchObject({
+      total_workers: 2,
+      workers: [{ worker_id: "w001", result: { primary: { loss: 1 } } }],
+      next_cursor: null,
+    });
+    expect(replay).toHaveBeenCalledTimes(1);
+  });
+  it("leaves rolled back history out of the pagination cache", () => {
+    const { add, queries, store, research } = fixture();
+    const older = add(1);
+    add(2);
+    const saveLoss = (mutate: Store["mutate"], loss: number) =>
+      mutate(research.research_id, "metrics", (m) =>
+        store.saveWorker(m, {
+          ...older,
+          result: { ...older.result!, primary: { loss } },
+        }),
+      );
+    const first = () => queries.list({}, undefined, undefined, 1).next_cursor!;
+    const next = (cursor: string) =>
+      queries.list({}, undefined, cursor).workers[0]!.result!.primary.loss;
+
+    expect(() =>
+      store.batch((mutate) => {
+        saveLoss(mutate, 10);
+        const cursor = first();
+        mutate(research.research_id, "refresh", (m) => {
+          m.research.researcher_refresh_count++;
+        });
+        expect(next(cursor)).toBe(10);
+        throw new Error("Rollback the batch");
+      }),
+    ).toThrow("Rollback the batch");
+
+    saveLoss(store.mutate.bind(store), 20);
+    const cursor = first();
+    add(3);
+    expect(next(cursor)).toBe(20);
   });
   it("includes baseline in tied best results without listing it as a Worker", () => {
     const { store, add, queries, research } = fixture();

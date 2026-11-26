@@ -34,11 +34,10 @@ export class PopulationPage implements Focusable {
     | (PopulationListLayout & { contentHeight: number; rows: Worker[] })
     | undefined;
   private detailsHeight?: number;
-  private filtered?: {
+  private population?: {
     source: Worker[];
-    count: number;
-    query: string | MetricFilter;
-    rows: Worker[];
+    ordered: Worker[];
+    filtered?: { query: string | MetricFilter; rows: Worker[] };
   };
   private frontier?: {
     workers: Snapshot["workers"];
@@ -80,30 +79,37 @@ export class PopulationPage implements Focusable {
   }
 
   private rows(): Worker[] {
-    const query =
-      this.filter.mode === "text"
-        ? this.filter.text.toLowerCase()
-        : (this.filter.metrics ?? "");
     const source = this.deps.data()?.workers;
     if (!source) return [];
     if (
-      this.filtered?.source === source &&
-      this.filtered.count === source.length &&
-      this.filtered.query === query
-    )
-      return this.filtered.rows;
-    const rows = source
-      .filter(
-        typeof query === "string"
-          ? (worker) => !query || matchesWorkerText(worker, query)
-          : query.matches,
-      )
-      .sort(
-        (a, b) =>
-          a.created_at - b.created_at || a.worker_id.localeCompare(b.worker_id),
-      );
-    this.filtered = { source, count: source.length, query, rows };
-    return rows;
+      this.population?.source !== source ||
+      this.population.ordered.length !== source.length
+    ) {
+      this.population = {
+        source,
+        ordered: source.toSorted(
+          (a, b) =>
+            a.created_at - b.created_at ||
+            a.worker_id.localeCompare(b.worker_id),
+        ),
+      };
+    }
+    const population = this.population;
+    const query =
+      this.filter.mode === "text"
+        ? this.filter.text.toLowerCase()
+        : this.filter.metrics;
+    if (!query) return population.ordered;
+    if (population.filtered?.query !== query)
+      population.filtered = {
+        query,
+        rows: population.ordered.filter(
+          typeof query === "string"
+            ? (worker) => matchesWorkerText(worker, query)
+            : query.matches,
+        ),
+      };
+    return population.filtered.rows;
   }
 
   private frontierIds(data: Snapshot) {

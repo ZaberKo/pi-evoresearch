@@ -19,7 +19,15 @@ describe("Population graph", () => {
       worker("4", "2"),
       worker("5"),
     ]);
-    expect(graph.ancestors("4")).toEqual(new Set(["4", "2", "1", "baseline"]));
+    expect(graph.ancestorIds(["4"])).toEqual(
+      new Set(["4", "2", "1", "baseline"]),
+    );
+    expect(graph.ancestorIds(["4", "3", "2", "4"])).toEqual(
+      new Set(["4", "2", "1", "baseline", "3"]),
+    );
+    expect(graph.descendantIds(new Set(["1", "2"]))).toEqual(
+      new Set(["2", "3", "4"]),
+    );
     expect(graph.descendantCount("baseline")).toBe(5);
     expect(graph.descendantCount("1")).toBe(3);
     expect(graph.descendantCount("2")).toBe(1);
@@ -62,7 +70,8 @@ describe("Population graph", () => {
 
   it("keeps damaged ancestry finite and its records browsable", () => {
     const graph = new PopulationGraph([worker("1", "2"), worker("2", "1")]);
-    expect(graph.ancestors("1")).toEqual(new Set(["1", "2"]));
+    expect(graph.ancestorIds(["1", "2"])).toEqual(new Set(["1", "2"]));
+    expect(graph.descendantIds(new Set(["1"]))).toEqual(new Set(["2"]));
     expect(graph.positions().size).toBe(3);
   });
 });
