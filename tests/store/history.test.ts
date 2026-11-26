@@ -23,7 +23,12 @@ const cleanups: (() => void)[] = [];
 it("filters literal dotted metric keys and nested auxiliary fields", () => {
   const result = {
     primary: { "mAP@0.5": 0.9, "slope.": 1 },
-    auxiliary: { "median.ms": 3, timings: [{ max: 6 }] },
+    auxiliary: {
+      "median.ms": 3,
+      timings: [{ max: 6 }],
+      "notes.summary": ["Reused the cache"],
+      notes: { summary: "nested value" },
+    },
   };
   expect(
     workerFilter({
@@ -31,9 +36,24 @@ it("filters literal dotted metric keys and nested auxiliary fields", () => {
       "result.primary.slope.": { $exists: true },
       "result.auxiliary.median.ms": 3,
       "result.auxiliary.timings.max": { $lt: 7 },
+      "result.auxiliary.notes.summary": { $regex: "cache" },
     })({ result }),
   ).toBe(true);
 });
+
+it.each([
+  [{ "assignment.content": { $regex: 1 } }, "$regex expects a pattern string"],
+  [{ "assignment.content": { $regex: "[" } }, "Invalid regular expression"],
+  [{ "assignment.content": { $options: "i" } }, "$options must be a string"],
+  [
+    { "assignment.content": { $regex: "cache", $options: ["i"] } },
+    "$options must be a string",
+  ],
+  [{ "assignment.file_path": { $regex: "test" } }, "Allowed fields"],
+])("rejects invalid Worker regex filters %j", (filters, message) => {
+  expect(() => workerFilter(filters)).toThrow(message);
+});
+
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
@@ -256,6 +276,43 @@ describe("SQLite historical queries", () => {
         .workers[0]!.worker_id,
     ).toBe("w035");
   });
+  it("filters recorded assignments by regex across cursor pages", () => {
+    const { add, queries, store, research } = fixture();
+    add(1);
+    add(2);
+    const running = add(3);
+    store.mutate(research.research_id, "running", (m) =>
+      store.saveWorker(m, { ...running, status: "running" }),
+    );
+    add(4);
+    const filters = {
+      status: "completed",
+      "assignment.content": { $regex: "TEST [123]", $options: "i" },
+    };
+    const first = queries.list(filters, undefined, undefined, 1);
+    expect(first).toMatchObject({
+      total_workers: 2,
+      workers: [{ worker_id: "w002" }],
+    });
+    expect(first.next_cursor).not.toBeNull();
+    add(12);
+    expect(queries.list(filters).total_workers).toBe(3);
+
+    const next = queries.list(
+      {
+        status: "completed",
+        "assignment.content": { $options: "i", $regex: "TEST [123]" },
+      },
+      undefined,
+      first.next_cursor!,
+      1,
+    );
+    expect(next).toMatchObject({
+      total_workers: 2,
+      workers: [{ worker_id: "w001" }],
+      next_cursor: null,
+    });
+  });
   it("includes baseline in tied best results without listing it as a Worker", () => {
     const { store, add, queries, research } = fixture();
     const baseline = queries.frontier();
@@ -392,9 +449,12 @@ describe("SQLite historical queries", () => {
       4,
     );
     expect(() => queries.list({ $where: "true" })).toThrow("Worker filters");
-    expect(() =>
-      queries.list({ "result.primary.loss": { $regex: ".*" } }),
-    ).toThrow("Worker filters");
+    expect(
+      queries.list({ "result.primary.loss": { $regex: ".*" } }).total_workers,
+    ).toBe(0);
+    expect(
+      queries.list({ description: { $regex: "^Explore" } }).total_workers,
+    ).toBe(4);
   });
   it("separates compact results from file-based detail and latest-run state", async () => {
     const { add, store, queries, research } = fixture();
@@ -544,7 +604,17 @@ describe("SQLite historical queries", () => {
 
 it("query tools return actionable errors and accept corrected calls", async () => {
   const f = fixture();
-  f.add(1);
+  const reported = f.add(1);
+  const running = f.add(2);
+  f.store.mutate(f.research.research_id, "worker_changed", (m) =>
+    f.store.saveWorker(m, {
+      ...reported,
+      report: { file_path: "report.md", content: "Verified cache savings" },
+    }),
+  );
+  f.store.mutate(f.research.research_id, "worker_changed", (m) =>
+    f.store.saveWorker(m, { ...running, status: "running", report: null }),
+  );
   const tools = queryTools(new Queries(f.store, f.research.research_id));
   const call = (name: string, input: Record<string, unknown>) =>
     tools
@@ -571,9 +641,24 @@ it("query tools return actionable errors and accept corrected calls", async () =
     }),
   ).rejects.toThrow("Invalid Worker filters");
   const listed = await call("list_workers", {
+    filters: {
+      status: "completed",
+      "assignment.content": { $regex: "TEST 1", $options: "i" },
+    },
     sort: { field: "primary", key: "loss" },
   });
-  expect(JSON.stringify(listed)).toContain("w001");
+  expect(listed.details).toMatchObject({
+    workers: [{ worker_id: "w001" }],
+    total_workers: 1,
+  });
+  expect(JSON.stringify(listed)).not.toContain("# test 1");
+  const reports = await call("list_workers", {
+    filters: { "report.content": { $regex: "CACHE SAVINGS", $options: "i" } },
+  });
+  expect(reports.details).toMatchObject({
+    workers: [{ worker_id: "w001" }],
+    total_workers: 1,
+  });
   const detail = await call("get_worker", { worker_id: "w001" });
   expect(JSON.stringify(detail)).toContain('"worker_id":"w001"');
   expect(JSON.stringify(await call("get_result_frontier", {}))).toContain(

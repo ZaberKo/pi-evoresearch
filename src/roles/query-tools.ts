@@ -6,6 +6,26 @@ import { workerFilterFields } from "../store/worker-filter.js";
 const filterDescription = Object.entries(workerFilterFields)
   .map(([field, meaning]) => `${field}: ${meaning}`)
   .join("; ");
+
+const listWorkersDescription = `List Workers in every status, including Workers inherited from earlier research. Excludes baseline.
+Returns worker_id, parent_worker_id, description, status, created_at, finished_at and result, plus total_workers and next_cursor.
+The result is null until completion. Use filters to inspect current work or find measured results.
+
+Filters use MongoDB-style JSON query syntax.
+Filterable fields and their meanings
+${filterDescription}.
+
+Filter examples
+{"assignment.content":{"$regex":"cache","$options":"i"}}
+{"report.content":{"$regex":"cache","$options":"i"}}
+{"status":"failed"}
+{"created_at":{"$gte":1793462400000,"$lt":1793548800000}}
+{"status":"completed","result.primary.loss":{"$lt":0.2}}
+
+Use get_worker for more details, including assignment and report paths.
+Copy next_cursor unchanged with the same filters and sort to continue the original snapshot.
+A null next_cursor marks the last page. Omit cursor to query current state.`;
+
 const output = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value) }],
   details: value,
@@ -15,10 +35,7 @@ export function queryTools(q: Queries): ToolDefinition[] {
     {
       name: "list_workers",
       label: "List workers",
-      description:
-        "List Workers in every status, including Workers inherited from earlier research. Excludes baseline. Returns worker_id, parent_worker_id, description, status, created_at, finished_at and result, plus total_workers and next_cursor. result is null until completed. Use filters to inspect current work or find measured results. Fields: " +
-        filterDescription +
-        '. Operators: $eq/$ne/$lt/$lte/$gt/$gte/$in/$nin/$exists/$all/$size and $and/$or/$nor/$not; multiple fields imply AND. Examples: {"status":"failed"}; {"created_at":{"$gte":1793462400000,"$lt":1793548800000}}; {"status":"completed","result.primary.loss":{"$lt":0.2}}. Compare scalar values or use array operators; whole-object equality and substring/regex search are not supported. Read assignment/report files via get_worker. Copy next_cursor unchanged with the same filters and sort to continue the original snapshot; null means finished. Omit cursor to query current state.',
+      description: listWorkersDescription,
       parameters: Type.Object({
         filters: Type.Optional(
           Type.Record(Type.String(), Type.Unknown(), {

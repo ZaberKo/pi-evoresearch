@@ -214,7 +214,7 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 
 ### filters
 
-查询对象是 Worker，使用 UCAST 的 MongoDB 风格 JSON 条件。允许字段为 `worker_id`、`parent_worker_id`、`description`、`status`、`created_at`、`finished_at`、`result.primary.*`、`result.auxiliary.*`、`result.selected_runs`。字段清单及含义也直接提供在工具说明和 filters 参数说明中，并与程序校验共用同一份定义。
+查询对象是 Worker，使用 UCAST 的 MongoDB 风格 JSON 条件。允许字段为 `worker_id`、`parent_worker_id`、`description`、`assignment.content`、`report.content`、`status`、`created_at`、`finished_at`、`result.primary.*`、`result.auxiliary.*`、`result.selected_runs`。`assignment.content` 和 `report.content` 分别是入库的任务和报告 Markdown 正文。字段清单及含义也直接提供在工具说明和 filters 参数说明中，并与程序校验共用同一份定义。
 
 指标名带点时可直接使用原名，例如 `result.primary.mAP@0.5`。辅助指标还支持访问嵌套字段。路径同时匹配完整指标名和嵌套字段时，优先使用完整指标名。
 
@@ -223,9 +223,15 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 | 比较      | `$eq`、`$ne`、`$lt`、`$lte`、`$gt`、`$gte`                    |
 | 集合/数组 | `$in`、`$nin`、`$all`、`$size`                                |
 | 存在性    | `$exists`                                                     |
+| 正则      | `$regex` 匹配文本，`$options` 可选，例如 `"i"` 忽略大小写       |
 | 组合      | `$and`、`$or`、`$nor`、`$not`；多个字段默认 AND               |
 
-比较值须是 JSON 标量，数组条件元素也须是标量；不支持整对象相等、正则或执行代码。`{}` 表示所有 Worker。时间字段为 Unix 毫秒，使用 `$gte`/`$lt` 等条件查询区间；`finished_at: null` 表示尚未记录结束时间。description 仅支持精确比较，不支持子串或正则搜索。未完成 Worker 的 result 返回 null；不能读取 latest run 的临时指标。缺失值和 null 不参与大小比较，数字与字符串也不隐式转换。
+比较值须是 JSON 标量，数组条件元素也须是标量。`{}` 表示所有 Worker。时间字段为 Unix 毫秒，使用 `$gte`/`$lt` 等条件查询区间。`finished_at: null` 表示尚未记录结束时间。结果条件只读取正式结果，未完成 Worker 的 `result` 返回 `null`。缺失值和 `null` 不参与大小比较，数字与字符串也不隐式转换。
+
+- `{"assignment.content":{"$regex":"cache","$options":"i"}}` 查任务正文里包含 `cache` 的 Worker。
+- `{"report.content":{"$regex":"cache","$options":"i"}}` 查报告正文里包含 `cache` 的 Worker。
+
+`description` 也支持同样的查法。`$regex` 使用 JavaScript 正则语法，做字面搜索时要转义关键词中的正则特殊字符。
 
 例如 `{"status":"failed","created_at":{"$gte":1793462400000,"$lt":1793548800000}}` 查询指定创建时间区间内当前失败的 Worker。比较成绩时使用 `{"status":"completed","result.primary.loss":{"$lt":0.2}}`。
 

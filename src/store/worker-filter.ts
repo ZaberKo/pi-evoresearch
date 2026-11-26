@@ -11,6 +11,8 @@ import {
   $exists,
   $all,
   $size,
+  $regex,
+  $options,
   $and,
   $or,
   $nor,
@@ -26,6 +28,17 @@ import {
 import type { ListFilters } from "../protocol/index.js";
 import { WORKER_STATUSES } from "../protocol/index.js";
 
+const regexOptions: typeof $options = {
+  ...$options,
+  parse(instruction, value, context) {
+    const { query } = context as typeof context & { query: object };
+    // UCAST drops $options from the AST, even when it has no corresponding regex.
+    if (typeof value !== "string" || !Object.hasOwn(query, "$regex"))
+      throw new Error("$options must be a string used alongside $regex.");
+    return $options.parse!(instruction, value, context);
+  },
+};
+
 const parser = new MongoQueryParser({
   $eq,
   $ne,
@@ -38,6 +51,14 @@ const parser = new MongoQueryParser({
   $exists,
   $all,
   $size,
+  $regex: {
+    ...$regex,
+    validate(_instruction, value) {
+      if (typeof value !== "string")
+        throw new Error("$regex expects a pattern string.");
+    },
+  },
+  $options: regexOptions,
   $and,
   $or,
   $nor,
@@ -84,6 +105,7 @@ const interpret = createJsInterpreter({
   nin: literalMetric(allInterpreters.nin),
   all: literalMetric(allInterpreters.all),
   size: literalMetric(allInterpreters.size),
+  regex: literalMetric(allInterpreters.regex),
   lt: literalMetric(orderedComparison((order) => order < 0)),
   lte: literalMetric(orderedComparison((order) => order <= 0)),
   gt: literalMetric(orderedComparison((order) => order > 0)),
@@ -93,7 +115,9 @@ const interpret = createJsInterpreter({
 export const workerFilterFields = {
   worker_id: "Worker ID",
   parent_worker_id: "direct parent Worker ID; null means baseline",
-  description: "proposal description; string comparisons are exact",
+  description: "short proposal description",
+  "assignment.content": "full text of the recorded assignment Markdown",
+  "report.content": "full text of the recorded report Markdown",
   status: WORKER_STATUSES.join(", "),
   created_at: "creation time, Unix milliseconds",
   finished_at:
