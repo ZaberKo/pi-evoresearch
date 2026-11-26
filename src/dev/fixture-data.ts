@@ -30,7 +30,11 @@ import {
   fixtureWorkers,
   planDemoWorkers,
 } from "./fixture-workers.js";
-import { saveWorkerArtifact, seedBaseline } from "./fixture-artifacts.js";
+import {
+  importFixtureHistory,
+  saveWorkerArtifact,
+  seedBaseline,
+} from "./fixture-artifacts.js";
 import {
   planWorkerHistory,
   stressConcurrency,
@@ -373,10 +377,11 @@ export async function seedFixtureData(
     workers.set(scenario.key, worker);
   }
   demoEvents.sort((a, b) => a.at - b.at);
-  writeFixtureTimeline(
-    store,
-    research,
-    history.length ? workerHistory(research, history, demoEvents) : demoEvents,
-  );
+  const timeline = history.length
+    ? await importFixtureHistory(repo, (commit) =>
+        workerHistory(research, history, demoEvents, commit),
+      )
+    : demoEvents;
+  writeFixtureTimeline(store, research, timeline);
   return { researchId, conversations, dashboard: config.effective.dashboard };
 }

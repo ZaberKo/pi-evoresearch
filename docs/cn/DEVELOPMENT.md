@@ -151,11 +151,13 @@ pnpm dev:fixtures-10k tui
 pnpm dev:fixtures-10k dashboard stopped
 ```
 
-两个界面共用同一套生成逻辑，每次预览各建一个 `.evoresearch-fixtures/run-10k-*` 目录。普通 fixture 最多并行 4 个 Worker，10k 历史最多并行 12 个。两套数据都按固定种子生成不同的提案间隔、审查时间和评测时长。实现、审查、评测及结果提交按模拟时间交错写入历史，先发出的提案可能后提交结果。10k 回放从 Baseline 开始，首批提案同时包含带 Git 产物的示例和负载样本，历史覆盖约三天，最后停在四个有会话的活跃场景。
+两个界面共用同一套生成逻辑，每次预览各建一个 `.evoresearch-fixtures/run-10k-*` 目录。普通 fixture 最多并行 4 个 Worker，10k 历史最多并行 12 个。两套数据都按固定种子生成不同的提案间隔、审查时间和评测时长。实现、审查、评测及结果提交按模拟时间交错写入历史，先发出的提案可能后提交结果。10k 回放从 Baseline 开始，首批提案同时包含命名示例和负载样本，历史覆盖约三天，最后停在四个有会话的活跃场景。
 
 10k 历史开始时批量占满空位。有 Worker 结束后，Researcher 下一轮决策会补上已经释放的空位，其他 Worker 继续运行。负载样本每次提案按当时已提交的结果选父节点，约八成沿用 Pareto 前沿、偏向较新结果，余下会回访整个历史中的非前沿分支，偶尔从 Baseline 重开。测量继承父方案的特征。缩减通道、蒸馏、量化类校准和推理优化带来不同的精度、时延和内存变化，还会出现回退、收益递减及测量波动。
 
-用 Dashboard 的 **Show finished Workers** 查看截断，在 **Activity** 翻实验和审查列表，在 **Population** 用适配全部查看整棵树，或搜 `Stress proposal 05000`。**Results** 可测试缩放、框选和拖回放条。TUI 的 **Population** 可以测试长列表翻页、首尾跳转和搜索。生成的历史包含 SQLite 中的结果与审查反馈。要查看可读的 Git 产物、日志和 Pi 对话，可以搜索普通 fixture 的命名示例，如 `Reduce attention heads`。预览使用隔离的数据和 Pi 配置，退出时清理本次目录。
+负载样本的任务、模型配置、评测日志、测量、报告和结果按各自状态生成，并提交到同一个 Git 仓库。已完成 Worker 的报告与结果从提交读取，`list_workers` 可按任务和报告正文筛选。每个负载样本的目录只保存自身文件，方便用 `get_worker` 返回的路径阅读。可搜索 `Reduce attention heads` 等命名示例查看完整 Git worktree 和 Pi 对话。
+
+用 Dashboard 的 **Show finished Workers** 查看截断，在 **Activity** 翻实验和审查列表，在 **Population** 用适配全部查看整棵树，或搜 `Stress proposal 05000`。**Results** 可测试缩放、框选和拖回放条。TUI 的 **Population** 可以测试长列表翻页、首尾跳转和搜索。预览使用隔离的数据和 Pi 配置，退出时清理本次目录。
 
 ## 断点与依赖
 

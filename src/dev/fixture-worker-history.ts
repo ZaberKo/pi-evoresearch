@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { nonDominated } from "../domain/frontier.js";
 import { aggregateResult } from "../evaluation/result.js";
+import { runOutputRef } from "../evaluation/run-archive.js";
 import type {
   Evaluation,
   ExperimentResult,
@@ -10,6 +11,8 @@ import type {
   Worker,
 } from "../protocol/index.js";
 import { researchTask } from "../task/index.js";
+import { experimentRelativePath } from "../worker-paths.js";
+import type { RecordFixtureCommit } from "./fixture-artifacts.js";
 import {
   fixtureDuration,
   fixtureRandom,
@@ -208,6 +211,7 @@ type Candidate = {
 type ActiveWorker = {
   worker: Worker;
   model: Model;
+  codeCommit: string;
   review?: Review;
   evaluation?: Evaluation;
 };
@@ -229,6 +233,7 @@ export function* workerHistory(
   research: Research,
   plan: readonly PlannedWorker[],
   demoEvents: readonly FixtureEvent[],
+  recordCommit: RecordFixtureCommit,
 ): Generator<FixtureEvent> {
   const random = fixtureRandom(0xd47e013a);
   const timing = plan
@@ -322,7 +327,7 @@ export function* workerHistory(
         description,
         assignment: {
           file_path: join(experiment, "assignment.md"),
-          content: `# ${description}\n\nCompare against the parent under the fixed validation split.`,
+          content: `# ${description}\n\nCompare accuracy, latency and memory against the parent under the fixed validation split.\n`,
         },
         worktree_path: worktree,
         branch: "demo/" + workerId,
@@ -336,10 +341,24 @@ export function* workerHistory(
         researcher_session_snapshot: null,
         last_error: null,
       };
-      active.set(job.index, {
+      const model = propose(parent.model, intervention, random);
+      const codeCommit = recordCommit({
         worker,
-        model: propose(parent.model, intervention, random),
+        at,
+        parent: worker.parent_commit,
+        message: "Prepare demo proposal: " + description,
+        files: {
+          "model.json":
+            JSON.stringify(
+              { architecture: intervention.name, model },
+              null,
+              2,
+            ) + "\n",
+          [experimentRelativePath(worker) + "/assignment.md"]:
+            worker.assignment.content,
+        },
       });
+      active.set(job.index, { worker, model, codeCommit });
       yield { at, type: "worker_changed", worker, launched: true };
       continue;
     }
@@ -353,7 +372,7 @@ export function* workerHistory(
           reviewer_id: worker.worker_id + "-reviewer",
           research_id: researchId,
           worker_id: worker.worker_id,
-          reviewed_commit: worker.parent_commit,
+          reviewed_commit: state.codeCommit,
           status: "running",
           decision: null,
           feedback: "",
@@ -416,6 +435,23 @@ export function* workerHistory(
             ? "The benchmark timed out during warmup."
             : "The checkpoint could not be loaded."
           : null;
+        const output = experimentRelativePath(worker) + "/run-1";
+        const log =
+          `Worker ${worker.worker_id} · run-1\n` +
+          (evaluation.error
+            ? `Evaluation failed. ${evaluation.error}\n`
+            : `Evaluation completed in ${((at - evaluation.created_at) / 1000).toFixed(1)}s.\n`);
+        const files = { [output + "/execution.log"]: log };
+        if (evaluation.metrics)
+          files[output + "/metrics.json"] =
+            JSON.stringify(evaluation.metrics, null, 2) + "\n";
+        evaluation.output_commit = recordCommit({
+          worker,
+          at,
+          message: "Save run-1 outputs for Worker " + worker.worker_id,
+          files,
+          retainedRef: runOutputRef(evaluation),
+        });
         worker.status = "running";
         yield { at, type: "evaluation_finished", worker, evaluation };
         break;
@@ -424,17 +460,50 @@ export function* workerHistory(
         const evaluation = state.evaluation;
         worker.status = job.outcome;
         worker.finished_at = at;
-        if (evaluation?.metrics) {
-          const result = aggregateResult(task, [
-            { number: 1, metrics: evaluation.metrics },
-          ]);
+        if (job.outcome === "completed" || job.outcome === "abandoned") {
+          const result = evaluation?.metrics
+            ? aggregateResult(task, [
+                { number: evaluation.run_number, metrics: evaluation.metrics },
+              ])
+            : null;
+          if (job.outcome === "completed" && !result)
+            throw new Error(
+              "Fixture Worker completed without metrics: " + worker.worker_id,
+            );
+          const summary = result
+            ? [
+                `Run ${result.selected_runs[0]} completed on the fixed validation split.`,
+                "",
+                ...Object.entries(result.primary).map(
+                  ([key, value]) => `- ${key}: ${value}`,
+                ),
+                `- p95_latency_ms: ${result.auxiliary.p95_latency_ms}`,
+              ].join("\n")
+            : "Stopped this trial early to free a Worker slot. No formal evaluation was run.";
+          const report = `# ${worker.description}\n\n${summary}\n`;
+          const experiment = experimentRelativePath(worker);
+          const files = { [experiment + "/report.md"]: report };
+          if (result)
+            files[experiment + "/result.json"] =
+              JSON.stringify(result, null, 2) + "\n";
+          worker.report = {
+            file_path: join(worker.experiment_path, "report.md"),
+            content: report,
+          };
           worker.result = result;
-          addResult({
-            workerId: worker.worker_id,
-            result,
-            model: state.model,
-            sourceCommit: worker.parent_commit,
+          worker.final_commit = recordCommit({
+            worker,
+            at,
+            message: "Record demo completion for Worker " + worker.worker_id,
+            files,
           });
+          if (result)
+            addResult({
+              workerId: worker.worker_id,
+              result,
+              model: state.model,
+              sourceCommit: worker.final_commit,
+            });
         } else if (evaluation?.error) {
           worker.last_error = {
             source: "worker",

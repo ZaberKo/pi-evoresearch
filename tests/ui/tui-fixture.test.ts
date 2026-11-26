@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { command, get, sessionLog, snapshot } from "../../src/client.js";
 import { startFixture } from "../../src/dev/fixtures.js";
 import { Store } from "../../src/store/index.js";
+import { Queries } from "../../src/store/queries.js";
 import { events as researchEvents } from "../../src/store/schema.js";
 import { paretoFront, resultPoints } from "../../src/domain/frontier.js";
 import { liveConversation } from "../../src/ui/remote-session.js";
@@ -17,10 +18,12 @@ import { checkBaseline } from "../../src/evaluation/baseline.js";
 import { validateWorkerState } from "../../src/evaluation/validation.js";
 import { selectResultRuns } from "../../src/evaluation/run-selection.js";
 import {
+  readRunFile,
   runOutputRef,
   validateRunOutputCommit,
 } from "../../src/evaluation/run-archive.js";
-import { git } from "../../src/git.js";
+import { git, readCommittedText } from "../../src/git.js";
+import { experimentRelativePath } from "../../src/worker-paths.js";
 import {
   TERMINAL_WORKERS,
   type SessionLogPage,
@@ -723,6 +726,7 @@ it("serves the 10k population and measured history from the shared fixture", asy
       if (parent) {
         expect(depths.has(parent)).toBe(true);
         expect(workers.get(parent)?.status).toBe("completed");
+        expect(worker.parent_commit).toBe(workers.get(parent)?.final_commit);
         expect(workers.get(parent)?.finished_at).toBeLessThan(
           worker.created_at,
         );
@@ -736,6 +740,72 @@ it("serves the 10k population and measured history from the shared fixture", asy
     expect(data.workers.some((worker) => worker.session && worker.report)).toBe(
       true,
     );
+    const completed = stress.filter((worker) => worker.status === "completed");
+    expect(
+      completed.every(
+        (worker) =>
+          worker.final_commit &&
+          worker.report &&
+          worker.result?.selected_runs.length,
+      ),
+    ).toBe(true);
+    const sample = completed.find((worker) =>
+      worker.parent_worker_id?.startsWith("load"),
+    )!;
+    const run = data.evaluations.find(
+      (run) => run.worker_id === sample.worker_id,
+    )!;
+    const review = data.reviews.find(
+      (review) => review.worker_id === sample.worker_id,
+    )!;
+    const repo = data.task.repo;
+    expect(run.status).toBe("succeeded");
+    expect(review.reviewed_commit).toBe(run.code_commit);
+    expect(
+      await validateRunOutputCommit(sample, run, run.output_commit!, repo),
+    ).toBe(run.code_commit);
+    expect(
+      (
+        await git(repo, [
+          "rev-parse",
+          run.code_commit + "^",
+          runOutputRef(run),
+          sample.final_commit + "^",
+        ])
+      )
+        .trim()
+        .split("\n"),
+    ).toEqual([sample.parent_commit, run.output_commit, run.output_commit]);
+    expect(
+      await readCommittedText(
+        repo,
+        run.code_commit,
+        experimentRelativePath(sample) + "/assignment.md",
+      ),
+    ).toBe(sample.assignment.content);
+    expect(
+      JSON.parse(await readRunFile(repo, sample, run, "metrics.json")),
+    ).toEqual(run.metrics);
+    const artifact = (worker: Worker, kind: string) =>
+      get<{ text: string }>(
+        connection,
+        `/api/artifact?worker=${worker.worker_id}&kind=${kind}`,
+      );
+    expect((await artifact(sample, "report")).text).toBe(
+      sample.report!.content,
+    );
+    expect(JSON.parse((await artifact(sample, "result")).text)).toEqual(
+      sample.result,
+    );
+    const failed = stress.find((worker) => worker.status === "failed")!;
+    expect((await artifact(failed, "log")).text).toContain(
+      failed.last_error!.message,
+    );
+    const abandoned = stress.find((worker) => worker.status === "abandoned")!;
+    expect((await artifact(abandoned, "report")).text).toContain(
+      "No formal evaluation was run",
+    );
+    expect(abandoned.result).toBeNull();
     const before = await get<typeof data>(connection, "/api/snapshot?as_of=1");
     expect(before.workers).toHaveLength(0);
     const store = new Store(join(data.research.directory, "state.sqlite"));
@@ -744,11 +814,33 @@ it("serves the 10k population and measured history from the shared fixture", asy
       const launchFrame = store
         .events(research_id, 0, 300)
         .findLast((event) => event.created_at < firstCompletion)!;
+      const launched = store.snapshot(research_id, launchFrame.seq).workers;
       expect(
-        store
-          .snapshot(research_id, launchFrame.seq)
-          .workers.filter((worker) => !TERMINAL_WORKERS.has(worker.status)),
+        launched.filter((worker) => !TERMINAL_WORKERS.has(worker.status)),
       ).toHaveLength(12);
+      expect(
+        launched.every((worker) => !worker.final_commit && !worker.report),
+      ).toBe(true);
+      const queries = new Queries(store, research_id);
+      for (const [field, $regex] of [
+        ["assignment.content", "^# Stress proposal "],
+        ["report.content", "completed on the fixed validation split"],
+      ] as const) {
+        const listed = queries.list({
+          status: "completed",
+          [field]: { $regex },
+        });
+        expect(listed.total_workers).toBe(completed.length);
+        expect(listed.workers).toHaveLength(30);
+      }
+      const details = await queries.get(sample.worker_id);
+      expect(details.final_commit).toBe(sample.final_commit);
+      expect(await readFile(details.assignment, "utf8")).toBe(
+        sample.assignment.content,
+      );
+      expect(await readFile(details.report!, "utf8")).toBe(
+        sample.report!.content,
+      );
       const times = store.orm
         .select({ at: researchEvents.created_at })
         .from(researchEvents)
