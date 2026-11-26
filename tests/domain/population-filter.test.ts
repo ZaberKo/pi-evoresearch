@@ -120,14 +120,15 @@ describe("Population metric filters", () => {
   });
 });
 
-it("matches literal text in Worker IDs, descriptions, or assignments", () => {
+it("matches literal text only in proposal descriptions", () => {
   const worker = {
     worker_id: "ABC123",
     description: "Tune the model",
     assignment: { file_path: "assignment.md", content: "Use loss >= 0.2" },
+    report: { file_path: "report.md", content: "Verified cache savings" },
   };
-  expect(matchesWorkerText(worker, "bc12")).toBe(true);
   expect(matchesWorkerText(worker, "the model")).toBe(true);
-  expect(matchesWorkerText(worker, "loss >= 0.2")).toBe(true);
-  expect(matchesWorkerText(worker, "123 tune")).toBe(false);
+  expect(matchesWorkerText(worker, "bc12")).toBe(false);
+  expect(matchesWorkerText(worker, "loss >= 0.2")).toBe(false);
+  expect(matchesWorkerText(worker, "cache savings")).toBe(false);
 });

@@ -33,9 +33,14 @@ describe("Research panel navigation", () => {
       { worker_id: "second", parent_worker_id: null, created_at: 2 },
     ].map((worker) => ({
       ...worker,
-      status: "running",
-      description: worker.worker_id,
-      assignment: { content: worker.worker_id },
+      status: worker.worker_id === "child" ? "completed" : "running",
+      description:
+        worker.worker_id === "child" ? "Tune the kernel" : worker.worker_id,
+      assignment: { content: "Check memory use" },
+      report:
+        worker.worker_id === "child"
+          ? { file_path: "report.md", content: "Verified cache savings" }
+          : null,
     })) as Snapshot["workers"];
     await panel.refresh();
     panel.handleInput("\x1b");
@@ -45,15 +50,25 @@ describe("Research panel navigation", () => {
       output.indexOf("Worker child"),
     );
     panel.handleInput("\x06");
-    panel.handleInput("child");
-    expect(panel.render(120).join("\n")).toContain("Filter › child");
+    panel.handleInput("KERNEL");
+    expect(panel.render(120).join("\n")).toContain("Filter › KERNEL");
     panel.handleInput("\r");
     const filtered = panel.render(120).join("\n");
     expect(filtered).not.toContain("Filter › ");
-    expect(filtered).toContain("filter “child”");
+    expect(filtered).toContain("filter “KERNEL”");
     expect(filtered).toContain("Worker child");
     expect(filtered).not.toContain("Worker first");
     expect(filtered).not.toContain("Worker second");
+
+    for (const query of ["child", "MEMORY USE", "CACHE SAVINGS"]) {
+      panel.handleInput("\x06");
+      panel.handleInput("\x15");
+      panel.handleInput(query);
+      panel.handleInput("\r");
+      const output = panel.render(120).join("\n");
+      expect(output).toContain(`filter “${query}”`);
+      expect(output).toContain("Baseline + 0 Workers");
+    }
   });
 
   it("completes and applies a numeric expression, preserving the previous filter on error", async () => {
@@ -121,8 +136,9 @@ describe("Research panel navigation", () => {
       worker_id: `worker-${i}`,
       status: "completed",
       created_at: i,
-      description: i === 19 ? "Long proposal ".repeat(500) : `Proposal ${i}`,
-      assignment: { content: i === 19 ? "Other group" : "Group A" },
+      description:
+        i === 19 ? "Long proposal ".repeat(500) : `Group A proposal ${i}`,
+      assignment: { content: `Assignment ${i}` },
       result: null,
     })).reverse() as Snapshot["workers"];
     const output = () => panel.render(120).join("\n");
@@ -247,7 +263,7 @@ describe("Research panel navigation", () => {
       panel.handleInput("\x1b");
       panel.handleInput("2");
       panel.handleInput("\x06");
-      panel.handleInput("worker-14");
+      panel.handleInput("Proposal 14");
       panel.render(120);
       panel.handleInput("\x1b");
       expect(panel.render(120).join("\n")).toContain("› Worker worker-14");

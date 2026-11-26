@@ -395,7 +395,7 @@ export const Population = memo(function Population({
               <input
                 type="search"
                 aria-label="Search workers"
-                placeholder="Search proposals or worker IDs…"
+                placeholder="Search proposal descriptions…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />

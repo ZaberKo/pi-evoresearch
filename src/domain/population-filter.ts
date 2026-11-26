@@ -2,12 +2,10 @@ import jsep from "jsep";
 import type { ExperimentResult, TaskSpec, Worker } from "../protocol/index.js";
 
 export function matchesWorkerText(
-  worker: Pick<Worker, "worker_id" | "description" | "assignment">,
+  worker: Pick<Worker, "description">,
   query: string,
 ): boolean {
-  return [worker.worker_id, worker.description, worker.assignment.content].some(
-    (text) => text.toLowerCase().includes(query),
-  );
+  return worker.description.toLowerCase().includes(query);
 }
 
 export type FilterMetric = {

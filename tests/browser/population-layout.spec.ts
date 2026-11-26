@@ -26,11 +26,24 @@ test("packs filtered branches without moving them to different generations", asy
             ...workerFixture(research, id),
             parent_worker_id: parent,
             created_at: createdAt,
+            ...(id === "frontier-child" && {
+              description: "Calibrate projection range",
+            }),
+            ...(id === "old-child" && {
+              report: {
+                file_path: join(research.directory, id, "report.md"),
+                content: "Verified cache savings",
+              },
+            }),
             ...(loss !== null && {
               status: "completed",
               finished_at: createdAt + 1,
               final_commit: research.baseline.commit,
-              result: { primary: { loss }, auxiliary: {}, selected_runs: [1] },
+              result: {
+                primary: { loss },
+                auxiliary: {},
+                selected_runs: [1],
+              },
             }),
           }),
         );
@@ -75,13 +88,16 @@ test("packs filtered branches without moving them to different generations", asy
     await filter.selectOption("all");
     await expect(cards).toHaveCount(6);
     await expect.poll(() => position("frontier-child")).toEqual(frontier);
-    await page
-      .getByRole("searchbox", { name: "Search workers" })
-      .fill("frontier-child");
+    const search = page.getByRole("searchbox", { name: "Search workers" });
+    await search.fill("CALIBRATE");
     await expect(cards).toHaveCount(3);
     await expect
       .poll(() => position("frontier-child"))
       .toEqual({ x: frontier.x, y: 0 });
+
+    await search.fill("CACHE SAVINGS");
+    await expect(cards).toHaveCount(1);
+    await expect(node("baseline")).toBeVisible();
   } finally {
     await page.close();
     await fixture.close();
@@ -375,7 +391,7 @@ for (const objectiveCount of [1, 3, 5, 6]) {
         parent_worker_id: null,
         parent_commit: fixture.research.baseline.commit,
         status: number ? "completed" : "running",
-        description: longDescription,
+        description: `Proposal ${number + 1}. ${longDescription}`,
         assignment: {
           file_path: join(fixture.root, "assignment.md"),
           content: "Assignment",
@@ -477,7 +493,7 @@ for (const objectiveCount of [1, 3, 5, 6]) {
       await expect.poll(separated).toBe(true);
       await page
         .getByRole("searchbox", { name: "Search workers" })
-        .fill("layoutworker2");
+        .fill("proposal 3");
       await expect(cards).toHaveCount(1);
       await page.getByRole("searchbox", { name: "Search workers" }).fill("");
       await expect(cards).toHaveCount(3);
