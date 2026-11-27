@@ -142,6 +142,7 @@ export function App() {
             {page === "population" && (
               <PopulationPage
                 historical={historical}
+                refreshForSearch={connection.refreshPopulation}
                 selectedMetrics={populationMetrics}
                 onMetricsChange={setPopulationMetrics}
                 snapshot={snapshot}

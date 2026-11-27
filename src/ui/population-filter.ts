@@ -32,6 +32,7 @@ export class PopulationFilterDock {
   metrics: MetricFilter | null = null;
   private hasFocus = false;
   private error = "";
+  private pending?: Promise<boolean>;
   private readonly textInput = new Input({ prompt: "Filter › " });
   private readonly metricEditor: Editor;
 
@@ -42,12 +43,13 @@ export class PopulationFilterDock {
       data: () => Snapshot | null;
       onChange: () => void;
       repaint: () => void;
+      refresh: () => Promise<boolean>;
     },
   ) {
     this.textInput.onSubmit = (text) => {
-      this.text = text;
-      this.close();
-      deps.onChange();
+      void this.apply(() => {
+        this.text = text;
+      });
     };
     this.metricEditor = new Editor(
       deps.tui,
@@ -138,12 +140,28 @@ export class PopulationFilterDock {
 
   close() {
     this.editing = false;
+    this.pending = undefined;
     this.error = "";
     this.metricEditor.setText(this.metrics?.expression ?? "");
     this.focused = this.hasFocus;
   }
 
+  private async apply(commit: () => void) {
+    const request = this.deps.refresh();
+    this.pending = request;
+    this.deps.repaint();
+    const refreshed = await request;
+    if (this.pending !== request) return;
+    this.pending = undefined;
+    if (refreshed) {
+      commit();
+      this.close();
+      this.deps.onChange();
+    } else this.deps.repaint();
+  }
+
   handleInput(input: string) {
+    if (this.pending) return;
     const keys = getKeybindings();
     if (matchesKey(input, "shift+tab")) {
       this.mode = this.mode === "text" ? "metrics" : "text";
@@ -155,11 +173,7 @@ export class PopulationFilterDock {
     }
     if (this.mode === "text") {
       this.textInput.handleInput(input);
-      const text = this.textInput.getValue();
-      if (this.editing && this.text !== text) {
-        this.text = text;
-        this.deps.onChange();
-      } else this.deps.repaint();
+      this.deps.repaint();
       return;
     }
     if (
@@ -167,12 +181,13 @@ export class PopulationFilterDock {
       (keys.matches(input, "tui.input.submit") || input === "\n")
     ) {
       try {
-        this.metrics = compileMetricFilter(
+        const filter = compileMetricFilter(
           this.metricEditor.getExpandedText(),
           this.available(),
         );
-        this.close();
-        this.deps.onChange();
+        void this.apply(() => {
+          this.metrics = filter;
+        });
       } catch (error) {
         this.error = (error as Error).message;
         this.deps.repaint();
@@ -208,6 +223,7 @@ export class PopulationFilterDock {
     const mode = text
       ? theme.fg("accent", "[Text]") + theme.fg("muted", "  Metrics")
       : theme.fg("muted", "Text  ") + theme.fg("accent", "[Metrics]");
+    if (this.pending) return [mode, theme.fg("muted", "Refreshing Workers…")];
     if (text) return [mode, ...this.textInput.render(width)];
 
     const lines = this.metricEditor.render(width);

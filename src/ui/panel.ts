@@ -56,7 +56,7 @@ export class ResearchPanel implements Component, Focusable {
   private tab = 0;
   private loadError = "";
   private stopped = false;
-  private loading = false;
+  private refreshing?: Promise<boolean>;
   private connected = true;
   private reviewFromWorker: string | null = null;
   private tabRegions: TabRegion[] = [];
@@ -93,7 +93,7 @@ export class ResearchPanel implements Component, Focusable {
       preferences,
       readOnly: () => this.readOnly,
       refresh: () => void this.refresh(),
-      refreshing: () => this.loading,
+      refreshing: () => !!this.refreshing,
       repaint,
       onError: (message) => {
         this.loadError = message;
@@ -125,7 +125,14 @@ export class ResearchPanel implements Component, Focusable {
       open,
       repaint,
     });
-    this.population = new PopulationPage({ tui, theme, data, open, repaint });
+    this.population = new PopulationPage({
+      tui,
+      theme,
+      data,
+      open,
+      repaint,
+      refresh: () => this.refreshSnapshot(true),
+    });
     this.settings = new SettingsPage({
       theme,
       data,
@@ -220,15 +227,32 @@ export class ResearchPanel implements Component, Focusable {
   }
 
   async refresh() {
-    if (this.loading || this.pane.busy || this.stopped) return;
-    this.loading = true;
+    await this.refreshSnapshot(false);
+  }
+
+  private async refreshSnapshot(fresh: boolean): Promise<boolean> {
+    if (fresh) {
+      while (this.refreshing) await this.refreshing;
+    }
+    if (this.refreshing) return this.refreshing;
+    if ((!fresh && this.pane.busy) || this.stopped) return false;
+    this.refreshing = this.loadSnapshot(fresh);
+    try {
+      return await this.refreshing;
+    } finally {
+      this.refreshing = undefined;
+      if (!this.stopped) this.repaint();
+    }
+  }
+
+  private async loadSnapshot(fresh: boolean): Promise<boolean> {
     try {
       let data: Snapshot;
       try {
         data = await snapshot(
           this.connection,
           this.snapshots,
-          this.data ?? undefined,
+          fresh ? undefined : (this.data ?? undefined),
         );
       } catch (error) {
         this.connected = false;
@@ -236,7 +260,7 @@ export class ResearchPanel implements Component, Focusable {
         this.input.disable();
         throw error;
       }
-      if (this.stopped) return;
+      if (this.stopped) return false;
       this.connected = true;
       this.data = data;
       this.loadError = "";
@@ -244,12 +268,11 @@ export class ResearchPanel implements Component, Focusable {
         this.input.disable();
       this.population.sync();
       await this.pane.sync(data);
+      return true;
     } catch (error) {
       if (!this.stopped)
         this.loadError = error instanceof Error ? error.message : String(error);
-    } finally {
-      this.loading = false;
-      if (!this.stopped) this.repaint();
+      return false;
     }
   }
 

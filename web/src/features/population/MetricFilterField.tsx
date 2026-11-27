@@ -13,11 +13,13 @@ export function MetricFilterField({
   metrics,
   example,
   applied,
+  searching,
   onApply,
 }: {
   metrics: readonly FilterMetric[];
   example: string;
   applied: MetricFilter | null;
+  searching: boolean;
   onApply: (filter: MetricFilter | null) => void;
 }) {
   const [draft, setDraft] = useState(applied?.expression ?? "");
@@ -78,6 +80,7 @@ export function MetricFilterField({
       className="population-metric-filter"
       onSubmit={(event) => {
         event.preventDefault();
+        if (searching) return;
         setSuggesting(false);
         try {
           const filter = compileMetricFilter(draft, metrics);
@@ -167,6 +170,7 @@ export function MetricFilterField({
             icon={X}
             label="Clear metric filter"
             size="sm"
+            disabled={searching}
             onClick={() => {
               setDraft("");
               setCaret(0);
@@ -181,9 +185,9 @@ export function MetricFilterField({
       <Button
         type="submit"
         variant={dirty ? "primary" : "default"}
-        disabled={!dirty}
+        disabled={searching}
       >
-        Apply
+        {searching ? "Searching…" : "Apply"}
       </Button>
       <div className="population-metric-hint" id={id + "-hint"}>
         {error ? (

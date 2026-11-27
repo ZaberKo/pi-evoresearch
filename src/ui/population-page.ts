@@ -64,6 +64,7 @@ export class PopulationPage implements Focusable {
       data: () => Snapshot | null;
       open: (role: "worker" | "reviewer", workerId: string) => void;
       repaint: () => void;
+      refresh: () => Promise<boolean>;
     },
   ) {
     this.filter = new PopulationFilterDock({
@@ -71,6 +72,7 @@ export class PopulationPage implements Focusable {
       theme: deps.theme,
       data: deps.data,
       repaint: deps.repaint,
+      refresh: deps.refresh,
       onChange: () => {
         this.listLayout = undefined;
         this.selectIndex(this.rows(), 0);

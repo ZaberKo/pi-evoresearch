@@ -11,6 +11,7 @@ export function PopulationPage({
   selected,
   readonly,
   historical,
+  refreshForSearch,
   pendingCount,
   onDismissPending,
   onSelect,
@@ -23,6 +24,7 @@ export function PopulationPage({
   selected: string | null;
   readonly: boolean;
   historical: boolean;
+  refreshForSearch: () => Promise<boolean>;
   pendingCount: number;
   onDismissPending: () => void;
   onSelect: (id: string | null) => void;
@@ -53,7 +55,12 @@ export function PopulationPage({
           )
         }
       />
-      <Population snapshot={snapshot} selected={selected} onSelect={onSelect} />
+      <Population
+        snapshot={snapshot}
+        selected={selected}
+        onSelect={onSelect}
+        refreshForSearch={refreshForSearch}
+      />
       {selected === "baseline" && (
         <BaselineDetail
           snapshot={snapshot}

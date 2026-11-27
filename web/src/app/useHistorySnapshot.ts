@@ -109,6 +109,21 @@ export function useHistorySnapshot(
     setAttempt((value) => value + 1);
   }, []);
 
+  const refresh = useCallback(async () => {
+    const current = state.current;
+    const target = current.wanted;
+    if (researchId === null || target === null || current.loaded !== target)
+      return false;
+    const next = await snapshots.read(
+      researchId,
+      (path) => api<SnapshotResponse>(path),
+      { asOf: target, timeline },
+    );
+    if (current.wanted !== target || current.loaded !== target) return false;
+    setSnapshot(next);
+    return true;
+  }, [researchId, snapshots, timeline]);
+
   return {
     cursor,
     snapshot,
@@ -121,6 +136,7 @@ export function useHistorySnapshot(
       (!snapshot || timelinePosition(snapshot) !== cursor),
     seek,
     retry,
+    refresh,
     reset,
     clearError: () => setError(null),
   };

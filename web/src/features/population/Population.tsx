@@ -1,12 +1,4 @@
-import {
-  memo,
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getBezierPath,
   Position,
@@ -29,7 +21,13 @@ import {
   activateFocusedNode,
   useNodeMeasurements,
 } from "@/components/FlowCanvas";
-import { Badge, SegmentedControl, Select, StatusBadge } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  SegmentedControl,
+  Select,
+  StatusBadge,
+} from "@/components/ui";
 import { frontier, resultPoints, terminal } from "@/lib/model";
 import { workerState } from "@/lib/status";
 import { candidateNodeTypes, type CandidateGraphNode } from "./CandidateNode";
@@ -55,18 +53,22 @@ export const Population = memo(function Population({
   snapshot,
   selected,
   onSelect,
+  refreshForSearch,
 }: {
   snapshot: Snapshot;
   selected: string | null;
   onSelect: (id: string) => void;
+  refreshForSearch: () => Promise<boolean>;
 }) {
+  const [textDraft, setTextDraft] = useState("");
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState<Filter>("all"),
     [collapsed, setCollapsed] = useState(new Set<string>());
   const [filterMode, setFilterMode] = useState<FilterMode>("text");
   const [metricFilter, setMetricFilter] = useState<MetricFilter | null>(null);
-  const deferredSearch = useDeferredValue(search.toLowerCase());
-  const query = filterMode === "text" ? deferredSearch : "";
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
+  const query = filterMode === "text" ? search.toLowerCase() : "";
   const branchFilter = filterMode === "text" ? filter : "all";
   const appliedMetrics = filterMode === "metrics" ? metricFilter : null;
   const [mobile, setMobile] = useState(
@@ -78,6 +80,24 @@ export const Population = memo(function Population({
     width: number;
     height: number;
   }>();
+
+  async function applySearch(apply: () => void) {
+    if (searching) return;
+    setSearching(true);
+    setSearchError("");
+    try {
+      if (await refreshForSearch()) apply();
+      else
+        setSearchError(
+          "The displayed research changed. Submit the filter again.",
+        );
+    } catch (error) {
+      setSearchError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSearching(false);
+    }
+  }
+
   useEffect(() => {
     const media = window.matchMedia(mobileCanvasQuery);
     const update = () => setMobile(media.matches);
@@ -384,16 +404,27 @@ export const Population = memo(function Population({
             onChange={setFilterMode}
           />
           {filterMode === "text" ? (
-            <label className="search">
-              <Search aria-hidden />
-              <input
-                type="search"
-                aria-label="Search workers"
-                placeholder="Search proposal descriptions…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
+            <form
+              className="population-text-filter"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void applySearch(() => setSearch(textDraft));
+              }}
+            >
+              <label className="search">
+                <Search aria-hidden />
+                <input
+                  type="search"
+                  aria-label="Search workers"
+                  placeholder="Search proposal descriptions…"
+                  value={textDraft}
+                  onChange={(event) => setTextDraft(event.target.value)}
+                />
+              </label>
+              <Button type="submit" disabled={searching}>
+                {searching ? "Searching…" : "Search"}
+              </Button>
+            </form>
           ) : (
             <MetricFilterField
               metrics={metrics}
@@ -402,9 +433,13 @@ export const Population = memo(function Population({
                 research.baseline.result,
               )}
               applied={metricFilter}
-              onApply={setMetricFilter}
+              searching={searching}
+              onApply={(filter) =>
+                void applySearch(() => setMetricFilter(filter))
+              }
             />
           )}
+          {searchError && <div role="alert">{searchError}</div>}
         </div>
         {filterMode === "text" && (
           <Select

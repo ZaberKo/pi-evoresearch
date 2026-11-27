@@ -24,9 +24,10 @@ TUI Population 将 baseline 和全部 Worker 平铺显示，Worker 按创建时�
 
 Dashboard 树从左到右按代码继承代数排列。Baseline 是第 0 代，直接继承它的 Worker 是第 1 代。同代 Worker 可以在不同时间运行和完成。文本搜索、**Active branches** 和 **Frontier branches** 保留匹配 Worker 及其祖先，各列按创建顺序向上排紧。**All workers** 下手动折叠会保留各节点的布局位置，方便展开后继续浏览。Worker 修复或增加 run 不新增节点。选择一个节点不会改变 Researcher 的派发策略。
 
-- **Text** 只在 Worker 条目显示的提案描述中查找文本，忽略大小写。TUI 用 `Ctrl+F` 打开筛选，按 `Enter` 关闭输入并保留筛选，按 `Esc` 清除文本筛选。
+- **Text** 只在 Worker 条目显示的提案描述中查找文本，忽略大小写。按 `Enter` 提交搜索，Dashboard 也可点 **Search**。TUI 用 `Ctrl+F` 打开输入，提交成功后关闭输入，按 `Esc` 清除文本筛选。
 - **Metrics** 支持 `loss <= 0.2 && (latency_ms <= 30 || !(memory_mb > 500))` 这样的条件。用 `==` 判断相等，含标点的指标名加双引号，例如 `"mAP@0.5" >= 0.8`。只读取已完成 Worker 的正式结果，支持数值主目标和数值辅助观测。Dashboard 按当前回放时点计算，只展示匹配的 Worker 并保留它们的代数。Baseline 始终作为参照显示。
 - Dashboard 点击 **Metrics**，输入指标名时可从提示中选择，也可用 `↓` 浏览、`Tab` 补全。TUI 按 `Ctrl+F` 后用 `Shift+Tab` 切换到 **Metrics**，按 `Tab` 补全。按 `Enter` 应用条件，语法有误时保留上一次已应用的筛选。`Esc` 先关闭补全，再放弃草稿。清空条件后按 `Enter` 即可移除筛选，Dashboard 也可用输入框中的清除按钮。
+- 每次提交 **Text** 或 **Metrics** 搜索都先读取 Worker，再应用条件。实时模式读取最新的 Worker，Dashboard 回放时读取当前选中的历史时点。修改输入文字只更新草稿。
 
 Worker 状态与结果优劣分开：审查反馈供 Worker 判断和修复，completed 表示结果已正式接受。未完成结果不参加排名；baseline 参与比较但不增加已完成 Worker 数。分数变差仍可完成并作为父代。
 

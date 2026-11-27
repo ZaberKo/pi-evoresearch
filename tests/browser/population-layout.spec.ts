@@ -90,12 +90,26 @@ test("packs filtered branches without moving them to different generations", asy
     await expect.poll(() => position("frontier-child")).toEqual(frontier);
     const search = page.getByRole("searchbox", { name: "Search workers" });
     await search.fill("CALIBRATE");
+    await expect(cards).toHaveCount(6);
+    const freshRead = () =>
+      page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return (
+          url.pathname === "/api/snapshot" && !url.searchParams.has("if_seq")
+        );
+      });
+    await Promise.all([freshRead(), search.press("Enter")]);
     await expect(cards).toHaveCount(3);
     await expect
       .poll(() => position("frontier-child"))
       .toEqual({ x: frontier.x, y: 0 });
+    await Promise.all([freshRead(), search.press("Enter")]);
+    await expect(
+      page.getByRole("button", { name: "Search", exact: true }),
+    ).toBeEnabled();
 
     await search.fill("CACHE SAVINGS");
+    await search.press("Enter");
     await expect(cards).toHaveCount(1);
     await expect(node("baseline")).toBeVisible();
   } finally {
@@ -191,6 +205,7 @@ test("filters completed Workers by metrics in live and recorded Population views
 
     // Text keeps its existing branch context and restores its query on return.
     await text.fill("UNFINISHED");
+    await text.press("Enter");
     await expect(cards).toHaveCount(3);
     await metrics.click();
     await expect(expression).toBeFocused();
@@ -247,6 +262,17 @@ test("filters completed Workers by metrics in live and recorded Population views
       .fill(String(early));
     await expect(matches).toHaveText("0 matches");
     await expect(expression).toHaveValue(filter);
+    await Promise.all([
+      page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return (
+          url.pathname === "/api/snapshot" &&
+          url.searchParams.get("as_of") === String(early)
+        );
+      }),
+      expression.press("Enter"),
+    ]);
+    await expect(matches).toHaveText("0 matches");
     await page.getByRole("button", { name: "Return to current state" }).click();
     await expect(matches).toHaveText("1 match");
 
@@ -491,11 +517,12 @@ for (const objectiveCount of [1, 3, 5, 6]) {
         .click();
       await expect(cards).toHaveCount(3);
       await expect.poll(separated).toBe(true);
-      await page
-        .getByRole("searchbox", { name: "Search workers" })
-        .fill("proposal 3");
+      const search = page.getByRole("searchbox", { name: "Search workers" });
+      await search.fill("proposal 3");
+      await search.press("Enter");
       await expect(cards).toHaveCount(1);
-      await page.getByRole("searchbox", { name: "Search workers" }).fill("");
+      await search.fill("");
+      await search.press("Enter");
       await expect(cards).toHaveCount(3);
       await expect.poll(separated).toBe(true);
       for (const theme of ["dark", "light"] as const) {

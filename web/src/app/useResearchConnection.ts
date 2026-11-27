@@ -64,7 +64,7 @@ export function useResearchConnection() {
     notifiedSeq = useRef(0),
     mounted = useRef(false),
     knownWorkers = useRef<number | null>(null),
-    reloadRef = useRef<() => Promise<void>>(async () => {});
+    reloadRef = useRef<(fresh?: boolean) => Promise<void>>(async () => {});
 
   useEffect(() => {
     mounted.current = true;
@@ -99,65 +99,72 @@ export function useResearchConnection() {
       )
         retry();
     };
+    const readLatest = async (fresh: boolean): Promise<void> => {
+      const before = liveSnapshot.current;
+      const next = await snapshots.read(
+        metaRef.current!.research_id,
+        (path) => api<SnapshotReadResponse>(path),
+        {
+          timeline: metaRef.current!.timeline,
+          previous: fresh ? undefined : (before ?? undefined),
+        },
+      );
+      if (cancelled) return;
+      next.prior ??= metaRef.current?.prior;
+      const current = liveSnapshot.current;
+      // Runtime samples can arrive while an HTTP snapshot of the same event
+      // is in flight. Keep the telemetry already received for that event.
+      if (
+        current &&
+        current !== before &&
+        current.as_of_seq === next.as_of_seq
+      ) {
+        next.llm = current.llm;
+        next.usage = current.usage;
+        next.evaluation_queue = current.evaluation_queue;
+      }
+      // Notifications describe a moving target. Publish verified progress
+      // without waiting for event production to stop, and never move backward.
+      if (next.as_of_seq >= seqRef.current) {
+        seqRef.current = next.as_of_seq;
+        setLatest(timelinePosition(next));
+        liveSnapshot.current = next;
+        setLiveStopped(isResearchStopped(next.research));
+        if (liveRef.current) setSnapshot(next);
+        const added =
+          knownWorkers.current === null
+            ? 0
+            : Math.max(0, next.workers.length - knownWorkers.current);
+        if (added) setPendingCount((n) => n + added);
+        knownWorkers.current = next.workers.length;
+      }
+    };
     const fetchLatest = (): Promise<void> => {
       dirty = true;
       if (refreshing) return refreshing;
       dirty = false;
       let succeeded = false;
-      refreshing = (async () => {
-        const before = liveSnapshot.current;
-        const next = await snapshots.read(
-          metaRef.current!.research_id,
-          (path) => api<SnapshotReadResponse>(path),
-          {
-            timeline: metaRef.current!.timeline,
-            previous: before ?? undefined,
-          },
-        );
-        if (cancelled) return;
-        next.prior ??= metaRef.current?.prior;
-        const current = liveSnapshot.current;
-        // Runtime samples can arrive while an HTTP snapshot of the same event
-        // is in flight. Keep the telemetry already received for that event.
-        if (
-          current &&
-          current !== before &&
-          current.as_of_seq === next.as_of_seq
-        ) {
-          next.llm = current.llm;
-          next.usage = current.usage;
-          next.evaluation_queue = current.evaluation_queue;
-        }
-        // Notifications describe a moving target. Publish verified progress
-        // without waiting for event production to stop, and never move backward.
-        if (next.as_of_seq >= seqRef.current) {
-          seqRef.current = next.as_of_seq;
-          setLatest(timelinePosition(next));
-          liveSnapshot.current = next;
-          setLiveStopped(isResearchStopped(next.research));
-          if (liveRef.current) setSnapshot(next);
-          const added =
-            knownWorkers.current === null
-              ? 0
-              : Math.max(0, next.workers.length - knownWorkers.current);
-          if (added) setPendingCount((n) => n + added);
-          knownWorkers.current = next.workers.length;
-        }
-        dirty ||= next.as_of_seq < notifiedSeq.current;
-        succeeded = true;
-      })().finally(() => {
-        refreshing = undefined;
-        // Each caller awaits one read. Further changes trigger a separate,
-        // coalesced read rather than keeping commands or Return to live pending.
-        if (succeeded && dirty && !cancelled) void fetchLatest().catch(recover);
-      });
+      refreshing = readLatest(false)
+        .then(() => {
+          dirty ||= seqRef.current < notifiedSeq.current;
+          succeeded = true;
+        })
+        .finally(() => {
+          refreshing = undefined;
+          // Each caller awaits one read. Further changes trigger a separate,
+          // coalesced read rather than keeping commands or Return to live pending.
+          if (succeeded && dirty && !cancelled)
+            void fetchLatest().catch(recover);
+        });
       return refreshing;
     };
-    reloadRef.current = () =>
-      fetchLatest().catch((error) => {
-        recover(error);
-        throw error;
-      });
+    reloadRef.current = (fresh = false) =>
+      fresh
+        ? readLatest(true)
+        : fetchLatest().catch((error) => {
+            recover(error);
+            throw error;
+          });
     const connect = async () => {
       try {
         await authenticate();
@@ -342,6 +349,12 @@ export function useResearchConnection() {
     [cursor, history.seek],
   );
 
+  const refreshPopulation = useCallback(async () => {
+    if (!liveRef.current) return history.refresh();
+    await reloadRef.current(true);
+    return mounted.current && liveRef.current;
+  }, [history.refresh]);
+
   const historical = cursor !== null;
   const controlsUnavailable =
     historical ||
@@ -370,6 +383,7 @@ export function useResearchConnection() {
     },
     pendingCount,
     clearPending: () => setPendingCount(0),
+    refreshPopulation,
     send,
     seek,
     retryHistory: history.retry,

@@ -50,9 +50,20 @@ describe("Research panel navigation", () => {
       output.indexOf("Worker child"),
     );
     panel.handleInput("\x06");
+    vi.mocked(client.snapshot).mockClear();
     panel.handleInput("KERNEL");
     expect(panel.render(120).join("\n")).toContain("Filter › KERNEL");
+    expect(panel.render(120).join("\n")).toContain("Worker second");
+    expect(client.snapshot).not.toHaveBeenCalled();
     panel.handleInput("\r");
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("filter “KERNEL”"),
+    );
+    expect(client.snapshot).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      undefined,
+    );
     const filtered = panel.render(120).join("\n");
     expect(filtered).not.toContain("Filter › ");
     expect(filtered).toContain("filter “KERNEL”");
@@ -65,8 +76,10 @@ describe("Research panel navigation", () => {
       panel.handleInput("\x15");
       panel.handleInput(query);
       panel.handleInput("\r");
+      await vi.waitFor(() =>
+        expect(panel.render(120).join("\n")).toContain(`filter “${query}”`),
+      );
       const output = panel.render(120).join("\n");
-      expect(output).toContain(`filter “${query}”`);
       expect(output).toContain("Baseline + 0 Workers");
     }
   });
@@ -110,7 +123,7 @@ describe("Research panel navigation", () => {
     panel.handleInput("<= 0.2 && !(latency_ms >= 30)");
     expect(output()).toContain("Worker slow");
     panel.handleInput("\r");
-    expect(output()).toContain("1 matching Worker");
+    await vi.waitFor(() => expect(output()).toContain("1 matching Worker"));
     expect(output()).toContain("Worker fast");
     expect(output()).not.toContain("Worker slow");
     expect(output()).not.toContain("Worker running");
@@ -127,7 +140,7 @@ describe("Research panel navigation", () => {
     expect(output()).toContain("loss <= 0.2 && !(latency_ms >= 30)");
     panel.handleInput("\x15");
     panel.handleInput("\r");
-    expect(output()).toContain("Baseline + 3 Workers");
+    await vi.waitFor(() => expect(output()).toContain("Baseline + 3 Workers"));
   });
 
   it("keeps selection and viewport together when paging or jumping in Population", async () => {
@@ -189,12 +202,15 @@ describe("Research panel navigation", () => {
     panel.handleInput("\x06"); // Ctrl+F
     panel.handleInput("Group A");
     panel.handleInput("\r");
+    await vi.waitFor(() => expect(output()).toContain("filter “Group A”"));
     panel.handleInput("\x1b[1;5F");
     expect(output()).toContain("› Worker worker-18");
 
     panel.handleInput("\x06");
+    panel.handleInput("\x15");
     panel.handleInput("No matches");
     panel.handleInput("\r");
+    await vi.waitFor(() => expect(output()).toContain("filter “No matches”"));
     panel.handleInput("\x1b[1;5F");
     expect(output()).toContain("› Baseline");
   });
@@ -264,7 +280,11 @@ describe("Research panel navigation", () => {
       panel.handleInput("2");
       panel.handleInput("\x06");
       panel.handleInput("Proposal 14");
-      panel.render(120);
+      panel.handleInput("\r");
+      await vi.waitFor(() =>
+        expect(panel.render(120).join("\n")).toContain("filter “Proposal 14”"),
+      );
+      panel.handleInput("\x06");
       panel.handleInput("\x1b");
       expect(panel.render(120).join("\n")).toContain("› Worker worker-14");
       panel.handleInput("\r");
@@ -306,6 +326,11 @@ describe("Research panel navigation", () => {
     panel.handleInput("2");
     panel.handleInput("\x06");
     panel.handleInput("no-match");
+    panel.handleInput("\r");
+    await vi.waitFor(() =>
+      expect(panel.render(120).join("\n")).toContain("filter “no-match”"),
+    );
+    panel.handleInput("\x06");
     panel.handleInput("\x1b");
     panel.handleInput("\r");
     expect(panel.render(120).join("\n")).toMatch(
