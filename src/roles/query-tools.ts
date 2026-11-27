@@ -23,8 +23,8 @@ Filter examples
 {"status":"completed","result.primary.loss":{"$lt":0.2}}
 
 Use get_worker for more details, including assignment and report paths.
-Copy next_cursor unchanged with the same filters and sort to continue the original snapshot.
-A null next_cursor marks the last page. Omit cursor to query current state.`;
+Pagination takes the previous next_cursor as cursor and requires the same filters and sort. A null next_cursor marks the last page.
+All pages use the results saved by the first request. Omitting cursor starts a new query against the latest Worker data and invalidates cursors from the previous query.`;
 
 const output = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value) }],

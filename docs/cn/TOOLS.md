@@ -239,9 +239,9 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 
 `sort.field` 为 `created_at`、`finished_at` 或 `primary`；primary 须给已声明的 `key`。`direction` 可为 asc/desc，默认 desc；默认按创建时间倒序，同值按 Worker ID 排序。
 
-把返回的 `next_cursor` 原样作为下一次 `cursor`，保持 filters/sort 不变。null 表示结束。期间新增或变化的 Worker 不进入这组旧分页；需要最新结果时省略 cursor。
+把返回的 `next_cursor` 原样作为下一次 `cursor`，保持 filters/sort 不变。`null` 表示结束。每一页都从第一页保存的结果中取数据。要查询新增或更新的 Worker，省略 cursor 重新查第一页。
 
-游标内部是 Base64URL 编码的 `{seq,offset,query}` 加 HMAC：seq 固定首次研究版本，offset 是下一页起点，query 绑定研究与查询条件。Agent 无需解码或构造。对象键顺序不影响查询身份，数组顺序保留。
+每个查询工具实例最多在内存中保存一份分页结果。一轮新查询成功后，上一轮的 cursor 失效。工具会提示省略 cursor 重新查询。cursor 绑定保存的结果、下一页起点及查询条件。筛选对象的键顺序不影响校验。
 
 ## get_worker
 

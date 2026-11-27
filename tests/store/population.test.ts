@@ -83,13 +83,13 @@ it("keeps fork ancestry read-only and scopes Worker queries to one branch", asyn
         created_at: c.created_at - 1,
       }),
     );
-    expect(queries.list().total_workers).toBe(4);
     const rest = queries.list({}, undefined, first.next_cursor!, 5);
     expect(rest.total_workers).toBe(3);
     expect(rest.workers.map((worker) => worker.worker_id)).toEqual([
       b.worker_id,
       a.worker_id,
     ]);
+    expect(queries.list().total_workers).toBe(4);
     expect(
       queries
         .list({ status: "failed" })

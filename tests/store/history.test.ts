@@ -271,12 +271,14 @@ describe("SQLite historical queries", () => {
     expect(next.workers.map((w) => w.result!.primary.loss)).toEqual([
       31, 32, 33, 34, 35,
     ]);
-    expect(
-      queries.list({}, { field: "primary", key: "loss", direction: "asc" })
-        .workers[0]!.worker_id,
-    ).toBe("w035");
+    const fresh = queries.list(
+      {},
+      { field: "primary", key: "loss", direction: "asc" },
+    );
+    expect(fresh.total_workers).toBe(36);
+    expect(fresh.workers[0]!.worker_id).toBe("w035");
   });
-  it("keeps tie and missing-value ordering when a cursor crosses into history", () => {
+  it("keeps tie and missing-value ordering across cursor pages", () => {
     const { add, queries, store, research } = fixture();
     const first = add(1);
     const running = add(2);
@@ -288,23 +290,16 @@ describe("SQLite historical queries", () => {
       store.saveWorker(m, { ...first, worker_id: "w001-a" }),
     );
     const filters = { description: { $regex: "Explore" } };
-    const pages = (["created_at", "finished_at", "primary"] as const).flatMap(
-      (field) =>
-        (["asc", "desc"] as const).map((direction) => {
-          const sort = { field, key: "loss", direction };
-          return {
-            sort,
-            all: queries.list(filters, sort),
-            first: queries.list(filters, sort, undefined, 1),
-          };
-        }),
-    );
-    add(4);
-    for (const { all, first, sort } of pages) {
-      expect(queries.list(filters, sort, first.next_cursor!, 10)).toEqual({
-        ...all,
-        workers: all.workers.slice(1),
-      });
+    for (const field of ["created_at", "finished_at", "primary"] as const) {
+      for (const direction of ["asc", "desc"] as const) {
+        const sort = { field, key: "loss", direction };
+        const all = queries.list(filters, sort);
+        const first = queries.list(filters, sort, undefined, 1);
+        expect(queries.list(filters, sort, first.next_cursor!, 10)).toEqual({
+          ...all,
+          workers: all.workers.slice(1),
+        });
+      }
     }
   });
   it("filters recorded assignments by regex across cursor pages", () => {
@@ -327,9 +322,8 @@ describe("SQLite historical queries", () => {
     });
     expect(first.next_cursor).not.toBeNull();
     add(12);
-    expect(queries.list(filters).total_workers).toBe(3);
 
-    const replay = vi.spyOn(store, "snapshot");
+    const prepare = vi.spyOn(store.db, "prepare");
     const next = queries.list(
       {
         status: "completed",
@@ -345,7 +339,6 @@ describe("SQLite historical queries", () => {
       next_cursor: null,
     });
     next.workers[0]!.result!.primary.loss = -1;
-    add(13);
     expect(
       queries.list(filters, undefined, first.next_cursor!, 1),
     ).toMatchObject({
@@ -353,9 +346,18 @@ describe("SQLite historical queries", () => {
       workers: [{ worker_id: "w001", result: { primary: { loss: 1 } } }],
       next_cursor: null,
     });
-    expect(replay).toHaveBeenCalledTimes(1);
+    expect(prepare).not.toHaveBeenCalled();
+    prepare.mockRestore();
+
+    expect(queries.list(filters)).toMatchObject({
+      total_workers: 3,
+      next_cursor: null,
+    });
+    expect(() => queries.list(filters, undefined, first.next_cursor!)).toThrow(
+      "cursor has expired. Omit cursor",
+    );
   });
-  it("leaves rolled back history out of the pagination cache", () => {
+  it("keeps uncommitted Worker data out of the pagination cache", () => {
     const { add, queries, store, research } = fixture();
     const older = add(1);
     add(2);
@@ -370,18 +372,17 @@ describe("SQLite historical queries", () => {
     const next = (cursor: string) =>
       queries.list({}, undefined, cursor).workers[0]!.result!.primary.loss;
 
+    const committedCursor = first();
     expect(() =>
       store.batch((mutate) => {
         saveLoss(mutate, 10);
-        const cursor = first();
-        mutate(research.research_id, "refresh", (m) => {
-          m.research.researcher_refresh_count++;
-        });
-        expect(next(cursor)).toBe(10);
+        expect(first).toThrow("requires a committed database read");
+        expect(next(committedCursor)).toBe(1);
         throw new Error("Rollback the batch");
       }),
     ).toThrow("Rollback the batch");
 
+    expect(next(committedCursor)).toBe(1);
     saveLoss(store.mutate.bind(store), 20);
     const cursor = first();
     add(3);
@@ -632,15 +633,11 @@ describe("SQLite historical queries", () => {
   it("accepts reordered filter keys in the same cursor query", () => {
     const { add, queries } = fixture();
     for (let n = 1; n <= 3; n++) add(n);
-    const page = queries.list(
-      {
-        "result.primary.loss": { $gt: 0, $lt: 4 },
-        "result.selected_runs": { $size: 1 },
-      },
-      { field: "created_at" },
-      undefined,
-      1,
-    );
+    const filters = {
+      "result.primary.loss": { $gt: 0, $lt: 4 },
+      "result.selected_runs": { $size: 1 },
+    };
+    const page = queries.list(filters, { field: "created_at" }, undefined, 1);
     const second = queries.list(
       {
         "result.selected_runs": { $size: 1 },
@@ -651,6 +648,18 @@ describe("SQLite historical queries", () => {
       1,
     );
     expect(second.workers[0]?.worker_id).toBe("w002");
+    expect(
+      queries.list(filters, undefined, second.next_cursor!, 1).workers[0]
+        ?.worker_id,
+    ).toBe("w001");
+
+    const fresh = queries.list(filters, undefined, undefined, 1);
+    expect(() => queries.list(filters, undefined, page.next_cursor!)).toThrow(
+      "cursor has expired. Omit cursor",
+    );
+    expect(queries.list(filters, undefined, fresh.next_cursor!, 1)).toEqual(
+      expect.objectContaining({ workers: second.workers, total_workers: 3 }),
+    );
   });
   it("rejects cursor suffixes, tampering, query reuse and malformed filters", () => {
     const { add, queries } = fixture();
@@ -666,7 +675,10 @@ describe("SQLite historical queries", () => {
     ).toThrow();
     expect(() =>
       queries.list({ "result.primary.loss": 100 }, undefined, cursor),
-    ).toThrow();
+    ).toThrow("Cursor belongs to a different query");
+    expect(() =>
+      queries.list({}, { field: "created_at", direction: "asc" }, cursor),
+    ).toThrow("Cursor belongs to a different query");
     expect(() =>
       queries.list({ unknown_field: "completed" } as never),
     ).toThrow();

@@ -1,16 +1,17 @@
 import { workerListFilter, canonicalFilter } from "./worker-filter.js";
-import { workerOrder } from "./worker-order.js";
+import { normalizeWorkerSort, workerOrder } from "./worker-order.js";
 import { git } from "../git.js";
 import { resolve, join } from "node:path";
 import { access } from "node:fs/promises";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, count, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type {
   Worker,
   ListFilters,
   ListSort,
   Page,
   WorkerList,
+  WorkerSummary,
   WorkerDetails,
 } from "../protocol/index.js";
 import { Store } from "./index.js";
@@ -36,17 +37,20 @@ function completedResult(worker: Worker) {
   return worker.result;
 }
 
-type WorkerPageRequest = {
-  filter: ReturnType<typeof workerListFilter>;
-  order: ReturnType<typeof workerOrder>;
+type CursorPosition = {
+  query: string;
   offset: number;
-  limit: number;
+  seq?: number;
+  cacheId?: string;
 };
+
+const invalidCursor =
+  "Invalid cursor. Copy next_cursor unchanged from this query, or omit cursor to start a fresh query.";
 
 export class Queries {
   readonly key: string;
   private readonly population: PopulationReader;
-  private historyFrame?: { seq: number; workers: readonly Worker[] };
+  private workerListCache?: { id: string; rows: readonly WorkerSummary[] };
   constructor(
     readonly store: Store,
     readonly researchId: string,
@@ -68,62 +72,42 @@ export class Queries {
       .from(sql`json_each(${JSON.stringify(researchIds)})`);
     return inArray(workers.research_id, ids);
   }
-  private cursor(seq: number, offset: number, query: string) {
-    const body = Buffer.from(JSON.stringify({ seq, offset, query })).toString(
-      "base64url",
-    );
+  private cursor(position: CursorPosition) {
+    const body = Buffer.from(JSON.stringify(position)).toString("base64url");
     return (
       body +
       "." +
       createHmac("sha256", this.key).update(body).digest("base64url")
     );
   }
-  private position(cursor: string | undefined, query: string, latest: number) {
-    let value = { seq: latest, offset: 0, query };
-    if (cursor !== undefined) {
-      if (typeof cursor !== "string" || cursor.length > 4096)
-        fail(
-          "Invalid cursor. Copy next_cursor unchanged from this query, or omit cursor to start a fresh query.",
-        );
-      const parts = cursor.split(".");
-      const [body, sign] = parts;
-      if (parts.length !== 2 || !body || !sign)
-        fail(
-          "Invalid cursor. Copy next_cursor unchanged from this query, or omit cursor to start a fresh query.",
-        );
-      const expected = createHmac("sha256", this.key)
-        .update(body)
-        .digest("base64url");
-      if (
-        Buffer.byteLength(sign) !== Buffer.byteLength(expected) ||
-        !timingSafeEqual(Buffer.from(sign), Buffer.from(expected))
-      )
-        fail(
-          "Invalid cursor. Copy next_cursor unchanged from this query, or omit cursor to start a fresh query.",
-        );
-      try {
-        value = JSON.parse(Buffer.from(body, "base64url").toString());
-      } catch {
-        fail(
-          "Invalid cursor. Copy next_cursor unchanged from this query, or omit cursor to start a fresh query.",
-        );
-      }
-      if (
-        !value ||
-        typeof value !== "object" ||
-        value.query !== query ||
-        !Number.isSafeInteger(value.offset) ||
-        value.offset < 0
-      )
-        fail(
-          "Cursor belongs to a different query. Keep the original filters and sort, or omit cursor when changing them.",
-        );
+  private readCursor(cursor: string, query: string): CursorPosition {
+    if (typeof cursor !== "string" || cursor.length > 4096) fail(invalidCursor);
+    const parts = cursor.split(".");
+    const [body, sign] = parts;
+    if (parts.length !== 2 || !body || !sign) fail(invalidCursor);
+    const expected = createHmac("sha256", this.key)
+      .update(body)
+      .digest("base64url");
+    if (
+      Buffer.byteLength(sign) !== Buffer.byteLength(expected) ||
+      !timingSafeEqual(Buffer.from(sign), Buffer.from(expected))
+    )
+      fail(invalidCursor);
+    let value: CursorPosition;
+    try {
+      value = JSON.parse(Buffer.from(body, "base64url").toString());
+    } catch {
+      fail(invalidCursor);
     }
-    if (!Number.isSafeInteger(value.seq) || value.seq < 1 || value.seq > latest)
+    if (
+      !value ||
+      typeof value !== "object" ||
+      value.query !== query ||
+      !Number.isSafeInteger(value.offset) ||
+      value.offset < 0
+    )
       fail(
-        "Invalid cursor version. Expected an integer from 1 to " +
-          latest +
-          "; omit cursor for current state.",
+        "Cursor belongs to a different query. Keep the original filters and sort, or omit cursor when changing them.",
       );
     return value;
   }
@@ -133,153 +117,103 @@ export class Queries {
     cursor?: string,
     limit = 30,
   ): WorkerList {
-    // A nested read might see uncommitted events from the caller's transaction.
-    const cacheHistory = !this.store.db.inTransaction;
-    return this.store.read(() =>
-      this.listInTransaction(filters, sort, cursor, limit, cacheHistory),
-    );
-  }
-
-  private listInTransaction(
-    filters: ListFilters,
-    sort: ListSort,
-    cursor: string | undefined,
-    limit: number,
-    cacheHistory: boolean,
-  ): WorkerList {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       fail("limit must be an integer from 1 to 100");
     if (!filters || typeof filters !== "object" || Array.isArray(filters))
       fail("Invalid filters");
-    const research = this.store.getResearch(this.researchId);
-    const filter = workerListFilter(filters);
-    const order = workerOrder(sort, research);
+    const normalizedSort = normalizeWorkerSort(sort);
     const query = hash(
       JSON.stringify({
         research: this.researchId,
         filters: canonicalFilter(filters),
-        sort: order.sort,
+        sort: normalizedSort,
         kind: "list_workers",
       }),
     );
-    const pos = this.position(cursor, query, research.state_version);
-    const request = { filter, order, offset: pos.offset, limit };
-    const historical = pos.seq !== research.state_version;
-    const { page, total } = historical
-      ? this.historicalPage(request, pos.seq, cacheHistory)
-      : this.currentPage(request);
+    let rows: readonly WorkerSummary[];
+    let cacheId: string | undefined;
+    let offset = 0;
+    if (cursor !== undefined) {
+      const position = this.readCursor(cursor, query);
+      const cache = this.workerListCache;
+      if (!cache || position.cacheId !== cache.id)
+        fail(
+          "Worker list cursor has expired. Omit cursor to start a fresh query.",
+        );
+      rows = cache.rows;
+      cacheId = cache.id;
+      offset = position.offset;
+    } else {
+      const inTransaction = this.store.db.inTransaction;
+      rows = this.store.read(() =>
+        this.workerSummaries(filters, normalizedSort),
+      );
+      if (rows.length > limit) {
+        // An enclosing transaction could still roll back the rows just read.
+        if (inTransaction)
+          fail("Worker list pagination requires a committed database read.");
+        cacheId = id();
+      }
+      if (!inTransaction)
+        this.workerListCache = cacheId ? { id: cacheId, rows } : undefined;
+    }
+    const end = offset + limit;
     return {
-      workers: page.map((worker) => {
-        const result =
-          worker.status === "completed" ? completedResult(worker) : null;
-        return {
-          worker_id: worker.worker_id,
-          parent_worker_id: worker.parent_worker_id,
-          description: worker.description,
-          status: worker.status,
-          created_at: worker.created_at,
-          finished_at: worker.finished_at,
-          result: historical ? structuredClone(result) : result,
-        };
-      }),
-      total_workers: total,
+      workers: structuredClone(rows.slice(offset, end)),
+      total_workers: rows.length,
       next_cursor:
-        pos.offset + limit < total
-          ? this.cursor(pos.seq, pos.offset + limit, query)
+        cacheId && end < rows.length
+          ? this.cursor({ cacheId, offset: end, query })
           : null,
     };
   }
 
-  private currentPage({
-    filter: { status, matches },
-    order,
-    offset,
-    limit,
-  }: WorkerPageRequest) {
-    const orm = this.store.orm;
-    const scoped = and(
-      this.workersOwnedBy([this.researchId, ...this.population.ancestorIds()]),
-      status === undefined ? undefined : sql`${workers.status} = ${status}`,
-    );
-    if (!matches)
-      return {
-        total: orm.select({ total: count() }).from(workers).where(scoped).get()!
-          .total,
-        page: orm
-          .select({ data: workers.data })
-          .from(workers)
-          .where(scoped)
-          .orderBy(order.orderBy(order.valueSql, workers.id))
-          .limit(limit)
-          .offset(offset)
-          .all()
-          .map(({ data }) => data),
-      };
-
-    this.store.db.function(
-      "evoresearch_worker_matches",
-      { deterministic: true },
-      (json) => Number(matches(JSON.parse(String(json)))),
-    );
-    const matched = orm
-      .select({
-        id: workers.id,
-        sort_value: sql`${order.valueSql}`.as("sort_value"),
-      })
-      .from(workers)
-      .where(and(scoped, sql`evoresearch_worker_matches(${workers.data}) = 1`));
-    // Count and paginate the same matches. Buffer just IDs and sort keys,
-    // then fetch the full records required for the requested page.
-    const rows = orm.all<{ data: string | null; total: number }>(sql`
-      with matched as materialized (${matched.getSQL()}),
-      page as (
-        select id, sort_value from matched
-        order by ${order.orderBy(sql`sort_value`, sql`id`)}
-        limit ${limit} offset ${offset}
-      )
-      select ${workers.data}, totals.total
-      from (select count(*) as total from matched) totals
-      left join page on true
-      left join ${workers} on ${workers.id} = page.id
-      order by ${order.orderBy(sql`page.sort_value`, sql`page.id`)}
-    `);
-    return {
-      total: rows[0]!.total,
-      page: rows.flatMap(({ data }) =>
-        data === null ? [] : [JSON.parse(data) as Worker],
-      ),
-    };
-  }
-
-  private historicalPage(
-    { filter: { status, matches }, order, offset, limit }: WorkerPageRequest,
-    seq: number,
-    cache: boolean,
-  ) {
-    const rows = this.historicalWorkers(seq, cache).filter(
-      (worker) =>
-        (status === undefined || worker.status === status) &&
-        (!matches || matches(worker)),
-    );
-    rows.sort(order.compare);
-    return { total: rows.length, page: rows.slice(offset, offset + limit) };
-  }
-
-  private historicalWorkers(seq: number, cache: boolean): readonly Worker[] {
-    if (cache && this.historyFrame?.seq === seq)
-      return this.historyFrame.workers;
-    const rows = this.store.snapshot(this.researchId, seq).workers;
-    const owners = this.population.ancestorIds();
-    if (owners.length) {
-      const inherited = this.store.orm
-        .select({ data: workers.data })
-        .from(workers)
-        .where(this.workersOwnedBy(owners))
-        .all();
-      for (const { data } of inherited) rows.push(data);
+  private workerSummaries(
+    filters: ListFilters,
+    sort: ListSort,
+  ): WorkerSummary[] {
+    const order = workerOrder(sort, this.store.getResearch(this.researchId));
+    const { status, matches } = workerListFilter(filters);
+    if (matches) {
+      this.store.db.function(
+        "evoresearch_worker_matches",
+        { deterministic: true },
+        (json) => Number(matches(JSON.parse(String(json)))),
+      );
     }
-    if (cache) this.historyFrame = { seq, workers: rows };
-    return rows;
+    const statement = this.store.orm
+      .select({ data: workers.data })
+      .from(workers)
+      .where(
+        and(
+          this.workersOwnedBy([
+            this.researchId,
+            ...this.population.ancestorIds(),
+          ]),
+          status === undefined ? undefined : sql`${workers.status} = ${status}`,
+          matches
+            ? sql`evoresearch_worker_matches(${workers.data}) = 1`
+            : undefined,
+        ),
+      )
+      .orderBy(order)
+      .toSQL();
+    // Stream the matches so only the tool's summaries are kept in memory.
+    const records = this.store.db
+      .prepare<unknown[], { data: string }>(statement.sql)
+      .iterate(...statement.params);
+    return Array.from(records, ({ data }) => {
+      const worker = JSON.parse(data) as Worker;
+      return {
+        worker_id: worker.worker_id,
+        parent_worker_id: worker.parent_worker_id,
+        description: worker.description,
+        status: worker.status,
+        created_at: worker.created_at,
+        finished_at: worker.finished_at,
+        result: worker.status === "completed" ? completedResult(worker) : null,
+      };
+    });
   }
 
   private page<T>(
@@ -294,7 +228,7 @@ export class Queries {
       as_of_seq: seq,
       next_cursor:
         offset + 30 < items.length
-          ? this.cursor(seq, offset + 30, query)
+          ? this.cursor({ seq, offset: offset + 30, query })
           : null,
     };
   }
@@ -381,12 +315,23 @@ export class Queries {
 
   frontier(cursor?: string) {
     const query = hash(this.researchId + ":frontier");
-    const pos = this.position(
-      cursor,
-      query,
-      this.store.getResearch(this.researchId).state_version,
-    );
-    const snap = this.population.snapshot(pos.seq);
+    const latest = this.store.getResearch(this.researchId).state_version;
+    const { seq, offset } =
+      cursor === undefined
+        ? { seq: latest, offset: 0 }
+        : this.readCursor(cursor, query);
+    if (
+      seq === undefined ||
+      !Number.isSafeInteger(seq) ||
+      seq < 1 ||
+      seq > latest
+    )
+      fail(
+        "Invalid cursor version. Expected an integer from 1 to " +
+          latest +
+          "; omit cursor for current state.",
+      );
+    const snap = this.population.snapshot(seq);
     const workers = paretoFront(resultPoints(snap), snap.task.primary).sort(
       (a, b) =>
         a.source === b.source
@@ -395,6 +340,6 @@ export class Queries {
             ? -1
             : 1,
     );
-    return this.page(workers, pos.seq, pos.offset, query);
+    return this.page(workers, seq, offset, query);
   }
 }
