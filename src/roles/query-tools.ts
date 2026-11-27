@@ -7,22 +7,22 @@ const filterDescription = Object.entries(workerFilterFields)
   .map(([field, meaning]) => `${field}: ${meaning}`)
   .join("; ");
 
-const listWorkersDescription = `List Workers in every status, including Workers inherited from earlier research. Excludes baseline.
+const listWorkersDescription = `Lists Workers in every status, including Workers inherited from earlier research. Excludes baseline.
 Returns worker_id, parent_worker_id, description, status, created_at, finished_at and result, plus total_workers and next_cursor.
-The result is null until completion. Use filters to inspect current work or find measured results.
+The result is null until completion.
 
 Filters use MongoDB-style JSON query syntax.
-Filterable fields and their meanings
+Filterable fields:
 ${filterDescription}.
 
-Filter examples
+Filter examples:
 {"assignment.content":{"$regex":"cache","$options":"i"}}
 {"report.content":{"$regex":"cache","$options":"i"}}
 {"status":"failed"}
 {"created_at":{"$gte":1793462400000,"$lt":1793548800000}}
 {"status":"completed","result.primary.loss":{"$lt":0.2}}
 
-Use get_worker for more details, including assignment and report paths.
+get_worker returns additional details, including assignment and report paths.
 Pagination takes the previous next_cursor as cursor and requires the same filters and sort. A null next_cursor marks the last page.
 All pages use the results saved by the first request. Omitting cursor starts a new query against the latest Worker data and invalidates cursors from the previous query.`;
 
@@ -41,7 +41,7 @@ export function queryTools(q: Queries): ToolDefinition[] {
           Type.Record(Type.String(), Type.Unknown(), {
             description:
               filterDescription +
-              ". Timestamp bounds use Unix milliseconds, for example $gte/$lt for a time interval. Use $eq:null for a null value or $exists for a missing nested result field.",
+              ". Timestamp bounds such as $gte and $lt use Unix milliseconds. $eq:null checks for a null value. $exists checks whether a nested result field is present.",
           }),
         ),
         sort: Type.Optional(
@@ -55,13 +55,13 @@ export function queryTools(q: Queries): ToolDefinition[] {
               key: Type.Optional(
                 Type.String({
                   description:
-                    "Required when field is primary: a declared primary metric key, without the primary. prefix.",
+                    "Required when field is primary. The value is the declared metric key, such as loss.",
                 }),
               ),
               direction: Type.Optional(
                 Type.Union([Type.Literal("asc"), Type.Literal("desc")], {
                   description:
-                    "Defaults to desc; choose asc for smaller values first. Metric optimization directions do not change this default.",
+                    "Defaults to desc for all metrics. asc sorts smaller values first.",
                 }),
               ),
             },
@@ -75,13 +75,13 @@ export function queryTools(q: Queries): ToolDefinition[] {
           Type.Integer({
             minimum: 1,
             maximum: 100,
-            description: "Maximum workers per page; defaults to 30.",
+            description: "Maximum number of Workers per page. Defaults to 30.",
           }),
         ),
         cursor: Type.Optional(
           Type.String({
             description:
-              "Opaque next_cursor copied from the previous result. Do not construct or edit it; keep the same filters and sort.",
+              "The exact next_cursor from the previous page of the same query. Filters and sort must match the first request.",
           }),
         ),
       }),
