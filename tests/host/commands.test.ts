@@ -1047,10 +1047,12 @@ it("captures Dashboard settings at attach, keeps them across reload/stop, and re
   mkdirSync(configDir, { recursive: true });
   const configFile = join(configDir, "config.jsonc");
   const login = { username: "research", password: "attachment-password" };
-  const write = (port: number) =>
+  const write = (port: number, strict_host_check?: boolean) =>
     writeFileSync(
       configFile,
-      JSON.stringify({ dashboard: { port, basic_auth: login } }),
+      JSON.stringify({
+        dashboard: { port, strict_host_check, basic_auth: login },
+      }),
     );
   const attached = {
     ...connection,
@@ -1086,7 +1088,7 @@ it("captures Dashboard settings at attach, keeps them across reload/stop, and re
     write(0);
     host(pi);
     await registered.handler("attach research", ctx);
-    write(41000);
+    write(41000, true);
     await registered.handler("dashboard", ctx);
     expect(openDashboard).toHaveBeenLastCalledWith(
       expect.any(String),
@@ -1096,6 +1098,7 @@ it("captures Dashboard settings at attach, keeps them across reload/stop, and re
           host: "127.0.0.1",
           port: 0,
           tls: null,
+          strict_host_check: false,
           basic_auth: login,
         },
       },
@@ -1111,8 +1114,8 @@ it("captures Dashboard settings at attach, keeps them across reload/stop, and re
     await registered.handler("attach research", ctx);
     await registered.handler("dashboard", ctx);
     expect(
-      vi.mocked(openDashboard).mock.lastCall?.[2].dashboardConfig.port,
-    ).toBe(41000);
+      vi.mocked(openDashboard).mock.lastCall?.[2].dashboardConfig,
+    ).toMatchObject({ port: 41000, strict_host_check: true });
     await events.get("session_shutdown")!({ reason: "quit" });
     write(42000);
     host(pi);

@@ -71,6 +71,7 @@ export interface DashboardSettings {
 }
 /** Attachment-local configuration, retained only in the frontend Pi process. */
 export interface DashboardConfig extends DashboardSettings {
+  strict_host_check?: boolean;
   basic_auth: { username: string; password: string } | null;
 }
 export interface FrameworkConfig {

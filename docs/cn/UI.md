@@ -214,7 +214,7 @@ TUI 和 Dashboard 将 Pi 的 `nestedCalls` 记录展示在父工具下面；TUI 
 
 Result、Settings 的配置对象、结构化指标和非对话文档中的 JSON 代码块共用语法高亮，保留原始文本与数值精度。Agent 对话与上下文中的代码块继续按原样展示，不启用这层高亮。
 
-服务默认使用 `https://127.0.0.1:40233`，可通过 `dashboard.host`、`dashboard.port` 设置；默认自动生成自签名证书，也可通过 `dashboard.tls` 指定证书。检查 Host 和浏览器 Origin，接受配置主机名及实际监听地址对应的 Host，监听所有网卡时也接受本机网卡 IP。认证 token 位于打开链接的 URL fragment，前端将它保存在当前标签页的 sessionStorage，清除 fragment，并通过请求头访问 API；不使用 cookie。可选 `dashboard.basic_auth` 增加原生浏览器登录，API 仍校验 token，token 始终使用独立请求头，凭据不会返回给界面。token 只在当前 Dashboard 服务运行期间有效，stop、detach、切换 attachment 或退出 Pi 后，旧链接不能认证新服务。控制操作检查权限和研究身份，API 不提供任意文件路径读取，Worker 凭证不会随网页状态发送。完整链接是访问凭据，不要公开分享。
+服务默认使用 `https://127.0.0.1:40233`，可通过 `dashboard.host`、`dashboard.port` 设置；默认自动生成自签名证书，也可通过 `dashboard.tls` 指定证书。Dashboard 校验浏览器 Origin。设置 `dashboard.strict_host_check: true` 后，还会检查访问地址的主机名和端口。认证 token 位于打开链接的 URL fragment，前端将它保存在当前标签页的 sessionStorage，清除 fragment，并通过请求头访问 API；不使用 cookie。可选 `dashboard.basic_auth` 增加原生浏览器登录，API 仍校验 token，token 始终使用独立请求头，凭据不会返回给界面。token 只在当前 Dashboard 服务运行期间有效，stop、detach、切换 attachment 或退出 Pi 后，旧链接不能认证新服务。控制操作检查权限和研究身份，API 不提供任意文件路径读取，Worker 凭证不会随网页状态发送。完整链接是访问凭据，不要公开分享。
 
 这面向可信本机使用，不是多用户远程部署方案；同一系统用户本就可以读取本机状态与文件。正常 dashboard 与开发 Vite 的来源处理不同，开发连接方式见[开发指南](DEVELOPMENT.md)。
 

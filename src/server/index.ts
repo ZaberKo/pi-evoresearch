@@ -110,7 +110,9 @@ export async function startServer(
   const hostAt = (host: string, port: number) =>
     new URL(`${scheme}://${isIP(host) === 6 ? `[${host}]` : host}:${port}`)
       .host;
-  const allowedHosts = new Set<string>();
+  // The internal API always validates its own listener address.
+  const allowedHosts =
+    options.apiOnly || config.strict_host_check ? new Set<string>() : null;
   const population = new PopulationReader(store, researchId);
   const queries = new Queries(store, researchId, population);
   const usageReader = new ResearchUsageReader();
@@ -161,7 +163,7 @@ export async function startServer(
     const developmentOrigin =
       origin !== undefined && devOrigins.includes(origin);
     const requestHost = req.headers.host ?? new URL(address).host;
-    if (!allowedHosts.has(requestHost))
+    if (allowedHosts && !allowedHosts.has(requestHost))
       fail("Unexpected Host header", "forbidden");
     if (origin && origin !== `${scheme}://${requestHost}` && !developmentOrigin)
       fail("Origin is not allowed: " + origin, "forbidden");
@@ -614,17 +616,18 @@ export async function startServer(
   });
   const bound = server.address();
   if (!bound || typeof bound === "string") throw new Error("No server address");
-  const wildcard = bindHost === "0.0.0.0" || bindHost === "::";
   const advertisedHost =
     bindHost === "0.0.0.0" ? "127.0.0.1" : bindHost === "::" ? "::1" : bindHost;
-  allowedHosts.add(hostAt(bindHost, bound.port));
-  allowedHosts.add(hostAt(advertisedHost, bound.port));
-  allowedHosts.add(hostAt(bound.address, bound.port));
-  if (wildcard) {
-    for (const records of Object.values(networkInterfaces()))
-      for (const iface of records ?? [])
-        if (bindHost === "::" || iface.family === "IPv4")
-          allowedHosts.add(hostAt(iface.address, bound.port));
+  if (allowedHosts) {
+    allowedHosts.add(hostAt(bindHost, bound.port));
+    allowedHosts.add(hostAt(advertisedHost, bound.port));
+    allowedHosts.add(hostAt(bound.address, bound.port));
+    if (bindHost === "0.0.0.0" || bindHost === "::") {
+      for (const records of Object.values(networkInterfaces()))
+        for (const iface of records ?? [])
+          if (bindHost === "::" || iface.family === "IPv4")
+            allowedHosts.add(hostAt(iface.address, bound.port));
+    }
   }
   address = scheme + "://" + hostAt(advertisedHost, bound.port);
   let closing: Promise<void> | undefined;

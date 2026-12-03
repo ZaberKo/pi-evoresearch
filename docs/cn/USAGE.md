@@ -169,9 +169,17 @@ Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要
 
 默认使用自签名证书，浏览器会提示证书不受信任；如需免警告或可靠防止局域网中间人冒充服务端，可配置 `dashboard.tls` 使用受信任证书。
 
+通过 SSH 访问远端 Dashboard 时，默认可以用不同的本地端口。比如本地 `41233` 转发到远端 `40233`。
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:41233:127.0.0.1:40233 research-server
+```
+
+在本地浏览器打开 `https://127.0.0.1:41233/#token=...`，保留远端 `/evoresearch dashboard` 返回的 token。
+
 网页服务由当前 Pi 按需启动，stop、detach、切换 attachment 或退出 Pi 时关闭并释放端口。stop 保留只读 attachment 及其占用；再次执行 `dashboard` 才重新打开只读网页。后台 Supervisor 进程退出，也会使实时网页服务关闭。只读查看服务不轮询其他 Pi 的状态，由当前 Pi 关闭。
 
-服务默认监听回环地址，也可通过 `dashboard.host` 配置本机网卡地址或监听所有网卡。首次访问使用链接中的 token 建立当前服务的浏览器认证，并检查 Host 和 Origin。token 存在当前标签页的 sessionStorage 中，以请求头发送；不使用 cookie。stop、detach、切换 attachment 或退出 Pi 后旧链接失效。可选 `dashboard.basic_auth` 增加用户名与密码登录，链接 token 仍然必需。完整链接包含访问凭据；不带凭据直接打开根地址可能提示 Authentication required。
+服务默认监听回环地址，也可通过 `dashboard.host` 配置本机网卡地址或监听所有网卡。首次访问使用链接中的 token 建立当前服务的浏览器认证。Dashboard 校验浏览器请求的来源，可用 `dashboard.strict_host_check` 进一步限制访问地址的主机名和端口。token 存在当前标签页的 sessionStorage 中，以请求头发送；不使用 cookie。stop、detach、切换 attachment 或退出 Pi 后旧链接失效。可选 `dashboard.basic_auth` 增加用户名与密码登录，链接 token 仍然必需。完整链接包含访问凭据；不带凭据直接打开根地址可能提示 Authentication required。
 
 开发页面时用 `pnpm dev:fixtures`：一个命令启动模拟数据服务和 Vite，无需 Pi，不连接真实研究或调用模型。按它打印的完整链接访问。其他开发方式见[开发指南](DEVELOPMENT.md)。
 

@@ -24,7 +24,13 @@ export type RuntimeConfig = Omit<ResolvedConfig, "effective"> & {
   };
 };
 export const DEFAULT_CONFIG: RuntimeConfig["effective"] = {
-  dashboard: { host: "127.0.0.1", port: 40233, tls: null, basic_auth: null },
+  dashboard: {
+    host: "127.0.0.1",
+    port: 40233,
+    tls: null,
+    strict_host_check: false,
+    basic_auth: null,
+  },
   llm: { max_concurrent_requests: 4, request_timeout_seconds: 600 },
   roles: {
     researcher: {},
@@ -159,7 +165,11 @@ export function parseConfig(input: string | unknown): ConfigInput {
   keys(root, ["dashboard", "llm", "roles"], "config");
   if (root.dashboard !== undefined) {
     const dashboard = record(root.dashboard, "dashboard");
-    keys(dashboard, ["host", "port", "tls", "basic_auth"], "dashboard");
+    keys(
+      dashboard,
+      ["host", "port", "tls", "strict_host_check", "basic_auth"],
+      "dashboard",
+    );
     if (dashboard.host !== undefined && !validDashboardHost(dashboard.host))
       throw new Error(
         "dashboard.host must be an IP address or hostname, without a scheme, port or path",
@@ -181,6 +191,11 @@ export function parseConfig(input: string | unknown): ConfigInput {
         if (typeof tls[name] !== "string" || !isAbsolute(tls[name]))
           throw new Error(`dashboard.tls.${name} must be an absolute path`);
     }
+    if (
+      dashboard.strict_host_check !== undefined &&
+      typeof dashboard.strict_host_check !== "boolean"
+    )
+      throw new Error("dashboard.strict_host_check must be a boolean");
     if (dashboard.basic_auth !== undefined && dashboard.basic_auth !== null) {
       const auth = record(dashboard.basic_auth, "dashboard.basic_auth");
       keys(auth, ["username", "password"], "dashboard.basic_auth");
@@ -275,6 +290,10 @@ export function mergeConfig(
           project.dashboard?.tls !== undefined
             ? project.dashboard.tls
             : (global.dashboard?.tls ?? null),
+        strict_host_check:
+          project.dashboard?.strict_host_check ??
+          global.dashboard?.strict_host_check ??
+          DEFAULT_CONFIG.dashboard.strict_host_check,
         basic_auth:
           project.dashboard?.basic_auth !== undefined
             ? project.dashboard.basic_auth

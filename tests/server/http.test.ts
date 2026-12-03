@@ -1,9 +1,11 @@
 import { useTestHttps } from "../support/https.js";
 import { expect, it, vi } from "vitest";
+import { get as httpGet } from "node:http";
 import { get as httpsGet } from "node:https";
 import { connect as connectTcp } from "node:net";
 import { readFileSync } from "node:fs";
 import { dashboardUrl } from "../../src/client.js";
+import { mergeConfig } from "../../src/config/index.js";
 import { startServer } from "../../src/server/index.js";
 import { resolve } from "node:path";
 import { researchSpecDocument } from "../../src/dev/fixture-spec.js";
@@ -14,13 +16,16 @@ const tls = {
   cert_path: resolve("tests/fixtures/dashboard-test-cert.pem"),
   key_path: resolve("tests/fixtures/dashboard-test-key.pem"),
 };
-function trustedStatus(url: string, origin?: string): Promise<number> {
+function trustedStatus(
+  url: string,
+  headers?: Record<string, string>,
+): Promise<number> {
   return new Promise((resolveStatus, reject) => {
     httpsGet(
       url,
       {
         ca: readFileSync(tls.cert_path),
-        headers: origin ? { Origin: origin } : undefined,
+        headers,
       },
       (response) => {
         response.resume();
@@ -225,13 +230,14 @@ it("uses the configured IP and port, preserves origin checks, and serves page ro
     expect(server.server.address()).toMatchObject({ address: "0.0.0.0" });
     expect(server.address).toMatch(/^https:\/\//);
     expect(
-      await trustedStatus(server.address + "/api/meta", server.address),
+      await trustedStatus(server.address + "/api/meta", {
+        Origin: server.address,
+      }),
     ).toBe(200);
     expect(
-      await trustedStatus(
-        server.address + "/api/meta",
-        "https://foreign.example",
-      ),
+      await trustedStatus(server.address + "/api/meta", {
+        Origin: "https://foreign.example",
+      }),
     ).toBe(403);
   } finally {
     await server.close();
@@ -393,22 +399,62 @@ it("serves ordinary no-Origin requests and blocks foreign origins and unauthenti
       })
     ).status,
   ).toBe(403);
-  const hostStatus = await new Promise<number | undefined>(
-    (resolve, reject) => {
-      httpsGet(
-        server.address + "/api/snapshot",
-        {
-          rejectUnauthorized: false,
-          headers: { ...headers, Host: "evil.example" },
-        },
+});
+
+it.each([undefined, false, true])(
+  "checks the browser Host and port only in strict mode (%s), including with configured TLS",
+  async (strict_host_check) => {
+    const { server, headers } = await fixture(undefined, undefined, {
+      dashboardConfig: mergeConfig({
+        dashboard: { port: 0, tls, strict_host_check },
+      }).effective.dashboard,
+    });
+    const listener = new URL(server.address);
+    const forwardedPort = listener.port === "41233" ? "41234" : "41233";
+    const snapshotStatus = (
+      host: string,
+      requestHeaders: Record<string, string>,
+    ) =>
+      trustedStatus(server.address + "/api/snapshot", {
+        Host: host,
+        Origin: "https://" + host,
+        ...requestHeaders,
+      });
+
+    expect(await snapshotStatus(listener.host, headers)).toBe(200);
+    const tunnelHost = listener.hostname + ":" + forwardedPort;
+    expect(await snapshotStatus(tunnelHost, headers)).toBe(
+      strict_host_check ? 403 : 200,
+    );
+    expect(await snapshotStatus("localhost:" + listener.port, headers)).toBe(
+      strict_host_check ? 403 : 200,
+    );
+    expect(await snapshotStatus(tunnelHost, {})).toBe(403);
+    expect(
+      await snapshotStatus(tunnelHost, { ...headers, Origin: server.address }),
+    ).toBe(403);
+  },
+);
+
+it("still checks Host on the internal API when browser Host checking is off", async () => {
+  const { server, headers } = await fixture(undefined, undefined, {
+    apiOnly: true,
+  });
+  const url = server.address + "/api/snapshot";
+  expect((await fetch(url, { headers })).status).toBe(200);
+  const status = await new Promise<number | undefined>(
+    (resolveStatus, reject) => {
+      httpGet(
+        url,
+        { headers: { ...headers, Host: "foreign.example" } },
         (response) => {
           response.resume();
-          resolve(response.statusCode);
+          resolveStatus(response.statusCode);
         },
       ).on("error", reject);
     },
   );
-  expect(hostStatus).toBe(403);
+  expect(status).toBe(403);
 });
 
 it("uses per-listener bearer tokens and never authenticates a cookie", async () => {

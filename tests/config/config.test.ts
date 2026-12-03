@@ -16,7 +16,12 @@ afterEach(async () => {
 describe("framework configuration", () => {
   it("defaults the dashboard address and independently merges IP/port overrides", () => {
     expect(mergeConfig().effective).toMatchObject({
-      dashboard: { host: "127.0.0.1", port: 40233, tls: null },
+      dashboard: {
+        host: "127.0.0.1",
+        port: 40233,
+        tls: null,
+        strict_host_check: false,
+      },
     });
     expect(
       mergeConfig(
@@ -24,6 +29,16 @@ describe("framework configuration", () => {
         { dashboard: { port: 0 } },
       ).effective,
     ).toMatchObject({ dashboard: { host: "::1", port: 0 } });
+  });
+  it("inherits strict Host checking and lets the project explicitly turn it off", () => {
+    const global = { dashboard: { strict_host_check: true } };
+    expect(mergeConfig(global).effective.dashboard.strict_host_check).toBe(
+      true,
+    );
+    expect(
+      mergeConfig(global, { dashboard: { strict_host_check: false } }).effective
+        .dashboard.strict_host_check,
+    ).toBe(false);
   });
   it("accepts absolute dashboard certificate paths and lets the project disable a global pair", () => {
     const pair = {
@@ -191,6 +206,8 @@ describe("framework configuration", () => {
     { dashboard: { port: 65536 } },
     { dashboard: { port: 1.5 } },
     { dashboard: { port: "40233" } },
+    { dashboard: { strict_host_check: "true" } },
+    { dashboard: { strict_host_check: null } },
     { workers: { max_active: 8 } },
     { review: { max_active: 2 } },
     { evaluation: { timeout_seconds: 3600 } },
