@@ -30,7 +30,7 @@ Console output: one line per epoch or evaluation interval (step, train loss, val
 
 ### Latency and model complexity
 
-Get from the user or the deployment configuration: the limit, the statistic it refers to (median, p95, worst case), the device class, batch size, precision and representative input shapes. Check the device class against the deployment target; when only the training hardware is available, say so in the task and time there. Because candidates may change preprocessing and input shapes, define the timed path from a fixed external input to the task-level output; if the requirement is forward-only, keep that definition and report the pipeline latency as an observation.
+Get the timing specification from the user or deployment configuration: latency limit, statistic (median, p95, worst case), device class, batch size, precision, and representative input shapes. If no batch size is specified, probe batch sizes and fix one that fits comfortably in device memory, leaves the launch-bound noise floor, and reliably distinguishes model changes in width, depth, or operators. If only training hardware is available, time there and state it in the task. Define the timed path from a fixed external input to the task-level output so preprocessing and shape changes are counted; if the requirement is forward-only, keep it and report pipeline latency as an observation.
 
 Use torch-prisma in the fixed evaluator. For example:
 
@@ -57,7 +57,7 @@ complexity: ModelComplexity = calculate_model_complexity(model, inputs)
 
 `measure_module_latency` handles inference mode, compilation preparation, warmup and synchronization. Compilation defaults to Inductor on CPU/CUDA and TorchAir on NPU; `compile=False` measures eager execution. Choose the compilation mode, number of repetitions and warmup calls during preparation, and use the same settings across experiments so their latency measurements are comparable. See the [measurement API](https://torch-prisma.readthedocs.io/en/latest/measurement/) for input arguments and details.
 
-`complexity` is a `ModelComplexity` object: `params` counts parameters, `macs` and `flops` are known operation subtotals, and `uncovered_ops` lists operators with incomplete counts. Record the counts as auxiliary observations and save the full result along with input shapes and batch size. Keep the workload and counting convention consistent across models, and consult the measurement API when interpreting the counts.
+`complexity` is a `ModelComplexity` object: `params` counts parameters, `macs` and `flops` are known operation subtotals, and `uncovered_ops` lists operators with incomplete counts. Record only `params`, `macs`, and `flops` in `metrics.json` auxiliary observations and omit `uncovered_ops`. Keep the workload and counting convention consistent across models, and consult the measurement API when interpreting the counts.
 
 ### Verification
 
@@ -65,7 +65,7 @@ Check the refactored evaluator against the original on one checkpoint and a smal
 
 ## Define objectives and observations
 
-The project's own quality metric with its direction is the primary objective; several quality metrics are separate objectives when they express distinct requirements. Latency is measured every run and treated as an acceptance limit: the best candidate is the highest-quality one within the limit. Make latency a primary objective only if the user wants it traded off against quality. Useful auxiliary observations: latency p90/p99, parameter count, MACs, FLOPs, peak inference memory, training time.
+The project's own quality metric with its direction is the primary objective; several quality metrics are separate objectives when they express distinct requirements. Latency is measured every run and treated as an acceptance limit: the best candidate is the highest-quality one within the limit. Make latency a primary objective only if the user wants it traded off against quality. Useful auxiliary observations: latency p90/p99, parameter count, MACs, FLOPs, peak inference memory, training time. Keep `metrics.json` auxiliary fields compact; write detailed diagnostics and raw measurements to separate files in the run directory.
 
 ## Define the modification scope
 

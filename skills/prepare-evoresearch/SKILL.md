@@ -158,6 +158,7 @@ Write `research_spec.json` beside `research.md`, adapting the [spec example](ass
 
 - Each successful formal run writes `run-<n>/metrics.json` with `primary` and `auxiliary`, validated against `metrics_schema`.
 - The experiment directory's `result.json` contains `primary`, `auxiliary` and `selected_runs`, validated against `result_schema`. During preparation, write a script that reads the selected baseline runs' top-level `metrics.json` files and generates this result using the rules below. During research, the runtime generates Worker results on completion.
+- Keep `metrics.json` auxiliary fields compact: every completed Worker's full `result.json` is returned in Researcher population queries, and non-numeric auxiliary fields are repeated once per selected run. Put only concise observations needed to compare Workers in `metrics.json`; write verbose or detailed diagnostics to separate files in the run directory.
 - For the baseline, select all successful runs with valid measurements of the implementation delivered at HEAD that remain on the final branch. Commits that only save run outputs do not split this group. Keep failed runs and runs of earlier implementations as history, excluded from the result. Preparation requires at least one successful run of the delivered implementation.
 
 **Schema structure and directions:**
