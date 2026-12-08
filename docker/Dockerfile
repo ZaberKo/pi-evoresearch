@@ -62,7 +62,7 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 
 RUN git lfs install --skip-repo
 
-ARG PI_VERSION=1.7.0
+ARG PI_VERSION=1.8.0
 ARG PI_SUBAGENTS_VERSION=0.90.0
 ARG PI_WEB_ACCESS_VERSION=0.48.0
 ARG PI_POWERLINE_FOOTER_VERSION=0.22.0

@@ -5,7 +5,7 @@ import type {
   CommandProcess,
   ProcessGuard,
 } from "../resources/process-guard.js";
-import { getShellConfig } from "@earendil-works/pi-coding-agent";
+import * as pi from "@earendil-works/pi-coding-agent";
 import {
   inspectProcessGroup,
   terminateProcessTree,
@@ -45,22 +45,33 @@ interface ShellExecution {
  */
 export async function executeShell(execution: ShellExecution) {
   validateShellOptions(execution.signal, execution.timeout?.());
-  const shell = getShellConfig(execution.shellPath);
-  const commandIndex = execution.args.indexOf("-c");
+  const shell = pi.getShellConfig(execution.shellPath);
   let args = execution.args;
+  let env = execution.env;
   let input = execution.releaseInput;
-  if (shell.commandTransport === "stdin") {
-    if (commandIndex < 0) throw new Error("Shell command is missing -c");
+  if (shell.commandTransport === "stdin" || shell.commandTransport === "env") {
+    const commandIndex = args.indexOf("-c");
+    const command = args[commandIndex + 1];
+    if (commandIndex < 0 || command === undefined)
+      throw new Error("Shell command is missing -c");
     const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
-    const positional = execution.args.slice(commandIndex + 3);
-    input =
+    const positional = args.slice(commandIndex + 3);
+    const script =
       (positional.length
         ? "set -- " + positional.map(quote).join(" ") + "\n"
-        : "") +
-      execution.args[commandIndex + 1] +
-      "\n" +
-      (input ?? "");
-    args = shell.args;
+        : "") + command;
+    if (shell.commandTransport === "stdin") {
+      input = script + "\n" + (input ?? "");
+      args = shell.args;
+    } else {
+      // Formal experiments pass their script as $1 to the start gate.
+      env = { ...env, [pi.SHELL_COMMAND_ENV_VAR]: script };
+      args = [
+        ...args.slice(0, commandIndex),
+        ...shell.args,
+        ...args.slice(commandIndex + 2, commandIndex + 3),
+      ];
+    }
   }
   let timedOut = false,
     appliedTimeout: number | undefined;
@@ -73,7 +84,7 @@ export async function executeShell(execution: ShellExecution) {
       execution.guard ? execution.guard.spawn.bind(execution.guard) : spawn
     )(shell.shell, args, {
       cwd: execution.cwd,
-      env: execution.env,
+      env,
       ...(execution.guard
         ? {}
         : { detached: process.platform !== "win32", windowsHide: true }),

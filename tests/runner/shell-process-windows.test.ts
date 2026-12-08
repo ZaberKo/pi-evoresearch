@@ -10,6 +10,7 @@ vi.mock("@earendil-works/pi-coding-agent", async (load) => ({
   ...(await load<typeof import("@earendil-works/pi-coding-agent")>()),
   getShellConfig: mocks.shell,
 }));
+import { SHELL_COMMAND_ENV_VAR } from "@earendil-works/pi-coding-agent";
 import { executeShell } from "../../src/runner/shell-process.js";
 const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 const windows = () =>
@@ -34,11 +35,13 @@ function child() {
   });
   return processChild;
 }
-it("uses native Pi Git Bash selection and awaits registration before releasing Windows input", async () => {
+it("passes a long Git Bash script through the environment and waits for registration", async () => {
   windows();
+  const shellArgs = ["-c", "Pi environment launcher"];
   mocks.shell.mockReturnValue({
     shell: "C:\\Program Files\\Git\\bin\\bash.exe",
-    args: ["-c"],
+    args: shellArgs,
+    commandTransport: "env",
   });
   const processChild = child();
   let input = "";
@@ -51,10 +54,14 @@ it("uses native Pi Git Bash selection and awaits registration before releasing W
     release = resolve;
   });
   const seen: string[] = [];
+  const startGate = 'read go && test "$go" = go && eval "$1"';
+  const longLine = "# " + "x".repeat(12_000);
+  const script = "printf 'done'\n" + longLine;
+  const env = { PATH: "C:\\Tools" };
   const running = executeShell({
-    args: ["-c", "read go; printf done"],
+    args: ["--noprofile", "--norc", "-c", startGate, "evoresearch", script],
     cwd: "C:\\repo",
-    env: {},
+    env,
     shellPath: "custom-bash",
     releaseInput: "go\n",
     beforeStart: () => registration,
@@ -75,10 +82,22 @@ it("uses native Pi Git Bash selection and awaits registration before releasing W
   expect(mocks.spawn.mock.calls[0]?.[0]).toBe(
     "C:\\Program Files\\Git\\bin\\bash.exe",
   );
+  expect(mocks.spawn.mock.calls[0]?.[1]).toEqual([
+    "--noprofile",
+    "--norc",
+    ...shellArgs,
+    "evoresearch",
+  ]);
   expect(mocks.spawn.mock.calls[0]?.[2]).toMatchObject({
     detached: false,
     windowsHide: true,
+    env: {
+      ...env,
+      [SHELL_COMMAND_ENV_VAR]:
+        "set -- 'printf '\\''done'\\''\n" + longLine + "'\n" + startGate,
+    },
   });
+  expect(env).toEqual({ PATH: "C:\\Tools" });
   expect(seen).toEqual(["partial", "warning"]);
 });
 it("transports legacy WSL bash scripts over stdin, including quoted positional arguments", async () => {
