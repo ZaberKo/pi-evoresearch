@@ -14,7 +14,7 @@ import type {
 } from "../../src/protocol/index.js";
 import { queryTools } from "../../src/roles/query-tools.js";
 import { Store } from "../../src/store/index.js";
-import { Queries } from "../../src/store/queries.js";
+import { MAX_WORKER_LIST_CHARS, Queries } from "../../src/store/queries.js";
 import { workerFilter } from "../../src/store/worker-filter.js";
 import { experimentRelativePath } from "../../src/worker-paths.js";
 import { baselineFixture } from "../support/baseline.js";
@@ -387,6 +387,77 @@ describe("SQLite historical queries", () => {
     const cursor = first();
     add(3);
     expect(next(cursor)).toBe(20);
+  });
+  it("rejects oversized Worker pages without discarding the pagination snapshot", () => {
+    const { add, queries, store, research } = fixture();
+    const oversized = add(1);
+    const middle = add(2);
+    const newer = add(3);
+    add(4);
+    for (const [worker, length] of [
+      [oversized, MAX_WORKER_LIST_CHARS],
+      [middle, 260_000],
+      [newer, 260_000],
+    ] as const) {
+      store.mutate(research.research_id, "large_result", (m) =>
+        store.saveWorker(m, {
+          ...worker,
+          result: {
+            ...worker.result!,
+            auxiliary: { trace: "a".repeat(length) },
+          },
+        }),
+      );
+    }
+    const first = queries.list({}, undefined, undefined, 1);
+    const cursor = first.next_cursor!;
+    expect(() => queries.list({}, undefined, cursor, 2)).toThrow(
+      /maximum 500000.*same cursor/,
+    );
+    expect(() => queries.list({ worker_id: oversized.worker_id })).toThrow(
+      /Worker w001 alone.*maximum 500000/,
+    );
+    const second = queries.list({}, undefined, cursor, 1);
+    expect(second.workers.map((worker) => worker.worker_id)).toEqual(["w003"]);
+    expect(second.total_workers).toBe(4);
+  });
+  it("counts the full serialized list_workers tool output at the character boundary", async () => {
+    const { add, queries, research, store } = fixture();
+    const worker = add(1);
+    const saveTrace = (trace: string) =>
+      store.mutate(research.research_id, "metrics", (m) =>
+        store.saveWorker(m, {
+          ...worker,
+          result: { ...worker.result!, auxiliary: { trace } },
+        }),
+      );
+    saveTrace("");
+    const payloadLength =
+      MAX_WORKER_LIST_CHARS - JSON.stringify(queries.list()).length;
+    // Quotes expand to two characters once the JSON is serialized.
+    const trace =
+      '"'.repeat(Math.floor(payloadLength / 2)) + "a".repeat(payloadLength % 2);
+    const tool = queryTools(queries).find(
+      ({ name }) => name === "list_workers",
+    )!;
+    const call = (id: string) =>
+      tool.execute(
+        id,
+        {},
+        undefined,
+        undefined,
+        {} as Parameters<ToolDefinition["execute"]>[4],
+      );
+    saveTrace(trace);
+    const result = await call("list-at-limit");
+    expect(result.content[0]).toMatchObject({ type: "text" });
+    expect(
+      result.content[0]?.type === "text" && result.content[0].text.length,
+    ).toBe(MAX_WORKER_LIST_CHARS);
+    saveTrace(trace + "a");
+    await expect(call("list-over-limit")).rejects.toThrow(
+      /Worker w001 alone.*500001 characters \(maximum 500000\)/,
+    );
   });
   it("includes baseline in tied best results without listing it as a Worker", () => {
     const { store, add, queries, research } = fixture();

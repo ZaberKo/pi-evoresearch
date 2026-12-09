@@ -1,6 +1,11 @@
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Queries } from "../store/queries.js";
+import {
+  DEFAULT_WORKER_LIST_LIMIT,
+  MAX_WORKER_LIST_CHARS,
+  MAX_WORKER_LIST_LIMIT,
+  Queries,
+} from "../store/queries.js";
 import type { ListFilters, ListSort } from "../protocol/index.js";
 import { workerFilterFields } from "../store/worker-filter.js";
 const filterDescription = Object.entries(workerFilterFields)
@@ -24,7 +29,8 @@ Filter examples:
 
 get_worker returns additional details, including assignment and report paths.
 Pagination takes the previous next_cursor as cursor and requires the same filters and sort. A null next_cursor marks the last page.
-All pages use the results saved by the first request. Omitting cursor starts a new query against the latest Worker data and invalidates cursors from the previous query.`;
+All pages use the results saved by the first request. A successful new query without cursor replaces the saved results and invalidates cursors from the previous query.
+Pages above ${MAX_WORKER_LIST_CHARS} JSON characters return an error. Retry with a smaller limit, keeping cursor unchanged when continuing a query.`;
 
 const output = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value) }],
@@ -74,8 +80,8 @@ export function queryTools(q: Queries): ToolDefinition[] {
         limit: Type.Optional(
           Type.Integer({
             minimum: 1,
-            maximum: 100,
-            description: "Maximum number of Workers per page. Defaults to 30.",
+            maximum: MAX_WORKER_LIST_LIMIT,
+            description: `Maximum number of Workers per page. Defaults to ${DEFAULT_WORKER_LIST_LIMIT}.`,
           }),
         ),
         cursor: Type.Optional(

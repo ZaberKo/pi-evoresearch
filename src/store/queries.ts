@@ -47,6 +47,10 @@ type CursorPosition = {
 const invalidCursor =
   "Invalid cursor. Copy next_cursor unchanged from this query, or omit cursor to start a fresh query.";
 
+export const DEFAULT_WORKER_LIST_LIMIT = 30;
+export const MAX_WORKER_LIST_LIMIT = 100;
+export const MAX_WORKER_LIST_CHARS = 500_000;
+
 export class Queries {
   readonly key: string;
   private readonly population: PopulationReader;
@@ -115,10 +119,14 @@ export class Queries {
     filters: ListFilters = {},
     sort: ListSort = { field: "created_at", direction: "desc" },
     cursor?: string,
-    limit = 30,
+    limit = DEFAULT_WORKER_LIST_LIMIT,
   ): WorkerList {
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
-      fail("limit must be an integer from 1 to 100");
+    if (
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > MAX_WORKER_LIST_LIMIT
+    )
+      fail(`limit must be an integer from 1 to ${MAX_WORKER_LIST_LIMIT}`);
     if (!filters || typeof filters !== "object" || Array.isArray(filters))
       fail("Invalid filters");
     const normalizedSort = normalizeWorkerSort(sort);
@@ -133,6 +141,7 @@ export class Queries {
     let rows: readonly WorkerSummary[];
     let cacheId: string | undefined;
     let offset = 0;
+    const inTransaction = this.store.db.inTransaction;
     if (cursor !== undefined) {
       const position = this.readCursor(cursor, query);
       const cache = this.workerListCache;
@@ -144,7 +153,6 @@ export class Queries {
       cacheId = cache.id;
       offset = position.offset;
     } else {
-      const inTransaction = this.store.db.inTransaction;
       rows = this.store.read(() =>
         this.workerSummaries(filters, normalizedSort),
       );
@@ -154,18 +162,32 @@ export class Queries {
           fail("Worker list pagination requires a committed database read.");
         cacheId = id();
       }
-      if (!inTransaction)
-        this.workerListCache = cacheId ? { id: cacheId, rows } : undefined;
     }
     const end = offset + limit;
-    return {
-      workers: structuredClone(rows.slice(offset, end)),
+    const page: WorkerList = {
+      workers: rows.slice(offset, end),
       total_workers: rows.length,
       next_cursor:
         cacheId && end < rows.length
           ? this.cursor({ cacheId, offset: end, query })
           : null,
     };
+    const characters = JSON.stringify(page).length;
+    if (characters > MAX_WORKER_LIST_CHARS) {
+      const size = `${characters} characters (maximum ${MAX_WORKER_LIST_CHARS})`;
+      if (page.workers.length === 1)
+        fail(
+          `Worker ${page.workers[0]!.worker_id} alone makes this list_workers page ${size}. Inspect its saved result.json in smaller excerpts.`,
+        );
+      const retry =
+        cursor === undefined
+          ? "Retry with a smaller limit."
+          : "Retry with a smaller limit and the same cursor, filters, and sort.";
+      fail(`This list_workers page is ${size}. ${retry}`);
+    }
+    if (cursor === undefined && !inTransaction)
+      this.workerListCache = cacheId ? { id: cacheId, rows } : undefined;
+    return structuredClone(page);
   }
 
   private workerSummaries(
