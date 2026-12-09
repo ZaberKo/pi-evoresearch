@@ -1,7 +1,7 @@
 import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { patchWorker } from "../support/worker-state.js";
 import { vi, afterEach, expect, it } from "vitest";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { finishResearchRun } from "../../src/supervisor/recovery.js";
 import { ResearchService } from "../../src/supervisor/service.js";
@@ -97,7 +97,7 @@ it("reserves terminal Worker capacity until both Worker and Reviewer cleanup are
 it("recovery requires a matching cleanup receipt and can accept a late receipt", async () => {
   const { reconcileRoleCleanup } =
     await import("../../src/supervisor/processes.js");
-  const { writeGuardReport, roleGuardReport } =
+  const { writeGuardReport, legacyGuardReport, databaseGuardReport } =
     await import("../../src/resources/guard-report.js");
   const f = await supervisorFixture();
   const key = "runtime:" + f.s.research_id + ":" + f.w.worker_id;
@@ -115,7 +115,7 @@ it("recovery requires a matching cleanup receipt and can accept a late receipt",
     "unconfirmed",
   );
   await mkdir(join(f.s.directory, "logs"), { recursive: true });
-  const target = roleGuardReport(
+  const target = legacyGuardReport(
     f.s.directory,
     "worker",
     f.w.worker_id,
@@ -136,6 +136,27 @@ it("recovery requires a matching cleanup receipt and can accept a late receipt",
   });
   await reconcileRoleCleanup(f.store, f.s.research_id);
   expect(f.store.metadata<RoleRuntime>(key)?.cleanup?.status).toBe("confirmed");
+
+  const writeTransaction = vi.spyOn(f.store, "immediate");
+  await reconcileRoleCleanup(f.store, f.s.research_id);
+  expect(writeTransaction).not.toHaveBeenCalled();
+  await expect(readFile(target.path)).resolves.toBeDefined();
+
+  const temporary = databaseGuardReport(
+    f.store.path,
+    "worker",
+    f.w.worker_id,
+    runtime.nonce,
+  );
+  writeGuardReport(temporary, {
+    pid: runtime.guard_pid,
+    confirmed: true,
+    errors: [],
+  });
+  await reconcileRoleCleanup(f.store, f.s.research_id);
+  await expect(readFile(temporary.path)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("keeps the Supervisor running when a Researcher retry is blocked on cleanup", async () => {
@@ -202,4 +223,65 @@ it("records missing startup ownership as unconfirmed only after the role exits",
   expect(f.supervisor.service.reservedWorkerIds().has(f.w.worker_id)).toBe(
     true,
   );
+});
+
+it("consumes an unregistered Agent receipt only after its Supervisor and writers have stopped", async () => {
+  const { reconcileRoleCleanup } =
+    await import("../../src/supervisor/processes.js");
+  const { databaseGuardReport, writeGuardReport } =
+    await import("../../src/resources/guard-report.js");
+  const { processIdentity } = await import("../../src/process/identity.js");
+  const f = await supervisorFixture();
+  const researchId = f.s.research_id;
+  const key = "runtime:" + researchId + ":" + f.w.worker_id;
+  const role = {
+    role: "worker",
+    worker_id: f.w.worker_id,
+    nonce: "startup-crash",
+    pid: 2147483647,
+    start_identity: "old-role",
+    cleanup: { status: "pending" },
+  };
+  f.store.setMetadata(key, role);
+  const identity = await processIdentity(process.pid);
+  f.store.mutate(researchId, "live_owner", (m) => {
+    m.research.supervisor_pid = process.pid;
+    m.research.supervisor_start_identity = identity;
+    return {};
+  });
+  const receipt = databaseGuardReport(
+    f.store.path,
+    role.role,
+    role.worker_id,
+    role.nonce,
+  );
+  writeGuardReport(receipt, { pid: 2147483646, confirmed: true, errors: [] });
+  await reconcileRoleCleanup(f.store, researchId);
+  await expect(readFile(receipt.path)).resolves.toBeDefined();
+
+  f.store.mutate(researchId, "stopped_owner", (m) => {
+    m.research.supervisor_pid = null;
+    m.research.supervisor_start_identity = null;
+    return {};
+  });
+  writeGuardReport(receipt, { pid: process.pid, confirmed: true, errors: [] });
+  await reconcileRoleCleanup(f.store, researchId);
+  await expect(readFile(receipt.path)).resolves.toBeDefined();
+
+  writeGuardReport(receipt, {
+    pid: 2147483646,
+    confirmed: false,
+    errors: ["cleanup timed out"],
+  });
+  await reconcileRoleCleanup(f.store, researchId);
+  await expect(readFile(receipt.path)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(f.store.metadata<RoleRuntime>(key)).toMatchObject({
+    cleanup: {
+      status: "unconfirmed",
+      error: expect.stringContaining("cleanup timed out"),
+    },
+  });
+  expect(f.store.metadata<RoleRuntime>(key)?.guard_pid).toBeUndefined();
 });

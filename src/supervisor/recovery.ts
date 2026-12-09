@@ -6,6 +6,11 @@ import { isReviewActive } from "../domain/review.js";
 import { Store } from "../store/index.js";
 import { rpcCalls, llmRequests } from "../store/schema.js";
 import { researchOwnerState, waitForRoleProcesses } from "./processes.js";
+import { executionProcessState } from "../resources/process-group.js";
+import {
+  discardGuardReceipt,
+  supervisorGuardReceipts,
+} from "../resources/guard-report.js";
 import { supervisorRunKey, type SupervisorRun } from "./run-record.js";
 import { listRoleRuntimes, writeRoleRuntime } from "./role-runtime.js";
 import { lastSessionActivity } from "../pi/session-reader.js";
@@ -14,7 +19,7 @@ import {
   rollbackWorkerLaunch,
   mayHaveUndeliveredLaunch,
 } from "./worker-launches.js";
-import { errorMessage } from "../util.js";
+import { errorMessage, fail } from "../util.js";
 
 /** Drain old writers, then close unfinished records atomically. No work is replayed. */
 export async function finishResearchRun(
@@ -327,6 +332,129 @@ export async function reconcileStoppedResearch(
   );
 }
 
+/** Acknowledge missing or inconclusive evidence for one stopped Supervisor run. */
+export async function confirmResearchCleanup(
+  path: string,
+  researchId: string,
+  confirm: (details: {
+    instance: string;
+    pid: number;
+    error?: string;
+  }) => Promise<boolean>,
+): Promise<"confirmed" | "already-confirmed" | "cancelled"> {
+  if (!/^[a-z0-9]{12}$/.test(researchId)) fail("Invalid research_id");
+  if (!existsSync(path))
+    fail("No saved researches. Run /evoresearch start first.");
+  const store = new Store(path);
+  try {
+    const research = store.getResearch(researchId);
+    const instance = research.supervisor_instance_id;
+    if (!instance) fail("This research has no Supervisor run to confirm.");
+    if ((await researchOwnerState(research)) !== "stopped")
+      fail("Supervisor exit has not been confirmed. Stop the research first.");
+
+    await reconcileStoppedResearch(store, researchId);
+    const key = supervisorRunKey(researchId, instance);
+    const stoppedRun = () => {
+      const current = store.getResearch(researchId);
+      const run = store.metadata<SupervisorRun>(key);
+      if (current.supervisor_instance_id !== instance)
+        fail("The Supervisor instance changed. Run confirm-cleanup again.");
+      if (
+        current.status !== "stopped" ||
+        current.supervisor_pid !== null ||
+        !run?.exit
+      )
+        fail(
+          "This Supervisor has not finished stopping. Try again after shutdown.",
+        );
+      return run;
+    };
+    const run = stoppedRun();
+    if (
+      run.manual_cleanup_confirmed_at ||
+      run.guard?.cleanup.status === "confirmed"
+    )
+      return "already-confirmed";
+    const guard = run.guard;
+    if (guard?.cleanup.status !== "unconfirmed")
+      fail("There is no unconfirmed Supervisor cleanup for this research.");
+
+    for (const evaluation of store.evaluations(researchId, undefined, [
+      "starting",
+      "running",
+      "unknown",
+    ])) {
+      if (
+        evaluation.pid !== null &&
+        (await executionProcessState(evaluation)) !== "exited"
+      )
+        fail(
+          `Experiment process PID ${evaluation.pid} may still be running. Check it before confirming cleanup.`,
+        );
+    }
+    if (
+      !(await confirm({ instance, pid: guard.pid, error: guard.cleanup.error }))
+    )
+      return "cancelled";
+    stoppedRun();
+    await waitForRoleProcesses(store, researchId);
+    return store.immediate(() => {
+      const current = stoppedRun();
+      if (
+        current.manual_cleanup_confirmed_at ||
+        current.guard?.cleanup.status === "confirmed"
+      )
+        return "already-confirmed";
+      if (
+        current.guard?.pid !== guard.pid ||
+        current.guard.start_identity !== guard.start_identity ||
+        current.guard.cleanup.status !== "unconfirmed"
+      )
+        fail(
+          "The Supervisor cleanup record changed. Run confirm-cleanup again.",
+        );
+      if (current.guard.cleanup.error !== guard.cleanup.error)
+        fail(
+          "Cleanup details changed while confirmation was open. Run confirm-cleanup again to review the latest result. " +
+            (current.guard.cleanup.error ?? ""),
+        );
+      store.setMetadata(key, {
+        ...current,
+        manual_cleanup_confirmed_at: new Date().toISOString(),
+      } satisfies SupervisorRun);
+      return "confirmed";
+    });
+  } finally {
+    store.close();
+  }
+}
+
+/** A guard can write its receipt even when its owner dies before publishing the run. */
+export async function discardUnregisteredSupervisorReceipts(
+  store: Store,
+): Promise<void> {
+  for await (const {
+    path,
+    researchId,
+    instance,
+    owner,
+  } of supervisorGuardReceipts(store.path)) {
+    const key = supervisorRunKey(researchId, instance);
+    if (
+      store.metadata(key) !== undefined ||
+      (await researchOwnerState({
+        supervisor_pid: owner.pid,
+        supervisor_start_identity: owner.start_identity,
+      })) !== "stopped"
+    )
+      continue;
+    // The owner might have registered the run while the process probe awaited I/O.
+    if (store.metadata(key) === undefined)
+      discardGuardReceipt({ path, temporary: true });
+  }
+}
+
 interface RecoveryReport {
   researchId: string;
   project: string;
@@ -338,6 +466,7 @@ export async function reconcileInterruptedResearches(path: string) {
   if (!existsSync(path)) return [];
   const store = new Store(path);
   try {
+    await discardUnregisteredSupervisorReceipts(store);
     const results: RecoveryReport[] = [];
     for (const research of store.researches()) {
       const instance = research.supervisor_instance_id;

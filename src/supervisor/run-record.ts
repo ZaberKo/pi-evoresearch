@@ -10,6 +10,8 @@ export interface SupervisorRun {
     start_identity: string | null;
     cleanup: GuardCleanup;
   };
+  /** Operator attestation, separate from the guard's own cleanup result. */
+  manual_cleanup_confirmed_at?: string;
   /** Written only after every shutdown correction is complete. */
   exit?: {
     recorded_at: string;

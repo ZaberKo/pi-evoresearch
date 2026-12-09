@@ -14,6 +14,10 @@ import {
 import { reference } from "../../src/pi/context.js";
 import { processIdentity } from "../../src/process/identity.js";
 import type { Research, SessionRef, Worker } from "../../src/protocol/index.js";
+import {
+  databaseGuardReport,
+  writeGuardReport,
+} from "../../src/resources/guard-report.js";
 import type { RunnerOptions } from "../../src/runner/main.js";
 import { request } from "../../src/runner/rpc.js";
 import { Store } from "../../src/store/index.js";
@@ -21,6 +25,7 @@ import {
   Supervisor,
   type SupervisorOptions,
 } from "../../src/supervisor/main.js";
+import { reconcileRoleCleanup } from "../../src/supervisor/processes.js";
 import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { type Actor } from "../../src/supervisor/service.js";
 import { researchTask } from "../../src/task/index.js";
@@ -279,6 +284,76 @@ it("does not reopen a finished runner while a native session file is being valid
     error: "finished",
     session,
   });
+});
+
+it("preserves confirmed cleanup when a Worker finishes while its final session is being validated", async () => {
+  const f = await fixture();
+  const session = {
+    file_path: "native.jsonl",
+    session_id: "session",
+    leaf_id: "leaf",
+    last_entry_id: "leaf",
+    branch_hash: "0".repeat(64),
+  };
+  patchWorker(f.supervisor.service, f.worker.worker_id, {
+    status: "running",
+    session,
+    final_commit: "b".repeat(40),
+    report: {
+      file_path: join(f.worker.experiment_path, "report.md"),
+      content: "",
+    },
+    result: { primary: { loss: 1 }, auxiliary: {}, selected_runs: [1] },
+  });
+  const guardPid = 2147483647;
+  const runtime = f.store.metadata<RoleRuntime>(f.runtimeKey)!;
+  f.store.setMetadata(f.runtimeKey, {
+    ...runtime,
+    pid: null,
+    cleanup: { status: "pending" },
+  });
+  const entered = deferred<void>();
+  const finishValidation = deferred<void>();
+  f.internal.validateSession = async () => {
+    entered.resolve();
+    await finishValidation.promise;
+  };
+  const closing = f.internal.dispatch("close-after-guard", "close_worker", {
+    actor: f.actor,
+    session,
+  });
+  await entered.promise;
+  f.store.setMetadata(f.runtimeKey, {
+    ...f.store.metadata<RoleRuntime>(f.runtimeKey)!,
+    guard_pid: guardPid,
+    guard_start_identity: "registered-guard",
+  });
+  const target = databaseGuardReport(
+    f.store.path,
+    "worker",
+    f.worker.worker_id,
+    runtime.nonce,
+  );
+  writeGuardReport(target, { pid: guardPid, confirmed: true, errors: [] });
+  try {
+    await reconcileRoleCleanup(f.store, f.research.research_id);
+    await expect(readFile(target.path, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  } finally {
+    finishValidation.resolve();
+    await closing;
+  }
+  await reconcileRoleCleanup(f.store, f.research.research_id);
+  expect(f.store.metadata<RoleRuntime>(f.runtimeKey)).toMatchObject({
+    done: true,
+    guard_pid: guardPid,
+    guard_start_identity: "registered-guard",
+    cleanup: { status: "confirmed" },
+  });
+  expect(f.supervisor.service.reservedWorkerIds().has(f.worker.worker_id)).toBe(
+    false,
+  );
 });
 
 it("requires a forward, fully closed native tool interaction before completing a Worker", async () => {

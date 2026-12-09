@@ -1,13 +1,15 @@
-import { mkdir, readFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, readdir, rename } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import * as processIdentities from "../../src/process/identity.js";
 import { processIdentity } from "../../src/process/identity.js";
 import { inspectProcess } from "../../src/process/state.js";
 import {
-  roleGuardReport,
+  databaseGuardReport,
+  legacyGuardReport,
   writeGuardReport,
 } from "../../src/resources/guard-report.js";
+import { git } from "../../src/git.js";
 import type { ProcessGuard } from "../../src/resources/process-guard.js";
 import { Supervisor } from "../../src/supervisor/main.js";
 import {
@@ -15,7 +17,12 @@ import {
   researchOwnerState,
   waitForRoleProcesses,
 } from "../../src/supervisor/processes.js";
-import { reconcileStoppedResearch } from "../../src/supervisor/recovery.js";
+import {
+  confirmResearchCleanup,
+  reconcileInterruptedResearches,
+  reconcileStoppedResearch,
+} from "../../src/supervisor/recovery.js";
+import { projectClaim, projectIdentity } from "../../src/supervisor/project.js";
 import {
   supervisorRunKey,
   type SupervisorRun,
@@ -112,15 +119,9 @@ it("rolls back context preparation together with ownership when startup fails", 
   await expect(f.run()).rejects.toThrow("invalid saved context");
   expect(f.store.snapshot(f.s.research_id)).toEqual(before);
   expect(f.store.metadata("prepared-context")).toBeUndefined();
-  const logs = join(f.s.directory, "logs");
-  const receipt = (await readdir(logs)).find(
-    (name) => name.startsWith("supervisor-") && name.endsWith(".cleanup.json"),
+  expect(await readdir(dirname(f.store.path))).not.toEqual(
+    expect.arrayContaining([expect.stringMatching(/\.cleanup\.json$/)]),
   );
-  expect(receipt).toBeDefined();
-  const cleanup = JSON.parse(await readFile(join(logs, receipt!), "utf8"));
-  expect(cleanup).toMatchObject({ confirmed: true, errors: [] });
-  expect(await inspectProcess(cleanup.pid)).toBe("exited");
-  const { projectIdentity } = await import("../../src/supervisor/project.js");
   expect(
     f.store.metadata("project_owner:" + (await projectIdentity(f.root))),
   ).toBeUndefined();
@@ -129,7 +130,7 @@ it("rolls back context preparation together with ownership when startup fails", 
 it("preserves read-only recovery but blocks repository handover without a command guard receipt", async () => {
   const f = await supervisorFixture();
   const instance = "unclean-command-owner";
-  const report = roleGuardReport(
+  const report = legacyGuardReport(
     f.s.directory,
     "supervisor",
     f.s.research_id,
@@ -163,7 +164,6 @@ it("preserves read-only recovery but blocks repository handover without a comman
   await expect(f.run()).rejects.toThrow(
     "Supervisor repository command cleanup is unconfirmed",
   );
-  const { projectIdentity } = await import("../../src/supervisor/project.js");
   f.store.setMetadata(
     "project_owner:" + (await projectIdentity(f.root)),
     f.s.research_id,
@@ -173,6 +173,18 @@ it("preserves read-only recovery but blocks repository handover without a comman
   await expect(
     new Supervisor(f.store, another.research_id).run(),
   ).rejects.toThrow("Supervisor repository command cleanup is unconfirmed");
+  writeGuardReport(report, {
+    pid: 999999998,
+    confirmed: false,
+    errors: ["cleanup timed out"],
+  });
+  await reconcileStoppedResearch(f.store, f.s.research_id);
+  expect(f.store.metadata<SupervisorRun>(key)?.guard?.cleanup).toEqual({
+    status: "unconfirmed",
+    error: "ProcessGuard PID 999999998: cleanup timed out",
+  });
+  expect(await readFile(report.path, "utf8")).toContain("cleanup timed out");
+
   writeGuardReport(report, { pid: 999999998, confirmed: true, errors: [] });
   await expect(
     reconcileStoppedResearch(f.store, f.s.research_id),
@@ -184,6 +196,224 @@ it("preserves read-only recovery but blocks repository handover without a comman
   expect(() =>
     requireSupervisorCommandCleanup(f.store, f.s.research_id),
   ).not.toThrow();
+  const writeTransaction = vi.spyOn(f.store, "immediate");
+  await waitForRoleProcesses(f.store, f.s.research_id);
+  expect(writeTransaction).not.toHaveBeenCalled();
+});
+
+it("confirms cleanup after the repository moves and allows a new research at the original path", async () => {
+  const f = await supervisorFixture();
+  const repo = join(f.root, "project");
+  await mkdir(repo);
+  await git(repo, ["init", "--quiet"]);
+  const old = researchFixture(repo, "old000000001");
+  f.store.createResearch(old);
+  const ready = deferred<void>();
+  const supervisor = new Supervisor(f.store, old.research_id, {
+    onReady: () => ready.resolve(),
+  });
+  vi.spyOn(
+    supervisor as unknown as { schedule(): Promise<void> },
+    "schedule",
+  ).mockResolvedValue();
+  const running = supervisor.run();
+  f.onCleanup(async () => {
+    supervisor.stop(0);
+    await running.catch(() => {});
+  });
+  await Promise.race([ready.promise, running]);
+  const instance = f.store.getResearch(old.research_id).supervisor_instance_id!;
+  const identity = await projectIdentity(repo);
+  await rename(repo, join(f.root, "old-project"));
+  await mkdir(repo);
+  await git(repo, ["init", "--quiet"]);
+  expect(await projectIdentity(repo)).toBe(identity);
+  supervisor.stop(5000, "user_stop");
+  await running;
+
+  const run = f.store.metadata<SupervisorRun>(
+    supervisorRunKey(old.research_id, instance),
+  );
+  expect(run).toMatchObject({
+    exit: { reason: "user_stop" },
+    guard: { cleanup: { status: "confirmed" } },
+  });
+  expect(await inspectProcess(run!.guard!.pid)).toBe("exited");
+  expect(await readdir(dirname(f.store.path))).not.toContain(
+    `state.sqlite.guard-supervisor-${old.research_id}-${instance}.cleanup.json`,
+  );
+  const next = researchFixture(repo, "new000000001");
+  f.store.createResearch(next);
+  f.store.immediate(await projectClaim(f.store, next.research_id));
+  expect(f.store.metadata("project_owner:" + identity)).toBe(next.research_id);
+});
+
+it("lets the operator confirm one blocked run while preserving the missing receipt record", async () => {
+  const f = await supervisorFixture();
+  const instance = "missing-receipt";
+  const key = supervisorRunKey(f.s.research_id, instance);
+  const identity = "project_owner:" + (await projectIdentity(f.root));
+  f.store.mutate(f.s.research_id, "old_owner", (m) => {
+    m.research.supervisor_instance_id = instance;
+    m.research.supervisor_pid = 999999999;
+    m.research.supervisor_start_identity = "gone";
+    f.store.setMetadata(identity, f.s.research_id);
+    f.store.setMetadata(key, {
+      started_at: null,
+      guard: {
+        pid: 999999998,
+        start_identity: "gone-guard",
+        cleanup: { status: "pending" },
+      },
+    } satisfies SupervisorRun);
+  });
+  const next = researchFixture(f.root, "new000000001");
+  f.store.createResearch(next);
+  const claim = await projectClaim(f.store, next.research_id);
+  expect(() => f.store.immediate(claim)).toThrow(
+    "/evoresearch confirm-cleanup " + f.s.research_id,
+  );
+
+  await expect(
+    confirmResearchCleanup(f.store.path, f.s.research_id, async () => {
+      f.store.mutate(f.s.research_id, "replacement_run", (m) => {
+        m.research.supervisor_instance_id = "another-run";
+        return {};
+      });
+      return true;
+    }),
+  ).rejects.toThrow("Supervisor instance changed");
+  expect(
+    f.store.metadata<SupervisorRun>(key)?.manual_cleanup_confirmed_at,
+  ).toBeUndefined();
+  f.store.mutate(f.s.research_id, "restore_run", (m) => {
+    m.research.supervisor_instance_id = instance;
+    return {};
+  });
+
+  const confirm = vi
+    .fn()
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(true);
+  await expect(
+    confirmResearchCleanup(f.store.path, f.s.research_id, confirm),
+  ).resolves.toBe("cancelled");
+  expect(() => f.store.immediate(claim)).toThrow("cleanup is unconfirmed");
+
+  const legacy = legacyGuardReport(
+    f.s.directory,
+    "supervisor",
+    f.s.research_id,
+    instance,
+  );
+  await expect(
+    confirmResearchCleanup(f.store.path, f.s.research_id, async ({ error }) => {
+      expect(error).toContain("could not be confirmed");
+      await mkdir(dirname(legacy.path), { recursive: true });
+      writeGuardReport(legacy, {
+        pid: 999999998,
+        confirmed: false,
+        errors: ["Git process did not exit"],
+      });
+      return true;
+    }),
+  ).rejects.toThrow(/Cleanup details changed.*Git process did not exit/);
+  expect(() => f.store.immediate(claim)).toThrow("cleanup is unconfirmed");
+
+  await expect(
+    confirmResearchCleanup(f.store.path, f.s.research_id, confirm),
+  ).resolves.toBe("confirmed");
+  expect(confirm).toHaveBeenLastCalledWith({
+    instance,
+    pid: 999999998,
+    error: expect.stringContaining("Git process did not exit"),
+  });
+  expect(f.store.metadata<SupervisorRun>(key)).toMatchObject({
+    manual_cleanup_confirmed_at: expect.any(String),
+    guard: { cleanup: { status: "unconfirmed" } },
+  });
+  f.store.immediate(await projectClaim(f.store, next.research_id));
+  expect(f.store.metadata(identity)).toBe(next.research_id);
+});
+
+it("removes receipts from dead, unregistered Supervisors and preserves the others", async () => {
+  const f = await supervisorFixture();
+  const dead = { pid: 2147483647, start_identity: null };
+  const live = {
+    pid: process.pid,
+    start_identity: await processIdentity(process.pid),
+  };
+  const registered = "registered01";
+  f.store.setMetadata(supervisorRunKey(f.s.research_id, registered), {
+    started_at: null,
+  } satisfies SupervisorRun);
+  const write = (instance: string, owner: typeof live) => {
+    const target = databaseGuardReport(
+      f.store.path,
+      "supervisor",
+      f.s.research_id,
+      instance,
+    );
+    writeGuardReport(
+      { ...target, owner },
+      { pid: 999999998, confirmed: true, errors: [] },
+    );
+    return target.path;
+  };
+
+  const orphaned = write("orphanguard1", dead);
+  const stillStarting = write("liveguard001", live);
+  const recorded = write(registered, dead);
+  await reconcileInterruptedResearches(f.store.path);
+  await expect(readFile(orphaned)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(readFile(stillStarting)).resolves.toBeDefined();
+  await expect(readFile(recorded)).resolves.toBeDefined();
+});
+
+it("retains a receipt until its result commits and preserves the reported error after consuming it", async () => {
+  const f = await supervisorFixture();
+  const instance = "pending-receipt";
+  const key = supervisorRunKey(f.s.research_id, instance);
+  const target = databaseGuardReport(
+    f.store.path,
+    "supervisor",
+    f.s.research_id,
+    instance,
+  );
+  f.store.mutate(f.s.research_id, "old_owner", (m) => {
+    m.research.supervisor_instance_id = instance;
+    f.store.setMetadata(key, {
+      started_at: null,
+      guard: {
+        pid: 999999998,
+        start_identity: "gone-guard",
+        cleanup: { status: "pending" },
+      },
+    } satisfies SupervisorRun);
+  });
+  writeGuardReport(target, {
+    pid: 999999998,
+    confirmed: false,
+    errors: ["cleanup timed out"],
+  });
+  vi.spyOn(f.store, "setMetadata").mockImplementationOnce(() => {
+    throw new Error("write failed");
+  });
+  await expect(waitForRoleProcesses(f.store, f.s.research_id)).rejects.toThrow(
+    "write failed",
+  );
+  expect(await readdir(dirname(f.store.path))).toContain(
+    `state.sqlite.guard-supervisor-${f.s.research_id}-${instance}.cleanup.json`,
+  );
+  await waitForRoleProcesses(f.store, f.s.research_id);
+  expect(await readdir(dirname(f.store.path))).not.toContain(
+    `state.sqlite.guard-supervisor-${f.s.research_id}-${instance}.cleanup.json`,
+  );
+  await waitForRoleProcesses(f.store, f.s.research_id);
+  expect(f.store.metadata<SupervisorRun>(key)?.guard?.cleanup).toEqual({
+    status: "unconfirmed",
+    error: "ProcessGuard PID 999999998: cleanup timed out",
+  });
 });
 
 it("waits for the old Supervisor command guard even if an exit receipt already exists", async () => {

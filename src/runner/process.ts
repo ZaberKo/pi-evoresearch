@@ -6,9 +6,9 @@ import { sleep } from "../util.js";
 import { processIdentity } from "../process/identity.js";
 import { inspectProcess } from "../process/state.js";
 import {
+  databaseGuardReport,
   readGuardCleanup,
-  roleGuardReport,
-  type GuardCleanup,
+  type GuardCleanupResult,
 } from "../resources/guard-report.js";
 import {
   RemoteSession,
@@ -27,12 +27,12 @@ export async function launchRoleProcess(
     exited?(at: number): void;
     onReviewerContext?(context: ReviewerBackground): void;
     guardRegistered?(pid: number, identity: string | null): void;
-    cleanupStarted?(cleanup: Promise<GuardCleanup>): void;
+    cleanupStarted?(cleanup: Promise<GuardCleanupResult>): void;
   },
 ): Promise<{
   session: RemoteSession;
   done: Promise<void>;
-  cleanup: Promise<GuardCleanup>;
+  cleanup: Promise<GuardCleanupResult>;
 }> {
   const logDirectory = join(lifecycle.directory, "logs");
   await mkdir(logDirectory, { recursive: true });
@@ -55,8 +55,8 @@ export async function launchRoleProcess(
   }
   const { child, start } = spawned;
   const session = new RemoteSession(options.nonce, child);
-  const guardReport = roleGuardReport(
-    lifecycle.directory,
+  const guardReport = databaseGuardReport(
+    options.dbPath,
     options.role,
     options.workerId ?? options.researchId,
     options.nonce,
@@ -64,26 +64,31 @@ export async function launchRoleProcess(
   let guardPid: number | undefined;
   let guardStart: string | null = null;
   let bootstrapFailed = false;
-  let resolveCleanup!: (result: GuardCleanup) => void;
-  const cleanup = new Promise<GuardCleanup>((resolve) => {
+  let resolveCleanup!: (result: GuardCleanupResult) => void;
+  const cleanup = new Promise<GuardCleanupResult>((resolve) => {
     resolveCleanup = resolve;
   });
   lifecycle.cleanupStarted?.(cleanup);
-  const inspectCleanup = async (): Promise<GuardCleanup> => {
+  const inspectCleanup = async (): Promise<GuardCleanupResult> => {
     if (!guardPid)
-      return bootstrapFailed || !initialized
-        ? { status: "confirmed" }
-        : {
-            status: "unconfirmed",
-            error:
-              "Agent exited before ProcessGuard registration; cleanup could not be verified",
-          };
+      return {
+        cleanup:
+          bootstrapFailed || !initialized
+            ? { status: "confirmed" }
+            : {
+                status: "unconfirmed",
+                error:
+                  "Agent exited before ProcessGuard registration; cleanup could not be verified",
+              },
+      };
     const deadline = performance.now() + 12_000;
     while ((await inspectProcess(guardPid, guardStart)) !== "exited") {
       if (performance.now() >= deadline)
         return {
-          status: "unconfirmed",
-          error: `ProcessGuard PID ${guardPid} did not finish cleanup within 12 seconds`,
+          cleanup: {
+            status: "unconfirmed",
+            error: `ProcessGuard PID ${guardPid} did not finish cleanup within 12 seconds`,
+          },
         };
       await sleep(50);
     }
@@ -158,7 +163,9 @@ export async function launchRoleProcess(
       if (killTimer) clearTimeout(killTimer);
       session.close();
       void inspectCleanup().then(resolveCleanup, (error) =>
-        resolveCleanup({ status: "unconfirmed", error: String(error) }),
+        resolveCleanup({
+          cleanup: { status: "unconfirmed", error: String(error) },
+        }),
       );
       if (
         !lifecycleError &&

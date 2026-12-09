@@ -210,7 +210,13 @@ it.each([
         }
       }
       for (const role of launched)
-        expect(await role.cleanup).toMatchObject({ status: "confirmed" });
+        expect(await role.cleanup).toMatchObject({
+          cleanup: { status: "confirmed" },
+          receipt: {
+            path: expect.stringContaining("state.sqlite.guard-"),
+            temporary: true,
+          },
+        });
       for (const { pid } of identities)
         expect(await processIdentity(pid)).toBeNull();
       const files = (await readdir(join(directory, "logs"))).filter((file) =>

@@ -15,6 +15,7 @@
 | `/evoresearch`                      | 已连接时打开研究面板，否则显示帮助                                                                                                                                                                 |
 | `/evoresearch help`                 | 显示帮助                                                                                                                                                                                           |
 | `/evoresearch migrate-db`           | 经确认后备份并升级当前 Pi 配置目录的数据库；无参数，须先停止使用该库的研究并退出其他使用该库的 Pi |
+| `/evoresearch confirm-cleanup <research_id>` | 交互确认已停止研究的残留命令已清理，解除旧 Supervisor 清理状态不明造成的启动阻塞 |
 | `/evoresearch check`                | 读取 `research.md`，检查任务/spec、配置、Git/Git LFS、`.gitignore` 对 `/.evoresearch/` 的忽略、baseline 和证据，以及 pi-subagents 已安装、启用且无副本冲突；核对当前项目的旧状态并提醒，不启动研究 |
 | `/evoresearch start [user_prompt]`  | 复用 check；拒绝项目已有活实例，选择新建或从旧研究派生，可附本次启动的用户输入，成功后选定研究并打开面板 |
 | `/evoresearch attach [research_id]` | 无参数时列出当前 Git 项目的研究供选择；传 ID 时直接连接。运行中可管理，已停止时只读，不启动或恢复角色                                                                                              |
@@ -32,6 +33,8 @@
 选择有 Researcher 对话的旧研究后，默认的 **Continue from summary** 会用旧对话的摘要初始化新会话。选 **Continue with original conversation** 则从最后保存的对话位置接着做，跳过派生时的摘要。两项都会用新会话发送本次的启动说明和可选输入。
 
 在任意目录的普通 Pi 输入框执行 `/evoresearch migrate-db`。确认框默认选中 **Cancel**，选择 **Back up and migrate** 才会开始备份与升级。升级成功后会显示备份路径。[支持范围与升级步骤](DATABASE.md#数据库迁移)
+
+若启动报错提示旧 Supervisor 的清理结果无法确认，先检查该研究遗留的 Git、shell 和实验进程并结束它们，再从交互式 Pi 执行 `/evoresearch confirm-cleanup <research_id>`。该命令可以在任意目录执行，无需 attach。EvoResearch 会检查已登记的 Supervisor、Agent、ProcessGuard 和相关实验进程，再请操作者确认。确认只对本次 Supervisor 实例生效，原清理结果仍保留。成功后可重新执行 `start`。
 
 ## 暂停与恢复的准确含义
 

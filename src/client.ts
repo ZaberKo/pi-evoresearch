@@ -38,7 +38,10 @@ import {
   researchOwnerState,
   requireSupervisorCommandCleanup,
 } from "./supervisor/processes.js";
-import { reconcileStoppedResearch } from "./supervisor/recovery.js";
+import {
+  discardUnregisteredSupervisorReceipts,
+  reconcileStoppedResearch,
+} from "./supervisor/recovery.js";
 import { setForkResearcherContext } from "./supervisor/fork-context.js";
 import type { ResearcherForkMode } from "./supervisor/researcher-context.js";
 import {
@@ -140,6 +143,7 @@ export async function checkProject(cwd: string, dbPath = statePath()) {
     unclean: boolean;
   }[] = [];
   try {
+    await discardUnregisteredSupervisorReceipts(store);
     for (const record of store.researches()) {
       let identity: string;
       try {

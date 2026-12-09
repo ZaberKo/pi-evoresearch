@@ -24,7 +24,10 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { resolveConfig } from "./config/index.js";
 import { repositoryRoot } from "./git.js";
 import { projectConflictMessage } from "./supervisor/project.js";
-import { reconcileInterruptedResearches } from "./supervisor/recovery.js";
+import {
+  confirmResearchCleanup,
+  reconcileInterruptedResearches,
+} from "./supervisor/recovery.js";
 import type { ResearcherForkMode } from "./supervisor/researcher-context.js";
 import { errorMessage } from "./util.js";
 import type { DashboardConfig, TaskLimits } from "./protocol/index.js";
@@ -71,6 +74,7 @@ const COMMANDS = [
   "help",
   "check",
   "migrate-db",
+  "confirm-cleanup",
   "start",
   "attach",
   "detach",
@@ -82,6 +86,7 @@ const COMMANDS = [
 ];
 const COMMAND_DESCRIPTIONS: Record<string, string> = {
   "migrate-db": "Back up and upgrade the saved research database",
+  "confirm-cleanup": "Confirm manual cleanup of a stopped research",
   attach: "Connect to an existing research; choose one or provide its ID",
   detach: "Disconnect this Pi from the selected research; leave it running",
   pause: "Pause new role dialogue and summary requests",
@@ -91,6 +96,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
 const HELP = [
   "/evoresearch check · validate research.md and required Pi plugins",
   "/evoresearch migrate-db · back up and upgrade the saved research database",
+  "/evoresearch confirm-cleanup <research_id> · confirm manual cleanup after a failed process check",
   "/evoresearch start [user_prompt] · start from research.md with optional user input",
   "/evoresearch attach [research_id] · connect to a running or saved research",
   "/evoresearch detach · disconnect this Pi; leave background research running",
@@ -338,6 +344,42 @@ export default function evoresearch(pi: ExtensionAPI) {
                   : "No saved research database to migrate.",
               "info",
             );
+          return;
+        }
+        if (action === "confirm-cleanup") {
+          if (rest.length !== 1)
+            throw new Error("Use /evoresearch confirm-cleanup <research_id>.");
+          if (!ctx.hasUI)
+            throw new Error("Open interactive Pi to confirm cleanup.");
+          const researchId = rest[0]!;
+          const result = await confirmResearchCleanup(
+            statePath(),
+            researchId,
+            async ({ instance, pid, error }) => {
+              const confirm = "Confirm all leftover commands have stopped";
+              return (
+                (await ctx.ui.select(
+                  [
+                    `Confirm cleanup for research ${researchId}?`,
+                    `Supervisor instance ${instance} · ProcessGuard PID ${pid}`,
+                    error,
+                    "Check that any leftover Git, shell and experiment processes have stopped before confirming.",
+                  ]
+                    .filter(Boolean)
+                    .join("\n"),
+                  ["Cancel", confirm],
+                )) === confirm
+              );
+            },
+          );
+          ctx.ui.notify(
+            result === "cancelled"
+              ? "Cleanup confirmation cancelled."
+              : result === "already-confirmed"
+                ? `Cleanup for research ${researchId} was already confirmed.`
+                : `Cleanup confirmed for research ${researchId}. Run /evoresearch start to start another research.`,
+            "info",
+          );
           return;
         }
         if (action === "check" || action === "start") {

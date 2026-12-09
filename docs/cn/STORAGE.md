@@ -161,7 +161,7 @@ Researcher 的 API 错误和内部故障都会暂停所有新 LLM 请求；当�
 
 每个角色进程保持与 Supervisor 的 IPC 连接，Supervisor 异常消失时角色会收到断开并中止，不把前台客户端断开误认为研究结束。角色与托管 shell/实验通过退出流程和 ProcessGuard 清理。正常停止时继续转发命令已经写入管道的剩余输出，避免退出过程中丢弃日志尾部；输出读取阻塞不会阻止辅助进程收尾。POSIX 使用进程组和守护机制，尽量在角色或管理进程退出后终止关联进程。内核强杀、第三方自行分离的进程仍不能承诺完整清理。
 
-Supervisor 也有独立 ProcessGuard，管理它自己执行的 Git/LFS 命令，包括 worktree 创建、提交、检出及证据校验；Git hooks、LFS filters 等命令后代也在该命令的管理范围内。Agent 内框架执行的 Git/LFS 复用该 Agent 自己的 Guard，两者不共享。单独强杀 Supervisor PID 后，其 Guard 通过 IPC 断连清理命令，不依赖同时杀掉 Supervisor 进程组。启动登记 Guard PID 和启动身份，receipt 路径由研究目录及该实例 ID 推导；查询启动身份不可用时记录 null，不阻止 best-effort 启动。停止及异常恢复先等待它退出，再读取 receipt。进程已退出但 receipt 无法确认时记录 unconfirmed，仍可完成收尾并只读查看；重新启动或切换同一 Git 项目的研究前必须确认清理。前台 `check` 等非 runtime 调用仍使用普通本地 Git 进程。
+Supervisor 也有独立 ProcessGuard，管理它自己执行的 Git/LFS 命令，包括 worktree 创建、提交、检出及证据校验；Git hooks、LFS filters 等命令后代也在该命令的管理范围内。Agent 内框架执行的 Git/LFS 复用该 Agent 自己的 Guard，两者不共享。单独强杀 Supervisor PID 后，其 Guard 通过 IPC 断连清理命令，不依赖同时杀掉 Supervisor 进程组。启动登记 Guard PID 和启动身份，查询启动身份不可用时记录 null。停止及异常恢复先等待它退出，再读取清理凭据。无法确认时记录 `unconfirmed`，仍可完成收尾并只读查看。重新启动或切换同一 Git 项目的研究需要自动确认清理结果，或通过 [`confirm-cleanup`](COMMANDS.md#pi-中的命令) 记录人工确认。前台 `check` 等非 runtime 调用仍使用普通本地 Git 进程。
 
 Windows 自动尝试 Job Object：每个 ProcessGuard 在接受命令前加入一个启用 `KILL_ON_JOB_CLOSE` 的 Job，作为自身意外退出时的内核兜底。它还为每条命令创建独立 Job，**句柄由外层 Guard 持有**，命令启动助手先加入该 Job，随后才收到启动命令。这样没有“实验已经执行才加入 Job”的窗口。原 shell 退出后，外层 Guard 继续查询 Job，等待被重定向输出的后代结束；取消时调用 `TerminateJobObject`，确认成员数归零后再报告结束，其他命令不受影响。启动助手意外退出也会触发其 Job 的清理。
 
@@ -169,9 +169,13 @@ Guard 在 Windows 上也采用 detached 启动，避免所属 Agent 被强杀时
 
 可选原生依赖缺失或 Job 注册失败时记录 warning，仍允许 best-effort 运行，使用 `taskkill /T /F`。清理等待覆盖 taskkill 的 5 秒期限，不提前退出；启动失败、非零退出和超时都会报告错误，即使原 PID 已消失也不把失败改成成功。降级模式不能可靠跟踪已脱离 shell 的后代，成功执行 fallback 不构成 Job 级保证。该机制不覆盖外部服务、WSL 内部进程或未归入 Job 的进程；尚未完成 Windows 真机验证。
 
-Supervisor 会分别记录 Agent 退出和资源清理。每次角色启动在 `logs/<role>-<id>-<nonce>.cleanup.json` 留一份 Guard 清理结果，包括启动标识、Guard PID、是否完成清理检查及错误。Guard 在退出前通过临时文件和 rename 写入；Supervisor 等待 Guard 退出后读取，恢复时也核对启动标识和 PID。文件缺失、损坏、标识不匹配或清理超时均记为 `unconfirmed`，不推断所有后代已退出。结果保存在已有 runtime metadata 中，不新增数据库表，不改写原生会话 JSONL。
+Supervisor 与各 Agent 的 ProcessGuard 都把临时清理凭据写在 `state.sqlite` 同目录，文件名为 `state.sqlite.guard-<role>-<id>-<launch>.cleanup.json`。JSON 保存本次启动标识（`launch`）、Guard PID（`pid`）、清理是否确认（`confirmed`）及错误列表（`errors`）。Guard 用临时文件和原子重命名写入。写库方等待 Guard 退出，核对启动标识和 PID，提交 SQLite 后删除凭据。对于升级前启动的 Guard，恢复流程也会尝试读取原研究 `logs/` 里的凭据。运行日志照常放在研究目录。
 
-Supervisor 的 Guard 使用同样的 receipt 格式，文件为 `logs/supervisor-<research-id>-<instance-id>.cleanup.json`，登记及清理结果保存在该实例已有的 `supervisor_run` metadata 中；不新增 events 或日志内容副本。Windows 沿用同一 Job Object／best-effort 路径及其限制。
+文件缺失、损坏、标识不匹配或清理超时均记为 `unconfirmed`。Supervisor 结果写入 `supervisor_run`，Agent 结果写入 runtime metadata，沿用现有数据库表。
+
+Supervisor 的凭据还记录启动它的 Supervisor PID 和启动身份（`owner`）。如果 Supervisor 在登记运行前退出，启动恢复和项目检查会核对该进程已退出、数据库中也没有本次运行，再删除这份凭据。
+
+如果 Supervisor 来不及登记 Agent 的 Guard PID，恢复该研究时会检查相关进程是否已退出。满足条件时，框架保存能读取的错误详情，保留 `unconfirmed` 状态，再删除临时凭据。
 
 单独强杀未完成的 Worker 时，Supervisor 立即记录 `failed`，用 queue inbox 通知 Researcher，并取消这个 Worker 尚在执行的 Reviewer；相关审查记为 `interrupted`。Worker 的失败或完成状态不立即释放并发名额：其自身及 Reviewer 的 Guard 仍在收尾或结果未确认时继续占用，晚到的成功清理结果可以解除占用。Reviewer 内部故障时，等待它的 Worker 收到审查错误；旧 Reviewer 未完成清理前不启动下一轮。Reviewer 的 API 等待仍保留原审查，Worker 继续等待结果。Researcher 故障不会连带终止正常 Worker 的工具或实验，但会阻止它们发起新模型请求，直到用户恢复。
 

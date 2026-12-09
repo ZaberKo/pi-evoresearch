@@ -62,10 +62,13 @@ import {
   type RoleRuntime,
   type RoleRuntimeEntry,
 } from "./role-runtime.js";
-import type { GuardCleanup } from "../resources/guard-report.js";
+import {
+  databaseGuardReport,
+  discardGuardReceipt,
+  type GuardCleanupResult,
+} from "../resources/guard-report.js";
 import { ProcessGuard } from "../resources/process-guard.js";
 import { withCommandGuard } from "../resources/commands.js";
-import { roleGuardReport } from "../resources/guard-report.js";
 
 // Closing an Agent forbids new work, but its current nonce still owns the
 // outcomes and process records of work accepted before closure.
@@ -91,7 +94,7 @@ interface LiveRole {
   promise: Promise<void>;
   session?: ResearchSession;
   remote?: RemoteSession;
-  cleanup?: Promise<GuardCleanup>;
+  cleanup?: Promise<GuardCleanupResult>;
 }
 export class Supervisor {
   readonly service: ResearchService;
@@ -213,11 +216,17 @@ export class Supervisor {
     return readRoleRuntime(this.store, this.researchId, target);
   }
   private save(target: string, value: RoleRuntime) {
-    // An awaited role operation can finish after the child's exit event.
-    // Preserve the observed timestamp when saving that operation's older copy.
+    // Role operations can finish after Guard registration, exit or cleanup.
+    // Preserve lifecycle fields from the current record for this launch.
     const current = this.runtime(target);
-    if (current?.nonce === value.nonce && current.exited_at != null)
-      value = { ...value, exited_at: current.exited_at };
+    if (current?.nonce === value.nonce)
+      value = {
+        ...value,
+        exited_at: current.exited_at ?? value.exited_at,
+        guard_pid: current.guard_pid,
+        guard_start_identity: current.guard_start_identity,
+        cleanup: current.cleanup,
+      };
     writeRoleRuntime(this.store, this.researchId, target, value);
   }
   private researcherFailed(
@@ -406,7 +415,7 @@ export class Supervisor {
           guardRegistered: (pid, identity) => {
             const current = this.runtime(target);
             if (current?.nonce === runtime.nonce)
-              this.save(target, {
+              writeRoleRuntime(this.store, this.researchId, target, {
                 ...current,
                 guard_pid: pid,
                 guard_start_identity: identity,
@@ -469,13 +478,17 @@ export class Supervisor {
           if (!this.options.runRole) {
             // If creation failed before a child/guard existed, there is no
             // independent cleanup to await. Later failures register the promise.
-            const cleanup = live.cleanup
+            const { cleanup, receipt } = live.cleanup
               ? await live.cleanup
-              : { status: "confirmed" as const };
+              : { cleanup: { status: "confirmed" as const } };
             if (!this.retired) {
               const current = this.runtime(target);
               if (current?.nonce === runtime.nonce) {
-                this.save(target, { ...current, cleanup });
+                writeRoleRuntime(this.store, this.researchId, target, {
+                  ...current,
+                  cleanup,
+                });
+                discardGuardReceipt(receipt);
                 if (cleanup.status === "unconfirmed")
                   this.store.mutate(
                     this.researchId,
@@ -1543,27 +1556,37 @@ export class Supervisor {
   async run() {
     this.requireOpen();
     const instance = id();
-    const directory = this.service.research().directory;
-    const report = roleGuardReport(
-      directory,
-      "supervisor",
-      this.researchId,
-      instance,
-    );
-    await mkdir(join(directory, "logs"), { recursive: true });
+    const identity = await processIdentity(process.pid);
+    this.requireOpen();
+    const report = {
+      ...databaseGuardReport(
+        this.store.path,
+        "supervisor",
+        this.researchId,
+        instance,
+      ),
+      owner: { pid: process.pid, start_identity: identity },
+    };
     this.guard = this.options.shellGuard ?? new ProcessGuard({ report });
     try {
-      await withCommandGuard(this.guard, () => this.runWithGuard(instance));
+      await withCommandGuard(this.guard, () =>
+        this.runWithGuard(instance, identity),
+      );
     } finally {
       // Startup can fail before the ownership transaction or HTTP server exists.
       // The temporary guard still owns any Git process started during those reads.
       this.stop();
-      if (!this.retired) await this.guardClosing;
+      if (!this.retired) {
+        await this.guardClosing;
+        // Startup failed before publishing this guard. There is no run record
+        // that can consume its receipt later.
+        if (!this.store.metadata(supervisorRunKey(this.researchId, instance)))
+          discardGuardReceipt({ path: report.path, temporary: true });
+      }
     }
   }
-  private async runWithGuard(instance: string) {
+  private async runWithGuard(instance: string, identity: string | null) {
     await reconcileStoppedResearch(this.store, this.researchId);
-    const identity = await processIdentity(process.pid);
     const guardPid = this.options.shellGuard ? undefined : this.guard!.pid;
     const guardIdentity = guardPid ? await processIdentity(guardPid) : null;
     if (!this.options.shellGuard && !guardPid)

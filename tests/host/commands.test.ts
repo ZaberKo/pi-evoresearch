@@ -22,7 +22,12 @@ import { join } from "node:path";
 import { mergeConfig } from "../../src/config/index.js";
 import type { Snapshot } from "../../src/protocol/index.js";
 import { migrateDatabase } from "../../src/store/migrate.js";
+import { confirmResearchCleanup } from "../../src/supervisor/recovery.js";
 vi.mock("../../src/store/migrate.js", () => ({ migrateDatabase: vi.fn() }));
+vi.mock("../../src/supervisor/recovery.js", async (original) => ({
+  ...(await original<typeof import("../../src/supervisor/recovery.js")>()),
+  confirmResearchCleanup: vi.fn(),
+}));
 vi.mock("../../src/server/dashboard.js", () => ({
   openDashboard: vi.fn(),
   closeDashboards: vi.fn(),
@@ -161,6 +166,47 @@ it("asks for explicit confirmation before migrating the Pi profile database", as
     "Database upgraded from format 11 to 12.\nBackup: /backup/state.sqlite",
     "info",
   );
+});
+
+it("confirms cleanup for an explicit research ID without attaching", async () => {
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  host({
+    registerTool() {},
+    on: vi.fn(),
+    registerCommand: (_name: string, command: typeof registered) => {
+      registered = command;
+    },
+  } as unknown as ExtensionAPI);
+  const pid = 1234;
+  vi.mocked(confirmResearchCleanup).mockImplementation(
+    async (_path, _id, confirm) =>
+      (await confirm({ instance: "old-run", pid })) ? "confirmed" : "cancelled",
+  );
+  const select = vi
+    .fn()
+    .mockResolvedValueOnce("Cancel")
+    .mockResolvedValueOnce("Confirm all leftover commands have stopped");
+  const ctx = {
+    hasUI: true,
+    ui: { notify: vi.fn(), select },
+  } as unknown as ExtensionCommandContext;
+  await registered.handler("confirm-cleanup abc123def456", ctx);
+  expect(select).toHaveBeenCalledWith(
+    expect.stringContaining(
+      "Supervisor instance old-run · ProcessGuard PID 1234",
+    ),
+    ["Cancel", "Confirm all leftover commands have stopped"],
+  );
+  expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+    "Cleanup confirmation cancelled.",
+    "info",
+  );
+  await registered.handler("confirm-cleanup abc123def456", ctx);
+  expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+    expect.stringContaining("Cleanup confirmed for research abc123def456."),
+    "info",
+  );
+  expect(client.attachResearch).not.toHaveBeenCalled();
 });
 
 it.each([true, false])(
