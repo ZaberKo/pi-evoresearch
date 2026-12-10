@@ -75,18 +75,6 @@ interface Job {
   settled: boolean;
 }
 
-export function validateWait(
-  value: number | null | undefined,
-  fallback: number,
-): number | null {
-  if (value === null) return null;
-  const wait = value ?? fallback;
-  if (!Number.isFinite(wait) || wait < 0)
-    throw new Error(
-      "wait must be a finite non-negative number of seconds or null.",
-    );
-  return wait;
-}
 /** Waiting never owns the execution. Cancelling a query only stops that query. */
 async function waitFor(
   done: Promise<void>,
@@ -233,7 +221,11 @@ export class BackgroundJobs {
     signal?: AbortSignal,
     env?: NodeJS.ProcessEnv,
   ) {
-    const wait = validateWait(input.wait, 3);
+    const wait = input.wait === undefined ? 3 : input.wait;
+    if (wait !== null && (!Number.isFinite(wait) || wait < 0))
+      throw new Error(
+        "wait must be a finite non-negative number of seconds or null.",
+      );
     if (typeof input.command !== "string" || !input.command.trim())
       throw new Error("command must not be empty.");
     if (
@@ -455,8 +447,9 @@ export class BackgroundJobs {
     if (!job) throw new Error("Unknown task in this session: " + jobId);
     return job;
   }
-  async get(jobId: string, wait: number | null = 0, signal?: AbortSignal) {
-    validateWait(wait, 0);
+  async get(jobId: string, wait = 0, signal?: AbortSignal) {
+    if (!Number.isFinite(wait) || wait < 0)
+      throw new Error("wait must be a finite non-negative number of seconds.");
     const job = await this.job(jobId);
     await waitFor(job.done, wait, signal);
     return this.view(job);

@@ -389,6 +389,53 @@ it("a get returning a final result consumes its notification", async () => {
   }
 });
 
+it("rejects a null get wait and checks the status when wait is omitted", async () => {
+  const { handle, fake, background } = await setup();
+  let jobId = "";
+  fake.setResponses([
+    start("long"),
+    (ctx) => {
+      const result = ctx.messages.find((m) => m.role === "toolResult")!;
+      jobId = (result as { details?: { job: { job_id: string } } }).details!.job
+        .job_id;
+      return fauxAssistantMessage(
+        fauxToolCall("bash_job", { action: "get", job_id: jobId, wait: null }),
+        { stopReason: "toolUse" },
+      );
+    },
+    (ctx) => {
+      const result = ctx.messages
+        .filter((m) => m.role === "toolResult")
+        .at(-1)!;
+      expect(result.isError).toBe(true);
+      expect(result.content[0]).toMatchObject({
+        text: expect.stringContaining("Omit it to check immediately"),
+      });
+      return fauxAssistantMessage(
+        fauxToolCall("bash_job", { action: "get", job_id: jobId }),
+        { stopReason: "toolUse" },
+      );
+    },
+    (ctx) => {
+      const result = ctx.messages
+        .filter((m) => m.role === "toolResult")
+        .at(-1)!;
+      expect(result).toMatchObject({
+        isError: false,
+        details: { job: { job_id: jobId, status: "queued" } },
+      });
+      expect(background.activeCount()).toBe(1);
+      return fauxAssistantMessage("The task is still active.");
+    },
+  ]);
+  try {
+    await handle.session.prompt("Check the running task.");
+    expect(fake.state.callCount).toBe(4);
+  } finally {
+    await handle.dispose();
+  }
+});
+
 it.each(["aborted", "error"] as const)(
   "does not wake an Agent after %s",
   async (stopReason) => {

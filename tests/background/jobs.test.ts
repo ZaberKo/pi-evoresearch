@@ -349,7 +349,7 @@ it.each([null, 60, 3_000_000_000])(
   },
 );
 
-it("get defaults to an immediate query and null waits through experiment finalization", async () => {
+it("a positive get wait can receive the final result after experiment finalization", async () => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -365,32 +365,15 @@ it("get defaults to an immediate query and null waits through experiment finaliz
       root,
     );
     expect(finished((await jobs.get(task.job_id)).status)).toBe(false);
-    let returned = false;
-    const pending = jobs.get(task.job_id, null).then((result) => {
-      returned = true;
-      return result;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(returned).toBe(false);
-    release();
-    expect((await pending).status).toBe("succeeded");
+    const releaseTimer = setTimeout(release, 30);
+    try {
+      expect((await jobs.get(task.job_id, 5)).status).toBe("succeeded");
+    } finally {
+      clearTimeout(releaseTimer);
+    }
   } finally {
     release();
   }
-});
-
-it("cancelling an unlimited get wait leaves the job running", async () => {
-  const { jobs, root } = await setup();
-  const task = await jobs.start(
-    { command: command("setTimeout(()=>{}, 10000)"), wait: 0 },
-    root,
-  );
-  const controller = new AbortController();
-  const pending = jobs.get(task.job_id, null, controller.signal);
-  controller.abort();
-  await expect(pending).rejects.toBeDefined();
-  expect(finished((await jobs.get(task.job_id)).status)).toBe(false);
-  await jobs.stop(task.job_id);
 });
 
 it("notifies the owner when persisting a background task fails", async () => {

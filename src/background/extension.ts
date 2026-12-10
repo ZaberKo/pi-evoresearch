@@ -7,7 +7,7 @@ import {
   type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
 import { resolve } from "node:path";
-import { Type } from "typebox";
+import { Type, type Static } from "typebox";
 import {
   BackgroundJobs,
   finished,
@@ -23,6 +23,36 @@ import { shellEnvironment, type ShellSettings } from "../pi/shell.js";
 import { renderJob, renderJobList } from "./render.js";
 
 const CUSTOM_TYPE = "evoresearch-background-jobs";
+const bashJobParameters = Type.Object(
+  {
+    action: Type.Union([
+      Type.Literal("list"),
+      Type.Literal("get"),
+      Type.Literal("stop"),
+    ]),
+    job_id: Type.Optional(
+      Type.String({
+        description:
+          "Required for get and stop. Use the ID returned by background_bash.",
+      }),
+    ),
+    include_finished: Type.Optional(
+      Type.Boolean({
+        description:
+          "For list only. Set to true to also show the 20 most recently finished tasks. Defaults to false.",
+      }),
+    ),
+    wait: Type.Optional(
+      Type.Number({
+        minimum: 0,
+        description:
+          "For get only. Maximum wait in seconds as a finite non-negative number. Omit or use 0 to check immediately. Passing null returns an error.",
+      }),
+    ),
+  },
+  { additionalProperties: false },
+);
+
 type SessionReader = Pick<ExtensionContext["sessionManager"], "getBranch">;
 /** Receipts acknowledge terminal status delivery, not whether logs were read. */
 export function backgroundReceipts(manager: SessionReader): Set<string> {
@@ -296,31 +326,20 @@ export function createBackgroundExtension(
     pi.registerTool({
       name: "bash_job",
       label: "Bash task",
-      description:
-        "Manage this session's background_bash tasks. list shows active tasks; include_finished adds the latest 20 finished tasks. get also returns the command, timestamps and outcome details, never log contents; querying a failed task is still a successful call. get wait defaults to 0; a positive interval returns on completion or expiry, and null waits until completion. For progress checks, choose and adjust that interval, then read the log with read (offset/limit), grep or permitted bash commands before deciding to continue or stop. Otherwise do other permitted work or end your reply. This session receives a completion notice unless a tool result has already delivered the final status. Expiry or cancellation of a get wait does not stop the task. stop cancels queued work or stops the process tree; a stopping status means exit is not yet confirmed. Finished logs remain readable.",
-      parameters: Type.Object(
-        {
-          action: Type.Union([
-            Type.Literal("list"),
-            Type.Literal("get"),
-            Type.Literal("stop"),
-          ]),
-          job_id: Type.Optional(
-            Type.String({
-              description:
-                "Required for get and stop; use the ID returned by background_bash.",
-            }),
-          ),
-          include_finished: Type.Optional(Type.Boolean()),
-          wait: Type.Optional(
-            Type.Union([Type.Number({ minimum: 0 }), Type.Null()], {
-              description:
-                "get only: seconds to wait, default 0; null waits until completion.",
-            }),
-          ),
-        },
-        { additionalProperties: false },
-      ),
+      description: `Manage this session's background_bash tasks.
+- list shows active tasks and can also include recently finished tasks.
+- get returns the task's current status, command, timestamps and outcome. A failed task is still a valid query result. With a positive wait, get returns when the task finishes or the interval expires. If the query expires or is cancelled, the task continues running.
+- stop cancels a queued task or stops the process tree. A stopping status means exit has yet to be confirmed.
+Use read or grep on the returned log path to inspect output. This session receives a completion notice unless a tool result has already delivered the final status.`,
+      parameters: bashJobParameters,
+      prepareArguments(args) {
+        // Pi can coerce null on optional fields into an omitted argument.
+        if ((args as { wait?: unknown } | null)?.wait === null)
+          throw new Error(
+            "wait must be a finite non-negative number of seconds. Omit it to check immediately.",
+          );
+        return args as Static<typeof bashJobParameters>;
+      },
       async execute(_id, input, signal, _update, ctx) {
         const manager = bind(ctx);
         if (input.action === "list") {
