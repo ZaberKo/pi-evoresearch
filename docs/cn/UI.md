@@ -27,7 +27,7 @@ Dashboard 树从左到右按代码继承代数排列。Baseline 是第 0 代，�
 - **Text** 只在 Worker 条目显示的提案描述中查找文本，忽略大小写。按 `Enter` 提交搜索，Dashboard 也可点 **Search**。TUI 用 `Ctrl+F` 打开输入，提交成功后关闭输入，按 `Esc` 清除文本筛选。
 - **Metrics** 支持 `loss <= 0.2 && (latency_ms <= 30 || !(memory_mb > 500))` 这样的条件。用 `==` 判断相等，含标点的指标名加双引号，例如 `"mAP@0.5" >= 0.8`。只读取已完成 Worker 的正式结果，支持数值主目标和数值辅助观测。Dashboard 按当前回放时点计算，只展示匹配的 Worker 并保留它们的代数。Baseline 始终作为参照显示。
 - Dashboard 点击 **Metrics**，输入指标名时可从提示中选择，也可用 `↓` 浏览、`Tab` 补全。TUI 按 `Ctrl+F` 后用 `Shift+Tab` 切换到 **Metrics**，按 `Tab` 补全。按 `Enter` 应用条件，语法有误时保留上一次已应用的筛选。`Esc` 先关闭补全，再放弃草稿。清空条件后按 `Enter` 即可移除筛选，Dashboard 也可用输入框中的清除按钮。
-- 每次提交 **Text** 或 **Metrics** 搜索都先读取 Worker，再应用条件。实时模式读取最新的 Worker，Dashboard 回放时读取当前选中的历史时点。修改输入文字只更新草稿。
+- 每次提交 **Text** 或 **Metrics** 搜索都先重新读取研究快照，再由界面用 JavaScript 在快照中的 Worker 列表上筛选。实时模式读取最新快照，Dashboard 回放时加载当前选中的历史时点。修改输入文字只更新草稿。快照随实时更新或回放位置变化时，界面用已提交的条件重新筛选。
 
 Worker 状态与结果优劣分开：审查反馈供 Worker 判断和修复，completed 表示结果已正式接受。未完成结果不参加排名；baseline 参与比较但不增加已完成 Worker 数。分数变差仍可完成并作为父代。
 
@@ -47,7 +47,9 @@ Researcher 节点直接显示其状态：`starting` 初始化，`running` 处理
 
 TUI 和 Dashboard 的 **Research time** 累计当前派生路径上的各段研究时长，略过 stop 到下次 start 之间的空档。每段从其创建时开始，正常 stop 以 SQLite 的 `supervisor_run.exit.recorded_at` 为结束时间，包含资源收尾。强杀恢复时，使用最后一个业务事件或原生会话（含 subagent）中较晚的可信活动来估算结束时间，保存到该实例的 `supervisor_run.last_activity_at`。取证在等待旧进程收尾前完成，不将后来检测、取消或修复记录的时间算进估算。会话不可读时使用最后的业务事件。回放到一段研究的起始事件时只显示此前各段的累计时长。该段开始运行后计到选中事件，停止后计到记录的结束时间。回放强杀后补记的事件时，时长以最后可信活动为上限。**walltime 预算**始终按当前阶段计算，暂停时间计入该预算。每次实验的实际耗时另在 Runs 查看。
 
-宽且足够高的桌面窗口中，Agents 的统计卡片采用紧凑排版，画板使用剩余高度，默认收起研究说明时无需滚动即可看到整个画板；较小窗口或展开研究说明时允许页面滚动。Agents 和 Population 在宽屏下使用主栏可用宽度，画板与底部回放条沿同一页边距对齐。Population 画板按窗口剩余高度伸缩，给标题、筛选、图例和回放条留出空间。窗口太矮时页面可纵向滚动。两页的节点宽度一致，首次适配及“适配全部”均不超过 1 倍缩放。展开较多已保存的 Worker 时，Agents 先展示顶部的委派，仍可通过缩略图浏览或适配全部。大型 Population 树缩小时显示节点轮廓和继承线，放大后显示完整卡片。Population 图例中的普通线表示代码继承，强调线表示选中节点的祖先路径。
+宽且足够高的桌面窗口中，Agents 的统计卡片采用紧凑排版，画板使用剩余高度，默认收起研究说明时无需滚动即可看到整个画板；较小窗口或展开研究说明时允许页面滚动。Agents 和 Population 在宽屏下使用主栏可用宽度，画板与底部回放条沿同一页边距对齐。Population 画板按窗口剩余高度伸缩，给标题、筛选、图例和回放条留出空间。窗口太矮时页面可纵向滚动。两页的节点宽度一致，首次适配及“适配全部”均不超过 1 倍缩放。展开较多已保存的 Worker 时，Agents 先展示顶部的委派，仍可通过缩略图浏览或适配全部。
+
+Population 当前筛选后至少有 500 个可见 Worker 时，桌面画板启用大图绘制。缩放低于 0.12 倍时用简化方块显示整棵树，绿色方块表示 Baseline、前沿节点或当前选中的节点。放大后只绘制视野内及附近的完整卡片。图例中的普通线表示代码继承，强调线表示选中节点的祖先路径。
 
 点击节点在侧边打开会话，默认查看 **Context**，可切换 **Full History** 并分页。前者是 Pi 压缩后保留的消息，后者包含压缩前的原生会话记录；都不代表逐次 API 请求的完整输入。只有 Researcher 提供输入，通过 `/compact [说明]` 调用压缩；停止、历史查询、断线等只读条件下输入和发送控件置灰。研究暂停或 Researcher 不可用时清空未发送文本。Worker、Reviewer 只读；Reviewer 可按审查轮次切换会话，并展开相应反馈。每次真正开始的 `request_review()` 对应一轮；复用同一 Reviewer 也会新建一轮，轮询结果不增加轮次。侧边栏标题显示真正的 Reviewer ID；审查信息区提供关联 Worker 的会话入口、被审查的 commit，以及完成后的批准或要求修改结论。轮次选择器只列轮次与时间，反馈独立折叠；切换轮次后重新收起，避免误认上一轮反馈。打开默认节点时显示最新一轮。复用 Reviewer 保留之前的上下文，继续使用所有角色共用的最近消息分页，不按审查轮次另作折叠；查看历史轮次时，内容截止到该轮保存的会话位置，不显示后续轮次。
 
@@ -55,7 +57,7 @@ Population 的 Baseline 与 Worker 详情和 Agents 会话使用相同的窗口�
 
 Runs 按 run 编号依次显示独立卡片，包含状态、耗时、代码提交、输出提交、命令和输出目录；结果采用的 run 标记为 Selected。每张卡片自带默认折叠的 Execution log，展开时才加载对应 evaluation 的日志，多个日志可以同时展开。Result 页签顶部显示该 Worker 的 selected_runs 累计耗时及全部 runs 累计耗时（包括失败 run）。耗时按 finished_at − created_at 计算，包含启动，不含排队等待和输出归档；未结束或缺失记录的耗时明确标注且不计入合计。合计是各 run 时长之和，不是研究经过的墙钟时间。
 
-Activity 展示当前选中事件已有的 Worker、实验和审查记录。**Experiment runs** 和 **Reviews** 各自从最新记录开始，每页 15 条。审查条目链接到 Agents 的对应 Reviewer。
+Activity 展示当前选中事件已有的 Worker、实验和审查记录。**Experiment runs** 和 **Reviews** 各自从最新记录开始，每页 15 条。每条记录以提案描述为标题，下方显示 Worker ID 和实验状态或审查结论。当天的记录只显示时间。审查条目链接到 Agents 的对应 Reviewer。
 
 ### 页面地址
 
@@ -82,15 +84,15 @@ Activity 展示当前选中事件已有的 Worker、实验和审查记录。**Ex
 
 后台连接通知带有当前事件序号。客户端不会将旧序号的实时信息合并到新状态，也不会让较慢的旧快照响应将停止后的界面重新显示为运行中。Researcher 和 Worker 的已记录错误同样在其会话侧栏展示；尚未创建会话的新审查不借用上一轮 Reviewer 的对话。最新审查按记录顺序选择，同毫秒或系统时钟回拨不会改选旧轮次。
 
-结果图的 SVG 宽度通过 ResizeObserver 与容器同步，字体保持 12px；平行坐标轴多时横向滚动。刻度数值按可用宽度缩短，必要时用科学计数法，悬停可查看原始值。较窄的散点图在横轴显示两端刻度。
+结果图在首次绘制前测量容器宽度，再通过 ResizeObserver 随容器变化更新 SVG。字体保持 12px，平行坐标轴多时可横向滚动。刻度数值按可用宽度缩短，必要时用科学计数法，悬停可查看原始值。较窄的散点图在横轴显示两端刻度。
 
 Results 从上到下依次是 **Chart metrics**、主图和 **Research Frontier**、**Metric progress**。指标选择作用于整页，可以混选主目标与数值 auxiliary，默认全部 primary。图中的指标按规范中的 primary、auxiliary 顺序排列。宽屏将主图和 Research Frontier 并排显示，窄屏先显示主图，再显示列表。切换选中的指标数量时，散点图和平行坐标使用相同的自适应画布高度。
 
 指标标题、坐标轴标签和悬浮卡片统一用薄荷绿表示 primary、紫色表示 auxiliary，并用 ↑ / ↓ 标明已声明的优化方向；未声明方向不加箭头。趋势线沿用指标类别颜色，前沿散点的颜色仍表示是否属于展示前沿。悬浮卡片每行一个指标，名称与数值左右排列，长数值显示简写、悬停数值可读完整值。默认的 **Navigate** 模式下，鼠标点击数据点不固定选中。卡片出现时淡入，详情按钮打开 Population。
 
 - **Best measured results** 在勾选一项时显示单轴散点，勾选两项时显示二维散点。薄荷绿标出 Research Frontier 中的结果，灰蓝表示其他候选，玫红点是 baseline，绘制在其他结果之上。两轴都有优化方向且前沿有至少两个不同坐标时，虚线连接同一组前沿结果。零项时提示至少选择一项。没有配对测量时提示无数据。视野内越密集，圆点越小且越透明。浮动简介包含提案、状态和所选指标，详情按钮打开 Population。
-- **Parallel coordinates** 在勾选三项及以上时出现在主图位置。每项指标对应一条轴，每条线对应 Research Frontier 中的一个结果。
-- **Research Frontier** 按所有勾选的 min/max 指标计算前沿，候选需有这些指标的测量值。没有方向的指标可以展示测量值。每行显示提案、Worker ID 和指标，激活整行直接打开 Population 详情。长列表在卡片内部滚动。Researcher 查询和 Population 标记按任务声明的主目标计算。
+- **Parallel coordinates** 在勾选三项及以上时出现在主图位置。每项指标对应一条轴，折线展示 Research Frontier 中的结果。Baseline 可另外绘制作为参照。
+- **Research Frontier** 用当前 Live 或回放帧里的结果，按所有勾选的 min/max 指标计算前沿。候选需有每个参与排名的指标测量值。没有方向的指标仍可展示测量值。每行显示提案、Worker ID 和指标，点击整行直接打开 Population 详情。长列表在卡片内部滚动。`get_result_frontier` 和 Population 的前沿标记按任务声明的主目标计算。
 - **Metric progress** 为每个勾选指标单独显示一张图。卡片按 Results 主栏的可用宽度自动排布，宽屏可显示多列，窄屏单列。声明 min/max 的指标显示历史最好值阶梯线，未声明方向的观测连接实际测量点。横轴可切换经过时间和有结果的 Worker 数，Baseline 位于 0。缺失辅助测量时，其他结果保留其完成序号。
 - **雷达图**：在 baseline / Worker 详情中点击指标行选择至少三个指标，选择由 Population 共用并保留，独立于 Results。图位于指标列表下方，baseline 固定在由内向外第二圈，即半径 50%；相对 baseline 更好向外、更差向内。不显示范围数值标签，悬停点可读实际值。
 
@@ -121,7 +123,7 @@ Results 顶部的 **Shortcuts** 展开图表操作说明。每张趋势图、前
 
 Dashboard 的 Research instructions 展示完整研究 Markdown；assignment、Worker 报告和审查反馈也以文档阅读。网页通过 `react-markdown` 和 `remark-gfm` 渲染标题、列表、表格和代码块；`remark-frontmatter` 将 YAML 前置内容作为代码块完整显示，代码块和行内代码随当前主题显示，不把正文拆成一组由关键词推断的字段。
 
-Agent 查询工具另有目的：列表只返回 ID、description 和 result；单个 Worker 详情提供 assignment/report 路径，Agent 按需读取全文。数据库中保留 Markdown 全文，与工具只返回路径并不矛盾。详见[工具参考](TOOLS.md)。
+Agent 可用 `list_workers` 按任务和报告正文筛选。列表返回 Worker 摘要和正式结果，`get_worker` 提供 assignment 和 report 路径供按需阅读。[工具参考](TOOLS.md#list_workers)
 
 ## TUI 与 Pi 的关系
 
@@ -246,14 +248,13 @@ React 状态不等于研究历史。研究事实来自当前事件快照；交�
 
 ## 研究总用量
 
-Agents 首页（TUI 和 Dashboard）显示 `Tokens 2.1M (cache hit 75.0%)`：
+TUI 的 Agents 标题显示 `Tokens 2.1M (cache hit 75.0%)`。Dashboard 的 **Total tokens** 卡片单独显示累计用量，有可计算的命中率时再显示 **Cache hit**。
 
 - 总 tokens 沿当前派生路径累计 API 已报告的 input、output、cacheRead 和 cacheWrite，包含三个正式角色、历次 refresh、摘要请求及研究内的 Pi subagent；这不是当前上下文大小，也不是费用。回放运行中的时点时，三个主角色按该时点已发布的原生记录边界累计，保留已关闭或替换会话的用量；helper 按时间尽力限定。初始化失败的诊断尝试也发布原生记录引用，计入对应历史时点的用量；已发布引用无法读取时标记用量不完整。
-- 缓存命中率为所有请求的 `cacheRead / (input + cacheRead + cacheWrite)`，按输入 token 加权；没有输入记录时显示 `—`。不估算流式过程中的未确认用量。
+- 缓存命中率为所有请求的 `cacheRead / (input + cacheRead + cacheWrite)`，按输入 token 加权。命中率不可计算时，TUI 显示 `—`，Dashboard 省略这一行。
 - 数据来自原生 session；旧对话的独立父子会话及 subagent 工具返回里的重复用量不再计数。停止后的当前视图、最后一帧和后续派生研究都保留该段已落盘的完整用量，包括进程来不及发布会话位置的记录。更早的历史帧仍按事件边界统计。
 - 内存缓存只保存明确的用量记录（时间、token 数和 subagent 引用等），不把清空正文或摘要的副本当成原始会话记录。
-- 会话文件缺失、损坏行被原生解析器跳过或末尾记录尚未写完时，已知用量仍显示，但标记为不完整。
-- 文件未生成或已被删除时显示 `partial records`，表示当前只是可读取记录的合计；缺失文件无法核对其时间范围，历史合计也保守标记为不完整。主角色的历史统计依赖原生记录 ID，不依赖时钟或同毫秒排序；helper 尚无已发布的原生边界，因此仍可能受同毫秒时间精度影响。外部 runner 未提供 Pi 原生用量记录的消耗不在统计范围内。
+- 会话记录缺失或不完整时，两个界面仍显示已知用量，TUI 另显示 `partial records`。主角色的历史统计以原生记录 ID 为边界，helper 则按时间尽力限定。外部 runner 未提供 Pi 原生用量记录的消耗不在统计范围内。
 
 ### 会话记录与中断状态
 

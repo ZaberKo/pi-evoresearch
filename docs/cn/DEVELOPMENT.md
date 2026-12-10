@@ -195,7 +195,9 @@ Markdown 正文不解析为研究规则或审查结论。YAML、JSON、Mongo 风
 
 Linux/WSL 已有真实 shell 和 PTY 测试。macOS 仍需真机验证。Windows 使用 Pi 可发现的 Git Bash/配置 shell，以及 PowerShell 进程身份检查。ProcessGuard 通过可选 Koffi 调用 Windows Job API：外层 Guard 持有各命令 Job，先将启动助手加入 Job，再发送执行请求；取消调用 `TerminateJobObject`，等待 Job 活动进程归零。外层 Guard 自己所在的 Job 提供强杀兜底。
 
-平台自动选择。Guard detached 启动并保留 IPC，避免 Node/libuv 在 Agent 退出时先杀掉清理者；仍受外部宿主 Job 的限制。后台 Node 进程使用 `windowsHide`，命令 Job 清理期限使用单调时钟。Job 不可用时 warning 后继续 best-effort taskkill；不能把原 PID 消失当作整棵进程树退出。角色的清理结果单独写在研究日志目录，Supervisor 核对后释放 Worker 名额。没有修改 Pi、Node 或第三方插件实现。
+平台自动选择。Guard detached 启动并保留 IPC，避免 Node/libuv 在 Agent 退出时先杀掉清理者；仍受外部宿主 Job 的限制。后台 Node 进程使用 `windowsHide`，命令 Job 清理期限使用单调时钟。Job 不可用时发出警告并使用 best-effort taskkill。确认角色和相关 Guard 的清理后，Supervisor 才释放 Worker 名额。
+
+各平台的 ProcessGuard 都把临时清理凭据写在 `state.sqlite` 同目录。框架核对凭据、将清理结果存入 SQLite，再删除临时文件。研究日志仍放在研究目录。凭据格式和人工恢复流程见[存储与恢复](STORAGE.md#外部进程与平台)。
 
 Windows Job 句柄所有权、先登记后执行、等待退出和错误分支有模拟测试，另有只在 Windows 运行的真实后代进程测试；Linux 测试通过不代表 Windows 内核行为已验证。进程范围和强杀时的日志限制见[存储与恢复](STORAGE.md)。
 

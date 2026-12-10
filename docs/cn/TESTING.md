@@ -147,6 +147,10 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 [Results 浏览器测试](../../tests/browser/results-interactions.spec.ts) 验证图表缩放、平移、框选、Worker 悬停及 CSV 导出范围，也覆盖平行坐标折线穿过框选区域、逐条增减选择和回放保留缩放。万级用例通过 SQLite 和实际 Dashboard 接口回放，记录框选、缩放、平移、跳转及拖动进度条的耗时，并验证坐标范围不变。
 
+[Worker 查询测试](../../tests/store/history.test.ts) 覆盖任务和报告正文查询、翻页期间固定结果、整页字符上限，以及超限后用较小 `limit` 重试同一页。[Dashboard Population](../../tests/browser/population-layout.spec.ts) 和 [TUI 导航测试](../../tests/ui/panel-navigation.test.ts) 验证提交搜索时重新加载快照，以及文本与数值筛选各自的匹配范围。
+
+[Supervisor 所有权测试](../../tests/supervisor/ownership.test.ts) 覆盖仓库移走后在原路径启动研究、清理结果提交前保留凭据，以及凭据缺失后的人工确认。[Dashboard HTTPS 测试](../../tests/server/http.test.ts) 检查默认模式接受 SSH 转发所用的不同浏览器端口，以及严格模式下的主机名和端口校验。
+
 [模型并发回归](../../tests/pi/session-extensions.test.ts) 覆盖三个角色共享限额、扩展注册的凭据与请求头，以及插件直接通过同一会话的 Pi 模型运行时请求时的独立行为。[助手运行回归](../../tests/delegation/subagents-runtime.test.ts) 用模拟 OAuth 凭据验证前台和独立后台助手通过 Pi 原生认证执行。
 
 [助手权限测试](../../tests/delegation/subagents-guards.test.ts) 覆盖 Reviewer 与前台、后台助手的原生提问和回复、内置 reviewer 的只读差异检查、结构化结果提交，并确认助手仍不能写文件。
@@ -157,7 +161,7 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 ## 已知验证边界
 
-- Linux/WSL 有真实进程、清理与 PTY 测试；macOS 平台分支仍需真机验证。Windows 模拟测试检查 Job 所有权、先登记后执行、退出期限与 best-effort 回退；[windows-job-native](../../tests/resources/windows-job-native.test.ts) 只在 Windows 执行，Linux 会跳过。
+- Linux/WSL 有真实进程、清理与 PTY 测试。macOS 平台分支仍需真机验证。Windows 模拟测试检查 Job 所有权、先登记后执行、退出期限与 best-effort 回退。[命令传递测试](../../tests/runner/shell-process-windows.test.ts) 覆盖 Git Bash 的环境变量和旧式 WSL 启动器的 stdin。[windows-job-native](../../tests/resources/windows-job-native.test.ts) 只在 Windows 执行。
 - ProcessGuard 管理其启动且仍在管理范围内的程序；逃离进程组、第三方自行 spawn、看护自身被强杀不在完整保证内。
 - 本地模型、SDK 和 PTY 测试不代表付费模型长期运行，不证明所有第三方 UI 插件兼容，也未覆盖所有崩溃时刻、真实 GPU 续算和文件系统故障。
 - 测试通过只证明构造出的场景。文档修改仍需核对协议、prompt、参数、可执行示例及链接，不能把文档描述视为支持证据。

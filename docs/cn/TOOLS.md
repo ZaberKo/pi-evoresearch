@@ -176,7 +176,7 @@ Git 提交和 SQLite 事务分开完成：记录文件提交并复核后，数�
 
 列出当前研究和各级来源研究中所有状态的 Worker。默认按创建时间从新到旧返回 30 项，`limit` 为 1–100。不列 baseline。`get_worker` 和 `get_result_frontier` 使用相同的查询范围，来源研究中已完成的 Worker 也可作为 `launch_worker` 的父代。
 
-整页紧凑 JSON（含 `total_workers` 和 `next_cursor`）最多 500,000 字符。超限时返回错误，可减小 `limit` 重试。翻页时沿用原 `cursor`、筛选和排序。单条也超限时，错误会指出 Worker ID，可分段查看它保存的 `result.json`。
+整页紧凑 JSON（含 `total_workers` 和 `next_cursor`）最多 500,000 字符。超限时返回错误。重试同一个请求时只减小 `limit`。单条也超限时，错误会指出 Worker ID，可分段查看它保存的 `result.json`。
 
 默认按 `created_at` 降序排列。按主指标排序使用 `field: "primary"` 和 spec 声明的 `key`（不带 `primary.` 前缀）；`direction` 省略时也是降序，不会根据指标优化方向自动改变。
 
@@ -241,7 +241,7 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 
 `sort.field` 为 `created_at`、`finished_at` 或 `primary`；primary 须给已声明的 `key`。`direction` 可为 asc/desc，默认 desc；默认按创建时间倒序，同值按 Worker ID 排序。
 
-把返回的 `next_cursor` 原样作为下一次 `cursor`，保持 filters/sort 不变。`null` 表示结束。每一页都从第一页保存的结果中取数据。要查询新增或更新的 Worker，省略 cursor 重新查第一页。
+把上一页返回的 `next_cursor` 原样传为下一次的 `cursor`，保持 `filters` 和 `sort` 不变。每页可单独设置 `limit`。`next_cursor` 为 `null` 表示已到最后一页。每一页都从第一页保存的结果中取数据。要查询新增或更新的 Worker，省略 `cursor` 重新查第一页。
 
 每个查询工具实例最多在内存中保存一份分页结果。一轮新查询成功后，上一轮的 cursor 失效。工具会提示省略 cursor 重新查询。cursor 绑定保存的结果、下一页起点及查询条件。筛选对象的键顺序不影响校验。
 

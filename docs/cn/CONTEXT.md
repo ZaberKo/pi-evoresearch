@@ -6,7 +6,9 @@
 
 ## 公共基础
 
-每个角色通过 Pi ResourceLoader 加载目标项目和用户启用的扩展、skills、模板和 provider。资源发现以任务仓库为根，执行 cwd 则按角色选择。Pi 构建基础 system prompt 和工具说明，框架追加对应的英文角色规则：
+每个角色通过 Pi ResourceLoader 加载目标项目和用户启用的扩展、skills、模板和 provider。资源发现以研究主工作区为起点。Worker 和 Reviewer 的执行目录是该 Worker 的 worktree，Pi 自动加载的项目 `AGENTS.md` 来自研究主工作区当前检出的版本。角色仍可按需读取自己工作区内的文件。
+
+Pi 构建基础 system prompt 和工具说明，框架追加各角色的英文规则。
 
 - [researcher.md](../../src/roles/instructions/researcher.md)
 - [worker.md](../../src/roles/instructions/worker.md)

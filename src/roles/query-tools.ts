@@ -28,9 +28,9 @@ Filter examples:
 {"status":"completed","result.primary.loss":{"$lt":0.2}}
 
 get_worker returns additional details, including assignment and report paths.
-Pagination takes the previous next_cursor as cursor and requires the same filters and sort. A null next_cursor marks the last page.
-All pages use the results saved by the first request. A successful new query without cursor replaces the saved results and invalidates cursors from the previous query.
-Pages above ${MAX_WORKER_LIST_CHARS} JSON characters return an error. Retry with a smaller limit, keeping cursor unchanged when continuing a query.`;
+To continue, pass next_cursor from the previous page as cursor. Keep filters and sort unchanged. The limit may change between pages. A null next_cursor marks the last page.
+All pages use the results saved by the first request. A successful new query without cursor reads current data and invalidates cursors from the previous query.
+Pages above ${MAX_WORKER_LIST_CHARS} JSON characters return an error. Retry the same request with a smaller limit.`;
 
 const output = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value) }],
