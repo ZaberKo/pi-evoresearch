@@ -176,7 +176,7 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 [Dashboard 演示测试](../../tests/browser/development.spec.ts) 通过统一开发命令启动三种场景，检查端口占用时的启动、浏览器认证、暂停与停止时的输入权限，以及退出清理。
 
-`pnpm dev:fixtures-10k` 用于手动测试两个界面在大量历史下的表现。[TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 还核对两种规模的并发上限和时间间隔，以及 10k 的回放起点、异步补位、父节点在提案时的前沿归属、指标变化和列表尾部。启动方式和可测试的界面见[开发指南](DEVELOPMENT.md#10000-个-worker-的界面预览)。
+`pnpm dev:fixtures-10k` 用于手动测试两个界面在大量历史下的表现。[TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 在独立的准备阶段生成一次完整的 10k Git 和 SQLite 数据，再分别验证并发启动与回放、父代与指标、Git 产物与 Worker 查询、TUI 列表尾部。生成阶段有独立的防挂死上限。启动方式和可测试的界面见[开发指南](DEVELOPMENT.md#10000-个-worker-的界面预览)。
 
 历史累计用量的回归测试见 [research-usage.test.ts](../../tests/server/research-usage.test.ts) 和 [usage-api.test.ts](../../tests/server/usage-api.test.ts)：覆盖跨 refresh、独立父子会话、摘要与 subagent 去重，以及后续记录不混入较早历史；主角色消息与 event 同毫秒、时钟回退、会话替换、初始化失败用量的历史归属，以及同一会话保留旧恢复来源时的统计连续性也有覆盖。强杀时长估算见 [interruption-recovery.test.ts](../../tests/supervisor/interruption-recovery.test.ts) 和 [research-timing.test.ts](../../tests/store/research-timing.test.ts)：覆盖完整原生记录、半行、缺失文件、恢复期间的取消输出、重复核对与重启隔离。
 

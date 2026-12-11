@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { command, get, sessionLog, snapshot } from "../../src/client.js";
 import { startFixture } from "../../src/dev/fixtures.js";
 import { Store } from "../../src/store/index.js";
@@ -669,20 +669,36 @@ it("reuses fixture evidence with isolated run state and invalidates an older cac
   }
 });
 
-it("serves the 10k population and measured history from the shared fixture", async () => {
-  const { connection, close } = await startFixture({
-    ui: "tui",
-    status: "running",
-    size: "10k",
-    cacheDirectory,
-  });
-  try {
-    const data = await snapshot(connection);
-    expect(data.workers).toHaveLength(10_000);
-    expect(data.research.worker_launches).toBe(10_000);
-    const stress = data.workers.filter((worker) =>
+describe("10,000 Worker TUI fixture", () => {
+  let fixture: Awaited<ReturnType<typeof startFixture>> | undefined;
+  let data: Awaited<ReturnType<typeof snapshot>>;
+  let stress: Worker[];
+
+  beforeAll(async () => {
+    fixture = await startFixture({
+      ui: "tui",
+      status: "running",
+      size: "10k",
+      cacheDirectory,
+    });
+  }, 300_000); // Cold setup builds Git evidence and SQLite history on disk.
+
+  beforeAll(async () => {
+    data = await snapshot(fixture!.connection);
+    stress = data.workers.filter((worker) =>
       worker.worker_id.startsWith("load"),
     );
+  });
+
+  afterAll(async () => {
+    if (!fixture) return;
+    await fixture.close();
+    expect(existsSync(fixture.connection.research.directory)).toBe(false);
+  });
+
+  it("serves the full population and replays the concurrent launches in order", async () => {
+    expect(data.workers).toHaveLength(10_000);
+    expect(data.research.worker_launches).toBe(10_000);
     const firstWorkers = data.workers.slice(0, 12);
     const firstCompletion = Math.min(
       ...data.workers.flatMap((worker) =>
@@ -716,6 +732,42 @@ it("serves the 10k population and measured history from the shared fixture", asy
     ).toBe(true);
     expect(data.reviews.length).toBeGreaterThan(9_500);
     expect(data.evaluations.length).toBeGreaterThan(9_500);
+
+    const before = await get<typeof data>(
+      fixture!.connection,
+      "/api/snapshot?as_of=1",
+    );
+    expect(before.workers).toHaveLength(0);
+    expect(data.timing.recorded_at - before.timing.recorded_at).toBeGreaterThan(
+      2 * 24 * 60 * 60 * 1000,
+    );
+    const store = new Store(join(data.research.directory, "state.sqlite"));
+    try {
+      const { research_id } = data.research;
+      const launchFrame = store
+        .events(research_id, 0, 300)
+        .findLast((event) => event.created_at < firstCompletion)!;
+      const launched = store.snapshot(research_id, launchFrame.seq).workers;
+      expect(
+        launched.filter((worker) => !TERMINAL_WORKERS.has(worker.status)),
+      ).toHaveLength(12);
+      expect(
+        launched.every((worker) => !worker.final_commit && !worker.report),
+      ).toBe(true);
+      const times = store.orm
+        .select({ at: researchEvents.created_at })
+        .from(researchEvents)
+        .orderBy(researchEvents.seq)
+        .all();
+      expect(
+        times.every(({ at }, index) => !index || at >= times[index - 1]!.at),
+      ).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("preserves Worker ancestry and measured trade-offs throughout the history", () => {
     const depths = new Map<string, number>();
     const layers = new Map<number, number>();
     const workers = new Map(
@@ -737,6 +789,53 @@ it("serves the 10k population and measured history from the shared fixture", asy
     }
     expect(layers.size).toBeGreaterThan(60);
     expect(Math.max(...layers.values())).toBeLessThan(300);
+
+    const points = resultPoints(data);
+    const launches = stress.filter((_, index) => index % 137 === 0);
+    const frontierParents =
+      launches.filter((worker) =>
+        paretoFront(
+          points.filter((point) => point.accepted_at < worker.created_at),
+          data.task.primary,
+        ).some((point) => point.id === (worker.parent_worker_id ?? "baseline")),
+      ).length / launches.length;
+    expect(frontierParents).toBeGreaterThan(0.68);
+    expect(frontierParents).toBeLessThan(0.94);
+    expect(
+      stress.some((worker) => {
+        const parent = workers.get(worker.parent_worker_id ?? "");
+        return (
+          parent && worker.created_at - parent.finished_at! > 6 * 60 * 60 * 1000
+        );
+      }),
+    ).toBe(true);
+    expect(
+      points.every(
+        ({ result }) =>
+          Number(result.auxiliary.p95_latency_ms) >= result.primary.latency_ms!,
+      ),
+    ).toBe(true);
+    for (const { key } of data.task.primary) {
+      const changes = stress.flatMap((worker) => {
+        const parent = workers.get(worker.parent_worker_id ?? "");
+        return worker.result && parent?.result
+          ? [worker.result.primary[key]! - parent.result.primary[key]!]
+          : [];
+      });
+      expect(
+        changes.some((change) => change > 0) &&
+          changes.some((change) => change < 0),
+      ).toBe(true);
+    }
+
+    const benchmark = data.workers.find((worker) => worker.parent_worker_id)!;
+    const parent = workers.get(benchmark.parent_worker_id!)!;
+    expect(parent.status).toBe("completed");
+    expect(parent.finished_at).toBeLessThan(benchmark.created_at);
+    expect(parent.result?.auxiliary.p95_latency_ms).toEqual(expect.any(Number));
+  });
+
+  it("serves saved Git evidence, Worker details and task-wide queries", async () => {
     expect(data.workers.some((worker) => worker.session && worker.report)).toBe(
       true,
     );
@@ -788,7 +887,7 @@ it("serves the 10k population and measured history from the shared fixture", asy
     ).toEqual(run.metrics);
     const artifact = (worker: Worker, kind: string) =>
       get<{ text: string }>(
-        connection,
+        fixture!.connection,
         `/api/artifact?worker=${worker.worker_id}&kind=${kind}`,
       );
     expect((await artifact(sample, "report")).text).toBe(
@@ -806,22 +905,9 @@ it("serves the 10k population and measured history from the shared fixture", asy
       "No formal evaluation was run",
     );
     expect(abandoned.result).toBeNull();
-    const before = await get<typeof data>(connection, "/api/snapshot?as_of=1");
-    expect(before.workers).toHaveLength(0);
     const store = new Store(join(data.research.directory, "state.sqlite"));
     try {
-      const { research_id } = data.research;
-      const launchFrame = store
-        .events(research_id, 0, 300)
-        .findLast((event) => event.created_at < firstCompletion)!;
-      const launched = store.snapshot(research_id, launchFrame.seq).workers;
-      expect(
-        launched.filter((worker) => !TERMINAL_WORKERS.has(worker.status)),
-      ).toHaveLength(12);
-      expect(
-        launched.every((worker) => !worker.final_commit && !worker.report),
-      ).toBe(true);
-      const queries = new Queries(store, research_id);
+      const queries = new Queries(store, data.research.research_id);
       for (const [field, $regex] of [
         ["assignment.content", "^# Stress proposal "],
         ["report.content", "completed on the fixed validation split"],
@@ -841,67 +927,12 @@ it("serves the 10k population and measured history from the shared fixture", asy
       expect(await readFile(details.report!, "utf8")).toBe(
         sample.report!.content,
       );
-      const times = store.orm
-        .select({ at: researchEvents.created_at })
-        .from(researchEvents)
-        .orderBy(researchEvents.seq)
-        .all();
-      expect(
-        times.every(({ at }, index) => !index || at >= times[index - 1]!.at),
-      ).toBe(true);
     } finally {
       store.close();
     }
+  });
 
-    const points = resultPoints(data);
-    const launches = stress.filter((_, index) => index % 137 === 0);
-    const frontierParents =
-      launches.filter((worker) =>
-        paretoFront(
-          points.filter((point) => point.accepted_at < worker.created_at),
-          data.task.primary,
-        ).some((point) => point.id === (worker.parent_worker_id ?? "baseline")),
-      ).length / launches.length;
-    expect(frontierParents).toBeGreaterThan(0.68);
-    expect(frontierParents).toBeLessThan(0.94);
-    expect(
-      stress.some((worker) => {
-        const parent = workers.get(worker.parent_worker_id ?? "");
-        return (
-          parent && worker.created_at - parent.finished_at! > 6 * 60 * 60 * 1000
-        );
-      }),
-    ).toBe(true);
-    expect(
-      points.every(
-        ({ result }) =>
-          Number(result.auxiliary.p95_latency_ms) >= result.primary.latency_ms!,
-      ),
-    ).toBe(true);
-    for (const { key } of data.task.primary) {
-      const changes = stress.flatMap((worker) => {
-        const parent = workers.get(worker.parent_worker_id ?? "");
-        return worker.result && parent?.result
-          ? [worker.result.primary[key]! - parent.result.primary[key]!]
-          : [];
-      });
-      expect(
-        changes.some((change) => change > 0) &&
-          changes.some((change) => change < 0),
-      ).toBe(true);
-    }
-
-    const benchmark = data.workers.find((worker) => worker.parent_worker_id)!;
-    const parent = data.workers.find(
-      (worker) => worker.worker_id === benchmark.parent_worker_id,
-    )!;
-    expect(parent.status).toBe("completed");
-    expect(parent.finished_at).toBeLessThan(benchmark.created_at);
-    expect(parent.result?.auxiliary.p95_latency_ms).toEqual(expect.any(Number));
-    expect(data.timing.recorded_at - before.timing.recorded_at).toBeGreaterThan(
-      2 * 24 * 60 * 60 * 1000,
-    );
-
+  it("renders the final entry of the full Population in the TUI", () => {
     const tail = populationView({
       snapshot: data,
       rows: data.workers,
@@ -912,8 +943,5 @@ it("serves the 10k population and measured history from the shared fixture", asy
     });
     expect(tail.lines[0]).toContain("10001/10001");
     expect(tail.lines.join("\n")).toContain(data.workers.at(-1)!.description);
-  } finally {
-    await close();
-  }
-  expect(existsSync(connection.research.directory)).toBe(false);
-}, 60_000);
+  });
+});
