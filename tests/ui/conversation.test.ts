@@ -741,6 +741,32 @@ describe("native incremental research conversation", () => {
       view.dispose();
     }
   });
+  it("renders the display title for existing background job messages", () => {
+    initTheme("dark", false);
+    const view = new ConversationView(tui(), "/tmp");
+    try {
+      view.reset([
+        {
+          type: "custom_message",
+          customType: "evoresearch-background-jobs",
+          content: "Background tasks finished (1).",
+          display: true,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+      const text = stripVTControlCharacters(
+        view.components
+          .flatMap((component) => component.render(100))
+          .join("\n"),
+      );
+      expect(text).toContain("[Background jobs]");
+      expect(text).toContain("Background tasks finished (1).");
+      expect(text).not.toContain("evoresearch-background-jobs");
+    } finally {
+      view.dispose();
+    }
+  });
+
   it("renders native user/skill/custom/summary types and respects hidden custom messages and markdown transformers", () => {
     initTheme("dark", false);
     const custom = vi.fn(() => new Text("CUSTOM PLUGIN MESSAGE", 0, 0));

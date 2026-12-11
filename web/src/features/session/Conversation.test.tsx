@@ -210,6 +210,12 @@ describe("structured session presentation", () => {
             customType: "evoresearch-inbox",
             content: "Worker finished",
           },
+          {
+            type: "custom_message",
+            id: "jobs",
+            customType: "evoresearch-background-jobs",
+            content: "Background tasks finished (1).",
+          },
           { type: "compaction", id: "c", summary: "Previous decisions" },
           message("error", "assistant", {
             content: [],
@@ -226,6 +232,9 @@ describe("structured session presentation", () => {
       />,
     );
     expect(html).toContain('class="session-entry notification"');
+    expect(html).toContain("Background jobs");
+    expect(html).toContain("Background tasks finished (1).");
+    expect(html).not.toContain("evoresearch-background-jobs");
     expect(html).toContain("Compaction summary");
     expect(html).toContain("Provider unavailable");
     expect(html).toContain("data:image/png;base64,AAAA");

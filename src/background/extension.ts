@@ -1,11 +1,13 @@
 import {
   getAgentDir,
+  getMarkdownTheme,
   SettingsManager,
   type AgentSession,
   type ExtensionAPI,
   type ExtensionContext,
   type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
+import { Box, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { resolve } from "node:path";
 import { Type, type Static } from "typebox";
 import {
@@ -21,8 +23,11 @@ import { errorMessage } from "../util.js";
 import { shellEnvironment, type ShellSettings } from "../pi/shell.js";
 
 import { renderJob, renderJobList } from "./render.js";
+import {
+  BACKGROUND_JOBS_NOTIFICATION,
+  BACKGROUND_JOBS_TITLE,
+} from "./notification.js";
 
-const CUSTOM_TYPE = "evoresearch-background-jobs";
 const bashJobParameters = Type.Object(
   {
     action: Type.Union([
@@ -59,7 +64,8 @@ export function backgroundReceipts(manager: SessionReader): Set<string> {
   const seen = new Set<string>();
   for (const entry of manager.getBranch()) {
     const details =
-      entry.type === "custom_message" && entry.customType === CUSTOM_TYPE
+      entry.type === "custom_message" &&
+      entry.customType === BACKGROUND_JOBS_NOTIFICATION
         ? entry.details
         : entry.type === "message" && entry.message.role === "toolResult"
           ? entry.message.details
@@ -122,7 +128,7 @@ export function createBackgroundExtension(
     render: async (id) => renderJob(await jobs!.get(id)),
     messages: (ids, texts) => [
       {
-        customType: CUSTOM_TYPE,
+        customType: BACKGROUND_JOBS_NOTIFICATION,
         content: `Background tasks finished (${ids.length}). Review each task status below and inspect its log as needed.\n\n${texts.join("\n\n---\n\n")}`,
         display: true,
         details: { background_receipts: ids },
@@ -236,12 +242,44 @@ export function createBackgroundExtension(
   };
   const extension: ExtensionFactory = (pi) => {
     piApi = pi;
+    pi.registerMessageRenderer?.(
+      BACKGROUND_JOBS_NOTIFICATION,
+      (message, { outputPad }, theme) => {
+        const box = new Box(outputPad, 1, (text) =>
+          theme.bg("customMessageBg", text),
+        );
+        box.addChild(
+          new Text(
+            theme.fg(
+              "customMessageLabel",
+              theme.bold(`[${BACKGROUND_JOBS_TITLE}]`),
+            ),
+            0,
+            0,
+          ),
+        );
+        box.addChild(new Spacer(1));
+        const content =
+          typeof message.content === "string"
+            ? message.content
+            : message.content
+                .filter((part) => part.type === "text")
+                .map((part) => part.text)
+                .join("\n");
+        box.addChild(
+          new Markdown(content, 0, 0, getMarkdownTheme(), {
+            color: (text) => theme.fg("customMessageText", text),
+          }),
+        );
+        return box;
+      },
+    );
     inbox.extension(pi);
     if (!options.sendNotificationBatch) {
       pi.on("before_agent_start", (event) => {
         if (
           event.messageType === "custom" &&
-          event.message.customType === CUSTOM_TYPE
+          event.message.customType === BACKGROUND_JOBS_NOTIFICATION
         )
           finishNativeWake?.();
       });

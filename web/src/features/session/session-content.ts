@@ -1,4 +1,8 @@
 import type { NestedToolCalls } from "@earendil-works/pi-ai";
+import {
+  BACKGROUND_JOBS_NOTIFICATION,
+  BACKGROUND_JOBS_TITLE,
+} from "@evo/background/notification.js";
 
 type RecordValue = Record<string, unknown>;
 
@@ -97,10 +101,12 @@ export function conversationItems(entries: unknown[]): ConversationItem[] {
             ? message.role
             : "context";
     const label =
-      summaryType ??
-      (role === "context" || role === "custom"
-        ? String(customType ?? "Context")
-        : role);
+      customType === BACKGROUND_JOBS_NOTIFICATION
+        ? BACKGROUND_JOBS_TITLE
+        : (summaryType ??
+          (role === "context" || role === "custom"
+            ? String(customType ?? "Context")
+            : role));
     if (role === "bashExecution") {
       items.push({
         kind: "tool",

@@ -9,7 +9,11 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  initTheme,
+  keyHint,
+  keyText,
   ModelRuntime,
+  type Theme,
   type ToolDefinition,
   type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
@@ -279,17 +283,33 @@ it("wakes a normally idle Agent, batching multiple completed jobs without changi
     expect(fake.state.callCount).toBe(4);
     const notifications = handle.manager
       .getBranch()
-      .filter(
-        (entry) =>
-          entry.type === "custom_message" &&
-          entry.customType === "evoresearch-background-jobs",
-      );
+      .filter((entry) => entry.type === "custom_message")
+      .filter((entry) => entry.customType === "evoresearch-background-jobs");
     expect(notifications).toHaveLength(1);
     expect(JSON.stringify(notifications)).not.toContain("final output for");
     expect(JSON.stringify(notifications)).toContain("run-1");
     expect(JSON.stringify(notifications)).toContain("run-2");
     expect(JSON.stringify(notifications)).toContain("execution.log");
     expect(JSON.stringify(notifications)).toContain("succeeded");
+    const notice = notifications[0]!;
+    const renderer = handle.session.extensionRunner.getMessageRenderer(
+      notice.customType,
+    );
+    initTheme("dark", false);
+    const theme = {
+      fg: (_color: string, text: string) => text,
+      bg: (_color: string, text: string) => text,
+      bold: (text: string) => text,
+    } as Theme;
+    const rendered = renderer?.(
+      { ...notice, role: "custom", timestamp: Date.parse(notice.timestamp) },
+      { expanded: false, outputPad: 1, keyText, keyHint },
+      theme,
+    )
+      ?.render(120)
+      .join("\n");
+    expect(rendered).toContain("[Background jobs]");
+    expect(rendered).toContain("Background tasks finished (2)");
     expect(background.hasWork()).toBe(false);
     expect(handle.session.followUpMode).toBe("one-at-a-time");
     expect(errors).toEqual([]);
@@ -344,6 +364,7 @@ it("delivers completions at settlement, after a busy tool has finished", async (
     expect(contexts).toHaveLength(2);
     expect(contexts[0]).not.toContain("Background tasks finished");
     expect(contexts[1]).toContain("Background tasks finished");
+    expect(contexts[1]).not.toContain("[Background jobs]");
     expect(contexts[1]).toContain("other work completed");
     expect(contexts.join("\n")).not.toContain("final output for");
   } finally {

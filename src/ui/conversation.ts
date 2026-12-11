@@ -20,6 +20,10 @@ import {
 import { Text, type Component, type TUI } from "@earendil-works/pi-tui";
 import { isDeepStrictEqual } from "node:util";
 import type { AssistantMessage, NestedToolCalls } from "@earendil-works/pi-ai";
+import {
+  BACKGROUND_JOBS_NOTIFICATION,
+  BACKGROUND_JOBS_TITLE,
+} from "../background/notification.js";
 import { NestedCallsView } from "./nested-calls.js";
 import { panelPreferences, type PanelPreferences } from "./preferences.js";
 
@@ -341,19 +345,25 @@ export class ConversationView {
           );
         break;
       }
-      case "custom":
-        if (message.display || this.showHidden)
+      case "custom": {
+        if (message.display || this.showHidden) {
+          const customType = String(message.customType);
+          const backgroundJobs = customType === BACKGROUND_JOBS_NOTIFICATION;
           this.add(
             new CustomMessageComponent(
-              message as unknown as ConstructorParameters<
+              (backgroundJobs
+                ? { ...message, customType: BACKGROUND_JOBS_TITLE }
+                : message) as unknown as ConstructorParameters<
                 typeof CustomMessageComponent
               >[0],
-              this.sources.message?.(String(message.customType)),
+              backgroundJobs ? undefined : this.sources.message?.(customType),
               this.markdownTheme(),
               this.preferences.outputPad,
             ),
           );
+        }
         break;
+      }
       case "compactionSummary":
         this.add(
           new CompactionSummaryMessageComponent(
