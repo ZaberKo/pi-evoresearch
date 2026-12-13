@@ -1,4 +1,5 @@
 import { experimentRelativePath } from "./worker-paths.js";
+import { executionErrorText } from "./error-text.js";
 import { executeCommand } from "./resources/commands.js";
 import { realpath, lstat, readlink, mkdir, access, rm } from "node:fs/promises";
 import ignore from "ignore";
@@ -236,8 +237,8 @@ export async function committedRecord(
     fail(
       "Cannot read committed " +
         path +
-        ". Create it in this Worker's worktree, add and commit it, then retry the requested operation. Details: " +
-        (error instanceof Error ? error.message : String(error)),
+        ". Check that the file exists in this Worker's worktree and is committed at HEAD.\n" +
+        executionErrorText(error),
     );
   }
   // Compare Git content after checkout/clean conversions (for example CRLF).

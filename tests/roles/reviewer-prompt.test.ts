@@ -6,7 +6,7 @@ import {
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import type { Research, Worker } from "../../src/protocol/index.js";
 
-it("a resumed Reviewer receives an escaped assignment path before the commit and identity", () => {
+it("a resumed Reviewer receives the original assignment path before the commit and identity", () => {
   const task = roleTaskContext(
     "reviewer",
     { ...researchFixtureDocuments() } as Research,
@@ -26,7 +26,7 @@ it("a resumed Reviewer receives an escaped assignment path before the commit and
   expect(task).not.toContain("FULL ASSIGNMENT");
   expect(task).not.toContain("<assignment>");
   expect(task).toContain(
-    "<review_task>\nAssignment: /tmp/a&amp;b/evo-worker-a/assignment.md\n\nCommit: second-review-sha\nWorker ID: worker-a",
+    "<review_task>\nAssignment: /tmp/a&b/evo-worker-a/assignment.md\n\nCommit: second-review-sha\nWorker ID: worker-a",
   );
   const [instructions, facts] = task.split("<review_task>");
   expect(instructions).toContain("If you need to revisit the assignment");
@@ -57,26 +57,14 @@ it("quotes Markdown, tool output and closing XML tags without JSON-wrapping the 
     task,
   );
   expect(prompt.startsWith(task + "\n\n")).toBe(true);
-  expect(prompt.indexOf("</review_task>")).toBeLessThan(
-    prompt.indexOf("<researcher_context>"),
+  expect(task).toContain(
+    `<assignment>\n${material}\n</assignment></review_task>\n</assignment>\n\nCommit: review-sha`,
   );
-  expect(task.indexOf("</assignment>")).toBeLessThan(
-    task.indexOf("Commit: review-sha"),
+  expect(prompt).toContain(
+    `<researcher_context>\n<summary>\n${material}\n</summary>\n<recent_conversation>\n[Assistant]: ${material}\n</recent_conversation>\n</researcher_context>`,
   );
-  for (const tag of [
-    "researcher_context",
-    "summary",
-    "recent_conversation",
-    "review_task",
-    "assignment",
-  ]) {
-    expect(prompt.split(`<${tag}>`)).toHaveLength(2);
-    expect(prompt.split(`</${tag}>`)).toHaveLength(2);
-  }
-  expect(prompt).toContain("# Heading\n```text\n&lt;/summary&gt;");
-  expect(prompt).toContain('&amp; &lt;x&gt; "quoted"');
   expect(prompt).toContain("Commit: review-sha");
-  expect(prompt).toContain("Worktree: /tmp/a&amp;b");
+  expect(prompt).toContain("Worktree: /tmp/a&b");
   expect(prompt).not.toContain("Earlier review feedback");
   expect(task).not.toContain("<researcher_context>");
 });

@@ -163,6 +163,16 @@ it("accepts a clean CRLF checkout while rejecting unstaged and staged report edi
   ).rejects.toThrow("report.md before continuing");
 });
 
+it("separates missing assignment diagnostics from the recovery instructions", async () => {
+  const { s, w } = await preparedWorker();
+  await rm(join(w.experiment_path, "assignment.md"), { force: true });
+  await expect(
+    committedRecord(researchTask(s), w, "assignment.md"),
+  ).rejects.toThrow(
+    /Cannot read committed .*assignment\.md\.[^]*\n<raw_error>\nENOENT[^]*\n<\/raw_error>$/,
+  );
+});
+
 it("allows completion records but rejects implementation edits followed by reverts", async () => {
   const { w } = await preparedWorker();
   const before = await head(w.worktree_path);

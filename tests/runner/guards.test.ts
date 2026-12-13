@@ -182,6 +182,18 @@ describe("explicit background evaluation authority", () => {
     ).toBeUndefined();
   });
 
+  it.each(["reviewing", "completed", "cancelling"] as const)(
+    "explains the actual restriction for a %s Worker without suggesting experiment tools",
+    async (status) => {
+      const guard = roleGuard("worker", research, { ...worker, status });
+      const result = await guard(bash("command"), ctx());
+      expect(result?.reason).toContain(
+        status === "reviewing" ? "frozen for review" : status,
+      );
+      expect(result?.reason).not.toContain("bash_job");
+    },
+  );
+
   it("freezes a queued background evaluation while preserving status and stop access", async () => {
     const guard = roleGuard("worker", research, worker, {
       ownerSessionId: () => "owner",
@@ -253,7 +265,9 @@ describe("explicit background evaluation authority", () => {
     } as ToolCallEvent;
     expect(await guard(refresh, ctx())).toMatchObject({
       block: true,
-      reason: expect.stringContaining("receive their final results"),
+      reason: expect.stringContaining(
+        "Before calling refresh_researcher, collect the final status of all background tasks.",
+      ),
     });
     expect(
       await guard(

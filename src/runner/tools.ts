@@ -1,9 +1,11 @@
+import { reviewerFeedback } from "../roles/review.js";
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Role, Worker, Review } from "../protocol/index.js";
 import type { ResearchSession } from "../pi/session.js";
 import type { AssistantActivity } from "../delegation/activity.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
+import { requireFinishedTasks } from "./guards.js";
 import { managedBashTool } from "./shell.js";
 import { reference } from "../pi/context.js";
 
@@ -48,6 +50,12 @@ export function roleTools(context: {
     onComplete,
   } = context;
   const tools: ToolDefinition[] = [];
+  const checkTasks = (tool: string) =>
+    requireFinishedTasks(
+      tool,
+      activity.count(),
+      context.background?.hasWork() ?? false,
+    );
   if (shellGuard)
     tools.push(
       managedBashTool(cwd, shellGuard, () => handle().session.settingsManager),
@@ -77,7 +85,7 @@ export function roleTools(context: {
         }),
         assignment: Type.String({
           description:
-            "Proposal Markdown: the idea to investigate, why it is worth trying, relevant evidence and necessary constraints. The Worker investigates the code and chooses implementation details.",
+            "Markdown assignment of up to 200,000 characters. Include the idea to investigate, why it is worth trying, relevant evidence and necessary constraints. The Worker investigates the code and chooses implementation details.",
         }),
       }),
       async execute(callId, input) {
@@ -131,7 +139,7 @@ export function roleTools(context: {
       exposure: "model-only",
       label: "Refresh Researcher",
       description:
-        "Continue the research from a summary, your handoff and current unfinished Workers. Finish or stop your subagents and background tasks and receive their results first; make this your final action. The tool replaces researcher_handoff.md with `handoff`; Workers keep running. On success this turn ends with no further reply or cleanup needed. The next turn starts from the summary without retaining recent dialogue in context.",
+        "Start a fresh Researcher context with a summary, your handoff and the list of unfinished Workers. Workers keep running. Finish or stop your own subagents and background tasks and collect their results first. Call this tool last. It replaces researcher_handoff.md and ends the turn. The next turn omits the recent dialogue.",
       parameters: Type.Object(
         {
           handoff: Type.String({
@@ -142,14 +150,7 @@ export function roleTools(context: {
         { additionalProperties: false },
       ),
       async execute(callId, input) {
-        if (context.background?.hasWork())
-          throw new Error(
-            "Finish or stop this Researcher's background tasks and receive their final status through completion notifications or bash_job before refreshing.",
-          );
-        if (activity.count())
-          throw new Error(
-            "Finish or stop this Researcher's subagents before refreshing.",
-          );
+        checkTasks("refresh_researcher");
         const { handoff } = input as { handoff: string };
         const requestId =
           "refresh:" + handle().manager.getSessionId() + ":" + callId;
@@ -178,14 +179,7 @@ export function roleTools(context: {
         { additionalProperties: false },
       ),
       async execute(callId, input) {
-        if (context.background?.hasWork())
-          throw new Error(
-            "Finish or stop background tasks and receive their final status through completion notifications or bash_job before requesting review.",
-          );
-        if (activity.count())
-          throw new Error(
-            "Wait for subagents to finish before requesting review.",
-          );
+        checkTasks("request_review");
         const response = await rpc<{ result: Review }>(
           "request_review",
           {
@@ -196,9 +190,7 @@ export function roleTools(context: {
           "review:" + handle().manager.getSessionId() + ":" + callId,
         );
         const review = response.result;
-        return result(
-          `Reviewer: ${review.reviewer_id}\nCommit: ${review.reviewed_commit}\nDecision: ${review.decision}\n\n${review.feedback}`,
-        );
+        return result(reviewerFeedback(review));
       },
     });
     tools.push({
@@ -206,8 +198,10 @@ export function roleTools(context: {
       executionMode: "sequential",
       exposure: "model-only",
       label: "Complete worker",
-      description:
-        "Close this Worker with status completed for measured results or abandoned for a reasoned decision not to continue. First finish subagents and background tasks and commit any remaining implementation changes and leave the worktree clean. Run outputs are committed automatically when worktree checks pass, including failed experiments; resolve reported worktree changes before continuing. completed requires at least one successful formal run of the final implementation; abandoned needs no formal run. Supply your findings and supporting file paths as Markdown in report. The tool saves and commits your report in evo-<worker-id>/, adds the aggregate of successful final-implementation runs retained on the current branch for completed, and sends your outcome to the Researcher. If a precondition is unmet, address the reported issue before retrying. On success your work ends.",
+      description: `Submit the final report and close this Worker. Finish subagents and background tasks, commit implementation changes and leave the worktree clean. Run outputs are committed automatically when worktree checks pass, even for failed experiments.
+- completed requires at least one successful formal run of the final implementation. Only successful runs whose outputs remain in the current branch history count toward the aggregate.
+- abandoned requires a reason to stop. No formal run is required.
+On success, the tool commits the report and any aggregate result in evo-<worker-id>/, notifies the Researcher and ends this Worker's session.`,
       parameters: Type.Object(
         {
           status: Type.Union([
@@ -216,20 +210,13 @@ export function roleTools(context: {
           ]),
           report: Type.String({
             description:
-              "Report Markdown: findings and supporting file paths; for completed, measured results and selected/excluded runs; for abandoned, the reason to stop, observations so far and what remains untested. Distinguish observations from suggestions.",
+              "Markdown report of up to 200,000 characters. Include findings and supporting file paths. For completed, give measured results and explain which runs were included or excluded. For abandoned, explain why work stopped and what remains untested. Distinguish observations from suggestions.",
           }),
         },
         { additionalProperties: false },
       ),
       async execute(callId, input) {
-        if (context.background?.hasWork())
-          throw new Error(
-            "Finish or stop background tasks and receive their final status through completion notifications or bash_job before completing the Worker.",
-          );
-        if (activity.count())
-          throw new Error(
-            "Wait for subagents to finish before completing the Worker.",
-          );
+        checkTasks("complete_worker");
         const { status, report } = input as {
           status: "completed" | "abandoned";
           report: string;
@@ -263,10 +250,7 @@ export function roleTools(context: {
           " Call once, after finishing inspection, subagents and background checks, then end with your findings as ordinary Markdown for the Worker. Applies only to the commit under review.",
         parameters: Type.Object({}, { additionalProperties: false }),
         async execute() {
-          if (activity.count() || context.background?.hasWork())
-            throw new Error(
-              "Finish subagents and background checks before deciding the review.",
-            );
+          checkTasks(name);
           if (!context.onReviewDecision)
             throw new Error("Review decision handler unavailable");
           context.onReviewDecision(decision);

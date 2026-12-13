@@ -6,7 +6,6 @@ import {
   researcherContextKey,
   type ResearcherContext,
 } from "../supervisor/researcher-context.js";
-import { experimentRelativePath } from "../worker-paths.js";
 import { researchTask } from "../task/index.js";
 import { dirname, resolve } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -39,7 +38,6 @@ import { createBackgroundExtension } from "../background/extension.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
 import type { ResearchSession } from "../pi/session.js";
 import { request } from "./rpc.js";
-import { readCommittedText } from "../git.js";
 import { inboxMessageIds, NotificationInbox } from "./notification-inbox.js";
 import { errorMessage, hash, id, sleep } from "../util.js";
 import { processIdentity } from "../process/identity.js";
@@ -290,21 +288,7 @@ async function runRoleWithStore(
       fatal !== undefined,
     hasQueuedMessages: () => handle?.session.agent.hasQueuedMessages() ?? false,
     send: (messages) => handle!.sendNotificationBatch(messages),
-    render: async (message) => {
-      if (!["result", "worker_abandoned"].includes(message.kind))
-        return message.text;
-      const result = store.worker(research.research_id, message.worker_id!);
-      if (!result.final_commit || !result.report)
-        throw new Error(
-          "Completed Worker has no committed report: " + result.worker_id,
-        );
-      const report = await readCommittedText(
-        result.worktree_path,
-        result.final_commit,
-        experimentRelativePath(result) + "/report.md",
-      );
-      return `${message.text}\n\nReport Markdown:\n${report}`;
-    },
+    render: async (message) => message.text,
     onError: failRole,
   });
   const inFlightCommands = new Set<string>();

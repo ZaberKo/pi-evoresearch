@@ -266,7 +266,17 @@ it("wakes a normally idle Agent, batching multiple completed jobs without changi
     start("first"),
     start("second"),
     fauxAssistantMessage("Waiting."),
-    fauxAssistantMessage("Both results handled."),
+    (context) => {
+      const notices = context.messages.filter(
+        (message) =>
+          message.role === "user" &&
+          JSON.stringify(message.content).includes("Background task finished."),
+      );
+      expect(notices).toHaveLength(2);
+      expect(JSON.stringify(notices[0])).toContain("Experiment: run-1");
+      expect(JSON.stringify(notices[1])).toContain("Experiment: run-2");
+      return fauxAssistantMessage("Both results handled.");
+    },
   ]);
   try {
     await handle.session.prompt("Start work.");
@@ -285,10 +295,17 @@ it("wakes a normally idle Agent, batching multiple completed jobs without changi
       .getBranch()
       .filter((entry) => entry.type === "custom_message")
       .filter((entry) => entry.customType === "evoresearch-background-jobs");
-    expect(notifications).toHaveLength(1);
+    expect(notifications).toHaveLength(2);
+    for (const [index, notice] of notifications.entries()) {
+      const ids = (notice.details as { background_receipts: string[] })
+        .background_receipts;
+      expect(ids).toHaveLength(1);
+      expect(notice.content).toContain("Task: " + ids[0]);
+      expect(notice.content).toContain("Experiment: run-" + (index + 1));
+      expect(notice.content).not.toContain("---");
+      expect(String(notice.content).match(/^Task: /gm)).toHaveLength(1);
+    }
     expect(JSON.stringify(notifications)).not.toContain("final output for");
-    expect(JSON.stringify(notifications)).toContain("run-1");
-    expect(JSON.stringify(notifications)).toContain("run-2");
     expect(JSON.stringify(notifications)).toContain("execution.log");
     expect(JSON.stringify(notifications)).toContain("succeeded");
     const notice = notifications[0]!;
@@ -309,7 +326,7 @@ it("wakes a normally idle Agent, batching multiple completed jobs without changi
       ?.render(120)
       .join("\n");
     expect(rendered).toContain("[Background jobs]");
-    expect(rendered).toContain("Background tasks finished (2)");
+    expect(rendered).toContain("Background task finished.");
     expect(background.hasWork()).toBe(false);
     expect(handle.session.followUpMode).toBe("one-at-a-time");
     expect(errors).toEqual([]);
@@ -340,6 +357,7 @@ it("delivers completions at settlement, after a busy tool has finished", async (
   const contexts: string[] = [];
   fake.setResponses([
     start("long"),
+    start("second"),
     fauxAssistantMessage(fauxToolCall("working", {}), {
       stopReason: "toolUse",
     }),
@@ -356,14 +374,15 @@ it("delivers completions at settlement, after a busy tool has finished", async (
   try {
     work = handle.session.prompt("Research.");
     await entered.promise;
-    gates[0]!.resolve();
+    for (const gate of gates) gate.resolve();
     await vi.waitFor(() => expect(background.activeCount()).toBe(0));
-    expect(fake.state.callCount).toBe(2);
+    expect(fake.state.callCount).toBe(3);
     releaseTool.resolve();
     await work;
     expect(contexts).toHaveLength(2);
-    expect(contexts[0]).not.toContain("Background tasks finished");
-    expect(contexts[1]).toContain("Background tasks finished");
+    expect(contexts[0]).not.toContain("Background task finished.");
+    expect(contexts[1]!.match(/Background task finished\./g)).toHaveLength(2);
+    expect(backgroundReceipts(handle.manager).size).toBe(2);
     expect(contexts[1]).not.toContain("[Background jobs]");
     expect(contexts[1]).toContain("other work completed");
     expect(contexts.join("\n")).not.toContain("final output for");
@@ -591,7 +610,7 @@ it.each([
       fauxAssistantMessage("Waiting for the completion notification."),
       (ctx) => {
         expect(JSON.stringify(ctx.messages)).toContain(
-          "Background tasks finished",
+          "Background task finished.",
         );
         expect(JSON.stringify(ctx.messages)).toContain("Status: " + status);
         return fauxAssistantMessage("Handled the completed command.");
@@ -644,26 +663,40 @@ it("delivers a completion arriving after the inbox settlement check", async () =
   }
 });
 
-it("does not submit the same wake again while Pi is settling the previous run", async () => {
+it("keeps a deferred batch together when another extension wakes Pi first", async () => {
   const settling = deferred(),
     settled = deferred();
+  let first = true;
   const { handle, fake, gates, background, errors } = await setup([], {}, [
     (pi) => {
       pi.on("agent_settled", async () => {
+        if (!first) return;
+        first = false;
+        pi.sendMessage(
+          { customType: "other", content: "Other extension", display: true },
+          { triggerTurn: true },
+        );
         settling.resolve();
         await settled.promise;
       });
     },
   ]);
+  const contexts: string[] = [];
   fake.setResponses([
-    start("during settlement"),
+    start("first during settlement"),
+    start("second during settlement"),
     fauxAssistantMessage("Waiting."),
-    fauxAssistantMessage("Handled."),
+    ...["Handled other.", "Handled both results."].map(
+      (reply) => (ctx: { messages: unknown[] }) => {
+        contexts.push(JSON.stringify(ctx.messages));
+        return fauxAssistantMessage(reply);
+      },
+    ),
   ]);
   const work = handle.session.prompt("Start work.");
   try {
     await settling.promise;
-    gates[0]!.resolve();
+    for (const gate of gates) gate.resolve();
     await vi.waitFor(() => expect(background.activeCount()).toBe(0));
     // This spans two retry ticks while Pi defers the first wake.
     await new Promise((resolve) => setTimeout(resolve, 600));
@@ -671,7 +704,10 @@ it("does not submit the same wake again while Pi is settling the previous run", 
     await work;
     await vi.waitFor(() => expect(background.hasWork()).toBe(false));
     await handle.session.waitForIdle();
-    expect(fake.state.callCount).toBe(3);
+    expect(fake.state.callCount).toBe(5);
+    expect(contexts[0]).toContain("Other extension");
+    expect(contexts[0]).not.toContain("Background task finished.");
+    expect(contexts[1]!.match(/Background task finished\./g)).toHaveLength(2);
     expect(
       handle.manager
         .getBranch()
@@ -680,7 +716,7 @@ it("does not submit the same wake again while Pi is settling the previous run", 
             entry.type === "custom_message" &&
             entry.customType === "evoresearch-background-jobs",
         ),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     expect(errors).toEqual([]);
   } finally {
     settled.resolve();

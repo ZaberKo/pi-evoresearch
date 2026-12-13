@@ -60,7 +60,7 @@ export function isWorkerNotification(message: InboxMessage): boolean {
 }
 
 /** Framework notifications form one model input batch, independently of Pi's queue mode. */
-export class NotificationInbox extends CompletionInbox {
+export class NotificationInbox extends CompletionInbox<InboxMessage> {
   constructor(options: {
     pending: () => InboxMessage[];
     seen: () => ReadonlySet<string>;
@@ -76,51 +76,34 @@ export class NotificationInbox extends CompletionInbox {
     super({
       ...options,
       pending: () =>
-        options
-          .pending()
-          .filter((message) => message.kind !== "user")
-          .map((m) => m.message_id),
-      render: async (id) => {
-        const message = options.pending().find((m) => m.message_id === id);
-        if (!message) throw new Error("Notification disappeared: " + id);
-        return options.render(message);
-      },
-      messages: (ids, texts) => {
-        const records = new Map(
-          options.pending().map((m) => [m.message_id, m]),
-        );
-        const batch = ids.map((id, index) => ({
-          message: records.get(id)!,
-          text: texts[index]!,
-        }));
-        const workers = batch.filter(({ message }) =>
-          isWorkerNotification(message),
-        );
-        const others = batch.filter(
-          ({ message }) => !isWorkerNotification(message),
-        );
-        return [
-          ...(workers.length
-            ? [
-                {
-                  customType: "evoresearch-inbox",
-                  content: `Worker updates (${workers.length}). Consider these outcomes together.\n\n${workers.map(({ text }) => text).join("\n\n---\n\n")}`,
-                  display: true,
-                  details: {
-                    kind: "worker_updates",
-                    message_ids: workers.map(
-                      ({ message }) => message.message_id,
-                    ),
-                  },
-                },
-              ]
-            : []),
-          ...others.map(({ message, text }) => ({
+        options.pending().filter((message) => message.kind !== "user"),
+      id: (message) => message.message_id,
+      messages: (batch) => {
+        const workers = batch.filter(({ item }) => isWorkerNotification(item));
+        const others = batch
+          .filter(({ item }) => !isWorkerNotification(item))
+          .map(({ item, text }) => ({
             customType: "evoresearch-inbox",
             content: text,
             display: true,
-            details: { kind: message.kind, message_ids: [message.message_id] },
-          })),
+            details: { kind: item.kind, message_ids: [item.message_id] },
+          }));
+        if (!workers.length) return others;
+
+        const updates = workers.map(({ text }) => text);
+        if (workers.length > 1)
+          updates.unshift(`Worker updates (${workers.length})`);
+        return [
+          {
+            customType: "evoresearch-inbox",
+            content: updates.join("\n\n"),
+            display: true,
+            details: {
+              kind: "worker_updates",
+              message_ids: workers.map(({ item }) => item.message_id),
+            },
+          },
+          ...others,
         ];
       },
     });

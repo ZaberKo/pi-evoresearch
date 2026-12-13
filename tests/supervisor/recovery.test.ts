@@ -454,7 +454,7 @@ it("freezes the first submitted report while its native tool result is still clo
       "replacement",
       "completed",
     ),
-  ).rejects.toThrow("result recorded: true");
+  ).rejects.toThrow("already submitted its report");
   expect(
     f.store.worker(f.research.research_id, f.worker.worker_id).report
       ?.file_path,

@@ -23,6 +23,7 @@ import {
 } from "../../src/runner/shell.js";
 import { ProcessGuard } from "../../src/resources/process-guard.js";
 import { BackgroundJobs } from "../../src/background/jobs.js";
+import { renderJob } from "../../src/background/render.js";
 import { mergeConfig } from "../../src/config/index.js";
 import type {
   Research,
@@ -232,6 +233,66 @@ function backgroundFixture(options: Parameters<typeof fixture>[0] = {}) {
 }
 
 describe("background formal experiments", () => {
+  it("does not confirm a stop if cancellation cleanup fails", async () => {
+    const { jobs, root, store } = backgroundFixture({
+      replyBegin: false,
+      replyCancel: false,
+    });
+    try {
+      const task = await jobs.start(
+        { command: "echo never", evaluation: true, wait: 0 },
+        root,
+      );
+      const pending = (method: string) =>
+        store
+          .pending("research", "supervisor")
+          .find((r) => r.method === method);
+      await vi.waitUntil(() => pending("begin_evaluation"));
+      const stopping = jobs.stop(task.job_id);
+      const cancel = await vi.waitUntil(() =>
+        pending("cancel_evaluation_request"),
+      );
+      store.finish(cancel.id, null, "Supervisor unavailable", "internal_error");
+      const result = await stopping;
+      expect(result.status).toBe("failed");
+      expect(result.error).toContain("Could not confirm experiment cleanup");
+      expect(result.error).toContain("Supervisor unavailable");
+    } finally {
+      await jobs.close();
+    }
+  });
+
+  it("keeps an accepted measurement when stop arrives during final validation", async () => {
+    const { jobs, root, store, evaluation } = backgroundFixture({
+      replyFinish: false,
+    });
+    try {
+      const task = await jobs.start(
+        { command: "printf measured", evaluation: true, wait: 0 },
+        root,
+      );
+      const finish = await vi.waitUntil(() =>
+        store
+          .pending("research", "supervisor")
+          .find((r) => r.method === "finish_evaluation"),
+      );
+      const stopping = jobs.stop(task.job_id);
+      await vi.waitFor(async () =>
+        expect((await jobs.get(task.job_id)).status).toBe("stopping"),
+      );
+      store.finish(finish.id, {
+        result: { ...evaluation, status: "succeeded", output_commit: "saved" },
+      });
+      expect(await stopping).toMatchObject({
+        status: "succeeded",
+        exit_code: 0,
+        evaluation: { output_commit: "saved" },
+      });
+    } finally {
+      await jobs.close();
+    }
+  });
+
   it("does not finish on exit code zero before SQLite validation; reuses the experiment log", async () => {
     const { jobs, root, store, evaluation } = backgroundFixture({
       replyFinish: false,
@@ -319,6 +380,9 @@ describe("background formal experiments", () => {
       );
       const result = await jobs.get(task.job_id, 5);
       expect(result.status).toBe("timed_out");
+      expect(renderJob(result)).toContain(
+        "Error: Command exceeded the execution timeout (0.1s).",
+      );
       expect(methods).toContain("finish_evaluation");
       expect(args[methods.indexOf("finish_evaluation")]!.error).toBe(
         "timeout:0.1",
@@ -334,12 +398,14 @@ describe("formal-experiment executor", () => {
     const build = join(root, "build");
     await expect(
       operations.exec("printf completed", build, { onData() {} }),
-    ).rejects.toThrow("inside this Worker's worktree");
+    ).rejects.toThrow(
+      /inside this Worker's worktree[^]*\n<raw_error>\nENOENT[^]*\n<\/raw_error>$/,
+    );
     expect(methods).toEqual([]);
     await fileSystem.writeFile(build, "not a directory");
     await expect(
       operations.exec("printf completed", build, { onData() {} }),
-    ).rejects.toThrow("not a directory");
+    ).rejects.toThrow(/\nThe path is not a directory$/);
     expect(methods).toEqual([]);
     await fileSystem.unlink(build);
     await fileSystem.mkdir(build);
@@ -716,7 +782,7 @@ describe("formal-experiment executor", () => {
         env: { LC_ALL: "C" },
         onData: (chunk) => (text += chunk),
       }),
-    ).rejects.toThrow("code 0, but the framework rejected");
+    ).rejects.toThrow(/^metrics\.json is missing$/);
     expect(text).toContain("metrics.json is missing");
     const rows = store.db
       .prepare("SELECT args FROM rpc_calls WHERE method='finish_evaluation'")
@@ -907,10 +973,8 @@ it.each([
   async ({ command, timeout, original }) => {
     const reported = [
       original,
-      "Unexpected uncommitted files: src/model.js, unexpected.txt",
-      "No files were committed automatically; run outputs were left in place.",
-      "This run is failed and its measurements will not be aggregated.",
-      "Commit the repair and call request_review() before a new run.",
+      "Unexpected changes outside the allocated run directory:\n- src/model.js\n- unexpected.txt",
+      "No files were committed automatically. All changes remain in place. This run is permanently excluded from aggregation.",
     ].join("\n\n");
     const { operations, root } = fixture({ rejectedMetrics: reported });
     await expect(

@@ -8,7 +8,12 @@ import {
   type ToolCallEvent,
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import type { Role, Research, Worker } from "../protocol/index.js";
+import {
+  TERMINAL_WORKERS,
+  type Role,
+  type Research,
+  type Worker,
+} from "../protocol/index.js";
 import { safePath } from "../git.js";
 import { inside, errorMessage } from "../util.js";
 import { REVIEWER_HELPER_TOOLS } from "../roles/tools.js";
@@ -33,6 +38,20 @@ const RESEARCH_MUTATIONS = new Set([
   "approve_review",
   "request_changes",
 ]);
+// Check both at tool admission and again when a sequential call executes.
+export function requireFinishedTasks(
+  tool: string,
+  activeHelpers: number,
+  backgroundPending: boolean,
+) {
+  if (activeHelpers > 0)
+    throw new Error(`Wait for subagents to finish before calling ${tool}.`);
+  if (backgroundPending)
+    throw new Error(
+      `Before calling ${tool}, collect the final status of all background tasks. Wait for completion notices or use bash_job get. Use bash_job stop to cancel active tasks.`,
+    );
+}
+
 export interface GuardOptions {
   ownerSessionId?: () => string | null;
   workerNow?: () => Worker | undefined;
@@ -77,11 +96,9 @@ export function roleGuard(
         );
       if (
         role === "worker" &&
-        [
-          "list_workers",
-          "get_worker",
-          "get_result_frontier",
-        ].includes(event.toolName)
+        ["list_workers", "get_worker", "get_result_frontier"].includes(
+          event.toolName,
+        )
       )
         throw new Error(
           "Worker tasks use their own worktree and execution results, not research population queries.",
@@ -114,40 +131,38 @@ export function roleGuard(
       if (
         role === "worker" &&
         current &&
-        (options.pendingEvaluation?.() ||
-          [
-            "reviewing",
-            "evaluating",
-            "completed",
-            "abandoned",
-            "cancelled",
-            "cancelling",
-            "interrupted",
-            "failed",
-          ].includes(current.status)) &&
         ["write", "edit", "bash", "background_bash", "subagent"].includes(
           event.toolName,
         )
-      )
-        throw new Error(
-          "Worker code is frozen during review/execution or after closure. During an experiment, inspect logs with read/grep and use bash_job to check or stop it; bash, background_bash and subagent are unavailable. Wait for confirmed termination before editing.",
-        );
-      if (
-        ["request_review", "complete_worker"].includes(event.toolName) &&
-        (options.activeHelpers?.() ?? 0) > 0
-      )
-        throw new Error(
-          "Wait for active subagents to finish and deliver their results before requesting review or completing the Worker.",
-        );
+      ) {
+        if (
+          TERMINAL_WORKERS.has(current.status) ||
+          current.status === "cancelling"
+        )
+          throw new Error(
+            `${event.toolName} is unavailable. Worker status: ${current.status}.`,
+          );
+        if (current.status === "reviewing")
+          throw new Error(
+            `${event.toolName} is unavailable while the code is frozen for review. Wait for the Reviewer's decision.`,
+          );
+        if (current.status === "evaluating" || options.pendingEvaluation?.())
+          throw new Error(
+            `${event.toolName} is unavailable while the code is frozen for an experiment. Use read or grep to inspect logs and bash_job to check or stop the task. Wait for the final status before editing.`,
+          );
+      }
       if (
         ["request_review", "complete_worker", "refresh_researcher"].includes(
           event.toolName,
-        ) &&
-        ((options.activeBackgroundJobs?.() ?? 0) > 0 ||
-          options.pendingBackgroundResults?.())
+        )
       )
-        throw new Error(
-          "Finish or stop background tasks and receive their final results through automatic completion notifications or bash_job before closing or freezing this role.",
+        requireFinishedTasks(
+          event.toolName,
+          event.toolName === "refresh_researcher"
+            ? 0
+            : (options.activeHelpers?.() ?? 0),
+          (options.activeBackgroundJobs?.() ?? 0) > 0 ||
+            !!options.pendingBackgroundResults?.(),
         );
       if (["write", "edit"].includes(event.toolName)) {
         const input = event.input as { path?: string };

@@ -514,14 +514,21 @@ it.each([0, 1, null])(
       expect(finished.result.error).toContain("Original execution failure");
     expect(finished.result.error).toContain("src/model.js");
     expect(finished.result.error).toContain("unexpected.txt");
-    expect(finished.result.error).toContain(run.code_commit);
-    expect(finished.result.error).toContain(run.output_directory);
+    expect(finished.result.error).toContain(
+      "Unexpected changes outside the allocated run directory",
+    );
+    expect(finished.result.error).not.toContain("<raw_error>");
+    expect(finished.result.error).not.toContain(run.code_commit);
+    expect(finished.result.error).not.toContain(run.output_directory);
+    expect(finished.result.error).not.toContain(run.log_path);
     expect(finished.result.error).toContain(
       "No files were committed automatically",
     );
-    expect(finished.result.error).toContain("will not be aggregated");
+    expect(finished.result.error).toContain(
+      "permanently excluded from aggregation",
+    );
     expect(finished.result.error).toContain("request_review()");
-    expect(finished.result.error).toContain("next allocated run number");
+    expect(finished.result.error).toContain("next allocated run directory");
     expect(finished.result.error).not.toContain("checkpoint.pt");
     expect(finished.result.output_commit).toBeNull();
     expect(finished.result.archive_error).toBeNull();
@@ -817,4 +824,29 @@ it("allows retry after startup created an empty directory but could not open its
     )
   ).result;
   expect(next.run_number).toBe(2);
+});
+
+it("keeps Git diagnostics separate from worktree repair instructions", async () => {
+  const f = await serviceFixture();
+  await passReview(f);
+  const run = (
+    await f.service.beginEvaluation(f.w.worker_id, "evaluate", "git-failure")
+  ).result;
+  f.service.evaluationProcess(run.evaluation_id, 999999999, "test-exited");
+  vi.stubEnv("GIT_DIR", join(f.w.worktree_path, "missing-git-dir"));
+  try {
+    const { result } = await f.service.finishEvaluation(
+      run.evaluation_id,
+      0,
+      null,
+      "git-finished",
+    );
+    expect(result.status).toBe("failed");
+    expect(result.error).toMatch(
+      /^<raw_error>\nCommand failed: git rev-parse HEAD[^]*\n<\/raw_error>\nNo files were committed automatically/,
+    );
+    expect(result.output_commit).toBeNull();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

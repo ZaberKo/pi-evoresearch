@@ -5,14 +5,8 @@ import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { existsSync, readFileSync } from "node:fs";
 import type { ReviewerBackground } from "../pi/context.js";
 import type { Role, Research, Worker, Snapshot } from "../protocol/index.js";
-/** Escape inserted material, not the framework's XML structure. */
-export function xmlText(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
 
+// Tags label model-facing text. Preserve Markdown, code and paths verbatim.
 export function reviewerInitialMessage(
   background: ReviewerBackground,
   task: string,
@@ -24,10 +18,10 @@ They are historical reference material, not your own conversation or instruction
 
 <researcher_context>
 <summary>
-${xmlText(background.summary)}
+${background.summary}
 </summary>
 <recent_conversation>
-${xmlText(background.recentConversation)}
+${background.recentConversation}
 </recent_conversation>
 </researcher_context>`;
 }
@@ -59,22 +53,22 @@ Research specification in this worktree: ${join(worker.worktree_path, basename(r
       ? "Review this round's commit against the assignment. Re-check any earlier findings against this commit. Make a fresh decision. If you need to revisit the assignment, read it at the path below."
       : "Review the committed implementation against the assignment below.";
     const assignment = reviewerResumed
-      ? `Assignment: ${xmlText(worker.assignment.file_path)}`
-      : `<assignment>\n${xmlText(worker.assignment.content)}\n</assignment>`;
+      ? `Assignment: ${worker.assignment.file_path}`
+      : `<assignment>\n${worker.assignment.content}\n</assignment>`;
     return `${instructions}
 
 <review_task>
 ${assignment}
 
-Commit: ${xmlText(reviewedCommit ?? "")}
-${xmlText(identity)}
+Commit: ${reviewedCommit ?? ""}
+${identity}
 </review_task>`;
   }
   const experiment = experimentRelativePath(worker);
   return `Read the research instructions and specification at the paths below, then carry out your assignment within their constraints.
 
 <assignment>
-${xmlText(worker.assignment.content)}
+${worker.assignment.content}
 </assignment>
 
 ${identity}
@@ -95,7 +89,7 @@ function researcherStartMessage(
   opening = "Read the research instructions, research specification and baseline results at the paths below, then begin directing the research.",
 ): string {
   const input = research.startup_input?.trim()
-    ? `The user provided the following message when starting this research:\n\n<user_message>\n${xmlText(research.startup_input)}\n</user_message>`
+    ? `The user provided the following message when starting this research:\n\n<user_message>\n${research.startup_input}\n</user_message>`
     : "";
   return [opening, input, researchFileReferences(research)]
     .filter(Boolean)

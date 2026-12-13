@@ -54,48 +54,119 @@ it("only detailed queries show full command and timestamps; optional experiment 
   expect(renderJob(formal)).not.toContain("private-eval");
   expect(renderJob(job)).not.toContain("Experiment:");
 });
-it("does not promise a queued start for a stopping task without a log", () => {
-  const text = renderJob({
-    ...job,
-    status: "stopping",
-    log: undefined,
-    exit_code: undefined,
-    finished_at: undefined,
-  });
-  expect(text).toContain("Stop requested; exit is not yet confirmed.");
-  expect(text).toContain(
-    "No command log had been allocated when the stop was requested.",
+
+const active: JobRecord = {
+  ...job,
+  status: "running",
+  exit_code: undefined,
+  finished_at: undefined,
+};
+
+it("keeps ordinary Pi results self-contained without experiment instructions", () => {
+  expect(renderJob(active)).toBe(`Task: job_abc
+Status: running
+Description: Run tests | inspect results
+  second line
+Working directory: /project
+Log: /logs/output.log
+Wait for the completion notice or use bash_job to check or stop this task.`);
+  expect(renderJob({ ...active, status: "queued" })).not.toContain(
+    "experiment",
   );
-  expect(text).not.toContain("start automatically");
-  expect(text).not.toContain("stop to cancel");
+  expect(renderJob({ ...active, status: "finishing" })).toContain(
+    "Saving the final task status",
+  );
+  expect(renderJobList([], 0)).toBe("No matching background tasks.");
+});
+
+it("does not promise a queued start or a log after a stop request", () => {
+  const text = renderJob({
+    ...active,
+    status: "stopping",
+    formal: true,
+    log: undefined,
+  });
+  expect(text).toContain("Log: none");
+  expect(text).toContain("may still be running");
+  expect(text).not.toContain("automatically");
+  expect(text).not.toContain("check or stop");
+});
+
+it("distinguishes queued experiments from output validation and saving", () => {
+  const formal = { ...active, formal: true };
+  const queued = renderJob({ ...formal, status: "queued", log: undefined });
+  expect(queued).toContain("Log: pending");
+  expect(queued).toContain("starts automatically");
+  const saving = renderJob({ ...formal, status: "finishing", exit_code: 0 });
+  expect(saving).toContain("The command has exited.");
+  expect(saving).toContain("checked and saved");
+  expect(saving).not.toContain("check or stop");
+  expect(renderJob({ ...formal, status: "finishing" })).not.toContain(
+    "has exited",
+  );
+});
+
+it("reports the effective experiment timeout without losing cleanup errors", () => {
+  const text = renderJob(
+    {
+      ...job,
+      formal: true,
+      timeout: 120,
+      status: "timed_out",
+      error: "timeout:60\nCould not confirm experiment cleanup: unavailable",
+    },
+    true,
+  );
+  expect(text).toContain("Requested timeout: 120s");
+  expect(text).toContain(
+    "Error: Command exceeded the execution timeout (60s).\nCould not confirm experiment cleanup: unavailable",
+  );
 });
 
 it.each(["queued", "running", "finishing", "stopping"] as const)(
-  "explains formal experiment restrictions while %s, even before run allocation",
+  "shows restrictions only for formal experiments while %s",
   (status) => {
-    const active = { ...job, status, formal: true, evaluation: undefined };
-    const text = renderJob(active);
-    expect(text).toContain("read, grep, find or ls");
-    expect(text).toContain(
-      "request_review and complete_worker are unavailable",
+    expect(renderJob({ ...active, status, formal: true })).toContain(
+      "Keep HEAD unchanged",
     );
-    expect(text).toContain("including output saving");
-    expect(renderJob({ ...active, formal: false })).not.toContain(
-      "are unavailable",
-    );
+    expect(renderJob({ ...active, status })).not.toContain("HEAD");
   },
 );
+
 it.each([
   "succeeded",
   "failed",
   "stopped",
   "timed_out",
   "interrupted",
-] as const)(
-  "does not report active experiment restrictions after %s",
-  (status) => {
-    expect(renderJob({ ...job, status, formal: true })).not.toContain(
-      "are unavailable",
+] as const)("omits generic instructions after %s", (status) => {
+  const text = renderJob({
+    ...job,
+    status,
+    formal: true,
+    exit_code: status === "succeeded" ? 0 : 1,
+  });
+  expect(text).toMatch(/Exit code: [01]$/);
+});
+
+it("keeps framework text plain and error last, including in detailed queries", () => {
+  const formal = {
+    ...job,
+    formal: true,
+    exit_code: 0,
+    error:
+      'Unexpected changes outside the allocated run directory:\n- "src/model.js"',
+    evaluation: {
+      evaluation_id: "eval",
+      run_number: 3,
+      directory: "/run-3",
+      code_commit: "sha",
+      output_commit: null,
+      archive_error: null,
+    },
+  };
+  for (const detailed of [false, true])
+    expect(renderJob(formal, detailed)).toMatch(
+      /Code commit: sha\nError: Unexpected changes outside the allocated run directory:\n- "src\/model.js"$/,
     );
-  },
-);
+});

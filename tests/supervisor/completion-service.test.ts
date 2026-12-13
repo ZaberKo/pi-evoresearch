@@ -135,7 +135,17 @@ it("records an abandonment report without inventing measurements and preserves c
   });
   expect(
     f.db.messages(f.s.research_id).filter((m) => m.worker_id === f.w.worker_id),
-  ).toMatchObject([{ kind: "worker_abandoned", mode: "queue" }]);
+  ).toMatchObject([
+    {
+      kind: "worker_abandoned",
+      mode: "queue",
+      text: `Worker ${f.w.worker_id} abandoned.
+Description: ${f.w.description}
+Worktree: ${f.w.worktree_path}
+Final commit: ${recorded.result.final_commit}
+Report: ${join(f.w.experiment_path, "report.md")}`,
+    },
+  ]);
   await expect(
     f.service.launch(
       f.w.worker_id,
@@ -803,7 +813,7 @@ it("completes the current HEAD's measured version after reset, not the last revi
       "completed",
     ),
   ).rejects.toThrow(
-    `No successful runs are available for the implementation at current HEAD ${await head(f.w.worktree_path)} with saved outputs retained in its history. Cannot generate a valid result.json or complete this Worker as completed.`,
+    `No successful runs with saved outputs match HEAD ${await head(f.w.worktree_path)}. Run background_bash`,
   );
   expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBeNull();
   git(f.w.worktree_path, "reset", "--hard", second.output_commit!);

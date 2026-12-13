@@ -1,5 +1,16 @@
 import type { Review } from "../protocol/index.js";
 
+export function reviewerFeedback(review: Review): string {
+  return `Reviewer: ${review.reviewer_id}
+Commit: ${review.reviewed_commit}
+Decision: ${review.decision}
+
+Reviewer's feedback:
+<reviewer_feedback>
+${review.feedback}
+</reviewer_feedback>`;
+}
+
 export type ReviewResult = Pick<Review, "feedback"> & {
   decision: NonNullable<Review["decision"]>;
 };

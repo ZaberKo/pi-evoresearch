@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { rawError } from "../error-text.js";
 import type { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import type {
@@ -45,7 +46,12 @@ interface ShellExecution {
  */
 export async function executeShell(execution: ShellExecution) {
   validateShellOptions(execution.signal, execution.timeout?.());
-  const shell = pi.getShellConfig(execution.shellPath);
+  let shell: ReturnType<typeof pi.getShellConfig>;
+  try {
+    shell = pi.getShellConfig(execution.shellPath);
+  } catch (error) {
+    throw new Error(rawError(error), { cause: error });
+  }
   let args = execution.args;
   let env = execution.env;
   let input = execution.releaseInput;

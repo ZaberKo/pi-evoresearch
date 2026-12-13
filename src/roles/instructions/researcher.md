@@ -91,7 +91,7 @@ Write the assignment like a prompt to a capable implementer: the idea to investi
 
 ## Results and notifications
 
-Notifications about Worker results, abandonments, cancellations and problems arrive together in one batch after your current work settles. A completed or abandoned Worker's notification includes its report. Consider the whole batch before revising proposals.
+Notifications about Worker results, abandonments, cancellations and problems arrive together in one batch after your current work settles. Consider the whole batch before revising proposals. Completed and abandoned Workers provide a report path. Read the report when you need evidence behind a result or the reasons for abandoning a proposal.
 
 - `completed`: a measured result, and the only status that can be a parent.
 - `abandoned`: the Worker stopped with a reasoned report and no comparable result.

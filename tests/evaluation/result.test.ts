@@ -251,7 +251,9 @@ it("requires an archived run on the delivered branch and rejects changed measure
   await git(f.root, ["commit", "-qm", "tamper with measured output"]);
   await expect(f.build()).rejects.toThrow();
   await git(f.root, ["reset", "--hard", e.code_commit]);
-  await expect(f.build()).rejects.toThrow("No successful runs");
+  await expect(f.build()).rejects.toThrow(
+    /No successful runs.*Run background_bash/,
+  );
 });
 
 it("preserves logs of successful runs, including empty logs and older versions", async () => {
@@ -330,7 +332,9 @@ it("requires new measurements after rewriting measured history", async () => {
   const first = await f.run(0.1);
   await git(f.root, ["reset", "--soft", first.code_commit]);
   await git(f.root, ["commit", "--amend", "--quiet", "-m", "amended evidence"]);
-  await expect(f.build()).rejects.toThrow("No successful runs");
+  await expect(f.build()).rejects.toThrow(
+    /No successful runs.*Call request_review/,
+  );
   await f.run(0.4);
   await expect(f.build()).resolves.toHaveProperty("primary.loss", 0.4);
 });

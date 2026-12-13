@@ -30,7 +30,7 @@ Filter examples:
 get_worker returns additional details, including assignment and report paths.
 To continue, pass next_cursor from the previous page as cursor. Keep filters and sort unchanged. The limit may change between pages. A null next_cursor marks the last page.
 All pages use the results saved by the first request. A successful new query without cursor reads current data and invalidates cursors from the previous query.
-Pages above ${MAX_WORKER_LIST_CHARS} JSON characters return an error. Retry the same request with a smaller limit.`;
+Pages above ${MAX_WORKER_LIST_CHARS} JSON characters return an error. Retry with a smaller limit. If a single Worker exceeds the limit, inspect its result.json in sections.`;
 
 const output = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value) }],
@@ -106,8 +106,12 @@ export function queryTools(q: Queries): ToolDefinition[] {
     {
       name: "get_worker",
       label: "Worker details",
-      description:
-        "Get current details of one Worker in any status: description, ancestor_ids (Worker IDs only, oldest first, direct parent last), parent_commit/current_commit/final_commit, absolute worktree/experiment/assignment/report paths, final result, latest_run, runs, last_error and cancellation reason when present. Read Markdown files yourself; contents and review histories are not included. runs lists run_number, status, code_commit, output_commit and archive_error for every allocated run, including runs removed from the branch; code_commit is the Reviewer-approved version measured by that run; use output_commit to inspect saved files without checking out another version. current_commit is observed Git HEAD, null when unavailable; it excludes uncommitted changes. final_commit identifies the fixed delivery including report and result when recorded. Worker worktrees are read-only for investigation; do not switch commits or branches. Only completed Workers have a final result. last_error may describe an already repaired problem; status is authoritative.",
+      description: `Get one Worker's current status, description, ancestry, commits, paths, final result, latest_run, runs, last_error and cancellation reason when present.
+- ancestor_ids lists Worker IDs from oldest ancestor to direct parent.
+- parent_commit is the starting commit. current_commit is the observed Git HEAD or null if unavailable. It excludes uncommitted changes. final_commit identifies the recorded delivery. Only completed Workers have a final result.
+- worktree, experiment, assignment and report are absolute paths when available. Read the Markdown files for their contents. Review histories are omitted.
+- runs lists run_number, status, code_commit, output_commit and archive_error for every allocated run, including runs removed from the branch. code_commit identifies the approved implementation. Use output_commit to inspect saved files without switching commits or branches. Treat Worker worktrees as read-only.
+- last_error can refer to a resolved problem. Use status to determine the current state.`,
       parameters: Type.Object(
         { worker_id: Type.String() },
         { additionalProperties: false },

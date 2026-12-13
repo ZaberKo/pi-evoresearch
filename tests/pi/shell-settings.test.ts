@@ -156,6 +156,12 @@ it("background commands execute the prefix and session environment without archi
   const job = (result.details as { job: JobRecord }).job;
   expect(job.status).toBe("succeeded");
   expect(job.command).toBe(`${prefix}\n${command}`);
+  expect(result.content).toEqual([
+    {
+      type: "text",
+      text: `Task: ${job.job_id}\nStatus: succeeded\nWorking directory: ${ctx.cwd}\nLog: ${job.log}\nExit code: 0`,
+    },
+  ]);
   expect(await readFile(job.log!, "utf8")).toBe(
     "prefix|ready|actual-session|actual-model|unset",
   );

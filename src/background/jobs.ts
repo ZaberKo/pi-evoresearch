@@ -2,6 +2,7 @@ import { mkdir, open, readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { executeShell } from "../runner/shell-process.js";
 import { ProcessGuard } from "../resources/process-guard.js";
+import { executionErrorText, rawError } from "../error-text.js";
 import { atomicWrite, errorMessage, hash, id } from "../util.js";
 
 export type JobStatus =
@@ -18,6 +19,11 @@ export const finished = (status: JobStatus) =>
   ["succeeded", "failed", "stopped", "timed_out", "interrupted"].includes(
     status,
   );
+
+export function executionTimeoutMessage(seconds?: number): string {
+  const limit = seconds === undefined ? "" : ` (${seconds}s)`;
+  return `Command exceeded the execution timeout${limit}.`;
+}
 
 export interface BashInput {
   command: string;
@@ -143,7 +149,10 @@ export class BackgroundJobs {
     this.directory = resolve(options.root, hash(options.sessionId));
   }
 
-  private persist(job: Job): Promise<void> {
+  private persist(
+    job: Job,
+    failure = "Cannot save task record.",
+  ): Promise<void> {
     const text = JSON.stringify(job.record, null, 2) + "\n";
     const write = job.writes.then(() =>
       atomicWrite(resolve(this.directory, job.record.job_id, "job.json"), text),
@@ -152,7 +161,9 @@ export class BackgroundJobs {
     job.writes = write.catch((error) => {
       this.options.onError?.(error);
     });
-    return write;
+    return write.catch((error) => {
+      throw new Error(failure + "\n" + rawError(error), { cause: error });
+    });
   }
 
   private load(): Promise<void> {
@@ -212,7 +223,12 @@ export class BackgroundJobs {
           await this.persist(job);
         }
       }
-    })());
+    })().catch((error) => {
+      throw new Error(
+        "Cannot load background tasks.\n" + executionErrorText(error),
+        { cause: error },
+      );
+    }));
   }
 
   async start(
@@ -228,6 +244,8 @@ export class BackgroundJobs {
       );
     if (typeof input.command !== "string" || !input.command.trim())
       throw new Error("command must not be empty.");
+    if (input.command.includes("\0") || input.cwd?.includes("\0"))
+      throw new Error("command and cwd must not contain NUL characters.");
     if (
       input.timeout !== undefined &&
       (!Number.isFinite(input.timeout) || input.timeout <= 0)
@@ -270,12 +288,12 @@ export class BackgroundJobs {
     signal?.addEventListener("abort", abort, { once: true });
     const environment = { ...(env ?? process.env) };
     delete environment.EVORESEARCH_RUNNER_TOKEN;
-    const registered = this.persist(job);
+    const registered = this.persist(job, "Cannot register task.");
     job.done = registered.then(
       () => this.execute(job, { ...input, cwd: record.cwd }, environment),
       (error) => {
         record.status = "failed";
-        record.error = "Cannot register task: " + errorMessage(error);
+        record.error = errorMessage(error);
         record.finished_at = new Date().toISOString();
         job.settled = true;
       },
@@ -322,7 +340,7 @@ export class BackgroundJobs {
           await this.persist(job);
         },
         terminationError: (error) => {
-          record.error = error.message;
+          record.error = executionErrorText(error);
           void this.persist(job).catch(() => {});
         },
         exited: (code) => {
@@ -363,49 +381,57 @@ export class BackgroundJobs {
         });
       }
       record.exit_code = result.exitCode;
-      cancellationConfirmed = true;
+      // The formal executor rejects cancellations. Once it returns, the
+      // Supervisor has already recorded the result, even if stop raced it.
+      cancellationConfirmed = !input.evaluation;
       status = result.timedOut
         ? "timed_out"
         : result.exitCode === 0
           ? "succeeded"
           : "failed";
       if (result.timedOut)
-        record.error = "Command exceeded its execution timeout.";
+        record.error = executionTimeoutMessage(input.timeout);
     } catch (error) {
+      const cleanupFailed = error instanceof Error && "cleanup_error" in error;
       cancellationConfirmed =
-        (error as { code?: string })?.code === "SHELL_CANCELLED" ||
-        ((error as Error)?.name === "AbortError" &&
-          record.exit_code === undefined);
+        !cleanupFailed &&
+        ((error as { code?: string })?.code === "SHELL_CANCELLED" ||
+          ((error as Error)?.name === "AbortError" &&
+            record.exit_code === undefined));
       status =
         (error as { code?: string })?.code === "SHELL_TIMEOUT"
           ? "timed_out"
           : "failed";
-      record.error = errorMessage(error);
+      const cancelled = cancellationConfirmed && job.controller.signal.aborted;
+      const plainAbort =
+        error === job.controller.signal.reason ||
+        errorMessage(error) === "aborted";
+      if (!cancelled || !plainAbort) record.error = executionErrorText(error);
     } finally {
       if (output) {
         try {
           await output.sync();
         } catch (error) {
           status = "failed";
-          record.error = "Cannot save command log: " + errorMessage(error);
+          record.error = "Cannot save command log.\n" + rawError(error);
           this.options.onError?.(error);
         } finally {
           await output.close().catch((error) => {
             status = "failed";
-            record.error ??= "Cannot close command log: " + errorMessage(error);
+            record.error ??= "Cannot close command log.\n" + rawError(error);
             this.options.onError?.(error);
           });
         }
       }
-      if (job.controller.signal.aborted)
-        status = cancellationConfirmed ? "stopped" : "failed";
+      if (job.controller.signal.aborted && cancellationConfirmed)
+        status = "stopped";
       record.status = status;
       record.finished_at = new Date().toISOString();
       try {
         await this.persist(job);
       } catch (error) {
         record.status = "failed";
-        record.error = "Cannot save task record: " + errorMessage(error);
+        record.error = errorMessage(error);
       }
       job.settled = true;
       this.options.onChange?.();
@@ -458,7 +484,7 @@ export class BackgroundJobs {
     const job = await this.job(jobId);
     if (!finished(job.record.status)) {
       job.record.status = "stopping";
-      job.record.stop_reason = "Stopped through bash_job.";
+      job.record.stop_reason = "Stop requested via bash_job.";
       job.controller.abort();
       await waitFor(job.done, 30, signal);
     } else if (!job.settled) await waitFor(job.done, 30, signal);

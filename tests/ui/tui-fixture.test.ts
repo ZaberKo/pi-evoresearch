@@ -380,6 +380,14 @@ it.each(["running", "paused", "stopped"] as const)(
             role: "toolResult",
             toolCallId: requests[0]!.id,
             isError: false,
+            content: [
+              {
+                type: "text",
+                text: expect.stringMatching(
+                  /Reviewer's feedback:\n<reviewer_feedback>\n[\s\S]+\n<\/reviewer_feedback>$/,
+                ),
+              },
+            ],
           }),
         );
         expect(recordedMessages(reviewingLog)).not.toContainEqual(

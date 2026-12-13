@@ -174,12 +174,17 @@ export async function validateWorktree(
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     }
   }
-  if (forbidden.length)
+  if (forbidden.length) {
+    const paths = forbidden
+      .map((path) => "- " + JSON.stringify(path))
+      .join("\n");
+    if (writableRuns.length)
+      fail("Unexpected changes outside the allocated run directory:\n" + paths);
     fail(
-      "Keep the worktree clean before review or completion. During an experiment, only its allocated run directory may change. Unexpected uncommitted files:\n" +
-        forbidden.map((path) => "- " + JSON.stringify(path)).join("\n") +
-        "\nRestore saved run files and commit intended implementation changes before retrying. Implementation changes need review before another formal experiment.",
+      "Keep the worktree clean. Restore saved run files and commit intended implementation changes before retrying.\nUnexpected uncommitted files:\n" +
+        paths,
     );
+  }
   // Git deliberately hides these paths from ordinary status/diff checks. Reject
   // the flags rather than implement another filesystem/content hashing scheme.
   const hidden = (await git(w.worktree_path, ["ls-files", "-v", "-z"]))

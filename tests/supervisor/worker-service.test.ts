@@ -162,7 +162,7 @@ it("keeps cancellation active until confirmed, with one notification and no repl
       "late",
       "abandoned",
     ),
-  ).rejects.toThrow("current status: cancelling");
+  ).rejects.toThrow("Current status: cancelling");
   f.service.finishWorkerStop(f.w.worker_id);
   f.service.finishWorkerStop(f.w.worker_id);
   const worker = f.db.worker(f.s.research_id, f.w.worker_id);
@@ -171,12 +171,23 @@ it("keeps cancellation active until confirmed, with one notification and no repl
   expect(worker.cancellation?.reason).toContain("Sibling evidence");
   expect(
     f.db.messages(f.s.research_id).filter((m) => m.worker_id === f.w.worker_id),
-  ).toMatchObject([{ kind: "worker_cancelled" }]);
+  ).toMatchObject([
+    {
+      kind: "worker_cancelled",
+      text: `Worker ${worker.worker_id} cancelled.
+Description: ${worker.description}
+Reason: ${worker.cancellation!.reason}
+Worktree: ${worker.worktree_path}`,
+    },
+  ]);
 });
 
 it("keeps the full diagnostic locally while limiting failure notification detail", async () => {
   const f = await serviceFixture();
-  const diagnostic = "Storage unavailable: " + "detail ".repeat(1000);
+  const diagnostic =
+    "Storage unavailable:\n<raw_error>\n" +
+    "detail ".repeat(1000) +
+    "\n</raw_error>";
   f.service.workerProblem(
     f.w.worker_id,
     diagnostic,
@@ -191,8 +202,38 @@ it("keeps the full diagnostic locally while limiting failure notification detail
     .messages(f.s.research_id)
     .find((m) => m.kind === "worker_problem")!;
   expect(notice.text).toContain("Storage unavailable");
-  expect(notice.text).toContain("get_worker");
+  expect(notice.text).toContain("…\n</raw_error>\nUse get_worker");
   expect(notice.text.length).toBeLessThan(2000);
+  expect(notice.text).not.toContain("<last_response>");
+});
+
+it("labels and preserves the Worker's last response on failure", async () => {
+  const f = await serviceFixture();
+  const response = "## Notes\nThe check was `a < b && b > c`.";
+  f.service.workerProblem(
+    f.w.worker_id,
+    "Missing result",
+    "failed",
+    "worker",
+    "run",
+    response,
+  );
+  const notice = f.db
+    .messages(f.s.research_id)
+    .find((m) => m.kind === "worker_problem")!;
+  const diagnostic = `Missing result
+
+Worker's last response before failure:
+<last_response>
+${response}
+</last_response>`;
+  expect(notice.text).toBe(`Worker ${f.w.worker_id} failed.
+Description: ${f.w.description}
+Stage: run
+Reason: ${diagnostic}`);
+  expect(f.db.worker(f.s.research_id, f.w.worker_id).last_error?.message).toBe(
+    diagnostic,
+  );
 });
 
 it("explains quoted null and unknown parent IDs without regex errors or accepting a proposal", async () => {
@@ -340,6 +381,13 @@ it("lets the final accepted Worker finish after the proposal budget is reached",
   const closed = f.service.closeWorker(f.w.worker_id, session, "closed-1");
   const result = f.db.worker(f.s.research_id, f.w.worker_id);
   expect(result.status).toBe("completed");
+  expect(f.db.messages(f.s.research_id).find((m) => m.kind === "result")?.text)
+    .toBe(`Worker ${result.worker_id} completed.
+Description: ${result.description}
+Worktree: ${result.worktree_path}
+Final commit: ${result.final_commit}
+Report: ${join(result.experiment_path, "report.md")}
+Result: ${JSON.stringify(result.result)}`);
   expect(f.db.events(f.s.research_id, closed.seq - 1)[0]?.type).toBe(
     "worker_completed",
   );

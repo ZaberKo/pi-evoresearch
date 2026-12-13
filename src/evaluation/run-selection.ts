@@ -40,9 +40,16 @@ export async function selectResultRuns(
       run.exit_code === 0 &&
       !run.error,
   );
-  if (!selected.length)
+  if (!selected.length) {
+    const review =
+      approval?.decision === "approved"
+        ? ""
+        : "Call request_review and obtain approval first. ";
     fail(
-      `No successful runs are available for the implementation at current HEAD ${commit} with saved outputs retained in its history. Cannot generate a valid result.json or complete this Worker as completed. Run this implementation with background_bash({command, evaluation: true}), obtaining Reviewer approval first if needed, and wait for a successful run and its outputs to be saved before retrying complete_worker. If you intend to deliver an earlier measured version, return to its saved output commit first; runs from another implementation cannot be used for the current HEAD.`,
+      `No successful runs with saved outputs match HEAD ${commit}. ${review}` +
+        "Run background_bash({command, evaluation: true}) and wait for status succeeded before retrying complete_worker. " +
+        "To submit an earlier measured version, return to its saved output commit.",
     );
+  }
   return { retained, selected };
 }

@@ -136,7 +136,7 @@ export default function(pi){
   if(role==='reviewer'){
    if(${background}){
     if(step++===0)return call('background_bash',{command:'sleep 0.5; git diff --stat',wait:0,description:'Inspect implementation diff'});
-    if(!JSON.stringify(context.messages).includes('Background tasks finished'))return fauxAssistantMessage('Waiting for background inspection.');
+    if(!JSON.stringify(context.messages).includes('Background task finished.'))return fauxAssistantMessage('Waiting for background inspection.');
     if(!context.messages.slice(context.messages.findLastIndex(m=>m.role==='user'&&JSON.stringify(m.content).includes('Review the current committed version'))).some(m=>m.role==='toolResult'&&m.toolName==='approve_review'))return call('approve_review',{});
    return fauxAssistantMessage('# Findings\\n\\nBackground inspection finished; the implementation matches the proposal.');
    }
@@ -147,7 +147,7 @@ export default function(pi){
   const w=rows.find(w=>w.worker_id===workerId);if(!w)throw new Error('Fixture role identity missing: '+JSON.stringify({role,workerId,prompt:getCurrentSystemPrompt(context.messages)}));const record=w.experiment_path;
   if(getCurrentTools(context.messages)?.some(t=>['get_worker','list_workers','get_result_frontier'].includes(t.name)))throw new Error('Worker received population queries');
   const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError)throw new Error('Unexpected worker tool failure '+JSON.stringify(last));
-  if(${background} && step===4 && !JSON.stringify(context.messages).includes('Background tasks finished'))return fauxAssistantMessage('Waiting for background evaluation.');
+  if(${background} && step===4 && !JSON.stringify(context.messages).includes('Background task finished.'))return fauxAssistantMessage('Waiting for background evaluation.');
   if(${reuse || cache} && step===3 && !reviewAgain){
    reviewAgain=true;
    const review=context.messages.findLast(m=>m.role==='toolResult'&&m.toolName==='request_review');
@@ -374,12 +374,14 @@ Write metrics.json into the output directory using primary and auxiliary objects
                 m.kind === "worker_abandoned" && m.acknowledged_at !== null,
             ),
         );
-        expect(
-          await readFile(
-            store.getResearch(researchId).researcher_session!.file_path,
-            "utf8",
-          ),
-        ).toContain("The probe is unpromising");
+        const session = await readFile(
+          store.getResearch(researchId).researcher_session!.file_path,
+          "utf8",
+        );
+        expect(session).toContain(
+          JSON.stringify(worker.report!.file_path).slice(1, -1),
+        );
+        expect(session).not.toContain("The probe is unpromising");
         return;
       }
       await wait(() =>

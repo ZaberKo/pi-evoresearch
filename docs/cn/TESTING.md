@@ -75,7 +75,7 @@ Supervisor 的 `*-service.test.ts` 直接验证 ResearchService：Worker 派发�
 
 ## 重要集成边界
 
-启动输入回归覆盖新建与加载的命令路由、任意引号/换行/反斜杠、首轮消息 XML 转义、空输入省略、跨进程保存、认领失败不覆盖旧输入、下次不传时清除，以及内部故障 resume 不重复追加。见 [commands](../../tests/host/commands.test.ts)、[initial-prompt](../../tests/roles/initial-prompt.test.ts)、[session-initial-input](../../tests/pi/session-initial-input.test.ts)、[daemon](../../tests/supervisor/daemon.test.ts) 和 [internal-recovery](../../tests/runner/internal-recovery.test.ts)。
+启动输入回归覆盖新建与加载的命令路由、任意引号/换行/反斜杠、首轮消息标签内的原始文本、空输入省略、跨进程保存、认领失败不覆盖旧输入、下次不传时清除，以及内部故障 resume 不重复追加。见 [commands](../../tests/host/commands.test.ts)、[initial-prompt](../../tests/roles/initial-prompt.test.ts)、[session-initial-input](../../tests/pi/session-initial-input.test.ts)、[daemon](../../tests/supervisor/daemon.test.ts) 和 [internal-recovery](../../tests/runner/internal-recovery.test.ts)。
 
 [session-publisher](../../tests/runner/session-publisher.test.ts) 验证会话事件的延后捕获、连续变化合并、串行上报和重复位置去重，以及取消普通保存后使用独立信号保存最终对话。真实 Pi 会话测试把工具停在运行中，确认其 Assistant 消息已进入可验证的历史，无需等整轮 Agent 结束。[runner-lifecycle](../../tests/runner/runner-lifecycle.test.ts) 检查停止和模型失败后的最终原生会话。
 

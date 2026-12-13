@@ -93,9 +93,7 @@ async function setup(options: {
     pending: () => options.pending.filter((m) => !m.acknowledged_at),
     seen: () => (handle ? inboxMessageIds(handle.manager) : new Set()),
     send: (messages) => handle.sendNotificationBatch(messages),
-    render:
-      options.render ??
-      (async (m) => m.text + "\nFull report for " + m.worker_id),
+    render: options.render ?? (async (m) => m.text),
     isClosing: options.isClosing ?? (() => false),
     hasQueuedMessages: () => handle?.session.agent.hasQueuedMessages() ?? false,
     onError: (error) => errors.push(error),
@@ -266,7 +264,8 @@ it.each(["boundary", "idle"])(
       const render = () =>
         view.components.flatMap((item) => item.render(110)).join("\n");
       const live = render();
-      expect(live).toContain("Full report for A");
+      expect(live).toContain("Worker A completed.");
+      expect(live).not.toContain("Worker updates");
       view.reset(snapshot());
       expect(render()).toBe(live);
     } finally {
@@ -289,8 +288,7 @@ it("batches failed, abandoned and cancelled Workers at settlement alongside meas
     fauxAssistantMessage("Finish current investigation."),
     (context) => {
       const text = JSON.stringify(context.messages);
-      for (const message of pending)
-        expect(text).toContain("Full report for " + message.worker_id);
+      for (const message of pending) expect(text).toContain(message.text);
       return fauxAssistantMessage("Considered all four outcomes.");
     },
   ]);
@@ -346,7 +344,7 @@ it.each([undefined, "all"] as const)(
           loading.resolve();
           await releaseReport.promise;
         }
-        return message.text + "\nFull report for " + message.worker_id;
+        return message.text + "\nNotification for " + message.worker_id;
       },
     });
     const inputs: string[] = [];
@@ -388,12 +386,12 @@ it.each([undefined, "all"] as const)(
       const queuedRequests = followUpMode === "all" ? 1 : 2;
       expect(inputs).toHaveLength(queuedRequests + 2);
       for (const input of inputs.slice(0, queuedRequests))
-        expect(input).not.toContain("Full report for A");
+        expect(input).not.toContain("Notification for A");
       expect(inputs[queuedRequests]).toContain("Later queued input");
-      expect(inputs[queuedRequests]).toContain("Full report for A");
-      expect(inputs[queuedRequests]).toContain("Full report for B");
-      expect(inputs[queuedRequests]).not.toContain("Full report for C");
-      expect(inputs.at(-1)).toContain("Full report for C");
+      expect(inputs[queuedRequests]).toContain("Notification for A");
+      expect(inputs[queuedRequests]).toContain("Notification for B");
+      expect(inputs[queuedRequests]).not.toContain("Notification for C");
+      expect(inputs.at(-1)).toContain("Notification for C");
       expect(inputs.join("\n")).not.toContain("evoresearch-worker-wakeup");
       const batches = handle.manager
         .getBranch()
@@ -526,6 +524,10 @@ it.each([undefined, "all"] as const)(
             entry.customType === "evoresearch-inbox",
         );
       expect(messages).toHaveLength(3);
+      expect(messages[0]).toMatchObject({
+        content:
+          "Worker updates (2)\n\nWorker A completed.\n\nWorker B completed.",
+      });
       expect(
         messages.map((entry) =>
           entry.type === "custom_message" ? entry.details : undefined,
@@ -583,7 +585,7 @@ it("includes every mixed notification before the next model request at settlemen
 });
 
 it.each(["boundary", "idle"])(
-  "leaves reports pending when closing during %s report loading",
+  "leaves reports pending when closing during %s notification preparation",
   async (mode) => {
     const pending: InboxMessage[] = [];
     let closing = false;
@@ -694,12 +696,12 @@ it("does not wake after cancellation during run preparation, before a model requ
   }
 });
 
-it("does not acknowledge a failed report load or request another model turn", async () => {
+it("does not acknowledge a failed notification render or request another model turn", async () => {
   const pending = [result("A")];
   const { handle, fake, errors } = await setup({
     pending,
     render: async () => {
-      throw new Error("missing committed report");
+      throw new Error("notification formatting failed");
     },
   });
   fake.setResponses([fauxAssistantMessage("Finished.")]);
@@ -743,7 +745,7 @@ it("retries a batch discarded by a later boundary handler instead of treating it
   }
 });
 
-it("lets newly queued input run first when it arrives during boundary report loading", async () => {
+it("lets newly queued input run first when it arrives during boundary notification preparation", async () => {
   const pending = [result("A")];
   const loading = deferred(),
     release = deferred();
@@ -753,7 +755,7 @@ it("lets newly queued input run first when it arrives during boundary report loa
     render: async (m) => {
       loading.resolve();
       await release.promise;
-      return "Full report for " + m.worker_id;
+      return "Notification for " + m.worker_id;
     },
   });
   fake.setResponses([
@@ -776,8 +778,8 @@ it("lets newly queued input run first when it arrives during boundary report loa
     expect(errors).toEqual([]);
     expect(inputs).toHaveLength(2);
     expect(inputs[0]).toContain("New queued input");
-    expect(inputs[0]).not.toContain("Full report for A");
-    expect(inputs[1]).toContain("Full report for A");
+    expect(inputs[0]).not.toContain("Notification for A");
+    expect(inputs[1]).toContain("Notification for A");
     expect([...inboxMessageIds(handle.manager)]).toEqual(["result-A"]);
   } finally {
     release.resolve();
@@ -786,7 +788,7 @@ it("lets newly queued input run first when it arrives during boundary report loa
   }
 });
 
-it("defers an idle batch if another conversation starts while reports are loading", async () => {
+it("defers an idle batch if another conversation starts while preparing updates", async () => {
   const pending: InboxMessage[] = [];
   const loading = deferred(),
     releaseReport = deferred();

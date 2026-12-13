@@ -69,7 +69,7 @@ The user provided the following message when starting this research:
 </user_message>
 ```
 
-用户输入与路径属于同一条首轮 user 消息，不预设为探索方向或仅适用于首批 proposal。不输入或只输入空白时，说明和标签块整体省略。命令后的正文保留引号、反斜杠和换行；标签内的 `&`、`<`、`>` 进行 XML 转义。派生时按所选方式继承历史，首条新消息使用本次输入。API 恢复和内部故障 resume 不重复追加启动输入。
+用户输入与路径属于同一条首轮 user 消息，不预设为探索方向或仅适用于首批 proposal。不输入或只输入空白时，说明和标签块整体省略。命令后的正文原样保留，包括引号、反斜杠、换行和 `&`、`<`、`>`。派生时按所选方式继承历史，首条新消息使用本次输入。API 恢复和内部故障 resume 不重复追加启动输入。
 
 ## Researcher 的摘要与程序消息
 
@@ -140,13 +140,13 @@ refresh 不退出进程、不重建 Agent，也不等待或重启 Worker。刷�
 
 没有父 Worker 会话。初始任务消息包含 assignment 全文、Worker ID、worktree/branch、`parent_commit`、工作区内 research instructions / research specification 的路径和实验记录目录。Worker 先读这两个任务文件，再调查和修改实现；首轮输入不重复嵌入文件全文。
 
-首次输入将开始工作的说明与这些资料合在一条普通 user 消息中。只有 assignment 正文用 `<assignment>` 包住，正文里的 `&`、`<`、`>` 进行转义，避免 Markdown 标题、代码块或闭合标签改变外层分组。身份和路径以普通文本放在 assignment 后，不转换为 JSON 字符串，也不反向解析拼好的消息：
+首次输入将开始工作的说明与这些资料合在一条普通 user 消息中。只有 assignment 正文用 `<assignment>` 包住，保留原始 Markdown 和代码。身份和路径以普通文本放在 assignment 后，不转换为 JSON 字符串，也不反向解析拼好的消息：
 
 ```text
 Read the research instructions and specification at the paths below, then carry out your assignment within their constraints.
 
 <assignment>
-Researcher 分配的 assignment 全文（XML 转义）
+Researcher 分配的 assignment 全文
 </assignment>
 
 Worker ID: <worker-id>
@@ -199,7 +199,7 @@ Worker 调用 `request_review()` 时创建或复用 Reviewer。新 Reviewer 通�
 </researcher_context>
 ```
 
-实际提示使用英文。资料内容中的 `&`、`<`、`>` 由程序进行 XML 文本转义，资料中的 Markdown 标题、代码围栏和换行保留，不把整条输入包装成 JSON 文本。角色 system prompt 明确历史材料不是 Reviewer 自己的对话或待续接指令；引用标记不构成模型行为的绝对隔离。
+实际提示使用英文。资料正文和路径按原文插入，保留代码、Markdown 和换行。角色 system prompt 明确历史材料不是 Reviewer 自己的对话或待续接指令；引用标记不构成模型行为的绝对隔离。
 
 不自动拼接同一 commit 的既有审查反馈。新 Reviewer 独立检查；复用同一个 Reviewer 时，它自己的历史已包含先前反馈。每轮仍需针对当前 commit 作出新决定。也不预先注入完整 diff 或文件清单：Reviewer 通过 Git 先查看变更摘要和路径，再按需读取，避免大型执行日志撑爆启动缓冲区或上下文。
 
@@ -222,7 +222,7 @@ Reviewer 不读取 Researcher 派发之后的新对话，不继承 Worker 的实
 `NotificationInbox` 借助 Pi 的原生会话边界，统一投递 Worker 更新和必要的恢复状态通知：
 
 1. Supervisor 将通知写入 SQLite inbox；按 SQLite rowid 的实际入库顺序读取，不依赖时间戳或随机 ID 排序。Researcher 忙碌时不提前排入占位通知。
-2. 本轮收尾时固定当时尚未交付的通知批次。所有 Worker 完成、放弃、取消及故障通知合并成第一条 `evoresearch-inbox` 消息；其他通知保持相互顺序，每条单独作为一条消息，放在 Worker 汇总之后。completed/abandoned 的报告从 `final_commit` 读取。
+2. 本轮收尾时固定当时尚未交付的通知批次。所有 Worker 完成、放弃、取消及故障通知合并成第一条 `evoresearch-inbox` 消息；其他通知保持相互顺序，每条单独作为一条消息，放在 Worker 汇总之后。单条 Worker 更新直接显示内容，多条以 `Worker updates (n)` 开头，并用空行分隔。完成与放弃通知提供描述、worktree、最终提交和报告绝对路径，Researcher 按需读取报告。完成通知还包含完整的 result JSON。
 3. 在安全会话边界将整批消息交给 Pi 保存，再请求模型。模型一次收到整批连续 user 消息；不会为了每条通知分别请求 API。恢复错误流程也必须在第一次恢复请求前完成这批交付。
 4. 空闲时采用相同批次构造逻辑，在串行输入入口中先追加前面的消息，最后一条才触发模型。批次确定后新到的通知留给下一批。
 5. 消息及其 ID 持久写入原生会话后才确认 inbox。加载失败、取消或其他插件撤销的事件提案不算已交付。未恢复的模型错误或取消不会因为通知到达自动继续。
@@ -261,7 +261,7 @@ JSONL 损坏、会话身份或分支内容不符时仍明确失败。仅缺少�
 
 ## 程序构造的消息
 
-初始化任务、审查材料、完成通知、摘要说明和控制通知由相应 TypeScript 代码直接组合。短消息与调用逻辑放在一起，条件由代码判断；不使用额外模板库，也不为每句话建立 Markdown 文件。Worker 首次消息只为 assignment 使用 XML 引用边界；Reviewer 首次消息及后续任务也使用 XML 引用边界。插入 XML 边界内的文本中，`&`、`<`、`>` 进行 XML 转义。Researcher 首次消息包含文件引用、开始指令和可选的启动用户输入，不嵌入任务文件正文。报告、审查反馈等其他普通通知仍按各自用途构造。程序不解释正文中的 `$1`、`{{...}}` 等字符；原生 `prompt()` 是否展开模板遵循该调用的 Pi 设置。
+初始化任务、审查材料、完成通知、摘要说明和控制通知由相应 TypeScript 代码直接组合。短消息与调用逻辑放在一起，条件由代码判断；不使用额外模板库，也不为每句话建立 Markdown 文件。Worker 首次消息只为 assignment 使用 XML 引用边界；Reviewer 首次消息及后续任务也使用 XML 引用边界。标签仅用于帮助模型区分各段文字。程序不解析 XML，也不转义正文中出现的同名标签。Researcher 首次消息包含文件引用、开始指令和可选的启动用户输入，不嵌入任务文件正文。报告、审查反馈等其他普通通知仍按各自用途构造。程序不解释正文中的 `$1`、`{{...}}` 等字符；原生 `prompt()` 是否展开模板遵循该调用的 Pi 设置。
 
 完整角色规则仍保存在 `src/roles/instructions/*.md`，`research-explorer` 定义仍保存在 `src/roles/agents/research-explorer.md`。它们承担独立的角色说明，和程序生成的短通知用途不同。
 
@@ -275,7 +275,7 @@ Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模�
 
 ## 后台命令完成消息
 
-`background_bash` 使用独立的 `evoresearch-background-jobs` 自定义消息，按所属会话交付任务说明、状态、退出信息、必要错误原因和日志路径，不附带日志正文。它与 Worker 报告复用 `CompletionInbox` 的结束边界交付及正常空闲唤醒逻辑；工具已返回最终结果时不再重复通知。日志由 Agent 通过 `read`、`grep` 或允许的 `bash` 按需读取；通知送达与日志是否已读无关。普通后台命令与正式实验共用这套通知。默认等待自动完成通知；get 的正数 wait 用于主动观察进展，不额外安排周期提醒。后台命令投递由完成事件与 Agent 结束事件触发，仅在存在未交付完成结果时重试，不再为每个会话持续轮询。具体接口及中止行为见 [后台 Shell 任务](BACKGROUND.md)。
+每个需通知的 `background_bash` 任务对应一条 `evoresearch-background-jobs` 自定义消息，按所属会话交付任务说明、状态、退出信息、必要错误原因和日志路径，不附带日志正文。它与 Worker 更新复用 `CompletionInbox` 的结束边界交付及正常空闲唤醒逻辑；工具已返回最终结果时不再重复通知。日志由 Agent 通过 `read`、`grep` 或允许的 `bash` 按需读取；通知送达与日志是否已读无关。普通后台命令与正式实验共用这套通知。默认等待自动完成通知；get 的正数 wait 用于主动观察进展，不额外安排周期提醒。后台命令投递由完成事件与 Agent 结束事件触发，仅在存在未交付完成结果时重试，不再为每个会话持续轮询。具体接口及中止行为见 [后台 Shell 任务](BACKGROUND.md)。
 
 ## 输入容量与调用入口
 

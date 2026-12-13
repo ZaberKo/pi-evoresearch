@@ -1,4 +1,5 @@
-import { finished, type JobRecord } from "./jobs.js";
+import { startsWithRawError } from "../error-text.js";
+import { executionTimeoutMessage, finished, type JobRecord } from "./jobs.js";
 
 // Indent multiline values so a command/description remains one labelled field.
 const field = (label: string, value: string) =>
@@ -10,7 +11,7 @@ function summary(job: JobRecord): string[] {
     `Status: ${job.status}`,
     ...(job.description ? [field("Description", job.description)] : []),
     field("Working directory", job.cwd),
-    ...(job.log ? [field("Log", job.log)] : ["Log: not allocated"]),
+    field("Log", job.log ?? (job.status === "queued" ? "pending" : "none")),
   ];
 }
 
@@ -18,21 +19,67 @@ export function renderJobList(
   jobs: JobRecord[],
   omittedFinished: number,
 ): string {
-  if (!jobs.length) return "No background tasks in this session.";
+  if (!jobs.length) return "No matching background tasks.";
   const active = jobs.filter((job) => !finished(job.status)).length;
   return [
     `Background tasks: ${active} active, ${jobs.length - active} finished shown.`,
-    jobs.map((job) => summary(job).join("\n")).join("\n\n"),
+    ...jobs.map((job) => summary(job).join("\n")),
     ...(omittedFinished
       ? [
-          `${omittedFinished} older finished tasks omitted. Use get with a known job_id to inspect them.`,
+          `${omittedFinished} older finished tasks omitted. Use bash_job get with a known job_id.`,
         ]
       : []),
-    "Use get for command, timestamps and outcome details. Read or search the log only as needed.",
   ].join("\n\n");
 }
 
+function guidance(job: JobRecord): string[] {
+  const hints: string[] = [];
+  switch (job.status) {
+    case "queued":
+    case "running":
+      if (job.status === "queued" && job.formal && !job.evaluation)
+        hints.push("The experiment starts automatically when a slot opens.");
+      hints.push(
+        "Wait for the completion notice or use bash_job to check or stop this task.",
+      );
+      break;
+    case "finishing":
+      hints.push(
+        job.formal && job.exit_code !== undefined
+          ? "The command has exited. Experiment outputs are still being checked and saved."
+          : "Saving the final task status. Wait for confirmation.",
+      );
+      break;
+    case "stopping":
+      hints.push(
+        "The task may still be running. Wait for the final status before restarting it.",
+      );
+      break;
+    default:
+      return [];
+  }
+  if (job.formal)
+    hints.push(
+      "Keep HEAD unchanged. Edits, shell commands, subagents, request_review and complete_worker are blocked until the final status arrives.",
+    );
+  return hints;
+}
+
+// Formal runs report the effective limit, which can be shorter than the
+// requested timeout. Preserve any diagnostics following the first line.
+function taskError(job: JobRecord): string | undefined {
+  if (job.status !== "timed_out" || !job.formal) return job.error;
+  return job.error?.replace(
+    /^timeout:(\S+)(?=\n|$)/,
+    (line, seconds: string) =>
+      Number.isFinite(Number(seconds))
+        ? executionTimeoutMessage(Number(seconds))
+        : line,
+  );
+}
+
 export function renderJob(job: JobRecord, detailed = false): string {
+  const error = taskError(job);
   return [
     ...summary(job),
     ...(detailed
@@ -41,14 +88,13 @@ export function renderJob(job: JobRecord, detailed = false): string {
           `Created: ${job.created_at}`,
           ...(job.finished_at ? [`Finished: ${job.finished_at}`] : []),
           ...(job.timeout !== undefined
-            ? [`Execution timeout: ${job.timeout} seconds`]
+            ? [`Requested timeout: ${job.timeout}s`]
             : []),
         ]
       : []),
     ...(job.exit_code !== undefined
       ? [`Exit code: ${job.exit_code ?? "unavailable"}`]
       : []),
-    ...(job.error ? [field("Error", job.error)] : []),
     ...(job.stop_reason ? [field("Stop reason", job.stop_reason)] : []),
     ...(job.evaluation
       ? [
@@ -60,26 +106,9 @@ export function renderJob(job: JobRecord, detailed = false): string {
             : []),
         ]
       : []),
-    ...(job.status === "stopping"
-      ? [
-          "Stop requested; exit is not yet confirmed. Do not repeat the command. Completion resumes this session, or use bash_job get to wait for the final status.",
-        ]
-      : !finished(job.status)
-        ? [
-            "Task still active; do not repeat the command. Use bash_job get to check or wait, or stop to cancel. Otherwise do other permitted work or end your reply; completion resumes this session.",
-          ]
-        : []),
-    ...(job.formal && !finished(job.status)
-      ? [
-          "While this experiment is active, use read, grep, find or ls to inspect files and bash_job to check or stop it. write, edit, bash, background_bash, subagent, request_review and complete_worker are unavailable until the experiment finishes, including output saving. Keep HEAD unchanged.",
-        ]
+    ...guidance(job),
+    ...(error
+      ? [startsWithRawError(error) ? `Error:\n${error}` : `Error: ${error}`]
       : []),
-    job.log
-      ? "Command output is not included. Use read with offset/limit, grep, or permitted bash commands to inspect the log as needed."
-      : finished(job.status)
-        ? "The task ended before a command log was allocated."
-        : job.status === "stopping"
-          ? "No command log had been allocated when the stop was requested."
-          : "No command log has been allocated yet. Queued experiments start automatically when capacity is available; do not poll just to obtain a log path.",
   ].join("\n");
 }

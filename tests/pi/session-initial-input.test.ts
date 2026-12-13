@@ -6,7 +6,6 @@ import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { reference } from "../../src/pi/context.js";
 import { usageScopeType } from "../../src/pi/usage.js";
 import {
-  xmlText,
   researcherInitialMessage,
   researcherContinuationMessage,
 } from "../../src/roles/prompts.js";
@@ -183,7 +182,7 @@ it.each([
       expect(fake.state.callCount).toBe(1);
       if (role === "researcher")
         expect(JSON.stringify(receivedMessages)).toContain(
-          JSON.stringify(xmlText(startupInput)).slice(1, -1),
+          JSON.stringify(startupInput).slice(1, -1),
         );
       const branch = handle.manager.getBranch();
       const scope = branch.findIndex(

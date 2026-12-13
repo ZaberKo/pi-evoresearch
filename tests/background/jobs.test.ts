@@ -27,6 +27,38 @@ async function setup(evaluation?: EvaluationExecutor, owner = "owner") {
 const command = (code: string) =>
   "node -e '" + code.replaceAll("'", "'\\''") + "'";
 
+it("labels shell configuration errors but keeps argument validation plain", async () => {
+  const { root } = await setup();
+  const shell = join(root, "missing-shell");
+  const jobs = new BackgroundJobs({
+    root,
+    sessionId: "custom",
+    shellPath: () => shell,
+  });
+  managers.push(jobs);
+  const result = await jobs.start({ command: "echo test", wait: null }, root);
+  expect(result.error).toBe(
+    `<raw_error>\nCustom shell path not found: ${shell}\n</raw_error>`,
+  );
+  await expect(jobs.start({ command: "test\0" }, root)).rejects.toThrow(
+    /^command and cwd must not contain NUL characters\.$/,
+  );
+});
+
+it("labels native storage failures even before a task is registered", async () => {
+  const { root } = await setup();
+  const file = join(root, "file");
+  await writeFile(file, "");
+  const jobs = new BackgroundJobs({ root: file, sessionId: "other" });
+  managers.push(jobs);
+  const error =
+    /^Cannot load background tasks\.\n<raw_error>\n[^]*\n<\/raw_error>$/;
+  await expect(jobs.list()).rejects.toThrow(error);
+  await expect(jobs.start({ command: "echo test" }, root)).rejects.toThrow(
+    error,
+  );
+});
+
 it("returns a short command once, with persisted output and no background notification", async () => {
   const { jobs, root } = await setup();
   const result = await jobs.start(
@@ -84,7 +116,7 @@ it("execution timeout survives a zero-second wait; quiet commands are not treate
   );
   const result = await jobs.get(task.job_id, 5);
   expect(result.status).toBe("timed_out");
-  expect(result.error).toContain("timeout");
+  expect(result.error).toBe("Command exceeded the execution timeout (0.15s).");
 });
 
 it("query cancellation leaves the command running; explicit stop confirms exit", async () => {
@@ -268,18 +300,17 @@ it("reports a cancelled queued experiment without promising it will start or pro
   expect(task.formal).toBe(true);
   expect(task.evaluation).toBeUndefined();
   expect(renderJob(task)).toContain(
-    "request_review and complete_worker are unavailable",
+    "request_review and complete_worker are blocked",
   );
-  expect(renderJob(task)).toContain(
-    "start automatically when capacity is available",
-  );
+  expect(renderJob(task)).toContain("starts automatically when a slot opens");
   const result = await jobs.stop(task.job_id);
   expect(result.status).toBe("stopped");
   expect(result.log).toBeUndefined();
   const text = renderJob(result);
-  expect(text).toContain("The task ended before a command log was allocated.");
-  expect(text).not.toContain("start automatically");
-  expect(text).not.toContain("completion resumes");
+  expect(text).toContain("Log: none");
+  expect(text).not.toContain("Error:");
+  expect(text).not.toContain("starts automatically");
+  expect(text).not.toContain("completion notice");
 });
 
 it("reports a rejected experiment without suggesting a future log or notification", async () => {
@@ -294,9 +325,9 @@ it("reports a rejected experiment without suggesting a future log or notificatio
   expect(result.log).toBeUndefined();
   const text = renderJob(result);
   expect(text).toContain("uncommitted implementation changes");
-  expect(text).toContain("The task ended before a command log was allocated.");
-  expect(text).not.toContain("start automatically");
-  expect(text).not.toContain("completion resumes");
+  expect(text).toContain("Log: none");
+  expect(text).not.toContain("starts automatically");
+  expect(text).not.toContain("completion notice");
   expect(jobs.pending()).toEqual([]);
 });
 
@@ -396,4 +427,42 @@ it("notifies the owner when persisting a background task fails", async () => {
   } finally {
     spy.mockRestore();
   }
+});
+
+it("separates a guarded spawn error from the task fields", async () => {
+  const { jobs, root } = await setup();
+  const task = await jobs.start(
+    {
+      command: "echo should-not-run",
+      cwd: "missing-working-directory",
+      wait: 5,
+    },
+    root,
+  );
+  expect(task.status).toBe("failed");
+  expect(renderJob(task)).toMatch(
+    /\nError:\n<raw_error>\n[^]*ENOENT[^]*\n<\/raw_error>$/,
+  );
+});
+
+it("preserves native text verbatim and wraps a forwarded system error only once", async () => {
+  const raw = "permission denied: a < b & c\n  hint: inspect the directory";
+  const { jobs, root } = await setup(async () => {
+    throw Object.assign(new Error(raw), { code: "EACCES" });
+  });
+  const task = await jobs.start(
+    { command: "evaluate", evaluation: true, wait: null },
+    root,
+  );
+  expect(renderJob(task)).toContain(
+    "Error:\n<raw_error>\n" + raw + "\n</raw_error>",
+  );
+  const forwarded = await setup(async () => {
+    throw Object.assign(new Error(task.error), { code: "EACCES" });
+  });
+  const result = await forwarded.jobs.start(
+    { command: "evaluate", evaluation: true, wait: null },
+    forwarded.root,
+  );
+  expect(result.error).toBe(task.error);
 });

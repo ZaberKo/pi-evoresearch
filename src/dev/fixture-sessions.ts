@@ -1,3 +1,4 @@
+import { reviewerFeedback } from "../roles/review.js";
 import { join } from "node:path";
 import { fauxAssistantMessage, type ToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -294,11 +295,7 @@ export function seedFixtureReview(
     review.feedback = feedback;
     review.finished_at = time.end;
     review.session = reference(manager);
-    finishTool(
-      workerSession,
-      request,
-      `Reviewer: ${review.reviewer_id}\nCommit: ${codeCommit}\nDecision: ${decision}\n\n${feedback}`,
-    );
+    finishTool(workerSession, request, reviewerFeedback(review));
     worker.session = reference(workerSession);
     worker.status = "running";
     record({ at: time.end, type: "implementation_reviewed", worker, review });

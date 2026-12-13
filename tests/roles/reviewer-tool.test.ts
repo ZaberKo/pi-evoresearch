@@ -33,7 +33,8 @@ it.each([undefined, null, "null", "saved-reviewer"])(
             reviewer_id: "saved-reviewer",
             reviewed_commit: "abc",
             decision: "approved",
-            feedback: '## Feedback\n\nQuotes " and \\ stay intact.',
+            feedback:
+              '## Feedback\n\n`x < y && y > z`\nQuotes " and \\ stay intact.',
           },
         };
       },
@@ -49,7 +50,7 @@ it.each([undefined, null, "null", "saved-reviewer"])(
     expect(calls[0]!.reviewer_id).toBe(reviewerId ?? null);
     const text = response.content[0] as { text: string };
     expect(text.text).toBe(
-      'Reviewer: saved-reviewer\nCommit: abc\nDecision: approved\n\n## Feedback\n\nQuotes " and \\ stay intact.',
+      "Reviewer: saved-reviewer\nCommit: abc\nDecision: approved\n\nReviewer's feedback:\n<reviewer_feedback>\n## Feedback\n\n`x < y && y > z`\nQuotes \" and \\ stay intact.\n</reviewer_feedback>",
     );
     expect(JSON.stringify(response)).not.toContain("internal-round");
   },

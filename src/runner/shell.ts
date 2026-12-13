@@ -12,6 +12,7 @@ import { Store } from "../store/index.js";
 import { request } from "./rpc.js";
 import { safePath } from "../git.js";
 import { executeShell, validateShellOptions } from "./shell-process.js";
+import { executionErrorText } from "../error-text.js";
 import { errorCode, errorMessage, id } from "../util.js";
 import { processIdentity } from "../process/identity.js";
 
@@ -81,7 +82,8 @@ export function createEvaluationOperations(
         await control.onEvaluation?.(completed.result);
         if (completed.result.archive_error)
           throw new Error(
-            "Run outputs could not be saved: " + completed.result.archive_error,
+            "Run outputs could not be saved.\n" +
+              completed.result.archive_error,
           );
         if (
           completed.result.error &&
@@ -109,9 +111,9 @@ export function createEvaluationOperations(
     } catch (cleanup) {
       throw Object.assign(
         new Error(
-          errorMessage(original) +
-            "\nCould not confirm experiment cleanup: " +
-            errorMessage(cleanup),
+          executionErrorText(original) +
+            "\nCould not confirm experiment cleanup.\n" +
+            executionErrorText(cleanup),
           { cause: original },
         ),
         { code: errorCode(original), cleanup_error: cleanup },
@@ -132,10 +134,8 @@ export function createEvaluationOperations(
           throw new Error("The path is not a directory");
       } catch (error) {
         throw new Error(
-          "Formal experiments run from an existing directory inside this Worker's worktree; the current directory " +
-            cwd +
-            " is not. Details: " +
-            errorMessage(error),
+          `Formal experiments require an existing directory inside this Worker's worktree. Cannot use ${cwd}.\n` +
+            executionErrorText(error),
         );
       }
       const beginId = id();
@@ -179,11 +179,8 @@ export function createEvaluationOperations(
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === "EEXIST")
             throw new Error(
-              "Allocated run directory already exists: " +
-                evaluation.output_directory +
-                ". The command was not started and existing run files were not overwritten. " +
-                "Inspect the directory and this tool result before retrying; " +
-                "This run number remains used; the next formal call allocates a new one.",
+              `Run directory already exists: ${evaluation.output_directory}\n` +
+                "The command did not start and existing run files were not overwritten. Inspect the directory before retrying. The next experiment gets a new run number.",
               { cause: error },
             );
           control.onStorageError?.(error);
@@ -280,7 +277,7 @@ export function createEvaluationOperations(
           actor,
           evaluation_id: evaluation.evaluation_id,
           exit_code: null,
-          error: errorMessage(original),
+          error: executionErrorText(original),
           proof: startReleased ? undefined : { never_started: true },
         });
       }
@@ -296,14 +293,12 @@ export function createEvaluationOperations(
       await control.onEvaluation?.(completed.result);
       if (completed.result.archive_error)
         throw new Error(
-          "Experiment ended, but its output files could not be saved: " +
-            completed.result.archive_error +
-            ". Inspect the files and resolve the Git or filesystem problem before starting a new run.",
+          "Experiment outputs could not be saved. Check Git and filesystem errors before retrying.\n" +
+            completed.result.archive_error,
         );
       if (result.exitCode === 0 && completed.result.status !== "succeeded") {
         const message =
-          "Shell exited with code 0, but the framework rejected the experiment: " +
-          (completed.result.error ?? completed.result.status);
+          completed.result.error ?? "Experiment rejected during validation.";
         options.onData(Buffer.from("\n" + message + "\n"));
         throw new Error(message);
       }

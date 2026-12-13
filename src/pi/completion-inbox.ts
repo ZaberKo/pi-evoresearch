@@ -9,7 +9,7 @@ type Message = Parameters<AgentSession["sendCustomMessage"]>[0];
 /** Deliver persisted completions at final settlement, or wake a normally idle session.
  * Queueing/proposing a message is not acknowledgement: only the session record is.
  */
-export class CompletionInbox {
+export class CompletionInbox<T> {
   private preparing = false;
   private readonly inFlight = new Set<string>();
   private settled = true;
@@ -17,10 +17,11 @@ export class CompletionInbox {
 
   constructor(
     private readonly options: {
-      pending: () => string[];
+      pending: () => T[];
+      id: (item: T) => string;
       seen: () => ReadonlySet<string>;
-      render: (id: string) => Promise<string>;
-      messages: (ids: string[], texts: string[]) => Message[];
+      render: (item: T) => Promise<string>;
+      messages: (batch: { item: T; text: string }[]) => Message[];
       send: (messages: Message[]) => Promise<void>;
       isClosing: () => boolean;
       canDeliver?: () => boolean;
@@ -48,23 +49,26 @@ export class CompletionInbox {
       const pending = this.options.pending();
       if (!pending.length) return;
       const seen = this.options.seen();
-      const batch = pending.filter(
-        (id) => !seen.has(id) && !this.inFlight.has(id),
-      );
+      const batch = pending.filter((item) => {
+        const id = this.options.id(item);
+        return !seen.has(id) && !this.inFlight.has(id);
+      });
       if (!batch.length) return;
-      const texts = await Promise.all(batch.map(this.options.render));
+      const prepared = await Promise.all(
+        batch.map(async (item) => ({
+          item,
+          text: await this.options.render(item),
+        })),
+      );
       if (this.options.isClosing() || !permitted()) return;
-      // A tool may have returned the final result while the logs were read.
+      // A tool may have delivered a final result during preparation.
       const nowSeen = this.options.seen();
-      const remaining = batch.flatMap((id, index) =>
-        nowSeen.has(id) ? [] : [{ id, text: texts[index]! }],
+      const remaining = prepared.filter(
+        ({ item }) => !nowSeen.has(this.options.id(item)),
       );
       if (!remaining.length) return;
-      const ids = remaining.map((item) => item.id);
-      const messages = this.options.messages(
-        ids,
-        remaining.map((item) => item.text),
-      );
+      const ids = remaining.map(({ item }) => this.options.id(item));
+      const messages = this.options.messages(remaining);
       // Admission can defer acceptance before Pi starts preparing the run.
       // Reserve only this batch so settlement can still deliver newer results.
       for (const id of ids) this.inFlight.add(id);

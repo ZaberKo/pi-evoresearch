@@ -45,6 +45,7 @@ async function fixtureKey(cache: string) {
   for (const file of [
     ...sources,
     join(src, "domain", "frontier.ts"),
+    join(src, "roles", "review.ts"),
     join(src, "git.ts"),
     join(src, "worker-paths.ts"),
     join(src, "..", "pnpm-lock.yaml"),

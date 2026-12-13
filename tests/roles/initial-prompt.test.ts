@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
-import { roleTaskContext, xmlText } from "../../src/roles/prompts.js";
+import { roleTaskContext } from "../../src/roles/prompts.js";
 import type { Research, Worker } from "../../src/protocol/index.js";
 import { researchFixture } from "../support/research.js";
 
@@ -28,11 +28,8 @@ it("places arbitrary startup input before paths in the same Researcher message",
     startup_input: input,
   } as Research;
   const prompt = roleTaskContext("researcher", research);
-  expect(prompt).toContain(
-    `<user_message>\n${xmlText(input)}\n</user_message>`,
-  );
-  expect(prompt.split("</user_message>")).toHaveLength(2);
-  expect(prompt.indexOf("</user_message>")).toBeLessThan(
+  expect(prompt).toContain(`<user_message>\n${input}\n</user_message>`);
+  expect(prompt.lastIndexOf("</user_message>")).toBeLessThan(
     prompt.indexOf("Research instructions:"),
   );
   expect(prompt).not.toContain("prioritize your first proposals");
@@ -63,22 +60,13 @@ it("quotes only the assignment and follows it with plain workspace and task file
     assignment: { content: assignment },
   } as Worker;
   const prompt = roleTaskContext("worker", research, worker);
-  expect(prompt.split("<assignment>")).toHaveLength(2);
-  expect(prompt.split("</assignment>")).toHaveLength(2);
-  for (const tag of [
-    "worker_task",
-    "research_instructions",
-    "research_specification",
-    "workspace",
-  ]) {
-    expect(prompt).not.toContain(`<${tag}>`);
-    expect(prompt).not.toContain(`</${tag}>`);
-  }
-  expect(prompt).not.toContain(xmlText(material));
-  expect(prompt).not.toContain(
-    xmlText(research.research_specification.content),
+  expect(prompt).toContain(`<assignment>\n${assignment}\n</assignment>`);
+  const outsideAssignment = prompt.replace(assignment, "");
+  expect(outsideAssignment).not.toMatch(
+    /<\/?(worker_task|research_instructions|research_specification|workspace)>/,
   );
-  expect(prompt).toContain(xmlText(assignment));
+  expect(prompt).not.toContain(material);
+  expect(prompt).not.toContain(research.research_specification.content);
   expect(prompt).toContain("Worktree: /tmp/a&b (branch worker-branch)");
   expect(prompt).toContain(
     "Research instructions in this worktree: /tmp/a&b/research.md",
@@ -88,6 +76,6 @@ it("quotes only the assignment and follows it with plain workspace and task file
   );
   expect(prompt).toContain("Experiment directory: evo-worker-a");
   expect(prompt.indexOf("Worker ID: worker-a")).toBeGreaterThan(
-    prompt.indexOf("</assignment>"),
+    prompt.lastIndexOf("</assignment>"),
   );
 });

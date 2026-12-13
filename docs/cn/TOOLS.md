@@ -82,7 +82,7 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 {"reviewer_id": null}
 ```
 
-必须先提交实现和 assignment，再请求审核。工具等待审核结束，返回普通文本：Reviewer ID、commit、decision，随后是 Markdown 反馈。`review_id` 是内部每轮审核 ID，不提供给 Worker；同一个 `reviewer_id` 可以有多轮记录。
+必须先提交实现和 assignment，再请求审核。工具等待审核结束，返回普通文本：Reviewer ID、commit、decision，随后是 `<reviewer_feedback>` 包裹的完整 Markdown 反馈。`review_id` 是内部每轮审核 ID，不提供给 Worker；同一个 `reviewer_id` 可以有多轮记录。
 
 Reviewer 调用无参数 `approve_review()` 或 `request_changes()` 表达结论，然后以普通 Markdown 回复。长反馈不放入工具 JSON 参数。运行状态 `completed` 和结论独立：只有 `completed` 且 `decision: approved` 才允许对该 commit 启动正式实验；程序自动保存输出产生的 commit 沿用批准；Worker 自行提交的新 commit 必须审核，回到先前获批的 commit 可以复用批准。同一 commit 以最新已完成的审查结论为准，审查进程失败不产生新的否决结论。
 
@@ -168,9 +168,9 @@ Researcher 调用 `stop_worker({worker_id, reason})` 取消单个 Worker，reaso
 
 工具成功后保存其结果，当前工具批次结束后不再请求模型；runner 保存最终会话，再登记 completed/abandoned 并通知 Researcher。执行前条件校验失败会返回错误，Worker 可处理后重试；开始保存后发生文件、Git 或保存结果核验错误，会终止 Worker，不让模型修复保存流程；工具已经成功、但 runner 的最终会话保存或关闭登记失败时，不登记成功，而是记录失败并通知 Researcher，不自动重新执行 Worker。结果／报告保存失败可能留下文件或提交，不自动回滚 Git，也不跳过这些提交来重试完成。Researcher 交接文件及后台任务记录、日志的保存失败同样通知所属 Agent 退出。
 
-Git 提交和 SQLite 事务分开完成：记录文件提交并复核后，数据库才保存结果。若数据库保存失败，事务回滚，Worker 尚未完成；重试复用内容一致的记录提交。成功通知只在最终关闭登记时投递。
+Git 提交和 SQLite 事务分开完成：记录文件提交并复核后，数据库才保存结果。若数据库保存失败，事务回滚，Worker 尚未完成；重试复用内容一致的记录提交。成功通知只在最终关闭登记时投递。完成和放弃通知给出报告的绝对路径，Researcher 按需读取正文。完成通知还附带完整的 result JSON。
 
-如果 Worker 在没有待完成任务时直接结束对话、没有记录完成或主动放弃，记为 failed。通知说明它未正常交付，并附最后回复；Researcher 无需了解 Worker 内部工具调用细节。
+如果 Worker 在没有待完成任务时直接结束对话、没有记录完成或主动放弃，记为 failed。通知说明它未正常交付。有最后回复时，`<last_response>` 内保留 Worker 最后一条助手回复的文本。
 
 ## list_workers
 

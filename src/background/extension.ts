@@ -51,7 +51,7 @@ const bashJobParameters = Type.Object(
       Type.Number({
         minimum: 0,
         description:
-          "For get only. Maximum wait in seconds as a finite non-negative number. Omit or use 0 to check immediately. Passing null returns an error.",
+          "For get only. Wait up to this many seconds for completion. Omit or use 0 to check immediately. null is invalid.",
       }),
     ),
   },
@@ -59,6 +59,13 @@ const bashJobParameters = Type.Object(
 );
 
 type SessionReader = Pick<ExtensionContext["sessionManager"], "getBranch">;
+
+function receiptIds(details: unknown): string[] {
+  const ids = (details as { background_receipts?: unknown } | undefined)
+    ?.background_receipts;
+  return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
+}
+
 /** Receipts acknowledge terminal status delivery, not whether logs were read. */
 export function backgroundReceipts(manager: SessionReader): Set<string> {
   const seen = new Set<string>();
@@ -70,10 +77,7 @@ export function backgroundReceipts(manager: SessionReader): Set<string> {
         : entry.type === "message" && entry.message.role === "toolResult"
           ? entry.message.details
           : undefined;
-    const ids = (details as { background_receipts?: unknown } | undefined)
-      ?.background_receipts;
-    if (Array.isArray(ids))
-      for (const id of ids) if (typeof id === "string") seen.add(id);
+    for (const id of receiptIds(details)) seen.add(id);
   }
   return seen;
 }
@@ -101,7 +105,7 @@ export function createBackgroundExtension(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let waking = false;
   let piApi: ExtensionAPI | undefined;
-  let finishNativeWake: (() => void) | undefined;
+  let finishNativeWake: ((started: boolean) => void) | undefined;
   const closing = () => closed || (options.isClosing?.() ?? false);
   const settings = (ctx: ExtensionContext): ShellSettings =>
     options.settings?.() ??
@@ -124,26 +128,36 @@ export function createBackgroundExtension(
   };
   const inbox = new CompletionInbox({
     pending: () => jobs?.pending() ?? [],
+    id: (id) => id,
     seen,
     render: async (id) => renderJob(await jobs!.get(id)),
-    messages: (ids, texts) => [
-      {
+    messages: (batch) =>
+      batch.map(({ item: id, text }) => ({
         customType: BACKGROUND_JOBS_NOTIFICATION,
-        content: `Background tasks finished (${ids.length}). Review each task status below and inspect its log as needed.\n\n${texts.join("\n\n---\n\n")}`,
+        content: `Background task finished.\n\n${text}`,
         display: true,
-        details: { background_receipts: ids },
-      },
-    ],
+        details: { background_receipts: [id] },
+      })),
     send:
       options.sendNotificationBatch ??
-      (([message]) =>
+      ((messages) =>
         new Promise<void>((resolve, reject) => {
+          const [message, ...remaining] = messages;
           if (!message) return resolve();
           // Pi can accept a wake while still dispatching settlement hooks and
           // start it later. Keep the reservation until Pi starts this run.
-          finishNativeWake = () => {
+          finishNativeWake = (started) => {
             finishNativeWake = undefined;
             resolve();
+            // A different extension's turn can run first. Only attach the
+            // rest to our own turn, before Pi collects nextTurn messages.
+            if (started && remaining.length) {
+              const receipts = seen();
+              for (const notice of remaining) {
+                if (!receiptIds(notice.details).some((id) => receipts.has(id)))
+                  piApi!.sendMessage(notice, { deliverAs: "nextTurn" });
+              }
+            }
           };
           try {
             piApi!.sendMessage(message, {
@@ -281,7 +295,7 @@ export function createBackgroundExtension(
           event.messageType === "custom" &&
           event.message.customType === BACKGROUND_JOBS_NOTIFICATION
         )
-          finishNativeWake?.();
+          finishNativeWake?.(true);
       });
     }
     pi.on("session_start", (_event, ctx) => {
@@ -303,15 +317,17 @@ export function createBackgroundExtension(
       // Starting a job changes which actions the owning Agent may perform.
       executionMode: "sequential",
       label: "Background bash",
-      description:
-        "Run a non-interactive shell command in the background; no & or nohup is needed. PTY and interactive stdin are not supported. wait controls how long this call blocks (default 3 seconds; null waits until completion); timeout independently limits execution time. Once a task is allocated, returns its status, job_id and log path, not command output; read or grep the log as needed. If the task is still active when this call returns, it keeps running; do not launch it again. To check progress or wait, call bash_job get with the returned job_id and a wait interval, then inspect the log and decide whether to continue waiting or stop the task. Otherwise do other permitted work or end your reply. This session receives a completion notice unless a tool result has already delivered the final status. There are no periodic progress notifications. Closing the session stops its tasks. Note: The pi-subagents wait tool (bg_wait by default) is unrelated to background_bash. Use bash_job for these shell tasks.",
+      description: `Run a shell command in the background without & or nohup. No interactive input or PTY.
+The result shows the task ID (job_id), status and log path when available. Use read or grep on the log for stdout and stderr.
+If the wait expires, the task continues. Do not start it again. Use bash_job to check progress, wait for completion or stop the task.
+You can end your turn. Pi sends a completion notice unless the launch, get or stop call already returned the final status. Listing tasks does not dismiss notices. Closing the session stops its tasks.`,
       parameters: Type.Object(
         {
           command: Type.String({ minLength: 1 }),
           cwd: Type.Optional(
             Type.String({
               description:
-                "Working directory; defaults to this Agent's directory. Relative paths resolve from it.",
+                "Defaults to the session's working directory. Relative paths resolve from there.",
             }),
           ),
           description: Type.Optional(
@@ -323,14 +339,14 @@ export function createBackgroundExtension(
           wait: Type.Optional(
             Type.Union([Type.Number({ minimum: 0 }), Type.Null()], {
               description:
-                "Seconds to wait for a result, default 3; null waits until completion. Zero returns as soon as registered; expiry does not stop the command.",
+                "How long this call waits in seconds (default 3). Use 0 to return after registration or null to wait until completion.",
             }),
           ),
           timeout: Type.Optional(
             Type.Number({
               exclusiveMinimum: 0,
               description:
-                "Maximum actual execution time in seconds. Omit for no additional limit. Queue time is excluded.",
+                "Stop the command after this many seconds of execution, excluding queue time. Omit for no additional limit.",
             }),
           ),
           ...(options.evaluation
@@ -338,7 +354,7 @@ export function createBackgroundExtension(
                 evaluation: Type.Optional(
                   Type.Boolean({
                     description:
-                      "Run a formal experiment on the approved commit in the next allocated run directory. Wait for this background task's final status: a zero exit code alone does not mean the measurements were accepted.",
+                      "Run a formal experiment on the approved commit. Write outputs to the allocated run directory. Only status succeeded confirms that the measurements were accepted.",
                   }),
                 ),
               }
@@ -364,11 +380,11 @@ export function createBackgroundExtension(
     pi.registerTool({
       name: "bash_job",
       label: "Bash task",
-      description: `Manage this session's background_bash tasks.
-- list shows active tasks and can also include recently finished tasks.
-- get returns the task's current status, command, timestamps and outcome. A failed task is still a valid query result. With a positive wait, get returns when the task finishes or the interval expires. If the query expires or is cancelled, the task continues running.
-- stop cancels a queued task or stops the process tree. A stopping status means exit has yet to be confirmed.
-Use read or grep on the returned log path to inspect output. This session receives a completion notice unless a tool result has already delivered the final status.`,
+      description: `Manage background_bash tasks in this session.
+- list shows active tasks. Set include_finished to include the latest 20 finished tasks.
+- get shows the command, timestamps, status and outcome. A failed task is a valid result. If the wait expires, the task continues.
+- stop cancels a queued task or requests termination. Wait for the final status if the task is still stopping.
+Use read or grep on the log for stdout and stderr. If get or stop returns the final status, Pi skips the separate completion notice.`,
       parameters: bashJobParameters,
       prepareArguments(args) {
         // Pi can coerce null on optional fields into an omitted argument.
@@ -414,12 +430,10 @@ Use read or grep on the returned log path to inspect output. This session receiv
             job,
             "stop",
             finished(previous.status)
-              ? "Task was already finished; no stop was needed."
-              : job.status === "stopping"
-                ? "Stop requested; process exit is not yet confirmed."
-                : job.status === "stopped"
-                  ? "Task stopped."
-                  : "Task finished while stopping; inspect its status below.",
+              ? "Task already finished. No action taken."
+              : finished(job.status) && job.status !== "stopped"
+                ? "The task finished during the stop request."
+                : undefined,
           );
           result.isError =
             !finished(previous.status) &&
@@ -437,7 +451,7 @@ Use read or grep on the returned log path to inspect output. This session receiv
   const close = (reason?: string): Promise<void> => {
     if (closePromise) return closePromise;
     closed = true;
-    finishNativeWake?.();
+    finishNativeWake?.(false);
     options.ownerSignal?.removeEventListener("abort", ownerStopped);
     if (timer) clearTimeout(timer);
     timer = undefined;

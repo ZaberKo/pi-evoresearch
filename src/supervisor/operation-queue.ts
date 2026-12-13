@@ -1,6 +1,7 @@
+import { executionErrorText } from "../error-text.js";
 import type { Store } from "../store/index.js";
 import { findDatabaseError } from "../store/errors.js";
-import { errorCode, errorMessage } from "../util.js";
+import { errorCode } from "../util.js";
 
 export const PENDING_OPERATION = Symbol("pending operation");
 
@@ -51,7 +52,7 @@ export class OperationQueue {
               this.store.finish(
                 item.id,
                 null,
-                errorMessage(error),
+                executionErrorText(error),
                 errorCode(error),
               );
             }

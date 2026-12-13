@@ -5,7 +5,6 @@ import {
   researcherContinuationMessage,
   researcherInitialMessage,
   roleTaskContext,
-  xmlText,
 } from "../../src/roles/prompts.js";
 import type { Snapshot } from "../../src/protocol/index.js";
 it.each(["worker", "reviewer"] as const)(
@@ -32,7 +31,7 @@ it.each(["worker", "reviewer"] as const)(
     const context = roleTaskContext(role, research, worker);
     expect(context).not.toContain(research.research_instructions.content);
     expect(context).not.toContain(research.research_specification.content);
-    expect(context).toContain(xmlText(assignment));
+    expect(context).toContain(assignment);
     expect(context).toContain(join("/worktree", "custom_research.md"));
     expect(context).toContain(join("/worktree", "custom_research_spec.json"));
     expect(context).not.toContain(research.research_instructions.file_path);

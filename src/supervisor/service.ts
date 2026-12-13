@@ -37,7 +37,8 @@ import type {
 } from "../protocol/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { Store, type Mutation } from "../store/index.js";
-import { id, hash, fail, errorMessage, atomicWrite } from "../util.js";
+import { errorPreview, executionErrorText } from "../error-text.js";
+import { id, hash, fail, atomicWrite } from "../util.js";
 import { safePath, head, git } from "../git.js";
 import {
   executionProcessState,
@@ -232,18 +233,27 @@ export class ResearchService {
       const worker = this.store.worker(this.researchId, workerId);
       if (TERMINAL_WORKERS.has(worker.status) || worker.status === "cancelling")
         return {};
+      const response = lastResponse
+        ? `\n\nWorker's last response before failure:\n<last_response>\n${lastResponse}\n</last_response>`
+        : "";
+      const reason =
+        error.length > 1600
+          ? errorPreview(error, 1600) + "\nUse get_worker for the full error."
+          : error;
       worker.status = status;
       worker.last_error = {
         source,
         operation,
         occurred_at: new Date().toISOString(),
-        message:
-          error + (lastResponse ? "\n\nLast response:\n" + lastResponse : ""),
+        message: error + response,
       };
       this.store.saveWorker(m, worker);
       this.notify(
         m,
-        `Worker ${workerId}\nStatus: ${status}\nStage: ${operation}\nReason: ${error.length > 1600 ? error.slice(0, 1600) + "…" : error}\nUse get_worker if you need the full error or file paths.${lastResponse ? "\n\nLast response:\n" + lastResponse : ""}`,
+        `Worker ${workerId} ${status === "running" ? "is still running after a review failure" : status}.
+Description: ${worker.description}
+Stage: ${operation}
+Reason: ${reason}${response}`,
         "worker_problem",
         workerId,
       );
@@ -300,7 +310,10 @@ export class ResearchService {
       this.store.saveWorker(m, worker);
       this.notify(
         m,
-        `${label} is waiting after a model request failed.\nReason: ${error.slice(0, 1600)}\nIts original conversation and accepted background work are retained. The user can restore API-suspended Agents with research pause/resume. This is not a completed or failed Worker result.`,
+        `${label} is waiting after a model request failed.
+Description: ${worker.description}
+Reason: ${errorPreview(error, 1600)}
+The original conversation and accepted background tasks are preserved. The user can pause and resume the research to retry the request.`,
         "worker_problem",
         worker.worker_id,
       );
@@ -347,7 +360,10 @@ export class ResearchService {
       this.store.saveWorker(m, worker);
       this.notify(
         m,
-        `Worker ${workerId} cancelled by the Researcher.\nReason: ${worker.cancellation!.reason}\nSaved worktree: ${worker.worktree_path}`,
+        `Worker ${workerId} cancelled.
+Description: ${worker.description}
+Reason: ${worker.cancellation!.reason}
+Worktree: ${worker.worktree_path}`,
         "worker_cancelled",
         workerId,
       );
@@ -1022,15 +1038,11 @@ export class ResearchService {
       error = executionError(
         error,
         [
-          `Run-${evaluation.run_number} failed post-run worktree validation (shell exit: ${exitCode ?? "unavailable"}).`,
-          `Approved code commit: ${evaluation.code_commit}`,
-          `Allowed output directory: ${evaluation.output_directory}`,
-          errorMessage(validationFailure),
-          "No files were committed automatically; the worktree, staging area and run outputs were left in place.",
-          `Execution log, if created: ${evaluation.log_path}`,
-          "This run is failed and its measurements will not be aggregated, even if metrics.json exists or the shell exited with code 0.",
-          "Inspect git status --short and git diff HEAD, including new files. Fix the cause within the task's allowed edit scope so future runs write their artifacts only to the allocated directory. Save the files you intend to keep, commit the repaired implementation, and leave both the worktree and staging area clean. Call request_review() for the new commit before starting another formal run; use the next allocated run number. Repairing these files cannot turn this failed run into a successful measurement.",
-        ].join("\n\n"),
+          executionErrorText(validationFailure),
+          "No files were committed automatically. All changes remain in place. This run is permanently excluded from aggregation.",
+          "Fix the issue within the allowed edit scope. Preserve needed files and leave the worktree and staging area clean.",
+          "After any manual commit, call request_review() before retrying. Use the next allocated run directory.",
+        ].join("\n"),
       );
     }
     if (exitCode === 0 && !error) {
@@ -1054,12 +1066,12 @@ export class ResearchService {
                 experimentRelativePath(worker),
                 "run-" + evaluation.run_number,
               ) +
-              "; this execution owns that run directory, so pass it to the evaluator's output-directory argument",
+              ". Pass the next allocated run directory to the evaluator's output-directory argument when retrying.",
           );
         }
         metrics = readMetrics(raw, { task: researchTask(owner) });
       } catch (e) {
-        error = e instanceof Error ? e.message : String(e);
+        error = executionErrorText(e);
       }
     }
     let outputCommit: string | null = null;
@@ -1072,7 +1084,7 @@ export class ResearchService {
             "Run produced no output directory to save",
           );
       } catch (archiveFailure) {
-        archiveError = errorMessage(archiveFailure);
+        archiveError = executionErrorText(archiveFailure);
       }
     }
     const finished = this.store.mutate(
@@ -1142,13 +1154,13 @@ export class ResearchService {
     );
     if (previous) return previous;
     const w = this.store.worker(this.researchId, workerId);
-    if (w.status !== "running" || w.final_commit !== null)
+    if (w.final_commit !== null)
       fail(
-        "complete_worker requires an active Worker without a submitted result; current status: " +
-          w.status +
-          ", result recorded: " +
-          (w.final_commit !== null) +
-          ". Wait for running work/review, and do not resubmit a recorded result.",
+        "This Worker has already submitted its report. Do not call complete_worker again.",
+      );
+    if (w.status !== "running")
+      fail(
+        `complete_worker requires a running Worker. Current status: ${w.status}.`,
       );
     if (typeof reportText !== "string" || !reportText.trim())
       fail(
@@ -1264,10 +1276,11 @@ export class ResearchService {
         this.store.saveWorker(m, w);
         this.notify(
           m,
-          `Worker ${workerId} ${w.status}. Worktree: ${w.worktree_path}
+          `Worker ${workerId} ${w.status}.
+Description: ${w.description}
+Worktree: ${w.worktree_path}
 Final commit: ${w.final_commit}
-Report: ${w.final_commit}:${experimentRelativePath(w)}/report.md (${w.report.file_path})
-${w.result ? "Result: " + JSON.stringify(w.result) : "No comparable final result was submitted."}`,
+Report: ${w.report.file_path}${w.result ? "\nResult: " + JSON.stringify(w.result) : ""}`,
           w.result ? "result" : "worker_abandoned",
           workerId,
         );
