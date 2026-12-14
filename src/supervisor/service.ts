@@ -313,7 +313,7 @@ Reason: ${reason}${response}`,
         `${label} is waiting after a model request failed.
 Description: ${worker.description}
 Reason: ${errorPreview(error, 1600)}
-The original conversation and accepted background tasks are preserved. The user can pause and resume the research to retry the request.`,
+The Worker still occupies its slot. The original conversation and accepted background tasks are preserved. The user can pause and resume the research to retry the request.`,
         "worker_problem",
         worker.worker_id,
       );
@@ -360,7 +360,7 @@ The original conversation and accepted background tasks are preserved. The user 
       this.store.saveWorker(m, worker);
       this.notify(
         m,
-        `Worker ${workerId} cancelled.
+        `Worker ${workerId} cancelled by the Researcher.
 Description: ${worker.description}
 Reason: ${worker.cancellation!.reason}
 Worktree: ${worker.worktree_path}`,
@@ -1040,7 +1040,7 @@ Worktree: ${worker.worktree_path}`,
         [
           executionErrorText(validationFailure),
           "No files were committed automatically. All changes remain in place. This run is permanently excluded from aggregation.",
-          "Fix the issue within the allowed edit scope. Preserve needed files and leave the worktree and staging area clean.",
+          "Check git status --short and git diff HEAD. Fix the issue within the allowed edit scope. Preserve needed files and leave the worktree and staging area clean.",
           "After any manual commit, call request_review() before retrying. Use the next allocated run directory.",
         ].join("\n"),
       );

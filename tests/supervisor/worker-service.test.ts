@@ -6,6 +6,7 @@ import { mkdir, writeFile, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { ResearchService, type Actor } from "../../src/supervisor/service.js";
+import { Queries } from "../../src/store/queries.js";
 import { git } from "../support/git.js";
 import { useServiceFixture, passReview } from "../support/service.js";
 
@@ -174,7 +175,7 @@ it("keeps cancellation active until confirmed, with one notification and no repl
   ).toMatchObject([
     {
       kind: "worker_cancelled",
-      text: `Worker ${worker.worker_id} cancelled.
+      text: `Worker ${worker.worker_id} cancelled by the Researcher.
 Description: ${worker.description}
 Reason: ${worker.cancellation!.reason}
 Worktree: ${worker.worktree_path}`,
@@ -375,10 +376,18 @@ it("lets the final accepted Worker finish after the proposal budget is reached",
     git(f.w.worktree_path, "log", "--format=%s", "--", report).split("\n"),
   ).toEqual(["Record result and report for Worker " + f.w.worker_id]);
   expect(git(f.w.worktree_path, "status", "--porcelain")).toBe("");
-  expect(f.db.worker(f.s.research_id, f.w.worker_id).final_commit).toBe(
-    completion.final_commit,
-  );
+  const queries = new Queries(f.db, f.s.research_id);
+  expect(await queries.get(f.w.worker_id)).toMatchObject({
+    status: "running",
+    final_commit: completion.final_commit,
+    result: null,
+  });
   const closed = f.service.closeWorker(f.w.worker_id, session, "closed-1");
+  expect(await queries.get(f.w.worker_id)).toMatchObject({
+    status: "completed",
+    final_commit: completion.final_commit,
+    result: completion.result,
+  });
   const result = f.db.worker(f.s.research_id, f.w.worker_id);
   expect(result.status).toBe("completed");
   expect(f.db.messages(f.s.research_id).find((m) => m.kind === "result")?.text)

@@ -85,9 +85,9 @@ it("API errors retain the Reviewer, pending review call and Worker slot until gl
   });
   expect(f.supervisor.service.research().state_version).toBe(failedVersion);
   expect(f.store.messages(f.s.research_id)).toHaveLength(1);
-  expect(f.store.messages(f.s.research_id)[0]!.text).toContain(
-    "original conversation",
-  );
+  const notice = f.store.messages(f.s.research_id)[0]!.text;
+  expect(notice).toContain("still occupies its slot");
+  expect(notice).toContain("original conversation");
   expect(() => f.supervisor.service.resume("running-resume")).toThrow(
     "already running",
   );

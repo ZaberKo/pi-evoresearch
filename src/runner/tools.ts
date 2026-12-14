@@ -139,7 +139,7 @@ export function roleTools(context: {
       exposure: "model-only",
       label: "Refresh Researcher",
       description:
-        "Start a fresh Researcher context with a summary, your handoff and the list of unfinished Workers. Workers keep running. Finish or stop your own subagents and background tasks and collect their results first. Call this tool last. It replaces researcher_handoff.md and ends the turn. The next turn omits the recent dialogue.",
+        "Start a fresh Researcher context with a summary, your handoff and the list of unfinished Workers. Workers keep running. Finish or stop your own subagents and background tasks and collect their results first. Call this tool last. On success, it replaces researcher_handoff.md and ends the turn. The next turn omits the recent dialogue.",
       parameters: Type.Object(
         {
           handoff: Type.String({
@@ -199,7 +199,7 @@ export function roleTools(context: {
       exposure: "model-only",
       label: "Complete worker",
       description: `Submit the final report and close this Worker. Finish subagents and background tasks, commit implementation changes and leave the worktree clean. Run outputs are committed automatically when worktree checks pass, even for failed experiments.
-- completed requires at least one successful formal run of the final implementation. Only successful runs whose outputs remain in the current branch history count toward the aggregate.
+- completed requires at least one successful formal run of the final implementation. The aggregate includes only successful runs of that implementation whose outputs remain in the current branch history.
 - abandoned requires a reason to stop. No formal run is required.
 On success, the tool commits the report and any aggregate result in evo-<worker-id>/, notifies the Researcher and ends this Worker's session.`,
       parameters: Type.Object(

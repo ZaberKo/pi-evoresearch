@@ -283,7 +283,7 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 - `runs` 按 run 编号列出全部分配记录，包括干净回退移出当前分支的运行。`code_commit` 查看 Reviewer 批准的实现，`output_commit` 查看保存的输出；null 表示未登记输出提交；手动提交不补登记、不继承批准，`archive_error` 是自动保存失败原因。只读使用 Git 查看，无需切换 worktree。
 - `ancestor_ids` 按最早祖先至直接父代排列，不含 baseline 和自身；baseline 子代返回空数组。
 - `current_commit` 实际读取该 worktree 的 Git HEAD，不含未提交改动。目录不存在或无法读取时为 null，不以旧记录替代。
-- `final_commit` 是结果/报告提交后的固定交付版本，未登记时为 null。已完成 Worker 的 worktree 正常停留在该 HEAD，Researcher 可直接读取；这些 worktree 只读，不可修改文件、切换 commit 或分支。查看历史用显式 commit 的 git show/diff。
+- `final_commit` 指向保存报告和结果文件（如有）的提交，未登记时为 null。Worker 收尾期间可能已经有 `final_commit`，但状态仍为 `running`，此时查询返回的 `result` 仍为 null。已完成 Worker 的 worktree 正常停留在该 HEAD，Researcher 可直接读取。这些 worktree 只读，不可修改文件、切换 commit 或分支。查看历史用显式 commit 的 git show/diff。
 - 四个文件/目录字段均是绝对路径；report 未登记时为 null。Markdown 正文不塞入这个 JSON。
 - `result` 只对 completed Worker 返回，其余为 null；`latest_run` 独立描述最近一次登记运行，可能失败，也不一定在 selected_runs 中。
 - `last_error` 带 source、operation、occurred_at、message，可能描述已经修复的问题，当前状态以 status 为准。
