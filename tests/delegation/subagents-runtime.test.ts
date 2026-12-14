@@ -63,9 +63,8 @@ it.each([false, true])(
     let scheduled = 0,
       authenticatedChildCalls = 0;
     let dispatched = false,
-      queryCalls = 0,
-      childSawQuery = false,
-      childSawBash = false;
+      queryCalls = 0;
+    const childTools = new Set<string>();
     const childPrompts: string[] = [];
     const childContexts: string[] = [];
     fake.setResponses(
@@ -78,12 +77,8 @@ it.each([false, true])(
           if (options?.apiKey === access) authenticatedChildCalls++;
           childPrompts.push(getCurrentSystemPrompt(context.messages) ?? "");
           childContexts.push(JSON.stringify(context.messages));
-          childSawQuery ||= !!getCurrentTools(context.messages)?.some(
-            (tool) => tool.name === "get_worker",
-          );
-          childSawBash ||= !!getCurrentTools(context.messages)?.some(
-            (tool) => tool.name === "bash",
-          );
+          for (const tool of getCurrentTools(context.messages) ?? [])
+            childTools.add(tool.name);
           if (
             !context.messages.some((message) => message.role === "toolResult")
           )
@@ -176,8 +171,16 @@ it.each([false, true])(
       expect(total.total_tokens).toBeGreaterThan(ownUsage.usage.total_tokens);
       expect(scheduled).toBeGreaterThan(0);
       expect(authenticatedChildCalls).toBe(2);
-      expect(childSawQuery).toBe(true);
-      expect(childSawBash).toBe(true);
+      for (const name of [
+        "read",
+        "bash",
+        "list_workers",
+        "get_worker",
+        "get_result_frontier",
+      ])
+        expect(childTools).toContain(name);
+      for (const name of ["grep", "find", "ls"])
+        expect(childTools).not.toContain(name);
       expect(
         childPrompts.every((prompt) => !prompt.includes("## Research context")),
       ).toBe(true);

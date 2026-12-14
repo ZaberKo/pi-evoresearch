@@ -1,7 +1,7 @@
 ---
 name: research-explorer
 description: Read-only investigation of research code and experimental evidence, including comparisons across Workers.
-tools: read, grep, find, ls, bash, list_workers, get_worker, get_result_frontier
+tools: read, bash, list_workers, get_worker, get_result_frontier
 systemPromptMode: replace
 defaultContext: fresh
 inheritProjectContext: true

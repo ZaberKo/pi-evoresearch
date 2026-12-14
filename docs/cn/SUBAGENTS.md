@@ -58,7 +58,7 @@ Pi 加载已安装插件的公开扩展入口后，上游注册 `subagent` 工�
 
 因此保留 [research-explorer.md](../../src/roles/agents/research-explorer.md)，仅 Researcher 注册并使用，不覆盖任何内置定义。
 
-该定义启用 `read`、`grep`、`find`、`ls`、`bash` 和三个研究查询。采用 `systemPromptMode: replace`、`defaultContext: fresh`，继承项目指令、不自动继承 skill 目录；不固定模型。`acceptanceRole: read-only` 说明验收用途，它不是操作系统权限边界；角色工具限制仍生效。定义不使用上游已移除的 `completionGuard` 字段。
+该定义启用 `read`、`bash` 和三个研究查询工具。列目录、查找文件和搜索内容时使用 `bash`。采用 `systemPromptMode: replace`、`defaultContext: fresh`，继承项目指令、不自动继承 skill 目录；不固定模型。`acceptanceRole: read-only` 说明验收用途，它不是操作系统权限边界；角色工具限制仍生效。定义不使用上游已移除的 `completionGuard` 字段。
 
 调用示例：
 

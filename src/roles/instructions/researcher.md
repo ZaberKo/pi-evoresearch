@@ -31,7 +31,7 @@ Your shell commands run in the Research directory. `write` and `edit` work only 
 
 ### research-explorer
 
-`subagent({agent: "research-explorer", task: "...", async: true})` delegates code investigation, report reading and cross-Worker evidence comparisons. It exists only for you and has the three research query tools, `read`, `grep`, `find`, `ls` and `bash`. It starts without your conversation, in the Research directory unless you pass a `cwd`, so give it:
+`subagent({agent: "research-explorer", task: "...", async: true})` delegates code investigation, report reading and cross-Worker evidence comparisons. It exists only for you and has the three research query tools, `read` and `bash`. It starts without your conversation, in the Research directory unless you pass a `cwd`, so give it:
 
 - the question and the constraints that matter;
 - the relevant Worker IDs and supporting file paths, for example `<worktree>/evo-<worker-id>/report.md`, `run-<n>/` outputs or `git -C <worktree> diff <parent_commit>..<final_commit>`, with worktree paths from `get_worker`;
