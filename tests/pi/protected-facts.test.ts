@@ -28,7 +28,12 @@ it.each(["worker", "reviewer"] as const)(
       parent_commit: "parent",
       assignment: { content: assignment },
     } as import("../../src/protocol/index.js").Worker;
-    const context = roleTaskContext(role, research, worker);
+    const context = roleTaskContext(
+      role,
+      research,
+      worker,
+      role === "reviewer" ? "review-sha" : undefined,
+    );
     expect(context).not.toContain(research.research_instructions.content);
     expect(context).not.toContain(research.research_specification.content);
     expect(context).toContain(assignment);

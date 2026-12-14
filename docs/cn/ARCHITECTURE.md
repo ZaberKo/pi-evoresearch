@@ -93,7 +93,7 @@ ProcessGuard 处理进程及其命令后代的终止；`supervisor/processes.ts`
 
 完成不是“工具返回一个成功 JSON”就结束。程序先登记结果，再保存 Worker 最终会话，最后在同一次状态变更中将 Worker 标为 completed 并写入 `kind=result` 的 inbox 消息。只有这时它才可作为父代。
 
-Researcher 忙碌时，Worker 更新保留在 SQLite inbox。当前工作、已有消息队列和自动恢复处理完后，Pi 的 `agent_before_settle` 领取当时全部未交付的系统通知：Worker 更新合并在第一条，其他通知按原顺序各保留一条；整批进入上下文后再请求一次模型。若通知在 Researcher 已经空闲后才到达，runner 轮询通过原生消息接口唤醒它。两处共用批次读取与消息构造逻辑，不再提前排入占位通知。完成和放弃通知包含 Worker 身份、描述、worktree、最终提交和报告绝对路径。完成通知还附带完整结果。Researcher 按需读取报告正文。批次确定后新完成的 Worker 留给下一批。
+Researcher 忙碌时，Worker 更新保留在 SQLite inbox。当前工作、已有消息队列和自动恢复处理完后，Pi 的 `agent_before_settle` 领取当时全部未交付的系统通知：Worker 更新合并在第一条，其他通知按原顺序各保留一条；整批进入上下文后再请求一次模型。若通知在 Researcher 已经空闲后才到达，runner 轮询通过原生消息接口唤醒它。两处共用批次读取与消息构造逻辑，不再提前排入占位通知。每条 Worker 通知都包含 Worker ID、状态、描述、分支和 worktree 绝对路径。完成和放弃通知还提供最终提交和报告绝对路径，完成通知另附完整结果。Researcher 按需读取报告正文。批次确定后新完成的 Worker 留给下一批。
 
 消息写入原生会话并持久化后才确认 inbox。refresh 在原进程、原 Agent 中替换上下文；刷新期间未交付消息保留，完成后继续投递。框架不把整个 Researcher 的 `followUpMode` 改为 `all`，人工 queue/steer 和其他插件继续使用各自的正常机制。完整的消息构成见[上下文的通知章节](CONTEXT.md#通知如何进入上下文)。
 

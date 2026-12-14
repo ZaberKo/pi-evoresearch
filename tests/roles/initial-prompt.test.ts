@@ -67,7 +67,11 @@ it("quotes only the assignment and follows it with plain workspace and task file
   );
   expect(prompt).not.toContain(material);
   expect(prompt).not.toContain(research.research_specification.content);
-  expect(prompt).toContain("Worktree: /tmp/a&b (branch worker-branch)");
+  expect(prompt).toContain(`Worker ID: worker-a
+Branch: worker-branch
+Parent commit: parent-sha
+Worktree: /tmp/a&b`);
+  expect(prompt).not.toContain("Commit to review:");
   expect(prompt).toContain(
     "Research instructions in this worktree: /tmp/a&b/research.md",
   );

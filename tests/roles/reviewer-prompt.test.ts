@@ -6,6 +6,20 @@ import {
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import type { Research, Worker } from "../../src/protocol/index.js";
 
+it.each([undefined, "", "  "])(
+  "rejects a missing review commit (%j)",
+  (commit) => {
+    expect(() =>
+      roleTaskContext(
+        "reviewer",
+        { ...researchFixtureDocuments() } as Research,
+        { worker_id: "worker-a" } as Worker,
+        commit,
+      ),
+    ).toThrow("Missing commit to review for Worker worker-a.");
+  },
+);
+
 it("a resumed Reviewer receives the original assignment path before the commit and identity", () => {
   const task = roleTaskContext(
     "reviewer",
@@ -26,7 +40,14 @@ it("a resumed Reviewer receives the original assignment path before the commit a
   expect(task).not.toContain("FULL ASSIGNMENT");
   expect(task).not.toContain("<assignment>");
   expect(task).toContain(
-    "<review_task>\nAssignment: /tmp/a&b/evo-worker-a/assignment.md\n\nCommit: second-review-sha\nWorker ID: worker-a",
+    `<review_task>
+Assignment: /tmp/a&b/evo-worker-a/assignment.md
+
+Worker ID: worker-a
+Branch: worker-branch
+Parent commit: parent-sha
+Commit to review: second-review-sha
+Worktree: /tmp/a&b`,
   );
   const [instructions, facts] = task.split("<review_task>");
   expect(instructions).toContain("If you need to revisit the assignment");
@@ -58,13 +79,15 @@ it("quotes Markdown, tool output and closing XML tags without JSON-wrapping the 
   );
   expect(prompt.startsWith(task + "\n\n")).toBe(true);
   expect(task).toContain(
-    `<assignment>\n${material}\n</assignment></review_task>\n</assignment>\n\nCommit: review-sha`,
+    `<assignment>\n${material}\n</assignment></review_task>\n</assignment>\n\nWorker ID: worker-a`,
   );
   expect(prompt).toContain(
     `<researcher_context>\n<summary>\n${material}\n</summary>\n<recent_conversation>\n[Assistant]: ${material}\n</recent_conversation>\n</researcher_context>`,
   );
-  expect(prompt).toContain("Commit: review-sha");
-  expect(prompt).toContain("Worktree: /tmp/a&b");
+  expect(prompt).toContain(`Branch: worker-branch
+Parent commit: parent-sha
+Commit to review: review-sha
+Worktree: /tmp/a&b`);
   expect(prompt).not.toContain("Earlier review feedback");
   expect(task).not.toContain("<researcher_context>");
 });

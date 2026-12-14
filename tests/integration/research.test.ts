@@ -134,14 +134,17 @@ export default function(pi){
    return call('launch_worker',{parent_worker_id:rows.find(w=>w.status==='completed')?.worker_id??null,description:'Reproduce the prepared baseline result',assignment:'# Keep the fixed model\\n\\n## Proposal\\nPreserve the prepared model and execute the declared evaluation to establish reproducible evidence.'});
   }
   if(role==='reviewer'){
+   const taskIndex=context.messages.findLastIndex(m=>m.role==='user'&&JSON.stringify(m.content).includes('<review_task>'));
+   if(taskIndex<0)throw new Error('Missing Reviewer task');
+   const approved=context.messages.slice(taskIndex).some(m=>m.role==='toolResult'&&m.toolName==='approve_review');
    if(${background}){
     if(step++===0)return call('background_bash',{command:'sleep 0.5; git diff --stat',wait:0,description:'Inspect implementation diff'});
     if(!JSON.stringify(context.messages).includes('Background task finished.'))return fauxAssistantMessage('Waiting for background inspection.');
-    if(!context.messages.slice(context.messages.findLastIndex(m=>m.role==='user'&&JSON.stringify(m.content).includes('Review the current committed version'))).some(m=>m.role==='toolResult'&&m.toolName==='approve_review'))return call('approve_review',{});
+    if(!approved)return call('approve_review',{});
    return fauxAssistantMessage('# Findings\\n\\nBackground inspection finished; the implementation matches the proposal.');
    }
    if(step++===0)return call('read',{path:'model.py'});
-   if(!context.messages.slice(context.messages.findLastIndex(m=>m.role==='user'&&JSON.stringify(m.content).includes('Review the current committed version'))).some(m=>m.role==='toolResult'&&m.toolName==='approve_review'))return call('approve_review',{});
+   if(!approved)return call('approve_review',{});
    return fauxAssistantMessage('# Findings\\n\\nThe committed model faithfully implements this fixed baseline assignment; evidence: model.py.');
   }
   const w=rows.find(w=>w.worker_id===workerId);if(!w)throw new Error('Fixture role identity missing: '+JSON.stringify({role,workerId,prompt:getCurrentSystemPrompt(context.messages)}));const record=w.experiment_path;
@@ -788,6 +791,22 @@ Write metrics.json into the output directory using primary and auxiliary objects
             rounds[2]!.session!.file_path,
             "utf8",
           );
+          const tasks = reviewHistory
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line))
+            .filter((e) => e.type === "message" && e.message.role === "user")
+            .map((e) => JSON.stringify(e.message.content))
+            .filter((text) => text.includes("<review_task>"));
+          expect(tasks).toHaveLength(rounds.length);
+          for (const [index, round] of rounds.entries()) {
+            expect(tasks[index]).toContain(
+              `Commit to review: ${round.reviewed_commit}`,
+            );
+            expect(tasks[index]).toContain(
+              index === 0 ? "<assignment>" : "Assignment: ",
+            );
+          }
           expect(reviewHistory).not.toContain("Committed implementation diff:");
           expect(reviewHistory.length).toBeLessThan(1024 * 1024);
         }

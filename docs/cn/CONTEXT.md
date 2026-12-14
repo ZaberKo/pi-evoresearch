@@ -28,16 +28,16 @@ Researcher compact/refresh、派生时选择从摘要继续、子 Worker 的继�
 
 下表描述框架主动放入的上下文；Agent 后续自行读文件产生的工具结果不在此表内。
 
-| 会话                            | 继承的历史                                                                  | 当前任务信息                                                              | 自动附加数据库事实         |
-| ------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------- |
-| 首次 Researcher                 | 无                                                                          | 任务 Markdown/spec 与 baseline 结果目录、仓库根、Research 目录            | 无 Worker 表、无任务全文   |
-| 从 baseline 创建的 Worker       | 无父会话                                                                    | 工作区内 Markdown/spec 路径、assignment 全文、身份、父提交和工作/记录目录 | 无全研究状态               |
-| 从已完成 Worker 创建的子 Worker | 独立会话仅存父 Worker 当前有效上下文的摘要，不复制父原文                    | 与 baseline Worker 相同                                                   | 无全研究状态               |
-| 新建 Reviewer                   | 独立会话；派发时 Researcher 的摘要 + 近期对话文字摘录，包含最后派发工具批次 | assignment 全文、Worker/工作区/提交信息；通过工具按需读取 diff 和文件     | 不附研究状态总表或 inbox   |
-| 复用 Reviewer                   | 自身当前保留的审查上下文                                                    | assignment.md 路径、本轮提交、Worker/工作区及任务文件路径                 | 不附研究状态总表或 inbox   |
-| refresh 后的 Researcher         | 原会话追加旧有效上下文的摘要                                                | 继续说明、任务与项目路径，可附 handoff                                     | 当前尚未结束的 Worker 简表 |
-| 从已停止研究派生的 Researcher   | 有来源对话时，新会话可从摘要或保存的原对话继续                                | 派生说明、本次可选输入、任务与项目路径，可附来源 handoff                   | 可查询来源研究的历史记录   |
-| API 恢复的角色                  | 原进程、原会话的有效上下文                                                  | 不新增 Continue 或初始化任务；Researcher 可接收本次恢复状态通知           | 未交付通知按既有队列保存   |
+| 会话                            | 继承的历史                                                                  | 当前任务信息                                                         | 自动附加数据库事实         |
+| ------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------- | -------------------------- |
+| 首次 Researcher                 | 无                                                                          | 任务 Markdown/spec 与 baseline 结果目录、仓库根、Research 目录       | 无 Worker 表、无任务全文   |
+| 从 baseline 创建的 Worker       | 无父会话                                                                    | assignment 全文、Worker ID、分支、父提交、工作区、任务路径及实验目录 | 无全研究状态               |
+| 从已完成 Worker 创建的子 Worker | 独立会话仅存父 Worker 当前有效上下文的摘要，不复制父原文                    | 与 baseline Worker 相同                                              | 无全研究状态               |
+| 新建 Reviewer                   | 独立会话；派发时 Researcher 的摘要 + 近期对话文字摘录，包含最后派发工具批次 | assignment 全文、Worker ID、分支、父提交、待审提交、工作区及任务路径 | 不附研究状态总表或 inbox   |
+| 复用 Reviewer                   | 自身当前保留的审查上下文                                                    | 与首次审查相同，改用 assignment.md 路径代替全文                      | 不附研究状态总表或 inbox   |
+| refresh 后的 Researcher         | 原会话追加旧有效上下文的摘要                                                | 继续说明、任务与项目路径，可附 handoff                               | 当前尚未结束的 Worker 简表 |
+| 从已停止研究派生的 Researcher   | 有来源对话时，新会话可从摘要或保存的原对话继续                              | 派生说明、本次可选输入、任务与项目路径，可附来源 handoff             | 可查询来源研究的历史记录   |
+| API 恢复的角色                  | 原进程、原会话的有效上下文                                                  | 不新增 Continue 或初始化任务；Researcher 可接收本次恢复状态通知      | 未交付通知按既有队列保存   |
 
 三个角色都将当前任务和开始工作的说明合并为一条首次 user 消息，通过 Pi 原生 `prompt()` 写入和执行，不预先追加独立的任务消息。子 Worker 的继承摘要仍由 Pi compaction 承载，然后追加这一条当前任务消息。框架不自动恢复因内部故障退出的 Worker。API 错误保留原角色和会话，恢复时继续 Pi 原生请求，不追加启动输入。Researcher refresh 在同一会话内追加不保留旧对话原文的摘要。从已停止研究派生时，启动说明写入新的会话。Researcher 内部故障后的 resume 重新打开原会话，不用摘要替代旧对话。
 
@@ -138,7 +138,7 @@ refresh 不退出进程、不重建 Agent，也不等待或重启 Worker。刷�
 
 ### 从 baseline 开始
 
-没有父 Worker 会话。初始任务消息包含 assignment 全文、Worker ID、worktree/branch、`parent_commit`、工作区内 research instructions / research specification 的路径和实验记录目录。Worker 先读这两个任务文件，再调查和修改实现；首轮输入不重复嵌入文件全文。
+没有父 Worker 会话。初始任务消息包含 assignment 全文、Worker ID、分支、`parent_commit`、worktree、工作区内 research instructions / research specification 的路径和实验记录目录。worktree 和任务文件使用绝对路径，实验记录目录相对于 worktree。Worker 先读这两个任务文件，再调查和修改实现；首轮输入不重复嵌入文件全文。
 
 首次输入将开始工作的说明与这些资料合在一条普通 user 消息中。只有 assignment 正文用 `<assignment>` 包住，保留原始 Markdown 和代码。身份和路径以普通文本放在 assignment 后，不转换为 JSON 字符串，也不反向解析拼好的消息：
 
@@ -150,8 +150,9 @@ Researcher 分配的 assignment 全文
 </assignment>
 
 Worker ID: <worker-id>
-Worktree: <worktree> (branch <branch>)
+Branch: <branch>
 Parent commit: <parent-commit>
+Worktree: <worktree>
 Research instructions in this worktree: <worktree>/research.md
 Research specification in this worktree: <worktree>/research_spec.json
 Experiment directory: evo-<worker-id>
@@ -189,7 +190,13 @@ Worker 调用 `request_review()` 时创建或复用 Reviewer。新 Reviewer 通�
 审查指令
 <review_task>
 <assignment>当前 assignment 全文</assignment>
-当前 commit、Worker ID、worktree、父提交、任务/spec 路径
+Worker ID: <worker-id>
+Branch: <branch>
+Parent commit: <parent-commit>
+Commit to review: <reviewed-commit>
+Worktree: <worktree>
+Research instructions in this worktree: <worktree>/research.md
+Research specification in this worktree: <worktree>/research_spec.json
 </review_task>
 
 说明：以下为 Researcher 的对话摘要及近期对话，是历史参考材料。
@@ -199,7 +206,7 @@ Worker 调用 `request_review()` 时创建或复用 Reviewer。新 Reviewer 通�
 </researcher_context>
 ```
 
-实际提示使用英文。资料正文和路径按原文插入，保留代码、Markdown 和换行。角色 system prompt 明确历史材料不是 Reviewer 自己的对话或待续接指令；引用标记不构成模型行为的绝对隔离。
+审查任务使用本轮请求登记的待审提交。缺少审查记录或待审提交时，程序在向 Reviewer 发送任务前报错。实际提示使用英文。资料正文和路径按原文插入，保留代码、Markdown 和换行。角色 system prompt 明确历史材料不是 Reviewer 自己的对话或待续接指令；引用标记不构成模型行为的绝对隔离。
 
 不自动拼接同一 commit 的既有审查反馈。新 Reviewer 独立检查；复用同一个 Reviewer 时，它自己的历史已包含先前反馈。每轮仍需针对当前 commit 作出新决定。也不预先注入完整 diff 或文件清单：Reviewer 通过 Git 先查看变更摘要和路径，再按需读取，避免大型执行日志撑爆启动缓冲区或上下文。
 
@@ -209,7 +216,7 @@ Worker 结束或 Supervisor 关闭时释放缓存；进程重启后不恢复缓�
 
 Reviewer 首次输入保留完整任务与近期对话摘录，不按框架估算的容量提前拒绝或截断。正式请求的模型选择、上下文容量和溢出处理交给 Pi；缓存命中也走同一流程。
 
-复用同一 Worker 的已有 Reviewer 时，恢复其原生审查会话，并追加一条本轮审查消息。开头要求针对本轮 commit 重新核对先前发现并作出新判断，提示需要回顾 assignment 时可读取文件。`<review_task>` 提供 assignment.md 路径、本轮 commit、Worker 身份、工作区和任务文件路径，不重复 assignment 全文，也不再次附加或重新生成 Researcher 背景。Reviewer 自身的审查上下文仍可由 Pi 普通 compact 压缩；复用会话不保证 assignment 原文仍在模型当前上下文中。
+复用同一 Worker 的已有 Reviewer 时，恢复其原生审查会话，并追加一条本轮审查消息。开头要求针对本轮 commit 重新核对先前发现并作出新判断，提示需要回顾 assignment 时可读取文件。`<review_task>` 提供 assignment.md 路径、Worker ID、分支、父提交、本轮待审提交、工作区和任务文件路径，不重复 assignment 全文，也不再次附加或重新生成 Researcher 背景。Reviewer 自身的审查上下文仍可由 Pi 普通 compact 压缩；复用会话不保证 assignment 原文仍在模型当前上下文中。
 
 Reviewer 不读取 Researcher 派发之后的新对话，不继承 Worker 的实现对话，也不额外注入研究状态总表、待处理通知或冻结任务全文。当前 assignment 和身份仍从记录中取得，具体任务规则按需读文件。
 
@@ -222,12 +229,27 @@ Reviewer 不读取 Researcher 派发之后的新对话，不继承 Worker 的实
 `NotificationInbox` 借助 Pi 的原生会话边界，统一投递 Worker 更新和必要的恢复状态通知：
 
 1. Supervisor 将通知写入 SQLite inbox；按 SQLite rowid 的实际入库顺序读取，不依赖时间戳或随机 ID 排序。Researcher 忙碌时不提前排入占位通知。
-2. 本轮收尾时固定当时尚未交付的通知批次。所有 Worker 完成、放弃、取消及故障通知合并成第一条 `evoresearch-inbox` 消息；其他通知保持相互顺序，每条单独作为一条消息，放在 Worker 汇总之后。单条 Worker 更新直接显示内容，多条以 `Worker updates (n)` 开头，并用空行分隔。完成与放弃通知提供描述、worktree、最终提交和报告绝对路径，Researcher 按需读取报告。完成通知还包含完整的 result JSON。
+2. 本轮收尾时固定当时尚未交付的通知批次。所有 Worker 完成、放弃、取消及故障通知合并成第一条 `evoresearch-inbox` 消息；其他通知保持相互顺序，每条单独作为一条消息，放在 Worker 汇总之后。单条 Worker 更新直接显示内容，多条以 `Worker updates (n)` 开头，并用空行分隔。
 3. 在安全会话边界将整批消息交给 Pi 保存，再请求模型。模型一次收到整批连续 user 消息；不会为了每条通知分别请求 API。恢复错误流程也必须在第一次恢复请求前完成这批交付。
 4. 空闲时采用相同批次构造逻辑，在串行输入入口中先追加前面的消息，最后一条才触发模型。批次确定后新到的通知留给下一批。
 5. 消息及其 ID 持久写入原生会话后才确认 inbox。加载失败、取消或其他插件撤销的事件提案不算已交付。未恢复的模型错误或取消不会因为通知到达自动继续。
 
 这里明确采用“本批 Worker 汇总在前，其他通知在后”的规则，不是所有消息之间的严格 FIFO。批次内部的 Worker 和其他通知分别保持入队顺序。框架不更改会话的 `followUpMode`；即使 Pi 使用 one-at-a-time，整批框架通知也在同一次模型请求前进入上下文。人工输入及其他插件的队列仍遵循 Pi 设置，已有人工排队消息先处理。
+
+### Worker 通知内容
+
+Supervisor 在写入 inbox 时生成通知正文。每条通知以 Worker ID 和本次状态开头，依次列出 `Description`、`Branch`、`Final commit`（已记录时）和 `Worktree` 绝对路径。分支和路径在排队时就已分配，启动前取消或启动失败时可能尚未创建。
+
+| 情况                              | 接下来的内容                                                                         |
+| --------------------------------- | ------------------------------------------------------------------------------------ |
+| 完成                              | `Report` 绝对路径、`Result` 完整 JSON                                                |
+| 主动放弃                          | `Report` 绝对路径                                                                    |
+| 取消                              | `Reason` 取消原因                                                                    |
+| 失败或中断                        | `Stage`、`Reason`，如有 Worker 最后回复则附在 `<last_response>` 内                   |
+| 审查失败，Worker 继续运行         | `Stage`、`Reason`。Worker 也会收到审查错误                                           |
+| Worker 或 Reviewer 的模型请求失败 | 说明名额仍被占用及如何恢复，最后给出 `Reason`。Reviewer 出错时首行也标明 Reviewer ID |
+
+Researcher 按需读取报告正文。收到故障通知时，可通过 `get_worker` 核对当前状态，避免重复派发仍在运行或等待恢复的任务。
 
 ### 其他消息与 Subagent
 
@@ -275,7 +297,7 @@ Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模�
 
 ## 后台命令完成消息
 
-每个需通知的 `background_bash` 任务对应一条 `evoresearch-background-jobs` 自定义消息，按所属会话交付任务说明、状态、退出信息、必要错误原因和日志路径，不附带日志正文。它与 Worker 更新复用 `CompletionInbox` 的结束边界交付及正常空闲唤醒逻辑；工具已返回最终结果时不再重复通知。日志由 Agent 通过 `read`、`grep` 或允许的 `bash` 按需读取；通知送达与日志是否已读无关。普通后台命令与正式实验共用这套通知。默认等待自动完成通知；get 的正数 wait 用于主动观察进展，不额外安排周期提醒。后台命令投递由完成事件与 Agent 结束事件触发，仅在存在未交付完成结果时重试，不再为每个会话持续轮询。具体接口及中止行为见 [后台 Shell 任务](BACKGROUND.md)。
+每个需通知的 `background_bash` 任务对应一条 `evoresearch-background-jobs` 自定义消息，按所属会话交付任务说明、状态、退出信息、必要错误原因和日志路径，不附带日志正文。它与 Worker 更新复用 `CompletionInbox` 的结束边界交付及正常空闲唤醒逻辑；工具已返回最终结果时不再重复通知。Agent 可用 `read` 分段读取日志，或在允许使用 `bash` 时搜索日志；通知送达与日志是否已读无关。普通后台命令与正式实验共用这套通知。默认等待自动完成通知；get 的正数 wait 用于主动观察进展，不额外安排周期提醒。后台命令投递由完成事件与 Agent 结束事件触发，仅在存在未交付完成结果时重试，不再为每个会话持续轮询。具体接口及中止行为见 [后台 Shell 任务](BACKGROUND.md)。
 
 ## 输入容量与调用入口
 

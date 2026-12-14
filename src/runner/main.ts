@@ -414,25 +414,24 @@ async function runRoleWithStore(
       },
     });
     let sessionRef: SessionRef | null =
-      role === "researcher"
-        ? research.researcher_session
-        : role === "worker"
-          ? null
-          : (() => {
-              const round = store
-                .reviews(research.research_id, worker!.worker_id)
-                .find((r) => r.review_id === options.reviewRequestId);
-              return (
-                store
-                  .reviews(research.research_id, worker!.worker_id)
-                  .findLast(
-                    (r) =>
-                      r.review_id !== options.reviewRequestId &&
-                      r.reviewer_id === round?.reviewer_id &&
-                      r.session,
-                  )?.session ?? null
-              );
-            })();
+      role === "researcher" ? research.researcher_session : null;
+    let reviewedCommit: string | undefined;
+    if (role === "reviewer") {
+      const reviews = store.reviews(research.research_id, worker!.worker_id);
+      const round = reviews.find(
+        (r) => r.review_id === options.reviewRequestId,
+      );
+      if (!round)
+        throw new Error(`Review request ${options.reviewRequestId} not found.`);
+      reviewedCommit = round.reviewed_commit;
+      sessionRef =
+        reviews.findLast(
+          (r) =>
+            r.review_id !== round.review_id &&
+            r.reviewer_id === round.reviewer_id &&
+            r.session,
+        )?.session ?? null;
+    }
     const initialContext =
       role === "researcher"
         ? store.metadata<ResearcherContext>(
@@ -453,12 +452,7 @@ async function runRoleWithStore(
             role,
             research,
             worker,
-            role === "reviewer"
-              ? store
-                  .reviews(research.research_id, worker!.worker_id)
-                  .find((r) => r.review_id === options.reviewRequestId)
-                  ?.reviewed_commit
-              : undefined,
+            reviewedCommit,
             role === "reviewer" && sessionRef !== null,
           );
     handle = await createResearchSession({

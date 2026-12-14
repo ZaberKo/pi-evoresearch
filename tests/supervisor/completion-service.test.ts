@@ -141,8 +141,9 @@ it("records an abandonment report without inventing measurements and preserves c
       mode: "queue",
       text: `Worker ${f.w.worker_id} abandoned.
 Description: ${f.w.description}
-Worktree: ${f.w.worktree_path}
+Branch: ${f.w.branch}
 Final commit: ${recorded.result.final_commit}
+Worktree: ${f.w.worktree_path}
 Report: ${join(f.w.experiment_path, "report.md")}`,
     },
   ]);

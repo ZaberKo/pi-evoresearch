@@ -21,6 +21,7 @@ import {
   validateRetainedRunLogs,
 } from "../evaluation/run-files.js";
 import { parseReviewResult } from "../roles/review.js";
+import { workerUpdate } from "../roles/prompts.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
@@ -250,10 +251,14 @@ export class ResearchService {
       this.store.saveWorker(m, worker);
       this.notify(
         m,
-        `Worker ${workerId} ${status === "running" ? "is still running after a review failure" : status}.
-Description: ${worker.description}
-Stage: ${operation}
-Reason: ${reason}${response}`,
+        workerUpdate(
+          worker,
+          status === "running"
+            ? "is still running after a review failure"
+            : status,
+          `Stage: ${operation}`,
+          `Reason: ${reason}${response}`,
+        ),
         "worker_problem",
         workerId,
       );
@@ -284,7 +289,7 @@ Reason: ${reason}${response}`,
         message: error,
         occurred_at: new Date().toISOString(),
       };
-      let label: string;
+      let outcome: string;
       if (actor.role === "reviewer") {
         const review = this.store
           .reviews(this.researchId, worker.worker_id)
@@ -300,20 +305,22 @@ Reason: ${reason}${response}`,
         });
         // The Worker is still waiting for this same request_review result.
         if (worker.status !== "api_error") worker.last_error = lastError;
-        label = `Reviewer ${review.reviewer_id} for Worker ${worker.worker_id}`;
+        outcome = `is waiting for Reviewer ${review.reviewer_id}, whose model request failed`;
       } else {
         if (worker.status === "api_error") return {};
         worker.status = "api_error";
         worker.last_error = lastError;
-        label = "Worker " + worker.worker_id;
+        outcome = "is waiting after a model request failed";
       }
       this.store.saveWorker(m, worker);
       this.notify(
         m,
-        `${label} is waiting after a model request failed.
-Description: ${worker.description}
-Reason: ${errorPreview(error, 1600)}
-The Worker still occupies its slot. The original conversation and accepted background tasks are preserved. The user can pause and resume the research to retry the request.`,
+        workerUpdate(
+          worker,
+          outcome,
+          "The Worker still occupies its slot. The original conversation and accepted background tasks are preserved. The user can pause and resume the research to retry the request.",
+          `Reason: ${errorPreview(error, 1600)}`,
+        ),
         "worker_problem",
         worker.worker_id,
       );
@@ -360,10 +367,11 @@ The Worker still occupies its slot. The original conversation and accepted backg
       this.store.saveWorker(m, worker);
       this.notify(
         m,
-        `Worker ${workerId} cancelled by the Researcher.
-Description: ${worker.description}
-Reason: ${worker.cancellation!.reason}
-Worktree: ${worker.worktree_path}`,
+        workerUpdate(
+          worker,
+          "cancelled by the Researcher",
+          `Reason: ${worker.cancellation!.reason}`,
+        ),
         "worker_cancelled",
         workerId,
       );
@@ -1276,11 +1284,12 @@ Worktree: ${worker.worktree_path}`,
         this.store.saveWorker(m, w);
         this.notify(
           m,
-          `Worker ${workerId} ${w.status}.
-Description: ${w.description}
-Worktree: ${w.worktree_path}
-Final commit: ${w.final_commit}
-Report: ${w.report.file_path}${w.result ? "\nResult: " + JSON.stringify(w.result) : ""}`,
+          workerUpdate(
+            w,
+            w.status,
+            `Report: ${w.report.file_path}`,
+            ...(w.result ? [`Result: ${JSON.stringify(w.result)}`] : []),
+          ),
           w.result ? "result" : "worker_abandoned",
           workerId,
         );

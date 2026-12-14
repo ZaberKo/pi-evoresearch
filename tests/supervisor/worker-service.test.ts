@@ -177,8 +177,9 @@ it("keeps cancellation active until confirmed, with one notification and no repl
       kind: "worker_cancelled",
       text: `Worker ${worker.worker_id} cancelled by the Researcher.
 Description: ${worker.description}
-Reason: ${worker.cancellation!.reason}
-Worktree: ${worker.worktree_path}`,
+Branch: ${worker.branch}
+Worktree: ${worker.worktree_path}
+Reason: ${worker.cancellation!.reason}`,
     },
   ]);
 });
@@ -202,9 +203,9 @@ it("keeps the full diagnostic locally while limiting failure notification detail
   const notice = f.db
     .messages(f.s.research_id)
     .find((m) => m.kind === "worker_problem")!;
-  expect(notice.text).toContain("Storage unavailable");
-  expect(notice.text).toContain("…\n</raw_error>\nUse get_worker");
-  expect(notice.text.length).toBeLessThan(2000);
+  expect(notice.text).toContain(
+    `Reason: ${diagnostic.slice(0, 1600)}…\n</raw_error>\nUse get_worker for the full error.`,
+  );
   expect(notice.text).not.toContain("<last_response>");
 });
 
@@ -230,12 +231,40 @@ ${response}
 </last_response>`;
   expect(notice.text).toBe(`Worker ${f.w.worker_id} failed.
 Description: ${f.w.description}
+Branch: ${f.w.branch}
+Worktree: ${f.w.worktree_path}
 Stage: run
 Reason: ${diagnostic}`);
   expect(f.db.worker(f.s.research_id, f.w.worker_id).last_error?.message).toBe(
     diagnostic,
   );
 });
+
+it.each([
+  ["interrupted", "check_worker_exit", "interrupted"],
+  ["running", "start_reviewer", "is still running after a review failure"],
+] as const)(
+  "identifies the Worker before the %s diagnostic",
+  async (status, stage, outcome) => {
+    const f = await serviceFixture();
+    f.service.workerProblem(
+      f.w.worker_id,
+      "Process exited",
+      status,
+      "supervisor",
+      stage,
+    );
+    const notice = f.db
+      .messages(f.s.research_id)
+      .find((m) => m.kind === "worker_problem");
+    expect(notice?.text).toBe(`Worker ${f.w.worker_id} ${outcome}.
+Description: ${f.w.description}
+Branch: ${f.w.branch}
+Worktree: ${f.w.worktree_path}
+Stage: ${stage}
+Reason: Process exited`);
+  },
+);
 
 it("explains quoted null and unknown parent IDs without regex errors or accepting a proposal", async () => {
   const f = await serviceFixture();
@@ -393,8 +422,9 @@ it("lets the final accepted Worker finish after the proposal budget is reached",
   expect(f.db.messages(f.s.research_id).find((m) => m.kind === "result")?.text)
     .toBe(`Worker ${result.worker_id} completed.
 Description: ${result.description}
-Worktree: ${result.worktree_path}
+Branch: ${result.branch}
 Final commit: ${result.final_commit}
+Worktree: ${result.worktree_path}
 Report: ${join(result.experiment_path, "report.md")}
 Result: ${JSON.stringify(result.result)}`);
   expect(f.db.events(f.s.research_id, closed.seq - 1)[0]?.type).toBe(

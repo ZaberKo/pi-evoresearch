@@ -33,6 +33,22 @@ export function roleInstructions(role: Role): string {
   );
 }
 
+/** Keep the same order across Worker updates, including mixed inbox batches. */
+export function workerUpdate(
+  worker: Worker,
+  outcome: string,
+  ...details: string[]
+): string {
+  return [
+    `Worker ${worker.worker_id} ${outcome}.`,
+    `Description: ${worker.description}`,
+    `Branch: ${worker.branch}`,
+    ...(worker.final_commit ? [`Final commit: ${worker.final_commit}`] : []),
+    `Worktree: ${worker.worktree_path}`,
+    ...details,
+  ].join("\n");
+}
+
 /** Task contents and assignment facts enter the conversation, not the system prompt. */
 export function roleTaskContext(
   role: Role,
@@ -43,11 +59,17 @@ export function roleTaskContext(
 ): string {
   if (role === "researcher") return researcherStartMessage(research);
   if (!worker) throw new Error("Worker identity is required");
-  const identity = `Worker ID: ${worker.worker_id}
-Worktree: ${worker.worktree_path} (branch ${worker.branch})
-Parent commit: ${worker.parent_commit}
-Research instructions in this worktree: ${join(worker.worktree_path, basename(research.research_instructions.file_path))}
-Research specification in this worktree: ${join(worker.worktree_path, basename(research.research_specification.file_path))}`;
+  if (role === "reviewer" && !reviewedCommit?.trim())
+    throw new Error(`Missing commit to review for Worker ${worker.worker_id}.`);
+  const identity = [
+    `Worker ID: ${worker.worker_id}`,
+    `Branch: ${worker.branch}`,
+    `Parent commit: ${worker.parent_commit}`,
+    ...(role === "reviewer" ? [`Commit to review: ${reviewedCommit}`] : []),
+    `Worktree: ${worker.worktree_path}`,
+    `Research instructions in this worktree: ${join(worker.worktree_path, basename(research.research_instructions.file_path))}`,
+    `Research specification in this worktree: ${join(worker.worktree_path, basename(research.research_specification.file_path))}`,
+  ].join("\n");
   if (role === "reviewer") {
     const instructions = reviewerResumed
       ? "Review this round's commit against the assignment. Re-check any earlier findings against this commit. Make a fresh decision. If you need to revisit the assignment, read it at the path below."
@@ -60,7 +82,6 @@ Research specification in this worktree: ${join(worker.worktree_path, basename(r
 <review_task>
 ${assignment}
 
-Commit: ${reviewedCommit ?? ""}
 ${identity}
 </review_task>`;
   }

@@ -37,6 +37,25 @@ async function fixture() {
   return { ...f, started, launch };
 }
 
+it("puts Worker details before a multiline model error", async () => {
+  const f = await fixture();
+  const actor = await f.launch("worker");
+  await f.internal.dispatch("worker-api-error", "api_error", {
+    actor,
+    error: "429 quota exhausted\nRetry later",
+    operation: "request",
+  });
+  const notice = f.store.messages(f.s.research_id)[0]!.text;
+  expect(notice)
+    .toBe(`Worker ${f.w.worker_id} is waiting after a model request failed.
+Description: ${f.w.description}
+Branch: ${f.w.branch}
+Worktree: ${f.w.worktree_path}
+The Worker still occupies its slot. The original conversation and accepted background tasks are preserved. The user can pause and resume the research to retry the request.
+Reason: 429 quota exhausted
+Retry later`);
+});
+
 it("API errors retain the Reviewer, pending review call and Worker slot until global resume", async () => {
   const f = await fixture();
   f.supervisor.service.startReview(
@@ -86,6 +105,12 @@ it("API errors retain the Reviewer, pending review call and Worker slot until gl
   expect(f.supervisor.service.research().state_version).toBe(failedVersion);
   expect(f.store.messages(f.s.research_id)).toHaveLength(1);
   const notice = f.store.messages(f.s.research_id)[0]!.text;
+  expect(notice)
+    .toContain(`Worker ${f.w.worker_id} is waiting for Reviewer reviewer-1, whose model request failed.
+Description: ${f.w.description}
+Branch: ${f.w.branch}
+Worktree: ${f.w.worktree_path}`);
+  expect(notice.endsWith("Reason: 429 quota exhausted")).toBe(true);
   expect(notice).toContain("still occupies its slot");
   expect(notice).toContain("original conversation");
   expect(() => f.supervisor.service.resume("running-resume")).toThrow(

@@ -122,7 +122,7 @@ subagent({ action: "stop", id: "<run-id>" });
 
 后台结束后，上游投递 `subagent-notify` custom message，相邻成功结果可短暂合并，失败或需要处理的结果及时投递。调用角色正忙时，通知按 Pi 默认 steer 排入；空闲时由通知本身通过 `triggerTurn` 启动新一轮，正常构建完整 system prompt，不额外追加一条用户唤醒消息。用户取消父会话后，后台助手继续运行，但其通知只保存到会话，等待下一次人工输入，不自动唤醒。框架保留上游投递语义，不修改整个角色的 `followUpMode`。模型输入中的自动通知由上游标注 `<pi_subagents_notice>` 来源，原生历史和界面保留原始内容。
 
-**这与正式 Worker 通知不同。** 正式 Worker 先写 SQLite inbox，Researcher 在原生 `agent_before_settle` 阶段合并全部待交付报告；已空闲时则由 runner 唤醒。助手通知不写入这个 inbox，不重复投递一份正式报告，也不能据其完成就把种群 Worker 标成完成。正式流程见[上下文设计](CONTEXT.md#通知如何进入上下文)。
+**这与正式 Worker 通知不同。** Supervisor 先将 Worker 通知写入 SQLite inbox，Researcher 在原生 `agent_before_settle` 阶段合并待交付的 Worker 通知；已空闲时则由 runner 唤醒。助手通知不写入这个 inbox，不额外生成 Worker 通知，也不能据其完成就把种群 Worker 标成完成。正式流程见[上下文设计](CONTEXT.md#通知如何进入上下文)。
 
 审查、正式实验、Worker 完成和 Researcher refresh 前，相关助手必须结束或停止，结果必须交回调用角色。只有后台进程结束、但结果尚未进入父会话时，不能越过这个边界。框架保留通知原文和投递方式，只在消息 details 中加入不透明交付标识，并保存内部 receipt；这些标识不进入模型正文。带 `notificationDeliveredAt` 的上游完成观察与消息已录入会话共同构成交付条件，不从自然语言报告猜测身份或成功状态。
 
