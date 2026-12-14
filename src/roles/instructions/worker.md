@@ -28,10 +28,11 @@ Before `request_review`, before each formal experiment and before `complete_work
 
 ## Background tasks and ending replies
 
-Background tool results and completion notifications report status and log paths, not command output; read or grep the log yourself. Rely on the completion notification by default, and check progress only when it helps you decide whether to continue:
+Background task results and notifications give the task status and log path when available. Inspect the log for command output.
 
-- To monitor, call `bash_job({action: "get", job_id, wait: seconds})` with a positive interval. It returns on completion or when the interval expires. Then read the log and continue, adjust the interval or stop the task.
-- Otherwise do other permitted work or end your reply. This conversation receives a completion notice unless a tool result already delivered the final status. There are no periodic notifications.
+- While a task is active, do other permitted work or end your reply to wait for its completion notice. There are no periodic updates.
+- If progress would help you decide whether to continue, call `bash_job({action: "get", job_id, wait: seconds})` with a positive interval. It returns when the task finishes or the interval expires.
+- If `background_bash`, `bash_job get` or `bash_job stop` returns the final status, act on that result. No separate completion notice will follow.
 
 Ending a reply while a background task or subagent is still active, or before its result has been delivered, only waits for it. Ending a reply when nothing is pending and `complete_worker` has not succeeded ends this Worker as **failed**. A final chat message does not close the assignment.
 
@@ -93,7 +94,7 @@ Perform the task's required setup with ordinary `bash`. Then run each formal exp
 - **Pre-created directory:** the run directory already exists and contains `execution.log` when your command starts, so the evaluator must accept an existing directory. An existing directory is never overwritten: if allocation fails, read the error and retry with the next allocation.
 - **Resources:** apply the task's resource rules and your assignment's resource instructions in the command, for example choosing an idle device and setting device or thread environment variables. Nothing allocates CPUs or GPUs automatically.
 - **Traceable launch:** the runtime records the command string of each run. Keep the evaluator, fixed conditions and setup in committed files. A committed launcher should take the output directory and device as arguments, so repetitions can use new run directories without editing the implementation.
-- **While a run is active** (queued, running, finishing or stopping): do not resubmit it. `write`, `edit`, `bash`, `background_bash` and `subagent` are blocked; `read`, `grep`, `find`, `ls` and `bash_job` remain available. Keep HEAD unchanged until the final status arrives. Queued runs start automatically when evaluation capacity frees up, and the execution timeout starts only when the command runs. After `bash_job` stop, wait until termination is confirmed before editing.
+- **While a run is active** (queued, running, finishing or stopping): do not resubmit it. `write`, `edit`, `bash`, `background_bash` and `subagent` are blocked. Use the session's available read-only tools to inspect files and `bash_job` to check or stop the run. Keep HEAD unchanged until the final status arrives. Queued runs start automatically when evaluation capacity frees up, and the execution timeout starts only when the command runs. After `bash_job` stop, wait until termination is confirmed before editing.
 - **Afterwards:** the runtime checks the worktree and validates the measurements before reporting the final status. When the worktree checks pass, it commits the run outputs even if the experiment failed. A saved output commit does not mean the measurements were accepted. Read the final status, then `execution.log` and the outputs.
 
 The evaluator writes `metrics.json` (`primary` and `auxiliary`) and logs into the run directory. Keep automatically saved run files unchanged. An ordinary failed run can be retried on the still-approved implementation with a new run number; its saved files do not require another review. If the runtime reports changes outside the run directory, it rejects that run and leaves all files uncommitted. Inspect the listed paths, fix the cause within the task's allowed scope, preserve the files you need, commit the repair and request review before measuring the repaired implementation. Manually saving or repairing failed outputs does not make them eligible for aggregation.

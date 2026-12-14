@@ -38,7 +38,9 @@ function guidance(job: JobRecord): string[] {
     case "queued":
     case "running":
       if (job.status === "queued" && job.formal && !job.evaluation)
-        hints.push("The experiment starts automatically when a slot opens.");
+        hints.push(
+          "The experiment starts automatically when a slot opens. No need to poll for a log path.",
+        );
       hints.push(
         "Wait for the completion notice or use bash_job to check or stop this task.",
       );

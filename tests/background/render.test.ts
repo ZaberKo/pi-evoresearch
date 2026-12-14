@@ -126,9 +126,9 @@ it("reports the effective experiment timeout without losing cleanup errors", () 
 it.each(["queued", "running", "finishing", "stopping"] as const)(
   "shows restrictions only for formal experiments while %s",
   (status) => {
-    expect(renderJob({ ...active, status, formal: true })).toContain(
-      "Keep HEAD unchanged",
-    );
+    const text = renderJob({ ...active, status, formal: true });
+    expect(text).toContain("Keep HEAD unchanged");
+    expect(text).not.toMatch(/\b(grep|find|ls)\b/);
     expect(renderJob({ ...active, status })).not.toContain("HEAD");
   },
 );

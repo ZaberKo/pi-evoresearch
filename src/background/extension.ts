@@ -51,7 +51,7 @@ const bashJobParameters = Type.Object(
       Type.Number({
         minimum: 0,
         description:
-          "For get only. Wait up to this many seconds for completion. Omit or use 0 to check immediately. null is invalid.",
+          "For get only. Maximum wait in seconds (finite, non-negative). Omit or use 0 to check immediately. null is invalid.",
       }),
     ),
   },
@@ -317,10 +317,11 @@ export function createBackgroundExtension(
       // Starting a job changes which actions the owning Agent may perform.
       executionMode: "sequential",
       label: "Background bash",
-      description: `Run a shell command in the background without & or nohup. No interactive input or PTY.
-The result shows the task ID (job_id), status and log path when available. Use read or grep on the log for stdout and stderr.
-If the wait expires, the task continues. Do not start it again. Use bash_job to check progress, wait for completion or stop the task.
-You can end your turn. Pi sends a completion notice unless the launch, get or stop call already returned the final status. Listing tasks does not dismiss notices. Closing the session stops its tasks.`,
+      description: `Run a non-interactive shell command in the background without & or nohup. No PTY.
+Returns the task ID (job_id), status and log path when available. The log contains stdout and stderr. If the read tool is available, use offset and limit to inspect selected lines.
+If wait expires, the task continues. Do not launch it again. While the task is active, you can end your turn and wait for a completion notice.
+Use bash_job with the job_id to check progress, wait or stop the task. The pi-subagents wait tool (bg_wait by default) cannot track these tasks.
+Pi sends no periodic updates. If background_bash, bash_job get or bash_job stop returns the final status, Pi skips the separate notice. Listing tasks does not dismiss notices. Closing the session stops its tasks.`,
       parameters: Type.Object(
         {
           command: Type.String({ minLength: 1 }),
@@ -339,7 +340,7 @@ You can end your turn. Pi sends a completion notice unless the launch, get or st
           wait: Type.Optional(
             Type.Union([Type.Number({ minimum: 0 }), Type.Null()], {
               description:
-                "How long this call waits in seconds (default 3). Use 0 to return after registration or null to wait until completion.",
+                "Maximum wait in seconds (default 3). Use 0 to return after registration or null to wait until completion. Cancelling this call during the wait sends a stop request.",
             }),
           ),
           timeout: Type.Optional(
@@ -354,7 +355,7 @@ You can end your turn. Pi sends a completion notice unless the launch, get or st
                 evaluation: Type.Optional(
                   Type.Boolean({
                     description:
-                      "Run a formal experiment on the approved commit. Write outputs to the allocated run directory. Only status succeeded confirms that the measurements were accepted.",
+                      'Run a formal experiment on the approved commit. Write outputs to the allocated run directory. Even if the command exits with code 0, wait for the final status. Only "succeeded" confirms that the measurements were accepted.',
                   }),
                 ),
               }
@@ -382,9 +383,9 @@ You can end your turn. Pi sends a completion notice unless the launch, get or st
       label: "Bash task",
       description: `Manage background_bash tasks in this session.
 - list shows active tasks. Set include_finished to include the latest 20 finished tasks.
-- get shows the command, timestamps, status and outcome. A failed task is a valid result. If the wait expires, the task continues.
-- stop cancels a queued task or requests termination. Wait for the final status if the task is still stopping.
-Use read or grep on the log for stdout and stderr. If get or stop returns the final status, Pi skips the separate completion notice.`,
+- get shows the command, timestamps, status and outcome. A failed task is a valid query result. Cancelling get or letting its wait expire does not stop the task.
+- stop cancels a queued task or requests termination of the process tree. If the status is stopping, wait for the final status before deciding whether to retry.
+Read the log for stdout and stderr. If get or stop returns the final status, Pi skips the separate completion notice.`,
       parameters: bashJobParameters,
       prepareArguments(args) {
         // Pi can coerce null on optional fields into an omitted argument.

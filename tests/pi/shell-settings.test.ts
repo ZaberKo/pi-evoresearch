@@ -134,6 +134,17 @@ async function background(
   return registered.get("background_bash")!;
 }
 
+it("directs active shell jobs to bash_job and limits the advice to end the turn", async () => {
+  const tool = await background(await context());
+  expect(tool.description).toContain("Use bash_job with the job_id");
+  expect(tool.description).toContain(
+    "The pi-subagents wait tool (bg_wait by default) cannot track these tasks.",
+  );
+  expect(tool.description).toContain(
+    "While the task is active, you can end your turn",
+  );
+});
+
 it("background commands execute the prefix and session environment without archiving environment values", async () => {
   const ctx = await context();
   const pathKey =

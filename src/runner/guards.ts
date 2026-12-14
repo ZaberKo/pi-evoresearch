@@ -148,7 +148,7 @@ export function roleGuard(
           );
         if (current.status === "evaluating" || options.pendingEvaluation?.())
           throw new Error(
-            `${event.toolName} is unavailable while the code is frozen for an experiment. Use read or grep to inspect logs and bash_job to check or stop the task. Wait for the final status before editing.`,
+            `${event.toolName} is unavailable while the code is frozen for an experiment. Inspect logs with an available read-only file tool. Use bash_job to check or stop the task. Wait for the final status before editing.`,
           );
       }
       if (
