@@ -667,20 +667,24 @@ it("keeps a deferred batch together when another extension wakes Pi first", asyn
   const settling = deferred(),
     settled = deferred();
   let first = true;
-  const { handle, fake, gates, background, errors } = await setup([], {}, [
-    (pi) => {
-      pi.on("agent_settled", async () => {
-        if (!first) return;
-        first = false;
-        pi.sendMessage(
-          { customType: "other", content: "Other extension", display: true },
-          { triggerTurn: true },
-        );
-        settling.resolve();
-        await settled.promise;
-      });
-    },
-  ]);
+  const { handle, fake, gates, background, delivery, errors } = await setup(
+    [],
+    {},
+    [
+      (pi) => {
+        pi.on("agent_settled", async () => {
+          if (!first) return;
+          first = false;
+          pi.sendMessage(
+            { customType: "other", content: "Other extension", display: true },
+            { triggerTurn: true },
+          );
+          settling.resolve();
+          await settled.promise;
+        });
+      },
+    ],
+  );
   const contexts: string[] = [];
   fake.setResponses([
     start("first during settlement"),
@@ -696,9 +700,13 @@ it("keeps a deferred batch together when another extension wakes Pi first", asyn
   const work = handle.session.prompt("Start work.");
   try {
     await settling.promise;
+    // Both jobs must be ready before the first wake can reserve a batch.
+    // Releasing both gates together does not synchronize the disk writes.
+    delivery.queued = true;
     for (const gate of gates) gate.resolve();
     await vi.waitFor(() => expect(background.activeCount()).toBe(0));
-    // This spans two retry ticks while Pi defers the first wake.
+    delivery.queued = false;
+    // Allow the delivery retry to run while Pi still defers the wake.
     await new Promise((resolve) => setTimeout(resolve, 600));
     settled.resolve();
     await work;
@@ -717,6 +725,7 @@ it("keeps a deferred batch together when another extension wakes Pi first", asyn
             entry.customType === "evoresearch-background-jobs",
         ),
     ).toHaveLength(2);
+    expect(backgroundReceipts(handle.manager).size).toBe(2);
     expect(errors).toEqual([]);
   } finally {
     settled.resolve();
