@@ -148,7 +148,7 @@ bash_job({ action: "stop", job_id: "job_abcdefghijkl" })
 
 ## stop_worker
 
-Researcher 调用 `stop_worker({worker_id, reason})` 取消单个 Worker，reason 是非空说明。排队中的 Worker 不再启动；运行中的 Worker、其 Reviewer 和受管理任务收到停止信号。状态先记为 `cancelling`，直到角色、命令清理进程和已登记实验均确认退出后才记为 `cancelled`、释放名额并通知 Researcher。无法确认退出时保持 cancelling。保存 worktree、分支、会话及取消原因，不要求模型生成最后报告。重复请求不会重复取消；已经登记报告、正在收尾或已结束的 Worker 保持原结果。
+Researcher 调用 `stop_worker({worker_id, reason})` 取消单个 Worker，reason 是非空说明。排队中的 Worker 不再启动；运行中的 Worker、其 Reviewer 和受管理任务收到停止信号。状态先记为 `cancelling`，直到角色、命令清理进程和已登记实验均确认退出后才记为 `cancelled`、释放名额并通知 Researcher。无法确认退出时保持 cancelling。保存分支、会话及取消原因，不要求模型生成最后报告。worktree 按[回收规则](STORAGE.md#清理与备份)处理。重复请求不会重复取消；已经登记报告、正在收尾或已结束的 Worker 保持原结果。
 
 ## complete_worker
 
@@ -167,7 +167,7 @@ Researcher 调用 `stop_worker({worker_id, reason})` 取消单个 Worker，reaso
 
 工具成功后保存其结果，当前工具批次结束后不再请求模型；runner 保存最终会话，再登记 completed/abandoned 并通知 Researcher。执行前条件校验失败会返回错误，Worker 可处理后重试；开始保存后发生文件、Git 或保存结果核验错误，会终止 Worker，不让模型修复保存流程；工具已经成功、但 runner 的最终会话保存或关闭登记失败时，不登记成功，而是记录失败并通知 Researcher，不自动重新执行 Worker。结果／报告保存失败可能留下文件或提交，不自动回滚 Git，也不跳过这些提交来重试完成。Researcher 交接文件及后台任务记录、日志的保存失败同样通知所属 Agent 退出。
 
-Git 提交和 SQLite 事务分开完成：记录文件提交并复核后，数据库才保存结果。若数据库保存失败，Worker 终止，Git 提交保留，程序不会自动复用该提交重试。成功通知只在最终关闭登记时投递。所有 Worker 通知都提供分支名和 worktree 绝对路径。分支名和目录在派发时分配，如果 Worker 在排队时被取消或在启动时失败，实际分支和目录可能尚未创建。完成和放弃通知还给出最终提交和报告的绝对路径，Researcher 按需读取正文。单条完成通知超过 500,000 字符时，程序用 `result.json` 的绝对路径替代内联结果。多条合并超限时，优先省略最大的内联结果并提示按 Worker ID 查询，保留其余结果。
+Git 提交和 SQLite 事务分开完成：记录文件提交并复核后，数据库才保存结果。若数据库保存失败，Worker 终止，Git 提交保留，程序不会自动复用该提交重试。成功通知只在最终关闭登记时投递。通知给出分支名。未交付时附分配的 worktree 路径，目录可能尚未创建或已回收。完成和放弃通知给出最终提交和报告的 Git 引用，Researcher 用 `git show` 读取正文。单条完成通知超过 500,000 字符时，用 `result.json` 的 Git 引用替代内联结果。多条合并超限时，优先省略最大的内联结果并提示按 Worker ID 查询，保留其余结果。
 
 如果 Worker 在没有待完成任务时直接结束对话、没有记录完成或主动放弃，记为 failed。通知说明它未正常交付。最后回复有非空白内容时，通知在 `<last_response>` 内展示。错误原因和最后回复各预览至多 1,600 个原文字符，完整内容保存在 `last_error`。
 
@@ -261,10 +261,11 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
   "parent_commit": "父代提交",
   "current_commit": "查询时的 HEAD",
   "final_commit": "完成时包含结果与报告的固定交付 commit",
+  "branch": "evo-abcdefghijkl",
   "worktree": "/project/.evoresearch/<research-id>/worktrees/abcdefghijkl",
   "experiment": "/project/.evoresearch/<research-id>/worktrees/abcdefghijkl/evo-abcdefghijkl",
-  "assignment": "/project/.evoresearch/<research-id>/worktrees/abcdefghijkl/evo-abcdefghijkl/assignment.md",
-  "report": "/project/.evoresearch/<research-id>/worktrees/abcdefghijkl/evo-abcdefghijkl/report.md",
+  "assignment": "<final_commit>:evo-abcdefghijkl/assignment.md",
+  "report": "<final_commit>:evo-abcdefghijkl/report.md",
   "result": {
     "primary": { "loss": 0.15 },
     "auxiliary": {},
@@ -282,8 +283,8 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 - `runs` 按 run 编号列出全部分配记录，包括干净回退移出当前分支的运行。`code_commit` 查看 Reviewer 批准的实现，`output_commit` 查看保存的输出；null 表示未登记输出提交；手动提交不补登记、不继承批准，`archive_error` 是自动保存失败原因。只读使用 Git 查看，无需切换 worktree。
 - `ancestor_ids` 按最早祖先至直接父代排列，不含 baseline 和自身；baseline 子代返回空数组。
 - `current_commit` 实际读取该 worktree 的 Git HEAD，不含未提交改动。目录不存在或无法读取时为 null，不以旧记录替代。
-- `final_commit` 指向保存报告和结果文件（如有）的提交，未登记时为 null。Worker 收尾期间可能已经有 `final_commit`，但状态仍为 `running`，此时查询返回的 `result` 仍为 null。已完成 Worker 的 worktree 正常停留在该 HEAD，Researcher 可直接读取。这些 worktree 只读，不可修改文件、切换 commit 或分支。查看历史用显式 commit 的 git show/diff。
-- 四个文件/目录字段均是绝对路径；report 未登记时为 null。Markdown 正文不塞入这个 JSON。
+- `final_commit` 指向保存报告和结果文件（如有）的提交，未登记时为 null。Worker 收尾期间可能已经有 `final_commit`，但状态仍为 `running`，此时查询返回的 `result` 仍为 null。已结束的 worktree 可能随时回收。这些 worktree 只读，不可修改文件、切换 commit 或分支。查看历史用显式 commit 的 git show/diff。
+- `worktree` 和 `experiment` 为本地绝对路径，无法读取该 checkout 时为 null。交付后，`assignment`、`report` 和超长结果的 `result_path` 使用 `<final_commit>:<仓库内路径>`，可直接传给 `git show`。交付前，`assignment` 为 worktree 内的路径（无 checkout 时为 null），`report` 为 null。
 - `result` 只对 completed Worker 返回，其余为 null；`latest_run` 独立描述最近一次登记运行，可能失败，也不一定在 selected_runs 中。
 - `last_error` 带 source、operation、occurred_at、message，可能描述已经修复的问题，当前状态以 status 为准。
 - Researcher 请求取消后，还返回可选的 `cancellation`，包含 `reason` 和 `requested_at`；取消原因独立于运行错误。
@@ -301,7 +302,7 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 | `id`、`source`          | baseline 的 id 为 `baseline`；source 为 baseline/worker |
 | `worker_id`             | Worker ID；baseline 为 null                             |
 | `result`                | primary、auxiliary、selected_runs                       |
-| `commit`、`report_path` | 对应完成提交与绝对报告路径；baseline 的报告路径为 null  |
+| `commit`、`report_path` | 对应完成提交与报告的 Git 引用；baseline 的报告路径为 null  |
 | `accepted_at`           | baseline 导入或 Worker 完成的时间，毫秒时间戳           |
 
 方向来自 spec，计算只用 primary。被支配的 baseline 会离开前沿，但仍保存在 Research 记录中。cursor 固定同一历史版本；省略后重新查询当前前沿。

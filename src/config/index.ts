@@ -14,6 +14,7 @@ import type {
 } from "../protocol/index.js";
 
 export type ConfigInput = {
+  worktree_gc?: Partial<FrameworkConfig["worktree_gc"]>;
   dashboard?: Partial<DashboardConfig>;
   llm?: Partial<FrameworkConfig["llm"]>;
   roles?: Partial<Record<Role, RoleConfig>>;
@@ -24,6 +25,7 @@ export type RuntimeConfig = Omit<ResolvedConfig, "effective"> & {
   };
 };
 export const DEFAULT_CONFIG: RuntimeConfig["effective"] = {
+  worktree_gc: { enabled: true, keep_last: 50 },
   dashboard: {
     host: "127.0.0.1",
     port: 40233,
@@ -162,7 +164,21 @@ export function parseConfig(input: string | unknown): ConfigInput {
     typeof input === "string" ? parseJsonc(input) : input,
     "config",
   );
-  keys(root, ["dashboard", "llm", "roles"], "config");
+  keys(root, ["dashboard", "llm", "roles", "worktree_gc"], "config");
+  if (root.worktree_gc !== undefined) {
+    const gc = record(root.worktree_gc, "worktree_gc");
+    keys(gc, ["enabled", "keep_last"], "worktree_gc");
+    if (gc.enabled !== undefined && typeof gc.enabled !== "boolean")
+      throw new Error("worktree_gc.enabled must be a boolean");
+    const n = gc.keep_last;
+    if (
+      n !== undefined &&
+      (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0)
+    )
+      throw new Error(
+        "worktree_gc.keep_last must be a non-negative safe integer",
+      );
+  }
   if (root.dashboard !== undefined) {
     const dashboard = record(root.dashboard, "dashboard");
     keys(
@@ -277,6 +293,16 @@ export function mergeConfig(
   }
   return {
     effective: structuredClone({
+      worktree_gc: {
+        enabled:
+          project.worktree_gc?.enabled ??
+          global.worktree_gc?.enabled ??
+          DEFAULT_CONFIG.worktree_gc.enabled,
+        keep_last:
+          project.worktree_gc?.keep_last ??
+          global.worktree_gc?.keep_last ??
+          DEFAULT_CONFIG.worktree_gc.keep_last,
+      },
       dashboard: {
         host:
           project.dashboard?.host ??

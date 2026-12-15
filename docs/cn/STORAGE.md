@@ -191,7 +191,14 @@ Supervisor 的凭据还记录启动它的 Supervisor PID 和启动身份（`owne
 
 ## 清理与备份
 
-准备好的项目在已提交的 `.gitignore` 中写入 `/.evoresearch/`。`/evoresearch check` 用 baseline 提交里的这份文件确认该目录被忽略；`request_review()` 再检查 Worker 工作区里的 `.gitignore` 仍忽略它。校验直接用 `ignore` 库解释根目录 `.gitignore` 的内容，检查 `.evoresearch/` 目录本身，不创建临时仓库，也不读取或修改 `.git/info/exclude`、全局忽略规则或 Git 模板。项目递归扫描、测试和构建也应排除它。默认保留所有 worktree，没有自动删除 worktree 或垃圾回收命令。
+准备好的项目在已提交的 `.gitignore` 中写入 `/.evoresearch/`。`/evoresearch check` 用 baseline 提交里的这份文件确认该目录被忽略；`request_review()` 再检查 Worker 工作区里的 `.gitignore` 仍忽略它。校验直接用 `ignore` 库解释根目录 `.gitignore` 的内容，检查 `.evoresearch/` 目录本身，不创建临时仓库，也不读取或修改 `.git/info/exclude`、全局忽略规则或 Git 模板。项目递归扫描、测试和构建也应排除它。
+
+Supervisor 只管理当前 `research_id` 的 worktree。启动时检查本研究已有的终态 Worker，运行中由 Worker 退出、取消完成或启动失败触发检查。队列按结束时间排序，默认保留最近 50 个符合条件的 worktree。每个 fork 的队列独立。配置见 [worktree_gc](CONFIGURATION.md)。
+
+- 先等 Worker、Reviewer、相关请求和进程清理结束。正常 stop 在角色退出后、关闭 Supervisor 的 ProcessGuard 前尝试最后一次回收。超时、强杀或进程状态无法确认时可能保留额外目录。
+- 有未提交修改、暂存内容、普通未跟踪文件，或实验目录里有未跟踪文件（包括被忽略的日志）时跳过，不占名额。若某个 run 没有 `output_commit` 且目录仍有内容，也跳过。已保留的目录在实际回收前再次检查。
+- 仅执行 `git worktree remove`，不使用 `--force`。实验记录目录以外的 ignored 文件（如缓存、虚拟环境）会随 worktree 删除。需要长期保存的数据应提交或放到外部目录。
+- 保留分支、提交、实验引用、SQLite 记录和原生会话。回收后可用 `git show <final_commit>:evo-<worker-id>/report.md` 查看报告，用 `git show <output_commit>:evo-<worker-id>/run-<n>/metrics.json` 查看测量值。子 Worker 从父代的 `final_commit` 创建，不依赖旧目录。
 
 每个已保存 run 的输出提交另由 `refs/evoresearch/runs/<research-id>/<worker-id>/<run-number>` 固定引用，Worker 回退后仍可读取。仅删除分支或 `.evoresearch/` 不会删除这些 Git 归档；引用存在时，GC 也不会回收其可达对象。Prepare 在用户确认清理旧研究后，先删除该研究的 worktree、分支及归档引用，再进行 GC/LFS prune；保留其他研究的引用。
 
@@ -209,4 +216,4 @@ complete_worker 验证当前分支上的输出提交、对应实现及文件完�
 
 Worker 实验产物必须保存实际文件，不能只提交指向其他位置的符号链接；大文件内容通过 Git LFS 保存。普通源码中合法的工作区内部符号链接不受此限制。
 
-主动 abandoned 同样保存并提交 report.md，但不要求 result.json；已有 runs 的归档不被删除或改写。单独取消保存原分支、worktree 和会话，cancellation 记录决策原因，不能确认进程退出时保持 cancelling。
+主动 abandoned 同样保存并提交 report.md，但不要求 result.json；已有 runs 的归档不被删除或改写。单独取消保存原分支和会话，worktree 遵循上述回收规则。cancellation 记录决策原因，不能确认进程退出时保持 cancelling。

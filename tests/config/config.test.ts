@@ -14,6 +14,25 @@ afterEach(async () => {
   );
 });
 describe("framework configuration", () => {
+  it("merges worktree retention by field, including false and zero", () => {
+    expect(mergeConfig().effective.worktree_gc).toEqual({
+      enabled: true,
+      keep_last: 50,
+    });
+    expect(
+      mergeConfig(
+        { worktree_gc: { enabled: false, keep_last: 12 } },
+        { worktree_gc: { keep_last: 0 } },
+      ).effective.worktree_gc,
+    ).toEqual({ enabled: false, keep_last: 0 });
+    for (const worktree_gc of [
+      null,
+      { enabled: 1 },
+      { keep: 2 },
+      ...[-1, 1.5, null, "2", 2 ** 53].map((keep_last) => ({ keep_last })),
+    ])
+      expect(() => parseConfig({ worktree_gc })).toThrow(/worktree_gc/);
+  });
   it("defaults the dashboard address and independently merges IP/port overrides", () => {
     expect(mergeConfig().effective).toMatchObject({
       dashboard: {

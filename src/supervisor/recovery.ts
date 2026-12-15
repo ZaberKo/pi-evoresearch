@@ -195,7 +195,7 @@ function closeRunRecords(
             message +
             (worker.status === "queued"
               ? " This assignment had not started."
-              : " Inspect the saved worktree, session and experiment before continuing."),
+              : " Inspect the saved session, branch and experiment records before continuing. Check the worktree for unsaved changes if it still exists."),
         },
       });
     });

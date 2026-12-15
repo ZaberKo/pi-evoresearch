@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { deliveryFile } from "../domain/worker.js";
 import type { ResultPoint } from "../domain/frontier.js";
 import { diagnosticField, errorPreview } from "../error-text.js";
 import {
@@ -37,14 +37,16 @@ export function failureResponse(text?: string) {
   return { full, preview };
 }
 
-export function deliveryNotice(worker: Worker, reportPath: string) {
+export function deliveryNotice(worker: Worker) {
+  const reportPath = deliveryFile(worker, "report.md");
+  if (!reportPath) throw new Error("Worker delivery requires a final commit");
   const message = workerUpdate(worker, worker.status, `Report: ${reportPath}`);
   if (!worker.result) return message;
   const text = message + inlineResult + JSON.stringify(worker.result);
   return text.length <= MAX_WORKER_OUTPUT_CHARS
     ? text
     : message +
-        `\nResult file: ${join(worker.experiment_path, "result.json")}\n${resultOmitted}`;
+        `\nResult file: ${deliveryFile(worker, "result.json")}\n${resultOmitted}`;
 }
 
 /** Compact only the model-facing batch. The stored notices and IDs stay intact. */
@@ -134,9 +136,7 @@ export function workerToolOutput(value: WorkerDetails | CompletionRecord) {
   const { result, ...fields } = value;
   const result_path =
     "experiment" in value
-      ? result
-        ? join(value.experiment, "result.json")
-        : null
+      ? result && deliveryFile(value, "result.json")
       : value.result_path;
   if (result) {
     const compact = jsonOutput({
@@ -154,6 +154,7 @@ export function workerToolOutput(value: WorkerDetails | CompletionRecord) {
     worker_id: value.worker_id,
     status: value.status,
     final_commit: value.final_commit,
+    branch: value.branch,
     ...("experiment" in value
       ? {
           worktree: value.worktree,

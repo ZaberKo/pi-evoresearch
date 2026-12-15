@@ -75,6 +75,7 @@ export interface DashboardConfig extends DashboardSettings {
   basic_auth: { username: string; password: string } | null;
 }
 export interface FrameworkConfig {
+  worktree_gc: { enabled: boolean; keep_last: number };
   dashboard: DashboardSettings;
   llm: {
     /** null disables the per-Research concurrency limit. */
@@ -265,9 +266,11 @@ export interface WorkerDetails {
   current_commit: string | null;
   /** Fixed delivery commit, including the generated result and report. */
   final_commit: string | null;
-  worktree: string;
-  experiment: string;
-  assignment: string;
+  branch: string;
+  worktree: string | null;
+  experiment: string | null;
+  /** Git object name after delivery, otherwise a path in the live checkout. */
+  assignment: string | null;
   report: string | null;
   result: ExperimentResult | null;
   latest_run: { run_number: number; status: Evaluation["status"] } | null;

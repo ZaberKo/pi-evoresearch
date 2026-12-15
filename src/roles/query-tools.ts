@@ -117,7 +117,8 @@ export function queryTools(q: Queries): ToolDefinition[] {
 - parent_commit is the starting commit. current_commit is the observed Git HEAD or null if unavailable. It excludes uncommitted changes.
 - final_commit identifies the commit containing report.md and, if generated, result.json. It can be set while the Worker is still closing.
 - Only completed Workers have a result. If the response exceeds the character limit, result_path replaces the inline result. Read the file in sections. If the remaining details are still too large, only a summary is returned.
-- worktree, experiment, assignment and report are absolute paths when available. Read the Markdown files for their contents. Review histories are omitted.
+- branch identifies the Worker branch. worktree and experiment are absolute paths or null if the checkout is unavailable. Finished worktrees may be cleaned up.
+- After delivery, assignment, report and result_path use <commit>:<path>. Read them with git show from the repository. Before delivery, assignment is a local path when available. Review histories are omitted.
 - runs lists run_number, status, code_commit, output_commit and archive_error for every allocated run, including runs removed from the branch. code_commit identifies the approved implementation. Use output_commit to inspect saved files without switching commits or branches. Treat Worker worktrees as read-only.
 - last_error can refer to a resolved problem. Use status to determine the current state.`,
       parameters: Type.Object(
@@ -134,7 +135,7 @@ export function queryTools(q: Queries): ToolDefinition[] {
       name: "get_result_frontier",
       label: "Result frontier",
       description:
-        "Compare the prepared baseline and completed Workers, including inherited Workers, using the spec's primary objective directions. Return all tied best results or the Pareto front in pages of up to 30, without choosing parents or checking task constraints written in prose. Each item has source baseline/worker; baseline has worker_id null. Copy next_cursor unchanged to continue the original snapshot; null means finished. Omit cursor to query current results. Oversized pages omit auxiliary data first, then run numbers or entire results if needed. Inspect the baseline files or call get_worker for individual results.",
+        "Compare the prepared baseline and completed Workers, including inherited Workers, using the spec's primary objective directions. Read report_path with git show <commit>:<path>. Return all tied best results or the Pareto front in pages of up to 30, without choosing parents or checking task constraints written in prose. Each item has source baseline/worker; baseline has worker_id null. Copy next_cursor unchanged to continue the original snapshot; null means finished. Omit cursor to query current results. Oversized pages omit auxiliary data first, then run numbers or entire results if needed. Inspect the baseline files or call get_worker for individual results.",
       parameters: Type.Object(
         {
           cursor: Type.Optional(

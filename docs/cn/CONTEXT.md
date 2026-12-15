@@ -238,12 +238,12 @@ Reviewer 不读取 Researcher 派发之后的新对话，不继承 Worker 的实
 
 ### Worker 通知内容
 
-Supervisor 在写入 inbox 时生成通知正文。每条通知以 Worker ID 和本次状态开头，依次列出 `Description`、`Branch`、`Final commit`（已记录时）和 `Worktree` 绝对路径。分支和路径在排队时就已分配，启动前取消或启动失败时可能尚未创建。
+Supervisor 在写入 inbox 时生成通知正文。每条通知以 Worker ID 和本次状态开头，依次列出 `Description`、`Branch` 和 `Final commit`。没有交付提交时，最后一项改为分配的 `Worktree` 路径。分支和路径在排队时就已分配，启动前取消或启动失败时可能尚未创建。
 
 | 情况                              | 接下来的内容                                                                         |
 | --------------------------------- | ------------------------------------------------------------------------------------ |
-| 完成                              | `Report` 绝对路径、`Result` 或超长结果文件路径                                      |
-| 主动放弃                          | `Report` 绝对路径                                                                    |
+| 完成                              | `Report` Git 引用、`Result` 或超长结果文件的 Git 引用                                      |
+| 主动放弃                          | `Report` Git 引用                                                                    |
 | 取消                              | `Reason` 取消原因                                                                    |
 | 失败或中断                        | `Stage`、`Reason`，如有 Worker 最后回复则附在 `<last_response>` 内                   |
 | 审查失败，Worker 继续运行         | `Stage`、`Reason`。Worker 也会收到审查错误                                           |
@@ -251,7 +251,7 @@ Supervisor 在写入 inbox 时生成通知正文。每条通知以 Worker ID 和
 
 单条通知超过 500,000 字符时改给结果路径。合并通知超限时优先省略最大的内联结果，达到上限以内后停止。即使省略结果后仍超限，也保留所有通知并按原顺序交付。错误原因和最后回复各预览至多 1,600 个原文字符。
 
-Researcher 按需读取报告正文。收到故障通知时，可通过 `get_worker` 核对当前状态，避免重复派发仍在运行或等待恢复的任务。
+Researcher 用 `git show <final_commit>:evo-<worker-id>/report.md` 按需读取报告正文，即使原 worktree 已回收也可查看。收到故障通知时，可通过 `get_worker` 核对当前状态，避免重复派发仍在运行或等待恢复的任务。
 
 ### 其他消息与 Subagent
 

@@ -219,7 +219,7 @@ describe("population metric inspector", () => {
     }
     expect(text).toContain("样本0");
     expect(text).toContain("样本39");
-    expect(text).toContain("/worktrees/worker-70");
+    expect(text).toContain("Worktree: Not checked out");
     expect(
       populationView({
         ...options,

@@ -1304,7 +1304,7 @@ export class ResearchService {
         this.store.saveWorker(m, w);
         this.notify(
           m,
-          deliveryNotice(w, w.report.file_path),
+          deliveryNotice(w),
           w.result ? "result" : "worker_abandoned",
           workerId,
         );

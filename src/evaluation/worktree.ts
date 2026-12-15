@@ -38,6 +38,19 @@ export async function workerBranchHead(w: Worker): Promise<string> {
   return head(w.worktree_path);
 }
 
+export async function checkIndexFlags(w: Worker): Promise<void> {
+  // Git deliberately hides these paths from ordinary status/diff checks. Reject
+  // the flags rather than implement another filesystem/content hashing scheme.
+  const hidden = (await git(w.worktree_path, ["ls-files", "-v", "-z"]))
+    .split("\0")
+    .filter((line) => /^[a-zS] /.test(line));
+  if (hidden.length)
+    fail(
+      "Clear assume-unchanged/skip-worktree flags before review or execution: " +
+        hidden.map((line) => line.slice(2)).join(", "),
+    );
+}
+
 /** Check branch, protected paths and uncommitted files against the allowed run directories. */
 export async function validateWorktree(
   w: Worker,
@@ -117,16 +130,7 @@ export async function validateWorktree(
           filename,
       );
   }
-  // Git deliberately hides these paths from ordinary status/diff checks. Reject
-  // the flags rather than implement another filesystem/content hashing scheme.
-  const hidden = (await git(w.worktree_path, ["ls-files", "-v", "-z"]))
-    .split("\0")
-    .filter((line) => /^[a-zS] /.test(line));
-  if (hidden.length)
-    fail(
-      "Clear assume-unchanged/skip-worktree flags before review or execution: " +
-        hidden.map((line) => line.slice(2)).join(", "),
-    );
+  await checkIndexFlags(w);
   const dirty = (
     await git(w.worktree_path, [
       "diff",

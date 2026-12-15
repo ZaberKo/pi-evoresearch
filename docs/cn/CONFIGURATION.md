@@ -2,7 +2,7 @@
 
 [文档入口](README.md) · [任务限制](TASKS.md) · [上下文设计](CONTEXT.md)
 
-框架配置管理模型调用和上下文策略；任务 YAML 管理 Worker 数量、研究预算和实验限制。两者都只作用于单项 Research，没有跨 Research 共享的 LLM 并发上限。
+框架配置管理模型调用、上下文策略和 worktree 回收。任务 YAML 管理 Worker 数量、研究预算和实验限制。两者都只作用于单项 Research，没有跨 Research 共享的 LLM 并发上限。
 
 ## 配置来源与默认值
 
@@ -22,12 +22,16 @@
 | `dashboard.tls`                                    | `null`      | 可选的 HTTPS 证书与私钥绝对路径；省略时自动生成进程内自签名证书     |
 | `dashboard.strict_host_check`                      | `false`     | 开启后检查访问地址的主机名和端口                                   |
 | `dashboard.basic_auth`                             | `null`      | 可选用户名与密码，启用后仍须通过 URL token 验证                     |
+| `worktree_gc.enabled`                            | `true`      | 自动回收本研究已结束 Worker 的干净 worktree |
+| `worktree_gc.keep_last`                          | `50`        | 按结束时间保留最近 N 个符合条件的 worktree，接受非负安全整数 |
 | `llm.max_concurrent_requests`                      | `4`         | 每项研究同时进行的模型响应流数量；正安全整数或 `null`（不限并发）   |
 | `llm.request_timeout_seconds`                      | `600`       | 每次请求实际开始后的秒数上限，不含排队                              |
 | `roles.<role>.model`、`roles.<role>.thinkingLevel` | 不覆盖      | 分别继承研究启动时捕获的 Pi 模型和 thinking                         |
 | `roles.<role>.compaction`                          | 不覆盖      | 沿用 Pi 原生字段，覆盖该角色的压缩设置                              |
 
 项目配置可以提高或降低用户级的并发值。启动时合并后的配置保存在数据库 `config.effective`，来源保存在 `config.sources`；Dashboard 登录凭据不写入数据库。`dashboard` 按字段合并，`tls` 和 `basic_auth` 各自作为完整对象覆盖，`null` 可取消全局设置。
+
+`worktree_gc` 按字段合并。每次 `start` 读取并保存本次设置，暂停、恢复和重新 attach 沿用原值。设置 `keep_last: 0` 时，所有符合条件的 worktree 都可以回收。设置 `enabled: false` 时全部保留。新研究独立计数，即使从旧研究派生也不会清理旧目录。详见[回收规则](STORAGE.md#清理与备份)。
 
 `llm.max_concurrent_requests` 省略时默认 `4`，显式设为 `null` 时不限制模型请求并发；`0`、负数和非整数无效。项目级 `null` 可以取消用户级并发上限，项目级正整数也可以覆盖用户级 `null`。例如：
 

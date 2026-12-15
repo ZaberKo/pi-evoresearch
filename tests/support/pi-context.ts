@@ -21,6 +21,7 @@ export function useContextDirectories(prefix = "evoresearch-context-") {
 }
 
 export const contextConfig: FrameworkConfig = {
+  worktree_gc: { enabled: true, keep_last: 50 },
   dashboard: { host: "127.0.0.1", port: 0, tls: null },
 
   llm: { max_concurrent_requests: 2, request_timeout_seconds: 30 },

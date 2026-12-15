@@ -113,6 +113,7 @@ A minimal configuration with optional role overrides (replace model placeholders
 
 ```jsonc
 {
+  "worktree_gc": { "enabled": true, "keep_last": 50 },
   "llm": {
     "max_concurrent_requests": 4, // Per research; null means unlimited
     "request_timeout_seconds": 600, // Excludes queue time
@@ -125,7 +126,7 @@ A minimal configuration with optional role overrides (replace model placeholders
 }
 ```
 
-The LLM concurrency limit covers dialogue and summaries from Researcher, Worker and Reviewer. Each `start` reads the current role and LLM settings, including when starting a fork. Pause and resume use the settings captured at start.
+The LLM concurrency limit covers dialogue and summaries from Researcher, Worker and Reviewer. Each `start` reads the current role, LLM and worktree cleanup settings, including when starting a fork. Pause and resume use the settings captured at start.
 
 Worker and experiment limits belong in `research.md` YAML, separately from model settings:
 
@@ -146,6 +147,8 @@ result.json         Aggregated results and selected runs
 run-1/metrics.json  First formal run's measurements
 run-2/…             Further runs, including failed attempts
 ```
+
+By default, each research keeps the 50 most recently finished eligible Worker worktrees. Cleanup skips uncommitted work and unarchived outputs. Git removes ignored files such as caches with the checkout. Worker branches and run references remain available. Read a report with `git show <final_commit>:evo-<worker-id>/report.md`. Set `worktree_gc.enabled` to `false` to keep all checkouts.
 
 Results aggregate eligible successful runs of the final implementation whose saved outputs remain in its Git history. Primary metrics and declared numeric auxiliary observations use arithmetic means; other observations retain their original values as lists. Pareto comparison includes the baseline and uses each primary objective's explicit `min`/`max` direction. See [measurement and aggregation rules](docs/cn/TASKS.md).
 

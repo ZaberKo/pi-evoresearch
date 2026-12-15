@@ -65,6 +65,7 @@ export function Settings({
 }) {
   const { research } = snapshot;
   const defaults = research.config.pi_model_defaults;
+  const retention = research.config.effective.worktree_gc;
   const roles = Object.entries(research.config.effective.roles);
   return (
     <section>
@@ -114,6 +115,20 @@ export function Settings({
               ["Baseline branch", <code>{snapshot.task.base_branch}</code>],
             ]}
           />
+          <h4 className="settings-subheading">Worker worktrees</h4>
+          <Rows
+            rows={
+              retention?.enabled
+                ? [["Keep most recent", retention.keep_last]]
+                : [["Automatic cleanup", "Disabled"]]
+            }
+          />
+          {retention?.enabled && (
+            <p className="muted settings-footnote">
+              Only finished Workers with clean worktrees count toward this
+              limit.
+            </p>
+          )}
         </SettingsCard>
         <SettingsCard icon={Cpu} title="LLM scheduling">
           <Rows

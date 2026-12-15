@@ -8,6 +8,7 @@ import {
   PENDING_OPERATION as PENDING,
 } from "./operation-queue.js";
 import type { ReviewerBackground } from "../pi/context.js";
+import { WorktreeGc } from "./worktree-gc.js";
 import { projectClaim } from "./project.js";
 import { researchError } from "../research-error.js";
 import { executionErrorText } from "../error-text.js";
@@ -120,6 +121,8 @@ export class Supervisor {
     operation: string;
     recorded: boolean;
   };
+  private worktreeGc?: WorktreeGc;
+  private guardDeadline?: NodeJS.Timeout;
   private guardClosing?: Promise<void>;
   private guardClosed = false;
   /** Native handles are used only by the injected test runner. */
@@ -172,6 +175,24 @@ export class Supervisor {
             : "Research Supervisor is shutting down.",
         ),
       );
+    // A requested stop may still release clean checkouts after the roles exit.
+    // Keep those Git commands under the same guard and original stop deadline.
+    if (
+      this.worktreeGc &&
+      this.stopReason === "user_stop" &&
+      !this.guardClosing &&
+      performance.now() < this.stopDeadline
+    ) {
+      clearTimeout(this.guardDeadline);
+      this.guardDeadline = setTimeout(
+        () => this.closeGuard(),
+        Math.max(0, this.stopDeadline - performance.now()),
+      );
+    } else this.closeGuard();
+  }
+  private closeGuard() {
+    this.worktreeGc?.stop();
+    clearTimeout(this.guardDeadline);
     if (!this.guardClosing && this.guard)
       this.guardClosing = this.guard
         .close()
@@ -526,7 +547,10 @@ export class Supervisor {
           }
         } finally {
           this.roles.delete(runtime.nonce);
-          if (role === "worker") this.reviewerContexts.delete(workerId!);
+          if (role === "worker") {
+            this.reviewerContexts.delete(workerId!);
+            this.worktreeGc?.enqueue(workerId!);
+          }
         }
       });
     // Ordinary role failures are handled above. An error in the Supervisor's
@@ -1355,8 +1379,10 @@ export class Supervisor {
     if (
       this.store.worker(this.researchId, worker.worker_id).status ===
       "cancelling"
-    )
+    ) {
       this.service.finishWorkerStop(worker.worker_id);
+      this.worktreeGc?.enqueue(worker.worker_id);
+    }
   }
   private async closeWorkerProcesses(
     worker: Worker,
@@ -1538,6 +1564,7 @@ export class Supervisor {
               "supervisor",
               "start_worker",
             );
+          this.worktreeGc?.enqueue(worker.worker_id);
         }
       } else {
         const uncertain = this.store
@@ -1552,6 +1579,7 @@ export class Supervisor {
           "supervisor",
           "check_worker_exit",
         );
+        this.worktreeGc?.enqueue(worker.worker_id);
       }
     }
   }
@@ -1682,6 +1710,9 @@ export class Supervisor {
         m.research.supervisor_url = server!.address;
         return {};
       });
+      const research = this.service.research();
+      if (research.config.effective.worktree_gc?.enabled)
+        this.worktreeGc = new WorktreeGc(this.store, research);
       this.options.onReady?.();
       let lastSchedule = 0;
       while (!this.closing) {
@@ -1695,6 +1726,10 @@ export class Supervisor {
           );
           await this.schedule();
           await this.service.reconcileExecutions();
+          if (!this.closing)
+            await this.worktreeGc?.collect((runtime) =>
+              this.roleFinishing(runtime),
+            );
           await new LLMScheduler(
             this.store,
             this.researchId,
@@ -1727,13 +1762,31 @@ export class Supervisor {
             this.operations.size ||
             this.operations.pendingCount ||
             (this.supervisorFailure && !this.supervisorFailure.recorded) ||
-            (this.guardClosing && !this.guardClosed)) &&
+            !this.guardClosed) &&
           ((!this.options.runRole && this.roles.size > 0) ||
             this.stopReason === "user_stop" ||
             performance.now() < this.stopDeadline)
         ) {
           this.operations.pump();
           retryFailureRecord();
+          if (
+            !this.guardClosing &&
+            !this.roles.size &&
+            !this.operations.size &&
+            !this.operations.pendingCount
+          ) {
+            try {
+              await this.worktreeGc?.collect(
+                (runtime) => this.roleFinishing(runtime),
+                true,
+              );
+            } catch (error) {
+              // A failed queue read must not bypass the shutdown transaction.
+              this.supervisorFailed(error, "worktree_gc");
+            } finally {
+              this.closeGuard();
+            }
+          }
           await sleep(10);
         }
         // A transient error write can fail after the original deadline expires.
@@ -1774,6 +1827,7 @@ export class Supervisor {
           throw error;
         }
       } finally {
+        this.closeGuard();
         this.retired = true;
         this.operations.close();
         this.store.waitingEvaluations = undefined;

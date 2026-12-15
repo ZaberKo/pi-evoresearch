@@ -201,7 +201,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:41233:127.0.0.1:40233 research-s
 
 关面板、关浏览器或退出前台 Pi 不会停止研究；使用 `stop` 才停止后台角色及托管实验。新的 Pi 通过 `attach` 重新连接。后台 Supervisor 异常退出或电脑重启后，可以用 `start` 从已收尾的旧研究派生。新 Researcher 可以查看源研究的成果和中断记录，旧实验不会自动续跑。进程与平台边界见[存储与恢复](STORAGE.md)。
 
-baseline 的分支和证据目录同名。每个 Worker 的分支为 `evo-<worker-id>`，其 worktree 中的同名目录保存 `assignment.md`、`report.md`、`result.json` 及 `run-1/`、`run-2/` 等。失败运行保留编号；最终结果只汇总最终实现的成功正式运行，数值标量取均值，其他观测按 run 保留原值列表；result.json 由框架在完成时生成。父 Worker 和 baseline 的记录保留在各自目录内，不与当前 Worker 混用。界面详情提供实际 worktree 和证据路径。
+baseline 的分支和证据目录同名。每个 Worker 的分支为 `evo-<worker-id>`，其 worktree 中的同名目录保存 `assignment.md`、`report.md`、`result.json` 及 `run-1/`、`run-2/` 等。失败运行保留编号；最终结果只汇总最终实现的成功正式运行，数值标量取均值，其他观测按 run 保留原值列表；result.json 由框架在完成时生成。父 Worker 和 baseline 的记录保留在各自目录内，不与当前 Worker 混用。TUI 详情显示当前 worktree 路径，未检出时显示 `Not checked out`。自动回收后仍可通过 Git 查看已提交的证据。
 
 ## 6. 配置与更新
 

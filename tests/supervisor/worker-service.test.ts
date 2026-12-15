@@ -424,8 +424,7 @@ it("lets the final accepted Worker finish after the proposal budget is reached",
 Description: ${result.description}
 Branch: ${result.branch}
 Final commit: ${result.final_commit}
-Worktree: ${result.worktree_path}
-Report: ${join(result.experiment_path, "report.md")}
+Report: ${result.final_commit}:${result.branch}/report.md
 Result: ${JSON.stringify(result.result)}`);
   expect(f.db.events(f.s.research_id, closed.seq - 1)[0]?.type).toBe(
     "worker_completed",

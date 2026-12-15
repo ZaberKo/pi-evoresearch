@@ -1,3 +1,4 @@
+import { deliveryFile } from "./worker.js";
 import type {
   Objective,
   Worker,
@@ -65,7 +66,7 @@ export function resultPoints(
         worker_id: worker.worker_id,
         result: worker.result!,
         commit: worker.final_commit,
-        report_path: worker.report?.file_path ?? null,
+        report_path: worker.report ? deliveryFile(worker, "report.md") : null,
         accepted_at: worker.finished_at ?? worker.created_at,
       })),
   ];

@@ -1012,10 +1012,10 @@ describe("10,000 Worker TUI fixture", () => {
       }
       const details = await queries.get(sample.worker_id);
       expect(details.final_commit).toBe(sample.final_commit);
-      expect(await readFile(details.assignment, "utf8")).toBe(
+      expect(await git(data.task.repo, ["show", details.assignment!])).toBe(
         sample.assignment.content,
       );
-      expect(await readFile(details.report!, "utf8")).toBe(
+      expect(await git(data.task.repo, ["show", details.report!])).toBe(
         sample.report!.content,
       );
     } finally {

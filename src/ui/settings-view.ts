@@ -18,13 +18,17 @@ export function settingsView(
     ["Pi model defaults (at start)", research.config.pi_model_defaults],
     ["Role overrides", research.config.effective.roles],
     ["Model request concurrency", research.config.effective.llm],
+    [
+      "Worker worktree retention",
+      research.config.effective.worktree_gc ?? "Not configured",
+    ],
     ["Dashboard (current attachment)", dashboard ?? "Unavailable"],
     ["Configuration sources (at start)", research.config.sources],
   ];
   return [
     theme.fg(
       "muted",
-      "Role and LLM settings are captured each time the research starts.",
+      "Role, LLM and worktree settings are saved at research start.",
     ),
     ...new Markdown(
       "Dashboard settings were read when this Pi attached. Detach and attach again to apply file changes.",

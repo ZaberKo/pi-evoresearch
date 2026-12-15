@@ -2,7 +2,8 @@ import { MAX_WORKER_OUTPUT_CHARS } from "../protocol/index.js";
 import { workerListFilter, canonicalFilter } from "./worker-filter.js";
 import { normalizeWorkerSort, workerOrder } from "./worker-order.js";
 import { git } from "../git.js";
-import { resolve, join } from "node:path";
+import { deliveryFile } from "../domain/worker.js";
+import { join } from "node:path";
 import { access } from "node:fs/promises";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -269,7 +270,7 @@ export class Queries {
   }
   async get(workerId: string): Promise<WorkerDetails> {
     // Release the SQLite read transaction before inspecting Git.
-    const detail = this.store.read((): WorkerDetails => {
+    const detail = this.store.read(() => {
       if (typeof workerId !== "string" || !workerId || workerId.length > 200)
         fail("Invalid worker ID");
       const worker = this.population.worker(workerId);
@@ -310,10 +311,12 @@ export class Queries {
         parent_commit: worker.parent_commit,
         current_commit: null,
         final_commit: worker.final_commit,
-        worktree: resolve(worker.worktree_path),
+        branch: worker.branch,
+        worktree: worker.worktree_path,
         experiment: worker.experiment_path,
-        assignment: worker.assignment.file_path,
-        report: worker.report?.file_path ?? null,
+        assignment:
+          deliveryFile(worker, "assignment.md") ?? worker.assignment.file_path,
+        report: worker.report ? deliveryFile(worker, "report.md") : null,
         result: worker.status === "completed" ? completedResult(worker) : null,
         latest_run: run
           ? { run_number: run.run_number, status: run.status }
@@ -339,13 +342,19 @@ export class Queries {
     });
     try {
       await access(join(detail.worktree, ".git"));
-      detail.current_commit = (
+      const current_commit = (
         await git(detail.worktree, ["rev-parse", "--verify", "HEAD^{commit}"])
       ).trim();
+      return { ...detail, current_commit };
     } catch {
-      // Queued Workers may not yet have a worktree. Never substitute an old recorded commit.
+      // A checkout can be absent before launch or after cleanup.
+      return {
+        ...detail,
+        worktree: null,
+        experiment: null,
+        assignment: detail.final_commit ? detail.assignment : null,
+      };
     }
-    return detail;
   }
 
   frontier(cursor?: string) {

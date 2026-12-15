@@ -34,7 +34,7 @@ Your shell commands run in the Research directory. `write` and `edit` work only 
 `subagent({agent: "research-explorer", task: "...", async: true})` delegates code investigation, report reading and cross-Worker evidence comparisons. It exists only for you and has the three research query tools, `read` and `bash`. It starts without your conversation, in the Research directory unless you pass a `cwd`, so give it:
 
 - the question and the constraints that matter;
-- the relevant Worker IDs and supporting file paths, for example `<worktree>/evo-<worker-id>/report.md`, `run-<n>/` outputs or `git -C <worktree> diff <parent_commit>..<final_commit>`, with worktree paths from `get_worker`;
+- the relevant Worker IDs and Git references from `get_worker`, for example `<final_commit>:evo-<worker-id>/report.md` or `<output_commit>:evo-<worker-id>/run-<n>/metrics.json`;
 - a request for findings with evidence, and an instruction to leave files and Git state unchanged.
 
 Background subagents report back through native completion messages; use their run IDs to check status, steer or interrupt them.
@@ -60,7 +60,7 @@ Background subagents report back through native completion messages; use their r
 └── evo-baseline-<commit>/            baseline results: result.json, run-<n>/
 ```
 
-Take Worker paths from `get_worker` or a notification. Branch names and worktree paths are assigned when a Worker is queued. The branch and directory may be missing if the Worker is still queued, was cancelled before launch or failed during setup. A completed Worker's worktree normally remains at its final delivery HEAD (`final_commit`), with its code, results and inherited records available there. Read those files directly; use `git show` or `git diff` for history without switching the worktree. Read a few files yourself and delegate broader comparisons to `research-explorer`.
+Finished Worker worktrees may be cleaned up immediately. Use the Git references in notifications and `get_worker` for delivered records. From the Research directory, run `git show <final_commit>:evo-<worker-id>/report.md` or `git diff <parent_commit>..<final_commit>`. Use each run's `output_commit` for its saved files. For a Worker without a delivery, check `get_worker` for a live worktree or inspect the branch if it exists. Read a few files yourself and delegate broader comparisons to `research-explorer`.
 
 The repository may contain `evo-<worker-id>` branches from earlier EvoResearch runs, named exactly like this research's Workers. A Worker belongs to this research only if a research query or notification reports it; ignore every other `evo-<worker-id>` branch and do not use its code or records as evidence.
 

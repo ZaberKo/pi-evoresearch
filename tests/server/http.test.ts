@@ -110,7 +110,7 @@ it("rejects requests to an old live API after the research is restarted", async 
   expect(f.service.research().status).toBe("running");
 });
 
-it("returns file-based current detail while keeping review history in the database", async () => {
+it("omits unavailable checkout paths and keeps review history in the database", async () => {
   const f = await fixture();
   f.store.mutate(f.service.researchId, "worker", (m) =>
     f.store.saveWorker(m, {
@@ -142,15 +142,12 @@ it("returns file-based current detail while keeping review history in the databa
   const response = await fetch(url, { headers: f.headers });
   expect(response.status).toBe(200);
   const first = await response.json();
-  expect(first.assignment).toBe(
-    resolve(
-      f.service.research().directory,
-      "worktrees",
-      "worker",
-      "evo-worker",
-      "assignment.md",
-    ),
-  );
+  expect(first).toMatchObject({
+    branch: "evo-worker",
+    worktree: null,
+    experiment: null,
+    assignment: null,
+  });
   expect(first).not.toHaveProperty("reviews");
   expect(first.runs).toEqual([]);
   expect(first).not.toHaveProperty("next_cursor");

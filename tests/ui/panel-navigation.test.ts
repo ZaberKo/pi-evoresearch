@@ -147,6 +147,7 @@ describe("Research panel navigation", () => {
     const { panel, data } = panelFixture({ activateInput: false });
     data.workers = Array.from({ length: 20 }, (_, i) => ({
       worker_id: `worker-${i}`,
+      worktree_path: `/tmp/worker-${i}`,
       status: "completed",
       created_at: i,
       description:
@@ -358,6 +359,7 @@ describe("Research panel navigation", () => {
         (_, i) =>
           ({
             worker_id: `worker-${i}`,
+            worktree_path: `/tmp/worker-${i}`,
             parent_worker_id: null,
             status: "completed",
             description: `Proposal ${i}`,

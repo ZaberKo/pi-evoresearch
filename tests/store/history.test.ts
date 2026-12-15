@@ -763,10 +763,11 @@ describe("SQLite historical queries", () => {
       parent_commit: "abc",
       current_commit: null,
       final_commit: worker.final_commit,
-      worktree: worker.worktree_path,
-      experiment: worker.experiment_path,
-      assignment: worker.assignment.file_path,
-      report: worker.report!.file_path,
+      branch: worker.branch,
+      worktree: null,
+      experiment: null,
+      assignment: `${worker.final_commit}:${worker.branch}/assignment.md`,
+      report: `${worker.final_commit}:${worker.branch}/report.md`,
       latest_run: { run_number: 4, status: "failed" },
       runs: [2, 3, 4].map((number) => ({
         run_number: number,
@@ -929,7 +930,7 @@ it("reads ordinary list/detail directly from current tables without reading even
   const spy = vi.spyOn(store.db, "prepare");
   expect(queries.list().workers[0]?.worker_id).toBe(worker.worker_id);
   expect((await queries.get(worker.worker_id)).assignment).toEqual(
-    worker.assignment.file_path,
+    `${worker.final_commit}:${worker.branch}/assignment.md`,
   );
   expect(
     spy.mock.calls.some(([sql]) =>

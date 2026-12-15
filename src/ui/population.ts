@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { workerLabel, workerStatus } from "./agents.js";
 import { workerDescription } from "../domain/worker.js";
@@ -126,7 +128,10 @@ export function populationView(options: {
             paint("accent", "Code"),
             "Parent: " + (worker.parent_worker_id ?? "baseline"),
             "Branch: " + worker.branch,
-            "Worktree: " + worker.worktree_path,
+            "Worktree: " +
+              (existsSync(join(worker.worktree_path, ".git"))
+                ? worker.worktree_path
+                : "Not checked out"),
             "Final commit: " + (worker.final_commit ?? "Not delivered"),
             "",
             paint("accent", "Assignment:"),

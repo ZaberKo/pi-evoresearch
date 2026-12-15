@@ -210,6 +210,7 @@ export default function(pi){
                 ...(cache ? { compaction: { keepRecentTokens: 1 } } : {}),
               },
             },
+        ...(closure === "abandoned" ? { worktree_gc: { keep_last: 0 } } : {}),
         llm: { max_concurrent_requests: 1 },
         dashboard: { port: 0 },
       }),
@@ -381,8 +382,11 @@ Write metrics.json into the output directory using primary and auxiliary objects
           store.getResearch(researchId).researcher_session!.file_path,
           "utf8",
         );
-        expect(session).toContain(
-          JSON.stringify(worker.report!.file_path).slice(1, -1),
+        const reportRef = `${worker.final_commit}:${worker.branch}/report.md`;
+        expect(session).toContain(reportRef);
+        await wait(() => !existsSync(worker.worktree_path));
+        expect((await git("show", reportRef)).stdout).toBe(
+          worker.report!.content,
         );
         expect(session).not.toContain("The probe is unpromising");
         return;

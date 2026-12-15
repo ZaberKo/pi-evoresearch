@@ -111,6 +111,7 @@ Supervisor 在后台独立运行。关闭面板、浏览器或前台 Pi 不会�
 
 ```jsonc
 {
+  "worktree_gc": { "enabled": true, "keep_last": 50 },
   "llm": {
     "max_concurrent_requests": 4, // 三个正式角色的对话和摘要共享此限额，null 表示不限
     "request_timeout_seconds": 600, // 不含排队时间
@@ -123,7 +124,7 @@ Supervisor 在后台独立运行。关闭面板、浏览器或前台 Pi 不会�
 }
 ```
 
-每次 `start` 都读取当前角色与 LLM 配置，包括从旧研究派生时。暂停和恢复沿用本次启动时保存的配置。
+每次 `start` 都读取当前角色、LLM 和 worktree 回收配置，包括从旧研究派生时。暂停和恢复沿用本次启动时保存的配置。
 
 Worker 和实验限制写在 `research.md` 的 YAML 中，与模型配置分开：
 
@@ -144,6 +145,8 @@ result.json         汇总结果与选中的 runs
 run-1/metrics.json  第一轮正式实验的测量值
 run-2/…             后续运行，包括失败尝试
 ```
+
+每项研究默认保留最近结束的 50 个符合条件的 Worker worktree。有未提交改动或未归档实验文件的目录额外保留。回收时，Git 会随目录删除被忽略的缓存等文件，保留 Worker 分支和实验归档引用。使用 `git show <final_commit>:evo-<worker-id>/report.md` 查看报告。设置 `worktree_gc.enabled` 为 `false` 可关闭自动回收。
 
 结果汇总最终实现中符合条件的成功 runs，其已保存输出必须仍在当前 Git 历史中。主指标和声明的数值型辅助观测使用算术平均值，其他观测按列表保留原值。Pareto 比较包含 baseline，按每个主目标显式声明的 `min`/`max` 方向计算。详见[测量与聚合规则](docs/cn/TASKS.md)。
 

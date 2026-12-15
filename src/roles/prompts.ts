@@ -43,8 +43,9 @@ export function workerUpdate(
     `Worker ${worker.worker_id} ${outcome}.`,
     `Description: ${worker.description}`,
     `Branch: ${worker.branch}`,
-    ...(worker.final_commit ? [`Final commit: ${worker.final_commit}`] : []),
-    `Worktree: ${worker.worktree_path}`,
+    worker.final_commit
+      ? `Final commit: ${worker.final_commit}`
+      : `Worktree: ${worker.worktree_path}`,
     ...details,
   ].join("\n");
 }

@@ -80,10 +80,11 @@ it("keeps large measurements in Git and SQLite but sends paths to both roles", a
   expect(detail.result!.auxiliary.observation).toEqual([trace]);
   const path = join(result.worktree_path, result.result_path!);
   expect(await readFile(path, "utf8")).toContain(trace);
+  const gitPath = result.final_commit + ":" + result.result_path;
   for (const value of [result, detail]) {
     const reply = workerToolOutput(value);
     expect(reply.details).toMatchObject({
-      result_path: value === result ? result.result_path : path,
+      result_path: value === result ? result.result_path : gitPath,
       result_omitted: expect.any(String),
     });
     expect(JSON.stringify(reply)).not.toContain(trace);
@@ -91,7 +92,7 @@ it("keeps large measurements in Git and SQLite but sends paths to both roles", a
   const notice = f.db
     .messages(f.s.research_id)
     .find((m) => m.kind === "result")!;
-  expect(notice.text).toContain("Result file: " + path);
+  expect(notice.text).toContain("Result file: " + gitPath);
   expect(notice.text).not.toContain(trace);
 });
 
@@ -178,8 +179,7 @@ it("records an abandonment report without inventing measurements and preserves c
 Description: ${f.w.description}
 Branch: ${f.w.branch}
 Final commit: ${recorded.result.final_commit}
-Worktree: ${f.w.worktree_path}
-Report: ${join(f.w.experiment_path, "report.md")}`,
+Report: ${recorded.result.final_commit}:${f.w.branch}/report.md`,
     },
   ]);
   await expect(

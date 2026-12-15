@@ -5,3 +5,13 @@ export function workerDescription(
 ): string {
   return worker?.description || worker?.worker_id || "Baseline";
 }
+
+/** A repository-relative Git object name stays usable after checkout cleanup. */
+export function deliveryFile(
+  worker: Pick<Worker, "final_commit" | "branch">,
+  name: "assignment.md" | "report.md" | "result.json",
+): string | null {
+  return worker.final_commit
+    ? `${worker.final_commit}:${worker.branch}/${name}`
+    : null;
+}

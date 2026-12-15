@@ -18,6 +18,13 @@
     // Optional extra browser login; omit to inherit, null disables it. The URL token remains required.
     // "basic_auth": { "username": "research", "password": "replace-me" }
   },
+  // Each research keeps its newest 50 clean, finished Worker worktrees.
+  // Set keep_last to 0 to release all eligible worktrees. Branches and commits remain.
+  // Uncomment to override global settings when starting a new research.
+  // "worktree_gc": {
+  //   "enabled": true,
+  //   "keep_last": 50
+  // },
   "llm": {
     // Maximum concurrent dialogue and summary requests from the three research roles.
     "max_concurrent_requests": 4,
