@@ -74,9 +74,6 @@ function requireNoArguments(action: string, rest: string[]) {
 const COMMANDS = [
   "help",
   "check",
-  "clean",
-  "migrate-db",
-  "confirm-cleanup",
   "start",
   "attach",
   "detach",
@@ -85,11 +82,15 @@ const COMMANDS = [
   "pause",
   "stop",
   "resume",
+  "clean",
+  "migrate-db",
+  "force-unlock",
 ];
 const COMMAND_DESCRIPTIONS: Record<string, string> = {
   clean: "Delete local files and Worker branches for stopped research",
   "migrate-db": "Back up and upgrade the saved research database",
-  "confirm-cleanup": "Confirm manual cleanup of a stopped research",
+  "force-unlock":
+    "Unlock the project after verifying that leftover processes have stopped",
   attach: "Connect to an existing research; choose one or provide its ID",
   detach: "Disconnect this Pi from the selected research; leave it running",
   pause: "Pause new role dialogue and summary requests",
@@ -98,9 +99,6 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
 };
 const HELP = [
   "/evoresearch check · validate research.md and required Pi plugins",
-  "/evoresearch clean · select stopped research to delete its files, Worker branches, run refs and exclusive local LFS data",
-  "/evoresearch migrate-db · back up and upgrade the saved research database",
-  "/evoresearch confirm-cleanup <research_id> · confirm manual cleanup after a failed process check",
   "/evoresearch start [user_prompt] · start from research.md with optional user input",
   "/evoresearch attach [research_id] · connect to a running or saved research",
   "/evoresearch detach · disconnect this Pi; leave background research running",
@@ -109,6 +107,12 @@ const HELP = [
   "/evoresearch pause · pause new role dialogue and summary requests",
   "/evoresearch resume · continue current Agents; read attached research.md for limit changes",
   "/evoresearch stop · cancel roles and managed processes; save records, keep Pi open",
+  "",
+  "Maintenance and recovery",
+  "/evoresearch clean · select stopped research to delete its files, Worker branches, run refs and exclusive local LFS data",
+  "/evoresearch migrate-db · back up and upgrade the saved research database",
+  "/evoresearch force-unlock <research_id> · use only when prompted, after verifying that all leftover processes have stopped",
+  "",
   "API recovery retains the original conversations and completed experiments.",
   "Outside the panel, input goes to your ordinary Pi session. Esc returns there.",
   "Research runs in the background after Pi exits. Reconnect with attach; stop ends it.",
@@ -364,24 +368,26 @@ export default function evoresearch(pi: ExtensionAPI) {
             );
           return;
         }
-        if (action === "confirm-cleanup") {
+        if (action === "force-unlock") {
           if (rest.length !== 1)
-            throw new Error("Use /evoresearch confirm-cleanup <research_id>.");
+            throw new Error("Use /evoresearch force-unlock <research_id>.");
           if (!ctx.hasUI)
-            throw new Error("Open interactive Pi to confirm cleanup.");
+            throw new Error(
+              "Open interactive Pi to confirm the project unlock.",
+            );
           const researchId = rest[0]!;
           const result = await confirmResearchCleanup(
             statePath(),
             researchId,
             async ({ instance, pid, error }) => {
-              const confirm = "Confirm all leftover commands have stopped";
+              const confirm = "All processes have stopped. Unlock project";
               return (
                 (await ctx.ui.select(
                   [
-                    `Confirm cleanup for research ${researchId}?`,
+                    `Unlock the project for stopped research ${researchId}?`,
                     `Supervisor instance ${instance} · ProcessGuard PID ${pid}`,
                     error,
-                    "Check that any leftover Git, shell and experiment processes have stopped before confirming.",
+                    "Verify that all Git, shell and experiment processes from this research have stopped. This command will not stop them.",
                   ]
                     .filter(Boolean)
                     .join("\n"),
@@ -392,10 +398,10 @@ export default function evoresearch(pi: ExtensionAPI) {
           );
           ctx.ui.notify(
             result === "cancelled"
-              ? "Cleanup confirmation cancelled."
+              ? "Project unlock cancelled."
               : result === "already-confirmed"
-                ? `Cleanup for research ${researchId} was already confirmed.`
-                : `Cleanup confirmed for research ${researchId}. Run /evoresearch start to start another research.`,
+                ? `Process cleanup for research ${researchId} was already confirmed.`
+                : `Process exit confirmed for research ${researchId}. Retry the blocked command.`,
             "info",
           );
           return;

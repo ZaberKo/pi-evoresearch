@@ -271,7 +271,7 @@ it("lets the operator confirm one blocked run while preserving the missing recei
   f.store.createResearch(next);
   const claim = await projectClaim(f.store, next.research_id);
   expect(() => f.store.immediate(claim)).toThrow(
-    "/evoresearch confirm-cleanup " + f.s.research_id,
+    "/evoresearch force-unlock " + f.s.research_id,
   );
 
   await expect(

@@ -15,7 +15,7 @@
 | `/evoresearch`                      | 已连接时打开研究面板，否则显示帮助                                                                                                                                                                 |
 | `/evoresearch help`                 | 显示帮助                                                                                                                                                                                           |
 | `/evoresearch migrate-db`           | 经确认后备份并升级当前 Pi 配置目录的数据库；无参数，须先停止使用该库的研究并退出其他使用该库的 Pi |
-| `/evoresearch confirm-cleanup <research_id>` | 交互确认已停止研究的残留命令已清理，解除旧 Supervisor 清理状态不明造成的启动阻塞 |
+| `/evoresearch force-unlock <research_id>` | 仅在报错提示时使用。核实旧研究的进程都已退出后，人工解除项目锁定 |
 | `/evoresearch check`                | 读取 `research.md`，检查任务/spec、配置、Git/Git LFS、`.gitignore` 对 `/.evoresearch/` 的忽略、baseline 和证据，以及 pi-subagents 已安装、启用且无副本冲突；核对当前项目的旧状态并提醒，不启动研究 |
 | `/evoresearch start [user_prompt]`  | 复用 check；拒绝项目已有活实例，选择新建或从旧研究派生，可附本次启动的用户输入，成功后选定研究并打开面板 |
 | `/evoresearch attach [research_id]` | 无参数时列出当前 Git 项目的研究供选择；传 ID 时直接连接。运行中可管理，已停止时只读，不启动或恢复角色                                                                                              |
@@ -35,7 +35,15 @@
 
 在任意目录的普通 Pi 输入框执行 `/evoresearch migrate-db`。确认框默认选中 **Cancel**，选择 **Back up and migrate** 才会开始备份与升级。升级成功后会显示备份路径。[支持范围与升级步骤](DATABASE.md#数据库迁移)
 
-若启动报错提示旧 Supervisor 的清理结果无法确认，先检查该研究遗留的 Git、shell 和实验进程并结束它们，再从交互式 Pi 执行 `/evoresearch confirm-cleanup <research_id>`。该命令可以在任意目录执行，无需 attach。EvoResearch 会检查已登记的 Supervisor、Agent、ProcessGuard 和相关实验进程，再请操作者确认。确认只对本次 Supervisor 实例生效，原清理结果仍保留。成功后可重新执行 `start`。
+## 人工解除项目锁定
+
+只有在报错明确提示执行 `/evoresearch force-unlock <research_id>` 时才需要此命令。此时旧研究已经停止，但系统无法确认 Supervisor 启动的命令是否全部退出。例如服务器突然断电，ProcessGuard 来不及写入清理凭据，或者清理子进程时超时。
+
+1. 核对报错中的研究 ID，检查该研究遗留的 Git、shell 和实验进程，结束仍在运行的进程。
+2. 在任意目录的交互式 Pi 执行报错中给出的命令，无需 attach。程序会检查已登记的 Supervisor、Agent、ProcessGuard 和相关实验进程。无法确认这些进程退出时，操作会被拒绝。
+3. 确认所有残留进程都已停止后，选择解锁，再重试原命令。
+
+`force-unlock` 只为这一次 Supervisor 运行记录人工确认，保留原始错误。它不会终止进程或删除文件。
 
 ## 手动清理研究文件
 

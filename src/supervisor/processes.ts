@@ -216,7 +216,7 @@ export function requireSupervisorCommandCleanup(
     throw new Error(
       "Previous Supervisor repository command cleanup is unconfirmed. " +
         (cleanup.error ?? "Inspect its ProcessGuard cleanup receipt.") +
-        ` After checking for leftover commands, run /evoresearch confirm-cleanup ${researchId}.`,
+        ` Verify that all Git, shell and experiment processes from this research have stopped, then run /evoresearch force-unlock ${researchId}.`,
     );
 }
 

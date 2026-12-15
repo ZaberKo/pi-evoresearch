@@ -204,7 +204,7 @@ it("asks for explicit confirmation before migrating the Pi profile database", as
   );
 });
 
-it("confirms cleanup for an explicit research ID without attaching", async () => {
+it("requires an explicit ID and interactive confirmation for force-unlock without attaching", async () => {
   let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
   host({
     registerTool() {},
@@ -221,25 +221,45 @@ it("confirms cleanup for an explicit research ID without attaching", async () =>
   const select = vi
     .fn()
     .mockResolvedValueOnce("Cancel")
-    .mockResolvedValueOnce("Confirm all leftover commands have stopped");
+    .mockResolvedValueOnce("All processes have stopped. Unlock project");
   const ctx = {
     hasUI: true,
     ui: { notify: vi.fn(), select },
   } as unknown as ExtensionCommandContext;
-  await registered.handler("confirm-cleanup abc123def456", ctx);
+  expect(registered.getArgumentCompletions?.("force")).toEqual([
+    expect.objectContaining({ value: "force-unlock" }),
+  ]);
+  await registered.handler("help", ctx);
+  expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+    expect.stringContaining("/evoresearch force-unlock <research_id>"),
+    "info",
+  );
+  await registered.handler("force-unlock", ctx);
+  expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+    expect.stringContaining("Use /evoresearch force-unlock <research_id>"),
+    "error",
+  );
+  await registered.handler("force-unlock abc123def456", {
+    ...ctx,
+    hasUI: false,
+  });
+  expect(confirmResearchCleanup).not.toHaveBeenCalled();
+  await registered.handler("force-unlock abc123def456", ctx);
   expect(select).toHaveBeenCalledWith(
     expect.stringContaining(
       "Supervisor instance old-run · ProcessGuard PID 1234",
     ),
-    ["Cancel", "Confirm all leftover commands have stopped"],
+    ["Cancel", "All processes have stopped. Unlock project"],
   );
   expect(ctx.ui.notify).toHaveBeenLastCalledWith(
-    "Cleanup confirmation cancelled.",
+    "Project unlock cancelled.",
     "info",
   );
-  await registered.handler("confirm-cleanup abc123def456", ctx);
+  await registered.handler("force-unlock abc123def456", ctx);
   expect(ctx.ui.notify).toHaveBeenLastCalledWith(
-    expect.stringContaining("Cleanup confirmed for research abc123def456."),
+    expect.stringContaining(
+      "Process exit confirmed for research abc123def456.",
+    ),
     "info",
   );
   expect(client.attachResearch).not.toHaveBeenCalled();

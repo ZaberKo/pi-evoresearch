@@ -344,11 +344,12 @@ export async function confirmResearchCleanup(
 
     await reconcileStoppedResearch(store, researchId);
     const key = supervisorRunKey(researchId, instance);
+    const command = `/evoresearch force-unlock ${researchId}`;
     const stoppedRun = () => {
       const current = store.getResearch(researchId);
       const run = store.metadata<SupervisorRun>(key);
       if (current.supervisor_instance_id !== instance)
-        fail("The Supervisor instance changed. Run confirm-cleanup again.");
+        fail(`The Supervisor instance changed. Run ${command} again.`);
       if (
         current.status !== "stopped" ||
         current.supervisor_pid !== null ||
@@ -400,12 +401,10 @@ export async function confirmResearchCleanup(
         current.guard.start_identity !== guard.start_identity ||
         current.guard.cleanup.status !== "unconfirmed"
       )
-        fail(
-          "The Supervisor cleanup record changed. Run confirm-cleanup again.",
-        );
+        fail(`The Supervisor cleanup record changed. Run ${command} again.`);
       if (current.guard.cleanup.error !== guard.cleanup.error)
         fail(
-          "Cleanup details changed while confirmation was open. Run confirm-cleanup again to review the latest result. " +
+          `Cleanup details changed while confirmation was open. Run ${command} again to review the latest result. ` +
             (current.guard.cleanup.error ?? ""),
         );
       store.setMetadata(key, {

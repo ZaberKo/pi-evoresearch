@@ -161,7 +161,7 @@ Researcher 的 API 错误和内部故障都会暂停所有新 LLM 请求；当�
 
 每个角色进程保持与 Supervisor 的 IPC 连接，Supervisor 异常消失时角色会收到断开并中止，不把前台客户端断开误认为研究结束。角色与托管 shell/实验通过退出流程和 ProcessGuard 清理。正常停止时继续转发命令已经写入管道的剩余输出，避免退出过程中丢弃日志尾部；输出读取阻塞不会阻止辅助进程收尾。POSIX 使用进程组和守护机制，尽量在角色或管理进程退出后终止关联进程。内核强杀、第三方自行分离的进程仍不能承诺完整清理。
 
-Supervisor 也有独立 ProcessGuard，管理它自己执行的 Git/LFS 命令，包括 worktree 创建、提交、检出及证据校验；Git hooks、LFS filters 等命令后代也在该命令的管理范围内。Agent 内框架执行的 Git/LFS 复用该 Agent 自己的 Guard，两者不共享。单独强杀 Supervisor PID 后，其 Guard 通过 IPC 断连清理命令，不依赖同时杀掉 Supervisor 进程组。启动登记 Guard PID 和启动身份，查询启动身份不可用时记录 null。停止及异常恢复先等待它退出，再读取清理凭据。无法确认时记录 `unconfirmed`，仍可完成收尾并只读查看。重新启动或切换同一 Git 项目的研究需要自动确认清理结果，或通过 [`confirm-cleanup`](COMMANDS.md#pi-中的命令) 记录人工确认。前台 `check` 等非 runtime 调用仍使用普通本地 Git 进程。
+Supervisor 也有独立 ProcessGuard，管理它自己执行的 Git/LFS 命令，包括 worktree 创建、提交、检出及证据校验；Git hooks、LFS filters 等命令后代也在该命令的管理范围内。Agent 内框架执行的 Git/LFS 复用该 Agent 自己的 Guard，两者不共享。单独强杀 Supervisor PID 后，其 Guard 通过 IPC 断连清理命令，不依赖同时杀掉 Supervisor 进程组。启动登记 Guard PID 和启动身份，查询启动身份不可用时记录 null。停止及异常恢复先等待它退出，再读取清理凭据。无法确认时记录 `unconfirmed`，仍可完成收尾并只读查看。重新启动或切换同一 Git 项目的研究需要自动确认清理结果，或通过 [`force-unlock`](COMMANDS.md#人工解除项目锁定) 记录人工确认。前台 `check` 等非 runtime 调用仍使用普通本地 Git 进程。
 
 Windows 自动尝试 Job Object：每个 ProcessGuard 在接受命令前加入一个启用 `KILL_ON_JOB_CLOSE` 的 Job，作为自身意外退出时的内核兜底。它还为每条命令创建独立 Job，**句柄由外层 Guard 持有**，命令启动助手先加入该 Job，随后才收到启动命令。这样没有“实验已经执行才加入 Job”的窗口。原 shell 退出后，外层 Guard 继续查询 Job，等待被重定向输出的后代结束；取消时调用 `TerminateJobObject`，确认成员数归零后再报告结束，其他命令不受影响。启动助手意外退出也会触发其 Job 的清理。
 
