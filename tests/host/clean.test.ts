@@ -1,0 +1,251 @@
+import { existsSync } from "node:fs";
+import { mkdir, realpath, rename, writeFile, symlink } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { cleanResearch } from "../../src/cleanup/index.js";
+import { checkProject } from "../../src/client.js";
+import {
+  claimCleanup,
+  projectClaim,
+  projectIdentity,
+} from "../../src/supervisor/project.js";
+import { hash } from "../../src/util.js";
+import { git } from "../support/git.js";
+import { workerFixture, researchFixture } from "../support/research.js";
+import { useServiceFixture } from "../support/service.js";
+
+const { repository, database } = useServiceFixture();
+async function setup() {
+  const { root, repo: path } = await repository();
+  const repo = await realpath(path);
+  const db = database(root);
+  git(repo, "lfs", "install", "--local");
+  await writeFile(
+    join(repo, ".gitattributes"),
+    "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+  );
+  await writeFile(join(repo, "base.bin"), "baseline");
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "baseline");
+  const commit = git(repo, "rev-parse", "HEAD");
+  const baseline = "evo-baseline-" + commit.slice(0, 7);
+  git(repo, "branch", baseline);
+  const add = async (
+    id: string,
+    workerId: string,
+    parentResearchId?: string,
+  ) => {
+    const research = researchFixture(repo, id, commit);
+    research.status = "stopped";
+    db.createResearch(research, { parentResearchId });
+    const worker = workerFixture(research, workerId);
+    db.mutate(id, "finished", (m) =>
+      db.saveWorker(m, { ...worker, status: "failed" }),
+    );
+    const path = worker.worktree_path;
+    git(repo, "worktree", "add", "-q", "-b", worker.branch, path, commit);
+    await writeFile(join(path, "model.bin"), workerId);
+    await writeFile(join(path, "shared.bin"), "shared");
+    git(path, "add", ".");
+    git(path, "commit", "-qm", "worker");
+    const ref = `refs/evoresearch/runs/${id}/${workerId}/1`;
+    git(path, "update-ref", ref, "HEAD");
+    return {
+      id,
+      workerId,
+      path,
+      ref,
+      branch: worker.branch,
+      dir: research.directory,
+    };
+  };
+  const first = await add("aaaaaaaaaaaa", "wwwwwwwwwwww");
+  const lfs = (contents: string) => {
+    const oid = hash(contents);
+    return existsSync(
+      join(
+        repo,
+        ".git",
+        "lfs",
+        "objects",
+        oid.slice(0, 2),
+        oid.slice(2, 4),
+        oid,
+      ),
+    );
+  };
+  const clean = (select: Parameters<typeof cleanResearch>[2]) =>
+    cleanResearch(repo, db.path, select);
+  return { repo, db, add, first, lfs, clean, baseline, commit };
+}
+
+const accept = async (_: string, choices: string[]) => choices[1];
+it("skips the picker for one research, defaults to cancel, and rechecks changed refs", async () => {
+  const { clean, first, repo, lfs } = await setup();
+  const cancel = vi.fn(async (title: string, options: string[]) => {
+    expect(title).toContain(first.id);
+    expect(title).toContain("1 Worker branch");
+    expect(title).toContain("uncommitted");
+    expect(options[0]).toBe("Cancel");
+    return options[0];
+  });
+  expect(await clean(cancel)).toContain("cancelled");
+  expect(cancel).toHaveBeenCalledOnce();
+  await expect(
+    clean(async (...args) => {
+      git(first.path, "commit", "--allow-empty", "-qm", "changed");
+      return accept(...args);
+    }),
+  ).rejects.toThrow(/changed/);
+  expect(git(repo, "show-ref")).toContain(first.ref);
+  expect(existsSync(first.path)).toBe(true);
+  expect(lfs(first.workerId)).toBe(true);
+});
+
+it("only deletes the chosen research, including archived refs and exclusive LFS content", async () => {
+  const { add, first, repo, db, clean, lfs, baseline, commit } = await setup();
+  const second = await add("bbbbbbbbbbbb", "xxxxxxxxxxxx");
+  git(repo, "branch", "evo-zzzzzzzzzzzz");
+  await writeFile(join(first.path, "scratch"), "uncommitted");
+  const select = vi.fn(
+    async (_: string, choices: string[]) =>
+      choices.find((choice) => choice.startsWith(first.id)) ?? choices[1],
+  );
+  const result = await clean(select);
+  expect(select).toHaveBeenCalledTimes(2);
+  expect(result).toContain("Removed 1 local Git LFS");
+  expect(existsSync(first.dir)).toBe(false);
+  expect(existsSync(second.path)).toBe(true);
+  expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(
+    first.path,
+  );
+  const refs = git(repo, "show-ref");
+  expect(refs).not.toContain(first.ref);
+  expect(refs).not.toContain(first.branch);
+  for (const name of [second.ref, second.branch, baseline, "evo-zzzzzzzzzzzz"])
+    expect(refs).toContain(name);
+  expect(git(repo, "rev-parse", "HEAD")).toBe(commit);
+  expect(lfs(first.workerId)).toBe(false);
+  for (const data of ["baseline", "shared", second.workerId])
+    expect(lfs(data)).toBe(true);
+  expect(db.worker(first.id, first.workerId)).toBeDefined();
+  expect(
+    (await checkProject(repo, db.path)).find(
+      (item) => item.research.research_id === first.id,
+    )?.cleaned,
+  ).toBe(true);
+  git(repo, "worktree", "remove", second.path);
+  await clean(accept);
+  expect(git(repo, "show-ref")).not.toContain(second.branch);
+  expect(existsSync(join(repo, ".evoresearch"))).toBe(false);
+  expect(lfs("shared")).toBe(false);
+  expect(lfs("baseline")).toBe(true);
+  expect(await clean(accept)).toContain("No saved research");
+});
+
+it("protects staged data and archived runs shared with other research, including after rollback", async () => {
+  const { add, first, repo, clean, lfs } = await setup();
+  const second = await add("bbbbbbbbbbbb", "xxxxxxxxxxxx");
+  git(first.path, "reset", "--hard", "HEAD^");
+  await writeFile(join(repo, "pending.bin"), first.workerId);
+  git(repo, "add", "pending.bin");
+  git(repo, "update-ref", second.ref, first.ref);
+  await clean(
+    async (_, choices) =>
+      choices.find((choice) => choice.startsWith(first.id)) ?? choices[1],
+  );
+  expect(lfs(first.workerId)).toBe(true);
+  await clean(accept);
+  expect(lfs(first.workerId)).toBe(true);
+  expect(lfs(second.workerId)).toBe(false);
+});
+
+it("blocks deletion of a fork source alone and allows an explicit all selection", async () => {
+  const { add, first, repo, clean, lfs } = await setup();
+  const second = await add("bbbbbbbbbbbb", "xxxxxxxxxxxx", first.id);
+  await expect(
+    clean(async (_, items) => items.find((item) => item.startsWith(first.id))),
+  ).rejects.toThrow(/depends on/);
+  expect(await clean(async () => undefined)).toContain("cancelled");
+  expect(
+    await clean(async (_, options) => {
+      expect(options[0]).toBe("Cancel");
+      return options.length > 2 ? options[1] : undefined;
+    }),
+  ).toContain("cancelled");
+  expect(existsSync(first.path)).toBe(true);
+  expect(existsSync(second.path)).toBe(true);
+  const other = join(repo, ".evoresearch", "keep");
+  await mkdir(other);
+  const select = vi.fn(
+    async (_: string, items: string[]) =>
+      items.find((item) => item.startsWith("All ")) ?? items[1],
+  );
+  await clean(select);
+  expect(select).toHaveBeenCalledTimes(2);
+  expect(existsSync(first.dir)).toBe(false);
+  expect(existsSync(second.dir)).toBe(false);
+  expect(existsSync(other)).toBe(true);
+  expect(lfs("shared")).toBe(false);
+  expect(lfs("baseline")).toBe(true);
+});
+
+it("refuses active research, locked worktrees and concurrent project claims", async () => {
+  const { db, first, clean, repo } = await setup();
+  db.mutate(first.id, "paused", (m) => {
+    m.research.status = "paused";
+  });
+  await expect(clean(accept)).rejects.toThrow(/Stop research/);
+  db.mutate(first.id, "stopped", (m) => {
+    m.research.status = "stopped";
+  });
+  git(repo, "worktree", "lock", first.path);
+  await expect(clean(accept)).rejects.toThrow(/locked/);
+  git(repo, "worktree", "unlock", first.path);
+  const claim = await projectClaim(db, first.id);
+  const release = await claimCleanup(db, await projectIdentity(repo));
+  expect(() => db.immediate(claim)).toThrow(/being cleaned/);
+  await expect(clean(accept)).rejects.toThrow(/being cleaned/);
+  release();
+  expect(existsSync(first.path)).toBe(true);
+});
+
+it("does not follow a substituted research directory", async () => {
+  const { first, clean, repo } = await setup();
+  const saved = join(repo, "saved");
+  await rename(first.dir, saved);
+  await symlink(saved, first.dir, "junction");
+  await expect(clean(accept)).rejects.toThrow(/linked/);
+  expect(existsSync(saved)).toBe(true);
+});
+
+it("leaves custom LFS storage alone and still removes the Worker branch", async () => {
+  const { clean, first, repo, lfs } = await setup();
+  git(repo, "config", "lfs.storage", "../shared-cache");
+  const result = await clean(async (title, options) => {
+    expect(title).toContain("custom Git LFS storage");
+    return accept(title, options);
+  });
+  expect(result).toContain("left untouched");
+  expect(lfs(first.workerId)).toBe(true);
+  expect(git(repo, "show-ref")).not.toContain(first.branch);
+});
+
+it("refuses to remove a Worker branch checked out elsewhere", async () => {
+  const { clean, first, repo } = await setup();
+  const path = join(repo, "outside");
+  git(repo, "worktree", "move", first.path, path);
+  await expect(clean(accept)).rejects.toThrow(/moved/);
+  expect(existsSync(path)).toBe(true);
+  expect(git(repo, "show-ref")).toContain(first.branch);
+});
+
+it("recovers a stale cleanup claim and blocks a pending start once cleaned", async () => {
+  const { db, first, clean, repo } = await setup();
+  const claim = await projectClaim(db, first.id);
+  const key = "project_cleanup:" + (await projectIdentity(repo));
+  db.setMetadata(key, { pid: 2147483647, start: "exited" });
+  expect(await clean(accept)).toContain("Cleaned 1 research run");
+  expect(db.metadata(key)).toBeUndefined();
+  expect(() => db.immediate(claim)).toThrow(/cleaned up/);
+});

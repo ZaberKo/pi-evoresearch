@@ -87,7 +87,10 @@ The Supervisor runs independently in the background. Closing the panel, browser 
 /evoresearch pause                  # Pause new role dialogue and summary requests
 /evoresearch resume                 # Resume and apply task limit changes
 /evoresearch stop                   # Stop roles and managed processes; keep Pi open
+/evoresearch clean                  # Choose stopped research and permanently remove its local files and Git data
 ```
+
+Run `/evoresearch clean` after stopping all research in the project. Choose one run or all runs, then review the deletion summary. With one run, Pi goes straight to confirmation. **This deletes uncommitted and ignored files in the selected directories**, Worker branches, archived run refs and exclusive local Git LFS objects. Baselines, SQLite records and Pi sessions remain. Cleaned research is read-only and cannot be forked.
 
 `pause` blocks new dialogue and summary requests from Researcher, Worker and Reviewer. Requests already sent, tools and background experiments can finish. Plugins handle their own model requests. `resume` continues the current sessions, including active Agents waiting after an API error, and can apply changed limits in `research.md` without resetting spent budget. Researcher errors pause the research; fix the cause before resuming. Proposal and time budgets only limit new Workers. To continue a stopped research, use `start` and choose it as the source of a fork. The fork has its own budget and event history and can inspect the source's saved Workers and runs. The source stays stopped.
 

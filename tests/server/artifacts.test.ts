@@ -93,6 +93,31 @@ it("reads submitted report and result from their recorded commit instead of late
   expect(JSON.parse(await read("result", recorded))).toEqual(result);
 });
 
+it("keeps submitted results and reports readable from SQLite after manual cleanup", async () => {
+  const f = await fixture();
+  const worker = artifactWorker(f, {
+    final_commit: "a".repeat(40),
+    result: { primary: { loss: 1 }, auxiliary: {}, selected_runs: [1] },
+  });
+  worker.report = {
+    file_path: join(worker.experiment_path, "report.md"),
+    content: "Saved report",
+  };
+  f.store.mutate(f.service.researchId, "completed", (m) =>
+    f.store.saveWorker(m, worker),
+  );
+  f.store.markResearchCleaned(f.service.researchId);
+  const read = (kind: string) =>
+    readArtifact(f.store, f.service.researchId, {
+      workerId: worker.worker_id,
+      kind,
+      evaluationId: null,
+    });
+  expect(await read("report")).toBe("Saved report");
+  expect(JSON.parse(await read("result"))).toEqual(worker.result);
+  await expect(read("log")).rejects.toThrow(/removed by .*clean/);
+});
+
 it("returns the tail of a large recorded execution log without a partial first line", async () => {
   const f = await fixture();
   const worker = artifactWorker(f, { status: "evaluating", finished_at: null });

@@ -87,7 +87,10 @@ Supervisor 在后台独立运行。关闭面板、浏览器或前台 Pi 不会�
 /evoresearch pause                  # 暂停三个角色的新对话和摘要请求
 /evoresearch resume                 # 恢复研究并应用任务限制变更
 /evoresearch stop                   # 停止角色与托管进程，保留 Pi
+/evoresearch clean                  # 选择已停止的研究，永久清理其本地文件和 Git 数据
 ```
+
+停止项目里的研究后，运行 `/evoresearch clean`，选择一项或全部，再核对删除清单。只有一项时直接进入确认。**选中目录里的未提交修改和被 Git 忽略的文件也会删除**，同时清理 Worker 分支、实验归档引用和研究独占的本地 Git LFS 对象。保留 baseline、SQLite 记录和 Pi 会话。清理后的研究只能查看，不能再从它派生新研究。
 
 `pause` 阻止 Researcher、Worker 和 Reviewer 发起新的对话和摘要请求。已发出的请求、工具和后台实验可以完成。插件自行发起的请求由插件管理。`resume` 继续原会话，包括因 API 错误等待恢复的当前 Agent，并可应用 `research.md` 的限制变更，不重置已用预算。Researcher 出错会暂停研究，排除原因后再恢复。proposal 和时间预算只限制新 Worker。继续已停止的研究时，用 `start` 并选择它作为派生来源。派生研究有独立的预算和事件历史，仍可查看来源研究的 Worker 与实验记录。
 

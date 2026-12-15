@@ -261,6 +261,13 @@ export class Store {
       duplicate: true as const,
     };
   }
+  /** Project files are gone, but the saved population and sessions remain readable. */
+  researchCleaned(researchId: string): boolean {
+    return this.metadata("research_cleaned:" + researchId) !== undefined;
+  }
+  markResearchCleaned(researchId: string) {
+    this.setMetadata("research_cleaned:" + researchId, Date.now());
+  }
   hasResearch(researchId: string): boolean {
     return !!this.orm
       .select({ id: tables.researches.id })

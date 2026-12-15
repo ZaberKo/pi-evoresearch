@@ -49,8 +49,10 @@ import {
   type SupervisorRun,
 } from "./supervisor/run-record.js";
 import {
+  checkCleanupOwner,
   projectConflictMessage,
   projectIdentity,
+  requireNoCleanup,
 } from "./supervisor/project.js";
 import { discoverResearchResources } from "./pi/resources.js";
 import { claimAttachment, releaseAttachment } from "./attachment.js";
@@ -141,6 +143,7 @@ export async function checkProject(cwd: string, dbPath = statePath()) {
     research: Research;
     owner: "alive" | "stopped" | "unknown";
     unclean: boolean;
+    cleaned?: boolean;
   }[] = [];
   try {
     await discardUnregisteredSupervisorReceipts(store);
@@ -152,7 +155,8 @@ export async function checkProject(cwd: string, dbPath = statePath()) {
         continue;
       }
       if (identity !== common) continue;
-      await reconcileStoppedResearch(store, record.research_id);
+      const cleaned = store.researchCleaned(record.research_id);
+      if (!cleaned) await reconcileStoppedResearch(store, record.research_id);
       const research = store.getResearch(record.research_id);
       const run = research.supervisor_instance_id
         ? store.metadata<SupervisorRun>(
@@ -164,6 +168,7 @@ export async function checkProject(cwd: string, dbPath = statePath()) {
         : undefined;
       records.push({
         research,
+        ...(cleaned ? { cleaned: true } : {}),
         owner: await researchOwnerState(research),
         unclean: run?.exit?.reason === "unclean_exit",
       });
@@ -344,14 +349,17 @@ export async function startResearch(
       ),
     );
   await assertBaselineUnchanged(task, baseline.commit);
-  const parent = options.parentResearchId
+  const source = options.parentResearchId
     ? project.find(
         ({ research }) => research.research_id === options.parentResearchId,
-      )?.research
+      )
     : undefined;
+  const parent = source?.research;
   if (options.parentResearchId && !parent)
     fail("The source research does not belong to this project.");
   if (parent) {
+    if (source?.cleaned)
+      fail("This research was cleaned up and can no longer be forked.");
     const sourceTask = researchTask(parent);
     if (
       sourceTask.repo !== task.repo ||
@@ -381,6 +389,8 @@ export async function startResearch(
   let claimed = false;
   let researchId: string | undefined;
   try {
+    const common = await projectIdentity(task.repo);
+    await checkCleanupOwner(store, common);
     const researchRoot = await safePath(task.repo, ".evoresearch", false);
     await mkdir(researchRoot, { recursive: true, mode: 0o700 });
     const reserved = await reserveResearchDirectory(store, researchRoot);
@@ -413,7 +423,10 @@ export async function startResearch(
       store.createResearch(research, {
         parentResearchId: parent?.research_id,
         initialize(source) {
+          requireNoCleanup(store, common);
           if (!source) return;
+          if (store.researchCleaned(source.research_id))
+            fail("This research was cleaned up and can no longer be forked.");
           requireSupervisorCommandCleanup(store, source.research_id);
           setForkResearcherContext(
             store,

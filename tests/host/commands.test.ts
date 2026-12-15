@@ -8,6 +8,7 @@ import {
   type RegisteredCommand,
 } from "@earendil-works/pi-coding-agent";
 import host from "../../src/host.js";
+import { cleanResearch } from "../../src/cleanup/index.js";
 import * as client from "../../src/client.js";
 import {
   mkdtempSync,
@@ -23,6 +24,7 @@ import { mergeConfig } from "../../src/config/index.js";
 import type { Snapshot } from "../../src/protocol/index.js";
 import { migrateDatabase } from "../../src/store/migrate.js";
 import { confirmResearchCleanup } from "../../src/supervisor/recovery.js";
+vi.mock("../../src/cleanup/index.js", () => ({ cleanResearch: vi.fn() }));
 vi.mock("../../src/store/migrate.js", () => ({ migrateDatabase: vi.fn() }));
 vi.mock("../../src/supervisor/recovery.js", async (original) => ({
   ...(await original<typeof import("../../src/supervisor/recovery.js")>()),
@@ -110,6 +112,40 @@ afterEach(() => {
     selection.dashboardConfig = undefined;
   }
   vi.unstubAllEnvs();
+});
+
+it("requires interactive selection for clean and rejects direct arguments", async () => {
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  host({
+    registerTool() {},
+    on: vi.fn(),
+    registerCommand: (_name: string, command: typeof registered) => {
+      registered = command;
+    },
+  } as unknown as ExtensionAPI);
+  const ctx = {
+    cwd: "/project",
+    hasUI: true,
+    ui: { notify: vi.fn(), select: vi.fn() },
+  } as unknown as ExtensionCommandContext;
+  expect(registered.getArgumentCompletions?.("cle")).toEqual([
+    expect.objectContaining({ value: "clean" }),
+  ]);
+  await registered.handler("clean all", ctx);
+  await registered.handler("clean", { ...ctx, hasUI: false });
+  expect(cleanResearch).not.toHaveBeenCalled();
+  vi.mocked(cleanResearch).mockImplementationOnce(async (_cwd, _db, select) => {
+    await select("Confirm", ["Cancel"]);
+    return "Cleanup cancelled.";
+  });
+  await registered.handler("clean", ctx);
+  expect(cleanResearch).toHaveBeenCalledWith(
+    ctx.cwd,
+    client.statePath(),
+    expect.any(Function),
+  );
+  expect(ctx.ui.select).toHaveBeenCalledWith("Confirm", ["Cancel"]);
+  expect(ctx.ui.notify).toHaveBeenLastCalledWith("Cleanup cancelled.", "info");
 });
 
 it("asks for explicit confirmation before migrating the Pi profile database", async () => {

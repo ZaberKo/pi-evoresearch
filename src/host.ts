@@ -23,6 +23,7 @@ import {
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { resolveConfig } from "./config/index.js";
 import { repositoryRoot } from "./git.js";
+import { cleanResearch } from "./cleanup/index.js";
 import { projectConflictMessage } from "./supervisor/project.js";
 import {
   confirmResearchCleanup,
@@ -73,6 +74,7 @@ function requireNoArguments(action: string, rest: string[]) {
 const COMMANDS = [
   "help",
   "check",
+  "clean",
   "migrate-db",
   "confirm-cleanup",
   "start",
@@ -85,6 +87,7 @@ const COMMANDS = [
   "resume",
 ];
 const COMMAND_DESCRIPTIONS: Record<string, string> = {
+  clean: "Delete local files and Worker branches for stopped research",
   "migrate-db": "Back up and upgrade the saved research database",
   "confirm-cleanup": "Confirm manual cleanup of a stopped research",
   attach: "Connect to an existing research; choose one or provide its ID",
@@ -95,6 +98,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
 };
 const HELP = [
   "/evoresearch check · validate research.md and required Pi plugins",
+  "/evoresearch clean · select stopped research to delete its files, Worker branches, run refs and exclusive local LFS data",
   "/evoresearch migrate-db · back up and upgrade the saved research database",
   "/evoresearch confirm-cleanup <research_id> · confirm manual cleanup after a failed process check",
   "/evoresearch start [user_prompt] · start from research.md with optional user input",
@@ -310,6 +314,20 @@ export default function evoresearch(pi: ExtensionAPI) {
           ctx.ui.notify(HELP, "info");
           return;
         }
+        if (action === "clean") {
+          requireNoArguments(action, rest);
+          if (!ctx.hasUI)
+            throw new Error(
+              "Open interactive Pi to select and confirm research cleanup.",
+            );
+          const result = await cleanResearch(
+            ctx.cwd,
+            statePath(),
+            (title, options) => ctx.ui.select(title, options),
+          );
+          ctx.ui.notify(result, "info");
+          return;
+        }
         if (action === "migrate-db") {
           requireNoArguments(action, rest);
           const path = statePath();
@@ -390,16 +408,18 @@ export default function evoresearch(pi: ExtensionAPI) {
               ? await checkTask(ctx.cwd, projectTrusted)
               : null;
           const project = checked?.project ?? (await checkProject(ctx.cwd));
-          const existing = project.map(
-            (record) =>
-              "Existing research: " +
-              record.research.research_id +
-              " · " +
-              record.owner +
-              (record.unclean
-                ? " · previous exit was incomplete; interruption records reconciled (actual exit time/cause unknown)."
-                : ""),
-          );
+          const existing = project
+            .filter((record) => !record.cleaned)
+            .map(
+              (record) =>
+                "Existing research: " +
+                record.research.research_id +
+                " · " +
+                record.owner +
+                (record.unclean
+                  ? " · previous exit was incomplete; interruption records reconciled (actual exit time/cause unknown)."
+                  : ""),
+            );
           const checkLevel = project.some((record) => record.unclean)
             ? "warning"
             : "info";
@@ -424,6 +444,7 @@ export default function evoresearch(pi: ExtensionAPI) {
               ),
             );
           const saved = project
+            .filter((record) => !record.cleaned)
             .map(({ research }) => research)
             .filter((research) => research.supervisor_instance_id);
           let parentResearchId: string | undefined;
@@ -528,21 +549,19 @@ export default function evoresearch(pi: ExtensionAPI) {
               throw new Error(
                 "Research selection requires interactive Pi. Use /evoresearch attach <research_id>.",
               );
-            const saved = (await checkProject(ctx.cwd)).map(
-              ({ research }) => research,
-            );
+            const saved = await checkProject(ctx.cwd);
             if (!saved.length)
               throw new Error("No saved research exists for this Git project.");
             const choices = saved.map(
-              (item) =>
-                `${item.research_id} · ${researchTask(item).title} · ${item.status} · ${new Date(item.created_at).toLocaleString()}`,
+              ({ research: item, cleaned }) =>
+                `${item.research_id} · ${researchTask(item).title} · ${cleaned ? "files cleaned" : item.status} · ${new Date(item.created_at).toLocaleString()}`,
             );
             const choice = await ctx.ui.select(
               "Attach to research from this Git project",
               choices,
             );
             if (!choice) return;
-            researchId = saved[choices.indexOf(choice)]?.research_id;
+            researchId = saved[choices.indexOf(choice)]?.research.research_id;
             if (!researchId) return;
           }
           const value = await attachResearch(researchId);

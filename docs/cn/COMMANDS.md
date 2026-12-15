@@ -23,6 +23,7 @@
 | `/evoresearch view`                 | 打开已选定研究的 TUI                                                                                                                                                                               |
 | `/evoresearch dashboard`            | 启动或复用 Dashboard 服务，并打印完整访问链接                                                                                                                                                      |
 | `/evoresearch stop`                 | 停止当前研究的角色和托管进程，保存日志、中断状态；Pi 保持运行                                                                                                                                      |
+| `/evoresearch clean`                | 选择当前项目的一项或全部已停止研究，确认后删除本地研究目录、Worker 分支、实验归档引用和独占的 LFS 对象 |
 | `/evoresearch pause`                | 阻止三个正式角色发起新的对话和摘要请求，已发出的请求、工具和后台实验可以完成                                                                                                                                                          |
 | `/evoresearch resume`               | 恢复 paused 研究；继续当前 Agent，必要时恢复故障 Researcher，并读取原路径 `research.md` 的限制变更                                                                                           |
 
@@ -35,6 +36,15 @@
 在任意目录的普通 Pi 输入框执行 `/evoresearch migrate-db`。确认框默认选中 **Cancel**，选择 **Back up and migrate** 才会开始备份与升级。升级成功后会显示备份路径。[支持范围与升级步骤](DATABASE.md#数据库迁移)
 
 若启动报错提示旧 Supervisor 的清理结果无法确认，先检查该研究遗留的 Git、shell 和实验进程并结束它们，再从交互式 Pi 执行 `/evoresearch confirm-cleanup <research_id>`。该命令可以在任意目录执行，无需 attach。EvoResearch 会检查已登记的 Supervisor、Agent、ProcessGuard 和相关实验进程，再请操作者确认。确认只对本次 Supervisor 实例生效，原清理结果仍保留。成功后可重新执行 `start`。
+
+## 手动清理研究文件
+
+先停止该 Git 项目中的研究，再从项目目录的交互式 Pi 运行 `/evoresearch clean`。无需 attach。命令只列出当前 Pi 配置目录的数据库中属于当前检出目录、尚未清理的研究。
+
+1. 有多项时，按研究 ID、创建时间和标题选择一项，或选 **All research runs**。只有一项时跳过此步。若其他研究仍从选中研究派生，先清理这些派生研究，或选择全部。
+2. 核对项目路径、删除范围和数量。默认选中 **Cancel**，按 Esc 也会取消。选择 **Delete permanently** 才执行。
+
+**清理会丢弃所选目录内所有未提交修改、被忽略的文件和日志。** 保留 prepare 创建的 baseline、SQLite 记录与 Pi 会话。通过 `attach` 仍可只读查看历史记录、已提交的报告和结果。已清理的研究标记为 `files cleaned`，无法再从它派生新研究。具体范围见[清理与备份](STORAGE.md#清理与备份)。
 
 ## 暂停与恢复的准确含义
 
