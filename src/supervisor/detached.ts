@@ -1,4 +1,4 @@
-import { mkdir, open } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { spawnRuntimeProcess } from "../process/spawn.js";
 import { Store } from "../store/index.js";
@@ -24,7 +24,7 @@ export async function startSupervisor(
     const research = store.getResearch(researchId);
     version = research.state_version;
     const directory = research.directory;
-    await mkdir(directory, { recursive: true });
+    // startResearch reserved this directory. Never recreate it after clean.
     const logPath = join(directory, "supervisor.log");
     const log = await open(logPath, "a", 0o600);
     try {

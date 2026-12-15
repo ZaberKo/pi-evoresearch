@@ -1,5 +1,7 @@
+import { checkProject } from "../../src/client.js";
 import { git } from "../../src/git.js";
 import { vi, afterEach, expect, it } from "vitest";
+import { mkdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { processIdentity } from "../../src/process/identity.js";
 import { supervisorFixture } from "../support/supervisor.js";
@@ -26,6 +28,7 @@ it("claims one research per Git project atomically, including linked worktrees",
   await git(root, ["worktree", "add", "--detach", linked]);
   expect(await projectIdentity(linked)).toBe(await projectIdentity(root));
   const other = researchFixture(linked, "mnopqrstuvwx");
+  await mkdir(other.directory, { recursive: true });
   store.createResearch(other);
   const first = await projectClaim(store, s.research_id);
   const second = await projectClaim(store, other.research_id);
@@ -36,6 +39,12 @@ it("claims one research per Git project atomically, including linked worktrees",
     m.research.supervisor_start_identity = identity;
     return {};
   });
+  expect(await checkProject(linked, store.path)).toContainEqual(
+    expect.objectContaining({
+      owner: "alive",
+      research: expect.objectContaining({ research_id: s.research_id }),
+    }),
+  );
   expect(() =>
     store.mutate(other.research_id, "claim", () => {
       second();
@@ -76,7 +85,6 @@ it("claims one research per Git project atomically, including linked worktrees",
 });
 
 it("checks and reconciles only the selected Git project, retaining abnormal-exit warnings", async () => {
-  const { checkProject } = await import("../../src/client.js");
   const { root, store, s } = await supervisorFixture();
   const unrelated = await supervisorFixture();
   const other = researchFixture(unrelated.root, "mnopqrstuvwx");
@@ -117,4 +125,66 @@ it("blocks an unknown previous owner without claiming it is running", async () =
   await expect(projectClaim(store, other.research_id)).rejects.toThrow(
     `Cannot confirm that research ${s.research_id}`,
   );
+});
+
+it("lists only local research directories with matching stored roots, newest research first", async () => {
+  const { root, store, s } = await supervisorFixture();
+  const nested = join(root, "src");
+  await mkdir(nested);
+  const older = researchFixture(root, "000000000001");
+  older.created_at = s.created_at - 1000;
+  store.createResearch(older);
+  await mkdir(older.directory);
+  const unrelated = researchFixture(nested, "cccccccccccc");
+  store.createResearch(unrelated);
+  await mkdir(join(root, ".evoresearch", unrelated.research_id));
+  await mkdir(join(root, ".evoresearch", "dddddddddddd"));
+  await mkdir(join(root, ".evoresearch", "keep"));
+  const records = await checkProject(nested, store.path);
+  expect(records.map(({ research }) => research.research_id)).toEqual([
+    s.research_id,
+    older.research_id,
+  ]);
+});
+
+it("does not offer research from a previous repository at the same path", async () => {
+  const { root, store } = await supervisorFixture();
+  const repo = join(root, "project");
+  await mkdir(repo);
+  await git(repo, ["init", "--quiet"]);
+  const source = researchFixture(repo, "old000000001");
+  source.status = "stopped";
+  source.supervisor_instance_id = "previous";
+  store.createResearch(source);
+  await mkdir(source.directory, { recursive: true });
+  await rename(repo, join(root, "backup"));
+  await mkdir(repo);
+  await git(repo, ["init", "--quiet"]);
+  expect(await checkProject(repo, store.path)).toEqual([]);
+  expect(store.hasResearch(source.research_id)).toBe(true);
+});
+
+it("still checks the active project owner after its research directory disappears", async () => {
+  const { projectClaim } = await import("../../src/supervisor/project.js");
+  const { root, store, s } = await supervisorFixture();
+  const claim = await projectClaim(store, s.research_id);
+  const identity = await processIdentity(process.pid);
+  store.mutate(s.research_id, "claim", (m) => {
+    claim();
+    m.research.supervisor_pid = process.pid;
+    m.research.supervisor_start_identity = identity;
+  });
+  await rename(s.directory, join(root, "backup"));
+  expect(await checkProject(root, store.path)).toMatchObject([
+    { owner: "alive", filesMissing: true },
+  ]);
+  store.mutate(s.research_id, "stop", (m) => {
+    m.research.supervisor_pid = null;
+    m.research.supervisor_start_identity = null;
+    m.research.status = "stopped";
+  });
+  expect(await checkProject(root, store.path)).toEqual([]);
+  expect(await checkProject(root, store.path, "history")).toMatchObject([
+    { owner: "stopped", filesMissing: true },
+  ]);
 });

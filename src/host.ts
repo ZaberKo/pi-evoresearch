@@ -1,5 +1,3 @@
-import { realpath } from "node:fs/promises";
-import { join, resolve } from "node:path";
 import { createBackgroundExtension } from "./background/extension.js";
 import type {
   ExtensionAPI,
@@ -22,7 +20,6 @@ import {
 } from "./client.js";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { resolveConfig } from "./config/index.js";
-import { repositoryRoot } from "./git.js";
 import { cleanResearch } from "./cleanup/index.js";
 import { projectConflictMessage } from "./supervisor/project.js";
 import {
@@ -414,8 +411,7 @@ export default function evoresearch(pi: ExtensionAPI) {
               ? await checkTask(ctx.cwd, projectTrusted)
               : null;
           const project = checked?.project ?? (await checkProject(ctx.cwd));
-          const retained = project.filter((record) => !record.cleaned);
-          const existing = retained.map(
+          const existing = project.map(
             (record) =>
               "Existing research: " +
               record.research.research_id +
@@ -425,7 +421,7 @@ export default function evoresearch(pi: ExtensionAPI) {
                 ? " · previous exit was incomplete; interruption records reconciled (actual exit time/cause unknown)."
                 : ""),
           );
-          const checkLevel = retained.some((record) => record.unclean)
+          const checkLevel = project.some((record) => record.unclean)
             ? "warning"
             : "info";
           if (checked) {
@@ -448,52 +444,44 @@ export default function evoresearch(pi: ExtensionAPI) {
                 active.owner === "unknown",
               ),
             );
-          const saved = retained
+          const previous = project
             .map(({ research }) => research)
-            .filter((research) => research.supervisor_instance_id);
+            .filter(
+              (research) =>
+                research.status === "stopped" &&
+                research.supervisor_instance_id,
+            );
           let parentResearchId: string | undefined;
           let researcherForkMode: ResearcherForkMode | undefined;
-          if (ctx.hasUI && saved.length) {
-            const repo = await repositoryRoot(ctx.cwd);
-            // Locate the task for the picker. Startup handles reading and validation.
-            const taskPath = await realpath(join(repo, "research.md")).catch(
-              () => undefined,
+          if (ctx.hasUI && previous.length) {
+            const choices = [
+              "Start a new independent research",
+              ...previous.map(
+                (research) =>
+                  "Fork " +
+                  research.research_id +
+                  " · " +
+                  new Date(research.created_at).toLocaleString() +
+                  " · " +
+                  research.status,
+              ),
+            ];
+            const choice = await ctx.ui.select(
+              "Start fresh or fork a stopped research?",
+              choices,
             );
-            const previous = saved.filter(
-              ({ research_instructions }) =>
-                resolve(research_instructions.file_path) === taskPath,
-            );
-            if (previous.length) {
-              const choices = [
-                "Start a new independent research",
-                ...previous.map(
-                  (research) =>
-                    "Fork " +
-                    research.research_id +
-                    " · " +
-                    new Date(research.created_at).toLocaleString() +
-                    " · " +
-                    research.status,
-                ),
-              ];
-              const choice = await ctx.ui.select(
-                "Start fresh or fork a stopped research?",
-                choices,
+            if (!choice) return;
+            const parent = previous[choices.indexOf(choice) - 1];
+            parentResearchId = parent?.research_id;
+            if (parent?.researcher_session?.leaf_id) {
+              const summary = "Continue from summary";
+              const history = "Continue with original conversation";
+              const context = await ctx.ui.select(
+                "How should the Researcher continue?",
+                [summary, history],
               );
-              if (!choice) return;
-              const parent = previous[choices.indexOf(choice) - 1];
-              parentResearchId = parent?.research_id;
-              if (parent?.researcher_session?.leaf_id) {
-                const summary = "Continue from summary";
-                const history = "Continue with original conversation";
-                const context = await ctx.ui.select(
-                  "How should the Researcher continue?",
-                  [summary, history],
-                );
-                if (!context) return;
-                researcherForkMode =
-                  context === history ? "history" : "summary";
-              }
+              if (!context) return;
+              researcherForkMode = context === history ? "history" : "summary";
             }
           }
           await attach(
@@ -553,12 +541,12 @@ export default function evoresearch(pi: ExtensionAPI) {
               throw new Error(
                 "Research selection requires interactive Pi. Use /evoresearch attach <research_id>.",
               );
-            const saved = await checkProject(ctx.cwd);
+            const saved = await checkProject(ctx.cwd, statePath(), "history");
             if (!saved.length)
               throw new Error("No saved research exists for this Git project.");
             const choices = saved.map(
-              ({ research: item, cleaned }) =>
-                `${item.research_id} · ${researchTask(item).title} · ${cleaned ? "files cleaned" : item.status} · ${new Date(item.created_at).toLocaleString()}`,
+              ({ research: item, filesMissing }) =>
+                `${item.research_id} · ${researchTask(item).title} · ${filesMissing ? "files unavailable" : item.status} · ${new Date(item.created_at).toLocaleString()}`,
             );
             const choice = await ctx.ui.select(
               "Attach to research from this Git project",

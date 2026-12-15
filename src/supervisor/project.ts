@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import { gitOutputPath } from "../git.js";
 import { processIdentity } from "../process/identity.js";
 import { inspectProcess } from "../process/state.js";
-import { researchTask } from "../task/index.js";
+import { hasResearchDirectory } from "../research-directory.js";
 import { fail } from "../util.js";
 import type { Store } from "../store/index.js";
 import {
@@ -24,6 +24,10 @@ export async function projectIdentity(repo: string): Promise<string> {
 const ownerKey = (common: string) => "project_owner:" + common;
 const cleanupKey = (common: string) => "project_cleanup:" + common;
 type CleanupOwner = { pid: number; start: string | null };
+
+export function projectOwner(store: Store, common: string) {
+  return store.metadata<string>(ownerKey(common));
+}
 
 // A Pi process can exit in the middle of cleanup. Only release its claim when
 // the same owner is still recorded after checking the process identity.
@@ -63,10 +67,8 @@ export function recordProjectCleanup(
   ids: Set<string>,
 ) {
   store.immediate(() => {
-    for (const id of ids) store.markResearchCleaned(id);
-    const key = ownerKey(common);
-    const previous = store.metadata<string>(key);
-    if (previous && ids.has(previous)) store.deleteMetadata(key);
+    const previous = projectOwner(store, common);
+    if (previous && ids.has(previous)) store.deleteMetadata(ownerKey(common));
   });
 }
 
@@ -85,12 +87,10 @@ export async function projectClaim(
   store: Store,
   researchId: string,
 ): Promise<() => void> {
-  const common = await projectIdentity(
-    researchTask(store.getResearch(researchId)).repo,
-  );
-  const key = ownerKey(common);
+  const paths = store.paths(researchId);
+  const common = await projectIdentity(paths.root);
   await checkCleanupOwner(store, common);
-  const previous = store.metadata<string>(key);
+  const previous = projectOwner(store, common);
   const ownerIdentity = (
     research: ReturnType<Store["getResearch"]> | undefined,
   ) =>
@@ -111,10 +111,10 @@ export async function projectClaim(
   }
   return () => {
     requireNoCleanup(store, common);
-    if (store.researchCleaned(researchId))
-      fail("The research files have been cleaned up. Start a new research.");
+    if (!hasResearchDirectory(paths.directory))
+      fail("The research directory is missing. Start a new research.");
     if (
-      store.metadata<string>(key) !== previous ||
+      projectOwner(store, common) !== previous ||
       (previous &&
         ownerIdentity(store.getResearch(previous)) !==
           ownerIdentity(previousOwner))
@@ -123,6 +123,6 @@ export async function projectClaim(
         "Another research is starting in this Git project; run /evoresearch start again.",
       );
     if (previous) requireSupervisorCommandCleanup(store, previous);
-    store.setMetadata(key, researchId);
+    store.setMetadata(ownerKey(common), researchId);
   };
 }

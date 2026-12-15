@@ -189,7 +189,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:41233:127.0.0.1:40233 research-s
 - `/evoresearch resume`：恢复 paused 研究及当前 API 等待的 Agent，读取已连接研究原路径的 `research.md` 应用限制变更。Researcher 内部故障时确认旧角色收尾后重新打开原会话，同时解除全局暂停；原本暂停的初始化也会继续。可以修改未提交的限制，但不能顺带更改任务正文、Research spec 或 baseline。
 - `/evoresearch check`：读取 `research.md`，核对该项目的遗留状态，提醒已有研究和异常退出，不启动 Agent。
 - `/evoresearch migrate-db`：升级当前 Pi 配置目录的数据库并保存备份。先停止共用该库的研究，再按[数据库迁移](DATABASE.md#数据库迁移)的步骤执行。
-- `/evoresearch start [user_prompt]`：可附本次启动的用户输入，读取 `research.md` 并先执行检查；已有运行实例时拒绝重复启动；否则选择全新开始或从同任务的已停止研究派生，成功后后续命令针对这项研究。
+- `/evoresearch start [user_prompt]`：可附本次启动的用户输入。已有运行实例时拒绝重复启动。可全新开始，或从当前项目中仍保留研究目录的已停止研究派生。选定后读取任务文件并检查启动条件。
 - `/evoresearch attach [research_id]`：连接已有研究。省略 ID 时交互选择；不新建研究，也不重启已停止的角色。
 - `/evoresearch stop`：停止角色和托管进程，记录日志和中断状态，保留 Pi 运行；仍可使用 `view`/`dashboard` 只读查看，继续研究可再次 start 并选择从旧研究派生。
 

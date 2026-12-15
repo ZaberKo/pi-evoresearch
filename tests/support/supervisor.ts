@@ -1,6 +1,6 @@
 import { researchFixture, workerFixture } from "./research.js";
 import { onTestFinished, vi } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../../src/git.js";
@@ -35,7 +35,7 @@ export async function supervisorFixture(options: SupervisorOptions = {}) {
           ? [...spawnOptions.stdio]
           : ["ignore", "pipe", "pipe"],
       }) as unknown as GuardedChild;
-  const root = await mkdtemp(join(tmpdir(), "evo-supervisor-"));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "evo-supervisor-")));
   const cleanups: (() => Promise<void> | void)[] = [
     () => rm(root, { recursive: true, force: true }),
   ];
@@ -58,6 +58,7 @@ export async function supervisorFixture(options: SupervisorOptions = {}) {
   const store = new Store(join(root, "agent", "evoresearch", "state.sqlite"));
   onCleanup(() => store.close());
   const s = researchFixture(root);
+  await mkdir(s.directory, { recursive: true });
   store.createResearch(s);
   const w = workerFixture(s);
   store.mutate(s.research_id, "worker_fixture", (m) => store.saveWorker(m, w));

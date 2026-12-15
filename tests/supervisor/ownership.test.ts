@@ -169,6 +169,7 @@ it("preserves read-only recovery but blocks repository handover without a comman
     f.s.research_id,
   );
   const another = researchFixture(f.root, "another-research");
+  await mkdir(another.directory, { recursive: true });
   f.store.createResearch(another);
   await expect(
     new Supervisor(f.store, another.research_id).run(),
@@ -207,6 +208,7 @@ it("confirms cleanup after the repository moves and allows a new research at the
   await mkdir(repo);
   await git(repo, ["init", "--quiet"]);
   const old = researchFixture(repo, "old000000001");
+  await mkdir(old.directory, { recursive: true });
   f.store.createResearch(old);
   const ready = deferred<void>();
   const supervisor = new Supervisor(f.store, old.research_id, {
@@ -243,6 +245,7 @@ it("confirms cleanup after the repository moves and allows a new research at the
     `state.sqlite.guard-supervisor-${old.research_id}-${instance}.cleanup.json`,
   );
   const next = researchFixture(repo, "new000000001");
+  await mkdir(next.directory, { recursive: true });
   f.store.createResearch(next);
   f.store.immediate(await projectClaim(f.store, next.research_id));
   expect(f.store.metadata("project_owner:" + identity)).toBe(next.research_id);
@@ -268,6 +271,7 @@ it("lets the operator confirm one blocked run while preserving the missing recei
     } satisfies SupervisorRun);
   });
   const next = researchFixture(f.root, "new000000001");
+  await mkdir(next.directory, { recursive: true });
   f.store.createResearch(next);
   const claim = await projectClaim(f.store, next.research_id);
   expect(() => f.store.immediate(claim)).toThrow(

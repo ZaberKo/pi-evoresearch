@@ -6,7 +6,8 @@ import { git, repositoryRoot } from "../git.js";
 import type { Research } from "../protocol/index.js";
 import { executionProcessState } from "../resources/process-group.js";
 import { Store } from "../store/index.js";
-import { researches, workers } from "../store/schema.js";
+import { PopulationReader } from "../store/population.js";
+import { workers } from "../store/schema.js";
 import { requireSupervisorCommandCleanup } from "../supervisor/processes.js";
 import {
   claimCleanup,
@@ -50,27 +51,19 @@ async function localResearch(repo: string, db: string) {
         `Stop research ${research.research_id} before cleaning this Git project.`,
       );
   }
-  return records
-    .filter(
-      ({ research, cleaned }) =>
-        !cleaned && researchTask(research).repo === repo,
-    )
-    .map(({ research }) => research);
+  return records.map(({ research }) => research);
 }
 
-async function checkStopped(store: Store, ids: Set<string>) {
-  for (const row of store.orm
-    .select({ id: researches.id, parent: researches.parent_research_id })
-    .from(researches)
-    .all()) {
-    if (
-      row.parent &&
-      ids.has(row.parent) &&
-      !ids.has(row.id) &&
-      !store.researchCleaned(row.id)
-    )
+async function checkStopped(store: Store, ids: Set<string>, local: Research[]) {
+  // An intervening fork directory may have been removed manually.
+  for (const { research_id } of local) {
+    if (ids.has(research_id)) continue;
+    const source = new PopulationReader(store, research_id)
+      .ancestorIds()
+      .find((id) => ids.has(id));
+    if (source)
       fail(
-        `Research ${row.id} still depends on ${row.parent}. Clean the fork first or select all research.`,
+        `Research ${research_id} still depends on ${source}. Clean the fork first or select all research.`,
       );
   }
   for (const id of ids) {
@@ -234,7 +227,7 @@ export async function cleanResearch(cwd: string, db: string, select: Select) {
   const ids = new Set(selected.map((r) => r.research_id));
   const store = new Store(db);
   try {
-    await checkStopped(store, ids);
+    await checkStopped(store, ids, items);
     const plan = await inventory(store, repo, ids);
     if (plan.directories.some((dir) => inside(dir, resolve(cwd))))
       fail("Open Pi outside the selected research directories before cleanup.");
@@ -272,7 +265,7 @@ export async function cleanResearch(cwd: string, db: string, select: Select) {
         fail(
           "Research or Git targets changed. Run /evoresearch clean again to review the new selection.",
         );
-      await checkStopped(store, ids);
+      await checkStopped(store, ids, current);
       try {
         await removeFiles(repo, plan);
         recordProjectCleanup(store, common, ids);

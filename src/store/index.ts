@@ -261,13 +261,6 @@ export class Store {
       duplicate: true as const,
     };
   }
-  /** Project files are gone, but the saved population and sessions remain readable. */
-  researchCleaned(researchId: string): boolean {
-    return this.metadata("research_cleaned:" + researchId) !== undefined;
-  }
-  markResearchCleaned(researchId: string) {
-    this.setMetadata("research_cleaned:" + researchId, Date.now());
-  }
   hasResearch(researchId: string): boolean {
     return !!this.orm
       .select({ id: tables.researches.id })
@@ -288,10 +281,15 @@ export class Store {
     this.roots.set(row.research_id, row.project_root);
     return this.paths(row.research_id).research(row);
   }
-  researches(): Research[] {
+  researches(ids?: readonly string[]): Research[] {
+    if (ids?.length === 0) return [];
     return this.orm
       .select({ data: tables.researches.data })
       .from(tables.researches)
+      .where(
+        ids &&
+          sql`${tables.researches.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+      )
       .all()
       .map(({ data }) => this.readResearch(data));
   }

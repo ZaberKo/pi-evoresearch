@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -22,6 +22,7 @@ it.each(["ready", "exit", "disconnect"] as const)(
     const root = await mkdtemp(join(tmpdir(), "evo-slow-startup-"));
     const store = new Store(join(root, "state.sqlite"));
     const research = researchFixture(root);
+    await mkdir(research.directory, { recursive: true });
     store.createResearch(research);
     const events = new EventEmitter();
     const child = Object.assign(events, {

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
@@ -239,7 +239,7 @@ it.each([
 );
 
 it("runs a real headless Researcher and dispatches persisted user commands through native Pi", async () => {
-  const { mkdir, writeFile } = await import("node:fs/promises");
+  const { writeFile } = await import("node:fs/promises");
   const { git } = await import("../../src/git.js");
   const { Supervisor } = await import("../../src/supervisor/main.js");
   const { mergeConfig } = await import("../../src/config/index.js");
@@ -500,6 +500,7 @@ it.each([
           researchId === "previous" && !closed ? "dead" : null,
         last_error: null,
       });
+    await mkdir(join(root, ".evoresearch", "next"), { recursive: true });
     store.setMetadata(supervisorRunKey("previous", "dead-owner"), {
       started_at: null,
       ...(closed

@@ -69,6 +69,7 @@ export async function httpFixture(
     supervisor_start_identity: null,
     last_error: null,
   };
+  mkdirSync(research.directory, { recursive: true });
   store.createResearch(research);
   const service = new ResearchService(store, name);
   server = await startServer(store, service, {

@@ -132,8 +132,11 @@ export class ResearchPaths {
     readonly id: string,
     readonly sessionFile: (id: string) => string,
   ) {}
+  get directory() {
+    return join(this.root, ".evoresearch", this.id);
+  }
   worker(id: string) {
-    return workerPaths(join(this.root, ".evoresearch", this.id), id);
+    return workerPaths(this.directory, id);
   }
   session(ref: StoredSession | null): SessionRef | null {
     if (!ref) return null;
@@ -147,7 +150,7 @@ export class ResearchPaths {
     });
     return {
       ...fields,
-      directory: join(this.root, ".evoresearch", this.id),
+      directory: this.directory,
       baseline: {
         ...row.baseline,
         directory: resolve(this.root, row.baseline.directory),

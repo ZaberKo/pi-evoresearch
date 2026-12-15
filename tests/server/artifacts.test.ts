@@ -106,7 +106,7 @@ it("keeps submitted results and reports readable from SQLite after manual cleanu
   f.store.mutate(f.service.researchId, "completed", (m) =>
     f.store.saveWorker(m, worker),
   );
-  f.store.markResearchCleaned(f.service.researchId);
+  rmSync(f.service.research().directory, { recursive: true });
   const read = (kind: string) =>
     readArtifact(f.store, f.service.researchId, {
       workerId: worker.worker_id,
@@ -115,7 +115,7 @@ it("keeps submitted results and reports readable from SQLite after manual cleanu
     });
   expect(await read("report")).toBe("Saved report");
   expect(JSON.parse(await read("result"))).toEqual(worker.result);
-  await expect(read("log")).rejects.toThrow(/removed by .*clean/);
+  await expect(read("log")).rejects.toThrow(/log is unavailable/);
 });
 
 it("returns the tail of a large recorded execution log without a partial first line", async () => {

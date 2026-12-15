@@ -21,6 +21,10 @@ import type {
 } from "./protocol/index.js";
 import { Store } from "./store/index.js";
 import {
+  hasResearchDirectory,
+  localResearchIds,
+} from "./research-directory.js";
+import {
   assertBaselineUnchanged,
   checkBaseline,
 } from "./evaluation/baseline.js";
@@ -52,6 +56,7 @@ import {
   checkCleanupOwner,
   projectConflictMessage,
   projectIdentity,
+  projectOwner,
   requireNoCleanup,
 } from "./supervisor/project.js";
 import { discoverResearchResources } from "./pi/resources.js";
@@ -134,30 +139,70 @@ export async function checkTask(cwd: string, projectTrusted?: boolean) {
     projectTrusted: settings.isProjectTrusted(),
   };
 }
-/** List the current Git project's researches after reconciling interrupted runs. */
-export async function checkProject(cwd: string, dbPath = statePath()) {
+
+// Only attach includes history whose files are no longer in the checkout.
+async function projectHistory(store: Store, common: string) {
+  const roots = new Map<string, boolean>();
+  const records: Research[] = [];
+  for (const research of store.researches()) {
+    const root = store.paths(research.research_id).root;
+    if (!roots.has(root)) {
+      const identity = await projectIdentity(root).catch(() => undefined);
+      roots.set(root, identity === common);
+    }
+    if (roots.get(root)) records.push(research);
+  }
+  return records;
+}
+
+async function checkoutResearches(store: Store, repo: string, common: string) {
+  const ids = await localResearchIds(repo);
+  // The owner can be in a linked worktree or have lost its directory. Include
+  // it for the process check even if it cannot be a local fork source.
+  const owner = projectOwner(store, common);
+  if (owner) ids.push(owner);
+  return store
+    .researches(ids)
+    .filter(
+      ({ research_id }) =>
+        research_id === owner || store.paths(research_id).root === repo,
+    );
+}
+
+export async function checkProject(
+  cwd: string,
+  dbPath = statePath(),
+  scope: "checkout" | "history" = "checkout",
+) {
   if (!existsSync(dbPath)) return [];
-  const common = await projectIdentity(cwd);
+  const repo = await repositoryRoot(cwd);
+  const common = await projectIdentity(repo);
   const store = new Store(dbPath);
   const records: {
     research: Research;
     owner: "alive" | "stopped" | "unknown";
     unclean: boolean;
-    cleaned?: boolean;
+    filesMissing?: boolean;
   }[] = [];
   try {
     await discardUnregisteredSupervisorReceipts(store);
-    for (const record of store.researches()) {
-      let identity: string;
-      try {
-        identity = await projectIdentity(researchTask(record).repo);
-      } catch {
-        continue;
-      }
-      if (identity !== common) continue;
-      const cleaned = store.researchCleaned(record.research_id);
-      if (!cleaned) await reconcileStoppedResearch(store, record.research_id);
+    const candidates =
+      scope === "history"
+        ? await projectHistory(store, common)
+        : await checkoutResearches(store, repo, common);
+    for (const record of candidates) {
+      const filesMissing = !hasResearchDirectory(record.directory);
+      if (!filesMissing || scope === "checkout")
+        await reconcileStoppedResearch(store, record.research_id);
       const research = store.getResearch(record.research_id);
+      const owner = await researchOwnerState(research);
+      // A non-local owner can block startup but is never offered for fork or cleanup.
+      if (
+        scope === "checkout" &&
+        owner === "stopped" &&
+        (filesMissing || store.paths(record.research_id).root !== repo)
+      )
+        continue;
       const run = research.supervisor_instance_id
         ? store.metadata<SupervisorRun>(
             supervisorRunKey(
@@ -168,8 +213,8 @@ export async function checkProject(cwd: string, dbPath = statePath()) {
         : undefined;
       records.push({
         research,
-        ...(cleaned ? { cleaned: true } : {}),
-        owner: await researchOwnerState(research),
+        ...(filesMissing ? { filesMissing: true } : {}),
+        owner,
         unclean: run?.exit?.reason === "unclean_exit",
       });
     }
@@ -356,10 +401,12 @@ export async function startResearch(
     : undefined;
   const parent = source?.research;
   if (options.parentResearchId && !parent)
-    fail("The source research does not belong to this project.");
+    fail(
+      "The source research is no longer available in this checkout. Run /evoresearch start again.",
+    );
   if (parent) {
-    if (source?.cleaned)
-      fail("This research was cleaned up and can no longer be forked.");
+    if (!parent.supervisor_instance_id)
+      fail("The source research never started and cannot be forked.");
     const sourceTask = researchTask(parent);
     if (
       sourceTask.repo !== task.repo ||
@@ -425,8 +472,10 @@ export async function startResearch(
         initialize(source) {
           requireNoCleanup(store, common);
           if (!source) return;
-          if (store.researchCleaned(source.research_id))
-            fail("This research was cleaned up and can no longer be forked.");
+          if (!hasResearchDirectory(source.directory))
+            fail(
+              "The source research directory is missing. Start an independent research.",
+            );
           requireSupervisorCommandCleanup(store, source.research_id);
           setForkResearcherContext(
             store,

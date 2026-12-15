@@ -195,12 +195,12 @@ Supervisor 的凭据还记录启动它的 Supervisor PID 和启动身份（`owne
 
 ### 手动清理
 
-`/evoresearch clean` 根据当前 Pi 数据库中的研究和 Worker ID 确定删除范围。确认后，命令重新核对项目、进程和 Git 状态。若项目仍有研究在运行、相关进程退出情况无法确认、worktree 被锁定或移到别处，清理会停止。
+`/evoresearch clean` 先列出当前检出目录下的 `.evoresearch/<research-id>/`，再用当前 Pi 数据库中的 `project_root` 核对归属。手动删除研究目录会让该研究从 `start` 和 `clean` 的候选列表消失，可能留下 Worker 分支和 LFS 文件。自动回收单个 Worker 的 worktree 会保留研究目录，不影响候选列表。确认后，命令重新核对项目、进程和 Git 状态。若项目仍有研究在运行、相关进程退出情况无法确认、worktree 被锁定或移到别处，清理会停止。
 
 - 对选中研究仍登记的 Worker 执行 `git worktree remove --force`，删除对应的本地 `evo-<worker-id>` 分支与 `refs/evoresearch/runs/<research-id>/…` 归档引用。先前自动回收了 worktree 的 Worker 也会清理分支。保留 `evo-baseline-*`、其他分支和远端数据。
 - 删除选中的 `.evoresearch/<research-id>/`，包括未提交文件、被忽略的文件和日志。仅在 `.evoresearch/` 已空时删除该父目录。无法从当前数据库确认归属的其他目录会保留。
 - 在移除引用前，从所选 Worker 分支、分支 reflog、Worker 暂存区和实验归档收集 LFS 指针。这样也能找到已回退的提交和只暂存过的文件。移除引用后检查保留的 Git 引用、reflog 和暂存区，只删除已无引用的候选对象。跳过自定义 LFS 存储。普通 Git 对象由 Git 自行回收，命令不会清空 reflog 或执行全仓库 prune。
-- SQLite 和原生会话仍保留。已清理研究的报告和结果从 SQLite 读取。无法再查看其执行日志，也无法用它作为新研究的来源。
+- SQLite 和原生会话仍保留。研究目录缺失时，历史报告和结果从 SQLite 读取。无法再查看其执行日志，也无法用它作为新研究的来源。
 
 ### 自动回收 worktree
 

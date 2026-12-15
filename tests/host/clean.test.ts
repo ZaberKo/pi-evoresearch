@@ -132,10 +132,16 @@ it("only deletes the chosen research, including archived refs and exclusive LFS 
   for (const data of ["baseline", "shared", second.workerId])
     expect(lfs(data)).toBe(true);
   expect(db.worker(first.id, first.workerId)).toBeDefined();
+  expect(db.metadata("research_cleaned:" + first.id)).toBeUndefined();
   expect(
-    (await checkProject(repo, db.path)).find(
+    (await checkProject(repo, db.path)).map(
+      ({ research }) => research.research_id,
+    ),
+  ).toEqual([second.id]);
+  expect(
+    (await checkProject(repo, db.path, "history")).find(
       (item) => item.research.research_id === first.id,
-    )?.cleaned,
+    )?.filesMissing,
   ).toBe(true);
   git(repo, "worktree", "remove", second.path);
   await clean(accept);
@@ -251,7 +257,12 @@ it("recovers a stale cleanup claim and blocks a pending start once cleaned", asy
   db.setMetadata(key, { pid: 2147483647, start: "exited" });
   expect(await clean(accept)).toContain("Cleaned 1 research run");
   expect(db.metadata(key)).toBeUndefined();
-  expect(() => db.immediate(claim)).toThrow(/cleaned up/);
+  expect(() => db.immediate(claim)).toThrow(/directory is missing/);
+  const { startSupervisor } = await import("../../src/supervisor/detached.js");
+  await expect(startSupervisor(db.path, first.id)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(existsSync(first.dir)).toBe(false);
 });
 
 it("restores the prepared Git state without switching branches or changing the user's work", async () => {
@@ -330,4 +341,19 @@ it("keeps the current branch intact when it is itself selected for deletion", as
   expect(git(repo, "branch", "--show-current")).toBe(first.branch);
   expect(git(repo, "show-ref")).toBe(before);
   expect(existsSync(first.dir)).toBe(true);
+});
+
+it("protects a source still used by a fork when the intermediate directory is missing", async () => {
+  const { db, repo, first, clean } = await setup();
+  const middle = researchFixture(repo, "bbbbbbbbbbbb");
+  const last = researchFixture(repo, "cccccccccccc");
+  middle.status = last.status = "stopped";
+  db.createResearch(middle, { parentResearchId: first.id });
+  db.createResearch(last, { parentResearchId: middle.research_id });
+  await mkdir(last.directory);
+  await expect(
+    clean(async (_, items) => items.find((item) => item.startsWith(first.id))),
+  ).rejects.toThrow(
+    `Research ${last.research_id} still depends on ${first.id}`,
+  );
 });

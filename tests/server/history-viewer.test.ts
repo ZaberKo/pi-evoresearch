@@ -46,7 +46,7 @@ it("serves saved conversations after stopping without starting a Supervisor or a
   const f = await fixture();
   await git(f.root, ["init", "--quiet"]);
   expect(
-    (await checkProject(f.root, join(f.root, "state.db"))).map(
+    (await checkProject(f.root, join(f.root, "state.db"), "history")).map(
       ({ research }) => research.research_id,
     ),
   ).toEqual([f.service.researchId]);

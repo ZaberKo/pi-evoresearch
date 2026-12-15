@@ -461,13 +461,11 @@ it.each(["new", "fork", "summary", "history", "cancel", "cancel-mode"])(
     );
     const cancelled = choice === "cancel" || choice === "cancel-mode";
     const repo = realpathSync(mkdtempSync(join(tmpdir(), "evo-start-picker-")));
-    const taskPath = join(repo, "research.md");
-    execFileSync("git", ["init", "--quiet"], { cwd: repo });
-    writeFileSync(taskPath, "A task that has not been prepared yet.");
     vi.mocked(client.checkProject).mockResolvedValue([
       {
         research: {
           ...fixture.research,
+          status: "stopped",
           supervisor_instance_id: "old",
           researcher_session: hasConversation
             ? {
@@ -478,13 +476,19 @@ it.each(["new", "fork", "summary", "history", "cancel", "cancel-mode"])(
                 branch_hash: "0".repeat(64),
               }
             : null,
-          research_instructions: {
-            ...fixture.research.research_instructions,
-            file_path: taskPath,
-          },
         },
         owner: "stopped",
         unclean: true,
+      },
+      {
+        research: {
+          ...fixture.research,
+          research_id: "unstarted",
+          status: "stopped",
+          supervisor_instance_id: null,
+        },
+        owner: "stopped",
+        unclean: false,
       },
     ]);
     vi.mocked(client.startResearch).mockResolvedValue(connection);
@@ -527,6 +531,14 @@ it.each(["new", "fork", "summary", "history", "cancel", "cancel-mode"])(
         '先看 "A" 和 worker\'s 结果。\n路径 C:\\data\\test；表达式 <x> & {{value}}';
       await registered.handler("start " + startupInput, ctx);
       expect(ctx.ui.select).toHaveBeenCalledTimes(hasConversation ? 2 : 1);
+      expect(ctx.ui.select).toHaveBeenNthCalledWith(
+        1,
+        "Start fresh or fork a stopped research?",
+        [
+          "Start a new independent research",
+          expect.stringContaining("Fork research · "),
+        ],
+      );
       if (hasConversation)
         expect(ctx.ui.select).toHaveBeenNthCalledWith(
           2,
@@ -599,12 +611,6 @@ it.each([false, true])(
     vi.mocked(client.checkTask).mockResolvedValue({
       path: "/tmp/research.md",
       project: [
-        {
-          research: { ...fixture.research, research_id: "cleaned" },
-          owner: "stopped",
-          unclean: true,
-          cleaned: true,
-        },
         { research: fixture.research, owner: "stopped", unclean },
         {
           research: { ...fixture.research, research_id: "another" },
@@ -628,9 +634,6 @@ it.each([false, true])(
       hasUI: true,
       ui: { notify },
     } as unknown as ExtensionCommandContext);
-    expect(notify.mock.calls[0]?.[0]).not.toContain(
-      "Existing research: cleaned",
-    );
     expect(notify).toHaveBeenCalledExactlyOnceWith(
       expect.stringMatching(
         /Existing research: research[\s\S]*Existing research: another[\s\S]*Task checks passed/,
@@ -965,7 +968,11 @@ it.each(["view", "dashboard"])(
         expect.stringContaining("older · Research · stopped"),
       ]),
     );
-    expect(client.checkProject).toHaveBeenCalledWith("/project");
+    expect(client.checkProject).toHaveBeenCalledWith(
+      "/project",
+      client.statePath(),
+      "history",
+    );
     expect(client.attachResearch).toHaveBeenCalledWith("older");
     expect(client.startResearch).not.toHaveBeenCalled();
     await registered.handler(action, ctx);

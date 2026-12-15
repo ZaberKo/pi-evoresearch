@@ -1,3 +1,4 @@
+import { hasResearchDirectory } from "../research-directory.js";
 import { open } from "node:fs/promises";
 import type { Store } from "../store/index.js";
 import { experimentRelativePath } from "../worker-paths.js";
@@ -56,7 +57,7 @@ export async function readArtifact(
       fail("This Worker has no submitted measured result", "not_found");
     if (!worker.report || !worker.final_commit)
       fail("No report at this point", "not_found");
-    if (store.researchCleaned(worker.research_id))
+    if (!hasResearchDirectory(store.paths(worker.research_id).directory))
       return options.kind === "report"
         ? worker.report.content
         : JSON.stringify(worker.result, null, 2);
@@ -67,8 +68,11 @@ export async function readArtifact(
         (options.kind === "result" ? "/result.json" : "/report.md"),
     );
   } else if (options.kind === "log") {
-    if (store.researchCleaned(worker.research_id))
-      fail("The execution log was removed by /evoresearch clean.", "not_found");
+    if (!hasResearchDirectory(store.paths(worker.research_id).directory))
+      fail(
+        "The research directory is missing. The execution log is unavailable.",
+        "not_found",
+      );
     const visible = snapshot.evaluations.filter(
       (item) => item.worker_id === options.workerId,
     );
