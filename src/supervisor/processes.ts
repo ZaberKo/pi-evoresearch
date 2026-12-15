@@ -224,9 +224,10 @@ export async function reconcileRoleCleanup(
   store: Store,
   researchId: string,
   liveNonces?: ReadonlySet<string>,
+  candidates = listRoleRuntimes(store, researchId),
 ): Promise<void> {
   const research = store.getResearch(researchId);
-  for (const { target, runtime } of listRoleRuntimes(store, researchId)) {
+  for (const { target, runtime } of candidates) {
     if (
       liveNonces?.has(runtime.nonce) ||
       !runtime.cleanup ||

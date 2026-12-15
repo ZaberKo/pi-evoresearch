@@ -411,6 +411,10 @@ export const TERMINAL_WORKERS: ReadonlySet<WorkerStatus> = new Set([
   "failed",
   "interrupted",
 ]);
+export const NONTERMINAL_WORKER_STATUSES = WORKER_STATUSES.filter(
+  (status) => !TERMINAL_WORKERS.has(status),
+);
+
 /** Limit serialized model responses, never the evidence saved in Git and SQLite. */
 export const MAX_WORKER_OUTPUT_CHARS = 500_000;
 export const PROTOCOL_VERSION = 4;

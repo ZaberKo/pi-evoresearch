@@ -477,3 +477,47 @@ it("shares LLM capacity across role channels and withdraws pending requests on p
     expect(counts()).toMatchObject({ active: 0, queued: 0 }),
   );
 });
+
+it("detects a Reviewer exiting without a result after the initial scheduling pass", async () => {
+  const reviewer = deferred<void>();
+  const f = await supervisorFixture({
+    runRole: async (options) => {
+      if (options.role === "reviewer") return reviewer.promise;
+      await new Promise<void>((resolve) =>
+        options.signal!.addEventListener("abort", () => resolve(), {
+          once: true,
+        }),
+      );
+    },
+  });
+  const workerId = f.w.worker_id;
+  patchWorker(f.supervisor.service, workerId, { status: "running" });
+  await f.internal.launch("researcher");
+  await f.internal.launch("worker", workerId);
+  await f.internal.schedule();
+  const allWorkers = vi.spyOn(f.store, "workers");
+  f.supervisor.service.startReview(
+    workerId,
+    { commit: f.w.parent_commit },
+    "round",
+    "reviewer",
+  );
+  await f.internal.launch("reviewer", workerId, "round", {
+    commit: f.w.parent_commit,
+  });
+  await f.internal.schedule();
+  const runtime = () =>
+    readRoleRuntime(f.store, f.s.research_id, "review:round")!;
+  expect(runtime().done).toBeFalsy();
+  reviewer.resolve();
+  await vi.waitFor(() => expect(f.internal.hasRoleTask(runtime())).toBe(false));
+  await f.internal.schedule();
+  expect(runtime()).toMatchObject({
+    done: true,
+    error: "Reviewer exited before returning feedback",
+  });
+  const version = f.store.getResearch(f.s.research_id).state_version;
+  await f.internal.schedule();
+  expect(f.store.getResearch(f.s.research_id).state_version).toBe(version);
+  expect(allWorkers).not.toHaveBeenCalled();
+});

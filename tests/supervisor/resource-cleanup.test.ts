@@ -298,3 +298,42 @@ it("consumes an unregistered Agent receipt only after its Supervisor and writers
   });
   expect(readRoleRuntime(f.store, ...key)?.guard_pid).toBeUndefined();
 });
+
+it("keeps checking a terminal Worker's missing receipt across live scheduling passes", async () => {
+  const { writeGuardReport, databaseGuardReport } =
+    await import("../../src/resources/guard-report.js");
+  const f = await supervisorFixture({
+    runRole: async ({ signal }) => {
+      await new Promise<void>((resolve) =>
+        signal!.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    },
+  });
+  const key = [f.s.research_id, f.w.worker_id] as const;
+  patchWorker(f.supervisor.service, f.w.worker_id, { status: "failed" });
+  const runtime = {
+    ...runtimeFixture("worker"),
+    worker_id: f.w.worker_id,
+    done: true,
+    guard_pid: 2147483647,
+    cleanup: { status: "pending" as const },
+  };
+  writeRoleRuntime(f.store, ...key, runtime);
+  await f.internal.schedule();
+  expect(readRoleRuntime(f.store, ...key)?.cleanup?.status).toBe("unconfirmed");
+  await f.internal.schedule();
+  const report = databaseGuardReport(
+    f.store.path,
+    "worker",
+    f.w.worker_id,
+    runtime.nonce,
+  );
+  writeGuardReport(report, {
+    pid: runtime.guard_pid,
+    confirmed: true,
+    errors: [],
+  });
+  await f.internal.schedule();
+  expect(readRoleRuntime(f.store, ...key)?.cleanup?.status).toBe("confirmed");
+  await expect(readFile(report.path)).rejects.toMatchObject({ code: "ENOENT" });
+});

@@ -10,7 +10,7 @@ import {
   type Provider,
 } from "@earendil-works/pi-ai";
 import { describe, expect, it, vi } from "vitest";
-import { LLMScheduler } from "../../src/llm/index.js";
+import { LLMRequestHandler } from "../../src/llm/request.js";
 import { sleep } from "../../src/util.js";
 
 async function waitFor(predicate: () => boolean) {
@@ -60,7 +60,7 @@ describe("real LLM stream leases", () => {
 
     const backend = controlled();
     const streams = Array.from({ length: 6 }, () =>
-      new LLMScheduler(queue.openSource(), 30000).wrapStream(
+      new LLMRequestHandler(queue.openSource(), 30000).wrapStream(
         backend.provider.streamSimple.bind(backend.provider),
       )(backend.model, normalizeContext({ messages: [] })),
     );
@@ -95,9 +95,10 @@ describe("real LLM stream leases", () => {
       );
       return stream;
     });
-    const gate = new LLMScheduler(queue.openSource(), timeoutMs).wrapStream(
-      produce,
-    );
+    const gate = new LLMRequestHandler(
+      queue.openSource(),
+      timeoutMs,
+    ).wrapStream(produce);
     const result = await retryAssistantCall(
       () => gate(backend.model, normalizeContext({ messages: [] })).result(),
       { enabled: true, maxRetries: 1, baseDelayMs: 1 },
@@ -136,7 +137,7 @@ describe("real LLM stream leases", () => {
           },
         }),
     };
-    const result = await new LLMScheduler(queue.openSource(), 30000)
+    const result = await new LLMRequestHandler(queue.openSource(), 30000)
       .wrapStream(provider.streamSimple.bind(provider))(
         backend.model,
         normalizeContext({ messages: [] }),
@@ -152,7 +153,7 @@ describe("real LLM stream leases", () => {
     const queue = new LLMQueue(1);
 
     const backend = controlled(),
-      gate = new LLMScheduler(queue.openSource(), 30000).wrapStream(
+      gate = new LLMRequestHandler(queue.openSource(), 30000).wrapStream(
         backend.provider.streamSimple.bind(backend.provider),
       );
     const first = gate(backend.model, normalizeContext({ messages: [] }));
@@ -175,7 +176,7 @@ describe("real LLM stream leases", () => {
   it("cancels queued requests without touching the active stream", async () => {
     const queue = new LLMQueue(1);
 
-    const scheduler = new LLMScheduler(queue.openSource(), 30000),
+    const scheduler = new LLMRequestHandler(queue.openSource(), 30000),
       release = await scheduler.acquire(),
       abort = new AbortController();
     const cancellation = new Error("Caller cancelled queued request");
@@ -209,8 +210,8 @@ describe("real LLM stream leases", () => {
   it("round-robins sources within a research while keeping each source FIFO", async () => {
     const queue = new LLMQueue(1);
 
-    const researcher = new LLMScheduler(queue.openSource(), 30000),
-      worker = new LLMScheduler(queue.openSource(), 30000);
+    const researcher = new LLMRequestHandler(queue.openSource(), 30000),
+      worker = new LLMRequestHandler(queue.openSource(), 30000);
     const release = await researcher.acquire();
     const order: string[] = [];
     const first = researcher.acquire().then((release) => {
@@ -243,7 +244,7 @@ describe("real LLM stream leases", () => {
     const queue = new LLMQueue(1);
     const timeoutMs = 20;
     const backend = controlled(),
-      gate = new LLMScheduler(queue.openSource(), timeoutMs).wrapStream(
+      gate = new LLMRequestHandler(queue.openSource(), timeoutMs).wrapStream(
         backend.provider.streamSimple.bind(backend.provider),
       );
     const running = gate(backend.model, normalizeContext({ messages: [] }));
@@ -264,7 +265,7 @@ describe("real LLM stream leases", () => {
       const caller = new AbortController();
       const owner = new AbortController();
       const notify = vi.fn();
-      const scheduler = new LLMScheduler(
+      const scheduler = new LLMRequestHandler(
         queue.openSource(),
         timeoutMs,
         owner.signal,
@@ -308,7 +309,7 @@ describe("real LLM stream leases", () => {
     const timeoutMs = 20;
     const backend = controlled();
     const notify = vi.fn();
-    const scheduler = new LLMScheduler(
+    const scheduler = new LLMRequestHandler(
       queue.openSource(),
       timeoutMs,
       undefined,
@@ -340,10 +341,15 @@ describe("real LLM stream leases", () => {
 
     const backend = controlled();
     const notify = vi.fn();
-    const scheduler = new LLMScheduler(queue.openSource(), 30000, undefined, {
-      cancellationGraceMs: 10,
-      onUnresponsiveCancellation: notify,
-    });
+    const scheduler = new LLMRequestHandler(
+      queue.openSource(),
+      30000,
+      undefined,
+      {
+        cancellationGraceMs: 10,
+        onUnresponsiveCancellation: notify,
+      },
+    );
     const release = await scheduler.acquire();
     const controller = new AbortController();
     const running = scheduler.wrapStream(
@@ -367,7 +373,7 @@ describe("real LLM stream leases", () => {
       const queue = new LLMQueue(1);
       const timeoutMs = seconds * 1000;
       const backend = controlled();
-      const running = new LLMScheduler(
+      const running = new LLMRequestHandler(
         queue.openSource(),
         timeoutMs,
       ).wrapStream(backend.provider.streamSimple.bind(backend.provider))(
@@ -392,7 +398,7 @@ describe("real LLM stream leases", () => {
           throw new Error("provider failed");
         },
       } as Provider;
-    const result = await new LLMScheduler(queue.openSource(), 30000)
+    const result = await new LLMRequestHandler(queue.openSource(), 30000)
       .wrapStream(bad.streamSimple.bind(bad))(
         fake.model,
         normalizeContext({ messages: [] }),
@@ -412,7 +418,7 @@ it.each(["global", "owner"])(
     const backend = controlled();
     let paused = false;
     const slots = queue.openSource();
-    const scheduler = new LLMScheduler(slots, 30000, undefined, {
+    const scheduler = new LLMRequestHandler(slots, 30000, undefined, {
       waitBeforeRequest: async () => {
         while (paused) await sleep(5);
       },
@@ -451,7 +457,7 @@ it.each(["resume", "cancel"])(
     const healthyOwner = new AbortController();
     let suspended = false;
     const suspendedSlots = queue.openSource();
-    const waitingScheduler = new LLMScheduler(
+    const waitingScheduler = new LLMRequestHandler(
       suspendedSlots,
       30000,
       suspendedOwner.signal,
@@ -466,7 +472,7 @@ it.each(["resume", "cancel"])(
         },
       },
     );
-    let releaseHolder: (() => void) | undefined = await new LLMScheduler(
+    let releaseHolder: (() => void) | undefined = await new LLMRequestHandler(
       queue.openSource(),
       30000,
     ).acquire();
@@ -487,7 +493,11 @@ it.each(["resume", "cancel"])(
       suspended = true;
       suspendedSlots.suspend();
       await waitFor(() => queue.counts().queued === 0);
-      healthy = new LLMScheduler(queue.openSource(), 30000, healthyOwner.signal)
+      healthy = new LLMRequestHandler(
+        queue.openSource(),
+        30000,
+        healthyOwner.signal,
+      )
         .acquire()
         .then((release) => {
           releaseHealthy = release;
@@ -552,7 +562,7 @@ it("returns a slot when cancellation overtakes a delayed grant reply", async () 
   const delayed = new Promise<void>((resolve) => {
     reply = resolve;
   });
-  const scheduler = new LLMScheduler(
+  const scheduler = new LLMRequestHandler(
     {
       async acquire(id) {
         const granted = await source.acquire(id);

@@ -7,7 +7,7 @@ import {
   fauxProvider,
   type Provider,
 } from "@earendil-works/pi-ai";
-import { LLMScheduler } from "../../src/llm/index.js";
+import { LLMRequestHandler } from "../../src/llm/request.js";
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check: () => boolean) {
   const deadline = Date.now() + 3000;
@@ -82,7 +82,7 @@ it.each(["owner", "caller"] as const)(
     const stop = new AbortController();
     const caller = new AbortController();
     const onInfrastructureFailure = vi.fn();
-    const scheduler = new LLMScheduler(f.slots, 30000, stop.signal, {
+    const scheduler = new LLMRequestHandler(f.slots, 30000, stop.signal, {
       onInfrastructureFailure,
     });
     const stream = scheduler.wrapStream(f.backend.streamSimple.bind(f.backend))(
@@ -113,7 +113,7 @@ it.each(["owner", "caller"] as const)(
 it("queued requests cancelled during shutdown settle without starting a transport", async () => {
   const f = fixture();
   const stop = new AbortController();
-  const scheduler = new LLMScheduler(f.slots, 30000, stop.signal);
+  const scheduler = new LLMRequestHandler(f.slots, 30000, stop.signal);
   const release = await scheduler.acquire();
   const waiting = scheduler.wrapStream(f.backend.streamSimple.bind(f.backend))(
     f.fake.getModel(),
@@ -129,7 +129,7 @@ it("queued requests cancelled during shutdown settle without starting a transpor
 
 it("a slot-release RPC failure aborts before any success event", async () => {
   const f = fixture();
-  const stream = new LLMScheduler(f.slots, 30000).wrapStream(
+  const stream = new LLMRequestHandler(f.slots, 30000).wrapStream(
     f.backend.streamSimple.bind(f.backend),
   )(f.fake.getModel(), normalizeContext({ messages: [] }));
   await until(() => !!f.finish);
@@ -161,7 +161,7 @@ it("a slot-release RPC failure aborts before any success event", async () => {
 it("an admission RPC failure notifies once and refuses later work after the channel recovers", async () => {
   const f = fixture();
   const onInfrastructureFailure = vi.fn();
-  const scheduler = new LLMScheduler(f.slots, 30000, undefined, {
+  const scheduler = new LLMRequestHandler(f.slots, 30000, undefined, {
     onInfrastructureFailure,
   });
   const gate = scheduler.wrapStream(f.backend.streamSimple.bind(f.backend));
@@ -195,7 +195,7 @@ it("an admission RPC failure notifies once and refuses later work after the chan
 it("stops Pi retries and queued work on release failure while preserving the provider error and billed response", async () => {
   const f = fixture();
   const onInfrastructureFailure = vi.fn();
-  const scheduler = new LLMScheduler(f.slots, 30000, undefined, {
+  const scheduler = new LLMRequestHandler(f.slots, 30000, undefined, {
     onInfrastructureFailure,
   });
   const gate = scheduler.wrapStream(f.backend.streamSimple.bind(f.backend));
@@ -257,7 +257,7 @@ it("stops Pi retries and queued work on release failure while preserving the pro
 it("a release failure cancels parallel transports without releasing their leases before settlement", async () => {
   const f = fixture(2);
   const onInfrastructureFailure = vi.fn();
-  const gate = new LLMScheduler(f.slots, 30000, undefined, {
+  const gate = new LLMRequestHandler(f.slots, 30000, undefined, {
     onInfrastructureFailure,
   }).wrapStream(f.backend.streamSimple.bind(f.backend));
   const first = gate(f.fake.getModel(), normalizeContext({ messages: [] }));
@@ -299,7 +299,7 @@ it.each(["provider", "transport", "owner", "caller"] as const)(
     const owner = new AbortController();
     const caller = new AbortController();
     const onInfrastructureFailure = vi.fn();
-    const scheduler = new LLMScheduler(f.slots, 30000, owner.signal, {
+    const scheduler = new LLMRequestHandler(f.slots, 30000, owner.signal, {
       onInfrastructureFailure,
     });
     const backend =
@@ -342,7 +342,7 @@ it.each(["provider", "transport", "owner", "caller"] as const)(
 
 it("preserves provider usage when a timeout settles with a billed response", async () => {
   const f = fixture();
-  const stream = new LLMScheduler(f.slots, 10).wrapStream(
+  const stream = new LLMRequestHandler(f.slots, 10).wrapStream(
     f.backend.streamSimple.bind(f.backend),
   )(f.fake.getModel(), normalizeContext({ messages: [] }));
   await until(() => !!f.finish);

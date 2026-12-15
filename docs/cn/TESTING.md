@@ -83,7 +83,7 @@ Supervisor 的 `*-service.test.ts` 直接验证 ResearchService：Worker 派发�
 
 [internal-recovery](../../tests/runner/internal-recovery.test.ts) 验证 Researcher 故障重启沿用原会话，积压通知先写入、唯一恢复输入最后追加，同一次模型请求接收全部内容；输入准备期间新到的 Worker 通知留到后续请求，不重复提醒重启或触发摘要。
 
-[api-recovery](../../tests/runner/api-recovery.test.ts) 还验证首次模型请求前已保存 Researcher 会话引用，避免首次回复完成前进程退出后丢失原会话；API 恢复保留同一进程、会话和排队输入。
+[api-recovery](../../tests/runner/api-recovery.test.ts) 还验证首次模型请求前已保存 Researcher 会话引用，避免首次回复完成前进程退出后丢失原会话；API 恢复保留同一进程和会话。即使错误上报需要跨进程等待，也要先重试失败的请求，再处理排队的 follow-up。
 
 [launch-delivery](../../tests/supervisor/launch-delivery.test.ts) 验证派发成功返回保存前不创建 Worker 进程/worktree；返回丢失或工具失败后，清理新建资源并以事务退还一次 proposal，保留失败原因、拒绝重放旧成功。同一批中已确认的派发不受其他失败调用影响；暂停/API 等待不会撤销进行中的调用。取消先完成、返回后丢失的派发仍正确退还次数；清理中的并发取消不打断事务收尾，已经确认成功的取消不退次数。返回已写入原生 JSONL、但尚未发布会话位置就退出时，仍按实际保存的成功或错误返回处理。
 

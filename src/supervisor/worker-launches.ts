@@ -5,11 +5,17 @@ import { fail } from "../util.js";
 export const undeliveredLaunchReason =
   "Worker launch failed: its successful tool return was not saved before the Researcher exited or the tool failed.";
 
+export const launchStatuses: readonly Worker["status"][] = [
+  "queued",
+  "cancelling",
+  "cancelled",
+];
+
 /** Cancellation can finish before the caller's outcome is known. */
 export function mayHaveUndeliveredLaunch(worker: Worker): boolean {
   return (
     worker.researcher_session_snapshot !== null &&
-    ["queued", "cancelling", "cancelled"].includes(worker.status)
+    launchStatuses.includes(worker.status)
   );
 }
 

@@ -42,7 +42,10 @@ import type {
   CompletionRecord,
   TaskLimits,
 } from "../protocol/index.js";
-import { TERMINAL_WORKERS } from "../protocol/index.js";
+import {
+  NONTERMINAL_WORKER_STATUSES,
+  TERMINAL_WORKERS,
+} from "../protocol/index.js";
 import { Store, type Mutation } from "../store/index.js";
 import {
   deliveryNotice,
@@ -139,10 +142,7 @@ export class ResearchService {
   /** Terminal status does not release a slot while its commands/reviews drain. */
   reservedWorkerIds(): Set<string> {
     const ids = new Set(
-      this.store
-        .workers(this.researchId)
-        .filter((worker) => !TERMINAL_WORKERS.has(worker.status))
-        .map((worker) => worker.worker_id),
+      this.store.workerIds(this.researchId, NONTERMINAL_WORKER_STATUSES),
     );
     for (const { runtime } of listRoleRuntimes(this.store, this.researchId)) {
       if (

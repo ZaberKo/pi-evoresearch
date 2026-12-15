@@ -1,3 +1,4 @@
+import { LLMRequestHandler } from "../../src/llm/request.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -329,3 +330,41 @@ it("accepts a complete summary even when reported input exceeds the configured m
   expect(f.request).toHaveBeenCalledOnce();
   expect(f.manager.buildSessionContext().messages).toEqual(f.before);
 });
+
+it.each([false, true])(
+  "keeps the billed provider failure if cancellation arrives during slot release (retry=%s)",
+  async (enabled) => {
+    const f = await fixture();
+    const controller = new AbortController();
+    const reason = new Error("Research stopped");
+    const handler = new LLMRequestHandler(
+      {
+        acquire: async () => true,
+        release: async () => {
+          controller.abort(reason);
+        },
+      },
+      30000,
+    );
+    f.fake.setResponses([
+      fauxAssistantMessage("", {
+        stopReason: "error",
+        errorMessage: "503 service unavailable",
+      }),
+    ]);
+    const stream = createSummaryStream({
+      ...f,
+      signal: controller.signal,
+      wrapModelStream: handler.wrapStream,
+      retry: { enabled, maxRetries: 2, baseDelayMs: 1 },
+    });
+    await expect(stream(f.model, f.context)).rejects.toMatchObject({
+      message: "503 service unavailable",
+      cause: reason,
+    });
+    expect(f.request).toHaveBeenCalledOnce();
+    expect(
+      f.manager.getEntries().filter((entry) => entry.type === "usage"),
+    ).toHaveLength(1);
+  },
+);

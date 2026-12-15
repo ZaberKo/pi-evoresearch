@@ -129,7 +129,7 @@ Reviewer 的 `keepRecentTokens` 只控制附带的近期摘录，摘要覆盖全
 
 更新任务限制时，启动原文保持不变，当前限制及其变更来源另存数据库。`resume` 不清零已用预算。配置和存储字段见[数据库设计](DATABASE.md)，命令语义见[人工命令](COMMANDS.md)。
 
-实现入口：[config/index.ts](../../src/config/index.ts)、[llm/index.ts](../../src/llm/index.ts)、[pi/context.ts](../../src/pi/context.ts)。
+实现入口：[config/index.ts](../../src/config/index.ts)、[llm/request.ts](../../src/llm/request.ts)、[pi/context.ts](../../src/pi/context.ts)。
 
 ## Dashboard 地址
 

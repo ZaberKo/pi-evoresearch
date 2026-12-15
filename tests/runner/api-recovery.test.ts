@@ -22,7 +22,12 @@ it.each([false, true])(
           ...options,
           async submit(id, method, args) {
             const result = await options.submit(id, method, args);
-            if (method === "api_error") apiErrorReported.resolve();
+            if (method === "api_error") {
+              // Real IPC crosses an event-loop turn. Do not rely on a synchronous
+              // acknowledgement beating Pi's decision to drain its follow-ups.
+              await new Promise<void>((resolve) => setImmediate(resolve));
+              apiErrorReported.resolve();
+            }
             return result;
           },
           modelRuntime: runtime,
@@ -66,7 +71,8 @@ it.each([false, true])(
       });
     let firstRequestSession: SessionRef | null | undefined;
     const apiErrorReported = deferred<void>();
-    const resumedRequest = deferred<void>();
+    const resumedRequest = deferred<string>();
+    let followUpInput: string | undefined;
     fake.setResponses([
       () => {
         firstRequestSession = f.store.getResearch(
@@ -80,22 +86,13 @@ it.each([false, true])(
         return error();
       },
       (context) => {
-        const text = JSON.stringify(context.messages);
-        expect(text).not.toContain("partial output");
-        expect(text.indexOf("Worker outage notification")).toBeGreaterThan(-1);
-        expect(text.indexOf("Worker outage notification")).toBeLessThan(
-          text.indexOf("Research has resumed"),
-        );
-        resumedRequest.resolve();
+        resumedRequest.resolve(JSON.stringify(context.messages));
         return fauxAssistantMessage(
           "Continuing from the original conversation.",
         );
       },
       (context) => {
-        expect(queued).toBe(true);
-        expect(JSON.stringify(context.messages.at(-1))).toContain(
-          "Earlier accepted user input",
-        );
+        followUpInput = JSON.stringify(context.messages.at(-1));
         return fauxAssistantMessage("Follow-up answered.");
       },
     ]);
@@ -137,8 +134,17 @@ it.each([false, true])(
         }),
       );
       f.supervisor.service.resume("resume-outage");
-      await resumedRequest.promise;
+      const resumedInput = await resumedRequest.promise;
       await handles[0]!.session.waitForIdle();
+      expect(resumedInput).not.toContain("partial output");
+      expect(resumedInput).not.toContain("Earlier accepted user input");
+      expect(resumedInput).toContain("Worker outage notification");
+      expect(resumedInput.indexOf("Worker outage notification")).toBeLessThan(
+        resumedInput.indexOf("Research has resumed"),
+      );
+      if (queued)
+        expect(followUpInput).toContain("Earlier accepted user input");
+      else expect(followUpInput).toBeUndefined();
       expect(fake.state.callCount).toBe(queued ? 4 : 3);
       expect(handles).toHaveLength(1);
       expect(handles[0]!.sessionRef()).toMatchObject({

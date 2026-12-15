@@ -1,6 +1,7 @@
 import { AgentStorageError } from "./errors.js";
 import {
   undeliveredLaunchReason,
+  launchStatuses,
   mayHaveUndeliveredLaunch,
 } from "./worker-launches.js";
 import {
@@ -33,13 +34,14 @@ import {
 } from "../util.js";
 import { processIdentity } from "../process/identity.js";
 import {
+  NONTERMINAL_WORKER_STATUSES,
   TERMINAL_WORKERS,
   type Role,
   type SessionRef,
   type Worker,
 } from "../protocol/index.js";
 import { modelRequestState } from "../llm/admission.js";
-import { LLMQueue } from "../llm/queue.js";
+import { LLMCoordinator } from "../llm/coordinator.js";
 import {
   assertClosedBranch,
   completeLaunchSnapshot,
@@ -63,6 +65,7 @@ import {
   readRoleRuntime,
   reviewIdentity,
   readReviewerRuntime,
+  workerReviewers,
   writeRoleRuntime,
   type RoleRuntime,
   type RoleRuntimeEntry,
@@ -74,6 +77,10 @@ import {
 } from "../resources/guard-report.js";
 import { ProcessGuard } from "../resources/process-guard.js";
 import { withCommandGuard } from "../resources/commands.js";
+
+const dispatchStatuses = NONTERMINAL_WORKER_STATUSES.filter(
+  (status) => status !== "cancelling",
+);
 
 // Closing an Agent forbids new work, but its current nonce still owns the
 // outcomes and process records of work accepted before closure.
@@ -102,9 +109,16 @@ interface LiveRole {
   remote?: RemoteSession;
   cleanup?: Promise<GuardCleanupResult>;
 }
+function needsExitCheck(runtime: RoleRuntime) {
+  return (
+    (runtime.role === "reviewer" && !runtime.done) ||
+    (runtime.cleanup !== undefined && runtime.cleanup.status !== "confirmed")
+  );
+}
+
 export class Supervisor {
   readonly service: ResearchService;
-  private readonly llm: LLMQueue;
+  private readonly llm: LLMCoordinator;
   private closing = false;
   private readonly cancelledEvaluations = new Map<string, Set<string>>();
   private reviewerContexts = new Map<string, ReviewerBackground>();
@@ -113,6 +127,7 @@ export class Supervisor {
   /** Updated by session publications; queued launches do not poll their JSONL. */
   private launchResults = new Map<string, "pending" | "succeeded" | "failed">();
   private roles = new Map<string, LiveRole>();
+  private exitedTargets?: Set<string>;
   private retired = false;
   private guard?: ProcessGuard;
   private roleOperations = new Map<string, number>();
@@ -215,7 +230,7 @@ export class Supervisor {
     readonly researchId: string,
     private readonly options: SupervisorOptions = {},
   ) {
-    this.llm = new LLMQueue(
+    this.llm = new LLMCoordinator(
       store.getResearch(researchId).config.effective.llm
         .max_concurrent_requests,
     );
@@ -225,10 +240,10 @@ export class Supervisor {
       onPause: () => this.llm.suspend(),
       beforeAdmission: () => this.requireOpen(),
       liveAgents: () =>
-        this.runtimes().flatMap(({ runtime }) => {
-          const live = this.roles.get(runtime.nonce);
-          return live &&
-            !live.controller.signal.aborted &&
+        [...this.roles].flatMap(([nonce, live]) => {
+          if (live.controller.signal.aborted) return [];
+          const runtime = this.runtime(live.target);
+          return runtime?.nonce === nonce &&
             !runtime.done &&
             runtime.exited_at === null
             ? [
@@ -315,21 +330,35 @@ export class Supervisor {
       this.stop(5000, "supervisor_error");
     }
   }
-  private runtimes() {
-    return listRoleRuntimes(this.store, this.researchId);
-  }
 
   private forActor(actor: Actor, allowDone = false): RoleRuntimeEntry {
-    const match = this.runtimes().find(
-      ({ runtime }) =>
-        runtime.role === actor.role &&
-        runtime.token === actor.token &&
-        runtime.nonce === actor.nonce &&
-        runtime.worker_id === actor.worker_id,
-    );
-    if (!actor.nonce || !match || (!allowDone && match.runtime.done))
+    // The channel identifies the target, never the authority. Read the current
+    // launch again on every check, including after an asynchronous operation.
+    let target = actor.nonce && this.roles.get(actor.nonce)?.target;
+    if (!target) {
+      // Final publications can outlive the process that submitted them.
+      if (actor.role === "researcher") target = "researcher";
+      else if (actor.role === "worker") target = actor.worker_id;
+      else if (actor.worker_id)
+        target = workerReviewers(
+          this.store,
+          this.researchId,
+          actor.worker_id,
+        ).find(({ runtime }) => runtime.nonce === actor.nonce)?.target;
+    }
+    const runtime = target && this.runtime(target);
+    if (
+      !actor.nonce ||
+      !target ||
+      !runtime ||
+      runtime.role !== actor.role ||
+      runtime.token !== actor.token ||
+      runtime.nonce !== actor.nonce ||
+      runtime.worker_id !== actor.worker_id ||
+      (!allowDone && runtime.done)
+    )
       fail("Runner capability or launch nonce is stale", "forbidden");
-    return match;
+    return { target, runtime };
   }
   /** Check current task ownership by launch nonce. */
   private hasRoleTask(runtime: RoleRuntime): boolean {
@@ -387,8 +416,20 @@ export class Supervisor {
         : {}),
     };
     const controller = new AbortController();
-    const slots = this.llm.openSource();
-    controller.signal.addEventListener("abort", slots.suspend, { once: true });
+    const identity = {
+      role,
+      researchId: this.researchId,
+      workerId,
+      reviewRequestId: requestId,
+    };
+    const requests = this.llm.bindRole(
+      controller.signal,
+      () => {
+        this.requireOpen();
+        return modelRequestState(this.store, identity) === "ready";
+      },
+      (id, method, args) => this.operations.submit(id, method, args),
+    );
     const live: LiveRole = { target, controller, promise: Promise.resolve() };
     this.roles.set(runtime.nonce, live);
     this.save(target, runtime);
@@ -401,11 +442,8 @@ export class Supervisor {
       .then(async () => {
         if (controller.signal.aborted) return;
         const options = {
-          role,
-          researchId: this.researchId,
+          ...identity,
           dbPath: this.store.path,
-          workerId,
-          reviewRequestId: requestId,
           nonce: runtime.nonce,
           token,
           agentDir: dirname(dirname(this.store.path)),
@@ -435,19 +473,7 @@ export class Supervisor {
             actor.worker_id !== workerId
           )
             fail("Request does not belong to this Agent", "forbidden");
-          // This IPC channel belongs to exactly one launch. Slot operations
-          // never enter the retried business operation queue.
-          if (method === "llm_release") return slots.release(id);
-          if (method === "llm_acquire") {
-            this.requireOpen();
-            controller.signal.throwIfAborted();
-            if (modelRequestState(this.store, options) !== "ready")
-              return false;
-            return slots.acquire(id);
-          }
-          const result = await this.operations.submit(id, method, args);
-          if (method === "api_error") slots.suspend();
-          return result;
+          return requests.submit(id, method, args);
         };
         if (this.options.runRole) {
           const compactRequests = new Map<string, string | undefined>();
@@ -481,7 +507,7 @@ export class Supervisor {
               : this.store.worker(this.researchId, workerId!).worktree_path,
           signal: controller.signal,
           exited: (exitedAt) => {
-            slots.close();
+            requests.close();
             if (this.store.closed) return;
             const current = this.runtime(target);
             if (current?.nonce === runtime.nonce)
@@ -580,8 +606,9 @@ export class Supervisor {
             }
           }
         } finally {
-          slots.close();
+          requests.close();
           this.roles.delete(runtime.nonce);
+          this.exitedTargets?.add(target);
           if (role === "worker") {
             this.cancelledEvaluations.delete(runtime.nonce);
             this.reviewerContexts.delete(workerId!);
@@ -597,13 +624,12 @@ export class Supervisor {
     });
   }
   private abortWorkerReviews(workerId: string, reason: string): void {
-    for (const { target, runtime } of this.runtimes()) {
-      if (
-        runtime.role !== "reviewer" ||
-        runtime.worker_id !== workerId ||
-        runtime.done
-      )
-        continue;
+    for (const { target, runtime } of workerReviewers(
+      this.store,
+      this.researchId,
+      workerId,
+    )) {
+      if (runtime.done) continue;
       const message = "Review cancelled because its Worker exited: " + reason;
       this.roles.get(runtime.nonce)?.controller.abort(new Error(message));
       this.store.mutate(this.researchId, "review_interrupted", (m) => {
@@ -763,13 +789,13 @@ export class Supervisor {
   }
   private async settleWorkerLaunches(sourceEnded: boolean): Promise<boolean> {
     let settled = true;
-    for (const worker of this.store.workers(this.researchId)) {
+    for (const id of this.store.workerIds(this.researchId, launchStatuses)) {
+      const previous = this.launchResults.get(id);
+      if (previous === "succeeded" || (previous === "pending" && !sourceEnded))
+        continue;
+      const worker = this.store.worker(this.researchId, id);
       if (!mayHaveUndeliveredLaunch(worker)) continue;
-      const previous = this.launchResults.get(worker.worker_id);
-      const result =
-        previous === undefined || (sourceEnded && previous === "pending")
-          ? this.observeLaunchResult(worker)
-          : previous;
+      const result = this.observeLaunchResult(worker);
       if (result === "failed" || (sourceEnded && result === "pending")) {
         await this.withdrawLaunch(worker);
         if (
@@ -848,12 +874,9 @@ export class Supervisor {
         );
       return PENDING;
     }
-    const workerReviewers = () =>
-      this.runtimes().filter(
-        ({ runtime }) =>
-          runtime.role === "reviewer" && runtime.worker_id === workerId,
-      );
-    const previousReviewers = workerReviewers();
+    const reviewers = () =>
+      workerReviewers(this.store, this.researchId, workerId);
+    const previousReviewers = reviewers();
     const previousCleanups = previousReviewers.filter(
       ({ runtime }) =>
         runtime.done &&
@@ -896,8 +919,7 @@ export class Supervisor {
     if (!this.finalizeResearcherSnapshot(workerId)) return PENDING;
     const validated = await this.service.validateWorker(workerId);
     // Another request may have claimed this Worker while worktree files were read.
-    if (workerReviewers().some(({ runtime }) => !runtime.done))
-      fail(pendingMessage);
+    if (reviewers().some(({ runtime }) => !runtime.done)) fail(pendingMessage);
     this.forActor(actor);
     const reuseId = reviewerId === "null" ? null : reviewerId;
     if (reuseId != null && (typeof reuseId !== "string" || !reuseId.trim()))
@@ -1437,9 +1459,14 @@ export class Supervisor {
     worker: Worker,
     reason: string,
   ): Promise<boolean> {
-    const owned = this.runtimes().filter(
-      ({ runtime }) => runtime.worker_id === worker.worker_id,
+    const owned = workerReviewers(
+      this.store,
+      this.researchId,
+      worker.worker_id,
     );
+    const workerRuntime = this.runtime(worker.worker_id);
+    if (workerRuntime)
+      owned.push({ target: worker.worker_id, runtime: workerRuntime });
     const live = owned.flatMap(({ runtime }) => {
       const role = this.roles.get(runtime.nonce);
       return role ? [role] : [];
@@ -1503,7 +1530,38 @@ export class Supervisor {
     }
     return true;
   }
+  // Discover outstanding work once on startup. After that, each process
+  // exit adds its target. Only keep IDs and re-read the current launch.
+  private pendingExits(): RoleRuntimeEntry[] {
+    if (!this.exitedTargets) {
+      this.exitedTargets = new Set();
+      for (const { target, runtime } of listRoleRuntimes(
+        this.store,
+        this.researchId,
+      )) {
+        if (needsExitCheck(runtime)) this.exitedTargets.add(target);
+      }
+    }
+    const pending: RoleRuntimeEntry[] = [];
+    for (const target of this.exitedTargets) {
+      const runtime = this.runtime(target);
+      if (!runtime || !needsExitCheck(runtime) || this.hasRoleTask(runtime))
+        this.exitedTargets.delete(target);
+      else pending.push({ target, runtime });
+    }
+    return pending;
+  }
+
   private async schedule() {
+    if (this.closing) return;
+    const pending = this.pendingExits();
+    if (pending.length)
+      await reconcileRoleCleanup(
+        this.store,
+        this.researchId,
+        new Set(this.roles.keys()),
+        pending,
+      );
     if (this.closing) return;
     const researcher = this.runtime("researcher");
     const research = this.service.research();
@@ -1548,30 +1606,33 @@ export class Supervisor {
       !["failed", "stopped"].includes(this.service.research().researcher_status)
     )
       await this.launch("researcher");
-    for (const worker of this.store.workers(this.researchId))
+    for (const id of this.store.workerIds(this.researchId, ["cancelling"])) {
+      const worker = this.store.worker(this.researchId, id);
       if (worker.status === "cancelling") await this.cancelWorker(worker);
-    for (const item of this.runtimes().filter(
-      (item) =>
-        item.runtime.role === "reviewer" &&
-        !item.runtime.done &&
-        this.store.worker(this.researchId, item.runtime.worker_id!).status !==
-          "cancelling",
-    )) {
-      if (!this.roleFinishing(item.runtime))
+    }
+    for (const { target, runtime } of this.pendingExits()) {
+      if (
+        runtime.role !== "reviewer" ||
+        runtime.done ||
+        this.roleFinishing(runtime)
+      )
+        continue;
+      if (
+        this.store.worker(this.researchId, runtime.worker_id!).status !==
+        "cancelling"
+      )
         await this.endReview(
-          item.target,
-          item.runtime,
+          target,
+          runtime,
           "Reviewer exited before returning feedback",
         );
     }
-    for (let worker of this.store.workers(this.researchId)) {
-      if (TERMINAL_WORKERS.has(worker.status) || worker.status === "cancelling")
-        continue;
-      const runtime = this.runtime(worker.worker_id);
+    for (const id of this.store.workerIds(this.researchId, dispatchStatuses)) {
+      const runtime = this.runtime(id);
       if (runtime && this.roleFinishing(runtime)) {
         continue;
       }
-      worker = this.store.worker(this.researchId, worker.worker_id);
+      const worker = this.store.worker(this.researchId, id);
       if (TERMINAL_WORKERS.has(worker.status) || worker.status === "cancelling")
         continue;
       if (worker.status === "queued") {
@@ -1773,11 +1834,6 @@ export class Supervisor {
         this.operations.pump();
         if (Date.now() - lastSchedule > 500) {
           lastSchedule = Date.now();
-          await reconcileRoleCleanup(
-            this.store,
-            this.researchId,
-            new Set(this.roles.keys()),
-          );
           await this.schedule();
           await this.service.reconcileExecutions();
           if (!this.closing)

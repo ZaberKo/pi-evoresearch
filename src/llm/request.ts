@@ -7,7 +7,7 @@ import {
 import type { LLMSlots } from "./queue.js";
 import { id, errorMessage, scheduleTimeout } from "../util.js";
 export const LLM_CANCELLATION_GRACE_MS = 5_000;
-export interface LLMSchedulerOptions {
+export interface LLMRequestHandlerOptions {
   cancellationGraceMs?: number;
   waitBeforeRequest?: (signal?: AbortSignal) => Promise<void>;
   canRequest?: () => boolean;
@@ -17,7 +17,8 @@ export interface LLMSchedulerOptions {
   onInfrastructureFailure?: (error: Error) => void;
 }
 
-export class LLMScheduler {
+/** Runner side. Holds a slot until the provider transport has settled. */
+export class LLMRequestHandler {
   private readonly health = new AbortController();
   private readonly requestFailures = new WeakSet<AssistantMessage>();
 
@@ -28,7 +29,7 @@ export class LLMScheduler {
     private readonly slots: LLMSlots,
     private readonly requestTimeoutMs: number,
     readonly stopSignal?: AbortSignal,
-    private readonly options: LLMSchedulerOptions = {},
+    private readonly options: LLMRequestHandlerOptions = {},
   ) {}
 
   private infrastructureFailure(error: unknown): Error {
@@ -137,7 +138,6 @@ export class LLMScheduler {
 
   /** Apply research admission only to an explicitly owned model stream. */
   wrapStream = (request: StreamFn) => {
-    const scheduler = this;
     return (...[model, context, options]: Parameters<StreamFn>) => {
       const stream = createAssistantMessageEventStream();
       let releaseStarted = false;
@@ -170,8 +170,8 @@ export class LLMScheduler {
           ...outcome,
           stopReason:
             options?.signal?.aborted ||
-            scheduler.stopSignal?.aborted ||
-            scheduler.health.signal.aborted
+            this.stopSignal?.aborted ||
+            this.health.signal.aborted
               ? "aborted"
               : "error",
           errorMessage: [
@@ -184,7 +184,7 @@ export class LLMScheduler {
           timestamp: Date.now(),
         };
         if (message.stopReason === "error" && releaseStarted)
-          scheduler.requestFailures.add(message);
+          this.requestFailures.add(message);
         stream.push({
           type: "error",
           reason: message.stopReason as "error" | "aborted",
@@ -202,20 +202,20 @@ export class LLMScheduler {
           | undefined;
         const failures: unknown[] = [];
         try {
-          release = await scheduler.acquire(options?.signal);
+          release = await this.acquire(options?.signal);
           releaseStarted = true;
           const controller = new AbortController();
           const signal = AbortSignal.any([
             controller.signal,
-            scheduler.health.signal,
+            this.health.signal,
             ...(options?.signal ? [options.signal] : []),
-            ...(scheduler.stopSignal ? [scheduler.stopSignal] : []),
+            ...(this.stopSignal ? [this.stopSignal] : []),
           ]);
-          cancelTimeout = scheduleTimeout(scheduler.requestTimeoutMs, () =>
+          cancelTimeout = scheduleTimeout(this.requestTimeoutMs, () =>
             controller.abort(new Error("LLM request timeout")),
           );
           signal.throwIfAborted();
-          stopWatching = scheduler.watchCancellation(signal);
+          stopWatching = this.watchCancellation(signal);
           const source = await request(model, context, { ...options, signal });
           for await (const event of source) {
             // Keep the final result until the lease has been released.
@@ -250,9 +250,9 @@ export class LLMScheduler {
           emitFailure(failures, outcome);
         } else {
           if (outcome.stopReason === "error") {
-            scheduler.requestFailures.add(outcome);
+            this.requestFailures.add(outcome);
             if (terminal?.type === "error")
-              scheduler.requestFailures.add(terminal.error);
+              this.requestFailures.add(terminal.error);
           }
           if (terminal) stream.push(terminal);
           stream.end(outcome);

@@ -123,6 +123,7 @@ it.each([false, true])(
       },
       apiError(),
       fauxAssistantMessage("Used the saved measurement"),
+      ...(queued ? [fauxAssistantMessage("Answered queued input")] : []),
     ]);
     handle = await createResearchSession(f.options);
     try {
@@ -132,8 +133,18 @@ it.each([false, true])(
       expect(f.state.tools).toBe(1);
       f.state.paused = false;
       await running;
-      expect(f.fake.state.callCount).toBe(5);
+      expect(f.fake.state.callCount).toBe(queued ? 6 : 5);
       expect(f.state.tools).toBe(1);
+      if (queued) {
+        expect(handle.session.messages.slice(-3)).toMatchObject([
+          {
+            role: "assistant",
+            content: [{ text: "Used the saved measurement" }],
+          },
+          { role: "user", content: [{ text: "Already accepted input" }] },
+          { role: "assistant", content: [{ text: "Answered queued input" }] },
+        ]);
+      }
       const entries = handle.manager.getEntries();
       expect(
         entries.filter(

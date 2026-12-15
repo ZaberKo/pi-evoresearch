@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Role, SessionRef } from "../protocol/index.js";
 import type { GuardCleanup } from "../resources/guard-report.js";
 import type { Store } from "../store/index.js";
@@ -163,6 +163,33 @@ function readAgentRuntime(
     )
     .get();
   return row && loadRuntime(store, row).runtime;
+}
+
+/** Use the Worker's indexed review history to find its distinct Reviewer processes. */
+export function workerReviewers(
+  store: Store,
+  researchId: string,
+  workerId: string,
+): RoleRuntimeEntry[] {
+  const reviewerIds = store.orm
+    .select({ id: sql<string>`json_extract(${reviews.data}, '$.reviewer_id')` })
+    .from(reviews)
+    .where(
+      and(eq(reviews.research_id, researchId), eq(reviews.worker_id, workerId)),
+    );
+  return store.orm
+    .select()
+    .from(agentRuntimes)
+    .where(
+      and(
+        eq(agentRuntimes.research_id, researchId),
+        eq(agentRuntimes.role, "reviewer"),
+        inArray(agentRuntimes.agent_id, reviewerIds),
+      ),
+    )
+    .all()
+    .filter((row) => row.data.worker_id === workerId)
+    .map((row) => loadRuntime(store, row));
 }
 
 export function listRoleRuntimes(

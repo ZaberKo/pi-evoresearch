@@ -1,6 +1,5 @@
 import { reviewerHistory } from "../domain/review.js";
 import { executionErrorText } from "../error-text.js";
-import { setTimeout as delay } from "node:timers/promises";
 import { ModelControl } from "../pi/model-control.js";
 import type { ReviewerBackground } from "../pi/context.js";
 import { withCommandGuard } from "../resources/commands.js";
@@ -18,8 +17,8 @@ import { Queries } from "../store/queries.js";
 import { PopulationReader } from "../store/population.js";
 import type { Actor } from "../supervisor/service.js";
 import { readRoleRuntime } from "../supervisor/role-runtime.js";
-import { modelRequestState } from "../llm/admission.js";
-import { LLMScheduler } from "../llm/index.js";
+import { runnerAdmission } from "../llm/admission.js";
+import { LLMRequestHandler } from "../llm/request.js";
 import { createResearchSession } from "../pi/session.js";
 import { bindRuntime, withRuntimeScope } from "../delegation/runtime-bridge.js";
 import { AssistantActivity } from "../delegation/activity.js";
@@ -182,18 +181,11 @@ async function runRoleWithStore(
     void reportFailure(error).catch(() => {});
     abort();
   };
-  const mayRequest = () => modelRequestState(store, options) === "ready";
-  const waitBeforeRequest = async (signal = controller.signal) => {
-    signal = AbortSignal.any([signal, controller.signal]);
-    while (true) {
-      signal.throwIfAborted();
-      const state = modelRequestState(store, options);
-      if (state === "closed")
-        throw new Error("Agent is no longer available for model requests.");
-      if (state === "ready") return;
-      await delay(40, undefined, { signal });
-    }
-  };
+  const { canRequest, waitBeforeRequest } = runnerAdmission(
+    store,
+    options,
+    controller.signal,
+  );
   const background = createBackgroundExtension({
     root: resolve(agentDir, "background-jobs"),
     ownerSignal: options.signal,
@@ -248,7 +240,7 @@ async function runRoleWithStore(
   const activity = new AssistantActivity(() => handle?.manager);
   const notifications = new NotificationInbox({
     pending: () => store.messages(research.research_id, true),
-    canDeliver: mayRequest,
+    canDeliver: canRequest,
     seen: () => (handle ? inboxMessageIds(handle.manager) : new Set()),
     isClosing: () =>
       closing ||
@@ -273,7 +265,7 @@ async function runRoleWithStore(
       modelsPath: resolve(agentDir, "models.json"),
       allowModelNetwork: false,
     }));
-  const scheduler = new LLMScheduler(
+  const modelRequests = new LLMRequestHandler(
     {
       acquire: (requestId) =>
         rpc<boolean>("llm_acquire", {}, requestId, finalRecordsSignal),
@@ -287,13 +279,13 @@ async function runRoleWithStore(
       onUnresponsiveCancellation: failRole,
       onInfrastructureFailure: failRole,
       waitBeforeRequest,
-      canRequest: mayRequest,
+      canRequest,
     },
   );
   const modelControl = new ModelControl({
     signal: controller.signal,
     waitBeforeRequest,
-    isRequestFailure: scheduler.isRequestFailure,
+    isRequestFailure: modelRequests.isRequestFailure,
     recover: async (message, operation, signal = controller.signal) => {
       await rpc(
         "api_error",
@@ -467,7 +459,7 @@ async function runRoleWithStore(
       // The owning role receives its queries explicitly. Helper discovery may
       // load the framework extension, but parent tools must not depend on it.
       customTools: [...queries, ...tools],
-      wrapModelStream: scheduler.wrapStream,
+      wrapModelStream: modelRequests.wrapStream,
       continuationPrompt:
         role === "researcher"
           ? () =>
@@ -595,7 +587,7 @@ async function runRoleWithStore(
           await waitBeforeRequest();
           await notifications.recordBeforeRequest(handle.manager);
           if (fatal) throw fatal;
-        } while (!mayRequest());
+        } while (!canRequest());
         initialNotificationsRecorded = true;
       }
       const firstInput =
@@ -619,7 +611,7 @@ async function runRoleWithStore(
         commands?.size &&
         !maintenance.size &&
         !closing &&
-        mayRequest() &&
+        canRequest() &&
         activity.ready(firstTurnDone && handle.session.isIdle)
       ) {
         const [requestId, instructions] = commands.entries().next().value!;
@@ -650,7 +642,7 @@ async function runRoleWithStore(
       }
       if (role === "researcher") {
         const pending = store.messages(research.research_id, true);
-        if (mayRequest()) await researcherInbox!.deliver(pending);
+        if (canRequest()) await researcherInbox!.deliver(pending);
         // Native inputs keep their queue/steer behavior. Framework notifications
         // deliver one complete batch at settlement or on an idle wake-up.
         if (firstTurnDone && pending.some((message) => message.kind !== "user"))

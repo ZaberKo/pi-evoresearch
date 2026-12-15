@@ -14,7 +14,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Store } from "../../src/store/index.js";
 import { mergeConfig } from "../../src/config/index.js";
-import { LLMScheduler } from "../../src/llm/index.js";
+import { LLMRequestHandler } from "../../src/llm/request.js";
 import { reference } from "../../src/pi/context.js";
 import { researchFixture } from "../support/research.js";
 import {
@@ -138,7 +138,7 @@ it("schedules the three roles' prompts and summaries while retaining native prov
         authPath: join(agentDir, "auth.json"),
         refreshOnCreate: false,
       });
-      const scheduler = new LLMScheduler(queue.openSource(), 30000);
+      const scheduler = new LLMRequestHandler(queue.openSource(), 30000);
       handles.push(
         await createResearchSession({
           role,
@@ -183,7 +183,10 @@ it("schedules the three roles' prompts and summaries while retaining native prov
     expect(pluginContexts).toHaveLength(roles.length);
     for (const kind of ["dialogue", "summary"] as const) {
       requests.length = 0;
-      release = await new LLMScheduler(queue.openSource(), 30000).acquire();
+      release = await new LLMRequestHandler(
+        queue.openSource(),
+        30000,
+      ).acquire();
       running = handles.map((handle) =>
         kind === "dialogue"
           ? handle.promptWhenReady("Role dialogue")

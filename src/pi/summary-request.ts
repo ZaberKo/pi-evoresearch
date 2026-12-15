@@ -56,6 +56,14 @@ export function createSummaryStream(options: {
             attempt.model,
             attempt.usage,
           );
+          // Cancellation can arrive while the runner returns the slot. Keep the
+          // provider error before Pi turns a cancelled retry into a bare abort.
+          if (
+            signal?.aborted &&
+            attempt.stopReason === "error" &&
+            attempt.errorMessage
+          )
+            throw new Error(attempt.errorMessage, { cause: signal.reason });
           return attempt;
         },
         options.retry,

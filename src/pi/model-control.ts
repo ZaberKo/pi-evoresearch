@@ -82,17 +82,18 @@ export class ModelControl {
         );
         return;
       }
-      const recovery = this.options
-        .recover(failed, "model_request")
-        .then(() => {
-          this.options.signal.throwIfAborted();
-          // Pi's own retries preserve the failed attempt in raw history while omitting its context.
-          manager.appendContextEdit(entry.id, null);
-          session.refreshContext();
-          this.options.changed?.();
-        });
-      this.recovery = recovery;
-      void recovery.catch(this.options.onError);
+      // Pi decides whether to consume a queued follow-up as soon as agent_end
+      // returns. Restore the failed step's input before waiting for the RPC.
+      // The original attempt, including its usage, stays in the raw session.
+      try {
+        manager.appendContextEdit(entry.id, null);
+        session.refreshContext();
+        this.options.changed?.();
+        this.recovery = this.options.recover(failed, "model_request");
+        void this.recovery.catch(this.options.onError);
+      } catch (error) {
+        this.options.onError(error);
+      }
     });
     const previous = session.agent.prepareRequest;
     session.agent.prepareRequest = async (request, signal) => {

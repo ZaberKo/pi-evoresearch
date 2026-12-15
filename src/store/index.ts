@@ -645,6 +645,23 @@ export class Store {
       );
     return this.paths(researchId).readWorker(row.data);
   }
+  workerIds(
+    researchId: string,
+    statuses: readonly Worker["status"][],
+  ): string[] {
+    return this.orm
+      .select({ id: tables.workers.id })
+      .from(tables.workers)
+      .where(
+        and(
+          eq(tables.workers.research_id, researchId),
+          inArray(tables.workers.status, statuses),
+        ),
+      )
+      .orderBy(tables.workers.created_at, tables.workers.id)
+      .all()
+      .map((row) => row.id);
+  }
   workers(researchId: string): Worker[] {
     const paths = this.paths(researchId, true);
     return this.orm
