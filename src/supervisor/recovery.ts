@@ -33,13 +33,13 @@ export async function finishResearchRun(
   // await I/O. Never overwrite its completed exit receipt or a new reload.
   const current = () =>
     store.getResearch(researchId).supervisor_instance_id === instance &&
-    store.metadata<SupervisorRun>(key)?.exit === undefined;
+    store.supervisorRun(key)?.exit === undefined;
   if (!current()) return false;
   // Capture evidence before waiting: orphan shutdown and repair can write new
   // records at detection time, which must not inflate the interrupted duration.
   if (
     reason === "unclean_exit" &&
-    !store.metadata<SupervisorRun>(key)?.last_activity_at
+    !store.supervisorRun(key)?.last_activity_at
   ) {
     const lastActivity = await lastSessionActivity(
       store.researchSessionPaths(researchId),
@@ -50,12 +50,12 @@ export async function finishResearchRun(
     // count cancellation output written by its own previous drain attempt.
     store.immediate(() => {
       if (!current()) return;
-      const run = store.metadata<SupervisorRun>(key);
+      const run = store.supervisorRun(key);
       if (!run?.last_activity_at)
-        store.setMetadata(key, {
+        store.saveSupervisorRun(key, {
           ...run,
           started_at: run?.started_at ?? null,
-          last_activity_at: new Date(lastActivity).toISOString(),
+          last_activity_at: lastActivity,
         } satisfies SupervisorRun);
     });
   }
@@ -201,7 +201,7 @@ function closeRunRecords(
     });
   }
   mutate(researchId, "supervisor_closed", (m) => {
-    const closedAt = new Date().toISOString();
+    const closedAt = Date.now();
     if (cancelledRequests.length)
       store.orm
         .delete(llmRequests)
@@ -236,7 +236,7 @@ function closeRunRecords(
           .filter(Boolean)
           .join("\n"),
       };
-    const run = key ? store.metadata<SupervisorRun>(key) : undefined;
+    const run = key ? store.supervisorRun(key) : undefined;
     if (run?.guard?.cleanup.status === "unconfirmed") {
       const explanation =
         run.guard.cleanup.error ?? "Supervisor command cleanup is unconfirmed";
@@ -253,7 +253,7 @@ function closeRunRecords(
           };
     }
     if (key)
-      store.setMetadata(key, {
+      store.saveSupervisorRun(key, {
         ...run,
         started_at: run?.started_at ?? null,
         exit: { reason, recorded_at: closedAt },
@@ -306,7 +306,7 @@ export async function reconcileStoppedResearch(
   )
     return false;
   if (
-    store.metadata<SupervisorRun>(
+    store.supervisorRun(
       supervisorRunKey(researchId, research.supervisor_instance_id),
     )?.exit !== undefined
   ) {
@@ -347,7 +347,7 @@ export async function confirmResearchCleanup(
     const command = `/evoresearch force-unlock ${researchId}`;
     const stoppedRun = () => {
       const current = store.getResearch(researchId);
-      const run = store.metadata<SupervisorRun>(key);
+      const run = store.supervisorRun(key);
       if (current.supervisor_instance_id !== instance)
         fail(`The Supervisor instance changed. Run ${command} again.`);
       if (
@@ -407,9 +407,9 @@ export async function confirmResearchCleanup(
           `Cleanup details changed while confirmation was open. Run ${command} again to review the latest result. ` +
             (current.guard.cleanup.error ?? ""),
         );
-      store.setMetadata(key, {
+      store.saveSupervisorRun(key, {
         ...current,
-        manual_cleanup_confirmed_at: new Date().toISOString(),
+        manual_cleanup_confirmed_at: Date.now(),
       } satisfies SupervisorRun);
       return "confirmed";
     });
@@ -430,7 +430,7 @@ export async function discardUnregisteredSupervisorReceipts(
   } of supervisorGuardReceipts(store.path)) {
     const key = supervisorRunKey(researchId, instance);
     if (
-      store.metadata(key) !== undefined ||
+      store.supervisorRun(key) !== undefined ||
       (await researchOwnerState({
         supervisor_pid: owner.pid,
         supervisor_start_identity: owner.start_identity,
@@ -438,7 +438,7 @@ export async function discardUnregisteredSupervisorReceipts(
     )
       continue;
     // The owner might have registered the run while the process probe awaited I/O.
-    if (store.metadata(key) === undefined)
+    if (store.supervisorRun(key) === undefined)
       discardGuardReceipt({ path, temporary: true });
   }
 }
@@ -462,9 +462,7 @@ export async function reconcileInterruptedResearches(path: string) {
       const researchId = research.research_id;
       const project = dirname(research.research_instructions.file_path);
       try {
-        const run = store.metadata<SupervisorRun>(
-          supervisorRunKey(researchId, instance),
-        );
+        const run = store.supervisorRun(supervisorRunKey(researchId, instance));
         if (!run?.exit && (await reconcileStoppedResearch(store, researchId)))
           results.push({ researchId, project });
       } catch (error) {

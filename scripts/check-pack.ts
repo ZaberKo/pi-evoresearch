@@ -41,8 +41,10 @@ try {
     "package/dist/store/bootstrap.js",
     "package/dist/store/migrate.js",
     "package/dist/store/migrations/v13.js",
+    "package/dist/store/migrations/v14.js",
     "package/drizzle/0001_v11_to_v12.sql",
     "package/drizzle/0002_v12_to_v13.sql",
+    "package/drizzle/0003_v13_to_v14.sql",
     "package/dist/runner/main.js",
     ...["researcher", "worker", "reviewer"].map(
       (role) => "package/dist/roles/instructions/" + role + ".md",

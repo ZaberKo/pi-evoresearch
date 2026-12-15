@@ -1,4 +1,4 @@
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
+import { readRoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { patchWorker } from "../support/worker-state.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
@@ -132,12 +132,8 @@ it("supports injected role runners with independent nonces and cancels all toget
   expect(new Set(started.map((o) => o.nonce)).size).toBe(2);
   expect(f.supervisor.getSession()).toBe(sessions.get("researcher"));
   expect(f.supervisor.getSession(f.w.worker_id)).toBe(sessions.get("worker"));
-  const researcher = f.store.metadata<RoleRuntime>(
-    "runtime:" + f.s.research_id + ":researcher",
-  )!;
-  const child = f.store.metadata<RoleRuntime>(
-    "runtime:" + f.s.research_id + ":" + f.w.worker_id,
-  )!;
+  const researcher = readRoleRuntime(f.store, f.s.research_id, "researcher")!;
+  const child = readRoleRuntime(f.store, f.s.research_id, f.w.worker_id)!;
   expect(researcher).toMatchObject({ pid: process.pid });
   expect(child).toMatchObject({ pid: process.pid });
   expect(
@@ -218,9 +214,7 @@ it("does not let a failed role cancel a different running role", async () => {
   expect(workerSignal!.aborted).toBe(false);
   f.supervisor.stop();
   await vi.waitFor(async () => {
-    const runtime = f.store.metadata<RoleRuntime>(
-      "runtime:" + f.s.research_id + ":" + f.w.worker_id,
-    )!;
+    const runtime = readRoleRuntime(f.store, f.s.research_id, f.w.worker_id)!;
     expect(f.internal.hasRoleTask(runtime)).toBe(false);
   });
 });

@@ -1,4 +1,4 @@
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
+import { readRoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -111,9 +111,7 @@ it.each(["running", "paused"] as const)(
     expect(f.supervisor.service.research().state_version).toBe(retry.seq);
     drain.resolve();
     await vi.waitFor(async () => {
-      const runtime = f.store.metadata<RoleRuntime>(
-        "runtime:" + f.s.research_id + ":researcher",
-      )!;
+      const runtime = readRoleRuntime(f.store, f.s.research_id, "researcher")!;
       expect(f.internal.hasRoleTask(runtime)).toBe(false);
     });
     await f.internal.schedule();
@@ -271,9 +269,7 @@ it.each(["queued", "executing"] as const)(
     await vi.waitFor(() =>
       expect(
         f.internal.hasRoleTask(
-          f.store.metadata<RoleRuntime>(
-            "runtime:" + f.s.research_id + ":researcher",
-          )!,
+          readRoleRuntime(f.store, f.s.research_id, "researcher")!,
         ),
       ).toBe(false),
     );
@@ -362,9 +358,7 @@ it("rejects a refresh whose handoff finishes writing after the Researcher has fa
   await vi.waitFor(() =>
     expect(
       f.internal.hasRoleTask(
-        f.store.metadata<RoleRuntime>(
-          "runtime:" + f.s.research_id + ":researcher",
-        )!,
+        readRoleRuntime(f.store, f.s.research_id, "researcher")!,
       ),
     ).toBe(false),
   );
@@ -454,7 +448,16 @@ it.each(["reload"] as const)(
       context_request_id: "transition",
     };
     await f.internal.dispatch("ready", "register", args);
+    expect(
+      f.store.metadata(researcherContextKey(f.s.research_id)),
+    ).toBeUndefined();
     await f.internal.dispatch("ready-again", "register", args);
+    await expect(
+      f.internal.dispatch("other-session", "register", {
+        ...args,
+        session_id: "different",
+      }),
+    ).rejects.toThrow("no longer current");
     expect(
       f.store.db
         .prepare("SELECT key FROM metadata WHERE key GLOB 'model:*'")

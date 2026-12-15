@@ -1,3 +1,4 @@
+import { readRoleRuntime } from "../../src/supervisor/role-runtime.js";
 import Database from "better-sqlite3";
 import {
   existsSync,
@@ -162,7 +163,7 @@ it("migrates format 11 and lets a fork read source results without changing sour
       store.db.exec(sql);
     legacy.close();
     store.db.exec(
-      "ALTER TABLE researches DROP COLUMN parent_research_id; PRAGMA user_version=11",
+      "DROP TABLE supervisor_runtimes; DROP TABLE agent_runtimes; ALTER TABLE researches DROP COLUMN parent_research_id; PRAGMA user_version=11",
     );
   } finally {
     store.close();
@@ -173,7 +174,7 @@ it("migrates format 11 and lets a fork read source results without changing sour
   expect(result.status).toBe("migrated");
   if (result.status !== "migrated")
     throw new Error("Expected a migrated database");
-  expect(result).toMatchObject({ from: 11, to: 13 });
+  expect(result).toMatchObject({ from: 11, to: 14 });
   expect(basename(dirname(result.backupPath))).toMatch(
     /^state-backup-\d{8}-\d{6}-[a-z\d]{6}$/i,
   );
@@ -201,7 +202,7 @@ it("migrates format 11 and lets a fork read source results without changing sour
     ).toBeNull();
     expect(await migrateDatabase(path)).toEqual({
       status: "current",
-      version: 13,
+      version: 14,
     });
     expect(
       readdirSync(dirname(path)).filter((name) =>
@@ -225,8 +226,8 @@ it("migrates format 11 and lets a fork read source results without changing sour
 });
 
 it("finds a missing later step before returning any scripts to execute", () => {
-  expect(() => databaseMigrationPath(11, 14, "state.sqlite")).toThrow(
-    "No migration from format 13 to 14 is available",
+  expect(() => databaseMigrationPath(11, 15, "state.sqlite")).toThrow(
+    "No migration from format 14 to 15 is available",
   );
 });
 
@@ -249,7 +250,7 @@ it.each([false, true])(
       if (confirmed)
         await expect(result).rejects.toThrow("still needs shutdown recovery");
       else await expect(result).resolves.toEqual({ status: "cancelled" });
-      expect(confirm).toHaveBeenCalledExactlyOnceWith(11, 13);
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(11, 14);
       expect(databaseFormat(db)).toBe(11);
       expect(parentColumn(db)).toBeUndefined();
       expect(readdirSync(dirname(path))).toEqual(["state.sqlite"]);
@@ -259,7 +260,7 @@ it.each([false, true])(
   },
 );
 
-it.each([10, 14])(
+it.each([10, 15])(
   "rejects format %i without creating a backup or changing the database",
   async (version) => {
     const path = tempDatabasePath();
@@ -479,7 +480,7 @@ it("reports a busy database and migrates once the write lock is released", async
     await expect(migrateDatabase(path)).resolves.toMatchObject({
       status: "migrated",
       from: 11,
-      to: 13,
+      to: 14,
     });
   } finally {
     db.close();
@@ -493,7 +494,7 @@ it("rolls back the schema and version if SQLite cannot commit past a reader", as
     reader.exec("BEGIN");
     reader.prepare("SELECT id FROM researches").all();
     await expect(migrateDatabase(path)).rejects.toThrow(
-      /commit database format 13[\s\S]*SQLite database is busy[\s\S]*rolled back[\s\S]*Backup:/,
+      /commit database format 14[\s\S]*SQLite database is busy[\s\S]*rolled back[\s\S]*Backup:/,
     );
     reader.exec("ROLLBACK");
     expect(databaseFormat(reader)).toBe(11);
@@ -557,7 +558,7 @@ it("removes the format 12 RPC mailbox and keeps the old messages only in the bac
   const updated = new Store(path);
   const backup = new Database(result.backupPath, { readonly: true });
   try {
-    expect(databaseFormat(updated.db)).toBe(13);
+    expect(databaseFormat(updated.db)).toBe(14);
     expect(
       updated.db
         .prepare("SELECT name FROM sqlite_master WHERE tbl_name='rpc_calls'")
@@ -648,7 +649,7 @@ it("compacts format 12 paths without rewriting user data, inbox or replayed tool
   }
   const migration = await migrateDatabase(path);
   if (migration.status !== "migrated") throw new Error("Expected migration");
-  expect(migration).toMatchObject({ from: 12, to: 13 });
+  expect(migration).toMatchObject({ from: 12, to: 14 });
   const updated = new Store(path);
   try {
     expect(updated.getResearch(id)).toEqual(r);
@@ -899,5 +900,200 @@ it("rolls back both the RPC table removal and path changes when a research has n
     ).toBe(raw);
   } finally {
     db.close();
+  }
+});
+
+function format13WithResearch(path: string) {
+  const db = format12Database(path);
+  db.exec(
+    readFileSync(
+      new URL("../../drizzle/0002_v12_to_v13.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  db.pragma("user_version=13");
+  db.prepare("INSERT INTO researches(id,data) VALUES (?,?)").run(
+    "r",
+    JSON.stringify({ status: "stopped", supervisor_pid: null }),
+  );
+  return db;
+}
+
+it("rolls back the migration if a reused Reviewer would lose unconfirmed cleanup evidence", async () => {
+  const path = tempDatabasePath();
+  const db = format13WithResearch(path);
+  try {
+    for (const id of ["first", "second"]) {
+      db.prepare("INSERT INTO reviews VALUES (?,?,?,?)").run(
+        id,
+        "r",
+        "w",
+        JSON.stringify({ reviewer_id: "same" }),
+      );
+      db.prepare("INSERT INTO metadata VALUES (?,?)").run(
+        "runtime:r:review:" + id,
+        JSON.stringify({
+          role: "reviewer",
+          worker_id: "w",
+          request_id: id,
+          cleanup: { status: id === "first" ? "unconfirmed" : "confirmed" },
+        }),
+      );
+    }
+  } finally {
+    db.close();
+  }
+  await expect(migrateDatabase(path)).rejects.toThrow(
+    /unresolved cleanup[\s\S]*rolled back/,
+  );
+  const original = new Database(path, { readonly: true });
+  try {
+    expect(databaseFormat(original)).toBe(13);
+    expect(
+      original.prepare("SELECT COUNT(*) FROM metadata").pluck().get(),
+    ).toBe(2);
+    expect(
+      original
+        .prepare("SELECT name FROM sqlite_master WHERE name='agent_runtimes'")
+        .get(),
+    ).toBeUndefined();
+  } finally {
+    original.close();
+  }
+});
+
+it("moves v13 runtimes, preserving recovery evidence and only the latest launch of a reused Reviewer", async () => {
+  const path = tempDatabasePath();
+  const db = format13WithResearch(path);
+  const insert = db.prepare("INSERT INTO metadata VALUES (?,?)");
+  const stamp = "2026-05-12T00:00:00.000Z";
+  const guard = {
+    pid: 123,
+    start_identity: null,
+    cleanup: { status: "unconfirmed", error: "missing" },
+  };
+  insert.run(
+    "supervisor_run:r:s1",
+    JSON.stringify({
+      started_at: stamp,
+      guard,
+      last_activity_at: stamp,
+      manual_cleanup_confirmed_at: stamp,
+      exit: { reason: "unclean_exit", recorded_at: stamp },
+    }),
+  );
+  insert.run("supervisor_run:r:s2", JSON.stringify({ started_at: null }));
+  const common = {
+    pid: null,
+    start_identity: null,
+    launched_at: 1,
+    exited_at: 2,
+    done: true,
+    token: "test",
+    guard_pid: 111,
+    guard_start_identity: "guard",
+    cleanup: { status: "confirmed" },
+  };
+  insert.run(
+    "runtime:r:researcher",
+    JSON.stringify({
+      ...common,
+      role: "researcher",
+      nonce: "a",
+      session: { file_path: "./test.jsonl" },
+    }),
+  );
+  insert.run(
+    "runtime:r:w",
+    JSON.stringify({ ...common, role: "worker", worker_id: "w", nonce: "b" }),
+  );
+  for (const review of ["older", "newer"]) {
+    db.prepare("INSERT INTO reviews VALUES (?,?,?,?)").run(
+      review,
+      "r",
+      "w",
+      JSON.stringify({ reviewer_id: "reviewer-1" }),
+    );
+    insert.run(
+      "runtime:r:review:" + review,
+      JSON.stringify({
+        ...common,
+        role: "reviewer",
+        worker_id: "w",
+        request_id: review,
+        nonce: review,
+      }),
+    );
+  }
+  // Exercise more than one migration batch with independent Worker identities.
+  for (let i = 0; i < 260; i++) {
+    const worker_id = "batch-" + i;
+    insert.run(
+      "runtime:r:" + worker_id,
+      JSON.stringify({
+        ...common,
+        role: "worker",
+        worker_id,
+        nonce: worker_id,
+      }),
+    );
+  }
+  insert.run("cursor_key", '"secret"');
+  insert.run("evaluation_cancelled:r:request", "true");
+  insert.run("researcher_context:r", '{"applied_session_id":"s"}');
+  insert.run("llm_schedule_sequence/r", "5");
+  insert.run("project_owner:/repo", '"r"');
+  db.close();
+  await expect(migrateDatabase(path)).resolves.toMatchObject({
+    from: 13,
+    to: 14,
+  });
+  const store = new Store(path);
+  try {
+    const time = Date.parse(stamp);
+    expect(
+      store.supervisorRun({ research_id: "r", instance_id: "s1" }),
+    ).toEqual({
+      started_at: time,
+      guard,
+      last_activity_at: time,
+      manual_cleanup_confirmed_at: time,
+      exit: { recorded_at: time, reason: "unclean_exit" },
+    });
+    expect(
+      store.supervisorRun({ research_id: "r", instance_id: "s2" }),
+    ).toEqual({ started_at: null });
+    expect(
+      store.db
+        .prepare(
+          "SELECT role,agent_id FROM agent_runtimes WHERE agent_id NOT LIKE 'batch-%' ORDER BY role",
+        )
+        .all(),
+    ).toEqual([
+      { role: "researcher", agent_id: "r" },
+      { role: "reviewer", agent_id: "reviewer-1" },
+      { role: "worker", agent_id: "w" },
+    ]);
+    expect(
+      store.db.prepare("SELECT count(*) FROM agent_runtimes").pluck().get(),
+    ).toBe(263);
+    expect(readRoleRuntime(store, "r", "review:older")).toBeUndefined();
+    expect(readRoleRuntime(store, "r", "review:newer")).toMatchObject({
+      ...common,
+      worker_id: "w",
+      request_id: "newer",
+      nonce: "newer",
+    });
+    expect(readRoleRuntime(store, "r", "researcher")?.session?.file_path).toBe(
+      join(dirname(dirname(path)), "sessions", "test.jsonl"),
+    );
+    expect(store.db.prepare("SELECT count(*) FROM reviews").pluck().get()).toBe(
+      2,
+    );
+    expect(
+      store.db.prepare("SELECT key FROM metadata ORDER BY key").pluck().all(),
+    ).toEqual(["llm_schedule_sequence/r", "project_owner:/repo"]);
+  } finally {
+    store.close();
   }
 });

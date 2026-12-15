@@ -1,3 +1,7 @@
+import {
+  readRoleRuntime,
+  writeRoleRuntime,
+} from "../../src/supervisor/role-runtime.js";
 import { patchWorker } from "../support/worker-state.js";
 import { experimentRelativePath } from "../../src/worker-paths.js";
 import { researchTask } from "../../src/task/index.js";
@@ -8,7 +12,6 @@ import { join } from "node:path";
 import { createWorktree } from "../../src/git.js";
 
 import { Supervisor } from "../../src/supervisor/main.js";
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 
 import { git } from "../support/git.js";
 import {
@@ -195,10 +198,10 @@ it("admits queued experiments only after a terminal Worker's descendant cleanup 
   f.db.mutate(f.s.research_id, "unknown_outcome", (m) =>
     f.db.saveEvaluation(m, { ...execution, status: "unknown" }),
   );
-  const key = "runtime:" + f.s.research_id + ":" + f.first.worker.worker_id;
-  const runtime = f.db.metadata<RoleRuntime>(key)!;
+  const key = [f.s.research_id, f.first.worker.worker_id] as const;
+  const runtime = readRoleRuntime(f.db, ...key)!;
   for (const status of ["pending", "unconfirmed"] as const) {
-    f.db.setMetadata(key, { ...runtime, cleanup: { status } });
+    writeRoleRuntime(f.db, ...key, { ...runtime, cleanup: { status } });
     expect(f.service.hasEvaluationCapacity()).toBe(false);
     await expect(
       f.service.beginEvaluation(
@@ -212,7 +215,10 @@ it("admits queued experiments only after a terminal Worker's descendant cleanup 
   f.pump();
   await f.idle();
   expect(f.queue.get("after-cleanup")).not.toBeUndefined();
-  f.db.setMetadata(key, { ...runtime, cleanup: { status: "confirmed" } });
+  writeRoleRuntime(f.db, ...key, {
+    ...runtime,
+    cleanup: { status: "confirmed" },
+  });
   expect(f.service.hasEvaluationCapacity()).toBe(true);
   await f.until(() => expect(f.queue.get("after-cleanup")).toBeUndefined());
   await f.idle();

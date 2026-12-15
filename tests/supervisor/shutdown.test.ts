@@ -1,4 +1,4 @@
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
+import { readRoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { patchWorker } from "../support/worker-state.js";
 import { runPaths } from "../../src/worker-paths.js";
 import { afterEach, expect, it, vi } from "vitest";
@@ -6,10 +6,7 @@ import { DrizzleQueryError } from "drizzle-orm";
 import type { Evaluation } from "../../src/protocol/index.js";
 import type { ProcessGuard } from "../../src/resources/process-guard.js";
 import { Supervisor } from "../../src/supervisor/main.js";
-import {
-  supervisorRunKey,
-  type SupervisorRun,
-} from "../../src/supervisor/run-record.js";
+import { supervisorRunKey } from "../../src/supervisor/run-record.js";
 import { ResearchService } from "../../src/supervisor/service.js";
 import { deferred, supervisorFixture } from "../support/supervisor.js";
 import { workerFixture } from "../support/research.js";
@@ -33,9 +30,7 @@ it.each([false, true])(
     const running = f.run();
     await ready.promise;
     await f.internal.launch("researcher");
-    const runtime = f.store.metadata<RoleRuntime>(
-      "runtime:" + f.s.research_id + ":researcher",
-    )!;
+    const runtime = readRoleRuntime(f.store, f.s.research_id, "researcher")!;
     f.store.db.exec(
       "CREATE TRIGGER reject_failure BEFORE UPDATE ON researches WHEN json_extract(NEW.data, '$.researcher_status')='failed' BEGIN SELECT RAISE(ABORT, 'Cannot persist role outcome'); END",
     );
@@ -76,7 +71,7 @@ it.each([false, true])(
       },
     });
     expect(
-      f.store.metadata<SupervisorRun>(
+      f.store.supervisorRun(
         supervisorRunKey(f.s.research_id, research.supervisor_instance_id!),
       )?.exit?.reason,
     ).toBe("supervisor_error");
@@ -148,7 +143,7 @@ it.each([false, true])(
     ).toHaveLength(1);
     await rejected;
     expect(
-      f.store.metadata<SupervisorRun>(
+      f.store.supervisorRun(
         supervisorRunKey(f.s.research_id, research.supervisor_instance_id!),
       )?.exit?.reason,
     ).toBe("supervisor_error");
@@ -200,9 +195,7 @@ it("pauses after an unexpected Researcher exit without stopping its Supervisor",
   const f = await supervisorFixture({ runRole: async () => {} });
   patchWorker(f.supervisor.service, f.w.worker_id, { status: "failed" });
   await f.internal.launch("researcher");
-  const runtime = f.store.metadata<RoleRuntime>(
-    "runtime:" + f.s.research_id + ":researcher",
-  )!;
+  const runtime = readRoleRuntime(f.store, f.s.research_id, "researcher")!;
   await vi.waitFor(() => expect(f.internal.hasRoleTask(runtime)).toBe(false));
   await f.internal.schedule();
   expect(f.store.getResearch(f.s.research_id)).toMatchObject({
@@ -240,12 +233,12 @@ it.each([null, "user", "researcher_error"] as const)(
     const research = f.store.getResearch(f.s.research_id);
     expect(research.status).toBe("stopped");
     expect(research.pause_reason).toBe(reason);
-    const run = f.store.metadata<SupervisorRun>(
+    const run = f.store.supervisorRun(
       supervisorRunKey(research.research_id, research.supervisor_instance_id!),
     );
     expect(run?.exit?.reason).toBe("user_stop");
     const snapshot = f.store.snapshot(research.research_id);
-    expect(snapshot.timing.stopped_at).toBe(Date.parse(run!.exit!.recorded_at));
+    expect(snapshot.timing.stopped_at).toBe(run!.exit!.recorded_at);
     expect(snapshot.timing.stopped_at).toBeGreaterThanOrEqual(
       research.created_at,
     );
@@ -464,7 +457,7 @@ it.each(["role", "guard"] as const)(
     const current = f.store.getResearch(f.s.research_id);
     expect(current.supervisor_pid).toBe(process.pid);
     expect(
-      f.store.metadata<SupervisorRun>(
+      f.store.supervisorRun(
         supervisorRunKey(f.s.research_id, current.supervisor_instance_id!),
       )?.exit,
     ).toBeUndefined();
@@ -475,7 +468,7 @@ it.each(["role", "guard"] as const)(
     await running;
     expect(f.store.getResearch(f.s.research_id).supervisor_pid).toBeNull();
     expect(
-      f.store.metadata<SupervisorRun>(
+      f.store.supervisorRun(
         supervisorRunKey(f.s.research_id, current.supervisor_instance_id!),
       )?.exit?.reason,
     ).toBe("user_stop");
@@ -508,7 +501,7 @@ it("bounds a pending user stop when the host subsequently exits", async () => {
   expect(performance.now() - before).toBeLessThan(500);
   expect(f.store.getResearch(f.s.research_id).supervisor_pid).toBeNull();
   expect(
-    f.store.metadata<SupervisorRun>(
+    f.store.supervisorRun(
       supervisorRunKey(f.s.research_id, current.supervisor_instance_id!),
     )?.exit?.reason,
   ).toBe("normal_exit");

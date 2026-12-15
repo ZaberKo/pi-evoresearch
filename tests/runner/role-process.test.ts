@@ -1,3 +1,8 @@
+import { runtimeFixture } from "../support/runtime.js";
+import {
+  readRoleRuntime,
+  writeRoleRuntime,
+} from "../../src/supervisor/role-runtime.js";
 import { expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -341,9 +346,7 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
     expect(await readFile(join(root, "role-cwd.txt"), "utf8")).toBe(directory);
     const initial = await remote.read();
     expect(initial.reset?.commands.map(({ name }) => name)).toContain("probe");
-    const runtime = store.metadata<{ pid: number }>(
-      "runtime:" + researchId + ":researcher",
-    );
+    const runtime = readRoleRuntime(store, researchId, "researcher");
     expect(runtime?.pid).not.toBe(process.pid);
     supervisor.service.message(
       "/probe accepted",
@@ -501,13 +504,13 @@ it.each([
         last_error: null,
       });
     await mkdir(join(root, ".evoresearch", "next"), { recursive: true });
-    store.setMetadata(supervisorRunKey("previous", "dead-owner"), {
+    store.saveSupervisorRun(supervisorRunKey("previous", "dead-owner"), {
       started_at: null,
       ...(closed
         ? {
             exit: {
               reason: "user_stop",
-              recorded_at: new Date().toISOString(),
+              recorded_at: Date.now(),
             },
           }
         : {}),
@@ -525,8 +528,8 @@ it.each([
     try {
       const identity = await processIdentity(child.pid!);
       expect(identity).not.toBeNull();
-      store.setMetadata("runtime:previous:researcher", {
-        role: "researcher",
+      writeRoleRuntime(store, "previous", "researcher", {
+        ...runtimeFixture("researcher"),
         ...(guard
           ? {
               pid: 999999998,
@@ -534,7 +537,7 @@ it.each([
               guard_pid: child.pid,
               guard_start_identity: identity,
             }
-          : { pid: child.pid, start_identity: identity }),
+          : { pid: child.pid!, start_identity: identity }),
         done: true,
       });
       await expect(waitForRoleProcesses(store, "previous", 10)).rejects.toThrow(

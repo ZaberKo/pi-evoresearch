@@ -1,3 +1,7 @@
+import {
+  writeRoleRuntime,
+  type RoleRuntime,
+} from "../../src/supervisor/role-runtime.js";
 import type { Actor } from "../../src/supervisor/service.js";
 import { workerFixture as worker } from "../support/research.js";
 import { patchWorker } from "../support/worker-state.js";
@@ -13,10 +17,9 @@ import { join } from "node:path";
 import { readSessionLog } from "../../src/server/session-log.js";
 import { reference } from "../../src/pi/context.js";
 
-import { supervisorFixture } from "../support/supervisor.js";
+import { deferred, supervisorFixture } from "../support/supervisor.js";
 
 import { Supervisor } from "../../src/supervisor/main.js";
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { processIdentity } from "../../src/process/identity.js";
 import {
   useServiceFixture,
@@ -136,7 +139,7 @@ it("cancels an accepted execution request before spawn and releases its resource
   ).rejects.toThrow("cancelled");
 });
 
-it("rejects cancellation before acceptance atomically, including a delayed service call", async () => {
+it("prevents an in-flight or retried evaluation from starting after cancellation", async () => {
   const f = await serviceFixture(),
     actor = await bindWorker(f),
     supervisor = new Supervisor(f.db, f.s.research_id);
@@ -146,16 +149,32 @@ it("rejects cancellation before acceptance atomically, including a delayed servi
     worker_id: f.w.worker_id,
     command: "node src/model.js",
   };
+  const checking = deferred<void>();
+  const resume = deferred<void>();
+  const validate = supervisor.service.validateWorker.bind(supervisor.service);
+  vi.spyOn(supervisor.service, "validateWorker").mockImplementationOnce(
+    async (...params) => {
+      checking.resolve();
+      await resume.promise;
+      return validate(...params);
+    },
+  );
   const cancelled = expect(
     supervisor.operations.submit("begin", "begin_evaluation", args),
   ).rejects.toMatchObject({ code: "request_cancelled" });
+  await checking.promise;
   await dispatch(supervisor, "cancel", "cancel_evaluation_request", {
     actor,
     begin_request_id: "begin",
   });
   await cancelled;
+  resume.resolve();
+  await vi.waitFor(() => expect(supervisor.operations.size).toBe(0));
+  expect(
+    f.db.metadata("evaluation_cancelled:" + f.s.research_id + ":begin"),
+  ).toBeUndefined();
   await expect(
-    f.service.beginEvaluation(f.w.worker_id, args.command, "begin"),
+    dispatch(supervisor, "begin", "begin_evaluation", args),
   ).rejects.toThrow("cancelled");
   expect(f.db.evaluations(f.s.research_id)).toEqual([]);
 });
@@ -183,7 +202,7 @@ it("preserves an interrupted Researcher without automatically rebuilding it or c
     m.research.researcher_status = "idle";
     m.research.status = "paused";
   });
-  f.store.setMetadata("runtime:" + f.s.research_id + ":researcher", {
+  writeRoleRuntime(f.store, f.s.research_id, "researcher", {
     role: "researcher",
     token: f.store.issueToken(f.s.research_id, "researcher"),
     nonce: "researcher-old",
@@ -225,7 +244,7 @@ it("does not restart a missing Researcher even when its recorded PID is still al
     m.research.researcher_session = source;
     m.research.researcher_status = "idle";
   });
-  f.db.setMetadata("runtime:" + f.s.research_id + ":researcher", {
+  writeRoleRuntime(f.db, f.s.research_id, "researcher", {
     role: "researcher",
     token: f.actor.token,
     nonce: "researcher-live",
@@ -430,7 +449,7 @@ it("fails the Researcher when its handoff cannot be saved", async () => {
     token: f.db.issueToken(f.s.research_id, "researcher"),
     nonce: "researcher-storage",
   };
-  f.db.setMetadata("runtime:" + f.s.research_id + ":researcher", {
+  writeRoleRuntime(f.db, f.s.research_id, "researcher", {
     role: "researcher",
     token: actor.token,
     nonce: actor.nonce!,

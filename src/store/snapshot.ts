@@ -9,10 +9,7 @@ import {
   type Snapshot,
   type Worker,
 } from "../protocol/index.js";
-import {
-  supervisorRunKey,
-  type SupervisorRun,
-} from "../supervisor/run-record.js";
+import { supervisorRunKey } from "../supervisor/run-record.js";
 import { fail } from "../util.js";
 
 const checkpointInterval = 8192;
@@ -191,7 +188,7 @@ export function snapshotTiming(
   const stopped = research.status === "stopped";
   const run =
     (stopped || historical) && research.supervisor_instance_id
-      ? store.metadata<SupervisorRun>(
+      ? store.supervisorRun(
           supervisorRunKey(
             research.research_id,
             research.supervisor_instance_id,
@@ -199,12 +196,12 @@ export function snapshotTiming(
         )
       : undefined;
   const unclean = run?.exit?.reason === "unclean_exit";
-  const lastActivity = unclean ? Date.parse(run.last_activity_at ?? "") : NaN;
+  const lastActivity = unclean ? (run.last_activity_at ?? NaN) : NaN;
   const stoppedAt =
     stopped && run?.exit
       ? unclean
         ? lastActivity
-        : Date.parse(run.exit.recorded_at)
+        : run.exit.recorded_at
       : stopped && !research.supervisor_instance_id
         ? (store.orm
             .select({ created_at: tables.events.created_at })

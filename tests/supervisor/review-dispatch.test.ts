@@ -1,11 +1,14 @@
-import { patchWorker } from "../support/worker-state.js";
+import { runtimeFixture } from "../support/runtime.js";
+import {
+  writeRoleRuntime,
+  type RoleRuntime,
+} from "../../src/supervisor/role-runtime.js";
 
 import { it, expect, vi } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Actor } from "../../src/supervisor/service.js";
 import { Supervisor } from "../../src/supervisor/main.js";
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { processIdentity } from "../../src/process/identity.js";
 import { git } from "../support/git.js";
 import {
@@ -60,7 +63,12 @@ it("unblocks implementation and notifies Researcher if the Reviewer fails", asyn
   const f = await serviceFixture();
   await bindWorker(f);
   const supervisor = new Supervisor(f.db, f.s.research_id);
-  patchWorker(f.service, f.w.worker_id, { status: "reviewing" });
+  f.service.startReview(
+    f.w.worker_id,
+    { commit: f.w.parent_commit },
+    "request",
+    "reviewer",
+  );
   const token = f.db.issueToken(f.s.research_id, "reviewer", f.w.worker_id),
     actor: Actor = {
       role: "reviewer",
@@ -69,7 +77,7 @@ it("unblocks implementation and notifies Researcher if the Reviewer fails", asyn
       token,
       nonce: "review-nonce",
     };
-  f.db.setMetadata("runtime:" + f.s.research_id + ":review:request", {
+  writeRoleRuntime(f.db, f.s.research_id, "review:request", {
     role: "reviewer",
     worker_id: f.w.worker_id,
     request_id: "request",
@@ -119,7 +127,12 @@ it("does not start a second Reviewer while this manager owns the first review se
           signal!.addEventListener("abort", () => resolve(), { once: true });
         }),
     });
-  patchWorker(f.service, f.w.worker_id, { status: "reviewing" });
+  f.service.startReview(
+    f.w.worker_id,
+    { commit: f.w.parent_commit },
+    "old",
+    "reviewer",
+  );
   const internal = supervisor as unknown as {
     launch(
       role: "reviewer",
@@ -177,8 +190,8 @@ it("reuses only an own saved Reviewer and waits for its previous session writer 
   const runRole = vi.fn(async () => {});
   const supervisor = new Supervisor(f.db, f.s.research_id, { runRole });
   const internal = supervisor as unknown as { roles: Map<string, unknown> };
-  f.db.setMetadata("runtime:" + f.s.research_id + ":review:original-round", {
-    role: "reviewer",
+  writeRoleRuntime(f.db, f.s.research_id, "review:original-round", {
+    ...runtimeFixture("reviewer"),
     worker_id: f.w.worker_id,
     request_id: "original-round",
     nonce: "disposing",
@@ -230,6 +243,20 @@ it("reuses only an own saved Reviewer and waits for its previous session writer 
       decision: null,
       reviewed_commit: original.reviewed_commit,
     });
+    expect(
+      f.db.db
+        .prepare(
+          "SELECT agent_id, json_extract(data,'$.review_id') AS review_id FROM agent_runtimes WHERE role='reviewer'",
+        )
+        .all(),
+    ).toEqual([{ agent_id: original.reviewer_id, review_id: "reuse" }]);
+    await expect(
+      dispatch(supervisor, "original-round", "request_review", { actor }),
+    ).resolves.toMatchObject({
+      duplicate: true,
+      result: { review_id: "original-round" },
+    });
+    expect(runRole).toHaveBeenCalledOnce();
   } finally {
     internal.roles.delete("disposing");
     supervisor.stop();

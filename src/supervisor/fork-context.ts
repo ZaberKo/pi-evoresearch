@@ -18,10 +18,7 @@ export function setForkResearcherContext(
   const context = store.metadata<ResearcherContext>(
     researcherContextKey(parent.research_id),
   );
-  const source =
-    context && !context.applied_session_id
-      ? (context.source ?? parent.researcher_session)
-      : parent.researcher_session;
+  const source = context?.source ?? parent.researcher_session;
   const history = source?.leaf_id ? source : null;
   if (mode === "history" && !history)
     fail("The source research has no saved Researcher conversation.");

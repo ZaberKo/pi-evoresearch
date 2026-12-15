@@ -1,4 +1,8 @@
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
+import { runtimeFixture } from "../support/runtime.js";
+import {
+  writeRoleRuntime,
+  readRoleRuntime,
+} from "../../src/supervisor/role-runtime.js";
 import { patchWorker } from "../support/worker-state.js";
 import { vi, afterEach, expect, it } from "vitest";
 import { mkdir, readFile } from "node:fs/promises";
@@ -41,10 +45,11 @@ it.each(["user_stop", "unclean_exit"] as const)(
         error: null,
       });
     });
-    f.store.setMetadata(supervisorRunKey(f.s.research_id, "old-owner"), {
-      started_at: new Date().toISOString(),
+    f.store.saveSupervisorRun(supervisorRunKey(f.s.research_id, "old-owner"), {
+      started_at: Date.now(),
     });
-    f.store.setMetadata("runtime:" + f.s.research_id + ":" + f.w.worker_id, {
+    writeRoleRuntime(f.store, f.s.research_id, f.w.worker_id, {
+      ...runtimeFixture("worker"),
       worker_id: f.w.worker_id,
       cleanup: { status: "confirmed" },
     });
@@ -67,27 +72,39 @@ it.each(["user_stop", "unclean_exit"] as const)(
 
 it("reserves terminal Worker capacity until both Worker and Reviewer cleanup are confirmed", async () => {
   const f = await supervisorFixture();
+  f.supervisor.service.startReview(
+    f.w.worker_id,
+    { commit: f.w.parent_commit },
+    "test",
+    "test-reviewer",
+  );
   patchWorker(f.supervisor.service, f.w.worker_id, { status: "failed" });
-  const key = "runtime:" + f.s.research_id + ":";
-  f.store.setMetadata(key + f.w.worker_id, {
+
+  writeRoleRuntime(f.store, f.s.research_id, f.w.worker_id, {
+    ...runtimeFixture("worker"),
     worker_id: f.w.worker_id,
-    cleanup: { status: "pending" },
+    cleanup: { status: "pending" as const },
   });
-  f.store.setMetadata(key + "review:test", {
+  writeRoleRuntime(f.store, f.s.research_id, "review:test", {
+    ...runtimeFixture("reviewer"),
+    request_id: "test",
     worker_id: f.w.worker_id,
     cleanup: { status: "unconfirmed" },
   });
   expect([...f.supervisor.service.reservedWorkerIds()]).toEqual([
     f.w.worker_id,
   ]);
-  f.store.setMetadata(key + f.w.worker_id, {
+  writeRoleRuntime(f.store, f.s.research_id, f.w.worker_id, {
+    ...runtimeFixture("worker"),
     worker_id: f.w.worker_id,
     cleanup: { status: "confirmed" },
   });
   expect([...f.supervisor.service.reservedWorkerIds()]).toEqual([
     f.w.worker_id,
   ]);
-  f.store.setMetadata(key + "review:test", {
+  writeRoleRuntime(f.store, f.s.research_id, "review:test", {
+    ...runtimeFixture("reviewer"),
+    request_id: "test",
     worker_id: f.w.worker_id,
     cleanup: { status: "confirmed" },
   });
@@ -100,20 +117,18 @@ it("recovery requires a matching cleanup receipt and can accept a late receipt",
   const { writeGuardReport, legacyGuardReport, databaseGuardReport } =
     await import("../../src/resources/guard-report.js");
   const f = await supervisorFixture();
-  const key = "runtime:" + f.s.research_id + ":" + f.w.worker_id;
+  const key = [f.s.research_id, f.w.worker_id] as const;
   const runtime = {
-    role: "worker",
+    ...runtimeFixture("worker"),
     nonce: "launch-one",
     worker_id: f.w.worker_id,
     guard_pid: 2147483647,
     guard_start_identity: null,
-    cleanup: { status: "pending" },
+    cleanup: { status: "pending" as const },
   };
-  f.store.setMetadata(key, runtime);
+  writeRoleRuntime(f.store, ...key, runtime);
   await reconcileRoleCleanup(f.store, f.s.research_id);
-  expect(f.store.metadata<RoleRuntime>(key)?.cleanup?.status).toBe(
-    "unconfirmed",
-  );
+  expect(readRoleRuntime(f.store, ...key)?.cleanup?.status).toBe("unconfirmed");
   await mkdir(join(f.s.directory, "logs"), { recursive: true });
   const target = legacyGuardReport(
     f.s.directory,
@@ -126,16 +141,14 @@ it("recovery requires a matching cleanup receipt and can accept a late receipt",
     { pid: runtime.guard_pid, confirmed: true, errors: [] },
   );
   await reconcileRoleCleanup(f.store, f.s.research_id);
-  expect(f.store.metadata<RoleRuntime>(key)?.cleanup?.status).toBe(
-    "unconfirmed",
-  );
+  expect(readRoleRuntime(f.store, ...key)?.cleanup?.status).toBe("unconfirmed");
   writeGuardReport(target, {
     pid: runtime.guard_pid,
     confirmed: true,
     errors: [],
   });
   await reconcileRoleCleanup(f.store, f.s.research_id);
-  expect(f.store.metadata<RoleRuntime>(key)?.cleanup?.status).toBe("confirmed");
+  expect(readRoleRuntime(f.store, ...key)?.cleanup?.status).toBe("confirmed");
 
   const writeTransaction = vi.spyOn(f.store, "immediate");
   await reconcileRoleCleanup(f.store, f.s.research_id);
@@ -169,8 +182,8 @@ it("keeps the Supervisor running when a Researcher retry is blocked on cleanup",
     m.research.researcher_status = "starting";
     f.store.saveWorker(m, { ...f.w, status: "failed" });
   });
-  f.store.setMetadata("runtime:" + f.s.research_id + ":researcher", {
-    role: "researcher",
+  writeRoleRuntime(f.store, f.s.research_id, "researcher", {
+    ...runtimeFixture("researcher"),
     nonce: "old",
     done: true,
     pid: null,
@@ -194,28 +207,28 @@ it("records missing startup ownership as unconfirmed only after the role exits",
     await import("../../src/supervisor/processes.js");
   const { processIdentity } = await import("../../src/process/identity.js");
   const f = await supervisorFixture();
-  const key = "runtime:" + f.s.research_id + ":" + f.w.worker_id;
+  const key = [f.s.research_id, f.w.worker_id] as const;
   const runtime = {
-    role: "worker",
+    ...runtimeFixture("worker"),
     worker_id: f.w.worker_id,
     nonce: "startup-crash",
     pid: process.pid,
     start_identity: await processIdentity(process.pid),
-    cleanup: { status: "pending" },
+    cleanup: { status: "pending" as const },
   };
-  f.store.setMetadata(key, runtime);
+  writeRoleRuntime(f.store, ...key, runtime);
   await reconcileRoleCleanup(f.store, f.s.research_id);
-  expect(f.store.metadata<RoleRuntime>(key)?.cleanup?.status).toBe("pending");
-  f.store.setMetadata(key, { ...runtime, pid: 2147483647 });
+  expect(readRoleRuntime(f.store, ...key)?.cleanup?.status).toBe("pending");
+  writeRoleRuntime(f.store, ...key, { ...runtime, pid: 2147483647 });
   await reconcileRoleCleanup(
     f.store,
     f.s.research_id,
     new Set([runtime.nonce]),
   );
-  expect(f.store.metadata<RoleRuntime>(key)?.cleanup?.status).toBe("pending");
+  expect(readRoleRuntime(f.store, ...key)?.cleanup?.status).toBe("pending");
   const seq = f.store.getResearch(f.s.research_id).state_version;
   await reconcileRoleCleanup(f.store, f.s.research_id);
-  expect(f.store.metadata<RoleRuntime>(key)?.cleanup).toMatchObject({
+  expect(readRoleRuntime(f.store, ...key)?.cleanup).toMatchObject({
     status: "unconfirmed",
     error: expect.stringContaining("before ProcessGuard registration"),
   });
@@ -233,16 +246,16 @@ it("consumes an unregistered Agent receipt only after its Supervisor and writers
   const { processIdentity } = await import("../../src/process/identity.js");
   const f = await supervisorFixture();
   const researchId = f.s.research_id;
-  const key = "runtime:" + researchId + ":" + f.w.worker_id;
+  const key = [researchId, f.w.worker_id] as const;
   const role = {
-    role: "worker",
+    ...runtimeFixture("worker"),
     worker_id: f.w.worker_id,
     nonce: "startup-crash",
     pid: 2147483647,
     start_identity: "old-role",
-    cleanup: { status: "pending" },
+    cleanup: { status: "pending" as const },
   };
-  f.store.setMetadata(key, role);
+  writeRoleRuntime(f.store, ...key, role);
   const identity = await processIdentity(process.pid);
   f.store.mutate(researchId, "live_owner", (m) => {
     m.research.supervisor_pid = process.pid;
@@ -277,11 +290,11 @@ it("consumes an unregistered Agent receipt only after its Supervisor and writers
   await expect(readFile(receipt.path)).rejects.toMatchObject({
     code: "ENOENT",
   });
-  expect(f.store.metadata<RoleRuntime>(key)).toMatchObject({
+  expect(readRoleRuntime(f.store, ...key)).toMatchObject({
     cleanup: {
       status: "unconfirmed",
       error: expect.stringContaining("cleanup timed out"),
     },
   });
-  expect(f.store.metadata<RoleRuntime>(key)?.guard_pid).toBeUndefined();
+  expect(readRoleRuntime(f.store, ...key)?.guard_pid).toBeUndefined();
 });

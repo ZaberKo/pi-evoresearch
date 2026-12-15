@@ -174,12 +174,10 @@ it.each(
       const research = store.researches()[0]!;
       expect(research.supervisor_pid).toBeNull();
       expect(
-        store.metadata<{ exit?: { reason: string } }>(
-          "supervisor_run:" +
-            research.research_id +
-            ":" +
-            research.supervisor_instance_id,
-        )?.exit?.reason,
+        store.supervisorRun({
+          research_id: research.research_id,
+          instance_id: research.supervisor_instance_id!,
+        })?.exit?.reason,
       ).toBe("user_stop");
     } finally {
       // A failed PTY assertion must not leave this fixture's detached daemon

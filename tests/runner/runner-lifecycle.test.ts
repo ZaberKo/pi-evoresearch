@@ -1,3 +1,5 @@
+import { runtimeFixture } from "../support/runtime.js";
+import { writeRoleRuntime } from "../../src/supervisor/role-runtime.js";
 import {
   reference,
   completeLaunchSnapshot,
@@ -109,7 +111,9 @@ it.each([
         "CREATE TRIGGER reject_release BEFORE DELETE ON llm_requests WHEN OLD.status='active' BEGIN SELECT RAISE(ABORT, 'release write refused'); END",
       );
     const token = store.issueToken(research.research_id, "researcher");
-    store.setMetadata("runtime:" + research.research_id + ":researcher", {
+    writeRoleRuntime(store, research.research_id, "researcher", {
+      ...runtimeFixture("researcher"),
+      token,
       nonce: "runner-nonce",
     });
     const runtime = await ModelRuntime.create({

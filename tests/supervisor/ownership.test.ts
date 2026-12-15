@@ -56,14 +56,14 @@ it("runs with a command guard whose start identity cannot be queried", async () 
     f.s.research_id,
     research.supervisor_instance_id!,
   );
-  expect(f.store.metadata<SupervisorRun>(key)?.guard).toMatchObject({
+  expect(f.store.supervisorRun(key)?.guard).toMatchObject({
     pid: expect.any(Number),
     start_identity: null,
     cleanup: { status: "pending" },
   });
   f.supervisor.stop(5000, "user_stop");
   await running;
-  expect(f.store.metadata<SupervisorRun>(key)).toMatchObject({
+  expect(f.store.supervisorRun(key)).toMatchObject({
     guard: { start_identity: null, cleanup: { status: "confirmed" } },
     exit: { reason: "user_stop" },
   });
@@ -142,8 +142,8 @@ it("preserves read-only recovery but blocks repository handover without a comman
     m.research.supervisor_instance_id = instance;
     m.research.supervisor_pid = 999999999;
     m.research.supervisor_start_identity = "gone";
-    f.store.setMetadata(key, {
-      started_at: "2026-01-01T00:00:00Z",
+    f.store.saveSupervisorRun(key, {
+      started_at: Date.parse("2026-01-01T00:00:00Z"),
       guard: {
         pid: 999999998,
         start_identity: "gone-guard",
@@ -154,13 +154,9 @@ it("preserves read-only recovery but blocks repository handover without a comman
   await expect(
     reconcileStoppedResearch(f.store, f.s.research_id),
   ).resolves.toBe(true);
-  expect(f.store.metadata<SupervisorRun>(key)?.exit?.reason).toBe(
-    "unclean_exit",
-  );
+  expect(f.store.supervisorRun(key)?.exit?.reason).toBe("unclean_exit");
   expect(f.store.getResearch(f.s.research_id).status).toBe("stopped");
-  expect(f.store.metadata<SupervisorRun>(key)?.guard?.cleanup.status).toBe(
-    "unconfirmed",
-  );
+  expect(f.store.supervisorRun(key)?.guard?.cleanup.status).toBe("unconfirmed");
   await expect(f.run()).rejects.toThrow(
     "Supervisor repository command cleanup is unconfirmed",
   );
@@ -180,7 +176,7 @@ it("preserves read-only recovery but blocks repository handover without a comman
     errors: ["cleanup timed out"],
   });
   await reconcileStoppedResearch(f.store, f.s.research_id);
-  expect(f.store.metadata<SupervisorRun>(key)?.guard?.cleanup).toEqual({
+  expect(f.store.supervisorRun(key)?.guard?.cleanup).toEqual({
     status: "unconfirmed",
     error: "ProcessGuard PID 999999998: cleanup timed out",
   });
@@ -190,7 +186,7 @@ it("preserves read-only recovery but blocks repository handover without a comman
   await expect(
     reconcileStoppedResearch(f.store, f.s.research_id),
   ).resolves.toBe(false);
-  expect(f.store.metadata<SupervisorRun>(key)).toMatchObject({
+  expect(f.store.supervisorRun(key)).toMatchObject({
     guard: { cleanup: { status: "confirmed" } },
     exit: { reason: "unclean_exit" },
   });
@@ -233,7 +229,7 @@ it("confirms cleanup after the repository moves and allows a new research at the
   supervisor.stop(5000, "user_stop");
   await running;
 
-  const run = f.store.metadata<SupervisorRun>(
+  const run = f.store.supervisorRun(
     supervisorRunKey(old.research_id, instance),
   );
   expect(run).toMatchObject({
@@ -261,7 +257,7 @@ it("lets the operator confirm one blocked run while preserving the missing recei
     m.research.supervisor_pid = 999999999;
     m.research.supervisor_start_identity = "gone";
     f.store.setMetadata(identity, f.s.research_id);
-    f.store.setMetadata(key, {
+    f.store.saveSupervisorRun(key, {
       started_at: null,
       guard: {
         pid: 999999998,
@@ -288,7 +284,7 @@ it("lets the operator confirm one blocked run while preserving the missing recei
     }),
   ).rejects.toThrow("Supervisor instance changed");
   expect(
-    f.store.metadata<SupervisorRun>(key)?.manual_cleanup_confirmed_at,
+    f.store.supervisorRun(key)?.manual_cleanup_confirmed_at,
   ).toBeUndefined();
   f.store.mutate(f.s.research_id, "restore_run", (m) => {
     m.research.supervisor_instance_id = instance;
@@ -332,8 +328,8 @@ it("lets the operator confirm one blocked run while preserving the missing recei
     pid: 999999998,
     error: expect.stringContaining("Git process did not exit"),
   });
-  expect(f.store.metadata<SupervisorRun>(key)).toMatchObject({
-    manual_cleanup_confirmed_at: expect.any(String),
+  expect(f.store.supervisorRun(key)).toMatchObject({
+    manual_cleanup_confirmed_at: expect.any(Number),
     guard: { cleanup: { status: "unconfirmed" } },
   });
   f.store.immediate(await projectClaim(f.store, next.research_id));
@@ -348,7 +344,7 @@ it("removes receipts from dead, unregistered Supervisors and preserves the other
     start_identity: await processIdentity(process.pid),
   };
   const registered = "registered01";
-  f.store.setMetadata(supervisorRunKey(f.s.research_id, registered), {
+  f.store.saveSupervisorRun(supervisorRunKey(f.s.research_id, registered), {
     started_at: null,
   } satisfies SupervisorRun);
   const write = (instance: string, owner: typeof live) => {
@@ -386,7 +382,7 @@ it("retains a receipt until its result commits and preserves the reported error 
   );
   f.store.mutate(f.s.research_id, "old_owner", (m) => {
     m.research.supervisor_instance_id = instance;
-    f.store.setMetadata(key, {
+    f.store.saveSupervisorRun(key, {
       started_at: null,
       guard: {
         pid: 999999998,
@@ -400,7 +396,7 @@ it("retains a receipt until its result commits and preserves the reported error 
     confirmed: false,
     errors: ["cleanup timed out"],
   });
-  vi.spyOn(f.store, "setMetadata").mockImplementationOnce(() => {
+  vi.spyOn(f.store, "saveSupervisorRun").mockImplementationOnce(() => {
     throw new Error("write failed");
   });
   await expect(waitForRoleProcesses(f.store, f.s.research_id)).rejects.toThrow(
@@ -414,7 +410,7 @@ it("retains a receipt until its result commits and preserves the reported error 
     `state.sqlite.guard-supervisor-${f.s.research_id}-${instance}.cleanup.json`,
   );
   await waitForRoleProcesses(f.store, f.s.research_id);
-  expect(f.store.metadata<SupervisorRun>(key)?.guard?.cleanup).toEqual({
+  expect(f.store.supervisorRun(key)?.guard?.cleanup).toEqual({
     status: "unconfirmed",
     error: "ProcessGuard PID 999999998: cleanup timed out",
   });
@@ -429,9 +425,12 @@ it("waits for the old Supervisor command guard even if an exit receipt already e
     m.research.supervisor_instance_id = instance;
     m.research.supervisor_pid = null;
     m.research.status = "stopped";
-    f.store.setMetadata(key, {
-      started_at: "2026-01-01T00:00:00Z",
-      exit: { reason: "user_stop", recorded_at: "2026-01-01T00:00:01Z" },
+    f.store.saveSupervisorRun(key, {
+      started_at: Date.parse("2026-01-01T00:00:00Z"),
+      exit: {
+        reason: "user_stop",
+        recorded_at: Date.parse("2026-01-01T00:00:01Z"),
+      },
       guard: {
         pid: process.pid,
         start_identity: identity,

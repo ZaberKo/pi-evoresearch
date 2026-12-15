@@ -7,7 +7,9 @@ import {
   sqliteTable,
   text,
 } from "drizzle-orm/sqlite-core";
-import type { Worker, InboxMessage } from "../protocol/index.js";
+import type { StoredAgentRuntime } from "../supervisor/role-runtime.js";
+import type { SupervisorRun } from "../supervisor/run-record.js";
+import type { Role, Worker, InboxMessage } from "../protocol/index.js";
 
 import type { StoredEffects } from "./event-paths.js";
 import type {
@@ -16,6 +18,10 @@ import type {
   StoredReview,
   StoredEvaluation,
 } from "./paths.js";
+
+// TODO: When Drizzle supports native SQLite JSONB, benchmark field queries
+// and full reads into JavaScript per table before deciding which columns to migrate.
+
 // JSON omits derived locations. Ordinary columns
 // support identity, ownership and scheduling queries; Store writes them atomically.
 export const researches = sqliteTable("researches", {
@@ -94,6 +100,29 @@ export const receipts = sqliteTable(
     request_hash: text(),
   },
   (t) => [primaryKey({ columns: [t.research_id, t.request_id] })],
+);
+export const supervisorRuntimes = sqliteTable(
+  "supervisor_runtimes",
+  {
+    research_id: text()
+      .notNull()
+      .references(() => researches.id),
+    instance_id: text().notNull(),
+    data: text({ mode: "json" }).$type<SupervisorRun>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.research_id, t.instance_id] })],
+);
+export const agentRuntimes = sqliteTable(
+  "agent_runtimes",
+  {
+    research_id: text()
+      .notNull()
+      .references(() => researches.id),
+    role: text().$type<Role>().notNull(),
+    agent_id: text().notNull(),
+    data: text({ mode: "json" }).$type<StoredAgentRuntime>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.research_id, t.role, t.agent_id] })],
 );
 export const metadata = sqliteTable("metadata", {
   key: text().primaryKey(),

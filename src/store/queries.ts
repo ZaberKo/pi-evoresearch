@@ -5,7 +5,6 @@ import { git } from "../git.js";
 import { deliveryFile } from "../domain/worker.js";
 import { join } from "node:path";
 import { access } from "node:fs/promises";
-import { createHmac, timingSafeEqual } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type {
   Worker,
@@ -55,7 +54,6 @@ export const MAX_WORKER_LIST_LIMIT = 100;
 export const MAX_WORKER_LIST_CHARS = MAX_WORKER_OUTPUT_CHARS;
 
 export class Queries {
-  readonly key: string;
   private readonly population: PopulationReader;
   // One snapshot per Pi session. A delegated investigation must never replace
   // the owning role's pagination snapshot, even for an identical query.
@@ -72,11 +70,6 @@ export class Queries {
     population = new PopulationReader(store, researchId),
   ) {
     this.population = population;
-    const key = store.metadata<string>("cursor_key");
-    if (key === undefined) {
-      store.initializeMetadata("cursor_key", id() + id());
-      this.key = store.metadata<string>("cursor_key")!;
-    } else this.key = key;
   }
   private workersOwnedBy(researchIds: readonly string[]) {
     if (researchIds.length === 1)
@@ -88,39 +81,27 @@ export class Queries {
     return inArray(workers.research_id, ids);
   }
   private cursor(position: CursorPosition) {
-    const body = Buffer.from(JSON.stringify(position)).toString("base64url");
-    return (
-      body +
-      "." +
-      createHmac("sha256", this.key).update(body).digest("base64url")
-    );
+    return Buffer.from(JSON.stringify(position)).toString("base64url");
   }
   private readCursor(cursor: string, query: string): CursorPosition {
     if (typeof cursor !== "string" || cursor.length > 4096) fail(invalidCursor);
-    const parts = cursor.split(".");
-    const [body, sign] = parts;
-    if (parts.length !== 2 || !body || !sign) fail(invalidCursor);
-    const expected = createHmac("sha256", this.key)
-      .update(body)
-      .digest("base64url");
-    if (
-      Buffer.byteLength(sign) !== Buffer.byteLength(expected) ||
-      !timingSafeEqual(Buffer.from(sign), Buffer.from(expected))
-    )
-      fail(invalidCursor);
+    const bytes = Buffer.from(cursor, "base64url");
+    // Node's decoder silently ignores invalid characters and trailing bits.
+    if (bytes.toString("base64url") !== cursor) fail(invalidCursor);
     let value: CursorPosition;
     try {
-      value = JSON.parse(Buffer.from(body, "base64url").toString());
+      value = JSON.parse(bytes.toString());
     } catch {
       fail(invalidCursor);
     }
     if (
       !value ||
       typeof value !== "object" ||
-      value.query !== query ||
       !Number.isSafeInteger(value.offset) ||
-      value.offset < 0
+      value.offset <= 0
     )
+      fail(invalidCursor);
+    if (value.query !== query)
       fail(
         "Cursor belongs to a different query. Keep the original filters and sort, or omit cursor when changing them.",
       );
@@ -161,6 +142,7 @@ export class Queries {
         fail(
           "Worker list cursor has expired. Omit cursor to start a fresh query.",
         );
+      if (position.offset >= cache.rows.length) fail(invalidCursor);
       rows = cache.rows;
       cacheId = cache.id;
       offset = position.offset;
@@ -384,6 +366,7 @@ export class Queries {
             ? -1
             : 1,
     );
+    if (cursor !== undefined && offset >= workers.length) fail(invalidCursor);
     return this.page(workers, seq, offset, query);
   }
 }

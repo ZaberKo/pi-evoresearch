@@ -322,8 +322,8 @@ it.each([
     f.db.mutate(f.s.research_id, "owner_fixture", (m) => {
       m.research.supervisor_instance_id = "original";
     });
-    f.db.setMetadata(supervisorRunKey(f.s.research_id, "original"), {
-      started_at: new Date().toISOString(),
+    f.db.saveSupervisorRun(supervisorRunKey(f.s.research_id, "original"), {
+      started_at: Date.now(),
     });
     const entered = deferred<void>();
     const release = deferred<typeof state>();
@@ -365,8 +365,8 @@ it("rejects an old instance's delayed execution outcome after an explicit reload
   f.db.mutate(f.s.research_id, "owner_fixture", (m) => {
     m.research.supervisor_instance_id = "original";
   });
-  f.db.setMetadata(supervisorRunKey(f.s.research_id, "original"), {
-    started_at: new Date().toISOString(),
+  f.db.saveSupervisorRun(supervisorRunKey(f.s.research_id, "original"), {
+    started_at: Date.now(),
   });
   const entered = deferred<void>();
   const release = deferred<"exited">();

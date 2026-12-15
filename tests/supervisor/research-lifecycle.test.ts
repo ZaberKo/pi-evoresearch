@@ -1,3 +1,5 @@
+import { runtimeFixture } from "../support/runtime.js";
+import { writeRoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { expect, it } from "vitest";
 import type { Review, SessionRef } from "../../src/protocol/index.js";
 import { researchError } from "../../src/research-error.js";
@@ -298,7 +300,8 @@ it("resume accepts limit changes but rejects a different research task", async (
 it("an unconfirmed cleanup blocks internal Researcher recovery", async () => {
   const f = await fixture();
   failResearcher(f);
-  f.store.setMetadata("runtime:" + f.s.research_id + ":researcher", {
+  writeRoleRuntime(f.store, f.s.research_id, "researcher", {
+    ...runtimeFixture("researcher"),
     cleanup: {
       status: "unconfirmed",
       error: "Cannot confirm process termination",

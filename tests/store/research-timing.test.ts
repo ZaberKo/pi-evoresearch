@@ -14,18 +14,18 @@ it("keeps stop time after reopening and isolates historical time from a later re
   const clock = vi.spyOn(Date, "now").mockReturnValue(start + 10_000);
   const running = f.store.mutate(f.s.research_id, "first_run", (m) => {
     m.research.supervisor_instance_id = "first";
-    f.store.setMetadata(supervisorRunKey(f.s.research_id, "first"), {
-      started_at: new Date(start).toISOString(),
+    f.store.saveSupervisorRun(supervisorRunKey(f.s.research_id, "first"), {
+      started_at: start,
     } satisfies SupervisorRun);
   });
   clock.mockReturnValue(start + 60_000);
   const stopped = f.store.mutate(f.s.research_id, "first_stop", (m) => {
     m.research.status = "stopped";
-    f.store.setMetadata(supervisorRunKey(f.s.research_id, "first"), {
-      started_at: new Date(start).toISOString(),
+    f.store.saveSupervisorRun(supervisorRunKey(f.s.research_id, "first"), {
+      started_at: start,
       exit: {
         reason: "user_stop",
-        recorded_at: new Date(start + 60_000).toISOString(),
+        recorded_at: start + 60_000,
       },
     } satisfies SupervisorRun);
   });
@@ -43,8 +43,8 @@ it("keeps stop time after reopening and isolates historical time from a later re
   f.store.mutate(f.s.research_id, "second_run", (m) => {
     m.research.status = "running";
     m.research.supervisor_instance_id = "second";
-    f.store.setMetadata(supervisorRunKey(f.s.research_id, "second"), {
-      started_at: new Date(start + 86_400_000).toISOString(),
+    f.store.saveSupervisorRun(supervisorRunKey(f.s.research_id, "second"), {
+      started_at: start + 86_400_000,
     });
   });
   expect(f.store.snapshot(f.s.research_id).timing.stopped_at).toBeNull();
@@ -75,12 +75,12 @@ it("does not mistake a detected crash's recovery timestamp for its stop time", a
   f.store.mutate(f.s.research_id, "recovered", (m) => {
     m.research.status = "stopped";
     m.research.supervisor_instance_id = "crashed";
-    f.store.setMetadata(supervisorRunKey(f.s.research_id, "crashed"), {
-      started_at: new Date(f.s.created_at).toISOString(),
-      last_activity_at: new Date(f.s.created_at + 60_000).toISOString(),
+    f.store.saveSupervisorRun(supervisorRunKey(f.s.research_id, "crashed"), {
+      started_at: f.s.created_at,
+      last_activity_at: f.s.created_at + 60_000,
       exit: {
         reason: "unclean_exit",
-        recorded_at: new Date(detected).toISOString(),
+        recorded_at: detected,
       },
     } satisfies SupervisorRun);
   });

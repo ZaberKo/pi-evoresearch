@@ -26,6 +26,8 @@ type Notify = (m: Mutation, text: string, kind: "resume") => unknown;
 
 /** Pause controls model requests; Worker budgets only control new proposals. */
 export class ResearchLifecycle {
+  private registeredContext?: { requestId: string; sessionId: string };
+
   constructor(
     private readonly store: Store,
     private readonly researchId: string,
@@ -266,13 +268,17 @@ export class ResearchLifecycle {
     if (requestId) {
       const key = researcherContextKey(this.researchId);
       const context = this.store.metadata<ResearcherContext>(key);
-      if (!context || context.request_id !== requestId || !sessionId)
+      // Only an identical retry may register after the handoff was consumed.
+      const matches = context
+        ? context.request_id === requestId
+        : this.registeredContext?.requestId === requestId &&
+          this.registeredContext.sessionId === sessionId;
+      if (!sessionId || !matches)
         fail("Researcher context transition is no longer current");
-      if (!context.applied_session_id)
-        this.store.setMetadata(key, {
-          ...context,
-          applied_session_id: sessionId,
-        });
+      if (context) {
+        this.store.deleteMetadata(key);
+        this.registeredContext = { requestId, sessionId };
+      }
     }
     if (m.research.last_error !== null) m.research.last_error = null;
   }

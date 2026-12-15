@@ -11,7 +11,7 @@ import type { Research } from "../protocol/index.js";
 import { Store } from "../store/index.js";
 import { sleep } from "../util.js";
 import { inspectProcess } from "../process/state.js";
-import { supervisorRunKey, type SupervisorRun } from "./run-record.js";
+import { supervisorRunKey } from "./run-record.js";
 import {
   listRoleRuntimes,
   readRoleRuntime,
@@ -143,8 +143,7 @@ export async function waitForRoleProcesses(
   });
   const instance = owner.supervisor_instance_id;
   const runKey = instance ? supervisorRunKey(researchId, instance) : null;
-  const supervisorGuard =
-    runKey && store.metadata<SupervisorRun>(runKey)?.guard;
+  const supervisorGuard = runKey && store.supervisorRun(runKey)?.guard;
   if (supervisorGuard)
     runtimes.push({
       pid: supervisorGuard.pid,
@@ -184,7 +183,7 @@ export async function waitForRoleProcesses(
     );
     if (!needsGuardCleanupUpdate(supervisorGuard.cleanup, result)) return;
     const recorded = store.immediate(() => {
-      const current = store.metadata<SupervisorRun>(runKey);
+      const current = store.supervisorRun(runKey);
       if (
         current?.guard?.pid !== supervisorGuard.pid ||
         current.guard.start_identity !== supervisorGuard.start_identity
@@ -192,7 +191,7 @@ export async function waitForRoleProcesses(
         return false;
       const cleanup = mergeGuardCleanup(current.guard.cleanup, result);
       if (cleanup !== current.guard.cleanup)
-        store.setMetadata(runKey, {
+        store.saveSupervisorRun(runKey, {
           ...current,
           guard: { ...current.guard, cleanup },
         });
@@ -209,7 +208,7 @@ export function requireSupervisorCommandCleanup(
 ): void {
   const instance = store.getResearch(researchId).supervisor_instance_id;
   const run = instance
-    ? store.metadata<SupervisorRun>(supervisorRunKey(researchId, instance))
+    ? store.supervisorRun(supervisorRunKey(researchId, instance))
     : undefined;
   const cleanup = run?.guard?.cleanup;
   if (cleanup?.status === "unconfirmed" && !run?.manual_cleanup_confirmed_at)

@@ -1,4 +1,4 @@
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
+import { readRoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { access, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -56,9 +56,7 @@ async function fixture() {
   });
   await f.internal.launch("researcher");
   await vi.waitFor(() => expect(started).toHaveLength(1));
-  const runtime = f.store.metadata<RoleRuntime>(
-    "runtime:" + f.s.research_id + ":researcher",
-  )!;
+  const runtime = readRoleRuntime(f.store, f.s.research_id, "researcher")!;
   const actor = {
     role: "researcher" as const,
     token: runtime.token,
@@ -365,8 +363,8 @@ it.each([false, true])(
       m.research.supervisor_instance_id = instance;
       // The fixture's injected role shares its Supervisor's PID.
       m.research.supervisor_pid = process.pid;
-      f.store.setMetadata(supervisorRunKey(f.s.research_id, instance), {
-        started_at: new Date().toISOString(),
+      f.store.saveSupervisorRun(supervisorRunKey(f.s.research_id, instance), {
+        started_at: Date.now(),
       });
     });
     expect(

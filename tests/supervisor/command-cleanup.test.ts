@@ -6,10 +6,7 @@ import { startSupervisor } from "../../src/supervisor/detached.js";
 import { inspectProcess } from "../../src/process/state.js";
 import { processIdentity } from "../../src/process/identity.js";
 import { reconcileStoppedResearch } from "../../src/supervisor/recovery.js";
-import {
-  supervisorRunKey,
-  type SupervisorRun,
-} from "../../src/supervisor/run-record.js";
+import { supervisorRunKey } from "../../src/supervisor/run-record.js";
 import { supervisorFixture } from "../support/supervisor.js";
 import { workerFixture } from "../support/research.js";
 
@@ -65,7 +62,7 @@ it.skipIf(process.platform === "win32").each(["stop", "kill"] as const)(
       f.s.research_id,
       research.supervisor_instance_id!,
     );
-    const run = f.store.metadata<SupervisorRun>(key)!;
+    const run = f.store.supervisorRun(key)!;
     expect(run.guard).toMatchObject({
       pid: expect.any(Number),
       start_identity: expect.any(String),
@@ -102,7 +99,7 @@ it.skipIf(process.platform === "win32").each(["stop", "kill"] as const)(
     );
     await reconcileStoppedResearch(f.store, f.s.research_id);
     expect(await inspectProcess(hookPid, hookStart)).toBe("exited");
-    expect(f.store.metadata<SupervisorRun>(key)).toMatchObject({
+    expect(f.store.supervisorRun(key)).toMatchObject({
       guard: { cleanup: { status: "confirmed" } },
       exit: { reason: mode === "stop" ? "user_stop" : "unclean_exit" },
     });

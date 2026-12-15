@@ -1,3 +1,8 @@
+import {
+  writeRoleRuntime,
+  readRoleRuntime,
+  type RoleRuntime,
+} from "../../src/supervisor/role-runtime.js";
 import { patchWorker } from "../support/worker-state.js";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -26,7 +31,6 @@ import {
   type SupervisorOptions,
 } from "../../src/supervisor/main.js";
 import { reconcileRoleCleanup } from "../../src/supervisor/processes.js";
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { type Actor } from "../../src/supervisor/service.js";
 import { researchTask } from "../../src/task/index.js";
 import { experimentRelativePath, workerPaths } from "../../src/worker-paths.js";
@@ -171,8 +175,8 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
 
     nonce: "nonce",
   };
-  const runtimeKey = "runtime:" + research.research_id + ":" + worker.worker_id;
-  store.setMetadata(runtimeKey, {
+  const runtimeKey = [research.research_id, worker.worker_id] as const;
+  writeRoleRuntime(store, ...runtimeKey, {
     role: "worker",
     worker_id: worker.worker_id,
     token: actor.token,
@@ -271,14 +275,14 @@ it("does not reopen a finished runner while a native session file is being valid
     session,
   });
   await entered.promise;
-  f.store.setMetadata(f.runtimeKey, {
-    ...f.store.metadata<RoleRuntime>(f.runtimeKey)!,
+  writeRoleRuntime(f.store, ...f.runtimeKey, {
+    ...readRoleRuntime(f.store, ...f.runtimeKey)!,
     done: true,
     error: "finished",
   });
   pending.resolve();
   await saving;
-  expect(f.store.metadata<RoleRuntime>(f.runtimeKey)).toMatchObject({
+  expect(readRoleRuntime(f.store, ...f.runtimeKey)).toMatchObject({
     done: true,
     error: "finished",
     session,
@@ -305,8 +309,8 @@ it("preserves confirmed cleanup when a Worker finishes while its final session i
     result: { primary: { loss: 1 }, auxiliary: {}, selected_runs: [1] },
   });
   const guardPid = 2147483647;
-  const runtime = f.store.metadata<RoleRuntime>(f.runtimeKey)!;
-  f.store.setMetadata(f.runtimeKey, {
+  const runtime = readRoleRuntime(f.store, ...f.runtimeKey)!;
+  writeRoleRuntime(f.store, ...f.runtimeKey, {
     ...runtime,
     pid: null,
     cleanup: { status: "pending" },
@@ -322,8 +326,8 @@ it("preserves confirmed cleanup when a Worker finishes while its final session i
     session,
   });
   await entered.promise;
-  f.store.setMetadata(f.runtimeKey, {
-    ...f.store.metadata<RoleRuntime>(f.runtimeKey)!,
+  writeRoleRuntime(f.store, ...f.runtimeKey, {
+    ...readRoleRuntime(f.store, ...f.runtimeKey)!,
     guard_pid: guardPid,
     guard_start_identity: "registered-guard",
   });
@@ -344,7 +348,7 @@ it("preserves confirmed cleanup when a Worker finishes while its final session i
     await closing;
   }
   await reconcileRoleCleanup(f.store, f.research.research_id);
-  expect(f.store.metadata<RoleRuntime>(f.runtimeKey)).toMatchObject({
+  expect(readRoleRuntime(f.store, ...f.runtimeKey)).toMatchObject({
     done: true,
     guard_pid: guardPid,
     guard_start_identity: "registered-guard",
@@ -597,7 +601,7 @@ it("launches fresh and restarted role sessions in the host without changing its 
   vi.mocked(spawn).mockClear();
   await f.internal.launch("worker", f.worker.worker_id);
   await vi.waitFor(() => expect(launches).toHaveLength(1));
-  const first = f.store.metadata<RoleRuntime>(f.runtimeKey)!;
+  const first = readRoleRuntime(f.store, ...f.runtimeKey)!;
   await vi.waitFor(() => expect(f.internal.hasRoleTask(first)).toBe(false));
   await f.internal.launch("worker", f.worker.worker_id);
   await vi.waitFor(() => expect(launches).toHaveLength(2));
@@ -612,7 +616,7 @@ it("launches fresh and restarted role sessions in the host without changing its 
       dbPath: f.store.path,
       agentDir: join(f.root, "agent"),
     });
-  expect(f.store.metadata<RoleRuntime>(f.runtimeKey)).toMatchObject({
+  expect(readRoleRuntime(f.store, ...f.runtimeKey)).toMatchObject({
     pid: process.pid,
   });
 });
@@ -620,9 +624,9 @@ it("launches fresh and restarted role sessions in the host without changing its 
 it("rejects a delayed register call after the runner ended instead of restoring its old runtime", async () => {
   const f = await fixture();
   const start = await processIdentity(process.pid);
-  f.store.setMetadata(f.runtimeKey, {
-    ...f.store.metadata<RoleRuntime>(f.runtimeKey)!,
-    start,
+  writeRoleRuntime(f.store, ...f.runtimeKey, {
+    ...readRoleRuntime(f.store, ...f.runtimeKey)!,
+    start_identity: start,
   });
   const pending = deferred<string>(),
     entered = deferred<void>();
@@ -645,8 +649,8 @@ it("rejects a delayed register call after the runner ended instead of restoring 
     process_start_identity: start,
   });
   await entered.promise;
-  f.store.setMetadata(f.runtimeKey, {
-    ...f.store.metadata<RoleRuntime>(f.runtimeKey)!,
+  writeRoleRuntime(f.store, ...f.runtimeKey, {
+    ...readRoleRuntime(f.store, ...f.runtimeKey)!,
     done: true,
     error: "Runner ended while registering",
   });
@@ -655,7 +659,7 @@ it("rejects a delayed register call after the runner ended instead of restoring 
     await original.readFile("/proc/" + process.pid + "/stat", "utf8"),
   );
   await rejected;
-  expect(f.store.metadata<RoleRuntime>(f.runtimeKey)).toMatchObject({
+  expect(readRoleRuntime(f.store, ...f.runtimeKey)).toMatchObject({
     done: true,
     error: "Runner ended while registering",
   });
@@ -690,8 +694,8 @@ it.each([
       f.research.research_id,
       f.worker.worker_id,
     ).finished_at;
-    f.store.setMetadata(f.runtimeKey, {
-      ...f.store.metadata<RoleRuntime>(f.runtimeKey)!,
+    writeRoleRuntime(f.store, ...f.runtimeKey, {
+      ...readRoleRuntime(f.store, ...f.runtimeKey)!,
       done: true,
     });
     const seq = f.store.getResearch(f.research.research_id).state_version;
@@ -750,10 +754,12 @@ it.each(["failed", "interrupted", "completed"] as const)(
       ),
       nonce: "review-nonce",
     };
-    f.store.setMetadata(
-      "runtime:" + f.research.research_id + ":review:" + review.review_id,
+    writeRoleRuntime(
+      f.store,
+      f.research.research_id,
+      "review:" + review.review_id,
       {
-        ...f.store.metadata<RoleRuntime>(f.runtimeKey)!,
+        ...readRoleRuntime(f.store, ...f.runtimeKey)!,
         ...actor,
         request_id: review.review_id,
         done: true,

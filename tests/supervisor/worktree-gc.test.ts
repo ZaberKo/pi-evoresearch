@@ -1,3 +1,5 @@
+import { runtimeFixture } from "../support/runtime.js";
+import { writeRoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -149,18 +151,25 @@ it("waits for all writers, keeps branches and run refs, and serves history after
   await gc.collect(drained);
   expect(existsSync(f.w.worktree_path)).toBe(true);
   f.service.closeWorker(f.w.worker_id, session, "close");
-  const key = "runtime:" + f.s.research_id + ":review:test";
+  const key = [f.s.research_id, "review:review"] as const;
   const reviewer = {
-    role: "reviewer",
+    ...runtimeFixture("reviewer"),
+    request_id: "review",
     worker_id: f.w.worker_id,
     nonce: "review",
     done: true,
   };
-  f.db.setMetadata(key, { ...reviewer, cleanup: { status: "unconfirmed" } });
+  writeRoleRuntime(f.db, ...key, {
+    ...reviewer,
+    cleanup: { status: "unconfirmed" },
+  });
   gc.enqueue(f.w.worker_id);
   await gc.collect(drained);
   expect(existsSync(f.w.worktree_path)).toBe(true);
-  f.db.setMetadata(key, { ...reviewer, cleanup: { status: "confirmed" } });
+  writeRoleRuntime(f.db, ...key, {
+    ...reviewer,
+    cleanup: { status: "confirmed" },
+  });
   await gc.collect((runtime) => runtime.nonce === "review");
   expect(existsSync(f.w.worktree_path)).toBe(true);
   await gc.collect(drained);

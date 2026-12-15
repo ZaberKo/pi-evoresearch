@@ -424,15 +424,12 @@ async function runRoleWithStore(
       if (history.fork) reviewerFork = history.session;
       else sessionRef = history.session;
     }
-    const initialContext =
+    const pendingContext =
       role === "researcher"
         ? store.metadata<ResearcherContext>(
             researcherContextKey(research.research_id),
           )
         : undefined;
-    const pendingContext = initialContext?.applied_session_id
-      ? undefined
-      : initialContext;
     const copyHistory = pendingContext?.kind === "fork_history";
     const prompt =
       role === "researcher"

@@ -1,3 +1,5 @@
+import { runtimeFixture } from "../support/runtime.js";
+import { writeRoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { expect, it, vi } from "vitest";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -32,7 +34,9 @@ it("publishes initialization diagnostics after the owning role was cancelled", a
     source,
   });
   const token = f.store.issueToken(f.s.research_id, "researcher");
-  f.store.setMetadata("runtime:" + f.s.research_id + ":researcher", {
+  writeRoleRuntime(f.store, f.s.research_id, "researcher", {
+    ...runtimeFixture("researcher"),
+    token,
     nonce: "cancelled-init",
   });
   const fake = fauxProvider({

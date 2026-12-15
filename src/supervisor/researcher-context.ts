@@ -8,7 +8,6 @@ export interface ResearcherContext {
   kind: "reload" | "fork_history";
   source: SessionRef | null;
   notice?: string;
-  applied_session_id?: string;
 }
 
 export const researcherContextKey = (researchId: string) =>

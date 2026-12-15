@@ -1,4 +1,4 @@
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
+import { readRoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -7,10 +7,7 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ProcessGuard } from "../../src/resources/process-guard.js";
 import { runPaths } from "../../src/worker-paths.js";
 
-import {
-  supervisorRunKey,
-  type SupervisorRun,
-} from "../../src/supervisor/run-record.js";
+import { supervisorRunKey } from "../../src/supervisor/run-record.js";
 import { reference } from "../../src/pi/context.js";
 import type { RunnerOptions } from "../../src/runner/main.js";
 import { deferred, supervisorFixture } from "../support/supervisor.js";
@@ -48,7 +45,7 @@ it("stops the owner if it cannot record a role failure", async () => {
     },
   });
   expect(
-    f.store.metadata<SupervisorRun>(
+    f.store.supervisorRun(
       supervisorRunKey(f.s.research_id, research.supervisor_instance_id!),
     )?.exit?.reason,
   ).toBe("supervisor_error");
@@ -69,9 +66,7 @@ it("keeps validation errors in the RPC without stopping its owner", async () => 
   const running = f.run();
   await ready.promise;
   await f.internal.launch("researcher");
-  const runtime = f.store.metadata<RoleRuntime>(
-    "runtime:" + f.s.research_id + ":researcher",
-  )!;
+  const runtime = readRoleRuntime(f.store, f.s.research_id, "researcher")!;
   await expect(
     f.supervisor.operations.submit("invalid-activity", "researcher_activity", {
       actor: {
@@ -195,9 +190,7 @@ it("drains a queued final session after its role and command guard have exited",
   manager.appendMessage(fauxAssistantMessage("Final cancellation evidence"));
   finalSession = reference(manager);
   f.supervisor.stop(100, "user_stop");
-  const runtime = f.store.metadata<RoleRuntime>(
-    "runtime:" + f.s.research_id + ":researcher",
-  )!;
+  const runtime = readRoleRuntime(f.store, f.s.research_id, "researcher")!;
   await vi.waitFor(() => expect(f.internal.hasRoleTask(runtime)).toBe(false));
   releaseSchedule.resolve();
   await running;
@@ -292,7 +285,7 @@ it("upgrades a user stop after real execution reconciliation storage failure", a
     },
   });
   expect(
-    f.store.metadata<SupervisorRun>(
+    f.store.supervisorRun(
       supervisorRunKey(f.s.research_id, research.supervisor_instance_id!),
     )?.exit?.reason,
   ).toBe("supervisor_error");
@@ -329,7 +322,7 @@ it("retains a user stop after ordinary run cancellation", async () => {
   const research = f.store.getResearch(f.s.research_id);
   expect(research).toMatchObject({ status: "stopped", last_error: null });
   expect(
-    f.store.metadata<SupervisorRun>(
+    f.store.supervisorRun(
       supervisorRunKey(f.s.research_id, research.supervisor_instance_id!),
     )?.exit?.reason,
   ).toBe("user_stop");

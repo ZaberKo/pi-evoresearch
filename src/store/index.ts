@@ -1,3 +1,7 @@
+import type {
+  SupervisorRun,
+  SupervisorRunKey,
+} from "../supervisor/run-record.js";
 import { mapEffects, type StoredEffects } from "./event-paths.js";
 import {
   ResearchPaths,
@@ -906,8 +910,29 @@ export class Store {
       readSnapshot(this, researchId, asOf, committedReplay),
     );
   }
-  readMetadata<T>(key: string, value: unknown): T {
-    return metadataPaths(key, value, this.sessionsRoot, "load") as T;
+  supervisorRun(key: SupervisorRunKey) {
+    const t = tables.supervisorRuntimes;
+    return this.orm
+      .select({ data: t.data })
+      .from(t)
+      .where(
+        and(
+          eq(t.research_id, key.research_id),
+          eq(t.instance_id, key.instance_id),
+        ),
+      )
+      .get()?.data;
+  }
+  saveSupervisorRun(key: SupervisorRunKey, data: SupervisorRun) {
+    const t = tables.supervisorRuntimes;
+    this.orm
+      .insert(t)
+      .values({ ...key, data })
+      .onConflictDoUpdate({
+        target: [t.research_id, t.instance_id],
+        set: { data },
+      })
+      .run();
   }
   metadata<T>(key: string): T | undefined {
     const row = this.orm
@@ -915,7 +940,9 @@ export class Store {
       .from(tables.metadata)
       .where(eq(tables.metadata.key, key))
       .get();
-    return row ? this.readMetadata<T>(key, row.value) : undefined;
+    return row
+      ? (metadataPaths(key, row.value, this.sessionsRoot, "load") as T)
+      : undefined;
   }
   setMetadata(key: string, value: unknown) {
     value = metadataPaths(key, value, this.sessionsRoot, "store");
@@ -923,14 +950,6 @@ export class Store {
       .insert(tables.metadata)
       .values({ key, value })
       .onConflictDoUpdate({ target: tables.metadata.key, set: { value } })
-      .run();
-  }
-  initializeMetadata(key: string, value: unknown) {
-    value = metadataPaths(key, value, this.sessionsRoot, "store");
-    this.orm
-      .insert(tables.metadata)
-      .values({ key, value })
-      .onConflictDoNothing()
       .run();
   }
   deleteMetadata(key: string) {

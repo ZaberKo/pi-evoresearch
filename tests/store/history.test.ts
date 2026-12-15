@@ -830,18 +830,26 @@ describe("SQLite historical queries", () => {
       expect.objectContaining({ workers: second.workers, total_workers: 3 }),
     );
   });
-  it("rejects cursor suffixes, tampering, query reuse and malformed filters", () => {
-    const { add, queries } = fixture();
+  it("rejects malformed cursors, query reuse and malformed filters", () => {
+    const { store, add, queries } = fixture();
     for (let i = 1; i <= 31; i++) add(i);
     const cursor = queries.list().next_cursor!;
-    const [body, signature] = cursor.split(".");
-    expect(() =>
-      queries.list({}, undefined, body + "." + "é".repeat(signature!.length)),
-    ).toThrow("Invalid cursor");
+    expect(store.metadata("cursor_key")).toBeUndefined();
+    const position = JSON.parse(Buffer.from(cursor, "base64url").toString());
+    for (const offset of [-1, 0, 31, 1.5]) {
+      const invalid = Buffer.from(
+        JSON.stringify({ ...position, offset }),
+      ).toString("base64url");
+      expect(() => queries.list({}, undefined, invalid)).toThrow(
+        "Invalid cursor",
+      );
+    }
+
+    expect(() => queries.list({}, undefined, cursor + "é")).toThrow(
+      "Invalid cursor",
+    );
     expect(() => queries.list({}, undefined, cursor + ".ignored")).toThrow();
-    expect(() =>
-      queries.list({}, undefined, cursor.slice(0, -1) + "X"),
-    ).toThrow();
+    expect(() => queries.list({}, undefined, cursor.slice(0, -4))).toThrow();
     expect(() =>
       queries.list({ "result.primary.loss": 100 }, undefined, cursor),
     ).toThrow("Cursor belongs to a different query");

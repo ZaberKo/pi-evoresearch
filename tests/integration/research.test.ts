@@ -1,3 +1,4 @@
+import { readRoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { subagentsPackagePath } from "../support/research-session.js";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import {
@@ -125,7 +126,7 @@ export default function(pi){
     const cleanupDb=new Database(${JSON.stringify(join(agentDir, "evoresearch/state.sqlite"))});
     try {
      const deadline=Date.now()+10000;
-     while(cleanupDb.prepare('SELECT value FROM metadata WHERE key LIKE ?').all('runtime:'+sid+':%').map(r=>JSON.parse(r.value)).some(r=>r.worker_id&&r.cleanup&&r.cleanup.status!=='confirmed')) {
+     while(cleanupDb.prepare("SELECT 1 FROM agent_runtimes WHERE research_id=? AND role!='researcher' AND json_extract(data,'$.guard.cleanup.status')!='confirmed'").get(sid)) {
       if(Date.now()>deadline) throw new Error('Worker process cleanup did not finish before the next proposal');
       await new Promise(resolve=>setTimeout(resolve,25));
      }
@@ -537,13 +538,13 @@ Write metrics.json into the output directory using primary and auxiliary objects
             defaultThinkingLevel: "high",
           }),
         );
-      const researcher = store.metadata<{ pid: number; start: string }>(
-        "runtime:" + researchId + ":researcher",
-      )!;
+      const researcher = readRoleRuntime(store, researchId, "researcher")!;
       expect(researcher.pid).toBeGreaterThan(0);
       expect(researcher.pid).not.toBe(supervisor.supervisor_pid);
-      const workerRuntime = store.metadata<{ pid: number }>(
-        "runtime:" + researchId + ":" + store.workers(researchId)[0]!.worker_id,
+      const workerRuntime = readRoleRuntime(
+        store,
+        researchId,
+        store.workers(researchId)[0]!.worker_id,
       )!;
       expect(workerRuntime.pid).toBeGreaterThan(0);
       expect(workerRuntime.pid).not.toBe(supervisor.supervisor_pid);

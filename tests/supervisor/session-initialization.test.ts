@@ -1,4 +1,4 @@
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
+import { readRoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { expect, it } from "vitest";
 import { copyFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -122,11 +122,9 @@ it.each(["researcher", "worker", "reviewer"] as const)(
         : role === "worker"
           ? f.w.worker_id
           : "review:review-round";
-    expect(
-      f.store.metadata<RoleRuntime>(
-        "runtime:" + f.s.research_id + ":" + target,
-      ),
-    ).toMatchObject({ session: diagnostic });
+    expect(readRoleRuntime(f.store, f.s.research_id, target)).toMatchObject({
+      session: diagnostic,
+    });
     if (role === "worker")
       expect(f.store.worker(f.s.research_id, f.w.worker_id).session).toEqual(
         diagnostic,
@@ -159,9 +157,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
         alias.file_path,
       );
       expect(
-        f.store.metadata<RoleRuntime>(
-          "runtime:" + f.s.research_id + ":researcher",
-        ),
+        readRoleRuntime(f.store, f.s.research_id, "researcher"),
       ).toMatchObject({ session: diagnostic });
       await f.internal.dispatch("failed-attempt", "failed", {
         actor,

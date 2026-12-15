@@ -1,3 +1,4 @@
+import { readRoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -138,7 +139,7 @@ it("refreshes in place and receives notifications saved during the summary", asy
       last_error: null,
     });
     expect(
-      f.store.metadata("runtime:" + f.s.research_id + ":researcher"),
+      readRoleRuntime(f.store, f.s.research_id, "researcher"),
     ).toMatchObject({ nonce: launches[0] });
   } finally {
     release.resolve();

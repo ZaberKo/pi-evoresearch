@@ -1,4 +1,9 @@
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
+import { runtimeFixture } from "../support/runtime.js";
+import {
+  writeRoleRuntime,
+  readRoleRuntime,
+  type RoleRuntime,
+} from "../../src/supervisor/role-runtime.js";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -75,16 +80,15 @@ it("freezes crash duration from the last native activity before recovery, ignori
     stop_time_estimated: true,
   });
   expect(
-    f.store.metadata<SupervisorRun>(supervisorRunKey(f.s.research_id, "dead"))
-      ?.exit,
+    f.store.supervisorRun(supervisorRunKey(f.s.research_id, "dead"))?.exit,
   ).toEqual({
     reason: "unclean_exit",
-    recorded_at: new Date(start + 86_400_000).toISOString(),
+    recorded_at: start + 86_400_000,
   });
   expect(
-    f.store.metadata<SupervisorRun>(supervisorRunKey(f.s.research_id, "dead"))
+    f.store.supervisorRun(supervisorRunKey(f.s.research_id, "dead"))
       ?.last_activity_at,
-  ).toBe(new Date(start + 60_000).toISOString());
+  ).toBe(start + 60_000);
   vi.setSystemTime(start + 172_800_000);
   expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(false);
   expect(f.store.snapshot(f.s.research_id).timing).toEqual(final.timing);
@@ -237,8 +241,8 @@ it("repairs a dead owner without launching roles and retains its stopped state f
     m.research.researcher_refresh_count = 4;
     f.store.saveWorker(m, { ...f.w, status: "running" });
   });
-  f.store.setMetadata(supervisorRunKey(f.s.research_id, "dead-owner"), {
-    started_at: "2026-01-01T00:00:00Z",
+  f.store.saveSupervisorRun(supervisorRunKey(f.s.research_id, "dead-owner"), {
+    started_at: Date.parse("2026-01-01T00:00:00Z"),
   } satisfies SupervisorRun);
   expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(true);
   expect(runRole).not.toHaveBeenCalled();
@@ -268,9 +272,8 @@ it("repairs a dead owner without launching roles and retains its stopped state f
   );
   expect(context.notice).not.toContain(f.w.worker_id);
   expect(
-    f.store.metadata<SupervisorRun>(
-      supervisorRunKey(f.s.research_id, "dead-owner"),
-    )?.exit?.reason,
+    f.store.supervisorRun(supervisorRunKey(f.s.research_id, "dead-owner"))?.exit
+      ?.reason,
   ).toBe("unclean_exit");
   expect(runRole).not.toHaveBeenCalled();
 });
@@ -403,12 +406,14 @@ it("rolls back the complete repair on failure, then commits all records and even
   const roleTokens = ["researcher", "worker", "reviewer"].map((role) =>
     f.store.issueToken(f.s.research_id, role, f.w.worker_id),
   );
-  const runtimeKey = "runtime:" + f.s.research_id + ":" + f.w.worker_id;
-  f.store.setMetadata(runtimeKey, {
+  const runtimeKey = [f.s.research_id, f.w.worker_id] as const;
+  writeRoleRuntime(f.store, ...runtimeKey, {
+    ...runtimeFixture("worker"),
+    worker_id: f.w.worker_id,
     nonce: "old",
     role: "worker",
     done: false,
-    launched_at: "original",
+    launched_at: 123,
   });
   f.store.orm
     .insert(llmRequests)
@@ -423,13 +428,13 @@ it("rolls back the complete repair on failure, then commits all records and even
     })
     .run();
   const key = supervisorRunKey(f.s.research_id, "partial");
-  const save = f.store.setMetadata.bind(f.store);
+  const save = f.store.saveSupervisorRun.bind(f.store);
   const before = f.store.snapshot(f.s.research_id);
   // Fail the final write, after entities, queues, capabilities and runtimes changed.
   const injected = vi
-    .spyOn(f.store, "setMetadata")
+    .spyOn(f.store, "saveSupervisorRun")
     .mockImplementation((name, value) => {
-      if (name === key && (value as SupervisorRun).exit)
+      if (name.instance_id === key.instance_id && value.exit)
         throw new Error("interrupted again");
       return save(name, value);
     });
@@ -437,12 +442,12 @@ it("rolls back the complete repair on failure, then commits all records and even
     reconcileStoppedResearch(f.store, f.s.research_id),
   ).rejects.toThrow("interrupted again");
   expect(
-    f.store.metadata<SupervisorRun>(
-      supervisorRunKey(f.s.research_id, "partial"),
-    )?.exit,
+    f.store.supervisorRun(supervisorRunKey(f.s.research_id, "partial"))?.exit,
   ).toBeUndefined();
   expect(f.store.snapshot(f.s.research_id)).toEqual(before);
-  expect(f.store.metadata(runtimeKey)).toMatchObject({ done: false });
+  expect(readRoleRuntime(f.store, ...runtimeKey)).toMatchObject({
+    done: false,
+  });
   expect(f.store.capability(admin)).toBeDefined();
   for (const token of roleTokens)
     expect(f.store.capability(token)).toBeDefined();
@@ -458,14 +463,12 @@ it("rolls back the complete repair on failure, then commits all records and even
   });
   expect(f.store.worker(f.s.research_id, "second").status).toBe("interrupted");
   expect(
-    f.store.metadata<SupervisorRun>(
-      supervisorRunKey(f.s.research_id, "partial"),
-    ),
+    f.store.supervisorRun(supervisorRunKey(f.s.research_id, "partial")),
   ).toMatchObject({ exit: { reason: "unclean_exit" } });
-  expect(f.store.metadata(runtimeKey)).toMatchObject({
+  expect(readRoleRuntime(f.store, ...runtimeKey)).toMatchObject({
     done: true,
     error: expect.any(String),
-    launched_at: "original",
+    launched_at: 123,
   });
   expect(f.store.capability(admin)).toBeUndefined();
   for (const token of roleTokens)
@@ -502,8 +505,8 @@ it("preserves normal shutdown information on subsequent reconciliation and fork"
     "The user started a new branch of research from a stopped research.",
   );
   expect(
-    f.store.metadata<SupervisorRun>(supervisorRunKey(f.s.research_id, "normal"))
-      ?.exit?.reason,
+    f.store.supervisorRun(supervisorRunKey(f.s.research_id, "normal"))?.exit
+      ?.reason,
   ).toBe("normal_exit");
   expect(context.notice).not.toContain(
     "disappeared without completing shutdown",
@@ -614,11 +617,7 @@ it("recovers accepted Reviewer feedback from its completion receipt after later 
     duplicate: true,
   });
   expect(f.store.getResearch(f.s.research_id).state_version).toBe(seq);
-  expect(
-    f.store.metadata<{ done: boolean }>(
-      "runtime:" + f.s.research_id + ":" + target,
-    )?.done,
-  ).toBe(true);
+  expect(readRoleRuntime(f.store, f.s.research_id, target)?.done).toBe(true);
 });
 
 it("interrupts an orphaned running Worker instead of launching a replacement role", async () => {

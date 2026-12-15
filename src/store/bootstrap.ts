@@ -22,6 +22,8 @@ CREATE INDEX evaluations_worker ON evaluations(research_id,worker_id);
 CREATE TABLE inbox(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,acknowledged_at REAL,data TEXT NOT NULL);
 CREATE INDEX inbox_pending ON inbox(research_id,acknowledged_at);
 CREATE TABLE receipts(research_id TEXT NOT NULL,request_id TEXT NOT NULL,kind TEXT NOT NULL,response TEXT NOT NULL,request_hash TEXT,PRIMARY KEY(research_id,request_id));
+CREATE TABLE supervisor_runtimes(research_id TEXT NOT NULL REFERENCES researches(id),instance_id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(research_id,instance_id));
+CREATE TABLE agent_runtimes(research_id TEXT NOT NULL REFERENCES researches(id),role TEXT NOT NULL,agent_id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(research_id,role,agent_id));
 CREATE TABLE metadata(key TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL);
 CREATE TABLE capabilities(token_hash TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,role TEXT NOT NULL,worker_id TEXT);
 CREATE TABLE llm_requests(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,owner_pid INTEGER NOT NULL,owner_start_identity TEXT NOT NULL,source TEXT NOT NULL,status TEXT NOT NULL,created_at REAL NOT NULL);

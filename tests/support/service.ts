@@ -1,6 +1,9 @@
+import {
+  writeRoleRuntime,
+  type RoleRuntime,
+} from "../../src/supervisor/role-runtime.js";
 import { patchWorker } from "./worker-state.js";
 import { Supervisor } from "../../src/supervisor/main.js";
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { processIdentity } from "../../src/process/identity.js";
 import type { Research, Worker } from "../../src/protocol/index.js";
 import { git } from "./git.js";
@@ -192,7 +195,7 @@ export async function bindWorker(f: ServiceContext) {
     token: f.db.issueToken(f.s.research_id, "worker", f.w.worker_id),
     nonce: "worker-nonce",
   };
-  f.db.setMetadata("runtime:" + f.s.research_id + ":" + f.w.worker_id, {
+  writeRoleRuntime(f.db, f.s.research_id, f.w.worker_id, {
     role: "worker",
     worker_id: f.w.worker_id,
     nonce: actor.nonce!,

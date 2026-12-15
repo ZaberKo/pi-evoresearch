@@ -33,12 +33,16 @@ export function metadataPaths(
   root: string,
   direction: "store" | "load",
 ) {
-  const field = key.startsWith("runtime:")
-    ? "session"
-    : key.startsWith("researcher_context:")
-      ? "source"
-      : null;
-  if (!field || !value || typeof value !== "object") return value;
+  if (!key.startsWith("researcher_context:")) return value;
+  return mapSessionPath("source", value, root, direction);
+}
+export function mapSessionPath<T>(
+  field: "session" | "source",
+  value: T,
+  root: string,
+  direction: "store" | "load",
+): T {
+  if (!value || typeof value !== "object") return value;
   const ref = (value as Record<string, SessionRef>)[field];
   if (!ref?.file_path) return value;
   const map = direction === "store" ? sessionPath : absolutePath;

@@ -872,12 +872,6 @@ export class ResearchService {
       (m) => {
         this.requireAdmission(m.research);
         beforeAccept?.();
-        if (
-          this.store.metadata(
-            "evaluation_cancelled:" + this.researchId + ":" + requestId,
-          )
-        )
-          fail("Execution request cancelled before shell start");
         const w = this.store.worker(this.researchId, workerId);
         if (
           TERMINAL_WORKERS.has(w.status) ||

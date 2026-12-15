@@ -1,4 +1,7 @@
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
+import {
+  readRoleRuntime,
+  type RoleRuntime,
+} from "../../src/supervisor/role-runtime.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
@@ -24,10 +27,7 @@ import type { Research, SessionRef } from "../../src/protocol/index.js";
 import { processIdentity } from "../../src/process/identity.js";
 import { researchOwnerState } from "../../src/supervisor/processes.js";
 import { reconcileStoppedResearch } from "../../src/supervisor/recovery.js";
-import {
-  supervisorRunKey,
-  type SupervisorRun,
-} from "../../src/supervisor/run-record.js";
+import { supervisorRunKey } from "../../src/supervisor/run-record.js";
 import { supervisorFixture } from "../support/supervisor.js";
 
 afterEach(() => {
@@ -251,9 +251,7 @@ async function verifyDetachedFork(mode: "summary" | "history") {
   expect(beforeFork.researcher_session).toEqual(source);
   if (mode === "history")
     expect(
-      f.store.metadata<SupervisorRun>(
-        supervisorRunKey(f.s.research_id, instance),
-      )?.exit,
+      f.store.supervisorRun(supervisorRunKey(f.s.research_id, instance))?.exit,
     ).toBeUndefined();
   const configDir = join(f.root, ".pi", "evoresearch");
   await mkdir(configDir, { recursive: true });
@@ -330,8 +328,8 @@ async function verifyDetachedFork(mode: "summary" | "history") {
     finished_at: expect.any(Number),
   });
   expect(
-    f.store.metadata<SupervisorRun>(supervisorRunKey(f.s.research_id, instance))
-      ?.exit?.reason,
+    f.store.supervisorRun(supervisorRunKey(f.s.research_id, instance))?.exit
+      ?.reason,
   ).toBe(mode === "history" ? "unclean_exit" : "user_stop");
   expect(f.store.workers(f.s.research_id)[0]?.status).toBe("interrupted");
   if (mode === "summary") expect(stopped).toEqual(beforeFork);
@@ -517,9 +515,7 @@ it.each(["stop", "kill", "agent"] as const)(
         async () => {
           commandPid = Number(await readFile(pidFile, "utf8"));
           expect(commandPid).toBeGreaterThan(0);
-          runtime = f.store.metadata<RoleRuntime>(
-            "runtime:" + f.s.research_id + ":researcher",
-          );
+          runtime = readRoleRuntime(f.store, f.s.research_id, "researcher");
           expect(runtime?.guard_pid).toBeGreaterThan(0);
           expect(
             f.store.getResearch(f.s.research_id).researcher_session,
@@ -541,9 +537,8 @@ it.each(["stop", "kill", "agent"] as const)(
         await vi.waitFor(
           () =>
             expect(
-              f.store.metadata<RoleRuntime>(
-                "runtime:" + f.s.research_id + ":researcher",
-              )?.cleanup?.status,
+              readRoleRuntime(f.store, f.s.research_id, "researcher")?.cleanup
+                ?.status,
             ).toBe("confirmed"),
           { timeout: 15_000 },
         );
@@ -578,8 +573,10 @@ it.each(["stop", "kill", "agent"] as const)(
       // The same recovery path is used by attach. It must not finish while
       // the disconnected role or its independent command guard is still alive.
       await reconcileStoppedResearch(f.store, f.s.research_id);
-      const endedRuntime = f.store.metadata<RoleRuntime>(
-        "runtime:" + f.s.research_id + ":researcher",
+      const endedRuntime = readRoleRuntime(
+        f.store,
+        f.s.research_id,
+        "researcher",
       )!;
       expect(endedRuntime.launched_at).toBeGreaterThan(0);
       if (ending === "kill") expect(endedRuntime.exited_at).toBeNull();
@@ -599,9 +596,8 @@ it.each(["stop", "kill", "agent"] as const)(
           }),
         ).toBe("stopped");
       expect(
-        f.store.metadata<RoleRuntime>(
-          "runtime:" + f.s.research_id + ":researcher",
-        )?.cleanup?.status,
+        readRoleRuntime(f.store, f.s.research_id, "researcher")?.cleanup
+          ?.status,
       ).toBe("confirmed");
       expect(f.store.getResearch(f.s.research_id)).toMatchObject({
         supervisor_pid: null,
@@ -609,7 +605,7 @@ it.each(["stop", "kill", "agent"] as const)(
         researcher_status: "stopped",
       });
       expect(
-        f.store.metadata<SupervisorRun>(
+        f.store.supervisorRun(
           supervisorRunKey(f.s.research_id, owner.supervisor_instance_id!),
         )?.exit?.reason,
       ).toBe(ending === "kill" ? "unclean_exit" : "user_stop");

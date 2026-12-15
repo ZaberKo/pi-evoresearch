@@ -60,6 +60,8 @@ import { supervisorRunKey, type SupervisorRun } from "./run-record.js";
 import {
   listRoleRuntimes,
   readRoleRuntime,
+  reviewIdentity,
+  readReviewerRuntime,
   writeRoleRuntime,
   type RoleRuntime,
   type RoleRuntimeEntry,
@@ -102,6 +104,7 @@ interface LiveRole {
 export class Supervisor {
   readonly service: ResearchService;
   private closing = false;
+  private readonly cancelledEvaluations = new Map<string, Set<string>>();
   private reviewerContexts = new Map<string, ReviewerBackground>();
   readonly operations: OperationQueue;
   private completedLaunchSnapshots = new Set<string>();
@@ -548,6 +551,7 @@ export class Supervisor {
         } finally {
           this.roles.delete(runtime.nonce);
           if (role === "worker") {
+            this.cancelledEvaluations.delete(runtime.nonce);
             this.reviewerContexts.delete(workerId!);
             this.worktreeGc?.enqueue(workerId!);
           }
@@ -785,17 +789,24 @@ export class Supervisor {
   ) {
     const workerId = actor.worker_id!;
     const target = "review:" + requestId;
-    const existing = this.runtime(target);
-    if (existing) {
-      if (existing.worker_id !== workerId)
+    const prior = reviewIdentity(this.store, this.researchId, requestId);
+    if (prior) {
+      if (prior.workerId !== workerId)
         fail("Review request belongs to another Worker", "forbidden");
-      if (existing.done) {
+      // A retry may refer to an earlier round of a now-reused Reviewer.
+      const existing = readReviewerRuntime(
+        this.store,
+        this.researchId,
+        prior.reviewerId,
+        target,
+      );
+      if (!existing || existing.done) {
         const receipt = this.store.reviewCompletionReceipt(
           this.researchId,
           requestId,
         );
         if (receipt) return receipt;
-        fail(existing.error ?? "Review already ended", "review_ended");
+        fail(existing?.error ?? "Review already ended", "review_ended");
       }
       if (!this.roleFinishing(existing))
         await this.endReview(
@@ -874,7 +885,7 @@ export class Supervisor {
     // The prior round may already have returned its result while its native
     // session is still disposing. Never open the same JSONL with two writers.
     const priorRuntime = earlier && this.runtime("review:" + earlier.review_id);
-    if (priorRuntime && this.roles.has(priorRuntime.nonce)) return PENDING;
+    if (priorRuntime && this.roleFinishing(priorRuntime)) return PENDING;
     this.service.startReview(workerId, validated, requestId, reuseId ?? id());
     try {
       await this.launch("reviewer", workerId, requestId, validated);
@@ -968,6 +979,14 @@ export class Supervisor {
       );
     this.operations.finish(runtime.request_id!, null, error, "review_ended");
   }
+  private cancelledRequests(nonce: string) {
+    let requests = this.cancelledEvaluations.get(nonce);
+    if (!requests) {
+      requests = new Set<string>();
+      this.cancelledEvaluations.set(nonce, requests);
+    }
+    return requests;
+  }
   private async cancelEvaluationRequest(
     actor: Actor,
     beginId: unknown,
@@ -997,16 +1016,11 @@ export class Supervisor {
     this.store.mutate(
       this.researchId,
       "evaluation_cancel_requested",
-      () => {
-        this.store.setMetadata(
-          "evaluation_cancelled:" + this.researchId + ":" + beginId,
-          true,
-        );
-        return { cancelled: true, begin_request_id: beginId };
-      },
+      () => ({ cancelled: true, begin_request_id: beginId }),
       requestId,
       hash(beginId),
     );
+    this.cancelledRequests(actor.nonce!).add(beginId);
     this.operations.finish(
       beginId,
       null,
@@ -1224,17 +1238,18 @@ export class Supervisor {
       case "review_result":
         this.authorized(actor, "reviewer", workerId);
         return this.recordReviewResult(actor, requestId, binding, a);
-      case "begin_evaluation":
+      case "begin_evaluation": {
         this.authorized(actor, "worker", a.worker_id);
-        if (
-          this.store.metadata(
-            "evaluation_cancelled:" + this.researchId + ":" + requestId,
-          )
-        )
-          fail(
-            "Execution request cancelled before shell start",
-            "request_cancelled",
-          );
+        // Validate both before queueing and at admission, after asynchronous Git checks.
+        const cancelled = this.cancelledRequests(binding.runtime.nonce);
+        const checkCancellation = () => {
+          if (cancelled.has(requestId))
+            fail(
+              "Execution request cancelled before shell start",
+              "request_cancelled",
+            );
+        };
+        checkCancellation();
         if (
           !this.service.hasEvaluationCapacity() &&
           !this.store.hasReceipt(
@@ -1252,6 +1267,7 @@ export class Supervisor {
             () => {
               this.requireOpen();
               this.forActor(actor);
+              checkCancellation();
             },
           );
         } catch (error) {
@@ -1259,6 +1275,7 @@ export class Supervisor {
           if (errorCode(error) === "capacity_full") return PENDING;
           throw error;
         }
+      }
       case "cancel_evaluation_request":
         this.authorized(actor, "worker", a.worker_id);
         return this.cancelEvaluationRequest(
@@ -1610,7 +1627,9 @@ export class Supervisor {
         await this.guardClosing;
         // Startup failed before publishing this guard. There is no run record
         // that can consume its receipt later.
-        if (!this.store.metadata(supervisorRunKey(this.researchId, instance)))
+        if (
+          !this.store.supervisorRun(supervisorRunKey(this.researchId, instance))
+        )
           discardGuardReceipt({ path: report.path, temporary: true });
       }
     }
@@ -1660,18 +1679,21 @@ export class Supervisor {
         m.research.researcher_status === "stopped"
       )
         m.research.researcher_status = "starting";
-      this.store.setMetadata(supervisorRunKey(this.researchId, instance), {
-        started_at: new Date().toISOString(),
-        ...(guardPid
-          ? {
-              guard: {
-                pid: guardPid,
-                start_identity: guardIdentity,
-                cleanup: { status: "pending" as const },
-              },
-            }
-          : {}),
-      } satisfies SupervisorRun);
+      this.store.saveSupervisorRun(
+        supervisorRunKey(this.researchId, instance),
+        {
+          started_at: Date.now(),
+          ...(guardPid
+            ? {
+                guard: {
+                  pid: guardPid,
+                  start_identity: guardIdentity,
+                  cleanup: { status: "pending" as const },
+                },
+              }
+            : {}),
+        } satisfies SupervisorRun,
+      );
       m.research.supervisor_instance_id = instance;
       m.research.supervisor_pid = process.pid;
       m.research.supervisor_start_identity = identity;

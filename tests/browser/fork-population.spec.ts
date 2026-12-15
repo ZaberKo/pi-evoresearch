@@ -148,13 +148,13 @@ test("two forks replay from the original baseline and accumulate time and usage 
       );
     addResult(parent, "oldmeasured1", "Inherited measured result", 1_800_000);
     const parentEnded = parent.created_at + 7_200_000;
-    fixture.store.setMetadata(
+    fixture.store.saveSupervisorRun(
       supervisorRunKey(parent.research_id, parent.supervisor_instance_id!),
       {
-        started_at: new Date(parent.created_at).toISOString(),
+        started_at: parent.created_at,
         exit: {
           reason: "user_stop",
-          recorded_at: new Date(parentEnded).toISOString(),
+          recorded_at: parentEnded,
         },
       },
     );
@@ -188,14 +188,14 @@ test("two forks replay from the original baseline and accumulate time and usage 
       });
     });
     const middleEnded = middle.created_at + 1_200_000;
-    fixture.store.setMetadata(
+    fixture.store.saveSupervisorRun(
       supervisorRunKey(middle.research_id, middleInstance),
       {
-        started_at: new Date(middle.created_at).toISOString(),
-        last_activity_at: new Date(middleEnded).toISOString(),
+        started_at: middle.created_at,
+        last_activity_at: middleEnded,
         exit: {
           reason: "unclean_exit",
-          recorded_at: new Date(middleEnded + 600_000).toISOString(),
+          recorded_at: middleEnded + 600_000,
         },
       },
     );

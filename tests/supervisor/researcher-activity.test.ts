@@ -1,4 +1,7 @@
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
+import {
+  writeRoleRuntime,
+  type RoleRuntime,
+} from "../../src/supervisor/role-runtime.js";
 import { expect, it } from "vitest";
 import { supervisorFixture } from "../support/supervisor.js";
 import { mkdir } from "node:fs/promises";
@@ -14,7 +17,7 @@ async function fixture() {
     token: f.store.issueToken(f.s.research_id, "researcher"),
     nonce: "current-researcher",
   };
-  f.store.setMetadata(`runtime:${f.s.research_id}:researcher`, {
+  writeRoleRuntime(f.store, f.s.research_id, "researcher", {
     ...actor,
     pid: process.pid,
     start_identity: null,

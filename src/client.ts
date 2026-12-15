@@ -48,10 +48,7 @@ import {
 } from "./supervisor/recovery.js";
 import { setForkResearcherContext } from "./supervisor/fork-context.js";
 import type { ResearcherForkMode } from "./supervisor/researcher-context.js";
-import {
-  supervisorRunKey,
-  type SupervisorRun,
-} from "./supervisor/run-record.js";
+import { supervisorRunKey } from "./supervisor/run-record.js";
 import {
   checkCleanupOwner,
   projectConflictMessage,
@@ -204,7 +201,7 @@ export async function checkProject(
       )
         continue;
       const run = research.supervisor_instance_id
-        ? store.metadata<SupervisorRun>(
+        ? store.supervisorRun(
             supervisorRunKey(
               research.research_id,
               research.supervisor_instance_id,

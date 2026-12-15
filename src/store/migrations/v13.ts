@@ -12,7 +12,7 @@ import type {
 } from "../../protocol/index.js";
 import {
   ResearchPaths,
-  metadataPaths,
+  mapSessionPath,
   sessionPath,
   sessionsRoot,
   storedResearch,
@@ -145,7 +145,14 @@ export function migratePaths(db: Database.Database, path: string) {
   });
   db.function("compact_session", (file: string) => sessionPath(root, file));
   db.function("compact_metadata", (key: string, raw: string) =>
-    JSON.stringify(metadataPaths(key, JSON.parse(raw), root, "store")),
+    JSON.stringify(
+      mapSessionPath(
+        key.startsWith("runtime:") ? "session" : "source",
+        JSON.parse(raw),
+        root,
+        "store",
+      ),
+    ),
   );
   db.exec(`
     UPDATE workers SET data=compact_worker(research_id,data);

@@ -1,9 +1,10 @@
 import type Database from "better-sqlite3";
+import { migrateRuntimes } from "./migrations/v14.js";
 import { migratePaths } from "./migrations/v13.js";
 import { fail } from "../util.js";
 
 // Covers SQL structure and the serialized data and events.
-export const DATA_FORMAT_VERSION = 13;
+export const DATA_FORMAT_VERSION = 14;
 const FIRST_MIGRATABLE_VERSION = 11;
 
 // Each entry upgrades the database by one format. A missing entry ends the path.
@@ -18,6 +19,13 @@ const upgrades = new Map<number, Upgrade>([
     {
       sql: new URL("../../drizzle/0002_v12_to_v13.sql", import.meta.url),
       migrateData: migratePaths,
+    },
+  ],
+  [
+    13,
+    {
+      sql: new URL("../../drizzle/0003_v13_to_v14.sql", import.meta.url),
+      migrateData: migrateRuntimes,
     },
   ],
 ]);

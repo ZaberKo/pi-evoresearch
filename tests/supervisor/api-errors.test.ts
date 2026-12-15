@@ -1,4 +1,4 @@
-import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
+import { readRoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { expect, it, vi } from "vitest";
 import type { RunnerOptions } from "../../src/runner/main.js";
 import { supervisorFixture } from "../support/supervisor.js";
@@ -85,9 +85,7 @@ it("API errors retain the Reviewer, pending review call and Worker slot until gl
   expect(f.supervisor.service.reservedWorkerIds().has(f.w.worker_id)).toBe(
     true,
   );
-  const runtime = f.store.metadata<RoleRuntime>(
-    "runtime:" + f.s.research_id + ":review:review-1",
-  )!;
+  const runtime = readRoleRuntime(f.store, f.s.research_id, "review:review-1")!;
   expect(runtime.done).not.toBe(true);
   expect(f.internal.hasRoleTask(runtime)).toBe(true);
   const failedVersion = f.supervisor.service.research().state_version;
@@ -122,9 +120,7 @@ Worktree: ${f.w.worktree_path}`);
   expect(finish).not.toHaveBeenCalled();
   expect(f.started).toHaveLength(1);
   expect(
-    f.store.metadata<RoleRuntime>(
-      "runtime:" + f.s.research_id + ":review:review-1",
-    )!.nonce,
+    readRoleRuntime(f.store, f.s.research_id, "review:review-1")!.nonce,
   ).toBe(runtime.nonce);
 });
 
@@ -150,8 +146,10 @@ it("a waiting Reviewer is interrupted and its request is completed when its Work
   );
   await f.internal.cancelWorker(f.store.worker(f.s.research_id, f.w.worker_id));
   await vi.waitFor(async () => {
-    const runtime = f.store.metadata<RoleRuntime>(
-      "runtime:" + f.s.research_id + ":review:review-cancel",
+    const runtime = readRoleRuntime(
+      f.store,
+      f.s.research_id,
+      "review:review-cancel",
     )!;
     expect(f.internal.hasRoleTask(runtime)).toBe(false);
   });
@@ -186,9 +184,7 @@ it("Researcher API errors pause immediately without closing any role and resume 
     researcher_status: "api_error",
     last_error: { message: "API unavailable" },
   });
-  const runtime = f.store.metadata<RoleRuntime>(
-    "runtime:" + f.s.research_id + ":researcher",
-  )!;
+  const runtime = readRoleRuntime(f.store, f.s.research_id, "researcher")!;
   expect(runtime.done).not.toBe(true);
   expect(f.internal.hasRoleTask(runtime)).toBe(true);
   await f.internal.schedule();
@@ -199,8 +195,7 @@ it("Researcher API errors pause immediately without closing any role and resume 
     researcher_status: "running",
     last_error: null,
   });
-  expect(
-    f.store.metadata<RoleRuntime>("runtime:" + f.s.research_id + ":researcher")!
-      .nonce,
-  ).toBe(runtime.nonce);
+  expect(readRoleRuntime(f.store, f.s.research_id, "researcher")!.nonce).toBe(
+    runtime.nonce,
+  );
 });
