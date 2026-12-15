@@ -78,7 +78,7 @@ export interface ResearchSessionOptions {
   parentRef?: SessionRef | null;
   /** Pending summary reset. With sessionRef, append it to the same history. */
   refreshSource?: SessionRef | null;
-  /** Verified history to copy when starting the Researcher in a new research. */
+  /** Verified history to copy for a Researcher fork or Reviewer recovery. */
   forkSource?: SessionRef | null;
   allowInterruptedSource?: boolean;
   researcherSessionSnapshot?: SessionRef | null;
@@ -370,6 +370,7 @@ export async function createResearchSession(
       if (
         options.role === "reviewer" &&
         !options.sessionRef &&
+        !forkSource &&
         options.researcherSessionSnapshot
       ) {
         let background = options.reviewerContext;

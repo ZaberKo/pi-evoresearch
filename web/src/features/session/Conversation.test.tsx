@@ -208,13 +208,13 @@ describe("structured session presentation", () => {
             type: "custom_message",
             id: "n",
             customType: "evoresearch-inbox",
-            content: "Worker finished",
+            content: "Worker finished\nBranch: **literal**",
           },
           {
             type: "custom_message",
             id: "jobs",
             customType: "evoresearch-background-jobs",
-            content: "Background tasks finished (1).",
+            content: "Background tasks finished (1).\nExit code: 0",
           },
           { type: "compaction", id: "c", summary: "Previous decisions" },
           message("error", "assistant", {
@@ -233,7 +233,9 @@ describe("structured session presentation", () => {
     );
     expect(html).toContain('class="session-entry notification"');
     expect(html).toContain("Background jobs");
-    expect(html).toContain("Background tasks finished (1).");
+    expect(html).toContain("Background tasks finished (1).\nExit code: 0");
+    expect(html).toContain("Worker finished\nBranch: **literal**");
+    expect(html.match(/class="session-user-text"/g)).toHaveLength(2);
     expect(html).not.toContain("evoresearch-background-jobs");
     expect(html).toContain("Compaction summary");
     expect(html).toContain("Provider unavailable");

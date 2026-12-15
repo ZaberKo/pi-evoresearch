@@ -151,13 +151,21 @@ export function roleGuard(
             `${event.toolName} is unavailable while the code is frozen for an experiment. Inspect logs with an available read-only file tool. Use bash_job to check or stop the task. Wait for the final status before editing.`,
           );
       }
+      const formal =
+        event.toolName === "background_bash" &&
+        (event.input as { evaluation?: boolean }).evaluation === true;
+      if (formal && (role !== "worker" || helper))
+        throw new Error(
+          "Only the owning Worker can run formal experiments through background_bash({command, evaluation: true}).",
+        );
       if (
+        formal ||
         ["request_review", "complete_worker", "refresh_researcher"].includes(
           event.toolName,
         )
       )
         requireFinishedTasks(
-          event.toolName,
+          formal ? "background_bash with evaluation: true" : event.toolName,
           event.toolName === "refresh_researcher"
             ? 0
             : (options.activeHelpers?.() ?? 0),
@@ -200,22 +208,6 @@ export function roleGuard(
         throw new Error(
           "bash does not accept evaluation. Only the owning Worker can run formal experiments through background_bash({command, evaluation: true}).",
         );
-      if (event.toolName === "background_bash") {
-        const full =
-          (event.input as { evaluation?: boolean }).evaluation === true;
-        if (full && (role !== "worker" || helper))
-          throw new Error(
-            "Only the owning Worker can run formal experiments through background_bash({command, evaluation: true}).",
-          );
-        if (full && (options.activeHelpers?.() ?? 0) > 0)
-          throw new Error(
-            "Wait for subagents to finish before starting a formal experiment.",
-          );
-        if (full && (options.activeBackgroundJobs?.() ?? 0) > 0)
-          throw new Error(
-            "Finish or stop existing background tasks before starting a formal experiment.",
-          );
-      }
     } catch (error) {
       return { block: true as const, reason: errorMessage(error) };
     }

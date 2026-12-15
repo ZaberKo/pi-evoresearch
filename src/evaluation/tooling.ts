@@ -1,3 +1,4 @@
+import { executionErrorText } from "../error-text.js";
 import { executeCommand } from "../resources/commands.js";
 import {
   git as runGit,
@@ -104,8 +105,8 @@ export async function validateLfsIntegrity(
     fail(
       "Git LFS integrity validation failed at " +
         commit.slice(0, 7) +
-        ". Committed LFS pointers must be valid and their contents must exist intact in local LFS storage. Restore missing or damaged objects from the original files; correct any attribute/pointer errors and commit the repaired files. Details: " +
-        String(error),
+        ". Committed LFS pointers must be valid and their contents must exist intact in local LFS storage. Restore missing or damaged objects from the original files; correct any attribute/pointer errors and commit the repaired files. Details:\n" +
+        executionErrorText(error),
     );
   }
 }

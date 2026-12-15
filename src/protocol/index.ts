@@ -395,6 +395,8 @@ export const TERMINAL_WORKERS: ReadonlySet<WorkerStatus> = new Set([
   "failed",
   "interrupted",
 ]);
+/** Limit serialized model responses, never the evidence saved in Git and SQLite. */
+export const MAX_WORKER_OUTPUT_CHARS = 500_000;
 export const PROTOCOL_VERSION = 4;
 
 export interface SessionDisplay extends SessionContext {

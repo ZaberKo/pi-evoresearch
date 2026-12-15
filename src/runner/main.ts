@@ -1,3 +1,5 @@
+import { reviewerHistory } from "../domain/review.js";
+import { executionErrorText } from "../error-text.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { ModelControl } from "../pi/model-control.js";
 import type { ReviewerBackground } from "../pi/context.js";
@@ -176,7 +178,7 @@ async function runRoleWithStore(
     rpc(
       "failed",
       {
-        error: errorMessage(error),
+        error: executionErrorText(error),
         last_response: lastResponse,
         review_request_id: options.reviewRequestId,
       },
@@ -376,10 +378,9 @@ async function runRoleWithStore(
       pendingEvaluation: background.hasEvaluation,
       closing: () => closing || refreshRequestId !== undefined,
     });
-    const queries =
-      role === "worker"
-        ? []
-        : queryTools(new Queries(store, research.research_id));
+    const reader =
+      role === "worker" ? undefined : new Queries(store, research.research_id);
+    const queries = reader ? queryTools(reader) : [];
     const helperBash = options.shellGuard
       ? managedBashTool(
           cwd,
@@ -388,6 +389,7 @@ async function runRoleWithStore(
         )
       : undefined;
     unbind = bindRuntime(scope, {
+      releaseSession: (id) => reader?.releaseSession(id),
       queryTools: helperBash ? [...queries, helperBash] : queries,
       guard,
     });
@@ -416,6 +418,7 @@ async function runRoleWithStore(
     let sessionRef: SessionRef | null =
       role === "researcher" ? research.researcher_session : null;
     let reviewedCommit: string | undefined;
+    let reviewerFork: SessionRef | null = null;
     if (role === "reviewer") {
       const reviews = store.reviews(research.research_id, worker!.worker_id);
       const round = reviews.find(
@@ -424,13 +427,12 @@ async function runRoleWithStore(
       if (!round)
         throw new Error(`Review request ${options.reviewRequestId} not found.`);
       reviewedCommit = round.reviewed_commit;
-      sessionRef =
-        reviews.findLast(
-          (r) =>
-            r.review_id !== round.review_id &&
-            r.reviewer_id === round.reviewer_id &&
-            r.session,
-        )?.session ?? null;
+      const history = reviewerHistory(
+        reviews.filter((r) => r !== round),
+        round.reviewer_id,
+      );
+      if (history.fork) reviewerFork = history.session;
+      else sessionRef = history.session;
     }
     const initialContext =
       role === "researcher"
@@ -453,7 +455,7 @@ async function runRoleWithStore(
             research,
             worker,
             reviewedCommit,
-            role === "reviewer" && sessionRef !== null,
+            role === "reviewer" && !!(sessionRef || reviewerFork),
           );
     handle = await createResearchSession({
       role,
@@ -468,7 +470,7 @@ async function runRoleWithStore(
       systemInstructions: roleInstructions(role),
       sessionRef,
       refreshSource: copyHistory ? undefined : pendingContext?.source,
-      forkSource: copyHistory ? pendingContext.source : undefined,
+      forkSource: copyHistory ? pendingContext.source : reviewerFork,
       allowInterruptedSource: role === "researcher",
       parentRef:
         role === "worker" && worker!.parent_worker_id

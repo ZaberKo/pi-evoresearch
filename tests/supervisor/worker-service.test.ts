@@ -204,7 +204,7 @@ it("keeps the full diagnostic locally while limiting failure notification detail
     .messages(f.s.research_id)
     .find((m) => m.kind === "worker_problem")!;
   expect(notice.text).toContain(
-    `Reason: ${diagnostic.slice(0, 1600)}…\n</raw_error>\nUse get_worker for the full error.`,
+    `Reason: ${diagnostic.slice(0, 1600)}…\n</raw_error>\nCheck last_error in get_worker for details.`,
   );
   expect(notice.text).not.toContain("<last_response>");
 });
@@ -572,4 +572,38 @@ it("inherits the parent's fixed delivery commit and keeps null dispatch on the i
   expect(
     f.db.worker(f.s.research_id, fresh.result.worker_id).parent_commit,
   ).toBe(f.s.baseline.commit);
+});
+
+it("previews long replies in the notification while retaining the original in Worker history", async () => {
+  const f = await serviceFixture();
+  const long = "a".repeat(4000) + "tail";
+  f.service.workerProblem(
+    f.w.worker_id,
+    "<raw_error>\nfailed\n</raw_error>",
+    "running",
+    "worker",
+    "run",
+    long,
+  );
+  const [notice] = f.db
+    .messages(f.s.research_id)
+    .filter((m) => m.kind === "worker_problem");
+  expect(notice!.text).toContain("Reason:\n<raw_error>");
+  expect(notice!.text).toContain("…\n</last_response>");
+  expect(notice!.text).not.toContain("tail");
+  expect(notice!.text).not.toContain("Worker session");
+  expect(
+    f.db.worker(f.s.research_id, f.w.worker_id).last_error?.message,
+  ).toContain(long);
+  f.service.workerProblem(
+    f.w.worker_id,
+    "failure",
+    "failed",
+    "worker",
+    "run",
+    " \n",
+  );
+  expect(f.db.messages(f.s.research_id).at(-1)?.text).not.toContain(
+    "<last_response>",
+  );
 });

@@ -253,6 +253,19 @@ describe("explicit background evaluation authority", () => {
     ).toMatchObject({ block: true });
   });
 
+  it("requires delivery of finished jobs before starting a formal experiment", async () => {
+    let pending = true;
+    const guard = roleGuard("worker", research, worker, {
+      activeBackgroundJobs: () => 0,
+      pendingBackgroundResults: () => pending,
+    });
+    expect(await guard(bash("evaluate", true), ctx())).toMatchObject({
+      block: true,
+      reason: expect.stringContaining("collect the final status"),
+    });
+    pending = false;
+    expect(await guard(bash("evaluate", true), ctx())).toBeUndefined();
+  });
   it("keeps a completed but undelivered shell result from being lost during refresh", async () => {
     let pending = true;
     const guard = roleGuard("researcher", research, undefined, {

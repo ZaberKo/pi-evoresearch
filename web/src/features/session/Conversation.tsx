@@ -213,7 +213,10 @@ export const Conversation = memo(function Conversation({
               {Icon && <Icon aria-hidden />}
               {item.label}
             </p>
-            <Blocks blocks={item.blocks} plain={item.role === "user"} />
+            <Blocks
+              blocks={item.blocks}
+              plain={item.role === "user" || item.role === "notification"}
+            />
           </article>
         );
       })}

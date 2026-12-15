@@ -9,11 +9,17 @@ import {
 } from "../worker-paths.js";
 import { fail } from "../util.js";
 
-/** Check branch, protected paths and uncommitted files against the allowed run directories. */
-export async function validateWorktree(
-  w: Worker,
-  writableRuns: readonly string[] = [],
-): Promise<{ commit: string }> {
+/** Only uncommitted changes detected on the launch revision permit cleanup advice. */
+export class PendingRunChanges extends Error {
+  constructor(
+    message: string,
+    readonly commit: string,
+  ) {
+    super(message);
+  }
+}
+
+export async function workerBranchHead(w: Worker): Promise<string> {
   const branch = (
     await git(w.worktree_path, ["symbolic-ref", "--quiet", "HEAD"]).catch(
       (error: { code?: string | number }) => {
@@ -29,7 +35,15 @@ export async function validateWorktree(
         w.branch +
         ". Preserve any new commits, switch back to this Worker's branch with the intended implementation, then retry.",
     );
-  const commit = await head(w.worktree_path);
+  return head(w.worktree_path);
+}
+
+/** Check branch, protected paths and uncommitted files against the allowed run directories. */
+export async function validateWorktree(
+  w: Worker,
+  writableRuns: readonly string[] = [],
+): Promise<{ commit: string }> {
+  const commit = await workerBranchHead(w);
   let gitignore = "";
   try {
     const path = join(w.worktree_path, ".gitignore");
@@ -95,7 +109,7 @@ export async function validateWorktree(
       fail(
         "Worker record files must not be symlinks: " +
           filename +
-          ". Save the actual artifact inside its run directory and commit its contents (use Git LFS for large files).",
+          ". Run outputs must be regular files. Use Git LFS for large files.",
       );
     if (entry.startsWith("160000 ") && changed.has(filename))
       fail(
@@ -103,6 +117,16 @@ export async function validateWorktree(
           filename,
       );
   }
+  // Git deliberately hides these paths from ordinary status/diff checks. Reject
+  // the flags rather than implement another filesystem/content hashing scheme.
+  const hidden = (await git(w.worktree_path, ["ls-files", "-v", "-z"]))
+    .split("\0")
+    .filter((line) => /^[a-zS] /.test(line));
+  if (hidden.length)
+    fail(
+      "Clear assume-unchanged/skip-worktree flags before review or execution: " +
+        hidden.map((line) => line.slice(2)).join(", "),
+    );
   const dirty = (
     await git(w.worktree_path, [
       "diff",
@@ -154,12 +178,12 @@ export async function validateWorktree(
   for (const p of pending) {
     if (p.startsWith(records)) {
       try {
-        if ((await lstat(resolve(w.worktree_path, p))).isSymbolicLink())
-          fail(
-            "Worker record files must not be symlinks: " +
-              p +
-              ". Save the actual artifact inside its run directory and commit its contents (use Git LFS for large files).",
-          );
+        if ((await lstat(resolve(w.worktree_path, p))).isSymbolicLink()) {
+          const message = `Worker record files must not be symlinks: ${p}. Write regular files when retrying. Never follow the link to clean up its target.`;
+          if (isRunFile(p, writableRuns))
+            throw new PendingRunChanges(message, commit);
+          fail(message);
+        }
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
@@ -179,21 +203,14 @@ export async function validateWorktree(
       .map((path) => "- " + JSON.stringify(path))
       .join("\n");
     if (writableRuns.length)
-      fail("Unexpected changes outside the allocated run directory:\n" + paths);
+      throw new PendingRunChanges(
+        "Unexpected changes outside the allocated run directory:\n" + paths,
+        commit,
+      );
     fail(
-      "Keep the worktree clean. Restore saved run files and commit intended implementation changes before retrying.\nUnexpected uncommitted files:\n" +
+      "Keep the worktree clean. Restore saved run files and commit intended implementation changes before retrying. After a manual commit, call request_review() before the next formal experiment.\nUnexpected uncommitted files:\n" +
         paths,
     );
   }
-  // Git deliberately hides these paths from ordinary status/diff checks. Reject
-  // the flags rather than implement another filesystem/content hashing scheme.
-  const hidden = (await git(w.worktree_path, ["ls-files", "-v", "-z"]))
-    .split("\0")
-    .filter((line) => /^[a-zS] /.test(line));
-  if (hidden.length)
-    fail(
-      "Clear assume-unchanged/skip-worktree flags before review or execution: " +
-        hidden.map((line) => line.slice(2)).join(", "),
-    );
   return { commit };
 }

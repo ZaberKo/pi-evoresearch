@@ -1,3 +1,5 @@
+import { workerToolOutput } from "../roles/worker-output.js";
+import type { CompletionRecord } from "../supervisor/service.js";
 import { reviewerFeedback } from "../roles/review.js";
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -69,25 +71,28 @@ export function roleTools(context: {
       label: "Launch worker",
       description:
         "Start a new Worker in its own worktree and branch. parent_worker_id is required: JSON null for the prepared baseline, or the ID of a completed Worker whose final code the new Worker inherits. The assignment is saved as the Worker's assignment.md. Describe the research direction, supporting evidence and necessary constraints; the Worker chooses implementation details. Returns the new worker_id; a budget-exhausted or capacity-full rejection creates no Worker.",
-      parameters: Type.Object({
-        // Preserve the provider's input through validation; normalize only the
-        // exact baseline sentinel when sending the launch request below.
-        parent_worker_id: Type.Unsafe<string | null>({
-          type: ["string", "null"],
-          description:
-            "Required. JSON null for the baseline, or the ID of a completed Worker in this Research.",
-        }),
-        description: Type.String({
-          minLength: 1,
-          maxLength: 500,
-          description:
-            "One brief sentence describing the proposed research direction for lists. Do not include an implementation plan.",
-        }),
-        assignment: Type.String({
-          description:
-            "Markdown assignment of up to 200,000 characters. Include the idea to investigate, why it is worth trying, relevant evidence and necessary constraints. The Worker investigates the code and chooses implementation details.",
-        }),
-      }),
+      parameters: Type.Object(
+        {
+          // Preserve the provider's input through validation; normalize only the
+          // exact baseline sentinel when sending the launch request below.
+          parent_worker_id: Type.Unsafe<string | null>({
+            type: ["string", "null"],
+            description:
+              "Required. JSON null for the baseline, or the ID of a completed Worker in this Research.",
+          }),
+          description: Type.String({
+            minLength: 1,
+            maxLength: 500,
+            description:
+              "One brief sentence describing the proposed research direction for lists. Do not include an implementation plan.",
+          }),
+          assignment: Type.String({
+            description:
+              "Markdown assignment of up to 200,000 characters. Include the idea to investigate, why it is worth trying, relevant evidence and necessary constraints. The Worker investigates the code and chooses implementation details.",
+          }),
+        },
+        { additionalProperties: false },
+      ),
       async execute(callId, input) {
         const args = input as {
           parent_worker_id: string | null;
@@ -169,7 +174,7 @@ export function roleTools(context: {
       executionMode: "sequential",
       label: "Review implementation",
       description:
-        "Review the current committed implementation before formal experiments. Commit the implementation and assignment, leave the worktree clean apart from ignored caches and build output, and finish subagents and background tasks first. Blocks while the Reviewer inspects the frozen code, then returns its ID, commit, decision and Markdown feedback. Omit reviewer_id for a new Reviewer or pass a previous ID to continue that Reviewer. A still-approved commit and its automatic run-output commits need no repeat review.",
+        "Review the current committed implementation before formal experiments. Commit the implementation and assignment, leave the worktree clean apart from ignored caches and build output, and finish subagents and background tasks first. Blocks while the Reviewer inspects the frozen code, then returns its ID, commit, decision and Markdown feedback. Omit reviewer_id for a new Reviewer or pass a previous ID to resume that Reviewer's last completed review. Failed attempts are skipped. A still-approved commit and its automatic run-output commits need no repeat review.",
       parameters: Type.Object(
         {
           reviewer_id: Type.Optional(
@@ -221,13 +226,13 @@ On success, the tool commits the report and any aggregate result in evo-<worker-
           status: "completed" | "abandoned";
           report: string;
         };
-        const response = await rpc<{ result: unknown }>(
+        const response = await rpc<{ result: CompletionRecord }>(
           "complete",
           { session: handle().sessionRef(), status, report },
           "complete:" + handle().manager.getSessionId() + ":" + callId,
         );
         onComplete();
-        return result(response.result);
+        return workerToolOutput(response.result);
       },
     });
   } else if (role === "reviewer") {

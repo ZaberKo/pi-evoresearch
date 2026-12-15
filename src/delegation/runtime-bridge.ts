@@ -7,6 +7,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 export interface RuntimeBinding {
   queryTools: ToolDefinition[];
+  releaseSession?: (sessionId: string) => void;
   guard?: (
     event: ToolCallEvent,
     context: ExtensionContext,
@@ -57,6 +58,10 @@ export default function runtimeBridge(pi: ExtensionAPI): void {
   const binding = key === undefined ? undefined : registry().get(key);
   if (!binding) return;
   for (const tool of binding.queryTools) pi.registerTool(tool);
+  if (binding.releaseSession)
+    pi.on("session_shutdown", (_event, ctx) =>
+      binding.releaseSession?.(ctx.sessionManager.getSessionId()),
+    );
   const guard = binding.guard;
   if (guard)
     pi.on("tool_call", async (event, context) => {

@@ -239,6 +239,40 @@ describe("SQLite historical queries", () => {
       "Unix milliseconds",
     );
   });
+  it("isolates pagination between the owner and helpers and releases closed sessions", async () => {
+    const { add, queries } = fixture();
+    add(1);
+    add(2);
+    add(3);
+    const tool = queryTools(queries).find((t) => t.name === "list_workers")!;
+    const call = async (sessionId: string, input: Record<string, unknown>) =>
+      (
+        await tool.execute("call", input, undefined, undefined, {
+          sessionManager: { getSessionId: () => sessionId },
+        } as Parameters<ToolDefinition["execute"]>[4])
+      ).details as ReturnType<Queries["list"]>;
+    const owner = await call("owner", { limit: 1 });
+    const helper = await call("helper", { limit: 1 });
+    await call("other", { filters: { status: "failed" } });
+    expect(
+      (await call("owner", { cursor: owner.next_cursor })).workers,
+    ).toHaveLength(2);
+    await expect(call("helper", { cursor: owner.next_cursor })).rejects.toThrow(
+      "expired",
+    );
+    expect(
+      (await call("helper", { cursor: helper.next_cursor })).workers,
+    ).toHaveLength(2);
+    queries.releaseSession("helper");
+    await expect(
+      call("helper", { cursor: helper.next_cursor }),
+    ).rejects.toThrow("expired");
+    await call("owner", {});
+    await expect(call("owner", { cursor: owner.next_cursor })).rejects.toThrow(
+      "expired",
+    );
+  });
+
   it("keeps cursor pages fixed despite new or modified current rows", async () => {
     const { store, add, queries, research } = fixture();
     for (let i = 1; i <= 35; i++) add(i);
@@ -388,6 +422,66 @@ describe("SQLite historical queries", () => {
     add(3);
     expect(next(cursor)).toBe(20);
   });
+  it.each(["auxiliary", "selected_runs", "primary"] as const)(
+    "preserves frontier membership when %s exceeds the limit",
+    async (oversized) => {
+      const { add, queries, store, research } = fixture();
+      const worker = add(1);
+      store.mutate(research.research_id, "large_result", (m) =>
+        store.saveWorker(m, {
+          ...worker,
+          result: {
+            ...worker.result!,
+            primary:
+              oversized === "primary"
+                ? { loss: 0, ["x".repeat(MAX_WORKER_LIST_CHARS)]: 1 }
+                : { loss: 0 },
+            auxiliary: {
+              trace:
+                oversized === "auxiliary"
+                  ? "x".repeat(MAX_WORKER_LIST_CHARS)
+                  : "extra",
+            },
+            selected_runs:
+              oversized === "selected_runs"
+                ? Array.from({ length: 100000 }, (_, i) => i + 1)
+                : [1],
+          },
+        }),
+      );
+      const tool = queryTools(queries).find(
+        (t) => t.name === "get_result_frontier",
+      )!;
+      const page = await tool.execute(
+        "frontier",
+        {},
+        undefined,
+        undefined,
+        {} as Parameters<ToolDefinition["execute"]>[4],
+      );
+      expect(page.details).toMatchObject({
+        items: expect.arrayContaining([
+          expect.objectContaining({ worker_id: worker.worker_id }),
+        ]),
+      });
+      const payload = JSON.stringify(page.details);
+      expect(payload.length).toBeLessThanOrEqual(MAX_WORKER_LIST_CHARS);
+      expect(payload).not.toContain("trace");
+      if (oversized === "primary") {
+        expect(page.details).toHaveProperty("results_omitted");
+        expect(payload).not.toContain('"result":');
+      } else {
+        expect(payload).toContain('"primary":{"loss":0}');
+        expect(page.details).toHaveProperty(
+          oversized === "auxiliary" ? "auxiliary_omitted" : "primary_only",
+        );
+        if (oversized === "auxiliary")
+          expect(payload).toContain('"selected_runs":[1]');
+        else expect(payload).not.toContain('"selected_runs":');
+      }
+    },
+  );
+
   it("rejects oversized Worker pages without discarding the pagination snapshot", () => {
     const { add, queries, store, research } = fixture();
     const oversized = add(1);

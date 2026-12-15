@@ -10,7 +10,8 @@ import {
 import type { ReviewerBackground } from "../pi/context.js";
 import { projectClaim } from "./project.js";
 import { researchError } from "../research-error.js";
-import { isReviewActive } from "../domain/review.js";
+import { executionErrorText } from "../error-text.js";
+import { isReviewActive, reviewerHistory } from "../domain/review.js";
 import { researchTask } from "../task/index.js";
 import { parseReviewResult } from "../roles/review.js";
 import { readFile, mkdir, realpath } from "node:fs/promises";
@@ -439,7 +440,7 @@ export class Supervisor {
         if (this.retired || this.closing) return;
         const current = this.runtime(target);
         if (!current || current.nonce !== runtime.nonce || current.done) return;
-        const message = errorMessage(error);
+        const message = executionErrorText(error);
         if (
           workerId &&
           this.store.worker(this.researchId, workerId).status === "cancelling"
@@ -818,18 +819,17 @@ export class Supervisor {
     const reuseId = reviewerId === "null" ? null : reviewerId;
     if (reuseId != null && (typeof reuseId !== "string" || !reuseId.trim()))
       fail("reviewer_id must be a Reviewer ID or null");
-    const earlier =
+    const history =
       reuseId == null
         ? undefined
-        : this.store
-            .reviews(this.researchId, workerId)
-            .findLast((r) => r.reviewer_id === reuseId);
-    if (
-      reuseId != null &&
-      (!earlier || isReviewActive(earlier) || !earlier.session)
-    )
+        : reviewerHistory(
+            this.store.reviews(this.researchId, workerId),
+            reuseId,
+          );
+    const earlier = history?.latest;
+    if (history && (!history.session || !earlier || isReviewActive(earlier)))
       fail(
-        "reviewer_id must identify an idle saved Reviewer belonging to this Worker",
+        "reviewer_id must identify an idle saved Reviewer with a completed review for this Worker. Omit reviewer_id to start a new review.",
       );
     // The prior round may already have returned its result while its native
     // session is still disposing. Never open the same JSONL with two writers.
@@ -840,10 +840,11 @@ export class Supervisor {
       await this.launch("reviewer", workerId, requestId, validated);
     } catch (error) {
       if (this.closing) throw error;
-      this.service.finishReviewError(requestId, errorMessage(error), "start");
+      const message = executionErrorText(error);
+      this.service.finishReviewError(requestId, message, "start");
       this.service.workerProblem(
         workerId,
-        errorMessage(error),
+        message,
         "running",
         "supervisor",
         "start_reviewer",
@@ -1531,7 +1532,7 @@ export class Supervisor {
           if (!this.closing)
             this.service.workerProblem(
               worker.worker_id,
-              errorMessage(error),
+              executionErrorText(error),
               "failed",
               "supervisor",
               "start_worker",
@@ -1544,7 +1545,7 @@ export class Supervisor {
         this.service.workerProblem(
           worker.worker_id,
           uncertain
-            ? "Worker exited while execution status is uncertain. Execution evidence is preserved; verify whether the process is still alive."
+            ? "Worker exited while execution status is uncertain. Execution evidence is preserved. Check whether the experiment process is still running. If uncertain, ask the user to verify it before retrying."
             : "Worker exited before closing its result; its native session is preserved.",
           "interrupted",
           "supervisor",

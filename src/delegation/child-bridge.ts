@@ -185,6 +185,11 @@ export async function createChildBridge(options: {
           throw new Error("Missing helper session path.");
         options.onSession?.(input.path);
         send({ kind: "result", value: null });
+      } else if (request.url === "/release") {
+        options.binding.releaseSession?.(
+          context(input.context).sessionManager.getSessionId(),
+        );
+        send({ kind: "result", value: null });
       } else if (request.url === "/manifest") {
         const tools = options.binding.queryTools.map(
           ({
@@ -475,7 +480,15 @@ export async function connectChildBridge(
       };
     }
   });
-  pi.on("session_shutdown", () =>
-    lifetime.abort(new Error("Research helper session closed.")),
-  );
+  pi.on("session_shutdown", async (_event, ctx) => {
+    lifetime.abort(new Error("Research helper session closed."));
+    // The parent may already have disposed the bridge during role shutdown.
+    if (manifest.tools.some((tool) => tool.name === "list_workers"))
+      await exchange(
+        connection,
+        "/release",
+        { context: childContext(ctx) },
+        AbortSignal.timeout(1000),
+      ).catch(() => {});
+  });
 }

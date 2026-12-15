@@ -1,3 +1,5 @@
+import { workerToolOutput } from "../../src/roles/worker-output.js";
+import { Queries, MAX_WORKER_LIST_CHARS } from "../../src/store/queries.js";
 import { researchTask } from "../../src/task/index.js";
 import { readMetrics } from "../../src/evaluation/metrics.js";
 
@@ -26,6 +28,7 @@ const deliverySession = {
 
 async function successfulExecution(
   f: Awaited<ReturnType<typeof serviceFixture>>,
+  observation: unknown = ["stable", true],
 ) {
   await passReview(
     f,
@@ -48,7 +51,7 @@ async function successfulExecution(
     join(e.output_directory, "metrics.json"),
     JSON.stringify({
       primary: { loss: 0 },
-      auxiliary: { observation: ["stable", true] },
+      auxiliary: { observation },
     }),
   );
   const finished = await f.service.finishEvaluation(
@@ -59,6 +62,38 @@ async function successfulExecution(
   );
   return finished.result;
 }
+
+it("keeps large measurements in Git and SQLite but sends paths to both roles", async () => {
+  const f = await serviceFixture();
+  const trace = "t".repeat(MAX_WORKER_LIST_CHARS);
+  await successfulExecution(f, trace);
+  const id = f.w.worker_id;
+  const { result } = await f.service.complete(
+    id,
+    "Measured",
+    deliverySession,
+    "record",
+    "completed",
+  );
+  f.service.closeWorker(id, deliverySession, "close");
+  const detail = await new Queries(f.db, f.s.research_id).get(id);
+  expect(detail.result!.auxiliary.observation).toEqual([trace]);
+  const path = join(result.worktree_path, result.result_path!);
+  expect(await readFile(path, "utf8")).toContain(trace);
+  for (const value of [result, detail]) {
+    const reply = workerToolOutput(value);
+    expect(reply.details).toMatchObject({
+      result_path: value === result ? result.result_path : path,
+      result_omitted: expect.any(String),
+    });
+    expect(JSON.stringify(reply)).not.toContain(trace);
+  }
+  const notice = f.db
+    .messages(f.s.research_id)
+    .find((m) => m.kind === "result")!;
+  expect(notice.text).toContain("Result file: " + path);
+  expect(notice.text).not.toContain(trace);
+});
 
 it("records an abandonment report without inventing measurements and preserves completion on a late stop", async () => {
   const f = await serviceFixture(1);

@@ -1,3 +1,4 @@
+import { MAX_WORKER_OUTPUT_CHARS } from "../protocol/index.js";
 import { workerListFilter, canonicalFilter } from "./worker-filter.js";
 import { normalizeWorkerSort, workerOrder } from "./worker-order.js";
 import { git } from "../git.js";
@@ -49,12 +50,20 @@ const invalidCursor =
 
 export const DEFAULT_WORKER_LIST_LIMIT = 30;
 export const MAX_WORKER_LIST_LIMIT = 100;
-export const MAX_WORKER_LIST_CHARS = 500_000;
+export const MAX_WORKER_LIST_CHARS = MAX_WORKER_OUTPUT_CHARS;
 
 export class Queries {
   readonly key: string;
   private readonly population: PopulationReader;
-  private workerListCache?: { id: string; rows: readonly WorkerSummary[] };
+  // One snapshot per Pi session. A delegated investigation must never replace
+  // the owning role's pagination snapshot, even for an identical query.
+  private readonly workerLists = new Map<
+    string,
+    { id: string; rows: readonly WorkerSummary[] }
+  >();
+  releaseSession(sessionId: string) {
+    this.workerLists.delete(sessionId);
+  }
   constructor(
     readonly store: Store,
     readonly researchId: string,
@@ -120,6 +129,7 @@ export class Queries {
     sort: ListSort = { field: "created_at", direction: "desc" },
     cursor?: string,
     limit = DEFAULT_WORKER_LIST_LIMIT,
+    sessionId = "",
   ): WorkerList {
     if (
       !Number.isSafeInteger(limit) ||
@@ -144,7 +154,7 @@ export class Queries {
     const inTransaction = this.store.db.inTransaction;
     if (cursor !== undefined) {
       const position = this.readCursor(cursor, query);
-      const cache = this.workerListCache;
+      const cache = this.workerLists.get(sessionId);
       if (!cache || position.cacheId !== cache.id)
         fail(
           "Worker list cursor has expired. Omit cursor to start a fresh query.",
@@ -185,8 +195,10 @@ export class Queries {
           : "Retry with a smaller limit and the same cursor, filters, and sort.";
       fail(`This list_workers page is ${size}. ${retry}`);
     }
-    if (cursor === undefined && !inTransaction)
-      this.workerListCache = cacheId ? { id: cacheId, rows } : undefined;
+    if (cursor === undefined && !inTransaction) {
+      if (cacheId) this.workerLists.set(sessionId, { id: cacheId, rows });
+      else this.releaseSession(sessionId);
+    }
     return structuredClone(page);
   }
 

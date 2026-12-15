@@ -1,3 +1,4 @@
+import { selectResultRuns } from "../../src/evaluation/run-selection.js";
 import { patchWorker } from "../support/worker-state.js";
 import { experimentRelativePath } from "../../src/worker-paths.js";
 import { it, expect, vi } from "vitest";
@@ -790,6 +791,7 @@ it("does not accept or archive a run after losing its live execution context", a
   expect(finished.error).toContain(
     "original execution context is no longer available",
   );
+  expect(finished.error).not.toContain("Remove only");
   expect(await head(f.w.worktree_path)).toBe(before);
   expect(await readFile(run.log_path, "utf8")).toBe(
     "unconfirmed finished output\n",
@@ -846,7 +848,101 @@ it("keeps Git diagnostics separate from worktree repair instructions", async () 
       /^<raw_error>\nCommand failed: git rev-parse HEAD[^]*\n<\/raw_error>\nNo files were committed automatically/,
     );
     expect(result.output_commit).toBeNull();
+    expect(result.error).not.toContain("Remove only");
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+it.each(["branch", "commit", "hidden flag"])(
+  "does not recommend cleanup when the %s changed during execution",
+  async (change) => {
+    const f = await serviceFixture();
+    await passReview(f);
+    const run = (
+      await f.service.beginEvaluation(f.w.worker_id, "evaluate", "changed")
+    ).result;
+    f.service.evaluationProcess(run.evaluation_id, 999999999, "test-exited");
+    const cwd = f.w.worktree_path;
+    if (change === "branch") git(cwd, "switch", "--detach", "--quiet");
+    if (change === "commit")
+      git(cwd, "commit", "--allow-empty", "-qm", "unexpected");
+    if (change === "hidden flag")
+      git(cwd, "update-index", "--assume-unchanged", "src/model.js");
+    await writeFile(join(cwd, "unexpected.txt"), "do not remove");
+    const { result } = await f.service.finishEvaluation(
+      run.evaluation_id,
+      0,
+      null,
+      "changed-finish",
+    );
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("Preserve the files");
+    expect(result.error).not.toContain("Remove only");
+    expect(result.error).not.toContain("No new review");
+    expect(await readFile(join(cwd, "unexpected.txt"), "utf8")).toBe(
+      "do not remove",
+    );
+  },
+);
+
+it("recovers from an incorrect output path without losing prior measurements or requiring a new review", async () => {
+  const f = await serviceFixture();
+  await passReview(f);
+  const first = await measuredRun(f, "original");
+  const id = f.w.worker_id;
+  const run = (await f.service.beginEvaluation(id, "wrong output", "wrong"))
+    .result;
+  f.service.evaluationProcess(
+    run.evaluation_id,
+    999999999,
+    "test-exited-process",
+  );
+  await mkdir(run.output_directory);
+  await writeFile(run.log_path, "failed");
+  // The same command also overwrote and staged a file from a saved run.
+  await writeFile(first.log_path, "misdirected output");
+  git(f.w.worktree_path, "add", "--", first.log_path);
+  const wrong = join(f.w.experiment_path, "run-3");
+  await mkdir(wrong);
+  await writeFile(join(wrong, "metrics.json"), "{}");
+  const failed = (
+    await f.service.finishEvaluation(
+      run.evaluation_id,
+      0,
+      null,
+      "wrong-finished",
+    )
+  ).result;
+  expect(failed.error).toContain("execution.log in run-2");
+  expect(failed.error).toContain("Restore tracked files");
+  expect(failed.error).toContain("even just to keep failed outputs");
+  expect(failed.error).toContain("No new review is needed");
+  expect(failed.error).toContain("run-1/execution.log");
+  expect(await readFile(first.log_path, "utf8")).toBe("misdirected output");
+  git(
+    f.w.worktree_path,
+    "restore",
+    "--staged",
+    "--worktree",
+    "--",
+    first.log_path,
+  );
+  expect(await readFile(first.log_path, "utf8")).toBe("finished\n");
+  await rm(wrong, { recursive: true });
+  await expect(f.service.validateWorker(id)).rejects.toThrow(
+    "run-2/execution.log",
+  );
+  await rm(run.output_directory, { recursive: true });
+  expect(await head(f.w.worktree_path)).toEqual(first.output_commit);
+  const retry = await measuredRun(f, "corrected");
+  expect(retry.run_number).toBe(3);
+  expect(retry.code_commit).toBe(first.code_commit);
+  const { selected } = await selectResultRuns(
+    f.w,
+    retry.output_commit!,
+    f.db.evaluations(f.s.research_id),
+    f.db.reviews(f.s.research_id),
+  );
+  expect(selected.map((r) => r.run_number)).toEqual([1, 3]);
 });

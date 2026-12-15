@@ -255,7 +255,7 @@ export function createEvaluationOperations(
           await storage(() => output!.close());
           output = undefined;
         }
-        if (options.signal?.aborted)
+        if (execution.cancelled)
           throw Object.assign(new Error("aborted"), {
             code: "SHELL_CANCELLED",
           });
@@ -350,7 +350,7 @@ export function guardedBashOperations(
       });
       // These two strings are Pi's native BashOperations error protocol, used
       // by createBashToolDefinition to format cancellation and timeout output.
-      if (options.signal?.aborted) throw new Error("aborted");
+      if (result.cancelled) throw new Error("aborted");
       if (result.timedOut) throw new Error("timeout:" + result.timeout);
       return { exitCode: result.exitCode };
     },

@@ -16,14 +16,23 @@ export function rawError(error: unknown): string {
 
 /** A shortened notification must not put the following Worker inside a diagnostic. */
 export function errorPreview(message: string, limit: number): string {
-  if (message.length <= limit) return message;
   const start = message.lastIndexOf(rawStart, limit);
+  if (message.length <= limit)
+    return start >= 0 && !message.includes(rawEnd, start)
+      ? message + rawEnd
+      : message;
   const end = start < 0 ? -1 : message.indexOf(rawEnd, start);
-  if (end >= 0 && end + rawEnd.length > limit) {
+  if (start >= 0 && (end < 0 || end + rawEnd.length > limit)) {
     if (start + rawStart.length >= limit) return message.slice(0, start) + "…";
-    return message.slice(0, Math.min(limit, end)) + "…" + rawEnd;
+    return (
+      message.slice(0, end < 0 ? limit : Math.min(limit, end)) + "…" + rawEnd
+    );
   }
   return message.slice(0, limit) + "…";
+}
+
+export function diagnosticField(label: string, text: string) {
+  return label + (startsWithRawError(text) ? ":\n" : ": ") + text;
 }
 
 /** Git and filesystem calls can also throw framework validation errors.
@@ -32,7 +41,11 @@ export function errorPreview(message: string, limit: number): string {
 export function executionErrorText(error: unknown): string {
   const message = errorMessage(error);
   // RPC can return the already formatted diagnostic with the original errno.
-  if (startsWithRawError(message)) return message;
+  if (
+    startsWithRawError(message) ||
+    (message.includes("\n" + rawStart) && message.includes(rawEnd))
+  )
+    return message;
   if (
     error instanceof Error &&
     ("cmd" in error ||

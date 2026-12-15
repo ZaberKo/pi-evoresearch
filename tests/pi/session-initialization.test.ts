@@ -10,6 +10,8 @@ import {
   type Usage,
 } from "@earendil-works/pi-ai";
 import type { Role, SessionRef } from "../../src/protocol/index.js";
+import { reviewerHistory } from "../../src/domain/review.js";
+import type { Review } from "../../src/protocol/index.js";
 import { reference } from "../../src/pi/context.js";
 import { readRecordedSession } from "../../src/pi/session-records.js";
 import { durableSessionReference } from "../../src/runner/lifecycle.js";
@@ -79,6 +81,56 @@ it.each([
     ).toBe((await summedSummaryUsage(summaryCall)).total_tokens);
   },
 );
+
+it("resumes the last completed Reviewer decision without inheriting a failed attempt in the same JSONL", async () => {
+  const { options, summaryCall } = await attempt("reviewer", false);
+  const manager = SessionManager.create(
+    options.cwd,
+    join(options.agentDir, "prior"),
+  );
+  manager.appendMessage({
+    role: "user",
+    content: "Original assignment",
+    timestamp: Date.now(),
+  });
+  manager.appendMessage(fauxAssistantMessage("Completed decision"));
+  const original = reference(manager);
+  manager.appendMessage({
+    role: "user",
+    content: "Retry",
+    timestamp: Date.now(),
+  });
+  manager.appendMessage(fauxAssistantMessage("Partial failed attempt"));
+  const failed = reference(manager);
+  const reviews = [
+    { reviewer_id: "same", status: "completed", session: original },
+    { reviewer_id: "same", status: "failed", session: failed },
+  ] as Review[];
+  expect(reviewerHistory(reviews.slice(0, 1), "same")).toMatchObject({
+    session: original,
+    fork: false,
+  });
+  const history = reviewerHistory(reviews, "same");
+  expect(history).toMatchObject({ session: original, fork: true });
+  const handle = await createResearchSession({
+    ...options,
+    forkSource: history.session,
+  });
+  try {
+    expect(handle.manager.getSessionId()).not.toBe(original.session_id);
+    const text = JSON.stringify(handle.session.messages);
+    expect(text).toContain("Completed decision");
+    expect(text).not.toContain("Partial failed attempt");
+    expect(
+      JSON.stringify(
+        readRecordedSession(failed, options.cwd).manager.getBranch(),
+      ),
+    ).toContain("Partial failed attempt");
+    expect(summaryCall).not.toHaveBeenCalled();
+  } finally {
+    await handle.dispose();
+  }
+});
 
 it("refreshes the same Agent repeatedly without retaining a dialogue tail or duplicating usage", async () => {
   const { options, source, summaryCall, fake } = await attempt(

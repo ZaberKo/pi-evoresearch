@@ -76,7 +76,7 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 
 ## request_review
 
-唯一可选参数是 `reviewer_id`：省略、JSON `null` 或字符串 `"null"` 创建 Reviewer；传入本 Worker 的已有 Reviewer ID 则继续其会话。不能使用其他 Worker 的 Reviewer。新 Reviewer 使用独立会话，首次输入包含 XML 包裹的 Researcher 全部有效上下文摘要（包含近期对话）、另外附上的近期完整文字和当前任务；复用时只追加当前任务。不自动附带数据库中的既有审查反馈。
+唯一可选参数是 `reviewer_id`：省略、JSON `null` 或字符串 `"null"` 创建 Reviewer；传入本 Worker 的已有 Reviewer ID 时，必须有已完成审查的会话记录。如果后来有失败或中断的轮次，程序从最后一次完成的审查位置复制会话，跳过未完成轮次的对话。不能使用其他 Worker 的 Reviewer。新 Reviewer 使用独立会话，首次输入包含 XML 包裹的 Researcher 全部有效上下文摘要（包含近期对话）、另外附上的近期完整文字和当前任务；复用时只追加当前任务。不自动附带数据库中的既有审查反馈。
 
 ```json
 {"reviewer_id": null}
@@ -110,9 +110,8 @@ Reviewer 处于 api_error 时，原调用仍等待，不能另起审查或把它
 
 1. 等待本 Research 的实验名额。满额时保留同一次调用，不需要轮询或重试，也不占 LLM 请求槽。
 2. 从 SQLite 最大 run 编号加一，登记 Evaluation。失败编号保留。
-3. 核对已有 run 目录，发现与 SQLite 不一致只记 warning；不通过目录扫描修改编号。
-4. 在 command 执行前创建分配的目录和 `execution.log`。若目标目录已存在则报错保留证据，不覆盖；该次登记的编号仍保留。
-5. 执行 Worker 给出的命令，结束后读取该目录的 `metrics.json`，记录退出状态和测量。
+3. 在 command 执行前创建分配的目录和 `execution.log`。若目标目录已存在则报错保留证据，不覆盖；该次登记的编号仍保留。
+4. 执行 Worker 给出的命令，结束后读取该目录的 `metrics.json`，记录退出状态和测量。
 
 Worker 必须自己把正确目录传给 evaluator；程序不改写 command、不推断输出参数，也不自动分配 GPU。Worker 根据自身先前工具结果和目录判断下次编号；获得执行名额后，工具结果和完成通知包含已分配编号和目录，失败也保留编号。SQLite 在目录不一致时仍是权威来源，不再要求 Worker 调用查询工具。评估脚本必须接受已存在的输出目录。
 
@@ -164,13 +163,13 @@ Researcher 调用 `stop_worker({worker_id, reason})` 取消单个 Worker，reaso
 
 当前 HEAD 没有符合条件的成功 run 时，completed 请求在写入报告、结果和提交 Git 之前失败。报错包含 HEAD 的 SHA，说明无法生成有效 result.json，并提示对当前实现取得必要批准、成功运行并保存输出后重试；若交付旧版本，应先回到该版本保存实验输出的提交，不能直接用旧实现成绩完成新实现。
 
-返回记录包含 `worker_id`、`status`、`branch`、`worktree_path`、`experiment_path`、`final_commit`、`report_path`、`result_path` 和 `result`；abandoned 的后两项为 null。
+返回记录包含 `worker_id`、`status`、`branch`、`worktree_path`、`experiment_path`、`final_commit`、`report_path`、`result_path` 和 `result`；abandoned 的后两项为 null。返回内容超过 500,000 字符时省略内联的 `result`，保留 `result_path`。Git 和数据库仍保存完整结果。
 
 工具成功后保存其结果，当前工具批次结束后不再请求模型；runner 保存最终会话，再登记 completed/abandoned 并通知 Researcher。执行前条件校验失败会返回错误，Worker 可处理后重试；开始保存后发生文件、Git 或保存结果核验错误，会终止 Worker，不让模型修复保存流程；工具已经成功、但 runner 的最终会话保存或关闭登记失败时，不登记成功，而是记录失败并通知 Researcher，不自动重新执行 Worker。结果／报告保存失败可能留下文件或提交，不自动回滚 Git，也不跳过这些提交来重试完成。Researcher 交接文件及后台任务记录、日志的保存失败同样通知所属 Agent 退出。
 
-Git 提交和 SQLite 事务分开完成：记录文件提交并复核后，数据库才保存结果。若数据库保存失败，事务回滚，Worker 尚未完成；重试复用内容一致的记录提交。成功通知只在最终关闭登记时投递。所有 Worker 通知都提供分支名和 worktree 绝对路径。分支名和目录在派发时分配，如果 Worker 在排队时被取消或在启动时失败，实际分支和目录可能尚未创建。完成和放弃通知还给出最终提交和报告的绝对路径，Researcher 按需读取正文。完成通知还附带完整的 result JSON。
+Git 提交和 SQLite 事务分开完成：记录文件提交并复核后，数据库才保存结果。若数据库保存失败，Worker 终止，Git 提交保留，程序不会自动复用该提交重试。成功通知只在最终关闭登记时投递。所有 Worker 通知都提供分支名和 worktree 绝对路径。分支名和目录在派发时分配，如果 Worker 在排队时被取消或在启动时失败，实际分支和目录可能尚未创建。完成和放弃通知还给出最终提交和报告的绝对路径，Researcher 按需读取正文。单条完成通知超过 500,000 字符时，程序用 `result.json` 的绝对路径替代内联结果。多条合并超限时，优先省略最大的内联结果并提示按 Worker ID 查询，保留其余结果。
 
-如果 Worker 在没有待完成任务时直接结束对话、没有记录完成或主动放弃，记为 failed。通知说明它未正常交付。有最后回复时，`<last_response>` 内保留 Worker 最后一条助手回复的文本。
+如果 Worker 在没有待完成任务时直接结束对话、没有记录完成或主动放弃，记为 failed。通知说明它未正常交付。最后回复有非空白内容时，通知在 `<last_response>` 内展示。错误原因和最后回复各预览至多 1,600 个原文字符，完整内容保存在 `last_error`。
 
 ## list_workers
 
@@ -243,7 +242,7 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 
 把上一页返回的 `next_cursor` 原样传为下一次的 `cursor`，保持 `filters` 和 `sort` 不变。每页可单独设置 `limit`。`next_cursor` 为 `null` 表示已到最后一页。每一页都从第一页保存的结果中取数据。要查询新增或更新的 Worker，省略 `cursor` 重新查第一页。
 
-每个查询工具实例最多在内存中保存一份分页结果。一轮新查询成功后，上一轮的 cursor 失效。工具会提示省略 cursor 重新查询。cursor 绑定保存的结果、下一页起点及查询条件。筛选对象的键顺序不影响校验。
+每个 Pi 会话在内存中最多保存一份分页结果。同一会话内不带 cursor 的新查询成功后，上一轮的 cursor 失效。助手的查询不会影响主会话的分页。工具会提示省略 cursor 重新查询。cursor 绑定保存的结果、下一页起点及查询条件。筛选对象的键顺序不影响校验。
 
 ## get_worker
 
@@ -251,7 +250,7 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 { "worker_id": "abcdefghijkl" }
 ```
 
-查询单个 Worker 的当前详情，接受任意状态，不分页：
+查询单个 Worker 的当前详情，接受任意状态，不分页。响应超过 500,000 字符时，用 `result_path` 替代内联结果，可分段读取文件。如果仍超限，工具只返回摘要，保留记录路径和 run 总数。
 
 ```json
 {
@@ -295,7 +294,7 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 
 参数为 `{}` 或 `{"cursor":"上次的 next_cursor"}`。比较 baseline 和 completed Worker，单目标返回全部并列最佳，多目标返回完整 Pareto 前沿；不替 Researcher 选择父代。
 
-返回 `{items,total,as_of_seq,next_cursor}`，每页 30 项。每项为：
+返回 `{items,total,as_of_seq,next_cursor}`，每页至多 30 项。整页超过 500,000 字符时，先省略 `auxiliary`，仍超限时再省略 `selected_runs`。若只保留主指标也超限，才省略整个 `result`。响应分别用 `auxiliary_omitted`、`primary_only` 或 `results_omitted` 标明省略范围。前沿成员、来源和分页信息保持不变。完整结果可用 `get_worker` 单独查询或查看 baseline 文件。正常返回的字段如下。
 
 | 字段                    | 含义                                                    |
 | ----------------------- | ------------------------------------------------------- |
@@ -317,7 +316,7 @@ Worker 回到已测量的旧实现时，以该实现最后一次自动保存 run
 
 结果以 complete_worker 调用时的 HEAD 对应的获批提交为准。程序复用实验准入的批准解析：沿已登记的自动输出提交回到审查记录，确认适用结论为 approved，再选择 code_commit 等于该 reviewed_commit 的成功 runs。每个 run 的 output_commit 必须是 HEAD 本身或其祖先；按 run_number 升序生成 selected_runs，并核对输出和测量完整性。不再逐个扫描各 run 到 HEAD 之间的所有提交。
 
-自动保存输出不改变 code_commit，普通失败 run 不清除同一获批版本已有的成功测量。再次批准同一 SHA 不拆分测量；批准不同 SHA 后，只使用该获批版本的成功 runs。手动提交需要重新审查，不因只保存 run 文件而自动沿用旧测量。若只是 complete_worker 已提交 result/report 后数据库登记失败，重试单独识别只涉及这两个文件的尾部提交，恢复原测量来源。
+自动保存输出不改变 code_commit，普通失败 run 不清除同一获批版本已有的成功测量。再次批准同一 SHA 不拆分测量；批准不同 SHA 后，只使用该获批版本的成功 runs。手动提交需要重新审查，不因只保存 run 文件而自动沿用旧测量。
 
 例如获批 A 的 run-1、run-2 成功，之后获批 B 的 run-3 失败：停在 B 时不能完成；reset 到 A 保存 run-2 输出的提交可选择 [1, 2]，只回到 A 最初的代码提交则没有保留这些输出提交，仍不能完成。数值标量取均值，其他观测保留按 run 排列的原值列表。complete_worker 生成并提交结果与报告，并固定新的 HEAD 为 final_commit。
 

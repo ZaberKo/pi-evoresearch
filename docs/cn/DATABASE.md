@@ -187,7 +187,7 @@ Review.session 用于展示审查历史和继续同一个 Reviewer 会话。新�
 - `failed`：审查启动或运行发生内部故障，结束本轮。
 - `interrupted`：研究停止或异常退出导致审查中断。
 
-`created_at` 是请求获准开始的时间，`finished_at` 在结束时填写；`feedback` 在完成前为空字符串，`session` 随会话保存更新。失败和中断原因存入结构化 `last_error`。程序核对审查结束时内容未变，再保存反馈并还给 Worker。指定 reviewer_id 会继续该 Reviewer 的原生会话，每轮保留自己的会话边界。正式实验要求适用于当前实现的最新已完成审查结论为 approved；程序自动保存输出的提交沿用该批准。
+`created_at` 是请求获准开始的时间，`finished_at` 在结束时填写；`feedback` 在完成前为空字符串，`session` 随会话保存更新。失败和中断原因存入结构化 `last_error`。程序核对审查结束时内容未变，再保存反馈并还给 Worker。每轮保留自己的会话边界。复用 reviewer_id 时，从上次已完成的审查继续，跳过其后的失败或中断轮次。正式实验要求适用于当前实现的最新已完成审查结论为 approved；程序自动保存输出的提交沿用该批准。
 
 ### Evaluation
 
@@ -264,7 +264,7 @@ Reviewer 异常退出时若意见已被接纳，通过 Store 读取 `receipts` �
 
 - 当前 snapshot、`list_workers` 的第一页和 `get_worker` 各自在一个读事务内读取当前表。历史回放按 seq 从 SQLite 流式读取事件，把增量依次应用到重建的记录上。浏览历史时可从已缓存的检查点继续回放。缺失事件会报错。
 - `list_workers` 查询当前研究和各级来源研究的 Worker。可提取的状态等值条件由 SQLite 用 `status` 列过滤，可利用索引。其余条件由 SQLite 调用 JS 函数，解析 Worker 的 `data` 列并用 UCAST 匹配。SQLite 排序后逐条返回命中的 `data`，工具将其转换为 [`list_workers` 的返回字段](TOOLS.md#list_workers)。未完成 Worker 的 `result` 为 `null`。
-- 第一页成功返回且还有下一页时，工具实例在内存中保存排序后的所有命中摘要。后续页从 `cursor` 指定的起点取最多 `limit` 项。新查询成功后替换上一份缓存，只有一页时清除缓存。超出整页的 JSON 字符上限会报错，已有分页缓存仍可使用。
+- 第一页成功返回且还有下一页时，工具按 Pi 会话在内存中保存排序后的所有命中摘要。后续页从 `cursor` 指定的起点取最多 `limit` 项。同一会话内的新查询成功后替换上一份缓存，只有一页时清除缓存。正常关闭会话时释放其缓存。若助手异常退出且没有发出关闭通知，缓存可能留到所属 Runner 退出。超出整页的 JSON 字符上限会报错，已有分页缓存仍可使用。
 - `get_worker` 只查当前详情，并在数据库读事务结束后读取 Git HEAD；文件系统和数据库之间不构成一个联合历史快照。
 
 历史 snapshot 与已停止研究的当前 snapshot 清空 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史，研究停止后返回空队列。快照与 SSE 共用实时状态读取规则，后台仍存活的外部请求不因界面清空而提前释放。JSONL 的对话历史读取直接使用实体 SessionRef：`last_entry_id` 限定完整历史，`leaf_id` 与 `branch_hash` 定位并校验选中分支；不另外保存会话字节边界。`session_files` 仅索引曾经使用的会话文件，以便角色重载或重试后仍能汇总旧会话用量。历史主角色用量由已有 events 的 SessionRef 变更还原各会话在所选 seq 的最后记录边界，按原生记录 ID 累计；helper 用量按 event.created_at 尽力限定。不在 events 或 SQLite 中另存用量副本。Researcher 初始化失败的诊断引用通过事件的 `usage_session` 发布，参与历史用量累计，但不替换实体的上下文来源；只保存引用，不复制用量或对话。execution.log 不保留中间历史；已归档运行的日志从 output_commit 读取；失败但未归档的运行在历史中显示日志未保存，不读取之后可能修改的磁盘文件。强杀收尾后 unknown 运行仍尽力读取现存文件。events 只重建研究实体，不保证还原任意时刻所有文件和进程。

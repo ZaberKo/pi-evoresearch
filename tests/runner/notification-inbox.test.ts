@@ -19,6 +19,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { workerUpdates } from "../../src/roles/worker-output.js";
 import { DEFAULT_CONFIG } from "../../src/config/index.js";
 import type { InboxMessage } from "../../src/protocol/index.js";
 import { durableSessionReference } from "../../src/runner/lifecycle.js";
@@ -312,6 +313,41 @@ it("batches failed, abandoned and cancelled Workers at settlement alongside meas
   }
 });
 
+it("delivers all notices in order even when there is no result to omit", () => {
+  const notices = Array.from({ length: 180 }, (_, i) => ({
+    item: { kind: "worker_problem" },
+    text: `Worker ${i} failed.\n${"x".repeat(3000)}`,
+  }));
+  const batch = workerUpdates(notices);
+  expect(batch.length).toBeGreaterThan(500000);
+  expect(batch).toContain("[1/180] Worker 0 failed.");
+  expect(batch).toContain("[180/180] Worker 179 failed.");
+});
+
+it("retains Worker identities and reports when a batch of inline results is too large", async () => {
+  const pending = ["a", "b"].map((id) => ({
+    ...result(id),
+    text: `Worker ${id} completed.\nReport: /${id}\nResult: {"trace":"${id.repeat(id === "a" ? 120000 : 390000)}"}`,
+  }));
+  const { handle, inbox } = await setup({ pending });
+  try {
+    await inbox.recordBeforeRequest(handle.manager);
+    const entry = handle.manager.getBranch().at(-1);
+    expect(entry).toMatchObject({
+      type: "custom_message",
+      details: { message_ids: ["result-a", "result-b"] },
+    });
+    const text = JSON.stringify(entry);
+    expect(text).toContain("Report: /a");
+    expect(text).toContain("Report: /b");
+    expect(text).toContain("a".repeat(100));
+    expect(text).not.toContain("b".repeat(100));
+    expect(text).toContain("Use get_worker");
+  } finally {
+    await handle.dispose();
+  }
+});
+
 it.each([undefined, "all"] as const)(
   "batches reports after ordinary queues drain, preserving Pi mode %s",
   async (followUpMode) => {
@@ -526,7 +562,7 @@ it.each([undefined, "all"] as const)(
       expect(messages).toHaveLength(3);
       expect(messages[0]).toMatchObject({
         content:
-          "Worker updates (2)\n\nWorker A completed.\n\nWorker B completed.",
+          "Worker updates (2)\n\n[1/2] Worker A completed.\n\n[2/2] Worker B completed.",
       });
       expect(
         messages.map((entry) =>

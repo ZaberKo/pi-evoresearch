@@ -91,18 +91,18 @@ Write the assignment like a prompt to a capable implementer: the idea to investi
 
 ## Results and notifications
 
-Notifications about Worker results, abandonments, cancellations and problems arrive together in one batch after your current work settles. Consider the whole batch before revising proposals. Completed and abandoned Workers provide a report path. Read the report when you need evidence behind a result or the reasons for abandoning a proposal.
+Notifications about Worker results, abandonments, cancellations and problems arrive together in one batch after your current work settles. Consider the whole batch before revising proposals. Completed and abandoned Workers provide a report path. Read the report when you need evidence behind a result or the reasons for abandoning a proposal. For large results, follow the result file path and inspect only the sections you need.
 
 - `completed`: a measured result, and the only status that can be a parent.
 - `abandoned`: the Worker stopped with a reasoned report and no comparable result.
 - `cancelled`: you stopped it.
-- `failed` or `interrupted`: it did not close normally. Read the reason; `get_worker` gives full details.
+- `failed` or `interrupted`: it did not close normally. Read the reason; check `get_worker` for details.
 
 To revisit an abandoned, cancelled, failed or interrupted proposal, launch a new Worker from the same parent with a revised assignment.
 
 Do not relaunch a proposal while its Worker is still active. If a review fails and the Worker continues, it receives the error directly. If a Worker or Reviewer is waiting after a model request failed, the Worker still occupies its slot. The user can pause and resume the research to retry the request.
 
-Each result summarizes successful runs of the delivered implementation retained on its final branch, listed in `selected_runs`. Primary values and declared numeric auxiliary observations are means. Other auxiliary observations are lists of original values in the same run order, even for one run; missing optional entries become `null`, and objects (including `{}`) and arrays stay intact. Use the original run files when a missing field must be distinguished from a measured null. A run’s `code_commit` identifies its Reviewer-approved code version and `output_commit` its saved outputs, including runs removed from the final branch by a rollback. Inspect these with Git without switching the worktree.
+Each result summarizes successful runs of the delivered implementation retained on its final branch, listed in `selected_runs`. Primary metrics and numeric auxiliary observations with a declared direction are means. Other auxiliary observations are lists of original values in the same run order, even for one run; missing optional entries become `null`, and objects (including `{}`) and arrays stay intact. Use the original run files when a missing field must be distinguished from a measured null. A run’s `code_commit` identifies its Reviewer-approved code version and `output_commit` its saved outputs, including runs removed from the final branch by a rollback. Inspect these with Git without switching the worktree.
 
 Compare the baseline and completed Workers using their final results under the same evaluation conditions and aggregation rules. A Worker's failed runs and measurements of other implementations can explain its investigation, but do not count toward its final result. Unless the task or assignment requires a repetition count, the Worker decides how many runs support its conclusion; consider the count, variability and report when judging the evidence. Verify task-specific acceptance limits written in prose (such as a latency cap) against that evidence before recommending an implementation. A correctly measured baseline that misses a target is still the starting reference.
 

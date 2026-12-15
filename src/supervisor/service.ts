@@ -1,4 +1,5 @@
 import { AgentStorageError } from "./errors.js";
+import { PendingRunChanges, workerBranchHead } from "../evaluation/worktree.js";
 import { archiveRunOutputs } from "../evaluation/run-archive.js";
 import { ResearchLifecycle, type LiveAgent } from "./research-lifecycle.js";
 import { PopulationReader } from "../store/population.js";
@@ -38,7 +39,12 @@ import type {
 } from "../protocol/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { Store, type Mutation } from "../store/index.js";
-import { errorPreview, executionErrorText } from "../error-text.js";
+import {
+  deliveryNotice,
+  workerReason,
+  failureResponse,
+} from "../roles/worker-output.js";
+import { executionErrorText } from "../error-text.js";
 import { id, hash, fail, atomicWrite } from "../util.js";
 import { safePath, head, git } from "../git.js";
 import {
@@ -82,6 +88,30 @@ function executionError(message: string | null, explanation: string): string {
     ? message
     : message + "\n" + explanation;
 }
+
+async function runRecoveryAdvice(
+  worker: Worker,
+  run: Evaluation,
+  launchHead: string | undefined,
+  failure: unknown,
+) {
+  // Validation stops at the first error. Recheck the branch and HEAD before
+  // suggesting cleanup, even when changes were detected on the right commit.
+  if (
+    !(failure instanceof PendingRunChanges) ||
+    !launchHead ||
+    failure.commit !== launchHead ||
+    (await workerBranchHead(worker).catch(() => null)) !== launchHead
+  )
+    return "Preserve the files until you can verify the branch, launch commit and saved runs. Resolve the validation error before retrying.";
+  return [
+    "Read the log and inspect git status --short, git diff HEAD and git diff --cached.",
+    `To retry the approved version, undo this attempt's staged changes. Restore tracked files changed by this attempt to HEAD. Remove only files and directories this attempt created that you no longer need, such as execution.log in run-${run.run_number}.`,
+    "Once the worktree is clean, correct the command and use the next allocated run directory. No new review is needed for the unchanged version.",
+    "If you make a manual commit, even just to keep failed outputs, call request_review() before measuring that commit. Earlier measurements do not count toward the new version.",
+  ].join("\n");
+}
+
 export interface ResearchServiceOptions {
   inspectProcess?: typeof inspectProcessGroup;
   /** Recheck owner shutdown in the same transaction that admits new work. */
@@ -234,19 +264,13 @@ export class ResearchService {
       const worker = this.store.worker(this.researchId, workerId);
       if (TERMINAL_WORKERS.has(worker.status) || worker.status === "cancelling")
         return {};
-      const response = lastResponse
-        ? `\n\nWorker's last response before failure:\n<last_response>\n${lastResponse}\n</last_response>`
-        : "";
-      const reason =
-        error.length > 1600
-          ? errorPreview(error, 1600) + "\nUse get_worker for the full error."
-          : error;
+      const response = failureResponse(lastResponse);
       worker.status = status;
       worker.last_error = {
         source,
         operation,
         occurred_at: new Date().toISOString(),
-        message: error + response,
+        message: error + response.full,
       };
       this.store.saveWorker(m, worker);
       this.notify(
@@ -257,7 +281,7 @@ export class ResearchService {
             ? "is still running after a review failure"
             : status,
           `Stage: ${operation}`,
-          `Reason: ${reason}${response}`,
+          workerReason(error) + response.preview,
         ),
         "worker_problem",
         workerId,
@@ -319,7 +343,7 @@ export class ResearchService {
           worker,
           outcome,
           "The Worker still occupies its slot. The original conversation and accepted background tasks are preserved. The user can pause and resume the research to retry the request.",
-          `Reason: ${errorPreview(error, 1600)}`,
+          workerReason(error),
         ),
         "worker_problem",
         worker.worker_id,
@@ -1027,16 +1051,16 @@ export class ResearchService {
     let workspaceValid = true;
     const runs = this.store.evaluations(this.researchId, worker.worker_id);
     try {
+      if (!launchHead)
+        fail(
+          "The original execution context is no longer available. Preserve the outputs; this interrupted run cannot be accepted as a successful measurement.",
+        );
       const c = await validateWorkerState(
         researchTask(owner),
         worker,
         runs,
         "execution",
       );
-      if (!launchHead)
-        fail(
-          "The original execution context is no longer available. Preserve the outputs; this interrupted run cannot be accepted as a successful measurement.",
-        );
       if (c.commit !== launchHead)
         fail(
           "Worker HEAD changed during execution. Keep HEAD and the approved implementation unchanged until the final experiment result.",
@@ -1048,8 +1072,12 @@ export class ResearchService {
         [
           executionErrorText(validationFailure),
           "No files were committed automatically. All changes remain in place. This run is permanently excluded from aggregation.",
-          "Check git status --short and git diff HEAD. Fix the issue within the allowed edit scope. Preserve needed files and leave the worktree and staging area clean.",
-          "After any manual commit, call request_review() before retrying. Use the next allocated run directory.",
+          await runRecoveryAdvice(
+            worker,
+            evaluation,
+            proof?.never_started ? undefined : launchHead,
+            validationFailure,
+          ),
         ].join("\n"),
       );
     }
@@ -1284,12 +1312,7 @@ export class ResearchService {
         this.store.saveWorker(m, w);
         this.notify(
           m,
-          workerUpdate(
-            w,
-            w.status,
-            `Report: ${w.report.file_path}`,
-            ...(w.result ? [`Result: ${JSON.stringify(w.result)}`] : []),
-          ),
+          deliveryNotice(w, w.report.file_path),
           w.result ? "result" : "worker_abandoned",
           workerId,
         );

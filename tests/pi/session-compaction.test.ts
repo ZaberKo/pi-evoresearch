@@ -22,6 +22,8 @@ it("Researcher compact keeps framework context separate from its summary; Review
     const root = directory(),
       agentDir = join(root, "agent");
     mkdirSync(agentDir);
+    const handoff = join(root, "researcher_handoff.md");
+    writeFileSync(handoff, "Previous handoff body");
     writeFileSync(
       join(agentDir, "settings.json"),
       JSON.stringify({
@@ -90,6 +92,10 @@ it("Researcher compact keeps framework context separate from its summary; Review
           .findLast((e) => e.type === "message" && e.message.role === "user");
         expect(JSON.stringify(current)).toContain("loss=0.123456789");
         expect(JSON.stringify(current)).toContain("Research instructions:");
+        expect(JSON.stringify(current)).toContain(
+          JSON.stringify(handoff).slice(1, -1),
+        );
+        expect(JSON.stringify(current)).not.toContain("Previous handoff body");
         expect(latest.summary).not.toContain("# Frozen instructions");
         expect(latest.summary).not.toContain("Research instructions:");
         expect(latest.summary).not.toContain(researchSpecFixture().raw);

@@ -50,6 +50,7 @@ export async function executeShell(execution: ShellExecution) {
   try {
     shell = pi.getShellConfig(execution.shellPath);
   } catch (error) {
+    if (!execution.writeOutput) throw error;
     throw new Error(rawError(error), { cause: error });
   }
   let args = execution.args;
@@ -84,6 +85,7 @@ export async function executeShell(execution: ShellExecution) {
   return new Promise<{
     exitCode: number | null;
     timedOut: boolean;
+    cancelled: boolean;
     timeout?: number;
   }>((resolve, reject) => {
     const child: CommandProcess = (
@@ -131,6 +133,15 @@ export async function executeShell(execution: ShellExecution) {
           } catch {}
         }, execution.killGraceMs ?? 2000);
     };
+    // A stop request can arrive while the already finished command's log is
+    // draining. Only record cancellation while the execution is still live.
+    let cancelled = false;
+    const cancel = () => {
+      if (timedOut || cancelled) return;
+      cancelled = true;
+      cancelTimeout?.();
+      abort();
+    };
     const data = (chunk: Buffer, stream: Readable) => {
       try {
         execution.onData(chunk);
@@ -168,7 +179,7 @@ export async function executeShell(execution: ShellExecution) {
       ),
     );
     child.stdin?.on("error", () => {});
-    execution.signal?.addEventListener("abort", abort, { once: true });
+    execution.signal?.addEventListener("abort", cancel, { once: true });
     child.once("spawn", () => {
       registration = (async () => {
         if (execution.signal?.aborted) {
@@ -237,6 +248,8 @@ export async function executeShell(execution: ShellExecution) {
               error instanceof Error ? error : new Error(String(error));
             abort();
           }
+          execution.signal?.removeEventListener("abort", cancel);
+          cancelTimeout?.();
           // GuardedChild.close confirms process exit, but its readable pipes
           // can still contain data paused behind a slow log write. Drain them
           // before observing the final write chain and letting the caller close
@@ -244,7 +257,6 @@ export async function executeShell(execution: ShellExecution) {
           await outputDrained;
           await writeChain;
         } finally {
-          cancelTimeout?.();
           if (killTimer && child.pid) {
             try {
               if (
@@ -257,10 +269,14 @@ export async function executeShell(execution: ShellExecution) {
                 error instanceof Error ? error : new Error(String(error));
             }
           }
-          execution.signal?.removeEventListener("abort", abort);
         }
         if (failure) throw failure;
-        resolve({ exitCode: code, timedOut, timeout: appliedTimeout });
+        resolve({
+          exitCode: code,
+          timedOut,
+          cancelled,
+          timeout: appliedTimeout,
+        });
       })().catch(reject);
     });
   });

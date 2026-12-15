@@ -717,6 +717,83 @@ describe("formal-experiment executor", () => {
     }
   });
 
+  it.each([
+    { command: "exit 0", expected: "succeeded" },
+    { command: "exit 3", expected: "failed" },
+    { command: "sleep 30", timeout: 0.15, expected: "timed_out" },
+    { command: "exit 0", failSync: true, expected: "failed" },
+    { command: "sleep 30", timeout: 0.15, failSync: true, expected: "failed" },
+  ])(
+    "preserves $expected if stop arrives during ordinary log sync ($command)",
+    async ({ command, timeout, failSync, expected }) => {
+      const { root } = fixture();
+      const jobs = new BackgroundJobs({ root, sessionId: "ordinary" });
+      const native =
+        await vi.importActual<typeof fileSystem>("node:fs/promises");
+      let taskId: string;
+      let stop: ReturnType<typeof jobs.stop> | undefined;
+      const intercept = vi
+        .spyOn(fileSystem, "open")
+        .mockImplementation(async (...args) => {
+          const file = await native.open(...args);
+          if (String(args[0]).endsWith("output.log")) {
+            const sync = file.sync.bind(file);
+            vi.spyOn(file, "sync").mockImplementation(async () => {
+              stop = jobs.stop(taskId);
+              await sync();
+              if (failSync) throw new Error("Disk unavailable");
+            });
+          }
+          return file;
+        });
+      try {
+        taskId = (await jobs.start({ command, timeout, wait: 0 }, root)).job_id;
+        const final = await jobs.get(taskId, 10);
+        expect(final.status).toBe(expected);
+        expect(await stop).toMatchObject({
+          status: expected,
+          stop_reason: expect.any(String),
+        });
+        if (failSync) expect(final.error).toContain("Disk unavailable");
+        if (failSync && timeout)
+          expect(final.error).toMatch(
+            /exceeded the execution timeout[^]*Cannot save command log/,
+          );
+      } finally {
+        intercept.mockRestore();
+        await jobs.close();
+      }
+    },
+  );
+
+  it("keeps a completed experiment when a stop arrives before logging finishes", async () => {
+    const f = fixture();
+    const controller = new AbortController();
+    const operations = createEvaluationOperations(
+      f.store,
+      "research",
+      f.worker,
+      f.actor,
+      {
+        ...f.control,
+        onPhase: (phase) => {
+          if (phase === "finishing") controller.abort();
+        },
+      },
+    );
+    const result = await operations.exec("printf evidence", f.root, {
+      signal: controller.signal,
+      onData() {},
+    });
+    expect(controller.signal.aborted).toBe(true);
+    expect(result.exitCode).toBe(0);
+    expect(f.methods).toEqual([
+      "begin_evaluation",
+      "evaluation_process",
+      "finish_evaluation",
+    ]);
+  });
+
   it("closes the execution log even when fsync fails", async () => {
     const { root, operations, evaluation } = fixture();
     const { open: original } =

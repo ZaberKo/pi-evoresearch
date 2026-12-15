@@ -209,6 +209,25 @@ it("reuses only an own saved Reviewer and waits for its previous session writer 
     ).toBe(false);
     expect(runRole).not.toHaveBeenCalled();
     internal.roles.delete("disposing");
+    // A later launch may fail before publishing any session at all.
+    f.service.startReview(
+      f.w.worker_id,
+      { commit: original.reviewed_commit },
+      "startup-error",
+      original.reviewer_id,
+    );
+    f.service.finishReviewError(
+      "startup-error",
+      "initialization failed",
+      "start",
+    );
+    f.service.workerProblem(
+      f.w.worker_id,
+      "initialization failed",
+      "running",
+      "supervisor",
+      "start_reviewer",
+    );
     await dispatch(supervisor, "reuse", "request_review", args);
     await vi.waitFor(() => expect(runRole).toHaveBeenCalledOnce());
     expect(

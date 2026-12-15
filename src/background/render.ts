@@ -1,4 +1,4 @@
-import { startsWithRawError } from "../error-text.js";
+import { diagnosticField } from "../error-text.js";
 import { executionTimeoutMessage, finished, type JobRecord } from "./jobs.js";
 
 // Indent multiline values so a command/description remains one labelled field.
@@ -109,8 +109,6 @@ export function renderJob(job: JobRecord, detailed = false): string {
         ]
       : []),
     ...guidance(job),
-    ...(error
-      ? [startsWithRawError(error) ? `Error:\n${error}` : `Error: ${error}`]
-      : []),
+    ...(error ? [diagnosticField("Error", error)] : []),
   ].join("\n");
 }

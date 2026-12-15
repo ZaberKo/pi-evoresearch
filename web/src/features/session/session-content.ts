@@ -93,7 +93,8 @@ export function conversationItems(entries: unknown[]): ConversationItem[] {
           ? "Branch summary"
           : undefined;
     const role =
-      customType === "evoresearch-inbox"
+      customType === "evoresearch-inbox" ||
+      customType === BACKGROUND_JOBS_NOTIFICATION
         ? "notification"
         : summaryType
           ? "summary"

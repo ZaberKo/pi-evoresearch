@@ -324,7 +324,6 @@ export class BackgroundJobs {
     const record = job.record;
     let output: Awaited<ReturnType<typeof open>> | undefined;
     let status: JobStatus = "failed";
-    let cancellationConfirmed = false;
     try {
       job.controller.signal.throwIfAborted();
       const execution: JobExecution = {
@@ -347,7 +346,11 @@ export class BackgroundJobs {
           record.exit_code = code;
         },
       };
-      let result: { exitCode: number | null; timedOut?: boolean };
+      let result: {
+        exitCode: number | null;
+        timedOut?: boolean;
+        cancelled?: boolean;
+      };
       if (input.evaluation)
         result = await this.options.evaluation!(input, execution);
       else {
@@ -381,19 +384,20 @@ export class BackgroundJobs {
         });
       }
       record.exit_code = result.exitCode;
-      // The formal executor rejects cancellations. Once it returns, the
-      // Supervisor has already recorded the result, even if stop raced it.
-      cancellationConfirmed = !input.evaluation;
-      status = result.timedOut
-        ? "timed_out"
-        : result.exitCode === 0
-          ? "succeeded"
-          : "failed";
+      // Formal executions reject on cancellation. An ordinary shell reports
+      // whether the stop actually interrupted it, even if it exited cleanly.
+      status = result.cancelled
+        ? "stopped"
+        : result.timedOut
+          ? "timed_out"
+          : result.exitCode === 0
+            ? "succeeded"
+            : "failed";
       if (result.timedOut)
         record.error = executionTimeoutMessage(input.timeout);
     } catch (error) {
       const cleanupFailed = error instanceof Error && "cleanup_error" in error;
-      cancellationConfirmed =
+      const cancellationConfirmed =
         !cleanupFailed &&
         ((error as { code?: string })?.code === "SHELL_CANCELLED" ||
           ((error as Error)?.name === "AbortError" &&
@@ -403,28 +407,32 @@ export class BackgroundJobs {
           ? "timed_out"
           : "failed";
       const cancelled = cancellationConfirmed && job.controller.signal.aborted;
+      if (cancelled) status = "stopped";
       const plainAbort =
         error === job.controller.signal.reason ||
         errorMessage(error) === "aborted";
       if (!cancelled || !plainAbort) record.error = executionErrorText(error);
     } finally {
       if (output) {
+        const logFailure = (action: "save" | "close", error: unknown) => {
+          status = "failed";
+          record.error = [
+            record.error,
+            `Cannot ${action} command log.`,
+            rawError(error),
+          ]
+            .filter(Boolean)
+            .join("\n");
+          this.options.onError?.(error);
+        };
         try {
           await output.sync();
         } catch (error) {
-          status = "failed";
-          record.error = "Cannot save command log.\n" + rawError(error);
-          this.options.onError?.(error);
+          logFailure("save", error);
         } finally {
-          await output.close().catch((error) => {
-            status = "failed";
-            record.error ??= "Cannot close command log.\n" + rawError(error);
-            this.options.onError?.(error);
-          });
+          await output.close().catch((error) => logFailure("close", error));
         }
       }
-      if (job.controller.signal.aborted && cancellationConfirmed)
-        status = "stopped";
       record.status = status;
       record.finished_at = new Date().toISOString();
       try {

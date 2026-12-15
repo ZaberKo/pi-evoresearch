@@ -4,6 +4,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { CompletionInbox } from "../pi/completion-inbox.js";
 import type { InboxMessage } from "../protocol/index.js";
+import { workerUpdates } from "../roles/worker-output.js";
 
 export function inboxMessageIds(
   manager: Pick<SessionManager, "getBranch">,
@@ -90,13 +91,10 @@ export class NotificationInbox extends CompletionInbox<InboxMessage> {
           }));
         if (!workers.length) return others;
 
-        const updates = workers.map(({ text }) => text);
-        if (workers.length > 1)
-          updates.unshift(`Worker updates (${workers.length})`);
         return [
           {
             customType: "evoresearch-inbox",
-            content: updates.join("\n\n"),
+            content: workerUpdates(workers),
             display: true,
             details: {
               kind: "worker_updates",
