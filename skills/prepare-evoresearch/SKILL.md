@@ -88,7 +88,7 @@ After a Worker experiment finishes, the runtime checks Git for changes outside i
 - Leave out any path a Worker is expected to edit. Ignoring a tracked file does not hide its modifications from Git; do not use ignore rules to conceal implementation changes.
 - Store large artifacts such as checkpoints, generated samples, or traces through Git LFS. Install it (`git lfs install`), declare patterns with `git lfs track` in `.gitattributes`, and commit that file with the baseline. Ensure the LFS files are available from a fresh worktree, not just as unresolved pointers.
 
-Include these rules at the end of the root `.gitignore` to ignore runtime state and keep all experiment outputs available for committing:
+To exclude runtime state and keep experiment outputs available for committing, add these rules at the end of the root `.gitignore` and commit it with the baseline. Do not modify `.git/info/exclude` or the user's global Git ignore settings.
 
 ```gitignore
 /.evoresearch/
