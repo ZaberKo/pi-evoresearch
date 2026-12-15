@@ -134,21 +134,6 @@ export const capabilities = sqliteTable("capabilities", {
   role: text().notNull(),
   worker_id: text(),
 });
-export const llmRequests = sqliteTable(
-  "llm_requests",
-  {
-    id: text().primaryKey(),
-    research_id: text().notNull(),
-    owner_pid: integer().notNull(),
-    owner_start_identity: text().notNull(),
-    source: text().notNull(),
-    status: text().$type<"queued" | "active">().notNull(),
-    created_at: real().notNull(),
-  },
-  (t) => [
-    index("llm_requests_queue").on(t.research_id, t.status, t.created_at, t.id),
-  ],
-);
 /** File identity index for usage aggregation, never a historical content boundary. */
 export const sessionFiles = sqliteTable(
   "session_files",

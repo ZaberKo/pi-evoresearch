@@ -38,7 +38,8 @@ import {
   type SessionRef,
   type Worker,
 } from "../protocol/index.js";
-import { LLMScheduler } from "../llm/index.js";
+import { modelRequestState } from "../llm/admission.js";
+import { LLMQueue } from "../llm/queue.js";
 import {
   assertClosedBranch,
   completeLaunchSnapshot,
@@ -103,6 +104,7 @@ interface LiveRole {
 }
 export class Supervisor {
   readonly service: ResearchService;
+  private readonly llm: LLMQueue;
   private closing = false;
   private readonly cancelledEvaluations = new Map<string, Set<string>>();
   private reviewerContexts = new Map<string, ReviewerBackground>();
@@ -165,6 +167,7 @@ export class Supervisor {
     )
       this.stopReason = reason;
     this.closing = true;
+    this.llm.suspend();
     this.reviewerContexts.clear();
     this.stopDeadline = Math.min(
       this.stopDeadline,
@@ -212,7 +215,14 @@ export class Supervisor {
     readonly researchId: string,
     private readonly options: SupervisorOptions = {},
   ) {
+    this.llm = new LLMQueue(
+      store.getResearch(researchId).config.effective.llm
+        .max_concurrent_requests,
+    );
+    store.llmCounts = (id) =>
+      id === researchId ? this.llm.counts() : undefined;
     this.service = new ResearchService(store, researchId, {
+      onPause: () => this.llm.suspend(),
       beforeAdmission: () => this.requireOpen(),
       liveAgents: () =>
         this.runtimes().flatMap(({ runtime }) => {
@@ -377,6 +387,8 @@ export class Supervisor {
         : {}),
     };
     const controller = new AbortController();
+    const slots = this.llm.openSource();
+    controller.signal.addEventListener("abort", slots.suspend, { once: true });
     const live: LiveRole = { target, controller, promise: Promise.resolve() };
     this.roles.set(runtime.nonce, live);
     this.save(target, runtime);
@@ -415,9 +427,27 @@ export class Supervisor {
             this.reviewerContexts.set(workerId!, context);
         };
         const submit: Submit = async (id, method, args) => {
-          if ((args as { actor?: Actor })?.actor?.nonce !== runtime.nonce)
+          const actor = (args as { actor?: Actor })?.actor;
+          if (
+            actor?.nonce !== runtime.nonce ||
+            actor.token !== token ||
+            actor.role !== role ||
+            actor.worker_id !== workerId
+          )
             fail("Request does not belong to this Agent", "forbidden");
-          return this.operations.submit(id, method, args);
+          // This IPC channel belongs to exactly one launch. Slot operations
+          // never enter the retried business operation queue.
+          if (method === "llm_release") return slots.release(id);
+          if (method === "llm_acquire") {
+            this.requireOpen();
+            controller.signal.throwIfAborted();
+            if (modelRequestState(this.store, options) !== "ready")
+              return false;
+            return slots.acquire(id);
+          }
+          const result = await this.operations.submit(id, method, args);
+          if (method === "api_error") slots.suspend();
+          return result;
         };
         if (this.options.runRole) {
           const compactRequests = new Map<string, string | undefined>();
@@ -451,6 +481,7 @@ export class Supervisor {
               : this.store.worker(this.researchId, workerId!).worktree_path,
           signal: controller.signal,
           exited: (exitedAt) => {
+            slots.close();
             if (this.store.closed) return;
             const current = this.runtime(target);
             if (current?.nonce === runtime.nonce)
@@ -549,6 +580,7 @@ export class Supervisor {
             }
           }
         } finally {
+          slots.close();
           this.roles.delete(runtime.nonce);
           if (role === "worker") {
             this.cancelledEvaluations.delete(runtime.nonce);
@@ -1752,11 +1784,6 @@ export class Supervisor {
             await this.worktreeGc?.collect((runtime) =>
               this.roleFinishing(runtime),
             );
-          await new LLMScheduler(
-            this.store,
-            this.researchId,
-            "supervisor",
-          ).reconcile();
         }
         await sleep(75);
       }
@@ -1853,6 +1880,7 @@ export class Supervisor {
         this.retired = true;
         this.operations.close();
         this.store.waitingEvaluations = undefined;
+        this.store.llmCounts = undefined;
         if (server) {
           server.server.closeAllConnections();
           await server.close();

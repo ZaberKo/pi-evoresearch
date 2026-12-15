@@ -69,6 +69,7 @@ it("publishes initialization diagnostics after the owning role was cancelled", a
       runRole({
         async submit(_id, method, input) {
           methods.push(method);
+          if (method === "llm_acquire") return true;
           const args = input as {
             initialization_failed?: boolean;
             session: SessionRef;
@@ -93,6 +94,7 @@ it("publishes initialization diagnostics after the owning role was cancelled", a
       cause: { name: "AbortError" },
     });
     expect(methods).not.toContain("api_error");
+    expect(methods).toContain("llm_release");
     expect(recorded).toHaveLength(1);
     const { manager } = readRecordedSession(recorded[0]!, f.s.directory);
     const usage = manager.getEntries().find((entry) => entry.type === "usage");

@@ -119,7 +119,7 @@ it("accepts an extra diagnostic index while still requiring framework indexes", 
 it.each([
   "DROP TABLE session_files",
   "DROP INDEX inbox_pending",
-  "DROP INDEX llm_requests_queue; CREATE INDEX llm_requests_queue ON llm_requests(status,created_at)",
+  "DROP INDEX reviews_worker; CREATE INDEX reviews_worker ON reviews(worker_id)",
   "DROP TABLE researches; CREATE TABLE researches(id TEXT PRIMARY KEY NOT NULL,data TEXT)",
   "DROP TABLE researches; CREATE TABLE researches(id TEXT NOT NULL,data TEXT NOT NULL)",
 ])(
@@ -176,13 +176,6 @@ it("uses research-scoped indexes for live queues", () => {
     )
       .map((row) => row.detail)
       .join("\n");
-  const requests = plan(
-    "SELECT id FROM llm_requests WHERE research_id=? AND status=? ORDER BY created_at,id",
-    "r",
-    "queued",
-  );
-  expect(requests).toContain("llm_requests_queue");
-  expect(requests).not.toContain("TEMP B-TREE");
   expect(
     store.db
       .prepare("SELECT name FROM sqlite_master WHERE name='rpc_calls'")

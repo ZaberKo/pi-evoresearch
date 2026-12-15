@@ -23,7 +23,6 @@ import { usageScopeType } from "../../src/pi/usage.js";
 import { processIdentity } from "../../src/process/identity.js";
 import { withCommandGuard } from "../../src/resources/commands.js";
 import type { ProcessGuard } from "../../src/resources/process-guard.js";
-import { llmRequests } from "../../src/store/schema.js";
 import * as processes from "../../src/supervisor/processes.js";
 import {
   finishResearchRun,
@@ -300,28 +299,10 @@ it.each(["closed", "replaced"] as const)(
     });
     const inspecting = deferred<void>();
     const release = deferred<void>();
-    f.store.orm
-      .insert(llmRequests)
-      .values({
-        id: "old-request",
-        research_id: f.s.research_id,
-        owner_pid: 999999998,
-        owner_start_identity: "gone",
-        source: "researcher",
-        status: "active",
-        created_at: 1,
-      })
-      .run();
-    const actualProbe = processes.researchOwnerState;
-    let delayedOnce = false;
-    vi.spyOn(processes, "researchOwnerState").mockImplementation(
-      async (owner) => {
-        if (owner.supervisor_pid === 999999998 && !delayedOnce) {
-          delayedOnce = true;
-          inspecting.resolve();
-          await release.promise;
-        }
-        return actualProbe(owner);
+    vi.spyOn(processes, "waitForRoleProcesses").mockImplementationOnce(
+      async () => {
+        inspecting.resolve();
+        await release.promise;
       },
     );
     const delayed = finishResearchRun(
@@ -415,22 +396,10 @@ it("rolls back the complete repair on failure, then commits all records and even
     done: false,
     launched_at: 123,
   });
-  f.store.orm
-    .insert(llmRequests)
-    .values({
-      id: "dead-llm",
-      research_id: f.s.research_id,
-      owner_pid: 999999999,
-      owner_start_identity: "gone",
-      source: "worker",
-      status: "active",
-      created_at: 1,
-    })
-    .run();
   const key = supervisorRunKey(f.s.research_id, "partial");
   const save = f.store.saveSupervisorRun.bind(f.store);
   const before = f.store.snapshot(f.s.research_id);
-  // Fail the final write, after entities, queues, capabilities and runtimes changed.
+  // Fail the final write, after entities, capabilities and runtimes changed.
   const injected = vi
     .spyOn(f.store, "saveSupervisorRun")
     .mockImplementation((name, value) => {
@@ -473,7 +442,6 @@ it("rolls back the complete repair on failure, then commits all records and even
   expect(f.store.capability(admin)).toBeUndefined();
   for (const token of roleTokens)
     expect(f.store.capability(token)).toBeUndefined();
-  expect(f.store.requestCounts(f.s.research_id)).toEqual([]);
   expect(f.store.evaluations(f.s.research_id)[0]).toMatchObject({
     status: "unknown",
     finished_at: null,
@@ -511,42 +479,6 @@ it("preserves normal shutdown information on subsequent reconciliation and fork"
   expect(context.notice).not.toContain(
     "disappeared without completing shutdown",
   );
-});
-
-it("preserves live external request owners while releasing dead owners during reconciliation", async () => {
-  const f = await supervisorFixture();
-  f.store.mutate(f.s.research_id, "old_owner", (m) => {
-    m.research.supervisor_instance_id = "dead-host";
-    m.research.supervisor_pid = 999999999;
-    m.research.supervisor_start_identity = "gone";
-  });
-  f.store.orm
-    .insert(llmRequests)
-    .values([
-      {
-        id: "live-helper",
-        research_id: f.s.research_id,
-        owner_pid: process.pid,
-        owner_start_identity: (await processIdentity(process.pid))!,
-        source: "helper",
-        status: "active",
-        created_at: 1,
-      },
-      {
-        id: "dead-host",
-        research_id: f.s.research_id,
-        owner_pid: 999999999,
-        owner_start_identity: "gone",
-        source: "researcher",
-        status: "active",
-        created_at: 1,
-      },
-    ])
-    .run();
-  await reconcileStoppedResearch(f.store, f.s.research_id);
-  const rows = f.store.orm.select().from(llmRequests).all();
-  expect(rows.find((r) => r.id === "live-helper")?.status).toBe("active");
-  expect(rows.find((r) => r.id === "dead-host")).toBeUndefined();
 });
 
 it("recovers accepted Reviewer feedback from its completion receipt after later session updates", async () => {

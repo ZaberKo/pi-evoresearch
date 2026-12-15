@@ -3,7 +3,6 @@ import {
   connectionFixture,
   isLiveSnapshotRequest,
 } from "./connection-fixture.js";
-import { llmRequests } from "../../src/store/schema.js";
 
 test("slow live snapshots keep advancing and do not strand send or Return to live", async ({
   page,
@@ -99,18 +98,7 @@ test("returning to Live keeps runtime updates received during a same-event snaps
     });
     await page.getByRole("button", { name: "Return to current state" }).click();
     await captured;
-    fixture.store.orm
-      .insert(llmRequests)
-      .values({
-        id: "same-event-request",
-        research_id: fixture.research.research_id,
-        owner_pid: process.pid,
-        owner_start_identity: "fixture",
-        source: "researcher",
-        status: "active",
-        created_at: Date.now(),
-      })
-      .run();
+    fixture.store.llmCounts = () => ({ active: 1, queued: 0 });
     await expect(requests).toContainText("1 /");
 
     // Wait for Return to Live to finish applying the older HTTP response.

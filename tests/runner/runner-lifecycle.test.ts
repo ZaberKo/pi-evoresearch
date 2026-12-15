@@ -106,10 +106,7 @@ it.each([
       config,
     };
     store.createResearch(research);
-    if (infrastructureFailed)
-      store.db.exec(
-        "CREATE TRIGGER reject_release BEFORE DELETE ON llm_requests WHEN OLD.status='active' BEGIN SELECT RAISE(ABORT, 'release write refused'); END",
-      );
+    const slots = new Set<string>();
     const token = store.issueToken(research.research_id, "researcher");
     writeRoleRuntime(store, research.research_id, "researcher", {
       ...runtimeFixture("researcher"),
@@ -207,6 +204,15 @@ it.each([
       reportApiError = resolve;
     });
     const submit = async (_id: string, method: string, input: unknown) => {
+      if (method === "llm_acquire") {
+        slots.add(_id);
+        return true;
+      }
+      if (method === "llm_release") {
+        if (infrastructureFailed) throw new Error("release RPC failed");
+        slots.delete(_id);
+        return;
+      }
       const args = input as { session: SessionRef; error: string };
       if (method === "session") saved.push(args.session);
       if (method === "failed") failureReports.push(args.error);
@@ -301,14 +307,11 @@ it.each([
         );
       if (infrastructureFailed) {
         expect(failureReports).toHaveLength(1);
-        expect(failureReports[0]).toContain("release write refused");
+        expect(failureReports[0]).toContain("release RPC failed");
         expect(JSON.stringify(handle!.manager.getBranch())).toContain(
           "Failed to release LLM concurrency slot",
         );
-        // The owner has been told to close; a failed delete cannot fake release.
-        expect(
-          store.db.prepare("SELECT status FROM llm_requests").all(),
-        ).toEqual([{ status: "active" }]);
+        expect(slots.size).toBe(1);
       }
     } finally {
       controller.abort();

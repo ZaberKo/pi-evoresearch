@@ -1,3 +1,4 @@
+import { LLMQueue } from "../../src/llm/queue.js";
 import { expect, it } from "vitest";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -105,6 +106,8 @@ it("schedules the three roles' prompts and summaries while retaining native prov
   });
   const research = researchFixture(root, undefined, undefined, config);
   store.createResearch(research);
+  const queue = new LLMQueue(config.effective.llm.max_concurrent_requests);
+  store.llmCounts = () => queue.counts();
   const counts = () => store.snapshot(research.research_id).llm;
   const modelsPath = join(agentDir, "models.json");
   writeFileSync(
@@ -135,7 +138,7 @@ it("schedules the three roles' prompts and summaries while retaining native prov
         authPath: join(agentDir, "auth.json"),
         refreshOnCreate: false,
       });
-      const scheduler = new LLMScheduler(store, research.research_id, role);
+      const scheduler = new LLMScheduler(queue.openSource(), 30000);
       handles.push(
         await createResearchSession({
           role,
@@ -180,11 +183,7 @@ it("schedules the three roles' prompts and summaries while retaining native prov
     expect(pluginContexts).toHaveLength(roles.length);
     for (const kind of ["dialogue", "summary"] as const) {
       requests.length = 0;
-      release = await new LLMScheduler(
-        store,
-        research.research_id,
-        "occupied",
-      ).acquire();
+      release = await new LLMScheduler(queue.openSource(), 30000).acquire();
       running = handles.map((handle) =>
         kind === "dialogue"
           ? handle.promptWhenReady("Role dialogue")

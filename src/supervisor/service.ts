@@ -110,6 +110,7 @@ export interface ResearchServiceOptions {
   /** Recheck owner shutdown in the same transaction that admits new work. */
   beforeAdmission?: () => void;
   liveAgents?: () => readonly LiveAgent[];
+  onPause?: () => void;
 }
 export class ResearchService {
   readonly lifecycle: ResearchLifecycle;
@@ -128,6 +129,7 @@ export class ResearchService {
       researchId,
       (m, text, kind) => this.notify(m, text, kind),
       options.liveAgents,
+      options.onPause,
     );
   }
   private requireAdmission(research: Research): void {

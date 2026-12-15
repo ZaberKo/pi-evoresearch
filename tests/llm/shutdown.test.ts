@@ -1,8 +1,6 @@
 import { normalizeContext, retryAssistantCall } from "@earendil-works/pi-ai";
-import { afterEach, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { LLMQueue } from "../../src/llm/queue.js";
 import {
   createAssistantMessageEventStream,
   fauxAssistantMessage,
@@ -10,17 +8,6 @@ import {
   type Provider,
 } from "@earendil-works/pi-ai";
 import { LLMScheduler } from "../../src/llm/index.js";
-import { Store } from "../../src/store/index.js";
-import { mergeConfig } from "../../src/config/index.js";
-import { researchFixture } from "../support/research.js";
-
-const fixtures: { root: string; store: Store }[] = [];
-afterEach(() => {
-  for (const { root, store } of fixtures.splice(0)) {
-    store.close();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check: () => boolean) {
   const deadline = Date.now() + 3000;
@@ -30,14 +17,9 @@ async function until(check: () => boolean) {
     await delay(5);
   }
 }
-function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "evo-llm-shutdown-"));
-  const store = new Store(join(root, "state.sqlite"));
-  fixtures.push({ root, store });
-  const researchId = "scheduler-shutdown";
-  const research = researchFixture(root, researchId);
-  research.config = mergeConfig({ llm: { max_concurrent_requests: 1 } });
-  store.createResearch(research);
+function fixture(limit = 1) {
+  const queue = new LLMQueue(limit);
+  const slots = queue.openSource();
   const fake = fauxProvider({
     provider: "faux",
     models: [{ id: "test" }],
@@ -82,8 +64,8 @@ function fixture() {
     },
   } as Provider;
   return {
-    store,
-    researchId,
+    slots,
+    queue,
     fake,
     backend,
     calls,
@@ -94,19 +76,15 @@ function fixture() {
 }
 
 it.each(["owner", "caller"] as const)(
-  "late provider completion after %s cancellation and store close cannot reject out of band",
+  "late provider completion after %s cancellation cannot reject out of band",
   async (kind) => {
     const f = fixture();
     const stop = new AbortController();
     const caller = new AbortController();
     const onInfrastructureFailure = vi.fn();
-    const scheduler = new LLMScheduler(
-      f.store,
-      f.researchId,
-      "worker",
-      stop.signal,
-      { onInfrastructureFailure },
-    );
+    const scheduler = new LLMScheduler(f.slots, 30000, stop.signal, {
+      onInfrastructureFailure,
+    });
     const stream = scheduler.wrapStream(f.backend.streamSimple.bind(f.backend))(
       f.fake.getModel(),
       normalizeContext({ messages: [] }),
@@ -117,7 +95,7 @@ it.each(["owner", "caller"] as const)(
     await until(() => !!f.finish);
     const reason = kind === "owner" ? "Owner closed" : "Caller cancelled";
     (kind === "owner" ? stop : caller).abort(new Error(reason));
-    f.store.close();
+
     f.finish!();
     const response = await stream.result();
     expect(response.stopReason).toBe("aborted");
@@ -132,102 +110,32 @@ it.each(["owner", "caller"] as const)(
   },
 );
 
-it("an unexpected store close while a provider is active reports infrastructure failure and preserves its response", async () => {
-  const f = fixture();
-  const onInfrastructureFailure = vi.fn();
-  const scheduler = new LLMScheduler(
-    f.store,
-    f.researchId,
-    "worker",
-    undefined,
-    { onInfrastructureFailure },
-  );
-  const gate = scheduler.wrapStream(f.backend.streamSimple.bind(f.backend));
-  const stream = gate(f.fake.getModel(), normalizeContext({ messages: [] }));
-  const events: string[] = [];
-  const collecting = (async () => {
-    for await (const event of stream) events.push(event.type);
-  })();
-  await until(() => !!f.finish);
-  f.store.close();
-  f.finish!();
-  const response = await stream.result();
-  await collecting;
-  expect(response.stopReason).toBe("aborted");
-  expect(response.errorMessage).toContain("store closed before slot release");
-  expect(response.usage.totalTokens).toBe(130);
-  expect(response.usage.cost.total).toBe(3.1);
-  expect(response.content).toEqual([
-    expect.objectContaining({ text: "finished" }),
-  ]);
-  expect(events).toContain("error");
-  expect(events).not.toContain("done");
-  expect(onInfrastructureFailure).toHaveBeenCalledOnce();
-  expect(onInfrastructureFailure.mock.calls[0]![0].message).toContain(
-    "store closed before slot release",
-  );
-  await expect(scheduler.acquire()).rejects.toThrow(
-    "store closed before slot release",
-  );
-  expect(
-    (await gate(f.fake.getModel(), normalizeContext({ messages: [] })).result())
-      .stopReason,
-  ).toBe("aborted");
-  expect(onInfrastructureFailure).toHaveBeenCalledOnce();
-  expect(f.calls).toHaveLength(1);
-
-  const persisted = new Store(f.store.path);
-  try {
-    expect(
-      persisted.db.prepare("SELECT status FROM llm_requests").all(),
-    ).toEqual([{ status: "active" }]);
-  } finally {
-    persisted.close();
-  }
-});
-
-it("queued requests cancelled after database closure settle without writing through a closed handle", async () => {
+it("queued requests cancelled during shutdown settle without starting a transport", async () => {
   const f = fixture();
   const stop = new AbortController();
-  const scheduler = new LLMScheduler(
-    f.store,
-    f.researchId,
-    "worker",
-    stop.signal,
-  );
+  const scheduler = new LLMScheduler(f.slots, 30000, stop.signal);
   const release = await scheduler.acquire();
   const waiting = scheduler.wrapStream(f.backend.streamSimple.bind(f.backend))(
     f.fake.getModel(),
     normalizeContext({ messages: [] }),
   );
-  await until(
-    () =>
-      Number(
-        (
-          f.store.db
-            .prepare(
-              "SELECT COUNT(*) n FROM llm_requests WHERE status='queued'",
-            )
-            .get() as { n: number }
-        ).n,
-      ) === 1,
-  );
+  await until(() => f.queue.counts().queued === 1);
   stop.abort();
-  f.store.close();
-  expect(() => release()).not.toThrow();
+
+  await release();
   expect((await waiting.result()).stopReason).toBe("aborted");
   expect(f.finish).toBeUndefined();
 });
 
-it("a live SQLite slot-release failure aborts before any success event", async () => {
+it("a slot-release RPC failure aborts before any success event", async () => {
   const f = fixture();
-  const stream = new LLMScheduler(f.store, f.researchId, "worker").wrapStream(
+  const stream = new LLMScheduler(f.slots, 30000).wrapStream(
     f.backend.streamSimple.bind(f.backend),
   )(f.fake.getModel(), normalizeContext({ messages: [] }));
   await until(() => !!f.finish);
-  f.store.db.exec(
-    "CREATE TRIGGER reject_release BEFORE DELETE ON llm_requests BEGIN SELECT RAISE(ABORT, 'release write refused'); END",
-  );
+  vi.spyOn(f.slots, "release").mockImplementationOnce(() => {
+    throw new Error("release RPC failed");
+  });
   const events: string[] = [];
   const collecting = (async () => {
     for await (const event of stream) events.push(event.type);
@@ -239,69 +147,57 @@ it("a live SQLite slot-release failure aborts before any success event", async (
   expect(response.errorMessage).toContain(
     "Failed to release LLM concurrency slot",
   );
-  expect(response.errorMessage).toContain("release write refused");
+  expect(response.errorMessage).toContain("release RPC failed");
   expect(response.usage.totalTokens).toBe(130);
   expect(response.content).toEqual([
     expect.objectContaining({ text: "finished" }),
   ]);
   expect(events).toContain("error");
   expect(events).not.toContain("done");
-  // A failed delete leaves the lease occupied until owner cleanup succeeds.
-  expect(
-    f.store.db.prepare("SELECT status FROM llm_requests").get(),
-  ).toMatchObject({
-    status: "active",
-  });
+  // A failed RPC leaves the lease occupied until owner cleanup succeeds.
+  expect(f.queue.counts()).toEqual({ active: 1, queued: 0 });
 });
 
-it("a request-registration SQL failure notifies once and refuses later work after SQLite recovers", async () => {
+it("an admission RPC failure notifies once and refuses later work after the channel recovers", async () => {
   const f = fixture();
   const onInfrastructureFailure = vi.fn();
-  const scheduler = new LLMScheduler(
-    f.store,
-    f.researchId,
-    "worker",
-    undefined,
-    { onInfrastructureFailure },
-  );
+  const scheduler = new LLMScheduler(f.slots, 30000, undefined, {
+    onInfrastructureFailure,
+  });
   const gate = scheduler.wrapStream(f.backend.streamSimple.bind(f.backend));
-  f.store.db.exec(
-    "CREATE TRIGGER reject_request BEFORE INSERT ON llm_requests BEGIN SELECT RAISE(ABORT, 'request write refused'); END",
+  vi.spyOn(f.slots, "acquire").mockRejectedValueOnce(
+    new Error("admission RPC failed"),
   );
   const response = await gate(
     f.fake.getModel(),
     normalizeContext({ messages: [] }),
   ).result();
   expect(response.stopReason).toBe("aborted");
-  expect(response.errorMessage).toContain("request write refused");
+  expect(response.errorMessage).toContain("admission RPC failed");
   expect(onInfrastructureFailure).toHaveBeenCalledOnce();
   expect(onInfrastructureFailure.mock.calls[0]![0]).toBeInstanceOf(Error);
   expect(onInfrastructureFailure.mock.calls[0]![0].message).toContain(
-    "request write refused",
+    "admission RPC failed",
   );
-  f.store.db.exec("DROP TRIGGER reject_request");
-  await expect(scheduler.acquire()).rejects.toThrow("request write refused");
+
+  await expect(scheduler.acquire()).rejects.toThrow("admission RPC failed");
   const refused = await gate(
     f.fake.getModel(),
     normalizeContext({ messages: [] }),
   ).result();
   expect(refused.stopReason).toBe("aborted");
-  expect(refused.errorMessage).toContain("request write refused");
+  expect(refused.errorMessage).toContain("admission RPC failed");
   expect(onInfrastructureFailure).toHaveBeenCalledOnce();
   expect(f.calls).toHaveLength(0);
-  expect(f.store.db.prepare("SELECT * FROM llm_requests").all()).toEqual([]);
+  expect(f.queue.counts()).toEqual({ active: 0, queued: 0 });
 });
 
 it("stops Pi retries and queued work on release failure while preserving the provider error and billed response", async () => {
   const f = fixture();
   const onInfrastructureFailure = vi.fn();
-  const scheduler = new LLMScheduler(
-    f.store,
-    f.researchId,
-    "worker",
-    undefined,
-    { onInfrastructureFailure },
-  );
+  const scheduler = new LLMScheduler(f.slots, 30000, undefined, {
+    onInfrastructureFailure,
+  });
   const gate = scheduler.wrapStream(f.backend.streamSimple.bind(f.backend));
   const produce = vi.fn(() =>
     gate(f.fake.getModel(), normalizeContext({ messages: [] })).result(),
@@ -317,23 +213,16 @@ it("stops Pi retries and queued work on release failure while preserving the pro
   });
   await until(() => !!f.finish);
   const waiting = gate(f.fake.getModel(), normalizeContext({ messages: [] }));
-  await until(
-    () =>
-      (
-        f.store.db
-          .prepare("SELECT COUNT(*) n FROM llm_requests WHERE status='queued'")
-          .get() as { n: number }
-      ).n === 1,
-  );
-  f.store.db.exec(
-    "CREATE TRIGGER reject_release BEFORE DELETE ON llm_requests WHEN OLD.status='active' BEGIN SELECT RAISE(ABORT, 'release write refused'); END",
-  );
+  await until(() => f.queue.counts().queued === 1);
+  vi.spyOn(f.slots, "release").mockImplementationOnce(() => {
+    throw new Error("release RPC failed");
+  });
   f.finish!("Provider rejected the request: HTTP 503");
   await until(() => settled);
   const response = await retrying;
   expect(response.stopReason).toBe("aborted");
   expect(response.errorMessage).toBe(
-    "Provider rejected the request: HTTP 503\nFailed to release LLM concurrency slot: release write refused",
+    "Provider rejected the request: HTTP 503\nFailed to release LLM concurrency slot: release RPC failed",
   );
   expect(response.usage.totalTokens).toBe(130);
   expect(response.usage.cost.total).toBe(3.1);
@@ -342,40 +231,33 @@ it("stops Pi retries and queued work on release failure while preserving the pro
   ]);
   const cancelled = await waiting.result();
   expect(cancelled.stopReason).toBe("aborted");
-  expect(cancelled.errorMessage).toContain("release write refused");
+  expect(cancelled.errorMessage).toContain("release RPC failed");
   expect(produce).toHaveBeenCalledOnce();
   expect(f.calls).toHaveLength(1);
   expect(onInfrastructureFailure).toHaveBeenCalledOnce();
   expect(onInfrastructureFailure.mock.calls[0]![0].message).toContain(
-    "release write refused",
+    "release RPC failed",
   );
-  expect(f.store.db.prepare("SELECT status FROM llm_requests").all()).toEqual([
-    { status: "active" },
-  ]);
+  expect(f.queue.counts()).toEqual({ active: 1, queued: 0 });
 
-  // A recovered database cannot admit new work for this unhealthy scheduler.
-  f.store.db.exec("DROP TRIGGER reject_release");
-  await expect(scheduler.acquire()).rejects.toThrow("release write refused");
+  // A recovered channel cannot admit new work for this unhealthy scheduler.
+
+  await expect(scheduler.acquire()).rejects.toThrow("release RPC failed");
   const refused = await gate(
     f.fake.getModel(),
     normalizeContext({ messages: [] }),
   ).result();
   expect(refused.stopReason).toBe("aborted");
-  expect(refused.errorMessage).toContain("release write refused");
+  expect(refused.errorMessage).toContain("release RPC failed");
   expect(onInfrastructureFailure).toHaveBeenCalledOnce();
   expect(f.calls).toHaveLength(1);
-  expect(f.store.db.prepare("SELECT status FROM llm_requests").all()).toEqual([
-    { status: "active" },
-  ]);
+  expect(f.queue.counts()).toEqual({ active: 1, queued: 0 });
 });
 
 it("a release failure cancels parallel transports without releasing their leases before settlement", async () => {
-  const f = fixture();
-  f.store.mutate(f.researchId, "parallel", (m) => {
-    m.research.config.effective.llm.max_concurrent_requests = 2;
-  });
+  const f = fixture(2);
   const onInfrastructureFailure = vi.fn();
-  const gate = new LLMScheduler(f.store, f.researchId, "worker", undefined, {
+  const gate = new LLMScheduler(f.slots, 30000, undefined, {
     onInfrastructureFailure,
   }).wrapStream(f.backend.streamSimple.bind(f.backend));
   const first = gate(f.fake.getModel(), normalizeContext({ messages: [] }));
@@ -387,33 +269,27 @@ it("a release failure cancels parallel transports without releasing their leases
     return response;
   });
   await until(() => f.calls.length === 2);
-  f.store.db.exec(
-    "CREATE TRIGGER reject_release BEFORE DELETE ON llm_requests WHEN OLD.status='active' BEGIN SELECT RAISE(ABORT, 'release write refused'); END",
-  );
+  vi.spyOn(f.slots, "release").mockImplementation(() => {
+    throw new Error("release RPC failed");
+  });
   f.calls[0]!.finish();
   expect((await first.result()).stopReason).toBe("aborted");
   expect(f.calls[1]!.signal?.aborted).toBe(true);
   expect(onInfrastructureFailure).toHaveBeenCalledOnce();
   await delay(25);
   expect(secondSettled).toBe(false);
-  expect(f.store.db.prepare("SELECT status FROM llm_requests").all()).toEqual([
-    { status: "active" },
-    { status: "active" },
-  ]);
+  expect(f.queue.counts()).toEqual({ active: 2, queued: 0 });
 
   f.calls[1]!.finish();
   const cancelled = await pending;
   expect(cancelled.stopReason).toBe("aborted");
-  expect(cancelled.errorMessage).toContain("release write refused");
+  expect(cancelled.errorMessage).toContain("release RPC failed");
   expect(cancelled.usage.totalTokens).toBe(130);
   expect(cancelled.content).toEqual([
     expect.objectContaining({ text: "finished" }),
   ]);
   expect(onInfrastructureFailure).toHaveBeenCalledOnce();
-  expect(f.store.db.prepare("SELECT status FROM llm_requests").all()).toEqual([
-    { status: "active" },
-    { status: "active" },
-  ]);
+  expect(f.queue.counts()).toEqual({ active: 2, queued: 0 });
 });
 
 it.each(["provider", "transport", "owner", "caller"] as const)(
@@ -423,13 +299,9 @@ it.each(["provider", "transport", "owner", "caller"] as const)(
     const owner = new AbortController();
     const caller = new AbortController();
     const onInfrastructureFailure = vi.fn();
-    const scheduler = new LLMScheduler(
-      f.store,
-      f.researchId,
-      "worker",
-      owner.signal,
-      { onInfrastructureFailure },
-    );
+    const scheduler = new LLMScheduler(f.slots, 30000, owner.signal, {
+      onInfrastructureFailure,
+    });
     const backend =
       kind === "transport"
         ? {
@@ -459,7 +331,7 @@ it.each(["provider", "transport", "owner", "caller"] as const)(
       kind === "owner" || kind === "caller" ? "aborted" : "error",
     );
     expect(onInfrastructureFailure).not.toHaveBeenCalled();
-    expect(f.store.db.prepare("SELECT * FROM llm_requests").all()).toEqual([]);
+    expect(f.queue.counts()).toEqual({ active: 0, queued: 0 });
     if (kind === "provider" || kind === "transport") {
       const release = await scheduler.acquire();
       release();
@@ -470,10 +342,7 @@ it.each(["provider", "transport", "owner", "caller"] as const)(
 
 it("preserves provider usage when a timeout settles with a billed response", async () => {
   const f = fixture();
-  f.store.mutate(f.researchId, "timeout", (m) => {
-    m.research.config.effective.llm.request_timeout_seconds = 0.01;
-  });
-  const stream = new LLMScheduler(f.store, f.researchId, "worker").wrapStream(
+  const stream = new LLMScheduler(f.slots, 10).wrapStream(
     f.backend.streamSimple.bind(f.backend),
   )(f.fake.getModel(), normalizeContext({ messages: [] }));
   await until(() => !!f.finish);

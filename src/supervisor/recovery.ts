@@ -1,10 +1,8 @@
-import { and, eq, inArray } from "drizzle-orm";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { isReviewActive } from "../domain/review.js";
 import { Store } from "../store/index.js";
-import { llmRequests } from "../store/schema.js";
 import { researchOwnerState, waitForRoleProcesses } from "./processes.js";
 import { executionProcessState } from "../resources/process-group.js";
 import {
@@ -62,46 +60,9 @@ export async function finishResearchRun(
   if (!current()) return false;
   await waitForRoleProcesses(store, researchId);
   if (!current()) return false;
-  const owner = store.getResearch(researchId);
-  const cancelledRequests: string[] = [];
-  const inspectedOwners = new Map<string, boolean>();
-  for (const request of store.orm
-    .select()
-    .from(llmRequests)
-    .where(
-      and(
-        eq(llmRequests.research_id, researchId),
-        inArray(llmRequests.status, ["active", "queued"]),
-      ),
-    )
-    .all()) {
-    const identity = request.owner_pid + ":" + request.owner_start_identity;
-    if (!inspectedOwners.has(identity)) {
-      const belongsToClosingHost =
-        reason !== "unclean_exit" &&
-        request.owner_pid === owner.supervisor_pid &&
-        request.owner_start_identity === owner.supervisor_start_identity;
-      inspectedOwners.set(
-        identity,
-        belongsToClosingHost ||
-          (await researchOwnerState({
-            supervisor_pid: request.owner_pid,
-            supervisor_start_identity: request.owner_start_identity,
-          })) === "stopped",
-      );
-    }
-    if (inspectedOwners.get(identity)) cancelledRequests.push(request.id);
-  }
   return store.batch((mutate) => {
     if (!current()) return false;
-    closeRunRecords(
-      store,
-      mutate,
-      researchId,
-      instance,
-      reason,
-      cancelledRequests,
-    );
+    closeRunRecords(store, mutate, researchId, instance, reason);
     return true;
   });
 }
@@ -113,7 +74,6 @@ function closeRunRecords(
   researchId: string,
   instance: string | null,
   reason: NonNullable<SupervisorRun["exit"]>["reason"],
-  cancelledRequests: string[],
   startupError?: string,
 ): void {
   const key = instance ? supervisorRunKey(researchId, instance) : null;
@@ -202,17 +162,6 @@ function closeRunRecords(
   }
   mutate(researchId, "supervisor_closed", (m) => {
     const closedAt = Date.now();
-    if (cancelledRequests.length)
-      store.orm
-        .delete(llmRequests)
-        .where(
-          and(
-            eq(llmRequests.research_id, researchId),
-            inArray(llmRequests.id, cancelledRequests),
-            inArray(llmRequests.status, ["active", "queued"]),
-          ),
-        )
-        .run();
     for (const { target, runtime } of listRoleRuntimes(store, researchId)) {
       if (!runtime.done)
         writeRoleRuntime(store, researchId, target, {
@@ -288,7 +237,6 @@ export function finishUnstartedResearch(
       researchId,
       null,
       "normal_exit",
-      [],
       "Research startup failed: " + error,
     );
     return true;

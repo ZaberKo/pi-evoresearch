@@ -15,19 +15,7 @@ it("streams lightweight research changes and independent LLM occupancy", async (
   });
   const reader = response.body!.getReader();
   let text = "";
-  store.db
-    .prepare(
-      "INSERT INTO llm_requests(id,research_id,owner_pid,owner_start_identity,source,status,created_at) VALUES(?,?,?,?,?,?,?)",
-    )
-    .run(
-      "request",
-      service.researchId,
-      process.pid,
-      "start",
-      "researcher",
-      "active",
-      Date.now(),
-    );
+  store.llmCounts = () => ({ active: 1, queued: 0 });
   service.message("New event", "queue", "event");
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
@@ -219,19 +207,9 @@ it("streams queue cancellation without creating a research history event", async
   }
 });
 
-it("clears SSE occupancy when stop occurs during a usage read, even when an external lease remains", async () => {
+it("clears SSE occupancy when stop occurs during a usage read, even when the runtime still reports activity", async () => {
   const { store, service, server, headers } = await fixture();
-  store.db
-    .prepare("INSERT INTO llm_requests VALUES(?,?,?,?,?,?,?)")
-    .run(
-      "helper",
-      service.researchId,
-      process.pid,
-      "identity",
-      "helper",
-      "active",
-      1,
-    );
+  store.llmCounts = () => ({ active: 1, queued: 0 });
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -281,9 +259,7 @@ it("clears SSE occupancy when stop occurs during a usage read, even when an exte
     expect(text).not.toContain('"total_tokens":1');
     expect(text).toContain('"queued":null');
     expect(text).toContain('"evaluation_queue":[]');
-    expect(store.requestCounts(service.researchId)).toEqual([
-      { status: "active", n: 1 },
-    ]);
+    expect(store.llmCounts(service.researchId)?.active).toBe(1);
   } finally {
     release?.(emptyUsage());
     restoreUsageRead?.();

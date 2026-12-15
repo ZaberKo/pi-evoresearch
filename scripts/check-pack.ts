@@ -45,6 +45,7 @@ try {
     "package/drizzle/0001_v11_to_v12.sql",
     "package/drizzle/0002_v12_to_v13.sql",
     "package/drizzle/0003_v13_to_v14.sql",
+    "package/drizzle/0004_v14_to_v15.sql",
     "package/dist/runner/main.js",
     ...["researcher", "worker", "reviewer"].map(
       (role) => "package/dist/roles/instructions/" + role + ".md",

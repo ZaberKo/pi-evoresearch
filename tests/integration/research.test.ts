@@ -456,15 +456,15 @@ Write metrics.json into the output directory using primary and auxiliary objects
       expect(store.reviews(researchId)[0]?.created_at).toBeLessThanOrEqual(
         running.created_at,
       );
-      expect(
-        (
-          store.db
-            .prepare(
-              "SELECT COUNT(*) n FROM llm_requests WHERE status='active'",
-            )
-            .get() as { n: number }
-        ).n,
-      ).toBe(0);
+      const runtimeToken = store.issueToken(researchId, "admin");
+      const liveCounts = async () => {
+        const res = await fetch(supervisor.supervisor_url + "/api/snapshot", {
+          headers: { Authorization: "Bearer " + runtimeToken },
+        });
+        expect(res.ok).toBe(true);
+        return (await res.json()).llm;
+      };
+      expect((await liveCounts()).active).toBe(0);
       if (interrupt) {
         const exited = new Promise<void>((resolve) =>
           owner!.once("exit", () => resolve()),
@@ -603,7 +603,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
         );
         expect(store.getResearch(researchId).status).toBe("paused");
         expect(store.evaluations(researchId)[0]!.status).toBe("succeeded");
-        expect(store.snapshot(researchId).llm.active).toBe(0);
+        expect((await liveCounts()).active).toBe(0);
         expect(assistantEntries(await workerContext())).toEqual(
           beforeCompletion,
         );

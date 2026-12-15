@@ -49,6 +49,8 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 格式 13 → 14 将 Supervisor 和 Agent 的运行记录从 `metadata` 迁入两张独立表。同一 Reviewer 的多轮运行只保留最后一轮，历次审查内容仍在 `reviews`。如果合并会覆盖尚未确认的进程清理记录，迁移会报错并回滚。迁移同时删除 `cursor_key`、旧实验取消标记和已完成的 Researcher 上下文交接记录。
 
+格式 14 → 15 删除 `llm_requests` 表及其索引，并清除 `metadata` 中的 `llm_schedule_sequence/<research_id>` 和 `llm_last_source/<research_id>/<source>`。模型请求队列只在 Supervisor 运行期间存在，迁移不会重新发送模型请求。
+
 ### 路径如何还原
 
 - 每项研究在 `researches.data.project_root` 保存一次仓库绝对路径。任务文件、spec、baseline 证据目录和项目配置来源相对它定位。全局配置和外部 TLS 文件仍使用原路径。
@@ -73,12 +75,11 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `receipts`            | 已成功处理的业务请求及返回值，用于去重       | 不作为实体快照重放                      |
 | `supervisor_runtimes` | 每次 Supervisor 启动、清理与退出记录         | 依据所选实例读取                        |
 | `agent_runtimes`      | 每个 Agent 最近一次运行的进程和会话状态      | 不重放                                  |
-| `metadata`            | 项目与前台连接占用、待交接的上下文、LLM 调度 | 不重放                                  |
+| `metadata`            | 项目与前台连接占用、待交接的上下文           | 不重放                                  |
 | `capabilities`        | 认证凭据的 hash、研究、角色、目标            | 不重放                                  |
-| `llm_requests`        | 尚未结束的模型请求：queued/active            | 不重放为历史占用                        |
 | `session_files`       | 研究内原生 session ID 与文件路径的索引       | 不保存内容边界；用于跨 refresh 汇总用量 |
 
-`inbox` 保存待交给 Researcher 的通知和人工输入。人工 slash 命令可由 Pi 直接处理，不一定发给模型。`llm_requests` 记录当前模型请求的排队和占用情况。
+`inbox` 保存待交给 Researcher 的通知和人工输入。人工 slash 命令可由 Pi 直接处理，不一定发给模型。
 
 ## 关系和索引
 
@@ -86,7 +87,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 `workers` 把 id、research_id、parent_worker_id、status、created_at 提取为普通列，与 `data` JSON 同事务维护。`(research_id,status,created_at)` 索引支持研究内状态与创建时间查询；按研究读取父代关系也可用该索引的 research_id 前缀，无需另一个 parent_worker_id 索引。finished_at 只保存在 JSON 中，查询排序直接读取该字段。Review/Evaluation 有研究与 Worker 联合检索索引；events 按 `(research_id,seq)` 查询，不额外维护未使用的 type 索引。
 
-llm_requests 按 `(research_id,status,created_at,id)` 建立索引，inbox 按 `(research_id,acknowledged_at)` 建立索引。待处理的 inbox 消息按 SQLite rowid 的插入顺序读取。
+inbox 按 `(research_id,acknowledged_at)` 建立索引。待处理的 inbox 消息按 SQLite rowid 的插入顺序读取。
 
 这些逻辑关系并非全部靠 SQL 外键约束实现。Store 还检查所属 Research、不可变 Worker 身份/assignment、事件内实体一致性。不要绕过 Store 只改一份 JSON 或只改检索列。
 
@@ -122,7 +123,7 @@ Population 的只读查询沿父链读取 Worker、审查和实验。各条记�
 
 研究暂停与恢复集中在 `supervisor/research-lifecycle.ts`。API 错误记录 api_error 和原始错误，但不结束角色或设置 runtime done；内部故障才记录 failed 并收尾。Researcher 的两类错误都暂停新模型请求，Worker／Reviewer 单独错误不全局暂停。重复 pause 直接跳过，不覆盖原因或新增事件；resume 只恢复当前 Supervisor 管理且未结束的 API 等待角色，不按历史 Reviewer ID 复活旧审查。确认内部故障 Researcher 已收尾后，resume 在同一事务将其设为 starting、恢复其他当前 API 等待角色并将研究设为 running，随后重新打开原会话；无需等待初始化登记才解除暂停。主动 refresh 仍保留原角色实例，摘要和会话位置保存成功后才登记 `researcher_refreshed` 并增加计数；重复登记由 receipt 去重。
 
-整轮收尾由 `supervisor/recovery.ts` 统一写入：未完成实体、各自的事件、已退出进程的 LLM 请求、runtime、该研究全部能力 token、研究状态与 Supervisor exit 在同一个写事务提交。恢复不重放命令或自动启动旧角色；已完成记录保持原样。ProcessGuard 负责进程终止，数据库收尾只登记已确认的中断事实。实验结束回调在异步核对后，还会在写事务内核对研究未停止、Supervisor 实例未改变，避免迟到的回调改写已封存的记录。
+整轮收尾由 `supervisor/recovery.ts` 统一写入：未完成实体、各自的事件、runtime、该研究全部能力 token、研究状态与 Supervisor exit 在同一个写事务提交。恢复不重放命令或自动启动旧角色；已完成记录保持原样。ProcessGuard 负责进程终止，数据库收尾只登记已确认的中断事实。实验结束回调在异步核对后，还会在写事务内核对研究未停止、Supervisor 实例未改变，避免迟到的回调改写已封存的记录。
 
 `Snapshot.timing` 是只读派生视图：recorded_at 来自所选 seq 的 event.created_at；stopped_at 在研究停止后取对应实例的结束时间。正常结束取 exit.recorded_at；尚未取得 Supervisor 实例的启动失败取 supervisor_closed 事件时间；异常恢复取 supervisor_runtimes.data.last_activity_at，并以 stop_time_estimated 标明估算。last_activity_at 取收尾前最后业务 event 与原生会话完整记录的最大时间，在等待旧进程前单独固定保存，重试收尾也不重新取证；exit.recorded_at 仍是检测后完成收尾的时间，两者含义不同。读取历史按当时的实例 ID 查询退出记录，不会混入重启后的实例。
 
@@ -288,7 +289,7 @@ Reviewer 异常退出时若意见已被接纳，通过 Store 读取 `receipts` �
 - `cursor` 用 Base64URL 编码查询指纹、分页起点以及 Worker 列表的缓存 ID 或前沿查询的历史 seq。翻页时校验查询和分页位置，无需数据库签名密钥。
 - `get_worker` 只查当前详情，并在数据库读事务结束后读取 Git HEAD；文件系统和数据库之间不构成一个联合历史快照。
 
-历史 snapshot 与已停止研究的当前 snapshot 清空 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史，研究停止后返回空队列。快照与 SSE 共用实时状态读取规则，后台仍存活的外部请求不因界面清空而提前释放。JSONL 的对话历史读取直接使用实体 SessionRef：`last_entry_id` 限定完整历史，`leaf_id` 与 `branch_hash` 定位并校验选中分支；不另外保存会话字节边界。`session_files` 仅索引曾经使用的会话文件，以便角色重载或重试后仍能汇总旧会话用量。历史主角色用量由已有 events 的 SessionRef 变更还原各会话在所选 seq 的最后记录边界，按原生记录 ID 累计；helper 用量按 event.created_at 尽力限定。不在 events 或 SQLite 中另存用量副本。Researcher 初始化失败的诊断引用通过事件的 `usage_session` 发布，参与历史用量累计，但不替换实体的上下文来源；只保存引用，不复制用量或对话。execution.log 不保留中间历史；已归档运行的日志从 output_commit 读取；失败但未归档的运行在历史中显示日志未保存，不读取之后可能修改的磁盘文件。强杀收尾后 unknown 运行仍尽力读取现存文件。events 只重建研究实体，不保证还原任意时刻所有文件和进程。
+历史 snapshot 与已停止研究的当前 snapshot 清空 LLM 活动数，active/queued 返回 null；实时 evaluation_queue 不进入固定版本历史，研究停止后返回空队列。实时快照与 SSE 从同一个 Supervisor 内存队列读取模型请求的占用数和排队数。Token 和费用仍取自原生会话用量。JSONL 的对话历史读取直接使用实体 SessionRef：`last_entry_id` 限定完整历史，`leaf_id` 与 `branch_hash` 定位并校验选中分支；不另外保存会话字节边界。`session_files` 仅索引曾经使用的会话文件，以便角色重载或重试后仍能汇总旧会话用量。历史主角色用量由已有 events 的 SessionRef 变更还原各会话在所选 seq 的最后记录边界，按原生记录 ID 累计；helper 用量按 event.created_at 尽力限定。不在 events 或 SQLite 中另存用量副本。Researcher 初始化失败的诊断引用通过事件的 `usage_session` 发布，参与历史用量累计，但不替换实体的上下文来源；只保存引用，不复制用量或对话。execution.log 不保留中间历史；已归档运行的日志从 output_commit 读取；失败但未归档的运行在历史中显示日志未保存，不读取之后可能修改的磁盘文件。强杀收尾后 unknown 运行仍尽力读取现存文件。events 只重建研究实体，不保证还原任意时刻所有文件和进程。
 
 ## 请求重试与备份边界
 
@@ -297,10 +298,9 @@ Reviewer 异常退出时若意见已被接纳，通过 Store 读取 `receipts` �
 | 表                    | 字段设计与保留原因                                                                                                                                                                                                                                                     |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `receipts`            | research_id/request_id 为去重身份，kind 和 request_hash 检查是否错误复用请求；response 保存返回值及提交序号，重试直接返回原结果。                                                                                                                                      |
-| `llm_requests`        | research_id/source 标识调度范围和来源；owner_pid/owner_start_identity 识别真正的请求进程；status 判断是否占用容量；created_at 决定排队顺序。不保存开始、结束时间；释放、取消或确认所属进程已退出后删除记录。Token 与费用来自原生会话用量；TPS 只存在活动角色进程内存。 |
 | `supervisor_runtimes` | 主键为 (research_id, instance_id)。data 保存本次 Supervisor 运行的状态和清理结果。                                                                                                                                                                                     |
 | `agent_runtimes`      | 主键为 (research_id, role, agent_id)。data 保存该 Agent 最近一次运行的状态和清理结果。                                                                                                                                                                                 |
-| `metadata`            | 按 key/value 保存 `project_owner`、`project_cleanup`、`attachment_owner`、`researcher_context`、`llm_schedule_sequence` 和 `llm_last_source`。                                                                                                                         |
+| `metadata`            | 按 key/value 保存 `project_owner`、`project_cleanup`、`attachment_owner` 和 `researcher_context`。                                                                                                                         |
 | `capabilities`        | token_hash 为认证查询主键；research_id/role/worker_id 限定权限。完整收尾撤销该研究所有能力 token，单独替换已退出的前台附件仅撤销管理 token。这里只存 token 的 hash，启动 Agent 所需的原始 token 由其 runtime 协调记录保存，两者用途不同。                              |
 | `session_files`       | research_id/session_id 唯一定位原生文件。file_path 相对 Pi 的 sessions 目录，外部文件使用原路径。注册后不可更换。                                                                                                                                                      |
 

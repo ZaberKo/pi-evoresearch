@@ -801,7 +801,7 @@ describe("formal-experiment executor", () => {
   });
 
   it("runs a short full command only after registration, captures logs and consumes no LLM slot", async () => {
-    const { root, store, operations, methods, evaluation } = fixture();
+    const { root, operations, methods, evaluation } = fixture();
     let text = "";
     const result = await operations.exec("printf result", root, {
       env: { LC_ALL: "C" },
@@ -815,9 +815,6 @@ describe("formal-experiment executor", () => {
       "evaluation_process",
       "finish_evaluation",
     ]);
-    expect(
-      store.db.prepare("SELECT COUNT(*) AS n FROM llm_requests").get(),
-    ).toEqual({ n: 0 });
   });
   it("reports rejected metrics after OS success without submitting a second completion", async () => {
     const { root, operations, rpc } = fixture({
@@ -932,14 +929,11 @@ describe("formal-experiment executor", () => {
     );
   });
   it("bounds a long ordinary shell call without allocating experiment or LLM resources", async () => {
-    const { root, ordinaryOperations: operations, methods, store } = fixture();
+    const { root, ordinaryOperations: operations, methods } = fixture();
     await expect(
       operations.exec("sleep 10", root, { timeout: 0.05, onData() {} }),
     ).rejects.toThrow("timeout:0.05");
     expect(methods).toEqual([]);
-    expect(
-      store.db.prepare("SELECT COUNT(*) AS n FROM llm_requests").get(),
-    ).toEqual({ n: 0 });
   });
 
   it.each([

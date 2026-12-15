@@ -429,3 +429,51 @@ it("cancels pending role commands after a crash without deleting queued human in
       .some((m) => m.text === "Continue when available"),
   ).toBe(true);
 });
+
+it("shares LLM capacity across role channels and withdraws pending requests on pause", async () => {
+  const roles: RunnerOptions[] = [];
+  const f = await supervisorFixture({
+    runRole: async (options) => {
+      roles.push(options);
+      await new Promise<void>((resolve) =>
+        options.signal!.addEventListener("abort", () => resolve(), {
+          once: true,
+        }),
+      );
+    },
+  });
+  patchWorker(f.supervisor.service, f.w.worker_id, { status: "running" });
+  await f.internal.launch("researcher");
+  await f.internal.launch("worker", f.w.worker_id);
+  const researcher = roles[0]!;
+  const worker = roles[1]!;
+  const submit = (owner: RunnerOptions, method: string, id: string) =>
+    owner.submit(id, method, {
+      actor: {
+        role: owner.role,
+        worker_id: owner.workerId,
+        token: owner.token,
+        nonce: owner.nonce,
+      },
+    });
+  const counts = () => f.store.runtimeStatus(f.s.research_id).llm;
+  const limit = f.s.config.effective.llm.max_concurrent_requests!;
+  for (let i = 0; i < limit; i++)
+    expect(await submit(researcher, "llm_acquire", String(i))).toBe(true);
+  await submit(worker, "llm_release", "0");
+  const queued = submit(worker, "llm_acquire", "0");
+  expect(counts()).toMatchObject({ active: limit, queued: 1 });
+  f.supervisor.service.pause();
+  expect(await queued).toBe(false);
+  expect(await submit(worker, "llm_acquire", "late")).toBe(false);
+  expect(counts()).toMatchObject({ active: limit, queued: 0 });
+  f.supervisor.service.resume();
+  const resumed = submit(worker, "llm_acquire", "retry");
+  await submit(researcher, "llm_release", "0");
+  expect(await resumed).toBe(true);
+  expect(counts()).toMatchObject({ active: limit, queued: 0 });
+  f.supervisor.stop();
+  await vi.waitFor(() =>
+    expect(counts()).toMatchObject({ active: 0, queued: 0 }),
+  );
+});

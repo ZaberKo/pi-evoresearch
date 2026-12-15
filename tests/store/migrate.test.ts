@@ -157,7 +157,7 @@ it("migrates format 11 and lets a fork read source results without changing sour
     const legacy = legacyDatabase(":memory:");
     for (const { sql } of legacy
       .prepare(
-        "SELECT sql FROM sqlite_master WHERE tbl_name='rpc_calls' AND sql IS NOT NULL",
+        "SELECT sql FROM sqlite_master WHERE tbl_name IN ('rpc_calls','llm_requests') AND sql IS NOT NULL",
       )
       .all() as { sql: string }[])
       store.db.exec(sql);
@@ -174,7 +174,7 @@ it("migrates format 11 and lets a fork read source results without changing sour
   expect(result.status).toBe("migrated");
   if (result.status !== "migrated")
     throw new Error("Expected a migrated database");
-  expect(result).toMatchObject({ from: 11, to: 14 });
+  expect(result).toMatchObject({ from: 11, to: 15 });
   expect(basename(dirname(result.backupPath))).toMatch(
     /^state-backup-\d{8}-\d{6}-[a-z\d]{6}$/i,
   );
@@ -202,7 +202,7 @@ it("migrates format 11 and lets a fork read source results without changing sour
     ).toBeNull();
     expect(await migrateDatabase(path)).toEqual({
       status: "current",
-      version: 14,
+      version: 15,
     });
     expect(
       readdirSync(dirname(path)).filter((name) =>
@@ -226,8 +226,8 @@ it("migrates format 11 and lets a fork read source results without changing sour
 });
 
 it("finds a missing later step before returning any scripts to execute", () => {
-  expect(() => databaseMigrationPath(11, 15, "state.sqlite")).toThrow(
-    "No migration from format 14 to 15 is available",
+  expect(() => databaseMigrationPath(11, 16, "state.sqlite")).toThrow(
+    "No migration from format 15 to 16 is available",
   );
 });
 
@@ -250,7 +250,7 @@ it.each([false, true])(
       if (confirmed)
         await expect(result).rejects.toThrow("still needs shutdown recovery");
       else await expect(result).resolves.toEqual({ status: "cancelled" });
-      expect(confirm).toHaveBeenCalledExactlyOnceWith(11, 14);
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(11, 15);
       expect(databaseFormat(db)).toBe(11);
       expect(parentColumn(db)).toBeUndefined();
       expect(readdirSync(dirname(path))).toEqual(["state.sqlite"]);
@@ -260,7 +260,7 @@ it.each([false, true])(
   },
 );
 
-it.each([10, 15])(
+it.each([10, 16])(
   "rejects format %i without creating a backup or changing the database",
   async (version) => {
     const path = tempDatabasePath();
@@ -480,7 +480,7 @@ it("reports a busy database and migrates once the write lock is released", async
     await expect(migrateDatabase(path)).resolves.toMatchObject({
       status: "migrated",
       from: 11,
-      to: 14,
+      to: 15,
     });
   } finally {
     db.close();
@@ -494,7 +494,7 @@ it("rolls back the schema and version if SQLite cannot commit past a reader", as
     reader.exec("BEGIN");
     reader.prepare("SELECT id FROM researches").all();
     await expect(migrateDatabase(path)).rejects.toThrow(
-      /commit database format 14[\s\S]*SQLite database is busy[\s\S]*rolled back[\s\S]*Backup:/,
+      /commit database format 15[\s\S]*SQLite database is busy[\s\S]*rolled back[\s\S]*Backup:/,
     );
     reader.exec("ROLLBACK");
     expect(databaseFormat(reader)).toBe(11);
@@ -558,7 +558,7 @@ it("removes the format 12 RPC mailbox and keeps the old messages only in the bac
   const updated = new Store(path);
   const backup = new Database(result.backupPath, { readonly: true });
   try {
-    expect(databaseFormat(updated.db)).toBe(14);
+    expect(databaseFormat(updated.db)).toBe(15);
     expect(
       updated.db
         .prepare("SELECT name FROM sqlite_master WHERE tbl_name='rpc_calls'")
@@ -649,7 +649,7 @@ it("compacts format 12 paths without rewriting user data, inbox or replayed tool
   }
   const migration = await migrateDatabase(path);
   if (migration.status !== "migrated") throw new Error("Expected migration");
-  expect(migration).toMatchObject({ from: 12, to: 14 });
+  expect(migration).toMatchObject({ from: 12, to: 15 });
   const updated = new Store(path);
   try {
     expect(updated.getResearch(id)).toEqual(r);
@@ -1046,7 +1046,7 @@ it("moves v13 runtimes, preserving recovery evidence and only the latest launch 
   db.close();
   await expect(migrateDatabase(path)).resolves.toMatchObject({
     from: 13,
-    to: 14,
+    to: 15,
   });
   const store = new Store(path);
   try {
@@ -1092,8 +1092,47 @@ it("moves v13 runtimes, preserving recovery evidence and only the latest launch 
     );
     expect(
       store.db.prepare("SELECT key FROM metadata ORDER BY key").pluck().all(),
-    ).toEqual(["llm_schedule_sequence/r", "project_owner:/repo"]);
+    ).toEqual(["project_owner:/repo"]);
   } finally {
     store.close();
+  }
+});
+
+it("removes only LLM scheduling records in format 15 and keeps the old rows in the backup", async () => {
+  const path = tempDatabasePath();
+  const db = format13WithResearch(path);
+  db.exec(
+    readFileSync(
+      new URL("../../drizzle/0003_v13_to_v14.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  db.exec(`PRAGMA user_version=14;
+    INSERT INTO llm_requests VALUES ('id','r',1,'old','worker','active',1);
+    INSERT INTO metadata VALUES ('llm_schedule_sequence/r','2'),('llm_last_source/r/worker:one','1'),('project_owner:/repo','"r"');`);
+  db.close();
+  const result = await migrateDatabase(path);
+  if (result.status !== "migrated") throw new Error("Expected migration");
+  expect(result).toMatchObject({ from: 14, to: 15 });
+  const updated = new Store(path);
+  const backup = new Database(result.backupPath, { readonly: true });
+  try {
+    expect(
+      updated.db.prepare("SELECT key FROM metadata").pluck().all(),
+    ).toEqual(["project_owner:/repo"]);
+    expect(
+      updated.db
+        .prepare("SELECT name FROM sqlite_master WHERE tbl_name='llm_requests'")
+        .all(),
+    ).toEqual([]);
+    expect(backup.prepare("SELECT id FROM llm_requests").pluck().get()).toBe(
+      "id",
+    );
+    expect(backup.prepare("SELECT count(*) FROM metadata").pluck().get()).toBe(
+      3,
+    );
+  } finally {
+    updated.close();
+    backup.close();
   }
 });

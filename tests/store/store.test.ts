@@ -307,7 +307,7 @@ describe("SQLite transactions and history", () => {
     expect(db.replay(s.research_id, "first", "first")?.seq).toBe(2);
   });
 
-  it("clears live occupancy and admission queues after stop without erasing live owners' leases", async () => {
+  it("clears live occupancy and admission queues after stop even when the runtime still reports activity", async () => {
     const root = await directory(),
       db = database(root),
       s = research(root);
@@ -315,17 +315,7 @@ describe("SQLite transactions and history", () => {
     db.mutate(s.research_id, "worker_created", (m) =>
       db.saveWorker(m, worker(s)),
     );
-    db.db
-      .prepare("INSERT INTO llm_requests VALUES(?,?,?,?,?,?,?)")
-      .run(
-        "live-helper",
-        s.research_id,
-        process.pid,
-        "identity",
-        "helper",
-        "active",
-        1,
-      );
+    db.llmCounts = () => ({ active: 1, queued: 0 });
     db.waitingEvaluations = () => ["mnopqrstuvwx"];
     const running = db.getResearch(s.research_id).state_version;
     expect(db.snapshot(s.research_id).llm.active).toBe(1);
@@ -349,9 +339,7 @@ describe("SQLite transactions and history", () => {
     });
     expect(db.snapshot(s.research_id)).toMatchObject(cleared);
     expect(db.snapshot(s.research_id, running).llm.active).toBeNull();
-    expect(db.requestCounts(s.research_id)).toEqual([
-      { status: "active", n: 1 },
-    ]);
+    expect(db.llmCounts(s.research_id)?.active).toBe(1);
   });
 
   it("cannot overwrite another research through a colliding entity ID", async () => {

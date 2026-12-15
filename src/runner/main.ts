@@ -18,6 +18,7 @@ import { Queries } from "../store/queries.js";
 import { PopulationReader } from "../store/population.js";
 import type { Actor } from "../supervisor/service.js";
 import { readRoleRuntime } from "../supervisor/role-runtime.js";
+import { modelRequestState } from "../llm/admission.js";
 import { LLMScheduler } from "../llm/index.js";
 import { createResearchSession } from "../pi/session.js";
 import { bindRuntime, withRuntimeScope } from "../delegation/runtime-bridge.js";
@@ -181,39 +182,15 @@ async function runRoleWithStore(
     void reportFailure(error).catch(() => {});
     abort();
   };
-  const ownStatus = (): string =>
-    role === "researcher"
-      ? store.getResearch(research.research_id).researcher_status
-      : role === "worker"
-        ? store.worker(research.research_id, worker!.worker_id).status
-        : (store
-            .reviews(research.research_id, worker!.worker_id)
-            .find((r) => r.review_id === options.reviewRequestId)?.status ??
-          "interrupted");
-  const isClosed = (status: string) =>
-    [
-      "failed",
-      "interrupted",
-      "cancelled",
-      "cancelling",
-      "stopped",
-      "completed",
-      "abandoned",
-    ].includes(status);
-  const mayRequest = () =>
-    store.getResearch(research.research_id).status === "running" &&
-    ownStatus() !== "api_error" &&
-    !isClosed(ownStatus());
+  const mayRequest = () => modelRequestState(store, options) === "ready";
   const waitBeforeRequest = async (signal = controller.signal) => {
     signal = AbortSignal.any([signal, controller.signal]);
     while (true) {
       signal.throwIfAborted();
-      if (
-        store.getResearch(research.research_id).status === "stopped" ||
-        isClosed(ownStatus())
-      )
+      const state = modelRequestState(store, options);
+      if (state === "closed")
         throw new Error("Agent is no longer available for model requests.");
-      if (mayRequest()) return;
+      if (state === "ready") return;
       await delay(40, undefined, { signal });
     }
   };
@@ -297,9 +274,14 @@ async function runRoleWithStore(
       allowModelNetwork: false,
     }));
   const scheduler = new LLMScheduler(
-    store,
-    research.research_id,
-    role + (worker ? ":" + worker.worker_id : "") + ":" + actor.nonce,
+    {
+      acquire: (requestId) =>
+        rpc<boolean>("llm_acquire", {}, requestId, finalRecordsSignal),
+      // A cancelled caller must still be able to return an occupied slot.
+      release: (requestId) =>
+        rpc<void>("llm_release", {}, requestId, finalRecordsSignal),
+    },
+    research.config.effective.llm.request_timeout_seconds * 1000,
     controller.signal,
     {
       onUnresponsiveCancellation: failRole,

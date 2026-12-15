@@ -31,7 +31,7 @@ import {
   drizzle,
   type BetterSQLite3Database,
 } from "drizzle-orm/better-sqlite3";
-import { and, count, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import * as tables from "./schema.js";
 import { initializeDatabase } from "./bootstrap.js";
 import { mkdirSync, chmodSync } from "node:fs";
@@ -64,6 +64,9 @@ function historyResearch({ state_version: _, ...research }: Research) {
   return research;
 }
 export class Store {
+  llmCounts?: (
+    researchId: string,
+  ) => { active: number; queued: number } | undefined;
   waitingEvaluations?: (researchId: string) => string[];
   readonly db: Database.Database;
   readonly orm: BetterSQLite3Database;
@@ -879,20 +882,6 @@ export class Store {
         ),
       };
   }
-  requestCounts(researchId: string) {
-    return this.orm
-      .select({ status: tables.llmRequests.status, n: count() })
-      .from(tables.llmRequests)
-      .where(
-        and(
-          eq(tables.llmRequests.research_id, researchId),
-          inArray(tables.llmRequests.status, ["active", "queued"]),
-        ),
-      )
-      .groupBy(tables.llmRequests.status)
-      .all();
-  }
-
   /** Read projections share Store's transaction boundary with entity queries. */
   runtimeStatus(researchId: string) {
     return this.read(() => readRuntimeStatus(this, researchId));

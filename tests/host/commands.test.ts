@@ -170,11 +170,11 @@ it("asks for explicit confirmation before migrating the Pi profile database", as
   await registered.handler("migrate-db other.sqlite", ctx);
   expect(migrateDatabase).not.toHaveBeenCalled();
   vi.mocked(migrateDatabase).mockImplementation(async (_path, confirm) => {
-    if (!(await confirm!(11, 14))) return { status: "cancelled" };
+    if (!(await confirm!(11, 15))) return { status: "cancelled" };
     return {
       status: "migrated",
       from: 11,
-      to: 14,
+      to: 15,
       backupPath: "/backup/state.sqlite",
     };
   });
@@ -185,7 +185,7 @@ it("asks for explicit confirmation before migrating the Pi profile database", as
     expect.any(Function),
   );
   expect(select).toHaveBeenCalledWith(
-    expect.stringContaining(`Database: ${client.statePath()}\nFormat: 11 → 14`),
+    expect.stringContaining(`Database: ${client.statePath()}\nFormat: 11 → 15`),
     ["Cancel", "Back up and migrate"],
   );
   expect(ctx.ui.notify).toHaveBeenLastCalledWith(
@@ -199,7 +199,7 @@ it("asks for explicit confirmation before migrating the Pi profile database", as
   expect(client.checkTask).not.toHaveBeenCalled();
   expect(client.attachResearch).not.toHaveBeenCalled();
   expect(ctx.ui.notify).toHaveBeenLastCalledWith(
-    "Database upgraded from format 11 to 14.\nBackup: /backup/state.sqlite",
+    "Database upgraded from format 11 to 15.\nBackup: /backup/state.sqlite",
     "info",
   );
 });

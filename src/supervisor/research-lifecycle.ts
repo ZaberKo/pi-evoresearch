@@ -33,6 +33,7 @@ export class ResearchLifecycle {
     private readonly researchId: string,
     private readonly notify: Notify,
     private readonly liveAgents: () => readonly LiveAgent[] = () => [],
+    private readonly onPause?: () => void,
   ) {}
 
   private requireActive(research: Research): void {
@@ -52,6 +53,7 @@ export class ResearchLifecycle {
         if (m.research.status === "running") {
           m.research.status = "paused";
           m.research.pause_reason = "user";
+          this.onPause?.();
         }
         return { status: m.research.status };
       },
@@ -78,6 +80,7 @@ export class ResearchLifecycle {
     if (m.research.status === "running") {
       m.research.status = "paused";
       m.research.pause_reason = "researcher_error";
+      this.onPause?.();
     }
   }
 

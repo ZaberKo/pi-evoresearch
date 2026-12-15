@@ -134,7 +134,10 @@ it.each(
           status: "paused",
           researcher_status: "api_error",
         });
-        expect(f.store.requestCounts(f.s.research_id)).toEqual([]);
+        expect(f.store.runtimeStatus(f.s.research_id).llm).toMatchObject({
+          active: 0,
+          queued: 0,
+        });
         f.supervisor.service.resume("resume-summary-" + index);
       }
       await compact;

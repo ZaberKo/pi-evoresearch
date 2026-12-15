@@ -102,9 +102,9 @@ function runtimeStatus(store: Store, research: Research, workers?: Worker[]) {
   };
   if (research.status === "stopped")
     return { seq: research.state_version, llm, evaluation_queue: [] };
-  const rows = store.requestCounts(researchId);
-  llm.active = rows.find((row) => row.status === "active")?.n ?? 0;
-  llm.queued = rows.find((row) => row.status === "queued")?.n ?? 0;
+  const counts = store.llmCounts?.(researchId);
+  llm.active = counts?.active ?? 0;
+  llm.queued = counts?.queued ?? 0;
   return {
     seq: research.state_version,
     llm,

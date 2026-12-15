@@ -1,15 +1,11 @@
-import { and, count, eq, inArray } from "drizzle-orm";
-import { llmRequests } from "../store/schema.js";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import {
   createAssistantMessageEventStream,
   type AssistantMessage,
   type AssistantMessageEvent,
 } from "@earendil-works/pi-ai";
-import { Store } from "../store/index.js";
-import { id, sleep, errorMessage, scheduleTimeout } from "../util.js";
-import { processIdentity } from "../process/identity.js";
-import { inspectProcess } from "../process/state.js";
+import type { LLMSlots } from "./queue.js";
+import { id, errorMessage, scheduleTimeout } from "../util.js";
 export const LLM_CANCELLATION_GRACE_MS = 5_000;
 export interface LLMSchedulerOptions {
   cancellationGraceMs?: number;
@@ -29,9 +25,8 @@ export class LLMScheduler {
     this.requestFailures.has(message);
 
   constructor(
-    readonly store: Store,
-    readonly researchId: string,
-    readonly source: string,
+    private readonly slots: LLMSlots,
+    private readonly requestTimeoutMs: number,
     readonly stopSignal?: AbortSignal,
     private readonly options: LLMSchedulerOptions = {},
   ) {}
@@ -52,17 +47,6 @@ export class LLMScheduler {
       }
     }
     return failure;
-  }
-
-  private infrastructure<T>(operation: () => T, signal?: AbortSignal): T {
-    try {
-      return operation();
-    } catch (error) {
-      // Closing an owner can dispose its connection while a queued request is
-      // still draining. That normal cancellation is not a new scheduler fault.
-      if (this.store.closed && signal?.aborted) throw signal.reason;
-      throw this.infrastructureFailure(error);
-    }
   }
 
   /** A cancelled transport still owns its slot until it actually settles. */
@@ -92,213 +76,65 @@ export class LLMScheduler {
     };
   }
 
-  async acquire(signal?: AbortSignal): Promise<() => void> {
-    signal = AbortSignal.any([
+  async acquire(caller?: AbortSignal) {
+    const signal = AbortSignal.any([
       this.health.signal,
-      ...(signal ? [signal] : []),
+      ...(caller ? [caller] : []),
       ...(this.stopSignal ? [this.stopSignal] : []),
     ]);
-    signal.throwIfAborted();
-    if (this.store.closed)
-      throw this.infrastructureFailure(
-        new Error("Research scheduler store is closed."),
-      );
-    await this.options.waitBeforeRequest?.(signal);
-    await this.reconcile(signal);
-    const requestId = id();
-    let start: string | null;
-    try {
-      start = await processIdentity(process.pid);
-    } catch (error) {
+    for (;;) {
       signal.throwIfAborted();
-      throw this.infrastructureFailure(error);
-    }
-    signal.throwIfAborted();
-    if (!start)
-      throw this.infrastructureFailure(
-        new Error("Cannot verify request owner"),
-      );
-    const ownerStart = start;
-    let queued = false;
-    const permitted = () =>
-      this.store.getResearch(this.researchId).status !== "paused" &&
-      this.options.canRequest?.() !== false;
-    const dequeue = () => {
-      if (!queued) return;
-      this.infrastructure(
-        () =>
-          this.store.orm
-            .delete(llmRequests)
-            .where(
-              and(
-                eq(llmRequests.id, requestId),
-                eq(llmRequests.status, "queued"),
-              ),
-            )
-            .run(),
-        signal,
-      );
-      queued = false;
-    };
-    let acquired = false;
-    try {
-      while (!acquired) {
-        signal.throwIfAborted();
-        // A suspended source must not remain first in the shared admission queue.
-        // Never await a model gate while holding an ungranted queue position.
-        if (!permitted()) {
-          dequeue();
-          await this.options.waitBeforeRequest?.(signal);
-          if (!permitted()) await sleep(40);
-          continue;
-        }
-        if (!queued) {
-          this.infrastructure(
-            () =>
-              this.store.orm
-                .insert(llmRequests)
-                .values({
-                  id: requestId,
-                  research_id: this.researchId,
-                  owner_pid: process.pid,
-                  owner_start_identity: ownerStart,
-                  source: this.source,
-                  status: "queued",
-                  created_at: Date.now(),
-                })
-                .run(),
-            signal,
-          );
-          queued = true;
-        }
-        acquired = this.infrastructure(
-          () =>
-            this.store.immediate(() => {
-              const research = this.store.getResearch(this.researchId);
-              if (
-                research.status === "paused" ||
-                this.options.canRequest?.() === false
-              )
-                return false;
-              const active = this.store.orm
-                .select({ n: count() })
-                .from(llmRequests)
-                .where(
-                  and(
-                    eq(llmRequests.research_id, this.researchId),
-                    eq(llmRequests.status, "active"),
-                  ),
-                )
-                .get()!.n;
-              const limit =
-                research.config.effective.llm.max_concurrent_requests;
-              if (limit !== null && active >= limit) return false;
-              const rows = this.store.orm
-                .select({
-                  id: llmRequests.id,
-                  source: llmRequests.source,
-                  created_at: llmRequests.created_at,
-                })
-                .from(llmRequests)
-                .where(
-                  and(
-                    eq(llmRequests.research_id, this.researchId),
-                    eq(llmRequests.status, "queued"),
-                  ),
-                )
-                .orderBy(llmRequests.created_at, llmRequests.id)
-                .all();
-              const lastServed = new Map<string, number>();
-              for (const row of rows)
-                if (!lastServed.has(row.source))
-                  lastServed.set(
-                    row.source,
-                    this.store.metadata<number>(
-                      "llm_last_source/" + this.researchId + "/" + row.source,
-                    ) ?? 0,
-                  );
-              const eligible = rows.sort(
-                (a, b) =>
-                  lastServed.get(a.source)! - lastServed.get(b.source)! ||
-                  a.created_at - b.created_at ||
-                  a.id.localeCompare(b.id),
-              );
-              if (eligible[0]?.id !== requestId) return false;
-              this.store.orm
-                .update(llmRequests)
-                .set({ status: "active" })
-                .where(
-                  and(
-                    eq(llmRequests.id, requestId),
-                    eq(llmRequests.status, "queued"),
-                  ),
-                )
-                .run();
-              const sequence =
-                (this.store.metadata<number>(
-                  "llm_schedule_sequence/" + this.researchId,
-                ) ?? 0) + 1;
-              this.store.setMetadata(
-                "llm_schedule_sequence/" + this.researchId,
-                sequence,
-              );
-              this.store.setMetadata(
-                "llm_last_source/" + this.researchId + "/" + this.source,
-                sequence,
-              );
-              return true;
-            }),
-          signal,
-        );
-        if (!acquired) await sleep(40);
-      }
-    } catch (error) {
-      if (!this.store.closed) {
+      await this.options.waitBeforeRequest?.(signal);
+      signal.throwIfAborted();
+      const requestId = id();
+      let released = false;
+      const release = async () => {
+        if (released) return;
+        released = true;
         try {
-          this.infrastructure(() =>
-            this.store.orm
-              .delete(llmRequests)
-              .where(
-                and(
-                  eq(llmRequests.id, requestId),
-                  eq(llmRequests.status, "queued"),
-                ),
-              )
-              .run(),
-          );
-        } catch (cleanupError) {
-          throw new AggregateError(
-            [error, cleanupError],
-            errorMessage(error) +
-              "\nFailed to remove queued LLM request: " +
-              errorMessage(cleanupError),
-            { cause: error },
-          );
+          await this.slots.release(requestId);
+        } catch (error) {
+          throw this.infrastructureFailure(error);
         }
+      };
+
+      // The release is sent on the same ordered channel. Cancellation racing
+      // with a grant therefore removes either the queued or the active slot.
+      let cancel!: () => void;
+      const cancelled = new Promise<false>((resolve) => {
+        cancel = () => resolve(false);
+        signal.addEventListener("abort", cancel, { once: true });
+      });
+      let granted: boolean;
+      try {
+        granted = await Promise.race([
+          this.slots.acquire(requestId),
+          cancelled,
+        ]);
+        if (typeof granted !== "boolean")
+          throw new Error("Invalid LLM admission response");
+      } catch (error) {
+        signal.throwIfAborted();
+        throw this.infrastructureFailure(error);
+      } finally {
+        signal.removeEventListener("abort", cancel);
       }
-      throw error;
+      if (signal.aborted) {
+        await release();
+        signal.throwIfAborted();
+      }
+      if (!granted) continue;
+      // The role or research may have paused while the IPC reply was in flight.
+      try {
+        if (this.options.canRequest?.() !== false) return release;
+      } catch (error) {
+        await release();
+        throw this.infrastructureFailure(error);
+      }
+      await release();
     }
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      // Bounded owner shutdown may dispose this connection before a provider
-      // which ignored cancellation finally returns. An unexpected closed
-      // connection cannot establish successful release of a healthy request.
-      if (this.store.closed) {
-        if (signal.aborted) return;
-        throw this.infrastructureFailure(
-          new Error("Research scheduler store closed before slot release."),
-        );
-      }
-      this.infrastructure(() =>
-        this.store.orm
-          .delete(llmRequests)
-          .where(eq(llmRequests.id, requestId))
-          .run(),
-      );
-    };
   }
+
   /** Apply research admission only to an explicitly owned model stream. */
   wrapStream = (request: StreamFn) => {
     const scheduler = this;
@@ -357,7 +193,7 @@ export class LLMScheduler {
         stream.end(message);
       };
       void (async () => {
-        let release: (() => void) | undefined,
+        let release: (() => Promise<void>) | undefined,
           cancelTimeout: (() => void) | undefined,
           stopWatching: (() => void) | undefined;
         let outcome: AssistantMessage | undefined;
@@ -375,14 +211,8 @@ export class LLMScheduler {
             ...(options?.signal ? [options.signal] : []),
             ...(scheduler.stopSignal ? [scheduler.stopSignal] : []),
           ]);
-          cancelTimeout = scheduleTimeout(
-            scheduler.infrastructure(
-              () =>
-                scheduler.store.getResearch(scheduler.researchId).config
-                  .effective.llm.request_timeout_seconds * 1000,
-              signal,
-            ),
-            () => controller.abort(new Error("LLM request timeout")),
+          cancelTimeout = scheduleTimeout(scheduler.requestTimeoutMs, () =>
+            controller.abort(new Error("LLM request timeout")),
           );
           signal.throwIfAborted();
           stopWatching = scheduler.watchCancellation(signal);
@@ -403,7 +233,7 @@ export class LLMScheduler {
           stopWatching?.();
           cancelTimeout?.();
           try {
-            release?.();
+            await release?.();
           } catch (error) {
             failures.push(
               new Error(
@@ -431,56 +261,4 @@ export class LLMScheduler {
       return stream;
     };
   };
-  async reconcile(signal?: AbortSignal): Promise<void> {
-    signal?.throwIfAborted();
-    const owners = this.infrastructure(
-      () =>
-        this.store.orm
-          .selectDistinct({
-            owner_pid: llmRequests.owner_pid,
-            owner_start_identity: llmRequests.owner_start_identity,
-          })
-          .from(llmRequests)
-          .where(
-            and(
-              eq(llmRequests.research_id, this.researchId),
-              inArray(llmRequests.status, ["active", "queued"]),
-            ),
-          )
-          .all(),
-      signal,
-    );
-    for (const owner of owners) {
-      let state: Awaited<ReturnType<typeof inspectProcess>>;
-      try {
-        state = await inspectProcess(
-          owner.owner_pid,
-          owner.owner_start_identity,
-        );
-      } catch (error) {
-        signal?.throwIfAborted();
-        throw this.infrastructureFailure(error);
-      }
-      signal?.throwIfAborted();
-      if (state !== "exited") continue;
-      this.infrastructure(
-        () =>
-          this.store.orm
-            .delete(llmRequests)
-            .where(
-              and(
-                eq(llmRequests.research_id, this.researchId),
-                eq(llmRequests.owner_pid, owner.owner_pid),
-                eq(
-                  llmRequests.owner_start_identity,
-                  owner.owner_start_identity,
-                ),
-                inArray(llmRequests.status, ["active", "queued"]),
-              ),
-            )
-            .run(),
-        signal,
-      );
-    }
-  }
 }

@@ -1,4 +1,4 @@
-import { researchFixture } from "../support/research.js";
+import { LLMQueue } from "../../src/llm/queue.js";
 import {
   createAssistantMessageEventStream,
   fauxAssistantMessage,
@@ -9,55 +9,9 @@ import {
   type Model,
   type Provider,
 } from "@earendil-works/pi-ai";
-import * as fsPromises from "node:fs/promises";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { mergeConfig } from "../../src/config/index.js";
-
+import { describe, expect, it, vi } from "vitest";
 import { LLMScheduler } from "../../src/llm/index.js";
-import { processIdentity } from "../../src/process/identity.js";
-import * as processState from "../../src/process/state.js";
-import type { Research } from "../../src/protocol/index.js";
-import { Store } from "../../src/store/index.js";
 import { sleep } from "../../src/util.js";
-
-import { linuxProcessStat } from "../support/process.js";
-const roots: string[] = [];
-vi.mock("node:fs/promises", async (load) => {
-  const actual = await load<typeof import("node:fs/promises")>();
-  return { ...actual, readFile: vi.fn(actual.readFile) };
-});
-const stores: Store[] = [];
-async function directory() {
-  const root = await mkdtemp(join(tmpdir(), "evo-review-"));
-  roots.push(root);
-  return root;
-}
-afterEach(async () => {
-  vi.restoreAllMocks();
-  for (const store of stores.splice(0)) {
-    try {
-      store.close();
-    } catch {}
-  }
-  await Promise.all(
-    roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
-  );
-});
-function research(
-  root: string,
-  researchId = "abcdefghijkl",
-  commit = "a".repeat(40),
-): Research {
-  return researchFixture(root, researchId, commit, mergeConfig());
-}
-function database(root: string) {
-  const store = new Store(join(root, "state.sqlite"));
-  stores.push(store);
-  return store;
-}
 
 async function waitFor(predicate: () => boolean) {
   const end = Date.now() + 3000;
@@ -100,52 +54,27 @@ function controlled(name = "controlled") {
     calls,
   };
 }
-function count(db: Store, state = "active") {
-  return (
-    db.db
-      .prepare("SELECT COUNT(*) AS n FROM llm_requests WHERE status=?")
-      .get(state) as { n: number }
-  ).n;
-}
 describe("real LLM stream leases", () => {
   it("admits more than four simultaneous streams with a null limit and still tracks their leases", async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    s.config = mergeConfig({ llm: { max_concurrent_requests: null } });
-    db.createResearch(s);
-    const createdSeq = db.getResearch(s.research_id).state_version;
+    const queue = new LLMQueue(null);
+
     const backend = controlled();
-    const streams = Array.from({ length: 6 }, (_, i) =>
-      new LLMScheduler(db, s.research_id, "worker-" + i).wrapStream(
+    const streams = Array.from({ length: 6 }, () =>
+      new LLMScheduler(queue.openSource(), 30000).wrapStream(
         backend.provider.streamSimple.bind(backend.provider),
       )(backend.model, normalizeContext({ messages: [] })),
     );
     await waitFor(() => backend.calls.length === 6);
-    expect(count(db)).toBe(6);
-    expect(count(db, "queued")).toBe(0);
-    expect(db.snapshot(s.research_id).llm).toEqual({
-      active: 6,
-      queued: 0,
-      limit: null,
-    });
-    db.mutate(s.research_id, "test_event", () => {});
-    expect(db.snapshot(s.research_id, createdSeq).llm).toEqual({
-      active: null,
-      queued: null,
-      limit: null,
-    });
+    expect(queue.counts().active).toBe(6);
+    expect(queue.counts().queued).toBe(0);
     for (const call of backend.calls) call.finish();
     await Promise.all(streams.map((stream) => stream.result()));
-    await waitFor(() => count(db) === 0);
-    expect(count(db, "queued")).toBe(0);
+    await waitFor(() => queue.counts().active === 0);
+    expect(queue.counts().queued).toBe(0);
   });
   it("preserves a quota error returned during timeout cancellation without retrying it", async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    s.config.effective.llm.request_timeout_seconds = 0.02;
-    db.createResearch(s);
+    const queue = new LLMQueue(1);
+    const timeoutMs = 20;
     const backend = controlled();
     const response = fauxAssistantMessage("Provider detail", {
       stopReason: "error",
@@ -166,7 +95,7 @@ describe("real LLM stream leases", () => {
       );
       return stream;
     });
-    const gate = new LLMScheduler(db, s.research_id, "researcher").wrapStream(
+    const gate = new LLMScheduler(queue.openSource(), timeoutMs).wrapStream(
       produce,
     );
     const result = await retryAssistantCall(
@@ -179,14 +108,12 @@ describe("real LLM stream leases", () => {
     expect(result.errorMessage).toContain("timeout");
     expect(result.content).toEqual(response.content);
     expect(result.usage).toEqual(response.usage);
-    expect(count(db)).toBe(0);
+    expect(queue.counts().active).toBe(0);
   });
 
   it("retains an observed terminal response if provider teardown subsequently throws", async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    db.createResearch(s);
+    const queue = new LLMQueue(1);
+
     const backend = controlled();
     const response = fauxAssistantMessage("Provider detail", {
       stopReason: "error",
@@ -209,7 +136,7 @@ describe("real LLM stream leases", () => {
           },
         }),
     };
-    const result = await new LLMScheduler(db, s.research_id, "worker")
+    const result = await new LLMScheduler(queue.openSource(), 30000)
       .wrapStream(provider.streamSimple.bind(provider))(
         backend.model,
         normalizeContext({ messages: [] }),
@@ -219,120 +146,88 @@ describe("real LLM stream leases", () => {
     expect(result.usage).toEqual(response.usage);
     expect(result.errorMessage).toContain("insufficient_quota");
     expect(result.errorMessage).toContain("Transport reader failed");
-    expect(count(db)).toBe(0);
+    expect(queue.counts().active).toBe(0);
   });
   it("holds a slot through streaming and releases it before the next model request", async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    db.createResearch(s);
-    db.mutate(s.research_id, "test_limit", (m) => {
-      m.research.config.effective.llm.max_concurrent_requests = 1;
-    });
+    const queue = new LLMQueue(1);
+
     const backend = controlled(),
-      gate = new LLMScheduler(db, s.research_id, "worker").wrapStream(
+      gate = new LLMScheduler(queue.openSource(), 30000).wrapStream(
         backend.provider.streamSimple.bind(backend.provider),
       );
     const first = gate(backend.model, normalizeContext({ messages: [] }));
     await waitFor(() => backend.calls.length === 1);
     const second = gate(backend.model, normalizeContext({ messages: [] }));
     await waitFor(
-      () => backend.calls.length === 1 && count(db, "queued") === 1,
+      () => backend.calls.length === 1 && queue.counts().queued === 1,
     );
-    expect(count(db)).toBe(1);
+    expect(queue.counts().active).toBe(1);
     await sleep(30);
     expect(backend.calls).toHaveLength(1);
     backend.calls[0]!.finish();
     await first.result();
     await waitFor(() => backend.calls.length === 2);
-    expect(count(db)).toBe(1);
+    expect(queue.counts().active).toBe(1);
     backend.calls[1]!.finish();
     await second.result();
-    await waitFor(() => count(db) === 0);
+    await waitFor(() => queue.counts().active === 0);
   });
   it("cancels queued requests without touching the active stream", async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    db.createResearch(s);
-    db.mutate(s.research_id, "test_limit", (m) => {
-      m.research.config.effective.llm.max_concurrent_requests = 1;
-    });
-    const scheduler = new LLMScheduler(db, s.research_id, "worker"),
+    const queue = new LLMQueue(1);
+
+    const scheduler = new LLMScheduler(queue.openSource(), 30000),
       release = await scheduler.acquire(),
       abort = new AbortController();
     const cancellation = new Error("Caller cancelled queued request");
     const waiting = scheduler.acquire(abort.signal);
     const rejected = expect(waiting).rejects.toBe(cancellation);
-    await waitFor(() => count(db, "queued") === 1);
+    await waitFor(() => queue.counts().queued === 1);
     abort.abort(cancellation);
     await rejected;
-    expect(count(db)).toBe(1);
-    expect(count(db, "queued")).toBe(0);
+    expect(queue.counts().active).toBe(1);
+    expect(queue.counts().queued).toBe(0);
     release();
     release();
-    expect(count(db)).toBe(0);
+    expect(queue.counts().active).toBe(0);
   });
-  it("allows each research to use its full limit independently", async () => {
-    const root = await directory(),
-      db = database(root),
-      a = research(root),
-      b = research(root, "bcdefghijklm");
-    db.createResearch(a);
-    db.createResearch(b);
-    for (const r of [a, b])
-      db.mutate(r.research_id, "test_limit", (m) => {
-        m.research.config.effective.llm.max_concurrent_requests = 1;
-      });
-    const as = new LLMScheduler(db, a.research_id, "worker"),
-      bs = new LLMScheduler(db, b.research_id, "worker");
-    const release = await as.acquire(),
-      order: string[] = [];
-    const a2 = as.acquire().then((r) => {
-      order.push("a");
-      return r;
-    });
-    await waitFor(() => count(db, "queued") === 1);
-    const b1 = bs.acquire().then((r) => {
-      order.push("b");
-      return r;
-    });
-    await waitFor(() => count(db) === 2);
-    expect(count(db, "queued")).toBe(1);
-    const releaseB = await b1;
-    expect(order).toEqual(["b"]);
-    releaseB();
-    release();
-    const releaseA = await a2;
-    releaseA();
+  it("gives separate Supervisors independent capacity even with identical request IDs", async () => {
+    const a = new LLMQueue(1),
+      b = new LLMQueue(1);
+    const first = a.openSource(),
+      second = b.openSource();
+    await first.acquire("one");
+    const waiting = first.acquire("two");
+    await second.acquire("one");
+    expect(a.counts()).toEqual({ active: 1, queued: 1 });
+    expect(b.counts()).toEqual({ active: 1, queued: 0 });
+    second.release("one");
+    expect(a.counts()).toEqual({ active: 1, queued: 1 });
+    first.release("one");
+    expect(await waiting).toBe(true);
+    first.release("two");
   });
   it("round-robins sources within a research while keeping each source FIFO", async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    db.createResearch(s);
-    db.mutate(s.research_id, "test_limit", (m) => {
-      m.research.config.effective.llm.max_concurrent_requests = 1;
-    });
-    const researcher = new LLMScheduler(db, s.research_id, "researcher"),
-      worker = new LLMScheduler(db, s.research_id, "worker");
+    const queue = new LLMQueue(1);
+
+    const researcher = new LLMScheduler(queue.openSource(), 30000),
+      worker = new LLMScheduler(queue.openSource(), 30000);
     const release = await researcher.acquire();
     const order: string[] = [];
     const first = researcher.acquire().then((release) => {
       order.push("researcher-first");
       return release;
     });
-    await waitFor(() => count(db, "queued") === 1);
+    await waitFor(() => queue.counts().queued === 1);
     const second = researcher.acquire().then((release) => {
       order.push("researcher-second");
       return release;
     });
-    await waitFor(() => count(db, "queued") === 2);
+    await waitFor(() => queue.counts().queued === 2);
     const other = worker.acquire().then((release) => {
       order.push("worker");
       return release;
     });
-    await waitFor(() => count(db, "queued") === 3);
+    await waitFor(() => queue.counts().queued === 3);
     release();
     const releaseOther = await other;
     expect(order).toEqual(["worker"]);
@@ -344,119 +239,34 @@ describe("real LLM stream leases", () => {
     expect(order).toEqual(["worker", "researcher-first", "researcher-second"]);
     releaseSecond();
   });
-  it("skips a research at its limit without blocking capacity for another research", async () => {
-    const root = await directory(),
-      db = database(root),
-      a = research(root),
-      b = research(root, "bcdefghijklm");
-    a.config.effective.llm.max_concurrent_requests = 1;
-    db.createResearch(a);
-    db.createResearch(b);
-
-    const as = new LLMScheduler(db, a.research_id, "worker"),
-      bs = new LLMScheduler(db, b.research_id, "worker");
-    const releaseA = await as.acquire();
-    let acquiredSecondA = false;
-    const secondA = as.acquire().then((release) => {
-      acquiredSecondA = true;
-      return release;
-    });
-    await waitFor(() => count(db, "queued") === 1);
-    const releaseB = await bs.acquire();
-    expect(count(db)).toBe(2);
-    expect(acquiredSecondA).toBe(false);
-    releaseB();
-    await sleep(80);
-    expect(acquiredSecondA).toBe(false);
-    releaseA();
-    const releaseSecondA = await secondA;
-    releaseSecondA();
-    expect(count(db)).toBe(0);
-  });
-  it.each([1, 40])(
-    "keeps state reads constant and reads fairness once per source with %i queued requests",
-    async (queuedCount) => {
-      const root = await directory(),
-        db = database(root),
-        s = research(root);
-      db.createResearch(s);
-      const ownerStart = (await processIdentity(process.pid))!;
-      const insert = db.db.prepare(
-        "INSERT INTO llm_requests(id,research_id,owner_pid,owner_start_identity,source,status,created_at) VALUES(?,?,?,?,?,?,?)",
-      );
-      // Older scheduling history determines fairness; these later requests must
-      // remain behind the real acquire call in the same source's FIFO queue.
-      db.setMetadata("llm_last_source/" + s.research_id + "/worker", 3);
-      for (let index = 0; index < queuedCount; index++)
-        insert.run(
-          "later-" + index,
-          s.research_id,
-          process.pid,
-          ownerStart,
-          "worker",
-          "queued",
-          Date.now() + 60_000 + index,
-        );
-      const readResearch = vi.spyOn(db, "getResearch");
-      const readSetting = vi.spyOn(db, "metadata");
-      const prepare = vi.spyOn(db.db, "prepare");
-      const release = await new LLMScheduler(
-        db,
-        s.research_id,
-        "worker",
-      ).acquire();
-      expect(readResearch.mock.calls).toEqual([
-        [s.research_id],
-        [s.research_id],
-      ]);
-      expect(
-        readSetting.mock.calls.filter(([key]) => key.startsWith("llm_last_")),
-      ).toEqual([["llm_last_source/" + s.research_id + "/worker"]]);
-      expect(
-        prepare.mock.calls.filter(([sql]) =>
-          /^select .*count\(\*\).*from "llm_requests"/i.test(sql),
-        ),
-      ).toHaveLength(1);
-      release();
-      expect(count(db, "queued")).toBe(queuedCount);
-    },
-  );
   it("keeps occupancy until transport settles after request timeout", async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    s.config.effective.llm.request_timeout_seconds = 0.02;
-    db.createResearch(s);
+    const queue = new LLMQueue(1);
+    const timeoutMs = 20;
     const backend = controlled(),
-      gate = new LLMScheduler(db, s.research_id, "worker").wrapStream(
+      gate = new LLMScheduler(queue.openSource(), timeoutMs).wrapStream(
         backend.provider.streamSimple.bind(backend.provider),
       );
     const running = gate(backend.model, normalizeContext({ messages: [] }));
     await waitFor(() => backend.calls[0]?.signal?.aborted === true);
-    expect(count(db)).toBe(1);
+    expect(queue.counts().active).toBe(1);
     backend.calls[0]!.finish();
     const result = await running.result();
     expect(result.stopReason).toBe("error");
     expect(result.errorMessage).toContain("timeout");
-    await waitFor(() => count(db) === 0);
+    await waitFor(() => queue.counts().active === 0);
   });
   it.each(["request timeout", "caller cancellation", "owner shutdown"])(
     "reports an unresponsive transport after %s without pretending it settled",
     async (cause) => {
-      const root = await directory(),
-        db = database(root),
-        s = research(root);
-      if (cause === "request timeout")
-        s.config.effective.llm.request_timeout_seconds = 0.02;
-      db.createResearch(s);
+      const queue = new LLMQueue(1);
+      const timeoutMs = cause === "request timeout" ? 20 : 30000;
       const backend = controlled();
       const caller = new AbortController();
       const owner = new AbortController();
       const notify = vi.fn();
       const scheduler = new LLMScheduler(
-        db,
-        s.research_id,
-        "worker",
+        queue.openSource(),
+        timeoutMs,
         owner.signal,
         { cancellationGraceMs: 10, onUnresponsiveCancellation: notify },
       );
@@ -481,7 +291,7 @@ describe("real LLM stream leases", () => {
       );
       expect(backend.calls[0]!.signal!.aborted).toBe(true);
       expect(settled).toBe(false);
-      expect(count(db)).toBe(1);
+      expect(queue.counts().active).toBe(1);
       await sleep(20);
       expect(notify).toHaveBeenCalledOnce();
 
@@ -490,21 +300,17 @@ describe("real LLM stream leases", () => {
       expect(result.stopReason).toBe(
         cause === "request timeout" ? "error" : "aborted",
       );
-      expect(count(db)).toBe(0);
+      expect(queue.counts().active).toBe(0);
     },
   );
   it("allows a promptly cancelled transport to settle and retry without escalation", async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    s.config.effective.llm.request_timeout_seconds = 0.02;
-    db.createResearch(s);
+    const queue = new LLMQueue(1);
+    const timeoutMs = 20;
     const backend = controlled();
     const notify = vi.fn();
     const scheduler = new LLMScheduler(
-      db,
-      s.research_id,
-      "researcher",
+      queue.openSource(),
+      timeoutMs,
       undefined,
       { cancellationGraceMs: 30, onUnresponsiveCancellation: notify },
     );
@@ -519,7 +325,7 @@ describe("real LLM stream leases", () => {
       { once: true },
     );
     expect((await running.result()).stopReason).toBe("error");
-    expect(count(db)).toBe(0);
+    expect(queue.counts().active).toBe(0);
     // Native Pi can issue its next attempt because no role failure was reported.
     const retry = gate(backend.model, normalizeContext({ messages: [] }));
     await waitFor(() => backend.calls.length === 2);
@@ -527,17 +333,14 @@ describe("real LLM stream leases", () => {
     expect((await retry.result()).stopReason).toBe("stop");
     await sleep(50);
     expect(notify).not.toHaveBeenCalled();
-    expect(count(db)).toBe(0);
+    expect(queue.counts().active).toBe(0);
   });
   it("does not escalate cancellation of a queued request that never started a transport", async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    s.config.effective.llm.max_concurrent_requests = 1;
-    db.createResearch(s);
+    const queue = new LLMQueue(1);
+
     const backend = controlled();
     const notify = vi.fn();
-    const scheduler = new LLMScheduler(db, s.research_id, "worker", undefined, {
+    const scheduler = new LLMScheduler(queue.openSource(), 30000, undefined, {
       cancellationGraceMs: 10,
       onUnresponsiveCancellation: notify,
     });
@@ -548,41 +351,40 @@ describe("real LLM stream leases", () => {
     )(backend.model, normalizeContext({ messages: [] }), {
       signal: controller.signal,
     });
-    await waitFor(() => count(db, "queued") === 1);
+    await waitFor(() => queue.counts().queued === 1);
     controller.abort();
     expect((await running.result()).stopReason).toBe("aborted");
     await sleep(20);
     expect(notify).not.toHaveBeenCalled();
     expect(backend.calls).toHaveLength(0);
-    expect(count(db, "queued")).toBe(0);
-    expect(count(db)).toBe(1);
+    expect(queue.counts().queued).toBe(0);
+    expect(queue.counts().active).toBe(1);
     release();
   });
   it.each([30 * 24 * 3600, Number.MAX_VALUE])(
     "does not prematurely abort a stream with a %s second request timeout",
     async (seconds) => {
-      const root = await directory(),
-        db = database(root),
-        s = research(root);
-      s.config.effective.llm.request_timeout_seconds = seconds;
-      db.createResearch(s);
+      const queue = new LLMQueue(1);
+      const timeoutMs = seconds * 1000;
       const backend = controlled();
-      const running = new LLMScheduler(db, s.research_id, "worker").wrapStream(
-        backend.provider.streamSimple.bind(backend.provider),
-      )(backend.model, normalizeContext({ messages: [] }));
+      const running = new LLMScheduler(
+        queue.openSource(),
+        timeoutMs,
+      ).wrapStream(backend.provider.streamSimple.bind(backend.provider))(
+        backend.model,
+        normalizeContext({ messages: [] }),
+      );
       await waitFor(() => backend.calls.length === 1);
       await sleep(20);
       expect(backend.calls[0]!.signal!.aborted).toBe(false);
       backend.calls[0]!.finish();
       expect((await running.result()).stopReason).toBe("stop");
-      expect(count(db)).toBe(0);
+      expect(queue.counts().active).toBe(0);
     },
   );
   it("releases on synchronous provider failures and returns Pi error events", async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    db.createResearch(s);
+    const queue = new LLMQueue(1);
+
     const fake = controlled(),
       bad = {
         ...fake.provider,
@@ -590,7 +392,7 @@ describe("real LLM stream leases", () => {
           throw new Error("provider failed");
         },
       } as Provider;
-    const result = await new LLMScheduler(db, s.research_id, "worker")
+    const result = await new LLMScheduler(queue.openSource(), 30000)
       .wrapStream(bad.streamSimple.bind(bad))(
         fake.model,
         normalizeContext({ messages: [] }),
@@ -598,159 +400,60 @@ describe("real LLM stream leases", () => {
       .result();
     expect(result.stopReason).toBe("error");
     expect(result.errorMessage).toContain("provider failed");
-    await waitFor(() => count(db) === 0);
+    await waitFor(() => queue.counts().active === 0);
   });
-  it("reconciles confirmed dead owners while preserving the actual live owner", async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    db.createResearch(s);
-    const insert = db.db.prepare(
-      "INSERT INTO llm_requests(id,research_id,owner_pid,owner_start_identity,source,status,created_at) VALUES(?,?,?,?,?,?,?)",
-    );
-    insert.run(
-      "dead",
-      s.research_id,
-      999999999,
-      "old",
-      "worker",
-      "active",
-      Date.now(),
-    );
-    insert.run(
-      "live",
-      s.research_id,
-      process.pid,
-      (await processIdentity(process.pid))!,
-      "worker",
-      "active",
-      Date.now(),
-    );
-    await new LLMScheduler(db, s.research_id, "worker").reconcile();
-    expect(count(db)).toBe(1);
-    expect(db.db.prepare("SELECT id FROM llm_requests").all()).toEqual([
-      { id: "live" },
-    ]);
-  });
-});
-
-// A zombie retains its PID and creation identity until its parent reaps it.
-it.skipIf(process.platform !== "linux")(
-  "releases zombie-owned LLM slots even while their PID still exists",
-  async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    db.createResearch(s);
-    const pid = 2147483646;
-    db.db
-      .prepare(
-        "INSERT INTO llm_requests(id,research_id,owner_pid,owner_start_identity,source,status,created_at) VALUES(?,?,?,?,?,?,?)",
-      )
-      .run("zombie", s.research_id, pid, "100", "worker", "active", Date.now());
-    const originalRead = (
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      )
-    ).readFile;
-    const readFile = vi.mocked(fsPromises.readFile);
-    readFile.mockImplementation(((
-      path: Parameters<typeof fsPromises.readFile>[0],
-      ...args: [options?: Parameters<typeof fsPromises.readFile>[1]]
-    ) =>
-      path === `/proc/${pid}/stat`
-        ? Promise.resolve(linuxProcessStat(pid, { state: "Z" }))
-        : originalRead(path, args[0] ?? null)) as typeof fsPromises.readFile);
-    try {
-      await new LLMScheduler(db, s.research_id, "supervisor").reconcile();
-      expect(count(db)).toBe(0);
-    } finally {
-      readFile.mockImplementation(originalRead);
-    }
-  },
-);
-
-it("retains request slots when process ownership cannot be established", async () => {
-  const root = await directory(),
-    db = database(root),
-    s = research(root);
-  db.createResearch(s);
-  db.db
-    .prepare(
-      "INSERT INTO llm_requests(id,research_id,owner_pid,owner_start_identity,source,status,created_at) VALUES(?,?,?,?,?,?,?)",
-    )
-    .run(
-      "unknown",
-      s.research_id,
-      12345,
-      "100",
-      "worker",
-      "active",
-      Date.now(),
-    );
-  vi.spyOn(processState, "inspectProcess").mockResolvedValue("unknown");
-  await new LLMScheduler(db, s.research_id, "supervisor").reconcile();
-  expect(count(db)).toBe(1);
 });
 
 it.each(["global", "owner"])(
   "rechecks %s pause atomically when granting a request slot",
   async (kind) => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    db.createResearch(s);
+    const queue = new LLMQueue(1);
+
     const backend = controlled();
-    let checks = 0,
-      ownerAllowed = true;
-    const scheduler = new LLMScheduler(db, s.research_id, "worker", undefined, {
+    let paused = false;
+    const slots = queue.openSource();
+    const scheduler = new LLMScheduler(slots, 30000, undefined, {
       waitBeforeRequest: async () => {
-        if (++checks === 1)
-          queueMicrotask(() => {
-            if (kind === "owner") ownerAllowed = false;
-            else
-              db.mutate(s.research_id, "pause", (m) => {
-                m.research.status = "paused";
-                m.research.pause_reason = "user";
-              });
-          });
+        while (paused) await sleep(5);
       },
-      canRequest: () => ownerAllowed,
+      canRequest: () => !paused,
+    });
+    // Pause after the grant but before the awaiting Agent receives it.
+    const grant = slots.acquire;
+    vi.spyOn(slots, "acquire").mockImplementationOnce(async (id) => {
+      const granted = await grant(id);
+      paused = true;
+      if (kind === "global") queue.suspend();
+      else slots.suspend();
+      return granted;
     });
     const response = scheduler.wrapStream(
       backend.provider.streamSimple.bind(backend.provider),
     )(backend.model, normalizeContext({ messages: [] }));
-    await waitFor(() => checks >= 1);
+    await waitFor(() => paused);
     await sleep(60);
     expect(backend.calls).toHaveLength(0);
-    expect(count(db)).toBe(0);
-    ownerAllowed = true;
-    db.mutate(s.research_id, "resume", (m) => {
-      m.research.status = "running";
-      m.research.pause_reason = null;
-    });
+    expect(queue.counts().active).toBe(0);
+    paused = false;
     await waitFor(() => backend.calls.length === 1);
     backend.calls[0]!.finish();
     await response.result();
-    expect(count(db)).toBe(0);
+    expect(queue.counts().active).toBe(0);
   },
 );
 
 it.each(["resume", "cancel"])(
   "removes a suspended owner's queue position while healthy requests continue (%s)",
   async (action) => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    s.config = mergeConfig({ llm: { max_concurrent_requests: 1 } });
-    db.createResearch(s);
+    const queue = new LLMQueue(1);
+
     const suspendedOwner = new AbortController();
     const healthyOwner = new AbortController();
     let suspended = false;
+    const suspendedSlots = queue.openSource();
     const waitingScheduler = new LLMScheduler(
-      db,
-      s.research_id,
-      "suspended-worker",
+      suspendedSlots,
+      30000,
       suspendedOwner.signal,
       {
         canRequest: () => !suspended,
@@ -764,9 +467,8 @@ it.each(["resume", "cancel"])(
       },
     );
     let releaseHolder: (() => void) | undefined = await new LLMScheduler(
-      db,
-      s.research_id,
-      "holder",
+      queue.openSource(),
+      30000,
     ).acquire();
     let releaseWaiting: (() => void) | undefined;
     let releaseHealthy: (() => void) | undefined;
@@ -781,24 +483,20 @@ it.each(["resume", "cancel"])(
     );
     let healthy: Promise<void> | undefined;
     try {
-      await waitFor(() => count(db, "queued") === 1);
+      await waitFor(() => queue.counts().queued === 1);
       suspended = true;
-      await waitFor(() => count(db, "queued") === 0);
-      healthy = new LLMScheduler(
-        db,
-        s.research_id,
-        "healthy-worker",
-        healthyOwner.signal,
-      )
+      suspendedSlots.suspend();
+      await waitFor(() => queue.counts().queued === 0);
+      healthy = new LLMScheduler(queue.openSource(), 30000, healthyOwner.signal)
         .acquire()
         .then((release) => {
           releaseHealthy = release;
         });
-      await waitFor(() => count(db, "queued") === 1);
+      await waitFor(() => queue.counts().queued === 1);
       releaseHolder();
       releaseHolder = undefined;
       await waitFor(() => releaseHealthy !== undefined);
-      expect(db.getResearch(s.research_id).status).toBe("running");
+
       expect(releaseWaiting).toBeUndefined();
       releaseHealthy!();
       releaseHealthy = undefined;
@@ -814,8 +512,8 @@ it.each(["resume", "cancel"])(
         await waiting;
         expect(waitingError).toBe(reason);
       }
-      expect(count(db)).toBe(0);
-      expect(count(db, "queued")).toBe(0);
+      expect(queue.counts().active).toBe(0);
+      expect(queue.counts().queued).toBe(0);
     } finally {
       suspendedOwner.abort();
       healthyOwner.abort();
@@ -826,3 +524,65 @@ it.each(["resume", "cancel"])(
     }
   },
 );
+
+it("removes queued and active requests on exit without affecting other launches", async () => {
+  const queue = new LLMQueue(2);
+  const gone = queue.openSource(),
+    survivor = queue.openSource();
+  await gone.acquire("same");
+  await survivor.acquire("same");
+  const stale = gone.acquire("waiting");
+  const next = survivor.acquire("waiting");
+  gone.close();
+  expect(await stale).toBe(false);
+  expect(await next).toBe(true);
+  gone.close();
+  gone.release("same");
+  await expect(gone.acquire("late")).rejects.toThrow("exited");
+  expect(queue.counts()).toEqual({ active: 2, queued: 0 });
+  survivor.close();
+  expect(queue.counts()).toEqual({ active: 0, queued: 0 });
+});
+
+it("returns a slot when cancellation overtakes a delayed grant reply", async () => {
+  const queue = new LLMQueue(1),
+    source = queue.openSource();
+  const controller = new AbortController();
+  let reply!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    reply = resolve;
+  });
+  const scheduler = new LLMScheduler(
+    {
+      async acquire(id) {
+        const granted = await source.acquire(id);
+        await delayed;
+        return granted;
+      },
+      release: source.release,
+    },
+    30000,
+  );
+  const cancelled = expect(
+    scheduler.acquire(controller.signal),
+  ).rejects.toThrow("cancelled");
+  await waitFor(() => queue.counts().active === 1);
+  controller.abort(new Error("cancelled"));
+  await cancelled;
+  expect(queue.counts()).toEqual({ active: 0, queued: 0 });
+  reply();
+});
+
+it("defers all queued sources on pause but retains active transports", async () => {
+  const queue = new LLMQueue(1),
+    first = queue.openSource(),
+    second = queue.openSource();
+  await first.acquire("active");
+  const pending = [first.acquire("one"), second.acquire("two")];
+  queue.suspend();
+  expect(await Promise.all(pending)).toEqual([false, false]);
+  expect(queue.counts()).toEqual({ active: 1, queued: 0 });
+  first.release("active");
+  expect(await second.acquire("again")).toBe(true);
+  second.release("again");
+});
