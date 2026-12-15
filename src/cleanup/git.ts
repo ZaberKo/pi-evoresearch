@@ -23,9 +23,21 @@ async function batch(repo: string, args: string[], lines: string[]) {
 }
 
 export type Ref = { name: string; oid: string };
+export type Checkout = { path: string; head: string; present: boolean };
 
 export async function removeRefs(repo: string, refs: Ref[]) {
   if (!refs.length) return;
+  // Removing large checkouts can take a while. Unlike git branch -D,
+  // update-ref would also delete a branch checked out during that time.
+  const trees = await git(repo, ["worktree", "list", "--porcelain", "-z"]);
+  const checkedOut = new Set(
+    trees.split("\0").filter((field) => field.startsWith("branch ")),
+  );
+  for (const { name } of refs)
+    if (checkedOut.has("branch " + name))
+      fail(
+        `Branch ${name} is now checked out. Switch away from it and retry cleanup.`,
+      );
   // One transaction. Abort if a branch or run ref has moved since confirmation.
   await batch(
     repo,
@@ -94,10 +106,52 @@ async function standardStorage(repo: string, folder: string) {
   );
 }
 
+// A reset can leave a commit reachable only through the Worker branch's
+// reflog, even after automatic worktree removal. Read just those reflogs.
+async function workerHistory(repo: string, refs: Ref[]) {
+  const tips = new Set(refs.map((ref) => ref.oid));
+  const branches = refs
+    .filter((r) => r.name.startsWith("refs/heads/"))
+    .map((r) => r.name);
+  if (branches.length) {
+    const log = await batch(
+      repo,
+      ["rev-list", "--walk-reflogs", "--stdin"],
+      branches,
+    );
+    for (const oid of log.toString("ascii").split("\n")) if (oid) tips.add(oid);
+  }
+  return tips;
+}
+
+// git add writes the LFS content before the first commit. Only inspect
+// changed index entries so large inherited trees aren't scanned per Worker.
+async function stagedBlobs(tree: Checkout) {
+  const diff = await git(tree.path, [
+    "diff-index",
+    "--cached",
+    "--raw",
+    "--no-abbrev",
+    "--no-renames",
+    "--ignore-submodules=all",
+    "-z",
+    tree.head,
+    "--",
+  ]);
+  const fields = diff.split("\0");
+  const blobs = [];
+  // Each raw record is a header followed by a NUL-delimited filename.
+  for (let i = 0; i < fields.length - 1; i += 2) {
+    const [, mode, , oid] = fields[i]!.split(" ");
+    if (mode?.startsWith("100") && oid && !/^0+$/.test(oid)) blobs.push(oid);
+  }
+  return blobs;
+}
+
 export async function planLfs(
   repo: string,
   common: string,
-  refs: Ref[],
+  { refs, checkouts }: { refs: Ref[]; checkouts: Checkout[] },
   baselines: string[],
 ) {
   if (!refs.length) return;
@@ -110,8 +164,13 @@ export async function planLfs(
     return;
   // A custom cache can be shared across otherwise unrelated repositories.
   if (!(await standardStorage(repo, folder))) return { skipped: true as const };
+  const tips = await workerHistory(repo, refs);
+  for (const tree of checkouts) {
+    if (!tree.present) continue;
+    for (const blob of await stagedBlobs(tree)) tips.add(blob);
+  }
   const candidates = await lfsObjects(repo, [
-    ...new Set(refs.map((ref) => ref.oid)),
+    ...tips,
     ...[...new Set(baselines)].map((oid) => "^" + oid),
   ]);
   return { skipped: false as const, folder, candidates };

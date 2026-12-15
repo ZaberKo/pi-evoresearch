@@ -8,12 +8,22 @@ import { executionProcessState } from "../resources/process-group.js";
 import { Store } from "../store/index.js";
 import { researches, workers } from "../store/schema.js";
 import { requireSupervisorCommandCleanup } from "../supervisor/processes.js";
-import { claimCleanup, projectIdentity } from "../supervisor/project.js";
+import {
+  claimCleanup,
+  projectIdentity,
+  recordProjectCleanup,
+} from "../supervisor/project.js";
 import { listRoleRuntimes } from "../supervisor/role-runtime.js";
 import { researchTask } from "../task/index.js";
 import { workerPaths } from "../worker-paths.js";
 import { errorMessage, fail, inside } from "../util.js";
-import { cleanLfs, planLfs, removeRefs, type Ref } from "./git.js";
+import {
+  cleanLfs,
+  planLfs,
+  removeRefs,
+  type Checkout,
+  type Ref,
+} from "./git.js";
 
 type Select = (title: string, choices: string[]) => Promise<string | undefined>;
 const idPattern = /^[a-z0-9]{12}$/;
@@ -124,7 +134,7 @@ async function inventory(store: Store, repo: string, ids: Set<string>) {
     if (symbolic) fail("Refusing to delete symbolic ref " + name);
     refs.push({ name, oid });
   }
-  const checkouts: { path: string; head: string }[] = [];
+  const checkouts: Checkout[] = [];
   const trees = await git(repo, ["worktree", "list", "--porcelain", "-z"]);
   for (const entry of trees.split("\0\0")) {
     if (!entry) continue;
@@ -134,10 +144,17 @@ async function inventory(store: Store, repo: string, ids: Set<string>) {
     const path = resolve(field("worktree")!);
     const expected = branches.get(field("branch") ?? "");
     if (!expected && !directories.some((dir) => inside(dir, path))) continue;
+    if (path === repo)
+      fail(
+        "The current branch belongs to the selected research. Switch to a branch you want to keep and run /evoresearch clean again.",
+      );
     if (expected !== path || fields.some((f) => /^locked(?: |$)/.test(f)))
       fail(`Cannot remove a locked, moved or unrelated worktree: ${path}`);
-    await directory(path);
-    checkouts.push({ path, head: field("HEAD")! });
+    checkouts.push({
+      path,
+      head: field("HEAD")!,
+      present: await directory(path),
+    });
   }
   return { directories, checkouts, refs };
 }
@@ -172,7 +189,7 @@ function confirmation(
       : lfs?.candidates.size
         ? "Delete local Git LFS objects used only by this selection."
         : "No local Git LFS objects to delete.",
-    "Keep baseline branches, SQLite records and Pi sessions.",
+    "Keep the current checkout, baseline branches, SQLite records and Pi sessions.",
     "Cleanup is permanent. You cannot fork the cleaned research or recover its logs.",
   ].join("\n");
 }
@@ -228,7 +245,7 @@ export async function cleanResearch(cwd: string, db: string, select: Select) {
     const lfs = await planLfs(
       repo,
       common,
-      plan.refs,
+      plan,
       selected.map((r) => r.baseline.commit),
     );
     const confirm = "Delete permanently";
@@ -258,9 +275,7 @@ export async function cleanResearch(cwd: string, db: string, select: Select) {
       await checkStopped(store, ids);
       try {
         await removeFiles(repo, plan);
-        store.immediate(() => {
-          for (const id of ids) store.markResearchCleaned(id);
-        });
+        recordProjectCleanup(store, common, ids);
       } catch (error) {
         fail(
           "Cleanup stopped. Some files or refs may already have been removed. " +

@@ -105,6 +105,8 @@ it("skips the picker for one research, defaults to cancel, and rechecks changed 
 it("only deletes the chosen research, including archived refs and exclusive LFS content", async () => {
   const { add, first, repo, db, clean, lfs, baseline, commit } = await setup();
   const second = await add("bbbbbbbbbbbb", "xxxxxxxxxxxx");
+  const owner = "project_owner:" + (await projectIdentity(repo));
+  db.setMetadata(owner, second.id);
   git(repo, "branch", "evo-zzzzzzzzzzzz");
   await writeFile(join(first.path, "scratch"), "uncommitted");
   const select = vi.fn(
@@ -116,6 +118,7 @@ it("only deletes the chosen research, including archived refs and exclusive LFS 
   expect(result).toContain("Removed 1 local Git LFS");
   expect(existsSync(first.dir)).toBe(false);
   expect(existsSync(second.path)).toBe(true);
+  expect(db.metadata(owner)).toBe(second.id);
   expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(
     first.path,
   );
@@ -137,6 +140,7 @@ it("only deletes the chosen research, including archived refs and exclusive LFS 
   git(repo, "worktree", "remove", second.path);
   await clean(accept);
   expect(git(repo, "show-ref")).not.toContain(second.branch);
+  expect(db.metadata(owner)).toBeUndefined();
   expect(existsSync(join(repo, ".evoresearch"))).toBe(false);
   expect(lfs("shared")).toBe(false);
   expect(lfs("baseline")).toBe(true);
@@ -248,4 +252,82 @@ it("recovers a stale cleanup claim and blocks a pending start once cleaned", asy
   expect(await clean(accept)).toContain("Cleaned 1 research run");
   expect(db.metadata(key)).toBeUndefined();
   expect(() => db.immediate(claim)).toThrow(/cleaned up/);
+});
+
+it("restores the prepared Git state without switching branches or changing the user's work", async () => {
+  const { repo, first, clean, add, baseline, commit, lfs } = await setup();
+  const second = await add("bbbbbbbbbbbb", "xxxxxxxxxxxx", first.id);
+  git(repo, "switch", "-qc", "user-work");
+  await writeFile(join(repo, "notes"), "user work");
+  git(repo, "add", "notes");
+  git(repo, "commit", "-qm", "independent changes");
+  await writeFile(join(repo, "local.bin"), "staged user data");
+  git(repo, "add", "local.bin");
+  await writeFile(join(repo, "notes"), "in progress");
+  await writeFile(join(repo, "scratch"), "personal");
+  const snapshot = () => ({
+    head: git(repo, "rev-parse", "HEAD"),
+    branch: git(repo, "symbolic-ref", "HEAD"),
+    index: git(repo, "ls-files", "--stage"),
+    diff: git(repo, "diff", "--binary"),
+    untracked: git(repo, "ls-files", "--others", "--exclude-standard"),
+  });
+  const before = snapshot();
+  await writeFile(join(first.path, "src/ignored.js"), "ignored");
+  await writeFile(join(first.path, "src/model.js"), "uncommitted");
+  await writeFile(join(first.path, "new.bin"), "only staged by worker");
+  git(first.path, "add", "new.bin");
+  expect(lfs("only staged by worker")).toBe(true);
+  await clean(
+    async (_, options) =>
+      options.find((o) => o.startsWith("All ")) ?? options[1],
+  );
+  expect(snapshot()).toEqual(before);
+  expect(git(repo, "rev-parse", baseline)).toBe(commit);
+  expect(
+    git(
+      repo,
+      "for-each-ref",
+      "--format=%(refname)",
+      "refs/heads/evo-*",
+      "refs/evoresearch/runs/",
+    ),
+  ).toBe("refs/heads/" + baseline);
+  expect(
+    git(repo, "worktree", "list", "--porcelain").match(/^worktree /gm),
+  ).toHaveLength(1);
+  expect(existsSync(join(repo, ".evoresearch"))).toBe(false);
+  for (const value of ["baseline", "staged user data"])
+    expect(lfs(value)).toBe(true);
+  for (const value of [
+    first.workerId,
+    second.workerId,
+    "shared",
+    "only staged by worker",
+  ])
+    expect(lfs(value), value).toBe(false);
+});
+
+it("cleans LFS data from a rolled-back Worker commit after automatic worktree removal", async () => {
+  const { repo, first, clean, lfs } = await setup();
+  await writeFile(join(first.path, "discarded.bin"), "rolled back");
+  git(first.path, "add", "discarded.bin");
+  git(first.path, "commit", "-qm", "discarded worker change");
+  git(first.path, "reset", "--hard", "HEAD^");
+  git(repo, "worktree", "remove", first.path);
+  expect(lfs("rolled back")).toBe(true);
+  await clean(accept);
+  expect(lfs("rolled back")).toBe(false);
+  expect(lfs("baseline")).toBe(true);
+});
+
+it("keeps the current branch intact when it is itself selected for deletion", async () => {
+  const { first, repo, clean } = await setup();
+  git(repo, "worktree", "remove", first.path);
+  git(repo, "switch", "-q", first.branch);
+  const before = git(repo, "show-ref");
+  await expect(clean(accept)).rejects.toThrow(/current branch/);
+  expect(git(repo, "branch", "--show-current")).toBe(first.branch);
+  expect(git(repo, "show-ref")).toBe(before);
+  expect(existsSync(first.dir)).toBe(true);
 });

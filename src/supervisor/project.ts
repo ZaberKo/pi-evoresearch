@@ -21,6 +21,7 @@ export async function projectIdentity(repo: string): Promise<string> {
   );
 }
 
+const ownerKey = (common: string) => "project_owner:" + common;
 const cleanupKey = (common: string) => "project_cleanup:" + common;
 type CleanupOwner = { pid: number; start: string | null };
 
@@ -55,6 +56,20 @@ export async function claimCleanup(store: Store, common: string) {
   return () => store.deleteMetadata(cleanupKey(common));
 }
 
+/** A cleaned run has already passed the process checks. Future starts need no handoff from it. */
+export function recordProjectCleanup(
+  store: Store,
+  common: string,
+  ids: Set<string>,
+) {
+  store.immediate(() => {
+    for (const id of ids) store.markResearchCleaned(id);
+    const key = ownerKey(common);
+    const previous = store.metadata<string>(key);
+    if (previous && ids.has(previous)) store.deleteMetadata(key);
+  });
+}
+
 /** Shared by frontend preflight and the Supervisor's atomic ownership claim. */
 export function projectConflictMessage(
   researchId: string,
@@ -73,7 +88,7 @@ export async function projectClaim(
   const common = await projectIdentity(
     researchTask(store.getResearch(researchId)).repo,
   );
-  const key = "project_owner:" + common;
+  const key = ownerKey(common);
   await checkCleanupOwner(store, common);
   const previous = store.metadata<string>(key);
   const ownerIdentity = (

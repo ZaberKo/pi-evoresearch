@@ -599,6 +599,12 @@ it.each([false, true])(
     vi.mocked(client.checkTask).mockResolvedValue({
       path: "/tmp/research.md",
       project: [
+        {
+          research: { ...fixture.research, research_id: "cleaned" },
+          owner: "stopped",
+          unclean: true,
+          cleaned: true,
+        },
         { research: fixture.research, owner: "stopped", unclean },
         {
           research: { ...fixture.research, research_id: "another" },
@@ -622,6 +628,9 @@ it.each([false, true])(
       hasUI: true,
       ui: { notify },
     } as unknown as ExtensionCommandContext);
+    expect(notify.mock.calls[0]?.[0]).not.toContain(
+      "Existing research: cleaned",
+    );
     expect(notify).toHaveBeenCalledExactlyOnceWith(
       expect.stringMatching(
         /Existing research: research[\s\S]*Existing research: another[\s\S]*Task checks passed/,

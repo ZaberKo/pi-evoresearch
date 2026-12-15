@@ -414,19 +414,18 @@ export default function evoresearch(pi: ExtensionAPI) {
               ? await checkTask(ctx.cwd, projectTrusted)
               : null;
           const project = checked?.project ?? (await checkProject(ctx.cwd));
-          const existing = project
-            .filter((record) => !record.cleaned)
-            .map(
-              (record) =>
-                "Existing research: " +
-                record.research.research_id +
-                " · " +
-                record.owner +
-                (record.unclean
-                  ? " · previous exit was incomplete; interruption records reconciled (actual exit time/cause unknown)."
-                  : ""),
-            );
-          const checkLevel = project.some((record) => record.unclean)
+          const retained = project.filter((record) => !record.cleaned);
+          const existing = retained.map(
+            (record) =>
+              "Existing research: " +
+              record.research.research_id +
+              " · " +
+              record.owner +
+              (record.unclean
+                ? " · previous exit was incomplete; interruption records reconciled (actual exit time/cause unknown)."
+                : ""),
+          );
+          const checkLevel = retained.some((record) => record.unclean)
             ? "warning"
             : "info";
           if (checked) {
@@ -449,8 +448,7 @@ export default function evoresearch(pi: ExtensionAPI) {
                 active.owner === "unknown",
               ),
             );
-          const saved = project
-            .filter((record) => !record.cleaned)
+          const saved = retained
             .map(({ research }) => research)
             .filter((research) => research.supervisor_instance_id);
           let parentResearchId: string | undefined;
