@@ -90,33 +90,7 @@ it("refreshes in place and receives notifications saved during the summary", asy
       },
     }),
   );
-  let dispatch = Promise.resolve();
-  const pump = setInterval(() => {
-    dispatch = dispatch.then(async () => {
-      for (const item of f.store.pending(f.s.research_id, "supervisor")) {
-        try {
-          f.store.finish(
-            item.id,
-            await f.internal.dispatch(
-              item.id,
-              item.method,
-              JSON.parse(item.args),
-            ),
-          );
-        } catch (error) {
-          f.store.finish(
-            item.id,
-            null,
-            error instanceof Error ? error.message : String(error),
-          );
-        }
-      }
-    });
-  }, 5);
-  f.onCleanup(async () => {
-    clearInterval(pump);
-    await dispatch;
-  });
+
   await f.internal.launch("researcher");
   try {
     await summarizing.promise;
@@ -169,7 +143,6 @@ it("refreshes in place and receives notifications saved during the summary", asy
   } finally {
     release.resolve();
     f.supervisor.stop();
-    // Keep the request pump alive until the runner has published its final session.
     await roleWork?.catch(() => undefined);
   }
 });

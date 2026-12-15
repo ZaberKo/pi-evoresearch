@@ -267,17 +267,14 @@ it("allows a failed Worker's current nonce to finalize its experiment but forbid
     f.store.saveEvaluation(m, evaluation);
     f.store.saveWorker(m, { ...f.w, status: "evaluating" });
   });
-  f.store.enqueue(
-    f.s.research_id,
-    "supervisor",
-    "begin_evaluation",
-    {
+  vi.spyOn(f.supervisor.operations, "pump").mockImplementation(() => {});
+  const pending = expect(
+    options.submit("pending-experiment", "begin_evaluation", {
       actor,
       worker_id: f.w.worker_id,
       command: "pending experiment",
-    },
-    "pending-experiment",
-  );
+    }),
+  ).rejects.toMatchObject({ code: "request_cancelled" });
   await f.internal.dispatch("worker-failed", "failed", {
     actor,
     error: "API request failed",
@@ -338,9 +335,7 @@ it("allows a failed Worker's current nonce to finalize its experiment but forbid
     cancelled: true,
     begin_request_id: "pending-experiment",
   });
-  expect(f.store.response("pending-experiment")).toMatchObject({
-    error_code: "request_cancelled",
-  });
+  await pending;
 
   for (const method of [
     "finish_evaluation",
@@ -413,27 +408,27 @@ it("records a Worker crash once and aborts only its pending Reviewer", async () 
 
 it("cancels pending role commands after a crash without deleting queued human input", async () => {
   const failure = deferred<void>();
+  const ready = deferred<RunnerOptions>();
   const f = await supervisorFixture({
-    runRole: async () => {
+    runRole: async (options) => {
+      ready.resolve(options);
       await failure.promise;
       throw new Error("Researcher crashed");
     },
   });
   await f.internal.launch("researcher");
-  f.store.enqueue(f.s.research_id, "researcher", "compact", {}, "old-compact");
+  const original = await ready.promise;
+  original.compactRequests!.set("old-compact", "instructions");
   f.supervisor.service.message(
     "Continue when available",
     "queue",
     "human-input",
   );
   failure.resolve();
-  await vi.waitFor(() => {
-    expect(f.store.response("old-compact")).toMatchObject({
-      error_code: "request_cancelled",
-      finished_at: expect.any(Number),
-    });
-  });
-  expect(f.store.pending(f.s.research_id, "researcher")).toEqual([]);
+  await vi.waitFor(() =>
+    expect(f.supervisor.service.research().researcher_status).toBe("failed"),
+  );
+  expect(original.compactRequests!.size).toBe(0);
   expect(
     f.store
       .messages(f.s.research_id, true)

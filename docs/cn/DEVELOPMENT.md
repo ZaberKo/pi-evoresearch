@@ -141,7 +141,7 @@ Population 的第一位 Worker `Reduce attention heads` 有两轮已完成审查
 
 普通和 10k 数据分别缓存在 Git 忽略的 `.evoresearch-fixtures/cache/standard/` 和 `.evoresearch-fixtures/cache/10k/`。TUI、Dashboard 和三种研究状态共用对应规模的缓存。启动时复制 SQLite，并把时间线平移到本次启动时间，原来的时间间隔保持不变。Git worktree、日志和示例会话作为共享样本读取。退出只清理本次运行的目录，收件箱和状态修改也只写入本次的 SQLite。
 
-生成源码、相关数据层源码或依赖锁文件变化时，下次启动自动生成新缓存。也可在命令末尾加 `--refresh-cache` 立即重建所选规模，例如 `pnpm dev:fixtures-10k dashboard --refresh-cache`。旧版本会保留给仍在运行的预览读取。关闭所有预览后，可删除 `.evoresearch-fixtures/cache/` 回收空间。
+生成源码、相关数据层源码或依赖锁文件变化时，下次启动自动生成新缓存。预览也会检查 Git 仓库的 `.git`、研究的 `worktrees/` 目录和数据库登记的 Pi 会话文件，发现缺失就重建。启动时不会逐一检查实验文件。如果手动删除过某个 Worker 的日志或结果，可在命令末尾加 `--refresh-cache` 重建所选规模，例如 `pnpm dev:fixtures-10k dashboard --refresh-cache`。旧版本会保留给仍在运行的预览读取。关闭所有预览后，可删除 `.evoresearch-fixtures/cache/` 回收空间。
 
 ## 10,000 个 Worker 的界面预览
 

@@ -40,7 +40,7 @@ Researcher 在研究目录工作，没有自己的候选代码 worktree。Worker
 
 后台进程的启动和原始 stdout/stderr（包括插件 console 输出）写入上述诊断文件，不输出到前台终端，不写入原生会话 JSONL，也不作为模型上下文。它们与正式实验的 `run-<n>/execution.log` 分开；后者仍是需要提交的实验记录。
 
-`research_id`、`worker_id`、`evaluation_id` 使用 12 字符随机 ID。`run-<n>/` 是单个 Worker 内的执行序号，失败后不回收。实际路径也存入数据库，无需通过 ID 猜路径。
+`research_id`、`worker_id`、`evaluation_id` 使用 12 字符随机 ID。`run-<n>/` 是单个 Worker 内的执行序号，失败后不回收。Store 从项目根目录、研究 ID、Worker ID 和运行序号还原这些路径，详见[路径如何还原](DATABASE.md#路径如何还原)。
 
 ## baseline 与实验文件提交
 
@@ -82,7 +82,7 @@ Researcher refresh 保留原进程和 Agent，继续写同一个会话文件，�
 
 pi-subagents 的助手会话默认放在父 JSONL 旁边的同名目录内，由上游按运行 ID、前后台任务及 fork 等方式继续分组。显式 `sessionDir` 或插件的 `defaultSessionDir` 可改变位置；没有父会话路径时，上游使用临时目录。详见 [Subagent 会话存储](SUBAGENTS.md#助手会话存储)。这些对话与研究目录中的进程诊断日志不同，备份会话时应连同助手目录一起保留。
 
-数据库不把整段对话复制进 Worker JSON，而是保存引用：
+Worker JSON 只保存会话引用。下例展示 Store 返回的对象，其中 `file_path` 从 `session_files` 表补齐。
 
 ```json
 {
@@ -130,7 +130,7 @@ Windows 先探测 PID 是否存在，明确已退出时不再启动 PowerShell �
 
 新研究及其 Researcher 在 Supervisor 取得所有权前均记录为 `stopped`。Supervisor 在取得所有权的同一事务中将新研究设为 `running`、Researcher 设为 `starting`，创建新的 `supervisor_instance_id` 并保存运行记录。若启动握手失败，前台先确认所启动的子进程退出，再调用统一收尾入口；尚未取得实例的失败启动保留 stopped 并记录原始失败说明，不伪造 Supervisor 运行记录。并发启动已推进状态时，不以旧失败覆盖新状态。`/evoresearch stop` 请求后台取消 Researcher、Worker、Reviewer 和托管进程，补记日志和中断状态；它只停止已连接的研究，不关闭前台 Pi。完成后保留当前研究的只读查看，允许随后 start。若角色或托管进程未及时结束，stop 返回“仍在停止”的错误，Supervisor 继续收尾并保留项目占用，期间不能启动另一项研究。收尾写入失败明确报错，不宣称日志已完整保存。
 
-数据库收尾集中在 `supervisor/recovery.ts`。正常 stop 先取消角色并等待退出、处理最终登记；强杀后由 Pi 启动检查或 `check`、`attach`、`start` 等命令触发相同的恢复流程。确认旧角色及守护进程退出后，在一个 SQLite 写事务中登记全部未完成任务的中断、取消未处理命令、清理已退出拥有者的 LLM 请求、关闭 runtime、撤销该研究的管理及角色 token、写入 stopped 状态与实例 exit。各实体仍有独立事件，但整次收尾一起提交；任何写入失败都会整体回滚，下一次核对重新执行业务收尾。恢复不检查 Git 输出引用，不补记未登记的 output_commit，也不修改分支、暂存区或推断测量成功。取证结果与进程清理回执先保存，供重试复用；它们不将任务提前标记为结束。进程探测与 ProcessGuard 清理回执在事务前处理，不在持锁期间等待进程。异步实验结束或进程核对返回后仍需检查当前实例，旧回调不能在封存或新实例接管后改变结果。
+数据库收尾集中在 `supervisor/recovery.ts`。正常 stop 先取消角色并等待退出、处理最终登记；强杀后由 Pi 启动检查或 `check`、`attach`、`start` 等命令触发相同的恢复流程。确认旧角色及守护进程退出后，在一个 SQLite 写事务中登记全部未完成任务的中断、清理已退出拥有者的 LLM 请求、关闭 runtime、撤销该研究的管理及角色 token、写入 stopped 状态与实例 exit。各实体仍有独立事件，但整次收尾一起提交；任何写入失败都会整体回滚，下一次核对重新执行业务收尾。恢复不检查 Git 输出引用，不补记未登记的 output_commit，也不修改分支、暂存区或推断测量成功。取证结果与进程清理回执先保存，供重试复用；它们不将任务提前标记为结束。进程探测与 ProcessGuard 清理回执在事务前处理，不在持锁期间等待进程。异步实验结束或进程核对返回后仍需检查当前实例，旧回调不能在封存或新实例接管后改变结果。
 
 用户 stop 的 exit 原因为 `user_stop`；Supervisor 自身致命故障后收尾退出记录 `supervisor_error` 和原始错误；Supervisor 消失且没有 exit 时记录 `unclean_exit` 和发现时间，不猜测是强杀、崩溃还是断电。恢复先读取最后业务 event 与原生会话（含 subagent）的完整记录时间，将最后可信活动作为估算结束时间保存到 supervisor_run.last_activity_at；缺少会话时退回业务 event。取证在旧进程的收尾等待之前完成，避免把恢复期间的取消消息或修复事件算成原运行时长。界面明确标注估算，不冒充实际退出时刻；重复核对不改变已保存的估算。并发核对时，较慢的旧操作不会覆盖已完成的收尾或新实例状态。前台 Pi 退出不写研究退出记录。角色仍持有的 LLM 请求槽在传输结束或确认角色退出后释放。
 
@@ -181,7 +181,7 @@ Supervisor 的凭据还记录启动它的 Supervisor PID 和启动身份（`owne
 
 可执行收尾的角色在失败或停止时，仍会保存最终原生会话引用，包括模型报错和工具取消后产生的记录。失败、中断或取消的 Worker，以及未完成审查的 Reviewer，允许补齐这些会话记录；已接纳的完成/放弃结果及完成审查的会话边界保持不变。SIGKILL 无法执行这一步，保留最后一次已确认的引用，不把未知内容补进历史。
 
-角色退出时取消其未完成的控制命令（如 `/compact`），避免在后续会话中重放；人类输入和 Worker 通知所在的 inbox 继续保留。研究暂停或 Researcher 不处于 running/idle 时，不接收新的人工输入或手动压缩请求。LLM 名额按进程身份和退出状态回收，僵尸进程视为已退出，身份无法确认时继续保留占用。
+手动压缩命令只交给当前 Researcher 进程，退出后不会重放。人类输入和 Worker 通知所在的 inbox 继续保留。研究暂停或 Researcher 不处于 running/idle 时，不接收新的人工输入或手动压缩请求。LLM 名额按进程身份和退出状态回收，僵尸进程视为已退出，身份无法确认时继续保留占用。
 
 清理结果未确认时保留错误和容量约束，需要排查残留进程，不能仅修改 Agent 状态来假定资源已释放。正常管道收尾会继续读取已写入输出；强制终止 Windows 命令 Job 会同时终止启动助手，因此仍在助手内存或尚未转发的管道输出不能保证保存。
 

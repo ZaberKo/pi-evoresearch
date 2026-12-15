@@ -39,7 +39,7 @@ import { managedBashTool, createEvaluationOperations } from "./shell.js";
 import { createBackgroundExtension } from "../background/extension.js";
 import type { ProcessGuard } from "../resources/process-guard.js";
 import type { ResearchSession } from "../pi/session.js";
-import { request } from "./rpc.js";
+import { request, type Submit } from "./rpc.js";
 import { inboxMessageIds, NotificationInbox } from "./notification-inbox.js";
 import { errorMessage, hash, id, sleep } from "../util.js";
 import { processIdentity } from "../process/identity.js";
@@ -47,6 +47,8 @@ import { SessionPublisher } from "./session-publisher.js";
 import { ResearcherInbox } from "./researcher-inbox.js";
 
 export interface RunnerOptions {
+  submit: Submit;
+  compactRequests?: Map<string, string | undefined>;
   role: Role;
   researchId: string;
   dbPath: string;
@@ -67,14 +69,9 @@ export interface RunnerOptions {
 import {
   durableSessionReference,
   lastAssistant,
-  roleMailbox,
   settledRoleError,
 } from "./lifecycle.js";
-export {
-  durableSessionReference,
-  roleMailbox,
-  settledRoleError,
-} from "./lifecycle.js";
+export { durableSessionReference, settledRoleError } from "./lifecycle.js";
 
 export function runRole(options: RunnerOptions): Promise<void> {
   if (
@@ -153,15 +150,7 @@ async function runRoleWithStore(
     requestId = id(),
     signal = controller.signal,
   ) =>
-    request<T>(
-      store,
-      research.research_id,
-      "supervisor",
-      method,
-      { actor, ...args },
-      requestId,
-      signal,
-    );
+    request<T>(options.submit, method, { actor, ...args }, requestId, signal);
   let unbind: () => void = () => {};
   let unsubscribe: () => void = () => {};
   let fatal: unknown;
@@ -248,6 +237,7 @@ async function runRoleWithStore(
               worker!,
               actor,
               {
+                submit: options.submit,
                 guard: options.shellGuard,
                 ownerSignal: options.signal,
                 shellPath: handle?.session.settingsManager.getShellPath(),
@@ -293,7 +283,7 @@ async function runRoleWithStore(
     render: async (message) => message.text,
     onError: failRole,
   });
-  const inFlightCommands = new Set<string>();
+
   const maintenance = new Set<Promise<unknown>>();
   let activityReports: Promise<unknown> = Promise.resolve();
   let sessionPublisher: SessionPublisher | undefined;
@@ -643,53 +633,25 @@ async function runRoleWithStore(
           actor.nonce
       )
         break;
-      const mailbox = roleMailbox(role, worker?.worker_id);
-      for (const item of mailbox
-        ? store.pending(research.research_id, mailbox)
-        : []) {
-        if (inFlightCommands.has(item.id)) continue;
-        if (item.method === "compact" && !mayRequest()) {
-          store.finish(
-            item.id,
-            null,
-            "Resume research before compacting",
-            "research_paused",
-          );
-          continue;
-        }
-        // Helpers can deliver native continuation messages without going through
-        // our inbox adapter. Begin compact only after their notifications settle.
-        if (
-          item.method === "compact" &&
-          !closing &&
-          !activity.ready(firstTurnDone && handle.session.isIdle)
-        )
-          continue;
-        inFlightCommands.add(item.id);
-        let promise: Promise<unknown>;
-        if (item.method === "compact" && !closing) {
-          promise = handle
-            .compactWhenIdle(
-              (JSON.parse(item.args) as { instructions?: string }).instructions,
-            )
-            .then(async () => {
-              await saveSession();
-              store.finish(item.id, {});
-            });
-        } else
-          promise = Promise.reject(
-            new Error(
-              closing
-                ? "Role is closing."
-                : "Unknown role command: " + item.method,
-            ),
-          );
-        const tracked = promise
-          .catch((error) => store.finish(item.id, null, errorMessage(error)))
-          .finally(() => {
-            inFlightCommands.delete(item.id);
-            maintenance.delete(tracked);
-          });
+      // Helpers may still deliver native continuation messages after the model turn.
+      const commands = options.compactRequests;
+      if (
+        role === "researcher" &&
+        commands?.size &&
+        !maintenance.size &&
+        !closing &&
+        mayRequest() &&
+        activity.ready(firstTurnDone && handle.session.isIdle)
+      ) {
+        const [requestId, instructions] = commands.entries().next().value!;
+        commands.delete(requestId);
+        const tracked = handle
+          .compactWhenIdle(instructions)
+          .then(() => saveSession())
+          .catch((error) =>
+            console.error("Manual compact failed", errorMessage(error)),
+          )
+          .finally(() => maintenance.delete(tracked));
         maintenance.add(tracked);
       }
       if (refreshRequestId && firstTurnDone && handle.session.isIdle) {

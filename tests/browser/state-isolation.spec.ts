@@ -1,6 +1,7 @@
+import { workerFixture } from "../support/research.js";
 import { scrollForEarlierMessages } from "./session-scroll.js";
 import { test, expect, type Page } from "@playwright/test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { Evaluation, Review, Worker } from "../../src/protocol/index.js";
@@ -15,28 +16,9 @@ function addWorker(
   workerId: string,
 ) {
   const worker: Worker = {
-    worker_id: workerId,
-    research_id: f.research.research_id,
-    parent_worker_id: null,
-    parent_commit: f.research.baseline.commit,
+    ...workerFixture(f.research, workerId, workerId),
     status: "running",
     description: workerId,
-    assignment: {
-      file_path: join(f.root, workerId, "assignment.md"),
-      content: workerId,
-    },
-    worktree_path: f.root,
-    branch: workerId,
-    experiment_path: join(f.root, workerId),
-    created_at: Date.now(),
-    finished_at: null,
-    final_commit: null,
-
-    report: null,
-    result: null,
-    session: null,
-    researcher_session_snapshot: null,
-    last_error: null,
   };
   f.store.mutate(f.research.research_id, "worker_changed", (m) =>
     f.store.saveWorker(m, worker),
@@ -638,14 +620,16 @@ test("expanded live logs refresh without events and history never leaks later ou
   const f = await connectionFixture();
   try {
     const worker = addWorker(f, "logworker");
-    const logPath = join(f.root, "execution.log");
+    const directory = join(worker.experiment_path, "run-1");
+    mkdirSync(directory, { recursive: true });
+    const logPath = join(directory, "execution.log");
     writeFileSync(logPath, "FIRST OUTPUT");
     const run: Evaluation = {
       evaluation_id: "logrun",
       research_id: f.research.research_id,
       worker_id: worker.worker_id,
       run_number: 1,
-      output_directory: f.root,
+      output_directory: directory,
       code_commit: worker.parent_commit,
       output_commit: null,
       archive_error: null,
@@ -781,14 +765,16 @@ test("interrupted runs expose their best-effort log without polling in live, sto
   const f = await connectionFixture();
   try {
     const worker = addWorker(f, "interruptedworker");
-    const logPath = join(f.root, "interrupted.log");
+    const directory = join(worker.experiment_path, "run-1");
+    mkdirSync(directory, { recursive: true });
+    const logPath = join(directory, "execution.log");
     writeFileSync(logPath, "LAST PARTIAL OUTPUT");
     const run: Evaluation = {
       evaluation_id: "interruptedrun",
       research_id: f.research.research_id,
       worker_id: worker.worker_id,
       run_number: 1,
-      output_directory: f.root,
+      output_directory: directory,
       code_commit: worker.parent_commit,
       output_commit: null,
       archive_error: null,
@@ -858,7 +844,7 @@ test("artifact loading keeps earlier verified content during forward updates", a
         status: "abandoned",
         finished_at: Date.now(),
         report: {
-          file_path: join(f.root, "report.md"),
+          file_path: join(worker.experiment_path, "report.md"),
           content: "firstartifact report",
         },
         final_commit: "a".repeat(40),

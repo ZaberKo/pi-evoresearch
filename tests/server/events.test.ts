@@ -177,13 +177,7 @@ it("streams queue cancellation without creating a research history event", async
   store.mutate(service.researchId, "worker_created", (m) =>
     store.saveWorker(m, worker),
   );
-  store.enqueue(
-    service.researchId,
-    "supervisor",
-    "begin_evaluation",
-    { worker_id: worker.worker_id },
-    "queued-run",
-  );
+  store.waitingEvaluations = () => [worker.worker_id];
   const seq = service.research().state_version;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
@@ -210,7 +204,7 @@ it("streams queue cancellation without creating a research history event", async
       service.researchId,
       "evaluation_cancel_requested",
       () => {
-        store.finish("queued-run", null, "Cancelled before launch");
+        store.waitingEvaluations = () => [];
         return { cancelled: true };
       },
       "cancel-request",

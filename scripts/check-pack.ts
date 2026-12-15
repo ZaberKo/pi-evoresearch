@@ -1,3 +1,4 @@
+import Database from "better-sqlite3";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
@@ -39,7 +40,9 @@ try {
     "package/dist/store/schema.js",
     "package/dist/store/bootstrap.js",
     "package/dist/store/migrate.js",
+    "package/dist/store/migrations/v13.js",
     "package/drizzle/0001_v11_to_v12.sql",
+    "package/drizzle/0002_v12_to_v13.sql",
     "package/dist/runner/main.js",
     ...["researcher", "worker", "reviewer"].map(
       (role) => "package/dist/roles/instructions/" + role + ".md",
@@ -214,6 +217,20 @@ try {
     `import assert from "node:assert/strict"; for (const name of ${JSON.stringify(core)}) assert.throws(() => import.meta.resolve(name), /Cannot find package/);`,
   );
   await exec(process.execPath, [noPeersProbe], { cwd: consumer });
+  // Run the packed migrations against the actual baseline rather than an
+  // approximation made by deleting columns from the latest schema.
+  const legacy = new Database(join(host, "probe.sqlite"));
+  try {
+    legacy.exec(
+      await readFile(
+        new URL("../drizzle/0000_baseline_v11.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    legacy.pragma("user_version=11");
+  } finally {
+    legacy.close();
+  }
   const probe = join(host, "probe-extension.ts");
   await writeFile(
     probe,
@@ -234,13 +251,13 @@ const load = await runtimeLoader();
 const packageRoot = ${JSON.stringify(packageRoot)};
 const entry = pathToFileURL(join(packageRoot, "dist/index.js"));
 const { Store } = await load.import(new URL("./store/index.js", entry).href);
-const store = new Store(join(process.cwd(), "probe.sqlite"));
+const { migrateDatabase } = await load.import(new URL("./store/migrate.js", entry).href);
+const databasePath=join(process.cwd(), "probe.sqlite");
+assert.equal((await migrateDatabase(databasePath)).status, "migrated");
+const store = new Store(databasePath);
 store.setMetadata("package_probe", { ok: true });
 assert.deepEqual(store.metadata("package_probe"), { ok: true });
-store.db.exec("ALTER TABLE researches DROP COLUMN parent_research_id; PRAGMA user_version=11");
 store.close();
-const { migrateDatabase } = await load.import(new URL("./store/migrate.js", entry).href);
-assert.equal((await migrateDatabase(store.path)).status, "migrated");
 // The installed extension has no local Pi peers. Its child bootstrap must still
 // load the host's exact SDK, then report a normal role-level validation error.
 const { launchRoleProcess } = await load.import(new URL("./runner/process.js", entry).href);
@@ -250,6 +267,7 @@ const child = await launchRoleProcess({
   researchId: "missingfixture", token: "fixture", nonce: "fixture",
 }, {
   directory: process.cwd(), signal: new AbortController().signal,
+  async submit() { throw new Error("Unexpected request from invalid role"); },
   registered(pid) { rolePid = pid; },
 });
 assert.ok(rolePid && rolePid !== process.pid, "Packed role must have an independent PID");

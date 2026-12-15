@@ -4,10 +4,10 @@ import { diagnosticField, errorPreview } from "../error-text.js";
 import {
   MAX_WORKER_OUTPUT_CHARS,
   type Worker,
+  type CompletionRecord,
   type WorkerDetails,
   type Page,
 } from "../protocol/index.js";
-import type { CompletionRecord } from "../supervisor/service.js";
 import { workerUpdate } from "./prompts.js";
 
 const inlineResult = "\nResult: ";

@@ -21,7 +21,7 @@ export async function previewTui(
     refreshCache,
     report: console.log,
   });
-  const directory = fixture.connection.research.directory;
+  const directory = fixture.runtimeDirectory;
   let closing: Promise<void> | undefined;
   const close = () =>
     (closing ??= (async () => {

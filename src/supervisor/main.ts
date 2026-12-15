@@ -35,7 +35,6 @@ import {
   TERMINAL_WORKERS,
   type Role,
   type SessionRef,
-  type Evaluation,
   type Worker,
 } from "../protocol/index.js";
 import { LLMScheduler } from "../llm/index.js";
@@ -45,6 +44,7 @@ import {
   recordedLaunchResult,
 } from "../pi/context.js";
 import { readRecordedSessionAsync } from "../pi/session-records.js";
+import type { Compact, Submit } from "../runner/rpc.js";
 import type { RunnerOptions } from "../runner/main.js";
 import { launchRoleProcess } from "../runner/process.js";
 import type { RemoteSession } from "../runner/process-session.js";
@@ -90,6 +90,7 @@ export interface SupervisorOptions {
   runRole?: (options: RunnerOptions) => Promise<void>;
 }
 interface LiveRole {
+  compact?: Compact;
   target: string;
   controller: AbortController;
   promise: Promise<void>;
@@ -101,7 +102,7 @@ export class Supervisor {
   readonly service: ResearchService;
   private closing = false;
   private reviewerContexts = new Map<string, ReviewerBackground>();
-  private readonly operations: OperationQueue;
+  readonly operations: OperationQueue;
   private completedLaunchSnapshots = new Set<string>();
   /** Updated by session publications; queued launches do not poll their JSONL. */
   private launchResults = new Map<string, "pending" | "succeeded" | "failed">();
@@ -206,12 +207,14 @@ export class Supervisor {
             : [];
         }),
     });
-    this.operations = new OperationQueue(store, researchId, {
+    this.operations = new OperationQueue({
       dispatch: (requestId, method, args) =>
         this.dispatch(requestId, method, args),
       retired: () => this.retired,
       failed: (error) => this.supervisorFailed(error, "dispatch"),
     });
+    store.waitingEvaluations = (id) =>
+      id === researchId ? this.operations.waitingWorkers() : [];
   }
   private runtime(target: string) {
     return readRoleRuntime(this.store, this.researchId, target);
@@ -254,8 +257,6 @@ export class Supervisor {
 
   /** Supervisor bookkeeping errors cannot leave a silently broken owner alive. */
   private supervisorFailed(error: unknown, operation: string): void {
-    // Failed error writes may be retried, always using the first failure. A
-    // durable acknowledgement can remain pending and fail on each drain pass.
     const failure = (this.supervisorFailure ??= {
       error,
       operation,
@@ -273,6 +274,9 @@ export class Supervisor {
         });
         failure.recorded = true;
       }
+    } catch {
+      // The shutdown drain retries the first failure. A failed error write
+      // must not replace it or escape an asynchronous dispatch callback.
     } finally {
       this.stop(5000, "supervisor_error");
     }
@@ -386,17 +390,35 @@ export class Supervisor {
           )
             this.reviewerContexts.set(workerId!, context);
         };
-        if (this.options.runRole)
-          return this.options.runRole({
-            ...options,
-            onReviewerContext,
-            signal: controller.signal,
-            shellGuard: this.guard ?? this.options.shellGuard,
-            onSession: (session) => {
-              live.session = session;
-            },
-          });
+        const submit: Submit = async (id, method, args) => {
+          if ((args as { actor?: Actor })?.actor?.nonce !== runtime.nonce)
+            fail("Request does not belong to this Agent", "forbidden");
+          return this.operations.submit(id, method, args);
+        };
+        if (this.options.runRole) {
+          const compactRequests = new Map<string, string | undefined>();
+          live.compact = async (id, instructions) => {
+            compactRequests.set(id, instructions);
+          };
+          return this.options
+            .runRole({
+              submit,
+              compactRequests,
+              ...options,
+              onReviewerContext,
+              signal: controller.signal,
+              shellGuard: this.guard ?? this.options.shellGuard,
+              onSession: (session) => {
+                live.session = session;
+              },
+            })
+            .finally(() => compactRequests.clear());
+        }
         const launched = await launchRoleProcess(options, {
+          submit,
+          onCompact: (send) => {
+            live.compact = send;
+          },
           onReviewerContext,
           directory: this.service.research().directory,
           cwd:
@@ -464,14 +486,6 @@ export class Supervisor {
       })
       .finally(async () => {
         try {
-          if (!this.retired && role !== "reviewer")
-            for (const request of this.store.pending(this.researchId, target))
-              this.store.finish(
-                request.id,
-                null,
-                "Agent exited before this command completed; it will not be replayed in a new session.",
-                "request_cancelled",
-              );
           if (role === "worker" && !this.retired && !this.closing)
             this.abortWorkerReviews(workerId!, "Worker process ended");
           // Failure is recorded immediately; resource ownership remains reserved
@@ -518,11 +532,8 @@ export class Supervisor {
     // Ordinary role failures are handled above. An error in the Supervisor's
     // own recording/cleanup path must stop this owner rather than be swallowed.
     void live.promise.catch((error) => {
-      if (!this.retired && !this.closing) {
-        try {
-          this.supervisorFailed(error, "role_lifecycle");
-        } catch {}
-      }
+      if (!this.retired && !this.closing)
+        this.supervisorFailed(error, "role_lifecycle");
     });
   }
   private abortWorkerReviews(workerId: string, reason: string): void {
@@ -554,7 +565,12 @@ export class Supervisor {
       });
       this.save(target, { ...runtime, done: true, error: message });
       if (runtime.request_id)
-        this.store.finish(runtime.request_id, null, message, "review_ended");
+        this.operations.finish(
+          runtime.request_id,
+          null,
+          message,
+          "review_ended",
+        );
     }
   }
   private authorized(actor: Actor, role: Role, workerId?: string) {
@@ -889,7 +905,7 @@ export class Supervisor {
       session,
       done: true,
     });
-    this.store.finish(reviewRequestId, accepted);
+    this.operations.finish(reviewRequestId, accepted);
     return {};
   }
 
@@ -912,7 +928,7 @@ export class Supervisor {
       );
       if (!response) fail("Completed review is missing its command receipt");
       this.save(target, { ...runtime, done: true });
-      this.store.finish(runtime.request_id!, response);
+      this.operations.finish(runtime.request_id!, response);
       return;
     }
     this.service.finishReviewError(runtime.request_id!, error, "run");
@@ -926,7 +942,7 @@ export class Supervisor {
         "reviewer",
         "run",
       );
-    this.store.finish(runtime.request_id!, null, error, "review_ended");
+    this.operations.finish(runtime.request_id!, null, error, "review_ended");
   }
   private async cancelEvaluationRequest(
     actor: Actor,
@@ -936,25 +952,24 @@ export class Supervisor {
     this.authorized(actor, "worker");
     if (typeof beginId !== "string" || !beginId)
       fail("Missing execution request ID");
-    const row = this.store.rpcRequest(beginId);
-    if (
-      !row ||
-      row.research_id !== this.researchId ||
-      row.target !== "supervisor" ||
-      row.method !== "begin_evaluation"
-    )
-      fail("Unknown execution request");
-    const original = JSON.parse(row.args) as {
-      actor: Actor;
-      worker_id?: string;
-      command: string;
-    };
-    if (
-      original.actor.token !== actor.token ||
-      original.actor.nonce !== actor.nonce ||
-      original.actor.worker_id !== actor.worker_id
-    )
+    const pending = this.operations.get(beginId);
+    const accepted = this.store.admittedEvaluation(this.researchId, beginId);
+    if (pending) {
+      if (pending.method !== "begin_evaluation")
+        fail("Unknown execution request");
+      const original = (pending.args as { actor: Actor }).actor;
+      if (
+        original.token !== actor.token ||
+        original.nonce !== actor.nonce ||
+        original.worker_id !== actor.worker_id
+      )
+        fail("Cannot cancel another runner execution request", "forbidden");
+    }
+    if (accepted && accepted.worker_id !== actor.worker_id)
       fail("Cannot cancel another runner execution request", "forbidden");
+    // Admission may have already failed, leaving no work to cancel.
+    if (!pending && !accepted)
+      return { cancelled: true, begin_request_id: beginId };
     this.store.mutate(
       this.researchId,
       "evaluation_cancel_requested",
@@ -963,33 +978,19 @@ export class Supervisor {
           "evaluation_cancelled:" + this.researchId + ":" + beginId,
           true,
         );
-        this.store.finish(
-          beginId,
-          null,
-          "Execution request cancelled before shell start",
-          "request_cancelled",
-        );
         return { cancelled: true, begin_request_id: beginId };
       },
       requestId,
       hash(beginId),
     );
-    const accepted = this.store.replay<Evaluation>(
-      this.researchId,
-      "evaluation_started",
+    this.operations.finish(
       beginId,
-      hash(
-        JSON.stringify({
-          workerId: actor.worker_id,
-          command: original.command,
-        }),
-      ),
+      null,
+      "Execution request cancelled before shell start",
+      "request_cancelled",
     );
     if (accepted) {
-      const e = this.store.evaluation(
-        this.researchId,
-        accepted.result.evaluation_id,
-      );
+      const e = this.store.evaluation(this.researchId, accepted.evaluation_id);
       if (e.pid !== null)
         fail(
           "Execution process was already registered; cancel it through its runner",
@@ -1034,18 +1035,12 @@ export class Supervisor {
     }
   }
 
-  /** A writer can exit after enqueueing its last RPC, before the next pump.
-   * Keep ownership until both queued and executing operations have drained.
-   */
+  /** Keep role ownership until queued and executing calls have drained. */
   private roleFinishing(runtime: RoleRuntime): boolean {
     return (
       this.roles.has(runtime.nonce) ||
       this.roleOperations.has(runtime.nonce) ||
-      this.store
-        .pending(this.researchId, "supervisor")
-        .some(
-          (request) => JSON.parse(request.args)?.actor?.nonce === runtime.nonce,
-        )
+      this.operations.hasRole(runtime.nonce)
     );
   }
   private async dispatchOperation(
@@ -1216,9 +1211,15 @@ export class Supervisor {
             "Execution request cancelled before shell start",
             "request_cancelled",
           );
-        // Leave the original mailbox request pending. Admission is serialized
-        // by the operation queue, so later evaluation requests cannot overtake this queue head.
-        if (!this.service.hasEvaluationCapacity()) return PENDING;
+        if (
+          !this.service.hasEvaluationCapacity() &&
+          !this.store.hasReceipt(
+            this.researchId,
+            "evaluation_started",
+            requestId,
+          )
+        )
+          return PENDING;
         try {
           return await this.service.beginEvaluation(
             workerId!,
@@ -1418,7 +1419,7 @@ export class Supervisor {
     for (const { target, runtime } of owned) {
       this.save(target, { ...runtime, done: true });
       if (runtime.role === "reviewer" && runtime.request_id)
-        this.store.finish(
+        this.operations.finish(
           runtime.request_id,
           null,
           "Worker cancelled by the Researcher",
@@ -1661,6 +1662,12 @@ export class Supervisor {
         host: "127.0.0.1",
         port: 0,
         apiOnly: true,
+        compact: async (id, instructions) => {
+          const runtime = this.runtime("researcher");
+          const send = runtime && this.roles.get(runtime.nonce)?.compact;
+          if (!send) fail("Researcher is unavailable", "conflict");
+          await send(id, instructions);
+        },
         onStop: () => this.stop(5000, "user_stop"),
         isStopping: () => this.closing,
         getSession: (target) => this.getSession(target)?.session,
@@ -1701,31 +1708,24 @@ export class Supervisor {
       runError = error;
       const databaseError = findDatabaseError(error);
       if (!this.closing || this.supervisorFailure || databaseError)
-        try {
-          this.supervisorFailed(databaseError ?? error, "run");
-        } catch {
-          // The drain below retries the first failure; reporting cannot replace
-          // the actual exception that interrupted this Supervisor run.
-        }
+        this.supervisorFailed(databaseError ?? error, "run");
       throw error;
     } finally {
       this.stop();
       try {
         const retryFailureRecord = () => {
           if (this.supervisorFailure && !this.supervisorFailure.recorded)
-            try {
-              this.supervisorFailed(
-                this.supervisorFailure.error,
-                this.supervisorFailure.operation,
-              );
-            } catch {}
+            this.supervisorFailed(
+              this.supervisorFailure.error,
+              this.supervisorFailure.operation,
+            );
         };
         // Abort roles together, but keep accepting their final records while
         // they drain. No dispatch or evaluation is admitted during this window.
         while (
           (this.roles.size ||
             this.operations.size ||
-            this.store.pending(this.researchId, "supervisor").length ||
+            this.operations.pendingCount ||
             (this.supervisorFailure && !this.supervisorFailure.recorded) ||
             (this.guardClosing && !this.guardClosed)) &&
           ((!this.options.runRole && this.roles.size > 0) ||
@@ -1775,6 +1775,8 @@ export class Supervisor {
         }
       } finally {
         this.retired = true;
+        this.operations.close();
+        this.store.waitingEvaluations = undefined;
         if (server) {
           server.server.closeAllConnections();
           await server.close();

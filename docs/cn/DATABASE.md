@@ -2,7 +2,7 @@
 
 [文档目录](README.md) · [文件与恢复](STORAGE.md) · [Agent 查询接口](TOOLS.md)
 
-SQLite 保存当前协调状态和可追溯的研究事件。**当前记录是完整 JSON，历史事件才是增量。** 查询一个当前 Worker 不需要先拼接它的历史事件。
+SQLite 保存当前协调状态和可追溯的研究事件。**当前行保存实体状态，历史事件保存增量。** Store 读取时补齐可推导的路径。 查询一个当前 Worker 不需要先拼接它的历史事件。
 
 数据库默认位于 `~/.pi/agent/evoresearch/state.sqlite`；设置 `PI_CODING_AGENT_DIR` 后位于该目录的 `evoresearch/state.sqlite`。同一用户数据库可保存多项 Research，但同一 Git 项目同时只允许一项运行（暂停也占用）；各项研究的预算和并发额度独立。
 
@@ -29,7 +29,7 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 迁移会拒绝 Supervisor 仍在运行、退出无法确认或还需收尾的研究。提示会指出对应的研究 ID；仍有 Pi 连接时会提示在哪个 Pi 执行 `detach` 或退出。
 
-迁移支持从数据格式 11 开始。命令先检查从旧格式到当前格式的每一步，并读取全部 SQL，再取得 SQLite 写锁，核对研究和前台连接状态。
+迁移支持从数据格式 11 开始。命令先检查从旧格式到当前格式的每一步，并加载所需的 SQL 和 JSON 转换程序，再取得 SQLite 写锁，核对研究和前台连接状态。
 
 通过检查后，SQLite 将旧库备份到旁边的独立目录，例如 `state-backup-20261120-143052-a1B2c3/state.sqlite`。目录名包含 UTC 时间和随机后缀，写入中的备份文件带 `.partial` 后缀。原库旁边如果有 `state.sqlite-wal` 和 `state.sqlite-shm`，这两个文件由 SQLite 在原目录管理。备份时，SQLite 将 WAL 中已提交的数据写入备份的 `state.sqlite`，这一个文件即可独立打开。后来打开备份时，如果 SQLite 生成 WAL 或 SHM，它们会出现在备份目录中。
 
@@ -37,7 +37,24 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 失败提示会指出数据库路径、出错步骤及底层原因。已完成的旧库备份会保留并显示路径。迁移事务失败时会回滚；如果回滚本身也报错，请按提示确认数据库状态后再使用或重试。
 
-11 → 12 给 `researches` 增加可空的父研究 ID，并将 `user_version` 从 11 更新为 12。已有研究的父 ID 为 NULL，已有成绩、事件、会话引用和 Git 路径保留。
+格式 11 → 12 给 `researches` 增加可空的父研究 ID。已有研究的父 ID 为 NULL。
+
+格式 12 → 13 在同一事务中删除 `rpc_calls` 表及索引，并精简当前记录、历史事件、业务回执、会话索引和运行元数据中的路径。任一步失败，两项改动一起回滚。升级成功后，旧 RPC 记录只保留在迁移前的备份里。
+
+迁移会先核对当前记录中即将删除的路径和分支名。如果按 ID 和运行序号推导的值与原记录不符，迁移会报错并回滚。
+
+迁移会用旧记录、历史事件和回执中的会话路径核对 `session_files`。索引缺失时补齐。如果同一研究中的同一个会话 ID 对应多个路径，迁移会报错并回滚。
+
+迁移只读取数据库中的记录，无需访问 worktree 或会话文件。inbox 正文、用户指标、命令和错误消息中的路径保持原样。
+
+### 路径如何还原
+
+- 每项研究在 `researches.data.project_root` 保存一次仓库绝对路径。任务文件、spec、baseline 证据目录和项目配置来源相对它定位。全局配置和外部 TLS 文件仍使用原路径。
+- Store 根据所属研究的 ID 构造 `<project_root>/.evoresearch/<research_id>`。派生研究读取祖先 Worker 时使用祖先的根目录和研究 ID。
+- Worker 的 worktree 在研究目录下的 `worktrees/<worker_id>`，分支和实验目录名均为 `evo-<worker_id>`。assignment、report、result 和每次运行的目录与日志按固定名称定位。数据库不保存这些路径或分支名。普通和 10k fixture 使用相同的目录和分支规则。
+- 读取已归档的报告和结果使用 `final_commit` 及仓库内路径，实验输出使用 `output_commit` 及对应的 `run-<n>` 路径。路径精简不会删除 worktree，也不支持移动项目后从新地址恢复。
+- 研究、Worker、Review 中的会话引用只保存会话 ID 和历史边界。Store 用所属研究 ID 和会话 ID 从 `session_files` 还原路径。历史事件与回执也按相同规则读取。尚未发布的 runtime 会话和派生研究的来源会话可以独立于本研究的索引，因此在 metadata 中保留其文件位置。
+
 
 已有表结构的库若低于格式 11，或升级缺少中间步骤，会在执行前报错。要从空库开始，按提示备份并手动移走或删除旧库。数据库为空时会直接提示没有记录可迁移。库已是当前格式时，命令只校验结构。库比程序支持的格式更新时，改用能读取该库的 EvoResearch 版本。普通 `check`、`start`、`attach` 遇到可迁移的旧库时会提示运行迁移命令。
 
@@ -45,8 +62,8 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 | 表              | 保存什么                                     | 是否参与研究状态历史                    |
 | --------------- | -------------------------------------------- | --------------------------------------- |
-| `researches`    | 每项研究的完整当前 Research JSON             | 是                                      |
-| `workers`       | 每个 Worker 的完整当前 JSON，另有检索列      | 是                                      |
+| `researches`    | 每项研究的当前状态和项目根目录             | 是                                      |
+| `workers`       | 每个 Worker 的当前状态，另有检索列      | 是                                      |
 | `reviews`       | 每轮审核的 commit、结论、反馈和会话引用      | 是                                      |
 | `evaluations`   | 每次正式运行的状态、命令、测量与进程信息     | 是                                      |
 | `inbox`         | 面向 Agent 的持久消息和确认状态              | 是                                      |
@@ -55,10 +72,9 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 | `metadata`      | 项目占用、运行登记、上下文交接、游标密钥等   | 不全部重放                              |
 | `capabilities`  | 认证凭据的 hash、研究、角色、目标            | 不重放                                  |
 | `llm_requests`  | 尚未结束的模型请求：queued/active            | 不重放为历史占用                        |
-| `rpc_calls`     | runner/Supervisor 控制请求、参数、响应和错误 | 不等同于 Agent inbox                    |
 | `session_files` | 研究内原生 session ID 与文件路径的索引       | 不保存内容边界；用于跨 refresh 汇总用量 |
 
-`inbox` 是“要交给 Researcher 的通知或人工输入”，人工 slash 命令可由 Pi 直接处理，不一定发给模型；`rpc_calls` 是“程序之间需要处理的方法调用”；`llm_requests` 是“LLM API 请求的队列”。三者不能混用。
+`inbox` 保存待交给 Researcher 的通知和人工输入。人工 slash 命令可由 Pi 直接处理，不一定发给模型。`llm_requests` 记录当前模型请求的排队和占用情况。
 
 ## 关系和索引
 
@@ -66,11 +82,11 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 `workers` 把 id、research_id、parent_worker_id、status、created_at 提取为普通列，与 `data` JSON 同事务维护。`(research_id,status,created_at)` 索引支持研究内状态与创建时间查询；按研究读取父代关系也可用该索引的 research_id 前缀，无需另一个 parent_worker_id 索引。finished_at 只保存在 JSON 中，查询排序直接读取该字段。Review/Evaluation 有研究与 Worker 联合检索索引；events 按 `(research_id,seq)` 查询，不额外维护未使用的 type 索引。
 
-轮询队列按实际查询建立索引：llm_requests 使用 `(research_id,status,created_at,id)`，inbox 使用 `(research_id,acknowledged_at)`，rpc_calls 使用 `(research_id,target,finished_at)`。查询待处理记录时不用扫描其他研究或全部已处理记录。inbox 和 rpc_calls 均按 SQLite rowid 的插入顺序读取，索引不改变调度顺序。
+llm_requests 按 `(research_id,status,created_at,id)` 建立索引，inbox 按 `(research_id,acknowledged_at)` 建立索引。待处理的 inbox 消息按 SQLite rowid 的插入顺序读取。
 
 这些逻辑关系并非全部靠 SQL 外键约束实现。Store 还检查所属 Research、不可变 Worker 身份/assignment、事件内实体一致性。不要绕过 Store 只改一份 JSON 或只改检索列。
 
-## researches：完整当前 Research
+## researches：当前 Research
 
 SQL 表包含 `id`、`data` 和可空的 `parent_research_id`。独立研究的父 ID 为 NULL。派生研究仅保存直接父 ID，外键指向 `researches.id`。父研究完成收尾后才可作为来源，派生不会写入父研究，所以无须保存父事件编号或复制完整祖先链。
 
@@ -80,10 +96,10 @@ Population 的只读查询沿父链读取 Worker、审查和实验。各条记�
 
 | 字段                                          | 含义                                                                                                                                                                                                            |
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `research_id`、`directory`                    | 研究 ID、绝对运行目录                                                                                                                                                                                           |
+| `research_id`、`project_root`                    | 研究 ID、仓库根目录的绝对路径                                                                                                                                                                                           |
 | `research_instructions`                       | `{file_path,content}`，启动时冻结的任务 Markdown 路径和全文                                                                                                                                                     |
 | `research_specification`                      | `{file_path,content}`，启动时冻结的 spec 路径和 JSON 文本                                                                                                                                                       |
-| `baseline`                                    | 起点提交、证据目录、导入的 result；证据目录的父目录是启动时确定的仓库根目录，结构见下方                                                                                                                                                                   |
+| `baseline`                                    | 起点提交、相对项目根目录的证据目录、导入的 result                                                                                                                                                                   |
 | `config`                                      | 本次启动的合并配置、Pi 默认模型与来源记录，结构见下方                                                                                                                                                           |
 | `status`、`pause_reason`                      | running/paused/stopped；研究状态直接读取 status。暂停原因 user/researcher_error/null 在 stop 后保留；预算只参与新 Worker 准入，不写暂停状态 |
 | `created_at`                                  | 开始时间，毫秒时间戳，也是 walltime 预算起点                                                                                                                                                                    |
@@ -102,15 +118,16 @@ Population 的只读查询沿父链读取 Worker、审查和实验。各条记�
 
 研究暂停与恢复集中在 `supervisor/research-lifecycle.ts`。API 错误记录 api_error 和原始错误，但不结束角色或设置 runtime done；内部故障才记录 failed 并收尾。Researcher 的两类错误都暂停新模型请求，Worker／Reviewer 单独错误不全局暂停。重复 pause 直接跳过，不覆盖原因或新增事件；resume 只恢复当前 Supervisor 管理且未结束的 API 等待角色，不按历史 Reviewer ID 复活旧审查。确认内部故障 Researcher 已收尾后，resume 在同一事务将其设为 starting、恢复其他当前 API 等待角色并将研究设为 running，随后重新打开原会话；无需等待初始化登记才解除暂停。主动 refresh 仍保留原角色实例，摘要和会话位置保存成功后才登记 `researcher_refreshed` 并增加计数；重复登记由 receipt 去重。
 
-整轮收尾由 `supervisor/recovery.ts` 统一写入：未完成实体、各自的事件、待处理命令、已退出拥有者的请求、runtime、该研究全部能力 token、研究状态与 Supervisor exit 在同一个写事务提交。恢复不重放命令或自动启动旧角色；已完成记录保持原样。ProcessGuard 负责进程终止，数据库收尾只登记已确认的中断事实。实验结束回调在异步核对后，还会在写事务内核对研究未停止、Supervisor 实例未改变，避免迟到的回调改写已封存的记录。
+整轮收尾由 `supervisor/recovery.ts` 统一写入：未完成实体、各自的事件、已退出进程的 LLM 请求、runtime、该研究全部能力 token、研究状态与 Supervisor exit 在同一个写事务提交。恢复不重放命令或自动启动旧角色；已完成记录保持原样。ProcessGuard 负责进程终止，数据库收尾只登记已确认的中断事实。实验结束回调在异步核对后，还会在写事务内核对研究未停止、Supervisor 实例未改变，避免迟到的回调改写已封存的记录。
 
 `Snapshot.timing` 是只读派生视图：recorded_at 来自所选 seq 的 event.created_at；stopped_at 在研究停止后取对应实例的结束时间。正常结束取 exit.recorded_at；尚未取得 Supervisor 实例的启动失败取 supervisor_closed 事件时间；异常恢复取 supervisor_run.last_activity_at，并以 stop_time_estimated 标明估算。last_activity_at 取收尾前最后业务 event 与原生会话完整记录的最大时间，在等待旧进程前单独固定保存，重试收尾也不重新取证；exit.recorded_at 仍是检测后完成收尾的时间，两者含义不同。读取历史按当时的实例 ID 查询退出记录，不会混入重启后的实例。
 
 ```json
 {
+  "project_root": "/project",
   "baseline": {
     "commit": "准备完成后的最终提交",
-    "directory": "/project/evo-baseline-a1b2c3d",
+    "directory": "evo-baseline-a1b2c3d",
     "result": {
       "primary": { "loss": 0.3 },
       "auxiliary": {},
@@ -130,7 +147,7 @@ Population 的只读查询沿父链读取 Worker、审查和实验。各条记�
     "pi_model_defaults": { "model": "provider/model", "thinkingLevel": "high" },
     "sources": [
       {
-        "path": "/project/.pi/evoresearch/config.json",
+        "path": "./.pi/evoresearch/config.json",
         "hash": "文件内容校验值",
         "scope": "project"
       }
@@ -143,7 +160,7 @@ Population 的只读查询沿父链读取 Worker、审查和实验。各条记�
 
 `resume` 读取已连接研究保存的 `research.md` 原路径，不使用当前前台 Pi 的工作目录。其中的限制与当前生效限制不同时更新 `limits`，并在 metadata 记录预算来源；不会改写 SQLite 里启动时冻结的两个文档。显示和校验当前预算应读 `limits`，而不是重新从初始 Markdown 取限额。
 
-## workers：完整当前 Worker
+## workers：当前 Worker
 
 | 字段                                         | 含义                                                                                            |
 | -------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -151,11 +168,10 @@ Population 的只读查询沿父链读取 Worker、审查和实验。各条记�
 | `parent_worker_id`、`parent_commit`          | 直接父 Worker 或 null、创建时固定的父代码提交                                                   |
 | `status`                                     | queued/running/reviewing/evaluating/api_error/cancelling/completed/abandoned/cancelled/failed/interrupted |
 | `description`                                | launch 单独传入的简短 proposal 说明                                                             |
-| `assignment`                                 | `{file_path,content}`，assignment 绝对路径与原文；没有从 Markdown 抽取的 title                  |
-| `worktree_path`、`branch`、`experiment_path` | 工作目录、Git 分支、自身实验记录目录                                                            |
+| `assignment`                                 | `{content}`，保留原始 Markdown 供搜索与审计                  |
 | `created_at`、`finished_at`                  | 创建和终态时间；未结束为 null                                                                   |
 | `final_commit`                               | 程序保存最终报告及结果后的 HEAD；abandoned 只保存报告，未登记为 null                            |
-| `report`                                     | `{file_path,content}` 或 null，已登记报告的绝对路径和原文                                       |
+| `report`                                     | `{content}` 或 null，保留已登记报告的原文                                       |
 | `result`                                     | 校验后的 `{primary,auxiliary,selected_runs}` 或 null                                            |
 | `session`                                    | Worker 的原生会话引用或 null                                                                    |
 | `researcher_session_snapshot`                | 包含派发消息及完整真实工具批次的固定 Researcher 会话引用或 null                                 |
@@ -191,7 +207,7 @@ Review.session 用于展示审查历史和继续同一个 Reviewer 会话。新�
 
 ### Evaluation
 
-每条含 evaluation_id、research_id、worker_id、run_number、output_directory、code_commit、output_commit、command、status、created_at、finished_at、pid、process_start_identity、exit_code、metrics、log_path、error、archive_error。
+每条含 evaluation_id、research_id、worker_id、run_number、code_commit、output_commit、command、status、created_at、finished_at、pid、process_start_identity、exit_code、metrics、error、archive_error。
 
 Evaluation 不保存 review_id；正式实验开始前，通过当前 HEAD、已登记的自动输出提交链和 reviews 检查批准是否适用。结果按获批提交 SHA 匹配，而不是按 review_id 或审查时间分组；同一个 SHA 再次获批不拆分测量，批准不同 SHA 则需要该版本自己的测量。
 
@@ -199,7 +215,7 @@ Evaluation 不保存 review_id；正式实验开始前，通过当前 HEAD、已
 
 实验日志不保存逐时点长度，不定时扫描，也不因日志增长写入事件。Live 下展开日志后独立刷新；历史时点已 succeeded/failed 的运行读取结束日志（最多读取末尾 1 MiB），尚未结束的运行不展示后来追加的日志。研究已停止且状态 unknown 的运行可尽力读取现存日志，但不轮询，也不据此推断成功或结束时间。已保存运行的日志从 output_commit 读取，回退移除工作区目录也不影响查看；未归档运行只能尽力读取现存日志。不保存中间输出副本。
 
-status 为 starting/running/succeeded/failed/unknown。正式接纳才分配 run_number，排队本身仍在 rpc_calls 中。unknown 表示进程状态尚不能确认，不能直接当作已释放实验名额。
+status 为 starting/running/succeeded/failed/unknown。Supervisor 在内存中按请求到达顺序安排实验，正式接纳后才分配 run_number 并写入 evaluations。unknown 表示进程状态尚不能确认，不能直接当作已释放实验名额。
 
 这里的 `metrics` 是**单次测量**，与 Worker 的 `result`（聚合结果）不同。成功时保存 `{primary,auxiliary}`；失败时可能为 null。error 是运行错误文本；无法确认进程退出时保留原始报错，并附加未确认状态的说明，后续进程核对不覆盖已有原因。进程身份字段是 pid/process_start_identity，不是 Research 的 supervisor_pid/supervisor_start_identity。
 
@@ -224,7 +240,7 @@ Research 的 source 为 researcher/supervisor；Worker 为 worker/reviewer/super
 
 1. 读取完整当前行，并保留修改前值。
 2. 业务函数修改对象，通过 saveWorker/saveReview 等保存。
-3. 当前表只对**变化的顶层 JSON 字段**调用 json_set/json_remove，同时维护检索列；读出的 data 始终是完整文档。
+3. 当前表只对**变化的顶层 JSON 字段**调用 json_set/json_remove，同时维护检索列；Store 读取时还原运行所需的完整对象。
 4. `changesBetween()` 递归比较对象，形成更细的事件增量。数组整体替换；新增实体用 `path:[]` 的 set 保存完整初始文档。
 5. 只有实体实际变化才增加 `state_version`，将相同序号的 events、成功请求去重结果和当前状态一起提交。无变化的成功请求仍保存原序号的去重回执。`effects` 不重复保存 state_version，历史重建从事件 seq 得到它。
 
@@ -277,14 +293,13 @@ Reviewer 异常退出时若意见已被接纳，通过 Store 读取 `receipts` �
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `receipts`      | research_id/request_id 为去重身份，kind 和 request_hash 检查是否错误复用请求；response 保存返回值及提交序号，重试直接返回原结果。                                                                                                             |
 | `llm_requests`  | research_id/source 标识调度范围和来源；owner_pid/owner_start_identity 识别真正的请求进程；status 判断是否占用容量；created_at 决定排队顺序。不保存开始、结束时间；释放、取消或确认所属进程已退出后删除记录。Token 与费用来自原生会话用量；TPS 只存在活动角色进程内存。 |
-| `rpc_calls`     | research_id/target/method/args 描述跨进程调用，result/error_message/error_code 保存完成回复；finished_at 为 null 表示待处理，created_at 保留请求时间。参数和响应由程序进行 JSON 序列化。                                                      |
 | `metadata`      | 以 key/value 保存内部协调元数据，不是用户配置文件的镜像。项目占用、运行登记、上下文交接、调度公平性和游标密钥仍各有读取路径；当前没有必要为每种小记录再建独立表。                                                                             |
 | `capabilities`  | token_hash 为认证查询主键；research_id/role/worker_id 限定权限。完整收尾撤销该研究所有能力 token，单独替换已退出的前台附件仅撤销管理 token。这里只存 token 的 hash，启动 Agent 所需的原始 token 由其 runtime 协调记录保存，两者用途不同。                                                                                 |
-| `session_files` | research_id/session_id 唯一定位原生文件，file_path 不可更换；不保存会话正文、历史边界或 token 统计副本。                                                                                                                                      |
+| `session_files` | research_id/session_id 唯一定位原生文件。file_path 相对 Pi 的 sessions 目录，外部文件使用原路径。注册后不可更换。                                                                                                                                      |
 
-llm_requests 仅保存当前排队与占用；rpc_calls 保留响应以支持跨进程请求重试，不能与临时调度记录一起清空。
+角色进程与 Supervisor 通过 Node IPC 传递 JSON-RPC 请求和响应。Supervisor 只在内存里保留尚未完成的请求，退出后不会恢复旧调用。
 
-runner 请求等待原请求的处理结果，不设置固定超时。所属角色取消可以结束普通请求的等待，但原请求及其 ID 仍保留，不自动重放。失败报告和退出阶段的最终会话登记不另设短期限，由进程关闭流程统一约束；实验准入、审查和输出保存也不因等待较久被判失败。
+runner 请求等待原请求的处理结果，不设置固定超时。所属角色取消可以结束普通请求的等待，已接纳的操作仍由 Supervisor 收尾。失败报告和退出阶段的最终会话登记不另设短期限，由进程关闭流程统一约束；实验准入、审查和输出保存也不因等待较久被判失败。
 
 receipts 使用 `(research_id,request_id)` 去重，核对操作类型/请求指纹，成功重试返回已保存结果；不会再增加 proposal、重复登记同一次完成。Agent 的新工具调用通常是新请求 ID，不能把随意重发当作原请求重放。
 
@@ -296,9 +311,9 @@ metadata 中的 `researcher_context:<research_id>` 保存从已停止研究派�
 
 `attachment_owner:<research_id>` 保存唯一 attached Pi 的 `{pid,start_identity,nonce}`；这不是 Supervisor 的运行身份。SQLite 事务确保两个 Pi 不能同时认领，进程启动身份识别 PID 复用，nonce 防止错误释放别人的占用并保留 reload 身份。stop 保留记录；detach、退出或切换研究时删除。Pi 被 kill 后，下次 attach 验证进程已退出再替换，并撤销遗留的管理 token；无法确认退出时不会抢占。无需新增表或锁文件。
 
-预算修改前后的 limits 由事件历史保留，不额外复制修改时的任务文件全文。正式运行的取消标记 `evaluation_cancelled:<research_id>:<request_id>` 只保存 true，身份与取消请求已在控制请求及去重记录中保存。
+预算修改前后的 limits 由事件历史保留，不额外复制修改时的任务文件全文。正式运行的取消标记 `evaluation_cancelled:<research_id>:<request_id>` 只保存 true，用于阻止仍在异步校验的实验被接纳。
 
-保留的重复表示各有用途：当前行服务实时查询，事件增量服务历史回放；Worker 的状态、时间等检索列与完整 JSON 在同一事务里同步，供 SQL 筛选和排序。冻结任务里的初始预算与当前 limits 分别表示初始输入和后来调整后的限制。inbox、rpc_calls、llm_requests 分别保存 Agent 投递、跨进程控制和模型排队，不合并。session_files 用于跨会话用量汇总；实体上的原生记录 ID、进程启动身份、能力凭据和上下文转换记录分别参与历史边界、清理、授权或恢复。
+保留的重复表示各有用途：当前行服务实时查询，事件增量服务历史回放；Worker 的状态、时间等检索列与当前状态 JSON 在同一事务里同步，供 SQL 筛选和排序。冻结任务里的初始预算与当前 limits 分别表示初始输入和后来调整后的限制。session_files 用于跨会话用量汇总；实体上的原生记录 ID、进程启动身份、能力凭据和上下文转换记录分别参与历史边界、清理、授权或恢复。
 
 数据库不包含 Git 对象、LFS 实体和全部会话内容。完整备份需要同时保留它们，操作建议见 [STORAGE.md](STORAGE.md)。当前历史从事件起点累计应用，尚无超大事件历史的检查点或吞吐保证。
 

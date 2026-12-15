@@ -1,3 +1,4 @@
+import { workerFixture } from "../support/research.js";
 import { useTestHttps } from "../support/https.js";
 import { expect, it } from "vitest";
 import { writeFileSync, rmSync, mkdirSync } from "node:fs";
@@ -13,31 +14,16 @@ function artifactWorker(
   f: Awaited<ReturnType<typeof fixture>>,
   overrides: Partial<Worker> = {},
 ): Worker {
-  const experiment = join(f.root, "evo-" + (overrides.worker_id ?? "worker"));
   return {
-    worker_id: "worker",
-    research_id: f.service.researchId,
-    parent_worker_id: null,
-    parent_commit: f.service.research().baseline.commit,
+    ...workerFixture(
+      f.service.research(),
+      overrides.worker_id ?? "worker",
+      "Original assignment",
+    ),
     status: "completed",
     description: "Artifact fixture",
-    assignment: {
-      file_path: join(experiment, "assignment.md"),
-      content: "Original assignment",
-    },
-    worktree_path: f.root,
-    branch: "evo-worker",
-    experiment_path: experiment,
     created_at: 1,
     finished_at: 2,
-    final_commit: null,
-
-    report: null,
-    result: null,
-    session: null,
-    researcher_session_snapshot: null,
-    last_error: null,
-
     ...overrides,
   };
 }
@@ -48,7 +34,11 @@ function repository(root: string) {
   git("init", "--quiet");
   git("config", "user.name", "Test");
   git("config", "user.email", "test@example.invalid");
-  return git;
+  git("commit", "--allow-empty", "-qm", "baseline");
+  return (worker: Worker) => {
+    git("worktree", "add", "-q", "-b", worker.branch, worker.worktree_path);
+    return (...args: string[]) => git("-C", worker.worktree_path, ...args);
+  };
 }
 
 it("rejects artifact types that are not used by candidate details", async () => {
@@ -66,23 +56,21 @@ it("rejects artifact types that are not used by candidate details", async () => 
 
 it("reads submitted report and result from their recorded commit instead of later working files", async () => {
   const f = await fixture();
-  const git = repository(f.root);
-  const experiment = join(f.root, "evo-worker");
+  const worker = artifactWorker(f);
+  const git = repository(f.root)(worker);
+  const experiment = worker.experiment_path;
   mkdirSync(experiment);
   const result = { primary: { loss: 0.25 }, auxiliary: {}, selected_runs: [1] };
   writeFileSync(join(experiment, "report.md"), "Committed report");
   writeFileSync(join(experiment, "result.json"), JSON.stringify(result));
   git("add", "evo-worker");
   git("commit", "-qm", "submitted evidence");
-  const commit = git("rev-parse", "HEAD");
-  const worker = artifactWorker(f, {
-    final_commit: commit,
-    result,
-    report: {
-      file_path: join(experiment, "report.md"),
-      content: "Committed report",
-    },
-  });
+  worker.final_commit = git("rev-parse", "HEAD");
+  worker.result = result;
+  worker.report = {
+    file_path: join(experiment, "report.md"),
+    content: "Committed report",
+  };
   f.store.mutate(f.service.researchId, "completed", (m) =>
     f.store.saveWorker(m, worker),
   );
@@ -108,7 +96,9 @@ it("reads submitted report and result from their recorded commit instead of late
 it("returns the tail of a large recorded execution log without a partial first line", async () => {
   const f = await fixture();
   const worker = artifactWorker(f, { status: "evaluating", finished_at: null });
-  const path = join(f.root, "execution.log");
+  const directory = join(worker.experiment_path, "run-1");
+  mkdirSync(directory, { recursive: true });
+  const path = join(directory, "execution.log");
   const recorded = "x".repeat(1024 * 1024) + "\nLast recorded line 中文\n";
   writeFileSync(path, recorded);
   const evaluation: Evaluation = {
@@ -172,9 +162,8 @@ it("returns the tail of a large recorded execution log without a partial first l
 it("does not silently truncate structured or Markdown evidence to a log-sized limit", async () => {
   const f = await fixture();
   const content = "x".repeat(1024 * 1024) + "\nFinal instruction";
-  const worker = artifactWorker(f, {
-    assignment: { file_path: "assignment.md", content },
-  });
+  const worker = artifactWorker(f);
+  worker.assignment.content = content;
   f.store.mutate(f.service.researchId, "worker", (m) =>
     f.store.saveWorker(m, worker),
   );
@@ -192,9 +181,12 @@ it.each(["failed", "succeeded"] as const)(
   async (status) => {
     const f = await fixture();
     const worker = artifactWorker(f);
-    const path = join(f.root, "execution.log");
+    const directory = join(worker.experiment_path, "run-1");
+    mkdirSync(directory, { recursive: true });
+    const path = join(directory, "execution.log");
     const run = {
       evaluation_id: "unarchived",
+      output_directory: directory,
       research_id: f.service.researchId,
       worker_id: worker.worker_id,
       run_number: 1,
@@ -229,23 +221,27 @@ it.each(["failed", "succeeded"] as const)(
 it("selects an old execution log without exposing another Worker or a future run", async () => {
   const f = await fixture();
   const { root, store, service, server, headers } = f;
-  const git = repository(root);
-  const worker = artifactWorker(f, {
-    worker_id: "worker-a",
-    status: "evaluating",
-    finished_at: null,
-  });
-  store.mutate(service.researchId, "worker_changed", (m) =>
-    store.saveWorker(m, worker),
-  );
+  const checkout = repository(root);
+  const addWorker = (worker_id: string) => {
+    const worker = artifactWorker(f, {
+      worker_id,
+      status: "evaluating",
+      finished_at: null,
+    });
+    const git = checkout(worker);
+    store.mutate(service.researchId, "worker_changed", (m) =>
+      store.saveWorker(m, worker),
+    );
+    return { worker, git };
+  };
   const add = (
     evaluation_id: string,
-    worker_id: string,
+    { worker, git }: ReturnType<typeof addWorker>,
     run_number: number,
     text: string,
     status: Evaluation["status"] = "succeeded",
   ) => {
-    const directory = join(root, "evo-" + worker_id, "run-" + run_number);
+    const directory = join(worker.experiment_path, "run-" + run_number);
     mkdirSync(directory, { recursive: true });
     const path = join(directory, "execution.log");
     writeFileSync(path, text);
@@ -254,7 +250,7 @@ it("selects an old execution log without exposing another Worker or a future run
     const evaluation = {
       evaluation_id,
       research_id: service.researchId,
-      worker_id,
+      worker_id: worker.worker_id,
       run_number,
       log_path: path,
       output_directory: directory,
@@ -267,12 +263,10 @@ it("selects an old execution log without exposing another Worker or a future run
     });
     return service.research().state_version;
   };
-  const first = add("first", "worker-a", 1, "FIRST RUN", "failed");
-  const second = add("second", "worker-a", 2, "SECOND RUN");
-  store.mutate(service.researchId, "worker_changed", (m) =>
-    store.saveWorker(m, { ...worker, worker_id: "worker-b" }),
-  );
-  add("foreign", "worker-b", 1, "ANOTHER WORKER");
+  const a = addWorker("worker-a");
+  const first = add("first", a, 1, "FIRST RUN", "failed");
+  const second = add("second", a, 2, "SECOND RUN");
+  add("foreign", addWorker("worker-b"), 1, "ANOTHER WORKER");
   const read = async (query: string) =>
     fetch(server.address + "/api/artifact?worker=worker-a&kind=log&" + query, {
       headers,
@@ -288,13 +282,13 @@ it("selects an old execution log without exposing another Worker or a future run
   expect((await read("evaluation_id=missing")).status).toBe(404);
   // Archived logs remain stable even when the worktree is repaired or reset.
   writeFileSync(
-    join(worker.experiment_path, "run-1", "execution.log"),
+    join(a.worker.experiment_path, "run-1", "execution.log"),
     "Future content",
   );
   expect(
     await (await read("evaluation_id=first&as_of=" + second)).json(),
   ).toEqual({ text: "FIRST RUN" });
-  rmSync(join(worker.experiment_path, "run-1", "execution.log"));
+  rmSync(join(a.worker.experiment_path, "run-1", "execution.log"));
   expect(
     await (await read("evaluation_id=first&as_of=" + second)).json(),
   ).toEqual({ text: "FIRST RUN" });

@@ -117,13 +117,6 @@ it("cancels an accepted execution request before spawn and releases its resource
     worker_id: f.w.worker_id,
     command: "node src/model.js",
   };
-  f.db.enqueue(
-    f.s.research_id,
-    "supervisor",
-    "begin_evaluation",
-    args,
-    "begin",
-  );
   const accepted = (await dispatch(
     supervisor,
     "begin",
@@ -153,17 +146,14 @@ it("rejects cancellation before acceptance atomically, including a delayed servi
     worker_id: f.w.worker_id,
     command: "node src/model.js",
   };
-  f.db.enqueue(
-    f.s.research_id,
-    "supervisor",
-    "begin_evaluation",
-    args,
-    "begin",
-  );
+  const cancelled = expect(
+    supervisor.operations.submit("begin", "begin_evaluation", args),
+  ).rejects.toMatchObject({ code: "request_cancelled" });
   await dispatch(supervisor, "cancel", "cancel_evaluation_request", {
     actor,
     begin_request_id: "begin",
   });
+  await cancelled;
   await expect(
     f.service.beginEvaluation(f.w.worker_id, args.command, "begin"),
   ).rejects.toThrow("cancelled");

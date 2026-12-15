@@ -89,7 +89,7 @@ Supervisor 的 `*-service.test.ts` 直接验证 ResearchService：Worker 派发�
 
 [inbox-acknowledgement](../../tests/runner/inbox-acknowledgement.test.ts) 验证空 inbox 不扫描会话、同批已记录消息共用一次保存及确认请求，以及保存失败或原生文件尚未创建时不确认消息。
 
-[rpc](../../tests/runner/rpc.test.ts) 验证注册、会话发布和角色结束等请求可等待较慢的确认，同 ID 查询不重放请求，取消与原始错误码正确保留；实验排队和审查等待同样不设置固定时限。[session-initialization](../../tests/pi/session-initialization.test.ts) 使用真实 Pi 会话验证初始化和 Researcher compact 摘要的临时错误重试、额度耗尽、重试关闭与耗尽，以及重试等待的取消；每个实际返回尝试的用量只记录一次。
+[rpc](../../tests/runner/rpc.test.ts) 使用真实子进程验证双向 JSON-RPC、错误码传递和断线处理，并检查等待与取消行为。[operation-queue](../../tests/supervisor/operation-queue.test.ts) 验证实验排队顺序、重复请求和退出时的处理。[session-initialization](../../tests/pi/session-initialization.test.ts) 使用真实 Pi 会话验证初始化和 Researcher compact 摘要的临时错误重试、额度耗尽、重试关闭与耗尽，以及重试等待的取消；每个实际返回尝试的用量只记录一次。
 
 [scheduler](../../tests/llm/scheduler.test.ts) 区分正常响应取消的传输与取消后仍未结束的传输；后者触发角色关闭但不提前释放请求槽，前者允许后续重试。还检查未启动传输的排队取消不会误触发关闭。
 
@@ -127,9 +127,9 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 独立进程测试验证前台 Pi 退出后研究继续运行、另一 Pi attach、stop 与强杀后的角色和实验清理、重复恢复不重复写记录，以及 Supervisor 取得实例前的真实启动失败。恢复测试在最终退出记录写入前注入故障，核对实体、事件、请求、runtime 和 token 一起回滚；重试后整轮提交并撤销全部角色凭据，不自动重启遗留 Worker。快照、SSE 与会话状态测试验证停止或历史查看时清空实时占用、等待队列和 TPS；回复速度只保存在进程内存，不写入 JSONL，重新打开会话不会恢复旧速度。通知测试同时检查真实模型输入和会话历史，确保失败、放弃和成功结果都按队列交付。
 
-[failure-persistence](../../tests/supervisor/failure-persistence.test.ts) 用真实 SQLite trigger 验证角色 RPC 写入失败（含 Drizzle 包装）会保留原始数据库错误并停止 Supervisor，而普通参数错误不会；原生 SessionManager 回归确认角色和 guard 已退出后，仍先提交排队中的最后会话，再执行 stop 留档。
+[failure-persistence](../../tests/supervisor/failure-persistence.test.ts) 用真实 SQLite trigger 验证角色操作写入业务记录失败会保留原始数据库错误并停止 Supervisor，而普通参数错误不会；原生 SessionManager 回归确认角色和 guard 已退出后，仍先提交排队中的最后会话，再执行 stop 留档。
 
-[shutdown](../../tests/supervisor/shutdown.test.ts) 验证 stop 后持续拒绝 RPC 确认时不会无限等待、普通退出不覆盖致命退出原因；首次错误写入暂时失败后保留原始故障的回归位于 failure-persistence。[admission-lifecycle](../../tests/supervisor/admission-lifecycle.test.ts) 对异步验证期间的关闭竞态检查最终事务准入，同时确认已有会话和实验收尾不会被该检查阻止。
+[shutdown](../../tests/supervisor/shutdown.test.ts) 验证 stop 时会话写入失败不会无限等待、普通退出不覆盖致命退出原因；首次错误写入暂时失败后保留原始故障的回归位于 failure-persistence。[admission-lifecycle](../../tests/supervisor/admission-lifecycle.test.ts) 对异步验证期间的关闭竞态检查最终事务准入，同时确认已有会话和实验收尾不会被该检查阻止。
 
 [attachment 测试](../../tests/client/attachment.test.ts) 使用两个真实进程竞争同一 SQLite 占用，验证唯一认领、detach 后交接、被 kill 后接手、PID 复用与 reload 保留身份；Host 测试验证 stop 保留占用、退出释放和切换失败的回滚。
 

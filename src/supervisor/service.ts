@@ -5,7 +5,11 @@ import { ResearchLifecycle, type LiveAgent } from "./research-lifecycle.js";
 import { PopulationReader } from "../store/population.js";
 import { listRoleRuntimes, readRoleRuntime } from "./role-runtime.js";
 import { validateLfsIntegrity } from "../evaluation/tooling.js";
-import { experimentRelativePath } from "../worker-paths.js";
+import {
+  experimentRelativePath,
+  workerPaths,
+  runPaths,
+} from "../worker-paths.js";
 import {
   validateWorkerState,
   implementationReview,
@@ -35,6 +39,7 @@ import type {
   Evaluation,
   Metrics,
   ExperimentResult,
+  CompletionRecord,
   TaskLimits,
 } from "../protocol/index.js";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
@@ -59,18 +64,6 @@ import {
 import { isReviewActive } from "../domain/review.js";
 import { researchError } from "../research-error.js";
 import { rollbackWorkerLaunch } from "./worker-launches.js";
-/** Returned by complete_worker once the result is recorded. */
-export interface CompletionRecord {
-  worker_id: string;
-  branch: string;
-  worktree_path: string;
-  experiment_path: string;
-  final_commit: string;
-  report_path: string;
-  status: "completed" | "abandoned";
-  result_path: string | null;
-  result: ExperimentResult | null;
-}
 export interface Actor {
   role: "researcher" | "worker" | "reviewer";
   worker_id?: string;
@@ -576,8 +569,7 @@ export class ResearchService {
               "). No proposal was accepted. Wait for Workers and their process cleanup to finish, then retry.",
             "capacity_full",
           );
-        const worktreePath = join(m.research.directory, "worktrees", workerId);
-        const experimentPath = join(worktreePath, "evo-" + workerId);
+        const paths = workerPaths(m.research.directory, workerId);
         const worker: Worker = {
           worker_id: workerId,
           research_id: this.researchId,
@@ -586,12 +578,12 @@ export class ResearchService {
           status: "queued",
           description,
           assignment: {
-            file_path: join(experimentPath, "assignment.md"),
+            file_path: paths.assignment,
             content: assignment,
           },
-          worktree_path: worktreePath,
-          branch: "evo-" + workerId,
-          experiment_path: experimentPath,
+          worktree_path: paths.worktree_path,
+          branch: paths.branch,
+          experiment_path: paths.experiment_path,
           created_at: now,
           finished_at: null,
 
@@ -927,13 +919,13 @@ export class ResearchService {
           all
             .filter((e) => e.worker_id === workerId)
             .reduce((max, e) => Math.max(max, e.run_number), 0) + 1;
-        const output = join(w.experiment_path, "run-" + String(runNumber));
+        const paths = runPaths(w.experiment_path, runNumber);
         const evaluation: Evaluation = {
           evaluation_id: id(),
           research_id: this.researchId,
           worker_id: workerId,
           run_number: runNumber,
-          output_directory: output,
+          output_directory: paths.output_directory,
           code_commit: approval.reviewed_commit,
           output_commit: null,
           archive_error: null,
@@ -945,7 +937,7 @@ export class ResearchService {
           process_start_identity: null,
           exit_code: null,
           metrics: null,
-          log_path: join(output, "execution.log"),
+          log_path: paths.log_path,
           error: null,
         };
         this.store.saveEvaluation(m, evaluation);

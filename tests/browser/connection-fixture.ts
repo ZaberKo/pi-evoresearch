@@ -41,7 +41,7 @@ export async function connectionFixture(createdAt = Date.now()) {
     const research: Research = {
       baseline: baselineFixture(root),
       research_id: "auditresearch",
-      directory: root,
+      directory: join(root, ".evoresearch", "auditresearch"),
       ...researchFixtureDocuments({
         repo: root,
         title: "Connection audit",

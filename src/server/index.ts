@@ -77,6 +77,7 @@ export async function startServer(
     getSession?: (target: string) => AgentSession | undefined;
     getSessions?: () => AgentSession[];
     getRemoteSession?: (target: string) => RemoteSession | undefined;
+    compact?: (id: string, instructions?: string) => Promise<void>;
     onStop?: () => void;
     isStopping?: () => boolean;
     apiOnly?: boolean;
@@ -592,13 +593,8 @@ export async function startServer(
               "Resume the research before compacting; Researcher must be running or idle",
               "conflict",
             );
-          store.enqueue(
-            researchId,
-            target,
-            "compact",
-            { instructions: input.instructions ?? null },
-            input.request_id,
-          );
+          if (!options.compact) fail("Researcher is unavailable", "conflict");
+          await options.compact(input.request_id, input.instructions);
           result = { seq: service.research().state_version };
         } else fail("Unknown command");
         json(res, 200, { commit_seq: result.seq });

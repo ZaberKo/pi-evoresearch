@@ -1,7 +1,42 @@
-import { isAbsolute, relative, sep } from "node:path";
-import type { Worker, Evaluation } from "./protocol/index.js";
+import { isAbsolute, join, relative, sep } from "node:path";
+import type { CompletionRecord, Evaluation, Worker } from "./protocol/index.js";
 import { fail, inside } from "./util.js";
-/** Git record paths are derived from the stored absolute paths, never stored twice. */
+export function workerPaths(directory: string, workerId: string) {
+  const worktree_path = join(directory, "worktrees", workerId);
+  const branch = "evo-" + workerId;
+  const experiment_path = join(worktree_path, branch);
+  return {
+    worktree_path,
+    branch,
+    experiment_path,
+    assignment: join(experiment_path, "assignment.md"),
+    report: join(experiment_path, "report.md"),
+    result: join(experiment_path, "result.json"),
+  };
+}
+export function runPaths(experiment: string, run: number) {
+  const output_directory = join(experiment, "run-" + run);
+  return {
+    output_directory,
+    log_path: join(output_directory, "execution.log"),
+  };
+}
+/** complete_worker reports committed files relative to the Git root. */
+export function completionPaths(
+  worker: Pick<Worker, "branch" | "worktree_path" | "experiment_path">,
+  status: CompletionRecord["status"],
+) {
+  const experiment = experimentRelativePath(worker);
+  return {
+    branch: worker.branch,
+    worktree_path: worker.worktree_path,
+    experiment_path: worker.experiment_path,
+    report_path: experiment + "/report.md",
+    result_path: status === "completed" ? experiment + "/result.json" : null,
+  };
+}
+
+/** Git always uses repository-relative paths, including on Windows. */
 export function experimentRelativePath(
   worker: Pick<Worker, "worktree_path" | "experiment_path">,
 ): string {

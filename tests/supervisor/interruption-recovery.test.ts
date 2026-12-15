@@ -3,7 +3,9 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { git, head, readAt } from "../../src/git.js";
+import { createWorktree, git, head, readAt } from "../../src/git.js";
+import { researchTask } from "../../src/task/index.js";
+import { runPaths } from "../../src/worker-paths.js";
 import {
   archiveRunOutputs,
   runOutputRef,
@@ -192,7 +194,7 @@ it("uses the last persisted event when native files are missing", async () => {
   });
 });
 
-it("settles an old owner's queued experiments on recovery without replaying their commands", async () => {
+it("starts with an empty admission queue after a Supervisor interruption", async () => {
   const ready = deferred<void>();
   const f = await supervisorFixture({
     onReady: () => ready.resolve(),
@@ -203,33 +205,12 @@ it("settles an old owner's queued experiments on recovery without replaying thei
     m.research.supervisor_pid = 999999999;
     m.research.supervisor_start_identity = "gone";
   });
-  f.store.enqueue(
-    f.s.research_id,
-    "supervisor",
-    "begin_evaluation",
-    {
-      actor: {
-        role: "worker",
-        worker_id: f.w.worker_id,
-        token: f.store.issueToken(f.s.research_id, "worker", f.w.worker_id),
-        nonce: "old-session",
-      },
-      worker_id: f.w.worker_id,
-      command: "must-not-run",
-    },
-    "old-admission",
-  );
   f.internal.schedule = async () => {};
   const begin = vi.spyOn(f.supervisor.service, "beginEvaluation");
   const running = f.run();
   try {
     await ready.promise;
-    expect(f.store.response("old-admission")).toMatchObject({
-      error_code: "request_cancelled",
-    });
-    expect(f.store.response("old-admission")?.error).toContain(
-      "without a completed shutdown record",
-    );
+    expect(f.supervisor.operations.pendingCount).toBe(0);
     expect(begin).not.toHaveBeenCalled();
     expect(f.store.evaluations(f.s.research_id)).toEqual([]);
   } finally {
@@ -259,20 +240,12 @@ it("repairs a dead owner without launching roles and retains its stopped state f
   f.store.setMetadata(supervisorRunKey(f.s.research_id, "dead-owner"), {
     started_at: "2026-01-01T00:00:00Z",
   } satisfies SupervisorRun);
-  const command = f.store.enqueue(
-    f.s.research_id,
-    "supervisor",
-    "launch",
-    {},
-    "stale-command",
-  );
   expect(await reconcileStoppedResearch(f.store, f.s.research_id)).toBe(true);
   expect(runRole).not.toHaveBeenCalled();
   expect(f.store.worker(f.s.research_id, f.w.worker_id)).toMatchObject({
     status: "interrupted",
     last_error: { operation: "reconcile_interruption" },
   });
-  expect(f.store.response(command)?.error_code).toBe("request_cancelled");
   const repaired = f.store.getResearch(f.s.research_id);
   expect(repaired).toMatchObject({
     researcher_status: "stopped",
@@ -366,21 +339,10 @@ it.each(["closed", "replaced"] as const)(
         m.research.supervisor_instance_id = "replacement";
         m.research.researcher_status = "starting";
       });
-    const request = f.store.enqueue(
-      f.s.research_id,
-      "supervisor",
-      "session",
-      {},
-      "new-session-request",
-    );
     const before = f.store.snapshot(f.s.research_id);
     release.resolve();
     await delayed;
     expect(f.store.snapshot(f.s.research_id)).toEqual(before);
-    expect(f.store.response(request)).toMatchObject({
-      finished_at: null,
-      error: null,
-    });
   },
 );
 
@@ -422,7 +384,7 @@ it("rolls back the complete repair on failure, then commits all records and even
       research_id: f.s.research_id,
       worker_id: f.w.worker_id,
       run_number: 1,
-      output_directory: "run-1",
+      ...runPaths(f.w.experiment_path, 1),
       code_commit: "a".repeat(40),
       output_commit: null,
       archive_error: null,
@@ -434,20 +396,12 @@ it("rolls back the complete repair on failure, then commits all records and even
       process_start_identity: "gone",
       exit_code: null,
       metrics: null,
-      log_path: "execution.log",
       error: "Original error",
     }),
   );
   const admin = f.store.issueToken(f.s.research_id, "admin");
   const roleTokens = ["researcher", "worker", "reviewer"].map((role) =>
     f.store.issueToken(f.s.research_id, role, f.w.worker_id),
-  );
-  const request = f.store.enqueue(
-    f.s.research_id,
-    "supervisor",
-    "launch",
-    {},
-    "unanswered",
   );
   const runtimeKey = "runtime:" + f.s.research_id + ":" + f.w.worker_id;
   f.store.setMetadata(runtimeKey, {
@@ -471,7 +425,6 @@ it("rolls back the complete repair on failure, then commits all records and even
   const key = supervisorRunKey(f.s.research_id, "partial");
   const save = f.store.setMetadata.bind(f.store);
   const before = f.store.snapshot(f.s.research_id);
-  const beforeRequest = f.store.response(request);
   // Fail the final write, after entities, queues, capabilities and runtimes changed.
   const injected = vi
     .spyOn(f.store, "setMetadata")
@@ -489,7 +442,6 @@ it("rolls back the complete repair on failure, then commits all records and even
     )?.exit,
   ).toBeUndefined();
   expect(f.store.snapshot(f.s.research_id)).toEqual(before);
-  expect(f.store.response(request)).toEqual(beforeRequest);
   expect(f.store.metadata(runtimeKey)).toMatchObject({ done: false });
   expect(f.store.capability(admin)).toBeDefined();
   for (const token of roleTokens)
@@ -510,7 +462,6 @@ it("rolls back the complete repair on failure, then commits all records and even
       supervisorRunKey(f.s.research_id, "partial"),
     ),
   ).toMatchObject({ exit: { reason: "unclean_exit" } });
-  expect(f.store.response(request)?.error_code).toBe("request_cancelled");
   expect(f.store.metadata(runtimeKey)).toMatchObject({
     done: true,
     error: expect.any(String),
@@ -606,13 +557,7 @@ it("recovers accepted Reviewer feedback from its completion receipt after later 
     last_entry_id: "feedback",
     branch_hash: "branch",
   };
-  f.store.enqueue(
-    f.s.research_id,
-    "supervisor",
-    "request_review",
-    {},
-    reviewId,
-  );
+  const finish = vi.spyOn(f.supervisor.operations, "finish");
   const receipt = f.store.mutate(
     f.s.research_id,
     "implementation_reviewed",
@@ -664,9 +609,10 @@ it("recovers accepted Reviewer feedback from its completion receipt after later 
     ): Promise<void>;
   };
   await internal.endReview(target, runtime, "Reviewer process exited");
-  const response = f.store.response(reviewId)!;
-  expect(response.error).toBeNull();
-  expect(JSON.parse(response.result!)).toEqual({ ...receipt, duplicate: true });
+  expect(finish).toHaveBeenCalledWith(reviewId, {
+    ...receipt,
+    duplicate: true,
+  });
   expect(f.store.getResearch(f.s.research_id).state_version).toBe(seq);
   expect(
     f.store.metadata<{ done: boolean }>(
@@ -707,12 +653,9 @@ it.each(["saved", "normal-stop", "missing", "invalid"] as const)(
       "code",
     ]);
     const code = await head(f.root);
-    const worker = {
-      ...workerFixture(f.s, "zzzzzzzzzzzz"),
-      worktree_path: f.root,
-      experiment_path: join(f.root, "evo-zzzzzzzzzzzz"),
-      branch: (await git(f.root, ["symbolic-ref", "--short", "HEAD"])).trim(),
-    };
+    const worker = workerFixture(f.s, "zzzzzzzzzzzz");
+    worker.parent_commit = code;
+    await createWorktree(researchTask(f.s), worker);
     const directory = join(worker.experiment_path, "run-1");
     await mkdir(directory, { recursive: true });
     await writeFile(
@@ -746,7 +689,7 @@ it.each(["saved", "normal-stop", "missing", "invalid"] as const)(
         evaluation,
         evaluation.code_commit,
       );
-      await git(f.root, ["reset", "--hard", code]);
+      await git(worker.worktree_path, ["reset", "--hard", code]);
     } else if (archive === "invalid")
       await git(f.root, ["update-ref", runOutputRef(evaluation), code]);
     f.store.mutate(f.s.research_id, "interrupted_fixture", (m) => {
@@ -781,7 +724,7 @@ it.each(["saved", "normal-stop", "missing", "invalid"] as const)(
       metrics: null,
       exit_code: null,
     });
-    expect(await head(f.root)).toBe(code);
+    expect(await head(worker.worktree_path)).toBe(code);
     if (saved)
       expect(
         await readAt(f.root, saved, "evo-zzzzzzzzzzzz/run-1/execution.log"),

@@ -17,6 +17,7 @@ import type {
 } from "../protocol/index.js";
 import { Store } from "./index.js";
 import { PopulationReader } from "./population.js";
+import type { StoredWorker } from "./paths.js";
 import { workers } from "./schema.js";
 import { fail, hash, id } from "../util.js";
 import { paretoFront, resultPoints } from "../domain/frontier.js";
@@ -26,7 +27,7 @@ export function publicWorker(worker: Worker): PublicWorker {
   const { researcher_session_snapshot: _, ...visible } = worker;
   return visible;
 }
-function completedResult(worker: Worker) {
+function completedResult(worker: StoredWorker) {
   if (
     !worker.final_commit ||
     !worker.result ||
@@ -237,7 +238,7 @@ export class Queries {
       .prepare<unknown[], { data: string }>(statement.sql)
       .iterate(...statement.params);
     return Array.from(records, ({ data }) => {
-      const worker = JSON.parse(data) as Worker;
+      const worker = JSON.parse(data) as StoredWorker;
       return {
         worker_id: worker.worker_id,
         parent_worker_id: worker.parent_worker_id,

@@ -20,11 +20,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  durableSessionReference,
-  roleMailbox,
-  runRole,
-} from "../../src/runner/main.js";
+import { durableSessionReference, runRole } from "../../src/runner/main.js";
 import * as sessions from "../../src/pi/session.js";
 import * as background from "../../src/background/extension.js";
 import { subagentsPackagePath } from "../support/research-session.js";
@@ -206,27 +202,26 @@ it.each([
     const apiErrorReported = new Promise<void>((resolve) => {
       reportApiError = resolve;
     });
-    const pump = setInterval(() => {
-      for (const item of store.pending(research.research_id, "supervisor")) {
-        const args = JSON.parse(item.args);
-        if (item.method === "session") saved.push(args.session);
-        if (item.method === "failed") failureReports.push(args.error);
-        if (item.method === "api_error") {
-          apiReports.push(args.error);
-          store.mutate(research.research_id, "api_fixture", (m) => {
-            m.research.researcher_status = "api_error";
-            m.research.status = "paused";
-            m.research.pause_reason = "researcher_error";
-          });
-          reportApiError();
-        }
-        store.finish(item.id, {});
+    const submit = async (_id: string, method: string, input: unknown) => {
+      const args = input as { session: SessionRef; error: string };
+      if (method === "session") saved.push(args.session);
+      if (method === "failed") failureReports.push(args.error);
+      if (method === "api_error") {
+        apiReports.push(args.error);
+        store.mutate(research.research_id, "api_fixture", (m) => {
+          m.research.researcher_status = "api_error";
+          m.research.status = "paused";
+          m.research.pause_reason = "researcher_error";
+        });
+        reportApiError();
       }
-    }, 5);
+      return {};
+    };
     const controller = new AbortController();
     let handle: sessions.ResearchSession | undefined;
     let disposed: ReturnType<typeof vi.spyOn> | undefined;
     const role = runRole({
+      submit,
       role: "researcher",
       researchId: research.research_id,
       dbPath: store.path,
@@ -314,7 +309,6 @@ it.each([
     } finally {
       controller.abort();
       await outcome;
-      clearInterval(pump);
       store.close();
     }
   },
@@ -389,11 +383,6 @@ describe("native role lifecycle boundaries", () => {
     expect(context).not.toContain("LATER_RESEARCH_MUST_NOT_LEAK");
     expect(completeLaunchSnapshot(snapshot, root)).toEqual(snapshot);
   });
-  it("keeps Reviewer from consuming Worker compact commands", () => {
-    expect(roleMailbox("reviewer", "worker-a")).toBeNull();
-    expect(roleMailbox("worker", "worker-a")).toBe("worker-a");
-    expect(roleMailbox("researcher")).toBe("researcher");
-  });
   it("uses observed helper delivery and native idle instead of an elapsed quiet window", () => {
     const activity = new AssistantActivity(() => undefined);
     expect(activity.ready(true)).toBe(true);
@@ -418,6 +407,7 @@ it("closes the role database when startup fails before creating a Session", asyn
   try {
     await expect(
       runRole({
+        submit: async () => {},
         role: "researcher",
         researchId: "missing",
         dbPath: join(root, "state.sqlite"),
@@ -437,6 +427,7 @@ it("rejects implicit environment or argv identity before opening a database", as
   try {
     await expect(
       runRole({
+        submit: async () => {},
         role: "researcher",
         researchId: "missing",
         dbPath: "/must-not-be-opened.sqlite",

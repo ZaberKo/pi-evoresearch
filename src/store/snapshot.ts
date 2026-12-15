@@ -65,9 +65,7 @@ function evaluationQueue(
   researchId: string,
   workers?: Worker[],
 ): string[] {
-  const waiting = store
-    .pending(researchId, "supervisor")
-    .filter((item) => item.method === "begin_evaluation");
+  const waiting = store.waitingEvaluations?.(researchId) ?? [];
   if (!waiting.length) return [];
 
   const active = new Set(
@@ -92,16 +90,7 @@ function evaluationQueue(
           .all()
           .map((row) => row.id),
   );
-  return [
-    ...new Set(
-      waiting
-        .map((item) => JSON.parse(item.args)?.worker_id)
-        .filter(
-          (workerId): workerId is string =>
-            typeof workerId === "string" && active.has(workerId),
-        ),
-    ),
-  ];
+  return [...new Set(waiting.filter((id) => active.has(id)))];
 }
 export function readRuntimeStatus(store: Store, researchId: string) {
   return runtimeStatus(store, store.getResearch(researchId));

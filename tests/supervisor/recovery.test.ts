@@ -4,7 +4,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { mergeConfig } from "../../src/config/index.js";
 import {
@@ -29,7 +29,7 @@ import { reconcileRoleCleanup } from "../../src/supervisor/processes.js";
 import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { type Actor } from "../../src/supervisor/service.js";
 import { researchTask } from "../../src/task/index.js";
-import { experimentRelativePath } from "../../src/worker-paths.js";
+import { experimentRelativePath, workerPaths } from "../../src/worker-paths.js";
 import { baselineFixture } from "../support/baseline.js";
 
 vi.mock("node:child_process", async (original) => {
@@ -69,17 +69,19 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     evaluation_timeout_seconds: null,
   };
   const config = mergeConfig({ dashboard: { port: 0 } });
-  await mkdir(join(root, "worker"));
+  const directory = join(root, ".evoresearch", "abcdefghijkl");
+  const paths = workerPaths(directory, "mnopqrstuvwx");
+  await mkdir(paths.worktree_path, { recursive: true });
   let baseCommit = "a".repeat(40);
   if (prepareGit) {
     const git = (...args: string[]) =>
-      execFileSync("git", ["-C", join(root, "worker"), ...args], {
+      execFileSync("git", ["-C", paths.worktree_path, ...args], {
         encoding: "utf8",
       }).trim();
-    git("init", "--quiet", "-b", "worker");
+    git("init", "--quiet", "-b", paths.branch);
     git("config", "user.name", "Audit");
     git("config", "user.email", "audit@example.invalid");
-    await writeFile(join(root, "worker", "model.txt"), "evaluated code");
+    await writeFile(join(paths.worktree_path, "model.txt"), "evaluated code");
     git("add", ".");
     git("commit", "--quiet", "-m", "seed");
     baseCommit = git("rev-parse", "HEAD");
@@ -87,7 +89,7 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
   const research: Research = {
     baseline: baselineFixture(root, baseCommit),
     research_id: "abcdefghijkl",
-    directory: join(root, "research"),
+    directory,
     created_at: Date.now(),
     state_version: 0,
     status: "running",
@@ -127,15 +129,12 @@ async function fixture(prepareGit = false, options: SupervisorOptions = {}) {
     status: "running",
     description: "Explore the assigned research direction",
     assignment: {
-      file_path: resolve(
-        resolve(join(root, "worker"), "evo-mnopqrstuvwx"),
-        "assignment.md",
-      ),
+      file_path: paths.assignment,
       content: "Proposal",
     },
-    worktree_path: join(root, "worker"),
-    branch: "worker",
-    experiment_path: resolve(join(root, "worker"), "evo-mnopqrstuvwx"),
+    worktree_path: paths.worktree_path,
+    branch: paths.branch,
+    experiment_path: paths.experiment_path,
     created_at: Date.now(),
     finished_at: null,
 
@@ -466,16 +465,14 @@ it("does not persist an operation when its caller was cancelled before submissio
     signal = AbortSignal.abort();
   await expect(
     request(
-      f.store,
-      f.research.research_id,
-      "supervisor",
+      f.supervisor.operations.submit.bind(f.supervisor.operations),
       "launch",
       {},
       "cancelled",
       signal,
     ),
   ).rejects.toThrow("before submission");
-  expect(f.store.pending(f.research.research_id, "supervisor")).toEqual([]);
+  expect(f.supervisor.operations.pendingCount).toBe(0);
 });
 
 it("rejects a report commit whose code changed after the evaluated candidate was checked", async () => {

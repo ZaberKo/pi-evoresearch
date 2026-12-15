@@ -11,7 +11,11 @@ import type {
   Worker,
 } from "../protocol/index.js";
 import { researchTask } from "../task/index.js";
-import { experimentRelativePath } from "../worker-paths.js";
+import {
+  experimentRelativePath,
+  runPaths,
+  workerPaths,
+} from "../worker-paths.js";
 import type { RecordFixtureCommit } from "./fixture-artifacts.js";
 import {
   fixtureDuration,
@@ -315,8 +319,7 @@ export function* workerHistory(
       const intervention = pick(interventions, random);
       const serial = String(job.index).padStart(5, "0");
       const workerId = "load" + serial.padStart(8, "0");
-      const worktree = join(research.directory, workerId);
-      const experiment = join(worktree, "evo-" + workerId);
+      const paths = workerPaths(research.directory, workerId);
       const description = `Stress proposal ${serial}: ${intervention.name}`;
       const worker: Worker = {
         worker_id: workerId,
@@ -326,12 +329,12 @@ export function* workerHistory(
         status: "running",
         description,
         assignment: {
-          file_path: join(experiment, "assignment.md"),
+          file_path: paths.assignment,
           content: `# ${description}\n\nCompare accuracy, latency and memory against the parent under the fixed validation split.\n`,
         },
-        worktree_path: worktree,
-        branch: "demo/" + workerId,
-        experiment_path: experiment,
+        worktree_path: paths.worktree_path,
+        branch: paths.branch,
+        experiment_path: paths.experiment_path,
         created_at: at,
         finished_at: null,
         final_commit: null,
@@ -397,17 +400,16 @@ export function* workerHistory(
         break;
       }
       case "evaluate": {
-        const output = join(worker.experiment_path, "run-1");
         const evaluation: Evaluation = {
           evaluation_id: worker.worker_id + "-1",
           research_id: researchId,
           worker_id: worker.worker_id,
           run_number: 1,
-          output_directory: output,
+          ...runPaths(worker.experiment_path, 1),
           output_commit: null,
           archive_error: null,
           code_commit: state.review!.reviewed_commit,
-          command: `uv run evaluate.py --output evo-${worker.worker_id}/run-1`,
+          command: `uv run evaluate.py --output ${experimentRelativePath(worker)}/run-1`,
           status: "running",
           created_at: at,
           finished_at: null,
@@ -415,7 +417,6 @@ export function* workerHistory(
           process_start_identity: null,
           exit_code: null,
           metrics: null,
-          log_path: join(output, "execution.log"),
           error: null,
         };
         state.evaluation = evaluation;

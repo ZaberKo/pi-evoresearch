@@ -1,13 +1,25 @@
 import type Database from "better-sqlite3";
+import { migratePaths } from "./migrations/v13.js";
 import { fail } from "../util.js";
 
 // Covers SQL structure and the serialized data and events.
-export const DATA_FORMAT_VERSION = 12;
+export const DATA_FORMAT_VERSION = 13;
 const FIRST_MIGRATABLE_VERSION = 11;
 
 // Each entry upgrades the database by one format. A missing entry ends the path.
-const upgrades = new Map([
-  [11, new URL("../../drizzle/0001_v11_to_v12.sql", import.meta.url)],
+type Upgrade = {
+  sql: URL;
+  migrateData?: (db: Database.Database, path: string) => void;
+};
+const upgrades = new Map<number, Upgrade>([
+  [11, { sql: new URL("../../drizzle/0001_v11_to_v12.sql", import.meta.url) }],
+  [
+    12,
+    {
+      sql: new URL("../../drizzle/0002_v12_to_v13.sql", import.meta.url),
+      migrateData: migratePaths,
+    },
+  ],
 ]);
 
 export function databaseFormat(db: Database.Database): number {
@@ -29,7 +41,7 @@ export function databaseMigrationPath(
   from: number,
   to: number,
   path: string,
-): URL[] {
+): Upgrade[] {
   if (from > to)
     fail(
       `SQLite data format ${from} at ${path} is newer than the supported format ${to}. Open it with an EvoResearch version that supports this database.`,
@@ -40,17 +52,17 @@ export function databaseMigrationPath(
       `Unsupported SQLite data format ${from}. Migration support starts at format ${FIRST_MIGRATABLE_VERSION}`,
       path,
     );
-  const files: URL[] = [];
+  const steps: Upgrade[] = [];
   for (let version = from; version < to; version++) {
-    const file = upgrades.get(version);
-    if (!file)
+    const step = upgrades.get(version);
+    if (!step)
       unsupportedUpgrade(
         `Cannot migrate SQLite data format ${from} to ${to}. No migration from format ${version} to ${version + 1} is available`,
         path,
       );
-    files.push(file);
+    steps.push(step);
   }
-  return files;
+  return steps;
 }
 
 export function requireCurrentDatabaseFormat(

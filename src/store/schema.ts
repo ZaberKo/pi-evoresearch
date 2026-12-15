@@ -7,20 +7,20 @@ import {
   sqliteTable,
   text,
 } from "drizzle-orm/sqlite-core";
-import type {
-  Research,
-  Worker,
-  Review,
-  Evaluation,
-  InboxMessage,
-  ResearchEvent,
-} from "../protocol/index.js";
+import type { Worker, InboxMessage } from "../protocol/index.js";
 
-// JSON preserves complete entities and incremental event effects. Ordinary columns
+import type { StoredEffects } from "./event-paths.js";
+import type {
+  StoredResearch,
+  StoredWorker,
+  StoredReview,
+  StoredEvaluation,
+} from "./paths.js";
+// JSON omits derived locations. Ordinary columns
 // support identity, ownership and scheduling queries; Store writes them atomically.
 export const researches = sqliteTable("researches", {
   id: text().primaryKey(),
-  data: text({ mode: "json" }).$type<Research>().notNull(),
+  data: text({ mode: "json" }).$type<StoredResearch>().notNull(),
   parent_research_id: text().references((): AnySQLiteColumn => researches.id),
 });
 export const workers = sqliteTable(
@@ -33,7 +33,7 @@ export const workers = sqliteTable(
     parent_worker_id: text(),
     status: text().$type<Worker["status"]>().notNull(),
     created_at: real().notNull(),
-    data: text({ mode: "json" }).$type<Worker>().notNull(),
+    data: text({ mode: "json" }).$type<StoredWorker>().notNull(),
   },
   (t) => [
     index("workers_research_status").on(t.research_id, t.status, t.created_at),
@@ -48,7 +48,7 @@ export const events = sqliteTable(
     seq: integer().notNull(),
     type: text().notNull(),
     created_at: real().notNull(),
-    effects: text({ mode: "json" }).$type<ResearchEvent["effects"]>().notNull(),
+    effects: text({ mode: "json" }).$type<StoredEffects>().notNull(),
   },
   (t) => [primaryKey({ columns: [t.research_id, t.seq] })],
 );
@@ -58,7 +58,7 @@ export const reviews = sqliteTable(
     id: text().primaryKey(),
     research_id: text().notNull(),
     worker_id: text().notNull(),
-    data: text({ mode: "json" }).$type<Review>().notNull(),
+    data: text({ mode: "json" }).$type<StoredReview>().notNull(),
   },
   (t) => [index("reviews_worker").on(t.research_id, t.worker_id)],
 );
@@ -68,7 +68,7 @@ export const evaluations = sqliteTable(
     id: text().primaryKey(),
     research_id: text().notNull(),
     worker_id: text().notNull(),
-    data: text({ mode: "json" }).$type<Evaluation>().notNull(),
+    data: text({ mode: "json" }).$type<StoredEvaluation>().notNull(),
   },
   (t) => [index("evaluations_worker").on(t.research_id, t.worker_id)],
 );
@@ -118,24 +118,6 @@ export const llmRequests = sqliteTable(
   },
   (t) => [
     index("llm_requests_queue").on(t.research_id, t.status, t.created_at, t.id),
-  ],
-);
-export const rpcCalls = sqliteTable(
-  "rpc_calls",
-  {
-    id: text().primaryKey(),
-    research_id: text().notNull(),
-    target: text().notNull(),
-    method: text().notNull(),
-    args: text().notNull(),
-    result: text(),
-    error_message: text(),
-    error_code: text(),
-    created_at: real().notNull(),
-    finished_at: real(),
-  },
-  (t) => [
-    index("rpc_calls_pending").on(t.research_id, t.target, t.finished_at),
   ],
 );
 /** File identity index for usage aggregation, never a historical content boundary. */

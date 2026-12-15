@@ -613,7 +613,9 @@ it.each(["stop", "kill", "agent"] as const)(
           supervisorRunKey(f.s.research_id, owner.supervisor_instance_id!),
         )?.exit?.reason,
       ).toBe(ending === "kill" ? "unclean_exit" : "user_stop");
-      expect(f.store.pending(f.s.research_id, "supervisor")).toEqual([]);
+      expect(f.store.runtimeStatus(f.s.research_id).evaluation_queue).toEqual(
+        [],
+      );
       if (ending === "kill")
         expect(f.store.getResearch(f.s.research_id).last_error?.operation).toBe(
           "reconcile_interruption",

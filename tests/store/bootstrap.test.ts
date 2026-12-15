@@ -118,7 +118,7 @@ it("accepts an extra diagnostic index while still requiring framework indexes", 
 
 it.each([
   "DROP TABLE session_files",
-  "DROP INDEX rpc_calls_pending",
+  "DROP INDEX inbox_pending",
   "DROP INDEX llm_requests_queue; CREATE INDEX llm_requests_queue ON llm_requests(status,created_at)",
   "DROP TABLE researches; CREATE TABLE researches(id TEXT PRIMARY KEY NOT NULL,data TEXT)",
   "DROP TABLE researches; CREATE TABLE researches(id TEXT NOT NULL,data TEXT NOT NULL)",
@@ -166,7 +166,7 @@ it("rolls back failed initialization so the same empty database can be initializ
   }
 });
 
-it("uses research-scoped indexes for live queues without sorting mailbox insertion order", () => {
+it("uses research-scoped indexes for live queues", () => {
   const store = database();
   const plan = (query: string, ...args: string[]) =>
     (
@@ -183,13 +183,11 @@ it("uses research-scoped indexes for live queues without sorting mailbox inserti
   );
   expect(requests).toContain("llm_requests_queue");
   expect(requests).not.toContain("TEMP B-TREE");
-  const pending = plan(
-    "SELECT id FROM rpc_calls WHERE research_id=? AND target=? AND finished_at IS NULL ORDER BY rowid",
-    "r",
-    "supervisor",
-  );
-  expect(pending).toContain("rpc_calls_pending");
-  expect(pending).not.toContain("TEMP B-TREE");
+  expect(
+    store.db
+      .prepare("SELECT name FROM sqlite_master WHERE name='rpc_calls'")
+      .get(),
+  ).toBeUndefined();
   expect(
     plan(
       "SELECT id FROM inbox WHERE research_id=? AND acknowledged_at IS NULL",

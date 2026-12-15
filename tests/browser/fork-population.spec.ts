@@ -1,11 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { appendFile, rename, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, rename, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { usageScopeType } from "../../src/pi/usage.js";
 import { startServer } from "../../src/server/index.js";
 import { supervisorRunKey } from "../../src/supervisor/run-record.js";
 import { ResearchService } from "../../src/supervisor/service.js";
+import { runPaths } from "../../src/worker-paths.js";
 import { workerFixture } from "../support/research.js";
 import { writeSessionFile } from "../support/session-file.js";
 import { connectionFixture } from "./connection-fixture.js";
@@ -101,8 +102,12 @@ test("two forks replay from the original baseline and accumulate time and usage 
         message: reply(1000, 0, 0),
       }) + "\n",
     );
-    const logPath = join(fixture.root, "old-run.log");
-    await writeFile(logPath, "Preserved output from an interrupted experiment");
+    const run = runPaths(inherited.experiment_path, 1);
+    await mkdir(run.output_directory, { recursive: true });
+    await writeFile(
+      run.log_path,
+      "Preserved output from an interrupted experiment",
+    );
     fixture.store.mutate(parent.research_id, "old_run", (m) =>
       fixture.store.saveEvaluation(m, {
         evaluation_id: "old-run",
@@ -111,7 +116,7 @@ test("two forks replay from the original baseline and accumulate time and usage 
         run_number: 1,
         code_commit: inherited.parent_commit,
         output_commit: null,
-        output_directory: fixture.root,
+        ...run,
         archive_error: null,
         status: "unknown",
         command: "fixture",
@@ -120,7 +125,6 @@ test("two forks replay from the original baseline and accumulate time and usage 
         pid: null,
         process_start_identity: null,
         exit_code: null,
-        log_path: logPath,
         metrics: null,
         error: null,
       }),

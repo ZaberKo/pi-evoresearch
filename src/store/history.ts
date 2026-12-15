@@ -11,7 +11,7 @@ import type {
 } from "../protocol/index.js";
 import { researchTask } from "../task/index.js";
 import { fail } from "../util.js";
-import { applyChangesInPlace } from "./changes.js";
+import { applyChangesInPlace, SessionChanges } from "./changes.js";
 
 // SQLite uses binary ID ordering, not locale-dependent ordering.
 const compareIds = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -101,43 +101,15 @@ export class HistoryState {
  * assignments or the rest of the research state.
  */
 export class SessionReferenceHistory {
-  private current = new Map<string, SessionRef | null>();
+  private current = new SessionChanges();
   private sessions = new Map<string, { seq: number; ref: SessionRef }[]>();
   sequence = 0;
 
   apply(event: Pick<ResearchEvent, "seq" | "effects">): void {
     if (event.seq !== this.sequence + 1)
       fail("Incomplete research event history");
-    for (const kind of ["research", "worker", "review"] as const) {
-      const effect = event.effects[kind];
-      if (!effect) continue;
-      const field = kind === "research" ? "researcher_session" : "session";
-      const changes = effect.changes.filter(
-        (change) => !change.path.length || change.path[0] === field,
-      );
-      if (!changes.length) continue;
-      const key = `${kind}:${effect.entity_id}`;
-      let ref = this.current.get(key) ?? null;
-      for (const change of changes) {
-        if (!change.path.length) {
-          const value =
-            change.operation === "set"
-              ? (change.value as Record<string, unknown>)[field]
-              : null;
-          ref = value ? structuredClone(value as SessionRef) : null;
-        } else if (change.path[0] === field) {
-          ref =
-            applyChangesInPlace(ref, [
-              { ...change, path: change.path.slice(1) },
-            ]) ?? null;
-        }
-      }
-      this.current.set(key, ref);
-      if (!ref) continue;
+    for (const ref of this.current.apply(event.effects))
       this.remember(ref, event.seq);
-    }
-    if (event.effects.usage_session)
-      this.remember(event.effects.usage_session, event.seq);
     this.sequence = event.seq;
   }
 

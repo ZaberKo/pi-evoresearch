@@ -26,8 +26,6 @@ CREATE TABLE metadata(key TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL);
 CREATE TABLE capabilities(token_hash TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,role TEXT NOT NULL,worker_id TEXT);
 CREATE TABLE llm_requests(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,owner_pid INTEGER NOT NULL,owner_start_identity TEXT NOT NULL,source TEXT NOT NULL,status TEXT NOT NULL,created_at REAL NOT NULL);
 CREATE INDEX llm_requests_queue ON llm_requests(research_id,status,created_at,id);
-CREATE TABLE rpc_calls(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,target TEXT NOT NULL,method TEXT NOT NULL,args TEXT NOT NULL,result TEXT,error_message TEXT,error_code TEXT,created_at REAL NOT NULL,finished_at REAL);
-CREATE INDEX rpc_calls_pending ON rpc_calls(research_id,target,finished_at);
 CREATE TABLE session_files(research_id TEXT NOT NULL,session_id TEXT NOT NULL,file_path TEXT NOT NULL,PRIMARY KEY(research_id,session_id));
 `;
 

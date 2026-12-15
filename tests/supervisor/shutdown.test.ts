@@ -1,6 +1,6 @@
 import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
 import { patchWorker } from "../support/worker-state.js";
-import { join } from "node:path";
+import { runPaths } from "../../src/worker-paths.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { DrizzleQueryError } from "drizzle-orm";
 import type { Evaluation } from "../../src/protocol/index.js";
@@ -49,20 +49,21 @@ it.each([false, true])(
         }
       });
     }
-    f.store.enqueue(
-      f.s.research_id,
-      "supervisor",
-      "failed",
-      {
+    const failure = expect(
+      f.supervisor.operations.submit("failed-rpc", "failed", {
         actor: {
           role: "researcher",
           token: runtime.token,
           nonce: runtime.nonce,
         },
         error: "Original provider error",
-      },
-      "failed-rpc",
+      }),
+    ).rejects.toThrow(
+      wrapped
+        ? "Failed query: update researches"
+        : "Cannot persist role outcome",
     );
+    await failure;
     await running;
     const research = f.store.getResearch(f.s.research_id);
     expect(research).toMatchObject({
@@ -74,11 +75,6 @@ it.each([false, true])(
         message: "Cannot persist role outcome",
       },
     });
-    expect(f.store.response("failed-rpc")?.error).toContain(
-      wrapped
-        ? "Failed query: update researches"
-        : "Cannot persist role outcome",
-    );
     expect(
       f.store.metadata<SupervisorRun>(
         supervisorRunKey(f.s.research_id, research.supervisor_instance_id!),
@@ -100,12 +96,17 @@ it.each([false, true])(
     const running = f.run();
     await ready.promise;
     f.store.db.exec(
-      "CREATE TRIGGER reject_final_rpc BEFORE UPDATE ON rpc_calls WHEN NEW.id='final-rpc' AND NEW.finished_at IS NOT NULL AND NEW.error_code<>'request_cancelled' BEGIN SELECT RAISE(ABORT, 'Cannot confirm durable RPC'); END",
+      "CREATE TRIGGER reject_final_session BEFORE INSERT ON metadata WHEN NEW.key='final-session' BEGIN SELECT RAISE(ABORT, 'Cannot record final session'); END",
     );
     f.onCleanup(() => {
-      f.store.db.exec("DROP TRIGGER reject_final_rpc");
+      f.store.db.exec("DROP TRIGGER reject_final_session");
     });
-    f.store.enqueue(f.s.research_id, "supervisor", "session", {}, "final-rpc");
+    vi.spyOn(f.internal, "dispatch").mockImplementationOnce(async () =>
+      f.store.setMetadata("final-session", true),
+    );
+    const rejected = expect(
+      f.supervisor.operations.submit("final-rpc", "session", {}),
+    ).rejects.toThrow("Cannot record final session");
     const before = performance.now();
     let settled = false;
     void running.then(
@@ -121,7 +122,7 @@ it.each([false, true])(
       await vi.waitFor(() =>
         expect(
           f.store.getResearch(f.s.research_id).last_error?.message,
-        ).toContain("Cannot confirm durable RPC"),
+        ).toContain("Cannot record final session"),
       );
       f.supervisor.stop(0, "normal_exit");
     }
@@ -138,16 +139,14 @@ it.each([false, true])(
       last_error: { source: "supervisor", operation: "dispatch" },
     });
     expect(research.last_error?.message).toContain(
-      "Cannot confirm durable RPC",
+      "Cannot record final session",
     );
     expect(
       f.store
         .events(f.s.research_id, 0)
         .filter((event) => event.type === "supervisor_error"),
     ).toHaveLength(1);
-    expect(f.store.response("final-rpc")).toMatchObject({
-      error_code: "request_cancelled",
-    });
+    await rejected;
     expect(
       f.store.metadata<SupervisorRun>(
         supervisorRunKey(f.s.research_id, research.supervisor_instance_id!),
@@ -273,7 +272,7 @@ it("records multiple interrupted Workers and executions before releasing the own
         research_id: f.s.research_id,
         worker_id: id,
         run_number: 1,
-        output_directory: join(f.root, id),
+        ...runPaths(w.experiment_path, 1),
         code_commit: f.s.baseline.commit,
         output_commit: null,
         archive_error: null,
@@ -286,8 +285,6 @@ it("records multiple interrupted Workers and executions before releasing the own
         process_start_identity: null,
         exit_code: null,
         metrics: null,
-        log_path: join(f.root, id, "execution.log"),
-
         error: null,
       };
       f.store.saveEvaluation(m, e);

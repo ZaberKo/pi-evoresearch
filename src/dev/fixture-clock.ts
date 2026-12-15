@@ -12,11 +12,7 @@ import {
 
 /** Shift the disposable timeline to this launch. Native session prefixes and
  * Git evidence stay byte-for-byte intact in the cached seed. */
-export function rebaseFixtureClock(
-  store: Store,
-  directory: string,
-  offset: number,
-) {
+export function rebaseFixtureClock(store: Store, offset: number) {
   function rebase(value: Json, field = ""): Json {
     if (
       typeof value === "number" &&
@@ -56,19 +52,15 @@ export function rebaseFixtureClock(
       for (const change of effects[kind]?.changes ?? []) {
         if (change.operation !== "set") continue;
         change.value = rebase(change.value, change.path.join("."));
-        if (kind === "research" && !change.path.length)
-          (change.value as Record<string, Json>).directory = directory;
       }
     }
     return JSON.stringify(effects);
   });
   store.immediate(() => {
-    // Live instance metadata belongs in the run directory. Task, worktree and
-    // session references deliberately still resolve to the cached evidence.
     store.orm
       .update(researches)
       .set({
-        data: sql`json_set(fixture_rebase(${researches.data}), '$.directory', ${directory})`,
+        data: sql`fixture_rebase(${researches.data})`,
       })
       .run();
     store.orm

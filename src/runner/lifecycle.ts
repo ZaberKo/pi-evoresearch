@@ -4,7 +4,7 @@ import type {
   AgentSessionEvent,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import type { Role, SessionRef } from "../protocol/index.js";
+import type { SessionRef } from "../protocol/index.js";
 import { reference } from "../pi/context.js";
 /** Intermediate agent_end may still be followed by native overflow compact/retry. */
 export function settledRoleError(
@@ -52,11 +52,4 @@ export async function durableSessionReference(
   } finally {
     await file.close();
   }
-}
-export function roleMailbox(role: Role, workerId?: string): string | null {
-  return role === "reviewer"
-    ? null
-    : role === "researcher"
-      ? "researcher"
-      : (workerId ?? null);
 }

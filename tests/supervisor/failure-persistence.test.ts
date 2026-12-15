@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ProcessGuard } from "../../src/resources/process-guard.js";
+import { runPaths } from "../../src/worker-paths.js";
 
 import {
   supervisorRunKey,
@@ -71,26 +72,19 @@ it("keeps validation errors in the RPC without stopping its owner", async () => 
   const runtime = f.store.metadata<RoleRuntime>(
     "runtime:" + f.s.research_id + ":researcher",
   )!;
-  f.store.enqueue(
-    f.s.research_id,
-    "supervisor",
-    "researcher_activity",
-    {
+  await expect(
+    f.supervisor.operations.submit("invalid-activity", "researcher_activity", {
       actor: {
         role: "researcher",
         token: runtime.token,
         nonce: runtime.nonce,
       },
       status: "invalid",
-    },
-    "invalid-activity",
-  );
-  await vi.waitFor(() =>
-    expect(f.store.response("invalid-activity")).toMatchObject({
-      error: "Invalid Researcher activity status",
-      error_code: "invalid_request",
     }),
-  );
+  ).rejects.toMatchObject({
+    message: "Invalid Researcher activity status",
+    code: "invalid_request",
+  });
   expect(f.store.getResearch(f.s.research_id)).toMatchObject({
     status: "running",
     supervisor_pid: process.pid,
@@ -115,23 +109,29 @@ it("retries the first fatal record after a transient database write refusal", as
     ++recordAttempts === 1 ? 1 : 0,
   );
   f.store.db.exec(
-    "CREATE TRIGGER reject_final_rpc BEFORE UPDATE ON rpc_calls WHEN NEW.id='final-rpc' AND NEW.finished_at IS NOT NULL AND NEW.error_code<>'request_cancelled' BEGIN SELECT RAISE(ABORT, 'Cannot confirm durable RPC'); END; CREATE TRIGGER reject_fatal_once BEFORE UPDATE ON researches WHEN json_extract(NEW.data, '$.last_error.source')='supervisor' AND reject_first_fatal_record()=1 BEGIN SELECT RAISE(ABORT, 'Cannot record Supervisor error once'); END",
+    "CREATE TRIGGER reject_final_session BEFORE INSERT ON metadata WHEN NEW.key='final-session' BEGIN SELECT RAISE(ABORT, 'Cannot record final session'); END; CREATE TRIGGER reject_fatal_once BEFORE UPDATE ON researches WHEN json_extract(NEW.data, '$.last_error.source')='supervisor' AND reject_first_fatal_record()=1 BEGIN SELECT RAISE(ABORT, 'Cannot record Supervisor error once'); END",
   );
   f.onCleanup(() => {
     f.store.db.exec(
-      "DROP TRIGGER reject_final_rpc; DROP TRIGGER reject_fatal_once",
+      "DROP TRIGGER reject_final_session; DROP TRIGGER reject_fatal_once",
     );
   });
-  f.store.enqueue(f.s.research_id, "supervisor", "session", {}, "final-rpc");
+  vi.spyOn(f.internal, "dispatch").mockImplementationOnce(async () =>
+    f.store.setMetadata("final-session", true),
+  );
+  const rejected = expect(
+    f.supervisor.operations.submit("final-rpc", "session", {}),
+  ).rejects.toThrow("Cannot record final session");
   f.supervisor.stop(100, "user_stop");
   await running;
+  await rejected;
   expect(recordAttempts).toBeGreaterThan(1);
   const research = f.store.getResearch(f.s.research_id);
   expect(research.last_error).toMatchObject({
     source: "supervisor",
     operation: "dispatch",
   });
-  expect(research.last_error?.message).toContain("Cannot confirm durable RPC");
+  expect(research.last_error?.message).toContain("Cannot record final session");
   expect(research.last_error?.message).not.toContain(
     "Cannot record Supervisor error once",
   );
@@ -157,16 +157,10 @@ it("drains a queued final session after its role and command guard have exited",
         options.signal!.addEventListener(
           "abort",
           () => {
-            f.store.enqueue(
-              f.s.research_id,
-              "supervisor",
-              "session",
-              {
-                actor: { role: "researcher", ...actor },
-                session: finalSession,
-              },
-              "final-session-before-exit",
-            );
+            void options.submit("final-session-before-exit", "session", {
+              actor: { role: "researcher", ...actor },
+              session: finalSession,
+            });
             resolve();
           },
           { once: true },
@@ -207,9 +201,7 @@ it("drains a queued final session after its role and command guard have exited",
   await vi.waitFor(() => expect(f.internal.hasRoleTask(runtime)).toBe(false));
   releaseSchedule.resolve();
   await running;
-  expect(f.store.response("final-session-before-exit")).toMatchObject({
-    error: null,
-  });
+  expect(f.supervisor.operations.pendingCount).toBe(0);
   expect(f.store.getResearch(f.s.research_id)).toMatchObject({
     status: "stopped",
     researcher_session: finalSession,
@@ -251,14 +243,13 @@ it("upgrades a user stop after real execution reconciliation storage failure", a
   );
   await ready.promise;
   await entered.promise;
-  const directory = join(f.root, "run-1");
   f.store.mutate(f.s.research_id, "evaluation_fixture", (m) => {
     f.store.saveEvaluation(m, {
       evaluation_id: "closing-evaluation",
       research_id: f.s.research_id,
       worker_id: f.w.worker_id,
       run_number: 1,
-      output_directory: directory,
+      ...runPaths(f.w.experiment_path, 1),
       code_commit: f.w.parent_commit,
       output_commit: null,
       archive_error: null,
@@ -270,7 +261,6 @@ it("upgrades a user stop after real execution reconciliation storage failure", a
       process_start_identity: "fixture",
       exit_code: null,
       metrics: null,
-      log_path: join(directory, "execution.log"),
       error: null,
     });
   });

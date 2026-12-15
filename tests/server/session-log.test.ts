@@ -1,3 +1,4 @@
+import { workerFixture } from "../support/research.js";
 import { useTestHttps } from "../support/https.js";
 import { workerSession } from "../support/worker-session.js";
 import { writeSessionFile } from "../support/session-file.js";
@@ -339,15 +340,8 @@ it.each([false, true])(
   "opens each review round without later records (reused=%s)",
   async (reuse) => {
     const f = await fixture();
-    const worker = {
-      worker_id: "worker",
-      parent_worker_id: null,
-      created_at: 1,
-      finished_at: null,
-      research_id: f.service.researchId,
-      status: "reviewing",
-      session: null,
-    } as Worker;
+    const worker = workerFixture(f.service.research(), "worker");
+    worker.status = "reviewing";
     f.store.mutate(f.service.researchId, "worker_changed", (m) =>
       f.store.saveWorker(m, worker),
     );
@@ -518,27 +512,11 @@ it("serves only a Worker's own file, before and after its later compact, without
   const { parent, child } = await workerSession(f.root);
   unlinkSync(parent.getSessionFile()!);
   const worker: Worker = {
-    worker_id: "child",
-    research_id: f.service.researchId,
+    ...workerFixture(f.service.research(), "child", "Worker assignment"),
     parent_worker_id: "parent",
-    parent_commit: f.service.research().baseline.commit,
     description: "Child Worker",
-    assignment: {
-      file_path: join(f.root, "assignment.md"),
-      content: "Worker assignment",
-    },
-    worktree_path: f.root,
-    branch: "evo-child",
-    experiment_path: join(f.root, "evo-child"),
     status: "running",
     session: reference(child),
-    created_at: Date.now(),
-    finished_at: null,
-    final_commit: null,
-    report: null,
-    result: null,
-    researcher_session_snapshot: null,
-    last_error: null,
   };
   const { seq } = f.store.mutate(
     f.service.researchId,

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { runPaths } from "../../src/worker-paths.js";
 import { workerFixture } from "../support/research.js";
 import { connectionFixture } from "./connection-fixture.js";
 
@@ -28,7 +29,7 @@ test("limits saved Agent branches and paginates execution and review history ind
           created_at: createdAt,
           finished_at: createdAt,
           command: "measure",
-          output_directory: worker.experiment_path,
+          ...runPaths(worker.experiment_path, 1),
           code_commit: worker.parent_commit,
           output_commit: null,
           archive_error: null,
@@ -36,7 +37,6 @@ test("limits saved Agent branches and paginates execution and review history ind
           process_start_identity: null,
           exit_code: 1,
           metrics: null,
-          log_path: `${worker.experiment_path}/execution.log`,
           error: null,
         });
         store.saveReview(mutation, {
@@ -135,9 +135,7 @@ test("limits saved Agent branches and paginates execution and review history ind
         name: "Next experiment runs page",
       }),
     ).toBeDisabled();
-    await reviews
-      .getByRole("button", { name: "Next reviews page" })
-      .click();
+    await reviews.getByRole("button", { name: "Next reviews page" }).click();
     await expect(reviews.getByRole("navigation")).toContainText("16–30 of 103");
     await page
       .getByRole("slider", { name: "History event sequence" })

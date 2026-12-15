@@ -1,257 +1,137 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Store } from "../../src/store/index.js";
-import { request } from "../../src/runner/rpc.js";
-import { errorCode } from "../../src/util.js";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { request, supervisorChannel } from "../../src/runner/rpc.js";
+import { deferred } from "../support/supervisor.js";
+import { fail } from "../../src/util.js";
 
-const roots: string[] = [],
-  stores: Store[] = [];
-async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), "evo-rpc-"));
-  roots.push(root);
-  const path = join(root, "state.sqlite");
-  const store = new Store(path);
-  stores.push(store);
-  return { store, path };
-}
-afterEach(async () => {
-  vi.useRealTimers();
-  for (const store of stores.splice(0)) store.close();
-  await Promise.all(
-    roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
-  );
-});
+afterEach(() => vi.useRealTimers());
 
-it.each(["register", "session", "failed", "close_worker", "review_result"])(
-  "waits for delayed %s confirmation without timing out or replaying the request",
+it.each([
+  "register",
+  "session",
+  "failed",
+  "close_worker",
+  "review_result",
+  "request_review",
+  "begin_evaluation",
+])(
+  "waits for delayed %s confirmation without polling or resubmitting",
   async (method) => {
-    const { store } = await fixture();
     vi.useFakeTimers();
-    let settled = false;
-    const pending = request(
-      store,
-      "research",
-      "supervisor",
-      method,
-      {},
-      "slow-request",
-    ).finally(() => {
-      settled = true;
-    });
-    await vi.advanceTimersByTimeAsync(65_000);
-    expect(settled).toBe(false);
-    expect(store.pending("research", "supervisor")).toHaveLength(1);
-    store.finish("slow-request", { recorded: true });
-    await vi.advanceTimersByTimeAsync(75);
-    await expect(pending).resolves.toEqual({ recorded: true });
-    await expect(
-      request(store, "research", "supervisor", method, {}, "slow-request"),
-    ).resolves.toEqual({ recorded: true });
-    expect(
-      store.db.prepare("SELECT count(*) AS n FROM rpc_calls").get(),
-    ).toEqual({ n: 1 });
+    const result = deferred<unknown>();
+    const submit = vi.fn(() => result.promise);
+    const pending = request(submit, method, {}, "once");
+    await vi.advanceTimersByTimeAsync(65000);
+    expect(submit).toHaveBeenCalledExactlyOnceWith("once", method, {});
+    result.resolve({ ok: true });
+    await expect(pending).resolves.toEqual({ ok: true });
     expect(vi.getTimerCount()).toBe(0);
   },
 );
 
-it("preserves owner cancellation and never submits a pre-cancelled control request", async () => {
-  const { store } = await fixture();
-  vi.useFakeTimers();
+it("aborts the wait without suppressing final cleanup requests", async () => {
   const controller = new AbortController();
-  const pending = request(
-    store,
-    "research",
-    "supervisor",
-    "register",
-    {},
-    "register",
-    controller.signal,
-  );
-  const assertion = expect(pending).rejects.toMatchObject({
-    code: "request_cancelled",
-  });
+  const submit = vi.fn(async () => new Promise(() => {}));
+  const call = (method: string) =>
+    request(submit, method, {}, "id", controller.signal);
+  const pending = call("register");
   controller.abort();
-  await vi.advanceTimersByTimeAsync(75);
-  await assertion;
-  expect(vi.getTimerCount()).toBe(0);
-
-  await expect(
-    request(
-      store,
-      "research",
-      "supervisor",
-      "register",
-      {},
-      "pre-cancelled",
-      controller.signal,
-    ),
-  ).rejects.toMatchObject({ code: "request_cancelled" });
-  expect(store.response("pre-cancelled")).toBeUndefined();
-  expect(vi.getTimerCount()).toBe(0);
-});
-
-it("keeps long experiment and review waits governed by their owner signal", async () => {
-  const { store } = await fixture();
-  vi.useFakeTimers();
-  let settled = false;
-  const pending = Promise.all(
-    ["begin_evaluation", "request_review"].map((method) =>
-      request(store, "research", "supervisor", method, {}, method),
-    ),
-  ).finally(() => {
-    settled = true;
-  });
-  await vi.advanceTimersByTimeAsync(60_000);
-  expect(settled).toBe(false);
-  expect(store.pending("research", "supervisor")).toHaveLength(2);
-  store.finish("begin_evaluation", { admitted: true });
-  store.finish("request_review", { decision: "approved" });
-  await vi.advanceTimersByTimeAsync(75);
-  await expect(pending).resolves.toEqual([
-    { admitted: true },
-    { decision: "approved" },
-  ]);
-});
-
-it("returns dispatch failures unchanged", async () => {
-  const { store } = await fixture();
-  vi.useFakeTimers();
-  const pending = request(
-    store,
-    "research",
-    "supervisor",
-    "session",
-    {},
-    "session-save",
-  );
-  const assertion = expect(pending).rejects.toMatchObject({
-    message: "Recorded session position is invalid",
-    code: "invalid_request",
-  });
-  store.finish(
-    "session-save",
-    null,
-    "Recorded session position is invalid",
-    "invalid_request",
-  );
-  await vi.advanceTimersByTimeAsync(75);
-  await assertion;
-  expect(vi.getTimerCount()).toBe(0);
-});
-
-it("persists RPC error codes independently of human messages across reopen", async () => {
-  const { store, path } = await fixture();
-  store.enqueue("research", "supervisor", "begin_evaluation", {}, "request");
-  store.finish("request", null, "所有执行位置均被占用", "capacity_full");
-  store.close();
-  const reopened = new Store(path);
-  stores.push(reopened);
-  await expect(
-    request(
-      reopened,
-      "research",
-      "supervisor",
-      "begin_evaluation",
-      {},
-      "request",
-    ),
-  ).rejects.toMatchObject({
-    message: "所有执行位置均被占用",
-    code: "capacity_full",
-  });
-});
-it.each(["Capacity is not a valid parameter", ""])(
-  "does not infer an error code from message %j",
-  async (message) => {
-    const { store } = await fixture();
-    const result = request(
-      store,
-      "research",
-      "supervisor",
-      "operation",
-      {},
-      "request",
-    );
-    store.finish("request", null, message);
-    await expect(result).rejects.toMatchObject({
-      message,
-      code: "internal_error",
+  await expect(pending).rejects.toMatchObject({ code: "request_cancelled" });
+  await expect(call("register")).rejects.toThrow("before submission");
+  expect(submit).toHaveBeenCalledTimes(1);
+  for (const method of ["finish_evaluation", "cancel_evaluation_request"]) {
+    await expect(call(method)).rejects.toMatchObject({
+      code: "request_cancelled",
     });
-  },
-);
-it("preserves explicit non-retry codes even when their messages mention capacity", async () => {
-  const { store } = await fixture();
-  const result = request(
-    store,
-    "research",
-    "supervisor",
-    "operation",
-    {},
-    "request",
-  );
-  store.finish(
-    "request",
-    null,
-    "Capacity configuration is invalid",
-    "invalid_request",
-  );
-  store.finish("request", {}, undefined);
-  await expect(result).rejects.toMatchObject({ code: "invalid_request" });
-  expect(store.response("request")?.error_code).toBe("invalid_request");
+    expect(submit).toHaveBeenCalledWith("id", method, {});
+  }
 });
-it("returns successful payloads and explicit cancellation codes", async () => {
-  const { store } = await fixture();
-  const result = request(
-    store,
-    "research",
-    "supervisor",
-    "operation",
-    {},
-    "request",
+
+it("multiplexes role events and bidirectional requests on real IPC and rejects waits on disconnect", async () => {
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import {roleChannel} from "./dist/runner/rpc.js";
+    const commands=new Map();
+    const rpc=roleChannel(process,commands);
+    process.send({type:"ready"});
+    const result=await rpc.submit("a","session",{value:1});
+    try{await rpc.submit("b","failed",{});}
+    catch({code,message}){process.send({type:"result",result,code,message,commands:[...commands]});}
+    try{await rpc.submit("c","wait",{});}
+    catch{await rpc.close(); process.exitCode=0;}
+  `,
+    ],
+    { stdio: ["ignore", "ignore", "inherit", "ipc"] },
   );
-  store.finish("request", { accepted: true });
-  await expect(result).resolves.toEqual({ accepted: true });
-  expect(store.response("request")?.error_code).toBeNull();
-  const controller = new AbortController();
-  controller.abort();
-  await expect(
-    request(
-      store,
-      "research",
-      "supervisor",
-      "operation",
-      {},
-      "cancelled",
-      controller.signal,
-    ),
-  ).rejects.toMatchObject({ code: "request_cancelled" });
-  expect(store.response("cancelled")).toBeUndefined();
-  expect(errorCode(new Error("capacity_full"))).toBe("internal_error");
-  expect(errorCode({ code: "capacity_full" })).toBe("capacity_full");
+  const quit = once(child, "exit");
+  const received = deferred<unknown>();
+  child.on("message", (msg: { type?: string }) => {
+    if (msg.type === "result") received.resolve(msg);
+  });
+  const ready = deferred<void>();
+  const wait = deferred<void>();
+  const compact = supervisorChannel(child, async (id, method, args) => {
+    if (method === "session") {
+      await ready.promise;
+      return { id, args };
+    }
+    if (method === "failed") fail("没有可用名额", "capacity_full");
+    wait.resolve();
+    return new Promise(() => {});
+  });
+  try {
+    child.send({ type: "session_snapshot" });
+    await compact("manual", "summarize");
+    ready.resolve();
+    await expect(received.promise).resolves.toEqual({
+      type: "result",
+      result: { id: "a", args: { value: 1 } },
+      code: "capacity_full",
+      message: "没有可用名额",
+      commands: [["manual", "summarize"]],
+    });
+    await wait.promise;
+    child.disconnect();
+    await expect(quit).resolves.toEqual([0, null]);
+    await expect(compact("late")).rejects.toThrow();
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await quit;
+  }
 });
-it("forwards a Supervisor dispatch error code through its mailbox pump", async () => {
-  const { Supervisor } = await import("../../src/supervisor/main.js");
-  const { store } = await fixture();
-  const supervisor = new Supervisor(store, "research");
-  Object.defineProperty(supervisor, "dispatch", {
-    value: async () => {
-      throw Object.assign(new Error("没有可用名额"), { code: "capacity_full" });
-    },
-  });
-  const result = request(
-    store,
-    "research",
-    "supervisor",
-    "begin_evaluation",
-    {},
-    "request",
+
+it("hands off the last cleanup before closing IPC without waiting for the outcome", async () => {
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import {roleChannel,request} from "./dist/runner/rpc.js";
+    const rpc=roleChannel(process,new Map());
+    await request(rpc.submit,"finish_evaluation",{exit_code:0},"final",AbortSignal.abort())
+      .catch(error=>{if(error.code!=="request_cancelled")throw error;});
+    await rpc.close();
+    process.disconnect();
+  `,
+    ],
+    { stdio: ["ignore", "ignore", "inherit", "ipc"] },
   );
-  (supervisor as unknown as { operations: { pump(): void } }).operations.pump();
-  await expect(result).rejects.toMatchObject({
-    message: "没有可用名额",
-    code: "capacity_full",
-  });
-  expect(store.response("request")?.error_code).toBe("capacity_full");
+  const delivered = vi.fn(async () => new Promise(() => {}));
+  supervisorChannel(child, delivered);
+  try {
+    await expect(once(child, "exit")).resolves.toEqual([0, null]);
+    expect(delivered).toHaveBeenCalledExactlyOnceWith(
+      "final",
+      "finish_evaluation",
+      { exit_code: 0 },
+    );
+  } finally {
+    if (child.exitCode === null) child.kill();
+  }
 });

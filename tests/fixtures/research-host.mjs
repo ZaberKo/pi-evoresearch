@@ -85,10 +85,8 @@ const rows = db
   .all();
 assert.ok(rows.length, "Pi command did not start a research");
 const research = JSON.parse(rows[0].data);
-assert.equal(
-  research.directory,
-  join(cwd, ".evoresearch", research.research_id),
-);
+assert.equal(research.project_root, cwd);
+assert.equal(research.directory, undefined);
 assert.ok(research.supervisor_pid > 0, "Background Supervisor must be running");
 assert.notEqual(
   research.supervisor_pid,

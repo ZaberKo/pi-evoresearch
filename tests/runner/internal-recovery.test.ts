@@ -137,33 +137,7 @@ it.each(["empty", "pending", "limits", "dangling"] as const)(
         ],
       }),
     );
-    let dispatch = Promise.resolve();
-    const pump = setInterval(() => {
-      dispatch = dispatch.then(async () => {
-        for (const item of f.store.pending(f.s.research_id, "supervisor")) {
-          try {
-            f.store.finish(
-              item.id,
-              await f.internal.dispatch(
-                item.id,
-                item.method,
-                JSON.parse(item.args),
-              ),
-            );
-          } catch (error) {
-            f.store.finish(
-              item.id,
-              null,
-              error instanceof Error ? error.message : String(error),
-            );
-          }
-        }
-      });
-    }, 5);
-    f.onCleanup(async () => {
-      clearInterval(pump);
-      await dispatch;
-    });
+
     const task = structuredClone(
       researchTask(f.store.getResearch(f.s.research_id)),
     );

@@ -1,3 +1,4 @@
+import { roleChannel } from "./rpc.js";
 import { runRole, type RunnerOptions } from "./main.js";
 import type { GuardReportTarget } from "../resources/guard-report.js";
 import { ProcessGuard } from "../resources/process-guard.js";
@@ -29,6 +30,8 @@ export type RoleProcessOptions = Pick<
 
 /** One native Pi session and its plugins per operating-system process. */
 export async function runChild(payload: unknown): Promise<void> {
+  const compactRequests = new Map<string, string | undefined>();
+  const rpc = roleChannel(process, compactRequests);
   const options = payload as RoleProcessOptions;
   const controller = new AbortController();
   const guard = new ProcessGuard({ report: options.guardReport });
@@ -125,6 +128,8 @@ export async function runChild(payload: unknown): Promise<void> {
   let failure: string | undefined;
   try {
     await runRole({
+      submit: rpc.submit,
+      compactRequests,
       ...options,
       onContextReset() {
         flushPartial();
@@ -175,6 +180,11 @@ export async function runChild(payload: unknown): Promise<void> {
     unsubscribe?.();
     try {
       await guard.close();
+    } catch (error) {
+      failure ??= errorMessage(error);
+    }
+    try {
+      await rpc.close();
     } catch (error) {
       failure ??= errorMessage(error);
     }

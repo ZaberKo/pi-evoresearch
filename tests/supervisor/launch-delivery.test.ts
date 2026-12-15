@@ -97,11 +97,9 @@ async function fixture() {
       description: "Explore " + callId,
       researcher_session_snapshot: reference(manager),
     };
-    f.store.enqueue(f.s.research_id, "supervisor", "launch", args, requestId);
     const accepted = (await f.internal.dispatch(requestId, "launch", args)) as {
       result: { worker_id: string };
     };
-    f.store.finish(requestId, accepted);
     return { workerId: accepted.result.worker_id, requestId, args };
   };
   const publish = async () =>
@@ -176,7 +174,13 @@ it.each(["missing", "tool-error"] as const)(
       f.store.worker(f.s.research_id, a.workerId).last_error?.operation,
     ).toBe("launch_worker");
     expect(f.store.getResearch(f.s.research_id).worker_launches).toBe(0);
-    expect(f.store.response(a.requestId)?.error_code).toBe("launch_failed");
+    expect(
+      f.store.hasReceipt(
+        f.s.research_id,
+        "worker_launch_failed",
+        "launch-failed:" + a.workerId,
+      ),
+    ).toBe(true);
     await expect(access(worker.worktree_path)).rejects.toMatchObject({
       code: "ENOENT",
     });
@@ -252,7 +256,13 @@ it("refunds a cancelled launch if its successful return is still missing when th
     await f.internal.schedule();
     expect(f.store.getResearch(f.s.research_id).worker_launches).toBe(0);
   });
-  expect(f.store.response(a.requestId)?.error_code).toBe("launch_failed");
+  expect(
+    f.store.hasReceipt(
+      f.s.research_id,
+      "worker_launch_failed",
+      "launch-failed:" + a.workerId,
+    ),
+  ).toBe(true);
 });
 
 it("does not refund a cancelled Worker whose launch return was saved before its caller exited", async () => {
@@ -269,7 +279,13 @@ it("does not refund a cancelled Worker whose launch return was saved before its 
   await f.internal.schedule();
   expect(f.store.worker(f.s.research_id, a.workerId).status).toBe("cancelled");
   expect(f.store.getResearch(f.s.research_id).worker_launches).toBe(1);
-  expect(f.store.response(a.requestId)?.error_code).toBeNull();
+  expect(
+    f.store.hasReceipt(
+      f.s.research_id,
+      "worker_launch_failed",
+      "launch-failed:" + a.workerId,
+    ),
+  ).toBe(false);
 });
 
 it("allows cancellation to finish while a failed launch's resources are being removed", async () => {
@@ -358,23 +374,35 @@ it.each([false, true])(
     ).toBe(true);
     expect(f.store.worker(f.s.research_id, a.workerId).status).toBe("failed");
     expect(f.store.getResearch(f.s.research_id).worker_launches).toBe(0);
-    expect(f.store.response(a.requestId)?.error_code).toBe("launch_failed");
+    expect(
+      f.store.hasReceipt(
+        f.s.research_id,
+        "worker_launch_failed",
+        "launch-failed:" + a.workerId,
+      ),
+    ).toBe(true);
     expect(f.store.getResearch(f.s.research_id).status).toBe("stopped");
   },
 );
 
-it("rolls back the failure record, budget and RPC failure together when SQLite rejects the write", async () => {
+it("rolls back the failure record, budget and receipt together when SQLite rejects the write", async () => {
   const f = await fixture();
   const a = await f.launch("a");
   f.store.db.exec(
-    "CREATE TRIGGER reject_withdrawal BEFORE UPDATE ON rpc_calls WHEN NEW.error_code='launch_failed' BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END",
+    "CREATE TRIGGER reject_withdrawal BEFORE INSERT ON receipts WHEN NEW.kind='worker_launch_failed' BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END",
   );
   expect(() => f.supervisor.service.failUndeliveredLaunch(a.workerId)).toThrow(
     "fixture write failure",
   );
   expect(f.store.worker(f.s.research_id, a.workerId).status).toBe("queued");
   expect(f.store.getResearch(f.s.research_id).worker_launches).toBe(1);
-  expect(f.store.response(a.requestId)?.error_code).toBeNull();
+  expect(
+    f.store.hasReceipt(
+      f.s.research_id,
+      "worker_launch_failed",
+      "launch-failed:" + a.workerId,
+    ),
+  ).toBe(false);
   f.store.db.exec("DROP TRIGGER reject_withdrawal");
   f.supervisor.service.failUndeliveredLaunch(a.workerId);
   expect(f.store.getResearch(f.s.research_id).worker_launches).toBe(0);

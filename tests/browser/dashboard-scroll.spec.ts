@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { join } from "node:path";
+import { workerFixture } from "../support/research.js";
 import type { Worker } from "../../src/protocol/index.js";
 import { connectionFixture } from "./connection-fixture.js";
 
@@ -53,27 +53,13 @@ for (const viewport of [
           "worker_running",
           (m) => {
             fixture.store.saveWorker(m, {
-              worker_id: workerId,
-              research_id: fixture.research.research_id,
-              parent_worker_id: null,
-              parent_commit: fixture.research.baseline.commit,
+              ...workerFixture(
+                fixture.research,
+                workerId,
+                "Inspect the experiment evidence.",
+              ),
               status: "running",
               description: `Inspect proposal ${i} and its measurement conditions`,
-              assignment: {
-                file_path: join(fixture.root, workerId, "assignment.md"),
-                content: "Inspect the experiment evidence.",
-              },
-              worktree_path: join(fixture.root, workerId),
-              branch: `evo-${workerId}`,
-              experiment_path: join(fixture.root, workerId, `evo-${workerId}`),
-              created_at: Date.now(),
-              finished_at: null,
-              final_commit: null,
-              report: null,
-              result: null,
-              session: null,
-              researcher_session_snapshot: null,
-              last_error: null,
             } satisfies Worker);
           },
         );

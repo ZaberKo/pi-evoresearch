@@ -13,6 +13,7 @@ import { basename, dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import * as processState from "../../src/process/state.js";
 import type { Evaluation } from "../../src/protocol/index.js";
+import { changesBetween } from "../../src/store/changes.js";
 import { Store } from "../../src/store/index.js";
 import {
   databaseFormat,
@@ -65,6 +66,18 @@ function legacyDatabase(path: string, foreignKeys = true) {
         ),
   );
   db.pragma("user_version=11");
+  return db;
+}
+function format12Database(path: string) {
+  mkdirSync(dirname(path), { recursive: true });
+  const db = legacyDatabase(path);
+  db.exec(
+    readFileSync(
+      new URL("../../drizzle/0001_v11_to_v12.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  db.pragma("user_version=12");
   return db;
 }
 const parentColumn = (db: Database.Database) =>
@@ -126,6 +139,28 @@ it("migrates format 11 and lets a fork read source results without changing sour
     });
     events = store.events(id, 0);
     snapshots = events.map(({ seq }) => store.snapshot(id, seq));
+    // Recreate the expanded JSON persisted by format 11, including historical changes.
+    store.db
+      .prepare("UPDATE researches SET data=?")
+      .run(JSON.stringify(store.getResearch(id)));
+    store.db
+      .prepare("UPDATE workers SET data=?")
+      .run(JSON.stringify(store.worker(id, worker.worker_id)));
+    store.db
+      .prepare("UPDATE evaluations SET data=?")
+      .run(JSON.stringify(evaluation));
+    for (const event of events)
+      store.db
+        .prepare("UPDATE events SET effects=? WHERE seq=?")
+        .run(JSON.stringify(event.effects), event.seq);
+    const legacy = legacyDatabase(":memory:");
+    for (const { sql } of legacy
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE tbl_name='rpc_calls' AND sql IS NOT NULL",
+      )
+      .all() as { sql: string }[])
+      store.db.exec(sql);
+    legacy.close();
     store.db.exec(
       "ALTER TABLE researches DROP COLUMN parent_research_id; PRAGMA user_version=11",
     );
@@ -138,7 +173,7 @@ it("migrates format 11 and lets a fork read source results without changing sour
   expect(result.status).toBe("migrated");
   if (result.status !== "migrated")
     throw new Error("Expected a migrated database");
-  expect(result).toMatchObject({ from: 11, to: 12 });
+  expect(result).toMatchObject({ from: 11, to: 13 });
   expect(basename(dirname(result.backupPath))).toMatch(
     /^state-backup-\d{8}-\d{6}-[a-z\d]{6}$/i,
   );
@@ -166,7 +201,7 @@ it("migrates format 11 and lets a fork read source results without changing sour
     ).toBeNull();
     expect(await migrateDatabase(path)).toEqual({
       status: "current",
-      version: 12,
+      version: 13,
     });
     expect(
       readdirSync(dirname(path)).filter((name) =>
@@ -190,8 +225,8 @@ it("migrates format 11 and lets a fork read source results without changing sour
 });
 
 it("finds a missing later step before returning any scripts to execute", () => {
-  expect(() => databaseMigrationPath(11, 13, "state.sqlite")).toThrow(
-    "No migration from format 12 to 13 is available",
+  expect(() => databaseMigrationPath(11, 14, "state.sqlite")).toThrow(
+    "No migration from format 13 to 14 is available",
   );
 });
 
@@ -214,7 +249,7 @@ it.each([false, true])(
       if (confirmed)
         await expect(result).rejects.toThrow("still needs shutdown recovery");
       else await expect(result).resolves.toEqual({ status: "cancelled" });
-      expect(confirm).toHaveBeenCalledExactlyOnceWith(11, 12);
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(11, 13);
       expect(databaseFormat(db)).toBe(11);
       expect(parentColumn(db)).toBeUndefined();
       expect(readdirSync(dirname(path))).toEqual(["state.sqlite"]);
@@ -224,7 +259,7 @@ it.each([false, true])(
   },
 );
 
-it.each([10, 13])(
+it.each([10, 14])(
   "rejects format %i without creating a backup or changing the database",
   async (version) => {
     const path = tempDatabasePath();
@@ -444,7 +479,7 @@ it("reports a busy database and migrates once the write lock is released", async
     await expect(migrateDatabase(path)).resolves.toMatchObject({
       status: "migrated",
       from: 11,
-      to: 12,
+      to: 13,
     });
   } finally {
     db.close();
@@ -458,7 +493,7 @@ it("rolls back the schema and version if SQLite cannot commit past a reader", as
     reader.exec("BEGIN");
     reader.prepare("SELECT id FROM researches").all();
     await expect(migrateDatabase(path)).rejects.toThrow(
-      /commit database format 12[\s\S]*SQLite database is busy[\s\S]*rolled back[\s\S]*Backup:/,
+      /commit database format 13[\s\S]*SQLite database is busy[\s\S]*rolled back[\s\S]*Backup:/,
     );
     reader.exec("ROLLBACK");
     expect(databaseFormat(reader)).toBe(11);
@@ -505,6 +540,363 @@ it("reports a missing old table before creating a backup", async () => {
     );
     expect(databaseFormat(db)).toBe(11);
     expect(readdirSync(dirname(path))).toEqual(["state.sqlite"]);
+  } finally {
+    db.close();
+  }
+});
+
+it("removes the format 12 RPC mailbox and keeps the old messages only in the backup", async () => {
+  const path = tempDatabasePath();
+  const db = format12Database(path);
+  db.exec(
+    "INSERT INTO rpc_calls (id,research_id,target,method,args,created_at) VALUES ('old','r','supervisor','session','{}',1)",
+  );
+  db.close();
+  const result = await migrateDatabase(path);
+  if (result.status !== "migrated") throw new Error("Expected migration");
+  const updated = new Store(path);
+  const backup = new Database(result.backupPath, { readonly: true });
+  try {
+    expect(databaseFormat(updated.db)).toBe(13);
+    expect(
+      updated.db
+        .prepare("SELECT name FROM sqlite_master WHERE tbl_name='rpc_calls'")
+        .all(),
+    ).toEqual([]);
+    expect(backup.prepare("SELECT id FROM rpc_calls").get()).toEqual({
+      id: "old",
+    });
+  } finally {
+    updated.close();
+    backup.close();
+  }
+});
+
+it("compacts format 12 paths without rewriting user data, inbox or replayed tool results", async () => {
+  const root = dirname(tempDatabasePath());
+  const path = join(root, "evoresearch", "state.sqlite");
+  const r = researchFixture(join(root, "repo"));
+  const id = r.research_id;
+  r.status = "stopped";
+  r.researcher_status = "stopped";
+  const ref = legacySession(root, "first");
+  r.researcher_session = ref;
+  const w = workerFixture(r);
+  w.researcher_session_snapshot = ref;
+  w.report = {
+    file_path: join(w.experiment_path, "report.md"),
+    content: "See " + w.worktree_path,
+  };
+  const result = {
+    primary: { loss: 1 },
+    auxiliary: { trace: { file_path: w.worktree_path } },
+    selected_runs: [1],
+  };
+  const completion = {
+    worker_id: w.worker_id,
+    branch: w.branch,
+    worktree_path: w.worktree_path,
+    experiment_path: w.experiment_path,
+    report_path: w.branch + "/report.md",
+    result_path: w.branch + "/result.json",
+    status: "completed",
+    final_commit: "b".repeat(40),
+    result,
+  };
+  const message = {
+    message_id: "message",
+    research_id: id,
+    role: "researcher",
+    worker_id: w.worker_id,
+    kind: "worker_update",
+    text: w.worktree_path,
+    mode: "queue",
+    created_at: 0,
+    acknowledged_at: null,
+  };
+  const db = format12Database(path);
+  try {
+    db.prepare("INSERT INTO researches(id,data) VALUES (?,?)").run(
+      id,
+      JSON.stringify(r),
+    );
+    db.prepare(
+      "INSERT INTO workers(id,research_id,status,created_at,data) VALUES (?,?,?,?,?)",
+    ).run(w.worker_id, id, w.status, w.created_at, JSON.stringify(w));
+    db.prepare("INSERT INTO session_files VALUES (?,?,?)").run(
+      id,
+      ref.session_id,
+      ref.file_path,
+    );
+    db.prepare("INSERT INTO receipts VALUES (?,?,?,?,NULL)").run(
+      id,
+      "done",
+      "result_recorded",
+      JSON.stringify({ result: completion, seq: 1 }),
+    );
+    db.prepare("INSERT INTO inbox VALUES (?,?,NULL,?)").run(
+      message.message_id,
+      id,
+      JSON.stringify(message),
+    );
+    db.prepare("INSERT INTO metadata VALUES (?,?)").run(
+      "researcher_context:" + id,
+      JSON.stringify({ source: ref }),
+    );
+  } finally {
+    db.close();
+  }
+  const migration = await migrateDatabase(path);
+  if (migration.status !== "migrated") throw new Error("Expected migration");
+  expect(migration).toMatchObject({ from: 12, to: 13 });
+  const updated = new Store(path);
+  try {
+    expect(updated.getResearch(id)).toEqual(r);
+    expect(updated.worker(id, w.worker_id)).toEqual(w);
+    expect(updated.replay(id, "result_recorded", "done")?.result).toEqual(
+      completion,
+    );
+    expect(updated.messages(id)).toEqual([message]);
+    expect(updated.metadata("researcher_context:" + id)).toEqual({
+      source: ref,
+    });
+    expect(
+      updated.db.prepare("SELECT file_path FROM session_files").pluck().get(),
+    ).toBe("./pi/first.jsonl");
+    const receipt = JSON.parse(
+      updated.db
+        .prepare("SELECT response FROM receipts")
+        .pluck()
+        .get() as string,
+    );
+    expect(receipt.result).toEqual({
+      worker_id: w.worker_id,
+      status: "completed",
+      final_commit: completion.final_commit,
+      result,
+    });
+    const row = JSON.parse(
+      updated.db.prepare("SELECT data FROM workers").pluck().get() as string,
+    );
+    expect(row.report).toEqual({ content: w.report.content });
+    expect(row.researcher_session_snapshot).not.toHaveProperty("file_path");
+  } finally {
+    updated.close();
+  }
+});
+
+function legacySession(root: string, session_id: string) {
+  return {
+    session_id,
+    file_path: join(root, "sessions", "pi", session_id + ".jsonl"),
+    branch_hash: "hash",
+    leaf_id: "leaf",
+    last_entry_id: "leaf",
+  };
+}
+
+it("rebuilds missing session paths from current rows, historical replacements and review receipts", async () => {
+  const root = dirname(tempDatabasePath());
+  const path = join(root, "evoresearch", "state.sqlite");
+  const ref = (session: string) => legacySession(root, session);
+  const r = researchFixture(join(root, "repo"));
+  const id = r.research_id;
+  r.status = "stopped";
+  r.state_version = 2;
+  r.researcher_session = ref("researcher");
+  const w = workerFixture(r);
+  w.session = ref("current");
+  w.researcher_session_snapshot = ref("snapshot");
+  const review = {
+    review_id: "review",
+    research_id: id,
+    worker_id: w.worker_id,
+    session: ref("reviewer"),
+  };
+  const receipt = { ...review, session: ref("receipt") };
+  const previous = {
+    ...w,
+    session: ref("first"),
+    researcher_session_snapshot: ref("old-snapshot"),
+  };
+  const next = { ...previous, session: ref("second") };
+  const db = format12Database(path);
+  try {
+    db.prepare("INSERT INTO researches(id,data) VALUES (?,?)").run(
+      id,
+      JSON.stringify(r),
+    );
+    db.prepare(
+      "INSERT INTO workers(id,research_id,status,created_at,data) VALUES (?,?,?,?,?)",
+    ).run(w.worker_id, id, w.status, w.created_at, JSON.stringify(w));
+    db.prepare("INSERT INTO reviews VALUES (?,?,?,?)").run(
+      review.review_id,
+      id,
+      w.worker_id,
+      JSON.stringify(review),
+    );
+    db.prepare("INSERT INTO receipts VALUES (?,?,?,?,NULL)").run(
+      id,
+      "review",
+      "implementation_reviewed",
+      JSON.stringify({ result: receipt, seq: 1 }),
+    );
+    const event = db.prepare(
+      "INSERT INTO events VALUES (?,?,'session_updated',0,?)",
+    );
+    event.run(
+      id,
+      1,
+      JSON.stringify({
+        worker: {
+          entity_id: w.worker_id,
+          changes: changesBetween(undefined, previous),
+        },
+      }),
+    );
+    event.run(
+      id,
+      2,
+      JSON.stringify({
+        worker: {
+          entity_id: w.worker_id,
+          changes: changesBetween(previous, next),
+        },
+        usage_session: ref("usage"),
+      }),
+    );
+  } finally {
+    db.close();
+  }
+  await migrateDatabase(path);
+  const updated = new Store(path);
+  try {
+    expect(updated.getResearch(id)).toEqual(r);
+    expect(updated.worker(id, w.worker_id)).toEqual(w);
+    expect(updated.reviews(id)).toEqual([review]);
+    expect(
+      updated.replay(id, "implementation_reviewed", "review")?.result,
+    ).toEqual(receipt);
+    expect(updated.events(id, 0)[0]?.effects.worker?.changes).toEqual(
+      changesBetween(undefined, previous),
+    );
+    expect(updated.researchSessionReferences(id, 2)).toEqual([
+      ref("first"),
+      ref("second"),
+      ref("usage"),
+    ]);
+  } finally {
+    updated.close();
+  }
+});
+
+it("keeps the original database if a legacy worktree would resolve to a different location", async () => {
+  const path = tempDatabasePath();
+  const r = researchFixture(dirname(path));
+  r.status = "stopped";
+  const worker = workerFixture(r);
+  worker.worktree_path = join(r.directory, "custom");
+  const raw = JSON.stringify(worker);
+  const db = format12Database(path);
+  try {
+    db.prepare("INSERT INTO researches(id,data) VALUES (?,?)").run(
+      r.research_id,
+      JSON.stringify(r),
+    );
+    db.prepare(
+      "INSERT INTO workers(id,research_id,status,created_at,data) VALUES (?,?,?,?,?)",
+    ).run(
+      worker.worker_id,
+      r.research_id,
+      worker.status,
+      worker.created_at,
+      raw,
+    );
+    await expect(migrateDatabase(path)).rejects.toThrow(
+      /Cannot derive worktree_path[\s\S]*rolled back/,
+    );
+    expect(databaseFormat(db)).toBe(12);
+    expect(db.prepare("SELECT data FROM workers").pluck().get()).toBe(raw);
+  } finally {
+    db.close();
+  }
+});
+
+it("rolls back format 13 when the session index disagrees with a Worker", async () => {
+  const path = tempDatabasePath();
+  const r = researchFixture(dirname(path));
+  r.status = "stopped";
+  const w = workerFixture(r);
+  w.session = legacySession(dirname(path), "worker-session");
+  const raw = JSON.stringify(w);
+  const db = format12Database(path);
+  try {
+    db.prepare("INSERT INTO researches(id,data) VALUES (?,?)").run(
+      r.research_id,
+      JSON.stringify(r),
+    );
+    db.prepare(
+      "INSERT INTO workers(id,research_id,status,created_at,data) VALUES (?,?,?,?,?)",
+    ).run(w.worker_id, r.research_id, w.status, w.created_at, raw);
+    db.prepare("INSERT INTO session_files VALUES (?,?,?)").run(
+      r.research_id,
+      w.session.session_id,
+      "different.jsonl",
+    );
+  } finally {
+    db.close();
+  }
+  await expect(migrateDatabase(path)).rejects.toThrow(
+    /Conflicting session paths.*worker-session[\s\S]*rolled back/,
+  );
+  const original = new Database(path, { readonly: true });
+  try {
+    expect(databaseFormat(original)).toBe(12);
+    expect(original.prepare("SELECT data FROM workers").pluck().get()).toBe(
+      raw,
+    );
+    expect(
+      original.prepare("SELECT file_path FROM session_files").pluck().get(),
+    ).toBe("different.jsonl");
+    expect(
+      original.prepare("SELECT COUNT(*) FROM rpc_calls").pluck().get(),
+    ).toBe(0);
+  } finally {
+    original.close();
+  }
+});
+
+it("rolls back both the RPC table removal and path changes when a research has no usable project root", async () => {
+  const path = tempDatabasePath();
+  const before = format12Database(path);
+  const r = researchFixture(dirname(path));
+  r.status = "stopped";
+  const raw = JSON.stringify(r);
+  before.exec(
+    "INSERT INTO rpc_calls (id,research_id,target,method,args,created_at) VALUES ('pending','r','supervisor','session','{}',1)",
+  );
+  const add = before.prepare("INSERT INTO researches(id,data) VALUES (?,?)");
+  add.run(r.research_id, raw);
+  add.run(
+    "invalid",
+    JSON.stringify({ ...r, research_id: "invalid", baseline: null }),
+  );
+  before.close();
+  await expect(migrateDatabase(path)).rejects.toThrow(
+    /12 → 13[\s\S]*rolled back/,
+  );
+  const db = new Database(path, { readonly: true });
+  try {
+    expect(databaseFormat(db)).toBe(12);
+    expect(db.prepare("SELECT id FROM rpc_calls").pluck().get()).toBe(
+      "pending",
+    );
+    expect(
+      db
+        .prepare("SELECT data FROM researches WHERE id=?")
+        .pluck()
+        .get(r.research_id),
+    ).toBe(raw);
   } finally {
     db.close();
   }

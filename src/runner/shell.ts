@@ -9,7 +9,7 @@ import type { ShellSettings } from "../pi/shell.js";
 import type { Evaluation, Worker } from "../protocol/index.js";
 import type { Actor } from "../supervisor/service.js";
 import { Store } from "../store/index.js";
-import { request } from "./rpc.js";
+import { request, type Submit } from "./rpc.js";
 import { safePath } from "../git.js";
 import { executeShell, validateShellOptions } from "./shell-process.js";
 import { executionErrorText } from "../error-text.js";
@@ -17,6 +17,7 @@ import { errorCode, errorMessage, id } from "../util.js";
 import { processIdentity } from "../process/identity.js";
 
 export interface EvaluationControlOptions {
+  submit: Submit;
   ownerSignal?: AbortSignal;
   killGraceMs?: number;
   guard?: ProcessGuard;
@@ -33,7 +34,7 @@ export function createEvaluationOperations(
   researchId: string,
   worker: Worker,
   actor: Actor,
-  control: EvaluationControlOptions = {},
+  control: EvaluationControlOptions,
 ): BashOperations {
   const storage = async <T>(work: () => Promise<T>): Promise<T> => {
     try {
@@ -49,26 +50,14 @@ export function createEvaluationOperations(
           code: "SHELL_CANCELLED",
         })
       : error;
-  // Enqueue first so shutdown cancels only our wait, not the durable outcome.
-  const finishRequest = (args: Record<string, unknown>) => {
-    const requestId = id();
-    store.enqueue(
-      researchId,
-      "supervisor",
+  const finishRequest = (args: Record<string, unknown>) =>
+    request<{ result: Evaluation }>(
+      control.submit,
       "finish_evaluation",
       args,
-      requestId,
-    );
-    return request<{ result: Evaluation }>(
-      store,
-      researchId,
-      "supervisor",
-      "finish_evaluation",
-      args,
-      requestId,
+      id(),
       control.ownerSignal,
     );
-  };
   const reportFailure = async (
     original: unknown,
     method: string,
@@ -97,11 +86,8 @@ export function createEvaluationOperations(
           );
       } else {
         const requestId = id();
-        store.enqueue(researchId, "supervisor", method, args, requestId);
         await request(
-          store,
-          researchId,
-          "supervisor",
+          control.submit,
           method,
           args,
           requestId,
@@ -140,13 +126,11 @@ export function createEvaluationOperations(
       }
       const beginId = id();
       try {
-        // One durable request stays in the Supervisor's FIFO until admitted.
+        // One request stays in the Supervisor's FIFO until admitted.
         // Queue waiting has no execution/control timeout; session cancellation
         // still aborts it, including when the owning Supervisor shuts down.
         const response = await request<{ result: Evaluation }>(
-          store,
-          researchId,
-          "supervisor",
+          control.submit,
           "begin_evaluation",
           { actor, worker_id: worker.worker_id, command },
           beginId,
@@ -229,9 +213,7 @@ export function createEvaluationOperations(
             if (!identity)
               throw new Error("Execution exited before process registration");
             await request(
-              store,
-              researchId,
-              "supervisor",
+              control.submit,
               "evaluation_process",
               {
                 actor,
@@ -283,7 +265,7 @@ export function createEvaluationOperations(
       }
 
       // Execution produced its one final outcome. A confirmation/validation
-      // failure cannot replace this durable intent with a conflicting report.
+      // failure cannot replace this outcome with a conflicting report.
       const completed = await finishRequest({
         actor,
         evaluation_id: evaluation.evaluation_id,

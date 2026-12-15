@@ -233,7 +233,6 @@ it.each(["queued", "executing"] as const)(
     const finalSource = reference(manager);
     let finalSaved: Promise<void> | undefined;
     const internal = f.supervisor as unknown as {
-      operations: { pump(): void };
       validateSession(
         capability: typeof actor,
         session: typeof finalSource,
@@ -256,16 +255,15 @@ it.each(["queued", "executing"] as const)(
       ).resolves.toEqual({});
       await validationEntered.promise;
     } else {
-      f.store.enqueue(
-        f.s.research_id,
-        "supervisor",
-        "session",
-        {
+      vi.spyOn(f.supervisor.operations, "pump").mockImplementationOnce(
+        () => {},
+      );
+      finalSaved = expect(
+        f.supervisor.operations.submit("final-session", "session", {
           actor,
           session: finalSource,
-        },
-        "final-session",
-      );
+        }),
+      ).resolves.toEqual({});
     }
     await f.internal.schedule();
     expect(started).toHaveLength(1);
@@ -285,16 +283,8 @@ it.each(["queued", "executing"] as const)(
       source,
     );
     releaseValidation.resolve();
-    if (delivery === "queued") {
-      internal.operations.pump();
-      await vi.waitFor(() =>
-        expect(f.store.response("final-session")).toMatchObject({
-          result: "{}",
-          error: null,
-          finished_at: expect.any(Number),
-        }),
-      );
-    } else await finalSaved;
+    if (delivery === "queued") f.supervisor.operations.pump();
+    await finalSaved;
     expect(f.store.getResearch(f.s.research_id).researcher_session).toEqual(
       finalSource,
     );

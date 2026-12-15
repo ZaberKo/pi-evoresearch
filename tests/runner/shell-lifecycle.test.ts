@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { workerFixture } from "../support/research.js";
+import { runPaths } from "../../src/worker-paths.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -64,7 +65,7 @@ function fixture(
   const research: Research = {
     baseline: baselineFixture(root),
     research_id: "research",
-    directory: root,
+    directory: join(root, ".evoresearch", "research"),
     ...researchFixtureDocuments(task),
     config: mergeConfig(),
     status: "running",
@@ -83,21 +84,16 @@ function fixture(
     last_error: null,
   };
   store.createResearch(research);
-  const worker = {
-    worker_id: "worker",
-    research_id: "research",
-    worktree_path: root,
-    experiment_path: resolve(root, "evo-worker"),
-    parent_worker_id: null,
+  const worker: Worker = {
+    ...workerFixture(research, "worker"),
     status: "running",
     created_at: 1,
-    finished_at: null,
-  } as Worker;
+  };
   store.mutate("research", "worker_created", (m) =>
     store.saveWorker(m, worker),
   );
-  mkdirSync(join(root, "evo-worker"));
-  const outputDirectory = join(root, "evo-worker", "run-1");
+  mkdirSync(worker.experiment_path, { recursive: true });
+  const outputDirectory = join(worker.experiment_path, "run-1");
   const evaluation = {
     evaluation_id: "evaluation",
     run_number: 1,
@@ -113,54 +109,58 @@ function fixture(
   } as Evaluation;
   const methods: string[] = [],
     args: Record<string, unknown>[] = [];
-  const handled = new Set<string>();
+  const calls: { id: string; method: string; args: Record<string, unknown> }[] =
+    [];
+  const waiting = new Map<
+    string,
+    (value: unknown, error?: string, code?: string) => void
+  >();
+  const rpc = {
+    calls,
+    pending: () => calls.filter((call) => waiting.has(call.id)),
+    finish(id: string, result: unknown, error?: string, code?: string) {
+      waiting.get(id)!(result, error, code);
+    },
+  };
   let beginAttempts = 0;
-  const timer = setInterval(() => {
-    for (const item of store.pending("research", "supervisor")) {
-      if (handled.has(item.id)) continue;
-      if (item.method === "begin_evaluation" && options.replyBegin === false)
-        continue;
-      if (item.method === "finish_evaluation" && options.replyFinish === false)
-        continue;
-      if (
-        item.method === "cancel_evaluation_request" &&
-        options.replyCancel === false
-      )
-        continue;
-      if (
-        item.method === "evaluation_process" &&
-        options.replyRegistration === false
-      )
-        continue;
-      handled.add(item.id);
-      methods.push(item.method);
-      args.push(JSON.parse(item.args));
-      if (item.method === "begin_evaluation") {
-        const error = options.beginErrors?.[beginAttempts++];
-        if (error) {
-          store.finish(item.id, null, error.message, error.code);
-          continue;
-        }
-      }
-      store.finish(
-        item.id,
-        item.method === "begin_evaluation"
-          ? { result: evaluation }
-          : item.method === "finish_evaluation"
-            ? {
-                result: {
-                  ...evaluation,
-                  status: options.rejectedMetrics ? "failed" : "succeeded",
-                  error: options.rejectedMetrics ?? null,
-                  output_commit: "output-commit",
-                },
-              }
-            : {},
+  const submit = async (id: string, method: string, input: unknown) => {
+    const payload = input as Record<string, unknown>;
+    calls.push({ id, method, args: payload });
+    if (
+      (method === "begin_evaluation" && options.replyBegin === false) ||
+      (method === "finish_evaluation" && options.replyFinish === false) ||
+      (method === "cancel_evaluation_request" &&
+        options.replyCancel === false) ||
+      (method === "evaluation_process" && options.replyRegistration === false)
+    )
+      return new Promise((resolve, reject) =>
+        waiting.set(id, (result, error, code) => {
+          waiting.delete(id);
+          if (error !== undefined)
+            reject(Object.assign(new Error(error), { code }));
+          else resolve(result);
+        }),
       );
+    methods.push(method);
+    args.push(payload);
+    if (method === "begin_evaluation") {
+      const error = options.beginErrors?.[beginAttempts++];
+      if (error)
+        throw Object.assign(new Error(error.message), { code: error.code });
+      return { result: evaluation };
     }
-  }, 5);
+    if (method === "finish_evaluation")
+      return {
+        result: {
+          ...evaluation,
+          status: options.rejectedMetrics ? "failed" : "succeeded",
+          error: options.rejectedMetrics ?? null,
+          output_commit: "output-commit",
+        },
+      };
+    return {};
+  };
   cleanups.push(() => {
-    clearInterval(timer);
     store.close();
     rmSync(root, { recursive: true, force: true });
   });
@@ -171,7 +171,7 @@ function fixture(
     token: "token",
   };
   const owner = new AbortController();
-  const control = { ownerSignal: owner.signal, killGraceMs: 30 };
+  const control = { submit, ownerSignal: owner.signal, killGraceMs: 30 };
   const operations = createEvaluationOperations(
     store,
     "research",
@@ -185,8 +185,9 @@ function fixture(
   cleanups.push(() => guard.close());
   const ordinaryOperations = guardedBashOperations(guard);
   return {
-    root,
+    root: worker.worktree_path,
     store,
+    rpc,
     operations,
     ordinaryOperations,
     methods,
@@ -234,7 +235,7 @@ function backgroundFixture(options: Parameters<typeof fixture>[0] = {}) {
 
 describe("background formal experiments", () => {
   it("does not confirm a stop if cancellation cleanup fails", async () => {
-    const { jobs, root, store } = backgroundFixture({
+    const { jobs, root, rpc } = backgroundFixture({
       replyBegin: false,
       replyCancel: false,
     });
@@ -244,15 +245,13 @@ describe("background formal experiments", () => {
         root,
       );
       const pending = (method: string) =>
-        store
-          .pending("research", "supervisor")
-          .find((r) => r.method === method);
+        rpc.pending().find((r) => r.method === method);
       await vi.waitUntil(() => pending("begin_evaluation"));
       const stopping = jobs.stop(task.job_id);
       const cancel = await vi.waitUntil(() =>
         pending("cancel_evaluation_request"),
       );
-      store.finish(cancel.id, null, "Supervisor unavailable", "internal_error");
+      rpc.finish(cancel.id, null, "Supervisor unavailable", "internal_error");
       const result = await stopping;
       expect(result.status).toBe("failed");
       expect(result.error).toContain("Could not confirm experiment cleanup");
@@ -263,7 +262,7 @@ describe("background formal experiments", () => {
   });
 
   it("keeps an accepted measurement when stop arrives during final validation", async () => {
-    const { jobs, root, store, evaluation } = backgroundFixture({
+    const { jobs, root, rpc, evaluation } = backgroundFixture({
       replyFinish: false,
     });
     try {
@@ -272,15 +271,13 @@ describe("background formal experiments", () => {
         root,
       );
       const finish = await vi.waitUntil(() =>
-        store
-          .pending("research", "supervisor")
-          .find((r) => r.method === "finish_evaluation"),
+        rpc.pending().find((r) => r.method === "finish_evaluation"),
       );
       const stopping = jobs.stop(task.job_id);
       await vi.waitFor(async () =>
         expect((await jobs.get(task.job_id)).status).toBe("stopping"),
       );
-      store.finish(finish.id, {
+      rpc.finish(finish.id, {
         result: { ...evaluation, status: "succeeded", output_commit: "saved" },
       });
       expect(await stopping).toMatchObject({
@@ -294,7 +291,7 @@ describe("background formal experiments", () => {
   });
 
   it("does not finish on exit code zero before SQLite validation; reuses the experiment log", async () => {
-    const { jobs, root, store, evaluation } = backgroundFixture({
+    const { jobs, root, rpc, evaluation } = backgroundFixture({
       replyFinish: false,
     });
     try {
@@ -306,9 +303,7 @@ describe("background formal experiments", () => {
       let finishId = "";
       await vi.waitFor(() => {
         finishId =
-          store
-            .pending("research", "supervisor")
-            .find((r) => r.method === "finish_evaluation")?.id ?? "";
+          rpc.pending().find((r) => r.method === "finish_evaluation")?.id ?? "";
         expect(finishId).not.toBe("");
       });
       expect(await jobs.get(task.job_id)).toMatchObject({
@@ -320,7 +315,7 @@ describe("background formal experiments", () => {
       expect(existsSync(join(jobs.directory, task.job_id, "output.log"))).toBe(
         false,
       );
-      store.finish(finishId, {
+      rpc.finish(finishId, {
         result: {
           ...evaluation,
           status: "failed",
@@ -346,7 +341,7 @@ describe("background formal experiments", () => {
   });
 
   it("cancels queued work before allocating an experiment directory", async () => {
-    const { jobs, root, store, methods, evaluation } = backgroundFixture({
+    const { jobs, root, rpc, methods, evaluation } = backgroundFixture({
       replyBegin: false,
     });
     try {
@@ -355,11 +350,9 @@ describe("background formal experiments", () => {
         root,
       );
       await vi.waitFor(() =>
-        expect(
-          store
-            .pending("research", "supervisor")
-            .some((r) => r.method === "begin_evaluation"),
-        ).toBe(true),
+        expect(rpc.pending().some((r) => r.method === "begin_evaluation")).toBe(
+          true,
+        ),
       );
       const result = await jobs.stop(task.job_id);
       expect(result.status).toBe("stopped");
@@ -438,7 +431,7 @@ describe("formal-experiment executor", () => {
   );
 
   it("waits on one admission without starting the execution timeout or shell", async () => {
-    const { root, operations, store, evaluation, methods } = fixture({
+    const { root, operations, rpc, evaluation, methods } = fixture({
       replyBegin: false,
     });
     const onData = vi.fn();
@@ -446,27 +439,19 @@ describe("formal-experiment executor", () => {
       timeout: 0.15,
       onData,
     });
-    await vi.waitFor(() =>
-      expect(store.pending("research", "supervisor")).toHaveLength(1),
-    );
-    const begin = store.pending("research", "supervisor")[0]!;
+    await vi.waitFor(() => expect(rpc.pending()).toHaveLength(1));
+    const begin = rpc.pending()[0]!;
     // The execution timeout must not run while waiting for admission.
     await new Promise((resolve) => setTimeout(resolve, 450));
-    expect(
-      store.pending("research", "supervisor").map((row) => row.id),
-    ).toEqual([begin.id]);
+    expect(rpc.pending().map((row) => row.id)).toEqual([begin.id]);
     expect(existsSync(evaluation.output_directory)).toBe(false);
     expect(onData).not.toHaveBeenCalled();
-    store.finish(begin.id, { result: evaluation });
+    rpc.finish(begin.id, { result: evaluation });
     await expect(result).resolves.toEqual({ exitCode: 0 });
     expect(methods).toEqual(["evaluation_process", "finish_evaluation"]);
     expect(
-      store.db
-        .prepare(
-          "SELECT COUNT(*) AS n FROM rpc_calls WHERE method='begin_evaluation'",
-        )
-        .get(),
-    ).toEqual({ n: 1 });
+      rpc.calls.filter((call) => call.method === "begin_evaluation"),
+    ).toHaveLength(1);
   });
 
   it("does not retry an ordinary error merely because its message contains capacity", async () => {
@@ -480,7 +465,7 @@ describe("formal-experiment executor", () => {
   });
 
   it("preserves an admission error when the owner cancels its cleanup wait", async () => {
-    const { root, operations, store, owner } = fixture({
+    const { root, operations, rpc, owner } = fixture({
       beginErrors: [
         { message: "Worker launch nonce is stale", code: "forbidden" },
       ],
@@ -490,9 +475,7 @@ describe("formal-experiment executor", () => {
       .exec("touch must-not-start", root, { onData() {} })
       .catch((error) => error);
     await vi.waitFor(() =>
-      expect(store.pending("research", "supervisor")[0]?.method).toBe(
-        "cancel_evaluation_request",
-      ),
+      expect(rpc.pending()[0]?.method).toBe("cancel_evaluation_request"),
     );
     owner.abort();
     const failure = await outcome;
@@ -504,28 +487,22 @@ describe("formal-experiment executor", () => {
     expect(failure.message).toMatch(/^Worker launch nonce is stale\n/);
     expect(failure.message).toContain("Could not confirm experiment cleanup");
     expect(existsSync(join(root, "must-not-start"))).toBe(false);
-    const rows = store.db
-      .prepare("SELECT id,method,args FROM rpc_calls ORDER BY rowid")
-      .all() as { id: string; method: string; args: string }[];
+    const rows = rpc.calls;
     expect(rows.map((row) => row.method)).toEqual([
       "begin_evaluation",
       "cancel_evaluation_request",
     ]);
-    expect(JSON.parse(rows[1]!.args).begin_request_id).toBe(rows[0]!.id);
-    expect(
-      store.pending("research", "supervisor").map((row) => row.id),
-    ).toEqual([rows[1]!.id]);
+    expect(rows[1]!.args.begin_request_id).toBe(rows[0]!.id);
+    expect(rpc.pending().map((row) => row.id)).toEqual([rows[1]!.id]);
   });
 
   it("preserves a shell timeout while keeping its unconfirmed failure report durable", async () => {
-    const { root, operations, store, owner } = fixture({ replyFinish: false });
+    const { root, operations, rpc, owner } = fixture({ replyFinish: false });
     const outcome = operations
       .exec("sleep 10", root, { timeout: 0.05, onData() {} })
       .catch((error) => error);
     await vi.waitFor(() =>
-      expect(store.pending("research", "supervisor")[0]?.method).toBe(
-        "finish_evaluation",
-      ),
+      expect(rpc.pending()[0]?.method).toBe("finish_evaluation"),
     );
     owner.abort();
     const failure = await outcome;
@@ -535,17 +512,17 @@ describe("formal-experiment executor", () => {
       cleanup_error: { code: "request_cancelled" },
     });
     expect(failure.message).toMatch(/^timeout:0\.05\n/);
-    const pending = store.pending("research", "supervisor");
+    const pending = rpc.pending();
     expect(pending).toHaveLength(1);
     expect(pending[0]!.method).toBe("finish_evaluation");
-    expect(JSON.parse(pending[0]!.args)).toMatchObject({
+    expect(pending[0]!.args).toMatchObject({
       exit_code: null,
       error: "timeout:0.05",
     });
   });
 
   it("waits for delayed successful completion without submitting a second outcome", async () => {
-    const { root, operations, store, evaluation } = fixture({
+    const { root, operations, rpc, evaluation } = fixture({
       replyFinish: false,
     });
     let settled = false;
@@ -555,46 +532,39 @@ describe("formal-experiment executor", () => {
         settled = true;
       });
     await vi.waitFor(() =>
-      expect(store.pending("research", "supervisor")[0]?.method).toBe(
-        "finish_evaluation",
-      ),
+      expect(rpc.pending()[0]?.method).toBe("finish_evaluation"),
     );
     await new Promise((resolve) => setTimeout(resolve, 450));
     expect(settled).toBe(false);
-    const rows = store.db
-      .prepare("SELECT id,args FROM rpc_calls WHERE method='finish_evaluation'")
-      .all() as { id: string; args: string }[];
+    const rows = rpc.calls.filter(
+      (call) => call.method === "finish_evaluation",
+    );
     expect(rows).toHaveLength(1);
-    expect(JSON.parse(rows[0]!.args)).toMatchObject({
+    expect(rows[0]!.args).toMatchObject({
       exit_code: 0,
       error: null,
     });
     expect(readFileSync(evaluation.log_path, "utf8")).toBe("measured");
-    store.finish(rows[0]!.id, {
+    rpc.finish(rows[0]!.id, {
       result: { ...evaluation, status: "succeeded" },
     });
     await expect(outcome).resolves.toEqual({ exitCode: 0 });
     expect(
-      store.db
-        .prepare(
-          "SELECT count(*) AS n FROM rpc_calls WHERE method='finish_evaluation'",
-        )
-        .get(),
-    ).toEqual({ n: 1 });
+      rpc.calls.filter((call) => call.method === "finish_evaluation"),
+    ).toHaveLength(1);
   });
 
   it("allocates the next recorded run without warning about directories removed by rollback", async () => {
-    const { root, operations, store, evaluation } = fixture();
+    const { root, operations, store, evaluation, worker } = fixture();
     evaluation.run_number = 3;
-    evaluation.output_directory = join(root, "evo-worker", "run-3");
-    evaluation.log_path = join(evaluation.output_directory, "execution.log");
+    Object.assign(evaluation, runPaths(worker.experiment_path, 3));
     for (const number of [1, 2])
       store.mutate("research", "prior_run", (m) => {
         store.saveEvaluation(m, {
           ...evaluation,
           evaluation_id: "prior-" + number,
           run_number: number,
-          output_directory: join(root, "evo-worker", "run-" + number),
+          ...runPaths(worker.experiment_path, number),
           status: "failed",
         });
       });
@@ -850,7 +820,7 @@ describe("formal-experiment executor", () => {
     ).toEqual({ n: 0 });
   });
   it("reports rejected metrics after OS success without submitting a second completion", async () => {
-    const { root, operations, store } = fixture({
+    const { root, operations, rpc } = fixture({
       rejectedMetrics: "metrics.json is missing",
     });
     let text = "";
@@ -861,11 +831,11 @@ describe("formal-experiment executor", () => {
       }),
     ).rejects.toThrow(/^metrics\.json is missing$/);
     expect(text).toContain("metrics.json is missing");
-    const rows = store.db
-      .prepare("SELECT args FROM rpc_calls WHERE method='finish_evaluation'")
-      .all() as { args: string }[];
+    const rows = rpc.calls.filter(
+      (call) => call.method === "finish_evaluation",
+    );
     expect(rows).toHaveLength(1);
-    expect(JSON.parse(rows[0]!.args).exit_code).toBe(0);
+    expect(rows[0]!.args.exit_code).toBe(0);
   });
   it("records nonzero exits and preserves shell stderr", async () => {
     const { root, operations, args } = fixture();
@@ -894,7 +864,7 @@ describe("formal-experiment executor", () => {
     expect(existsSync(join(root, "must-not-exist"))).toBe(false);
   });
   it("cancels a running experiment and persists its unfinished completion report", async () => {
-    const { root, operations, store } = fixture();
+    const { root, operations, rpc } = fixture();
     const controller = new AbortController();
     const promise = operations.exec("sleep 10", root, {
       signal: controller.signal,
@@ -903,13 +873,11 @@ describe("formal-experiment executor", () => {
     setTimeout(() => controller.abort(), 170);
     await expect(promise).rejects.toThrow("aborted");
     expect(
-      store.db
-        .prepare("SELECT args FROM rpc_calls WHERE method='finish_evaluation'")
-        .all().length,
+      rpc.calls.filter((call) => call.method === "finish_evaluation").length,
     ).toBeGreaterThan(0);
   });
   it("does not execute the experiment when Supervisor registration is unavailable", async () => {
-    const { root, operations, store } = fixture({ replyRegistration: false });
+    const { root, operations, rpc } = fixture({ replyRegistration: false });
     const controller = new AbortController();
     const outcome = operations.exec("touch forbidden-start", root, {
       signal: controller.signal,
@@ -917,23 +885,21 @@ describe("formal-experiment executor", () => {
     });
     const assertion = expect(outcome).rejects.toThrow("aborted");
     await vi.waitFor(() =>
-      expect(store.pending("research", "supervisor")[0]?.method).toBe(
-        "evaluation_process",
-      ),
+      expect(rpc.pending()[0]?.method).toBe("evaluation_process"),
     );
     controller.abort();
     await assertion;
     expect(existsSync(join(root, "forbidden-start"))).toBe(false);
-    const rows = store.db
-      .prepare("SELECT args FROM rpc_calls WHERE method='finish_evaluation'")
-      .all() as { args: string }[];
+    const rows = rpc.calls.filter(
+      (call) => call.method === "finish_evaluation",
+    );
     expect(rows).toHaveLength(1);
-    expect(JSON.parse(rows[0]!.args).proof).toEqual({
+    expect(rows[0]!.args.proof).toEqual({
       never_started: true,
     });
   });
   it("persists cancellation against a begin request whose acceptance is still unknown", async () => {
-    const { root, operations, store } = fixture({ replyBegin: false });
+    const { root, operations, rpc } = fixture({ replyBegin: false });
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 30);
     await expect(
@@ -942,32 +908,28 @@ describe("formal-experiment executor", () => {
         onData() {},
       }),
     ).rejects.toThrow("aborted");
-    const rows = store.db
-      .prepare("SELECT method,args FROM rpc_calls ORDER BY created_at")
-      .all() as { method: string; args: string }[];
+    const rows = rpc.calls;
     expect(rows.map((row) => row.method)).toEqual([
       "begin_evaluation",
       "cancel_evaluation_request",
     ]);
-    expect(JSON.parse(rows[1]!.args).begin_request_id).toBeTruthy();
+    expect(rows[1]!.args.begin_request_id).toBeTruthy();
   });
   it("records admission cancellation even when the owning Agent has already stopped", async () => {
-    const { root, operations, store, owner } = fixture({ replyBegin: false });
+    const { root, operations, rpc, owner } = fixture({ replyBegin: false });
     const outcome = operations.exec("printf never", root, {
       signal: owner.signal,
       onData() {},
     });
     const assertion = expect(outcome).rejects.toThrow("aborted");
     await vi.waitFor(() =>
-      expect(store.pending("research", "supervisor")[0]?.method).toBe(
-        "begin_evaluation",
-      ),
+      expect(rpc.pending()[0]?.method).toBe("begin_evaluation"),
     );
     owner.abort();
     await assertion;
-    expect(
-      store.pending("research", "supervisor").map((row) => row.method),
-    ).toContain("cancel_evaluation_request");
+    expect(rpc.calls.map((row) => row.method)).toContain(
+      "cancel_evaluation_request",
+    );
   });
   it("bounds a long ordinary shell call without allocating experiment or LLM resources", async () => {
     const { root, ordinaryOperations: operations, methods, store } = fixture();

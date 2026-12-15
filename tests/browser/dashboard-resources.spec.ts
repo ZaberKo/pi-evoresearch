@@ -3,6 +3,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { join } from "node:path";
 import { reference } from "../../src/pi/session-records.js";
+import { workerFixture } from "../support/research.js";
 import { connectionFixture } from "./connection-fixture.js";
 
 function publishConversation(
@@ -148,25 +149,15 @@ test("reports failed Result reads during continuous events and recovers before s
         fixture.research.research_id,
         "worker_completed",
         (m) => {
+          const worker = workerFixture(fixture.research, workerId, "Measure.");
           fixture.store.saveWorker(m, {
-            worker_id: workerId,
-            research_id: fixture.research.research_id,
-            parent_worker_id: null,
-            parent_commit: fixture.research.baseline.commit,
+            ...worker,
             status: "completed",
             description: workerId,
-            assignment: {
-              file_path: `${fixture.root}/${workerId}/assignment.md`,
-              content: "Measure.",
-            },
-            worktree_path: fixture.root,
-            branch: workerId,
-            experiment_path: `${fixture.root}/${workerId}`,
-            created_at: Date.now(),
             finished_at: Date.now(),
             final_commit: fixture.research.baseline.commit,
             report: {
-              file_path: `${fixture.root}/${workerId}/report.md`,
+              file_path: join(worker.experiment_path, "report.md"),
               content: "Measured.",
             },
             result: {
@@ -174,9 +165,6 @@ test("reports failed Result reads during continuous events and recovers before s
               auxiliary: {},
               selected_runs: [1],
             },
-            session: null,
-            researcher_session_snapshot: null,
-            last_error: null,
           });
         },
       );

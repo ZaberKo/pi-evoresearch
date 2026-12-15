@@ -3,7 +3,6 @@ import { patchWorker } from "../support/worker-state.js";
 import { it, expect, vi } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { request } from "../../src/runner/rpc.js";
 import { type Actor } from "../../src/supervisor/service.js";
 import { Supervisor } from "../../src/supervisor/main.js";
 import type { RoleRuntime } from "../../src/supervisor/role-runtime.js";
@@ -32,17 +31,11 @@ it.each([
     await writeFile(join(f.w.worktree_path, ".gitignore"), rules);
     // Even a local exclusion cannot substitute for the project's gitignore.
     await writeFile(join(f.repo, ".git/info/exclude"), "/.evoresearch/\n");
-    const response = request(
-      f.db,
-      f.s.research_id,
-      "supervisor",
+    const response = supervisor.operations.submit(
+      "invalid-ignore",
       "request_review",
       { actor },
-      "invalid-ignore",
     );
-    (
-      supervisor as unknown as { operations: { pump(): void } }
-    ).operations.pump();
     await expect(response).rejects.toThrow(/must ignore \/\.evoresearch\//);
     expect(runRole).not.toHaveBeenCalled();
     expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
@@ -88,13 +81,7 @@ it("unblocks implementation and notifies Researcher if the Reviewer fails", asyn
     launched_at: Date.now(),
     exited_at: null,
   } satisfies RoleRuntime);
-  f.db.enqueue(
-    f.s.research_id,
-    "supervisor",
-    "request_review",
-    { actor },
-    "request",
-  );
+  const finish = vi.spyOn(supervisor.operations, "finish");
   await dispatch(supervisor, "failed", "failed", {
     actor,
     error: "Provider unavailable",
@@ -106,7 +93,12 @@ it("unblocks implementation and notifies Researcher if the Reviewer fails", asyn
     message: "Provider unavailable",
   });
   expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
-  expect(f.db.response("request")?.error).toBe("Provider unavailable");
+  expect(finish).toHaveBeenCalledWith(
+    "request",
+    null,
+    "Provider unavailable",
+    "review_ended",
+  );
   expect(
     f.db
       .messages(f.s.research_id)

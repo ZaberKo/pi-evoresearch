@@ -15,11 +15,14 @@ import {
   type RoleProcessEvent,
   type RoleProcessRequest,
 } from "./process-session.js";
+import { supervisorChannel, type Submit, type Compact } from "./rpc.js";
 import type { RoleProcessOptions } from "./process-entry.js";
 
 export async function launchRoleProcess(
   options: RoleProcessOptions,
   lifecycle: {
+    submit: Submit;
+    onCompact?: (send: Compact) => void;
     directory: string;
     cwd?: string;
     signal: AbortSignal;
@@ -54,6 +57,7 @@ export async function launchRoleProcess(
     await log.close();
   }
   const { child, start } = spawned;
+  const compact = supervisorChannel(child, lifecycle.submit);
   const session = new RemoteSession(options.nonce, child);
   const guardReport = databaseGuardReport(
     options.dbPath,
@@ -122,10 +126,12 @@ export async function launchRoleProcess(
         message: RoleProcessEvent | { type: "bootstrap_error"; error: string },
       ) => {
         try {
+          if (!message?.type) return;
           if (message.type === "bootstrap_error") {
             bootstrapFailed = true;
             reportedError = message.error;
           } else if (message.type === "role_ready") {
+            lifecycle.onCompact?.(compact);
             guardPid = message.guard_pid;
             guardStart = message.guard_start_identity;
             lifecycle.guardRegistered?.(

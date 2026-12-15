@@ -53,7 +53,7 @@ export function listRoleRuntimes(
     .all()
     .map(({ key, value }) => ({
       target: key.slice(prefix.length),
-      runtime: value as RoleRuntime,
+      runtime: store.readMetadata<RoleRuntime>(key, value),
     }));
 }
 

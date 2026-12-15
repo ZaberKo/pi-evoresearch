@@ -1,3 +1,4 @@
+import { workerFixture } from "../support/research.js";
 import { scrollForEarlierMessages } from "./session-scroll.js";
 import { writeSessionFile } from "../support/session-file.js";
 import { checkHistoryPlayback } from "./history-playback.js";
@@ -5,7 +6,7 @@ import { checkAcceptedCommandRefreshFailure } from "./command-feedback.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
 import { test, expect, type Locator } from "@playwright/test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Store } from "../../src/store/index.js";
@@ -95,7 +96,7 @@ for (const objectiveCount of [2, 3]) {
         },
       }),
       research_id: "browserresearch",
-      directory: root,
+      directory: join(root, ".evoresearch", "browserresearch"),
       ...researchFixtureDocuments(task),
       config,
       status: "running",
@@ -124,9 +125,9 @@ for (const objectiveCount of [2, 3]) {
     ];
     let unfinishedWorkerSeq = 0;
     for (let i = 0; i < 4; i++) {
+      const base = workerFixture(research, ids[i]!);
       const worker: Worker = {
-        worker_id: ids[i]!,
-        research_id: research.research_id,
+        ...base,
         parent_worker_id: i === 2 ? ids[0]! : null,
         parent_commit: research.baseline.commit,
         status: i === 3 ? "running" : "completed",
@@ -137,7 +138,7 @@ for (const objectiveCount of [2, 3]) {
             ? ": Compiled fixed-depth CUDA-graph inference fast path to ≤75% latency"
             : ""),
         assignment: {
-          file_path: resolve(resolve(root, "evo-" + ids[i]), "assignment.md"),
+          file_path: base.assignment.file_path,
           content:
             "# Candidate " +
             i +
@@ -146,9 +147,6 @@ for (const objectiveCount of [2, 3]) {
               60,
             ),
         },
-        worktree_path: root,
-        branch: "worker-" + i,
-        experiment_path: resolve(root, "evo-" + ids[i]),
         created_at: research.created_at + i * 1000,
         finished_at: i === 3 ? null : research.created_at + 5000 + i * 1000,
 
@@ -390,14 +388,19 @@ for (const objectiveCount of [2, 3]) {
       });
     });
     for (let run = 1; run <= 2; run++) {
-      const path = join(root, "run-" + run + ".log");
+      const directory = join(
+        workerFixture(research, ids[0]!).experiment_path,
+        "run-" + run,
+      );
+      mkdirSync(directory, { recursive: true });
+      const path = join(directory, "execution.log");
       writeFileSync(path, "EVIDENCE FROM RUN " + run);
       const evaluation: Evaluation = {
         evaluation_id: "evaluation-" + run,
         research_id: research.research_id,
         worker_id: ids[0]!,
         run_number: run,
-        output_directory: join(root, "run-" + run),
+        output_directory: directory,
         code_commit: research.baseline.commit,
         output_commit: null,
         archive_error: null,
@@ -560,23 +563,14 @@ for (const objectiveCount of [2, 3]) {
           .getByRole("button", { name: "Switch to dark theme" })
           .click();
       }
-      // Queue changes are live mailbox data, not research-history events.
+      // Queue changes are live runtime data, not research-history events.
       const queueSeq = service.research().state_version;
-      store.enqueue(
-        research.research_id,
-        "supervisor",
-        "begin_evaluation",
-        {
-          worker_id: ids[3],
-          command: "queued experiment",
-        },
-        "browser-queued",
-      );
+      store.waitingEvaluations = () => [ids[3]!];
       await expect(
         page.getByText("Waiting for experiment", { exact: true }).first(),
       ).toBeVisible();
       expect(service.research().state_version).toBe(queueSeq);
-      store.finish("browser-queued", null, "cancelled", "request_cancelled");
+      store.waitingEvaluations = () => [];
       await expect(
         page.getByText("Waiting for experiment", { exact: true }),
       ).toHaveCount(0);

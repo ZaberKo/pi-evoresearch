@@ -105,21 +105,13 @@ it("returns a Reviewer failure without adding a completion approval gate", async
     },
   });
   const requestId = "failed-rereview";
-  f.db.enqueue(
-    f.s.research_id,
-    "supervisor",
-    "request_review",
-    { actor },
-    requestId,
-  );
   try {
-    await dispatch(supervisor, requestId, "request_review", { actor });
+    await expect(
+      supervisor.operations.submit(requestId, "request_review", { actor }),
+    ).rejects.toThrow("Review provider unavailable");
     await vi.waitFor(() => {
       expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe(
         "running",
-      );
-      expect(f.db.response(requestId)?.error).toBe(
-        "Review provider unavailable",
       );
       expect(
         f.db.reviews(f.s.research_id).find((r) => r.review_id === requestId),

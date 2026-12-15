@@ -21,9 +21,10 @@ test("packs filtered branches without moving them to different generations", asy
     store.batch((mutate) => {
       branches.forEach(({ id, parent, loss }, index) => {
         const createdAt = research.created_at + index;
+        const worker = workerFixture(research, id);
         mutate(research.research_id, "worker_changed", (mutation) =>
           store.saveWorker(mutation, {
-            ...workerFixture(research, id),
+            ...worker,
             parent_worker_id: parent,
             created_at: createdAt,
             ...(id === "frontier-child" && {
@@ -31,7 +32,7 @@ test("packs filtered branches without moving them to different generations", asy
             }),
             ...(id === "old-child" && {
               report: {
-                file_path: join(research.directory, id, "report.md"),
+                file_path: join(worker.experiment_path, "report.md"),
                 content: "Verified cache savings",
               },
             }),
@@ -412,19 +413,13 @@ for (const objectiveCount of [1, 3, 5, 6]) {
       const longDescription =
         "A deliberately long research description that fills both permitted title lines of the Worker card";
       const workers: Worker[] = Array.from({ length: 3 }, (_, number) => ({
-        worker_id: "layoutworker" + number,
-        research_id: fixture.research.research_id,
-        parent_worker_id: null,
-        parent_commit: fixture.research.baseline.commit,
+        ...workerFixture(
+          fixture.research,
+          "layoutworker" + number,
+          "Assignment",
+        ),
         status: number ? "completed" : "running",
         description: `Proposal ${number + 1}. ${longDescription}`,
-        assignment: {
-          file_path: join(fixture.root, "assignment.md"),
-          content: "Assignment",
-        },
-        worktree_path: fixture.root,
-        branch: "worker" + number,
-        experiment_path: fixture.root,
         created_at: Date.now() + number,
         finished_at: number ? Date.now() : null,
         final_commit: number ? "a".repeat(40) : null,

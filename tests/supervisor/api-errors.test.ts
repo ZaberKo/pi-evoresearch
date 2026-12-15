@@ -64,13 +64,7 @@ it("API errors retain the Reviewer, pending review call and Worker slot until gl
     "review-1",
     "reviewer-1",
   );
-  f.store.enqueue(
-    f.s.research_id,
-    "supervisor",
-    "request_review",
-    {},
-    "review-1",
-  );
+  const finish = vi.spyOn(f.supervisor.operations, "finish");
   const actor = await f.launch("reviewer", "review-1");
   await f.internal.dispatch("review-api-error", "api_error", {
     actor,
@@ -87,7 +81,7 @@ it("API errors retain the Reviewer, pending review call and Worker slot until gl
     review_id: "review-1",
     finished_at: null,
   });
-  expect(f.store.response("review-1")!.finished_at).toBeNull();
+  expect(finish).not.toHaveBeenCalled();
   expect(f.supervisor.service.reservedWorkerIds().has(f.w.worker_id)).toBe(
     true,
   );
@@ -125,7 +119,7 @@ Worktree: ${f.w.worktree_path}`);
     last_error: null,
   });
   expect(f.store.worker(f.s.research_id, f.w.worker_id).last_error).toBeNull();
-  expect(f.store.response("review-1")!.finished_at).toBeNull();
+  expect(finish).not.toHaveBeenCalled();
   expect(f.started).toHaveLength(1);
   expect(
     f.store.metadata<RoleRuntime>(
@@ -142,13 +136,7 @@ it("a waiting Reviewer is interrupted and its request is completed when its Work
     "review-cancel",
     "reviewer-cancel",
   );
-  f.store.enqueue(
-    f.s.research_id,
-    "supervisor",
-    "request_review",
-    {},
-    "review-cancel",
-  );
+  const finish = vi.spyOn(f.supervisor.operations, "finish");
   const actor = await f.launch("reviewer", "review-cancel");
   await f.internal.dispatch("review-api-error", "api_error", {
     actor,
@@ -176,10 +164,12 @@ it("a waiting Reviewer is interrupted and its request is completed when its Work
     status: "cancelled",
     finished_at: expect.any(Number),
   });
-  expect(f.store.response("review-cancel")).toMatchObject({
-    error: "Worker cancelled by the Researcher",
-    finished_at: expect.any(Number),
-  });
+  expect(finish).toHaveBeenCalledWith(
+    "review-cancel",
+    null,
+    "Worker cancelled by the Researcher",
+    "request_cancelled",
+  );
 });
 
 it("Researcher API errors pause immediately without closing any role and resume keeps the same runtime", async () => {

@@ -226,6 +226,19 @@ export interface Evaluation {
   log_path: string;
   error: string | null;
 }
+/** Returned by complete_worker once the result is recorded. */
+export interface CompletionRecord {
+  worker_id: string;
+  branch: string;
+  worktree_path: string;
+  experiment_path: string;
+  final_commit: string;
+  report_path: string;
+  status: "completed" | "abandoned";
+  result_path: string | null;
+  result: ExperimentResult | null;
+}
+
 /** Explicit agent-facing contracts; never spread an internal Worker into a tool response. */
 export interface WorkerSummary {
   worker_id: string;

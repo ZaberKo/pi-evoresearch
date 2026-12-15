@@ -89,33 +89,7 @@ it("unpauses a saved research while its original reload initialization is waitin
       ],
     });
   });
-  let dispatch = Promise.resolve();
-  const pump = setInterval(() => {
-    dispatch = dispatch.then(async () => {
-      for (const item of f.store.pending(f.s.research_id, "supervisor")) {
-        try {
-          f.store.finish(
-            item.id,
-            await f.internal.dispatch(
-              item.id,
-              item.method,
-              JSON.parse(item.args),
-            ),
-          );
-        } catch (error) {
-          f.store.finish(
-            item.id,
-            null,
-            error instanceof Error ? error.message : String(error),
-          );
-        }
-      }
-    });
-  }, 5);
-  f.onCleanup(async () => {
-    clearInterval(pump);
-    await dispatch;
-  });
+
   await f.internal.launch("researcher");
   try {
     await initializing.promise;

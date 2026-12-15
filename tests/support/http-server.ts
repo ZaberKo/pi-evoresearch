@@ -47,7 +47,7 @@ export async function httpFixture(
   const research: Research = {
     baseline: baselineFixture(root),
     research_id: name,
-    directory: root,
+    directory: join(root, ".evoresearch", name),
     ...researchFixtureDocuments({
       repo: root,
       primary: [{ key: "loss", direction: "min", description: "" }],

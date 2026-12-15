@@ -8,6 +8,7 @@ import type {
 } from "../protocol/index.js";
 import { head } from "../git.js";
 import { archiveRunOutputs } from "../evaluation/run-archive.js";
+import { experimentRelativePath, runPaths } from "../worker-paths.js";
 import { finishWorkerRun, startWorkerRun } from "./fixture-sessions.js";
 import type {
   FixtureInterval,
@@ -32,7 +33,10 @@ export async function addFixtureRuns(
   const runs: Evaluation[] = [];
   for (const [index, { start, end }] of timings.entries()) {
     const number = index + 1;
-    const output = join(worker.experiment_path, `run-${number}`);
+    const { output_directory: output, log_path: path } = runPaths(
+      worker.experiment_path,
+      number,
+    );
     const error = number === 1 ? firstRunError : undefined;
     const log =
       `Worker ${worker.worker_id} · run-${number}\n` +
@@ -42,7 +46,6 @@ export async function addFixtureRuns(
           ? "Evaluation in progress…\n"
           : `Evaluation completed in ${((end - start) / 1000).toFixed(1)}s.\n`);
     const launchHead = await head(worker.worktree_path);
-    const path = join(output, "execution.log");
     const repeatOffset = multiple ? (number === 2 ? -1 : 1) : 0;
     const metrics =
       !error && measurements
@@ -71,7 +74,7 @@ export async function addFixtureRuns(
       output_commit: null,
       archive_error: null,
       code_commit: codeCommit,
-      command: `uv run evaluate.py --output evo-${worker.worker_id}/run-${number}`,
+      command: `uv run evaluate.py --output ${experimentRelativePath(worker)}/run-${number}`,
       status: "starting",
       created_at: start,
       finished_at: null,

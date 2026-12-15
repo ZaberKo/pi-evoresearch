@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import type { Snapshot } from "../../src/protocol/index.js";
 
 for (const status of ["running", "paused", "stopped"] as const)
@@ -56,7 +56,14 @@ for (const status of ["running", "paused", "stopped"] as const)
         /https:\/\/127\.0\.0\.1:\d+\/#token=[a-z0-9]+/,
       )![0];
       const origin = new URL(link).origin;
-      let fixtureDirectory = "";
+      const root = resolve(".evoresearch-fixtures");
+      const runs = readdirSync(root).filter((name) =>
+        name.startsWith(`run-${child.pid}-`),
+      );
+      expect(runs).toHaveLength(1);
+      const runtimeDirectory = resolve(root, runs[0]!);
+      expect(existsSync(resolve(runtimeDirectory, "state.sqlite"))).toBe(true);
+      let researchDirectory = "";
       let backendAddress = "";
       expect(new URL(link).port).not.toBe("5173");
       for (const hostname of ["127.0.0.1", "localhost"]) {
@@ -271,7 +278,7 @@ for (const status of ["running", "paused", "stopped"] as const)
           const snapshot: Snapshot = await (
             await context.request.get(url.origin + "/api/snapshot", { headers })
           ).json();
-          fixtureDirectory = snapshot.research.directory;
+          researchDirectory = snapshot.research.directory;
           const meta = await (
             await context.request.get(url.origin + "/api/meta")
           ).json();
@@ -279,7 +286,7 @@ for (const status of ["running", "paused", "stopped"] as const)
           expect(meta.read_only).toBe(status === "stopped");
           if (hostname === "127.0.0.1")
             expect(snapshot.research.status).toBe(status);
-          expect(existsSync(fixtureDirectory)).toBe(true);
+          expect(existsSync(researchDirectory)).toBe(true);
           if (status === "running" && hostname === "127.0.0.1") {
             await page.getByRole("link", { name: "Agents" }).click();
             const worker = snapshot.workers.find(
@@ -377,7 +384,8 @@ for (const status of ["running", "paused", "stopped"] as const)
       await expect.poll(() => child.exitCode, { timeout: 5000 }).toBe(0);
       await expect(fetch(origin)).rejects.toThrow();
       await expect(fetch(backendAddress)).rejects.toThrow();
-      expect(existsSync(fixtureDirectory)).toBe(false);
+      expect(existsSync(runtimeDirectory)).toBe(false);
+      expect(existsSync(researchDirectory)).toBe(true);
     } finally {
       if (child.exitCode === null && child.signalCode === null) {
         child.kill("SIGTERM");

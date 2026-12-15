@@ -12,7 +12,7 @@ import {
 import { LLMScheduler } from "../../src/llm/index.js";
 import { Store } from "../../src/store/index.js";
 import { mergeConfig } from "../../src/config/index.js";
-import type { Research } from "../../src/protocol/index.js";
+import { researchFixture } from "../support/research.js";
 
 const fixtures: { root: string; store: Store }[] = [];
 afterEach(() => {
@@ -35,12 +35,9 @@ function fixture() {
   const store = new Store(join(root, "state.sqlite"));
   fixtures.push({ root, store });
   const researchId = "scheduler-shutdown";
-  // Scheduler tests require only identity and concurrency config, no experiment.
-  store.createResearch({
-    research_id: researchId,
-    state_version: 0,
-    config: mergeConfig({ llm: { max_concurrent_requests: 1 } }),
-  } as unknown as Research);
+  const research = researchFixture(root, researchId);
+  research.config = mergeConfig({ llm: { max_concurrent_requests: 1 } });
+  store.createResearch(research);
   const fake = fauxProvider({
     provider: "faux",
     models: [{ id: "test" }],

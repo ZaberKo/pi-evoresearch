@@ -2,7 +2,7 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergeConfig } from "../../src/config/index.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
@@ -16,7 +16,7 @@ import { queryTools } from "../../src/roles/query-tools.js";
 import { Store } from "../../src/store/index.js";
 import { MAX_WORKER_LIST_CHARS, Queries } from "../../src/store/queries.js";
 import { workerFilter } from "../../src/store/worker-filter.js";
-import { experimentRelativePath } from "../../src/worker-paths.js";
+import { experimentRelativePath, workerPaths } from "../../src/worker-paths.js";
 import { baselineFixture } from "../support/baseline.js";
 const cleanups: (() => void)[] = [];
 
@@ -79,7 +79,7 @@ function fixture() {
   const research: Research = {
     baseline: baselineFixture(root),
     research_id: "researchone",
-    directory: root,
+    directory: join(root, ".evoresearch", "researchone"),
     ...researchFixtureDocuments(task),
     config: mergeConfig(),
     status: "running",
@@ -99,28 +99,27 @@ function fixture() {
   };
   store.createResearch(research);
   const add = (number: number, parent: string | null = null) => {
+    const worker_id = "w" + number.toString().padStart(3, "0");
+    const paths = workerPaths(research.directory, worker_id);
     const worker: Worker = {
-      worker_id: "w" + number.toString().padStart(3, "0"),
+      worker_id,
       research_id: research.research_id,
       parent_worker_id: parent,
       parent_commit: "abc",
       status: "completed",
       description: "Explore the assigned research direction",
       assignment: {
-        file_path: resolve(
-          resolve(join(root, "w" + number), "evo-w" + number),
-          "assignment.md",
-        ),
+        file_path: paths.assignment,
         content: "# test " + number,
       },
-      worktree_path: join(root, "w" + number),
-      branch: "w" + number,
-      experiment_path: resolve(join(root, "w" + number), "evo-w" + number),
+      worktree_path: paths.worktree_path,
+      branch: paths.branch,
+      experiment_path: paths.experiment_path,
       created_at: number,
       finished_at: number + 100,
 
       final_commit: "abc",
-      report: { file_path: "report.md", content: "" },
+      report: { file_path: paths.report, content: "" },
       result: {
         ...{ primary: { loss: number }, auxiliary: {} },
         selected_runs: [1],
@@ -738,7 +737,11 @@ describe("SQLite historical queries", () => {
             number === 4
               ? null
               : { primary: { loss: number === 2 ? 0.3 : 0.5 }, auxiliary: {} },
-          log_path: "execution.log",
+          log_path: join(
+            worker.experiment_path,
+            "run-" + number,
+            "execution.log",
+          ),
 
           error: number === 4 ? "Process exited with 1" : null,
         }),
@@ -860,7 +863,10 @@ it("query tools return actionable errors and accept corrected calls", async () =
   f.store.mutate(f.research.research_id, "worker_changed", (m) =>
     f.store.saveWorker(m, {
       ...reported,
-      report: { file_path: "report.md", content: "Verified cache savings" },
+      report: {
+        file_path: join(reported.experiment_path, "report.md"),
+        content: "Verified cache savings",
+      },
     }),
   );
   f.store.mutate(f.research.research_id, "worker_changed", (m) =>

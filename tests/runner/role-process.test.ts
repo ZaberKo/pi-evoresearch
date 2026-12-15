@@ -170,6 +170,7 @@ it.each([
               reviewRequestId: role === "reviewer" ? "review-id" : undefined,
             },
             {
+              submit: async () => {},
               directory,
               signal: controller.signal,
               registered(pid, identity) {

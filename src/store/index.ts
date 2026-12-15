@@ -1,3 +1,18 @@
+import { mapEffects, type StoredEffects } from "./event-paths.js";
+import {
+  ResearchPaths,
+  absolutePath,
+  sessionPath,
+  sessionsRoot,
+  metadataPaths,
+  type StoredResearch,
+  type StoredEvaluation,
+  type StoredReview,
+  storedResearch,
+  storedWorker,
+  storedEvaluation,
+  storedReview,
+} from "./paths.js";
 import { researchConfig } from "../config/index.js";
 import { changesBetween } from "./changes.js";
 import { SessionReferenceHistory } from "./history.js";
@@ -45,6 +60,7 @@ function historyResearch({ state_version: _, ...research }: Research) {
   return research;
 }
 export class Store {
+  waitingEvaluations?: (researchId: string) => string[];
   readonly db: Database.Database;
   readonly orm: BetterSQLite3Database;
   private transactionDepth = 0;
@@ -62,6 +78,53 @@ export class Store {
     try {
       chmodSync(path, 0o600);
     } catch {}
+  }
+  // A research never changes repository. Discard roots on rollback in case a
+  // createResearch transaction failed before publishing the new identity.
+  private readonly roots = new Map<string, string>();
+  private get sessionsRoot() {
+    return sessionsRoot(this.path);
+  }
+  paths(researchId: string, bulk = false) {
+    let root = this.roots.get(researchId);
+    if (!root) {
+      root = this.db
+        .prepare(
+          "SELECT json_extract(data,'$.project_root') FROM researches WHERE id=?",
+        )
+        .pluck()
+        .get(researchId) as string | undefined;
+      if (!root)
+        fail(
+          "Unknown research or missing project root: " + researchId,
+          "not_found",
+        );
+      this.roots.set(researchId, root);
+    }
+    // Bulk reads load the session index lazily. Incremental reads look up only the referenced IDs.
+    let files: Map<string, string> | undefined;
+    return new ResearchPaths(root, researchId, (id) => {
+      if (bulk && !files) {
+        files = new Map(
+          this.orm
+            .select()
+            .from(tables.sessionFiles)
+            .where(eq(tables.sessionFiles.research_id, researchId))
+            .all()
+            .map((row) => [row.session_id, row.file_path]),
+        );
+      }
+      const file = files
+        ? files.get(id)
+        : (this.db
+            .prepare(
+              "SELECT file_path FROM session_files WHERE research_id=? AND session_id=?",
+            )
+            .pluck()
+            .get(researchId, id) as string | undefined);
+      if (!file) fail("Missing session file for " + id);
+      return absolutePath(this.sessionsRoot, file);
+    });
   }
   get closed(): boolean {
     return !this.db.open;
@@ -87,6 +150,7 @@ export class Store {
       this.db.exec("COMMIT");
       return result;
     } catch (e) {
+      this.roots.clear();
       try {
         this.db.exec("ROLLBACK");
       } catch {}
@@ -117,7 +181,11 @@ export class Store {
     if (row.request_hash !== (fingerprint ?? null))
       fail("Request ID reused for different arguments");
     return {
-      result: row.response.result as T,
+      result: this.paths(researchId).receipt(
+        type,
+        row.response.result,
+        "load",
+      ) as T,
       seq: row.response.seq,
       duplicate: true,
     };
@@ -136,6 +204,24 @@ export class Store {
         )
         .get() !== undefined
     );
+  }
+  admittedEvaluation(researchId: string, requestId: string) {
+    const row = this.orm
+      .select({ receipt: tables.receipts.response })
+      .from(tables.receipts)
+      .where(
+        and(
+          eq(tables.receipts.research_id, researchId),
+          eq(tables.receipts.kind, "evaluation_started"),
+          eq(tables.receipts.request_id, requestId),
+        ),
+      )
+      .get();
+    return row
+      ? this.paths(researchId).evaluation(
+          row.receipt.result as StoredEvaluation,
+        )
+      : undefined;
   }
   proposalRequest(researchId: string, workerId: string): string {
     const row = this.orm
@@ -170,7 +256,7 @@ export class Store {
       .get();
     if (!row) return undefined;
     return {
-      result: row.receipt.result as Review,
+      result: this.paths(researchId).review(row.receipt.result as StoredReview),
       seq: row.receipt.seq,
       duplicate: true as const,
     };
@@ -189,14 +275,18 @@ export class Store {
       .where(eq(tables.researches.id, researchId))
       .get();
     if (!row) fail("Unknown research", "not_found");
-    return row.data;
+    return this.readResearch(row.data);
+  }
+  private readResearch(row: StoredResearch) {
+    this.roots.set(row.research_id, row.project_root);
+    return this.paths(row.research_id).research(row);
   }
   researches(): Research[] {
     return this.orm
       .select({ data: tables.researches.data })
       .from(tables.researches)
       .all()
-      .map((row) => row.data);
+      .map(({ data }) => this.readResearch(data));
   }
 
   createResearch(
@@ -221,14 +311,16 @@ export class Store {
       options.initialize?.(parent);
       research.state_version = 1;
       this.indexSessionFile(research.research_id, research.researcher_session);
+      const data = storedResearch(research);
       this.orm
         .insert(tables.researches)
         .values({
           id: research.research_id,
-          data: research,
+          data,
           parent_research_id: options.parentResearchId ?? null,
         })
         .run();
+      this.roots.set(research.research_id, data.project_root);
       const event: ResearchEvent = {
         research_id: research.research_id,
         seq: 1,
@@ -248,7 +340,11 @@ export class Store {
           seq: 1,
           type: event.type,
           created_at: event.created_at,
-          effects: event.effects,
+          effects: mapEffects(
+            this.paths(research.research_id),
+            event.effects,
+            "store",
+          ),
         })
         .run();
     });
@@ -310,15 +406,12 @@ export class Store {
     const result = fn(m);
     if (result && typeof (result as { then?: unknown }).then === "function")
       fail("SQLite mutation callback must be synchronous");
-    if (
-      m.research.researcher_session?.session_id !==
-        before.researcher_session?.session_id ||
-      m.research.researcher_session?.file_path !==
-        before.researcher_session?.file_path
-    )
-      this.indexSessionFile(researchId, m.research.researcher_session);
-    this.indexSessionFile(researchId, m.effects.worker?.session);
-    this.indexSessionFile(researchId, m.effects.review?.session);
+    this.indexSessionFile(
+      researchId,
+      m.research.researcher_session,
+      before.researcher_session,
+    );
+    this.indexSessionFile(researchId, m.usage_session);
     m.effects.research = m.research;
     const effects: ResearchEvent["effects"] = m.usage_session
       ? { usage_session: structuredClone(m.usage_session) }
@@ -345,13 +438,18 @@ export class Store {
     }
     // Sequence belongs to the event, not its Research patch. No-op commands
     // still get an idempotency receipt, without advancing history.
+    const paths = this.paths(researchId);
     const changed = Object.keys(effects).length > 0;
     m.research.state_version = before.state_version + (changed ? 1 : 0);
     if (changed) {
       this.orm
         .update(tables.researches)
         .set({
-          data: this.updatedData(tables.researches.data, before, m.research),
+          data: this.updatedData(
+            tables.researches.data,
+            storedResearch(before, paths.root),
+            storedResearch(m.research, paths.root),
+          ),
         })
         .where(eq(tables.researches.id, before.research_id))
         .run();
@@ -362,7 +460,7 @@ export class Store {
           seq: m.research.state_version,
           type,
           created_at: Date.now(),
-          effects,
+          effects: mapEffects(paths, effects, "store"),
         })
         .run();
     }
@@ -374,7 +472,10 @@ export class Store {
           research_id: researchId,
           request_id: requestId,
           kind: type,
-          response,
+          response: {
+            ...response,
+            result: paths.receipt(type, result, "store"),
+          },
           request_hash: fingerprint ?? null,
         })
         .run();
@@ -404,6 +505,7 @@ export class Store {
     return this.transactionDepth ? fn() : this.transaction("BEGIN", fn);
   }
   private readEntityForMutation<
+    T,
     Table extends
       | typeof tables.workers
       | typeof tables.reviews
@@ -415,8 +517,9 @@ export class Store {
     table: Table,
     entityId: string,
     researchId: string,
+    decode: (data: Table["$inferSelect"]["data"]) => T,
     workerId?: string,
-  ): Table["$inferSelect"]["data"] | undefined {
+  ): T | undefined {
     if (researchId !== m.research.research_id) fail("Entity research mismatch");
     const existing = this.orm
       .select({ research_id: table.research_id, data: table.data })
@@ -428,8 +531,11 @@ export class Store {
     if (existing && workerId && existing.data.worker_id !== workerId)
       fail("Entity Worker identity is immutable");
     if (workerId) this.worker(researchId, workerId);
-    if (!m.originals.has(kind))
-      m.originals.set(kind, structuredClone(existing?.data));
+    // Drizzle infers a union for the shared selection. The decoder is tied to the table.
+    const data = existing
+      ? decode(existing.data as Table["$inferSelect"]["data"])
+      : undefined;
+    if (!m.originals.has(kind)) m.originals.set(kind, structuredClone(data));
     const prior = m.effects[kind];
     if (prior) {
       const priorId =
@@ -442,8 +548,7 @@ export class Store {
               : (prior as InboxMessage).message_id;
       if (priorId !== entityId) fail("Each event may change only one " + kind);
     }
-    // Drizzle infers a union for the shared selection; its data belongs to the supplied table.
-    return existing?.data as Table["$inferSelect"]["data"] | undefined;
+    return data;
   }
   saveWorker(m: Mutation, w: Worker): void {
     const prior = this.readEntityForMutation(
@@ -452,6 +557,7 @@ export class Store {
       tables.workers,
       w.worker_id,
       w.research_id,
+      (data) => this.paths(w.research_id).readWorker(data),
     );
     if (prior) {
       for (const key of [
@@ -473,12 +579,23 @@ export class Store {
     w.finished_at = TERMINAL_WORKERS.has(w.status)
       ? (w.finished_at ?? Date.now())
       : null;
+    // Make references resolvable even when the same transaction rereads this row.
+    this.indexSessionFile(w.research_id, w.session, prior?.session);
+    this.indexSessionFile(
+      w.research_id,
+      w.researcher_session_snapshot,
+      prior?.researcher_session_snapshot,
+    );
     if (prior)
       this.orm
         .update(tables.workers)
         .set({
           status: w.status,
-          data: this.updatedData(tables.workers.data, prior, w),
+          data: this.updatedData(
+            tables.workers.data,
+            storedWorker(prior),
+            storedWorker(w),
+          ),
         })
         .where(eq(tables.workers.id, w.worker_id))
         .run();
@@ -491,7 +608,7 @@ export class Store {
           parent_worker_id: w.parent_worker_id,
           status: w.status,
           created_at: w.created_at,
-          data: w,
+          data: storedWorker(w),
         })
         .run();
     m.effects.worker = structuredClone(w);
@@ -514,16 +631,17 @@ export class Store {
           ". Use list_workers to find an ID in this Research.",
         "not_found",
       );
-    return row.data;
+    return this.paths(researchId).readWorker(row.data);
   }
   workers(researchId: string): Worker[] {
+    const paths = this.paths(researchId, true);
     return this.orm
       .select({ data: tables.workers.data })
       .from(tables.workers)
       .where(eq(tables.workers.research_id, researchId))
       .orderBy(tables.workers.created_at, tables.workers.id)
       .all()
-      .map((row) => row.data);
+      .map((row) => paths.readWorker(row.data));
   }
 
   saveReview(m: Mutation, r: Review): void {
@@ -533,12 +651,20 @@ export class Store {
       tables.reviews,
       r.review_id,
       r.research_id,
+      (data) => this.paths(r.research_id).review(data),
       r.worker_id,
     );
+    this.indexSessionFile(r.research_id, r.session, before?.session);
     if (before)
       this.orm
         .update(tables.reviews)
-        .set({ data: this.updatedData(tables.reviews.data, before, r) })
+        .set({
+          data: this.updatedData(
+            tables.reviews.data,
+            storedReview(before),
+            storedReview(r),
+          ),
+        })
         .where(eq(tables.reviews.id, r.review_id))
         .run();
     else
@@ -548,12 +674,13 @@ export class Store {
           id: r.review_id,
           research_id: r.research_id,
           worker_id: r.worker_id,
-          data: r,
+          data: storedReview(r),
         })
         .run();
     m.effects.review = structuredClone(r);
   }
   reviews(researchId: string, workerId?: string): Review[] {
+    const paths = this.paths(researchId, !workerId);
     return this.orm
       .select({ data: tables.reviews.data })
       .from(tables.reviews)
@@ -565,22 +692,30 @@ export class Store {
       )
       .orderBy(sql`rowid`)
       .all()
-      .map((row) => row.data);
+      .map((row) => paths.review(row.data));
   }
 
   saveEvaluation(m: Mutation, e: Evaluation): void {
+    const paths = this.paths(e.research_id);
     const before = this.readEntityForMutation(
       m,
       "evaluation",
       tables.evaluations,
       e.evaluation_id,
       e.research_id,
+      (data) => paths.evaluation(data),
       e.worker_id,
     );
     if (before)
       this.orm
         .update(tables.evaluations)
-        .set({ data: this.updatedData(tables.evaluations.data, before, e) })
+        .set({
+          data: this.updatedData(
+            tables.evaluations.data,
+            storedEvaluation(before),
+            storedEvaluation(e),
+          ),
+        })
         .where(eq(tables.evaluations.id, e.evaluation_id))
         .run();
     else
@@ -590,7 +725,7 @@ export class Store {
           id: e.evaluation_id,
           research_id: e.research_id,
           worker_id: e.worker_id,
-          data: e,
+          data: storedEvaluation(e),
         })
         .run();
     m.effects.evaluation = structuredClone(e);
@@ -600,6 +735,7 @@ export class Store {
     workerId?: string,
     statuses?: Evaluation["status"][],
   ): Evaluation[] {
+    const paths = this.paths(researchId);
     return this.orm
       .select({ data: tables.evaluations.data })
       .from(tables.evaluations)
@@ -617,7 +753,7 @@ export class Store {
       )
       .orderBy(sql`rowid`)
       .all()
-      .map((row) => row.data);
+      .map((row) => paths.evaluation(row.data));
   }
   evaluation(researchId: string, evaluationId: string): Evaluation {
     const row = this.orm
@@ -631,7 +767,7 @@ export class Store {
       )
       .get();
     if (!row) fail("Unknown execution", "not_found");
-    return row.data;
+    return this.paths(researchId).evaluation(row.data);
   }
 
   saveMessage(m: Mutation, message: InboxMessage): void {
@@ -641,6 +777,7 @@ export class Store {
       tables.inbox,
       message.message_id,
       message.research_id,
+      (data) => data,
       message.worker_id ?? undefined,
     );
     if (before)
@@ -679,6 +816,7 @@ export class Store {
       .map((row) => row.data);
   }
   events(researchId: string, after: number, limit = 500): ResearchEvent[] {
+    const paths = this.paths(researchId, after === 0);
     return this.orm
       .select()
       .from(tables.events)
@@ -690,13 +828,18 @@ export class Store {
       )
       .orderBy(tables.events.seq)
       .limit(limit)
-      .all();
+      .all()
+      .map((row) => ({
+        ...row,
+        effects: mapEffects(paths, row.effects, "load"),
+      }));
   }
   *eventEffects(
     researchId: string,
     range:
       { after: number; through?: number } | { after?: number; through: number },
   ): IterableIterator<Pick<ResearchEvent, "seq" | "effects">> {
+    const paths = this.paths(researchId, !range.after);
     const { events } = tables;
     const query = this.orm
       .select({ seq: events.seq, effects: events.effects })
@@ -720,9 +863,11 @@ export class Store {
     for (const { seq, effects } of rows)
       yield {
         seq,
-        effects: events.effects.mapFromDriverValue(
-          effects,
-        ) as ResearchEvent["effects"],
+        effects: mapEffects(
+          paths,
+          events.effects.mapFromDriverValue(effects) as StoredEffects,
+          "load",
+        ),
       };
   }
   requestCounts(researchId: string) {
@@ -756,14 +901,19 @@ export class Store {
       readSnapshot(this, researchId, asOf, committedReplay),
     );
   }
+  readMetadata<T>(key: string, value: unknown): T {
+    return metadataPaths(key, value, this.sessionsRoot, "load") as T;
+  }
   metadata<T>(key: string): T | undefined {
-    return this.orm
+    const row = this.orm
       .select({ value: tables.metadata.value })
       .from(tables.metadata)
       .where(eq(tables.metadata.key, key))
-      .get()?.value as T | undefined;
+      .get();
+    return row ? this.readMetadata<T>(key, row.value) : undefined;
   }
   setMetadata(key: string, value: unknown) {
+    value = metadataPaths(key, value, this.sessionsRoot, "store");
     this.orm
       .insert(tables.metadata)
       .values({ key, value })
@@ -771,6 +921,7 @@ export class Store {
       .run();
   }
   initializeMetadata(key: string, value: unknown) {
+    value = metadataPaths(key, value, this.sessionsRoot, "store");
     this.orm
       .insert(tables.metadata)
       .values({ key, value })
@@ -831,111 +982,17 @@ export class Store {
       .where(eq(tables.capabilities.research_id, researchId))
       .run();
   }
-  enqueue(
-    researchId: string,
-    target: string,
-    method: string,
-    args: unknown,
-    requestId = id(),
-  ): string {
-    const payload = JSON.stringify(args);
-    this.orm
-      .insert(tables.rpcCalls)
-      .values({
-        id: requestId,
-        research_id: researchId,
-        target,
-        method,
-        args: payload,
-        created_at: Date.now(),
-      })
-      .onConflictDoNothing()
-      .run();
-    const existing = this.rpcRequest(requestId)!;
-    if (
-      existing.research_id !== researchId ||
-      existing.target !== target ||
-      existing.method !== method ||
-      existing.args !== payload
-    )
-      fail("RPC request ID reused for different content");
-    return requestId;
-  }
-  // SQLite insertion order breaks same-millisecond ties and survives clock
-  // changes; random request IDs must not determine experiment admission order.
-  pending(
-    researchId: string,
-    target: string,
-  ): { id: string; method: string; args: string }[] {
-    return this.orm
-      .select({
-        id: tables.rpcCalls.id,
-        method: tables.rpcCalls.method,
-        args: tables.rpcCalls.args,
-      })
-      .from(tables.rpcCalls)
-      .where(
-        and(
-          eq(tables.rpcCalls.research_id, researchId),
-          eq(tables.rpcCalls.target, target),
-          isNull(tables.rpcCalls.finished_at),
-        ),
-      )
-      .orderBy(sql`rowid`)
-      .all();
-  }
-  rpcRequest(requestId: string) {
-    return this.orm
-      .select({
-        research_id: tables.rpcCalls.research_id,
-        target: tables.rpcCalls.target,
-        method: tables.rpcCalls.method,
-        args: tables.rpcCalls.args,
-      })
-      .from(tables.rpcCalls)
-      .where(eq(tables.rpcCalls.id, requestId))
-      .get();
-  }
-  finish(
-    requestId: string,
-    result: unknown,
-    error?: string,
-    errorCode?: string,
-  ) {
-    this.orm
-      .update(tables.rpcCalls)
-      .set({
-        result: JSON.stringify(result ?? null),
-        error_message: error ?? null,
-        error_code:
-          error === undefined ? null : (errorCode ?? "internal_error"),
-        finished_at: Date.now(),
-      })
-      .where(
-        and(
-          eq(tables.rpcCalls.id, requestId),
-          isNull(tables.rpcCalls.finished_at),
-        ),
-      )
-      .run();
-  }
-  response(requestId: string) {
-    return this.orm
-      .select({
-        result: tables.rpcCalls.result,
-        error: tables.rpcCalls.error_message,
-        error_code: tables.rpcCalls.error_code,
-        finished_at: tables.rpcCalls.finished_at,
-      })
-      .from(tables.rpcCalls)
-      .where(eq(tables.rpcCalls.id, requestId))
-      .get();
-  }
   private indexSessionFile(
     researchId: string,
     ref: SessionRef | null | undefined,
+    prior?: SessionRef | null,
   ): void {
-    if (!ref) return;
+    if (
+      !ref ||
+      (prior?.session_id === ref.session_id &&
+        prior.file_path === ref.file_path)
+    )
+      return;
     const saved = this.orm
       .select({ path: tables.sessionFiles.file_path })
       .from(tables.sessionFiles)
@@ -947,7 +1004,7 @@ export class Store {
       )
       .get();
     if (saved) {
-      if (saved.path !== ref.file_path)
+      if (absolutePath(this.sessionsRoot, saved.path) !== ref.file_path)
         fail("A recorded session file identity is immutable");
       return;
     }
@@ -956,7 +1013,7 @@ export class Store {
       .values({
         research_id: researchId,
         session_id: ref.session_id,
-        file_path: ref.file_path,
+        file_path: sessionPath(this.sessionsRoot, ref.file_path),
       })
       .run();
   }
@@ -974,7 +1031,7 @@ export class Store {
       .from(tables.sessionFiles)
       .where(eq(tables.sessionFiles.research_id, researchId))
       .all()
-      .map((row) => row.path);
+      .map((row) => absolutePath(this.sessionsRoot, row.path));
   }
 
   /** Exact published accounting prefixes, including superseded role sessions. */

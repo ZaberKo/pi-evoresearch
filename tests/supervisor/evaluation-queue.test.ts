@@ -48,35 +48,36 @@ async function queueFixture() {
   f.db.mutate(f.s.research_id, "queue-limit", (m) => {
     m.research.limits.max_parallel_evaluations = 1;
   });
-  const pump = () =>
-    (
-      supervisor as unknown as { operations: { pump(): void } }
-    ).operations.pump();
-  const enqueue = (who: typeof first, requestId: string) =>
-    f.db.enqueue(
-      f.s.research_id,
-      "supervisor",
-      "begin_evaluation",
-      {
+  const queue = supervisor.operations;
+  const pump = () => queue.pump();
+  const errors = new Map<string, Error & { code?: string }>();
+  const enqueue = (who: typeof first, requestId: string) => {
+    void queue
+      .submit(requestId, "begin_evaluation", {
         actor: who.actor,
         worker_id: who.worker.worker_id,
         command: "node src/model.js",
-      },
-      requestId,
-    );
+      })
+      .catch((error) => errors.set(requestId, error));
+  };
   const until = async (check: () => void) =>
     vi.waitFor(() => {
       pump();
       check();
     });
-  const idle = async () =>
-    vi.waitFor(() =>
-      expect(
-        (supervisor as unknown as { operations: { size: number } }).operations
-          .size,
-      ).toBe(0),
-    );
-  return { ...f, supervisor, first, second, pump, enqueue, until, idle };
+  const idle = () => vi.waitFor(() => expect(queue.size).toBe(0));
+  return {
+    ...f,
+    supervisor,
+    first,
+    second,
+    pump,
+    enqueue,
+    until,
+    idle,
+    queue,
+    errors,
+  };
 }
 
 it("inherits Worker capacity for queued experiments and honors an explicit evaluation limit", async () => {
@@ -94,25 +95,22 @@ it("inherits Worker capacity for queued experiments and honors an explicit evalu
   f.enqueue(f.second, "inherit-second");
   f.pump();
   await f.idle();
-  expect(f.db.response("inherit-second")?.finished_at).toBeNull();
+  expect(f.queue.get("inherit-second")).not.toBeUndefined();
   expect(f.db.evaluations(f.s.research_id)).toHaveLength(1);
 
   f.db.mutate(f.s.research_id, "explicit-evaluation-limit", (m) => {
     m.research.limits.max_parallel_evaluations = 2;
   });
   expect(f.service.hasEvaluationCapacity()).toBe(true);
-  await f.until(() =>
-    expect(f.db.response("inherit-second")?.finished_at).not.toBeNull(),
-  );
+  await f.until(() => expect(f.queue.get("inherit-second")).toBeUndefined());
   await f.idle();
   expect(f.db.evaluations(f.s.research_id)).toHaveLength(2);
 });
 
-it("admits FIFO even for equal timestamps, keeps waiting in one request, and releases after failure", async () => {
+it("admits FIFO by arrival order, keeps waiting in one request, and releases after failure", async () => {
   const f = await queueFixture();
   f.enqueue(f.first, "z-first");
   f.enqueue(f.second, "a-second");
-  f.db.db.prepare("UPDATE rpc_calls SET created_at=1").run();
   expect(f.db.snapshot(f.s.research_id).evaluation_queue).toEqual([
     f.first.worker.worker_id,
     f.second.worker.worker_id,
@@ -121,9 +119,7 @@ it("admits FIFO even for equal timestamps, keeps waiting in one request, and rel
     f.db.snapshot(f.s.research_id, f.service.research().state_version)
       .evaluation_queue,
   ).toBeUndefined();
-  await f.until(() =>
-    expect(f.db.response("z-first")?.finished_at).not.toBeNull(),
-  );
+  await f.until(() => expect(f.queue.get("z-first")).toBeUndefined());
   await f.idle();
   const first = f.db.evaluations(f.s.research_id)[0]!;
   expect(first.worker_id).toBe(f.first.worker.worker_id);
@@ -131,7 +127,7 @@ it("admits FIFO even for equal timestamps, keeps waiting in one request, and rel
     f.pump();
     await f.idle();
   }
-  expect(f.db.response("a-second")?.finished_at).toBeNull();
+  expect(f.queue.get("a-second")).not.toBeUndefined();
   expect(f.db.evaluations(f.s.research_id)).toHaveLength(1);
   expect(f.db.snapshot(f.s.research_id).evaluation_queue).toEqual([
     f.second.worker.worker_id,
@@ -147,9 +143,7 @@ it("admits FIFO even for equal timestamps, keeps waiting in one request, and rel
   f.db.mutate(f.s.research_id, "pause", (m) => {
     m.research.status = "paused";
   });
-  await f.until(() =>
-    expect(f.db.response("a-second")?.finished_at).not.toBeNull(),
-  );
+  await f.until(() => expect(f.queue.get("a-second")).toBeUndefined());
   await f.idle();
   expect(
     f.db
@@ -174,20 +168,14 @@ it("processes cancellation while capacity is full, including unresolved processe
   f.enqueue(f.second, "waiting");
   f.pump();
   await f.idle();
-  expect(f.db.response("waiting")?.finished_at).toBeNull();
-  f.db.enqueue(
-    f.s.research_id,
-    "supervisor",
-    "cancel_evaluation_request",
-    {
-      actor: f.second.actor,
-      worker_id: f.second.worker.worker_id,
-      begin_request_id: "waiting",
-    },
-    "cancel-waiting",
-  );
+  expect(f.queue.get("waiting")).not.toBeUndefined();
+  await f.queue.submit("cancel-waiting", "cancel_evaluation_request", {
+    actor: f.second.actor,
+    worker_id: f.second.worker.worker_id,
+    begin_request_id: "waiting",
+  });
   await f.until(() =>
-    expect(f.db.response("waiting")?.error_code).toBe("request_cancelled"),
+    expect(f.errors.get("waiting")?.code).toBe("request_cancelled"),
   );
   await f.idle();
   expect(f.db.evaluations(f.s.research_id)).toHaveLength(1);
@@ -223,14 +211,12 @@ it("admits queued experiments only after a terminal Worker's descendant cleanup 
   f.enqueue(f.second, "after-cleanup");
   f.pump();
   await f.idle();
-  expect(f.db.response("after-cleanup")?.finished_at).toBeNull();
+  expect(f.queue.get("after-cleanup")).not.toBeUndefined();
   f.db.setMetadata(key, { ...runtime, cleanup: { status: "confirmed" } });
   expect(f.service.hasEvaluationCapacity()).toBe(true);
-  await f.until(() =>
-    expect(f.db.response("after-cleanup")?.finished_at).not.toBeNull(),
-  );
+  await f.until(() => expect(f.queue.get("after-cleanup")).toBeUndefined());
   await f.idle();
-  expect(f.db.response("after-cleanup")?.error).toBeNull();
+  expect(f.errors.get("after-cleanup")).toBeUndefined();
   expect(f.db.evaluations(f.s.research_id)).toHaveLength(2);
   expect(f.db.evaluation(f.s.research_id, execution.evaluation_id).status).toBe(
     "unknown",
@@ -262,11 +248,9 @@ it("rejects uncommitted code on admission without blocking the next request", as
     { never_started: true },
   );
   await f.until(() =>
-    expect(f.db.response("bad-head")?.error).toMatch(/commit|clean/i),
+    expect(f.errors.get("bad-head")?.message).toMatch(/commit|clean/i),
   );
-  await f.until(() =>
-    expect(f.db.response("next")?.finished_at).not.toBeNull(),
-  );
+  await f.until(() => expect(f.queue.get("next")).toBeUndefined());
   await f.idle();
   expect(
     f.db
@@ -300,17 +284,12 @@ it("keeps waiting if the concurrency limit is lowered during validation", async 
   f.enqueue(f.second, "waiting");
   f.pump();
   await f.idle();
-  expect(f.db.response("waiting")).toMatchObject({
-    finished_at: null,
-    error: null,
-  });
+  expect(f.queue.get("waiting")).toBeDefined();
   expect(f.db.evaluations(f.s.research_id)).toHaveLength(1);
   f.db.mutate(f.s.research_id, "raise-again", (m) => {
     m.research.limits.max_parallel_evaluations = 2;
   });
-  await f.until(() =>
-    expect(f.db.response("waiting")?.finished_at).not.toBeNull(),
-  );
+  await f.until(() => expect(f.queue.get("waiting")).toBeUndefined());
   await f.idle();
   expect(f.db.evaluations(f.s.research_id)).toHaveLength(2);
 });
@@ -329,7 +308,7 @@ it("does not admit a request when shutdown races candidate validation", async ()
   );
   f.enqueue(f.first, "stopping");
   await f.until(() =>
-    expect(f.db.response("stopping")?.error).toContain("shutting down"),
+    expect(f.errors.get("stopping")?.message).toContain("shutting down"),
   );
   await f.idle();
   expect(f.db.evaluations(f.s.research_id)).toEqual([]);

@@ -1,9 +1,13 @@
 import { workerToolOutput } from "../roles/worker-output.js";
-import type { CompletionRecord } from "../supervisor/service.js";
 import { reviewerFeedback } from "../roles/review.js";
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { Role, Worker, Review } from "../protocol/index.js";
+import type {
+  CompletionRecord,
+  Role,
+  Worker,
+  Review,
+} from "../protocol/index.js";
 import type { ResearchSession } from "../pi/session.js";
 import type { AssistantActivity } from "../delegation/activity.js";
 import type { ProcessGuard } from "../resources/process-guard.js";

@@ -161,11 +161,12 @@ export async function migrateDatabase(
       return { status: "current", version: from };
     activity = "find a supported migration path";
     const scripts = databaseMigrationPath(from, DATA_FORMAT_VERSION, path).map(
-      (file, index) => {
+      ({ sql: file, migrateData }, index) => {
         const step = `${from + index} → ${from + index + 1}`;
         activity = `read the packaged migration ${step}`;
         try {
-          return { step, sql: readFileSync(file, "utf8") };
+          const sql = readFileSync(file, "utf8");
+          return { step, sql, migrateData };
         } catch (error) {
           throw new Error(
             `Migration file: ${fileURLToPath(file)}\n${errorMessage(error)}. Check the installation or reinstall EvoResearch, then retry.`,
@@ -194,9 +195,10 @@ export async function migrateDatabase(
     await requireOfflineDatabase(connection);
     activity = "create the pre-migration backup";
     backupPath = await backupDatabase(path);
-    for (const { step, sql } of scripts) {
+    for (const { step, sql, migrateData } of scripts) {
       activity = `apply migration ${step}`;
       connection.exec(sql);
+      migrateData?.(connection, path);
     }
     activity = "validate the migrated database";
     validateSchema(connection, path);

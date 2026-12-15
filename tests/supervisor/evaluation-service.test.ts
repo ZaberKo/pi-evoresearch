@@ -1,6 +1,6 @@
 import { selectResultRuns } from "../../src/evaluation/run-selection.js";
 import { patchWorker } from "../support/worker-state.js";
-import { experimentRelativePath } from "../../src/worker-paths.js";
+import { experimentRelativePath, runPaths } from "../../src/worker-paths.js";
 import { it, expect, vi } from "vitest";
 import { mkdir, rm, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -157,11 +157,7 @@ it("continues from run-99 to run-100 without renumbering existing evidence", asy
       status: "failed",
       metrics: null,
       output_commit: null,
-      output_directory: join(
-        f.w.worktree_path,
-        experimentRelativePath(f.w),
-        "run-99",
-      ),
+      ...runPaths(f.w.experiment_path, 99),
     });
   });
   const next = (

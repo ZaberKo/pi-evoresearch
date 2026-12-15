@@ -14,6 +14,7 @@ import type {
   Worker,
 } from "../protocol/index.js";
 import type { Store } from "../store/index.js";
+import { workerPaths } from "../worker-paths.js";
 import { id } from "../util.js";
 import { researchTask } from "../task/index.js";
 import { addFixtureRuns } from "./fixture-runs.js";
@@ -94,7 +95,7 @@ export async function seedFixtureData(
   const { repo, branch, baseline } = await seedBaseline(directory);
   const research: Research = {
     research_id: researchId,
-    directory,
+    directory: join(repo, ".evoresearch", researchId),
     ...researchFixtureDocuments({
       path: join(repo, "research.md"),
       raw: "# Disposable research fixture",
@@ -181,8 +182,8 @@ export async function seedFixtureData(
     });
     const workerId = id();
     const parent = scenario.parent ? workers.get(scenario.parent) : undefined;
-    const worktree = join(directory, workerId);
-    const experiment = join(worktree, "evo-" + workerId);
+    const paths = workerPaths(research.directory, workerId);
+    const { worktree_path: worktree, experiment_path: experiment } = paths;
     const createdAt = origin + plan.created;
     const endedAt = origin + plan.end;
     const worker: Worker = {
@@ -193,7 +194,7 @@ export async function seedFixtureData(
       status: "running",
       description,
       assignment: {
-        file_path: join(experiment, "assignment.md"),
+        file_path: paths.assignment,
         content:
           "# " +
           description +
@@ -201,7 +202,7 @@ export async function seedFixtureData(
           check,
       },
       worktree_path: worktree,
-      branch: "demo/" + workerId,
+      branch: paths.branch,
       experiment_path: experiment,
       created_at: createdAt,
       finished_at: null,

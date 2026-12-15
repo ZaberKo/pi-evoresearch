@@ -1,7 +1,7 @@
-import { reviewerFeedback } from "../roles/review.js";
 import { join } from "node:path";
 import { fauxAssistantMessage, type ToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { renderJob } from "../background/render.js";
 import { recordedSessionContext } from "../pi/session-display.js";
 import { reference } from "../pi/session-records.js";
 import type {
@@ -11,12 +11,15 @@ import type {
   Review,
   Worker,
 } from "../protocol/index.js";
+import { reviewerFeedback } from "../roles/review.js";
+import { workerToolOutput } from "../roles/worker-output.js";
 import {
   RemoteSession,
   type RemoteSessionSnapshot,
   type RoleProcessRequest,
 } from "../runner/process-session.js";
 import { id } from "../util.js";
+import { completionPaths } from "../worker-paths.js";
 import type {
   FixtureInterval,
   RecordFixtureEvent,
@@ -413,16 +416,31 @@ export function finishWorkerRun(
   call: ToolCall,
   evaluation: Evaluation,
 ) {
-  const lines = [
-    `Run ${evaluation.run_number} ${evaluation.status}.`,
-    `Log: ${evaluation.log_path}`,
-  ];
-  if (evaluation.error) lines.push(evaluation.error);
-  if (evaluation.metrics)
-    lines.push(
-      `Measurements saved in ${join(evaluation.output_directory, "metrics.json")}.`,
-    );
-  finishTool(manager, call, lines.join("\n"), evaluation.status === "failed");
+  if (evaluation.status !== "failed" && evaluation.status !== "succeeded")
+    throw new Error(`Unfinished demo run ${evaluation.evaluation_id}`);
+  const text = renderJob({
+    job_id: "job_" + id(),
+    session_id: manager.getSessionId(),
+    command: evaluation.command,
+    description: `Evaluate ${worker.description}`,
+    cwd: worker.worktree_path,
+    status: evaluation.status,
+    created_at: new Date(evaluation.created_at).toISOString(),
+    formal: true,
+    background: false,
+    log: evaluation.log_path,
+    exit_code: evaluation.exit_code,
+    error: evaluation.error ?? undefined,
+    evaluation: {
+      evaluation_id: evaluation.evaluation_id,
+      run_number: evaluation.run_number,
+      directory: evaluation.output_directory,
+      code_commit: evaluation.code_commit,
+      output_commit: evaluation.output_commit,
+      archive_error: evaluation.archive_error,
+    },
+  });
+  finishTool(manager, call, text, evaluation.status === "failed");
   if (evaluation.metrics)
     readWithTool(
       manager,
@@ -437,7 +455,9 @@ export function finishWorkerSession(
   worker: Worker,
   note: string,
 ) {
-  if (worker.report && worker.final_commit) {
+  if (worker.status === "completed" || worker.status === "abandoned") {
+    if (!worker.report || !worker.final_commit)
+      throw new Error(`Missing completion evidence for ${worker.worker_id}`);
     reply(
       manager,
       worker.status === "completed"
@@ -448,21 +468,14 @@ export function finishWorkerSession(
       status: worker.status,
       report: worker.report.content,
     });
-    finishTool(
-      manager,
-      completion,
-      JSON.stringify(
-        {
-          worker_id: worker.worker_id,
-          status: worker.status,
-          final_commit: worker.final_commit,
-          report_path: worker.report.file_path,
-          result: worker.result,
-        },
-        null,
-        2,
-      ),
-    );
+    const output = workerToolOutput({
+      worker_id: worker.worker_id,
+      ...completionPaths(worker, worker.status),
+      final_commit: worker.final_commit,
+      status: worker.status,
+      result: worker.result,
+    });
+    finishTool(manager, completion, output.content[0]!.text);
   } else if (worker.status === "api_error" || worker.status === "failed") {
     if (worker.status === "api_error")
       reply(

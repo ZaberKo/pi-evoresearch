@@ -3,7 +3,7 @@ import {
   workerFixture as worker,
 } from "../support/research.js";
 import { archiveRunOutputs } from "../../src/evaluation/run-archive.js";
-import { git, head } from "../../src/git.js";
+import { createWorktree, git, head } from "../../src/git.js";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +13,8 @@ import { mergeConfig } from "../../src/config/index.js";
 import type { Research, Worker } from "../../src/protocol/index.js";
 import { readArtifact } from "../../src/server/artifacts.js";
 import { Store } from "../../src/store/index.js";
-import { experimentRelativePath } from "../../src/worker-paths.js";
+import { runPaths } from "../../src/worker-paths.js";
+import { researchTask } from "../../src/task/index.js";
 
 const roots: string[] = [];
 const stores: Store[] = [];
@@ -55,7 +56,7 @@ function evaluation(s: Research, w: Worker, evaluationId: string): Evaluation {
     research_id: s.research_id,
     worker_id: w.worker_id,
     run_number: 1,
-    output_directory: join(w.worktree_path, experimentRelativePath(w), "run-1"),
+    ...runPaths(w.experiment_path, 1),
     code_commit: s.baseline.commit,
     output_commit: null,
     archive_error: null,
@@ -68,7 +69,6 @@ function evaluation(s: Research, w: Worker, evaluationId: string): Evaluation {
     process_start_identity: null,
     exit_code: null,
     metrics: null,
-    log_path: "/unused/log",
 
     error: null,
   };
@@ -78,20 +78,16 @@ describe("execution log access", () => {
     const root = await directory(),
       db = database(root),
       s = research(root);
+    await git(root, ["init", "--quiet"]);
+    await git(root, ["config", "user.email", "test@example.invalid"]);
+    await git(root, ["config", "user.name", "Test"]);
+    await git(root, ["commit", "--allow-empty", "-qm", "baseline"]);
+    s.baseline.commit = await head(root);
     db.createResearch(s);
     const w = worker(s);
-    w.worktree_path = root;
-    w.experiment_path = join(root, "evo-" + w.worker_id);
-    w.assignment.file_path = join(w.experiment_path, "assignment.md");
     const e = evaluation(s, w, "run");
-    await mkdir(w.experiment_path, { recursive: true });
-    await git(w.worktree_path, ["init", "--quiet", "-b", w.branch]);
-    await git(w.worktree_path, [
-      "config",
-      "user.email",
-      "test@example.invalid",
-    ]);
-    await git(w.worktree_path, ["config", "user.name", "Test"]);
+    await createWorktree(researchTask(s), w);
+    await mkdir(w.experiment_path);
     await writeFile(w.assignment.file_path, w.assignment.content);
     await git(w.worktree_path, ["add", w.assignment.file_path]);
     await git(w.worktree_path, ["commit", "-qm", "assignment"]);
@@ -101,8 +97,6 @@ describe("execution log access", () => {
       db.saveWorker(m, w);
       db.saveEvaluation(m, e);
     });
-    e.log_path = join(e.output_directory, "execution.log");
-    db.mutate(s.research_id, "log_path", (m) => db.saveEvaluation(m, e));
     const service = new ResearchService(db, s.research_id, {
       inspectProcess: async () => "exited",
     });

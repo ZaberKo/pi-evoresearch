@@ -44,8 +44,11 @@ async function fixtureKey(cache: string) {
   const digest = createHash("sha256").update(cache);
   for (const file of [
     ...sources,
+    join(src, "background", "render.ts"),
+    join(src, "error-text.ts"),
     join(src, "domain", "frontier.ts"),
     join(src, "roles", "review.ts"),
+    join(src, "roles", "worker-output.ts"),
     join(src, "git.ts"),
     join(src, "worker-paths.ts"),
     join(src, "..", "pnpm-lock.yaml"),
@@ -125,10 +128,7 @@ export async function prepareFixture(
 
   async function open(entry: CacheEntry) {
     const seed = join(cache, entry.name);
-    await Promise.all([
-      access(join(seed, "repository", ".git")),
-      access(join(seed, "sessions")),
-    ]);
+    await access(join(seed, "repository", ".git"));
     await copyFile(
       join(seed, "state.sqlite"),
       database,
@@ -136,8 +136,14 @@ export async function prepareFixture(
     );
     const store = new Store(database);
     try {
-      store.getResearch(entry.researchId);
-      rebaseFixtureClock(store, directory, Date.now() - entry.generatedAt);
+      const research = store.getResearch(entry.researchId);
+      await Promise.all([
+        access(join(research.directory, "worktrees")),
+        ...store
+          .researchSessionPaths(entry.researchId)
+          .map((file) => access(file)),
+      ]);
+      rebaseFixtureClock(store, Date.now() - entry.generatedAt);
       return {
         store,
         researchId: entry.researchId,

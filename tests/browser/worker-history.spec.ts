@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { workerFixture } from "../support/research.js";
 import { reference } from "../../src/pi/session-records.js";
 import type { Worker } from "../../src/protocol/index.js";
 import { workerSession } from "../support/worker-session.js";
@@ -14,27 +14,11 @@ test("Worker Full History and Context contain only its own compactions and messa
     const { parent, child } = await workerSession(f.root);
     unlinkSync(parent.getSessionFile()!);
     const worker: Worker = {
-      worker_id: "childworker",
-      research_id: f.research.research_id,
+      ...workerFixture(f.research, "childworker", "Worker assignment"),
       parent_worker_id: "parentworker",
-      parent_commit: f.research.baseline.commit,
       description: "Inspect this Worker's own history",
-      assignment: {
-        file_path: join(f.root, "assignment.md"),
-        content: "Worker assignment",
-      },
       status: "running",
-      worktree_path: f.root,
-      branch: "evo-childworker",
-      experiment_path: join(f.root, "evo-childworker"),
-      created_at: Date.now(),
-      finished_at: null,
-      final_commit: null,
-      report: null,
-      result: null,
       session: reference(child),
-      researcher_session_snapshot: null,
-      last_error: null,
     };
     f.store.mutate(f.research.research_id, "worker_session", (m) =>
       f.store.saveWorker(m, worker),

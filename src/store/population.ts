@@ -56,6 +56,7 @@ export class PopulationReader {
       const ids = this.ancestorIds();
       if (!ids.length) return { workers: [], reviews: [], evaluations: [] };
       const orm = this.store.orm;
+      const owners = new Map(ids.map((id) => [id, this.store.paths(id, true)]));
       return {
         workers: orm
           .select({ data: workers.data })
@@ -63,21 +64,21 @@ export class PopulationReader {
           .where(inArray(workers.research_id, ids))
           .orderBy(workers.created_at, workers.id)
           .all()
-          .map(({ data }) => data),
+          .map(({ data }) => owners.get(data.research_id)!.readWorker(data)),
         reviews: orm
           .select({ data: reviews.data })
           .from(reviews)
           .where(inArray(reviews.research_id, ids))
           .orderBy(sql`rowid`)
           .all()
-          .map(({ data }) => data),
+          .map(({ data }) => owners.get(data.research_id)!.review(data)),
         evaluations: orm
           .select({ data: evaluations.data })
           .from(evaluations)
           .where(inArray(evaluations.research_id, ids))
           .orderBy(sql`rowid`)
           .all()
-          .map(({ data }) => data),
+          .map(({ data }) => owners.get(data.research_id)!.evaluation(data)),
       };
     }));
   }
@@ -98,7 +99,7 @@ export class PopulationReader {
           ". Use list_workers to find an ID in this Research.",
         "not_found",
       );
-    return row.data;
+    return this.store.paths(row.owner).readWorker(row.data);
   }
 
   localSnapshot(asOf?: number): Snapshot {

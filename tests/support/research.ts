@@ -1,4 +1,5 @@
-import { join, resolve } from "node:path";
+import { workerPaths } from "../../src/worker-paths.js";
+import { join } from "node:path";
 import { mergeConfig } from "../../src/config/index.js";
 import {
   researchFixtureDocuments,
@@ -56,7 +57,12 @@ export function researchFixture(
   };
 }
 
-export function workerFixture(s: Research, workerId = "mnopqrstuvwx"): Worker {
+export function workerFixture(
+  s: Research,
+  workerId = "mnopqrstuvwx",
+  assignment = "# Proposal",
+): Worker {
+  const paths = workerPaths(s.directory, workerId);
   return {
     worker_id: workerId,
     research_id: s.research_id,
@@ -64,19 +70,10 @@ export function workerFixture(s: Research, workerId = "mnopqrstuvwx"): Worker {
     parent_commit: s.baseline.commit,
     status: "queued",
     description: "Explore the assigned research direction",
-    assignment: {
-      file_path: resolve(
-        resolve(join(s.directory, "worktrees", workerId), "evo-" + workerId),
-        "assignment.md",
-      ),
-      content: "# Proposal",
-    },
-    worktree_path: join(s.directory, "worktrees", workerId),
-    branch: "evo-" + workerId,
-    experiment_path: resolve(
-      join(s.directory, "worktrees", workerId),
-      "evo-" + workerId,
-    ),
+    assignment: { file_path: paths.assignment, content: assignment },
+    worktree_path: paths.worktree_path,
+    branch: paths.branch,
+    experiment_path: paths.experiment_path,
     created_at: Date.now(),
     finished_at: null,
 

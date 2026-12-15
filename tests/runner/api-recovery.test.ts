@@ -20,6 +20,11 @@ it.each([false, true])(
       runRole: async (options) => {
         work = runRole({
           ...options,
+          async submit(id, method, args) {
+            const result = await options.submit(id, method, args);
+            if (method === "api_error") apiErrorReported.resolve();
+            return result;
+          },
           modelRuntime: runtime,
           onSession: (handle) => {
             if (handle) handles.push(handle);
@@ -69,9 +74,9 @@ it.each([false, true])(
         ).researcher_session;
         return error();
       },
-      () => {
+      async () => {
         if (queued)
-          void handles[0]!.session.followUp("Earlier accepted user input");
+          await handles[0]!.session.followUp("Earlier accepted user input");
         return error();
       },
       (context) => {
@@ -86,6 +91,13 @@ it.each([false, true])(
           "Continuing from the original conversation.",
         );
       },
+      (context) => {
+        expect(queued).toBe(true);
+        expect(JSON.stringify(context.messages.at(-1))).toContain(
+          "Earlier accepted user input",
+        );
+        return fauxAssistantMessage("Follow-up answered.");
+      },
     ]);
     const create = sessions.createResearchSession;
     vi.spyOn(sessions, "createResearchSession").mockImplementation((options) =>
@@ -98,34 +110,7 @@ it.each([false, true])(
         ],
       }),
     );
-    let dispatch = Promise.resolve();
-    const pump = setInterval(() => {
-      dispatch = dispatch.then(async () => {
-        for (const item of f.store.pending(f.s.research_id, "supervisor")) {
-          try {
-            f.store.finish(
-              item.id,
-              await f.internal.dispatch(
-                item.id,
-                item.method,
-                JSON.parse(item.args),
-              ),
-            );
-            if (item.method === "api_error") apiErrorReported.resolve();
-          } catch (error) {
-            f.store.finish(
-              item.id,
-              null,
-              error instanceof Error ? error.message : String(error),
-            );
-          }
-        }
-      });
-    }, 5);
-    f.onCleanup(async () => {
-      clearInterval(pump);
-      await dispatch;
-    });
+
     await f.internal.launch("researcher");
     try {
       await apiErrorReported.promise;
@@ -153,8 +138,8 @@ it.each([false, true])(
       );
       f.supervisor.service.resume("resume-outage");
       await resumedRequest.promise;
-      expect(fake.state.callCount).toBe(3);
       await handles[0]!.session.waitForIdle();
+      expect(fake.state.callCount).toBe(queued ? 4 : 3);
       expect(handles).toHaveLength(1);
       expect(handles[0]!.sessionRef()).toMatchObject({
         session_id: original.session_id,

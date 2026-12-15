@@ -10,6 +10,7 @@ import { startFixture } from "../../src/dev/fixtures.js";
 import { Store } from "../../src/store/index.js";
 import { Queries } from "../../src/store/queries.js";
 import { events as researchEvents } from "../../src/store/schema.js";
+import { SnapshotReplay } from "../../src/store/snapshot.js";
 import { paretoFront, resultPoints } from "../../src/domain/frontier.js";
 import { liveConversation } from "../../src/ui/remote-session.js";
 import { populationView } from "../../src/ui/population.js";
@@ -77,7 +78,7 @@ function peakConcurrentWorkers(workers: readonly Worker[]) {
 it.each(["running", "paused", "stopped"] as const)(
   "serves %s demo data through the TUI's session and input APIs",
   async (status) => {
-    const { connection, close } = await startFixture({
+    const { connection, close, runtimeDirectory } = await startFixture({
       ui: "tui",
       status,
       cacheDirectory,
@@ -195,7 +196,7 @@ it.each(["running", "paused", "stopped"] as const)(
           }
         }
       }
-      expect(dirname(data.research.directory)).toBe(
+      expect(dirname(runtimeDirectory)).toBe(
         fileURLToPath(new URL("../../.evoresearch-fixtures", import.meta.url)),
       );
       const context = await sessionLog(
@@ -364,6 +365,36 @@ it.each(["running", "paused", "stopped"] as const)(
             recordedToolCalls(log).map(({ name }) => name),
             target,
           ).toContain("read");
+          const worker = data.workers.find((item) => item.worker_id === target);
+          if (
+            worker?.status === "completed" ||
+            worker?.status === "abandoned"
+          ) {
+            const replies = messages.flatMap((message) =>
+              message.role === "toolResult" &&
+              message.toolName === "complete_worker"
+                ? message.content.flatMap((part) =>
+                    part.type === "text" ? [JSON.parse(part.text)] : [],
+                  )
+                : [],
+            );
+            expect(replies, target).toEqual([
+              {
+                worker_id: target,
+                branch: worker.branch,
+                worktree_path: worker.worktree_path,
+                experiment_path: worker.experiment_path,
+                final_commit: worker.final_commit,
+                status: worker.status,
+                report_path: `evo-${target}/report.md`,
+                result_path:
+                  worker.status === "completed"
+                    ? `evo-${target}/result.json`
+                    : null,
+                result: worker.result,
+              },
+            ]);
+          }
         }
 
         const reviewingLog = await sessionLog(connection, reviewing.worker_id);
@@ -442,18 +473,24 @@ it.each(["running", "paused", "stopped"] as const)(
           wait: null,
           command: expect.stringContaining("run-1"),
         });
+        const failedEvaluation = data.evaluations.find(
+          (run) =>
+            run.worker_id === failedRun.worker_id && run.status === "failed",
+        )!;
+        expect(failedEvaluation.metrics).toBeNull();
         expect(recordedMessages(runErrorLog)).toContainEqual(
           expect.objectContaining({
             role: "toolResult",
             toolCallId: runErrorCall!.id,
             isError: true,
-          }),
-        );
-        expect(data.evaluations).toContainEqual(
-          expect.objectContaining({
-            worker_id: failedRun.worker_id,
-            status: "failed",
-            metrics: null,
+            content: [
+              {
+                type: "text",
+                text: expect.stringContaining(
+                  `Experiment directory: ${failedEvaluation.output_directory}`,
+                ),
+              },
+            ],
           }),
         );
         const remapped = data.workers.find(
@@ -471,7 +508,7 @@ it.each(["running", "paused", "stopped"] as const)(
           (worker) =>
             worker.description === "Benchmark the low-memory attention kernel",
         )!;
-        const store = new Store(join(data.research.directory, "state.sqlite"));
+        const store = new Store(join(runtimeDirectory, "state.sqlite"));
         try {
           const researchId = data.research.research_id;
           const events = store.events(researchId, 0);
@@ -604,7 +641,7 @@ it.each(["running", "paused", "stopped"] as const)(
     } finally {
       await Promise.all([close(), close()]);
     }
-    expect(existsSync(connection.research.directory)).toBe(false);
+    expect(existsSync(runtimeDirectory)).toBe(false);
   },
 );
 
@@ -629,7 +666,8 @@ it("reuses fixture evidence with isolated run state and invalidates an older cac
         snapshot(first.connection),
         snapshot(repeated.connection),
       ]);
-      expect(paused.research.directory).not.toBe(original.research.directory);
+      expect(repeated.runtimeDirectory).not.toBe(first.runtimeDirectory);
+      expect(paused.research.directory).toBe(original.research.directory);
       expect(repeated.connection.token).not.toBe(first.connection.token);
       expect(original.research.status).toBe("running");
       expect(paused.research.status).toBe("paused");
@@ -653,6 +691,23 @@ it("reuses fixture evidence with isolated run state and invalidates an older cac
       expect(before.research.directory).toBe(paused.research.directory);
       expect(before.research.created_at).toBe(paused.research.created_at);
       expect(before.workers).toHaveLength(0);
+      const store = new Store(join(repeated.runtimeDirectory, "state.sqlite"));
+      try {
+        const id = paused.research.research_id;
+        const current = store.snapshot(id);
+        const replay = new SnapshotReplay(id).read(store, current.as_of_seq);
+        for (const key of [
+          "research",
+          "workers",
+          "reviews",
+          "evaluations",
+          "messages",
+          "task",
+        ] as const)
+          expect(replay[key], key).toEqual(current[key]);
+      } finally {
+        store.close();
+      }
     } finally {
       await repeated.close();
     }
@@ -674,6 +729,34 @@ it("reuses fixture evidence with isolated run state and invalidates an older cac
     }
   } finally {
     await first.close();
+  }
+});
+
+it("rebuilds a cached fixture when an indexed session is missing", async () => {
+  const log: string[] = [];
+  const options = {
+    ui: "tui",
+    status: "running",
+    cacheDirectory,
+    report: (message: string) => log.push(message),
+  } as const;
+  const first = await startFixture(options);
+  const path = first.connection.research.researcher_session!.file_path;
+  await first.close();
+  expect(path.startsWith(cacheDirectory)).toBe(true);
+  await rm(path);
+  log.length = 0;
+  const rebuilt = await startFixture(options);
+  try {
+    expect(log).toContain("Fixture cache could not be read. Rebuilding it.");
+    expect(rebuilt.connection.research.researcher_session!.file_path).not.toBe(
+      path,
+    );
+    expect(
+      (await sessionLog(rebuilt.connection, "researcher")).total,
+    ).toBeGreaterThan(0);
+  } finally {
+    await rebuilt.close();
   }
 });
 
@@ -701,7 +784,7 @@ describe("10,000 Worker TUI fixture", () => {
   afterAll(async () => {
     if (!fixture) return;
     await fixture.close();
-    expect(existsSync(fixture.connection.research.directory)).toBe(false);
+    expect(existsSync(fixture.runtimeDirectory)).toBe(false);
   });
 
   it("serves the full population and replays the concurrent launches in order", async () => {
@@ -749,7 +832,7 @@ describe("10,000 Worker TUI fixture", () => {
     expect(data.timing.recorded_at - before.timing.recorded_at).toBeGreaterThan(
       2 * 24 * 60 * 60 * 1000,
     );
-    const store = new Store(join(data.research.directory, "state.sqlite"));
+    const store = new Store(join(fixture!.runtimeDirectory, "state.sqlite"));
     try {
       const { research_id } = data.research;
       const launchFrame = store
@@ -913,7 +996,7 @@ describe("10,000 Worker TUI fixture", () => {
       "No formal evaluation was run",
     );
     expect(abandoned.result).toBeNull();
-    const store = new Store(join(data.research.directory, "state.sqlite"));
+    const store = new Store(join(fixture!.runtimeDirectory, "state.sqlite"));
     try {
       const queries = new Queries(store, data.research.research_id);
       for (const [field, $regex] of [

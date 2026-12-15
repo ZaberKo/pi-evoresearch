@@ -60,20 +60,21 @@ it("publishes initialization diagnostics after the owning role was cancelled", a
   );
   const recorded: SessionRef[] = [];
   const methods: string[] = [];
-  const pump = setInterval(() => {
-    for (const call of f.store.pending(f.s.research_id, "supervisor")) {
-      methods.push(call.method);
-      const args = JSON.parse(call.args);
-      if (call.method === "session" && args.initialization_failed) {
-        expect(controller.signal.aborted).toBe(true);
-        recorded.push(args.session);
-      }
-      f.store.finish(call.id, {});
-    }
-  }, 5);
   try {
     await expect(
       runRole({
+        async submit(_id, method, input) {
+          methods.push(method);
+          const args = input as {
+            initialization_failed?: boolean;
+            session: SessionRef;
+          };
+          if (method === "session" && args.initialization_failed) {
+            expect(controller.signal.aborted).toBe(true);
+            recorded.push(args.session);
+          }
+          return {};
+        },
         role: "researcher",
         researchId: f.s.research_id,
         dbPath: f.store.path,
@@ -94,7 +95,6 @@ it("publishes initialization diagnostics after the owning role was cancelled", a
     expect(usage).toMatchObject({ kind: "research_summary" });
     expect(usage?.type === "usage" && usage.usage.input).toBeGreaterThan(0);
   } finally {
-    clearInterval(pump);
     controller.abort();
   }
 });

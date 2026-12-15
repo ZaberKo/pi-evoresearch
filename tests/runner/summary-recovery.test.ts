@@ -31,6 +31,11 @@ it.each(
       runRole: async (options) => {
         work = runRole({
           ...options,
+          async submit(id, method, args) {
+            const result = await options.submit(id, method, args);
+            if (method === "api_error") outages[reportedOutages++]?.resolve();
+            return result;
+          },
           modelRuntime: runtime,
           onSession: (handle) => {
             if (handle) handles.push(handle);
@@ -109,35 +114,7 @@ it.each(
         ],
       }),
     );
-    let dispatch = Promise.resolve();
-    const pump = setInterval(() => {
-      dispatch = dispatch.then(async () => {
-        for (const item of f.store.pending(f.s.research_id, "supervisor")) {
-          try {
-            f.store.finish(
-              item.id,
-              await f.internal.dispatch(
-                item.id,
-                item.method,
-                JSON.parse(item.args),
-              ),
-            );
-            if (item.method === "api_error")
-              outages[reportedOutages++]?.resolve();
-          } catch (error) {
-            f.store.finish(
-              item.id,
-              null,
-              error instanceof Error ? error.message : String(error),
-            );
-          }
-        }
-      });
-    }, 5);
-    f.onCleanup(async () => {
-      clearInterval(pump);
-      await dispatch;
-    });
+
     await f.internal.launch("researcher");
     let compact: Promise<unknown> | undefined;
     try {

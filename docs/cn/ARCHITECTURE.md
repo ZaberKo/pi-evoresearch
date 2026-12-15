@@ -85,7 +85,7 @@ sequenceDiagram
 
 ProcessGuard 处理进程及其命令后代的终止；`supervisor/processes.ts` 只核对进程身份和清理回执。`supervisor/recovery.ts` 是整轮数据库收尾的唯一入口，正常退出和异常恢复共用原子记录过程。正常 stop 先走角色退出协议，强杀恢复只登记中断，不自动重启旧角色。界面按最后保存的记录提供尽力展示，实时占用和速度不参与历史恢复。
 
-正常 stop 在退出收尾阶段继续处理角色的最终持久请求；即使角色和 guard 已退出，排队中的最后会话提交也先处理，再关闭研究记录。RPC 中的参数或证据校验错误只返回给调用者；底层 SQLite 故障（包括查询错误的 cause）进入 Supervisor 致命故障收尾，不能在内部记录失败后继续派发。
+正常 stop 时 Supervisor 继续处理已收到的角色收尾请求；即使角色和 guard 已退出，排队中的最后会话提交也先处理，再关闭研究记录。RPC 中的参数或证据校验错误只返回给调用者；底层 SQLite 故障（包括查询错误的 cause）进入 Supervisor 致命故障收尾，不能在内部记录失败后继续派发。
 
 所有新工作在最终接纳事务内共用关闭检查，异步文件或候选检查期间发生 stop 后，不能再接纳 Worker、审查、实验或 refresh；已有工作的结果与会话收尾继续提交。Supervisor 在内存中保留首次致命错误，只有持久化成功才标记已记录，记录暂时失败时在原退出期限内重试，留档前再做一次尽力记录；不延长退出期限。内部故障可升级正在进行的 stop，但后续普通退出不会覆盖它。
 
@@ -140,11 +140,11 @@ runner 的注册、会话发布、活动状态、消息确认和角色结束等�
 
 LLMScheduler 在三个角色各自的对话和摘要请求入口统一分配并发槽。Pi 原生模型运行时负责模型路由和认证，插件自行发起的请求由插件管理。调度器将 API 错误与调度基础设施故障分开处理。基础设施故障只通知所属角色一次，停止后续准入并取消在途请求，随后走相同的角色收尾流程；不会通过匹配错误字符串改变重试策略，也不会将无法释放的活动槽伪记为已结束。
 
-实验执行与最终确认分开：一次执行只提交一个最终结果；最终收尾请求先持久化，输出保存不设置固定等待期限。角色退出可中止等待，不追加相互冲突的失败结果。框架保存文件或 Git 提交失败时终止所属 Agent；数据库错误停止 Supervisor。强杀收尾只关闭未完成记录，不检查 Git 引用、补记提交或修复工作区。
+实验执行与最终确认分开：一次执行只提交一个最终结果；Supervisor 收到收尾请求后校验并保存实验结果，输出保存不设置固定等待期限。角色退出可中止等待，不追加相互冲突的失败结果。框架保存文件或 Git 提交失败时终止所属 Agent；数据库错误停止 Supervisor。强杀收尾只关闭未完成记录，不检查 Git 引用、补记提交或修复工作区。
 
 ## 实现入口
 
-代码按职责分组。前台通过回环 HTTP 访问 Supervisor，浏览器 Dashboard 始终使用 HTTPS；角色通过 SQLite 持久请求队列调用 Supervisor 的业务操作，IPC 负责进程控制、实时会话和 Reviewer 背景传递。平台进程探测位于底层模块，不依赖 Supervisor 或数据库。
+代码按职责分组。前台通过回环 HTTP 访问 Supervisor，浏览器 Dashboard 始终使用 HTTPS；角色通过 `vscode-jsonrpc` 在现有 Node IPC 通道上调用 Supervisor 的业务操作，Supervisor 通过同一通道向 Researcher 发送手动压缩请求。进程控制、实时会话和 Reviewer 背景仍使用各自的 IPC 消息。平台进程探测位于底层模块，不依赖 Supervisor 或数据库。
 
 | 目录 / 入口                                                                                                             | 职责                                                                                                                                                                                                                                                                                                           |
 | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -152,7 +152,7 @@ LLMScheduler 在三个角色各自的对话和摘要请求入口统一分配并�
 | [protocol/](../../src/protocol/index.ts)、[domain/](../../src/domain/frontier.ts)                                       | 跨进程的数据类型、状态枚举，以及纯领域计算                                                                                                                                                                                                                                                                     |
 | [task/](../../src/task/index.ts)、[config/](../../src/config/index.ts)                                                  | 任务与 spec 校验、配置合并、预算规则                                                                                                                                                                                                                                                                           |
 | [supervisor/](../../src/supervisor/main.ts)                                                                             | 管理活跃角色、派发操作、退出与恢复；[service.ts](../../src/supervisor/service.ts) 负责持久化业务规则，[research-lifecycle.ts](../../src/supervisor/research-lifecycle.ts) 集中管理暂停和 Researcher 恢复，[fork-context.ts](../../src/supervisor/fork-context.ts) 准备派生会话的来源、方式和交接信息                                       |
-| [runner/](../../src/runner/main.ts)                                                                                     | 单个角色的进程、会话、工具、消息投递和收尾；通过 SQLite 持久请求队列提交业务操作                                                                                                                                                                                                                               |
+| [runner/](../../src/runner/main.ts)                                                                                     | 单个角色的进程、会话、工具、消息投递和收尾；通过 JSON-RPC 提交业务操作                                                                                                                                                                                                                               |
 | [pi/](../../src/pi/session.ts)                                                                                          | Pi SDK 资源与会话适配、上下文构造和用量；[session-input.ts](../../src/pi/session-input.ts) 单独管理输入准备、压缩、取消和关闭的顺序                                                                                                                                                                            |
 | [roles/](../../src/roles/prompts.ts)                                                                                    | 三类角色的指令、初始消息和专属工具定义                                                                                                                                                                                                                                                                         |
 | [delegation/](../../src/delegation/subagents.ts)                                                                        | pi-subagents 公开接口集成、助手活动和权限桥接                                                                                                                                                                                                                                                                  |
@@ -164,6 +164,8 @@ LLMScheduler 在三个角色各自的对话和摘要请求入口统一分配并�
 | [server/](../../src/server/index.ts)                                                                                    | Dashboard HTTPS / Supervisor 回环 HTTP 认证、路由和事件流；[dashboard.ts](../../src/server/dashboard.ts) 管理前台网页生命周期，[proxy.ts](../../src/server/proxy.ts) 转发后台 API 与 SSE，[assets.ts](../../src/server/assets.ts) 提供静态页面，[artifacts.ts](../../src/server/artifacts.ts) 读取历史实验工件 |
 | [ui/](../../src/ui/panel.ts)、[web/](../../web/src/app/App.tsx)                                                         | TUI 与浏览器；TUI 面板管理导航和交互，Agents、Population、Settings 的页面展示各自独立                                                                                                                                                                                                                          |
 | [dev/](../../src/dev/fixtures.ts)                                                                                       | 本地网页演示数据，不进入发行 runtime                                                                                                                                                                                                                                                                           |
+
+[store/paths.ts](../../src/store/paths.ts) 在数据库记录和运行时对象之间转换路径。[store/event-paths.ts](../../src/store/event-paths.ts) 对历史事件中的框架字段执行相同转换。Agent、TUI 和 Dashboard 使用 Store 还原的路径，存储规则见[数据库设计](DATABASE.md#路径如何还原)。
 
 `supervisor/main.ts` 管理正在运行的进程与角色权限，`supervisor/service.ts` 校验并变更持久状态，二者不互相代替。[operation-queue.ts](../../src/supervisor/operation-queue.ts) 单独管理 SQLite 邮箱的并发派发与实验入场顺序；角色所有权检查仍在 Supervisor。[store/snapshot.ts](../../src/store/snapshot.ts) 负责实时状态与历史快照的读取投影，统一通过 Store 的读事务调用。Worker 版本的具体检查由 [evaluation/validation.ts](../../src/evaluation/validation.ts) 组合：
 
@@ -188,4 +190,4 @@ TUI 和浏览器共享的 Agent 列表模型位于 [ui/agents.ts](../../src/ui/a
 
 Worker 可主动 abandoned 并保存证据报告；Researcher 可 stop_worker 单独取消。Supervisor 先记录 cancelling，停止所属角色并确认退出，再记录 cancelled；不覆盖已登记报告的收尾流程。成功、放弃、失败及取消通知共用收尾批量投递。
 
-Reviewer 初始化背景按 Worker ID 缓存在 Supervisor 内存。首次生成后由角色进程通过 IPC 回传，之后新建 Reviewer 通过启动 IPC 接收；不走持久化请求表。Worker 结束或 Supervisor 关闭即释放，重启后按需重新生成。复用同一 Reviewer 则继续自己的原生会话。
+Reviewer 初始化背景按 Worker ID 缓存在 Supervisor 内存。首次生成后由角色进程通过 IPC 回传，之后新建 Reviewer 通过启动 IPC 接收。Worker 结束或 Supervisor 关闭即释放，重启后按需重新生成。复用同一 Reviewer 则继续自己的原生会话。

@@ -77,6 +77,7 @@ describe("SQLite transactions and history", () => {
     const root = await directory(),
       db = database(root),
       s = research(root);
+    s.research_specification.file_path = join(root, "research_spec.json");
     s.config.pi_model_defaults = {
       model: "fixture/start-model",
       thinkingLevel: "high",
@@ -95,19 +96,28 @@ describe("SQLite transactions and history", () => {
     expect(saved.config.effective).not.toHaveProperty("context");
     expect(saved.config.pi_model_defaults).not.toHaveProperty("thinking");
     expect(db.snapshot(s.research_id).research.config).toEqual(s.config);
-    expect(saved.research_instructions).toEqual(s.research_instructions);
+    expect(saved.project_root).toBe(root);
+    expect(saved).not.toHaveProperty("directory");
+    expect(db.getResearch(s.research_id)).toEqual(s);
+    expect(saved.research_instructions).toEqual({
+      ...s.research_instructions,
+      file_path: "./research.md",
+    });
     expect(Object.keys(saved.research_instructions).sort()).toEqual([
       "content",
       "file_path",
     ]);
-    expect(saved.research_specification).toEqual(s.research_specification);
+    expect(saved.research_specification).toEqual({
+      ...s.research_specification,
+      file_path: "./research_spec.json",
+    });
     expect(Object.keys(saved.research_specification).sort()).toEqual([
       "content",
       "file_path",
     ]);
     expect(saved.baseline).toEqual({
       commit: s.baseline.commit,
-      directory: join(root, "evo-baseline-aaaaaaa"),
+      directory: "evo-baseline-aaaaaaa",
       result: { primary: { loss: 100 }, auxiliary: {}, selected_runs: [1] },
     });
     for (const removed of [
@@ -154,16 +164,11 @@ describe("SQLite transactions and history", () => {
       .prepare("SELECT data FROM workers WHERE id=?")
       .get(w.worker_id) as { data: string };
     const saved = JSON.parse(row.data);
-    expect(saved.worktree_path).toBe(
-      join(s.directory, "worktrees", w.worker_id),
-    );
-    expect(saved.experiment_path).toBe(
-      join(saved.worktree_path, "evo-" + w.worker_id),
-    );
-    expect(saved.assignment).toEqual({
-      file_path: join(saved.experiment_path, "assignment.md"),
-      content: "# Proposal",
-    });
+    expect(db.worker(s.research_id, w.worker_id)).toEqual(w);
+    expect(saved).not.toHaveProperty("worktree_path");
+    expect(saved).not.toHaveProperty("experiment_path");
+    expect(saved).not.toHaveProperty("branch");
+    expect(saved.assignment).toEqual({ content: "# Proposal" });
     expect(saved.result).toBeNull();
     for (const old of [
       "worktree",
@@ -321,13 +326,7 @@ describe("SQLite transactions and history", () => {
         "active",
         1,
       );
-    db.enqueue(
-      s.research_id,
-      "supervisor",
-      "begin_evaluation",
-      { worker_id: "mnopqrstuvwx" },
-      "queued",
-    );
+    db.waitingEvaluations = () => ["mnopqrstuvwx"];
     const running = db.getResearch(s.research_id).state_version;
     expect(db.snapshot(s.research_id).llm.active).toBe(1);
     expect(db.runtimeStatus(s.research_id).evaluation_queue).toEqual([
@@ -466,31 +465,6 @@ describe("SQLite transactions and history", () => {
       }),
     ).toThrow("one worker");
     expect(db.workers(s.research_id)).toEqual([]);
-  });
-  it("rejects a mailbox request ID reused with a different recipient or payload", async () => {
-    const root = await directory(),
-      db = database(root),
-      s = research(root);
-    db.createResearch(s);
-    db.enqueue(
-      s.research_id,
-      "researcher",
-      "message",
-      { text: "first" },
-      "same",
-    );
-    expect(() =>
-      db.enqueue(s.research_id, "worker", "message", { text: "first" }, "same"),
-    ).toThrow("different content");
-    expect(
-      db.enqueue(
-        s.research_id,
-        "researcher",
-        "message",
-        { text: "first" },
-        "same",
-      ),
-    ).toBe("same");
   });
 });
 
@@ -734,4 +708,43 @@ it("rejects incomplete event history instead of showing a partially rebuilt snap
   expect(() => db.snapshot(s.research_id, 3)).toThrow(
     "Incomplete research event history",
   );
+});
+
+it("resolves session paths across a replacement, including rereads within the write transaction", async () => {
+  const root = await directory();
+  const db = database(join(root, "evoresearch"));
+  const r = research(root);
+  const w = worker(r);
+  const ref = (name: string) => ({
+    session_id: name,
+    file_path: join(root, "sessions", name + ".jsonl"),
+    leaf_id: null,
+    last_entry_id: null,
+    branch_hash: name,
+  });
+  db.createResearch(r);
+  const first = db.mutate(r.research_id, "created", (m) => {
+    w.session = ref("first");
+    db.saveWorker(m, w);
+    expect(db.worker(r.research_id, w.worker_id)).toEqual(w);
+  });
+  const second = db.mutate(r.research_id, "session_updated", (m) => {
+    w.session = ref("second");
+    db.saveWorker(m, w);
+    m.usage_session = ref("diagnostic");
+  });
+  db.mutate(r.research_id, "later", (m) => m.research.worker_launches++);
+  const events = db.db.prepare("SELECT effects FROM events").pluck().all();
+  expect(JSON.stringify(events)).not.toContain(".jsonl");
+  expect(db.snapshot(r.research_id, first.seq).workers[0]?.session).toEqual(
+    ref("first"),
+  );
+  expect(db.snapshot(r.research_id, second.seq).workers[0]?.session).toEqual(
+    ref("second"),
+  );
+  expect(db.researchSessionReferences(r.research_id, second.seq)).toEqual([
+    ref("first"),
+    ref("second"),
+    ref("diagnostic"),
+  ]);
 });

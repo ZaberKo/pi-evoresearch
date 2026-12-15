@@ -50,7 +50,7 @@ export async function startFixture(
   );
   await mkdir(root, { recursive: true });
   const directory = await mkdtemp(
-    join(root, options.size === "10k" ? "run-10k-" : "run-"),
+    join(root, `${options.size === "10k" ? "run-10k" : "run"}-${process.pid}-`),
   );
   let store: Store | undefined;
   let server: Awaited<ReturnType<typeof startServer>> | undefined;
@@ -99,6 +99,7 @@ export async function startFixture(
     const token =
       browserToken ?? viewerToken ?? store.issueToken(researchId, "admin");
     return {
+      runtimeDirectory: directory,
       connection: { research: service.research(), address, token, readOnly },
       dashboard,
       close,

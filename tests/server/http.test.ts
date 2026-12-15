@@ -1,3 +1,4 @@
+import { workerFixture } from "../support/research.js";
 import { useTestHttps } from "../support/https.js";
 import { expect, it, vi } from "vitest";
 import { get as httpGet } from "node:http";
@@ -113,29 +114,9 @@ it("returns file-based current detail while keeping review history in the databa
   const f = await fixture();
   f.store.mutate(f.service.researchId, "worker", (m) =>
     f.store.saveWorker(m, {
-      worker_id: "worker",
-      research_id: f.service.researchId,
-      parent_worker_id: null,
-      parent_commit: m.research.baseline.commit,
+      ...workerFixture(m.research, "worker", "# Review fixture"),
       status: "reviewing",
-      description: "Explore the assigned research direction",
-      assignment: {
-        file_path: resolve(f.root, "evo-worker", "assignment.md"),
-        content: "# Review fixture",
-      },
-      worktree_path: f.root,
-      branch: "evo-worker",
-      experiment_path: resolve(f.root, "evo-worker"),
       created_at: 1,
-      finished_at: null,
-      final_commit: null,
-
-      report: null,
-      result: null,
-      session: null,
-      researcher_session_snapshot: null,
-
-      last_error: null,
     }),
   );
   const add = (i: number) =>
@@ -161,7 +142,15 @@ it("returns file-based current detail while keeping review history in the databa
   const response = await fetch(url, { headers: f.headers });
   expect(response.status).toBe(200);
   const first = await response.json();
-  expect(first.assignment).toBe(resolve(f.root, "evo-worker", "assignment.md"));
+  expect(first.assignment).toBe(
+    resolve(
+      f.service.research().directory,
+      "worktrees",
+      "worker",
+      "evo-worker",
+      "assignment.md",
+    ),
+  );
   expect(first).not.toHaveProperty("reviews");
   expect(first.runs).toEqual([]);
   expect(first).not.toHaveProperty("next_cursor");
@@ -289,25 +278,22 @@ it("preserves metric and schema fields whose names resemble internal credentials
     m.research.research_specification.content = JSON.stringify(
       researchSpecDocument({ runner_token: "min" }, ["details"]),
     );
+    const worker = workerFixture(
+      m.research,
+      "worker",
+      "Measure a field named runner_token",
+    );
     f.store.saveWorker(m, {
-      worker_id: "worker",
-      research_id: f.service.researchId,
-      parent_worker_id: null,
-      parent_commit: m.research.baseline.commit,
+      ...worker,
       status: "completed",
-      description: "Explore the assigned research direction",
-      assignment: {
-        file_path: resolve(resolve(f.root, "evo-worker"), "assignment.md"),
-        content: "Measure a field named runner_token",
-      },
-      worktree_path: f.root,
-      branch: "evo-worker",
-      experiment_path: resolve(f.root, "evo-worker"),
       created_at: 1,
       finished_at: 2,
 
       final_commit: m.research.baseline.commit,
-      report: { file_path: "evo-worker/report.md", content: "" },
+      report: {
+        file_path: resolve(worker.experiment_path, "report.md"),
+        content: "",
+      },
       session: null,
       researcher_session_snapshot: null,
       last_error: null,
@@ -340,7 +326,8 @@ it("preserves metric and schema fields whose names resemble internal credentials
 });
 
 it("limits manual compaction to Researcher", async () => {
-  const f = await fixture();
+  const compact = vi.fn(async () => {});
+  const f = await fixture(undefined, undefined, { compact });
   const send = (target: string) =>
     fetch(f.server.address + "/api/commands", {
       method: "POST",
@@ -353,6 +340,10 @@ it("limits manual compaction to Researcher", async () => {
     });
   expect((await send("worker-id")).status).toBe(400);
   expect((await send("researcher")).status).toBe(200);
+  expect(compact).toHaveBeenCalledExactlyOnceWith(
+    "compact-researcher",
+    undefined,
+  );
 });
 
 it("makes an already open server read-only after the Researcher is stopped", async () => {
@@ -378,7 +369,6 @@ it("makes an already open server read-only after the Researcher is stopped", asy
     expect(response.status).toBe(403);
   }
   expect(f.service.research()).toEqual(stopped);
-  expect(f.store.pending(f.service.researchId, "researcher")).toEqual([]);
   expect(
     (await fetch(f.server.address + "/api/snapshot", { headers: f.headers }))
       .status,
@@ -485,7 +475,8 @@ it("uses per-listener bearer tokens and never authenticates a cookie", async () 
 it.each(["failed", "stopped", "starting", "api_error"] as const)(
   "does not leave a compact command waiting for an unavailable Researcher (%s)",
   async (status) => {
-    const f = await fixture();
+    const compact = vi.fn(async () => {});
+    const f = await fixture(undefined, undefined, { compact });
     f.store.mutate(f.service.researchId, "unavailable", (m) => {
       m.research.researcher_status = status;
     });
@@ -498,6 +489,6 @@ it.each(["failed", "stopped", "starting", "api_error"] as const)(
       }),
     });
     expect(response.ok).toBe(false);
-    expect(f.store.pending(f.service.researchId, "researcher")).toEqual([]);
+    expect(compact).not.toHaveBeenCalled();
   },
 );

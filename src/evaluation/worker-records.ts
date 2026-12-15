@@ -10,7 +10,7 @@ import {
   safePath,
 } from "../git.js";
 import type { ExperimentResult, Worker } from "../protocol/index.js";
-import { experimentRelativePath } from "../worker-paths.js";
+import { completionPaths } from "../worker-paths.js";
 import { fail } from "../util.js";
 
 /** Save framework-owned completion documents without staging other Worker files. */
@@ -21,10 +21,10 @@ export async function saveWorkerRecords(
   result: ExperimentResult | null,
 ) {
   const cwd = worker.worktree_path;
-  const reportPath = experimentRelativePath(worker) + "/report.md";
-  const resultPath = result
-    ? experimentRelativePath(worker) + "/result.json"
-    : null;
+  const { report_path: reportPath, result_path: resultPath } = completionPaths(
+    worker,
+    result ? "completed" : "abandoned",
+  );
   const paths = resultPath ? [resultPath, reportPath] : [reportPath];
   // Resolve both paths before materializing either file.
   const reportFile = await safePath(cwd, reportPath, false);

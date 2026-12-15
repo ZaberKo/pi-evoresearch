@@ -1,10 +1,10 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { TERMINAL_WORKERS } from "../protocol/index.js";
 import { isReviewActive } from "../domain/review.js";
 import { Store } from "../store/index.js";
-import { rpcCalls, llmRequests } from "../store/schema.js";
+import { llmRequests } from "../store/schema.js";
 import { researchOwnerState, waitForRoleProcesses } from "./processes.js";
 import { executionProcessState } from "../resources/process-group.js";
 import {
@@ -213,17 +213,6 @@ function closeRunRecords(
           ),
         )
         .run();
-    store.orm
-      .update(rpcCalls)
-      .set({
-        finished_at: Date.now(),
-        error_message: message,
-        error_code: "request_cancelled",
-      })
-      .where(
-        and(eq(rpcCalls.research_id, researchId), isNull(rpcCalls.finished_at)),
-      )
-      .run();
     for (const { target, runtime } of listRoleRuntimes(store, researchId)) {
       if (!runtime.done)
         writeRoleRuntime(store, researchId, target, {
