@@ -229,6 +229,23 @@ it("admits queued experiments only after a terminal Worker's descendant cleanup 
   );
 });
 
+it("keeps the owning Worker reserved while a Reviewer is still cleaning up", async () => {
+  const f = await queueFixture();
+  const id = f.first.worker.worker_id;
+  const review = f.db.reviews(f.s.research_id, id)[0]!;
+  patchWorker(f.service, id, { status: "interrupted" });
+  const runtime = readRoleRuntime(f.db, f.s.research_id, id)!;
+  for (const status of ["pending", "unconfirmed", "confirmed"] as const) {
+    writeRoleRuntime(f.db, f.s.research_id, "review:" + review.review_id, {
+      ...runtime,
+      role: "reviewer",
+      request_id: review.review_id,
+      cleanup: { status },
+    });
+    expect(f.service.reservedWorkerIds().has(id)).toBe(status !== "confirmed");
+  }
+});
+
 it("rejects uncommitted code on admission without blocking the next request", async () => {
   const f = await queueFixture();
   const e = (

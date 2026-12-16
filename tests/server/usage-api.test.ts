@@ -4,7 +4,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { usageScopeType } from "../../src/pi/usage.js";
+import { emptyUsage, usageScopeType } from "../../src/pi/usage.js";
+import { ResearchUsageReader } from "../../src/server/research-usage.js";
 import { httpFixture as fixture } from "../support/http-server.js";
 import { PopulationSnapshots } from "../../src/domain/population.js";
 import type { SnapshotReadResponse } from "../../src/protocol/index.js";
@@ -12,6 +13,47 @@ import type { SnapshotReadResponse } from "../../src/protocol/index.js";
 useTestHttps();
 
 afterEach(() => vi.useRealTimers());
+
+it("shares overlapping live usage reads only for the same event version", async () => {
+  const { store, service, server, headers } = await fixture();
+  const read = async () => {
+    const response = await fetch(server.address + "/api/snapshot", { headers });
+    expect(response.ok).toBe(true);
+    return (await response.json()).usage.total_tokens;
+  };
+  const snapshots = vi.spyOn(store, "snapshot");
+  let release!: () => void;
+  const barrier = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const usage = vi
+    .spyOn(ResearchUsageReader.prototype, "read")
+    .mockImplementationOnce(async () => {
+      await barrier;
+      return { ...emptyUsage(), input: 5, total_tokens: 5 };
+    });
+  const first = Promise.all([read(), read()]);
+  try {
+    await vi.waitFor(() => expect(snapshots).toHaveBeenCalledTimes(2));
+    expect(usage).toHaveBeenCalledTimes(1);
+    store.mutate(service.researchId, "session_updated", (m) => {
+      m.research.researcher_refresh_count++;
+    });
+    const newer = read();
+    await vi.waitFor(() => expect(snapshots).toHaveBeenCalledTimes(3));
+    release();
+    expect(await newer).toBe(0);
+    expect(usage).toHaveBeenCalledTimes(2);
+    expect(await first).toEqual([5, 5]);
+    await read();
+    expect(usage).toHaveBeenCalledTimes(3);
+  } finally {
+    release();
+    usage.mockRestore();
+    snapshots.mockRestore();
+    await first;
+  }
+});
 
 it("restores total tokens across Researcher refresh sessions without counting experiment logs", async () => {
   const f = await fixture();

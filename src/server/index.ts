@@ -16,6 +16,7 @@ import {
 import {
   PROTOCOL_VERSION,
   type DashboardConfig,
+  type ResearchUsage,
   type SnapshotUnchanged,
 } from "../protocol/index.js";
 import { parseTaskText, researchTask } from "../task/index.js";
@@ -119,11 +120,20 @@ export async function startServer(
   const usageReader = new ResearchUsageReader();
   const sessionLogs = new SessionLogReader(store, researchId, population);
   const timeline = new ResearchTimeline(store, population, usageReader);
-  const readUsage = () =>
-    usageReader.read(
-      store.researchSessionPaths(researchId),
-      options.getSessions?.().map((session) => session.sessionManager),
-    );
+  // Share overlapping live reads only. Files can grow without a new event.
+  const pendingUsage = new Map<number, Promise<ResearchUsage>>();
+  const readUsage = (seq: number) => {
+    const pending = pendingUsage.get(seq);
+    if (pending) return pending;
+    const result = usageReader
+      .read(
+        store.researchSessionPaths(researchId),
+        options.getSessions?.().map((session) => session.sessionManager),
+      )
+      .finally(() => pendingUsage.delete(seq));
+    pendingUsage.set(seq, result);
+    return result;
+  };
   let stopping = false;
   const readOnly = () =>
     stopping ||
@@ -256,7 +266,7 @@ export async function startServer(
         ) {
           const [prior, usage] = await Promise.all([
             timeline.prior(researchId),
-            readUsage(),
+            readUsage(ifSeq),
           ]);
           // Usage may span a commit. Sample the live counters at the version we return.
           const { seq, ...runtime } = store.runtimeStatus(researchId);
@@ -287,7 +297,7 @@ export async function startServer(
         const [prior, usage] = await Promise.all([
           timeline.prior(source.researchId),
           frame.seq === undefined
-            ? readUsage()
+            ? readUsage(snapshot.as_of_seq)
             : finalStoppedFrame
               ? usageReader.read(store.researchSessionPaths(source.researchId))
               : usageReader.readHistory(
@@ -378,7 +388,7 @@ export async function startServer(
           readingRuntime = true;
           try {
             const seq = after;
-            const usage = await readUsage();
+            const usage = await readUsage(seq);
             const status = store.runtimeStatus(researchId);
             // A usage read may span a session publication or stop. Let the
             // next tick sample both the usage and event version again.

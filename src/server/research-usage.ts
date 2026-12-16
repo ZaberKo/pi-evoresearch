@@ -14,20 +14,42 @@ import {
   type UsageSession,
 } from "../pi/usage.js";
 
+// Batch metadata checks, but keep large JSONL reads sequential to bound memory.
+const statBatchSize = 32;
+
 interface SessionUsageRecords {
   entries: UsageRecord[];
   incomplete: boolean;
+  result?: ReturnType<typeof usageFromRecords>;
+}
+
+function managerRecords(manager: UsageSession): SessionUsageRecords {
+  return {
+    entries: sessionUsageRecords(manager.getSessionId(), manager.getEntries()),
+    incomplete: false,
+  };
+}
+
+// Helpers lack published prefixes. A helper first seen after the selected
+// event contributes nothing, even when its file has since become incomplete.
+function helperUsageAt(entries: UsageRecord[], asOf: number) {
+  if (entries.length && Date.parse(entries[0]!.timestamp) > asOf) return;
+  let incomplete = false;
+  const prefix = entries.filter((entry) => {
+    const time = Date.parse(entry.timestamp);
+    if (!Number.isFinite(time)) incomplete = true;
+    return time <= asOf;
+  });
+  const result = usageFromRecords(prefix);
+  result.usage.incomplete ||= incomplete;
+  return result;
 }
 
 /** In-memory cache only. Restarting reconstructs totals from native session files. */
 export class ResearchUsageReader {
   private cache = new Map<
     string,
-    {
-      stamp: string;
-      records: SessionUsageRecords;
-      result?: ReturnType<typeof usageFromRecords>;
-    }
+    { stamp: string; records: SessionUsageRecords }
   >();
   private recorded = new Map<
     string,
@@ -54,6 +76,32 @@ export class ResearchUsageReader {
     );
   }
 
+  private async fileRecords(
+    path: string,
+    stamp: string,
+    ref?: SessionRef,
+  ): Promise<SessionUsageRecords> {
+    if (ref) {
+      const reference = JSON.stringify(ref);
+      const cached = this.recorded.get(path);
+      if (cached?.stamp === stamp && cached.reference === reference)
+        return cached.records;
+      const { manager } = await readRecordedSessionAsync(ref, ".");
+      const records = managerRecords(manager);
+      this.recorded.set(path, { stamp, reference, records });
+      return records;
+    }
+    const cached = this.cache.get(path);
+    if (cached?.stamp === stamp) return cached.records;
+    const session = await readSessionRecords(path);
+    const records = {
+      entries: sessionUsageRecords(session.sessionId, session.entries),
+      incomplete: session.incomplete,
+    };
+    this.cache.set(path, { stamp, records });
+    return records;
+  }
+
   private async collect(
     paths: readonly string[],
     live: readonly UsageSession[],
@@ -69,84 +117,56 @@ export class ResearchUsageReader {
         return path ? [[resolve(path), manager] as const] : [];
       }),
     );
-    const pending = [...paths, ...managers.keys()];
+    const pending: string[] = [];
     const seen = new Set<string>();
-    for (const item of pending) {
+    function enqueue(item: string) {
       const path = resolve(item);
-      if (seen.has(path)) continue;
+      if (seen.has(path)) return;
       seen.add(path);
-      try {
-        const manager = managers.get(path);
-        const ref = history?.references.get(path);
-        let records: SessionUsageRecords;
-        if (ref) {
+      pending.push(path);
+    }
+    paths.forEach(enqueue);
+    managers.forEach((_, path) => enqueue(path));
+    let next = 0;
+    while (next < pending.length) {
+      const batch = pending.slice(next, next + statBatchSize);
+      next += batch.length;
+      const sources = await Promise.allSettled(
+        batch.map(async (path) => {
+          const manager = managers.get(path);
+          if (manager) return { manager };
           const { stamp } = await sessionFileVersion(path);
-          const reference = JSON.stringify(ref);
-          const cached = this.recorded.get(path);
-          if (cached?.stamp === stamp && cached.reference === reference)
-            records = cached.records;
-          else {
-            const { manager } = await readRecordedSessionAsync(ref, ".");
-            records = {
-              entries: sessionUsageRecords(
-                manager.getSessionId(),
-                manager.getEntries(),
-              ),
-              incomplete: false,
-            };
-            this.recorded.set(path, { stamp, reference, records });
-          }
-        } else if (manager)
-          records = {
-            entries: sessionUsageRecords(
-              manager.getSessionId(),
-              manager.getEntries(),
-            ),
-            incomplete: false,
-          };
-        else {
-          const { stamp } = await sessionFileVersion(path);
-          const cached = this.cache.get(path);
-          if (cached?.stamp === stamp) records = cached.records;
-          else {
-            const session = await readSessionRecords(path);
-            records = {
-              entries: sessionUsageRecords(session.sessionId, session.entries),
-              incomplete: session.incomplete,
-            };
-            this.cache.set(path, { stamp, records });
-          }
+          return { path, stamp };
+        }),
+      );
+      for (const source of sources) {
+        if (source.status === "rejected") {
+          total.incomplete = true;
+          continue;
         }
-        let entries = records.entries;
-        let incomplete = records.incomplete;
-        if (history && !ref) {
-          // Helpers may finish after the selected event. Their records begin at
-          // their own scope marker, counting only the owning session's work.
-          if (
-            entries.length &&
-            Date.parse(entries[0]!.timestamp) > history.asOf
-          )
-            continue;
-          entries = entries.filter((entry) => {
-            const time = Date.parse(entry.timestamp);
-            if (!Number.isFinite(time)) incomplete = true;
-            return time <= history.asOf;
+        try {
+          const { manager, path, stamp } = source.value;
+          const ref = manager ? undefined : history?.references.get(path);
+          const records = manager
+            ? managerRecords(manager)
+            : await this.fileRecords(path, stamp, ref);
+          const result =
+            history && !ref
+              ? helperUsageAt(records.entries, history.asOf)
+              : (records.result ??= usageFromRecords(records.entries));
+          if (!result) continue;
+          addUsage(total, {
+            input: result.usage.input,
+            output: result.usage.output,
+            cacheRead: result.usage.cache_read,
+            cacheWrite: result.usage.cache_write,
           });
+          total.incomplete ||= result.usage.incomplete || records.incomplete;
+          result.helpers.forEach(enqueue);
+        } catch {
+          // Missing/removed session files must not make a known subtotal look complete.
+          total.incomplete = true;
         }
-        const cached = !manager && !history ? this.cache.get(path) : undefined;
-        const result = cached?.result ?? usageFromRecords(entries);
-        if (cached) cached.result = result;
-        addUsage(total, {
-          input: result.usage.input,
-          output: result.usage.output,
-          cacheRead: result.usage.cache_read,
-          cacheWrite: result.usage.cache_write,
-        });
-        total.incomplete ||= result.usage.incomplete || incomplete;
-        pending.push(...result.helpers);
-      } catch {
-        // Missing/removed session files must not make a known subtotal look complete.
-        total.incomplete = true;
       }
     }
     return total;

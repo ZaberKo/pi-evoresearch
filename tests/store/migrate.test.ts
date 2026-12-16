@@ -17,6 +17,7 @@ import type { Evaluation } from "../../src/protocol/index.js";
 import { changesBetween } from "../../src/store/changes.js";
 import { Store } from "../../src/store/index.js";
 import {
+  DATA_FORMAT_VERSION,
   databaseFormat,
   databaseMigrationPath,
 } from "../../src/store/format.js";
@@ -163,7 +164,7 @@ it("migrates format 11 and lets a fork read source results without changing sour
       store.db.exec(sql);
     legacy.close();
     store.db.exec(
-      "DROP TABLE supervisor_runtimes; DROP TABLE agent_runtimes; ALTER TABLE researches DROP COLUMN parent_research_id; PRAGMA user_version=11",
+      "DROP INDEX evaluations_status; DROP TABLE supervisor_runtimes; DROP TABLE agent_runtimes; ALTER TABLE researches DROP COLUMN parent_research_id; PRAGMA user_version=11",
     );
   } finally {
     store.close();
@@ -174,7 +175,7 @@ it("migrates format 11 and lets a fork read source results without changing sour
   expect(result.status).toBe("migrated");
   if (result.status !== "migrated")
     throw new Error("Expected a migrated database");
-  expect(result).toMatchObject({ from: 11, to: 15 });
+  expect(result).toMatchObject({ from: 11, to: DATA_FORMAT_VERSION });
   expect(basename(dirname(result.backupPath))).toMatch(
     /^state-backup-\d{8}-\d{6}-[a-z\d]{6}$/i,
   );
@@ -202,7 +203,7 @@ it("migrates format 11 and lets a fork read source results without changing sour
     ).toBeNull();
     expect(await migrateDatabase(path)).toEqual({
       status: "current",
-      version: 15,
+      version: DATA_FORMAT_VERSION,
     });
     expect(
       readdirSync(dirname(path)).filter((name) =>
@@ -226,8 +227,10 @@ it("migrates format 11 and lets a fork read source results without changing sour
 });
 
 it("finds a missing later step before returning any scripts to execute", () => {
-  expect(() => databaseMigrationPath(11, 16, "state.sqlite")).toThrow(
-    "No migration from format 15 to 16 is available",
+  expect(() =>
+    databaseMigrationPath(11, DATA_FORMAT_VERSION + 1, "state.sqlite"),
+  ).toThrow(
+    `No migration from format ${DATA_FORMAT_VERSION} to ${DATA_FORMAT_VERSION + 1} is available`,
   );
 });
 
@@ -250,7 +253,7 @@ it.each([false, true])(
       if (confirmed)
         await expect(result).rejects.toThrow("still needs shutdown recovery");
       else await expect(result).resolves.toEqual({ status: "cancelled" });
-      expect(confirm).toHaveBeenCalledExactlyOnceWith(11, 15);
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(11, DATA_FORMAT_VERSION);
       expect(databaseFormat(db)).toBe(11);
       expect(parentColumn(db)).toBeUndefined();
       expect(readdirSync(dirname(path))).toEqual(["state.sqlite"]);
@@ -260,7 +263,7 @@ it.each([false, true])(
   },
 );
 
-it.each([10, 16])(
+it.each([10, DATA_FORMAT_VERSION + 1])(
   "rejects format %i without creating a backup or changing the database",
   async (version) => {
     const path = tempDatabasePath();
@@ -480,7 +483,7 @@ it("reports a busy database and migrates once the write lock is released", async
     await expect(migrateDatabase(path)).resolves.toMatchObject({
       status: "migrated",
       from: 11,
-      to: 15,
+      to: DATA_FORMAT_VERSION,
     });
   } finally {
     db.close();
@@ -494,7 +497,10 @@ it("rolls back the schema and version if SQLite cannot commit past a reader", as
     reader.exec("BEGIN");
     reader.prepare("SELECT id FROM researches").all();
     await expect(migrateDatabase(path)).rejects.toThrow(
-      /commit database format 15[\s\S]*SQLite database is busy[\s\S]*rolled back[\s\S]*Backup:/,
+      new RegExp(
+        `commit database format ${DATA_FORMAT_VERSION}.*SQLite database is busy.*rolled back.*Backup:`,
+        "s",
+      ),
     );
     reader.exec("ROLLBACK");
     expect(databaseFormat(reader)).toBe(11);
@@ -558,7 +564,7 @@ it("removes the format 12 RPC mailbox and keeps the old messages only in the bac
   const updated = new Store(path);
   const backup = new Database(result.backupPath, { readonly: true });
   try {
-    expect(databaseFormat(updated.db)).toBe(15);
+    expect(databaseFormat(updated.db)).toBe(DATA_FORMAT_VERSION);
     expect(
       updated.db
         .prepare("SELECT name FROM sqlite_master WHERE tbl_name='rpc_calls'")
@@ -649,7 +655,7 @@ it("compacts format 12 paths without rewriting user data, inbox or replayed tool
   }
   const migration = await migrateDatabase(path);
   if (migration.status !== "migrated") throw new Error("Expected migration");
-  expect(migration).toMatchObject({ from: 12, to: 15 });
+  expect(migration).toMatchObject({ from: 12, to: DATA_FORMAT_VERSION });
   const updated = new Store(path);
   try {
     expect(updated.getResearch(id)).toEqual(r);
@@ -1046,7 +1052,7 @@ it("moves v13 runtimes, preserving recovery evidence and only the latest launch 
   db.close();
   await expect(migrateDatabase(path)).resolves.toMatchObject({
     from: 13,
-    to: 15,
+    to: DATA_FORMAT_VERSION,
   });
   const store = new Store(path);
   try {
@@ -1113,7 +1119,7 @@ it("removes only LLM scheduling records in format 15 and keeps the old rows in t
   db.close();
   const result = await migrateDatabase(path);
   if (result.status !== "migrated") throw new Error("Expected migration");
-  expect(result).toMatchObject({ from: 14, to: 15 });
+  expect(result).toMatchObject({ from: 14, to: DATA_FORMAT_VERSION });
   const updated = new Store(path);
   const backup = new Database(result.backupPath, { readonly: true });
   try {
@@ -1134,5 +1140,66 @@ it("removes only LLM scheduling records in format 15 and keeps the old rows in t
   } finally {
     updated.close();
     backup.close();
+  }
+});
+
+function expectSchedulingIndexes(db: Database.Database) {
+  // A wrong JSON path still lets SQLite use the research_id prefix of the index.
+  for (const [index, query] of [
+    [
+      "evaluations_status",
+      `SELECT data FROM evaluations WHERE research_id=?
+       AND json_extract(data, '$.status') IN ('starting','running','unknown')
+       ORDER BY rowid`,
+    ],
+    [
+      "agent_runtimes_cleanup",
+      `SELECT role, agent_id, json_extract(data, '$.worker_id')
+       FROM agent_runtimes WHERE research_id=?
+       AND json_extract(data, '$.guard.cleanup.status') IN ('pending','unconfirmed')`,
+    ],
+  ] as const) {
+    const plan = db.prepare("EXPLAIN QUERY PLAN " + query).all("research");
+    expect(plan).toContainEqual(
+      expect.objectContaining({
+        detail: expect.stringContaining(
+          `${index} (research_id=? AND <expr>=?)`,
+        ),
+      }),
+    );
+  }
+}
+
+it("indexes scheduling queries by research and status on fresh databases", () => {
+  const store = new Store(tempDatabasePath());
+  try {
+    expectSchedulingIndexes(store.db);
+  } finally {
+    store.close();
+  }
+});
+
+it("adds both scheduling indexes to format 15 without rewriting records", async () => {
+  const path = tempDatabasePath();
+  const source = new Store(path);
+  source.db.exec(`
+    DROP INDEX evaluations_status;
+    DROP INDEX agent_runtimes_cleanup;
+    PRAGMA user_version=15;
+    INSERT INTO evaluations VALUES ('run', 'research', 'worker', '{"status":"unknown"}');
+  `);
+  source.close();
+  expect(await migrateDatabase(path)).toMatchObject({
+    from: 15,
+    to: DATA_FORMAT_VERSION,
+  });
+  const store = new Store(path);
+  try {
+    expect(store.db.prepare("SELECT data FROM evaluations").pluck().get()).toBe(
+      '{"status":"unknown"}',
+    );
+    expectSchedulingIndexes(store.db);
+  } finally {
+    store.close();
   }
 });

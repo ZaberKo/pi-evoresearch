@@ -295,6 +295,8 @@ description 是入口说明，不能代替阅读 assignment/report。要了解�
 
 参数为 `{}` 或 `{"cursor":"上次的 next_cursor"}`。比较 baseline 和 completed Worker，单目标返回全部并列最佳，多目标返回完整 Pareto 前沿；不替 Researcher 选择父代。
 
+首次查询只读取 baseline 和已完成 Worker 的排名所需字段。查询实例缓存最近一次计算的前沿及其事件序号。翻页时沿用第一页的事件序号，即使缓存已被替换，也会按该序号从历史记录重新计算。不带 cursor 则查询当前版本。
+
 返回 `{items,total,as_of_seq,next_cursor}`，每页至多 30 项。整页超过 500,000 字符时，先省略 `auxiliary`，仍超限时再省略 `selected_runs`。若只保留主指标也超限，才省略整个 `result`。响应分别用 `auxiliary_omitted`、`primary_only` 或 `results_omitted` 标明省略范围。前沿成员、来源和分页信息保持不变。完整结果可用 `get_worker` 单独查询或查看 baseline 文件。正常返回的字段如下。
 
 | 字段                    | 含义                                                    |

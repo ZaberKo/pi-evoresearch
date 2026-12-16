@@ -192,6 +192,32 @@ export function workerReviewers(
     .map((row) => loadRuntime(store, row));
 }
 
+/** A Worker or its Reviewer can still hold a slot after the Worker finishes. */
+export function workersAwaitingCleanup(store: Store, researchId: string) {
+  return store.orm
+    .select({
+      role: agentRuntimes.role,
+      id: agentRuntimes.agent_id,
+      worker: sql<
+        string | null
+      >`json_extract(${agentRuntimes.data}, '$.worker_id')`,
+    })
+    .from(agentRuntimes)
+    .where(
+      and(
+        eq(agentRuntimes.research_id, researchId),
+        inArray(
+          sql`json_extract(${agentRuntimes.data}, '$.guard.cleanup.status')`,
+          ["pending", "unconfirmed"],
+        ),
+      ),
+    )
+    .all()
+    .flatMap(({ role, id, worker }) =>
+      role === "worker" ? [id] : worker ? [worker] : [],
+    );
+}
+
 export function listRoleRuntimes(
   store: Store,
   researchId: string,

@@ -4,7 +4,7 @@ import { migratePaths } from "./migrations/v13.js";
 import { fail } from "../util.js";
 
 // Covers SQL structure and the serialized data and events.
-export const DATA_FORMAT_VERSION = 15;
+export const DATA_FORMAT_VERSION = 16;
 const FIRST_MIGRATABLE_VERSION = 11;
 
 // Each entry upgrades the database by one format. A missing entry ends the path.
@@ -29,6 +29,7 @@ const upgrades = new Map<number, Upgrade>([
     },
   ],
   [14, { sql: new URL("../../drizzle/0004_v14_to_v15.sql", import.meta.url) }],
+  [15, { sql: new URL("../../drizzle/0005_v15_to_v16.sql", import.meta.url) }],
 ]);
 
 export function databaseFormat(db: Database.Database): number {

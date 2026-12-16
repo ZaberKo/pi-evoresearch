@@ -51,6 +51,11 @@ Git 提交和数据库事务不是一个跨系统原子事务。完成过程必�
 
 格式 14 → 15 删除 `llm_requests` 表及其索引，并清除 `metadata` 中的 `llm_schedule_sequence/<research_id>` 和 `llm_last_source/<research_id>/<source>`。模型请求队列只在 Supervisor 运行期间存在，迁移不会重新发送模型请求。
 
+格式 15 → 16 新增两个 SQLite 表达式索引，不改写已有记录。
+
+- `evaluations_status` 按研究 ID 和实验状态查找仍需确认的实验。
+- `agent_runtimes_cleanup` 按研究 ID 和进程清理状态查找仍占用名额的 Worker 及其 Reviewer。
+
 ### 路径如何还原
 
 - 每项研究在 `researches.data.project_root` 保存一次仓库绝对路径。任务文件、spec、baseline 证据目录和项目配置来源相对它定位。全局配置和外部 TLS 文件仍使用原路径。

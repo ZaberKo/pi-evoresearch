@@ -133,6 +133,29 @@ async function fixture() {
   return { ...f, started, manager, launch, result, exit };
 }
 
+it("freezes each sibling snapshot once without scanning previous Workers on publication", async () => {
+  const f = await fixture();
+  const a = await f.launch("a");
+  const b = await f.launch("b");
+  const allWorkers = vi.spyOn(f.store, "workers");
+  await f.result("a");
+  await f.result("b");
+  const finalLeaf = f.manager.getLeafId();
+  for (const { workerId } of [a, b])
+    expect(
+      f.store.worker(f.s.research_id, workerId).researcher_session_snapshot
+        ?.leaf_id,
+    ).toBe(finalLeaf);
+  const singleWorker = vi.spyOn(f.store, "worker");
+  f.manager.appendMessage(fauxAssistantMessage("Later discussion"));
+  await f.internal.dispatch("later", "session", {
+    actor: a.args.actor,
+    session: reference(f.manager),
+  });
+  expect(singleWorker).not.toHaveBeenCalled();
+  expect(allWorkers).not.toHaveBeenCalled();
+});
+
 it("keeps launches queued without creating a worktree until their own successful return is saved", async () => {
   const f = await fixture();
   const a = await f.launch("a");

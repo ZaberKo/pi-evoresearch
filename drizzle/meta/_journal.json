@@ -36,6 +36,13 @@
       "when": 1797348866607,
       "tag": "0004_v14_to_v15",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797390025113,
+      "tag": "0005_v15_to_v16",
+      "breakpoints": true
     }
   ]
 }

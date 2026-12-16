@@ -19,11 +19,13 @@ CREATE TABLE reviews(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,work
 CREATE INDEX reviews_worker ON reviews(research_id,worker_id);
 CREATE TABLE evaluations(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,worker_id TEXT NOT NULL,data TEXT NOT NULL);
 CREATE INDEX evaluations_worker ON evaluations(research_id,worker_id);
+CREATE INDEX evaluations_status ON evaluations(research_id,json_extract(data, '$.status'));
 CREATE TABLE inbox(id TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,acknowledged_at REAL,data TEXT NOT NULL);
 CREATE INDEX inbox_pending ON inbox(research_id,acknowledged_at);
 CREATE TABLE receipts(research_id TEXT NOT NULL,request_id TEXT NOT NULL,kind TEXT NOT NULL,response TEXT NOT NULL,request_hash TEXT,PRIMARY KEY(research_id,request_id));
 CREATE TABLE supervisor_runtimes(research_id TEXT NOT NULL REFERENCES researches(id),instance_id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(research_id,instance_id));
 CREATE TABLE agent_runtimes(research_id TEXT NOT NULL REFERENCES researches(id),role TEXT NOT NULL,agent_id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(research_id,role,agent_id));
+CREATE INDEX agent_runtimes_cleanup ON agent_runtimes(research_id,json_extract(data, '$.guard.cleanup.status'));
 CREATE TABLE metadata(key TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL);
 CREATE TABLE capabilities(token_hash TEXT PRIMARY KEY NOT NULL,research_id TEXT NOT NULL,role TEXT NOT NULL,worker_id TEXT);
 CREATE TABLE session_files(research_id TEXT NOT NULL,session_id TEXT NOT NULL,file_path TEXT NOT NULL,PRIMARY KEY(research_id,session_id));
@@ -193,13 +195,16 @@ export function validateSchema(db: Database.Database, path: string): void {
       )
         reject();
       const indexed = db
-        .prepare("SELECT name FROM pragma_index_info(?) ORDER BY seqno")
-        .all(expected.config.name) as { name: string }[];
+        .prepare("SELECT name,cid FROM pragma_index_info(?) ORDER BY seqno")
+        .all(expected.config.name) as { name: string | null; cid: number }[];
       if (
         indexed.length !== expected.config.columns.length ||
         indexed.some((column, index) => {
           const field = expected.config.columns[index]!;
-          return column.name !== ("name" in field ? field.name : undefined);
+          // SQLite reports expression keys with cid = -2 and no column name.
+          return "name" in field
+            ? column.name !== field.name
+            : column.cid !== -2;
         })
       )
         reject();

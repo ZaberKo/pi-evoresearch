@@ -830,6 +830,18 @@ export class Store {
         .run();
     m.effects.message = structuredClone(message);
   }
+  message(researchId: string, messageId: string): InboxMessage | undefined {
+    return this.orm
+      .select({ data: tables.inbox.data })
+      .from(tables.inbox)
+      .where(
+        and(
+          eq(tables.inbox.research_id, researchId),
+          eq(tables.inbox.id, messageId),
+        ),
+      )
+      .get()?.data;
+  }
   messages(researchId: string, pendingOnly = false): InboxMessage[] {
     return this.orm
       .select({ data: tables.inbox.data })

@@ -6,9 +6,15 @@ import type {
   ExperimentResult,
 } from "../protocol/index.js";
 
-function hasCompletedResult(
-  worker: Worker,
-): worker is Worker & { result: ExperimentResult } {
+type MeasurementSource = Pick<Worker, "status" | "finished_at" | "result">;
+type FrontierWorker = MeasurementSource &
+  Pick<Worker, "worker_id" | "branch" | "final_commit"> & {
+    report: Worker["report"] | boolean;
+  };
+
+function hasCompletedResult<T extends MeasurementSource>(
+  worker: T,
+): worker is T & { result: ExperimentResult; finished_at: number } {
   return (
     worker.status === "completed" &&
     Number.isFinite(worker.finished_at) &&
@@ -16,10 +22,10 @@ function hasCompletedResult(
   );
 }
 
-export function validWorkers(
-  workers: Worker[],
+export function validWorkers<T extends MeasurementSource>(
+  workers: T[],
   objectives: Objective[],
-): Worker[] {
+): T[] {
   if (!objectives.length) return [];
   return workers.filter(
     (worker) =>
@@ -40,7 +46,7 @@ export interface ResultPoint {
 }
 
 export function resultPoints(
-  snapshot: Pick<Snapshot, "research" | "workers" | "task">,
+  snapshot: Pick<Snapshot, "research" | "task"> & { workers: FrontierWorker[] },
 ): ResultPoint[] {
   const { research, workers } = snapshot;
   const baseline = research.baseline;
@@ -67,7 +73,7 @@ export function resultPoints(
         result: worker.result!,
         commit: worker.final_commit,
         report_path: worker.report ? deliveryFile(worker, "report.md") : null,
-        accepted_at: worker.finished_at ?? worker.created_at,
+        accepted_at: worker.finished_at!,
       })),
   ];
 }

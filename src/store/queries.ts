@@ -20,7 +20,13 @@ import { PopulationReader } from "./population.js";
 import type { StoredWorker } from "./paths.js";
 import { workers } from "./schema.js";
 import { fail, hash, id } from "../util.js";
-import { paretoFront, resultPoints } from "../domain/frontier.js";
+import { workerBranch } from "../worker-paths.js";
+import { researchTask } from "../task/index.js";
+import {
+  paretoFront,
+  resultPoints,
+  type ResultPoint,
+} from "../domain/frontier.js";
 
 export type PublicWorker = Omit<Worker, "researcher_session_snapshot">;
 export function publicWorker(worker: Worker): PublicWorker {
@@ -55,6 +61,7 @@ export const MAX_WORKER_LIST_CHARS = MAX_WORKER_OUTPUT_CHARS;
 
 export class Queries {
   private readonly population: PopulationReader;
+  private lastFrontier?: { seq: number; rows: ResultPoint[] };
   // One snapshot per Pi session. A delegated investigation must never replace
   // the owning role's pagination snapshot, even for an identical query.
   private readonly workerLists = new Map<
@@ -339,34 +346,92 @@ export class Queries {
     }
   }
 
+  /** A ranking needs the measurements and Git references, never the report bodies. */
+  private measuredWorkers() {
+    return this.store.orm
+      .select({
+        worker_id: workers.id,
+        status: workers.status,
+        finished_at: sql<
+          number | null
+        >`json_extract(${workers.data}, '$.finished_at')`,
+        final_commit: sql<
+          string | null
+        >`json_extract(${workers.data}, '$.final_commit')`,
+        report: sql<number>`json_type(${workers.data}, '$.report') = 'object'`,
+        result: sql<string | null>`json_extract(${workers.data}, '$.result')`,
+      })
+      .from(workers)
+      .where(
+        and(
+          this.workersOwnedBy([
+            this.researchId,
+            ...this.population.ancestorIds(),
+          ]),
+          eq(workers.status, "completed"),
+        ),
+      )
+      .all()
+      .map((row) => ({
+        ...row,
+        branch: workerBranch(row.worker_id),
+        report: Boolean(row.report),
+        result:
+          row.result === null
+            ? null
+            : (JSON.parse(row.result) as Worker["result"]),
+      }));
+  }
+
   frontier(cursor?: string) {
     const query = hash(this.researchId + ":frontier");
-    const latest = this.store.getResearch(this.researchId).state_version;
-    const { seq, offset } =
-      cursor === undefined
-        ? { seq: latest, offset: 0 }
-        : this.readCursor(cursor, query);
-    if (
-      seq === undefined ||
-      !Number.isSafeInteger(seq) ||
-      seq < 1 ||
-      seq > latest
-    )
-      fail(
-        "Invalid cursor version. Expected an integer from 1 to " +
-          latest +
-          "; omit cursor for current state.",
-      );
-    const snap = this.population.snapshot(seq);
-    const workers = paretoFront(resultPoints(snap), snap.task.primary).sort(
-      (a, b) =>
+    const position =
+      cursor === undefined ? undefined : this.readCursor(cursor, query);
+    const offset = position?.offset ?? 0;
+    // Only committed versions are safe to reuse after a transaction rolls back.
+    const cacheable = !this.store.db.inTransaction;
+    const source = this.store.read(() => {
+      const research = this.store.getResearch(this.researchId);
+      const latest = research.state_version;
+      const seq = position ? position.seq : latest;
+      if (
+        seq === undefined ||
+        !Number.isSafeInteger(seq) ||
+        seq < 1 ||
+        seq > latest
+      )
+        fail(
+          "Invalid cursor version. Expected an integer from 1 to " +
+            latest +
+            "; omit cursor for current state.",
+        );
+      if (cacheable && this.lastFrontier?.seq === seq) return this.lastFrontier;
+      const current =
+        seq === latest
+          ? {
+              research,
+              task: researchTask(research),
+              workers: this.measuredWorkers(),
+            }
+          : undefined;
+      return { seq, current };
+    });
+    const { seq } = source;
+    let rows: ResultPoint[];
+    if ("rows" in source) rows = source.rows;
+    else {
+      // Historical replay can reuse checkpoints outside the live read transaction.
+      const snap = source.current ?? this.population.snapshot(seq);
+      rows = paretoFront(resultPoints(snap), snap.task.primary).sort((a, b) =>
         a.source === b.source
           ? a.id.localeCompare(b.id)
           : a.source === "baseline"
             ? -1
             : 1,
-    );
-    if (cursor !== undefined && offset >= workers.length) fail(invalidCursor);
-    return this.page(workers, seq, offset, query);
+      );
+    }
+    if (cursor !== undefined && offset >= rows.length) fail(invalidCursor);
+    if (cacheable) this.lastFrontier = { seq, rows };
+    return structuredClone(this.page(rows, seq, offset, query));
   }
 }

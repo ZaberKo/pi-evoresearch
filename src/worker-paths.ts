@@ -1,9 +1,12 @@
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { CompletionRecord, Evaluation, Worker } from "./protocol/index.js";
 import { fail, inside } from "./util.js";
+export function workerBranch(workerId: string) {
+  return "evo-" + workerId;
+}
 export function workerPaths(directory: string, workerId: string) {
   const worktree_path = join(directory, "worktrees", workerId);
-  const branch = "evo-" + workerId;
+  const branch = workerBranch(workerId);
   const experiment_path = join(worktree_path, branch);
   return {
     worktree_path,

@@ -576,6 +576,20 @@ describe("SQLite historical queries", () => {
     ]);
   });
 
+  it("never shares a frontier with a transaction that rolls back", () => {
+    const { store, add, queries, research } = fixture();
+    const worker = add(2);
+    const before = queries.frontier();
+    expect(() =>
+      store.mutate(research.research_id, "trial", (m) => {
+        store.saveWorker(m, { ...worker, result: null, status: "failed" });
+        expect(queries.frontier().items[0]!.source).toBe("baseline");
+        throw new Error("abort trial");
+      }),
+    ).toThrow("abort trial");
+    expect(queries.frontier()).toEqual(before);
+  });
+
   it("keeps frontier pages ordered when the latest snapshot becomes historical", () => {
     const { store, add, queries, research } = fixture();
     for (let n = 35; n >= 1; n--) {
@@ -587,9 +601,17 @@ describe("SQLite historical queries", () => {
         }),
       );
     }
+    const replay = vi.spyOn(store, "snapshot");
     const first = queries.frontier();
+    first.items[0]!.result.primary.loss = 42;
+    expect(queries.frontier().items[0]!.result.primary.loss).toBe(1);
     add(0);
     const next = queries.frontier(first.next_cursor!);
+    expect(replay).not.toHaveBeenCalled();
+    expect(queries.frontier().total).toBe(1);
+    // Eviction must not invalidate the old cursor or silently use current data.
+    expect(queries.frontier(first.next_cursor!)).toEqual(next);
+    expect(replay).toHaveBeenCalledOnce();
     expect(next.as_of_seq).toBe(first.as_of_seq);
     expect([...first.items, ...next.items].map((w) => w.worker_id)).toEqual(
       Array.from(

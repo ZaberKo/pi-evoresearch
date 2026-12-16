@@ -136,6 +136,33 @@ it("counts parent and child summaries once and excludes helper tool-result aggre
     (await reader.read([parentPath, child.getSessionFile()!])).total_tokens,
   ).toBe(220);
 });
+it("counts helpers discovered in a partial batch and rechecks removed or restored files", async () => {
+  const parent = manager();
+  const helper = manager();
+  reply(parent);
+  reply(helper);
+  const helperPath = helper.getSessionFile()!;
+  parent.appendCustomEntry(helperSessionType, { file_path: helperPath });
+  const paths = [parent.getSessionFile()!];
+  for (let i = 0; i < 34; i++) {
+    const session = manager();
+    reply(session);
+    paths.push(session.getSessionFile()!);
+  }
+  paths.push(paths[0]!);
+  const reader = new ResearchUsageReader();
+  const complete = { total_tokens: 36 * 37, incomplete: false };
+  expect(await reader.read(paths)).toMatchObject(complete);
+  const saved = readFileSync(helperPath);
+  rmSync(helperPath);
+  expect(await reader.read(paths)).toMatchObject({
+    total_tokens: 35 * 37,
+    incomplete: true,
+  });
+  writeFileSync(helperPath, saved);
+  expect(await reader.read(paths)).toMatchObject(complete);
+});
+
 it("includes Pi native compaction usage and flags missing helper records", async () => {
   const session = manager();
   reply(session, usage(0, 0, 0, 0));

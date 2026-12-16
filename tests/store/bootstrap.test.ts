@@ -238,9 +238,9 @@ it("keeps the initial SQLite schema aligned with the typed Drizzle tables", asyn
     for (const idx of config.indexes) {
       const fields = db.db
         .prepare("SELECT name FROM pragma_index_info(?) ORDER BY seqno")
-        .all(idx.config.name) as { name: string }[];
+        .all(idx.config.name) as { name: string | null }[];
       expect(fields.map((f) => f.name)).toEqual(
-        idx.config.columns.map((c) => ("name" in c ? c.name : undefined)),
+        idx.config.columns.map((c) => ("name" in c ? c.name : null)),
       );
     }
     const foreignKeys = db.db

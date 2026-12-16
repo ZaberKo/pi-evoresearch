@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
   index,
@@ -76,7 +77,13 @@ export const evaluations = sqliteTable(
     worker_id: text().notNull(),
     data: text({ mode: "json" }).$type<StoredEvaluation>().notNull(),
   },
-  (t) => [index("evaluations_worker").on(t.research_id, t.worker_id)],
+  (t) => [
+    index("evaluations_worker").on(t.research_id, t.worker_id),
+    index("evaluations_status").on(
+      t.research_id,
+      sql`json_extract(${t.data}, '$.status')`,
+    ),
+  ],
 );
 export const inbox = sqliteTable(
   "inbox",
@@ -122,7 +129,13 @@ export const agentRuntimes = sqliteTable(
     agent_id: text().notNull(),
     data: text({ mode: "json" }).$type<StoredAgentRuntime>().notNull(),
   },
-  (t) => [primaryKey({ columns: [t.research_id, t.role, t.agent_id] })],
+  (t) => [
+    primaryKey({ columns: [t.research_id, t.role, t.agent_id] }),
+    index("agent_runtimes_cleanup").on(
+      t.research_id,
+      sql`json_extract(${t.data}, '$.guard.cleanup.status')`,
+    ),
+  ],
 );
 export const metadata = sqliteTable("metadata", {
   key: text().primaryKey(),

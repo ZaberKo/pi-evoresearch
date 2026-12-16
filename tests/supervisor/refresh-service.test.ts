@@ -1,10 +1,28 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import { mkdir, writeFile, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { useServiceFixture, passReview } from "../support/service.js";
 
 const { serviceFixture } = useServiceFixture();
+
+it("acknowledges only the requested inbox IDs and tolerates repeated delivery", async () => {
+  const f = await serviceFixture();
+  const first = f.service.message("First", "queue", "first").result.message_id;
+  const second = f.service.message("Second", "queue", "second").result
+    .message_id;
+  const scan = vi.spyOn(f.db, "messages");
+  f.service.acknowledge([first, "missing"], f.actor, "ack");
+  const seq = f.service.research().state_version;
+  f.service.acknowledge([first], f.actor, "retry");
+  expect(f.service.research().state_version).toBe(seq);
+  expect(scan).not.toHaveBeenCalled();
+  expect(f.db.message(f.s.research_id, first)?.acknowledged_at).toBeTypeOf(
+    "number",
+  );
+  expect(f.db.message(f.s.research_id, second)?.acknowledged_at).toBeNull();
+  expect(f.db.message("other", first)).toBeUndefined();
+});
 
 async function successfulExecution(
   f: Awaited<ReturnType<typeof serviceFixture>>,

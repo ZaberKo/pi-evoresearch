@@ -3,7 +3,7 @@ import { PendingRunChanges, workerBranchHead } from "../evaluation/worktree.js";
 import { archiveRunOutputs } from "../evaluation/run-archive.js";
 import { ResearchLifecycle, type LiveAgent } from "./research-lifecycle.js";
 import { PopulationReader } from "../store/population.js";
-import { listRoleRuntimes, readRoleRuntime } from "./role-runtime.js";
+import { workersAwaitingCleanup, readRoleRuntime } from "./role-runtime.js";
 import { validateLfsIntegrity } from "../evaluation/tooling.js";
 import {
   experimentRelativePath,
@@ -74,6 +74,11 @@ export interface Actor {
   token: string;
   nonce?: string;
 }
+const unsettledStatuses: Evaluation["status"][] = [
+  "starting",
+  "running",
+  "unknown",
+];
 function evaluationCapacityLimit(limits: TaskLimits): number | null {
   return limits.max_parallel_evaluations ?? limits.max_concurrent_workers;
 }
@@ -114,6 +119,7 @@ export interface ResearchServiceOptions {
   beforeAdmission?: () => void;
   liveAgents?: () => readonly LiveAgent[];
   onPause?: () => void;
+  onLaunch?: (workerId: string, source: SessionRef, requestId: string) => void;
 }
 export class ResearchService {
   readonly lifecycle: ResearchLifecycle;
@@ -144,37 +150,27 @@ export class ResearchService {
     const ids = new Set(
       this.store.workerIds(this.researchId, NONTERMINAL_WORKER_STATUSES),
     );
-    for (const { runtime } of listRoleRuntimes(this.store, this.researchId)) {
-      if (
-        runtime.worker_id &&
-        runtime.cleanup &&
-        runtime.cleanup.status !== "confirmed"
-      )
-        ids.add(runtime.worker_id);
-    }
+    for (const id of workersAwaitingCleanup(this.store, this.researchId))
+      ids.add(id);
     return ids;
   }
   /** An uncertain outcome remains history after its Worker and guards stop. */
   private reservedEvaluationCount(): number {
+    const runs = this.store.evaluations(
+      this.researchId,
+      undefined,
+      unsettledStatuses,
+    );
+    if (!runs.length) return 0;
     const workerIds = this.reservedWorkerIds();
-    return this.store
-      .evaluations(this.researchId)
-      .filter(
-        (evaluation) =>
-          workerIds.has(evaluation.worker_id) &&
-          ["starting", "running", "unknown"].includes(evaluation.status),
-      ).length;
+    return runs.filter((run) => workerIds.has(run.worker_id)).length;
   }
   async reconcileExecutions(workerId?: string) {
     const owner = this.research();
     if (isResearchStopped(owner)) return [];
     const inspected = await Promise.all(
       this.store
-        .evaluations(this.researchId, workerId, [
-          "starting",
-          "running",
-          "unknown",
-        ])
+        .evaluations(this.researchId, workerId, unsettledStatuses)
         .map(async (evaluation) => ({
           evaluation,
           state: await executionProcessState(
@@ -543,7 +539,7 @@ export class ResearchService {
       parentCommit = parent.final_commit;
     }
     const workerId = id();
-    return this.store.mutate(
+    const accepted = this.store.mutate(
       this.researchId,
       "proposal_accepted",
       (m) => {
@@ -615,6 +611,9 @@ export class ResearchService {
       requestId,
       fingerprint,
     );
+    if (!accepted.duplicate && researcherSessionSnapshot)
+      this.options.onLaunch?.(workerId, researcherSessionSnapshot, requestId);
+    return accepted;
   }
   pause(requestId?: string) {
     return this.lifecycle.pause(requestId);
@@ -664,9 +663,7 @@ export class ResearchService {
         "message_acknowledged",
         (m) => {
           this.verify(actor, ["researcher"]);
-          const message = this.store
-            .messages(this.researchId)
-            .find((x) => x.message_id === messageId);
+          const message = this.store.message(this.researchId, messageId);
           if (message && !message.acknowledged_at)
             this.store.saveMessage(m, {
               ...message,
@@ -713,7 +710,7 @@ export class ResearchService {
         worker.status === "evaluating" ||
         this.store
           .evaluations(this.researchId, workerId)
-          .some((e) => ["starting", "running", "unknown"].includes(e.status)) ||
+          .some((e) => unsettledStatuses.includes(e.status)) ||
         this.store.reviews(this.researchId, workerId).some(isReviewActive)
       )
         fail(
@@ -896,14 +893,8 @@ export class ResearchService {
           ) !== reviewFingerprint
         )
           fail("Review changed during experiment admission; retry the request");
-        const all = this.store.evaluations(this.researchId);
-        if (
-          all.some(
-            (e) =>
-              e.worker_id === workerId &&
-              ["starting", "running", "unknown"].includes(e.status),
-          )
-        )
+        const runs = this.store.evaluations(this.researchId, workerId);
+        if (runs.some((run) => unsettledStatuses.includes(run.status)))
           fail("Worker already has an execution");
         const evaluationLimit = evaluationCapacityLimit(m.research.limits);
         if (
@@ -912,9 +903,7 @@ export class ResearchService {
         )
           fail("Execution capacity full", "capacity_full");
         const runNumber =
-          all
-            .filter((e) => e.worker_id === workerId)
-            .reduce((max, e) => Math.max(max, e.run_number), 0) + 1;
+          runs.reduce((max, e) => Math.max(max, e.run_number), 0) + 1;
         const paths = runPaths(w.experiment_path, runNumber);
         const evaluation: Evaluation = {
           evaluation_id: id(),
@@ -1001,7 +990,7 @@ export class ResearchService {
         fail("Research instance changed while verifying execution outcome");
     };
     const evaluation = this.store.evaluation(this.researchId, evalId);
-    if (!["starting", "running", "unknown"].includes(evaluation.status))
+    if (!unsettledStatuses.includes(evaluation.status))
       fail("Execution is already final");
     const worker = this.store.worker(this.researchId, evaluation.worker_id);
     const launchHead = this.evaluationHeads.get(evalId);
@@ -1020,7 +1009,7 @@ export class ResearchService {
         (m) => {
           requireOwner(m.research);
           const e = this.store.evaluation(this.researchId, evalId);
-          if (!["starting", "running", "unknown"].includes(e.status))
+          if (!unsettledStatuses.includes(e.status))
             fail("Execution is already final");
           e.status = "unknown";
           e.error = executionError(
@@ -1117,7 +1106,7 @@ export class ResearchService {
       (m) => {
         requireOwner(m.research);
         const e = this.store.evaluation(this.researchId, evalId);
-        if (!["starting", "running", "unknown"].includes(e.status))
+        if (!unsettledStatuses.includes(e.status))
           fail("Execution is already final");
         if (
           e.pid !== evaluation.pid ||
@@ -1198,11 +1187,7 @@ export class ResearchService {
     // framework-owned records. Agents do not construct an aggregate result.
     const validated = await this.validateWorker(workerId, "completion");
     const evaluations = this.store.evaluations(this.researchId, workerId);
-    if (
-      evaluations.some((run) =>
-        ["starting", "running", "unknown"].includes(run.status),
-      )
-    )
+    if (evaluations.some((run) => unsettledStatuses.includes(run.status)))
       fail("Finish or resolve all executions before closing this Worker");
     let result: ExperimentResult | null = null;
     if (status === "completed") {

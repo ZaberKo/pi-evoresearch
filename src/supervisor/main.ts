@@ -1,7 +1,7 @@
+import { PendingLaunches } from "./pending-launches.js";
 import { AgentStorageError } from "./errors.js";
 import {
   undeliveredLaunchReason,
-  launchStatuses,
   mayHaveUndeliveredLaunch,
 } from "./worker-launches.js";
 import {
@@ -42,11 +42,7 @@ import {
 } from "../protocol/index.js";
 import { modelRequestState } from "../llm/admission.js";
 import { LLMCoordinator } from "../llm/coordinator.js";
-import {
-  assertClosedBranch,
-  completeLaunchSnapshot,
-  recordedLaunchResult,
-} from "../pi/context.js";
+import { assertClosedBranch } from "../pi/context.js";
 import { readRecordedSessionAsync } from "../pi/session-records.js";
 import type { Compact, Submit } from "../runner/rpc.js";
 import type { RunnerOptions } from "../runner/main.js";
@@ -123,9 +119,7 @@ export class Supervisor {
   private readonly cancelledEvaluations = new Map<string, Set<string>>();
   private reviewerContexts = new Map<string, ReviewerBackground>();
   readonly operations: OperationQueue;
-  private completedLaunchSnapshots = new Set<string>();
-  /** Updated by session publications; queued launches do not poll their JSONL. */
-  private launchResults = new Map<string, "pending" | "succeeded" | "failed">();
+  private readonly launches: PendingLaunches;
   private roles = new Map<string, LiveRole>();
   private exitedTargets?: Set<string>;
   private retired = false;
@@ -236,7 +230,10 @@ export class Supervisor {
     );
     store.llmCounts = (id) =>
       id === researchId ? this.llm.counts() : undefined;
+    this.launches = new PendingLaunches(store, researchId);
     this.service = new ResearchService(store, researchId, {
+      onLaunch: (id, source, requestId) =>
+        this.launches.accepted(id, source, requestId),
       onPause: () => this.llm.suspend(),
       beforeAdmission: () => this.requireOpen(),
       liveAgents: () =>
@@ -756,89 +753,34 @@ export class Supervisor {
       return {};
     });
     if (actor.role === "researcher" && !initializationFailed)
-      for (const worker of this.store.workers(this.researchId)) {
-        if (
-          worker.researcher_session_snapshot?.file_path === session.file_path
-        ) {
-          if (mayHaveUndeliveredLaunch(worker))
-            this.observeLaunchResult(worker);
-          this.finalizeResearcherSnapshot(worker.worker_id);
-        }
-      }
-  }
-  private observeLaunchResult(worker: Worker) {
-    const recorded = this.launchResults.get(worker.worker_id);
-    // Saved returns are immutable; publications only need to recheck pending calls.
-    if (recorded && recorded !== "pending") return recorded;
-    const source = worker.researcher_session_snapshot;
-    if (!source) return "succeeded" as const;
-    const state = recordedLaunchResult(
-      source,
-      this.service.research().directory,
-      this.store.proposalRequest(this.researchId, worker.worker_id),
-    );
-    this.launchResults.set(worker.worker_id, state);
-    return state;
+      this.launches.published(session);
   }
   private async withdrawLaunch(worker: Worker): Promise<void> {
     if (!(await this.closeWorkerProcesses(worker, undeliveredLaunchReason)))
       return;
     await removeWorkerWorktree(researchTask(this.service.research()), worker);
     this.service.failUndeliveredLaunch(worker.worker_id);
-    this.launchResults.delete(worker.worker_id);
+    this.launches.withdrawn(worker.worker_id);
   }
   private async settleWorkerLaunches(sourceEnded: boolean): Promise<boolean> {
     let settled = true;
-    for (const id of this.store.workerIds(this.researchId, launchStatuses)) {
-      const previous = this.launchResults.get(id);
-      if (previous === "succeeded" || (previous === "pending" && !sourceEnded))
-        continue;
+    for (const id of this.launches.withdrawals(sourceEnded)) {
       const worker = this.store.worker(this.researchId, id);
-      if (!mayHaveUndeliveredLaunch(worker)) continue;
-      const result = this.observeLaunchResult(worker);
-      if (result === "failed" || (sourceEnded && result === "pending")) {
-        await this.withdrawLaunch(worker);
-        if (
-          mayHaveUndeliveredLaunch(
-            this.store.worker(this.researchId, worker.worker_id),
-          )
-        )
-          settled = false;
+      if (!mayHaveUndeliveredLaunch(worker)) {
+        this.launches.withdrawn(id);
+        continue;
       }
+      await this.withdrawLaunch(worker);
+      if (this.launches.awaitingReturn(id)) settled = false;
     }
     return settled;
   }
   private finalizeResearcherSnapshot(workerId: string): boolean {
-    const worker = this.store.worker(this.researchId, workerId);
-    const initial = worker.researcher_session_snapshot;
-    if (!initial || this.completedLaunchSnapshots.has(initial.branch_hash))
-      return true;
-    const complete = completeLaunchSnapshot(
-      initial,
-      this.service.research().directory,
-      !!this.runtime("researcher")?.done &&
-        !this.roleFinishing(this.runtime("researcher")!),
+    const researcher = this.runtime("researcher");
+    return this.launches.finalizeSnapshot(
+      workerId,
+      !!researcher?.done && !this.roleFinishing(researcher),
     );
-    if (!complete) return false;
-    this.completedLaunchSnapshots.add(complete.branch_hash);
-    if (complete.leaf_id !== initial.leaf_id)
-      this.store.mutate(
-        this.researchId,
-        "researcher_session_snapshot_completed",
-        (m) => {
-          const current = this.store.worker(this.researchId, workerId);
-          if (
-            current.researcher_session_snapshot?.branch_hash !==
-            initial.branch_hash
-          )
-            return;
-          this.store.saveWorker(m, {
-            ...current,
-            researcher_session_snapshot: complete,
-          });
-        },
-      );
-    return true;
   }
   private async requestReview(
     actor: Actor,
@@ -1636,10 +1578,7 @@ export class Supervisor {
       if (TERMINAL_WORKERS.has(worker.status) || worker.status === "cancelling")
         continue;
       if (worker.status === "queued") {
-        const launch =
-          this.launchResults.get(worker.worker_id) ??
-          this.observeLaunchResult(worker);
-        if (launch !== "succeeded") continue;
+        if (this.launches.awaitingReturn(worker.worker_id)) continue;
         try {
           await createWorktree(researchTask(research), worker);
           await mkdir(worker.experiment_path, {
