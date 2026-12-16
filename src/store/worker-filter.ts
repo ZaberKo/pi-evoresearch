@@ -66,13 +66,13 @@ const parser = new MongoQueryParser({
 });
 function orderedComparison(matches: (order: number) => boolean): typeof lt {
   return (condition, value, context) => {
-    // UCAST orders null/missing values before numbers. A missing timestamp or
-    // metric is not a measured value and must not satisfy a range condition.
+    // Even inclusive ranges must exclude missing values and nulls.
     const actual = context.get(value, condition.field);
-    const test = (item: unknown) =>
-      ["number", "string", "boolean"].includes(typeof item) &&
-      typeof item === typeof condition.value &&
-      matches(context.compare(item, condition.value));
+    const test = (item: unknown) => {
+      if (!["number", "string", "boolean"].includes(typeof item)) return false;
+      const order = context.compare(item, condition.value);
+      return order !== null && matches(order);
+    };
     return Array.isArray(actual) ? actual.some(test) : test(actual);
   };
 }

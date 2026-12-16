@@ -41,6 +41,14 @@ it("filters literal dotted metric keys and nested auxiliary fields", () => {
   ).toBe(true);
 });
 
+it("excludes missing, null and nonnumeric metrics from inclusive numeric ranges", () => {
+  const matches = workerFilter({ "result.auxiliary.score": { $lte: 1 } });
+  const scores = [undefined, null, "1", false, 0, 1, 2];
+  expect(
+    scores.filter((score) => matches({ result: { auxiliary: { score } } })),
+  ).toEqual([0, 1]);
+});
+
 it.each([
   [{ "assignment.content": { $regex: 1 } }, "$regex expects a pattern string"],
   [{ "assignment.content": { $regex: "[" } }, "Invalid regular expression"],

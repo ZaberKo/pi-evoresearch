@@ -34,6 +34,9 @@ function configuredWaitToolName(): string {
   return defaultWaitToolName;
 }
 
+// TODO: Retest explicit mcp:<server> tool selectors after pi-subagents fixes
+// https://github.com/nicobailon/pi-subagents/issues/3510. On Pi 1.10.0 the
+// plugin can check for tools before the child's MCP server is ready.
 export async function subagentsExtension(options: {
   role: Role;
   installation: SubagentsInstallation;
