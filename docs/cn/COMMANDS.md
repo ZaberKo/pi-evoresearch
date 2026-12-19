@@ -108,7 +108,7 @@ proposal 总数、研究时间和 Worker 并发上限只限制是否接收新 Wo
 
 交互式 `start` 从当前检出目录的 `.evoresearch/<research_id>/` 取得 ID，按 ID 查询当前 Pi 数据库。只有 `project_root` 与当前项目根目录一致、曾启动 Supervisor 且已停止的研究才能进入派生列表。列表按数据库中的 `created_at` 从新到旧排列。没有候选项时直接新建独立研究。选定派生来源后，启动前仍会检查任务与 baseline 是否兼容。
 
-新建和派生都会读取当前框架配置。同项目同时只允许一个运行中的 Research（包括暂停状态）；`start` 发现活实例时拒绝重复启动，提示先 attach，必要时 stop。派生创建独立研究条目与 Researcher 会话，保留对原 Worker 记录的读取，不重启旧 Worker。当前没有单独的 `budget` 命令。
+新建和派生都会读取当前框架配置。同一 Git 仓库的所有关联 worktree 同时只允许一项研究运行（包括暂停状态）。即使研究目录丢失，仍在运行的研究也会阻止 `start` 和 `clean`。派生创建独立研究条目与 Researcher 会话，保留对原 Worker 记录的读取，不重启旧 Worker。当前没有单独的 `budget` 命令。
 
 `stop` 等待角色、托管进程和日志收尾，前台 Pi 保持运行。若等待超时，明确提示仍在停止，旧研究继续占用项目；后台收尾完成后才可再次 start。后台运行不等于电脑重启后自动恢复。
 

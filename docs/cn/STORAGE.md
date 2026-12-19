@@ -141,17 +141,26 @@ Windows 先探测 PID 是否存在，明确已退出时不再启动 PowerShell �
 
 这里的补记写入 SQLite 的状态、事件和错误详情，不向原生 Pi JSONL 伪造 Assistant 报错或工具返回。会话查看仍以最后成功登记的会话引用和读取边界为准；Supervisor 消失后角色写入 JSONL、但未能登记的尾部内容不会自动扩大这个边界，内存里尚未落盘的流式内容也无法恢复。实验 `execution.log` 保留在文件系统中，不记录文件长度、不生成日志增长事件，不从残缺输出推断成功。强杀后的展示按最后保存的状态尽力提供已有内容与中断原因，不补造丢失的输出；停止与历史视图清空 LLM 占用、实验等待队列及 TPS 等实时读数。
 
-新的 Pi 通过 `/evoresearch attach` 连接仍在运行的 Supervisor，继续查看和输入；连接已停止记录时仅查看，不启动角色。`/evoresearch start` 在交互界面发现同项目、同一份 `research.md` 的已停止研究时，提供全新开始或从已停止研究派生的选择：
+`start`、`attach` 和 `clean` 的选择列表都从当前 Git 工作区的 `.evoresearch/<research_id>/` 读取 ID，再按 ID 查询当前 Pi 的 SQLite 数据库，只保留 `project_root` 与工作区根目录一致的记录。列表按数据库中的 `created_at` 从新到旧排列。
+
+交互式 `start` 只提供曾启动 Supervisor 且已停止的研究作为派生来源。没有候选时直接新建独立研究。有候选时，可选择全新开始或从旧研究派生。
 
 - **全新开始**：创建独立 `research_id`，冻结当前任务、baseline 和配置，使用干净的上下文；刷新计数从 0 开始，旧研究保持独立。
 - **从旧研究派生**：创建新的 `research_id`、研究目录、配置快照和 Researcher 会话。新一轮使用当前任务限制，时长预算和 proposal 计数从零开始。TUI 和 Dashboard 展示沿派生路径累计的研究时长和 token 用量。只有任务与评测 baseline 保持一致时才能派生。原研究保持已停止，仍可从同一项记录再次派生。
-- **继承的数据**：新研究可以查询祖先 Worker 的结果、审查、运行日志及原生会话。已完成 Worker 可以用作新 Worker 的代码父代。Researcher 按启动时的选择，从摘要或原对话继续。原研究的记录、Agent 和实验进程仍归原研究。每段研究独立保存事件，Dashboard 在回放时沿父子关系依次读取。
+
+派生后，新研究可以查询祖先 Worker 的结果、审查、运行日志及原生会话。已完成 Worker 可以用作新 Worker 的代码父代。Researcher 按启动时的选择，从摘要或原对话继续。原研究的记录、Agent 和实验进程仍归原研究。每段研究独立保存事件，Dashboard 在回放时沿父子关系依次读取。
 
 `start [user_prompt]` 的可选输入在取得 Supervisor 管理权的同一事务中保存到 Research 的 `startup_input`，随后加入新 Researcher 的首轮消息；认领失败不覆盖它。不传或只传空白时清除该字段，历史事件及会话保留原内容。resume 沿用原会话，不重复追加该输入。
 
-首次 `start` 成功后自动 attach 到该 Research，后续操作针对它；Pi `/reload` 保留当前进程中的选择。`attach` 无参数时列出当前 Git 项目的研究，传 `research_id` 时直接连接。`view` 和 `dashboard` 未 attach 时会报错，不自动选择研究。`start` 发现已有活实例时拒绝重复启动，提示先 attach，必要时停止它。派生启动独立实例，原研究的暂停和预算不参与新实例。无交互界面的 `start` 在没有活实例时直接创建新研究。
+`start` 和 `clean` 还会检查整个 Git 仓库的运行状态。即使活跃研究位于另一个关联 worktree，或研究目录已丢失，它仍会阻止新研究启动和手动清理。无交互界面的 `start` 在没有活实例时直接创建新研究。
 
-attach 首先在 SQLite 原子占用该研究，运行中和已停止的记录均只允许一个 Pi attach；原 Pi detach、退出或被确认已退出后，另一 Pi 才可接手。运行中连接已发布的 Supervisor 内部 API，并核对研究 ID 和实例 ID。已停止记录由当前 Pi 创建随机回环端口的只读 API，供 TUI 获取保存状态；两者均不提供网页。`dashboard` 按需在当前 Pi 启动独立网页服务，运行中将已认证 API 请求转发到 Supervisor，停止后直接读取保存记录。网页服务优先使用研究配置端口，占用时改用系统分配端口。stop、detach、切换 attachment 或退出 Pi 都关闭网页服务；stop 保留只读 attachment 及其占用，不自动重开网页。只读服务不轮询其他 Pi；实时网页仅保留 Supervisor 进程退出检测。
+`start` 成功后自动连接新研究，Pi `/reload` 保留当前连接。`view` 和 `dashboard` 只使用已有连接。
+
+`attach <research_id>` 跳过菜单。无论 ID 来自菜单还是手动输入，连接前都会检查本地研究目录和数据库中的项目归属。检查通过后，Pi 才在 SQLite 中原子认领该研究。每项研究同时只允许一个 Pi 连接，原 Pi 断开或退出后另一 Pi 才能接手。
+
+研究运行时，Pi 连接 Supervisor 的内部 API，核对研究 ID 和实例 ID。研究已停止时，Pi 在打开只读查看服务前再次检查项目清理锁和研究目录。若正在清理或目录已消失，连接失败并释放本次新认领的占用。两种 API 都仅供本机访问，不提供网页。
+
+`dashboard` 按需在当前 Pi 启动独立网页服务，运行中将已认证 API 请求转发到 Supervisor，停止后直接读取保存记录。网页服务优先使用研究配置端口，占用时改用系统分配端口。stop、detach、切换 attachment 或退出 Pi 都关闭网页服务；stop 保留只读 attachment 及其占用，不自动重开网页。只读服务不轮询其他 Pi；实时网页仅保留 Supervisor 进程退出检测。
 
 `researcher_refresh_count` 仅统计成功的主动 refresh：摘要和新会话位置保存成功后增加一次，重复登记不重复增加。失败、尚未完成、从旧研究派生、API 恢复、内部故障恢复和退出状态核对都不增加。运行身份由已有 nonce/token 校验，refresh 来源按请求关联，不依赖这个统计值。
 
@@ -195,7 +204,7 @@ Supervisor 的凭据还记录启动它的 Supervisor PID 和启动身份（`owne
 
 ### 手动清理
 
-`/evoresearch clean` 先列出当前检出目录下的 `.evoresearch/<research-id>/`，再用当前 Pi 数据库中的 `project_root` 核对归属。手动删除研究目录会让该研究从 `start` 和 `clean` 的候选列表消失，可能留下 Worker 分支和 LFS 文件。自动回收单个 Worker 的 worktree 会保留研究目录，不影响候选列表。确认后，命令重新核对项目、进程和 Git 状态。若项目仍有研究在运行、相关进程退出情况无法确认、worktree 被锁定或移到别处，清理会停止。
+`/evoresearch clean` 先列出当前检出目录下的 `.evoresearch/<research-id>/`，再用当前 Pi 数据库中的 `project_root` 核对归属。手动删除研究目录会让该研究从 `start`、`attach` 和 `clean` 的候选列表消失，可能留下 Worker 分支和 LFS 文件。自动回收单个 Worker 的 worktree 会保留研究目录，不影响候选列表。确认后，命令重新核对项目、进程和 Git 状态。若项目仍有研究在运行、相关进程退出情况无法确认、worktree 被锁定或移到别处，清理会停止。
 
 - 对选中研究仍登记的 Worker 执行 `git worktree remove --force`，删除对应的本地 `evo-<worker-id>` 分支与 `refs/evoresearch/runs/<research-id>/…` 归档引用。先前自动回收了 worktree 的 Worker 也会清理分支。保留 `evo-baseline-*`、其他分支和远端数据。
 - 删除选中的 `.evoresearch/<research-id>/`，包括未提交文件、被忽略的文件和日志。仅在 `.evoresearch/` 已空时删除该父目录。无法从当前数据库确认归属的其他目录会保留。

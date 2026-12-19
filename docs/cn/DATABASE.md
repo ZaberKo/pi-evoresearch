@@ -327,7 +327,7 @@ Supervisor 完整收尾后写入 exit.recorded_at 和 exit.reason。`normal_exit
 
 `metadata` 中的 `project_owner:<Git 公共目录>` 保存项目持有者，启动时在 SQLite 事务内校验并更新。
 
-手动清理使用已有的 metadata 表。`project_cleanup:<Git 公共目录>` 在确认后临时记录执行清理的 Pi 进程 PID 和启动身份，防止清理和研究启动同时进行。清理结束后释放，异常退出的进程由下次操作核实后释放。清理成功后，若 `project_owner` 指向本次清理的研究，就移除该记录。研究目录是否存在由文件系统决定，数据库不另存清理标记。
+手动清理使用已有的 metadata 表。`project_cleanup:<Git 公共目录>` 在确认后临时记录执行清理的 Pi 进程 PID 和启动身份，防止清理和研究启动同时进行。`attach` 在打开已停止研究的只读服务前也检查此锁，清理期间拒绝新连接。清理结束后释放，异常退出的进程由下次操作核实后释放。清理成功后，若 `project_owner` 指向本次清理的研究，就移除该记录。研究目录是否存在由文件系统决定，数据库不另存清理标记。
 
 `attachment_owner:<research_id>` 保存唯一 attached Pi 的 `{pid,start_identity,nonce}`；这不是 Supervisor 的运行身份。SQLite 事务确保两个 Pi 不能同时认领，进程启动身份识别 PID 复用，nonce 防止错误释放别人的占用并保留 reload 身份。stop 保留记录；detach、退出或切换研究时删除。Pi 被 kill 后，下次 attach 验证进程已退出再替换，并撤销遗留的管理 token；无法确认退出时不会抢占。无需新增表或锁文件。
 

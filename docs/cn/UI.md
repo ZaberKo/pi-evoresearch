@@ -164,7 +164,7 @@ TUI 与 Dashboard 对话状态栏采用相同数据口径：
 
 面板最终输出会移除 Pi 原生消息携带的 OSC 133 A/B/C 消息边界标记，避免反复重绘时在 iTerm2 左侧积累蓝色三角，并残留到退出面板之后。颜色、链接、图片和输入光标控制序列保留，宿主 Pi 自身的消息标记不受修改。已经留在终端中的标记不会因更新代码而自动消失。
 
-Supervisor 在后台独立运行，正式角色分别运行在独立进程。`start` 成功后自动 attach；新的 Pi 用 `/evoresearch attach [research_id]` 连接。未 attach 时 `view` 和 `dashboard` 会报错，不隐式选择。`detach` 清除当前 Pi 的连接，不停止后台研究；对已停止研究还会关闭本 Pi 创建的对应只读查看服务。关闭面板或退出前台 Pi 不释放研究，`/evoresearch stop` 才停止角色、托管进程并收尾留档；同一 Git 项目不允许同时运行另一项 Research。
+Supervisor 在后台独立运行，正式角色分别运行在独立进程。`start` 成功后自动 attach；新的 Pi 需在原 Git 工作区内执行 `/evoresearch attach [research_id]`。研究目录已清理时，无法重新连接。未 attach 时 `view` 和 `dashboard` 会报错，不隐式选择。`detach` 清除当前 Pi 的连接，不停止后台研究；对已停止研究还会关闭本 Pi 创建的对应只读查看服务。关闭面板或退出前台 Pi 不释放研究，`/evoresearch stop` 才停止角色、托管进程并收尾留档；同一 Git 项目不允许同时运行另一项 Research。
 
 会话页保留固定顶部、中央滚动区域和底部输入框/状态栏，复用 Pi 的消息、Markdown、工具、编辑器和滚动组件。它读取保存的原生历史并订阅后台运行信息，不对同一文件另开一个 `pi --resume` 执行者。插件生成的消息、工具参数和结果照常可读；插件的 JavaScript `renderCall`、`renderResult`、message renderer 不序列化到前台，使用 Pi 标准组件回退显示。前台不会仅为查看记录而重新初始化角色插件。
 

@@ -163,7 +163,7 @@ Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要
 /evoresearch dashboard
 ```
 
-`attach` 无参数时列出当前 Git 项目的研究供选择，传入 `research_id` 则直接连接。运行中的研究连接到同一个后台 Supervisor；已停止的研究仅打开保存记录。`view` 和 `dashboard` 本身不弹出选择界面。
+`attach` 列出当前工作区的本地研究。指定 `research_id` 可跳过菜单，仍需在对应的工作区内执行。运行中的研究连接到同一个后台 Supervisor；已停止的研究仅打开保存记录。`view` 和 `dashboard` 本身不弹出选择界面。
 
 打开完整链接即可，正常使用不需要启动 Vite。默认地址是 `https://127.0.0.1:40233`，通过框架配置的 `dashboard.host` / `dashboard.port` 修改。网页默认进入 `/agents`，其他页面也有独立路由，支持浏览器前进、后退及刷新：研究说明与运行统计只在这里显示，下方委派画板按 Researcher → Worker → Reviewer 排列。点击节点在侧边查看保留上下文或完整会话历史；Researcher 可直接输入，停止、历史状态和断线时置灰。Show finished Workers 加入最近结束的 100 个 Worker 及其审查。更早的会话可从 Population 和 Activity 打开。Results 顶部的 Chart metrics 统一控制下方图表和前沿；悬停结果点显示简介卡片，卡片内按钮进入 Population 详情。页面底部的全局 Recorded history 栏可查看持久化历史状态，所有页面同步切换，不代表完整运行现场回放。图表选轴和界面设计见[界面说明](UI.md)。
 
@@ -190,7 +190,8 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:41233:127.0.0.1:40233 research-s
 - `/evoresearch check`：读取 `research.md`，核对该项目的遗留状态，提醒已有研究和异常退出，不启动 Agent。
 - `/evoresearch migrate-db`：升级当前 Pi 配置目录的数据库并保存备份。先停止共用该库的研究，再按[数据库迁移](DATABASE.md#数据库迁移)的步骤执行。
 - `/evoresearch start [user_prompt]`：可附本次启动的用户输入。已有运行实例时拒绝重复启动。可全新开始，或从当前项目中仍保留研究目录的已停止研究派生。选定后读取任务文件并检查启动条件。
-- `/evoresearch attach [research_id]`：连接已有研究。省略 ID 时交互选择；不新建研究，也不重启已停止的角色。
+- `/evoresearch attach [research_id]`：连接当前工作区的研究。省略 ID 时交互选择，已停止的研究以只读方式打开。
+- `/evoresearch clean`：永久清理所选研究的本地文件、Worker 分支、实验归档引用和独占的 Git LFS 对象。清理后无法再连接或派生。详见[清理与备份](STORAGE.md#清理与备份)。
 - `/evoresearch stop`：停止角色和托管进程，记录日志和中断状态，保留 Pi 运行；仍可使用 `view`/`dashboard` 只读查看，继续研究可再次 start 并选择从旧研究派生。
 
 暂停期间，消息输入禁用并清空草稿。已经写入 Pi 会话的工具结果和后台通知可以在实时对话中查看。重复 pause 直接跳过。正常 resume 只解除请求等待，已有通知随原会话继续处理。暂停期间仍计入研究总时间，累计 proposal 数不重置。

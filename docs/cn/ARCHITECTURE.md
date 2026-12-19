@@ -132,7 +132,7 @@ Pi 原生重试结束后，模型请求失败进入 `api_error`，保留原角�
 
 已暂停时重复 pause 跳过；resume 只接受暂停研究，在同一事务中恢复当前 API 等待角色并将研究设为 running，不等待 Researcher 初始化完成。恢复只选择当前 Supervisor 持有、尚未结束且处于 `api_error` 的角色，不扫描历史 Reviewer 重启旧审查。API 恢复继续原生模型流程，不新增 Continue、摘要或请求副本；故障 Researcher 确认旧角色收尾后设为 starting，重新打开原会话。文件完整性或身份校验失败时再次失败并暂停；缺失工具返回沿用 Pi 原生请求转换，不补写结果或回退到摘要。原本 starting 的初始化随解除暂停继续，不另建角色；原本 idle 的角色不被额外唤醒。running 状态拒绝重复 resume，恢复后可再次 pause。stop 完整收尾后记录 stopped；显式从旧研究派生仍是独立的上下文初始化流程。
 
-首次交互式 start 成功后自动 attach 并打开研究面板，后续命令针对它。同一 Git 项目（含关联 worktree）同时只允许一项运行中的研究。新 Pi 使用 `attach [research_id]` 连接已有研究；`view` 和 `dashboard` 只使用当前连接，不隐式选择。关闭面板、浏览器或前台 Pi 不停止研究；`stop` 才取消角色、托管进程并收尾留档。后台化不意味着系统重启后自动恢复。重新 start 从旧研究派生的规则和平台限制见 [STORAGE.md](STORAGE.md)。
+首次交互式 start 成功后自动 attach 并打开研究面板，后续命令针对它。同一 Git 项目（含关联 worktree）同时只允许一项运行中的研究。新 Pi 使用 `attach [research_id]` 连接当前工作区的研究。指定 ID 也要求本地研究目录存在且数据库中的项目根目录匹配。`view` 和 `dashboard` 只使用当前连接，不隐式选择。关闭面板、浏览器或前台 Pi 不停止研究；`stop` 才取消角色、托管进程并收尾留档。后台化不意味着系统重启后自动恢复。重新 start 从旧研究派生的规则和平台限制见 [STORAGE.md](STORAGE.md)。
 
 Researcher 的人工输入、queue/steer 和研究管理命令统一提交给 Supervisor。它检查研究状态并投递给所属角色，不替 Researcher 做研究决策；研究策略和 proposal 编排仍由 Researcher 承担。完成的对话以 Pi 原生 session 为准，运行中的会话信息从角色进程传回，前台断开不取消已接受的工作。进程意外退出后不自动重放未知结果的工具调用。
 
