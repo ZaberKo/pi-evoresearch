@@ -73,7 +73,7 @@ pi
 - **Researcher 对话：** 打开 Researcher 会话后，按 Enter 或 Ctrl+N 启用输入，在研究运行期间发送指导。Worker 和 Reviewer 的会话只读。
 - **Dashboard：** 打开命令提供的完整 HTTPS 认证链接。在 Agents、Population、Results 和 Activity 中比较指标、检查证据、查看已记录的历史。默认自签名证书会触发浏览器警告。请妥善保管访问链接。
 
-Supervisor 在后台独立运行。关闭面板、浏览器或前台 Pi 不会停止研究。在另一个 Pi 中用 `attach` 重新连接；每项研究只允许一个 Pi 连接，因此应先在原 Pi 中 detach 或退出。已停止的研究以只读方式打开。
+Supervisor 在后台独立运行。关闭面板、浏览器或前台 Pi 不会停止研究。在同一个 Git 工作区内打开另一个 Pi，用 `attach` 重新连接。即使指定 ID，也需要本地的 `.evoresearch/<research_id>/` 目录。每项研究只允许一个 Pi 连接，因此应先在原 Pi 中 detach 或退出。已停止的研究以只读方式打开。
 
 ```text
 /evoresearch help                   # 显示命令帮助
@@ -90,7 +90,7 @@ Supervisor 在后台独立运行。关闭面板、浏览器或前台 Pi 不会�
 /evoresearch clean                  # 选择已停止的研究，永久清理其本地文件和 Git 数据
 ```
 
-停止项目里的研究后，运行 `/evoresearch clean`，选择一项或全部，再核对删除清单。只有一项时直接进入确认。**选中目录里的未提交修改和被 Git 忽略的文件也会删除**，同时清理 Worker 分支、实验归档引用和研究独占的本地 Git LFS 对象。保留 baseline、SQLite 记录和 Pi 会话。清理后的研究只能查看，不能再从它派生新研究。
+停止项目里的研究后，运行 `/evoresearch clean`，选择一项或全部，再核对删除清单。只有一项时直接进入确认。**选中目录里的未提交修改和被 Git 忽略的文件也会删除**，同时清理 Worker 分支、实验归档引用和研究独占的本地 Git LFS 对象。保留 baseline、SQLite 记录和 Pi 会话。清理后的研究无法再连接或派生。
 
 **异常恢复**　仅在报错明确提示执行 `/evoresearch force-unlock <research_id>` 时使用。先核实该研究遗留的 Git、shell 和实验进程都已退出，再在交互式 Pi 中执行提示的命令，确认解锁后重试原命令。此操作不会终止进程或删除文件。
 

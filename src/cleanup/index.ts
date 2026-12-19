@@ -183,7 +183,7 @@ function confirmation(
         ? "Delete local Git LFS objects used only by this selection."
         : "No local Git LFS objects to delete.",
     "Keep the current checkout, baseline branches, SQLite records and Pi sessions.",
-    "Cleanup is permanent. You cannot fork the cleaned research or recover its logs.",
+    "Cleanup is permanent. You cannot attach to or fork the cleaned research. Its logs will be lost.",
   ].join("\n");
 }
 

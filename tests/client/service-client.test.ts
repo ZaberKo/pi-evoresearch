@@ -17,6 +17,7 @@ import {
 } from "../../src/attachment.js";
 import * as attachment from "../../src/attachment.js";
 
+import { claimCleanup, projectIdentity } from "../../src/supervisor/project.js";
 import { researchSpecFixture } from "../../src/dev/fixture-spec.js";
 
 import { startServer } from "../../src/server/index.js";
@@ -212,6 +213,64 @@ describe("client control boundaries", () => {
       f.db.researches().find((s) => s.research_id !== f.s.research_id),
     ).toMatchObject({ status: "stopped", researcher_status: "stopped" });
   });
+  it.each(["running", "stopped"] as const)(
+    "rejects a missing local directory before claiming a %s research",
+    async (status) => {
+      const f = await serviceFixture();
+      profile(f);
+      f.db.mutate(f.s.research_id, "status", (m) => {
+        m.research.status = status;
+      });
+      await rm(f.s.directory, { recursive: true });
+      const claim = vi.spyOn(attachment, "claimAttachment");
+      await expect(
+        attachResearch(join(f.repo, "src"), f.s.research_id),
+      ).rejects.toThrow(f.s.directory);
+      expect(claim).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["in progress", "finished"])(
+    "releases the attachment when cleanup is %s before opening the saved view",
+    async (phase) => {
+      const f = await serviceFixture();
+      profile(f);
+      f.db.mutate(f.s.research_id, "saved", (m) => {
+        m.research.status = "stopped";
+      });
+      const common = await projectIdentity(f.repo);
+      const claim = attachment.claimAttachment;
+      let release: (() => void) | undefined;
+      vi.spyOn(attachment, "claimAttachment").mockImplementationOnce(
+        async (store, id) => {
+          const claimed = await claim(store, id);
+          if (phase === "finished")
+            await rm(f.s.directory, { recursive: true });
+          else release = await claimCleanup(f.db, common);
+          return claimed;
+        },
+      );
+      try {
+        await expect(attachResearch(f.repo, f.s.research_id)).rejects.toThrow(
+          phase === "finished" ? f.s.directory : "being cleaned",
+        );
+        expect(f.db.metadata(attachmentKey(f.s.research_id))).toBeUndefined();
+      } finally {
+        release?.();
+      }
+    },
+  );
+  it("rejects a local directory with the ID of a research in another project", async () => {
+    const f = await serviceFixture();
+    profile(f);
+    const other = await repository();
+    await mkdir(join(other.repo, ".evoresearch", f.s.research_id), {
+      recursive: true,
+    });
+    await expect(attachResearch(other.repo, f.s.research_id)).rejects.toThrow(
+      "No matching record",
+    );
+    expect(f.db.metadata(attachmentKey(f.s.research_id))).toBeUndefined();
+  });
   it("rejects attaching to a saved research held by another Pi", async () => {
     const f = await serviceFixture();
     profile(f);
@@ -223,7 +282,9 @@ describe("client control boundaries", () => {
       start: null,
       nonce: "other-pi",
     });
-    await expect(attachResearch(f.s.research_id)).rejects.toThrow("another Pi");
+    await expect(attachResearch(f.repo, f.s.research_id)).rejects.toThrow(
+      "another Pi",
+    );
     expect(f.db.getResearch(f.s.research_id).status).toBe("stopped");
     expect(f.db.getResearch(f.s.research_id).supervisor_instance_id).toBeNull();
   });
@@ -250,7 +311,7 @@ describe("client control boundaries", () => {
         }),
       );
     });
-    await expect(attachResearch(f.s.research_id)).rejects.toThrow(
+    await expect(attachResearch(f.repo, f.s.research_id)).rejects.toThrow(
       "changed while attaching",
     );
     expect(issue).not.toHaveBeenCalled();
@@ -266,7 +327,7 @@ describe("client control boundaries", () => {
       m.research.supervisor_url = "http://127.0.0.1:12345";
     });
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Disconnected"));
-    await expect(attachResearch(f.s.research_id)).rejects.toThrow(
+    await expect(attachResearch(f.repo, f.s.research_id)).rejects.toThrow(
       "Disconnected",
     );
     expect(f.db.metadata(attachmentKey(f.s.research_id))).toEqual(recorded);
@@ -280,7 +341,7 @@ describe("client control boundaries", () => {
       m.research.supervisor_url = "http://127.0.0.1:12345";
     });
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("null"));
-    const error = await attachResearch(f.s.research_id).catch(
+    const error = await attachResearch(f.repo, f.s.research_id).catch(
       (error: Error) => error,
     );
     expect(error).toBeInstanceOf(Error);

@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { realpath } from "node:fs/promises";
 import { gitOutputPath } from "../git.js";
 import { processIdentity } from "../process/identity.js";
@@ -74,12 +75,16 @@ export function recordProjectCleanup(
 
 /** Shared by frontend preflight and the Supervisor's atomic ownership claim. */
 export function projectConflictMessage(
-  researchId: string,
+  research: { research_id: string; directory: string },
   ownerUnknown: boolean,
 ): string {
+  const { research_id: researchId, directory } = research;
   if (ownerUnknown)
     return `Cannot confirm that research ${researchId} in this Git project has stopped. Inspect its Supervisor process before starting another research; its process state is unknown.`;
-  return `This Git project already has a running research: ${researchId}. Use /evoresearch attach ${researchId} to connect; stop it before starting another.`;
+  const conflict = `This Git project already has a running research: ${researchId}.`;
+  if (!hasResearchDirectory(directory))
+    return `${conflict} Cannot attach because ${directory} is missing. Stop the research from an attached Pi or restore the original directory before reconnecting.`;
+  return `${conflict} Run /evoresearch attach ${researchId} in ${dirname(dirname(directory))} and stop it before starting another.`;
 }
 
 /** Prepare an ownership check; run the returned claim inside the startup transaction. */
@@ -105,9 +110,7 @@ export async function projectClaim(
   if (previous !== researchId && previousOwner) {
     const owner = await researchOwnerState(previousOwner);
     if (owner !== "stopped")
-      fail(
-        projectConflictMessage(previousOwner.research_id, owner === "unknown"),
-      );
+      fail(projectConflictMessage(previousOwner, owner === "unknown"));
   }
   return () => {
     requireNoCleanup(store, common);

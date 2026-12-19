@@ -49,7 +49,7 @@ Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段�
 
 交互式 Pi 中，start 新建或派生研究成功后直接进入研究面板，默认显示 Agents。按 Esc 返回普通 Pi，研究继续运行；用 `/evoresearch view` 或 `/evoresearch` 再次进入。普通 Pi 输入框的聊天不会发给 Researcher；面板 Researcher 会话的输入才发给 Researcher。所有 `/evoresearch ...` 管理命令在普通 Pi 输入框执行。
 
-Supervisor 和三类 Agent 使用独立后台进程；退出前台 Pi 不停止研究。新开 Pi 后先运行 `/evoresearch attach`，从当前 Git 项目的研究列表选择，或 `/evoresearch attach <research_id>` 直接连接。`view` 和 `dashboard` 不再自动选择研究，未连接时会提醒先 attach。连接运行中的研究可以继续管理和向 Researcher 输入；连接已停止的研究只读，不会自动恢复。
+Supervisor 和三类 Agent 使用独立后台进程；退出前台 Pi 不停止研究。新开 Pi 后先运行 `/evoresearch attach`，从当前 Git 项目的研究列表选择，或用 `/evoresearch attach <research_id>` 直接连接。两种方式都要求当前 Git 工作区中存在对应的 `.evoresearch/<research_id>/` 目录，且数据库中记录的项目根目录一致。`view` 和 `dashboard` 不再自动选择研究，未连接时会提醒先 attach。连接运行中的研究可以继续管理和向 Researcher 输入；连接已停止的研究只读，不会自动恢复。
 
 ## 3. 使用 TUI
 

@@ -45,6 +45,11 @@ it("claims one research per Git project atomically, including linked worktrees",
       research: expect.objectContaining({ research_id: s.research_id }),
     }),
   );
+  expect(
+    (await checkProject(linked, store.path, "attach")).map(
+      ({ research }) => research.research_id,
+    ),
+  ).toEqual([other.research_id]);
   expect(() =>
     store.mutate(other.research_id, "claim", () => {
       second();
@@ -176,15 +181,14 @@ it("still checks the active project owner after its research directory disappear
   });
   await rename(s.directory, join(root, "backup"));
   expect(await checkProject(root, store.path)).toMatchObject([
-    { owner: "alive", filesMissing: true },
+    { owner: "alive" },
   ]);
+  expect(await checkProject(root, store.path, "attach")).toEqual([]);
   store.mutate(s.research_id, "stop", (m) => {
     m.research.supervisor_pid = null;
     m.research.supervisor_start_identity = null;
     m.research.status = "stopped";
   });
   expect(await checkProject(root, store.path)).toEqual([]);
-  expect(await checkProject(root, store.path, "history")).toMatchObject([
-    { owner: "stopped", filesMissing: true },
-  ]);
+  expect(await checkProject(root, store.path, "attach")).toEqual([]);
 });

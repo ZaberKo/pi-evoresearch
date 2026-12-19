@@ -139,10 +139,10 @@ it("only deletes the chosen research, including archived refs and exclusive LFS 
     ),
   ).toEqual([second.id]);
   expect(
-    (await checkProject(repo, db.path, "history")).find(
-      (item) => item.research.research_id === first.id,
-    )?.filesMissing,
-  ).toBe(true);
+    (await checkProject(repo, db.path, "attach")).map(
+      ({ research }) => research.research_id,
+    ),
+  ).toEqual([second.id]);
   git(repo, "worktree", "remove", second.path);
   await clean(accept);
   expect(git(repo, "show-ref")).not.toContain(second.branch);

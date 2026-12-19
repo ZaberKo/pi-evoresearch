@@ -50,6 +50,16 @@ export async function readArtifact(
     (item) => item.worker_id === options.workerId,
   );
   if (!worker) fail("Unknown historical worker", "not_found");
+  if (
+    (options.kind === "report" ||
+      options.kind === "result" ||
+      options.kind === "log") &&
+    !hasResearchDirectory(store.paths(worker.research_id).directory)
+  )
+    fail(
+      `The research directory is missing. The ${options.kind} is unavailable.`,
+      "not_found",
+    );
   let text: string;
   if (options.kind === "assignment") text = worker.assignment.content;
   else if (options.kind === "report" || options.kind === "result") {
@@ -57,10 +67,6 @@ export async function readArtifact(
       fail("This Worker has no submitted measured result", "not_found");
     if (!worker.report || !worker.final_commit)
       fail("No report at this point", "not_found");
-    if (!hasResearchDirectory(store.paths(worker.research_id).directory))
-      return options.kind === "report"
-        ? worker.report.content
-        : JSON.stringify(worker.result, null, 2);
     text = await readCommittedText(
       researchTask(snapshot.research).repo,
       worker.final_commit,
@@ -68,11 +74,6 @@ export async function readArtifact(
         (options.kind === "result" ? "/result.json" : "/report.md"),
     );
   } else if (options.kind === "log") {
-    if (!hasResearchDirectory(store.paths(worker.research_id).directory))
-      fail(
-        "The research directory is missing. The execution log is unavailable.",
-        "not_found",
-      );
     const visible = snapshot.evaluations.filter(
       (item) => item.worker_id === options.workerId,
     );

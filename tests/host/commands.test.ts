@@ -971,9 +971,9 @@ it.each(["view", "dashboard"])(
     expect(client.checkProject).toHaveBeenCalledWith(
       "/project",
       client.statePath(),
-      "history",
+      "attach",
     );
-    expect(client.attachResearch).toHaveBeenCalledWith("older");
+    expect(client.attachResearch).toHaveBeenCalledWith(ctx.cwd, "older");
     expect(client.startResearch).not.toHaveBeenCalled();
     await registered.handler(action, ctx);
     if (action === "view") expect(ctx.ui.custom).toHaveBeenCalled();
@@ -1035,6 +1035,7 @@ it("always offers the attach picker, including a project with one research", asy
   await registered.handler("attach", ctx);
   expect(ctx.ui.select).toHaveBeenCalledOnce();
   expect(client.attachResearch).toHaveBeenCalledWith(
+    ctx.cwd,
     fixture.research.research_id,
   );
 });
@@ -1066,7 +1067,7 @@ it("attaches by explicit id without a picker and retains the selection after an 
     "error",
   );
   await registered.handler("attach research", ctx);
-  expect(client.attachResearch).toHaveBeenCalledWith("research");
+  expect(client.attachResearch).toHaveBeenCalledWith(ctx.cwd, "research");
   expect(client.checkProject).not.toHaveBeenCalled();
   expect(ctx.ui.select).not.toHaveBeenCalled();
   vi.mocked(client.attachResearch).mockRejectedValueOnce(

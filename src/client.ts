@@ -137,26 +137,10 @@ export async function checkTask(cwd: string, projectTrusted?: boolean) {
   };
 }
 
-// Only attach includes history whose files are no longer in the checkout.
-async function projectHistory(store: Store, common: string) {
-  const roots = new Map<string, boolean>();
-  const records: Research[] = [];
-  for (const research of store.researches()) {
-    const root = store.paths(research.research_id).root;
-    if (!roots.has(root)) {
-      const identity = await projectIdentity(root).catch(() => undefined);
-      roots.set(root, identity === common);
-    }
-    if (roots.get(root)) records.push(research);
-  }
-  return records;
-}
-
-async function checkoutResearches(store: Store, repo: string, common: string) {
+async function checkoutResearches(store: Store, repo: string, owner?: string) {
   const ids = await localResearchIds(repo);
   // The owner can be in a linked worktree or have lost its directory. Include
   // it for the process check even if it cannot be a local fork source.
-  const owner = projectOwner(store, common);
   if (owner) ids.push(owner);
   return store
     .researches(ids)
@@ -169,35 +153,32 @@ async function checkoutResearches(store: Store, repo: string, common: string) {
 export async function checkProject(
   cwd: string,
   dbPath = statePath(),
-  scope: "checkout" | "history" = "checkout",
+  scope: "project" | "attach" = "project",
 ) {
   if (!existsSync(dbPath)) return [];
   const repo = await repositoryRoot(cwd);
-  const common = await projectIdentity(repo);
   const store = new Store(dbPath);
   const records: {
     research: Research;
     owner: "alive" | "stopped" | "unknown";
     unclean: boolean;
-    filesMissing?: boolean;
   }[] = [];
   try {
     await discardUnregisteredSupervisorReceipts(store);
-    const candidates =
-      scope === "history"
-        ? await projectHistory(store, common)
-        : await checkoutResearches(store, repo, common);
+    const projectOwnerId =
+      scope === "project"
+        ? projectOwner(store, await projectIdentity(repo))
+        : undefined;
+    const candidates = await checkoutResearches(store, repo, projectOwnerId);
     for (const record of candidates) {
-      const filesMissing = !hasResearchDirectory(record.directory);
-      if (!filesMissing || scope === "checkout")
-        await reconcileStoppedResearch(store, record.research_id);
+      await reconcileStoppedResearch(store, record.research_id);
       const research = store.getResearch(record.research_id);
       const owner = await researchOwnerState(research);
       // A non-local owner can block startup but is never offered for fork or cleanup.
       if (
-        scope === "checkout" &&
-        owner === "stopped" &&
-        (filesMissing || store.paths(record.research_id).root !== repo)
+        (scope === "attach" || owner === "stopped") &&
+        (!hasResearchDirectory(research.directory) ||
+          store.paths(record.research_id).root !== repo)
       )
         continue;
       const run = research.supervisor_instance_id
@@ -210,7 +191,6 @@ export async function checkProject(
         : undefined;
       records.push({
         research,
-        ...(filesMissing ? { filesMissing: true } : {}),
         owner,
         unclean: run?.exit?.reason === "unclean_exit",
       });
@@ -384,12 +364,7 @@ export async function startResearch(
     await validateResearchSetup(cwd, options.projectTrusted);
   const active = project.find((record) => record.owner !== "stopped");
   if (active)
-    fail(
-      projectConflictMessage(
-        active.research.research_id,
-        active.owner === "unknown",
-      ),
-    );
+    fail(projectConflictMessage(active.research, active.owner === "unknown"));
   await assertBaselineUnchanged(task, baseline.commit);
   const source = options.parentResearchId
     ? project.find(
@@ -513,21 +488,41 @@ export async function forkResearch(
   }
   return startResearch(repo, { ...options, parentResearchId: researchId });
 }
+function requireLocalResearch(directory: string, researchId: string) {
+  if (!hasResearchDirectory(directory))
+    fail(
+      `Cannot attach to research ${researchId}. Local research directory missing or invalid: ${directory}. Check the project and ID. If the research was cleaned up, it is no longer available.`,
+    );
+}
+
 /** A research has one attached frontend Pi, including saved read-only viewing.
  * Attach never starts a Supervisor or role.
  */
-export async function attachResearch(researchId: string): Promise<Connection> {
+export async function attachResearch(
+  cwd: string,
+  researchId: string,
+): Promise<Connection> {
   if (!/^[a-z0-9]{12}$/.test(researchId)) fail("Invalid research_id");
+  const repo = await repositoryRoot(cwd);
+  const directory = join(repo, ".evoresearch", researchId);
+  requireLocalResearch(directory, researchId);
   if (!existsSync(statePath()))
     fail("No saved researches. Run /evoresearch start first.");
   const store = new Store(statePath());
   let claimed = false;
   try {
+    if (!store.hasResearch(researchId) || store.paths(researchId).root !== repo)
+      fail(
+        `Cannot attach to research ${researchId}. No matching record for ${repo} in the current Pi profile.`,
+      );
     claimed = await claimAttachment(store, researchId);
     const research = store.getResearch(researchId);
     if ((await researchOwnerState(research)) !== "stopped")
       return await connectionFor(store, researchId);
     await reconcileStoppedResearch(store, researchId);
+    // Another Pi may have started or finished cleaning up while we checked the Supervisor.
+    await checkCleanupOwner(store, await projectIdentity(repo));
+    requireLocalResearch(directory, researchId);
     return await openHistoryViewer(store.path, researchId);
   } catch (error) {
     if (claimed) await releaseAttachment(store, researchId);

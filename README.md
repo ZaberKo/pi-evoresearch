@@ -73,7 +73,7 @@ Interactive `start` attaches to the research and opens its TUI. Use `/evoresearc
 - **Researcher chat:** Open the Researcher conversation, then press Enter or Ctrl+N to enable input. Send guidance while research runs. Worker and Reviewer conversations are read-only.
 - **Dashboard:** Open the command's complete authenticated HTTPS link. Browse Agents, Population, Results and Activity, compare metrics, inspect evidence and view recorded history. The default self-signed certificate causes a browser warning. Keep the link private.
 
-The Supervisor runs independently in the background. Closing the panel, browser or frontend Pi leaves research running. From another Pi, use `attach` to reconnect; each research allows one attached Pi, so detach or quit the previous Pi first. Stopped research opens read-only.
+The Supervisor runs independently in the background. Closing the panel, browser or frontend Pi leaves research running. To reconnect from another Pi, run `attach` in the same Git checkout. The local `.evoresearch/<research_id>/` directory must exist even when you supply the ID. Each research allows one attached Pi, so detach or quit the previous Pi first. Stopped research opens read-only.
 
 ```text
 /evoresearch help                   # Show command help
@@ -90,7 +90,7 @@ The Supervisor runs independently in the background. Closing the panel, browser 
 /evoresearch clean                  # Choose stopped research and permanently remove its local files and Git data
 ```
 
-Run `/evoresearch clean` after stopping all research in the project. Choose one run or all runs, then review the deletion summary. With one run, Pi goes straight to confirmation. **This deletes uncommitted and ignored files in the selected directories**, Worker branches, archived run refs and exclusive local Git LFS objects. Baselines, SQLite records and Pi sessions remain. Cleaned research is read-only and cannot be forked.
+Run `/evoresearch clean` after stopping all research in the project. Choose one run or all runs, then review the deletion summary. With one run, Pi goes straight to confirmation. **This deletes uncommitted and ignored files in the selected directories**, Worker branches, archived run refs and exclusive local Git LFS objects. Baselines, SQLite records and Pi sessions remain. After cleanup, you can no longer attach to the research or fork it.
 
 **Recovery only.** If an error explicitly requests `/evoresearch force-unlock <research_id>`, first verify that all Git, shell and experiment processes from that research have stopped. Run the suggested command in interactive Pi to confirm, then retry the blocked command. This does not stop processes or delete files.
 

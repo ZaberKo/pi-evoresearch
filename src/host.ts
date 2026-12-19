@@ -88,7 +88,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
   "migrate-db": "Back up and upgrade the saved research database",
   "force-unlock":
     "Unlock the project after verifying that leftover processes have stopped",
-  attach: "Connect to an existing research; choose one or provide its ID",
+  attach: "Connect to a local research by ID or choose from a list",
   detach: "Disconnect this Pi from the selected research; leave it running",
   pause: "Pause new role dialogue and summary requests",
   resume: "Resume current Agents and retry API errors; read research.md limits",
@@ -97,7 +97,7 @@ const COMMAND_DESCRIPTIONS: Record<string, string> = {
 const HELP = [
   "/evoresearch check · validate research.md and required Pi plugins",
   "/evoresearch start [user_prompt] · start from research.md with optional user input",
-  "/evoresearch attach [research_id] · connect to a running or saved research",
+  "/evoresearch attach [research_id] · connect to a research in this checkout",
   "/evoresearch detach · disconnect this Pi; leave background research running",
   "/evoresearch view · agent tree, population and settings",
   "/evoresearch dashboard · start or reuse the dashboard and print its URL",
@@ -440,7 +440,7 @@ export default function evoresearch(pi: ExtensionAPI) {
           if (active)
             throw new Error(
               projectConflictMessage(
-                active.research.research_id,
+                active.research,
                 active.owner === "unknown",
               ),
             );
@@ -541,12 +541,14 @@ export default function evoresearch(pi: ExtensionAPI) {
               throw new Error(
                 "Research selection requires interactive Pi. Use /evoresearch attach <research_id>.",
               );
-            const saved = await checkProject(ctx.cwd, statePath(), "history");
+            const saved = await checkProject(ctx.cwd, statePath(), "attach");
             if (!saved.length)
-              throw new Error("No saved research exists for this Git project.");
+              throw new Error(
+                "No local research found in this checkout for the current Pi profile.",
+              );
             const choices = saved.map(
-              ({ research: item, filesMissing }) =>
-                `${item.research_id} · ${researchTask(item).title} · ${filesMissing ? "files unavailable" : item.status} · ${new Date(item.created_at).toLocaleString()}`,
+              ({ research: item }) =>
+                `${item.research_id} · ${researchTask(item).title} · ${item.status} · ${new Date(item.created_at).toLocaleString()}`,
             );
             const choice = await ctx.ui.select(
               "Attach to research from this Git project",
@@ -556,7 +558,7 @@ export default function evoresearch(pi: ExtensionAPI) {
             researchId = saved[choices.indexOf(choice)]?.research.research_id;
             if (!researchId) return;
           }
-          const value = await attachResearch(researchId);
+          const value = await attachResearch(ctx.cwd, researchId);
           await attach(value);
           ctx.ui.notify(
             "Attached to research: " +

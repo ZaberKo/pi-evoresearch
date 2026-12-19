@@ -43,10 +43,10 @@ it("keeps the saved view API on a random loopback port without serving web pages
 });
 
 it("serves saved conversations after stopping without starting a Supervisor or accepting commands", async () => {
-  const f = await fixture();
+  const f = await fixture("abcdefghijkl");
   await git(f.root, ["init", "--quiet"]);
   expect(
-    (await checkProject(f.root, join(f.root, "state.db"), "history")).map(
+    (await checkProject(f.root, join(f.root, "state.db"), "attach")).map(
       ({ research }) => research.research_id,
     ),
   ).toEqual([f.service.researchId]);

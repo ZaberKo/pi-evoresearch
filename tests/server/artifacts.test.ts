@@ -93,7 +93,7 @@ it("reads submitted report and result from their recorded commit instead of late
   expect(JSON.parse(await read("result", recorded))).toEqual(result);
 });
 
-it("keeps submitted results and reports readable from SQLite after manual cleanup", async () => {
+it("reports missing files when a research directory disappears during viewing", async () => {
   const f = await fixture();
   const worker = artifactWorker(f, {
     final_commit: "a".repeat(40),
@@ -113,9 +113,10 @@ it("keeps submitted results and reports readable from SQLite after manual cleanu
       kind,
       evaluationId: null,
     });
-  expect(await read("report")).toBe("Saved report");
-  expect(JSON.parse(await read("result"))).toEqual(worker.result);
-  await expect(read("log")).rejects.toThrow(/log is unavailable/);
+  for (const kind of ["report", "result", "log"])
+    await expect(read(kind)).rejects.toThrow(
+      `The research directory is missing. The ${kind} is unavailable.`,
+    );
 });
 
 it("returns the tail of a large recorded execution log without a partial first line", async () => {

@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { git } from "../../src/git.js";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -27,6 +28,8 @@ it.each(["attach", "read", "command"] as const)(
       supervisor_url: "http://127.0.0.1:12345",
     };
     store.createResearch(research);
+    await git(root, ["init", "--quiet"]);
+    await mkdir(research.directory, { recursive: true });
     const connection = {
       research,
       address: research.supervisor_url,
@@ -50,7 +53,7 @@ it.each(["attach", "read", "command"] as const)(
       let settled = false;
       const pending = (
         operation === "attach"
-          ? attachResearch(research.research_id)
+          ? attachResearch(root, research.research_id)
           : operation === "read"
             ? get(connection, "/api/snapshot")
             : command(connection, "pause", { request_id: "slow-command" })

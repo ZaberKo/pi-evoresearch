@@ -18,7 +18,7 @@
 | `/evoresearch force-unlock <research_id>` | 仅在报错提示时使用。核实旧研究的进程都已退出后，人工解除项目锁定 |
 | `/evoresearch check`                | 读取 `research.md`，检查任务/spec、配置、Git/Git LFS、`.gitignore` 对 `/.evoresearch/` 的忽略、baseline 和证据，以及 pi-subagents 已安装、启用且无副本冲突；核对当前项目的旧状态并提醒，不启动研究 |
 | `/evoresearch start [user_prompt]`  | 复用 check；拒绝项目已有活实例，选择新建或从旧研究派生，可附本次启动的用户输入，成功后选定研究并打开面板 |
-| `/evoresearch attach [research_id]` | 无参数时列出当前 Git 项目的研究供选择；传 ID 时直接连接。运行中可管理，已停止时只读，不启动或恢复角色                                                                                              |
+| `/evoresearch attach [research_id]` | 选择当前工作区的本地研究，或指定本地研究 ID。运行中可管理，已停止时只读，不启动或恢复角色                                                                                              |
 | `/evoresearch detach`               | 无参数；清除当前 Pi 的连接和本地 Dashboard／只读服务，释放 attachment，不停止后台研究                                                                                                              |
 | `/evoresearch view`                 | 打开已选定研究的 TUI                                                                                                                                                                               |
 | `/evoresearch dashboard`            | 启动或复用 Dashboard 服务，并打印完整访问链接                                                                                                                                                      |
@@ -54,7 +54,7 @@
 
 清理不会切换当前分支，也不会修改项目主工作区的文件和暂存区。若当前分支恰好是要删除的 Worker 分支，先手动切换到想保留的分支，再执行清理。
 
-**清理会丢弃所选目录内所有未提交修改、被忽略的文件和日志。** 保留 prepare 创建的 baseline、SQLite 记录与 Pi 会话。通过 `attach` 仍可只读查看历史记录、已提交的报告和结果。研究目录缺失时，`attach` 列表显示 `files unavailable`，该研究不再出现在 `start` 的派生选项中。具体范围见[清理与备份](STORAGE.md#清理与备份)。
+**清理会丢弃所选目录内所有未提交修改、被忽略的文件和日志。** 保留 prepare 创建的 baseline、SQLite 记录与 Pi 会话。清理后的研究不再出现在 `attach` 和 `start` 的选择列表中，也无法通过 ID 连接。具体范围见[清理与备份](STORAGE.md#清理与备份)。
 
 ## 暂停与恢复的准确含义
 
@@ -100,7 +100,7 @@ proposal 总数、研究时间和 Worker 并发上限只限制是否接收新 Wo
 
 研究通过 Pi 中的 `/evoresearch start` 启动。Supervisor 独立运行在后台，Researcher、Worker 和 Reviewer 各用独立的 Pi 会话进程。本包不提供独立的 `evoresearch` 终端命令。
 
-关闭面板、浏览器或前台 Pi 都不停止研究。新 Pi 可执行 `/evoresearch attach`，在当前 Git 项目的研究列表中选择；即使只有一项也会显示选择界面。`/evoresearch attach <research_id>` 直接连接指定研究，不要求 Pi 位于该项目目录。非交互调用必须传入 ID。取消选择或连接失败时保留之前的连接。同一研究同时只允许一个 Pi attach，包括已停止研究的只读查看；先在原 Pi detach 或退出，再用另一个 Pi 连接。原 Pi 被 kill 后，下次 attach 确认进程已退出便可接手，不需要手动删锁。
+关闭面板、浏览器或前台 Pi 都不停止研究。新 Pi 可执行 `/evoresearch attach`，从当前 Git 工作区的 `.evoresearch/` 目录中选择研究。只列出当前 Pi 数据库中项目根目录匹配的研究，即使只有一项也会显示选择界面。`/evoresearch attach <research_id>` 跳过菜单，先检查当前工作区的 `.evoresearch/<research_id>/` 目录，再核对数据库中的项目归属。目录缺失时即使研究仍在运行也无法重新连接，需在已连接的 Pi 中停止研究，或恢复原目录后再连接。非交互调用必须传入 ID。取消选择或连接失败时保留之前的连接。同一研究同时只允许一个 Pi attach，包括已停止研究的只读查看；先在原 Pi detach 或退出，再用另一个 Pi 连接。原 Pi 被 kill 后，下次 attach 确认进程已退出便可接手，不需要手动删锁。
 
 `detach` 无参数，关闭当前 Pi 的本地查看服务并释放 attachment，不停止后台研究；再次 `/reload` 也不会恢复已断开的选择。查看其他历史研究可直接再次 `attach` 选择，新连接成功后释放旧研究；连接失败保留原选中项。正常退出 Pi 也释放占用；`/reload` 保留占用。
 
