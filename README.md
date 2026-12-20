@@ -30,7 +30,7 @@ sudo apt install git git-lfs build-essential python3 curl ca-certificates \
 ```
 
 > [!IMPORTANT]
-> **Windows** — Install Git for Windows with Git Bash. You can launch Pi from PowerShell. Research agents run commands through Bash. Without Windows Job Objects, forced stops may leave child processes running.
+> **Windows** — Install Git for Windows with Git Bash. You can launch Pi from PowerShell, but research agents require Bash and cannot use Pi’s `powershell` tool.
 
 Use the **Node.js version of Pi**. Background agents need its SDK files. If you don't have it yet, run `pnpm add -g @earendil-works/pi-coding-agent`.
 
@@ -46,7 +46,13 @@ pi install .
 
 Keep this directory in place. Pi loads the extension and its skills directly from it.
 
-### Docker on Linux
+#### Update a local installation
+
+1. Use `/evoresearch stop` to stop research before updating. For a database upgrade, stop all research sharing that database and close other Pi instances using it.
+2. Update the extension checkout and run `pnpm pi-sync`. Pi already knows the installation path.
+3. Restart Pi. If prompted, run `/evoresearch migrate-db` to back up and upgrade the database before starting or attaching.
+
+### Docker
 
 The image includes Pi, both plugins and EvoResearch. Skip the local installation steps.
 
@@ -118,32 +124,36 @@ Press Esc to return to Pi. **Research continues in the background even if you qu
 
 Run `/evoresearch dashboard` and open the full HTTPS link in your browser. The link includes an access token, so keep it private. Select the metrics to compare in **Results**.
 
-![Demo results comparing validation accuracy and inference latency across four Pareto-optimal implementations](docs/assets/dashboard-results.png)
-
-In this demo, the most accurate model scores **74.12%** at **48.1 ms**. Under a **40 ms** limit, the best accuracy is **73.32%** at **37.1 ms**. Select either entry in **Research Frontier** to inspect the Worker.
+![Dashboard Results page with metric selection, the Pareto frontier and progress charts](docs/assets/dashboard-results.png)
 
 Each completed Worker saves its code, report (`report.md`), and measurements (`result.json`) on its Git branch. You decide which changes to merge.
 
-## Pause, stop and reconnect
+## Commands
 
-| Command               | Effect                                                             |
-| --------------------- | ------------------------------------------------------------------ |
-| `/evoresearch view`   | Reopen the research panel.                                         |
-| `/evoresearch detach` | Disconnect this Pi and close its dashboard. Research continues.    |
-| `/evoresearch attach` | Reconnect from the same project. Stopped research opens read-only. |
-| `/evoresearch pause`  | Pause new agent model requests. Running experiments can finish.    |
-| `/evoresearch resume` | Continue paused research.                                          |
-| `/evoresearch stop`   | Stop the agents and experiments. Keep the results.                 |
+Enter these commands at the Pi prompt. Press Esc to leave the research panel first. Brackets mark optional arguments.
 
-Only one Pi can attach at a time. To switch terminals, detach or quit the first Pi and run `/evoresearch attach` in the same checkout. Keep `.evoresearch/<research_id>/` in place.
+| Command                                   | What it does                                                                                             |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `/evoresearch`                            | Open the attached research panel or show help if disconnected.                                           |
+| `/evoresearch help`                       | Show command help.                                                                                       |
+| `/skill:prepare-evoresearch`              | Prepare the current project, measure the baseline and commit the results.                                |
+| `/skill:create-evoresearch-domain`        | Create or update a reusable preparation guide for similar projects.                                      |
+| `/evoresearch check`                      | Validate the project and baseline without starting research.                                             |
+| `/evoresearch start [user_prompt]`        | Start fresh or fork stopped research. Optional text goes to the Researcher as initial guidance.          |
+| `/evoresearch attach [research_id]`       | Select a local research run or connect by ID. Stopped runs open read-only.                               |
+| `/evoresearch detach`                     | Disconnect this Pi and close its dashboard. Research continues.                                          |
+| `/evoresearch view`                       | Reopen the attached research panel.                                                                      |
+| `/evoresearch dashboard`                  | Start or reuse the dashboard and print its access link.                                                  |
+| `/evoresearch pause`                      | Pause new model requests from agents. Running experiments can finish.                                    |
+| `/evoresearch resume`                     | Resume paused research and apply updated limits from `research.md`.                                      |
+| `/evoresearch stop`                       | Stop agents and experiments. Keep the results.                                                           |
+| `/evoresearch clean`                      | Review and confirm cleanup of local files and Git data for one or all stopped runs.                      |
+| `/evoresearch migrate-db`                 | Back up and upgrade the research database for all projects using it.                                     |
+| `/evoresearch force-unlock <research_id>` | Unlock the project only when prompted and after verifying that all processes from that run have stopped. |
 
-To continue after stopping, run `/evoresearch start` and choose the previous research as the starting point. This creates a fork with its own budget and history. The original stays stopped.
+Only one Pi can attach to a research run at a time. To switch terminals, detach or quit the first Pi and run `/evoresearch attach` in the same checkout. Keep `.evoresearch/<research_id>/` in place.
+
+A fork gets its own budget and history. The original run stays stopped.
 
 > [!WARNING]
-> Stop all research in the project before running `/evoresearch clean`. Confirming cleanup permanently deletes the selected research directories (including uncommitted and ignored files), Worker branches, archived experiment outputs and unshared local Git LFS objects. The baseline remains. You can no longer attach to or fork the deleted research.
-
-## Update a local installation
-
-1. Use `/evoresearch stop` to stop research before updating. For a database upgrade, stop all research sharing that database and close other Pi instances using it.
-2. Update the extension checkout and run `pnpm pi-sync`. Pi already knows the installation path.
-3. Restart Pi. If prompted, run `/evoresearch migrate-db` to back up and upgrade the database before starting or attaching.
+> Stop all research in the project before running `/evoresearch clean`. Confirming cleanup permanently deletes the selected research directories (including uncommitted and ignored files), Worker branches, archived experiment outputs and unshared local Git LFS objects. Baseline branches, SQLite records and Pi sessions remain. You can no longer attach to or fork a cleaned run.

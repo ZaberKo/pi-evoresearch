@@ -30,7 +30,7 @@ sudo apt install git git-lfs build-essential python3 curl ca-certificates \
 ```
 
 > [!IMPORTANT]
-> **Windows 用户**请安装带有 Git Bash 的 Git for Windows。可以从 PowerShell 启动 Pi，研究中的 Agent 通过 Bash 执行命令。若 Windows Job Objects 不可用，强制停止后可能仍有子进程在运行。
+> **Windows 用户**请安装带有 Git Bash 的 Git for Windows。可以从 PowerShell 启动 Pi，但研究中的 Agent 需要通过 Bash 执行命令，不支持 Pi 的 `powershell` 工具。
 
 请选择 **Node.js 版 Pi**，后台进程需要读取其中的 SDK 文件。尚未安装时，执行 `pnpm add -g @earendil-works/pi-coding-agent`。
 
@@ -46,7 +46,13 @@ pi install .
 
 安装后请保留这个目录，Pi 会直接从这里加载扩展和技能。
 
-### 在 Linux 上用 Docker 运行
+#### 更新本机安装的扩展
+
+1. 更新前用 `/evoresearch stop` 停止研究。若涉及数据库升级，先停止共用该库的所有研究，并退出其他使用该库的 Pi 实例。
+2. 更新扩展仓库的代码并执行 `pnpm pi-sync`，无需重新安装扩展。
+3. 重启 Pi。若收到升级提示，先执行 `/evoresearch migrate-db` 备份并升级数据库，再启动或连接研究。
+
+### Docker
 
 镜像已包含 Pi、两个必装插件和 EvoResearch，可以跳过本机安装步骤。
 
@@ -118,32 +124,36 @@ Pi 会创建 `evo-baseline-<commit>` 分支，运行基线实验，提交代码�
 
 执行 `/evoresearch dashboard`，在浏览器中打开完整的 HTTPS 链接。链接包含访问凭据，请勿分享。在 **Results** 中勾选要比较的指标。
 
-![演示数据中，验证集准确率与推理延迟之间有四个帕累托最优方案](docs/assets/dashboard-results.png)
-
-图中准确率最高的方案达到 **74.12%**，推理延迟为 **48.1 ms**。如果要求延迟不超过 **40 ms**，图中最优方案的准确率为 **73.32%**，延迟为 **37.1 ms**。点击右侧 **Research Frontier** 里的方案可查看对应的 Worker。
+![Dashboard 的 Results 页面，包含指标选择、帕累托前沿和指标进度图](docs/assets/dashboard-results.png)
 
 每个完成任务的 Worker 都会把代码、实验报告（`report.md`）和汇总结果（`result.json`）保存在自己的 Git 分支上。由你决定将哪些改动合并到项目里。
 
-## 管理研究
+## 命令速查
 
-| 命令                  | 作用                                                |
-| --------------------- | --------------------------------------------------- |
-| `/evoresearch view`   | 重新打开研究面板                                    |
-| `/evoresearch detach` | 断开当前 Pi 的连接并关闭 Dashboard，研究继续运行    |
-| `/evoresearch attach` | 在同一项目中重新连接，也可以只读查看已停止的研究    |
-| `/evoresearch pause`  | 暂停 Agent 发起新的模型请求，已在运行的实验可以继续 |
-| `/evoresearch resume` | 继续已暂停的研究                                    |
-| `/evoresearch stop`   | 停止 Agent 和实验，保留结果                         |
+在 Pi 普通输入框中执行以下命令。如果正在查看研究面板，先按 Esc 返回。方括号内的参数可省略。
+
+| 命令                                      | 作用                                                                   |
+| ----------------------------------------- | ---------------------------------------------------------------------- |
+| `/evoresearch`                            | 已连接时打开研究面板，未连接时显示帮助                                 |
+| `/evoresearch help`                       | 显示命令帮助                                                           |
+| `/skill:prepare-evoresearch`              | 准备当前项目，运行基线实验并提交结果                                   |
+| `/skill:create-evoresearch-domain`        | 为同类项目创建或更新可复用的领域准备指南                               |
+| `/evoresearch check`                      | 检查项目和基线是否准备就绪，不启动研究                                 |
+| `/evoresearch start [user_prompt]`        | 新建研究或从已停止的研究派生。可在命令后附上给 Researcher 的初始指导   |
+| `/evoresearch attach [research_id]`       | 从本地列表选择研究或按 ID 连接。已停止的研究以只读方式打开             |
+| `/evoresearch detach`                     | 断开当前 Pi 的连接并关闭 Dashboard，研究继续运行                       |
+| `/evoresearch view`                       | 重新打开已连接研究的面板                                               |
+| `/evoresearch dashboard`                  | 启动或复用 Dashboard，显示访问链接                                     |
+| `/evoresearch pause`                      | 暂停 Agent 发起新的模型请求，已在运行的实验可以继续                    |
+| `/evoresearch resume`                     | 继续已暂停的研究，并应用 `research.md` 中更新的任务限制                |
+| `/evoresearch stop`                       | 停止 Agent 和实验，保留结果                                            |
+| `/evoresearch clean`                      | 选择一项或全部已停止的研究，确认后清理本地文件和 Git 数据              |
+| `/evoresearch migrate-db`                 | 备份并升级研究数据库，涉及共用该库的所有项目                           |
+| `/evoresearch force-unlock <research_id>` | 仅在报错明确提示、且已核实该研究的所有进程均已退出后，手动解除项目锁定 |
 
 每项研究同时只能连接一个 Pi。切换终端时，先在原 Pi 中断开连接或退出，再在同一工作区运行 `/evoresearch attach`。请保留本地的 `.evoresearch/<research_id>/` 目录。
 
-想从已停止的研究继续探索，执行 `/evoresearch start` 并选择那项研究作为起点。新研究有独立的预算和历史记录，原研究保持停止状态。
+从旧研究派生的新研究有独立的预算和历史记录，原研究保持停止状态。
 
 > [!WARNING]
-> 执行 `/evoresearch clean` 前，请先停止项目中的所有研究。确认清理后会永久删除所选研究的本地文件（包括未提交的改动和被 Git 忽略的文件）、Worker 分支、实验归档及研究独占的本地 Git LFS 对象。基线会保留。清理后无法再连接这项研究，也无法以它为起点启动新研究。
-
-## 更新本机安装的扩展
-
-1. 更新前用 `/evoresearch stop` 停止研究。若涉及数据库升级，先停止共用该库的所有研究，并退出其他使用该库的 Pi 实例。
-2. 更新扩展仓库的代码并执行 `pnpm pi-sync`，无需重新安装扩展。
-3. 重启 Pi。若收到升级提示，先执行 `/evoresearch migrate-db` 备份并升级数据库，再启动或连接研究。
+> 执行 `/evoresearch clean` 前，请先停止项目中的所有研究。确认清理后会永久删除所选研究的本地文件（包括未提交的改动和被 Git 忽略的文件）、Worker 分支、实验归档及研究独占的本地 Git LFS 对象。基线分支、SQLite 记录和 Pi 会话会保留。清理后无法再连接这项研究，也无法以它为起点启动新研究。
