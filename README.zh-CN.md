@@ -54,6 +54,9 @@ pi install .
 
 `pnpm pi-sync` 会安装依赖、检查类型，并构建运行时和 Dashboard。安装后请保留这个目录，Pi 会直接从这里加载扩展和技能。
 
+> [!TIP]
+> 如果访问模型 API 或搜索服务需要代理，请在启动 Pi 前设置 `http_proxy`、`https_proxy` 和 `NODE_USE_ENV_PROXY=1`。详见[代理配置与 Node.js 版本兼容性](docs/cn/CONFIGURATION.md#模型和联网工具的代理)。
+
 #### 更新本机安装的扩展
 
 1. 更新前用 `/evoresearch stop` 停止研究。若涉及数据库升级，先停止共用该库的所有研究，并退出其他使用该库的 Pi 实例。

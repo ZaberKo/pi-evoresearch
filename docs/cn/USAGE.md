@@ -16,6 +16,8 @@ pnpm pi-sync
 pi install .
 ```
 
+如果访问模型或搜索服务需要代理，请在启动 Pi 前[配置代理环境变量](CONFIGURATION.md#模型和联网工具的代理)。
+
 随后在**要优化的项目根目录**启动新的 Pi，用 `/evoresearch help` 确认加载。环境要求、插件依赖与安装排错见[开发指南](DEVELOPMENT.md)。
 
 在 Pi 中调用 `/skill:prepare-evoresearch`，说明当前项目的目标、允许修改的内容及评估要求。

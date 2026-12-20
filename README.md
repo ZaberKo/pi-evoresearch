@@ -54,6 +54,9 @@ pi install .
 
 `pnpm pi-sync` installs dependencies, checks types and builds the runtime and dashboard. Keep this directory in place. Pi loads the extension and its skills directly from it.
 
+> [!TIP]
+> If you need a proxy to reach model APIs or search services, set `http_proxy`, `https_proxy` and `NODE_USE_ENV_PROXY=1` before starting Pi. See [proxy setup and Node.js compatibility (中文)](docs/cn/CONFIGURATION.md#模型和联网工具的代理).
+
 #### Update a local installation
 
 1. Use `/evoresearch stop` to stop research before updating. For a database upgrade, stop all research sharing that database and close other Pi instances using it.

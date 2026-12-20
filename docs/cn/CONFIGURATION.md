@@ -60,6 +60,26 @@
 
 Shell 的 `shellPath`、`shellCommandPrefix` 属于 Pi 自身的 `settings.json`，不属于这里冻结的框架配置。文件位置及执行行为见[后台 Shell 配置](BACKGROUND.md#shell-配置和环境)。
 
+## 模型和联网工具的代理
+
+如果访问模型 API 或搜索服务需要 HTTP 代理，请将 `<proxy-host>` 和 `<proxy-port>` 替换为代理主机和端口，然后在目标项目根目录执行以下命令。
+
+```sh
+export http_proxy="http://<proxy-host>:<proxy-port>"
+export https_proxy="$http_proxy"
+export NODE_USE_ENV_PROXY=1
+pi
+```
+
+仅设置 `http_proxy` 和 `https_proxy` 时，即使前台 Pi 能联网，后台 Agent 仍可能直连。`NODE_USE_ENV_PROXY=1` 让 Node.js 主动使用环境变量中的代理设置。
+
+> [!NOTE]
+> 在 Node.js 26.13.0 上使用模拟接口验证时，后台的 OpenAI Responses 请求和 `pi-web-access` 的 OpenAI 搜索请求都经过了代理。在 Node.js 24.14.0 上，同样配置下的后台 OpenAI Responses 请求仍然直连。
+
+`/evoresearch start` 启动的 Supervisor 会继承 Pi 的环境变量，之后启动的 Researcher、Worker 和 Reviewer 都从 Supervisor 继承。关闭终端不会清除这些变量，但代理服务需要保持运行。修改配置后，请从新环境启动 Pi 和新研究。`/evoresearch attach` 不会更新已有研究的环境。
+
+EvoResearch 的本机控制请求始终直连，无需为它们设置 `NO_PROXY`。
+
 ## 按角色覆盖 Pi 压缩设置
 
 三个角色分别支持 `roles.<role>.compaction`，字段与 Pi 原生设置一致。省略或 `{}` 表示继承 Pi 的 `~/.pi/agent/settings.json` 和项目 `.pi/settings.json`；不是重新应用框架默认值。Pi 未配置时的默认值为 `enabled: true`、`reserveTokens: 16384`、`keepRecentTokens: 20000`。
