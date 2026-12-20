@@ -194,6 +194,31 @@ describe("explicit background evaluation authority", () => {
     },
   );
 
+  it.each([
+    ["running", "Use bash"],
+    ["reviewing", "frozen for review"],
+    ["evaluating", "frozen for an experiment"],
+  ] as const)(
+    "blocks unmanaged PowerShell calls in a %s Worker and its helpers",
+    async (status, reason) => {
+      const guard = roleGuard(
+        "worker",
+        research,
+        { ...worker, status },
+        { ownerSessionId: () => "owner" },
+      );
+      const call = {
+        ...bash("command"),
+        toolName: "powershell",
+      } as ToolCallEvent;
+      for (const session of [ctx(), ctx("helper")])
+        expect(await guard(call, session)).toMatchObject({
+          block: true,
+          reason: expect.stringContaining(reason),
+        });
+    },
+  );
+
   it("freezes a queued background evaluation while preserving status and stop access", async () => {
     const guard = roleGuard("worker", research, worker, {
       ownerSessionId: () => "owner",
@@ -202,6 +227,7 @@ describe("explicit background evaluation authority", () => {
     });
     for (const toolName of [
       "bash",
+      "powershell",
       "background_bash",
       "write",
       "edit",

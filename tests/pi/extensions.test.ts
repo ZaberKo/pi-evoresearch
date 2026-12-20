@@ -204,6 +204,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
     const disabledPrompt = join(agentDir, "prompts", "disabled-probe.md");
     writeFileSync(disabledPrompt, "Disabled prompt.");
     const settings = JSON.stringify({
+      defaultTools: ["+powershell"],
       packages: [subagentsPackagePath],
       extensions: ["!" + disabled],
       skills: ["!" + disabledSkill],
@@ -298,6 +299,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       expect(readFileSync(join(agentDir, "settings.json"), "utf8")).toBe(
         settings,
       );
+      expect(handle.session.getActiveToolNames()).not.toContain("powershell");
       expect(handle.session.getActiveToolNames()).toEqual(
         expect.arrayContaining(["global_probe", "project_probe", "subagent"]),
       );

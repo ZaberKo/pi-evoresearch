@@ -71,6 +71,8 @@ export function roleTools(context: {
   if (role === "researcher") {
     tools.push({
       name: "launch_worker",
+      // Scheduling and recovery look up this call in the Researcher transcript.
+      exposure: "model-only",
       executionMode: "sequential",
       label: "Launch worker",
       description:

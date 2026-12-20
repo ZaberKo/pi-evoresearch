@@ -131,9 +131,14 @@ export function roleGuard(
       if (
         role === "worker" &&
         current &&
-        ["write", "edit", "bash", "background_bash", "subagent"].includes(
-          event.toolName,
-        )
+        [
+          "write",
+          "edit",
+          "bash",
+          "powershell",
+          "background_bash",
+          "subagent",
+        ].includes(event.toolName)
       ) {
         if (
           TERMINAL_WORKERS.has(current.status) ||
@@ -151,6 +156,11 @@ export function roleGuard(
             `${event.toolName} is unavailable while the code is frozen for an experiment. Inspect logs with an available read-only file tool. Use bash_job to check or stop the task. Wait for the final status before editing.`,
           );
       }
+      // A helper can have a different set of Pi tools from its parent.
+      if (event.toolName === "powershell")
+        throw new Error(
+          "The powershell tool is disabled in research sessions. Use bash to run commands.",
+        );
       const formal =
         event.toolName === "background_bash" &&
         (event.input as { evaluation?: boolean }).evaluation === true;

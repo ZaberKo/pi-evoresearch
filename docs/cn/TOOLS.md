@@ -20,11 +20,11 @@
 | `get_worker`                     | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
 | `get_result_frontier`            | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
 
-普通 `bash` 仍可用于各角色允许的操作。Reviewer 的 Bash 仅供只读检查和低成本验证；正式实验只允许所属 Worker 执行。辅助 Agent 通过 nicobailon/pi-subagents 的 `subagent` 调用；查询工具还必须符合其定义中的工具列表，注册不代表自动启用。基础文件工具与委派权限见 [SUBAGENTS.md](SUBAGENTS.md)。
+研究角色和助手通过受 ProcessGuard 管理的 `bash` 执行命令，不使用 Pi 独立的 `powershell` 工具。普通 Pi 会话的工具设置不受影响。Reviewer 的 Bash 仅供只读检查和低成本验证；正式实验只允许所属 Worker 执行。辅助 Agent 通过 nicobailon/pi-subagents 的 `subagent` 调用；查询工具还必须符合其定义中的工具列表，注册不代表自动启用。基础文件工具与委派权限见 [SUBAGENTS.md](SUBAGENTS.md)。
 
 工具参数通过 Pi 的 schema 校验，业务层进一步检查身份、状态和证据。失败返回可修正的工具错误，不应把错误理解成成功接受。下面的 JSON 例子只说明接口形状；示例指标需替换为实际 spec 声明的字段。
 
-`complete_worker`、`refresh_researcher`、`approve_review`、`request_changes` 仅允许所属角色的模型直接调用（Pi `model-only`）；其他工具不能通过 `ctx.executeTool()` 间接调用它们。参数及直接调用流程不变。
+`launch_worker`、`complete_worker`、`refresh_researcher`、`approve_review`、`request_changes` 仅允许所属角色的模型直接调用（Pi `model-only`）。其他工具不能通过 `ctx.executeTool()` 间接调用它们。
 
 ## launch_worker
 

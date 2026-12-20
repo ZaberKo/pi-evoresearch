@@ -98,6 +98,15 @@ async function setup(
 }
 
 it.each([
+  [
+    "researcher",
+    "launch_worker",
+    {
+      parent_worker_id: null,
+      assignment: "Try a smaller model",
+      description: "Reduce size",
+    },
+  ],
   ["researcher", "refresh_researcher", { handoff: "Findings" }],
   ["worker", "complete_worker", { status: "abandoned", report: "Findings" }],
   ["reviewer", "approve_review", {}],

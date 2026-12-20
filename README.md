@@ -17,6 +17,9 @@ Describe the goal, research method, modification scope and evaluation procedure 
 
 Install Node.js, pnpm, Git with Git LFS, and [Pi](https://pi.dev/) with a working model before installing this extension.
 
+> [!IMPORTANT]
+> **Windows** — EvoResearch requires Bash to run research commands and experiments. [Git for Windows](https://gitforwindows.org/) includes Git Bash. You can start Pi from PowerShell, but research agents cannot use Pi’s `powershell` tool. Regular Pi sessions are unaffected.
+
 Install the system prerequisites and recommended command-line tools to help Agents work effectively. For example, on Debian/Ubuntu:
 
 ```sh

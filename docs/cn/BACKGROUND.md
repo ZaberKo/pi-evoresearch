@@ -24,6 +24,8 @@ Agent 可直接看到工具的 `description` 和参数 schema 中的说明，包
 
 `bash` 与 `background_bash`（包括正式实验）都使用 Pi 的 `shellPath` 和 `shellCommandPrefix`。这是 Pi 自身的设置：用户文件为 `~/.pi/agent/settings.json`（设置 `PI_CODING_AGENT_DIR` 时改用该目录），项目文件为 `<项目>/.pi/settings.json`，按 Pi 的项目信任规则加载覆盖项；不是 `.pi/config.json` 或 evoresearch 配置。
 
+在 Windows 上原生运行 Pi 时，Pi 默认会查找 Git Bash。在 Pi 输入框执行 `!echo "$BASH_VERSION"`，应看到 Bash 版本号。如果 Pi 找不到 Bash，请将 `shellPath` 设为 `bash.exe` 的实际路径（例如 `C:/Program Files/Git/bin/bash.exe`）。不要将它设为 `pwsh.exe` 或 `powershell.exe`。在 WSL 中运行 Pi 时，使用 Linux 环境中的 Bash。
+
 `shellCommandPrefix` 在每条命令前添加一次，例如 `source /path/to/env.sh`。后台任务和正式实验记录包含此前缀的实际执行命令。Shell 不自动读取交互式或登录启动文件；需要的环境初始化应通过前缀或命令显式指定。
 
 后台任务在提交时继承进程环境，并与原生 `bash` 一样补充 Pi 的 bin 搜索路径及当前会话的 `PI_SESSION_ID`、`PI_SESSION_FILE`、`PI_PROVIDER`、`PI_MODEL`、`PI_REASONING_LEVEL`。环境变量值不会写入任务记录。为便于复现，实验依赖的初始化脚本应保存在项目中。

@@ -17,6 +17,9 @@
 
 安装扩展前，先安装 Node.js、pnpm、Git 与 Git LFS，以及已配置可用模型的 [Pi](https://pi.dev/)。
 
+> [!IMPORTANT]
+> **Windows 用户** — EvoResearch 需要 Bash 来执行研究命令和运行实验。[Git for Windows](https://gitforwindows.org/) 自带 Git Bash。你可以从 PowerShell 启动 Pi，但研究 Agent 无法使用 Pi 的 `powershell` 工具。普通 Pi 会话不受影响。
+
 安装系统依赖和推荐的命令行工具，让 Agent 充分发挥能力。例如，在 Debian/Ubuntu 上：
 
 ```sh

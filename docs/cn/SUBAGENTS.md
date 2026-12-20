@@ -201,6 +201,6 @@ Pi 的嵌套工具调用 `ctx.executeTool()` 仍经过角色的 `tool_call` 检�
 
 Reviewer 的助手可以使用上游只读 `watchdog_diff` 检查工作区差异；有 `outputSchema` 时，助手可用上游内部协议工具 `structured_output` 提交结果，该工具不扩大助手的文件或研究操作权限。
 
-`complete_worker`、`refresh_researcher`、`approve_review` 和 `request_changes` 使用 Pi 原生 `exposure: "model-only"`：模型可以直接调用，其他工具不能通过 `ctx.executeTool()` 间接调用，避免在一个尚未返回的外层工具中结束角色或提交最终决定。原有角色、状态和证据校验继续生效。
+`launch_worker`、`complete_worker`、`refresh_researcher`、`approve_review` 和 `request_changes` 使用 Pi 原生 `exposure: "model-only"`，只允许模型直接调用。调度和恢复 Worker 时，框架需要在 Researcher 会话里找到对应的 `launch_worker` 调用及返回值。限制其他四项工具的嵌套调用，可以避免外层工具尚未返回时结束角色或提交最终决定。
 
 Pi CLI 的内置 MCP、codemode 和 tool-search 不会自动加载到 SDK 角色会话，本框架目前未额外启用这些内置扩展。已安装第三方扩展仍按既有发现机制加载；不要把升级 SDK 版本等同于启用了全部 CLI 内置功能。
