@@ -144,6 +144,41 @@ it("closing a role rejects in-flight snapshot requests and reports no live sessi
   expect(f.remote.status()).toBeNull();
 });
 
+it("reports a missing worktree without crashing the Supervisor or stranding cleanup", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "evo-role-spawn-"));
+  const registered = vi.fn();
+  const cleanupStarted = vi.fn();
+  try {
+    await expect(
+      launchRoleProcess(
+        {
+          role: "worker",
+          researchId: "abcdefghijkl",
+          workerId: "wwwwwwwwwwww",
+          dbPath: join(directory, "state.sqlite"),
+          token: "fixture",
+          nonce: "spawn-failure",
+        },
+        {
+          directory,
+          cwd: join(directory, "missing"),
+          signal: new AbortController().signal,
+          submit: async () => {},
+          registered,
+          cleanupStarted,
+        },
+      ),
+    ).rejects.toThrow(/ENOENT/);
+    expect(registered).not.toHaveBeenCalled();
+    expect(cleanupStarted).toHaveBeenCalledOnce();
+    await expect(cleanupStarted.mock.calls[0]![0]).resolves.toMatchObject({
+      cleanup: { status: "confirmed" },
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 it.each([
   "normal",
   "exit-write-failure",

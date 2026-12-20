@@ -53,9 +53,12 @@ export async function launchRoleProcess(
       logFd: log.fd,
       cwd: lifecycle.cwd ?? lifecycle.directory,
     });
-  } finally {
+  } catch (error) {
     await log.close();
+    throw error;
   }
+  // A failed spawn can emit error and close on the very next tick.
+  // Install both listeners before awaiting even the parent's log close.
   const { child, start } = spawned;
   const compact = supervisorChannel(child, lifecycle.submit);
   const session = new RemoteSession(options.nonce, child);
@@ -192,7 +195,11 @@ export async function launchRoleProcess(
   void done.catch(() => {});
   lifecycle.signal.addEventListener("abort", abort, { once: true });
   try {
-    if (!child.pid) throw new Error("Agent process did not start");
+    await log.close();
+    if (!child.pid) {
+      await done;
+      throw new Error("Agent process did not start");
+    }
     const identity = await processIdentity(child.pid);
     if (!identity) throw new Error("Cannot verify Agent process identity");
     lifecycle.registered(child.pid, identity);
@@ -202,7 +209,7 @@ export async function launchRoleProcess(
       start({ ...options, guardReport });
     }
   } catch (error) {
-    child.kill("SIGKILL");
+    if (child.pid) child.kill("SIGKILL");
     await done.catch(() => {});
     throw error;
   }
