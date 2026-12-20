@@ -1,45 +1,24 @@
-# PyTorch 训练与推理优化：快速上手
+# 示例：用 PyTorch 搜索模型架构（NAS）
 
-目标：降低推理延迟，同时改善项目任务指标。
+本例从已有的 PyTorch 训练项目出发，尝试不同的模型架构，比较任务指标和推理延迟。可以同时优化这两项指标，也可以给延迟设一个上限。
 
-## 1. 用 Docker 启动
+## 1. 准备环境
 
-Pi 没有对 Agent 操作进行权限管理，Agent 拥有运行用户的完整权限，可能误删或修改项目之外的内容。建议在 Docker 中运行，以限制影响范围；也方便通过镜像统一管理 Pi 及相关插件的运行环境。
+在目标项目中配置好 Git 用户名、邮箱和 Pi 模型，安装 PyTorch 和项目依赖。下文假设项目使用 uv，依赖已装入 `.venv`。
 
-以下以 Linux + NVIDIA GPU 为例，宿主机需安装 Docker、NVIDIA 驱动和 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)。
-
-如果是华为NPU, 将 [Dockerfile](../docker/Dockerfile) 的base image修改为诸如 `FROM ascendai/torch-npu:2.12.0.post2-cann9.1.0-910b-ubuntu22.04-py3.12` 这类镜像即可.
-
-在本插件仓库根目录，以项目文件所属的非 root 用户构建，匹配容器的文件权限：
-
-```sh
-docker build --pull --no-cache -f docker/Dockerfile -t pi-evoresearch:dev \
-  --build-arg USER_UID="$(id -u)" \
-  --build-arg USER_GID="$(id -g)" .
-```
-
-将路径换成要优化的完整 Git 仓库，启动容器并进入 Bash：
-
-```sh
-docker run -it --init --name evo-nas \
-  --gpus all \
-  -v "/absolute/path/to/your-pytorch-project:/workspace" \
-  -p 127.0.0.1:40233:40233 \
-  pi-evoresearch:dev
-```
-
-在 Bash 中配置 Git 用户名/邮箱，并准备好 uv `.venv` 和依赖，再运行 `pi`；镜像不预装 PyTorch。首次在 Pi 中用 `/login zai` 登录 Z.ai。项目文件保存在宿主机，Pi 登录与研究数据库保存在 Docker 自动创建的匿名卷中。
+- **本机运行**时，把示例中的 `/opt/pi-evoresearch` 换成扩展仓库的实际路径。
+- **使用 [Docker](../docker/README.md)** 时，镜像已包含示例所需的领域指南，PyTorch 需要自行安装。使用 NVIDIA GPU 时，先在宿主机配置驱动和 NVIDIA Container Toolkit，再给 `docker run` 加上 `--gpus all`。
+- **使用华为 NPU** 时，按设备和 CANN 版本选择适配的基础镜像，并将下文的 GPU 要求改为实际的设备约束。
 
 ## 2. 准备项目
 
-以下示例展示如何传入 domain knowledge，以及如何指定可用 GPU。示例领域指南已打包到容器中，路径为 `/opt/pi-evoresearch/examples/domain-preparation-guide/pytorch-training-optimization`。请按项目需求调整目标、领域指南和 GPU 安排。
+下面两种任务都使用 [PyTorch 领域指南](domain-preparation-guide/pytorch-training-optimization/PREPARE.md)。按项目目标选一种，将整段消息发给 Pi。
 
 例如只允许使用 GPU 0、2，在项目根目录的 Pi 普通输入框中输入：
 
 ```text
-/skill:prepare-evoresearch
-
-Prepare this project with domain knowledge from /opt/pi-evoresearch/examples/domain-preparation-guide/pytorch-training-optimization.
+/skill:prepare-evoresearch Search for better model architectures.
+Use the domain guide at /opt/pi-evoresearch/examples/domain-preparation-guide/pytorch-training-optimization.
 Reduce inference latency while improving the project's task metric.
 Use uv (.venv is already configured with all packages installed); use only GPUs 0 and 2 and set max_concurrent_workers to 2.
 Each run must use exactly one idle GPU from this set. Wait for a GPU to become available if neither is idle; do not share a GPU between concurrent runs.
@@ -48,9 +27,8 @@ Each run must use exactly one idle GPU from this set. Wait for a GPU to become a
 也可以指定延迟约束，例如要求推理延迟不超过原始 baseline 的 75%，同时改善项目任务指标：
 
 ```text
-/skill:prepare-evoresearch
-
-Prepare this project with domain knowledge from /opt/pi-evoresearch/examples/domain-preparation-guide/pytorch-training-optimization.
+/skill:prepare-evoresearch Search for better model architectures.
+Use the domain guide at /opt/pi-evoresearch/examples/domain-preparation-guide/pytorch-training-optimization.
 Improve the project's task metric subject to inference latency being <= 75% of the original baseline.
 Use uv (.venv is already configured with all packages installed); use only GPUs 0 and 2 and set max_concurrent_workers to 2.
 Each run must use exactly one idle GPU from this set. Wait for a GPU to become available if neither is idle; do not share a GPU between concurrent runs.
@@ -60,7 +38,7 @@ Each run must use exactly one idle GPU from this set. Wait for a GPU to become a
 
 准备阶段会生成任务文件、测量 baseline 并提交准备分支。
 
-## 3. 配置 evoresearch 并开始研究
+## 3. 配置 EvoResearch 并开始研究
 
 以下以 GLM-5.3 为例配置角色模型、LLM 请求并发和上下文压缩。GLM-5.3 API 通常提供的并发额度较少，因此示例将 `llm.max_concurrent_requests` 设为 2，以避免触发限流和 HTTP 429 等报错；实际值应按账号的 API 并发额度调整。使用 DeepSeek 时，不需要设置过小的 LLM 并发上限，可根据服务限流和实际需求提高此值。LLM 请求并发与上一节的 GPU/run 并发分别配置。
 
@@ -72,7 +50,6 @@ Each run must use exactly one idle GPU from this set. Wait for a GPU to become a
 
 ```jsonc
 {
-  "dashboard": { "host": "0.0.0.0", "port": 40233 },
   "llm": { "max_concurrent_requests": 2 },
   "roles": {
     "researcher": {
@@ -106,7 +83,7 @@ Each run must use exactly one idle GPU from this set. Wait for a GPU to become a
 }
 ```
 
-`0.0.0.0:40233` 配合上方 Docker 端口映射。
+使用 Docker 端口映射时，在项目配置的 `dashboard` 中将 `host` 设为 `"0.0.0.0"`，`port` 设为 `40233`。
 
 启动研究：
 

@@ -6,13 +6,14 @@ pi-evoresearch 在项目上并行尝试改进方案。Researcher 提出 proposal
 
 ## 1. 安装并准备项目
 
-在插件仓库执行：
+在扩展仓库根目录执行。请安装并启用 `pi-subagents` 和 `pi-web-access`，已启用的插件可跳过对应的安装命令。
 
 ```sh
-pnpm install
-pnpm build
-pi install npm:pi-subagents   # 已安装并启用则跳过
-pi install /absolute/path/to/pi-evoresearch
+git lfs install
+pi install npm:pi-subagents
+pi install npm:pi-web-access
+pnpm pi-sync
+pi install .
 ```
 
 随后在**要优化的项目根目录**启动新的 Pi，用 `/evoresearch help` 确认加载。环境要求、插件依赖与安装排错见[开发指南](DEVELOPMENT.md)。

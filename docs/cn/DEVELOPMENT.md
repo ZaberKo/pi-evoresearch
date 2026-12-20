@@ -8,22 +8,22 @@
 
 ## 本地安装
 
-在插件仓库执行，将下列路径替换为实际绝对路径：
+在扩展仓库根目录执行。两个必装插件中，`pi-subagents` 用于委派子任务，`pi-web-access` 用于搜索和阅读网页。已经安装并启用的插件可跳过对应的安装命令。
 
 ```sh
-cd /absolute/path/to/pi-evoresearch
-pnpm install
-pnpm build
-pi install npm:pi-subagents   # 已安装并启用则跳过
-pi install /absolute/path/to/pi-evoresearch
+git lfs install
+pi install npm:pi-subagents
+pi install npm:pi-web-access
+pnpm pi-sync
+pi install .
 pi list
 ```
 
 Pi 不需要单独开启开发者模式，本地安装直接引用该目录，只安装一次即可。上述命令进行用户级安装；若只在目标项目启用，可在目标项目执行 `pi install -l /absolute/path/to/pi-evoresearch`。运行时通过 pi-subagents 的 required-child-extensions 接口显式传递研究桥接，不再依赖助手的工作目录重新发现本包。
 
-随后在要优化的项目根目录启动 Pi，执行 `/evoresearch help`，并检查 `/skill:prepare-evoresearch` 可以补全。本包复用 Pi 配置中已启用的 nicobailon/pi-subagents，不自带另一份，也不修改上游。若尚未安装，先执行上面的 `pi install npm:pi-subagents`。
+随后在要优化的项目根目录启动 Pi，执行 `/evoresearch help`，并检查 `/skill:prepare-evoresearch` 可以补全。
 
-已有 Pi 插件安装用 `pi update npm:pi-subagents` 更新。项目的 `pnpm install` 只更新开发测试依赖，不替代这一步；更新后重新启动 Pi。
+更新已有插件时，分别运行 `pi update npm:pi-subagents` 和 `pi update npm:pi-web-access`，然后重启 Pi。`pnpm pi-sync` 只安装项目依赖、检查类型并构建扩展，不会更新 Pi 中的插件。
 
 若资源缺失：用 `pi list` 检查安装目录、`pi config` 检查资源是否启用，确认构建生成了 `dist/host.js`，查看 Pi 的加载错误。项目安装可能需要按 Pi 提示信任项目。
 
