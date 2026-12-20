@@ -11,11 +11,11 @@ Prepare an existing Python/JAX training project so research can improve its task
 
 ### Evaluation interface
 
-Separate editable model construction, transforms, training and hyperparameters from fixed dataset splits, scoring and metric writing. Reuse the project's model library, optimizer and checkpoint format rather than introducing a new training stack. The typical stages are build data and model, train, select a checkpoint by the existing validation rule, restore its inference parameters and state, score the fixed evaluation set, and write `metrics.json`. Keep the fixed evaluator free of hard-coded model shapes so permitted architecture and representation changes pass through it. Also support evaluating a saved checkpoint without retraining.
+Separate editable model construction, transforms, training and hyperparameters from fixed dataset splits, scoring and metric writing. Reuse the project's model library, optimizer and checkpoint format rather than introducing a new training stack. The typical stages are build data and model, train, select a checkpoint by the existing validation rule, restore its inference parameters and state, score the fixed evaluation set, and write `metrics.json`. Keep the fixed evaluation script free of hard-coded model shapes so permitted architecture and representation changes pass through it. Also support evaluating a saved checkpoint without retraining.
 
 Build the predictor through the model library's inference API, with dropout disabled and checkpoint state unchanged. For the latency helper, expose a callable taking parameter/state arrays and model inputs; keep model configuration static. Adapt stateful model objects at the call site rather than replacing the project's training stack.
 
-Write and commit a launch script beside the evaluator. The Worker passes one assigned GPU and the allocated run directory without editing the launcher between repetitions. For example:
+Write and commit a launch script beside the evaluation script. The Worker passes one assigned GPU and the allocated run directory without editing the launcher between repetitions. For example:
 
 ```sh
 #!/usr/bin/env bash
@@ -49,7 +49,7 @@ Verify that scoring and timing predictors agree and the timing input uses the ag
 
 ### Verification
 
-Compare the prepared evaluator with the original on one checkpoint and a small input set. Verify that repeated inference leaves checkpoint state unchanged. Run the training-to-evaluation path once with a small configuration and try a permitted architecture/input-shape change without editing the fixed evaluator.
+Compare the prepared evaluation script with the original on one checkpoint and a small input set. Verify that repeated inference leaves checkpoint state unchanged. Run the training-to-evaluation path once with a small configuration and try a permitted architecture/input-shape change without editing the fixed evaluation script.
 
 ## Define objectives and observations
 

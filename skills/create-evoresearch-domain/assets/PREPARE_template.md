@@ -10,7 +10,7 @@ One item per linked document, script or template: what it is for, when to read, 
 
 How this task class refines the preparation skill's evaluation interface: candidate and fixed parts, measurement methods and comparison conditions, output types and useful console milestones. State the evidence each run must preserve and how to read or load it for analysis.
 
-Describe domain-specific checks that establish measurement correctness and show that permitted candidate changes work through the fixed evaluator. Keep these focused on what the general preparation workflow and project code do not already explain.
+Describe domain-specific checks that establish measurement correctness and show that permitted candidate changes work with the fixed evaluation code. Keep these focused on what the general preparation workflow and project code do not already explain.
 
 ## Define objectives and observations
 

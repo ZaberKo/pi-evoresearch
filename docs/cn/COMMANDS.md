@@ -27,7 +27,7 @@
 | `/evoresearch pause`                | 阻止三个正式角色发起新的对话和摘要请求，已发出的请求、工具和后台实验可以完成                                                                                                                                                          |
 | `/evoresearch resume`               | 恢复 paused 研究；继续当前 Agent，必要时恢复故障 Researcher，并读取原路径 `research.md` 的限制变更                                                                                           |
 
-`check` 不调用 LLM、setup 或 evaluator，也不创建研究记录。它验证 baseline 文件、JSON Schema、汇总关系、运行时依赖的 Git/LFS 配置，以及 baseline 提交的 `.gitignore` 忽略 `/.evoresearch/`；任务特有的软件、数据和硬件由准备流程验证。`start` 还会确认检查期间分支、HEAD 和工作区没有改变。
+`check` 不调用 LLM，不执行环境准备或评估命令，也不创建研究记录。它验证 baseline 文件、JSON Schema、汇总关系、运行时依赖的 Git/LFS 配置，以及 baseline 提交的 `.gitignore` 忽略 `/.evoresearch/`；任务特有的软件、数据和硬件由准备流程验证。`start` 还会确认检查期间分支、HEAD 和工作区没有改变。
 
 `start` 后的整段正文作为可选用户输入，保留引号、反斜杠和换行，无须额外加引号。它与框架说明、文件路径合为 Researcher 的一条首轮 user 消息，适用于新建和从旧研究派生。不传或仅有空白时省略；下次显式 start 不传时不重复插入上次输入，resume 不重新追加。
 

@@ -51,7 +51,7 @@ Background subagents report back through native completion messages; use their r
         ├── evo-<ancestor-id>/        one per ancestor Worker
         └── evo-<worker-id>/          this Worker's records
             ├── assignment.md
-            ├── run-<n>/              execution.log, metrics.json, evaluator outputs
+            ├── run-<n>/              execution.log, metrics.json, other run outputs
             ├── result.json
             └── report.md
 <repository root>/                    prepared code on base_branch; not any Worker's code

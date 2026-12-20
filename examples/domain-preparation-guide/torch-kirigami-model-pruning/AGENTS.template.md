@@ -28,6 +28,6 @@ Apply this section when the task supports Ascend.
 
 - Keep pruning policy and custom operator rules in the project's own code. Use Kirigami's public APIs and preserve the task-facing input and output contract and protected widths specified in `research.md`.
 - Capture the unwrapped model in the phase's mode. Rebuild graph-bound objects when structure or capture assumptions change. Recreate the optimizer and any dependent scheduler, AMP, EMA or distributed and compiled wrappers after applying a plan.
-- Inspect the planned removals and validate the compact model on the task's input variants. Use the fixed evaluator to measure the restored compact model's quality and latency.
+- Inspect the planned removals and validate the compact model on the task's input variants. Use the fixed evaluation script to measure the restored compact model's quality and latency.
 - Load the distillation teacher as a separate instance from the source checkpoint, frozen in eval mode under `no_grad`. Keep the task loss in the student objective.
 - Keep the evaluated compact checkpoint, compatible factory configuration and effective pruning settings in the run directory. Restore the checkpoint into its compatible skeleton before building inference wrappers.

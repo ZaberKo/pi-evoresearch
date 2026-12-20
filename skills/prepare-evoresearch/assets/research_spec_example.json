@@ -42,12 +42,12 @@
           },
           "evaluation_note": {
             "type": ["string", "null"],
-            "description": "Diagnostic note from the evaluator, when applicable; may be omitted or null"
+            "description": "Diagnostic note from the evaluation script, when applicable; may be omitted or null"
           },
           "sampling_warnings": {
             "type": "object",
             "additionalProperties": true,
-            "description": "Non-fatal sampling warnings keyed by warning type; details vary by condition. The evaluator writes an empty object when there are no warnings."
+            "description": "Non-fatal sampling warnings keyed by warning type; details vary by condition. The evaluation script writes an empty object when there are no warnings."
           }
         },
         "required": [
@@ -112,7 +112,7 @@
             "items": {
               "type": ["string", "null"]
             },
-            "description": "Original evaluator notes in selected_runs order; omitted or null observations occupy null slots"
+            "description": "Original diagnostic notes in selected_runs order; omitted or null observations occupy null slots"
           },
           "sampling_warnings": {
             "type": "array",

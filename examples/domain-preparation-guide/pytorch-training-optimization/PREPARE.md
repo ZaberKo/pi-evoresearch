@@ -16,7 +16,7 @@ Install [torch-prisma](https://github.com/ZaberKo/torch-prisma) in the project's
 
 Separate what candidates change (model construction, data transforms, training code and hyperparameters) from what stays fixed (dataset splits, scoring, the timing workload, metric writing) so that a candidate cannot alter its own scorer. Reuse the project's components; the typical stages are build data, build model, train and return the checkpoint selected by the existing validation rule, build a predictor from that checkpoint, score it on the fixed evaluation set, time it, write `metrics.json`. Keep the fixed side free of hard-coded shapes so architecture and input changes pass through it, and support evaluating a saved checkpoint without retraining.
 
-Write and commit a launch script beside the evaluator that preserves fixed settings and accepts device and output directory as arguments. The Worker passes the assigned device and allocated run directory in each recorded formal command, without editing or committing the launcher between repetitions. For example, adapt the following to the project's hardware and thread allocation:
+Write and commit a launch script beside the evaluation script. The launcher must preserve fixed settings and accept the device and output directory as arguments. The Worker passes the assigned device and allocated run directory in each recorded formal command, without editing or committing the launcher between repetitions. For example, adapt the following to the project's hardware and thread allocation:
 
 ```sh
 export CUDA_VISIBLE_DEVICES="$1"
@@ -32,7 +32,7 @@ Console output: one line per epoch or evaluation interval (step, train loss, val
 
 Get the timing specification from the user or deployment configuration: latency limit, statistic (median, p95, worst case), device class, batch size, precision, and representative input shapes. If no batch size is specified, probe batch sizes and fix one that fits comfortably in device memory, leaves the launch-bound noise floor, and reliably distinguishes model changes in width, depth, or operators. If only training hardware is available, time there and state it in the task. Define the timed path from a fixed external input to the task-level output so preprocessing and shape changes are counted; if the requirement is forward-only, keep it and report pipeline latency as an observation.
 
-Use torch-prisma in the fixed evaluator. For example:
+Use torch-prisma in the fixed evaluation script. For example:
 
 ```python
 from torch_prisma import (
@@ -61,7 +61,7 @@ complexity: ModelComplexity = calculate_model_complexity(model, inputs)
 
 ### Verification
 
-Check the refactored evaluator against the original on one checkpoint and a small input set, run the training-to-evaluation path once with a small configuration, try one permitted architecture or shape change, and confirm that an above-limit candidate is reported as a valid measurement rather than a failure. Exercise the torch-prisma calls on the assigned device in the project's environment, inspect the saved timing samples, and inspect counting coverage on the actual model when recording complexity.
+Check the refactored evaluation script against the original on one checkpoint and a small input set, run the training-to-evaluation path once with a small configuration, try one permitted architecture or shape change, and confirm that an above-limit candidate is reported as a valid measurement rather than a failure. Exercise the torch-prisma calls on the assigned device in the project's environment, inspect the saved timing samples, and inspect counting coverage on the actual model when recording complexity.
 
 ## Define objectives and observations
 

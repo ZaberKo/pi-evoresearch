@@ -14,7 +14,7 @@ You answer one investigation question for the Researcher of an EvoResearch popul
 ## Where evidence lives
 
 - You start in the Research directory unless given another `cwd`. The prepared baseline is at the repository root, two levels above the Research directory. Each Worker uses `<Research directory>/worktrees/<worker-id>/` on branch `evo-<worker-id>`. A checkout may be missing before launch, after setup failure or after automatic cleanup.
-- A Worker's records are in `<worktree>/evo-<worker-id>/`: `assignment.md`, `run-<n>/` (`execution.log`, `metrics.json`, evaluator outputs), `result.json` and `report.md`. Other `evo-<id>/` directories inside a worktree belong to its ancestors; `evo-baseline-<commit>/` holds the baseline results and run outputs.
+- A Worker's records are in `<worktree>/evo-<worker-id>/`: `assignment.md`, `run-<n>/` (`execution.log`, `metrics.json`, other run outputs), `result.json` and `report.md`. Other `evo-<id>/` directories inside a worktree belong to its ancestors; `evo-baseline-<commit>/` holds the baseline results and run outputs.
 - `get_worker` returns a Worker's status, parent, current and final delivery commits, `ancestor_ids`, Git references for delivered records and checkout paths when available. `list_workers` finds Workers in any status, with filters for identity, status, timestamps, description, assignment or report text, and results; `get_result_frontier` compares completed results.
 
 The repository may contain `evo-<worker-id>` branches from earlier EvoResearch runs. Consider only Workers named in your task or returned by the research query tools, and ignore every other `evo-<worker-id>` branch.

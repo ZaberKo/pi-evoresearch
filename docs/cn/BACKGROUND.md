@@ -95,7 +95,7 @@ Log: /absolute/path/output.log
 
 有错误时，`Error` 放在返回内容的最后。框架生成的诊断和修复建议直接显示。来自 Git、文件系统或进程启动的原始异常用 `<raw_error>` 标明范围，保留原文与换行。命令本身的 stdout 和 stderr 仍只写入日志。
 
-例如，evaluator 把结果写入其他 run 目录时，Supervisor 在实验结束后检查工作区，拒绝自动提交，并在错误中列出违规路径。Worker 会在 `background_bash` 的直接返回、异步完成通知或 `bash_job get` 的 `Error` 字段看到原因。Reviewer 的审查意见由 `request_review` 单独返回。
+例如，评估脚本把结果写入其他实验的目录时，Supervisor 在实验结束后检查工作区，拒绝自动提交，并在错误中列出违规路径。Worker 会在 `background_bash` 的直接返回、异步完成通知或 `bash_job get` 的 `Error` 字段看到原因。Reviewer 的审查意见由 `request_review` 单独返回。
 
 若只是输出参数写错，先读日志和输出，确认原因。要沿用原批准和测量结果，在原 Worker 分支和启动提交上撤销本次暂存的改动，把误改的已跟踪文件（含已归档的实验）恢复到 HEAD。只删除确认由本次实验新建且无需保留的文件和目录。工作区恢复干净后，可用下一个编号重试。若手动提交修复或保留失败输出，新提交需重新审查和测量。
 

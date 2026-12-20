@@ -112,7 +112,7 @@ def measure_function_latency(
     Returns:
         Latency statistics and sorted per-call samples in milliseconds.
 
-    The evaluator supplies a representative batch of size 1 by default; this
+    The evaluation script supplies a representative batch of size 1 by default; this
     helper does not infer batch axes or reshape the input. Use deterministic
     inference with unchanged parameters/state and no donation of reused inputs.
     Return arrays representing all measured work so it can be synchronized.

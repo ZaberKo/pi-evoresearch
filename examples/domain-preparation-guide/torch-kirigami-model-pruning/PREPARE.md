@@ -31,7 +31,7 @@ Identify the trained dense checkpoint the project deploys or evaluates; ask the 
 
 When no trained weights exist, train the dense model once during preparation with the project's existing recipe and configuration, then continue with this guide. Confirm the training budget with the user before a long run and do not tune the recipe; dense training is not part of the research. Fold dense training into each formal run only when the user explicitly asks for sparse training from scratch: it multiplies every run's cost, adds training-from-scratch variance to every comparison, and leaves no trained teacher for distillation.
 
-The source checkpoint is a fixed input and also the distillation teacher. Store it where every fresh worktree can read it, such as a read-only external path or Git LFS, and record its checksum and provenance (command, commit, data, seed). The evaluator checks the checksum before training and records it with the run. Measure the dense model once through the evaluator's checkpoint-only path under the formal conditions and keep those records with the baseline, in their own directory apart from the baseline runs, as the dense reference.
+The source checkpoint is a fixed input and also the distillation teacher. Store it where every fresh worktree can read it, such as a read-only external path or Git LFS, and record its checksum and provenance (command, commit, data, seed). The evaluation script checks the checksum before training and records it with the run. Measure the dense model once through the evaluation script's checkpoint-only path under the formal conditions and keep those records with the baseline, in their own directory apart from the baseline runs, as the dense reference.
 
 ### Evaluation interface
 
@@ -46,7 +46,7 @@ Keep pruning and training policy in editable code and configuration. Keep the so
 
 Settle the baseline recipe's pruning target and phase budgets with the user unless the project or request already defines them. The baseline enables all three phases, with distillation from the source model whenever the task's outputs allow it, so Workers start from a recipe that already uses them. When the project has a pruning recipe, build the baseline from its settings and add any missing phase.
 
-Commit a fixed launch script beside the evaluator. The Worker passes the assigned accelerator and run directory from the project root without editing the script between runs. For example, a single-device CUDA project could use:
+Commit a fixed launch script beside the evaluation script. The Worker passes the assigned accelerator and run directory from the project root without editing the script between runs. For example, a single-device CUDA project could use:
 
 ```sh
 #!/bin/sh
@@ -84,7 +84,7 @@ Latency is ranked, so its noise matters. During preparation, time the same check
 
 ### Verification
 
-Check the fixed evaluator against the original scorer on a known checkpoint, including the checksum check and the checkpoint-only path. Run a smoke configuration with tiny phase budgets and every phase enabled: finite sparse loss and gradients, a legal positive budget on the actual architecture, the expected physical reduction with protected interfaces intact, a finite distilled recovery step, and restored outputs that match the in-memory compact model. Exercise Prisma on the assigned device and inspect the timing samples and counting coverage.
+Check the fixed evaluation script against the original scorer on a known checkpoint, including the checksum check and the checkpoint-only path. Run a smoke configuration with tiny phase budgets and every phase enabled: finite sparse loss and gradients, a legal positive budget on the actual architecture, the expected physical reduction with protected interfaces intact, a finite distilled recovery step, and restored outputs that match the in-memory compact model. Exercise Prisma on the assigned device and inspect the timing samples and counting coverage.
 
 ## Define objectives and observations
 

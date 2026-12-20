@@ -48,7 +48,7 @@ Reuse what exists; otherwise make the smallest refactor that provides:
 - a shell CLI over that API with an output-directory argument (`--output-dir` or the project's equivalent) that works from a fresh checkout. The command completes all measurement and post-processing before exiting. Every artifact of a run—`metrics.json`, logs, effective configuration, raw samples, checkpoints—goes inside the given directory, created if missing and accepted if it already exists (the runtime pre-creates Worker run directories); nothing is written to fixed paths elsewhere. The caller chooses the directory: preparation passes `--output-dir evo-baseline-<commit>/run-1`, `run-2`, ...; each Worker later passes its own `evo-<worker-id>/run-<n>/`;
 - `metrics.json` written into that directory on every successful formal run, with exactly `primary` and `auxiliary`. Primary values and declared numeric auxiliary observations are required finite numbers; other observations retain their original objects, arrays, strings or booleans, with null where the contract permits it. The runtime does not average numbers nested inside them. A failure keeps diagnostics and exits nonzero instead of publishing stale or partial metrics.
 
-Design this output contract together with the schemas in step 4: agree on each field's meaning, type and empty or absent representation, then implement the evaluator to write it consistently for baseline and Worker runs. In `research.md`, distinguish the task's fixed comparison conditions from adjustable runtime options. Have the evaluator record the effective configuration and input identifiers with its outputs so later inspection can establish what was measured.
+Design this output contract together with the schemas in step 4: agree on each field's meaning, type and empty or absent representation, then make the evaluation script write these fields consistently for baseline and Worker runs. In `research.md`, distinguish the task's fixed comparison conditions from adjustable runtime options. Have the script record the effective configuration and input identifiers with its outputs so later inspection can establish what was measured.
 
 A Worker can repeat complete evaluations as serial formal runs (`run-1`, `run-2`, ...). The framework combines eligible successful runs of the same approved implementation using the fixed mean/list rules in **Measurement and result schemas** below.
 
@@ -81,8 +81,8 @@ Apply the domain's refinements to these interfaces. Copy scripts the domain mark
 
 After a Worker experiment finishes, the runtime checks Git for changes outside its assigned `run-<n>/` directory, including newly created untracked files. Any such change makes the run fail validation and prevents automatic output commits, even if the evaluation command succeeded. Prepare `.gitignore` and artifact storage accordingly:
 
-- Plan for disposable files created by the evaluator and its dependencies: caches, compilation output, temporary or lock files, scratch logs, virtual environments, and downloaded datasets. Use appropriate cache/temp locations; for temporary files generated elsewhere in the project, add precise `.gitignore` rules. Measurement logs and other experiment outputs belong in the supplied run directory and must remain tracked.
-- During setup and evaluator checks, inspect `git status --short` for unexpected files outside the run directory. Account for files that appear only on first use, repeated runs or failure paths, and commit the needed ignore rules before handing off the prepared branch.
+- Plan for disposable files created by the evaluation script and its dependencies: caches, compilation output, temporary or lock files, scratch logs, virtual environments, and downloaded datasets. Use appropriate cache/temp locations; for temporary files generated elsewhere in the project, add precise `.gitignore` rules. Measurement logs and other experiment outputs belong in the supplied run directory and must remain tracked.
+- During setup and when testing the evaluation command, inspect `git status --short` for unexpected files outside the run directory. Account for files that appear only on first use, repeated runs or failure paths, and commit the needed ignore rules before handing off the prepared branch.
 - Leave `evo-*/` and all its contents unignored. Check all applicable ignore rules, including nested `.gitignore` files, and resolve conflicts so every file at every depth can be added to Git and committed.
   - During preparation, commit every file a baseline run writes into `evo-baseline-<commit>/run-<n>/`. During research, the runtime commits each finished Worker's `evo-<worker-id>/run-<n>/` outputs automatically when worktree checks pass, including failed experiments.
 - Leave out any path a Worker is expected to edit. Ignoring a tracked file does not hide its modifications from Git; do not use ignore rules to conceal implementation changes.
@@ -103,12 +103,12 @@ Verify how a fresh worktree obtains dependencies and fixed inputs: Git does not 
 Worker experiments have stdout and stderr captured into `run-<n>/execution.log`, which the Worker can read while the experiment runs.
 
 - Print concise, line-based stage changes, periodic progress with relevant measurements, and final metrics. Flush output promptly. Disable animated progress bars, terminal control sequences and verbose per-step console output so the saved log stays readable.
-- Keep all experiment outputs inside the supplied `run-<n>/` directory. Save detailed logs, per-step measurements and training curves in separate files or subdirectories there, such as `logs/` or `training.csv`. Leave `execution.log` to the runtime rather than opening or overwriting it in the evaluator.
+- Keep all experiment outputs inside the supplied `run-<n>/` directory. Save detailed logs, per-step measurements and training curves in separate files or subdirectories there, such as `logs/` or `training.csv`. The runtime manages `execution.log`. The evaluation script must not open, overwrite or delete it.
 - On failure, print a useful error and retain diagnostic files in the same output directory. Temporary files produced elsewhere in the project must follow the Git ignore rules above.
 
 #### Multiple seeds and custom aggregation
 
-Here, one evaluator script runs multiple internal repetitions, such as different seeds, within a single formal `run-<n>/`. The script must aggregate their measurements itself and write the run's top-level `metrics.json`; the framework does not aggregate the internal repetitions for it.
+Here, one evaluation script runs multiple internal repetitions, such as different seeds, within a single formal `run-<n>/`. The script must aggregate their measurements itself and write the run's top-level `metrics.json`; the framework does not aggregate the internal repetitions for it.
 
 **When not to apply:**
 
@@ -116,12 +116,12 @@ Repetitions can run serially, and the framework's fixed mean/list aggregation ma
 
 **When to apply:**
 
-- **Custom aggregation is needed:** implement the task's calculation inside the evaluator, such as pooling samples, a weighted mean or median, or averaging linear quantities before converting to dB. Internal repetitions can run serially when resources are limited.
+- **Custom aggregation is needed:** implement the task's calculation in the evaluation script, such as pooling samples, a weighted mean or median, or averaging linear quantities before converting to dB. Internal repetitions can run serially when resources are limited.
 - **Repetitions need to run in parallel:** execute them inside a single formal run. A Worker cannot execute multiple formal runs concurrently.
 
 **Implementation:**
 
-- Expose the seed count as an evaluator option. Unless the task fixes the count, let the Worker choose it based on experimental needs and resources. Record the actual seeds and count.
+- Expose the seed count as an option on the evaluation command. Unless the task fixes the count, let the Worker choose it based on experimental needs and resources. Record the actual seeds and count.
 - Choose serial or parallel internal execution according to the user's requirements, available resources and measurement conditions. The framework's experiment limit counts formal runs, not internal jobs.
 - Implement the aggregation and top-level `metrics.json` generation in the script, and finish both before it exits. Refer to **Measurement and result schemas** below when defining the calculation and output types. Internal aggregation follows the task's measurement meaning; the fixed cross-run mean/list rules apply afterwards if multiple complete formal runs are combined into `result.json`.
 - Preserve each repetition's inputs, effective configuration and raw measurements before aggregation, for example `run-1/seed-1/raw_metrics.json`. Choose a format suited to the data, such as JSON or CSV, with raw samples or logs as needed. These records use a task-specific structure; only the run's top-level `metrics.json` follows `metrics_schema`.
@@ -146,7 +146,7 @@ run-1/
 
 Write `research.md` at the repository root, following the structure of the [research template](assets/research_template.md) and replacing each section's guidance with content for this task; omit sections the template marks optional when they do not apply. Keep every YAML field and fill in the prepared `base_branch` and a short `title`. Keep the template's limit values unless the user specifies others.
 
-The task file states the problem and its rules; the research is the Researcher's. Write what the Agents cannot obtain by reading the repository or their role instructions: the goal and its acceptance limits, explicit user or domain boundaries, how to run, verify and interpret an evaluation, where inputs and run outputs are stored, the hardware and what concurrent Workers must coordinate. Describe boundaries in terms of allowed research and required behavior; name specific files only when an explicit requirement makes them relevant. Let the Researcher develop proposals and the Reviewer judge their implementations against these rules and the evaluation conditions. Leave analysis, candidate ideas and conclusions to the Researcher: where your own investigation produced a finding, name the file that supports it rather than the finding. The Agents already know run numbering, artifact placement and record directories from their role instructions, and they can read the fixed code, so describe the evaluator's contract, not its internals. A section that runs past a few paragraphs is usually doing the Agents' work.
+The task file states the problem and its rules; the research is the Researcher's. Write what the Agents cannot obtain by reading the repository or their role instructions: the goal and its acceptance limits, explicit user or domain boundaries, how to run, verify and interpret an evaluation, where inputs and run outputs are stored, the hardware and what concurrent Workers must coordinate. Describe boundaries in terms of allowed research and required behavior; name specific files only when an explicit requirement makes them relevant. Let the Researcher develop proposals and the Reviewer judge their implementations against these rules and the evaluation conditions. Leave analysis, candidate ideas and conclusions to the Researcher: where your own investigation produced a finding, name the file that supports it rather than the finding. The Agents already know run numbering, artifact placement and record directories from their role instructions, and they can read the fixed code, so document the evaluation command, its inputs and its expected outputs. Omit implementation details. A section that runs past a few paragraphs is usually doing the Agents' work.
 
 Distinguish editable adapters from fixed measurement helpers brought in from the domain. Keep essential domain rules in the task and link committed supporting documents for details. The runtime reads only explicit YAML frontmatter fields (unknown fields are errors). Markdown rules guide the Agents; they do not create additional programmatic restrictions.
 
@@ -179,9 +179,9 @@ Require every declared primary and auxiliary field in `result_schema`. All measu
 
 Schema bounds describe valid measurements; acceptance targets belong in the task Markdown so measurements that miss a target remain recordable. Check constraints against aggregation: integer-only enums and `multipleOf` may reject valid means, and result lists must allow repeated observations.
 
-Schema descriptions do not change the fixed mean/list calculation. Implement task-specific weighting, nonlinear transformations or internal seed aggregation in the evaluator before writing each run's `metrics.json`.
+Schema descriptions do not change the fixed mean/list calculation. Implement task-specific weighting, nonlinear transformations or internal seed aggregation in the evaluation script before writing each run's `metrics.json`.
 
-Design object observations with the evaluator: use fixed fields (`properties`, `required`, `additionalProperties: false`), dynamic keys with typed values (for example, `additionalProperties: {"type":"number"}`), or arbitrary JSON contents (`additionalProperties: true`). These apply inside the observation; the outer primary and auxiliary objects remain closed. For a dynamic object present on every run, require it and emit `{}` when empty. Keep interpretation and prose summaries in the handoff alongside the measurements.
+Match the schema for each object observation to what the evaluation script writes: use fixed fields (`properties`, `required`, `additionalProperties: false`), dynamic keys with typed values (for example, `additionalProperties: {"type":"number"}`), or arbitrary JSON contents (`additionalProperties: true`). These apply inside the observation; the outer primary and auxiliary objects remain closed. For a dynamic object present on every run, require it and emit `{}` when empty. Keep interpretation and prose summaries in the handoff alongside the measurements.
 
 The [spec example](assets/research_spec_example.json) illustrates the corresponding field schemas:
 
@@ -200,7 +200,7 @@ The [spec example](assets/research_spec_example.json) illustrates the correspond
 
 The framework rejects schema keywords not listed above, including `$schema`, `$defs`, `$ref`, `format`, `default` and `nullable`. Inline definitions. `items` must be a schema object, not an array of positional schemas.
 
-Keep the Markdown and JSON consistent in measurement meaning, keys, types and directions. When the user starts research, the framework additionally validates the committed schemas and selected baseline runs' `metrics.json` files, recomputes their aggregate and compares it with the saved `result.json`. Invalid records or mismatched results produce an error and prevent startup; files are not rewritten. Numeric means allow floating-point round-off; observation lists must match exactly, including order and null slots. These checks use the runs chosen during preparation; they do not run the evaluator or cover every permitted output, so complete step 5's contract checks during preparation.
+Keep the Markdown and JSON consistent in measurement meaning, keys, types and directions. When the user starts research, the framework additionally validates the committed schemas and selected baseline runs' `metrics.json` files, recomputes their aggregate and compares it with the saved `result.json`. Invalid records or mismatched results produce an error and prevent startup; files are not rewritten. Numeric means allow floating-point round-off; observation lists must match exactly, including order and null slots. These checks use the runs chosen during preparation; they do not run the evaluation command or cover every permitted output, so complete step 5's contract checks during preparation.
 
 #### Framework configuration (`.pi/evoresearch/config.jsonc`)
 
