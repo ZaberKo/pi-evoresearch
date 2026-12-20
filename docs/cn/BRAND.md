@@ -52,7 +52,7 @@ favicon 跟随系统主题：浅色为 #16a878 / #a9b6b7，深色为 #70e5bb / #
 | banner 字标    | 62px | 600 / 420                  | −2.2px  | #ffffff / #869597          |
 | banner 副标题  | 22px | 420                        | 0       | #869597                    |
 
-字标始终为小写 `evoresearch`。banner 副标题 “Population research inside Pi” 取自 README 第一句。代码等宽字体 JetBrains Mono 不用于标志。
+字标始终为小写 `evoresearch`。banner 副标题为 “Evolutionary AutoResearch for Pi”，其中 `AutoResearch` 的 A 和 R 大写。代码等宽字体 JetBrains Mono 不用于标志。
 
 banner 中的文字已转为轮廓路径，因为 GitHub 以图片显示 SVG 时不加载网页字体。轮廓由 Inter Variable 在对应字重下导出，字距沿用浏览器的排版结果；修改文字后需要重新导出轮廓。
 

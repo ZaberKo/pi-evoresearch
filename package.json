@@ -1,7 +1,7 @@
 {
   "name": "pi-evoresearch",
   "version": "0.1.0",
-  "description": "File-driven population research for Pi",
+  "description": "Evolutionary AutoResearch for Pi with asynchronous, population-based search and parallel experiments in Git worktrees",
   "type": "module",
   "license": "MIT",
   "engines": {
