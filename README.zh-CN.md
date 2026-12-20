@@ -2,7 +2,7 @@
 
 # pi-evoresearch
 
-[English](README.md) · **简体中文** · [使用文档](docs/cn/README.md) · [MIT](LICENSE)
+[English](README.md) · **简体中文** · [使用文档](docs/cn/README.md)
 
 EvoResearch 是 [Pi](https://pi.dev/) 的**进化式自动研究**（Evolutionary AutoResearch）扩展。它将不同的代码版本视为一个种群，通过异步并行实验，按你设定的目标和评估方法寻找更好的实现。
 
@@ -19,18 +19,26 @@ cd pi-evoresearch
 
 ### 本机安装
 
-Agent 会以当前用户的权限执行命令。请安装 **Node.js 22.19 或更高版本**、**pnpm**、**Git LFS** 和 **Bash**。从源码编译原生依赖还需要 Python 3 和 C++ 编译工具链。
+Agent 会以当前用户的权限执行命令。请安装 **Node.js 22.19 或更高版本**、**pnpm**、**Git LFS** 和 **Bash**。
 
-在 Debian 或 Ubuntu 上，可以用以下命令安装系统依赖，以及推荐的文件搜索、日志查看和 SSH 会话管理工具。
+推荐安装 `ripgrep` 和 `fd` 搜索代码和文件，用 `jq` 查看 JSON，用 `less` 阅读日志。在 Debian 或 Ubuntu 上，可以用以下命令将这些工具与 Git、Git LFS 一起安装。
 
 ```sh
 sudo apt update
-sudo apt install git git-lfs build-essential python3 curl ca-certificates \
-  ripgrep jq fd-find less tmux
+sudo apt install git git-lfs ripgrep fd-find jq less
 ```
 
 > [!IMPORTANT]
 > **Windows 用户**请安装带有 Git Bash 的 Git for Windows。可以从 PowerShell 启动 Pi，但研究中的 Agent 需要通过 Bash 执行命令，不支持 Pi 的 `powershell` 工具。
+
+EvoResearch 会用 Git 提交基线和 Worker 的改动。如果尚未配置 Git，请将下面的姓名和邮箱替换为自己的信息后执行。
+
+```sh
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
+```
+
+如果只想为当前项目配置，请在**要优化的项目**中执行以上命令，并去掉 `--global`。
 
 请选择 **Node.js 版 Pi**，后台进程需要读取其中的 SDK 文件。尚未安装时，执行 `pnpm add -g @earendil-works/pi-coding-agent`。
 
@@ -44,7 +52,7 @@ pnpm pi-sync
 pi install .
 ```
 
-安装后请保留这个目录，Pi 会直接从这里加载扩展和技能。
+`pnpm pi-sync` 会安装依赖、检查类型，并构建运行时和 Dashboard。安装后请保留这个目录，Pi 会直接从这里加载扩展和技能。
 
 #### 更新本机安装的扩展
 
@@ -72,7 +80,7 @@ docker run -it --init --name evoresearch \
 
 如需使用 NVIDIA GPU，先在宿主机配置 NVIDIA 驱动和 NVIDIA Container Toolkit，再在 `docker run` 后加上 `--gpus all`。
 
-在容器中配置 Git 用户名和邮箱，安装项目依赖。研究期间请保持容器运行。容器退出后，可用 `docker start -ai evoresearch` 重新进入。
+在容器中用上面的 `git config` 命令配置 Git 提交者姓名和邮箱，再安装项目依赖。研究期间请保持容器运行。容器退出后，可用 `docker start -ai evoresearch` 重新进入。
 
 要在宿主机查看 Dashboard，启动研究前将项目 `.pi/evoresearch/config.jsonc` 中的 `dashboard.host` 设为 `"0.0.0.0"`。上面的命令只将端口映射到宿主机的 `127.0.0.1`。
 
@@ -80,7 +88,7 @@ docker run -it --init --name evoresearch \
 
 ### 1. 准备基线
 
-确认 Git 可以提交代码，然后在**要优化的项目根目录**启动 `pi`。首次使用可通过 `/login` 登录模型服务。配置好模型后，执行 `/evoresearch help` 验证扩展是否加载成功。
+在**要优化的项目根目录**启动 `pi`。首次使用可通过 `/login` 登录模型服务。配置好模型后，执行 `/evoresearch help` 验证扩展是否加载成功。
 
 把准备命令和任务要求放在同一条消息里发送。下面以单张 GPU 上的分类任务为例。
 
@@ -101,7 +109,23 @@ Pi 会创建 `evo-baseline-<commit>` 分支，运行基线实验，提交代码�
 
 `research.md` 中的 `max_concurrent_workers` 限制同时工作的 Worker 数量，默认是 **8**。实验并发上限默认与它相同。只有一张 GPU 时，建议单独设置 `max_parallel_evaluations: 1`。
 
-[PyTorch NAS 示例](examples/nas-guide.md) 展示了如何指定可用的 GPU 和推理延迟上限。
+#### 在同类项目中复用专家经验（可选）
+
+**领域指南**记录了专家解决一类问题时的经验。以 PyTorch 模型优化为例，哪些架构改动值得优先尝试、如何测量 GPU 推理延迟、比较不同模型时要固定哪些条件，都可以写进同一份指南。
+
+用 `/skill:create-evoresearch-domain` 创建指南。Pi 会通过对话了解你的做法，整理成一个以 `PREPARE.md` 为入口的目录。
+
+```text
+/skill:create-evoresearch-domain 在 ~/guides/pytorch 创建一份 PyTorch 模型优化指南。
+先问我平时如何挑选候选架构、测量推理延迟。
+```
+
+以后准备同类项目时，把同一个指南目录交给 `/skill:prepare-evoresearch`，再说明当前项目的目标和限制。
+
+```text
+/skill:prepare-evoresearch 用 ~/guides/pytorch 中的指南准备这个图像分类项目。
+尽量提高验证集准确率，推理延迟目标是在 GPU 0 上不超过 10 毫秒。
+```
 
 ### 2. 在 Pi 中启动研究
 
@@ -127,6 +151,10 @@ Pi 会创建 `evo-baseline-<commit>` 分支，运行基线实验，提交代码�
 ![Dashboard 的 Results 页面，包含指标选择、帕累托前沿和指标进度图](docs/assets/dashboard-results.png)
 
 每个完成任务的 Worker 都会把代码、实验报告（`report.md`）和汇总结果（`result.json`）保存在自己的 Git 分支上。由你决定将哪些改动合并到项目里。
+
+## 示例
+
+[用 PyTorch 搜索神经网络架构（NAS）](examples/nas-guide.md) 展示了如何使用 [PyTorch 领域指南](examples/domain-preparation-guide/pytorch-training-optimization/PREPARE.md)、指定可用的 GPU 并设置推理延迟上限。
 
 ## 命令速查
 
@@ -157,3 +185,7 @@ Pi 会创建 `evo-baseline-<commit>` 分支，运行基线实验，提交代码�
 
 > [!WARNING]
 > 执行 `/evoresearch clean` 前，请先停止项目中的所有研究。确认清理后会永久删除所选研究的本地文件（包括未提交的改动和被 Git 忽略的文件）、Worker 分支、实验归档及研究独占的本地 Git LFS 对象。基线分支、SQLite 记录和 Pi 会话会保留。清理后无法再连接这项研究，也无法以它为起点启动新研究。
+
+## 许可证
+
+[MIT 许可证](LICENSE)

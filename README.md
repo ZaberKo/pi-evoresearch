@@ -2,7 +2,7 @@
 
 # pi-evoresearch
 
-**English** · [简体中文](README.zh-CN.md) · [Documentation (中文)](docs/cn/README.md) · [MIT](LICENSE)
+**English** · [简体中文](README.zh-CN.md) · [Documentation (中文)](docs/cn/README.md)
 
 EvoResearch brings **Evolutionary AutoResearch** to [Pi](https://pi.dev/). It uses asynchronous, population-based search to improve code against benchmarks you define.
 
@@ -19,18 +19,26 @@ cd pi-evoresearch
 
 ### Local installation
 
-Agents run commands with your user permissions. Install **Node.js 22.19+**, **pnpm**, **Git LFS** and **Bash**. Building native dependencies from source also requires Python 3 and a C++ toolchain.
+Agents run commands with your user permissions. Install **Node.js 22.19+**, **pnpm**, **Git LFS** and **Bash**.
 
-On Debian or Ubuntu, install the system dependencies and recommended tools for searching files, reading logs and working over SSH.
+We recommend `ripgrep` and `fd` for searching code and files, `jq` for inspecting JSON and `less` for reading logs. On Debian or Ubuntu, you can install these tools alongside Git and Git LFS with the following commands.
 
 ```sh
 sudo apt update
-sudo apt install git git-lfs build-essential python3 curl ca-certificates \
-  ripgrep jq fd-find less tmux
+sudo apt install git git-lfs ripgrep fd-find jq less
 ```
 
 > [!IMPORTANT]
 > **Windows** — Install Git for Windows with Git Bash. You can launch Pi from PowerShell, but research agents require Bash and cannot use Pi’s `powershell` tool.
+
+EvoResearch commits the baseline and Worker changes to Git. If needed, set your default Git name and email using your own details.
+
+```sh
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
+```
+
+To set these values for one project only, run the commands without `--global` in **the project you want to improve**.
 
 Use the **Node.js version of Pi**. Background agents need its SDK files. If you don't have it yet, run `pnpm add -g @earendil-works/pi-coding-agent`.
 
@@ -44,7 +52,7 @@ pnpm pi-sync
 pi install .
 ```
 
-Keep this directory in place. Pi loads the extension and its skills directly from it.
+`pnpm pi-sync` installs dependencies, checks types and builds the runtime and dashboard. Keep this directory in place. Pi loads the extension and its skills directly from it.
 
 #### Update a local installation
 
@@ -72,7 +80,7 @@ docker run -it --init --name evoresearch \
 
 For NVIDIA GPUs, add `--gpus all` after `docker run` on a host with the NVIDIA driver and NVIDIA Container Toolkit.
 
-Inside the container, configure your Git name and email and install your project dependencies. Keep the container running during research. Reopen it after shutdown with `docker start -ai evoresearch`.
+Inside the container, configure your Git name and email using the `git config` commands above and install your project dependencies. Keep the container running during research. Reopen it after shutdown with `docker start -ai evoresearch`.
 
 To view the dashboard on the host, set `dashboard.host` to `"0.0.0.0"` in the project's `.pi/evoresearch/config.jsonc` before starting research. The port mapping above limits host access to localhost.
 
@@ -80,7 +88,7 @@ To view the dashboard on the host, set `dashboard.host` to `"0.0.0.0"` in the pr
 
 ### 1. Prepare a baseline
 
-Start `pi` at the root of **the project you want to improve**. Make sure Git can create commits and Pi has a working model. Use `/login` if needed, then run `/evoresearch help` to verify the installation.
+Start `pi` at the root of **the project you want to improve**. Use `/login` if needed, select a model and run `/evoresearch help` to verify the installation.
 
 Send the skill command and task description as one message. Adapt this single-GPU example to your project.
 
@@ -101,7 +109,23 @@ Pi creates an `evo-baseline-<commit>` branch, measures the baseline, and commits
 
 In `research.md`, `max_concurrent_workers` defaults to **8**. The experiment limit follows the Worker limit unless set separately. For one GPU, try `max_parallel_evaluations: 1`.
 
-The [PyTorch NAS example (中文)](examples/nas-guide.md) shows how to specify GPU assignments and a latency target.
+#### Reuse domain expertise across projects (optional)
+
+A **domain guide** captures how an expert approaches a class of tasks. For example, a PyTorch guide can explain which model changes to try first, how to measure GPU latency and what to keep fixed for a fair comparison.
+
+Use `/skill:create-evoresearch-domain` to turn your experience into a guide. Pi asks about your methods and writes a directory with `PREPARE.md` as its entry point.
+
+```text
+/skill:create-evoresearch-domain Create a guide for PyTorch model optimization in ~/guides/pytorch.
+Ask me how I choose architectures to try and measure inference latency.
+```
+
+When preparing each project, give `/skill:prepare-evoresearch` the same guide directory along with that project's goals and constraints.
+
+```text
+/skill:prepare-evoresearch Use the guide at ~/guides/pytorch for this image classifier.
+Maximize validation accuracy with an inference latency target of 10 ms on GPU 0.
+```
 
 ### 2. Start research in Pi
 
@@ -127,6 +151,10 @@ Run `/evoresearch dashboard` and open the full HTTPS link in your browser. The l
 ![Dashboard Results page with metric selection, the Pareto frontier and progress charts](docs/assets/dashboard-results.png)
 
 Each completed Worker saves its code, report (`report.md`), and measurements (`result.json`) on its Git branch. You decide which changes to merge.
+
+## Examples
+
+[Neural architecture search (NAS) with PyTorch (中文)](examples/nas-guide.md) shows how to use the [PyTorch domain guide](examples/domain-preparation-guide/pytorch-training-optimization/PREPARE.md), assign GPUs and set an inference latency target.
 
 ## Commands
 
@@ -157,3 +185,7 @@ A fork gets its own budget and history. The original run stays stopped.
 
 > [!WARNING]
 > Stop all research in the project before running `/evoresearch clean`. Confirming cleanup permanently deletes the selected research directories (including uncommitted and ignored files), Worker branches, archived experiment outputs and unshared local Git LFS objects. Baseline branches, SQLite records and Pi sessions remain. You can no longer attach to or fork a cleaned run.
+
+## License
+
+[MIT License](LICENSE)

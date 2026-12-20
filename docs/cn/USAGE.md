@@ -18,7 +18,14 @@ pi install .
 
 随后在**要优化的项目根目录**启动新的 Pi，用 `/evoresearch help` 确认加载。环境要求、插件依赖与安装排错见[开发指南](DEVELOPMENT.md)。
 
-在 Pi 中调用 `/skill:prepare-evoresearch`，说明目标、允许修改的内容及评估要求。可以先用 `/skill:create-evoresearch-domain` 生成领域准备指南目录，以 `PREPARE.md` 为入口，并可包含相对链接的参考文档、脚本等；把该目录交给准备 skill，并补充项目的数据与硬件条件。仓库中的 [PyTorch 优化示例领域](../../examples/domain-preparation-guide/pytorch-training-optimization/PREPARE.md) 和 [JAX/NVIDIA GPU 优化示例领域](../../examples/domain-preparation-guide/jax-training-optimization/PREPARE.md) 可作为编写领域目录的参考：入口文档加一个会被复制进项目的延迟测量模块。领域指南用于准备任务，不会自动成为运行时上下文；运行时需要的约束应写入任务文件。
+在 Pi 中调用 `/skill:prepare-evoresearch`，说明当前项目的目标、允许修改的内容及评估要求。
+
+如果多个项目要解决同一类问题，可以先把专家经验整理成一份**领域指南**。
+
+1. **创建指南**。用 `/skill:create-evoresearch-domain` 和 Pi 讨论如何选择优化方向、设计实验和评估结果。Pi 会把这些方法整理到一个目录中，以 `PREPARE.md` 为入口，还可以附上参考文档、脚本和模板。
+2. **在不同项目中复用**。每次调用 `/skill:prepare-evoresearch` 时，提供同一个指南目录，补充当前项目的数据和硬件条件。Pi 会把适用的策略和约束写进 `research.md`。研究开始后，Agent 不会自动读取指南目录。
+
+仓库中的 [PyTorch 指南](../../examples/domain-preparation-guide/pytorch-training-optimization/PREPARE.md) 和 [JAX/NVIDIA GPU 指南](../../examples/domain-preparation-guide/jax-training-optimization/PREPARE.md) 都附带延迟测量模块，准备时会将模块复制到目标项目。
 
 准备过程会：
 
