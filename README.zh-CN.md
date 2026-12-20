@@ -89,6 +89,9 @@ docker run -it --init --name evoresearch \
 
 ## 第一次运行
 
+> [!TIP]
+> **OpenAI 网页搜索** — `pi-web-access` 可能自动选中账号无权使用的模型。启动 Pi 前，可在 `~/.pi/agent/web-search.json` 中设置 `"openaiSearchModel": "gpt-6-luna"`。这只会改变[搜索模型](docs/cn/CONFIGURATION.md#openai-网页搜索)。
+
 ### 1. 准备基线
 
 在**要优化的项目根目录**启动 `pi`。首次使用可通过 `/login` 登录模型服务。配置好模型后，执行 `/evoresearch help` 验证扩展是否加载成功。

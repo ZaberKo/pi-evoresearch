@@ -60,6 +60,22 @@
 
 Shell 的 `shellPath`、`shellCommandPrefix` 属于 Pi 自身的 `settings.json`，不属于这里冻结的框架配置。文件位置及执行行为见[后台 Shell 配置](BACKGROUND.md#shell-配置和环境)。
 
+## OpenAI 网页搜索
+
+`pi-web-access` 单独选择模型来调用 OpenAI 网页搜索并整理带引用的回答。即使 Agent 能正常对话，搜索也可能失败。例如，插件 0.48.0 和 0.49.0 可能自动选中 `gpt-6-luna-healthcare`，导致通过 ChatGPT 登录的账号收到 `400 model_not_found`。自动模式下，插件还可能改用 Exa，因此有搜索结果也不代表 OpenAI 搜索成功。
+
+在运行 Pi 的环境中编辑 `~/.pi/agent/web-search.json`，使用 Docker 时请在容器内编辑。将 `openaiSearchModel` 设为账号可用且支持网页搜索的模型，保留已有的代理和 Fake-IP 等配置。下面的设置只影响 OpenAI 搜索，不改变各个 Agent 使用的模型。
+
+```json
+{
+  "openaiSearchModel": "gpt-6-luna"
+}
+```
+
+**验证配置**时，重启 Pi，让它用 `web_search` 搜索 Git 官方手册，指定 `provider: "openai"` 并省略 `model`。这样会使用配置中的模型，搜索失败时也不会切换到其他服务。检查工具返回的服务名是否为 `openai`，并确认有官方文档链接。
+
+已加载旧配置的后台 Agent 会继续使用缓存，重启前台 Pi 或执行 `/evoresearch resume` 都不会刷新它们的配置。新启动的 Agent 会读取新配置。研究进行中，可让 Researcher 在调用 `web_search` 时同时指定 `provider: "openai"` 和 `model: "gpt-6-luna"`，仅覆盖当次搜索。
+
 ## 模型和联网工具的代理
 
 如果访问模型 API 或搜索服务需要 HTTP 代理，请将 `<proxy-host>` 和 `<proxy-port>` 替换为代理主机和端口，然后在目标项目根目录执行以下命令。

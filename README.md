@@ -89,6 +89,9 @@ To view the dashboard on the host, set `dashboard.host` to `"0.0.0.0"` in the pr
 
 ## Run your first experiments
 
+> [!TIP]
+> **OpenAI web search** — `pi-web-access` may select a model your account cannot use. Before starting Pi, you can set `"openaiSearchModel": "gpt-6-luna"` in `~/.pi/agent/web-search.json`. This changes only the [search model (中文)](docs/cn/CONFIGURATION.md#openai-网页搜索).
+
 ### 1. Prepare a baseline
 
 Start `pi` at the root of **the project you want to improve**. Use `/login` if needed, select a model and run `/evoresearch help` to verify the installation.
