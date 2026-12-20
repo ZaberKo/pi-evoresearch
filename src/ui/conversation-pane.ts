@@ -17,7 +17,7 @@ import type {
   Snapshot,
 } from "../protocol/index.js";
 import { sessionRevision, TERMINAL_WORKERS } from "../protocol/index.js";
-import { workerLabel } from "./agents.js";
+import { workerLabel, workerStatus } from "./agents.js";
 import type { Hint } from "./chrome.js";
 import { ConversationView, type NativeEntry } from "./conversation.js";
 import {
@@ -547,24 +547,22 @@ export class ConversationPane {
   statusLines(width: number, mode: "input" | "browse" | "read only") {
     const data = this.data;
     const review = this.selectedReview;
-    const stopped = !!(data && isResearchStopped(data.research));
-    const role =
-      this.role === "researcher"
-        ? "Researcher"
-        : this.role === "worker"
-          ? "Worker " + this.workerId
-          : review
-            ? "Reviewer " + review.reviewer_id
-            : "Reviewer";
-    const status =
-      this.role === "researcher"
-        ? stopped
+    let role: string;
+    let status: string;
+    if (this.role === "researcher") {
+      role = "Researcher";
+      status =
+        data && isResearchStopped(data.research)
           ? "stopped"
-          : (data?.research.researcher_status ?? "starting")
-        : this.role === "worker"
-          ? (data?.workers.find((w) => w.worker_id === this.workerId)?.status ??
-            "unknown")
-          : (review?.status ?? "unknown");
+          : (data?.research.researcher_status ?? "starting");
+    } else if (this.role === "worker") {
+      role = "Worker " + this.workerId;
+      const worker = data?.workers.find((w) => w.worker_id === this.workerId);
+      status = data && worker ? workerStatus(data, worker) : "unknown";
+    } else {
+      role = review ? "Reviewer " + review.reviewer_id : "Reviewer";
+      status = review?.status ?? "unknown";
+    }
     return sessionStatusLines({
       theme: this.deps.theme,
       width,

@@ -271,6 +271,23 @@ describe("persisted conversation ownership", () => {
     }
   });
 
+  it("shows the same queued Worker status as the Agents list until the experiment starts", async () => {
+    const { pane, data } = paneFixture();
+    data.workers = [{ worker_id: "worker", status: "running" } as Worker];
+    try {
+      await pane.sync(data);
+      pane.open("worker", "worker");
+      await pane.sync({ ...data, evaluation_queue: ["worker"] });
+      expect(pane.statusLines(96, "browse")[0]).toContain(
+        "waiting for experiment",
+      );
+      await pane.sync({ ...data, evaluation_queue: [] });
+      expect(pane.statusLines(96, "browse")[0]).toContain("running");
+    } finally {
+      pane.dispose();
+    }
+  });
+
   it("keeps an API-error review connected to its original live session", async () => {
     const { pane, data } = paneFixture();
     data.workers = [{ worker_id: "worker", status: "reviewing" } as Worker];
