@@ -63,6 +63,62 @@ async function successfulExecution(
   return finished.result;
 }
 
+it.each(["completed", "abandoned"] as const)(
+  "fails a run missing its log at archiving and still allows %s",
+  async (status) => {
+    const f = await serviceFixture();
+    await passReview(f);
+    const worker = f.w.worker_id;
+    const run = async (number: number, keepLog: boolean) => {
+      const { result: e } = await f.service.beginEvaluation(
+        worker,
+        "evaluate",
+        "run-" + number,
+      );
+      f.service.evaluationProcess(
+        e.evaluation_id,
+        999999999,
+        "test-exited-process",
+      );
+      await mkdir(e.output_directory);
+      await writeFile(e.log_path, "started");
+      if (!keepLog) await rm(e.log_path);
+      await writeFile(
+        join(e.output_directory, "metrics.json"),
+        '{"primary":{"loss":0},"auxiliary":{"observation":"stable"}}',
+      );
+      return (
+        await f.service.finishEvaluation(
+          e.evaluation_id,
+          0,
+          null,
+          "finish-" + number,
+        )
+      ).result;
+    };
+    const first = await run(1, false);
+    expect(first.status).toBe("failed");
+    expect(first.metrics).toBeNull();
+    expect(first.error).toBe(
+      `Missing evo-${worker}/run-1/execution.log. Do not clear the output directory or delete the pre-created log. Retry with a new run directory.`,
+    );
+    expect(first.output_commit).toBeTruthy();
+    expect(first.archive_error).toBeNull();
+    if (status === "completed")
+      expect((await run(2, true)).status).toBe("succeeded");
+    const { result } = await f.service.complete(
+      worker,
+      "Run 1 lost its log.",
+      deliverySession,
+      "submit",
+      status,
+    );
+    expect(result.final_commit).toBeTruthy();
+    if (status === "completed")
+      expect(result.result?.selected_runs).toEqual([2]);
+  },
+);
+
 it("keeps large measurements in Git and SQLite but sends paths to both roles", async () => {
   const f = await serviceFixture();
   const trace = "t".repeat(MAX_WORKER_LIST_CHARS);

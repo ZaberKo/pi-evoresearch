@@ -106,11 +106,8 @@ export async function addFixtureRuns(
         JSON.stringify(evaluation.metrics, null, 2),
       );
     if (end !== null) {
-      evaluation.output_commit = await archiveRunOutputs(
-        worker,
-        evaluation,
-        launchHead,
-      );
+      const archive = await archiveRunOutputs(worker, evaluation, launchHead);
+      evaluation.output_commit = archive?.commit ?? null;
       worker.status = "running";
       finishWorkerRun(session, worker, call, evaluation);
       record({ at: end, type: "evaluation_finished", worker, evaluation });

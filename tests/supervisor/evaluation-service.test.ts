@@ -55,7 +55,7 @@ async function successfulExecution(
   return finished.result;
 }
 
-it("fails a run whose evaluator wrote outside the allocated run directory and names the expected one", async () => {
+it("fails a run with no metrics in the allocated run directory and names the expected one", async () => {
   const f = await serviceFixture();
   await passReview(f);
   const e = (
@@ -78,7 +78,9 @@ it("fails a run whose evaluator wrote outside the allocated run directory and na
   expect(saved.error).toContain(
     "metrics.json not found in " + join(experimentRelativePath(f.w), "run-1"),
   );
-  expect(saved.error).toContain("output-directory argument");
+  expect(saved.error).toContain(
+    "set the output-directory argument to the next allocated run directory",
+  );
   expect(f.db.worker(f.s.research_id, f.w.worker_id).status).toBe("running");
 });
 
@@ -584,7 +586,7 @@ it("keeps startup failure output uncommitted and continues with the next run num
     )
   ).result;
   await mkdir(run.output_directory);
-  await writeFile(run.log_path, "Unable to start evaluator\n");
+  await writeFile(run.log_path, "Unable to start evaluation command\n");
   const finished = await f.service.finishEvaluation(
     run.evaluation_id,
     null,
@@ -600,7 +602,7 @@ it("keeps startup failure output uncommitted and continues with the next run num
   });
   expect(await head(f.w.worktree_path)).toBe(run.code_commit);
   expect(await readFile(run.log_path, "utf8")).toBe(
-    "Unable to start evaluator\n",
+    "Unable to start evaluation command\n",
   );
   // The Worker can discard a failed attempt's files and retry the approved code.
   await rm(run.output_directory, { recursive: true });

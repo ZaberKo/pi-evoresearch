@@ -149,14 +149,14 @@ describe("execution log access", () => {
     async (status) => {
       const f = await logFixture();
       await writeFile(f.e.log_path, "saved log\n");
-      const outputCommit = await archiveRunOutputs(f.w, f.e, f.e.code_commit);
+      const archive = await archiveRunOutputs(f.w, f.e, f.e.code_commit);
       const done = f.db.mutate(f.s.research_id, "saved-run", (m) => {
         f.db.saveEvaluation(m, {
           ...f.e,
           status,
           exit_code: status === "succeeded" ? 0 : 1,
           finished_at: Date.now(),
-          output_commit: outputCommit,
+          output_commit: archive!.commit,
         });
       });
       const read = () =>

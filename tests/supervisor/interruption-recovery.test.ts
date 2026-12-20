@@ -615,11 +615,12 @@ it.each(["saved", "normal-stop", "missing", "invalid"] as const)(
     };
     let saved: string | null = null;
     if (archive === "saved" || archive === "normal-stop") {
-      saved = await archiveRunOutputs(
+      const output = await archiveRunOutputs(
         worker,
         evaluation,
         evaluation.code_commit,
       );
+      saved = output!.commit;
       await git(worker.worktree_path, ["reset", "--hard", code]);
     } else if (archive === "invalid")
       await git(f.root, ["update-ref", runOutputRef(evaluation), code]);

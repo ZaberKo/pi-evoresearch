@@ -211,11 +211,11 @@ Create `.pi/evoresearch/` if it does not exist and copy [config.jsonc](assets/co
 Exercise the path a Worker will follow using small real inputs and temporary output directories. Check:
 
 - **Setup and edit scope:** the documented fresh-checkout setup, API, CLI and integrated helpers work. A representative change within the allowed scope uses the same interface without modifying fixed components.
-- **Outputs and logs:** runs stay isolated in their assigned directories, Git shows no unexpected changes elsewhere, and console logs are readable. Malformed inputs or failed execution produce diagnostics and a nonzero exit, without stale metrics.
-- **Measurements and aggregation:** `metrics.json` matches the underlying measurements and validates against `metrics_schema`. Single-run and multi-run results follow section 4 and validate against `result_schema`. For internal repetitions, verify the evaluator's aggregation against the saved raw measurements, including weighting and failure rules.
+- **Outputs and logs:** runs stay isolated in their assigned directories and Git shows no unexpected changes elsewhere. Verify that the evaluation script preserves the pre-created `execution.log` and that console logs are readable. Malformed inputs or failed execution produce diagnostics and a nonzero exit, without stale metrics.
+- **Measurements and aggregation:** `metrics.json` matches the underlying measurements and validates against `metrics_schema`. Single-run and multi-run results follow section 4 and validate against `result_schema`. For internal repetitions, verify the evaluation script's aggregation against the saved raw measurements, including weighting and failure rules.
 - **Applicable field cases:** check empty and differently shaped objects, and absent or null optional observations. Result lists must preserve the permitted structure of each observation.
 
-Keep temporary implementation changes used to test the edit scope out of the delivered baseline. Fix discrepancies in the evaluator, task files or schemas and rerun the affected checks. Record a small rerunnable verification command in `research.md` for Workers. Keep these checks, including synthetic schema cases, separate from measured baseline runs.
+Keep temporary implementation changes used to test the edit scope out of the delivered baseline. Fix discrepancies in the evaluation script, task files or schemas and rerun the affected checks. Record a small rerunnable verification command in `research.md` for Workers. Keep these checks, including synthetic schema cases, separate from measured baseline runs.
 
 ### 6. Measure and assemble the baseline
 

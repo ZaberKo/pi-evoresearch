@@ -1079,7 +1079,7 @@ export class ResearchService {
                 experimentRelativePath(worker),
                 "run-" + evaluation.run_number,
               ) +
-              ". Pass the next allocated run directory to the evaluator's output-directory argument when retrying.",
+              ". On retry, set the output-directory argument to the next allocated run directory.",
           );
         }
         metrics = readMetrics(raw, { task: researchTask(owner) });
@@ -1090,12 +1090,23 @@ export class ResearchService {
     let outputCommit: string | null = null;
     if (workspaceValid && !proof?.never_started) {
       try {
-        outputCommit = await archiveRunOutputs(worker, evaluation, launchHead!);
-        if (!outputCommit)
+        const archive = await archiveRunOutputs(
+          worker,
+          evaluation,
+          launchHead!,
+        );
+        outputCommit = archive?.commit ?? null;
+        if (!archive)
           error = executionError(
             error,
             "Run produced no output directory to save",
           );
+        else if (metrics && !archive.hasExecutionLog) {
+          const directory =
+            experimentRelativePath(worker) + "/run-" + evaluation.run_number;
+          metrics = null;
+          error = `Missing ${directory}/execution.log. Do not clear the output directory or delete the pre-created log. Retry with a new run directory.`;
+        }
       } catch (archiveFailure) {
         archiveError = executionErrorText(archiveFailure);
       }

@@ -85,7 +85,7 @@ export async function archiveRunOutputs(
   worker: Worker,
   run: Evaluation,
   launchHead: string,
-): Promise<string | null> {
+): Promise<{ commit: string; hasExecutionLog: boolean } | null> {
   const [directory] = runDirectories(worker, [run]);
   if (!directory || worker.research_id !== run.research_id)
     fail("Run belongs to another Worker");
@@ -152,6 +152,11 @@ export async function archiveRunOutputs(
       fail(
         "Run output must contain regular files, not nested repositories or links",
       );
+    // ls-tree -z separates metadata from the unquoted, repository-relative path with a tab.
+    const logPath = directory + "/execution.log";
+    const hasExecutionLog = entries.some(
+      (entry) => entry.slice(entry.indexOf("\t") + 1) === logPath,
+    );
     const commit = (
       await git(cwd, [
         ...(await commitIdentity(cwd)),
@@ -166,7 +171,7 @@ export async function archiveRunOutputs(
     // Keep saved outputs reachable after a later reset. Failed saves are not resumed.
     await git(cwd, ["update-ref", ref, commit, "0".repeat(commit.length)]);
     await finishArchive(cwd, worker.branch, directory, launchHead, commit);
-    return commit;
+    return { commit, hasExecutionLog };
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }

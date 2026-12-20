@@ -86,32 +86,34 @@ export async function validateRunFiles(
   return retained;
 }
 
+/** Inspect the committed Git object without reading a large log or expanding LFS pointers. */
+async function hasExecutionLog(
+  worker: Worker,
+  commit: string,
+  directory: string,
+) {
+  const entry = await git(worker.worktree_path, [
+    "ls-tree",
+    commit,
+    "--",
+    ":(literal)" + directory + "/execution.log",
+  ]);
+  return /^100(?:644|755) blob /.test(entry);
+}
+
 /** Check logs for runs already selected as belonging to this commit history. */
 export async function validateRetainedRunLogs(
   worker: Worker,
   commit: string,
   runs: Evaluation[],
 ): Promise<void> {
-  // Logs are framework-owned run files, including successful older versions.
-  // Inspect Git object types without loading potentially huge log contents or
-  // comparing checkout bytes with LFS pointers / line-ending conversions.
   const logDirectories = runDirectories(
     worker,
     runs.filter((run) => run.status === "succeeded"),
   );
   for (const directory of logDirectories) {
     const path = directory + "/execution.log";
-    let type = "";
-    try {
-      type = await git(worker.worktree_path, [
-        "cat-file",
-        "-t",
-        commit + ":" + path,
-      ]);
-    } catch {
-      // The actionable error below also covers a missing committed file.
-    }
-    if (type.trim() !== "blob")
+    if (!(await hasExecutionLog(worker, commit, directory)))
       fail(
         "Saved execution log is missing: " +
           path +
