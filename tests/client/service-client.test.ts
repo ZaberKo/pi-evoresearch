@@ -1,3 +1,10 @@
+import {
+  getGlobalDispatcher,
+  MockAgent,
+  Response,
+  setGlobalDispatcher,
+} from "undici";
+import * as localHttp from "../../src/local-http.js";
 import { researchFixture as research } from "../support/research.js";
 import {
   mkdir,
@@ -111,8 +118,10 @@ async function serviceFixture(maxProposals: number | null = null) {
 
 import {
   attachResearch,
+  command,
   reserveResearchDirectory,
   resumeResearch,
+  snapshot,
   startResearch,
   stopResearch,
 } from "../../src/client.js";
@@ -160,6 +169,38 @@ Write metrics.json into the output directory with primary and auxiliary objects.
 `;
 }
 describe("client control boundaries", () => {
+  it("attaches, reads and stops when Pi's global dispatcher cannot reach the Supervisor", async () => {
+    const f = await serviceFixture();
+    profile(f);
+    const onStop = vi.fn();
+    const server = await startServer(f.db, f.service, {
+      apiOnly: true,
+      onStop,
+    });
+    servers.push(server);
+    f.db.mutate(f.s.research_id, "owner_ready", (m) => {
+      m.research.supervisor_pid = process.pid;
+      m.research.supervisor_url = server.address;
+    });
+
+    const previous = getGlobalDispatcher();
+    const blocked = new MockAgent();
+    blocked.disableNetConnect();
+    setGlobalDispatcher(blocked);
+    try {
+      const connection = await attachResearch(f.repo, f.s.research_id);
+      expect((await snapshot(connection)).research.research_id).toBe(
+        f.s.research_id,
+      );
+      await command(connection, "stop");
+      expect(onStop).toHaveBeenCalledOnce();
+      expect(getGlobalDispatcher()).toBe(blocked);
+    } finally {
+      setGlobalDispatcher(previous);
+      await blocked.close();
+    }
+  });
+
   it("keeps a new research stopped until its Supervisor claims ownership", async () => {
     const f = await serviceFixture();
     profile(f);
@@ -298,7 +339,7 @@ describe("client control boundaries", () => {
       m.research.supervisor_instance_id = "live-instance";
     });
     const issue = vi.spyOn(Store.prototype, "issueToken");
-    vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
+    vi.spyOn(localHttp, "fetchLocal").mockImplementationOnce(async () => {
       await rm(f.s.directory, { recursive: true });
       return Response.json({
         research_id: f.s.research_id,
@@ -320,7 +361,7 @@ describe("client control boundaries", () => {
       m.research.supervisor_instance_id = "live-instance";
     });
     const issue = vi.spyOn(Store.prototype, "issueToken");
-    vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
+    vi.spyOn(localHttp, "fetchLocal").mockImplementationOnce(async () => {
       f.db.mutate(f.s.research_id, "supervisor_closed", (m) => {
         m.research.status = "stopped";
         m.research.supervisor_url = null;
@@ -349,7 +390,9 @@ describe("client control boundaries", () => {
       m.research.supervisor_pid = process.pid;
       m.research.supervisor_url = "http://127.0.0.1:12345";
     });
-    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Disconnected"));
+    vi.spyOn(localHttp, "fetchLocal").mockRejectedValue(
+      new Error("Disconnected"),
+    );
     await expect(attachResearch(f.repo, f.s.research_id)).rejects.toThrow(
       "Disconnected",
     );
@@ -363,7 +406,9 @@ describe("client control boundaries", () => {
       m.research.supervisor_pid = process.pid;
       m.research.supervisor_url = "http://127.0.0.1:12345";
     });
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("null"));
+    vi.spyOn(localHttp, "fetchLocal").mockResolvedValueOnce(
+      new Response("null"),
+    );
     const error = await attachResearch(f.repo, f.s.research_id).catch(
       (error: Error) => error,
     );

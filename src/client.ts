@@ -1,4 +1,6 @@
 import { openHistoryViewer } from "./server/history-viewer.js";
+import { fetchLocal } from "./local-http.js";
+import type { Response } from "undici";
 import { existsSync } from "node:fs";
 import { researchTask } from "./task/index.js";
 import type { PopulationSnapshots } from "./domain/population.js";
@@ -255,10 +257,8 @@ async function connectionFor(
     supervisor_instance_id: string;
   };
   try {
-    response = await fetch(research.supervisor_url + "/api/meta", {
-      redirect: "error",
-    });
-    meta = await response.json();
+    response = await fetchLocal(research.supervisor_url + "/api/meta");
+    meta = (await response.json()) as typeof meta;
   } catch (error) {
     fail(
       `Cannot verify Supervisor readiness for research ${researchId} at ${research.supervisor_url}. Inspect ${logPath}. Details: ${errorMessage(error)}`,
@@ -578,9 +578,8 @@ export async function stopResearch(
 export async function get<T>(connection: Connection, path: string): Promise<T> {
   localAddress(connection.address);
   if (!path.startsWith("/api/")) fail("Only local API paths are supported");
-  const response = await fetch(connection.address + path, {
+  const response = await fetchLocal(connection.address + path, {
     headers: { Authorization: "Bearer " + connection.token },
-    redirect: "error",
   });
   const value = await response.json();
   if (!response.ok)
@@ -628,7 +627,7 @@ export async function command(
   args: Record<string, unknown> = {},
 ): Promise<{ commit_seq: number }> {
   localAddress(connection.address);
-  const response = await fetch(connection.address + "/api/commands", {
+  const response = await fetchLocal(connection.address + "/api/commands", {
     method: "POST",
     headers: {
       Authorization: "Bearer " + connection.token,
@@ -639,7 +638,6 @@ export async function command(
       command: name,
       request_id: args.request_id ?? id(),
     }),
-    redirect: "error",
   });
   const value = await response.json();
   if (!response.ok)
@@ -647,7 +645,7 @@ export async function command(
       new Error((value as { error?: string }).error ?? "Command failed"),
       { code: (value as { code?: string }).code ?? "internal_error" },
     );
-  return value;
+  return value as { commit_seq: number };
 }
 export function dashboardUrl(connection: Connection) {
   const url = new URL(connection.address);

@@ -38,6 +38,9 @@ importers:
       selfsigned:
         specifier: ^5.5.0
         version: 5.5.0
+      undici:
+        specifier: ^8.14.1
+        version: 8.14.1
       vscode-jsonrpc:
         specifier: ^10.0.2
         version: 10.0.2
@@ -93,9 +96,6 @@ importers:
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
-      undici:
-        specifier: ^8.14.1
-        version: 8.14.1
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.12)(vite@8.4.3(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))

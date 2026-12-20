@@ -1,3 +1,5 @@
+import { Response } from "undici";
+import * as localHttp from "../../src/local-http.js";
 import { git } from "../../src/git.js";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -45,7 +47,7 @@ it.each(["attach", "read", "command"] as const)(
     const response = new Promise<Response>((resolve) => {
       respond = resolve;
     });
-    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+    const fetch = vi.spyOn(localHttp, "fetchLocal").mockImplementation(() => {
       started();
       return response;
     });

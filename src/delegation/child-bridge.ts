@@ -30,6 +30,7 @@ import type {
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { RuntimeBinding } from "./runtime-bridge.js";
+import { fetchLocal } from "../local-http.js";
 
 interface Connection {
   address: string;
@@ -378,7 +379,7 @@ async function exchange(
   signal?: AbortSignal,
   onLine?: (line: Line) => Promise<void> | void,
 ): Promise<unknown> {
-  const response = await fetch(connection.address + route, {
+  const response = await fetchLocal(connection.address + route, {
     method: "POST",
     headers: {
       Authorization: "Bearer " + connection.token,

@@ -1,4 +1,12 @@
-import { request, type IncomingMessage, type ServerResponse } from "node:http";
+import {
+  Agent,
+  request,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+
+// Node's global HTTP agent may honor --use-env-proxy.
+const supervisorAgent = new Agent({ keepAlive: true, timeout: 5000 });
 
 /** Forward authenticated API traffic; stream SSE and logs without buffering. */
 export function proxyApi(
@@ -11,6 +19,7 @@ export function proxyApi(
   return new Promise((resolve, reject) => {
     const upstream = request(
       {
+        agent: supervisorAgent,
         hostname: target.hostname.replace(/^\[|\]$/g, ""),
         port: target.port,
         path: req.url,

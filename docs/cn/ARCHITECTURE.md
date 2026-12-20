@@ -4,6 +4,8 @@
 
 pi-evoresearch 是 Pi 扩展。Supervisor 独立运行在后台，每个 Researcher、Worker、Reviewer 在自己的 Node.js 进程中运行 Pi `AgentSession`。前台 Pi 的 view 连接 Supervisor 的随机回环控制 API；Dashboard 网页服务按需运行在当前 Pi 中，将已认证的 API 请求和 SSE 转发给同一 Supervisor，负责展示和输入，不持有角色会话。网页服务随 stop、detach、切换 attachment 或退出 Pi 关闭，后台研究独立于前台生命周期。Supervisor 是 TypeScript 管理程序，不是第四个研究 Agent。
 
+前台 Pi 和 Dashboard 服务直连本机 Supervisor，辅助 Agent 也直连所属角色的本机工具服务。这些内部请求不经过 HTTP 代理，无需为它们设置 `NO_PROXY`。模型和联网工具继续使用各自的代理配置。
+
 后台进程使用启动方已安装的同一套 Pi SDK 文件，但不共享 JavaScript 模块缓存、插件内存或 `globalThis`。因此某个角色的插件初始化、关闭或修改全局 `fetch` 不会影响另外两个角色。各角色内部的 pi-subagents 助手仍按上游自己的方式运行，框架不改造它的前后台执行策略。
 
 运行要求为 Node.js 安装的 Pi SDK；只有内存虚拟模块、没有可供子进程导入的 SDK 文件的 standalone Pi 不能用于启动研究。初始化参数通过本机父子进程 IPC 传递，不通过 shell 拼接命令或序列化插件函数。
