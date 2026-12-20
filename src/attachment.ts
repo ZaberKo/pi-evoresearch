@@ -25,6 +25,21 @@ const owner = () =>
 export const attachmentKey = (researchId: string) =>
   "attachment_owner:" + researchId;
 
+/** Cleanup may close its own viewer, but cannot close a viewer in another Pi. */
+export async function checkCleanupAttachment(
+  store: Store,
+  researchId: string,
+  localId?: string,
+) {
+  const current = store.metadata<AttachmentOwner>(attachmentKey(researchId));
+  if (!current) return;
+  if (localId === researchId && current.nonce === (await owner()).nonce) return;
+  if ((await inspectProcess(current.pid, current.start_identity)) !== "exited")
+    fail(
+      `Research ${researchId} is attached. Run /evoresearch detach in the attached Pi before cleaning it.`,
+    );
+}
+
 /** Returns whether this call acquired a new attachment. A failed connection
  * releases only a new claim, preserving an existing attachment in this Pi.
  */

@@ -90,7 +90,9 @@ The Supervisor runs independently in the background. Closing the panel, browser 
 /evoresearch clean                  # Choose stopped research and permanently remove its local files and Git data
 ```
 
-Run `/evoresearch clean` after stopping all research in the project. Choose one run or all runs, then review the deletion summary. With one run, Pi goes straight to confirmation. **This deletes uncommitted and ignored files in the selected directories**, Worker branches, archived run refs and exclusive local Git LFS objects. Baselines, SQLite records and Pi sessions remain. After cleanup, you can no longer attach to the research or fork it.
+Run `/evoresearch clean` after stopping all research in the project. Choose one run or all runs, then review the deletion summary. With one run, Pi goes straight to confirmation. If this Pi is attached to a selected run, cleanup detaches it and closes its dashboard before deleting files. If another Pi is attached, run `/evoresearch detach` there first.
+
+**`clean` deletes uncommitted and ignored files in the selected directories**, Worker branches, archived run refs and exclusive local Git LFS objects. Baselines, SQLite records and Pi sessions remain. After cleanup, you can no longer attach to the research or fork it.
 
 **Recovery only.** If an error explicitly requests `/evoresearch force-unlock <research_id>`, first verify that all Git, shell and experiment processes from that research have stopped. Run the suggested command in interactive Pi to confirm, then retry the blocked command. This does not stop processes or delete files.
 

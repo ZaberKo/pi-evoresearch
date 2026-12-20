@@ -288,6 +288,7 @@ async function connectionFor(
         fail(
           "Research changed while attaching. Run /evoresearch attach again.",
         );
+      requireLocalResearch(current.directory, researchId);
       return store.issueToken(researchId, "admin");
     }),
   };
@@ -491,7 +492,8 @@ export async function forkResearch(
 function requireLocalResearch(directory: string, researchId: string) {
   if (!hasResearchDirectory(directory))
     fail(
-      `Cannot attach to research ${researchId}. Local research directory missing or invalid: ${directory}. Check the project and ID. If the research was cleaned up, it is no longer available.`,
+      `Cannot attach to research ${researchId}. The local directory is missing or invalid.\n` +
+        `${directory}\nCheck the project and research ID, or run /evoresearch attach to see available runs.`,
     );
 }
 

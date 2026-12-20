@@ -2,6 +2,11 @@ import { existsSync } from "node:fs";
 import { mkdir, realpath, rename, writeFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import {
+  attachmentKey,
+  claimAttachment,
+  releaseAttachment,
+} from "../../src/attachment.js";
 import { cleanResearch } from "../../src/cleanup/index.js";
 import { checkProject } from "../../src/client.js";
 import {
@@ -80,6 +85,115 @@ async function setup() {
 }
 
 const accept = async (_: string, choices: string[]) => choices[1];
+it("detaches only the confirmed research, before deleting its files", async () => {
+  const { repo, db, first, add } = await setup();
+  const second = await add("bbbbbbbbbbbb", "xxxxxxxxxxxx");
+  await claimAttachment(db, first.id);
+  const detach = vi.fn(async () => {
+    expect(existsSync(first.dir)).toBe(true);
+    await releaseAttachment(db, first.id);
+  });
+  const attachment = { researchId: first.id, detach };
+  const choose = (id: string, confirm: boolean) =>
+    cleanResearch(
+      repo,
+      db.path,
+      async (title, choices) => {
+        if (!choices.includes("Delete permanently"))
+          return choices.find((c) => c.startsWith(id));
+        expect(title.includes("Detach from research")).toBe(id === first.id);
+        return confirm ? "Delete permanently" : "Cancel";
+      },
+      attachment,
+    );
+  await choose(first.id, false);
+  await choose(second.id, true);
+  expect(detach).not.toHaveBeenCalled();
+  expect(existsSync(second.dir)).toBe(false);
+  await choose(first.id, true);
+  expect(detach).toHaveBeenCalledOnce();
+  expect(existsSync(first.dir)).toBe(false);
+  expect(db.metadata(attachmentKey(first.id))).toBeUndefined();
+});
+
+it("leaves the checkout intact if another Pi attached while the confirmation was open", async () => {
+  const { clean, db, first } = await setup();
+  await expect(
+    clean(async () => {
+      db.setMetadata(attachmentKey(first.id), {
+        pid: process.pid,
+        start_identity: null,
+        nonce: "other",
+      });
+      return "Delete permanently";
+    }),
+  ).rejects.toThrow("/evoresearch detach");
+  expect(existsSync(first.path)).toBe(true);
+});
+
+it("aborts cleanup if the local viewer cannot detach", async () => {
+  const { db, repo, first } = await setup();
+  await expect(
+    cleanResearch(repo, db.path, accept, {
+      researchId: first.id,
+      detach: async () => {
+        throw new Error("viewer busy");
+      },
+    }),
+  ).rejects.toThrow("viewer busy");
+  expect(existsSync(first.path)).toBe(true);
+  expect(
+    db.metadata("project_cleanup:" + (await projectIdentity(repo))),
+  ).toBeUndefined();
+});
+
+it("directs users to the project root when Pi is inside the selected directory", async () => {
+  const { first, db } = await setup();
+  await expect(cleanResearch(first.dir, db.path, accept)).rejects.toThrow(
+    `${first.dir}\nReopen Pi at the project root`,
+  );
+  expect(existsSync(first.path)).toBe(true);
+});
+
+it("identifies a Git directory inside the selected research", async () => {
+  const { root, repo: path } = await repository();
+  const repo = await realpath(path);
+  const research = researchFixture(repo);
+  research.status = "stopped";
+  const db = database(root);
+  db.createResearch(research);
+  await mkdir(research.directory, { recursive: true });
+  const common = join(research.directory, "git-data");
+  git(repo, "init", "--quiet", "--separate-git-dir", common);
+  await expect(cleanResearch(repo, db.path, accept)).rejects.toThrow(
+    `This would delete the Git directory.\n${common}`,
+  );
+  expect(existsSync(common)).toBe(true);
+});
+
+it("protects a Pi database reached through a directory symlink", async () => {
+  const { repo: path } = await repository();
+  const repo = await realpath(path);
+  const research = researchFixture(repo);
+  research.status = "stopped";
+  const profile = join(repo, "profile");
+  const nested = database(research.directory);
+  nested.createResearch(research);
+  await symlink(research.directory, profile, "junction");
+  const select = vi.fn(accept);
+  await expect(
+    cleanResearch(
+      repo,
+      join(profile, "agent", "evoresearch", "state.sqlite"),
+      select,
+    ),
+  ).rejects.toThrow(
+    `${nested.path}\nMake sure Pi stores its data outside .evoresearch/`,
+  );
+  expect(select).not.toHaveBeenCalled();
+  expect(existsSync(nested.path)).toBe(true);
+});
+
 it("skips the picker for one research, defaults to cancel, and rechecks changed refs", async () => {
   const { clean, first, repo, lfs } = await setup();
   const cancel = vi.fn(async (title: string, options: string[]) => {

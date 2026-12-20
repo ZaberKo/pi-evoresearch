@@ -1,5 +1,11 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  realpathSync,
+  mkdirSync,
+  writeFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { onTestFinished } from "vitest";
@@ -17,7 +23,7 @@ export async function httpFixture(
   getSession?: (target: string) => AgentSession | undefined,
   serverOptions: Parameters<typeof startServer>[2] = {},
 ) {
-  const root = mkdtempSync(join(tmpdir(), "evo-http-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "evo-http-")));
   let store: Store | undefined;
   let server: Awaited<ReturnType<typeof startServer>> | undefined;
   // Register ownership before setup: a failed database/server creation must

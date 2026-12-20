@@ -226,6 +226,21 @@ export default function evoresearch(pi: ExtensionAPI) {
     selection.connection = value;
     selection.dashboardConfig = dashboardConfig;
   };
+  const detach = async () => {
+    const previous = connection;
+    clear();
+    await closeDashboards();
+    if (previous?.readOnly)
+      await closeHistoryViewer(statePath(), previous.research.research_id);
+    if (previous) {
+      revokeConnectionToken(previous);
+      await releaseResearchAttachment(previous);
+    }
+    connection = null;
+    selection.connection = null;
+    selection.dashboardConfig = undefined;
+    return previous;
+  };
   const openPanel = async (ctx: ExtensionCommandContext) => {
     if (!connection) throw new Error("No research selected.");
     await ctx.ui.custom<void>(
@@ -321,10 +336,21 @@ export default function evoresearch(pi: ExtensionAPI) {
             throw new Error(
               "Open interactive Pi to select and confirm research cleanup.",
             );
+          const selected = connection;
           const result = await cleanResearch(
             ctx.cwd,
             statePath(),
             (title, options) => ctx.ui.select(title, options),
+            selected && {
+              researchId: selected.research.research_id,
+              detach: async () => {
+                if (connection !== selected)
+                  throw new Error(
+                    "The selected research changed. Run /evoresearch clean again.",
+                  );
+                await detach();
+              },
+            },
           );
           ctx.ui.notify(result, "info");
           return;
@@ -509,21 +535,7 @@ export default function evoresearch(pi: ExtensionAPI) {
         }
         if (action === "detach") {
           requireNoArguments(action, rest);
-          const previous = connection;
-          clear();
-          await closeDashboards();
-          if (previous?.readOnly)
-            await closeHistoryViewer(
-              statePath(),
-              previous.research.research_id,
-            );
-          if (previous) {
-            revokeConnectionToken(previous);
-            await releaseResearchAttachment(previous);
-          }
-          connection = null;
-          selection.connection = null;
-          selection.dashboardConfig = undefined;
+          const previous = await detach();
           ctx.ui.notify(
             previous
               ? "Detached from research: " + previous.research.research_id

@@ -2,6 +2,7 @@ import { researchFixture as research } from "../support/research.js";
 import {
   mkdir,
   mkdtemp,
+  realpath,
   readFile,
   rm,
   symlink,
@@ -30,7 +31,7 @@ const roots: string[] = [];
 const stores: Store[] = [];
 const servers: Awaited<ReturnType<typeof startServer>>[] = [];
 async function directory() {
-  const root = await mkdtemp(join(tmpdir(), "evo-review-"));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "evo-review-")));
   roots.push(root);
   return root;
 }
@@ -225,7 +226,7 @@ describe("client control boundaries", () => {
       const claim = vi.spyOn(attachment, "claimAttachment");
       await expect(
         attachResearch(join(f.repo, "src"), f.s.research_id),
-      ).rejects.toThrow(f.s.directory);
+      ).rejects.toThrow(`${f.s.directory}\nCheck the project and research ID`);
       expect(claim).not.toHaveBeenCalled();
     },
   );
@@ -287,6 +288,28 @@ describe("client control boundaries", () => {
     );
     expect(f.db.getResearch(f.s.research_id).status).toBe("stopped");
     expect(f.db.getResearch(f.s.research_id).supervisor_instance_id).toBeNull();
+  });
+  it("does not issue an admin token if the directory disappears during the readiness check", async () => {
+    const f = await serviceFixture();
+    profile(f);
+    f.db.mutate(f.s.research_id, "owner_ready", (m) => {
+      m.research.supervisor_pid = process.pid;
+      m.research.supervisor_url = "http://127.0.0.1:12345";
+      m.research.supervisor_instance_id = "live-instance";
+    });
+    const issue = vi.spyOn(Store.prototype, "issueToken");
+    vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
+      await rm(f.s.directory, { recursive: true });
+      return Response.json({
+        research_id: f.s.research_id,
+        supervisor_instance_id: "live-instance",
+      });
+    });
+    await expect(attachResearch(f.repo, f.s.research_id)).rejects.toThrow(
+      f.s.directory,
+    );
+    expect(issue).not.toHaveBeenCalled();
+    expect(f.db.metadata(attachmentKey(f.s.research_id))).toBeUndefined();
   });
   it("does not issue a new token when shutdown finishes during attach", async () => {
     const f = await serviceFixture();

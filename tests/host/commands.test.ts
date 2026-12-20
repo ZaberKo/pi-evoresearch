@@ -143,9 +143,48 @@ it("requires interactive selection for clean and rejects direct arguments", asyn
     ctx.cwd,
     client.statePath(),
     expect.any(Function),
+    null,
   );
   expect(ctx.ui.select).toHaveBeenCalledWith("Confirm", ["Cancel"]);
   expect(ctx.ui.notify).toHaveBeenLastCalledWith("Cleanup cancelled.", "info");
+});
+
+it("releases the saved connection and closes its dashboard when cleaning the stopped research", async () => {
+  let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
+  host({
+    registerTool() {},
+    on: vi.fn(),
+    registerCommand: (_name: string, command: typeof registered) => {
+      registered = command;
+    },
+  } as unknown as ExtensionAPI);
+  const ctx = {
+    cwd: "/project",
+    hasUI: true,
+    ui: { notify: vi.fn(), select: vi.fn() },
+  } as unknown as ExtensionCommandContext;
+  await registered.handler("attach research", ctx);
+  await registered.handler("stop", ctx);
+  expect(client.releaseResearchAttachment).not.toHaveBeenCalled();
+  vi.mocked(closeDashboards).mockClear();
+  vi.mocked(cleanResearch).mockImplementationOnce(
+    async (_cwd, _path, _select, attachment) => {
+      expect(attachment?.researchId).toBe(connection.research.research_id);
+      await attachment!.detach();
+      expect(closeDashboards).toHaveBeenCalledOnce();
+      expect(client.releaseResearchAttachment).toHaveBeenCalledWith(
+        expect.objectContaining({ readOnly: true }),
+      );
+      return "Cleaned";
+    },
+  );
+  await registered.handler("clean", ctx);
+  expect(ctx.ui.notify).toHaveBeenLastCalledWith("Cleaned", "info");
+  await registered.handler("dashboard", ctx);
+  expect(ctx.ui.notify).toHaveBeenLastCalledWith(
+    expect.stringContaining("No research attached"),
+    "error",
+  );
 });
 
 it("asks for explicit confirmation before migrating the Pi profile database", async () => {

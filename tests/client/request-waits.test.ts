@@ -1,5 +1,5 @@
 import { git } from "../../src/git.js";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -17,7 +17,9 @@ afterEach(() => {
 it.each(["attach", "read", "command"] as const)(
   "waits for a delayed %s response without an arbitrary deadline or duplicate request",
   async (operation) => {
-    const root = await mkdtemp(join(tmpdir(), "evo-slow-client-"));
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), "evo-slow-client-")),
+    );
     vi.stubEnv("PI_CODING_AGENT_DIR", join(root, "agent"));
     const store = new Store(join(root, "agent", "evoresearch", "state.sqlite"));
     const research = {
@@ -60,7 +62,7 @@ it.each(["attach", "read", "command"] as const)(
       ).finally(() => {
         settled = true;
       });
-      await sending;
+      await Promise.race([sending, pending]);
       await vi.advanceTimersByTimeAsync(65_000);
       expect(settled).toBe(false);
       expect(fetch).toHaveBeenCalledOnce();

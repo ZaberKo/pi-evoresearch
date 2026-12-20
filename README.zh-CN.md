@@ -90,7 +90,9 @@ Supervisor 在后台独立运行。关闭面板、浏览器或前台 Pi 不会�
 /evoresearch clean                  # 选择已停止的研究，永久清理其本地文件和 Git 数据
 ```
 
-停止项目里的研究后，运行 `/evoresearch clean`，选择一项或全部，再核对删除清单。只有一项时直接进入确认。**选中目录里的未提交修改和被 Git 忽略的文件也会删除**，同时清理 Worker 分支、实验归档引用和研究独占的本地 Git LFS 对象。保留 baseline、SQLite 记录和 Pi 会话。清理后的研究无法再连接或派生。
+停止项目里的研究后，运行 `/evoresearch clean`，选择一项或全部，再核对删除清单。只有一项时直接进入确认。若选中了当前连接的研究，清理会先断开连接并关闭 Dashboard。若其他 Pi 正在查看选中的研究，需先在那个 Pi 中执行 `/evoresearch detach`。
+
+**`clean` 会删除选中目录里的未提交修改和被 Git 忽略的文件**，同时清理 Worker 分支、实验归档引用和研究独占的本地 Git LFS 对象。保留 baseline、SQLite 记录和 Pi 会话。清理后的研究无法再连接或派生。
 
 **异常恢复**　仅在报错明确提示执行 `/evoresearch force-unlock <research_id>` 时使用。先核实该研究遗留的 Git、shell 和实验进程都已退出，再在交互式 Pi 中执行提示的命令，确认解锁后重试原命令。此操作不会终止进程或删除文件。
 

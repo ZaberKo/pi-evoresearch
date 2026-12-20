@@ -1,6 +1,7 @@
 import { lstat, realpath, rm, rmdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { eq } from "drizzle-orm";
+import { checkCleanupAttachment } from "../attachment.js";
 import { checkProject } from "../client.js";
 import { git, repositoryRoot } from "../git.js";
 import type { Research } from "../protocol/index.js";
@@ -85,9 +86,40 @@ async function checkStopped(store: Store, ids: Set<string>, local: Research[]) {
   }
 }
 
+async function checkCleanupPaths(
+  directories: string[],
+  cwd: string,
+  common: string,
+  db: string,
+) {
+  const [workdir, database] = await Promise.all([realpath(cwd), realpath(db)]);
+  for (const dir of directories) {
+    if (inside(dir, cwd) || inside(dir, workdir))
+      fail(
+        `Cleanup blocked. Pi is running inside a directory selected for deletion.\n` +
+          `${dir}\nReopen Pi at the project root and run /evoresearch clean again.`,
+      );
+    if (inside(dir, common))
+      fail(
+        `Cleanup blocked. This would delete the Git directory.\n` +
+          `${common}\nCheck the repository layout before retrying.`,
+      );
+    const databasePath = [database, db].find((path) => inside(dir, path));
+    if (databasePath)
+      fail(
+        `Cleanup blocked. The EvoResearch database path is inside a directory selected for deletion.\n` +
+          `${databasePath}\nMake sure Pi stores its data outside .evoresearch/ before retrying.`,
+      );
+  }
+}
+
 // A branch name alone is not proof of ownership. Include Workers whose
 // checkout was already released by automatic worktree cleanup.
-async function inventory(store: Store, repo: string, ids: Set<string>) {
+async function inventory(
+  store: Store,
+  ids: Set<string>,
+  { repo, cwd, common }: { repo: string; cwd: string; common: string },
+) {
   const root = join(repo, ".evoresearch");
   await directory(root);
   const directories: string[] = [];
@@ -109,6 +141,8 @@ async function inventory(store: Store, repo: string, ids: Set<string>) {
       branches.set("refs/heads/" + paths.branch, paths.worktree_path);
     }
   }
+  // Git may list a separate Git directory as a worktree. Report the path conflict first.
+  await checkCleanupPaths(directories, cwd, common, store.path);
   const refs: Ref[] = [];
   const listing = await git(repo, [
     "for-each-ref",
@@ -163,6 +197,7 @@ function confirmation(
   ids: Set<string>,
   plan: Inventory,
   lfs: Awaited<ReturnType<typeof planLfs>>,
+  detachId?: string,
 ) {
   const branches = plan.refs.filter((r) =>
     r.name.startsWith("refs/heads/"),
@@ -172,6 +207,11 @@ function confirmation(
       ? `Clean research ${[...ids][0]}?`
       : `Clean all ${ids.size} research runs?`,
     repo,
+    ...(detachId
+      ? [
+          `Detach from research ${detachId} and close its dashboard before deleting files.`,
+        ]
+      : []),
     `Delete ${count(plan.checkouts.length, "worktree")}, ${count(branches, "Worker branch", "Worker branches")} and ${count(plan.refs.length - branches, "archived run ref")}.`,
     ids.size === 1 && plan.directories.length
       ? `Delete .evoresearch/${[...ids][0]}/ including logs and unsaved files.`
@@ -216,7 +256,12 @@ async function choose(items: Research[], select: Select) {
   return item ? [item] : [];
 }
 
-export async function cleanResearch(cwd: string, db: string, select: Select) {
+export async function cleanResearch(
+  cwd: string,
+  db: string,
+  select: Select,
+  attachment?: { researchId: string; detach(): Promise<void> } | null,
+) {
   const repo = await repositoryRoot(cwd);
   const common = await projectIdentity(repo);
   const items = await localResearch(repo, db);
@@ -228,13 +273,10 @@ export async function cleanResearch(cwd: string, db: string, select: Select) {
   const store = new Store(db);
   try {
     await checkStopped(store, ids, items);
-    const plan = await inventory(store, repo, ids);
-    if (plan.directories.some((dir) => inside(dir, resolve(cwd))))
-      fail("Open Pi outside the selected research directories before cleanup.");
-    if (plan.directories.some((dir) => inside(dir, common) || inside(dir, db)))
-      fail(
-        "The Git directory or Pi database is inside the selected research directory.",
-      );
+    const paths = { repo, cwd, common };
+    const plan = await inventory(store, ids, paths);
+    const attached =
+      attachment && ids.has(attachment.researchId) ? attachment : undefined;
     const lfs = await planLfs(
       repo,
       common,
@@ -243,7 +285,7 @@ export async function cleanResearch(cwd: string, db: string, select: Select) {
     );
     const confirm = "Delete permanently";
     if (
-      (await select(confirmation(repo, ids, plan, lfs), [
+      (await select(confirmation(repo, ids, plan, lfs, attached?.researchId), [
         "Cancel",
         confirm,
       ])) !== confirm
@@ -260,12 +302,15 @@ export async function cleanResearch(cwd: string, db: string, select: Select) {
         JSON.stringify(items.map((r) => r.research_id)) !==
           JSON.stringify(current.map((r) => r.research_id)) ||
         JSON.stringify(plan) !==
-          JSON.stringify(await inventory(store, repo, ids))
+          JSON.stringify(await inventory(store, ids, paths))
       )
         fail(
           "Research or Git targets changed. Run /evoresearch clean again to review the new selection.",
         );
       await checkStopped(store, ids, current);
+      for (const id of ids)
+        await checkCleanupAttachment(store, id, attached?.researchId);
+      await attached?.detach();
       try {
         await removeFiles(repo, plan);
         recordProjectCleanup(store, common, ids);
