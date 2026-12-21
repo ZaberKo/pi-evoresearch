@@ -2,12 +2,19 @@ import { getCurrentTools } from "@earendil-works/pi-ai";
 import { resolve } from "node:path";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createBashToolDefinition,
+  createWriteToolDefinition,
   ModelRuntime,
   type ExtensionContext,
   type ToolCallEvent,
@@ -232,6 +239,9 @@ describe("explicit background evaluation authority", () => {
       "write",
       "edit",
       "subagent",
+      "subagent_workflow",
+      "subagent_resume",
+      "subagent_steer",
     ])
       expect(
         await guard({ ...bash("command"), toolName } as ToolCallEvent, ctx()),
@@ -486,6 +496,13 @@ it.each(["researcher", "worker", "reviewer"] as const)(
     });
     for (const sessionId of ["owner", "helper"])
       for (const toolName of [
+        "subagent_agents",
+        "subagent_status",
+        "subagent_resume",
+        "subagent_workflow",
+        "subagent_steer",
+        "subagent_stop",
+        "subagent_reply",
         "subagents_enable",
         "bg_wait",
         "contact_supervisor",
@@ -559,9 +576,13 @@ it("allows only read-only nested workflow launch checks for Reviewer", async () 
     });
 });
 
-it.each(["worker", "reviewer"] as const)(
-  "%s guards also reject forbidden writes invoked through ctx.executeTool",
-  async (role) => {
+it.each([
+  ["worker", "write"],
+  ["reviewer", "write"],
+  ["reviewer", "extension_write"],
+] as const)(
+  "%s rejects forbidden writes through ctx.executeTool(%s)",
+  async (role, tool) => {
     const root = mkdtempSync(join(tmpdir(), "evo-nested-tools-"));
     roots.push(root);
     const agentDir = join(root, "agent");
@@ -585,6 +606,7 @@ it.each(["worker", "reviewer"] as const)(
     runtime.registerNativeProvider(fake.provider);
     const worker = { worktree_path: root, status: "running" } as Worker;
     const guard = roleGuard(role, {} as Research, worker);
+    const path = join(root, ".evoresearch", "forbidden.txt");
     let rejected = false;
     let nestedEvent: ToolCallEvent | undefined;
     const handle = await createResearchSession({
@@ -603,8 +625,12 @@ it.each(["worker", "reviewer"] as const)(
       modelRuntime: runtime,
       extensionFactories: [
         (pi) => {
+          pi.registerTool({
+            ...createWriteToolDefinition(root),
+            name: "extension_write",
+          });
           pi.on("tool_call", async (event, ctx) => {
-            if (event.toolName === "write") nestedEvent = event;
+            if (event.toolName === tool) nestedEvent = event;
             return guard(event, ctx);
           });
         },
@@ -616,8 +642,8 @@ it.each(["worker", "reviewer"] as const)(
           description: "Probe nested tool calls without executing a shell",
           parameters: createBashToolDefinition(root).parameters,
           async execute(_id, _args, _signal, _update, ctx) {
-            const outcome = await ctx.executeTool("write", {
-              path: join(root, ".evoresearch", "forbidden.txt"),
+            const outcome = await ctx.executeTool(tool, {
+              path,
               content: "must not be written",
             });
             rejected = outcome.isError;
@@ -629,7 +655,12 @@ it.each(["worker", "reviewer"] as const)(
     try {
       await handle.session.prompt("Run the nested write probe.");
       expect(rejected).toBe(true);
-      expect(nestedEvent?.parentToolCallId).toBeTruthy();
+      expect(existsSync(path)).toBe(false);
+      // Pi rejects excluded tools before emitting tool_call. Registered
+      // extension tools still reach the role guard even when nested.
+      if (role === "reviewer" && tool === "write")
+        expect(nestedEvent).toBeUndefined();
+      else expect(nestedEvent?.parentToolCallId).toBeTruthy();
       expect(
         handle.manager
           .getBranch()
@@ -638,7 +669,7 @@ it.each(["worker", "reviewer"] as const)(
               entry.type === "message" &&
               entry.message.role === "toolResult" &&
               entry.message.nestedCalls?.calls.some(
-                (call) => call.name === "write" && call.status === "error",
+                (call) => call.name === tool && call.status === "error",
               ),
           ),
       ).toBe(true);

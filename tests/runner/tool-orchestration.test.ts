@@ -176,6 +176,8 @@ it("counts tool-owned usage while excluding direct and deeply nested helper aggr
   const { session, manager, root } = await setup(
     [
       tool("subagent", helperResult),
+      tool("subagent_workflow", helperResult),
+      tool("subagent_resume", helperResult),
       tool("subagent_wait", helperResult),
       tool("bg_wait", async () => ({
         content: [],
@@ -185,6 +187,8 @@ it("counts tool-owned usage while excluding direct and deeply nested helper aggr
       })),
       tool("middle", async (_id, _args, _signal, _update, ctx) => {
         await ctx.executeTool("subagent", {});
+        await ctx.executeTool("subagent_workflow", {});
+        await ctx.executeTool("subagent_resume", {});
         return { content: [], details: {} };
       }),
       tool("wrapper", async (_id, _args, _signal, _update, ctx) => {

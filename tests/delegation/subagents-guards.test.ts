@@ -34,15 +34,86 @@ import {
 
 const directory = useContextDirectories();
 
-it("lets Reviewer use the configured pi-subagents wait tool when another plugin owns bg_wait", async () => {
+it.each(["researcher", "worker", "reviewer"] as const)(
+  "%s discovers deferred tools without changing role permissions",
+  async (role) => {
+    const root = directory();
+    const agentDir = join(root, "agent");
+    mkdirSync(agentDir);
+    const fake = fauxProvider({
+      provider: "faux",
+      models: [{ id: "test", contextWindow: 32768, maxTokens: 2048 }],
+      tokensPerSecond: Infinity,
+    });
+    const declarations: string[][] = [];
+    fake.setResponses([
+      (context) => {
+        declarations.push(getCurrentTools(context.messages).map((t) => t.name));
+        return fauxAssistantMessage(
+          fauxToolCall("tool_search", { query: "subagent_mission", limit: 1 }),
+        );
+      },
+      (context) => {
+        declarations.push(getCurrentTools(context.messages).map((t) => t.name));
+        return fauxAssistantMessage(
+          fauxToolCall("subagent_mission", { op: "list" }),
+        );
+      },
+      fauxAssistantMessage("Done."),
+    ]);
+    const handle = await createResearchSession({
+      role,
+      cwd: root,
+      configRoot: root,
+      agentDir,
+      config,
+      initialPrompt: "",
+      modelRuntime: await createContextRuntime(agentDir, fake.provider),
+      extensionFactories: [
+        guardExtension(roleGuard(role, {} as Research, undefined)),
+      ],
+    });
+    try {
+      await handle.session.prompt("Find the mission tool and list missions.");
+      const [before, after] = declarations;
+      expect(before).toEqual(
+        expect.arrayContaining([
+          "tool_search",
+          "subagent",
+          "subagent_wait",
+          "subagent_workflow",
+          "contact_supervisor",
+        ]),
+      );
+      expect(before).not.toContain("subagent_mission");
+      expect(after).toContain("subagent_mission");
+      for (const tool of ["write", "edit"])
+        expect(after!.includes(tool)).toBe(role !== "reviewer");
+      const results = handle.manager
+        .getBranch()
+        .flatMap((entry) =>
+          entry.type === "message" && entry.message.role === "toolResult"
+            ? [entry.message]
+            : [],
+        );
+      expect(results).toMatchObject([
+        { toolName: "tool_search", isError: false },
+        { toolName: "subagent_mission", isError: role === "reviewer" },
+      ]);
+      if (role === "reviewer")
+        expect(JSON.stringify(results[1]!.content)).toContain(
+          "Reviewer cannot use this tool",
+        );
+    } finally {
+      await handle.dispose();
+    }
+  },
+);
+
+it("lets Reviewer use the pi-subagents wait tool when another plugin owns bg_wait", async () => {
   const root = directory();
   const agentDir = join(root, "agent");
-  const subagentConfig = join(agentDir, "extensions", "subagent");
-  mkdirSync(subagentConfig, { recursive: true });
-  writeFileSync(
-    join(subagentConfig, "config.json"),
-    JSON.stringify({ waitTool: { name: "subagent_wait" } }),
-  );
+  mkdirSync(agentDir);
   vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
   try {
     const fake = fauxProvider({
@@ -108,11 +179,10 @@ it("lets Reviewer use the configured pi-subagents wait tool when another plugin 
 });
 
 it.each([
-  { machine: "remote-host" },
-  { worktree: true },
-  { action: "schedule.create" },
-  { workflow: "run-ci" },
-])("leaves upstream helper options to the plugin: %j", async (input) => {
+  ["subagent", { options: { machine: "remote-host" } }],
+  ["subagent", { worktree: true }],
+  ["subagent_workflow", { name: "run-ci" }],
+] as const)("leaves %s options to the plugin: %j", async (toolName, input) => {
   const guard = roleGuard("reviewer", {} as Research, undefined, {
     ownerSessionId: () => "reviewer-owner",
   });
@@ -120,7 +190,7 @@ it.each([
     await guard(
       {
         type: "tool_call",
-        toolName: "subagent",
+        toolName,
         toolCallId: "delegate",
         input,
       } as ToolCallEvent,
@@ -173,8 +243,8 @@ it.each([
           agent,
           model: "faux/test",
           async: false,
+          context: "fresh",
           options: {
-            context: "fresh",
             ...(structured
               ? {
                   outputSchema: {
@@ -366,19 +436,14 @@ it.each([false, true])(
           );
         }
         if (!delegated) {
-          if (
-            !getCurrentTools(context.messages).some(
-              (tool) => tool.name === "subagent",
-            )
-          )
-            return fauxAssistantMessage([fauxToolCall("subagents_enable", {})]);
           delegated = true;
           return fauxAssistantMessage([
             fauxToolCall("subagent", {
               agent: "question-probe",
               task: "Ask which committed file to inspect, then report the answer.",
               async: background,
-              options: { context: "fresh", mission: false },
+              context: "fresh",
+              options: { mission: false },
             }),
           ]);
         }
@@ -393,8 +458,7 @@ it.each([false, true])(
           const { requestId } = request.details as { requestId: string };
           replied = true;
           return fauxAssistantMessage([
-            fauxToolCall("subagent_supervisor", {
-              action: "reply",
+            fauxToolCall("subagent_reply", {
               replyTo: requestId,
               message: "Inspect README.md without editing.",
             }),
@@ -453,7 +517,7 @@ it.each([false, true])(
             (entry) =>
               entry.type === "message" &&
               entry.message.role === "toolResult" &&
-              entry.message.toolName === "subagent_supervisor" &&
+              entry.message.toolName === "subagent_reply" &&
               !entry.message.isError,
           ),
       ).toBe(true);

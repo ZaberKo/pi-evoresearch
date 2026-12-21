@@ -224,7 +224,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
         return fauxAssistantMessage([
           fauxToolCall("global_probe", {}),
           fauxToolCall("project_probe", {}),
-          fauxToolCall("subagent", { action: "list", capabilities: true }),
+          fauxToolCall("subagent_agents", {}),
         ]);
       },
       (context) => {
@@ -249,17 +249,13 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       initialPrompt: "",
       modelRuntime: runtime,
     });
-    let availableHelpers: string[] = [];
+    let availableHelpers = "";
     const unsubscribe = handle.session.subscribe((event) => {
       if (
         event.type === "tool_execution_end" &&
-        event.toolName === "subagent"
+        event.toolName === "subagent_agents"
       ) {
-        const details = event.result.details as {
-          agentCapabilities?: { agents?: { name: string }[] };
-        };
-        availableHelpers =
-          details.agentCapabilities?.agents?.map((agent) => agent.name) ?? [];
+        availableHelpers = JSON.stringify(event.result.content);
       }
     });
     try {
@@ -284,10 +280,10 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       const installedRoot = subagentsPackagePath;
       expect(
         skills
-          .filter((skill) => skill.name === "pi-subagents")
+          .filter((skill) => skill.name === "council-mode")
           .map((skill) => realpathSync(skill.filePath)),
       ).toEqual([
-        realpathSync(join(installedRoot, "skills", "pi-subagents", "SKILL.md")),
+        realpathSync(join(installedRoot, "skills", "council-mode", "SKILL.md")),
       ]);
       expect(
         prompts

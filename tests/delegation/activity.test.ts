@@ -331,32 +331,39 @@ it.each(["aborted", "error", "deferred"] as const)(
   },
 );
 
-it("a failed resume keeps its previous completion consumed; successful revival owns new work", () => {
-  const f = fixture();
-  f.started("a");
-  f.send();
-  f.complete("a");
-  f.append();
-  expect(f.activity.count()).toBe(0);
-  f.activity.toolCall("bad", "subagent", { action: "resume", id: "a" });
-  f.activity.toolResult(
-    "bad",
-    "subagent",
-    { mode: "management", results: [] },
-    [],
-    true,
-  );
-  expect(f.activity.count()).toBe(0);
-  f.activity.toolCall("resume", "subagent", { action: "resume", id: "a" });
-  f.activity.toolResult(
-    "resume",
-    "subagent",
-    { mode: "single", runId: "new", asyncId: "new", results: [] },
-    [],
-    false,
-  );
-  expect(f.activity.count()).toBe(1);
-});
+it.each(["subagent_resume", "subagent"])(
+  "%s: a failed resume keeps its previous completion consumed; successful revival owns new work",
+  (tool) => {
+    const f = fixture();
+    const input =
+      tool === "subagent"
+        ? { action: "resume", id: "a" }
+        : { id: "a", message: "Continue" };
+    f.started("a");
+    f.send();
+    f.complete("a");
+    f.append();
+    expect(f.activity.count()).toBe(0);
+    f.activity.toolCall("bad", tool, input);
+    f.activity.toolResult(
+      "bad",
+      tool,
+      { mode: "management", results: [] },
+      [],
+      true,
+    );
+    expect(f.activity.count()).toBe(0);
+    f.activity.toolCall("resume", tool, input);
+    f.activity.toolResult(
+      "resume",
+      tool,
+      { mode: "single", runId: "a", asyncId: "a", results: [] },
+      [],
+      false,
+    );
+    expect(f.activity.count()).toBe(1);
+  },
+);
 
 it("an old notification cannot complete a new generation of the same run", () => {
   const f = fixture();

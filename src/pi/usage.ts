@@ -1,3 +1,4 @@
+import { SUBAGENT_RUN_TOOLS } from "../roles/tools.js";
 import type {
   SessionManager,
   SessionEntry,
@@ -33,7 +34,10 @@ export function researchToolUsage(
     );
   });
   pi.on("tool_execution_end", (event) => {
-    if (event.toolName === "subagent" || event.toolName === waitToolName()) {
+    if (
+      SUBAGENT_RUN_TOOLS.has(event.toolName) ||
+      event.toolName === waitToolName()
+    ) {
       const usage = (event.result as { usage?: Usage } | undefined)?.usage;
       if (usage)
         pi.appendEntry(helperToolUsageType, {

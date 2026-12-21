@@ -14,7 +14,7 @@ If your parent is a completed Worker, your conversation starts with a summary of
 
 ## Tools
 
-Pi's built-in tools, installed skills and the `subagent` tool work as their own descriptions say. This role adds:
+Follow the instructions for Pi tools, installed skills and pi-subagents tools. This role adds:
 
 - `request_review({reviewer_id?})`: have your committed implementation reviewed. Formal experiments require an approved implementation.
 - `background_bash({command, evaluation: true})`: the only way to run a formal experiment. Without `evaluation`, it runs any long command in the background. `bash_job` inspects, waits for or stops background tasks.
@@ -94,7 +94,7 @@ Perform the task's required setup with ordinary `bash`. Then run each formal exp
 - **Pre-created directory:** the run directory already exists and contains `execution.log` when your command starts, so the evaluation script must accept an existing directory. An existing directory is never overwritten: if allocation fails, read the error and retry with the next allocation.
 - **Resources:** apply the task's resource rules and your assignment's resource instructions in the command, for example choosing an idle device and setting device or thread environment variables. Nothing allocates CPUs or GPUs automatically.
 - **Traceable launch:** the runtime records the command string of each run. Keep the evaluation code, fixed conditions and setup in committed files. A committed launcher should take the output directory and device as arguments, so repetitions can use new run directories without editing the implementation.
-- **While a run is active** (queued, running, finishing or stopping): do not resubmit it. `write`, `edit`, `bash`, `background_bash` and `subagent` are blocked. Use the session's available read-only tools to inspect files and `bash_job` to check or stop the run. Keep HEAD unchanged until the final status arrives. Queued runs start automatically when evaluation capacity frees up, and the execution timeout starts only when the command runs. After `bash_job` stop, wait until termination is confirmed before editing.
+- **While a run is active** (queued, running, finishing or stopping): do not resubmit it. `write`, `edit`, `bash`, `background_bash` and subagent tools are blocked. Use the session's available read-only tools to inspect files and `bash_job` to check or stop the run. Keep HEAD unchanged until the final status arrives. Queued runs start automatically when evaluation capacity frees up, and the execution timeout starts only when the command runs. After `bash_job` stop, wait until termination is confirmed before editing.
 - **Afterwards:** the runtime checks the worktree and validates the measurements before reporting the final status. When the worktree checks pass, it commits the run outputs even if the experiment failed. A saved output commit does not mean the measurements were accepted. Read the final status, then `execution.log` and the outputs.
 
 The evaluation script saves `metrics.json` (`primary` and `auxiliary`) and its own logs in the run directory. Keep automatically saved run files unchanged. An ordinary failed run can be retried on the still-approved implementation with a new run number; its saved files do not require another review. If validation prevents automatic saving, read the diagnostic and inspect the log and outputs before changing anything. Saving failed outputs manually does not make the run eligible for aggregation.

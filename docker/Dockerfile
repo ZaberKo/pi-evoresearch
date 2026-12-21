@@ -63,8 +63,8 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 RUN git lfs install --skip-repo
 
 ARG PI_VERSION=1.10.0
-ARG PI_SUBAGENTS_VERSION=0.90.0
-ARG PI_WEB_ACCESS_VERSION=0.48.0
+ARG PI_SUBAGENTS_VERSION=0.91.0
+ARG PI_WEB_ACCESS_VERSION=0.49.0
 ARG PI_POWERLINE_FOOTER_VERSION=0.22.0
 RUN pnpm --config.minimumReleaseAge=0 add -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}" \
     && pi install "npm:pi-subagents@${PI_SUBAGENTS_VERSION}" \

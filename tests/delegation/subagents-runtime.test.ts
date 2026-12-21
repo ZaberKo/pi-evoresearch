@@ -316,10 +316,9 @@ it.each(["worker", "reviewer"] as const)(
                 type: "text",
                 text: '```js workflow\nreturn await runs.run("inspect", {agent:"delegate",task:"READ_WORKFLOW_EVIDENCE",model:"faux/test"});\n```',
               },
-              fauxToolCall("subagent", {
-                workflow: true,
+              fauxToolCall("subagent_workflow", {
                 async: true,
-                mission: false,
+                options: { mission: false },
               }),
             ],
             { stopReason: "toolUse" },
@@ -375,7 +374,7 @@ it.each(["worker", "reviewer"] as const)(
         (entry) =>
           entry.type === "message" &&
           entry.message.role === "toolResult" &&
-          entry.message.toolName === "subagent",
+          entry.message.toolName === "subagent_workflow",
       );
       expect(JSON.stringify(started)).toContain("asyncId");
       expect(

@@ -85,10 +85,12 @@ export function roleGuard(
       if (
         options.closing?.() &&
         !(
-          event.toolName === "subagent" &&
-          ["status", "stop", "interrupt"].includes(
-            String((event.input as Record<string, unknown>).action),
-          )
+          event.toolName === "subagent_status" ||
+          event.toolName === "subagent_stop" ||
+          (event.toolName === "subagent" &&
+            ["status", "stop", "interrupt"].includes(
+              String((event.input as Record<string, unknown>).action),
+            ))
         )
       )
         throw new Error(
@@ -131,14 +133,15 @@ export function roleGuard(
       if (
         role === "worker" &&
         current &&
-        [
-          "write",
-          "edit",
-          "bash",
-          "powershell",
-          "background_bash",
-          "subagent",
-        ].includes(event.toolName)
+        (event.toolName.startsWith("subagent_") ||
+          [
+            "write",
+            "edit",
+            "bash",
+            "powershell",
+            "background_bash",
+            "subagent",
+          ].includes(event.toolName))
       ) {
         if (
           TERMINAL_WORKERS.has(current.status) ||

@@ -178,9 +178,9 @@ export function roleTools(context: {
     tools.push({
       name: "request_review",
       executionMode: "sequential",
-      label: "Review implementation",
+      label: "Request implementation review",
       description:
-        "Review the current committed implementation before formal experiments. Commit the implementation and assignment, leave the worktree clean apart from ignored caches and build output, and finish subagents and background tasks first. Blocks while the Reviewer inspects the frozen code, then returns its ID, commit, decision and Markdown feedback. Omit reviewer_id for a new Reviewer or pass a previous ID to resume that Reviewer's last completed review. Failed attempts are skipped. A still-approved commit and its automatic run-output commits need no repeat review.",
+        "Request a formal review of the current committed implementation. Approval is required before running formal experiments. Commit the implementation and assignment, leave the worktree clean apart from ignored caches and build output, and finish subagents and background tasks first. Blocks while the Reviewer inspects the frozen code, then returns its ID, commit, decision and Markdown feedback. Omit reviewer_id for a new Reviewer or pass a previous ID to resume that Reviewer's last completed review. Failed attempts are skipped. A still-approved commit and its automatic run-output commits need no repeat review.",
       parameters: Type.Object(
         {
           reviewer_id: Type.Optional(

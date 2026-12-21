@@ -1,3 +1,4 @@
+import { SUBAGENT_RUN_TOOLS } from "../roles/tools.js";
 import type {
   ExtensionAPI,
   ExtensionFactory,
@@ -471,7 +472,7 @@ export class AssistantActivity {
   }
 
   private tracksTool(name: string): boolean {
-    return name === "subagent" || name === this.waitToolName;
+    return SUBAGENT_RUN_TOOLS.has(name) || name === this.waitToolName;
   }
 
   toolCall(id: string, name: string, input: unknown) {
@@ -512,7 +513,7 @@ export class AssistantActivity {
     const value = object(details);
     // A wait tool error can still deliver terminal results for failed helpers.
     this.consumeCompletions(value);
-    if (name !== "subagent" || isError) return;
+    if (!SUBAGENT_RUN_TOOLS.has(name) || isError) return;
     const asyncId = string(value.asyncId);
     const runId = asyncId ?? string(value.runId);
     if (!runId || value.mode === "management") return;
@@ -520,7 +521,8 @@ export class AssistantActivity {
       const previous = this.runs.get(runId);
       if (
         !previous ||
-        (previous.phase === "consumed" && input?.action === "resume")
+        (previous.phase === "consumed" &&
+          (name === "subagent_resume" || input?.action === "resume"))
       )
         this.begin(runId, true, undefined, value.mode !== "workflow");
       return;

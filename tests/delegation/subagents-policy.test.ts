@@ -174,7 +174,7 @@ async function fixture(options: { bindBridge?: boolean } = {}) {
       return handle.runInScope(() =>
         tool.execute(
           randomUUID(),
-          { mission: false, ...input },
+          { options: { mission: false }, ...input },
           undefined,
           undefined,
           handle.session.extensionRunner!.createToolContext(
@@ -208,7 +208,10 @@ describe("unmodified pi-subagents runner selection", () => {
     // Workflow child authorization is tied to the original assistant tool call.
     f.fake.setResponses([
       fauxAssistantMessage(
-        fauxToolCall("subagent", { workflow: "./workflow.js", async: true }),
+        fauxToolCall("subagent_workflow", {
+          file: "./workflow.js",
+          async: true,
+        }),
       ),
       ...Array.from({ length: 4 }, () =>
         fauxAssistantMessage("The workflow result was received."),

@@ -127,7 +127,7 @@ it("retains parent prompt sections and tools when headless helper results contin
     for (const request of wokenRequests) {
       expect(request.prompt).toContain("PARENT_EXTENSION_PROMPT");
       expect(request.prompt).toContain("<skills>");
-      expect(request.prompt).toContain("<name>pi-subagents</name>");
+      expect(request.prompt).toContain("<name>council-mode</name>");
       expect(request.tools).toContain("read");
       expect(request.tools).toContain("subagent");
       expect(request.messages).toContain("<pi_subagents_notice");

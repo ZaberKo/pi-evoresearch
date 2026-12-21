@@ -6,7 +6,7 @@
 
 普通 Pi 会话和框架的 Researcher、Worker、Reviewer 都有这两个工具。研究范围内的辅助 Subagent 本次不额外注入后台工具；Reviewer 使用后台命令仍须遵守只读、低成本检查的职责。
 
-等待 `background_bash` 启动的任务时，向 `bash_job` 传入 `action: "get"`、返回的 `job_id` 和正数 `wait`。pi-subagents 的等待工具（默认名为 `bg_wait`）无法跟踪这些任务。
+等待 `background_bash` 启动的任务时，向 `bash_job` 传入 `action: "get"`、返回的 `job_id` 和正数 `wait`。pi-subagents 的 `subagent_wait` 无法跟踪这些任务。
 
 ## 如何加载，Agent 从哪里了解用法
 

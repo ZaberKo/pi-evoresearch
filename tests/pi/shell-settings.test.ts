@@ -138,7 +138,7 @@ it("directs active shell jobs to bash_job and limits the advice to end the turn"
   const tool = await background(await context());
   expect(tool.description).toContain("Use bash_job with the job_id");
   expect(tool.description).toContain(
-    "The pi-subagents wait tool (bg_wait by default) cannot track these tasks.",
+    "The pi-subagents wait tool cannot track these tasks.",
   );
   expect(tool.description).toContain(
     "While the task is active, you can end your turn",

@@ -5,6 +5,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   createAgentSessionServices,
+  createToolSearchExtension,
   DefaultPackageManager,
   SettingsManager,
   type ExtensionFactory,
@@ -198,6 +199,12 @@ export async function researchServices(options: {
       additionalThemePaths: resources.themes,
       extensionFactories: [
         ...extensionFactories,
+        // pi-subagents activates tool_search instead of declaring its deferred tools.
+        {
+          name: "builtin:tool-search",
+          factory: createToolSearchExtension(),
+          replaceable: true,
+        },
         options.subagentFactory,
         ...options.extensionFactories,
       ],

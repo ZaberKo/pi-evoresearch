@@ -19,6 +19,7 @@ type RequiredApi = typeof import("pi-subagents/required-child-extensions");
 type CeilingApi = typeof import("pi-subagents/capability-ceiling");
 type AgentsApi = typeof import("pi-subagents/agents");
 
+// Before 0.91, the wait tool could be renamed in plugin settings.
 const defaultWaitToolName = "bg_wait";
 
 function configuredWaitToolName(): string {
@@ -34,9 +35,6 @@ function configuredWaitToolName(): string {
   return defaultWaitToolName;
 }
 
-// TODO: Retest explicit mcp:<server> tool selectors after pi-subagents fixes
-// https://github.com/nicobailon/pi-subagents/issues/3510. On Pi 1.10.0 the
-// plugin can check for tools before the child's MCP server is ready.
 export async function subagentsExtension(options: {
   role: Role;
   installation: SubagentsInstallation;
@@ -90,19 +88,22 @@ export async function subagentsExtension(options: {
   let ready = false;
   let activationError: unknown;
   const factory: ExtensionFactory = async (pi) => {
-    const configuredName = configuredWaitToolName();
     let waitToolName: string | null = null;
     // Resolve ownership before activity.wrapPi restores the session history.
     pi.on("session_start", () => {
       const tools = pi.getAllTools();
       const source = tools.find((tool) => tool.name === "subagent")?.sourceInfo
         .path;
-      waitToolName =
-        tools.find(
-          ({ name, sourceInfo }) =>
-            sourceInfo.path === source &&
-            (name === configuredName || name === defaultWaitToolName),
-        )?.name ?? null;
+      const names = new Set(
+        tools
+          .filter((tool) => tool.sourceInfo.path === source)
+          .map((tool) => tool.name),
+      );
+      waitToolName = names.has("subagent_wait")
+        ? "subagent_wait"
+        : ([configuredWaitToolName(), defaultWaitToolName].find((name) =>
+            names.has(name),
+          ) ?? null);
       options.setWaitToolName(waitToolName);
     });
     await upstream(options.wrapPi?.(pi) ?? pi);

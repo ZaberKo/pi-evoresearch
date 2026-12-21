@@ -41,7 +41,7 @@
 
 Pi 加载已安装插件的公开扩展入口后，上游注册 `subagent` 工具及其参数 Schema。Agent 定义采用 Markdown：YAML frontmatter 是名称、工具和上下文配置，正文是子 Agent 的提示词。
 
-上游文件发现依次合并内置、安装包、用户和项目定义；同名时高优先级覆盖低优先级。调用 `subagent({action: "list", options: {capabilities: true}})` 可查看当前可执行助手与工具能力。定义不会全部变成父 Agent 的 system prompt。
+上游文件发现依次合并内置、安装包、用户和项目定义；同名时高优先级覆盖低优先级。调用 `subagent_agents({})` 可查看可用助手。定义不会全部变成父 Agent 的 system prompt。
 
 文件定义可用 `advertise: true` 把名称和 description 加入父 Agent 的目录；正文仍只用于子 Agent。运行时注册没有这个 advertisement 开关。本框架在 Researcher 提示词中直接说明 `research-explorer` 的用途，同时使用上游运行时注册接口把定义加入 Researcher 的插件实例。Worker、Reviewer 和其他普通 Pi 会话不执行这次注册，也不安装一份全局 Agent 文件。
 
@@ -77,7 +77,7 @@ Pi 加载已安装插件的公开扩展入口后，上游注册 `subagent` 工�
 上游将几个独立问题分开配置：
 
 - `systemPromptMode` 控制自己的 Markdown 正文替换还是追加 **Pi 基础提示词**，不是自动继承父角色整篇提示词。
-- 调用中的 `options.context: "fresh" | "fork"` 控制对话历史；省略时可采用定义中的 `defaultContext`。`research-explorer` 默认 fresh。
+- 调用 `subagent` 时，顶层参数 `context: "fresh" | "fork"` 控制对话历史；省略时可采用定义中的 `defaultContext`。`research-explorer` 默认 fresh。
 - `inheritProjectContext`、`inheritGlobalContext`、`inheritSkills` 分别控制项目指令、全局指令和 skill 目录。
 - `tools` 是严格的工具列表。扩展注册某工具，不代表该工具自动进入每个助手的可用工具集。
 
@@ -103,22 +103,21 @@ Researcher、Reviewer 的助手桥接可注册 `list_workers`、`get_worker`、`
       <助手会话>.jsonl
 ```
 
-实际子目录由上游按执行方式组织，不保证每种调用具有相同层级。调用参数 `sessionDir` 或 pi-subagents 配置 `defaultSessionDir` 可以覆盖默认位置；没有父会话路径时才退回临时目录。框架使用上游记录的 `sessionFile` 追踪助手，不通过目录结构猜身份，也不把助手对话复制到 SQLite。用户级 Pi 目录可由 `PI_CODING_AGENT_DIR` 改变，正式角色的路径及备份边界见[文件与会话](STORAGE.md#原生会话引用)。
+实际子目录由上游按执行方式组织，不保证每种调用具有相同层级。调用参数 `options.sessionDir` 或 pi-subagents 配置 `defaultSessionDir` 可以覆盖默认位置；没有父会话路径时才退回临时目录。框架使用上游记录的 `sessionFile` 追踪助手，不通过目录结构猜身份，也不把助手对话复制到 SQLite。用户级 Pi 目录可由 `PI_CODING_AGENT_DIR` 改变，正式角色的路径及备份边界见[文件与会话](STORAGE.md#原生会话引用)。
 
 ## 调用与结果交付
 
-单个任务使用 `subagent({agent, task, async})`；`async: true` 启动后台任务并返回运行 ID，`async: false` 等到结果返回。并行或多步任务使用上游 `workflow`、`runs.run` 和 `runs.all`；`workflow: true` 执行同一回复中的唯一 `js workflow` 代码块，`workflow: "./path/to/script.js"` 执行文件，不再有 `Agent`、`get_subagent_result` 或 `SubagentWorkflow` 工具。
-
-管理调用仍通过同一个工具，例如：
+pi-subagents 0.91 将任务管理拆成独立工具。单个任务用 `subagent({agent, task})`，并行任务用 `subagent({tasks})`，数组中的每项指定 `agent` 和 `task`。默认在后台运行并返回运行 ID，传入 `async: false` 可等待结果。多步任务用 `subagent_workflow({file: "./workflow.js"})`，或用 `subagent_workflow({})` 执行同一回复中的 `js workflow` 代码块。
 
 ```js
-subagent({ action: "status", id: "<run-id>" });
-subagent({ action: "steer", id: "<run-id>", message: "补充范围" });
-subagent({ action: "interrupt", id: "<run-id>" });
-subagent({ action: "stop", id: "<run-id>" });
+subagent_status({ id: "<run-id>" });
+subagent_steer({ id: "<run-id>", message: "补充范围" });
+subagent_stop({ ids: ["<run-id>"], interrupt: true });
+subagent_resume({ id: "<run-id>", message: "继续调查" });
+subagent_stop({ ids: ["<new-run-id>"] });
 ```
 
-运行 ID 原样来自工具结果；不要把 Agent 名称、display label 或种群 Worker ID 当成运行 ID。
+恢复任务后使用 `subagent_resume` 返回的新运行 ID。不要把 Agent 名称、display label 或种群 Worker ID 当成运行 ID。
 
 后台结束后，上游投递 `subagent-notify` custom message，相邻成功结果可短暂合并，失败或需要处理的结果及时投递。调用角色正忙时，通知按 Pi 默认 steer 排入；空闲时由通知本身通过 `triggerTurn` 启动新一轮，正常构建完整 system prompt，不额外追加一条用户唤醒消息。用户取消父会话后，后台助手继续运行，但其通知只保存到会话，等待下一次人工输入，不自动唤醒。框架保留上游投递语义，不修改整个角色的 `followUpMode`。模型输入中的自动通知由上游标注 `<pi_subagents_notice>` 来源，原生历史和界面保留原始内容。
 
@@ -130,17 +129,21 @@ workflow 的结构化 `workflowChildren` 终态清单用于确认由父 workflow
 
 历史中因 `aborted`、`error` 或 `deferred` 而未执行的 assistant 工具调用，不计为正在运行的助手。已经实际启动的任务仍依据生命周期记录等待收尾。等待工具即使返回错误，只要其中包含已交付的终态结果，框架就会解除对应等待。
 
-pi-subagents 的等待工具默认叫 `bg_wait`。如果用户在 Pi Agent 目录的 `extensions/subagent/config.json` 中通过 `waitTool.name` 改名，研究角色启动时会使用该插件实际注册的名称进行权限检查、结果跟踪和用量统计。等待 `background_bash` 任务请用 `bash_job`。
+等待助手任务使用 `subagent_wait`。框架按工具来源识别等待工具，避免把其他插件的同名调用计入助手用量。等待 `background_bash` 任务请用 `bash_job`。
 
 关闭时，即使助手停止流程报错，角色也会等待自己的模型请求和压缩取消结束后再释放会话资源。重复关闭同一会话共享同一次收尾，不会重复触发插件退出事件。
 
 ## 权限与运行边界
 
+三个正式角色的 SDK 会话都加载 Pi 内置的 `tool_search`。pi-subagents 0.91 默认直接展示委派、等待和管理当前任务的核心工具。低频管理工具按需搜索，匹配的工具从下一次模型请求起在当前会话分支中可见。框架不额外启用 Pi 内置的 MCP 或 codemode。
+
+搜索不会改变执行权限。Reviewer 可以搜索工具，但调用时仍受白名单限制。例如，Reviewer 可以找到 `subagent_mission`，却不能调用它。正式 Reviewer 的工具列表直接排除 `write` 和 `edit`。
+
 普通助手没有 `launch_worker`、`stop_worker`、`refresh_researcher`、`request_review` 或 `complete_worker` 等研究控制工具；`background_bash({evaluation: true})` 只属于正式 Worker。原生 Pi 助手的嵌套委派继续传递所属角色桥接。
 
 Researcher 不修改候选代码；Worker 与助手在自己的 worktree 和任务明确许可范围工作；Reviewer 及其助手只读，可以作不改变 worktree 的低成本检查。Reviewer 完成时还会验证候选工作区没有变化，变化会导致此次反馈被拒绝，由 Worker 修复后重新请求审查。
 
-框架不额外拦截上游的外部 CLI/job runner，也不扫描 workflow 脚本或按助手名称推断运行方式。`subagent` 的 workflow、远程和管理参数遵循上游支持范围；本地 required child extensions 与远程执行是否兼容，也由上游判断。Reviewer 的工具集合通过上游 capability ceiling 传给原生子任务。Worker 助手的工具调用仍检查执行目录位于所属 worktree。
+框架不额外拦截上游的外部 CLI/job runner，也不扫描 workflow 脚本或按助手名称推断运行方式。工作流、远程执行和任务管理参数遵循上游支持范围；本地 required child extensions 与远程执行是否兼容，也由上游判断。Reviewer 的工具集合通过上游 capability ceiling 传给原生子任务。Worker 助手的工具调用仍检查执行目录位于所属 worktree。
 
 Reviewer 可以通过 workflow 派发只读助手。pi-subagents 在启动子任务前用内部工具 `subagent_launch` 检查派发参数。Reviewer 的 workflow 只允许派发不带验证命令和输出文件的子任务，子任务的工具权限由同一套只读规则约束。
 
@@ -197,10 +200,10 @@ ask-user / ask-question 这类插件也可以兼容后台执行，需遵守以�
 
 测试范围见[集成测试](TESTING.md)。运行时复用用户实际启用的插件，需提供本文所用的公开接口。调整依赖后，应重新核对协议、权限、通知、调度和终止语义。
 
-Pi 的嵌套工具调用 `ctx.executeTool()` 仍经过角色的 `tool_call` 检查；嵌套调用不扩大 Worker 或 Reviewer 的权限。Reviewer 允许 `subagents_enable` 按需启用上游助手工具；`contact_supervisor` 向上级提问，`subagent_supervisor` 查看和回复自己的子助手问题。该通信权限同样适用于获准继续委派的 Reviewer 子助手，不增加文件修改或正式评测权限。跨进程桥只转发框架查询和托管 Bash；其他插件的嵌套调用由所在子会话的原生 Pi 执行。
+Pi 的嵌套工具调用 `ctx.executeTool()` 仍经过角色的 `tool_call` 检查。跨进程桥只转发框架查询和托管 Bash；其他插件的嵌套调用由所在子会话的原生 Pi 执行。
+
+普通助手用 `contact_supervisor` 向派发它的父会话提问，父会话用 `subagent_reply` 回复。三个正式角色作为顶层会话也能看到 `contact_supervisor`，但调用会被插件拒绝。该工具无法联系 EvoResearch Supervisor。
 
 Reviewer 的助手可以使用上游只读 `watchdog_diff` 检查工作区差异；有 `outputSchema` 时，助手可用上游内部协议工具 `structured_output` 提交结果，该工具不扩大助手的文件或研究操作权限。
 
 `launch_worker`、`complete_worker`、`refresh_researcher`、`approve_review` 和 `request_changes` 使用 Pi 原生 `exposure: "model-only"`，只允许模型直接调用。调度和恢复 Worker 时，框架需要在 Researcher 会话里找到对应的 `launch_worker` 调用及返回值。限制其他四项工具的嵌套调用，可以避免外层工具尚未返回时结束角色或提交最终决定。
-
-Pi CLI 的内置 MCP、codemode 和 tool-search 不会自动加载到 SDK 角色会话，本框架目前未额外启用这些内置扩展。已安装第三方扩展仍按既有发现机制加载；不要把升级 SDK 版本等同于启用了全部 CLI 内置功能。

@@ -320,7 +320,7 @@ export function createBackgroundExtension(
       description: `Run a non-interactive shell command in the background without & or nohup. No PTY.
 Returns the task ID (job_id), status and log path when available. The log contains stdout and stderr. If the read tool is available, use offset and limit to inspect selected lines.
 If wait expires, the task continues. Do not launch it again. While the task is active, you can end your turn and wait for a completion notice.
-Use bash_job with the job_id to check progress, wait or stop the task. The pi-subagents wait tool (bg_wait by default) cannot track these tasks.
+Use bash_job with the job_id to check progress, wait or stop the task. The pi-subagents wait tool cannot track these tasks.
 Pi sends no periodic updates. If background_bash, bash_job get or bash_job stop returns the final status, Pi skips the separate notice. Listing tasks does not dismiss notices. Closing the session stops its tasks.`,
       parameters: Type.Object(
         {

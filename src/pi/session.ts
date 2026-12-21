@@ -315,8 +315,11 @@ export async function createResearchSession(
           thinkingLevel as CreateAgentSessionOptions["thinkingLevel"],
         sessionManager: manager,
         customTools: options.customTools,
-        // Only Bash runs through the research process guard.
-        excludeTools: ["powershell"],
+        // Only Bash runs through the process guard. Reviewers never edit files.
+        excludeTools:
+          options.role === "reviewer"
+            ? ["powershell", "write", "edit"]
+            : ["powershell"],
       });
       initialized = result;
       if (options.wrapModelStream) {
