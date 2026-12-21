@@ -26,6 +26,7 @@ import { renderJob, renderJobList } from "./render.js";
 import {
   BACKGROUND_JOBS_NOTIFICATION,
   BACKGROUND_JOBS_TITLE,
+  backgroundCompletion,
   backgroundNotificationTypes,
   isBackgroundNotification,
 } from "./notification.js";
@@ -136,12 +137,7 @@ export function createBackgroundExtension(options: BackgroundOptions = {}) {
     seen,
     render: async (id) => render(await jobs!.get(id)),
     messages: (batch) =>
-      batch.map(({ item: id, text }) => ({
-        customType: BACKGROUND_JOBS_NOTIFICATION,
-        content: `Background task finished.\n\n${text}`,
-        display: true,
-        details: { background_receipts: [id] },
-      })),
+      batch.map(({ item: id, text }) => backgroundCompletion(id, text)),
     send:
       options.sendNotificationBatch ??
       ((messages) =>

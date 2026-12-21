@@ -9,3 +9,12 @@ export const backgroundNotificationTypes = [
 export function isBackgroundNotification(type: unknown): boolean {
   return backgroundNotificationTypes.some((name) => type === name);
 }
+
+export function backgroundCompletion(id: string, text: string) {
+  return {
+    customType: BACKGROUND_JOBS_NOTIFICATION,
+    content: `Background task finished.\n\n${text}`,
+    display: true,
+    details: { background_receipts: [id] },
+  };
+}
