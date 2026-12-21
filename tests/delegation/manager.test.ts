@@ -1,0 +1,430 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  createAgentSession,
+  DefaultResourceLoader,
+  SessionManager,
+  SettingsManager,
+  type ExtensionFactory,
+} from "@earendil-works/pi-coding-agent";
+import {
+  fauxAssistantMessage as reply,
+  fauxProvider,
+  fauxToolCall as call,
+} from "@earendil-works/pi-ai";
+import { Manager } from "../../packages/subagents/src/manager.js";
+import { registerTools } from "../../packages/subagents/src/tools.js";
+import type {
+  ChildInput,
+  Sender,
+  SubagentOptions,
+} from "../../packages/subagents/src/runtime-types.js";
+import {
+  createContextRuntime,
+  useContextDirectories,
+} from "../support/pi-context.js";
+
+const temp = useContextDirectories("subagent-sdk-");
+const cleanup: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const dispose of cleanup.splice(0)) await dispose();
+});
+
+async function fixture(persist = true, standalone = false) {
+  const cwd = temp();
+  const skill = join(cwd, "investigate", "SKILL.md");
+  mkdirSync(join(cwd, "investigate"));
+  writeFileSync(
+    skill,
+    "---\nname: investigate\ndescription: Investigate the current repository.\n---\nInvestigate.",
+  );
+  const fake = fauxProvider({
+    provider: "local",
+    models: [{ id: "model", contextWindow: 65000 }],
+    tokensPerSecond: Infinity,
+  });
+  const modelRuntime = await createContextRuntime(cwd, fake.provider);
+  const settingsManager = SettingsManager.inMemory();
+  const sessions: ChildInput[] = [];
+  async function session(
+    manager: SessionManager,
+    extension: ExtensionFactory,
+    input?: ChildInput,
+  ) {
+    const resourceLoader = new DefaultResourceLoader({
+      cwd,
+      agentDir: cwd,
+      settingsManager,
+      noExtensions: true,
+      noSkills: true,
+      extensionFactories: [extension],
+      additionalSkillPaths: [skill],
+      noContextFiles: true,
+      noPromptTemplates: true,
+      noThemes: true,
+    });
+    await resourceLoader.reload();
+    return (
+      await createAgentSession({
+        cwd,
+        agentDir: cwd,
+        sessionManager: manager,
+        settingsManager,
+        modelRuntime,
+        resourceLoader,
+        model: fake.getModel(),
+        tools: input?.tools,
+      })
+    ).session;
+  }
+  let root!: Sender, manager!: Manager;
+  const extension =
+    (options: SubagentOptions): ExtensionFactory =>
+    (pi) => {
+      let self: string;
+      registerTools(
+        pi,
+        () => ({ manager, self }),
+        () => root?.definitions ?? [],
+      );
+      pi.on("session_start", (_, ctx) => {
+        const sender: Sender = {
+          pi,
+          ctx,
+          options,
+          settings: { maxDepth: 2, maxConcurrent: 2 },
+          definitions: [
+            {
+              name: "general",
+              systemPrompt: "Instructions",
+              description: "Default",
+            },
+            {
+              name: "inspect",
+              systemPrompt: "Inspect code",
+              description: "Read only",
+              disallowedTools: ["edit", "write"],
+            },
+          ],
+          extension,
+        };
+        if (options.child) {
+          self = options.child.id;
+          options.child.manager.attach(sender, self);
+        } else {
+          root = sender;
+          manager = new Manager(sender);
+          self = manager.rootId;
+        }
+      });
+      pi.on("agent_settled", () => manager.flush());
+      pi.on("message_end", () => manager.flush());
+    };
+  const log = persist
+    ? SessionManager.create(cwd, join(cwd, "sessions"))
+    : SessionManager.inMemory(cwd);
+  log.appendMessage({
+    role: "user",
+    content: "root-only context",
+    timestamp: Date.now(),
+  });
+  log.appendMessage(reply("ready"));
+  const parent = await session(
+    log,
+    extension(
+      standalone
+        ? { agentDir: cwd }
+        : {
+            async createChild(input) {
+              sessions.push(input);
+              return session(input.manager, input.extensionFactory, input);
+            },
+          },
+    ),
+  );
+  await parent.bindExtensions({});
+  cleanup.push(async () => {
+    await manager.close();
+    await parent.abort();
+    parent.dispose();
+  });
+  return {
+    manager,
+    root,
+    log,
+    parent,
+    sessions,
+    fake,
+    spawn: (name = "general") =>
+      manager.spawn(manager.rootId, {
+        agent_type: name,
+        description: "Example",
+        task: "inspect changes",
+      }),
+  };
+}
+
+it("uses independent child sessions and redelivers a pending result only to the original root on recovery", async () => {
+  const { manager, root, log, parent, fake, spawn, sessions } = await fixture();
+  fake.setResponses([reply("done"), reply("root acknowledged")]);
+  const info = spawn("inspect");
+  manager.detach();
+  await vi.waitFor(() =>
+    expect(manager.status(manager.rootId, info.id)[0]?.result).toBe("done"),
+  );
+  expect(info.id).toMatch(/^[a-z0-9]{6}$/);
+  expect(sessions[0]?.tools).toContain("bash");
+  expect(sessions[0]?.tools).not.toContain("edit");
+  expect(sessions[0]?.appendSystemPrompt).toBe("Inspect code");
+  expect(JSON.stringify(manager.entries(info.id))).not.toContain(
+    "root-only context",
+  );
+  expect(manager.count()).toBe(1);
+  expect(fake.state.callCount).toBe(1);
+  manager.attach(root);
+  manager.flush();
+  await vi.waitFor(() => expect(manager.count()).toBe(0));
+  await parent.waitForIdle();
+  expect(
+    log.getBranch().filter((e) => e.type === "custom_message"),
+  ).toHaveLength(1);
+  const loaded = new Manager(root);
+  expect(loaded.count()).toBe(0);
+  expect(loaded.rootId).toBe(manager.rootId);
+  expect(loaded.all()[0]).toMatchObject({
+    id: info.id,
+    status: "idle",
+    result: "done",
+  });
+  await loaded.close();
+});
+
+it.each([true, false])(
+  "fork keeps native history, accepts later follow-ups in the same session and never steers (%s)",
+  async (persist) => {
+    const { manager, spawn, root, sessions, fake } = await fixture(persist);
+    let release!: () => void;
+    const barrier = new Promise<void>((done) => {
+      release = done;
+    });
+    fake.setResponses([
+      async () => {
+        await barrier;
+        return reply("first");
+      },
+      reply("second"),
+      reply("parent received"),
+      reply("third"),
+    ]);
+    const child = spawn("fork");
+    manager.detach();
+    expect(sessions[0]?.systemPrompt).toBeTruthy();
+    await vi.waitFor(() => expect(fake.state.callCount).toBe(1));
+    manager.attach(root);
+    await manager.send(manager.rootId, child.id, "additional context");
+    manager.detach();
+    release();
+    await vi.waitFor(() => expect(manager.all()[0]?.result).toBe("second"));
+    const history = JSON.stringify(manager.entries(child.id));
+    expect(history).toContain("root-only context");
+    expect(history.indexOf("first")).toBeLessThan(
+      history.lastIndexOf("additional context"),
+    );
+    manager.attach(root);
+    await manager.send(manager.rootId, child.id, "more");
+    manager.detach();
+    await vi.waitFor(() => expect(manager.all()[0]?.result).toBe("third"));
+    expect(manager.all()[0]?.session_id).toBe(child.session_id);
+    expect(sessions[1]?.manager.getSessionId()).toBe(child.session_id);
+  },
+);
+
+it("limits the entire tree, rejects sibling messages and stops a subtree without affecting another child", async () => {
+  const { manager, fake, spawn } = await fixture();
+  fake.setResponses([reply("one"), reply("two"), reply("root")]);
+  const a = spawn(),
+    b = spawn();
+  expect(() => spawn()).toThrow("concurrency");
+  await expect(manager.send(manager.rootId, "foobar", "no")).rejects.toThrow(
+    "direct",
+  );
+  manager.detach();
+  await manager.stop(manager.rootId, a.id);
+  await vi.waitFor(() =>
+    expect(manager.all().map((a) => a.status)).toEqual(["stopped", "idle"]),
+  );
+  expect(manager.status(manager.rootId, b.id)[0]?.id).toBe(b.id);
+});
+
+it("does not start a model request when stopped during asynchronous input preparation", async () => {
+  const { manager, root, spawn, fake } = await fixture();
+  const create = root.options.createChild!;
+  let enter!: () => void, release!: () => void;
+  const entered = new Promise<void>((done) => {
+    enter = done;
+  });
+  const barrier = new Promise<void>((done) => {
+    release = done;
+  });
+  root.options.createChild = (input) =>
+    create({
+      ...input,
+      extensionFactory: async (pi) => {
+        pi.on("input", async () => {
+          enter();
+          await barrier;
+        });
+        await input.extensionFactory(pi);
+      },
+    });
+  fake.setResponses([reply("must never run")]);
+  const child = spawn();
+  manager.detach();
+  await entered;
+  const stopping = manager.stop(manager.rootId, child.id);
+  release();
+  await stopping;
+  expect(manager.all()[0]?.status).toBe("stopped");
+  expect(fake.state.callCount).toBe(0);
+});
+
+it("drains a nested result before returning the outer completion", async () => {
+  const { manager, spawn, fake } = await fixture();
+  fake.setResponses([
+    reply(
+      call("subagent_spawn", { description: "inner", task: "investigate" }),
+      { stopReason: "toolUse" },
+    ),
+    reply("started"),
+    reply("inner result"),
+    reply("outer final"),
+  ]);
+  const outer = spawn();
+  manager.detach();
+  await vi.waitFor(() => expect(manager.all()[0]?.result).toBe("outer final"));
+  expect(manager.status(outer.id)).toHaveLength(1);
+  expect(
+    manager.entries(outer.id).filter((e) => e.type === "custom_message"),
+  ).toHaveLength(1);
+  expect(manager.count()).toBe(1);
+});
+
+it("inherits a Pi-registered provider when no host child factory is supplied", async () => {
+  const { manager, spawn, fake } = await fixture(true, true);
+  let context = "";
+  fake.setResponses([
+    (messages) => {
+      context = JSON.stringify(messages);
+      return reply("native provider");
+    },
+  ]);
+  spawn();
+  manager.detach();
+  await vi.waitFor(
+    () => expect(manager.all()[0]?.result).toBe("native provider"),
+    { timeout: 5000 },
+  );
+  expect(context).toContain("Investigate the current repository.");
+});
+
+it("answers send_message waits with a single tool result instead of a second prompt", async () => {
+  const { manager, spawn, root, fake } = await fixture();
+  fake.setResponses([
+    reply(
+      call("send_message", {
+        id: manager.rootId,
+        message: "Which directory?",
+        wait: 5,
+      }),
+      { stopReason: "toolUse" },
+    ),
+    reply("received answer"),
+  ]);
+  const child = spawn();
+  const question = await manager.wait(manager.rootId, [child.id], 2);
+  expect(question?.content).toContain("Which directory?");
+  await manager.send(manager.rootId, child.id, "src");
+  manager.detach();
+  await vi.waitFor(() =>
+    expect(manager.all()[0]?.result).toBe("received answer"),
+  );
+  expect(manager.entries(child.id)).toContainEqual(
+    expect.objectContaining({
+      type: "message",
+      message: expect.objectContaining({
+        role: "toolResult",
+        toolName: "send_message",
+        content: [{ type: "text", text: expect.stringContaining("src") }],
+      }),
+    }),
+  );
+  expect(
+    manager.entries(child.id).filter((e) => e.type === "custom_message"),
+  ).toHaveLength(0);
+  expect(
+    root.ctx.sessionManager
+      .getBranch()
+      .some((e) => e.type === "custom_message"),
+  ).toBe(false);
+});
+
+it.each([
+  [true, "general"],
+  [true, "fork"],
+  [false, "general"],
+  [false, "fork"],
+] as const)(
+  "retains tasks on startup failure and retry (persist: %s, type: %s)",
+  async (persist, agentType) => {
+    const { manager, spawn, root, fake } = await fixture(persist);
+    const factory = root.options.createChild;
+    root.options.createChild = async () => {
+      throw new Error("temporary startup error");
+    };
+    const child = spawn(agentType);
+    manager.detach();
+    await vi.waitFor(() =>
+      expect(manager.all()[0]).toMatchObject({
+        status: "failed",
+        result: "temporary startup error",
+      }),
+    );
+    expect(JSON.stringify(manager.entries(child.id))).toContain(
+      "inspect changes",
+    );
+    fake.setResponses([reply("root acknowledges"), reply("resumed")]);
+    root.options.createChild = factory;
+    manager.attach(root);
+    await manager.send(manager.rootId, child.id, "try again");
+    manager.detach();
+    await vi.waitFor(() =>
+      expect(manager.all()[0]).toMatchObject({
+        status: "idle",
+        result: "resumed",
+      }),
+    );
+  },
+);
+
+it.each(["send_message", "subagent_wait"])(
+  "rejects null wait before Pi can drop it for %s",
+  async (name) => {
+    const { parent, fake } = await fixture();
+    fake.setResponses([
+      reply(
+        call(
+          name,
+          name === "send_message"
+            ? { id: "abc123", message: "test", wait: null }
+            : { wait: null },
+        ),
+        { stopReason: "toolUse" },
+      ),
+      reply("done"),
+    ]);
+    await parent.prompt("Check wait");
+    const result = parent.messages.find((m) => m.role === "toolResult");
+    expect(JSON.stringify(result)).toContain("wait must be a finite");
+  },
+);
