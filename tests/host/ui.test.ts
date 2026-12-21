@@ -1,3 +1,5 @@
+import * as localHttp from "../../src/local-http.js";
+import { Response } from "undici";
 import { mergeConfig } from "../../src/config/index.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
@@ -43,7 +45,6 @@ beforeEach(() => {
   vi.spyOn(client, "revokeConnectionToken").mockImplementation(() => {});
 });
 afterEach(() => {
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 function terminal(): Terminal {
@@ -351,9 +352,8 @@ describe("Pi host integration", () => {
         },
       ],
     };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
+    vi.spyOn(localHttp, "fetchLocal").mockImplementation(
+      async (url: string) => {
         if (url.includes("session-log"))
           return Response.json({
             entries: [
@@ -369,7 +369,7 @@ describe("Pi host integration", () => {
             system_prompt: "REVIEWER SYSTEM",
           });
         return Response.json(data);
-      }),
+      },
     );
     const expand = vi.spyOn(ConversationView.prototype, "setExpanded");
     const keys = new TuiKeybindingsManager(
@@ -429,7 +429,7 @@ describe("Pi host integration", () => {
       );
       expect(
         vi
-          .mocked(fetch)
+          .mocked(localHttp.fetchLocal)
           .mock.calls.some(
             ([url]) =>
               String(url).includes("target=review%3Areview") &&
@@ -610,9 +610,8 @@ describe("Pi host integration", () => {
         worktree_path: "/tmp",
       })),
     };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
+    vi.spyOn(localHttp, "fetchLocal").mockImplementation(
+      async (url: string) => {
         if (url.includes("target=a"))
           return Response.json({
             entries: [{ message: { role: "user", content: "ONLY WORKER A" } }],
@@ -621,7 +620,7 @@ describe("Pi host integration", () => {
         if (url.includes("target=b"))
           throw new Error("Worker B log unavailable");
         return Response.json(data);
-      }),
+      },
     );
     const panel = new ResearchPanel(
       new TuiMainScreen(terminal()),
@@ -665,9 +664,8 @@ describe("Pi host integration", () => {
   });
   it("dismisses completion before leaving and honors the user's interrupt binding", async () => {
     initTheme("dark", false);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => Response.json(fixture)),
+    vi.spyOn(localHttp, "fetchLocal").mockImplementation(async () =>
+      Response.json(fixture),
     );
     const done = vi.fn();
     const keys = new TuiKeybindingsManager(
@@ -720,14 +718,13 @@ describe("Pi host integration", () => {
   it("uses the native editor only for Researcher input and closes without stopping the research", async () => {
     initTheme("dark", false);
     const requests: string[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string, options?: RequestInit) => {
+    vi.spyOn(localHttp, "fetchLocal").mockImplementation(
+      async (url, options) => {
         requests.push(options?.method ?? "GET");
         return Response.json(
           String(url).includes("session-log") ? { entries: [] } : fixture,
         );
-      }),
+      },
     );
     const tui = new TuiMainScreen(terminal()),
       done = vi.fn(),
