@@ -14,7 +14,7 @@ Vitest 保留模块目录，通过两个 project 区分测试环境：`core` 运
 | `pnpm test`         | 先构建完整项目，再运行 `tests/**/*.test.ts`                 |
 | `pnpm test:ui`      | 网页数据模型、图表和 Markdown 等单元测试                    |
 | `pnpm test:browser` | 构建网页后运行 Chromium 页面、认证与重连测试                |
-| `pnpm check:pack`   | 隔离安装发行包、Pi 宿主和 pi-subagents，验证 SDK 与资源加载 |
+| `pnpm check:pack`   | 隔离安装三个发行包和 Pi 宿主，验证 SDK 与资源加载 |
 
 按模块或单个文件运行：
 
@@ -151,13 +151,13 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 [Supervisor 所有权测试](../../tests/supervisor/ownership.test.ts) 覆盖仓库移走后在原路径启动研究、清理结果提交前保留凭据，以及凭据缺失后的人工确认。[Dashboard HTTPS 测试](../../tests/server/http.test.ts) 检查默认模式接受 SSH 转发所用的不同浏览器端口，以及严格模式下的主机名和端口校验。
 
-[模型并发回归](../../tests/pi/session-extensions.test.ts) 覆盖三个角色共享限额、扩展注册的凭据与请求头，以及插件直接通过同一会话的 Pi 模型运行时请求时的独立行为。[助手运行回归](../../tests/delegation/subagents-runtime.test.ts) 用模拟 OAuth 凭据验证前台和独立后台助手通过 Pi 原生认证执行。
+[模型并发回归](../../tests/pi/session-extensions.test.ts) 检查模型请求限额和独立插件请求。[子 Agent 测试](../../tests/delegation/) 检查委派、消息、停止与会话恢复。
 
-[助手权限测试](../../tests/delegation/subagents-guards.test.ts) 覆盖 Reviewer 与前台、后台助手的原生提问和回复、内置 reviewer 的只读差异检查、结构化结果提交，并确认助手仍不能写文件。
+[角色隔离测试](../../tests/pi/role-scope.test.ts) 检查并发角色的模型、工具和命令归属。
 
-[助手策略测试](../../tests/delegation/subagents-policy.test.ts) 另行验证必需扩展初始化失败时，原生助手不会发出模型请求；外部 CLI/job 的准入继续遵循上游默认策略。
+[后台命令测试](../../tests/background/) 覆盖独立插件、实验适配和通知去重。
 
-`check:pack` 另行验证发行包不安装本地 Pi 副本、后台入口完整，并使用实际宿主 SDK 加载扩展与 pi-subagents。它也会用已安装插件里的迁移 SQL 升级临时旧库。
+`check:pack` 另行验证发行包不安装本地 Pi 副本、后台入口完整，并使用实际宿主 SDK 分别验证随主包加载和独立加载两个插件，执行子任务与后台命令。它也会用已安装插件里的迁移 SQL 升级临时旧库。
 
 ## 已知验证边界
 

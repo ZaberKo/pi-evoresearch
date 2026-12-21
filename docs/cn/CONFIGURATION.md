@@ -56,7 +56,7 @@
 
 模型名使用 Pi 可用的 `provider/model`。`thinkingLevel` 可选 `off/minimal/low/medium/high/xhigh/max`。凭据沿用 Pi 的 `auth.json`、`models.json`、环境变量和可发现插件 provider，不复制密钥进研究配置或数据库。
 
-实际角色会话记录最终采用的模型；Research 顶层没有另一份 role_models。普通 Subagent 按 nicobailon/pi-subagents 的调用参数、Agent 定义和配置选择模型；未覆盖时使用调用角色的模型。内置助手可能设置自己的 thinking，不能据“模型相同”推断 thinking 也与父角色相同。专用 research-explorer 不固定模型或 thinking。
+子 Agent 的模型和思考等级按以下优先级分别选择。调用参数 `model`、`effort` 优先，其次使用 Agent Markdown 中的设置，未指定时继承父会话。内置预设和 `research-explorer` 均不固定模型或思考等级。[并发与递归深度](SUBAGENTS.md#配置)在 Pi 的 settings.json 中配置。
 
 Shell 的 `shellPath`、`shellCommandPrefix` 属于 Pi 自身的 `settings.json`，不属于这里冻结的框架配置。文件位置及执行行为见[后台 Shell 配置](BACKGROUND.md#shell-配置和环境)。
 
@@ -133,17 +133,17 @@ Reviewer 的 `keepRecentTokens` 只控制附带的近期摘录，摘要覆盖全
 
 | 限制             | 来源                               | 占用与释放                                           |
 | ---------------- | ---------------------------------- | ---------------------------------------------------- |
-| 正式角色的模型请求并发 | 配置 `llm.max_concurrent_requests` | 对话和摘要响应期间占用，结束后释放                     |
+| 角色与子 Agent 的模型请求并发 | 配置 `llm.max_concurrent_requests` | 对话和摘要响应期间占用，结束后释放                     |
 | 在途 Worker 数量 | 任务 `max_concurrent_workers`      | 从 proposal 接受直到 Worker 进入终态；省略时默认 8   |
 | 正式实验并行数   | 任务 `max_parallel_evaluations`    | 实际执行期间占用；省略或为 `null` 时沿用 Worker 上限 |
 
-等待 shell、Reviewer 或助手结果不会持续占用模型槽，但 Worker 仍然在途。Reviewer 不另设驻留数量上限，每个 Worker 同时最多一个活动审查。正式实验满额时按接纳顺序等待；pause 只阻止三个角色的新对话和摘要请求，已接纳的实验工具和后台任务仍可运行或完成。`api_error` Worker 仍占原 Worker 名额，Reviewer 不另占一个 Worker 名额。
+等待 shell、Reviewer 或助手结果不会持续占用模型槽，但 Worker 仍然在途。Reviewer 不另设驻留数量上限，每个 Worker 同时最多一个活动审查。正式实验满额时按接纳顺序等待；pause 阻止角色及其子 Agent 的新对话和摘要请求，已接纳的实验工具和后台任务仍可运行或完成。`api_error` Worker 仍占原 Worker 名额，Reviewer 不另占一个 Worker 名额。
 
 `max_proposals` 和 `max_walltime` 控制是否还能接受新 proposal，不负责取消已有 Worker。任务所有限制见[任务约定](TASKS.md)。硬件安排写在任务和 assignment，由 Worker 在命令中执行；框架不自动发现或预约 GPU，也不设置设备环境变量。
 
 ## LLM 调度范围
 
-每个研究的 Supervisor 在内存中统一分配 LLM 请求名额。限额只计算 Researcher、Worker、Reviewer 自己的对话和摘要请求。Pi 的缓存预热和插件自行发起的请求走各自的原生流程。空位出现时，优先放行本研究中较久未获机会的角色实例。同一实例的请求按入队顺序执行。
+每个研究的 Supervisor 在内存中统一分配 LLM 请求名额。限额包含 Researcher、Worker、Reviewer 及其子 Agent 的对话和摘要请求。Pi 的缓存预热和插件自行发起的请求走各自的原生流程。空位出现时，优先放行本研究中较久未获机会的角色实例。同一实例的请求按入队顺序执行。
 
 对话、初始化摘要和三个角色的压缩摘要都使用 Pi 会话的 retry 设置与原生错误分类。Pi 不再重试的模型请求错误进入 api_error，保留原会话和后台任务；用户 resume 后继续原模型操作，重新使用 Pi 原生重试预算，不增加一套框架重试次数或退避策略。已经开始的摘要和压缩继续原操作。Researcher 的 API 错误或内部故障全局暂停，Worker／Reviewer 单独错误只报告，不根据 429 等错误文字推断所有 provider 的状态。上下文溢出仍由 Pi 原生处理；取消、存储和调度基础设施故障不归入 API 等待。
 

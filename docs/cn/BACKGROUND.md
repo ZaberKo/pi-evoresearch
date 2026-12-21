@@ -4,19 +4,19 @@
 
 `background_bash` 和 `bash_job` 随 pi-evoresearch 一起加载，不需要启动 Research，也不需要另装插件。`bash` 保持原生参数和同步执行，只用于普通命令；正式实验统一通过 `background_bash({evaluation:true})` 执行，需要一直等待可设置 `wait: null`。
 
-普通 Pi 会话和框架的 Researcher、Worker、Reviewer 都有这两个工具。研究范围内的辅助 Subagent 本次不额外注入后台工具；Reviewer 使用后台命令仍须遵守只读、低成本检查的职责。
+普通 Pi 会话和框架的 Researcher、Worker、Reviewer 都有这两个工具。Reviewer 使用后台命令仍须遵守只读、低成本检查的职责。
 
-等待 `background_bash` 启动的任务时，向 `bash_job` 传入 `action: "get"`、返回的 `job_id` 和正数 `wait`。pi-subagents 的 `subagent_wait` 无法跟踪这些任务。
+等待 `background_bash` 启动的任务时，向 `bash_job` 传入 `action: "get"`、返回的 `job_id` 和正数 `wait`。`subagent_wait` 只等待子 Agent 的消息或结果。
 
 ## 如何加载，Agent 从哪里了解用法
 
-本功能只新增两个模型工具：`background_bash` 和 `bash_job`，没有新增另一个 Agent 或独立插件。
+独立插件 `@zaberko/pi-background-bash` 提供两个工具。EvoResearch 为正式 Worker 接入实验调度和结果校验。
 
 | 会话 | 加载方式 |
 | --- | --- |
 | 普通 Pi 会话 | 加载 pi-evoresearch 扩展时自动注册，无须 `/evoresearch start` |
 | 正式 Researcher、Worker、Reviewer | 框架创建会话时自动加载同一套后台工具实现，每个会话独立管理自己的任务 |
-| pi-subagents 辅助 Agent | 框架不额外注入这两个工具；不能假定辅助 Agent 自动继承父会话的工具，实际可用性取决于其扩展加载和工具列表 |
+| 子 Agent | 继承父会话允许的后台工具，每个会话独立管理任务，不能发起正式实验 |
 
 Agent 可直接看到工具的 `description` 和参数 schema 中的说明，包括等待与执行超时的区别、默认值、如何查询或停止、按需读取日志、完成通知以及不要重复启动仍在运行的命令。三个正式角色的 system prompt 另外说明各自的职责约束；只有正式 Worker 的工具 schema 提供 `evaluation` 参数。使用这些工具不依赖 Agent 自己去阅读本页文档。
 
@@ -120,7 +120,7 @@ read({ path: "/absolute/path/output.log", offset: 200, limit: 60 })
 grep({ path: "/absolute/path/output.log", pattern: "FAILED|Traceback", context: 5, limit: 20 })
 ```
 
-角色允许时，还可通过普通 `bash` 使用 `tail`、`rg`、`awk` 等工具。正式实验从排队到收尾期间，Worker 的 `bash`、`background_bash`、`subagent` 均被禁用。此时用会话中已启用的只读文件工具查看日志，用 `bash_job` 查询或停止任务，确认任务结束后才能修改实现。直接读取返回的日志文件路径，避免依赖对项目目录的扫描，因为研究内部目录受 Git 忽略规则影响。读取和搜索的输出上限由对应工具处理，不在后台管理器中再实现一套查询或截断规则。
+角色允许时，还可通过普通 `bash` 使用 `tail`、`rg`、`awk` 等工具。正式实验从排队到收尾期间，Worker 的 `bash`、`background_bash`、`subagent_*` 和 `send_message` 均被禁用。此时用会话中已启用的只读文件工具查看日志，用 `bash_job` 查询或停止任务，确认任务结束后才能修改实现。直接读取返回的日志文件路径，避免依赖对项目目录的扫描，因为研究内部目录受 Git 忽略规则影响。读取和搜索的输出上限由对应工具处理，不在后台管理器中再实现一套查询或截断规则。
 
 非零退出仍返回失败状态和退出码；超时、进程启动失败或实验校验失败会保留明确的框架错误原因。程序不从 stdout/stderr 自动挑选“报错行”，也不生成日志摘要。需要立即读取简短输出的命令仍可使用原生 `bash`。
 
@@ -176,7 +176,8 @@ Worker 在实验排队、执行和输出保存期间保持代码冻结，仍可�
 
 正常退出保留终态和停止原因。重新查询同一会话时，若历史记录仍处于未结束状态，会标记为 `interrupted`，说明上次未能记录最终结果；不会自动重新执行命令，也不会将它猜测为成功。
 
-- `src/background/jobs.ts`：任务生命周期、日志、记录和等待。
-- `src/background/extension.ts`：工具、会话归属和通知接入。
-- `src/pi/completion-inbox.ts`：空闲唤醒与结束边界交付。
-- `src/runner/shell.ts`：正式实验的排队、输出保存和数据库处理。
+- `packages/background-bash/src/jobs.ts` 管理任务、日志、记录和等待。
+- `packages/background-bash/src/extension.ts` 注册工具，按会话交付通知。
+- `packages/background-bash/src/completion-inbox.ts` 处理空闲唤醒与完成通知去重。
+- `src/background/` 接入研究角色的环境、实验执行器和实验结果展示。
+- `src/runner/shell.ts` 处理正式实验的排队、输出保存和数据库操作。

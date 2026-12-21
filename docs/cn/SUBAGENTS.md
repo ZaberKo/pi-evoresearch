@@ -26,7 +26,7 @@ Researcher、Worker、Reviewer 仍由 Supervisor 管理，各有独立进程。�
 
 默认 `general` 用于通用执行，`explorer` 用于调查，`reviewer` 用于独立审查。后两者禁用 edit、write，保留 bash，靠提示词约束只读行为。Researcher 额外注册 `research-explorer`，用于跨 Worker 核实代码和实验记录。
 
-用户可在 `~/.pi/agent/agents/` 或受信任项目的 `.pi/agents/` 中定义 Markdown。项目覆盖用户，用户覆盖内置预设。采用 Claude Code frontmatter 的子集，必填 name、description，可选 tools、disallowedTools、model、effort。正文是追加的角色指令。默认继承父级模型、思考等级、工具、插件和 Skills。工具限制只能收紧。特殊类型 `fork` 使用 Pi 原生会话复制，沿用父级上下文，不引入新角色。
+用户可在 `~/.pi/agent/agents/` 或受信任项目的 `.pi/agents/` 中定义 Markdown。项目覆盖用户，用户覆盖内置预设。采用 Claude Code frontmatter 的子集，必填 name、description，可选 tools、disallowedTools、model、effort。正文是追加的角色指令。默认继承父级模型、思考等级、工具、插件和 Skills。工具限制只能收紧。普通 Pi 通过父会话的工具和命令来源加载对应的扩展与 Skills。只有 hook 的扩展和没有文件路径的 SDK 工厂无法通过这种方式发现。研究角色另行传入已启用的资源。特殊类型 `fork` 使用 Pi 原生会话复制，沿用父级上下文，不引入新角色。
 
 ### 配置
 
@@ -48,6 +48,6 @@ Researcher、Worker、Reviewer 仍由 Supervisor 管理，各有独立进程。�
 - `running` 时收到消息按顺序排队，当前任务结束后投递。正在等待的工具可直接接收对应回复。每次完成独立通知。
 - `idle`、`failed` 和 `interrupted` 可通过发送消息在原会话继续。主动停止后为 `stopped`。
 - 父级完成回复、Esc 或 compact 不停止子任务。普通 Pi 使用 /new、/resume 或 /fork 切走时保留运行中的子任务。结果归原会话，切回时补投。退出进程后不自动重跑中断任务。
-- /subagents 用于查看任务树、详情、对话和停止任务。用户通过主 Agent 调整任务。
+- 在普通 Pi 打开 `/subagents`，用 ↑↓ 选择任务，Enter 查看对话，Esc 返回。`s` 停止当前任务及其子任务，`a` 停止全部，均需确认。通过主 Agent 发送补充要求。
 - 每个子会话使用原生 `<timestamp>_<session-id>.jsonl`，目录为父会话文件名去掉扩展名。父级记录子会话引用，子级保存身份和运行状态。恢复按当前分支及所属 Session ID 判断，避免 fork 认领原会话的任务。无持久化模式只保留内存记录。
 - Pi 的 custom 记录保存内部状态，custom_message 将消息送入模型上下文。新类型按模块命名，包括 `subagent.identity`、`subagent.message`、`subagent.completion`、`background_bash.completion` 和 `evoresearch.inbox`。旧通知仍可识别，历史 JSONL 不改写。

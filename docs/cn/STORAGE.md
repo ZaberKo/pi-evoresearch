@@ -80,7 +80,7 @@ Researcher refresh 保留原进程和 Agent，继续写同一个会话文件，�
 
 同一 Worker 的 Reviewer 共享背景仅缓存在 Supervisor 内存，通过 IPC 交给角色进程；Worker 结束或 Supervisor 关闭时释放。不会新增缓存文件、数据库字段或 JSONL 缓存元数据，也不从 user 消息提取缓存。完整首次输入由 Pi 正常记录为一条 user 消息。Reviewer 是独立新会话，不复制 Researcher 原生历史或初始化 compaction。详见 [上下文设计](CONTEXT.md#构造本次审查上下文)。
 
-pi-subagents 的助手会话默认放在父 JSONL 旁边的同名目录内，由上游按运行 ID、前后台任务及 fork 等方式继续分组。显式 `sessionDir` 或插件的 `defaultSessionDir` 可改变位置；没有父会话路径时，上游使用临时目录。详见 [Subagent 会话存储](SUBAGENTS.md#助手会话存储)。这些对话与研究目录中的进程诊断日志不同，备份会话时应连同助手目录一起保留。
+每个子 Agent 使用独立的原生 JSONL，保存在父会话文件旁的同名目录中（去掉 .jsonl）。备份父会话时请保留整个目录。无持久化模式只使用内存。详见 [Subagent 会话存储](SUBAGENTS.md#生命周期与历史)。
 
 Worker JSON 只保存会话引用。下例展示 Store 返回的对象，其中 `file_path` 从 `session_files` 表补齐。
 
@@ -194,7 +194,7 @@ Supervisor 的凭据还记录启动它的 Supervisor PID 和启动身份（`owne
 
 清理结果未确认时保留错误和容量约束，需要排查残留进程，不能仅修改 Agent 状态来假定资源已释放。正常管道收尾会继续读取已写入输出；强制终止 Windows 命令 Job 会同时终止启动助手，因此仍在助手内存或尚未转发的管道输出不能保证保存。
 
-这些管理范围不自动覆盖插件自行 spawn 的进程。nicobailon/pi-subagents 的后台助手有自己的 runner 和终止流程；助手执行的项目命令、第三方扩展或自行分离的后代，不因此获得本项目 ProcessGuard 的完整清理保证。宿主被强杀时不能承诺所有插件进程都已退出。具体集成与限制见[Subagent 集成](SUBAGENTS.md)。
+子 Agent 在所属角色的进程中运行，使用该角色受管的命令执行接口。第三方扩展自行创建的进程、主动脱离管理的后代可能在宿主被强杀后继续运行。详见 [Subagent 集成](SUBAGENTS.md)。
 
 项目内的新研究直接存放在 `.evoresearch/<research-id>/`。研究 ID 是 12 位小写字母与数字；如需增加项目共享文件，应使用语义明确、与研究 ID 不冲突的名称。当前没有其他固定顶层内容，也不迁移旧目录。
 

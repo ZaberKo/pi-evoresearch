@@ -40,13 +40,12 @@ git config --global user.email "you@example.com"
 
 如果只想为当前项目配置，请在**要优化的项目**中执行以上命令，并去掉 `--global`。
 
-请选择 **Node.js 版 Pi**，后台进程需要读取其中的 SDK 文件。尚未安装时，执行 `pnpm add -g @earendil-works/pi-coding-agent`。
+使用 **Node.js 版 Pi**（1.10 或更高的 1.x 版本），后台进程需要读取其中的 SDK 文件。尚未安装时，执行 `pnpm add -g @earendil-works/pi-coding-agent`。
 
-**两个 Pi 插件都需要安装并启用**。`pi-subagents` 用于委派子任务，`pi-web-access` 用于搜索和阅读网页。在扩展仓库根目录执行以下命令，已启用的插件可跳过对应的安装步骤。
+请安装并启用 `pi-web-access`，用于搜索和阅读网页。EvoResearch 已包含[子 Agent](packages/subagents) 和[后台 Bash](packages/background-bash)。升级前请停用原来的 `pi-subagents` 插件，避免工具重名。在扩展仓库根目录执行以下命令。
 
 ```sh
 git lfs install
-pi install npm:pi-subagents
 pi install npm:pi-web-access
 pnpm pi-sync
 pi install .
@@ -65,7 +64,7 @@ pi install .
 
 ### Docker
 
-镜像已包含 Pi、两个必装插件和 EvoResearch，可以跳过本机安装步骤。
+镜像已包含 Pi、pi-web-access 和 EvoResearch，可以跳过本机安装步骤。
 
 在扩展仓库根目录，以项目文件所属的非 root 用户构建镜像。
 
@@ -169,6 +168,7 @@ Pi 会创建 `evo-baseline-<commit>` 分支，运行基线实验，提交代码�
 | 命令                                      | 作用                                                                   |
 | ----------------------------------------- | ---------------------------------------------------------------------- |
 | `/evoresearch`                            | 已连接时打开研究面板，未连接时显示帮助                                 |
+| `/subagents` | 查看当前 Pi 会话委派的子任务和对话，或停止任务 |
 | `/evoresearch help`                       | 显示命令帮助                                                           |
 | `/skill:prepare-evoresearch`              | 准备当前项目，运行基线实验并提交结果                                   |
 | `/skill:create-evoresearch-domain`        | 为同类项目创建或更新可复用的领域准备指南                               |

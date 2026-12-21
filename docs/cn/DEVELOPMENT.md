@@ -8,22 +8,21 @@
 
 ## 本地安装
 
-在扩展仓库根目录执行。两个必装插件中，`pi-subagents` 用于委派子任务，`pi-web-access` 用于搜索和阅读网页。已经安装并启用的插件可跳过对应的安装命令。
+在仓库根目录执行。EvoResearch 随包提供子 Agent 和后台 Bash。请先停用旧版第三方 `pi-subagents`，仅需另行安装 `pi-web-access`。
 
 ```sh
 git lfs install
-pi install npm:pi-subagents
 pi install npm:pi-web-access
 pnpm pi-sync
 pi install .
 pi list
 ```
 
-Pi 不需要单独开启开发者模式，本地安装直接引用该目录，只安装一次即可。上述命令进行用户级安装；若只在目标项目启用，可在目标项目执行 `pi install -l /absolute/path/to/pi-evoresearch`。运行时通过 pi-subagents 的 required-child-extensions 接口显式传递研究桥接，不再依赖助手的工作目录重新发现本包。
+Pi 不需要单独开启开发者模式，本地安装直接引用该目录，只安装一次即可。上述命令进行用户级安装；若只在目标项目启用，可在目标项目执行 `pi install -l /absolute/path/to/pi-evoresearch`。
 
 随后在要优化的项目根目录启动 Pi，执行 `/evoresearch help`，并检查 `/skill:prepare-evoresearch` 可以补全。
 
-更新已有插件时，分别运行 `pi update npm:pi-subagents` 和 `pi update npm:pi-web-access`，然后重启 Pi。`pnpm pi-sync` 只安装项目依赖、检查类型并构建扩展，不会更新 Pi 中的插件。
+更新联网插件时运行 `pi update npm:pi-web-access` 并重启 Pi。`pnpm pi-sync` 使用本仓库锁文件安装依赖、检查类型并构建三个包和 Dashboard。
 
 若资源缺失：用 `pi list` 检查安装目录、`pi config` 检查资源是否启用，确认构建生成了 `dist/host.js`，查看 Pi 的加载错误。项目安装可能需要按 Pi 提示信任项目。
 
@@ -34,7 +33,8 @@ Pi 不需要单独开启开发者模式，本地安装直接引用该目录，�
 | 命令                                     | 做什么                                                                                          |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `pnpm install`                           | 安装依赖；已有锁文件的可复现安装用 `--frozen-lockfile`                                          |
-| `pnpm build:runtime`                     | 编译扩展后端 TypeScript，清理失去源码的旧产物，并复制英文角色 system prompt 和 Agent 定义；不监控文件 |
+| `pnpm build:plugins` | 构建两个独立插件，供主包、测试与 Dashboard 使用 |
+| `pnpm build:runtime`                     | 先构建插件，随后编译扩展后端 TypeScript，清理失去源码的旧产物，并复制英文角色 system prompt 和 Agent 定义；不监控文件 |
 | `pnpm build:web`                         | 构建浏览器页面到 `dist/web`；执行一次后结束                                                     |
 | `pnpm build`                             | 顺序构建 runtime 和 web                                                                         |
 | `pnpm dev:fixtures`                      | 启动临时演示 API 和 Vite，打印运行中的 Dashboard 示例链接                                      |
@@ -175,7 +175,7 @@ Pi 核心包和 TypeBox 声明为可选 peer dependencies，运行时使用启�
 
 扩展入口通过 Pi 官方加载器取得宿主模块及文件路径，子进程 bootstrap 通过这些路径重新导入同一套 SDK。只传递可序列化的路径和启动数据，不跨进程传递 provider、插件或会话闭包。代码见 [extensions/runtime.ts](../../extensions/runtime.ts) 和 [process/bootstrap.ts](../../src/process/bootstrap.ts)。角色从自身资源配置加载工具、hooks、provider 和认证资料；不会依赖前台 Pi 内存中的临时注册状态。
 
-`pi-subagents` 仅列为开发依赖，供自动化测试显式加载原版插件。发行包既不依赖它自动安装，也不 bundled；不需要 pnpm 补丁或特殊 nodeLinker。`pnpm check:pack` 分别在隔离目录安装本包、Pi 宿主和 pi-subagents，验证本包没有安装 Pi 副本、宿主加载、资源发现和真实前后台助手调用。Pi 当前没有声明式的插件依赖自动安装机制，所需插件由用户通过 `pi install` 安装并启用。
+根包以 `workspace:*` 依赖两个插件，打包时 pnpm 将其替换为精确版本。三个包使用相同版本和 Git tag。发布前先运行 `pnpm check:pack`，验证隔离安装、宿主 SDK、迁移和角色委派。先发布两个独立包，再发布根包。
 
 `web/` 是内部 pnpm 子项目，共用根锁文件；`tmp/` 中的参考仓库不进入 workspace 或发行包。
 

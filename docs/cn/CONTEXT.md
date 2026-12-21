@@ -231,7 +231,7 @@ Reviewer 不读取 Researcher 派发之后的新对话，不继承 Worker 的实
 `NotificationInbox` 借助 Pi 的原生会话边界，统一投递 Worker 更新和必要的恢复状态通知：
 
 1. Supervisor 将通知写入 SQLite inbox；按 SQLite rowid 的实际入库顺序读取，不依赖时间戳或随机 ID 排序。Researcher 忙碌时不提前排入占位通知。
-2. 本轮收尾时固定当时尚未交付的通知批次。所有 Worker 完成、放弃、取消及故障通知合并成第一条 `evoresearch-inbox` 消息；其他通知保持相互顺序，每条单独作为一条消息，放在 Worker 汇总之后。单条 Worker 更新直接显示内容，多条以 `Worker updates (n)` 开头，每条标记 `[序号/总数]`，条目间用空行分隔。
+2. 本轮收尾时固定当时尚未交付的通知批次。所有 Worker 完成、放弃、取消及故障通知合并成第一条 `evoresearch.inbox` 消息；其他通知保持相互顺序，每条单独作为一条消息，放在 Worker 汇总之后。单条 Worker 更新直接显示内容，多条以 `Worker updates (n)` 开头，每条标记 `[序号/总数]`，条目间用空行分隔。
 3. 在安全会话边界将整批消息交给 Pi 保存，再请求模型。模型一次收到整批连续 user 消息；不会为了每条通知分别请求 API。恢复错误流程也必须在第一次恢复请求前完成这批交付。
 4. 空闲时采用相同批次构造逻辑，在串行输入入口中先追加前面的消息，最后一条才触发模型。批次确定后新到的通知留给下一批。
 5. 消息及其 ID 持久写入原生会话后才确认 inbox。加载失败、取消或其他插件撤销的事件提案不算已交付。未恢复的模型错误或取消不会因为通知到达自动继续。
@@ -259,7 +259,7 @@ Researcher 用 `git show <final_commit>:evo-<worker-id>/report.md` 按需读取�
 
 人工输入先由 Supervisor 写入 inbox，再由 Researcher 的原生 Pi 会话处理；queue 消息走 follow-up，steer 按 Pi 的边界进入当前工作，不会强杀 shell。输入派发前，会话写入 `evoresearch.input_delivery` 元数据并确认 inbox，避免 refresh 或进程退出后重复执行命令；这条元数据不会作为第二条用户消息进入模型上下文。该记录代表已开始派发，不证明模型完成处理；中途崩溃后的不确定输入不会自动重放。暂停是程序对请求入口的控制，不靠投递一条指令要求模型停下。预算耗尽通过派发工具的返回说明，不生成暂停指令。API 恢复时，Researcher 本次需要的恢复状态通知排在积压 Worker 更新之后，同一批进入恢复后的第一次模型请求，避免旧 API 错误通知被当成仍需替换 Worker 的当前状态。普通暂停解除不额外发送 Continue；Worker／Reviewer 的 API 恢复也不追加 user 消息。
 
-nicobailon/pi-subagents 把后台结果格式化为 `subagent-notify` custom message，相邻成功结果可由上游短暂合并。父角色忙时使用 Pi 默认 steer；空闲时由通知本身通过 `triggerTurn` 启动新一轮，保留完整 system prompt，不额外追加用户唤醒消息。用户取消父会话后，通知只保存到会话，等待下一次人工输入，不自动唤醒。这不是正式 Worker 的结束前汇总机制。框架保留上游机制，不解析报告文字来猜测运行身份。详见 [SUBAGENTS.md](SUBAGENTS.md)。
+每次子任务完成后，`subagent.completion` 分别通知父 Agent。直接通信使用 `subagent.message`。接收方正在执行任务时，消息排队等待当前任务结束。等待工具可直接收取消息，已交付的消息不会再次唤醒父级。详见 [Subagent 集成](SUBAGENTS.md)。
 
 ## 历史、恢复与查看
 
@@ -301,7 +301,7 @@ Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模�
 
 ## 后台命令完成消息
 
-每个需通知的 `background_bash` 任务对应一条 `evoresearch-background-jobs` 自定义消息，按所属会话交付任务说明、状态、退出信息、必要错误原因和日志路径，不附带日志正文。它与 Worker 更新复用 `CompletionInbox` 的结束边界交付及正常空闲唤醒逻辑；工具已返回最终结果时不再重复通知。Agent 可用 `read` 分段读取日志，或在允许使用 `bash` 时搜索日志；通知送达与日志是否已读无关。普通后台命令与正式实验共用这套通知。默认等待自动完成通知；get 的正数 wait 用于主动观察进展，不额外安排周期提醒。后台命令投递由完成事件与 Agent 结束事件触发，仅在存在未交付完成结果时重试，不再为每个会话持续轮询。具体接口及中止行为见 [后台 Shell 任务](BACKGROUND.md)。
+每个需通知的 `background_bash` 任务对应一条 `background_bash.completion` 自定义消息，按所属会话交付任务说明、状态、退出信息、必要错误原因和日志路径，不附带日志正文。它与 Worker 更新复用 `CompletionInbox` 的结束边界交付及正常空闲唤醒逻辑；工具已返回最终结果时不再重复通知。Agent 可用 `read` 分段读取日志，或在允许使用 `bash` 时搜索日志；通知送达与日志是否已读无关。普通后台命令与正式实验共用这套通知。默认等待自动完成通知；get 的正数 wait 用于主动观察进展，不额外安排周期提醒。后台命令投递由完成事件与 Agent 结束事件触发，仅在存在未交付完成结果时重试，不再为每个会话持续轮询。具体接口及中止行为见 [后台 Shell 任务](BACKGROUND.md)。
 
 ## 输入容量与调用入口
 
@@ -325,7 +325,7 @@ usage 是统计元数据，不是 user/assistant 消息，不进入模型上下�
 
 会话中的 `evoresearch.usage_scope` 元数据以当前 session ID 标明本会话计费范围；子 Worker 只记录自身的继承摘要请求与后续消耗，不复制父用量。`evoresearch.helper_session` 只记录助手原生 session 路径，供汇总时读取原始用量，不复制用量或对话。统计复用 Pi 原生 JSONL 解析，在服务内存中缓存未变动文件的用量记录；当前视图可复用合计，历史视图按事件时间筛选。缓存不保留完整提示、工具输出或摘要正文；SQLite 仅复用已有会话路径索引。
 
-工具自身返回的原生 `usage` 也计入研究总量。Pi 会把嵌套工具用量合并到最外层工具结果，且不保存逐个嵌套调用的用量。`subagent`、`subagent_workflow`、`subagent_resume` 或 `subagent_wait` 返回用量时，框架通过公开事件在同一 JSONL 追加 `evoresearch.helper_tool_usage` 元数据，标明对应外层调用及应排除的助手汇总。统计先扣除这部分重复量，再读取助手会话；其余工具自身的模型用量保留。此记录不进入模型上下文，不改写原生工具结果，也不新增文件或数据库字段。
+工具自身返回的原生 `usage` 也计入研究总量。子 Agent 的用量直接读取各自的 JSONL。读取旧会话时仍识别 `evoresearch.helper_tool_usage`，扣除旧工具结果里已经汇总的助手用量。
 
 原生解析器跳过损坏行，或文件末尾尚有未写完的记录时，统计仍保留可读取的用量，但标记为不完整，不把已知小计表示成完整总量。
 

@@ -8,7 +8,7 @@
 
 Agents 页显示当前角色委派，Researcher 下方列出未结束的 Worker。Worker 正在请求审查或有活跃的审查时，其下方显示 Reviewer。所有 Worker 同层显示，结束后移出树，已打开的会话可以继续阅读。Population 和 Agents 均在同一行显示 Worker ID 与状态，提案说明另起一行。fullscreen 下也可点击描述行打开会话。
 
-Enter（fullscreen 下也可点击）打开 Agent 的全屏会话，Esc 返回原页面。Population 也可打开历史 Worker 和审查会话，因此不再设置独立 Worker、Reviewer、Activity 或 Inbox 页。会话复用 Pi 的消息和工具输出组件，pi-subagents 的信息在所属会话中显示。面板直接复用 Pi 原生工具名、参数显示、结果预览与折叠，不改写发送给模型的工具结果，也不在前台加载插件的自定义 renderer 或 widget。
+Enter（fullscreen 下也可点击）打开 Agent 的全屏会话，Esc 返回原页面。Population 也可打开历史 Worker 和审查会话，因此不再设置独立 Worker、Reviewer、Activity 或 Inbox 页。会话复用 Pi 的消息和工具输出组件，子 Agent 的消息与结果在所属会话中显示。面板直接复用 Pi 原生工具名、参数显示、结果预览与折叠，不改写发送给模型的工具结果，也不在前台加载插件的自定义 renderer 或 widget。
 
 工具结果以 Pi 插件处理后写入会话的最终内容为准；实时显示会更新同一工具组件，使其与重新打开的历史记录一致。
 
@@ -273,6 +273,6 @@ TUI 和 Dashboard 的 Researcher 输入统一交给后台处理，支持 `/compa
 
 会话分页每次直接读取并解析所选记录范围内的原生会话文件，不缓存解析结果。读取到已记录的原生 entry ID 即停止；历史查询不会纳入后续记录，也不会因为后续半行或损坏记录而改变已保存的历史。
 
-三类角色分别在独立进程中加载用户启用的插件，模块变量、ESM/CommonJS 缓存和全局 `fetch` 自然分开，不再依靠 web-access 专用的模块标识来隔离角色。插件的工具、生命周期 hook 和 provider 在各自角色进程正常运行；角色内部 pi-subagents 的前后台助手仍遵循上游实现，不属于另行改造范围。进程隔离不隔离共享文件、网络服务或 GPU。Pi-ai 的公开子路径按实际目录解析，避免根入口别名把 utils/transcript 拼接到 compat.js 后面。Reviewer 允许 web-access 的启用、搜索、抓取和读取结果工具，但不因此获得写文件或其他角色控制权限。
+三类角色分别在独立进程中加载用户启用的插件，模块变量、ESM/CommonJS 缓存和全局 `fetch` 自然分开，不再依靠 web-access 专用的模块标识来隔离角色。插件的工具、生命周期 hook 和 provider 在各自角色进程正常运行；子 Agent 与所属角色同进程运行，各有独立会话。进程隔离不隔离共享文件、网络服务或 GPU。Pi-ai 的公开子路径按实际目录解析，避免根入口别名把 utils/transcript 拼接到 compat.js 后面。Reviewer 允许 web-access 的启用、搜索、抓取和读取结果工具，但不因此获得写文件或其他角色控制权限。
 
 Worker 的 abandoned 表示自主放弃（可查看 report），cancelled 表示 Researcher 取消（显示取消原因），cancelling 表示正在停止且仍占并发容量。前两者归入已保存 Agents，不进入 measured results/Pareto front。

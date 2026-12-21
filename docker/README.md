@@ -1,6 +1,6 @@
 # Pi 研究开发镜像
 
-基于 Debian 精简镜像，预装 Pi、[pi-subagents](https://github.com/nicobailon/pi-subagents)、[pi-web-access](https://github.com/nicobailon/pi-web-access)、pi-powerline-footer，以及从当前工作区构建的 pi-evoresearch（runtime、dashboard、扩展和 skills）。提供两个版本，默认打开交互式 Bash：
+基于 Debian 精简镜像，预装 Pi、[pi-web-access](https://github.com/nicobailon/pi-web-access)、pi-powerline-footer，以及从当前工作区构建的 pi-evoresearch（runtime、dashboard、子 Agent、后台 Bash 和 skills）。提供两个版本，默认打开交互式 Bash：
 
 - [Dockerfile_podman](Dockerfile_podman)：主要用于 Linux rootless Podman，容器内以 root 运行，开发工具安装在 `/root`，Pi 状态挂载点为 `/root/.pi`。
 - [Dockerfile](Dockerfile)：用于普通 Docker，默认以非 root 用户 `pi` 运行，支持免密码 `sudo`。

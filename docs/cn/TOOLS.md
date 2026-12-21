@@ -2,7 +2,7 @@
 
 [文档目录](README.md) · [人工命令](COMMANDS.md) · [调用关系](ARCHITECTURE.md)
 
-本页说明暴露给模型的 tool call。Pi 的基础工具及 pi-subagents 的工具由相应插件提供；内部 `launch`、`review_result`、`close_worker` 等 Supervisor 方法不是模型可直接调用的工具。
+本页说明暴露给模型的 tool call。基础工具由 Pi 提供，委派和后台命令由随包安装的两个插件提供；内部 `launch`、`review_result`、`close_worker` 等 Supervisor 方法不是模型可直接调用的工具。
 
 ## 工具与角色
 
@@ -14,13 +14,13 @@
 | `approve_review`、`request_changes` | — | — | 可用 | — |
 | `stop_worker`                    | 可用       | —      | —        | —                             |
 | `complete_worker`                | —          | 可用   | —        | —                             |
-| `background_bash` / `bash_job` | 可用 | 可用 | 只读检查 | 不额外注入 |
+| `background_bash` / `bash_job` | 可用 | 可用 | 只读检查 | 按父级权限和 Agent 定义继承 |
 | `background_bash` 的 `evaluation:true` | — | 可用 | — | — |
 | `list_workers`         | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
 | `get_worker`                     | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
 | `get_result_frontier`            | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
 
-研究角色和助手通过受 ProcessGuard 管理的 `bash` 执行命令，不使用 Pi 独立的 `powershell` 工具。普通 Pi 会话的工具设置不受影响。Reviewer 的 Bash 仅供只读检查和低成本验证；正式实验只允许所属 Worker 执行。辅助 Agent 通过 nicobailon/pi-subagents 的 `subagent` 调用；查询工具还必须符合其定义中的工具列表，注册不代表自动启用。基础文件工具与委派权限见 [SUBAGENTS.md](SUBAGENTS.md)。
+研究角色和助手通过受 ProcessGuard 管理的 `bash` 执行命令，不使用 Pi 独立的 `powershell` 工具。普通 Pi 会话的工具设置不受影响。Reviewer 的 Bash 仅供只读检查和低成本验证；正式实验只允许所属 Worker 执行。辅助 Agent 通过 `subagent_spawn` 异步启动；查询工具还必须符合其定义中的工具列表，注册不代表自动启用。基础文件工具与委派权限见 [SUBAGENTS.md](SUBAGENTS.md)。
 
 工具参数通过 Pi 的 schema 校验，业务层进一步检查身份、状态和证据。失败返回可修正的工具错误，不应把错误理解成成功接受。下面的 JSON 例子只说明接口形状；示例指标需替换为实际 spec 声明的字段。
 
@@ -120,7 +120,7 @@ Worker 必须在评估命令中指定本次实验的输出目录。框架不会�
 
 ## background_bash 与 bash_job
 
-后台执行只新增这两个工具，不覆盖原来的 `bash`。普通 Pi 会话随插件自动注册，正式 Researcher、Worker、Reviewer 在创建时自动加载同一套实现；辅助 Subagent 不额外注入，不能假定它继承父会话的全部工具。
+普通 Pi 和三个研究角色共用后台命令插件，原有 `bash` 保持可用。子 Agent 可在父级权限和自身工具列表允许的范围内运行普通后台命令。每个会话只管理自己启动的任务。只有正式 Worker 可以传入 `evaluation: true`。
 
 用法写在模型可见的工具描述和参数 schema 中，三个正式角色的提示词另有职责说明。Agent 不必先阅读外部文档才能使用。
 
@@ -145,7 +145,7 @@ bash_job({ action: "stop", job_id: "job_abcdefghijkl" })
 
 默认等待完成通知，不为最终结果反复查询；只有要中途检查日志、决定继续或停止时才使用 get 的正数 wait。没有周期性进度通知。
 
-正式 Worker 还可声明 `evaluation:true`。即使命令退出码为 0，也要等到最终状态为 `succeeded` 才能确认测量结果已通过校验并保存。实验排队、运行和收尾期间，Worker 可用会话中已启用的只读文件工具查看日志。`bash`、`background_bash`、`subagent` 在此期间被禁用，确认实验停止或结束后才能修改实现。Reviewer 仍只用于只读、低成本检查。简化流程图、完整参数和生命周期见 [后台 Shell 任务](BACKGROUND.md#完成通知)。
+正式 Worker 还可声明 `evaluation:true`。即使命令退出码为 0，也要等到最终状态为 `succeeded` 才能确认测量结果已通过校验并保存。实验排队、运行和收尾期间，Worker 可用会话中已启用的只读文件工具查看日志。`bash`、`background_bash`、`subagent_*` 和 `send_message` 在此期间被禁用，确认实验停止或结束后才能修改实现。Reviewer 仍只用于只读、低成本检查。简化流程图、完整参数和生命周期见 [后台 Shell 任务](BACKGROUND.md#完成通知)。
 
 ## stop_worker
 

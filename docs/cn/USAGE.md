@@ -6,11 +6,10 @@ pi-evoresearch 在项目上并行尝试改进方案。Researcher 提出 proposal
 
 ## 1. 安装并准备项目
 
-在扩展仓库根目录执行。请安装并启用 `pi-subagents` 和 `pi-web-access`，已启用的插件可跳过对应的安装命令。
+在扩展仓库根目录执行。子 Agent 和后台 Bash 随主包启用。切换前请停用第三方 `pi-subagents`，另行安装并启用 `pi-web-access`。
 
 ```sh
 git lfs install
-pi install npm:pi-subagents
 pi install npm:pi-web-access
 pnpm pi-sync
 pi install .
@@ -49,7 +48,7 @@ Git 不会把 ignored 数据或虚拟环境复制到新 worktree。准备阶段�
 /evoresearch start
 ```
 
-`start` 根据 Pi 当前工作目录确定 Git 仓库，再读取其根目录的 `research.md` 和 `research_spec.json`，自动检查两个任务文件、配置、当前 baseline 分支、干净工作区、已提交文件及结果算术，并确认 pi-subagents 已安装、启用且无副本冲突；检查通过后固定当前 HEAD 和 baseline，再启动 Researcher。只想检查、不启动时使用 `/evoresearch check`。
+`start` 根据 Pi 当前工作目录确定 Git 仓库，再读取其根目录的 `research.md` 和 `research_spec.json`，自动检查两个任务文件、配置、当前 baseline 分支、干净工作区、已提交文件及结果算术；检查通过后固定当前 HEAD 和 baseline，再启动 Researcher。只想检查、不启动时使用 `/evoresearch check`。
 
 可在命令后附本次启动的用户输入，例如 `/evoresearch start 先调查缓存方案，再比较迭代深度。`。这段文字会加入 Researcher 的首条 user 消息，新建和从旧研究派生都支持；不传时省略，resume 不重复追加。引号、反斜杠和换行按原文保留。
 
@@ -73,7 +72,7 @@ Supervisor 和三类 Agent 使用独立后台进程；退出前台 Pi 不停止�
 | 2    | Population | baseline 和全部 Worker 的平铺列表、状态与结果          |
 | 3    | Settings   | 只读的模型默认值、角色配置、任务限制、并发和上下文设置   |
 
-Agents 是默认入口。它展示当前委派关系，Reviewer 放在对应 Worker 下；Worker 结束后从这里移除，仍可在 Population 查看。排队、等待实验及正在实验的 Worker 也属于未结束任务。pi-subagents 助手的工具输出和消息仍在所属 Agent 会话内展示。
+Agents 是默认入口。它展示当前委派关系，Reviewer 放在对应 Worker 下；Worker 结束后从这里移除，仍可在 Population 查看。排队、等待实验及正在实验的 Worker 也属于未结束任务。子 Agent 发回的消息和结果显示在父会话中。
 
 ```text
 Researcher                         running
@@ -154,7 +153,7 @@ Researcher 输入经 Supervisor 投递到原生会话，支持已加载且不要
 
 有多轮审查时，Reviewer 底栏显示切换按键。工具展开和 thinking 切换在 Researcher 输入状态也可用。保留上下文从 Pi 的 JSONL 读取，包括基础 system prompt、最近的摘要和保留消息。插件仅在模型请求前做的临时修改不会显示在这里。
 
-会话默认存放在用户级 Pi sessions 目录，按角色的工作目录分组，不按角色名称分目录。正式角色和 pi-subagents 助手的具体位置见[会话存储](STORAGE.md#原生会话引用)。
+会话默认存放在用户级 Pi sessions 目录，按角色的工作目录分组，不按角色名称分目录。正式角色和子 Agent的具体位置见[会话存储](STORAGE.md#原生会话引用)。
 
 角色会话已结束或尚未创建时，面板读取保存的历史记录。研究暂停、Researcher 等待 API 恢复或故障初始化期间，输入不可用；暂停前已接受的消息仍保留。
 

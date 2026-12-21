@@ -6,7 +6,7 @@ pi-evoresearch 是 Pi 扩展。Supervisor 独立运行在后台，每个 Researc
 
 前台 Pi 和 Dashboard 服务直连本机 Supervisor，辅助 Agent 也直连所属角色的本机工具服务。这些内部请求不经过 HTTP 代理，无需为它们设置 `NO_PROXY`。模型和联网工具继续使用各自的代理配置。
 
-后台进程使用启动方已安装的同一套 Pi SDK 文件，但不共享 JavaScript 模块缓存、插件内存或 `globalThis`。因此某个角色的插件初始化、关闭或修改全局 `fetch` 不会影响另外两个角色。各角色内部的 pi-subagents 助手仍按上游自己的方式运行，框架不改造它的前后台执行策略。
+后台进程使用启动方已安装的同一套 Pi SDK 文件，但不共享 JavaScript 模块缓存、插件内存或 `globalThis`。因此某个角色的插件初始化、关闭或修改全局 `fetch` 不会影响另外两个角色。每个子 Agent 在所属角色进程内运行独立的 Pi SDK 会话。
 
 运行要求为 Node.js 安装的 Pi SDK；只有内存虚拟模块、没有可供子进程导入的 SDK 文件的 standalone Pi 不能用于启动研究。初始化参数通过本机父子进程 IPC 传递，不通过 shell 拼接命令或序列化插件函数。
 
@@ -20,7 +20,7 @@ pi-evoresearch 是 Pi 扩展。Supervisor 独立运行在后台，每个 Researc
 
 Researcher 的 assignment 类似人给实现者的 prompt：说明方向、依据和必要约束，不要求预先完成代码调查或逐文件实现方案。Worker 自己解决实现细节。Reviewer 检查研究意图和明确要求，不预测最终指标。
 
-各角色可通过 nicobailon/pi-subagents 的 `subagent` 使用辅助 Agent。正式 Worker 的父代、预算和持久生命周期由本框架管理，不能用普通助手调用替代；上游同名的 `worker`、`reviewer`、`researcher` 都不是种群角色。辅助任务的权限和交付边界见 [SUBAGENTS.md](SUBAGENTS.md)。
+各角色可通过 `subagent_spawn` 委派子任务。只有 `launch_worker` 能创建种群成员，只有 `request_review` 能发起正式审查。详见 [Subagent 集成](SUBAGENTS.md)。
 
 ## 一次研究的调用关系
 
@@ -142,7 +142,7 @@ runner 的注册、会话发布、活动状态、消息确认和角色结束等�
 
 Supervisor 首次调度时检查历史角色，之后只跟进退出后仍需确认进程清理或补记审查结果的角色。每次复查都从数据库读取该角色的当前记录。Worker 调度按状态查询 ID，按创建时间和 ID 排序，实际处理前再确认状态。
 
-Supervisor 的 [coordinator.ts](../../src/llm/coordinator.ts) 把每次 Agent 启动绑定到一个独立的请求来源，[queue.ts](../../src/llm/queue.ts) 负责并发限制和排队顺序。Runner 的 [request.ts](../../src/llm/request.ts) 负责单次模型请求的超时、取消和名额归还。双方通过 [admission.ts](../../src/llm/admission.ts) 判断研究和角色的当前状态是否允许发起请求。Researcher、Worker 和 Reviewer 通过现有的 JSON-RPC 通道为对话和摘要申请名额。名额满时请求等待回复，空位优先给最久未获放行的角色实例，同一实例内按申请顺序放行。Pi 原生模型运行时负责模型路由和认证，插件自行发起的请求由插件管理。
+Supervisor 的 [coordinator.ts](../../src/llm/coordinator.ts) 把每次 Agent 启动绑定到一个独立的请求来源，[queue.ts](../../src/llm/queue.ts) 负责并发限制和排队顺序。Runner 的 [request.ts](../../src/llm/request.ts) 负责单次模型请求的超时、取消和名额归还。双方通过 [admission.ts](../../src/llm/admission.ts) 判断研究和角色的当前状态是否允许发起请求。Researcher、Worker、Reviewer 及其子 Agent 通过所属角色的 JSON-RPC 通道为对话和摘要申请名额。名额满时请求等待回复，空位优先给最久未获放行的角色实例，同一实例内按申请顺序放行。Pi 原生模型运行时负责模型路由和认证，插件自行发起的请求由插件管理。
 
 暂停时，尚在排队的请求退回角色等待恢复，已经发出的请求可以继续。角色收到名额后会再次检查研究和角色状态。传输结束后角色归还名额，进程退出时 Supervisor 清除该实例的所有排队和占用记录。SQLite 保存研究和角色状态，排队顺序与名额占用只保留在内存中。
 
@@ -161,10 +161,11 @@ Supervisor 的 [coordinator.ts](../../src/llm/coordinator.ts) 把每次 Agent �
 | [runner/](../../src/runner/main.ts)                                                                                     | 单个角色的进程、会话、工具、消息投递和收尾；通过 JSON-RPC 提交业务操作                                                                                                                                                                                                                               |
 | [pi/](../../src/pi/session.ts)                                                                                          | Pi SDK 资源与会话适配、上下文构造和用量；[session-input.ts](../../src/pi/session-input.ts) 单独管理输入准备、压缩、取消和关闭的顺序                                                                                                                                                                            |
 | [roles/](../../src/roles/prompts.ts)                                                                                    | 三类角色的指令、初始消息和专属工具定义                                                                                                                                                                                                                                                                         |
-| [delegation/](../../src/delegation/subagents.ts)                                                                        | pi-subagents 公开接口集成、助手活动和权限桥接                                                                                                                                                                                                                                                                  |
-| [background/](../../src/background/jobs.ts)                                                                             | 后台命令任务、等待与完成通知                                                                                                                                                                                                                                                                                   |
-| [process/](../../src/process/spawn.ts)                                                                                  | Node 子进程启动、Pi SDK bootstrap、PID 身份与存活探测；[windows.ts](../../src/process/windows.ts) 集中 PowerShell 身份查询和 taskkill 实现                                                                                                                                                                     |
-| [resources/](../../src/resources/process-guard.ts)                                                                      | 命令进程的所有权与清理确认、ProcessGuard 和 Windows Job Object；底层进程查询复用 process 模块                                                                                                                                                                                                                  |
+| [packages/subagents/](../../packages/subagents/) | 独立子会话、工具、通信、历史与 `/subagents` 面板 |
+| [delegation/](../../src/delegation/subagents.ts) | 研究角色的子 Agent 权限、用量和请求调度接入 |
+| [packages/background-bash/](../../packages/background-bash/) | 后台命令、等待、完成通知和进程清理，含 ProcessGuard 和 Windows Job Object |
+| [background/](../../src/background/jobs.ts) | 正式实验与后台工具之间的参数、调度和输出适配 |
+| [process/](../../src/process/spawn.ts)、[resources/](../../src/resources/process-guard.ts) | 研究进程启动、Pi SDK bootstrap 和命令清理确认，底层复用后台命令插件的进程管理模块 |
 | [evaluation/](../../src/evaluation/result.ts)、[git.ts](../../src/git.ts)、[worker-paths.ts](../../src/worker-paths.ts) | baseline、候选版本、run 文件与最终结果校验，以及共享 Git 操作和路径规则                                                                                                                                                                                                                                                          |
 | [store/](../../src/store/index.ts)、[llm/](../../src/llm/)                                                      | SQLite 事务、历史查询，以及模型请求调度                                                                                                                                                                                                                                                                        |
 | [server/](../../src/server/index.ts)                                                                                    | Dashboard HTTPS / Supervisor 回环 HTTP 认证、路由和事件流；[dashboard.ts](../../src/server/dashboard.ts) 管理前台网页生命周期，[proxy.ts](../../src/server/proxy.ts) 转发后台 API 与 SSE，[assets.ts](../../src/server/assets.ts) 提供静态页面，[artifacts.ts](../../src/server/artifacts.ts) 读取历史实验工件 |

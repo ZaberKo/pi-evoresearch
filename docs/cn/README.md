@@ -21,7 +21,7 @@ pi-evoresearch 通过 Pi 启动种群式研究：Supervisor 在独立后台进�
 | 更新后如何升级数据库                                      | [数据库迁移](DATABASE.md#数据库迁移) |
 | Git、实验文件、会话放在哪里，退出后如何恢复                | [文件存储与恢复](STORAGE.md)        |
 | 模型、并发、研究预算与上下文预算如何配置                   | [配置与调度](CONFIGURATION.md)      |
-| pi-subagents 和用户插件如何接入                            | [Subagent 与插件集成](SUBAGENTS.md) |
+| 子 Agent 的工具、配置与会话如何工作                            | [Subagent 与插件集成](SUBAGENTS.md) |
 | 树、指标、历史页面分别代表什么                             | [界面与数据含义](UI.md)             |
 | 如何安装、构建、调试和更新本地代码                         | [开发指南](DEVELOPMENT.md)          |
 | 如何验证改动，已有测试覆盖到哪里                           | [测试与验证](TESTING.md)            |
@@ -39,7 +39,7 @@ pi-evoresearch 通过 Pi 启动种群式研究：Supervisor 在独立后台进�
 | Review / Reviewer     | 一次审查记录 / 可复用的审查 Agent；同一 Reviewer 会话可以对应多轮审查     |
 | Evaluation / run      | 一次正式实验执行；一个 Worker 可以有多个 run                            |
 | baseline              | 准备阶段已测量、已提交的起点；没有 Worker ID，不占 proposal 预算        |
-| Subagent              | 三个角色内部的辅助 Agent，由 pi-subagents 管理，不是种群中的 Worker     |
+| Subagent              | 由 `@zaberko/pi-subagents` 管理的辅助会话，不占 Worker 名额     |
 | compact               | 在同一会话中用摘要替代较早上下文；原始历史仍保留                        |
 | refresh               | Researcher 在同一会话保留完整历史；上下文重置为总结，不保留旧对话尾部       |
 

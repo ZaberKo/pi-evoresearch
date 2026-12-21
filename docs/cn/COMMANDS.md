@@ -13,10 +13,11 @@
 | 命令                                | 行为                                                                                                                                                                                               |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/evoresearch`                      | 已连接时打开研究面板，否则显示帮助                                                                                                                                                                 |
+| `/subagents` | 打开当前 Pi 会话的[子任务面板](SUBAGENTS.md#生命周期与历史)，查看对话或停止任务。研究中的 Worker 由研究面板管理。 |
 | `/evoresearch help`                 | 显示帮助                                                                                                                                                                                           |
 | `/evoresearch migrate-db`           | 经确认后备份并升级当前 Pi 配置目录的数据库；无参数，须先停止使用该库的研究并退出其他使用该库的 Pi |
 | `/evoresearch force-unlock <research_id>` | 仅在报错提示时使用。核实旧研究的进程都已退出后，人工解除项目锁定 |
-| `/evoresearch check`                | 读取 `research.md`，检查任务/spec、配置、Git/Git LFS、`.gitignore` 对 `/.evoresearch/` 的忽略、baseline 和证据，以及 pi-subagents 已安装、启用且无副本冲突；核对当前项目的旧状态并提醒，不启动研究 |
+| `/evoresearch check`                | 读取 `research.md`，检查任务/spec、配置、Git/Git LFS、`.gitignore` 对 `/.evoresearch/` 的忽略、baseline 和证据；核对当前项目的旧状态并提醒，不启动研究 |
 | `/evoresearch start [user_prompt]`  | 复用 check；拒绝项目已有活实例，选择新建或从旧研究派生，可附本次启动的用户输入，成功后选定研究并打开面板 |
 | `/evoresearch attach [research_id]` | 选择当前工作区的本地研究，或指定本地研究 ID。运行中可管理，已停止时只读，不启动或恢复角色                                                                                              |
 | `/evoresearch detach`               | 无参数；清除当前 Pi 的连接和本地 Dashboard／只读服务，释放 attachment，不停止后台研究                                                                                                              |

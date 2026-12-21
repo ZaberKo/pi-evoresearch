@@ -40,13 +40,12 @@ git config --global user.email "you@example.com"
 
 To set these values for one project only, run the commands without `--global` in **the project you want to improve**.
 
-Use the **Node.js version of Pi**. Background agents need its SDK files. If you don't have it yet, run `pnpm add -g @earendil-works/pi-coding-agent`.
+Use the **Node.js edition of Pi** (1.10 or later in the 1.x series). Background agents need its SDK files. If you don't have it yet, run `pnpm add -g @earendil-works/pi-coding-agent`.
 
-Install and enable **both Pi plugins** — `pi-subagents` for delegated tasks and `pi-web-access` for web search and reading. Run the following commands in the extension checkout. Skip the install command for any plugin already enabled.
+Install and enable `pi-web-access` for web research. EvoResearch includes [subagents](packages/subagents) and [background Bash](packages/background-bash). Disable the old `pi-subagents` extension before switching to avoid duplicate tools. Run these commands in the extension checkout.
 
 ```sh
 git lfs install
-pi install npm:pi-subagents
 pi install npm:pi-web-access
 pnpm pi-sync
 pi install .
@@ -65,7 +64,7 @@ pi install .
 
 ### Docker
 
-The image includes Pi, both plugins and EvoResearch. Skip the local installation steps.
+The image includes Pi, pi-web-access and EvoResearch. Skip the local installation steps.
 
 Build from the extension checkout as the non-root user who owns the project files.
 
@@ -169,6 +168,7 @@ Enter these commands at the Pi prompt. Press Esc to leave the research panel fir
 | Command                                   | What it does                                                                                             |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `/evoresearch`                            | Open the attached research panel or show help if disconnected.                                           |
+| `/subagents` | View conversations or stop tasks delegated by the current Pi session. |
 | `/evoresearch help`                       | Show command help.                                                                                       |
 | `/skill:prepare-evoresearch`              | Prepare the current project, measure the baseline and commit the results.                                |
 | `/skill:create-evoresearch-domain`        | Create or update a reusable preparation guide for similar projects.                                      |
