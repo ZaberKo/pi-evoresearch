@@ -27,7 +27,7 @@ interface Run {
   finishing?: boolean;
 }
 
-function taskPrompt(info: Info, task: string) {
+export function taskPrompt(info: Info, task: string) {
   return [
     "<subagent_context>",
     "ID: " + info.id,

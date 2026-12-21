@@ -37,6 +37,7 @@
     "pi-sync": "pnpm install --frozen-lockfile && pnpm check && pnpm build",
     "test": "pnpm build && vitest run",
     "test:ui": "pnpm --filter @pi-evoresearch/dashboard test",
+    "dev:subagents": "pnpm --filter @zaberko/pi-subagents dev:fixtures",
     "dev:fixtures": "node --import tsx src/dev/main.ts",
     "dev:fixtures-10k": "node --import tsx src/dev/main.ts --10k",
     "dev:web": "pnpm --filter @pi-evoresearch/dashboard dev",
