@@ -28,7 +28,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "prepack": "pnpm build"
+    "prepack": "pnpm build",
+    "test": "vitest run tests"
   },
   "peerDependencies": {
     "@earendil-works/pi-agent-core": "^1.10.0",

@@ -42,7 +42,7 @@
     "dev:web": "pnpm --filter @pi-evoresearch/dashboard dev",
     "prepack": "pnpm build",
     "check:pack": "tsx scripts/check-pack.ts",
-    "format": "prettier --write src tests extensions scripts web/src web/vite.config.ts web/playwright.config.ts packages/*/src",
+    "format": "prettier --write src tests extensions scripts web/src web/vite.config.ts web/playwright.config.ts packages/*/src packages/*/tests",
     "test:browser": "pnpm build:web && playwright test --config web/playwright.config.ts",
     "build:plugins": "pnpm --filter \"./packages/*\" run build"
   },

@@ -19,6 +19,7 @@
     "src/**/*.ts",
     "extensions/**/*.ts",
     "tests/**/*.ts",
+    "packages/*/tests/**/*.ts",
     "scripts/**/*.ts",
     "web/dev.ts"
   ]

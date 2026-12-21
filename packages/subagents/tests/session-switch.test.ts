@@ -13,11 +13,11 @@ import {
   fauxToolCall as call,
   fauxProvider,
 } from "@earendil-works/pi-ai";
-import { createSubagentExtension } from "../../packages/subagents/src/index.js";
+import { createSubagentExtension } from "../src/index.js";
 import {
   createContextRuntime,
   useContextDirectories,
-} from "../support/pi-context.js";
+} from "./fixtures/runtime.js";
 
 const temp = useContextDirectories("pi-switch-");
 

@@ -15,14 +15,14 @@ import {
 import {
   createContextRuntime,
   useContextDirectories,
-} from "../support/pi-context.js";
+} from "./fixtures/runtime.js";
 import {
   configKey,
   loadDefinitions,
   parseAgentMarkdown,
   readSettings,
-} from "../../packages/subagents/src/definitions.js";
-import { createSubagentExtension } from "../../packages/subagents/src/index.js";
+} from "../src/definitions.js";
+import { createSubagentExtension } from "../src/index.js";
 const temp = useContextDirectories("delegation-definitions-");
 
 it("reads Pi settings with trusted per-project overrides and sensible defaults", () => {

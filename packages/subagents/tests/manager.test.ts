@@ -13,17 +13,17 @@ import {
   fauxProvider,
   fauxToolCall as call,
 } from "@earendil-works/pi-ai";
-import { Manager } from "../../packages/subagents/src/manager.js";
-import { registerTools } from "../../packages/subagents/src/tools.js";
+import { Manager } from "../src/manager.js";
+import { registerTools } from "../src/tools.js";
 import type {
   ChildInput,
   Sender,
   SubagentOptions,
-} from "../../packages/subagents/src/runtime-types.js";
+} from "../src/runtime-types.js";
 import {
   createContextRuntime,
   useContextDirectories,
-} from "../support/pi-context.js";
+} from "./fixtures/runtime.js";
 
 const temp = useContextDirectories("subagent-sdk-");
 const cleanup: (() => Promise<void>)[] = [];

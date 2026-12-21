@@ -13,6 +13,10 @@ export default defineConfig({
     fileParallelism: false,
     projects: [
       { extends: true, test: { name: "core", include: coreTests } },
+      ...["subagents", "background-bash"].map((name) => ({
+        extends: true as const,
+        test: { name, include: [`packages/${name}/tests/**/*.test.ts`] },
+      })),
       {
         extends: true,
         test: {
