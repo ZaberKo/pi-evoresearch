@@ -155,7 +155,7 @@
   --color-role-worker: var(--palette-blue-400);
   --color-role-reviewer: var(--palette-violet-400);
 
-  /* Data visualisation. Primary = mint, auxiliary = violet (see docs/cn/UI.md). */
+  /* Data visualisation. Primary = mint, auxiliary = violet (see docs/cn/ui.md). */
   --chart-primary: var(--palette-mint-400);
   --chart-auxiliary: var(--palette-violet-400);
   --chart-neutral: #8a9caa;

@@ -1,8 +1,8 @@
 # 人工命令参考
 
-[文档入口](README.md) · [使用指南](USAGE.md) · [Agent 工具](TOOLS.md)
+[文档入口](README.md) · [使用指南](usage.md) · [Agent 工具](tools.md)
 
-本页介绍用户在普通 Pi 输入框执行的研究管理命令。`launch_worker`、`request_review` 等由 Agent 调用的工具单独列在[工具参考](TOOLS.md)。
+本页介绍用户在普通 Pi 输入框执行的研究管理命令。`launch_worker`、`request_review` 等由 Agent 调用的工具单独列在[工具参考](tools.md)。
 
 ## Pi 中的命令
 
@@ -13,7 +13,7 @@
 | 命令                                | 行为                                                                                                                                                                                               |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/evoresearch`                      | 已连接时打开研究面板，否则显示帮助                                                                                                                                                                 |
-| `/subagents` | 打开当前 Pi 会话的[子任务面板](SUBAGENTS.md#生命周期与历史)，查看对话或停止任务。研究中的 Worker 由研究面板管理。 |
+| `/subagents` | 打开当前 Pi 会话的[子任务面板](pi-subagents.md#查看和管理任务)，查看对话或停止任务。研究中的 Worker 由研究面板管理。 |
 | `/evoresearch help`                 | 显示帮助                                                                                                                                                                                           |
 | `/evoresearch migrate-db`           | 经确认后备份并升级当前 Pi 配置目录的数据库；无参数，须先停止使用该库的研究并退出其他使用该库的 Pi |
 | `/evoresearch force-unlock <research_id>` | 仅在报错提示时使用。核实旧研究的进程都已退出后，人工解除项目锁定 |
@@ -34,7 +34,7 @@
 
 选择有 Researcher 对话的旧研究后，默认的 **Continue from summary** 会用旧对话的摘要初始化新会话。选 **Continue with original conversation** 则从最后保存的对话位置接着做，跳过派生时的摘要。两项都会用新会话发送本次的启动说明和可选输入。
 
-在任意目录的普通 Pi 输入框执行 `/evoresearch migrate-db`。确认框默认选中 **Cancel**，选择 **Back up and migrate** 才会开始备份与升级。升级成功后会显示备份路径。[支持范围与升级步骤](DATABASE.md#数据库迁移)
+在任意目录的普通 Pi 输入框执行 `/evoresearch migrate-db`。确认框默认选中 **Cancel**，选择 **Back up and migrate** 才会开始备份与升级。升级成功后会显示备份路径。[支持范围与升级步骤](database.md#数据库迁移)
 
 ## 人工解除项目锁定
 
@@ -57,7 +57,7 @@
 
 清理不会切换当前分支，也不会修改项目主工作区的文件和暂存区。若当前分支恰好是要删除的 Worker 分支，先手动切换到想保留的分支，再执行清理。
 
-**清理会丢弃所选目录内所有未提交修改、被忽略的文件和日志。** 保留 prepare 创建的 baseline、SQLite 记录与 Pi 会话。清理后的研究不再出现在 `attach` 和 `start` 的选择列表中，也无法通过 ID 连接。具体范围见[清理与备份](STORAGE.md#清理与备份)。
+**清理会丢弃所选目录内所有未提交修改、被忽略的文件和日志。** 保留 prepare 创建的 baseline、SQLite 记录与 Pi 会话。清理后的研究不再出现在 `attach` 和 `start` 的选择列表中，也无法通过 ID 连接。具体范围见[清理与备份](storage.md#清理与备份)。
 
 ## 暂停与恢复的准确含义
 
@@ -85,7 +85,7 @@ proposal 总数、研究时间和 Worker 并发上限只限制是否接收新 Wo
 
 暂停和 Researcher 错误都不关闭 Dashboard，查看和恢复入口继续可用；`dashboard` 每次显示完整 URL，由用户打开，不自动启动浏览器。
 
-`resume` 用来对照已连接研究原路径的 `research.md` 更新 YAML 任务限制；仓库、baseline、任务正文和 spec 必须与原任务一致。限制实际变化时，会通知 Researcher 新的限制；限制未变且没有故障恢复时，不额外唤醒空闲 Researcher。它不重新运行完整启动检查，不要求限制修改已提交，也不要求重新测量 baseline。完整格式见[任务约定](TASKS.md)，框架配置的固定规则见[配置说明](CONFIGURATION.md)。
+`resume` 用来对照已连接研究原路径的 `research.md` 更新 YAML 任务限制；仓库、baseline、任务正文和 spec 必须与原任务一致。限制实际变化时，会通知 Researcher 新的限制；限制未变且没有故障恢复时，不额外唤醒空闲 Researcher。它不重新运行完整启动检查，不要求限制修改已提交，也不要求重新测量 baseline。完整格式见[任务约定](tasks.md)，框架配置的固定规则见[配置说明](configuration.md)。
 
 ## Researcher 面板中的输入
 
@@ -97,7 +97,7 @@ proposal 总数、研究时间和 Worker 并发上限只限制是否接收新 Wo
 
 面板与 Dashboard 都把输入交给后台 Supervisor，再投递给 Researcher，由原生会话处理插件命令、skill、prompt template 和 input hook；要求交互 UI 的命令不可用。研究暂停、Researcher 处于 API 错误、故障或没有可用会话时，输入不可用；后端也拒绝这些输入，避免在恢复后意外执行。暂停前已经接受的输入和通知继续保留。所有 `/evoresearch ...` 管理命令都应按 Esc 返回普通 Pi 后输入。
 
-`/model`、`/reload`、`/quit` 等未适配的 Pi 内置命令在普通 Pi 输入框执行。`/model` 不改变已经冻结的研究默认模型。没有 Worker/Reviewer 手动压缩命令；`refresh_researcher` 是 Researcher 工具，不是人工 slash 命令。两种上下文操作见[上下文设计](CONTEXT.md)。
+`/model`、`/reload`、`/quit` 等未适配的 Pi 内置命令在普通 Pi 输入框执行。`/model` 不改变已经冻结的研究默认模型。没有 Worker/Reviewer 手动压缩命令；`refresh_researcher` 是 Researcher 工具，不是人工 slash 命令。两种上下文操作见[上下文设计](context.md)。
 
 ## 后台运行与连接
 
@@ -119,7 +119,7 @@ proposal 总数、研究时间和 Worker 并发上限只限制是否接收新 Wo
 
 ## 实现入口
 
-Pi 命令注册见 [host.ts](../../src/host.ts)，面板连接见 [client.ts](../../src/client.ts)；研究暂停、失败和恢复的状态转换见 [research-lifecycle.ts](../../src/supervisor/research-lifecycle.ts)，Worker 等业务操作见 [supervisor/service.ts](../../src/supervisor/service.ts)。退出、显式加载和中断实验的边界见[存储与恢复](STORAGE.md)。
+Pi 命令注册见 [host.ts](../../src/host.ts)，面板连接见 [client.ts](../../src/client.ts)；研究暂停、失败和恢复的状态转换见 [research-lifecycle.ts](../../src/supervisor/research-lifecycle.ts)，Worker 等业务操作见 [supervisor/service.ts](../../src/supervisor/service.ts)。退出、显式加载和中断实验的边界见[存储与恢复](storage.md)。
 
 当前 Pi 的 `/evoresearch stop` 完成后保留只读 attachment，并关闭已打开的 Dashboard 服务和浏览器连接。`view` 仍可查看记录；再次显式执行 `dashboard` 才启动新的只读网页服务，不启动 Agent。后台 Supervisor 进程异常退出时，实时网页服务也会关闭；在当前 Pi 中重新执行 `attach` 后，再运行 `view` / `dashboard` 获取只读连接。只读查看不能发送消息、pause、resume 或 compact；继续研究应使用 `start` 并选择从旧研究派生。Dashboard 服务由当前 Pi 持有，detach、切换 attachment 或退出 Pi 时关闭；运行中的后台 Supervisor 不受前台退出影响。
 

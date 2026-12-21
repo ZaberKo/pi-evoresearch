@@ -42,7 +42,7 @@ git config --global user.email "you@example.com"
 
 使用 **Node.js 版 Pi**（1.10 或更高的 1.x 版本），后台进程需要读取其中的 SDK 文件。尚未安装时，执行 `pnpm add -g @earendil-works/pi-coding-agent`。
 
-请安装并启用 `pi-web-access`，用于搜索和阅读网页。EvoResearch 已包含[子 Agent](packages/subagents) 和[后台 Bash](packages/background-bash)。升级前请停用原来的 `pi-subagents` 插件，避免工具重名。在扩展仓库根目录执行以下命令。
+请安装并启用 `pi-web-access`，用于搜索和阅读网页。EvoResearch 已包含[子 Agent](docs/cn/pi-subagents.md) 和[后台 Bash](docs/cn/pi-background-bash.md)。升级前请停用原来的 `pi-subagents` 插件，避免工具重名。在扩展仓库根目录执行以下命令。
 
 ```sh
 git lfs install
@@ -54,7 +54,7 @@ pi install .
 `pnpm pi-sync` 会安装依赖、检查类型，并构建运行时和 Dashboard。安装后请保留这个目录，Pi 会直接从这里加载扩展和技能。
 
 > [!TIP]
-> 如果访问模型 API 或搜索服务需要代理，请在启动 Pi 前设置 `http_proxy`、`https_proxy` 和 `NODE_USE_ENV_PROXY=1`。详见[代理配置与 Node.js 版本兼容性](docs/cn/CONFIGURATION.md#模型和联网工具的代理)。
+> 如果访问模型 API 或搜索服务需要代理，请在启动 Pi 前设置 `http_proxy`、`https_proxy` 和 `NODE_USE_ENV_PROXY=1`。详见[代理配置与 Node.js 版本兼容性](docs/cn/configuration.md#模型和联网工具的代理)。
 
 #### 更新本机安装的扩展
 
@@ -89,7 +89,7 @@ docker run -it --init --name evoresearch \
 ## 第一次运行
 
 > [!TIP]
-> **OpenAI 网页搜索** — `pi-web-access` 可能自动选中账号无权使用的模型。启动 Pi 前，可在 `~/.pi/agent/web-search.json` 中设置 `"openaiSearchModel": "gpt-6-luna"`。这只会改变[搜索模型](docs/cn/CONFIGURATION.md#openai-网页搜索)。
+> **OpenAI 网页搜索** — `pi-web-access` 可能自动选中账号无权使用的模型。启动 Pi 前，可在 `~/.pi/agent/web-search.json` 中设置 `"openaiSearchModel": "gpt-6-luna"`。这只会改变[搜索模型](docs/cn/configuration.md#openai-网页搜索)。
 
 ### 1. 准备基线
 

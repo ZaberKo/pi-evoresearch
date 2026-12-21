@@ -1,6 +1,6 @@
 # 三个 Agent 的上下文、compact 与 refresh
 
-[文档目录](README.md) · [角色调用关系](ARCHITECTURE.md) · [工具](TOOLS.md)
+[文档目录](README.md) · [角色调用关系](architecture.md) · [工具](tools.md)
 
 三个角色分别持有 Pi 原生会话。这里区分三件事：system prompt 的规则、初始化带入的历史和任务信息、运行中新增的消息。数据库里存有某份数据，不代表程序会把它全部放进每个 Agent 的上下文。
 
@@ -259,7 +259,7 @@ Researcher 用 `git show <final_commit>:evo-<worker-id>/report.md` 按需读取�
 
 人工输入先由 Supervisor 写入 inbox，再由 Researcher 的原生 Pi 会话处理；queue 消息走 follow-up，steer 按 Pi 的边界进入当前工作，不会强杀 shell。输入派发前，会话写入 `evoresearch.input_delivery` 元数据并确认 inbox，避免 refresh 或进程退出后重复执行命令；这条元数据不会作为第二条用户消息进入模型上下文。该记录代表已开始派发，不证明模型完成处理；中途崩溃后的不确定输入不会自动重放。暂停是程序对请求入口的控制，不靠投递一条指令要求模型停下。预算耗尽通过派发工具的返回说明，不生成暂停指令。API 恢复时，Researcher 本次需要的恢复状态通知排在积压 Worker 更新之后，同一批进入恢复后的第一次模型请求，避免旧 API 错误通知被当成仍需替换 Worker 的当前状态。普通暂停解除不额外发送 Continue；Worker／Reviewer 的 API 恢复也不追加 user 消息。
 
-每次子任务完成后，`subagent.completion` 分别通知父 Agent。直接通信使用 `subagent.message`。接收方正在执行任务时，消息排队等待当前任务结束。等待工具可直接收取消息，已交付的消息不会再次唤醒父级。详见 [Subagent 集成](SUBAGENTS.md)。
+每次子任务完成后，`subagent.completion` 分别通知父 Agent。直接通信使用 `subagent.message`。接收方正在执行任务时，消息排队等待当前任务结束。等待工具可直接收取消息，已交付的消息不会再次唤醒父级。详见 [子 Agent 的生命周期与历史](pi-subagents.md#生命周期与历史)。
 
 ## 历史、恢复与查看
 
@@ -279,7 +279,7 @@ Researcher 内部故障后先结束旧角色和资源。resume 将研究设为 r
 
 JSONL 损坏、会话身份或分支内容不符时仍明确失败。仅缺少工具返回不再阻止恢复：Pi 在构造请求时为正常调用补入 `No result provided` 错误结果，error/aborted 回复沿用 Pi 的省略规则；占位不写回 JSONL。框架不恢复原请求或逐工具回滚副作用。内部故障的 Worker／Reviewer 不自动恢复，Supervisor 仍保存其错误、会话和实验记录。错误恢复不增加刷新计数。
 
-从已停止研究派生时，源研究的退出原因和实验记录仍可查询。旧工具调用只作为历史消息处理，缺少返回时沿用 Pi 的原生上下文处理。派生研究的刷新计数从零开始。命令入口的状态核对不创建 Agent，详见 [STORAGE.md](STORAGE.md)。
+从已停止研究派生时，源研究的退出原因和实验记录仍可查询。旧工具调用只作为历史消息处理，缺少返回时沿用 Pi 的原生上下文处理。派生研究的刷新计数从零开始。命令入口的状态核对不创建 Agent，详见 [storage.md](storage.md)。
 
 正常 stop 或后台 Supervisor 收到退出信号时，角色先中断会话和辅助任务，等待当前工具与压缩请求收尾，再提交最终会话引用，等待所属进程的统一退出流程收尾，不另设短超时。这样最后产生的工具结果也能进入已记录历史；收尾提交不会因为普通任务的取消信号而被立即拒绝。强制结束进程仍可能缺少这一最后提交。退出前台 Pi 不停止后台 Supervisor 或角色；新 Pi 可通过 `/evoresearch attach` 重新连接。
 
@@ -301,7 +301,7 @@ Pi 原生 prompt template 仍按 Pi 自己的机制加载，面向人工 `/模�
 
 ## 后台命令完成消息
 
-每个需通知的 `background_bash` 任务对应一条 `background_bash.completion` 自定义消息，按所属会话交付任务说明、状态、退出信息、必要错误原因和日志路径，不附带日志正文。它与 Worker 更新复用 `CompletionInbox` 的结束边界交付及正常空闲唤醒逻辑；工具已返回最终结果时不再重复通知。Agent 可用 `read` 分段读取日志，或在允许使用 `bash` 时搜索日志；通知送达与日志是否已读无关。普通后台命令与正式实验共用这套通知。默认等待自动完成通知；get 的正数 wait 用于主动观察进展，不额外安排周期提醒。后台命令投递由完成事件与 Agent 结束事件触发，仅在存在未交付完成结果时重试，不再为每个会话持续轮询。具体接口及中止行为见 [后台 Shell 任务](BACKGROUND.md)。
+每个需通知的 `background_bash` 任务对应一条 `background_bash.completion` 自定义消息，按所属会话交付任务说明、状态、退出信息、必要错误原因和日志路径，不附带日志正文。它与 Worker 更新复用 `CompletionInbox` 的结束边界交付及正常空闲唤醒逻辑；工具已返回最终结果时不再重复通知。Agent 可用 `read` 分段读取日志，或在允许使用 `bash` 时搜索日志；通知送达与日志是否已读无关。普通后台命令与正式实验共用这套通知。默认等待自动完成通知；get 的正数 wait 用于主动观察进展，不额外安排周期提醒。后台命令投递由完成事件与 Agent 结束事件触发，仅在存在未交付完成结果时重试，不再为每个会话持续轮询。具体接口见[后台 Bash](pi-background-bash.md)，角色退出行为见[研究角色的后台命令](experiments.md#完成通知与角色退出)。
 
 ## 输入容量与调用入口
 

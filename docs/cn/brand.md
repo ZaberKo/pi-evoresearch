@@ -1,6 +1,6 @@
 # 标志与品牌
 
-[文档入口](README.md) · [界面与数据含义](UI.md)
+[文档入口](README.md) · [界面与数据含义](ui.md)
 
 pi-evoresearch 的标志是一棵由正方形搭成的分形树：从基线长出一条绿色谱系，灰色分枝从谱系上分出。它对应种群研究中的代码继承：每个 Worker 建立在 baseline 或较早的 Worker 之上，Researcher 沿较好的结果继续扩展，其余方向作为分枝保留。
 

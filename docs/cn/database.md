@@ -1,6 +1,6 @@
 # SQLite 数据库设计
 
-[文档目录](README.md) · [文件与恢复](STORAGE.md) · [Agent 查询接口](TOOLS.md)
+[文档目录](README.md) · [文件与恢复](storage.md) · [Agent 查询接口](tools.md)
 
 SQLite 保存当前协调状态和可追溯的研究事件。**当前行保存实体状态，历史事件保存增量。** Store 读取时补齐可推导的路径。 查询一个当前 Worker 不需要先拼接它的历史事件。
 
@@ -166,7 +166,7 @@ Population 的只读查询沿父链读取 Worker、审查和实验。各条记�
 }
 ```
 
-上例使用默认框架配置，字段说明见[配置](CONFIGURATION.md)。角色覆盖的 `model`、`thinkingLevel` 和 `compaction` 保存在 `config.effective.roles`；不再有独立的 `config.effective.context`。这些内容随完整 Research JSON 存入 SQLite，没有额外的同名列。`sources.scope=global` 仅表示用户级文件来源，不表示跨 Research 的全局额度。启动时捕获的 Pi 模型和 `thinkingLevel` 存入 `pi_model_defaults`，后续不随宿主 `/model` 改变。没有顶层 role_models 或 Worker 配置副本。
+上例使用默认框架配置，字段说明见[配置](configuration.md)。角色覆盖的 `model`、`thinkingLevel` 和 `compaction` 保存在 `config.effective.roles`；不再有独立的 `config.effective.context`。这些内容随完整 Research JSON 存入 SQLite，没有额外的同名列。`sources.scope=global` 仅表示用户级文件来源，不表示跨 Research 的全局额度。启动时捕获的 Pi 模型和 `thinkingLevel` 存入 `pi_model_defaults`，后续不随宿主 `/model` 改变。没有顶层 role_models 或 Worker 配置副本。
 
 `resume` 读取已连接研究保存的 `research.md` 原路径，不使用当前前台 Pi 的工作目录。其中的限制与当前生效限制不同时更新 `limits`；不会改写 SQLite 里启动时冻结的两个文档。显示和校验当前预算应读 `limits`，而不是重新从初始 Markdown 取限额。
 
@@ -193,9 +193,9 @@ Population 的只读查询沿父链读取 Worker、审查和实验。各条记�
 
 完成分两阶段：先写 result/final_commit/report，后保存最终会话并标记 completed。因此内部行可以暂时具有 result 而 status 仍为 running；Agent 的 `get_worker` 在 completed 前仍返回 `result:null`。
 
-`selected_runs` 在完成时根据实际 HEAD 和 evaluations 记录计算，不维护“当前 HEAD 对应 runs”的数据库字段。筛选规则见[最终版本与重复测量](TOOLS.md#最终版本与重复测量)。生成的编号列表与聚合值同时保存在 `workers.data.result` 和 Git 中的 `result.json`；events 记录相应 Worker 变化。reset 不删除 evaluations 或 reviews，只改变 Git 历史中哪些输出提交仍被保留。
+`selected_runs` 在完成时根据实际 HEAD 和 evaluations 记录计算，不维护“当前 HEAD 对应 runs”的数据库字段。筛选规则见[最终版本与重复测量](tools.md#最终版本与重复测量)。生成的编号列表与聚合值同时保存在 `workers.data.result` 和 Git 中的 `result.json`；events 记录相应 Worker 变化。reset 不删除 evaluations 或 reviews，只改变 Git 历史中哪些输出提交仍被保留。
 
-数据库为审计保留 Markdown 原文；`list_workers` 和 `get_worker` 是另外设计的接口，不直接展开这些全文。[工具参考](TOOLS.md)给出了实际返回值。
+数据库为审计保留 Markdown 原文；`list_workers` 和 `get_worker` 是另外设计的接口，不直接展开这些全文。[工具参考](tools.md)给出了实际返回值。
 
 ## Review、Evaluation 与错误
 
@@ -203,7 +203,7 @@ Population 的只读查询沿父链读取 Worker、审查和实验。各条记�
 
 每条含 review_id、reviewer_id、research_id、worker_id、reviewed_commit、decision、status、feedback、session、created_at、finished_at、last_error。review_id 标识单轮审核，reviewer_id 标识可复用的 Reviewer。decision 在完成前为 null，完成时为 approved 或 changes_requested。feedback 是最终 Markdown；reviewed_commit 是本轮审核的已提交版本。
 
-Review.session 用于展示审查历史和继续同一个 Reviewer 会话。新建独立 Reviewer 的共享背景仅存在 Supervisor 内存，经 IPC 传递，不存入 SQLite 或额外 JSONL 元数据；也不通过 Review.session 查找缓存。详见 [上下文设计](CONTEXT.md#构造本次审查上下文)。
+Review.session 用于展示审查历史和继续同一个 Reviewer 会话。新建独立 Reviewer 的共享背景仅存在 Supervisor 内存，经 IPC 传递，不存入 SQLite 或额外 JSONL 元数据；也不通过 Review.session 查找缓存。详见 [上下文设计](context.md#构造本次审查上下文)。
 
 每次审查在启动时创建一条 `running` 记录，之后更新同一条记录。`running` 和 `api_error` 都表示审查尚未结束：
 
@@ -289,7 +289,7 @@ Reviewer 异常退出时若意见已被接纳，通过 Store 读取 `receipts` �
 ## 当前查询、历史和游标
 
 - 当前 snapshot、`list_workers` 的第一页和 `get_worker` 各自在一个读事务内读取当前表。历史回放按 seq 从 SQLite 流式读取事件，把增量依次应用到重建的记录上。浏览历史时可从已缓存的检查点继续回放。缺失事件会报错。
-- `list_workers` 查询当前研究和各级来源研究的 Worker。可提取的状态等值条件由 SQLite 用 `status` 列过滤，可利用索引。其余条件由 SQLite 调用 JS 函数，解析 Worker 的 `data` 列并用 UCAST 匹配。SQLite 排序后逐条返回命中的 `data`，工具将其转换为 [`list_workers` 的返回字段](TOOLS.md#list_workers)。未完成 Worker 的 `result` 为 `null`。
+- `list_workers` 查询当前研究和各级来源研究的 Worker。可提取的状态等值条件由 SQLite 用 `status` 列过滤，可利用索引。其余条件由 SQLite 调用 JS 函数，解析 Worker 的 `data` 列并用 UCAST 匹配。SQLite 排序后逐条返回命中的 `data`，工具将其转换为 [`list_workers` 的返回字段](tools.md#list_workers)。未完成 Worker 的 `result` 为 `null`。
 - 第一页成功返回且还有下一页时，工具按 Pi 会话在内存中保存排序后的所有命中摘要。后续页从 `cursor` 指定的起点取最多 `limit` 项。同一会话内的新查询成功后替换上一份缓存，只有一页时清除缓存。正常关闭会话时释放其缓存。若助手异常退出且没有发出关闭通知，缓存可能留到所属 Runner 退出。超出整页的 JSON 字符上限会报错，已有分页缓存仍可使用。
 - `cursor` 用 Base64URL 编码查询指纹、分页起点以及 Worker 列表的缓存 ID 或前沿查询的历史 seq。翻页时校验查询和分页位置，无需数据库签名密钥。
 - `get_worker` 只查当前详情，并在数据库读事务结束后读取 Git HEAD；文件系统和数据库之间不构成一个联合历史快照。
@@ -315,7 +315,7 @@ runner 请求等待原请求的处理结果，不设置固定超时。所属角�
 
 receipts 使用 `(research_id,request_id)` 去重，核对操作类型/请求指纹，成功重试返回已保存结果；不会再增加 proposal、重复登记同一次完成。Agent 的新工具调用通常是新请求 ID，不能把随意重发当作原请求重放。
 
-inbox 保留未确认消息。系统通知先固定当前批次，Worker 更新合并在前、其他通知逐条在后；整批进入上下文后才触发一次模型请求，完整消息持久写入原生会话后确认；人工输入则先保存 `evoresearch.input_delivery` 派发元数据并确认，再交给 Pi 的原生命令/输入处理。后者表示已经开始派发，不保证模型或命令执行完成；崩溃后的不确定输入不会自动重放。具体顺序见[上下文与通知](CONTEXT.md#其他消息与-subagent)。
+inbox 保留未确认消息。系统通知先固定当前批次，Worker 更新合并在前、其他通知逐条在后；整批进入上下文后才触发一次模型请求，完整消息持久写入原生会话后确认；人工输入则先保存 `evoresearch.input_delivery` 派发元数据并确认，再交给 Pi 的原生命令/输入处理。后者表示已经开始派发，不保证模型或命令执行完成；崩溃后的不确定输入不会自动重放。具体顺序见[上下文与通知](context.md#其他消息与-subagent)。
 
 metadata 中的 `researcher_context:<research_id>` 保存从已停止研究派生时的上下文请求、来源会话和启动说明。`kind` 为 `reload` 时从摘要继续，为 `fork_history` 时复制已保存的原对话。Researcher 成功登记新会话时删除交接记录，登记失败时保留以便重试。API 恢复不创建上下文转换记录、请求副本或恢复名单，内部故障恢复也不生成摘要来源。主动 refresh 不创建进程交接元数据，也不以刷新计数作为索引。角色是否仍受管理使用现有 runtime 的 nonce、done、退出和清理记录，不新增 active 字段。
 
@@ -335,7 +335,7 @@ Supervisor 完整收尾后写入 exit.recorded_at 和 exit.reason。`normal_exit
 
 保留的重复表示各有用途：当前行服务实时查询，事件增量服务历史回放；Worker 的状态、时间等检索列与当前状态 JSON 在同一事务里同步，供 SQL 筛选和排序。冻结任务里的初始预算与当前 limits 分别表示初始输入和后来调整后的限制。session_files 用于跨会话用量汇总；实体上的原生记录 ID、进程启动身份、能力凭据和上下文转换记录分别参与历史边界、清理、授权或恢复。
 
-数据库不包含 Git 对象、LFS 实体和全部会话内容。完整备份需要同时保留它们，操作建议见 [STORAGE.md](STORAGE.md)。当前历史从事件起点累计应用，尚无超大事件历史的检查点或吞吐保证。
+数据库不包含 Git 对象、LFS 实体和全部会话内容。完整备份需要同时保留它们，操作建议见 [storage.md](storage.md)。当前历史从事件起点累计应用，尚无超大事件历史的检查点或吞吐保证。
 
 实现：[schema.ts](../../src/store/schema.ts)、[bootstrap.ts](../../src/store/bootstrap.ts)、[Store](../../src/store/index.ts)、[changes.ts](../../src/store/changes.ts)、[历史重建](../../src/store/history.ts)、[协议类型](../../src/protocol/index.ts)。
 

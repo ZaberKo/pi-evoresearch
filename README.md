@@ -54,7 +54,7 @@ pi install .
 `pnpm pi-sync` installs dependencies, checks types and builds the runtime and dashboard. Keep this directory in place. Pi loads the extension and its skills directly from it.
 
 > [!TIP]
-> If you need a proxy to reach model APIs or search services, set `http_proxy`, `https_proxy` and `NODE_USE_ENV_PROXY=1` before starting Pi. See [proxy setup and Node.js compatibility (中文)](docs/cn/CONFIGURATION.md#模型和联网工具的代理).
+> If you need a proxy to reach model APIs or search services, set `http_proxy`, `https_proxy` and `NODE_USE_ENV_PROXY=1` before starting Pi. See [proxy setup and Node.js compatibility (中文)](docs/cn/configuration.md#模型和联网工具的代理).
 
 #### Update a local installation
 
@@ -89,7 +89,7 @@ To view the dashboard on the host, set `dashboard.host` to `"0.0.0.0"` in the pr
 ## Run your first experiments
 
 > [!TIP]
-> **OpenAI web search** — `pi-web-access` may select a model your account cannot use. Before starting Pi, you can set `"openaiSearchModel": "gpt-6-luna"` in `~/.pi/agent/web-search.json`. This changes only the [search model (中文)](docs/cn/CONFIGURATION.md#openai-网页搜索).
+> **OpenAI web search** — `pi-web-access` may select a model your account cannot use. Before starting Pi, you can set `"openaiSearchModel": "gpt-6-luna"` in `~/.pi/agent/web-search.json`. This changes only the [search model (中文)](docs/cn/configuration.md#openai-网页搜索).
 
 ### 1. Prepare a baseline
 

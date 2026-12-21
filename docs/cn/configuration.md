@@ -1,6 +1,6 @@
 # 配置与请求调度
 
-[文档入口](README.md) · [任务限制](TASKS.md) · [上下文设计](CONTEXT.md)
+[文档入口](README.md) · [任务限制](tasks.md) · [上下文设计](context.md)
 
 框架配置管理模型调用、上下文策略和 worktree 回收。任务 YAML 管理 Worker 数量、研究预算和实验限制。两者都只作用于单项 Research，没有跨 Research 共享的 LLM 并发上限。
 
@@ -31,7 +31,7 @@
 
 项目配置可以提高或降低用户级的并发值。启动时合并后的配置保存在数据库 `config.effective`，来源保存在 `config.sources`；Dashboard 登录凭据不写入数据库。`dashboard` 按字段合并，`tls` 和 `basic_auth` 各自作为完整对象覆盖，`null` 可取消全局设置。
 
-`worktree_gc` 按字段合并。每次 `start` 读取并保存本次设置，暂停、恢复和重新 attach 沿用原值。设置 `keep_last: 0` 时，所有符合条件的 worktree 都可以回收。设置 `enabled: false` 时全部保留。新研究独立计数，即使从旧研究派生也不会清理旧目录。详见[回收规则](STORAGE.md#清理与备份)。
+`worktree_gc` 按字段合并。每次 `start` 读取并保存本次设置，暂停、恢复和重新 attach 沿用原值。设置 `keep_last: 0` 时，所有符合条件的 worktree 都可以回收。设置 `enabled: false` 时全部保留。新研究独立计数，即使从旧研究派生也不会清理旧目录。详见[回收规则](storage.md#清理与备份)。
 
 `llm.max_concurrent_requests` 省略时默认 `4`，显式设为 `null` 时不限制模型请求并发；`0`、负数和非整数无效。项目级 `null` 可以取消用户级并发上限，项目级正整数也可以覆盖用户级 `null`。例如：
 
@@ -56,9 +56,9 @@
 
 模型名使用 Pi 可用的 `provider/model`。`thinkingLevel` 可选 `off/minimal/low/medium/high/xhigh/max`。凭据沿用 Pi 的 `auth.json`、`models.json`、环境变量和可发现插件 provider，不复制密钥进研究配置或数据库。
 
-子 Agent 的模型和思考等级按以下优先级分别选择。调用参数 `model`、`effort` 优先，其次使用 Agent Markdown 中的设置，未指定时继承父会话。内置预设和 `research-explorer` 均不固定模型或思考等级。[并发与递归深度](SUBAGENTS.md#配置)在 Pi 的 settings.json 中配置。
+子 Agent 的模型和思考等级按以下优先级分别选择。调用参数 `model`、`effort` 优先，其次使用 Agent Markdown 中的设置，未指定时继承父会话。内置预设和 `research-explorer` 均不固定模型或思考等级。[并发与递归深度](pi-subagents.md#配置)在 Pi 的 settings.json 中配置。
 
-Shell 的 `shellPath`、`shellCommandPrefix` 属于 Pi 自身的 `settings.json`，不属于这里冻结的框架配置。文件位置及执行行为见[后台 Shell 配置](BACKGROUND.md#shell-配置和环境)。
+Shell 的 `shellPath`、`shellCommandPrefix` 属于 Pi 自身的 `settings.json`，不属于这里冻结的框架配置。文件位置及执行行为见[后台 Shell 配置](pi-background-bash.md#shell-配置和环境)。
 
 ## OpenAI 网页搜索
 
@@ -125,7 +125,7 @@ Researcher 的自动、手动和溢出压缩仍生成研究专用摘要，compac
 
 Reviewer 的 `keepRecentTokens` 只控制附带的近期摘录，摘要覆盖全部有效上下文。三个角色直接向 Pi 发送待摘要内容，沿用实际摘要模型的输出上限，由 Pi 按请求的剩余上下文容量调整。框架不另设输入预算、递归分片或摘要输出预算；Reviewer 首次输入也交给 Pi 处理容量，不提前估算拒绝或截断。
 
-专用摘要输出还受实际模型输出上限和可用窗口约束，不能保证写满预算；程序追加的文件引用及在途 Worker 信息不计入模型生成预算。完整工具交互校验仍保留，请求的窗口限制由 Pi 处理。具体上下文构成见[上下文设计](CONTEXT.md)。
+专用摘要输出还受实际模型输出上限和可用窗口约束，不能保证写满预算；程序追加的文件引用及在途 Worker 信息不计入模型生成预算。完整工具交互校验仍保留，请求的窗口限制由 Pi 处理。具体上下文构成见[上下文设计](context.md)。
 
 框架只冻结角色覆盖项；未覆盖的 Pi 设置在各角色会话创建时读取，当前会话使用自己的内存副本。这与启动时冻结的模型/thinking 默认值不同。
 
@@ -139,7 +139,7 @@ Reviewer 的 `keepRecentTokens` 只控制附带的近期摘录，摘要覆盖全
 
 等待 shell、Reviewer 或助手结果不会持续占用模型槽，但 Worker 仍然在途。Reviewer 不另设驻留数量上限，每个 Worker 同时最多一个活动审查。正式实验满额时按接纳顺序等待；pause 阻止角色及其子 Agent 的新对话和摘要请求，已接纳的实验工具和后台任务仍可运行或完成。`api_error` Worker 仍占原 Worker 名额，Reviewer 不另占一个 Worker 名额。
 
-`max_proposals` 和 `max_walltime` 控制是否还能接受新 proposal，不负责取消已有 Worker。任务所有限制见[任务约定](TASKS.md)。硬件安排写在任务和 assignment，由 Worker 在命令中执行；框架不自动发现或预约 GPU，也不设置设备环境变量。
+`max_proposals` 和 `max_walltime` 控制是否还能接受新 proposal，不负责取消已有 Worker。任务所有限制见[任务约定](tasks.md)。硬件安排写在任务和 assignment，由 Worker 在命令中执行；框架不自动发现或预约 GPU，也不设置设备环境变量。
 
 ## LLM 调度范围
 
@@ -163,7 +163,7 @@ Reviewer 的 `keepRecentTokens` 只控制附带的近期摘录，摘要覆盖全
 
 框架配置与任务 YAML 中的预算限制分开。`resume` 读取 `research.md`，限制有变化时更新任务限制，但不重新读取框架配置；`pause` 也不会重新加载配置。
 
-更新任务限制时，启动原文保持不变，当前限制及其变更来源另存数据库。`resume` 不清零已用预算。配置和存储字段见[数据库设计](DATABASE.md)，命令语义见[人工命令](COMMANDS.md)。
+更新任务限制时，启动原文保持不变，当前限制及其变更来源另存数据库。`resume` 不清零已用预算。配置和存储字段见[数据库设计](database.md)，命令语义见[人工命令](commands.md)。
 
 实现入口：[config/index.ts](../../src/config/index.ts)、[llm/request.ts](../../src/llm/request.ts)、[pi/context.ts](../../src/pi/context.ts)。
 

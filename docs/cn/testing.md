@@ -1,17 +1,17 @@
 # 测试与验证范围
 
-[文档入口](README.md) · [开发](DEVELOPMENT.md) · [架构](ARCHITECTURE.md)
+[文档入口](README.md) · [开发](development.md) · [架构](architecture.md)
 
-测试按源码模块放在 `tests/<模块>/`，网页组件单元测试保留在 `web/src/`。使用临时 Git 仓库、独立 Pi 目录、本地 HTTPS Dashboard、回环 HTTP 控制 API 和确定性模型 provider，不需要付费 API。纯单元测试与真实 SDK、进程集成测试各自保留。
+各插件的独立测试放在 `packages/<插件>/tests/`。EvoResearch 的单元与集成测试按模块放在 `tests/<模块>/`，网页组件单元测试放在 `web/src/`。使用临时 Git 仓库、独立 Pi 目录、本地 HTTPS Dashboard、回环 HTTP 控制 API 和确定性模型 provider，不需要付费 API。纯单元测试与真实 SDK、进程集成测试各自保留。
 
-Vitest 保留模块目录，通过两个 project 区分测试环境：`core` 运行配置、任务、存储、领域及通用工具等不创建 Pi 宿主的测试；`runtime` 运行其余测试，并加载 Pi SDK。`core` 也可以使用临时文件和 SQLite，并不要求所有测试都只操作内存。分组规则在 [vitest.config.ts](../../vitest.config.ts)。
+Vitest 为两个插件分别设置 `subagents` 和 `background-bash` project。EvoResearch 的 `core` 运行配置、任务、存储、领域及通用工具等不创建 Pi 宿主的测试；`runtime` 运行根目录下的其余测试，并加载 Pi SDK。`core` 也可以使用临时文件和 SQLite，并不要求所有测试都只操作内存。分组规则在 [vitest.config.ts](../../vitest.config.ts)。
 
 ## 运行入口
 
 | 命令                | 范围                                                        |
 | ------------------- | ----------------------------------------------------------- |
 | `pnpm check`        | 运行时与网页 TypeScript，包括未使用的局部声明和参数         |
-| `pnpm test`         | 先构建完整项目，再运行 `tests/**/*.test.ts`                 |
+| `pnpm test`         | 构建完整项目，运行 EvoResearch 和两个插件的测试                 |
 | `pnpm test:ui`      | 网页数据模型、图表和 Markdown 等单元测试                    |
 | `pnpm test:browser` | 构建网页后运行 Chromium 页面、认证与重连测试                |
 | `pnpm check:pack`   | 隔离安装三个发行包和 Pi 宿主，验证 SDK 与资源加载 |
@@ -19,6 +19,8 @@ Vitest 保留模块目录，通过两个 project 区分测试环境：`core` 运
 按模块或单个文件运行：
 
 ```sh
+pnpm --filter @zaberko/pi-subagents test
+pnpm --filter @zaberko/pi-background-bash test
 pnpm exec vitest run tests/process tests/resources
 pnpm exec vitest run tests/pi/session-input.test.ts
 pnpm exec vitest run --project core
@@ -50,6 +52,8 @@ pnpm exec vitest run --project runtime tests/supervisor
 | [util](../../tests/util/)                                             | ID 与超时工具                                                                           |
 
 ## Fixture 与新增测试约定
+
+运行 `pnpm dev` 可在同一 Pi 会话中查看[后台任务通知](../../packages/background-bash/tests/fixtures/notifications.ts)和子任务面板。运行 `pnpm dev:subagents` 可直接打开子任务面板，附加 `--light` 使用亮色主题。[预览数据](../../packages/subagents/tests/fixtures/tasks.ts) 同时用于面板测试。预览使用隔离的 Pi 目录和内存会话，无需运行 EvoResearch 或连接模型。
 
 [support](../../tests/support/) 存放共享的 baseline、Pi 会话、HTTPS / HTTP 服务和进程样本；[fixtures](../../tests/fixtures/) 存放需要独立进程执行的测试宿主。[setup-pi.ts](../../tests/setup-pi.ts) 仅为 `runtime` project 提供开发依赖中的宿主 SDK，不启动研究，也不共享可变业务状态。连接自签名 HTTPS 服务的测试显式调用 [useTestHttps](../../tests/support/https.ts)，在该文件的测试结束后恢复原 dispatcher 并关闭测试连接池。
 
@@ -141,7 +145,7 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 [conversation-lifecycle](../../tests/ui/conversation-lifecycle.test.ts) 验证 TUI 的快照或实时会话请求失败时清空 TPS 和压缩状态，同时保留对话、模型及上下文。重连从新快照开始。已结束 Worker 和审查读取保存记录。打开审查时选中最新轮次，新增审查时保留正在阅读的轮次，切换到尚无会话的轮次会清空上一轮正文。
 
-[浏览器状态隔离测试](../../tests/browser/state-isolation.spec.ts) 用受控请求顺序验证：旧历史请求失败不阻塞新游标；返回 Live 刷新期间控制禁用；全局回放和原生 session 更换能解除旧分页；回退时隐藏较晚对话和 system prompt；新候选计数不混入历史；同批重复提交只发送一次；Reviewer 新轮次尚无会话时不显示上一轮正文；旧快照响应不能覆盖 stop 通知。测试还检查实际连接标签与历史隔离、历史状态停用实时动画、图表选择在回放前后保留，以及向前加载同一产物时保留已验证内容。unknown run 日志允许尽力读取且不再轮询（包括研究重新运行后遗留的 unknown），早期历史不读取后来的日志。浏览器状态的范围与保留规则见 [UI 文档](UI.md#dashboard-浏览器状态边界)。
+[浏览器状态隔离测试](../../tests/browser/state-isolation.spec.ts) 用受控请求顺序验证：旧历史请求失败不阻塞新游标；返回 Live 刷新期间控制禁用；全局回放和原生 session 更换能解除旧分页；回退时隐藏较晚对话和 system prompt；新候选计数不混入历史；同批重复提交只发送一次；Reviewer 新轮次尚无会话时不显示上一轮正文；旧快照响应不能覆盖 stop 通知。测试还检查实际连接标签与历史隔离、历史状态停用实时动画、图表选择在回放前后保留，以及向前加载同一产物时保留已验证内容。unknown run 日志允许尽力读取且不再轮询（包括研究重新运行后遗留的 unknown），早期历史不读取后来的日志。浏览器状态的范围与保留规则见 [UI 文档](ui.md#dashboard-浏览器状态边界)。
 
 [会话分页浏览器测试](../../tests/browser/session-pagination.spec.ts) 验证上滚补页与重试、新消息到达时保持阅读位置，以及回放期间复用已加载对话、暂停补页。
 
@@ -151,11 +155,11 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 [Supervisor 所有权测试](../../tests/supervisor/ownership.test.ts) 覆盖仓库移走后在原路径启动研究、清理结果提交前保留凭据，以及凭据缺失后的人工确认。[Dashboard HTTPS 测试](../../tests/server/http.test.ts) 检查默认模式接受 SSH 转发所用的不同浏览器端口，以及严格模式下的主机名和端口校验。
 
-[模型并发回归](../../tests/pi/session-extensions.test.ts) 检查模型请求限额和独立插件请求。[子 Agent 测试](../../tests/delegation/) 检查委派、消息、停止与会话恢复。
+[模型并发回归](../../tests/pi/session-extensions.test.ts) 检查模型请求限额和独立插件请求。[子 Agent 测试](../../packages/subagents/tests/) 检查委派、消息、停止与会话恢复。
 
 [角色隔离测试](../../tests/pi/role-scope.test.ts) 检查并发角色的模型、工具和命令归属。
 
-[后台命令测试](../../tests/background/) 覆盖独立插件、实验适配和通知去重。
+[后台 Bash 测试](../../packages/background-bash/tests/) 验证独立插件。[研究角色的后台命令测试](../../tests/background/) 覆盖实验适配和通知去重。
 
 `check:pack` 另行验证发行包不安装本地 Pi 副本、后台入口完整，并使用实际宿主 SDK 分别验证随主包加载和独立加载两个插件，执行子任务与后台命令。它也会用已安装插件里的迁移 SQL 升级临时旧库。
 
@@ -166,7 +170,7 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 - 本地模型、SDK 和 PTY 测试不代表付费模型长期运行，不证明所有第三方 UI 插件兼容，也未覆盖所有崩溃时刻、真实 GPU 续算和文件系统故障。
 - 测试通过只证明构造出的场景。文档修改仍需核对协议、prompt、参数、可执行示例及链接，不能把文档描述视为支持证据。
 
-平台与恢复边界见[存储与恢复](STORAGE.md)，插件边界见[Subagent 集成](SUBAGENTS.md)。
+平台与恢复边界见[存储与恢复](storage.md)，插件边界见[Subagent 集成](architecture.md#插件与研究角色)。
 
 `pnpm dev:fixtures` 的 Population 中，第一个 Worker 有一次失败和两次成功的实验。成功的两次都在 Worker 提交结果前写入记录，供回放和结果展示使用。每次实验的日志文件可在当前视图查看。运行中的场景还包含一个尚未结束的实验。
 
@@ -176,7 +180,7 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 [Dashboard 演示测试](../../tests/browser/development.spec.ts) 通过统一开发命令启动三种场景，检查端口占用时的启动、浏览器认证、暂停与停止时的输入权限，以及退出清理。
 
-`pnpm dev:fixtures-10k` 用于手动测试两个界面在大量历史下的表现。[TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 在独立的准备阶段生成一次完整的 10k Git 和 SQLite 数据，再分别验证并发启动与回放、父代与指标、Git 产物与 Worker 查询、TUI 列表尾部。生成阶段有独立的防挂死上限。启动方式和可测试的界面见[开发指南](DEVELOPMENT.md#10000-个-worker-的界面预览)。
+`pnpm dev:fixtures-10k` 用于手动测试两个界面在大量历史下的表现。[TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 在独立的准备阶段生成一次完整的 10k Git 和 SQLite 数据，再分别验证并发启动与回放、父代与指标、Git 产物与 Worker 查询、TUI 列表尾部。生成阶段有独立的防挂死上限。启动方式和可测试的界面见[开发指南](development.md#10000-个-worker-的界面预览)。
 
 历史累计用量的回归测试见 [research-usage.test.ts](../../tests/server/research-usage.test.ts) 和 [usage-api.test.ts](../../tests/server/usage-api.test.ts)：覆盖跨 refresh、独立父子会话、摘要与 subagent 去重，以及后续记录不混入较早历史；主角色消息与 event 同毫秒、时钟回退、会话替换、初始化失败用量的历史归属，以及同一会话保留旧恢复来源时的统计连续性也有覆盖。强杀时长估算见 [interruption-recovery.test.ts](../../tests/supervisor/interruption-recovery.test.ts) 和 [research-timing.test.ts](../../tests/store/research-timing.test.ts)：覆盖完整原生记录、半行、缺失文件、恢复期间的取消输出、重复核对与重启隔离。
 

@@ -1,6 +1,6 @@
 # 架构与角色协作
 
-[文档目录](README.md) · [上下文](CONTEXT.md) · [工具](TOOLS.md) · [数据库](DATABASE.md)
+[文档目录](README.md) · [上下文](context.md) · [工具](tools.md) · [数据库](database.md)
 
 pi-evoresearch 是 Pi 扩展。Supervisor 独立运行在后台，每个 Researcher、Worker、Reviewer 在自己的 Node.js 进程中运行 Pi `AgentSession`。前台 Pi 的 view 连接 Supervisor 的随机回环控制 API；Dashboard 网页服务按需运行在当前 Pi 中，将已认证的 API 请求和 SSE 转发给同一 Supervisor，负责展示和输入，不持有角色会话。网页服务随 stop、detach、切换 attachment 或退出 Pi 关闭，后台研究独立于前台生命周期。Supervisor 是 TypeScript 管理程序，不是第四个研究 Agent。
 
@@ -20,7 +20,13 @@ pi-evoresearch 是 Pi 扩展。Supervisor 独立运行在后台，每个 Researc
 
 Researcher 的 assignment 类似人给实现者的 prompt：说明方向、依据和必要约束，不要求预先完成代码调查或逐文件实现方案。Worker 自己解决实现细节。Reviewer 检查研究意图和明确要求，不预测最终指标。
 
-各角色可通过 `subagent_spawn` 委派子任务。只有 `launch_worker` 能创建种群成员，只有 `request_review` 能发起正式审查。详见 [Subagent 集成](SUBAGENTS.md)。
+### 插件与研究角色
+
+EvoResearch 随主包加载[子 Agent](pi-subagents.md) 和[后台 Bash](pi-background-bash.md)。普通 Pi 会话也能单独使用这两个插件。研究角色运行在各自的后台进程中，不依赖前台 Pi 的界面。
+
+各角色通过 `subagent_spawn` 在本进程内委派子任务。Researcher 额外提供 `research-explorer`，用于跨 Worker 核实代码和实验。子 Agent 不占 Worker 名额，受所属角色的目录限制、工具权限、模型请求调度和用量统计约束。插件的任务并发上限和研究的 LLM 请求上限分别生效。
+
+只有 `launch_worker` 能创建种群成员，只有 Worker 调用 `request_review` 才能发起正式审查。子 Agent 不能代替研究角色提交结果、执行正式实验或审批。
 
 ## 一次研究的调用关系
 
@@ -81,7 +87,7 @@ sequenceDiagram
 
 种群树只表达代码父代。引用其他 Worker 的报告、调用 Reviewer 或启动 Subagent，都不会增加代码父代边。
 
-会话如何截取、摘要和保留工具交互见 [CONTEXT.md](CONTEXT.md)。
+会话如何截取、摘要和保留工具交互见 [context.md](context.md)。
 
 ## 退出与恢复的职责
 
@@ -97,7 +103,7 @@ ProcessGuard 处理进程及其命令后代的终止；`supervisor/processes.ts`
 
 Researcher 忙碌时，Worker 更新保留在 SQLite inbox。当前工作、已有消息队列和自动恢复处理完后，Pi 的 `agent_before_settle` 领取当时全部未交付的系统通知：Worker 更新合并在第一条，其他通知按原顺序各保留一条；整批进入上下文后再请求一次模型。若通知在 Researcher 已经空闲后才到达，runner 轮询通过原生消息接口唤醒它。两处共用批次读取与消息构造逻辑，不再提前排入占位通知。每条 Worker 通知都包含 Worker ID、状态、描述和分支。未交付时提供分配的 worktree 路径。完成和放弃通知提供最终提交和报告的 Git 引用，完成通知另附结果或超长结果的 Git 引用。Researcher 按需读取报告正文。批次确定后新完成的 Worker 留给下一批。
 
-消息写入原生会话并持久化后才确认 inbox。refresh 在原进程、原 Agent 中替换上下文；刷新期间未交付消息保留，完成后继续投递。框架不把整个 Researcher 的 `followUpMode` 改为 `all`，人工 queue/steer 和其他插件继续使用各自的正常机制。完整的消息构成见[上下文的通知章节](CONTEXT.md#通知如何进入上下文)。
+消息写入原生会话并持久化后才确认 inbox。refresh 在原进程、原 Agent 中替换上下文；刷新期间未交付消息保留，完成后继续投递。框架不把整个 Researcher 的 `followUpMode` 改为 `all`，人工 queue/steer 和其他插件继续使用各自的正常机制。完整的消息构成见[上下文的通知章节](context.md#通知如何进入上下文)。
 
 [ResearcherInbox](../../src/runner/researcher-inbox.ts) 管理人工输入、消息确认和输入错误反馈；[NotificationInbox](../../src/runner/notification-inbox.ts) 统一构造系统通知批次，在本轮收尾或空闲时投递。人工命令先保存并确认投递尝试，再通过 Pi 原生输入接口执行，避免角色重启后重复执行不确定的命令。
 
@@ -122,7 +128,7 @@ inbox 为空时不扫描会话。一次检查中已写入会话的消息共用�
 
 正式实验要求实现已经批准，运行中的审查阻止实验；审查进程失败不覆盖已有结论。程序保存 run 输出产生的提交可以沿用原批准：沿数据库登记的 output_commit 的 Git 父提交链逐步验证单一父提交及对应 run 目录内的改动，再选择链上最新有效审查结论；不跨过 Worker 自行创建的提交。准入写入前再次核对 HEAD 和审查记录未变化。每次实验结束、日志关闭且工作区检查通过后，程序校验并提交该 run 输出，再通知 Worker。干净回退可以移除当前分支上的后续 runs；数据库和固定 Git 引用保留这些运行的历史。聚合只纳入 output_commit 仍为交付 HEAD 祖先、且 code_commit 与当前适用批准一致的成功 runs。完成保存 result/report 后固定 final_commit。审查结束时核对工作区仍未变化。
 
-正式结果来自最终实现的全部符合条件的成功运行，不能挑 best/last。主指标和完整数值型辅助观测由程序复算均值。单目标比较保留所有并列最佳；多目标按全部 primary 计算 Pareto 前沿，包括 baseline。任务正文中的额外接受条件由 Agent 判断。详见 [TASKS.md](TASKS.md)。
+正式结果来自最终实现的全部符合条件的成功运行，不能挑 best/last。主指标和完整数值型辅助观测由程序复算均值。单目标比较保留所有并列最佳；多目标按全部 primary 计算 Pareto 前沿，包括 baseline。任务正文中的额外接受条件由 Agent 判断。详见 [tasks.md](tasks.md)。
 
 ## 运行生命周期
 
@@ -134,7 +140,7 @@ Pi 原生重试结束后，模型请求失败进入 `api_error`，保留原角�
 
 已暂停时重复 pause 跳过；resume 只接受暂停研究，在同一事务中恢复当前 API 等待角色并将研究设为 running，不等待 Researcher 初始化完成。恢复只选择当前 Supervisor 持有、尚未结束且处于 `api_error` 的角色，不扫描历史 Reviewer 重启旧审查。API 恢复继续原生模型流程，不新增 Continue、摘要或请求副本；故障 Researcher 确认旧角色收尾后设为 starting，重新打开原会话。文件完整性或身份校验失败时再次失败并暂停；缺失工具返回沿用 Pi 原生请求转换，不补写结果或回退到摘要。原本 starting 的初始化随解除暂停继续，不另建角色；原本 idle 的角色不被额外唤醒。running 状态拒绝重复 resume，恢复后可再次 pause。stop 完整收尾后记录 stopped；显式从旧研究派生仍是独立的上下文初始化流程。
 
-首次交互式 start 成功后自动 attach 并打开研究面板，后续命令针对它。同一 Git 项目（含关联 worktree）同时只允许一项运行中的研究。新 Pi 使用 `attach [research_id]` 连接当前工作区的研究。指定 ID 也要求本地研究目录存在且数据库中的项目根目录匹配。`view` 和 `dashboard` 只使用当前连接，不隐式选择。关闭面板、浏览器或前台 Pi 不停止研究；`stop` 才取消角色、托管进程并收尾留档。后台化不意味着系统重启后自动恢复。重新 start 从旧研究派生的规则和平台限制见 [STORAGE.md](STORAGE.md)。
+首次交互式 start 成功后自动 attach 并打开研究面板，后续命令针对它。同一 Git 项目（含关联 worktree）同时只允许一项运行中的研究。新 Pi 使用 `attach [research_id]` 连接当前工作区的研究。指定 ID 也要求本地研究目录存在且数据库中的项目根目录匹配。`view` 和 `dashboard` 只使用当前连接，不隐式选择。关闭面板、浏览器或前台 Pi 不停止研究；`stop` 才取消角色、托管进程并收尾留档。后台化不意味着系统重启后自动恢复。重新 start 从旧研究派生的规则和平台限制见 [storage.md](storage.md)。
 
 Researcher 的人工输入、queue/steer 和研究管理命令统一提交给 Supervisor。它检查研究状态并投递给所属角色，不替 Researcher 做研究决策；研究策略和 proposal 编排仍由 Researcher 承担。完成的对话以 Pi 原生 session 为准，运行中的会话信息从角色进程传回，前台断开不取消已接受的工作。进程意外退出后不自动重放未知结果的工具调用。
 
@@ -172,7 +178,7 @@ Supervisor 的 [coordinator.ts](../../src/llm/coordinator.ts) 把每次 Agent �
 | [ui/](../../src/ui/panel.ts)、[web/](../../web/src/app/App.tsx)                                                         | TUI 与浏览器；TUI 面板管理导航和交互，Agents、Population、Settings 的页面展示各自独立                                                                                                                                                                                                                          |
 | [dev/](../../src/dev/fixtures.ts)                                                                                       | 本地网页演示数据，不进入发行 runtime                                                                                                                                                                                                                                                                           |
 
-[store/paths.ts](../../src/store/paths.ts) 在数据库记录和运行时对象之间转换路径。[store/event-paths.ts](../../src/store/event-paths.ts) 对历史事件中的框架字段执行相同转换。Agent、TUI 和 Dashboard 使用 Store 还原的路径，存储规则见[数据库设计](DATABASE.md#路径如何还原)。
+[store/paths.ts](../../src/store/paths.ts) 在数据库记录和运行时对象之间转换路径。[store/event-paths.ts](../../src/store/event-paths.ts) 对历史事件中的框架字段执行相同转换。Agent、TUI 和 Dashboard 使用 Store 还原的路径，存储规则见[数据库设计](database.md#路径如何还原)。
 
 `supervisor/main.ts` 管理正在运行的进程与角色权限，`supervisor/service.ts` 校验并变更持久状态，二者不互相代替。[operation-queue.ts](../../src/supervisor/operation-queue.ts) 单独管理 SQLite 邮箱的并发派发与实验入场顺序；角色所有权检查仍在 Supervisor。[store/snapshot.ts](../../src/store/snapshot.ts) 负责实时状态与历史快照的读取投影，统一通过 Store 的读事务调用。Worker 版本的具体检查由 [evaluation/validation.ts](../../src/evaluation/validation.ts) 组合：
 
@@ -193,7 +199,7 @@ Supervisor 的 [coordinator.ts](../../src/llm/coordinator.ts) 把每次 Agent �
 
 TUI 和浏览器共享的 Agent 列表模型位于 [ui/agents.ts](../../src/ui/agents.ts)，不导入 Pi 的渲染组件；原生终端展示位于 [ui/agents-view.ts](../../src/ui/agents-view.ts)。修改交互时在面板中处理，修改页面布局时在对应的展示模块中处理。
 
-后台命令与角色等待、退出的配合见 [后台 Shell 任务](BACKGROUND.md)。任务管理仍在本插件内；进程执行与通知是共享模块，没有新增独立安装包。
+后台命令与角色等待、退出的配合见 [研究角色的后台命令与正式实验](experiments.md)。任务管理和完成通知由后台 Bash 插件提供，正式实验的调度、校验和归档由 EvoResearch 负责。
 
 Worker 可主动 abandoned 并保存证据报告；Researcher 可 stop_worker 单独取消。Supervisor 先记录 cancelling，停止所属角色并确认退出，再记录 cancelled；不覆盖已登记报告的收尾流程。成功、放弃、失败及取消通知共用收尾批量投递。
 

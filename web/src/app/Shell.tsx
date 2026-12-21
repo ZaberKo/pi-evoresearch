@@ -34,7 +34,7 @@ export const pages: readonly {
 
 /**
  * Pythagoras tree on the Kepler triangle: the green lineage and the grey
- * branches grown from it. Construction and usage: docs/cn/BRAND.md.
+ * branches grown from it. Construction and usage: docs/cn/brand.md.
  */
 export function BrandMark() {
   return (

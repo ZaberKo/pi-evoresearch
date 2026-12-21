@@ -1,6 +1,6 @@
 # 研究任务与测量约定
 
-[文档入口](README.md) · [准备和启动](USAGE.md) · [Agent 工具](TOOLS.md)
+[文档入口](README.md) · [准备和启动](usage.md) · [Agent 工具](tools.md)
 
 框架不内置某种优化目标或实验方法。一项研究由两个文件定义：Markdown 告诉 Agent 要研究什么、允许怎样做；配套 JSON 告诉程序如何校验测量和比较结果。
 
@@ -15,7 +15,7 @@
 
 `/evoresearch check` 和 `start` 根据 Pi 当前工作目录确定 Git 仓库，再读取仓库根目录的 `research.md` 与 `research_spec.json`，不接受路径参数。`start` 的可选 `user_prompt` 是给 Researcher 的本次启动输入，不作为文件路径解析，也不改写任务文件。两个文件都须位于仓库根目录并已提交；命令也可从该仓库的子目录执行。`resume` 同样不接受路径参数，但读取已连接研究保存的任务原路径，因此从其他目录 attach 后仍可使用；只修改任务限制时不要求先提交，仓库、baseline、任务正文和 spec 必须保持一致。
 
-运行时保存启动时两份文件的原文。修改磁盘文件不会自动改变已运行研究；`resume` 发现 `research.md` 里的限制与当前生效限制不同时更新任务限制，数据库另外记录限制来源，启动原文继续保留。详情见[数据库设计](DATABASE.md)。
+运行时保存启动时两份文件的原文。修改磁盘文件不会自动改变已运行研究；`resume` 发现 `research.md` 里的限制与当前生效限制不同时更新任务限制，数据库另外记录限制来源，启动原文继续保留。详情见[数据库设计](database.md)。
 
 ## Markdown 的 YAML 与正文
 
@@ -115,10 +115,10 @@ prepare 应验证脚本输出与两份 Schema 的完整契约：实际单次测�
 
 ## 正式实验的文件交接
 
-Worker 通过 `background_bash({command, evaluation: true})` 声明正式实验。返回时可能仍是排队或执行中，需等待最终结果；具体见 [后台 Shell 任务](BACKGROUND.md)。框架根据 SQLite 分配下一个 `run-<n>/`，在执行 command 前创建输出目录；评估脚本接收这个已存在的目录，并把 `metrics.json` 写进去。失败运行保留编号。
+Worker 通过 `background_bash({command, evaluation: true})` 声明正式实验。返回时可能仍是排队或执行中，需等待最终结果；具体见 [研究角色的后台命令与正式实验](experiments.md)。框架根据 SQLite 分配下一个 `run-<n>/`，在执行 command 前创建输出目录；评估脚本接收这个已存在的目录，并把 `metrics.json` 写进去。失败运行保留编号。
 
-框架不根据命令字符串猜测是否为实验，也不自动发现或预约 GPU。设备、线程、固定输入和 setup 由任务及 assignment 约定，Worker 在命令中落实。具体参数和失败处理见[工具参考](TOOLS.md)。
+框架不根据命令字符串猜测是否为实验，也不自动发现或预约 GPU。设备、线程、固定输入和 setup 由任务及 assignment 约定，Worker 在命令中落实。具体参数和失败处理见[工具参考](tools.md)。
 
-重要运行产物和测量应随 Git 留档，大文件使用 Git LFS。任务正文还应说明需要保留哪些证据、如何复现、哪些外部输入可以通过固定路径或 setup 获得。文件布局见[存储与恢复](STORAGE.md)。
+重要运行产物和测量应随 Git 留档，大文件使用 Git LFS。任务正文还应说明需要保留哪些证据、如何复现、哪些外部输入可以通过固定路径或 setup 获得。文件布局见[存储与恢复](storage.md)。
 
 启动检查确认 Git/LFS 可用、LFS clean filter 已配置，并通过 Git LFS 原生 `fsck --pointers --objects` 校验提交中的指针和本地 LFS 对象内容，遵循 Git 的属性宏、嵌套规则和覆盖语义，不再自行解析 `.gitattributes`。尚未产生大文件时不会用示例文件名推测规则；准备阶段必须为实际 checkpoint 等大文件配置 LFS 并核对归档结果。

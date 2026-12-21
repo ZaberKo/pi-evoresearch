@@ -68,13 +68,13 @@ pi
 
 也可以在 Pi 内使用 `/login` 登录 (eg: `/login zai`)，在 Bash 中用 `uv venv`、`uv sync` 等准备项目依赖。网页搜索配置位于 `~/.pi/agent/web-search.json`，详见 [pi-web-access 文档](https://github.com/nicobailon/pi-web-access#install)。退出 Pi 返回 Bash；退出 Bash 结束容器。
 
-项目目录可被容器内的 Agent 修改。优先挂载完整 Git 仓库；若挂载已有 worktree，其 `.git` 指向的主仓库路径也必须在容器内有效。插件位于 `/opt/pi-evoresearch`。准备和研究流程见 [使用指南](../docs/cn/USAGE.md)，PyTorch 示例见 [nas-guide.md](../examples/nas-guide.md)。
+项目目录可被容器内的 Agent 修改。优先挂载完整 Git 仓库；若挂载已有 worktree，其 `.git` 指向的主仓库路径也必须在容器内有效。插件位于 `/opt/pi-evoresearch`。准备和研究流程见 [使用指南](../docs/cn/usage.md)，PyTorch 示例见 [nas-guide.md](../examples/nas-guide.md)。
 
 Podman 和普通 Docker 版本已声明 Pi 状态的 `VOLUME`：分别为 `/root/.pi` 和 `/home/pi/.pi`。上述 Podman/Docker 运行命令会自动创建匿名卷，并填入镜像中的 Pi 配置和插件。配置、登录、会话和研究数据库保存在这个卷中；每次 `run` 创建新的匿名卷，重启同一容器则继续使用原卷。如果添加 `--rm`，容器退出时匿名卷也会被删除。更新 Pi 和插件时调整相应 ARG 并重建镜像；已有卷中的插件不会被新镜像自动替换。
 
 ## 保留已有研究
 
-更换镜像前，在原容器里用旧版 EvoResearch 停止共用数据库的所有研究，再退出 Pi。新容器沿用原来的 Pi 状态卷和项目挂载路径，以便数据库中的工作目录和会话路径仍然可用。如果更新后的扩展提示升级数据库，在该容器里执行 `/evoresearch migrate-db`，命令会把备份保存在同一个状态卷里并打印路径。[数据库迁移](../docs/cn/DATABASE.md#数据库迁移)
+更换镜像前，在原容器里用旧版 EvoResearch 停止共用数据库的所有研究，再退出 Pi。新容器沿用原来的 Pi 状态卷和项目挂载路径，以便数据库中的工作目录和会话路径仍然可用。如果更新后的扩展提示升级数据库，在该容器里执行 `/evoresearch migrate-db`，命令会把备份保存在同一个状态卷里并打印路径。[数据库迁移](../docs/cn/database.md#数据库迁移)
 
 ## Dashboard 和 GPU
 

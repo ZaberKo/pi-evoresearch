@@ -1,8 +1,8 @@
 # 安装、更新与开发
 
-[文档入口](README.md) · [架构与代码导航](ARCHITECTURE.md) · [测试](TESTING.md)
+[文档入口](README.md) · [架构与代码导航](architecture.md) · [测试](testing.md)
 
-日常使用见[使用指南](USAGE.md)。本项目需要 Node.js、Git、Git LFS、pnpm，以及已配置模型的 Pi；Node.js 环境要求见 [package.json](../../package.json) 的 `engines`，JavaScript/TypeScript 开发统一使用 pnpm。
+日常使用见[使用指南](usage.md)。本项目需要 Node.js、Git、Git LFS、pnpm，以及已配置模型的 Pi；Node.js 环境要求见 [package.json](../../package.json) 的 `engines`，JavaScript/TypeScript 开发统一使用 pnpm。
 
 后台 Supervisor 和角色子进程需要可从磁盘导入的 Pi SDK，因此启动研究需使用 Node.js 安装的 Pi。仅在宿主内提供虚拟模块、没有对应 SDK 文件的 standalone Pi 不支持此后台运行方式；启动检查会明确报错，不会把内存函数序列化给子进程或悄悄安装另一套 SDK。
 
@@ -37,12 +37,14 @@ Pi 不需要单独开启开发者模式，本地安装直接引用该目录，�
 | `pnpm build:runtime`                     | 先构建插件，随后编译扩展后端 TypeScript，清理失去源码的旧产物，并复制英文角色 system prompt 和 Agent 定义；不监控文件 |
 | `pnpm build:web`                         | 构建浏览器页面到 `dist/web`；执行一次后结束                                                     |
 | `pnpm build`                             | 顺序构建 runtime 和 web                                                                         |
+| `pnpm dev [--light]` | 在同一个 Pi 会话中预览后台任务通知和子任务面板 |
+| `pnpm dev:subagents [--light]` | 用模拟任务预览 Pi 的 `/subagents` 面板，默认暗色 |
 | `pnpm dev:fixtures`                      | 启动临时演示 API 和 Vite，打印运行中的 Dashboard 示例链接                                      |
 | `pnpm dev:fixtures <dashboard\|tui> [状态]` | 预览所选界面，状态可选 `running`、`paused` 或 `stopped`                                          |
 | `pnpm dev:fixtures-10k <dashboard\|tui> [状态]` | 用同一套界面预览 10,000 个 Worker 的研究，参数和默认值与 `dev:fixtures` 一致 |
 | `pnpm dev:web`                           | 仅启动 Vite，用于连接已有研究 API                                                               |
 | `pnpm check`                             | 检查运行时与网页 TypeScript，包括未使用的局部声明和参数                                         |
-| `pnpm test` / `test:ui` / `test:browser` | 运行层、Dashboard 单元及浏览器测试；范围见[测试](TESTING.md)                                  |
+| `pnpm test` / `test:ui` / `test:browser` | 运行层、Dashboard 单元及浏览器测试；范围见[测试](testing.md)                                  |
 | `pnpm check:pack`                        | 构建打包并在干净 pnpm 项目验证安装与资源发现                                                    |
 | `pnpm pi-sync`                           | 按锁文件安装依赖、类型检查并构建；本地插件代码更新后、重载前执行                                |
 
@@ -58,7 +60,7 @@ pnpm pi-sync
 
 `pnpm pi-sync` 依次执行 `pnpm install --frozen-lockfile`、`pnpm check` 和 `pnpm build`。依赖与锁文件未变时，安装会很快结束。刚修改 `package.json` 并需要写回锁文件时，改用 `pnpm install`，不要加 `--frozen-lockfile`。
 
-重启更新后的 Pi。若提示升级数据库，先执行 `/evoresearch migrate-db`，再用 `attach` 连接已有研究，或用 `start` 新建研究或从旧研究派生。只退出或重启前台 Pi 不会停止后台 Supervisor。[数据库迁移](DATABASE.md#数据库迁移)
+重启更新后的 Pi。若提示升级数据库，先执行 `/evoresearch migrate-db`，再用 `attach` 连接已有研究，或用 `start` 新建研究或从旧研究派生。只退出或重启前台 Pi 不会停止后台 Supervisor。[数据库迁移](database.md#数据库迁移)
 
 入口 `extensions/evoresearch.ts` 导入编译后的 `dist/host.js`。`/reload` 不会编译，也不能替换已在运行的 Supervisor 或保证清除 ESM 缓存；它不是 runtime 热升级。不要在重要实验运行中替换运行时代码。
 
@@ -72,7 +74,7 @@ pnpm pi-sync
 
 在 `src/store/format.ts` 更新数据格式号，并登记从上一格式升级到下一格式的 SQL。没有登记的步骤会使整条迁移路径在执行前报错。格式 11 的建表脚本用于建立 Drizzle Kit 的结构基线，现有 11 版库从 `11 → 12` 的 SQL 开始执行。
 
-用 `pnpm exec drizzle-kit check` 校验迁移文件历史，再将迁移应用到临时旧库，核对当前结果和历史回放。用 `pnpm check:pack` 验证安装后的插件能找到并执行随包发布的 SQL。[测试与验证](TESTING.md)
+用 `pnpm exec drizzle-kit check` 校验迁移文件历史，再将迁移应用到临时旧库，核对当前结果和历史回放。用 `pnpm check:pack` 验证安装后的插件能找到并执行随包发布的 SQL。[测试与验证](testing.md)
 
 ## 网页调试
 
@@ -101,7 +103,11 @@ Vite 代理 `/api` 到 Dashboard 服务；生产使用时 HTTPS 服务直接提�
 
 ## TUI 调试
 
-在仓库的交互式终端运行以下任一命令。默认场景是 `running`。
+在仓库根目录运行 `pnpm dev`，亮色主题用 `pnpm dev --light`。Pi 首先显示一条 [后台任务通知](pi-background-bash.md#预览完成通知)。按 B 追加下一条通知，按 S 打开[子任务面板](pi-subagents.md#本地预览)。Esc 逐层返回，在对话中按 Esc 退出预览。只看子任务面板可直接运行 `pnpm dev:subagents`。
+
+预览从插件源码加载，使用临时目录和模拟数据，不读取个人 Pi 配置、不调用模型，也不执行示例命令。
+
+预览 EvoResearch 研究面板时，在仓库的交互式终端运行以下任一命令。默认场景是 `running`。
 
 ```sh
 pnpm dev:fixtures tui
@@ -169,7 +175,7 @@ node --inspect-brk=127.0.0.1:9229 /absolute/path/to/pi-evoresearch/node_modules/
 
 编辑器通过 Node Attach 连接 9229，继续运行；构建包含 source map，可在 `src` 设置断点。该端口只调试前台 Pi；后台启动不继承 inspector 参数，避免多个角色争用同一端口。普通开发无需 inspector。
 
-依赖声明见 `package.json`，实际安装的依赖由 `pnpm-lock.yaml` 固定。更新依赖时同步锁文件，并运行[测试](TESTING.md)中的集成检查。
+依赖声明见 `package.json`，实际安装的依赖由 `pnpm-lock.yaml` 固定。更新依赖时同步锁文件，并运行[测试](testing.md)中的集成检查。
 
 Pi 核心包和 TypeBox 声明为可选 peer dependencies，运行时使用启动方 Pi 已安装的模块文件。这里的 optional 用于阻止包管理器自动补装另一套 SDK，并不表示可以缺少 Pi SDK。开发依赖另行安装这些包，供 TypeScript 和 tests 使用，不随发行包安装。研究从 Pi 命令启动，没有独立面向用户的研究 CLI；启动后的后台进程不依赖前台 Pi 保持存活。
 
@@ -179,7 +185,7 @@ Pi 核心包和 TypeBox 声明为可选 peer dependencies，运行时使用启�
 
 `web/` 是内部 pnpm 子项目，共用根锁文件；`tmp/` 中的参考仓库不进入 workspace 或发行包。
 
-`tests/` 与源码按模块对应分组，共享测试环境放在 `tests/support/`，独立测试宿主放在 `tests/fixtures/`。Vitest 的 `core` project 不加载完整 Pi SDK，`runtime` project 提供宿主 SDK；需要自签名 HTTPS 的测试单独启用测试连接池。修改模块时可先运行对应目录或 project，再按实际影响验证 SDK、后台进程或浏览器集成；目录、契约划分与清理约定见[测试](TESTING.md)。
+两个插件在各自的 `tests/` 目录维护独立测试和样本。EvoResearch 的 `tests/` 与源码按模块对应分组，共享测试环境放在 `tests/support/`，独立测试宿主放在 `tests/fixtures/`。Vitest 的 `core` project 不加载完整 Pi SDK，`runtime` project 提供宿主 SDK；需要自签名 HTTPS 的测试单独启用测试连接池。修改模块时可先运行对应目录或 project，再按实际影响验证 SDK、后台进程或浏览器集成；目录、契约划分与清理约定见[测试](testing.md)。
 
 ## 命令执行和文本解析
 
@@ -189,7 +195,7 @@ Pi 核心包和 TypeBox 声明为可选 peer dependencies，运行时使用启�
 
 Agent 的 Bash 工具按设计执行 shell 程序。正式实验先启动固定的等待脚本，完成进程登记后才放行 Agent 命令。命令传递由 Pi 的 shell 配置决定。Pi 1.8 起，Windows Git Bash 使用环境变量传递脚本，旧式 WSL 启动器使用 stdin。这两种方式都会对传给等待脚本的位置参数做单引号转义，保留其中的引号、换行和 `$()`。Windows 进程身份查询使用固定 PowerShell 程序，只插入已验证的正整数 PID。
 
-Markdown 正文不解析为研究规则或审查结论。YAML、JSON、Mongo 风格筛选由对应库解析；Git 的 NUL 分隔输出、原生 JSONL、Linux procfs 等按明确格式读取。Linux 进程记录格式异常时返回未知状态，不把解析失败解释成进程已经退出。LFS 声明检查的范围见[任务约定](TASKS.md)。
+Markdown 正文不解析为研究规则或审查结论。YAML、JSON、Mongo 风格筛选由对应库解析；Git 的 NUL 分隔输出、原生 JSONL、Linux procfs 等按明确格式读取。Linux 进程记录格式异常时返回未知状态，不把解析失败解释成进程已经退出。LFS 声明检查的范围见[任务约定](tasks.md)。
 
 ## 平台
 
@@ -197,9 +203,9 @@ Linux/WSL 已有真实 shell 和 PTY 测试。macOS 仍需真机验证。Windows
 
 平台自动选择。Guard detached 启动并保留 IPC，避免 Node/libuv 在 Agent 退出时先杀掉清理者；仍受外部宿主 Job 的限制。后台 Node 进程使用 `windowsHide`，命令 Job 清理期限使用单调时钟。Job 不可用时发出警告并使用 best-effort taskkill。确认角色和相关 Guard 的清理后，Supervisor 才释放 Worker 名额。
 
-各平台的 ProcessGuard 都把临时清理凭据写在 `state.sqlite` 同目录。框架核对凭据、将清理结果存入 SQLite，再删除临时文件。研究日志仍放在研究目录。凭据格式和人工恢复流程见[存储与恢复](STORAGE.md#外部进程与平台)。
+各平台的 ProcessGuard 都把临时清理凭据写在 `state.sqlite` 同目录。框架核对凭据、将清理结果存入 SQLite，再删除临时文件。研究日志仍放在研究目录。凭据格式和人工恢复流程见[存储与恢复](storage.md#外部进程与平台)。
 
-Windows Job 句柄所有权、先登记后执行、等待退出和错误分支有模拟测试，另有只在 Windows 运行的真实后代进程测试；Linux 测试通过不代表 Windows 内核行为已验证。进程范围和强杀时的日志限制见[存储与恢复](STORAGE.md)。
+Windows Job 句柄所有权、先登记后执行、等待退出和错误分支有模拟测试，另有只在 Windows 运行的真实后代进程测试；Linux 测试通过不代表 Windows 内核行为已验证。进程范围和强杀时的日志限制见[存储与恢复](storage.md)。
 
 ## 待讨论
 

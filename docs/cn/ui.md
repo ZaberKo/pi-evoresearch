@@ -1,8 +1,8 @@
 # TUI 与 Dashboard 架构
 
-[文档入口](README.md) · [数据设计](DATABASE.md) · [上下文与历史](CONTEXT.md)
+[文档入口](README.md) · [数据设计](database.md) · [上下文与历史](context.md)
 
-操作步骤和按键见[使用指南](USAGE.md)。本页说明界面数据的含义、实现方式和边界。
+操作步骤和按键见[使用指南](usage.md)。本页说明界面数据的含义、实现方式和边界。
 
 ## TUI 页面结构
 
@@ -125,7 +125,7 @@ Results 顶部的 **Shortcuts** 展开图表操作说明。每张趋势图、前
 
 Dashboard 的 Research instructions 展示完整研究 Markdown；assignment、Worker 报告和审查反馈也以文档阅读。网页通过 `react-markdown` 和 `remark-gfm` 渲染标题、列表、表格和代码块；`remark-frontmatter` 将 YAML 前置内容作为代码块完整显示，代码块和行内代码随当前主题显示，不把正文拆成一组由关键词推断的字段。
 
-Agent 可用 `list_workers` 按任务和报告正文筛选。列表返回 Worker 摘要和正式结果，`get_worker` 提供 assignment 和 report 路径供按需阅读。[工具参考](TOOLS.md#list_workers)
+Agent 可用 `list_workers` 按任务和报告正文筛选。列表返回 Worker 摘要和正式结果，`get_worker` 提供 assignment 和 report 路径供按需阅读。[工具参考](tools.md#list_workers)
 
 ## TUI 与 Pi 的关系
 
@@ -135,7 +135,7 @@ Agent 可用 `list_workers` 按任务和报告正文筛选。列表返回 Worker
 
 Researcher 会话默认浏览，输入框置灰；按 Enter、Ctrl+N（fullscreen 下也可点击输入框）启用编辑。输入统一经 Supervisor 投递到 Researcher 进程，由原生 `AgentSession.prompt()` 处理，保留 input hook、skill/模板展开、无需交互 UI 的已加载插件命令及 queue/steer；命令补全信息从角色进程读取。编辑状态下 Enter 在忙时使用 steer，空闲时正常开始对话；follow-up 快捷键在忙时排队。面板实现多角色页面、Population 列表和导航；`/evoresearch pause`、`resume`、`stop` 等管理命令在宿主 Pi 输入框执行，未适配的 Pi 内置命令同样回宿主执行。
 
-宿主 Pi 的 `/evoresearch` 命令补全与 help 分别说明 pause、resume、stop。pause 立即阻止三个正式角色的新对话和摘要请求，已发出的请求、工具和后台实验可以完成；消息输入禁用并清空草稿，不另外保留未发送文本。Researcher 的 API 错误和内部故障都暂停研究，保留错误原因。resume 恢复当前 API 等待角色并将研究设为 running；内部故障 Researcher 确认收尾后重新打开原会话，暂停中的初始化则继续。预算和 Worker 并发只限制新 Worker，不阻止已有角色恢复。stop 才取消角色和托管进程。完整边界见[命令参考](COMMANDS.md)。
+宿主 Pi 的 `/evoresearch` 命令补全与 help 分别说明 pause、resume、stop。pause 立即阻止三个正式角色的新对话和摘要请求，已发出的请求、工具和后台实验可以完成；消息输入禁用并清空草稿，不另外保留未发送文本。Researcher 的 API 错误和内部故障都暂停研究，保留错误原因。resume 恢复当前 API 等待角色并将研究设为 running；内部故障 Researcher 确认收尾后重新打开原会话，暂停中的初始化则继续。预算和 Worker 并发只限制新 Worker，不阻止已有角色恢复。stop 才取消角色和托管进程。完整边界见[命令参考](commands.md)。
 
 Dashboard 的研究控制在运行时显示 Pause，暂停后显示 Resume；错误恢复仍使用同一入口。研究 paused 时可 Resume，包括 Researcher 正在 starting 的情况；恢复开始后显示 Pause，可再次暂停后续模型请求。历史和只读条件下控制仍禁用。`api_error` 显示错误原因和等待恢复提示，但它仍是当前角色，不归入已结束 Agent；Reviewer 会话继续连接，等待实验的标签不能盖住 API 错误。实验是否仍在执行由 Evaluation 记录决定。
 
@@ -160,9 +160,9 @@ TUI 与 Dashboard 对话状态栏采用相同数据口径：
 
 页头显示研究标题和状态，下一行显示页签、Researcher 状态与模型并发。打开会话后，还显示会话位置和视图，例如 `Agents › Researcher` 和 `[Context]`，下方是会话文件路径。页脚以 Pi 的按键提示样式显示常用操作，宽度不足时在提示之间换行。Token 用量显示在 Agents 列表页标题右侧。选中的页签带括号，选中的 Agent 带箭头。Population 列表用分隔线隔开标题和条目，选中条目与 Settings 分组使用主题底色。运行、完成、等待和停止分别辅以 `●`、`✓`、`◷`、`○`，失败用 `!`，并显示状态文字。这些是普通 Unicode 字符。
 
-角色页不加载宿主的自定义 header/footer/editor，不依赖 `pi-powerline-footer`。后台角色启动时没有交互 UI，依赖 `session_start` 中 `hasUI` 判断的界面插件不会初始化其编辑器或页脚；打开面板不会重发启动事件。宿主 Pi 已安装的美化插件仍在宿主界面正常使用。其他边界见[插件集成](SUBAGENTS.md)。
+角色页不加载宿主的自定义 header/footer/editor，不依赖 `pi-powerline-footer`。后台角色启动时没有交互 UI，依赖 `session_start` 中 `hasUI` 判断的界面插件不会初始化其编辑器或页脚；打开面板不会重发启动事件。宿主 Pi 已安装的美化插件仍在宿主界面正常使用。其他边界见[插件集成](architecture.md#插件与研究角色)。
 
-后台角色进程的 stdout/stderr 在启动时直接重定向到 `logs/<role>-<id>-<nonce>.log`，包括插件的 `console.debug/log/info/warn/error`、异步回调和直接写入 stdout/stderr 的内容。不替换全局 console 方法，也不把这些诊断输出写入会话 JSONL 或模型上下文。Supervisor 的原始输出写入 `supervisor.log`。通过独立进程的输出重定向避免日志破坏前台 TUI；普通前台 Pi 自身的输出不受修改。文件位置见[存储说明](STORAGE.md#项目目录)。
+后台角色进程的 stdout/stderr 在启动时直接重定向到 `logs/<role>-<id>-<nonce>.log`，包括插件的 `console.debug/log/info/warn/error`、异步回调和直接写入 stdout/stderr 的内容。不替换全局 console 方法，也不把这些诊断输出写入会话 JSONL 或模型上下文。Supervisor 的原始输出写入 `supervisor.log`。通过独立进程的输出重定向避免日志破坏前台 TUI；普通前台 Pi 自身的输出不受修改。文件位置见[存储说明](storage.md#项目目录)。
 
 面板最终输出会移除 Pi 原生消息携带的 OSC 133 A/B/C 消息边界标记，避免反复重绘时在 iTerm2 左侧积累蓝色三角，并残留到退出面板之后。颜色、链接、图片和输入光标控制序列保留，宿主 Pi 自身的消息标记不受修改。已经留在终端中的标记不会因更新代码而自动消失。
 
@@ -174,7 +174,7 @@ Supervisor 在后台独立运行，正式角色分别运行在独立进程。`st
 
 TUI 实时会话通过 `/api/session-live` 读取角色内存快照及后续事件。事件携带角色实例标识与递增序号；断线、实例变化或事件缺口时重新读取快照，避免把不同会话的流式输出拼接起来。Supervisor 只保留有上限的临时事件缓冲；持久历史仍是原生 JSONL，这不是会话文件的解析缓存，也不用于恢复执行。
 
-`check` 和 `start` 会检查当前项目的历史记录。已有研究时给出提醒；确认旧进程异常退出后，补记中断状态并警告。从旧研究派生时创建新条目和 Researcher 会话。TUI 和 Dashboard 的实时视图会显示继承的 Worker、审查和 run。Dashboard 回放从最早来源研究的 Baseline 开始，沿当前派生路径依次读取各段的记录。每一帧只显示当时已有的 Worker、结果和会话。图表的 **Elapsed time** 累计各段研究用时，略过 stop 到下次 start 之间的空档。各段的预算独立计算。完整退出与恢复边界见[文件与恢复](STORAGE.md)。
+`check` 和 `start` 会检查当前项目的历史记录。已有研究时给出提醒；确认旧进程异常退出后，补记中断状态并警告。从旧研究派生时创建新条目和 Researcher 会话。TUI 和 Dashboard 的实时视图会显示继承的 Worker、审查和 run。Dashboard 回放从最早来源研究的 Baseline 开始，沿当前派生路径依次读取各段的记录。每一帧只显示当时已有的 Worker、结果和会话。图表的 **Elapsed time** 累计各段研究用时，略过 stop 到下次 start 之间的空档。各段的预算独立计算。完整退出与恢复边界见[文件与恢复](storage.md)。
 
 ## tmux
 
@@ -182,7 +182,7 @@ TUI 实时会话通过 `/api/session-live` 读取角色内存快照及后续事�
 
 本机 tmux 的真实 PTY 测试覆盖两种 Pi 模式下的切页、进入 Population 详情并滚动、窗口缩放、输入开关及退出后恢复宿主；regular 模式还检查打开面板后 tmux 的鼠标标志不变，fullscreen 模式检查点击与滚轮。测试使用独立 tmux server，不读取或修改用户配置；它不等于验证所有终端的桌面剪贴板。
 
-使用配置与复制边界见[使用指南](USAGE.md#tmux)。修改过的 Enter 由 Pi 自身解析，面板不另设一套 tmux 按键；Pi 自带 `docs/tmux.md` 说明了 extended keys 的配置要求。
+使用配置与复制边界见[使用指南](usage.md#tmux)。修改过的 Enter 由 Pi 自身解析，面板不另设一套 tmux 按键；Pi 自带 `docs/tmux.md` 说明了 extended keys 的配置要求。
 
 ## 会话与历史
 
@@ -220,9 +220,9 @@ Result、Settings 的配置对象、结构化指标和非对话文档中的 JSON
 
 服务默认使用 `https://127.0.0.1:40233`，可通过 `dashboard.host`、`dashboard.port` 设置；默认自动生成自签名证书，也可通过 `dashboard.tls` 指定证书。Dashboard 校验浏览器 Origin。设置 `dashboard.strict_host_check: true` 后，还会检查访问地址的主机名和端口。认证 token 位于打开链接的 URL fragment，前端将它保存在当前标签页的 sessionStorage，清除 fragment，并通过请求头访问 API；不使用 cookie。可选 `dashboard.basic_auth` 增加原生浏览器登录，API 仍校验 token，token 始终使用独立请求头，凭据不会返回给界面。token 只在当前 Dashboard 服务运行期间有效，stop、detach、切换 attachment 或退出 Pi 后，旧链接不能认证新服务。控制操作检查权限和研究身份，API 不提供任意文件路径读取，Worker 凭证不会随网页状态发送。完整链接是访问凭据，不要公开分享。
 
-这面向可信本机使用，不是多用户远程部署方案；同一系统用户本就可以读取本机状态与文件。正常 dashboard 与开发 Vite 的来源处理不同，开发连接方式见[开发指南](DEVELOPMENT.md)。
+这面向可信本机使用，不是多用户远程部署方案；同一系统用户本就可以读取本机状态与文件。正常 dashboard 与开发 Vite 的来源处理不同，开发连接方式见[开发指南](development.md)。
 
-页面目前读取完整状态快照，历史状态从事件重建。尚无超大种群按需加载或吞吐保证；性能范围以[测试](TESTING.md)为准。
+页面目前读取完整状态快照，历史状态从事件重建。尚无超大种群按需加载或吞吐保证；性能范围以[测试](testing.md)为准。
 
 ### Dashboard 浏览器状态边界
 

@@ -118,4 +118,4 @@ TUI 中选中 Researcher，按 Enter 查看对话，再按 Enter 开启输入；
 
 更新前，用旧版 EvoResearch 停止共用数据库的所有研究，并退出其他使用该库的 Pi。更换容器时，沿用原来的 Pi 状态卷和项目挂载路径。
 
-启动更新后的 Pi 后，若提示升级数据库，运行 `/evoresearch migrate-db`，再连接或开始研究。如果提示没有迁移路径，又想从空库开始，可以退出 Pi 并备份后移走或删除旧库。[数据库迁移](../docs/cn/DATABASE.md#数据库迁移)
+启动更新后的 Pi 后，若提示升级数据库，运行 `/evoresearch migrate-db`，再连接或开始研究。如果提示没有迁移路径，又想从空库开始，可以退出 Pi 并备份后移走或删除旧库。[数据库迁移](../docs/cn/database.md#数据库迁移)

@@ -1,6 +1,6 @@
 # Agent 工具参考
 
-[文档目录](README.md) · [人工命令](COMMANDS.md) · [调用关系](ARCHITECTURE.md)
+[文档目录](README.md) · [人工命令](commands.md) · [调用关系](architecture.md)
 
 本页说明暴露给模型的 tool call。基础工具由 Pi 提供，委派和后台命令由随包安装的两个插件提供；内部 `launch`、`review_result`、`close_worker` 等 Supervisor 方法不是模型可直接调用的工具。
 
@@ -20,7 +20,7 @@
 | `get_worker`                     | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
 | `get_result_frontier`            | 可用       | —      | 可用     | 随所属角色，Worker 助手不可用 |
 
-研究角色和助手通过受 ProcessGuard 管理的 `bash` 执行命令，不使用 Pi 独立的 `powershell` 工具。普通 Pi 会话的工具设置不受影响。Reviewer 的 Bash 仅供只读检查和低成本验证；正式实验只允许所属 Worker 执行。辅助 Agent 通过 `subagent_spawn` 异步启动；查询工具还必须符合其定义中的工具列表，注册不代表自动启用。基础文件工具与委派权限见 [SUBAGENTS.md](SUBAGENTS.md)。
+研究角色和助手通过受 ProcessGuard 管理的 `bash` 执行命令，不使用 Pi 独立的 `powershell` 工具。普通 Pi 会话的工具设置不受影响。Reviewer 的 Bash 仅供只读检查和低成本验证；正式实验只允许所属 Worker 执行。辅助 Agent 通过 `subagent_spawn` 异步启动；查询工具还必须符合其定义中的工具列表，注册不代表自动启用。基础文件工具与委派权限见 [插件与研究角色](architecture.md#插件与研究角色)。
 
 工具参数通过 Pi 的 schema 校验，业务层进一步检查身份、状态和证据。失败返回可修正的工具错误，不应把错误理解成成功接受。下面的 JSON 例子只说明接口形状；示例指标需替换为实际 spec 声明的字段。
 
@@ -58,7 +58,7 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 
 若工具报错，或 Researcher 已退出并完成收尾而仍未保存本次成功返回，则撤销这次未生效派发：确认所属进程退出，删除本次 worktree/分支；在一个事务中标记 failed、保留原因、退回 proposal 次数并使原请求返回失败。历史事件和接受回执保留用于审计，同一请求不能再次返回成功。暂停或 API 等待不触发撤销；正常启动后失败的 Worker 不退次数。其他工具沿用事务、去重和所属进程退出清理，不因返回缺失额外回滚文件或停止效果。
 
-同时保存派发会话的引用，供后续 Reviewer 提取摘要及近期对话文字；不会在 launch 时预先运行审查或摘要模型。来源边界见 [CONTEXT.md](CONTEXT.md#reviewer继承派发意图)。
+同时保存派发会话的引用，供后续 Reviewer 提取摘要及近期对话文字；不会在 launch 时预先运行审查或摘要模型。来源边界见 [context.md](context.md#reviewer继承派发意图)。
 
 ## refresh_researcher
 
@@ -72,7 +72,7 @@ Researcher 说明研究方向、依据和必要约束，Worker 自己调查代�
 { "handoff_path": "researcher_handoff.md" }
 ```
 
-路径相对于 Research 目录。调用前需结束本 Researcher 的辅助任务并完成结果交付，并结束或停止其后台 Shell 任务。当前完整工具批次结束后，原 Researcher 在同一进程、同一 Agent、同一会话文件中总结全部旧保留上下文，并用 Pi 的公开压缩记录和上下文重载接口继续。Full History 保留完整记录，Context 不保留旧对话尾部；summary 只包含历史研究讨论摘要；程序在后续继续消息中提供文件引用和 SQLite 的在途 Worker 简表，存在 handoff 时附上路径和读取说明，不注入正文。Worker 和 Reviewer 继续运行，未交付通知留在 inbox。详见 [refresh](CONTEXT.md#refresh保留历史上下文只保留-summary)。
+路径相对于 Research 目录。调用前需结束本 Researcher 的辅助任务并完成结果交付，并结束或停止其后台 Shell 任务。当前完整工具批次结束后，原 Researcher 在同一进程、同一 Agent、同一会话文件中总结全部旧保留上下文，并用 Pi 的公开压缩记录和上下文重载接口继续。Full History 保留完整记录，Context 不保留旧对话尾部；summary 只包含历史研究讨论摘要；程序在后续继续消息中提供文件引用和 SQLite 的在途 Worker 简表，存在 handoff 时附上路径和读取说明，不注入正文。Worker 和 Reviewer 继续运行，未交付通知留在 inbox。详见 [refresh](context.md#refresh保留历史上下文只保留-summary)。
 
 ## request_review
 
@@ -145,11 +145,11 @@ bash_job({ action: "stop", job_id: "job_abcdefghijkl" })
 
 默认等待完成通知，不为最终结果反复查询；只有要中途检查日志、决定继续或停止时才使用 get 的正数 wait。没有周期性进度通知。
 
-正式 Worker 还可声明 `evaluation:true`。即使命令退出码为 0，也要等到最终状态为 `succeeded` 才能确认测量结果已通过校验并保存。实验排队、运行和收尾期间，Worker 可用会话中已启用的只读文件工具查看日志。`bash`、`background_bash`、`subagent_*` 和 `send_message` 在此期间被禁用，确认实验停止或结束后才能修改实现。Reviewer 仍只用于只读、低成本检查。简化流程图、完整参数和生命周期见 [后台 Shell 任务](BACKGROUND.md#完成通知)。
+正式 Worker 还可声明 `evaluation:true`。即使命令退出码为 0，也要等到最终状态为 `succeeded` 才能确认测量结果已通过校验并保存。实验排队、运行和收尾期间，Worker 可用会话中已启用的只读文件工具查看日志。`bash`、`background_bash`、`subagent_*` 和 `send_message` 在此期间被禁用，确认实验停止或结束后才能修改实现。Reviewer 仍只用于只读、低成本检查。普通命令的参数见[后台 Bash](pi-background-bash.md)，实验结果的校验与存储见[正式实验](experiments.md#正式实验)。
 
 ## stop_worker
 
-Researcher 调用 `stop_worker({worker_id, reason})` 取消单个 Worker，reason 是非空说明。排队中的 Worker 不再启动；运行中的 Worker、其 Reviewer 和受管理任务收到停止信号。状态先记为 `cancelling`，直到角色、命令清理进程和已登记实验均确认退出后才记为 `cancelled`、释放名额并通知 Researcher。无法确认退出时保持 cancelling。保存分支、会话及取消原因，不要求模型生成最后报告。worktree 按[回收规则](STORAGE.md#清理与备份)处理。重复请求不会重复取消；已经登记报告、正在收尾或已结束的 Worker 保持原结果。
+Researcher 调用 `stop_worker({worker_id, reason})` 取消单个 Worker，reason 是非空说明。排队中的 Worker 不再启动；运行中的 Worker、其 Reviewer 和受管理任务收到停止信号。状态先记为 `cancelling`，直到角色、命令清理进程和已登记实验均确认退出后才记为 `cancelled`、释放名额并通知 Researcher。无法确认退出时保持 cancelling。保存分支、会话及取消原因，不要求模型生成最后报告。worktree 按[回收规则](storage.md#清理与备份)处理。重复请求不会重复取消；已经登记报告、正在收尾或已结束的 Worker 保持原结果。
 
 ## complete_worker
 

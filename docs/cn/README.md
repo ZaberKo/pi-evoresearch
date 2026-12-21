@@ -10,24 +10,32 @@ pi-evoresearch 通过 Pi 启动种群式研究：Supervisor 在独立后台进�
 
 | 想了解的问题                                               | 阅读                                |
 | ---------------------------------------------------------- | ----------------------------------- |
-| 如何准备项目、开始研究、查看结果                           | [使用指南](USAGE.md)                |
-| 三个 Agent 谁调用谁，哪些步骤并行、哪些等待                | [架构与角色协作](ARCHITECTURE.md)   |
-| 每个 Agent 的上下文与通知文字，compact 和 refresh 如何工作 | [上下文构成与压缩](CONTEXT.md)      |
-| 框架增加了哪些 tool call，参数和返回值是什么               | [Agent 工具参考](TOOLS.md)          |
-| 如何运行、查看和停止后台命令，完成后如何通知 Agent | [后台 Shell 任务](BACKGROUND.md) |
-| `/evoresearch` 与 Researcher `/compact` 怎么用             | [人工命令参考](COMMANDS.md)         |
-| research.md、spec、metrics、result 各自写什么              | [任务与测量约定](TASKS.md)          |
-| SQLite 有哪些表，Research/Worker 存什么，如何记录历史      | [数据库设计](DATABASE.md)           |
-| 更新后如何升级数据库                                      | [数据库迁移](DATABASE.md#数据库迁移) |
-| Git、实验文件、会话放在哪里，退出后如何恢复                | [文件存储与恢复](STORAGE.md)        |
-| 模型、并发、研究预算与上下文预算如何配置                   | [配置与调度](CONFIGURATION.md)      |
-| 子 Agent 的工具、配置与会话如何工作                            | [Subagent 与插件集成](SUBAGENTS.md) |
-| 树、指标、历史页面分别代表什么                             | [界面与数据含义](UI.md)             |
-| 如何安装、构建、调试和更新本地代码                         | [开发指南](DEVELOPMENT.md)          |
-| 如何验证改动，已有测试覆盖到哪里                           | [测试与验证](TESTING.md)            |
-| 标志如何构造，用哪些颜色和字体                             | [标志与品牌](BRAND.md)              |
+| 如何准备项目、开始研究、查看结果                           | [使用指南](usage.md)                |
+| 三个 Agent 谁调用谁，哪些步骤并行、哪些等待                | [架构与角色协作](architecture.md)   |
+| 每个 Agent 的上下文与通知文字，compact 和 refresh 如何工作 | [上下文构成与压缩](context.md)      |
+| 框架增加了哪些 tool call，参数和返回值是什么               | [Agent 工具参考](tools.md)          |
+| 研究角色如何执行、校验和归档正式实验 | [研究角色的后台命令与正式实验](experiments.md) |
+| `/evoresearch` 与 Researcher `/compact` 怎么用             | [人工命令参考](commands.md)         |
+| research.md、spec、metrics、result 各自写什么              | [任务与测量约定](tasks.md)          |
+| SQLite 有哪些表，Research/Worker 存什么，如何记录历史      | [数据库设计](database.md)           |
+| 更新后如何升级数据库                                      | [数据库迁移](database.md#数据库迁移) |
+| Git、实验文件、会话放在哪里，退出后如何恢复                | [文件存储与恢复](storage.md)        |
+| 模型、并发、研究预算与上下文预算如何配置                   | [配置与调度](configuration.md)      |
+| 树、指标、历史页面分别代表什么                             | [界面与数据含义](ui.md)             |
+| 如何安装、构建、调试和更新本地代码                         | [开发指南](development.md)          |
+| 如何验证改动，已有测试覆盖到哪里                           | [测试与验证](testing.md)            |
+| 标志如何构造，用哪些颜色和字体                             | [标志与品牌](brand.md)              |
 
 第一次使用可按“使用指南 → 任务与测量约定 → 配置”阅读；理解实现可按“架构 → 上下文 → 工具 → 数据库”阅读。
+
+## 独立插件
+
+EvoResearch 已包含这两个插件，也可以在普通 Pi 会话中单独安装使用。
+
+| 包 | 文档 |
+| --- | --- |
+| [`@zaberko/pi-subagents`](pi-subagents.md) | 委派任务、父子通信、自定义 Agent、并发限制和 [TUI 预览](pi-subagents.md#本地预览) |
+| [`@zaberko/pi-background-bash`](pi-background-bash.md) | 后台命令、等待与超时、查询与停止、日志和完成通知 |
 
 ## 统一术语
 
