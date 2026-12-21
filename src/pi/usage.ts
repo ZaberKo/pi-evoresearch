@@ -1,8 +1,6 @@
-import { SUBAGENT_RUN_TOOLS } from "../roles/tools.js";
 import type {
   SessionManager,
   SessionEntry,
-  ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { ResearchUsage } from "../protocol/index.js";
@@ -14,48 +12,11 @@ export type UsageSession = Pick<
 
 export const usageScopeType = "evoresearch.usage_scope";
 export const helperSessionType = "evoresearch.helper_session";
+// Older sessions recorded aggregate helper usage on tool results. Keep subtracting
+// those receipts when reading existing transcripts. SDK children bill their own files.
 export const helperToolUsageType = "evoresearch.helper_tool_usage";
 
-/** Pi folds nested tool usage into the outer result without per-call usage.
- * Retain the exact helper aggregate to subtract when counting helper files.
- * Observe final execution events; do not alter upstream results or Pi totals.
- */
-export function researchToolUsage(
-  pi: ExtensionAPI,
-  waitToolName: () => string | null,
-): void {
-  const roots = new Map<string, string>();
-  pi.on("tool_execution_start", (event) => {
-    roots.set(
-      event.toolCallId,
-      event.parentToolCallId
-        ? (roots.get(event.parentToolCallId) ?? event.parentToolCallId)
-        : event.toolCallId,
-    );
-  });
-  pi.on("tool_execution_end", (event) => {
-    if (
-      SUBAGENT_RUN_TOOLS.has(event.toolName) ||
-      event.toolName === waitToolName()
-    ) {
-      const usage = (event.result as { usage?: Usage } | undefined)?.usage;
-      if (usage)
-        pi.appendEntry(helperToolUsageType, {
-          tool_call_id: roots.get(event.toolCallId) ?? event.toolCallId,
-          usage,
-        });
-    }
-    roots.delete(event.toolCallId);
-  });
-  pi.on("agent_end", () => {
-    roots.clear();
-  });
-  pi.on("session_start", () => {
-    roots.clear();
-  });
-}
-
-/** Mark this session's accounting scope, independently of context compactions. */
+/** Detect this session's accounting scope, independently of context compactions. */
 export function hasUsageScope(manager: UsageSession): boolean {
   return manager
     .getEntries()

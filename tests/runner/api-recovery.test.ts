@@ -2,12 +2,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { runRole } from "../../src/runner/main.js";
 import * as sessions from "../../src/pi/session.js";
-import runtimeBridge from "../../src/delegation/runtime-bridge.js";
 import { deferred, supervisorFixture } from "../support/supervisor.js";
-import { subagentsPackagePath } from "../support/research-session.js";
 import type { SessionRef } from "../../src/protocol/index.js";
 
 it.each([false, true])(
@@ -96,18 +94,6 @@ it.each([false, true])(
         return fauxAssistantMessage("Follow-up answered.");
       },
     ]);
-    const create = sessions.createResearchSession;
-    vi.spyOn(sessions, "createResearchSession").mockImplementation((options) =>
-      create({
-        ...options,
-        additionalExtensionPaths: [subagentsPackagePath],
-        extensionFactories: [
-          ...(options.extensionFactories ?? []),
-          runtimeBridge,
-        ],
-      }),
-    );
-
     await f.internal.launch("researcher");
     try {
       await apiErrorReported.promise;

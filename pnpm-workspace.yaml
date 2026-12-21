@@ -1,5 +1,6 @@
 packages:
   - web
+  - packages/*
 
 # pnpm 11+ ignores package.json#pnpm. true runs the install script; false skips it.
 allowBuilds:
@@ -23,4 +24,3 @@ minimumReleaseAgeExclude:
   - "ignore@7.0.17"
   - "lucide-react@1.91.0"
   - "node-gyp@13.2.0"
-  - "pi-subagents@0.91.0"

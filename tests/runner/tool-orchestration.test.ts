@@ -19,7 +19,6 @@ import {
 } from "@earendil-works/pi-ai";
 import { roleTools } from "../../src/runner/tools.js";
 import {
-  researchToolUsage,
   usageScopeType,
   helperSessionType,
   sessionUsage,
@@ -40,11 +39,7 @@ const tokens = (input: number) => ({
   totalTokens: input,
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 });
-async function setup(
-  tools: ToolDefinition[],
-  responses: AssistantMessage[],
-  waitToolName: string | null = null,
-) {
+async function setup(tools: ToolDefinition[], responses: AssistantMessage[]) {
   const root = mkdtempSync(join(tmpdir(), "evo-tool-orchestration-"));
   roots.push(root);
   const fake = fauxProvider({
@@ -72,7 +67,6 @@ async function setup(
     noPromptTemplates: true,
     noThemes: true,
     extensionFactories: [
-      (pi) => researchToolUsage(pi, () => waitToolName),
       (pi) => {
         for (const tool of tools) pi.registerTool(tool);
       },
@@ -157,7 +151,7 @@ it.each([
   },
 );
 
-it("counts tool-owned usage while excluding direct and deeply nested helper aggregates after reopening", async () => {
+it("counts tool-owned usage and reads helper usage from independent sessions after reopening", async () => {
   const tool = (
     name: string,
     execute: ToolDefinition["execute"],
@@ -168,43 +162,23 @@ it("counts tool-owned usage while excluding direct and deeply nested helper aggr
     parameters: Type.Object({}),
     execute,
   });
-  const helperResult = async () => ({
-    content: [],
-    details: {},
-    usage: tokens(110),
-  });
   const { session, manager, root } = await setup(
     [
-      tool("subagent", helperResult),
-      tool("subagent_workflow", helperResult),
-      tool("subagent_resume", helperResult),
-      tool("subagent_wait", helperResult),
       tool("bg_wait", async () => ({
         content: [],
         details: {},
         usage: tokens(7),
         isError: true,
       })),
-      tool("middle", async (_id, _args, _signal, _update, ctx) => {
-        await ctx.executeTool("subagent", {});
-        await ctx.executeTool("subagent_workflow", {});
-        await ctx.executeTool("subagent_resume", {});
-        return { content: [], details: {} };
-      }),
       tool("wrapper", async (_id, _args, _signal, _update, ctx) => {
-        await Promise.all([
-          ctx.executeTool("middle", {}),
-          ctx.executeTool("bg_wait", {}),
-        ]);
+        await ctx.executeTool("bg_wait", {});
         return { content: [], details: {}, usage: tokens(3) };
       }),
     ],
     [
       fauxAssistantMessage([fauxToolCall("wrapper", {})]),
-      fauxAssistantMessage([fauxToolCall("subagent_wait", {})]),
       fauxAssistantMessage("Done"),
     ],
-    "subagent_wait",
   );
   const helper = SessionManager.create(root, root);
   helper.appendCustomEntry(usageScopeType, {

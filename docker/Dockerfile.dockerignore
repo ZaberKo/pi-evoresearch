@@ -14,6 +14,7 @@
 !examples/
 !scripts/
 !web/
+!packages/
 
 # These can also occur inside the included directories.
 **/node_modules

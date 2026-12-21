@@ -741,14 +741,20 @@ describe("native incremental research conversation", () => {
       view.dispose();
     }
   });
-  it("renders the display title for existing background job messages", () => {
+  it.each([
+    ["background_bash.completion", "Background jobs"],
+    ["evoresearch-background-jobs", "Background jobs"],
+    ["subagent.message", "Agent message"],
+    ["subagent.completion", "Subagent result"],
+    ["evoresearch.inbox", "Research update"],
+  ])("renders the display title for %s", (customType, title) => {
     initTheme("dark", false);
     const view = new ConversationView(tui(), "/tmp");
     try {
       view.reset([
         {
           type: "custom_message",
-          customType: "evoresearch-background-jobs",
+          customType,
           content: "Background tasks finished (1).",
           display: true,
           timestamp: new Date().toISOString(),
@@ -759,9 +765,9 @@ describe("native incremental research conversation", () => {
           .flatMap((component) => component.render(100))
           .join("\n"),
       );
-      expect(text).toContain("[Background jobs]");
+      expect(text).toContain("[" + title + "]");
       expect(text).toContain("Background tasks finished (1).");
-      expect(text).not.toContain("evoresearch-background-jobs");
+      expect(text).not.toContain(customType);
     } finally {
       view.dispose();
     }

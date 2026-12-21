@@ -286,8 +286,6 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
   const { researchFixtureDocuments } =
     await import("../../src/dev/fixture-spec.js");
   const { baselineFixture } = await import("../support/baseline.js");
-  const { subagentsPackagePath } =
-    await import("../support/research-session.js");
   const root = await mkdtemp(join(tmpdir(), "evo-headless-researcher-"));
   const agentDir = join(root, "agent");
   const directory = join(root, ".evoresearch", "researcher-process");
@@ -325,7 +323,7 @@ it("runs a real headless Researcher and dispatches persisted user commands throu
   );
   await writeFile(
     join(agentDir, "settings.json"),
-    JSON.stringify({ packages: [subagentsPackagePath], extensions: [plugin] }),
+    JSON.stringify({ extensions: [plugin] }),
   );
   const store = new Store(join(agentDir, "evoresearch", "state.sqlite"));
   const limits = {

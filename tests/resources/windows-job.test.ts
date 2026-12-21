@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   createWindowsJob,
   protectWindowsProcessTree,
-} from "../../src/resources/windows-job.js";
+} from "../../packages/background-bash/dist/resources/windows-job.js";
 
 // Exercise actual FFI structure layout while replacing only the OS calls.
 const koffi = createRequire(import.meta.url)("koffi") as typeof import("koffi");

@@ -58,7 +58,6 @@ import {
   projectOwner,
   requireNoCleanup,
 } from "./supervisor/project.js";
-import { discoverResearchResources } from "./pi/resources.js";
 import { claimAttachment, releaseAttachment } from "./attachment.js";
 export interface Connection {
   research: Research;
@@ -112,11 +111,6 @@ async function validateResearchSetup(cwd: string, projectTrusted?: boolean) {
         (!hasTrustRequiringProjectResources(repo) ||
           persistedSettings.getDefaultProjectTrust() === "always"),
     );
-  await discoverResearchResources({
-    configRoot: task.repo,
-    agentDir,
-    persistedSettings,
-  });
   return {
     task,
     baseline,

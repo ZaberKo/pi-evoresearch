@@ -152,13 +152,13 @@ it("prepares custom-message runs and keeps their prompt across tool calls", asyn
   try {
     await handle.sendCustomMessage(
       {
-        customType: "evoresearch-inbox",
+        customType: "evoresearch.inbox",
         content: "Inspect the saved report.",
         display: true,
       },
       { triggerTurn: true },
     );
-    expect(starts).toEqual(["evoresearch-inbox"]);
+    expect(starts).toEqual(["evoresearch.inbox"]);
     expect(prompts).toHaveLength(2);
     expect(prompts[0]).toContain("INBOX_WAKE_CONTEXT");
     expect(prompts[1]).toBe(prompts[0]);
@@ -408,7 +408,7 @@ it.each([
     const runtime = await createContextRuntime(agentDir, fake.provider);
     let release!: () => void, entered!: () => void;
     let summaryStarted = false;
-    const activity = new AssistantActivity(() => undefined);
+    const activity = new AssistantActivity();
     const released = new Promise<void>((resolve) => {
       release = resolve;
     });
@@ -435,7 +435,7 @@ it.each([
     });
     try {
       if (mode === "manual with background helper")
-        activity.toolCall("pending-helper", "subagent", {});
+        activity.attach({ count: () => 1, shutdown: async () => {} });
       const compact =
         mode !== "automatic preflight"
           ? handle.compactWhenIdle()
@@ -444,16 +444,7 @@ it.each([
         await new Promise((resolve) => setTimeout(resolve, 30));
         expect(handle.session.isIdle).toBe(true);
         expect(summaryStarted).toBe(false);
-        activity.toolResult(
-          "pending-helper",
-          "subagent",
-          {
-            runId: "helper",
-            results: [{ index: 0, exitCode: 0 }],
-          },
-          [],
-          false,
-        );
+        activity.attach({ count: () => 0, shutdown: async () => {} });
       }
       await summarizing;
       if (mode === "automatic preflight")
@@ -465,7 +456,7 @@ it.each([
             })
           : handle.sendCustomMessage(
               {
-                customType: "evoresearch-inbox",
+                customType: "evoresearch.inbox",
                 content: "New user steer",
                 display: true,
                 details: { message_ids: ["inbox-after-compact"] },
@@ -492,7 +483,7 @@ it.each([
       const inboxIndex = entries.findIndex(
         (e) =>
           (e.type === "custom_message" &&
-            e.customType === "evoresearch-inbox") ||
+            e.customType === "evoresearch.inbox") ||
           (e.type === "message" &&
             e.message.role === "user" &&
             JSON.stringify(e.message.content).includes("New user steer")),
@@ -541,7 +532,7 @@ it.each([false, true])(
     const summarizing = new Promise<void>((resolve) => {
       entered = resolve;
     });
-    const activity = new AssistantActivity(() => undefined);
+    const activity = new AssistantActivity();
     if (helperFailure)
       vi.spyOn(activity, "shutdown").mockRejectedValue(
         new Error("Helper shutdown failed"),
@@ -583,7 +574,7 @@ it.each([false, true])(
     await summarizing;
     const delivery = handle.sendCustomMessage(
       {
-        customType: "evoresearch-inbox",
+        customType: "evoresearch.inbox",
         content: "Queued user message",
         display: true,
       },

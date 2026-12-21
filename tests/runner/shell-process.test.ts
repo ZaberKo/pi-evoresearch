@@ -5,19 +5,24 @@ import {
 } from "../../src/resources/process-guard.js";
 
 const inspection = vi.hoisted(() => ({ unknown: false }));
-vi.mock("../../src/resources/process-group.js", async (load) => {
-  const actual =
-    await load<typeof import("../../src/resources/process-group.js")>();
-  return {
-    ...actual,
-    inspectProcessGroup: (
-      ...args: Parameters<typeof actual.inspectProcessGroup>
-    ) =>
-      inspection.unknown
-        ? Promise.resolve("unknown" as const)
-        : actual.inspectProcessGroup(...args),
-  };
-});
+vi.mock(
+  "../../packages/background-bash/dist/resources/process-group.js",
+  async (load) => {
+    const actual =
+      await load<
+        typeof import("../../packages/background-bash/dist/resources/process-group.js")
+      >();
+    return {
+      ...actual,
+      inspectProcessGroup: (
+        ...args: Parameters<typeof actual.inspectProcessGroup>
+      ) =>
+        inspection.unknown
+          ? Promise.resolve("unknown" as const)
+          : actual.inspectProcessGroup(...args),
+    };
+  },
+);
 import { executeShell } from "../../src/runner/shell-process.js";
 
 const guards: ProcessGuard[] = [];

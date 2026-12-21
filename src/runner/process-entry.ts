@@ -28,7 +28,7 @@ export type RoleProcessOptions = Pick<
   | "reviewerContext"
 > & { guardReport?: GuardReportTarget };
 
-/** One native Pi session and its plugins per operating-system process. */
+/** One research role per process, sharing its guard with delegated sessions. */
 export async function runChild(payload: unknown): Promise<void> {
   const compactRequests = new Map<string, string | undefined>();
   const rpc = roleChannel(process, compactRequests);

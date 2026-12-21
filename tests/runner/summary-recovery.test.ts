@@ -10,9 +10,7 @@ import {
 import { expect, it, vi } from "vitest";
 import { runRole } from "../../src/runner/main.js";
 import * as sessions from "../../src/pi/session.js";
-import runtimeBridge from "../../src/delegation/runtime-bridge.js";
 import { deferred, supervisorFixture } from "../support/supervisor.js";
-import { subagentsPackagePath } from "../support/research-session.js";
 
 it.each(
   (["compact", "refresh"] as const).flatMap((operation) =>
@@ -103,18 +101,6 @@ it.each(
     );
     runtime.registerNativeProvider(fake.provider);
     const request = vi.spyOn(runtime, "streamSimple");
-    const create = sessions.createResearchSession;
-    vi.spyOn(sessions, "createResearchSession").mockImplementation((options) =>
-      create({
-        ...options,
-        additionalExtensionPaths: [subagentsPackagePath],
-        extensionFactories: [
-          ...(options.extensionFactories ?? []),
-          runtimeBridge,
-        ],
-      }),
-    );
-
     await f.internal.launch("researcher");
     let compact: Promise<unknown> | undefined;
     try {

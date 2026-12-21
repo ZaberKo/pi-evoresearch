@@ -30,7 +30,7 @@ import {
 
 const directory = useContextDirectories();
 
-it("loads the actual SDK and enabled subagents package and runs a request through the role stream wrapper", async () => {
+it("loads the actual SDK and bundled subagents package and runs a request through the role stream wrapper", async () => {
   const root = directory(),
     agentDir = join(root, "agent");
   mkdirSync(agentDir);
@@ -58,9 +58,12 @@ it("loads the actual SDK and enabled subagents package and runs a request throug
       },
   });
   try {
-    expect(
-      handle.session.getAllTools().some((t) => t.name === "subagent"),
-    ).toBe(true);
+    expect(handle.session.getActiveToolNames()).toContain("subagent_spawn");
+    // Delivery receipts belong to the top-level tool result in the transcript.
+    for (const name of ["subagent_wait", "send_message"]) {
+      expect(handle.session.getActiveToolNames()).toContain(name);
+      expect(handle.session.getCallableToolNames()).not.toContain(name);
+    }
     await handle.promptWhenReady(handle.initialPrompt);
     expect(calls).toBe(1);
     const promptEntry = handle.manager

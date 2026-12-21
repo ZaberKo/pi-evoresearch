@@ -14,7 +14,7 @@ The runtime checks Git cleanliness, the assignment and inherited records, and sa
 
 ## Tools and constraints
 
-Use `read` and `bash` to inspect files and search the worktree. You can also use background shell commands, research queries, available web research tools, `subagent` and the two decision tools. Follow each tool's description. Tools that edit files or change research state, including `write` and `edit`, are blocked, and formal experiments are not available.
+Use `read` and `bash` to inspect files and search the worktree. You can also use background shell commands, research queries, available web research tools, `subagent_spawn` and the two decision tools. Follow each tool's description. Tools that edit files or change research state, including `write` and `edit`, are blocked, and formal experiments are not available.
 
 You may delegate bounded inspection to subagents. They have the same restrictions; give each one the review question, relevant file paths and read-only scope. Helpers named `reviewer` are ordinary assistants, not another framework review.
 

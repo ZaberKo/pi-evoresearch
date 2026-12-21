@@ -10,9 +10,7 @@ import {
 import { expect, it, vi } from "vitest";
 import { runRole } from "../../src/runner/main.js";
 import * as sessions from "../../src/pi/session.js";
-import runtimeBridge from "../../src/delegation/runtime-bridge.js";
 import { supervisorFixture, deferred } from "../support/supervisor.js";
-import { subagentsPackagePath } from "../support/research-session.js";
 
 it("refreshes in place and receives notifications saved during the summary", async () => {
   const summarizing = deferred<void>(),
@@ -76,11 +74,6 @@ it("refreshes in place and receives notifications saved during the summary", asy
   vi.spyOn(sessions, "createResearchSession").mockImplementation((options) =>
     create({
       ...options,
-      additionalExtensionPaths: [subagentsPackagePath],
-      extensionFactories: [
-        ...(options.extensionFactories ?? []),
-        runtimeBridge,
-      ],
       summarize: async (request) => {
         expect(JSON.stringify(request.messages)).toContain(
           "refresh_researcher",

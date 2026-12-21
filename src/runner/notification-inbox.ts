@@ -21,7 +21,8 @@ export function inboxMessageIds(
       }
       if (
         entry.type !== "custom_message" ||
-        entry.customType !== "evoresearch-inbox"
+        (entry.customType !== "evoresearch.inbox" &&
+          entry.customType !== "evoresearch-inbox")
       )
         return [];
       const ids = (entry.details as { message_ids?: unknown } | undefined)
@@ -84,7 +85,7 @@ export class NotificationInbox extends CompletionInbox<InboxMessage> {
         const others = batch
           .filter(({ item }) => !isWorkerNotification(item))
           .map(({ item, text }) => ({
-            customType: "evoresearch-inbox",
+            customType: "evoresearch.inbox",
             content: text,
             display: true,
             details: { kind: item.kind, message_ids: [item.message_id] },
@@ -93,7 +94,7 @@ export class NotificationInbox extends CompletionInbox<InboxMessage> {
 
         return [
           {
-            customType: "evoresearch-inbox",
+            customType: "evoresearch.inbox",
             content: workerUpdates(workers),
             display: true,
             details: {

@@ -2,16 +2,9 @@ import { getCurrentTools } from "@earendil-works/pi-ai";
 import { resolve } from "node:path";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  existsSync,
-  mkdtempSync,
-  mkdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   createBashToolDefinition,
   createWriteToolDefinition,
@@ -238,10 +231,8 @@ describe("explicit background evaluation authority", () => {
       "background_bash",
       "write",
       "edit",
-      "subagent",
-      "subagent_workflow",
-      "subagent_resume",
-      "subagent_steer",
+      "subagent_spawn",
+      "send_message",
     ])
       expect(
         await guard({ ...bash("command"), toolName } as ToolCallEvent, ctx()),
@@ -345,17 +336,6 @@ describe("explicit background evaluation authority", () => {
     roots.push(root);
     const agentDir = join(root, "agent");
     mkdirSync(agentDir);
-    mkdirSync(join(root, ".pi"));
-    writeFileSync(
-      join(root, ".pi", "settings.json"),
-      JSON.stringify({
-        extensions: [
-          fileURLToPath(
-            new URL("../../src/delegation/runtime-bridge.ts", import.meta.url),
-          ),
-        ],
-      }),
-    );
     const store = new Store(join(root, "state.db"));
     const fake = fauxProvider({
       provider: "faux",
@@ -377,12 +357,15 @@ describe("explicit background evaluation authority", () => {
     });
     fake.setResponses([
       fauxAssistantMessage(
-        fauxToolCall("subagent", {
-          task: "Inspect source with bash",
-          agent: "scout",
-          model: "faux/test",
-          async: false,
-        }),
+        [
+          fauxToolCall("subagent_spawn", {
+            task: "Inspect source with bash",
+            agent_type: "explorer",
+            description: "Inspect source",
+            model: "faux/test",
+          }),
+          fauxToolCall("subagent_wait", { wait: 4 }),
+        ],
         { stopReason: "toolUse" },
       ),
       (context) => {
@@ -404,7 +387,7 @@ describe("explicit background evaluation authority", () => {
           (message) =>
             message.role === "toolResult" &&
             message.isError &&
-            JSON.stringify(message.content).includes("owning Worker"),
+            JSON.stringify(message.content).includes("evaluation"),
         );
         return fauxAssistantMessage(
           fauxToolCall("bash", {
@@ -492,21 +475,14 @@ it.each(["researcher", "worker", "reviewer"] as const)(
   async (role) => {
     const guard = roleGuard(role, {} as Research, undefined, {
       ownerSessionId: () => "owner",
-      waitToolName: () => "bg_wait",
     });
     for (const sessionId of ["owner", "helper"])
       for (const toolName of [
-        "subagent_agents",
+        "subagent_spawn",
+        "subagent_wait",
         "subagent_status",
-        "subagent_resume",
-        "subagent_workflow",
-        "subagent_steer",
         "subagent_stop",
-        "subagent_reply",
-        "subagents_enable",
-        "bg_wait",
-        "contact_supervisor",
-        "subagent_supervisor",
+        "send_message",
         "web_enable",
       ])
         expect(
@@ -525,7 +501,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
   },
 );
 
-it("keeps structured helper results separate from the Reviewer's own decision tools", async () => {
+it("keeps the Reviewer's decision tools reserved and denies unknown helper tools", async () => {
   const guard = roleGuard("reviewer", {} as Research, undefined, {
     ownerSessionId: () => "owner",
   });
@@ -539,7 +515,7 @@ it("keeps structured helper results separate from the Reviewer's own decision to
     ({
       sessionManager: { getSessionId: () => sessionId },
     }) as unknown as ExtensionContext;
-  expect(await guard(call, context("helper"))).toBeUndefined();
+  expect(await guard(call, context("helper"))).toMatchObject({ block: true });
   expect(await guard(call, context("owner"))).toMatchObject({ block: true });
   expect(
     await guard({ ...call, toolName: "approve_review" }, context("helper")),
@@ -549,31 +525,6 @@ it("keeps structured helper results separate from the Reviewer's own decision to
       "reserved for the supervising research role",
     ),
   });
-});
-
-it("allows only read-only nested workflow launch checks for Reviewer", async () => {
-  const guard = roleGuard("reviewer", {} as Research, undefined);
-  const ctx = {} as ExtensionContext;
-  const input = { workflowRunId: "workflow", key: "inspect" };
-  const launch: ToolCallEvent = {
-    type: "tool_call",
-    toolName: "subagent_launch",
-    toolCallId: "launch",
-    input,
-  };
-  expect(await guard(launch, ctx)).toMatchObject({ block: true });
-  const nested = { ...launch, parentToolCallId: "subagent" };
-  expect(await guard(nested, ctx)).toBeUndefined();
-  for (const write of [
-    { commands: [{ command: "touch forbidden" }] },
-    { output: "/tmp/forbidden.txt" },
-  ])
-    expect(
-      await guard({ ...nested, input: { ...input, ...write } }, ctx),
-    ).toMatchObject({
-      block: true,
-      reason: expect.stringContaining("read-only"),
-    });
 });
 
 it.each([

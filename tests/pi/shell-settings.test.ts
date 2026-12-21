@@ -127,6 +127,11 @@ async function background(
   cleanups.push(() => extension.close());
   await extension.extension({
     on() {},
+    getSettings() {
+      return SettingsManager.create(ctx.cwd, getAgentDir(), {
+        projectTrusted: ctx.isProjectTrusted(),
+      }).getSettings();
+    },
     registerTool(tool: ToolDefinition) {
       registered.set(tool.name, tool);
     },
@@ -137,9 +142,7 @@ async function background(
 it("directs active shell jobs to bash_job and limits the advice to end the turn", async () => {
   const tool = await background(await context());
   expect(tool.description).toContain("Use bash_job with the job_id");
-  expect(tool.description).toContain(
-    "The pi-subagents wait tool cannot track these tasks.",
-  );
+  expect(tool.description).not.toContain("pi-subagents");
   expect(tool.description).toContain(
     "While the task is active, you can end your turn",
   );

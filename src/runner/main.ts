@@ -237,7 +237,7 @@ async function runRoleWithStore(
           }
         : undefined,
   });
-  const activity = new AssistantActivity(() => handle?.manager);
+  const activity = new AssistantActivity();
   const notifications = new NotificationInbox({
     pending: () => store.messages(research.research_id, true),
     canDeliver: canRequest,
@@ -336,7 +336,6 @@ async function runRoleWithStore(
       ownerSessionId: () => handle?.manager.getSessionId() ?? null,
       workerNow: dynamicWorker,
       activeHelpers: () => activity.count(),
-      waitToolName: () => activity.waitToolName,
       activeBackgroundJobs: background.activeCount,
       pendingBackgroundResults: background.hasWork,
       pendingEvaluation: background.hasEvaluation,
@@ -354,6 +353,14 @@ async function runRoleWithStore(
       : undefined;
     unbind = bindRuntime(scope, {
       releaseSession: (id) => reader?.releaseSession(id),
+      background: () =>
+        createBackgroundExtension({
+          root: resolve(agentDir, "background-jobs"),
+          ownerSignal: controller.signal,
+          guard: options.shellGuard,
+          settings: () => handle!.session.settingsManager,
+          onError: failRole,
+        }).extension,
       queryTools: helperBash ? [...queries, helperBash] : queries,
       guard,
     });
@@ -456,8 +463,8 @@ async function runRoleWithStore(
           finalRecordsSignal,
         );
       },
-      // The owning role receives its queries explicitly. Helper discovery may
-      // load the framework extension, but parent tools must not depend on it.
+      // Only the role receives the mutation tools. Helpers get the shared
+      // query tools through their scoped binding.
       customTools: [...queries, ...tools],
       wrapModelStream: modelRequests.wrapStream,
       continuationPrompt:
@@ -504,7 +511,7 @@ async function runRoleWithStore(
     options.onSession?.(handle);
     if (controller.signal.aborted) abort();
     // Worker and its helpers have no population queries.
-    for (const tool of ["subagent", ...queries.map((tool) => tool.name)])
+    for (const tool of ["subagent_spawn", ...queries.map((tool) => tool.name)])
       if (!handle.session.getAllTools().some((t) => t.name === tool))
         throw new Error("Required research tool is missing: " + tool);
     const identity = await processIdentity(process.pid);

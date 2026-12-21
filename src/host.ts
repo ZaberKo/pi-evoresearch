@@ -1,3 +1,4 @@
+import { isSubagentSession } from "@zaberko/pi-subagents";
 import { createBackgroundExtension } from "./background/extension.js";
 import type {
   ExtensionAPI,
@@ -289,7 +290,9 @@ export default function evoresearch(pi: ExtensionAPI) {
       );
     }
   });
-  pi.on("session_shutdown", async (event) => {
+  pi.on("session_shutdown", async (event, ctx) => {
+    // A child SDK session inherits this extension but shares the parent's dashboard.
+    if (ctx?.sessionManager && isSubagentSession(ctx.sessionManager)) return;
     clear();
     if (event.reason === "quit") {
       const previous = connection;
@@ -452,11 +455,7 @@ export default function evoresearch(pi: ExtensionAPI) {
             : "info";
           if (checked) {
             ctx.ui.notify(
-              [
-                ...existing,
-                "Task checks passed (pi-subagents installed and enabled): " +
-                  checked.path,
-              ].join("\n"),
+              [...existing, "Task checks passed: " + checked.path].join("\n"),
               checkLevel,
             );
             return;

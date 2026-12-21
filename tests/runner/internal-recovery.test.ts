@@ -10,11 +10,9 @@ import {
 import { expect, it, vi } from "vitest";
 import { reference } from "../../src/pi/context.js";
 import * as sessions from "../../src/pi/session.js";
-import runtimeBridge from "../../src/delegation/runtime-bridge.js";
 import { runRole } from "../../src/runner/main.js";
 import { researchTask } from "../../src/task/index.js";
 import { deferred, supervisorFixture } from "../support/supervisor.js";
-import { subagentsPackagePath } from "../support/research-session.js";
 
 it.each(["empty", "pending", "limits", "dangling"] as const)(
   "reopens the original session with notices before one resume input and defers new notices (%s)",
@@ -125,10 +123,8 @@ it.each(["empty", "pending", "limits", "dangling"] as const)(
     vi.spyOn(sessions, "createResearchSession").mockImplementation((options) =>
       create({
         ...options,
-        additionalExtensionPaths: [subagentsPackagePath],
         extensionFactories: [
           ...(options.extensionFactories ?? []),
-          runtimeBridge,
           (pi) => {
             pi.on("before_agent_start", () => {
               notify("Late Worker update", "worker_problem");

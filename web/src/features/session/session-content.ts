@@ -1,8 +1,5 @@
 import type { NestedToolCalls } from "@earendil-works/pi-ai";
-import {
-  BACKGROUND_JOBS_NOTIFICATION,
-  BACKGROUND_JOBS_TITLE,
-} from "@evo/background/notification.js";
+import { notificationTitle } from "@evo/ui/notification-title.js";
 
 type RecordValue = Record<string, unknown>;
 
@@ -92,22 +89,20 @@ export function conversationItems(entries: unknown[]): ConversationItem[] {
         : entry.type === "branch_summary" || message.role === "branchSummary"
           ? "Branch summary"
           : undefined;
-    const role =
-      customType === "evoresearch-inbox" ||
-      customType === BACKGROUND_JOBS_NOTIFICATION
-        ? "notification"
-        : summaryType
-          ? "summary"
-          : typeof message.role === "string"
-            ? message.role
-            : "context";
+    const title = notificationTitle(customType);
+    const role = title
+      ? "notification"
+      : summaryType
+        ? "summary"
+        : typeof message.role === "string"
+          ? message.role
+          : "context";
     const label =
-      customType === BACKGROUND_JOBS_NOTIFICATION
-        ? BACKGROUND_JOBS_TITLE
-        : (summaryType ??
-          (role === "context" || role === "custom"
-            ? String(customType ?? "Context")
-            : role));
+      title ??
+      summaryType ??
+      (role === "context" || role === "custom"
+        ? String(customType ?? "Context")
+        : role);
     if (role === "bashExecution") {
       items.push({
         kind: "tool",

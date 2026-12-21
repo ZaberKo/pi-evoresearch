@@ -251,7 +251,7 @@ it("keeps native bash and delivers a short task only through its tool result", a
         .filter(
           (entry) =>
             entry.type === "custom_message" &&
-            entry.customType === "evoresearch-background-jobs",
+            entry.customType === "background_bash.completion",
         ),
     ).toHaveLength(0);
     expect(errors).toEqual([]);
@@ -294,7 +294,7 @@ it("wakes a normally idle Agent, batching multiple completed jobs without changi
     const notifications = handle.manager
       .getBranch()
       .filter((entry) => entry.type === "custom_message")
-      .filter((entry) => entry.customType === "evoresearch-background-jobs");
+      .filter((entry) => entry.customType === "background_bash.completion");
     expect(notifications).toHaveLength(2);
     for (const [index, notice] of notifications.entries()) {
       const ids = (notice.details as { background_receipts: string[] })
@@ -421,7 +421,7 @@ it("a get returning a final result consumes its notification", async () => {
         .filter(
           (entry) =>
             entry.type === "custom_message" &&
-            entry.customType === "evoresearch-background-jobs",
+            entry.customType === "background_bash.completion",
         ),
     ).toHaveLength(0);
   } finally {
@@ -722,7 +722,7 @@ it("keeps a deferred batch together when another extension wakes Pi first", asyn
         .filter(
           (entry) =>
             entry.type === "custom_message" &&
-            entry.customType === "evoresearch-background-jobs",
+            entry.customType === "background_bash.completion",
         ),
     ).toHaveLength(2);
     expect(backgroundReceipts(handle.manager).size).toBe(2);

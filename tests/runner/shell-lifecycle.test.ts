@@ -23,7 +23,8 @@ import {
   guardedBashOperations,
 } from "../../src/runner/shell.js";
 import { ProcessGuard } from "../../src/resources/process-guard.js";
-import { BackgroundJobs } from "../../src/background/jobs.js";
+import { BackgroundJobs } from "@zaberko/pi-background-bash";
+import { evaluationAdapter, prepareEnv } from "../../src/background/jobs.js";
 import { renderJob } from "../../src/background/render.js";
 import { mergeConfig } from "../../src/config/index.js";
 import type {
@@ -205,7 +206,8 @@ function backgroundFixture(options: Parameters<typeof fixture>[0] = {}) {
   const jobs = new BackgroundJobs({
     root: join(f.root, "jobs"),
     sessionId: "worker-session",
-    evaluation: (input, execution) =>
+    prepareEnv,
+    adapter: evaluationAdapter((input, execution) =>
       createEvaluationOperations(f.store, "research", f.worker, f.actor, {
         ...f.control,
         onPhase: execution.phase,
@@ -229,6 +231,7 @@ function backgroundFixture(options: Parameters<typeof fixture>[0] = {}) {
         env: execution.env,
         onData() {}, // The experiment log retains the full output.
       }),
+    ),
   });
   return { ...f, jobs };
 }
@@ -356,7 +359,7 @@ describe("background formal experiments", () => {
       );
       const result = await jobs.stop(task.job_id);
       expect(result.status).toBe("stopped");
-      expect(result.evaluation).toBeUndefined();
+      expect(result).not.toHaveProperty("evaluation");
       expect(methods).toContain("cancel_evaluation_request");
       expect(existsSync(evaluation.output_directory)).toBe(false);
     } finally {
@@ -646,7 +649,7 @@ describe("formal-experiment executor", () => {
       expect(formal.status).toBe("succeeded");
       expect(readFileSync(formal.log!, "utf8")).toBe("unset");
       expect(ordinary.status).toBe("succeeded");
-      expect(ordinary.evaluation).toBeUndefined();
+      expect(ordinary).not.toHaveProperty("evaluation");
       expect(readFileSync(ordinary.log!, "utf8")).toBe("ordinary");
       expect(methods).toEqual([
         "begin_evaluation",

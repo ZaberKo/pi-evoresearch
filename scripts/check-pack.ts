@@ -11,6 +11,7 @@ import {
   realpath,
   access,
 } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -33,7 +34,7 @@ try {
   for (const required of [
     "package/extensions/runtime.ts",
     "package/dist/pi/host-modules.js",
-    "package/dist/delegation/package-loader.js",
+    "package/extensions/subagents.ts",
     "package/dist/evaluation/baseline.js",
     "package/dist/task/spec.js",
     "package/dist/host.js",
@@ -67,8 +68,6 @@ try {
     "package/dist/supervisor/project.js",
     "package/dist/supervisor/researcher-context.js",
     "package/dist/resources/process-guard.js",
-    "package/dist/resources/process-guard-main.js",
-    "package/dist/resources/windows-job.js",
     "package/dist/web/index.html",
     "package/extensions/evoresearch.ts",
     "package/skills/prepare-evoresearch/SKILL.md",
@@ -113,22 +112,34 @@ try {
       ])
     ).stdout,
   );
-  if (
-    manifest.dependencies?.["pi-subagents"] ||
-    manifest.bundledDependencies?.includes("pi-subagents") ||
-    manifest.pnpm?.patchedDependencies
-  )
-    throw new Error(
-      "The release must reuse an independently installed pi-subagents, without bundling or patches",
+  const overrides: string[] = [];
+  for (const plugin of ["subagents", "background-bash"]) {
+    const name = "@zaberko/pi-" + plugin;
+    assert.equal(manifest.dependencies[name], manifest.version);
+    const folder = join(directory, plugin);
+    await mkdir(folder);
+    await exec(
+      "pnpm",
+      ["--filter", name, "pack", "--pack-destination", folder],
+      { maxBuffer: 4 * 1024 * 1024 },
     );
-  if (
-    entries.some(
-      (path) =>
-        path.startsWith("package/patches/") ||
-        path.startsWith("package/node_modules/pi-subagents/"),
-    )
-  )
-    throw new Error("An upstream copy or patch leaked into the package");
+    const tarball = (await readdir(folder)).find((path) =>
+      path.endsWith(".tgz"),
+    );
+    assert.ok(tarball, "Missing package archive for " + name);
+    const path = join(folder, tarball);
+    const pkg = JSON.parse(
+      (await exec("tar", ["-xOzf", path, "package/package.json"])).stdout,
+    );
+    assert.equal(pkg.version, manifest.version);
+    assert.equal(pkg.name, name);
+    assert.deepEqual(pkg.pi.extensions, ["./dist/index.js"]);
+    assert.ok(!pkg.dependencies?.["pi-evoresearch"]);
+    overrides.push(
+      "  " + JSON.stringify(name) + ": " + JSON.stringify("file:" + path),
+    );
+  }
+  assert.ok(!manifest.dependencies["pi-subagents"]);
   if (manifest.bin)
     throw new Error("A standalone research CLI leaked into the package");
   const core = [
@@ -163,7 +174,9 @@ try {
   // pnpm 11+ reads build approval from the workspace configuration, not package.json.
   await writeFile(
     join(consumer, "pnpm-workspace.yaml"),
-    "allowBuilds:\n  better-sqlite3: true\n",
+    "allowBuilds:\n  better-sqlite3: true\noverrides:\n" +
+      overrides.join("\n") +
+      "\n",
   );
   await exec("pnpm", ["install", "--ignore-scripts", "--prefer-offline"], {
     cwd: consumer,
@@ -173,30 +186,6 @@ try {
     cwd: consumer,
     maxBuffer: 4 * 1024 * 1024,
   });
-  // Install the plugin in a separate Pi package location, without Pi peer
-  // dependencies. This cannot accidentally resolve via the consumer package.
-  const plugin = join(directory, "installed-pi-plugin");
-  await mkdir(plugin);
-  await writeFile(
-    join(plugin, "package.json"),
-    JSON.stringify({
-      private: true,
-      dependencies: {
-        "pi-subagents": manifest.devDependencies["pi-subagents"],
-      },
-    }),
-  );
-  await exec(
-    "pnpm",
-    [
-      "install",
-      "--ignore-scripts",
-      "--prefer-offline",
-      "--config.auto-install-peers=false",
-    ],
-    { cwd: plugin, maxBuffer: 4 * 1024 * 1024 },
-  );
-  const installedSubagents = join(plugin, "node_modules", "pi-subagents");
   const host = join(directory, "pi-host");
   await mkdir(host);
   await writeFile(
@@ -206,6 +195,11 @@ try {
       type: "module",
       dependencies: { "@earendil-works/pi-coding-agent": VERSION },
     }),
+  );
+  const policy = await readFile("pnpm-workspace.yaml", "utf8");
+  await writeFile(
+    join(host, "pnpm-workspace.yaml"),
+    policy.slice(policy.indexOf("minimumReleaseAgeExclude:")),
   );
   await exec("pnpm", ["install", "--ignore-scripts", "--prefer-offline"], {
     cwd: host,
@@ -236,6 +230,11 @@ try {
   } finally {
     legacy.close();
   }
+  const installed = createRequire(join(packageRoot, "package.json"));
+  const pluginEntries = [
+    "@zaberko/pi-subagents",
+    "@zaberko/pi-background-bash",
+  ].map((name) => installed.resolve(name));
   const probe = join(host, "probe-extension.ts");
   await writeFile(
     probe,
@@ -246,7 +245,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { runtimeLoader } from ${JSON.stringify(join(packageRoot, "extensions/runtime.ts"))};
-import { AgentSession, ModelRuntime, SettingsManager, DefaultResourceLoader } from "@earendil-works/pi-coding-agent";
+import { AgentSession, ModelRuntime, SettingsManager, SessionManager, DefaultResourceLoader, createAgentSession } from "@earendil-works/pi-coding-agent";
 import { fauxProvider, fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 export default function(pi) {
   pi.registerProvider(fauxProvider({provider: "pack-host", models: [{id: "test"}]}).provider);
@@ -284,18 +283,55 @@ assert.ok((await readFile(join(packageRoot, "dist/roles/agents/research-explorer
 const { parseResearchSpec } = await load.import(new URL("./task/spec.js", entry).href);
 const researchSpecFile = join(packageRoot, "skills/prepare-evoresearch/assets/research_spec_example.json");
 assert.equal(parseResearchSpec(await readFile(researchSpecFile, "utf8"), researchSpecFile).primary[1].direction, "min");
-const subagentsRoot = ${JSON.stringify(installedSubagents)};
-const subagentsManifest = JSON.parse(await readFile(join(subagentsRoot, "package.json"), "utf8"));
-assert.equal(subagentsManifest.name, "pi-subagents");
-assert.equal(subagentsManifest.repository.url, "git+https://github.com/nicobailon/pi-subagents.git");
-const { discoverResearchResources } = await load.import(new URL("./pi/resources.js", entry).href);
+for (const tool of ["subagent_spawn","subagent_wait","send_message","subagent_stop","subagent_status","background_bash","bash_job"])
+  assert.equal(pi.getAllTools().filter(t=>t.name===tool).length,1,"Expected one registration for "+tool);
 const { createResearchSession } = await load.import(new URL("./pi/session.js", entry).href);
 const { mergeConfig } = await load.import(new URL("./config/index.js", entry).href);
 const agentDir = join(process.cwd(), "isolated-pi-agent");
 process.env.PI_CODING_AGENT_DIR = agentDir;
 await mkdir(agentDir, {recursive: true});
-await assert.rejects(discoverResearchResources({configRoot: process.cwd(), agentDir, persistedSettings: SettingsManager.inMemory({})}), /pi install npm:pi-subagents/);
-await writeFile(join(agentDir, "settings.json"), JSON.stringify({packages: [subagentsRoot]}));
+// Also exercise normal Pi sessions, outside the research role adapter.
+for (const entries of [${JSON.stringify(pluginEntries)}, [join(packageRoot,"extensions/subagents.ts"), join(packageRoot,"extensions/evoresearch.ts")]]) {
+  const settingsManager = SettingsManager.inMemory();
+  const resourceLoader = new DefaultResourceLoader({
+    cwd: process.cwd(), agentDir, settingsManager,
+    noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
+    additionalExtensionPaths: entries,
+  });
+  await resourceLoader.reload();
+  assert.deepEqual(resourceLoader.getExtensions().errors, []);
+  const fake = fauxProvider({provider: "ordinary", models: [{id:"test"}], tokensPerSecond: Infinity});
+  const modelRuntime = await ModelRuntime.create({modelsPath:null,authPath:join(agentDir,"auth.json"),refreshOnCreate:false});
+  modelRuntime.registerNativeProvider(fake.provider);
+  let started = false;
+  fake.setResponses(Array.from({length:8},()=>context=>{
+    const messages = JSON.stringify(context.messages);
+    if (messages.includes("<subagent_context>")) {
+      const result = context.messages.find(m=>m.role==="toolResult" && m.toolName==="background_bash");
+      if (result) return fauxAssistantMessage(!result.isError && JSON.stringify(result.content).includes("Status: succeeded") ? "helper done" : "command failed " + JSON.stringify(result.content));
+      return fauxAssistantMessage([fauxToolCall("background_bash",{command:"echo standalone", wait:10})]);
+    }
+    if (started) return fauxAssistantMessage("parent done");
+    started = true;
+    return fauxAssistantMessage([fauxToolCall("subagent_spawn",{description:"Smoke test",task:"Run a command"})]);
+  }));
+  const {session} = await createAgentSession({
+    cwd:process.cwd(),agentDir,settingsManager,resourceLoader,modelRuntime,
+    sessionManager: SessionManager.inMemory(),model:fake.getModel()
+  });
+  try {
+    await session.bindExtensions({});
+    await session.prompt("Delegate a shell command.");
+    const deadline = performance.now()+8000;
+    const completion = () => session.sessionManager.getBranch().find(e=>e.type==="custom_message" && e.customType==="subagent.completion");
+    while (!completion() && performance.now()<deadline) await new Promise(resolve=>setTimeout(resolve,25));
+    assert.match(String(completion()?.content), /helper done/, JSON.stringify(session.messages));
+    await session.waitForIdle();
+  } finally {
+    await session.extensionRunner.emit({type:"session_shutdown",reason:"quit"});
+    session.dispose();
+  }
+}
 await mkdir(join(agentDir, "extensions"), {recursive: true});
 await writeFile(join(agentDir, "extensions", "model-alias-probe.js"), [
   'import { StringEnum, Type } from "@earendil-works/pi-ai";',
@@ -315,23 +351,23 @@ await writeFile(join(agentDir, "extensions", "child-probe.js"), [
   '  const fake = fauxProvider({provider: "pack-child", models: [{id: "test"}], tokensPerSecond: Infinity});',
   '  fake.setResponses([',
   '    fauxAssistantMessage([fauxToolCall("get_worker", {})]),',
-  '    fauxAssistantMessage("independently installed child completed"),',
+  '    fauxAssistantMessage("child completed"),',
   '  ]);',
   '  pi.registerProvider(fake.provider);',
   '}',
 ].join("\\n"));
 const { bindRuntime, withRuntimeScope } = await load.import(new URL("./delegation/runtime-bridge.js", entry).href);
 const { AssistantActivity } = await load.import(new URL("./delegation/activity.js", entry).href);
-for (const background of [false, true]) {
+for (const customModel of [false, true]) {
   let queryCalls = 0, launched = false;
   const fake = fauxProvider({provider: "pack-probe", models: [{id: "test"}], tokensPerSecond: Infinity});
   fake.setResponses(Array.from({length: 12}, () => context => {
     if (getCurrentSystemPrompt(context.messages).includes("You answer one investigation question for the Researcher")) {
-      return fauxAssistantMessage(queryCalls ? "independently installed child completed" : [fauxToolCall("get_worker", {})]);
+      return fauxAssistantMessage(queryCalls ? "child completed" : [fauxToolCall("get_worker", {})]);
     }
     if (!launched) {
       launched = true;
-      return fauxAssistantMessage([fauxToolCall("subagent", {agent: "research-explorer", task: "Inspect the assigned files.", model: background ? "pack-child/test" : "pack-probe/test", async: background, mission: false})]);
+      return fauxAssistantMessage([fauxToolCall("subagent_spawn", {agent_type: "research-explorer", description:"Inspect files", task: "Inspect the assigned files.", model: customModel ? "pack-child/test" : "pack-probe/test"})]);
     }
     return fauxAssistantMessage("parent completed");
   }));
@@ -339,32 +375,32 @@ for (const background of [false, true]) {
   runtime.registerNativeProvider(fake.provider);
   const config = mergeConfig().effective;
   config.roles.researcher = {model: "pack-probe/test", thinkingLevel: "off"};
-  const scope = "pack-probe-" + background;
-  const unbind = bindRuntime(scope, {queryTools: ["get_worker", "list_workers", "get_result_frontier"].map(name => ({
+  const scope = "pack-probe-" + customModel;
+  const queryTools = ["get_worker", "list_workers", "get_result_frontier"].map(name => ({
     name, label: name, description: "Package probe query", parameters: {type: "object", properties: {}},
     async execute() {queryCalls++; return {content: [{type: "text", text: "package evidence"}], details: {}};}
-  }))});
-  let manager;
-  const activity = new AssistantActivity(() => manager);
-  const handle = await withRuntimeScope(scope, () => createResearchSession({role: "researcher", cwd: process.cwd(), configRoot: process.cwd(), agentDir, config, task: {}, initialPrompt: "", modelRuntime: runtime, activity}));
+  }));
+  const unbind = bindRuntime(scope, {queryTools});
+  const activity = new AssistantActivity();
+  const handle = await withRuntimeScope(scope, () => createResearchSession({role: "researcher", cwd: process.cwd(), configRoot: process.cwd(), agentDir, config, task: {}, initialPrompt: "", modelRuntime: runtime, activity, customTools:queryTools}));
   assert.ok(handle.session instanceof AgentSession, "Research must use the host Pi AgentSession class");
-  manager = handle.manager;
+  const manager = handle.manager;
   try {
     let output = "";
     handle.session.subscribe(event => {if (event.type === "tool_execution_end") output += JSON.stringify(event.result);});
     await handle.session.prompt("Delegate an inspection.");
     const deadline = performance.now() + 20000;
-    while ((!queryCalls || !activity.ready(handle.session.isIdle)) && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
-    assert.ok(queryCalls > 0, "Installed child must use the owner bridge (background=" + background + "): " + output);
+    while (!activity.ready(handle.session.isIdle) && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.ok(queryCalls > 0, "Installed child must use the owner bridge (custom model=" + customModel + "): " + output + JSON.stringify(manager.getBranch().filter(e=>e.type==="custom_message")));
     assert.ok(activity.ready(handle.session.isIdle), "Child completion must reach the owner");
-    if (background) assert.ok(manager.getBranch().some(e => e.type === "custom_message" && e.customType === "subagent-notify"));
+    assert.ok(manager.getBranch().some(e => e.type === "custom_message" && e.customType === "subagent.completion"));
   } finally {await handle.dispose(); unbind();}
 }
 
 const loader = new DefaultResourceLoader({
   cwd: process.cwd(),
   agentDir: join(process.cwd(), "isolated-pi-agent"),
-  settingsManager: SettingsManager.inMemory({ packages: [packageRoot, subagentsRoot] }),
+  settingsManager: SettingsManager.inMemory({ packages: [packageRoot] }),
   noExtensions: true,
   noThemes: true,
 });
@@ -376,10 +412,6 @@ assert.equal(matches.length, 1, "Manifest must expose the preparation skill exac
 assert.equal(await realpath(matches[0].filePath), expected, "Skill must come from the installed package");
 assert.ok(matches[0].description.trim(), "Native skill discovery requires a description");
 assert.equal(diagnostics.filter((item) => item.path && item.path.startsWith(packageRoot)).length, 0, "Packaged skill must have no discovery diagnostics");
-const delegationSkills = skills.filter(skill => skill.name === "pi-subagents");
-assert.equal(delegationSkills.length, 1, "Installed Subagent package must expose its native skill");
-assert.equal(await realpath(delegationSkills[0].filePath), await realpath(join(subagentsRoot, "skills/pi-subagents/SKILL.md")), "Delegation skill must come from the independently installed package");
-assert.ok(loader.getPrompts().prompts.some(prompt => prompt.name === "parallel-research"), "Installed Subagent prompt templates must be discoverable");
 for (const relative of ["assets/research_template.md", "assets/research_spec_example.json", "assets/config.jsonc"])
   assert.ok((await readFile(join(matches[0].baseDir, relative), "utf8")).trim(), "Missing installed skill resource: " + relative);
 await writeFile(join(process.cwd(), "probe-completed"), "ok");
@@ -392,7 +424,7 @@ await writeFile(join(process.cwd(), "probe-completed"), "ok");
   await writeFile(
     join(agentDir, "settings.json"),
     JSON.stringify({
-      packages: [packageRoot, installedSubagents],
+      packages: [packageRoot],
       defaultProvider: "pack-host",
       defaultModel: "test",
     }),
@@ -432,7 +464,7 @@ await writeFile(join(process.cwd(), "probe-completed"), "ok");
     result.stdout + result.stderr,
   );
   process.stdout.write(
-    "Packed extension has no local Pi SDK or standalone CLI. A separate Pi host loads it and runs foreground/background research helpers using host modules, queries and notifications. Skills, role instructions, SQLite and UI assets are present.\n",
+    "Packed extension has no local Pi SDK or standalone CLI. A separate Pi host loads it and runs in-process research helpers using host modules, queries and notifications. Skills, role instructions, SQLite and UI assets are present.\n",
   );
 } finally {
   await rm(directory, { recursive: true, force: true });

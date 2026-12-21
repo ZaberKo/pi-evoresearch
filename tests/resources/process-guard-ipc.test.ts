@@ -30,7 +30,7 @@ it("does not reject Windows guard startup and retains its private IPC child API"
       "Windows Job Object unavailable; using best-effort taskkill cleanup",
   });
   expect(warning).toHaveBeenCalledWith(expect.stringContaining("best-effort"), {
-    code: "EVORESEARCH_PROCESS_GUARD",
+    code: "PI_PROCESS_GUARD",
   });
   const command = guard.spawn("bash.exe", ["-c", "echo hi"]);
   const errors: Error[] = [];

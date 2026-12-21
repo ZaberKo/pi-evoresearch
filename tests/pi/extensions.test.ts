@@ -1,5 +1,4 @@
-import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
-import { subagentsPackagePath } from "../support/research-session.js";
+import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { afterEach, expect, it } from "vitest";
 import {
   mkdtempSync,
@@ -7,7 +6,6 @@ import {
   writeFileSync,
   readFileSync,
   rmSync,
-  realpathSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,10 +35,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
     const cwd = join(root, role);
     mkdirSync(agentDir, { recursive: true });
     mkdirSync(cwd, { recursive: true });
-    writeFileSync(
-      join(agentDir, "settings.json"),
-      JSON.stringify({ packages: [subagentsPackagePath] }),
-    );
+    writeFileSync(join(agentDir, "settings.json"), "{}");
     const fake = fauxProvider({
       provider: "faux",
       models: [{ id: "test", contextWindow: 32768, maxTokens: 2048 }],
@@ -205,7 +200,6 @@ it.each(["researcher", "worker", "reviewer"] as const)(
     writeFileSync(disabledPrompt, "Disabled prompt.");
     const settings = JSON.stringify({
       defaultTools: ["+powershell"],
-      packages: [subagentsPackagePath],
       extensions: ["!" + disabled],
       skills: ["!" + disabledSkill],
       prompts: ["!" + disabledPrompt],
@@ -216,15 +210,19 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       models: [{ id: "test", contextWindow: 32768, maxTokens: 2048 }],
       tokensPerSecond: Infinity,
     });
+    let availableHelpers = "";
     let system = "",
       toolsResult = "";
     fake.setResponses([
       (context) => {
         system = getCurrentSystemPrompt(context.messages) ?? "";
+        availableHelpers =
+          getCurrentTools(context.messages)?.find(
+            (t) => t.name === "subagent_spawn",
+          )?.description ?? "";
         return fauxAssistantMessage([
           fauxToolCall("global_probe", {}),
           fauxToolCall("project_probe", {}),
-          fauxToolCall("subagent_agents", {}),
         ]);
       },
       (context) => {
@@ -249,15 +247,6 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       initialPrompt: "",
       modelRuntime: runtime,
     });
-    let availableHelpers = "";
-    const unsubscribe = handle.session.subscribe((event) => {
-      if (
-        event.type === "tool_execution_end" &&
-        event.toolName === "subagent_agents"
-      ) {
-        availableHelpers = JSON.stringify(event.result.content);
-      }
-    });
     try {
       const skills = handle.loader.getSkills().skills;
       const prompts = handle.loader.getPrompts().prompts;
@@ -277,27 +266,16 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       expect(prompts.map((prompt) => prompt.name)).not.toContain(
         "disabled-probe",
       );
-      const installedRoot = subagentsPackagePath;
-      expect(
-        skills
-          .filter((skill) => skill.name === "council-mode")
-          .map((skill) => realpathSync(skill.filePath)),
-      ).toEqual([
-        realpathSync(join(installedRoot, "skills", "council-mode", "SKILL.md")),
-      ]);
-      expect(
-        prompts
-          .filter((prompt) => prompt.name === "parallel-research")
-          .map((prompt) => realpathSync(prompt.filePath)),
-      ).toEqual([
-        realpathSync(join(installedRoot, "prompts", "parallel-research.md")),
-      ]);
       expect(readFileSync(join(agentDir, "settings.json"), "utf8")).toBe(
         settings,
       );
       expect(handle.session.getActiveToolNames()).not.toContain("powershell");
       expect(handle.session.getActiveToolNames()).toEqual(
-        expect.arrayContaining(["global_probe", "project_probe", "subagent"]),
+        expect.arrayContaining([
+          "global_probe",
+          "project_probe",
+          "subagent_spawn",
+        ]),
       );
       await handle.session.prompt("Read the installed probe tools.");
       expect(system).toContain("global-probe");
@@ -305,7 +283,7 @@ it.each(["researcher", "worker", "reviewer"] as const)(
       expect(system).not.toContain("WRONG_SUBAGENT_");
       expect(toolsResult).toContain("global-probe:" + cwd);
       expect(toolsResult).toContain("project-probe:" + cwd);
-      expect(availableHelpers).toContain("scout");
+      expect(availableHelpers).toContain("explorer");
       expect(availableHelpers.includes("research-explorer")).toBe(
         role === "researcher",
       );
@@ -320,7 +298,6 @@ it.each(["researcher", "worker", "reviewer"] as const)(
         ]),
       );
     } finally {
-      unsubscribe();
       await handle.dispose();
     }
   },

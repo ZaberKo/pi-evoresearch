@@ -159,7 +159,7 @@ it("does not enqueue the same report again while input preparation delays delive
       .filter(
         (entry) =>
           entry.type === "custom_message" &&
-          entry.customType === "evoresearch-inbox",
+          entry.customType === "evoresearch.inbox",
       );
     expect(batches).toHaveLength(1);
   } finally {
@@ -210,7 +210,7 @@ it("delivers new reports at settlement while an earlier idle wake is still runni
       .filter(
         (entry) =>
           entry.type === "custom_message" &&
-          entry.customType === "evoresearch-inbox",
+          entry.customType === "evoresearch.inbox",
       );
     expect(batches).toHaveLength(2);
     expect(batches[0]).toMatchObject({
@@ -302,7 +302,7 @@ it("batches failed, abandoned and cancelled Workers at settlement alongside meas
       .filter(
         (entry) =>
           entry.type === "custom_message" &&
-          entry.customType === "evoresearch-inbox",
+          entry.customType === "evoresearch.inbox",
       );
     expect(batches).toHaveLength(1);
     expect([...inboxMessageIds(handle.manager)]).toEqual(
@@ -433,7 +433,7 @@ it.each([undefined, "all"] as const)(
         .getBranch()
         .filter(
           (e) =>
-            e.type === "custom_message" && e.customType === "evoresearch-inbox",
+            e.type === "custom_message" && e.customType === "evoresearch.inbox",
         );
       expect(batches).toHaveLength(2);
       expect(batches[0]).toMatchObject({
@@ -557,7 +557,7 @@ it.each([undefined, "all"] as const)(
         .filter(
           (entry) =>
             entry.type === "custom_message" &&
-            entry.customType === "evoresearch-inbox",
+            entry.customType === "evoresearch.inbox",
         );
       expect(messages).toHaveLength(3);
       expect(messages[0]).toMatchObject({

@@ -17,7 +17,6 @@ import { Store } from "../../src/store/index.js";
 import { researchOwnerState } from "../../src/supervisor/processes.js";
 import { sleep } from "../../src/util.js";
 import { processIdentity } from "../../src/process/identity.js";
-import { subagentsPackagePath } from "../support/research-session.js";
 
 const piPackage = resolve("node_modules/@earendil-works/pi-coding-agent");
 const piBin = JSON.parse(readFileSync(join(piPackage, "package.json"), "utf8"))
@@ -52,7 +51,6 @@ it.each(
       JSON.stringify({
         lastChangelogVersion: VERSION,
         quietStartup: true,
-        packages: [subagentsPackagePath],
       }),
     );
     writeFileSync(

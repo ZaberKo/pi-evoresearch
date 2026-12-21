@@ -1,5 +1,4 @@
 import { readRoleRuntime } from "../../src/supervisor/role-runtime.js";
-import { subagentsPackagePath } from "../support/research-session.js";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import {
   openRecordedSession,
@@ -190,7 +189,6 @@ export default function(pi){
       join(repo, ".pi/settings.json"),
       JSON.stringify({
         extensions: [entry, provider],
-        packages: [subagentsPackagePath],
         defaultProvider: "fixture",
         defaultModel: "test",
         defaultThinkingLevel: "off",
@@ -532,7 +530,6 @@ Write metrics.json into the output directory using primary and auxiliary objects
           join(repo, ".pi/settings.json"),
           JSON.stringify({
             extensions: [entry, provider],
-            packages: [subagentsPackagePath],
             defaultProvider: "fixture",
             defaultModel: "switched",
             defaultThinkingLevel: "high",
@@ -597,7 +594,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
             (await workerContext()).some(
               (entry) =>
                 entry.type === "custom_message" &&
-                entry.customType === "evoresearch-background-jobs",
+                entry.customType === "background_bash.completion",
             ),
           10000,
         );
@@ -820,7 +817,7 @@ Write metrics.json into the output directory using primary and auxiliary objects
         for (const worker of workers) {
           const log = await readFile(worker.session!.file_path, "utf8");
           expect(log).toContain("Waiting for background evaluation.");
-          expect(log).toContain("evoresearch-background-jobs");
+          expect(log).toContain("background_bash.completion");
           expect(log).toContain("succeeded");
         }
         for (const review of store.reviews(researchId))

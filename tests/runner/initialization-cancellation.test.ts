@@ -7,14 +7,12 @@ import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import type { SessionRef } from "../../src/protocol/index.js";
 import { reference, readRecordedSession } from "../../src/pi/context.js";
 import { runRole } from "../../src/runner/main.js";
-import * as sessions from "../../src/pi/session.js";
 import { researcherContextKey } from "../../src/supervisor/researcher-context.js";
 import { supervisorFixture } from "../support/supervisor.js";
 import {
   createContextRuntime,
   createContextSource,
 } from "../support/pi-context.js";
-import { subagentsPackagePath } from "../support/research-session.js";
 
 it("publishes initialization diagnostics after the owning role was cancelled", async () => {
   const f = await supervisorFixture();
@@ -58,10 +56,6 @@ it("publishes initialization diagnostics after the owning role was cancelled", a
     void response.result().then(() => controller.abort());
     return response;
   });
-  const create = sessions.createResearchSession;
-  vi.spyOn(sessions, "createResearchSession").mockImplementation((options) =>
-    create({ ...options, additionalExtensionPaths: [subagentsPackagePath] }),
-  );
   const recorded: SessionRef[] = [];
   const methods: string[] = [];
   try {

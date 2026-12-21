@@ -33,7 +33,6 @@ import { Store } from "../../src/store/index.js";
 import { researchDocuments, researchTask } from "../../src/task/index.js";
 import { experimentRelativePath } from "../../src/worker-paths.js";
 
-import { subagentsPackagePath } from "../support/research-session.js";
 const roots: string[] = [];
 const stores: Store[] = [];
 const servers: Awaited<ReturnType<typeof startServer>>[] = [];
@@ -204,10 +203,7 @@ describe("client control boundaries", () => {
   it("keeps a new research stopped until its Supervisor claims ownership", async () => {
     const f = await serviceFixture();
     profile(f);
-    await writeFile(
-      join(f.root, "agent", "settings.json"),
-      JSON.stringify({ packages: [subagentsPackagePath] }),
-    );
+    await writeFile(join(f.root, "agent", "settings.json"), "{}");
     const task = researchTask(f.s);
     git(f.repo, "switch", "-c", task.base_branch);
     await writeFile(task.path, concrete(f));

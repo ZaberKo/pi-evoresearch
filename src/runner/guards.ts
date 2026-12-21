@@ -16,7 +16,7 @@ import {
 } from "../protocol/index.js";
 import { safePath } from "../git.js";
 import { inside, errorMessage } from "../util.js";
-import { REVIEWER_HELPER_TOOLS } from "../roles/tools.js";
+import { RESEARCH_MUTATIONS, REVIEWER_HELPER_TOOLS } from "../roles/tools.js";
 
 /**
  * Tools the Reviewer may call. `bash` is included for read-only inspection and
@@ -26,15 +26,6 @@ import { REVIEWER_HELPER_TOOLS } from "../roles/tools.js";
  */
 const REVIEWER_TOOLS = new Set([
   ...REVIEWER_HELPER_TOOLS,
-  "approve_review",
-  "request_changes",
-]);
-const RESEARCH_MUTATIONS = new Set([
-  "launch_worker",
-  "stop_worker",
-  "request_review",
-  "complete_worker",
-  "refresh_researcher",
   "approve_review",
   "request_changes",
 ]);
@@ -56,7 +47,6 @@ export interface GuardOptions {
   ownerSessionId?: () => string | null;
   workerNow?: () => Worker | undefined;
   activeHelpers?: () => number;
-  waitToolName?: () => string | null;
   activeBackgroundJobs?: () => number;
   pendingBackgroundResults?: () => boolean;
   pendingEvaluation?: () => boolean;
@@ -86,11 +76,7 @@ export function roleGuard(
         options.closing?.() &&
         !(
           event.toolName === "subagent_status" ||
-          event.toolName === "subagent_stop" ||
-          (event.toolName === "subagent" &&
-            ["status", "stop", "interrupt"].includes(
-              String((event.input as Record<string, unknown>).action),
-            ))
+          event.toolName === "subagent_stop"
         )
       )
         throw new Error(
@@ -109,27 +95,10 @@ export function roleGuard(
         throw new Error(
           "This tool is reserved for the supervising research role. Complete your delegated task and return your findings to it.",
         );
-      if (role === "reviewer") {
-        // pi-subagents calls this check before launching a workflow child.
-        if (event.toolName === "subagent_launch" && event.parentToolCallId) {
-          const { commands, output } = event.input as {
-            commands?: unknown[];
-            output?: string;
-          };
-          if (commands?.length || output !== undefined)
-            throw new Error(
-              "Reviewer workflow children must be read-only. Omit verification commands and output files from the child launch.",
-            );
-        } else if (
-          !REVIEWER_TOOLS.has(event.toolName) &&
-          event.toolName !== options.waitToolName?.() &&
-          // This internal result protocol is added for helpers with outputSchema.
-          !(helper && event.toolName === "structured_output")
-        )
-          throw new Error(
-            "Reviewer cannot use this tool: it cannot edit files or change research state. Inspect with read, search, shell, query, web or subagent tools and leave the worktree unchanged.",
-          );
-      }
+      if (role === "reviewer" && !REVIEWER_TOOLS.has(event.toolName))
+        throw new Error(
+          "Reviewer cannot use this tool: it cannot edit files or change research state. Inspect with read, search, shell, query, web or subagent tools and leave the worktree unchanged.",
+        );
       if (
         role === "worker" &&
         current &&
@@ -140,7 +109,7 @@ export function roleGuard(
             "bash",
             "powershell",
             "background_bash",
-            "subagent",
+            "send_message",
           ].includes(event.toolName))
       ) {
         if (

@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { git, head } from "../../src/git.js";
 import { parseTask } from "../../src/task/index.js";
 import { researchSpecDocument } from "../../src/dev/fixture-spec.js";
-import { subagentsPackagePath } from "../support/research-session.js";
 
 /** Own a prepared baseline repository and its isolated Pi configuration. */
 export function useBaselineProject() {
@@ -27,10 +26,7 @@ export function useBaselineProject() {
     const agentDir = await mkdtemp(join(tmpdir(), "evo-baseline-agent-"));
     roots.push(agentDir);
     process.env.PI_CODING_AGENT_DIR = agentDir;
-    await writeFile(
-      join(agentDir, "settings.json"),
-      JSON.stringify({ packages: [subagentsPackagePath] }),
-    );
+    await writeFile(join(agentDir, "settings.json"), "{}");
     const repo = repoName ? join(root, repoName) : root;
     await mkdir(repo, { recursive: true });
     await git(repo, ["init", "--quiet"]);

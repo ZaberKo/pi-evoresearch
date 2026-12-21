@@ -25,12 +25,10 @@ import { join } from "node:path";
 import { durableSessionReference, runRole } from "../../src/runner/main.js";
 import * as sessions from "../../src/pi/session.js";
 import * as background from "../../src/background/extension.js";
-import { subagentsPackagePath } from "../support/research-session.js";
 import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
 import { mergeConfig } from "../../src/config/index.js";
 import type { Research, SessionRef } from "../../src/protocol/index.js";
-import runtimeBridge from "../../src/delegation/runtime-bridge.js";
 const roots: string[] = [];
 function manager() {
   const root = mkdtempSync(join(tmpdir(), "evo-lifecycle-"));
@@ -159,11 +157,6 @@ it.each([
     vi.spyOn(sessions, "createResearchSession").mockImplementation((options) =>
       originalCreate({
         ...options,
-        additionalExtensionPaths: [subagentsPackagePath],
-        extensionFactories: [
-          ...(options.extensionFactories ?? []),
-          runtimeBridge,
-        ],
         customTools: [
           ...(options.customTools ?? []),
           {
@@ -325,7 +318,7 @@ describe("native role lifecycle boundaries", () => {
   it("does not acknowledge an inbox entry before Pi creates the native JSONL file", async () => {
     const session = manager();
     const inbox = session.appendCustomMessageEntry(
-      "evoresearch-inbox",
+      "evoresearch.inbox",
       "User steer",
       true,
       { message_ids: ["message-one"] },
@@ -391,18 +384,12 @@ describe("native role lifecycle boundaries", () => {
     expect(completeLaunchSnapshot(snapshot, root)).toEqual(snapshot);
   });
   it("uses observed helper delivery and native idle instead of an elapsed quiet window", () => {
-    const activity = new AssistantActivity(() => undefined);
+    const activity = new AssistantActivity();
     expect(activity.ready(true)).toBe(true);
     expect(activity.ready(false)).toBe(false);
-    activity.toolCall("agent-call", "subagent", {});
+    activity.attach({ count: () => 1, shutdown: async () => {} });
     expect(activity.ready(true)).toBe(false);
-    activity.toolResult(
-      "agent-call",
-      "subagent",
-      { mode: "single", runId: "a", results: [{ index: 0, exitCode: 0 }] },
-      [],
-      false,
-    );
+    activity.attach({ count: () => 0, shutdown: async () => {} });
     expect(activity.ready(true)).toBe(true);
   });
 });

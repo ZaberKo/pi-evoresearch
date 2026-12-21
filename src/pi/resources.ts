@@ -13,11 +13,14 @@ import {
   type CompactionSettings,
 } from "@earendil-works/pi-coding-agent";
 
-export interface SubagentsInstallation {
-  root: string;
-  entry: string;
-  version: string;
-}
+// These plugins are installed explicitly with role-specific capabilities.
+// Loading a second copy via Pi settings would shadow the guarded tools.
+const managedPackages = new Set([
+  "pi-evoresearch",
+  "pi-subagents",
+  "@zaberko/pi-subagents",
+  "@zaberko/pi-background-bash",
+]);
 function owningPackage(path: string) {
   let directory = dirname(path);
   while (true) {
@@ -25,8 +28,7 @@ function owningPackage(path: string) {
       const pkg = JSON.parse(
         readFileSync(join(directory, "package.json"), "utf8"),
       );
-      if (pkg.name)
-        return { root: directory, name: pkg.name, version: pkg.version };
+      if (pkg.name) return String(pkg.name);
     } catch {
       /* Continue upwards to the package root. */
     }
@@ -53,9 +55,7 @@ function enabledPaths(
   ];
 }
 
-/** Resolve the same enabled installation and resource filters as Pi itself.
- * A development dependency is never an implicit runtime installation.
- */
+/** Resolve the same enabled installation and resource filters as Pi itself. */
 export async function discoverResearchResources(options: {
   configRoot: string;
   agentDir: string;
@@ -76,28 +76,20 @@ export async function discoverResearchResources(options: {
     ...additional.extensions,
     ...discovered.extensions,
   ]);
-  const installations: SubagentsInstallation[] = [];
-  for (const entry of extensions) {
-    const pkg = owningPackage(entry);
-    if (pkg?.name === "pi-subagents")
-      installations.push({ root: pkg.root, entry, version: pkg.version });
-  }
-  if (!installations.length)
-    throw new Error(
-      "Research requires the enabled nicobailon/pi-subagents Pi extension. Install it with `pi install npm:pi-subagents` and enable it in Pi settings.",
-    );
-  if (installations.length !== 1)
-    throw new Error(
-      "Multiple pi-subagents extension entries are enabled: " +
-        installations.map((p) => p.entry).join(", ") +
-        ". Enable one installation in Pi settings.",
-    );
-  const subagents = installations[0]!;
+  // Legacy skills and prompt templates refer to tools that no longer exist.
+  const currentResource = (path: string) =>
+    owningPackage(path) !== "pi-subagents";
   return {
-    subagents,
-    extensions: extensions.filter((path) => path !== subagents.entry),
-    skills: enabledPaths([...discovered.skills, ...additional.skills]),
-    prompts: enabledPaths([...discovered.prompts, ...additional.prompts]),
+    extensions: extensions.filter(
+      (path) => !managedPackages.has(owningPackage(path) ?? ""),
+    ),
+    skills: enabledPaths([...discovered.skills, ...additional.skills]).filter(
+      currentResource,
+    ),
+    prompts: enabledPaths([
+      ...discovered.prompts,
+      ...additional.prompts,
+    ]).filter(currentResource),
     themes: enabledPaths([...discovered.themes, ...additional.themes]),
   };
 }
@@ -139,6 +131,8 @@ export async function researchServices(options: {
   subagentFactory: ExtensionFactory;
   resources: Awaited<ReturnType<typeof discoverResearchResources>>;
   systemInstructions?: string;
+  systemPrompt?: string;
+  inheritProviders?: boolean;
 }) {
   const { agentDir, persistedSettings } = options;
   const resources = options.resources;
@@ -189,6 +183,16 @@ export async function researchServices(options: {
     settingsManager: persistedSettings,
     modelRuntime: options.modelRuntime,
     resourceLoaderOptions: {
+      // The root and its helpers share a ModelRuntime. Re-registering the
+      // same providers for each child would replace the root's provider state.
+      extensionsOverride(base) {
+        if (options.inheritProviders) {
+          base.runtime.pendingProviderRegistrations = [];
+          base.runtime.pendingNativeProviderRegistrations = [];
+          base.runtime.pendingVirtualModelRegistrations = [];
+        }
+        return base;
+      },
       noExtensions: true,
       noSkills: true,
       noPromptTemplates: true,
@@ -199,7 +203,6 @@ export async function researchServices(options: {
       additionalThemePaths: resources.themes,
       extensionFactories: [
         ...extensionFactories,
-        // pi-subagents activates tool_search instead of declaring its deferred tools.
         {
           name: "builtin:tool-search",
           factory: createToolSearchExtension(),
@@ -208,6 +211,9 @@ export async function researchServices(options: {
         options.subagentFactory,
         ...options.extensionFactories,
       ],
+      ...(options.systemPrompt !== undefined
+        ? { systemPrompt: options.systemPrompt }
+        : {}),
       ...(options.systemInstructions
         ? {
             appendSystemPromptOverride: (base: string[]) => [

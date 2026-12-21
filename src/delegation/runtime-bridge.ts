@@ -2,11 +2,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   ExtensionAPI,
   ExtensionContext,
+  ExtensionFactory,
   ToolCallEvent,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 export interface RuntimeBinding {
   queryTools: ToolDefinition[];
+  background?: () => ExtensionFactory;
   releaseSession?: (sessionId: string) => void;
   guard?: (
     event: ToolCallEvent,
@@ -35,7 +37,7 @@ export function hasRuntimeBinding(): boolean {
   const key = scope().getStore();
   return key !== undefined && registry().has(key);
 }
-/** Capture a role's binding explicitly before creating a child-process bridge. */
+/** Capture a role's binding explicitly when creating a nested SDK session. */
 export function currentRuntimeBinding(): RuntimeBinding | undefined {
   const key = scope().getStore();
   return key === undefined ? undefined : registry().get(key);
@@ -53,9 +55,10 @@ export function bindRuntime(key: string, binding: RuntimeBinding): () => void {
   };
 }
 /** Role and helper callbacks inherit their owning research scope without changing process globals. */
-export default function runtimeBridge(pi: ExtensionAPI): void {
-  const key = scope().getStore();
-  const binding = key === undefined ? undefined : registry().get(key);
+export default function runtimeBridge(
+  pi: ExtensionAPI,
+  binding = currentRuntimeBinding(),
+): void {
   if (!binding) return;
   for (const tool of binding.queryTools) pi.registerTool(tool);
   if (binding.releaseSession)

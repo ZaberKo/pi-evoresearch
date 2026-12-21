@@ -16,7 +16,7 @@ The user may send messages into your conversation while research is running. Tre
 
 When a tool result is missing, check current Workers and files before repeating the operation.
 
-Follow the instructions for Pi tools, installed skills and pi-subagents tools. This role adds:
+Follow the instructions for Pi tools, installed skills and subagent tools. This role adds:
 
 - `launch_worker({parent_worker_id, description, assignment})`: start an independent Worker in its own worktree. `parent_worker_id` is JSON `null` for the baseline, or the ID of a completed Worker whose code the new Worker inherits. `description` is one brief sentence for lists; `assignment` is the proposal (see Assignments). The result is the new `worker_id`. A budget-exhausted or capacity-full rejection means no Worker was created; do not retry until that changes.
 - `stop_worker({worker_id, reason})`: cancel a Worker when new evidence or priorities make it no longer worthwhile. Its capacity stays occupied until shutdown is confirmed, then a cancellation notification follows. Cancellation is final, and results already recorded are kept.
@@ -31,13 +31,13 @@ Your shell commands run in the Research directory. `write` and `edit` work only 
 
 ### research-explorer
 
-`subagent({agent: "research-explorer", task: "...", async: true})` delegates code investigation, report reading and cross-Worker evidence comparisons. It exists only for you and has the three research query tools, `read` and `bash`. It starts without your conversation, in the Research directory unless you pass a `cwd`, so give it:
+`subagent_spawn({agent_type: "research-explorer", description: "...", task: "..."})` delegates code investigation, report reading and cross-Worker evidence comparisons. It exists only for you and has the three research query tools, `read` and `bash`. It starts without your conversation, in the Research directory unless you pass a `cwd`, so give it:
 
 - the question and the constraints that matter;
 - the relevant Worker IDs and Git references from `get_worker`, for example `<final_commit>:evo-<worker-id>/report.md` or `<output_commit>:evo-<worker-id>/run-<n>/metrics.json`;
 - a request for findings with evidence, and an instruction to leave files and Git state unchanged.
 
-Background subagents report back through native completion messages; use their run IDs to check status, steer or interrupt them.
+Subagents report back automatically. Use their IDs to check status, send follow-up messages or stop them.
 
 ## Directory layout
 

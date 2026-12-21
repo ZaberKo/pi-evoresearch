@@ -63,15 +63,15 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 RUN git lfs install --skip-repo
 
 ARG PI_VERSION=1.10.0
-ARG PI_SUBAGENTS_VERSION=0.91.0
 ARG PI_WEB_ACCESS_VERSION=0.49.0
 ARG PI_POWERLINE_FOOTER_VERSION=0.22.0
 RUN pnpm --config.minimumReleaseAge=0 add -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}" \
-    && pi install "npm:pi-subagents@${PI_SUBAGENTS_VERSION}" \
     && pi install "npm:pi-web-access@${PI_WEB_ACCESS_VERSION}" \
     && pi install "npm:pi-powerline-footer@${PI_POWERLINE_FOOTER_VERSION}"
 
 COPY --chown=pi:pi package.json pnpm-lock.yaml pnpm-workspace.yaml /opt/pi-evoresearch/
+COPY --chown=pi:pi packages/subagents/package.json /opt/pi-evoresearch/packages/subagents/package.json
+COPY --chown=pi:pi packages/background-bash/package.json /opt/pi-evoresearch/packages/background-bash/package.json
 COPY --chown=pi:pi web/package.json /opt/pi-evoresearch/web/package.json
 WORKDIR /opt/pi-evoresearch
 RUN pnpm install --frozen-lockfile

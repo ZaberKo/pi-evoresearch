@@ -6,10 +6,8 @@ import { expect, it, vi } from "vitest";
 import { runRole } from "../../src/runner/main.js";
 import * as sessions from "../../src/pi/session.js";
 import { reference } from "../../src/pi/context.js";
-import runtimeBridge from "../../src/delegation/runtime-bridge.js";
 import { researcherContextKey } from "../../src/supervisor/researcher-context.js";
 import { supervisorFixture, deferred } from "../support/supervisor.js";
-import { subagentsPackagePath } from "../support/research-session.js";
 
 it("unpauses a saved research while its original reload initialization is waiting to summarize", async () => {
   let runtime!: ModelRuntime;
@@ -80,14 +78,7 @@ it("unpauses a saved research while its original reload initialization is waitin
   const create = sessions.createResearchSession;
   vi.spyOn(sessions, "createResearchSession").mockImplementation((options) => {
     initializing.resolve();
-    return create({
-      ...options,
-      additionalExtensionPaths: [subagentsPackagePath],
-      extensionFactories: [
-        ...(options.extensionFactories ?? []),
-        runtimeBridge,
-      ],
-    });
+    return create(options);
   });
 
   await f.internal.launch("researcher");

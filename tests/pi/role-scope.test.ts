@@ -3,7 +3,6 @@ import { afterEach, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import {
   ModelRuntime,
@@ -47,9 +46,6 @@ it.each(["prompt", "continuation"] as const)(
     };
     const root = mkdtempSync(join(tmpdir(), "evo-role-scope-"));
     roots.push(root);
-    const bridge = fileURLToPath(
-      new URL("../../src/delegation/runtime-bridge.ts", import.meta.url),
-    );
     const handles: ResearchSession[] = [];
     const unbinds: (() => void)[] = [];
     const observed: string[] = [];
@@ -80,10 +76,6 @@ it.each(["prompt", "continuation"] as const)(
             join(cwd, ".pi", "agents", "scope-probe.md"),
             `---\nname: scope-probe\ndescription: Inspect role scope\ntools: bash, scope_${name}\n---\nInspect the requested scope.\n`,
           );
-          writeFileSync(
-            join(cwd, ".pi", "settings.json"),
-            JSON.stringify({ extensions: [bridge] }),
-          );
           const fake = fauxProvider({
             provider: "faux",
             models: [{ id: "test", contextWindow: 32768, maxTokens: 2048 }],
@@ -91,12 +83,15 @@ it.each(["prompt", "continuation"] as const)(
           });
           fake.setResponses([
             fauxAssistantMessage(
-              fauxToolCall("subagent", {
-                task: "Inspect this role's research using the available scope and shell tools.",
-                agent: "scope-probe",
-                model: "faux/test",
-                async: false,
-              }),
+              [
+                fauxToolCall("subagent_spawn", {
+                  task: "Inspect this role's research using the available scope and shell tools.",
+                  agent_type: "scope-probe",
+                  description: "Inspect scope",
+                  model: "faux/test",
+                }),
+                fauxToolCall("subagent_wait", { wait: 6 }),
+              ],
               { stopReason: "toolUse" },
             ),
             async (context) => {
@@ -128,32 +123,29 @@ it.each(["prompt", "continuation"] as const)(
             fauxAssistantMessage("Research " + name + " complete"),
           ]);
           const bindingName = "scope-test:" + name;
-          unbinds.push(
-            bindRuntime(bindingName, {
-              queryTools: [
-                {
-                  name: "scope_" + name,
-                  label: "Scope",
-                  description: "Read current research",
-                  parameters: Type.Object({}),
-                  execute: async () => ({
-                    content: [{ type: "text", text: name }],
-                    details: {},
-                  }),
+          const queryTools: ToolDefinition[] = [
+            {
+              name: "scope_" + name,
+              label: "Scope",
+              description: "Read current research",
+              parameters: Type.Object({}),
+              execute: async () => ({
+                content: [{ type: "text", text: name }],
+                details: {},
+              }),
+            },
+            createBashToolDefinition(cwd, {
+              operations: {
+                async exec(_command, actualCwd, options) {
+                  expect(actualCwd).toBe(cwd);
+                  observed.push("shell-" + name);
+                  options.onData(Buffer.from("owned-shell-" + name));
+                  return { exitCode: 0 };
                 },
-                createBashToolDefinition(cwd, {
-                  operations: {
-                    async exec(_command, actualCwd, options) {
-                      expect(actualCwd).toBe(cwd);
-                      observed.push("shell-" + name);
-                      options.onData(Buffer.from("owned-shell-" + name));
-                      return { exitCode: 0 };
-                    },
-                  },
-                }) as unknown as ToolDefinition,
-              ],
-            }),
-          );
+              },
+            }) as unknown as ToolDefinition,
+          ];
+          unbinds.push(bindRuntime(bindingName, { queryTools }));
           const runtime = await ModelRuntime.create({
             modelsPath: null,
             authPath: join(agentDir, "auth.json"),
@@ -165,6 +157,8 @@ it.each(["prompt", "continuation"] as const)(
           const handle = await withRuntimeScope(bindingName, () =>
             createResearchSession({
               role: "worker",
+              projectTrusted: true,
+              customTools: queryTools,
               cwd,
               configRoot: cwd,
               agentDir,

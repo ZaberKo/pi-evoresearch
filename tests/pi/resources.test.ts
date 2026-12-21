@@ -13,7 +13,6 @@ import {
   discoverResearchResources,
   sessionSettings,
 } from "../../src/pi/resources.js";
-import { subagentsPackagePath } from "../support/research-session.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -42,28 +41,66 @@ function fixture(globalSettings: object, projectSettings = {}) {
     persistedSettings: SettingsManager.create(configRoot, agentDir),
   };
 }
-it.each([{}, { packages: [{ source: subagentsPackagePath, extensions: [] }] }])(
-  "requires an enabled Pi plugin and never falls back to the dev dependency (%j)",
-  async (settings) => {
-    await expect(discoverResearchResources(fixture(settings))).rejects.toThrow(
-      "pi install npm:pi-subagents",
-    );
-  },
-);
-it("uses project package filters over global filters without re-enabling skills or prompts", async () => {
-  const f = fixture(
-    { packages: [subagentsPackagePath] },
-    { packages: [{ source: subagentsPackagePath, skills: [], prompts: [] }] },
+it.each([
+  "pi-evoresearch",
+  "pi-subagents",
+  "@zaberko/pi-subagents",
+  "@zaberko/pi-background-bash",
+])("does not load %s twice in a research session", async (name) => {
+  const f = fixture({});
+  const other = join(f.root, "package");
+  mkdirSync(other);
+  writeFileSync(
+    join(other, "package.json"),
+    JSON.stringify({
+      name,
+      version: "0.1.0",
+      pi: { extensions: ["./index.js"] },
+    }),
   );
-  const resources = await discoverResearchResources(f);
-  expect(resources.subagents.root).toBe(realpathSync(subagentsPackagePath));
-  expect(resources.extensions).toEqual([]);
-  expect(resources.skills).toEqual([]);
-  expect(resources.prompts).toEqual([]);
+  writeFileSync(join(other, "index.js"), "export default () => {};");
+  const extension = join(f.root, "extension.js");
+  writeFileSync(extension, "export default () => {};");
+  const resources = await discoverResearchResources({
+    ...f,
+    additionalExtensionPaths: [other, extension, extension],
+  });
+  expect(resources.extensions).toEqual([realpathSync(extension)]);
 });
+
+it("does not expose commands or skills from a legacy pi-subagents installation", async () => {
+  const f = fixture({});
+  const other = join(f.root, "legacy");
+  mkdirSync(join(other, "delegate"), { recursive: true });
+  writeFileSync(
+    join(other, "package.json"),
+    JSON.stringify({
+      name: "pi-subagents",
+      version: "0.91.0",
+      pi: { prompts: ["./chain.md"], skills: ["./delegate"] },
+    }),
+  );
+  writeFileSync(
+    join(other, "delegate", "SKILL.md"),
+    "---\nname: delegate\ndescription: Delegate tasks\n---\nUse subagent",
+  );
+  writeFileSync(join(other, "chain.md"), "Use subagent");
+  const independent = join(f.agentDir, "prompts");
+  mkdirSync(independent);
+  writeFileSync(join(independent, "inspect.md"), "Inspect");
+  const resources = await discoverResearchResources({
+    ...f,
+    additionalExtensionPaths: [other],
+  });
+  expect(resources.prompts).toEqual([
+    realpathSync(join(independent, "inspect.md")),
+  ]);
+  expect(resources.skills).toEqual([]);
+});
+
 it("ignores project Pi resources when untrusted and retains explicit role settings", async () => {
   const f = fixture(
-    { packages: [subagentsPackagePath], compaction: { enabled: false } },
+    { compaction: { enabled: false } },
     { compaction: { enabled: true, keepRecentTokens: 1000 } },
   );
   const extensions = join(f.configRoot, ".pi", "extensions");
@@ -77,7 +114,6 @@ it("ignores project Pi resources when untrusted and retains explicit role settin
     persistedSettings,
   });
   expect(resources.extensions).toEqual([]);
-  expect(resources.subagents.root).toBe(realpathSync(subagentsPackagePath));
   const settings = sessionSettings(persistedSettings, { keepRecentTokens: 32 });
   await settings.reload();
   expect(settings.isProjectTrusted()).toBe(false);
@@ -85,34 +121,4 @@ it("ignores project Pi resources when untrusted and retains explicit role settin
     enabled: false,
     keepRecentTokens: 32,
   });
-});
-
-it("deduplicates a package also supplied as a temporary extension", async () => {
-  const f = fixture({ packages: [subagentsPackagePath] });
-  const resources = await discoverResearchResources({
-    ...f,
-    additionalExtensionPaths: [subagentsPackagePath],
-  });
-  expect(resources.subagents.root).toBe(realpathSync(subagentsPackagePath));
-  expect(resources.extensions).toEqual([]);
-});
-it("reports separately enabled conflicting copies instead of choosing one silently", async () => {
-  const f = fixture({ packages: [subagentsPackagePath] });
-  const other = join(f.root, "other-subagents");
-  mkdirSync(other);
-  writeFileSync(
-    join(other, "package.json"),
-    JSON.stringify({
-      name: "pi-subagents",
-      version: "0.69.0",
-      pi: { extensions: ["./index.js"] },
-    }),
-  );
-  writeFileSync(
-    join(other, "index.js"),
-    "export default function() {throw new Error('must not load');}",
-  );
-  await expect(
-    discoverResearchResources({ ...f, additionalExtensionPaths: [other] }),
-  ).rejects.toThrow("Multiple pi-subagents extension entries");
 });

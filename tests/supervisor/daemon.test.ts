@@ -16,7 +16,6 @@ import { mergeConfig } from "../../src/config/index.js";
 import { forkResearch } from "../../src/client.js";
 import { git } from "../../src/git.js";
 import { researchTask } from "../../src/task/index.js";
-import { subagentsPackagePath } from "../support/research-session.js";
 import {
   branchHash,
   readRecordedSession,
@@ -301,7 +300,6 @@ async function verifyDetachedFork(mode: "summary" | "history") {
   await writeFile(
     join(agentDir, "settings.json"),
     JSON.stringify({
-      packages: [subagentsPackagePath],
       extensions: [provider],
     }),
   );
@@ -463,8 +461,6 @@ it.each(["stop", "kill", "agent"] as const)(
   async (ending) => {
     const { startSupervisor } =
       await import("../../src/supervisor/detached.js");
-    const { subagentsPackagePath } =
-      await import("../support/research-session.js");
     const f = await supervisorFixture();
     const agentDir = join(f.root, "agent");
     const pidFile = join(f.root, "command.pid");
@@ -494,7 +490,6 @@ it.each(["stop", "kill", "agent"] as const)(
     await writeFile(
       join(agentDir, "settings.json"),
       JSON.stringify({
-        packages: [subagentsPackagePath],
         extensions: [plugin],
       }),
     );

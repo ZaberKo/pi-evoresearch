@@ -74,7 +74,7 @@ async function batchSession(
     await handle?.dispose();
     rmSync(root, { recursive: true, force: true });
   });
-  const activity = new AssistantActivity(() => handle?.manager);
+  const activity = new AssistantActivity();
   const tools = roleTools({
     role,
     worker,
@@ -96,6 +96,7 @@ async function batchSession(
   const guard = roleGuard(role, research, worker, {
     workerNow: () => worker,
     closing: () => closing,
+    activeHelpers: () => activity.count(),
     pendingEvaluation: background.hasEvaluation,
     activeBackgroundJobs: background.activeCount,
     pendingBackgroundResults: background.hasWork,
@@ -129,6 +130,7 @@ async function batchSession(
     },
     initialPrompt: "Inspect this fixture.",
     modelRuntime: runtime,
+    activity,
     customTools: [...tools, ...(options.extraTools ?? [])],
     extensionFactories: [guardExtension(guard), background.extension],
   });
@@ -142,8 +144,12 @@ async function batchSession(
 it.each([
   fauxToolCall("bash", { command: "printf changed > after-completion.txt" }),
   fauxToolCall("write", { path: "after-completion.txt", content: "changed" }),
+  fauxToolCall("subagent_spawn", {
+    task: "Inspect code",
+    description: "Check",
+  }),
 ])(
-  "guards native $name again after Worker completion in the same batch",
+  "guards $name again after Worker completion in the same batch",
   async (mutation) => {
     const { root, results } = await batchSession([
       fauxToolCall("complete_worker", { status: "abandoned", report: "Done" }),

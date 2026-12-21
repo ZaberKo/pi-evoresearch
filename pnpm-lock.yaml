@@ -14,6 +14,12 @@ importers:
       '@ucast/mongo':
         specifier: ^3.0.0
         version: 3.0.0
+      '@zaberko/pi-background-bash':
+        specifier: workspace:*
+        version: link:packages/background-bash
+      '@zaberko/pi-subagents':
+        specifier: workspace:*
+        version: link:packages/subagents
       better-sqlite3:
         specifier: ^13.2.0
         version: 13.2.0
@@ -81,9 +87,6 @@ importers:
       node-pty:
         specifier: ^1.1.0
         version: 1.1.0
-      pi-subagents:
-        specifier: ^0.91.0
-        version: 0.91.0(@earendil-works/pi-agent-core@1.10.0(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.21.3))(@earendil-works/pi-ai@1.10.0(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.21.3))(@earendil-works/pi-coding-agent@1.10.0(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(ws@8.21.3))(@earendil-works/pi-tui@1.10.0)(typebox@1.4.9)
       prettier:
         specifier: ^3.10.3
         version: 3.10.3
@@ -103,6 +106,40 @@ importers:
       koffi:
         specifier: ^3.5.0
         version: 3.5.0
+
+  packages/background-bash:
+    dependencies:
+      '@earendil-works/pi-coding-agent':
+        specifier: ^1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(ws@8.21.3)
+      '@earendil-works/pi-tui':
+        specifier: ^1.10.0
+        version: 1.10.0
+      typebox:
+        specifier: ^1.3.27
+        version: 1.4.9
+    optionalDependencies:
+      koffi:
+        specifier: ^3.5.0
+        version: 3.5.0
+
+  packages/subagents:
+    dependencies:
+      '@earendil-works/pi-agent-core':
+        specifier: ^1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.21.3)
+      '@earendil-works/pi-ai':
+        specifier: ^1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.21.3)
+      '@earendil-works/pi-coding-agent':
+        specifier: ^1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(ws@8.21.3)
+      '@earendil-works/pi-tui':
+        specifier: ^1.10.0
+        version: 1.10.0
+      typebox:
+        specifier: ^1.3.27
+        version: 1.4.9
 
   web:
     dependencies:
@@ -786,10 +823,6 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@js-temporal/polyfill@0.5.1':
-    resolution: {integrity: sha512-hloP58zRVCRSpgDxmqCWJNlizAlUgJFqG2ypq79DCvyv9tHjRYMDOcPFjzfl/A1/YxDvRCZz8wvZvmapQnKwFQ==}
-    engines: {node: '>=12'}
-
   '@koromix/koffi-android-arm64@3.5.0':
     resolution: {integrity: sha512-OlO3+WVHnJnOi3+1r8itk19zU+0GOfU2gTnnE8NXJ6LSZthLPUXGqCWwOmEiNX2BIrTsaGN8Vaw7AXB2vU8UGA==}
     cpu: [arm64]
@@ -1371,11 +1404,6 @@ packages:
     resolution: {integrity: sha512-/XrFJgzQQQHpti1raDJC6m4ws6aNktmjBlhk8Fdlk7LwCEuDoieEJJY9OFHjfiFJFFRM2tK+Ky/IsfbbmlMu1w==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
 
-  acorn@8.18.0:
-    resolution: {integrity: sha512-lGq+9yr1/GuAWaVYIHRjvvySG5/4VfKIvC8EWxStPdcDh/Ka7FG3twP6v4d5BkravUilhIAsG4Qj83t02LWUPQ==}
-    engines: {node: '>=0.4.0'}
-    hasBin: true
-
   agent-base@7.1.4:
     resolution: {integrity: sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==}
     engines: {node: '>= 14'}
@@ -1820,9 +1848,6 @@ packages:
     resolution: {integrity: sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==}
     hasBin: true
 
-  jsbi@4.3.2:
-    resolution: {integrity: sha512-9fqMSQbhJykSeii05nxKl4m6Eqn2P6rOlYiS+C5Dr/HPIU/7yZxu5qzbs40tgaFORiw2Amd0mirjxatXYMkIew==}
-
   jsep@1.6.0:
     resolution: {integrity: sha512-Y8Tr54CX7B5YGAwo7/n8eumidEX3Opx98RyyQVnlHqUaZcPA8uUzL2v1rshr9ypW9Q6hNjfJtg3sL+8kaNE7TA==}
     engines: {node: '>= 20.16.0'}
@@ -2186,27 +2211,6 @@ packages:
   path-key@3.1.1:
     resolution: {integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==}
     engines: {node: '>=8'}
-
-  pi-subagents@0.91.0:
-    resolution: {integrity: sha512-dLDCSAYWqO9kRz92hA1JFnj7cBA32PDg0Q9TrHSkrx7h/qT3aceG0bNQIMWm6oBSd8Ao7x/Oz1VKyBOzraw9wg==}
-    hasBin: true
-    peerDependencies:
-      '@earendil-works/pi-agent-core': '*'
-      '@earendil-works/pi-ai': '>=1.2.0'
-      '@earendil-works/pi-coding-agent': '*'
-      '@earendil-works/pi-tui': '*'
-      typebox: '*'
-    peerDependenciesMeta:
-      '@earendil-works/pi-agent-core':
-        optional: true
-      '@earendil-works/pi-ai':
-        optional: true
-      '@earendil-works/pi-coding-agent':
-        optional: true
-      '@earendil-works/pi-tui':
-        optional: true
-      typebox:
-        optional: true
 
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
@@ -2618,11 +2622,6 @@ packages:
         optional: true
       utf-8-validate:
         optional: true
-
-  yaml@2.8.3:
-    resolution: {integrity: sha512-AvbaCLOO2Otw/lW5bmh9d/WEdcDFdQp2Z2ZUH3pX9U2ihyUY0nvLv7J6TrWowklRGPYbB/IuIMfYgxaCPg5Bpg==}
-    engines: {node: '>= 14.6'}
-    hasBin: true
 
   yaml@2.9.0:
     resolution: {integrity: sha512-2AvhNX3mb8zd6Zy7INTtSpl1F15HW6Wnqj0srWlkKLcpYl/gMIMJiyuGq2KeI2YFxUPjdlB+3Lc10seMLtL4cA==}
@@ -3248,10 +3247,6 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@js-temporal/polyfill@0.5.1':
-    dependencies:
-      jsbi: 4.3.2
-
   '@koromix/koffi-android-arm64@3.5.0':
     optional: true
 
@@ -3716,8 +3711,6 @@ snapshots:
 
   abbrev@5.0.0: {}
 
-  acorn@8.18.0: {}
-
   agent-base@7.1.4: {}
 
   agent-base@9.0.0: {}
@@ -4111,8 +4104,6 @@ snapshots:
   isexe@4.0.0: {}
 
   jiti@2.7.0: {}
-
-  jsbi@4.3.2: {}
 
   jsep@1.6.0: {}
 
@@ -4681,20 +4672,6 @@ snapshots:
 
   path-key@3.1.1: {}
 
-  pi-subagents@0.91.0(@earendil-works/pi-agent-core@1.10.0(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.21.3))(@earendil-works/pi-ai@1.10.0(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.21.3))(@earendil-works/pi-coding-agent@1.10.0(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(ws@8.21.3))(@earendil-works/pi-tui@1.10.0)(typebox@1.4.9):
-    dependencies:
-      '@js-temporal/polyfill': 0.5.1
-      acorn: 8.18.0
-      jiti: 2.7.0
-      undici: 8.12.4
-      yaml: 2.8.3
-    optionalDependencies:
-      '@earendil-works/pi-agent-core': 1.10.0(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.21.3)
-      '@earendil-works/pi-ai': 1.10.0(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.21.3)
-      '@earendil-works/pi-coding-agent': 1.10.0(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(ws@8.21.3)
-      '@earendil-works/pi-tui': 1.10.0
-      typebox: 1.4.9
-
   picocolors@1.1.1: {}
 
   picomatch@4.0.7: {}
@@ -5095,8 +5072,6 @@ snapshots:
   why-is-node-running@3.2.1: {}
 
   ws@8.21.3: {}
-
-  yaml@2.8.3: {}
 
   yaml@2.9.0: {}
 

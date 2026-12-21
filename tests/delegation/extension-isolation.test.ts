@@ -4,7 +4,6 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getHostModules } from "../../src/pi/host-modules.js";
-import { subagentsPackagePath } from "../support/research-session.js";
 
 const children = new Set<ChildProcess>();
 afterEach(async () => {
@@ -80,7 +79,7 @@ it("isolates native ESM plugin modules and process globals across independent ro
           runtime.registerNativeProvider(provider.provider);
           handle = await createResearchSession({ role:message.role,cwd:message.root,configRoot:message.root,agentDir:message.agentDir,modelRuntime:runtime,
             config:mergeConfig({roles:{[message.role]:{model:'fixture/test',thinkingLevel:'off'}}}).effective,
-            initialPrompt:'Test',additionalExtensionPaths:[message.subagents,message.plugin] });
+            initialPrompt:'Test',additionalExtensionPaths:[message.plugin] });
           await handle.promptWhenReady('Store state');
         } else if (message.type === 'read') await handle.promptWhenReady('Read preserved state');
         else if (message.type === 'stop') await handle.dispose();
@@ -143,7 +142,6 @@ it("isolates native ESM plugin modules and process globals across independent ro
         root,
         agentDir,
         plugin,
-        subagents: subagentsPackagePath,
         aliases: getHostModules().aliases,
       });
       expect(JSON.stringify(response.messages)).toContain(role + ":" + role);

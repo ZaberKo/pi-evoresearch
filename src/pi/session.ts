@@ -2,22 +2,10 @@ import type { ModelControl } from "./model-control.js";
 import { prepareSessionSummary } from "./summary.js";
 import { nativeCompaction } from "./native-compaction.js";
 import { CompactionErrors } from "./compaction-errors.js";
-import {
-  hasUsageScope,
-  usageScopeType,
-  helperSessionType,
-  researchToolUsage,
-} from "./usage.js";
-import {
-  captureRuntimeScope,
-  currentRuntimeBinding,
-} from "../delegation/runtime-bridge.js";
-import { createChildBridge } from "../delegation/child-bridge.js";
+import { hasUsageScope, usageScopeType } from "./usage.js";
+import { captureRuntimeScope } from "../delegation/runtime-bridge.js";
 import { subagentsExtension } from "../delegation/subagents.js";
-import {
-  AssistantActivity,
-  activityExtension,
-} from "../delegation/activity.js";
+import { AssistantActivity } from "../delegation/activity.js";
 import {
   discoverResearchResources,
   researchServices,
@@ -98,7 +86,7 @@ export interface ResearchSessionOptions {
   summarize?: Summarize;
   modelRuntime?: ModelRuntime;
   agentDir?: string;
-  /** Additional public extension resources; required subagents and user discovery remain enabled. */
+  /** Additional public extension resources, alongside normal user discovery. */
   additionalExtensionPaths?: string[];
   extensionFactories?: ExtensionFactory[];
   activity?: AssistantActivity;
@@ -173,23 +161,8 @@ export async function createResearchSession(
   return inScope(async () => {
     const compactionErrors = new CompactionErrors(manager, options.signal);
     let unsubscribeCompaction: () => void = () => {};
-    const helperPaths = new Set<string>();
-    const activity = options.activity ?? new AssistantActivity(() => manager);
-    const binding = currentRuntimeBinding();
-    const childBridge = binding
-      ? await createChildBridge({
-          binding,
-          waitToolName: () => activity.waitToolName,
-          onSession: (path) => {
-            if (helperPaths.has(path)) return;
-            helperPaths.add(path);
-            manager.appendCustomEntry(helperSessionType, { file_path: path });
-          },
-          entryPath: manager.getSessionFile()! + ".evoresearch-bridge.mjs",
-        })
-      : undefined;
+    const activity = options.activity ?? new AssistantActivity();
     let initialized: CreateAgentSessionResult | undefined;
-    let disposeSubagentModules: (() => void) | undefined;
     try {
       const roleConfig = {
         ...options.modelDefaults,
@@ -218,8 +191,6 @@ export async function createResearchSession(
               : (signal ?? options.signal),
         });
       const factories: ExtensionFactory[] = [
-        (pi) => researchToolUsage(pi, () => activity.waitToolName),
-        activityExtension(activity),
         ...(options.modelControl ? [options.modelControl.extension] : []),
         ...(options.extensionFactories ?? []),
       ];
@@ -257,16 +228,15 @@ export async function createResearchSession(
         persistedSettings,
         additionalExtensionPaths: options.additionalExtensionPaths,
       });
-      const subagentFactory = await subagentsExtension({
-        installation: resources.subagents,
-        role: options.role,
-        childExtensionPath: childBridge?.entryPath,
-        wrapPi: (pi) => activity.wrapPi(pi),
-        setWaitToolName: (name) => {
-          activity.waitToolName = name;
-        },
+      const subagentFactory = subagentsExtension({
+        ...options,
+        agentDir,
+        modelRuntime: runtime,
+        activity,
+        manager,
+        persistedSettings,
+        resources,
       });
-      disposeSubagentModules = () => subagentFactory.dispose();
       const services = await researchServices({
         configRoot: options.configRoot,
         agentDir,
@@ -371,7 +341,7 @@ export async function createResearchSession(
       // Let native Pi handle context pressure when the session starts a turn.
       result.session.refreshContext();
       await result.session.bindExtensions({});
-      subagentFactory.assertReady();
+      activity.assertReady();
       if (
         options.role === "reviewer" &&
         !options.sessionRef &&
@@ -484,14 +454,9 @@ export async function createResearchSession(
                     }),
                   );
                 } finally {
-                  try {
-                    options.modelControl?.dispose();
-                    unsubscribeCompaction();
-                    result.session.dispose();
-                  } finally {
-                    disposeSubagentModules?.();
-                    await childBridge?.dispose();
-                  }
+                  options.modelControl?.dispose();
+                  unsubscribeCompaction();
+                  result.session.dispose();
                 }
               }
             })();
@@ -520,16 +485,9 @@ export async function createResearchSession(
         diagnostics.push("Session cleanup: " + errorMessage(cleanupError));
       } finally {
         try {
-          disposeSubagentModules?.();
+          await activity.shutdown();
         } catch (cleanupError) {
           diagnostics.push("Subagent cleanup: " + errorMessage(cleanupError));
-        }
-        try {
-          await childBridge?.dispose();
-        } catch (cleanupError) {
-          diagnostics.push(
-            "Helper bridge cleanup: " + errorMessage(cleanupError),
-          );
         }
       }
       if (options.onInitializationFailure) {

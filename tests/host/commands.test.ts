@@ -3,6 +3,7 @@ import { researchFixtureDocuments } from "../../src/dev/fixture-spec.js";
 import { baselineFixture } from "../support/baseline.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  SessionManager,
   type ExtensionAPI,
   type ExtensionCommandContext,
   type RegisteredCommand,
@@ -894,7 +895,10 @@ it("retains attachment on reload and releases it on Pi quit after local servers 
   let registered!: Omit<RegisteredCommand, "name" | "sourceInfo">;
   const events = new Map<
     string,
-    (event: { reason: string }) => Promise<void>
+    (
+      event: { reason: string },
+      ctx?: { sessionManager: SessionManager },
+    ) => Promise<void>
   >();
   host({
     registerTool() {},
@@ -910,6 +914,16 @@ it("retains attachment on reload and releases it on Pi quit after local servers 
   } as unknown as ExtensionCommandContext;
   await registered.handler("attach research", ctx);
   vi.mocked(closeDashboards).mockClear();
+  const child = SessionManager.inMemory();
+  child.appendCustomEntry("subagent.identity", {
+    session_id: child.getSessionId(),
+  });
+  await events.get("session_shutdown")!(
+    { reason: "quit" },
+    { sessionManager: child },
+  );
+  expect(client.releaseResearchAttachment).not.toHaveBeenCalled();
+  expect(closeDashboards).not.toHaveBeenCalled();
   await events.get("session_shutdown")!({ reason: "reload" });
   expect(client.releaseResearchAttachment).not.toHaveBeenCalled();
   expect(closeDashboards).not.toHaveBeenCalled();

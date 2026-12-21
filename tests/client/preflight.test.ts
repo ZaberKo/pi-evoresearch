@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { git } from "../../src/git.js";
 import { checkTask, startResearch, statePath } from "../../src/client.js";
 import * as tooling from "../../src/evaluation/tooling.js";
-import { subagentsPackagePath } from "../support/research-session.js";
 
 const { roots, fixture } = useBaselineProject();
 it("check/start identify the current Git repository before reading task files", async () => {
@@ -93,25 +92,11 @@ it("check/start report the root task path when the repository has no task", asyn
   }
 });
 
-it.each([{}, { packages: [{ source: subagentsPackagePath, extensions: [] }] }])(
-  "check/start reject a missing or disabled required plugin (%j)",
-  async (settings) => {
-    const f = await fixture();
-    await writeFile(
-      join(f.agentDir, "settings.json"),
-      JSON.stringify(settings),
-    );
-    await expect(checkTask(f.repo)).rejects.toThrow(
-      "pi install npm:pi-subagents",
-    );
-    await expect(startResearch(f.repo)).rejects.toThrow(
-      "pi install npm:pi-subagents",
-    );
-    await expect(readFile(statePath())).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-  },
-);
+it("checks the project without a separately installed subagent extension", async () => {
+  const f = await fixture();
+  await writeFile(join(f.agentDir, "settings.json"), "{}");
+  expect((await checkTask(f.repo)).repo).toBe(f.repo);
+});
 
 it.each(["commit", "branch", "dirty"])(
   "start rejects a %s change during tooling preflight before creating research state",

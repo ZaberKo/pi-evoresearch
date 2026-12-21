@@ -1,8 +1,11 @@
 import { EventEmitter } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ fork: vi.fn(), createJob: vi.fn() }));
-vi.mock("node:child_process", () => ({ fork: mocks.fork }));
-vi.mock("../../src/resources/windows-job.js", () => ({
+vi.mock("node:child_process", async (load) => ({
+  ...(await load<typeof import("node:child_process")>()),
+  fork: mocks.fork,
+}));
+vi.mock("../../packages/background-bash/dist/resources/windows-job.js", () => ({
   createWindowsJob: mocks.createJob,
 }));
 import { ProcessGuard } from "../../src/resources/process-guard.js";

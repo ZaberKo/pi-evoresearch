@@ -3,10 +3,11 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  BackgroundJobs,
-  finished,
+  evaluationAdapter,
+  prepareEnv,
   type EvaluationExecutor,
 } from "../../src/background/jobs.js";
+import { BackgroundJobs, finished } from "@zaberko/pi-background-bash";
 import { renderJob } from "../../src/background/render.js";
 
 const roots: string[] = [];
@@ -20,7 +21,12 @@ afterEach(async () => {
 async function setup(evaluation?: EvaluationExecutor, owner = "owner") {
   const root = await mkdtemp(join(tmpdir(), "evo-background-"));
   roots.push(root);
-  const jobs = new BackgroundJobs({ root, sessionId: owner, evaluation });
+  const jobs = new BackgroundJobs({
+    root,
+    sessionId: owner,
+    adapter: evaluationAdapter(evaluation),
+    prepareEnv,
+  });
   managers.push(jobs);
   return { root, jobs };
 }
@@ -297,8 +303,8 @@ it("reports a cancelled queued experiment without promising it will start or pro
     root,
   );
   await queued;
-  expect(task.formal).toBe(true);
-  expect(task.evaluation).toBeUndefined();
+  expect(task).toHaveProperty("formal", true);
+  expect(task).not.toHaveProperty("evaluation");
   expect(renderJob(task)).toContain(
     "request_review and complete_worker are blocked",
   );
@@ -411,7 +417,7 @@ it("notifies the owner when persisting a background task fails", async () => {
   const root = await mkdtemp(join(tmpdir(), "evo-background-storage-"));
   roots.push(root);
   const onError = vi.fn();
-  const util = await import("../../src/util.js");
+  const util = await import("../../packages/background-bash/dist/util.js");
   const spy = vi
     .spyOn(util, "atomicWrite")
     .mockRejectedValue(new Error("Disk full"));

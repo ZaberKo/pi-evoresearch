@@ -16,7 +16,7 @@ import { reference } from "../../src/pi/context.js";
 import { readRecordedSession } from "../../src/pi/session-records.js";
 import { durableSessionReference } from "../../src/runner/lifecycle.js";
 import { sessionUsage } from "../../src/pi/usage.js";
-import * as bridges from "../../src/delegation/child-bridge.js";
+import { AssistantActivity } from "../../src/delegation/activity.js";
 import {
   bindRuntime,
   withRuntimeScope,
@@ -547,19 +547,9 @@ it("preserves successful Reviewer summary usage when later initialization fails"
 
 it("still preserves the attempt after cleanup fails and retains both errors if publication also fails", async () => {
   const { options, summaryCall } = await attempt("researcher");
-  const createBridge = bridges.createChildBridge;
   const cleanup = vi
-    .spyOn(bridges, "createChildBridge")
-    .mockImplementation(async (options) => {
-      const bridge = await createBridge(options);
-      return {
-        ...bridge,
-        dispose: async () => {
-          await bridge.dispose();
-          throw new Error("Bridge cleanup failed");
-        },
-      };
-    });
+    .spyOn(AssistantActivity.prototype, "shutdown")
+    .mockRejectedValue(new Error("Subagent cleanup failed"));
   const release = bindRuntime("failed-initialization", {
     queryTools: [],
   });
@@ -578,7 +568,7 @@ it("still preserves the attempt after cleanup fails and retains both errors if p
       cause: { message: expect.stringContaining("Billed summary failed") },
     });
     expect(String(error)).toContain("Billed summary failed");
-    expect(String(error)).toContain("Bridge cleanup failed");
+    expect(String(error)).toContain("Subagent cleanup failed");
     expect(String(error)).toContain("Diagnostic publication failed");
     expectPersistedUsage(
       recorded!,
