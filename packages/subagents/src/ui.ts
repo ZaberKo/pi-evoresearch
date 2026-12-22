@@ -1,61 +1,30 @@
-import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import {
+  type ExtensionContext,
+  type Theme,
+} from "@earendil-works/pi-coding-agent";
+import {
+  compositeTuiLine,
   matchesKey,
   truncateToWidth,
   visibleWidth,
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
+import { taskView, type Row } from "./task-tree.js";
 import { Conversation } from "./conversation.js";
-import { elapsed, fit, label, modelLabel, state } from "./presentation.js";
+import {
+  shortcutHint,
+  elapsed,
+  fit,
+  label,
+  modelLabel,
+  state,
+} from "./presentation.js";
 import type { AgentManager, Info } from "./runtime-types.js";
 
 export type PanelManager = Pick<
   AgentManager,
-  "rootId" | "all" | "entries" | "stop"
+  "rootId" | "all" | "liveLeaf" | "entries" | "stop"
 >;
-
-export interface Row {
-  agent: Info;
-  prefix: string;
-  continuation: string;
-  depth: number;
-}
-
-export function taskTree(agents: Info[], root: string) {
-  const children = new Map<string, Info[]>();
-  for (const agent of agents) {
-    const group = children.get(agent.parent_id) ?? [];
-    group.push(agent);
-    children.set(agent.parent_id, group);
-  }
-  // Rank sibling branches by the most recent start anywhere in their subtree.
-  // Finishing a task should not shuffle the list.
-
-  const latest = new Map<string, number>();
-  function rank(parent: string): number {
-    const siblings = children.get(parent);
-    if (!siblings) return 0;
-    for (const agent of siblings)
-      latest.set(agent.id, Math.max(agent.started, rank(agent.id)));
-    siblings.sort((a, b) => latest.get(b.id)! - latest.get(a.id)!);
-    return latest.get(siblings[0]!.id)!;
-  }
-  rank(root);
-  const rows: Row[] = [];
-  function visit(parent: string, indent: string, depth: number) {
-    const group = children.get(parent) ?? [];
-    for (const [i, agent] of group.entries()) {
-      const last = i === group.length - 1;
-      const prefix = depth ? indent + (last ? "└─ " : "├─ ") : "";
-      const next = depth ? indent + (last ? "   " : "│  ") : "";
-      const continuation = next + (children.has(agent.id) ? "│  " : "");
-      rows.push({ agent, depth, prefix, continuation });
-      visit(agent.id, next, depth + 1);
-    }
-  }
-  visit(root, "", 0);
-  return rows;
-}
 
 function taskLines(theme: Theme, row: Row, selected: boolean, width: number) {
   const { agent, prefix, continuation } = row;
@@ -165,26 +134,26 @@ export async function showAgents(
   ctx: ExtensionContext,
   manager: PanelManager,
   id?: string,
-  openConversation = false,
-): Promise<string | undefined> {
+  tasks = taskView(manager),
+): Promise<void> {
   if (ctx.mode !== "tui")
     throw new Error("Open /subagents in Pi's interactive terminal.");
-  const agents = manager.all();
-  if (!agents.length) {
+  if (!tasks.current.rows.length) {
     ctx.ui.notify("No subagents in this conversation.", "info");
     return;
   }
-  return ctx.ui.custom<string>(
+  return ctx.ui.custom<void>(
     (tui, theme, bindings, done) => {
+      const latestKey = bindings.getKeys("tui.altScreen.bottom")[0] ?? "end";
       const outputKeys = bindings.getKeys("app.tools.expand").join("/");
-      let rows = taskTree(agents, manager.rootId);
+      let rows = tasks.current.rows;
       let selected = Math.max(
         0,
         rows.findIndex((r) =>
           id ? r.agent.id === id : r.agent.status === "running",
         ),
       );
-      let reading = openConversation && tui.terminal.columns < splitWidth;
+      let reading = !!id && tui.terminal.columns < splitWidth;
 
       let conversation = new Conversation();
       let first = 0;
@@ -192,11 +161,12 @@ export async function showAgents(
       let rowHeight = 2;
       let left = 0;
       let page = 1;
+      let jump: { x: number; y: number; width: number } | undefined;
       let options: ReturnType<typeof stopOptions> = [];
       let choice = 0;
       let busy = false;
       let error = "";
-      const timer = setInterval(() => tui.requestRender(), 500);
+      let timer: ReturnType<typeof setInterval> | undefined;
 
       function select(index: number) {
         index = Math.max(0, Math.min(index, rows.length - 1));
@@ -214,14 +184,15 @@ export async function showAgents(
         const chosen = options[choice]!;
         options = [];
         if (!chosen.ids.length) return;
-        const latest = taskTree(manager.all(), manager.rootId);
+        tasks.invalidate();
+        const latest = tasks.current.rows;
         const index = latest.findIndex(
           (r) => r.agent.id === rows[selected]!.agent.id,
         );
         const current =
           index < 0 ? undefined : stopOptions(latest, index)[choice];
         if (!current || current.scope !== chosen.scope) {
-          error = "Tasks changed. Press Space to choose again.";
+          error = "Tasks changed. Press S to choose again.";
           return;
         }
         busy = true;
@@ -232,6 +203,7 @@ export async function showAgents(
             error = label(String(e));
           })
           .finally(() => {
+            tasks.invalidate();
             busy = false;
             tui.requestRender();
           });
@@ -241,30 +213,51 @@ export async function showAgents(
         error = "";
         const back = matchesKey(data, "escape");
         const enter = matchesKey(data, "enter");
-        if (matchesKey(data, "up") || matchesKey(data, "down")) {
-          const delta = matchesKey(data, "up") ? -1 : 1;
-          if (options.length) move(delta);
-          else select(selected + delta);
-        } else if (options.length) {
-          if (back) options = [];
+        const up = matchesKey(data, "up");
+        const down = matchesKey(data, "down");
+        if (options.length) {
+          if (up || down) move(up ? -1 : 1);
+          else if (back) options = [];
           else if (enter) stop();
-        } else if (back) return done(rows[selected]!.agent.id);
-        else if (matchesKey(data, "left")) reading = false;
-        else if (matchesKey(data, "right")) reading = true;
-        else if (enter || matchesKey(data, "tab")) {
-          reading = !reading;
-        } else if (matchesKey(data, "home")) move(-Infinity);
-        else if (matchesKey(data, "end")) move(Infinity);
-        else if (matchesKey(data, "pageUp") || matchesKey(data, "pageDown")) {
-          const direction = matchesKey(data, "pageUp") ? -1 : 1;
-          if (!reading) first += direction * capacity;
-          move(direction * (reading ? page : capacity));
-        } else if (
-          bindings.matches(data, "app.tools.expand") &&
-          (reading || left)
+        } else if (back && !reading) return done();
+        else if (back || matchesKey(data, "left")) reading = false;
+        else if (matchesKey(data, "tab")) reading = !reading;
+        else if (enter || matchesKey(data, "right")) reading = true;
+        else if (
+          (reading || left) &&
+          bindings.matches(data, "app.tools.expand")
         ) {
           conversation.toggleOutput();
-        } else if (matchesKey(data, "space")) {
+        } else if (reading) {
+          const half = Math.max(1, Math.floor(page / 2));
+          if (
+            bindings.matches(data, "tui.altScreen.top") ||
+            matchesKey(data, "home")
+          )
+            move(-Infinity);
+          else if (
+            bindings.matches(data, "tui.altScreen.bottom") ||
+            matchesKey(data, "end")
+          )
+            move(Infinity);
+          else if (bindings.matches(data, "tui.altScreen.pageUp")) move(-page);
+          else if (bindings.matches(data, "tui.altScreen.pageDown")) move(page);
+          else if (bindings.matches(data, "tui.altScreen.halfPageUp"))
+            move(-half);
+          else if (bindings.matches(data, "tui.altScreen.halfPageDown"))
+            move(half);
+          else if (up || bindings.matches(data, "tui.altScreen.lineUp"))
+            move(-1);
+          else if (down || bindings.matches(data, "tui.altScreen.lineDown"))
+            move(1);
+        } else if (up || down) move(up ? -1 : 1);
+        else if (matchesKey(data, "home")) move(-Infinity);
+        else if (matchesKey(data, "end")) move(Infinity);
+        else if (matchesKey(data, "pageUp") || matchesKey(data, "pageDown")) {
+          const delta = matchesKey(data, "pageUp") ? -capacity : capacity;
+          first += delta;
+          move(delta);
+        } else if (matchesKey(data, "s")) {
           const choices = stopOptions(rows, selected);
           if (choices.length > 1) {
             options = choices;
@@ -287,6 +280,16 @@ export async function showAgents(
           (event.type !== "click" || event.button !== "left")
         )
           return;
+        if (
+          event.type === "click" &&
+          jump &&
+          event.y === jump.y &&
+          event.x >= jump.x &&
+          event.x < jump.x + jump.width
+        ) {
+          conversation.scroll(Infinity);
+          return { handled: true, render: true };
+        }
         const tree = left ? event.x < left : !reading;
         if (event.type === "wheel") {
           if (tree) select(selected + Math.sign(event.wheelDelta ?? 0));
@@ -311,20 +314,22 @@ export async function showAgents(
           ? ["↑↓ Choose", "Enter Confirm", "Esc Cancel"]
           : reading
             ? [
-                "↑↓ Select",
-                "PgUp/PgDn Scroll",
-                "Tab Tasks",
-                "Esc Back",
-                "End Latest",
+                "↑↓ Scroll",
+                "Esc Tasks",
+                "PgUp/PgDn Page",
                 ...(outputKeys ? [outputKeys + " Output"] : []),
               ]
-            : ["↑↓ Select", "Enter Read", "Esc Back"];
-        if (!options.length && rows.some((r) => r.agent.status !== "stopped"))
+            : ["↑↓ Select", "PgUp/PgDn Page", "Enter Read", "Esc Back"];
+        const canStop = rows[selected]?.agent.status !== "stopped";
+        const running = tasks.current.running;
+        if (!reading && !options.length && (canStop || running)) {
+          const both = canStop && running > 0 && width >= 85;
           parts.splice(
-            reading || width < 48 ? parts.length : 2,
+            3,
             0,
-            "Space Stop…",
+            both ? "S Stop selected or all" : canStop ? "S Stop" : "S Stop all",
           );
+        }
         const gap = width < 48 ? "  " : "   ";
         let hint = "";
         for (const part of parts) {
@@ -332,9 +337,8 @@ export async function showAgents(
           const next =
             hint +
             (hint ? gap : "") +
-            theme.bold(part.slice(0, i)) +
-            theme.fg("muted", part.slice(i));
-          if (visibleWidth(next) >= width) break;
+            shortcutHint(theme, part.slice(0, i), part.slice(i + 1));
+          if (visibleWidth(next) >= width) continue;
           hint = next;
         }
         return hint;
@@ -351,16 +355,23 @@ export async function showAgents(
         handleMouse,
         render(width: number) {
           const height = tui.terminal.rows;
-          const id = rows[selected]!.agent.id;
-          rows = taskTree(manager.all(), manager.rootId);
-          selected = Math.max(
-            0,
-            rows.findIndex((r) => r.agent.id === id),
-          );
+          const snapshot = tasks.current;
+          if (rows !== snapshot.rows) {
+            const id = rows[selected]!.agent.id;
+            rows = snapshot.rows;
+            selected = Math.max(
+              0,
+              rows.findIndex((r) => r.agent.id === id),
+            );
+          }
           const agent = rows[selected]!.agent;
-          const active = rows.filter(
-            (r) => r.agent.status === "running",
-          ).length;
+          const active = snapshot.running;
+          if (active && !timer)
+            timer = setInterval(() => tui.requestRender(), 500);
+          if (!active && timer) {
+            clearInterval(timer);
+            timer = undefined;
+          }
           left =
             width >= splitWidth ? Math.min(52, Math.floor(width * 0.4)) : 0;
           const divider = theme.fg("borderMuted", "─".repeat(width));
@@ -440,7 +451,28 @@ export async function showAgents(
                   : (tree[i] ?? ""),
             );
           }
-          lines.push(divider);
+          jump = undefined;
+          let footer = divider;
+          if ((left || reading) && !conversation.following && !options.length) {
+            const label =
+              detailWidth >= 30 + visibleWidth(latestKey)
+                ? "Jump to latest message"
+                : "Latest";
+            const text = ` ↓ ${label} · ${latestKey} `;
+            const size = visibleWidth(text);
+            if (size <= detailWidth) {
+              const x = width - 1 - Math.floor((detailWidth + size) / 2);
+              jump = { x, y: lines.length, width: size };
+              footer = compositeTuiLine(
+                divider,
+                theme.bg("selectedBg", theme.fg("text", text)),
+                x,
+                size,
+                width,
+              );
+            }
+          }
+          lines.push(footer);
           for (const [i, option] of options.entries()) {
             lines.push(
               i === choice

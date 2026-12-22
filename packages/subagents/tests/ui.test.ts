@@ -7,22 +7,26 @@ import {
   type Theme,
 } from "@earendil-works/pi-coding-agent";
 import {
+  getKeybindings,
+  setKeybindings,
+  KeybindingsManager,
+  TUI_KEYBINDINGS,
   stripTerminalSequences,
   visibleWidth,
   type TUI,
   type Component,
 } from "@earendil-works/pi-tui";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi, onTestFinished } from "vitest";
 import { Conversation, Transcript } from "../src/conversation.js";
 import { registerPanel } from "../src/dock.js";
 import { showAgents } from "../src/ui.js";
 import { previewTasks } from "./fixtures/tasks.js";
 
 initTheme("dark");
-const bindings = {
-  getKeys: () => ["ctrl+o"],
-  matches: (data: string) => data === "\x0f",
-};
+const bindings = new KeybindingsManager({
+  ...TUI_KEYBINDINGS,
+  "app.tools.expand": { defaultKeys: ["ctrl+o"] },
+});
 const tui = { requestRender: vi.fn() } as unknown as TUI;
 const plain = {
   fg: (_: string, s: string) => s,
@@ -70,13 +74,18 @@ it("follows new messages only while reading the end of the conversation", () => 
   const log = SessionManager.inMemory();
   const message = (content: string) =>
     log.appendMessage({ role: "user", content, timestamp: 1 });
-  const manager = { entries: () => log.getBranch() };
+  const manager = {
+    liveLeaf: () => log.getLeafId(),
+    entries: vi.fn(() => log.getBranch()),
+  };
   const agent = previewTasks().all()[0]!;
   const panel = new Conversation();
   const render = () => panel.render(manager, agent, tui, 50, 3).join("\n");
   message("first");
   message("second");
   expect(render()).toContain("second");
+  render();
+  expect(manager.entries).toHaveBeenCalledTimes(1);
   panel.scroll(-Infinity);
   message("third");
   expect(render()).toContain("first");
@@ -84,6 +93,12 @@ it("follows new messages only while reading the end of the conversation", () => 
   expect(render()).toContain("third");
   message("fourth");
   expect(render()).toContain("fourth");
+  panel.scroll(-1);
+  expect(panel.following).toBe(false);
+  panel.render(manager, agent, tui, 50, 100);
+  expect(panel.following).toBe(true);
+  message("fifth");
+  expect(render()).toContain("fifth");
 });
 
 async function open() {
@@ -114,12 +129,14 @@ it("keeps selection across split, full and compact layouts and caches finished s
     expect(view(132)).toContain("Both callers reach fetchValue");
     expect(entries).toHaveBeenCalledTimes(1);
     key("\r");
-    expect(view(132)).toContain("Tab Tasks");
+    expect(view(132)).toContain("[Esc] Tasks");
+    expect(view(132)).not.toContain("[ctrl+end] Latest");
     key("\x1b[B");
-    expect(view(132)).toContain("Subagents 3/8");
+    expect(view(132)).toContain("Subagents 2/8");
     key("\x1b[A");
     expect(view()).toContain("Both callers reach fetchValue");
-    key("\t");
+    key("\x1b");
+    expect(done).not.toHaveBeenCalled();
     expect(view()).toContain("Subagents 2/8");
     manager.all()[1]!.description = "中🚀\n".repeat(35);
     for (const width of [20, 38, 72, 103, 104, 144]) {
@@ -129,7 +146,7 @@ it("keeps selection across split, full and compact layouts and caches finished s
       expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
     }
     key("\x1b");
-    expect(done).toHaveBeenCalledWith("b3k9vd");
+    expect(done).toHaveBeenCalledOnce();
   } finally {
     panel.dispose();
   }
@@ -138,18 +155,21 @@ it("keeps selection across split, full and compact layouts and caches finished s
 it("requires explicit stop scope and preserves unrelated inactive sessions", async () => {
   const { panel, manager, stop, key, view } = await open();
   try {
-    key("s");
+    expect(view(105)).toContain(
+      "[↑↓] Select   [PgUp/PgDn] Page   [Enter] Read   [S] Stop selected or all   [Esc] Back",
+    );
+    key(" ");
     key("a");
     expect(view()).not.toContain("Confirm");
-    key(" ");
+    key("s");
     expect(view()).toContain("› Cancel");
     expect(view()).toContain("Stop a7xm2q and 2 subtasks");
     key("\r");
-    key(" ");
+    key("s");
     key("\x1b[B");
     key("\x1b");
     expect(stop).not.toHaveBeenCalled();
-    key(" ");
+    key("s");
     key("\x1b[B");
     key("\r");
     expect(stop).toHaveBeenCalledWith(manager.rootId, "a7xm2q");
@@ -160,7 +180,7 @@ it("requires explicit stop scope and preserves unrelated inactive sessions", asy
         .slice(0, 3)
         .every((a) => a.status === "stopped"),
     ).toBe(true);
-    key(" ");
+    key("s");
     key("\x1b[B");
     key("\r");
     await vi.waitFor(() => expect(view()).not.toContain("Stopping"));
@@ -182,7 +202,7 @@ it("requires explicit stop scope and preserves unrelated inactive sessions", asy
 it("does not apply a stale stop menu when the branch grows", async () => {
   const { panel, manager, stop, key, view } = await open();
   try {
-    key(" ");
+    key("s");
     key("\x1b[B");
     manager.all().push({ ...manager.all()[1]!, id: "new001" });
     key("\r");
@@ -212,7 +232,7 @@ function previewDock(history = false) {
   const api = { registerCommand: vi.fn() };
   const manager = previewTasks(history);
   const panel = registerPanel(api as unknown as ExtensionAPI);
-  const toggle = api.registerCommand.mock.calls[0]![1].handler;
+  const command = api.registerCommand.mock.calls[0]![1].handler;
   const editor = {
     getText: vi.fn(() => ""),
     isShowingAutocomplete: vi.fn(() => false),
@@ -252,7 +272,11 @@ function previewDock(history = false) {
     editor,
     screen,
     ui,
-    toggle,
+    command,
+    toggle: () =>
+      widget.handleMouse!({ type: "click", button: "left", y: 0 } as Parameters<
+        NonNullable<Component["handleMouse"]>
+      >[0]),
     render,
     input,
     widget,
@@ -270,14 +294,16 @@ it("shows running roots only and keeps the same selection through tree and conve
     expect(render()).not.toContain("Trace concurrent");
     expect(input("\r")).toBeUndefined();
     expect(input("\x1b[B")).toEqual({ consume: true });
-    expect(render()).toContain("Enter Expand");
+    expect(render()).toContain("[Enter] Expand");
     input("\r");
     expect(render()).toContain("Trace concurrent");
     input("\x1b[B");
     input("\r");
     expect(full().render(80).join("")).toContain("Trace concurrent");
     full().handleInput!("\x1b");
-    await vi.waitFor(() => expect(input("\x1b")).toEqual({ consume: true }));
+    expect(full().render(80).join("")).toContain("[Enter] Read");
+    full().handleInput!("\x1b");
+    await vi.waitFor(() => expect(render()).toContain("▸ Subagents"));
     expect(render()).not.toContain("Trace concurrent");
   } finally {
     widget.dispose();
@@ -286,8 +312,18 @@ it("shows running roots only and keeps the same selection through tree and conve
 });
 
 it("leaves typing, completion, history and dialogs to Pi and supports mouse selection", async () => {
-  const { input, editor, screen, render, widget, toggle, manager, refresh } =
-    previewDock();
+  const {
+    input,
+    editor,
+    screen,
+    render,
+    widget,
+    toggle,
+    manager,
+    refresh,
+    command,
+    full,
+  } = previewDock();
   try {
     render();
     editor.getText.mockReturnValueOnce("draft");
@@ -297,8 +333,8 @@ it("leaves typing, completion, history and dialogs to Pi and supports mouse sele
     editor.isShowingAutocomplete.mockReturnValueOnce(true);
     expect(input("\x1b[B")).toBeUndefined();
     expect(input("\x1b[A")).toBeUndefined();
-    await toggle();
-    expect(render()).toContain("Enter View");
+    toggle();
+    expect(render()).toContain("[Enter] View");
     expect(input("/")).toBeUndefined();
     expect(input("\r")).toBeUndefined();
     editor.getText.mockReturnValue("draft");
@@ -312,12 +348,17 @@ it("leaves typing, completion, history and dialogs to Pi and supports mouse sele
       expect(widget.render(width).every((s) => visibleWidth(s) <= width)).toBe(
         true,
       );
-    await toggle();
+    toggle();
     manager.all().forEach((a) => (a.status = "idle"));
     refresh();
     expect(render()).toBe("");
-    await toggle();
-    expect(render()).toContain("8 total");
+    const opened = command();
+    expect(full().render(80).join("\n")).toContain(
+      "Fix duplicate cache writes",
+    );
+    full().handleInput!("\x1b");
+    await opened;
+    expect(render()).toBe("");
   } finally {
     widget.dispose();
   }
@@ -349,7 +390,7 @@ it("leaves page keys to Pi until full screen and pages through the entire tree",
   const { toggle, render, input, widget, full, screen } = previewDock(true);
   screen.terminal.columns = 132;
   try {
-    await toggle();
+    toggle();
     expect(render()).toContain("1–9/72");
     expect(render()).toMatch(/› Fix duplicate cache writes/);
     for (const key of ["\x1b[6~", "\x1b[5~"])
@@ -399,14 +440,30 @@ it("continues tree guides through metadata and spacing", async () => {
 it("pages the conversation on narrow screens until Tab opens the task tree", async () => {
   const { toggle, render, input, widget, full } = previewDock(true);
   try {
-    await toggle();
+    toggle();
     render(80);
     input("\r");
     const panel = full();
     const view = () => panel.render(80).join("\n");
     expect(view()).toContain("Fix duplicate cache writes");
-    panel.handleInput!("\x1b[6~");
-    expect(view()).toContain("Fix duplicate cache writes");
+    expect(view()).toContain("All 64 readers");
+    for (let i = 0; i < 4; i++) {
+      const previous = view();
+      panel.handleInput!("\x1b[5~");
+      expect(view()).not.toEqual(previous);
+    }
+    expect(view()).toContain("Jump to latest message · ctrl+end");
+    for (let i = 0; i < 4; i++) panel.handleInput!("\x1b[6~");
+    expect(view()).not.toContain("Jump to latest");
+    panel.handleInput!("\x1b[5~");
+    view();
+    panel.handleMouse!({
+      type: "click",
+      button: "left",
+      x: 40,
+      y: 34,
+    } as Parameters<NonNullable<Component["handleMouse"]>>[0]);
+    expect(view()).toContain("All 64 readers");
     panel.handleInput!("\t");
     view();
     panel.handleInput!("\x1b[6~");
@@ -445,7 +502,7 @@ it("keeps the selected model and thinking level visible across full-screen resiz
 it("re-enters the visible dock window after editing a draft", async () => {
   const { toggle, input, render, widget } = previewDock(true);
   try {
-    await toggle();
+    toggle();
     render();
     for (let i = 0; i < 18; i++) input("\x1b[B");
     expect(render()).toContain("11–19/72");
@@ -459,3 +516,148 @@ it("re-enters the visible dock window after editing a draft", async () => {
     widget.dispose();
   }
 });
+
+it("shares the tree between dock and panel and refreshes after a task update", async () => {
+  const { input, render, widget, manager, refresh, toggle, full } =
+    previewDock();
+  const all = vi.spyOn(manager, "all");
+  try {
+    toggle();
+    render();
+    input("\r");
+    const panel = full();
+    panel.render(125);
+    panel.render(105);
+    expect(all).toHaveBeenCalledTimes(1);
+    manager.all()[0]!.status = "idle";
+    all.mockClear();
+    refresh();
+    refresh();
+    render();
+    expect(stripTerminalSequences(panel.render(125).join("\n"))).toContain(
+      "2 running",
+    );
+    expect(all).toHaveBeenCalledTimes(1);
+    panel.handleInput!("\x1b");
+  } finally {
+    widget.dispose();
+  }
+});
+
+it.each([
+  ["finished", "Completed"],
+  ["failed", "Failed"],
+  ["stopped", "Stopped"],
+])(
+  "shows %s with a readable Markdown body on narrow terminals",
+  (status, title) => {
+    const log = SessionManager.inMemory();
+    log.appendCustomMessageEntry(
+      "subagent.completion",
+      `Subagent abc123 ${status}.\nVerify cache misses\n**Check** two concurrent requests and confirm only one write.`,
+      true,
+    );
+    const transcript = new Transcript(tui, process.cwd());
+    transcript.append(log.getBranch()[0]!);
+    const lines = transcript.render(32);
+    expect(lines.every((line) => visibleWidth(line) <= 32)).toBe(true);
+    const text = stripTerminalSequences(lines.join("\n"));
+    expect(text).toContain(title);
+    expect(text).toMatch(/│ +Check/);
+    expect(text).not.toContain("**");
+  },
+);
+
+it("renders a launch once with the actual model and level in nested conversations", () => {
+  const log = SessionManager.inMemory();
+  const call = fauxToolCall("subagent_spawn", { description: "Review tests" });
+  log.appendMessage(fauxAssistantMessage(call, { stopReason: "toolUse" }));
+  log.appendMessage({
+    role: "toolResult",
+    toolName: call.name,
+    toolCallId: call.id,
+    isError: false,
+    timestamp: 1,
+    content: [
+      { type: "text", text: "abc123 · reviewer · running · Review tests" },
+    ],
+    details: {
+      id: "abc123",
+      agent_type: "reviewer",
+      model: "provider/my-model",
+      effort: "high",
+    },
+  });
+  const transcript = new Transcript(tui, process.cwd());
+  for (const entry of log.getBranch()) transcript.append(entry);
+  const text = stripTerminalSequences(transcript.render(95).join("\n"));
+  expect(text.match(/Review tests/g)).toHaveLength(1);
+  expect(text).toMatch(/reviewer +abc123 +my-model +high/);
+});
+
+it("stops refreshing when the last live task settles", async () => {
+  vi.useFakeTimers();
+  const { toggle, render, input, widget, full, screen, manager, refresh } =
+    previewDock();
+  try {
+    toggle();
+    render();
+    input("\r");
+    const panel = full();
+    panel.render(120);
+    screen.requestRender.mockClear();
+    vi.advanceTimersByTime(1000);
+    expect(screen.requestRender).toHaveBeenCalled();
+    for (const agent of manager.all()) agent.status = "idle";
+    refresh();
+    render();
+    panel.render(120);
+    screen.requestRender.mockClear();
+    vi.advanceTimersByTime(2000);
+    expect(screen.requestRender).not.toHaveBeenCalled();
+    panel.handleInput!("\x1b");
+  } finally {
+    widget.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it.each(["completion", "message"])(
+  "folds long %s by wrapped lines and preserves the full text",
+  (kind) => {
+    const previous = getKeybindings();
+    onTestFinished(() => setKeybindings(previous));
+    setKeybindings(
+      new KeybindingsManager({
+        ...TUI_KEYBINDINGS,
+        "app.tools.expand": { defaultKeys: ["ctrl+o"] },
+      }),
+    );
+    const log = SessionManager.inMemory();
+    const header =
+      kind === "completion"
+        ? "Subagent abc123 finished.\nInspect cache"
+        : "Message from abc123:";
+    const body =
+      "The same key was requested twice. ".repeat(12) + "Retry verified.";
+    log.appendCustomMessageEntry(
+      "subagent." + kind,
+      header + "\n" + body,
+      true,
+    );
+    const transcript = new Transcript(tui, process.cwd());
+    transcript.append(log.getBranch()[0]!);
+    const render = (width: number) =>
+      stripTerminalSequences(transcript.render(width).join("\n"));
+    expect(render(38)).toContain("more lines");
+    expect(render(38)).not.toContain("Retry verified.");
+    expect(render(145)).toContain("Retry verified.");
+    transcript.setExpanded(true);
+    expect(render(38)).not.toContain("more lines");
+    expect(render(38).replaceAll("│", "").replace(/\s+/g, " ")).toContain(
+      "Retry verified.",
+    );
+    transcript.setExpanded(false);
+    expect(render(38)).toContain("more lines");
+  },
+);

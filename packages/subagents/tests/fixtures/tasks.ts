@@ -7,6 +7,42 @@ import type { PanelManager } from "../../src/ui.js";
 export const leadUpdate =
   "Both clients start a fetch before the cache is populated. I’m testing a shared pending request per key.";
 
+export const raceUpdate = `**Reproduced the race** with two readers and a blocked fetch. Both calls used the same key.
+
+1. Start the first read and pause it before the cache write.
+2. Start a second read while the first is still waiting.
+3. Release both reads and count the writes.
+
+**Observed**
+
+| Scenario | Fetches | Writes |
+| --- | ---: | ---: |
+| Sequential reads | 1 | 1 |
+| Concurrent reads | 2 | 2 |
+| With a shared request | 1 | 1 |
+
+The shared request fixes duplicate writes, but a rejected promise must also be removed from the pending map. Otherwise every later request for that key inherits the same failure, even after the service has recovered.
+
+I’ll verify that a retry starts a new fetch.`;
+
+const keyReview = `**No key collisions found.** Both requests use the same namespace and normalized path. Changing the key format would hide the race rather than fix it.
+
+**What I checked**
+
+- Identical paths in two namespaces stay separate.
+- A trailing slash normalizes to the same key.
+- An empty query string does not create a second entry.
+
+**Regression test**
+
+\`\`\`ts
+await Promise.all([load("a"), load("a")]);
+expect(fetchValue).toHaveBeenCalledTimes(1);
+expect(cache.set).toHaveBeenCalledTimes(1);
+\`\`\`
+
+Keep the key format unchanged. Test cancellation separately so that aborting one reader cannot cancel the other reader’s request.`;
+
 export function previewAssignment(description: string) {
   return description + ". Report the evidence and any open questions.";
 }
@@ -161,6 +197,96 @@ export function previewTasks(includeHistory = false): PanelManager {
     timestamp: now,
     content: [{ type: "text", text: `Message sent to ${rootId}.` }],
   });
+  lead.appendCustomMessageEntry(
+    "subagent.message",
+    `Message from root42:\n${raceUpdate}`,
+    true,
+  );
+  const checks = [
+    [
+      "simultaneous misses",
+      "Block the first fetch until both clients are waiting.",
+      "Both readers received the same value after a single write.",
+    ],
+    [
+      "warm cache",
+      "Read the same key again after the write completes.",
+      "The third read hit the cache without starting another fetch.",
+    ],
+    [
+      "independent keys",
+      "Hold key A open and let key B finish first.",
+      "B completed while A was still pending.",
+    ],
+    [
+      "namespace isolation",
+      "Use the same path in two different namespaces.",
+      "Each namespace kept its own value.",
+    ],
+    [
+      "shared failure",
+      "Reject the fetch while two readers are waiting.",
+      "Both callers received the original error. No value was cached.",
+    ],
+    [
+      "retry after failure",
+      "Retry the failed key before the next timer tick.",
+      "The retry started a fresh fetch and populated the cache.",
+    ],
+    [
+      "empty values",
+      "Cache an empty string and read it twice.",
+      "The second read returned the empty string without fetching again.",
+    ],
+    [
+      "one cancelled reader",
+      "Cancel the first reader while the second still needs the result.",
+      "Only the cancelled reader received an abort error.",
+    ],
+    [
+      "timeout cleanup",
+      "Advance the test clock past the request deadline.",
+      "The pending entry disappeared before the retry started.",
+    ],
+    [
+      "late response",
+      "Resolve the timed-out fetch after its replacement has finished.",
+      "The late response did not overwrite the newer value.",
+    ],
+    [
+      "invalidation",
+      "Invalidate the key between the first read and the cache write.",
+      "The next reader fetched a fresh value.",
+    ],
+    [
+      "burst traffic",
+      "Start 64 readers for one cold key in the same tick.",
+      "All 64 readers completed with one fetch and one write.",
+    ],
+  ] as const;
+  for (const [index, [name, plan, result]] of checks.entries()) {
+    const test = fauxToolCall("bash", {
+      command: `pnpm test cache -t "${name}"`,
+    });
+    lead.appendMessage(
+      fauxAssistantMessage(`**Check ${index + 1}: ${name}**\n\n${plan}`),
+    );
+    lead.appendMessage(fauxAssistantMessage(test, { stopReason: "toolUse" }));
+    lead.appendMessage({
+      role: "toolResult",
+      toolName: test.name,
+      toolCallId: test.id,
+      isError: false,
+      timestamp: now,
+      content: [
+        {
+          type: "text",
+          text: `PASS  tests/cache.test.ts > ${name}\nTests  1 passed`,
+        },
+      ],
+    });
+    lead.appendMessage(fauxAssistantMessage(result));
+  }
   add(
     "b3k9vd",
     "a7xm2q",
@@ -199,7 +325,7 @@ export function previewTasks(includeHistory = false): PanelManager {
     "Review the cache key format",
     51,
     4900,
-    "The key includes the namespace and normalized path. I found no collisions in the examples.",
+    keyReview,
     100,
   );
   add(
@@ -238,6 +364,7 @@ export function previewTasks(includeHistory = false): PanelManager {
   return {
     rootId,
     all: () => agents,
+    liveLeaf: (id) => logs.get(id)?.getLeafId(),
     entries: (id) => logs.get(id)?.getBranch() ?? [],
     async stop(parent, id) {
       if (parent !== rootId)

@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { spawnRenderer, sendRenderer } from "./presentation.js";
 import { Type } from "typebox";
 import { effortLevels, type AgentDefinition } from "./definitions.js";
 import type { AgentManager, Delivery, Info } from "./runtime-types.js";
@@ -88,15 +88,7 @@ export function registerTools(
       const info = manager.spawn(self, params);
       return text(summary(info), { ...info });
     },
-    renderCall(args, theme) {
-      return new Text(
-        theme.fg("toolTitle", theme.bold(args.agent_type || "general")) +
-          "  " +
-          (args.description ?? ""),
-        0,
-        0,
-      );
-    },
+    ...spawnRenderer,
   });
   pi.registerTool({
     name: "subagent_status",
@@ -117,6 +109,7 @@ export function registerTools(
   });
   pi.registerTool({
     name: "send_message",
+    ...sendRenderer,
     exposure: "model-only",
     prepareArguments: prepareWait,
     label: "Send a message",

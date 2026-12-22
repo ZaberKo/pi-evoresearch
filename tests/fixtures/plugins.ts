@@ -16,6 +16,7 @@ import { messageRenderers } from "../../packages/subagents/src/presentation.js";
 import { registerPanel } from "../../packages/subagents/src/dock.js";
 import {
   leadUpdate,
+  raceUpdate,
   previewAssignment,
   previewTasks,
 } from "../../packages/subagents/tests/fixtures/tasks.js";
@@ -36,7 +37,12 @@ function conversation(session: SessionManager) {
       model: "code",
     });
   }
-  function tool(name: string, args: ToolCall["arguments"], output: string) {
+  function tool(
+    name: string,
+    args: ToolCall["arguments"],
+    output: string,
+    details?: Record<string, string>,
+  ) {
     const call = fauxToolCall(name, args);
     reply(call);
     session.appendMessage({
@@ -44,6 +50,7 @@ function conversation(session: SessionManager) {
       toolName: name,
       toolCallId: call.id,
       isError: false,
+      details,
       timestamp: Date.now(),
       content: [{ type: "text", text: output }],
     });
@@ -69,6 +76,7 @@ function conversation(session: SessionManager) {
         task: previewAssignment(description),
       },
       `${id} · ${agent_type} · running · ${description}`,
+      { id, agent_type, model: agent.model, effort: agent.effort },
     );
   }
 
@@ -95,11 +103,6 @@ function conversation(session: SessionManager) {
     ].join("\n"),
   );
   session.appendCustomMessageEntry(
-    "subagent.completion",
-    `Subagent ${reviewer.id} finished.\n${reviewer.description}\n${reviewer.result}`,
-    true,
-  );
-  session.appendCustomMessageEntry(
     "subagent.message",
     `Message from ${lead.id}:\n${leadUpdate}`,
     true,
@@ -116,6 +119,19 @@ function conversation(session: SessionManager) {
   );
   reply(
     "The existing tests passed, but they only check sequential reads. We still need to start two reads together and verify that **only one write** reaches the cache.",
+  );
+  session.appendCustomMessageEntry(
+    "subagent.completion",
+    `Subagent ${reviewer.id} finished.\n${reviewer.description}\n${reviewer.result}`,
+    true,
+  );
+  session.appendCustomMessageEntry(
+    "subagent.message",
+    `Message from d9q4hy:\n${raceUpdate}`,
+    true,
+  );
+  reply(
+    "I’ll keep the key format and add tests for concurrent reads and retries.",
   );
 }
 

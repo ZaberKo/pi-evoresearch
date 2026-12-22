@@ -25,12 +25,18 @@ import {
   type TUI,
 } from "@earendil-works/pi-tui";
 import type { Info, AgentManager } from "./runtime-types.js";
-import { messageRenderers } from "./presentation.js";
+import {
+  messageRenderers,
+  spawnRenderer,
+  sendRenderer,
+} from "./presentation.js";
 
 // Pi exposes built-in tool renderers through their definitions. Never execute a
 // tool during replay. Unknown extension tools use Pi's standard fallback.
 type ToolSource = ConstructorParameters<typeof ToolExecutionComponent>[4];
 const definitions = new Map<string, (cwd: string) => ToolSource>([
+  ["subagent_spawn", () => spawnRenderer],
+  ["send_message", () => sendRenderer],
   ["read", createReadToolDefinition],
   ["edit", createEditToolDefinition],
   ["write", createWriteToolDefinition],
@@ -186,7 +192,7 @@ export class Conversation {
   }
 
   render(
-    manager: Pick<AgentManager, "entries">,
+    manager: Pick<AgentManager, "entries" | "liveLeaf">,
     agent: Info,
     tui: TUI,
     width: number,
@@ -195,7 +201,10 @@ export class Conversation {
     const key = [agent.id, agent.started, agent.ended, agent.status].join("/");
     // Finished sessions can require reopening a JSONL file. On a live branch
     // retain Pi's rendered components and append only newly committed entries.
-    if (!this.transcript || key !== this.key || agent.status === "running") {
+    const changed =
+      agent.status === "running" &&
+      (manager.liveLeaf(agent.id) ?? undefined) !== this.lastId;
+    if (!this.transcript || key !== this.key || changed) {
       const entries = manager.entries(agent.id);
       let start = this.count;
       if (
@@ -219,6 +228,7 @@ export class Conversation {
     this.offset = this.following
       ? this.maxOffset
       : Math.min(this.maxOffset, this.offset);
+    this.following = this.offset === this.maxOffset;
     return lines.slice(this.offset, this.offset + height);
   }
 }

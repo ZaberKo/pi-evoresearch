@@ -11,8 +11,16 @@ import {
   type TUI,
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
-import { elapsed, fit, label, modelLabel, state } from "./presentation.js";
-import { showAgents, taskTree, type PanelManager, type Row } from "./ui.js";
+import {
+  shortcutHint,
+  elapsed,
+  fit,
+  label,
+  modelLabel,
+  state,
+} from "./presentation.js";
+import { showAgents, type PanelManager } from "./ui.js";
+import { taskView, type Row } from "./task-tree.js";
 
 // Only handle navigation in Pi's empty editor, never in a dialog or completion menu.
 function editorAvailable(tui: TUI) {
@@ -25,15 +33,6 @@ function editorAvailable(tui: TUI) {
   return (
     typeof editor?.getText === "function" && !editor.isShowingAutocomplete?.()
   );
-}
-
-function compactRows(tree: Row[]) {
-  const roots: (Row & { children: number })[] = [];
-  for (const row of tree) {
-    if (!row.depth) roots.push({ ...row, children: 0 });
-    else roots.at(-1)!.children++;
-  }
-  return roots.filter((row) => row.agent.status === "running");
 }
 
 function taskLine(
@@ -72,13 +71,13 @@ function taskLine(
 }
 
 export function registerPanel(pi: ExtensionAPI) {
-  let dock: { toggle(): void; refresh(): void } | undefined;
+  let dock: { open(): Promise<void>; refresh(): void } | undefined;
   pi.registerCommand("subagents", {
-    description: "Expand or collapse the subagent tree",
+    description: "View subagents and their conversations in full screen",
     handler: async () => {
       if (!dock)
         throw new Error("Open /subagents in Pi's interactive terminal.");
-      dock.toggle();
+      await dock.open();
     },
   });
   return {
@@ -90,9 +89,7 @@ export function registerPanel(pi: ExtensionAPI) {
           let expanded = false;
           let full = false;
           let selected: string | undefined;
-          let tree: Row[] = [];
-          let compact: ReturnType<typeof compactRows> = [];
-          let running = 0;
+          const tasks = taskView(manager);
           let rows: Row[] = [];
           let visible: Row[] = [];
           let first = 0;
@@ -101,20 +98,17 @@ export function registerPanel(pi: ExtensionAPI) {
           const refresh = () => tui.requestRender();
           function toggle() {
             expanded = !expanded;
-            selected = expanded ? (selected ?? tree[0]?.agent.id) : undefined;
+            selected = expanded
+              ? (selected ?? tasks.current.rows[0]?.agent.id)
+              : undefined;
             first = 0;
             refresh();
           }
           function updateTree() {
-            tree = taskTree(manager.all(), manager.rootId);
-            compact = compactRows(tree);
-            running = tree.filter(
-              (row) => row.agent.status === "running",
-            ).length;
+            tasks.invalidate();
             refresh();
           }
-          dock = { toggle, refresh: updateTree };
-          updateTree();
+          dock = { open, refresh: updateTree };
           function move(delta: number) {
             const pos = rows.findIndex((row) => row.agent.id === selected);
             const index =
@@ -122,16 +116,23 @@ export function registerPanel(pi: ExtensionAPI) {
             selected = rows[index]?.agent.id;
             refresh();
           }
-          async function open() {
-            if (!expanded) return toggle();
+          function activateSelection() {
+            if (expanded) void open(selected);
+            else toggle();
+          }
+          async function open(id?: string) {
+            if (full) return;
             full = true;
             try {
-              selected = await showAgents(ctx, manager, selected, true);
+              await showAgents(ctx, manager, id, tasks);
+              expanded = false;
+              selected = undefined;
+              first = 0;
             } catch (error) {
               ctx.ui.notify(String(error), "error");
             } finally {
               full = false;
-              updateTree();
+              refresh();
             }
           }
           const unsubscribe = ctx.ui.onTerminalInput((input) => {
@@ -153,7 +154,8 @@ export function registerPanel(pi: ExtensionAPI) {
                 selected = undefined;
                 refresh();
               }
-            } else if (selected && matchesKey(input, "enter")) void open();
+            } else if (selected && matchesKey(input, "enter"))
+              activateSelection();
             else {
               // Let Pi process typing, paste, editor shortcuts and slash commands.
               if (selected) {
@@ -183,13 +185,17 @@ export function registerPanel(pi: ExtensionAPI) {
                   const row = visible[event.y - 1];
                   if (!row) return;
                   selected = row.agent.id;
-                  if (event.clickCount === 2) void open();
+                  if (event.clickCount === 2) activateSelection();
                 }
               } else return;
               return { handled: true, render: true };
             },
             render(width: number) {
-              if (running && !timer) timer = setInterval(refresh, 1000);
+              const { running, compact, rows: tree } = tasks.current;
+              if (running && !timer)
+                timer = setInterval(() => {
+                  if (!full) refresh();
+                }, 1000);
               if (!running && timer) {
                 clearInterval(timer);
                 timer = undefined;
@@ -233,14 +239,22 @@ export function registerPanel(pi: ExtensionAPI) {
                 ) +
                 "  " +
                 theme.fg("muted", count);
-              const hint = ctx.ui.getEditorText()
-                ? "Click to select   Double-click to open"
-                : selected
-                  ? `↑↓ Select   Enter ${expanded ? "View" : "Expand"}   Esc ${expanded ? "Collapse" : "Back"}`
-                  : expanded
-                    ? "↓ Select   /subagents Collapse"
-                    : "↓ Select   /subagents";
-              const help = theme.fg("muted", hint + " ");
+              const hint = (key: string, action: string) =>
+                shortcutHint(theme, key, action);
+              const help =
+                (ctx.ui.getEditorText()
+                  ? theme.fg("muted", "Click to select   Double-click to open")
+                  : selected
+                    ? [
+                        hint("↑↓", "Select"),
+                        hint("Enter", expanded ? "View" : "Expand"),
+                        hint("Esc", expanded ? "Collapse" : "Back"),
+                      ].join("   ")
+                    : hint("↓", "Select") +
+                      "   " +
+                      (expanded
+                        ? hint("Esc", "Collapse")
+                        : hint("/subagents", "Full screen"))) + " ";
               const header =
                 visibleWidth(title) + visibleWidth(help) + 1 <= width
                   ? fit(title, width - visibleWidth(help)) + help
