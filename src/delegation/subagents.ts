@@ -26,7 +26,12 @@ import runtimeBridge, { currentRuntimeBinding } from "./runtime-bridge.js";
 
 type Host = Pick<
   ResearchSessionOptions,
-  "configRoot" | "role" | "cwd" | "wrapModelStream" | "signal"
+  | "configRoot"
+  | "role"
+  | "cwd"
+  | "wrapModelStream"
+  | "signal"
+  | "subagentContext"
 > & {
   agentDir: string;
   manager: SessionManager;
@@ -46,6 +51,7 @@ export function subagentsExtension(host: Host) {
   return createSubagentExtension({
     agentDir,
     configRoot,
+    taskContext: host.subagentContext,
     definitions:
       role === "researcher"
         ? [

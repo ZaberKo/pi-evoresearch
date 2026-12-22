@@ -25,7 +25,7 @@ Follow the instructions for Pi tools, installed skills and subagent tools. This 
 - `get_worker`: current status, commits, worktree and record paths, result and last error of any Worker, including unfinished ones.
 - `get_result_frontier`: the baseline and completed Workers that are best, or on the Pareto front, under the primary objectives. It does not check acceptance limits written in prose.
 
-Helpers named `worker`, `reviewer` and `researcher` are ordinary subagents. Only `launch_worker` creates a Worker in the research population. Subagents cannot call `launch_worker`, `stop_worker` or `refresh_researcher`.
+`launch_worker` creates a Worker. `subagent_spawn` creates a regular Pi subagent.
 
 Your shell commands run in the Research directory. `write` and `edit` work only inside the Research directory and never inside `worktrees/`. Treat every Worker worktree as read-only: do not edit files or change Git state, including checking out another commit or switching branches. Keep the repository root checkout read-only too.
 

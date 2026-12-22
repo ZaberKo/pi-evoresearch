@@ -32,6 +32,7 @@ import {
   researcherInitialMessage,
   researcherContinuationMessage,
   roleInstructions,
+  subagentContext,
   roleTaskContext,
 } from "../roles/prompts.js";
 import { roleGuard, guardExtension } from "./guards.js";
@@ -436,6 +437,7 @@ async function runRoleWithStore(
       modelDefaults: research.config.pi_model_defaults,
       initialPrompt: prompt,
       systemInstructions: roleInstructions(role),
+      subagentContext: subagentContext(role, research),
       sessionRef,
       refreshSource: copyHistory ? undefined : pendingContext?.source,
       forkSource: copyHistory ? pendingContext.source : reviewerFork,

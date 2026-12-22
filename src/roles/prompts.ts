@@ -33,6 +33,19 @@ export function roleInstructions(role: Role): string {
   );
 }
 
+export function subagentContext(role: Role, research: Research): string {
+  switch (role) {
+    case "researcher":
+      return `If you create or modify files, keep them within the current working directory.
+Do not modify worktrees/, logs/, supervisor.log, or researcher_handoff.md.`;
+    case "worker":
+      return `If you create or modify files, keep them within the current worktree.
+Do not modify ${basename(research.research_instructions.file_path)}, ${basename(research.research_specification.file_path)}, .evoresearch/, baseline results, or existing experiment records.`;
+    case "reviewer":
+      return "Treat the current worktree as read-only.";
+  }
+}
+
 /** Keep the same order across Worker updates, including mixed inbox batches. */
 export function workerUpdate(
   worker: Worker,

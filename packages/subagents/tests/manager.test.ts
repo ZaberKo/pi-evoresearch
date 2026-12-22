@@ -291,7 +291,8 @@ it("does not start a model request when stopped during asynchronous input prepar
 });
 
 it("drains a nested result before returning the outer completion", async () => {
-  const { manager, spawn, fake } = await fixture();
+  const { manager, spawn, fake, root } = await fixture();
+  root.options.taskContext = "Keep shared files unchanged.";
   fake.setResponses([
     reply(
       call("subagent_spawn", { description: "inner", task: "investigate" }),
@@ -304,7 +305,12 @@ it("drains a nested result before returning the outer completion", async () => {
   const outer = spawn();
   manager.detach();
   await vi.waitFor(() => expect(manager.all()[0]?.result).toBe("outer final"));
-  expect(manager.status(outer.id)).toHaveLength(1);
+  const children = manager.status(outer.id);
+  expect(children).toHaveLength(1);
+  for (const id of [outer.id, children[0]!.id])
+    expect(JSON.stringify(manager.entries(id))).toContain(
+      root.options.taskContext,
+    );
   expect(
     manager.entries(outer.id).filter((e) => e.type === "custom_message"),
   ).toHaveLength(1);

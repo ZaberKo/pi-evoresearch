@@ -25,11 +25,12 @@ interface Run {
   finishing?: boolean;
 }
 
-export function taskPrompt(info: Info, task: string) {
+export function taskPrompt(info: Info, task: string, context?: string) {
   return [
     "<subagent_context>",
     "ID: " + info.id,
     "Parent ID: " + info.parent_id,
+    ...(context && info.agent_type !== "fork" ? [context] : []),
     "</subagent_context>",
     "<task>",
     task,
@@ -184,7 +185,13 @@ export class Manager implements AgentManager {
     records.identity(log, info, parent);
     parent.options.onSession?.(log);
     this.agents.set(id, info);
-    this.start(info, log, parent, plan, taskPrompt(info, params.task));
+    this.start(
+      info,
+      log,
+      parent,
+      plan,
+      taskPrompt(info, params.task, parent.options.taskContext),
+    );
     return { ...info };
   }
 

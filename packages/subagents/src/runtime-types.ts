@@ -51,6 +51,8 @@ export interface ChildInput {
   extensionFactory: ExtensionFactory;
 }
 export interface SubagentOptions {
+  /** Host constraints for the initial task message of a new, non-fork session. */
+  taskContext?: string;
   configRoot?: string;
   agentDir?: string;
   createChild?(input: ChildInput): Promise<AgentSession>;

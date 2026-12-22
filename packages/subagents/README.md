@@ -34,8 +34,8 @@ Ask the parent agent to send follow-up instructions.
 | --- | --- |
 | `subagent_spawn` | Start one task. Requires `description` and `task`. Optional `agent_type`, `model` and `effort`. Returns a six-character ID immediately. |
 | `subagent_status` | List direct children or supply `id` for one child's latest result. |
-| `send_message` | Send `message` to a direct parent or child by `id`. Optional `wait` defaults to 0 seconds. |
-| `subagent_wait` | Wait up to 60 seconds for a message or result. Optionally set `ids` and `wait`. |
+| `send_message` | Send `message` to a direct parent or child by `id`. Set `wait` to wait for the first new message or result from that agent. The default is 0 seconds. |
+| `subagent_wait` | Return the first available message or result, or the selected agents’ statuses if none are running or the wait expires. Set `ids` to limit the selection. `wait` defaults to 60 seconds. |
 | `subagent_stop` | Stop a child and all its descendants by `id`. History remains readable. |
 
 Both waits accept finite, non-negative seconds. Use 0 for an immediate return. A timeout leaves the task running. Busy recipients process messages after their current task unless already waiting for a reply. Messaging an idle, failed or interrupted child continues its session. Stopped children stay stopped.

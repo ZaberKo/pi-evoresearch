@@ -21,7 +21,7 @@ const wait = (description: string) =>
   );
 const strict = { additionalProperties: false };
 const spawnDescription =
-  "Start one asynchronous subagent. Call once per task. Results arrive automatically. Use fork to copy this conversation or choose a fresh agent (default general).";
+  "Start one asynchronous subagent in your working directory. No separate worktree is created. Results arrive automatically.";
 
 // Pi drops null optional fields during schema validation. Reject null first.
 function prepareWait<T>(args: unknown): T {
@@ -66,7 +66,11 @@ export function registerTools(
     },
     parameters: Type.Object(
       {
-        agent_type: Type.Optional(nonempty("Agent name or fork.")),
+        agent_type: Type.Optional(
+          nonempty(
+            "Agent name (default: general). Named agents start without your conversation. Use 'fork' to copy your conversation and system prompt.",
+          ),
+        ),
         description: nonempty("Short title for this task."),
         task: nonempty("Instructions, scope, context and expected result."),
         model: Type.Optional(
@@ -114,13 +118,13 @@ export function registerTools(
     prepareArguments: prepareWait,
     label: "Send a message",
     description:
-      "Send a message to your parent or a direct subagent. Busy agents receive it after their current task. An idle subagent continues its existing conversation.",
+      "Send a message to your parent or a direct subagent. Busy agents receive messages after their turn unless already waiting for them. A message resumes an idle, failed or interrupted subagent. Stopped subagents cannot resume.",
     parameters: Type.Object(
       {
         id,
         message: nonempty("Message to deliver."),
         wait: wait(
-          "Seconds to wait for a reply. Omit or use 0 to return immediately.",
+          "Seconds to wait for the first new message or result from the recipient. A timeout does not cancel delivery. Omit or use 0 to return immediately.",
         ),
       },
       strict,
@@ -140,7 +144,7 @@ export function registerTools(
     executionMode: "sequential",
     label: "Wait for subagents",
     description:
-      "Wait for a message or result from any of your direct subagents. A timeout leaves them running.",
+      "Wait for the first message or result from any selected direct subagent. If none are running or the wait expires, return their statuses without stopping them.",
     parameters: Type.Object(
       {
         ids: Type.Optional(

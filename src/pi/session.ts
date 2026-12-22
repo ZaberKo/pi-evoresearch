@@ -61,6 +61,7 @@ export interface ResearchSessionOptions {
   config: FrameworkConfig;
   initialPrompt: string;
   systemInstructions?: string;
+  subagentContext?: string;
   sessionRef?: SessionRef | null;
   /** Fixed source for a new Worker's summary, never copied into its history. */
   parentRef?: SessionRef | null;

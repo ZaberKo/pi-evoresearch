@@ -8,12 +8,15 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
   getCurrentTools,
+  getCurrentSystemPrompt,
 } from "@earendil-works/pi-ai";
 import {
   SessionManager,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { createBackgroundExtension } from "../../src/background/extension.js";
+import { subagentContext } from "../../src/roles/prompts.js";
+import { researchFixture } from "../support/research.js";
 import { AssistantActivity } from "../../src/delegation/activity.js";
 import {
   bindRuntime,
@@ -58,6 +61,9 @@ it.each([
   ["researcher", "research-explorer"],
   ["researcher", "fork"],
   ["reviewer", "fork"],
+  ["reviewer", "general"],
+  ["worker", "general"],
+  ["worker", "fork"],
 ] as const)(
   "scopes %s %s tools, schedules model requests and counts only new helper usage",
   async (role, agent_type) => {
@@ -65,7 +71,12 @@ it.each([
     const agentDir = join(cwd, "agent");
     const fake = fakeModel();
     let childTools: string[] = [];
-    let childMessages = "";
+    let childMessages: string[] = [];
+    let childSystem = "";
+    const research = researchFixture(cwd);
+    research.research_instructions.file_path = join(cwd, "task.md");
+    research.research_specification.file_path = join(cwd, "metrics.json");
+    const constraints = subagentContext(role, research);
     fake.setResponses([
       fauxAssistantMessage(
         [
@@ -80,13 +91,31 @@ it.each([
       ),
       (ctx) => {
         childTools = getCurrentTools(ctx.messages)?.map((t) => t.name) ?? [];
-        childMessages = JSON.stringify(ctx.messages);
+        childMessages = ctx.messages
+          .filter((m) => m.role === "user")
+          .map(({ content }) =>
+            typeof content === "string"
+              ? content
+              : content
+                  .filter((part) => part.type === "text")
+                  .map((part) => part.text)
+                  .join(""),
+          );
+        childSystem = getCurrentSystemPrompt(ctx.messages);
         return fauxAssistantMessage("Inspection complete");
       },
       fauxAssistantMessage("Acknowledged"),
     ]);
     const activity = new AssistantActivity();
-    const queries = [tool("list_workers"), tool("custom_write")];
+    const queries =
+      role === "worker"
+        ? []
+        : [
+            tool("list_workers"),
+            tool("get_worker"),
+            tool("get_result_frontier"),
+            tool("custom_write"),
+          ];
     const unbind = bindRuntime(cwd, { queryTools: queries });
     let requests = 0;
     try {
@@ -100,10 +129,17 @@ it.each([
           config: contextConfig,
           modelRuntime: runtime,
           initialPrompt: "Parent sentinel",
+          subagentContext: constraints,
           activity,
           customTools: [
             ...queries,
-            tool(role === "researcher" ? "launch_worker" : "approve_review"),
+            tool(
+              {
+                researcher: "launch_worker",
+                reviewer: "approve_review",
+                worker: "complete_worker",
+              }[role],
+            ),
           ],
           wrapModelStream:
             (native) =>
@@ -118,17 +154,38 @@ it.each([
         expect(JSON.stringify(handle.session.messages)).toContain(
           "Inspection complete",
         );
-        expect(childTools).toContain("list_workers");
+        for (const name of [
+          "list_workers",
+          "get_worker",
+          "get_result_frontier",
+        ])
+          expect(childTools.includes(name)).toBe(role !== "worker");
+        expect(childTools).not.toContain("complete_worker");
         expect(childTools).not.toContain("launch_worker");
         expect(childTools).not.toContain("approve_review");
         if (role === "reviewer") {
           for (const name of ["write", "edit", "custom_write"])
             expect(childTools).not.toContain(name);
         }
-        expect(childMessages.includes("Parent sentinel")).toBe(
-          agent_type === "fork",
-        );
-        expect(childMessages).toContain("<subagent_context>");
+        const fork = agent_type === "fork";
+        expect(childMessages.join("\n").includes("Parent sentinel")).toBe(fork);
+        const task = childMessages.at(-1)!;
+        const context = task.split("</subagent_context>")[0];
+        expect(context).toContain("<subagent_context>");
+        expect(context).toContain("Parent ID:");
+        expect(childSystem).not.toContain(constraints);
+        if (fork) {
+          expect(task).not.toContain(constraints);
+        } else {
+          expect(context).toContain(constraints);
+          expect(context).toContain(
+            {
+              researcher: "worktrees/, logs/, supervisor.log",
+              reviewer: "Treat the current worktree as read-only.",
+              worker: "task.md, metrics.json",
+            }[role],
+          );
+        }
         expect(requests).toBe(3);
         expect(activity.count()).toBe(0);
         const own = sessionUsage(

@@ -59,8 +59,8 @@ pnpm --filter @zaberko/pi-subagents dev:fixtures --light
 | --- | --- |
 | `subagent_spawn` | 用 `description` 和 `task` 创建一个任务，立即返回六位 ID。可选 `agent_type`、`model` 和 `effort`。 |
 | `subagent_status` | 列出直接子任务。传 `id` 查看单个子任务的状态和最近结果。 |
-| `send_message` | 用 `id` 和 `message` 向直接父级或子级发消息。`wait` 默认 0 秒，收到对方消息时可提前返回。 |
-| `subagent_wait` | 等待子任务的消息或完成通知。可用 `ids` 指定范围，`wait` 默认 60 秒。 |
+| `send_message` | 用 `id` 和 `message` 向直接父级或子级发消息。`wait` 默认 0 秒，收到对方的新消息或结果时可提前返回。超时不撤回消息。 |
+| `subagent_wait` | 返回第一条匹配的消息或完成通知，超时或没有运行中的目标任务时返回状态。可用 `ids` 指定范围，`wait` 默认 60 秒。 |
 | `subagent_stop` | 按 `id` 停止子任务及其后代，保留历史。 |
 
 两处 `wait` 都接受有限的非负秒数，不能传 `null`。等待到期后任务继续运行。
@@ -72,6 +72,8 @@ pnpm --filter @zaberko/pi-subagents dev:fixtures --light
 - `fork` 复制父级对话和系统提示词。用 `task` 指定后续工作。
 
 子 Agent 与父级共用工作目录。并行委派时，避免让多个任务同时修改同一文件。首次任务消息用 `<subagent_context>` 和 `<task>` 标记自身 ID、父 ID 和任务。通信 ID 由六位小写字母和数字组成，在同一棵树中唯一。Pi 的 Session ID 沿用原生格式。
+
+在 EvoResearch 中，新建的非 Fork 子会话会在首条消息的 `<subagent_context>` 中收到所属角色的文件操作限制。嵌套委派也沿用这些限制。Fork 保留父级上下文，不重复追加。独立使用插件时不会加入研究角色的提示。
 
 ### 自定义 Agent
 
