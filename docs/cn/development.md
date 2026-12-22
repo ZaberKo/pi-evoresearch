@@ -102,7 +102,7 @@ Dashboard 和 TUI 共用演示数据。Results 可勾选辅助指标 **p95_laten
 
 ## TUI 调试
 
-在仓库根目录运行 `pnpm dev:pi`，默认使用暗色主题。加上 `--light` 只将本次预览切换为亮色，不改变个人 Pi 设置。Pi 会打开一段排查缓存重复写入的模拟对话。按 PgUp / PgDn 查看用户提问、工具调用、子 Agent 的回复和[后台测试结果](pi-background-bash.md#预览完成通知)。输入 `/preview-job` 追加下一条通知，输入 `/subagents` 展开或收起[子任务树](pi-subagents.md#本地预览)。按 ↑ ↓ 选择任务，Enter 全屏查看，Esc 返回任务树。输入 `/quit` 退出预览。只看子任务面板可运行 `pnpm --filter @zaberko/pi-subagents dev:fixtures`。
+在仓库根目录运行 `pnpm dev:pi`，默认使用暗色主题。加上 `--light` 只将本次预览切换为亮色，不改变个人 Pi 设置。Pi 会打开一段排查缓存重复写入的模拟对话。按 PgUp / PgDn 查看用户提问、工具调用、子 Agent 的回复和[后台测试结果](pi-background-bash.md#预览完成通知)。输入 `/preview-job` 追加下一条通知，输入 `/subagents` 全屏打开[子任务树](pi-subagents.md#本地预览)。按 ↑ ↓ 选择任务，Enter 查看对话，Esc 返回任务树，再按一次 Esc 返回主界面。输入 `/quit` 退出预览。只看子任务面板可运行 `pnpm --filter @zaberko/pi-subagents dev:fixtures`。
 
 预览从插件源码加载，使用临时目录和模拟数据，不读取个人 Pi 配置、不调用模型，也不执行示例命令。
 

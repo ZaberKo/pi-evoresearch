@@ -24,7 +24,7 @@ pi install ./packages/background-bash
 
 安装工作区依赖后，在仓库根目录运行 `pnpm dev:pi` 或 `pnpm dev:pi --light`。Pi 会显示真实的 `[Background jobs]` 消息块。输入 `/preview-job` 依次查看命令执行成功、非零退出、超时、手动停止和启动失败时的通知。示例命令和日志路径都是模拟数据。
 
-输入 `/subagents` 展开或收起[子任务树](pi-subagents.md#本地预览)。按 ↑ ↓ 选择任务，Enter 全屏查看，Esc 返回任务树。输入 `/quit` 退出预览。
+输入 `/subagents` 全屏打开[子任务树](pi-subagents.md#本地预览)。按 ↑ ↓ 选择任务，Enter 查看对话，Esc 返回任务树，再按一次 Esc 返回主界面。输入 `/quit` 退出预览。
 
 ## 启动与短暂等待
 

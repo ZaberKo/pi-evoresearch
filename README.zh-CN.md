@@ -42,7 +42,10 @@ git config --global user.email "you@example.com"
 
 使用 **Node.js 版 Pi**（1.10 或更高的 1.x 版本），后台进程需要读取其中的 SDK 文件。尚未安装时，执行 `pnpm add -g @earendil-works/pi-coding-agent`。
 
-请安装并启用 `pi-web-access`，用于搜索和阅读网页。EvoResearch 已包含[子 Agent](docs/cn/pi-subagents.md) 和[后台 Bash](docs/cn/pi-background-bash.md)。升级前请停用原来的 `pi-subagents` 插件，避免工具重名。在扩展仓库根目录执行以下命令。
+> [!IMPORTANT]
+> EvoResearch 会自动加载自带的[子 Agent 插件](docs/cn/pi-subagents.md) `@zaberko/pi-subagents` 和[后台 Bash 插件](docs/cn/pi-background-bash.md) `@zaberko/pi-background-bash`，**无需单独安装**。如果已单独安装这两个插件、第三方 `npm:pi-subagents` 或其他提供同名工具的插件，请先停用，避免冲突。
+
+请安装并启用 `pi-web-access`，用于搜索和阅读网页。在扩展仓库根目录执行以下命令。
 
 ```sh
 git lfs install
@@ -168,7 +171,7 @@ Pi 会创建 `evo-baseline-<commit>` 分支，运行基线实验，提交代码�
 | 命令                                      | 作用                                                                   |
 | ----------------------------------------- | ---------------------------------------------------------------------- |
 | `/evoresearch`                            | 已连接时打开研究面板，未连接时显示帮助                                 |
-| `/subagents` | 展开或收起输入框下方的子任务树。选中任务后按 Enter 全屏查看 |
+| `/subagents` | 全屏打开子任务树，查看对话或停止任务 |
 | `/evoresearch help`                       | 显示命令帮助                                                           |
 | `/skill:prepare-evoresearch`              | 准备当前项目，运行基线实验并提交结果                                   |
 | `/skill:create-evoresearch-domain`        | 为同类项目创建或更新可复用的领域准备指南                               |

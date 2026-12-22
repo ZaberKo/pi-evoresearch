@@ -42,7 +42,10 @@ To set these values for one project only, run the commands without `--global` in
 
 Use the **Node.js edition of Pi** (1.10 or later in the 1.x series). Background agents need its SDK files. If you don't have it yet, run `pnpm add -g @earendil-works/pi-coding-agent`.
 
-Install and enable `pi-web-access` for web research. EvoResearch includes [subagents](packages/subagents) and [background Bash](packages/background-bash). Disable the old `pi-subagents` extension before switching to avoid duplicate tools. Run these commands in the extension checkout.
+> [!IMPORTANT]
+> EvoResearch automatically loads its own `@zaberko/pi-subagents` and `@zaberko/pi-background-bash` plugins. **Do not install them separately.** Disable any standalone copies, the third-party `npm:pi-subagents` plugin, or other plugins that register the same tools to avoid conflicts.
+
+Install and enable `pi-web-access` for web research. Run these commands in the extension checkout.
 
 ```sh
 git lfs install
@@ -168,7 +171,7 @@ Enter these commands at the Pi prompt. Press Esc to leave the research panel fir
 | Command                                   | What it does                                                                                             |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `/evoresearch`                            | Open the attached research panel or show help if disconnected.                                           |
-| `/subagents` | Expand or collapse the task tree below the editor. Select a task and press Enter to inspect it. |
+| `/subagents` | Open the full-screen subagent tree to view conversations or stop tasks. |
 | `/evoresearch help`                       | Show command help.                                                                                       |
 | `/skill:prepare-evoresearch`              | Prepare the current project, measure the baseline and commit the results.                                |
 | `/skill:create-evoresearch-domain`        | Create or update a reusable preparation guide for similar projects.                                      |
