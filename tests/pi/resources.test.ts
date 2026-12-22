@@ -44,8 +44,8 @@ function fixture(globalSettings: object, projectSettings = {}) {
 it.each([
   "pi-evoresearch",
   "pi-subagents",
-  "@zaberko/pi-subagents",
-  "@zaberko/pi-background-bash",
+  "@zaberchann/pi-subagents",
+  "@zaberchann/pi-background-bash",
 ])("does not load %s twice in a research session", async (name) => {
   const f = fixture({});
   const other = join(f.root, "package");

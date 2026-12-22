@@ -6,15 +6,19 @@ Run long shell commands while Pi works on something else. Pi gets a task ID and 
 
 Requires Pi 1.10 or later in the 1.x series and Node.js 22.19 or newer. On Windows use Git Bash.
 
-From a checkout of this repository, run these commands in the repository root.
+EvoResearch includes this plugin. For standalone use, disable other extensions that provide the same tools and install the package.
+
+```sh
+pi install npm:@zaberchann/pi-background-bash
+```
+
+To install from source, run these commands from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm --filter @zaberko/pi-background-bash build
+pnpm --filter @zaberchann/pi-background-bash build
 pi install ./packages/background-bash
 ```
-
-EvoResearch includes this extension. Install it separately only for a Pi setup without EvoResearch.
 
 ## Use
 

@@ -6,7 +6,7 @@
 
 后台 Supervisor 和角色子进程需要可从磁盘导入的 Pi SDK，因此启动研究需使用 Node.js 安装的 Pi。仅在宿主内提供虚拟模块、没有对应 SDK 文件的 standalone Pi 不支持此后台运行方式；启动检查会明确报错，不会把内存函数序列化给子进程或悄悄安装另一套 SDK。
 
-## 本地安装
+## 从源码安装
 
 在仓库根目录执行。EvoResearch 随包提供子 Agent 和后台 Bash。请先停用旧版第三方 `pi-subagents`，仅需另行安装 `pi-web-access`。
 
@@ -102,7 +102,7 @@ Dashboard 和 TUI 共用演示数据。Results 可勾选辅助指标 **p95_laten
 
 ## TUI 调试
 
-在仓库根目录运行 `pnpm dev:pi`，默认使用暗色主题。加上 `--light` 只将本次预览切换为亮色，不改变个人 Pi 设置。Pi 会打开一段排查缓存重复写入的模拟对话。按 PgUp / PgDn 查看用户提问、工具调用、子 Agent 的回复和[后台测试结果](pi-background-bash.md#预览完成通知)。输入 `/preview-job` 追加下一条通知，输入 `/subagents` 全屏打开[子任务树](pi-subagents.md#本地预览)。按 ↑ ↓ 选择任务，Enter 查看对话，Esc 返回任务树，再按一次 Esc 返回主界面。输入 `/quit` 退出预览。只看子任务面板可运行 `pnpm --filter @zaberko/pi-subagents dev:fixtures`。
+在仓库根目录运行 `pnpm dev:pi`，默认使用暗色主题。加上 `--light` 只将本次预览切换为亮色，不改变个人 Pi 设置。Pi 会打开一段排查缓存重复写入的模拟对话。按 PgUp / PgDn 查看用户提问、工具调用、子 Agent 的回复和[后台测试结果](pi-background-bash.md#预览完成通知)。输入 `/preview-job` 追加下一条通知，输入 `/subagents` 全屏打开[子任务树](pi-subagents.md#本地预览)。按 ↑ ↓ 选择任务，Enter 查看对话，Esc 返回任务树，再按一次 Esc 返回主界面。输入 `/quit` 退出预览。只看子任务面板可运行 `pnpm --filter @zaberchann/pi-subagents dev:fixtures`。
 
 预览从插件源码加载，使用临时目录和模拟数据，不读取个人 Pi 配置、不调用模型，也不执行示例命令。
 
@@ -180,7 +180,7 @@ Pi 核心包和 TypeBox 声明为可选 peer dependencies，运行时使用启�
 
 扩展入口通过 Pi 官方加载器取得宿主模块及文件路径，子进程 bootstrap 通过这些路径重新导入同一套 SDK。只传递可序列化的路径和启动数据，不跨进程传递 provider、插件或会话闭包。代码见 [extensions/runtime.ts](../../extensions/runtime.ts) 和 [process/bootstrap.ts](../../src/process/bootstrap.ts)。角色从自身资源配置加载工具、hooks、provider 和认证资料；不会依赖前台 Pi 内存中的临时注册状态。
 
-根包以 `workspace:*` 依赖两个插件，打包时 pnpm 将其替换为精确版本。三个包使用相同版本和 Git tag。发布前先运行 `pnpm check:pack`，验证隔离安装、宿主 SDK、迁移和角色委派。先发布两个独立包，再发布根包。
+根包以 `workspace:*` 依赖两个插件，打包时 pnpm 将其替换为精确版本。三个包使用相同版本和 Git tag。发布前先运行 `pnpm check:pack`，验证隔离安装、宿主 SDK、迁移和角色委派。先发布两个独立包，再发布根包。具体步骤见[发布指南](releasing.md)。
 
 `web/` 是内部 pnpm 子项目，共用根锁文件；`tmp/` 中的参考仓库不进入 workspace 或发行包。
 

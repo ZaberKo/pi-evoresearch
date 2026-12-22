@@ -3,7 +3,7 @@ export {
   diagnosticField,
   executionErrorText,
   startsWithRawError,
-} from "@zaberko/pi-background-bash/diagnostics";
+} from "@zaberchann/pi-background-bash/diagnostics";
 
 const rawStart = "<raw_error>\n";
 const rawEnd = "\n</raw_error>";

@@ -39,7 +39,7 @@ export interface Settings {
   maxDepth: number;
 }
 
-export const configKey = "@zaberko/pi-subagents";
+export const configKey = "@zaberchann/pi-subagents";
 
 export function readSettings(settings: object): Settings {
   const value = (settings as Record<string, unknown>)[configKey];

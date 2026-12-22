@@ -9,7 +9,7 @@ import {
 import {
   createSubagentExtension,
   parseAgentMarkdown,
-} from "@zaberko/pi-subagents";
+} from "@zaberchann/pi-subagents";
 import { inside } from "../util.js";
 import { CompactionErrors } from "../pi/compaction-errors.js";
 import { nativeCompaction } from "../pi/native-compaction.js";

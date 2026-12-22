@@ -1,1 +1,1 @@
-export { default } from "@zaberko/pi-subagents";
+export { default } from "@zaberchann/pi-subagents";

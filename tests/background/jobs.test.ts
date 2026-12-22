@@ -7,7 +7,7 @@ import {
   prepareEnv,
   type EvaluationExecutor,
 } from "../../src/background/jobs.js";
-import { BackgroundJobs, finished } from "@zaberko/pi-background-bash";
+import { BackgroundJobs, finished } from "@zaberchann/pi-background-bash";
 import { renderJob } from "../../src/background/render.js";
 
 const roots: string[] = [];

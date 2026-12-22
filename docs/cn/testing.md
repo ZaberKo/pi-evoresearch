@@ -19,8 +19,8 @@ Vitest 为两个插件分别设置 `subagents` 和 `background-bash` project。E
 按模块或单个文件运行：
 
 ```sh
-pnpm --filter @zaberko/pi-subagents test
-pnpm --filter @zaberko/pi-background-bash test
+pnpm --filter @zaberchann/pi-subagents test
+pnpm --filter @zaberchann/pi-background-bash test
 pnpm exec vitest run tests/process tests/resources
 pnpm exec vitest run tests/pi/session-input.test.ts
 pnpm exec vitest run --project core

@@ -24,6 +24,7 @@ pi-evoresearch 通过 Pi 启动种群式研究：Supervisor 在独立后台进�
 | 树、指标、历史页面分别代表什么                             | [界面与数据含义](ui.md)             |
 | 如何安装、构建、调试和更新本地代码                         | [开发指南](development.md)          |
 | 如何验证改动，已有测试覆盖到哪里                           | [测试与验证](testing.md)            |
+| 如何验证发行包、配置 GitHub Actions 和发布到 npm | [发布指南](releasing.md) |
 | 标志如何构造，用哪些颜色和字体                             | [标志与品牌](brand.md)              |
 
 第一次使用可按“使用指南 → 任务与测量约定 → 配置”阅读；理解实现可按“架构 → 上下文 → 工具 → 数据库”阅读。
@@ -34,8 +35,8 @@ EvoResearch 已包含这两个插件，也可以在普通 Pi 会话中单独安�
 
 | 包 | 文档 |
 | --- | --- |
-| [`@zaberko/pi-subagents`](pi-subagents.md) | 委派任务、父子通信、自定义 Agent、并发限制和 [TUI 预览](pi-subagents.md#本地预览) |
-| [`@zaberko/pi-background-bash`](pi-background-bash.md) | 后台命令、等待与超时、查询与停止、日志和完成通知 |
+| [`@zaberchann/pi-subagents`](pi-subagents.md) | 委派任务、父子通信、自定义 Agent、并发限制和 [TUI 预览](pi-subagents.md#本地预览) |
+| [`@zaberchann/pi-background-bash`](pi-background-bash.md) | 后台命令、等待与超时、查询与停止、日志和完成通知 |
 
 ## 统一术语
 
@@ -47,7 +48,7 @@ EvoResearch 已包含这两个插件，也可以在普通 Pi 会话中单独安�
 | Review / Reviewer     | 一次审查记录 / 可复用的审查 Agent；同一 Reviewer 会话可以对应多轮审查     |
 | Evaluation / run      | 一次正式实验执行；一个 Worker 可以有多个 run                            |
 | baseline              | 准备阶段已测量、已提交的起点；没有 Worker ID，不占 proposal 预算        |
-| Subagent              | 由 `@zaberko/pi-subagents` 管理的辅助会话，不占 Worker 名额     |
+| Subagent              | 由 `@zaberchann/pi-subagents` 管理的辅助会话，不占 Worker 名额     |
 | compact               | 在同一会话中用摘要替代较早上下文；原始历史仍保留                        |
 | refresh               | Researcher 在同一会话保留完整历史；上下文重置为总结，不保留旧对话尾部       |
 

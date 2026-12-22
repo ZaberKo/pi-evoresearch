@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
+  copyFile,
   mkdtemp,
   rm,
   readdir,
@@ -13,10 +14,30 @@ import {
 } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import assert from "node:assert/strict";
 import { VERSION } from "@earendil-works/pi-coding-agent";
+
 const exec = promisify(execFile);
+
+async function checkReleaseFiles(path: string, name: string) {
+  const readEntry = async (file: string) =>
+    (await exec("tar", ["-xOzf", path, "package/" + file])).stdout;
+  const pkg = JSON.parse(await readEntry("package.json"));
+  assert.equal(pkg.name, name);
+  assert.ok(
+    pkg.keywords.includes("pi-package"),
+    name + " is missing pi-package",
+  );
+  assert.ok(
+    (await readEntry("CHANGELOG.md"))
+      .split("\n")
+      .includes("## [" + pkg.version + "]"),
+    "Missing changelog entry for " + name + "@" + pkg.version,
+  );
+  return pkg;
+}
+
 const directory = await mkdtemp(join(tmpdir(), "evoresearch-pack-"));
 try {
   await exec("pnpm", ["pack", "--pack-destination", directory], {
@@ -26,8 +47,9 @@ try {
     name.endsWith(".tgz"),
   );
   if (!archive) throw new Error("No package archive");
+  const rootArchive = join(directory, archive);
   const entries = (
-    await exec("tar", ["-tzf", join(directory, archive)], {
+    await exec("tar", ["-tzf", rootArchive], {
       maxBuffer: 16 * 1024 * 1024,
     })
   ).stdout.split("\n");
@@ -103,18 +125,15 @@ try {
     )
   )
     throw new Error("Development files leaked into the package");
-  const manifest = JSON.parse(
-    (
-      await exec("tar", [
-        "-xOzf",
-        join(directory, archive),
-        "package/package.json",
-      ])
-    ).stdout,
-  );
+  const archives = [rootArchive];
+  const manifest = await checkReleaseFiles(rootArchive, "pi-evoresearch");
+  if (process.env.RELEASE_TAG) {
+    assert.match(process.env.RELEASE_TAG, /^v\d+\.\d+\.\d+$/);
+    assert.equal(process.env.RELEASE_TAG, "v" + manifest.version);
+  }
   const overrides: string[] = [];
   for (const plugin of ["subagents", "background-bash"]) {
-    const name = "@zaberko/pi-" + plugin;
+    const name = "@zaberchann/pi-" + plugin;
     assert.equal(manifest.dependencies[name], manifest.version);
     const folder = join(directory, plugin);
     await mkdir(folder);
@@ -128,11 +147,9 @@ try {
     );
     assert.ok(tarball, "Missing package archive for " + name);
     const path = join(folder, tarball);
-    const pkg = JSON.parse(
-      (await exec("tar", ["-xOzf", path, "package/package.json"])).stdout,
-    );
+    archives.push(path);
+    const pkg = await checkReleaseFiles(path, name);
     assert.equal(pkg.version, manifest.version);
-    assert.equal(pkg.name, name);
     assert.deepEqual(pkg.pi.extensions, ["./dist/index.js"]);
     assert.ok(!pkg.dependencies?.["pi-evoresearch"]);
     overrides.push(
@@ -168,7 +185,7 @@ try {
       name: "evoresearch-package-probe",
       private: true,
       type: "module",
-      dependencies: { "pi-evoresearch": "file:" + join(directory, archive) },
+      dependencies: { "pi-evoresearch": "file:" + rootArchive },
     }),
   );
   // pnpm 11+ reads build approval from the workspace configuration, not package.json.
@@ -232,8 +249,8 @@ try {
   }
   const installed = createRequire(join(packageRoot, "package.json"));
   const pluginEntries = [
-    "@zaberko/pi-subagents",
-    "@zaberko/pi-background-bash",
+    "@zaberchann/pi-subagents",
+    "@zaberchann/pi-background-bash",
   ].map((name) => installed.resolve(name));
   const probe = join(host, "probe-extension.ts");
   await writeFile(
@@ -463,6 +480,13 @@ await writeFile(join(process.cwd(), "probe-completed"), "ok");
     "ok",
     result.stdout + result.stderr,
   );
+  // Publish exactly the archives that passed the isolated Pi host probe.
+  const output = process.env.EVORESEARCH_PACK_DIR;
+  if (output) {
+    await mkdir(output, { recursive: true });
+    for (const path of archives)
+      await copyFile(path, join(output, basename(path)));
+  }
   process.stdout.write(
     "Packed extension has no local Pi SDK or standalone CLI. A separate Pi host loads it and runs in-process research helpers using host modules, queries and notifications. Skills, role instructions, SQLite and UI assets are present.\n",
   );

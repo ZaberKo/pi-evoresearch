@@ -1,4 +1,4 @@
 export {
   inspectProcess,
   type ProcessState,
-} from "@zaberko/pi-background-bash/process";
+} from "@zaberchann/pi-background-bash/process";

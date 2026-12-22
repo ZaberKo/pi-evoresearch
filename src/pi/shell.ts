@@ -1,5 +1,5 @@
-import { shellEnvironment as sessionEnvironment } from "@zaberko/pi-background-bash";
-export type { ShellSettings } from "@zaberko/pi-background-bash";
+import { shellEnvironment as sessionEnvironment } from "@zaberchann/pi-background-bash";
+export type { ShellSettings } from "@zaberchann/pi-background-bash";
 export function shellEnvironment(
   ctx: Parameters<typeof sessionEnvironment>[0],
 ) {

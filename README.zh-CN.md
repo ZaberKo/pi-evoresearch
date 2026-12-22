@@ -10,16 +10,9 @@ EvoResearch 是 [Pi](https://pi.dev/) 的**进化式自动研究**（Evolutionar
 
 ## 安装
 
-本机安装可以沿用已有的 Pi 环境，也可以用 Docker 运行预装好依赖的镜像。两种方式都需要先安装 Git 并克隆扩展仓库。
-
-```sh
-git clone https://github.com/ZaberKo/pi-evoresearch.git
-cd pi-evoresearch
-```
-
 ### 本机安装
 
-Agent 会以当前用户的权限执行命令。请安装 **Node.js 22.19 或更高版本**、**pnpm**、**Git LFS** 和 **Bash**。
+Agent 会以当前用户的权限执行命令。请安装 **Node.js 22.19 或更高版本**、**Git**、**Git LFS** 和 **Bash**。
 
 推荐安装 `ripgrep` 和 `fd` 搜索代码和文件，用 `jq` 查看 JSON，用 `less` 阅读日志。在 Debian 或 Ubuntu 上，可以用以下命令将这些工具与 Git、Git LFS 一起安装。
 
@@ -43,18 +36,31 @@ git config --global user.email "you@example.com"
 使用 **Node.js 版 Pi**（1.10 或更高的 1.x 版本），后台进程需要读取其中的 SDK 文件。尚未安装时，执行 `pnpm add -g @earendil-works/pi-coding-agent`。
 
 > [!IMPORTANT]
-> EvoResearch 会自动加载自带的[子 Agent 插件](docs/cn/pi-subagents.md) `@zaberko/pi-subagents` 和[后台 Bash 插件](docs/cn/pi-background-bash.md) `@zaberko/pi-background-bash`，**无需单独安装**。如果已单独安装这两个插件、第三方 `npm:pi-subagents` 或其他提供同名工具的插件，请先停用，避免冲突。
+> EvoResearch 会自动加载自带的[子 Agent 插件](docs/cn/pi-subagents.md) `@zaberchann/pi-subagents` 和[后台 Bash 插件](docs/cn/pi-background-bash.md) `@zaberchann/pi-background-bash`，**无需单独安装**。如果已单独安装这两个插件、第三方 `npm:pi-subagents` 或其他提供同名工具的插件，请先停用，避免冲突。
 
-请安装并启用 `pi-web-access`，用于搜索和阅读网页。在扩展仓库根目录执行以下命令。
+如果先前从源码安装过 EvoResearch，请先用 `pi list` 确认路径，再用 `pi remove <路径>` 移除本地注册。安装 EvoResearch 和联网搜索所需的 `pi-web-access`。
 
 ```sh
 git lfs install
 pi install npm:pi-web-access
+pi install npm:pi-evoresearch
+```
+
+<details>
+<summary>从源码安装</summary>
+
+安装 pnpm。将上面的最后一条命令替换为以下步骤。如果已安装 npm 版，先执行 `pi remove npm:pi-evoresearch`，避免重复加载。
+
+```sh
+git clone https://github.com/ZaberKo/pi-evoresearch.git
+cd pi-evoresearch
 pnpm pi-sync
 pi install .
 ```
 
-`pnpm pi-sync` 会安装依赖、检查类型，并构建运行时和 Dashboard。安装后请保留这个目录，Pi 会直接从这里加载扩展和技能。
+`pnpm pi-sync` 按锁文件安装依赖、检查类型并构建运行时和 Dashboard。请保留仓库目录，Pi 会直接从这里加载扩展和技能。
+
+</details>
 
 > [!TIP]
 > 如果访问模型 API 或搜索服务需要代理，请在启动 Pi 前设置 `http_proxy`、`https_proxy` 和 `NODE_USE_ENV_PROXY=1`。详见[代理配置与 Node.js 版本兼容性](docs/cn/configuration.md#模型和联网工具的代理)。
@@ -62,16 +68,18 @@ pi install .
 #### 更新本机安装的扩展
 
 1. 更新前用 `/evoresearch stop` 停止研究。若涉及数据库升级，先停止共用该库的所有研究，并退出其他使用该库的 Pi 实例。
-2. 更新扩展仓库的代码并执行 `pnpm pi-sync`，无需重新安装扩展。
+2. 如果通过 npm 安装，执行 `pi update npm:pi-evoresearch`。如果从源码安装，更新扩展仓库后执行 `pnpm pi-sync`。
 3. 重启 Pi。若收到升级提示，先执行 `/evoresearch migrate-db` 备份并升级数据库，再启动或连接研究。
 
 ### Docker
 
 镜像已包含 Pi、pi-web-access 和 EvoResearch，可以跳过本机安装步骤。
 
-在扩展仓库根目录，以项目文件所属的非 root 用户构建镜像。
+以项目文件所属的非 root 用户克隆仓库并构建镜像。
 
 ```sh
+git clone https://github.com/ZaberKo/pi-evoresearch.git
+cd pi-evoresearch
 docker build -f docker/Dockerfile -t pi-evoresearch:dev \
   --build-arg USER_UID="$(id -u)" --build-arg USER_GID="$(id -g)" .
 ```

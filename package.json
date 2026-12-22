@@ -4,6 +4,25 @@
   "description": "Evolutionary AutoResearch for Pi with asynchronous, population-based search and parallel experiments in Git worktrees",
   "type": "module",
   "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "autoresearch",
+    "evolutionary-computation",
+    "multi-agent",
+    "experiments"
+  ],
+  "homepage": "https://github.com/ZaberKo/pi-evoresearch#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZaberKo/pi-evoresearch.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ZaberKo/pi-evoresearch/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22.19.0"
   },
@@ -18,7 +37,9 @@
     "extensions",
     "skills",
     "docs",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md",
+    "README.zh-CN.md"
   ],
   "pi": {
     "extensions": [
@@ -27,11 +48,12 @@
     ],
     "skills": [
       "./skills"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/ZaberKo/pi-evoresearch/main/docs/assets/dashboard-results.png"
   },
   "scripts": {
     "build": "pnpm build:runtime && pnpm build:web",
-    "build:runtime": "pnpm build:plugins && tsc -p tsconfig.build.json && tsx scripts/copy-role-prompts.ts",
+    "build:runtime": "pnpm build:plugins && tsc -p tsconfig.build.json && tsx scripts/prune-build.ts --runtime && tsx scripts/copy-role-prompts.ts",
     "build:web": "pnpm --filter @pi-evoresearch/dashboard build",
     "check": "pnpm build:plugins && tsc --noEmit && pnpm --filter @pi-evoresearch/dashboard check",
     "pi-sync": "pnpm install --frozen-lockfile && pnpm check && pnpm build",
@@ -47,8 +69,8 @@
     "build:plugins": "pnpm --filter \"./packages/*\" run build"
   },
   "dependencies": {
-    "@zaberko/pi-background-bash": "workspace:*",
-    "@zaberko/pi-subagents": "workspace:*",
+    "@zaberchann/pi-background-bash": "workspace:*",
+    "@zaberchann/pi-subagents": "workspace:*",
     "@ucast/js": "^5.0.0",
     "@ucast/mongo": "^3.0.0",
     "better-sqlite3": "^13.2.0",

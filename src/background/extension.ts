@@ -1,7 +1,7 @@
 import {
   createBackgroundExtension as createJobs,
   type BackgroundOptions,
-} from "@zaberko/pi-background-bash";
+} from "@zaberchann/pi-background-bash";
 import {
   evaluationAdapter,
   prepareEnv,
@@ -9,7 +9,7 @@ import {
 } from "./jobs.js";
 import { renderJob } from "./render.js";
 
-export { backgroundReceipts } from "@zaberko/pi-background-bash";
+export { backgroundReceipts } from "@zaberchann/pi-background-bash";
 
 type Options = Omit<BackgroundOptions, "adapter" | "prepareEnv" | "render">;
 

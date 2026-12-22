@@ -6,11 +6,17 @@
 
 ## 安装
 
-需要 Node.js 22.19 或更高版本和 Pi 1.10 及以上的 1.x 版本。Windows 使用 Git Bash。EvoResearch 已包含此插件。单独使用时，在仓库根目录执行以下命令。
+需要 Node.js 22.19 或更高版本和 Pi 1.10 及以上的 1.x 版本。Windows 使用 Git Bash。EvoResearch 已包含此插件。如需单独使用，先停用提供同名工具的其他扩展，再执行以下命令。
+
+```sh
+pi install npm:@zaberchann/pi-background-bash
+```
+
+也可以从源码安装。在仓库根目录执行以下命令。
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm --filter @zaberko/pi-background-bash build
+pnpm --filter @zaberchann/pi-background-bash build
 pi install ./packages/background-bash
 ```
 

@@ -14,10 +14,10 @@ importers:
       '@ucast/mongo':
         specifier: ^3.0.0
         version: 3.0.0
-      '@zaberko/pi-background-bash':
+      '@zaberchann/pi-background-bash':
         specifier: workspace:*
         version: link:packages/background-bash
-      '@zaberko/pi-subagents':
+      '@zaberchann/pi-subagents':
         specifier: workspace:*
         version: link:packages/subagents
       better-sqlite3:

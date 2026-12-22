@@ -4,11 +4,17 @@ Ask Pi to investigate, implement or review independent tasks in parallel. Each s
 
 ## Install
 
-Use the Node.js edition of Pi 1.10 or later in the 1.x series. EvoResearch includes this plugin. To use it on its own, disable any other extension that registers the same tools, then run these commands from the repository root.
+Use the Node.js edition of Pi 1.10 or later in the 1.x series. EvoResearch includes this plugin. For standalone use, disable other extensions that provide the same tools and install the package.
+
+```sh
+pi install npm:@zaberchann/pi-subagents
+```
+
+To install from source, run these commands from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm --filter @zaberko/pi-subagents build
+pnpm --filter @zaberchann/pi-subagents build
 pi install ./packages/subagents
 ```
 
@@ -76,7 +82,7 @@ Set these defaults in `~/.pi/agent/settings.json` or a trusted project's `.pi/se
 
 ```json
 {
-  "@zaberko/pi-subagents": {
+  "@zaberchann/pi-subagents": {
     "maxConcurrent": 8,
     "maxDepth": 2
   }

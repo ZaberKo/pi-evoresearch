@@ -1,1 +1,1 @@
-export { CompletionInbox } from "@zaberko/pi-background-bash/completion-inbox";
+export { CompletionInbox } from "@zaberchann/pi-background-bash/completion-inbox";

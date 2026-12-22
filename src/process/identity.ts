@@ -1,4 +1,4 @@
 export {
   parseLinuxProcessStat,
   processIdentity,
-} from "@zaberko/pi-background-bash/process";
+} from "@zaberchann/pi-background-bash/process";

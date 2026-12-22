@@ -1,22 +1,35 @@
 {
-  "name": "@zaberko/pi-subagents",
+  "name": "@zaberchann/pi-subagents",
   "version": "0.1.0",
   "description": "Asynchronous subagents with native Pi sessions, messaging and task history",
   "type": "module",
   "license": "MIT",
-  "engines": {
-    "node": ">=22.19.0"
-  },
   "keywords": [
     "pi-package",
     "pi-extension",
     "subagents"
   ],
+  "homepage": "https://github.com/ZaberKo/pi-evoresearch/tree/main/packages/subagents#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZaberKo/pi-evoresearch.git",
+    "directory": "packages/subagents"
+  },
+  "bugs": {
+    "url": "https://github.com/ZaberKo/pi-evoresearch/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "files": [
     "dist",
     "agents",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "exports": {
     ".": "./dist/index.js"
@@ -27,7 +40,7 @@
     ]
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && tsx ../../scripts/prune-build.ts",
     "prepack": "pnpm build",
     "test": "vitest run tests",
     "dev:fixtures": "node --import tsx tests/fixtures/tui.ts"

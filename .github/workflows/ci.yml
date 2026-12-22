@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+          cache: true
+      - run: git lfs install
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm test
+      - run: pnpm test:ui
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright test --config web/playwright.config.ts
+      - name: Verify the three packages in a separate Pi installation
+        run: pnpm check:pack
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          EVORESEARCH_PACK_DIR: ${{ runner.temp }}/packages
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'release'
+        with:
+          name: npm-packages
+          path: ${{ runner.temp }}/packages/*.tgz
+          if-no-files-found: error

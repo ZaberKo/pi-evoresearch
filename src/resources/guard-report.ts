@@ -5,13 +5,13 @@ import { readdir } from "node:fs/promises";
 import {
   readGuardReport,
   type GuardReportTarget,
-} from "@zaberko/pi-background-bash/process";
+} from "@zaberchann/pi-background-bash/process";
 export {
   readGuardReport,
   writeGuardReport,
   type GuardReportTarget,
   type GuardReport,
-} from "@zaberko/pi-background-bash/process";
+} from "@zaberchann/pi-background-bash/process";
 
 /** Only Supervisor receipts carry the process that could publish their run. */
 export async function* supervisorGuardReceipts(database: string) {

@@ -10,16 +10,9 @@ The **Researcher** proposes changes to the baseline or to any completed implemen
 
 ## Install
 
-Choose **local installation** to use your existing Pi setup or **Docker** for a preconfigured environment. For either option, install Git and clone this repository.
-
-```sh
-git clone https://github.com/ZaberKo/pi-evoresearch.git
-cd pi-evoresearch
-```
-
 ### Local installation
 
-Agents run commands with your user permissions. Install **Node.js 22.19+**, **pnpm**, **Git LFS** and **Bash**.
+Agents run commands with your user permissions. Install **Node.js 22.19+**, **Git**, **Git LFS** and **Bash**.
 
 We recommend `ripgrep` and `fd` for searching code and files, `jq` for inspecting JSON and `less` for reading logs. On Debian or Ubuntu, you can install these tools alongside Git and Git LFS with the following commands.
 
@@ -43,18 +36,31 @@ To set these values for one project only, run the commands without `--global` in
 Use the **Node.js edition of Pi** (1.10 or later in the 1.x series). Background agents need its SDK files. If you don't have it yet, run `pnpm add -g @earendil-works/pi-coding-agent`.
 
 > [!IMPORTANT]
-> EvoResearch automatically loads its own `@zaberko/pi-subagents` and `@zaberko/pi-background-bash` plugins. **Do not install them separately.** Disable any standalone copies, the third-party `npm:pi-subagents` plugin, or other plugins that register the same tools to avoid conflicts.
+> EvoResearch automatically loads its own `@zaberchann/pi-subagents` and `@zaberchann/pi-background-bash` plugins. **Do not install them separately.** Disable any standalone copies, the third-party `npm:pi-subagents` plugin, or other plugins that register the same tools to avoid conflicts.
 
-Install and enable `pi-web-access` for web research. Run these commands in the extension checkout.
+If switching from a source installation, find the checkout with `pi list` and unregister it with `pi remove <path>`. Install EvoResearch and `pi-web-access` for web research.
 
 ```sh
 git lfs install
 pi install npm:pi-web-access
+pi install npm:pi-evoresearch
+```
+
+<details>
+<summary>Install from source</summary>
+
+Install pnpm and replace the last command above with the steps below. If you already installed the npm package, run `pi remove npm:pi-evoresearch` first to avoid loading both copies.
+
+```sh
+git clone https://github.com/ZaberKo/pi-evoresearch.git
+cd pi-evoresearch
 pnpm pi-sync
 pi install .
 ```
 
-`pnpm pi-sync` installs dependencies, checks types and builds the runtime and dashboard. Keep this directory in place. Pi loads the extension and its skills directly from it.
+`pnpm pi-sync` installs the locked dependencies, checks types and builds the runtime and dashboard. Keep the checkout in place. Pi loads the extension and skills directly from it.
+
+</details>
 
 > [!TIP]
 > If you need a proxy to reach model APIs or search services, set `http_proxy`, `https_proxy` and `NODE_USE_ENV_PROXY=1` before starting Pi. See [proxy setup and Node.js compatibility (中文)](docs/cn/configuration.md#模型和联网工具的代理).
@@ -62,16 +68,18 @@ pi install .
 #### Update a local installation
 
 1. Use `/evoresearch stop` to stop research before updating. For a database upgrade, stop all research sharing that database and close other Pi instances using it.
-2. Update the extension checkout and run `pnpm pi-sync`. Pi already knows the installation path.
+2. Run `pi update npm:pi-evoresearch`. For a source installation, update the checkout and run `pnpm pi-sync`.
 3. Restart Pi. If prompted, run `/evoresearch migrate-db` to back up and upgrade the database before starting or attaching.
 
 ### Docker
 
 The image includes Pi, pi-web-access and EvoResearch. Skip the local installation steps.
 
-Build from the extension checkout as the non-root user who owns the project files.
+Clone the repository and build as the non-root user who owns the project files.
 
 ```sh
+git clone https://github.com/ZaberKo/pi-evoresearch.git
+cd pi-evoresearch
 docker build -f docker/Dockerfile -t pi-evoresearch:dev \
   --build-arg USER_UID="$(id -u)" --build-arg USER_GID="$(id -g)" .
 ```

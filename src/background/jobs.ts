@@ -3,7 +3,7 @@ import {
   type BashInput as Command,
   type JobExecution as Execution,
   type JobRecord as Task,
-} from "@zaberko/pi-background-bash";
+} from "@zaberchann/pi-background-bash";
 
 export interface BashInput extends Command {
   evaluation?: boolean;

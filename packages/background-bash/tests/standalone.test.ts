@@ -17,7 +17,7 @@ import {
 } from "@earendil-works/pi-ai";
 import backgroundBash, {
   backgroundReceipts,
-} from "@zaberko/pi-background-bash";
+} from "@zaberchann/pi-background-bash";
 
 it("runs the standalone Pi extension, reports pending work to its session and delivers one completion", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "pi-background-bash-"));

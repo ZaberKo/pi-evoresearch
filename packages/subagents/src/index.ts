@@ -24,7 +24,7 @@ export type {
 
 // Pi replaces extensions on /resume. Only the independent SDK children survive
 // a switch. Never retain a retired parent API to post a notification.
-const key = Symbol.for("@zaberko/pi-subagents.detached");
+const key = Symbol.for("@zaberchann/pi-subagents.detached");
 const shared = globalThis as typeof globalThis & {
   [key]?: Map<string, Manager>;
 };

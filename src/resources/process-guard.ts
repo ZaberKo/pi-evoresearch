@@ -1,4 +1,4 @@
-import { ProcessGuard as CommandGuard } from "@zaberko/pi-background-bash/process";
+import { ProcessGuard as CommandGuard } from "@zaberchann/pi-background-bash/process";
 
 export {
   GuardedChild,
@@ -6,7 +6,7 @@ export {
   type GuardSpawnOptions,
   type GuardRequest,
   type GuardResponse,
-} from "@zaberko/pi-background-bash/process";
+} from "@zaberchann/pi-background-bash/process";
 
 export class ProcessGuard extends CommandGuard {
   constructor(options: ConstructorParameters<typeof CommandGuard>[0] = {}) {

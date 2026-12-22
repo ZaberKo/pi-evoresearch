@@ -4,9 +4,9 @@ import {
   renderJob as renderTask,
   executionTimeoutMessage,
   finished,
-} from "@zaberko/pi-background-bash";
+} from "@zaberchann/pi-background-bash";
 import type { JobRecord } from "./jobs.js";
-export { renderJobList } from "@zaberko/pi-background-bash";
+export { renderJobList } from "@zaberchann/pi-background-bash";
 
 function experimentGuidance(job: JobRecord) {
   if (!job.formal || finished(job.status)) return;

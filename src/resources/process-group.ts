@@ -2,12 +2,12 @@ import type { Evaluation } from "../protocol/index.js";
 import {
   inspectProcessGroup,
   type ProcessState,
-} from "@zaberko/pi-background-bash/process";
+} from "@zaberchann/pi-background-bash/process";
 export {
   inspectProcessGroup,
   inspectPosixGroupListing,
   terminateProcessTree,
-} from "@zaberko/pi-background-bash/process";
+} from "@zaberchann/pi-background-bash/process";
 export async function executionProcessState(
   e: Evaluation,
   neverStarted = false,

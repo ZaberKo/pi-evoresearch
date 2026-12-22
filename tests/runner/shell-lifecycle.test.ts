@@ -23,7 +23,7 @@ import {
   guardedBashOperations,
 } from "../../src/runner/shell.js";
 import { ProcessGuard } from "../../src/resources/process-guard.js";
-import { BackgroundJobs } from "@zaberko/pi-background-bash";
+import { BackgroundJobs } from "@zaberchann/pi-background-bash";
 import { evaluationAdapter, prepareEnv } from "../../src/background/jobs.js";
 import { renderJob } from "../../src/background/render.js";
 import { mergeConfig } from "../../src/config/index.js";

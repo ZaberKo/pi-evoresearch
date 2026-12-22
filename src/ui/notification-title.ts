@@ -1,7 +1,7 @@
 import {
   isBackgroundNotification,
   BACKGROUND_JOBS_TITLE,
-} from "@zaberko/pi-background-bash/notification";
+} from "@zaberchann/pi-background-bash/notification";
 
 /** Friendly titles for both live and recorded conversations. Never rewrite the JSONL. */
 export function notificationTitle(type: unknown): string | undefined {

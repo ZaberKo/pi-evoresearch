@@ -18,8 +18,8 @@ import {
 const managedPackages = new Set([
   "pi-evoresearch",
   "pi-subagents",
-  "@zaberko/pi-subagents",
-  "@zaberko/pi-background-bash",
+  "@zaberchann/pi-subagents",
+  "@zaberchann/pi-background-bash",
 ]);
 function owningPackage(path: string) {
   let directory = dirname(path);

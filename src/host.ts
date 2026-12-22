@@ -1,4 +1,4 @@
-import { isSubagentSession } from "@zaberko/pi-subagents";
+import { isSubagentSession } from "@zaberchann/pi-subagents";
 import { createBackgroundExtension } from "./background/extension.js";
 import type {
   ExtensionAPI,

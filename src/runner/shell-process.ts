@@ -1,4 +1,4 @@
 export {
   executeShell,
   validateShellOptions,
-} from "@zaberko/pi-background-bash/shell";
+} from "@zaberchann/pi-background-bash/shell";

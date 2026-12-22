@@ -1,4 +1,4 @@
-import type { SubagentOptions } from "@zaberko/pi-subagents";
+import type { SubagentOptions } from "@zaberchann/pi-subagents";
 
 type Controller = Parameters<NonNullable<SubagentOptions["controller"]>>[0];
 

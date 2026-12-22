@@ -6,11 +6,17 @@
 
 ## 安装
 
-使用 Node.js 22.19 或更高版本和 Pi 1.10 及以上的 1.x 版本。EvoResearch 已包含此插件。单独安装时，先停用提供同名工具的其他扩展，再在仓库根目录执行以下命令。
+使用 Node.js 22.19 或更高版本和 Pi 1.10 及以上的 1.x 版本。EvoResearch 已包含此插件。如需单独使用，先停用提供同名工具的其他扩展，再执行以下命令。
+
+```sh
+pi install npm:@zaberchann/pi-subagents
+```
+
+也可以从源码安装。在仓库根目录执行以下命令。
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm --filter @zaberko/pi-subagents build
+pnpm --filter @zaberchann/pi-subagents build
 pi install ./packages/subagents
 ```
 
@@ -47,8 +53,8 @@ pi install ./packages/subagents
 下列命令直接打开全屏面板，按 Esc 退出预览。
 
 ```sh
-pnpm --filter @zaberko/pi-subagents dev:fixtures
-pnpm --filter @zaberko/pi-subagents dev:fixtures --light
+pnpm --filter @zaberchann/pi-subagents dev:fixtures
+pnpm --filter @zaberchann/pi-subagents dev:fixtures --light
 ```
 
 两种预览均包含 72 个模拟任务。在全屏任务树中按 PgDn / PgUp 翻页。首个任务 `Fix duplicate cache writes` 包含 12 轮测试记录。按 Enter 进入对话，按 PgUp / PgDn 翻页，Home 跳到最初的委派，End 返回最新消息。停止操作只改变本次预览，重新启动即可重置。在 `packages/subagents/` 下也可运行 `pnpm dev:fixtures` 和 `pnpm test`。
@@ -101,7 +107,7 @@ effort: high
 
 ```json
 {
-  "@zaberko/pi-subagents": {
+  "@zaberchann/pi-subagents": {
     "maxConcurrent": 8,
     "maxDepth": 2
   }
