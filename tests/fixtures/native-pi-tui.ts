@@ -135,8 +135,18 @@ async function dashboardPage(url: string): Promise<void> {
     }).on("error", reject);
   });
 }
-// Keep receiving output while Pi disambiguates consecutive Escape keys.
-const settleEscape = () => sleep(200, undefined, { signal: abort.signal });
+// tmux can buffer Escape while waiting for terminal replies. Sending the next
+// key too soon turns the pair into an Alt shortcut.
+async function escapeTo(text: string) {
+  const mark = output.length;
+  send("\x1b");
+  await wait(() => screenOutput(mark).includes(text));
+}
+
+async function exitConversation() {
+  await escapeTo("Enter to read the Researcher");
+  await escapeTo("USER-PLUGIN-WIDGET");
+}
 function signalChild(signal: NodeJS.Signals): void {
   if (exitStatus) return;
   try {
@@ -234,10 +244,7 @@ try {
   await sleep(200, undefined, { signal: abort.signal });
   assert(!/\bINPUT +◆ Researcher/.test(screenOutput(mark)));
   // Return to the Agents tree, then ordinary Pi.
-  send("\x1b");
-  await settleEscape();
-  send("\x1b");
-  await settleEscape();
+  await exitConversation();
   send("/outside\r");
   await wait(() => events().length === 2);
   if (host === "tmux") {
@@ -274,10 +281,7 @@ try {
   send("\x0e");
   await sleep(200, undefined, { signal: abort.signal });
   assert(!/\bINPUT +◆ Researcher/.test(screenOutput(mark)));
-  send("\x1b");
-  await settleEscape();
-  send("\x1b");
-  await settleEscape();
+  await exitConversation();
   send("/outside\r");
   await wait(() => events().length === 3);
   await commandOutput("check", /Task checks passed/);
@@ -289,8 +293,8 @@ try {
     assert(screen.includes("Task checks passed"));
   }
   await commandOutput("start", /Start fresh or fork a stopped research\?/);
-  send("\x1b"); // Keep the stopped research selected; cancel the native picker.
-  await settleEscape();
+  // The picker replaces only Pi's editor. Wait for its border to return.
+  await escapeTo("────");
   commandResult.start_picker = true;
   await commandOutput("detach", /Detached from research:/);
   await commandOutput("dashboard", /No research attached/);
