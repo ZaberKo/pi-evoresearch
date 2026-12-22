@@ -168,7 +168,7 @@ Enter these commands at the Pi prompt. Press Esc to leave the research panel fir
 | Command                                   | What it does                                                                                             |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `/evoresearch`                            | Open the attached research panel or show help if disconnected.                                           |
-| `/subagents` | View conversations or stop tasks delegated by the current Pi session. |
+| `/subagents` | Expand or collapse the task tree below the editor. Select a task and press Enter to inspect it. |
 | `/evoresearch help`                       | Show command help.                                                                                       |
 | `/skill:prepare-evoresearch`              | Prepare the current project, measure the baseline and commit the results.                                |
 | `/skill:create-evoresearch-domain`        | Create or update a reusable preparation guide for similar projects.                                      |

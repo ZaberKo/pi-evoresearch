@@ -4,9 +4,16 @@ import { taskPrompt } from "../../src/manager.js";
 import type { Info } from "../../src/runtime-types.js";
 import type { PanelManager } from "../../src/ui.js";
 
+export const leadUpdate =
+  "Both clients start a fetch before the cache is populated. I’m testing a shared pending request per key.";
+
+export function previewAssignment(description: string) {
+  return description + ". Report the evidence and any open questions.";
+}
+
 // This fixture only implements the data the real panel can read or change.
 // No model, file, or process is attached to any of the simulated tasks.
-export function previewTasks(): PanelManager {
+export function previewTasks(includeHistory = false): PanelManager {
   const rootId = "root42";
   const agents: Info[] = [];
   const logs = new Map<string, SessionManager>();
@@ -20,6 +27,7 @@ export function previewTasks(): PanelManager {
     elapsed: number,
     tokens: number,
     result: string,
+    finishedAgo = 0,
   ) {
     const log = SessionManager.inMemory();
     const info: Info = {
@@ -30,24 +38,67 @@ export function previewTasks(): PanelManager {
       description,
       session_id: log.getSessionId(),
       cwd: process.cwd(),
-      model: "demo/code",
+      model:
+        agent_type === "reviewer"
+          ? "anthropic/claude-opus-4-6"
+          : agent_type === "explorer"
+            ? "openai/gpt-6-luna"
+            : "openai/gpt-6.2-sol",
       effort: agent_type === "reviewer" ? "high" : "medium",
       tokens,
-      started: now - elapsed * 1000,
-      ended: status === "running" ? undefined : now,
+      result: status === "idle" ? result : undefined,
+      started: now - (elapsed + finishedAgo) * 1000,
+      ended: status === "running" ? undefined : now - finishedAgo * 1000,
     };
     agents.push(info);
     logs.set(id, log);
     log.appendMessage({
       role: "user",
-      content: taskPrompt(
-        info,
-        description + ". Report the evidence and any open questions.",
-      ),
+      content: taskPrompt(info, previewAssignment(description)),
       timestamp: info.started,
     });
     log.appendMessage(fauxAssistantMessage(result));
     return log;
+  }
+  if (includeHistory) {
+    const topics = [
+      "cache invalidation",
+      "retry policies",
+      "cold starts",
+      "stale reads",
+      "eviction order",
+      "concurrent writes",
+      "key normalization",
+      "timeout handling",
+    ];
+    const scopes = [
+      "local storage",
+      "the shared cache",
+      "the API client",
+      "batch requests",
+      "offline mode",
+      "the test harness",
+      "the read replica",
+      "the write queue",
+    ];
+    let index = 0;
+    for (const scope of scopes) {
+      for (const topic of topics) {
+        const id = "old" + String(index).padStart(3, "0");
+        add(
+          id,
+          rootId,
+          "explorer",
+          "idle",
+          `Check ${topic} in ${scope}`,
+          25 + (index % 15),
+          2500 + index * 112,
+          `The baseline tests cover ${topic} in ${scope}.`,
+          200 + (topics.length * scopes.length - index) * 60,
+        );
+        index++;
+      }
+    }
   }
   const lead = add(
     "a7xm2q",
@@ -97,13 +148,26 @@ export function previewTasks(): PanelManager {
       "I’ll keep one pending request per key and clear it after either success or failure. The next check is whether two callers see the same error and a later retry succeeds.",
     ),
   );
+  const update = fauxToolCall("send_message", {
+    id: rootId,
+    message: leadUpdate,
+  });
+  lead.appendMessage(fauxAssistantMessage(update, { stopReason: "toolUse" }));
+  lead.appendMessage({
+    role: "toolResult",
+    toolName: update.name,
+    toolCallId: update.id,
+    isError: false,
+    timestamp: now,
+    content: [{ type: "text", text: `Message sent to ${rootId}.` }],
+  });
   add(
     "b3k9vd",
     "a7xm2q",
     "explorer",
     "idle",
     "Trace concurrent cache misses",
-    24,
+    12,
     3560,
     "Both callers reach fetchValue before cache.set runs. There is no pending-request map in src/cache.ts.",
   );
@@ -136,6 +200,7 @@ export function previewTasks(): PanelManager {
     51,
     4900,
     "The key includes the namespace and normalized path. I found no collisions in the examples.",
+    100,
   );
   add(
     "f27zrb",
@@ -146,6 +211,7 @@ export function previewTasks(): PanelManager {
     13,
     2156,
     "The test database refused the connection. No test cases ran.",
+    100,
   );
   add(
     "g5v1tr",
@@ -156,6 +222,7 @@ export function previewTasks(): PanelManager {
     32,
     3760,
     "The first spike coincides with a retry. The session ended before I could inspect the remaining traces.",
+    100,
   );
   add(
     "hs29yp",
@@ -166,12 +233,11 @@ export function previewTasks(): PanelManager {
     47,
     3210,
     "Collected baseline timings for the first two workloads.",
+    100,
   );
   return {
     rootId,
     all: () => agents,
-    status: (parent, id) =>
-      agents.filter((a) => a.parent_id === parent && (!id || a.id === id)),
     entries: (id) => logs.get(id)?.getBranch() ?? [],
     async stop(parent, id) {
       if (parent !== rootId)

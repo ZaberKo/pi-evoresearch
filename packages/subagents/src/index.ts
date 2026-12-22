@@ -2,7 +2,7 @@ import type {
   ExtensionContext,
   ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { messageRenderers } from "./presentation.js";
 import {
   loadDefinitions,
   readSettings,
@@ -10,7 +10,7 @@ import {
 } from "./definitions.js";
 import { Manager } from "./manager.js";
 import { registerTools } from "./tools.js";
-import { showAgents } from "./ui.js";
+import { registerPanel } from "./dock.js";
 import type { Sender, SubagentOptions } from "./runtime-types.js";
 
 export { isSubagentSession } from "./records.js";
@@ -45,25 +45,9 @@ export function createSubagentExtension(
     }
 
     registerTools(pi, current, () => definitions);
-    for (const [kind, title] of [
-      ["completion", "Subagent result"],
-      ["message", "Agent message"],
-    ] as const) {
-      pi.registerMessageRenderer(
-        "subagent." + kind,
-        (message, _options, theme) =>
-          new Text(
-            theme.fg("accent", title) + "\n" + String(message.content),
-            0,
-            0,
-          ),
-      );
-    }
-    if (!child)
-      pi.registerCommand("subagents", {
-        description: "Inspect delegated tasks and stop subagents",
-        handler: async (_args, ctx) => showAgents(ctx, current().manager),
-      });
+    for (const [type, renderer] of messageRenderers)
+      pi.registerMessageRenderer(type, renderer);
+    const panel = child ? undefined : registerPanel(pi);
 
     function attach(ctx: ExtensionContext) {
       const warn = (message: string) =>
@@ -78,18 +62,7 @@ export function createSubagentExtension(
         options,
         extension: createSubagentExtension,
         settings: readSettings(pi.getSettings()),
-        changed: () => {
-          if (!ctx.hasUI || child) return;
-          const active = manager
-            ?.all()
-            .filter((a) => a.status === "running").length;
-          ctx.ui.setStatus(
-            "subagents",
-            active
-              ? `${active} subagent${active === 1 ? "" : "s"} running`
-              : undefined,
-          );
-        },
+        changed: panel?.refresh,
       };
       if (child) {
         manager = child.manager;
@@ -106,7 +79,7 @@ export function createSubagentExtension(
           manager = previous;
           manager.attach(sender);
         } else manager = new Manager(sender);
-        sender.changed?.();
+        if (ctx.mode === "tui") panel?.mount(ctx, manager);
         // Research roles must register with the Supervisor before their first prompt.
         // Their recovery turn flushes pending deliveries at agent_settled.
         if (!options.controller) setImmediate(() => manager?.flush());

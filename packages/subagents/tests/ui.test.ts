@@ -1,84 +1,461 @@
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import {
+  initTheme,
   SessionManager,
+  type ExtensionAPI,
   type ExtensionContext,
+  type Theme,
 } from "@earendil-works/pi-coding-agent";
-import { visibleWidth, type Component } from "@earendil-works/pi-tui";
+import {
+  stripTerminalSequences,
+  visibleWidth,
+  type TUI,
+  type Component,
+} from "@earendil-works/pi-tui";
 import { expect, it, vi } from "vitest";
-import { showAgents, transcript } from "../src/ui.js";
+import { Conversation, Transcript } from "../src/conversation.js";
+import { registerPanel } from "../src/dock.js";
+import { showAgents } from "../src/ui.js";
 import { previewTasks } from "./fixtures/tasks.js";
 
-it("omits internal state and strips terminal escape sequences", () => {
+initTheme("dark");
+const bindings = {
+  getKeys: () => ["ctrl+o"],
+  matches: (data: string) => data === "\x0f",
+};
+const tui = { requestRender: vi.fn() } as unknown as TUI;
+const plain = {
+  fg: (_: string, s: string) => s,
+  bg: (_: string, s: string) => s,
+  bold: (s: string) => s,
+} as unknown as Theme;
+
+it("hides internal entries, strips terminal controls and folds long tool output", () => {
   const log = SessionManager.inMemory();
   log.appendCustomEntry("subagent.identity", { id: "private state" });
+  log.appendCustomMessageEntry("hidden", "hidden text", false);
   log.appendMessage({
     role: "user",
     content: "Inspect \x1b[31mthe code\x1b[0m",
     timestamp: 1,
   });
-  expect(transcript(log.getBranch())).toBe("user\nInspect the code");
+  const call = fauxToolCall("custom_tool", { path: "cache.ts" });
+  log.appendMessage(fauxAssistantMessage(call, { stopReason: "toolUse" }));
+  log.appendMessage({
+    role: "toolResult",
+    toolName: call.name,
+    toolCallId: call.id,
+    isError: false,
+    timestamp: 2,
+    content: [
+      {
+        type: "text",
+        text: Array.from({ length: 20 }, (_, i) => `Line ${i}`).join("\n"),
+      },
+    ],
+  });
+  const transcript = new Transcript(tui, process.cwd());
+  for (const entry of log.getBranch()) transcript.append(entry);
+  const view = (expanded: boolean) => {
+    transcript.setExpanded(expanded);
+    return stripTerminalSequences(transcript.render(64).join("\n"));
+  };
+  expect(view(false)).toMatch(/Inspect the code.*custom_tool.*cache.ts/s);
+  expect(view(false)).not.toMatch(/private state|hidden text/);
+  expect(view(false)).not.toContain("Line 19");
+  expect(view(true)).toContain("Line 19");
 });
 
-it("browses the preview tree, caches a finished transcript and confirms stops", async () => {
+it("follows new messages only while reading the end of the conversation", () => {
+  const log = SessionManager.inMemory();
+  const message = (content: string) =>
+    log.appendMessage({ role: "user", content, timestamp: 1 });
+  const manager = { entries: () => log.getBranch() };
+  const agent = previewTasks().all()[0]!;
+  const panel = new Conversation();
+  const render = () => panel.render(manager, agent, tui, 50, 3).join("\n");
+  message("first");
+  message("second");
+  expect(render()).toContain("second");
+  panel.scroll(-Infinity);
+  message("third");
+  expect(render()).toContain("first");
+  panel.scroll(Infinity);
+  expect(render()).toContain("third");
+  message("fourth");
+  expect(render()).toContain("fourth");
+});
+
+async function open() {
   const manager = previewTasks();
   const entries = vi.spyOn(manager, "entries");
   const stop = vi.spyOn(manager, "stop");
   let panel!: Component & { dispose(): void };
   const done = vi.fn();
+  const terminal = { rows: 24 };
   const custom = vi.fn((create: Function) => {
-    panel = create(
-      { terminal: { rows: 24 }, requestRender: vi.fn() },
-      { bold: (s: string) => s, fg: (_: string, s: string) => s },
-      {},
-      done,
-    );
+    panel = create({ terminal, requestRender: vi.fn() }, plain, bindings, done);
   });
   const ctx = { mode: "tui", ui: { custom } } as unknown as ExtensionContext;
   await showAgents(ctx, manager);
   const key = (data: string) => panel.handleInput!(data);
-  const view = () => panel.render(70).join("\n");
+  const view = (width = 75) =>
+    stripTerminalSequences(panel.render(width).join("\n"));
+  return { manager, entries, stop, panel, key, view, terminal, done };
+}
+
+it("keeps selection across split, full and compact layouts and caches finished sessions", async () => {
+  const { manager, panel, view, key, entries, done, terminal } = await open();
   try {
-    expect(custom).toHaveBeenCalledWith(
-      expect.any(Function),
-      expect.objectContaining({ overlay: true }),
-    );
     expect(view()).toMatch(/a7xm2q.*b3k9vd.*cj8w61.*d9q4hy/s);
+    expect(entries).not.toHaveBeenCalled();
     key("\x1b[B");
-    key("\r");
-    expect(view()).toContain("Subagent b3k9vd");
-    expect(view()).toContain("Both callers reach fetchValue");
+    expect(view(104)).toContain("Both callers reach fetchValue");
+    expect(view(132)).toContain("Both callers reach fetchValue");
     expect(entries).toHaveBeenCalledTimes(1);
-    expect(panel.render(24).every((line) => visibleWidth(line) <= 24)).toBe(
-      true,
-    );
-    key("\x1b");
-    key("\x1b[A");
     key("\r");
-    key("\x1b[6~");
-    key("\x1b[6~");
-    expect(view()).toContain("cache.set(key, value)");
-    expect(view()).toContain("Message from root42");
-    // Kitty keyboard protocol reports printable keys as escape sequences.
-    key("\x1b[115;1:1u");
-    expect(panel.render(70)).toHaveLength(24);
-    expect(view()).toContain("Stop subtree a7xm2q? y/n");
-    key("\x1b[110;1:1u");
-    expect(stop).not.toHaveBeenCalled();
-    key("s");
-    key("y");
-    expect(stop).toHaveBeenCalledWith(manager.rootId, "a7xm2q");
-    await vi.waitFor(() => expect(view()).not.toContain("Stopping"));
+    expect(view(132)).toContain("Tab Tasks");
+    key("\x1b[B");
+    expect(view(132)).toContain("Subagents 3/8");
+    key("\x1b[A");
+    expect(view()).toContain("Both callers reach fetchValue");
+    key("\t");
+    expect(view()).toContain("Subagents 2/8");
+    manager.all()[1]!.description = "中🚀\n".repeat(35);
+    for (const width of [20, 38, 72, 103, 104, 144]) {
+      terminal.rows = 12;
+      const lines = panel.render(width);
+      expect(lines).toHaveLength(12);
+      expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
+    }
     key("\x1b");
-    expect(view()).toMatch(
-      /a7xm2q.*stopped.*cj8w61.*stopped.*d9q4hy.*running/s,
-    );
-    key("a");
-    expect(view()).toContain("Stop all subagents? y/n");
-    key("y");
-    await vi.waitFor(() => expect(view()).not.toContain("Stopping"));
-    expect(manager.all().every((a) => a.status === "stopped")).toBe(true);
-    key("\x1b");
-    expect(done).toHaveBeenCalledOnce();
+    expect(done).toHaveBeenCalledWith("b3k9vd");
   } finally {
     panel.dispose();
+  }
+});
+
+it("requires explicit stop scope and preserves unrelated inactive sessions", async () => {
+  const { panel, manager, stop, key, view } = await open();
+  try {
+    key("s");
+    key("a");
+    expect(view()).not.toContain("Confirm");
+    key(" ");
+    expect(view()).toContain("› Cancel");
+    expect(view()).toContain("Stop a7xm2q and 2 subtasks");
+    key("\r");
+    key(" ");
+    key("\x1b[B");
+    key("\x1b");
+    expect(stop).not.toHaveBeenCalled();
+    key(" ");
+    key("\x1b[B");
+    key("\r");
+    expect(stop).toHaveBeenCalledWith(manager.rootId, "a7xm2q");
+    await vi.waitFor(() => expect(view()).not.toContain("Stopping"));
+    expect(
+      manager
+        .all()
+        .slice(0, 3)
+        .every((a) => a.status === "stopped"),
+    ).toBe(true);
+    key(" ");
+    key("\x1b[B");
+    key("\r");
+    await vi.waitFor(() => expect(view()).not.toContain("Stopping"));
+    expect(manager.all().map((a) => a.status)).toEqual([
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "idle",
+      "failed",
+      "interrupted",
+      "stopped",
+    ]);
+  } finally {
+    panel.dispose();
+  }
+});
+
+it("does not apply a stale stop menu when the branch grows", async () => {
+  const { panel, manager, stop, key, view } = await open();
+  try {
+    key(" ");
+    key("\x1b[B");
+    manager.all().push({ ...manager.all()[1]!, id: "new001" });
+    key("\r");
+    expect(view()).toContain("Tasks changed");
+    expect(stop).not.toHaveBeenCalled();
+  } finally {
+    panel.dispose();
+  }
+});
+
+it("presents one result heading and preserves unrecognized message content", () => {
+  const render = (s: string) => {
+    const log = SessionManager.inMemory();
+    log.appendCustomMessageEntry("subagent.completion", s, true);
+    const view = new Transcript(tui, process.cwd());
+    view.append(log.getBranch()[0]!);
+    return stripTerminalSequences(view.render(65).join("\n"));
+  };
+  const text = render("Subagent abc123 finished.\nCheck output\n**OK**");
+  expect(text.match(/abc123/g)).toHaveLength(1);
+  expect(text).toContain("Check output");
+  expect(text).toContain("OK");
+  expect(render("Other format")).toContain("Other format");
+});
+
+function previewDock(history = false) {
+  const api = { registerCommand: vi.fn() };
+  const manager = previewTasks(history);
+  const panel = registerPanel(api as unknown as ExtensionAPI);
+  const toggle = api.registerCommand.mock.calls[0]![1].handler;
+  const editor = {
+    getText: vi.fn(() => ""),
+    isShowingAutocomplete: vi.fn(() => false),
+  };
+  const screen = {
+    terminal: { rows: 36, columns: 80 },
+    requestRender: vi.fn(),
+    getFocusedComponent: vi.fn<() => object>(() => editor),
+  };
+  let input!: (data: string) => { consume: boolean } | undefined;
+  let widget!: Component & { dispose(): void };
+  let full!: Component & { dispose(): void };
+  const unsubscribe = vi.fn();
+  const ui = {
+    setWidget: vi.fn((_key, create, _options) => {
+      widget = create(screen, plain);
+    }),
+    getEditorText: editor.getText,
+    onTerminalInput(handler: typeof input) {
+      input = handler;
+      return unsubscribe;
+    },
+    custom: vi.fn(
+      (create: Function) =>
+        new Promise((resolve) => {
+          full = create(screen, plain, bindings, (id: string) => {
+            full.dispose();
+            resolve(id);
+          });
+        }),
+    ),
+  };
+  panel.mount({ ui, mode: "tui" } as unknown as ExtensionContext, manager);
+  const render = (width = 105) => widget.render(width).join("\n");
+  return {
+    manager,
+    editor,
+    screen,
+    ui,
+    toggle,
+    render,
+    input,
+    widget,
+    unsubscribe,
+    refresh: panel.refresh,
+    full: () => full,
+  };
+}
+
+it("shows running roots only and keeps the same selection through tree and conversation", async () => {
+  const { input, render, widget, ui, full, unsubscribe } = previewDock();
+  try {
+    expect(ui.setWidget.mock.calls[0]![2].placement).toBe("belowEditor");
+    expect(render()).toContain("(+2)");
+    expect(render()).not.toContain("Trace concurrent");
+    expect(input("\r")).toBeUndefined();
+    expect(input("\x1b[B")).toEqual({ consume: true });
+    expect(render()).toContain("Enter Expand");
+    input("\r");
+    expect(render()).toContain("Trace concurrent");
+    input("\x1b[B");
+    input("\r");
+    expect(full().render(80).join("")).toContain("Trace concurrent");
+    full().handleInput!("\x1b");
+    await vi.waitFor(() => expect(input("\x1b")).toEqual({ consume: true }));
+    expect(render()).not.toContain("Trace concurrent");
+  } finally {
+    widget.dispose();
+  }
+  expect(unsubscribe).toHaveBeenCalledOnce();
+});
+
+it("leaves typing, completion, history and dialogs to Pi and supports mouse selection", async () => {
+  const { input, editor, screen, render, widget, toggle, manager, refresh } =
+    previewDock();
+  try {
+    render();
+    editor.getText.mockReturnValueOnce("draft");
+    expect(input("\x1b[B")).toBeUndefined();
+    screen.getFocusedComponent.mockReturnValueOnce({});
+    expect(input("\x1b[B")).toBeUndefined();
+    editor.isShowingAutocomplete.mockReturnValueOnce(true);
+    expect(input("\x1b[B")).toBeUndefined();
+    expect(input("\x1b[A")).toBeUndefined();
+    await toggle();
+    expect(render()).toContain("Enter View");
+    expect(input("/")).toBeUndefined();
+    expect(input("\r")).toBeUndefined();
+    editor.getText.mockReturnValue("draft");
+    widget.handleMouse!({ type: "click", button: "left", y: 2 } as Parameters<
+      NonNullable<Component["handleMouse"]>
+    >[0]);
+    expect(render()).toMatch(/›.*Trace concurrent.*explorer.*Idle/);
+    expect(input("\r")).toBeUndefined();
+    editor.getText.mockReturnValue("");
+    for (const width of [22, 40, 90])
+      expect(widget.render(width).every((s) => visibleWidth(s) <= width)).toBe(
+        true,
+      );
+    await toggle();
+    manager.all().forEach((a) => (a.status = "idle"));
+    refresh();
+    expect(render()).toBe("");
+    await toggle();
+    expect(render()).toContain("8 total");
+  } finally {
+    widget.dispose();
+  }
+});
+
+it("recolors existing subagent messages when Pi switches theme", () => {
+  const log = SessionManager.inMemory();
+  log.appendCustomMessageEntry(
+    "subagent.message",
+    "Message from abc123:\nHello",
+    true,
+  );
+  const view = new Transcript(tui, process.cwd());
+  view.append(log.getBranch()[0]!);
+  const dark = view.render(50).join("\n");
+  expect(stripTerminalSequences(dark)).toContain("Message from abc123");
+  try {
+    initTheme("light");
+    view.invalidate();
+    const light = view.render(50).join("\n");
+    expect(light).not.toBe(dark);
+    expect(stripTerminalSequences(light)).toEqual(stripTerminalSequences(dark));
+  } finally {
+    initTheme("dark");
+  }
+});
+
+it("leaves page keys to Pi until full screen and pages through the entire tree", async () => {
+  const { toggle, render, input, widget, full, screen } = previewDock(true);
+  screen.terminal.columns = 132;
+  try {
+    await toggle();
+    expect(render()).toContain("1–9/72");
+    expect(render()).toMatch(/› Fix duplicate cache writes/);
+    for (const key of ["\x1b[6~", "\x1b[5~"])
+      expect(input(key)).toBeUndefined();
+    expect(render()).toMatch(/› Fix duplicate cache writes/);
+    for (let i = 0; i < 9; i++) input("\x1b[B");
+    expect(render()).toContain("2–10/72");
+    expect(render(132)).toMatch(/gpt-6\.2-sol +medium/);
+    screen.terminal.rows = 12;
+    expect(render(65)).toContain("8–10/72");
+    screen.terminal.rows = 36;
+    expect(render(132)).toContain("› Check key normalization");
+    input("\r");
+    const panel = full();
+    const view = () => panel.render(132).join("\n");
+    expect(view()).toContain("10/72");
+    panel.handleInput!("\x1b[6~");
+    expect(view()).toContain("26/72");
+    panel.handleInput!("\x1b[5~");
+    expect(view()).toContain("10/72");
+    for (let i = 0; i < 5; i++) panel.handleInput!("\x1b[6~");
+    expect(view()).toContain("72/72");
+    expect(view()).toContain("old000");
+    panel.handleInput!("\x1b");
+  } finally {
+    widget.dispose();
+  }
+});
+it("continues tree guides through metadata and spacing", async () => {
+  const { terminal, panel, view } = await open();
+  try {
+    terminal.rows = 36;
+    const lines = view(132).split("\n");
+    expect(lines.slice(3, 9).map((line) => line.slice(0, 3))).toEqual([
+      "  │",
+      "  │",
+      "  ├",
+      "  │",
+      "  │",
+      "  └",
+    ]);
+  } finally {
+    panel.dispose();
+  }
+});
+
+it("pages the conversation on narrow screens until Tab opens the task tree", async () => {
+  const { toggle, render, input, widget, full } = previewDock(true);
+  try {
+    await toggle();
+    render(80);
+    input("\r");
+    const panel = full();
+    const view = () => panel.render(80).join("\n");
+    expect(view()).toContain("Fix duplicate cache writes");
+    panel.handleInput!("\x1b[6~");
+    expect(view()).toContain("Fix duplicate cache writes");
+    panel.handleInput!("\t");
+    view();
+    panel.handleInput!("\x1b[6~");
+    expect(view()).toContain("17/72");
+    panel.handleInput!("\x1b");
+  } finally {
+    widget.dispose();
+  }
+});
+
+it("keeps the selected model and thinking level visible across full-screen resizes", async () => {
+  const { panel, manager, terminal, view, key } = await open();
+  try {
+    manager.all()[0]!.model = "long-provider-name/long-model-name";
+    key("\r");
+    for (const [width, height] of [
+      [145, 40],
+      [104, 12],
+      [45, 10],
+      [24, 16],
+      [110, 32],
+    ] as const) {
+      terminal.rows = height;
+      const output = view(width);
+      expect(output).toContain("medium");
+      expect(output).not.toContain("effort");
+      expect(output).not.toContain("long-provider-name");
+      if (width >= 45) expect(output).toContain("long-model-name");
+      expect(output.split("\n")).toHaveLength(height);
+    }
+  } finally {
+    panel.dispose();
+  }
+});
+
+it("re-enters the visible dock window after editing a draft", async () => {
+  const { toggle, input, render, widget } = previewDock(true);
+  try {
+    await toggle();
+    render();
+    for (let i = 0; i < 18; i++) input("\x1b[B");
+    expect(render()).toContain("11–19/72");
+    expect(input("a")).toBeUndefined();
+    render();
+    input("\x1b[B");
+    const lines = render().split("\n");
+    expect(lines[0]).toContain("11–19/72");
+    expect(lines[1]).toMatch(/^› /);
+  } finally {
+    widget.dispose();
   }
 });
