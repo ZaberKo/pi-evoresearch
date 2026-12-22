@@ -97,7 +97,16 @@ test("limits saved Agent branches and paginates execution and review history ind
         .evaluate(
           (node) => new DOMMatrixReadOnly(getComputedStyle(node).transform).a,
         );
-    const fitted = await zoom();
+    // React Flow refits after replacing estimated card heights with measurements.
+    // Both end nodes can already be visible during the first, provisional fit.
+    let fitted = Number.NaN;
+    await expect
+      .poll(async () => {
+        const previous = fitted;
+        fitted = await zoom();
+        return fitted === previous;
+      })
+      .toBe(true);
     expect(fitted).toBeLessThan(0.2);
     await population.locator(".react-flow__controls-zoomout").click();
     await expect.poll(zoom).toBeLessThan(fitted);

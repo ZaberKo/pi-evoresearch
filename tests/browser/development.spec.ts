@@ -24,7 +24,8 @@ for (const status of ["running", "paused", "stopped"] as const)
         "--import",
         import.meta.resolve("tsx"),
         resolve("src/dev/main.ts"),
-        ...(status === "running" ? [] : ["dashboard", status]),
+        "dashboard",
+        ...(status === "running" ? [] : [status]),
       ],
       { cwd: resolve("."), stdio: ["ignore", "pipe", "pipe"] },
     );
@@ -47,6 +48,8 @@ for (const status of ["running", "paused", "stopped"] as const)
         .poll(
           () => {
             if (startupError) throw startupError;
+            if (child.exitCode !== null || child.signalCode !== null)
+              throw new Error("Dashboard exited during startup.\n" + output);
             return /https:\/\/127\.0\.0\.1:\d+\/#token=[a-z0-9]+/.test(output);
           },
           { timeout: 15000 },
