@@ -16,34 +16,48 @@ pi install ./packages/subagents
 
 ## 查看和管理任务
 
-可以直接告诉 Pi “让 explorer 追踪登录流程，同时让 reviewer 审查最近的改动。收到结果后汇总。” 在 Pi 中输入 `/subagents` 打开任务树。需要补充要求时，让父 Agent 给指定任务发消息。
+可以直接告诉 Pi “让 explorer 追踪登录流程，同时让 reviewer 审查最近的改动。收到结果后汇总。”
+
+输入框下方最多显示 3 个运行中的直属任务。`(+2)` 表示该任务还有两个后代任务，包含已结束的任务。没有运行中的直属任务时，紧凑列表自动隐藏。
+
+1. 输入框为空时，按 **↓** 选中任务，按 **Enter** 展开任务树。也可以输入 `/subagents` 直接展开或收起，查看已结束的任务。
+2. 按 **↑ ↓** 切换任务，按 **Enter** 全屏查看对话。支持鼠标的终端也可单击选中、双击打开。
+3. 按 **Esc** 从全屏返回任务树，再按一次收起。浏览底栏时直接打字即可回到主输入框。有草稿时仍可用鼠标选中和打开任务，返回后草稿保留。输入和补全期间，方向键与 Enter 仍由 Pi 处理。
+
+展开的底栏最多显示 9 个任务，连同标题约占终端高度的三分之一或更少。按 ↑ ↓ 浏览，PgUp / PgDn 仍滚动 Pi 主对话。底栏和全屏按分支中最新任务的启动时间排序，最新的分支在前。全屏可翻页查看全部任务。
+
+终端宽度达到 104 列时，左侧显示任务树，右侧预览选中任务的对话。窄屏下按 Tab 切换任务树和对话。对话用 Pi 原生组件只读展示，默认跟随最新消息，向上滚动后可停留在历史内容。需要补充要求时，让父 Agent 给指定任务发消息。
 
 | 按键 | 操作 |
 | --- | --- |
-| ↑ ↓、PgUp / PgDn | 选择任务或滚动对话 |
-| Enter | 查看任务对话和工具结果 |
-| Esc | 取消确认、返回任务树或关闭面板 |
-| s | 停止选中的任务及其所有子任务，需确认 |
-| a | 停止全部任务，需确认 |
+| ↑ ↓ | 在任务树和对话中均可切换任务 |
+| PgUp / PgDn | 在当前栏翻页，鼠标滚轮可直接滚动对话 |
+| Enter 或 Tab | 切换任务树和对话 |
+| Home / End | 跳到开头或末尾。在对话中按 End 恢复跟随 |
+| Pi 的工具展开键，默认 Ctrl+O | 展开或折叠工具输出、摘要和 skill |
+| Space | 打开停止菜单，默认选中取消 |
+| Esc | 关闭停止菜单。没有打开菜单时，返回底部任务树 |
+
+停止前用 ↑ ↓ 选择范围，再按 Enter 确认。停止单个任务会一起停止它的所有子任务。停止全部运行中任务时，其下属任务也会被停止，其他分支上已结束的任务保留原状态。已停止的任务仍可查看，无法再通过消息继续。
 
 ## 本地预览
 
-在仓库根目录安装开发依赖后，运行以下任一命令。预览直接打开真实的 `/subagents` 面板，无需安装插件、配置模型或启动研究。
+安装工作区依赖后，在仓库根目录运行 `pnpm dev:pi`。按 PgUp 回看主对话中的委派和回复，输入 `/subagents` 展开任务树，按 Enter 全屏查看。返回主对话后输入 `/preview-job` 查看下一条[后台任务通知](pi-background-bash.md#预览完成通知)。默认使用暗色主题，`--light` 仅为本次预览启用亮色主题。
+
+下列命令直接打开全屏面板，按 Esc 退出预览。
 
 ```sh
-pnpm dev:subagents
-pnpm dev:subagents --light
+pnpm --filter @zaberko/pi-subagents dev:fixtures
+pnpm --filter @zaberko/pi-subagents dev:fixtures --light
 ```
 
-要同时查看[后台任务通知](pi-background-bash.md#预览完成通知)，运行 `pnpm dev`，在 Pi 对话中按 S 打开同一面板。
-
-预览包含 8 个模拟任务。按 Enter 打开第一项，向下滚动查看工具输出和后续消息。停止操作只改变本次预览，重新启动即可重置。在 `packages/subagents/` 下也可运行 `pnpm dev:fixtures` 和 `pnpm test`。
+两种预览均包含 72 个模拟任务。在全屏任务树中按 PgDn / PgUp 翻页。按 Enter 切到对话后，按 Home 查看最初的委派内容。停止操作只改变本次预览，重新启动即可重置。在 `packages/subagents/` 下也可运行 `pnpm dev:fixtures` 和 `pnpm test`。
 
 ## 委派与消息
 
 | 工具 | 用法 |
 | --- | --- |
-| `subagent_spawn` | 用 `description` 和 `task` 创建一个任务，立即返回六位 ID。可选 `agent_type`、`model`、`effort` 和 `cwd`。 |
+| `subagent_spawn` | 用 `description` 和 `task` 创建一个任务，立即返回六位 ID。可选 `agent_type`、`model` 和 `effort`。 |
 | `subagent_status` | 列出直接子任务。传 `id` 查看单个子任务的状态和最近结果。 |
 | `send_message` | 用 `id` 和 `message` 向直接父级或子级发消息。`wait` 默认 0 秒，收到对方消息时可提前返回。 |
 | `subagent_wait` | 等待子任务的消息或完成通知。可用 `ids` 指定范围，`wait` 默认 60 秒。 |
@@ -57,7 +71,7 @@ pnpm dev:subagents --light
 - `explorer` 负责调查，`reviewer` 负责独立审查。两者禁用 `edit` 和 `write`。提示词要求 Bash 只用于读取和检查，但 Bash 仍有写入能力。
 - `fork` 复制父级对话和系统提示词。用 `task` 指定后续工作。
 
-默认使用父级工作目录。多个任务会同时编辑相同文件时，可用 `cwd` 指定不同的工作目录。首次任务消息用 `<subagent_context>` 和 `<task>` 标记自身 ID、父 ID 和任务。通信 ID 由六位小写字母和数字组成，在同一棵树中唯一。Pi 的 Session ID 沿用原生格式。
+子 Agent 与父级共用工作目录。并行委派时，避免让多个任务同时修改同一文件。首次任务消息用 `<subagent_context>` 和 `<task>` 标记自身 ID、父 ID 和任务。通信 ID 由六位小写字母和数字组成，在同一棵树中唯一。Pi 的 Session ID 沿用原生格式。
 
 ### 自定义 Agent
 
@@ -75,7 +89,7 @@ effort: high
 阅读测试和调用方，给出最小复现步骤及能捕获错误的断言。保持工作区不变。
 ```
 
-支持 Claude Code frontmatter 的子集。必填 `name`、`description`，可选 `tools`、`disallowedTools`、`model` 和 `effort`。工具列表支持逗号分隔的字符串或 YAML 数组。正文追加到新会话的系统提示词。模型和思考等级默认继承父级，调用参数优先于 Agent 定义。
+支持 Claude Code frontmatter 的子集。必填 `name`、`description`，可选 `tools`、`disallowedTools`、`model` 和 `effort`。工具列表支持逗号分隔的字符串或 YAML 数组。正文追加到新会话的系统提示词。调用时省略 `effort` 或传 `null`，优先使用 Agent 定义的等级。定义中也未设置时，继承父级。只有 `model` 支持 `inherit`。
 
 子 Agent 只能收窄父级工具权限。普通 Pi 通过父会话的工具和命令来源加载扩展与 Skills。只有 hook 的扩展和没有文件路径的 SDK 工厂无法通过这种方式发现。
 

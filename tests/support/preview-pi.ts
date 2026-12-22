@@ -1,17 +1,23 @@
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fauxProvider } from "@earendil-works/pi-ai";
-import { isKeyRelease, matchesKey } from "@earendil-works/pi-tui";
-import { main, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { fauxProvider, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import {
+  main,
+  SessionManager,
+  type ExtensionFactory,
+} from "@earendil-works/pi-coding-agent";
 
 export async function previewPi(
   command: string,
-  ...extensions: ExtensionFactory[]
+  extensions: ExtensionFactory[],
+  seed?: (session: SessionManager) => void,
 ) {
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.some((arg) => arg !== "--light")) {
-    console.log(`Usage: ${command} [--light]`);
+    console.log(
+      `Usage: ${command} [--light]\nUse the light theme for this preview only. The default is dark.`,
+    );
     if (!args.includes("--help")) process.exitCode = 2;
     return;
   }
@@ -43,15 +49,20 @@ export async function previewPi(
     );
     process.chdir(directory);
     process.env.PI_CODING_AGENT_DIR = agentDir;
+    const sessionDir = join(agentDir, "sessions");
+    // Replay native Pi entries through the same renderers as a resumed session.
+    const session = seed && SessionManager.create(directory, sessionDir);
+    if (session) seed(session);
+    const file = session?.getSessionFile();
     await main(
       [
         "--offline",
-        "--no-session",
+        ...(file ? ["--session", file] : ["--no-session"]),
         "--session-dir",
-        join(agentDir, "sessions"),
+        sessionDir,
         "--no-extensions",
         "--no-skills",
-        "--no-tools",
+        "--no-builtin-tools",
         "--no-context-files",
         "--no-prompt-templates",
         "--no-themes",
@@ -61,19 +72,29 @@ export async function previewPi(
       {
         extensionFactories: [
           (pi) => {
-            pi.registerProvider(
-              fauxProvider({ provider: "demo", models: [{ id: "code" }] })
-                .provider,
-            );
-            pi.on("session_start", (_event, ctx) => {
-              // Pi calls raw listeners before filtering key releases. One Esc
-              // must not close both the overlay and the preview underneath it.
-              ctx.ui.onTerminalInput((input) => {
-                if (isKeyRelease(input)) return { consume: true };
-                if (matchesKey(input, "ctrl+c")) return { data: "\x1b" };
-              });
+            const demo = fauxProvider({
+              provider: "demo",
+              models: [{ id: "code" }],
             });
-            pi.on("session_shutdown", close);
+            pi.registerProvider(demo.provider);
+            pi.on("before_agent_start", () => {
+              demo.setResponses([
+                fauxAssistantMessage(
+                  "This offline preview uses sample conversations. No request was sent to a model.",
+                ),
+              ]);
+            });
+            pi.on("user_bash", () => ({
+              result: {
+                output: "Shell commands are disabled in this preview.",
+                exitCode: 1,
+                cancelled: false,
+                truncated: false,
+              },
+            }));
+            pi.on("session_shutdown", ({ reason }) => {
+              if (reason === "quit") return close();
+            });
           },
           ...extensions,
         ],

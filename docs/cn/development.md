@@ -37,12 +37,9 @@ Pi 不需要单独开启开发者模式，本地安装直接引用该目录，�
 | `pnpm build:runtime`                     | 先构建插件，随后编译扩展后端 TypeScript，清理失去源码的旧产物，并复制英文角色 system prompt 和 Agent 定义；不监控文件 |
 | `pnpm build:web`                         | 构建浏览器页面到 `dist/web`；执行一次后结束                                                     |
 | `pnpm build`                             | 顺序构建 runtime 和 web                                                                         |
-| `pnpm dev [--light]` | 在同一个 Pi 会话中预览后台任务通知和子任务面板 |
-| `pnpm dev:subagents [--light]` | 用模拟任务预览 Pi 的 `/subagents` 面板，默认暗色 |
-| `pnpm dev:fixtures`                      | 启动临时演示 API 和 Vite，打印运行中的 Dashboard 示例链接                                      |
-| `pnpm dev:fixtures <dashboard\|tui> [状态]` | 预览所选界面，状态可选 `running`、`paused` 或 `stopped`                                          |
-| `pnpm dev:fixtures-10k <dashboard\|tui> [状态]` | 用同一套界面预览 10,000 个 Worker 的研究，参数和默认值与 `dev:fixtures` 一致 |
-| `pnpm dev:web`                           | 仅启动 Vite，用于连接已有研究 API                                                               |
+| `pnpm dev:dashboard` | 用模拟数据预览 Dashboard，指定 `live` 时连接已打开的研究 |
+| `pnpm dev:tui` | 用模拟数据预览 EvoResearch 研究面板 |
+| `pnpm dev:pi [--light]` | 在 Pi 对话中预览后台任务通知和子任务面板，默认暗色 |
 | `pnpm check`                             | 检查运行时与网页 TypeScript，包括未使用的局部声明和参数                                         |
 | `pnpm test` / `test:ui` / `test:browser` | 运行层、Dashboard 单元及浏览器测试；范围见[测试](testing.md)                                  |
 | `pnpm check:pack`                        | 构建打包并在干净 pnpm 项目验证安装与资源发现                                                    |
@@ -78,12 +75,12 @@ pnpm pi-sync
 
 ## 网页调试
 
-在仓库运行以下任一命令。默认启动 `running` 场景并打印访问链接。
+在仓库根目录执行。Dashboard 和研究 TUI 都接受两个可选参数，数据集可选 `fixtures`（默认）或 `fixtures-10k`，研究状态可选 `running`（默认）、`paused` 或 `stopped`。省略数据集时可以直接写状态。
 
 ```sh
-pnpm dev:fixtures
-pnpm dev:fixtures dashboard paused
-pnpm dev:fixtures dashboard stopped
+pnpm dev:dashboard
+pnpm dev:dashboard paused
+pnpm dev:dashboard fixtures stopped
 ```
 
 一个命令启动演示数据 API 和 Vite，打印带认证 fragment 的完整链接。按这个链接打开，前端改动自动更新，Ctrl+C 关闭两个服务并清理本次的独立运行目录 `.evoresearch-fixtures/run-*`。
@@ -92,27 +89,29 @@ pnpm dev:fixtures dashboard stopped
 
 Dashboard 和 TUI 共用演示数据。Results 可勾选辅助指标 **p95_latency_ms** 查看趋势与前沿。TUI 的 Population 摘要显示该数值，点进 Baseline 或已完成 Worker 的详情还能看到非数值观测 **notes**。
 
-连接真实研究开发页面时：
+### 连接真实研究
+
+`pnpm dev:dashboard live` 用本地前端源码展示已打开的 Dashboard。页面上的操作会发给该研究，包括暂停和发送消息。退出 Vite 后研究继续运行。
 
 1. 打开 Dashboard 前，为前台 Pi 设置 `EVORESEARCH_DEV_ORIGIN=https://127.0.0.1:5173`。Dashboard 由当前 Pi 提供，读取该进程的环境变量；修改后需重启 Pi。
 2. 从 `/evoresearch dashboard` 取得服务地址和认证 fragment。
-3. 在插件仓库执行 `EVORESEARCH_SERVER=https://127.0.0.1:<实际端口> pnpm dev:web`。
+3. 设置 `EVORESEARCH_SERVER` 为 Dashboard 的 HTTPS 地址，只含主机和端口。假设端口为 40233，在插件仓库执行 `EVORESEARCH_SERVER=https://127.0.0.1:40233 pnpm dev:dashboard live`。
 4. 打开 Vite 的地址，并在其后附上同一个 `/#token=…`。若 Vite 换了端口，允许的 Origin 也必须一致。
 
-Vite 代理 `/api` 到 Dashboard 服务；生产使用时 HTTPS 服务直接提供预构建页面、API 和 SSE，不需要这套开发代理。开发服务器也使用自动生成的自签名证书。
+只有显式指定 `live` 才读取 `EVORESEARCH_SERVER`。没有提供地址时命令会报错。`live` 不接受模拟数据、研究状态或缓存参数。
 
 ## TUI 调试
 
-在仓库根目录运行 `pnpm dev`，亮色主题用 `pnpm dev --light`。Pi 首先显示一条 [后台任务通知](pi-background-bash.md#预览完成通知)。按 B 追加下一条通知，按 S 打开[子任务面板](pi-subagents.md#本地预览)。Esc 逐层返回，在对话中按 Esc 退出预览。只看子任务面板可直接运行 `pnpm dev:subagents`。
+在仓库根目录运行 `pnpm dev:pi`，默认使用暗色主题。加上 `--light` 只将本次预览切换为亮色，不改变个人 Pi 设置。Pi 会打开一段排查缓存重复写入的模拟对话。按 PgUp / PgDn 查看用户提问、工具调用、子 Agent 的回复和[后台测试结果](pi-background-bash.md#预览完成通知)。输入 `/preview-job` 追加下一条通知，输入 `/subagents` 展开或收起[子任务树](pi-subagents.md#本地预览)。按 ↑ ↓ 选择任务，Enter 全屏查看，Esc 返回任务树。输入 `/quit` 退出预览。只看子任务面板可运行 `pnpm --filter @zaberko/pi-subagents dev:fixtures`。
 
 预览从插件源码加载，使用临时目录和模拟数据，不读取个人 Pi 配置、不调用模型，也不执行示例命令。
 
 预览 EvoResearch 研究面板时，在仓库的交互式终端运行以下任一命令。默认场景是 `running`。
 
 ```sh
-pnpm dev:fixtures tui
-pnpm dev:fixtures tui paused
-pnpm dev:fixtures tui stopped
+pnpm dev:tui
+pnpm dev:tui fixtures paused
+pnpm dev:tui stopped
 ```
 
 Dashboard 和 TUI 复用相同的基线、实验、审查与会话记录，再在本次运行的数据库中应用所选研究状态。
@@ -147,14 +146,14 @@ Population 的第一位 Worker `Reduce attention heads` 有两轮已完成审查
 
 普通和 10k 数据分别缓存在 Git 忽略的 `.evoresearch-fixtures/cache/standard/` 和 `.evoresearch-fixtures/cache/10k/`。TUI、Dashboard 和三种研究状态共用对应规模的缓存。启动时复制 SQLite，并把时间线平移到本次启动时间，原来的时间间隔保持不变。Git worktree、日志和示例会话作为共享样本读取。退出只清理本次运行的目录，收件箱和状态修改也只写入本次的 SQLite。
 
-生成源码、相关数据层源码或依赖锁文件变化时，下次启动自动生成新缓存。预览也会检查 Git 仓库的 `.git`、研究的 `worktrees/` 目录和数据库登记的 Pi 会话文件，发现缺失就重建。启动时不会逐一检查实验文件。如果手动删除过某个 Worker 的日志或结果，可在命令末尾加 `--refresh-cache` 重建所选规模，例如 `pnpm dev:fixtures-10k dashboard --refresh-cache`。旧版本会保留给仍在运行的预览读取。关闭所有预览后，可删除 `.evoresearch-fixtures/cache/` 回收空间。
+生成源码、相关数据层源码或依赖锁文件变化时，下次启动自动生成新缓存。预览也会检查 Git 仓库的 `.git`、研究的 `worktrees/` 目录和数据库登记的 Pi 会话文件，发现缺失就重建。启动时不会逐一检查实验文件。如果手动删除过某个 Worker 的日志或结果，可在命令末尾加 `--refresh-cache` 重建所选规模，例如 `pnpm dev:dashboard fixtures-10k --refresh-cache`。旧版本会保留给仍在运行的预览读取。关闭所有预览后，可删除 `.evoresearch-fixtures/cache/` 回收空间。
 
 ## 10,000 个 Worker 的界面预览
 
 ```sh
-pnpm dev:fixtures-10k dashboard
-pnpm dev:fixtures-10k tui
-pnpm dev:fixtures-10k dashboard stopped
+pnpm dev:dashboard fixtures-10k
+pnpm dev:tui fixtures-10k
+pnpm dev:dashboard fixtures-10k stopped
 ```
 
 两个界面共用同一套生成逻辑，每次预览各建一个 `.evoresearch-fixtures/run-10k-*` 目录。普通 fixture 最多并行 4 个 Worker，10k 历史最多并行 12 个。两套数据都按固定种子生成不同的提案间隔、审查时间和评测时长。实现、审查、评测及结果提交按模拟时间交错写入历史，先发出的提案可能后提交结果。10k 回放从 Baseline 开始，首批提案同时包含命名示例和负载样本，历史覆盖约三天，最后停在四个有会话的活跃场景。

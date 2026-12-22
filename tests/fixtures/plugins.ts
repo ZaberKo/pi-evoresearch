@@ -1,38 +1,144 @@
-import { matchesKey } from "@earendil-works/pi-tui";
-import backgroundBash from "../../packages/background-bash/src/index.js";
+import {
+  fauxAssistantMessage,
+  fauxToolCall,
+  type ToolCall,
+} from "@earendil-works/pi-ai";
+import type {
+  ExtensionFactory,
+  SessionManager,
+} from "@earendil-works/pi-coding-agent";
+import backgroundBash, {
+  renderJob,
+} from "../../packages/background-bash/src/index.js";
 import { previewNotifications } from "../../packages/background-bash/tests/fixtures/notifications.js";
-import { showAgents } from "../../packages/subagents/src/ui.js";
-import { previewTasks } from "../../packages/subagents/tests/fixtures/tasks.js";
+import { registerTools } from "../../packages/subagents/src/tools.js";
+import { messageRenderers } from "../../packages/subagents/src/presentation.js";
+import { registerPanel } from "../../packages/subagents/src/dock.js";
+import {
+  leadUpdate,
+  previewAssignment,
+  previewTasks,
+} from "../../packages/subagents/tests/fixtures/tasks.js";
 import { previewPi } from "../support/preview-pi.js";
 
-await previewPi("pnpm dev", backgroundBash, (pi) => {
-  pi.on("session_start", (_event, ctx) => {
-    const tasks = previewTasks();
-    const messages = previewNotifications();
-    let index = 0;
-    let panelOpen = false;
-    const next = () => {
-      ctx.ui.setWidget("preview", [
-        `B Next job (${index + 1}/${messages.length})   S Subagents   Esc Quit`,
-      ]);
-      pi.sendMessage(messages[index]!, { triggerTurn: false });
-      index = (index + 1) % messages.length;
-    };
-    next();
-    const unsubscribe = ctx.ui.onTerminalInput((input) => {
-      if (panelOpen) return;
-      if (matchesKey(input, "escape")) {
-        unsubscribe();
-        ctx.shutdown();
-      } else if (matchesKey(input, "b") || matchesKey(input, "shift+b")) next();
-      else if (matchesKey(input, "s") || matchesKey(input, "shift+s")) {
-        panelOpen = true;
-        void showAgents(ctx, tasks).finally(() => {
-          panelOpen = false;
-        });
-      } else if (matchesKey(input, "pageUp") || matchesKey(input, "pageDown"))
-        return;
-      return { consume: true };
+const tasks = previewTasks(true);
+const notifications = previewNotifications();
+
+function conversation(session: SessionManager) {
+  const user = (content: string) =>
+    session.appendMessage({ role: "user", content, timestamp: Date.now() });
+  function reply(content: string | ToolCall) {
+    session.appendMessage({
+      ...fauxAssistantMessage(content, {
+        stopReason: typeof content === "string" ? "stop" : "toolUse",
+      }),
+      provider: "demo",
+      model: "code",
     });
+  }
+  function tool(name: string, args: ToolCall["arguments"], output: string) {
+    const call = fauxToolCall(name, args);
+    reply(call);
+    session.appendMessage({
+      role: "toolResult",
+      toolName: name,
+      toolCallId: call.id,
+      isError: false,
+      timestamp: Date.now(),
+      content: [{ type: "text", text: output }],
+    });
+  }
+
+  user(
+    "Two clients requesting the same key sometimes trigger two writes. Can you fix that without changing the cache API?",
+  );
+  reply(
+    "I’ll check for key collisions and trace what happens when both clients miss the cache at once.",
+  );
+  const lead = tasks.all().find((a) => a.id === "a7xm2q");
+  const reviewer = tasks.all().find((a) => a.id === "ep57na");
+  if (!lead || !reviewer?.result)
+    throw new Error("Missing cache tasks in the Pi preview.");
+  for (const agent of [lead, reviewer]) {
+    const { id, agent_type, description } = agent;
+    tool(
+      "subagent_spawn",
+      {
+        agent_type,
+        description,
+        task: previewAssignment(description),
+      },
+      `${id} · ${agent_type} · running · ${description}`,
+    );
+  }
+
+  const { job, message } = notifications[0]!;
+  tool(
+    "background_bash",
+    { command: job.command, description: job.description, wait: 0 },
+    renderJob({ ...job, status: "running", exit_code: undefined }),
+  );
+  tool(
+    "send_message",
+    { id: lead.id, message: "Keep the public API unchanged." },
+    `Message sent to ${lead.id}.`,
+  );
+  tool(
+    "read",
+    { path: "tests/cache.test.ts" },
+    [
+      'it("reuses the cached value", async () => {',
+      '  await load("a");',
+      '  await load("a");',
+      "  expect(cache.set).toHaveBeenCalledTimes(1);",
+      "});",
+    ].join("\n"),
+  );
+  session.appendCustomMessageEntry(
+    "subagent.completion",
+    `Subagent ${reviewer.id} finished.\n${reviewer.description}\n${reviewer.result}`,
+    true,
+  );
+  session.appendCustomMessageEntry(
+    "subagent.message",
+    `Message from ${lead.id}:\n${leadUpdate}`,
+    true,
+  );
+  reply(
+    "The race is in `load()`. We can share the pending request without changing the public API.",
+  );
+  user("Do the existing tests catch that race?");
+  session.appendCustomMessageEntry(
+    message.customType,
+    message.content,
+    message.display,
+    message.details,
+  );
+  reply(
+    "The existing tests passed, but they only check sequential reads. We still need to start two reads together and verify that **only one write** reaches the cache.",
+  );
+}
+
+const controls: ExtensionFactory = (pi) => {
+  registerTools(
+    pi,
+    () => {
+      throw new Error("Preview only.");
+    },
+    () => [],
+  );
+  for (const [type, renderer] of messageRenderers)
+    pi.registerMessageRenderer(type, renderer);
+  const panel = registerPanel(pi);
+  pi.on("session_start", (_event, ctx) => panel.mount(ctx, tasks));
+  let index = 0;
+  pi.registerCommand("preview-job", {
+    description: "Show the next sample background job notification",
+    handler: async () => {
+      index = (index + 1) % notifications.length;
+      pi.sendMessage(notifications[index]!.message, { triggerTurn: false });
+    },
   });
-});
+};
+
+await previewPi("pnpm dev:pi", [backgroundBash, controls], conversation);

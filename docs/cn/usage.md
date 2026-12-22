@@ -190,7 +190,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:41233:127.0.0.1:40233 research-s
 
 服务默认监听回环地址，也可通过 `dashboard.host` 配置本机网卡地址或监听所有网卡。首次访问使用链接中的 token 建立当前服务的浏览器认证。Dashboard 校验浏览器请求的来源，可用 `dashboard.strict_host_check` 进一步限制访问地址的主机名和端口。token 存在当前标签页的 sessionStorage 中，以请求头发送；不使用 cookie。stop、detach、切换 attachment 或退出 Pi 后旧链接失效。可选 `dashboard.basic_auth` 增加用户名与密码登录，链接 token 仍然必需。完整链接包含访问凭据；不带凭据直接打开根地址可能提示 Authentication required。
 
-开发页面时用 `pnpm dev:fixtures`：一个命令启动模拟数据服务和 Vite，无需 Pi，不连接真实研究或调用模型。按它打印的完整链接访问。其他开发方式见[开发指南](development.md)。
+开发页面时用 `pnpm dev:dashboard` 启动模拟数据服务和 Vite，无需 Pi，不连接真实研究或调用模型。按它打印的完整链接访问。其他开发方式见[开发指南](development.md)。
 
 ## 5. 暂停、恢复与结果
 

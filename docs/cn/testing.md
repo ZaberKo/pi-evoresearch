@@ -53,7 +53,7 @@ pnpm exec vitest run --project runtime tests/supervisor
 
 ## Fixture 与新增测试约定
 
-运行 `pnpm dev` 可在同一 Pi 会话中查看[后台任务通知](../../packages/background-bash/tests/fixtures/notifications.ts)和子任务面板。运行 `pnpm dev:subagents` 可直接打开子任务面板，附加 `--light` 使用亮色主题。[预览数据](../../packages/subagents/tests/fixtures/tasks.ts) 同时用于面板测试。预览使用隔离的 Pi 目录和内存会话，无需运行 EvoResearch 或连接模型。
+运行 `pnpm dev:pi` 可在同一 Pi 会话中查看[后台任务通知](../../packages/background-bash/tests/fixtures/notifications.ts)和子任务面板。附加 `--light` 使用亮色主题。[预览数据](../../packages/subagents/tests/fixtures/tasks.ts) 同时用于面板测试。预览在临时目录中生成并回放 Pi 会话，正常退出后删除。工具调用和回复均为模拟数据，不执行示例命令，也不连接模型。
 
 [support](../../tests/support/) 存放共享的 baseline、Pi 会话、HTTPS / HTTP 服务和进程样本；[fixtures](../../tests/fixtures/) 存放需要独立进程执行的测试宿主。[setup-pi.ts](../../tests/setup-pi.ts) 仅为 `runtime` project 提供开发依赖中的宿主 SDK，不启动研究，也不共享可变业务状态。连接自签名 HTTPS 服务的测试显式调用 [useTestHttps](../../tests/support/https.ts)，在该文件的测试结束后恢复原 dispatcher 并关闭测试连接池。
 
@@ -172,7 +172,7 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 平台与恢复边界见[存储与恢复](storage.md)，插件边界见[Subagent 集成](architecture.md#插件与研究角色)。
 
-`pnpm dev:fixtures` 的 Population 中，第一个 Worker 有一次失败和两次成功的实验。成功的两次都在 Worker 提交结果前写入记录，供回放和结果展示使用。每次实验的日志文件可在当前视图查看。运行中的场景还包含一个尚未结束的实验。
+`pnpm dev:dashboard` 和 `pnpm dev:tui` 默认展示普通模拟数据。在 Population 中，第一个 Worker 有一次失败和两次成功的实验。成功的两次都在 Worker 提交结果前写入记录，供回放和结果展示使用。每次实验的日志文件可在当前视图查看。运行中的场景还包含一个尚未结束的实验。
 
 [TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 核对三种场景的消息权限、会话文件、历史分页和审查轮次。普通样本还覆盖各 Worker 和 Reviewer 的对话、压缩前后的上下文，以及历史帧中的待返回工具和已记录结果。示例数据通过正式的 baseline、工作区、run 归档和结果选择校验，并验证名称唯一、父代已完成、放弃报告可读、实验开始时尚无结果，以及局部 API 故障保留已完成测量。退出后检查临时目录已清理。
 
@@ -180,7 +180,7 @@ LFS 回归还验证已提交的任务文件、baseline 的 metrics/result、Work
 
 [Dashboard 演示测试](../../tests/browser/development.spec.ts) 通过统一开发命令启动三种场景，检查端口占用时的启动、浏览器认证、暂停与停止时的输入权限，以及退出清理。
 
-`pnpm dev:fixtures-10k` 用于手动测试两个界面在大量历史下的表现。[TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 在独立的准备阶段生成一次完整的 10k Git 和 SQLite 数据，再分别验证并发启动与回放、父代与指标、Git 产物与 Worker 查询、TUI 列表尾部。生成阶段有独立的防挂死上限。启动方式和可测试的界面见[开发指南](development.md#10000-个-worker-的界面预览)。
+`pnpm dev:dashboard fixtures-10k` 和 `pnpm dev:tui fixtures-10k` 用于手动测试两个界面在大量历史下的表现。[TUI 演示测试](../../tests/ui/tui-fixture.test.ts) 在独立的准备阶段生成一次完整的 10k Git 和 SQLite 数据，再分别验证并发启动与回放、父代与指标、Git 产物与 Worker 查询、TUI 列表尾部。生成阶段有独立的防挂死上限。启动方式和可测试的界面见[开发指南](development.md#10000-个-worker-的界面预览)。
 
 历史累计用量的回归测试见 [research-usage.test.ts](../../tests/server/research-usage.test.ts) 和 [usage-api.test.ts](../../tests/server/usage-api.test.ts)：覆盖跨 refresh、独立父子会话、摘要与 subagent 去重，以及后续记录不混入较早历史；主角色消息与 event 同毫秒、时钟回退、会话替换、初始化失败用量的历史归属，以及同一会话保留旧恢复来源时的统计连续性也有覆盖。强杀时长估算见 [interruption-recovery.test.ts](../../tests/supervisor/interruption-recovery.test.ts) 和 [research-timing.test.ts](../../tests/store/research-timing.test.ts)：覆盖完整原生记录、半行、缺失文件、恢复期间的取消输出、重复核对与重启隔离。
 

@@ -48,14 +48,14 @@ const examples = [
 export function previewNotifications() {
   const session_id = "preview";
   return examples.map((example) => {
-    const job: JobRecord = {
+    const job = {
       ...example,
       session_id,
       created_at: new Date().toISOString(),
       cwd: "/home/demo/workspace/cache",
       log: `/home/demo/.pi/agent/background-jobs/${hash(session_id)}/${example.job_id}/output.log`,
       background: true,
-    };
-    return backgroundCompletion(job.job_id, renderJob(job));
+    } satisfies JobRecord;
+    return { job, message: backgroundCompletion(job.job_id, renderJob(job)) };
   });
 }
