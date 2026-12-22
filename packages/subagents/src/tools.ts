@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import type { AgentDefinition } from "./definitions.js";
+import { effortLevels, type AgentDefinition } from "./definitions.js";
 import type { AgentManager, Delivery, Info } from "./runtime-types.js";
 
 const id = Type.String({
@@ -75,23 +75,10 @@ export function registerTools(
           ),
         ),
         effort: Type.Optional(
-          Type.String({
+          Type.Union([Type.String({ enum: [...effortLevels] }), Type.Null()], {
             description:
-              "Thinking level. Defaults to the agent or parent setting.",
-            enum: [
-              "inherit",
-              "off",
-              "minimal",
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max",
-            ],
+              "Thinking level. Omit or pass null to use the agent setting, then the parent’s level.",
           }),
-        ),
-        cwd: Type.Optional(
-          nonempty("Working directory, relative to the parent or absolute."),
         ),
       },
       strict,

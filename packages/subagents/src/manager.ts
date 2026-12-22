@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
-import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type {
   AgentSession,
@@ -161,12 +159,8 @@ export class Manager implements AgentManager {
     if (depth > parent.settings.maxDepth)
       throw new Error("Subagent depth limit reached.");
     this.available(parent);
-    const cwd = resolve(parent.ctx.cwd, params.cwd ?? ".");
-    parent.options.validateCwd?.(cwd);
-    if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory())
-      throw new Error("Not a directory: " + cwd);
     const plan = prepare(parent, params);
-    const log = records.create(parent, params.agent_type === "fork", cwd);
+    const log = records.create(parent, params.agent_type === "fork");
     let id = records.shortId();
     while (this.agents.has(id) || id === this.rootId) id = records.shortId();
     const info: Info = {
@@ -177,7 +171,7 @@ export class Manager implements AgentManager {
       status: "running",
       session_id: log.getSessionId(),
       session_file: log.getSessionFile(),
-      cwd,
+      cwd: parent.ctx.cwd,
       model: plan.model.provider + "/" + plan.model.id,
       effort: plan.thinkingLevel,
       started: Date.now(),
@@ -444,7 +438,6 @@ export class Manager implements AgentManager {
     if (!upward && !this.runs.has(to)) {
       this.available(sender);
       const info = this.requireAgent(to);
-      sender.options.validateCwd?.(info.cwd);
       const plan = prepare(sender, info);
       const log = this.log(to);
       Object.assign(info, {

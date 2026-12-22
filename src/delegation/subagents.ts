@@ -61,15 +61,6 @@ export function subagentsExtension(host: Host) {
           ]
         : [],
     controller: host.activity.attach,
-    validateCwd(cwd) {
-      if (
-        role === "worker" &&
-        !inside(realpathSync(host.cwd), realpathSync(cwd))
-      )
-        throw new Error(
-          "Worker subagents must run inside their owning Worker's worktree.",
-        );
-    },
     onSession(manager) {
       if (!hasUsageScope(manager))
         manager.appendCustomEntry(usageScopeType, {
@@ -83,6 +74,14 @@ export function subagentsExtension(host: Host) {
     },
     async createChild(input) {
       const { manager, cwd } = input;
+      // Restored sessions can carry a previously recorded working directory.
+      if (
+        role === "worker" &&
+        !inside(realpathSync(host.cwd), realpathSync(cwd))
+      )
+        throw new Error(
+          "Worker subagents must run inside their owning Worker's worktree.",
+        );
       const compactionErrors = new CompactionErrors(manager, host.signal);
       let session: AgentSession;
       const background = binding?.background?.();

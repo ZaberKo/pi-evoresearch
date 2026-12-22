@@ -155,7 +155,7 @@ it.each([
   },
 );
 
-it("rejects a Worker helper cwd outside the worktree before starting the helper", async () => {
+it("rejects a cwd argument before starting a subagent", async () => {
   const cwd = directory(),
     agentDir = join(cwd, "agent");
   const fake = fakeModel();
@@ -182,7 +182,7 @@ it("rejects a Worker helper cwd outside the worktree before starting the helper"
   try {
     await handle.promptWhenReady(handle.initialPrompt);
     expect(JSON.stringify(handle.session.messages)).toContain(
-      "Worker subagents must run inside",
+      "cwd: unknown field",
     );
     expect(
       sessionUsage(handle.manager.getSessionId(), handle.manager.getEntries())

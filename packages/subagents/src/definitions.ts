@@ -8,6 +8,22 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SubagentOptions } from "./runtime-types.js";
 
+export const effortLevels = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+
+export function parseEffort(value: unknown) {
+  const level = effortLevels.find((level) => level === value);
+  if (!level) throw new Error("Unsupported effort: " + String(value));
+  return level;
+}
+
 export interface AgentDefinition {
   name: string;
   description: string;
@@ -58,10 +74,10 @@ export function parseAgentMarkdown(markdown: string): AgentDefinition {
     description: field(frontmatter.description, "description"),
     systemPrompt: field(body, "Agent instructions"),
   };
-  for (const key of ["model", "effort"] as const) {
-    if (frontmatter[key] !== undefined)
-      agent[key] = field(frontmatter[key], key);
-  }
+  if (frontmatter.model !== undefined)
+    agent.model = field(frontmatter.model, "model");
+  if (frontmatter.effort != null)
+    agent.effort = parseEffort(frontmatter.effort);
   for (const key of ["tools", "disallowedTools"] as const) {
     const list = frontmatter[key];
     if (list === undefined) continue;

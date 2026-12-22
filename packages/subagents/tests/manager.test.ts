@@ -13,6 +13,7 @@ import {
   fauxProvider,
   fauxToolCall as call,
 } from "@earendil-works/pi-ai";
+import { prepare } from "../src/child.js";
 import { Manager } from "../src/manager.js";
 import { registerTools } from "../src/tools.js";
 import type {
@@ -428,3 +429,14 @@ it.each(["send_message", "subagent_wait"])(
     expect(JSON.stringify(result)).toContain("wait must be a finite");
   },
 );
+
+it("uses agent defaults for omitted and null effort, then falls back to the parent", async () => {
+  const { root } = await fixture();
+  expect(prepare(root, { effort: null }).thinkingLevel).toBe(
+    root.pi.getThinkingLevel(),
+  );
+  root.definitions[0]!.effort = "high";
+  expect(prepare(root, {}).thinkingLevel).toBe("high");
+  expect(prepare(root, { effort: null }).thinkingLevel).toBe("high");
+  expect(prepare(root, { effort: "low" }).thinkingLevel).toBe("low");
+});

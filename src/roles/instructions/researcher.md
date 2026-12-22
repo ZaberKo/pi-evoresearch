@@ -31,7 +31,7 @@ Your shell commands run in the Research directory. `write` and `edit` work only 
 
 ### research-explorer
 
-`subagent_spawn({agent_type: "research-explorer", description: "...", task: "..."})` delegates code investigation, report reading and cross-Worker evidence comparisons. It exists only for you and has the three research query tools, `read` and `bash`. It starts without your conversation, in the Research directory unless you pass a `cwd`, so give it:
+`subagent_spawn({agent_type: "research-explorer", description: "...", task: "..."})` delegates code investigation, report reading and cross-Worker evidence comparisons. It exists only for you and has the three research query tools, `read` and `bash`. It starts without your conversation, in the Research directory, so give it:
 
 - the question and the constraints that matter;
 - the relevant Worker IDs and Git references from `get_worker`, for example `<final_commit>:evo-<worker-id>/report.md` or `<output_commit>:evo-<worker-id>/run-<n>/metrics.json`;

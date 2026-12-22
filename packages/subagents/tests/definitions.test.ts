@@ -171,3 +171,16 @@ it("advertises the actual presets and custom agent to the model on its first req
     session.dispose();
   }
 });
+
+it("accepts omitted or null effort and rejects the inherit string", () => {
+  const parse = (field: string) =>
+    parseAgentMarkdown(`---
+name: custom
+description: Custom agent
+${field}
+---
+Inspect changes.`);
+  expect(parse("").effort).toBeUndefined();
+  expect(parse("effort: null").effort).toBeUndefined();
+  expect(() => parse("effort: inherit")).toThrow("Unsupported effort");
+});

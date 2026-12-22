@@ -18,7 +18,8 @@ function childrenDir(file: string) {
   return file.endsWith(".jsonl") ? file.slice(0, -6) : file + ".children";
 }
 
-export function create(parent: Sender, fork: boolean, cwd: string) {
+export function create(parent: Sender, fork: boolean) {
+  const { cwd } = parent.ctx;
   const source = parent.ctx.sessionManager;
   const parentSession = source.getSessionFile();
   if (!parentSession) {

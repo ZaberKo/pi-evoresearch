@@ -8,6 +8,7 @@ import {
   type AgentSession,
 } from "@earendil-works/pi-coding-agent";
 import { isAbsolute, join } from "node:path";
+import { parseEffort } from "./definitions.js";
 import type { ChildInput, Sender, Spawn } from "./runtime-types.js";
 
 function resolveModel(parent: Sender, value: string | undefined) {
@@ -23,25 +24,6 @@ function resolveModel(parent: Sender, value: string | undefined) {
   return found;
 }
 
-function selectEffort(
-  parent: Sender,
-  value?: string,
-): ChildInput["thinkingLevel"] {
-  if (!value || value === "inherit") return parent.pi.getThinkingLevel();
-  switch (value) {
-    case "off":
-    case "minimal":
-    case "low":
-    case "medium":
-    case "high":
-    case "xhigh":
-    case "max":
-      return value;
-    default:
-      throw new Error("Unsupported effort: " + value);
-  }
-}
-
 export function prepare(
   parent: Sender,
   task: Pick<Spawn, "agent_type" | "model" | "effort">,
@@ -53,7 +35,9 @@ export function prepare(
     : parent.definitions.find((def) => def.name === name);
   if (!agent && !fork) throw new Error("Unknown subagent type: " + name);
   const model = resolveModel(parent, task.model ?? agent?.model);
-  const thinkingLevel = selectEffort(parent, task.effort ?? agent?.effort);
+  const effort = task.effort ?? agent?.effort;
+  const thinkingLevel =
+    effort == null ? parent.pi.getThinkingLevel() : parseEffort(effort);
   const inherited = new Set(parent.pi.getActiveTools());
   for (const tool of parent.pi.getAllTools()) {
     if (tool.exposure === "deferred" || tool.exposure === "codemode")
@@ -73,8 +57,7 @@ export function prepare(
   };
 }
 
-/** Snapshot only public resources of the owning Pi session. Never discover plugins
- * from a different (possibly untrusted) cwd specified by a delegated task. */
+/** Snapshot only public resources of the owning Pi session. */
 export async function standaloneSession(
   input: ChildInput,
   parent: Sender,

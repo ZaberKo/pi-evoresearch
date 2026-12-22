@@ -15,8 +15,7 @@ export interface Spawn {
   description: string;
   task: string;
   model?: string;
-  effort?: string;
-  cwd?: string;
+  effort?: string | null;
 }
 export interface Info {
   id: string;
@@ -57,7 +56,6 @@ export interface SubagentOptions {
   createChild?(input: ChildInput): Promise<AgentSession>;
   definitions?: AgentDefinition[];
   controller?(activity: { count(): number; shutdown(): Promise<void> }): void;
-  validateCwd?(cwd: string): void;
   onSession?(manager: SessionManager): void;
   child?: { manager: Manager; id: string };
 }
