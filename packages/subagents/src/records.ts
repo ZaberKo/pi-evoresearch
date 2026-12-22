@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import {
   SessionManager,
   type ExtensionContext,
+  type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import type { Delivery, Info, Sender } from "./runtime-types.js";
 
@@ -103,6 +104,16 @@ export function delivered(manager: SessionManager, delivery: Delivery) {
   });
 }
 
+export function deliveryReceipt(entry: SessionEntry) {
+  const details =
+    entry.type === "custom_message"
+      ? entry.details
+      : entry.type === "message" && entry.message.role === "toolResult"
+        ? entry.message.details
+        : undefined;
+  return (details as { delivery_id?: string } | undefined)?.delivery_id;
+}
+
 type History = ExtensionContext["sessionManager"];
 
 /** A native fork may contain an identity belonging to a different session. */
@@ -134,14 +145,7 @@ export function restore(ctx: Pick<ExtensionContext, "sessionManager">) {
     const file = session.getSessionFile();
     const children: Info[] = [];
     for (const entry of session.getBranch()) {
-      const details =
-        entry.type === "custom_message"
-          ? entry.details
-          : entry.type === "message" && entry.message.role === "toolResult"
-            ? entry.message.details
-            : undefined;
-      const receipt = (details as { delivery_id?: string } | undefined)
-        ?.delivery_id;
+      const receipt = deliveryReceipt(entry);
       if (receipt) receipts.add(receipt);
       if (entry.type !== "custom") continue;
       if (entry.customType === "subagent.state" && self) {

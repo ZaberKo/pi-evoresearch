@@ -75,6 +75,7 @@ export interface AgentManager {
   close(): Promise<void>;
   spawn(parentId: string, params: Spawn): Info;
   status(parentId: string, id?: string): Info[];
+  liveLeaf(id: string): string | null | undefined;
   entries(id: string): SessionEntry[];
   send(
     from: string,

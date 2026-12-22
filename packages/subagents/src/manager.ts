@@ -124,6 +124,10 @@ export class Manager implements AgentManager {
     return [...this.agents.values()].map((a) => ({ ...a }));
   }
 
+  liveLeaf(id: string) {
+    return this.runs.get(id)?.log.getLeafId();
+  }
+
   entries(id: string) {
     return this.log(id).getBranch();
   }
@@ -254,8 +258,10 @@ export class Manager implements AgentManager {
         // Cancel a late start as soon as the native agent owns an abort signal.
         if (event.type === "agent_start" && run.cancel) session.agent.abort();
         if (event.type === "message_end") {
-          if (event.message.role === "assistant")
+          if (event.message.role === "assistant") {
             info.tokens += event.message.usage.totalTokens;
+            this.bindings.get(this.rootId)?.changed?.();
+          }
           this.receipts(id);
         }
       });

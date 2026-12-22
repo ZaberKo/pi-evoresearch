@@ -1,3 +1,4 @@
+import { deliveryReceipt } from "./records.js";
 import type { Delivery, Sender } from "./runtime-types.js";
 
 export function notification(d: Delivery) {
@@ -51,14 +52,7 @@ export class Mailbox {
     if (!messages.length) return [];
     const receipts = new Set<string>();
     for (const entry of sender.ctx.sessionManager.getBranch()) {
-      const details =
-        entry.type === "custom_message"
-          ? entry.details
-          : entry.type === "message" && entry.message.role === "toolResult"
-            ? entry.message.details
-            : undefined;
-      const receipt = (details as { delivery_id?: string } | undefined)
-        ?.delivery_id;
+      const receipt = deliveryReceipt(entry);
       if (receipt) receipts.add(receipt);
     }
     return messages.filter((d) => receipts.has(d.id));
