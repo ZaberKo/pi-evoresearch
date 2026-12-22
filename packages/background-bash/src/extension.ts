@@ -117,8 +117,19 @@ export function createBackgroundExtension(options: BackgroundOptions = {}) {
   // settings carry the trust decision for the owning project.
   const settings = (): ShellSettings =>
     options.settings?.() ?? SettingsManager.inMemory(piApi!.getSettings());
-  const seen = () =>
-    context ? backgroundReceipts(context.sessionManager) : new Set<string>();
+  // The owner is fixed for this extension. A new leaf also covers branch switches.
+  let receiptLeaf: string | null | undefined;
+  let cachedReceipts = new Set<string>();
+  function seen() {
+    const manager = context?.sessionManager;
+    if (!manager) return new Set<string>();
+    const leaf = manager.getLeafId();
+    if (leaf !== receiptLeaf) {
+      cachedReceipts = backgroundReceipts(manager);
+      receiptLeaf = leaf;
+    }
+    return cachedReceipts;
+  }
   const onError = (error: unknown) => {
     if (options.onError) options.onError(error);
     else if (context?.hasUI)
@@ -422,19 +433,23 @@ Read the log for stdout and stderr. If get or stop returns the final status, Pi 
           if (input.job_id !== undefined || input.wait !== undefined)
             throw new Error("list accepts only include_finished.");
           const records = await manager.list(input.include_finished);
-          const active = records.filter((job) => !finished(job.status));
-          const completed = records.filter((job) => finished(job.status));
-          const shown = [...active, ...completed.slice(0, 20)];
+          // list() returns active jobs first, then newest finished jobs.
+          const firstFinished = records.findIndex((job) =>
+            finished(job.status),
+          );
+          const shown =
+            firstFinished < 0 ? records : records.slice(0, firstFinished + 20);
+          const omitted = records.length - shown.length;
           return {
             content: [
               {
                 type: "text" as const,
-                text: renderJobList(shown, Math.max(0, completed.length - 20)),
+                text: renderJobList(shown, omitted),
               },
             ],
             details: {
               jobs: shown,
-              omitted_finished: Math.max(0, completed.length - 20),
+              omitted_finished: omitted,
             },
           };
         }

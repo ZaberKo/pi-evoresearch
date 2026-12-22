@@ -466,19 +466,19 @@ export class BackgroundJobs {
   }
   async list(includeFinished = false): Promise<JobRecord[]> {
     await this.load();
-    const records = [...this.jobs.values()].map((job) => this.view(job));
-    return [
-      ...records.filter((record) => !finished(record.status)),
-      ...(includeFinished
-        ? records
-            .filter((record) => finished(record.status))
-            .sort((a, b) =>
-              (b.finished_at ?? b.created_at).localeCompare(
-                a.finished_at ?? a.created_at,
-              ),
-            )
-        : []),
-    ];
+    const active: JobRecord[] = [];
+    const completed: JobRecord[] = [];
+    for (const job of this.jobs.values()) {
+      if (!job.settled || !finished(job.record.status))
+        active.push(this.view(job));
+      else if (includeFinished) completed.push(this.view(job));
+    }
+    completed.sort((a, b) =>
+      (b.finished_at ?? b.created_at).localeCompare(
+        a.finished_at ?? a.created_at,
+      ),
+    );
+    return active.concat(completed);
   }
   private async job(jobId: string): Promise<Job> {
     await this.load();
